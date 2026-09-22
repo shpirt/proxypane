@@ -1,6 +1,6 @@
 # HarmonyOS 平台可行性
 
-核验日期：2026-09-22。当前目标为商业 HarmonyOS 7.0 / API 26，手机优先，公众发行；先 sing-box，后 Clash 兼容家族（包括 mihomo、clash-rs 等）。HarmonyOS 6不再是硬性要求，旧API20调查仅作版本比较。本文不代表应用已经构建、联网或获准上架。
+核验日期：2026-09-22。当前目标为商业 HarmonyOS 7.0 / API 26，手机优先，公众发行；先 sing-box，后 Clash 兼容家族（包括 mihomo、clash-rs 等）。HarmonyOS 6不再是硬性要求，旧API20调查仅作版本比较。完整代理应用、VPN 网络能力和公开发行尚未验证；最小构建与装机证据见 [M1-001](../tasks/M1-001-vpn-spike.md)。
 
 ## 立项判断
 
@@ -12,7 +12,7 @@ HarmonyOS、OpenHarmony 和 Android 分别核验。OpenHarmony 示例可以帮�
 
 | 项目 | 官方证据与适用边界 | 对本项目的影响 |
 | --- | --- | --- |
-| 版本基线 | 华为2026年8月月刊明确 HarmonyOS 7 对应 API26，配套26.0.0 Release；核验的ETS SDK为API26、26.0.0.105 Release。[H9]、[L1] | 当前选择API26开发基线；完整构建和真机兼容性仍待验证。 |
+| 版本基线 | 华为2026年8月月刊明确 HarmonyOS 7 对应 API26，配套26.0.0 Release；核验的ETS SDK为API26、26.0.0.105 Release。[H9]、[L1] | 当前选择API26开发基线；最小构建结果见 M1-001，真机兼容性独立验证。 |
 | 原生 VPN | 平台提供虚拟网卡及路由配置，隧道协议由应用实现。[H3] | 平台层管理 VPN，内核处理代理协议与数据。 |
 | 授权与界面 | 指南要求 INTERNET 权限；首次连接有系统信任弹窗，并要求应用提供启停控件及连接通知。[H3] | 授权、拒绝、通知及回到应用均纳入首版流程。 |
 | TUN 与 socket | `create(config)` 返回虚拟网卡 fd；异步 `protect(socketFd)` 使指定 socket 通过物理网络收发。[H4] | 桥接层必须区分 TUN fd 与出站 socket fd，验证保护完成后才发包。 |
@@ -41,6 +41,7 @@ API26接口结论依据该版本官方SDK的ETS/JS声明、NetworkKit导出和UI
 | 项目 | 结果 | 只读核验入口 |
 | --- | --- | --- |
 | DevEco | 26.0.0.821，aarch64；元数据核验 | `<DevEcoContents>/Resources/product-info.json` |
+| DevEco CLI | 1.3.0-stable | `devecocli --version` |
 | SDK | API26 / 平台26.0.0 / 包26.0.0.105 Release；ETS、Native、toolchains 元数据一致 | `sdk/default/sdk-pkg.json`；OpenHarmony组件的 `oh-uni-package.json` 与HMS组件的 `uni-package.json` |
 | 内置 Node | v24.14.1；exit 0 | `<DevEcoContents>/tools/node/bin/node --version` |
 | Hvigor | 6.26.4；version/help 均 exit 0 | 内置 Node 执行 `<DevEcoContents>/tools/hvigor/bin/hvigorw.js --version` / `--help` |
@@ -52,15 +53,15 @@ API26接口结论依据该版本官方SDK的ETS/JS声明、NetworkKit导出和UI
 
 `python3 scripts/doctor.py` 退出0，但只作发现盘点：hdc/hvigorw 未在其查找范围发现，SDK环境变量未设置，构建/设备就绪仍为 UNKNOWN。上表已确认 IDE 内工具存在，不能把 PATH 缺项误记为未安装，也不能由版本命令成功推导编译成功。
 
-**最小工程方案，尚未生成或构建：**
+**最小工程配置与依据：** 实际工程见 [Native 探针](../../spikes/harmony-vpn/README.md)，构建与产物结论由 [M1-001](../tasks/M1-001-vpn-spike.md) 维护。
 
-1. 在 `spikes/harmony-vpn/` 采用 Native C++ / Stage / phone 模板建立单 entry 实验工程。IDE模板位于 `<DevEcoContents>/plugins/openharmony/lib/templates/ability/Native C++/`，提供 UIAbility 与 Node-API 示例；核验的模板目录中未发现 VPN Extension 模板，按官方 VPN 指南补 `extensionAbilities` 的 `name/srcEntry/type: "vpn"` 及 INTERNET 权限。[H3]
-2. 探针的 `runtimeOS` 使用 `HarmonyOS`，拟设 `compatibleSdkVersion`、`targetSdkVersion` 为 `"26.0.0"`。API26改用语义化版本，官方工程示例已使用该 compatible 字段。[H10]、[H11] `26.0.0.105` 是SDK包修订号；不以包修订号或 `7.0.0(26)` 填工程API字段。发行最低版本仍由实际能力决定。
+1. 在 `spikes/harmony-vpn/` 使用 CLI 生成 Native C++ / Stage / phone 单 entry 实验工程。IDE模板位于 `<DevEcoContents>/plugins/openharmony/lib/templates/ability/Native C++/`，提供 UIAbility 与 Node-API 示例；核验的模板目录中未发现 VPN Extension 模板。后续按官方 VPN 指南补 `extensionAbilities` 的 `name/srcEntry/type: "vpn"` 及 INTERNET 权限，当前探针尚未添加。[H3]
+2. 探针的 `runtimeOS` 使用 `HarmonyOS`，`compatibleSdkVersion`、`targetSdkVersion` 为 `"26.0.0"`。API26改用语义化版本，官方工程示例已使用该 compatible 字段。[H10]、[H11] `26.0.0.105` 是SDK包修订号；不以包修订号或 `7.0.0(26)` 填工程API字段。发行最低版本仍由实际能力决定。
 3. 保留当前模板的 BiSheng Native 编译器选择；`compileSdkVersion` 可按模板省略并使用配套SDK，实际构建时固定并记录解析后的版本。[H12] 模板依据为 `plugins/openharmony/lib/templates/project/New Project/code template/build-profile.json5.ftl`；其中 Native C++ / Stage 分支选择 `nativeCompiler: "BiSheng"`。
 4. Native模块模板的 `module-build-profile.json5.ftl` 指向 `./src/main/cpp/CMakeLists.txt`；CMake模板生成共享库并链接 `libace_napi.z.so`。先验证最小 ArkTS→Node-API 调用，再增加 VPN fd 观察；手机真机首先验证 arm64-v8a。
-5. 当前工具链 `<DevEcoContents>/sdk/default/openharmony/toolchains/modulecheck/module.json:2086` 已包含 `extensionAbilities.type` 的 `vpn` 枚举，无需采用旧指南中手改 SDK schema 的步骤。工程生成后核对实际 `hvigor-config.json5`、依赖和任务清单；模板中的 `modelVersion` 是生成参数，不能拿 Hvigor 包版本代填。
+5. 当前工具链 `<DevEcoContents>/sdk/default/openharmony/toolchains/modulecheck/module.json:2086` 已包含 `extensionAbilities.type` 的 `vpn` 枚举，无需采用旧指南中手改 SDK schema 的步骤。生成的 `hvigor-config.json5` 与 `oh-package.json5` 使用 `modelVersion: "26.0.0"`，不能拿 Hvigor 包版本代填；探针只依赖本地 Native 类型声明。
 
-工程字段还可查 `<DevEcoContents>/tools/hvigor/hvigor-ohos-plugin/res/schemas/ohos-project-build-profile-schema.json:1193` 的 compile/compatible/target 定义及第1360行的 HarmonyOS 字符串约束。版本命令与模板读取已经执行；工程解析、依赖同步、编译、HAP生成、签名安装均为 **NOT RUN**。
+工程字段还可查 `<DevEcoContents>/tools/hvigor/hvigor-ohos-plugin/res/schemas/ohos-project-build-profile-schema.json:1193` 的 compile/compatible/target 定义及第1360行的 HarmonyOS 字符串约束。声明与模板仅说明配置依据；实际构建不能替代签名安装或运行时验证。
 
 ## 授权与停止的实现边界
 
@@ -76,9 +77,22 @@ API26接口结论依据该版本官方SDK的ETS/JS声明、NetworkKit导出和UI
 
 start/stop 的声明错误包括参数、Ability不存在/类型不符、跨用户、context失效、内部错误和调用方已释放；start 另列众测过期。未列专门的“用户拒绝”错误码，不把任意启动失败映射为拒绝授权。接口调用需要同时处理同步异常和 Promise rejection，诊断保留阶段与原错误码，展示时再映射。
 
-官方指南要求停止调用方已获得 VPN 信任，且只能停止本应用启动的 Extension。[H3] 因此，授权弹窗未结束时能否用 stop 关闭弹窗或撤销挂起启动，仍须实验；不能预填“取消成功”。指南要求应用提供连接通知和返回前台入口，但通知的具体 API、权限与 Extension 中可用性仍需工程和真机核验。
+官方指南要求停止调用方已获得 VPN 信任，且只能停止本应用启动的 Extension。[H3] 因此，授权弹窗未结束时能否用 stop 关闭弹窗或撤销挂起启动，仍须实验；不能预填“取消成功”。指南还要求应用提供连接通知和返回前台入口，通知声明与实施边界如下。
 
 **待验证的控制时序：** 单一所有者先登记启动操作与授权监听，再调用 start；旧操作未收敛前不发新启动。授权回调只更新授权结果，已授权无弹窗时通过实际服务状态推进。取消先使启动意图失效，继续观察已发出的平台调用；迟到的 Extension 不自动创建 TUN 或联网，确认其属于本应用后收敛停止。正常停止优先完成协作式清理，`onDestroy` 作为幂等补偿入口；只有结果和资源状态可确认时才显示断开并注销监听。完整握手由 M1-004 验证，M1-001 先取得平台时序事实。
+
+## 通知与返回前台
+
+2026-09-22 核验官方通知授权、WantAgent 指南及 API26 / ETS 26.0.0.105 声明。[H13]、[H14] 以下是接口事实及候选实现，尚未接入探针或在设备执行；普通应用通知与系统 VPN 指示分别观察。
+
+| 声明与定位（相对 ETS SDK） | 本项目实现边界 |
+| --- | --- |
+| `api/@ohos.notificationManager.d.ts:776–799`：UI 加载后使用 `requestEnableNotification(UIAbilityContext)`；拒绝后改用设置入口；`:930–940` 提供 API26 `openNotificationSettingsWithResult` | UI 先查 `isNotificationEnabled()`；保留拒绝和失败状态，返回设置后重查。VPN 信任与通知授权分开管理，不在 Extension 中强转 UI context |
+| 同文件 `:127–152` 的 `publish` 和 `:210–234` 的 `cancel(id, label)` 无 Context 参数，普通本应用通知未声明额外 manifest 权限 | 不添加系统级 `NOTIFICATION_CONTROLLER` 或 Android 权限。VPN 模块禁用列表未列 NotificationKit，但这不足以证明 Extension 内发布/取消可用，仍需编译和设备验证 |
+| `api/wantAgent/wantAgentInfo.d.ts:63,75–92` 使用 `actionType`、`actionFlags`；`api/@ohos.app.ability.wantAgent.d.ts:207–225,369–375` 定义本应用 Ability 与 `START_ABILITY` | 候选为 WantAgent 打开本应用 EntryAbility 状态页，使用 `CONSTANT_FLAG`；不采用已废弃 `wantAgentFlags`，点击不自动连接，分别验证冷/热启动 |
+| `api/notification/notificationRequest.d.ts:132–145` 的 `isOngoing`、`isUnremovable` 标为当前不支持；`:168–199` 声明 `tapDismissed` 和 `wantAgent` | `tapDismissed: false` 仅控制点击后保留，不代表用户不可划除或进程死亡后常驻 |
+
+候选实现使用固定通知 ID/label 更新和取消本应用的连接通知。正常停止主动 `cancel(id, label)`；取消通知不等于停止 VPN，`destroy/stop` 也未证明自动清除应用通知。撤销授权、进程死亡时不依赖 `onDestroy` 异步清理，须分别观察系统指示与应用通知残留，并验证重开后的状态校正。通知拒绝、渠道关闭、Extension 发布/取消、冷/热点击、停止/撤销/死亡清理均归 M1-001 真机矩阵，当前为 `NOT RUN`。
 
 ## TUN、保护与 Native 桥接边界
 
@@ -118,7 +132,7 @@ fd 所有权继续采用[架构草案](../architecture.md)中的平台保管原 
 
 ## 必须由 POC 取得的证据
 
-以下均为本项目拟定的验收条件，当前状态为 **NOT RUN**；不是官方能力承诺。详细执行任务由路线图管理。
+以下为本项目拟定的验收条件，不是官方能力承诺。构建、设备结果与未运行项由所属任务维护；详细执行任务由路线图管理。
 
 | POC | 最小可观察结果 | 失败时的决策 |
 | --- | --- | --- |
@@ -151,6 +165,8 @@ fd 所有权继续采用[架构草案](../architecture.md)中的平台保管原 
 - [H10：API26版本号格式调整，页面更新时间2026-08-29](https://developer.huawei.com/consumer/cn/doc/doccenter-release-notes/version-number-26)
 - [H11：工程配置实践，页面更新时间2026-07-28](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-hvigor-compilation-options-customizing-sample)
 - [H12：向26.0.0升级，页面更新时间2026-09-04](https://developer.huawei.com/consumer/en/doc/harmonyos-releases/upgrade-adaptation)
+- [H13：通知授权，正文更新时间2026-09-09](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/notification-enable)
+- [H14：为通知添加行为意图，正文更新时间2026-09-09](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/notification-with-wantagent)
 - [26.0.0 Release入口](https://developer.huawei.com/consumer/cn/doc/harmonyos-releases/overview-2600)
 - [N1：Native 子线程与 UI 主线程通信，页面更新时间2026-09-09](https://developer.huawei.com/consumer/cn/doc/doccenter-capabilities/native_subthread-to-uimain)
 - [N2：NDK线程环境使用问题，页面更新时间2026-08-27](https://developer.huawei.com/consumer/cn/doc/doccenter-dev-faq/faqs-ndk-development-22)
@@ -182,6 +198,8 @@ SDK 路径随安装位置和版本变化；上述记录固定的是核验时的�
 [H10]: https://developer.huawei.com/consumer/cn/doc/doccenter-release-notes/version-number-26
 [H11]: https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-hvigor-compilation-options-customizing-sample
 [H12]: https://developer.huawei.com/consumer/en/doc/harmonyos-releases/upgrade-adaptation
+[H13]: https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/notification-enable
+[H14]: https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/notification-with-wantagent
 [N1]: https://developer.huawei.com/consumer/cn/doc/doccenter-capabilities/native_subthread-to-uimain
 [N2]: https://developer.huawei.com/consumer/cn/doc/doccenter-dev-faq/faqs-ndk-development-22
 [L1]: #本地-sdk-声明

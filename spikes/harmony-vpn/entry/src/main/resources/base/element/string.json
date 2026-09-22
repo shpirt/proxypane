@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "API26 Native bridge experiment"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Observe ArkTS and C++ bridge calls"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "ProxyPane Native Probe"
+    }
+  ]
+}

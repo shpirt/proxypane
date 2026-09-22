@@ -35,7 +35,7 @@
 | --- | --- | --- |
 | `release-branch.go1.24`，`302a5306b6fad2f47196360b82561d1db1f954cf` | `go1.24.5` | 是 1.24 源码快照，不因仓库名含 1.26 而改变版本；不能据此断言远端最新发布仅到此版本 |
 | `release-branch.go1.26`，`3cc00d9c2b8ac231a5432ececa784814cc1eb075` | `go1.26.7` | `src/internal/platform/supported.go` 未列 `openharmony`；不能仅按 Go 版本选择该分支作为移植工具链 |
-| `151`，`957d11845bd3facef7ac2a1334bf77c40745ca4a` | `go1.26.7` | 构建矩阵接受 `openharmony/arm64` 的 `c-archive`、`c-shared`；包含运行时初始化修复；宿主工具链与最小库构建证据见 M1-002，加载及真机行为待验证 |
+| `151`，`957d11845bd3facef7ac2a1334bf77c40745ca4a` | `go1.26.7` | 构建矩阵接受 `openharmony/arm64` 的 `c-archive`、`c-shared`；包含运行时初始化修复。最小构建与真机标量证据见 M1-002，不代表完整运行时或内核通过 |
 | `16`，`cb1e39824e02c129f2311145ddcff08e0158810d` | `go1.26.7` | 同样含移植支持，另有签名工具依赖；与 `151` 互不包含，不能按编号认定其完整替代另一分支 |
 
 对开发候选的检查重点：
@@ -58,11 +58,17 @@ beta 与 [1.14.1 测试配置](https://github.com/SagerNet/sing-box/blob/1ac1a33
 
 [Go 工具链文档](https://go.dev/doc/toolchain) 将 `go` 指令定义为最低版本要求。降低 `go.mod` 数字不能证明语言、标准库、依赖或运行时兼容。移植构建应显式固定工具链，并使用 `GOTOOLCHAIN=local` 防止自动换成不含 OHOS 补丁的标准工具链；同时记录实际可执行文件来源、版本、目标列表和补丁提交，不改全局 Go 配置。
 
-固定 `151` 提交的宿主 bootstrap、最小 `c-shared` 构建及 ELF/ABI 检查已由 [M1-002](../tasks/M1-002-native-core-spike.md) 记录，复现入口见 [Go 探针](../../spikes/native-core/README.md)。库的 SONAME 显式设为 `libppgoprobe.so`，供后续宿主按名称链接；动态依赖仅 `libc.so`，带 `NOW NODELETE` 标志。这些构建证据不包含加载、线程/TLS/GC、网络或稳定性测试，不构成完整的未修复问题清单，亦未选择 sing-box 的发布构建锁。
+上述表格区分源码声明与实测，不构成完整的未修复问题清单。固定 `151` 提交的宿主 bootstrap、最小 `c-shared` 构建及 ELF/ABI 检查已由 [M1-002](../tasks/M1-002-native-core-spike.md) 记录；复现入口见 [Go 探针](../../spikes/native-core/README.md)。首个加载与标量调用结果见[设备证据](../evidence/2026-09-22-native-probes.md)，不覆盖完整线程/TLS/GC、网络或稳定性，也未选择 sing-box 的发布构建锁。
+
+### 最小库与打包边界
+
+2026-09-22 使用 API26 Native SDK 26.0.0.105 的 `llvm-readelf -d` 检查初次生成的最小 Go 库：缺少 `SONAME`，动态依赖仅 `libc.so`，带 `NOW NODELETE` 标志。官方[预构建库指南](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/build-with-ndk-prebuilts)说明 CMake 声明的 `SHARED IMPORTED` 库可打入 HAP，并指出缺少 `SONAME` 可能将主机绝对路径写入消费者的 `DT_NEEDED`，导致设备找不到库。该正文由 DevEco CLI 1.3.0-stable 本地文档 `开发指南/构建NDK工程/在NDK工程中使用预构建库/build-with-ndk-prebuilts` 读取。
+
+SDK 附带 CMake 3.28.2 的 `--help-property IMPORTED_NO_SONAME` 提供相应导入库选项，但只说明可能调整链接方式。本次该选项使消费者按库名链接，却未使当前 Hvigor 将 Go 库打入 HAP，产物检查判为失败。最终方案在 Go 链接时显式设置 `SONAME=libppgoprobe.so`，使用普通 `SHARED IMPORTED`，检查消费者依赖库名、无主机 RPATH/RUNPATH 及 HAP 库清单；命令与结果见 M1-002。`NODELETE` 不能证明 Go 线程、GC 或卸载/重新加载安全；最小标量调用也不能替代运行时压力与会话释放实验。
 
 ## 技术方案与未决问题
 
-首选路径是 ArkTS → Node-API/C++ → 项目版本化 C ABI → 具体实现 adapter → 固定版本内核，返回路径通过线程安全队列。Go 实现接入 cgo/runtime，Rust 实现接入其 FFI/运行时；共同规则和 REST API 不保证相同嵌入 ABI。这是项目设计推断，尚未通过 HarmonyOS 加载验证。sing-box 的 `c-shared` 与 `c-archive` 选择由 [M1-002](../tasks/M1-002-native-core-spike.md) 实测决定；clash-rs 的库加载和平台回调在 M4 独立验证。
+首选路径是 ArkTS → Node-API/C++ → 项目版本化 C ABI → 具体实现 adapter → 固定版本内核，返回路径通过线程安全队列。Go 实现接入 cgo/runtime，Rust 实现接入其 FFI/运行时；共同规则和 REST API 不保证相同嵌入 ABI。这是项目设计方案；最小 Go 标量路径已取证，正式 adapter、异步返回和完整内核尚未验证。sing-box 的 `c-shared` 与 `c-archive` 选择由 [M1-002](../tasks/M1-002-native-core-spike.md) 实测决定；clash-rs 的库加载和平台回调在 M4 独立验证。
 
 - Native ABI：目标 sysroot/libc、动态链接器、TLS、线程、signal、栈与各语言运行时；C++ 能加载 `.so` 不足以证明 Go/Rust 内核可运行。
 - TUN：fd 接口名查询、包格式、读写、MTU、路由覆盖及 IPv6。禁止借用上游 Linux 的 root、netlink、iptables/nftables 流程冒充系统 VPN 集成。

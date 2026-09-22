@@ -26,7 +26,7 @@ REQUIRED = (
     "docs/templates/device-evidence.md",
 )
 IGNORED_DIRS = {
-    ".git", ".hg", ".svn", ".hvigor", ".idea", ".venv", ".pytest_cache",
+    ".git", ".hg", ".svn", ".hvigor", ".cxx", ".probe-inputs", ".idea", ".venv", ".pytest_cache",
     "__pycache__", "node_modules", "oh_modules", "build", "dist", "out",
     "target", "vendor", "venv", "coverage",
 }

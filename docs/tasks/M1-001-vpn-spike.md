@@ -1,6 +1,6 @@
 # M1-001：HarmonyOS 7 / API 26 VPN 真机验证
 
-- 状态：in_progress（工具/模板/VPN声明已核验；工程构建及真机验证尚未开始）
+- 状态：in_progress（最小 Native 工程构建、签名安装及真机标量调用通过；VPN 尚未验证）
 - 负责人：平台验证负责人；评审：独立技术审查
 - 依赖：官方 API 26 SDK/DevEco、可安装测试包的签名、HarmonyOS 7.0 / API 26 手机、测试网络/端点
 - 关联：[架构](../architecture.md)、[平台研究](../research/platform-feasibility.md)、[路线图](../roadmap.md)
@@ -25,7 +25,7 @@
 
 ## 实验准备与观察方法
 
-工具入口、最小 Native C++ 工程方案及接口来源见[平台研究](../research/platform-feasibility.md)。先建立最小 ArkTS→Native 调用，再加入 Extension 和 VPN 操作；未生成工程前不预填构建命令。下列是实验设计，实际执行结果均为 `NOT RUN`。
+工具入口、最小 Native C++ 工程配置及接口来源见[平台研究](../research/platform-feasibility.md)，构建与设备观察步骤见[探针说明](../../spikes/harmony-vpn/README.md)。先验证最小 ArkTS→Native 调用，再加入 Extension 和 VPN 操作。下列是平台实验设计，实际执行结果均为 `NOT RUN`。
 
 | 实验 | 操作与外部观察 | 判定重点 |
 | --- | --- | --- |
@@ -34,7 +34,7 @@
 | 保护范围 | 由 Extension 的合法 context 调用；分别比较 create 前后、已有/新 socket、ArkTS/Native socket，并观察 UI 测试请求 | TCP/UDP、DNS、IPv4/IPv6各自有出口证据；process模式不得未经验证改变 UI 下载出口 |
 | 保护失败与晚完成 | 注入无效 fd、保护拒绝/挂起/超时、取消后晚成功、TSFN队列满/关闭和事件线程延迟 | TSFN入队不等于保护完成；失败路径无受测请求发出；正在保护的 fd 不提前复用；process晚成功副作用须另行收敛 |
 | 停止与生命周期 | 正常停止、destroy失败、撤销授权、页面离开、entry死亡、Extension死亡、切网、服务重建分别执行；连续20次启停观察资源基线 | 原生线程、回调与 fd 释放有证据；无未确认清理却重新启动；强杀结果由外部观察，不要求最终回调 |
-| 通知与恢复 | 观察系统 VPN 指示、应用连接通知、点击回前台及应用重开 | 状态与实际 VPN 一致；不因重开或旧 Want 自动联网 |
+| 通知与恢复 | 分别观察系统 VPN 指示和应用通知；覆盖授权拒绝、渠道关闭、Extension发布/取消、冷/热启动点击、正常停止、设置撤销和进程死亡 | 检查残留与重开后的校正；取消通知不等于停止 VPN；不因点击或旧 Want 自动联网；不承诺不可划除 |
 
 受控 TCP/UDP/DNS 端点为各实验分配无秘密的关联标识，结合服务端接收记录、TUN捕获计数和可用的测试网络观测判断出口。先验证观测工具能看到预期流量，再运行失败对照；仅有“服务端未收到”不足以证明未发包。失败路径的无发送结论限定于实际协议、观测点和测试时间窗。若尚无足够观测能力，该项保留 `NOT RUN` 或明确证据不足，不推断通过。
 
@@ -42,7 +42,7 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 
 ## 验收
 
-- [ ] 最低目标系统可安装并启动原生测试应用；SDK/API/OS build、签名类型可追溯。
+- [x] 最低目标系统可安装并启动原生测试应用；SDK/API/OS build、签名类型可追溯。见[设备证据](../evidence/2026-09-22-native-probes.md)。
 - [ ] 授权与撤销行为有证据，必需权限可用；测试包的可用性与公开分发资格分开记录。
 - [ ] 获取并使用 TUN fd；保护后 socket 的请求到达预期外部端点，保护失败不发送。
 - [ ] fd、网络监听、回调与系统 VPN 在停止/失败时释放；重复 20 次 spike 启停无残留。
@@ -53,19 +53,33 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 
 ## 验证记录
 
-2026-09-22 已完成工具入口、工程模板与 VPN 接口声明核验，并整理实验方案；通知接入及生成后的构建配置仍待核验。版本、命令入口和官方来源统一记录在[平台研究](../research/platform-feasibility.md)。该结果不代表构建或真机验收通过。
+2026-09-22 完成最小 Native 工程构建、签名装机、标量调用及通知接口研究。平台工具版本与官方来源见[平台研究](../research/platform-feasibility.md)。下表 Native-only 基准为 `3a230a2ccb703844490abcb8e96a9082ca00b308` 加 Go 接入前的探针改动；完整源码快照、签名产物及实际 UI 观察见[设备证据](../evidence/2026-09-22-native-probes.md)。VPN 与通知尚未实现。
 
 | 检查 | 结果 | 范围 |
 | --- | --- | --- |
 | `python3 scripts/doctor.py` | exit 0，构建/设备就绪 UNKNOWN | 只读工具盘点；IDE内工具另按研究记录核验 |
-| 内置 Node/Hvigor/ohpm/CMake/clang/BiSheng/hdc 的版本命令，Hvigor help | exit 0 | 已确认入口可执行；未构建应用或查询设备 |
+| 内置 Node/Hvigor/ohpm/CMake/clang/BiSheng/hdc 的版本命令，Hvigor help | exit 0 | 该项仅核验工具入口和版本；设备检查见下 |
 | SDK声明、工程模板及官方资料核验 | 完成 | 已区分明确声明、工程候选方案和待实验语义 |
-| `python3 scripts/check.py`、`git diff --check` | `PASS`：20份Markdown、2份JSON、0错误；无空白格式错误 | 仅仓库文档与格式 |
-| 工程、生命周期与资源边界独立复核 | `PASS` | 核对声明来源、实验方案、完成范围及入库信息必要性 |
-| 工程解析/依赖同步/编译/HAP/签名/真机实验 | `NOT RUN` | 尚未建立实验工程或执行设备操作 |
+| 仓库根：`devecocli create --app-name ProxyPaneVpnSpike --project-path ./spikes/harmony-vpn --bundle-name com.example.proxypane.vpnspike --api-level 26` | `PASS`，exit 0 | 生成 Stage/phone/API26 单 entry 模板；包名仅供实验 |
+| `spikes/harmony-vpn/`：`devecocli build --modules entry --build-mode debug` | 首次 `FAIL`，修正后 `PASS`，exit 0 | 移除探针额外的全局 `-Werror`，避免将 BiSheng 未使用 `--gcc-toolchain` 警告升级为错误；保留 `-Wall -Wextra` 及 SDK 默认检查。ArkTS、Native、HAP 打包完成，未签名 |
+| HAP 内容、`llvm-readelf -h`、`llvm-nm -D` | `PASS` | 包含 `arm64-v8a/libnativeprobe.so` 及 `libc++_shared.so`；探针为 ELF64/AArch64/DYN，注册符号与 Node-API 引用存在；无 VPN Extension |
+| `spikes/harmony-vpn/`：`devecocli check lint` | exit 0，未报告缺陷；覆盖范围未确认 | CLI 摘要 `Files checked: 0`，不据此宣称 ETS lint 已完整覆盖 |
+| Native 源码与产物独立复核 | `PASS`，无阻断问题 | 独立技术审查核对参数/错误、导出/类型/工程配置与包内容；同步标量探针不持有 fd、线程或异步回调 |
+| `devecocli device list/view --format json`，HDC 定向读取系统/API/ABI 参数 | `PASS`，1台实体 phone | 商业 HarmonyOS 7.0.0，完整版本 `7.0.0.107(SP8C00E105R3P3)`；API26 Release，包含 `arm64-v8a`。该项仅确认调试连接及元数据；安装运行见下 |
+| 私有工程副本：`devecocli signature generate --product default`、构建、`devecocli run --skip-build --module entry` | `PASS`，均 exit 0 | 使用实际 debug profile 签名并装机启动；仓库 `signingConfigs` 仍为空，不含签名材料或私有路径 |
+| `python3 scripts/check.py`、`git diff --check`、新增文本与入库内容复核 | `PASS`：23份Markdown、10份JSON、0错误；无空白或敏感内容问题 | 仅仓库文档、JSON、格式及协作信息必要性，不替代 ArkTS/Native 构建 |
+| 真机正常/异常 Native 调用及拒绝后恢复 | `PASS` | 受控重启后依次观察未调用、42、NaN具体异常、溢出具体异常、再次42；详见设备证据 |
+| VPN/通知、TUN/fd/出口保护与生命周期实验 | `NOT RUN` | 尚未实现这些探针，不能由标量调用推断平台行为 |
 
-实验实施后记录源码版本、产物哈希、脱敏证据位置及失败复现；每条验收链接实际结果，未运行保持未勾选。
+构建环境为 DevEco CLI 1.3.0-stable、DevEco 26.0.0.821、API26 SDK 26.0.0.105、Hvigor 6.26.4、BiSheng Mobile CPU STD 205.1.0.B061；实际解析版本与工程 `runtimeOS: HarmonyOS` 一致。构建前在执行环境指定 `DEVECO_CLI_STUDIO_PATH=<DevEcoContents>`；产物和本机日志均不入库。
+
+| 产物（相对 `spikes/harmony-vpn/`） | 字节数 | SHA-256 |
+| --- | --- | --- |
+| `entry/build/default/outputs/default/entry-default-unsigned.hap` | 1400315 | `1ad7a7ca3edb2c5b92226af1c3e96e34ebce4049f0bfefb04531236454041ad9` |
+| HAP 内 `libs/arm64-v8a/libnativeprobe.so` | 7536 | `35a2549cfe767c80eb45392482cc5e9074c853ce25e888ace0df4256bb725f11` |
+
+集成复核确认上述基准包内 `.so` 与对应 `entry/build/default/intermediates/stripped_native_libs/default/arm64-v8a/libnativeprobe.so` 一致。异常观察页面只展示实际消息，不自动判定预期异常通过；平台验证负责人已在设备序列中核对具体异常和拒绝后的正常返回，未将任意异常视为参数拒绝成功。独立审查覆盖源码、配置与产物，完整 VPN 真机验收仍未通过。
 
 ## 风险、阻塞与下一步
 
-风险：授权取消与迟到启动、异步protect死锁/晚成功副作用、fd隐式关闭及复用、UI进程退出导致VPN终止。阻塞尚未实证；工具入口已核验，工程构建和签名/设备条件仍待验证。下一步：按研究方案在 `spikes/harmony-vpn/` 建立最小 Native C++ 工程，确认生成的 SDK/依赖配置并执行实际构建，补核通知 API/权限及 Extension 可用性，再推进签名安装。尚不能向 M1-002 交付已验证的 fd/protect 运行契约。
+风险：授权取消与迟到启动、异步protect死锁/晚成功副作用、fd隐式关闭及复用、UI进程退出导致VPN终止。最小 Native 签名装机和标量调用已通过；下一步加入 Extension、通知和 VPN 实验，通知方案边界见[平台研究](../research/platform-feasibility.md#通知与返回前台)。宿主可承接 M1-002 的 Go 库验证，但尚不能交付已验证的 fd/protect 运行契约。

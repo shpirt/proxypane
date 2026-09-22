@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "Phone entry for the native bridge experiment.",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {
+    "libnativeprobe.so": "file:./src/main/cpp/types/libnativeprobe"
+  }
+}

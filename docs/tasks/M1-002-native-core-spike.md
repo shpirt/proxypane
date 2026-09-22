@@ -1,6 +1,6 @@
 # M1-002：Go 桥接与 sing-box 最小流量
 
-- 状态：in_progress（固定 Go 工具链与最小 c-shared 构建通过；加载、运行时及内核流量尚未验证）
+- 状态：in_progress（固定 Go 工具链、最小 c-shared 与真机标量调用通过；完整运行时及内核流量尚未验证）
 - 负责人：内核验证负责人；评审：独立技术审查
 - 依赖：官方 Native SDK；候选 Go 移植方案；[M1-001](M1-001-vpn-spike.md) 的设备与平台回调证据
 - 关联：[内核研究](../research/core-feasibility.md)、[架构](../architecture.md)、[当前家族与配置决策](../decisions/0003-clash-family-compatibility.md)
@@ -47,10 +47,14 @@
 | 生成头文件、`llvm-readelf -h/-d`、`llvm-nm -D --defined-only`、`go version -m` | `PASS` | ELF64/AArch64/DYN；导出 `int64_t PpGoAdd(int32_t, int32_t)`；SONAME 为 `libppgoprobe.so`，`DT_NEEDED` 仅 `libc.so`，`FLAGS_1` 含 `NOW NODELETE`，不能由此推导卸载/重载安全 |
 | 构建脚本目录保护负例 | `PASS` | 已存在目录被拒且哨兵不变；源 clone 内工作目录被拒且未创建 |
 | Python 语法、`gofmt -d`、新增文件空白检查 | `PASS` | 仅源文件检查，不执行目标库 |
+| 宿主 `build_probe.py --mode go --go-artifacts <GO_BUILD_DIRECTORY>/artifacts` | 首次 `FAIL`，修正后 `PASS` | 初次链接成功但 HAP 缺 Go 库；为 Go 库增加 SONAME 后以普通 CMake IMPORTED 目标打包，HAP 清单检查通过。处理依据见[打包边界](../research/core-feasibility.md#最小库与打包边界) |
+| 宿主 Go → Native-only → Go 模式切换 | `PASS` | 每次显式选模式、clean 后构建。Native-only 包无 Go 库、消费者无 `PpGoAdd`/Go依赖；Go包恢复唯一目标库、未定义调用符号与按库名的依赖；两种模式均无 RPATH/RUNPATH |
+| 宿主输入及模式负例 | `PASS` | 未指定模式、Go缺参数/文件、错误头文件ABI、无效ELF、旧无SONAME库及直接CMake缺模式均被拒绝；无效CLI输入未写入工程状态 |
+| ELF 字符串表边界修正 | 修正前负例暴露缺陷，修正后 `PASS` | 独立审查发现 `DT_STRSZ=0` 仍通过；修正表长度/映射/终止符及关键标签唯一性。有效库通过、13项畸形输入和独立追加3项重复标签负例均被拒绝；只改校验helper，不影响既有有效产物 |
 | 构建脚本及最终 ABI/ELF 独立审查 | `PASS`，无阻断问题 | 独立技术审查核对固定源码、离线环境、目录隔离、ABI 与产物哈希；另执行5个路径拒绝用例，均 exit 2 且未启动构建 |
-| Go 库加载、回调/线程/GC/内存压力、签名安装、sing-box 流量与 c-archive 比较 | `NOT RUN` | 此阶段交付独立库及构建证据；应用宿主和设备验证由后续实验承接 |
-| `python3 scripts/check.py`、`git diff --check` | `PASS`：21份Markdown、2份JSON、0错误；无空白格式错误 | 仅仓库文档与格式 |
-| 独立技术审查 | `PASS`，无阻断问题 | 核对固定源码证据、版本门槛、任务依赖、验收边界及入库信息必要性 |
+| `python3 scripts/check.py`、`git diff --check`、入库内容复核 | `PASS`：23份Markdown、10份JSON、0错误；无空白或敏感内容问题 | 排除 `.cxx`、`.probe-inputs` 生成目录；临时夹具验证生成目录坏JSON被跳过、源码坏JSON仍被拒绝，不代表运行时验收 |
+| Go 宿主签名安装、加载、标量与边界调用 | `PASS` | 同一 API26 真机两轮10项实际结果均符合预期；签名HAP、源码快照、具体值及清理见[设备证据](../evidence/2026-09-22-native-probes.md) |
+| 回调/线程/TLS/GC压力、内存与会话释放、sing-box 流量及 c-archive 比较 | `NOT RUN` | 仅实现同步标量探针，尚未实现完整运行时/会话和网络实验 |
 
 构建固定 `151@957d11845bd3facef7ac2a1334bf77c40745ca4a`，未添加 runtime 补丁；原 clone 只读，导出、缓存与产物隔离。完整复现命令、环境参数及日志位置规则见[构建探针说明](../../spikes/native-core/README.md)。`GOTOOLCHAIN=local`、`GOENV=off`、`GOWORK=off`，不下载模块或修改全局 Go 配置。
 
@@ -61,12 +65,20 @@
 | `artifacts/libppgoprobe.so` | `81e0f616f46b1f32a8b41ea6ce09977c2fe722af431f6873d8144354b465425b` |
 | `artifacts/libppgoprobe.h` | `3d773b101d8b6942d36c139d0a01c4e0e3701a99f506fd8e7145fc27faf701d4` |
 
-实际运行后按[设备模板](../templates/device-evidence.md)记录；每条验收仍需实际运行结果支持。
+最终宿主为显式 Go 模式；构建入口见[宿主说明](../../spikes/harmony-vpn/README.md)，以下为签名前产物，后续签名装机另按[设备证据](../evidence/2026-09-22-native-probes.md)记录：
+
+| 产物（相对 `spikes/harmony-vpn/` 或包内） | SHA-256 |
+| --- | --- |
+| `entry/build/default/outputs/default/entry-default-unsigned.hap` | `18596e2750268154c84e579890e1805aae0eb342ddef5fa41b77e391c6de1557` |
+| 包内 `libs/arm64-v8a/libnativeprobe.so` | `fbea8ef0170ab62e8baa7bd681281b102ee764b4d017f3148242ac935a709aad` |
+| 包内 `libs/arm64-v8a/libppgoprobe.so`（SDK strip 后） | `b4e34a35bf9527e1b8767186a497dc06a579d8bc570578ea59c3db002d98f182` |
+
+设备实验已按[设备证据](../evidence/2026-09-22-native-probes.md)记录。独立技术审查确认首次打包漏库和 ELF 输入边界问题均完成修正及对应复核；未发现本次标量探针范围内的剩余阻断项。完整任务验收仍需运行时、sing-box 与 VPN 证据。
 
 ## 风险、阻塞与下一步
 
-已确认的限制：研究中的 OHOS Go 1.24.5 快照不满足 sing-box 候选的根模块版本要求；1.26 移植候选已完成最小构建，尚无本阶段交付的加载或运行证据；不同候选包含不同运行时和签名补丁。维护主体、发布状态及未修复问题清单仍待外部资料与复现核验。不能因平台 C++ 验证成功而放行 Go/sing-box 集成。
+已确认的限制：研究中的 OHOS Go 1.24.5 快照不满足 sing-box 候选的根模块版本要求；1.26 移植候选已在商业 HarmonyOS 完成最小加载与标量调用，完整线程、GC、回调及会话行为未验证。不同候选包含不同运行时和签名补丁，维护主体、发布状态及未修复问题清单仍待外部资料与复现核验。不能因最小 Go 库可运行而认定 sing-box 可运行。
 
-M1-002 的工具链与最小运行时验证与 M1-001 同等优先推进。M1-001 的 ArkTS/C++ 平台实验、M1-004 的独立协议研究可以继续；系统 VPN 数据路径仍依赖 M1-001 对应实测结果。完整运行时与数据路径未验证前，M1 整体 Go 结论及依赖真实内核行为的工程实现保持未通过；当前不据此提前判定项目 No-go。
+M1-002 的最小运行时验证与 M1-001 同等优先推进。M1-001 的 ArkTS/C++ 平台实验、M1-004 的独立协议研究可以继续；系统 VPN 数据路径仍依赖 M1-001 对应实测结果。运行时与完整数据路径未验证前，M1 整体 Go 结论及依赖真实内核行为的工程实现保持未通过；当前不据此提前判定项目 No-go。
 
-下一步：将已构建的最小 Go 库接入 M1-001 Native 宿主，以生成头文件为准验证加载和标量调用。通过初始化、回调、线程/GC 与启停实验后，再固定并构建 sing-box 的所需能力集合。记录失败复现、已有修复及维护成本；已核验的 1.24 快照仅可用于问题对照，不作为当前候选的可用集成基线。
+下一步：在已通过标量调用的宿主增加跨线程回调、GC/内存压力及会话启停实验，明确所有权和失败清理。通过运行时验证后，再固定并构建 sing-box 的所需能力集合。记录失败复现、已有修复及维护成本；已核验的 1.24 快照仅可用于问题对照，不作为当前候选的可用集成基线。
