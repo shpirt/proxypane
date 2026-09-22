@@ -1,0 +1,112 @@
+# HarmonyOS 平台可行性
+
+核验日期：2026-09-22。当前目标为商业 HarmonyOS 7.0 / API 26，手机优先，公众发行；先 sing-box，后 Clash 兼容家族（包括 mihomo、clash-rs 等）。HarmonyOS 6不再是硬性要求，旧API20调查仅作版本比较。本文不代表应用已经构建、联网或获准上架。
+
+## 立项判断
+
+**具备开展原生 VPN 客户端 POC 的官方 API 基础；各内核原生移植、后台持续运行和公众发行资格仍需分别取得证据。** 推荐以 ArkTS/ArkUI、Stage 模型和 VpnExtensionAbility 承载应用及 VPN 生命周期，使用 Node-API/C ABI 对接内核。此技术组合是项目方案，不是华为对 sing-box、mihomo 或 clash-rs 的兼容认证。下文 Go 调查针对首个 sing-box 实现，不能替代其他语言实现的运行验证。
+
+HarmonyOS、OpenHarmony 和 Android 分别核验。OpenHarmony 示例可以帮助理解接口，不能证明相同二进制、系统调用、签名或商店规则适用于商业 HarmonyOS。不得把 `GOOS=android` 或 `GOOS=linux` 直接写成已经验证的 HarmonyOS 构建命令。
+
+## 已核实事实
+
+| 项目 | 官方证据与适用边界 | 对本项目的影响 |
+| --- | --- | --- |
+| 版本基线 | 华为2026年8月月刊明确 HarmonyOS 7 对应 API26，配套26.0.0 Release；核验的ETS SDK为API26、26.0.0.105 Release。[H9]、[L1] | 当前选择API26开发基线；完整构建和真机兼容性仍待验证。 |
+| 原生 VPN | 平台提供虚拟网卡及路由配置，隧道协议由应用实现。[H3] | 平台层管理 VPN，内核处理代理协议与数据。 |
+| 授权与界面 | 指南要求 INTERNET 权限；首次连接有系统信任弹窗，并要求应用提供启停控件及连接通知。[H3] | 授权、拒绝、通知及回到应用均纳入首版流程。 |
+| TUN 与 socket | `create(config)` 返回虚拟网卡 fd；异步 `protect(socketFd)` 使指定 socket 通过物理网络收发。[H4] | 桥接层必须区分 TUN fd 与出站 socket fd，验证保护完成后才发包。 |
+| 生命周期 | 指南说明调用启动接口的应用进程退出、或VPN服务进程销毁时，系统会停止VPN。[H3] | 分别验证启动方退出与VPN服务销毁后的停止行为；其他Ability是否连带终止须另取真机证据，不承诺退出后保活。 |
+| 模型及设备 | VPN API使用Stage模型；手机create/protect标记为12+；模块还有引用限制。[H4] | API26覆盖声明起始版本，设备syscap/签名/实际行为仍须验证。 |
+| 启动/授权/保护 | 首次Want.parameters与protectProcessNet自API22；createVpnObserver及授权回调自26.0.0。[L3] | 可用于新基线；回调只在用户操作弹窗时通知，进程保护范围与有效期待实测。 |
+| VPN IPC入口 | API26 SDK的VpnExtensionAbility只有context/onCreate/onDestroy，NetworkKit重导出同一类型；startVpnExtensionAbility返回Promise<void>。[L2]、[L3] | 未发现onConnect/onDisconnect或返回RemoteObject的VPN专用连接入口，不能据普通服务API承诺直连RPC。 |
+| 其他服务连接 | API26 UIAbilityContext的connectServiceExtensionAbility面向ServiceExtensionAbility；connectAppServiceExtensionAbility限PC/2-in-1。[L4] | 后者不适合作为手机VPN的IPC替代；前者未证实可连接VPN类型。 |
+| 本地socket | API26 SDK公开LocalSocket客户端/服务端构造，起始版本API11。[L5] | 可作为首个IPC POC；Extension可用性、私有路径/鉴权与清理尚未验证。 |
+| IPv6 | `isIPv6Accepted` 默认为 false；启用时还须配置 IPv6 地址。[H4] | 默认值不等于已验证防泄漏策略；双栈需单独验收。 |
+| ArkTS 与 Native | 华为 Node-API 官方机制支持 ArkTS/JS 与 C/C++ 交互及 Native 模块加载。[H5] | C/C++ 桥接有官方基础；跨线程回调和资源释放仍需实现验证。 |
+| Go 目标 | Go 官方目标系统列表没有 HarmonyOS/ohos。[G1] | Go 内核需要明确移植工具链、补丁与维护责任；普通交叉编译成功不足以证明运行兼容。 |
+
+`VpnExtensionAbility` 的模块限制包括联系人、位置、音频、相机及若干电话模块；不应把整个 UI 依赖树直接导入扩展。[H4]
+
+设计采用不对称失败模型：覆盖entry主进程死亡导致其他Ability连带终止，以及VPN Extension独立终止的场景；具体终止范围、原因及回收结果由API26真机验证，尚不能据上述指南断言所有Ability均被终止。页面销毁、进入后台、IPC退订不与进程被杀等同；不能要求强杀时onDestroy/finally一定执行。
+
+API26接口结论依据该版本官方SDK的ETS/JS声明、NetworkKit导出和UIAbilityContext；HarmonyOS7与API26对应关系依据官方月刊。部分公开API网页无法完整读取，SDK声明核验不能替代应用编译或设备实验。
+
+华为指南仍描述单个 VPN 服务；API 20 的 `generateVpnId` 又提供多 VPN 能力，且注明仅支持 IPv4。[H3]、[H4] 两处措辞不能直接合并为“所有应用可并行建立任意 VPN”。本项目仅创建一个会话，遇已有 VPN 时给出明确结果；跨应用冲突由真机验证。
+
+## 公众发行证据边界
+
+华为公开流程要求开发者账号实名认证，通过 AGC 提交软件包并接受审核；正式发布前还需测试、应用基本信息、隐私声明及适用资质。官方提交页提及备案或软件著作权等资质示例，并链接具体审核要求。[H6]、[H7]
+
+尚未取得“面向公众的通用 sing-box/Clash 家族代理客户端”在目标地区、主体类型及商业模式下获准上架的具体官方结论。**VPN API 对三方开放不等于该产品已经满足发行资格。** 未发现须为普通 `vpnExtension` 流程额外申请 MANAGE_VPN 的依据，不应先行加入系统级权限。
+
+发行前需要保留以下可审查结果：
+
+- 明确发布主体、目标地区、应用分类、服务边界及所需资质，依据当期 AGC 规则核验；不预先推断具体许可必需或必然豁免。
+- 核对最终安装包每项权限与开放能力；若实际使用 ACL 受限权限，单独获得对应审批证据。
+- 核验公开发行签名、隐私材料、内核许可证和源码履约方案；平台研究不替代内核许可分析。
+- 使用最终版本开展发行验证，不能用开发机安装成功或调试签名作为上架证据。华为自动签名文档明确区分调试与上架时的受限权限审核。[H8]
+
+## 必须由 POC 取得的证据
+
+以下均为本项目拟定的验收条件，当前状态为 **NOT RUN**；不是官方能力承诺。详细执行任务由路线图管理。
+
+| POC | 最小可观察结果 | 失败时的决策 |
+| --- | --- | --- |
+| 工程与签名 | 固定DevEco/API26 SDK/ABI；构建HAP并安装到HarmonyOS7手机；记录产物摘要和系统完整版本。 | 修正工具链或收窄支持矩阵，不生成虚假“可运行”骨架。 |
+| 授权与 VPN | 首次同意、拒绝、取消及再次连接；系统 VPN 状态与应用状态一致；建立后读取到受控测试流量，停止后路由恢复。 | 查明签名、权限、设备或接口限制。 |
+| Native fd 桥接 | 验证 TUN fd 在实际进程中的归属、读写、阻塞模式和关闭责任；验证 Native/Go 创建的 TCP、UDP socket 可被保护且无循环转发。 | 调整桥接/进程方案；不能只传一个 fd 数值假定跨进程有效。 |
+| Go 运行时 | 锁定移植工具链与补丁；加载最小 Go 库；验证线程、回调、定时器、DNS、TCP/UDP、取消及关闭；随后加载 sing-box 跑通受控代理。 | 将不兼容项列为内核适配工作；不得用 C++ 示例成功代替 Go 成功。 |
+| 网络正确性 | IPv4/IPv6、DNS、代理服务器域名引导解析、直连规则和已有 VPN 冲突有外部抓包/服务端观测；无法支持的路径明确报错。 | 阻止静默绕过；确定首版的 IPv6 支持或限制策略。 |
+| 生命周期 | 前后台/锁屏/切网、用户停止、仅IPC中断、Extension单独死亡、entry主进程连带终止分别测试；入口死亡后的资源由外部观察。 | 重开只恢复配置，不自动重放启动；不承诺进程分离带来保活。 |
+| 资源释放 | 连续启停与失败注入后检查 fd、线程、回调和 VPN 会话；迟到回调不得把已停止会话显示为连接成功。 | 明确各层所有权并修复；进入稳定性测试前清除泄漏。 |
+
+出口保护先验证protectProcessNet是否覆盖Extension内Native内核、是否影响UI下载、已有/新socket与切网/重启后的有效期；文档没有精确PID/UID范围或配对unprotect，不能自行推断。如果不满足要求，则选择已验证的逐socket模式，仍不能阻塞ArkTS主线程等待同线程Promise。进程保护成功回执与真实流量绕过VPN的证据分开记录。
+
+控制通道的请求/事件/快照、epoch和失败恢复在立项时确定，LocalSocket及bootstrap实际行为由 [M1-004](../tasks/M1-004-ipc-spike.md) 固定。API26提供首次Want参数，但它不等于持久IPC；系统重建Extension时不能自动消费旧连接意图。
+
+## 原始来源
+
+下列均为官方 primary sources。华为 VPN 指南与 API 页面通过浏览器读取实际正文；搜索接口对这些动态页面有空正文/超时，未以第三方镜像替代最终事实来源。页面展示覆盖多个 API 版本，必须按接口起始版本阅读。
+
+- [H1：华为 2025 年 6 月开发者月刊，API 20 对应关系](https://developer.huawei.com/consumer/cn/monthly/202506)
+- [H2：华为 2025 年 9 月开发者月刊，6.0.0(20) Release](https://developer.huawei.com/consumer/cn/monthly/202509)
+- [H3：连接 VPN，正文更新时间 2026-09-09](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/net-vpnextension)
+- [H4：@ohos.net.vpnExtension，正文更新时间 2026-09-09](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/js-apis-net-vpnextension)
+- [H5：Node-API 跨语言调用，正文更新时间 2026-08-18](https://developer.huawei.com/consumer/cn/doc/doccenter-games/games-universal-using-napi-interaction-0000002411166425)
+- [H6：提交 HarmonyOS 应用](https://developer.huawei.com/consumer/cn/app/submit)
+- [H7：在应用市场分发](https://developer.huawei.com/consumer/cn/appgallery/devstart/)
+- [H8：自动签名，正文更新时间 2026-08-29](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-signing-auto)
+- [G1：Go 官方目标系统与架构列表](https://go.dev/doc/install/source#environment)
+- [H9：HarmonyOS 7 / API26对应及正式发布](https://developer.huawei.com/consumer/cn/monthly/202608)
+- [26.0.0 Release入口](https://developer.huawei.com/consumer/cn/doc/harmonyos-releases/overview-2600)
+
+## 本地 SDK 声明
+
+L1–L5 来自 2026-09-22 读取的官方 API 26 / ETS 26.0.0.105 Release SDK。以下位置相对于该版本的 ETS SDK 根目录（包含 `oh-uni-package.json` 与 `api/`），从 DevEco 的 SDK 管理位置定位，不要求固定安装路径。行号仅定位该版本声明，不是后续版本承诺。
+
+| 来源 | 声明 | ETS SDK 内相对位置 |
+| --- | --- | --- |
+| L1 | ETS SDK 元数据 | `oh-uni-package.json` |
+| L2 | VpnExtensionAbility | `api/@ohos.app.ability.VpnExtensionAbility.d.ts:31` |
+| L3 | VPN 管理、观察器与保护接口 | `api/@ohos.net.vpnExtension.d.ts:76` |
+| L4 | UIAbilityContext 服务连接 | `api/application/UIAbilityContext.d.ts:685` |
+| L5 | LocalSocket 构造声明 | `api/@ohos.net.socket.d.ts:125` |
+
+SDK 路径随安装位置和版本变化；上述记录固定的是核验时的版本，不是可复现构建锁。旧 HarmonyOS 6 / API 20 对应关系仍可查 H1/H2，但不再作为本项目最低版本。
+
+[H1]: https://developer.huawei.com/consumer/cn/monthly/202506
+[H2]: https://developer.huawei.com/consumer/cn/monthly/202509
+[H3]: https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/net-vpnextension
+[H4]: https://developer.huawei.com/consumer/cn/doc/harmonyos-references/js-apis-net-vpnextension
+[H5]: https://developer.huawei.com/consumer/cn/doc/doccenter-games/games-universal-using-napi-interaction-0000002411166425
+[H6]: https://developer.huawei.com/consumer/cn/app/submit
+[H7]: https://developer.huawei.com/consumer/cn/appgallery/devstart/
+[H8]: https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-signing-auto
+[G1]: https://go.dev/doc/install/source#environment
+[H9]: https://developer.huawei.com/consumer/cn/monthly/202608
+[L1]: #本地-sdk-声明
+[L2]: #本地-sdk-声明
+[L3]: #本地-sdk-声明
+[L4]: #本地-sdk-声明
+[L5]: #本地-sdk-声明

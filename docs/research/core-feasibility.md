@@ -1,0 +1,37 @@
+# 内核可行性与选型依据
+
+核验日期：2026-09-22。本页的上游链接指向当日读取的移动分支，仅用于研究；正式构建必须换成固定 commit。尚未下载、修改或编译任一内核。
+
+选型按家族与具体实现分开：sing-box 为首个接入目标，Clash 兼容家族初始覆盖 mihomo、clash-rs，后续衍生品通过相同流程扩展。具体声明见 [ADR 0003](../decisions/0003-clash-family-compatibility.md)。
+
+## 已核验事实
+
+| 事实 | 对本项目的影响 | 一手依据 |
+| --- | --- | --- |
+| sing-box 的 libbox 有平台 TUN、出站 socket 控制、网络监听等接口 | 可作为适配器接入点；接口存在不等于已支持 HarmonyOS | [PlatformInterface](https://raw.githubusercontent.com/SagerNet/sing-box/testing/experimental/libbox/platform.go) |
+| libbox 的 TUN 路径会查询接口名并复制 fd | 必须验证 HarmonyOS 的 ioctl/接口名和 dup 行为，显式分配关闭责任 | [service.go](https://raw.githubusercontent.com/SagerNet/sing-box/testing/experimental/libbox/service.go) |
+| mihomo 的 TUN listener 接受 FileDescriptor，并传入底层 TUN 创建流程 | 可以研究接入系统提供的 fd；网络监控、路由和 socket 保护仍需独立适配 | [server.go](https://raw.githubusercontent.com/MetaCubeX/mihomo/Meta/listener/sing_tun/server.go) |
+| clash-rs 的官方仓库为 Watfaq/clash-rs，使用 Rust/Cargo，包含 clash-lib 与 clash-ffi | 统一 ABI 不应限定 Go；原生工具链独立核验 | [Cargo.toml](https://github.com/Watfaq/clash-rs/blob/master/Cargo.toml) |
+| clash-rs 定义 Clash 风格规则/策略组/provider 配置，并提供面向 mihomo 行为的 compatibility 模式 | 可提取公共配置和规则子集，不能认定全量等价 | [配置定义](https://raw.githubusercontent.com/Watfaq/clash-rs/master/clash-lib/src/config/def.rs)、[README](https://raw.githubusercontent.com/Watfaq/clash-rs/master/README.md) |
+| clash-rs API 路由有 configs、rules、proxies、providers、connections 等资源 | 逐操作验证请求/返回/错误/事件；路由存在不代表完整兼容 | [API runner](https://raw.githubusercontent.com/Watfaq/clash-rs/master/clash-lib/src/app/api/runner.rs) |
+| clash-ffi 有启动、关闭、字符串释放入口，可构建 staticlib/cdylib；TUN 有 Unix fd 接入路径 | 可调查 Rust 嵌入与系统 TUN；内存所有权、socket 保护、线程及 HarmonyOS 运行仍未验证 | [FFI 源码](https://raw.githubusercontent.com/Watfaq/clash-rs/master/clash-ffi/src/lib.rs)、[FFI Cargo](https://raw.githubusercontent.com/Watfaq/clash-rs/master/clash-ffi/Cargo.toml)、[TUN 实现](https://raw.githubusercontent.com/Watfaq/clash-rs/master/clash-lib/src/proxy/tun/inbound.rs) |
+| Go 官方列出的目标系统未包含 HarmonyOS | 不能假定 `GOOS=harmonyos` 或 Android 产物可直接使用；移植工具链须验证 | [Go 官方安装/源码文档](https://go.dev/doc/install/source) |
+| sing-box 声明 GPLv3-or-later，并有命名/关联限制文本；mihomo LICENSE 为 GPLv3 文本 | 发布前逐项核验完整授权、依赖和分发材料；当前不为本项目擅自选择 MIT/闭源许可证 | [sing-box LICENSE](https://raw.githubusercontent.com/SagerNet/sing-box/testing/LICENSE)、[mihomo LICENSE](https://raw.githubusercontent.com/MetaCubeX/mihomo/Meta/LICENSE) |
+
+工具链观察：2026-09-22 执行 `go version` 得到 `go1.26.5 darwin/arm64`；`go tool dist list` 未列出 `harmonyos` 或 `ohos`。这只说明当前标准工具链的目标列表，不排除需要单独核验的移植方案。
+
+## 技术方案与未决问题
+
+首选路径是 ArkTS → Node-API/C++ → 项目版本化 C ABI → 具体实现 adapter → 固定版本内核，返回路径通过线程安全队列。Go 实现接入 cgo/runtime，Rust 实现接入其 FFI/运行时；共同规则和 REST API 不保证相同嵌入 ABI。这是项目设计推断，尚未通过 HarmonyOS 加载验证。sing-box 的 `c-shared` 与 `c-archive` 选择由 [M1-002](../tasks/M1-002-native-core-spike.md) 实测决定；clash-rs 的库加载和平台回调在 M4 独立验证。
+
+- Native ABI：目标 sysroot/libc、动态链接器、TLS、线程、signal、栈与各语言运行时；C++ 能加载 `.so` 不足以证明 Go/Rust 内核可运行。
+- TUN：fd 接口名查询、包格式、读写、MTU、路由覆盖及 IPv6。禁止借用上游 Linux 的 root、netlink、iptables/nftables 流程冒充系统 VPN 集成。
+- 出口保护：TCP/UDP、DNS bootstrap、探测、远程规则/provider都必须由平台选定的进程或socket策略覆盖；先验证API26进程保护的范围/有效期，再决定是否需要逐拨号回调。
+- 生命周期：关闭并重新创建内核对象是否受上游进程全局状态或语言运行时影响；释放后不再收到回调，网络切换不回流VPN。强杀Extension或entry主进程不依赖内核close回调，重建服务不得重用旧epoch/保护结果。
+- 配置：仅接受验证过的原生配置与平台能力组合，具体协议/传输覆盖建立版本化测试清单，不宣称全量兼容。
+
+## 固定版本与发布材料
+
+[cores.json](../../config/cores.json) 目前只记录候选来源。M1 为 sing-box 选稳定候选并固定 commit、源码校验和、Go modules 锁、补丁及工具链；M4 对 mihomo、clash-rs 分别固定其依赖锁和工具链，同时生成规则/控制 API 兼容矩阵。clash-rs 的完整许可与传递依赖审查仍为 pending，不能继承其他 Clash 实现的许可结论。研究过开发分支不等于选择它作为发布版本。
+
+公开发布前审查内核、桥接、修改与全部依赖的授权条件，生成第三方声明、SBOM 和与二进制一致的对应源码/构建材料，并落实应用品牌避免误示上游官方关联。链接或适配器隔离本身不构成免除许可证义务的结论。正式项目许可、源码发布地点和商店条款适配由发布负责人在 M1 决策、M5 复核。

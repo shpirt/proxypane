@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "status": "candidates-not-a-build-lock",
+  "cores": [
+    {
+      "id": "sing-box",
+      "familyId": "sing-box",
+      "implementationLanguage": "go",
+      "upstream": "https://github.com/SagerNet/sing-box",
+      "revision": null,
+      "version": null,
+      "sourceSha256": null,
+      "patchSet": null,
+      "licenseReview": "pending",
+      "harmonyValidation": "pending"
+    },
+    {
+      "id": "mihomo",
+      "familyId": "clash",
+      "implementationLanguage": "go",
+      "upstream": "https://github.com/MetaCubeX/mihomo",
+      "revision": null,
+      "version": null,
+      "sourceSha256": null,
+      "patchSet": null,
+      "licenseReview": "pending",
+      "harmonyValidation": "pending"
+    },
+    {
+      "id": "clash-rs",
+      "familyId": "clash",
+      "implementationLanguage": "rust",
+      "upstream": "https://github.com/Watfaq/clash-rs",
+      "revision": null,
+      "version": null,
+      "sourceSha256": null,
+      "patchSet": null,
+      "licenseReview": "pending",
+      "harmonyValidation": "pending"
+    }
+  ]
+}

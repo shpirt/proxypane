@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Read-only checks for the project initiation documents and JSON files."""
+
+import argparse
+import html
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from urllib.parse import unquote, urlsplit
+
+
+REQUIRED = (
+    "README.md",
+    "AGENTS.md",
+    "docs/project-charter.md",
+    "docs/architecture.md",
+    "docs/roadmap.md",
+    "docs/status.md",
+    "docs/agent-workflow.md",
+    "docs/testing.md",
+    "docs/research/platform-feasibility.md",
+    "docs/research/core-feasibility.md",
+    "docs/templates/task.md",
+    "docs/templates/device-evidence.md",
+)
+IGNORED_DIRS = {
+    ".git", ".hg", ".svn", ".hvigor", ".idea", ".venv", ".pytest_cache",
+    "__pycache__", "node_modules", "oh_modules", "build", "dist", "out",
+    "target", "vendor", "venv", "coverage",
+}
+CONFLICT = re.compile(r"^(?:(?:<{7}|>{7}|\|{7})(?: .*)?|={7})$")
+
+
+def source_files(root):
+    """Prune generated/dependency directories and never follow symlinks."""
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        dirs[:] = sorted(
+            name for name in dirs
+            if name not in IGNORED_DIRS
+            and not (Path(directory) / name).is_symlink()
+        )
+        for name in sorted(files):
+            path = Path(directory) / name
+            if not path.is_symlink() and path.suffix.lower() in {".md", ".json"}:
+                yield path
+
+
+def prose_lines(document):
+    """Skip fenced/indented code and inline code, preserving line numbers."""
+    fence_char, fence_size = None, 0
+    for number, line in enumerate(document.splitlines(), 1):
+        fence = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence_char:
+            if (fence and fence[1][0] == fence_char
+                    and len(fence[1]) >= fence_size and not fence[2].strip()):
+                fence_char = None
+            continue
+        if fence:
+            fence_char, fence_size = fence[1][0], len(fence[1])
+            continue
+        if line.startswith(("    ", "\t")):
+            continue
+        yield number, re.sub(r"(`+).*?\1", "", line)
+
+
+def destination(text):
+    """Read a Markdown destination, including balanced/escaped parentheses."""
+    text = text.lstrip()
+    if text.startswith("<"):
+        end = text.find(">", 1)
+        return text[1:end] if end >= 0 else None
+    result, depth, index = [], 0, 0
+    while index < len(text):
+        char = text[index]
+        if char == "\\" and index + 1 < len(text):
+            result.append(text[index:index + 2])
+            index += 2
+            continue
+        if char.isspace() or (char == ")" and depth == 0):
+            break
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        result.append(char)
+        index += 1
+    return "".join(result)
+
+
+def relative_links(document):
+    for number, line in prose_lines(document):
+        # Inline links/images and reference definitions. Reference uses share
+        # their definition's destination, which is checked once here.
+        for match in re.finditer(r"(?<!\\)\]\(", line):
+            yield number, destination(line[match.end():])
+        reference = re.match(r"^ {0,3}\[[^\]]+\]:\s*(.*)$", line)
+        if reference:
+            yield number, destination(reference[1])
+
+
+def local_path(target):
+    if not target:
+        return None
+    target = html.unescape(re.sub(r"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])", r"\1", target))
+    if target.startswith(("#", "/", "~")) or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", target):
+        return None
+    return unquote(urlsplit(target).path) or None
+
+
+def reject_constant(value):
+    raise ValueError("non-JSON numeric constant: " + value)
+
+
+def check(root):
+    errors, markdown_count, json_count = [], 0, 0
+    for name in REQUIRED:
+        if not (root / name).is_file():
+            errors.append(f"{name}: required document is missing")
+    for path in source_files(root):
+        name = path.relative_to(root).as_posix()
+        try:
+            document = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as error:
+            errors.append(f"{name}: cannot read UTF-8 text ({error})")
+            continue
+        if path.suffix.lower() == ".json":
+            json_count += 1
+            try:
+                json.loads(document, parse_constant=reject_constant)
+            except (ValueError, RecursionError) as error:
+                errors.append(f"{name}: invalid JSON ({error})")
+            continue
+        markdown_count += 1
+        if not document.endswith("\n"):
+            errors.append(f"{name}: document must end with a newline")
+        for number, line in enumerate(document.splitlines(), 1):
+            if CONFLICT.fullmatch(line):
+                errors.append(f"{name}:{number}: merge conflict marker")
+        for number, target in relative_links(document):
+            try:
+                relative = local_path(target)
+                if relative and not (path.parent / relative).exists():
+                    errors.append(f"{name}:{number}: missing local link target: {target}")
+            except (OSError, ValueError) as error:
+                errors.append(f"{name}:{number}: invalid local link ({error})")
+    for error in errors:
+        print("ERROR " + error, file=sys.stderr)
+    print(f"{'FAIL' if errors else 'PASS'}: {markdown_count} Markdown files, "
+          f"{json_count} JSON files, {len(errors)} errors.")
+    print("Scope: documentation and JSON syntax only; no HarmonyOS build or device validation.")
+    return 1 if errors else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Read-only project checks: required documents, Markdown local "
+        "link destinations/newlines/conflict markers, and strict JSON syntax.",
+        epilog="Skips generated/dependency directories, symlinks, Markdown code "
+        "blocks/spans, external URLs, absolute paths and anchors. Does not fetch "
+        "remote URLs, validate anchor names, build native code or modify files.",
+    )
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent,
+                        help="repository directory (default: parent of scripts/)")
+    args = parser.parse_args()
+    root = args.root.resolve()
+    if not root.is_dir():
+        parser.error("--root must be an existing directory")
+    return check(root)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
