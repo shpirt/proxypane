@@ -1,6 +1,6 @@
 # 内核可行性与选型依据
 
-核验日期：2026-09-22。本页的上游链接指向当日读取的移动分支，仅用于研究；正式构建必须换成固定 commit。尚未下载、修改或编译任一内核。
+核验日期：2026-09-22。本页保留早期接口研究的移动分支链接，并补充工具链研究的固定提交；均不等于发布构建锁。已读取公开源码与 Git 对象，尚未修改、编译或加载任一内核。
 
 选型按家族与具体实现分开：sing-box 为首个接入目标，Clash 兼容家族初始覆盖 mihomo、clash-rs，后续衍生品通过相同流程扩展。具体声明见 [ADR 0003](../decisions/0003-clash-family-compatibility.md)。
 
@@ -19,6 +19,46 @@
 | sing-box 声明 GPLv3-or-later，并有命名/关联限制文本；mihomo LICENSE 为 GPLv3 文本 | 发布前逐项核验完整授权、依赖和分发材料；当前不为本项目擅自选择 MIT/闭源许可证 | [sing-box LICENSE](https://raw.githubusercontent.com/SagerNet/sing-box/testing/LICENSE)、[mihomo LICENSE](https://raw.githubusercontent.com/MetaCubeX/mihomo/Meta/LICENSE) |
 
 工具链观察：2026-09-22 执行 `go version` 得到 `go1.26.5 darwin/arm64`；`go tool dist list` 未列出 `harmonyos` 或 `ohos`。这只说明当前标准工具链的目标列表，不排除需要单独核验的移植方案。
+
+## OHOS Go 来源与版本约束
+
+以下来源按发布线和开发线跟踪。表中的维护主体及发布定位作为待外部复核的来源信息登记；本次 AtomGit 页面不可读取，未独立核验维护者身份、Release 元数据或发布包。源码结论来自已取得的固定 Git 对象，不由仓库名称推导商业 HarmonyOS 手机支持或稳定性。
+
+| 来源定位（待外部复核） | 仓库 | 本项目用途 |
+| --- | --- | --- |
+| 华为官方已发布的 OHOS Go 仓库 | [openharmony-sig/ohos_golang_go](https://atomgit.com/openharmony-sig/ohos_golang_go) | 跟踪发布版本、适配补丁、问题与后续修复；发行状态仍须对照原仓库元数据 |
+| 华为开发者推进中的 Go 1.26 移植仓库 | [LuJingl30079059/1.26_ohos_golang_go](https://atomgit.com/LuJingl30079059/1.26_ohos_golang_go) | 跟踪开发候选及补丁关系，作为 M1-002 的工具链验证来源 |
+
+下表为 1.26 移植仓库中已核验的源码快照；分支名仅用于定位，复现使用完整提交。
+
+| 分支与提交 | `VERSION` | 已核验边界 |
+| --- | --- | --- |
+| `release-branch.go1.24`，`302a5306b6fad2f47196360b82561d1db1f954cf` | `go1.24.5` | 是 1.24 源码快照，不因仓库名含 1.26 而改变版本；不能据此断言远端最新发布仅到此版本 |
+| `release-branch.go1.26`，`3cc00d9c2b8ac231a5432ececa784814cc1eb075` | `go1.26.7` | `src/internal/platform/supported.go` 未列 `openharmony`；不能仅按 Go 版本选择该分支作为移植工具链 |
+| `151`，`957d11845bd3facef7ac2a1334bf77c40745ca4a` | `go1.26.7` | 构建矩阵接受 `openharmony/arm64` 的 `c-archive`、`c-shared`；包含运行时初始化修复，尚无本项目构建或真机结果 |
+| `16`，`cb1e39824e02c129f2311145ddcff08e0158810d` | `go1.26.7` | 同样含移植支持，另有签名工具依赖；与 `151` 互不包含，不能按编号认定其完整替代另一分支 |
+
+对开发候选的检查重点：
+
+- `151` 的 `src/internal/platform/supported.go:164–178` 声明上述库构建模式；声明与相关测试代码存在不等于测试已通过。
+- 共同历史包含 musl 下缺少 argv/envp 的启动修复、动态 TLS 及 TLS 栈保护补丁；`957d11845b` 的 `src/runtime/proc.go:802–820` 再调整早期环境变量读取，避免在内存分配器初始化前分配。历史提交中的缺陷说明不能直接当作当前未修复清单；仍需按目标提交复现并核对后续修复。
+- `16` 的 `src/make.bash:196` 调用 `binary-sign-tool`；`src/cmd/go/internal/work/exec.go:1666–1702` 对 ELF 可执行文件和共享对象（ET_EXEC/ET_DYN）执行签名，找不到工具返回错误，函数未按目标 GOOS 限定。其宿主环境与签名依赖须先核验，不能直接认定适用于 macOS 交叉编译。
+
+sing-box 的根模块最低版本与上游构建所选版本分别记录：
+
+| 研究对象 | 根 `go.mod` | 上游构建配置 |
+| --- | --- | --- |
+| `v1.14.0-beta.17`，`c82b9b8dc92e1495968a1e0835644e4ad6fc303b` | `go 1.25.5` | 发布及 libbox 构建采用 `1.26.6`；这是预发布研究快照 |
+| `v1.14.1`，`1ac1a339cb1223e9c70eae14c44411c75033c02d` | `go 1.25.5` | 发布及 libbox 构建采用 `1.26.8`；已发布稳定版本对照，未选作本项目构建锁 |
+| `v1.13.21`，`628cb31ffa79cffffd34c2f9cde6cae044e4fc12` | `go 1.24.7` | 仅作较旧版本门槛对照，不据此推荐降级或认定 OHOS 兼容 |
+
+依据为固定提交的 [beta go.mod](https://github.com/SagerNet/sing-box/blob/c82b9b8dc92e1495968a1e0835644e4ad6fc303b/go.mod)、[beta 构建配置](https://github.com/SagerNet/sing-box/blob/c82b9b8dc92e1495968a1e0835644e4ad6fc303b/.github/workflows/build.yml)、[1.14.1 go.mod](https://github.com/SagerNet/sing-box/blob/1ac1a339cb1223e9c70eae14c44411c75033c02d/go.mod)、[1.14.1 构建配置](https://github.com/SagerNet/sing-box/blob/1ac1a339cb1223e9c70eae14c44411c75033c02d/.github/workflows/build.yml) 与 [1.13.21 go.mod](https://github.com/SagerNet/sing-box/blob/628cb31ffa79cffffd34c2f9cde6cae044e4fc12/go.mod)。
+
+beta 与 [1.14.1 测试配置](https://github.com/SagerNet/sing-box/blob/1ac1a339cb1223e9c70eae14c44411c75033c02d/.github/workflows/test.yml) 均列出 Go 1.25、1.26 矩阵；只核验配置，未核验 CI 运行结果。因此当前确定的是：已核验的 OHOS Go 1.24.5 快照低于这些候选的根版本要求，上游发布构建采用 1.26.x；尚未证明所有 sing-box 构建都硬性要求 1.26，也未证明 OHOS 1.25.5 可用。Go 1.26 移植候选与所选 sing-box 的补丁版本、依赖、构建标签仍须成组验证。
+
+[Go 工具链文档](https://go.dev/doc/toolchain) 将 `go` 指令定义为最低版本要求。降低 `go.mod` 数字不能证明语言、标准库、依赖或运行时兼容。移植构建应显式固定工具链，并使用 `GOTOOLCHAIN=local` 防止自动换成不含 OHOS 补丁的标准工具链；同时记录实际可执行文件来源、版本、目标列表和补丁提交，不改全局 Go 配置。
+
+上述源码与版本核验不包含编译、加载、网络或稳定性测试，亦未形成完整的未修复问题清单。验证顺序与阶段影响由 [M1-002](../tasks/M1-002-native-core-spike.md) 承接。
 
 ## 技术方案与未决问题
 

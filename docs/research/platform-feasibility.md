@@ -30,9 +30,78 @@ HarmonyOS、OpenHarmony 和 Android 分别核验。OpenHarmony 示例可以帮�
 
 设计采用不对称失败模型：覆盖entry主进程死亡导致其他Ability连带终止，以及VPN Extension独立终止的场景；具体终止范围、原因及回收结果由API26真机验证，尚不能据上述指南断言所有Ability均被终止。页面销毁、进入后台、IPC退订不与进程被杀等同；不能要求强杀时onDestroy/finally一定执行。
 
-API26接口结论依据该版本官方SDK的ETS/JS声明、NetworkKit导出和UIAbilityContext；HarmonyOS7与API26对应关系依据官方月刊。部分公开API网页无法完整读取，SDK声明核验不能替代应用编译或设备实验。
+API26接口结论依据该版本官方SDK的ETS/JS声明、NetworkKit导出和UIAbilityContext；HarmonyOS7与API26对应关系依据官方月刊。VPN指南及API参考正文已核验；SDK声明和网页说明均不能替代应用编译或设备实验。
 
 华为指南仍描述单个 VPN 服务；API 20 的 `generateVpnId` 又提供多 VPN 能力，且注明仅支持 IPv4。[H3]、[H4] 两处措辞不能直接合并为“所有应用可并行建立任意 VPN”。本项目仅创建一个会话，遇已有 VPN 时给出明确结果；跨应用冲突由真机验证。
+
+## 开发工具与最小工程
+
+核验日期：2026-09-22。以下版本是当前可复查的开发环境观察，不是发布构建锁。`<DevEcoContents>` 表示 DevEco 安装包的 Contents 目录；`<NativeSDK>` 表示其 `sdk/default/openharmony/native`。实际安装根由执行环境定位，不提交个人路径。
+
+| 项目 | 结果 | 只读核验入口 |
+| --- | --- | --- |
+| DevEco | 26.0.0.821，aarch64；元数据核验 | `<DevEcoContents>/Resources/product-info.json` |
+| SDK | API26 / 平台26.0.0 / 包26.0.0.105 Release；ETS、Native、toolchains 元数据一致 | `sdk/default/sdk-pkg.json`；OpenHarmony组件的 `oh-uni-package.json` 与HMS组件的 `uni-package.json` |
+| 内置 Node | v24.14.1；exit 0 | `<DevEcoContents>/tools/node/bin/node --version` |
+| Hvigor | 6.26.4；version/help 均 exit 0 | 内置 Node 执行 `<DevEcoContents>/tools/hvigor/bin/hvigorw.js --version` / `--help` |
+| Hvigor OHOS插件 | 6.26.4；仅包元数据核验 | `<DevEcoContents>/tools/hvigor/hvigor-ohos-plugin/package.json` |
+| ohpm | 26.0.0.630；exit 0 | 内置 Node 执行 `<DevEcoContents>/tools/ohpm/bin/pm-cli.js --version` |
+| CMake / clang | 3.28.2 / 15.0.4；各自 exit 0 | `<NativeSDK>/build-tools/cmake/bin/cmake --version`；`<NativeSDK>/llvm/bin/clang --version` |
+| BiSheng | Mobile CPU STD 205.1.0.B061 / clang15.0.4；exit 0 | `<DevEcoContents>/sdk/default/hms/native/BiSheng/bin/aarch64-unknown-linux-ohos-clang --version` |
+| hdc | 3.2.0f；exit 0，未连接设备 | `<DevEcoContents>/sdk/default/openharmony/toolchains/hdc -v` |
+
+`python3 scripts/doctor.py` 退出0，但只作发现盘点：hdc/hvigorw 未在其查找范围发现，SDK环境变量未设置，构建/设备就绪仍为 UNKNOWN。上表已确认 IDE 内工具存在，不能把 PATH 缺项误记为未安装，也不能由版本命令成功推导编译成功。
+
+**最小工程方案，尚未生成或构建：**
+
+1. 在 `spikes/harmony-vpn/` 采用 Native C++ / Stage / phone 模板建立单 entry 实验工程。IDE模板位于 `<DevEcoContents>/plugins/openharmony/lib/templates/ability/Native C++/`，提供 UIAbility 与 Node-API 示例；核验的模板目录中未发现 VPN Extension 模板，按官方 VPN 指南补 `extensionAbilities` 的 `name/srcEntry/type: "vpn"` 及 INTERNET 权限。[H3]
+2. 探针的 `runtimeOS` 使用 `HarmonyOS`，拟设 `compatibleSdkVersion`、`targetSdkVersion` 为 `"26.0.0"`。API26改用语义化版本，官方工程示例已使用该 compatible 字段。[H10]、[H11] `26.0.0.105` 是SDK包修订号；不以包修订号或 `7.0.0(26)` 填工程API字段。发行最低版本仍由实际能力决定。
+3. 保留当前模板的 BiSheng Native 编译器选择；`compileSdkVersion` 可按模板省略并使用配套SDK，实际构建时固定并记录解析后的版本。[H12] 模板依据为 `plugins/openharmony/lib/templates/project/New Project/code template/build-profile.json5.ftl`；其中 Native C++ / Stage 分支选择 `nativeCompiler: "BiSheng"`。
+4. Native模块模板的 `module-build-profile.json5.ftl` 指向 `./src/main/cpp/CMakeLists.txt`；CMake模板生成共享库并链接 `libace_napi.z.so`。先验证最小 ArkTS→Node-API 调用，再增加 VPN fd 观察；手机真机首先验证 arm64-v8a。
+5. 当前工具链 `<DevEcoContents>/sdk/default/openharmony/toolchains/modulecheck/module.json:2086` 已包含 `extensionAbilities.type` 的 `vpn` 枚举，无需采用旧指南中手改 SDK schema 的步骤。工程生成后核对实际 `hvigor-config.json5`、依赖和任务清单；模板中的 `modelVersion` 是生成参数，不能拿 Hvigor 包版本代填。
+
+工程字段还可查 `<DevEcoContents>/tools/hvigor/hvigor-ohos-plugin/res/schemas/ohos-project-build-profile-schema.json:1193` 的 compile/compatible/target 定义及第1360行的 HarmonyOS 字符串约束。版本命令与模板读取已经执行；工程解析、依赖同步、编译、HAP生成、签名安装均为 **NOT RUN**。
+
+## 授权与停止的实现边界
+
+以下依据 2026-09-22 核验的 API26 SDK 和官方 VPN 指南。SDK 位置相对于 ETS 根目录；默认文件为 `api/@ohos.net.vpnExtension.d.ts`。
+
+| 已确认声明 | 实现时必须保留的边界 | 定位 |
+| --- | --- | --- |
+| start/stop 都返回 `Promise<void>`，仅支持 Stage 模型 | 无取消句柄；返回成功不能替代实际连接或资源释放观察 | 第75、95行 |
+| 授权观察器只返回布尔值，仅最后注册的回调有效 | 不含请求ID，不能仅靠换一个回调闭包将迟到授权结果归给新操作 | 第127、146行 |
+| 注销时传最后注册的同一个 callback，或不传参数注销全部 | 单一所有者保存回调身份；注销监听不等于取消平台启动 | 第164行 |
+| 创建连接对象需要真实 `VpnExtensionContext`，且先启动 Extension | 不将 UI context 强制转换为 VPN context；比较 UI 出口时由 Extension 调用保护，UI 仅产生受控请求 | 第112行；`api/application/VpnExtensionContext.d.ts:29` |
+| `onCreate(want)`、`onDestroy()` 返回 `void` | 未声明平台会等待异步清理；正常停止与进程强杀分别验收 | `api/@ohos.app.ability.VpnExtensionAbility.d.ts:53`、第61行 |
+
+start/stop 的声明错误包括参数、Ability不存在/类型不符、跨用户、context失效、内部错误和调用方已释放；start 另列众测过期。未列专门的“用户拒绝”错误码，不把任意启动失败映射为拒绝授权。接口调用需要同时处理同步异常和 Promise rejection，诊断保留阶段与原错误码，展示时再映射。
+
+官方指南要求停止调用方已获得 VPN 信任，且只能停止本应用启动的 Extension。[H3] 因此，授权弹窗未结束时能否用 stop 关闭弹窗或撤销挂起启动，仍须实验；不能预填“取消成功”。指南要求应用提供连接通知和返回前台入口，但通知的具体 API、权限与 Extension 中可用性仍需工程和真机核验。
+
+**待验证的控制时序：** 单一所有者先登记启动操作与授权监听，再调用 start；旧操作未收敛前不发新启动。授权回调只更新授权结果，已授权无弹窗时通过实际服务状态推进。取消先使启动意图失效，继续观察已发出的平台调用；迟到的 Extension 不自动创建 TUN 或联网，确认其属于本应用后收敛停止。正常停止优先完成协作式清理，`onDestroy` 作为幂等补偿入口；只有结果和资源状态可确认时才显示断开并注销监听。完整握手由 M1-004 验证，M1-001 先取得平台时序事实。
+
+## TUN、保护与 Native 桥接边界
+
+同一 ETS 声明文件给出了以下边界，尚无对应真机结果：
+
+| 接口 | 已确认声明 | 未确认事项 |
+| --- | --- | --- |
+| `create(config)`，第189行 | 返回虚拟网卡 fd；不再使用时建议 destroy 清理 | 原 fd 与副本的最终关闭者、destroy 是否隐式关闭、读写如何退出 |
+| `protect(socketFd)`，第228行 | 指定 socket 经物理网络而非 VPN；返回 Promise；无效 fd 错误为2203004 | Native socket 的实际适用性、保护时机及重复调用行为 |
+| `destroy()`，第245行 | 销毁 VPN，返回 Promise | 不能据此认定全部 Native 线程、fd 副本和回调已经释放 |
+| `protectProcessNet()`，第267行 | 无参数，描述为保护应用进程；返回 Promise | 无精确 PID/UID 范围、有效期、撤销或专属错误码声明；未列错误不代表不会失败 |
+| `isBlocking`，第357行 | 默认 false | TUN 的等待、取消及跨线程 close 唤醒行为 |
+
+`create` 的2203001表示用户类型导致创建被拒，2203002表示已有VPN，均不能替代授权回调或授权被拒的判断。遇已有VPN不自动销毁不属于本应用的服务。完整 `VpnConnection` 声明没有 `unprotect`，这组接口也未明确声明可以在任意 Native 线程调用。
+
+Native SDK 的 `sysroot/usr/include/napi/native_api.h` 提供两项明确约束：
+
+- 第838–928行的线程安全函数（TSFN）用于线程间调度；其中 blocking 只等待队列出现空位，不等待 ArkTS 回调或 `protect()` Promise 完成。适配层仍需独立的操作完成回执，队列满或关闭时不能放行拨号。
+- 第2784–2852行的 async work 将 execute 放在线程池、complete 放在事件线程。`napi_cancel_async_work` 不能取消已经开始的工作；即使取消成功，也须等 complete 才能 delete。
+
+官方线程说明要求 Native 子线程通过合适的转接机制访问所属 ArkTS 环境，不能跨线程直接复用主线程的 `napi_env`、`napi_value` 或 `napi_ref`。[N1]、[N2] 将 VPN API 调用集中在所属 Ability 的 ArkTS 事件线程、用独立工作线程做阻塞 I/O 是待验证方案，不能同步阻塞该事件线程等待依赖其执行的保护回调。
+
+fd 所有权继续采用[架构草案](../architecture.md)中的平台保管原 fd、读写者持有明确副本的方案；它不是 SDK 已证明的关闭契约。实验须分别确认关闭副本、destroy 和原 fd 状态，避免对已复用的 fd 数字重复 close。Native 头文件中有 `dup/read/write/close/poll/eventfd` 声明，只能证明可查到入口，不能证明实际 TUN 可按这些组合停止读写。保护期间取消也不能只丢弃晚回调：socket fd 的有效期和进程保护晚成功的副作用都须跟踪到可确认的终态。
 
 ## 公众发行证据边界
 
@@ -79,7 +148,12 @@ API26接口结论依据该版本官方SDK的ETS/JS声明、NetworkKit导出和UI
 - [H8：自动签名，正文更新时间 2026-08-29](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-signing-auto)
 - [G1：Go 官方目标系统与架构列表](https://go.dev/doc/install/source#environment)
 - [H9：HarmonyOS 7 / API26对应及正式发布](https://developer.huawei.com/consumer/cn/monthly/202608)
+- [H10：API26版本号格式调整，页面更新时间2026-08-29](https://developer.huawei.com/consumer/cn/doc/doccenter-release-notes/version-number-26)
+- [H11：工程配置实践，页面更新时间2026-07-28](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-hvigor-compilation-options-customizing-sample)
+- [H12：向26.0.0升级，页面更新时间2026-09-04](https://developer.huawei.com/consumer/en/doc/harmonyos-releases/upgrade-adaptation)
 - [26.0.0 Release入口](https://developer.huawei.com/consumer/cn/doc/harmonyos-releases/overview-2600)
+- [N1：Native 子线程与 UI 主线程通信，页面更新时间2026-09-09](https://developer.huawei.com/consumer/cn/doc/doccenter-capabilities/native_subthread-to-uimain)
+- [N2：NDK线程环境使用问题，页面更新时间2026-08-27](https://developer.huawei.com/consumer/cn/doc/doccenter-dev-faq/faqs-ndk-development-22)
 
 ## 本地 SDK 声明
 
@@ -105,6 +179,11 @@ SDK 路径随安装位置和版本变化；上述记录固定的是核验时的�
 [H8]: https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-signing-auto
 [G1]: https://go.dev/doc/install/source#environment
 [H9]: https://developer.huawei.com/consumer/cn/monthly/202608
+[H10]: https://developer.huawei.com/consumer/cn/doc/doccenter-release-notes/version-number-26
+[H11]: https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-hvigor-compilation-options-customizing-sample
+[H12]: https://developer.huawei.com/consumer/en/doc/harmonyos-releases/upgrade-adaptation
+[N1]: https://developer.huawei.com/consumer/cn/doc/doccenter-capabilities/native_subthread-to-uimain
+[N2]: https://developer.huawei.com/consumer/cn/doc/doccenter-dev-faq/faqs-ndk-development-22
 [L1]: #本地-sdk-声明
 [L2]: #本地-sdk-声明
 [L3]: #本地-sdk-声明

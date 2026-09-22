@@ -1,7 +1,7 @@
 # M1-002：Go 桥接与 sing-box 最小流量
 
-- 状态：ready（工具链研究可并行；系统 VPN 集成依赖 M1-001）
-- Owner：待执行时认领；评审者：另一 Agent
+- 状态：in_progress（工具链来源已登记，源码版本及候选补丁已核验；构建与真机运行尚未开始）
+- 负责人：内核验证负责人；评审：独立技术审查
 - 依赖：官方 Native SDK；候选 Go 移植方案；[M1-001](M1-001-vpn-spike.md) 的设备与平台回调证据
 - 关联：[内核研究](../research/core-feasibility.md)、[架构](../architecture.md)、[当前家族与配置决策](../decisions/0003-clash-family-compatibility.md)
 
@@ -13,8 +13,8 @@
 
 ## 执行步骤
 
-1. 记录标准 Go 与候选移植工具链来源、revision、补丁、sysroot/clang/libc、目标 ABI 和维护状态。不得把 `GOOS=linux` 输出当作成功证据。
-2. 先编译/加载最小 Go 库，比较可维护的 c-shared/c-archive 路径；通过 Node-API → C → Go 调用与反向回调，验证线程、GC、cgo pointer、内存分配/释放、stop 后无回调。
+1. 按[内核研究](../research/core-feasibility.md#ohos-go-来源与版本约束)中的发布线与开发线比较候选，固定 Go 移植提交及 sing-box 研究版本，记录 revision、补丁、sysroot/clang/libc、目标 ABI、宿主签名依赖和维护状态。源码核验的目标名是 `openharmony/arm64`，须再以实际工具链确认；不得把 `GOOS=linux` 输出当作成功证据。显式使用固定移植工具链与 `GOTOOLCHAIN=local`，不通过降低模块版本声明绕过不兼容。
+2. 先编译/加载最小 Go 库，比较可维护的 c-shared/c-archive 路径；可复用 M1-001 的最小 Native 宿主，不等待其全部 VPN 实验完成。通过 Node-API → C → Go 调用与反向回调，验证 musl/TLS 初始化、线程、GC、cgo pointer、内存分配/释放、会话 stop 后无回调与再次启动。释放会话资源不等于卸载 Go runtime，不预设 dlclose/重新加载安全；通过运行时验证后再接入 sing-box。
 3. 固定 sing-box 候选版本，列出 libbox 平台接口、TUN/网络相关系统调用与所有出站拨号入口。只实现已需要的能力，对不支持接口明确报错/声明能力。
 4. 依据 M1-001 选定的出口保护策略桥接openTun/network：process模式先证明宿主/Native覆盖范围并等待成功；socket模式逐拨号保护且不阻塞事件线程。取消/超时/死亡/晚返回不能放行联网或导致fd复用竞争，不能继承旧服务epoch的保护结果。
 5. 使用不含真实凭据的测试配置模板、本地注入测试凭据，完成 TCP、UDP、DNS 与所声明 IPv6 策略。用受控服务器/路由观察确认出口，测量启动、吞吐、RSS 和耗电基线。
@@ -33,8 +33,25 @@
 
 ## 验证记录
 
-立项阶段仅运行了主机 `go version` 与 `go tool dist list`，结果见 [内核研究](../research/core-feasibility.md)。未构建 HarmonyOS Go 库、未加载 sing-box、未测真机流量。执行者按 [设备模板](../templates/device-evidence.md) 追加证据。
+2026-09-22 已核验 OHOS Go 的来源入口、固定源码版本、移植分支关系及关键运行时/签名补丁，并区分 sing-box 根模块最低版本与上游构建所选版本。具体提交、源码定位、来源核验限制与结论统一见 [内核研究](../research/core-feasibility.md#ohos-go-来源与版本约束)；这些研究对象尚未写入 `config/cores.json` 作为构建锁。
+
+| 检查 | 结果 | 范围 |
+| --- | --- | --- |
+| 主机 `go version`、`go tool dist list` | 已执行，见内核研究 | 标准 Go 工具链盘点，不代表 OHOS 移植可用 |
+| 两个研究仓库中的 `git status --short --branch`、`git log`，sing-box 的 `git describe --tags --always` | `PASS` | 确认受检源码身份；源码结论依据固定上游提交 |
+| Go 仓库中的 `git for-each-ref`、`git show <commit>:VERSION`、`git show <commit>:<源码路径>` | `PASS` | 读取研究表所列提交、构建矩阵和补丁 |
+| `git merge-base --is-ancestor <151提交> <16提交>` 及反向检查 | 两次 exit 1，符合互不包含的检查结果 | 不能按分支编号认定补丁继承关系；完整提交见内核研究 |
+| sing-box 固定提交的 `go.mod`、构建及测试 workflow | `PASS` | 区分最低版本与构建配置；未验证实际 CI 结果或穷举所有构建标签/依赖组合 |
+| 移植工具链构建、Go 库加载、回调/内存压力及 sing-box 流量 | `NOT RUN` | 尚无固定工具链产物和可安装实验工程，真机条件待核验 |
+| `python3 scripts/check.py`、`git diff --check` | `PASS`：20份Markdown、2份JSON、0错误；无空白格式错误 | 仅仓库文档与格式 |
+| 独立技术审查 | `PASS`，无阻断问题 | 核对固定源码证据、版本门槛、任务依赖、验收边界及入库信息必要性 |
+
+实际运行后按 [设备模板](../templates/device-evidence.md) 记录源码、工具链及产物摘要，每条验收仍需实际结果支持。
 
 ## 风险、阻塞与下一步
 
-风险：Go runtime/ABI不兼容、上游系统调用假设、同步回调桥接、全局状态不能重启、补丁无维护来源。阻塞：系统 VPN 数据路径等待 M1-001 实测接口；可先独立研究工具链与最小 Native 加载。下一步：核验移植方案一手来源并建立最小 Go 库，不先拉全量应用依赖。
+已确认的限制：研究中的 OHOS Go 1.24.5 快照不满足 sing-box 候选的根模块版本要求；1.26 移植候选尚未构建或运行，且包含不同运行时和签名补丁。维护主体、发布状态及未修复问题清单仍待外部资料与复现核验。不能因平台 C++ 验证成功而放行 Go/sing-box 集成。
+
+M1-002 的工具链与最小运行时验证与 M1-001 同等优先推进。M1-001 的 ArkTS/C++ 平台实验、M1-004 的独立协议研究可以继续；系统 VPN 数据路径仍依赖 M1-001 对应实测结果。工具链未验证前，M1 整体 Go 结论及依赖真实内核行为的工程实现保持未通过；当前不据此提前判定项目 No-go。
+
+下一步：比较开发候选的补丁与宿主依赖，固定一个可复查提交，在隔离构建目录产生最小 Go 库并复用 Native 宿主验证。通过初始化、回调、线程/GC 与启停实验后，再固定并构建 sing-box 的所需能力集合。记录失败复现、已有修复及维护成本；已核验的 1.24 快照仅可用于问题对照，不作为当前候选的可用集成基线。
