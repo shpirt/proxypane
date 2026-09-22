@@ -2,7 +2,7 @@
 
 ProxyPane 是面向公众发布的 HarmonyOS 原生手机代理客户端，项目标识为 `proxypane`。当前开发基线选择 HarmonyOS 7.0 / API 26，待真机验证。最低版本按所需能力确定，HarmonyOS 6 不再是硬性兼容目标。支持 sing-box 与 Clash 兼容家族，后者包括 mihomo、clash-rs 等沿用 Clash 规则和控制接口的主要衍生实现。先打通 sing-box；每个安装包在编译时选择一个具体内核，通过统一接口隔离差异。
 
-当前交付是**立项与工程治理基线**：范围、架构、执行任务、研究依据和文档检查已经建立；尚无可安装应用，尚未通过 HarmonyOS SDK 编译或真机 VPN 验证。准确进展见 [项目状态](docs/status.md)。
+仓库包含立项与工程治理基线，以及用于 M1 技术验证的最小 Go 构建探针。应用宿主、签名安装与真机 VPN 的验证结论分别见 [项目状态](docs/status.md)。
 
 ## 阅读入口
 
@@ -23,7 +23,7 @@ python3 scripts/check.py
 python3 scripts/doctor.py
 ```
 
-前者检查立项文档与 JSON；后者只读报告开发工具可见性。它们均不构建应用，不证明 VPN 可用。完整 Native/Go 工具链和构建参数须在首阶段实测后锁定，当前不提供未经验证的 Hvigor 命令。
+前者检查仓库文档与 JSON；后者只读报告开发工具可见性。它们均不构建应用，不证明 VPN 可用。最小库的实际构建入口及环境要求见 [Go 构建探针](spikes/native-core/README.md)。
 
 ## 开发起点
 

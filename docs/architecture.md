@@ -1,6 +1,6 @@
 # 架构
 
-本文定义目标架构；代码实现尚未建立。当前基线为 HarmonyOS 7.0 / API 26，进程与控制协议见 [ADR 0004](decisions/0004-ipc-and-platform-baseline.md)。平台事实见 [平台研究](research/platform-feasibility.md)，内核依据见 [内核研究](research/core-feasibility.md)，家族与配置边界见 [ADR 0003](decisions/0003-clash-family-compatibility.md)。
+本文定义目标架构；实验探针不代表该架构已实现，实施进度见 [当前状态](status.md)。当前基线为 HarmonyOS 7.0 / API 26，进程与控制协议见 [ADR 0004](decisions/0004-ipc-and-platform-baseline.md)。平台事实见 [平台研究](research/platform-feasibility.md)，内核依据见 [内核研究](research/core-feasibility.md)，家族与配置边界见 [ADR 0003](decisions/0003-clash-family-compatibility.md)。
 
 ## 分层与依赖
 

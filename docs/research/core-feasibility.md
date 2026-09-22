@@ -35,7 +35,7 @@
 | --- | --- | --- |
 | `release-branch.go1.24`，`302a5306b6fad2f47196360b82561d1db1f954cf` | `go1.24.5` | 是 1.24 源码快照，不因仓库名含 1.26 而改变版本；不能据此断言远端最新发布仅到此版本 |
 | `release-branch.go1.26`，`3cc00d9c2b8ac231a5432ececa784814cc1eb075` | `go1.26.7` | `src/internal/platform/supported.go` 未列 `openharmony`；不能仅按 Go 版本选择该分支作为移植工具链 |
-| `151`，`957d11845bd3facef7ac2a1334bf77c40745ca4a` | `go1.26.7` | 构建矩阵接受 `openharmony/arm64` 的 `c-archive`、`c-shared`；包含运行时初始化修复，尚无本项目构建或真机结果 |
+| `151`，`957d11845bd3facef7ac2a1334bf77c40745ca4a` | `go1.26.7` | 构建矩阵接受 `openharmony/arm64` 的 `c-archive`、`c-shared`；包含运行时初始化修复；宿主工具链与最小库构建证据见 M1-002，加载及真机行为待验证 |
 | `16`，`cb1e39824e02c129f2311145ddcff08e0158810d` | `go1.26.7` | 同样含移植支持，另有签名工具依赖；与 `151` 互不包含，不能按编号认定其完整替代另一分支 |
 
 对开发候选的检查重点：
@@ -58,7 +58,7 @@ beta 与 [1.14.1 测试配置](https://github.com/SagerNet/sing-box/blob/1ac1a33
 
 [Go 工具链文档](https://go.dev/doc/toolchain) 将 `go` 指令定义为最低版本要求。降低 `go.mod` 数字不能证明语言、标准库、依赖或运行时兼容。移植构建应显式固定工具链，并使用 `GOTOOLCHAIN=local` 防止自动换成不含 OHOS 补丁的标准工具链；同时记录实际可执行文件来源、版本、目标列表和补丁提交，不改全局 Go 配置。
 
-上述源码与版本核验不包含编译、加载、网络或稳定性测试，亦未形成完整的未修复问题清单。验证顺序与阶段影响由 [M1-002](../tasks/M1-002-native-core-spike.md) 承接。
+固定 `151` 提交的宿主 bootstrap、最小 `c-shared` 构建及 ELF/ABI 检查已由 [M1-002](../tasks/M1-002-native-core-spike.md) 记录，复现入口见 [Go 探针](../../spikes/native-core/README.md)。库的 SONAME 显式设为 `libppgoprobe.so`，供后续宿主按名称链接；动态依赖仅 `libc.so`，带 `NOW NODELETE` 标志。这些构建证据不包含加载、线程/TLS/GC、网络或稳定性测试，不构成完整的未修复问题清单，亦未选择 sing-box 的发布构建锁。
 
 ## 技术方案与未决问题
 

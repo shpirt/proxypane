@@ -1,6 +1,6 @@
 # M1-002：Go 桥接与 sing-box 最小流量
 
-- 状态：in_progress（工具链来源已登记，源码版本及候选补丁已核验；构建与真机运行尚未开始）
+- 状态：in_progress（固定 Go 工具链与最小 c-shared 构建通过；加载、运行时及内核流量尚未验证）
 - 负责人：内核验证负责人；评审：独立技术审查
 - 依赖：官方 Native SDK；候选 Go 移植方案；[M1-001](M1-001-vpn-spike.md) 的设备与平台回调证据
 - 关联：[内核研究](../research/core-feasibility.md)、[架构](../architecture.md)、[当前家族与配置决策](../decisions/0003-clash-family-compatibility.md)
@@ -42,16 +42,31 @@
 | Go 仓库中的 `git for-each-ref`、`git show <commit>:VERSION`、`git show <commit>:<源码路径>` | `PASS` | 读取研究表所列提交、构建矩阵和补丁 |
 | `git merge-base --is-ancestor <151提交> <16提交>` 及反向检查 | 两次 exit 1，符合互不包含的检查结果 | 不能按分支编号认定补丁继承关系；完整提交见内核研究 |
 | sing-box 固定提交的 `go.mod`、构建及测试 workflow | `PASS` | 区分最低版本与构建配置；未验证实际 CI 结果或穷举所有构建标签/依赖组合 |
-| 移植工具链构建、Go 库加载、回调/内存压力及 sing-box 流量 | `NOT RUN` | 尚无固定工具链产物和可安装实验工程，真机条件待核验 |
-| `python3 scripts/check.py`、`git diff --check` | `PASS`：20份Markdown、2份JSON、0错误；无空白格式错误 | 仅仓库文档与格式 |
+| 固定源码导出及 `src/make.bash` | `PASS`，exit 0 | 用宿主 Go 1.26.5 darwin/arm64 bootstrap，得到 Go 1.26.7；实际目标列表包含 `openharmony/arm64` |
+| `GOOS=openharmony GOARCH=arm64 CGO_ENABLED=1` 的 `go build -p=4 -trimpath -buildmode=c-shared -ldflags=-extldflags=-Wl,-soname,libppgoprobe.so` | `PASS`，exit 0 | Native SDK 26.0.0.105、clang 15.0.4、`--target=aarch64-linux-ohos --sysroot=<NativeSDK>/sysroot -D__MUSL__`；最终 int64 ABI 和 SONAME 重新编译通过，复用已建工具链 |
+| 生成头文件、`llvm-readelf -h/-d`、`llvm-nm -D --defined-only`、`go version -m` | `PASS` | ELF64/AArch64/DYN；导出 `int64_t PpGoAdd(int32_t, int32_t)`；SONAME 为 `libppgoprobe.so`，`DT_NEEDED` 仅 `libc.so`，`FLAGS_1` 含 `NOW NODELETE`，不能由此推导卸载/重载安全 |
+| 构建脚本目录保护负例 | `PASS` | 已存在目录被拒且哨兵不变；源 clone 内工作目录被拒且未创建 |
+| Python 语法、`gofmt -d`、新增文件空白检查 | `PASS` | 仅源文件检查，不执行目标库 |
+| 构建脚本及最终 ABI/ELF 独立审查 | `PASS`，无阻断问题 | 独立技术审查核对固定源码、离线环境、目录隔离、ABI 与产物哈希；另执行5个路径拒绝用例，均 exit 2 且未启动构建 |
+| Go 库加载、回调/线程/GC/内存压力、签名安装、sing-box 流量与 c-archive 比较 | `NOT RUN` | 此阶段交付独立库及构建证据；应用宿主和设备验证由后续实验承接 |
+| `python3 scripts/check.py`、`git diff --check` | `PASS`：21份Markdown、2份JSON、0错误；无空白格式错误 | 仅仓库文档与格式 |
 | 独立技术审查 | `PASS`，无阻断问题 | 核对固定源码证据、版本门槛、任务依赖、验收边界及入库信息必要性 |
 
-实际运行后按 [设备模板](../templates/device-evidence.md) 记录源码、工具链及产物摘要，每条验收仍需实际结果支持。
+构建固定 `151@957d11845bd3facef7ac2a1334bf77c40745ca4a`，未添加 runtime 补丁；原 clone 只读，导出、缓存与产物隔离。完整复现命令、环境参数及日志位置规则见[构建探针说明](../../spikes/native-core/README.md)。`GOTOOLCHAIN=local`、`GOENV=off`、`GOWORK=off`，不下载模块或修改全局 Go 配置。
+
+受检探针为 `3a230a2ccb703844490abcb8e96a9082ca00b308` 基线加本次未提交改动，build info 的 `vcs.modified=true` 与此一致。`main.go` SHA-256 为 `661aa2bce0dc6cd4ead1405c1845a6379df3b4e02f779e17c75c53520ea234d1`；标量输入先扩展至 int64 相加，覆盖全部 int32 范围，不跨 ABI 传递指针或资源所有权。该入口不是正式内核接口。
+
+| 产物（相对构建工作目录） | SHA-256 |
+| --- | --- |
+| `artifacts/libppgoprobe.so` | `81e0f616f46b1f32a8b41ea6ce09977c2fe722af431f6873d8144354b465425b` |
+| `artifacts/libppgoprobe.h` | `3d773b101d8b6942d36c139d0a01c4e0e3701a99f506fd8e7145fc27faf701d4` |
+
+实际运行后按[设备模板](../templates/device-evidence.md)记录；每条验收仍需实际运行结果支持。
 
 ## 风险、阻塞与下一步
 
-已确认的限制：研究中的 OHOS Go 1.24.5 快照不满足 sing-box 候选的根模块版本要求；1.26 移植候选尚未构建或运行，且包含不同运行时和签名补丁。维护主体、发布状态及未修复问题清单仍待外部资料与复现核验。不能因平台 C++ 验证成功而放行 Go/sing-box 集成。
+已确认的限制：研究中的 OHOS Go 1.24.5 快照不满足 sing-box 候选的根模块版本要求；1.26 移植候选已完成最小构建，尚无本阶段交付的加载或运行证据；不同候选包含不同运行时和签名补丁。维护主体、发布状态及未修复问题清单仍待外部资料与复现核验。不能因平台 C++ 验证成功而放行 Go/sing-box 集成。
 
-M1-002 的工具链与最小运行时验证与 M1-001 同等优先推进。M1-001 的 ArkTS/C++ 平台实验、M1-004 的独立协议研究可以继续；系统 VPN 数据路径仍依赖 M1-001 对应实测结果。工具链未验证前，M1 整体 Go 结论及依赖真实内核行为的工程实现保持未通过；当前不据此提前判定项目 No-go。
+M1-002 的工具链与最小运行时验证与 M1-001 同等优先推进。M1-001 的 ArkTS/C++ 平台实验、M1-004 的独立协议研究可以继续；系统 VPN 数据路径仍依赖 M1-001 对应实测结果。完整运行时与数据路径未验证前，M1 整体 Go 结论及依赖真实内核行为的工程实现保持未通过；当前不据此提前判定项目 No-go。
 
-下一步：比较开发候选的补丁与宿主依赖，固定一个可复查提交，在隔离构建目录产生最小 Go 库并复用 Native 宿主验证。通过初始化、回调、线程/GC 与启停实验后，再固定并构建 sing-box 的所需能力集合。记录失败复现、已有修复及维护成本；已核验的 1.24 快照仅可用于问题对照，不作为当前候选的可用集成基线。
+下一步：将已构建的最小 Go 库接入 M1-001 Native 宿主，以生成头文件为准验证加载和标量调用。通过初始化、回调、线程/GC 与启停实验后，再固定并构建 sing-box 的所需能力集合。记录失败复现、已有修复及维护成本；已核验的 1.24 快照仅可用于问题对照，不作为当前候选的可用集成基线。
