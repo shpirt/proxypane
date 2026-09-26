@@ -1,0 +1,20 @@
+package main
+
+/*
+#include <stdint.h>
+*/
+import "C"
+import "github.com/sagernet/sing-box/experimental/libbox"
+
+// This compile-only fixture retains libbox configuration checking in the shared
+// library. It does not implement the production core ABI or a VPN data path.
+//
+//export PpSingBoxCheckFixture
+func PpSingBoxCheckFixture() C.int32_t {
+	if err := libbox.CheckConfig(`{"inbounds":[],"outbounds":[{"type":"direct","tag":"direct"}]}`); err != nil {
+		return -1
+	}
+	return 0
+}
+
+func main() {}
