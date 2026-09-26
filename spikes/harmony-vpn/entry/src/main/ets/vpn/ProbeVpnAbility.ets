@@ -3,6 +3,7 @@ import { VpnExtensionAbility, vpnExtension } from '@kit.NetworkKit';
 import { process } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { parseTunEcho } from './TunEchoProbe';
 import nativeProbe from 'libnativeprobe.so';
 import {
   ProbeCommand, ProbeSnapshot, PROBE_BUNDLE, errorText, fresh, readCommand, validEpoch, writeSnapshot
@@ -81,6 +82,8 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private stopping: boolean = false;
   private cleanupStarted: boolean = false;
   private fd: number = -1;
+  private tunId: number = 0;
+  private tun: string = '';
   private phase: string = 'creating';
   private detail: string = 'Extension onCreate';
   private snapshotLogged: boolean = false;
@@ -199,8 +202,11 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         this.stopping = true;
         this.detail = 'Create completed after cancellation/lease expiry';
       } else {
+        this.tunId = nativeProbe.tunEchoStart(this.fd, this.epoch);
+        this.tun = nativeProbe.tunEchoSnapshot(this.tunId);
+        parseTunEcho(this.tun);
         this.phase = 'created';
-        this.detail = 'TUN created; ' + this.inspectFd().detail;
+        this.detail = 'TUN echo ready (15 second bound); ' + this.inspectFd().detail;
       }
     } catch (error) {
       this.stopping = true;
@@ -227,11 +233,18 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         this.detail = command.action === 'stop' ? 'Stop command observed' : 'UI lease expired';
         this.cleanup();
       } else {
+        if (this.tunId > 0) {
+          this.tun = nativeProbe.tunEchoSnapshot(this.tunId);
+          const engine = parseTunEcho(this.tun);
+          if (engine.state !== 'running' || engine.error !== '') {
+            throw new Error('TUN reader ended: ' + engine.error);
+          }
+        }
         this.publish();
       }
     } catch (error) {
       this.stopping = true;
-      this.detail = 'Command unavailable: ' + errorText(error as Error);
+      this.detail = 'Command/reader unavailable: ' + errorText(error as Error);
       this.cleanup();
     }
   }
@@ -263,8 +276,16 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       clearInterval(this.timer);
       this.timer = -1;
     }
-    const before = this.inspectFd();
     try {
+      if (this.tunId > 0) {
+        this.tun = await nativeProbe.tunEchoStop(this.tunId);
+        const engine = parseTunEcho(this.tun);
+        if (engine.activeWorkers !== 0 || !engine.duplicateClosed || !engine.wakeClosed) {
+          throw new Error('Native reader release unconfirmed');
+        }
+      }
+      // This observation follows Native join/close, before platform destroy.
+      const before = this.inspectFd();
       if (this.connection) {
         await this.connection.destroy();
       }
@@ -281,7 +302,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       }
     } catch (error) {
       this.phase = 'failed';
-      this.detail = 'destroy failed; resource state UNKNOWN: ' + errorText(error as Error);
+      this.detail = 'stop/destroy failed; resource state UNKNOWN: ' + errorText(error as Error);
     }
     this.publish();
   }
@@ -289,7 +310,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private publish(): void {
     const value: ProbeSnapshot = {
       version: 1, epoch: this.epoch, sequence: this.sequence, observedAt: Date.now(),
-      phase: this.phase, pid: process.pid, hasTun: this.fd >= 0, detail: this.detail
+      phase: this.phase, pid: process.pid, hasTun: this.fd >= 0, detail: this.detail, tun: this.tun
     };
     try {
       writeSnapshot(this.context.filesDir, value);

@@ -1,5 +1,6 @@
 #include <cmath>
 #include "go_session.h"
+#include "tun_echo.h"
 #include <cstdint>
 #include <limits>
 #include "napi/native_api.h"
@@ -134,6 +135,10 @@ napi_value Init(napi_env env, napi_value exports)
     }
     if (!RegisterGoSession(env, exports)) {
         napi_throw_error(env, "GO_SESSION_EXPORT", "Cannot register Go session probe");
+        return nullptr;
+    }
+    if (!RegisterTunEcho(env, exports)) {
+        napi_throw_error(env, "TUN_ECHO_EXPORT", "Cannot register TUN echo probe");
         return nullptr;
     }
     return exports;

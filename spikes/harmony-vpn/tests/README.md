@@ -1,5 +1,31 @@
 # Native 会话故障夹具
 
+## TUN 本地回送
+
+从仓库根执行：
+
+```sh
+python3 spikes/harmony-vpn/tests/run_tun_echo_engine_tests.py
+python3 spikes/harmony-vpn/tests/run_tun_echo_napi_faults.py \
+  --sdk-include "<NATIVE_SDK>/sysroot/usr/include" --check-negative-controls
+```
+
+第一项使用真实宿主 datagram socket 传递 IPv4 夹具，独立检查返回报文和
+校验和；18种无效报文须被拒且无回包。它还检查取消、并发/重复停止、实际
+描述符回收、原 fd 公开标志不变、重启和真实15秒截止。macOS 以明确的测试
+专用 pipe 替代 eventfd；不能把宿主载体当作目标 TUN。
+
+第二项编译真实 `tun_echo.cpp` 和选定 SDK 的 Node-API 声明，stub 提供
+可控的 API 失败和 engine 资源状态。10类场景覆盖结果分配失败的单次拒绝、
+结算消费后失败、同步续体重入、释放不确定、工作/Promise/排队失败的清理重试、
+重复停止、无效会话及发送器重试。3个负对照分别移除拒绝回退、资源确认和
+结算期间的启动门禁，必须在指定断言失败；无效变体不能意外通过。
+
+上述测试不执行 ArkTS 调度或真实平台生命周期。目标读写、生产 eventfd、
+发送端实际回包、平台 destroy 及外部接口消失仍须由固定安装产物验证。
+
+## Go 会话
+
 从仓库根执行，使用实际 API26 SDK 头文件和会话库生成的 C ABI 头：
 
 ```sh

@@ -37,7 +37,7 @@
 
 工具入口、最小 Native C++ 工程配置及接口来源见[平台研究](../research/platform-feasibility.md)，构建与设备观察步骤见[探针说明](../../spikes/harmony-vpn/README.md)。先验证最小 ArkTS→Native 调用，再加入 Extension 和 VPN 操作。下列为完整平台实验矩阵，尚未全部通过；已经执行的子集及其限制见验证记录。
 
-### 受控读写与 IPv4 TCP 的实现准备（尚未实施）
+### 受控读写与 IPv4 TCP 的实验设计
 
 2026-09-27 使用 DevEco CLI `1.3.0-stable` 读取官方本地[VPN 指南](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/net-vpnextension)和[API 参考](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/js-apis-net-vpnextension)，并核对 API26 / SDK `26.0.0.105` 的 `ets/api/@ohos.net.vpnExtension.d.ts`：`create` 返回 TUN fd，`protect` 异步保护 socket，列有无效 fd 错误 `2203004`，`isBlocking` 默认 false；指南示例先保护隧道 socket，再创建 VPN。在线动态正文未完整取得，本地正文未标更新日期；以下为待验证方案，声明不证明 Native socket 可用或具体关闭语义。
 
@@ -55,7 +55,7 @@
 | `tcpProbePrepare(epoch, endpoint, marker) → { id, socketFd }` | Native 拥有未连接 socket；`socketFd` 只临时借给同进程平台保护，操作使用不可复用 ID |
 | `tcpProbeProtectionSettled(id, outcome)`；`tcpProbeRun(id) → Promise<result>`；`tcpProbeCancel(id)` | ArkTS 必须在实际 protect 终结后回执；run 另须当前 epoch、保护成功且未取消，才允许 worker 联网；取消不等于保护已结束。结果记录阶段/原错误、实际 connect/send 次数、回显及释放状态；未确认释放不提供成功终态 |
 
-I/O 留在 Native，完成通知使用所属环境的异步工作，不在 ArkTS 事件线程 join 或跨线程访问 ArkTS 对象；Promise 结算沿用已验证的一次性 deferred 约定。本轮仅完成以上接口/观察准备，独立技术审查未发现该范围内阻断项；源码实现、端点校准、构建和设备执行均为 `NOT RUN`，不新增任何验收勾选。
+I/O 留在 Native，完成通知使用所属环境的异步工作，不在 ArkTS 事件线程 join 或跨线程访问 ArkTS 对象；Promise 结算沿用已验证的一次性 deferred 约定。以上为设计基线；本地回送现已按[设备证据](../evidence/2026-09-27-tun-echo.md)完成实现、构建与一次平板实验，实际入口为 `tunEchoStart/Snapshot/Stop/Send`，约定见[探针接口](../../spikes/harmony-vpn/PROBE-CONTRACT.md#受控-tun-本地-udp-回送)。TCP 接口、端点校准及保护对照仍为 `NOT RUN`；完整验收项不因单个子实验通过而勾选。
 
 | 实验 | 操作与外部观察 | 判定重点 |
 | --- | --- | --- |
@@ -122,6 +122,8 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 
 2026-09-27 后续独立 sing-box 加载实验在安装前查询到旧探针进程的 `SIGSEGV` 报告，栈含系统 `VpnObserver`；具体产物归属、触发时序与根因未确定。记录已私有留存，详见[加载证据](../evidence/2026-09-27-singbox-load.md)，不归因于本轮 sing-box 调用。后续 VPN 固定产物实验须同时观察这一历史问题是否重现，不以此前短会话通过推定其已解决。
 
+2026-09-27 新固定 Native-only 产物完成一次真实本地 UDP 经 TUN 回送及空闲读等待中的主动停止：发送端精确接收；读7/写1/拒绝6；线程归零、副本与唤醒 fd 关闭，原 fd 在 destroy 前仍开放、之后两项查询均 EBADF，外部 TUN 消失。额外拒绝报文来源未核实，首次脚本的“仅一个包”假设失败已保留；按实际契约独立复核通过。Native/Go 两种模式构建通过，精确摘要及宿主边界见[本地回送证据](../evidence/2026-09-27-tun-echo.md)。平板补充结果不替代手机或完整 fd/保护验收。
+
 ## 风险、阻塞与下一步
 
-风险仍包括首次授权启动时序、取消后的迟到资源、出口保护范围、fd 复用及进程连带终止。下一步先固定受控 TUN 读写实验的产物与所有权记录，验证停止/关闭，再完成一个 IPv4 TCP 保护成功与拒绝对照。首次授权缺快照、拒绝/撤销等保留为完整矩阵的待验证项，不阻塞这个已授权路径实验。通知方案边界见[平台研究](../research/platform-feasibility.md#通知与返回前台)。现有 Want、同 HAP 私有通道与进程观察可以支持 M1-004 开始实际 IPC 实验，但尚不能向 M1-002 交付已验证的 fd/protect 数据路径契约。
+风险仍包括首次授权启动时序、取消后的迟到资源、出口保护范围、fd 复用及进程连带终止。下一步固定一个 IPv4 TCP 端点及捕获校准，完成逐 socket 保护成功与拒绝对照；本地 UDP 回送与停止已取得有限证据。首次授权缺快照、拒绝/撤销等保留为完整矩阵的待验证项，不阻塞这个已授权路径实验。通知方案边界见[平台研究](../research/platform-feasibility.md#通知与返回前台)。现有 Want、同 HAP 私有通道与进程观察可以支持 M1-004 开始实际 IPC 实验，但尚不能向 M1-002 交付已验证的 fd/protect 数据路径契约。

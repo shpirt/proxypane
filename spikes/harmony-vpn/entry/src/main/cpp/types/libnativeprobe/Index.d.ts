@@ -36,3 +36,11 @@ export interface GoSessionSnapshot {
 export const goSessionStart: (callback: (sessionId: number, sequence: number, checksum: number) => void) => number;
 export const goSessionStop: (sessionId: number) => Promise<string>;
 export const goSessionSnapshot: () => string;
+
+/** Bounded local UDP echo experiment; Extension retains the original TUN fd. */
+export const tunEchoStart: (borrowedFd: number, marker: string) => number;
+export const tunEchoSnapshot: (sessionId: number) => string;
+/** Cancels immediately, then joins/closes only the Native duplicate and wake fd asynchronously. */
+export const tunEchoStop: (sessionId: number) => Promise<string>;
+/** UI-process UDP fixture, exact marker to 192.0.2.1:39079, three-second bound. */
+export const tunEchoSend: (marker: string) => Promise<string>;

@@ -8,9 +8,9 @@
 | --- | --- |
 | 标量 | C++ 正常/异常调用，以及 Go 模式的10项标量检查 |
 | Go 会话 | `GoLifecyclePanel`，有界分配、GC、反向回调、跨线程交付与会话启停；需要 Go 模式 |
-| VPN 会话 | `VpnProbePanel` 与 `ProbeVpnAbility`，授权、取消、受控 TUN 创建与清理观察；两种构建模式均可用 |
+| VPN 会话 | `VpnProbePanel` 与 `ProbeVpnAbility`，授权、取消、受控 TUN 创建、本地 UDP 回送与清理观察；两种构建模式均可用 |
 
-Go 与 VPN 会话独立，本阶段不向 Go 传递 TUN，也未接入 sing-box、出口保护或代理流量。接口与资源边界见 [PROBE-CONTRACT.md](PROBE-CONTRACT.md)。构建、包内容检查和真机结论以 [M1-001](../../docs/tasks/M1-001-vpn-spike.md)、[M1-002](../../docs/tasks/M1-002-native-core-spike.md) 及其设备证据为准；下列操作说明不代表已经通过验收。
+Go 与 VPN 会话独立；TUN 本地回送使用 C++ 实验线程，本阶段不向 Go 传递 TUN，也未接入 sing-box、出口保护或代理流量。接口与资源边界见 [PROBE-CONTRACT.md](PROBE-CONTRACT.md)。构建、包内容检查和真机结论以 [M1-001](../../docs/tasks/M1-001-vpn-spike.md)、[M1-002](../../docs/tasks/M1-002-native-core-spike.md) 及其设备证据为准；下列操作说明不代表已经通过验收。
 
 ## 构建
 
@@ -71,16 +71,26 @@ Go 生产者直接反向调用 C 函数指针，由 Native 校验参数；另一
 
 ## VPN 会话观察
 
-进入“VPN 会话”后，控制器注册授权观察器，页面显示实际授权、Extension 与 TUN 状态。当前配置仅针对实验包：地址 `192.0.2.2/32`、路由 `192.0.2.1/32`，`trustedApplications` 仅包含实验包名，不设置默认路由或 DNS，不主动生成网络流量。该配置用于生命周期实验，不宣称可代理流量；系统实际路由和清理仍须外部观察。
+进入“VPN 会话”后，控制器注册授权观察器，页面显示实际授权、Extension 与 TUN 状态。当前配置仅针对实验包：地址 `192.0.2.2/32`、路由 `192.0.2.1/32`，`trustedApplications` 仅包含实验包名，MTU 1400、仅 IPv4、非阻塞 TUN，不设置默认路由或 DNS。只有显式点击本地回送按钮才生成固定测试 UDP；不宣称可代理流量，系统实际路由和清理仍须外部观察。
 
 | 控件 | 操作与需要观察的结果 |
 | --- | --- |
 | `vpn-start` | 请求授权并启动 Extension；分别记录授权结果、启动 Promise 与 TUN 创建，不将 Promise 成功显示为连接成功 |
+| `tun-echo-send` | 当前 epoch 的新鲜快照确认 TUN reader 正在运行后，发送一次本地 UDP；等待真实回复或3秒截止，结果显示在 `vpn-status` |
 | `vpn-stop` | 写入取消/停止意图；等待同一次启动的清理观察，再请求平台停止 Extension |
 | `vpn-cancel-start` | 请求后立即取消；观察拒绝迟到启动或创建后进入清理，不允许取消被后续 start 覆盖 |
 | `vpn-force-stop` | 显式请求平台停止；无法确认 fd 清理时保留 `UNKNOWN` 并阻止直接重启 |
 | `vpn-status` | 读取同一次启动的快照、新鲜度和诊断；过期快照不当作实时存活证据 |
 
-UI 与 Extension 使用同模块 `filesDir` 下的有界命令/快照和2秒短租约，仅用于本实验。它不是 M1-004 的正式控制协议或已验证鉴权方案。TUN fd 只在拥有它的 Extension 进程内调用只读 `inspectVpnFd` v2；其7字段结果、关闭判据和身份连续性限制见[fd 观察约定](PROBE-CONTRACT.md#vpn-fd-观察)。`destroy()` 成功返回与 fd / 系统接口已释放是不同证据。
+UI 与 Extension 使用同模块 `filesDir` 下的有界命令/快照和2秒短租约，仅用于本实验。它不是 M1-004 的正式控制协议或已验证鉴权方案，也不传递 fd。TUN 原 fd 由 Extension 保管，只在其本进程交给 Native 回送入口或只读 `inspectVpnFd` v2；后者的7字段结果、关闭判据和身份连续性限制见[fd 观察约定](PROBE-CONTRACT.md#vpn-fd-观察)。`destroy()` 成功返回与 fd / 系统接口已释放是不同证据。
+
+本地 UDP 回送的操作和观察顺序：
+
+1. 请求创建 TUN，等待当前尝试的 `created` 快照和 `TUN` 诊断；授权或启动 Promise 成功本身不足以发送。Extension 调用 `tunEchoStart` 借出原 fd，Native 检查其已为非阻塞，以 `F_DUPFD_CLOEXEC` 持有副本，不修改原 fd 的文件状态标志。
+2. 在 reader 的15秒期限内点击 `tun-echo-send`。UI 进程通过 Native 工作线程向 `192.0.2.1:39079` 发送本次 epoch marker；Extension 的 Native reader 只将符合固定 IPv4/UDP 格式、校验和与 marker 的报文写回 TUN，其它报文拒绝。回复必须来自同一地址/端口且 payload 完全相同；发送器在3秒内收口并关闭自有 socket，不访问外部 UDP 服务。
+3. 对照 `sent/received/closed/error` 和 TUN 的 `readPackets/writePackets/rejectedPackets`。UI 的 `UDP exact reply PASS` 仅表示该次发送、精确回复和发送 socket 关闭；超时、非预期回复及错误保留 `FAIL`，初始状态为 `NOT RUN`。该结果不证明出口保护、TCP、sing-box 或完整资源清理。
+4. 点击停止，观察 Native 先取消/唤醒、再在 async work 中 join 并关闭副本与唤醒 fd。Extension 确认 `activeWorkers=0`、`duplicateClosed=true`、`wakeClosed=true` 后才执行 platform destroy，并记录原 fd 的前后观察。15秒截止只终止读写，仍需此清理链；正常停止、租约过期和读写失败均进入清理。最后结合原 fd 的 `EBADF` 观察与系统接口/进程状态，未确认时保留 `UNKNOWN`。
+
+上述为操作与判据，具体执行范围及结果见所属任务的设备证据。完整入口、快照校验、所有权和停止限制见[本地回送约定](PROBE-CONTRACT.md#受控-tun-本地-udp-回送)；主机替代资源测试不能替代商业 HarmonyOS TUN/`eventfd` 的设备验证。
 
 切换实验页会销毁对应组件；当前组件离开时请求停止其 Go 或 VPN 实验会话，并停止续租/观察。这是探针的收尾行为，不是产品关于后台 VPN 的承诺，也不证明系统终止时执行了清理。具体构建与设备实验按[设备模板](../../docs/templates/device-evidence.md)记录在所属任务，未执行的场景保持 `NOT RUN`。

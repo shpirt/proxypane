@@ -4,7 +4,7 @@
 
 ## 独立会话与入口
 
-- VPN 探针由 ArkTS 的 Extension 与控制组件管理，Go 探针由 Native 桥接管理；本阶段不互传 TUN 或启动真实内核。
+- VPN 探针由 ArkTS 的 Extension 与控制组件管理，TUN 本地回送由同进程 Native 实验线程读写；Go 探针由另一条 Native 桥接管理。本阶段不向 Go 传递 TUN 或启动真实内核。
 - 页面通过三个实验页分别组合标量入口、`VpnProbePanel` 与 `GoLifecyclePanel`。各组件自行管理观察状态和订阅；离开组件时请求停止自己的实验会话、停止续租和解除观察。这是当前探针的收尾行为，不代表正式产品离开页面就停止后台 VPN，也不把页面消失等同于系统服务已停止。
 - Go Node-API 入口使用 `goSessionStart(callback): number`、`goSessionStop(sessionId): Promise<string>`、`goSessionSnapshot(): string`。回调为 `(sessionId: number, sequence: number, checksum: number) => void`。字符串结果为有界 JSON 诊断快照，字段和单位由实现类型声明固定；所有输入在入口校验。
 - sessionId 在单个进程内单调递增；不允许并行 Go 会话。未确认停止完成时拒绝下一次启动。旧会话停止请求不得停止新会话；重复停止须有明确、可验证的行为。
@@ -24,11 +24,30 @@
 
 ## VPN 控制与所有权
 
-- VPN Extension 拥有 VPN connection 与 TUN 原始 fd；本阶段 Go 不借用它。关闭由 connection 生命周期实验观察，不单独 `close` 或 `dup` 原始 fd。控制页面不以跨进程传递的 fd 整数执行 Native 操作。
-- 配置明确使用地址 `192.0.2.2/32`、目的路由 `192.0.2.1/32`、仅包含实验包的 `trustedApplications`，不设置默认路由或 DNS，不发送测试流量、不配置真实节点或订阅。实际路由隔离仍需设备观察；本阶段未实现出口保护或 sing-box 数据路径。
+- VPN Extension 拥有 VPN connection 与 TUN 原始 fd，不单独 `close` 原始 fd。它在同一进程把 fd 借给 Native 本地回送入口；Native 创建并拥有自己的副本，Extension 保持原 fd 有效直至 Native 停止完成，再调用 connection destroy。Go 不借用它，控制页面不以跨进程传递的 fd 整数执行 Native 操作。
+- 配置明确使用地址 `192.0.2.2/32`、目的路由 `192.0.2.1/32`、仅包含实验包的 `trustedApplications`，MTU 1400、仅 IPv4、`isBlocking: false`，不设置默认路由或 DNS。测试流量仅为下面定义的固定本地 UDP 回送，不配置真实节点或订阅。实际路由隔离仍需设备观察；本阶段未实现出口保护或 sing-box 数据路径。
 - 临时控制通道在同模块 `filesDir` 下保存命令和快照，每个文件单写入者、先写临时文件再替换，输入限制为2048字节并校验版本、epoch、序列和时间。UI 每250 ms续租，租约有效期2秒；停止意图不可被后续 start 覆盖，Extension 对租约过期、取消和迟到创建进入清理。
 - `filesDir` 可见性、租约和快照只服务本实验，不是 M1-004 的正式 IPC / 鉴权方案，也不传凭据或 fd。启动参数只传该次尝试的非秘密 epoch；旧 epoch、倒退序列及过期快照不能表示当前状态。持久化快照不是存活证明。
 - 授权观察器由 UI 控制器配对注册/取消；已授权启动不能依赖再次出现授权回调。授权结果、Extension 启动 Promise、TUN 创建、connection destroy 与平台停止分别记录。清理无法确认时保留 `cleanup-unconfirmed` / `UNKNOWN`，平台停止 Promise 成功不能替代 fd 和系统观察。
+
+## 受控 TUN 本地 UDP 回送
+
+本实验在 `native-only` 和 `go` 模式均可用，只验证应用 UDP socket → 系统 TUN → Native 读写 → 原 socket 的本地路径，不访问外部 UDP 服务，不使用 Go、sing-box 或出口保护。四个 Node-API 入口如下；所有 fd/sessionId 均校验为有限 int32 整数，marker 必须为36字符的小写 UUID 格式：
+
+| 入口 | 调用方与结果 |
+| --- | --- |
+| `tunEchoStart(borrowedFd, marker): number` | Extension 传本进程的非负 TUN fd 和本次 epoch，返回正 sessionId；原 fd 所有权不转移 |
+| `tunEchoSnapshot(sessionId): string` | Extension 获取该会话的有界 JSON 观察；旧 ID 或未知会话被拒绝 |
+| `tunEchoStop(sessionId): Promise<string>` | 先取消并唤醒读写线程，再由 Native async work 执行 join/关闭并返回快照 |
+| `tunEchoSend(marker): Promise<string>` | UI 进程的 Native async work 发送一次固定 UDP 报文、等待精确回复并关闭自有 socket |
+
+`Session::Start` 只读检查借用 fd 已有 `O_NONBLOCK`，否则拒绝；用 `F_DUPFD_CLOEXEC` 创建副本，不对原 fd 或副本执行 `F_SETFL`，避免修改共享的文件状态标志。Native 拥有副本、工作线程及非阻塞 `eventfd` 唤醒资源；原 fd 始终由 Extension 的 connection 生命周期管理。读写线程以100 ms为最大 poll 片段、15秒为单次会话截止时间，超时记录失败并退出读写；线程退出不代表副本已关闭，仍须 stop 完成清理。
+
+回送器只接受目的 `192.0.2.1:39079`、payload 等于本次 marker 的 IPv4 UDP 报文，并检查固定长度、无 IP options/分片、有效 IP 与非零 UDP 校验和；其它报文计入拒绝且不转发。回复交换源/目的地址和端口、重算校验和后写回同一 TUN。UI 只在当前 epoch 的新鲜 `created` 快照表明 reader 正在运行时允许发送；发送器有3秒截止时间，核对回复来源地址、端口、长度及 marker，并关闭自己创建的 socket。它不调用 protect，因为该流量就是要进入受控 TUN。
+
+停止入口在分配 Promise/工作项前先执行 `Cancel`；`Cancel` 只设置取消标志并写唤醒 fd，不执行 join 或 close。正常停止由 Native 工作线程 join 后关闭副本与唤醒 fd，关闭失败保留诊断且不按同一数字重试。Extension 必须收到有效快照并确认 `activeWorkers=0`、`duplicateClosed=true`、`wakeClosed=true`，才继续观察原 fd、调用 platform destroy、再观察原 fd；读写错误与资源释放结论分开记录。停止交付或资源状态不确定时不能声称清理成功或直接重启；环境退出的兜底不替代正常停止及进程终止实验。
+
+回送快照为 JSON v1，恰有9字段：`version`、`state`、`readPackets`、`writePackets`、`rejectedPackets`、`activeWorkers`、`duplicateClosed`、`wakeClosed`、`error`。状态为 `running/stopping/stopped/failed`，计数须为非负安全整数，`activeWorkers` 不大于1，且 `writePackets + rejectedPackets <= readPackets`。发送结果为 JSON v1，恰有5字段：`version`、`sent`、`received`、`closed`、`error`。两种入口结果均限制512字符，错误限制120字符，并由 ArkTS 校验。只有实际 `sent/received/closed` 全为 true 且无错误时，UI 才显示单次 `UDP exact reply PASS`；它不表示 TUN、平台会话或全部资源已释放。
 
 ## VPN fd 观察
 
@@ -48,6 +67,6 @@
 
 ## 观察与验收
 
-Go 观察实际回调序列、计算校验值、工作数量、GC/内存统计、停止后的静默及再次启动；进程级线程/RSS 仅作外部旁证，Go runtime 保留线程不直接等于会话泄漏。VPN 观察授权、生命周期、系统服务/TUN 状态与清理结果，日志按实验包过滤并脱敏。
+Go 观察实际回调序列、计算校验值、工作数量、GC/内存统计、停止后的静默及再次启动；进程级线程/RSS 仅作外部旁证，Go runtime 保留线程不直接等于会话泄漏。VPN 观察授权、生命周期、系统服务/TUN 状态与清理结果；本地回送还须对照发送结果、Native 读写/拒绝计数、停止后线程及副本关闭、原 fd 与系统接口状态。日志按实验包过滤并脱敏。主机替代 fd/poll 测试不证明目标 TUN 或目标 `eventfd` 的行为，单次本地 UDP 往返也不证明 TCP、外部出口保护或代理流量。
 
 构建和设备结果记录在所属任务及设备证据中；此接口约定本身不代表实现或真机验收通过。

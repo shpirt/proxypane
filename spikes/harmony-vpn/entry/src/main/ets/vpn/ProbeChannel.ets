@@ -1,5 +1,6 @@
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
+import { parseTunEcho } from './TunEchoProbe';
 import { BusinessError } from '@kit.BasicServicesKit';
 
 // Temporary, single-writer-per-file experiment channel, not the M1-004 IPC protocol.
@@ -26,6 +27,7 @@ export interface ProbeSnapshot {
   pid: number;
   hasTun: boolean;
   detail: string;
+  tun?: string;
 }
 
 export function validEpoch(epoch: string): boolean {
@@ -89,6 +91,9 @@ export function readSnapshot(directory: string): ProbeSnapshot {
       value.phase !== 'stopped' && value.phase !== 'cleanup-unconfirmed' && value.phase !== 'failed')) {
     throw new Error('probe snapshot invalid');
   }
+  if (value.tun !== undefined && value.tun !== '') {
+    parseTunEcho(value.tun);
+  }
   return value;
 }
 
@@ -102,5 +107,11 @@ export function fresh(issuedAt: number): boolean {
 }
 
 export function errorText(error: Error): string {
+  if (error === undefined || error === null) {
+    return 'Native operation rejected without an error value';
+  }
+  if (typeof error === 'string') {
+    return String(error).slice(0, 300);
+  }
   return `code=${(error as BusinessError).code}; ${error.name}: ${error.message}`.slice(0, 300);
 }

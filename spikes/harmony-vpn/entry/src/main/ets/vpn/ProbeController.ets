@@ -1,3 +1,5 @@
+import nativeProbe from 'libnativeprobe.so';
+import { parseTunEcho, parseTunEchoResult } from './TunEchoProbe';
 import { Want } from '@kit.AbilityKit';
 import { vpnExtension } from '@kit.NetworkKit';
 import { process, util } from '@kit.ArkTS';
@@ -8,6 +10,8 @@ import {
 
 // UI-process singleton: component recreation must not discard an unresolved attempt.
 class ProbeController {
+  private echoPending: boolean = false;
+  private echoResult: string = 'UDP fixture: NOT RUN';
   private directory: string = '';
   private observer: vpnExtension.VpnObserver | undefined = undefined;
   private listener: ((value: string) => void) | undefined = undefined;
@@ -80,7 +84,7 @@ class ProbeController {
   }
 
   async start(cancelImmediately: boolean = false): Promise<void> {
-    if (this.epoch || !this.observer || !this.listener) {
+    if (this.epoch || this.echoPending || !this.observer || !this.listener) {
       this.note('Start refused: unresolved attempt or observer unavailable');
       return;
     }
@@ -96,6 +100,7 @@ class ProbeController {
     this.stopAttempted = false;
     this.releaseObserved = false;
     this.authorization = 'not observed';
+    this.echoResult = 'UDP fixture: NOT RUN';
     this.observation = 'Awaiting Extension; start Promise is not TUN success.';
     const epoch = this.epoch;
     try {
@@ -124,6 +129,39 @@ class ProbeController {
         }
         this.finishDenied();
       }
+    }
+  }
+
+  async sendEcho(): Promise<void> {
+    if (!this.epoch || this.cancelled || this.echoPending) {
+      this.note('UDP fixture refused: no active attempt or request pending');
+      return;
+    }
+    const epoch = this.epoch;
+    try {
+      const snapshot = readSnapshot(this.directory);
+      if (snapshot.epoch !== epoch || snapshot.observedAt < this.startedAt ||
+        snapshot.sequence > this.sequence || !fresh(snapshot.observedAt) ||
+        snapshot.phase !== 'created' || !snapshot.hasTun || !snapshot.tun) {
+        throw new Error('No fresh matching TUN observation');
+      }
+      const engine = parseTunEcho(snapshot.tun);
+      if (engine.state !== 'running' || engine.activeWorkers !== 1 || engine.error !== '') {
+        throw new Error('TUN reader not ready');
+      }
+      this.echoPending = true;
+      this.echoResult = 'UDP fixture pending (3 second bound)';
+      this.render();
+      const raw = await nativeProbe.tunEchoSend(epoch);
+      const result = parseTunEchoResult(raw);
+      this.echoResult = (result.sent && result.received && result.closed && result.error === '' ?
+        'UDP exact reply PASS: ' : 'UDP exact reply FAIL: ') + raw;
+      hilog.info(0x0000, 'TunEchoProbe', '%{public}s', this.echoResult);
+    } catch (error) {
+      this.echoResult = 'UDP fixture FAIL: ' + errorText(error as Error);
+    } finally {
+      this.echoPending = false;
+      this.render();
     }
   }
 
@@ -202,7 +240,8 @@ class ProbeController {
         this.observation = 'UNKNOWN: ignoring previous-attempt snapshot';
       } else {
         const freshness = fresh(value.observedAt) ? 'recent observation' : 'STALE / not live';
-        this.observation = `${value.phase} (${freshness}), extPid=${value.pid}, hasTun=${value.hasTun}\n${value.detail}`;
+        this.observation = `${value.phase} (${freshness}), extPid=${value.pid}, hasTun=${value.hasTun}\n${value.detail}` +
+          (value.tun ? '\nTUN: ' + value.tun : '');
         if (value.phase === 'stopped' && !value.hasTun && !this.stopAttempted &&
           this.startSettled) {
           // A terminal same-attempt receipt is historical evidence, never a live heartbeat.
@@ -274,7 +313,7 @@ class ProbeController {
 
   private render(): void {
     this.listener?.(`UI pid=${process.pid}; attempt=${this.epoch ? 'active' : 'none'}; authorization=${this.authorization}\n` +
-      this.observation + '\n' + this.events.join('\n'));
+      this.observation + '\n' + this.echoResult + '\n' + this.events.join('\n'));
   }
 }
 
