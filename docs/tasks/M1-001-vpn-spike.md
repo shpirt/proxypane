@@ -37,6 +37,26 @@
 
 工具入口、最小 Native C++ 工程配置及接口来源见[平台研究](../research/platform-feasibility.md)，构建与设备观察步骤见[探针说明](../../spikes/harmony-vpn/README.md)。先验证最小 ArkTS→Native 调用，再加入 Extension 和 VPN 操作。下列为完整平台实验矩阵，尚未全部通过；已经执行的子集及其限制见验证记录。
 
+### 受控读写与 IPv4 TCP 的实现准备（尚未实施）
+
+2026-09-27 使用 DevEco CLI `1.3.0-stable` 读取官方本地[VPN 指南](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/net-vpnextension)和[API 参考](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/js-apis-net-vpnextension)，并核对 API26 / SDK `26.0.0.105` 的 `ets/api/@ohos.net.vpnExtension.d.ts`：`create` 返回 TUN fd，`protect` 异步保护 socket，列有无效 fd 错误 `2203004`，`isBlocking` 默认 false；指南示例先保护隧道 socket，再创建 VPN。在线动态正文未完整取得，本地正文未标更新日期；以下为待验证方案，声明不证明 Native socket 可用或具体关闭语义。
+
+1. **固定输入与观测。** 保留当前单会话、应用白名单、非阻塞 TUN 与显式窄路由；不加默认路由或 DNS。用独立实验配置选择“本地回送”或“受保护 TCP”，仅接受本地注入的 IPv4 字面量、合法端口和短关联标识，不读订阅。开发主机具备 Python 和 `tcpdump`，可准备绑定指定测试网卡、单连接、限长并有截止时间的 TCP 回送端点；目标设备必须能经物理网络到达该地址，不能使用设备的 loopback。端点/抓包权限、同网连通及防火墙尚为 `NOT RUN`；先在 VPN 未启动时用无秘密标识校准接收与抓包，保存实际网卡/过滤条件于私有证据。缺少校准不得把“未收到”判为未发送。
+2. **TUN 读写。** 继续使用现有保留测试地址的 `/32` 路由；UI 发一个固定 IPv4 UDP 本地测试包，Native 唯一读线程从 TUN 副本读取，校验版本、长度、无分片、目标、端口与标识后交换地址/端口、重算校验和并写回，UI 核对实际收到相同标识。只处理该有限夹具，其余包计数后丢弃，不转发到外网；这只证明 TUN 双向交付，不验收 UDP 出口。先保存一个收发成功样本，再在无包等待中停止，观察取消唤醒和线程退出。写返回长度不足、解析不符或超时均不得记成功。
+3. **fd 与停止顺序。** `ProbeVpnAbility` 仍保管 `create` 的原 fd，仅通过平台 `destroy` 结束它；Native 在返回实验句柄前以 `fcntl(F_DUPFD_CLOEXEC)` 取得一个自有副本，并创建唤醒 fd，任一步失败只回收已取得资源。核对 `F_GETFL` 非阻塞状态，不改借入 fd 的状态标志。一个 Native worker 使用 `poll(TUN, wake)` 加单调时钟截止时间处理 `EINTR/EAGAIN`，不靠另一线程 close 唤醒；停止先拒绝新工作并置取消、唤醒，再异步 join，由唯一所有者关闭副本/唤醒 fd，最后才 `destroy` 并沿用现有原 fd/外部 TUN 观察。副本关闭后原 fd 仍有效、destroy 后原 fd 查询及 TUN 消失分别记录，不以数字相同推断身份。SDK `native/sysroot/usr/include/{unistd.h,poll.h,fcntl.h,sys/eventfd.h}` 有对应入口；实际组合仍待验证。超时或关闭不确定保留失败状态，不能复用句柄或再启动。
+4. **一个 TCP 成功对照。** 本轮先选逐 socket `protect`，以便隔离每次连接并构造明确拒绝；不据此否定或选定最终 process 策略。Native 在 Extension 进程只创建未 connect/send 的非阻塞 IPv4 TCP socket，Extension 事件线程等待 `connection.protect(fd)` 成功，再创建带测试端点 `/32` 的 VPN 并放行同一 socket 的有界 connect/send/receive。正式判定前，由 UI 的独立受控 TCP 业务探针确认同一端点的 SYN 确实进入 TUN 并被丢弃、未到达物理端点；这是有意被 VPN 捕获的测试输入，不是内核出站。若局域网策略绕过该路由，端点不能区分保护效果，本轮应报告观测不足。成功必须同时有实际保护结果、端点回显/物理网卡记录及该 Native socket 在 TUN 的零捕获；以各自源端口、时间窗和应用标识关联，不能仅看 Promise。
+5. **拒绝与取消。** 在独立尝试中保留新建但未联网的有效 socket，故意向同一 `protect` 调用传无效 fd，记录实际同步异常或拒绝及错误码；即使意外 resolve 也不得放行真实 socket。正常拒绝进入共用失败清理，要求实际 connect/send 调用计数为零，并与已校准端点和网卡窗口对照；这仅验证无效参数拒绝，不冒充有效 fd 被服务拒绝。有效 fd 的保护正在进行时，取消只撤销放行资格，保留 fd 至平台 Promise 终结，再按操作 ID/epoch 消费迟到结果并关闭；超时且平台未结束时不得提前关闭后复用 fd，也不得宣布清理成功。等待、I/O 和整轮执行均设外部截止时间，遇保护挂起或首个可复现失败即保留证据并收口。
+
+供同一 Extension 内 ArkTS/Native 使用的最小接口草案如下；只修改探针接口，不提前冻结正式 `CoreAdapter`，fd 不进入 UI 文件通道或 IPC：
+
+| 草案 | 所有权与可观察结果 |
+| --- | --- |
+| `tunProbeStart(originalFd, epoch, fixture) → id`；`tunProbeSnapshot(id)`；`tunProbeStop(id) → Promise<snapshot>` | Native 拥有副本、唤醒 fd、worker；快照含读写包/字节、校验错误、worker/副本状态；stop 只有 join 和自有 fd 释放后成功，支持重复读取终态 |
+| `tcpProbePrepare(epoch, endpoint, marker) → { id, socketFd }` | Native 拥有未连接 socket；`socketFd` 只临时借给同进程平台保护，操作使用不可复用 ID |
+| `tcpProbeProtectionSettled(id, outcome)`；`tcpProbeRun(id) → Promise<result>`；`tcpProbeCancel(id)` | ArkTS 必须在实际 protect 终结后回执；run 另须当前 epoch、保护成功且未取消，才允许 worker 联网；取消不等于保护已结束。结果记录阶段/原错误、实际 connect/send 次数、回显及释放状态；未确认释放不提供成功终态 |
+
+I/O 留在 Native，完成通知使用所属环境的异步工作，不在 ArkTS 事件线程 join 或跨线程访问 ArkTS 对象；Promise 结算沿用已验证的一次性 deferred 约定。本轮仅完成以上接口/观察准备，独立技术审查未发现该范围内阻断项；源码实现、端点校准、构建和设备执行均为 `NOT RUN`，不新增任何验收勾选。
+
 | 实验 | 操作与外部观察 | 判定重点 |
 | --- | --- | --- |
 | 授权时序 | 分别执行首次同意/拒绝/退出弹窗、已授权再启动、弹窗期间取消后迟到同意、快速连接/取消/连接；关联 callback、start Promise 与 onCreate 的实际顺序 | 不把布尔授权结果误归新操作；旧操作未收敛不启动下一次；取消后的迟到 Extension 不自动联网 |
