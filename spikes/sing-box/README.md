@@ -1,8 +1,8 @@
-# sing-box 最小编译探针
+# sing-box 最小编译与加载探针
 
 属于 [M1-002](../../docs/tasks/M1-002-native-core-spike.md)。本探针固定 sing-box `v1.14.0-beta.17` / `c82b9b8dc92e1495968a1e0835644e4ad6fc303b`，复用 [Native 探针](../native-core/README.md)从 OHOS Go `957d11845bd3facef7ac2a1334bf77c40745ca4a` 构建的 Go 1.26.7 工具链。实际结果与摘要见[编译证据](../../docs/evidence/2026-09-27-singbox-compile.md)。
 
-[夹具](check_config.go.fixture)保留 `libbox.CheckConfig` 的实际调用，导出 `int32_t PpSingBoxCheckFixture(void)`。固定输入仅含空入站和 direct 出站；这是编译探针，尚未执行该函数，不是正式 CoreAdapter 或 VPN 数据路径。
+[夹具](check_config.go.fixture)保留 `libbox.CheckConfig` 的实际调用，导出 `int32_t PpSingBoxCheckFixture(void)`。固定输入仅含空入站和 direct 出站；固定编译探针之外另提供单次加载宿主，结果见[加载证据](../../docs/evidence/2026-09-27-singbox-load.md)；它不是正式 CoreAdapter 或 VPN 数据路径。
 
 ## 复现
 
@@ -57,3 +57,28 @@ shasum -a 256 "$PP_WORK/source.tar" go.mod go.sum "$PP_WORK/wrapper/main.go" "$P
 两次构建均不传 `-tags`；这与上游移动发行构建的功能集合不同。[固定上游 build_libbox](https://github.com/SagerNet/sing-box/blob/c82b9b8dc92e1495968a1e0835644e4ad6fc303b/cmd/internal/build_libbox/main.go#L66)另启用 gVisor、QUIC、WireGuard、uTLS 等标签，本轮不据此声明这些功能可用。`-checklinkname=0` 来源于同一版本的 [build_shared/flags.go](https://github.com/SagerNet/sing-box/blob/c82b9b8dc92e1495968a1e0835644e4ad6fc303b/cmd/internal/build_shared/flags.go#L9)。
 
 仅下载锁文件确定的公开依赖，保持 `go.mod/go.sum` 不变；不补平台依赖、不切版本、不附加 `linux` 标签。遇到编译或链接失败时保存首个明确错误，最小定位后同命令重放一次即结束；网络失败单独记为环境阻断。构建通过后只检查产物，不加载目标库。`CheckConfig` 会构造并关闭配置对象，不能概括为任意输入下无副作用；加载、执行、平台回调、TUN、保护和真实流量需后续独立实验。
+
+## 独立加载宿主
+
+`prepare_host.py` 复用 `harmony-vpn` 的 SDK 配置、资源与 EntryAbility，并使用 [host](host/) 下的四个覆盖文件生成独立工程。它不改动原探针工程，不复制原 Go/VPN 实现；生成 manifest 无 VPN Extension 或网络权限，CMake 只链接 `libppsingbox.so`。仍沿用实验包名 `com.example.proxypane.vpnspike`，安装会替换该包的其它探针构建，不能同时用它运行原 VPN/Go 会话实验。
+
+本轮只接受编译证据中已固定的库和头文件 SHA-256。`EXPECTED` 不表示任意重建产物均逐字相同；若使用新构建，应作为新实验核验 ABI/ELF、来源与摘要，再显式更新该清单。输出必须是仓库已忽略的 `build/` 下尚不存在的目录；所有输入先校验，再创建目录，不接受已有工程或默默切换内核。
+
+从仓库根执行，替换占位值：
+
+```sh
+PP_LOAD_WORK='<REPOSITORY_ROOT>/build/<NEW_PRIVATE_LOAD_DIRECTORY>/app'
+python3 spikes/sing-box/prepare_host.py \
+  --artifacts '<FIXED_SING_BOX_ARTIFACTS>' --work-dir "$PP_LOAD_WORK"
+cd "$PP_LOAD_WORK"
+# 先在此私有副本配置适用的调试签名；已有签名可复用，无需重复申请。
+# 如尚无签名，执行 devecocli signature generate --product default。
+devecocli build --modules entry --build-mode debug
+devecocli run --device '<TEST_DEVICE>' --skip-build --module entry
+```
+
+装机前检查签名 HAP：唯一 Go 库为 `libppsingbox.so`，其余仅宿主 `libnativeprobe.so` 与 `libc++_shared.so`；消费者 `DT_NEEDED` 按库名引用 sing-box，无 `RPATH/RUNPATH`，manifest 不含 VPN Extension 或网络权限。`probe-inputs.json` 固定模板、覆盖源与库/头摘要；签名前保存可恢复输入和源码，签名秘密不入库。
+
+页面初始为 `NOT RUN`。点击 `singbox-check` 后，一次 `napi_async_work` 调用真实导出，`singbox-result` 只显示 `RETURNED: <实际值>` 或错误。进程内只允许请求一次，不提供取消/卸载接口；外部观察截止时间为20秒，遇异常或无返回时保存结果后停止本轮，不以终止进程冒充正常清理。Native 的 `SingBoxProbe` 日志提供初始化、进入和返回观察，结合调用前后进程和崩溃记录；必要时使用设备日志缓冲区，不能把 CLI 空输出当作没有事件。
+
+固定上游 `experimental/libbox/config.go` 的 `CheckConfig` 自建 context 和平台 stub，不需 `Setup`，没有启动实例。其 `instance.Close()` 错误被忽略，stub 的网络监视器关闭还会返回 `os.ErrInvalid`；因此 `0` 仅支持解析/构造成功、关闭调用已返回，不能支持关闭成功或无资源残留。加载会执行 Go/package 初始化，不能称为完全无副作用；结论不扩展到任意输入、正式配置入口或代理流量。
