@@ -1,8 +1,16 @@
-# HarmonyOS Native / Go 探针
+# HarmonyOS Native / Go / VPN 探针
 
 [M1-001](../../docs/tasks/M1-001-vpn-spike.md) 与 [M1-002](../../docs/tasks/M1-002-native-core-spike.md) 共用的最小构建与加载宿主：HarmonyOS API26、Stage、phone、单 `entry` 模块、`arm64-v8a`。提供显式 `native-only` 和 `go` 构建模式，实际模式由加载的 C++ 模块报告。
 
-`com.example.proxypane.vpnspike` 是实验包名，不是正式应用标识。当前仅有同步标量探针，未实现 VPN Extension、TUN、sing-box 或 Go 生命周期验证；构建、包内容检查和设备运行结论分别记录在所属任务。
+`com.example.proxypane.vpnspike` 是实验包名，不是正式应用标识。宿主提供三个独立实验页：
+
+| 页面 | 组件与范围 |
+| --- | --- |
+| 标量 | C++ 正常/异常调用，以及 Go 模式的10项标量检查 |
+| Go 会话 | `GoLifecyclePanel`，有界分配、GC、反向回调、跨线程交付与会话启停；需要 Go 模式 |
+| VPN 会话 | `VpnProbePanel` 与 `ProbeVpnAbility`，授权、取消、受控 TUN 创建与清理观察；两种构建模式均可用 |
+
+Go 与 VPN 会话独立，本阶段不向 Go 传递 TUN，也未接入 sing-box、出口保护或代理流量。接口与资源边界见 [PROBE-CONTRACT.md](PROBE-CONTRACT.md)。构建、包内容检查和真机结论以 [M1-001](../../docs/tasks/M1-001-vpn-spike.md)、[M1-002](../../docs/tasks/M1-002-native-core-spike.md) 及其设备证据为准；下列操作说明不代表已经通过验收。
 
 ## 构建
 
@@ -17,16 +25,18 @@ python3 spikes/harmony-vpn/build_probe.py --mode native-only
 Go 模式先按 [Go 构建探针](../native-core/README.md) 生成固定来源的 `libppgoprobe.so` 和 `libppgoprobe.h`，再注入同一目录中的两个产物：
 
 ```sh
-python3 spikes/harmony-vpn/build_probe.py --mode go --go-artifacts <GO_BUILD_DIRECTORY>/artifacts
+python3 spikes/harmony-vpn/build_probe.py --mode go --go-artifacts "<GO_BUILD_DIRECTORY>/artifacts"
 ```
 
-统一使用本目录脚本进行构建与模式切换。脚本先检查输入文件、ELF64/AArch64/DYN、精确 SONAME `libppgoprobe.so` 和生成头文件的 `int64_t PpGoAdd(int32_t, int32_t)` 声明，再将本探针的输入复制到已忽略的 `.probe-inputs/`，记录输入摘要并选择模式；随后依次调用 `devecocli build clean` 与模块构建，检查最终 HAP 中的 Native 库清单。Native-only 会移除本探针先前的 Go 输入，最终包不得含 Go 库。未指定模式、缺少 Go 输入、SONAME 或头文件 ABI 不符都会失败，不能静默回退。
+统一使用本目录脚本进行构建与模式切换。脚本先检查输入文件、ELF64/AArch64/DYN、精确 SONAME `libppgoprobe.so`，以及生成头文件中的标量和完整会话 ABI：`PpGoAdd`、`PpGoSessionStart`、`PpGoSessionStartObserved`、`PpGoSessionNext`、`PpGoSessionCancel`、`PpGoSessionJoin`、`PpGoSessionRelease` 和 `PpGoSessionMetric`。旧标量阶段的库/头文件组合不满足会话 ABI，须重新构建，不能只补头文件。
+
+输入检查后，将本探针输入复制到已忽略的 `.probe-inputs/`，记录摘要并选择模式；随后依次调用 `devecocli build clean` 与模块构建，检查最终 HAP 中的 Native 库清单。Native-only 会移除本探针先前的 Go 输入，最终包不得含 Go 库；Go 入口明确报未启用。未指定模式、缺少 Go 输入、SONAME 或头文件 ABI 不符都会失败，不能静默回退。头文件检查不替代实际链接、包检查或设备加载验证。
 
 CMake 只通过一个 `SHARED IMPORTED` 目标链接和打包 Go 库，不同时使用 `entry/libs/`。Go 产物须带 SONAME，消费者按 `libppgoprobe.so` 名称加载；禁用消费者构建 RPATH。最终仍需检查 ELF 的 `DT_NEEDED`、`RPATH/RUNPATH` 和 HAP，不能由 CMake 声明推断设备能够加载。
 
 仓库所附配置保留空的 `signingConfigs`，不引用签名配置。输出为 `entry/build/default/outputs/default/entry-default-unsigned.hap`；未签名产物不能作为装机成功的证据。依赖只有本地 Native 类型声明，`entry/oh-package-lock.json5` 固定该引用。SDK、CLI 缓存、生成头文件、库、日志和签名材料不入库。构建后可从 `spikes/harmony-vpn` 执行 `devecocli check lint`。
 
-## 设备观察步骤
+## 标量观察
 
 取得适用调试签名并安装后，先确认 `probe-mode` 显示实际模块模式。模式 `go` 只代表编译时已启用 Go 路径，数值检查仍初始显示 `NOT RUN`。若动态加载失败，不能改用 C++ 计算结果冒充 Go。
 
@@ -51,6 +61,26 @@ Go 模式点击“运行 Go 标量检查（10 项）”。页面从实际调用�
 
 所有合法结果都在 JavaScript 安全整数范围内。C++ 入口先验证参数数量、number 类型、有限值、整数及 int32 范围，再转换为 int32 调用 Go；Go 用 int64 求和。Native-only 的 `goAdd` 明确抛出未启用异常，界面不提供 Go 检查按钮。
 
-既有控件保留 `native-add`、`native-reject-nan`、`native-reject-overflow`、`native-attempts`、`native-result`；新增 `probe-mode`、`go-run-checks`、`go-runs`、`go-results`，Native-only 使用 `go-unavailable`。页面可滚动，重复检查可观察拒绝后是否仍能调用。真机证据按[设备模板](../../docs/templates/device-evidence.md)记录。
+通过 `tab-scalar`、`tab-go-session`、`tab-vpn-session` 切换实验页。标量页保留 `native-add`、`native-reject-nan`、`native-reject-overflow`、`native-attempts`、`native-result`，以及 `probe-mode`、`go-run-checks`、`go-runs`、`go-results`；Native-only 使用 `go-unavailable`。页面可滚动，重复检查可观察拒绝后是否仍能调用。标量阶段实测见[设备证据](../../docs/evidence/2026-09-22-native-probes.md)。
 
-本探针未创建业务线程、fd、网络连接或跨 ABI 指针所有权。Go runtime 自身的线程、TLS/GC、库加载与 NODELETE 行为、回调和会话启停仍须独立验证，标量成功不覆盖这些验收。
+## Go 会话观察
+
+在 Go 模式进入“Go 会话”，点击 `goLifecycleRun`，从 `goLifecycleResult` 读取实际观察。每组10轮：首轮立即取消，第2–9轮短时运行，第10轮故意让 ArkTS 回调抛出异常。每轮检查活动会话拒绝重复启动、旧 ID 停止请求被拒绝、停止完成后重复 stop 返回相同快照，以及80 ms内回调计数和快照不再改变。运行结果还应核对实际序列、独立 checksum、工作退出、队列释放及 `produced = delivered + dropped`，不能只读取完成轮数。
+
+Go 生产者直接反向调用 C 函数指针，由 Native 校验参数；另一条链路经 Go channel → Native 消费线程 → TSFN 交付 ArkTS。两条链路的计数含义、所有权和停止条件见[会话边界](PROBE-CONTRACT.md#go-回调与停止)。内存/GC字段是有限实验的运行时观察，不代表全部内存释放或长期压力验收；会话停止不卸载 Go runtime。既有短会话结果见[异步会话证据](../../docs/evidence/2026-09-22-go-sessions.md)，完整运行时覆盖仍由 M1-002 承接。
+
+## VPN 会话观察
+
+进入“VPN 会话”后，控制器注册授权观察器，页面显示实际授权、Extension 与 TUN 状态。当前配置仅针对实验包：地址 `192.0.2.2/32`、路由 `192.0.2.1/32`，`trustedApplications` 仅包含实验包名，不设置默认路由或 DNS，不主动生成网络流量。该配置用于生命周期实验，不宣称可代理流量；系统实际路由和清理仍须外部观察。
+
+| 控件 | 操作与需要观察的结果 |
+| --- | --- |
+| `vpn-start` | 请求授权并启动 Extension；分别记录授权结果、启动 Promise 与 TUN 创建，不将 Promise 成功显示为连接成功 |
+| `vpn-stop` | 写入取消/停止意图；等待同一次启动的清理观察，再请求平台停止 Extension |
+| `vpn-cancel-start` | 请求后立即取消；观察拒绝迟到启动或创建后进入清理，不允许取消被后续 start 覆盖 |
+| `vpn-force-stop` | 显式请求平台停止；无法确认 fd 清理时保留 `UNKNOWN` 并阻止直接重启 |
+| `vpn-status` | 读取同一次启动的快照、新鲜度和诊断；过期快照不当作实时存活证据 |
+
+UI 与 Extension 使用同模块 `filesDir` 下的有界命令/快照和2秒短租约，仅用于本实验。它不是 M1-004 的正式控制协议或已验证鉴权方案。TUN fd 只在拥有它的 Extension 进程内调用只读 `inspectVpnFd` v2；其7字段结果、关闭判据和身份连续性限制见[fd 观察约定](PROBE-CONTRACT.md#vpn-fd-观察)。`destroy()` 成功返回与 fd / 系统接口已释放是不同证据。
+
+切换实验页会销毁对应组件；当前组件离开时请求停止其 Go 或 VPN 实验会话，并停止续租/观察。这是探针的收尾行为，不是产品关于后台 VPN 的承诺，也不证明系统终止时执行了清理。具体构建与设备实验按[设备模板](../../docs/templates/device-evidence.md)记录在所属任务，未执行的场景保持 `NOT RUN`。

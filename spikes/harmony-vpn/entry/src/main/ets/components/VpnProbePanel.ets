@@ -1,0 +1,28 @@
+import { common } from '@kit.AbilityKit';
+import { vpnProbeController } from '../vpn/ProbeController';
+
+@Component
+export struct VpnProbePanel {
+  @State private status: string = 'VPN probe: NOT RUN';
+
+  aboutToAppear(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    vpnProbeController.attach(context.filesDir, (value: string) => { this.status = value; });
+  }
+
+  aboutToDisappear(): void {
+    vpnProbeController.detach();
+  }
+
+  build() {
+    Column({ space: 8 }) {
+      Text('VPN lifecycle probe').fontSize(20)
+      Text('Only this app: 192.0.2.1/32; no default route, DNS or traffic generation.').fontSize(12)
+      Button('Request VPN / create TUN').id('vpn-start').onClick(() => vpnProbeController.start())
+      Button('Cancel / stop VPN').id('vpn-stop').onClick(() => vpnProbeController.cancel())
+      Button('Request then immediately cancel').id('vpn-cancel-start').onClick(() => vpnProbeController.start(true))
+      Button('Platform stop (cleanup unknown)').id('vpn-force-stop').onClick(() => vpnProbeController.stopUnconfirmed())
+      Text(this.status).id('vpn-status').fontSize(12).width('100%')
+    }.width('100%').padding(8)
+  }
+}

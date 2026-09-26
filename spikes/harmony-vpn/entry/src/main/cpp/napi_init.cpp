@@ -1,7 +1,9 @@
 #include <cmath>
+#include "go_session.h"
 #include <cstdint>
 #include <limits>
 #include "napi/native_api.h"
+#include "vpn_fd.h"
 
 #if PP_GO_PROBE_ENABLED
 #include "libppgoprobe.h"
@@ -123,10 +125,15 @@ napi_value Init(napi_env env, napi_value exports)
     napi_property_descriptor properties[] = {
         {"add", nullptr, Add, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getProbeMode", nullptr, GetProbeMode, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"goAdd", nullptr, GoAdd, nullptr, nullptr, nullptr, napi_default, nullptr}
+        {"goAdd", nullptr, GoAdd, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"inspectVpnFd", nullptr, InspectVpnFd, nullptr, nullptr, nullptr, napi_default, nullptr}
     };
     if (napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) != napi_ok) {
         napi_throw_error(env, "NATIVE_EXPORT", "Cannot register native probe");
+        return nullptr;
+    }
+    if (!RegisterGoSession(env, exports)) {
+        napi_throw_error(env, "GO_SESSION_EXPORT", "Cannot register Go session probe");
         return nullptr;
     }
     return exports;

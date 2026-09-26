@@ -14,6 +14,8 @@
  */
 
 import nativeProbe from 'libnativeprobe.so';
+import { GoLifecyclePanel } from '../components/GoLifecyclePanel';
+import { VpnProbePanel } from '../components/VpnProbePanel';
 
 @Entry
 @Component
@@ -23,6 +25,7 @@ struct Index {
   @State probeMode: string = 'NOT RUN';
   @State goResult: string = 'NOT RUN：尚未调用 Go';
   @State goRuns: number = 0;
+  @State section: string = 'scalar';
 
   aboutToAppear(): void {
     try {
@@ -94,42 +97,53 @@ struct Index {
   build() {
     Scroll() {
       Column({ space: 16 }) {
-        Text('Native / Go 构建探针')
+        Text('M1 会话探针')
           .fontSize(26)
           .fontWeight(FontWeight.Bold)
         Text('API26 / arm64-v8a')
           .fontSize(16)
         Text(`实际模块模式：${this.probeMode}`)
           .id('probe-mode')
-        Button('调用 C++：20 + 22')
-          .id('native-add')
-          .onClick(() => this.observeAdd(20, 22, false))
-        Button('观察 NaN 拒绝')
-          .id('native-reject-nan')
-          .onClick(() => this.observeAdd(Number.NaN, 1, true))
-        Button('观察结果溢出拒绝')
-          .id('native-reject-overflow')
-          .onClick(() => this.observeAdd(Number.MAX_VALUE, Number.MAX_VALUE, true))
-        Text(`调用次数：${this.attempts}`)
-          .id('native-attempts')
-        Text(this.result)
-          .id('native-result')
-          .fontSize(18)
-        if (this.probeMode === 'go') {
-          Button('运行 Go 标量检查（10 项）')
-            .id('go-run-checks')
-            .onClick(() => this.runGoChecks())
-        } else {
-          Text('Go 检查 NOT RUN：模块未报告启用 Go')
-            .id('go-unavailable')
+        Row({ space: 8 }) {
+          Button('标量').id('tab-scalar').onClick(() => { this.section = 'scalar'; })
+          Button('Go 会话').id('tab-go-session').onClick(() => { this.section = 'go'; })
+          Button('VPN 会话').id('tab-vpn-session').onClick(() => { this.section = 'vpn'; })
         }
-        Text(`Go 检查轮数：${this.goRuns}`)
-          .id('go-runs')
-        Text(this.goResult)
-          .id('go-results')
-          .fontSize(16)
-        Text('只验证本地标量调用与参数拒绝；未实现 VPN、sing-box 或运行时生命周期检查。')
-          .fontSize(14)
+        if (this.section === 'go') {
+          GoLifecyclePanel()
+        } else if (this.section === 'vpn') {
+          VpnProbePanel()
+        } else {
+          Button('调用 C++：20 + 22')
+            .id('native-add')
+            .onClick(() => this.observeAdd(20, 22, false))
+          Button('观察 NaN 拒绝')
+            .id('native-reject-nan')
+            .onClick(() => this.observeAdd(Number.NaN, 1, true))
+          Button('观察结果溢出拒绝')
+            .id('native-reject-overflow')
+            .onClick(() => this.observeAdd(Number.MAX_VALUE, Number.MAX_VALUE, true))
+          Text(`调用次数：${this.attempts}`)
+            .id('native-attempts')
+          Text(this.result)
+            .id('native-result')
+            .fontSize(18)
+          if (this.probeMode === 'go') {
+            Button('运行 Go 标量检查（10 项）')
+              .id('go-run-checks')
+              .onClick(() => this.runGoChecks())
+          } else {
+            Text('Go 检查 NOT RUN：模块未报告启用 Go')
+              .id('go-unavailable')
+          }
+          Text(`Go 检查轮数：${this.goRuns}`)
+            .id('go-runs')
+          Text(this.goResult)
+            .id('go-results')
+            .fontSize(16)
+          Text('标量页仅验证本地调用；会话实验分别在 Go 与 VPN 页执行。尚未接入 sing-box。')
+            .fontSize(14)
+        }
       }
       .padding(24)
       .width('100%')

@@ -1,0 +1,281 @@
+import { Want } from '@kit.AbilityKit';
+import { vpnExtension } from '@kit.NetworkKit';
+import { process, util } from '@kit.ArkTS';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import {
+  PROBE_ABILITY, PROBE_BUNDLE, ProbeCommand, errorText, fresh, readSnapshot, writeCommand
+} from './ProbeChannel';
+
+// UI-process singleton: component recreation must not discard an unresolved attempt.
+class ProbeController {
+  private directory: string = '';
+  private observer: vpnExtension.VpnObserver | undefined = undefined;
+  private listener: ((value: string) => void) | undefined = undefined;
+  private timer: number = -1;
+  private epoch: string = '';
+  private sequence: number = 0;
+  private cancelled: boolean = false;
+  private startSettled: boolean = false;
+  private authorization: string = 'not observed';
+  private stopPending: boolean = false;
+  private stopAttempted: boolean = false;
+  private releaseObserved: boolean = false;
+  private startedAt: number = 0;
+  private events: string[] = [];
+  private observation: string = 'No active attempt; persisted snapshots are not live state.';
+  private authorizationCallback = (allowed: boolean): void => {
+    if (!this.epoch) {
+      this.note('Authorization callback with no active attempt; ignored');
+      return;
+    }
+    this.authorization = allowed ? 'allowed' : 'denied';
+    this.note(`Authorization ${this.authorization}`);
+    if (!allowed) {
+      this.cancelled = true;
+      try {
+        this.sendCommand('stop');
+      } catch (error) {
+        this.note('Denied stop intent failed: ' + errorText(error as Error));
+      }
+      this.finishDenied();
+    }
+  };
+
+  attach(directory: string, listener: (value: string) => void): void {
+    this.directory = directory;
+    this.listener = listener;
+    if (this.observer) {
+      this.render();
+      return;
+    }
+    try {
+      this.observer = vpnExtension.createVpnObserver();
+      this.observer.onAuthorizationResult(this.authorizationCallback);
+      this.note('Authorization observer registered');
+    } catch (error) {
+      this.note('Observer failed: ' + errorText(error as Error));
+      this.observer = undefined;
+    }
+    this.ensureTimer();
+    this.render();
+  }
+
+  detach(): void {
+    // Stop is written before dropping observations. Never renew a detached UI lease.
+    if (this.epoch) {
+      this.cancel();
+    }
+    if (this.observer) {
+      try {
+        this.observer.offAuthorizationResult(this.authorizationCallback);
+      } catch (error) {
+        this.note('Observer unregister failed: ' + errorText(error as Error));
+      }
+      this.observer = undefined;
+    }
+    this.listener = undefined;
+    if (!this.epoch) {
+      this.clearTimer();
+    }
+  }
+
+  async start(cancelImmediately: boolean = false): Promise<void> {
+    if (this.epoch || !this.observer || !this.listener) {
+      this.note('Start refused: unresolved attempt or observer unavailable');
+      return;
+    }
+    const generatedEpoch = util.generateRandomUUID(true);
+    hilog.error(0x0000, 'VpnProbe', 'diagnostic stage=UI-epoch-generated length=%{public}d lowercase=%{public}s',
+      generatedEpoch.length, `${generatedEpoch === generatedEpoch.toLowerCase()}`);
+    this.epoch = generatedEpoch.toLowerCase();
+    this.sequence = 0;
+    this.startedAt = Date.now();
+    this.cancelled = false;
+    this.startSettled = false;
+    this.stopPending = false;
+    this.stopAttempted = false;
+    this.releaseObserved = false;
+    this.authorization = 'not observed';
+    this.observation = 'Awaiting Extension; start Promise is not TUN success.';
+    const epoch = this.epoch;
+    try {
+      this.sendCommand('start');
+      this.ensureTimer();
+      this.note('Start requested');
+      const pending = vpnExtension.startVpnExtensionAbility(this.want());
+      if (cancelImmediately) {
+        this.cancel();
+      }
+      await pending;
+      if (this.epoch === epoch) {
+        this.startSettled = true;
+        this.note('start Promise resolved; awaiting actual Extension state');
+        this.finishDenied();
+      }
+    } catch (error) {
+      if (this.epoch === epoch) {
+        this.startSettled = true;
+        this.cancelled = true;
+        this.note('Start failed; cleanup UNKNOWN: ' + errorText(error as Error));
+        try {
+          this.sendCommand('stop');
+        } catch (writeError) {
+          this.note('Stop intent failed: ' + errorText(writeError as Error));
+        }
+        this.finishDenied();
+      }
+    }
+  }
+
+  cancel(): void {
+    if (!this.epoch) {
+      this.note('No owned attempt to stop');
+      return;
+    }
+    this.cancelled = true;
+    try {
+      this.sendCommand('stop');
+      this.note('Cancel/stop intent written; waiting for destroy or authorization denial');
+    } catch (error) {
+      this.note('Stop intent failed; lease will expire: ' + errorText(error as Error));
+    }
+    this.finishDenied();
+    if (this.epoch && this.stopAttempted && !this.stopPending) {
+      this.stopExtension(this.releaseObserved);
+    }
+  }
+
+  stopUnconfirmed(): void {
+    if (!this.epoch || this.stopPending || !this.startSettled) {
+      this.note('Platform fallback requires an owned settled start attempt');
+      return;
+    }
+    this.note('Explicit platform stop fallback; resource cleanup remains UNKNOWN');
+    this.stopExtension(false);
+  }
+
+  private want(): Want {
+    return {
+      bundleName: PROBE_BUNDLE, abilityName: PROBE_ABILITY,
+      parameters: { probeEpoch: this.epoch }
+    };
+  }
+
+  private sendCommand(action: string): void {
+    // A single event-loop owner writes intent. Once cancelled, start cannot overwrite stop.
+    const command: ProbeCommand = {
+      version: 1, epoch: this.epoch, sequence: ++this.sequence,
+      issuedAt: Date.now(), action: this.cancelled ? 'stop' : action
+    };
+    writeCommand(this.directory, command);
+  }
+
+  private ensureTimer(): void {
+    if (this.timer === -1) {
+      this.timer = setInterval(() => this.tick(), 250);
+    }
+  }
+
+  private clearTimer(): void {
+    if (this.timer !== -1) {
+      clearInterval(this.timer);
+      this.timer = -1;
+    }
+  }
+
+  private tick(): void {
+    if (!this.epoch) {
+      return;
+    }
+    if (!this.cancelled && this.listener) {
+      try {
+        this.sendCommand('start');
+      } catch (error) {
+        this.cancelled = true;
+        this.note('Lease write failed: ' + errorText(error as Error));
+      }
+    }
+    try {
+      const value = readSnapshot(this.directory);
+      if (value.epoch !== this.epoch || value.observedAt < this.startedAt ||
+        value.observedAt > Date.now() || value.sequence > this.sequence) {
+        this.observation = 'UNKNOWN: ignoring previous-attempt snapshot';
+      } else {
+        const freshness = fresh(value.observedAt) ? 'recent observation' : 'STALE / not live';
+        this.observation = `${value.phase} (${freshness}), extPid=${value.pid}, hasTun=${value.hasTun}\n${value.detail}`;
+        if (value.phase === 'stopped' && !value.hasTun && !this.stopAttempted &&
+          this.startSettled) {
+          // A terminal same-attempt receipt is historical evidence, never a live heartbeat.
+          this.stopExtension(true);
+        } else if (value.phase === 'cleanup-unconfirmed' && !this.stopAttempted && this.startSettled) {
+          this.stopExtension(false);
+        } else if (value.phase === 'failed') {
+          this.cancelled = true;
+          if (!this.stopAttempted && this.startSettled) {
+            this.note('Cleanup failed; requesting platform stop fallback, release remains UNKNOWN');
+            this.stopExtension(false);
+          }
+        }
+      }
+    } catch (error) {
+      this.observation = 'UNKNOWN: no valid same-attempt snapshot; ' + errorText(error as Error);
+    }
+    if (!this.listener && Date.now() - this.startedAt > 30000) {
+      this.clearTimer();
+      this.observation = 'UNKNOWN: observation ended; lease no longer renewed';
+    }
+    this.render();
+  }
+
+  private finishDenied(): void {
+    if (this.authorization === 'denied' && this.startSettled) {
+      this.observation = 'Authorization denied; no TUN success claimed.';
+      this.epoch = '';
+      this.note('Denied attempt finished');
+      if (!this.listener) {
+        this.clearTimer();
+      }
+    }
+  }
+
+  private async stopExtension(releaseObserved: boolean): Promise<void> {
+    this.cancelled = true;
+    this.stopPending = true;
+    this.stopAttempted = true;
+    this.releaseObserved = releaseObserved;
+    const epoch = this.epoch;
+    try {
+      this.sendCommand('stop');
+      await vpnExtension.stopVpnExtensionAbility(this.want());
+      if (this.epoch === epoch) {
+        this.note(releaseObserved ? 'Extension stop Promise resolved after destroy/no-create observation' :
+          'Extension stop resolved; descriptor cleanup UNKNOWN; restart blocked');
+        if (releaseObserved) {
+          this.epoch = '';
+        }
+        if (!this.listener) {
+          this.clearTimer();
+        }
+      }
+    } catch (error) {
+      this.note('Extension stop failed; UNKNOWN; Cancel/stop retries: ' + errorText(error as Error));
+    }
+    this.stopPending = false;
+    this.render();
+  }
+
+  private note(message: string): void {
+    this.events.push(message);
+    if (this.events.length > 8) {
+      this.events.shift();
+    }
+    this.render();
+  }
+
+  private render(): void {
+    this.listener?.(`UI pid=${process.pid}; attempt=${this.epoch ? 'active' : 'none'}; authorization=${this.authorization}\n` +
+      this.observation + '\n' + this.events.join('\n'));
+  }
+}
+
+export const vpnProbeController: ProbeController = new ProbeController();

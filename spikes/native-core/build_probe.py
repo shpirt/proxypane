@@ -89,12 +89,18 @@ def main():
     c_header = library.with_suffix(".h").read_text()
     if "extern int64_t PpGoAdd(int32_t a, int32_t b);" not in c_header:
         raise SystemExit("FAIL: generated header does not match the scalar probe ABI")
+    required_exports = ("PpGoAdd", "PpGoSessionStart", "PpGoSessionStartObserved", "PpGoSessionNext", "PpGoSessionCancel",
+                        "PpGoSessionJoin", "PpGoSessionRelease", "PpGoSessionMetric")
+    for symbol in required_exports:
+        if symbol + "(" not in c_header:
+            raise SystemExit(f"FAIL: missing session ABI declaration: {symbol}")
     header = run("elf-header", [sdk / "llvm/bin/llvm-readelf", "-h", library])
     if "ELF64" not in header or "AArch64" not in header or "DYN" not in header:
         raise SystemExit("FAIL: expected an ELF64 AArch64 shared object")
     symbols = run("exports", [sdk / "llvm/bin/llvm-nm", "-D", "--defined-only", library])
-    if not any(line.split()[-1:] == ["PpGoAdd"] for line in symbols.splitlines()):
-        raise SystemExit("FAIL: PpGoAdd is missing from dynamic exports")
+    for symbol in required_exports:
+        if not any(line.split()[-1:] == [symbol] for line in symbols.splitlines()):
+            raise SystemExit(f"FAIL: dynamic export is missing: {symbol}")
     dynamic = run("dynamic", [sdk / "llvm/bin/llvm-readelf", "-d", library])
     sonames = [line for line in dynamic.splitlines() if "(SONAME)" in line]
     if len(sonames) != 1 or "[libppgoprobe.so]" not in sonames[0]:

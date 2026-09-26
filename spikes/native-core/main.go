@@ -1,4 +1,4 @@
-// Package main provides the scalar-only M1-002 build probe.
+// Package main provides the M1-002 scalar and session build probes.
 package main
 
 /*

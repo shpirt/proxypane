@@ -10,6 +10,17 @@
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
+    "requestPermissions": [
+      { "name": "ohos.permission.INTERNET" }
+    ],
+    "extensionAbilities": [
+      {
+        "name": "ProbeVpnAbility",
+        "srcEntry": "./ets/vpn/ProbeVpnAbility.ets",
+        "type": "vpn",
+        "exported": false
+      }
+    ],
     "abilities": [
       {
         "name": "EntryAbility",

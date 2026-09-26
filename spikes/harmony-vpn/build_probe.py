@@ -83,6 +83,17 @@ def main():
             parser.error("Go library must be an ELF64 little-endian AArch64 shared object")
         if b"extern int64_t PpGoAdd(int32_t a, int32_t b);" not in payloads["libppgoprobe.h"]:
             parser.error("Go header does not match int64_t PpGoAdd(int32_t, int32_t)")
+        required_abi = (
+            b"extern int32_t PpGoSessionStart(uint32_t id);",
+            b"extern int32_t PpGoSessionStartObserved(uint32_t id, uintptr_t observer, uintptr_t context);",
+            b"extern int32_t PpGoSessionNext(uint32_t id, uint32_t* sequence, uint32_t* checksum);",
+            b"extern void PpGoSessionCancel(uint32_t id);",
+            b"extern void PpGoSessionJoin(uint32_t id);",
+            b"extern void PpGoSessionRelease(uint32_t id);",
+            b"extern uint64_t PpGoSessionMetric(uint32_t id, int32_t metric);",
+        )
+        if any(declaration not in payloads["libppgoprobe.h"] for declaration in required_abi):
+            parser.error("Go header does not match the session probe ABI; rebuild native-core")
         if not has_probe_soname(elf):
             parser.error("Go library requires SONAME libppgoprobe.so; rebuild with native-core/build_probe.py")
     elif args.go_artifacts is not None:

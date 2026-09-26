@@ -1,6 +1,6 @@
 # M1-001：HarmonyOS 7 / API 26 VPN 真机验证
 
-- 状态：in_progress（最小 Native 工程构建、签名安装及真机标量调用通过；VPN 尚未验证）
+- 状态：in_progress（已授权路径20次 VPN/TUN 启停、立即取消及页面清理通过；首次授权边界、出口保护与完整生命周期待验证）
 - 负责人：平台验证负责人；评审：独立技术审查
 - 依赖：官方 API 26 SDK/DevEco、可安装测试包的签名、HarmonyOS 7.0 / API 26 手机、测试网络/端点
 - 关联：[架构](../architecture.md)、[平台研究](../research/platform-feasibility.md)、[路线图](../roadmap.md)
@@ -25,7 +25,7 @@
 
 ## 实验准备与观察方法
 
-工具入口、最小 Native C++ 工程配置及接口来源见[平台研究](../research/platform-feasibility.md)，构建与设备观察步骤见[探针说明](../../spikes/harmony-vpn/README.md)。先验证最小 ArkTS→Native 调用，再加入 Extension 和 VPN 操作。下列是平台实验设计，实际执行结果均为 `NOT RUN`。
+工具入口、最小 Native C++ 工程配置及接口来源见[平台研究](../research/platform-feasibility.md)，构建与设备观察步骤见[探针说明](../../spikes/harmony-vpn/README.md)。先验证最小 ArkTS→Native 调用，再加入 Extension 和 VPN 操作。下列为完整平台实验矩阵，尚未全部通过；已经执行的子集及其限制见验证记录。
 
 | 实验 | 操作与外部观察 | 判定重点 |
 | --- | --- | --- |
@@ -80,6 +80,14 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 
 集成复核确认上述基准包内 `.so` 与对应 `entry/build/default/intermediates/stripped_native_libs/default/arm64-v8a/libnativeprobe.so` 一致。异常观察页面只展示实际消息，不自动判定预期异常通过；平台验证负责人已在设备序列中核对具体异常和拒绝后的正常返回，未将任意异常视为参数拒绝成功。独立审查覆盖源码、配置与产物，完整 VPN 真机验收仍未通过。
 
+## VPN 与会话增量验证
+
+2026-09-26 使用含 Go 会话和 VPN Extension 的同一调试签名产物，完成已授权路径20次正常 TUN 创建/停止、2次立即取消，以及离开实验页面后清理并返回不自动重连。每次正常启动有同进程 `F_GETFD` 有效结果和外部 TUN 存在证据；停止后两项 Native fd 查询均为 `EBADF`，外部 TUN 消失。UI 与 Extension 的进程不同，实验私有文件通道可交付命令和快照。环境、源码/包摘要、独立审查及实际输出见[组合设备证据](../evidence/2026-09-26-session-probes.md)。
+
+`FileIO.statSync` 和 Native `fstat` 对有效 TUN fd 的权限拒绝不能作为关闭判据；探针新增只读 `F_GETFD` 与独立元数据观察，未手动 close 或 dup 原 fd。正常停止只支持受检版本和配置的结论，不能推导 fd 复制、阻塞读唤醒或完整失败路径。`/proc/net/route` 未展示策略路由，尚无真实流量出口证据。
+
+2026-09-22 首次授权尝试曾观察到允许回调及 start resolve、却没有有效 Extension 快照，原因尚未定位。后续已授权启停通过不能覆盖该问题。首次拒绝、弹窗取消/迟到同意、设置撤销、失败注入、TUN 读写、保护策略、通知、切网及非对称进程终止仍为 `NOT RUN`；完整验收项保持未勾选。
+
 ## 风险、阻塞与下一步
 
-风险：授权取消与迟到启动、异步protect死锁/晚成功副作用、fd隐式关闭及复用、UI进程退出导致VPN终止。最小 Native 签名装机和标量调用已通过；下一步加入 Extension、通知和 VPN 实验，通知方案边界见[平台研究](../research/platform-feasibility.md#通知与返回前台)。宿主可承接 M1-002 的 Go 库验证，但尚不能交付已验证的 fd/protect 运行契约。
+风险仍包括首次授权启动时序、取消后的迟到资源、出口保护范围、fd 复用及进程连带终止。下一步优先复现首次授权缺快照问题，补齐拒绝/撤销与失败清理；随后验证 TUN Native 读写/副本所有权及受控 TCP/UDP/DNS 出口保护。通知方案边界见[平台研究](../research/platform-feasibility.md#通知与返回前台)。现有 Want、同 HAP 私有通道与进程观察可以支持 M1-004 开始实际 IPC 实验，但尚不能向 M1-002 交付已验证的 fd/protect 数据路径契约。

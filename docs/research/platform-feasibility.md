@@ -55,7 +55,7 @@ API26接口结论依据该版本官方SDK的ETS/JS声明、NetworkKit导出和UI
 
 **最小工程配置与依据：** 实际工程见 [Native 探针](../../spikes/harmony-vpn/README.md)，构建与产物结论由 [M1-001](../tasks/M1-001-vpn-spike.md) 维护。
 
-1. 在 `spikes/harmony-vpn/` 使用 CLI 生成 Native C++ / Stage / phone 单 entry 实验工程。IDE模板位于 `<DevEcoContents>/plugins/openharmony/lib/templates/ability/Native C++/`，提供 UIAbility 与 Node-API 示例；核验的模板目录中未发现 VPN Extension 模板。后续按官方 VPN 指南补 `extensionAbilities` 的 `name/srcEntry/type: "vpn"` 及 INTERNET 权限，当前探针尚未添加。[H3]
+1. 在 `spikes/harmony-vpn/` 使用 CLI 生成 Native C++ / Stage / phone 单 entry 实验工程。IDE模板位于 `<DevEcoContents>/plugins/openharmony/lib/templates/ability/Native C++/`，提供 UIAbility 与 Node-API 示例；核验的模板目录中未发现 VPN Extension 模板。当前探针已按官方 VPN 指南配置 `extensionAbilities` 的 `name/srcEntry/type: "vpn"` 及 INTERNET 权限；仅使用受控测试路由，运行结论见 M1-001。[H3]
 2. 探针的 `runtimeOS` 使用 `HarmonyOS`，`compatibleSdkVersion`、`targetSdkVersion` 为 `"26.0.0"`。API26改用语义化版本，官方工程示例已使用该 compatible 字段。[H10]、[H11] `26.0.0.105` 是SDK包修订号；不以包修订号或 `7.0.0(26)` 填工程API字段。发行最低版本仍由实际能力决定。
 3. 保留当前模板的 BiSheng Native 编译器选择；`compileSdkVersion` 可按模板省略并使用配套SDK，实际构建时固定并记录解析后的版本。[H12] 模板依据为 `plugins/openharmony/lib/templates/project/New Project/code template/build-profile.json5.ftl`；其中 Native C++ / Stage 分支选择 `nativeCompiler: "BiSheng"`。
 4. Native模块模板的 `module-build-profile.json5.ftl` 指向 `./src/main/cpp/CMakeLists.txt`；CMake模板生成共享库并链接 `libace_napi.z.so`。先验证最小 ArkTS→Node-API 调用，再增加 VPN fd 观察；手机真机首先验证 arm64-v8a。
@@ -207,3 +207,7 @@ SDK 路径随安装位置和版本变化；上述记录固定的是核验时的�
 [L3]: #本地-sdk-声明
 [L4]: #本地-sdk-声明
 [L5]: #本地-sdk-声明
+
+## 受控 VPN 探针的实测边界
+
+2026-09-26 已在商业 HarmonyOS 7.0.0 / API26 取得已授权 TUN 创建与停止、立即取消、页面清理及同 HAP 私有文件通信证据，详见 [M1-001](../tasks/M1-001-vpn-spike.md#vpn-与会话增量验证)。有效 TUN fd 的 `fstat` 权限拒绝与号码是否开放是不同观察；最终探针分别检查 `F_GETFD` 和 `fstat`，不因权限错误宣称资源已关闭。实际系统版本、SDK声明位置、查询结果和限制统一记录在[设备证据](../evidence/2026-09-26-session-probes.md)。首次授权的一次缺快照问题尚未定位；现有通过范围不含真实流量、完整保护策略、通知、正式 IPC 或公开分发。
