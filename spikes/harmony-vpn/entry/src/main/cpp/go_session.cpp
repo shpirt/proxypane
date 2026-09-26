@@ -14,7 +14,7 @@ namespace {
 struct Session {
   std::mutex joinMutex;
   bool finalized = false, workDone = false, released = false,
-       stopWorkPending = false, abandoned = false;
+       stopWorkPending = false, abandoned = false, settlementUnknown = false;
   napi_deferred pending = nullptr;
   uint32_t id;
   napi_threadsafe_function tsfn = nullptr;
@@ -22,7 +22,7 @@ struct Session {
   std::atomic<bool> stopping{false}, joined{false};
   std::atomic<uint64_t> reverseCallbacks{0}, reverseErrors{0};
   uint32_t reverseSequence = 0;
-  std::atomic<uint64_t> delivered{0}, dropped{0}, errors{0};
+  std::atomic<uint64_t> delivered{0}, dropped{0}, errors{0}, queueFull{0};
   uint64_t metrics[6] = {};
   explicit Session(uint32_t value) : id(value) {}
   ~Session() {
@@ -57,6 +57,7 @@ std::string Snapshot(const std::shared_ptr<Session> &s) {
                         : "running")
       << "\",\"produced\":" << m[0] << ",\"delivered\":" << s->delivered
       << ",\"dropped\":" << s->dropped << ",\"callbackErrors\":" << s->errors
+      << ",\"queueFull\":" << s->queueFull
       << ",\"allocatedBytes\":" << m[1] << ",\"heapAllocBytes\":" << m[2]
       << ",\"numGC\":" << m[3] << ",\"activeWorkers\":" << m[4]
       << ",\"totalAllocDeltaBytes\":" << m[5]
@@ -119,9 +120,27 @@ void FinishGate(const std::shared_ptr<Session> &s) {
 void ResolveStopped(napi_env env, const std::shared_ptr<Session> &s) {
   FinishGate(s);
   if (env && s->pending && s->workDone && s->finalized) {
-    s->released = true;
-    napi_resolve_deferred(env, s->pending, String(env, Snapshot(s)));
+    // ArkTS settlement runs microtasks synchronously. Transfer the one-shot
+    // deferred before entering the runtime so reentrant stop cannot reuse it.
+    const napi_deferred deferred = s->pending;
     s->pending = nullptr;
+    const napi_value value = String(env, Snapshot(s));
+    if (value) {
+      if (napi_resolve_deferred(env, deferred, value) != napi_ok)
+        s->settlementUnknown = true;
+      return;
+    }
+    // No settlement API has consumed the deferred yet: allocation failure may
+    // reject once. Never reuse it after resolve/reject, even on non-ok status.
+    napi_value reason = nullptr;
+    bool exception = false;
+    if (napi_is_exception_pending(env, &exception) == napi_ok && exception) {
+      napi_get_and_clear_last_exception(env, &reason);
+    } else {
+      napi_get_undefined(env, &reason);
+    }
+    if (!reason || napi_reject_deferred(env, deferred, reason) != napi_ok)
+      s->settlementUnknown = true;
   }
 }
 void Finalize(napi_env env, void *data, void *) {
@@ -145,7 +164,8 @@ void Cleanup(void *data) {
 }
 napi_value String(napi_env env, const std::string &value) {
   napi_value out = nullptr;
-  napi_create_string_utf8(env, value.c_str(), value.size(), &out);
+  if (napi_create_string_utf8(env, value.c_str(), value.size(), &out) != napi_ok)
+    return nullptr;
   return out;
 }
 Owner *Read(napi_env env, napi_callback_info info, size_t &argc,
@@ -187,7 +207,8 @@ napi_value Start(napi_env env, napi_callback_info info) {
                           "Exactly one callback is required");
     return nullptr;
   }
-  if (owner->current && !owner->current->released) {
+  if (owner->current && (!owner->current->released || owner->current->pending ||
+                         owner->current->settlementUnknown)) {
     napi_throw_error(env, "GO_SESSION_BUSY",
                      "Previous session has not stopped");
     return nullptr;
@@ -197,15 +218,38 @@ napi_value Start(napi_env env, napi_callback_info info) {
     napi_throw_error(env, "GO_SESSION_IDS", "Session identifiers exhausted");
     return nullptr;
   }
+  // Prepare the return value before acquiring any session resource. A failed
+  // value allocation must not leave an inaccessible running session.
+  napi_value id = nullptr;
+  if (napi_create_uint32(env, static_cast<uint32_t>(next), &id) != napi_ok) {
+    napi_throw_error(env, "GO_SESSION_ID_VALUE", "Cannot create session ID value");
+    return nullptr;
+  }
+  napi_value name = String(env, "GoSessionProbe");
+  if (!name) {
+    napi_throw_error(env, "GO_SESSION_NAME", "Cannot create callback queue name");
+    return nullptr;
+  }
   bool idle = false;
   if (!processBusy.compare_exchange_strong(idle, true)) {
     napi_throw_error(env, "GO_SESSION_BUSY",
                      "Previous session has not stopped");
     return nullptr;
   }
-  auto s = std::make_shared<Session>(static_cast<uint32_t>(next));
-  auto context = new std::shared_ptr<Session>(s);
-  napi_value name = String(env, "GoSessionProbe");
+  std::shared_ptr<Session> s;
+  try {
+    s = std::make_shared<Session>(static_cast<uint32_t>(next));
+  } catch (const std::bad_alloc &) {
+    processBusy = false;
+    napi_throw_error(env, "GO_SESSION_MEMORY", "Cannot allocate session");
+    return nullptr;
+  }
+  auto context = new (std::nothrow) std::shared_ptr<Session>(s);
+  if (!context) {
+    processBusy = false;
+    napi_throw_error(env, "GO_SESSION_MEMORY", "Cannot allocate callback context");
+    return nullptr;
+  }
   if (napi_create_threadsafe_function(env, args[0], nullptr, name, 8, 1,
                                       context, Finalize, context, CallJs,
                                       &s->tsfn) != napi_ok) {
@@ -226,6 +270,7 @@ napi_value Start(napi_env env, napi_callback_info info) {
   try {
     s->worker = std::thread([s]() {
       uint32_t sequence, checksum;
+      bool queueClosing = false;
       while (PpGoSessionNext(s->id, &sequence, &checksum) == 1) {
         if (s->stopping) {
           s->dropped++;
@@ -238,14 +283,21 @@ napi_value Start(napi_env env, napi_callback_info info) {
         if (status != napi_ok) {
           delete event;
           s->dropped++;
-          if (status != napi_queue_full) {
+          if (status == napi_queue_full) {
+            s->queueFull++;
+          } else {
+            queueClosing = status == napi_closing;
             s->errors++;
             s->stopping = true;
             PpGoSessionCancel(s->id);
           }
         }
       }
-      napi_release_threadsafe_function(s->tsfn, napi_tsfn_release);
+      // Once the runtime reports closing, this thread must make no further
+      // calls using that TSFN, including release. Environment teardown itself
+      // still needs separate platform verification.
+      if (!queueClosing)
+        napi_release_threadsafe_function(s->tsfn, napi_tsfn_release);
     });
   } catch (...) {
     s->stopping = true;
@@ -256,8 +308,6 @@ napi_value Start(napi_env env, napi_callback_info info) {
     return nullptr;
   }
   owner->current = s;
-  napi_value id;
-  napi_create_uint32(env, s->id, &id);
   return id;
 }
 void ExecuteStop(napi_env, void *data) {
@@ -269,12 +319,14 @@ void CompleteStop(napi_env env, napi_status status, void *data) {
     work->session->workDone = true;
     ResolveStopped(env, work->session);
   } else {
-    napi_reject_deferred(
-        env, work->deferred,
-        String(env, "Stop worker cancelled; cleanup unconfirmed"));
+    // Rejection may synchronously retry stop. Retire this work's state before
+    // entering the runtime, without overwriting a reentrant retry afterwards.
     work->session->pending = nullptr;
     work->session->stopWorkPending = false;
     PpGoSessionCancel(work->session->id);
+    napi_reject_deferred(
+        env, work->deferred,
+        String(env, "Stop worker cancelled; cleanup unconfirmed"));
   }
   napi_delete_async_work(env, work->work);
 }
@@ -304,24 +356,39 @@ napi_value Stop(napi_env env, napi_callback_info info) {
     napi_throw_error(env, "GO_SESSION_STOPPING", "Stop is already pending");
     return nullptr;
   }
+  if (s->settlementUnknown) {
+    napi_throw_error(env, "GO_SESSION_SETTLEMENT", "Previous stop result is unconfirmed");
+    return nullptr;
+  }
+  // Even if allocating the Promise/work item fails, stop new delivery and
+  // cancel production. The owner retains the session so stop can be retried.
+  if (!s->released) {
+    s->stopping = true;
+    PpGoSessionCancel(s->id);
+  }
   napi_value promise;
   napi_deferred deferred;
-  if (napi_create_promise(env, &deferred, &promise) != napi_ok)
+  if (napi_create_promise(env, &deferred, &promise) != napi_ok) {
+    napi_throw_error(env, "GO_SESSION_PROMISE", "Cannot create stop promise");
     return nullptr;
+  }
   if (s->released) {
-    napi_resolve_deferred(env, deferred, String(env, Snapshot(s)));
+    s->pending = deferred;
+    ResolveStopped(env, s);
     return promise;
   }
-  auto work = new StopWork{s, nullptr, deferred};
+  auto work = new (std::nothrow) StopWork{s, nullptr, deferred};
+  if (!work) {
+    napi_reject_deferred(env, deferred, String(env, "Cannot allocate stop work"));
+    return promise;
+  }
   auto name = String(env, "GoSessionStop");
-  if (napi_create_async_work(env, nullptr, name, ExecuteStop, CompleteStop,
+  if (!name || napi_create_async_work(env, nullptr, name, ExecuteStop, CompleteStop,
                              work, &work->work) != napi_ok) {
     delete work;
     napi_reject_deferred(env, deferred, String(env, "Cannot create stop work"));
     return promise;
   }
-  // Stop delivery on the JS thread before any asynchronous cancellation/join.
-  s->stopping = true;
   s->stopWorkPending = true;
   s->pending = deferred;
   if (napi_queue_async_work(env, work->work) != napi_ok) {

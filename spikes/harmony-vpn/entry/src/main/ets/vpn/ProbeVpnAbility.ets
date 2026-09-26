@@ -102,6 +102,23 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     }
     if (typeof epoch !== 'string' || !validEpoch(epoch)) {
       hilog.error(0x0000, 'VpnProbe', 'Rejected missing/invalid bootstrap epoch');
+      // Some first-authorization launches omit the supplied parameter. Read
+      // the private command only to correlate a no-create receipt, never to
+      // authorize TUN creation without the Want bootstrap identity.
+      try {
+        const command = readCommand(this.context.filesDir);
+        if (command.action === 'start' && !fresh(command.issuedAt)) {
+          throw new Error('No fresh start command for bootstrap rejection');
+        }
+        this.epoch = command.epoch;
+        this.sequence = command.sequence;
+        this.phase = 'stopped';
+        this.detail = 'Bootstrap missing/invalid; no connection created. Stop this Extension, then explicitly request again.';
+        this.publish();
+      } catch (error) {
+        hilog.error(0x0000, 'VpnProbe', 'Bootstrap rejection receipt unavailable: %{public}s',
+          errorText(error as Error));
+      }
       return;
     }
     this.epoch = epoch;

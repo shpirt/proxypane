@@ -99,6 +99,30 @@ func currentSession(id uint32) *probeSession {
 	return nil
 }
 
+func cancelSession(id uint32) {
+	if s := currentSession(id); s != nil {
+		s.once.Do(func() { close(s.cancel) })
+	}
+}
+
+func joinSession(id uint32) {
+	if s := currentSession(id); s != nil {
+		<-s.done
+	}
+}
+
+func releaseSession(id uint32) {
+	sessions.Lock()
+	defer sessions.Unlock()
+	if sessions.current != nil && sessions.current.id == id {
+		select {
+		case <-sessions.current.done:
+			sessions.current = nil
+		default:
+		}
+	}
+}
+
 //export PpGoSessionStart
 func PpGoSessionStart(id C.uint32_t) C.int32_t {
 	if startSession(uint32(id)) {
@@ -137,29 +161,17 @@ func PpGoSessionNext(id C.uint32_t, sequence *C.uint32_t, checksum *C.uint32_t) 
 
 //export PpGoSessionCancel
 func PpGoSessionCancel(id C.uint32_t) {
-	if s := currentSession(uint32(id)); s != nil {
-		s.once.Do(func() { close(s.cancel) })
-	}
+	cancelSession(uint32(id))
 }
 
 //export PpGoSessionJoin
 func PpGoSessionJoin(id C.uint32_t) {
-	if s := currentSession(uint32(id)); s != nil {
-		<-s.done
-	}
+	joinSession(uint32(id))
 }
 
 //export PpGoSessionRelease
 func PpGoSessionRelease(id C.uint32_t) {
-	sessions.Lock()
-	defer sessions.Unlock()
-	if sessions.current != nil && sessions.current.id == uint32(id) {
-		select {
-		case <-sessions.current.done:
-			sessions.current = nil
-		default:
-		}
-	}
+	releaseSession(uint32(id))
 }
 
 // Metric indices: produced, allocated bytes, heap allocation bytes, GC count, active Go worker.

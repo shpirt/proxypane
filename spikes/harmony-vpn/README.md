@@ -1,6 +1,6 @@
 # HarmonyOS Native / Go / VPN 探针
 
-[M1-001](../../docs/tasks/M1-001-vpn-spike.md) 与 [M1-002](../../docs/tasks/M1-002-native-core-spike.md) 共用的最小构建与加载宿主：HarmonyOS API26、Stage、phone、单 `entry` 模块、`arm64-v8a`。提供显式 `native-only` 和 `go` 构建模式，实际模式由加载的 C++ 模块报告。
+[M1-001](../../docs/tasks/M1-001-vpn-spike.md) 与 [M1-002](../../docs/tasks/M1-002-native-core-spike.md) 共用的最小构建与加载宿主：HarmonyOS API26、Stage、phone/tablet、单 `entry` 模块、`arm64-v8a`。提供显式 `native-only` 和 `go` 构建模式，实际模式由加载的 C++ 模块报告。tablet 仅用于补充平台实验，结果按设备类型分别记录，不替代产品手机验收或扩大首版设备范围。
 
 `com.example.proxypane.vpnspike` 是实验包名，不是正式应用标识。宿主提供三个独立实验页：
 

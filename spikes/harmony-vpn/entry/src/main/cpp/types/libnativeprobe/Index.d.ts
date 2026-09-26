@@ -22,6 +22,8 @@ export interface GoSessionSnapshot {
   delivered?: number;
   dropped?: number;
   callbackErrors?: number;
+  /** Actual napi_queue_full results, a subset of dropped events. */
+  queueFull?: number;
   allocatedBytes?: number;
   heapAllocBytes?: number;
   numGC?: number;

@@ -17,6 +17,9 @@
 - ArkTS 事件使用另一条链路：Go 容量4的 channel → Native 消费线程调用 `PpGoSessionNext` → 容量8的非阻塞 TSFN 队列。`Next` 只在调用期间写调用方的标量存储。Native 拥有消费线程、Node-API 工作项、TSFN 与上下文；Go 工作线程不直接操作 ArkTS 对象，不同步阻塞 ArkTS 事件线程等待回调。
 - `goSessionStop` 完成必须晚于 Go 工作退出及该会话回调排空/抑制；完成后不得再向 ArkTS 交付该会话回调。队列关闭、启动失败、环境退出均有释放路径。停止会话不卸载 Go runtime。
 - `produced` 计入已写入 Go channel 的事件；停止完成后应满足 `produced = delivered + dropped`。`reverseCallbacks` 发生在 channel send 前，取消竞争时可比 `produced` 多1；两者不强制相等。`callbackErrors` 与 `reverseErrors` 分别记录两个回调链路的错误。
+- `queueFull` 只计入实际 `napi_queue_full` 返回，是 `dropped` 的子集；停止抑制或其它交付错误不能冒充队列拥塞。拥塞实验在第二轮的首次回调中故意延迟约400 ms，要求该轮实际观察到 `queueFull > 0`，否则报告未预期结果；该延迟仅用于故障注入。
+- 启动在创建会话资源前准备返回 ID，返回值创建失败不会留下调用方无法停止的会话。停止在创建 Promise/工作项前抑制交付并取消生产；这些资源创建失败时保留会话所有权，报告失败且允许重试 stop，未完成 join/finalize 前仍阻止新会话。
+- Promise 结算前转移一次性 deferred 的所有权及本次工作状态，允许同步续体安全地重复 stop；调用 resolve/reject 后不再复用旧句柄，即使返回失败。已完成清理但停止结果交付不确定时禁止新会话，资源快照不能代替调用方已经收到停止结果的证据。
 - `activeWorkers` 来自 Go done 通道；`callbackQueueReleased` 表示 Native 队列已 finalize。`allocatedBytes` 是请求负载字节数，`totalAllocDeltaBytes` 是会话期间 Go runtime 累计堆分配增量；`heapAllocBytes`、`numGC` 为进程运行时读数。它们不能单独证明全部资源释放或长期无泄漏。
 
 ## VPN 控制与所有权

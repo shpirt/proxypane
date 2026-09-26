@@ -1,40 +1,86 @@
 /* Host-side ABI fixture; compile against a host c-shared build, not the OHOS binary. */
 #include "libppgoprobe.h"
 #include <assert.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
 
-struct observation { uint32_t count; int reject; };
+struct observation { _Atomic uint32_t count; uint32_t id; int reject; };
 static int32_t observe(uintptr_t context, uint32_t id, uint32_t sequence, uint32_t checksum)
 {
     struct observation *state = (struct observation *)context;
     uint32_t expected = 0;
     for (uint32_t i = 0; i < 32768; ++i) expected += ((i + sequence) % 256) * (i % 251 + 1);
-    assert(id > 0 && sequence == state->count + 1 && checksum == expected);
-    ++state->count;
+    assert(id == state->id && sequence == atomic_load(&state->count) + 1 && checksum == expected);
+    atomic_fetch_add(&state->count, 1);
     return state->reject ? -1 : 0;
 }
+
+static void assert_stopped(uint32_t id, struct observation *state)
+{
+    PpGoSessionJoin(id);
+    assert(PpGoSessionMetric(id, 4) == 0);
+    uint32_t count = atomic_load(&state->count);
+    uint64_t produced = PpGoSessionMetric(id, 0);
+    usleep(80000);
+    assert(atomic_load(&state->count) == count && PpGoSessionMetric(id, 0) == produced);
+    /* Join alone cannot let a new session replace the context before explicit release. */
+    assert(PpGoSessionStart(id + 100) == -1);
+    PpGoSessionRelease(id);
+    PpGoSessionRelease(id);
+    assert(PpGoSessionMetric(id, 0) == 0);
+}
+
 int main(void)
 {
+    /* Limit failures that would otherwise leave this external ABI test blocked in Next/Join. */
+    alarm(10);
+    struct observation invalid = {0, 1, 0};
+    assert(PpGoSessionStart(0) == -1);
+    assert(PpGoSessionStartObserved(0, (uintptr_t)observe, (uintptr_t)&invalid) == -1);
+    assert(PpGoSessionStartObserved(1, 0, (uintptr_t)&invalid) == -1);
+    assert(PpGoSessionStartObserved(1, (uintptr_t)observe, 0) == -1);
+    assert(PpGoSessionNext(1, NULL, NULL) == -1);
+
     for (uint32_t id = 1; id <= 2; ++id) {
-        struct observation state = {0, id == 2};
+        struct observation state = {0, id, id == 2};
         assert(PpGoSessionStartObserved(id, (uintptr_t)observe, (uintptr_t)&state) == 0);
+        assert(PpGoSessionStart(id + 100) == -1);
+        assert(PpGoSessionStartObserved(id + 100, (uintptr_t)observe, (uintptr_t)&invalid) == -1);
+        if (!state.reject) {
+            PpGoSessionRelease(id); /* Early release must not detach a live worker/context. */
+            assert(PpGoSessionMetric(id, 4) == 1);
+        }
+        uint32_t sequence = 0xdeadbeef, checksum = 0xcafebabe;
+        assert(PpGoSessionNext(id, NULL, &checksum) == -1 && checksum == 0xcafebabe);
+        assert(PpGoSessionNext(id, &sequence, NULL) == -1 && sequence == 0xdeadbeef);
         if (!state.reject) {
             for (uint32_t i = 1; i <= 10; ++i) {
-                uint32_t sequence = 0, checksum = 0;
                 assert(PpGoSessionNext(id, &sequence, &checksum) == 1 && sequence == i);
             }
             PpGoSessionCancel(id);
+            PpGoSessionCancel(id);
+            assert(PpGoSessionMetric(id, 5) >= 327680);
         }
-        PpGoSessionJoin(id);
-        assert(PpGoSessionMetric(id, 4) == 0);
-        assert(state.reject ? state.count == 1u : state.count >= 10u);
-        uint32_t final = state.count;
-        usleep(80000);
-        assert(state.count == final);
-        if (!state.reject) assert(PpGoSessionMetric(id, 5) >= 327680);
-        PpGoSessionRelease(id);
+        assert_stopped(id, &state);
+        assert(state.reject ? atomic_load(&state.count) == 1u : atomic_load(&state.count) >= 10u);
+        assert(atomic_load(&invalid.count) == 0);
     }
-    puts("PASS: reverse callback values, failure termination, joined silence, restart and actual allocations");
+
+    /* Old or unknown IDs must not cancel, join, release, or consume the replacement. */
+    struct observation replacement = {0, 3, 0};
+    assert(PpGoSessionStartObserved(3, (uintptr_t)observe, (uintptr_t)&replacement) == 0);
+    PpGoSessionCancel(2);
+    PpGoSessionJoin(2);
+    PpGoSessionRelease(2);
+    uint32_t sequence = 0xdeadbeef, checksum = 0xcafebabe;
+    assert(PpGoSessionNext(2, &sequence, &checksum) == -1);
+    assert(sequence == 0xdeadbeef && checksum == 0xcafebabe);
+    assert(PpGoSessionNext(3, &sequence, &checksum) == 1 && sequence == 1);
+    assert(PpGoSessionMetric(3, 5) >= 32768);
+    PpGoSessionCancel(3);
+    assert_stopped(3, &replacement);
+    alarm(0);
+    puts("PASS: invalid start/arguments, busy/early release, stale IDs, reverse callback values/failure, joined silence and restart");
 }
