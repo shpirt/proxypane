@@ -18,6 +18,8 @@
   "runtimeCoreSwitching": false,
   "bundleName": null,
   "license": null,
+  "publisherType": "individual",
+  "licensePolicy": "open-source-gpl-version-pending",
   "minimumApiVersion": 26,
   "compileSdkVersion": "26.0.0",
   "observedLocalEtsSdkVersion": "26.0.0.105",
