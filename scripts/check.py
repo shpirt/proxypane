@@ -30,7 +30,7 @@ REQUIRED = (
 IGNORED_DIRS = {
     ".git", ".hg", ".svn", ".hvigor", ".cxx", ".probe-inputs", ".idea", ".venv", ".pytest_cache",
     "__pycache__", "node_modules", "oh_modules", "build", "dist", "out",
-    "target", "vendor", "venv", "coverage",
+    "target", "vendor", "venv", "coverage", "private-evidence",
 }
 CONFLICT = re.compile(r"^(?:(?:<{7}|>{7}|\|{7})(?: .*)?|={7})$")
 

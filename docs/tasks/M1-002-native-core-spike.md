@@ -13,7 +13,7 @@
 
 ## 本轮实验
 
-上一轮桥接与编译实验已交付：[固定产物桥接回归](../evidence/2026-09-27-bridge-recovery.md)和 [sing-box 编译证据](../evidence/2026-09-27-singbox-compile.md)。短会话与真实队列满、默认功能集合编译/链接分别通过；平板回归不替代手机验收，编译不代表运行。
+上一轮桥接与编译实验已交付：[固定产物桥接回归](../evidence/2026-09-27-bridge-recovery.md)和 [sing-box 编译证据](../evidence/2026-09-27-singbox-compile.md)。短会话与真实队列满、默认功能集合编译/链接分别通过；编译不代表运行。
 
 - 问题：固定 sing-box 共享库能否在目标设备加载，并完成一次真实 `libbox.CheckConfig` 调用及返回。
 - 前置：固定候选、已编译共享库与生成头文件；使用独立最小 Native 宿主，先核对固定无凭据配置的构造/清理边界及入口 ABI，不把两个 Go runtime 库装入同一进程。
@@ -94,7 +94,7 @@
 
 ## 本轮增量验证
 
-2026-09-27 固定修复后的源码与签名包，在 API26 商业 HarmonyOS 平板完成普通和拥塞各10轮。实际触发 `napi_queue_full`，停止后工作线程归零、TSFN finalize 完成；序列错误、校验和错误、停止后回调、清理错误与非预期错误的计数均为0。宿主 race、C ABI 与12项 Native 故障用例通过；故意重用 deferred 的负对照被拒绝。精确环境、摘要、观察和限制统一见[桥接回归证据](../evidence/2026-09-27-bridge-recovery.md)。该结论不推广至手机当前产物、多环境或环境退出。
+2026-09-27 固定修复后的源码与签名包，在 API26 商业 HarmonyOS 平板完成普通和拥塞各10轮。实际触发 `napi_queue_full`，停止后工作线程归零、TSFN finalize 完成；序列错误、校验和错误、停止后回调、清理错误与非预期错误的计数均为0。宿主 race、C ABI 与12项 Native 故障用例通过；故意重用 deferred 的负对照被拒绝。精确环境、摘要、观察和限制统一见[桥接回归证据](../evidence/2026-09-27-bridge-recovery.md)。该结论不推广至多环境或环境退出。
 
 同日固定 sing-box 候选完成 `experimental/libbox` 包编译与保留真实 `CheckConfig` 调用的 c-shared 链接，无源码补丁，模块锁文件未变。完整参数、功能集合、产物与复现见[编译证据](../evidence/2026-09-27-singbox-compile.md)；该编译实验未执行目标代码；同日后续独立加载结果见下。候选仍不是正式内核构建锁。
 

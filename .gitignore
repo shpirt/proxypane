@@ -33,3 +33,6 @@ local.properties
 *.p7b
 signing/
 secrets/
+
+# Private device evidence (raw logs, captures, source archives, signed packages); never commit.
+private-evidence/
