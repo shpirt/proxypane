@@ -1,7 +1,7 @@
 # ADR 0002：原生配置与共同控制模型
 
 - 日期：2026-09-22
-- 状态：单一 coreId 配置绑定已由 [ADR 0003](0003-clash-family-compatibility.md) 替代；纯解析、资源、凭据与更新策略继续有效
+- 状态：部分 superseded：单一 coreId 配置绑定已由 [ADR 0003](0003-clash-family-compatibility.md) 替代；纯解析、资源、凭据与更新策略继续有效
 - 关联：[项目章程](../project-charter.md)、[架构](../architecture.md)
 
 下文保留原始决策。当前 Clash 共同配置可在通过兼容性校验的不同实现间复用，不因来源 coreId 不同而直接拒绝；当前身份模型以 ADR 0003 为准。

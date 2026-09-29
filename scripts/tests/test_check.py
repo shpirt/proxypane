@@ -1,0 +1,81 @@
+"""Each workflow rule in scripts/check.py must reject an invalid input."""
+
+import contextlib
+import io
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import check  # noqa: E402
+
+
+class WorkflowRules(unittest.TestCase):
+    def run_check(self, files):
+        """Return (exit code, stderr) for a repo made of `files`, plus the required set."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in check.REQUIRED:
+                self.write(root, name, "# stub\n")
+            for name, text in files.items():
+                self.write(root, name, text)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                code = check.check(root)
+            return code, err.getvalue()
+
+    @staticmethod
+    def write(root, name, text):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def assertRejected(self, files, message):
+        code, err = self.run_check(files)
+        self.assertEqual(code, 1, err)
+        self.assertIn(message, err)
+
+    def assertAccepted(self, files):
+        code, err = self.run_check(files)
+        self.assertEqual(code, 0, err)
+
+    def test_baseline_passes(self):
+        self.assertAccepted({})
+
+    def test_task_status_enum(self):
+        self.assertRejected({"docs/tasks/M1-001-x.md": "# T\n- 状态：finished\n"}, "task status")
+        self.assertRejected({"docs/tasks/M1-001-x.md": "# T\n"}, "task status")
+        self.assertAccepted({"docs/tasks/M1-001-x.md": "# T\n- 状态：in_progress（说明）\n"})
+
+    def test_done_task_needs_existing_evidence(self):
+        task = "# T\n- 状态：done\n"
+        self.assertRejected({"docs/tasks/M1-001-x.md": task}, "done task must link")
+        self.assertRejected(
+            {"docs/tasks/M1-001-x.md": task + "[e](../evidence/gone.md)\n"}, "missing local link")
+        self.assertAccepted({
+            "docs/tasks/M1-001-x.md": task + "[e](../evidence/e.md)\n",
+            "docs/evidence/e.md": "# E\nPASS\n",
+        })
+
+    def test_decision_status_enum(self):
+        self.assertRejected({"docs/decisions/0009-x.md": "# D\n- 状态：maybe\n"}, "decision status")
+        self.assertAccepted({"docs/decisions/0009-x.md": "# D\n- 状态：accepted（范围）\n"})
+
+    def test_evidence_needs_result_word(self):
+        self.assertRejected({"docs/evidence/e.md": "# E\nworked fine\n"}, "PASS, FAIL or NOT RUN")
+        self.assertAccepted({"docs/evidence/e.md": "# E\n结果 NOT RUN：无设备\n"})
+
+    def test_personal_paths_rejected_outside_code(self):
+        for path in ("/Users/alice/work", "/home/bob/x", "C:\\Users\\carol\\x"):
+            self.assertRejected({"docs/note.md": f"see {path}\n"}, "personal or absolute home path")
+        self.assertAccepted({"docs/note.md": "see `/Users/alice/work` and\n```\n/home/bob\n```\n"})
+
+    def test_status_task_ids_must_exist(self):
+        self.assertRejected({"docs/status.md": "下一步 M1-009\n"}, "M1-009 has no file")
+        self.assertAccepted({"docs/status.md": "下一步 M1-001\n",
+                             "docs/tasks/M1-001-x.md": "# T\n- 状态：ready\n"})
+
+
+if __name__ == "__main__":
+    unittest.main()

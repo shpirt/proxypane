@@ -113,6 +113,57 @@ def reject_constant(value):
     raise ValueError("non-JSON numeric constant: " + value)
 
 
+TASK_STATES = ("todo", "ready", "in_progress", "blocked", "done")
+DECISION_STATES = ("proposed", "accepted", "superseded", "rejected")
+RESULT_WORDS = ("PASS", "FAIL", "NOT RUN")
+PERSONAL_PATH = re.compile(r"/Users/|/home/|[A-Za-z]:\\Users\\")
+STATUS_LINE = re.compile(r"^- 状态：(.*)$", re.M)
+
+
+def record_status(document):
+    match = STATUS_LINE.search(document)
+    return match[1].strip() if match else None
+
+
+def workflow_errors(root, name, document):
+    """Rules from docs/agent-workflow.md that can be checked mechanically."""
+    errors = []
+    if name.startswith("docs/tasks/"):
+        status = record_status(document)
+        word = re.match(r"[a-z_]+", status or "")
+        if not word or word[0] not in TASK_STATES:
+            errors.append(f"{name}: task status must start with one of "
+                          f"{', '.join(TASK_STATES)} (got {status!r})")
+        elif word[0] == "done":
+            linked = [
+                target for _, target in relative_links(document)
+                if (local := local_path(target)) and "evidence/" in local
+                and (root / name).parent.joinpath(local).is_file()
+            ]
+            if not linked:
+                errors.append(f"{name}: a done task must link an existing docs/evidence/ file")
+    elif name.startswith("docs/decisions/"):
+        status = record_status(document)
+        if not status or not any(word in status for word in DECISION_STATES):
+            errors.append(f"{name}: decision status must contain one of "
+                          f"{', '.join(DECISION_STATES)} (got {status!r})")
+    elif name.startswith("docs/evidence/") and not any(w in document for w in RESULT_WORDS):
+        errors.append(f"{name}: evidence must record PASS, FAIL or NOT RUN")
+    if not name.startswith("scripts/"):
+        for number, line in prose_lines(document):
+            if PERSONAL_PATH.search(line):
+                errors.append(f"{name}:{number}: personal or absolute home path")
+    if name == "docs/status.md":
+        known = {p.name.split("-", 2)[0] + "-" + p.name.split("-", 2)[1]
+                 for p in (root / "docs/tasks").glob("M*-*.md")} \
+            if (root / "docs/tasks").is_dir() else set()
+        for number, line in prose_lines(document):
+            for task_id in re.findall(r"\bM\d+-\d+\b", line):
+                if task_id not in known:
+                    errors.append(f"{name}:{number}: {task_id} has no file in docs/tasks/")
+    return errors
+
+
 def check(root):
     errors, markdown_count, json_count = [], 0, 0
     for name in REQUIRED:
@@ -135,6 +186,7 @@ def check(root):
         markdown_count += 1
         if not document.endswith("\n"):
             errors.append(f"{name}: document must end with a newline")
+        errors.extend(workflow_errors(root, name, document))
         for number, line in enumerate(document.splitlines(), 1):
             if CONFLICT.fullmatch(line):
                 errors.append(f"{name}:{number}: merge conflict marker")
