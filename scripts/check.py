@@ -20,6 +20,8 @@ REQUIRED = (
     "docs/status.md",
     "docs/agent-workflow.md",
     "docs/testing.md",
+    "docs/evidence-rules.md",
+    "docs/collaboration.md",
     "docs/research/platform-feasibility.md",
     "docs/research/core-feasibility.md",
     "docs/templates/task.md",

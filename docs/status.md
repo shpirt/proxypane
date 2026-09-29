@@ -2,6 +2,8 @@
 
 更新日期：2026-09-27。当前阶段：**M0 立项完成，M1 平台验证进行中**。立项结论及边界见[立项验收](reviews/2026-09-22-inception-audit.md)。产品范围以[章程](project-charter.md)为准；开发基线与 IPC 方案见 [ADR 0004](decisions/0004-ipc-and-platform-baseline.md)，阶段出口见[路线图](roadmap.md)。
 
+验收基线：最近一次真机证据（[TUN 回送](evidence/2026-09-27-tun-echo.md)）对应 `2ea7e9a` 加当时未提交的差异，该差异已随 `43a9f1d` 提交；二者逐字节一致性未核对，后续修改不继承其结论。
+
 ## 已验证与待验证
 
 - 固定 OHOS Go 1.26.7 工具链、最小 `c-shared`、API26 Native 宿主及标量调用已有构建与手机验证。版本和来源边界见[内核研究](research/core-feasibility.md)，过程与产物见 [M1-002](tasks/M1-002-native-core-spike.md)。

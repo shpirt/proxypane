@@ -11,7 +11,7 @@ ProxyPane 是面向公众发布的 HarmonyOS 原生手机代理客户端，项�
 - [Clash 家族、具体实现与兼容性](docs/decisions/0003-clash-family-compatibility.md)
 - [进程通信与 API 26 基线](docs/decisions/0004-ipc-and-platform-baseline.md)
 - [里程碑与任务依赖](docs/roadmap.md)
-- [Agent 开发流程](docs/agent-workflow.md) / [AGENTS.md](AGENTS.md)
+- [Agent 开发流程](docs/agent-workflow.md) / [证据规则](docs/evidence-rules.md) / [协作规则](docs/collaboration.md) / [AGENTS.md](AGENTS.md)
 - [验证与发布门禁](docs/testing.md)
 - [M0 立项验收](docs/reviews/2026-09-22-inception-audit.md)
 - [HarmonyOS 可行性](docs/research/platform-feasibility.md) / [内核可行性](docs/research/core-feasibility.md)
