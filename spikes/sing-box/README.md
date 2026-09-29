@@ -82,3 +82,7 @@ devecocli run --device '<TEST_DEVICE>' --skip-build --module entry
 页面初始为 `NOT RUN`。点击 `singbox-check` 后，一次 `napi_async_work` 调用真实导出，`singbox-result` 只显示 `RETURNED: <实际值>` 或错误。进程内只允许请求一次，不提供取消/卸载接口；外部观察截止时间为20秒，遇异常或无返回时保存结果后停止本轮，不以终止进程冒充正常清理。Native 的 `SingBoxProbe` 日志提供初始化、进入和返回观察，结合调用前后进程和崩溃记录；必要时使用设备日志缓冲区，不能把 CLI 空输出当作没有事件。
 
 固定上游 `experimental/libbox/config.go` 的 `CheckConfig` 自建 context 和平台 stub，不需 `Setup`，没有启动实例。其 `instance.Close()` 错误被忽略，stub 的网络监视器关闭还会返回 `os.ErrInvalid`；因此 `0` 仅支持解析/构造成功、关闭调用已返回，不能支持关闭成功或无资源残留。加载会执行 Go/package 初始化，不能称为完全无副作用；结论不扩展到任意输入、正式配置入口或代理流量。
+
+## 会话包装（受控数据路径）
+
+[`box_session.go.fixture`](box_session.go.fixture) 导出 `PpBoxSetCallbacks`、`PpBoxStart`、`PpBoxClose`、`PpBoxMetric`，直接以 `box.New → Start → Close` 运行并实现内部 `adapter.PlatformInterface`（TUN 副本、connect 前的平台保护回调、hilog 日志）。它是实验包装，不是正式 CoreAdapter。构建沿用上文复现步骤，把该文件复制为 `wrapper/main.go`，并在 c-shared 构建中加入 `-tags with_clash_api,with_gvisor`（前者为 `PlatformLogWriter` 所必需；后者当前仅保留 system 栈之外的对照，gVisor 默认端点在平台 TUN 上不可用）。依赖由 `go.sum` 校验，可先以既有模块下载缓存作 `GOPROXY` 的 `file://` 源。产物由 [Native 探针](../harmony-vpn/README.md) 的 `singbox` 模式打包；结果见 [direct 数据路径证据](../../docs/evidence/2026-09-29-singbox-direct.md)。

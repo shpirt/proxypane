@@ -92,6 +92,8 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private tcp: string = '';
   private tcpTask: Promise<void> | undefined = undefined;
   private tunStartedAt: number = 0;
+  private boxRunning: boolean = false;
+  private boxTimer: number = -1;
 
   onCreate(want: Want): void {
     hilog.error(0x0000, 'VpnProbe', 'diagnostic stage=onCreate entered');
@@ -186,6 +188,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   }
 
   private async createTun(): Promise<void> {
+    const singBox = this.endpoint !== undefined && nativeProbe.getProbeMode() === 'singbox';
     // Never omit routes: an omitted route may create a default VPN route.
     const routes: vpnExtension.RouteInfo[] = [{
       interface: 'vpn-tun',
@@ -194,6 +197,17 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       hasGateway: false,
       isDefaultRoute: false
     }];
+    if (singBox) {
+      // The system stack NATs connections to its own listener on the TUN
+      // address; replies to 172.19.0.2 must route back into the TUN.
+      routes.push({
+        interface: 'vpn-tun',
+        destination: { address: { address: '172.19.0.0', family: 1 }, prefixLength: 30 },
+        gateway: { address: '0.0.0.0', family: 1 },
+        hasGateway: false,
+        isDefaultRoute: false
+      });
+    }
     if (this.endpoint) {
       // Captures this app's unprotected traffic to the test endpoint only.
       routes.push({
@@ -205,7 +219,9 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       });
     }
     const config: vpnExtension.VpnConfig = {
-      addresses: [{ address: { address: '192.0.2.2', family: 1 }, prefixLength: 32 }],
+      // sing-box's system stack needs a prefix containing the next address after the TUN address.
+      addresses: [singBox ? { address: { address: '172.19.0.1', family: 1 }, prefixLength: 30 } :
+        { address: { address: '192.0.2.2', family: 1 }, prefixLength: 32 }],
       routes: routes,
       trustedApplications: [PROBE_BUNDLE],
       mtu: 1400,
@@ -229,6 +245,10 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         this.detail = 'Create completed after cancellation/lease expiry';
       } else {
         const endpoint = this.endpoint;
+        if (singBox && endpoint) {
+          await this.startBox(connection, endpoint);
+          return;
+        }
         this.tunId = endpoint ? nativeProbe.tunEchoStart(this.fd, this.epoch, endpoint.port) :
           nativeProbe.tunEchoStart(this.fd, this.epoch);
         this.tunStartedAt = Date.now();
@@ -252,6 +272,47 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         this.publish();
       }
     }
+  }
+
+  // sing-box owns a duplicate of the TUN; every outbound dial is protected
+  // through this Extension's connection before connect. Bounded to 45 seconds.
+  private async startBox(connection: vpnExtension.VpnConnection, endpoint: ProbeEndpoint): Promise<void> {
+    // Endpoint values are validated literals (parseEndpoint), so string assembly is safe here.
+    const boxConfig = `{"log":{"level":"debug","timestamp":false},` +
+      `"inbounds":[{"type":"tun","tag":"tun-in","address":["172.19.0.1/30"],"mtu":1400,"stack":"system",` +
+      `"dns_mode":"disabled"}],"outbounds":[{"type":"direct","tag":"direct"}],` +
+      `"route":{"auto_detect_interface":true,"rules":[{"ip_cidr":["${endpoint.address}/32"],` +
+      `"port":[${endpoint.port}],"network":["tcp"],"action":"route","outbound":"direct"},` +
+      `{"ip_cidr":["0.0.0.0/0"],"action":"reject"}]}}`;
+    const onProtect = (requestId: number, fd: number): void => {
+      hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d fd=%{public}d', requestId, fd);
+      connection.protect(fd).then(() => {
+        const consumed = nativeProbe.boxProtectSettled(requestId, 0);
+        hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d resolved consumed=%{public}s', requestId, `${consumed}`);
+      }).catch((error: BusinessError) => {
+        const code = typeof error?.code === 'number' && error.code !== 0 ? error.code : -1;
+        nativeProbe.boxProtectSettled(requestId, code);
+        hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d rejected code=%{public}d', requestId, code);
+      });
+    };
+    const raw = await nativeProbe.boxStart(this.fd, boxConfig, this.context.filesDir, onProtect);
+    hilog.error(0x0000, 'SingBoxProtect', 'start %{public}s', raw);
+    this.tcp = ('box start ' + raw + ' | ' + nativeProbe.boxSnapshot()).slice(0, 600);
+    if (!raw.includes('"started":true')) {
+      throw new Error('sing-box start failed');
+    }
+    this.boxRunning = true;
+    this.phase = 'created';
+    this.detail = 'sing-box running (45 second bound); ' + this.inspectFd().detail;
+    this.tunStartedAt = Date.now();
+    this.boxTimer = setTimeout(() => {
+      this.boxTimer = -1;
+      if (!this.stopping) {
+        this.stopping = true;
+        this.detail = 'sing-box 45 second bound reached';
+        this.cleanup();
+      }
+    }, 45000);
   }
 
   // One bounded round in this process: an unprotected control that the VPN
@@ -347,6 +408,13 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         this.detail = command.action === 'stop' ? 'Stop command observed' : 'UI lease expired';
         this.cleanup();
       } else {
+        if (this.boxRunning) {
+          const box = nativeProbe.boxSnapshot();
+          this.tcp = ('box ' + box).slice(0, 600);
+          if (!box.includes('"state":"running"')) {
+            throw new Error('sing-box not running');
+          }
+        }
         if (this.tunId > 0) {
           this.tun = nativeProbe.tunEchoSnapshot(this.tunId);
           const engine = parseTunEcho(this.tun);
@@ -391,6 +459,19 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       this.timer = -1;
     }
     try {
+      if (this.boxTimer !== -1) {
+        clearTimeout(this.boxTimer);
+        this.boxTimer = -1;
+      }
+      if (this.boxRunning) {
+        const closed = await nativeProbe.boxStop();
+        this.boxRunning = false;
+        hilog.error(0x0000, 'SingBoxProtect', 'stop %{public}s snapshot %{public}s', closed, nativeProbe.boxSnapshot());
+        this.tcp = ('box stop ' + closed + ' | ' + nativeProbe.boxSnapshot()).slice(0, 600);
+        if (!closed.includes('"closed":true')) {
+          throw new Error('sing-box close failed');
+        }
+      }
       if (this.tcpTask) {
         // Each Native TCP run has its own 3-second bound; finish before stopping the reader.
         await this.tcpTask;

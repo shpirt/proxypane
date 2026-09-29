@@ -2,6 +2,7 @@
 #include "go_session.h"
 #include "tun_echo.h"
 #include "tcp_probe.h"
+#include "singbox_session.h"
 #include <cstdint>
 #include <limits>
 #include "napi/native_api.h"
@@ -16,6 +17,8 @@ napi_value GetProbeMode(napi_env env, napi_callback_info)
 {
 #if PP_GO_PROBE_ENABLED
     const char *mode = "go";
+#elif PP_SINGBOX_ENABLED
+    const char *mode = "singbox";
 #else
     const char *mode = "native-only";
 #endif
@@ -140,6 +143,10 @@ napi_value Init(napi_env env, napi_value exports)
     }
     if (!RegisterTunEcho(env, exports)) {
         napi_throw_error(env, "TUN_ECHO_EXPORT", "Cannot register TUN echo probe");
+        return nullptr;
+    }
+    if (!RegisterSingBox(env, exports)) {
+        napi_throw_error(env, "SINGBOX_EXPORT", "Cannot register sing-box session");
         return nullptr;
     }
     if (!RegisterTcpProbe(env, exports)) {

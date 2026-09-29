@@ -11,7 +11,7 @@ import subprocess
 import zipfile
 
 
-def has_probe_soname(elf):
+def has_probe_soname(elf, expected=b"libppgoprobe.so"):
     """Read SONAME from the already validated ELF64 little-endian input."""
     try:
         phoff = struct.unpack_from("<Q", elf, 32)[0]
@@ -52,7 +52,7 @@ def has_probe_soname(elf):
                 table = offset + strtab - address
                 start = table + soname
                 end = elf.find(b"\0", start, table + strsize)
-                return end >= start and elf[start:end] == b"libppgoprobe.so"
+                return end >= start and elf[start:end] == expected
     except (struct.error, OverflowError):
         return False
     return False
@@ -60,13 +60,13 @@ def has_probe_soname(elf):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", required=True, choices=("native-only", "go"))
+    parser.add_argument("--mode", required=True, choices=("native-only", "go", "singbox"))
     parser.add_argument("--go-artifacts", type=Path, help="directory containing libppgoprobe.so and libppgoprobe.h")
+    parser.add_argument("--singbox-artifacts", type=Path,
+                        help="directory containing libppsingbox.so and libppsingbox.h (box session ABI)")
     args = parser.parse_args()
     project = Path(__file__).resolve().parent
     inputs = project / ".probe-inputs"
-    library = inputs / "libppgoprobe.so"
-    header = inputs / "libppgoprobe.h"
     payloads = {}
     if args.mode == "go":
         if args.go_artifacts is None:
@@ -98,21 +98,48 @@ def main():
             parser.error("Go library requires SONAME libppgoprobe.so; rebuild with native-core/build_probe.py")
     elif args.go_artifacts is not None:
         parser.error("--go-artifacts is only valid in go mode")
+    if args.mode == "singbox":
+        if args.singbox_artifacts is None:
+            parser.error("singbox mode requires --singbox-artifacts; no fallback")
+        source = args.singbox_artifacts.expanduser().resolve()
+        for name in ("libppsingbox.so", "libppsingbox.h"):
+            path = source / name
+            if not path.is_file():
+                parser.error(f"missing sing-box input: {name}")
+            payloads[name] = path.read_bytes()
+        elf = payloads["libppsingbox.so"]
+        if (len(elf) < 64 or elf[:6] != b"\x7fELF\x02\x01" or
+                struct.unpack_from("<HH", elf, 16) != (3, 183)):
+            parser.error("sing-box library must be an ELF64 little-endian AArch64 shared object")
+        required_abi = (
+            b"typedef int32_t (*pp_box_protect_fn)(int32_t fd);",
+            b"typedef void (*pp_box_log_fn)(int32_t level, const char *message);",
+            b"extern void PpBoxSetCallbacks(pp_box_protect_fn protect, pp_box_log_fn logFn);",
+            b"extern int64_t PpBoxMetric(int32_t kind);",
+            b"extern int32_t PpBoxStart(int32_t tunFd, char* config, char* workDir, char* errBuf, int32_t errLen);",
+            b"extern int32_t PpBoxClose(char* errBuf, int32_t errLen);",
+        )
+        if any(declaration not in payloads["libppsingbox.h"] for declaration in required_abi):
+            parser.error("sing-box header does not match the box session ABI; rebuild box_session.go.fixture")
+        if not has_probe_soname(elf, b"libppsingbox.so"):
+            parser.error("sing-box library requires SONAME libppsingbox.so")
+    elif args.singbox_artifacts is not None:
+        parser.error("--singbox-artifacts is only valid in singbox mode")
     cli = shutil.which("devecocli")
     if cli is None:
         parser.error("devecocli is required")
 
     # Validate every input before replacing only this probe's generated files.
     inputs.mkdir(exist_ok=True)
-    if args.mode == "go":
-        library.parent.mkdir(parents=True, exist_ok=True)
-        library.write_bytes(payloads["libppgoprobe.so"])
-        header.write_bytes(payloads["libppgoprobe.h"])
-    else:
-        library.unlink(missing_ok=True)
-        header.unlink(missing_ok=True)
+    # Exactly one Go runtime may be packaged; remove every other mode's inputs.
+    for name in ("libppgoprobe.so", "libppgoprobe.h", "libppsingbox.so", "libppsingbox.h"):
+        if name in payloads:
+            (inputs / name).write_bytes(payloads[name])
+        else:
+            (inputs / name).unlink(missing_ok=True)
     (inputs / "mode.cmake").write_text(
         f"set(PP_GO_PROBE_ENABLED {'ON' if args.mode == 'go' else 'OFF'})\n"
+        f"set(PP_SINGBOX_ENABLED {'ON' if args.mode == 'singbox' else 'OFF'})\n"
     )
     (inputs / "inputs.json").write_text(json.dumps({
         "mode": args.mode,
@@ -125,8 +152,9 @@ def main():
     with zipfile.ZipFile(hap) as package:
         members = package.namelist()
     native_count = members.count("libs/arm64-v8a/libnativeprobe.so")
-    go_members = [name for name in members if name.endswith("/libppgoprobe.so")]
-    expected_go = ["libs/arm64-v8a/libppgoprobe.so"] if args.mode == "go" else []
+    go_members = [name for name in members if name.endswith(("/libppgoprobe.so", "/libppsingbox.so"))]
+    expected_go = {"go": ["libs/arm64-v8a/libppgoprobe.so"],
+                   "singbox": ["libs/arm64-v8a/libppsingbox.so"]}.get(args.mode, [])
     if native_count != 1 or go_members != expected_go:
         raise SystemExit("FAIL: HAP native library contents do not match the selected mode")
     print(f"PASS HAP library inventory: {args.mode}; device runtime NOT RUN")

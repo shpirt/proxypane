@@ -1,0 +1,306 @@
+package main
+
+/*
+#include <stdint.h>
+#include <stdlib.h>
+
+// Native owns both callbacks. protect returns 0 only after the platform
+// protect call has actually resolved for this fd; any other value fails the dial.
+typedef int32_t (*pp_box_protect_fn)(int32_t fd);
+typedef void (*pp_box_log_fn)(int32_t level, const char *message);
+
+static pp_box_protect_fn pp_box_protect;
+static pp_box_log_fn pp_box_log;
+
+static void pp_box_set_callbacks(pp_box_protect_fn protect, pp_box_log_fn log) {
+	pp_box_protect = protect;
+	pp_box_log = log;
+}
+static int32_t pp_box_call_protect(int32_t fd) {
+	return pp_box_protect ? pp_box_protect(fd) : -1;
+}
+static void pp_box_call_log(int32_t level, const char *message) {
+	if (pp_box_log) pp_box_log(level, message);
+}
+*/
+import "C"
+
+import (
+	"context"
+	"net/netip"
+	"os"
+	"sync"
+	"sync/atomic"
+	"unsafe"
+
+	box "github.com/sagernet/sing-box"
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/include"
+	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
+	tun "github.com/sagernet/sing-tun"
+	E "github.com/sagernet/sing/common/exceptions"
+	"github.com/sagernet/sing/common/json"
+	"github.com/sagernet/sing/common/control"
+	"github.com/sagernet/sing/common/logger"
+	"github.com/sagernet/sing/common/x/list"
+	"github.com/sagernet/sing/service"
+	"github.com/sagernet/sing/service/filemanager"
+	"golang.org/x/sys/unix"
+)
+
+// Spike-only ABI: one sing-box instance per process, started and closed from
+// a Native worker thread. It is not the production CoreAdapter.
+
+const (
+	metricProtectCalls = iota
+	metricProtectFailures
+	metricTunOpened
+	metricTunNameQueried
+	metricTunNameMatched
+	metricCount
+)
+
+var (
+	instanceAccess sync.Mutex
+	instance       *box.Box
+	instanceCancel context.CancelFunc
+	metrics        [metricCount]atomic.Int64
+)
+
+func writeError(buffer *C.char, length C.int32_t, err error) {
+	if buffer == nil || length <= 0 {
+		return
+	}
+	message := err.Error()
+	if len(message) >= int(length) {
+		message = message[:int(length)-1]
+	}
+	out := unsafe.Slice((*byte)(unsafe.Pointer(buffer)), int(length))
+	copy(out, message)
+	out[len(message)] = 0
+}
+
+//export PpBoxSetCallbacks
+func PpBoxSetCallbacks(protect C.pp_box_protect_fn, logFn C.pp_box_log_fn) {
+	C.pp_box_set_callbacks(protect, logFn)
+}
+
+//export PpBoxMetric
+func PpBoxMetric(kind C.int32_t) C.int64_t {
+	if kind < 0 || int(kind) >= metricCount {
+		return -1
+	}
+	return C.int64_t(metrics[kind].Load())
+}
+
+// PpBoxStart borrows tunFd (the platform keeps the original); OpenInterface
+// duplicates it and sing-tun owns and closes only that duplicate.
+//
+//export PpBoxStart
+func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char, errLen C.int32_t) C.int32_t {
+	instanceAccess.Lock()
+	defer instanceAccess.Unlock()
+	if instance != nil {
+		writeError(errBuf, errLen, E.New("instance already running"))
+		return -1
+	}
+	if tunFd < 0 || config == nil || workDir == nil {
+		writeError(errBuf, errLen, E.New("invalid start arguments"))
+		return -1
+	}
+	directory := C.GoString(workDir)
+	platform := &platformInterface{tunFd: int(tunFd)}
+	ctx := filemanager.WithDefault(context.Background(), directory, directory, os.Getuid(), os.Getgid())
+	ctx = include.Context(ctx)
+	ctx = service.ContextWith[adapter.PlatformInterface](ctx, platform)
+	options, err := json.UnmarshalExtendedContext[option.Options](ctx, []byte(C.GoString(config)))
+	if err != nil {
+		writeError(errBuf, errLen, E.Cause(err, "decode config"))
+		return -1
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	created, err := box.New(box.Options{Context: ctx, Options: options, PlatformLogWriter: platformLogWriter{}})
+	if err != nil {
+		cancel()
+		writeError(errBuf, errLen, E.Cause(err, "create"))
+		return -1
+	}
+	if err = created.Start(); err != nil {
+		closeErr := created.Close()
+		cancel()
+		if closeErr != nil {
+			err = E.Errors(err, E.Cause(closeErr, "close after start failure"))
+		}
+		writeError(errBuf, errLen, E.Cause(err, "start"))
+		return -1
+	}
+	instance = created
+	instanceCancel = cancel
+	return 0
+}
+
+//export PpBoxClose
+func PpBoxClose(errBuf *C.char, errLen C.int32_t) C.int32_t {
+	instanceAccess.Lock()
+	defer instanceAccess.Unlock()
+	if instance == nil {
+		writeError(errBuf, errLen, E.New("no running instance"))
+		return -1
+	}
+	err := instance.Close()
+	instanceCancel()
+	instance = nil
+	instanceCancel = nil
+	if err != nil {
+		writeError(errBuf, errLen, err)
+		return -1
+	}
+	return 0
+}
+
+type platformLogWriter struct{}
+
+func (platformLogWriter) WriteMessage(level log.Level, message string) {
+	text := C.CString(message)
+	C.pp_box_call_log(C.int32_t(level), text)
+	C.free(unsafe.Pointer(text))
+}
+
+var _ adapter.PlatformInterface = (*platformInterface)(nil)
+
+type platformInterface struct {
+	tunFd     int
+	myAddress []netip.Addr
+}
+
+func (p *platformInterface) Initialize(adapter.NetworkManager) error { return nil }
+
+func (p *platformInterface) UsePlatformAutoDetectInterfaceControl() bool { return true }
+
+// Called from the dialer's Control hook before connect; blocks this Go
+// goroutine until Native reports the platform protect result.
+func (p *platformInterface) AutoDetectInterfaceControl(fd int) error {
+	metrics[metricProtectCalls].Add(1)
+	if result := C.pp_box_call_protect(C.int32_t(fd)); result != 0 {
+		metrics[metricProtectFailures].Add(1)
+		return E.New("platform protect failed: ", int32(result))
+	}
+	return nil
+}
+
+func (p *platformInterface) UsePlatformInterface() bool { return true }
+
+func (p *platformInterface) OpenInterface(options *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
+	// The platform names the VPN interface "vpn-tun"; TUNGETIFF is queried only
+	// as an observation and never replaces the fixed name.
+	metrics[metricTunNameQueried].Add(1)
+	if name, err := tunName(p.tunFd); err == nil && name == "vpn-tun" {
+		metrics[metricTunNameMatched].Add(1)
+	}
+	duplicate, err := unix.FcntlInt(uintptr(p.tunFd), unix.F_DUPFD_CLOEXEC, 3)
+	if err != nil {
+		return nil, E.Cause(err, "duplicate tun")
+	}
+	options.Name = "vpn-tun"
+	options.FileDescriptor = duplicate
+	if options.InterfaceMonitor != nil {
+		options.InterfaceMonitor.RegisterMyInterface(options.Name)
+	}
+	for _, prefix := range options.Inet4Address {
+		p.myAddress = append(p.myAddress, prefix.Addr())
+	}
+	device, err := tun.New(*options)
+	if err != nil {
+		unix.Close(duplicate)
+		return nil, err
+	}
+	metrics[metricTunOpened].Add(1)
+	return device, nil
+}
+
+func tunName(fd int) (string, error) {
+	var ifr [unix.IFNAMSIZ + 64]byte
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(unix.TUNGETIFF), uintptr(unsafe.Pointer(&ifr[0]))); errno != 0 {
+		return "", errno
+	}
+	end := 0
+	for end < unix.IFNAMSIZ && ifr[end] != 0 {
+		end++
+	}
+	return string(ifr[:end]), nil
+}
+
+func (p *platformInterface) ProcessPlatformOptions(option.TunPlatformOptions) error { return nil }
+
+func (p *platformInterface) UsePlatformDefaultInterfaceMonitor() bool { return true }
+
+func (p *platformInterface) CreateDefaultInterfaceMonitor(logger.Logger) tun.DefaultInterfaceMonitor {
+	return &staticMonitor{}
+}
+
+func (p *platformInterface) UsePlatformNetworkInterfaces() bool { return false }
+
+func (p *platformInterface) NetworkInterfaces() ([]adapter.NetworkInterface, error) {
+	return nil, os.ErrInvalid
+}
+
+func (p *platformInterface) UnderNetworkExtension() bool              { return false }
+func (p *platformInterface) NetworkExtensionIncludeAllNetworks() bool { return false }
+func (p *platformInterface) ClearDNSCache()                           {}
+func (p *platformInterface) RequestPermissionForWIFIState() error     { return nil }
+func (p *platformInterface) ReadWIFIState() adapter.WIFIState         { return adapter.WIFIState{} }
+func (p *platformInterface) UsePlatformConnectionOwnerFinder() bool   { return false }
+func (p *platformInterface) FindConnectionOwner(*adapter.FindConnectionOwnerRequest) (*adapter.ConnectionOwner, error) {
+	return nil, os.ErrInvalid
+}
+func (p *platformInterface) UsePlatformWIFIMonitor() bool                         { return false }
+func (p *platformInterface) UsePlatformNotification() bool                        { return false }
+func (p *platformInterface) SendNotification(*adapter.Notification) error         { return os.ErrInvalid }
+func (p *platformInterface) CancelNotification(string, int32) error               { return os.ErrInvalid }
+func (p *platformInterface) MyInterfaceAddress() []netip.Addr                     { return p.myAddress }
+func (p *platformInterface) UsePlatformNeighborResolver() bool                    { return false }
+func (p *platformInterface) StartNeighborMonitor(adapter.NeighborUpdateListener) error { return os.ErrInvalid }
+func (p *platformInterface) CloseNeighborMonitor(adapter.NeighborUpdateListener) error { return nil }
+func (p *platformInterface) UsePlatformShell() bool                               { return false }
+func (p *platformInterface) CheckPlatformShell() error                            { return os.ErrInvalid }
+func (p *platformInterface) OpenShellSession(*adapter.PlatformUser, string, []string, string, int32, int32) (adapter.ShellSession, error) {
+	return nil, os.ErrInvalid
+}
+func (p *platformInterface) LookupUser(string) (*adapter.PlatformUser, error) { return nil, os.ErrInvalid }
+func (p *platformInterface) LookupSFTPServer() (string, error)                { return "", os.ErrInvalid }
+func (p *platformInterface) ReadSystemSSHHostKey() ([]byte, error)            { return nil, os.ErrInvalid }
+func (p *platformInterface) TailscaleHostname() string                        { return "" }
+func (p *platformInterface) UsePlatformBridge() bool                          { return false }
+func (p *platformInterface) CreateBridge(adapter.BridgeOptions) (adapter.BridgeSession, error) {
+	return nil, os.ErrInvalid
+}
+
+// staticMonitor reports no default interface; with platform protect the
+// dialer never consults it, and no netlink monitor is created in the sandbox.
+type staticMonitor struct {
+	access sync.Mutex
+	mine   []string
+}
+
+func (m *staticMonitor) Start() error                        { return nil }
+func (m *staticMonitor) Close() error                        { return nil }
+func (m *staticMonitor) DefaultInterface() *control.Interface { return nil }
+func (m *staticMonitor) OverrideAndroidVPN() bool            { return false }
+func (m *staticMonitor) AndroidVPNEnabled() bool             { return false }
+func (m *staticMonitor) RegisterCallback(tun.DefaultInterfaceUpdateCallback) *list.Element[tun.DefaultInterfaceUpdateCallback] {
+	return nil
+}
+func (m *staticMonitor) UnregisterCallback(*list.Element[tun.DefaultInterfaceUpdateCallback]) {}
+func (m *staticMonitor) RegisterMyInterface(name string) {
+	m.access.Lock()
+	m.mine = append(m.mine, name)
+	m.access.Unlock()
+}
+func (m *staticMonitor) MyInterfaces() []string {
+	m.access.Lock()
+	defer m.access.Unlock()
+	return append([]string(nil), m.mine...)
+}
+
+func main() {}

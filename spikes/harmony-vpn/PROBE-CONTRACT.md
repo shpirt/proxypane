@@ -63,6 +63,19 @@
 
 Extension 在创建 VPN 后顺序执行 X（未保护到 `192.0.2.1`）、U（未保护到端点）、N（`protect(-1)` 与未打开描述符，随后 rejected）、P（`protect` resolve 后才 protected），最后读取 TUN 观察；UI 的 `tcp-ui-control` 执行未保护的 UI-U/UI-X。Promise 结果只作记录；出口由端点日志、物理网卡抓包与 TUN 源端口捕获判定。停止时 Extension 先等待 TCP 序列结束再停止读线程和 destroy。局域网目的地址不受 VPN 路由约束，见 [TCP 保护证据](../../docs/evidence/2026-09-29-tcp-protect.md)。
 
+## sing-box 会话（`singbox` 模式）
+
+`python3 spikes/harmony-vpn/build_probe.py --mode singbox --singbox-artifacts <目录>` 打包由 [`box_session.go.fixture`](../sing-box/box_session.go.fixture) 构建的 `libppsingbox.so`；脚本校验 ELF、SONAME 与 `PpBox*` 头文件 ABI，并移除其它模式输入。配置了 TCP 端点时，Extension 以 `172.19.0.1/30` 与端点、`192.0.2.1`、`172.19.0.0/30` 路由创建 VPN，把原 fd 借给 `boxStart(fd, config, filesDir, onProtect)`。
+
+| 入口 | 调用方与结果 |
+| --- | --- |
+| `boxStart(fd, config, workDir, onProtect): Promise<string>` | Native 工作线程执行 `PpBoxStart`；原 fd 仍归 Extension，sing-tun 只关闭自己的副本。结果 `{version, started, error}` |
+| `onProtect(requestId, fd)` → `boxProtectSettled(requestId, code)` | Go 拨号在 connect 前经线程安全函数请求保护；ArkTS 调用 `connection.protect(fd)` 后回执0或错误码。Go 线程最多等5秒；超时、拒绝、停止中均使拨号失败，迟到回执返回 false 并计数 |
+| `boxStop(): Promise<string>` | 先释放所有等待中的保护请求，再执行 `PpBoxClose`；结果 `{version, closed, error}`，成功后才 destroy |
+| `boxSnapshot(): string` | 状态、Go 侧保护/TUN 计数与 Native 请求/resolve/拒绝/超时/迟到计数 |
+
+sing-box 日志经 `PlatformLogWriter` 写入 hilog（标签 `SingBox`），因此库需 `with_clash_api`。会话最长45秒。实测条件与限制见 [direct 数据路径证据](../../docs/evidence/2026-09-29-singbox-direct.md)。
+
 ## VPN fd 观察
 
 `inspectVpnFd(fd): string` 仅允许在拥有 fd 的 Extension 进程调用。输入须为一个非负 int32 整数；Native 执行只读 `fcntl(F_GETFD)` 与 `fstat`，不转移所有权、不关闭或复制描述符。返回 JSON 版本2恰有以下7字段，ArkTS 入口按版本、字段数、类型、范围与错误码/元数据一致性校验：

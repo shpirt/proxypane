@@ -58,3 +58,16 @@ export const tcpProbeSettle: (probeId: number, outcome: string) => void;
 export const tcpProbeRun: (probeId: number) => Promise<string>;
 /** A descriptor number not open at observation time (1000-4095), or -1. */
 export const tcpProbeUnusedFd: () => number;
+
+/** sing-box mode only. Starts one instance on a Native worker; the fd stays owned by the
+ * Extension and sing-box closes only its duplicate. onProtect(requestId, fd) must call
+ * connection.protect(fd) and then boxProtectSettled(requestId, 0 | errorCode); the dial
+ * waits at most 5 seconds and fails on anything but 0. Result JSON: {version, started, error}. */
+export const boxStart: (borrowedFd: number, config: string, workDir: string,
+  onProtect: (requestId: number, fd: number) => void) => Promise<string>;
+/** Result JSON: {version, closed, error}. Pending protect waits are released as failures first. */
+export const boxStop: () => Promise<string>;
+/** Returns false when the request already timed out or was released (late result ignored). */
+export const boxProtectSettled: (requestId: number, code: number) => boolean;
+/** JSON: state, Go-side protect/TUN metrics and Native bridge request counters. */
+export const boxSnapshot: () => string;
