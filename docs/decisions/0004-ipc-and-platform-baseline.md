@@ -68,6 +68,9 @@ TUN 包流与原生 fd 不进入 UI 控制协议。设计覆盖入口主进程�
 | 观察 | 首帧包含与序列 S 一致的完整快照；在同一串行状态步骤建立订阅，随后只发送大于 S 的增量，避免订阅与快照之间漏事件 |
 | 重连 | serviceEpoch 标识服务实例，sessionId 标识 VPN 会话，connectionGeneration 标识本次通道；重连取新快照并丢弃旧通道响应，服务重启后不沿用旧操作句柄 |
 | 取消 | 客户端停止等待不等于服务端操作已取消；显式 cancel 操作须返回清理终态，晚到的启动成功必须被协调器回收 |
+| 违规处理 | 待 M1-004 验证：控制通道遇到不可解析、超限、未知方法或状态前置不满足的帧时，拒绝并关闭该连接，同时计数并记录；事件/日志通道可丢弃坏帧或旧数据，但必须报告丢失计数。不静默忽略控制通道的无效帧 |
+| 截止时间 | 待 M1-004 验证：每个命令有命名的截止时间和理由；超时结果落入“未知/待同步”，不假定成功或失败，也不据此重放状态修改命令。具体数值由 M1-004 实测，不预设 |
+| 停止确认 | 待 M1-004 验证：停止确认必须对应同一 epoch 内已接收的停止请求；没有对应请求的停止确认或终态事件按协议错误处理，丢弃并标记待同步。“已接收”“资源已释放”“外部核验通过”分别表述，前者不推出后者 |
 | 限额 | 请求、响应、订阅、待决命令和日志队列必须有界；流量统计合并采样，日志可丢弃但报告丢失，关键状态溢出要求重新同步 |
 | 鉴权与输入 | callerId 是关联信息，不能自证身份；使用已验证的本地身份/私有凭据，校验协议数据、方法、长度和状态前置条件 |
 
@@ -81,15 +84,17 @@ TUN 包流与原生 fd 不进入 UI 控制协议。设计覆盖入口主进程�
 
 ## deepseek-harness 的参考范围
 
-下列源码位置相对于 deepseek-harness 项目根目录；行号用于定位 2026-09-22 核验的源码，不要求参考项目位于固定路径。
+下列路径相对于 deepseek-harness 项目根目录，以符号名定位；行号会随上游变化，不再记录。符号存在性于 2026-09-29 在其本地检出（提交 `639ed01539`，未 fetch）核对，2026-09-22 的原始核验保留其结论。这些只是机制来源，不要求参考项目位于固定路径，也不说明这些机制在 HarmonyOS 上可用。
 
 | 参考事实 | 本项目采用的机制 |
 | --- | --- |
-| 业务 RPC 与 carrier 接口：`packages/client/connection/src/rpc.ts:219` | 类型化 call/open 与具体传输分离 |
-| 快照与增量流：`packages/api/gateway/src/client/snapshot-stream.ts:67` | 每个连接 generation 先建立完整状态，再消费增量 |
-| 连接生命周期：`packages/client/connection/src/client/connection.ts:58` | 取消旧源、等待停止投递，再开始新源 |
-| Host 与 Client 状态职责：`docs/subsystems/web-client.md:34` | VPN 服务拥有事实，UI 持有投影 |
-| SDK 协议：`packages/sdk/protocol/README.md:28` | 请求/通知分离可参考；不复制 stdio 实现 |
+| 业务 RPC 与 carrier 接口：`packages/client/connection/src/rpc.ts` 的 `ClientConnectionRpc`、`HostConnectionRpc` | 类型化 call/open 与具体传输分离 |
+| 快照与增量流：`packages/api/gateway/src/client/snapshot-stream.ts` 的 `RemoteSnapshotStream.consume` | 每个连接 generation 恰好一个开头快照；增量先于快照到达按协议违规处理 |
+| 连接生命周期：`packages/client/connection/src/client/connection.ts` 的 `ConnectionController` | 代际计数、中止当前源、退避重连；“等待停止投递”的细节未在 2026-09-29 复核 |
+| Host 与 Client 状态职责：`docs/subsystems/web-client.md` | VPN 服务拥有事实，UI 持有投影（该文档内容未在 2026-09-29 复核） |
+| SDK 协议：`packages/sdk/protocol/README.md` | 请求/通知分离可参考；不复制 stdio 实现 |
+| 主进程与 Host 的控制消息：`apps/desktop/src/host-process.ts` 的 `isDesktopHostEvent`、`exitsWithin`、`DesktopHostUncleanExitError` | 无效消息判失败而非忽略；命令带截止时间且超时按未知处理；未请求的停止确认判失败；确认已退出与退出是否干净分开。其 SIGTERM/SIGKILL 升级依赖父进程，不适用于平台托管的 Extension |
+| 控制通道与输出流分离：`.agents/notes/implemented/architecture/2026-09-11-subprocess-control-pipe.md` | 协议不与诊断输出共用流；测试须含对端先写与双向同时写，仅“调用方先发再回显”不足以暴露阻塞死锁 |
 
 参考项目 Web/桌面业务是 Typert Remote，SDK 才是逐行 JSON-RPC 2.0。它的 rpcId 不能推导出幂等保证，本地描述符版本也不等于线上版本协商。本项目的版本握手、去重策略、消息/诊断限额和平台鉴权需单独实现验证。
 
