@@ -9,7 +9,7 @@ python3 scripts/check.py
 python3 scripts/doctor.py
 ```
 
-`check.py` 检查关键文档、本地链接、JSON 语法、换行与冲突标记，不验证架构语义或原生代码。`doctor.py` 只读报告当前工具和 SDK 可见性，不检查签名有效性、不连接设备、不安装软件。当前 CI 只运行这一层；后续门禁在相应代码与工具链具备时落地。
+`check.py` 检查关键文档、本地链接、JSON 语法、换行与冲突标记，以及任务/决策/证据记录的约定（清单见[证据规则](evidence-rules.md#检查与证据)），不验证架构语义或原生代码。`python3 -m unittest discover scripts/tests` 证明这些检查能拒绝无效输入。`doctor.py` 只读报告当前工具和 SDK 可见性，不检查签名有效性、不连接设备、不安装软件。当前 CI 只运行这一层；后续门禁在相应代码与工具链具备时落地。
 
 ## 开发证据矩阵
 

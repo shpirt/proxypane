@@ -55,7 +55,7 @@ class WorkflowRules(unittest.TestCase):
             {"docs/tasks/M1-001-x.md": task + "[e](../evidence/gone.md)\n"}, "missing local link")
         self.assertAccepted({
             "docs/tasks/M1-001-x.md": task + "[e](../evidence/e.md)\n",
-            "docs/evidence/e.md": "# E\nPASS\n",
+            "docs/evidence/e.md": "# E\nPASS\n## 结果与限制\n",
         })
 
     def test_decision_status_enum(self):
@@ -63,8 +63,23 @@ class WorkflowRules(unittest.TestCase):
         self.assertAccepted({"docs/decisions/0009-x.md": "# D\n- 状态：accepted（范围）\n"})
 
     def test_evidence_needs_result_word(self):
-        self.assertRejected({"docs/evidence/e.md": "# E\nworked fine\n"}, "PASS, FAIL or NOT RUN")
-        self.assertAccepted({"docs/evidence/e.md": "# E\n结果 NOT RUN：无设备\n"})
+        self.assertRejected({"docs/evidence/e.md": "# E\nworked fine\n## 限制\n"}, "PASS, FAIL or NOT RUN")
+        self.assertAccepted({"docs/evidence/e.md": "# E\n结果 NOT RUN：无设备\n## 限制\n"})
+
+    def test_evidence_needs_limits_heading(self):
+        self.assertRejected({"docs/evidence/e.md": "# E\nPASS\n正文提到限制但不是标题\n"},
+                            "heading naming its limits")
+        for heading in ("## 结果与限制", "## 本证据不证明", "### 尚未未覆盖项", "## 复现与审查边界"):
+            self.assertAccepted({"docs/evidence/e.md": f"# E\nPASS\n{heading}\n"})
+
+    def test_superseded_decision_needs_two_way_links(self):
+        old, new = "docs/decisions/0001-old.md", "docs/decisions/0002-new.md"
+        no_link = "# D\n- 状态：superseded\n"
+        self.assertRejected({old: no_link}, "must link the decision that replaces it")
+        linked = "# D\n- 状态：superseded，由 [ADR 2](0002-new.md) 替代\n"
+        self.assertRejected({old: linked, new: "# D\n- 状态：accepted\n"}, "does not link back")
+        self.assertAccepted({old: linked, new: "# D\n- 状态：accepted\n替代 [ADR 1](0001-old.md)\n"})
+        self.assertAccepted({"docs/decisions/0003-plain.md": "# D\n- 状态：accepted\n"})
 
     def test_personal_paths_rejected_outside_code(self):
         for path in ("/Users/alice/work", "/home/bob/x", "C:\\Users\\carol\\x"):

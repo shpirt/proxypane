@@ -127,6 +127,33 @@ def record_status(document):
     return match[1].strip() if match else None
 
 
+SUPERSEDED = re.compile(r"superseded|替代")
+EVIDENCE_LIMITS = re.compile(r"^#{1,6}\s.*(限制|不证明|未覆盖|边界)", re.M)
+DECISION_LINK = re.compile(r"\]\(([^)\s]*\d{4}-[^)\s]*\.md)")
+
+
+def supersession_errors(root, name, status):
+    """A superseded decision must link its successor, and the successor must link back."""
+    source = root / name
+    targets = {t for t in DECISION_LINK.findall(status)
+               if (source.parent / t).resolve() != source.resolve()}
+    if not targets:
+        return [f"{name}: a superseded decision must link the decision that replaces it"]
+    errors = []
+    for target in sorted(targets):
+        other = (source.parent / target).resolve()
+        if not other.is_file():
+            continue  # reported as a missing link target
+        try:
+            text = other.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue  # reported when that file is read
+        back = {Path(local_path(t) or "").name for _, t in relative_links(text)}
+        if source.name not in back:
+            errors.append(f"{name}: {target} does not link back to {source.name}")
+    return errors
+
+
 def workflow_errors(root, name, document):
     """Rules from docs/agent-workflow.md that can be checked mechanically."""
     errors = []
@@ -149,8 +176,14 @@ def workflow_errors(root, name, document):
         if not status or not any(word in status for word in DECISION_STATES):
             errors.append(f"{name}: decision status must contain one of "
                           f"{', '.join(DECISION_STATES)} (got {status!r})")
-    elif name.startswith("docs/evidence/") and not any(w in document for w in RESULT_WORDS):
-        errors.append(f"{name}: evidence must record PASS, FAIL or NOT RUN")
+        elif SUPERSEDED.search(status):
+            errors.extend(supersession_errors(root, name, status))
+    elif name.startswith("docs/evidence/"):
+        if not any(w in document for w in RESULT_WORDS):
+            errors.append(f"{name}: evidence must record PASS, FAIL or NOT RUN")
+        if not EVIDENCE_LIMITS.search(document):
+            errors.append(f"{name}: evidence needs a heading naming its limits "
+                          "(限制, 不证明, 未覆盖 or 边界)")
     if not name.startswith("scripts/"):
         for number, line in prose_lines(document):
             if PERSONAL_PATH.search(line):
