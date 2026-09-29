@@ -108,6 +108,8 @@ start/stop 的声明错误包括参数、Ability不存在/类型不符、跨用�
 
 2026-09-29 补充（DevEco CLI 1.3.0 本地官方文档）：API 参考只说明 `protect` 使该 socket 经物理网络收发、`protectProcessNet` 使调用进程如此，未说明已有/已连接 socket 或有效期；FAQ `faqs-network-135` 指出内网路由优先级默认高于 VPN 路由。OpenHarmony `communication_netmanager_ext`（`0f8c2ef`）与 `communication_netmanager_base`（`36f0b06`）源码中，`protect` 先在客户端拒绝 `fd<=0`（2203004），经 VPN 服务校验调用方后，由 fwmark 服务对该 socket 设置 `SO_MARK` 的 `protectedFromVpn` 位；设置失败也映射为2203004。这只是开源实现的**假设**，据此推断的“须在 connect/首次发送前保护、标记随 socket 而非进程”仍需商业 HarmonyOS 实测。平板上已验证的有限结果见 [TCP 保护证据](../evidence/2026-09-29-tcp-protect.md)。
 
+2026-09-30 平板实测（[控制 IPC 证据](../evidence/2026-09-30-control-ipc.md)）：UI 后台 20 秒不影响已创建的 VPN；UI（entry）进程被 SIGKILL 后约 50 ms 系统断开 VPN，随后 Extension 以正常退出结束，与官方指南“调用 startVpnExtensionAbility 的应用进程退出时停止 VPN”一致；Extension 被 SIGKILL 时系统约 200 ms 内断开 VPN，UI 进程存活。`LocalSocketConnection.getSocketFd()`（API 23+）与 `SO_PEERCRED` 可在 Extension 内取得对端 pid/uid。
+
 `create` 的2203001表示用户类型导致创建被拒，2203002表示已有VPN，均不能替代授权回调或授权被拒的判断。遇已有VPN不自动销毁不属于本应用的服务。完整 `VpnConnection` 声明没有 `unprotect`，这组接口也未明确声明可以在任意 Native 线程调用。
 
 Native SDK 的 `sysroot/usr/include/napi/native_api.h` 提供两项明确约束：

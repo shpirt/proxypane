@@ -78,6 +78,10 @@ sing-box 日志经 `PlatformLogWriter` 写入 hilog（标签 `SingBox`），因�
 
 代理模式：`aa start ... --ps probeOutbound <base64 JSON>` 注入一个标签为 `proxy` 的 `vless`/`shadowsocks` 出站（拒绝 `detour` 与绑定选项；内容不记录、不持久化）。此时 VPN 另加 `1.1.1.1/32`、`1.0.0.1/32` 路由，规则把 `1.1.1.1:80` 交给 `proxy`、`1.0.0.1:80` 交给 `direct`。UI 的 `http-ui-trace` 调用 `httpProbeGet(address, 80, host, '/cdn-cgi/trace')`（5 秒上限，只返回 `connected/bytes/status/ip/closed/error`，不返回正文）。实测条件与限制见 [direct 数据路径证据](../../docs/evidence/2026-09-29-singbox-direct.md)。
 
+## 控制 IPC（控制模式）
+
+`aa start ... --ps probeControl 1` 启用控制模式：Extension 创建 VPN 后不启动回送读线程，持有 VPN 并在 `filesDir/vpn-control.sock` 上以 `LocalSocketServer` 提供控制（180 秒上限）；UI 租约失效不再停止 VPN，页面离开只退订。协议见 `ControlProtocol.ets`：换行分隔 JSON，帧 ≤2048 字符，连接 ≤4；方法 `hello`（返回 epoch、serverPid、peerPid）、`snapshot`、`stop`，以及测试专用 `kill`（回复后 SIGKILL 服务进程）。非 `hello` 请求必须携带当前 epoch，否则回复 `stale epoch`；无法解析或未知方法回复错误并关闭连接。服务端收到连接即同步注册处理器，经 `getSocketFd()` 与 Native `peerCredentials(fd)`（`SO_PEERCRED`）核验对端 uid 等于应用 uid 前只排队帧。客户端（`ControlClient.ets`）请求 3 秒截止，超时、EOF 或服务端错误均标记待同步，不据此判定服务死亡。UI 另有测试专用 `killSelf()`（SIGKILL UI 进程）。测试专用方法 `close-reply`/`close-now`/`close-delay`/`close-shutdown` 以四种方式由服务端结束当前连接（后者用 Native `shutdownSocket(fd)`），服务端计数及首末 `error` 时刻经文件快照的 `tcp` 字段发布，便于不新建连接观察。实测结果见[控制 IPC 证据](../../docs/evidence/2026-09-30-control-ipc.md)。
+
 ## VPN fd 观察
 
 `inspectVpnFd(fd): string` 仅允许在拥有 fd 的 Extension 进程调用。输入须为一个非负 int32 整数；Native 执行只读 `fcntl(F_GETFD)` 与 `fstat`，不转移所有权、不关闭或复制描述符。返回 JSON 版本2恰有以下7字段，ArkTS 入口按版本、字段数、类型、范围与错误码/元数据一致性校验：

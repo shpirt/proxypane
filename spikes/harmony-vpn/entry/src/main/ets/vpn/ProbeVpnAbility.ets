@@ -9,9 +9,21 @@ import {
   parseTcpProbeResult, parseTunWatch
 } from './TcpProbe';
 import nativeProbe from 'libnativeprobe.so';
+import { ControlServer } from './ControlServer';
+import { CONTROL_SOCKET } from './ControlProtocol';
 import {
   ProbeCommand, ProbeSnapshot, PROBE_BUNDLE, errorText, fresh, readCommand, validEpoch, writeSnapshot
 } from './ProbeChannel';
+
+interface ControlSnapshot {
+  phase: string;
+  hasTun: boolean;
+  stopping: boolean;
+  pid: number;
+  uptimeMs: number;
+  detail: string;
+  server: string;
+}
 
 interface DescriptorObservation {
   closed: boolean;
@@ -97,6 +109,11 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private tunStartedAt: number = 0;
   private boxRunning: boolean = false;
   private outbound: string | undefined = undefined;
+  // M1-004 control mode: VPN lifetime is decoupled from the UI lease.
+  private control: boolean = false;
+  private skipPeerCheck: boolean = false;
+  private controlServer: ControlServer | undefined = undefined;
+  private controlTimer: number = -1;
   private boxTimer: number = -1;
 
   onCreate(want: Want): void {
@@ -146,6 +163,8 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         return;
       }
     }
+    this.control = want.parameters?.probeControl === '1' || want.parameters?.probeControl === 'nopeer';
+    this.skipPeerCheck = want.parameters?.probeControl === 'nopeer';
     const rawOutbound = want.parameters?.probeOutbound;
     if (rawOutbound !== undefined) {
       // Credentials: only the accepted/rejected result is ever logged.
@@ -278,6 +297,10 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
           await this.startBox(connection, endpoint);
           return;
         }
+        if (this.control && !endpoint) {
+          await this.startControl();
+          return;
+        }
         this.tunId = endpoint ? nativeProbe.tunEchoStart(this.fd, this.epoch, endpoint.port) :
           nativeProbe.tunEchoStart(this.fd, this.epoch);
         this.tunStartedAt = Date.now();
@@ -301,6 +324,42 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         this.publish();
       }
     }
+  }
+
+  // Holds the VPN (no reader) and serves the control socket; bounded to 180 s.
+  private async startControl(): Promise<void> {
+    const server = new ControlServer(this.epoch, {
+      snapshot: (): string => {
+        const value: ControlSnapshot = {
+          phase: this.phase, hasTun: this.fd >= 0, stopping: this.stopping, pid: process.pid,
+          uptimeMs: Date.now() - this.tunStartedAt, detail: this.detail.slice(0, 160),
+          server: this.controlServer ? this.controlServer.stats() : ''
+        };
+        return JSON.stringify(value);
+      },
+      requestStop: (): boolean => {
+        if (this.stopping) {
+          return false;
+        }
+        this.stopping = true;
+        this.detail = 'Stop requested via control channel';
+        this.cleanup();
+        return true;
+      }
+    }, this.skipPeerCheck);
+    this.tunStartedAt = Date.now();
+    await server.start(this.context.filesDir, CONTROL_SOCKET);
+    this.controlServer = server;
+    this.phase = 'created';
+    this.detail = 'Control mode: VPN held, control socket listening (180 second bound); ' + this.inspectFd().detail;
+    this.controlTimer = setTimeout(() => {
+      this.controlTimer = -1;
+      if (!this.stopping) {
+        this.stopping = true;
+        this.detail = 'Control mode 180 second bound reached';
+        this.cleanup();
+      }
+    }, 180000);
   }
 
   // sing-box owns a duplicate of the TUN; every outbound dial is protected
@@ -444,11 +503,16 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     try {
       const command = this.currentCommand();
       this.sequence = command.sequence;
-      if (command.action !== 'start' || !fresh(command.issuedAt)) {
+      // Control mode ignores the UI lease: a backgrounded UI must not stop the VPN.
+      if (command.action !== 'start' || (!this.control && !fresh(command.issuedAt))) {
         this.stopping = true;
         this.detail = command.action === 'stop' ? 'Stop command observed' : 'UI lease expired';
         this.cleanup();
       } else {
+        if (this.controlServer) {
+          // Published through the file snapshot so it can be read without a new connection.
+          this.tcp = ('ctl ' + this.controlServer.stats()).slice(0, 600);
+        }
         if (this.boxRunning) {
           const box = nativeProbe.boxSnapshot();
           this.tcp = ('box ' + box).slice(0, 600);
@@ -500,6 +564,10 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       this.timer = -1;
     }
     try {
+      if (this.controlTimer !== -1) {
+        clearTimeout(this.controlTimer);
+        this.controlTimer = -1;
+      }
       if (this.boxTimer !== -1) {
         clearTimeout(this.boxTimer);
         this.boxTimer = -1;
@@ -574,5 +642,10 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     this.stopping = true;
     this.detail = 'Extension onDestroy';
     this.cleanup();
+    // The control socket stays up after cleanup so clients can observe the
+    // terminal state; it is released only with the Extension.
+    const server = this.controlServer;
+    this.controlServer = undefined;
+    server?.close();
   }
 }

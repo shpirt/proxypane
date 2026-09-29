@@ -1,5 +1,7 @@
 import nativeProbe from 'libnativeprobe.so';
 import { parseTunEcho, parseTunEchoResult } from './TunEchoProbe';
+import { ControlClient } from './ControlClient';
+import { CONTROL_SOCKET, ControlResponse } from './ControlProtocol';
 import {
   DIRECT_TRACE_ADDRESS, PROXY_TRACE_ADDRESS, RESERVED_ADDRESS, parseEndpoint, parseOutbound, parseTcpProbeResult
 } from './TcpProbe';
@@ -17,6 +19,13 @@ class ProbeController {
   private endpoint: string = '';
   private outbound: string = ''; // Base64 as injected; never logged or rendered.
   private traceResult: string = 'HTTP trace: NOT RUN';
+  private control: boolean = false;
+  private controlMode: string = '1'; // '1', or test-only 'nopeer' (skip peer identity check).
+  private controlResult: string = 'Control: NOT RUN';
+  private client: ControlClient = new ControlClient((reason: string) => {
+    this.controlResult = `Control channel closed (${reason}); state needs resync`;
+    this.render();
+  });
   private tcpPending: boolean = false;
   private tcpResult: string = 'UI TCP controls: NOT RUN';
   private echoResult: string = 'UDP fixture: NOT RUN';
@@ -62,6 +71,69 @@ class ProbeController {
     const endpoint = parseEndpoint(raw);
     this.endpoint = endpoint ? `${endpoint.address}:${endpoint.port}` : '';
     this.note(endpoint ? 'TCP probe endpoint configured' : 'TCP probe endpoint rejected');
+  }
+
+  setControl(enabled: boolean, mode: string = '1'): void {
+    this.controlMode = mode === 'nopeer' ? 'nopeer' : '1';
+    if (this.epoch) {
+      this.note('Control mode change refused during an attempt');
+      return;
+    }
+    this.control = enabled;
+    this.note(enabled ? 'Control mode enabled' : 'Control mode disabled');
+  }
+
+  // Works with or without a UI attempt: a reopened UI finds an existing service.
+  async controlConnect(): Promise<void> {
+    await this.controlRun('connect', async (): Promise<string> => {
+      const hello = await this.client.connect(this.directory + '/' + CONTROL_SOCKET);
+      const snapshot = await this.client.request('snapshot', undefined);
+      return `hello ok serverPid=${hello.serverPid} peerPid=${hello.peerPid} epoch=${hello.epoch?.slice(0, 8)}; ` +
+        this.describe(snapshot);
+    });
+  }
+
+  async controlRequest(method: string, stale: boolean): Promise<void> {
+    await this.controlRun(method + (stale ? '-stale' : ''), async (): Promise<string> => {
+      const epoch = stale ? '00000000-0000-4000-8000-000000000000' : undefined;
+      return this.describe(await this.client.request(method, epoch));
+    });
+  }
+
+  async controlBadFrame(): Promise<void> {
+    await this.controlRun('bad-frame', async (): Promise<string> => {
+      await this.client.sendRaw('{"v":1,"id":7,"m":"reboot"}\n');
+      return 'bad frame sent; expecting server error and close';
+    });
+  }
+
+  // Test-only: SIGKILL this UI process; the Extension and VPN are observed externally.
+  killUiProcess(): void {
+    hilog.error(0x0000, 'VpnControl', 'fault injection: SIGKILL UI pid=%{public}d', process.pid);
+    nativeProbe.killSelf();
+  }
+
+  async controlDisconnect(): Promise<void> {
+    await this.controlRun('disconnect', async (): Promise<string> => {
+      await this.client.close();
+      return 'channel closed by UI only; VPN not stopped';
+    });
+  }
+
+  private describe(response: ControlResponse): string {
+    return `${response.ok ? 'ok' : 'refused'}${response.error ? ' (' + response.error + ')' : ''} ` +
+      `epoch=${response.epoch?.slice(0, 8) ?? '-'} state=${response.state ?? ''}`;
+  }
+
+  private async controlRun(label: string, action: () => Promise<string>): Promise<void> {
+    try {
+      const text = await action();
+      this.controlResult = `Control ${label}: ${text}`.slice(0, 700);
+    } catch (error) {
+      this.controlResult = `Control ${label} FAIL: ${errorText(error as Error)}`;
+    }
+    hilog.error(0x0000, 'VpnControl', '%{public}s', this.controlResult);
+    this.render();
   }
 
   setOutbound(raw: string): void {
@@ -122,7 +194,8 @@ class ProbeController {
 
   detach(): void {
     // Stop is written before dropping observations. Never renew a detached UI lease.
-    if (this.epoch) {
+    // In control mode, leaving the page only unsubscribes (ADR 0004); the VPN keeps running.
+    if (this.epoch && !this.control) {
       this.cancel();
     }
     if (this.observer) {
@@ -295,6 +368,9 @@ class ProbeController {
     if (this.outbound && want.parameters) {
       want.parameters['probeOutbound'] = this.outbound;
     }
+    if (this.control && want.parameters) {
+      want.parameters['probeControl'] = this.controlMode;
+    }
     return want;
   }
 
@@ -412,8 +488,8 @@ class ProbeController {
 
   private render(): void {
     this.listener?.(`UI pid=${process.pid}; attempt=${this.epoch ? 'active' : 'none'}; authorization=${this.authorization}; ` +
-      `tcpEndpoint=${this.endpoint ? 'set' : 'none'}; proxyOutbound=${this.outbound ? 'set' : 'none'}\n` +
-      this.observation + '\n' + this.echoResult + '\n' + this.tcpResult + '\n' + this.traceResult + '\n' +
+      `tcpEndpoint=${this.endpoint ? 'set' : 'none'}; proxyOutbound=${this.outbound ? 'set' : 'none'}; control=${this.control ? 'on' : 'off'}\n` +
+      this.observation + '\n' + this.echoResult + '\n' + this.tcpResult + '\n' + this.traceResult + '\n' + this.controlResult + '\n' +
       this.events.join('\n'));
   }
 }

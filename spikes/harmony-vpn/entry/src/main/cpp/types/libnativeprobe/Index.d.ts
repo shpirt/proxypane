@@ -75,3 +75,11 @@ export const boxSnapshot: () => string;
 /** Bounded (5 s) unprotected HTTP/1.1 GET; the VPN route decides the path. Result JSON v1:
  * connected, bytes, status (first line), ip (value of an "ip=" line if a plain address), closed, error. */
 export const httpProbeGet: (address: string, port: number, host: string, path: string) => Promise<string>;
+
+/** Same-process read-only SO_PEERCRED of a connected local socket: JSON v1 {pid, uid, gid, errno}. */
+export const peerCredentials: (fd: number) => string;
+
+/** Test-only: SIGKILL the calling process; nothing after this runs. */
+export const killSelf: () => void;
+/** Test-only: shutdown(fd, SHUT_RDWR) on a borrowed socket; returns 0 or errno. Never closes. */
+export const shutdownSocket: (fd: number) => number;

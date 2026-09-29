@@ -24,6 +24,10 @@ function applyEndpoint(want: Want): void {
   if (typeof raw === 'string') {
     vpnProbeController.setEndpoint(raw);
   }
+  const control = want.parameters?.probeControl;
+  if (control === '1' || control === 'nopeer') {
+    vpnProbeController.setControl(true, control === 'nopeer' ? 'nopeer' : '1');
+  }
   const outbound = want.parameters?.probeOutbound;
   if (typeof outbound === 'string') {
     vpnProbeController.setOutbound(outbound);

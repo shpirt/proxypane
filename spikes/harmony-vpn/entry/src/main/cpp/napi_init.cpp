@@ -131,7 +131,10 @@ napi_value Init(napi_env env, napi_value exports)
         {"add", nullptr, Add, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getProbeMode", nullptr, GetProbeMode, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"goAdd", nullptr, GoAdd, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"inspectVpnFd", nullptr, InspectVpnFd, nullptr, nullptr, nullptr, napi_default, nullptr}
+        {"inspectVpnFd", nullptr, InspectVpnFd, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"peerCredentials", nullptr, PeerCredentials, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"killSelf", nullptr, KillSelf, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"shutdownSocket", nullptr, ShutdownSocket, nullptr, nullptr, nullptr, napi_default, nullptr}
     };
     if (napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) != napi_ok) {
         napi_throw_error(env, "NATIVE_EXPORT", "Cannot register native probe");
