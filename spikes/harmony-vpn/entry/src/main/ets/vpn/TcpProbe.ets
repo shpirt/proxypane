@@ -1,9 +1,14 @@
+import { util } from '@kit.ArkTS';
 // Parsers for the bounded TCP protection experiment. The endpoint is injected
 // locally for one run as a unicast IPv4 literal (private or public test server)
 // and never persisted.
 
 // RFC 5737 address routed only through the probe VPN; nothing answers TCP there.
 export const RESERVED_ADDRESS: string = '192.0.2.1';
+// Cloudflare trace endpoints (HTTP by IP literal, no DNS): one routed through
+// the proxy outbound, one through direct, in the same sing-box session.
+export const PROXY_TRACE_ADDRESS: string = '1.1.1.1';
+export const DIRECT_TRACE_ADDRESS: string = '1.0.0.1';
 
 export interface ProbeEndpoint {
   address: string;
@@ -92,4 +97,39 @@ export function parseTunWatch(raw: string): TunWatch {
     throw new Error('TUN watch shape invalid');
   }
   return value;
+}
+
+interface OutboundHead {
+  type: string;
+  tag: string;
+  server: string;
+  server_port: number;
+  detour?: string;
+  bind_interface?: string;
+  inet4_bind_address?: string;
+  inet6_bind_address?: string;
+}
+
+// Decodes a locally injected base64 sing-box outbound (credentials never
+// logged or persisted). Returns the compact JSON text, or undefined. Only a
+// single vless/shadowsocks outbound tagged "proxy" without detour or bind
+// options is accepted, so every dial stays on the protected default dialer.
+export function parseOutbound(raw: string): string | undefined {
+  if (typeof raw !== 'string' || raw.length < 16 || raw.length > 6000 || !/^[A-Za-z0-9+/=]+$/.test(raw)) {
+    return undefined;
+  }
+  try {
+    const bytes = new util.Base64Helper().decodeSync(raw);
+    const text = util.TextDecoder.create('utf-8').decodeToString(bytes);
+    const head = JSON.parse(text) as OutboundHead;
+    if (!head || typeof head !== 'object' || Array.isArray(head) || head.tag !== 'proxy' ||
+      (head.type !== 'vless' && head.type !== 'shadowsocks') || typeof head.server !== 'string' ||
+      typeof head.server_port !== 'number' || head.detour !== undefined || head.bind_interface !== undefined ||
+      head.inet4_bind_address !== undefined || head.inet6_bind_address !== undefined) {
+      return undefined;
+    }
+    return text.trim(); // Already parsed as one JSON object above.
+  } catch (error) {
+    return undefined;
+  }
 }

@@ -4,7 +4,10 @@ import { process, util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { parseTunEcho } from './TunEchoProbe';
-import { ProbeEndpoint, RESERVED_ADDRESS, parseEndpoint, parseTcpProbeResult, parseTunWatch } from './TcpProbe';
+import {
+  PROXY_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS, ProbeEndpoint, RESERVED_ADDRESS, parseEndpoint, parseOutbound,
+  parseTcpProbeResult, parseTunWatch
+} from './TcpProbe';
 import nativeProbe from 'libnativeprobe.so';
 import {
   ProbeCommand, ProbeSnapshot, PROBE_BUNDLE, errorText, fresh, readCommand, validEpoch, writeSnapshot
@@ -93,6 +96,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private tcpTask: Promise<void> | undefined = undefined;
   private tunStartedAt: number = 0;
   private boxRunning: boolean = false;
+  private outbound: string | undefined = undefined;
   private boxTimer: number = -1;
 
   onCreate(want: Want): void {
@@ -138,6 +142,18 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       if (!this.endpoint) {
         this.phase = 'stopped';
         this.detail = 'Invalid TCP probe endpoint; no connection created';
+        this.publish();
+        return;
+      }
+    }
+    const rawOutbound = want.parameters?.probeOutbound;
+    if (rawOutbound !== undefined) {
+      // Credentials: only the accepted/rejected result is ever logged.
+      this.outbound = typeof rawOutbound === 'string' ? parseOutbound(rawOutbound) : undefined;
+      if (!this.outbound || nativeProbe.getProbeMode() !== 'singbox') {
+        this.outbound = undefined;
+        this.phase = 'stopped';
+        this.detail = 'Invalid proxy outbound or not singbox mode; no connection created';
         this.publish();
         return;
       }
@@ -188,7 +204,8 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   }
 
   private async createTun(): Promise<void> {
-    const singBox = this.endpoint !== undefined && nativeProbe.getProbeMode() === 'singbox';
+    const singBox = (this.endpoint !== undefined || this.outbound !== undefined) &&
+      nativeProbe.getProbeMode() === 'singbox';
     // Never omit routes: an omitted route may create a default VPN route.
     const routes: vpnExtension.RouteInfo[] = [{
       interface: 'vpn-tun',
@@ -207,6 +224,18 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         hasGateway: false,
         isDefaultRoute: false
       });
+    }
+    if (this.outbound) {
+      // Only the two HTTP trace addresses enter the TUN in proxy mode.
+      for (const address of [PROXY_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS]) {
+        routes.push({
+          interface: 'vpn-tun',
+          destination: { address: { address: address, family: 1 }, prefixLength: 32 },
+          gateway: { address: '0.0.0.0', family: 1 },
+          hasGateway: false,
+          isDefaultRoute: false
+        });
+      }
     }
     if (this.endpoint) {
       // Captures this app's unprotected traffic to the test endpoint only.
@@ -245,7 +274,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         this.detail = 'Create completed after cancellation/lease expiry';
       } else {
         const endpoint = this.endpoint;
-        if (singBox && endpoint) {
+        if (singBox) {
           await this.startBox(connection, endpoint);
           return;
         }
@@ -276,14 +305,26 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
 
   // sing-box owns a duplicate of the TUN; every outbound dial is protected
   // through this Extension's connection before connect. Bounded to 45 seconds.
-  private async startBox(connection: vpnExtension.VpnConnection, endpoint: ProbeEndpoint): Promise<void> {
-    // Endpoint values are validated literals (parseEndpoint), so string assembly is safe here.
+  private async startBox(connection: vpnExtension.VpnConnection, endpoint: ProbeEndpoint | undefined): Promise<void> {
+    // Endpoint values are validated literals and the outbound is one validated
+    // JSON object tagged "proxy", so string assembly is safe here.
+    const outbounds = '{"type":"direct","tag":"direct"}' + (this.outbound ? ',' + this.outbound : '');
+    const rules: string[] = [];
+    if (endpoint) {
+      rules.push(`{"ip_cidr":["${endpoint.address}/32"],"port":[${endpoint.port}],"network":["tcp"],` +
+        `"action":"route","outbound":"direct"}`);
+    }
+    if (this.outbound) {
+      rules.push(`{"ip_cidr":["${PROXY_TRACE_ADDRESS}/32"],"port":[80],"network":["tcp"],` +
+        `"action":"route","outbound":"proxy"}`);
+      rules.push(`{"ip_cidr":["${DIRECT_TRACE_ADDRESS}/32"],"port":[80],"network":["tcp"],` +
+        `"action":"route","outbound":"direct"}`);
+    }
+    rules.push('{"ip_cidr":["0.0.0.0/0"],"action":"reject"}');
     const boxConfig = `{"log":{"level":"debug","timestamp":false},` +
       `"inbounds":[{"type":"tun","tag":"tun-in","address":["172.19.0.1/30"],"mtu":1400,"stack":"system",` +
-      `"dns_mode":"disabled"}],"outbounds":[{"type":"direct","tag":"direct"}],` +
-      `"route":{"auto_detect_interface":true,"rules":[{"ip_cidr":["${endpoint.address}/32"],` +
-      `"port":[${endpoint.port}],"network":["tcp"],"action":"route","outbound":"direct"},` +
-      `{"ip_cidr":["0.0.0.0/0"],"action":"reject"}]}}`;
+      `"dns_mode":"disabled"}],"outbounds":[${outbounds}],` +
+      `"route":{"auto_detect_interface":true,"rules":[${rules.join(',')}]}}`;
     const onProtect = (requestId: number, fd: number): void => {
       hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d fd=%{public}d', requestId, fd);
       connection.protect(fd).then(() => {

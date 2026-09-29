@@ -9,7 +9,7 @@
 - 固定 OHOS Go 1.26.7 工具链、最小 `c-shared`、API26 Native 宿主及标量调用已有构建与手机验证。版本和来源边界见[内核研究](research/core-feasibility.md)，过程与产物见 [M1-002](tasks/M1-002-native-core-spike.md)。
 - 桥接修复已在新固定产物上完成普通/拥塞各10轮，实际触发队列满，停止后线程与队列清理通过，未发现探针崩溃记录；宿主故障夹具也通过。该次在 API26 平板执行，按[设备类型规则](evidence-rules.md#记录格式)无需在手机重复，详见[桥接回归证据](evidence/2026-09-27-bridge-recovery.md)。长期压力、目标启动失败、多环境与环境退出仍待验证。
 - VPN 历史手机实验已完成已授权路径20次 TUN 创建/停止、立即取消及页面清理，见 [M1-001](tasks/M1-001-vpn-spike.md)。平板验证缺少启动标识时只返回未创建回执、显式重试后创建及停止清理；未完整捕获授权弹窗时序，不能关闭首次授权问题。
-- 固定 sing-box 候选已完成[编译/链接](evidence/2026-09-27-singbox-compile.md)、[配置检查加载](evidence/2026-09-27-singbox-load.md)及[受控 direct 数据路径](evidence/2026-09-29-singbox-direct.md)；真实代理流量尚未验证；独立 Native 探针的[本地 UDP 回送与停止](evidence/2026-09-27-tun-echo.md)已在平板完成一次，尚未与 sing-box 连接。
+- 固定 sing-box 候选已完成[编译/链接](evidence/2026-09-27-singbox-compile.md)、[配置检查加载](evidence/2026-09-27-singbox-load.md)、[受控 direct 数据路径](evidence/2026-09-29-singbox-direct.md)及 [VLESS 代理数据路径](evidence/2026-09-29-singbox-proxy.md)；UDP、DNS 与失败注入尚未验证；独立 Native 探针的[本地 UDP 回送与停止](evidence/2026-09-27-tun-echo.md)已在平板完成一次，尚未与 sing-box 连接。
 - 现有文件租约通道仅用于实验，正式控制 IPC 的传输、鉴权、快照/事件同步与断连恢复仍由 [M1-004](tasks/M1-004-ipc-spike.md) 验证。授权拒绝/撤销、通知及非对称进程终止等完整平台矩阵仍保留。加载实验安装前另发现旧 VPN 探针的崩溃记录，产物归属和触发原因待 M1-001 核实，不能据本次加载成功关闭该问题。
 - [公开分发研究](tasks/M1-003-distribution-feasibility.md)已区分 AGC 一般流程、VPN 技术权限与 sing-box 许可条件；具体产品的主体/地区资格、项目许可证及源码分发方案尚未确定。调试签名成功不代表公开发行就绪。正式包名未定，CI 尚无服务运行结果。
 
@@ -18,8 +18,8 @@
 | ID | 状态 | 下一步 |
 | --- | --- | --- |
 | [M1-001](tasks/M1-001-vpn-spike.md) | in_progress，已授权启停、单次本地回送及公网端点的逐 socket TCP 保护对照通过（平板） | 保护挂起/取消/晚返回与 UDP/DNS，对照 `protectProcessNet` |
-| [M1-002](tasks/M1-002-native-core-spike.md) | in_progress，受控 direct 数据路径已通过（平板） | 私有注入真实配置验证一个代理出站；保护失败注入与 UDP/DNS |
+| [M1-002](tasks/M1-002-native-core-spike.md) | in_progress，受控 direct 与 VLESS 代理数据路径已通过（平板） | 保护失败注入；需 DNS 的节点、UDP 与 DNS |
 | [M1-003](tasks/M1-003-distribution-feasibility.md) | in_progress，条件研究已交付 | 确定首发主体/市场和源码分发承诺，再核验具体资格 |
 | [M1-004](tasks/M1-004-ipc-spike.md) | ready，已有基础进程/共享目录证据 | 先交付最小身份/控制/权威快照/停止链，再扩展同步与故障矩阵 |
 
-2026-09-29 的[受控 TCP 保护对照](evidence/2026-09-29-tcp-protect.md)在平板上通过：公网端点下未保护流量全部进入 TUN，逐 socket `protect` 后的 Native TCP 绕过 VPN 到达端点；局域网目的不受 VPN 路由约束，不能用于此类对照。同日 sing-box 在 Extension 内完成受控 direct `Start → TCP → Close`（[证据](evidence/2026-09-29-singbox-direct.md)）：应用 TCP 经 TUN、system 栈与受保护的 direct 出站到达公网端点；需要 `with_clash_api` 与覆盖 TUN 子网的 VPN 路由，gVisor 默认端点因 `fstat` 被拒不可用。第一项可执行动作是 M1-002 用私有注入的真实配置验证一个代理出站。本地回送与停止已完成一次；额外6个拒绝报文来源未核实，不能据此宣称完整路由隔离。M1-002 已识别 TUN 接口名查询、地址前缀及保护 hook 的接入条件，可并行准备，设备实验仍串行执行。每轮固定源码、包与观察范围，私有原始证据和可恢复源码按证据 ID 持久留存，后续修改不得继承旧包的通过结论。两条探针尚未连接 sing-box 与系统 TUN，M1 整体 Go 结论仍未通过；M2–M5 的任务与依赖由路线图维护。
+2026-09-29 的[受控 TCP 保护对照](evidence/2026-09-29-tcp-protect.md)在平板上通过：公网端点下未保护流量全部进入 TUN，逐 socket `protect` 后的 Native TCP 绕过 VPN 到达端点；局域网目的不受 VPN 路由约束，不能用于此类对照。同日 sing-box 在 Extension 内完成受控 direct `Start → TCP → Close`（[证据](evidence/2026-09-29-singbox-direct.md)）：应用 TCP 经 TUN、system 栈与受保护的 direct 出站到达公网端点；需要 `with_clash_api` 与覆盖 TUN 子网的 VPN 路由，gVisor 默认端点因 `fstat` 被拒不可用。随后以私有注入的 VLESS REALITY/Vision 节点完成[代理出站](evidence/2026-09-29-singbox-proxy.md)（另需 `with_utls`）。第一项可执行动作在 M1-002 的保护失败注入与 DNS/UDP、以及尚无证据的 M1-004 最小控制 IPC 之间选择。本地回送与停止已完成一次；额外6个拒绝报文来源未核实，不能据此宣称完整路由隔离。M1-002 已识别 TUN 接口名查询、地址前缀及保护 hook 的接入条件，可并行准备，设备实验仍串行执行。每轮固定源码、包与观察范围，私有原始证据和可恢复源码按证据 ID 持久留存，后续修改不得继承旧包的通过结论。两条探针尚未连接 sing-box 与系统 TUN，M1 整体 Go 结论仍未通过；M2–M5 的任务与依赖由路线图维护。

@@ -18,7 +18,9 @@ struct Owner {
 using Holder = std::shared_ptr<Owner>;
 struct Work {
     Holder owner;
-    std::shared_ptr<pp::tcp::Probe> probe;
+    std::shared_ptr<pp::tcp::Probe> probe; // Null for an HTTP trace request.
+    std::string address, host, path;
+    int port = 0;
     std::string result, error;
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
@@ -76,7 +78,10 @@ void Cleanup(void *data)
 void Execute(napi_env, void *data)
 {
     auto *work = static_cast<Work *>(data);
-    try { work->result = work->probe->Run(); }
+    try {
+        work->result = work->probe ? work->probe->Run() :
+            pp::tcp::HttpGet(work->address, work->port, work->host, work->path);
+    }
     catch (const std::exception &error) { work->error = error.what(); }
 }
 void Complete(napi_env env, napi_status status, void *data)
@@ -187,6 +192,31 @@ napi_value Run(napi_env env, napi_callback_info info)
     work.release();
     return promise;
 }
+napi_value Http(napi_env env, napi_callback_info info)
+{
+    size_t argc = 5;
+    napi_value args[5];
+    auto owner = Read(env, info, argc, args);
+    std::unique_ptr<Work> work(new (std::nothrow) Work);
+    uint32_t port;
+    if (!owner || !work || argc != 4 || !String(env, args[0], work->address, 15) ||
+        !Integer(env, args[1], port, 1, 65535) || !String(env, args[2], work->host, 63) ||
+        !String(env, args[3], work->path, 63))
+        return Fail(env, "Expected IPv4 literal, port, Host header and path");
+    if (owner->closing) return Fail(env, "Environment closing");
+    work->owner = owner;
+    work->port = static_cast<int>(port);
+    napi_value name = Text(env, "HttpProbeWork"), promise = nullptr;
+    if (!name || napi_create_async_work(env, nullptr, name, Execute, Complete, work.get(), &work->work) != napi_ok)
+        return Fail(env, "Cannot prepare HTTP work");
+    if (napi_create_promise(env, &work->deferred, &promise) != napi_ok ||
+        napi_queue_async_work(env, work->work) != napi_ok) {
+        napi_delete_async_work(env, work->work);
+        return Fail(env, "Cannot queue HTTP work");
+    }
+    work.release();
+    return promise;
+}
 napi_value Unused(napi_env env, napi_callback_info)
 {
     napi_value result = nullptr;
@@ -208,7 +238,8 @@ bool RegisterTcpProbe(napi_env env, napi_value exports)
         {"tcpProbeDescriptor", nullptr, Descriptor, nullptr, nullptr, nullptr, napi_default, holder},
         {"tcpProbeSettle", nullptr, Settle, nullptr, nullptr, nullptr, napi_default, holder},
         {"tcpProbeRun", nullptr, Run, nullptr, nullptr, nullptr, napi_default, holder},
-        {"tcpProbeUnusedFd", nullptr, Unused, nullptr, nullptr, nullptr, napi_default, holder}
+        {"tcpProbeUnusedFd", nullptr, Unused, nullptr, nullptr, nullptr, napi_default, holder},
+        {"httpProbeGet", nullptr, Http, nullptr, nullptr, nullptr, napi_default, holder}
     };
     return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok;
 }

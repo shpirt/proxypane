@@ -41,4 +41,11 @@ int UnusedDescriptor();
 
 const char *OutcomeName(Probe::Outcome value);
 
+// Blocking, bounded (5 s) HTTP/1.1 GET without protect: the caller's route
+// decides the path. Returns JSON v1 {connected, bytes, status, ip, closed,
+// error}; `ip` is the value of an "ip=" response line (Cloudflare trace
+// format) if it is a plain IPv4/IPv6 literal, otherwise empty. The body itself
+// is never returned.
+std::string HttpGet(const std::string &address, int port, const std::string &host, const std::string &path);
+
 } // namespace pp::tcp

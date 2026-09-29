@@ -71,3 +71,7 @@ export const boxStop: () => Promise<string>;
 export const boxProtectSettled: (requestId: number, code: number) => boolean;
 /** JSON: state, Go-side protect/TUN metrics and Native bridge request counters. */
 export const boxSnapshot: () => string;
+
+/** Bounded (5 s) unprotected HTTP/1.1 GET; the VPN route decides the path. Result JSON v1:
+ * connected, bytes, status (first line), ip (value of an "ip=" line if a plain address), closed, error. */
+export const httpProbeGet: (address: string, port: number, host: string, path: string) => Promise<string>;

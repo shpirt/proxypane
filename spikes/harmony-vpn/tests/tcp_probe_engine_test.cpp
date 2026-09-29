@@ -10,6 +10,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
+#include <memory>
 #include <netinet/in.h>
 #include <poll.h>
 #include <set>
@@ -156,6 +157,44 @@ int main() {
   }
   Check(OpenDescriptors() == before, "failure paths leave no descriptors");
   std::cout << "PASS: destruction, refused connect and wrong echo\n";
+
+  {
+    // Fake trace server: replies with a fixed body and closes.
+    const auto serve = [](const std::string &body) {
+      auto listener = std::make_shared<int>(socket(AF_INET, SOCK_STREAM, 0));
+      sockaddr_in address{};
+      address.sin_family = AF_INET;
+      address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+      Check(bind(*listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0 &&
+            listen(*listener, 1) == 0, "trace listen");
+      socklen_t size = sizeof(address);
+      getsockname(*listener, reinterpret_cast<sockaddr *>(&address), &size);
+      std::thread([listener, body] {
+        const int client = accept(*listener, nullptr, nullptr);
+        char request[512];
+        const ssize_t got = recv(client, request, sizeof(request), 0);
+        const std::string text(request, got > 0 ? static_cast<size_t>(got) : 0);
+        const std::string reply = text.rfind("GET /cdn-cgi/trace HTTP/1.1\r\nHost: one.example\r\n", 0) == 0 ?
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n" + body : "HTTP/1.1 400 Bad Request\r\n\r\n";
+        send(client, reply.data(), reply.size(), 0);
+        close(client);
+        close(*listener);
+      }).detach();
+      return static_cast<int>(ntohs(address.sin_port));
+    };
+    auto result = pp::tcp::HttpGet("127.0.0.1", serve("fl=1\nip=203.0.113.5\nts=1\n"), "one.example", "/cdn-cgi/trace");
+    Check(Has(result, "\"connected\":true") && Has(result, "\"status\":\"HTTP/1.1 200 OK\"") &&
+          Has(result, "\"ip\":\"203.0.113.5\"") && Has(result, "\"closed\":true") && Has(result, "\"error\":\"\""),
+          "trace response yields status and client address only");
+    result = pp::tcp::HttpGet("127.0.0.1", serve("ip=\"><script>\n"), "one.example", "/cdn-cgi/trace");
+    Check(Has(result, "\"ip\":\"\"") && !Has(result, "script"), "non-literal ip value is dropped");
+    for (const auto &bad : {pp::tcp::HttpGet("1.2.3", 80, "one.example", "/x"),
+                            pp::tcp::HttpGet("127.0.0.1", 80, "bad host", "/x"),
+                            pp::tcp::HttpGet("127.0.0.1", 80, "one.example", "x\r\nInjected: 1")})
+      Check(Has(bad, "Invalid HTTP probe input") && Has(bad, "\"connected\":false"), "invalid HTTP input rejected");
+  }
+  Check(OpenDescriptors() == before, "HTTP probe leaves no descriptors");
+  std::cout << "PASS: HTTP trace probe status/ip extraction and input rejection\n";
 
   const int unused = pp::tcp::UnusedDescriptor();
   Check(unused >= 1000 && fcntl(unused, F_GETFD) == -1 && errno == EBADF, "unused descriptor is not open");

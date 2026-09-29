@@ -1,6 +1,8 @@
 import nativeProbe from 'libnativeprobe.so';
 import { parseTunEcho, parseTunEchoResult } from './TunEchoProbe';
-import { RESERVED_ADDRESS, parseEndpoint, parseTcpProbeResult } from './TcpProbe';
+import {
+  DIRECT_TRACE_ADDRESS, PROXY_TRACE_ADDRESS, RESERVED_ADDRESS, parseEndpoint, parseOutbound, parseTcpProbeResult
+} from './TcpProbe';
 import { Want } from '@kit.AbilityKit';
 import { vpnExtension } from '@kit.NetworkKit';
 import { process, util } from '@kit.ArkTS';
@@ -13,6 +15,8 @@ import {
 class ProbeController {
   private echoPending: boolean = false;
   private endpoint: string = '';
+  private outbound: string = ''; // Base64 as injected; never logged or rendered.
+  private traceResult: string = 'HTTP trace: NOT RUN';
   private tcpPending: boolean = false;
   private tcpResult: string = 'UI TCP controls: NOT RUN';
   private echoResult: string = 'UDP fixture: NOT RUN';
@@ -58,6 +62,43 @@ class ProbeController {
     const endpoint = parseEndpoint(raw);
     this.endpoint = endpoint ? `${endpoint.address}:${endpoint.port}` : '';
     this.note(endpoint ? 'TCP probe endpoint configured' : 'TCP probe endpoint rejected');
+  }
+
+  setOutbound(raw: string): void {
+    if (this.epoch) {
+      this.note('Proxy outbound change refused during an attempt');
+      return;
+    }
+    this.outbound = parseOutbound(raw) !== undefined ? raw : '';
+    this.note(this.outbound ? 'Proxy outbound configured' : 'Proxy outbound rejected');
+  }
+
+  // Unprotected UI-process HTTP GETs by IP: one address routed to the proxy
+  // outbound, one to direct. Only status and the reported client address are shown.
+  async sendHttpTrace(): Promise<void> {
+    if (!this.epoch || this.cancelled || this.tcpPending || !this.outbound) {
+      this.note('HTTP trace refused: no active attempt, outbound or request pending');
+      return;
+    }
+    const epoch = this.epoch;
+    this.tcpPending = true;
+    this.traceResult = 'HTTP trace pending';
+    this.render();
+    const parts: string[] = [];
+    try {
+      for (const address of [PROXY_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS]) {
+        const label = address === PROXY_TRACE_ADDRESS ? 'proxy' : 'direct';
+        const raw = await nativeProbe.httpProbeGet(address, 80, address, '/cdn-cgi/trace');
+        hilog.error(0x0000, 'TcpProbe', 'epoch=%{public}s trace-%{public}s %{public}s', epoch, label, raw);
+        parts.push(`${label}: ${raw}`);
+      }
+    } catch (error) {
+      parts.push('HTTP trace error: ' + errorText(error as Error).slice(0, 80));
+    } finally {
+      this.tcpPending = false;
+      this.traceResult = parts.join('\n');
+      this.render();
+    }
   }
 
   attach(directory: string, listener: (value: string) => void): void {
@@ -251,6 +292,9 @@ class ProbeController {
     if (this.endpoint && want.parameters) {
       want.parameters['probeEndpoint'] = this.endpoint;
     }
+    if (this.outbound && want.parameters) {
+      want.parameters['probeOutbound'] = this.outbound;
+    }
     return want;
   }
 
@@ -368,8 +412,9 @@ class ProbeController {
 
   private render(): void {
     this.listener?.(`UI pid=${process.pid}; attempt=${this.epoch ? 'active' : 'none'}; authorization=${this.authorization}; ` +
-      `tcpEndpoint=${this.endpoint ? 'set' : 'none'}\n` +
-      this.observation + '\n' + this.echoResult + '\n' + this.tcpResult + '\n' + this.events.join('\n'));
+      `tcpEndpoint=${this.endpoint ? 'set' : 'none'}; proxyOutbound=${this.outbound ? 'set' : 'none'}\n` +
+      this.observation + '\n' + this.echoResult + '\n' + this.tcpResult + '\n' + this.traceResult + '\n' +
+      this.events.join('\n'));
   }
 }
 

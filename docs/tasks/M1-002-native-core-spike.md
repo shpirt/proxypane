@@ -1,6 +1,6 @@
 # M1-002：Go 桥接与 sing-box 最小流量
 
-- 状态：in_progress（桥接回归、sing-box 编译、配置检查加载及受控 direct 数据路径已交付；真实代理、UDP/DNS 与运行时矩阵尚未验证）
+- 状态：in_progress（桥接回归、sing-box 编译、配置检查加载、受控 direct 与 VLESS 代理数据路径已交付；UDP/DNS、失败注入与运行时矩阵尚未验证）
 - 负责人：内核验证负责人；评审：独立技术审查
 - 依赖：官方 Native SDK、固定 Go 移植工具链与 sing-box 源码供编译实验；真机桥接使用已有签名宿主；VPN 数据路径集成另依赖 [M1-001](M1-001-vpn-spike.md) 的 fd/保护实测契约
 - 关联：[内核研究](../research/core-feasibility.md)、[架构](../architecture.md)、[当前家族与配置决策](../decisions/0003-clash-family-compatibility.md)
@@ -106,6 +106,8 @@
 
 实测接入条件：`PlatformLogWriter` 使固定上游强制创建 Clash API 服务，需 `with_clash_api`（未配置 `external_controller` 时不监听）；system 栈需要 VPN 路由覆盖 TUN 子网（`172.19.0.0/30`），否则回注握手不完成；gVisor 的 `fdbased` 端点因平台拒绝对 TUN fd 的 `fstat` 而启动失败；`TUNGETIFF` 未返回 `vpn-tun`，接口名改用平台固定值。以上只覆盖 IPv4 TCP direct，不含真实代理、UDP/DNS、失败注入或性能。
 
+同日以产品负责人提供的 VLESS REALITY/Vision 节点完成代理出站，见 [代理数据路径证据](../evidence/2026-09-29-singbox-proxy.md)：应用 HTTP 请求经 TUN、system 栈与 `vless` 出站往返，到节点的拨号经平台保护放行，同一会话 direct 出站亦正常；该出站另需 `with_utls`。节点经 `aa start` 以 base64 本地注入并在入口校验，不入库、不记录内容。
+
 ## 数据路径接入准备（2026-09-27 调研，已部分实施）
 
 2026-09-27 只读核对本地固定 `c82b9b8dc92e1495968a1e0835644e4ad6fc303b` 导出及其锁定依赖。以下是下一实验的候选接入条件，`Start`、平台适配和流量均为 `NOT RUN`；不冻结公共 ABI，也不改变当前 M1-001 本地回送实验或总验收。
@@ -122,4 +124,4 @@
 
 已确认的限制：研究中的 OHOS Go 1.24.5 快照不满足当前 sing-box 候选的根模块版本要求；1.26 移植候选已支持上述最小库和编译实验。不同候选包含不同运行时和签名补丁，维护主体、发布状态及未修复问题清单仍待核验。长期内存压力、目标启动失败、多环境与环境退出仍未验证，单次配置检查成功不代表实例 Start、真实平台回调、资源关闭或代理数据路径可用。
 
-受控 direct 数据路径已在平板通过。下一步以私有注入的真实配置验证一个代理出站（凭据不入库），并加入保护拒绝/超时/停止中拨号的失败注入与 UDP/DNS；随后采样启动、吞吐与内存基线。M1-004 的最小 IPC 链按自身依赖继续。100次目标启停、后台、切网及完整运行时矩阵仍保留，M1 整体 Go 结论保持未通过。
+受控 direct 与 VLESS 代理数据路径已在平板通过。下一步加入保护拒绝/超时/停止中拨号的失败注入，以及需要 DNS 的 Shadowsocks 节点、UDP 与 DNS；随后采样启动、吞吐与内存基线。M1-004 的最小 IPC 链按自身依赖继续。100次目标启停、后台、切网及完整运行时矩阵仍保留，M1 整体 Go 结论保持未通过。

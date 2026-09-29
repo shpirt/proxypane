@@ -24,6 +24,10 @@ function applyEndpoint(want: Want): void {
   if (typeof raw === 'string') {
     vpnProbeController.setEndpoint(raw);
   }
+  const outbound = want.parameters?.probeOutbound;
+  if (typeof outbound === 'string') {
+    vpnProbeController.setOutbound(outbound);
+  }
 }
 
 const DOMAIN = 0x0000;

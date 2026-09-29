@@ -35,7 +35,9 @@ python3 spikes/harmony-vpn/tests/run_tcp_probe_engine_tests.py
 以宿主 loopback 监听验证：无效地址/端口/标识拒绝且不分配描述符；结算恰一次；
 `protected`/`unprotected` 连接并精确回显后关闭；`rejected` 与未结算不调用
 connect 且关闭；析构关闭未运行 socket；拒绝连接和错误回显记为失败。把门禁
-改为允许 `rejected` 连接的变体须在对应断言失败。它不执行平台 `protect`、VPN
+改为允许 `rejected` 连接的变体须在对应断言失败。同一 runner 还以假 trace
+服务验证 `HttpGet` 只提取状态行与字面量 `ip=` 值、丢弃非地址值，并拒绝非法
+地址、Host 与含 CRLF 的路径。它不执行平台 `protect`、VPN
 路由或目标网络。
 
 设备实验的端点为 `tests/tcp_echo_endpoint.py --bind <服务器IPv4> --port <端口>`，可运行在局域网主机或公网测试服务器：

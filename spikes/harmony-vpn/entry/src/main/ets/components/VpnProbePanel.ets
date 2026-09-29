@@ -21,6 +21,7 @@ export struct VpnProbePanel {
       Button('Request VPN / create TUN').id('vpn-start').onClick(() => vpnProbeController.start())
       Button('Send local UDP echo').id('tun-echo-send').onClick(() => vpnProbeController.sendEcho())
       Button('UI TCP controls (unprotected)').id('tcp-ui-control').onClick(() => vpnProbeController.sendTcpControls())
+      Button('HTTP trace (proxy + direct)').id('http-ui-trace').onClick(() => vpnProbeController.sendHttpTrace())
       Button('Cancel / stop VPN').id('vpn-stop').onClick(() => vpnProbeController.cancel())
       Button('Request then immediately cancel').id('vpn-cancel-start').onClick(() => vpnProbeController.start(true))
       Button('Platform stop (cleanup unknown)').id('vpn-force-stop').onClick(() => vpnProbeController.stopUnconfirmed())
