@@ -16,6 +16,7 @@
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 #if !defined(PP_TUN_ECHO_HOST_TEST)
 #include <sys/eventfd.h>
 #endif
@@ -128,11 +129,27 @@ struct OwnedSocket {
     return closing < 0 || close(closing) == 0;
   }
 };
+
+// Returns the source port of an IPv4 TCP packet to the watched port, or -1.
+int WatchedSourcePort(const uint8_t *packet, size_t size, uint16_t port, bool &syn) {
+  if (port == 0 || size < 20 || (packet[0] >> 4) != 4) return -1;
+  const size_t header = static_cast<size_t>(packet[0] & 0x0f) * 4;
+  if (header < 20 || size < header + 14 || packet[9] != 6 ||
+      (Read16(packet + 6) & 0x1fff) != 0) return -1;
+  if (Read16(packet + header + 2) != port) return -1;
+  syn = (packet[header + 13] & 0x02) != 0;
+  return Read16(packet + header);
+}
+constexpr size_t kMaxWatchPorts = 8;
 } // namespace
 
 struct Session::Impl {
-  explicit Impl(std::string value) : marker(std::move(value)) {}
+  Impl(std::string value, uint16_t port) : marker(std::move(value)), watchPort(port) {}
   const std::string marker;
+  const uint16_t watchPort;
+  std::atomic<uint64_t> watchPackets{0}, watchSyn{0};
+  mutable std::mutex watchMutex;
+  std::vector<uint16_t> watchPorts;
   int duplicate = -1, wake = -1, wakeWriter = -1;
   std::thread worker;
   std::mutex stopMutex, wakeMutex;
@@ -179,6 +196,17 @@ struct Session::Impl {
       }
       if (size == 0) { Fail("TUN read reached EOF"); break; }
       ++readPackets;
+      bool syn = false;
+      const int source = WatchedSourcePort(packet.data(), static_cast<size_t>(size), watchPort, syn);
+      if (source >= 0) {
+        ++watchPackets;
+        if (syn) ++watchSyn;
+        std::lock_guard<std::mutex> lock(watchMutex);
+        const auto value = static_cast<uint16_t>(source);
+        if (watchPorts.size() < kMaxWatchPorts &&
+            std::find(watchPorts.begin(), watchPorts.end(), value) == watchPorts.end())
+          watchPorts.push_back(value);
+      }
       if (!EchoPacket(packet.data(), static_cast<size_t>(size), marker)) {
         ++rejectedPackets;
         continue;
@@ -202,16 +230,17 @@ struct Session::Impl {
   }
 };
 
-Session::Session(const std::string &marker) : impl_(new Impl(marker)) {}
+Session::Session(const std::string &marker, uint16_t watchPort) : impl_(new Impl(marker, watchPort)) {}
 Session::~Session() { Stop(); }
 
-std::shared_ptr<Session> Session::Start(int borrowedFd, const std::string &marker) {
+std::shared_ptr<Session> Session::Start(int borrowedFd, const std::string &marker, uint16_t watchPort) {
+  if (watchPort == kPort) throw std::invalid_argument("Watch port must differ from the UDP fixture port");
   if (!ValidMarker(marker)) throw std::invalid_argument("Expected lowercase UUID marker");
   if (borrowedFd < 0) throw std::invalid_argument("Expected an open nonblocking TUN");
   const int flags = fcntl(borrowedFd, F_GETFL);
   if (flags < 0) throw std::runtime_error(ErrnoMessage("Read borrowed TUN flags", errno));
   if (!(flags & O_NONBLOCK)) throw std::invalid_argument("Borrowed TUN must be nonblocking");
-  auto session = std::shared_ptr<Session>(new Session(marker));
+  auto session = std::shared_ptr<Session>(new Session(marker, watchPort));
   auto &s = *session->impl_;
   s.duplicate = fcntl(borrowedFd, F_DUPFD_CLOEXEC, 3);
   if (s.duplicate < 0) throw std::runtime_error(ErrnoMessage("Duplicate TUN", errno));
@@ -295,6 +324,17 @@ std::string Session::Snapshot() const {
       << ",\"duplicateClosed\":" << (s.duplicateClosed ? "true" : "false")
       << ",\"wakeClosed\":" << (s.wakeClosed ? "true" : "false")
       << ",\"error\":\"" << s.error << "\"}";
+  return out.str();
+}
+
+std::string Session::WatchSnapshot() const {
+  const auto &s = *impl_;
+  std::lock_guard<std::mutex> lock(s.watchMutex);
+  std::ostringstream out;
+  out << "{\"version\":1,\"packets\":" << s.watchPackets.load() << ",\"syn\":" << s.watchSyn.load()
+      << ",\"sourcePorts\":[";
+  for (size_t i = 0; i < s.watchPorts.size(); ++i) out << (i ? "," : "") << s.watchPorts[i];
+  out << "]}";
   return out.str();
 }
 

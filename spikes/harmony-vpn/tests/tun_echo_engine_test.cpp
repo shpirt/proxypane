@@ -221,5 +221,45 @@ int main() {
     Check(OpenDescriptors() == before, "deadline cleanup closes actual owned descriptors");
     std::cout << "PASS: 15-second deadline remains failed until explicit cleanup\n";
   }
+  {
+    const uint32_t watched = 0x0a000002; // 10.0.0.2, a fixture value only.
+    Carrier carrier;
+    bool rejected = false;
+    try { Session::Start(carrier.fd[0], marker, 39079); } catch (const std::invalid_argument &) { rejected = true; }
+    Check(rejected, "watch on the UDP fixture port rejected");
+    const auto tcp = [](uint32_t destination, uint16_t source, uint16_t port, uint8_t flags) {
+      std::vector<uint8_t> p(40);
+      p[0] = 0x45; Put(p, 2, 40); p[8] = 64; p[9] = 6;
+      p[12] = 192; p[13] = 0; p[14] = 2; p[15] = 2;
+      for (int i = 0; i < 4; ++i) p[16 + i] = static_cast<uint8_t>(destination >> (24 - 8 * i));
+      Put(p, 20, source); Put(p, 22, port); p[32] = 0x50; p[33] = flags;
+      return p;
+    };
+    auto session = Session::Start(carrier.fd[0], marker, 39080);
+    Send(carrier.fd[1], tcp(watched, 51000, 39080, 0x02));
+    Send(carrier.fd[1], tcp(watched, 51000, 39080, 0x02)); // SYN retransmission, same port.
+    Send(carrier.fd[1], tcp(watched, 51002, 39080, 0x10)); // ACK, not SYN.
+    Send(carrier.fd[1], tcp(watched, 51004, 39081, 0x02)); // Other port.
+    Send(carrier.fd[1], tcp(0xc0000201, 51006, 39080, 0x02)); // Any destination address counts.
+    auto fragment = tcp(watched, 51008, 39080, 0x02); Put(fragment, 6, 0x0001);
+    Send(carrier.fd[1], fragment);
+    Send(carrier.fd[1], Packet());
+    CheckResponse(Receive(carrier.fd[1]));
+    Await([&] { return Has(session, "\"readPackets\":7,"); }, std::chrono::milliseconds(1500), "watch packets read");
+    Check(session->WatchSnapshot() == "{\"version\":1,\"packets\":4,\"syn\":3,\"sourcePorts\":[51000,51002,51006]}",
+          "watch counts unfragmented TCP to the port on any address and records distinct source ports");
+    Check(Has(session, "\"writePackets\":1,") && Has(session, "\"rejectedPackets\":6,"),
+          "watched packets are never answered");
+    pollfd available{carrier.fd[1], POLLIN, 0};
+    Check(poll(&available, 1, 0) == 0, "watched TCP produces no reply");
+    session->Stop(); CheckStopped(session);
+    auto plain = Session::Start(carrier.fd[0], marker);
+    Send(carrier.fd[1], tcp(watched, 51000, 39080, 0x02));
+    Await([&] { return Has(plain, "\"readPackets\":1,"); }, std::chrono::milliseconds(1500), "unwatched read");
+    Check(plain->WatchSnapshot() == "{\"version\":1,\"packets\":0,\"syn\":0,\"sourcePorts\":[]}",
+          "session without watch records nothing");
+    plain->Stop(); CheckStopped(plain);
+    std::cout << "PASS: TCP endpoint watch counts, filters and never answers\n";
+  }
   std::cout << "Host datagram carrier and test pipe wake only; no target TUN/eventfd or SendFixture network claim.\n";
 }

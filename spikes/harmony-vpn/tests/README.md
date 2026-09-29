@@ -24,6 +24,24 @@ python3 spikes/harmony-vpn/tests/run_tun_echo_napi_faults.py \
 上述测试不执行 ArkTS 调度或真实平台生命周期。目标读写、生产 eventfd、
 发送端实际回包、平台 destroy 及外部接口消失仍须由固定安装产物验证。
 
+## TCP 保护探针
+
+从仓库根执行：
+
+```sh
+python3 spikes/harmony-vpn/tests/run_tcp_probe_engine_tests.py
+```
+
+以宿主 loopback 监听验证：无效地址/端口/标识拒绝且不分配描述符；结算恰一次；
+`protected`/`unprotected` 连接并精确回显后关闭；`rejected` 与未结算不调用
+connect 且关闭；析构关闭未运行 socket；拒绝连接和错误回显记为失败。把门禁
+改为允许 `rejected` 连接的变体须在对应断言失败。它不执行平台 `protect`、VPN
+路由或目标网络。
+
+设备实验的端点为 `tests/tcp_echo_endpoint.py --bind <服务器IPv4> --port <端口>`，可运行在局域网主机或公网测试服务器：
+单地址、有截止时间、逐连接记录 JSON 行并只回显合法标识。日志含网络地址，只存
+私有证据。
+
 ## Go 会话
 
 从仓库根执行，使用实际 API26 SDK 头文件和会话库生成的 C ABI 头：

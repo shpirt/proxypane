@@ -1,0 +1,164 @@
+// Host loopback tests for the TCP probe gate and socket ownership. They do not
+// exercise platform protect, VPN routing or the target network stack.
+#include "tcp_probe_engine.h"
+
+#include <arpa/inet.h>
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <iostream>
+#include <netinet/in.h>
+#include <poll.h>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
+
+using pp::tcp::Probe;
+static const std::string marker = "01234567-89ab-cdef-0123-456789abcdef";
+static void Check(bool condition, const char *message) {
+  if (!condition) { std::cerr << "FAIL: " << message << '\n'; std::exit(1); }
+}
+static bool Has(const std::string &text, const std::string &field) { return text.find(field) != std::string::npos; }
+static std::set<int> OpenDescriptors() {
+  std::set<int> result;
+  for (int fd = 0; fd < 255; ++fd) if (fcntl(fd, F_GETFD) != -1) result.insert(fd);
+  return result;
+}
+
+// Loopback listener; replies with the received line or a fixed wrong reply.
+struct Server {
+  int fd = -1;
+  int port = 0;
+  std::atomic<int> accepted{0};
+  std::atomic<bool> stop{false};
+  bool corrupt;
+  std::thread thread;
+  explicit Server(bool corruptReply = false) : corrupt(corruptReply) {
+    fd = socket(AF_INET, SOCK_STREAM, 0);
+    Check(fd >= 0, "create listener");
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    Check(bind(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0 && listen(fd, 4) == 0, "listen");
+    socklen_t size = sizeof(address);
+    Check(getsockname(fd, reinterpret_cast<sockaddr *>(&address), &size) == 0, "listener port");
+    port = ntohs(address.sin_port);
+    thread = std::thread([this] {
+      while (!stop) {
+        pollfd p{fd, POLLIN, 0};
+        if (poll(&p, 1, 50) != 1) continue;
+        const int client = accept(fd, nullptr, nullptr);
+        if (client < 0) continue;
+        ++accepted;
+        char buffer[64];
+        size_t total = 0;
+        while (total < 37) {
+          pollfd c{client, POLLIN, 0};
+          if (poll(&c, 1, 1000) != 1) break;
+          const ssize_t count = recv(client, buffer + total, sizeof(buffer) - total, 0);
+          if (count <= 0) break;
+          total += static_cast<size_t>(count);
+        }
+        if (corrupt && total > 0) buffer[0] = buffer[0] == 'x' ? 'y' : 'x';
+        if (total > 0) send(client, buffer, total, 0);
+        close(client);
+      }
+    });
+  }
+  ~Server() { stop = true; thread.join(); close(fd); }
+};
+
+int main() {
+  const auto before = OpenDescriptors();
+  for (const auto &input : {std::make_tuple(std::string("1.2.3"), 80, marker),
+                            std::make_tuple(std::string("0.0.0.0"), 80, marker),
+                            std::make_tuple(std::string("::1"), 80, marker),
+                            std::make_tuple(std::string("127.0.0.1"), 0, marker),
+                            std::make_tuple(std::string("127.0.0.1"), 65536, marker),
+                            std::make_tuple(std::string("127.0.0.1"), 80, std::string("01234567-89AB-cdef-0123-456789abcdef"))}) {
+    bool rejected = false;
+    try { Probe::Prepare(std::get<0>(input), std::get<1>(input), std::get<2>(input)); }
+    catch (const std::invalid_argument &) { rejected = true; }
+    Check(rejected, "invalid prepare input rejected");
+  }
+  Check(OpenDescriptors() == before, "rejected inputs allocate no descriptors");
+  std::cout << "PASS: invalid address, port and marker rejected without descriptors\n";
+
+  {
+    Server server;
+    auto probe = Probe::Prepare("127.0.0.1", server.port, marker);
+    const int fd = probe->Descriptor();
+    Check(fd >= 0 && (fcntl(fd, F_GETFL) & O_NONBLOCK) && (fcntl(fd, F_GETFD) & FD_CLOEXEC),
+          "prepared socket is owned, nonblocking and close-on-exec");
+    Check(!probe->Settle(Probe::Outcome::Pending), "pending is not a settlement");
+    Check(probe->Settle(Probe::Outcome::Unprotected), "first settlement accepted");
+    Check(!probe->Settle(Probe::Outcome::Protected), "second settlement rejected");
+    const auto result = probe->Run();
+    Check(Has(result, "\"connectCalls\":1") && Has(result, "\"connected\":true") && Has(result, "\"echoed\":true") &&
+          Has(result, "\"closed\":true") && Has(result, "\"error\":\"\"") && !Has(result, "\"localPort\":0,"),
+          "allowed probe connects, echoes exactly and closes");
+    Check(probe->Descriptor() == -1 && fcntl(fd, F_GETFD) == -1 && errno == EBADF, "run closes the owned socket");
+    Check(server.accepted == 1, "server observed exactly one connection");
+    bool threw = false;
+    try { probe->Run(); } catch (const std::logic_error &) { threw = true; }
+    Check(threw && !probe->Settle(Probe::Outcome::Rejected), "run is single-use and closes settlement");
+  }
+  Check(OpenDescriptors() == before, "allowed run leaves no descriptors");
+  std::cout << "PASS: settled loopback connect, exact echo, single use and close\n";
+
+  for (const auto outcome : {Probe::Outcome::Rejected, Probe::Outcome::Pending}) {
+    Server server;
+    auto probe = Probe::Prepare("127.0.0.1", server.port, marker);
+    const int fd = probe->Descriptor();
+    if (outcome != Probe::Outcome::Pending) Check(probe->Settle(outcome), "settle rejected");
+    const auto result = probe->Run();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    Check(Has(result, "\"connectCalls\":0") && Has(result, "\"sendCalls\":0") && Has(result, "\"connected\":false") &&
+          Has(result, "\"closed\":true") && server.accepted == 0, "rejected or unsettled probe never connects");
+    Check(fcntl(fd, F_GETFD) == -1 && errno == EBADF, "unconnected socket closed");
+    Check(outcome == Probe::Outcome::Rejected ? Has(result, "\"error\":\"\"") : Has(result, "unsettled"),
+          "pending is reported distinctly from rejection");
+  }
+  std::cout << "PASS: rejected and unsettled protection close without connect\n";
+
+  {
+    int fd;
+    {
+      auto probe = Probe::Prepare("127.0.0.1", 9, marker);
+      fd = probe->Descriptor();
+    }
+    Check(fcntl(fd, F_GETFD) == -1 && errno == EBADF, "destruction closes an unrun socket");
+  }
+  {
+    // A just-closed loopback listener port refuses the connection promptly.
+    int unused = -1;
+    {
+      Server temporary;
+      unused = temporary.port;
+    }
+    auto probe = Probe::Prepare("127.0.0.1", unused, marker);
+    probe->Settle(Probe::Outcome::Protected);
+    const auto result = probe->Run();
+    Check(Has(result, "\"connected\":false") && Has(result, "TCP connect") && Has(result, "\"closed\":true") &&
+          Has(result, "\"outcome\":\"protected\""), "refused connect is failure and closes");
+    Server wrong(true);
+    auto corrupt = Probe::Prepare("127.0.0.1", wrong.port, marker);
+    corrupt->Settle(Probe::Outcome::Protected);
+    const auto mismatch = corrupt->Run();
+    Check(Has(mismatch, "\"connected\":true") && Has(mismatch, "\"echoed\":false") &&
+          Has(mismatch, "Unexpected TCP echo"), "wrong echo is not success");
+  }
+  Check(OpenDescriptors() == before, "failure paths leave no descriptors");
+  std::cout << "PASS: destruction, refused connect and wrong echo\n";
+
+  const int unused = pp::tcp::UnusedDescriptor();
+  Check(unused >= 1000 && fcntl(unused, F_GETFD) == -1 && errno == EBADF, "unused descriptor is not open");
+  std::cout << "PASS: unused descriptor observation\n";
+  std::cout << "Host loopback only; no platform protect, VPN route or target network claim.\n";
+}

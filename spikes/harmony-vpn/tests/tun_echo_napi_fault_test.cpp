@@ -71,12 +71,12 @@ struct EngineStub {
 
 namespace pp::tun {
 struct Session::Impl { bool released = false; };
-Session::Session(const std::string &) : impl_(std::make_unique<Impl>()) { ++engine.live; }
+Session::Session(const std::string &, uint16_t) : impl_(std::make_unique<Impl>()) { ++engine.live; }
 Session::~Session() { Stop(); --engine.live; }
-std::shared_ptr<Session> Session::Start(int fd, const std::string &marker) {
-  Check(fd == 7 && marker == kMarker, "validated fixture inputs reach engine");
+std::shared_ptr<Session> Session::Start(int fd, const std::string &marker, uint16_t port) {
+  Check(fd == 7 && marker == kMarker && port == 0, "validated fixture inputs reach engine");
   ++engine.starts;
-  return std::shared_ptr<Session>(new Session(marker));
+  return std::shared_ptr<Session>(new Session(marker, port));
 }
 void Session::Cancel() { ++engine.cancels; }
 void Session::Stop() {
@@ -86,6 +86,7 @@ void Session::Stop() {
   }
 }
 bool Session::Released() const { return impl_->released; }
+std::string Session::WatchSnapshot() const { return "{\"version\":1,\"packets\":0,\"syn\":0,\"sourcePorts\":[]}"; }
 std::string Session::Snapshot() const {
   return impl_->released ?
     "{\"version\":1,\"state\":\"stopped\",\"readPackets\":0,\"writePackets\":0,\"rejectedPackets\":0,\"activeWorkers\":0,\"duplicateClosed\":true,\"wakeClosed\":true,\"error\":\"\"}" :

@@ -1,0 +1,44 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+
+namespace pp::tcp {
+
+// One bounded IPv4 TCP attempt. The probe owns its socket from Prepare until
+// Run (or destruction) closes it; Descriptor() only lends the number to the
+// same-process platform protect call. Run connects only after an explicit
+// Settle(Protected) or Settle(Unprotected); any other state closes unconnected.
+class Probe {
+public:
+  enum class Outcome { Pending, Protected, Unprotected, Rejected };
+
+  static std::shared_ptr<Probe> Prepare(const std::string &address, int port, const std::string &marker);
+  ~Probe();
+  Probe(const Probe &) = delete;
+  Probe &operator=(const Probe &) = delete;
+
+  int Descriptor() const;     // -1 once Run has started or the socket is closed.
+  bool Settle(Outcome value); // Exactly one transition from Pending.
+  std::string Run();          // Blocking, once; invoke only from a Native worker.
+
+private:
+  Probe(uint32_t address, uint16_t port, std::string marker);
+  const uint32_t address_;
+  const uint16_t port_;
+  const std::string marker_;
+  mutable std::mutex mutex_;
+  int fd_ = -1;
+  Outcome outcome_ = Outcome::Pending;
+  bool ran_ = false;
+};
+
+// Returns a descriptor number that was not open at observation time (for the
+// invalid-descriptor protect control), or -1. The number may be reused later.
+int UnusedDescriptor();
+
+const char *OutcomeName(Probe::Outcome value);
+
+} // namespace pp::tcp

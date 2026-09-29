@@ -17,9 +17,10 @@ export struct VpnProbePanel {
   build() {
     Column({ space: 8 }) {
       Text('VPN lifecycle probe').fontSize(20)
-      Text('Only this app: 192.0.2.1/32; fixed local UDP only; no default route or DNS.').fontSize(12)
+      Text('Only this app: 192.0.2.1/32 (+ injected LAN endpoint /32); fixed UDP/TCP probes only; no default route or DNS.').fontSize(12)
       Button('Request VPN / create TUN').id('vpn-start').onClick(() => vpnProbeController.start())
       Button('Send local UDP echo').id('tun-echo-send').onClick(() => vpnProbeController.sendEcho())
+      Button('UI TCP controls (unprotected)').id('tcp-ui-control').onClick(() => vpnProbeController.sendTcpControls())
       Button('Cancel / stop VPN').id('vpn-stop').onClick(() => vpnProbeController.cancel())
       Button('Request then immediately cancel').id('vpn-cancel-start').onClick(() => vpnProbeController.start(true))
       Button('Platform stop (cleanup unknown)').id('vpn-force-stop').onClick(() => vpnProbeController.stopUnconfirmed())

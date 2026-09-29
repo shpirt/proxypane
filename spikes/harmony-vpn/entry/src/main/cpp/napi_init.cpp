@@ -1,6 +1,7 @@
 #include <cmath>
 #include "go_session.h"
 #include "tun_echo.h"
+#include "tcp_probe.h"
 #include <cstdint>
 #include <limits>
 #include "napi/native_api.h"
@@ -139,6 +140,10 @@ napi_value Init(napi_env env, napi_value exports)
     }
     if (!RegisterTunEcho(env, exports)) {
         napi_throw_error(env, "TUN_ECHO_EXPORT", "Cannot register TUN echo probe");
+        return nullptr;
+    }
+    if (!RegisterTcpProbe(env, exports)) {
+        napi_throw_error(env, "TCP_PROBE_EXPORT", "Cannot register TCP probe");
         return nullptr;
     }
     return exports;

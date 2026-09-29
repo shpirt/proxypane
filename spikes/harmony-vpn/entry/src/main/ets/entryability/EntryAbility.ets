@@ -16,6 +16,15 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { vpnProbeController } from '../vpn/ProbeController';
+
+// Experiment-only local injection, e.g. `aa start ... --ps probeEndpoint <ip>:<port>`.
+function applyEndpoint(want: Want): void {
+  const raw = want.parameters?.probeEndpoint;
+  if (typeof raw === 'string') {
+    vpnProbeController.setEndpoint(raw);
+  }
+}
 
 const DOMAIN = 0x0000;
 
@@ -27,6 +36,11 @@ export default class EntryAbility extends UIAbility {
       hilog.error(DOMAIN, 'testTag', 'Failed to set colorMode. Cause: %{public}s', JSON.stringify(err));
     }
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
+    applyEndpoint(want);
+  }
+
+  onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    applyEndpoint(want);
   }
 
   onDestroy(): void {

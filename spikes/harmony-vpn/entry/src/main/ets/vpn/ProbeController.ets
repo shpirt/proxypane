@@ -1,5 +1,6 @@
 import nativeProbe from 'libnativeprobe.so';
 import { parseTunEcho, parseTunEchoResult } from './TunEchoProbe';
+import { RESERVED_ADDRESS, parseEndpoint, parseTcpProbeResult } from './TcpProbe';
 import { Want } from '@kit.AbilityKit';
 import { vpnExtension } from '@kit.NetworkKit';
 import { process, util } from '@kit.ArkTS';
@@ -11,6 +12,9 @@ import {
 // UI-process singleton: component recreation must not discard an unresolved attempt.
 class ProbeController {
   private echoPending: boolean = false;
+  private endpoint: string = '';
+  private tcpPending: boolean = false;
+  private tcpResult: string = 'UI TCP controls: NOT RUN';
   private echoResult: string = 'UDP fixture: NOT RUN';
   private directory: string = '';
   private observer: vpnExtension.VpnObserver | undefined = undefined;
@@ -44,6 +48,17 @@ class ProbeController {
       this.finishDenied();
     }
   };
+
+  // Local injection only (launch Want parameter); private IPv4 literal and port.
+  setEndpoint(raw: string): void {
+    if (this.epoch) {
+      this.note('TCP endpoint change refused during an attempt');
+      return;
+    }
+    const endpoint = parseEndpoint(raw);
+    this.endpoint = endpoint ? `${endpoint.address}:${endpoint.port}` : '';
+    this.note(endpoint ? 'TCP probe endpoint configured' : 'TCP probe endpoint rejected');
+  }
 
   attach(directory: string, listener: (value: string) => void): void {
     this.directory = directory;
@@ -165,6 +180,42 @@ class ProbeController {
     }
   }
 
+  // Unprotected UI-process TCP to the LAN endpoint and to the VPN-only address.
+  // Runs while the current attempt's TUN reader is live; results are recorded only.
+  async sendTcpControls(): Promise<void> {
+    const endpoint = parseEndpoint(this.endpoint);
+    if (!this.epoch || this.cancelled || this.tcpPending || !endpoint) {
+      this.note('UI TCP controls refused: no active attempt, endpoint or request pending');
+      return;
+    }
+    const epoch = this.epoch;
+    this.tcpPending = true;
+    this.tcpResult = 'UI TCP controls pending';
+    this.render();
+    const parts: string[] = [];
+    try {
+      for (const target of [endpoint.address, RESERVED_ADDRESS]) {
+        const label = target === RESERVED_ADDRESS ? 'UI-X' : 'UI-U';
+        const marker = util.generateRandomUUID(true).toLowerCase();
+        hilog.error(0x0000, 'TcpProbe', 'epoch=%{public}s %{public}s-marker %{public}s', epoch, label, marker);
+        const id = nativeProbe.tcpProbePrepare(target, endpoint.port, marker);
+        nativeProbe.tcpProbeSettle(id, 'unprotected');
+        const raw = await nativeProbe.tcpProbeRun(id);
+        hilog.error(0x0000, 'TcpProbe', 'epoch=%{public}s %{public}s %{public}s', epoch, label, raw);
+        const value = parseTcpProbeResult(raw);
+        parts.push(`${label} port=${value.localPort} connect=${value.connectCalls} conn=${value.connected ? 1 : 0} ` +
+          `echo=${value.echoed ? 1 : 0} closed=${value.closed ? 1 : 0}` +
+          (value.error ? ` err=${value.error.slice(0, 40)}` : ''));
+      }
+    } catch (error) {
+      parts.push('UI TCP error: ' + errorText(error as Error).slice(0, 80));
+    } finally {
+      this.tcpPending = false;
+      this.tcpResult = parts.join(' | ');
+      this.render();
+    }
+  }
+
   cancel(): void {
     if (!this.epoch) {
       this.note('No owned attempt to stop');
@@ -193,10 +244,14 @@ class ProbeController {
   }
 
   private want(): Want {
-    return {
+    const want: Want = {
       bundleName: PROBE_BUNDLE, abilityName: PROBE_ABILITY,
       parameters: { probeEpoch: this.epoch }
     };
+    if (this.endpoint && want.parameters) {
+      want.parameters['probeEndpoint'] = this.endpoint;
+    }
+    return want;
   }
 
   private sendCommand(action: string): void {
@@ -241,7 +296,7 @@ class ProbeController {
       } else {
         const freshness = fresh(value.observedAt) ? 'recent observation' : 'STALE / not live';
         this.observation = `${value.phase} (${freshness}), extPid=${value.pid}, hasTun=${value.hasTun}\n${value.detail}` +
-          (value.tun ? '\nTUN: ' + value.tun : '');
+          (value.tun ? '\nTUN: ' + value.tun : '') + (value.tcp ? '\nTCP: ' + value.tcp : '');
         if (value.phase === 'stopped' && !value.hasTun && !this.stopAttempted &&
           this.startSettled) {
           // A terminal same-attempt receipt is historical evidence, never a live heartbeat.
@@ -312,8 +367,9 @@ class ProbeController {
   }
 
   private render(): void {
-    this.listener?.(`UI pid=${process.pid}; attempt=${this.epoch ? 'active' : 'none'}; authorization=${this.authorization}\n` +
-      this.observation + '\n' + this.echoResult + '\n' + this.events.join('\n'));
+    this.listener?.(`UI pid=${process.pid}; attempt=${this.epoch ? 'active' : 'none'}; authorization=${this.authorization}; ` +
+      `tcpEndpoint=${this.endpoint ? 'set' : 'none'}\n` +
+      this.observation + '\n' + this.echoResult + '\n' + this.tcpResult + '\n' + this.events.join('\n'));
   }
 }
 

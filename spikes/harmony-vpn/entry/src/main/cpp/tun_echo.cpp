@@ -149,19 +149,23 @@ napi_value Queue(napi_env env, std::unique_ptr<Work> work)
 }
 napi_value Start(napi_env env, napi_callback_info info)
 {
-    size_t argc = 3;
-    napi_value args[3];
+    size_t argc = 4;
+    napi_value args[4];
     auto owner = Read(env, info, argc, args);
-    uint32_t fd;
+    uint32_t fd, watchPort = 0;
     std::string marker;
-    if (!owner || argc != 2 || !Integer(env, args[0], fd, true) || !Marker(env, args[1], marker))
+    if (!owner || (argc != 2 && argc != 3) || !Integer(env, args[0], fd, true) || !Marker(env, args[1], marker))
         return Fail(env, "Expected owned nonnegative fd and lowercase UUID marker");
+    if (argc == 3 && (!Integer(env, args[2], watchPort, false) || watchPort > 65535))
+        return Fail(env, "Expected TCP watch port");
     if (owner->closing || owner->settling || owner->deliveryUnknown || !owner->stopped || owner->stopPending) return Fail(env, "Previous TUN reader is not stopped");
     const uint64_t id = nextId.fetch_add(1);
     if (id > INT32_MAX) return Fail(env, "TUN IDs exhausted");
     napi_value result = nullptr;
     if (napi_create_uint32(env, static_cast<uint32_t>(id), &result) != napi_ok) return Fail(env, "Cannot create TUN ID");
-    try { owner->current = pp::tun::Session::Start(static_cast<int>(fd), marker); }
+    try {
+        owner->current = pp::tun::Session::Start(static_cast<int>(fd), marker, static_cast<uint16_t>(watchPort));
+    }
     catch (const std::exception &error) { return Fail(env, error.what()); }
     owner->id = static_cast<uint32_t>(id);
     owner->stopped = false;
@@ -178,6 +182,20 @@ napi_value Snapshot(napi_env env, napi_callback_info info)
     try {
         napi_value value = Text(env, owner->current->Snapshot());
         return value ? value : Fail(env, "Cannot create TUN snapshot");
+    }
+    catch (const std::exception &error) { return Fail(env, error.what()); }
+}
+napi_value Watch(napi_env env, napi_callback_info info)
+{
+    size_t argc = 2;
+    napi_value args[2];
+    auto owner = Read(env, info, argc, args);
+    uint32_t id;
+    if (!owner || argc != 1 || !Integer(env, args[0], id, false) || id != owner->id || !owner->current)
+        return Fail(env, "Unknown TUN session ID");
+    try {
+        napi_value value = Text(env, owner->current->WatchSnapshot());
+        return value ? value : Fail(env, "Cannot create TUN watch snapshot");
     }
     catch (const std::exception &error) { return Fail(env, error.what()); }
 }
@@ -221,8 +239,9 @@ bool RegisterTunEcho(napi_env env, napi_value exports)
     napi_property_descriptor properties[] = {
         {"tunEchoStart", nullptr, Start, nullptr, nullptr, nullptr, napi_default, holder},
         {"tunEchoSnapshot", nullptr, Snapshot, nullptr, nullptr, nullptr, napi_default, holder},
+        {"tunEchoWatch", nullptr, Watch, nullptr, nullptr, nullptr, napi_default, holder},
         {"tunEchoStop", nullptr, Stop, nullptr, nullptr, nullptr, napi_default, holder},
         {"tunEchoSend", nullptr, Send, nullptr, nullptr, nullptr, napi_default, holder}
     };
-    return napi_define_properties(env, exports, 4, properties) == napi_ok;
+    return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok;
 }

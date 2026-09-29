@@ -1,9 +1,10 @@
 import { Want } from '@kit.AbilityKit';
 import { VpnExtensionAbility, vpnExtension } from '@kit.NetworkKit';
-import { process } from '@kit.ArkTS';
+import { process, util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { parseTunEcho } from './TunEchoProbe';
+import { ProbeEndpoint, RESERVED_ADDRESS, parseEndpoint, parseTcpProbeResult, parseTunWatch } from './TcpProbe';
 import nativeProbe from 'libnativeprobe.so';
 import {
   ProbeCommand, ProbeSnapshot, PROBE_BUNDLE, errorText, fresh, readCommand, validEpoch, writeSnapshot
@@ -87,6 +88,10 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private phase: string = 'creating';
   private detail: string = 'Extension onCreate';
   private snapshotLogged: boolean = false;
+  private endpoint: ProbeEndpoint | undefined = undefined;
+  private tcp: string = '';
+  private tcpTask: Promise<void> | undefined = undefined;
+  private tunStartedAt: number = 0;
 
   onCreate(want: Want): void {
     hilog.error(0x0000, 'VpnProbe', 'diagnostic stage=onCreate entered');
@@ -125,6 +130,16 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       return;
     }
     this.epoch = epoch;
+    const rawEndpoint = want.parameters?.probeEndpoint;
+    if (rawEndpoint !== undefined) {
+      this.endpoint = typeof rawEndpoint === 'string' ? parseEndpoint(rawEndpoint) : undefined;
+      if (!this.endpoint) {
+        this.phase = 'stopped';
+        this.detail = 'Invalid TCP probe endpoint; no connection created';
+        this.publish();
+        return;
+      }
+    }
     try {
       hilog.error(0x0000, 'VpnProbe', 'diagnostic stage=reading-command');
       const command = this.currentCommand();
@@ -172,15 +187,26 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
 
   private async createTun(): Promise<void> {
     // Never omit routes: an omitted route may create a default VPN route.
-    const config: vpnExtension.VpnConfig = {
-      addresses: [{ address: { address: '192.0.2.2', family: 1 }, prefixLength: 32 }],
-      routes: [{
+    const routes: vpnExtension.RouteInfo[] = [{
+      interface: 'vpn-tun',
+      destination: { address: { address: '192.0.2.1', family: 1 }, prefixLength: 32 },
+      gateway: { address: '0.0.0.0', family: 1 },
+      hasGateway: false,
+      isDefaultRoute: false
+    }];
+    if (this.endpoint) {
+      // Captures this app's unprotected traffic to the test endpoint only.
+      routes.push({
         interface: 'vpn-tun',
-        destination: { address: { address: '192.0.2.1', family: 1 }, prefixLength: 32 },
+        destination: { address: { address: this.endpoint.address, family: 1 }, prefixLength: 32 },
         gateway: { address: '0.0.0.0', family: 1 },
         hasGateway: false,
         isDefaultRoute: false
-      }],
+      });
+    }
+    const config: vpnExtension.VpnConfig = {
+      addresses: [{ address: { address: '192.0.2.2', family: 1 }, prefixLength: 32 }],
+      routes: routes,
       trustedApplications: [PROBE_BUNDLE],
       mtu: 1400,
       isIPv4Accepted: true,
@@ -202,11 +228,18 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         this.stopping = true;
         this.detail = 'Create completed after cancellation/lease expiry';
       } else {
-        this.tunId = nativeProbe.tunEchoStart(this.fd, this.epoch);
+        const endpoint = this.endpoint;
+        this.tunId = endpoint ? nativeProbe.tunEchoStart(this.fd, this.epoch, endpoint.port) :
+          nativeProbe.tunEchoStart(this.fd, this.epoch);
+        this.tunStartedAt = Date.now();
         this.tun = nativeProbe.tunEchoSnapshot(this.tunId);
         parseTunEcho(this.tun);
         this.phase = 'created';
         this.detail = 'TUN echo ready (15 second bound); ' + this.inspectFd().detail;
+        if (endpoint) {
+          this.tcp = 'TCP probe pending';
+          this.tcpTask = this.runTcpProbe(connection, endpoint);
+        }
       }
     } catch (error) {
       this.stopping = true;
@@ -219,6 +252,87 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         this.publish();
       }
     }
+  }
+
+  // One bounded round in this process: an unprotected control that the VPN
+  // route should capture, an invalid-descriptor protect that must never
+  // release a socket, then per-socket protect before connect. A Promise
+  // result is only recorded; egress is judged from the endpoint and TUN watch.
+  private async runTcpProbe(connection: vpnExtension.VpnConnection, endpoint: ProbeEndpoint): Promise<void> {
+    const parts: string[] = [];
+    const record = (label: string, raw: string): void => {
+      hilog.error(0x0000, 'TcpProbe', 'epoch=%{public}s %{public}s %{public}s', this.epoch, label, raw);
+    };
+    const run = async (label: string, id: number): Promise<string> => {
+      const raw = await nativeProbe.tcpProbeRun(id);
+      record(label, raw);
+      const value = parseTcpProbeResult(raw);
+      return `${label} ${value.outcome} port=${value.localPort} connect=${value.connectCalls} ` +
+        `conn=${value.connected ? 1 : 0} echo=${value.echoed ? 1 : 0} closed=${value.closed ? 1 : 0}` +
+        (value.error ? ` err=${value.error.slice(0, 40)}` : '');
+    };
+    // A fresh marker per attempt correlates endpoint records even if NAT rewrites ports.
+    const prepare = (label: string, address: string): number => {
+      const marker = util.generateRandomUUID(true).toLowerCase();
+      record(label + '-marker', marker);
+      return nativeProbe.tcpProbePrepare(address, endpoint.port, marker);
+    };
+    const protect = async (fd: number): Promise<string> => {
+      try {
+        await connection.protect(fd);
+        return 'resolved';
+      } catch (error) {
+        return `code=${(error as BusinessError).code}`;
+      }
+    };
+    try {
+      // X: unprotected control to the VPN-only reserved address (no LAN route competes).
+      const reserved = prepare('X', RESERVED_ADDRESS);
+      nativeProbe.tcpProbeSettle(reserved, 'unprotected');
+      parts.push(await run('X', reserved));
+      // U: unprotected control to the endpoint on its /32 VPN route.
+      const control = prepare('U', endpoint.address);
+      nativeProbe.tcpProbeSettle(control, 'unprotected');
+      parts.push(await run('U', control));
+      // N: invalid descriptors; the prepared socket is closed without connect regardless.
+      const negative = prepare('N', endpoint.address);
+      const unused = nativeProbe.tcpProbeUnusedFd();
+      const invalid = await protect(-1);
+      const closedNumber = unused >= 0 ? await protect(unused) : 'NOT RUN';
+      record('N-protect', `fd=-1 ${invalid}; fd=${unused} ${closedNumber}`);
+      nativeProbe.tcpProbeSettle(negative, 'rejected');
+      const unexpected = invalid === 'resolved' || closedNumber === 'resolved' ? ' UNEXPECTED-RESOLVE' : '';
+      parts.push(`N p(-1)=${invalid} p(${unused})=${closedNumber}${unexpected}; ` + await run('N', negative));
+      if (this.stopping) {
+        throw new Error('stopped before protected attempt');
+      }
+      // P: protect the prepared socket, then connect only on resolution.
+      const target = prepare('P', endpoint.address);
+      const started = Date.now();
+      const outcome = await protect(nativeProbe.tcpProbeDescriptor(target));
+      const protectMs = Date.now() - started;
+      nativeProbe.tcpProbeSettle(target, outcome === 'resolved' && !this.stopping ? 'protected' : 'rejected');
+      parts.push(`P protect=${outcome} ${protectMs}ms; ` + await run('P', target));
+    } catch (error) {
+      parts.push('TCP probe error: ' + errorText(error as Error).slice(0, 80));
+    }
+    // Leave time for the UI-process controls before sampling the TUN watch
+    // (the reader's own deadline is 15 seconds after start).
+    while (!this.stopping && Date.now() - this.tunStartedAt < 11000) {
+      await new Promise<void>((resolve: () => void) => { setTimeout(resolve, 250); });
+    }
+    try {
+      if (this.tunId > 0) {
+        const raw = nativeProbe.tunEchoWatch(this.tunId);
+        record('W', raw);
+        const watch = parseTunWatch(raw);
+        parts.push(`W pk=${watch.packets} syn=${watch.syn} ports=${watch.sourcePorts.join(',')}`);
+      }
+    } catch (error) {
+      parts.push('TUN watch error: ' + errorText(error as Error).slice(0, 60));
+    }
+    this.tcp = parts.join(' | ').slice(0, 600);
+    this.publish();
   }
 
   private tick(): void {
@@ -277,6 +391,11 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       this.timer = -1;
     }
     try {
+      if (this.tcpTask) {
+        // Each Native TCP run has its own 3-second bound; finish before stopping the reader.
+        await this.tcpTask;
+        this.tcpTask = undefined;
+      }
       if (this.tunId > 0) {
         this.tun = await nativeProbe.tunEchoStop(this.tunId);
         const engine = parseTunEcho(this.tun);
@@ -310,7 +429,8 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private publish(): void {
     const value: ProbeSnapshot = {
       version: 1, epoch: this.epoch, sequence: this.sequence, observedAt: Date.now(),
-      phase: this.phase, pid: process.pid, hasTun: this.fd >= 0, detail: this.detail, tun: this.tun
+      phase: this.phase, pid: process.pid, hasTun: this.fd >= 0, detail: this.detail, tun: this.tun,
+      tcp: this.tcp
     };
     try {
       writeSnapshot(this.context.filesDir, value);

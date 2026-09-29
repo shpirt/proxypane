@@ -106,6 +106,8 @@ start/stop 的声明错误包括参数、Ability不存在/类型不符、跨用�
 | `protectProcessNet()`，第267行 | 无参数，描述为保护应用进程；返回 Promise | 无精确 PID/UID 范围、有效期、撤销或专属错误码声明；未列错误不代表不会失败 |
 | `isBlocking`，第357行 | 默认 false | TUN 的等待、取消及跨线程 close 唤醒行为 |
 
+2026-09-29 补充（DevEco CLI 1.3.0 本地官方文档）：API 参考只说明 `protect` 使该 socket 经物理网络收发、`protectProcessNet` 使调用进程如此，未说明已有/已连接 socket 或有效期；FAQ `faqs-network-135` 指出内网路由优先级默认高于 VPN 路由。OpenHarmony `communication_netmanager_ext`（`0f8c2ef`）与 `communication_netmanager_base`（`36f0b06`）源码中，`protect` 先在客户端拒绝 `fd<=0`（2203004），经 VPN 服务校验调用方后，由 fwmark 服务对该 socket 设置 `SO_MARK` 的 `protectedFromVpn` 位；设置失败也映射为2203004。这只是开源实现的**假设**，据此推断的“须在 connect/首次发送前保护、标记随 socket 而非进程”仍需商业 HarmonyOS 实测。平板上已验证的有限结果见 [TCP 保护证据](../evidence/2026-09-29-tcp-protect.md)。
+
 `create` 的2203001表示用户类型导致创建被拒，2203002表示已有VPN，均不能替代授权回调或授权被拒的判断。遇已有VPN不自动销毁不属于本应用的服务。完整 `VpnConnection` 声明没有 `unprotect`，这组接口也未明确声明可以在任意 Native 线程调用。
 
 Native SDK 的 `sysroot/usr/include/napi/native_api.h` 提供两项明确约束：

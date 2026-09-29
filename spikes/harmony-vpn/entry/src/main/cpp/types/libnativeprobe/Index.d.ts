@@ -38,9 +38,23 @@ export const goSessionStop: (sessionId: number) => Promise<string>;
 export const goSessionSnapshot: () => string;
 
 /** Bounded local UDP echo experiment; Extension retains the original TUN fd. */
-export const tunEchoStart: (borrowedFd: number, marker: string) => number;
+/** Optional watchPort counts IPv4 TCP packets to that port on any address; they are never answered. */
+export const tunEchoStart: (borrowedFd: number, marker: string, watchPort?: number) => number;
 export const tunEchoSnapshot: (sessionId: number) => string;
+/** JSON v1: packets, syn, sourcePorts (at most 8 distinct). */
+export const tunEchoWatch: (sessionId: number) => string;
 /** Cancels immediately, then joins/closes only the Native duplicate and wake fd asynchronously. */
 export const tunEchoStop: (sessionId: number) => Promise<string>;
 /** UI-process UDP fixture, exact marker to 192.0.2.1:39079, three-second bound. */
 export const tunEchoSend: (marker: string) => Promise<string>;
+
+/** Bounded IPv4 TCP probe. Native owns the unconnected socket; the descriptor is
+ * only lent to same-process connection.protect(). Run connects only after
+ * settlement as "protected" or "unprotected"; "rejected"/unsettled close unconnected. */
+export const tcpProbePrepare: (address: string, port: number, marker: string) => number;
+export const tcpProbeDescriptor: (probeId: number) => number;
+export const tcpProbeSettle: (probeId: number, outcome: string) => void;
+/** JSON v1: outcome, localPort, connectCalls, sendCalls, connected, echoed, closed, error. */
+export const tcpProbeRun: (probeId: number) => Promise<string>;
+/** A descriptor number not open at observation time (1000-4095), or -1. */
+export const tcpProbeUnusedFd: () => number;

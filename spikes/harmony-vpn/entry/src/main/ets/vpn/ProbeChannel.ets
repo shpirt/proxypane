@@ -8,7 +8,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 export const PROBE_BUNDLE: string = 'com.example.proxypane.vpnspike';
 export const PROBE_ABILITY: string = 'ProbeVpnAbility';
 export const LEASE_MS: number = 2000;
-const MAX_BYTES: number = 2048;
+const MAX_BYTES: number = 3072;
 
 export interface ProbeCommand {
   version: number;
@@ -28,6 +28,7 @@ export interface ProbeSnapshot {
   hasTun: boolean;
   detail: string;
   tun?: string;
+  tcp?: string;
 }
 
 export function validEpoch(epoch: string): boolean {
@@ -90,6 +91,9 @@ export function readSnapshot(directory: string): ProbeSnapshot {
     (value.phase !== 'creating' && value.phase !== 'created' && value.phase !== 'stopping' &&
       value.phase !== 'stopped' && value.phase !== 'cleanup-unconfirmed' && value.phase !== 'failed')) {
     throw new Error('probe snapshot invalid');
+  }
+  if (value.tcp !== undefined && (typeof value.tcp !== 'string' || value.tcp.length > 600)) {
+    throw new Error('probe snapshot TCP summary invalid');
   }
   if (value.tun !== undefined && value.tun !== '') {
     parseTunEcho(value.tun);

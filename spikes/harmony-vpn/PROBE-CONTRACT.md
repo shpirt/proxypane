@@ -49,6 +49,20 @@
 
 回送快照为 JSON v1，恰有9字段：`version`、`state`、`readPackets`、`writePackets`、`rejectedPackets`、`activeWorkers`、`duplicateClosed`、`wakeClosed`、`error`。状态为 `running/stopping/stopped/failed`，计数须为非负安全整数，`activeWorkers` 不大于1，且 `writePackets + rejectedPackets <= readPackets`。发送结果为 JSON v1，恰有5字段：`version`、`sent`、`received`、`closed`、`error`。两种入口结果均限制512字符，错误限制120字符，并由 ArkTS 校验。只有实际 `sent/received/closed` 全为 true 且无错误时，UI 才显示单次 `UDP exact reply PASS`；它不表示 TUN、平台会话或全部资源已释放。
 
+## 受控 IPv4 TCP 保护对照
+
+启动 UI 时以 `aa start ... --ps probeEndpoint <IPv4>:<端口>` 注入一次性端点；UI 与 Extension 均只接受单播 IPv4（排除 0/8、回环、链路本地、组播/保留及 `192.0.2.0/24`）和1024–65535端口，非法值不创建连接。配置端点后，VPN 额外加入该地址 `/32` 路由，TUN 读线程以 `tunEchoStart(fd, marker, watchPort)` 统计发往该端口（任意地址）的 IPv4 TCP 包及至多8个源端口，经 `tunEchoWatch(id)` 读取；这些包计入拒绝，不应答、不转发。
+
+| 入口 | 调用方与结果 |
+| --- | --- |
+| `tcpProbePrepare(address, port, marker): number` | 创建非阻塞、close-on-exec、未连接的 IPv4 TCP socket，由 Native 拥有；同时最多4个 |
+| `tcpProbeDescriptor(id): number` | 只把描述符号借给同进程 `connection.protect()`；运行开始后不可再取 |
+| `tcpProbeSettle(id, outcome)` | 恰一次：`protected`、`unprotected` 或 `rejected` |
+| `tcpProbeRun(id): Promise<string>` | 仅 `protected`/`unprotected` 连接、发送标识并核对精确回显（3秒截止）；`rejected` 或未结算直接关闭，connect 计数为0。结果 JSON v1 恰9字段 |
+| `tcpProbeUnusedFd(): number` | 观测时未打开的描述符号（1000–4095），供无效描述符对照 |
+
+Extension 在创建 VPN 后顺序执行 X（未保护到 `192.0.2.1`）、U（未保护到端点）、N（`protect(-1)` 与未打开描述符，随后 rejected）、P（`protect` resolve 后才 protected），最后读取 TUN 观察；UI 的 `tcp-ui-control` 执行未保护的 UI-U/UI-X。Promise 结果只作记录；出口由端点日志、物理网卡抓包与 TUN 源端口捕获判定。停止时 Extension 先等待 TCP 序列结束再停止读线程和 destroy。局域网目的地址不受 VPN 路由约束，见 [TCP 保护证据](../../docs/evidence/2026-09-29-tcp-protect.md)。
+
 ## VPN fd 观察
 
 `inspectVpnFd(fd): string` 仅允许在拥有 fd 的 Extension 进程调用。输入须为一个非负 int32 整数；Native 执行只读 `fcntl(F_GETFD)` 与 `fstat`，不转移所有权、不关闭或复制描述符。返回 JSON 版本2恰有以下7字段，ArkTS 入口按版本、字段数、类型、范围与错误码/元数据一致性校验：
