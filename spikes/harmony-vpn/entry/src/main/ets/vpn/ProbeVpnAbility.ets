@@ -24,6 +24,7 @@ interface ControlSnapshot {
   uptimeMs: number;
   detail: string;
   server: string;
+  box: string;
 }
 
 interface DescriptorObservation {
@@ -304,6 +305,10 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         const endpoint = this.endpoint;
         if (singBox) {
           await this.startBox(connection, endpoint);
+          if (this.control && this.boxRunning) {
+            // Combined mode: the control channel owns the session lifetime (180 s bound).
+            await this.startControl();
+          }
           return;
         }
         if (this.control && !endpoint) {
@@ -341,8 +346,9 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       snapshot: (): string => {
         const value: ControlSnapshot = {
           phase: this.phase, hasTun: this.fd >= 0, stopping: this.stopping, pid: process.pid,
-          uptimeMs: Date.now() - this.tunStartedAt, detail: this.detail.slice(0, 160),
-          server: this.controlServer ? this.controlServer.stats() : ''
+          uptimeMs: Date.now() - this.tunStartedAt, detail: this.detail.slice(0, 100),
+          server: this.controlServer ? this.controlServer.stats().slice(0, 200) : '',
+          box: this.boxRunning ? nativeProbe.boxSnapshot().slice(0, 340) : ''
         };
         return JSON.stringify(value);
       },
@@ -362,7 +368,8 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     await server.start(this.context.filesDir, CONTROL_SOCKET);
     this.controlServer = server;
     this.phase = 'created';
-    this.detail = 'Control mode: VPN held, control socket listening (180 second bound); ' + this.inspectFd().detail;
+    this.detail = (this.boxRunning ? 'Control mode with sing-box' : 'Control mode: VPN held') +
+      ', control socket listening (180 second bound); ' + this.inspectFd().detail;
     this.controlTimer = setTimeout(() => {
       this.controlTimer = -1;
       if (!this.stopping) {
@@ -438,6 +445,9 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     this.phase = 'created';
     this.detail = 'sing-box running (45 second bound); ' + this.inspectFd().detail;
     this.tunStartedAt = Date.now();
+    if (this.control) {
+      return; // The control mode's own 180 s bound applies instead.
+    }
     this.boxTimer = setTimeout(() => {
       this.boxTimer = -1;
       if (!this.stopping) {
