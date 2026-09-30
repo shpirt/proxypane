@@ -101,3 +101,6 @@ export const controlServerStats: () => string;
 export const stuckClientOpen: (path: string, line: string) => number;
 /** Closes every stuck client; returns how many were closed. */
 export const stuckClientClose: () => number;
+/** Bounded (3 s) unprotected DNS-over-UDP A query; the VPN route decides the path. Result JSON v1:
+ * sent, received, idMatch, rcode, answers, bytes, closed, error (header only). */
+export const udpDnsQuery: (address: string, port: number, name: string) => Promise<string>;

@@ -306,6 +306,86 @@ std::string HttpGet(const std::string &address, int port, const std::string &hos
   return HttpResult(connected, response.size(), status, ip, closed, error);
 }
 
+std::string DnsQuery(const std::string &address, int port, const std::string &name) {
+  const auto result = [](bool sent, bool received, bool idMatch, int rcode, int answers, size_t bytes,
+                         bool closed, const std::string &error) {
+    std::ostringstream out;
+    out << "{\"version\":1,\"sent\":" << (sent ? "true" : "false") << ",\"received\":" << (received ? "true" : "false")
+        << ",\"idMatch\":" << (idMatch ? "true" : "false") << ",\"rcode\":" << rcode << ",\"answers\":" << answers
+        << ",\"bytes\":" << bytes << ",\"closed\":" << (closed ? "true" : "false") << ",\"error\":\""
+        << error.substr(0, 120) << "\"}";
+    return out.str();
+  };
+  in_addr parsed{};
+  if (address.size() > 15 || inet_pton(AF_INET, address.c_str(), &parsed) != 1 || parsed.s_addr == 0 ||
+      port < 1 || port > 65535 || !SafeToken(name, 63, ".-") || name.front() == '.' || name.back() == '.')
+    return result(false, false, false, -1, 0, 0, true, "Invalid DNS probe input");
+  // Header: random id, RD set, one question; then QNAME labels, QTYPE A, QCLASS IN.
+  std::string query(12, '\0');
+  const uint16_t id = static_cast<uint16_t>(std::chrono::steady_clock::now().time_since_epoch().count() & 0xffff);
+  query[0] = static_cast<char>(id >> 8);
+  query[1] = static_cast<char>(id & 0xff);
+  query[2] = 0x01;
+  query[5] = 0x01;
+  size_t start = 0;
+  while (start < name.size()) {
+    size_t end = name.find('.', start);
+    if (end == std::string::npos) end = name.size();
+    if (end == start || end - start > 63) return result(false, false, false, -1, 0, 0, true, "Invalid DNS label");
+    query += static_cast<char>(end - start);
+    query += name.substr(start, end - start);
+    start = end + 1;
+  }
+  query += std::string("\0\0\x01\0\x01", 5);
+  const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+  if (fd < 0) return result(false, false, false, -1, 0, 0, true, ErrnoMessage("Create DNS socket", errno));
+  std::string error;
+  const int flags = fcntl(fd, F_GETFL);
+  const int descriptorFlags = fcntl(fd, F_GETFD);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 ||
+      descriptorFlags < 0 || fcntl(fd, F_SETFD, descriptorFlags | FD_CLOEXEC) < 0)
+    error = ErrnoMessage("Configure DNS socket", errno);
+  sockaddr_in destination{};
+  destination.sin_family = AF_INET;
+  destination.sin_addr = parsed;
+  destination.sin_port = htons(static_cast<uint16_t>(port));
+  bool sent = false, received = false, idMatch = false;
+  int rcode = -1, answers = 0;
+  size_t bytes = 0;
+  const auto deadline = Clock::now() + std::chrono::seconds(3);
+  if (error.empty()) {
+    const ssize_t count = sendto(fd, query.data(), query.size(), 0,
+                                 reinterpret_cast<const sockaddr *>(&destination), sizeof(destination));
+    if (count == static_cast<ssize_t>(query.size())) sent = true;
+    else error = count < 0 ? ErrnoMessage("DNS send", errno) : "DNS short send";
+  }
+  std::array<unsigned char, 1500> response{};
+  while (sent && error.empty() && !received) {
+    const int ready = Wait(fd, POLLIN, deadline, error);
+    if (ready == 0) { error = "DNS receive deadline expired"; break; }
+    if (ready < 0) break;
+    sockaddr_in peer{};
+    socklen_t peerSize = sizeof(peer);
+    const ssize_t count = recvfrom(fd, response.data(), response.size(), 0, reinterpret_cast<sockaddr *>(&peer), &peerSize);
+    if (count < 0) {
+      if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+      error = ErrnoMessage("DNS receive", errno);
+      break;
+    }
+    if (peer.sin_addr.s_addr != destination.sin_addr.s_addr || peer.sin_port != destination.sin_port) continue;
+    received = true;
+    bytes = static_cast<size_t>(count);
+    if (count < 12) { error = "DNS response too short"; break; }
+    idMatch = response[0] == static_cast<unsigned char>(id >> 8) && response[1] == static_cast<unsigned char>(id & 0xff);
+    const bool isResponse = (response[2] & 0x80) != 0;
+    rcode = response[3] & 0x0f;
+    answers = (response[6] << 8) | response[7];
+    if (!idMatch || !isResponse) error = "DNS response header mismatch";
+  }
+  const bool closed = close(fd) == 0;
+  return result(sent, received, idMatch, rcode, answers, bytes, closed, error);
+}
+
 int UnusedDescriptor() {
   for (int fd = 1000; fd < 4096; ++fd) {
     if (fcntl(fd, F_GETFD) == -1 && errno == EBADF) return fd;

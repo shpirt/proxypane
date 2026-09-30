@@ -180,6 +180,33 @@ class ProbeController {
     this.note(this.outbound ? 'Proxy outbound configured' : 'Proxy outbound rejected');
   }
 
+  // Unprotected UI-process DNS-over-UDP A queries: 1.0.0.1 via direct, 1.1.1.1 via the proxy.
+  async sendDnsProbe(): Promise<void> {
+    if (!this.epoch || this.cancelled || this.tcpPending || !this.outbound) {
+      this.note('DNS probe refused: no active attempt, outbound or request pending');
+      return;
+    }
+    const epoch = this.epoch;
+    this.tcpPending = true;
+    this.traceResult = 'DNS UDP probe pending';
+    this.render();
+    const parts: string[] = [];
+    try {
+      for (const address of [DIRECT_TRACE_ADDRESS, PROXY_TRACE_ADDRESS]) {
+        const label = address === PROXY_TRACE_ADDRESS ? 'dns-proxy' : 'dns-direct';
+        const raw = await nativeProbe.udpDnsQuery(address, 53, 'example.com');
+        hilog.error(0x0000, 'TcpProbe', 'epoch=%{public}s %{public}s %{public}s', epoch, label, raw);
+        parts.push(`${label}: ${raw}`);
+      }
+    } catch (error) {
+      parts.push('DNS probe error: ' + errorText(error as Error).slice(0, 80));
+    } finally {
+      this.tcpPending = false;
+      this.traceResult = parts.join('\n');
+      this.render();
+    }
+  }
+
   // Unprotected UI-process HTTP GETs by IP: one address routed to the proxy
   // outbound, one to direct. Only status and the reported client address are shown.
   async sendHttpTrace(): Promise<void> {

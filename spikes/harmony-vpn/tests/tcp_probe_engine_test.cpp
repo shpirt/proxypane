@@ -196,6 +196,46 @@ int main() {
   Check(OpenDescriptors() == before, "HTTP probe leaves no descriptors");
   std::cout << "PASS: HTTP trace probe status/ip extraction and input rejection\n";
 
+  {
+    // Fake UDP DNS server: echoes the id (or a wrong one) with QR set and one answer.
+    const auto serve = [](bool wrongId) {
+      const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+      sockaddr_in address{};
+      address.sin_family = AF_INET;
+      address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+      Check(bind(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0, "dns bind");
+      socklen_t size = sizeof(address);
+      getsockname(fd, reinterpret_cast<sockaddr *>(&address), &size);
+      std::thread([fd, wrongId] {
+        unsigned char query[512];
+        sockaddr_in peer{};
+        socklen_t peerSize = sizeof(peer);
+        const ssize_t got = recvfrom(fd, query, sizeof(query), 0, reinterpret_cast<sockaddr *>(&peer), &peerSize);
+        if (got >= 12) {
+          const bool shapeOk = query[2] == 0x01 && query[5] == 0x01 && got > 17 &&
+              std::memcmp(query + 12, "\x07" "example\x03" "com\x00\x00\x01\x00\x01", 17) == 0;
+          unsigned char reply[12] = {query[0], static_cast<unsigned char>(query[1] ^ (wrongId ? 0xff : 0)),
+                                     0x81, static_cast<unsigned char>(shapeOk ? 0x80 : 0x81), 0, 1, 0, 1, 0, 0, 0, 0};
+          sendto(fd, reply, sizeof(reply), 0, reinterpret_cast<sockaddr *>(&peer), peerSize);
+        }
+        close(fd);
+      }).detach();
+      return static_cast<int>(ntohs(address.sin_port));
+    };
+    auto result = pp::tcp::DnsQuery("127.0.0.1", serve(false), "example.com");
+    Check(Has(result, "\"sent\":true") && Has(result, "\"received\":true") && Has(result, "\"idMatch\":true") &&
+          Has(result, "\"rcode\":0") && Has(result, "\"answers\":1") && Has(result, "\"error\":\"\""),
+          "well-formed A query answered with matching id");
+    result = pp::tcp::DnsQuery("127.0.0.1", serve(true), "example.com");
+    Check(Has(result, "\"idMatch\":false") && Has(result, "header mismatch"), "wrong id is not success");
+    for (const auto &bad : {pp::tcp::DnsQuery("127.0.0.1", 53, "bad name"),
+                            pp::tcp::DnsQuery("127.0.0.1", 53, ".example.com"),
+                            pp::tcp::DnsQuery("1.2.3", 53, "example.com")})
+      Check(Has(bad, "Invalid DNS probe input") && Has(bad, "\"sent\":false"), "invalid DNS input rejected");
+  }
+  Check(OpenDescriptors() == before, "DNS probe leaves no descriptors");
+  std::cout << "PASS: DNS-over-UDP probe query shape, id check and input rejection\n";
+
   const int unused = pp::tcp::UnusedDescriptor();
   Check(unused >= 1000 && fcntl(unused, F_GETFD) == -1 && errno == EBADF, "unused descriptor is not open");
   std::cout << "PASS: unused descriptor observation\n";

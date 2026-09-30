@@ -48,4 +48,9 @@ const char *OutcomeName(Probe::Outcome value);
 // is never returned.
 std::string HttpGet(const std::string &address, int port, const std::string &host, const std::string &path);
 
+// Blocking, bounded (3 s) DNS-over-UDP A query without protect: the caller's
+// route decides the path. Returns JSON v1 {sent, received, idMatch, rcode,
+// answers, bytes, closed, error}. Only the header is interpreted.
+std::string DnsQuery(const std::string &address, int port, const std::string &name);
+
 } // namespace pp::tcp

@@ -396,12 +396,21 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         `"action":"route","outbound":"proxy"}`);
       rules.push(`{"ip_cidr":["${DIRECT_TRACE_ADDRESS}/32"],"port":[80],"network":["tcp"],` +
         `"action":"route","outbound":"direct"}`);
+      // App UDP: DNS queries to the same addresses, one per outbound.
+      rules.push(`{"ip_cidr":["${PROXY_TRACE_ADDRESS}/32"],"port":[53],"network":["udp"],` +
+        `"action":"route","outbound":"proxy"}`);
+      rules.push(`{"ip_cidr":["${DIRECT_TRACE_ADDRESS}/32"],"port":[53],"network":["udp"],` +
+        `"action":"route","outbound":"direct"}`);
     }
     rules.push('{"ip_cidr":["0.0.0.0/0"],"action":"reject"}');
-    const boxConfig = `{"log":{"level":"debug","timestamp":false},` +
+    // With an injected proxy, node hostnames resolve through a UDP bootstrap DNS server;
+    // its socket is dialed like any outbound and therefore protected before connect.
+    const dns = this.outbound ? '"dns":{"servers":[{"type":"udp","tag":"bootstrap","server":"223.5.5.5"}]},' : '';
+    const resolver = this.outbound ? '"default_domain_resolver":"bootstrap",' : '';
+    const boxConfig = `{"log":{"level":"debug","timestamp":false},${dns}` +
       `"inbounds":[{"type":"tun","tag":"tun-in","address":["172.19.0.1/30"],"mtu":1400,"stack":"system",` +
       `"dns_mode":"disabled"}],"outbounds":[${outbounds}],` +
-      `"route":{"auto_detect_interface":true,"rules":[${rules.join(',')}]}}`;
+      `"route":{"auto_detect_interface":true,${resolver}"rules":[${rules.join(',')}]}}`;
     const onProtect = (requestId: number, fd: number): void => {
       hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d fd=%{public}d fault=%{public}s', requestId, fd,
         this.protectFault);
