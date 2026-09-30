@@ -28,6 +28,10 @@ function applyEndpoint(want: Want): void {
   if (control === '1' || control === 'arkts' || control === 'nopeer') {
     vpnProbeController.setControl(true, control === 'nopeer' ? 'nopeer' : control === 'arkts' ? 'arkts' : '1');
   }
+  const fault = want.parameters?.probeProtectFault;
+  if (typeof fault === 'string') {
+    vpnProbeController.setProtectFault(fault);
+  }
   const outbound = want.parameters?.probeOutbound;
   if (typeof outbound === 'string') {
     vpnProbeController.setOutbound(outbound);

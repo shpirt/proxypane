@@ -110,6 +110,8 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private tunStartedAt: number = 0;
   private boxRunning: boolean = false;
   private outbound: string | undefined = undefined;
+  // Test-only protect fault injection for sing-box dials: none | reject | timeout | late.
+  private protectFault: string = 'none';
   // M1-004 control mode: VPN lifetime is decoupled from the UI lease.
   private control: boolean = false;
   private skipPeerCheck: boolean = false;
@@ -170,6 +172,8 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     this.control = controlMode === '1' || controlMode === 'arkts' || controlMode === 'nopeer';
     this.nativeControl = controlMode === '1';
     this.skipPeerCheck = controlMode === 'nopeer';
+    const fault = want.parameters?.probeProtectFault;
+    this.protectFault = fault === 'reject' ? 'reject' : fault === 'timeout' ? 'timeout' : fault === 'late' ? 'late' : 'none';
     const rawOutbound = want.parameters?.probeOutbound;
     if (rawOutbound !== undefined) {
       // Credentials: only the accepted/rejected result is ever logged.
@@ -392,7 +396,29 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       `"dns_mode":"disabled"}],"outbounds":[${outbounds}],` +
       `"route":{"auto_detect_interface":true,"rules":[${rules.join(',')}]}}`;
     const onProtect = (requestId: number, fd: number): void => {
-      hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d fd=%{public}d', requestId, fd);
+      hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d fd=%{public}d fault=%{public}s', requestId, fd,
+        this.protectFault);
+      if (this.protectFault === 'reject') {
+        // Report failure without calling protect; the dial must not proceed.
+        const consumed = nativeProbe.boxProtectSettled(requestId, -99);
+        hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d injected reject consumed=%{public}s', requestId,
+          `${consumed}`);
+        return;
+      }
+      if (this.protectFault === 'timeout') {
+        // Never settle; the Native 5-second bound must fail the dial.
+        hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d injected no settlement', requestId);
+        return;
+      }
+      if (this.protectFault === 'late') {
+        // Settle success only after the Native bound; the late result must be ignored.
+        setTimeout(() => {
+          const consumed = nativeProbe.boxProtectSettled(requestId, 0);
+          hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d injected late resolve consumed=%{public}s',
+            requestId, `${consumed}`);
+        }, 7000);
+        return;
+      }
       connection.protect(fd).then(() => {
         const consumed = nativeProbe.boxProtectSettled(requestId, 0);
         hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d resolved consumed=%{public}s', requestId, `${consumed}`);

@@ -23,6 +23,7 @@ class ProbeController {
   // '1' Native server; test-only 'arkts' (ArkTS LocalSocketServer) or 'nopeer' (ArkTS without identity check).
   private controlMode: string = '1';
   private lastLogged: string = '';
+  private protectFault: string = 'none';
   private controlResult: string = 'Control: NOT RUN';
   private client: ControlClient = new ControlClient((reason: string) => {
     this.controlResult = `Control channel closed (${reason}); state needs resync`;
@@ -136,6 +137,12 @@ class ProbeController {
     }
     hilog.error(0x0000, 'VpnControl', '%{public}s', this.controlResult);
     this.render();
+  }
+
+  // Test-only: forwarded to the Extension; the Extension validates it again.
+  setProtectFault(value: string): void {
+    this.protectFault = value === 'reject' || value === 'timeout' || value === 'late' ? value : 'none';
+    this.note('Protect fault injection: ' + this.protectFault);
   }
 
   setOutbound(raw: string): void {
@@ -369,6 +376,9 @@ class ProbeController {
     }
     if (this.outbound && want.parameters) {
       want.parameters['probeOutbound'] = this.outbound;
+    }
+    if (this.protectFault !== 'none' && want.parameters) {
+      want.parameters['probeProtectFault'] = this.protectFault;
     }
     if (this.control && want.parameters) {
       want.parameters['probeControl'] = this.controlMode;

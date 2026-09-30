@@ -74,7 +74,7 @@ Extension 在创建 VPN 后顺序执行 X（未保护到 `192.0.2.1`）、U（�
 | `boxStop(): Promise<string>` | 先释放所有等待中的保护请求，再执行 `PpBoxClose`；结果 `{version, closed, error}`，成功后才 destroy |
 | `boxSnapshot(): string` | 状态、Go 侧保护/TUN 计数与 Native 请求/resolve/拒绝/超时/迟到计数 |
 
-sing-box 日志经 `PlatformLogWriter` 写入 hilog（标签 `SingBox`），因此库需 `with_clash_api`。会话最长45秒。
+sing-box 日志经 `PlatformLogWriter` 写入 hilog（标签 `SingBox`），因此库需 `with_clash_api`。会话最长45秒。测试专用启动参数 `probeProtectFault`（`reject`/`timeout`/`late`）改变 Extension 对保护请求的回执：立即以 -99 失败、不回执（由 Native 5 秒上限判失败）、或 7 秒后回执成功（应被计为迟到并丢弃）。
 
 代理模式：`aa start ... --ps probeOutbound <base64 JSON>` 注入一个标签为 `proxy` 的 `vless`/`shadowsocks` 出站（拒绝 `detour` 与绑定选项；内容不记录、不持久化）。此时 VPN 另加 `1.1.1.1/32`、`1.0.0.1/32` 路由，规则把 `1.1.1.1:80` 交给 `proxy`、`1.0.0.1:80` 交给 `direct`。UI 的 `http-ui-trace` 调用 `httpProbeGet(address, 80, host, '/cdn-cgi/trace')`（5 秒上限，只返回 `connected/bytes/status/ip/closed/error`，不返回正文）。实测条件与限制见 [direct 数据路径证据](../../docs/evidence/2026-09-29-singbox-direct.md)。
 
