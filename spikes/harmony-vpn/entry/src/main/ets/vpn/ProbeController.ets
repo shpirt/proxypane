@@ -20,7 +20,9 @@ class ProbeController {
   private outbound: string = ''; // Base64 as injected; never logged or rendered.
   private traceResult: string = 'HTTP trace: NOT RUN';
   private control: boolean = false;
-  private controlMode: string = '1'; // '1', or test-only 'nopeer' (skip peer identity check).
+  // '1' Native server; test-only 'arkts' (ArkTS LocalSocketServer) or 'nopeer' (ArkTS without identity check).
+  private controlMode: string = '1';
+  private lastLogged: string = '';
   private controlResult: string = 'Control: NOT RUN';
   private client: ControlClient = new ControlClient((reason: string) => {
     this.controlResult = `Control channel closed (${reason}); state needs resync`;
@@ -74,7 +76,7 @@ class ProbeController {
   }
 
   setControl(enabled: boolean, mode: string = '1'): void {
-    this.controlMode = mode === 'nopeer' ? 'nopeer' : '1';
+    this.controlMode = mode === 'nopeer' || mode === 'arkts' ? mode : '1';
     if (this.epoch) {
       this.note('Control mode change refused during an attempt');
       return;
@@ -487,10 +489,20 @@ class ProbeController {
   }
 
   private render(): void {
-    this.listener?.(`UI pid=${process.pid}; attempt=${this.epoch ? 'active' : 'none'}; authorization=${this.authorization}; ` +
+    const status = this.statusText();
+    if (status !== this.lastLogged) {
+      // Mirror for scripted observation; the status never contains credentials.
+      this.lastLogged = status;
+      hilog.error(0x0000, 'VpnStatus', '%{public}s', status.replace(/\n/g, ' || ').slice(0, 3000));
+    }
+    this.listener?.(status);
+  }
+
+  private statusText(): string {
+    return `UI pid=${process.pid}; attempt=${this.epoch ? 'active' : 'none'}; authorization=${this.authorization}; ` +
       `tcpEndpoint=${this.endpoint ? 'set' : 'none'}; proxyOutbound=${this.outbound ? 'set' : 'none'}; control=${this.control ? 'on' : 'off'}\n` +
       this.observation + '\n' + this.echoResult + '\n' + this.tcpResult + '\n' + this.traceResult + '\n' + this.controlResult + '\n' +
-      this.events.join('\n'));
+      this.events.join('\n');
   }
 }
 

@@ -83,3 +83,17 @@ export const peerCredentials: (fd: number) => string;
 export const killSelf: () => void;
 /** Test-only: shutdown(fd, SHUT_RDWR) on a borrowed socket; returns 0 or errno. Never closes. */
 export const shutdownSocket: (fd: number) => number;
+
+/** Native AF_UNIX control transport (one per process). The engine owns and closes every
+ * descriptor; peers are checked against ownUid via SO_PEERCRED before any frame. Events:
+ * accepted(client, peerPid, peerUid), frame(client, line), closed(client, reason),
+ * rejected(peerPid, peerUid, reason). Frames are single lines of at most 2048 bytes. */
+export const controlServerStart: (path: string, ownUid: number,
+  onEvent: (kind: string, client: number, peerPid: number, peerUid: number, data: string) => void) => boolean;
+/** Queues one frame; false if the client is gone, closing or over its output bound. */
+export const controlServerSend: (client: number, frame: string) => boolean;
+/** Closes the client after its queued output is flushed (at most 1 s). */
+export const controlServerClose: (client: number, reason: string) => boolean;
+/** Closes every connection and the endpoint, joins the worker; resolves with final stats JSON. */
+export const controlServerStop: () => Promise<string>;
+export const controlServerStats: () => string;

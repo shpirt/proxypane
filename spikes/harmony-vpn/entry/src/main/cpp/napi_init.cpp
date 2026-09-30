@@ -3,6 +3,7 @@
 #include "tun_echo.h"
 #include "tcp_probe.h"
 #include "singbox_session.h"
+#include "control_server.h"
 #include <cstdint>
 #include <limits>
 #include "napi/native_api.h"
@@ -146,6 +147,10 @@ napi_value Init(napi_env env, napi_value exports)
     }
     if (!RegisterTunEcho(env, exports)) {
         napi_throw_error(env, "TUN_ECHO_EXPORT", "Cannot register TUN echo probe");
+        return nullptr;
+    }
+    if (!RegisterControlServer(env, exports)) {
+        napi_throw_error(env, "CONTROL_SERVER_EXPORT", "Cannot register control server");
         return nullptr;
     }
     if (!RegisterSingBox(env, exports)) {

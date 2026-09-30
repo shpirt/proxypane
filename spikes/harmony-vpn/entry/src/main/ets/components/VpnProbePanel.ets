@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { LengthMetrics } from '@kit.ArkUI';
 import { vpnProbeController } from '../vpn/ProbeController';
 
 @Component
@@ -14,38 +15,44 @@ export struct VpnProbePanel {
     vpnProbeController.detach();
   }
 
+  // Compact layout: every control fits one phone screen; buttons wrap. The full
+  // status is also mirrored to hilog (tag VpnStatus) for scripted observation.
   build() {
-    Column({ space: 8 }) {
-      Text('VPN lifecycle probe').fontSize(20)
-      Text('Only this app: 192.0.2.1/32 (+ injected LAN endpoint /32); fixed UDP/TCP probes only; no default route or DNS.').fontSize(12)
-      Button('Request VPN / create TUN').id('vpn-start').onClick(() => vpnProbeController.start())
-      Button('Send local UDP echo').id('tun-echo-send').onClick(() => vpnProbeController.sendEcho())
-      Button('UI TCP controls (unprotected)').id('tcp-ui-control').onClick(() => vpnProbeController.sendTcpControls())
-      Button('HTTP trace (proxy + direct)').id('http-ui-trace').onClick(() => vpnProbeController.sendHttpTrace())
-      Row({ space: 4 }) {
-        Button('Ctl connect').id('control-connect').onClick(() => vpnProbeController.controlConnect())
-        Button('Ctl snapshot').id('control-snapshot').onClick(() => vpnProbeController.controlRequest('snapshot', false))
-        Button('Ctl stop').id('control-stop').onClick(() => vpnProbeController.controlRequest('stop', false))
+    Column({ space: 4 }) {
+      Text('VPN lifecycle probe (192.0.2.1/32 + injected /32s only; no default route or DNS)').fontSize(11)
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(4), cross: LengthMetrics.vp(4) } }) {
+        Button('Start').id('vpn-start').fontSize(11).height(28).onClick(() => vpnProbeController.start())
+        Button('Stop').id('vpn-stop').fontSize(11).height(28).onClick(() => vpnProbeController.cancel())
+        Button('Start+cancel').id('vpn-cancel-start').fontSize(11).height(28).onClick(() => vpnProbeController.start(true))
+        Button('Platform stop').id('vpn-force-stop').fontSize(11).height(28)
+          .onClick(() => vpnProbeController.stopUnconfirmed())
+        Button('UDP echo').id('tun-echo-send').fontSize(11).height(28).onClick(() => vpnProbeController.sendEcho())
+        Button('TCP ctl').id('tcp-ui-control').fontSize(11).height(28).onClick(() => vpnProbeController.sendTcpControls())
+        Button('HTTP trace').id('http-ui-trace').fontSize(11).height(28).onClick(() => vpnProbeController.sendHttpTrace())
+        Button('Ctl connect').id('control-connect').fontSize(11).height(28).onClick(() => vpnProbeController.controlConnect())
+        Button('Ctl snapshot').id('control-snapshot').fontSize(11).height(28)
+          .onClick(() => vpnProbeController.controlRequest('snapshot', false))
+        Button('Ctl stop').id('control-stop').fontSize(11).height(28)
+          .onClick(() => vpnProbeController.controlRequest('stop', false))
+        Button('Ctl disconnect').id('control-disconnect').fontSize(11).height(28)
+          .onClick(() => vpnProbeController.controlDisconnect())
+        Button('Ctl stale').id('control-stale').fontSize(11).height(28)
+          .onClick(() => vpnProbeController.controlRequest('snapshot', true))
+        Button('Ctl bad frame').id('control-badframe').fontSize(11).height(28)
+          .onClick(() => vpnProbeController.controlBadFrame())
+        Button('Kill Ext').id('control-kill-ext').fontSize(11).height(28)
+          .onClick(() => vpnProbeController.controlRequest('kill', false))
+        Button('Kill UI').id('ui-kill-self').fontSize(11).height(28).onClick(() => vpnProbeController.killUiProcess())
+        Button('A').id('close-reply').fontSize(11).height(28)
+          .onClick(() => vpnProbeController.controlRequest('close-reply', false))
+        Button('B').id('close-now').fontSize(11).height(28)
+          .onClick(() => vpnProbeController.controlRequest('close-now', false))
+        Button('C').id('close-delay').fontSize(11).height(28)
+          .onClick(() => vpnProbeController.controlRequest('close-delay', false))
+        Button('D').id('close-shutdown').fontSize(11).height(28)
+          .onClick(() => vpnProbeController.controlRequest('close-shutdown', false))
       }
-      Row({ space: 4 }) {
-        Button('Ctl disconnect').id('control-disconnect').onClick(() => vpnProbeController.controlDisconnect())
-        Button('Ctl stale').id('control-stale').onClick(() => vpnProbeController.controlRequest('snapshot', true))
-        Button('Ctl bad frame').id('control-badframe').onClick(() => vpnProbeController.controlBadFrame())
-      }
-      Row({ space: 4 }) {
-        Button('Kill Extension').id('control-kill-ext').onClick(() => vpnProbeController.controlRequest('kill', false))
-        Button('Kill UI').id('ui-kill-self').onClick(() => vpnProbeController.killUiProcess())
-      }
-      Row({ space: 4 }) {
-        Button('A').id('close-reply').onClick(() => vpnProbeController.controlRequest('close-reply', false))
-        Button('B').id('close-now').onClick(() => vpnProbeController.controlRequest('close-now', false))
-        Button('C').id('close-delay').onClick(() => vpnProbeController.controlRequest('close-delay', false))
-        Button('D').id('close-shutdown').onClick(() => vpnProbeController.controlRequest('close-shutdown', false))
-      }
-      Button('Cancel / stop VPN').id('vpn-stop').onClick(() => vpnProbeController.cancel())
-      Button('Request then immediately cancel').id('vpn-cancel-start').onClick(() => vpnProbeController.start(true))
-      Button('Platform stop (cleanup unknown)').id('vpn-force-stop').onClick(() => vpnProbeController.stopUnconfirmed())
-      Text(this.status).id('vpn-status').fontSize(12).width('100%')
+      Text(this.status).id('vpn-status').fontSize(10).width('100%')
     }.width('100%').padding(8)
   }
 }

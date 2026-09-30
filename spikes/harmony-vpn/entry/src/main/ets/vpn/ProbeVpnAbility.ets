@@ -9,7 +9,8 @@ import {
   parseTcpProbeResult, parseTunWatch
 } from './TcpProbe';
 import nativeProbe from 'libnativeprobe.so';
-import { ControlServer } from './ControlServer';
+import { ControlHost, ControlServer } from './ControlServer';
+import { NativeControlServer } from './NativeControlServer';
 import { CONTROL_SOCKET } from './ControlProtocol';
 import {
   ProbeCommand, ProbeSnapshot, PROBE_BUNDLE, errorText, fresh, readCommand, validEpoch, writeSnapshot
@@ -112,7 +113,9 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   // M1-004 control mode: VPN lifetime is decoupled from the UI lease.
   private control: boolean = false;
   private skipPeerCheck: boolean = false;
-  private controlServer: ControlServer | undefined = undefined;
+  // '1' uses the Native AF_UNIX server; 'arkts'/'nopeer' keep the ArkTS LocalSocketServer for the close-defect study.
+  private nativeControl: boolean = true;
+  private controlServer: ControlServer | NativeControlServer | undefined = undefined;
   private controlTimer: number = -1;
   private boxTimer: number = -1;
 
@@ -163,8 +166,10 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         return;
       }
     }
-    this.control = want.parameters?.probeControl === '1' || want.parameters?.probeControl === 'nopeer';
-    this.skipPeerCheck = want.parameters?.probeControl === 'nopeer';
+    const controlMode = want.parameters?.probeControl;
+    this.control = controlMode === '1' || controlMode === 'arkts' || controlMode === 'nopeer';
+    this.nativeControl = controlMode === '1';
+    this.skipPeerCheck = controlMode === 'nopeer';
     const rawOutbound = want.parameters?.probeOutbound;
     if (rawOutbound !== undefined) {
       // Credentials: only the accepted/rejected result is ever logged.
@@ -328,7 +333,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
 
   // Holds the VPN (no reader) and serves the control socket; bounded to 180 s.
   private async startControl(): Promise<void> {
-    const server = new ControlServer(this.epoch, {
+    const host: ControlHost = {
       snapshot: (): string => {
         const value: ControlSnapshot = {
           phase: this.phase, hasTun: this.fd >= 0, stopping: this.stopping, pid: process.pid,
@@ -346,7 +351,9 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         this.cleanup();
         return true;
       }
-    }, this.skipPeerCheck);
+    };
+    const server = this.nativeControl ? new NativeControlServer(this.epoch, host) :
+      new ControlServer(this.epoch, host, this.skipPeerCheck);
     this.tunStartedAt = Date.now();
     await server.start(this.context.filesDir, CONTROL_SOCKET);
     this.controlServer = server;

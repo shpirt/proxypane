@@ -6,7 +6,7 @@ if(DEFINED PACKAGE_FIND_FILE)
 endif()
 
 add_library(nativeprobe SHARED napi_init.cpp go_session.cpp vpn_fd.cpp tun_echo.cpp tun_echo_engine.cpp
-    tcp_probe.cpp tcp_probe_engine.cpp singbox_session.cpp)
+    tcp_probe.cpp tcp_probe_engine.cpp singbox_session.cpp control_server.cpp control_server_engine.cpp)
 set_target_properties(nativeprobe PROPERTIES SKIP_BUILD_RPATH TRUE)
 target_compile_features(nativeprobe PRIVATE cxx_std_17)
 target_compile_options(nativeprobe PRIVATE -Wall -Wextra)
