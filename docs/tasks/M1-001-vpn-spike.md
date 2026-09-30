@@ -1,6 +1,6 @@
 # M1-001：HarmonyOS 7 / API 26 VPN 真机验证
 
-- 状态：in_progress（已授权路径20次 VPN/TUN 启停、立即取消及页面清理通过；首次授权边界、出口保护与完整生命周期待验证）
+- 状态：in_progress（TUN、逐 socket 保护与注入失败不外发（IPv4 TCP）、entry/Extension 死亡语义已证实；首次授权/撤销、长时间后台与熄屏/切网、保护策略最终选择待验证）
 - 负责人：平台验证负责人；评审：独立技术审查
 - 依赖：官方 API 26 SDK/DevEco、可安装测试包的签名、HarmonyOS 7.0 / API 26 手机、测试网络/端点
 - 关联：[架构](../architecture.md)、[平台研究](../research/platform-feasibility.md)、[路线图](../roadmap.md)
@@ -74,12 +74,14 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 
 - [x] 最低目标系统可安装并启动原生测试应用；SDK/API/OS build、签名类型可追溯。见[设备证据](../evidence/2026-09-22-native-probes.md)。
 - [ ] 授权与撤销行为有证据，必需权限可用；测试包的可用性与公开分发资格分开记录。
-- [ ] 获取并使用 TUN fd；保护后 socket 的请求到达预期外部端点，保护失败不发送。
+- [x] 获取并使用 TUN fd；保护后 socket 的请求到达预期外部端点，保护失败不发送（限 IPv4 TCP；失败为注入，平台自身返回错误未覆盖）。见 [TUN 回送](../evidence/2026-09-27-tun-echo.md)、[TCP 保护](../evidence/2026-09-29-tcp-protect.md)、[保护失败](../evidence/2026-09-30-protect-fault.md)。
 - [ ] fd、网络监听、回调与系统 VPN 在停止/失败时释放；重复 20 次 spike 启停无残留。
-- [ ] 后台/进程退出行为与 OS 约束明确；不保留与官方/真机相矛盾的常驻承诺。
-- [ ] entry主进程死亡时其他Ability的实际终止范围、Extension单独死亡时UI的可用性均有外部观察；恢复设计与实测一致，不依赖强杀时onDestroy执行；系统资源释放有外部证据，重开应用不自动连接。
+- [ ] 后台/进程退出行为与 OS 约束明确；不保留与官方/真机相矛盾的常驻承诺。进程退出与 IPC 断开已明确（[控制 IPC](../evidence/2026-09-30-control-ipc.md)，[章程](../project-charter.md) 约束 6）；长时间后台、系统回收与熄屏未验证。
+- [x] entry主进程死亡时其他Ability的实际终止范围、Extension单独死亡时UI的可用性均有外部观察；恢复设计与实测一致，不依赖强杀时onDestroy执行；系统资源释放有外部证据，重开应用不自动连接。见 [控制 IPC](../evidence/2026-09-30-control-ipc.md)、[Native 服务端](../evidence/2026-09-30-native-control.md)。
 - [ ] 选定出口保护策略，作用域、失败、取消、网络变化、UI下载影响及重启失效语义有证据。
 - [ ] M1-002 可以依据已验证的 fd/protect/线程接口对接；结论为通过、条件通过或不通过并说明。
+
+审查：独立技术审查（未参与实现）于 2026-09-30 依据所链证据复核上述两项勾选及一项撤回，范围限勾选文字与所链证据，见 [M1 阶段结论](../reviews/2026-09-30-m1-stage-review.md#独立复核)。
 
 ## 验证记录
 
