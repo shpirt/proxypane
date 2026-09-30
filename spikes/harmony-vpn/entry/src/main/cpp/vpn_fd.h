@@ -15,3 +15,8 @@ napi_value KillSelf(napi_env env, napi_callback_info info);
 // Test-only: shutdown(fd, SHUT_RDWR) on a borrowed socket; never closes it.
 // Returns 0 or errno.
 napi_value ShutdownSocket(napi_env env, napi_callback_info info);
+
+// Test-only slow consumer: connects to an AF_UNIX path, writes one line and
+// never reads. Returns the number of held connections; close releases them all.
+napi_value StuckClientOpen(napi_env env, napi_callback_info info);
+napi_value StuckClientClose(napi_env env, napi_callback_info info);

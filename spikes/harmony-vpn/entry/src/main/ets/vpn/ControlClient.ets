@@ -20,6 +20,16 @@ export class ControlClient {
   private pending: Map<number, Pending> = new Map<number, Pending>();
   private onClosed: (reason: string) => void;
   epoch: string = '';
+  // Subscription continuity: events must arrive with seq = openingSeq + 1, + 2, ...
+  private openingSeq: number = -1;
+  private lastSeq: number = -1;
+  private events: number = 0;
+  private gaps: number = 0;
+  private duplicates: number = 0;
+  private unsolicited: number = 0;
+  private stateEvents: number = 0;
+  private maxLatencyMs: number = 0;
+  private latencySumMs: number = 0;
 
   constructor(onClosed: (reason: string) => void) {
     this.onClosed = onClosed;
@@ -35,6 +45,16 @@ export class ControlClient {
     }
     const client = socket.constructLocalSocketInstance();
     this.reader = new FrameReader();
+    // A new connection is a new subscription: continuity restarts from its opening snapshot.
+    this.openingSeq = -1;
+    this.lastSeq = -1;
+    this.events = 0;
+    this.gaps = 0;
+    this.duplicates = 0;
+    this.unsolicited = 0;
+    this.stateEvents = 0;
+    this.maxLatencyMs = 0;
+    this.latencySumMs = 0;
     client.on('message', (info: socket.LocalSocketMessageInfo) => {
       const lines = this.reader.push(info.message);
       if (lines === undefined) {
@@ -85,6 +105,22 @@ export class ControlClient {
     });
   }
 
+  async subscribe(): Promise<ControlResponse> {
+    const response = await this.request('subscribe', undefined);
+    if (response.ok && response.seq !== undefined) {
+      this.openingSeq = response.seq;
+      this.lastSeq = response.seq;
+    }
+    return response;
+  }
+
+  subscriptionStats(): string {
+    const average = this.events > 0 ? Math.round(this.latencySumMs / this.events) : 0;
+    return `opening=${this.openingSeq} last=${this.lastSeq} events=${this.events} state=${this.stateEvents} ` +
+      `gaps=${this.gaps} dups=${this.duplicates} unsolicited=${this.unsolicited} ` +
+      `latencyAvg=${average}ms max=${this.maxLatencyMs}ms`;
+  }
+
   // Test-only: send bytes that are not a valid request.
   async sendRaw(text: string): Promise<void> {
     if (!this.client) {
@@ -109,6 +145,10 @@ export class ControlClient {
       this.drop('invalid response');
       return;
     }
+    if (response.ev !== undefined && response.seq !== undefined) {
+      this.onEvent(response.ev, response.seq, response.ts ?? 0);
+      return;
+    }
     const pending = this.pending.get(response.id);
     if (pending) {
       clearTimeout(pending.timer);
@@ -118,6 +158,29 @@ export class ControlClient {
       // Unsolicited server error (identity or framing) precedes its close.
       this.drop('server error: ' + (response.error ?? ''));
     }
+  }
+
+  private onEvent(ev: string, seq: number, ts: number): void {
+    if (this.openingSeq < 0) {
+      this.unsolicited++;
+      return;
+    }
+    if (seq === this.lastSeq + 1) {
+      this.events++;
+    } else if (seq <= this.lastSeq) {
+      this.duplicates++;
+      return;
+    } else {
+      this.gaps += seq - this.lastSeq - 1;
+      this.events++;
+    }
+    this.lastSeq = seq;
+    if (ev === 'state') {
+      this.stateEvents++;
+    }
+    const latency = Math.max(0, Date.now() - ts);
+    this.latencySumMs += latency;
+    this.maxLatencyMs = Math.max(this.maxLatencyMs, latency);
   }
 
   private drop(reason: string): void {

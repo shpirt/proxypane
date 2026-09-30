@@ -13,6 +13,13 @@ import {
   PROBE_ABILITY, PROBE_BUNDLE, ProbeCommand, errorText, fresh, readSnapshot, writeCommand
 } from './ProbeChannel';
 
+interface StuckSubscribe {
+  v: number;
+  id: number;
+  m: string;
+  epoch: string;
+}
+
 // UI-process singleton: component recreation must not discard an unresolved attempt.
 class ProbeController {
   private echoPending: boolean = false;
@@ -103,6 +110,24 @@ class ProbeController {
     });
   }
 
+  async controlSubscribe(): Promise<void> {
+    await this.controlRun('subscribe', async (): Promise<string> => {
+      const response = await this.client.subscribe();
+      return this.describe(response).slice(0, 120) + ` openingSeq=${response.seq}`;
+    });
+  }
+
+  // Test-only slow consumer in this process: subscribes and never reads.
+  async controlStuck(open: boolean): Promise<void> {
+    await this.controlRun(open ? 'stuck-open' : 'stuck-close', async (): Promise<string> => {
+      if (!open) {
+        return `closed ${nativeProbe.stuckClientClose()} stuck client(s)`;
+      }
+      const line = JSON.stringify({ v: 1, id: 1, m: 'subscribe', epoch: this.client.epoch } as StuckSubscribe);
+      return `holding ${nativeProbe.stuckClientOpen(this.directory + '/' + CONTROL_SOCKET, line)} stuck client(s)`;
+    });
+  }
+
   async controlBadFrame(): Promise<void> {
     await this.controlRun('bad-frame', async (): Promise<string> => {
       await this.client.sendRaw('{"v":1,"id":7,"m":"reboot"}\n');
@@ -129,11 +154,12 @@ class ProbeController {
   }
 
   private async controlRun(label: string, action: () => Promise<string>): Promise<void> {
+    const started = Date.now();
     try {
       const text = await action();
-      this.controlResult = `Control ${label}: ${text}`.slice(0, 700);
+      this.controlResult = `Control ${label} (rtt=${Date.now() - started}ms): ${text}`.slice(0, 700);
     } catch (error) {
-      this.controlResult = `Control ${label} FAIL: ${errorText(error as Error)}`;
+      this.controlResult = `Control ${label} FAIL (after ${Date.now() - started}ms): ${errorText(error as Error)}`;
     }
     hilog.error(0x0000, 'VpnControl', '%{public}s', this.controlResult);
     this.render();
@@ -512,6 +538,7 @@ class ProbeController {
     return `UI pid=${process.pid}; attempt=${this.epoch ? 'active' : 'none'}; authorization=${this.authorization}; ` +
       `tcpEndpoint=${this.endpoint ? 'set' : 'none'}; proxyOutbound=${this.outbound ? 'set' : 'none'}; control=${this.control ? 'on' : 'off'}\n` +
       this.observation + '\n' + this.echoResult + '\n' + this.tcpResult + '\n' + this.traceResult + '\n' + this.controlResult + '\n' +
+      'Sub: ' + this.client.subscriptionStats() + '\n' +
       this.events.join('\n');
   }
 }

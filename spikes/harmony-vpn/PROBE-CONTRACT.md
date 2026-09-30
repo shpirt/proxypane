@@ -84,7 +84,7 @@ sing-box 日志经 `PlatformLogWriter` 写入 hilog（标签 `SingBox`），因�
 
 ### Native 服务端（默认）
 
-`probeControl=1` 使用 Native `AF_UNIX` 服务端（`control_server_engine.cpp` 与 `control_server.cpp`）：`controlServerStart(path, ownUid, onEvent)` 启动单工作线程，事件为 `accepted/frame/closed/rejected`，经线程安全函数送达 ArkTS；`controlServerSend(client, frame)`、`controlServerClose(client, reason)` 只以 client id 操作，fd 始终由工作线程持有并关闭；`controlServerStop()` 关闭全部连接、删除端点并 join 后解析最终统计。上限：帧 2048 字节、连接 4、每连接待发 64 KiB、关闭冲刷 1 秒。`probeControl=arkts`/`nopeer` 保留 ArkTS `LocalSocketServer` 仅供缺陷复现。探针页的完整状态同时写入 hilog 标签 `VpnStatus`，便于在小屏设备上脚本化观察。
+`probeControl=1` 使用 Native `AF_UNIX` 服务端（`control_server_engine.cpp` 与 `control_server.cpp`）：`controlServerStart(path, ownUid, onEvent)` 启动单工作线程，事件为 `accepted/frame/closed/rejected`，经线程安全函数送达 ArkTS；`controlServerSend(client, frame)`、`controlServerClose(client, reason)` 只以 client id 操作，fd 始终由工作线程持有并关闭；`controlServerStop()` 关闭全部连接、删除端点并 join 后解析最终统计。上限：帧 2048 字节、连接 4、每连接待发 64 KiB、关闭冲刷 1 秒。`probeControl=arkts`/`nopeer` 保留 ArkTS `LocalSocketServer` 仅供缺陷复现。`subscribe` 在同一 ArkTS 回合登记订阅并返回带 `seq` 的开局快照，之后事件帧（`id 0`、`ev`、`seq`、`ts`）的 `seq` 连续递增；VPN 阶段变化推送 `state`，测试专用 `stress-start`/`stress-stop` 以约 200/秒推送 `tick`；发送被拒（待发超限）的订阅者被移除并由引擎关闭。UI 测试专用 `stuckClientOpen(path, line)`/`stuckClientClose()` 建立只写不读的慢消费者。探针页的完整状态同时写入 hilog 标签 `VpnStatus`，便于在小屏设备上脚本化观察。
 
 ## VPN fd 观察
 

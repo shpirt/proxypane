@@ -97,3 +97,7 @@ export const controlServerClose: (client: number, reason: string) => boolean;
 /** Closes every connection and the endpoint, joins the worker; resolves with final stats JSON. */
 export const controlServerStop: () => Promise<string>;
 export const controlServerStats: () => string;
+/** Test-only slow consumer: connect to path, send one line, never read; returns held count. */
+export const stuckClientOpen: (path: string, line: string) => number;
+/** Closes every stuck client; returns how many were closed. */
+export const stuckClientClose: () => number;

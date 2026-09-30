@@ -650,6 +650,9 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   }
 
   private publish(): void {
+    if (this.controlServer instanceof NativeControlServer) {
+      this.controlServer.notifyState(this.phase);
+    }
     const value: ProbeSnapshot = {
       version: 1, epoch: this.epoch, sequence: this.sequence, observedAt: Date.now(),
       phase: this.phase, pid: process.pid, hasTun: this.fd >= 0, detail: this.detail, tun: this.tun,

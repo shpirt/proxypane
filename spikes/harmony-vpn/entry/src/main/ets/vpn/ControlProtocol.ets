@@ -23,13 +23,20 @@ export interface ControlResponse {
   serverPid?: number;
   peerPid?: number;
   state?: string;
+  // Opening snapshot (subscribe response) and pushed events carry a sequence;
+  // events use id 0 and ev = 'state' | 'tick', with the server send time ts.
+  seq?: number;
+  ev?: string;
+  ts?: number;
 }
 
 // 'kill' is a spike-only fault injection (SIGKILL the service after replying).
 // 'close-*' are spike-only server-side close variants for the error-storm study.
 export const CLOSE_TESTS: string[] = ['close-reply', 'close-now', 'close-delay', 'close-shutdown'];
+// 'subscribe' returns an opening snapshot with seq S; later events carry seq > S.
+// 'stress-start'/'stress-stop' are spike-only event floods for backpressure tests.
 const METHODS: string[] = ['hello', 'snapshot', 'stop', 'kill', 'close-reply', 'close-now', 'close-delay',
-  'close-shutdown'];
+  'close-shutdown', 'subscribe', 'stress-start', 'stress-stop'];
 
 function isEpoch(value: string | undefined): boolean {
   return typeof value === 'string' &&
@@ -81,7 +88,11 @@ export function parseResponse(line: string): ControlResponse {
     typeof value.id !== 'number' || !Number.isSafeInteger(value.id) || value.id < 0 ||
     typeof value.ok !== 'boolean' || (value.error !== undefined && typeof value.error !== 'string') ||
     (value.epoch !== undefined && !isEpoch(value.epoch)) ||
-    (value.state !== undefined && (typeof value.state !== 'string' || value.state.length > 1200))) {
+    (value.state !== undefined && (typeof value.state !== 'string' || value.state.length > 1200)) ||
+    (value.seq !== undefined && (typeof value.seq !== 'number' || !Number.isSafeInteger(value.seq) || value.seq < 0)) ||
+    (value.ev !== undefined && value.ev !== 'state' && value.ev !== 'tick') ||
+    (value.ts !== undefined && (typeof value.ts !== 'number' || !Number.isSafeInteger(value.ts))) ||
+    (value.ev !== undefined && (value.id !== 0 || value.seq === undefined))) {
     throw new Error('invalid control response');
   }
   return value;

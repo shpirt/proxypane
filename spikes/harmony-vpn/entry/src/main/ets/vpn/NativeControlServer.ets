@@ -17,6 +17,12 @@ export class NativeControlServer {
   private startedAt: number = Date.now();
   private closeTestMs: number = -1;
   private running: boolean = false;
+  // Subscriptions: events carry seq > the opening snapshot's seq.
+  private subscribers: Set<number> = new Set<number>();
+  private seq: number = 0;
+  private lastPhase: string = '';
+  private stressTimer: number = -1;
+  private stressUntil: number = 0;
 
   constructor(epoch: string, host: ControlHost) {
     this.epoch = epoch;
@@ -42,7 +48,17 @@ export class NativeControlServer {
       nativeProbe.controlServerStats();
   }
 
+  // Called by the VPN owner on every publish; emits a 'state' event only when the phase changes.
+  notifyState(phase: string): void {
+    if (!this.running || phase === this.lastPhase) {
+      return;
+    }
+    this.lastPhase = phase;
+    this.publish('state', this.host.snapshot());
+  }
+
   async close(): Promise<void> {
+    this.stopStress();
     if (!this.running) {
       return;
     }
@@ -65,11 +81,55 @@ export class NativeControlServer {
       this.handle(client, data);
     } else if (kind === 'closed') {
       this.peers.delete(client);
+      this.subscribers.delete(client);
       this.count('closed');
       hilog.error(0x0000, 'VpnControl', 'client %{public}d closed: %{public}s', client, data);
     } else {
       this.count('rejected');
       hilog.error(0x0000, 'VpnControl', 'rejected pid=%{public}d uid=%{public}d: %{public}s', peerPid, peerUid, data);
+    }
+  }
+
+  private publish(ev: string, state?: string): void {
+    this.seq++;
+    if (this.subscribers.size === 0) {
+      return;
+    }
+    const event: ControlResponse = { v: CONTROL_PROTOCOL, id: 0, ok: true, ev: ev, seq: this.seq, ts: Date.now() };
+    if (state !== undefined) {
+      event.state = state;
+    }
+    const frame = JSON.stringify(event);
+    this.subscribers.forEach((client: number) => {
+      if (!nativeProbe.controlServerSend(client, frame)) {
+        // Output bound exceeded (the engine closes it) or already gone: the client must resync.
+        this.subscribers.delete(client);
+        this.count('subscriberDropped');
+      }
+    });
+    this.count('eventsPublished');
+  }
+
+  // Spike-only: ~200 events/s with a fixed payload, bounded to 30 s.
+  private startStress(): void {
+    this.stressUntil = Date.now() + 30000;
+    if (this.stressTimer !== -1) {
+      return;
+    }
+    const padding = 'x'.repeat(160);
+    this.stressTimer = setInterval(() => {
+      if (Date.now() > this.stressUntil) {
+        this.stopStress();
+        return;
+      }
+      this.publish('tick', padding);
+    }, 5);
+  }
+
+  private stopStress(): void {
+    if (this.stressTimer !== -1) {
+      clearInterval(this.stressTimer);
+      this.stressTimer = -1;
     }
   }
 
@@ -124,7 +184,19 @@ export class NativeControlServer {
       this.send(client, refused);
       return;
     }
-    if (request.m === 'stop') {
+    if (request.m === 'subscribe') {
+      // Snapshot and registration in one ArkTS turn: no event can fall between them.
+      this.subscribers.add(client);
+      response.seq = this.seq;
+      response.state = this.host.snapshot();
+      this.count('subscribed');
+    } else if (request.m === 'stress-start') {
+      this.startStress();
+      response.state = 'stress 200/s for up to 30 s';
+    } else if (request.m === 'stress-stop') {
+      this.stopStress();
+      response.state = 'stress stopped';
+    } else if (request.m === 'stop') {
       response.state = this.host.requestStop() ? 'stop accepted' : 'already stopping';
     } else if (CLOSE_TESTS.indexOf(request.m) >= 0) {
       // Same server-side close variants as the ArkTS study; here the engine closes the fd itself.
