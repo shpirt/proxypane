@@ -1,6 +1,6 @@
 # M1-001：HarmonyOS 7 / API 26 VPN 真机验证
 
-- 状态：in_progress（TUN、逐 socket 保护与注入失败不外发（IPv4 TCP）、entry/Extension 死亡语义、重复启停无残留、平台 `protect` 返回语义已证实；出口保护选定逐 socket（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)）；VPN DNS 回退行为已证实；首次授权/撤销、长时间后台与熄屏/切网、IPv6 待验证）
+- 状态：in_progress（TUN、逐 socket 保护与注入失败不外发（IPv4 TCP）、entry/Extension 死亡语义、重复启停无残留、平台 `protect` 返回语义已证实；出口保护选定逐 socket（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)）；VPN DNS 回退行为、首次授权拒绝/允许已证实；弹窗取消、长时间后台（含长时任务对照）与熄屏/切网、IPv6 待验证）
 - 负责人：平台验证负责人；评审：独立技术审查
 - 依赖：官方 API 26 SDK/DevEco、可安装测试包的签名、HarmonyOS 7.0 / API 26 手机、测试网络/端点
 - 关联：[架构](../architecture.md)、[平台研究](../research/platform-feasibility.md)、[路线图](../roadmap.md)
@@ -118,7 +118,7 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 
 `FileIO.statSync` 和 Native `fstat` 对有效 TUN fd 的权限拒绝不能作为关闭判据；探针新增只读 `F_GETFD` 与独立元数据观察，未手动 close 或 dup 原 fd。正常停止只支持受检版本和配置的结论，不能推导 fd 复制、阻塞读唤醒或完整失败路径。`/proc/net/route` 未展示策略路由，尚无真实流量出口证据。
 
-2026-09-22 首次授权尝试曾观察到允许回调及 start resolve、却没有有效 Extension 快照，原因尚未定位。后续已授权启停通过不能覆盖该问题。首次拒绝、弹窗取消/迟到同意、设置撤销、失败注入、TUN 读写、保护策略、通知、切网及非对称进程终止仍为 `NOT RUN`；完整验收项保持未勾选。
+2026-09-22 首次授权尝试曾观察到允许回调及 start resolve、却没有有效 Extension 快照；2026-10-09 已定位：首次允许后系统重建 Want 启动 Extension，顶层不含调用方参数（[授权证据](../evidence/2026-10-09-authorization.md)）。后续已授权启停通过不能覆盖该问题。首次拒绝、弹窗取消/迟到同意、设置撤销、失败注入、TUN 读写、保护策略、通知、切网及非对称进程终止仍为 `NOT RUN`；完整验收项保持未勾选。
 
 2026-09-27 的固定组合产物在 API26 平板验证：缺少有效 Want 启动标识时，从已校验私有命令中仅关联“未创建”的停止回执，不借此创建 TUN；当前尝试收敛后，显式再次请求才创建 TUN。随后正常停止的两项 fd 查询均为 `EBADF`，外部 `vpn-tun` 消失。见[桥接与 VPN 补充证据](../evidence/2026-09-27-bridge-recovery.md)。此回执修复避免缺快照使尝试无法收敛；首次授权弹窗的完整时序及未收到有效 Want 启动标识的原因仍未证实。
 
@@ -131,6 +131,8 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 2026-10-09 在平板完成 91 轮控制模式启停（另加修复后 16 轮），无 VPN、TUN 或 Extension 残留；发现并修复控制客户端未关闭 `LocalSocket` 实例的描述符遗留。平台 `protect` 仅对无效描述符号返回 `2203004`，对非 socket 描述符与已销毁的 connection 仍 resolve。见[重复启停证据](../evidence/2026-10-09-repeat-cycles.md)。
 
 同日验证 VPN DNS，见 [VPN DNS 证据](../evidence/2026-10-09-vpn-dns.md)：未设置 `dnsAddresses` 时应用系统解析不经隧道；设置后 VPN DNS 的肯定答复被采用，但 NXDOMAIN、SERVFAIL、REFUSED 或无应答时系统解析器改用 VPN 之外的 DNS（ArkTS 与 Native 一致）。
+
+同日完成首次授权的拒绝与允许，见[授权证据](../evidence/2026-10-09-authorization.md)：拒绝时无 Extension、无 TUN，启动 Promise 拒绝且无错误码，再次启动会重新弹窗；首次允许后系统自行启动 Extension，但 Want 顶层不含调用方参数（与 API 参考不一致或嵌套于 `myParams`），已授权后的启动正常携带参数。未找到撤销入口，卸载会清除授权。
 
 ## 风险、阻塞与下一步
 

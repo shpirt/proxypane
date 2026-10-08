@@ -137,6 +137,10 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
 
   onCreate(want: Want): void {
     hilog.error(0x0000, 'VpnProbe', 'diagnostic stage=onCreate entered');
+    // Names only (never values: some parameters carry credentials), to see which Want reached us.
+    hilog.error(0x0000, 'VpnProbe', 'diagnostic want bundle=%{public}s ability=%{public}s action=%{public}s keys=%{public}s',
+      want.bundleName ?? '', want.abilityName ?? '', want.action ?? '',
+      want.parameters ? Object.keys(want.parameters).sort().join(',').slice(0, 400) : '(none)');
     const epoch = want.parameters?.probeEpoch;
     hilog.error(0x0000, 'VpnProbe',
       'diagnostic parameters=%{public}s epochType=%{public}s epochLength=%{public}d lowercase=%{public}s valid=%{public}s',

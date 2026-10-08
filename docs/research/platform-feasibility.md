@@ -81,6 +81,15 @@ start/stop 的声明错误包括参数、Ability不存在/类型不符、跨用�
 
 **待验证的控制时序：** 单一所有者先登记启动操作与授权监听，再调用 start；旧操作未收敛前不发新启动。授权回调只更新授权结果，已授权无弹窗时通过实际服务状态推进。取消先使启动意图失效，继续观察已发出的平台调用；迟到的 Extension 不自动创建 TUN 或联网，确认其属于本应用后收敛停止。正常停止优先完成协作式清理，`onDestroy` 作为幂等补偿入口；只有结果和资源状态可确认时才显示断开并注销监听。完整握手由 M1-004 验证，M1-001 先取得平台时序事实。
 
+### 官方示例与 FAQ 对照（2026-10-09 核验）
+
+来源：OpenHarmony 文档[连接VPN](https://gitcode.com/openharmony/docs/blob/master/zh-cn/application-dev/network/net-vpnExtension.md)、示例 [VPNControl_Case](https://gitcode.com/openharmony/applications_app_samples/tree/master/code/DocsSample/NetWork_Kit/NetWorkKit_NetManager/VPNControl_Case)（`applications_app_samples` 提交 `775e7f22`）、DevEco CLI 本地文档 FAQ `faqs-network-134`（后台保活）与 `faqs-network-126`（VPN DNS）。OpenHarmony 文档与示例不等于商业 HarmonyOS 结论，下列已标注是否有本项目实测。
+
+- **首次授权后的启动：** 指南写明用户授权后“系统将自动调用并启动”Extension 的 `onCreate`。实测该次 `onCreate` 收到的是系统重建的 Want（含 `myParams` 等键），调用方 `parameters` 不在顶层，尽管 API 参考称 API 22 起首次启动可传 `parameters`（[授权证据](../evidence/2026-10-09-authorization.md)）。
+- **示例的配置来源：** 官方示例不经 Want 传任何参数，隧道服务器地址与 VPN 配置写在 Extension 内部，`onCreate` 中依次建立隧道、`protect`、`create`。示例以单一硬编码配置回避了参数传递，没有 IPC、取消、超时或失败清理，只能作为接口调用顺序参考，不作为健壮性依据。
+- **后台保活：** FAQ 称应用退到后台后 Extension 进程仍可能被冻结或终止，方案为申请 `ohos.permission.KEEP_BACKGROUND_RUNNING`、声明 `backgroundModes: ["dataTransfer"]`，并在 `onBackground` 中以 `DATA_TRANSFER` 启动长时任务（通知栏显示，用户删除通知即停止长时任务）。尚无本项目实测；后台验证须包含有无长时任务的对照。
+- **VPN DNS：** FAQ 称 VPN 期间请求默认使用 VPN DNS，并建议以改写 A 记录（肯定答复）实现封禁；华为浏览器经自有 HTTPDNS（`httpdns-browser.platform.dbankcloud.cn`、`gpa-proxy-drcn.platform.dbankcloud.cn`）绕过，需拦截这两个域名。FAQ 未提及否定或失败答复后的回退，该行为仅有本项目实测（[VPN DNS 证据](../evidence/2026-10-09-vpn-dns.md)）。
+
 ## 通知与返回前台
 
 2026-09-22 核验官方通知授权、WantAgent 指南及 API26 / ETS 26.0.0.105 声明。[H13]、[H14] 以下是接口事实及候选实现，尚未接入探针或在设备执行；普通应用通知与系统 VPN 指示分别观察。
