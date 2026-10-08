@@ -95,7 +95,7 @@ Clash API 兼容矩阵记录方法/路径、参数、响应字段、错误语义
 | `openTun(plan)` | 在 Extension 内通过已授权平台 API 获取 fd；只允许当前 session 调用，禁止内核自行打开 `/dev/net/tun` |
 | TUN fd | 平台持有原 fd；适配器借用并为实际读写者取得独立副本；逐项记录 dup/close 的所有者，上游已 dup 的实现不得再无意重复 |
 | 出口保护策略 | 逐 socket `protect`（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）；内核 TCP/UDP、DNS、资源获取、探测和节点连接都必须在发送前经保护回调，失败不联网 |
-| `protectSocket(fd)` | 在 connect/send 前等待平台成功；失败关闭 socket。不使用 `protectProcessNet`，其不覆盖同进程 Native socket |
+| `protectSocket(fd)` | 在 connect/send 前等待平台成功；失败关闭 socket。不使用 `protectProcessNet`，其不覆盖同进程 Native socket。平台对非 socket 描述符与已销毁的 connection 仍 resolve，停止开始后须由会话门禁拒绝保护请求，不能依赖平台报错（[重复启停证据](evidence/2026-10-09-repeat-cycles.md)） |
 | 出站 socket | fd 保持有效直到保护完成；取消/超时必须等待或解除正在执行的保护操作，避免 fd 复用后误保护其他连接 |
 | `watchNetwork()` | 只返回底层网络变化；不把 VPN 自身当默认出口，按 generation 丢弃旧事件 |
 | `paths` / 密钥 | 由宿主传入当前配置会话目录与必要资源；拒绝绝对/越界路径。这是受控配置策略，同进程原生内核不具备独立 OS 沙箱隔离 |

@@ -504,6 +504,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       throw new Error('sing-box start failed');
     }
     this.boxRunning = true;
+    hilog.error(0x0000, 'VpnCycle', 'running pid=%{public}d stats=%{public}s', process.pid, nativeProbe.processStats());
     this.phase = 'created';
     this.detail = 'sing-box running (45 second bound); ' + this.inspectFd().detail;
     this.tunStartedAt = Date.now();
@@ -569,6 +570,10 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       nativeProbe.tcpProbeSettle(negative, 'rejected');
       const unexpected = invalid === 'resolved' || closedNumber === 'resolved' ? ' UNEXPECTED-RESOLVE' : '';
       parts.push(`N p(-1)=${invalid} p(${unused})=${closedNumber}${unexpected}; ` + await run('N', negative));
+      // T: a valid descriptor that is not a socket (this Extension's TUN fd); only the result is recorded.
+      const notSocket = await protect(this.fd);
+      record('T-protect', `fd=tun ${notSocket}`);
+      parts.push(`T p(tun)=${notSocket}`);
       if (this.stopping) {
         throw new Error('stopped before protected attempt');
       }
@@ -599,6 +604,30 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     }
     this.tcp = parts.join(' | ').slice(0, 600);
     this.publish();
+  }
+
+  // D: the platform's own answer to protect() on a destroyed connection, as a dial racing a stop
+  // would see. The socket is settled rejected either way, so it never connects.
+  private async probeProtectAfterDestroy(connection: vpnExtension.VpnConnection,
+    endpoint: ProbeEndpoint): Promise<void> {
+    let outcome = 'NOT RUN';
+    try {
+      const id = nativeProbe.tcpProbePrepare(endpoint.address, endpoint.port,
+        util.generateRandomUUID(true).toLowerCase());
+      try {
+        await connection.protect(nativeProbe.tcpProbeDescriptor(id));
+        outcome = 'resolved';
+      } catch (error) {
+        outcome = `code=${(error as BusinessError).code}`;
+      }
+      nativeProbe.tcpProbeSettle(id, 'rejected');
+      const run = parseTcpProbeResult(await nativeProbe.tcpProbeRun(id));
+      outcome += ` connect=${run.connectCalls} closed=${run.closed ? 1 : 0}`;
+    } catch (error) {
+      outcome = 'error ' + errorText(error as Error).slice(0, 60);
+    }
+    hilog.error(0x0000, 'TcpProbe', 'epoch=%{public}s D-protect-after-destroy %{public}s', this.epoch, outcome);
+    this.tcp = (this.tcp + ' | D p(after destroy)=' + outcome).slice(0, 700);
   }
 
   private tick(): void {
@@ -700,8 +729,12 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       }
       // This observation follows Native join/close, before platform destroy.
       const before = this.inspectFd();
+      const destroyed = this.connection;
       if (this.connection) {
         await this.connection.destroy();
+      }
+      if (destroyed && this.endpoint && nativeProbe.getProbeMode() !== 'singbox') {
+        await this.probeProtectAfterDestroy(destroyed, this.endpoint);
       }
       // A successful Promise is recorded separately from actual fd/system observations.
       const after = this.inspectFd();
@@ -714,6 +747,8 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         // A still-open/reused fd or unknown fcntl error cannot prove resource release.
         this.phase = 'cleanup-unconfirmed';
       }
+      hilog.error(0x0000, 'VpnCycle', 'cleaned pid=%{public}d phase=%{public}s stats=%{public}s', process.pid,
+        this.phase, nativeProbe.processStats());
     } catch (error) {
       this.phase = 'failed';
       this.detail = 'stop/destroy failed; resource state UNKNOWN: ' + errorText(error as Error);

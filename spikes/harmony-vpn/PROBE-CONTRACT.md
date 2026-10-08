@@ -61,7 +61,7 @@
 | `tcpProbeRun(id): Promise<string>` | 仅 `protected`/`unprotected` 连接、发送标识并核对精确回显（3秒截止）；`rejected` 或未结算直接关闭，connect 计数为0。结果 JSON v1 恰9字段 |
 | `tcpProbeUnusedFd(): number` | 观测时未打开的描述符号（1000–4095），供无效描述符对照 |
 
-Extension 在创建 VPN 后顺序执行 X（未保护到 `192.0.2.1`）、U（未保护到端点）、N（`protect(-1)` 与未打开描述符，随后 rejected）、P（`protect` resolve 后才 protected），最后读取 TUN 观察；UI 的 `tcp-ui-control` 执行未保护的 UI-U/UI-X。Promise 结果只作记录；出口由端点日志、物理网卡抓包与 TUN 源端口捕获判定。停止时 Extension 先等待 TCP 序列结束再停止读线程和 destroy。局域网目的地址不受 VPN 路由约束，见 [TCP 保护证据](../../docs/evidence/2026-09-29-tcp-protect.md)。
+Extension 在创建 VPN 后顺序执行 X（未保护到 `192.0.2.1`）、U（未保护到端点）、N（`protect(-1)` 与未打开描述符，随后 rejected）、P（`protect` resolve 后才 protected），最后读取 TUN 观察；UI 的 `tcp-ui-control` 执行未保护的 UI-U/UI-X。N 之后另以 T 记录对非 socket 描述符（本 Extension 的 TUN fd）调用 `protect` 的平台返回；停止时在 `destroy` 之后以 D 对已销毁的 connection 调用 `protect`，记录平台返回。T、D 只记录结果，D 的 socket 一律结算为 `rejected`，不连接。Promise 结果只作记录；出口由端点日志、物理网卡抓包与 TUN 源端口捕获判定。停止时 Extension 先等待 TCP 序列结束再停止读线程和 destroy。局域网目的地址不受 VPN 路由约束，见 [TCP 保护证据](../../docs/evidence/2026-09-29-tcp-protect.md)。
 
 ## sing-box 会话（`singbox` 模式）
 
@@ -109,3 +109,7 @@ sing-box 日志经 `PlatformLogWriter` 写入 hilog（标签 `SingBox`），因�
 Go 观察实际回调序列、计算校验值、工作数量、GC/内存统计、停止后的静默及再次启动；进程级线程/RSS 仅作外部旁证，Go runtime 保留线程不直接等于会话泄漏。VPN 观察授权、生命周期、系统服务/TUN 状态与清理结果；本地回送还须对照发送结果、Native 读写/拒绝计数、停止后线程及副本关闭、原 fd 与系统接口状态。日志按实验包过滤并脱敏。主机替代 fd/poll 测试不证明目标 TUN 或目标 `eventfd` 的行为，单次本地 UDP 往返也不证明 TCP、外部出口保护或代理流量。
 
 构建和设备结果记录在所属任务及设备证据中；此接口约定本身不代表实现或真机验收通过。
+
+## 重复启停观察
+
+`processStats(): string` 返回调用进程 `/proc/self` 的 `{version, fds, threads}`（不可读时为 -1；计数含读取时打开的目录描述符），仅供测试。UI 状态行以 `uiStats=` 携带 UI 进程读数；Extension 在 sing-box 启动完成与清理结束时以 hilog 标签 `VpnCycle` 记录 `running`/`cleaned` 及读数。外部 `hdc shell` 不能读取应用进程的 fd 目录，线程数与 RSS 可从外部读取。

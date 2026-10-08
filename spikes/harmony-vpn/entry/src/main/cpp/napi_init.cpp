@@ -5,6 +5,8 @@
 #include "singbox_session.h"
 #include "control_server.h"
 #include <cstdint>
+#include <dirent.h>
+#include <string>
 #include <limits>
 #include "napi/native_api.h"
 #include "vpn_fd.h"
@@ -14,6 +16,38 @@
 #endif
 
 namespace {
+// Entries in a /proc/self directory, excluding "." and ".."; -1 when it cannot be read.
+int64_t CountEntries(const char *path)
+{
+    DIR *dir = opendir(path);
+    if (dir == nullptr) {
+        return -1;
+    }
+    int64_t count = 0;
+    while (const dirent *entry = readdir(dir)) {
+        const std::string name = entry->d_name;
+        if (name != "." && name != "..") {
+            ++count;
+        }
+    }
+    closedir(dir);
+    return count;
+}
+
+// Test-only resource observation for repeated start/stop runs. The fd count includes the
+// descriptor opendir holds while counting.
+napi_value ProcessStats(napi_env env, napi_callback_info)
+{
+    const std::string json = "{\"version\":1,\"fds\":" + std::to_string(CountEntries("/proc/self/fd")) +
+        ",\"threads\":" + std::to_string(CountEntries("/proc/self/task")) + "}";
+    napi_value result = nullptr;
+    if (napi_create_string_utf8(env, json.c_str(), json.size(), &result) != napi_ok) {
+        napi_throw_error(env, "NATIVE_RESULT_CREATE", "Cannot create process stats");
+        return nullptr;
+    }
+    return result;
+}
+
 napi_value GetProbeMode(napi_env env, napi_callback_info)
 {
 #if PP_GO_PROBE_ENABLED
@@ -135,6 +169,7 @@ napi_value Init(napi_env env, napi_value exports)
         {"inspectVpnFd", nullptr, InspectVpnFd, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"peerCredentials", nullptr, PeerCredentials, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"killSelf", nullptr, KillSelf, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"processStats", nullptr, ProcessStats, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"shutdownSocket", nullptr, ShutdownSocket, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"stuckClientOpen", nullptr, StuckClientOpen, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"stuckClientClose", nullptr, StuckClientClose, nullptr, nullptr, nullptr, napi_default, nullptr}

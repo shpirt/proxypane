@@ -578,7 +578,8 @@ class ProbeController {
 
   private statusText(): string {
     return `UI pid=${process.pid}; attempt=${this.epoch ? 'active' : 'none'}; authorization=${this.authorization}; ` +
-      `tcpEndpoint=${this.endpoint ? 'set' : 'none'}; proxyOutbound=${this.outbound ? 'set' : 'none'}; control=${this.control ? 'on' : 'off'}\n` +
+      `tcpEndpoint=${this.endpoint ? 'set' : 'none'}; proxyOutbound=${this.outbound ? 'set' : 'none'}; control=${this.control ? 'on' : 'off'}; ` +
+      `uiStats=${nativeProbe.processStats()}\n` +
       this.observation + '\n' + this.echoResult + '\n' + this.tcpResult + '\n' + this.traceResult + '\n' + this.controlResult + '\n' +
       'Sub: ' + this.client.subscriptionStats() + '\n' +
       this.events.join('\n');

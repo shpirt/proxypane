@@ -68,7 +68,14 @@ export class ControlClient {
     client.on('close', () => {
       this.drop('server closed');
     });
-    await client.connect({ address: { address: path }, timeout: 2000 });
+    try {
+      await client.connect({ address: { address: path }, timeout: 2000 });
+    } catch (error) {
+      client.off('message');
+      client.off('close');
+      await client.close().catch(() => {});
+      throw error as Error;
+    }
     this.client = client;
     const hello = await this.request('hello', undefined);
     if (!hello.ok || !hello.epoch) {
@@ -130,11 +137,7 @@ export class ControlClient {
   }
 
   async close(): Promise<void> {
-    const client = this.client;
-    this.drop('closed by client');
-    if (client) {
-      await client.close().catch(() => {});
-    }
+    await this.drop('closed by client');
   }
 
   private dispatch(line: string): void {
@@ -183,9 +186,12 @@ export class ControlClient {
     this.maxLatencyMs = Math.max(this.maxLatencyMs, latency);
   }
 
-  private drop(reason: string): void {
-    if (!this.client && this.pending.size === 0) {
-      return;
+  // Every path that loses the connection (server close, oversized frame, client close) releases the
+  // LocalSocket instance it owns; dropping only the reference leaked one descriptor per connection.
+  private drop(reason: string): Promise<void> {
+    const client = this.client;
+    if (!client && this.pending.size === 0) {
+      return Promise.resolve();
     }
     this.client = undefined;
     const pending = this.pending;
@@ -195,5 +201,11 @@ export class ControlClient {
       item.reject(new Error(reason + '; state unknown'));
     });
     this.onClosed(reason);
+    if (!client) {
+      return Promise.resolve();
+    }
+    client.off('message');
+    client.off('close');
+    return client.close().catch(() => {});
   }
 }

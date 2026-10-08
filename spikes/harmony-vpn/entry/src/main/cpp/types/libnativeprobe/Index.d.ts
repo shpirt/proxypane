@@ -79,6 +79,9 @@ export const httpProbeGet: (address: string, port: number, host: string, path: s
 /** Same-process read-only SO_PEERCRED of a connected local socket: JSON v1 {pid, uid, gid, errno}. */
 export const peerCredentials: (fd: number) => string;
 
+/** Test-only: JSON v1 {fds, threads} counted from /proc/self of the calling process; -1 if unreadable. */
+export const processStats: () => string;
+
 /** Test-only: SIGKILL the calling process; nothing after this runs. */
 export const killSelf: () => void;
 /** Test-only: shutdown(fd, SHUT_RDWR) on a borrowed socket; returns 0 or errno. Never closes. */
