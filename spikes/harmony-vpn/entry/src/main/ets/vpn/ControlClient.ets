@@ -1,9 +1,12 @@
 import { socket } from '@kit.NetworkKit';
+import { util } from '@kit.ArkTS';
 import {
   CONTROL_PROTOCOL, ControlRequest, ControlResponse, FrameReader, encodeFrame, parseResponse
 } from './ControlProtocol';
 
-const REQUEST_TIMEOUT_MS: number = 3000;
+// Deadline for every request/response pair; a timeout leaves the outcome unknown (needsResync).
+export const REQUEST_TIMEOUT_MS: number = 3000;
+const TIMED_OUT_MEMORY: number = 64;
 
 interface Pending {
   resolve: (value: ControlResponse) => void;
@@ -30,6 +33,17 @@ export class ControlClient {
   private stateEvents: number = 0;
   private maxLatencyMs: number = 0;
   private latencySumMs: number = 0;
+  // Client instance id, stable across reconnects, so the server can deduplicate retried ids.
+  readonly cid: string = util.generateRandomUUID(true);
+  // Outcome bookkeeping: ids that timed out, replies that arrived after their deadline, replies with
+  // no matching request. Any timeout or unexpected reply means the caller must resynchronize.
+  private timedOut: number[] = [];
+  timeouts: number = 0;
+  lateReplies: number = 0;
+  unexpectedReplies: number = 0;
+  needsResync: boolean = false;
+  lastStateEvent: string = '';
+  lastStateEventAt: number = 0;
 
   constructor(onClosed: (reason: string) => void) {
     this.onClosed = onClosed;
@@ -86,21 +100,37 @@ export class ControlClient {
     return hello;
   }
 
-  // epoch undefined uses the handshake epoch; tests may pass a stale one.
-  request(method: string, epoch: string | undefined): Promise<ControlResponse> {
+  // Reserves an id for a request that may be retried with the same id.
+  allocateId(): number {
+    return this.nextId++;
+  }
+
+  // epoch undefined uses the handshake epoch; tests may pass a stale one. `retryId` resends an
+  // earlier id so the server can recognise the repeat.
+  request(method: string, epoch: string | undefined, retryId?: number): Promise<ControlResponse> {
     const client = this.client;
     if (!client) {
       return Promise.reject(new Error('not connected'));
     }
-    const id = this.nextId++;
+    const id = retryId ?? this.nextId++;
+    if (this.pending.has(id)) {
+      return Promise.reject(new Error('request id already pending'));
+    }
     const request: ControlRequest = { v: CONTROL_PROTOCOL, id: id, m: method };
     if (method !== 'hello') {
       request.epoch = epoch ?? this.epoch;
+      request.cid = this.cid;
     }
     return new Promise<ControlResponse>((resolve: (value: ControlResponse) => void,
       reject: (reason: Error) => void) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        this.timeouts++;
+        this.needsResync = true;
+        this.timedOut.push(id);
+        if (this.timedOut.length > TIMED_OUT_MEMORY) {
+          this.timedOut.shift();
+        }
         reject(new Error(`${method} timed out; state unknown`));
       }, REQUEST_TIMEOUT_MS);
       this.pending.set(id, { resolve: resolve, reject: reject, timer: timer });
@@ -125,7 +155,8 @@ export class ControlClient {
     const average = this.events > 0 ? Math.round(this.latencySumMs / this.events) : 0;
     return `opening=${this.openingSeq} last=${this.lastSeq} events=${this.events} state=${this.stateEvents} ` +
       `gaps=${this.gaps} dups=${this.duplicates} unsolicited=${this.unsolicited} ` +
-      `latencyAvg=${average}ms max=${this.maxLatencyMs}ms`;
+      `latencyAvg=${average}ms max=${this.maxLatencyMs}ms; timeouts=${this.timeouts} late=${this.lateReplies} ` +
+      `unexpected=${this.unexpectedReplies} resync=${this.needsResync ? 1 : 0}`;
   }
 
   // Test-only: send bytes that are not a valid request.
@@ -149,6 +180,10 @@ export class ControlClient {
       return;
     }
     if (response.ev !== undefined && response.seq !== undefined) {
+      if (response.ev === 'state' && response.state !== undefined) {
+        this.lastStateEvent = response.state;
+        this.lastStateEventAt = Date.now();
+      }
       this.onEvent(response.ev, response.seq, response.ts ?? 0);
       return;
     }
@@ -160,6 +195,13 @@ export class ControlClient {
     } else if (response.id === 0 && !response.ok) {
       // Unsolicited server error (identity or framing) precedes its close.
       this.drop('server error: ' + (response.error ?? ''));
+    } else if (this.timedOut.indexOf(response.id) >= 0) {
+      // A reply after its deadline is never taken as the result; the caller already resynchronizes.
+      this.lateReplies++;
+    } else {
+      // No request with this id: a stop confirmation or result nobody asked for. Reject it.
+      this.unexpectedReplies++;
+      this.needsResync = true;
     }
   }
 

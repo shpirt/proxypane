@@ -1,8 +1,16 @@
 import { process } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import nativeProbe from 'libnativeprobe.so';
-import { CLOSE_TESTS, CONTROL_PROTOCOL, ControlRequest, ControlResponse, parseRequest } from './ControlProtocol';
+import {
+  CLOSE_TESTS, CONTROL_PROTOCOL, ControlRequest, ControlResponse, DEDUP_MAX_ENTRIES, DEDUP_WINDOW_MS, parseRequest
+} from './ControlProtocol';
 import { ControlHost } from './ControlServer';
+
+interface Executed {
+  m: string;
+  at: number;
+  response: ControlResponse;
+}
 
 // Control server on the Native AF_UNIX transport (control_server_engine). The
 // engine owns and closes every descriptor, checks the peer uid via SO_PEERCRED
@@ -19,6 +27,10 @@ export class NativeControlServer {
   private running: boolean = false;
   // Subscriptions: events carry seq > the opening snapshot's seq.
   private subscribers: Set<number> = new Set<number>();
+  // Dedup window for this service epoch, keyed cid:id in insertion order; evicted holds, per cid, the
+  // highest id that left the window so later repeats of it are answered "result unknown".
+  private executed: Map<string, Executed> = new Map<string, Executed>();
+  private evicted: Map<string, number> = new Map<string, number>();
   private seq: number = 0;
   private lastPhase: string = '';
   private stressTimer: number = -1;
@@ -133,6 +145,52 @@ export class NativeControlServer {
     }
   }
 
+  private prune(now: number): void {
+    for (const entry of Array.from(this.executed.entries())) {
+      if (this.executed.size <= DEDUP_MAX_ENTRIES && now - entry[1].at <= DEDUP_WINDOW_MS) {
+        break;
+      }
+      this.executed.delete(entry[0]);
+      const split = entry[0].lastIndexOf(':');
+      const cid = entry[0].slice(0, split);
+      const id = Number(entry[0].slice(split + 1));
+      this.evicted.set(cid, Math.max(this.evicted.get(cid) ?? 0, id));
+    }
+  }
+
+  // Returns true when the request was answered from the dedup window and must not execute.
+  private deduplicated(client: number, request: ControlRequest): boolean {
+    if (request.cid === undefined) {
+      return false;
+    }
+    this.prune(Date.now());
+    const previous = this.executed.get(`${request.cid}:${request.id}`);
+    if (previous) {
+      if (previous.m === request.m) {
+        this.count('dupReplayed');
+        const replay: ControlResponse = JSON.parse(JSON.stringify(previous.response)) as ControlResponse;
+        replay.dup = true;
+        this.send(client, replay);
+      } else {
+        this.count('idConflict');
+        this.send(client, this.reply(request.id, false, 'request id conflict'));
+      }
+      return true;
+    }
+    if (request.id <= (this.evicted.get(request.cid) ?? 0)) {
+      this.count('outsideWindow');
+      this.send(client, this.reply(request.id, false, 'outside dedup window; result unknown'));
+      return true;
+    }
+    return false;
+  }
+
+  private remember(request: ControlRequest, response: ControlResponse): void {
+    if (request.cid !== undefined) {
+      this.executed.set(`${request.cid}:${request.id}`, { m: request.m, at: Date.now(), response: response });
+    }
+  }
+
   private reply(id: number, ok: boolean, error?: string): ControlResponse {
     const response: ControlResponse = { v: CONTROL_PROTOCOL, id: id, ok: ok };
     if (error !== undefined) {
@@ -184,6 +242,9 @@ export class NativeControlServer {
       this.send(client, refused);
       return;
     }
+    if (this.deduplicated(client, request)) {
+      return;
+    }
     if (request.m === 'subscribe') {
       // Snapshot and registration in one ArkTS turn: no event can fall between them.
       this.subscribers.add(client);
@@ -197,7 +258,16 @@ export class NativeControlServer {
       this.stopStress();
       response.state = 'stress stopped';
     } else if (request.m === 'stop') {
+      this.count('stopExecuted');
       response.state = this.host.requestStop() ? 'stop accepted' : 'already stopping';
+    } else if (request.m === 'slow-snapshot') {
+      // Fault injection: answer after the client's deadline; the late reply must not count as success.
+      this.remember(request, response);
+      setTimeout(() => {
+        response.state = this.host.snapshot();
+        this.send(client, response);
+      }, 4500);
+      return;
     } else if (CLOSE_TESTS.indexOf(request.m) >= 0) {
       // Same server-side close variants as the ArkTS study; here the engine closes the fd itself.
       this.closeTestMs = Date.now() - this.startedAt;
@@ -225,6 +295,7 @@ export class NativeControlServer {
     } else {
       response.state = this.host.snapshot();
     }
+    this.remember(request, response);
     this.send(client, response);
   }
 }

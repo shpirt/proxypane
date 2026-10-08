@@ -377,7 +377,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         const value: ControlSnapshot = {
           phase: this.phase, hasTun: this.fd >= 0, stopping: this.stopping, pid: process.pid,
           uptimeMs: Date.now() - this.tunStartedAt, detail: this.detail.slice(0, 100),
-          server: this.controlServer ? this.controlServer.stats().slice(0, 200) : '',
+          server: this.controlServer ? this.controlServer.stats().slice(0, 400) : '',
           box: this.boxRunning ? nativeProbe.boxSnapshot().slice(0, 340) : ''
         };
         return JSON.stringify(value);

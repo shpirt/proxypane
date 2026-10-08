@@ -7,11 +7,20 @@ export const CONTROL_SOCKET: string = 'vpn-control.sock';
 export const MAX_FRAME_BYTES: number = 2048;
 export const MAX_CONNECTIONS: number = 4;
 
+// Requests after hello carry the client instance id `cid` (stable across reconnects). The server
+// deduplicates by cid:id within one service epoch for DEDUP_WINDOW_MS / DEDUP_MAX_ENTRIES: a repeat with
+// the same method replays the stored response (dup: true) without executing again, the same id with
+// another method is refused as a conflict, and an id older than the retained window is answered
+// "result unknown". There is no exactly-once promise.
+export const DEDUP_WINDOW_MS: number = 30000;
+export const DEDUP_MAX_ENTRIES: number = 64;
+
 export interface ControlRequest {
   v: number;
   id: number;
   m: string;
   epoch?: string;
+  cid?: string;
 }
 
 export interface ControlResponse {
@@ -28,6 +37,8 @@ export interface ControlResponse {
   seq?: number;
   ev?: string;
   ts?: number;
+  // Set when the response is a replay of an already executed request.
+  dup?: boolean;
 }
 
 // 'kill' is a spike-only fault injection (SIGKILL the service after replying).
@@ -35,8 +46,9 @@ export interface ControlResponse {
 export const CLOSE_TESTS: string[] = ['close-reply', 'close-now', 'close-delay', 'close-shutdown'];
 // 'subscribe' returns an opening snapshot with seq S; later events carry seq > S.
 // 'stress-start'/'stress-stop' are spike-only event floods for backpressure tests.
+// 'slow-snapshot' is a spike-only fault injection: the reply is delayed past the client deadline.
 const METHODS: string[] = ['hello', 'snapshot', 'stop', 'kill', 'close-reply', 'close-now', 'close-delay',
-  'close-shutdown', 'subscribe', 'stress-start', 'stress-stop'];
+  'close-shutdown', 'subscribe', 'stress-start', 'stress-stop', 'slow-snapshot'];
 
 function isEpoch(value: string | undefined): boolean {
   return typeof value === 'string' &&
@@ -76,7 +88,8 @@ export function parseRequest(line: string): ControlRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value) || value.v !== CONTROL_PROTOCOL ||
     typeof value.id !== 'number' || !Number.isSafeInteger(value.id) || value.id < 1 ||
     typeof value.m !== 'string' || METHODS.indexOf(value.m) < 0 ||
-    (value.m !== 'hello' && !isEpoch(value.epoch)) || (value.m === 'hello' && value.epoch !== undefined)) {
+    (value.m !== 'hello' && !isEpoch(value.epoch)) || (value.m === 'hello' && value.epoch !== undefined) ||
+    (value.cid !== undefined && !isEpoch(value.cid))) {
     throw new Error('invalid control request');
   }
   return value;
@@ -92,7 +105,8 @@ export function parseResponse(line: string): ControlResponse {
     (value.seq !== undefined && (typeof value.seq !== 'number' || !Number.isSafeInteger(value.seq) || value.seq < 0)) ||
     (value.ev !== undefined && value.ev !== 'state' && value.ev !== 'tick') ||
     (value.ts !== undefined && (typeof value.ts !== 'number' || !Number.isSafeInteger(value.ts))) ||
-    (value.ev !== undefined && (value.id !== 0 || value.seq === undefined))) {
+    (value.ev !== undefined && (value.id !== 0 || value.seq === undefined)) ||
+    (value.dup !== undefined && typeof value.dup !== 'boolean')) {
     throw new Error('invalid control response');
   }
   return value;

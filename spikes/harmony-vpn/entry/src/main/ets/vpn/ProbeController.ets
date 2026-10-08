@@ -1,7 +1,7 @@
 import nativeProbe from 'libnativeprobe.so';
 import { parseTunEcho, parseTunEchoResult } from './TunEchoProbe';
 import { ControlClient } from './ControlClient';
-import { CONTROL_SOCKET, ControlResponse } from './ControlProtocol';
+import { CONTROL_SOCKET, ControlResponse, DEDUP_MAX_ENTRIES } from './ControlProtocol';
 import {
   DIRECT_TRACE_ADDRESS, PROXY_TRACE_ADDRESS, RESERVED_ADDRESS, fakeDnsNames, parseEndpoint, parseOutbound,
   parseTcpProbeResult
@@ -137,6 +137,120 @@ class ProbeController {
     await this.controlRun('bad-frame', async (): Promise<string> => {
       await this.client.sendRaw('{"v":1,"id":7,"m":"reboot"}\n');
       return 'bad frame sent; expecting server error and close';
+    });
+  }
+
+  // M1-004 reconnect bound: 100 close/connect/hello/snapshot rounds against the same service, with this
+  // process's descriptor and thread counts before and after. Leaves the channel connected.
+  async controlReconnects(pauseMs: number): Promise<void> {
+    await this.controlRun(`reconnect100 pause=${pauseMs}`, async (): Promise<string> => {
+      const path = this.directory + '/' + CONTROL_SOCKET;
+      const before = nativeProbe.processStats();
+      let failures = 0;
+      let maxMs = 0;
+      let firstError = '';
+      const epochs = new Set<string>();
+      const trace: string[] = [];
+      for (let round = 0; round < 100; round++) {
+        if (round % 10 === 0) {
+          trace.push(`${round}:${(nativeProbe.processStats().match(/"threads":(-?\d+)/) ?? ['', '?'])[1]}`);
+        }
+        if (pauseMs > 0) {
+          await new Promise<void>((resolve: () => void) => { setTimeout(resolve, pauseMs); });
+        }
+        const started = Date.now();
+        try {
+          await this.client.close();
+          const hello = await this.client.connect(path);
+          epochs.add(hello.epoch ?? '');
+          const snapshot = await this.client.request('snapshot', undefined);
+          if (!snapshot.ok) {
+            throw new Error('snapshot refused: ' + (snapshot.error ?? ''));
+          }
+        } catch (error) {
+          failures++;
+          firstError = firstError || errorText(error as Error).slice(0, 60);
+        }
+        maxMs = Math.max(maxMs, Date.now() - started);
+      }
+      const server = await this.client.request('snapshot', undefined);
+      const stats = (server.state ?? '').match(/accepted=\d+|closed=\d+/g) ?? [];
+      return `rounds=100 failures=${failures} maxMs=${maxMs} epochs=${epochs.size} threads ${trace.join(' ')} ` +
+        `before=${before} ` +
+        `after=${nativeProbe.processStats()} server ${stats.join(' ')}${firstError ? ' first=' + firstError : ''}`;
+    });
+  }
+
+  // M1-004 command semantics on a running control-mode session; ends by stopping the VPN.
+  // Measures deadlines, then exercises timeout + late reply, id conflict, the dedup window edge
+  // and a duplicated stop, and times stop acceptance to the terminal state event.
+  async controlSemantics(): Promise<void> {
+    await this.controlRun('semantics', async (): Promise<string> => {
+      const client = this.client;
+      if (!client.connected) {
+        await client.connect(this.directory + '/' + CONTROL_SOCKET);
+      }
+      await client.subscribe();
+      const parts: string[] = [];
+      // Each stage is logged as it completes so a failure later keeps the earlier results.
+      const stage = (text: string): void => {
+        parts.push(text);
+        hilog.error(0x0000, 'VpnControl', 'semantics stage %{public}s', text);
+      };
+      const timed = async (method: string, count: number): Promise<string> => {
+        const samples: number[] = [];
+        for (let i = 0; i < count; i++) {
+          const started = Date.now();
+          await client.request(method, undefined);
+          samples.push(Date.now() - started);
+        }
+        samples.sort((a: number, b: number) => a - b);
+        return `${method} n=${count} min=${samples[0]} p50=${samples[Math.floor(count / 2)]} max=${samples[count - 1]}ms`;
+      };
+      stage(await timed('snapshot', 30));
+      stage(await timed('hello', 10));
+      // Timeout: the server answers after the deadline; the late reply must not resolve anything.
+      let slow = 'resolved (UNEXPECTED)';
+      try {
+        await client.request('slow-snapshot', undefined);
+      } catch (error) {
+        slow = errorText(error as Error).slice(0, 40);
+      }
+      await new Promise<void>((resolve: () => void) => { setTimeout(resolve, 2500); });
+      stage(`slow: ${slow}; late=${client.lateReplies} resync=${client.needsResync ? 1 : 0}`);
+      const resynced = await client.request('snapshot', undefined);
+      client.needsResync = !resynced.ok;
+      // Conflict: an id already used for snapshot cannot be reused for stop.
+      const conflictId = client.allocateId();
+      await client.request('snapshot', undefined, conflictId);
+      const conflict = await client.request('stop', undefined, conflictId);
+      const alive = await client.request('snapshot', undefined);
+      stage(`conflict: ${conflict.ok ? 'ok (UNEXPECTED)' : conflict.error} alive=${alive.ok ? 1 : 0}`);
+      // Window edge: push more than the retained entries, then repeat the oldest id.
+      const oldId = client.allocateId();
+      await client.request('snapshot', undefined, oldId);
+      for (let i = 0; i < DEDUP_MAX_ENTRIES + 4; i++) {
+        await client.request('snapshot', undefined);
+      }
+      const outside = await client.request('snapshot', undefined, oldId);
+      stage(`window: ${outside.ok ? (outside.dup ? 'dup' : 'ok') + ' (UNEXPECTED)' : outside.error}`);
+      // Duplicate stop: the second send replays the first result without executing again.
+      const stopId = client.allocateId();
+      const stopStarted = Date.now();
+      const first = await client.request('stop', undefined, stopId);
+      const second = await client.request('stop', undefined, stopId);
+      stage(`stop: ${first.state} dup=${second.dup === true ? 1 : 0} same=${second.state === first.state ? 1 : 0}`);
+      // Counters are read before the Extension ends; its control socket goes away with it.
+      const during = await client.request('snapshot', undefined);
+      const counters = (during.state ?? '').match(/(stopExecuted|dupReplayed|idConflict|outsideWindow)=\d+/g) ?? [];
+      stage(`server ${counters.join(' ')}`);
+      while (Date.now() - stopStarted < 15000 && !/^(stopped|failed|cleanup-unconfirmed)/.test(client.lastStateEvent)) {
+        await new Promise<void>((resolve: () => void) => { setTimeout(resolve, 50); });
+      }
+      stage(`terminal=${client.lastStateEvent.slice(0, 20) || 'NONE'} after ` +
+        `${client.lastStateEventAt ? client.lastStateEventAt - stopStarted : -1}ms`);
+      stage(`client ${client.subscriptionStats().split('; ')[1] ?? ''}`);
+      return parts.join(' | ');
     });
   }
 
