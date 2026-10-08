@@ -1,6 +1,6 @@
 # M1-002：Go 桥接与 sing-box 最小流量
 
-- 状态：in_progress（桥接回归、sing-box 编译、配置检查加载、受控 direct 与 VLESS 代理数据路径已交付；UDP/DNS、失败注入与运行时矩阵尚未验证）
+- 状态：in_progress（桥接回归、sing-box 编译与可复现构建、direct/VLESS/Shadowsocks 代理、TCP 保护失败注入、UDP/DNS 引导、rule-set/urltest/DoH 保护覆盖已交付；内核层按 [ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md) 只验证常见行为；运行时压力、100 次启停与性能基线未验证）
 - 负责人：内核验证负责人；评审：独立技术审查
 - 依赖：官方 Native SDK、固定 Go 移植工具链与 sing-box 源码供编译实验；真机桥接使用已有签名宿主；VPN 数据路径集成另依赖 [M1-001](M1-001-vpn-spike.md) 的 fd/保护实测契约
 - 关联：[内核研究](../research/core-feasibility.md)、[架构](../architecture.md)、[当前家族与配置决策](../decisions/0003-clash-family-compatibility.md)
@@ -40,7 +40,7 @@
 - [x] 可从记录的源码与工具链重复产生可装机 Native 产物，版本/校验和完整（限 macOS arm64 构建主机与 Native SDK 26.0.0.105）。见[可复现构建证据](../evidence/2026-10-08-repro-build.md)。
 - [ ] 真机 Go 调用、跨线程回调、生命周期与内存压力测试通过；错误路径有清理证据。
 - [ ] 系统 VPN TUN 与实际 sing-box 串通，TCP/UDP/DNS 出口可观察；不支持网络栈明确拒绝或阻断绕过。
-- [ ] 所有运行时出站连接均被选定的出口保护策略覆盖，包括DNS bootstrap、探测及远程资源；进程作用域与服务epoch有证据。
+- [ ] 所有运行时出站连接均被选定的出口保护策略覆盖，包括DNS bootstrap、探测及远程资源；进程作用域与服务epoch有证据。部分满足（2026-10-08）：IPv4 下内核拨号、UDP、UDP DNS 与 DoH 引导、rule-set 下载、urltest 探测已覆盖，见[保护覆盖证据](../evidence/2026-10-08-protect-coverage.md)；按 ADR 0005 第 3 项，其余内核协议与传输只记录范围，IPv6 与服务 epoch 属平台项待验证。
 - [ ] 100 次启停、切网、后台实验无未解释的 fd/内存增长、回流或假连接。
 - [ ] 源码、补丁、依赖和授权材料可追溯；明确正式集成的维护成本。
 - [ ] M1 结论与性能基线记录；不能只以主机单测或 fake adapter 判定通过。
@@ -134,4 +134,4 @@
 
 已确认的限制：研究中的 OHOS Go 1.24.5 快照不满足当前 sing-box 候选的根模块版本要求；1.26 移植候选已支持上述最小库和编译实验。不同候选包含不同运行时和签名补丁，维护主体、发布状态及未修复问题清单仍待核验。长期内存压力、目标启动失败、多环境与环境退出仍未验证，单次配置检查成功不代表实例 Start、真实平台回调、资源关闭或代理数据路径可用。
 
-受控 direct 与 VLESS 代理数据路径已在平板通过。保护拒绝/超时/晚到已验证不外发，DNS 引导与 UDP 已验证。rule-set 下载、urltest 与 DoH 的逐 socket 保护覆盖已验证，`protectProcessNet` 已排除。下一步：拨号进行中停止 sing-box、应用 DNS 劫持/VPN DNS、IPv6 策略，以及 `cache.db` 的位置与清理归属；依赖许可清单/SBOM；跟踪 OHOS Go 移植补丁在官方仓库的合入（[维护状态](../research/core-feasibility.md#维护状态核验2026-10-08)）；随后采样启动、吞吐与内存基线。M1-004 的最小 IPC 链按自身依赖继续。100次目标启停、后台、切网及完整运行时矩阵仍保留，M1 整体 Go 结论保持未通过。
+受控 direct 与 VLESS 代理数据路径已在平板通过。保护拒绝/超时/晚到已验证不外发，DNS 引导与 UDP 已验证。rule-set 下载、urltest 与 DoH 的逐 socket 保护覆盖已验证，`protectProcessNet` 已排除。下一步：拨号进行中停止 sing-box、应用 DNS 劫持/VPN DNS、IPv6 策略，以及 `cache.db` 的位置与清理归属；依赖许可清单/SBOM；跟踪 OHOS Go 移植补丁在官方仓库的合入（[维护状态](../research/core-feasibility.md#维护状态核验2026-10-08)）；随后采样启动、吞吐与内存基线。M1-004 的最小 IPC 链按自身依赖继续。100次目标启停、后台、切网及完整运行时矩阵仍保留；M1 整体结论待平台项完成后复核。

@@ -83,7 +83,7 @@ Clash API 兼容矩阵记录方法/路径、参数、响应字段、错误语义
 
 `operation` 包含预先分配的 ID、取消信号和 deadline。取消完成必须意味着未交付资源已释放；如取消与启动成功竞争，由协调器负责立即 stop 晚到 handle。超时触发同一清理流程，清理未确认前禁止下一次启动。
 
-`platform ready` 指授权、平台VPN对象、底层网络与选定策略的执行入口已就绪，不代表TUN或内核已启动。start内部按M1核验的次序创建TUN与建立出口保护：process模式必须等待进程保护完成，socket模式必须装好拨号前回调，然后才允许内核联网。进程保护与TUN创建的先后不能由尚未验证的SDK描述推定；任一步失败都纳入同一操作的逆序清理。
+`platform ready` 指授权、平台VPN对象、底层网络与选定策略的执行入口已就绪，不代表TUN或内核已启动。start内部先创建TUN，再装好逐 socket 的拨号前保护回调，然后才允许内核联网（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）；任一步失败都纳入同一操作的逆序清理。
 
 配置更新首版采用校验后受控停止/重启，禁止 UI 直接调用内核 reload。候选启动失败时仅在旧会话彻底释放后尝试一次恢复上一有效配置；两者均失败则明确断开。新旧配置的就绪判定、错误和选中状态必须原子更新。
 
@@ -94,15 +94,15 @@ Clash API 兼容矩阵记录方法/路径、参数、响应字段、错误语义
 | `TunnelPlan` | VPN 地址、路由、DNS、MTU、IPv4/IPv6 策略的中立描述；平台无法兑现即拒绝启动 |
 | `openTun(plan)` | 在 Extension 内通过已授权平台 API 获取 fd；只允许当前 session 调用，禁止内核自行打开 `/dev/net/tun` |
 | TUN fd | 平台持有原 fd；适配器借用并为实际读写者取得独立副本；逐项记录 dup/close 的所有者，上游已 dup 的实现不得再无意重复 |
-| 出口保护策略 | 每个会话启动前选择已验证的 process 或 socket 模式；所有内核 TCP/UDP、DNS、资源获取、探测和节点连接都必须在发送前排除 VPN 捕获，失败不联网 |
-| `protectSocket(fd)` | socket 模式在 connect/send 前等待平台成功；失败关闭 socket。process 模式只有在作用域与生命周期已证实覆盖该连接时才可省去逐 socket 调用 |
+| 出口保护策略 | 逐 socket `protect`（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）；内核 TCP/UDP、DNS、资源获取、探测和节点连接都必须在发送前经保护回调，失败不联网 |
+| `protectSocket(fd)` | 在 connect/send 前等待平台成功；失败关闭 socket。不使用 `protectProcessNet`，其不覆盖同进程 Native socket |
 | 出站 socket | fd 保持有效直到保护完成；取消/超时必须等待或解除正在执行的保护操作，避免 fd 复用后误保护其他连接 |
 | `watchNetwork()` | 只返回底层网络变化；不把 VPN 自身当默认出口，按 generation 丢弃旧事件 |
 | `paths` / 密钥 | 由宿主传入当前配置会话目录与必要资源；拒绝绝对/越界路径。这是受控配置策略，同进程原生内核不具备独立 OS 沙箱隔离 |
 
 同步原生回调与 ArkTS 异步 protect 的桥接是首阶段重点：Native 工作线程可等待有界完成，ArkTS/事件线程不得同步阻塞等待同一个回调；禁止跨线程直接调用持有的 ArkTS 对象。不同内核的 runtime/异步调度器单独适配。等待失败必须终止该连接。回调取消、超时和晚到的结果必须和 fd 生命周期一起验收。
 
-优先验证 API 22 起的 protectProcessNet 能否简化这条桥接；其实际 PID/UID 范围、已有/新 socket、切网及终止后的有效期不能仅由 Promise 成功推断。公开声明未提供配对 unprotect，不虚构撤销操作。若影响 UI 订阅出口或生命周期不可控，则会话采用已验证的 socket 模式，不能静默无保护降级。
+API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，不用于这条桥接（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）。保护失败与内核连接回流 TUN 须写入诊断日志，便于定位用户反馈。
 
 应用控制面的订阅下载由独立 HTTPS 下载器负责：未连接时使用系统网络；已连接时按当前 VPN 路由获取，连接期间 VPN 断开则取消此次更新，由用户重试，不能静默改走直连。该路径不调用内核出口保护接口，进程保护也不得未经验证改变其出口。内核运行时的 provider/规则获取走受控资源接口并由当前出口保护策略覆盖；资源必须预先校验引用，不能由 validate/prepare 偷偷联网。需预取的启动资源在独立、显式、可取消的下载阶段准备完成后再 prepare。
 

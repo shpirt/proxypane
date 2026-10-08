@@ -1,6 +1,6 @@
 # M1-001：HarmonyOS 7 / API 26 VPN 真机验证
 
-- 状态：in_progress（TUN、逐 socket 保护与注入失败不外发（IPv4 TCP）、entry/Extension 死亡语义已证实；首次授权/撤销、长时间后台与熄屏/切网、保护策略最终选择待验证）
+- 状态：in_progress（TUN、逐 socket 保护与注入失败不外发（IPv4 TCP）、entry/Extension 死亡语义已证实；出口保护选定逐 socket（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)）；首次授权/撤销、重复启停、长时间后台与熄屏/切网、IPv6 待验证）
 - 负责人：平台验证负责人；评审：独立技术审查
 - 依赖：官方 API 26 SDK/DevEco、可安装测试包的签名、HarmonyOS 7.0 / API 26 手机、测试网络/端点
 - 关联：[架构](../architecture.md)、[平台研究](../research/platform-feasibility.md)、[路线图](../roadmap.md)
