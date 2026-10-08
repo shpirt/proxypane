@@ -37,7 +37,7 @@
 
 ## 验收
 
-- [ ] 可从记录的源码与工具链重复产生可装机 Native 产物，版本/校验和完整。
+- [x] 可从记录的源码与工具链重复产生可装机 Native 产物，版本/校验和完整（限 macOS arm64 构建主机与 Native SDK 26.0.0.105）。见[可复现构建证据](../evidence/2026-10-08-repro-build.md)。
 - [ ] 真机 Go 调用、跨线程回调、生命周期与内存压力测试通过；错误路径有清理证据。
 - [ ] 系统 VPN TUN 与实际 sing-box 串通，TCP/UDP/DNS 出口可观察；不支持网络栈明确拒绝或阻断绕过。
 - [ ] 所有运行时出站连接均被选定的出口保护策略覆盖，包括DNS bootstrap、探测及远程资源；进程作用域与服务epoch有证据。
@@ -116,6 +116,8 @@
 
 2026-10-08 在平板验证内核自身出站的保护覆盖，见 [保护覆盖证据](../evidence/2026-10-08-protect-coverage.md)：远程 rule-set 下载、urltest 探测（direct 与经代理）及 DoH 引导均在 connect 前经逐 socket 保护并实际到达公网端点；注入保护拒绝时 rule-set 下载失败使 sing-box 启动失败，端点无请求。对照 `protectProcessNet`（`create` 前或后调用）均 resolve，但同进程 Go socket 仍回流进入 TUN，不能作为出口保护；出口保护选定逐 socket 模式。另发现 libbox 在 `filesDir` 写入 `cache.db` 并跨会话复用 rule-set。
 
+同日以 `spikes/sing-box/build_box.py` 验证可复现构建，见[可复现构建证据](../evidence/2026-10-08-repro-build.md)：以不同 bootstrap 版本重建的 OHOS Go 工具链逐字节相同；既有产物 `57ad86dd…` 除两个构建标识节外逐字节重现；加入 `-buildid=` 的新定版 `d128cca5…` 在两个工作目录逐字节一致，并在平板完成代理/直连的 HTTP 与 UDP DNS 冒烟。
+
 ## 数据路径接入准备（2026-09-27 调研，已部分实施）
 
 2026-09-27 只读核对本地固定 `c82b9b8dc92e1495968a1e0835644e4ad6fc303b` 导出及其锁定依赖。以下是下一实验的候选接入条件，`Start`、平台适配和流量均为 `NOT RUN`；不冻结公共 ABI，也不改变当前 M1-001 本地回送实验或总验收。
@@ -132,4 +134,4 @@
 
 已确认的限制：研究中的 OHOS Go 1.24.5 快照不满足当前 sing-box 候选的根模块版本要求；1.26 移植候选已支持上述最小库和编译实验。不同候选包含不同运行时和签名补丁，维护主体、发布状态及未修复问题清单仍待核验。长期内存压力、目标启动失败、多环境与环境退出仍未验证，单次配置检查成功不代表实例 Start、真实平台回调、资源关闭或代理数据路径可用。
 
-受控 direct 与 VLESS 代理数据路径已在平板通过。保护拒绝/超时/晚到已验证不外发，DNS 引导与 UDP 已验证。rule-set 下载、urltest 与 DoH 的逐 socket 保护覆盖已验证，`protectProcessNet` 已排除。下一步：拨号进行中停止 sing-box、应用 DNS 劫持/VPN DNS、IPv6 策略，以及 `cache.db` 的位置与清理归属；随后采样启动、吞吐与内存基线。M1-004 的最小 IPC 链按自身依赖继续。100次目标启停、后台、切网及完整运行时矩阵仍保留，M1 整体 Go 结论保持未通过。
+受控 direct 与 VLESS 代理数据路径已在平板通过。保护拒绝/超时/晚到已验证不外发，DNS 引导与 UDP 已验证。rule-set 下载、urltest 与 DoH 的逐 socket 保护覆盖已验证，`protectProcessNet` 已排除。下一步：拨号进行中停止 sing-box、应用 DNS 劫持/VPN DNS、IPv6 策略，以及 `cache.db` 的位置与清理归属；依赖许可清单/SBOM 与 OHOS Go 移植维护状态；随后采样启动、吞吐与内存基线。M1-004 的最小 IPC 链按自身依赖继续。100次目标启停、后台、切网及完整运行时矩阵仍保留，M1 整体 Go 结论保持未通过。
