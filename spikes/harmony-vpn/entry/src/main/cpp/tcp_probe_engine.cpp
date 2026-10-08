@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstring>
 #include <fcntl.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sstream>
@@ -391,6 +392,37 @@ int UnusedDescriptor() {
     if (fcntl(fd, F_GETFD) == -1 && errno == EBADF) return fd;
   }
   return -1;
+}
+
+std::string Resolve(const std::string &name) {
+  const auto result = [](bool ok, int addresses, const std::string &first, int gai, long long ms,
+                         const std::string &error) {
+    std::ostringstream out;
+    out << "{\"version\":1,\"ok\":" << (ok ? "true" : "false") << ",\"addresses\":" << addresses
+        << ",\"first\":\"" << first << "\",\"gai\":" << gai << ",\"ms\":" << ms << ",\"error\":\""
+        << error.substr(0, 120) << "\"}";
+    return out.str();
+  };
+  if (!SafeToken(name, 63, ".-") || name.front() == '.' || name.back() == '.')
+    return result(false, 0, "", 0, 0, "Invalid name");
+  addrinfo hints{};
+  hints.ai_family = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  addrinfo *list = nullptr;
+  const auto started = std::chrono::steady_clock::now();
+  const int code = getaddrinfo(name.c_str(), nullptr, &hints, &list);
+  const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - started).count();
+  if (code != 0) return result(false, 0, "", code, ms, gai_strerror(code));
+  int count = 0;
+  char first[INET_ADDRSTRLEN] = {0};
+  for (const addrinfo *entry = list; entry; entry = entry->ai_next) {
+    if (entry->ai_family != AF_INET) continue;
+    if (count++ == 0)
+      inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in *>(entry->ai_addr)->sin_addr, first, sizeof(first));
+  }
+  freeaddrinfo(list);
+  return result(count > 0, count, first, 0, ms, "");
 }
 
 } // namespace pp::tcp

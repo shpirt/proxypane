@@ -1,6 +1,6 @@
 # M1-001：HarmonyOS 7 / API 26 VPN 真机验证
 
-- 状态：in_progress（TUN、逐 socket 保护与注入失败不外发（IPv4 TCP）、entry/Extension 死亡语义、重复启停无残留、平台 `protect` 返回语义已证实；出口保护选定逐 socket（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)）；首次授权/撤销、长时间后台与熄屏/切网、IPv6、VPN DNS 待验证）
+- 状态：in_progress（TUN、逐 socket 保护与注入失败不外发（IPv4 TCP）、entry/Extension 死亡语义、重复启停无残留、平台 `protect` 返回语义已证实；出口保护选定逐 socket（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)）；VPN DNS 回退行为已证实；首次授权/撤销、长时间后台与熄屏/切网、IPv6 待验证）
 - 负责人：平台验证负责人；评审：独立技术审查
 - 依赖：官方 API 26 SDK/DevEco、可安装测试包的签名、HarmonyOS 7.0 / API 26 手机、测试网络/端点
 - 关联：[架构](../architecture.md)、[平台研究](../research/platform-feasibility.md)、[路线图](../roadmap.md)
@@ -129,6 +129,8 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 2026-09-29 在同一平板实施受控 IPv4 TCP 对照（Native 探针 `tcpProbe*` 与按端口的 TUN 观察，见[探针约定](../../spikes/harmony-vpn/PROBE-CONTRACT.md#受控-ipv4-tcp-保护对照)）。局域网端点的两轮因内网路由优先于 VPN `/32` 路由而观测不足；改用公网测试服务器后，Extension 与 UI 进程的4项未保护对照全部进入 TUN、未到达服务器，Extension 内 Native socket 经 `protect` resolve 后连接则到达公网端点并精确回显、TUN 零捕获。`protect` 对无效描述符返回 `2203004`，拒绝路径 connect 计数为0。本实验在 VPN 创建后保护新 socket，与上文草案的创建前顺序不同；结论只覆盖 Wi-Fi、IPv4 TCP 与该时序；平板结果按[设备类型规则](../evidence-rules.md#记录格式)无需在手机重复。详见 [TCP 保护证据](../evidence/2026-09-29-tcp-protect.md)。
 
 2026-10-09 在平板完成 91 轮控制模式启停（另加修复后 16 轮），无 VPN、TUN 或 Extension 残留；发现并修复控制客户端未关闭 `LocalSocket` 实例的描述符遗留。平台 `protect` 仅对无效描述符号返回 `2203004`，对非 socket 描述符与已销毁的 connection 仍 resolve。见[重复启停证据](../evidence/2026-10-09-repeat-cycles.md)。
+
+同日验证 VPN DNS，见 [VPN DNS 证据](../evidence/2026-10-09-vpn-dns.md)：未设置 `dnsAddresses` 时应用系统解析不经隧道；设置后 VPN DNS 的肯定答复被采用，但 NXDOMAIN、SERVFAIL、REFUSED 或无应答时系统解析器改用 VPN 之外的 DNS（ArkTS 与 Native 一致）。
 
 ## 风险、阻塞与下一步
 

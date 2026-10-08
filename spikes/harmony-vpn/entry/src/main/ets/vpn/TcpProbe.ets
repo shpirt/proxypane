@@ -135,3 +135,11 @@ export function parseOutbound(raw: string): string | undefined {
     return undefined;
   }
 }
+
+// VPN DNS 'fake' mode: sing-box answers these per-epoch names with FAKE_DNS_ADDRESS, while public DNS
+// (nip.io) answers 10.11.12.13; the address an app receives shows which resolver answered.
+export const FAKE_DNS_ADDRESS: string = '10.99.99.99';
+export function fakeDnsNames(epoch: string): string[] {
+  const tag = epoch.slice(0, 8);
+  return [`${tag}a.10.11.12.13.nip.io`, `${tag}n.10.11.12.13.nip.io`];
+}

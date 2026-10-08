@@ -91,7 +91,7 @@ Clash API 兼容矩阵记录方法/路径、参数、响应字段、错误语义
 
 | 接口/资源 | 约定 |
 | --- | --- |
-| `TunnelPlan` | VPN 地址、路由、DNS、MTU、IPv4/IPv6 策略的中立描述；平台无法兑现即拒绝启动 |
+| `TunnelPlan` | VPN 地址、路由、DNS、MTU、IPv4/IPv6 策略的中立描述；平台无法兑现即拒绝启动。须设置 VPN DNS；平台在 VPN DNS 否定、错误或无应答时回退到其他 DNS，拦截须用肯定答复（[VPN DNS 证据](evidence/2026-10-09-vpn-dns.md)） |
 | `openTun(plan)` | 在 Extension 内通过已授权平台 API 获取 fd；只允许当前 session 调用，禁止内核自行打开 `/dev/net/tun` |
 | TUN fd | 平台持有原 fd；适配器借用并为实际读写者取得独立副本；逐项记录 dup/close 的所有者，上游已 dup 的实现不得再无意重复 |
 | 出口保护策略 | 逐 socket `protect`（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）；内核 TCP/UDP、DNS、资源获取、探测和节点连接都必须在发送前经保护回调，失败不联网 |

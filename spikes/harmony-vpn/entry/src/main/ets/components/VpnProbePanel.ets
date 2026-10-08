@@ -29,6 +29,7 @@ export struct VpnProbePanel {
         Button('UDP echo').id('tun-echo-send').fontSize(11).height(28).onClick(() => vpnProbeController.sendEcho())
         Button('TCP ctl').id('tcp-ui-control').fontSize(11).height(28).onClick(() => vpnProbeController.sendTcpControls())
         Button('DNS UDP').id('udp-dns').fontSize(11).height(28).onClick(() => vpnProbeController.sendDnsProbe())
+        Button('Sys DNS').id('sys-dns').fontSize(11).height(28).onClick(() => vpnProbeController.sendSystemDns())
         Button('HTTP trace').id('http-ui-trace').fontSize(11).height(28).onClick(() => vpnProbeController.sendHttpTrace())
         Button('Ctl connect').id('control-connect').fontSize(11).height(28).onClick(() => vpnProbeController.controlConnect())
         Button('Ctl snapshot').id('control-snapshot').fontSize(11).height(28)

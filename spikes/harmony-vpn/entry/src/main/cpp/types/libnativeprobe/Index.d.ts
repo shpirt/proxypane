@@ -76,6 +76,10 @@ export const boxSnapshot: () => string;
  * connected, bytes, status (first line), ip (value of an "ip=" line if a plain address), closed, error. */
 export const httpProbeGet: (address: string, port: number, host: string, path: string) => Promise<string>;
 
+/** Bounded system resolution via getaddrinfo (IPv4; the platform resolver picks the server). JSON v1:
+ * ok, addresses, first, gai (getaddrinfo code), ms, error. */
+export const resolveName: (host: string) => Promise<string>;
+
 /** Same-process read-only SO_PEERCRED of a connected local socket: JSON v1 {pid, uid, gid, errno}. */
 export const peerCredentials: (fd: number) => string;
 

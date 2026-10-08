@@ -15,6 +15,10 @@ import { CONTROL_SOCKET } from './ControlProtocol';
 import {
   ProbeCommand, ProbeSnapshot, PROBE_BUNDLE, errorText, fresh, readCommand, validEpoch, writeSnapshot
 } from './ProbeChannel';
+import { FAKE_DNS_ADDRESS, fakeDnsNames } from './TcpProbe';
+
+// Second address of the sing-box TUN /30; used as the VPN DNS server in the VPN DNS experiment.
+const VPN_DNS_ADDRESS: string = '172.19.0.2';
 
 interface ControlSnapshot {
   phase: string;
@@ -118,6 +122,10 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private protectMode: string = 'socket';
   // Test-only: adds a remote rule-set, a urltest group and DoH so their sockets exercise the protect path.
   private coverage: boolean = false;
+  // Test-only: VpnConfig.dnsAddresses points at VPN_DNS_ADDRESS, which sing-box hijacks. 'answer' resolves
+  // normally; 'servfail'/'refused'/'nxdomain' answer every nip.io query with that rcode and 'drop' never
+  // answers, to expose resolver fallback.
+  private vpnDns: string = 'off';
   // M1-004 control mode: VPN lifetime is decoupled from the UI lease.
   private control: boolean = false;
   private skipPeerCheck: boolean = false;
@@ -182,6 +190,9 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     this.protectMode = protectMode === 'process' ? 'process' : protectMode === 'process-early' ? 'process-early' :
       'socket';
     this.coverage = want.parameters?.probeCoverage === '1';
+    const vpnDns = want.parameters?.probeVpnDns;
+    const failure = ['servfail', 'refused', 'nxdomain', 'drop', 'fake'].find((mode: string) => mode === vpnDns);
+    this.vpnDns = vpnDns === '1' ? 'answer' : failure ?? 'off';
     const fault = want.parameters?.probeProtectFault;
     this.protectFault = fault === 'reject' ? 'reject' : fault === 'timeout' ? 'timeout' : fault === 'late' ? 'late' : 'none';
     const rawOutbound = want.parameters?.probeOutbound;
@@ -299,7 +310,9 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       mtu: 1400,
       isIPv4Accepted: true,
       isIPv6Accepted: false,
-      isBlocking: false
+      isBlocking: false,
+      // Only with sing-box: the address lies in the TUN /30, so queries reach the hijack rule.
+      dnsAddresses: singBox && this.vpnDns !== 'off' ? [VPN_DNS_ADDRESS] : undefined
     };
     try {
       const connection = this.connection;
@@ -399,6 +412,22 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
 
   // sing-box owns a duplicate of the TUN; every outbound dial is protected
   // through this Extension's connection before connect. Bounded to 45 seconds.
+  private dnsFailureRules(): string {
+    if (this.vpnDns === 'servfail' || this.vpnDns === 'refused' || this.vpnDns === 'nxdomain') {
+      return `,"rules":[{"domain_suffix":["nip.io"],"action":"predefined","rcode":"${this.vpnDns.toUpperCase()}"}]`;
+    }
+    if (this.vpnDns === 'fake') {
+      // Different address than public DNS gives for these per-epoch names, to show whose answer wins.
+      const answers = fakeDnsNames(this.epoch).map((name: string) =>
+        `{"domain":["${name}"],"action":"predefined","rcode":"NOERROR","answer":["${name}. IN A ${FAKE_DNS_ADDRESS}"]}`);
+      return `,"rules":[${answers.join(',')}]`;
+    }
+    if (this.vpnDns === 'drop') {
+      return ',"rules":[{"domain_suffix":["nip.io"],"action":"reject","method":"drop"}]';
+    }
+    return '';
+  }
+
   private async protectProcess(connection: vpnExtension.VpnConnection): Promise<void> {
     const started = Date.now();
     try {
@@ -421,6 +450,9 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       (cover ? `,{"type":"urltest","tag":"auto","outbounds":["proxy","direct"],"url":"${base}/generate_204",` +
         '"interval":"1m","idle_timeout":"30m"}' : '');
     const rules: string[] = [];
+    if (this.vpnDns !== 'off') {
+      rules.push(`{"ip_cidr":["${VPN_DNS_ADDRESS}/32"],"port":[53],"action":"hijack-dns"}`);
+    }
     // In coverage mode the endpoint is only reached by sing-box's own sockets; any inbound
     // connection to it through the TUN would be a looped (unprotected) socket and is rejected.
     if (endpoint && !cover) {
@@ -448,7 +480,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     const dns = !this.outbound ? '' : cover ?
       `"dns":{"servers":[{"type":"udp","tag":"bootstrap","server":"223.5.5.5"},` +
         `{"type":"https","tag":"doh","server":"${COVERAGE_DOH_ADDRESS}"}],"final":"doh"},` :
-      '"dns":{"servers":[{"type":"udp","tag":"bootstrap","server":"223.5.5.5"}]},';
+      '"dns":{"servers":[{"type":"udp","tag":"bootstrap","server":"223.5.5.5"}]' + this.dnsFailureRules() + '},';
     const resolver = !this.outbound ? '' : `"default_domain_resolver":"${cover ? 'doh' : 'bootstrap'}",` +
       (cover ? `"rule_set":[{"type":"remote","tag":"rs-test","format":"source","url":"${base}/rs.json",` +
         '"download_detour":"direct"}],' : '');

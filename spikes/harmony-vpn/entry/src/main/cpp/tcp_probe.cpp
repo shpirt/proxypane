@@ -20,6 +20,7 @@ struct Work {
     Holder owner;
     std::shared_ptr<pp::tcp::Probe> probe; // Null for an HTTP trace request.
     std::string address, host, path, dnsName; // dnsName set: DNS-over-UDP query.
+    std::string resolveName;                  // Set: system resolution.
     int port = 0;
     std::string result, error;
     napi_async_work work = nullptr;
@@ -81,6 +82,7 @@ void Execute(napi_env, void *data)
     try {
         work->result = work->probe ? work->probe->Run() :
             !work->dnsName.empty() ? pp::tcp::DnsQuery(work->address, work->port, work->dnsName) :
+            !work->resolveName.empty() ? pp::tcp::Resolve(work->resolveName) :
             pp::tcp::HttpGet(work->address, work->port, work->host, work->path);
     }
     catch (const std::exception &error) { work->error = error.what(); }
@@ -242,6 +244,27 @@ napi_value Dns(napi_env env, napi_callback_info info)
     work.release();
     return promise;
 }
+napi_value ResolveName(napi_env env, napi_callback_info info)
+{
+    size_t argc = 2;
+    napi_value args[2];
+    auto owner = Read(env, info, argc, args);
+    std::unique_ptr<Work> work(new (std::nothrow) Work);
+    if (!owner || !work || argc != 1 || !String(env, args[0], work->resolveName, 63))
+        return Fail(env, "Expected host name");
+    if (owner->closing) return Fail(env, "Environment closing");
+    work->owner = owner;
+    napi_value name = Text(env, "ResolveWork"), promise = nullptr;
+    if (!name || napi_create_async_work(env, nullptr, name, Execute, Complete, work.get(), &work->work) != napi_ok)
+        return Fail(env, "Cannot prepare resolve work");
+    if (napi_create_promise(env, &work->deferred, &promise) != napi_ok ||
+        napi_queue_async_work(env, work->work) != napi_ok) {
+        napi_delete_async_work(env, work->work);
+        return Fail(env, "Cannot queue resolve work");
+    }
+    work.release();
+    return promise;
+}
 napi_value Unused(napi_env env, napi_callback_info)
 {
     napi_value result = nullptr;
@@ -265,7 +288,8 @@ bool RegisterTcpProbe(napi_env env, napi_value exports)
         {"tcpProbeRun", nullptr, Run, nullptr, nullptr, nullptr, napi_default, holder},
         {"tcpProbeUnusedFd", nullptr, Unused, nullptr, nullptr, nullptr, napi_default, holder},
         {"httpProbeGet", nullptr, Http, nullptr, nullptr, nullptr, napi_default, holder},
-        {"udpDnsQuery", nullptr, Dns, nullptr, nullptr, nullptr, napi_default, holder}
+        {"udpDnsQuery", nullptr, Dns, nullptr, nullptr, nullptr, napi_default, holder},
+        {"resolveName", nullptr, ResolveName, nullptr, nullptr, nullptr, napi_default, holder}
     };
     return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok;
 }

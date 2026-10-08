@@ -53,4 +53,9 @@ std::string HttpGet(const std::string &address, int port, const std::string &hos
 // answers, bytes, closed, error}. Only the header is interpreted.
 std::string DnsQuery(const std::string &address, int port, const std::string &name);
 
+// Blocking system resolution (getaddrinfo, IPv4, no explicit server): the platform
+// resolver decides where the query goes. Returns JSON v1 {ok, addresses, first, gai,
+// ms, error}; `gai` is the getaddrinfo return code (0 on success).
+std::string Resolve(const std::string &name);
+
 } // namespace pp::tcp

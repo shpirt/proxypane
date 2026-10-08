@@ -3,12 +3,14 @@ import { parseTunEcho, parseTunEchoResult } from './TunEchoProbe';
 import { ControlClient } from './ControlClient';
 import { CONTROL_SOCKET, ControlResponse } from './ControlProtocol';
 import {
-  DIRECT_TRACE_ADDRESS, PROXY_TRACE_ADDRESS, RESERVED_ADDRESS, parseEndpoint, parseOutbound, parseTcpProbeResult
+  DIRECT_TRACE_ADDRESS, PROXY_TRACE_ADDRESS, RESERVED_ADDRESS, fakeDnsNames, parseEndpoint, parseOutbound,
+  parseTcpProbeResult
 } from './TcpProbe';
 import { Want } from '@kit.AbilityKit';
-import { vpnExtension } from '@kit.NetworkKit';
+import { connection, vpnExtension } from '@kit.NetworkKit';
 import { process, util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import {
   PROBE_ABILITY, PROBE_BUNDLE, ProbeCommand, errorText, fresh, readSnapshot, writeCommand
 } from './ProbeChannel';
@@ -31,6 +33,7 @@ class ProbeController {
   private controlMode: string = '1';
   private lastLogged: string = '';
   private protectFault: string = 'none';
+  private vpnDns: string = 'off';
   private protectMode: string = 'socket';
   private coverage: boolean = false;
   private controlResult: string = 'Control: NOT RUN';
@@ -214,6 +217,49 @@ class ProbeController {
       this.traceResult = parts.join('\n');
       this.render();
     }
+  }
+
+  // Test-only: ask the Extension to set VpnConfig.dnsAddresses and hijack that server in sing-box.
+  setVpnDns(mode: string): void {
+    this.vpnDns = mode === '1' || mode === 'servfail' || mode === 'refused' || mode === 'nxdomain' ||
+      mode === 'drop' || mode === 'fake' ? mode : 'off';
+    this.note('VPN DNS ' + this.vpnDns);
+  }
+
+  // System resolution from the UI process through two APIs, each with a fresh random name that
+  // public DNS answers with 10.11.12.13 (nip.io); the name identifies the query in sing-box logs.
+  async sendSystemDns(): Promise<void> {
+    if (this.tcpPending) {
+      this.note('System DNS refused: request pending');
+      return;
+    }
+    this.tcpPending = true;
+    this.traceResult = 'System DNS pending';
+    this.render();
+    const fresh = (): string => util.generateRandomUUID(true).slice(0, 8) + '.10.11.12.13.nip.io';
+    const parts: string[] = [];
+    const fake = this.vpnDns === 'fake' && this.epoch ? fakeDnsNames(this.epoch) : undefined;
+    const arkName = fake ? fake[0] : fresh();
+    const started = Date.now();
+    try {
+      const addresses = await connection.getAddressesByName(arkName);
+      parts.push(`sysdns-ark ${arkName}: ok n=${addresses.length} first=${addresses[0]?.address ?? ''} ` +
+        `${Date.now() - started}ms`);
+    } catch (error) {
+      parts.push(`sysdns-ark ${arkName}: code=${(error as BusinessError).code} ${Date.now() - started}ms`);
+    }
+    const nativeName = fake ? fake[1] : fresh();
+    try {
+      parts.push(`sysdns-native ${nativeName}: ` + await nativeProbe.resolveName(nativeName));
+    } catch (error) {
+      parts.push(`sysdns-native ${nativeName}: error ` + errorText(error as Error).slice(0, 80));
+    }
+    for (const part of parts) {
+      hilog.error(0x0000, 'TcpProbe', 'epoch=%{public}s %{public}s', this.epoch ?? 'none', part);
+    }
+    this.tcpPending = false;
+    this.traceResult = parts.join('\n');
+    this.render();
   }
 
   // Unprotected UI-process HTTP GETs by IP: one address routed to the proxy
@@ -438,6 +484,9 @@ class ProbeController {
     }
     if (this.outbound && want.parameters) {
       want.parameters['probeOutbound'] = this.outbound;
+    }
+    if (this.vpnDns !== 'off' && want.parameters) {
+      want.parameters['probeVpnDns'] = this.vpnDns;
     }
     if (this.protectFault !== 'none' && want.parameters) {
       want.parameters['probeProtectFault'] = this.protectFault;
