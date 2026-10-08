@@ -31,6 +31,8 @@ class ProbeController {
   private controlMode: string = '1';
   private lastLogged: string = '';
   private protectFault: string = 'none';
+  private protectMode: string = 'socket';
+  private coverage: boolean = false;
   private controlResult: string = 'Control: NOT RUN';
   private client: ControlClient = new ControlClient((reason: string) => {
     this.controlResult = `Control channel closed (${reason}); state needs resync`;
@@ -169,6 +171,13 @@ class ProbeController {
   setProtectFault(value: string): void {
     this.protectFault = value === 'reject' || value === 'timeout' || value === 'late' ? value : 'none';
     this.note('Protect fault injection: ' + this.protectFault);
+  }
+
+  // Test-only coverage switches, forwarded to the Extension and validated there again.
+  setCoverage(mode: string, coverage: boolean): void {
+    this.protectMode = mode === 'process' || mode === 'process-early' ? mode : 'socket';
+    this.coverage = coverage;
+    this.note(`Protect mode ${this.protectMode}; coverage ${coverage ? 'on' : 'off'}`);
   }
 
   setOutbound(raw: string): void {
@@ -432,6 +441,12 @@ class ProbeController {
     }
     if (this.protectFault !== 'none' && want.parameters) {
       want.parameters['probeProtectFault'] = this.protectFault;
+    }
+    if (this.protectMode !== 'socket' && want.parameters) {
+      want.parameters['probeProtectMode'] = this.protectMode;
+    }
+    if (this.coverage && want.parameters) {
+      want.parameters['probeCoverage'] = '1';
     }
     if (this.control && want.parameters) {
       want.parameters['probeControl'] = this.controlMode;

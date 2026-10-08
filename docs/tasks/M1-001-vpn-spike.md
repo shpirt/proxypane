@@ -130,4 +130,4 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 
 ## 风险、阻塞与下一步
 
-风险仍包括首次授权启动时序、取消后的迟到资源、出口保护范围、fd 复用及进程连带终止。逐 socket 保护的 IPv4 TCP 成功/无效参数对照已在平板取得有限证据（端点须为非局域网地址）；下一步是有效 fd 的保护挂起/取消/晚返回、UDP/DNS，以及 `protectProcessNet` 的作用范围对照；本地 UDP 回送与停止已取得有限证据。首次授权缺快照、拒绝/撤销等保留为完整矩阵的待验证项，不阻塞这个已授权路径实验。通知方案边界见[平台研究](../research/platform-feasibility.md#通知与返回前台)。现有 Want、同 HAP 私有通道与进程观察可以支持 M1-004 开始实际 IPC 实验。可向 M1-002 交付的有限契约：Extension 进程内 Native 新建 TCP socket，在 VPN 运行中经同进程 `protect` resolve 后再连接即可绕过 VPN；取消、失败与其它协议尚未验证，不能作为完整保护契约。
+风险仍包括首次授权启动时序、取消后的迟到资源、出口保护范围、fd 复用及进程连带终止。逐 socket 保护的 IPv4 TCP 成功/无效参数对照已在平板取得有限证据（端点须为非局域网地址）；2026-10-08 对照显示 `protectProcessNet` 在 `create` 前后调用均 resolve，但不保护同进程 Native socket（[保护覆盖证据](../evidence/2026-10-08-protect-coverage.md)），出口保护选定逐 socket 模式；该策略的切网与重启后语义仍待验证。下一步是有效 fd 的保护挂起/取消/晚返回与 UDP/DNS；本地 UDP 回送与停止已取得有限证据。首次授权缺快照、拒绝/撤销等保留为完整矩阵的待验证项，不阻塞这个已授权路径实验。通知方案边界见[平台研究](../research/platform-feasibility.md#通知与返回前台)。现有 Want、同 HAP 私有通道与进程观察可以支持 M1-004 开始实际 IPC 实验。可向 M1-002 交付的有限契约：Extension 进程内 Native 新建 TCP socket，在 VPN 运行中经同进程 `protect` resolve 后再连接即可绕过 VPN；取消、失败与其它协议尚未验证，不能作为完整保护契约。

@@ -5,7 +5,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { parseTunEcho } from './TunEchoProbe';
 import {
-  PROXY_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS, ProbeEndpoint, RESERVED_ADDRESS, parseEndpoint, parseOutbound,
+  PROXY_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS, COVERAGE_DOH_ADDRESS, ProbeEndpoint, RESERVED_ADDRESS, parseEndpoint, parseOutbound,
   parseTcpProbeResult, parseTunWatch
 } from './TcpProbe';
 import nativeProbe from 'libnativeprobe.so';
@@ -113,6 +113,11 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private outbound: string | undefined = undefined;
   // Test-only protect fault injection for sing-box dials: none | reject | timeout | late.
   private protectFault: string = 'none';
+  // Test-only: 'process' calls protectProcessNet() once after create(), 'process-early' before create();
+  // both let every socket through without per-socket protect.
+  private protectMode: string = 'socket';
+  // Test-only: adds a remote rule-set, a urltest group and DoH so their sockets exercise the protect path.
+  private coverage: boolean = false;
   // M1-004 control mode: VPN lifetime is decoupled from the UI lease.
   private control: boolean = false;
   private skipPeerCheck: boolean = false;
@@ -173,6 +178,10 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     this.control = controlMode === '1' || controlMode === 'arkts' || controlMode === 'nopeer';
     this.nativeControl = controlMode === '1';
     this.skipPeerCheck = controlMode === 'nopeer';
+    const protectMode = want.parameters?.probeProtectMode;
+    this.protectMode = protectMode === 'process' ? 'process' : protectMode === 'process-early' ? 'process-early' :
+      'socket';
+    this.coverage = want.parameters?.probeCoverage === '1';
     const fault = want.parameters?.probeProtectFault;
     this.protectFault = fault === 'reject' ? 'reject' : fault === 'timeout' ? 'timeout' : fault === 'late' ? 'late' : 'none';
     const rawOutbound = want.parameters?.probeOutbound;
@@ -255,8 +264,13 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       });
     }
     if (this.outbound) {
-      // Only the two HTTP trace addresses enter the TUN in proxy mode.
-      for (const address of [PROXY_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS]) {
+      // Only the trace addresses (and, for coverage, the DoH server) enter the TUN in proxy mode.
+      // An unprotected sing-box socket to a routed address loops back into the TUN and is visible.
+      const routed: string[] = [PROXY_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS];
+      if (this.coverage) {
+        routed.push(COVERAGE_DOH_ADDRESS);
+      }
+      for (const address of routed) {
         routes.push({
           interface: 'vpn-tun',
           destination: { address: { address: address, family: 1 }, prefixLength: 32 },
@@ -291,6 +305,9 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       const connection = this.connection;
       if (!connection) {
         throw new Error('connection missing');
+      }
+      if (this.protectMode === 'process-early') {
+        await this.protectProcess(connection);
       }
       this.fd = await connection.create(config);
       if (!Number.isInteger(this.fd) || this.fd < 0) {
@@ -382,12 +399,31 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
 
   // sing-box owns a duplicate of the TUN; every outbound dial is protected
   // through this Extension's connection before connect. Bounded to 45 seconds.
+  private async protectProcess(connection: vpnExtension.VpnConnection): Promise<void> {
+    const started = Date.now();
+    try {
+      await connection.protectProcessNet();
+      hilog.error(0x0000, 'SingBoxProtect', 'protectProcessNet (%{public}s) resolved in %{public}d ms',
+        this.protectMode, Date.now() - started);
+    } catch (error) {
+      hilog.error(0x0000, 'SingBoxProtect', 'protectProcessNet rejected code=%{public}d',
+        (error as BusinessError)?.code ?? -1);
+      throw new Error('protectProcessNet failed; not starting sing-box');
+    }
+  }
+
   private async startBox(connection: vpnExtension.VpnConnection, endpoint: ProbeEndpoint | undefined): Promise<void> {
     // Endpoint values are validated literals and the outbound is one validated
     // JSON object tagged "proxy", so string assembly is safe here.
-    const outbounds = '{"type":"direct","tag":"direct"}' + (this.outbound ? ',' + this.outbound : '');
+    const cover = this.coverage && this.outbound !== undefined && endpoint !== undefined;
+    const base = endpoint ? `http://${endpoint.address}:${endpoint.port}` : '';
+    const outbounds = '{"type":"direct","tag":"direct"}' + (this.outbound ? ',' + this.outbound : '') +
+      (cover ? `,{"type":"urltest","tag":"auto","outbounds":["proxy","direct"],"url":"${base}/generate_204",` +
+        '"interval":"1m","idle_timeout":"30m"}' : '');
     const rules: string[] = [];
-    if (endpoint) {
+    // In coverage mode the endpoint is only reached by sing-box's own sockets; any inbound
+    // connection to it through the TUN would be a looped (unprotected) socket and is rejected.
+    if (endpoint && !cover) {
       rules.push(`{"ip_cidr":["${endpoint.address}/32"],"port":[${endpoint.port}],"network":["tcp"],` +
         `"action":"route","outbound":"direct"}`);
     }
@@ -402,18 +438,32 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       rules.push(`{"ip_cidr":["${DIRECT_TRACE_ADDRESS}/32"],"port":[53],"network":["udp"],` +
         `"action":"route","outbound":"direct"}`);
     }
+    if (cover) {
+      // Referencing the rule-set makes sing-box download it at start; a failed first download aborts start.
+      rules.push('{"rule_set":["rs-test"],"action":"reject"}');
+    }
     rules.push('{"ip_cidr":["0.0.0.0/0"],"action":"reject"}');
     // With an injected proxy, node hostnames resolve through a UDP bootstrap DNS server;
     // its socket is dialed like any outbound and therefore protected before connect.
-    const dns = this.outbound ? '"dns":{"servers":[{"type":"udp","tag":"bootstrap","server":"223.5.5.5"}]},' : '';
-    const resolver = this.outbound ? '"default_domain_resolver":"bootstrap",' : '';
+    const dns = !this.outbound ? '' : cover ?
+      `"dns":{"servers":[{"type":"udp","tag":"bootstrap","server":"223.5.5.5"},` +
+        `{"type":"https","tag":"doh","server":"${COVERAGE_DOH_ADDRESS}"}],"final":"doh"},` :
+      '"dns":{"servers":[{"type":"udp","tag":"bootstrap","server":"223.5.5.5"}]},';
+    const resolver = !this.outbound ? '' : `"default_domain_resolver":"${cover ? 'doh' : 'bootstrap'}",` +
+      (cover ? `"rule_set":[{"type":"remote","tag":"rs-test","format":"source","url":"${base}/rs.json",` +
+        '"download_detour":"direct"}],' : '');
     const boxConfig = `{"log":{"level":"debug","timestamp":false},${dns}` +
       `"inbounds":[{"type":"tun","tag":"tun-in","address":["172.19.0.1/30"],"mtu":1400,"stack":"system",` +
       `"dns_mode":"disabled"}],"outbounds":[${outbounds}],` +
       `"route":{"auto_detect_interface":true,${resolver}"rules":[${rules.join(',')}]}}`;
     const onProtect = (requestId: number, fd: number): void => {
-      hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d fd=%{public}d fault=%{public}s', requestId, fd,
-        this.protectFault);
+      hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d fd=%{public}d fault=%{public}s mode=%{public}s',
+        requestId, fd, this.protectFault, this.protectMode);
+      if (this.protectMode !== 'socket') {
+        // Process modes: rely on protectProcessNet(); no per-socket protect call.
+        nativeProbe.boxProtectSettled(requestId, 0);
+        return;
+      }
       if (this.protectFault === 'reject') {
         // Report failure without calling protect; the dial must not proceed.
         const consumed = nativeProbe.boxProtectSettled(requestId, -99);
@@ -444,6 +494,9 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d rejected code=%{public}d', requestId, code);
       });
     };
+    if (this.protectMode === 'process') {
+      await this.protectProcess(connection);
+    }
     const raw = await nativeProbe.boxStart(this.fd, boxConfig, this.context.filesDir, onProtect);
     hilog.error(0x0000, 'SingBoxProtect', 'start %{public}s', raw);
     this.tcp = ('box start ' + raw + ' | ' + nativeProbe.boxSnapshot()).slice(0, 600);

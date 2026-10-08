@@ -114,6 +114,8 @@
 
 同日验证 DNS 引导与 UDP，见 [DNS/UDP 证据](../evidence/2026-09-30-dns-udp.md)：域名 Shadowsocks 节点的 UDP DNS 引导查询在发出前经平台保护；应用 UDP 经 TUN 直连与经 VLESS 代理均往返成功；UDP 经 Shadowsocks+obfs 节点无响应，归因于节点/插件不中继 UDP。
 
+2026-10-08 在平板验证内核自身出站的保护覆盖，见 [保护覆盖证据](../evidence/2026-10-08-protect-coverage.md)：远程 rule-set 下载、urltest 探测（direct 与经代理）及 DoH 引导均在 connect 前经逐 socket 保护并实际到达公网端点；注入保护拒绝时 rule-set 下载失败使 sing-box 启动失败，端点无请求。对照 `protectProcessNet`（`create` 前或后调用）均 resolve，但同进程 Go socket 仍回流进入 TUN，不能作为出口保护；出口保护选定逐 socket 模式。另发现 libbox 在 `filesDir` 写入 `cache.db` 并跨会话复用 rule-set。
+
 ## 数据路径接入准备（2026-09-27 调研，已部分实施）
 
 2026-09-27 只读核对本地固定 `c82b9b8dc92e1495968a1e0835644e4ad6fc303b` 导出及其锁定依赖。以下是下一实验的候选接入条件，`Start`、平台适配和流量均为 `NOT RUN`；不冻结公共 ABI，也不改变当前 M1-001 本地回送实验或总验收。
@@ -130,4 +132,4 @@
 
 已确认的限制：研究中的 OHOS Go 1.24.5 快照不满足当前 sing-box 候选的根模块版本要求；1.26 移植候选已支持上述最小库和编译实验。不同候选包含不同运行时和签名补丁，维护主体、发布状态及未修复问题清单仍待核验。长期内存压力、目标启动失败、多环境与环境退出仍未验证，单次配置检查成功不代表实例 Start、真实平台回调、资源关闭或代理数据路径可用。
 
-受控 direct 与 VLESS 代理数据路径已在平板通过。保护拒绝/超时/晚到已验证不外发，DNS 引导与 UDP 已验证。下一步：拨号进行中停止 sing-box、应用 DNS 劫持/VPN DNS、IPv6 策略，并与 `protectProcessNet` 对照；随后采样启动、吞吐与内存基线。M1-004 的最小 IPC 链按自身依赖继续。100次目标启停、后台、切网及完整运行时矩阵仍保留，M1 整体 Go 结论保持未通过。
+受控 direct 与 VLESS 代理数据路径已在平板通过。保护拒绝/超时/晚到已验证不外发，DNS 引导与 UDP 已验证。rule-set 下载、urltest 与 DoH 的逐 socket 保护覆盖已验证，`protectProcessNet` 已排除。下一步：拨号进行中停止 sing-box、应用 DNS 劫持/VPN DNS、IPv6 策略，以及 `cache.db` 的位置与清理归属；随后采样启动、吞吐与内存基线。M1-004 的最小 IPC 链按自身依赖继续。100次目标启停、后台、切网及完整运行时矩阵仍保留，M1 整体 Go 结论保持未通过。

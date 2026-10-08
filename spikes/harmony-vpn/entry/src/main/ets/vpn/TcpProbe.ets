@@ -9,6 +9,8 @@ export const RESERVED_ADDRESS: string = '192.0.2.1';
 // the proxy outbound, one through direct, in the same sing-box session.
 export const PROXY_TRACE_ADDRESS: string = '1.1.1.1';
 export const DIRECT_TRACE_ADDRESS: string = '1.0.0.1';
+// DoH server for the protect-coverage run; routed into the TUN so an unprotected dial would loop back.
+export const COVERAGE_DOH_ADDRESS: string = '223.5.5.5';
 
 export interface ProbeEndpoint {
   address: string;

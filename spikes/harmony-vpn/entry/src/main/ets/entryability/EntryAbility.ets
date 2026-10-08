@@ -32,6 +32,11 @@ function applyEndpoint(want: Want): void {
   if (typeof fault === 'string') {
     vpnProbeController.setProtectFault(fault);
   }
+  if (want.parameters?.probeProtectMode !== undefined || want.parameters?.probeCoverage !== undefined) {
+    const mode = want.parameters?.probeProtectMode;
+    vpnProbeController.setCoverage(typeof mode === 'string' ? mode : 'socket',
+      want.parameters?.probeCoverage === '1');
+  }
   const outbound = want.parameters?.probeOutbound;
   if (typeof outbound === 'string') {
     vpnProbeController.setOutbound(outbound);
