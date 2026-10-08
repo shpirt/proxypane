@@ -11,7 +11,7 @@
 - **可复现构建（已证实，限 macOS arm64 主机）：** `spikes/sing-box/build_box.py` 从固定提交重建 OHOS Go 工具链与 `libppsingbox.so`；工具链逐字节相同，加入 `-buildid=` 的新定版在不同目录逐字节一致并完成平板冒烟（[可复现构建](evidence/2026-10-08-repro-build.md)）。
 - **OHOS Go 移植维护（风险已接受）：** 所用工具链为个人开发分支，移植补丁在官方仓库审核中、未发布；官方发布线仍为 go1.24.5（[内核研究](research/core-feasibility.md#维护状态核验2026-10-08)）。产品负责人接受其为临时上游，官方发布后切换（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）。
 - **重复启停（已证实）：** 91 轮控制模式 sing-box 会话无 VPN、TUN 或 Extension 残留；控制客户端 `LocalSocket` 未关闭的描述符遗留已修复。平台 `protect` 对非 socket 描述符与已销毁 connection 仍 resolve，停止期间须靠本方门禁（[重复启停](evidence/2026-10-09-repeat-cycles.md)）。
-- **VPN DNS（已证实，存在回退）：** 须设置 `dnsAddresses`，否则应用解析不经隧道；设置后 VPN DNS 的肯定答复被采用，但否定、错误或无应答时系统解析器改用 VPN 之外的 DNS，造成查询名泄漏并使否定答复式拦截失效（[VPN DNS](evidence/2026-10-09-vpn-dns.md)），影响 M3-003 的 DNS 策略设计。
+- **VPN DNS（已证实，存在回退）：** 须设置 `dnsAddresses`，否则应用解析不经隧道；设置后 VPN DNS 的肯定答复被采用，但否定、错误或无应答时系统解析器改用 VPN 之外的 DNS，造成查询名泄漏并使否定答复式拦截失效（[VPN DNS](evidence/2026-10-09-vpn-dns.md)），影响[路线图](roadmap.md#首批任务)中路由模式与 DNS 策略工作包的设计。
 - **控制 IPC（已证实）：** Native `AF_UNIX` 服务端 + LocalSocket 客户端，内核身份、握手、快照、停止、旧 epoch 与无效帧处理（[Native 服务端](evidence/2026-09-30-native-control.md)），快照+事件与慢消费者（[事件](evidence/2026-09-30-control-events.md)），并与真实 sing-box 会话组合（[组合](evidence/2026-09-30-combined.md)）。ArkTS `LocalSocketServer` 在服务端结束连接后忙循环，不再使用（[控制 IPC](evidence/2026-09-30-control-ipc.md)）。
 - **进程与生命周期：** VPN 可在 UI 后台（已测 20 秒）与 IPC 断开时持续；UI（entry）或 Extension 进程死亡时系统停止 VPN，重开不自动连接；产品只在应用进程存活期间保持连接（[章程](project-charter.md) 约束 6）。长时间后台、系统回收、熄屏与切网未验证。
 - **公开分发（不属 M1 出口）：** 主体为个人、项目整体以 GPL 开源已确定；首发市场/地区暂未选择，个人主体发布 VPN 类应用的资格未核验（[M1-003](tasks/M1-003-distribution-feasibility.md)）。M4 开始前复查，M5 候选就绪前必须核验。
