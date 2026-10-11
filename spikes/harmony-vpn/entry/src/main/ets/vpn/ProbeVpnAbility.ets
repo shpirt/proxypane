@@ -313,7 +313,10 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         routes.push({
           interface: 'vpn-tun',
           destination: { address: { address: entry[0], family: 2 }, prefixLength: Number(entry[1]) },
-          gateway: { address: '::', family: 2 },
+          // Not '::': netsys passes the gateway to the kernel, which rejects an unspecified IPv6 next hop
+          // (EINVAL) while the route still shows in the reported link info. The platform's own IPv6 VPN
+          // default route uses the link-local 'fe80::'.
+          gateway: { address: 'fe80::', family: 2 },
           hasGateway: false,
           isDefaultRoute: entry[1] === '0' && this.variant !== 'nodefault'
         });

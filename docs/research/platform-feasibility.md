@@ -30,10 +30,10 @@
 
 | Wi-Fi 与蜂窝互切时 VPN 会话保留，切网后新建的受保护连接经当前网络外发 | 内核无需监视或重新绑定接口 | [手机平台](../evidence/2026-10-11-phone-platform.md) |
 | 熄屏 125 秒（充电中）会话、Extension 与 UI 进程保留 | — | [手机平台](../evidence/2026-10-11-phone-platform.md) |
-| 平台接受并报告 VPN 的 IPv6 地址与路由（含 `::/0`），但应用 IPv6 流量不进入 VPN；`isBlocking`、`isInternal` 或全局格式地址均不改变 | IPv6 无法承载或阻断；处理见 [ADR 0008](../decisions/0008-ipv6-bypass.md) | [手机平台](../evidence/2026-10-11-phone-platform.md) |
+| VPN 可接管 IPv6：IPv6 路由以 `fe80::` 为网关时流量进入 TUN，保护对 IPv6 socket 生效，`::/0` 可阻断；以 `::` 为网关的路由被内核拒绝（`EINVAL`），而 `create` 成功、连接属性仍列出该路由；未声明 IPv6 时 IPv6 绕过 VPN | 始终声明 IPv6，启动后核对路由生效（[ADR 0008](../decisions/0008-ipv6-bypass.md)） | [手机平台](../evidence/2026-10-11-phone-platform.md) |
 | 授权弹窗不能用返回键关闭；取消时 Promise 无错误值地被拒绝且不启动 Extension；放弃后的迟到同意只启动空闲 Extension | UI 自行提供放弃路径，放弃后不发送 `start` | [手机平台](../evidence/2026-10-11-phone-platform.md) |
 
-尚未验证：切网时既有连接的行为、飞行模式与无网恢复（M2-002）；Wi-Fi 下的 IPv6 与其它系统构建上的 IPv6（M3-003）；未充电或更长时间的熄屏与系统回收触发条件。
+尚未验证：切网时既有连接的行为、飞行模式与无网恢复（M2-002）；经代理节点承载 IPv6、Wi-Fi 下的 IPv6 与其它系统构建上的 IPv6（M3-003）；未充电或更长时间的熄屏与系统回收触发条件。
 
 ## 立项判断
 

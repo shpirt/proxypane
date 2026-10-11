@@ -10,7 +10,7 @@
 
 | ID | 状态 | 下一步 |
 | --- | --- | --- |
-| [M1-001](tasks/M1-001-vpn-spike.md) | done（2026-10-11） | IPv6 无法经 VPN 承载或阻断，处理待 [ADR 0008](decisions/0008-ipv6-bypass.md) 决定；其余移出项见任务完成结论 |
+| [M1-001](tasks/M1-001-vpn-spike.md) | done（2026-10-11） | IPv6 须按 [ADR 0008](decisions/0008-ipv6-bypass.md) 由 VPN 接管；移出项见任务完成结论 |
 | [M1-002](tasks/M1-002-native-core-spike.md) | done（2026-10-11） | 剩余项已移入 M2 或转交 M1-001，见任务完成结论 |
 | [M1-003](tasks/M1-003-distribution-feasibility.md) | blocked，缺首发市场选择；不属 M1 出口 | 产品负责人选择首发市场后核验资格，M4 开始前复查 |
 | [M1-004](tasks/M1-004-ipc-spike.md) | done（2026-10-11） | 剩余项已移入 M2，见任务完成结论 |
@@ -18,8 +18,8 @@
 ## 受影响的里程碑
 
 - **正式工程与编译隔离**（[路线图](roadmap.md#首批任务)）：可建立；sing-box 构建标签含 `with_clash_api`、`with_utls`；性能预算在采样基线后固定。
-- **会话协调器与平台契约**：可实现已证实的启停、进程死亡、快照+事件与逐 socket 保护，控制通道按 [ADR 0007](decisions/0007-control-channel-v2.md) 的 v2 实现；IPv6 按 ADR 0008 处理，不承诺经 VPN 承载 IPv6。
+- **会话协调器与平台契约**：可实现已证实的启停、进程死亡、快照+事件与逐 socket 保护，控制通道按 [ADR 0007](decisions/0007-control-channel-v2.md) 的 v2 实现；隧道计划始终声明 IPv6 并以 `fe80::` 为 IPv6 路由网关（ADR 0008）。
 - **配置持久化与敏感数据边界**：只做不依赖平台契约的设计准备。
 - **公开发布（M5）**：候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料。
 
-下一步第一项动作：独立会话复核 [M1 Go 复核](reviews/2026-10-11-m1-go-review.md)；产品负责人决定 [ADR 0008](decisions/0008-ipv6-bypass.md) 的 IPv6 处理方式。
+下一步第一项动作：独立会话复核 [M1 Go 复核](reviews/2026-10-11-m1-go-review.md)。

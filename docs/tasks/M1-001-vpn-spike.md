@@ -1,6 +1,6 @@
 # M1-001：HarmonyOS 7 / API 26 VPN 真机验证
 
-- 状态：done（M1 范围按 [ADR 0006](../decisions/0006-baseline-and-m1-scope.md) 收口；IPv6 无法由 VPN 承载或阻断，处理见 [ADR 0008](../decisions/0008-ipv6-bypass.md)；移出事项见[完成结论](#完成结论)）
+- 状态：done（M1 范围按 [ADR 0006](../decisions/0006-baseline-and-m1-scope.md) 收口；IPv6 须以 `fe80::` 为路由网关由 VPN 接管（[ADR 0008](../decisions/0008-ipv6-bypass.md)）；移出事项见[完成结论](#完成结论)）
 - 负责人：平台验证负责人；评审：独立技术审查
 - 依赖：官方 API 26 SDK/DevEco、可安装测试包的签名、HarmonyOS 7.0 / API 26 手机、测试网络/端点
 - 关联：[架构](../architecture.md)、[平台研究](../research/platform-feasibility.md)、[路线图](../roadmap.md)
@@ -80,7 +80,7 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 - [x] entry主进程死亡时其他Ability的实际终止范围、Extension单独死亡时UI的可用性均有外部观察；恢复设计与实测一致，不依赖强杀时onDestroy执行；系统资源释放有外部证据，重开应用不自动连接。见 [控制 IPC](../evidence/2026-09-30-control-ipc.md)、[Native 服务端](../evidence/2026-09-30-native-control.md)。
 - [x] 选定出口保护策略，作用域、失败、取消、网络变化、UI下载影响及重启失效语义有证据。逐 socket 保护（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)）只作用于交给它的 socket，不影响 UI 下载，也没有跨会话或重启后需要失效的状态；失败与取消见[保护失败](../evidence/2026-09-30-protect-fault.md)与[控制通道 v2 证据](../evidence/2026-10-11-control-v2.md)；Wi-Fi 与蜂窝互切后新建的受保护连接经当前网络外发（[手机平台证据](../evidence/2026-10-11-phone-platform.md)）。应用订阅下载的出口策略由 M3-001 按测试策略验证。
 - [x] M1-002 可以依据已验证的 fd/protect/线程接口对接；结论为通过，见 [M1-002](M1-002-native-core-spike.md#完成结论)。
-- [x] IPv6 的实际行为有证据：平台接受并报告 IPv6 地址与路由，但应用 IPv6 流量不进入 VPN，无法经 VPN 承载或阻断（`FAIL`，[手机平台证据](../evidence/2026-10-11-phone-platform.md)），处理方式待 [ADR 0008](../decisions/0008-ipv6-bypass.md) 决定。
+- [x] IPv6 的实际行为有证据：IPv6 路由以 `fe80::` 为网关时，路由进 VPN 的 IPv6 流量进入 TUN，保护对 IPv6 socket 生效，`::/0` 可阻断；以 `::` 为网关的路由被内核拒绝而平台不报告；未声明 IPv6 时 IPv6 绕过 VPN。见[手机平台证据](../evidence/2026-10-11-phone-platform.md)、[ADR 0008](../decisions/0008-ipv6-bypass.md)。
 - [x] 平台 `protect` 作用于桥接以 `F_DUPFD_CLOEXEC` 复制的副本时覆盖原 socket（负对照：不保护的直连拨号回流 TUN）；ArkTS 线程阻塞、迟到回执与拨号已放弃的路径中，平台调用只落在桥接持有的副本上。见[控制通道 v2 证据](../evidence/2026-10-11-control-v2.md)。
 - [x] Extension 可不创建 VPN 而只开放控制端点，存活至空闲上限（已测 120 秒，UI 前台）后自行调用 `stopVpnExtensionAbility` 结束；Want 不带参数的启动经控制通道完成会话启动（应用已授权）。见[控制通道 v2 证据](../evidence/2026-10-11-control-v2.md)。
 
@@ -143,11 +143,11 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 
 ## 完成结论
 
-2026-10-11 按 [ADR 0006](../decisions/0006-baseline-and-m1-scope.md) 收口。API 26 真机上已证实：授权的拒绝、允许、取消与迟到同意；TUN 读写与释放；逐 socket 保护及其失败、迟到与副本语义；进程死亡语义；VPN DNS 回退；切网与短时熄屏；长时间后台中 Extension 被单独终止（接受的平台缺陷）。IPv6 无法经 VPN 承载或阻断，是对外承诺必须反映的平台限制。结论汇总见[平台事实索引](../research/platform-feasibility.md#已证实事实索引m1)。审查：执行者自查，结论限于各证据的观察范围；M1 Go 复核时独立复核。
+2026-10-11 按 [ADR 0006](../decisions/0006-baseline-and-m1-scope.md) 收口。API 26 真机上已证实：授权的拒绝、允许、取消与迟到同意；TUN 读写与释放；逐 socket 保护及其失败、迟到与副本语义；进程死亡语义；VPN DNS 回退；切网与短时熄屏；长时间后台中 Extension 被单独终止（接受的平台缺陷）。IPv6 可由 VPN 接管，但路由网关须为链路本地地址，且平台不报告路由安装失败。结论汇总见[平台事实索引](../research/platform-feasibility.md#已证实事实索引m1)。审查：执行者自查，结论限于各证据的观察范围；M1 Go 复核时独立复核。
 
 | 事项 | 去向 |
 | --- | --- |
-| IPv6 的产品处理（说明、AAAA 抑制及其解析器回退验证）；Wi-Fi IPv6、其它应用与其它系统构建上的复测 | [ADR 0008](../decisions/0008-ipv6-bypass.md)，M3-003 |
+| 经代理节点承载 IPv6、IPv6 保护失败路径；Wi-Fi IPv6、其它应用与其它系统构建上的复测 | [ADR 0008](../decisions/0008-ipv6-bypass.md)，M3-003 |
 | 切网时既有连接的行为与恢复、多次往返切换、飞行模式与无网恢复 | M2-002 会话协调器与平台契约 |
 | 通知与系统 VPN 指示 | M3-002 |
 | 未充电或更长时间的熄屏、系统回收触发条件 | 随后台平台缺陷在每次系统更新后复测 |
