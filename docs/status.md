@@ -11,9 +11,9 @@
 | ID | 状态 | 下一步 |
 | --- | --- | --- |
 | [M1-001](tasks/M1-001-vpn-spike.md) | in_progress | 切网（含切网后保护，顺带熄屏）、IPv6 路由与保护、弹窗取消与迟到同意；需产品负责人在设备上操作，IPv6 需具备 IPv6 的网络 |
-| [M1-002](tasks/M1-002-native-core-spike.md) | in_progress | M1 内无剩余实验；剩余项已按 ADR 0006 移入 M2，待收口 |
+| [M1-002](tasks/M1-002-native-core-spike.md) | done（2026-10-11） | 剩余项已移入 M2 或转交 M1-001，见任务完成结论 |
 | [M1-003](tasks/M1-003-distribution-feasibility.md) | blocked，缺首发市场选择；不属 M1 出口 | 产品负责人选择首发市场后核验资格，M4 开始前复查 |
-| [M1-004](tasks/M1-004-ipc-spike.md) | in_progress | M1 内无剩余实验；剩余项已按 ADR 0006 移入 M2，待收口 |
+| [M1-004](tasks/M1-004-ipc-spike.md) | done（2026-10-11） | 剩余项已移入 M2，见任务完成结论 |
 
 ## 受影响的里程碑
 

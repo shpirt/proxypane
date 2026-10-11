@@ -1,6 +1,6 @@
 # M1-004：API 26 控制 IPC 验证
 
-- 状态：in_progress（最小 LocalSocket 身份/握手/快照/停止链与关键死亡语义已在平板取得证据；完整协议矩阵待验证）
+- 状态：done（M1 范围按 [ADR 0006](../decisions/0006-baseline-and-m1-scope.md) 收口；移出事项见[完成结论](#完成结论)）
 - Owner：IPC 验证负责人；独立审查者：另一 Agent
 - 依赖：[M1-001](M1-001-vpn-spike.md) 已交付的签名应用、进程与沙箱观察；API 26 手机。不以 M1-001 全任务 done 为前置
 - 依据：[ADR 0004](../decisions/0004-ipc-and-platform-baseline.md)、[架构](../architecture.md)
@@ -63,4 +63,13 @@
 
 ## 风险与下一步
 
-已消除的风险：私有端点可见性与内核身份来源、残留 endpoint 误判存活（被拒绝/不存在）。新增约束：UI 进程死亡即停止 VPN，产品只能在应用进程存活期间保持连接；ArkTS `LocalSocketServer` 的服务端不能结束已接受连接。已改用 Native `AF_UNIX` 服务端，快照+事件与慢消费者已验证；同日完成与 sing-box 代理数据路径的[组合验证](../evidence/2026-09-30-combined.md)（控制通道订阅、后台保持与重新同步、经通道停止并完成 sing-box 关闭与 VPN 释放、Extension 被杀后系统停止 VPN）。下一步：请求去重窗口与超时后“未知/待同步”的命令语义及截止时间取值；100 次重连；完整协议矩阵的其余拆包/超限/四种收发顺序在设备上复核。
+已消除的风险：私有端点可见性与内核身份来源、残留 endpoint 误判存活（被拒绝/不存在）。新增约束：UI 进程死亡即停止 VPN，产品只能在应用进程存活期间保持连接；ArkTS `LocalSocketServer` 的服务端不能结束已接受连接。已改用 Native `AF_UNIX` 服务端，快照+事件与慢消费者已验证；同日完成与 sing-box 代理数据路径的[组合验证](../evidence/2026-09-30-combined.md)（控制通道订阅、后台保持与重新同步、经通道停止并完成 sing-box 关闭与 VPN 释放、Extension 被杀后系统停止 VPN）。命令语义、截止时间与 100 次重连已于 2026-10-09 验证；其余事项见下文完成结论。
+
+## 完成结论
+
+2026-10-11 按 [ADR 0006](../decisions/0006-baseline-and-m1-scope.md) 收口。控制传输固定为 Extension 内 Native `AF_UNIX` 服务端加 UI 的 ArkTS `LocalSocket` 客户端：对端身份来自 `SO_PEERCRED`，握手、开局快照+增量事件、慢消费者隔离、旧 epoch 拒绝、命令去重与 3 秒截止、500 ms 间隔 100 次重连均有真机证据；仅断 IPC、仅杀 Extension、杀 entry 与重开应用的平台行为已证实，并与真实 sing-box 会话完成[组合验证](../evidence/2026-09-30-combined.md)。结论汇总见[平台事实索引](../research/platform-feasibility.md#已证实事实索引m1)，协议语义见 [ADR 0004](../decisions/0004-ipc-and-platform-baseline.md#协议与传输)。审查：执行者自查，结论限于各证据的观察范围；M1 Go 复核时独立复核。
+
+| 事项 | 去向 |
+| --- | --- |
+| 设备上不同 uid 的拒绝（主机已验证）；无对应请求的停止确认；拆包/超限与四种收发顺序的设备复核；客户端连接复用与重连退避；生命周期表中的产品恢复行为（失联期间再次连接或断开） | M2-002 会话协调器与平台契约，在正式协调器上验证 |
+| 正式传输规格（编码、分帧、上限、超时） | M2-002 以 ADR 0004 协议表与本任务证据为依据写入契约 |
