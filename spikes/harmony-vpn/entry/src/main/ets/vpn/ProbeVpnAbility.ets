@@ -9,19 +9,22 @@ import {
   parseTcpProbeResult, parseTunWatch
 } from './TcpProbe';
 import nativeProbe from 'libnativeprobe.so';
-import { ControlHost, ControlServer } from './ControlServer';
-import { NativeControlServer } from './NativeControlServer';
-import { CONTROL_SOCKET } from './ControlProtocol';
+import { ControlHost, NativeControlServer, StartOutcome } from './NativeControlServer';
+import { CONTROL_SOCKET, StartArgs } from './ControlProtocol';
 import {
-  ProbeCommand, ProbeSnapshot, PROBE_BUNDLE, errorText, fresh, readCommand, validEpoch, writeSnapshot
+  ProbeCommand, ProbeSnapshot, PROBE_ABILITY, PROBE_BUNDLE, errorText, fresh, readCommand, validEpoch, writeSnapshot
 } from './ProbeChannel';
 import { FAKE_DNS_ADDRESS, fakeDnsNames } from './TcpProbe';
 
 // Second address of the sing-box TUN /30; used as the VPN DNS server in the VPN DNS experiment.
 const VPN_DNS_ADDRESS: string = '172.19.0.2';
+// Socket-driven start (ADR 0007): how long an Extension without a start command waits.
+const DEFAULT_IDLE_MS: number = 10000;
 
 interface ControlSnapshot {
   phase: string;
+  socketMode: boolean;
+  op: string;
   hasTun: boolean;
   stopping: boolean;
   pid: number;
@@ -115,7 +118,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private tunStartedAt: number = 0;
   private boxRunning: boolean = false;
   private outbound: string | undefined = undefined;
-  // Test-only protect fault injection for sing-box dials: none | reject | timeout | late.
+  // Test-only protect fault injection for sing-box dials: none | reject | timeout | late | stall | skip.
   private protectFault: string = 'none';
   // Test-only: 'process' calls protectProcessNet() once after create(), 'process-early' before create();
   // both let every socket through without per-socket protect.
@@ -128,10 +131,12 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private vpnDns: string = 'off';
   // M1-004 control mode: VPN lifetime is decoupled from the UI lease.
   private control: boolean = false;
-  private skipPeerCheck: boolean = false;
-  // '1' uses the Native AF_UNIX server; 'arkts'/'nopeer' keep the ArkTS LocalSocketServer for the close-defect study.
-  private nativeControl: boolean = true;
-  private controlServer: ControlServer | NativeControlServer | undefined = undefined;
+  private controlServer: NativeControlServer | undefined = undefined;
+  // Socket-driven start (ADR 0007): the Extension opens the control socket first and creates the
+  // VPN only on a start command over it; nothing is read from the Want or the file lease.
+  private socketMode: boolean = false;
+  private startOp: string = '';
+  private idleTimer: number = -1;
   private controlTimer: number = -1;
   private boxTimer: number = -1;
 
@@ -154,25 +159,9 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       hilog.error(0x0000, 'VpnProbe', 'diagnostic context comparison failed code=%{public}d',
         (error as BusinessError).code);
     }
-    if (typeof epoch !== 'string' || !validEpoch(epoch)) {
-      hilog.error(0x0000, 'VpnProbe', 'Rejected missing/invalid bootstrap epoch');
-      // Some first-authorization launches omit the supplied parameter. Read
-      // the private command only to correlate a no-create receipt, never to
-      // authorize TUN creation without the Want bootstrap identity.
-      try {
-        const command = readCommand(this.context.filesDir);
-        if (command.action === 'start' && !fresh(command.issuedAt)) {
-          throw new Error('No fresh start command for bootstrap rejection');
-        }
-        this.epoch = command.epoch;
-        this.sequence = command.sequence;
-        this.phase = 'stopped';
-        this.detail = 'Bootstrap missing/invalid; no connection created. Stop this Extension, then explicitly request again.';
-        this.publish();
-      } catch (error) {
-        hilog.error(0x0000, 'VpnProbe', 'Bootstrap rejection receipt unavailable: %{public}s',
-          errorText(error as Error));
-      }
+    if (want.parameters?.probeControl === 'idle' || typeof epoch !== 'string' || !validEpoch(epoch)) {
+      // First-authorization launches carry no caller parameters: the product path never needs them.
+      this.startIdle(want.parameters?.probeIdleMs);
       return;
     }
     this.epoch = epoch;
@@ -186,10 +175,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         return;
       }
     }
-    const controlMode = want.parameters?.probeControl;
-    this.control = controlMode === '1' || controlMode === 'arkts' || controlMode === 'nopeer';
-    this.nativeControl = controlMode === '1';
-    this.skipPeerCheck = controlMode === 'nopeer';
+    this.control = want.parameters?.probeControl === '1';
     const protectMode = want.parameters?.probeProtectMode;
     this.protectMode = protectMode === 'process' ? 'process' : protectMode === 'process-early' ? 'process-early' :
       'socket';
@@ -330,9 +316,14 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       if (!Number.isInteger(this.fd) || this.fd < 0) {
         throw new Error('create returned invalid descriptor');
       }
-      const command = this.currentCommand();
-      this.sequence = command.sequence;
-      if (this.stopping || command.action !== 'start' || !fresh(command.issuedAt)) {
+      let refused = this.stopping;
+      if (!this.socketMode) {
+        // File-lease mode only; a socket-driven session is governed by its control channel.
+        const command = this.currentCommand();
+        this.sequence = command.sequence;
+        refused = refused || command.action !== 'start' || !fresh(command.issuedAt);
+      }
+      if (refused) {
         this.stopping = true;
         this.detail = 'Create completed after cancellation/lease expiry';
       } else {
@@ -376,31 +367,12 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
 
   // Holds the VPN (no reader) and serves the control socket; bounded to 180 s.
   private async startControl(): Promise<void> {
-    const host: ControlHost = {
-      snapshot: (): string => {
-        const value: ControlSnapshot = {
-          phase: this.phase, hasTun: this.fd >= 0, stopping: this.stopping, pid: process.pid,
-          uptimeMs: Date.now() - this.tunStartedAt, detail: this.detail.slice(0, 100),
-          server: this.controlServer ? this.controlServer.stats().slice(0, 400) : '',
-          box: this.boxRunning ? nativeProbe.boxSnapshot().slice(0, 340) : ''
-        };
-        return JSON.stringify(value);
-      },
-      requestStop: (): boolean => {
-        if (this.stopping) {
-          return false;
-        }
-        this.stopping = true;
-        this.detail = 'Stop requested via control channel';
-        this.cleanup();
-        return true;
-      }
-    };
-    const server = this.nativeControl ? new NativeControlServer(this.epoch, host) :
-      new ControlServer(this.epoch, host, this.skipPeerCheck);
+    if (!this.controlServer) {
+      const server = new NativeControlServer(this.epoch, this.controlHost());
+      server.start(this.context.filesDir, CONTROL_SOCKET);
+      this.controlServer = server;
+    }
     this.tunStartedAt = Date.now();
-    await server.start(this.context.filesDir, CONTROL_SOCKET);
-    this.controlServer = server;
     this.phase = 'created';
     this.detail = (this.boxRunning ? 'Control mode with sing-box' : 'Control mode: VPN held') +
       ', control socket listening (180 second bound); ' + this.inspectFd().detail;
@@ -412,6 +384,126 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         this.cleanup();
       }
     }, 180000);
+  }
+
+  private controlHost(): ControlHost {
+    return {
+      snapshot: (): string => {
+        const value: ControlSnapshot = {
+          phase: this.phase, socketMode: this.socketMode, op: this.startOp.slice(0, 8), hasTun: this.fd >= 0,
+          stopping: this.stopping, pid: process.pid, uptimeMs: Date.now() - this.tunStartedAt,
+          detail: this.detail.slice(0, 100),
+          server: this.controlServer ? this.controlServer.stats().slice(0, 400) : '',
+          box: this.boxRunning ? nativeProbe.boxSnapshot().slice(0, 420) : ''
+        };
+        return JSON.stringify(value);
+      },
+      requestStart: (args: StartArgs): StartOutcome => this.requestStart(args),
+      requestStop: (): boolean => {
+        if (this.stopping) {
+          return false;
+        }
+        this.stopping = true;
+        this.detail = 'Stop requested via control channel';
+        if (this.idleTimer !== -1) {
+          clearTimeout(this.idleTimer);
+          this.idleTimer = -1;
+        }
+        this.cleanup();
+        return true;
+      }
+    };
+  }
+
+  // Socket-driven start: open the control endpoint without a VPN and wait for a start command.
+  private startIdle(rawIdleMs: Object | undefined): void {
+    this.socketMode = true;
+    this.control = true;
+    this.epoch = util.generateRandomUUID(true).toLowerCase();
+    let idleMs = DEFAULT_IDLE_MS;
+    if (typeof rawIdleMs === 'string' && /^[0-9]{4,6}$/.test(rawIdleMs)) {
+      idleMs = Math.min(300000, Math.max(1000, Number(rawIdleMs)));
+    }
+    this.phase = 'idle';
+    this.detail = `Idle: waiting up to ${idleMs} ms for start over the control socket`;
+    this.tunStartedAt = Date.now();
+    const server = new NativeControlServer(this.epoch, this.controlHost());
+    server.start(this.context.filesDir, CONTROL_SOCKET);
+    this.controlServer = server;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = -1;
+      this.idleExpired(idleMs);
+    }, idleMs);
+    hilog.error(0x0000, 'VpnIdle', 'idle pid=%{public}d idleMs=%{public}d', process.pid, idleMs);
+    this.publish();
+  }
+
+  private requestStart(args: StartArgs): StartOutcome {
+    if (!this.socketMode) {
+      return { ok: false, state: this.phase, error: 'not in socket-start mode' };
+    }
+    if (this.startOp !== '') {
+      // Idempotent: the same operation gets its session's state; any other is refused.
+      return args.op === this.startOp ? { ok: true, state: this.phase } :
+        { ok: false, state: this.phase, error: 'busy' };
+    }
+    if (this.stopping) {
+      return { ok: false, state: this.phase, error: 'stopping' };
+    }
+    if (args.outbound !== undefined) {
+      const outbound = parseOutbound(args.outbound);
+      if (!outbound || nativeProbe.getProbeMode() !== 'singbox') {
+        return { ok: false, state: this.phase, error: 'invalid outbound or not singbox mode' };
+      }
+      this.outbound = outbound;
+    }
+    const fault = args.fault;
+    this.protectFault = fault === 'reject' || fault === 'timeout' || fault === 'late' || fault === 'stall' ||
+      fault === 'skip' ? fault : 'none';
+    this.startOp = args.op;
+    if (this.idleTimer !== -1) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = -1;
+    }
+    hilog.error(0x0000, 'VpnIdle', 'start op=%{public}s after %{public}d ms idle', args.op.slice(0, 8),
+      Date.now() - this.tunStartedAt);
+    try {
+      this.connection = vpnExtension.createVpnConnection(this.context);
+    } catch (error) {
+      this.stopping = true;
+      this.detail = 'createVpnConnection failed: ' + errorText(error as Error);
+      this.cleanup();
+      return { ok: false, state: this.phase, error: 'createVpnConnection failed' };
+    }
+    this.timer = setInterval(() => this.tick(), 250);
+    this.creating = true;
+    this.phase = 'creating';
+    this.detail = 'Start received over the control socket';
+    this.publish();
+    this.createTun();
+    return { ok: true, state: 'creating' };
+  }
+
+  private async idleExpired(idleMs: number): Promise<void> {
+    if (this.startOp !== '' || this.stopping) {
+      return;
+    }
+    this.stopping = true;
+    this.phase = 'stopped';
+    this.detail = `Idle timeout after ${idleMs} ms: no start received`;
+    this.publish();
+    hilog.error(0x0000, 'VpnIdle', 'idle timeout pid=%{public}d after %{public}d ms; requesting self stop',
+      process.pid, idleMs);
+    const server = this.controlServer;
+    this.controlServer = undefined;
+    await server?.close();
+    try {
+      await vpnExtension.stopVpnExtensionAbility({ bundleName: PROBE_BUNDLE, abilityName: PROBE_ABILITY });
+      hilog.error(0x0000, 'VpnIdle', 'self stop resolved pid=%{public}d', process.pid);
+    } catch (error) {
+      hilog.error(0x0000, 'VpnIdle', 'self stop rejected pid=%{public}d code=%{public}d', process.pid,
+        (error as BusinessError)?.code ?? -1);
+    }
   }
 
   // sing-box owns a duplicate of the TUN; every outbound dial is protected
@@ -520,6 +612,21 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
             requestId, `${consumed}`);
         }, 7000);
         return;
+      }
+      if (this.protectFault === 'skip') {
+        // Negative control: report success without protecting; the dial must loop into the TUN.
+        nativeProbe.boxProtectSettled(requestId, 0);
+        return;
+      }
+      if (this.protectFault === 'stall') {
+        // Block this ArkTS thread past the Native 5-second bound, then protect: the dial has
+        // already failed, and the late call must reach only the bridge-owned duplicate.
+        const until = Date.now() + 6000;
+        while (Date.now() < until) {
+          // Busy wait: models an ArkTS thread stalled by other work.
+        }
+        hilog.error(0x0000, 'SingBoxProtect', 'request=%{public}d stalled 6000 ms; protecting fd=%{public}d late',
+          requestId, fd);
       }
       connection.protect(fd).then(() => {
         const consumed = nativeProbe.boxProtectSettled(requestId, 0);
@@ -671,12 +778,18 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       return;
     }
     try {
-      const command = this.currentCommand();
-      this.sequence = command.sequence;
-      // Control mode ignores the UI lease: a backgrounded UI must not stop the VPN.
-      if (command.action !== 'start' || (!this.control && !fresh(command.issuedAt))) {
+      let stop = '';
+      if (!this.socketMode) {
+        const command = this.currentCommand();
+        this.sequence = command.sequence;
+        // Control mode ignores the UI lease: a backgrounded UI must not stop the VPN.
+        if (command.action !== 'start' || (!this.control && !fresh(command.issuedAt))) {
+          stop = command.action === 'stop' ? 'Stop command observed' : 'UI lease expired';
+        }
+      }
+      if (stop !== '') {
         this.stopping = true;
-        this.detail = command.action === 'stop' ? 'Stop command observed' : 'UI lease expired';
+        this.detail = stop;
         this.cleanup();
       } else {
         if (this.controlServer) {
@@ -793,9 +906,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   }
 
   private publish(): void {
-    if (this.controlServer instanceof NativeControlServer) {
-      this.controlServer.notifyState(this.phase);
-    }
+    this.controlServer?.notifyState(this.phase);
     const value: ProbeSnapshot = {
       version: 1, epoch: this.epoch, sequence: this.sequence, observedAt: Date.now(),
       phase: this.phase, pid: process.pid, hasTun: this.fd >= 0, detail: this.detail, tun: this.tun,
@@ -818,6 +929,10 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   }
 
   onDestroy(): void {
+    if (this.idleTimer !== -1) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = -1;
+    }
     this.stopping = true;
     this.detail = 'Extension onDestroy';
     this.cleanup();

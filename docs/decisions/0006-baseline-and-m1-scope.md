@@ -1,7 +1,7 @@
 # ADR 0006：M1 实测后的基线理由与验证范围
 
 - 日期：2026-10-11
-- 状态：accepted
+- 状态：accepted；第 1 项中启动输入的交付方式已由 [ADR 0007](0007-control-channel-v2.md) 替代
 - 依据：[授权证据](../evidence/2026-10-09-authorization.md)、[保护覆盖证据](../evidence/2026-10-08-protect-coverage.md)、[后台证据](../evidence/2026-10-09-background.md)、[M1 阶段结论](../reviews/2026-09-30-m1-stage-review.md)；第 2、3 项由产品负责人决定（2026-10-11）
 - 关联：替代 [ADR 0004](0004-ipc-and-platform-baseline.md) 中的基线理由、首次 Want 引导与“出口保护策略”一节；替代 [ADR 0005](0005-egress-protection-and-core-toolchain.md) 第 3 项中“平台行为在 M1 尽量完整验证”的范围。ADR 0004 的进程职责与协议语义、ADR 0005 的逐 socket 保护、平台/内核分层验证与临时工具链继续有效
 

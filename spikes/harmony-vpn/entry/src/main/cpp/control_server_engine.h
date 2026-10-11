@@ -22,11 +22,18 @@ struct Event {
 };
 
 // Called on the worker thread; returns false if the event could not be queued.
+// A refused Accepted or Frame event closes that client ("event queue full"):
+// a connection whose requests cannot reach the protocol layer is never kept.
 using EventSink = std::function<bool(Event &&)>;
 
-constexpr size_t kMaxFrame = 2048;
+constexpr size_t kMaxRequestFrame = 16 * 1024;   // Inbound (client to server) line.
+constexpr size_t kMaxResponseFrame = 256 * 1024; // Outbound (server to client) line.
+constexpr size_t kMaxPendingOutput = 1024 * 1024;
 constexpr size_t kMaxClients = 4;
-constexpr size_t kMaxPendingOutput = 64 * 1024;
+// Frames handed to the sink but not yet confirmed with Delivered(). At the cap
+// the worker stops reading that client, so backpressure reaches the sender
+// through the kernel socket buffer instead of dropping requests.
+constexpr size_t kMaxQueuedFrames = 8;
 
 class Server {
 public:
@@ -41,6 +48,9 @@ public:
   bool Send(uint32_t client, const std::string &frame);
   // Closes the client after its queued output is flushed (bounded to 1 s).
   bool Close(uint32_t client, const std::string &reason);
+  // The protocol layer has taken one Frame event of this client off the
+  // queue; reading resumes once the client is below kMaxQueuedFrames.
+  void Delivered(uint32_t client);
   // Stops accepting, closes every connection and the listener, unlinks the
   // endpoint and joins the worker. Blocking and idempotent; never call it on
   // the worker thread.

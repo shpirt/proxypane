@@ -1,11 +1,13 @@
 import { socket } from '@kit.NetworkKit';
-import { util } from '@kit.ArkTS';
 import {
-  CONTROL_PROTOCOL, ControlRequest, ControlResponse, FrameReader, encodeFrame, parseResponse
+  CONTROL_PROTOCOL, ControlRequest, ControlResponse, FrameReader, MAX_RESPONSE_BYTES, REVISION, StartArgs, encodeFrame,
+  parseResponse
 } from './ControlProtocol';
 
 // Deadline for every request/response pair; a timeout leaves the outcome unknown (needsResync).
 export const REQUEST_TIMEOUT_MS: number = 3000;
+// ArkTS LocalSocket instances hold a thread until GC after close: never reconnect faster than this.
+export const RECONNECT_INTERVAL_MS: number = 500;
 const TIMED_OUT_MEMORY: number = 64;
 
 interface Pending {
@@ -18,7 +20,7 @@ interface Pending {
 // never that the service died; the caller decides what to show.
 export class ControlClient {
   private client: socket.LocalSocket | undefined = undefined;
-  private reader: FrameReader = new FrameReader();
+  private reader: FrameReader = new FrameReader(MAX_RESPONSE_BYTES);
   private nextId: number = 1;
   private pending: Map<number, Pending> = new Map<number, Pending>();
   private onClosed: (reason: string) => void;
@@ -33,8 +35,10 @@ export class ControlClient {
   private stateEvents: number = 0;
   private maxLatencyMs: number = 0;
   private latencySumMs: number = 0;
-  // Client instance id, stable across reconnects, so the server can deduplicate retried ids.
-  readonly cid: string = util.generateRandomUUID(true);
+  // Test-only: a different revision in hello, to exercise the mismatch refusal.
+  revisionOverride: string = '';
+  // Attempts used by the last connectWithRetry().
+  connectAttempts: number = 0;
   // Outcome bookkeeping: ids that timed out, replies that arrived after their deadline, replies with
   // no matching request. Any timeout or unexpected reply means the caller must resynchronize.
   private timedOut: number[] = [];
@@ -58,7 +62,7 @@ export class ControlClient {
       throw new Error('already connected');
     }
     const client = socket.constructLocalSocketInstance();
-    this.reader = new FrameReader();
+    this.reader = new FrameReader(MAX_RESPONSE_BYTES);
     // A new connection is a new subscription: continuity restarts from its opening snapshot.
     this.openingSeq = -1;
     this.lastSeq = -1;
@@ -92,34 +96,51 @@ export class ControlClient {
     }
     this.client = client;
     const hello = await this.request('hello', undefined);
-    if (!hello.ok || !hello.epoch) {
+    if (!hello.ok || !hello.epoch || hello.rev !== REVISION) {
       await this.close();
-      throw new Error('hello rejected: ' + (hello.error ?? 'no epoch'));
+      throw new Error('hello rejected: ' + (hello.error ?? (hello.rev !== REVISION ? 'revision mismatch' : 'no epoch')));
     }
     this.epoch = hello.epoch;
     return hello;
   }
 
-  // Reserves an id for a request that may be retried with the same id.
-  allocateId(): number {
-    return this.nextId++;
+  // Connects to a service that may still be starting: retries until `deadlineMs`, never
+  // faster than RECONNECT_INTERVAL_MS. Returns the hello response and the attempt count.
+  async connectWithRetry(path: string, deadlineMs: number): Promise<ControlResponse> {
+    const until = Date.now() + deadlineMs;
+    let attempts = 0;
+    let last = '';
+    while (Date.now() < until) {
+      attempts++;
+      try {
+        const hello = await this.connect(path);
+        this.connectAttempts = attempts;
+        return hello;
+      } catch (error) {
+        last = (error as Error)?.message ?? 'unknown';
+        await this.close();
+        await new Promise<void>((resolve: () => void) => { setTimeout(resolve, RECONNECT_INTERVAL_MS); });
+      }
+    }
+    this.connectAttempts = attempts;
+    throw new Error(`no service after ${attempts} attempts: ${last}`.slice(0, 120));
   }
 
-  // epoch undefined uses the handshake epoch; tests may pass a stale one. `retryId` resends an
-  // earlier id so the server can recognise the repeat.
-  request(method: string, epoch: string | undefined, retryId?: number): Promise<ControlResponse> {
+  // epoch undefined uses the handshake epoch; tests may pass a stale one.
+  request(method: string, epoch: string | undefined, start?: StartArgs): Promise<ControlResponse> {
     const client = this.client;
     if (!client) {
       return Promise.reject(new Error('not connected'));
     }
-    const id = retryId ?? this.nextId++;
-    if (this.pending.has(id)) {
-      return Promise.reject(new Error('request id already pending'));
-    }
+    const id = this.nextId++;
     const request: ControlRequest = { v: CONTROL_PROTOCOL, id: id, m: method };
-    if (method !== 'hello') {
+    if (method === 'hello') {
+      request.rev = this.revisionOverride || REVISION;
+    } else {
       request.epoch = epoch ?? this.epoch;
-      request.cid = this.cid;
+    }
+    if (start !== undefined) {
+      request.start = start;
     }
     return new Promise<ControlResponse>((resolve: (value: ControlResponse) => void,
       reject: (reason: Error) => void) => {

@@ -58,9 +58,9 @@ bool PeerCredentials(int fd, int64_t &pid, int64_t &uid) {
 
 const char *ErrorFrame(const char *reason) {
   // Fixed transport-level error frames; protocol errors come from the caller.
-  if (std::strcmp(reason, "frame too large") == 0) return "{\"v\":1,\"id\":0,\"ok\":false,\"error\":\"frame too large\"}\n";
-  if (std::strcmp(reason, "identity rejected") == 0) return "{\"v\":1,\"id\":0,\"ok\":false,\"error\":\"identity rejected\"}\n";
-  return "{\"v\":1,\"id\":0,\"ok\":false,\"error\":\"connection limit\"}\n";
+  if (std::strcmp(reason, "frame too large") == 0) return "{\"v\":2,\"id\":0,\"ok\":false,\"error\":\"frame too large\"}\n";
+  if (std::strcmp(reason, "identity rejected") == 0) return "{\"v\":2,\"id\":0,\"ok\":false,\"error\":\"identity rejected\"}\n";
+  return "{\"v\":2,\"id\":0,\"ok\":false,\"error\":\"connection limit\"}\n";
 }
 } // namespace
 
@@ -69,6 +69,7 @@ struct Server::Impl {
     int fd = -1;
     std::string input, output, closeReason;
     bool closing = false;
+    size_t queued = 0; // Frames given to the sink and not yet Delivered().
     Clock::time_point closeDeadline{};
   };
 
@@ -77,21 +78,31 @@ struct Server::Impl {
   EventSink sink;
   int listener = -1, wakeRead = -1, wakeWrite = -1;
   std::thread worker;
-  mutable std::mutex mutex; // Guards clients and counters below.
+  mutable std::mutex mutex; // Guards clients, counters and the wake descriptors.
   std::map<uint32_t, Client> clients;
   uint32_t nextClient = 0;
   std::atomic<bool> stopping{false};
   std::mutex stopMutex;
   bool stopped = false;
   uint64_t accepted = 0, rejectedUid = 0, rejectedLimit = 0, frames = 0, oversize = 0, peerClosed = 0,
-           serverClosed = 0, sendOverflow = 0, eventsDropped = 0, ioErrors = 0;
+           serverClosed = 0, sendOverflow = 0, eventsDropped = 0, ioErrors = 0, readPauses = 0;
 
-  void Wake() {
+  // Caller holds `mutex`; Stop() closes the wake pipe under the same lock, so a
+  // late Send/Close/Delivered can never write into a closed or reused descriptor.
+  void WakeLocked() {
     const char byte = 1;
-    if (write(wakeWrite, &byte, 1) < 0 && errno != EAGAIN) { /* Worker also polls on a timeout. */ }
+    if (wakeWrite >= 0 && write(wakeWrite, &byte, 1) < 0 && errno != EAGAIN) { /* Worker also polls on a timeout. */ }
   }
-  void Emit(Event &&event) {
-    if (!sink(std::move(event))) ++eventsDropped;
+  static bool Readable(const Client &client) {
+    return !client.closing && client.queued < kMaxQueuedFrames && client.input.size() <= kMaxRequestFrame;
+  }
+  // Worker only. Hands one event to the sink with the lock released.
+  bool Deliver(std::unique_lock<std::mutex> &lock, Event &&event) {
+    lock.unlock();
+    const bool ok = sink(std::move(event));
+    lock.lock();
+    if (!ok) ++eventsDropped;
+    return ok;
   }
   // Worker only. Closes and forgets the client; emits Closed after unlocking.
   // The reason is taken by value: callers may pass a string owned by the entry being erased.
@@ -101,10 +112,14 @@ struct Server::Impl {
     close(found->second.fd);
     clients.erase(found);
     if (byServer) ++serverClosed; else ++peerClosed;
-    lock.unlock();
-    Event event{Event::Kind::Closed, id, -1, -1, std::move(reason)};
-    Emit(std::move(event));
-    lock.lock();
+    Deliver(lock, Event{Event::Kind::Closed, id, -1, -1, std::move(reason)});
+  }
+  void RejectOversize(Client &client) {
+    ++oversize;
+    client.output += ErrorFrame("frame too large");
+    client.closing = true;
+    client.closeReason = "frame too large";
+    client.closeDeadline = Clock::now() + kCloseGrace;
   }
   void Accept(std::unique_lock<std::mutex> &lock) {
     while (true) {
@@ -124,26 +139,45 @@ struct Server::Impl {
         (void)send(fd, frame, std::strlen(frame), 0);
         close(fd);
         if (std::strcmp(reject, "connection limit") == 0) ++rejectedLimit; else ++rejectedUid;
-        lock.unlock();
-        Event event{Event::Kind::Rejected, 0, pid, uid, reject};
-        Emit(std::move(event));
-        lock.lock();
+        Deliver(lock, Event{Event::Kind::Rejected, 0, pid, uid, reject});
         continue;
       }
       const uint32_t id = ++nextClient;
       clients[id].fd = fd;
       ++accepted;
-      lock.unlock();
-      Event event{Event::Kind::Accepted, id, pid, uid, ""};
-      Emit(std::move(event));
-      lock.lock();
+      // A client the protocol layer never heard of would have every frame ignored.
+      if (!Deliver(lock, Event{Event::Kind::Accepted, id, pid, uid, ""})) Drop(lock, id, "event queue full", true);
+    }
+  }
+  // Worker only. Emits complete lines while the client is below the queue cap.
+  // Returns false once the client is gone or closing.
+  bool Pump(std::unique_lock<std::mutex> &lock, uint32_t id) {
+    while (true) {
+      auto found = clients.find(id);
+      if (found == clients.end() || found->second.closing) return false;
+      auto &client = found->second;
+      const size_t end = client.input.find('\n');
+      if (end == std::string::npos ? client.input.size() > kMaxRequestFrame : end > kMaxRequestFrame) {
+        RejectOversize(client);
+        return false;
+      }
+      if (end == std::string::npos) return true;
+      if (client.queued >= kMaxQueuedFrames) return true;
+      std::string line = client.input.substr(0, end);
+      client.input.erase(0, end + 1);
+      if (++client.queued == kMaxQueuedFrames) ++readPauses; // Reading pauses until Delivered().
+      ++frames;
+      if (!Deliver(lock, Event{Event::Kind::Frame, id, -1, -1, std::move(line)})) {
+        Drop(lock, id, "event queue full", true);
+        return false;
+      }
     }
   }
   void Read(std::unique_lock<std::mutex> &lock, uint32_t id) {
     char buffer[1024];
     while (true) {
       auto found = clients.find(id);
-      if (found == clients.end() || found->second.closing) return;
+      if (found == clients.end() || !Readable(found->second)) return;
       const ssize_t count = recv(found->second.fd, buffer, sizeof(buffer), 0);
       if (count == 0) { Drop(lock, id, "peer closed", false); return; }
       if (count < 0) {
@@ -153,29 +187,7 @@ struct Server::Impl {
         return;
       }
       found->second.input.append(buffer, static_cast<size_t>(count));
-      std::vector<std::string> lines;
-      size_t end;
-      while ((end = found->second.input.find('\n')) != std::string::npos) {
-        lines.push_back(found->second.input.substr(0, end));
-        found->second.input.erase(0, end + 1);
-      }
-      bool tooLarge = found->second.input.size() > kMaxFrame;
-      for (const auto &line : lines) tooLarge = tooLarge || line.size() > kMaxFrame;
-      if (tooLarge) {
-        ++oversize;
-        found->second.output += ErrorFrame("frame too large");
-        found->second.closing = true;
-        found->second.closeReason = "frame too large";
-        found->second.closeDeadline = Clock::now() + kCloseGrace;
-        return;
-      }
-      frames += lines.size();
-      lock.unlock();
-      for (auto &line : lines) {
-        Event event{Event::Kind::Frame, id, -1, -1, std::move(line)};
-        Emit(std::move(event));
-      }
-      lock.lock();
+      if (!Pump(lock, id)) return;
     }
   }
   void Flush(std::unique_lock<std::mutex> &lock, uint32_t id) {
@@ -201,7 +213,7 @@ struct Server::Impl {
       std::vector<pollfd> fds{{listener, POLLIN, 0}, {wakeRead, POLLIN, 0}};
       std::vector<uint32_t> ids;
       for (auto &[id, client] : clients) {
-        short events = client.closing ? 0 : POLLIN;
+        short events = Readable(client) ? POLLIN : 0;
         if (!client.output.empty()) events |= POLLOUT;
         fds.push_back({client.fd, events, 0});
         ids.push_back(id);
@@ -221,13 +233,19 @@ struct Server::Impl {
       if (fds[0].revents & POLLIN) Accept(lock);
       for (size_t i = 0; i < ids.size(); ++i) {
         const short revents = fds[i + 2].revents;
+        if (revents & POLLNVAL) { Drop(lock, ids[i], "invalid descriptor", false); continue; }
         if (revents & (POLLIN | POLLHUP | POLLERR)) Read(lock, ids[i]);
-        if (revents & POLLNVAL) Drop(lock, ids[i], "invalid descriptor", false);
+        // Hang-up or error on a client that is not being read (paused or closing):
+        // the peer cannot take replies any more, so drop it instead of spinning on poll.
+        if ((revents & (POLLHUP | POLLERR)) && clients.count(ids[i]))
+          Drop(lock, ids[i], revents & POLLERR ? "socket error" : "peer closed", false);
       }
-      // Flush every client with pending output or a pending close, including
-      // ones queued by Send/Close while the worker was polling.
+      // Resume clients whose queue drained (Delivered) with complete lines
+      // already buffered, then flush output and pending closes, including
+      // work queued by Send/Close while the worker was polling.
       std::vector<uint32_t> all;
       for (auto &[id, client] : clients) all.push_back(id);
+      for (uint32_t id : all) Pump(lock, id);
       for (uint32_t id : all) Flush(lock, id);
     }
     for (auto &[id, client] : clients) close(client.fd);
@@ -277,37 +295,42 @@ std::shared_ptr<Server> Server::Start(const std::string &path, int64_t ownUid, E
 
 bool Server::Send(uint32_t client, const std::string &frame) {
   auto &s = *impl_;
-  {
-    std::lock_guard<std::mutex> lock(s.mutex);
-    auto found = s.clients.find(client);
-    if (s.stopping || found == s.clients.end() || found->second.closing) return false;
-    if (found->second.output.size() + frame.size() + 1 > kMaxPendingOutput) {
-      ++s.sendOverflow;
-      found->second.closing = true;
-      found->second.closeReason = "output overflow";
-      found->second.closeDeadline = Clock::now(); // Close without flushing a partial backlog.
-      s.Wake();
-      return false;
-    }
-    found->second.output += frame;
-    found->second.output += '\n';
+  std::lock_guard<std::mutex> lock(s.mutex);
+  auto found = s.clients.find(client);
+  if (s.stopping || found == s.clients.end() || found->second.closing) return false;
+  if (frame.size() > kMaxResponseFrame || found->second.output.size() + frame.size() + 1 > kMaxPendingOutput) {
+    ++s.sendOverflow;
+    found->second.closing = true;
+    found->second.closeReason = "output overflow";
+    found->second.closeDeadline = Clock::now(); // Close without flushing a partial backlog.
+    s.WakeLocked();
+    return false;
   }
-  s.Wake();
+  found->second.output += frame;
+  found->second.output += '\n';
+  s.WakeLocked();
   return true;
 }
 
 bool Server::Close(uint32_t client, const std::string &reason) {
   auto &s = *impl_;
-  {
-    std::lock_guard<std::mutex> lock(s.mutex);
-    auto found = s.clients.find(client);
-    if (s.stopping || found == s.clients.end() || found->second.closing) return false;
-    found->second.closing = true;
-    found->second.closeReason = reason.substr(0, 80);
-    found->second.closeDeadline = Clock::now() + kCloseGrace;
-  }
-  s.Wake();
+  std::lock_guard<std::mutex> lock(s.mutex);
+  auto found = s.clients.find(client);
+  if (s.stopping || found == s.clients.end() || found->second.closing) return false;
+  found->second.closing = true;
+  found->second.closeReason = reason.substr(0, 80);
+  found->second.closeDeadline = Clock::now() + kCloseGrace;
+  s.WakeLocked();
   return true;
+}
+
+void Server::Delivered(uint32_t client) {
+  auto &s = *impl_;
+  std::lock_guard<std::mutex> lock(s.mutex);
+  auto found = s.clients.find(client);
+  if (s.stopping || found == s.clients.end() || found->second.queued == 0) return;
+  --found->second.queued;
+  s.WakeLocked();
 }
 
 void Server::Stop() {
@@ -315,11 +338,17 @@ void Server::Stop() {
   std::lock_guard<std::mutex> stop(s.stopMutex);
   if (s.stopped) return;
   s.stopping = true;
-  if (s.wakeWrite >= 0) s.Wake();
+  {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.WakeLocked();
+  }
   if (s.worker.joinable()) s.worker.join();
-  for (int *fd : {&s.listener, &s.wakeRead, &s.wakeWrite}) {
-    if (*fd >= 0) close(*fd);
-    *fd = -1;
+  {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    for (int *fd : {&s.listener, &s.wakeRead, &s.wakeWrite}) {
+      if (*fd >= 0) close(*fd);
+      *fd = -1;
+    }
   }
   if (!s.path.empty()) unlink(s.path.c_str());
   s.stopped = true;
@@ -329,12 +358,12 @@ std::string Server::Stats() const {
   const auto &s = *impl_;
   std::lock_guard<std::mutex> lock(s.mutex);
   std::ostringstream out;
-  out << "{\"version\":1,\"clients\":" << s.clients.size() << ",\"accepted\":" << s.accepted
+  out << "{\"version\":2,\"clients\":" << s.clients.size() << ",\"accepted\":" << s.accepted
       << ",\"rejectedUid\":" << s.rejectedUid << ",\"rejectedLimit\":" << s.rejectedLimit
       << ",\"frames\":" << s.frames << ",\"oversize\":" << s.oversize << ",\"peerClosed\":" << s.peerClosed
       << ",\"serverClosed\":" << s.serverClosed << ",\"sendOverflow\":" << s.sendOverflow
       << ",\"eventsDropped\":" << s.eventsDropped << ",\"ioErrors\":" << s.ioErrors
-      << ",\"stopped\":" << (s.stopped ? "true" : "false") << "}";
+      << ",\"readPauses\":" << s.readPauses << ",\"stopped\":" << (s.stopped ? "true" : "false") << "}";
   return out.str();
 }
 

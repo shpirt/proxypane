@@ -1,7 +1,7 @@
 # ADR 0004：控制 IPC 与 API 26 开发基线
 
 - 日期：2026-09-22
-- 状态：accepted（职责与协议语义）；基线理由、首次 Want 引导与“出口保护策略”一节已由 [ADR 0006](0006-baseline-and-m1-scope.md) 替代，传输实测见 [M1-004](../tasks/M1-004-ipc-spike.md)
+- 状态：accepted（职责与协议语义）；基线理由、首次 Want 引导与“出口保护策略”一节已由 [ADR 0006](0006-baseline-and-m1-scope.md) 替代，传输 POC 段及协议表的 hello、重试、限额三行已由 [ADR 0007](0007-control-channel-v2.md) 替代，传输实测见 [M1-004](../tasks/M1-004-ipc-spike.md)
 - 依据：[项目章程](../project-charter.md) 的平台范围、[平台研究](../research/platform-feasibility.md) 的 API 声明，以及下文列出的 deepseek-harness 通信机制
 - 替代：最初 HarmonyOS 6/API 20 硬性基线；保留 [ADR 0001](0001-platform-and-core-boundary.md) 的平台/内核分层和 [ADR 0003](0003-clash-family-compatibility.md) 的家族边界
 

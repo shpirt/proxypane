@@ -1,7 +1,7 @@
 import nativeProbe from 'libnativeprobe.so';
 import { parseTunEcho, parseTunEchoResult } from './TunEchoProbe';
 import { ControlClient } from './ControlClient';
-import { CONTROL_SOCKET, ControlResponse, DEDUP_MAX_ENTRIES } from './ControlProtocol';
+import { CONTROL_PROTOCOL, CONTROL_SOCKET, ControlResponse, StartArgs } from './ControlProtocol';
 import {
   DIRECT_TRACE_ADDRESS, PROXY_TRACE_ADDRESS, RESERVED_ADDRESS, fakeDnsNames, parseEndpoint, parseOutbound,
   parseTcpProbeResult
@@ -14,6 +14,12 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import {
   PROBE_ABILITY, PROBE_BUNDLE, ProbeCommand, errorText, fresh, readSnapshot, writeCommand
 } from './ProbeChannel';
+
+const TERMINAL_PHASE: RegExp = /"phase":"(stopped|failed|cleanup-unconfirmed)"/;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise<void>((resolve: () => void) => { setTimeout(resolve, ms); });
+}
 
 interface StuckSubscribe {
   v: number;
@@ -29,8 +35,11 @@ class ProbeController {
   private outbound: string = ''; // Base64 as injected; never logged or rendered.
   private traceResult: string = 'HTTP trace: NOT RUN';
   private control: boolean = false;
-  // '1' Native server; test-only 'arkts' (ArkTS LocalSocketServer) or 'nopeer' (ArkTS without identity check).
+  // '1': Want-bootstrapped control mode; 'idle': socket-driven start (ADR 0007).
   private controlMode: string = '1';
+  private idleMs: number = 10000;
+  // Socket-driven session owned by this UI: its start operation id.
+  private socketOp: string = '';
   private lastLogged: string = '';
   private protectFault: string = 'none';
   private vpnDns: string = 'off';
@@ -89,7 +98,7 @@ class ProbeController {
   }
 
   setControl(enabled: boolean, mode: string = '1'): void {
-    this.controlMode = mode === 'nopeer' || mode === 'arkts' ? mode : '1';
+    this.controlMode = mode === 'idle' ? 'idle' : '1';
     if (this.epoch) {
       this.note('Control mode change refused during an attempt');
       return;
@@ -122,20 +131,107 @@ class ProbeController {
     });
   }
 
+  setIdleMs(raw: string): void {
+    if (/^[0-9]{4,6}$/.test(raw)) {
+      this.idleMs = Math.min(300000, Math.max(1000, Number(raw)));
+      this.note(`Idle bound ${this.idleMs} ms`);
+    }
+  }
+
+  // Socket-driven start (ADR 0007): start the Extension (bare = no Want parameters, like a
+  // first-authorization launch), connect with retry, then send start{op} over the control socket.
+  async socketStart(bare: boolean): Promise<void> {
+    await this.controlRun(bare ? 'socket-start-bare' : 'socket-start', async (): Promise<string> => {
+      if (this.socketOp !== '') {
+        throw new Error('socket session already active');
+      }
+      const op = util.generateRandomUUID(true).toLowerCase();
+      const started = Date.now();
+      const want: Want = { bundleName: PROBE_BUNDLE, abilityName: PROBE_ABILITY };
+      if (!bare) {
+        want.parameters = { probeControl: 'idle', probeIdleMs: String(this.idleMs) };
+      }
+      await vpnExtension.startVpnExtensionAbility(want);
+      const startMs = Date.now() - started;
+      await this.client.close();
+      const hello = await this.client.connectWithRetry(this.directory + '/' + CONTROL_SOCKET, 10000);
+      const helloMs = Date.now() - started;
+      await this.client.subscribe();
+      const args: StartArgs = { op: op };
+      if (this.outbound) {
+        args.outbound = this.outbound;
+      }
+      if (this.protectFault !== 'none') {
+        args.fault = this.protectFault;
+      }
+      const first = await this.client.request('start', undefined, args);
+      const again = await this.client.request('start', undefined, args);
+      if (first.ok) {
+        this.socketOp = op;
+      }
+      while (Date.now() - started < 30000 &&
+        !/"phase":"(created|stopped|failed|cleanup-unconfirmed)"/.test(this.client.lastStateEvent)) {
+        await sleep(50);
+      }
+      const phase = (this.client.lastStateEvent.match(/"phase":"([a-z-]+)"/) ?? ['', 'NONE'])[1];
+      return `startPromise=${startMs}ms hello=${helloMs}ms attempts=${this.client.connectAttempts} ` +
+        `extPid=${hello.serverPid} start=${first.ok ? first.state : first.error} ` +
+        `again=${again.ok ? again.state : again.error} phase=${phase} at ${Date.now() - started}ms`;
+    });
+  }
+
+  // Stops the socket-driven session over the channel, waits for the terminal state, then stops the Extension.
+  async socketStop(): Promise<void> {
+    await this.controlRun('socket-stop', async (): Promise<string> => {
+      const started = Date.now();
+      const first = await this.client.request('stop', undefined);
+      const again = await this.client.request('stop', undefined);
+      while (Date.now() - started < 15000 && !TERMINAL_PHASE.test(this.client.lastStateEvent)) {
+        await sleep(50);
+      }
+      const phase = (this.client.lastStateEvent.match(/"phase":"([a-z-]+)"/) ?? ['', 'NONE'])[1];
+      const terminalMs = Date.now() - started;
+      const box = (this.client.lastStateEvent.match(/"box":"(.*?)","?/) ?? ['', ''])[1].slice(0, 300);
+      await this.client.close();
+      await vpnExtension.stopVpnExtensionAbility({ bundleName: PROBE_BUNDLE, abilityName: PROBE_ABILITY });
+      this.socketOp = '';
+      return `stop=${first.state ?? first.error} again=${again.state ?? again.error} terminal=${phase} after ` +
+        `${terminalMs}ms; extension stop resolved; box ${box}`;
+    });
+  }
+
+  // Starts an Extension that never receives start and checks it answers; the idle bound and the
+  // Extension's self-stop are observed externally (process list, hilog tag VpnIdle).
+  async idleProbe(): Promise<void> {
+    await this.controlRun('idle-probe', async (): Promise<string> => {
+      const started = Date.now();
+      await vpnExtension.startVpnExtensionAbility({
+        bundleName: PROBE_BUNDLE, abilityName: PROBE_ABILITY,
+        parameters: { probeControl: 'idle', probeIdleMs: String(this.idleMs) }
+      });
+      await this.client.close();
+      const hello = await this.client.connectWithRetry(this.directory + '/' + CONTROL_SOCKET, 10000);
+      const snapshot = await this.client.request('snapshot', undefined);
+      await this.client.close();
+      return `idle extPid=${hello.serverPid} idleMs=${this.idleMs} hello=${Date.now() - started}ms ` +
+        `phase=${(snapshot.state?.match(/"phase":"([a-z-]+)"/) ?? ['', '?'])[1]}; no start sent`;
+    });
+  }
+
   // Test-only slow consumer in this process: subscribes and never reads.
   async controlStuck(open: boolean): Promise<void> {
     await this.controlRun(open ? 'stuck-open' : 'stuck-close', async (): Promise<string> => {
       if (!open) {
         return `closed ${nativeProbe.stuckClientClose()} stuck client(s)`;
       }
-      const line = JSON.stringify({ v: 1, id: 1, m: 'subscribe', epoch: this.client.epoch } as StuckSubscribe);
+      const line = JSON.stringify({ v: CONTROL_PROTOCOL, id: 1, m: 'subscribe', epoch: this.client.epoch } as StuckSubscribe);
       return `holding ${nativeProbe.stuckClientOpen(this.directory + '/' + CONTROL_SOCKET, line)} stuck client(s)`;
     });
   }
 
   async controlBadFrame(): Promise<void> {
     await this.controlRun('bad-frame', async (): Promise<string> => {
-      await this.client.sendRaw('{"v":1,"id":7,"m":"reboot"}\n');
+      await this.client.sendRaw('{"v":2,"id":7,"m":"reboot"}\n');
       return 'bad frame sent; expecting server error and close';
     });
   }
@@ -181,14 +277,14 @@ class ProbeController {
     });
   }
 
-  // M1-004 command semantics on a running control-mode session; ends by stopping the VPN.
-  // Measures deadlines, then exercises timeout + late reply, id conflict, the dedup window edge
-  // and a duplicated stop, and times stop acceptance to the terminal state event.
+  // Control protocol v2 semantics on a running session (does not stop it): deadlines, timeout with
+  // a late reply, stale epoch, revision mismatch and, for a socket-driven session, idempotent start.
   async controlSemantics(): Promise<void> {
     await this.controlRun('semantics', async (): Promise<string> => {
       const client = this.client;
+      const path = this.directory + '/' + CONTROL_SOCKET;
       if (!client.connected) {
-        await client.connect(this.directory + '/' + CONTROL_SOCKET);
+        await client.connect(path);
       }
       await client.subscribe();
       const parts: string[] = [];
@@ -216,39 +312,32 @@ class ProbeController {
       } catch (error) {
         slow = errorText(error as Error).slice(0, 40);
       }
-      await new Promise<void>((resolve: () => void) => { setTimeout(resolve, 2500); });
+      await sleep(2500);
       stage(`slow: ${slow}; late=${client.lateReplies} resync=${client.needsResync ? 1 : 0}`);
       const resynced = await client.request('snapshot', undefined);
       client.needsResync = !resynced.ok;
-      // Conflict: an id already used for snapshot cannot be reused for stop.
-      const conflictId = client.allocateId();
-      await client.request('snapshot', undefined, conflictId);
-      const conflict = await client.request('stop', undefined, conflictId);
-      const alive = await client.request('snapshot', undefined);
-      stage(`conflict: ${conflict.ok ? 'ok (UNEXPECTED)' : conflict.error} alive=${alive.ok ? 1 : 0}`);
-      // Window edge: push more than the retained entries, then repeat the oldest id.
-      const oldId = client.allocateId();
-      await client.request('snapshot', undefined, oldId);
-      for (let i = 0; i < DEDUP_MAX_ENTRIES + 4; i++) {
-        await client.request('snapshot', undefined);
+      const stale = await client.request('snapshot', '00000000-0000-4000-8000-000000000000');
+      stage(`stale: ${stale.ok ? 'ok (UNEXPECTED)' : stale.error}`);
+      // Revision mismatch: a client built from another revision is refused at hello and closed.
+      const other = new ControlClient(() => {});
+      other.revisionOverride = 'proxypane-control-1';
+      let mismatch = 'connected (UNEXPECTED)';
+      try {
+        await other.connect(path);
+      } catch (error) {
+        mismatch = errorText(error as Error).slice(0, 60);
       }
-      const outside = await client.request('snapshot', undefined, oldId);
-      stage(`window: ${outside.ok ? (outside.dup ? 'dup' : 'ok') + ' (UNEXPECTED)' : outside.error}`);
-      // Duplicate stop: the second send replays the first result without executing again.
-      const stopId = client.allocateId();
-      const stopStarted = Date.now();
-      const first = await client.request('stop', undefined, stopId);
-      const second = await client.request('stop', undefined, stopId);
-      stage(`stop: ${first.state} dup=${second.dup === true ? 1 : 0} same=${second.state === first.state ? 1 : 0}`);
-      // Counters are read before the Extension ends; its control socket goes away with it.
+      await other.close();
+      stage(`rev: ${mismatch}`);
+      if (this.socketOp !== '') {
+        const same = await client.request('start', undefined, { op: this.socketOp });
+        const busy = await client.request('start', undefined, { op: util.generateRandomUUID(true).toLowerCase() });
+        stage(`start same-op: ${same.ok ? 'ok ' + (same.state ?? '') : same.error}; ` +
+          `other-op: ${busy.ok ? 'ok (UNEXPECTED)' : busy.error}`);
+      }
       const during = await client.request('snapshot', undefined);
-      const counters = (during.state ?? '').match(/(stopExecuted|dupReplayed|idConflict|outsideWindow)=\d+/g) ?? [];
+      const counters = (during.state ?? '').match(/(request_start|staleEpoch|protocolError)=\d+/g) ?? [];
       stage(`server ${counters.join(' ')}`);
-      while (Date.now() - stopStarted < 15000 && !/^(stopped|failed|cleanup-unconfirmed)/.test(client.lastStateEvent)) {
-        await new Promise<void>((resolve: () => void) => { setTimeout(resolve, 50); });
-      }
-      stage(`terminal=${client.lastStateEvent.slice(0, 20) || 'NONE'} after ` +
-        `${client.lastStateEventAt ? client.lastStateEventAt - stopStarted : -1}ms`);
       stage(`client ${client.subscriptionStats().split('; ')[1] ?? ''}`);
       return parts.join(' | ');
     });
@@ -286,7 +375,8 @@ class ProbeController {
 
   // Test-only: forwarded to the Extension; the Extension validates it again.
   setProtectFault(value: string): void {
-    this.protectFault = value === 'reject' || value === 'timeout' || value === 'late' ? value : 'none';
+    this.protectFault = value === 'reject' || value === 'timeout' || value === 'late' || value === 'stall' ||
+      value === 'skip' ? value : 'none';
     this.note('Protect fault injection: ' + this.protectFault);
   }
 
@@ -379,11 +469,11 @@ class ProbeController {
   // Unprotected UI-process HTTP GETs by IP: one address routed to the proxy
   // outbound, one to direct. Only status and the reported client address are shown.
   async sendHttpTrace(): Promise<void> {
-    if (!this.epoch || this.cancelled || this.tcpPending || !this.outbound) {
+    if ((!this.epoch && this.socketOp === '') || this.cancelled || this.tcpPending || !this.outbound) {
       this.note('HTTP trace refused: no active attempt, outbound or request pending');
       return;
     }
-    const epoch = this.epoch;
+    const epoch = this.epoch || this.socketOp;
     this.tcpPending = true;
     this.traceResult = 'HTTP trace pending';
     this.render();
