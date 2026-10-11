@@ -67,6 +67,7 @@ export struct VpnProbePanel {
           .onClick(() => vpnProbeController.socketStart(true))
         Button('Sock stop').id('vpn-socket-stop').fontSize(11).height(28)
           .onClick(() => vpnProbeController.socketStop())
+        Button('Perf').id('perf-run').fontSize(11).height(28).onClick(() => vpnProbeController.perfRun())
         Button('Idle probe').id('vpn-idle-probe').fontSize(11).height(28)
           .onClick(() => vpnProbeController.idleProbe())
       }

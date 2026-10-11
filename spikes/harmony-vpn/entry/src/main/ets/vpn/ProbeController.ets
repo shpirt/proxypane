@@ -3,8 +3,9 @@ import { parseTunEcho, parseTunEchoResult } from './TunEchoProbe';
 import { ControlClient } from './ControlClient';
 import { CONTROL_PROTOCOL, CONTROL_SOCKET, ControlResponse, StartArgs } from './ControlProtocol';
 import {
-  BYPASS_TRACE_ADDRESS6, DIRECT_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS6, PROXY_TRACE_ADDRESS, RESERVED_ADDRESS,
-  TRACE_HOST, fakeDnsNames, parseEndpoint, parseOutbound, parseTcpProbeResult
+  BYPASS_TRACE_ADDRESS6, DIRECT_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS6, PERF_DIRECT_ADDRESS, PERF_HOST,
+  PERF_PROXY_ADDRESS, PROXY_TRACE_ADDRESS, RESERVED_ADDRESS, TRACE_HOST, fakeDnsNames, parseEndpoint, parseOutbound,
+  parseTcpProbeResult
 } from './TcpProbe';
 import { Want } from '@kit.AbilityKit';
 import { connection, vpnExtension } from '@kit.NetworkKit';
@@ -19,6 +20,22 @@ const TERMINAL_PHASE: RegExp = /"phase":"(stopped|failed|cleanup-unconfirmed)"/;
 
 function sleep(ms: number): Promise<void> {
   return new Promise<void>((resolve: () => void) => { setTimeout(resolve, ms); });
+}
+
+interface PerfLatency {
+  count: number;
+  avgUs: number;
+  maxUs: number;
+  buckets: number[];
+}
+
+interface PerfBox {
+  latency?: PerfLatency;
+}
+
+interface PerfSnapshot {
+  ext: string;
+  box: string;
 }
 
 interface StuckSubscribe {
@@ -220,6 +237,45 @@ class ProbeController {
       return `startPromise=${startMs}ms hello=${helloMs}ms attempts=${this.client.connectAttempts} ` +
         `extPid=${hello.serverPid} start=${first.ok ? first.state : first.error} ` +
         `again=${again.ok ? again.state : again.error} phase=${phase} at ${Date.now() - started}ms`;
+    });
+  }
+
+  // Performance sample on a running socket-driven session: a 20 MB download via the proxy and via
+  // direct, then 50 concurrent small requests through direct (each a protected sing-box dial), then
+  // the Extension's protect-latency and process figures from a fresh snapshot.
+  async perfRun(): Promise<void> {
+    await this.controlRun('perf', async (): Promise<string> => {
+      const parts: string[] = [];
+      const bytes = 20000000;
+      for (const target of [[PERF_PROXY_ADDRESS, 'proxy'], [PERF_DIRECT_ADDRESS, 'direct']]) {
+        const raw = await nativeProbe.httpProbeDownload(target[0], 80, PERF_HOST, `/__down?bytes=${bytes}`, bytes);
+        const got = Number((raw.match(/"bytes":(\d+)/) ?? ['', '0'])[1]);
+        const ms = Number((raw.match(/"ms":(\d+)/) ?? ['', '0'])[1]);
+        const ttfb = (raw.match(/"firstByteMs":(-?\d+)/) ?? ['', '-1'])[1];
+        const error = (raw.match(/"error":"([^"]*)"/) ?? ['', ''])[1];
+        parts.push(`${target[1]} ${got}B in ${ms}ms = ${ms > 0 ? (got * 8 / ms / 1000).toFixed(1) : '0'}Mbit/s ` +
+          `ttfb=${ttfb}ms${error ? ' err=' + error.slice(0, 40) : ''}`);
+      }
+      const burstStarted = Date.now();
+      const requests: Promise<number>[] = [];
+      for (let i = 0; i < 50; i++) {
+        requests.push(nativeProbe.httpProbeGet(DIRECT_TRACE_ADDRESS, 80, TRACE_HOST, '/cdn-cgi/trace')
+          .then((raw: string) => raw.includes('"status":"HTTP/1.1 200') ? 1 : 0).catch(() => 0));
+      }
+      const results = await Promise.all(requests);
+      parts.push(`burst ${results.reduce((a: number, b: number) => a + b, 0)}/50 ok in ${Date.now() - burstStarted}ms`);
+      const snapshot = await this.client.request('snapshot', undefined);
+      try {
+        const state = JSON.parse(snapshot.state ?? '{}') as PerfSnapshot;
+        const box = JSON.parse(state.box || '{}') as PerfBox;
+        const latency = box.latency;
+        parts.push(latency ? `protect n=${latency.count} avg=${latency.avgUs}us max=${latency.maxUs}us ` +
+          `buckets(<=1,2,5,10,20,50,100,>100ms)=${latency.buckets.join(',')}` : 'protect latency unavailable');
+        parts.push(`ext ${state.ext}`);
+      } catch (error) {
+        parts.push('snapshot unreadable: ' + errorText(error as Error).slice(0, 60));
+      }
+      return parts.join(' | ');
     });
   }
 

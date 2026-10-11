@@ -5,6 +5,7 @@
 #include "singbox_session.h"
 #include "control_server.h"
 #include <cstdint>
+#include <cstdio>
 #include <dirent.h>
 #include <string>
 #include <limits>
@@ -36,10 +37,25 @@ int64_t CountEntries(const char *path)
 
 // Test-only resource observation for repeated start/stop runs. The fd count includes the
 // descriptor opendir holds while counting.
+// VmRSS from /proc/self/status in KiB, or -1 when unreadable.
+long ResidentKiB()
+{
+    FILE *file = fopen("/proc/self/status", "re");
+    if (file == nullptr) return -1;
+    char line[256];
+    long value = -1;
+    while (fgets(line, sizeof(line), file) != nullptr) {
+        if (sscanf(line, "VmRSS: %ld kB", &value) == 1) break;
+    }
+    fclose(file);
+    return value;
+}
+
 napi_value ProcessStats(napi_env env, napi_callback_info)
 {
     const std::string json = "{\"version\":1,\"fds\":" + std::to_string(CountEntries("/proc/self/fd")) +
-        ",\"threads\":" + std::to_string(CountEntries("/proc/self/task")) + "}";
+        ",\"threads\":" + std::to_string(CountEntries("/proc/self/task")) + ",\"rssKiB\":" +
+        std::to_string(ResidentKiB()) + "}";
     napi_value result = nullptr;
     if (napi_create_string_utf8(env, json.c_str(), json.size(), &result) != napi_ok) {
         napi_throw_error(env, "NATIVE_RESULT_CREATE", "Cannot create process stats");

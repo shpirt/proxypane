@@ -48,6 +48,12 @@ const char *OutcomeName(Probe::Outcome value);
 // is never returned.
 std::string HttpGet(const std::string &address, int port, const std::string &host, const std::string &path);
 
+// Blocking, bounded (10 s connect, 60 s total) IPv4 HTTP/1.1 GET that counts up to maxBytes of body
+// without storing it, for throughput sampling. Returns JSON v1 {connected, status, bytes, firstByteMs,
+// ms, closed, error}.
+std::string HttpDownload(const std::string &address, int port, const std::string &host, const std::string &path,
+                         uint64_t maxBytes);
+
 // Blocking, bounded (3 s) DNS-over-UDP A query without protect: the caller's
 // route decides the path. Returns JSON v1 {sent, received, idMatch, rcode,
 // answers, bytes, closed, error}. Only the header is interpreted.

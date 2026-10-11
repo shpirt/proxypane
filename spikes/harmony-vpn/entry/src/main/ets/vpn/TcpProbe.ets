@@ -15,6 +15,11 @@ export const DIRECT_TRACE_ADDRESS6: string = '2606:4700:4700::1001';
 export const BYPASS_TRACE_ADDRESS6: string = '2606:4700:4700::1111';
 // Answers /cdn-cgi/trace over plain HTTP with the client's public address (ip=).
 export const TRACE_HOST: string = 'cp.cloudflare.com';
+// Performance sampling: two anycast addresses serving speed.cloudflare.com over plain HTTP; the first
+// is routed to the proxy outbound, the second to direct.
+export const PERF_PROXY_ADDRESS: string = '162.159.140.220';
+export const PERF_DIRECT_ADDRESS: string = '172.66.0.218';
+export const PERF_HOST: string = 'speed.cloudflare.com';
 // IPv6 counterpart of the sing-box TUN /30.
 export const TUN_PREFIX6: string = 'fdfe:dcba:9876::';
 // DoH server for the protect-coverage run; routed into the TUN so an unprotected dial would loop back.

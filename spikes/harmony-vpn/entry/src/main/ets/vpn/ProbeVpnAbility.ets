@@ -6,7 +6,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { parseTunEcho } from './TunEchoProbe';
 import {
   PROXY_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS, COVERAGE_DOH_ADDRESS, ProbeEndpoint, RESERVED_ADDRESS, parseEndpoint, parseOutbound,
-  parseTcpProbeResult, parseTunWatch, DIRECT_TRACE_ADDRESS6, TUN_PREFIX6
+  parseTcpProbeResult, parseTunWatch, DIRECT_TRACE_ADDRESS6, TUN_PREFIX6, PERF_PROXY_ADDRESS, PERF_DIRECT_ADDRESS
 } from './TcpProbe';
 import nativeProbe from 'libnativeprobe.so';
 import { ControlHost, NativeControlServer, StartOutcome } from './NativeControlServer';
@@ -25,6 +25,7 @@ interface ControlSnapshot {
   phase: string;
   socketMode: boolean;
   op: string;
+  ext: string;
   hasTun: boolean;
   stopping: boolean;
   pid: number;
@@ -270,7 +271,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     if (this.outbound) {
       // Only the trace addresses (and, for coverage, the DoH server) enter the TUN in proxy mode.
       // An unprotected sing-box socket to a routed address loops back into the TUN and is visible.
-      const routed: string[] = [PROXY_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS];
+      const routed: string[] = [PROXY_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS, PERF_PROXY_ADDRESS, PERF_DIRECT_ADDRESS];
       if (this.coverage) {
         routed.push(COVERAGE_DOH_ADDRESS);
       }
@@ -423,11 +424,12 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     return {
       snapshot: (): string => {
         const value: ControlSnapshot = {
-          phase: this.phase, socketMode: this.socketMode, op: this.startOp.slice(0, 8), hasTun: this.fd >= 0,
+          phase: this.phase, socketMode: this.socketMode, op: this.startOp.slice(0, 8),
+          ext: nativeProbe.processStats(), hasTun: this.fd >= 0,
           stopping: this.stopping, pid: process.pid, uptimeMs: Date.now() - this.tunStartedAt,
           detail: this.detail.slice(0, 100),
           server: this.controlServer ? this.controlServer.stats().slice(0, 400) : '',
-          box: this.boxRunning ? nativeProbe.boxSnapshot().slice(0, 420) : ''
+          box: this.boxRunning ? nativeProbe.boxSnapshot().slice(0, 2000) : ''
         };
         return JSON.stringify(value);
       },
@@ -594,6 +596,10 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       rules.push(`{"ip_cidr":["${PROXY_TRACE_ADDRESS}/32"],"port":[80],"network":["tcp"],` +
         `"action":"route","outbound":"proxy"}`);
       rules.push(`{"ip_cidr":["${DIRECT_TRACE_ADDRESS}/32"],"port":[80],"network":["tcp"],` +
+        `"action":"route","outbound":"direct"}`);
+      rules.push(`{"ip_cidr":["${PERF_PROXY_ADDRESS}/32"],"port":[80],"network":["tcp"],` +
+        `"action":"route","outbound":"proxy"}`);
+      rules.push(`{"ip_cidr":["${PERF_DIRECT_ADDRESS}/32"],"port":[80],"network":["tcp"],` +
         `"action":"route","outbound":"direct"}`);
       // App UDP: DNS queries to the same addresses, one per outbound.
       rules.push(`{"ip_cidr":["${PROXY_TRACE_ADDRESS}/32"],"port":[53],"network":["udp"],` +

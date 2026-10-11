@@ -48,6 +48,9 @@ struct Bridge {
     bool running = false, busy = false, closing = false;
     uint64_t requests = 0, resolved = 0, rejected = 0, timeouts = 0, queueFailures = 0, late = 0, expired = 0,
              dupFailures = 0;
+    // Protect round trip (queued on the Go thread until settled), for requests settled before the bound.
+    uint64_t latencyCount = 0, latencySumUs = 0, latencyMaxUs = 0;
+    uint64_t latencyBuckets[8] = {0}; // <=1, 2, 5, 10, 20, 50, 100 ms, >100 ms.
     std::string lastError;
 };
 Bridge &State()
@@ -165,6 +168,7 @@ int32_t ProtectFromGo(int32_t fd)
     }
     const uint32_t id = ++s.nextRequest;
     s.pending[id].dup = dup;
+    const auto queuedAt = std::chrono::steady_clock::now();
     auto *request = new (std::nothrow) ProtectRequest{id, dup};
     const napi_threadsafe_function tsfn = s.tsfn;
     lock.unlock();
@@ -183,10 +187,35 @@ int32_t ProtectFromGo(int32_t fd)
     const int32_t result = done ? found->second.result : kTimedOut;
     found->second.goDone = true; // A later settlement is counted as late; the ArkTS side closes the duplicate.
     EraseIfDone(s, found);
+    if (done) {
+        const uint64_t us = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - queuedAt).count());
+        static const uint64_t kLimitsUs[7] = {1000, 2000, 5000, 10000, 20000, 50000, 100000};
+        size_t bucket = 7;
+        for (size_t i = 0; i < 7; ++i) {
+            if (us <= kLimitsUs[i]) {
+                bucket = i;
+                break;
+            }
+        }
+        ++s.latencyBuckets[bucket];
+        ++s.latencyCount;
+        s.latencySumUs += us;
+        if (us > s.latencyMaxUs) s.latencyMaxUs = us;
+    }
     if (result == 0) ++s.resolved;
     else if (result == kTimedOut) ++s.timeouts;
     else ++s.rejected;
     return result;
+}
+
+std::string LatencyJson(const Bridge &s)
+{
+    std::string buckets;
+    for (size_t i = 0; i < 8; ++i) buckets += (i ? "," : "") + std::to_string(s.latencyBuckets[i]);
+    return ",\"latency\":{\"count\":" + std::to_string(s.latencyCount) + ",\"avgUs\":" +
+        std::to_string(s.latencyCount ? s.latencySumUs / s.latencyCount : 0) + ",\"maxUs\":" +
+        std::to_string(s.latencyMaxUs) + ",\"buckets\":[" + buckets + "]}";
 }
 
 size_t DupsOpen(const Bridge &s)
@@ -211,7 +240,7 @@ std::string Snapshot()
         ",\"rejected\":" + std::to_string(s.rejected) + ",\"timeouts\":" + std::to_string(s.timeouts) +
         ",\"queueFailures\":" + std::to_string(s.queueFailures) + ",\"late\":" + std::to_string(s.late) +
         ",\"expired\":" + std::to_string(s.expired) + ",\"dupFailures\":" + std::to_string(s.dupFailures) +
-        ",\"dupsOpen\":" + std::to_string(DupsOpen(s)) +
+        ",\"dupsOpen\":" + std::to_string(DupsOpen(s)) + LatencyJson(s) +
         ",\"error\":\"" + Escape(s.lastError) + "\"}";
 }
 

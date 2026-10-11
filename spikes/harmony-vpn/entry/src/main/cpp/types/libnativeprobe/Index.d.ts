@@ -75,6 +75,9 @@ export const boxSnapshot: () => string;
 /** Bounded (5 s) unprotected HTTP/1.1 GET; the VPN route decides the path. Result JSON v1:
  * connected, bytes, status (first line), ip (value of an "ip=" line if a plain address), closed, error. */
 export const httpProbeGet: (address: string, port: number, host: string, path: string) => Promise<string>;
+/** Counted HTTP download for throughput: JSON v1 {connected, status, bytes, firstByteMs, ms, closed, error}. */
+export const httpProbeDownload: (address: string, port: number, host: string, path: string,
+  maxBytes: number) => Promise<string>;
 
 /** Bounded system resolution via getaddrinfo (IPv4; the platform resolver picks the server). JSON v1:
  * ok, addresses, first, gai (getaddrinfo code), ms, error. */

@@ -7,7 +7,19 @@ endif()
 
 # The control channel engine and its N-API glue are the product's (native/bridge/control); the probe
 # compiles the same sources instead of keeping a copy.
-set(BRIDGE_CONTROL "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../native/bridge/control")
+# Searched upward so that copies of the probe at another depth (e.g. a signing copy) still find it.
+set(SEARCH_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+unset(BRIDGE_CONTROL)
+foreach(level RANGE 10)
+    if(EXISTS "${SEARCH_DIR}/native/bridge/control/control_server_engine.cpp")
+        set(BRIDGE_CONTROL "${SEARCH_DIR}/native/bridge/control")
+        break()
+    endif()
+    get_filename_component(SEARCH_DIR "${SEARCH_DIR}" DIRECTORY)
+endforeach()
+if(NOT DEFINED BRIDGE_CONTROL)
+    message(FATAL_ERROR "native/bridge/control not found above ${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 add_library(nativeprobe SHARED napi_init.cpp go_session.cpp vpn_fd.cpp tun_echo.cpp tun_echo_engine.cpp
     tcp_probe.cpp tcp_probe_engine.cpp singbox_session.cpp
     ${BRIDGE_CONTROL}/control_server.cpp ${BRIDGE_CONTROL}/control_server_engine.cpp)
