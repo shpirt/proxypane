@@ -1,6 +1,6 @@
 # 项目状态
 
-更新日期：2026-10-09。当前阶段：**M1 平台验证已形成阶段结论：条件继续**（[M1 阶段结论](reviews/2026-09-30-m1-stage-review.md)）；公开分发路径已由产品负责人移出 M1 出口，改为 M5 硬条件。立项结论及边界见[立项验收](reviews/2026-09-22-inception-audit.md)。产品范围以[章程](project-charter.md)为准；开发基线与 IPC 方案见 [ADR 0004](decisions/0004-ipc-and-platform-baseline.md)，出口保护、验证范围与临时工具链见 [ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)，阶段出口见[路线图](roadmap.md)。
+更新日期：2026-10-11。当前阶段：**M1 平台验证已形成阶段结论：条件继续**（[M1 阶段结论](reviews/2026-09-30-m1-stage-review.md)）；公开分发路径已由产品负责人移出 M1 出口，改为 M5 硬条件。立项结论及边界见[立项验收](reviews/2026-09-22-inception-audit.md)。产品范围以[章程](project-charter.md)为准；开发基线与 IPC 方案见 [ADR 0004](decisions/0004-ipc-and-platform-baseline.md)，出口保护、验证范围与临时工具链见 [ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)，阶段出口见[路线图](roadmap.md)。
 
 验收基线：M1 结论对应提交 `c6affa6` 及其后仅含文档的修改；各证据文件记录其实际源码与产物摘要，后续代码修改不继承其结论。
 
@@ -15,7 +15,8 @@
 - **VPN DNS（已证实，存在回退）：** 须设置 `dnsAddresses`，否则应用解析不经隧道；设置后 VPN DNS 的肯定答复被采用，但否定、错误或无应答时系统解析器改用 VPN 之外的 DNS，造成查询名泄漏并使否定答复式拦截失效（[VPN DNS](evidence/2026-10-09-vpn-dns.md)），影响[路线图](roadmap.md#首批任务)中路由模式与 DNS 策略工作包的设计。
 - **控制命令语义（已证实）：** 去重窗口、冲突拒绝、3 秒截止与待同步、迟到回复不作为结果、重复停止只执行一次；500 ms 间隔下 100 次重连通过。ArkTS `LocalSocket` 实例关闭后占用线程至 GC，快速重建会失效，客户端须复用连接并退避（[控制命令语义](evidence/2026-10-09-control-semantics.md)）。
 - **控制 IPC（已证实）：** Native `AF_UNIX` 服务端 + LocalSocket 客户端，内核身份、握手、快照、停止、旧 epoch 与无效帧处理（[Native 服务端](evidence/2026-09-30-native-control.md)），快照+事件与慢消费者（[事件](evidence/2026-09-30-control-events.md)），并与真实 sing-box 会话组合（[组合](evidence/2026-09-30-combined.md)）。ArkTS `LocalSocketServer` 在服务端结束连接后忙循环，不再使用（[控制 IPC](evidence/2026-09-30-control-ipc.md)）。
-- **进程与生命周期：** VPN 可在 UI 后台（已测 20 秒）与 IPC 断开时持续；UI（entry）或 Extension 进程死亡时系统停止 VPN，重开不自动连接；产品只在应用进程存活期间保持连接（[章程](project-charter.md) 约束 6）。长时间后台、系统回收、熄屏与切网未验证。
+- **进程与生命周期：** VPN 可在 UI 后台短时（已测 20 秒）与 IPC 断开时持续；UI（entry）或 Extension 进程死亡时系统停止 VPN，重开不自动连接；产品只在应用进程存活期间保持连接（[章程](project-charter.md) 约束 6）。
+- **长时间后台（已知平台缺陷，已接受）：** UI 在后台时系统可在 entry 存活的情况下单独终止 Extension，VPN 断开且无回调；`DATA_TRANSFER` 长时任务改善很小。产品负责人判定为 HarmonyOS 缺陷，不做应用内保活，等待官方修复，每次系统更新后复测（[后台](evidence/2026-10-09-background.md)）。UI 须从系统 VPN 状态或控制通道断开发现断开并如实显示。熄屏、系统回收触发条件与切网未验证。
 - **公开分发（不属 M1 出口）：** 主体为个人、项目整体以 GPL 开源已确定；首发市场/地区暂未选择，个人主体发布 VPN 类应用的资格未核验（[M1-003](tasks/M1-003-distribution-feasibility.md)）。M4 开始前复查，M5 候选就绪前必须核验。
 - **未验证的主要项：** 见 [M1 阶段结论](reviews/2026-09-30-m1-stage-review.md#未决事项责任与期限)，包括切网后的保护、IPv6、DNS 回退的目标服务器、弹窗取消、后台长时任务、性能基线。
 
@@ -23,7 +24,7 @@
 
 | ID | 状态 | 下一步 |
 | --- | --- | --- |
-| [M1-001](tasks/M1-001-vpn-spike.md) | in_progress，TUN、逐 socket 保护与失败不外发、进程死亡语义已证实 | 弹窗取消与迟到同意；IPv6 路由与保护；VPN DNS；长时间后台与熄屏/切网（含切网后保护）；通知 |
+| [M1-001](tasks/M1-001-vpn-spike.md) | in_progress，TUN、逐 socket 保护与失败不外发、进程死亡语义已证实 | 弹窗取消与迟到同意；IPv6 路由与保护；熄屏/切网（含切网后保护）；通知。长时间后台已记录为接受的平台缺陷 |
 | [M1-002](tasks/M1-002-native-core-spike.md) | in_progress，direct/VLESS/Shadowsocks 代理、保护失败不外发、DNS 引导与 UDP、rule-set/urltest/DoH 保护覆盖、可复现构建已证实 | 拨号中停止；`cache.db` 归属；性能基线；内核层只验证常见行为（ADR 0005） |
 | [M1-003](tasks/M1-003-distribution-feasibility.md) | blocked，缺首发市场选择；不属 M1 出口 | 产品负责人选择首发市场后核验资格（M4 开始前复查） |
 | [M1-004](tasks/M1-004-ipc-spike.md) | in_progress，Native 服务端链路、死亡语义、事件与组合验证、命令语义与 100 次重连已证实 | 无对应请求的回复路径；正式客户端连接复用与重连退避（或 Native 客户端）；不同 uid 拒绝的设备验证 |
@@ -37,4 +38,4 @@
 - **配置持久化与敏感数据边界**：尚无沙箱/共享存储证据，只做不依赖平台契约的设计准备。
 - **公开发布（M5）**：候选就绪须先核验至少一种公开分发路径（首发市场选择与资格），并备齐 GPL 对应源码材料；M4 开始前复查进展。
 
-第一项可执行动作：按 [ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md) 第 3 项尽量完成 M1 平台验证——重复启停与平台 `protect` 返回已完成；VPN DNS 与控制命令语义已完成；下一步为需产品负责人在设备上操作的授权/撤销、切网与熄屏，IPv6 需具备 IPv6 的网络（蜂窝或路由器）；完成后起草 M1 Go 复核。M2 可并行启动。
+第一项可执行动作：按 [ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md) 第 3 项尽量完成 M1 平台验证——重复启停与平台 `protect` 返回已完成；VPN DNS 与控制命令语义已完成；长时间后台已记录为接受的平台缺陷；下一步为需产品负责人在设备上操作的弹窗取消、切网与熄屏，IPv6 需具备 IPv6 的网络（蜂窝或路由器）；完成后起草 M1 Go 复核。M2 可并行启动。

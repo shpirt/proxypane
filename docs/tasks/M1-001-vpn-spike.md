@@ -1,6 +1,6 @@
 # M1-001：HarmonyOS 7 / API 26 VPN 真机验证
 
-- 状态：in_progress（TUN、逐 socket 保护与注入失败不外发（IPv4 TCP）、entry/Extension 死亡语义、重复启停无残留、平台 `protect` 返回语义已证实；出口保护选定逐 socket（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)）；VPN DNS 回退行为、首次授权拒绝/允许已证实；弹窗取消、长时间后台（含长时任务对照）与熄屏/切网、IPv6 待验证）
+- 状态：in_progress（TUN、逐 socket 保护与注入失败不外发（IPv4 TCP）、entry/Extension 死亡语义、重复启停无残留、平台 `protect` 返回语义已证实；出口保护选定逐 socket（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)）；VPN DNS 回退行为、首次授权拒绝/允许已证实；长时间后台中 Extension 被单独终止已记录为接受的平台缺陷；弹窗取消、熄屏/切网、IPv6 待验证）
 - 负责人：平台验证负责人；评审：独立技术审查
 - 依赖：官方 API 26 SDK/DevEco、可安装测试包的签名、HarmonyOS 7.0 / API 26 手机、测试网络/端点
 - 关联：[架构](../architecture.md)、[平台研究](../research/platform-feasibility.md)、[路线图](../roadmap.md)
@@ -76,7 +76,7 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 - [ ] 授权与撤销行为有证据，必需权限可用；测试包的可用性与公开分发资格分开记录。
 - [x] 获取并使用 TUN fd；保护后 socket 的请求到达预期外部端点，保护失败不发送（限 IPv4 TCP；失败为注入，平台自身返回错误未覆盖）。见 [TUN 回送](../evidence/2026-09-27-tun-echo.md)、[TCP 保护](../evidence/2026-09-29-tcp-protect.md)、[保护失败](../evidence/2026-09-30-protect-fault.md)。
 - [x] fd、网络监听、回调与系统 VPN 在停止/失败时释放；重复 20 次 spike 启停无残留（91 轮控制模式 sing-box 会话，平板 Wi-Fi，轮次间隔约 18 秒）。见[重复启停证据](../evidence/2026-10-09-repeat-cycles.md)、[保护失败](../evidence/2026-09-30-protect-fault.md)、[组合](../evidence/2026-09-30-combined.md)。
-- [ ] 后台/进程退出行为与 OS 约束明确；不保留与官方/真机相矛盾的常驻承诺。进程退出与 IPC 断开已明确（[控制 IPC](../evidence/2026-09-30-control-ipc.md)，[章程](../project-charter.md) 约束 6）；长时间后台、系统回收与熄屏未验证。
+- [ ] 后台/进程退出行为与 OS 约束明确；不保留与官方/真机相矛盾的常驻承诺。进程退出与 IPC 断开已明确（[控制 IPC](../evidence/2026-09-30-control-ipc.md)，[章程](../project-charter.md) 约束 6）；长时间后台中系统可单独终止 Extension，已作为平台缺陷接受、不做保活（[后台](../evidence/2026-10-09-background.md)）；系统回收触发条件与熄屏未验证。
 - [x] entry主进程死亡时其他Ability的实际终止范围、Extension单独死亡时UI的可用性均有外部观察；恢复设计与实测一致，不依赖强杀时onDestroy执行；系统资源释放有外部证据，重开应用不自动连接。见 [控制 IPC](../evidence/2026-09-30-control-ipc.md)、[Native 服务端](../evidence/2026-09-30-native-control.md)。
 - [ ] 选定出口保护策略，作用域、失败、取消、网络变化、UI下载影响及重启失效语义有证据。
 - [ ] M1-002 可以依据已验证的 fd/protect/线程接口对接；结论为通过、条件通过或不通过并说明。
