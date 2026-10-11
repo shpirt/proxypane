@@ -5,7 +5,7 @@
 ## 对象与方法
 
 - 基线 `72358d1` 加固定源码快照 SHA-256 `894fbeba60a64df217e9d87886bb4238e4f61742bc3152719240fec37dd07593`；私有原件在 `private-evidence/2026-10-11-box-owner/lifecycle/`。
-- 内核库 SHA-256 `337d9750e06ccf8134bd533dc76657ed8af524806472641467f850cdd72ac934`，ABI `pp-box-1`；上游版本、提交和标签未变，见[内核注册表](../../config/cores.json)。使用既有固定 OHOS Go 1.26.7 工具链、上游源码和模块缓存重新编译包装，未重建工具链；构建源摘要保存在私有清单。
+- 内核库 SHA-256 `337d9750e06ccf8134bd533dc76657ed8af524806472641467f850cdd72ac934`，ABI `pp-box-1`；上游版本、提交和标签未变，见[内核注册表](../../config/cores.json)。实验时使用既有固定 OHOS Go 1.26.7 工具链、上游源码和模块缓存重新编译包装，未重建工具链；之后从零重建两次，逐字节相同，见[固定产物可复现性](#固定产物可复现性)。
 - 最终签名 HAP SHA-256 `cbb90962b4f381b167e31052c0234d50863a55b435c19b8d265d5a22937b434e`。HarmonyOS 7.0/API 26 基线手机，UIAbility 中通过 Native 工作线程调用实际库。夹具不进入正式桥接或页面，不创建 VPN/TUN/监听，不含节点凭据；传入的 fd 不被无 TUN 配置使用，保护回调始终拒绝。
 - 源码：[Go owner](../../native/cores/sing-box/session_owner.go.fixture)、[设备断言](../../native/cores/sing-box/tests/owner_device.c)、[Node-API 夹具](../../native/cores/sing-box/tests/owner_napi.cpp)。正常配置只禁用日志；故障配置引用不存在的最终出站。
 
@@ -40,6 +40,10 @@ create=-1 afterCreate=-1 retry=-1 closeRetry=-1
 解码发生在资源获取之前，错误后可幂等关闭；正常内核关闭成功后可再启动。进入 New/Start 后若失败，则无法确认上游内部清理结果，后续关闭和重启持续失败。已有探针消费者同步保留尝试标记，不再跳过内核清理或将关闭失败快照显示为 stopped。
 
 实验结束后已恢复正式应用页面：基线 `38f10f2`，签名包 SHA-256 `45d78d096a14f24df3187eec8249845299d845ad6f5adc22037ae07a81fe310f`；单内核包检查与 67 项 SBOM、安装启动为 `PASS`。页面显示 `pp-box-1`，临时探针页面已替换；这仍是正式工程骨架，不代表 VPN 已接入。
+
+## 固定产物可复现性
+
+2026-10-11 在 `9a65b17` 以 [`build_box.py`](../../spikes/sing-box/build_box.py) 和 `--expect-sha256` 于两个新目录各从零构建一次：从固定提交导出源码、`make.bash` 构建 OHOS Go `go1.26.7`、下载并校验模块，再编译包装 [`box_session.go.fixture`](../../spikes/sing-box/box_session.go.fixture) 与 [`session_owner.go.fixture`](../../native/cores/sing-box/session_owner.go.fixture)。主机为 macOS arm64，bootstrap Go `go1.27.1`，Native SDK OHOS clang 15.0.4。结果为 `PASS`：两次 `libppsingbox.so` 均为 `337d9750…`，与注册表一致，头文件均为 `51ab1d94…`。两次的源码导出、包装与 owner 摘要也相同，其中源码导出与 [2026-10-08 可复现构建](2026-10-08-repro-build.md)相同，包装为 `db5547e8…`，owner 为 `f7627435…`。私有清单与日志在 `private-evidence/2026-10-11-box-owner/repro/`。本项只证明构建可复现，不证明运行行为。
 
 ## 限制
 
