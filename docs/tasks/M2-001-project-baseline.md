@@ -30,6 +30,7 @@
 | 打包规则的自动测试 | `python3 -m unittest scripts.tests.test_build_app`（合成 ELF 与 HAP） | `PASS`，8 项；分别去掉未选内核检查、内核依赖检查、库清单检查与 SONAME 检查后，对应测试各自失败 | `scripts/tests/test_build_app.py` |
 | 控制通道引擎迁移 | `python3 native/bridge/tests/run_tests.py`；`python3 spikes/harmony-vpn/build_probe.py --mode singbox --singbox-artifacts <同上>` | `PASS`：8 组主机测试；探针以 `native/bridge/control/` 源码构建通过 | 本表 |
 | 本地 CI | `python3 scripts/ci.py` | `PASS`：5/5 项主机检查 | 本表 |
+| 托管 CI | GitHub Actions `ci`（ubuntu-latest，运行 `scripts/ci.py`），私有仓库首次推送 | `PASS`：5/5 项主机检查在 Linux 上通过 | 仓库 Actions 运行记录 |
 | SBOM | 同上加 `--module-cache <可复现构建的 Go 模块缓存>`；`python3 -m unittest scripts.tests.test_sbom` | `PASS`：`proxypane-sing-box.spdx.json` 共 67 个包——应用桥接、sing-box（GPL-3.0-or-later，记录包内已剥离库的摘要）、Go 运行时与标准库、libc++ 及 63 个 Go 模块（MIT 23、BSD-3-Clause 15、GPL-3.0-or-later 10、Apache-2.0 10，其余 ISC、BSD-2-Clause、MPL-2.0、Unlicense、CC0-1.0 各 1），全部与 GPL 兼容；抽查 yamux、golang.org/x、grpc 等分类正确。8 项单元测试；去掉 MPL 优先匹配、兼容性门槛与无版本模块检查后，对应测试各自失败 | `scripts/tests/test_sbom.py` |
 | 真机装机与运行 | — | `NOT RUN`：开发占位包名尚无调试签名配置文件 | — |
 
