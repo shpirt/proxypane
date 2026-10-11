@@ -1,0 +1,450 @@
+import { StoreError, StoreFiles, TextCodec } from './Ports';
+import { SecretBox } from './SecretBox';
+
+// Profile repository (ADR 0009). Only the UI process writes; the VPN Extension reads immutable
+// revisions through ProfileReader. Layout below the store root:
+//   index.json                      metadata only (format 1), replaced atomically
+//   profiles/<id>/r<rev>.body       sealed body revision
+//   profiles/<id>/url               sealed subscription URL
+//   cores/<coreId>/<id>/            core working directory (plaintext cache, deleted with the profile)
+
+export const MAX_BODY_BYTES = 8 * 1024 * 1024;
+export const MAX_URL_LENGTH = 4096;
+export const MAX_NAME_LENGTH = 64;
+const INDEX = 'index.json';
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const REF = /^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):r([1-9][0-9]{0,8})$/;
+const CORE_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+export type ProfileSource = 'file' | 'subscription';
+export type ProfileStatus = 'ok' | 'unreadable';
+
+export class RevisionInfo {
+  rev: number = 0;
+  savedAt: number = 0;
+  bytes: number = 0;
+}
+
+// Metadata only: safe for UI, logs and events.
+export class ProfileMeta {
+  id: string = '';
+  name: string = '';
+  source: ProfileSource = 'file';
+  family: string = '';
+  dialect: string = '';
+  host: string = '';
+  current: RevisionInfo | null = null;
+  previous: RevisionInfo | null = null;
+  status: ProfileStatus = 'ok';
+  updatedAt: number = 0;
+}
+
+class StoreIndex {
+  format: number = 1;
+  selected: string = '';
+  profiles: ProfileMeta[] = [];
+}
+
+export class ValidationResult {
+  ok: boolean = false;
+  // Diagnostic code only; validators must not echo secret content.
+  code: string = '';
+}
+
+// Called with the plaintext and the candidate's reference before it can become current.
+export type Validator = (body: string, ref: string) => Promise<ValidationResult>;
+
+export class NewProfile {
+  name: string = '';
+  source: ProfileSource = 'file';
+  family: string = '';
+  dialect: string = '';
+  body: string = '';
+  subscriptionUrl: string = '';
+}
+
+export function formatProfileRef(id: string, revision: number): string {
+  return `${id}:r${revision}`;
+}
+
+export class ParsedRef {
+  id: string = '';
+  rev: number = 0;
+}
+
+// Accepts only refs this store can produce; anything else (paths, other separators) is rejected.
+export function parseProfileRef(ref: string): ParsedRef {
+  const match = REF.exec(ref);
+  if (match === null) {
+    throw new StoreError('invalid_argument', 'profile reference has an invalid format');
+  }
+  const parsed = new ParsedRef();
+  parsed.id = match[1];
+  parsed.rev = Number(match[2]);
+  return parsed;
+}
+
+// Host of an https URL, lower case, without user information or port; rejects everything else.
+export function subscriptionHost(url: string): string {
+  if (url.length === 0 || url.length > MAX_URL_LENGTH || /[\s\u0000-\u001f\u007f]/.test(url)) {
+    throw new StoreError('invalid_argument', 'subscription URL is empty, too long or has control characters');
+  }
+  const match = /^https:\/\/([^/?#]+)/i.exec(url);
+  if (match === null) {
+    throw new StoreError('invalid_argument', 'subscription URL must use https');
+  }
+  let authority = match[1];
+  const at = authority.lastIndexOf('@');
+  if (at >= 0) {
+    authority = authority.substring(at + 1);
+  }
+  const host = authority.startsWith('[') ? authority.substring(0, authority.indexOf(']') + 1) :
+    authority.split(':')[0];
+  if (!/^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)$/i.test(host) || host === '[]') {
+    throw new StoreError('invalid_argument', 'subscription URL has an invalid host');
+  }
+  return host.toLowerCase();
+}
+
+function bodyPath(id: string, revision: number): string {
+  return `profiles/${id}/r${revision}.body`;
+}
+
+export function coreDirectory(coreId: string, id: string): string {
+  if (!CORE_ID.test(coreId) || !ID.test(id)) {
+    throw new StoreError('invalid_argument', 'invalid core or profile id');
+  }
+  return `cores/${coreId}/${id}`;
+}
+
+// Read-only access for the VPN Extension: one revision, decrypted in memory.
+export class ProfileReader {
+  protected readonly files: StoreFiles;
+  protected readonly box: SecretBox;
+  protected readonly text: TextCodec;
+
+  constructor(files: StoreFiles, box: SecretBox, text: TextCodec) {
+    this.files = files;
+    this.box = box;
+    this.text = text;
+  }
+
+  async readBody(ref: string): Promise<string> {
+    const parsed = parseProfileRef(ref);
+    const data = await this.files.read(bodyPath(parsed.id, parsed.rev));
+    if (data === undefined) {
+      throw new StoreError('not_found', 'profile revision does not exist');
+    }
+    if (data.length > MAX_BODY_BYTES + 2048) {
+      throw new StoreError('too_large', 'stored profile revision exceeds the size limit');
+    }
+    return this.text.decode(await this.box.open('body', parsed.id, parsed.rev, data));
+  }
+}
+
+export class ProfileStore extends ProfileReader {
+  private readonly clock: () => number;
+  private readonly random: (length: number) => Uint8Array;
+  private queue: Promise<void> = Promise.resolve();
+
+  constructor(files: StoreFiles, box: SecretBox, text: TextCodec, clock: () => number,
+    random: (length: number) => Uint8Array) {
+    super(files, box, text);
+    this.clock = clock;
+    this.random = random;
+  }
+
+  list(): Promise<ProfileMeta[]> {
+    return this.exclusive(async (): Promise<ProfileMeta[]> => {
+      const index = await this.load();
+      return index.profiles.map((profile: ProfileMeta) => copyMeta(profile));
+    });
+  }
+
+  selected(): Promise<string> {
+    return this.exclusive(async (): Promise<string> => (await this.load()).selected);
+  }
+
+  // Seals and validates the first revision; nothing becomes visible unless validation passes.
+  create(input: NewProfile, validate: Validator): Promise<ProfileMeta> {
+    return this.exclusive(async (): Promise<ProfileMeta> => {
+      const name = checkName(input.name);
+      if (input.family.length === 0 || input.dialect.length === 0) {
+        throw new StoreError('invalid_argument', 'core family and dialect are required');
+      }
+      const host = input.source === 'subscription' ? subscriptionHost(input.subscriptionUrl) : '';
+      if (input.source !== 'subscription' && input.subscriptionUrl.length > 0) {
+        throw new StoreError('invalid_argument', 'only subscription profiles carry a URL');
+      }
+      const index = await this.load();
+      const id = this.newId();
+      const revision = await this.sealCandidate(id, 1, input.body, validate);
+      try {
+        if (host.length > 0) {
+          await this.files.writeAtomic(`profiles/${id}/url`,
+            await this.box.seal('url', id, 0, this.text.encode(input.subscriptionUrl)));
+        }
+        const meta = new ProfileMeta();
+        meta.id = id;
+        meta.name = name;
+        meta.source = input.source;
+        meta.family = input.family;
+        meta.dialect = input.dialect;
+        meta.host = host;
+        meta.current = revision;
+        meta.updatedAt = revision.savedAt;
+        index.profiles.push(meta);
+        await this.save(index);
+        return copyMeta(meta);
+      } catch (error) {
+        await this.files.removeTree(`profiles/${id}`);
+        throw error as Error;
+      }
+    });
+  }
+
+  // A failed candidate is removed and the current revision stays (P01).
+  update(id: string, body: string, validate: Validator): Promise<ProfileMeta> {
+    return this.exclusive(async (): Promise<ProfileMeta> => {
+      const index = await this.load();
+      const meta = find(index, id);
+      const next = Math.max(meta.current?.rev ?? 0, meta.previous?.rev ?? 0) + 1;
+      const revision = await this.sealCandidate(id, next, body, validate);
+      const dropped = meta.previous;
+      meta.previous = meta.current;
+      meta.current = revision;
+      meta.status = 'ok';
+      meta.updatedAt = revision.savedAt;
+      try {
+        await this.save(index);
+      } catch (error) {
+        await this.files.remove(bodyPath(id, next));
+        throw error as Error;
+      }
+      if (dropped !== null) {
+        await this.files.remove(bodyPath(id, dropped.rev));
+      }
+      return copyMeta(meta);
+    });
+  }
+
+  select(id: string): Promise<void> {
+    return this.exclusive(async (): Promise<void> => {
+      const index = await this.load();
+      if (id.length > 0) {
+        find(index, id);
+      }
+      index.selected = id;
+      await this.save(index);
+    });
+  }
+
+  readSubscriptionUrl(id: string): Promise<string> {
+    return this.exclusive(async (): Promise<string> => {
+      const meta = find(await this.load(), id);
+      if (meta.source !== 'subscription') {
+        throw new StoreError('invalid_argument', 'profile has no subscription URL');
+      }
+      const data = await this.files.read(`profiles/${id}/url`);
+      if (data === undefined) {
+        throw new StoreError('not_found', 'subscription URL is missing');
+      }
+      return this.text.decode(await this.box.open('url', id, 0, data));
+    });
+  }
+
+  // The UI records a failed read so the profile shows "re-import required"; metadata is kept.
+  markUnreadable(id: string): Promise<void> {
+    return this.exclusive(async (): Promise<void> => {
+      const index = await this.load();
+      find(index, id).status = 'unreadable';
+      await this.save(index);
+    });
+  }
+
+  // The caller ensures no session uses the profile. The index entry goes first, so a crash
+  // leaves only orphan files, which sweep() removes.
+  remove(id: string, coreIds: string[]): Promise<void> {
+    return this.exclusive(async (): Promise<void> => {
+      const index = await this.load();
+      find(index, id);
+      index.profiles = index.profiles.filter((profile: ProfileMeta) => profile.id !== id);
+      if (index.selected === id) {
+        index.selected = '';
+      }
+      await this.save(index);
+      await this.files.removeTree(`profiles/${id}`);
+      for (const coreId of coreIds) {
+        await this.files.removeTree(coreDirectory(coreId, id));
+      }
+    });
+  }
+
+  // Removes revisions and profile or core directories that the index does not reference.
+  sweep(coreIds: string[]): Promise<number> {
+    return this.exclusive(async (): Promise<number> => {
+      const index = await this.load();
+      let removed = 0;
+      for (const name of await this.files.list('profiles')) {
+        const meta = index.profiles.find((profile: ProfileMeta) => profile.id === name);
+        if (meta === undefined) {
+          await this.files.removeTree(`profiles/${name}`);
+          removed++;
+          continue;
+        }
+        const keep = [meta.current, meta.previous].filter((r: RevisionInfo | null) => r !== null)
+          .map((r: RevisionInfo | null) => `r${(r as RevisionInfo).rev}.body`);
+        for (const file of await this.files.list(`profiles/${name}`)) {
+          if (file !== 'url' && !keep.includes(file)) {
+            await this.files.remove(`profiles/${name}/${file}`);
+            removed++;
+          }
+        }
+      }
+      for (const coreId of coreIds) {
+        for (const name of await this.files.list(`cores/${coreId}`)) {
+          if (!index.profiles.some((profile: ProfileMeta) => profile.id === name)) {
+            await this.files.removeTree(`cores/${coreId}/${name}`);
+            removed++;
+          }
+        }
+      }
+      return removed;
+    });
+  }
+
+  private async sealCandidate(id: string, revision: number, body: string,
+    validate: Validator): Promise<RevisionInfo> {
+    const plaintext = this.text.encode(body);
+    if (plaintext.length === 0 || plaintext.length > MAX_BODY_BYTES) {
+      throw new StoreError('too_large', 'profile body is empty or exceeds the size limit');
+    }
+    const path = bodyPath(id, revision);
+    await this.files.writeAtomic(path, await this.box.seal('body', id, revision, plaintext));
+    let result: ValidationResult;
+    try {
+      result = await validate(body, formatProfileRef(id, revision));
+    } catch (error) {
+      await this.files.remove(path);
+      throw error as Error;
+    }
+    if (!result.ok) {
+      await this.files.remove(path);
+      throw new StoreError('invalid_profile', `profile failed validation: ${result.code}`);
+    }
+    const info = new RevisionInfo();
+    info.rev = revision;
+    info.savedAt = this.clock();
+    info.bytes = plaintext.length;
+    return info;
+  }
+
+  private newId(): string {
+    const bytes = this.random(16);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = '';
+    bytes.forEach((value: number) => {
+      hex += (value < 16 ? '0' : '') + value.toString(16);
+    });
+    return `${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-` +
+      hex.substring(20);
+  }
+
+  private async load(): Promise<StoreIndex> {
+    const data = await this.files.read(INDEX);
+    return data === undefined ? new StoreIndex() : parseIndex(this.text.decode(data));
+  }
+
+  private save(index: StoreIndex): Promise<void> {
+    return this.files.writeAtomic(INDEX, this.text.encode(JSON.stringify(index)));
+  }
+
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(work);
+    this.queue = result.then((): void => undefined, (): void => undefined);
+    return result;
+  }
+}
+
+function find(index: StoreIndex, id: string): ProfileMeta {
+  const meta = index.profiles.find((profile: ProfileMeta) => profile.id === id);
+  if (meta === undefined) {
+    throw new StoreError('not_found', 'profile does not exist');
+  }
+  return meta;
+}
+
+function checkName(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_NAME_LENGTH || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new StoreError('invalid_argument', 'profile name is empty, too long or has control characters');
+  }
+  return trimmed;
+}
+
+function copyMeta(meta: ProfileMeta): ProfileMeta {
+  return parseMeta(JSON.parse(JSON.stringify(meta)) as ProfileMeta);
+}
+
+function parseRevision(value: RevisionInfo | null): RevisionInfo | null {
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== 'object' || !Number.isInteger(value.rev) || value.rev < 1 ||
+    typeof value.savedAt !== 'number' || !Number.isInteger(value.bytes) || value.bytes < 1 ||
+    value.bytes > MAX_BODY_BYTES) {
+    throw new StoreError('corrupt_index', 'index has an invalid revision');
+  }
+  const info = new RevisionInfo();
+  info.rev = value.rev;
+  info.savedAt = value.savedAt;
+  info.bytes = value.bytes;
+  return info;
+}
+
+function parseMeta(value: ProfileMeta): ProfileMeta {
+  if (value === null || typeof value !== 'object' || typeof value.id !== 'string' || !ID.test(value.id) ||
+    typeof value.name !== 'string' || (value.source !== 'file' && value.source !== 'subscription') ||
+    typeof value.family !== 'string' || typeof value.dialect !== 'string' || typeof value.host !== 'string' ||
+    (value.status !== 'ok' && value.status !== 'unreadable') || typeof value.updatedAt !== 'number') {
+    throw new StoreError('corrupt_index', 'index has an invalid profile entry');
+  }
+  const meta = new ProfileMeta();
+  meta.id = value.id;
+  meta.name = value.name;
+  meta.source = value.source;
+  meta.family = value.family;
+  meta.dialect = value.dialect;
+  meta.host = value.host;
+  meta.current = parseRevision(value.current);
+  meta.previous = parseRevision(value.previous);
+  meta.status = value.status;
+  meta.updatedAt = value.updatedAt;
+  if (meta.current === null || (meta.previous !== null && meta.previous.rev >= meta.current.rev)) {
+    throw new StoreError('corrupt_index', 'index has inconsistent revisions');
+  }
+  return meta;
+}
+
+function parseIndex(text: string): StoreIndex {
+  let value: StoreIndex;
+  try {
+    value = JSON.parse(text) as StoreIndex;
+  } catch (error) {
+    throw new StoreError('corrupt_index', 'index is not JSON');
+  }
+  if (value === null || typeof value !== 'object' || value.format !== 1 || typeof value.selected !== 'string' ||
+    !Array.isArray(value.profiles)) {
+    throw new StoreError('corrupt_index', 'index has an unknown format');
+  }
+  const index = new StoreIndex();
+  index.profiles = value.profiles.map((meta: ProfileMeta) => parseMeta(meta));
+  const ids = index.profiles.map((meta: ProfileMeta) => meta.id);
+  if (new Set<string>(ids).size !== ids.length ||
+    (value.selected.length > 0 && !ids.includes(value.selected))) {
+    throw new StoreError('corrupt_index', 'index has duplicate or dangling profile ids');
+  }
+  index.selected = value.selected;
+  return index;
+}

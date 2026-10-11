@@ -22,6 +22,8 @@ CHECKS = (
     ("probe TUN engine host tests", [sys.executable, "spikes/harmony-vpn/tests/run_tun_echo_engine_tests.py"], ()),
     ("session coordinator tests",
      [sys.executable, "tests/session/run_tests.py", "--node", "{PP_NODE}", "--tsc", "{PP_TSC}"], ("PP_NODE", "PP_TSC")),
+    ("profile store tests",
+     [sys.executable, "tests/profile/run_tests.py", "--node", "{PP_NODE}", "--tsc", "{PP_TSC}"], ("PP_NODE", "PP_TSC")),
     ("sing-box session owner tests",
      [sys.executable, "native/cores/sing-box/tests/run_tests.py", "--go", "{PP_GO}"], ("PP_GO",)),
 )
