@@ -11,7 +11,7 @@
       "version": "v1.14.0-beta.17",
       "sourceSha256": null,
       "patchSet": [],
-      "licenseReview": "pending",
+      "licenseReview": "upstream LICENSE at the pinned revision: GPL v3 or later",
       "harmonyValidation": "m1-common-paths",
       "build": {
         "producer": "spikes/sing-box/build_box.py",
@@ -35,8 +35,10 @@
           "extern int32_t PpBoxStart(int32_t tunFd, char* config, char* workDir, char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxClose(char* errBuf, int32_t errLen);"
         ],
-        "artifactSha256": "d128cca5ea5e857085bb165fa169cae1f67cb9362f64a37502fbec7421e8c66b"
-      }
+        "artifactSha256": "d128cca5ea5e857085bb165fa169cae1f67cb9362f64a37502fbec7421e8c66b",
+        "goModule": "github.com/sagernet/sing-box"
+      },
+      "license": "GPL-3.0-or-later"
     },
     {
       "id": "mihomo",

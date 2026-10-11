@@ -17,7 +17,7 @@
 - [x] 构建输入 `core` 只接受注册表中的具体 coreId；未知、未指定或无构建适配的值失败。产物只含所选内核的 Native 库，打包检查核对库清单与桥接的动态依赖（`DT_NEEDED`），未选内核不被链接或打包。
 - [x] 控制通道引擎只有一份源码，位于 `native/bridge/`，主机测试随之迁移并通过；探针仍可构建。
 - [x] 仓库提供一个本地 CI 入口（`scripts/ci.py`），运行仓库检查、脚本测试与 Native 主机测试；托管 CI 待仓库位置确定。
-- [ ] 依赖许可清单/SBOM 随构建产出。
+- [x] 依赖许可清单/SBOM 随构建产出（SPDX 2.3；许可证识别的范围与限制见证据表）。
 - [ ] 采样性能基线（启动、吞吐、RSS、耗电，含高并发拨号下的保护时延）后固定设备、阈值与测量方法。
 
 ## 证据
@@ -29,11 +29,14 @@
 | 打包规则的自动测试 | `python3 -m unittest scripts.tests.test_build_app`（合成 ELF 与 HAP） | `PASS`，8 项；分别去掉未选内核检查、内核依赖检查、库清单检查与 SONAME 检查后，对应测试各自失败 | `scripts/tests/test_build_app.py` |
 | 控制通道引擎迁移 | `python3 native/bridge/tests/run_tests.py`；`python3 spikes/harmony-vpn/build_probe.py --mode singbox --singbox-artifacts <同上>` | `PASS`：8 组主机测试；探针以 `native/bridge/control/` 源码构建通过 | 本表 |
 | 本地 CI | `python3 scripts/ci.py` | `PASS`：5/5 项主机检查 | 本表 |
+| SBOM | 同上加 `--module-cache <可复现构建的 Go 模块缓存>`；`python3 -m unittest scripts.tests.test_sbom` | `PASS`：`proxypane-sing-box.spdx.json` 共 67 个包——应用桥接、sing-box（GPL-3.0-or-later，记录包内已剥离库的摘要）、Go 运行时与标准库、libc++ 及 63 个 Go 模块（MIT 23、BSD-3-Clause 15、GPL-3.0-or-later 10、Apache-2.0 10，其余 ISC、BSD-2-Clause、MPL-2.0、Unlicense、CC0-1.0 各 1），全部与 GPL 兼容；抽查 yamux、golang.org/x、grpc 等分类正确。8 项单元测试；去掉 MPL 优先匹配、兼容性门槛与无版本模块检查后，对应测试各自失败 | `scripts/tests/test_sbom.py` |
 | 真机装机与运行 | — | `NOT RUN`：开发占位包名尚无调试签名配置文件 | — |
+
+SBOM 的限制：许可证按模块根目录的许可证文件以文本模式识别，一个文件含多种许可证时只记录首个匹配（如 klauspost/compress）；应用自身许可证在许可证版本确定前记为 `NOASSERTION`；不含 HarmonyOS 系统库（运行时由系统提供，不随包分发）。
 
 审查：按[记录分级](../workflow.md#记录分级)，公共接口与构建选择由独立复核。
 
 ## 阻塞与下一步
 
 - 阻塞：正式包名、许可证版本（须与 sing-box 的 GPLv3-or-later 兼容）与公开仓库位置待产品负责人确定。调试签名的配置文件与包名绑定，正式工程装机须在包名确定后以产品负责人的开发者账号生成签名（`devecocli signature generate`）。
-- 下一步第一项动作：随构建产出依赖许可清单/SBOM（sing-box Go 模块与 OHOS Go 工具链来源）；包名确定后生成签名并在手机上装机冒烟。
+- 下一步第一项动作：在真机上采样性能基线（可先用 M1 探针的同一内核与数据路径）；包名确定后生成签名并在手机上装机冒烟。

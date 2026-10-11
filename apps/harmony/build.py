@@ -5,7 +5,8 @@ The core must be a registered coreId with a build adapter; its library must be a
 the registered SONAME, its header must carry the registered ABI declarations, and (unless
 --allow-unpinned) its SHA-256 must equal the pinned artifact. The built HAP may contain only the
 bridge, the selected core library and the C++ runtime, and the bridge must depend on the selected
-core and on no other registered core.
+core and on no other registered core. Every full build writes an SPDX inventory of the packaged core
+(sbom.py) next to the HAP and fails if any dependency license is unidentified or GPL-incompatible.
 """
 
 import argparse
@@ -20,6 +21,8 @@ import zipfile
 
 APP = Path(__file__).resolve().parent
 ROOT = APP.parent.parent
+sys.path.insert(0, str(APP))
+import sbom  # noqa: E402  (sibling module)
 REGISTRY = ROOT / "config" / "cores.json"
 INPUTS = APP / ".core-inputs"
 HAP = APP / "entry/build/default/outputs/default/entry-default-unsigned.hap"
@@ -148,6 +151,8 @@ def main(argv=None):
     parser.add_argument("--core-artifacts", type=Path, required=True, help="directory with the core library and header")
     parser.add_argument("--allow-unpinned", action="store_true",
                         help="development only: accept a library whose hash differs from the pinned artifact")
+    parser.add_argument("--module-cache", type=Path,
+                        help="Go module cache of the core's reproducible build (required to build: SBOM)")
     parser.add_argument("--check-only", action="store_true", help="validate inputs without building")
     args = parser.parse_args(argv)
     try:
@@ -157,6 +162,8 @@ def main(argv=None):
         if args.check_only:
             print(f"PASS inputs: {args.core} {digest[:12]}… ({'pinned' if digest == build['artifactSha256'] else 'UNPINNED'})")
             return 0
+        if args.module_cache is None or not args.module_cache.is_dir():
+            raise BuildError("--module-cache is required to build: every build writes its SBOM")
         cli = shutil.which("devecocli")
         if cli is None:
             raise BuildError("devecocli is required")
@@ -174,11 +181,19 @@ def main(argv=None):
         subprocess.run([cli, "build", "clean"], cwd=APP, check=True)
         subprocess.run([cli, "build", "--modules", "entry", "--build-mode", "debug"], cwd=APP, check=True)
         libraries, needed = check_package(HAP, registry, args.core, build)
-    except (BuildError, OSError, ValueError, subprocess.CalledProcessError) as error:
+        with zipfile.ZipFile(HAP) as package:
+            packaged_core = package.read(LIBS + build["library"])
+        document, problems = sbom.build_document(args.core, core, packaged_core, args.module_cache)
+        sbom_path = HAP.with_name(f"proxypane-{args.core}.spdx.json")
+        sbom_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        if problems:
+            raise BuildError(f"SBOM: {len(problems)} dependency license problem(s): {'; '.join(problems)}")
+    except (BuildError, sbom.SbomError, OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
     print(f"PASS package: core {args.core} ({digest[:12]}…); libraries {', '.join(n[len(LIBS):] for n in libraries)}; "
-          f"{BRIDGE} needs {', '.join(needed)}; device runtime NOT RUN")
+          f"{BRIDGE} needs {', '.join(needed)}; SBOM {sbom_path.name} ({len(document['packages'])} packages); "
+          f"device runtime NOT RUN")
     return 0
 
 

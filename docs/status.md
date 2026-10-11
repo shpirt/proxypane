@@ -14,7 +14,7 @@
 | [M1-002](tasks/M1-002-native-core-spike.md) | done（2026-10-11） | 剩余项已移入 M2 或转交 M1-001，见任务完成结论 |
 | [M1-003](tasks/M1-003-distribution-feasibility.md) | blocked，缺首发市场选择；不属 M1 出口 | 产品负责人选择首发市场后核验资格，M4 开始前复查 |
 | [M1-004](tasks/M1-004-ipc-spike.md) | done（2026-10-11） | 剩余项已移入 M2，见任务完成结论 |
-| [M2-001](tasks/M2-001-project-baseline.md) | in_progress | 工程骨架、单内核打包检查与本地 CI 已建立；下一步 SBOM；正式包名、许可证版本与签名待产品负责人确定 |
+| [M2-001](tasks/M2-001-project-baseline.md) | in_progress | 工程骨架、单内核打包检查、SBOM 与本地 CI 已建立；下一步性能基线；正式包名、许可证版本与签名待产品负责人确定 |
 
 ## 受影响的里程碑
 
