@@ -1,6 +1,6 @@
 /** Extension-side lifecycle only. Authorization and IPC synchronization belong to the client. */
 export type SessionState = 'Idle' | 'Starting' | 'Connected' | 'Stopping' | 'Failed';
-export type SessionError = 'none' | 'start_failed' | 'cleanup_failed';
+export type SessionError = 'none' | 'start_failed' | 'start_timeout' | 'cleanup_failed';
 
 export interface SessionSnapshot {
   operationId: string;
@@ -11,6 +11,10 @@ export interface SessionSnapshot {
 /** Read by the driver at every asynchronous boundary, including before allowing network I/O. */
 export interface Cancellation {
   readonly cancelled: boolean;
+  /** Resolves once on cancellation; never rejects. Await it to wake cancellable waits.
+   * Do not race resource acquisition and abandon its result: start must still join that work.
+   */
+  readonly whenCancelled: Promise<void>;
 }
 
 /** One driver per coordinator; it owns all resources, including partial acquisitions.

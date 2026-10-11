@@ -2,7 +2,22 @@ import { Cancellation, SessionDriver, SessionError, SessionSnapshot, SessionStat
 
 class Operation implements Cancellation {
   cancelled: boolean = false;
+  private notify: (() => void) | undefined;
+  readonly whenCancelled: Promise<void> = new Promise<void>((resolve) => {
+    this.notify = resolve;
+  });
   constructor(readonly id: string) {}
+
+  cancel(): void {
+    if (this.cancelled) {
+      return;
+    }
+    this.cancelled = true;
+    if (this.notify !== undefined) {
+      this.notify();
+      this.notify = undefined;
+    }
+  }
 }
 
 /** Called on the Extension's single event loop. Only this object may invoke its driver. */
@@ -13,7 +28,20 @@ export class SessionCoordinator {
   private starting: Promise<void> = Promise.resolve();
   private stopping: Promise<SessionSnapshot> | undefined;
 
-  constructor(private readonly driver: SessionDriver) {}
+  private startTimer: number | undefined;
+
+  constructor(private readonly driver: SessionDriver, private readonly startTimeoutMs: number = 10000) {
+    if (!Number.isInteger(startTimeoutMs) || startTimeoutMs < 1 || startTimeoutMs > 2147483647) {
+      throw new Error('invalid_start_timeout');
+    }
+  }
+
+  private clearStartTimer(): void {
+    if (this.startTimer !== undefined) {
+      clearTimeout(this.startTimer);
+      this.startTimer = undefined;
+    }
+  }
 
   snapshot(): SessionSnapshot {
     return {
@@ -42,6 +70,12 @@ export class SessionCoordinator {
     this.operation = operation;
     this.state = 'Starting';
     this.error = 'none';
+    this.startTimer = setTimeout(() => {
+      if (this.operation === operation && this.state === 'Starting') {
+        this.error = 'start_timeout';
+        this.stop();
+      }
+    }, this.startTimeoutMs);
     // Defer driver invocation so even a synchronous throw enters the same failure cleanup.
     this.starting = Promise.resolve().then(async (): Promise<void> => {
       try {
@@ -52,9 +86,13 @@ export class SessionCoordinator {
           this.state = 'Connected';
         }
       } catch (_error) {
-        this.error = 'start_failed';
+        if (!operation.cancelled) {
+          this.error = 'start_failed';
+        }
         // Do not await stop here: stop waits for this acquisition to settle.
         this.stop();
+      } finally {
+        this.clearStartTimer();
       }
     });
     return this.snapshot();
@@ -71,8 +109,9 @@ export class SessionCoordinator {
       return Promise.resolve(this.snapshot());
     }
     if (this.operation !== undefined) {
-      this.operation.cancelled = true;
+      this.operation.cancel();
     }
+    this.clearStartTimer();
     this.state = 'Stopping';
     this.stopping = this.starting.then(async (): Promise<SessionSnapshot> => {
       try {

@@ -83,6 +83,56 @@ async function main() {
     }
     assert.equal((await c.stop()).state, 'Idle'); assert.equal(d.starts, 0);
   }
+  {
+    let token, releases = 0;
+    const c = new SessionCoordinator({
+      async start(ref, cancellation) {
+        token = cancellation;
+        await cancellation.whenCancelled;
+        throw new Error('expected cancellation');
+      },
+      async release() { releases++; }
+    });
+    c.start('wake', 'profile'); await tick();
+    const stopped = await c.stop();
+    assert.equal(token.cancelled, true);
+    await token.whenCancelled; // cancellation remains observable to late waiters
+    assert.equal(stopped.state, 'Idle'); assert.equal(stopped.error, 'none');
+    assert.equal(releases, 1);
+  }
+  {
+    const reachedDriver = deferred(), lateAcquisition = deferred(), release = deferred();
+    let token, releases = 0;
+    const c = new SessionCoordinator({
+      async start(ref, cancellation) {
+        token = cancellation; reachedDriver.resolve();
+        await lateAcquisition.promise; // models an uncancellable platform acquisition
+        throw new Error('late completion after timeout');
+      },
+      async release() { releases++; await release.promise; }
+    }, 10);
+    c.start('deadline', 'profile'); await reachedDriver.promise;
+    await token.whenCancelled;
+    assert.equal(c.snapshot().state, 'Stopping');
+    assert.equal(c.snapshot().error, 'start_timeout');
+    assert.equal(releases, 0);
+    assert.throws(() => c.start('overlap', 'profile'), /busy/);
+    const stopped = c.stop(); lateAcquisition.resolve(); await tick();
+    assert.equal(releases, 1); assert.equal(c.snapshot().state, 'Stopping');
+    release.resolve();
+    assert.equal((await stopped).error, 'start_timeout');
+    assert.equal(c.snapshot().state, 'Idle');
+  }
+  {
+    const c = new SessionCoordinator({ async start() {}, async release() {} }, 10);
+    c.start('ready', 'profile'); await tick();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(c.snapshot().state, 'Connected');
+    assert.equal(c.snapshot().error, 'none'); await c.stop();
+    for (const timeout of [0, -1, 1.5, NaN, Infinity, 2147483648]) {
+      assert.throws(() => new SessionCoordinator({}, timeout), /invalid_start_timeout/);
+    }
+  }
   console.log('PASS: session admission, cancellation, late completion, cleanup failure/retry, input validation');
 }
 // Keep Node alive until all assertions settle; a hung lifecycle must fail, not exit with 0.

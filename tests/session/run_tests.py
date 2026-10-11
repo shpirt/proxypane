@@ -21,9 +21,9 @@ def main():
         subprocess.run([args.node, args.tsc, '--strict', '--target', 'ES2020',
                         '--module', 'commonjs', '--outDir', output,
                         'modules/contract/Session.ts', 'apps/harmony/vpn/SessionCoordinator.ts'],
-                       cwd=ROOT, check=True)
+                       cwd=ROOT, check=True, timeout=60)
         subprocess.run([args.node, str(ROOT / 'tests/session/coordinator.test.cjs'),
-                        str(Path(output) / 'apps/harmony/vpn/SessionCoordinator.js')], check=True)
+                        str(Path(output) / 'apps/harmony/vpn/SessionCoordinator.js')], check=True, timeout=15)
 
 
 if __name__ == '__main__':
