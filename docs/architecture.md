@@ -19,11 +19,11 @@ flowchart TD
   CALLBACK --> PLATFORM
 ```
 
-UI 只消费统一数据和能力，不引用各内核配置结构、控制器端点、Go/Rust 符号或原生 fd。应用层负责导入、选择和持久化；VPN Extension 内的服务协调器拥有连接状态、运行实例与会话资源。UI 与 Extension 通过独立控制协议传递命令、响应、快照和事件；传输为 Extension 内的 Native `AF_UNIX` 服务端加 UI 的 ArkTS `LocalSocket` 客户端，对端身份取自 `SO_PEERCRED`。VPN Extension 没有 onConnect 入口，不使用 ArkTS `LocalSocketServer`（其结束连接后忙循环）。fd 不跨 UI IPC 以整数传递。
+UI 只消费统一数据和能力，不引用各内核配置结构、控制器端点、Go/Rust 符号或原生 fd。应用层负责导入、选择和持久化；VPN Extension 内的服务协调器拥有连接状态、运行实例与会话资源。UI 与 Extension 通过独立控制协议传递命令、响应、快照和事件，协议与传输约定见 [ADR 0007](decisions/0007-control-channel-v2.md)。传输为 Extension 内的 Native `AF_UNIX` 服务端加 UI 的客户端，对端身份取自 `SO_PEERCRED`；Native 层只处理字节、身份、分帧与背压，协议在 Extension 的 ArkTS 线程处理。VPN Extension 没有 onConnect 入口，不使用 ArkTS `LocalSocketServer`（其结束连接后忙循环）。fd 不跨 UI IPC 以整数传递。
 
-一次性控制 `call` 与持续观察 `subscribe` 共享协议、鉴权和实例身份，拥有各自请求/订阅关联与取消语义。单连接多路复用已验证：慢消费者在待发上限处被关闭，不影响其他订阅者的控制响应（[事件证据](evidence/2026-09-30-control-events.md)）。停止/取消及其响应必须始终可达，TUN 报文不进入 UI IPC。客户端复用单个连接，重连至少间隔约 500 ms 并退避：ArkTS `LocalSocket` 实例关闭后仍占用线程至 GC，快速重建会使新实例失效；服务端连接上限为半失效连接留出余量（[控制命令语义证据](evidence/2026-10-09-control-semantics.md)）。
+一次性控制 `call` 与持续观察 `subscribe` 共享协议、鉴权和实例身份，拥有各自请求/订阅关联与取消语义。单连接多路复用已验证：慢消费者在待发上限处被关闭，不影响其他订阅者的控制响应（[事件证据](evidence/2026-09-30-control-events.md)）。停止/取消及其响应必须始终可达，TUN 报文不进入 UI IPC。服务端对每个连接至多交出 8 帧待处理请求，满则暂停读取，请求不会因队列满被静默丢弃。事件分三类：状态合并且必达，流量按约 1 Hz 采样，日志由客户端按游标拉取而不推送。客户端位于 `ControlTransport` 接口之后，复用单个连接，重连至少间隔约 500 ms 并退避；ArkTS `LocalSocket` 实例关闭后仍占用线程至 GC，且在约百次重连后可能失去接收，请求超时后以新实例重连（[控制命令语义证据](evidence/2026-10-09-control-semantics.md)、[控制通道 v2 证据](evidence/2026-10-11-control-v2.md)）。Extension 的 ArkTS 线程同时承担每个出站 socket 的保护，控制处理须保持短小。
 
-启动输入不经 Want 传递：首次授权后系统以重建的 Want 启动 Extension，不含调用方参数（[授权证据](evidence/2026-10-09-authorization.md)）。UI 先把待启用配置与当前会话请求（非秘密 bootstrapId、协议版本、不可变配置引用）写入应用私有存储，Extension 读取并校验，缺失或过期即拒绝联网；不在 Want、日志或跨进程事件中传 fd 和凭据。授权观察器由单一 owner 注册并配对取消；拒绝原因只能从授权回调得知，已授权无弹窗的启动不能一直等待授权回调。
+启动经控制通道完成，不依赖 Want：首次授权后系统以重建的 Want 启动 Extension，不含调用方参数（[授权证据](evidence/2026-10-09-authorization.md)）。Extension 启动后只开放控制端点、不创建 VPN；UI 连接并在 `hello` 后发送 `start{op, profileRef}`，Extension 才创建 VPN。空闲上限内未收到 `start`，Extension 自行调用 `stopVpnExtensionAbility` 结束（[控制通道 v2 证据](evidence/2026-10-11-control-v2.md)）。待启用配置以不可变引用存于应用私有存储；不在 Want、日志或跨进程事件中传 fd 和凭据。授权观察器由单一 owner 注册并配对取消；拒绝原因只能从授权回调得知，已授权无弹窗的启动不能一直等待授权回调。
 
 进程生命周期覆盖两类已证实的场景：入口主进程死亡时系统停止 VPN 并结束 Extension；Extension 独立死亡（含 UI 在后台时被系统终止）时 VPN 停止且无回调，UI 存活。进程分离用于职责与部分故障隔离，不提供保活。页面销毁/前后台切换与主进程被杀是不同事件，必须分别测试。
 
@@ -79,8 +79,8 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 | `openTun(plan)` | 在 Extension 内通过已授权平台 API 获取 fd；只允许当前 session 调用，禁止内核自行打开 `/dev/net/tun` |
 | TUN fd | 平台持有原 fd；适配器借用并为实际读写者取得独立副本；逐项记录 dup/close 的所有者，上游已 dup 的实现不得再无意重复 |
 | 出口保护策略 | 逐 socket `protect`（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）；内核 TCP/UDP、DNS、资源获取、探测和节点连接都必须在发送前经保护回调，失败不联网 |
-| `protectSocket(fd)` | 在 connect/send 前等待平台成功；失败关闭 socket。不使用 `protectProcessNet`，其不覆盖同进程 Native socket。平台对非 socket 描述符与已销毁的 connection 仍 resolve，停止开始后须由会话门禁拒绝保护请求，不能依赖平台报错（[重复启停证据](evidence/2026-10-09-repeat-cycles.md)） |
-| 出站 socket | fd 保持有效直到保护完成；取消/超时必须等待或解除正在执行的保护操作，避免 fd 复用后误保护其他连接 |
+| `protectSocket(fd)` | 在 connect/send 前等待平台成功；失败关闭 socket。平台只接收桥接以 `F_DUPFD_CLOEXEC` 复制并持有的副本，副本在平台调用结算（含迟到）后关闭，拨号放弃后尚未交出的请求不调用平台（[控制通道 v2 证据](evidence/2026-10-11-control-v2.md)）。不使用 `protectProcessNet`，其不覆盖同进程 Native socket。平台对非 socket 描述符与已销毁的 connection 仍 resolve，停止开始后须由会话门禁拒绝保护请求，不能依赖平台报错（[重复启停证据](evidence/2026-10-09-repeat-cycles.md)） |
+| 出站 socket | 拨号自身的 fd 由内核管理，超时或取消后可立即关闭；迟到的保护只能落在桥接持有的副本上，不会作用于复用该号码的其他连接 |
 | `watchNetwork()` | 只返回底层网络变化；不把 VPN 自身当默认出口，按 generation 丢弃旧事件 |
 | `paths` / 密钥 | 由宿主传入当前配置会话目录与必要资源；拒绝绝对/越界路径。这是受控配置策略，同进程原生内核不具备独立 OS 沙箱隔离 |
 
@@ -121,7 +121,7 @@ stateDiagram-v2
 
 错误包含 `code`、`stage`、`retryable`、脱敏说明和诊断 ID，统一错误码包括权限拒绝、权限撤销、配置无效、能力不支持、TUN 创建失败、socket 保护失败、内核启动失败、网络丢失、清理失败。平台/内核原始错误仅进入脱敏诊断，不作为 UI 文案契约。
 
-IPC 的连接状态独立于上述 VPN 状态机：通道断开先标记状态不可确认、停止显示有效连接，不能直接把 EOF 当成 Extension 死亡。能够确认服务死亡时，会话已终止并附异常原因；若仍无法确认则保持待同步，不假造诊断原因。VPN 服务本身已死亡时不要求它继续走 Stopping 或发出终态事件。
+IPC 的连接状态独立于上述 VPN 状态机：通道断开先标记状态不可确认、停止显示有效连接，不能直接把 EOF 当成 Extension 死亡。EOF 之后对既有端点重连得到 `Connection refused` 才视为服务已终止。能够确认服务死亡时，会话已终止并附异常原因；若仍无法确认则保持待同步，不假造诊断原因。VPN 服务本身已死亡时不要求它继续走 Stopping 或发出终态事件。
 
 待同步期间用户再次点击连接也不能绕过旧会话核验：先恢复已有服务并取权威快照；若旧会话仍在运行则显示其状态，不重复启动。只有通过已验证的平台路径确认旧会话终止并完成必要资源核验后，才可依据新的用户操作创建会话。无法确认时保留待同步并提供停止路径，不调用启动接口试探。生产端的存活/终止判据必须来自应用可使用的已验证能力，测试工具观察 PID 只能作为旁证，不能成为产品依赖。
 

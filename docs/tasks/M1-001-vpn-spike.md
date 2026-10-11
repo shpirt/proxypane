@@ -1,6 +1,6 @@
 # M1-001：HarmonyOS 7 / API 26 VPN 真机验证
 
-- 状态：in_progress（TUN、逐 socket 保护与注入失败不外发（IPv4 TCP）、entry/Extension 死亡语义、重复启停无残留、平台 `protect` 返回语义已证实；出口保护选定逐 socket（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)）；VPN DNS 回退行为、首次授权拒绝/允许已证实；长时间后台中 Extension 被单独终止已记录为接受的平台缺陷；弹窗取消、熄屏/切网、IPv6 待验证）
+- 状态：in_progress（TUN、逐 socket 保护与注入失败不外发（IPv4 TCP）、entry/Extension 死亡语义、重复启停无残留、平台 `protect` 返回语义已证实；出口保护选定逐 socket（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)）；VPN DNS 回退行为、首次授权拒绝/允许已证实；长时间后台中 Extension 被单独终止已记录为接受的平台缺陷；保护作用于桥接副本、无 VPN 的 Extension 套接字驱动启动与空闲自停已证实（[ADR 0007](../decisions/0007-control-channel-v2.md)）；弹窗取消、熄屏/切网、IPv6 待验证）
 - 负责人：平台验证负责人；评审：独立技术审查
 - 依赖：官方 API 26 SDK/DevEco、可安装测试包的签名、HarmonyOS 7.0 / API 26 手机、测试网络/端点
 - 关联：[架构](../architecture.md)、[平台研究](../research/platform-feasibility.md)、[路线图](../roadmap.md)
@@ -80,6 +80,8 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 - [x] entry主进程死亡时其他Ability的实际终止范围、Extension单独死亡时UI的可用性均有外部观察；恢复设计与实测一致，不依赖强杀时onDestroy执行；系统资源释放有外部证据，重开应用不自动连接。见 [控制 IPC](../evidence/2026-09-30-control-ipc.md)、[Native 服务端](../evidence/2026-09-30-native-control.md)。
 - [ ] 选定出口保护策略，作用域、失败、取消、网络变化、UI下载影响及重启失效语义有证据。
 - [ ] M1-002 可以依据已验证的 fd/protect/线程接口对接；结论为通过、条件通过或不通过并说明。
+- [x] 平台 `protect` 作用于桥接以 `F_DUPFD_CLOEXEC` 复制的副本时覆盖原 socket（负对照：不保护的直连拨号回流 TUN）；ArkTS 线程阻塞、迟到回执与拨号已放弃的路径中，平台调用只落在桥接持有的副本上。见[控制通道 v2 证据](../evidence/2026-10-11-control-v2.md)。
+- [x] Extension 可不创建 VPN 而只开放控制端点，存活至空闲上限（已测 120 秒，UI 前台）后自行调用 `stopVpnExtensionAbility` 结束；Want 不带参数的启动经控制通道完成会话启动（应用已授权）。见[控制通道 v2 证据](../evidence/2026-10-11-control-v2.md)。
 
 审查：独立技术审查（未参与实现）于 2026-09-30 依据所链证据复核上述两项勾选及一项撤回，范围限勾选文字与所链证据，见 [M1 阶段结论](../reviews/2026-09-30-m1-stage-review.md#独立复核)。
 

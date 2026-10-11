@@ -24,6 +24,9 @@
 | 已有其他 VPN 时 `create` 被拒（`vpn exist already`） | UI 提示先断开其他 VPN | [组合](../evidence/2026-09-30-combined.md) |
 | 局域网目的不受 VPN `/32` 路由约束 | 保护验证使用公网端点 | [TCP 保护](../evidence/2026-09-29-tcp-protect.md) |
 | 平台拒绝对 TUN fd 的 `fstat` | gVisor 端点不可用，用 system 栈 | [direct](../evidence/2026-09-29-singbox-direct.md) |
+| `protect` 作用于 `F_DUPFD_CLOEXEC` 副本时覆盖原 socket | 保护桥接只交出副本，迟到的保护不触及复用的描述符号（[ADR 0007](../decisions/0007-control-channel-v2.md)） | [控制通道 v2](../evidence/2026-10-11-control-v2.md) |
+| Extension 不创建 VPN 时可存活（已测 120 秒，UI 前台），并能自行调用 `stopVpnExtensionAbility` 结束 | 启动经控制通道完成，空闲上限后自停（ADR 0007） | [控制通道 v2](../evidence/2026-10-11-control-v2.md) |
+| ArkTS `LocalSocket` 客户端实例在约百次重连后可能失去接收（间隔 500 ms 亦然），新实例立即可用 | 请求超时后以新实例重连；M2-002 评估 Native 客户端 | [控制通道 v2](../evidence/2026-10-11-control-v2.md) |
 
 尚未验证：切网、IPv6、弹窗取消与迟到同意（M1 剩余，见 [ADR 0006](../decisions/0006-baseline-and-m1-scope.md)）；熄屏与系统回收触发条件。
 
