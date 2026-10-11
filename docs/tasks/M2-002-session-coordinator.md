@@ -1,6 +1,6 @@
 # M2-002：会话协调器与平台契约
 
-- 状态：in_progress（平台无关协调器：启动、取消通知、启动超时与清理）
+- 状态：in_progress（会话协调、资源驱动与 HarmonyOS 平台封装；Native 适配待接入）
 - 负责人：会话与平台集成负责人
 - 依赖：M1-001/002/004 的技术结论；M2-001 正式工程基线与签名装机证据
 - 关联：[架构](../architecture.md#会话与事件)、[控制通道 v2](../decisions/0007-control-channel-v2.md)、[M1 Go 条件](../reviews/2026-10-11-m1-go-review.md#进入-m2-的条件)、[路线图完整范围](../roadmap.md#首批任务)
@@ -20,7 +20,8 @@
 - [x] 首个切片独立复核（仅平台无关协调器，见下表）。
 - [x] 主机验证取消通知、启动截止时间及超时后的晚到结果；超时不能提前放开新启动。
 - [x] 本地 HAR 接入及隔离 ArkTS 消费夹具构建；正式 UI 尚不使用协调器。
-- [ ] 正式平台/内核驱动、停止等待超时与资源所有权契约实现及构建验证。
+- [x] 资源驱动的获取/保护/逆序清理、HarmonyOS 平台封装及主机故障测试；隔离 ArkTS 消费构建。
+- [ ] sing-box Native 启停适配、配置派生、停止等待超时和真实资源释放验证。
 - [ ] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁。
 - [ ] C1–C4、C10 的设备与故障回归，逐项记录实际范围。
 
@@ -81,8 +82,34 @@ devecocli build --modules entry --build-mode debug
 
 配置依据：DevEco 本地官方文档 `har-package`、`ide-har-import`、`hap-to-har`、`ide-oh-package-json5` 与错误码 `ide-hvigor-errorcode-00309`（2026-10-11 核验）。
 
+## 资源驱动与 HarmonyOS 平台封装切片
+
+基线 `e54d410`。`ResourceSessionDriver` 通过 SessionPreparation 取得本次会话的 TunnelResource 与 CoreResource；准备阶段仅解析与校验不可变配置，不获取 VPN/内核/监听资源。驱动保存资源所有者后才 open；打开或启动失败仍保留所有者用于清理。协调器等待获取阶段结算后调用 release。
+
+保护回调捕获本次 attempt，拒绝旧会话、已取消或正在清理的请求；入场 fd 校验为非负 int32。只允许 Native 桥接传入自有副本；平台调用结算前由桥接保留，驱动不 close fd。平台成功返回后再次检查取消，不把晚到成功当成继续外发许可。清理顺序为：关闭保护入口 → stop 内核与其 TUN 副本 → 等待已入场的平台保护 → drain Native 回调与副本 → close 平台 VPN/原 TUN。失败保留所有者，重试跳过已成功完成的清理阶段。
+
+`HarmonyTunnel.ets` 调用真实 `VpnConnection.create/protect/destroy` API；create 失败保留 connection，destroy 成功才清空；destroy 失败后拒绝保护并允许重试。构造时传入本次会话私有且已验证的 VpnConfig 与延迟创建 connection 的工厂。该类不负责配置解析或路由派生；目前没有生产 SessionPreparation 或 sing-box CoreResource 实现，因此尚未在正式应用创建 VPN。
+
+| 检查 | 结果 | 范围 |
+| --- | --- | --- |
+| 主机严格类型与故障测试 | `PASS` | `run_tests.py`；加入 [资源测试](../../tests/session/resources.test.cjs) 与 [平台封装测试](../../tests/session/platform.test.cjs)，验证取消中获取、失败清理、保护排空、旧回调、分阶段重试、非法 fd 和平台异常传播 |
+| 平台封装主机测试方式 | `PASS` | 从实际 `.ets` 语法转译后注入假的 VpnConnection；只证明封装行为，不证明平台 API 行为或类型兼容 |
+| 失败对照 | `PASS` | 临时副本跳过保护排空、接受停止后的保护成功、允许旧回调、destroy 失败前丢弃 connection，四项均触发断言失败 |
+| 隔离 ArkTS 构建 | `PASS` | `prepare_compile.py --output build/session-resource-compile` 后运行 `devecocli build --modules entry --build-mode debug`；消费 ResourceSessionDriver 和 HarmonyTunnel，验证真实 API26 类型 |
+| 包检查与 SBOM | `PASS` | 单 sing-box 包检查与许可证清单 |
+| 独立复核 | `PASS` | 独立技术审查从 `e54d410` 与快照 SHA-256 `02917738f5a75cd862c54fd16e7474be55f8eda90f5dd49c84c7a225e424c188` 还原，运行严格类型与三组故障测试，并补测两个在途保护交错结算及并发 release 合并；清理顺序、所有者保留与阶段重试无阻断项。不覆盖真机 |
+| 真机创建、保护与销毁 | `NOT RUN` | 尚缺 Native CoreResource 与经过校验的配置派生实现，不把替身测试当作真机证据 |
+
+本轮隔离未签名 HAP SHA-256：`4458a7808b8b46eb5d52bcddfb6f043cad9fbf3b03265881580f76340e201946`；未安装。
+
+复核建议已补入 CoreResource 注释：stop/drainCallbacks 拒绝时保留未释放资源，并支持重试；Native 实现须补充实际失败验证。此补充未改变类型或运行逻辑。
+
+编译器提示 create/protect/destroy 可能抛异常；封装刻意将异常传播到驱动和协调器，测试覆盖失败后保留资源与重试，不加吞异常的兜底。另有前一切片已记录的 scoped 包名与未签名提示。
+
+API 签名依据：DevEco 本地官方 `js-apis-net-vpnextension` 与 `js-apis-inner-application-vpnextensioncontext`（2026-10-11 核验）。原 fd 由平台销毁与逐 socket 副本保护的实测依据仍见[架构资源所有权](../architecture.md#平台回调与资源所有权)。
+
 ## 限制与下一步
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待超时尚未实现。不得把该切片单独作为生产 VPN 生命周期实现。
-- 下一步：实现驱动的可取消启动/释放及平台绑定，验证部分获取失败、保护中停止与平台调用迟到；再接入控制协议。
+- 下一步：迁入 sing-box Native 启停及回调排空适配，落实配置到 TunnelPlan 的校验/派生，再通过真实 Extension 验证原 fd、回调副本与线程释放；控制协议接入随后推进。

@@ -21,8 +21,13 @@ def main():
         subprocess.run([args.node, args.tsc, '--project', 'tests/session/tsconfig.json',
                         '--outDir', output],
                        cwd=ROOT, check=True, timeout=60)
-        subprocess.run([args.node, str(ROOT / 'tests/session/coordinator.test.cjs'),
-                        str(Path(output) / 'apps/harmony/vpn/SessionCoordinator.js')], check=True, timeout=15)
+        subprocess.run([args.node, str(ROOT / 'tests/session/transpile_platform.cjs'),
+                        str(Path(args.tsc).resolve().with_name('typescript.js')),
+                        str(ROOT / 'apps/harmony/vpn/HarmonyTunnel.ets'),
+                        str(Path(output) / 'apps/harmony/vpn/HarmonyTunnel.js')], check=True, timeout=15)
+        for test in ('coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs'):
+            subprocess.run([args.node, str(ROOT / 'tests/session' / test),
+                            str(Path(output) / 'apps/harmony/vpn/SessionCoordinator.js')], check=True, timeout=15)
 
 
 if __name__ == '__main__':

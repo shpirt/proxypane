@@ -1,0 +1,50 @@
+import { vpnExtension } from '@kit.NetworkKit';
+import { TunnelResource } from '@proxypane/contract';
+
+/** Construct during preparation using a validated, session-private VpnConfig. This adapter does
+ * not derive routing/DNS policy. The factory must create a fresh connection for this session.
+ * The driver joins open/protect and closes its admission gate before calling close.
+ */
+export class HarmonyTunnel implements TunnelResource {
+  private factory: () => vpnExtension.VpnConnection;
+  private config: vpnExtension.VpnConfig;
+  private connection: vpnExtension.VpnConnection | undefined = undefined;
+  private opened: boolean = false;
+
+  constructor(factory: () => vpnExtension.VpnConnection, config: vpnExtension.VpnConfig) {
+    this.factory = factory;
+    this.config = config;
+  }
+
+  async open(): Promise<number> {
+    if (this.connection !== undefined) {
+      throw new Error('tunnel_already_opening');
+    }
+    const connection = this.factory();
+    this.connection = connection; // Retain it on create failure for cleanup by the driver.
+    const fd = await connection.create(this.config);
+    if (!Number.isInteger(fd) || fd < 0 || fd > 2147483647) {
+      throw new Error('invalid_tun_fd');
+    }
+    this.opened = true;
+    return fd;
+  }
+
+  async protect(fd: number): Promise<void> {
+    const connection = this.connection;
+    if (!this.opened || connection === undefined || !Number.isInteger(fd) || fd < 0 || fd > 2147483647) {
+      throw new Error('invalid_protection');
+    }
+    await connection.protect(fd);
+  }
+
+  async close(): Promise<void> {
+    this.opened = false;
+    const connection = this.connection;
+    if (connection !== undefined) {
+      await connection.destroy();
+      this.connection = undefined;
+    }
+    // The platform destroys the original TUN; never close its fd a second time here.
+  }
+}
