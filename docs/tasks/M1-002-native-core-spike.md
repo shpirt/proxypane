@@ -138,7 +138,7 @@
 
 ## 完成结论
 
-2026-10-11 按 [ADR 0006](../decisions/0006-baseline-and-m1-scope.md) 收口。固定 sing-box 候选经 OHOS Go 1.26 移植可复现构建，在 API 26 真机的 VPN Extension 内承载 direct、VLESS、Shadowsocks 的 IPv4 TCP、UDP 与 DNS 引导；内核自身出站经逐 socket 保护，保护失败不外发。结论汇总见[内核事实索引](../research/core-feasibility.md#已证实事实索引m1)。审查：执行者自查，结论限于各证据的观察范围；M1 Go 复核时独立复核。
+2026-10-11 按 [ADR 0006](../decisions/0006-baseline-and-m1-scope.md) 收口。固定 sing-box 候选经 OHOS Go 1.26 移植可复现构建，在 API 26 真机的 VPN Extension 内承载 direct、VLESS、Shadowsocks 的 IPv4 TCP、UDP 与 DNS 引导；内核自身出站经逐 socket 保护，保护失败不外发限 IPv4 TCP 类拨号（UDP 与 UDP DNS 的失败路径未执行，见 [M1 Go 复核](../reviews/2026-10-11-m1-go-review.md#进入-m2-的条件) C4）。结论汇总见[内核事实索引](../research/core-feasibility.md#已证实事实索引m1)。审查：执行者自查，结论限于各证据的观察范围；M1 Go 复核时独立复核。
 
 | 事项 | 去向 |
 | --- | --- |
