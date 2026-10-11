@@ -11,7 +11,7 @@
 
 首个切片位于 `modules/contract/Session.ts` 与 `apps/harmony/vpn/SessionCoordinator.ts`：单个协调器独占一个 SessionDriver；驱动拥有包括启动中间态在内的所有资源，协调器只拥有操作身份、取消标记和异步工作的顺序。重复操作合并，活动会话拒绝其他操作；停止先同步发布取消，再等待启动结算与释放；清理失败保持 Failed 并阻止启动，仅允许再次停止以重试清理。最近操作的终态保留到下一操作，防止同一操作的迟到重试重新连接。
 
-非目标：本切片不接入 UI、VPN Extension、真实内核启动或控制传输；不冻结完整 CoreAdapter。启动截止时间默认 10 秒，可在构造时显式指定正整数毫秒；这是协调器保护上限，不是启动性能预算，也不同于 Extension 空闲自停。停止同步置取消标记并结算 `whenCancelled` 通知，以唤醒驱动的可取消等待。状态事件、服务 epoch、停止等待超时和适配器实际资源回收在后续切片落实。SessionDriver 必须有界响应取消并结算；若其不结算，协调器保持 Stopping，不能声称资源已释放。
+非目标：本切片不接入 UI、VPN Extension、真实内核启动或控制传输；不冻结完整 CoreAdapter。启动截止时间默认 10 秒，可在构造时显式指定正整数毫秒；这是协调器保护上限，不是启动性能预算，也不同于 Extension 空闲自停。停止同步置取消标记并结算 `whenCancelled` 通知，以唤醒驱动的可取消等待。状态事件、服务 epoch 和适配器实际资源回收在后续切片落实。停止等待上限见下方切片。SessionDriver 必须有界响应取消并结算；若其不结算，协调器保持 Stopping，不能声称资源已释放。
 
 ## 验收
 
@@ -21,7 +21,7 @@
 - [x] 主机验证取消通知、启动截止时间及超时后的晚到结果；超时不能提前放开新启动。
 - [x] 本地 HAR 接入及隔离 ArkTS 消费夹具构建；正式 UI 尚不使用协调器。
 - [x] 资源驱动的获取/保护/逆序清理、HarmonyOS 平台封装及主机故障测试；隔离 ArkTS 消费构建。
-- [ ] sing-box Native 启停适配、配置派生、停止等待超时和真实资源释放验证。
+- [ ] sing-box Native 启停适配、配置派生和真实资源释放验证。
 - [ ] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁。
 - [ ] C1–C4、C10 的设备与故障回归，逐项记录实际范围。
 
@@ -108,8 +108,19 @@ devecocli build --modules entry --build-mode debug
 
 API 签名依据：DevEco 本地官方 `js-apis-net-vpnextension` 与 `js-apis-inner-application-vpnextensioncontext`（2026-10-11 核验）。原 fd 由平台销毁与逐 socket 副本保护的实测依据仍见[架构资源所有权](../architecture.md#平台回调与资源所有权)。
 
+## 停止等待上限切片
+
+基线 `54639a9`。stop 默认最多等待 10 秒，可用构造参数设置正整数毫秒上限；超时返回 `Stopping/stop_timeout`，原获取与释放仍由协调器持有，重复 stop 共享同一结果，禁止新启动与并行释放。实际清理结算后 snapshot 更新为 Idle 或 Failed；仅真实清理失败后才允许重试。成功清理保留原启动失败/超时原因，清除停止超时提示。调用方须继续读取权威快照，不把超时响应解释为断开成功。
+
+| 检查 | 结果 | 范围 |
+| --- | --- | --- |
+| 主机类型与行为 | `PASS` | 三组 session 测试；新增获取未完成、释放未完成、迟到成功/失败、原错误恢复、参数校验与定时器清除 |
+| 失败对照与独立复核 | `PASS` | 固定补丁 SHA-256 `07aa373b743777991acf02c2737fed0b45cb489beb30e36b8f7e8692da40a20f`；从基线还原并运行测试，超时提前释放操作门禁、丢弃原错误、漏清定时器三种突变均被拒绝；无阻断项 |
+| 隔离 ArkTS 消费构建 | `PASS` | `prepare_compile.py --output build/session-stop-deadline` 后运行 `devecocli build --modules entry --build-mode debug`；仅验证编译，不安装夹具 |
+| 真机 | `NOT RUN` | Native 适配与 Extension 尚未接入 |
+
 ## 限制与下一步
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
-- `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待超时尚未实现。不得把该切片单独作为生产 VPN 生命周期实现。
+- `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
 - 下一步：迁入 sing-box Native 启停及回调排空适配，落实配置到 TunnelPlan 的校验/派生，再通过真实 Extension 验证原 fd、回调副本与线程释放；控制协议接入随后推进。

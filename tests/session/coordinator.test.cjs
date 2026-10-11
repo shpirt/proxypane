@@ -133,6 +133,51 @@ async function main() {
       assert.throws(() => new SessionCoordinator({}, timeout), /invalid_start_timeout/);
     }
   }
+  {
+    const acquisition = deferred(), cleanup = deferred();
+    let releases = 0;
+    const c = new SessionCoordinator({ start() { return acquisition.promise; },
+      async release() { releases++; await cleanup.promise; } }, 1000, 10);
+    c.start('stopDeadline', 'profile'); await tick();
+    const stop = c.stop();
+    assert.deepEqual(await stop, { operationId: 'stopDeadline', state: 'Stopping', error: 'stop_timeout' });
+    assert.equal(c.stop(), stop); assert.equal(releases, 0);
+    assert.throws(() => c.start('new', 'profile'), /busy/);
+    acquisition.resolve(); await tick();
+    assert.equal(releases, 1); assert.equal(c.snapshot().state, 'Stopping');
+    assert.equal(c.stop(), stop); // no parallel retry while release is in flight
+    cleanup.resolve(); await tick();
+    assert.deepEqual(c.snapshot(), { operationId: 'stopDeadline', state: 'Idle', error: 'none' });
+    c.start('new', 'profile'); await tick(); await c.stop();
+  }
+  {
+    const cleanup = deferred();
+    const driver = { async start() {}, release() { return cleanup.promise; } };
+    const c = new SessionCoordinator(driver, 1000, 10);
+    c.start('lateFailure', 'profile'); await tick();
+    assert.equal((await c.stop()).error, 'stop_timeout');
+    cleanup.reject(new Error('private late failure')); await tick();
+    assert.equal(c.snapshot().state, 'Failed');
+    assert.equal(c.snapshot().error, 'cleanup_failed');
+    assert.throws(() => c.start('new', 'profile'), /busy/);
+    driver.release = async () => {};
+    assert.equal((await c.stop()).state, 'Idle');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(c.snapshot().error, 'none'); // successful retry cleared its timer
+  }
+  {
+    const acquisition = deferred();
+    const c = new SessionCoordinator({ start() { return acquisition.promise; }, async release() {} }, 10, 10);
+    c.start('bothDeadlines', 'profile');
+    await new Promise(resolve => setTimeout(resolve, 35));
+    assert.equal((await c.stop()).error, 'stop_timeout');
+    acquisition.resolve(); await tick();
+    assert.equal(c.snapshot().state, 'Idle');
+    assert.equal(c.snapshot().error, 'start_timeout'); // retain original cause after cleanup
+    for (const timeout of [0, -1, 1.5, NaN, Infinity, 2147483648]) {
+      assert.throws(() => new SessionCoordinator({}, 1000, timeout), /invalid_stop_timeout/);
+    }
+  }
   console.log('PASS: session admission, cancellation, late completion, cleanup failure/retry, input validation');
 }
 // Keep Node alive until all assertions settle; a hung lifecycle must fail, not exit with 0.

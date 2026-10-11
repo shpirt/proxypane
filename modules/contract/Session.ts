@@ -1,6 +1,6 @@
 /** Extension-side lifecycle only. Authorization and IPC synchronization belong to the client. */
 export type SessionState = 'Idle' | 'Starting' | 'Connected' | 'Stopping' | 'Failed';
-export type SessionError = 'none' | 'start_failed' | 'start_timeout' | 'cleanup_failed';
+export type SessionError = 'none' | 'start_failed' | 'start_timeout' | 'stop_timeout' | 'cleanup_failed';
 
 export interface SessionSnapshot {
   operationId: string;

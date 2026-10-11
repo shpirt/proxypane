@@ -15,7 +15,7 @@
 | [M1-003](tasks/M1-003-distribution-feasibility.md) | blocked，缺首发市场选择；不属 M1 出口 | 产品负责人选择首发市场后核验资格，M4 开始前复查 |
 | [M1-004](tasks/M1-004-ipc-spike.md) | done（2026-10-11） | 剩余项已移入 M2，见任务完成结论 |
 | [M2-001](tasks/M2-001-project-baseline.md) | in_progress | 工程骨架、单内核打包检查、SBOM、本地 CI 与性能预算已建立；调试签名与手机装机冒烟已通过（见任务证据）；耗电基线及独立复核尚未完成 |
-| [M2-002](tasks/M2-002-session-coordinator.md) | in_progress | 平台无关会话协调已加入取消通知与启动截止时间，具备主机故障测试与本地 HAR / ArkTS 消费构建验证；资源驱动与 HarmonyOS 封装已通过主机故障和隔离构建验证；Native 内核适配、控制协议接入与设备回归尚未完成 |
+| [M2-002](tasks/M2-002-session-coordinator.md) | in_progress | 平台无关会话协调已加入取消通知、启动截止时间与停止等待上限，具备主机故障测试与本地 HAR / ArkTS 消费构建验证；资源驱动与 HarmonyOS 封装已通过主机故障和隔离构建验证；Native 内核适配、控制协议接入与设备回归尚未完成 |
 
 ## 受影响的里程碑
 

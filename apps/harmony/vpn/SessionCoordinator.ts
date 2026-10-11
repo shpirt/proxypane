@@ -30,9 +30,13 @@ export class SessionCoordinator {
 
   private startTimer: number | undefined;
 
-  constructor(private readonly driver: SessionDriver, private readonly startTimeoutMs: number = 10000) {
+  constructor(private readonly driver: SessionDriver, private readonly startTimeoutMs: number = 10000,
+    private readonly stopTimeoutMs: number = 10000) {
     if (!Number.isInteger(startTimeoutMs) || startTimeoutMs < 1 || startTimeoutMs > 2147483647) {
       throw new Error('invalid_start_timeout');
+    }
+    if (!Number.isInteger(stopTimeoutMs) || stopTimeoutMs < 1 || stopTimeoutMs > 2147483647) {
+      throw new Error('invalid_stop_timeout');
     }
   }
 
@@ -99,6 +103,8 @@ export class SessionCoordinator {
   }
 
   /** Cancellation is visible synchronously. No new start until acquisition and release settle.
+   * The deadline bounds the caller wait, not resource ownership. A timed-out stop remains
+   * shared until actual cleanup settles; callers observe subsequent progress via snapshot.
    * Failed cleanup is retryable via stop; a snapshot never claims Idle before successful release.
    */
   stop(): Promise<SessionSnapshot> {
@@ -113,19 +119,26 @@ export class SessionCoordinator {
     }
     this.clearStartTimer();
     this.state = 'Stopping';
-    this.stopping = this.starting.then(async (): Promise<SessionSnapshot> => {
-      try {
-        await this.driver.release();
-        this.state = 'Idle';
-        if (this.error === 'cleanup_failed') {
-          this.error = 'none';
+    const previousError = this.error;
+    this.stopping = new Promise<SessionSnapshot>((resolve) => {
+      const timer = setTimeout(() => {
+        this.error = 'stop_timeout';
+        resolve(this.snapshot());
+      }, this.stopTimeoutMs);
+      // Keep joining acquisition and cleanup even after the caller's deadline.
+      this.starting.then(async (): Promise<void> => {
+        try {
+          await this.driver.release();
+          this.state = 'Idle';
+          this.error = previousError === 'cleanup_failed' ? 'none' : previousError;
+        } catch (_error) {
+          this.state = 'Failed';
+          this.error = 'cleanup_failed';
         }
-      } catch (_error) {
-        this.state = 'Failed';
-        this.error = 'cleanup_failed';
-      }
-      this.stopping = undefined;
-      return this.snapshot();
+        clearTimeout(timer);
+        this.stopping = undefined;
+        resolve(this.snapshot());
+      });
     });
     return this.stopping;
   }
