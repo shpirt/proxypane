@@ -1,7 +1,7 @@
 # ADR 0005：出口保护策略、验证范围与临时工具链
 
 - 日期：2026-10-08（第 3 项 2026-10-09 补充）
-- 状态：accepted
+- 状态：accepted；第 3 项中 M1 的平台验证范围已由 [ADR 0006](0006-baseline-and-m1-scope.md) 替代
 - 依据：[保护覆盖证据](../evidence/2026-10-08-protect-coverage.md)、[保护失败证据](../evidence/2026-09-30-protect-fault.md)、[DNS/UDP 证据](../evidence/2026-09-30-dns-udp.md)、[可复现构建证据](../evidence/2026-10-08-repro-build.md)、[OHOS Go 维护状态](../research/core-feasibility.md#维护状态核验2026-10-08)；第 2–4 项由产品负责人决定
 - 关联：落实 [ADR 0004](0004-ipc-and-platform-baseline.md) 中待 M1 验证的保护策略；[路线图 M1 Go 条件](../roadmap.md#m1-go--no-go)据第 3 项调整
 

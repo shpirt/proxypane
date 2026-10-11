@@ -157,9 +157,9 @@ fd 所有权继续采用[架构草案](../architecture.md)中的平台保管原 
 | 生命周期 | 前后台/锁屏/切网、用户停止、仅IPC中断、Extension单独死亡、entry主进程连带终止分别测试；入口死亡后的资源由外部观察。 | 重开只恢复配置，不自动重放启动；不承诺进程分离带来保活。 |
 | 资源释放 | 连续启停与失败注入后检查 fd、线程、回调和 VPN 会话；迟到回调不得把已停止会话显示为连接成功。 | 明确各层所有权并修复；进入稳定性测试前清除泄漏。 |
 
-出口保护先验证protectProcessNet是否覆盖Extension内Native内核、是否影响UI下载、已有/新socket与切网/重启后的有效期；文档没有精确PID/UID范围或配对unprotect，不能自行推断。如果不满足要求，则选择已验证的逐socket模式，仍不能阻塞ArkTS主线程等待同线程Promise。进程保护成功回执与真实流量绕过VPN的证据分开记录。
+出口保护经实测采用逐 socket `protect`：`protectProcessNet` 返回成功但不保护同进程 Native socket（[保护覆盖证据](../evidence/2026-10-08-protect-coverage.md)、[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)）。逐 socket 模式不能阻塞 ArkTS 主线程等待同线程 Promise。
 
-控制通道的请求/事件/快照、epoch和失败恢复在立项时确定，LocalSocket及bootstrap实际行为由 [M1-004](../tasks/M1-004-ipc-spike.md) 固定。API26提供首次Want参数，但它不等于持久IPC；系统重建Extension时不能自动消费旧连接意图。
+控制通道的请求/事件/快照、epoch和失败恢复在立项时确定，LocalSocket及bootstrap实际行为由 [M1-004](../tasks/M1-004-ipc-spike.md) 固定。首次授权后系统以重建的 Want 启动 Extension，不含调用方参数（[授权证据](../evidence/2026-10-09-authorization.md)），引导信息改由应用私有存储交付；系统重建Extension时不能自动消费旧连接意图。
 
 ## 原始来源
 

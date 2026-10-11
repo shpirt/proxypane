@@ -24,10 +24,10 @@
 
 | ID | 状态 | 下一步 |
 | --- | --- | --- |
-| [M1-001](tasks/M1-001-vpn-spike.md) | in_progress，TUN、逐 socket 保护与失败不外发、进程死亡语义已证实 | 弹窗取消与迟到同意；IPv6 路由与保护；熄屏/切网（含切网后保护）；通知。长时间后台已记录为接受的平台缺陷 |
-| [M1-002](tasks/M1-002-native-core-spike.md) | in_progress，direct/VLESS/Shadowsocks 代理、保护失败不外发、DNS 引导与 UDP、rule-set/urltest/DoH 保护覆盖、可复现构建已证实 | 拨号中停止；`cache.db` 归属；性能基线；内核层只验证常见行为（ADR 0005） |
+| [M1-001](tasks/M1-001-vpn-spike.md) | in_progress，TUN、逐 socket 保护与失败不外发、进程死亡语义已证实 | M1 剩余三项（[ADR 0006](decisions/0006-baseline-and-m1-scope.md)）：切网（含切网后保护，顺带熄屏）、IPv6 路由与保护、弹窗取消与迟到同意；通知移入 M3 |
+| [M1-002](tasks/M1-002-native-core-spike.md) | in_progress，direct/VLESS/Shadowsocks 代理、保护失败不外发、DNS 引导与 UDP、rule-set/urltest/DoH 保护覆盖、可复现构建已证实 | M1 内无剩余项：拨号中停止、`cache.db` 归属移入 M2 会话协调器，性能基线移入 M2 正式工程（ADR 0006）；待收口 |
 | [M1-003](tasks/M1-003-distribution-feasibility.md) | blocked，缺首发市场选择；不属 M1 出口 | 产品负责人选择首发市场后核验资格（M4 开始前复查） |
-| [M1-004](tasks/M1-004-ipc-spike.md) | in_progress，Native 服务端链路、死亡语义、事件与组合验证、命令语义与 100 次重连已证实 | 无对应请求的回复路径；正式客户端连接复用与重连退避（或 Native 客户端）；不同 uid 拒绝的设备验证 |
+| [M1-004](tasks/M1-004-ipc-spike.md) | in_progress，Native 服务端链路、死亡语义、事件与组合验证、命令语义与 100 次重连已证实 | M1 内无剩余项：无对应请求的回复、连接复用与重连退避、不同 uid 拒绝的设备验证移入 M2 会话协调器（ADR 0006）；待收口 |
 
 ## 受影响的里程碑
 
@@ -38,4 +38,4 @@
 - **配置持久化与敏感数据边界**：尚无沙箱/共享存储证据，只做不依赖平台契约的设计准备。
 - **公开发布（M5）**：候选就绪须先核验至少一种公开分发路径（首发市场选择与资格），并备齐 GPL 对应源码材料；M4 开始前复查进展。
 
-第一项可执行动作：按 [ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md) 第 3 项尽量完成 M1 平台验证——重复启停与平台 `protect` 返回已完成；VPN DNS 与控制命令语义已完成；长时间后台已记录为接受的平台缺陷；下一步为需产品负责人在设备上操作的弹窗取消、切网与熄屏，IPv6 需具备 IPv6 的网络（蜂窝或路由器）；完成后起草 M1 Go 复核。M2 可并行启动。
+第一项可执行动作：按 [ADR 0006](decisions/0006-baseline-and-m1-scope.md) 完成 M1 剩余的三项平台实验——切网（顺带熄屏）与弹窗取消需产品负责人在设备上操作，IPv6 需具备 IPv6 的网络（蜂窝或路由器）；完成后起草 M1 Go 复核。M2 可并行启动。

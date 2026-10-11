@@ -9,9 +9,9 @@
 3. 兼容 sing-box 与 Clash 家族。Clash 指沿用其规则和控制接口的主要衍生实现，包括 mihomo、clash-rs 等，不与某一个实现绑定。先打通 sing-box；mihomo 可作为首个 Clash 实现，clash-rs 同列初始接入目标，具体兼容范围逐版本验证。
 4. 每个编译产物只含一个内核，首版不做运行时内核热切换。
 5. UI、业务、平台 VPN 接口与内核实现分层，新增内核不应改写 UI 或连接流程。
-6. 连接只在应用进程存活期间保持：后台、页面离开或控制 IPC 断开不应停止 VPN；应用入口进程被终止时系统会停止 VPN，产品不承诺也不设法在此之后保持连接（产品负责人 2026-09-30 接受，依据[控制 IPC 证据](evidence/2026-09-30-control-ipc.md)）。
+6. 连接只在应用进程存活期间保持：产品自身不因后台、页面离开或控制 IPC 断开而停止 VPN；应用入口进程被终止时系统会停止 VPN，产品不承诺也不设法在此之后保持连接（产品负责人 2026-09-30 接受，依据[控制 IPC 证据](evidence/2026-09-30-control-ipc.md)）。UI 在后台时系统可单独终止 VPN Extension 并断开 VPN；产品负责人判定为平台缺陷并接受，不做应用内保活，UI 须如实显示断开，每次系统更新后复测（2026-10-11，依据[后台证据](evidence/2026-10-09-background.md)）。
 
-机器可读的产品选择见 [product.json](../config/product.json)。HarmonyOS 与 API 版本对应关系及 SDK 声明依据见 [平台研究](research/platform-feasibility.md)。选择该基线是为了使用授权结果回调、首次启动参数与进程级保护能力；进程保护的适用范围及实际兼容性仍须实测。选择理由与 IPC 边界见 [ADR 0004](decisions/0004-ipc-and-platform-baseline.md)。
+机器可读的产品选择见 [product.json](../config/product.json)。HarmonyOS 与 API 版本对应关系及 SDK 声明依据见 [平台研究](research/platform-feasibility.md)。保留该基线主要依赖 API 26 的授权结果回调；首次启动参数与进程级保护经实测不可用，理由更正见 [ADR 0006](decisions/0006-baseline-and-m1-scope.md)，IPC 边界见 [ADR 0004](decisions/0004-ipc-and-platform-baseline.md)。
 
 ## 产品目标
 
@@ -26,7 +26,7 @@
 | P03 | 节点与策略组 | 展示当前内核提供的节点/组，支持能力范围内的选择及延迟探测 |
 | P04 | 路由与 DNS | 在可明确映射的配置上提供规则/全局/直连模式及 DNS 策略，无法映射时说明原因；经过平台覆盖校验，不静默忽略字段 |
 | P05 | 运行状态 | 当前内核/版本、会话时长、收发统计、有限且脱敏的日志、错误原因 |
-| P06 | 生命周期 | 前后台/熄屏/切网、撤销授权、入口主进程连带终止与Extension独立终止分别处理；重开应用不自动连接，IPC恢复不拉起VPN |
+| P06 | 生命周期 | 前后台/熄屏/切网、撤销授权、入口主进程连带终止与Extension独立终止（含后台期间被系统终止）分别处理并如实显示；重开应用不自动连接，IPC恢复不拉起VPN |
 | P07 | 发布准备 | 签名手机包、隐私说明、第三方许可与对应源码材料、可复现构建记录、用户反馈入口 |
 
 P01 的当前配置边界由 [Clash 家族兼容决策](decisions/0003-clash-family-compatibility.md) 定义：sing-box JSON 与 Clash YAML 分属不同配置家族；Clash 共同配置可供通过兼容性校验的衍生实现使用，各实现扩展按方言和能力验证。跨 sing-box/Clash 格式转换不作为首版承诺。P04 的“直连”仍经当前 VPN 服务处理，用户主动断开则交还系统网络。
