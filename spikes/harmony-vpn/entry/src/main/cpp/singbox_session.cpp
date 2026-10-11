@@ -431,6 +431,8 @@ bool RegisterSingBox(napi_env env, napi_value exports)
     };
     return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok;
 }
+std::string SingBoxSnapshot() { return Snapshot(); }
 #else
 bool RegisterSingBox(napi_env, napi_value) { return true; }
+std::string SingBoxSnapshot() { return "{}"; }
 #endif

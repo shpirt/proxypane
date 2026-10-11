@@ -147,6 +147,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
 
   onCreate(want: Want): void {
     hilog.error(0x0000, 'VpnProbe', 'diagnostic stage=onCreate entered');
+    hilog.error(0x0000, 'VpnEnv', 'extension onCreate pid=%{public}d', process.pid);
     // Names only (never values: some parameters carry credentials), to see which Want reached us.
     hilog.error(0x0000, 'VpnProbe', 'diagnostic want bundle=%{public}s ability=%{public}s action=%{public}s keys=%{public}s',
       want.bundleName ?? '', want.abilityName ?? '', want.action ?? '',
@@ -1007,6 +1008,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   }
 
   onDestroy(): void {
+    hilog.error(0x0000, 'VpnEnv', 'extension onDestroy pid=%{public}d', process.pid);
     if (this.idleTimer !== -1) {
       clearTimeout(this.idleTimer);
       this.idleTimer = -1;
