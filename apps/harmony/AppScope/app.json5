@@ -1,7 +1,7 @@
 {
   "app": {
-    "bundleName": "com.example.proxypane",
-    "vendor": "example",
+    "bundleName": "com.shpirt.proxypane",
+    "vendor": "shpirt",
     "versionCode": 1000000,
     "versionName": "1.0.0",
     "icon": "$media:layered_image",

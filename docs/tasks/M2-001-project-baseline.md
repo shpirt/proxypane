@@ -2,7 +2,7 @@
 
 - 状态：in_progress（首个切片：工程骨架、Native 桥接库与单内核打包检查）
 - 负责人：工程基线负责人
-- 依赖：M1 技术结论（[M1 Go 复核](../reviews/2026-10-11-m1-go-review.md)）；许可证已定为 GPL-3.0-or-later；正式包名待产品负责人确定，期间使用开发占位包名
+- 依赖：M1 技术结论（[M1 Go 复核](../reviews/2026-10-11-m1-go-review.md)）；许可证 GPL-3.0-or-later 与包名 `com.shpirt.proxypane` 已由产品负责人确定
 - 关联：[架构](../architecture.md#模块布局实施时创建)的模块布局与[编译选择与版本](../architecture.md#编译选择与版本)；[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md) 第 4 项（固定工具链）；[ADR 0007](../decisions/0007-control-channel-v2.md)
 
 ## 目标与范围
@@ -13,7 +13,7 @@
 
 ## 验收
 
-- [x] 正式工程可用固定 SDK 构建出 HAP，包名为开发占位 `com.example.proxypane`，正式包名确定后替换（未签名构建；装机待签名，见阻塞）。
+- [x] 正式工程可用固定 SDK 构建出 HAP，包名为 `com.shpirt.proxypane`（未签名构建；装机待签名，见阻塞）。
 - [x] 构建输入 `core` 只接受注册表中的具体 coreId；未知、未指定或无构建适配的值失败。产物只含所选内核的 Native 库，打包检查核对库清单与桥接的动态依赖（`DT_NEEDED`），未选内核不被链接或打包。
 - [x] 控制通道引擎只有一份源码，位于 `native/bridge/`，主机测试随之迁移并通过；探针仍可构建。
 - [x] 仓库提供一个本地 CI 入口（`scripts/ci.py`），运行仓库检查、脚本测试与 Native 主机测试；托管 CI（GitHub Actions）运行同一入口。
@@ -32,7 +32,7 @@
 | 本地 CI | `python3 scripts/ci.py` | `PASS`：5/5 项主机检查 | 本表 |
 | 托管 CI | GitHub Actions `ci`（ubuntu-latest，运行 `scripts/ci.py`），私有仓库首次推送 | `PASS`：5/5 项主机检查在 Linux 上通过 | 仓库 Actions 运行记录 |
 | SBOM | 同上加 `--module-cache <可复现构建的 Go 模块缓存>`；`python3 -m unittest scripts.tests.test_sbom` | `PASS`：`proxypane-sing-box.spdx.json` 共 67 个包——应用桥接、sing-box（GPL-3.0-or-later，记录包内已剥离库的摘要）、Go 运行时与标准库、libc++ 及 63 个 Go 模块（MIT 23、BSD-3-Clause 15、GPL-3.0-or-later 10、Apache-2.0 10，其余 ISC、BSD-2-Clause、MPL-2.0、Unlicense、CC0-1.0 各 1），全部与 GPL 兼容；抽查 yamux、golang.org/x、grpc 等分类正确。8 项单元测试；去掉 MPL 优先匹配、兼容性门槛与无版本模块检查后，对应测试各自失败 | `scripts/tests/test_sbom.py` |
-| 真机装机与运行 | — | `NOT RUN`：开发占位包名尚无调试签名配置文件 | — |
+| 真机装机与运行 | — | `NOT RUN`：包名 `com.shpirt.proxypane` 尚无调试签名配置文件 | — |
 
 SBOM 的限制：许可证按模块根目录的许可证文件以文本模式识别，一个文件含多种许可证时只记录首个匹配（如 klauspost/compress）；应用自身许可证记为 `GPL-3.0-or-later`；不含 HarmonyOS 系统库（运行时由系统提供，不随包分发）。
 
@@ -55,5 +55,5 @@ SBOM 的限制：许可证按模块根目录的许可证文件以文本模式识
 
 ## 阻塞与下一步
 
-- 阻塞：正式包名待产品负责人确定。调试签名的配置文件与包名绑定，正式工程装机须在包名确定后以产品负责人的开发者账号生成签名（`devecocli signature generate`）。
-- 下一步第一项动作：包名确定后生成签名并在手机上装机冒烟；耗电基线待具备功耗计量设备。
+- 阻塞：调试签名的配置文件与包名绑定，正式工程装机须以产品负责人的开发者账号为 `com.shpirt.proxypane` 生成签名（`devecocli signature generate`），需产品负责人同意后执行。
+- 下一步第一项动作：生成调试签名并在手机上装机冒烟；耗电基线待具备功耗计量设备。
