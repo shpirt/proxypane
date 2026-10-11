@@ -85,4 +85,14 @@ devecocli run --device '<TEST_DEVICE>' --skip-build --module entry
 
 ## 会话包装（受控数据路径）
 
-[`box_session.go.fixture`](box_session.go.fixture) 导出 `PpBoxSetCallbacks`、`PpBoxStart`、`PpBoxClose`、`PpBoxMetric`，直接以 `box.New → Start → Close` 运行并实现内部 `adapter.PlatformInterface`（TUN 副本、connect 前的平台保护回调、hilog 日志）。它是实验包装，不是正式 CoreAdapter。构建沿用上文复现步骤，把该文件复制为 `wrapper/main.go`，并在 c-shared 构建中加入 `-tags with_clash_api,with_gvisor,with_utls`（`with_clash_api` 为 `PlatformLogWriter` 所必需；`with_utls` 为 REALITY/uTLS 出站所必需；`with_gvisor` 当前仅保留作对照，gVisor 默认端点在平台 TUN 上不可用）。依赖由 `go.sum` 校验，可先以既有模块下载缓存作 `GOPROXY` 的 `file://` 源。产物由 [Native 探针](../harmony-vpn/README.md) 的 `singbox` 模式打包；结果见 [direct 数据路径证据](../../docs/evidence/2026-09-29-singbox-direct.md)。
+[`box_session.go.fixture`](box_session.go.fixture) 导出 `PpBoxSetCallbacks`、`PpBoxStart`、`PpBoxClose`、`PpBoxMetric`，直接以 `box.New → Start → Close` 运行并实现内部 `adapter.PlatformInterface`（TUN 副本、connect 前的平台保护回调、hilog 日志）。它是实验包装，不是正式 CoreAdapter。当前产物由 [`build_box.py`](build_box.py) 从固定提交重建 OHOS Go 工具链并构建，tags 为 `with_clash_api,with_gvisor,with_utls`（`with_clash_api` 为 `PlatformLogWriter` 所必需；`with_utls` 为 REALITY/uTLS 出站所必需；`with_gvisor` 当前仅保留作对照，gVisor 默认端点在平台 TUN 上不可用）。依赖由 `go.sum` 与公共校验库校验。ldflags 含 `-buildid=`，使产物不随工作目录变化。
+
+```sh
+python3 spikes/sing-box/build_box.py \
+  --go-source <OHOS_GO_CLONE> --box-source <SING_BOX_CLONE> \
+  --native-sdk <NATIVE_SDK_ROOT> --bootstrap-root <HOST_GO_GOROOT> \
+  --work-dir <NEW_BUILD_DIRECTORY> \
+  --expect-sha256 d128cca5ea5e857085bb165fa169cae1f67cb9362f64a37502fbec7421e8c66b
+```
+
+工作目录须为不存在的新目录且不在输入树内；脚本只读取两个 clone 的固定 Git 对象，需联网下载 `go.sum` 锁定的模块。结果与一致性范围见[可复现构建证据](../../docs/evidence/2026-10-08-repro-build.md)。产物由 [Native 探针](../harmony-vpn/README.md) 的 `singbox` 模式打包；结果见 [direct 数据路径证据](../../docs/evidence/2026-09-29-singbox-direct.md)。

@@ -43,6 +43,19 @@ class WorkflowRules(unittest.TestCase):
     def test_baseline_passes(self):
         self.assertAccepted({})
 
+    def test_required_documents_must_exist(self):
+        for name in ("docs/workflow.md", "docs/templates/experiment.md"):
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for required in check.REQUIRED:
+                    if required != name:
+                        self.write(root, required, "# stub\n")
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                    code = check.check(root)
+                self.assertEqual(code, 1, err.getvalue())
+                self.assertIn(f"{name}: required document is missing", err.getvalue())
+
     def test_task_status_enum(self):
         self.assertRejected({"docs/tasks/M1-001-x.md": "# T\n- 状态：finished\n"}, "task status")
         self.assertRejected({"docs/tasks/M1-001-x.md": "# T\n"}, "task status")

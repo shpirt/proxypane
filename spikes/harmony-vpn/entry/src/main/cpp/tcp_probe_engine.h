@@ -48,9 +48,20 @@ const char *OutcomeName(Probe::Outcome value);
 // is never returned.
 std::string HttpGet(const std::string &address, int port, const std::string &host, const std::string &path);
 
+// Blocking, bounded (10 s connect, 60 s total) IPv4 HTTP/1.1 GET that counts up to maxBytes of body
+// without storing it, for throughput sampling. Returns JSON v1 {connected, status, bytes, firstByteMs,
+// ms, closed, error}.
+std::string HttpDownload(const std::string &address, int port, const std::string &host, const std::string &path,
+                         uint64_t maxBytes);
+
 // Blocking, bounded (3 s) DNS-over-UDP A query without protect: the caller's
 // route decides the path. Returns JSON v1 {sent, received, idMatch, rcode,
 // answers, bytes, closed, error}. Only the header is interpreted.
 std::string DnsQuery(const std::string &address, int port, const std::string &name);
+
+// Blocking system resolution (getaddrinfo, IPv4, no explicit server): the platform
+// resolver decides where the query goes. Returns JSON v1 {ok, addresses, first, gai,
+// ms, error}; `gai` is the getaddrinfo return code (0 on success).
+std::string Resolve(const std::string &name);
 
 } // namespace pp::tcp

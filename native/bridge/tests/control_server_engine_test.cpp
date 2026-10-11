@@ -1,6 +1,7 @@
 // Host tests for the AF_UNIX control transport: identity, framing, bounded
-// output, server-side close and stop cleanup. They exercise real host sockets,
-// not the target sandbox or HarmonyOS peer credentials.
+// output, per-client request backpressure, queue-failure close, server-side
+// close and stop cleanup. They exercise real host sockets, not the target
+// sandbox or HarmonyOS peer credentials.
 #include "control_server_engine.h"
 
 #include <atomic>
@@ -39,8 +40,9 @@ struct Events {
   std::condition_variable changed;
   std::deque<Event> items;
   std::atomic<bool> refuse{false};
+  std::atomic<bool> refuseFrames{false};
   bool Push(Event &&event) {
-    if (refuse) return false;
+    if (refuse || (refuseFrames && event.kind == Event::Kind::Frame)) return false;
     std::lock_guard<std::mutex> lock(mutex);
     items.push_back(std::move(event));
     changed.notify_all();
@@ -55,6 +57,12 @@ struct Events {
       }
       if (changed.wait_until(lock, deadline) == std::cv_status::timeout) Check(false, what);
     }
+  }
+  size_t Count(Event::Kind kind) {
+    std::lock_guard<std::mutex> lock(mutex);
+    size_t n = 0;
+    for (const auto &e : items) n += e.kind == kind;
+    return n;
   }
 };
 
@@ -86,6 +94,27 @@ static std::string ReadLine(int fd) {
   return "<timeout>";
 }
 static bool Has(const std::string &text, const std::string &part) { return text.find(part) != std::string::npos; }
+static long Stat(const std::string &stats, const std::string &name) {
+  const size_t at = stats.find("\"" + name + "\":");
+  Check(at != std::string::npos, "stat present");
+  return std::stol(stats.substr(at + name.size() + 3));
+}
+static void Pause(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+// Reads one line of up to `limit` bytes with a bulk reader (large replies).
+static std::string ReadBig(int fd, size_t limit) {
+  std::string data;
+  const auto deadline = Clock::now() + std::chrono::seconds(3);
+  char buffer[65536];
+  while (Clock::now() < deadline && data.find('\n') == std::string::npos && data.size() <= limit) {
+    pollfd p{fd, POLLIN, 0};
+    if (poll(&p, 1, 100) <= 0) continue;
+    const ssize_t count = recv(fd, buffer, sizeof(buffer), 0);
+    if (count <= 0) break;
+    data.append(buffer, static_cast<size_t>(count));
+  }
+  const size_t end = data.find('\n');
+  return end == std::string::npos ? "<incomplete>" : data.substr(0, end);
+}
 
 int main() {
   char templ[] = "/tmp/ppctl-XXXXXX";
@@ -123,7 +152,7 @@ int main() {
     // Oversize frame: transport-level error then close by the server.
     const int big = Connect(path);
     const auto bigAccepted = events.Next(Event::Kind::Accepted, "accept big");
-    SendAll(big, std::string(pp::control::kMaxFrame + 10, 'x'));
+    SendAll(big, std::string(pp::control::kMaxRequestFrame + 10, 'x'));
     Check(Has(ReadLine(big), "frame too large") && ReadLine(big) == "<eof>", "oversize frame rejected and closed");
     Check(events.Next(Event::Kind::Closed, "oversize closed").client == bigAccepted.client, "oversize close event");
     close(big);
@@ -151,20 +180,107 @@ int main() {
     const auto slowAccepted = events.Next(Event::Kind::Accepted, "accept slow");
     const std::string chunk(1000, 'y');
     bool refused = false;
-    for (int i = 0; i < 1000 && !refused; ++i) refused = !server->Send(slowAccepted.client, chunk);
+    for (int i = 0; i < 4000 && !refused; ++i) refused = !server->Send(slowAccepted.client, chunk);
     Check(refused, "output bound enforced");
     Check(events.Next(Event::Kind::Closed, "overflow closed").data == "output overflow", "overflow closes client");
     close(slow);
 
-    // Dropped events are counted, not blocking.
+    // A refused Accepted event closes the client: it is never kept unannounced.
     events.refuse = true;
     const int dropped = Connect(path);
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    Check(Has(server->Stats(), "\"eventsDropped\":1"), "refused event counted");
+    Check(ReadLine(dropped) == "<eof>", "client closed when its accept event cannot be queued");
+    Check(!Has(server->Stats(), "\"eventsDropped\":0"), "refused event counted");
     events.refuse = false;
     close(dropped);
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    std::cout << "PASS: output bound and dropped-event accounting\n";
+    Pause(300);
+    std::cout << "PASS: output bound and refused-accept close\n";
+
+    // Backpressure: without Delivered() only kMaxQueuedFrames frames reach the
+    // sink; the rest stay in the socket, in order, until the queue drains.
+    const int burst = Connect(path);
+    const auto burstAccepted = events.Next(Event::Kind::Accepted, "accept burst");
+    std::string many;
+    for (int i = 0; i < 20; ++i) many += "{\"n\":" + std::to_string(i) + "}\n";
+    SendAll(burst, many);
+    Pause(300);
+    Check(events.Count(Event::Kind::Frame) == pp::control::kMaxQueuedFrames, "queue cap bounds undelivered frames");
+    for (int i = 0; i < 20; ++i) {
+      const auto frame = events.Next(Event::Kind::Frame, "burst frame");
+      Check(frame.data == "{\"n\":" + std::to_string(i) + "}", "burst frames arrive in order");
+      server->Delivered(burstAccepted.client);
+    }
+    Check(Has(server->Stats(), "\"readPauses\":"), "read pause reported");
+    // Backpressure reaches the sender: a client that floods without being
+    // delivered fills the kernel buffer and gets EAGAIN instead of losing frames.
+    const int flags = fcntl(burst, F_GETFL);
+    Check(fcntl(burst, F_SETFL, flags | O_NONBLOCK) == 0, "nonblocking flooder");
+    const long droppedBefore = Stat(server->Stats(), "eventsDropped");
+    const std::string small = "{\"m\":\"x\"}\n";
+    size_t written = 0;
+    bool blocked = false;
+    for (int i = 0; i < 200000 && !blocked; ++i) {
+      const ssize_t count = send(burst, small.data(), small.size(), 0);
+      if (count < 0) blocked = errno == EAGAIN || errno == EWOULDBLOCK; else written += static_cast<size_t>(count);
+    }
+    Check(blocked, "flooding client is blocked by the kernel buffer");
+    Pause(300);
+    Check(events.Count(Event::Kind::Frame) == pp::control::kMaxQueuedFrames, "flood still bounded by queue cap");
+    Check(Stat(server->Stats(), "eventsDropped") == droppedBefore, "no frame dropped under flood");
+    std::cout << "PASS: per-client queue cap pauses reading (" << written << " bytes held by the kernel)\n";
+    // Hang-up while paused: the client is dropped either at once (POLLHUP, as on
+    // Linux) or after its already-sent frames drain (EOF, as on macOS); never wedged.
+    close(burst);
+    bool hungUp = false;
+    size_t drained = 0;
+    const auto hangDeadline = Clock::now() + std::chrono::seconds(10);
+    while (!hungUp && Clock::now() < hangDeadline) {
+      std::unique_lock<std::mutex> lock(events.mutex);
+      bool frame = false;
+      for (auto it = events.items.begin(); it != events.items.end(); ++it) {
+        if (it->kind == Event::Kind::Closed && it->client == burstAccepted.client) { hungUp = true; break; }
+        if (it->kind == Event::Kind::Frame) { events.items.erase(it); frame = true; break; }
+      }
+      if (frame) {
+        lock.unlock();
+        ++drained;
+        server->Delivered(burstAccepted.client);
+      } else if (!hungUp) {
+        events.changed.wait_for(lock, std::chrono::milliseconds(50));
+      }
+    }
+    Check(hungUp, "paused hang-up drops client");
+    Check(drained <= written / small.size(), "no more frames than were sent");
+    {
+      std::lock_guard<std::mutex> lock(events.mutex);
+      events.items.clear();
+    }
+    std::cout << "PASS: hang-up of a paused client\n";
+
+    // A refused Frame event closes the client instead of silently losing a request.
+    const int lost = Connect(path);
+    const auto lostAccepted = events.Next(Event::Kind::Accepted, "accept lost");
+    events.refuseFrames = true;
+    SendAll(lost, "{\"m\":\"stop\"}\n");
+    Check(ReadLine(lost) == "<eof>", "client closed when a frame cannot be queued");
+    events.refuseFrames = false;
+    const auto lostClosed = events.Next(Event::Kind::Closed, "queue-full closed");
+    Check(lostClosed.client == lostAccepted.client && lostClosed.data == "event queue full", "queue-full reason");
+    close(lost);
+
+    // Size limits: a request of exactly the cap passes; a large reply is delivered intact.
+    const int sized = Connect(path);
+    const auto sizedAccepted = events.Next(Event::Kind::Accepted, "accept sized");
+    SendAll(sized, std::string(pp::control::kMaxRequestFrame, 'r') + "\n");
+    Check(events.Next(Event::Kind::Frame, "max request").data.size() == pp::control::kMaxRequestFrame, "request at cap accepted");
+    server->Delivered(sizedAccepted.client);
+    const std::string reply(200 * 1024, 'z');
+    Check(server->Send(sizedAccepted.client, reply) && ReadBig(sized, pp::control::kMaxResponseFrame) == reply,
+          "200 KiB reply delivered intact");
+    Check(!server->Send(sizedAccepted.client, std::string(pp::control::kMaxResponseFrame + 1, 'z')),
+          "reply above the frame cap refused");
+    close(sized);
+    events.Next(Event::Kind::Closed, "sized closed");
+    std::cout << "PASS: request cap, large reply and oversize reply refusal\n";
 
     // Stop with a live client: everything closed, endpoint removed.
     const int live = Connect(path);

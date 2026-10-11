@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "ProxyPane phone entry: UI, VPN Extension and the native bridge.",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {
+    "libproxypane.so": "file:./src/main/cpp/types/libproxypane"
+  }
+}

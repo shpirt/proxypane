@@ -5,11 +5,13 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <fcntl.h>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <new>
 #include <string>
+#include <unistd.h>
 #include "hilog/log.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
@@ -20,18 +22,35 @@
 namespace {
 // Protect results: 0 means the platform protect call resolved for this fd.
 constexpr int32_t kPending = INT32_MIN;
-constexpr int32_t kNoBridge = -2, kQueueFailed = -3, kTimedOut = -4, kEnvGone = -5, kClosing = -6;
+constexpr int32_t kNoBridge = -2, kQueueFailed = -3, kTimedOut = -4, kEnvGone = -5, kClosing = -6, kDupFailed = -7;
 constexpr auto kProtectTimeout = std::chrono::seconds(5);
+
+// One protect request. The platform call never sees the dialer's own fd: it
+// gets `dup`, a duplicate owned by this bridge, so a late or slow protect can
+// only ever reach the original socket, never a reused descriptor number. The
+// ArkTS side closes `dup` once the platform call has settled or can no longer
+// start; Go never touches it. The entry is erased when both sides are done.
+struct Request {
+    int32_t result = kPending; // What the waiting Go thread returns.
+    int dup = -1;
+    bool called = false;       // Handed to ArkTS, which calls connection.protect(dup).
+    bool dupClosed = false;
+    bool goDone = false;       // The Go thread stopped waiting (settled, timed out or released).
+};
 
 // Process-wide: the Go runtime and its callbacks are process-wide as well.
 struct Bridge {
     std::mutex mutex;
     std::condition_variable settled;
     napi_threadsafe_function tsfn = nullptr;
-    std::map<uint32_t, int32_t> pending;
+    std::map<uint32_t, Request> pending;
     uint32_t nextRequest = 0;
     bool running = false, busy = false, closing = false;
-    uint64_t requests = 0, resolved = 0, rejected = 0, timeouts = 0, queueFailures = 0, late = 0;
+    uint64_t requests = 0, resolved = 0, rejected = 0, timeouts = 0, queueFailures = 0, late = 0, expired = 0,
+             dupFailures = 0;
+    // Protect round trip (queued on the Go thread until settled), for requests settled before the bound.
+    uint64_t latencyCount = 0, latencySumUs = 0, latencyMaxUs = 0;
+    uint64_t latencyBuckets[8] = {0}; // <=1, 2, 5, 10, 20, 50, 100 ms, >100 ms.
     std::string lastError;
 };
 Bridge &State()
@@ -41,8 +60,21 @@ Bridge &State()
 }
 struct ProtectRequest {
     uint32_t id;
-    int32_t fd;
+    int32_t fd; // The bridge-owned duplicate.
 };
+
+// Caller holds the bridge mutex.
+void CloseDup(Request &request)
+{
+    if (!request.dupClosed) {
+        close(request.dup);
+        request.dupClosed = true;
+    }
+}
+void EraseIfDone(Bridge &s, std::map<uint32_t, Request>::iterator it)
+{
+    if (it->second.goDone && it->second.dupClosed) s.pending.erase(it);
+}
 struct Work {
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
@@ -88,18 +120,37 @@ void LogFromGo(int32_t level, const char *message)
     OH_LOG_Print(LOG_APP, mapped, 0x0D00, "SingBox", "%{public}s", message ? message : "");
 }
 
+// ArkTS thread (or env == nullptr while the queue is drained after release).
+// A request whose dial already gave up is not handed to the platform at all.
 void CallProtect(napi_env env, napi_value callback, void *, void *data)
 {
     std::unique_ptr<ProtectRequest> request(static_cast<ProtectRequest *>(data));
     auto &s = State();
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        auto found = s.pending.find(request->id);
+        if (found == s.pending.end()) return;
+        if (env == nullptr || callback == nullptr || found->second.goDone) {
+            if (found->second.goDone) ++s.expired;
+            CloseDup(found->second);
+            if (found->second.result == kPending) found->second.result = kEnvGone;
+            s.settled.notify_all();
+            EraseIfDone(s, found);
+            return;
+        }
+        found->second.called = true;
+    }
     napi_value args[2] = {nullptr, nullptr};
-    if (env == nullptr || callback == nullptr || napi_create_uint32(env, request->id, &args[0]) != napi_ok ||
+    if (napi_create_uint32(env, request->id, &args[0]) != napi_ok ||
         napi_create_int32(env, request->fd, &args[1]) != napi_ok ||
         napi_call_function(env, nullptr, callback, 2, args, nullptr) != napi_ok) {
         std::lock_guard<std::mutex> lock(s.mutex);
         auto found = s.pending.find(request->id);
-        if (found != s.pending.end() && found->second == kPending) found->second = kEnvGone;
+        if (found == s.pending.end()) return;
+        CloseDup(found->second);
+        if (found->second.result == kPending) found->second.result = kEnvGone;
         s.settled.notify_all();
+        EraseIfDone(s, found);
     }
 }
 
@@ -110,26 +161,68 @@ int32_t ProtectFromGo(int32_t fd)
     std::unique_lock<std::mutex> lock(s.mutex);
     ++s.requests;
     if (!s.tsfn || s.closing) return kNoBridge;
+    const int dup = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    if (dup < 0) {
+        ++s.dupFailures;
+        return kDupFailed;
+    }
     const uint32_t id = ++s.nextRequest;
-    s.pending[id] = kPending;
-    auto *request = new (std::nothrow) ProtectRequest{id, fd};
+    s.pending[id].dup = dup;
+    const auto queuedAt = std::chrono::steady_clock::now();
+    auto *request = new (std::nothrow) ProtectRequest{id, dup};
     const napi_threadsafe_function tsfn = s.tsfn;
     lock.unlock();
     if (!request || napi_call_threadsafe_function(tsfn, request, napi_tsfn_nonblocking) != napi_ok) {
         delete request;
         lock.lock();
-        s.pending.erase(id);
+        auto found = s.pending.find(id);
+        close(found->second.dup); // Never queued: no platform call can refer to it.
+        s.pending.erase(found);
         ++s.queueFailures;
         return kQueueFailed;
     }
     lock.lock();
-    const bool done = s.settled.wait_for(lock, kProtectTimeout, [&] { return s.pending[id] != kPending; });
-    int32_t result = done ? s.pending[id] : kTimedOut;
-    s.pending.erase(id); // A late settlement for this id is counted and ignored.
+    const bool done = s.settled.wait_for(lock, kProtectTimeout, [&] { return s.pending.at(id).result != kPending; });
+    auto found = s.pending.find(id);
+    const int32_t result = done ? found->second.result : kTimedOut;
+    found->second.goDone = true; // A later settlement is counted as late; the ArkTS side closes the duplicate.
+    EraseIfDone(s, found);
+    if (done) {
+        const uint64_t us = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - queuedAt).count());
+        static const uint64_t kLimitsUs[7] = {1000, 2000, 5000, 10000, 20000, 50000, 100000};
+        size_t bucket = 7;
+        for (size_t i = 0; i < 7; ++i) {
+            if (us <= kLimitsUs[i]) {
+                bucket = i;
+                break;
+            }
+        }
+        ++s.latencyBuckets[bucket];
+        ++s.latencyCount;
+        s.latencySumUs += us;
+        if (us > s.latencyMaxUs) s.latencyMaxUs = us;
+    }
     if (result == 0) ++s.resolved;
     else if (result == kTimedOut) ++s.timeouts;
     else ++s.rejected;
     return result;
+}
+
+std::string LatencyJson(const Bridge &s)
+{
+    std::string buckets;
+    for (size_t i = 0; i < 8; ++i) buckets += (i ? "," : "") + std::to_string(s.latencyBuckets[i]);
+    return ",\"latency\":{\"count\":" + std::to_string(s.latencyCount) + ",\"avgUs\":" +
+        std::to_string(s.latencyCount ? s.latencySumUs / s.latencyCount : 0) + ",\"maxUs\":" +
+        std::to_string(s.latencyMaxUs) + ",\"buckets\":[" + buckets + "]}";
+}
+
+size_t DupsOpen(const Bridge &s)
+{
+    size_t open = 0;
+    for (const auto &entry : s.pending) open += !entry.second.dupClosed;
+    return open;
 }
 
 std::string Snapshot()
@@ -146,6 +239,8 @@ std::string Snapshot()
         ",\"requests\":" + std::to_string(s.requests) + ",\"resolved\":" + std::to_string(s.resolved) +
         ",\"rejected\":" + std::to_string(s.rejected) + ",\"timeouts\":" + std::to_string(s.timeouts) +
         ",\"queueFailures\":" + std::to_string(s.queueFailures) + ",\"late\":" + std::to_string(s.late) +
+        ",\"expired\":" + std::to_string(s.expired) + ",\"dupFailures\":" + std::to_string(s.dupFailures) +
+        ",\"dupsOpen\":" + std::to_string(DupsOpen(s)) + LatencyJson(s) +
         ",\"error\":\"" + Escape(s.lastError) + "\"}";
 }
 
@@ -157,9 +252,12 @@ void ReleaseBridge(napi_env)
         std::lock_guard<std::mutex> lock(s.mutex);
         tsfn = s.tsfn;
         s.tsfn = nullptr;
-        for (auto &entry : s.pending) if (entry.second == kPending) entry.second = kClosing;
+        for (auto &entry : s.pending) if (entry.second.result == kPending) entry.second.result = kClosing;
         s.settled.notify_all();
     }
+    // Queued requests are drained through CallProtect with env == nullptr and
+    // close their duplicates; a duplicate whose platform call is in flight stays
+    // open until that call settles (reported as dupsOpen).
     if (tsfn) napi_release_threadsafe_function(tsfn, napi_tsfn_abort);
 }
 
@@ -267,7 +365,7 @@ napi_value Stop(napi_env env, napi_callback_info)
         if (s.busy || !s.running) return Fail(env, "sing-box not running or settling");
         s.busy = true;
         s.closing = true; // New protect requests fail; waiting dials are released below.
-        for (auto &entry : s.pending) if (entry.second == kPending) entry.second = kClosing;
+        for (auto &entry : s.pending) if (entry.second.result == kPending) entry.second.result = kClosing;
         s.settled.notify_all();
     }
     auto work = std::unique_ptr<Work>(new (std::nothrow) Work);
@@ -288,12 +386,16 @@ napi_value Settled(napi_env env, napi_callback_info info)
     {
         std::lock_guard<std::mutex> lock(s.mutex);
         auto found = s.pending.find(static_cast<uint32_t>(id));
-        if (found != s.pending.end() && found->second == kPending) {
-            found->second = static_cast<int32_t>(code);
-            consumed = true;
-        } else {
-            ++s.late;
+        if (found != s.pending.end()) {
+            // The platform call for this duplicate is over: it may be closed now.
+            CloseDup(found->second);
+            if (!found->second.goDone && found->second.result == kPending) {
+                found->second.result = static_cast<int32_t>(code);
+                consumed = true;
+            }
+            EraseIfDone(s, found);
         }
+        if (!consumed) ++s.late;
         s.settled.notify_all();
     }
     napi_value result = nullptr;

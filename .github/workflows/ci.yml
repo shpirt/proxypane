@@ -1,0 +1,18 @@
+# Host-side checks only (scripts/ci.py): repository rules, script tests and native host tests.
+# The HarmonyOS build needs DevEco and the pinned core artifacts and runs locally (apps/harmony/build.py).
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  host-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Host checks
+        run: python3 scripts/ci.py

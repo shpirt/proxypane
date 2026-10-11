@@ -44,12 +44,16 @@ connect 且关闭；析构关闭未运行 socket；拒绝连接和错误回显�
 单地址、有截止时间、逐连接记录 JSON 行并只回显合法标识。日志含网络地址，只存
 私有证据。
 
+保护覆盖实验的端点为 `tests/coverage_endpoint.py --bind <服务器IPv4> --port <端口> --log <文件>`：
+只提供 `/rs.json`（单条保留地址规则的 source rule-set）与 `/generate_204`，其余 404；
+有截止时间（至多1800秒），逐请求记录来源地址、路径与状态。须运行在公网地址上，日志只存私有证据。
+
 ## Native 控制服务端
 
 从仓库根执行：
 
 ```sh
-python3 spikes/harmony-vpn/tests/run_control_server_engine_tests.py
+python3 native/bridge/tests/run_tests.py
 ```
 
 以真实宿主 `AF_UNIX` 连接验证内核身份、拆包/粘包、回复后服务端关闭、超长帧、连接上限、待发上限、事件投递失败计数、停止清理与无描述符泄漏，以及 uid 不符的客户端被拒。移除 uid 或长度检查的变体须在对应断言失败。宿主使用 `getpeereid`/`LOCAL_PEERPID`，目标使用 `SO_PEERCRED`；不证明目标沙箱或调度。

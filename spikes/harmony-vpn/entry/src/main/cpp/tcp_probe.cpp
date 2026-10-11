@@ -20,7 +20,9 @@ struct Work {
     Holder owner;
     std::shared_ptr<pp::tcp::Probe> probe; // Null for an HTTP trace request.
     std::string address, host, path, dnsName; // dnsName set: DNS-over-UDP query.
+    std::string resolveName;                  // Set: system resolution.
     int port = 0;
+    uint32_t maxBytes = 0; // Set: counted HTTP download (throughput sampling).
     std::string result, error;
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
@@ -81,6 +83,8 @@ void Execute(napi_env, void *data)
     try {
         work->result = work->probe ? work->probe->Run() :
             !work->dnsName.empty() ? pp::tcp::DnsQuery(work->address, work->port, work->dnsName) :
+            !work->resolveName.empty() ? pp::tcp::Resolve(work->resolveName) :
+            work->maxBytes > 0 ? pp::tcp::HttpDownload(work->address, work->port, work->host, work->path, work->maxBytes) :
             pp::tcp::HttpGet(work->address, work->port, work->host, work->path);
     }
     catch (const std::exception &error) { work->error = error.what(); }
@@ -200,10 +204,10 @@ napi_value Http(napi_env env, napi_callback_info info)
     auto owner = Read(env, info, argc, args);
     std::unique_ptr<Work> work(new (std::nothrow) Work);
     uint32_t port;
-    if (!owner || !work || argc != 4 || !String(env, args[0], work->address, 15) ||
+    if (!owner || !work || argc != 4 || !String(env, args[0], work->address, 45) ||
         !Integer(env, args[1], port, 1, 65535) || !String(env, args[2], work->host, 63) ||
         !String(env, args[3], work->path, 63))
-        return Fail(env, "Expected IPv4 literal, port, Host header and path");
+        return Fail(env, "Expected IPv4 or IPv6 literal, port, Host header and path");
     if (owner->closing) return Fail(env, "Environment closing");
     work->owner = owner;
     work->port = static_cast<int>(port);
@@ -214,6 +218,32 @@ napi_value Http(napi_env env, napi_callback_info info)
         napi_queue_async_work(env, work->work) != napi_ok) {
         napi_delete_async_work(env, work->work);
         return Fail(env, "Cannot queue HTTP work");
+    }
+    work.release();
+    return promise;
+}
+napi_value Download(napi_env env, napi_callback_info info)
+{
+    size_t argc = 6;
+    napi_value args[6];
+    auto owner = Read(env, info, argc, args);
+    std::unique_ptr<Work> work(new (std::nothrow) Work);
+    uint32_t port, maxBytes;
+    if (!owner || !work || argc != 5 || !String(env, args[0], work->address, 15) ||
+        !Integer(env, args[1], port, 1, 65535) || !String(env, args[2], work->host, 63) ||
+        !String(env, args[3], work->path, 63) || !Integer(env, args[4], maxBytes, 1, 512u << 20))
+        return Fail(env, "Expected IPv4 literal, port, Host header, path and byte limit");
+    if (owner->closing) return Fail(env, "Environment closing");
+    work->owner = owner;
+    work->port = static_cast<int>(port);
+    work->maxBytes = maxBytes;
+    napi_value name = Text(env, "HttpDownloadWork"), promise = nullptr;
+    if (!name || napi_create_async_work(env, nullptr, name, Execute, Complete, work.get(), &work->work) != napi_ok)
+        return Fail(env, "Cannot prepare HTTP download work");
+    if (napi_create_promise(env, &work->deferred, &promise) != napi_ok ||
+        napi_queue_async_work(env, work->work) != napi_ok) {
+        napi_delete_async_work(env, work->work);
+        return Fail(env, "Cannot queue HTTP download work");
     }
     work.release();
     return promise;
@@ -242,6 +272,27 @@ napi_value Dns(napi_env env, napi_callback_info info)
     work.release();
     return promise;
 }
+napi_value ResolveName(napi_env env, napi_callback_info info)
+{
+    size_t argc = 2;
+    napi_value args[2];
+    auto owner = Read(env, info, argc, args);
+    std::unique_ptr<Work> work(new (std::nothrow) Work);
+    if (!owner || !work || argc != 1 || !String(env, args[0], work->resolveName, 63))
+        return Fail(env, "Expected host name");
+    if (owner->closing) return Fail(env, "Environment closing");
+    work->owner = owner;
+    napi_value name = Text(env, "ResolveWork"), promise = nullptr;
+    if (!name || napi_create_async_work(env, nullptr, name, Execute, Complete, work.get(), &work->work) != napi_ok)
+        return Fail(env, "Cannot prepare resolve work");
+    if (napi_create_promise(env, &work->deferred, &promise) != napi_ok ||
+        napi_queue_async_work(env, work->work) != napi_ok) {
+        napi_delete_async_work(env, work->work);
+        return Fail(env, "Cannot queue resolve work");
+    }
+    work.release();
+    return promise;
+}
 napi_value Unused(napi_env env, napi_callback_info)
 {
     napi_value result = nullptr;
@@ -265,7 +316,9 @@ bool RegisterTcpProbe(napi_env env, napi_value exports)
         {"tcpProbeRun", nullptr, Run, nullptr, nullptr, nullptr, napi_default, holder},
         {"tcpProbeUnusedFd", nullptr, Unused, nullptr, nullptr, nullptr, napi_default, holder},
         {"httpProbeGet", nullptr, Http, nullptr, nullptr, nullptr, napi_default, holder},
-        {"udpDnsQuery", nullptr, Dns, nullptr, nullptr, nullptr, napi_default, holder}
+        {"httpProbeDownload", nullptr, Download, nullptr, nullptr, nullptr, napi_default, holder},
+        {"udpDnsQuery", nullptr, Dns, nullptr, nullptr, nullptr, napi_default, holder},
+        {"resolveName", nullptr, ResolveName, nullptr, nullptr, nullptr, napi_default, holder}
     };
     return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok;
 }

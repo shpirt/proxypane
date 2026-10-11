@@ -4,6 +4,21 @@
 
 选型按家族与具体实现分开：sing-box 为首个接入目标，Clash 兼容家族初始覆盖 mihomo、clash-rs，后续衍生品通过相同流程扩展。具体声明见 [ADR 0003](../decisions/0003-clash-family-compatibility.md)。
 
+## 已证实事实索引（M1）
+
+固定 sing-box 候选在 API 26 真机上的实测事实；条件与限制见各证据。内核层只验证常见行为（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md) 第 3 项）。
+
+| 事实 | 设计影响 | 证据 |
+| --- | --- | --- |
+| 固定 sing-box 经 OHOS Go 1.26 移植编译为 c-shared 并在设备加载 | 工具链为临时上游（ADR 0005 第 4 项） | [编译](../evidence/2026-09-27-singbox-compile.md)、[加载](../evidence/2026-09-27-singbox-load.md) |
+| Extension 内 system 栈承载 direct、VLESS 与 Shadowsocks 代理的 TCP | — | [direct](../evidence/2026-09-29-singbox-direct.md)、[VLESS](../evidence/2026-09-29-singbox-proxy.md) |
+| `PlatformLogWriter` 需 `with_clash_api`，REALITY/uTLS 需 `with_utls` | 正式构建标签含二者 | [direct](../evidence/2026-09-29-singbox-direct.md)、[VLESS](../evidence/2026-09-29-singbox-proxy.md) |
+| DNS 引导经保护；应用 UDP 直连与经 VLESS 往返；经 Shadowsocks+obfs 节点 UDP 无响应 | 节点 UDP 能力须向用户说明 | [DNS/UDP](../evidence/2026-09-30-dns-udp.md) |
+| rule-set 下载、urltest 探测与 DoH 引导均经逐 socket 保护，拒绝时不外发 | — | [保护覆盖](../evidence/2026-10-08-protect-coverage.md) |
+| libbox 在 `filesDir` 写 `cache.db` 并跨会话复用 | 纳入持久化边界（M2-002） | [保护覆盖](../evidence/2026-10-08-protect-coverage.md) |
+| 工具链与 `libppsingbox.so` 可从固定源码逐字节重建（macOS arm64 主机） | — | [可复现构建](../evidence/2026-10-08-repro-build.md) |
+| 控制通道驱动真实 sing-box 会话，经通道停止后 VPN 与 fd 释放 | — | [组合](../evidence/2026-09-30-combined.md) |
+
 ## 已核验事实
 
 | 事实 | 对本项目的影响 | 一手依据 |
@@ -37,6 +52,15 @@
 | `release-branch.go1.26`，`3cc00d9c2b8ac231a5432ececa784814cc1eb075` | `go1.26.7` | `src/internal/platform/supported.go` 未列 `openharmony`；不能仅按 Go 版本选择该分支作为移植工具链 |
 | `151`，`957d11845bd3facef7ac2a1334bf77c40745ca4a` | `go1.26.7` | 构建矩阵接受 `openharmony/arm64` 的 `c-archive`、`c-shared`；包含运行时初始化修复。最小构建与真机标量证据见 M1-002，不代表完整运行时或内核通过 |
 | `16`，`cb1e39824e02c129f2311145ddcff08e0158810d` | `go1.26.7` | 同样含移植支持，另有签名工具依赖；与 `151` 互不包含，不能按编号认定其完整替代另一分支 |
+
+### 维护状态核验（2026-10-08）
+
+来源：两仓库的 `git ls-remote` 与 AtomGit 公开 API（`/api/v5/repos/<仓库>/issues`、`/pulls`，无需令牌；仓库元数据接口需令牌，未读取）。以下为已核实事实，不含维护承诺：
+
+- **官方仓库发布线仍为 1.24：** 唯一发布标签 `go1.24.5.ohosv1r1`（`2d8b23f`）。`release-branch.go1.24` 最近合入为 2026-08-07（`syscall.Fallocate` 替代补丁），2025-10 曾批量回合上游安全修复（如 CVE-2025-58187），说明 1.24 线有回合安全修复的实践。官方 `release-branch.go1.26` 仍是纯上游 `go1.26.7`，不含移植。
+- **1.26 移植处于提交上游前：** `151`（`957d118`）= 上游 `go1.26.7` + 14 个移植提交 + 1 个 `cross compile` 提交（2026-09-20）。这 14 个提交与移植作者 2026-09-08 在官方仓库提出的 issue #62–#75 一一对应（标题相同），均为 open，尚未合入官方分支；`cross compile` 不在其中。开发仓库本身没有 issue 或 PR，`151` 与 `16` 分支头自本研究记录以来未变化。
+- **其他信号：** 官方仓库 issue #60（升级到 1.26.5）自 2026-08-05 open；有 issue 询问合入上游 Go 与跟进上游版本的计划，均未关闭；2026-09/10 有第三方 PR 增加 `openharmony/amd64`（#61、#62，open）。
+- **结论：** 当前工具链来自个人开发分支，其补丁已提交官方仓库审核但未发布；没有可依赖的 1.26 发布标签、发布包或安全修复时间承诺。在官方合入并发布前，项目须自行承担：固定提交与可复现构建（见[可复现构建证据](../evidence/2026-10-08-repro-build.md)）、跟踪 issue #62–#75 的合入与改动、对上游 Go 安全发布自行评估回合。官方发布 1.26 移植后应切换并重新执行构建与设备验证。
 
 对开发候选的检查重点：
 

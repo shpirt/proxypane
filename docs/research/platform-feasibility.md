@@ -2,6 +2,39 @@
 
 核验日期：2026-09-22。当前目标为商业 HarmonyOS 7.0 / API 26，手机优先，公众发行；先 sing-box，后 Clash 兼容家族（包括 mihomo、clash-rs 等）。HarmonyOS 6不再是硬性要求，旧API20调查仅作版本比较。完整代理应用、VPN 网络能力和公开发行尚未验证；最小构建与装机证据见 [M1-001](../tasks/M1-001-vpn-spike.md)。
 
+## 已证实事实索引（M1）
+
+商业 HarmonyOS 7.0 / API 26 真机、IPv4 上的实测事实；条件与限制见各证据。新证据改变事实时只更新此表，状态页与架构链接到这里。
+
+| 事实 | 设计影响 | 证据 |
+| --- | --- | --- |
+| 授权后 VPN 可创建/停止，同进程 Native 可读写并释放 TUN | — | [TUN 回送](../evidence/2026-09-27-tun-echo.md) |
+| 逐 socket `protect` 使 Native socket 绕过 VPN；注入的拒绝、超时、晚到均不外发 | 保护未确认不放行 | [TCP 保护](../evidence/2026-09-29-tcp-protect.md)、[保护失败](../evidence/2026-09-30-protect-fault.md) |
+| `protectProcessNet` 返回成功但不保护同进程 Native socket | 不使用（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)） | [保护覆盖](../evidence/2026-10-08-protect-coverage.md) |
+| `protect` 对非 socket 描述符与已销毁的 connection 仍 resolve | 停止开始后由会话门禁拒绝保护请求 | [重复启停](../evidence/2026-10-09-repeat-cycles.md) |
+| 91 轮启停无 VPN、TUN 或 Extension 残留 | — | [重复启停](../evidence/2026-10-09-repeat-cycles.md) |
+| 拒绝授权安全，再次启动重新弹窗，拒绝原因只能从授权回调得知；首次允许后系统重建的 Want 不含调用方参数；未找到撤销入口，卸载清除授权 | 启动输入经应用私有存储交付（[ADR 0006](../decisions/0006-baseline-and-m1-scope.md)） | [授权](../evidence/2026-10-09-authorization.md) |
+| 须设置 `dnsAddresses` 应用解析才经隧道；VPN DNS 否定、错误或无应答时系统改用 VPN 之外的 DNS | 拦截须用肯定答复；查询名可能泄漏 | [VPN DNS](../evidence/2026-10-09-vpn-dns.md) |
+| entry 死亡时系统停止 VPN 并结束 Extension；Extension 单独死亡时 VPN 停止、UI 存活；重开不自动连接 | [章程](../project-charter.md)约束 6 | [控制 IPC](../evidence/2026-09-30-control-ipc.md)、[Native 服务端](../evidence/2026-09-30-native-control.md) |
+| UI 短时后台（20 秒）与 IPC 断开时 VPN 持续 | — | [控制 IPC](../evidence/2026-09-30-control-ipc.md) |
+| UI 在后台时系统可单独终止 Extension，VPN 断开且无回调 | 已接受的平台缺陷，UI 如实显示，系统更新后复测 | [后台](../evidence/2026-10-09-background.md) |
+| ArkTS `LocalSocketServer` 结束已接受连接后系统线程忙循环 | 服务端用 Native `AF_UNIX` | [控制 IPC](../evidence/2026-09-30-control-ipc.md) |
+| Native `AF_UNIX` 服务端 + `LocalSocket` 客户端：`SO_PEERCRED` 身份、握手、快照+事件、慢消费者隔离 | 首个控制传输 | [Native 服务端](../evidence/2026-09-30-native-control.md)、[事件](../evidence/2026-09-30-control-events.md) |
+| 去重窗口、3 秒截止、迟到回复不作为结果；ArkTS `LocalSocket` 关闭后占用线程至 GC | 客户端复用连接，重连间隔约 500 ms 并退避 | [控制命令语义](../evidence/2026-10-09-control-semantics.md) |
+| 已有其他 VPN 时 `create` 被拒（`vpn exist already`） | UI 提示先断开其他 VPN | [组合](../evidence/2026-09-30-combined.md) |
+| 局域网目的不受 VPN `/32` 路由约束 | 保护验证使用公网端点 | [TCP 保护](../evidence/2026-09-29-tcp-protect.md) |
+| 平台拒绝对 TUN fd 的 `fstat` | gVisor 端点不可用，用 system 栈 | [direct](../evidence/2026-09-29-singbox-direct.md) |
+| `protect` 作用于 `F_DUPFD_CLOEXEC` 副本时覆盖原 socket | 保护桥接只交出副本，迟到的保护不触及复用的描述符号（[ADR 0007](../decisions/0007-control-channel-v2.md)） | [控制通道 v2](../evidence/2026-10-11-control-v2.md) |
+| Extension 不创建 VPN 时可存活（已测 120 秒，UI 前台），并能自行调用 `stopVpnExtensionAbility` 结束 | 启动经控制通道完成，空闲上限后自停（ADR 0007） | [控制通道 v2](../evidence/2026-10-11-control-v2.md) |
+| ArkTS `LocalSocket` 客户端实例在约百次重连后可能失去接收（间隔 500 ms 亦然），新实例立即可用 | 请求超时后以新实例重连；M2-002 评估 Native 客户端 | [控制通道 v2](../evidence/2026-10-11-control-v2.md) |
+
+| Wi-Fi 与蜂窝互切时 VPN 会话保留，切网后新建的受保护连接经当前网络外发 | 内核无需监视或重新绑定接口 | [手机平台](../evidence/2026-10-11-phone-platform.md) |
+| 熄屏 125 秒（充电中）会话、Extension 与 UI 进程保留 | — | [手机平台](../evidence/2026-10-11-phone-platform.md) |
+| VPN 可接管 IPv6：IPv6 路由以 `fe80::` 为网关时流量进入 TUN，保护对 IPv6 socket 生效，`::/0` 可阻断；以 `::` 为网关的路由被操作系统内核拒绝（`EINVAL`），而 `create` 成功、连接属性仍列出该路由；未声明 IPv6 时 IPv6 绕过 VPN | 始终声明 IPv6，启动后核对路由生效（[ADR 0008](../decisions/0008-ipv6-bypass.md)） | [手机平台](../evidence/2026-10-11-phone-platform.md) |
+| 授权弹窗不能用返回键关闭；取消时 Promise 无错误值地被拒绝且不启动 Extension；放弃后的迟到同意只启动空闲 Extension | UI 自行提供放弃路径，放弃后不发送 `start` | [手机平台](../evidence/2026-10-11-phone-platform.md) |
+
+尚未验证：切网时既有连接的行为、飞行模式与无网恢复（M2-002）；经代理节点承载 IPv6、Wi-Fi 下的 IPv6 与其它系统构建上的 IPv6（M3-003）；未充电或更长时间的熄屏与系统回收触发条件。
+
 ## 立项判断
 
 **具备开展原生 VPN 客户端 POC 的官方 API 基础；各内核原生移植、后台持续运行和公众发行资格仍需分别取得证据。** 推荐以 ArkTS/ArkUI、Stage 模型和 VpnExtensionAbility 承载应用及 VPN 生命周期，使用 Node-API/C ABI 对接内核。此技术组合是项目方案，不是华为对 sing-box、mihomo 或 clash-rs 的兼容认证。下文 Go 调查针对首个 sing-box 实现，不能替代其他语言实现的运行验证。
@@ -81,6 +114,15 @@ start/stop 的声明错误包括参数、Ability不存在/类型不符、跨用�
 
 **待验证的控制时序：** 单一所有者先登记启动操作与授权监听，再调用 start；旧操作未收敛前不发新启动。授权回调只更新授权结果，已授权无弹窗时通过实际服务状态推进。取消先使启动意图失效，继续观察已发出的平台调用；迟到的 Extension 不自动创建 TUN 或联网，确认其属于本应用后收敛停止。正常停止优先完成协作式清理，`onDestroy` 作为幂等补偿入口；只有结果和资源状态可确认时才显示断开并注销监听。完整握手由 M1-004 验证，M1-001 先取得平台时序事实。
 
+### 官方示例与 FAQ 对照（2026-10-09 核验）
+
+来源：OpenHarmony 文档[连接VPN](https://gitcode.com/openharmony/docs/blob/master/zh-cn/application-dev/network/net-vpnExtension.md)、示例 [VPNControl_Case](https://gitcode.com/openharmony/applications_app_samples/tree/master/code/DocsSample/NetWork_Kit/NetWorkKit_NetManager/VPNControl_Case)（`applications_app_samples` 提交 `775e7f22`）、DevEco CLI 本地文档 FAQ `faqs-network-134`（后台保活）与 `faqs-network-126`（VPN DNS）。OpenHarmony 文档与示例不等于商业 HarmonyOS 结论，下列已标注是否有本项目实测。
+
+- **首次授权后的启动：** 指南写明用户授权后“系统将自动调用并启动”Extension 的 `onCreate`。实测该次 `onCreate` 收到的是系统重建的 Want（含 `myParams` 等键），调用方 `parameters` 不在顶层，尽管 API 参考称 API 22 起首次启动可传 `parameters`（[授权证据](../evidence/2026-10-09-authorization.md)）。
+- **示例的配置来源：** 官方示例不经 Want 传任何参数，隧道服务器地址与 VPN 配置写在 Extension 内部，`onCreate` 中依次建立隧道、`protect`、`create`。示例以单一硬编码配置回避了参数传递，没有 IPC、取消、超时或失败清理，只能作为接口调用顺序参考，不作为健壮性依据。
+- **后台保活：** FAQ 称应用退到后台后 Extension 进程仍可能被冻结或终止，方案为申请 `ohos.permission.KEEP_BACKGROUND_RUNNING`、声明 `backgroundModes: ["dataTransfer"]`，并在 `onBackground` 中以 `DATA_TRANSFER` 启动长时任务（通知栏显示，用户删除通知即停止长时任务）。尚无本项目实测；后台验证须包含有无长时任务的对照。
+- **VPN DNS：** FAQ 称 VPN 期间请求默认使用 VPN DNS，并建议以改写 A 记录（肯定答复）实现封禁；华为浏览器经自有 HTTPDNS（`httpdns-browser.platform.dbankcloud.cn`、`gpa-proxy-drcn.platform.dbankcloud.cn`）绕过，需拦截这两个域名。FAQ 未提及否定或失败答复后的回退，该行为仅有本项目实测（[VPN DNS 证据](../evidence/2026-10-09-vpn-dns.md)）。
+
 ## 通知与返回前台
 
 2026-09-22 核验官方通知授权、WantAgent 指南及 API26 / ETS 26.0.0.105 声明。[H13]、[H14] 以下是接口事实及候选实现，尚未接入探针或在设备执行；普通应用通知与系统 VPN 指示分别观察。
@@ -148,9 +190,9 @@ fd 所有权继续采用[架构草案](../architecture.md)中的平台保管原 
 | 生命周期 | 前后台/锁屏/切网、用户停止、仅IPC中断、Extension单独死亡、entry主进程连带终止分别测试；入口死亡后的资源由外部观察。 | 重开只恢复配置，不自动重放启动；不承诺进程分离带来保活。 |
 | 资源释放 | 连续启停与失败注入后检查 fd、线程、回调和 VPN 会话；迟到回调不得把已停止会话显示为连接成功。 | 明确各层所有权并修复；进入稳定性测试前清除泄漏。 |
 
-出口保护先验证protectProcessNet是否覆盖Extension内Native内核、是否影响UI下载、已有/新socket与切网/重启后的有效期；文档没有精确PID/UID范围或配对unprotect，不能自行推断。如果不满足要求，则选择已验证的逐socket模式，仍不能阻塞ArkTS主线程等待同线程Promise。进程保护成功回执与真实流量绕过VPN的证据分开记录。
+出口保护经实测采用逐 socket `protect`：`protectProcessNet` 返回成功但不保护同进程 Native socket（[保护覆盖证据](../evidence/2026-10-08-protect-coverage.md)、[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)）。逐 socket 模式不能阻塞 ArkTS 主线程等待同线程 Promise。
 
-控制通道的请求/事件/快照、epoch和失败恢复在立项时确定，LocalSocket及bootstrap实际行为由 [M1-004](../tasks/M1-004-ipc-spike.md) 固定。API26提供首次Want参数，但它不等于持久IPC；系统重建Extension时不能自动消费旧连接意图。
+控制通道的请求/事件/快照、epoch和失败恢复在立项时确定，LocalSocket及bootstrap实际行为由 [M1-004](../tasks/M1-004-ipc-spike.md) 固定。首次授权后系统以重建的 Want 启动 Extension，不含调用方参数（[授权证据](../evidence/2026-10-09-authorization.md)），引导信息改由应用私有存储交付；系统重建Extension时不能自动消费旧连接意图。
 
 ## 原始来源
 

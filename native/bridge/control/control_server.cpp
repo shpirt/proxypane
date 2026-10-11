@@ -55,18 +55,34 @@ const char *KindName(pp::control::Event::Kind kind)
     }
 }
 
-// ArkTS thread: onEvent(kind, client, peerPid, peerUid, data).
+void Delivered(uint32_t client)
+{
+    auto &s = State();
+    std::shared_ptr<pp::control::Server> server;
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        server = s.server;
+    }
+    if (server) server->Delivered(client);
+}
+
+// ArkTS thread: onEvent(kind, client, peerPid, peerUid, data). A frame counts
+// as delivered once this call returns, whether or not the handler succeeded,
+// so the engine's per-client queue cap can never wedge a connection.
 void CallEvent(napi_env env, napi_value callback, void *, void *data)
 {
     std::unique_ptr<pp::control::Event> event(static_cast<pp::control::Event *>(data));
-    if (env == nullptr || callback == nullptr) return;
+    const bool frame = event->kind == pp::control::Event::Kind::Frame;
     napi_value args[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
-    if (napi_create_string_utf8(env, KindName(event->kind), NAPI_AUTO_LENGTH, &args[0]) != napi_ok ||
-        napi_create_uint32(env, event->client, &args[1]) != napi_ok ||
-        napi_create_int64(env, event->peerPid, &args[2]) != napi_ok ||
-        napi_create_int64(env, event->peerUid, &args[3]) != napi_ok ||
-        napi_create_string_utf8(env, event->data.c_str(), event->data.size(), &args[4]) != napi_ok) return;
-    napi_call_function(env, nullptr, callback, 5, args, nullptr);
+    if (env != nullptr && callback != nullptr &&
+        napi_create_string_utf8(env, KindName(event->kind), NAPI_AUTO_LENGTH, &args[0]) == napi_ok &&
+        napi_create_uint32(env, event->client, &args[1]) == napi_ok &&
+        napi_create_int64(env, event->peerPid, &args[2]) == napi_ok &&
+        napi_create_int64(env, event->peerUid, &args[3]) == napi_ok &&
+        napi_create_string_utf8(env, event->data.c_str(), event->data.size(), &args[4]) == napi_ok) {
+        napi_call_function(env, nullptr, callback, 5, args, nullptr);
+    }
+    if (frame) Delivered(event->client);
 }
 
 napi_value Start(napi_env env, napi_callback_info info)
@@ -117,7 +133,7 @@ napi_value Send(napi_env env, napi_callback_info info)
     double client = 0;
     std::string text;
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 2 ||
-        !ReadNumber(env, args[0], 1, 4294967295.0, client) || !ReadString(env, args[1], text, pp::control::kMaxFrame))
+        !ReadNumber(env, args[0], 1, 4294967295.0, client) || !ReadString(env, args[1], text, pp::control::kMaxResponseFrame))
         return Fail(env, "Expected client id and one frame without newline");
     if (text.find('\n') != std::string::npos) return Fail(env, "Frame must not contain a newline");
     auto &s = State();

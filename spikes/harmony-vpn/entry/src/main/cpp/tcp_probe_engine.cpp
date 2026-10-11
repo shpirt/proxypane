@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstring>
 #include <fcntl.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sstream>
@@ -227,12 +228,25 @@ std::string HttpResult(bool connected, size_t bytes, const std::string &status, 
 } // namespace
 
 std::string HttpGet(const std::string &address, int port, const std::string &host, const std::string &path) {
-  in_addr parsed{};
-  if (address.size() > 15 || inet_pton(AF_INET, address.c_str(), &parsed) != 1 || parsed.s_addr == 0 ||
-      port < 1 || port > 65535 || !SafeToken(host, 64, ".-") || path.empty() || path[0] != '/' ||
+  // IPv4 or IPv6 literal; the unspecified address is refused for both.
+  sockaddr_storage storage{};
+  socklen_t length = 0;
+  auto *v4 = reinterpret_cast<sockaddr_in *>(&storage);
+  auto *v6 = reinterpret_cast<sockaddr_in6 *>(&storage);
+  if (address.size() <= 15 && inet_pton(AF_INET, address.c_str(), &v4->sin_addr) == 1 && v4->sin_addr.s_addr != 0) {
+    v4->sin_family = AF_INET;
+    v4->sin_port = htons(static_cast<uint16_t>(port));
+    length = sizeof(sockaddr_in);
+  } else if (address.size() <= 45 && inet_pton(AF_INET6, address.c_str(), &v6->sin6_addr) == 1 &&
+             !IN6_IS_ADDR_UNSPECIFIED(&v6->sin6_addr)) {
+    v6->sin6_family = AF_INET6;
+    v6->sin6_port = htons(static_cast<uint16_t>(port));
+    length = sizeof(sockaddr_in6);
+  }
+  if (length == 0 || port < 1 || port > 65535 || !SafeToken(host, 64, ".-") || path.empty() || path[0] != '/' ||
       !SafeToken(path, 64, "/-_."))
     return HttpResult(false, 0, "", "", true, "Invalid HTTP probe input");
-  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  const int fd = ::socket(storage.ss_family, SOCK_STREAM, 0);
   if (fd < 0) return HttpResult(false, 0, "", "", true, ErrnoMessage("Create HTTP socket", errno));
   std::string error;
   bool connected = false;
@@ -242,12 +256,8 @@ std::string HttpGet(const std::string &address, int port, const std::string &hos
   if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 ||
       descriptorFlags < 0 || fcntl(fd, F_SETFD, descriptorFlags | FD_CLOEXEC) < 0)
     error = ErrnoMessage("Configure HTTP socket", errno);
-  sockaddr_in destination{};
-  destination.sin_family = AF_INET;
-  destination.sin_addr = parsed;
-  destination.sin_port = htons(static_cast<uint16_t>(port));
   if (error.empty()) {
-    if (connect(fd, reinterpret_cast<const sockaddr *>(&destination), sizeof(destination)) == 0) {
+    if (connect(fd, reinterpret_cast<const sockaddr *>(&storage), length) == 0) {
       connected = true;
     } else if (errno != EINPROGRESS) {
       error = ErrnoMessage("HTTP connect", errno);
@@ -304,6 +314,111 @@ std::string HttpGet(const std::string &address, int port, const std::string &hos
   }
   if (connected && error.empty() && response.empty()) error = "HTTP empty response";
   return HttpResult(connected, response.size(), status, ip, closed, error);
+}
+
+std::string HttpDownload(const std::string &address, int port, const std::string &host, const std::string &path,
+                         uint64_t maxBytes) {
+  const auto started = Clock::now();
+  const auto elapsedMs = [&started] {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
+  };
+  bool connected = false, closed = true;
+  uint64_t bytes = 0;
+  int64_t firstByteMs = -1;
+  std::string status, error;
+  const auto result = [&] {
+    std::ostringstream out;
+    out << "{\"version\":1,\"connected\":" << (connected ? "true" : "false") << ",\"status\":\"" << status
+        << "\",\"bytes\":" << bytes << ",\"firstByteMs\":" << firstByteMs << ",\"ms\":" << elapsedMs()
+        << ",\"closed\":" << (closed ? "true" : "false") << ",\"error\":\"" << error.substr(0, 120) << "\"}";
+    return out.str();
+  };
+  sockaddr_in destination{};
+  destination.sin_family = AF_INET;
+  destination.sin_port = htons(static_cast<uint16_t>(port));
+  if (address.size() > 15 || inet_pton(AF_INET, address.c_str(), &destination.sin_addr) != 1 ||
+      destination.sin_addr.s_addr == 0 || port < 1 || port > 65535 || !SafeToken(host, 64, ".-") || path.empty() ||
+      path[0] != '/' || !SafeToken(path, 64, "/-_.?=") || maxBytes == 0 || maxBytes > (512ULL << 20)) {
+    error = "Invalid HTTP download input";
+    return result();
+  }
+  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) {
+    error = ErrnoMessage("Create HTTP socket", errno);
+    return result();
+  }
+  // Bounded: 10 s to connect, 60 s for the whole transfer.
+  const auto connectDeadline = Clock::now() + std::chrono::seconds(10);
+  const auto deadline = Clock::now() + std::chrono::seconds(60);
+  const int flags = fcntl(fd, F_GETFL);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) error = ErrnoMessage("Configure HTTP socket", errno);
+  if (error.empty()) {
+    if (connect(fd, reinterpret_cast<const sockaddr *>(&destination), sizeof(destination)) == 0) {
+      connected = true;
+    } else if (errno != EINPROGRESS) {
+      error = ErrnoMessage("HTTP connect", errno);
+    } else {
+      const int ready = Wait(fd, POLLOUT, connectDeadline, error);
+      int code = 0;
+      socklen_t size = sizeof(code);
+      if (ready == 0) error = "HTTP connect deadline expired";
+      else if (ready > 0 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &code, &size) == 0 && code == 0) connected = true;
+      else if (ready > 0) error = ErrnoMessage("HTTP connect", code ? code : errno);
+    }
+  }
+  const std::string request = "GET " + path + " HTTP/1.1\r\nHost: " + host +
+      "\r\nUser-Agent: proxypane-probe\r\nConnection: close\r\n\r\n";
+  size_t sent = 0;
+  while (connected && error.empty() && sent < request.size()) {
+    const int ready = Wait(fd, POLLOUT, deadline, error);
+    if (ready == 0) { error = "HTTP send deadline expired"; break; }
+    if (ready < 0) break;
+    const ssize_t count = send(fd, request.data() + sent, request.size() - sent, MSG_NOSIGNAL);
+    if (count < 0) {
+      if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+      error = ErrnoMessage("HTTP send", errno);
+      break;
+    }
+    sent += static_cast<size_t>(count);
+  }
+  // Headers are kept (bounded) to read the status; the body is only counted, never stored.
+  std::string headers;
+  bool body = false;
+  std::array<char, 65536> buffer{};
+  while (connected && error.empty() && bytes < maxBytes) {
+    const int ready = Wait(fd, POLLIN, deadline, error);
+    if (ready == 0) { error = "HTTP download deadline expired"; break; }
+    if (ready < 0) break;
+    const ssize_t count = recv(fd, buffer.data(), buffer.size(), 0);
+    if (count < 0) {
+      if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+      error = ErrnoMessage("HTTP receive", errno);
+      break;
+    }
+    if (count == 0) break;
+    if (firstByteMs < 0) firstByteMs = elapsedMs();
+    if (body) {
+      bytes += static_cast<uint64_t>(count);
+      continue;
+    }
+    headers.append(buffer.data(), static_cast<size_t>(count));
+    const size_t end = headers.find("\r\n\r\n");
+    if (end != std::string::npos) {
+      body = true;
+      bytes += headers.size() - end - 4;
+      headers.resize(end);
+    } else if (headers.size() > 8192) {
+      error = "HTTP headers too large";
+    }
+  }
+  status = headers.substr(0, headers.find("\r\n"));
+  if (!SafeToken(status, 40, " ./")) status.clear();
+  if (fd >= 0 && close(fd) != 0) {
+    closed = false;
+    if (error.empty()) error = ErrnoMessage("Close HTTP socket", errno);
+  }
+  if (connected && error.empty() && !body) error = "HTTP response without body";
+  return result();
 }
 
 std::string DnsQuery(const std::string &address, int port, const std::string &name) {
@@ -391,6 +506,37 @@ int UnusedDescriptor() {
     if (fcntl(fd, F_GETFD) == -1 && errno == EBADF) return fd;
   }
   return -1;
+}
+
+std::string Resolve(const std::string &name) {
+  const auto result = [](bool ok, int addresses, const std::string &first, int gai, long long ms,
+                         const std::string &error) {
+    std::ostringstream out;
+    out << "{\"version\":1,\"ok\":" << (ok ? "true" : "false") << ",\"addresses\":" << addresses
+        << ",\"first\":\"" << first << "\",\"gai\":" << gai << ",\"ms\":" << ms << ",\"error\":\""
+        << error.substr(0, 120) << "\"}";
+    return out.str();
+  };
+  if (!SafeToken(name, 63, ".-") || name.front() == '.' || name.back() == '.')
+    return result(false, 0, "", 0, 0, "Invalid name");
+  addrinfo hints{};
+  hints.ai_family = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  addrinfo *list = nullptr;
+  const auto started = std::chrono::steady_clock::now();
+  const int code = getaddrinfo(name.c_str(), nullptr, &hints, &list);
+  const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - started).count();
+  if (code != 0) return result(false, 0, "", code, ms, gai_strerror(code));
+  int count = 0;
+  char first[INET_ADDRSTRLEN] = {0};
+  for (const addrinfo *entry = list; entry; entry = entry->ai_next) {
+    if (entry->ai_family != AF_INET) continue;
+    if (count++ == 0)
+      inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in *>(entry->ai_addr)->sin_addr, first, sizeof(first));
+  }
+  freeaddrinfo(list);
+  return result(count > 0, count, first, 0, ms, "");
 }
 
 } // namespace pp::tcp

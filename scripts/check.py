@@ -18,13 +18,12 @@ REQUIRED = (
     "docs/architecture.md",
     "docs/roadmap.md",
     "docs/status.md",
-    "docs/agent-workflow.md",
+    "docs/workflow.md",
     "docs/testing.md",
-    "docs/evidence-rules.md",
-    "docs/collaboration.md",
     "docs/research/platform-feasibility.md",
     "docs/research/core-feasibility.md",
     "docs/templates/task.md",
+    "docs/templates/experiment.md",
     "docs/templates/device-evidence.md",
 )
 IGNORED_DIRS = {
@@ -155,7 +154,7 @@ def supersession_errors(root, name, status):
 
 
 def workflow_errors(root, name, document):
-    """Rules from docs/agent-workflow.md that can be checked mechanically."""
+    """Rules from docs/workflow.md that can be checked mechanically."""
     errors = []
     if name.startswith("docs/tasks/"):
         status = record_status(document)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the AF_UNIX control server engine against host clients."""
+"""Build and run the native bridge host tests (AF_UNIX control engine) with the host compiler."""
 
 import argparse
 from pathlib import Path
@@ -12,13 +12,13 @@ def main():
     parser.add_argument("--cxx", default="clang++")
     args = parser.parse_args()
     tests = Path(__file__).resolve().parent
-    native = tests.parent / "entry/src/main/cpp"
-    with tempfile.TemporaryDirectory(prefix="proxypane-control-") as temporary:
+    control = tests.parent / "control"
+    with tempfile.TemporaryDirectory(prefix="proxypane-bridge-") as temporary:
         executable = Path(temporary) / "control_server_engine_test"
         subprocess.run([args.cxx, "-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror",
-                        "-I", str(native), str(native / "control_server_engine.cpp"),
+                        "-I", str(control), str(control / "control_server_engine.cpp"),
                         str(tests / "control_server_engine_test.cpp"), "-o", str(executable)], check=True)
-        subprocess.run([str(executable)], check=True, timeout=20)
+        subprocess.run([str(executable)], check=True, timeout=30)
 
 
 if __name__ == "__main__":

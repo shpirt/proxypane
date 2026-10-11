@@ -6,7 +6,7 @@
 | --- | --- |
 | 证据 / 任务 | `2026-09-29-singbox-direct` / [M1-002](../tasks/M1-002-native-core-spike.md)；复用 [M1-001 TCP 保护证据](2026-09-29-tcp-protect.md)的逐 socket 保护结论 |
 | 时间 / 执行角色 | 2026-09-29，Asia/Shanghai；内核验证执行者 |
-| 设备 / 系统 | 真机平板 WEB-W00；商业 HarmonyOS `7.0.0.109(SP6C00E105R5P4)`，API26；按[设备类型规则](../evidence-rules.md#记录格式)无需在手机重复 |
+| 设备 / 系统 | 真机平板 WEB-W00；商业 HarmonyOS `7.0.0.109(SP6C00E105R5P4)`，API26；按[设备类型规则](../workflow.md#记录格式)无需在手机重复 |
 | 工具 | DevEco CLI `1.3.0-stable`、SDK `26.0.0.105`；OHOS Go 1.26.7（`151@957d118`）、Native SDK clang 15.0.4 |
 | 内核 | sing-box `v1.14.0-beta.17` / `c82b9b8dc92e1495968a1e0835644e4ad6fc303b`，无源码补丁，`go.sum` 与固定提交逐字节一致；最终库 tags `with_clash_api,with_gvisor`，`-checklinkname=0` |
 | 源码 | `7db9735` 加本次 sing-box 会话包装、Native 桥接、`singbox` 构建模式与 Extension 改动（未提交）；已归档 |

@@ -9,6 +9,21 @@ export const RESERVED_ADDRESS: string = '192.0.2.1';
 // the proxy outbound, one through direct, in the same sing-box session.
 export const PROXY_TRACE_ADDRESS: string = '1.1.1.1';
 export const DIRECT_TRACE_ADDRESS: string = '1.0.0.1';
+// IPv6 trace targets: the first is routed into the VPN in ipv6 'route' mode, the second never is
+// (except by the 'block' mode's ::/0), so it shows whether IPv6 bypasses the VPN.
+export const DIRECT_TRACE_ADDRESS6: string = '2606:4700:4700::1001';
+export const BYPASS_TRACE_ADDRESS6: string = '2606:4700:4700::1111';
+// Answers /cdn-cgi/trace over plain HTTP with the client's public address (ip=).
+export const TRACE_HOST: string = 'cp.cloudflare.com';
+// Performance sampling: two anycast addresses serving speed.cloudflare.com over plain HTTP; the first
+// is routed to the proxy outbound, the second to direct.
+export const PERF_PROXY_ADDRESS: string = '162.159.140.220';
+export const PERF_DIRECT_ADDRESS: string = '172.66.0.218';
+export const PERF_HOST: string = 'speed.cloudflare.com';
+// IPv6 counterpart of the sing-box TUN /30.
+export const TUN_PREFIX6: string = 'fdfe:dcba:9876::';
+// DoH server for the protect-coverage run; routed into the TUN so an unprotected dial would loop back.
+export const COVERAGE_DOH_ADDRESS: string = '223.5.5.5';
 
 export interface ProbeEndpoint {
   address: string;
@@ -132,4 +147,12 @@ export function parseOutbound(raw: string): string | undefined {
   } catch (error) {
     return undefined;
   }
+}
+
+// VPN DNS 'fake' mode: sing-box answers these per-epoch names with FAKE_DNS_ADDRESS, while public DNS
+// (nip.io) answers 10.11.12.13; the address an app receives shows which resolver answered.
+export const FAKE_DNS_ADDRESS: string = '10.99.99.99';
+export function fakeDnsNames(epoch: string): string[] {
+  const tag = epoch.slice(0, 8);
+  return [`${tag}a.10.11.12.13.nip.io`, `${tag}n.10.11.12.13.nip.io`];
 }

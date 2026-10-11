@@ -25,12 +25,37 @@ function applyEndpoint(want: Want): void {
     vpnProbeController.setEndpoint(raw);
   }
   const control = want.parameters?.probeControl;
-  if (control === '1' || control === 'arkts' || control === 'nopeer') {
-    vpnProbeController.setControl(true, control === 'nopeer' ? 'nopeer' : control === 'arkts' ? 'arkts' : '1');
+  if (control === '1' || control === 'idle') {
+    vpnProbeController.setControl(true, control === 'idle' ? 'idle' : '1');
+  }
+  const ipv6 = want.parameters?.probeIpv6;
+  if (typeof ipv6 === 'string') {
+    vpnProbeController.setIpv6(ipv6);
+  }
+  const variant = want.parameters?.probeVariant;
+  if (typeof variant === 'string') {
+    vpnProbeController.setVariant(variant);
+  }
+  const cancelAfter = want.parameters?.probeCancelAfterMs;
+  if (typeof cancelAfter === 'string') {
+    vpnProbeController.setCancelAfterMs(cancelAfter);
+  }
+  const idleMs = want.parameters?.probeIdleMs;
+  if (typeof idleMs === 'string') {
+    vpnProbeController.setIdleMs(idleMs);
+  }
+  if (want.parameters?.probeVpnDns !== undefined) {
+    const vpnDns = want.parameters?.probeVpnDns;
+    vpnProbeController.setVpnDns(typeof vpnDns === 'string' ? vpnDns : 'off');
   }
   const fault = want.parameters?.probeProtectFault;
   if (typeof fault === 'string') {
     vpnProbeController.setProtectFault(fault);
+  }
+  if (want.parameters?.probeProtectMode !== undefined || want.parameters?.probeCoverage !== undefined) {
+    const mode = want.parameters?.probeProtectMode;
+    vpnProbeController.setCoverage(typeof mode === 'string' ? mode : 'socket',
+      want.parameters?.probeCoverage === '1');
   }
   const outbound = want.parameters?.probeOutbound;
   if (typeof outbound === 'string') {

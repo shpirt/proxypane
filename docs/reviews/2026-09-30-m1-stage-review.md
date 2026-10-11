@@ -42,7 +42,7 @@ No-go 条件均未触发：VPN 权限已获得并可用；已有可用的 Go/run
 | `PlatformLogWriter` 需 `with_clash_api`，REALITY/uTLS 需 `with_utls` | 正式构建标签须包含二者 | [direct](../evidence/2026-09-29-singbox-direct.md)、[VLESS 代理](../evidence/2026-09-29-singbox-proxy.md) |
 | 已有其他 VPN 时 `create` 被拒（`vpn exist already`） | UI 须提示先断开其他 VPN，不得显示已连接 | [组合证据前序尝试](../evidence/2026-09-30-combined.md) |
 | UDP 经 Shadowsocks+obfs 节点无响应 | 节点 UDP 能力须显示给用户，不静默失败 | [DNS/UDP](../evidence/2026-09-30-dns-udp.md) |
-| 平台能力在一种设备类型验证即可（除非文档声明差异） | 平板与手机证据可互相覆盖 | [证据规则](../evidence-rules.md#记录格式) |
+| 平台能力在一种设备类型验证即可（除非文档声明差异） | 平板与手机证据可互相覆盖 | [证据规则](../workflow.md#记录格式) |
 
 ## 未决事项、责任与期限
 
