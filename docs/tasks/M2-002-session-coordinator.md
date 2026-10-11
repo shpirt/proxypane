@@ -136,8 +136,20 @@ python3 native/cores/sing-box/tests/run_tests.py --go <固定Go工具链>/bin/go
 | 手机最小内核启停与故障门禁 | `PASS` | 无 TUN/无监听配置正常启停、同进程再启动；解析失败可干净关闭、创建失败后拒绝重启；不等同于 VPN 回归 |
 | 正式 Native 会话桥接与 VPN 网络回归 | `NOT RUN` | 后续切片接入保护回调排空和 Extension |
 
+## Native 保护副本队列切片
+
+基线 `38f10f2`。`ProtectionQueue` 为每个保护请求持有 CLOEXEC 副本，使用单调 ID 与有界队列。Close/超时唤醒内核线程，但已交给平台的副本只在 Settle 后关闭；未交付请求失效后不再调用平台。晚到成功不能恢复已取消的拨号。队列排空不等于线程或 TSFN 完成，未来会话所有者仍须 join 工作线程并独立等待 dispatcher finalize；尚未接入正式 Node-API。
+
+| 检查 | 结果 | 范围 |
+| --- | --- | --- |
+| Native 主机测试 | `PASS` | `python3 native/bridge/tests/run_tests.py`；已接入现有 CI 入口。真实 pipe/fcntl/线程覆盖超时保留副本、原 fd 关闭后复用、重复交付、晚到回执、停止门禁、队列满、派发失败和 ID 不复用；控制引擎回归通过 |
+| 沙箱内控制测试 | `FAIL` | AF_UNIX bind 被宿主沙箱拒绝；提升权限原样重跑后通过，不计作产品行为失败 |
+| API26 目标对象编译 | `PASS` | Native SDK clang++、C++17、全部警告视为错误；仅对象编译，不是 HAP 链接/设备证明 |
+| 独立复核与失败对照 | `PASS` | 快照 SHA-256 `440a8933a9e44fc308d5851a3d47931dd09865f51df32bcc5853108056c1f7db`；独立编译运行，提前关闭副本和复用 ID 突变均被拒绝；额外 1000 次 Deliver/Settle/Close 竞争及派发后失败配合 AddressSanitizer/UndefinedBehaviorSanitizer 无报告，无阻断代码问题 |
+| 正式 Node-API 和环境退出 | `NOT RUN` | 接入受[平台契约缺口](../research/platform-feasibility.md#m2-环境退出与在途保护的契约缺口)阻断；没有把 Drained 当作环境退出可安全释放的证据 |
+
 ## 限制与下一步
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
-- 下一步：迁入 sing-box Native 启停及回调排空适配，落实配置到 TunnelPlan 的校验/派生，再通过真实 Extension 验证原 fd、回调副本与线程释放；控制协议接入随后推进。
+- 下一步：先解除环境退出与在途保护的契约缺口，再接入 Native 启停与回调排空；配置到 TunnelPlan 的校验/派生、控制协议接入和真实 VPN 回归仍未完成。

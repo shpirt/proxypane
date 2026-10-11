@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and run the native bridge host tests (AF_UNIX control engine) with the host compiler."""
+"""Build and run the native bridge host tests (control and protection engines) with the host compiler."""
 
 import argparse
 from pathlib import Path
@@ -19,6 +19,11 @@ def main():
                         "-I", str(control), str(control / "control_server_engine.cpp"),
                         str(tests / "control_server_engine_test.cpp"), "-o", str(executable)], check=True)
         subprocess.run([str(executable)], check=True, timeout=30)
+        executable = Path(temporary) / "protection_queue_test"
+        subprocess.run([args.cxx, "-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror",
+                        str(tests.parent / "session/protection_queue.cpp"),
+                        str(tests / "protection_queue_test.cpp"), "-o", str(executable)], check=True)
+        subprocess.run([str(executable)], check=True, timeout=15)
 
 
 if __name__ == "__main__":

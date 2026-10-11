@@ -15,7 +15,7 @@
 | [M1-003](tasks/M1-003-distribution-feasibility.md) | blocked，缺首发市场选择；不属 M1 出口 | 产品负责人选择首发市场后核验资格，M4 开始前复查 |
 | [M1-004](tasks/M1-004-ipc-spike.md) | done（2026-10-11） | 剩余项已移入 M2，见任务完成结论 |
 | [M2-001](tasks/M2-001-project-baseline.md) | in_progress | 工程骨架、单内核打包检查、SBOM、本地 CI 与性能预算已建立；调试签名与手机装机冒烟已通过（见任务证据）；耗电基线及独立复核尚未完成 |
-| [M2-002](tasks/M2-002-session-coordinator.md) | in_progress | 平台无关会话协调已加入取消通知、启动截止时间与停止等待上限，具备主机故障测试与本地 HAR / ArkTS 消费构建验证；资源驱动与 HarmonyOS 封装已通过主机故障和隔离构建验证；内核失败所有权及无 TUN 手机启停已验证；正式 Native 会话桥接、控制协议接入与 VPN 设备回归尚未完成 |
+| [M2-002](tasks/M2-002-session-coordinator.md) | in_progress | 平台无关会话协调已加入取消通知、启动截止时间与停止等待上限，具备主机故障测试与本地 HAR / ArkTS 消费构建验证；资源驱动与 HarmonyOS 封装已通过主机故障和隔离构建验证；内核失败所有权及无 TUN 手机启停已验证；Native 保护队列已通过主机故障验证；正式桥接环境退出接入受平台契约缺口阻断，控制协议与 VPN 回归尚未完成 |
 
 ## 受影响的里程碑
 
@@ -24,4 +24,4 @@
 - **配置持久化与敏感数据边界**：只做不依赖平台契约的设计准备。
 - **公开发布（M5）**：候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料。
 
-下一步第一项动作：推进 [M2-002](tasks/M2-002-session-coordinator.md) 的 sing-box Native 启停/回调排空适配与配置派生，按 M1 Go 复核的 C1–C4 安排首轮设备契约回归。
+下一步第一项动作：解除 [M2 环境退出与在途保护的契约缺口](research/platform-feasibility.md#m2-环境退出与在途保护的契约缺口)，验证可安全回收或以进程终止为边界的恢复路径，再接入正式 Native 会话桥接。

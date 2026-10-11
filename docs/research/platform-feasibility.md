@@ -257,3 +257,20 @@ SDK 路径随安装位置和版本变化；上述记录固定的是核验时的�
 ## 受控 VPN 探针的实测边界
 
 2026-09-26 已在商业 HarmonyOS 7.0.0 / API26 取得已授权 TUN 创建与停止、立即取消、页面清理及同 HAP 私有文件通信证据，详见 [M1-001](../tasks/M1-001-vpn-spike.md#vpn-与会话增量验证)。有效 TUN fd 的 `fstat` 权限拒绝与号码是否开放是不同观察；最终探针分别检查 `F_GETFD` 和 `fstat`，不因权限错误宣称资源已关闭。实际系统版本、SDK声明位置、查询结果和限制统一记录在[设备证据](../evidence/2026-09-26-session-probes.md)。首次授权的一次缺快照问题尚未定位；现有通过范围不含真实流量、完整保护策略、通知、正式 IPC 或公开分发。
+
+## M2 环境退出与在途保护的契约缺口
+
+2026-10-11 核验商业 HarmonyOS 7/API 26 本地官方文档与 Native SDK 声明，结果为 `PASS`（文档核验）；环境销毁中的平台行为为 `NOT RUN`。没有找到 `VpnConnection.protect(fd)` 在 ArkTS 环境销毁时必然完成、Promise 续体必然调度，或可以取消/排空并确认停止使用 fd 的保证。不能因此推断它一定会取消或一定会继续。
+
+依据（可用 `devecocli docs read` 按完整目录定位；以下末级 ID 唯一标识文档）：
+
+| 官方文档/声明 | 已说明 | 未说明 |
+| --- | --- | --- |
+| Node-API 使用指导 `use-napi-about-cleanuphook` | 环境退出执行同步/异步清理钩子；异步示例通过 libuv 回调关闭句柄后移除 hook | ArkTS Promise 或平台 protect 的退出排空保证 |
+| Network Kit `js-apis-net-vpnextension` | protect 返回 Promise；destroy 销毁 VPN 网络 | protect 的取消、销毁中完成保证或 fd 使用终止通知 |
+| `js-apis-vpnextensionability` | `onDestroy(): void` 用于清理 | 等待返回 Promise 或全部在途保护的契约 |
+| Native SDK `napi/native_api.h` 清理钩子声明 | 注册环境退出清理函数 | 平台异步操作的 fd 生命周期边界 |
+
+因此，在 JS 已接收副本并开始平台保护后，环境退出 hook 本身不是安全 close 的依据；仅超时也不是。正式 Native 会话桥接的环境退出接入暂被此证据缺口阻断。解除条件是取得平台完成/取消的可用契约，或建立并验证以进程终止为边界、不会在同一存活进程误复用资源的恢复方案。
+
+已有[控制通道 v2 实验](../evidence/2026-10-11-control-v2.md)记录了未回执副本随 Extension 进程退出回收；这不证明单个 ArkTS 环境退出等同于进程退出，也不证明退出 hook 能排空平台调用。新的保护队列只覆盖进程存活、平台调用最终回执的协作清理；实施与测试范围见 [M2-002](../tasks/M2-002-session-coordinator.md)。
