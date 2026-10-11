@@ -6,7 +6,7 @@
 | --- | --- |
 | 证据 / 任务 | `2026-09-30-control-ipc` / [M1-004](../tasks/M1-004-ipc-spike.md)；平台生命周期观察同时关联 [M1-001](../tasks/M1-001-vpn-spike.md) |
 | 时间 / 执行角色 | 2026-09-30，Asia/Shanghai；IPC 验证执行者 |
-| 设备 / 系统 | 真机平板 WEB-W00；商业 HarmonyOS `7.0.0.109(SP6C00E105R5P4)`，API26 / SDK `26.0.0.105`；按[设备类型规则](../evidence-rules.md#记录格式)无需在手机重复 |
+| 设备 / 系统 | 真机平板 WEB-W00；商业 HarmonyOS `7.0.0.109(SP6C00E105R5P4)`，API26 / SDK `26.0.0.105`；按[设备类型规则](../workflow.md#记录格式)无需在手机重复 |
 | 源码 | `e71b927` 加本次控制协议、服务端、客户端、`SO_PEERCRED` 读取与故障注入改动（未提交） |
 | 构建 / 安装 | `native-only`、arm64-v8a、debug；私有副本调试签名、HDC 覆盖安装；启动参数 `aa start ... --ps probeControl 1` |
 | 进程 | UI（entry）与 VPN Extension 为不同进程；PID 仅作本次观察编号 |

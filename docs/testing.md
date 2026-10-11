@@ -4,12 +4,7 @@
 
 ## 当前可执行检查
 
-```sh
-python3 scripts/check.py
-python3 scripts/doctor.py
-```
-
-`check.py` 检查关键文档、本地链接、JSON 语法、换行与冲突标记，以及任务/决策/证据记录的约定（清单见[证据规则](evidence-rules.md#检查与证据)），不验证架构语义或原生代码。`python3 -m unittest discover scripts/tests` 证明这些检查能拒绝无效输入。`doctor.py` 只读报告当前工具和 SDK 可见性，不检查签名有效性、不连接设备、不安装软件。当前 CI 只运行这一层；后续门禁在相应代码与工具链具备时落地。
+仓库检查及其范围见[开发流程](workflow.md#检查与证据)；它们不验证架构语义或原生代码。当前 CI 只运行这一层，后续门禁在相应代码与工具链具备时落地。
 
 ## 开发证据矩阵
 
@@ -49,7 +44,7 @@ python3 scripts/doctor.py
 
 ## 真机最低验收矩阵
 
-至少一台当前基线 HarmonyOS 7.0 / API 26 真机（手机或平板）；除非官方文档明确声明某能力的适用范围随设备类型不同，否则不在另一设备类型上重复验证（见[证据规则](evidence-rules.md#记录格式)）。若基线设备无法获得，兼容性结论保持未验证。每种具体内核都要跑相同矩阵，记录familyId、coreId、型号、完整OS build、API/SDK、应用/内核revision与网络条件。不能用同属Clash家族替代某实现的独立结果。模拟器仅作为补充；API20不再是强制兼容矩阵。
+至少一台当前基线 HarmonyOS 7.0 / API 26 真机（手机或平板），设备类型规则见[开发流程](workflow.md#记录格式)。若基线设备无法获得，兼容性结论保持未验证。每种具体内核都要跑相同矩阵，记录familyId、coreId、型号、完整OS build、API/SDK、应用/内核revision与网络条件。不能用同属Clash家族替代某实现的独立结果。模拟器仅作为补充；API20不再是强制兼容矩阵。
 
 | 场景 | 通过条件 |
 | --- | --- |

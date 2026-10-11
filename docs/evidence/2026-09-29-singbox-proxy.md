@@ -6,7 +6,7 @@
 | --- | --- |
 | 证据 / 任务 | `2026-09-29-singbox-proxy` / [M1-002](../tasks/M1-002-native-core-spike.md)；延续 [direct 数据路径证据](2026-09-29-singbox-direct.md) |
 | 时间 / 执行角色 | 2026-09-29，Asia/Shanghai；内核验证执行者 |
-| 设备 / 系统 | 真机平板 WEB-W00；商业 HarmonyOS `7.0.0.109(SP6C00E105R5P4)`，API26；按[设备类型规则](../evidence-rules.md#记录格式)无需在手机重复 |
+| 设备 / 系统 | 真机平板 WEB-W00；商业 HarmonyOS `7.0.0.109(SP6C00E105R5P4)`，API26；按[设备类型规则](../workflow.md#记录格式)无需在手机重复 |
 | 内核 | sing-box `v1.14.0-beta.17` / `c82b9b8…`，无源码补丁，`go.sum` 与固定提交一致；tags `with_clash_api,with_gvisor,with_utls`；包装同 `7fa8d80` 的 `box_session.go.fixture`（未改） |
 | 源码 | `7fa8d80` 加 HTTP 探针、代理出站注入与 Extension 配置改动（未提交）；已归档 |
 | 代理节点 | 产品负责人提供的现用配置中的一个 VLESS 出站（REALITY、`xtls-rprx-vision`、uTLS，服务器为 IP 字面量，无需 DNS）。节点可用性由产品负责人确认，本实验不单独验证节点本身。配置仅存私有目录，经 `aa start --ps probeOutbound <base64>` 本地注入；应用只记录接受/拒绝，不记录内容 |

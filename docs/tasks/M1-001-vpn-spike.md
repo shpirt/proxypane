@@ -126,7 +126,7 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 
 2026-09-27 新固定 Native-only 产物完成一次真实本地 UDP 经 TUN 回送及空闲读等待中的主动停止：发送端精确接收；读7/写1/拒绝6；线程归零、副本与唤醒 fd 关闭，原 fd 在 destroy 前仍开放、之后两项查询均 EBADF，外部 TUN 消失。额外拒绝报文来源未核实，首次脚本的“仅一个包”假设失败已保留；按实际契约独立复核通过。Native/Go 两种模式构建通过，精确摘要及宿主边界见[本地回送证据](../evidence/2026-09-27-tun-echo.md)。该结果不替代完整 fd/保护验收。
 
-2026-09-29 在同一平板实施受控 IPv4 TCP 对照（Native 探针 `tcpProbe*` 与按端口的 TUN 观察，见[探针约定](../../spikes/harmony-vpn/PROBE-CONTRACT.md#受控-ipv4-tcp-保护对照)）。局域网端点的两轮因内网路由优先于 VPN `/32` 路由而观测不足；改用公网测试服务器后，Extension 与 UI 进程的4项未保护对照全部进入 TUN、未到达服务器，Extension 内 Native socket 经 `protect` resolve 后连接则到达公网端点并精确回显、TUN 零捕获。`protect` 对无效描述符返回 `2203004`，拒绝路径 connect 计数为0。本实验在 VPN 创建后保护新 socket，与上文草案的创建前顺序不同；结论只覆盖 Wi-Fi、IPv4 TCP 与该时序；平板结果按[设备类型规则](../evidence-rules.md#记录格式)无需在手机重复。详见 [TCP 保护证据](../evidence/2026-09-29-tcp-protect.md)。
+2026-09-29 在同一平板实施受控 IPv4 TCP 对照（Native 探针 `tcpProbe*` 与按端口的 TUN 观察，见[探针约定](../../spikes/harmony-vpn/PROBE-CONTRACT.md#受控-ipv4-tcp-保护对照)）。局域网端点的两轮因内网路由优先于 VPN `/32` 路由而观测不足；改用公网测试服务器后，Extension 与 UI 进程的4项未保护对照全部进入 TUN、未到达服务器，Extension 内 Native socket 经 `protect` resolve 后连接则到达公网端点并精确回显、TUN 零捕获。`protect` 对无效描述符返回 `2203004`，拒绝路径 connect 计数为0。本实验在 VPN 创建后保护新 socket，与上文草案的创建前顺序不同；结论只覆盖 Wi-Fi、IPv4 TCP 与该时序；平板结果按[设备类型规则](../workflow.md#记录格式)无需在手机重复。详见 [TCP 保护证据](../evidence/2026-09-29-tcp-protect.md)。
 
 2026-10-09 在平板完成 91 轮控制模式启停（另加修复后 16 轮），无 VPN、TUN 或 Extension 残留；发现并修复控制客户端未关闭 `LocalSocket` 实例的描述符遗留。平台 `protect` 仅对无效描述符号返回 `2203004`，对非 socket 描述符与已销毁的 connection 仍 resolve。见[重复启停证据](../evidence/2026-10-09-repeat-cycles.md)。
 

@@ -4,6 +4,21 @@
 
 选型按家族与具体实现分开：sing-box 为首个接入目标，Clash 兼容家族初始覆盖 mihomo、clash-rs，后续衍生品通过相同流程扩展。具体声明见 [ADR 0003](../decisions/0003-clash-family-compatibility.md)。
 
+## 已证实事实索引（M1）
+
+固定 sing-box 候选在 API 26 真机上的实测事实；条件与限制见各证据。内核层只验证常见行为（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md) 第 3 项）。
+
+| 事实 | 设计影响 | 证据 |
+| --- | --- | --- |
+| 固定 sing-box 经 OHOS Go 1.26 移植编译为 c-shared 并在设备加载 | 工具链为临时上游（ADR 0005 第 4 项） | [编译](../evidence/2026-09-27-singbox-compile.md)、[加载](../evidence/2026-09-27-singbox-load.md) |
+| Extension 内 system 栈承载 direct、VLESS 与 Shadowsocks 代理的 TCP | — | [direct](../evidence/2026-09-29-singbox-direct.md)、[VLESS](../evidence/2026-09-29-singbox-proxy.md) |
+| `PlatformLogWriter` 需 `with_clash_api`，REALITY/uTLS 需 `with_utls` | 正式构建标签含二者 | [direct](../evidence/2026-09-29-singbox-direct.md)、[VLESS](../evidence/2026-09-29-singbox-proxy.md) |
+| DNS 引导经保护；应用 UDP 直连与经 VLESS 往返；经 Shadowsocks+obfs 节点 UDP 无响应 | 节点 UDP 能力须向用户说明 | [DNS/UDP](../evidence/2026-09-30-dns-udp.md) |
+| rule-set 下载、urltest 探测与 DoH 引导均经逐 socket 保护，拒绝时不外发 | — | [保护覆盖](../evidence/2026-10-08-protect-coverage.md) |
+| libbox 在 `filesDir` 写 `cache.db` 并跨会话复用 | 纳入持久化边界（M2-002） | [保护覆盖](../evidence/2026-10-08-protect-coverage.md) |
+| 工具链与 `libppsingbox.so` 可从固定源码逐字节重建（macOS arm64 主机） | — | [可复现构建](../evidence/2026-10-08-repro-build.md) |
+| 控制通道驱动真实 sing-box 会话，经通道停止后 VPN 与 fd 释放 | — | [组合](../evidence/2026-09-30-combined.md) |
+
 ## 已核验事实
 
 | 事实 | 对本项目的影响 | 一手依据 |
