@@ -67,7 +67,7 @@
 
 ## 完成结论
 
-2026-10-11 按 [ADR 0006](../decisions/0006-baseline-and-m1-scope.md) 收口。控制传输固定为 Extension 内 Native `AF_UNIX` 服务端加 UI 的 ArkTS `LocalSocket` 客户端：对端身份来自 `SO_PEERCRED`，握手、开局快照+增量事件、慢消费者隔离、旧 epoch 拒绝、命令去重与 3 秒截止、500 ms 间隔 100 次重连均有真机证据；仅断 IPC、仅杀 Extension、杀 entry 与重开应用的平台行为已证实，并与真实 sing-box 会话完成[组合验证](../evidence/2026-09-30-combined.md)。结论汇总见[平台事实索引](../research/platform-feasibility.md#已证实事实索引m1)，协议语义见 [ADR 0004](../decisions/0004-ipc-and-platform-baseline.md#协议与传输)。审查：执行者自查，结论限于各证据的观察范围；M1 Go 复核时独立复核。
+2026-10-11 按 [ADR 0006](../decisions/0006-baseline-and-m1-scope.md) 收口。控制传输固定为 Extension 内 Native `AF_UNIX` 服务端加 UI 的 ArkTS `LocalSocket` 客户端：对端身份来自 `SO_PEERCRED`，握手、开局快照+增量事件、慢消费者隔离、旧 epoch 拒绝、命令去重与 3 秒截止、500 ms 间隔 100 次重连均有真机证据（[控制命令语义](../evidence/2026-10-09-control-semantics.md)；[控制通道 v2 证据](../evidence/2026-10-11-control-v2.md)的回归中，一轮 100 次重连有 1 次超时，循环后 UI 的 ArkTS 客户端实例失去接收、换新实例即恢复，服务端无误）；仅断 IPC、仅杀 Extension、杀 entry 与重开应用的平台行为已证实，并与真实 sing-box 会话完成[组合验证](../evidence/2026-09-30-combined.md)。结论汇总见[平台事实索引](../research/platform-feasibility.md#已证实事实索引m1)，协议语义见 [ADR 0004](../decisions/0004-ipc-and-platform-baseline.md#协议与传输)。审查：执行者自查，结论限于各证据的观察范围；M1 Go 复核时独立复核。
 
 | 事项 | 去向 |
 | --- | --- |

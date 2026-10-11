@@ -74,7 +74,7 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 
 | 接口/资源 | 约定 |
 | --- | --- |
-| `TunnelPlan` | VPN 地址、路由、DNS、MTU、IPv4/IPv6 策略的中立描述；平台无法兑现即拒绝启动。须设置 VPN DNS；平台在 VPN DNS 否定、错误或无应答时回退到其他 DNS，拦截须用肯定答复（[VPN DNS 证据](evidence/2026-10-09-vpn-dns.md)）。始终声明 IPv6（地址与 `::/0`），IPv6 路由的网关用链路本地 `fe80::`：以 `::` 为网关的路由会被内核拒绝而平台不报告失败；未声明 IPv6 时底层 IPv6 连接会绕过 VPN（[手机平台证据](evidence/2026-10-11-phone-platform.md)、[ADR 0008](decisions/0008-ipv6-bypass.md)） |
+| `TunnelPlan` | VPN 地址、路由、DNS、MTU、IPv4/IPv6 策略的中立描述；平台无法兑现即拒绝启动。须设置 VPN DNS；平台在 VPN DNS 否定、错误或无应答时回退到其他 DNS，拦截须用肯定答复（[VPN DNS 证据](evidence/2026-10-09-vpn-dns.md)）。始终声明 IPv6（地址与 `::/0`），IPv6 路由的网关用链路本地 `fe80::`：以 `::` 为网关的路由会被操作系统内核拒绝而平台不报告失败；未声明 IPv6 时底层 IPv6 连接会绕过 VPN（[手机平台证据](evidence/2026-10-11-phone-platform.md)、[ADR 0008](decisions/0008-ipv6-bypass.md)） |
 | Extension 启动输入 | 不依赖启动 Want 的参数：首次授权后系统以重建的 Want 启动 Extension。Extension 从应用持久化的当前会话请求读取并校验，缺失或过期即拒绝联网（[授权证据](evidence/2026-10-09-authorization.md)） |
 | `openTun(plan)` | 在 Extension 内通过已授权平台 API 获取 fd；只允许当前 session 调用，禁止内核自行打开 `/dev/net/tun` |
 | TUN fd | 平台持有原 fd；适配器借用并为实际读写者取得独立副本；逐项记录 dup/close 的所有者，上游已 dup 的实现不得再无意重复 |
