@@ -98,6 +98,8 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 ## 会话与事件
 
+首个正式实现切片及其未接入范围见 [M2-002](tasks/M2-002-session-coordinator.md)。平台无关协调器仅使用 Extension 内部的 Starting/Connected/Stopping/Failed/Idle；下图的授权、准备与网络恢复仍属后续集成，不因该切片存在而视为已实现。
+
 ```mermaid
 stateDiagram-v2
   [*] --> Idle

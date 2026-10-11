@@ -1,0 +1,95 @@
+const assert = require('node:assert/strict');
+const { SessionCoordinator } = require(process.argv[2]);
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+const tick = () => new Promise(resolve => setImmediate(resolve));
+function fixture() {
+  const acquisition = deferred(), cleanup = deferred();
+  const driver = {
+    starts: 0, releases: 0, token: undefined,
+    start(ref, token) { this.starts++; this.token = token; return acquisition.promise; },
+    release() { this.releases++; return cleanup.promise; }
+  };
+  return { acquisition, cleanup, driver, coordinator: new SessionCoordinator(driver) };
+}
+async function main() {
+  {
+    const { coordinator: c, driver: d, acquisition: a, cleanup: r } = fixture();
+    assert.equal(c.start('op1', 'profile1').state, 'Starting');
+    assert.equal(c.start('op1', 'profile2').state, 'Starting');
+    assert.throws(() => c.start('op2', 'profile1'), /busy/);
+    await tick(); assert.equal(d.starts, 1);
+    a.resolve(); await tick(); assert.equal(c.snapshot().state, 'Connected');
+    const copy = c.snapshot(); copy.state = 'Idle';
+    assert.equal(c.snapshot().state, 'Connected');
+    const stop = c.stop(); assert.equal(c.stop(), stop);
+    assert.equal(d.token.cancelled, true);
+    await tick(); assert.equal(d.releases, 1);
+    assert.equal(c.snapshot().state, 'Stopping');
+    assert.throws(() => c.start('op2', 'profile1'), /busy/);
+    r.resolve(); assert.equal((await stop).state, 'Idle');
+    assert.equal(c.start('op1', 'profile1').state, 'Idle');
+    assert.equal(d.starts, 1); // late retry must not reconnect a stopped operation
+    c.start('op2', 'profile1'); await tick(); assert.equal(d.starts, 2);
+    await c.stop();
+  }
+  {
+    const { coordinator: c, driver: d, acquisition: a, cleanup: r } = fixture();
+    c.start('op', 'profile'); await tick(); const stop = c.stop();
+    assert.equal(d.token.cancelled, true); assert.equal(d.releases, 0);
+    a.resolve(); await tick(); // late start completion cannot publish Connected
+    assert.equal(c.snapshot().state, 'Stopping'); assert.equal(d.releases, 1);
+    r.resolve(); assert.equal((await stop).state, 'Idle');
+  }
+  {
+    const { coordinator: c, driver: d, cleanup: r } = fixture();
+    c.start('op', 'profile'); const stop = c.stop(); await tick();
+    assert.equal(d.starts, 0); r.resolve(); await stop;
+  }
+  {
+    const { coordinator: c, driver: d, acquisition: a, cleanup: r } = fixture();
+    c.start('op', 'profile'); await tick(); a.reject(new Error('private detail'));
+    await tick(); assert.equal(d.releases, 1); assert.equal(c.snapshot().state, 'Stopping');
+    const stop = c.stop(); r.resolve();
+    assert.deepEqual(await stop, { operationId: 'op', state: 'Idle', error: 'start_failed' });
+  }
+  {
+    const { coordinator: c, driver: d, acquisition: a, cleanup: r } = fixture();
+    c.start('op', 'profile'); await tick(); a.resolve(); await tick();
+    const stop = c.stop(); r.reject(new Error('private cleanup detail'));
+    assert.equal((await stop).state, 'Failed');
+    assert.equal(c.snapshot().error, 'cleanup_failed');
+    assert.throws(() => c.start('other', 'profile'), /busy/);
+    d.release = async () => {};
+    assert.equal((await c.stop()).state, 'Idle');
+    assert.equal(c.start('other', 'profile').state, 'Starting'); await c.stop();
+  }
+  {
+    let released = 0;
+    const c = new SessionCoordinator({ start() { throw new Error('sync'); },
+      async release() { released++; } });
+    c.start('op', 'profile'); await tick();
+    assert.equal(c.snapshot().state, 'Idle'); assert.equal(released, 1);
+    assert.equal(c.snapshot().error, 'start_failed');
+  }
+  {
+    const { coordinator: c, driver: d } = fixture();
+    for (const invalid of ['', '../secret', 'https://host', 'a'.repeat(129)]) {
+      assert.throws(() => c.start(invalid, 'profile'), /invalid_start/);
+      assert.throws(() => c.start('op', invalid), /invalid_start/);
+    }
+    assert.equal((await c.stop()).state, 'Idle'); assert.equal(d.starts, 0);
+  }
+  console.log('PASS: session admission, cancellation, late completion, cleanup failure/retry, input validation');
+}
+// Keep Node alive until all assertions settle; a hung lifecycle must fail, not exit with 0.
+const watchdog = setTimeout(() => {
+  console.error('FAIL: lifecycle test did not settle within 5 seconds');
+  process.exit(1);
+}, 5000);
+main().then(() => clearTimeout(watchdog), error => {
+  clearTimeout(watchdog); console.error(error); process.exitCode = 1;
+});
