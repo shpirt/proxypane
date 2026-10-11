@@ -74,14 +74,14 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 
 | 接口/资源 | 约定 |
 | --- | --- |
-| `TunnelPlan` | VPN 地址、路由、DNS、MTU、IPv4/IPv6 策略的中立描述；平台无法兑现即拒绝启动。须设置 VPN DNS；平台在 VPN DNS 否定、错误或无应答时回退到其他 DNS，拦截须用肯定答复（[VPN DNS 证据](evidence/2026-10-09-vpn-dns.md)） |
+| `TunnelPlan` | VPN 地址、路由、DNS、MTU、IPv4/IPv6 策略的中立描述；平台无法兑现即拒绝启动。须设置 VPN DNS；平台在 VPN DNS 否定、错误或无应答时回退到其他 DNS，拦截须用肯定答复（[VPN DNS 证据](evidence/2026-10-09-vpn-dns.md)）。平台接受 IPv6 地址与路由，但应用 IPv6 流量不进入 VPN，无法承载或阻断；底层网络有 IPv6 时 VPN 内应用的 IPv6 连接会绕过 VPN（[手机平台证据](evidence/2026-10-11-phone-platform.md)，处理见 [ADR 0008](decisions/0008-ipv6-bypass.md)） |
 | Extension 启动输入 | 不依赖启动 Want 的参数：首次授权后系统以重建的 Want 启动 Extension。Extension 从应用持久化的当前会话请求读取并校验，缺失或过期即拒绝联网（[授权证据](evidence/2026-10-09-authorization.md)） |
 | `openTun(plan)` | 在 Extension 内通过已授权平台 API 获取 fd；只允许当前 session 调用，禁止内核自行打开 `/dev/net/tun` |
 | TUN fd | 平台持有原 fd；适配器借用并为实际读写者取得独立副本；逐项记录 dup/close 的所有者，上游已 dup 的实现不得再无意重复 |
 | 出口保护策略 | 逐 socket `protect`（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）；内核 TCP/UDP、DNS、资源获取、探测和节点连接都必须在发送前经保护回调，失败不联网 |
 | `protectSocket(fd)` | 在 connect/send 前等待平台成功；失败关闭 socket。平台只接收桥接以 `F_DUPFD_CLOEXEC` 复制并持有的副本，副本在平台调用结算（含迟到）后关闭，拨号放弃后尚未交出的请求不调用平台（[控制通道 v2 证据](evidence/2026-10-11-control-v2.md)）。不使用 `protectProcessNet`，其不覆盖同进程 Native socket。平台对非 socket 描述符与已销毁的 connection 仍 resolve，停止开始后须由会话门禁拒绝保护请求，不能依赖平台报错（[重复启停证据](evidence/2026-10-09-repeat-cycles.md)） |
 | 出站 socket | 拨号自身的 fd 由内核管理，超时或取消后可立即关闭；迟到的保护只能落在桥接持有的副本上，不会作用于复用该号码的其他连接 |
-| `watchNetwork()` | 只返回底层网络变化；不把 VPN 自身当默认出口，按 generation 丢弃旧事件 |
+| `watchNetwork()` | 只返回底层网络变化；不把 VPN 自身当默认出口，按 generation 丢弃旧事件。切网后新建的受保护连接自动经当前网络外发，内核无需重新绑定接口（[手机平台证据](evidence/2026-10-11-phone-platform.md)）；网络变化只用于处理既有连接与 `Recovering` 状态 |
 | `paths` / 密钥 | 由宿主传入当前配置会话目录与必要资源；拒绝绝对/越界路径。这是受控配置策略，同进程原生内核不具备独立 OS 沙箱隔离 |
 
 同步原生回调与 ArkTS 异步 protect 的桥接是首阶段重点：Native 工作线程可等待有界完成，ArkTS/事件线程不得同步阻塞等待同一个回调；禁止跨线程直接调用持有的 ArkTS 对象。不同内核的 runtime/异步调度器单独适配。等待失败必须终止该连接。回调取消、超时和晚到的结果必须和 fd 生命周期一起验收。

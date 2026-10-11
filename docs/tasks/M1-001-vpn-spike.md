@@ -1,6 +1,6 @@
 # M1-001：HarmonyOS 7 / API 26 VPN 真机验证
 
-- 状态：in_progress（TUN、逐 socket 保护与注入失败不外发（IPv4 TCP）、entry/Extension 死亡语义、重复启停无残留、平台 `protect` 返回语义已证实；出口保护选定逐 socket（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)）；VPN DNS 回退行为、首次授权拒绝/允许已证实；长时间后台中 Extension 被单独终止已记录为接受的平台缺陷；保护作用于桥接副本、无 VPN 的 Extension 套接字驱动启动与空闲自停已证实（[ADR 0007](../decisions/0007-control-channel-v2.md)）；弹窗取消、熄屏/切网、IPv6 待验证）
+- 状态：done（M1 范围按 [ADR 0006](../decisions/0006-baseline-and-m1-scope.md) 收口；IPv6 无法由 VPN 承载或阻断，处理见 [ADR 0008](../decisions/0008-ipv6-bypass.md)；移出事项见[完成结论](#完成结论)）
 - 负责人：平台验证负责人；评审：独立技术审查
 - 依赖：官方 API 26 SDK/DevEco、可安装测试包的签名、HarmonyOS 7.0 / API 26 手机、测试网络/端点
 - 关联：[架构](../architecture.md)、[平台研究](../research/platform-feasibility.md)、[路线图](../roadmap.md)
@@ -73,13 +73,14 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 ## 验收
 
 - [x] 最低目标系统可安装并启动原生测试应用；SDK/API/OS build、签名类型可追溯。见[设备证据](../evidence/2026-09-22-native-probes.md)。
-- [ ] 授权与撤销行为有证据，必需权限可用；测试包的可用性与公开分发资格分开记录。
+- [x] 授权与撤销行为有证据，必需权限可用；测试包的可用性与公开分发资格分开记录。拒绝与允许见[授权证据](../evidence/2026-10-09-authorization.md)；取消、返回键、放弃后迟到同意与首次允许后的套接字启动见[手机平台证据](../evidence/2026-10-11-phone-platform.md)；未找到系统内撤销入口，卸载清除授权；分发资格由 [M1-003](M1-003-distribution-feasibility.md) 单独记录。
 - [x] 获取并使用 TUN fd；保护后 socket 的请求到达预期外部端点，保护失败不发送（限 IPv4 TCP；失败为注入，平台自身返回错误未覆盖）。见 [TUN 回送](../evidence/2026-09-27-tun-echo.md)、[TCP 保护](../evidence/2026-09-29-tcp-protect.md)、[保护失败](../evidence/2026-09-30-protect-fault.md)。
 - [x] fd、网络监听、回调与系统 VPN 在停止/失败时释放；重复 20 次 spike 启停无残留（91 轮控制模式 sing-box 会话，平板 Wi-Fi，轮次间隔约 18 秒）。见[重复启停证据](../evidence/2026-10-09-repeat-cycles.md)、[保护失败](../evidence/2026-09-30-protect-fault.md)、[组合](../evidence/2026-09-30-combined.md)。
-- [ ] 后台/进程退出行为与 OS 约束明确；不保留与官方/真机相矛盾的常驻承诺。进程退出与 IPC 断开已明确（[控制 IPC](../evidence/2026-09-30-control-ipc.md)，[章程](../project-charter.md) 约束 6）；长时间后台中系统可单独终止 Extension，已作为平台缺陷接受、不做保活（[后台](../evidence/2026-10-09-background.md)）；系统回收触发条件与熄屏未验证。
+- [x] 后台/进程退出行为与 OS 约束明确；不保留与官方/真机相矛盾的常驻承诺。进程退出与 IPC 断开已明确（[控制 IPC](../evidence/2026-09-30-control-ipc.md)，[章程](../project-charter.md) 约束 6）；长时间后台中系统可单独终止 Extension，已作为平台缺陷接受、不做保活（[后台](../evidence/2026-10-09-background.md)）；熄屏 125 秒会话不受影响（限充电，[手机平台证据](../evidence/2026-10-11-phone-platform.md)）；系统回收的触发条件未知，随平台缺陷一并在系统更新后复测。
 - [x] entry主进程死亡时其他Ability的实际终止范围、Extension单独死亡时UI的可用性均有外部观察；恢复设计与实测一致，不依赖强杀时onDestroy执行；系统资源释放有外部证据，重开应用不自动连接。见 [控制 IPC](../evidence/2026-09-30-control-ipc.md)、[Native 服务端](../evidence/2026-09-30-native-control.md)。
-- [ ] 选定出口保护策略，作用域、失败、取消、网络变化、UI下载影响及重启失效语义有证据。
-- [ ] M1-002 可以依据已验证的 fd/protect/线程接口对接；结论为通过、条件通过或不通过并说明。
+- [x] 选定出口保护策略，作用域、失败、取消、网络变化、UI下载影响及重启失效语义有证据。逐 socket 保护（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)）只作用于交给它的 socket，不影响 UI 下载，也没有跨会话或重启后需要失效的状态；失败与取消见[保护失败](../evidence/2026-09-30-protect-fault.md)与[控制通道 v2 证据](../evidence/2026-10-11-control-v2.md)；Wi-Fi 与蜂窝互切后新建的受保护连接经当前网络外发（[手机平台证据](../evidence/2026-10-11-phone-platform.md)）。应用订阅下载的出口策略由 M3-001 按测试策略验证。
+- [x] M1-002 可以依据已验证的 fd/protect/线程接口对接；结论为通过，见 [M1-002](M1-002-native-core-spike.md#完成结论)。
+- [x] IPv6 的实际行为有证据：平台接受并报告 IPv6 地址与路由，但应用 IPv6 流量不进入 VPN，无法经 VPN 承载或阻断（`FAIL`，[手机平台证据](../evidence/2026-10-11-phone-platform.md)），处理方式待 [ADR 0008](../decisions/0008-ipv6-bypass.md) 决定。
 - [x] 平台 `protect` 作用于桥接以 `F_DUPFD_CLOEXEC` 复制的副本时覆盖原 socket（负对照：不保护的直连拨号回流 TUN）；ArkTS 线程阻塞、迟到回执与拨号已放弃的路径中，平台调用只落在桥接持有的副本上。见[控制通道 v2 证据](../evidence/2026-10-11-control-v2.md)。
 - [x] Extension 可不创建 VPN 而只开放控制端点，存活至空闲上限（已测 120 秒，UI 前台）后自行调用 `stopVpnExtensionAbility` 结束；Want 不带参数的启动经控制通道完成会话启动（应用已授权）。见[控制通道 v2 证据](../evidence/2026-10-11-control-v2.md)。
 
@@ -138,4 +139,15 @@ process保护还须在 Wi-Fi/蜂窝切换、destroy/recreate、Extension或entry
 
 ## 风险、阻塞与下一步
 
-风险仍包括首次授权启动时序、取消后的迟到资源、出口保护范围、fd 复用及进程连带终止。逐 socket 保护的 IPv4 TCP 成功/无效参数对照已在平板取得有限证据（端点须为非局域网地址）；2026-10-08 对照显示 `protectProcessNet` 在 `create` 前后调用均 resolve，但不保护同进程 Native socket（[保护覆盖证据](../evidence/2026-10-08-protect-coverage.md)），出口保护选定逐 socket 模式；该策略的切网与重启后语义仍待验证。下一步是有效 fd 的保护挂起/取消/晚返回与 UDP/DNS；本地 UDP 回送与停止已取得有限证据。首次授权缺快照、拒绝/撤销等保留为完整矩阵的待验证项，不阻塞这个已授权路径实验。通知方案边界见[平台研究](../research/platform-feasibility.md#通知与返回前台)。现有 Want、同 HAP 私有通道与进程观察可以支持 M1-004 开始实际 IPC 实验。可向 M1-002 交付的有限契约：Extension 进程内 Native 新建 TCP socket，在 VPN 运行中经同进程 `protect` resolve 后再连接即可绕过 VPN；取消、失败与其它协议尚未验证，不能作为完整保护契约。
+风险仍包括首次授权启动时序、取消后的迟到资源、出口保护范围、fd 复用及进程连带终止。逐 socket 保护的 IPv4 TCP 成功/无效参数对照已在平板取得有限证据（端点须为非局域网地址）；2026-10-08 对照显示 `protectProcessNet` 在 `create` 前后调用均 resolve，但不保护同进程 Native socket（[保护覆盖证据](../evidence/2026-10-08-protect-coverage.md)），出口保护选定逐 socket 模式；切网后语义已于 2026-10-11 验证。本地 UDP 回送与停止已取得有限证据。首次授权缺快照、拒绝/撤销等保留为完整矩阵的待验证项，不阻塞这个已授权路径实验。通知方案边界见[平台研究](../research/platform-feasibility.md#通知与返回前台)。现有 Want、同 HAP 私有通道与进程观察可以支持 M1-004 开始实际 IPC 实验。可向 M1-002 交付的有限契约：Extension 进程内 Native 新建 TCP socket，在 VPN 运行中经同进程 `protect` resolve 后再连接即可绕过 VPN；取消、失败与其它协议尚未验证，不能作为完整保护契约。
+
+## 完成结论
+
+2026-10-11 按 [ADR 0006](../decisions/0006-baseline-and-m1-scope.md) 收口。API 26 真机上已证实：授权的拒绝、允许、取消与迟到同意；TUN 读写与释放；逐 socket 保护及其失败、迟到与副本语义；进程死亡语义；VPN DNS 回退；切网与短时熄屏；长时间后台中 Extension 被单独终止（接受的平台缺陷）。IPv6 无法经 VPN 承载或阻断，是对外承诺必须反映的平台限制。结论汇总见[平台事实索引](../research/platform-feasibility.md#已证实事实索引m1)。审查：执行者自查，结论限于各证据的观察范围；M1 Go 复核时独立复核。
+
+| 事项 | 去向 |
+| --- | --- |
+| IPv6 的产品处理（说明、AAAA 抑制及其解析器回退验证）；Wi-Fi IPv6、其它应用与其它系统构建上的复测 | [ADR 0008](../decisions/0008-ipv6-bypass.md)，M3-003 |
+| 切网时既有连接的行为与恢复、多次往返切换、飞行模式与无网恢复 | M2-002 会话协调器与平台契约 |
+| 通知与系统 VPN 指示 | M3-002 |
+| 未充电或更长时间的熄屏、系统回收触发条件 | 随后台平台缺陷在每次系统更新后复测 |

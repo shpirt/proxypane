@@ -28,7 +28,12 @@
 | Extension 不创建 VPN 时可存活（已测 120 秒，UI 前台），并能自行调用 `stopVpnExtensionAbility` 结束 | 启动经控制通道完成，空闲上限后自停（ADR 0007） | [控制通道 v2](../evidence/2026-10-11-control-v2.md) |
 | ArkTS `LocalSocket` 客户端实例在约百次重连后可能失去接收（间隔 500 ms 亦然），新实例立即可用 | 请求超时后以新实例重连；M2-002 评估 Native 客户端 | [控制通道 v2](../evidence/2026-10-11-control-v2.md) |
 
-尚未验证：切网、IPv6、弹窗取消与迟到同意（M1 剩余，见 [ADR 0006](../decisions/0006-baseline-and-m1-scope.md)）；熄屏与系统回收触发条件。
+| Wi-Fi 与蜂窝互切时 VPN 会话保留，切网后新建的受保护连接经当前网络外发 | 内核无需监视或重新绑定接口 | [手机平台](../evidence/2026-10-11-phone-platform.md) |
+| 熄屏 125 秒（充电中）会话、Extension 与 UI 进程保留 | — | [手机平台](../evidence/2026-10-11-phone-platform.md) |
+| 平台接受并报告 VPN 的 IPv6 地址与路由（含 `::/0`），但应用 IPv6 流量不进入 VPN | IPv6 无法承载或阻断；处理见 [ADR 0008](../decisions/0008-ipv6-bypass.md) | [手机平台](../evidence/2026-10-11-phone-platform.md) |
+| 授权弹窗不能用返回键关闭；取消时 Promise 无错误值地被拒绝且不启动 Extension；放弃后的迟到同意只启动空闲 Extension | UI 自行提供放弃路径，放弃后不发送 `start` | [手机平台](../evidence/2026-10-11-phone-platform.md) |
+
+尚未验证：切网时既有连接的行为、飞行模式与无网恢复（M2-002）；Wi-Fi 下的 IPv6 与其它系统构建上的 IPv6（M3-003）；未充电或更长时间的熄屏与系统回收触发条件。
 
 ## 立项判断
 
