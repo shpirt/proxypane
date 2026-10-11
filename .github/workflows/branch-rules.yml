@@ -1,0 +1,19 @@
+# Pull request branch names follow docs/workflow.md#分支与提交. Branch protection is unavailable
+# for this private repository, so a FAIL here does not block merging; fix it before merging.
+name: branch-rules
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  branch-name:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Branch name names a task or a small change
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: python3 scripts/git_guard.py branch --name "$HEAD_REF" --allow-done

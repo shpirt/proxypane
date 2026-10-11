@@ -1,0 +1,3 @@
+#!/bin/sh
+# Enabled by: python3 scripts/git_guard.py install (docs/workflow.md#分支与提交)
+exec python3 "$(git rev-parse --show-toplevel)/scripts/git_guard.py" pre-push "$@"
