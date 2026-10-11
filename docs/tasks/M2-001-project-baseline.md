@@ -13,7 +13,7 @@
 
 ## 验收
 
-- [x] 正式工程可用固定 SDK 构建出 HAP，包名为 `com.shpirt.proxypane`（未签名构建；装机待签名，见阻塞）。
+- [x] 正式工程可用固定 SDK 构建出 HAP，包名为 `com.shpirt.proxypane`（签名构建与手机装机冒烟见下方证据）。
 - [x] 构建输入 `core` 只接受注册表中的具体 coreId；未知、未指定或无构建适配的值失败。产物只含所选内核的 Native 库，打包检查核对库清单与桥接的动态依赖（`DT_NEEDED`），未选内核不被链接或打包。
 - [x] 控制通道引擎只有一份源码，位于 `native/bridge/`，主机测试随之迁移并通过；探针仍可构建。
 - [x] 仓库提供一个本地 CI 入口（`scripts/ci.py`），运行仓库检查、脚本测试与 Native 主机测试；托管 CI（GitHub Actions）运行同一入口。
@@ -32,7 +32,7 @@
 | 本地 CI | `python3 scripts/ci.py` | `PASS`：5/5 项主机检查 | 本表 |
 | 托管 CI | GitHub Actions `ci`（ubuntu-latest，运行 `scripts/ci.py`），私有仓库首次推送 | `PASS`：5/5 项主机检查在 Linux 上通过 | 仓库 Actions 运行记录 |
 | SBOM | 同上加 `--module-cache <可复现构建的 Go 模块缓存>`；`python3 -m unittest scripts.tests.test_sbom` | `PASS`：`proxypane-sing-box.spdx.json` 共 67 个包——应用桥接、sing-box（GPL-3.0-or-later，记录包内已剥离库的摘要）、Go 运行时与标准库、libc++ 及 63 个 Go 模块（MIT 23、BSD-3-Clause 15、GPL-3.0-or-later 10、Apache-2.0 10，其余 ISC、BSD-2-Clause、MPL-2.0、Unlicense、CC0-1.0 各 1），全部与 GPL 兼容；抽查 yamux、golang.org/x、grpc 等分类正确。8 项单元测试；去掉 MPL 优先匹配、兼容性门槛与无版本模块检查后，对应测试各自失败 | `scripts/tests/test_sbom.py` |
-| 真机装机与运行 | — | `NOT RUN`：包名 `com.shpirt.proxypane` 尚无调试签名配置文件 | — |
+| 真机装机与运行 | 隔离副本中调试签名、构建、安装与 UI 读取 | `PASS`：手机启动并显示 sing-box / pp-box-0 / linked true | [正式工程装机冒烟](../evidence/2026-10-11-app-smoke.md) |
 
 SBOM 的限制：许可证按模块根目录的许可证文件以文本模式识别，一个文件含多种许可证时只记录首个匹配（如 klauspost/compress）；应用自身许可证记为 `GPL-3.0-or-later`；不含 HarmonyOS 系统库（运行时由系统提供，不随包分发）。
 
@@ -55,5 +55,6 @@ SBOM 的限制：许可证按模块根目录的许可证文件以文本模式识
 
 ## 阻塞与下一步
 
-- 阻塞：调试签名的配置文件与包名绑定，正式工程装机须以产品负责人的开发者账号为 `com.shpirt.proxypane` 生成签名（`devecocli signature generate`），需产品负责人同意后执行。
-- 下一步第一项动作：生成调试签名并在手机上装机冒烟；耗电基线待具备功耗计量设备。
+- 调试签名与手机装机冒烟已完成，见上方证据；签名配置仅保留于被 Git 忽略的构建副本。
+- 剩余：耗电基线待具备功耗计量设备；公共接口与构建选择的独立复核仍须完成，任务保持 in_progress。
+- 下一步第一项动作：推进 M2-002 会话协调器与平台契约。
