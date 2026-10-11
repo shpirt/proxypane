@@ -1,0 +1,10 @@
+{
+  "name": "@proxypane/vpn",
+  "version": "1.0.0",
+  "description": "ProxyPane vpn module",
+  "main": "Index.ts",
+  "license": "GPL-3.0-or-later",
+  "dependencies": {
+    "@proxypane/contract": "file:../../../modules/contract"
+  }
+}

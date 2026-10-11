@@ -26,6 +26,8 @@
     ]
   },
   "modules": [
+    { "name": "contract", "srcPath": "../../modules/contract" },
+    { "name": "vpn", "srcPath": "./vpn" },
     {
       "name": "entry",
       "srcPath": "./entry",

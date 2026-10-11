@@ -36,3 +36,6 @@ secrets/
 
 # Private device evidence (raw logs, captures, source archives, signed packages); never commit.
 private-evidence/
+
+# Hvigor-generated HAR build metadata.
+BuildProfile.ets

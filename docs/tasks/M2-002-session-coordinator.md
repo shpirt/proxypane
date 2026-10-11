@@ -19,6 +19,7 @@
 - [x] 主机故障验证：启动同步/异步失败走释放；清理失败阻止启动，重试清理成功后才可再次启动；快照不泄露驱动原始错误。
 - [x] 首个切片独立复核（仅平台无关协调器，见下表）。
 - [x] 主机验证取消通知、启动截止时间及超时后的晚到结果；超时不能提前放开新启动。
+- [x] 本地 HAR 接入及隔离 ArkTS 消费夹具构建；正式 UI 尚不使用协调器。
 - [ ] 正式平台/内核驱动、停止等待超时与资源所有权契约实现及构建验证。
 - [ ] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁。
 - [ ] C1–C4、C10 的设备与故障回归，逐项记录实际范围。
@@ -51,6 +52,34 @@ python3 tests/session/run_tests.py --node <DevEco工具目录>/node/bin/node --t
 | 独立复核 | `PASS` | 独立技术审查以 `d654d1b` 与补丁 SHA-256 `264d850272382786c8d9da2afc705f5245113a82676b8abb5857cab66d3cb41f` 在临时目录还原，运行类型/行为测试、三个失败对照，并补查定时器清除、超时晚到成功/拒绝与 runner 超时传播；无阻断项。不覆盖 ArkTS 构建 |
 | 隔离 ArkTS 消费探针 | `FAIL` | 直接跨 entry 模块相对导入协调器被 `useNormalizedOHMUrl` 拒绝（00309001）；下一切片须通过本地模块依赖接入，不关闭严格选项 |
 | 真机 | `NOT RUN` | 尚未接入真实驱动 |
+
+## 本地模块与 ArkTS 编译切片
+
+基线 `0b23f68`。contract 与 vpn 以本地源码 HAR 注册；通过 `@proxypane/contract`、`@proxypane/vpn` 入口导出，保持工程的 normalized OHM URL 严格选项。entry 只依赖 contract。隔离测试页面直接消费 vpn，并实现 SessionDriver；产品页面不变。主机 TypeScript 测试使用 paths 映射同一源码入口，不安装额外依赖。
+
+```sh
+# 正式工程目录中运行
+devecocli build --modules vpn entry --build-mode debug
+# 仓库根目录；输出目录必须不存在
+python3 tests/session/prepare_compile.py --output build/session-compile-check
+# 隔离工程目录中运行
+devecocli build --modules entry --build-mode debug
+```
+
+| 检查 | 结果 | 范围 |
+| --- | --- | --- |
+| 正式 HAR/HAP 构建 | `PASS` | 本地模块依赖解析与打包；产物未签名 |
+| 隔离 ArkTS 消费 | `PASS` | `.ets` 经 HAR 入口构造协调器、实现 TS 驱动接口并引用取消通知；修复前跨模块相对引用触发 00309001，包名引用通过 |
+| 主机类型与生命周期回归 | `PASS` | 通过同一 HAR 入口的 paths 映射执行原故障测试 |
+| 包检查与 SBOM | `PASS` | sing-box 单内核库清单、桥接依赖与 67 包许可证清单；`python3 -m unittest scripts.tests.test_build_app scripts.tests.test_sbom` 16 项回归通过 |
+| 独立复核 | `PASS` | 独立技术审查从 `0b23f68` 与变更快照 SHA-256 `75e2188729de8ebc5583886290e1413c391671385c58be12de90c0bed8127b1c` 还原：主机类型/生命周期、文档检查、隔离脚本保留文件/替换页面/依赖路径/拒绝覆盖及越界输出均通过；核对真实构建日志，无阻断项。复核者未重跑 Hvigor 或设备 |
+| 安装与运行 | `NOT RUN` | 此切片仅编译验证，不将测试驱动当成真实 VPN |
+
+本轮最终正式未签名 HAP SHA-256：`335953da33d8b12b04c95065379ff05e865567d7bbc87ed5010948e48137e24c`；隔离消费夹具 HAP：`ff96603a337a61f444cb5198a9fb18b56d4dc076faa02e5559ce0752f37461d7`。两者用途不同，均未安装。
+
+构建仍提示本地源码 HAR 依赖不适合独立发布；本工程不发布 HAR。当前 Hvigor 还按工程模块名匹配 scoped 包名，产生 Missing module info 提示；模块路径与实际消费构建均已验证，不将此警告解释为通过真实平台契约。HAR 初始版本采用官方要求的 1.0.0；未签名提示符合本轮仅构建的范围。
+
+配置依据：DevEco 本地官方文档 `har-package`、`ide-har-import`、`hap-to-har`、`ide-oh-package-json5` 与错误码 `ide-hvigor-errorcode-00309`（2026-10-11 核验）。
 
 ## 限制与下一步
 

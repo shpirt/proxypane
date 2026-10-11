@@ -1,4 +1,4 @@
-import { Cancellation, SessionDriver, SessionError, SessionSnapshot, SessionState } from '../../../modules/contract/Session';
+import { Cancellation, SessionDriver, SessionError, SessionSnapshot, SessionState } from '@proxypane/contract';
 
 class Operation implements Cancellation {
   cancelled: boolean = false;

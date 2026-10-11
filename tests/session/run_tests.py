@@ -18,9 +18,8 @@ def main():
     parser.add_argument('--tsc', required=True, help='existing TypeScript tsc.js')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='proxypane-session-') as output:
-        subprocess.run([args.node, args.tsc, '--strict', '--target', 'ES2020',
-                        '--module', 'commonjs', '--outDir', output,
-                        'modules/contract/Session.ts', 'apps/harmony/vpn/SessionCoordinator.ts'],
+        subprocess.run([args.node, args.tsc, '--project', 'tests/session/tsconfig.json',
+                        '--outDir', output],
                        cwd=ROOT, check=True, timeout=60)
         subprocess.run([args.node, str(ROOT / 'tests/session/coordinator.test.cjs'),
                         str(Path(output) / 'apps/harmony/vpn/SessionCoordinator.js')], check=True, timeout=15)

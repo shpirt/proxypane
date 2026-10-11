@@ -98,6 +98,8 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 ## 会话与事件
 
+`modules/contract` 与 `apps/harmony/vpn` 已注册为本地源码 HAR，通过包名入口引用，保留 `useNormalizedOHMUrl`。entry 仅声明 contract 依赖；直接引用 vpn 的页面只存在于隔离编译夹具中，不进入产品 UI。
+
 首个正式实现切片及其未接入范围见 [M2-002](tasks/M2-002-session-coordinator.md)。平台无关协调器仅使用 Extension 内部的 Starting/Connected/Stopping/Failed/Idle；下图的授权、准备与网络恢复仍属后续集成，不因该切片存在而视为已实现。
 
 ```mermaid
