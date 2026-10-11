@@ -4,6 +4,10 @@ ProxyPane 是面向公众发布的 HarmonyOS 原生手机代理客户端，项�
 
 仓库包含项目文档、正式工程骨架（`apps/harmony/`、`native/`）与 M1 技术验证探针（`spikes/`）。探针不是产品代码；验证结论与当前进度见[项目状态](docs/status.md)。
 
+## 许可证
+
+ProxyPane 以 [GNU 通用公共许可证第 3 版或任何更新版本](LICENSE)（GPL-3.0-or-later）发布。所含第三方组件及其许可证随每次构建列入 SPDX 清单（见[开发流程](docs/workflow.md#检查与证据)）。
+
 ## 阅读入口
 
 - [项目章程与首版范围](docs/project-charter.md) / [路线图](docs/roadmap.md) / [项目状态](docs/status.md)

@@ -126,8 +126,7 @@ def build_document(core_id, core_entry, library, cache):
     go_version, main, deps = go_buildinfo(library)
     packages = [{
         "SPDXID": "SPDXRef-proxypane", "name": "ProxyPane native bridge", "versionInfo": "development",
-        "downloadLocation": "NOASSERTION", "licenseDeclared": "NOASSERTION",
-        "comment": "Project license (GPL, version to be confirmed) is declared when the LICENSE file is added.",
+        "downloadLocation": "NOASSERTION", "licenseDeclared": "GPL-3.0-or-later",
     }, {
         "SPDXID": "SPDXRef-core", "name": main[0], "versionInfo": core_entry.get("version") or main[1],
         "downloadLocation": core_entry.get("upstream", "NOASSERTION"),
