@@ -28,6 +28,14 @@ function applyEndpoint(want: Want): void {
   if (control === '1' || control === 'idle') {
     vpnProbeController.setControl(true, control === 'idle' ? 'idle' : '1');
   }
+  const ipv6 = want.parameters?.probeIpv6;
+  if (typeof ipv6 === 'string') {
+    vpnProbeController.setIpv6(ipv6);
+  }
+  const cancelAfter = want.parameters?.probeCancelAfterMs;
+  if (typeof cancelAfter === 'string') {
+    vpnProbeController.setCancelAfterMs(cancelAfter);
+  }
   const idleMs = want.parameters?.probeIdleMs;
   if (typeof idleMs === 'string') {
     vpnProbeController.setIdleMs(idleMs);

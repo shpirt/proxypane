@@ -3,8 +3,8 @@ import { parseTunEcho, parseTunEchoResult } from './TunEchoProbe';
 import { ControlClient } from './ControlClient';
 import { CONTROL_PROTOCOL, CONTROL_SOCKET, ControlResponse, StartArgs } from './ControlProtocol';
 import {
-  DIRECT_TRACE_ADDRESS, PROXY_TRACE_ADDRESS, RESERVED_ADDRESS, fakeDnsNames, parseEndpoint, parseOutbound,
-  parseTcpProbeResult
+  BYPASS_TRACE_ADDRESS6, DIRECT_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS6, PROXY_TRACE_ADDRESS, RESERVED_ADDRESS,
+  TRACE_HOST, fakeDnsNames, parseEndpoint, parseOutbound, parseTcpProbeResult
 } from './TcpProbe';
 import { Want } from '@kit.AbilityKit';
 import { connection, vpnExtension } from '@kit.NetworkKit';
@@ -38,6 +38,9 @@ class ProbeController {
   // '1': Want-bootstrapped control mode; 'idle': socket-driven start (ADR 0007).
   private controlMode: string = '1';
   private idleMs: number = 10000;
+  private ipv6: string = 'off';
+  // Test-only: the UI abandons a socket-driven attempt this long after starting it (0 = never).
+  private cancelAfterMs: number = 0;
   // Socket-driven session owned by this UI: its start operation id.
   private socketOp: string = '';
   private lastLogged: string = '';
@@ -70,7 +73,7 @@ class ProbeController {
   private observation: string = 'No active attempt; persisted snapshots are not live state.';
   private authorizationCallback = (allowed: boolean): void => {
     if (!this.epoch) {
-      this.note('Authorization callback with no active attempt; ignored');
+      this.note(`Authorization callback (${allowed ? 'allowed' : 'denied'}) with no file-lease attempt`);
       return;
     }
     this.authorization = allowed ? 'allowed' : 'denied';
@@ -131,6 +134,18 @@ class ProbeController {
     });
   }
 
+  setIpv6(raw: string): void {
+    this.ipv6 = raw === 'route' || raw === 'block' ? raw : 'off';
+    this.note(`IPv6 mode ${this.ipv6}`);
+  }
+
+  setCancelAfterMs(raw: string): void {
+    if (/^[0-9]{3,6}$/.test(raw)) {
+      this.cancelAfterMs = Number(raw);
+      this.note(`Socket attempt cancel after ${this.cancelAfterMs} ms`);
+    }
+  }
+
   setIdleMs(raw: string): void {
     if (/^[0-9]{4,6}$/.test(raw)) {
       this.idleMs = Math.min(300000, Math.max(1000, Number(raw)));
@@ -151,8 +166,24 @@ class ProbeController {
       if (!bare) {
         want.parameters = { probeControl: 'idle', probeIdleMs: String(this.idleMs) };
       }
-      await vpnExtension.startVpnExtensionAbility(want);
+      let cancelled = false;
+      const cancelTimer = this.cancelAfterMs > 0 ? setTimeout(() => {
+        cancelled = true;
+        hilog.error(0x0000, 'VpnControl', 'socket attempt cancelled by the UI at %{public}d ms', this.cancelAfterMs);
+      }, this.cancelAfterMs) : -1;
+      let startError = '';
+      try {
+        await vpnExtension.startVpnExtensionAbility(want);
+      } catch (error) {
+        startError = errorText(error as Error).slice(0, 60);
+      }
       const startMs = Date.now() - started;
+      clearTimeout(cancelTimer);
+      if (cancelled || startError !== '') {
+        // An abandoned or refused attempt never sends start: a late consent cannot create a VPN.
+        return `startPromise=${startMs}ms ${startError ? 'rejected: ' + startError : 'resolved'}; ` +
+          `${cancelled ? 'attempt cancelled before the Promise settled; ' : ''}no start sent`;
+      }
       await this.client.close();
       const hello = await this.client.connectWithRetry(this.directory + '/' + CONTROL_SOCKET, 10000);
       const helloMs = Date.now() - started;
@@ -163,6 +194,9 @@ class ProbeController {
       }
       if (this.protectFault !== 'none') {
         args.fault = this.protectFault;
+      }
+      if (this.ipv6 !== 'off') {
+        args.ipv6 = this.ipv6;
       }
       const first = await this.client.request('start', undefined, args);
       const again = await this.client.request('start', undefined, args);
@@ -481,12 +515,37 @@ class ProbeController {
     try {
       for (const address of [PROXY_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS]) {
         const label = address === PROXY_TRACE_ADDRESS ? 'proxy' : 'direct';
-        const raw = await nativeProbe.httpProbeGet(address, 80, address, '/cdn-cgi/trace');
+        const raw = await nativeProbe.httpProbeGet(address, 80, TRACE_HOST, '/cdn-cgi/trace');
         hilog.error(0x0000, 'TcpProbe', 'epoch=%{public}s trace-%{public}s %{public}s', epoch, label, raw);
         parts.push(`${label}: ${raw}`);
       }
     } catch (error) {
       parts.push('HTTP trace error: ' + errorText(error as Error).slice(0, 80));
+    } finally {
+      this.tcpPending = false;
+      this.traceResult = parts.join('\n');
+      this.render();
+    }
+  }
+
+  // UI-process HTTP GETs to IPv6 literals: one routed into the VPN in 'route' mode, one never routed
+  // except by 'block'. The reported ip= is the public address that served the request.
+  async sendHttpTrace6(): Promise<void> {
+    if (this.tcpPending) {
+      this.note('IPv6 trace refused: request pending');
+      return;
+    }
+    this.tcpPending = true;
+    const parts: string[] = [];
+    try {
+      for (const address of [DIRECT_TRACE_ADDRESS6, BYPASS_TRACE_ADDRESS6]) {
+        const label = address === DIRECT_TRACE_ADDRESS6 ? 'v6-routed' : 'v6-bypass';
+        const raw = await nativeProbe.httpProbeGet(address, 80, TRACE_HOST, '/cdn-cgi/trace');
+        hilog.error(0x0000, 'TcpProbe', 'trace-%{public}s %{public}s', label, raw);
+        parts.push(`${label}: ${raw}`);
+      }
+    } catch (error) {
+      parts.push('IPv6 trace error: ' + errorText(error as Error).slice(0, 80));
     } finally {
       this.tcpPending = false;
       this.traceResult = parts.join('\n');

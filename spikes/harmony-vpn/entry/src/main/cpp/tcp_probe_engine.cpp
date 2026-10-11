@@ -228,12 +228,25 @@ std::string HttpResult(bool connected, size_t bytes, const std::string &status, 
 } // namespace
 
 std::string HttpGet(const std::string &address, int port, const std::string &host, const std::string &path) {
-  in_addr parsed{};
-  if (address.size() > 15 || inet_pton(AF_INET, address.c_str(), &parsed) != 1 || parsed.s_addr == 0 ||
-      port < 1 || port > 65535 || !SafeToken(host, 64, ".-") || path.empty() || path[0] != '/' ||
+  // IPv4 or IPv6 literal; the unspecified address is refused for both.
+  sockaddr_storage storage{};
+  socklen_t length = 0;
+  auto *v4 = reinterpret_cast<sockaddr_in *>(&storage);
+  auto *v6 = reinterpret_cast<sockaddr_in6 *>(&storage);
+  if (address.size() <= 15 && inet_pton(AF_INET, address.c_str(), &v4->sin_addr) == 1 && v4->sin_addr.s_addr != 0) {
+    v4->sin_family = AF_INET;
+    v4->sin_port = htons(static_cast<uint16_t>(port));
+    length = sizeof(sockaddr_in);
+  } else if (address.size() <= 45 && inet_pton(AF_INET6, address.c_str(), &v6->sin6_addr) == 1 &&
+             !IN6_IS_ADDR_UNSPECIFIED(&v6->sin6_addr)) {
+    v6->sin6_family = AF_INET6;
+    v6->sin6_port = htons(static_cast<uint16_t>(port));
+    length = sizeof(sockaddr_in6);
+  }
+  if (length == 0 || port < 1 || port > 65535 || !SafeToken(host, 64, ".-") || path.empty() || path[0] != '/' ||
       !SafeToken(path, 64, "/-_."))
     return HttpResult(false, 0, "", "", true, "Invalid HTTP probe input");
-  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  const int fd = ::socket(storage.ss_family, SOCK_STREAM, 0);
   if (fd < 0) return HttpResult(false, 0, "", "", true, ErrnoMessage("Create HTTP socket", errno));
   std::string error;
   bool connected = false;
@@ -243,12 +256,8 @@ std::string HttpGet(const std::string &address, int port, const std::string &hos
   if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 ||
       descriptorFlags < 0 || fcntl(fd, F_SETFD, descriptorFlags | FD_CLOEXEC) < 0)
     error = ErrnoMessage("Configure HTTP socket", errno);
-  sockaddr_in destination{};
-  destination.sin_family = AF_INET;
-  destination.sin_addr = parsed;
-  destination.sin_port = htons(static_cast<uint16_t>(port));
   if (error.empty()) {
-    if (connect(fd, reinterpret_cast<const sockaddr *>(&destination), sizeof(destination)) == 0) {
+    if (connect(fd, reinterpret_cast<const sockaddr *>(&storage), length) == 0) {
       connected = true;
     } else if (errno != EINPROGRESS) {
       error = ErrnoMessage("HTTP connect", errno);

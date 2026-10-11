@@ -16,6 +16,7 @@ export interface StartArgs {
   op: string;        // Operation id chosen by the UI; a repeat returns the same session.
   outbound?: string; // Spike only: base64 sing-box outbound, validated by the Extension.
   fault?: string;    // Spike only: protect fault injection.
+  ipv6?: string;     // Spike only: 'off' (IPv4-only VPN), 'route' (one IPv6 /128 via sing-box), 'block' (::/0 rejected).
 }
 
 export interface ControlRequest {
@@ -94,7 +95,8 @@ export function encodeFrame(value: ControlRequest | ControlResponse): string {
 function validStart(value: StartArgs | undefined): boolean {
   return !!value && typeof value === 'object' && isUuid(value.op) &&
     (value.outbound === undefined || (typeof value.outbound === 'string' && value.outbound.length <= 8192)) &&
-    (value.fault === undefined || FAULTS.indexOf(value.fault) >= 0);
+    (value.fault === undefined || FAULTS.indexOf(value.fault) >= 0) &&
+    (value.ipv6 === undefined || value.ipv6 === 'off' || value.ipv6 === 'route' || value.ipv6 === 'block');
 }
 
 // Throws on anything but a well-formed v2 request with a known method.

@@ -31,6 +31,7 @@ export struct VpnProbePanel {
         Button('DNS UDP').id('udp-dns').fontSize(11).height(28).onClick(() => vpnProbeController.sendDnsProbe())
         Button('Sys DNS').id('sys-dns').fontSize(11).height(28).onClick(() => vpnProbeController.sendSystemDns())
         Button('HTTP trace').id('http-ui-trace').fontSize(11).height(28).onClick(() => vpnProbeController.sendHttpTrace())
+        Button('HTTP v6').id('http-ui-trace6').fontSize(11).height(28).onClick(() => vpnProbeController.sendHttpTrace6())
         Button('Ctl semantics').id('control-semantics').fontSize(11).height(28)
           .onClick(() => vpnProbeController.controlSemantics())
         Button('Ctl reconnect').id('control-reconnect').fontSize(11).height(28)

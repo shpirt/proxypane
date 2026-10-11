@@ -1,12 +1,12 @@
 import { Want } from '@kit.AbilityKit';
-import { VpnExtensionAbility, vpnExtension } from '@kit.NetworkKit';
+import { VpnExtensionAbility, connection as netConnection, vpnExtension } from '@kit.NetworkKit';
 import { process, util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { parseTunEcho } from './TunEchoProbe';
 import {
   PROXY_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS, COVERAGE_DOH_ADDRESS, ProbeEndpoint, RESERVED_ADDRESS, parseEndpoint, parseOutbound,
-  parseTcpProbeResult, parseTunWatch
+  parseTcpProbeResult, parseTunWatch, DIRECT_TRACE_ADDRESS6, TUN_PREFIX6
 } from './TcpProbe';
 import nativeProbe from 'libnativeprobe.so';
 import { ControlHost, NativeControlServer, StartOutcome } from './NativeControlServer';
@@ -136,6 +136,8 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   // VPN only on a start command over it; nothing is read from the Want or the file lease.
   private socketMode: boolean = false;
   private startOp: string = '';
+  // Test-only IPv6 policy for a socket-driven session: off | route | block.
+  private ipv6: string = 'off';
   private idleTimer: number = -1;
   private controlTimer: number = -1;
   private boxTimer: number = -1;
@@ -291,15 +293,37 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         isDefaultRoute: false
       });
     }
+    const addresses: vpnExtension.LinkAddress[] = [singBox ?
+      { address: { address: '172.19.0.1', family: 1 }, prefixLength: 30 } :
+      { address: { address: '192.0.2.2', family: 1 }, prefixLength: 32 }];
+    const ipv6 = singBox && this.ipv6 !== 'off';
+    if (ipv6) {
+      // The system stack answers from the next address of this /126, as with the IPv4 /30.
+      addresses.push({ address: { address: TUN_PREFIX6 + '1', family: 2 }, prefixLength: 126 });
+      const routed6: string[][] = [[TUN_PREFIX6, '126']];
+      if (this.ipv6 === 'route') {
+        routed6.push([DIRECT_TRACE_ADDRESS6, '128']);
+      } else {
+        routed6.push(['::', '0']);
+      }
+      for (const entry of routed6) {
+        routes.push({
+          interface: 'vpn-tun',
+          destination: { address: { address: entry[0], family: 2 }, prefixLength: Number(entry[1]) },
+          gateway: { address: '::', family: 2 },
+          hasGateway: false,
+          isDefaultRoute: entry[1] === '0'
+        });
+      }
+    }
     const config: vpnExtension.VpnConfig = {
       // sing-box's system stack needs a prefix containing the next address after the TUN address.
-      addresses: [singBox ? { address: { address: '172.19.0.1', family: 1 }, prefixLength: 30 } :
-        { address: { address: '192.0.2.2', family: 1 }, prefixLength: 32 }],
+      addresses: addresses,
       routes: routes,
       trustedApplications: [PROBE_BUNDLE],
       mtu: 1400,
       isIPv4Accepted: true,
-      isIPv6Accepted: false,
+      isIPv6Accepted: ipv6,
       isBlocking: false,
       // Only with sing-box: the address lies in the TUN /30, so queries reach the hijack rule.
       dnsAddresses: singBox && this.vpnDns !== 'off' ? [VPN_DNS_ADDRESS] : undefined
@@ -316,6 +340,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       if (!Number.isInteger(this.fd) || this.fd < 0) {
         throw new Error('create returned invalid descriptor');
       }
+      this.logNetworks(config);
       let refused = this.stopping;
       if (!this.socketMode) {
         // File-lease mode only; a socket-driven session is governed by its control channel.
@@ -457,6 +482,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       }
       this.outbound = outbound;
     }
+    this.ipv6 = args.ipv6 === 'route' || args.ipv6 === 'block' ? args.ipv6 : 'off';
     const fault = args.fault;
     this.protectFault = fault === 'reject' || fault === 'timeout' || fault === 'late' || fault === 'stall' ||
       fault === 'skip' ? fault : 'none';
@@ -570,7 +596,11 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       // Referencing the rule-set makes sing-box download it at start; a failed first download aborts start.
       rules.push('{"rule_set":["rs-test"],"action":"reject"}');
     }
-    rules.push('{"ip_cidr":["0.0.0.0/0"],"action":"reject"}');
+    if (this.ipv6 === 'route') {
+      rules.push(`{"ip_cidr":["${DIRECT_TRACE_ADDRESS6}/128"],"port":[80],"network":["tcp"],` +
+        `"action":"route","outbound":"direct"}`);
+    }
+    rules.push('{"ip_cidr":["0.0.0.0/0","::/0"],"action":"reject"}');
     // With an injected proxy, node hostnames resolve through a UDP bootstrap DNS server;
     // its socket is dialed like any outbound and therefore protected before connect.
     const dns = !this.outbound ? '' : cover ?
@@ -581,7 +611,8 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       (cover ? `"rule_set":[{"type":"remote","tag":"rs-test","format":"source","url":"${base}/rs.json",` +
         '"download_detour":"direct"}],' : '');
     const boxConfig = `{"log":{"level":"debug","timestamp":false},${dns}` +
-      `"inbounds":[{"type":"tun","tag":"tun-in","address":["172.19.0.1/30"],"mtu":1400,"stack":"system",` +
+      `"inbounds":[{"type":"tun","tag":"tun-in","address":["172.19.0.1/30"` +
+      (this.ipv6 !== 'off' ? `,"${TUN_PREFIX6}1/126"` : '') + `],"mtu":1400,"stack":"system",` +
       `"dns_mode":"disabled"}],"outbounds":[${outbounds}],` +
       `"route":{"auto_detect_interface":true,${resolver}"rules":[${rules.join(',')}]}}`;
     const onProtect = (requestId: number, fd: number): void => {
@@ -816,6 +847,29 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       this.stopping = true;
       this.detail = 'Command/reader unavailable: ' + errorText(error as Error);
       this.cleanup();
+    }
+  }
+
+  // Diagnostic: what was submitted versus what the system reports for each network after create().
+  private logNetworks(config: vpnExtension.VpnConfig): void {
+    const describe = (address: string, prefix: number): string => `${address}/${prefix}`;
+    hilog.error(0x0000, 'VpnNet', 'submitted ipv6Accepted=%{public}s addresses=%{public}s routes=%{public}s',
+      `${config.isIPv6Accepted === true}`,
+      config.addresses.map((a: vpnExtension.LinkAddress) => describe(a.address.address, a.prefixLength)).join(','),
+      (config.routes ?? []).map((r: vpnExtension.RouteInfo) =>
+        describe(r.destination.address.address, r.destination.prefixLength)).join(','));
+    try {
+      for (const net of netConnection.getAllNetsSync()) {
+        const properties = netConnection.getConnectionPropertiesSync(net);
+        hilog.error(0x0000, 'VpnNet', 'net=%{public}d if=%{public}s addresses=%{public}s routes=%{public}s',
+          net.netId, properties.interfaceName,
+          properties.linkAddresses.map((a: netConnection.LinkAddress) => describe(a.address.address, a.prefixLength))
+            .join(','),
+          properties.routes.map((r: netConnection.RouteInfo) =>
+            describe(r.destination.address.address, r.destination.prefixLength)).join(',').slice(0, 600));
+      }
+    } catch (error) {
+      hilog.error(0x0000, 'VpnNet', 'network properties unavailable code=%{public}d', (error as BusinessError)?.code ?? -1);
     }
   }
 

@@ -202,10 +202,10 @@ napi_value Http(napi_env env, napi_callback_info info)
     auto owner = Read(env, info, argc, args);
     std::unique_ptr<Work> work(new (std::nothrow) Work);
     uint32_t port;
-    if (!owner || !work || argc != 4 || !String(env, args[0], work->address, 15) ||
+    if (!owner || !work || argc != 4 || !String(env, args[0], work->address, 45) ||
         !Integer(env, args[1], port, 1, 65535) || !String(env, args[2], work->host, 63) ||
         !String(env, args[3], work->path, 63))
-        return Fail(env, "Expected IPv4 literal, port, Host header and path");
+        return Fail(env, "Expected IPv4 or IPv6 literal, port, Host header and path");
     if (owner->closing) return Fail(env, "Environment closing");
     work->owner = owner;
     work->port = static_cast<int>(port);
