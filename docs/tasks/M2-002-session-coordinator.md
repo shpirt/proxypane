@@ -119,6 +119,23 @@ API 签名依据：DevEco 本地官方 `js-apis-net-vpnextension` 与 `js-apis-i
 | 隔离 ArkTS 消费构建 | `PASS` | `prepare_compile.py --output build/session-stop-deadline` 后运行 `devecocli build --modules entry --build-mode debug`；仅验证编译，不安装夹具 |
 | 真机 | `NOT RUN` | Native 适配与 Extension 尚未接入 |
 
+## 内核失败所有权切片
+
+基线 `72358d1`。Go sessionOwner 在 New/Start/Close 清理结果不明时保留失败，拒绝进程内重启；干净空闲关闭幂等。包装与现有探针同步更新，ABI 记为 `pp-box-1`；上游与工具链版本不变。Native 正式会话桥接尚未接入。[设备实验与限制](../evidence/2026-10-11-box-ownership.md)记录实际产物与回归范围。
+
+```sh
+python3 native/cores/sing-box/tests/run_tests.py --go <固定Go工具链>/bin/go
+<Node> tests/session/probe-owner.test.cjs <TypeScript安装目录>/lib/typescript.js
+```
+
+| 检查 | 结果 | 范围 |
+| --- | --- | --- |
+| 主机故障与失败对照 | `PASS` | Go owner 与真实 Ability 转译测试；忽略 uncertain、伪造关闭成功、按 running 跳过失败获取的清理、过早清除 running 四种突变均被拒绝 |
+| 独立复核 | `PASS` | 固定修正快照 SHA-256 `3d58a9c6073296ae6dfd391ecfae04fb7634e87cbba485826ec5370557522180`；最初发现探针消费者误报停止，修正后无阻断项。检查 Go 源码、实际产物摘要、上游关闭语义、C++/Ability 保留门禁。设备实测由实验记录单独证明 |
+| 实际内核库、正式 HAP 与探针构建 | `PASS` | 重新编译固定内核包装，两个当前消费者构建通过；正式包单内核检查和 67 项 SBOM，通过 16 项构建/SBOM 脚本测试 |
+| 手机最小内核启停与故障门禁 | `PASS` | 无 TUN/无监听配置正常启停、同进程再启动；解析失败可干净关闭、创建失败后拒绝重启；不等同于 VPN 回归 |
+| 正式 Native 会话桥接与 VPN 网络回归 | `NOT RUN` | 后续切片接入保护回调排空和 Extension |
+
 ## 限制与下一步
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。

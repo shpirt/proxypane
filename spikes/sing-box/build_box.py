@@ -50,7 +50,8 @@ def main():
                                            any(c not in "0123456789abcdef" for c in args.expect_sha256)):
         parser.error("--expect-sha256 must be 64 lowercase hex characters")
     wrapper = Path(__file__).resolve().parent / "box_session.go.fixture"
-    for path in (go_source, box_source, wrapper, sdk / "sysroot", bootstrap / "bin/go", sdk / "llvm/bin/clang",
+    owner = Path(__file__).resolve().parents[2] / "native/cores/sing-box/session_owner.go.fixture"
+    for path in (go_source, box_source, wrapper, owner, sdk / "sysroot", bootstrap / "bin/go", sdk / "llvm/bin/clang",
                  sdk / "llvm/bin/llvm-readelf"):
         if not path.exists():
             parser.error(f"missing input: {path}")
@@ -104,6 +105,7 @@ def main():
         raise SystemExit("FAIL: built toolchain does not list openharmony/arm64")
 
     (work / "wrapper/main.go").write_bytes(wrapper.read_bytes())
+    (work / "wrapper/session_owner.go").write_bytes(owner.read_bytes())
     cc = work / "ohos-clang"
     cc.write_text("#!/bin/sh\nexec " + shlex.quote(str(sdk / "llvm/bin/clang")) +
                   " --target=aarch64-linux-ohos " + shlex.quote(f"--sysroot={sdk / 'sysroot'}") +
@@ -116,7 +118,7 @@ def main():
     run("verify", [go, "mod", "verify"], cwd=work / "box", extra=target)
     library = work / "artifacts/libppsingbox.so"
     run("c-shared", [go, "build", "-p=4", "-trimpath", "-mod=readonly", "-buildmode=c-shared", f"-tags={TAGS}",
-                     f"-ldflags={LDFLAGS}", "-o", library, work / "wrapper/main.go"],
+                     f"-ldflags={LDFLAGS}", "-o", library, work / "wrapper/main.go", work / "wrapper/session_owner.go"],
         cwd=work / "box", extra=target)
 
     header = library.with_suffix(".h").read_text()
@@ -135,7 +137,7 @@ def main():
         raise SystemExit("FAIL: build info does not record the pinned tags and target")
 
     manifest = {"go_commit": GO_COMMIT, "box_commit": BOX_COMMIT, "tags": TAGS, "ldflags": LDFLAGS,
-                "sources": sources, "wrapper": sha256(wrapper),
+                "sources": sources, "wrapper": sha256(wrapper), "session_owner": sha256(owner),
                 "artifacts": {path.name: sha256(path) for path in sorted((work / "artifacts").iterdir())},
                 "runtime": "NOT RUN"}
     (work / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

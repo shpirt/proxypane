@@ -1,0 +1,66 @@
+package main
+
+import (
+	"context"
+	"errors"
+)
+
+// Serialized by instanceAccess. A Box's Start closes internally on failure and
+// discards that close result; Close itself is one-shot. Never infer successful
+// cleanup from a second Close returning os.ErrClosed or a missing instance.
+type ownedBox interface {
+	Start() error
+	Close() error
+}
+
+type sessionOwner struct {
+	box ownedBox
+	cancel context.CancelFunc
+	uncertain bool
+}
+
+func (s *sessionOwner) available() bool {
+	return s.box == nil && !s.uncertain
+}
+
+func (s *sessionOwner) start(create func() (ownedBox, context.CancelFunc, error)) error {
+	if !s.available() {
+		return errors.New("session resources still owned")
+	}
+	// New can fail after creating services without returning their owner.
+	// Start can close internally without reporting the cleanup outcome.
+	// Both require process teardown if they fail, not a fresh in-process start.
+	s.uncertain = true
+	created, cancel, err := create()
+	s.box, s.cancel = created, cancel
+	if err == nil {
+		err = created.Start()
+	}
+	if err != nil {
+		if cancel != nil {
+			cancel()
+		}
+		return err
+	}
+	s.uncertain = false
+	return nil
+}
+
+func (s *sessionOwner) close() error {
+	if s.uncertain {
+		return errors.New("cleanup unconfirmed; process teardown required")
+	}
+	if s.box == nil {
+		return nil
+	}
+	s.uncertain = true
+	err := s.box.Close()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	if err != nil {
+		return err
+	}
+	s.box, s.cancel, s.uncertain = nil, nil, false
+	return nil
+}

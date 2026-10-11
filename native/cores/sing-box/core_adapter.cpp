@@ -1,5 +1,5 @@
 // sing-box implementation of the compile-time core seam. The library and header come from the
-// pinned build in config/cores.json (pp-box-0 ABI), validated by apps/harmony/build.py.
+// pinned build in config/cores.json (pp-box-1 ABI), validated by apps/harmony/build.py.
 #include "core_adapter.h"
 
 #include <cstdint>
@@ -12,7 +12,7 @@
 
 const char *PpCoreId() { return "sing-box"; }
 const char *PpCoreFamilyId() { return "sing-box"; }
-const char *PpCoreAbi() { return "pp-box-0"; }
+const char *PpCoreAbi() { return "pp-box-1"; }
 
 bool PpCoreLinked()
 {

@@ -45,7 +45,7 @@ struct Bridge {
     napi_threadsafe_function tsfn = nullptr;
     std::map<uint32_t, Request> pending;
     uint32_t nextRequest = 0;
-    bool running = false, busy = false, closing = false;
+    bool running = false, busy = false, closing = false, cleanupNeeded = false;
     uint64_t requests = 0, resolved = 0, rejected = 0, timeouts = 0, queueFailures = 0, late = 0, expired = 0,
              dupFailures = 0;
     // Protect round trip (queued on the Go thread until settled), for requests settled before the bound.
@@ -229,7 +229,8 @@ std::string Snapshot()
 {
     auto &s = State();
     std::lock_guard<std::mutex> lock(s.mutex);
-    const char *state = s.busy ? "busy" : s.running ? "running" : "stopped";
+    const char *state = s.busy ? "busy" : (s.closing && s.cleanupNeeded) ? "failed" :
+        s.running ? "running" : s.cleanupNeeded ? "failed" : "stopped";
     return std::string("{\"version\":1,\"state\":\"") + state +
         "\",\"protectCalls\":" + std::to_string(PpBoxMetric(0)) +
         ",\"protectFailures\":" + std::to_string(PpBoxMetric(1)) +
@@ -270,7 +271,10 @@ void Execute(napi_env, void *data)
         work->result = std::string("{\"version\":1,\"closed\":") + (code == 0 ? "true" : "false") +
             ",\"error\":\"" + Escape(error) + "\"}";
         std::lock_guard<std::mutex> lock(State().mutex);
-        State().running = false;
+        if (code == 0) {
+            State().running = false;
+            State().cleanupNeeded = false;
+        }
         if (code != 0) State().lastError = error;
     } else {
         const int32_t code = PpBoxStart(work->fd, work->config.data(), work->directory.data(), error, sizeof(error));
@@ -278,6 +282,7 @@ void Execute(napi_env, void *data)
             ",\"error\":\"" + Escape(error) + "\"}";
         std::lock_guard<std::mutex> lock(State().mutex);
         State().running = code == 0;
+        State().cleanupNeeded = true; // Even failed acquisition must be explicitly released.
         if (code != 0) State().lastError = error;
     }
 }
@@ -332,7 +337,7 @@ napi_value Start(napi_env env, napi_callback_info info)
     auto &s = State();
     {
         std::lock_guard<std::mutex> lock(s.mutex);
-        if (s.busy || s.running || s.tsfn) return Fail(env, "sing-box already running or settling");
+        if (s.busy || s.running || s.cleanupNeeded || s.tsfn) return Fail(env, "sing-box already running or settling");
     }
     napi_value name = nullptr;
     napi_threadsafe_function tsfn = nullptr;
@@ -359,19 +364,24 @@ napi_value Start(napi_env env, napi_callback_info info)
 }
 napi_value Stop(napi_env env, napi_callback_info)
 {
+    auto work = std::unique_ptr<Work>(new (std::nothrow) Work);
+    if (!work) return Fail(env, "Cannot allocate stop work");
     auto &s = State();
     {
         std::lock_guard<std::mutex> lock(s.mutex);
-        if (s.busy || !s.running) return Fail(env, "sing-box not running or settling");
+        if (s.busy) return Fail(env, "sing-box still settling");
         s.busy = true;
         s.closing = true; // New protect requests fail; waiting dials are released below.
         for (auto &entry : s.pending) if (entry.second.result == kPending) entry.second.result = kClosing;
         s.settled.notify_all();
     }
-    auto work = std::unique_ptr<Work>(new (std::nothrow) Work);
-    if (!work) return Fail(env, "Cannot allocate stop work");
     work->stop = true;
-    return Queue(env, std::move(work));
+    napi_value promise = Queue(env, std::move(work));
+    if (!promise) {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        s.busy = false; // Preserve the owner and allow another queue attempt.
+    }
+    return promise;
 }
 napi_value Settled(napi_env env, napi_callback_info info)
 {
