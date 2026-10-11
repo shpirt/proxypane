@@ -39,6 +39,7 @@ class ProbeController {
   private controlMode: string = '1';
   private idleMs: number = 10000;
   private ipv6: string = 'off';
+  private variant: string = 'none';
   // Test-only: the UI abandons a socket-driven attempt this long after starting it (0 = never).
   private cancelAfterMs: number = 0;
   // Socket-driven session owned by this UI: its start operation id.
@@ -146,6 +147,11 @@ class ProbeController {
     }
   }
 
+  setVariant(raw: string): void {
+    this.variant = raw;
+    this.note(`VpnConfig variant ${raw}`);
+  }
+
   setIdleMs(raw: string): void {
     if (/^[0-9]{4,6}$/.test(raw)) {
       this.idleMs = Math.min(300000, Math.max(1000, Number(raw)));
@@ -197,6 +203,9 @@ class ProbeController {
       }
       if (this.ipv6 !== 'off') {
         args.ipv6 = this.ipv6;
+      }
+      if (this.variant !== 'none') {
+        args.variant = this.variant;
       }
       const first = await this.client.request('start', undefined, args);
       const again = await this.client.request('start', undefined, args);

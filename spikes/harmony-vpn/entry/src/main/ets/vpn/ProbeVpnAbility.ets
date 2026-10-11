@@ -138,6 +138,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private startOp: string = '';
   // Test-only IPv6 policy for a socket-driven session: off | route | block.
   private ipv6: string = 'off';
+  private variant: string = 'none';
   private idleTimer: number = -1;
   private controlTimer: number = -1;
   private boxTimer: number = -1;
@@ -297,10 +298,12 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       { address: { address: '172.19.0.1', family: 1 }, prefixLength: 30 } :
       { address: { address: '192.0.2.2', family: 1 }, prefixLength: 32 }];
     const ipv6 = singBox && this.ipv6 !== 'off';
+    const prefix6 = this.tunPrefix6();
+    const length6 = this.variant === 'gua' ? 64 : 126;
     if (ipv6) {
-      // The system stack answers from the next address of this /126, as with the IPv4 /30.
-      addresses.push({ address: { address: TUN_PREFIX6 + '1', family: 2 }, prefixLength: 126 });
-      const routed6: string[][] = [[TUN_PREFIX6, '126']];
+      // The system stack answers from the next address of this prefix, as with the IPv4 /30.
+      addresses.push({ address: { address: prefix6 + '1', family: 2 }, prefixLength: length6 });
+      const routed6: string[][] = [[prefix6, `${length6}`]];
       if (this.ipv6 === 'route') {
         routed6.push([DIRECT_TRACE_ADDRESS6, '128']);
       } else {
@@ -312,7 +315,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
           destination: { address: { address: entry[0], family: 2 }, prefixLength: Number(entry[1]) },
           gateway: { address: '::', family: 2 },
           hasGateway: false,
-          isDefaultRoute: entry[1] === '0'
+          isDefaultRoute: entry[1] === '0' && this.variant !== 'nodefault'
         });
       }
     }
@@ -324,7 +327,9 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       mtu: 1400,
       isIPv4Accepted: true,
       isIPv6Accepted: ipv6,
-      isBlocking: false,
+      isInternal: this.variant === 'internal',
+      // Spike variant: per the official FAQ, isBlocking blocks connections that do not use the VPN.
+      isBlocking: this.variant === 'blocking',
       // Only with sing-box: the address lies in the TUN /30, so queries reach the hijack rule.
       dnsAddresses: singBox && this.vpnDns !== 'off' ? [VPN_DNS_ADDRESS] : undefined
     };
@@ -483,6 +488,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       this.outbound = outbound;
     }
     this.ipv6 = args.ipv6 === 'route' || args.ipv6 === 'block' ? args.ipv6 : 'off';
+    this.variant = args.variant ?? 'none';
     const fault = args.fault;
     this.protectFault = fault === 'reject' || fault === 'timeout' || fault === 'late' || fault === 'stall' ||
       fault === 'skip' ? fault : 'none';
@@ -612,7 +618,8 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         '"download_detour":"direct"}],' : '');
     const boxConfig = `{"log":{"level":"debug","timestamp":false},${dns}` +
       `"inbounds":[{"type":"tun","tag":"tun-in","address":["172.19.0.1/30"` +
-      (this.ipv6 !== 'off' ? `,"${TUN_PREFIX6}1/126"` : '') + `],"mtu":1400,"stack":"system",` +
+      (this.ipv6 !== 'off' ? `,"${this.tunPrefix6()}1/${this.variant === 'gua' ? 64 : 126}"` : '') +
+      `],"mtu":1400,"stack":"system",` +
       `"dns_mode":"disabled"}],"outbounds":[${outbounds}],` +
       `"route":{"auto_detect_interface":true,${resolver}"rules":[${rules.join(',')}]}}`;
     const onProtect = (requestId: number, fd: number): void => {
@@ -850,11 +857,16 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     }
   }
 
+  private tunPrefix6(): string {
+    return this.variant === 'gua' ? '2001:db8:9876::' : TUN_PREFIX6;
+  }
+
   // Diagnostic: what was submitted versus what the system reports for each network after create().
   private logNetworks(config: vpnExtension.VpnConfig): void {
     const describe = (address: string, prefix: number): string => `${address}/${prefix}`;
-    hilog.error(0x0000, 'VpnNet', 'submitted ipv6Accepted=%{public}s addresses=%{public}s routes=%{public}s',
-      `${config.isIPv6Accepted === true}`,
+    hilog.error(0x0000, 'VpnNet', 'submitted variant=%{public}s ipv6Accepted=%{public}s blocking=%{public}s ' +
+      'internal=%{public}s addresses=%{public}s routes=%{public}s', this.variant, `${config.isIPv6Accepted === true}`,
+      `${config.isBlocking === true}`, `${config.isInternal === true}`,
       config.addresses.map((a: vpnExtension.LinkAddress) => describe(a.address.address, a.prefixLength)).join(','),
       (config.routes ?? []).map((r: vpnExtension.RouteInfo) =>
         describe(r.destination.address.address, r.destination.prefixLength)).join(','));

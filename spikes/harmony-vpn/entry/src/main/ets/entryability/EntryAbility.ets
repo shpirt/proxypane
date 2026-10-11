@@ -32,6 +32,10 @@ function applyEndpoint(want: Want): void {
   if (typeof ipv6 === 'string') {
     vpnProbeController.setIpv6(ipv6);
   }
+  const variant = want.parameters?.probeVariant;
+  if (typeof variant === 'string') {
+    vpnProbeController.setVariant(variant);
+  }
   const cancelAfter = want.parameters?.probeCancelAfterMs;
   if (typeof cancelAfter === 'string') {
     vpnProbeController.setCancelAfterMs(cancelAfter);

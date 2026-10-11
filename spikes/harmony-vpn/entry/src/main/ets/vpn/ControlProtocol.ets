@@ -17,6 +17,7 @@ export interface StartArgs {
   outbound?: string; // Spike only: base64 sing-box outbound, validated by the Extension.
   fault?: string;    // Spike only: protect fault injection.
   ipv6?: string;     // Spike only: 'off' (IPv4-only VPN), 'route' (one IPv6 /128 via sing-box), 'block' (::/0 rejected).
+  variant?: string;  // Spike only: one VpnConfig change for the IPv6 study (see VARIANTS).
 }
 
 export interface ControlRequest {
@@ -50,6 +51,8 @@ export interface ControlResponse {
 const METHODS: string[] = ['hello', 'snapshot', 'subscribe', 'start', 'stop', 'kill', 'stress-start', 'stress-stop',
   'slow-snapshot'];
 const FAULTS: string[] = ['none', 'reject', 'timeout', 'late', 'stall', 'skip'];
+// IPv6 study: isBlocking true, isInternal true, a global-style /64 TUN address, or ::/0 without isDefaultRoute.
+export const VARIANTS: string[] = ['none', 'blocking', 'internal', 'gua', 'nodefault'];
 
 export function isUuid(value: string | undefined): boolean {
   return typeof value === 'string' &&
@@ -96,7 +99,8 @@ function validStart(value: StartArgs | undefined): boolean {
   return !!value && typeof value === 'object' && isUuid(value.op) &&
     (value.outbound === undefined || (typeof value.outbound === 'string' && value.outbound.length <= 8192)) &&
     (value.fault === undefined || FAULTS.indexOf(value.fault) >= 0) &&
-    (value.ipv6 === undefined || value.ipv6 === 'off' || value.ipv6 === 'route' || value.ipv6 === 'block');
+    (value.ipv6 === undefined || value.ipv6 === 'off' || value.ipv6 === 'route' || value.ipv6 === 'block') &&
+    (value.variant === undefined || VARIANTS.indexOf(value.variant) >= 0);
 }
 
 // Throws on anything but a well-formed v2 request with a known method.
