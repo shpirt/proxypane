@@ -2,7 +2,7 @@
 
 ProxyPane 是面向公众发布的 HarmonyOS 原生手机代理客户端，项目标识为 `proxypane`。开发基线为 HarmonyOS 7.0 / API 26（[ADR 0006](docs/decisions/0006-baseline-and-m1-scope.md)）。支持 sing-box 与 Clash 兼容家族，后者包括 mihomo、clash-rs 等沿用 Clash 规则和控制接口的主要衍生实现。先打通 sing-box；每个安装包在编译时选择一个具体内核，通过统一接口隔离差异。
 
-仓库目前包含项目文档与 M1 技术验证探针（`spikes/`）。探针不是产品代码；验证结论与当前进度见[项目状态](docs/status.md)。
+仓库包含项目文档、正式工程骨架（`apps/harmony/`、`native/`）与 M1 技术验证探针（`spikes/`）。探针不是产品代码；验证结论与当前进度见[项目状态](docs/status.md)。
 
 ## 阅读入口
 
@@ -14,8 +14,8 @@ ProxyPane 是面向公众发布的 HarmonyOS 原生手机代理客户端，项�
 ## 当前可运行的命令
 
 ```sh
-python3 scripts/check.py
+python3 scripts/ci.py
 python3 scripts/doctor.py
 ```
 
-前者检查仓库文档与 JSON；后者只读报告开发工具可见性。它们均不构建应用，不证明 VPN 可用。探针的构建入口见 [HarmonyOS 探针](spikes/harmony-vpn/README.md)、[Go 构建探针](spikes/native-core/README.md) 与 [sing-box 构建](spikes/sing-box/README.md)。
+前者运行全部主机侧检查（仓库规则、脚本测试与 Native 主机测试）；后者只读报告开发工具可见性。它们均不构建应用，不证明 VPN 可用。正式工程位于 `apps/harmony/`，构建入口与规则见[开发流程](docs/workflow.md#检查与证据)。探针的构建入口见 [HarmonyOS 探针](spikes/harmony-vpn/README.md)、[Go 构建探针](spikes/native-core/README.md) 与 [sing-box 构建](spikes/sing-box/README.md)。

@@ -5,8 +5,13 @@ if(DEFINED PACKAGE_FIND_FILE)
     include(${PACKAGE_FIND_FILE})
 endif()
 
+# The control channel engine and its N-API glue are the product's (native/bridge/control); the probe
+# compiles the same sources instead of keeping a copy.
+set(BRIDGE_CONTROL "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../native/bridge/control")
 add_library(nativeprobe SHARED napi_init.cpp go_session.cpp vpn_fd.cpp tun_echo.cpp tun_echo_engine.cpp
-    tcp_probe.cpp tcp_probe_engine.cpp singbox_session.cpp control_server.cpp control_server_engine.cpp)
+    tcp_probe.cpp tcp_probe_engine.cpp singbox_session.cpp
+    ${BRIDGE_CONTROL}/control_server.cpp ${BRIDGE_CONTROL}/control_server_engine.cpp)
+target_include_directories(nativeprobe PRIVATE ${BRIDGE_CONTROL})
 set_target_properties(nativeprobe PROPERTIES SKIP_BUILD_RPATH TRUE)
 target_compile_features(nativeprobe PRIVATE cxx_std_17)
 target_compile_options(nativeprobe PRIVATE -Wall -Wextra)

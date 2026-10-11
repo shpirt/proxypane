@@ -53,7 +53,7 @@ connect 且关闭；析构关闭未运行 socket；拒绝连接和错误回显�
 从仓库根执行：
 
 ```sh
-python3 spikes/harmony-vpn/tests/run_control_server_engine_tests.py
+python3 native/bridge/tests/run_tests.py
 ```
 
 以真实宿主 `AF_UNIX` 连接验证内核身份、拆包/粘包、回复后服务端关闭、超长帧、连接上限、待发上限、事件投递失败计数、停止清理与无描述符泄漏，以及 uid 不符的客户端被拒。移除 uid 或长度检查的变体须在对应断言失败。宿主使用 `getpeereid`/`LOCAL_PEERPID`，目标使用 `SO_PEERCRED`；不证明目标沙箱或调度。

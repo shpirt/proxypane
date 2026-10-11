@@ -1,18 +1,42 @@
 {
   "schemaVersion": 1,
-  "status": "candidates-not-a-build-lock",
+  "status": "sing-box-pinned; other entries are candidates without a build adapter",
   "cores": [
     {
       "id": "sing-box",
       "familyId": "sing-box",
       "implementationLanguage": "go",
       "upstream": "https://github.com/SagerNet/sing-box",
-      "revision": null,
-      "version": null,
+      "revision": "c82b9b8dc92e1495968a1e0835644e4ad6fc303b",
+      "version": "v1.14.0-beta.17",
       "sourceSha256": null,
-      "patchSet": null,
+      "patchSet": [],
       "licenseReview": "pending",
-      "harmonyValidation": "pending"
+      "harmonyValidation": "m1-common-paths",
+      "build": {
+        "producer": "spikes/sing-box/build_box.py",
+        "toolchain": {
+          "ohosGoCommit": "957d11845bd3facef7ac2a1334bf77c40745ca4a",
+          "goVersion": "go1.26.7"
+        },
+        "tags": [
+          "with_clash_api",
+          "with_gvisor",
+          "with_utls"
+        ],
+        "library": "libppsingbox.so",
+        "header": "libppsingbox.h",
+        "abi": "pp-box-0",
+        "abiDeclarations": [
+          "typedef int32_t (*pp_box_protect_fn)(int32_t fd);",
+          "typedef void (*pp_box_log_fn)(int32_t level, const char *message);",
+          "extern void PpBoxSetCallbacks(pp_box_protect_fn protect, pp_box_log_fn logFn);",
+          "extern int64_t PpBoxMetric(int32_t kind);",
+          "extern int32_t PpBoxStart(int32_t tunFd, char* config, char* workDir, char* errBuf, int32_t errLen);",
+          "extern int32_t PpBoxClose(char* errBuf, int32_t errLen);"
+        ],
+        "artifactSha256": "d128cca5ea5e857085bb165fa169cae1f67cb9362f64a37502fbec7421e8c66b"
+      }
     },
     {
       "id": "mihomo",

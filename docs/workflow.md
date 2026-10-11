@@ -44,10 +44,13 @@
 ## 检查与证据
 
 ```sh
-python3 scripts/check.py
-python3 -m unittest discover scripts/tests
+python3 scripts/ci.py
 python3 scripts/doctor.py
+python3 apps/harmony/build.py --core sing-box --core-artifacts <固定构建产物目录>
 ```
+
+- `ci.py` 是本地 CI 入口，依次运行 `check.py`、`scripts/tests`、Native 桥接主机测试与 M1 探针的主机测试，每项给出 `PASS`/`FAIL`；托管 CI 待仓库位置确定后接入同一入口。
+- `apps/harmony/build.py` 构建正式工程：内核必须是 [`config/cores.json`](../config/cores.json) 中有构建适配的具体 coreId，库与头文件须符合登记的 SONAME、ABI 与固定摘要，构建后检查 HAP 只含桥接、所选内核与 C++ 运行库，且桥接只依赖所选内核。
 
 - `check.py` 检查必需文档、本地链接、换行、冲突标记、JSON 语法、任务/决策状态、被替代决策的双向链接、`done` 任务的证据链接、证据的结果词与限制标题、个人路径和状态页任务 ID。`scripts/tests` 证明这些规则能拒绝无效输入。`doctor.py` 只读报告开发环境。
 - `change_scope.py --base <已核实的基线>` 只读输出相对 merge-base 的已提交、已暂存、未暂存和未跟踪路径。

@@ -91,7 +91,7 @@ sing-box 日志经 `PlatformLogWriter` 写入 hilog（标签 `SingBox`），因�
 
 ### Native 服务端
 
-`control_server_engine.cpp` 与 `control_server.cpp`：`controlServerStart(path, ownUid, onEvent)` 启动单工作线程，事件为 `accepted/frame/closed/rejected`，经线程安全函数（非阻塞，队列 256）送达 ArkTS；`controlServerSend(client, frame)`、`controlServerClose(client, reason)` 只以 client id 操作，fd 始终由工作线程持有并关闭；`controlServerStop()` 关闭全部连接、删除端点并 join 后解析最终统计。每个客户端最多 8 帧已交给 ArkTS 尚未处理（N-API 层在回调返回后确认），达到上限即暂停读取该连接，背压经内核缓冲传到发送方；`accepted` 或 `frame` 事件无法入队时关闭该连接（`event queue full`），不保留被忽略的连接；对端挂起或出错时直接移除。上限：请求帧 16 KiB、响应帧 256 KiB、每连接待发 1 MiB、关闭冲刷 1 秒。`subscribe` 在同一 ArkTS 回合登记订阅并返回带 `seq` 的开局快照，之后事件帧（`id 0`、`ev`、`seq`、`ts`）的 `seq` 连续递增；发送被拒的订阅者被移除并由引擎关闭。ArkTS `LocalSocketServer` 路径已移除（忙循环缺陷见[控制 IPC 证据](../../docs/evidence/2026-09-30-control-ipc.md)）。探针页的完整状态同时写入 hilog 标签 `VpnStatus`，便于在小屏设备上脚本化观察。
+[`native/bridge/control/`](../../native/bridge/control/) 的 `control_server_engine.cpp` 与 `control_server.cpp`（产品与探针共用）：`controlServerStart(path, ownUid, onEvent)` 启动单工作线程，事件为 `accepted/frame/closed/rejected`，经线程安全函数（非阻塞，队列 256）送达 ArkTS；`controlServerSend(client, frame)`、`controlServerClose(client, reason)` 只以 client id 操作，fd 始终由工作线程持有并关闭；`controlServerStop()` 关闭全部连接、删除端点并 join 后解析最终统计。每个客户端最多 8 帧已交给 ArkTS 尚未处理（N-API 层在回调返回后确认），达到上限即暂停读取该连接，背压经内核缓冲传到发送方；`accepted` 或 `frame` 事件无法入队时关闭该连接（`event queue full`），不保留被忽略的连接；对端挂起或出错时直接移除。上限：请求帧 16 KiB、响应帧 256 KiB、每连接待发 1 MiB、关闭冲刷 1 秒。`subscribe` 在同一 ArkTS 回合登记订阅并返回带 `seq` 的开局快照，之后事件帧（`id 0`、`ev`、`seq`、`ts`）的 `seq` 连续递增；发送被拒的订阅者被移除并由引擎关闭。ArkTS `LocalSocketServer` 路径已移除（忙循环缺陷见[控制 IPC 证据](../../docs/evidence/2026-09-30-control-ipc.md)）。探针页的完整状态同时写入 hilog 标签 `VpnStatus`，便于在小屏设备上脚本化观察。
 
 ## VPN fd 观察
 

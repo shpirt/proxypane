@@ -133,6 +133,6 @@ IPC 的连接状态独立于上述 VPN 状态机：通道断开先标记状态�
 
 构建输入的 `core` 必须是注册表中的具体 coreId，例如 `sing-box`、`mihomo`、`clash-rs`；`clash` 仅是家族，不能作为不明确的构建实现。未知/未指定/尚无构建适配的值失败；开发顺序不构成发布时隐藏默认值。每个产物只链接选中内核，关闭非必要监听端口和动态内核加载。内核控制 API 默认不监听网络；若某内核必须经本机 HTTP 控制器，须验证回环绑定、鉴权、端口生命周期与关闭清理，不暴露给局域网。未来 Hvigor/CMake 实现须检查包内容与符号，不只检查界面显示名称。
 
-[候选内核清单](../config/cores.json) 当前不是构建锁。各实现接入时固定上游 tag + commit、源码校验和、依赖锁、补丁、相应语言/SDK/Native 工具链及编译选项；发布构建不接受 null 或浮动分支。产物记录 appVersion、familyId、coreId、coreVersion、coreRevision、bridgeAbiVersion、configSchemaVersion、兼容矩阵版本、SDK 版本和源码版本，分别命名与生成 SBOM。
+[内核注册表](../config/cores.json) 中 sing-box 已固定构建输入（上游提交、工具链、构建标签、ABI 声明与产物摘要），由 [`apps/harmony/build.py`](../apps/harmony/build.py) 校验；mihomo、clash-rs 仍为候选、无构建适配，选择即失败。各实现接入时固定上游 tag + commit、源码校验和、依赖锁、补丁、相应语言/SDK/Native 工具链及编译选项；发布构建不接受 null 或浮动分支。产物记录 appVersion、familyId、coreId、coreVersion、coreRevision、bridgeAbiVersion、configSchemaVersion、兼容矩阵版本、SDK 版本和源码版本，分别命名与生成 SBOM。
 
 同一产品可构建多个内核变体，每包恰含一个具体实现；独立包名并行安装、商店允许哪些变体、签名升级与数据迁移由发布渠道决策决定。跨内核升级必须按目标内核与版本重新校验原配置，规则见 [ADR 0003](decisions/0003-clash-family-compatibility.md)。
