@@ -31,7 +31,8 @@ RESTRICTIONS = (
     ("sspl", r"Server Side Public License"),
     ("busl", r"Business Source License"),
 )
-# The MPL text names the GPL family as possible "Secondary Licenses", so it is decided first.
+# The MPL text names the GPL family as possible "Secondary Licenses"; such mentions are not GPL grants.
+GPL_MENTION = r"General Public License|\bA?GPL(v?\d)?\b"
 MPL = r"Mozilla Public License,? (version|Version) 2\.0"
 # Full license texts: on their own they grant only that version ("-only").
 FULL_TEXTS = (
@@ -147,7 +148,8 @@ def identify(text):
     """SPDX id of one license file, or a non-compatible LicenseRef/NOASSERTION that fails the gate.
 
     Every family that matches is collected; a file matching several becomes an AND-expression that
-    passes only if each part does. A file with an extra restriction never passes.
+    passes only if each part does. A file with an extra restriction, or a GPL reference that is not a
+    recognized notice or text, never passes. This is a cross-check: the gate is the reviewed list.
     """
     flat = re.sub(r"\s+", " ", text)
 
@@ -157,8 +159,7 @@ def identify(text):
     restricted = [name for name, pattern in RESTRICTIONS if has(pattern)]
     if restricted:
         return f"LicenseRef-restricted-{restricted[0]}"
-    if has(MPL):
-        return "MPL-2.0"
+    mpl = has(MPL)
     appendix = re.search(APPENDIX, flat, re.IGNORECASE)
     notices_text = flat[:appendix.start()] if appendix else flat
     found = set()
@@ -170,6 +171,11 @@ def identify(text):
             found.discard(f"{family}-only")
             found.add(f"{family}-or-later")
     found.update(spdx for spdx, pattern in PERMISSIVE if has(pattern))
+    if mpl:
+        found.add("MPL-2.0")
+    elif not any(spdx.startswith(("GPL", "LGPL", "AGPL")) for spdx in found) and has(GPL_MENTION):
+        # A GPL reference that is neither a recognized notice nor a full text ("GPL version 2 only").
+        return "LicenseRef-unrecognized-gpl"
     for kept, dropped in SUPERSEDES:
         if kept in found:
             found.discard(dropped)
@@ -223,8 +229,28 @@ def created():
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def build_document(core_id, core_entry, library, cache):
-    """Build the SPDX document for the app, its core and every Go module the core embeds."""
+def load_reviews(path):
+    """Reviewed licenses keyed by (module, version); see config/license-review.json."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("schemaVersion") != 1 or not isinstance(data.get("modules"), list):
+        raise SbomError(f"{path.name}: unsupported schemaVersion or no modules list")
+    reviews = {}
+    for entry in data["modules"]:
+        key = (entry.get("module"), entry.get("version"))
+        if key in reviews or not all(isinstance(entry.get(field), str) and entry[field] for field in
+                                     ("module", "version", "goSum", "licenseFile", "licenseSha256", "license")):
+            raise SbomError(f"{path.name}: invalid or duplicate entry for {key[0]}@{key[1]}")
+        reviews[key] = entry
+    return reviews
+
+
+def build_document(core_id, core_entry, library, cache, reviews):
+    """Build the SPDX document for the app, its core and every Go module the core embeds.
+
+    A module passes only when the reviewed list holds an entry with the same version, go.sum hash
+    and license file, the classifier agrees with the reviewed license, and that license is
+    GPL-compatible. GPL-3.0-only and LGPL-*-only parts are accepted: combined with this
+    GPL-3.0-or-later app they are distributed under GPL-3.0."""
     go_version, main, deps = go_buildinfo(library)
     packages = [{
         "SPDXID": "SPDXRef-proxypane", "name": "ProxyPane native bridge", "versionInfo": "development",
@@ -253,8 +279,19 @@ def build_document(core_id, core_entry, library, cache):
         if version == "(devel)":
             problems.append(f"{path}: local module without a version")
             continue
+        if not checksum:
+            problems.append(f"{path}@{version}: no go.sum hash in the build info, cache cannot be verified")
+            continue
         spdx, file_name, digest = module_license(cache, path, version, checksum)
-        if not compatible(spdx):
+        review = reviews.get((path, version))
+        if review is None:
+            problems.append(f"{path}@{version}: not reviewed (classified {spdx}); read its license and add it to "
+                            "config/license-review.json")
+        elif (review["goSum"], review["licenseFile"], review["licenseSha256"]) != (checksum, file_name, digest):
+            problems.append(f"{path}@{version}: module or license file differs from the reviewed one")
+        elif review["license"] != spdx:
+            problems.append(f"{path}@{version}: classified {spdx}, reviewed as {review['license']}")
+        elif not compatible(spdx):
             problems.append(f"{path}@{version}: {spdx}")
         package = {"SPDXID": f"SPDXRef-go-{index}", "name": path, "versionInfo": version,
                    "downloadLocation": f"https://proxy.golang.org/{escape_module(path)}/@v/{escape_module(version)}.zip",
@@ -289,8 +326,9 @@ def main(argv=None):
     try:
         if entry is None:
             raise SbomError(f"unknown core {args.core!r}")
-        document, problems = build_document(args.core, entry, args.library.read_bytes(), args.module_cache)
-    except (SbomError, OSError, UnicodeDecodeError) as error:
+        reviews = load_reviews(Path(__file__).resolve().parents[2] / "config/license-review.json")
+        document, problems = build_document(args.core, entry, args.library.read_bytes(), args.module_cache, reviews)
+    except (SbomError, OSError, UnicodeDecodeError, ValueError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
     args.output.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")

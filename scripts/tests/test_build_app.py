@@ -245,6 +245,7 @@ class Main(unittest.TestCase):
         module.mkdir(parents=True)
         (module / "LICENSE").write_text(MIT)
         checksum = sbom.module_hash(module, "example.com/m@v1.0.0")
+        self.review(module, checksum)
         self.core = make_elf("libppsingbox.so", exports=EXPORTS, payload=buildinfo(
             ["path\tcommand-line-arguments", f"dep\texample.com/m\tv1.0.0\t{checksum}"]))
         self.artifacts = base / "artifacts"
@@ -270,6 +271,14 @@ class Main(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.addCleanup(self.directory.cleanup)
+
+    def review(self, module, checksum):
+        spdx, name, digest = sbom.module_license(self.cache, "example.com/m", "v1.0.0", checksum)
+        path = Path(self.directory.name) / "root/config/license-review.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"schemaVersion": 1, "modules": [
+            {"module": "example.com/m", "version": "v1.0.0", "goSum": checksum, "licenseFile": name,
+             "licenseSha256": digest, "license": spdx}]}))
 
     def fake_cli(self, command, **_):
         if "--modules" in command:
@@ -322,6 +331,7 @@ class Main(unittest.TestCase):
         module = self.cache / "example.com/m@v1.0.0"
         (module / "LICENSE").write_text(GPL2_ONLY)
         checksum = sbom.module_hash(module, "example.com/m@v1.0.0")  # consistent cache: only the license is wrong
+        self.review(module, checksum)  # even a reviewed entry cannot pass an incompatible license
         core = make_elf("libppsingbox.so", exports=EXPORTS, payload=buildinfo(
             ["path\tcommand-line-arguments", f"dep\texample.com/m\tv1.0.0\t{checksum}"]))
         (self.artifacts / "libppsingbox.so").write_bytes(core)

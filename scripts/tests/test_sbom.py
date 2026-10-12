@@ -1,6 +1,7 @@
 """apps/harmony/sbom.py must read Go build info and refuse unidentified or GPL-incompatible licenses."""
 
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -66,6 +67,11 @@ class BuildInfo(unittest.TestCase):
         with self.assertRaises(sbom.SbomError):
             sbom.go_buildinfo(bytes(data))
 
+    def test_unaligned_block_is_not_accepted(self):
+        data = binary(["path\tx"])
+        with self.assertRaises(sbom.SbomError):
+            sbom.go_buildinfo(b"\0" * 3 + data[16:])  # the only complete block is not 16-byte aligned
+
     def test_requires_one_aligned_block(self):
         data = binary(["path\tx"])
         with self.assertRaises(sbom.SbomError):  # a second complete block
@@ -94,6 +100,12 @@ class Licenses(unittest.TestCase):
         self.assertEqual(sbom.identify(GPL2_NOTICE + " " + GPL2_TEXT), "GPL-2.0-or-later")
         self.assertEqual(sbom.identify("All rights reserved."), "NOASSERTION")
         self.assertEqual(sbom.identify(" ".join((APACHE, BSD3, MIT))), "Apache-2.0 AND BSD-3-Clause AND MIT")
+
+    def test_identify_rereview_cases(self):
+        self.assertEqual(sbom.identify(MIT + " This module may be used under the GPL version 2 only."),
+                         "LicenseRef-unrecognized-gpl")
+        self.assertEqual(sbom.identify(MPL + " " + GPL2_TEXT), "GPL-2.0-only AND MPL-2.0")
+        self.assertEqual(sbom.identify(MPL), "MPL-2.0")  # Its Secondary License paragraph is not a GPL grant.
 
     def test_gate_rejects_reviewed_bypasses(self):
         cases = {
@@ -125,10 +137,13 @@ class Licenses(unittest.TestCase):
             with self.assertRaisesRegex(sbom.SbomError, "go.sum hash"):
                 sbom.module_license(Path(directory), "example.com/m", "v1.0.0", checksum)
 
-    def document(self, licenses, extra_lines=()):
+    def document(self, licenses, extra_lines=(), review=None, edit_after_review=None):
+        """Modules m0.. with the given license texts, all reviewed as classified unless `review`
+        (index -> fields) overrides an entry or None removes it."""
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory)
             lines = ["path\tcommand-line-arguments", "dep\texample.com/core\t(devel)\t"]
+            reviews = {}
             for index, text in enumerate(licenses):
                 module = cache / f"example.com/m{index}@v1.0.0"
                 module.mkdir(parents=True)
@@ -136,7 +151,13 @@ class Licenses(unittest.TestCase):
                     (module / "LICENSE").write_text(text)
                 checksum = sbom.module_hash(module, f"example.com/m{index}@v1.0.0")
                 lines.append(f"dep\texample.com/m{index}\tv1.0.0\t{checksum}")
-            return sbom.build_document("sing-box", CORE, binary(lines + list(extra_lines)), cache)
+                spdx, name, digest = sbom.module_license(cache, f"example.com/m{index}", "v1.0.0", checksum)
+                entry = {"module": f"example.com/m{index}", "version": "v1.0.0", "goSum": checksum,
+                         "licenseFile": name, "licenseSha256": digest, "license": spdx}
+                override = (review or {}).get(index, {})
+                if override is not None:
+                    reviews[(entry["module"], "v1.0.0")] = {**entry, **override}
+            return sbom.build_document("sing-box", CORE, binary(lines + list(extra_lines)), cache, reviews)
 
     def test_compatible_licenses_pass(self):
         document, problems = self.document([MIT, GPL_NOTICE, MPL])
@@ -164,7 +185,41 @@ class Licenses(unittest.TestCase):
     def test_missing_module_in_cache_fails(self):
         with tempfile.TemporaryDirectory() as directory, self.assertRaises(sbom.SbomError):
             sbom.build_document("sing-box", CORE, binary(["path\tx", "dep\texample.com/gone\tv1.0.0\th1:x"]),
-                                Path(directory))
+                                Path(directory), {})
+
+    def test_review_gate(self):
+        _, problems = self.document([MIT, MIT], review={1: None})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("not reviewed", problems[0])
+        _, problems = self.document([MIT], review={0: {"licenseSha256": "0" * 64}})
+        self.assertIn("differs from the reviewed one", problems[0])
+        _, problems = self.document([MIT], review={0: {"license": "Apache-2.0"}})
+        self.assertIn("reviewed as Apache-2.0", problems[0])
+        # Reviewed wording the classifier cannot see (free-text restrictions) needs no phrase list:
+        # a reviewed entry is only valid for the exact license file that was read.
+        _, problems = self.document([MIT + " For non-commercial purposes only."], review={0: {"licenseSha256": "1" * 64}})
+        self.assertEqual(len(problems), 1)
+
+    def test_missing_go_sum_fails(self):
+        _, problems = self.document([MIT], ["dep\texample.com/nosum\tv1.0.0\t"])
+        self.assertTrue(any("no go.sum hash" in problem for problem in problems))
+
+    def test_load_reviews_validates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "license-review.json"
+            entry = {"module": "a", "version": "v1", "goSum": "h1:x", "licenseFile": "LICENSE", "licenseSha256": "0",
+                     "license": "MIT"}
+            for data in ({"schemaVersion": 2, "modules": []}, {"schemaVersion": 1, "modules": [entry, entry]},
+                         {"schemaVersion": 1, "modules": [{**entry, "license": ""}]}):
+                path.write_text(json.dumps(data))
+                with self.assertRaises(sbom.SbomError):
+                    sbom.load_reviews(path)
+            path.write_text(json.dumps({"schemaVersion": 1, "modules": [entry]}))
+            self.assertIn(("a", "v1"), sbom.load_reviews(path))
+
+    def test_repository_review_list_is_valid(self):
+        reviews = sbom.load_reviews(ROOT / "config" / "license-review.json")
+        self.assertTrue(all(sbom.compatible(entry["license"]) for entry in reviews.values()))
 
 
 if __name__ == "__main__":

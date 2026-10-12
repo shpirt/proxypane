@@ -7,7 +7,7 @@ its header must carry the ABI declarations outside comments, and (unless --allow
 marks the result UNPINNED and not releasable) its SHA-256 must equal the pinned artifact. The built
 HAP may contain only the bridge, the selected core library and the C++ runtime; the bridge must
 depend on the selected core and on no other registered core and must not embed a Go runtime, and the
-packaged (stripped) core must map exactly the input's contents and keep its exports. Every full build writes
+packaged (stripped) core must map exactly the input's contents. Every full build writes
 an SPDX inventory of the packaged core (sbom.py) next to the HAP and fails if any dependency license
 is unidentified or GPL-incompatible. On any failure after building, the HAP and SBOM are deleted.
 """
@@ -233,7 +233,8 @@ def validate_artifacts(build, directory, allow_unpinned):
 
 def check_package(hap, registry, core_id, build, input_library):
     """Check the HAP's native library inventory, the bridge's dependencies, and that the packaged
-    (stripped) core is the input build: same mapped contents and the declared exports."""
+    (stripped) core is the input build: the same mapped contents, which include .dynsym, so the
+    exports validated on the input are the packaged exports."""
     with zipfile.ZipFile(hap) as package:
         libraries = sorted(name for name in package.namelist() if name.endswith(".so"))
         expected = sorted(LIBS + name for name in (BRIDGE, build["library"], RUNTIME))
@@ -246,9 +247,6 @@ def check_package(hap, registry, core_id, build, input_library):
         raise BuildError(f"{BRIDGE} embeds a Go runtime; a core may only be linked dynamically")
     if load_digest(packaged) != load_digest(input_library):
         raise BuildError(f"packaged {build['library']} is not the input build (mapped contents differ)")
-    unexported = sorted(set(declared_functions(build["abiDeclarations"])) - elf_exports(packaged))
-    if unexported:
-        raise BuildError(f"packaged {build['library']} does not export {', '.join(unexported)}")
     others = {entry["build"]["library"] for entry in registry["cores"]
               if entry["id"] != core_id and entry.get("build")}
     if build["library"] not in needed:
@@ -302,7 +300,8 @@ def main(argv=None):
         libraries, needed = check_package(HAP, registry, args.core, build, payloads[build["library"]])
         with zipfile.ZipFile(HAP) as package:
             packaged_core = package.read(LIBS + build["library"])
-        document, problems = sbom.build_document(args.core, core, packaged_core, args.module_cache)
+        reviews = sbom.load_reviews(ROOT / "config" / "license-review.json")
+        document, problems = sbom.build_document(args.core, core, packaged_core, args.module_cache, reviews)
         sbom_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         if problems:
             raise BuildError(f"SBOM: {len(problems)} dependency license problem(s): {'; '.join(problems)}")
