@@ -1,6 +1,6 @@
 # M2-002：会话协调器与平台契约
 
-- 状态：in_progress（会话协调、资源驱动与 HarmonyOS 平台封装；Native 适配待接入）
+- 状态：in_progress（会话协调、资源驱动、HarmonyOS 平台封装与 Native 会话所有者；配置派生、控制协议与设备回归待完成）
 - 负责人：会话与平台集成负责人
 - 依赖：M1-001/002/004 的技术结论；M2-001 正式工程基线与签名装机证据
 - 关联：[架构](../architecture.md#会话与事件)、[控制通道 v2](../decisions/0007-control-channel-v2.md)、[M1 Go 条件](../reviews/2026-10-11-m1-go-review.md#进入-m2-的条件)、[路线图完整范围](../roadmap.md#首批任务)
@@ -21,7 +21,8 @@
 - [x] 主机验证取消通知、启动截止时间及超时后的晚到结果；超时不能提前放开新启动。
 - [x] 本地 HAR 接入及隔离 ArkTS 消费夹具构建；正式 UI 尚不使用协调器。
 - [x] 资源驱动的获取/保护/逆序清理、HarmonyOS 平台封装及主机故障测试；隔离 ArkTS 消费构建。
-- [ ] sing-box Native 启停适配、配置派生和真实资源释放验证。
+- [x] Native 会话所有者：每进程一次会话、保护派发与回调排空、环境退出不关闭已交出副本、终态后结束 Extension；主机与隔离 ArkTS 构建验证（独立复核与真机见下方切片）。
+- [ ] sing-box 配置派生、真实 TUN 启停与资源释放的真机验证。
 - [ ] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁。
 - [ ] C1–C4、C10 的设备与故障回归，逐项记录实际范围。
 
@@ -148,8 +149,37 @@ python3 native/cores/sing-box/tests/run_tests.py --go <固定Go工具链>/bin/go
 | 独立复核与失败对照 | `PASS` | 快照 SHA-256 `440a8933a9e44fc308d5851a3d47931dd09865f51df32bcc5853108056c1f7db`；独立编译运行，提前关闭副本和复用 ID 突变均被拒绝；额外 1000 次 Deliver/Settle/Close 竞争及派发后失败配合 AddressSanitizer/UndefinedBehaviorSanitizer 无报告，无阻断代码问题 |
 | 正式 Node-API 和环境退出 | `NOT RUN` | 接入受[平台契约缺口](../research/platform-feasibility.md#m2-环境退出与在途保护的契约缺口)阻断；没有把 Drained 当作环境退出可安全释放的证据 |
 
+## Native 会话所有者切片
+
+基线 `896a514`。依据[进程边界实验](../evidence/2026-10-11-process-boundary.md)，`native/bridge/session/session_owner.*` 为每个 Extension 进程提供唯一的会话所有者，`session_napi.*` 注册 `sessionStart/Cancel/Stop/Drain/Settle/Snapshot` 与环境清理钩子；约定只在[架构](../architecture.md#平台回调与资源所有权)维护。内核接缝 `core_adapter.h` 新增 `PpCoreSetCallbacks/PpCoreStart/PpCoreClose`，由 sing-box 适配映射到 pp-box-1，桥接不按内核分支；内核日志经 hilog 以私有格式输出。保护队列新增有界 `WaitDrained` 与诊断用 `HeldDuplicates`。`NativeCoreResource` 以注入的绑定实现 CoreResource（取消时调用 `sessionCancel`，start 等待 Native 启动返回）；`ExtensionSession` 只接受进程内第一个操作，释放结算后经 `HarmonyExtensionExit`（`stopVpnExtensionAbility`）结束 Extension。尚未接入 VpnExtensionAbility、UI、控制协议或配置派生。
+
+```sh
+python3 native/bridge/tests/run_session_tests.py --node <DevEco工具目录>/node/bin/node --tsc <TypeScript>/lib/tsc.js
+python3 tests/session/run_tests.py --node <同上> --tsc <同上>
+python3 native/bridge/tests/run_tests.py
+```
+
+| 检查 | 结果 | 范围 |
+| --- | --- | --- |
+| Native 会话主机场景 | `PASS` | 真实桥接源码（含 sing-box `core_adapter.cpp`）用 Node v24.14.1 的 Node-API 头文件构建为插件，链接按 `config/cores.json` pp-box-1 声明编译、模拟 Go owner 不确定语义的假内核共享库；10 个场景各在独立进程运行：第二次启动被拒且干净停止后仍拒绝；无效输入不占用进程；启动失败、不确定启动/关闭后持续失败；停止在保护期限前唤醒等待中的拨号；排空在未结算副本期间不完成（超时 `callbacks_pending` 可重试）并等待派发器 finalize；取消唤醒启动中的拨号；worker 环境在平台调用未结算时退出：钩子运行并锁定，副本在拨号超时后仍打开，新拨号立即失败，排空不宣称完成；未启动会话的环境退出也锁定进程。连续 5 次通过 |
+| VPN 模块在真实插件上的集成 | `PASS` | 编译后的 ExtensionSession→ResourceSessionDriver→NativeCoreResource 3 个场景：平台收到副本而非拨号 fd、平台拒绝使拨号失败、释放顺序、终态快照后才结束 Extension；不确定内核时 Failed、不销毁平台 VPN 且仍结束 Extension；启动中取消在平台结算前保留副本 |
+| TypeScript 单元测试 | `PASS` | [extension.test.cjs](../../tests/session/extension.test.cjs)：操作上限、停止超时期间不结束、失败释放也结束且只请求一次、结束失败可见；NativeCoreResource 回执映射、取消唤醒、等待 Native 启动；HarmonyExtensionExit 传入自身 Want |
+| 保护队列回归 | `PASS` | 新增 `WaitDrained`/`HeldDuplicates` 断言及工作线程退出唤醒等待者 |
+| 失败对照 | `PASS` | 临时副本中 14 个突变均因行为断言被拒绝：放行第二次启动、干净释放清除锁定、钩子释放已交出副本、钩子不锁定、排空不等队列、排空不等 finalize、停止不关闭保护入口、不确定清理报告成功、宿主接受其它操作、宿主不结束 Extension、释放结算前结束、NativeCoreResource 不等待 Native 启动、取消不唤醒、队列工作线程退出不唤醒等待者 |
+| 本地 CI | `PASS` | 合并 `origin/main` 后 `scripts/ci.py` 8/8，含新增 Native 会话套件 |
+| 正式构建与包检查 | `PASS` | `apps/harmony/build.py --core sing-box`（固定库 `337d9750…`）：单内核包检查与 67 包 SBOM；桥接新增依赖系统库 `libhilog_ndk.z.so`（不入包）。`devecocli build --modules vpn entry` 通过；最终未签名 HAP SHA-256 `19b256105f6e2cb6bf6725954ab077ad82a854bb9820ea0abb7140257e1c2b1d`，未安装 |
+| 隔离 ArkTS 消费构建 | `PASS` | `prepare_compile.py --output build/session-native-compile` 后 `devecocli build --modules entry --build-mode debug`：以 `libproxypane.so` 声明实现 `NativeSessionBinding`，并以 API 26 类型编译 `HarmonyExtensionExit`；仅编译 |
+| 独立复核 | `NOT RUN` | 已请求，结果待记录 |
+| 真机 | `NOT RUN` | 尚无 VpnExtensionAbility 接入；不将主机结果当作设备证据 |
+
+### 限制
+
+- Node 不是 ArkTS 运行时：线程安全函数在环境退出时的 finalize、清理钩子与 async work 的调度只在 Node 语义下验证。若 ArkTS 在不调用 finalize 且钩子未运行的情况下释放线程安全函数，派发入口无法得知；当前依据仍是 UI 停止路径以进程终止为边界。
+- 假内核只模拟 Go owner 的所有权语义，不证明真实 sing-box 的启动、关闭或 TUN 释放。
+- 配置上限 1 MiB、工作目录 1 KiB、排空每步 5 秒为本切片选定值，未经设备数据校准。
+
 ## 限制与下一步
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
-- 下一步：[进程边界实验](../evidence/2026-10-11-process-boundary.md)表明 UI 停止路径以进程终止为边界。据此接入 Native 启停与回调排空：每个 Extension 进程最多承载一次会话；环境退出路径不关闭已交出的副本，并阻止进程内再启动。其余结束途径的进程边界列入设备回归。配置到 TunnelPlan 的校验/派生、控制协议接入和真实 VPN 回归仍未完成。
+- 下一步：完成 Native 会话所有者切片的独立复核；然后实现配置到 TunnelPlan 与内核配置的校验/派生、VpnExtensionAbility 组装与控制协议接入，再做真实 VPN 与其它结束途径（系统关闭、抢占、低内存、崩溃）的设备回归。

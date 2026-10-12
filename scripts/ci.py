@@ -2,9 +2,10 @@
 """Local CI entry: every host-side check, in order, with one PASS/FAIL/NOT RUN line each.
 
 Covers repository rules, script tests, native host tests (bridge and M1 probe) and, when their
-toolchains are given, the session coordinator tests (PP_NODE + PP_TSC: Node and TypeScript's
-tsc.js) and the sing-box session owner tests (PP_GO: a Go toolchain). A suite whose tools are
-not given is reported NOT RUN; with PP_CI_STRICT=1 (hosted CI) that counts as a failure.
+toolchains are given, the session coordinator tests and the native session tests (PP_NODE +
+PP_TSC: Node with its Node-API headers, and TypeScript's tsc.js) and the sing-box session owner
+tests (PP_GO: a Go toolchain). A suite whose tools are not given is reported NOT RUN; with
+PP_CI_STRICT=1 (hosted CI) that counts as a failure.
 It does not build the HarmonyOS app (apps/harmony/build.py) and proves nothing about devices.
 """
 
@@ -22,6 +23,9 @@ CHECKS = (
     ("probe TUN engine host tests", [sys.executable, "spikes/harmony-vpn/tests/run_tun_echo_engine_tests.py"], ()),
     ("session coordinator tests",
      [sys.executable, "tests/session/run_tests.py", "--node", "{PP_NODE}", "--tsc", "{PP_TSC}"], ("PP_NODE", "PP_TSC")),
+    ("native session tests",
+     [sys.executable, "native/bridge/tests/run_session_tests.py", "--node", "{PP_NODE}", "--tsc", "{PP_TSC}"],
+     ("PP_NODE", "PP_TSC")),
     ("sing-box session owner tests",
      [sys.executable, "native/cores/sing-box/tests/run_tests.py", "--go", "{PP_GO}"], ("PP_GO",)),
 )

@@ -1,0 +1,297 @@
+// Node-API surface of the process's single core session (SessionOwner). Protection requests reach
+// the ArkTS thread through one thread-safe function; start, stop and drain block on worker threads.
+#include "session_napi.h"
+#include "session_owner.h"
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <new>
+#include <string>
+#if defined(__OHOS__)
+#include "hilog/log.h"
+#endif
+
+namespace {
+using proxypane::SessionOwner;
+constexpr auto kDrainBound = std::chrono::seconds(5);
+constexpr size_t kMaxConfig = 1024 * 1024, kMaxWorkDir = 1024;
+
+void LogFromCore(int32_t level, const char *message)
+{
+#if defined(__OHOS__)
+    const LogLevel mapped = level == kPpLogError ? LOG_ERROR : level == kPpLogWarn ? LOG_WARN : LOG_INFO;
+    OH_LOG_Print(LOG_APP, mapped, 0x0D01, "ProxyPaneCore", "%{private}s", message);
+#else
+    (void)level;
+    (void)message;
+#endif
+}
+
+class TsfnDispatcher final : public proxypane::Dispatcher {
+public:
+    void SetFunction(napi_threadsafe_function function) { function_ = function; }
+    bool Dispatch(uint32_t id) override
+    {
+        // Held across the call: the finalizer takes this lock before the runtime frees the function.
+        std::lock_guard<std::mutex> lock(mutex_);
+        return Open() && napi_call_threadsafe_function(function_, reinterpret_cast<void *>(static_cast<uintptr_t>(id)),
+                                                       napi_tsfn_nonblocking) == napi_ok;
+    }
+    void Close() override
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        orphaned_ = true;
+    }
+    void Release() override
+    {
+        napi_threadsafe_function function = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (Open()) function = function_;
+            released_ = true;
+        }
+        // A finalized or orphaned function belongs to the runtime; touching it could be a use after free.
+        if (function) napi_release_threadsafe_function(function, napi_tsfn_release);
+    }
+    void Finalized()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        finalized_ = true;
+    }
+private:
+    bool Open() const { return function_ && !released_ && !finalized_ && !orphaned_; }
+    std::mutex mutex_;
+    napi_threadsafe_function function_ = nullptr;
+    bool released_ = false, finalized_ = false, orphaned_ = false;
+};
+
+void FinalizeDispatcher(napi_env, void *data, void *)
+{
+    static_cast<TsfnDispatcher *>(data)->Finalized();
+    SessionOwner::Process().DispatcherFinalized();
+}
+
+// ArkTS thread: onProtect(id, duplicate). env is null while the runtime discards queued items; the
+// request then ends at its worker deadline or on Cancel/Stop without a platform call.
+void CallProtect(napi_env env, napi_value callback, void *, void *data)
+{
+    const uint32_t id = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(data));
+    if (env == nullptr || callback == nullptr) return;
+    auto &owner = SessionOwner::Process();
+    const int duplicate = owner.Deliver(id);
+    if (duplicate < 0) return; // Expired, cancelled or already delivered: no platform call.
+    napi_value args[2] = {nullptr, nullptr}, undefined = nullptr;
+    if (napi_get_undefined(env, &undefined) != napi_ok || napi_create_uint32(env, id, &args[0]) != napi_ok ||
+        napi_create_int32(env, duplicate, &args[1]) != napi_ok) {
+        owner.Settle(id, false); // JS never saw the duplicate, so no platform call can use it.
+        return;
+    }
+    if (napi_call_function(env, undefined, callback, 2, args, nullptr) != napi_ok) {
+        // JS may have started the platform call before failing: the duplicate stays owned (until
+        // process exit at worst) rather than risk closing a descriptor the platform still uses.
+        owner.RecordCallFailure();
+    }
+}
+
+napi_value Throw(napi_env env, const char *code, const std::string &message)
+{
+    napi_throw_error(env, code, message.c_str());
+    return nullptr;
+}
+napi_value Undefined(napi_env env)
+{
+    napi_value value = nullptr;
+    napi_get_undefined(env, &value);
+    return value;
+}
+bool ReadString(napi_env env, napi_value value, std::string &out, size_t maximum)
+{
+    size_t size = 0;
+    if (napi_get_value_string_utf8(env, value, nullptr, 0, &size) != napi_ok || size == 0 || size > maximum) return false;
+    out.resize(size + 1);
+    if (napi_get_value_string_utf8(env, value, &out[0], out.size(), &size) != napi_ok) return false;
+    out.resize(size);
+    return std::memchr(out.data(), 0, out.size()) == nullptr;
+}
+bool ReadInteger(napi_env env, napi_value value, double minimum, double maximum, double &out)
+{
+    return napi_get_value_double(env, value, &out) == napi_ok && std::isfinite(out) && std::trunc(out) == out &&
+           out >= minimum && out <= maximum;
+}
+
+// One blocking owner call on a worker thread, settled as a promise on the ArkTS thread.
+struct Work {
+    enum class Kind { Start, Stop, Drain };
+    explicit Work(Kind value) : kind(value) {}
+    const Kind kind;
+    napi_async_work work = nullptr;
+    napi_deferred deferred = nullptr;
+    int32_t tunFd = -1;
+    std::string config, workDir;
+    bool executed = false;
+    SessionOwner::Result result{false, "not_run", ""};
+};
+
+void Execute(napi_env, void *data)
+{
+    auto *work = static_cast<Work *>(data);
+    auto &owner = SessionOwner::Process();
+    work->executed = true;
+    switch (work->kind) {
+        case Work::Kind::Start:
+            work->result = owner.RunStart(work->tunFd, std::move(work->config), std::move(work->workDir), LogFromCore);
+            break;
+        case Work::Kind::Stop: work->result = owner.Stop(); break;
+        default: work->result = owner.Drain(kDrainBound); break;
+    }
+}
+void Complete(napi_env env, napi_status, void *data)
+{
+    std::unique_ptr<Work> work(static_cast<Work *>(data));
+    // A start that never ran leaves the claimed session failed, never Starting.
+    if (!work->executed && work->kind == Work::Kind::Start) SessionOwner::Process().AbortStart("start_not_run");
+    if (env == nullptr) return;
+    napi_delete_async_work(env, work->work);
+    if (work->executed && work->result.ok) {
+        napi_resolve_deferred(env, work->deferred, Undefined(env));
+        return;
+    }
+    napi_value code = nullptr, message = nullptr, error = nullptr;
+    const std::string text = work->result.detail.empty() ? work->result.code : work->result.detail;
+    if (napi_create_string_utf8(env, work->result.code, NAPI_AUTO_LENGTH, &code) != napi_ok ||
+        napi_create_string_utf8(env, text.c_str(), text.size(), &message) != napi_ok ||
+        napi_create_error(env, code, message, &error) != napi_ok) {
+        error = Undefined(env);
+    }
+    napi_reject_deferred(env, work->deferred, error);
+}
+// Queues the work or returns nullptr with an exception pending; the caller keeps ownership on failure.
+napi_value Queue(napi_env env, Work *work, const char *name)
+{
+    napi_value resource = nullptr, promise = nullptr;
+    if (napi_create_string_utf8(env, name, NAPI_AUTO_LENGTH, &resource) != napi_ok ||
+        napi_create_async_work(env, nullptr, resource, Execute, Complete, work, &work->work) != napi_ok)
+        return Throw(env, "work_unavailable", "Cannot create session work");
+    if (napi_create_promise(env, &work->deferred, &promise) != napi_ok || napi_queue_async_work(env, work->work) != napi_ok) {
+        napi_delete_async_work(env, work->work);
+        return Throw(env, "work_unavailable", "Cannot queue session work");
+    }
+    return promise;
+}
+
+// sessionStart(tunFd, config, workDir, onProtect): Promise<void>. Validation precedes the claim, so
+// invalid input never consumes the process; every later failure leaves the claim latched.
+napi_value Start(napi_env env, napi_callback_info info)
+{
+    size_t argc = 5;
+    napi_value args[5];
+    double fd = 0;
+    napi_valuetype type = napi_undefined;
+    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::Start));
+    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 4 ||
+        !ReadInteger(env, args[0], 0, INT32_MAX, fd) || !ReadString(env, args[1], work->config, kMaxConfig) ||
+        !ReadString(env, args[2], work->workDir, kMaxWorkDir) || napi_typeof(env, args[3], &type) != napi_ok ||
+        type != napi_function)
+        return Throw(env, "invalid_argument", "Expected a borrowed TUN fd, config JSON, work directory and protect callback");
+    work->tunFd = static_cast<int32_t>(fd);
+    auto &owner = SessionOwner::Process();
+    const SessionOwner::Result claim = owner.Claim();
+    if (!claim.ok) return Throw(env, claim.code, claim.detail);
+    std::shared_ptr<TsfnDispatcher> dispatcher(new (std::nothrow) TsfnDispatcher);
+    napi_value name = nullptr;
+    napi_threadsafe_function function = nullptr;
+    if (!dispatcher || napi_create_string_utf8(env, "ProxyPaneProtect", NAPI_AUTO_LENGTH, &name) != napi_ok ||
+        napi_create_threadsafe_function(env, args[3], nullptr, name, 0, 1, dispatcher.get(), FinalizeDispatcher,
+                                        nullptr, CallProtect, &function) != napi_ok) {
+        owner.AbortStart("dispatcher_unavailable");
+        return Throw(env, "dispatcher_unavailable", "Cannot create the protection dispatcher");
+    }
+    dispatcher->SetFunction(function);
+    owner.Attach(dispatcher, env);
+    napi_value promise = Queue(env, work.get(), "ProxyPaneSessionStart");
+    if (!promise) {
+        owner.AbortStart("work_unavailable");
+        return nullptr;
+    }
+    work.release();
+    return promise;
+}
+napi_value QueueOwnerCall(napi_env env, Work::Kind kind, const char *name)
+{
+    std::unique_ptr<Work> work(new (std::nothrow) Work(kind));
+    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    napi_value promise = Queue(env, work.get(), name);
+    if (promise) work.release();
+    return promise;
+}
+// sessionStop(): Promise<void>. Closes protection, then the core.
+napi_value Stop(napi_env env, napi_callback_info)
+{
+    return QueueOwnerCall(env, Work::Kind::Stop, "ProxyPaneSessionStop");
+}
+// sessionDrain(): Promise<void>. Resolves only after every protection request ended, every
+// delivered duplicate settled and the dispatcher finalized.
+napi_value Drain(napi_env env, napi_callback_info)
+{
+    return QueueOwnerCall(env, Work::Kind::Drain, "ProxyPaneSessionDrain");
+}
+// sessionCancel(): void. Wakes core threads waiting for protection; idempotent.
+napi_value Cancel(napi_env env, napi_callback_info)
+{
+    SessionOwner::Process().Cancel();
+    return Undefined(env);
+}
+// sessionSettle(id, protectedOk): boolean. The platform call for this duplicate has settled; false if
+// the waiting dial had already ended (the duplicate is still released).
+napi_value Settle(napi_env env, napi_callback_info info)
+{
+    size_t argc = 3;
+    napi_value args[3];
+    double id = 0;
+    bool protectedOk = false;
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 2 ||
+        !ReadInteger(env, args[0], 1, UINT32_MAX, id) || napi_get_value_bool(env, args[1], &protectedOk) != napi_ok)
+        return Throw(env, "invalid_argument", "Expected a protection request id and a boolean result");
+    napi_value result = nullptr;
+    napi_get_boolean(env, SessionOwner::Process().Settle(static_cast<uint32_t>(id), protectedOk), &result);
+    return result;
+}
+napi_value GetSnapshot(napi_env env, napi_callback_info)
+{
+    const std::string text = SessionOwner::Process().Snapshot();
+    napi_value value = nullptr;
+    if (napi_create_string_utf8(env, text.c_str(), text.size(), &value) != napi_ok)
+        return Throw(env, "snapshot_unavailable", "Cannot create the session snapshot");
+    return value;
+}
+
+// Diagnostics only. It may never run (it did not on UI-initiated stop), and platform protect calls
+// may still be in flight, so it closes nothing that the platform could still use.
+void EnvironmentCleanup(void *environment)
+{
+    auto &owner = SessionOwner::Process();
+    owner.EnvironmentExited(environment);
+#if defined(__OHOS__)
+    const std::string snapshot = owner.Snapshot();
+    OH_LOG_Print(LOG_APP, LOG_WARN, 0x0D01, "ProxyPaneSession", "environment exited; process latched %{public}s",
+                 snapshot.c_str());
+#endif
+}
+} // namespace
+
+bool RegisterSession(napi_env env, napi_value exports)
+{
+    napi_property_descriptor properties[] = {
+        {"sessionStart", nullptr, Start, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionCancel", nullptr, Cancel, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionStop", nullptr, Stop, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionDrain", nullptr, Drain, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionSettle", nullptr, Settle, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionSnapshot", nullptr, GetSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
+    };
+    return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok &&
+           napi_add_env_cleanup_hook(env, EnvironmentCleanup, env) == napi_ok;
+}

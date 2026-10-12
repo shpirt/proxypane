@@ -29,7 +29,12 @@ public:
     // Reject new/queued calls, wake workers; delivered duplicates remain owned.
     void Close();
     bool Drained() const;
+    // Blocks until Drained() or the bound passes; a request ends only when its worker returned
+    // and any delivered duplicate settled.
+    bool WaitDrained(std::chrono::milliseconds bound) const;
     size_t Pending() const;
+    // Delivered duplicates whose platform call has not settled (diagnostics).
+    size_t HeldDuplicates() const;
 private:
     struct Request {
         int duplicate;
@@ -41,7 +46,7 @@ private:
     const std::chrono::milliseconds timeout_;
     const size_t capacity_;
     mutable std::mutex mutex_;
-    std::condition_variable changed_;
+    mutable std::condition_variable changed_;
     std::map<uint32_t, Request> requests_;
     uint32_t nextId_ = 0;
     bool closed_ = false;

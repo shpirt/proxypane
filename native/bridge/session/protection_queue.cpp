@@ -58,6 +58,7 @@ int32_t ProtectionQueue::Protect(int fd, const Dispatch &dispatch)
     request.workerDone = true;
     if (!request.delivered) CloseDuplicate(request);
     EraseFinished(id);
+    changed_.notify_all();
     return result;
 }
 int ProtectionQueue::Deliver(uint32_t id)
@@ -97,6 +98,18 @@ void ProtectionQueue::Close()
     changed_.notify_all();
 }
 bool ProtectionQueue::Drained() const { return Pending() == 0; }
+bool ProtectionQueue::WaitDrained(std::chrono::milliseconds bound) const
+{
+    std::unique_lock<std::mutex> lock(mutex_);
+    return changed_.wait_for(lock, bound, [&] { return requests_.empty(); });
+}
+size_t ProtectionQueue::HeldDuplicates() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    size_t held = 0;
+    for (const auto &entry : requests_) held += entry.second.delivered && entry.second.duplicate >= 0;
+    return held;
+}
 size_t ProtectionQueue::Pending() const
 {
     std::lock_guard<std::mutex> lock(mutex_);

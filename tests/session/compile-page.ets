@@ -1,6 +1,9 @@
 import { vpnExtension } from '@kit.NetworkKit';
+import bridge from 'libproxypane.so';
+import { HarmonyExtensionExit } from '@proxypane/vpn/HarmonyExtensionExit';
 import { HarmonyTunnel } from '@proxypane/vpn/HarmonyTunnel';
-import { ResourceSessionDriver, SessionCoordinator } from '@proxypane/vpn';
+import { ExtensionSession, NativeCoreResource, NativeSessionBinding, ResourceSessionDriver,
+  SessionCoordinator } from '@proxypane/vpn';
 import { Cancellation, SessionDriver, SessionPreparation } from '@proxypane/contract';
 
 class CompileDriver implements SessionDriver {
@@ -18,6 +21,36 @@ export function compilePlatform(factory: () => vpnExtension.VpnConnection,
 
 export function compileDriver(preparation: SessionPreparation): SessionCoordinator {
   return new SessionCoordinator(new ResourceSessionDriver(preparation));
+}
+
+// The Extension assembly's binding: checks NativeSessionBinding against libproxypane.so's declarations.
+class BridgeSession implements NativeSessionBinding {
+  sessionStart(tunFd: number, config: string, workDir: string,
+    onProtect: (id: number, fd: number) => void): Promise<void> {
+    return bridge.sessionStart(tunFd, config, workDir, onProtect);
+  }
+  sessionCancel(): void {
+    bridge.sessionCancel();
+  }
+  sessionStop(): Promise<void> {
+    return bridge.sessionStop();
+  }
+  sessionDrain(): Promise<void> {
+    return bridge.sessionDrain();
+  }
+  sessionSettle(id: number, protectedOk: boolean): boolean {
+    return bridge.sessionSettle(id, protectedOk);
+  }
+}
+
+export function compileNativeCore(config: string, workDir: string): NativeCoreResource {
+  return new NativeCoreResource(new BridgeSession(), config, workDir);
+}
+
+// Placeholder names: this fixture is never installed.
+export function compileExtension(preparation: SessionPreparation): ExtensionSession {
+  return new ExtensionSession(new ResourceSessionDriver(preparation),
+    new HarmonyExtensionExit('com.example.proxypane', 'VpnSessionAbility'));
 }
 
 @Entry

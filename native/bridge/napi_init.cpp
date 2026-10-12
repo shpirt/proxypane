@@ -3,6 +3,7 @@
 #include "napi/native_api.h"
 #include "control_server.h"
 #include "core_adapter.h"
+#include "session/session_napi.h"
 
 #include <string>
 
@@ -27,7 +28,7 @@ napi_value Init(napi_env env, napi_value exports)
         {"coreInfo", nullptr, CoreInfo, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     if (napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) != napi_ok ||
-        !RegisterControlServer(env, exports)) {
+        !RegisterControlServer(env, exports) || !RegisterSession(env, exports)) {
         napi_throw_error(env, "BRIDGE_INIT", "Cannot register the native bridge");
     }
     return exports;

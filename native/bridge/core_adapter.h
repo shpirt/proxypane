@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdint>
+#include <string>
+
 // Compile-time core adapter seam. Each core under native/cores/<coreId>/ implements these; the build
 // compiles exactly one implementation (see apps/harmony/build.py). The full CoreAdapter C ABI is
 // defined in M2-002 and replaces this minimal descriptor.
@@ -8,3 +11,17 @@ const char *PpCoreFamilyId();
 const char *PpCoreAbi();
 // True once a symbol of the core library has actually been resolved and called.
 bool PpCoreLinked();
+
+// Session seam. The core hosts one instance per process and its callbacks are process-wide; only
+// native/bridge/session calls these. Callbacks may run on any core thread and stay installed.
+// protect returns 0 only after the platform protect call for fd has actually succeeded.
+using PpCoreProtectFn = int32_t (*)(int32_t fd);
+enum PpCoreLogLevel : int32_t { kPpLogError = 0, kPpLogWarn = 1, kPpLogInfo = 2 };
+using PpCoreLogFn = void (*)(int32_t level, const char *message); // level: PpCoreLogLevel
+void PpCoreSetCallbacks(PpCoreProtectFn protect, PpCoreLogFn log);
+// Blocking. Borrows tunFd (the platform keeps the original). On failure the core may retain cleanup
+// it cannot confirm; PpCoreClose then reports it.
+bool PpCoreStart(int32_t tunFd, std::string config, std::string workDir, std::string &error);
+// Blocking. Succeeds when the core holds nothing (including before any start). Uncertain cleanup
+// keeps failing on every call; it is resolved only by process termination.
+bool PpCoreClose(std::string &error);
