@@ -1,11 +1,16 @@
 """apps/harmony/build.py must reject every core selection and package that breaks the build rules."""
 
+import contextlib
+import hashlib
 import importlib.util
 import io
+import json
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -13,10 +18,27 @@ SPEC = importlib.util.spec_from_file_location("build_app", ROOT / "apps" / "harm
 build_app = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build_app)
 BuildError = build_app.BuildError
+sbom = build_app.sbom
+START = b"0w\xaf\x0c\x92t\x08\x02A\xe1\xc1\x07\xe6\xd6\x18\xe6"
+END = b"\xf92C1\x86\x18 r\x00\x82B\x10A\x16\xd8\xf2"
 
 
-def make_elf(soname=None, needed=(), machine=183, duplicate_soname=False, terminate=True):
-    """Minimal ELF64 LE shared object: one PT_LOAD covering the file and one PT_DYNAMIC."""
+def varint(value):
+    out = b""
+    while value >= 0x80:
+        out += bytes([value & 0x7F | 0x80])
+        value >>= 7
+    return out + bytes([value])
+
+
+def buildinfo(lines):
+    info = START + "\n".join(lines).encode() + b"\n" + END
+    return sbom.MAGIC + bytes([8, 2]) + b"\0" * 16 + varint(8) + b"go1.26.7" + varint(len(info)) + info
+
+
+def make_elf(soname=None, needed=(), machine=183, duplicate_soname=False, terminate=True, exports=(), payload=b""):
+    """Minimal ELF64 LE shared object: one PT_LOAD covering the file, one PT_DYNAMIC, and section
+    headers with a .dynsym of `exports`. `payload` is placed 16-byte aligned inside the load."""
     strings = b"\0"
     offsets = {}
     for name in ([soname] if soname else []) + list(needed):
@@ -34,23 +56,39 @@ def make_elf(soname=None, needed=(), machine=183, duplicate_soname=False, termin
         entries.append((0, 0))
     dynamic = b"".join(struct.pack("<qQ", tag, value) for tag, value in entries)
     dynamic_offset = strtab_offset + len(strings)
-    total = dynamic_offset + len(dynamic)
+    body_offset = dynamic_offset + len(dynamic)
+    padding = b"\0" * (-body_offset % 16)
+    symbol_names = b"\0" + b"".join(name.encode() + b"\0" for name in exports)
+    symbols = b"\0" * 24
+    position = 1
+    for name in exports:
+        symbols += struct.pack("<IBBHQQ", position, (1 << 4) | 2, 0, 1, 0x1000, 8)
+        position += len(name) + 1
+    names_offset = body_offset + len(padding) + len(payload)
+    symbols_offset = names_offset + len(symbol_names)
+    sections_offset = symbols_offset + len(symbols)
+    sections = b"\0" * 64
+    sections += struct.pack("<IIQQQQIIQQ", 0, 3, 2, 0, names_offset, len(symbol_names), 0, 0, 1, 0)
+    sections += struct.pack("<IIQQQQIIQQ", 0, 11, 2, 0, symbols_offset, len(symbols), 1, 1, 8, 24)
+    total = sections_offset + len(sections)
     ident = b"\x7fELF\x02\x01\x01" + b"\0" * 9
-    header = ident + struct.pack("<HHIQQQIHHHHHH", 3, machine, 1, 0, header_size, 0, 0, header_size, phsize, 2,
-                                 64, 0, 0)
+    header = ident + struct.pack("<HHIQQQIHHHHHH", 3, machine, 1, 0, header_size, sections_offset, 0, header_size,
+                                 phsize, 2, 64, 3, 0)
     load = struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, total, total, 0x1000)
     dyn = struct.pack("<IIQQQQQQ", 2, 6, dynamic_offset, dynamic_offset, dynamic_offset, len(dynamic),
                       len(dynamic), 8)
-    return header + load + dyn + strings + dynamic
+    return header + load + dyn + strings + dynamic + padding + payload + symbol_names + symbols + sections
 
 
-REGISTRY = {"cores": [
+ABI = ["typedef int32_t (*pp_box_protect_fn)(int32_t fd);", "extern int32_t PpBoxStart(void);"]
+EXPORTS = ("PpBoxStart",)
+REGISTRY = {"schemaVersion": 1, "cores": [
     {"id": "sing-box", "familyId": "sing-box",
      "build": {"library": "libppsingbox.so", "header": "libppsingbox.h", "abi": "pp-box-0",
-               "abiDeclarations": ["extern int32_t PpBoxStart(void);"], "artifactSha256": "0" * 64}},
+               "abiDeclarations": ABI, "artifactSha256": "0" * 64}},
     {"id": "other", "familyId": "clash",
      "build": {"library": "libother.so", "header": "libother.h", "abi": "x",
-               "abiDeclarations": [], "artifactSha256": "0" * 64}},
+               "abiDeclarations": ["extern int32_t Other(void);"], "artifactSha256": "0" * 64}},
     {"id": "mihomo", "familyId": "clash"},
 ]}
 SINGBOX = REGISTRY["cores"][0]["build"]
@@ -77,59 +115,244 @@ class ElfDynamic(unittest.TestCase):
             with self.assertRaises(BuildError):
                 build_app.elf_dynamic(elf)
 
+    def test_exports_and_load_digest(self):
+        elf = make_elf("liba.so", exports=("Foo", "Bar"))
+        self.assertEqual(build_app.elf_exports(elf), {"Foo", "Bar"})
+        stripped = bytearray(elf)
+        stripped[40:48] = struct.pack("<Q", 1234)  # strip rewrites only the section-table fields
+        stripped[60:62] = struct.pack("<H", 9)
+        self.assertEqual(build_app.load_digest(bytes(stripped)), build_app.load_digest(elf))
+        changed = bytearray(elf)
+        changed[200] ^= 1
+        self.assertNotEqual(build_app.load_digest(bytes(changed)), build_app.load_digest(elf))
+
+
+class Registry(unittest.TestCase):
+    def test_accepts_valid(self):
+        build_app.validate_registry(json.loads(json.dumps(REGISTRY)))
+
+    def test_rejects_invalid(self):
+        def variant(change):
+            registry = json.loads(json.dumps(REGISTRY))
+            change(registry)
+            return registry
+        cases = {
+            "schemaVersion": variant(lambda r: r.update(schemaVersion=2)),
+            "duplicate core id": variant(lambda r: r["cores"].append({"id": "sing-box"})),
+            "lacks artifactSha256": variant(lambda r: r["cores"][0]["build"].pop("artifactSha256")),
+            "not unique": variant(lambda r: r["cores"][1]["build"].update(library="libppsingbox.so")),
+            "invalid or": variant(lambda r: r["cores"][0]["build"].update(library="../x.so")),
+            "declares no ABI": variant(lambda r: r["cores"][0]["build"].update(abiDeclarations=[])),
+            "only typedefs": variant(lambda r: r["cores"][0]["build"].update(abiDeclarations=ABI[:1])),
+            "not a SHA-256": variant(lambda r: r["cores"][0]["build"].update(artifactSha256="abc")),
+            "has no id": variant(lambda r: r["cores"].append({})),
+        }
+        for label, registry in cases.items():
+            with self.subTest(label), self.assertRaises(BuildError):
+                build_app.validate_registry(registry)
+
 
 class SelectAndValidate(unittest.TestCase):
     def test_core_selection(self):
-        for core, message in (("clash", "unknown core"), ("nope", "unknown core"), ("mihomo", "no build adapter")):
-            with self.assertRaisesRegex(BuildError, message):
-                build_app.select_core(REGISTRY, core)
-        entry, build = build_app.select_core(REGISTRY, "sing-box")
-        self.assertEqual(build["library"], "libppsingbox.so")
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(build_app, "ROOT", Path(directory)):
+            for core, message in (("clash", "unknown core"), ("nope", "unknown core"), ("mihomo", "no build adapter"),
+                                  ("sing-box", "no native adapter")):
+                with self.assertRaisesRegex(BuildError, message):
+                    build_app.select_core(REGISTRY, core)
+            adapter = Path(directory) / "native/cores/sing-box/core_adapter.cpp"
+            adapter.parent.mkdir(parents=True)
+            adapter.write_text("// adapter\n")
+            entry, build = build_app.select_core(REGISTRY, "sing-box")
+            self.assertEqual(build["library"], "libppsingbox.so")
 
     def test_artifacts(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
-            (folder / "libppsingbox.h").write_text("extern int32_t PpBoxStart(void);\n")
-            (folder / "libppsingbox.so").write_bytes(make_elf("libppsingbox.so"))
+            (folder / "libppsingbox.h").write_text("\n".join(ABI) + "\n")
+            (folder / "libppsingbox.so").write_bytes(make_elf("libppsingbox.so", exports=EXPORTS))
             with self.assertRaisesRegex(BuildError, "not the pinned"):
                 build_app.validate_artifacts(SINGBOX, folder, allow_unpinned=False)
             build_app.validate_artifacts(SINGBOX, folder, allow_unpinned=True)
-            (folder / "libppsingbox.so").write_bytes(make_elf("libwrong.so"))
+            (folder / "libppsingbox.so").write_bytes(make_elf("libppsingbox.so"))
+            with self.assertRaisesRegex(BuildError, "does not export"):
+                build_app.validate_artifacts(SINGBOX, folder, allow_unpinned=True)
+            (folder / "libppsingbox.so").write_bytes(make_elf("libwrong.so", exports=EXPORTS))
             with self.assertRaisesRegex(BuildError, "SONAME"):
                 build_app.validate_artifacts(SINGBOX, folder, allow_unpinned=True)
-            (folder / "libppsingbox.so").write_bytes(make_elf("libppsingbox.so"))
-            (folder / "libppsingbox.h").write_text("extern int32_t Other(void);\n")
-            with self.assertRaisesRegex(BuildError, "ABI"):
-                build_app.validate_artifacts(SINGBOX, folder, allow_unpinned=True)
+            (folder / "libppsingbox.so").write_bytes(make_elf("libppsingbox.so", exports=EXPORTS))
+            for header in ("extern int32_t Other(void);\n", "/*\n" + "\n".join(ABI) + "\n*/\n",
+                           "".join(f"// {line}\n" for line in ABI)):
+                (folder / "libppsingbox.h").write_text(header)
+                with self.assertRaisesRegex(BuildError, "ABI"):
+                    build_app.validate_artifacts(SINGBOX, folder, allow_unpinned=True)
             (folder / "libppsingbox.h").unlink()
             with self.assertRaisesRegex(BuildError, "missing core input"):
                 build_app.validate_artifacts(SINGBOX, folder, allow_unpinned=True)
 
 
+CORE = make_elf("libppsingbox.so", exports=EXPORTS)
+
+
 class Package(unittest.TestCase):
-    def libraries(self, bridge_needed, extra=None):
-        libraries = {build_app.BRIDGE: make_elf(build_app.BRIDGE, bridge_needed),
-                     "libppsingbox.so": make_elf("libppsingbox.so"), build_app.RUNTIME: make_elf(build_app.RUNTIME)}
+    def libraries(self, bridge_needed, extra=None, core=CORE, bridge_payload=b""):
+        libraries = {build_app.BRIDGE: make_elf(build_app.BRIDGE, bridge_needed, payload=bridge_payload),
+                     "libppsingbox.so": core, build_app.RUNTIME: make_elf(build_app.RUNTIME)}
         libraries.update(extra or {})
         return make_hap(libraries)
 
+    def check(self, hap):
+        return build_app.check_package(hap, REGISTRY, "sing-box", SINGBOX, CORE)
+
     def test_accepts_selected_core_only(self):
-        hap = self.libraries(["libace_napi.z.so", "libppsingbox.so"])
-        build_app.check_package(hap, REGISTRY, "sing-box", SINGBOX)
+        self.check(self.libraries(["libace_napi.z.so", "libppsingbox.so"]))
 
     def test_rejects_extra_library(self):
-        hap = self.libraries(["libppsingbox.so"], {"libother.so": make_elf("libother.so")})
         with self.assertRaisesRegex(BuildError, "HAP libraries"):
-            build_app.check_package(hap, REGISTRY, "sing-box", SINGBOX)
+            self.check(self.libraries(["libppsingbox.so"], {"libother.so": make_elf("libother.so")}))
 
     def test_rejects_missing_core_dependency(self):
         with self.assertRaisesRegex(BuildError, "does not depend"):
-            build_app.check_package(self.libraries(["libace_napi.z.so"]), REGISTRY, "sing-box", SINGBOX)
+            self.check(self.libraries(["libace_napi.z.so"]))
 
     def test_rejects_unselected_core_dependency(self):
-        hap = self.libraries(["libppsingbox.so", "libother.so"])
         with self.assertRaisesRegex(BuildError, "unselected cores"):
-            build_app.check_package(hap, REGISTRY, "sing-box", SINGBOX)
+            self.check(self.libraries(["libppsingbox.so", "libother.so"]))
+
+    def test_rejects_core_linked_into_the_bridge(self):
+        with self.assertRaisesRegex(BuildError, "embeds a Go runtime"):
+            self.check(self.libraries(["libppsingbox.so"], bridge_payload=buildinfo(["path\tx"])))
+
+    def test_rejects_a_packaged_core_other_than_the_input(self):
+        other = make_elf("libppsingbox.so", exports=EXPORTS, payload=b"another build")
+        with self.assertRaisesRegex(BuildError, "not the input build"):
+            self.check(self.libraries(["libppsingbox.so"], core=other))
+
+
+MIT = "Permission is hereby granted, free of charge, to any person obtaining a copy of this software"
+GPL2_ONLY = "GNU GENERAL PUBLIC LICENSE Version 2, June 1991 ... END OF TERMS AND CONDITIONS"
+
+
+class Main(unittest.TestCase):
+    """build.py main() end to end with a fake DevEco CLI that packages prepared libraries."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        base = Path(self.directory.name)
+        (base / "root/native/cores/sing-box").mkdir(parents=True)
+        (base / "root/native/cores/sing-box/core_adapter.cpp").write_text("// adapter\n")
+        self.cache = base / "cache"
+        module = self.cache / "example.com/m@v1.0.0"
+        module.mkdir(parents=True)
+        (module / "LICENSE").write_text(MIT)
+        checksum = sbom.module_hash(module, "example.com/m@v1.0.0")
+        self.core = make_elf("libppsingbox.so", exports=EXPORTS, payload=buildinfo(
+            ["path\tcommand-line-arguments", f"dep\texample.com/m\tv1.0.0\t{checksum}"]))
+        self.artifacts = base / "artifacts"
+        self.artifacts.mkdir()
+        (self.artifacts / "libppsingbox.so").write_bytes(self.core)
+        (self.artifacts / "libppsingbox.h").write_text("\n".join(ABI) + "\n")
+        registry = json.loads(json.dumps(REGISTRY))
+        registry["cores"][0]["build"]["artifactSha256"] = hashlib.sha256(self.core).hexdigest()
+        registry["cores"][0].update(version="v1", license="GPL-3.0-or-later")
+        self.registry = base / "cores.json"
+        self.registry.write_text(json.dumps(registry))
+        self.hap = base / "app/entry/build/default/outputs/default/entry-default-unsigned.hap"
+        self.packaged = {build_app.BRIDGE: make_elf(build_app.BRIDGE, ["libppsingbox.so"]),
+                         build_app.RUNTIME: make_elf(build_app.RUNTIME)}
+        self.builds = 0
+        patches = [mock.patch.object(build_app, "ROOT", base / "root"), mock.patch.object(build_app, "APP", base / "app"),
+                   mock.patch.object(build_app, "REGISTRY", self.registry),
+                   mock.patch.object(build_app, "INPUTS", base / "app/.core-inputs"),
+                   mock.patch.object(build_app, "HAP", self.hap),
+                   mock.patch.object(build_app.shutil, "which", return_value="devecocli"),
+                   mock.patch.object(build_app.subprocess, "run", side_effect=self.fake_cli)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(self.directory.cleanup)
+
+    def fake_cli(self, command, **_):
+        if "--modules" in command:
+            self.builds += 1
+            self.hap.parent.mkdir(parents=True, exist_ok=True)
+            # Like the real build, package the core library that build.py staged.
+            core = (build_app.INPUTS / "libppsingbox.so").read_bytes()
+            self.hap.write_bytes(make_hap({"libppsingbox.so": core, **self.packaged}).getvalue())
+        return subprocess.CompletedProcess(command, 0)
+
+    def run_main(self, *extra, cache=True):
+        argv = ["--core", "sing-box", "--core-artifacts", str(self.artifacts), *extra]
+        if cache:
+            argv += ["--module-cache", str(self.cache)]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = build_app.main(argv)
+        return code, out.getvalue() + err.getvalue()
+
+    def sbom_path(self):
+        return self.hap.with_name("proxypane-sing-box.spdx.json")
+
+    def test_pinned_build_passes_with_sbom(self):
+        code, output = self.run_main()
+        self.assertEqual(code, 0, output)
+        self.assertRegex(output, r"^PASS package: core sing-box")
+        self.assertTrue(self.hap.exists() and self.sbom_path().exists())
+        inputs = json.loads((build_app.INPUTS / "inputs.json").read_text())
+        self.assertTrue(inputs["pinned"])
+
+    def test_unpinned_needs_the_flag_and_is_labelled(self):
+        checksum = sbom.module_hash(self.cache / "example.com/m@v1.0.0", "example.com/m@v1.0.0")
+        (self.artifacts / "libppsingbox.so").write_bytes(make_elf("libppsingbox.so", exports=EXPORTS, payload=buildinfo(
+            ["path\tcommand-line-arguments", f"dep\texample.com/m\tv1.0.0\t{checksum}", "build\tunpinned=1"])))
+        code, output = self.run_main()
+        self.assertEqual((code, self.builds), (1, 0), output)
+        self.assertIn("not the pinned", output)
+        code, output = self.run_main("--allow-unpinned")
+        self.assertIn("UNPINNED development build, not releasable", output)
+        self.assertNotRegex(output, r"^PASS package: ")
+
+    def test_license_problem_fails_and_removes_outputs(self):
+        (self.cache / "example.com/m@v1.0.0/LICENSE").write_text(GPL2_ONLY)
+        code, output = self.run_main()
+        self.assertEqual(code, 1, output)
+        self.assertIn("go.sum hash", output)  # the cache changed under the recorded hash
+        self.assertFalse(self.hap.exists() or self.sbom_path().exists())
+
+    def test_incompatible_license_fails_and_removes_outputs(self):
+        module = self.cache / "example.com/m@v1.0.0"
+        (module / "LICENSE").write_text(GPL2_ONLY)
+        checksum = sbom.module_hash(module, "example.com/m@v1.0.0")  # consistent cache: only the license is wrong
+        core = make_elf("libppsingbox.so", exports=EXPORTS, payload=buildinfo(
+            ["path\tcommand-line-arguments", f"dep\texample.com/m\tv1.0.0\t{checksum}"]))
+        (self.artifacts / "libppsingbox.so").write_bytes(core)
+        registry = json.loads(self.registry.read_text())
+        registry["cores"][0]["build"]["artifactSha256"] = hashlib.sha256(core).hexdigest()
+        self.registry.write_text(json.dumps(registry))
+        code, output = self.run_main()
+        self.assertEqual(code, 1, output)
+        self.assertIn("GPL-2.0-only", output)
+        self.assertFalse(self.hap.exists() or self.sbom_path().exists())
+
+    def test_package_problem_fails_and_removes_outputs(self):
+        self.packaged["libother.so"] = make_elf("libother.so")
+        code, output = self.run_main()
+        self.assertEqual(code, 1, output)
+        self.assertIn("HAP libraries", output)
+        self.assertFalse(self.hap.exists())
+
+    def test_build_requires_module_cache_and_adapter(self):
+        code, output = self.run_main(cache=False)
+        self.assertEqual((code, self.builds), (1, 0), output)
+        (build_app.ROOT / "native/cores/sing-box/core_adapter.cpp").unlink()
+        code, output = self.run_main()
+        self.assertEqual((code, self.builds), (1, 0), output)
+        self.assertIn("no native adapter", output)
+
+    def test_invalid_registry_fails_cleanly(self):
+        self.registry.write_text(json.dumps({"schemaVersion": 1, "cores": [{"id": "sing-box", "build": {}}]}))
+        code, output = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL: config/cores.json", output)
 
 
 if __name__ == "__main__":

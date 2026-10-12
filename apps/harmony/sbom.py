@@ -8,31 +8,55 @@ the GPL-compatible allow list, fails the check.
 """
 
 import argparse
+import base64
+import datetime
 import hashlib
+import os
 import json
 from pathlib import Path
 import re
 import sys
 
 MAGIC = b"\xff Go buildinf:"
-# Licenses whose terms allow combination into a GPL-3.0-or-later work.
+# Licenses whose terms allow combination into a GPL-3.0-or-later work. GPL-2.0-only is not one of
+# them; AGPL is excluded by project policy.
 COMPATIBLE = {"MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Apache-2.0", "MPL-2.0", "GPL-2.0-or-later",
-              "GPL-3.0-only", "GPL-3.0-or-later", "LGPL-2.1-or-later", "LGPL-3.0-or-later", "Unlicense",
-              "CC0-1.0", "0BSD", "Zlib"}
-# Ordered: the first match wins, so more specific texts come first.
-PATTERNS = (
-    # MPL first: its text names the GPL family as possible "Secondary Licenses".
-    ("MPL-2.0", r"Mozilla Public License,? (version|Version) 2\.0"),
-    # Short GPL notices (no full license text), as used by the sing-box module family.
-    ("GPL-3.0-or-later", r"under the terms of the GNU General Public License as published by the Free Software "
-                         r"Foundation, either version 3 of the License, or \(at your option\) any later version"),
-    ("LGPL-3.0-or-later", r"under the terms of the GNU Lesser General Public License as published by the Free "
-                          r"Software Foundation, either version 3 of the License, or \(at your option\) any later"),
-    ("AGPL-3.0", r"GNU AFFERO GENERAL PUBLIC LICENSE"),
-    ("LGPL-3.0-or-later", r"GNU LESSER GENERAL PUBLIC LICENSE\s+Version 3"),
-    ("LGPL-2.1-or-later", r"GNU LESSER GENERAL PUBLIC LICENSE\s+Version 2\.1"),
-    ("GPL-3.0-or-later", r"GNU GENERAL PUBLIC LICENSE\s+Version 3"),
-    ("GPL-2.0-or-later", r"GNU GENERAL PUBLIC LICENSE\s+Version 2"),
+              "GPL-3.0-only", "GPL-3.0-or-later", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only",
+              "LGPL-3.0-or-later", "Unlicense", "CC0-1.0", "0BSD", "Zlib"}
+# Extra terms that make an otherwise permissive text unacceptable without a recorded review.
+RESTRICTIONS = (
+    ("advertising-clause", r"All advertising materials mentioning features or use of this software must display"),
+    ("commons-clause", r"Commons Clause"),
+    ("good-not-evil", r"shall be used for Good,? not Evil"),
+    ("sspl", r"Server Side Public License"),
+    ("busl", r"Business Source License"),
+)
+# The MPL text names the GPL family as possible "Secondary Licenses", so it is decided first.
+MPL = r"Mozilla Public License,? (version|Version) 2\.0"
+# Full license texts: on their own they grant only that version ("-only").
+FULL_TEXTS = (
+    ("GPL-3.0", r"GNU GENERAL PUBLIC LICENSE\s+Version 3, 29 June 2007"),
+    ("GPL-2.0", r"GNU GENERAL PUBLIC LICENSE\s+Version 2, June 1991"),
+    ("LGPL-3.0", r"GNU LESSER GENERAL PUBLIC LICENSE\s+Version 3, 29 June 2007"),
+    ("LGPL-2.1", r"GNU LESSER GENERAL PUBLIC LICENSE\s+Version 2\.1, February 1999"),
+    ("AGPL-3.0", r"GNU AFFERO GENERAL PUBLIC LICENSE\s+Version 3"),
+)
+# Project notices granting "or any later version". The full texts end with a "How to Apply" appendix
+# that contains the same wording as an example, so notices are matched with that appendix removed.
+LATER_NOTICES = (
+    ("GPL-3.0", r"GNU General Public License as published by the Free Software Foundation,? either version 3 of "
+                r"the License, or \(at your option\) any later version"),
+    ("GPL-2.0", r"GNU General Public License as published by the Free Software Foundation[;,] either version 2 of "
+                r"the License, or \(at your option\) any later version"),
+    ("LGPL-3.0", r"GNU Lesser General Public License as published by the Free Software Foundation,? either version "
+                 r"3 of the License, or \(at your option\) any later"),
+    ("LGPL-2.1", r"GNU Lesser General Public License as published by the Free Software Foundation[;,] either "
+                 r"version 2\.1 of the License, or \(at your option\) any later"),
+    ("AGPL-3.0", r"GNU Affero General Public License as published by the Free Software Foundation,? either version "
+                 r"3 of the License, or \(at your option\) any later"),
+)
+APPENDIX = r"How to Apply These Terms to Your New Programs"
+PERMISSIVE = (
     ("Apache-2.0", r"Apache License,?\s+Version 2\.0"),
     ("Unlicense", r"This is free and unencumbered software released into the public domain"),
     ("CC0-1.0", r"CC0 1\.0 Universal"),
@@ -43,6 +67,8 @@ PATTERNS = (
     ("MIT", r"Permission is hereby granted, free of charge, to any person obtaining a copy"),
     ("Zlib", r"This software is provided 'as-is', without any express or implied"),
 )
+# Texts that always contain another license's wording: (license, implied license dropped).
+SUPERSEDES = (("BSD-3-Clause", "BSD-2-Clause"), ("0BSD", "ISC"))
 LICENSE_FILES = ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "COPYING", "COPYING.md", "LICENSE-MIT",
                  "LICENSE-APACHE")
 
@@ -65,9 +91,26 @@ def _uvarint(data, offset):
 
 
 def go_buildinfo(binary):
-    """Return (go version, main module, [(path, version, sum)]) from Go 1.18+ inline build info."""
-    at = binary.find(MAGIC)
-    if at < 0 or at + 32 > len(binary):
+    """Return (go version, main module, [(path, version, sum)]) from Go 1.18+ inline build info.
+
+    The linker places the block 16-byte aligned; exactly one aligned copy of the magic must parse,
+    so a stray copy of the magic bytes cannot select a different block.
+    """
+    parsed, at = [], binary.find(MAGIC)
+    while at >= 0:
+        if at % 16 == 0:
+            try:
+                parsed.append(_parse_buildinfo(binary, at))
+            except SbomError:
+                pass
+        at = binary.find(MAGIC, at + 1)
+    if len(parsed) != 1:
+        raise SbomError(f"expected one Go build info block in the core library, found {len(parsed)}")
+    return parsed[0]
+
+
+def _parse_buildinfo(binary, at):
+    if at + 32 > len(binary):
         raise SbomError("no Go build info in the core library")
     if not binary[at + 15] & 2:
         raise SbomError("Go build info is not in the inline (Go 1.18+) format")
@@ -101,24 +144,83 @@ def escape_module(path):
 
 
 def identify(text):
+    """SPDX id of one license file, or a non-compatible LicenseRef/NOASSERTION that fails the gate.
+
+    Every family that matches is collected; a file matching several becomes an AND-expression that
+    passes only if each part does. A file with an extra restriction never passes.
+    """
     flat = re.sub(r"\s+", " ", text)
-    for spdx, pattern in PATTERNS:
-        if re.search(pattern, flat, re.IGNORECASE):
-            return spdx
-    return "NOASSERTION"
+
+    def has(pattern, haystack=flat):
+        return re.search(pattern, haystack, re.IGNORECASE) is not None
+
+    restricted = [name for name, pattern in RESTRICTIONS if has(pattern)]
+    if restricted:
+        return f"LicenseRef-restricted-{restricted[0]}"
+    if has(MPL):
+        return "MPL-2.0"
+    appendix = re.search(APPENDIX, flat, re.IGNORECASE)
+    notices_text = flat[:appendix.start()] if appendix else flat
+    found = set()
+    for family, pattern in FULL_TEXTS:
+        if has(pattern):
+            found.add(f"{family}-only")
+    for family, pattern in LATER_NOTICES:
+        if has(pattern, notices_text):
+            found.discard(f"{family}-only")
+            found.add(f"{family}-or-later")
+    found.update(spdx for spdx, pattern in PERMISSIVE if has(pattern))
+    for kept, dropped in SUPERSEDES:
+        if kept in found:
+            found.discard(dropped)
+    if not found:
+        return "NOASSERTION"
+    # Several licenses in one file are read as all applying (the conservative reading).
+    return " AND ".join(sorted(found))
 
 
-def module_license(cache, path, version):
-    """Return (SPDX id, license file name, sha256) for a module in the cache."""
+def compatible(spdx):
+    """True when every license of an SPDX id or AND-expression is on the allow list."""
+    return all(part in COMPATIBLE for part in spdx.split(" AND "))
+
+
+def module_hash(directory, prefix):
+    """Go dirhash Hash1 (the go.sum "h1:" value) of an extracted module directory."""
+    files = sorted(path.relative_to(directory).as_posix() for path in directory.rglob("*") if path.is_file())
+    summary = hashlib.sha256()
+    for name in files:
+        if "\n" in name:
+            raise SbomError(f"module file name with a newline under {prefix}")
+        digest = hashlib.sha256((directory / name).read_bytes()).hexdigest()
+        summary.update(f"{digest}  {prefix}/{name}\n".encode())
+    return "h1:" + base64.b64encode(summary.digest()).decode()
+
+
+def module_license(cache, path, version, checksum=""):
+    """Return (SPDX id, license file name, sha256) for a module in the cache.
+
+    When the build info carries the module's go.sum hash, the cached directory must hash to it, so
+    a swapped cache cannot change which license text is classified.
+    """
     directory = cache / f"{escape_module(path)}@{escape_module(version)}"
     if not directory.is_dir():
         raise SbomError(f"module {path}@{version} is not in the module cache")
+    if checksum and module_hash(directory, f"{path}@{version}") != checksum:
+        raise SbomError(f"module {path}@{version} in the cache does not match its go.sum hash {checksum}")
     for name in LICENSE_FILES:
         candidate = directory / name
         if candidate.is_file():
             data = candidate.read_bytes()
             return identify(data.decode("utf-8", "replace")), name, hashlib.sha256(data).hexdigest()
     return "NOASSERTION", None, None
+
+
+def created():
+    """SPDX creation time; SOURCE_DATE_EPOCH keeps reproducible builds stable."""
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    moment = (datetime.datetime.fromtimestamp(int(epoch), datetime.timezone.utc) if epoch
+              else datetime.datetime.now(datetime.timezone.utc))
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def build_document(core_id, core_entry, library, cache):
@@ -151,8 +253,8 @@ def build_document(core_id, core_entry, library, cache):
         if version == "(devel)":
             problems.append(f"{path}: local module without a version")
             continue
-        spdx, file_name, digest = module_license(cache, path, version)
-        if spdx not in COMPATIBLE:
+        spdx, file_name, digest = module_license(cache, path, version, checksum)
+        if not compatible(spdx):
             problems.append(f"{path}@{version}: {spdx}")
         package = {"SPDXID": f"SPDXRef-go-{index}", "name": path, "versionInfo": version,
                    "downloadLocation": f"https://proxy.golang.org/{escape_module(path)}/@v/{escape_module(version)}.zip",
@@ -164,7 +266,7 @@ def build_document(core_id, core_entry, library, cache):
         "spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
         "name": f"proxypane-{core_id}", "documentNamespace": f"urn:proxypane:sbom:{core_id}:"
         f"{hashlib.sha256(library).hexdigest()}",
-        "creationInfo": {"creators": ["Tool: apps/harmony/sbom.py"]},
+        "creationInfo": {"created": created(), "creators": ["Tool: apps/harmony/sbom.py"]},
         "packages": packages,
         "relationships": [{"spdxElementId": "SPDXRef-proxypane", "relationshipType": "DEPENDS_ON",
                            "relatedSpdxElement": "SPDXRef-core"}] +
