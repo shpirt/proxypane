@@ -1,0 +1,127 @@
+import {
+  Cancellation, CoreResource, diagnosticCode, PreparedSession, SessionPreparation, SocketProtector, TunnelPlan,
+  TunnelResource
+} from '@proxypane/contract';
+import { NativeCoreResource, NativeSessionBinding } from './NativeCoreResource';
+import { DerivationError, deriveSingBox } from './SingBoxProfile';
+
+/** Reads one immutable profile revision (ProfileReader.readBody of modules/profile-store). */
+export interface ProfileSource {
+  readBody(profileRef: string): Promise<string>;
+}
+
+/** Resolves (creating when missing) the core working directory owned by the referenced profile. */
+export interface CoreDirectories {
+  workDir(profileRef: string): Promise<string>;
+}
+
+/** Builds the platform tunnel for a checked plan; must not create a VPN until open(). */
+export type TunnelFactory = (plan: TunnelPlan) => TunnelResource;
+
+function failureCode(error: Object): string {
+  if (error instanceof DerivationError) {
+    // Snapshot codes allow [a-z0-9_:.-] and 64 characters: 'outbounds[2].x' becomes 'outbounds.2.x'.
+    return diagnosticCode(`profile_${error.code}`.replace(/\[([0-9]+)\]/g, '.$1').slice(0, 64));
+  }
+  const code = (error as Record<string, Object>)['code'];
+  // StoreError codes (key_unavailable, integrity, not_found, invalid_argument, ...).
+  return typeof code === 'string' ? diagnosticCode(`store_${code}`) : 'prepare_failed';
+}
+
+/** Records the first failing stage; raw platform and core errors stay out of snapshots. */
+class StageTunnel implements TunnelResource {
+  constructor(private readonly inner: TunnelResource, private readonly record: (code: string) => void) {}
+
+  async open(): Promise<number> {
+    try {
+      return await this.inner.open();
+    } catch (error) {
+      this.record('tunnel_open_failed');
+      throw error as Error;
+    }
+  }
+
+  protect(fd: number): Promise<void> {
+    return this.inner.protect(fd);
+  }
+
+  close(): Promise<void> {
+    return this.inner.close();
+  }
+}
+
+class StageCore implements CoreResource {
+  constructor(private readonly inner: CoreResource, private readonly record: (code: string) => void) {}
+
+  async start(tunFd: number, cancellation: Cancellation, protector: SocketProtector): Promise<void> {
+    try {
+      await this.inner.start(tunFd, cancellation, protector);
+    } catch (error) {
+      if (!cancellation.cancelled) {
+        this.record('core_start_failed');
+      }
+      throw error as Error;
+    }
+  }
+
+  stop(): Promise<void> {
+    return this.inner.stop();
+  }
+
+  drainCallbacks(): Promise<void> {
+    return this.inner.drainCallbacks();
+  }
+}
+
+/** The production SessionPreparation: read the referenced revision, derive the plan and core
+ * configuration, and hand back unopened owners. Acquires no VPN, core, socket or timer; the only
+ * side effect is the profile's core working directory (ADR 0009, item 6).
+ */
+export class ProfilePreparation implements SessionPreparation {
+  private failure: string = '';
+  private derivedNotes: string[] = [];
+
+  constructor(private readonly source: ProfileSource, private readonly directories: CoreDirectories,
+    private readonly tunnels: TunnelFactory, private readonly binding: NativeSessionBinding) {}
+
+  /** Diagnostic code of the first failure in this process ('' when none). */
+  failureReason(): string {
+    return this.failure;
+  }
+
+  /** Profile fields replaced by platform-owned values in the last derivation. */
+  notes(): string[] {
+    return this.derivedNotes.slice();
+  }
+
+  async prepare(profileRef: string, cancellation: Cancellation): Promise<PreparedSession> {
+    try {
+      const body = await this.source.readBody(profileRef);
+      if (cancellation.cancelled) {
+        throw new Error('cancelled');
+      }
+      const derived = deriveSingBox(body);
+      this.derivedNotes = derived.notes;
+      const workDir = await this.directories.workDir(profileRef);
+      if (cancellation.cancelled) {
+        throw new Error('cancelled');
+      }
+      const record = (code: string): void => this.record(code);
+      return {
+        tunnel: new StageTunnel(this.tunnels(derived.plan), record),
+        core: new StageCore(new NativeCoreResource(this.binding, derived.config, workDir), record)
+      };
+    } catch (error) {
+      if (!cancellation.cancelled) {
+        this.record(failureCode(error as Object));
+      }
+      throw error as Error;
+    }
+  }
+
+  private record(code: string): void {
+    if (this.failure === '') {
+      this.failure = code;
+    }
+  }
+}

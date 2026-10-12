@@ -57,11 +57,12 @@ export class SessionCoordinator {
 
   /** Returns acceptance immediately; snapshot becomes Connected only after driver readiness.
    * The most recent op remains a tombstone in Idle so a late retry cannot reconnect it.
-   * profileRef is an opaque private-storage key, never a path or configuration body.
+   * profileRef is an opaque private-storage key (the store's `<id>:r<rev>`), never a path or
+   * configuration body.
    */
   start(operationId: string, profileRef: string): SessionSnapshot {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(operationId) ||
-        !/^[A-Za-z0-9_-]{1,128}$/.test(profileRef)) {
+        !/^[A-Za-z0-9_:-]{1,128}$/.test(profileRef)) {
       throw new Error('invalid_start');
     }
     if (this.operation !== undefined && this.operation.id === operationId) {

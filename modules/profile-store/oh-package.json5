@@ -1,0 +1,8 @@
+{
+  "name": "@proxypane/profile-store",
+  "version": "1.0.0",
+  "description": "ProxyPane profile store (ADR 0009)",
+  "main": "Index.ts",
+  "license": "GPL-3.0-or-later",
+  "dependencies": {}
+}

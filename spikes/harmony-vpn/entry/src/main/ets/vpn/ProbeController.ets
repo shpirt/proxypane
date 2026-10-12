@@ -1,6 +1,7 @@
 import nativeProbe from 'libnativeprobe.so';
 import { parseTunEcho, parseTunEchoResult } from './TunEchoProbe';
 import { ControlClient } from './ControlClient';
+import { storeDropKey, storeKeyStatus, storeSeal, storeTamper } from './StoreProbe';
 import { CONTROL_PROTOCOL, CONTROL_SOCKET, ControlResponse, StartArgs } from './ControlProtocol';
 import {
   BYPASS_TRACE_ADDRESS6, DIRECT_TRACE_ADDRESS, DIRECT_TRACE_ADDRESS6, PERF_DIRECT_ADDRESS, PERF_HOST,
@@ -296,6 +297,19 @@ class ProbeController {
       this.socketOp = '';
       return `stop=${first.state ?? first.error} again=${again.state ?? again.error} terminal=${phase} after ` +
         `${terminalMs}ms; extension stop resolved; box ${box}`;
+    });
+  }
+
+  // M2-003 store checks (StoreProbe.ets): seal in this process, drop the key, or tamper with the body.
+  async storeAction(action: string): Promise<void> {
+    await this.controlRun(`store-${action}`, async (): Promise<string> => {
+      if (action === 'seal') {
+        return storeSeal(this.directory, 2 * 1024 * 1024);
+      }
+      if (action === 'status') {
+        return storeKeyStatus(this.directory);
+      }
+      return action === 'drop-key' ? storeDropKey() : storeTamper(this.directory);
     });
   }
 

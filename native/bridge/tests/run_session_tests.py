@@ -17,6 +17,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 TESTS = Path(__file__).resolve().parent / "session"
 BRIDGE = ROOT / "native/bridge"
+sys.path.insert(0, str(ROOT / "tests/session"))
+from packages import link_packages  # noqa: E402  (shared with tests/session/run_tests.py)
 SCENARIOS = ("single-session", "invalid-input", "start-failure-latches", "uncertain-start", "uncertain-close",
              "stop-waits-for-drain-and-finalize", "drain-timeout-retry", "cancel-wakes-start",
              "env-exit-keeps-delivered", "env-exit-latches-unused-process")
@@ -64,6 +66,7 @@ def main():
         build(args.cxx, args.node, output)
         subprocess.run([args.node, args.tsc, "--project", "tests/session/tsconfig.json", "--outDir", str(output / "ts")],
                        cwd=ROOT, check=True, timeout=120)
+        link_packages(output / "ts")
         env = dict(os.environ, UV_THREADPOOL_SIZE="16", PP_BRIDGE_ADDON=str(output / "proxypane.node"),
                    PP_FAKE_ADDON=str(output / "fakebox.node"), PP_VPN_MODULE=str(output / "ts/apps/harmony/vpn/Index.js"),
                    PP_TEST_DIR=str(output))

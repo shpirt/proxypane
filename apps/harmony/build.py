@@ -231,11 +231,28 @@ def validate_artifacts(build, directory, allow_unpinned):
     return payloads, digest
 
 
+def check_module_config(data):
+    """The compiled module.json must declare exactly one unexported VPN Extension and no backup
+    Extension: profiles are never backed up or restored (ADR 0009, item 8)."""
+    try:
+        module = json.loads(data)["module"]
+        extensions = module.get("extensionAbilities", [])
+        types = [extension["type"] for extension in extensions]
+    except (ValueError, KeyError, TypeError) as error:
+        raise BuildError(f"module.json is not a module configuration: {error}") from None
+    if "backup" in types:
+        raise BuildError("module.json declares a backup Extension; profiles must not be backed up (ADR 0009)")
+    vpn = [extension for extension in extensions if extension["type"] == "vpn"]
+    if len(vpn) != 1 or vpn[0].get("exported", False) is not False:
+        raise BuildError("module.json must declare exactly one unexported VPN Extension")
+
+
 def check_package(hap, registry, core_id, build, input_library):
     """Check the HAP's native library inventory, the bridge's dependencies, and that the packaged
     (stripped) core is the input build: the same mapped contents, which include .dynsym, so the
     exports validated on the input are the packaged exports."""
     with zipfile.ZipFile(hap) as package:
+        check_module_config(package.read("module.json"))
         libraries = sorted(name for name in package.namelist() if name.endswith(".so"))
         expected = sorted(LIBS + name for name in (BRIDGE, build["library"], RUNTIME))
         if libraries != expected:

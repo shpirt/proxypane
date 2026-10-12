@@ -1,3 +1,4 @@
+import { storeExtensionOpen } from './StoreProbe';
 import { Want } from '@kit.AbilityKit';
 import { VpnExtensionAbility, connection as netConnection, vpnExtension } from '@kit.NetworkKit';
 import { process, util } from '@kit.ArkTS';
@@ -148,6 +149,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   onCreate(want: Want): void {
     hilog.error(0x0000, 'VpnProbe', 'diagnostic stage=onCreate entered');
     hilog.error(0x0000, 'VpnEnv', 'extension onCreate pid=%{public}d', process.pid);
+    storeExtensionOpen(this.context);
     // Names only (never values: some parameters carry credentials), to see which Want reached us.
     hilog.error(0x0000, 'VpnProbe', 'diagnostic want bundle=%{public}s ability=%{public}s action=%{public}s keys=%{public}s',
       want.bundleName ?? '', want.abilityName ?? '', want.action ?? '',

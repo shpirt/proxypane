@@ -7,9 +7,12 @@ never downloads a compiler. This is not an ArkTS or device validation.
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from packages import link_packages  # noqa: E402  (sibling module)
 
 
 def main():
@@ -21,12 +24,14 @@ def main():
         subprocess.run([args.node, args.tsc, '--project', 'tests/session/tsconfig.json',
                         '--outDir', output],
                        cwd=ROOT, check=True, timeout=60)
-        for adapter in ('HarmonyTunnel', 'HarmonyExtensionExit'):
+        link_packages(output)
+        for adapter in ('HarmonyTunnel', 'HarmonyExtensionExit', 'HarmonyVpnConfig'):
             subprocess.run([args.node, str(ROOT / 'tests/session/transpile_platform.cjs'),
                             str(Path(args.tsc).resolve().with_name('typescript.js')),
                             str(ROOT / f'apps/harmony/vpn/{adapter}.ets'),
                             str(Path(output) / f'apps/harmony/vpn/{adapter}.js')], check=True, timeout=15)
-        for test in ('coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs'):
+        for test in ('coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs',
+                     'derivation.test.cjs', 'host.test.cjs'):
             subprocess.run([args.node, str(ROOT / 'tests/session' / test),
                             str(Path(output) / 'apps/harmony/vpn/SessionCoordinator.js')], check=True, timeout=15)
 

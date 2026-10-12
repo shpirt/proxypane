@@ -1,0 +1,9 @@
+{
+  "module": {
+    "name": "profile_store",
+    "type": "har",
+    "deviceTypes": [
+      "phone"
+    ]
+  }
+}

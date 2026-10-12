@@ -1,0 +1,297 @@
+// HarmonyOS ports for the profile store (ADR 0009): HUKS key-encryption key, cryptoFramework
+// AES-256-GCM for bodies, fileIo with write-sync-rename. Host tests cover the store logic; these
+// adapters are verified on a device (M2-003).
+import { common, contextConstant } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { fileIo } from '@kit.CoreFileKit';
+import { cryptoFramework } from '@kit.CryptoArchitectureKit';
+import { util } from '@kit.ArkTS';
+import { huks } from '@kit.UniversalKeystoreKit';
+import { Aead, KeyWrapper, StoreError, StoreFiles, TextCodec } from '../Ports';
+import { SecretBox } from '../SecretBox';
+import { coreDirectory, parseProfileRef, ProfileReader, ProfileStore } from '../ProfileStore';
+
+const KEK_ALIAS = 'proxypane-kek-v1';
+const NONCE_LENGTH = 12;
+const TAG_LENGTH = 16;
+const HUKS_ITEM_NOT_EXIST = 12000011;
+
+function concat(first: Uint8Array, second: Uint8Array): Uint8Array {
+  const out = new Uint8Array(first.length + second.length);
+  out.set(first, 0);
+  out.set(second, first.length);
+  return out;
+}
+
+function keyParams(purpose: number): huks.HuksParam[] {
+  return [
+    { tag: huks.HuksTag.HUKS_TAG_ALGORITHM, value: huks.HuksKeyAlg.HUKS_ALG_AES },
+    { tag: huks.HuksTag.HUKS_TAG_KEY_SIZE, value: huks.HuksKeySize.HUKS_AES_KEY_SIZE_256 },
+    { tag: huks.HuksTag.HUKS_TAG_PURPOSE, value: purpose },
+    { tag: huks.HuksTag.HUKS_TAG_PADDING, value: huks.HuksKeyPadding.HUKS_PADDING_NONE },
+    { tag: huks.HuksTag.HUKS_TAG_BLOCK_MODE, value: huks.HuksCipherMode.HUKS_MODE_GCM },
+    { tag: huks.HuksTag.HUKS_TAG_AUTH_STORAGE_LEVEL, value: huks.HuksAuthStorageLevel.HUKS_AUTH_STORAGE_LEVEL_CE }
+  ];
+}
+
+function levelOnly(): huks.HuksOptions {
+  return {
+    properties: [{ tag: huks.HuksTag.HUKS_TAG_AUTH_STORAGE_LEVEL,
+      value: huks.HuksAuthStorageLevel.HUKS_AUTH_STORAGE_LEVEL_CE }]
+  };
+}
+
+// Non-exportable AES-256-GCM key in HUKS, available after the first unlock, without user
+// authentication (the Extension has no UI). Only the UI process creates it.
+export class HuksKeyWrapper implements KeyWrapper {
+  private readonly aead: Aead;
+
+  constructor(aead: Aead) {
+    this.aead = aead;
+  }
+
+  async ensureKey(): Promise<void> {
+    if (await huks.hasKeyItem(KEK_ALIAS, levelOnly())) {
+      return;
+    }
+    await huks.generateKeyItem(KEK_ALIAS, {
+      properties: keyParams(huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_ENCRYPT | huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_DECRYPT)
+    });
+  }
+
+  async wrap(dataKey: Uint8Array, aad: Uint8Array): Promise<Uint8Array> {
+    const nonce = this.aead.random(NONCE_LENGTH);
+    const params = keyParams(huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_ENCRYPT);
+    params.push({ tag: huks.HuksTag.HUKS_TAG_NONCE, value: nonce });
+    params.push({ tag: huks.HuksTag.HUKS_TAG_ASSOCIATED_DATA, value: aad });
+    const sealed = await this.run(params, dataKey, 'wrap');
+    return concat(nonce, sealed);
+  }
+
+  async unwrap(wrapped: Uint8Array, aad: Uint8Array): Promise<Uint8Array> {
+    if (wrapped.length <= NONCE_LENGTH + TAG_LENGTH) {
+      throw new StoreError('integrity', 'wrapped key is too short');
+    }
+    const body = wrapped.subarray(NONCE_LENGTH);
+    const params = keyParams(huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_DECRYPT);
+    params.push({ tag: huks.HuksTag.HUKS_TAG_NONCE, value: wrapped.slice(0, NONCE_LENGTH) });
+    params.push({ tag: huks.HuksTag.HUKS_TAG_ASSOCIATED_DATA, value: aad });
+    params.push({ tag: huks.HuksTag.HUKS_TAG_AE_TAG, value: body.slice(body.length - TAG_LENGTH) });
+    return this.run(params, body.slice(0, body.length - TAG_LENGTH), 'unwrap');
+  }
+
+  private async run(params: huks.HuksParam[], data: Uint8Array, operation: string): Promise<Uint8Array> {
+    const options: huks.HuksOptions = { properties: params, inData: data };
+    let handle = -1;
+    try {
+      handle = (await huks.initSession(KEK_ALIAS, options)).handle;
+      const result = await huks.finishSession(handle, options);
+      handle = -1;
+      if (result.outData === undefined) {
+        throw new StoreError('integrity', `keystore ${operation} returned no data`);
+      }
+      return result.outData;
+    } catch (error) {
+      if (handle !== -1) {
+        await huks.abortSession(handle, options).catch((): void => undefined);
+      }
+      if (error instanceof StoreError) {
+        throw error;
+      }
+      const code = (error as BusinessError).code;
+      const exists = await huks.hasKeyItem(KEK_ALIAS, levelOnly()).catch((): boolean => true);
+      if (code === HUKS_ITEM_NOT_EXIST || !exists) {
+        throw new StoreError('key_unavailable', `keystore key is unavailable for ${operation} (${code})`);
+      }
+      throw new StoreError('integrity', `keystore ${operation} failed (${code})`);
+    }
+  }
+}
+
+export class FrameworkAead implements Aead {
+  random(length: number): Uint8Array {
+    return cryptoFramework.createRandom().generateRandomSync(length).data;
+  }
+
+  async seal(key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, plaintext: Uint8Array): Promise<Uint8Array> {
+    const cipher = cryptoFramework.createCipher('AES256|GCM');
+    await cipher.init(cryptoFramework.CryptoMode.ENCRYPT_MODE, await this.symKey(key),
+      this.spec(nonce, aad, new Uint8Array(TAG_LENGTH)));
+    const body = await cipher.update({ data: plaintext });
+    const tag = await cipher.doFinal(null);
+    return concat(body.data, tag.data);
+  }
+
+  async open(key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, sealed: Uint8Array): Promise<Uint8Array> {
+    if (sealed.length < TAG_LENGTH) {
+      throw new StoreError('integrity', 'sealed data is too short');
+    }
+    try {
+      const cipher = cryptoFramework.createCipher('AES256|GCM');
+      await cipher.init(cryptoFramework.CryptoMode.DECRYPT_MODE, await this.symKey(key),
+        this.spec(nonce, aad, sealed.slice(sealed.length - TAG_LENGTH)));
+      const body = await cipher.update({ data: sealed.subarray(0, sealed.length - TAG_LENGTH) });
+      await cipher.doFinal(null); // Verifies the tag; throws on mismatch.
+      return body.data;
+    } catch (error) {
+      throw new StoreError('integrity', `body decryption failed (${(error as BusinessError).code})`);
+    }
+  }
+
+  private async symKey(key: Uint8Array): Promise<cryptoFramework.SymKey> {
+    return cryptoFramework.createSymKeyGenerator('AES256').convertKey({ data: key });
+  }
+
+  private spec(nonce: Uint8Array, aad: Uint8Array, tag: Uint8Array): cryptoFramework.GcmParamsSpec {
+    return { iv: { data: nonce }, aad: { data: aad }, authTag: { data: tag }, algName: 'GcmParamsSpec' };
+  }
+}
+
+export class Utf8 implements TextCodec {
+  private readonly encoder: util.TextEncoder = new util.TextEncoder();
+  private readonly decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { fatal: true });
+
+  encode(text: string): Uint8Array {
+    return this.encoder.encodeInto(text);
+  }
+
+  decode(data: Uint8Array): string {
+    return this.decoder.decodeToString(data);
+  }
+}
+
+// Files below one root in the application sandbox. Rejects absolute paths and '..' segments as a
+// second line of defence; the store only composes paths from validated ids.
+export class SandboxFiles implements StoreFiles {
+  private readonly root: string;
+  private serial: number = 0;
+
+  constructor(root: string) {
+    this.root = root;
+  }
+
+  async read(path: string): Promise<Uint8Array | undefined> {
+    const full = this.resolve(path);
+    if (!fileIo.accessSync(full)) {
+      return undefined;
+    }
+    const file = fileIo.openSync(full, fileIo.OpenMode.READ_ONLY);
+    try {
+      const size = fileIo.statSync(file.fd).size;
+      const buffer = new ArrayBuffer(size);
+      let offset = 0;
+      while (offset < size) {
+        const read = fileIo.readSync(file.fd, buffer, { offset: offset, length: size - offset });
+        if (read <= 0) {
+          break;
+        }
+        offset += read;
+      }
+      return new Uint8Array(buffer, 0, offset);
+    } finally {
+      fileIo.closeSync(file);
+    }
+  }
+
+  async writeAtomic(path: string, data: Uint8Array): Promise<void> {
+    const full = this.resolve(path);
+    const directory = full.substring(0, full.lastIndexOf('/'));
+    if (!fileIo.accessSync(directory)) {
+      fileIo.mkdirSync(directory, true);
+    }
+    const temporary = `${full}.tmp-${++this.serial}`;
+    const file = fileIo.openSync(temporary, fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.WRITE_ONLY);
+    try {
+      let offset = 0;
+      while (offset < data.length) {
+        const chunk = data.slice(offset, Math.min(data.length, offset + 65536));
+        offset += fileIo.writeSync(file.fd, chunk.buffer);
+      }
+      fileIo.fsyncSync(file.fd);
+    } catch (error) {
+      fileIo.closeSync(file);
+      fileIo.unlinkSync(temporary);
+      throw error as Error;
+    }
+    fileIo.closeSync(file);
+    fileIo.renameSync(temporary, full);
+  }
+
+  async remove(path: string): Promise<void> {
+    const full = this.resolve(path);
+    if (fileIo.accessSync(full)) {
+      fileIo.unlinkSync(full);
+    }
+  }
+
+  async removeTree(path: string): Promise<void> {
+    const full = this.resolve(path);
+    if (fileIo.accessSync(full)) {
+      fileIo.rmdirSync(full);
+    }
+  }
+
+  async list(directory: string): Promise<string[]> {
+    const full = this.resolve(directory);
+    return fileIo.accessSync(full) ? fileIo.listFileSync(full).filter((name: string) => !name.includes('.tmp-')) : [];
+  }
+
+  private resolve(path: string): string {
+    if (path.length === 0 || path.startsWith('/') || path.split('/').some((part: string) => part === '..' ||
+      part === '.' || part.length === 0)) {
+      throw new StoreError('invalid_argument', 'store path is not a plain relative path');
+    }
+    return `${this.root}/${path}`;
+  }
+}
+
+function storeRoot(context: common.Context): string {
+  if (context.area !== contextConstant.AreaMode.EL2) {
+    throw new StoreError('invalid_argument', 'profile store requires the EL2 file area');
+  }
+  return `${context.filesDir}/profile-store`;
+}
+
+// UI process: the only writer.
+export function openProfileStore(context: common.Context): ProfileStore {
+  return openProfileStoreAt(storeRoot(context));
+}
+
+// VPN Extension: reads one revision; never creates keys or writes.
+export function openProfileReader(context: common.Context): ProfileReader {
+  return openProfileReaderAt(storeRoot(context));
+}
+
+// VPN Extension: the referenced profile's core working directory (ADR 0009, item 6), created when
+// missing. Only ids validated by the store compose the path; the directory is deleted with the profile.
+export function coreWorkDirectory(context: common.Context, coreId: string, profileRef: string): string {
+  const path = `${storeRoot(context)}/${coreDirectory(coreId, parseProfileRef(profileRef).id)}`;
+  if (!fileIo.accessSync(path)) {
+    fileIo.mkdirSync(path, true);
+  }
+  return path;
+}
+
+// For callers that hold only the files directory (test probes); the root must lie in EL2.
+export function openProfileStoreAt(root: string): ProfileStore {
+  const aead = new FrameworkAead();
+  const text = new Utf8();
+  return new ProfileStore(new SandboxFiles(root), new SecretBox(new HuksKeyWrapper(aead), aead, text),
+    text, (): number => Date.now(), (length: number): Uint8Array => aead.random(length));
+}
+
+export function openProfileReaderAt(root: string): ProfileReader {
+  const aead = new FrameworkAead();
+  const text = new Utf8();
+  return new ProfileReader(new SandboxFiles(root), new SecretBox(new HuksKeyWrapper(aead), aead, text), text);
+}
+
+// Test probes only: whether the key-encryption key exists.
+export async function hasKeyForTest(): Promise<boolean> {
+  return huks.hasKeyItem(KEK_ALIAS, levelOnly());
+}
+
+// Test probes only: removes the key-encryption key to exercise the key-unavailable path.
+export async function deleteKeyForTest(): Promise<void> {
+  await huks.deleteKeyItem(KEK_ALIAS, levelOnly());
+}

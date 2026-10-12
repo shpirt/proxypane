@@ -25,3 +25,4 @@
 *.keystore
 *.jks
 /.probe-inputs/
+/entry/src/main/ets/generated/

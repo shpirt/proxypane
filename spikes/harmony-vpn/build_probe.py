@@ -145,6 +145,15 @@ def main():
         "mode": args.mode,
         "sha256": {name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()},
     }, indent=2) + "\n")
+    # Profile store sources (ADR 0009) are copied, not imported: ArkTS rejects imports outside the project.
+    store = next((parent / "modules/profile-store" for parent in project.parents
+                  if (parent / "modules/profile-store/Index.ts").is_file()), None)
+    if store is None:
+        parser.error("modules/profile-store not found above the probe")
+    generated = project / "entry/src/main/ets/generated/profile-store"
+    shutil.rmtree(generated, ignore_errors=True)
+    shutil.copytree(store, generated, ignore=shutil.ignore_patterns(
+        "build", "oh_modules", "*.json5", "hvigorfile.ts", "BuildProfile.ets", "src"))
     print(f"Probe mode: {args.mode}; cleaning previous outputs before building", flush=True)
     subprocess.run([cli, "build", "clean"], cwd=project, check=True)
     subprocess.run([cli, "build", "--modules", "entry", "--build-mode", "debug"], cwd=project, check=True)

@@ -9,7 +9,7 @@
 
 内核每个出站 socket 在 connect 或首次发送前，经平台回调在 VPN Extension 所属 ArkTS 线程调用 `protect(fd)`，确认成功后才放行。已实测：内核 TCP 拨号、UDP、UDP DNS 与 DoH 引导、远程 rule-set 下载与 urltest 探测均经此回调；保护拒绝、超时或晚到时，direct TCP、rule-set 下载、urltest 与 DoH 拨号失败且无外发。UDP 与 UDP DNS 在保护失败下的行为、拨号进行中停止内核尚未实测；“保护未确认即不放行”是须由后续证据确认的不变量。
 
-不使用 `protectProcessNet`：在 `create` 前后调用均 resolve，但同进程 Native socket 仍走 VPN 路由并回流 TUN。Promise 成功不能作为保护证据。若平台日后声明并经实测证明其覆盖 Native socket，需另立决策再更换。
+不使用 `protectProcessNet`：在 `create` 前后调用均 resolve，但同进程 Native socket 仍走 VPN 路由并回流 TUN。Promise 成功不能作为保护证据。源码表明它只对之后经 libc `socket()` 创建的 socket 生效，而 Go 内核以直接系统调用创建 socket（[源码核对](../evidence/2026-10-08-protect-coverage.md#源码核对2026-10-13)）。若平台日后声明并经实测证明其覆盖 Native socket，需另立决策再更换。
 
 ## 2. 产品不启用 libbox 辅助网络入口
 

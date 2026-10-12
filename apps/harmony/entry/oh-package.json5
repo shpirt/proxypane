@@ -7,6 +7,8 @@
   "license": "",
   "dependencies": {
     "libproxypane.so": "file:./src/main/cpp/types/libproxypane",
-    "@proxypane/contract": "file:../../../modules/contract"
+    "@proxypane/contract": "file:../../../modules/contract",
+    "@proxypane/profile-store": "file:../../../modules/profile-store",
+    "@proxypane/vpn": "file:../vpn"
   }
 }

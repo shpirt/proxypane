@@ -25,7 +25,7 @@ def main():
     shutil.copytree(app, output, ignore=shutil.ignore_patterns(
         'build', '.hvigor', '.cxx', 'oh_modules', 'node_modules', '__pycache__',
         'local.properties', 'BuildProfile.ets'))
-    # This fixture is the only entry page allowed to depend directly on the VPN implementation.
+    # The fixture page consumes the VPN implementation directly; product pages use CoreSelection only.
     package = output / 'entry/oh-package.json5'
     data = json.loads(package.read_text())
     data['dependencies']['@proxypane/vpn'] = 'file:../vpn'

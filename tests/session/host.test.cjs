@@ -1,0 +1,272 @@
+// ExtensionHost: control protocol v2, idle self-stop, one session per process and the exit order,
+// first with a fake session factory, then over the real ExtensionSession, ResourceSessionDriver
+// and ProfilePreparation with a fake platform tunnel and native binding.
+const assert = require('node:assert/strict');
+const { load } = require('./resolve.cjs');
+const { CONTROL_PROTOCOL, parseResponse } = require('@proxypane/contract');
+const { ExtensionHost } = load('ExtensionHost.js');
+const { ExtensionSession } = load('ExtensionSession.js');
+const { ResourceSessionDriver } = load('ResourceSessionDriver.js');
+const { ProfilePreparation } = load('ProfilePreparation.js');
+
+const EPOCH = '11111111-2222-4333-8444-555555555555';
+const REV = 'pp-control-2/1/1';
+const OP = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const OTHER = 'ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const REF = '0b5f2a8e-1c3d-4e5f-8a9b-0c1d2e3f4a5b:r1';
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+class FakeEndpoint {
+  constructor() { this.events = []; this.sent = []; this.onEvent = undefined; this.autoClose = true; this.failOpen = false; }
+  open(onEvent) { if (this.failOpen) throw new Error('bind'); this.onEvent = onEvent; this.events.push('open'); }
+  send(client, frame) { this.sent.push({ client, response: parseResponse(frame) }); this.events.push(`send:${client}`); return true; }
+  close(client, reason) {
+    this.events.push(`close:${client}:${reason}`);
+    if (this.autoClose) setTimeout(() => this.onEvent('closed', client, reason), 1);
+    return true;
+  }
+  async stop() { this.events.push('stop'); }
+  connect(client) { this.onEvent('accepted', client, ''); }
+  frame(client, request) { this.onEvent('frame', client, typeof request === 'string' ? request : JSON.stringify(request)); }
+  last(client) { return this.sent.filter(item => item.client === client).at(-1).response; }
+}
+
+function request(id, m, extra = {}) {
+  return { v: CONTROL_PROTOCOL, id, m, ...(m === 'hello' ? { rev: REV } : { epoch: EPOCH }), ...extra };
+}
+
+function driverFixture() {
+  const released = deferred();
+  return {
+    starts: [], releases: 0, released,
+    async start(ref) { this.starts.push(ref); },
+    release() { this.releases++; return released.promise; }
+  };
+}
+
+function hostFixture(options = {}) {
+  const endpoint = new FakeEndpoint();
+  const exits = [];
+  const created = [];
+  const driver = driverFixture();
+  const factory = {
+    reason: '',
+    create(exit) { const session = new ExtensionSession(driver, exit, 10000, options.stopTimeoutMs ?? 10000); created.push(session); return session; },
+    failureReason() { return this.reason; }
+  };
+  const platformExit = { end: async () => { endpoint.events.push('platform-exit'); exits.push(Date.now()); } };
+  const host = new ExtensionHost(endpoint, factory, platformExit,
+    { epoch: EPOCH, revision: REV, idleMs: options.idleMs ?? 10000, flushMs: options.flushMs ?? 200 });
+  return { host, endpoint, exits, created, driver, factory };
+}
+
+async function main() {
+  {
+    // hello: revision equality, epoch and snapshot; everything else needs the epoch.
+    const f = hostFixture();
+    f.host.open(); f.endpoint.connect(1);
+    f.endpoint.frame(1, request(1, 'hello'));
+    const hello = f.endpoint.last(1);
+    assert.equal(hello.ok, true); assert.equal(hello.epoch, EPOCH); assert.equal(hello.rev, REV);
+    assert.deepEqual(hello.snapshot, { phase: 'waiting', session: { operationId: '', state: 'Idle', error: 'none' }, reason: '' });
+    f.endpoint.frame(1, { ...request(2, 'snapshot'), epoch: OTHER });
+    assert.equal(f.endpoint.last(1).error, 'stale_epoch');
+    assert.ok(!f.endpoint.events.some(event => event.startsWith('close:1')));
+    f.endpoint.connect(2);
+    f.endpoint.frame(2, { ...request(1, 'hello'), rev: 'other' });
+    assert.equal(f.endpoint.last(2).error, 'revision_mismatch');
+    assert.ok(f.endpoint.events.includes('close:2:revision_mismatch'));
+    f.endpoint.connect(3);
+    f.endpoint.frame(3, '{"v":2,"id":1,"m":"start","epoch":"' + EPOCH + '","start":{"op":"x","profileRef":"r"}}');
+    assert.equal(f.endpoint.last(3).error, 'invalid_request');
+    assert.ok(f.endpoint.events.includes('close:3:invalid_request'));
+    f.endpoint.frame(9, request(1, 'snapshot'));
+    assert.ok(f.endpoint.events.includes('close:9:unknown_client'));
+    assert.equal(f.created.length, 0);
+    f.endpoint.frame(1, request(3, 'stop'));
+    await sleep(20);
+  }
+  {
+    // Idle bound: no start ends the Extension: clients closed, endpoint stopped, then platform exit.
+    const f = hostFixture({ idleMs: 30 });
+    f.host.open(); f.endpoint.connect(1);
+    await sleep(80);
+    assert.equal(f.exits.length, 1);
+    const order = f.endpoint.events.filter(e => e.startsWith('close') || e === 'stop' || e === 'platform-exit');
+    assert.deepEqual(order, ['close:1:service_ending', 'stop', 'platform-exit']);
+    assert.equal(f.host.snapshot().phase, 'ending');
+    f.endpoint.connect(2); // a late client is closed, never served
+    assert.ok(f.endpoint.events.includes('close:2:service_ending'));
+  }
+  {
+    // A start cancels the idle bound; one session per process; repeats are idempotent.
+    const f = hostFixture({ idleMs: 30 });
+    f.host.open(); f.endpoint.connect(1); f.endpoint.frame(1, request(1, 'hello'));
+    f.endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
+    const started = f.endpoint.last(1);
+    assert.equal(started.ok, true); assert.equal(started.snapshot.phase, 'session');
+    assert.equal(started.snapshot.session.operationId, OP);
+    await sleep(60);
+    assert.equal(f.exits.length, 0);
+    assert.equal(f.host.snapshot().session.state, 'Connected');
+    f.endpoint.frame(1, request(3, 'start', { start: { op: OP, profileRef: REF } }));
+    assert.equal(f.endpoint.last(1).ok, true);
+    f.endpoint.frame(1, request(4, 'start', { start: { op: OTHER, profileRef: REF } }));
+    assert.equal(f.endpoint.last(1).error, 'busy');
+    assert.equal(f.created.length, 1); assert.deepEqual(f.driver.starts, [REF]);
+    // Stop: the reply carries the terminal snapshot and is sent before any client is closed.
+    f.endpoint.frame(1, request(5, 'stop'));
+    f.endpoint.frame(1, request(6, 'stop'));
+    assert.equal(f.endpoint.last(1).error, 'already_stopping');
+    f.driver.released.resolve();
+    await sleep(40);
+    const stopReply = f.endpoint.sent.find(item => item.response.id === 5).response;
+    assert.equal(stopReply.ok, true);
+    assert.equal(stopReply.snapshot.session.state, 'Idle');
+    assert.equal(stopReply.snapshot.phase, 'ending'); // the client learns the Extension is ending
+    assert.ok(f.endpoint.events.lastIndexOf('send:1') < f.endpoint.events.indexOf('close:1:service_ending'));
+    assert.equal(f.exits.length, 1);
+    assert.deepEqual(f.endpoint.events.slice(-2), ['stop', 'platform-exit']);
+    // The released process never hosts another session, even for a new op.
+    f.endpoint.connect(2);
+    assert.ok(f.endpoint.events.includes('close:2:service_ending'));
+    assert.equal(f.created.length, 1);
+  }
+  {
+    // Stop before start ends the waiting Extension; a later start is refused.
+    const f = hostFixture();
+    f.host.open(); f.endpoint.autoClose = false;
+    f.endpoint.connect(1); f.endpoint.frame(1, request(1, 'hello'));
+    f.endpoint.frame(1, request(2, 'stop'));
+    assert.equal(f.endpoint.last(1).snapshot.phase, 'ending');
+    f.endpoint.frame(1, request(3, 'start', { start: { op: OP, profileRef: REF } }));
+    assert.equal(f.endpoint.last(1).error, 'ending');
+    // closed events never arrive: the flush bound still lets the Extension end.
+    await sleep(300);
+    assert.equal(f.exits.length, 1); assert.equal(f.created.length, 0);
+  }
+  {
+    // A stop past its deadline replies Stopping and keeps the Extension running until release.
+    const f = hostFixture({ stopTimeoutMs: 20 });
+    f.host.open(); f.endpoint.connect(1); f.endpoint.frame(1, request(1, 'hello'));
+    f.endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
+    await tick();
+    f.endpoint.frame(1, request(3, 'stop'));
+    await sleep(50);
+    assert.equal(f.endpoint.last(1).snapshot.session.state, 'Stopping');
+    assert.equal(f.endpoint.last(1).snapshot.session.error, 'stop_timeout');
+    assert.equal(f.exits.length, 0);
+    // A repeated stop shares the coordinator's result (still Stopping); the snapshot shows progress.
+    f.endpoint.frame(1, request(4, 'stop')); await tick();
+    assert.equal(f.endpoint.sent.find(item => item.response.id === 4).response.snapshot.session.state, 'Stopping');
+    f.driver.released.resolve(); await tick();
+    f.endpoint.frame(1, request(5, 'snapshot'));
+    assert.equal(f.endpoint.last(1).snapshot.session.state, 'Idle');
+    await sleep(40);
+    assert.equal(f.exits.length, 1);
+  }
+  {
+    // The endpoint failing to open ends the Extension; the reason code reaches snapshots.
+    const f = hostFixture(); f.endpoint.failOpen = true;
+    f.host.open(); await sleep(20);
+    assert.equal(f.exits.length, 1);
+    f.factory.reason = 'profile_missing:dns.servers';
+    assert.equal(f.host.snapshot().reason, 'profile_missing:dns.servers');
+  }
+  {
+    // A platform exit failure is logged, not thrown into the event loop.
+    const f = hostFixture({ idleMs: 10 });
+    const logs = [];
+    const host = new ExtensionHost(f.endpoint, f.factory, { end: async () => { throw new Error('denied'); } },
+      { epoch: EPOCH, revision: REV, idleMs: 10, flushMs: 50 }, message => logs.push(message));
+    host.open(); await sleep(60);
+    assert.ok(logs.includes('platform stop of the extension failed'));
+  }
+  {
+    // N5: a session that cannot be created, or never accepts its first operation, ends the Extension.
+    for (const create of [() => { throw new Error('create'); },
+      () => ({ start() { throw new Error('invalid_start'); }, snapshot: () => ({ operationId: '', state: 'Idle', error: 'none' }),
+        extensionExit: () => 'running' })]) {
+      const f = hostFixture();
+      f.factory.create = create;
+      f.host.open(); f.endpoint.connect(1); f.endpoint.frame(1, request(1, 'hello'));
+      f.endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
+      assert.equal(f.endpoint.last(1).ok, false);
+      await sleep(60);
+      assert.equal(f.exits.length, 1);
+    }
+  }
+  assert.throws(() => new ExtensionHost(new FakeEndpoint(), {}, {}, { epoch: EPOCH, revision: REV, idleMs: 0, flushMs: 1 }),
+    /invalid_host_options/);
+
+  // Assembly path: real session, driver and preparation; fake platform tunnel and native binding.
+  function assembly(bodyText, nativeFails = false) {
+    const endpoint = new FakeEndpoint();
+    const calls = [];
+    const binding = {
+      config: undefined,
+      sessionStart(fd, config, workDir) { calls.push(`native-start:${fd}`); this.config = config;
+        return nativeFails ? Promise.reject(new Error('box')) : Promise.resolve(); },
+      sessionCancel() { calls.push('native-cancel'); },
+      async sessionStop() { calls.push('native-stop'); },
+      async sessionDrain() { calls.push('native-drain'); },
+      sessionSettle() { return true; }
+    };
+    const tunnelFactory = plan => ({
+      plan,
+      async open() { calls.push('vpn-create'); return 41; },
+      async protect() {},
+      async close() { calls.push('vpn-destroy'); }
+    });
+    const preparation = new ProfilePreparation({ async readBody() { calls.push('read'); return bodyText; } },
+      { async workDir() { return '/files/profile-store/cores/sing-box/x'; } }, tunnelFactory, binding);
+    const factory = { create: exit => new ExtensionSession(new ResourceSessionDriver(preparation), exit),
+      failureReason: () => preparation.failureReason() };
+    const host = new ExtensionHost(endpoint, factory, { end: async () => { calls.push('platform-exit'); } },
+      { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 });
+    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    return { host, endpoint, calls, binding };
+  }
+  const good = JSON.stringify({ dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+    outbounds: [{ type: 'direct', tag: 'direct' }] });
+  {
+    const a = assembly(good);
+    a.endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
+    await sleep(10);
+    assert.equal(a.host.snapshot().session.state, 'Connected');
+    assert.deepEqual(a.calls, ['read', 'vpn-create', 'native-start:41']);
+    assert.equal(JSON.parse(a.binding.config).inbounds[0].type, 'tun');
+    a.endpoint.frame(1, request(3, 'stop'));
+    await sleep(40);
+    assert.equal(a.endpoint.sent.find(item => item.response.id === 3).response.snapshot.session.state, 'Idle');
+    assert.deepEqual(a.calls, ['read', 'vpn-create', 'native-start:41', 'native-cancel', 'native-stop', 'native-drain',
+      'vpn-destroy', 'platform-exit']);
+  }
+  {
+    // A refused profile never creates a VPN: Idle with start_failed and a reason, then the Extension ends.
+    const a = assembly(JSON.stringify({ outbounds: [] }));
+    a.endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
+    await sleep(40);
+    const snapshot = a.host.snapshot();
+    assert.equal(snapshot.session.state, 'Idle'); assert.equal(snapshot.session.error, 'start_failed');
+    assert.equal(snapshot.reason, 'profile_missing:dns.servers');
+    assert.deepEqual(a.calls, ['read', 'platform-exit']);
+  }
+  {
+    // Core start failure: the VPN created for it is destroyed before the Extension ends.
+    const a = assembly(good, true);
+    a.endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
+    await sleep(40);
+    assert.equal(a.host.snapshot().reason, 'core_start_failed');
+    assert.deepEqual(a.calls.filter(c => c === 'vpn-create' || c === 'vpn-destroy' || c === 'platform-exit'),
+      ['vpn-create', 'vpn-destroy', 'platform-exit']);
+  }
+  console.log('PASS: Extension host protocol, idle stop, one session and exit order with fakes; device NOT RUN here');
+}
+main().catch(error => { console.error(error); process.exit(1); });

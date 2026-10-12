@@ -1,0 +1,54 @@
+import { Want } from '@kit.AbilityKit';
+import { VpnExtensionAbility } from '@kit.NetworkKit';
+import { process } from '@kit.ArkTS';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { CORE_ID, ExtensionHost } from '@proxypane/vpn';
+import { openExtensionHost, ProfileAccess } from '@proxypane/vpn/HarmonyExtensionAssembly';
+import { ProfileReader } from '@proxypane/profile-store';
+import { coreWorkDirectory, openProfileReader } from '@proxypane/profile-store/harmony/HarmonyStore';
+import { selfInfo, VPN_ABILITY } from '../control/ControlRevision';
+import { BridgeControl, BridgeSession } from './NativeBindings';
+
+class StoreProfiles implements ProfileAccess {
+  private readonly reader: ProfileReader;
+  private readonly context: Context;
+
+  constructor(context: Context) {
+    this.reader = openProfileReader(context);
+    this.context = context;
+  }
+
+  readBody(profileRef: string): Promise<string> {
+    return this.reader.readBody(profileRef);
+  }
+
+  async workDir(profileRef: string): Promise<string> {
+    return coreWorkDirectory(this.context, CORE_ID, profileRef);
+  }
+}
+
+/** The formal VPN Extension. Declared here because a HAR cannot declare abilities and this module
+ * owns libproxypane.so; the assembly lives in @proxypane/vpn. The Extension only opens its control
+ * endpoint; the VPN is created when the UI sends start (ADR 0007). One session per process.
+ */
+export default class VpnAbility extends VpnExtensionAbility {
+  private host: ExtensionHost | undefined = undefined;
+
+  onCreate(want: Want): void {
+    const self = selfInfo();
+    this.host = openExtensionHost({
+      context: this.context,
+      bundleName: self.bundleName,
+      abilityName: VPN_ABILITY,
+      revision: self.revision,
+      control: new BridgeControl(),
+      session: new BridgeSession(),
+      profiles: new StoreProfiles(this.context)
+    });
+  }
+
+  onDestroy(): void {
+    // The process ends after this; cleanup never depends on it (docs/architecture.md).
+    hilog.info(0x0000, 'ProxyPaneVpn', 'onDestroy pid=%{public}d', process.pid);
+  }
+}

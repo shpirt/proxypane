@@ -46,6 +46,20 @@ hilog、状态、端点日志与源码/HAP 保存在 `private-evidence/2026-10-0
 ## 结论与限制
 
 - 总体结论：**`PASS`（逐 socket 模式）**——在 IPv4 TCP 下，sing-box 的远程 rule-set 下载、urltest 探测（direct 与经代理）、DoH 与 UDP（见 [DNS/UDP 证据](2026-09-30-dns-udp.md)）DNS 引导，都在 connect 前经同一保护回调，并实际经物理网络到达外部；保护失败时这些拨号不外发。远程资源下载失败时启动失败，不会以不完整配置运行。
-- **`protectProcessNet` 不能作为出口保护策略**：在 `create` 前或后调用都 resolve 成功，但同进程 Go/Native 新建的 socket 仍走 VPN 路由，回流进入 TUN；Promise 成功不代表 socket 被保护。出口保护选定逐 socket 模式。官方 API 参考未说明该接口的作用对象（见[平台研究](../research/platform-feasibility.md)），本结论只基于本实测。
+- **`protectProcessNet` 不能作为出口保护策略**：在 `create` 前或后调用都 resolve 成功，但同进程 Go/Native 新建的 socket 仍走 VPN 路由，回流进入 TUN；Promise 成功不代表 socket 被保护。出口保护选定逐 socket 模式。官方 API 参考未说明该接口的作用对象（见[平台研究](../research/platform-feasibility.md)）；机制见下方源码核对。
 - `cache.db` 写入 `filesDir` 并跨会话保留 rule-set：正式工程须明确该缓存的位置、所有者与清理，并纳入配置持久化与敏感数据边界。
 - 本证据不证明：`protectProcessNet` 对 ArkTS 网络栈或 UI 进程 socket 的作用；IPv6；mDNS、独立 STUN/HTTP 等 libbox 辅助入口（本轮未启用）；DoT/DoQ 等其它 DNS 传输；切网后保护的有效性；平台 `protect` 自身返回错误；拨号进行中停止 sing-box。
+
+## 源码核对（2026-10-13）
+
+产品负责人询问是否用错接口（官方示例在另一 `VpnConnection` 上、创建隧道前调用）。依据 OpenHarmony `communication_netmanager_ext` `bd330aa` 与 `communication_netmanager_base` `3ef4aa1`（均为 2026-10-12）以及固定 Go 工具链源码核对，结论与上方实测一致：
+
+| 环节 | 源码 | 作用 |
+| --- | --- | --- |
+| NAPI 入口 | `netmanager_ext` `frameworks/js/napi/vpnext/src/vpn_exec_ext.cpp` `ExecProtectProcessNet` | 直接调用 `NetConnClient::ProtectProcessNet()`，不使用调用它的 `VpnConnection`；示例中的另一连接对象不改变行为 |
+| 客户端 | `netmanager_base` `frameworks/native/netconnclient/src/net_conn_client.cpp` `ProtectProcessNet` | 调用 `SetProtectFromVpn()` 后恒返回成功，因此 Promise 总在 1–2 ms 内 resolve |
+| 生效位置 | `netmanager_base` `services/netmanagernative/fwmarkclient/src/netsys_sock_client.cpp` | `SetProtectFromVpn` 只置进程标志；标志仅在 libc `socket()` 的钩子 `HookSocket`（经 `ohos_socket_hook_socket`）中读取，对之后经 libc 创建的 IPv4/IPv6 socket 调用 `FwmarkClient::ProtectFromVpn(fd)` |
+| Go 内核 | 固定工具链 `go/build/build.go`（`GOOS=openharmony` 满足 `linux` 构建约束）、`net/hook_unix.go`（`socketFunc = syscall.Socket`）、`syscall/zsyscall_linux_arm64.go`（`RawSyscall(SYS_SOCKET, …)`） | sing-box 的 socket 由直接系统调用创建，不经过 libc，钩子不运行 |
+
+- 结论：`protectProcessNet` 保护的是调用之后经 libc `socket()` 创建的 socket，而非整个进程；Go 内核（sing-box，及同样以 Go 实现的 mihomo 等）的 socket 不在其内。用法与示例一致，差异只在连接对象，而源码表明该对象不被使用。
+- 本核对不证明：ArkTS 网络栈或 C/C++ 经 libc 创建的 socket 在设备上确实受保护（未实测）；商业 HarmonyOS 构建与开源代码一致。

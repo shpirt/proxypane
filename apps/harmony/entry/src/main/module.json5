@@ -10,6 +10,9 @@
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
+    "requestPermissions": [
+      { "name": "ohos.permission.INTERNET" }
+    ],
     "abilities": [
       {
         "name": "EntryAbility",
@@ -34,16 +37,10 @@
     ],
     "extensionAbilities": [
       {
-        "name": "EntryBackupAbility",
-        "srcEntry": "./ets/entrybackupability/EntryBackupAbility.ets",
-        "type": "backup",
-        "exported": false,
-        "metadata": [
-          {
-            "name": "ohos.extension.backup",
-            "resource": "$profile:backup_config"
-          }
-        ],
+        "name": "VpnAbility",
+        "srcEntry": "./ets/vpnability/VpnAbility.ets",
+        "type": "vpn",
+        "exported": false
       }
     ]
   }
