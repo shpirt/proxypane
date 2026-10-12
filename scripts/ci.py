@@ -11,6 +11,7 @@ It does not build the HarmonyOS app (apps/harmony/build.py) and proves nothing a
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -31,23 +32,42 @@ CHECKS = (
 )
 
 
-def main():
-    strict = os.environ.get("PP_CI_STRICT") == "1"
+def tool_path(value):
+    """An explicit path is made absolute; a bare name is looked up on PATH (None when not found)."""
+    if os.sep in value or (os.altsep and os.altsep in value):
+        return os.path.abspath(value)
+    return shutil.which(value)
+
+
+def main(checks=CHECKS, environ=os.environ):
+    strict_value = environ.get("PP_CI_STRICT", "0")
+    if strict_value not in ("0", "1"):
+        print(f"FAIL: PP_CI_STRICT must be 0 or 1, not {strict_value!r}", file=sys.stderr)
+        return 2
+    strict = strict_value == "1"
     failed = not_run = 0
-    for name, command, tools in CHECKS:
-        missing = [tool for tool in tools if not os.environ.get(tool)]
+    for name, command, tools in checks:
+        missing = [tool for tool in tools if not environ.get(tool)]
         if missing:
             not_run += 1
             print(f"NOT RUN: {name} (set {', '.join(missing)})")
             continue
-        command = [os.path.abspath(os.environ[part[1:-1]]) if part.startswith("{") else part for part in command]
+        resolved = {tool: tool_path(environ[tool]) for tool in tools}
+        unresolved = [f"{tool}={environ[tool]}" for tool, path in resolved.items() if path is None]
+        if unresolved:
+            # A configured but unusable tool is a failure, not a skipped check.
+            failed += 1
+            print(f"FAIL: {name} ({', '.join(unresolved)} not found)")
+            continue
+        command = [resolved[part[1:-1]] if part.startswith("{") else part for part in command]
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
         print(f"{'PASS' if result.returncode == 0 else 'FAIL'}: {name}")
         if result.returncode != 0:
             failed += 1
             print((result.stdout + result.stderr)[-2000:], file=sys.stderr)
-    ran = len(CHECKS) - not_run
-    verdict = "FAIL" if failed or (strict and not_run) else "PASS"
+    ran = len(checks) - not_run
+    # Skipped checks never count as passing: without failures the overall result is NOT RUN.
+    verdict = "FAIL" if failed or (strict and not_run) else "NOT RUN" if not_run else "PASS"
     print(f"{verdict}: {ran - failed}/{ran} host checks passed, {not_run} NOT RUN"
           f"{' (strict: NOT RUN fails)' if strict and not_run else ''}; app build and device behaviour NOT RUN")
     return 1 if verdict == "FAIL" else 0
