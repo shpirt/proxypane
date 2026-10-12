@@ -178,7 +178,7 @@ python3 native/bridge/tests/run_tests.py
 - 假内核只模拟 Go owner 的所有权语义，不证明真实 sing-box 的启动、关闭或 TUN 释放。
 - 配置上限 1 MiB、工作目录 1 KiB、排空每步 5 秒为本切片选定值，未经设备数据校准。
 - 任何加载 `libproxypane.so` 的 Worker 或 TaskPool 环境退出都会锁定进程；Extension 不得在其它环境中加载桥接。
-- Extension 自行调用 `stopVpnExtensionAbility` 后进程是否结束，进程边界实验只覆盖了 UI 发起的停止，列入设备回归。
+- Extension 自行调用 `stopVpnExtensionAbility` 后进程约 0.1 s 内结束（[结束途径实验](../evidence/2026-10-12-stop-paths.md)，探针 3/3）；正式 Extension 接入后在设备回归中复验。
 
 ## 限制与下一步
 
