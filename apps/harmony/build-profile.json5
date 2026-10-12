@@ -27,6 +27,7 @@
   },
   "modules": [
     { "name": "contract", "srcPath": "../../modules/contract" },
+    { "name": "profile_store", "srcPath": "../../modules/profile-store" },
     { "name": "vpn", "srcPath": "./vpn" },
     {
       "name": "entry",

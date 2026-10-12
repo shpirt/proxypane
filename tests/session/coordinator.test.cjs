@@ -84,6 +84,16 @@ async function main() {
     assert.equal((await c.stop()).state, 'Idle'); assert.equal(d.starts, 0);
   }
   {
+    // The profile store's reference format `<id>:r<rev>` (M2-003) is accepted as an opaque key.
+    const { coordinator: c, driver: d, acquisition: a, cleanup: r } = fixture();
+    const ref = '0b5f2a8e-1c3d-4e5f-8a9b-0c1d2e3f4a5b:r12';
+    let seen;
+    d.start = function (value) { this.starts++; seen = value; return a.promise; };
+    assert.equal(c.start('op', ref).state, 'Starting');
+    await tick(); assert.equal(seen, ref);
+    a.resolve(); r.resolve(); assert.equal((await c.stop()).state, 'Idle');
+  }
+  {
     let token, releases = 0;
     const c = new SessionCoordinator({
       async start(ref, cancellation) {

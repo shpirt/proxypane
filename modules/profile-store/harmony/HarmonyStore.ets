@@ -9,7 +9,7 @@ import { util } from '@kit.ArkTS';
 import { huks } from '@kit.UniversalKeystoreKit';
 import { Aead, KeyWrapper, StoreError, StoreFiles, TextCodec } from '../Ports';
 import { SecretBox } from '../SecretBox';
-import { ProfileReader, ProfileStore } from '../ProfileStore';
+import { coreDirectory, parseProfileRef, ProfileReader, ProfileStore } from '../ProfileStore';
 
 const KEK_ALIAS = 'proxypane-kek-v1';
 const NONCE_LENGTH = 12;
@@ -260,6 +260,16 @@ export function openProfileStore(context: common.Context): ProfileStore {
 // VPN Extension: reads one revision; never creates keys or writes.
 export function openProfileReader(context: common.Context): ProfileReader {
   return openProfileReaderAt(storeRoot(context));
+}
+
+// VPN Extension: the referenced profile's core working directory (ADR 0009, item 6), created when
+// missing. Only ids validated by the store compose the path; the directory is deleted with the profile.
+export function coreWorkDirectory(context: common.Context, coreId: string, profileRef: string): string {
+  const path = `${storeRoot(context)}/${coreDirectory(coreId, parseProfileRef(profileRef).id)}`;
+  if (!fileIo.accessSync(path)) {
+    fileIo.mkdirSync(path, true);
+  }
+  return path;
 }
 
 // For callers that hold only the files directory (test probes); the root must lie in EL2.

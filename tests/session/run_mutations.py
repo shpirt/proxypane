@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Failure controls for the Extension assembly slice: each mutation removes one guard in a
+temporary copy of the tracked tree and must make its suite fail. The working tree is never
+modified. A mutation whose text is missing is an error, so a refactor cannot silently retire it.
+"""
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+PROFILE = 'apps/harmony/vpn/SingBoxProfile.ts'
+CONFIG = 'apps/harmony/vpn/HarmonyVpnConfig.ets'
+PLAN = 'modules/contract/TunnelPlan.ts'
+HOST = 'apps/harmony/vpn/ExtensionHost.ts'
+PREPARATION = 'apps/harmony/vpn/ProfilePreparation.ts'
+COORDINATOR = 'apps/harmony/vpn/SessionCoordinator.ts'
+BUILD = 'apps/harmony/build.py'
+
+# (name, file, original text, mutated text, suite)
+MUTATIONS = [
+    ('accept a listening inbound', PROFILE,
+     "if (!isObject(inbound) || inbound['type'] !== 'tun') {", 'if (!isObject(inbound)) {', 'session'),
+    ('drop unsupported tun options silently', PROFILE,
+     'throw new DerivationError(`unsupported:inbounds[0].${key}`);', "notes.push('dropped');", 'session'),
+    ('accept the system resolver', PROFILE,
+     "const DNS_REFUSED = ['local', 'dhcp', 'mdns'];", 'const DNS_REFUSED: string[] = [];', 'session'),
+    ('accept socket binding options', PROFILE,
+     "const DIAL_REFUSED = ['bind_interface',", "const DIAL_REFUSED = ['not_bind_interface',", 'session'),
+    ('omit the VPN DNS hijack rule', PROFILE,
+     "route['rules'] = [hijack as Json].concat(rules);", "route['rules'] = rules;", 'session'),
+    ('leave interface control to the profile', PROFILE,
+     "route['auto_detect_interface'] = true;", '', 'session'),
+    ('accept absolute paths', PROFILE,
+     "(item.startsWith('/') || item.startsWith('~') ||", '(false ||', 'session'),
+    ('plan without the IPv6 default route', PROFILE,
+     "      { address: '::', prefixLength: 0 },\n", '', 'session'),
+    ('plan check without the default routes', PLAN,
+     "if (!has('0.0.0.0') || !has('::')) {", 'if (false) {', 'session'),
+    ("IPv6 routes via '::'", CONFIG,
+     "{ address: 'fe80::', family: FAMILY_IPV6 }", "{ address: '::', family: FAMILY_IPV6 }", 'session'),
+    ('IPv6 not claimed', CONFIG, 'isIPv6Accepted: true,', 'isIPv6Accepted: false,', 'session'),
+    ('second session in one process', HOST,
+     '      if (this.session === undefined) {\n        if (this.idleTimer', '      if (true) {\n        if (this.idleTimer',
+     'session'),
+    ('no revision check', HOST, 'if (request.rev !== this.options.revision) {', 'if (false) {', 'session'),
+    ('no epoch check', HOST, 'if (request.epoch !== this.options.epoch) {', 'if (false) {', 'session'),
+    ('no idle bound', HOST, '    this.idleTimer = setTimeout(() => {\n      this.idleTimer = undefined;\n      if',
+     '    this.idleTimer = undefined && setTimeout(() => {\n      this.idleTimer = undefined;\n      if', 'session'),
+    ('exit before closing clients and the endpoint', HOST,
+     '    await Promise.resolve();\n    const deadline', '    await this.platformExit.end();\n    const deadline', 'session'),
+    ('stop before start keeps the Extension', HOST,
+     "      this.endQuietly('stopped_waiting');", '', 'session'),
+    ('cancellation reported as failure', PREPARATION,
+     '    } catch (error) {\n      if (!cancellation.cancelled) {\n        this.record(failureCode',
+     '    } catch (error) {\n      if (true) {\n        this.record(failureCode', 'session'),
+    ("profile refs with ':' refused", COORDINATOR, '[A-Za-z0-9_:-]{1,128}', '[A-Za-z0-9_-]{1,128}', 'session'),
+    ('backup Extension accepted', BUILD, '    if "backup" in types:', '    if False:', 'build'),
+]
+
+
+def tracked_tree(destination):
+    listing = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], cwd=ROOT,
+                             check=True, capture_output=True).stdout.decode().split('\0')
+    for name in filter(None, listing):
+        source = ROOT / name
+        if source.is_file():
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+
+
+def suite(root, kind, node, tsc):
+    if kind == 'build':
+        command = [sys.executable, '-m', 'unittest', 'scripts.tests.test_build_app']
+    else:
+        command = [sys.executable, 'tests/session/run_tests.py', '--node', node, '--tsc', tsc]
+    return subprocess.run(command, cwd=root, capture_output=True, timeout=180).returncode
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--node', required=True)
+    parser.add_argument('--tsc', required=True)
+    args = parser.parse_args()
+    failures = 0
+    with tempfile.TemporaryDirectory(prefix='proxypane-mutations-') as directory:
+        base = Path(directory) / 'tree'
+        tracked_tree(base)
+        for kind in ('session', 'build'):
+            if suite(base, kind, args.node, args.tsc) != 0:
+                print(f'FAIL: unmutated {kind} suite does not pass')
+                return 1
+        for name, path, original, mutated, kind in MUTATIONS:
+            target = base / path
+            text = target.read_text(encoding='utf-8')
+            if text.count(original) != 1:
+                print(f'FAIL: mutation "{name}" does not match {path} exactly once')
+                failures += 1
+                continue
+            target.write_text(text.replace(original, mutated), encoding='utf-8')
+            try:
+                code = suite(base, kind, args.node, args.tsc)
+            finally:
+                target.write_text(text, encoding='utf-8')
+            if code == 0:
+                print(f'FAIL: mutation survived: {name}')
+                failures += 1
+            else:
+                print(f'PASS: mutation rejected: {name}')
+    print(f'{"FAIL" if failures else "PASS"}: {len(MUTATIONS) - failures}/{len(MUTATIONS)} mutations rejected')
+    return 1 if failures else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

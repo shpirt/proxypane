@@ -1,0 +1,233 @@
+// Profile-to-tunnel derivation (SingBoxProfile), the platform mapping (HarmonyVpnConfig.ets,
+// transpiled) and ProfilePreparation with injected store, directory and native fakes. No network.
+const assert = require('node:assert/strict');
+const { load } = require('./resolve.cjs');
+const contract = require('@proxypane/contract');
+const { deriveSingBox, DerivationError, MAX_CONFIG_BYTES, checkProfile } = require('@proxypane/vpn');
+const { ProfilePreparation } = load('ProfilePreparation.js');
+const { toVpnConfig } = load('HarmonyVpnConfig.js');
+
+const outbound = { type: 'vless', tag: 'proxy', server: '192.0.2.10', server_port: 443, uuid: 'placeholder' };
+function profile(extra = {}) {
+  return {
+    log: { level: 'info' },
+    dns: { servers: [{ type: 'udp', tag: 'bootstrap', server: '223.5.5.5' }] },
+    outbounds: [outbound, { type: 'direct', tag: 'direct' }],
+    route: { rules: [{ ip_cidr: ['192.0.2.20/32'], action: 'route', outbound: 'direct' }], final: 'proxy' },
+    ...extra
+  };
+}
+const body = value => JSON.stringify(value);
+function refused(value, code) {
+  assert.throws(() => deriveSingBox(typeof value === 'string' ? value : body(value)),
+    error => error instanceof DerivationError && error.code === code, code);
+}
+const hasRoute = (plan, address) => plan.routes.some(r => r.address === address && r.prefixLength === 0);
+
+async function main() {
+  {
+    const derived = deriveSingBox(body(profile()));
+    const config = JSON.parse(derived.config);
+    // TunnelPlan: both stacks claimed with defaults (ADR 0008); VPN DNS inside the IPv4 TUN prefix.
+    contract.checkTunnelPlan(derived.plan);
+    assert.ok(hasRoute(derived.plan, '0.0.0.0') && hasRoute(derived.plan, '::'));
+    assert.deepEqual(derived.plan.ipv4, { address: '172.19.0.1', prefixLength: 30 });
+    assert.deepEqual(derived.plan.ipv6, { address: 'fdfe:dcba:9876::1', prefixLength: 126 });
+    assert.deepEqual(derived.plan.dnsServers, ['172.19.0.2']);
+    // The core gets exactly one platform-owned tun inbound on the plan's addresses and MTU.
+    assert.deepEqual(config.inbounds, [{ type: 'tun', tag: 'tun-in', address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
+      mtu: derived.plan.mtu, stack: 'system', dns_mode: 'disabled' }]);
+    assert.equal(config.route.auto_detect_interface, true);
+    assert.deepEqual(config.route.rules[0],
+      { inbound: ['tun-in'], ip_cidr: ['172.19.0.2/32'], port: [53], action: 'hijack-dns' });
+    assert.deepEqual(config.route.rules.slice(1), profile().route.rules);
+    assert.equal(config.route.final, 'proxy');
+    assert.deepEqual(config.outbounds, profile().outbounds);
+    assert.deepEqual(derived.notes, []);
+  }
+  {
+    // A profile's own tun inbound keeps its tag; platform-owned fields are replaced and reported.
+    const derived = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', tag: 'tun', address: ['10.0.0.1/24'],
+      auto_route: true, strict_route: true, mtu: 9000, stack: 'gvisor' }] })));
+    const config = JSON.parse(derived.config);
+    assert.equal(config.inbounds.length, 1);
+    assert.equal(config.inbounds[0].tag, 'tun');
+    assert.deepEqual(config.inbounds[0].address, ['172.19.0.1/30', 'fdfe:dcba:9876::1/126']);
+    assert.equal(config.inbounds[0].auto_route, undefined);
+    assert.equal(config.inbounds[0].stack, 'system');
+    assert.deepEqual(config.route.rules[0].inbound, ['tun']);
+    assert.deepEqual(derived.notes.sort(), ['overridden:inbounds[0].address', 'overridden:inbounds[0].auto_route',
+      'overridden:inbounds[0].mtu', 'overridden:inbounds[0].stack', 'overridden:inbounds[0].strict_route']);
+  }
+  {
+    const minimal = deriveSingBox(body({ dns: { servers: [{ type: 'https', server: '1.1.1.1' }] } }));
+    assert.deepEqual(minimal.notes, ['default:route.final']);
+    assert.equal(JSON.parse(minimal.config).route.rules.length, 1);
+  }
+  // Refusals: anything the platform cannot honour or that would leave the per-socket protection.
+  refused('not json', 'invalid:json');
+  refused('[]', 'invalid:root');
+  refused(profile({ inbounds: [{ type: 'mixed', listen: '127.0.0.1', listen_port: 7890 }] }),
+    'unsupported:inbounds[0].type');
+  refused(profile({ inbounds: [{ type: 'tun' }, { type: 'tun' }] }), 'unsupported:inbounds');
+  refused(profile({ inbounds: [{ type: 'tun', include_package: ['x'] }] }), 'unsupported:inbounds[0].include_package');
+  refused(profile({ inbounds: [{ type: 'tun', route_exclude_address: ['10.0.0.0/8'] }] }),
+    'unsupported:inbounds[0].route_exclude_address');
+  refused(profile({ inbounds: [{ type: 'tun', tag: '' }] }), 'invalid:inbounds[0].tag');
+  refused(profile({ dns: undefined }), 'missing:dns.servers');
+  refused(profile({ dns: { servers: [] } }), 'missing:dns.servers');
+  refused(profile({ dns: { servers: [{ type: 'local' }] } }), 'unsupported:dns.servers[0].type');
+  refused(profile({ dns: { servers: [{ type: 'dhcp' }] } }), 'unsupported:dns.servers[0].type');
+  refused(profile({ dns: { servers: [{ address: 'local' }] } }), 'unsupported:dns.servers[0].type');
+  refused(profile({ dns: { servers: [{ address: 'dhcp://auto' }] } }), 'unsupported:dns.servers[0].type');
+  refused(profile({ dns: { servers: [{ type: 'udp', server: '1.1.1.1', bind_interface: 'wlan0' }] } }),
+    'unsupported:dns.servers[0].bind_interface');
+  refused(profile({ outbounds: [{ ...outbound, bind_interface: 'wlan0' }] }), 'unsupported:outbounds[0].bind_interface');
+  refused(profile({ outbounds: [{ type: 'direct', routing_mark: 1 }] }), 'unsupported:outbounds[0].routing_mark');
+  refused(profile({ outbounds: [{ type: 'direct', inet4_bind_address: '0.0.0.0' }] }),
+    'unsupported:outbounds[0].inet4_bind_address');
+  refused(profile({ outbounds: ['direct'] }), 'invalid:outbounds[0]');
+  refused(profile({ endpoints: [{ type: 'wireguard', netns: 'x' }] }), 'unsupported:endpoints[0].netns');
+  refused(profile({ route: { default_interface: 'wlan0' } }), 'unsupported:route.default_interface');
+  refused(profile({ route: { default_mark: 1 } }), 'unsupported:route.default_mark');
+  refused(profile({ route: { auto_detect_interface: false } }), 'unsupported:route.auto_detect_interface');
+  refused(profile({ route: { rules: {} } }), 'invalid:route.rules');
+  refused(profile({ experimental: { clash_api: { external_controller: '127.0.0.1:9090' } } }),
+    'unsupported:experimental.clash_api');
+  refused(profile({ experimental: { cache_file: { enabled: true, path: 'cache.db' } } }),
+    'unsupported:experimental.cache_file.path');
+  refused(profile({ log: { output: 'box.log' } }), 'unsupported:log.output');
+  refused(profile({ services: [] }), 'unsupported:services');
+  refused(profile({ route: { rule_set: [{ type: 'local', tag: 'x', path: '/data/x.srs' }] } }),
+    'unsupported_path:$.route.rule_set[0].path');
+  refused(profile({ route: { rule_set: [{ type: 'local', tag: 'x', path: 'rules/../../x.srs' }] } }),
+    'unsupported_path:$.route.rule_set[0].path');
+  refused(profile({ certificate: { certificate_path: ['ca.pem', '/etc/ca.pem'] } }),
+    'unsupported_path:$.certificate.certificate_path[1]');
+  refused(profile({ outbounds: [{ ...outbound, tls: { enabled: true, certificate_path: '~/ca.pem' } }] }),
+    'unsupported_path:$.outbounds[0].tls.certificate_path');
+  {
+    // Relative paths stay inside the session directory and are passed through.
+    const config = JSON.parse(deriveSingBox(body(profile({ experimental: { cache_file: { enabled: true } },
+      route: { rule_set: [{ type: 'local', tag: 'x', path: 'rules/x.srs' }] } }))).config);
+    assert.equal(config.route.rule_set[0].path, 'rules/x.srs');
+  }
+  {
+    const large = body(profile({ padding: 'x'.repeat(MAX_CONFIG_BYTES) }));
+    refused(large, 'too_large:profile');
+    // Multi-byte text counts in UTF-8 bytes, as the native bridge does.
+    refused(body(profile({ padding: '中'.repeat(Math.ceil(MAX_CONFIG_BYTES / 3)) })), 'too_large:profile');
+  }
+  assert.deepEqual(checkProfile(body(profile())), { ok: true, code: '', notes: [] });
+  assert.deepEqual(checkProfile('{}'), { ok: false, code: 'missing:dns.servers', notes: [] });
+
+  // checkTunnelPlan guards the platform adapter against plans without both defaults.
+  {
+    const plan = deriveSingBox(body(profile())).plan;
+    const without = (address) => ({ ...plan, routes: plan.routes.filter(r => r.address !== address) });
+    assert.throws(() => contract.checkTunnelPlan(without('::')), /routes_default/);
+    assert.throws(() => contract.checkTunnelPlan(without('0.0.0.0')), /routes_default/);
+    assert.throws(() => contract.checkTunnelPlan({ ...plan, dnsServers: [] }), /dns/);
+    assert.throws(() => contract.checkTunnelPlan({ ...plan, dnsServers: ['dns.example'] }), /dns/);
+    assert.throws(() => contract.checkTunnelPlan({ ...plan, mtu: 576 }), /mtu/);
+    assert.throws(() => contract.checkTunnelPlan({ ...plan, ipv6: { address: '::1::', prefixLength: 126 } }), /ipv6/);
+    assert.throws(() => contract.checkTunnelPlan({ ...plan, ipv4: { address: '300.1.1.1', prefixLength: 30 } }), /ipv4/);
+    for (const good of ['::', 'fe80::', 'fdfe:dcba:9876::1', '1:2:3:4:5:6:7:8']) assert.ok(contract.isIpv6(good), good);
+    for (const bad of ['1:2:3:4:5:6:7:8:9', ':::', '1::2::3', 'g::', '12345::']) assert.ok(!contract.isIpv6(bad), bad);
+  }
+
+  // HarmonyVpnConfig: one-to-one, IPv6 routes via fe80:: (never '::'), defaults flagged, all apps.
+  {
+    const plan = deriveSingBox(body(profile())).plan;
+    const config = toVpnConfig(plan);
+    assert.equal(config.isIPv4Accepted, true);
+    assert.equal(config.isIPv6Accepted, true);
+    assert.equal(config.isBlocking, false);
+    assert.equal(config.trustedApplications, undefined);
+    assert.equal(config.blockedApplications, undefined);
+    assert.deepEqual(config.dnsAddresses, ['172.19.0.2']);
+    assert.equal(config.mtu, plan.mtu);
+    assert.deepEqual(config.addresses.map(a => [a.address.address, a.address.family, a.prefixLength]),
+      [['172.19.0.1', 1, 30], ['fdfe:dcba:9876::1', 2, 126]]);
+    assert.equal(config.routes.length, plan.routes.length);
+    for (const route of config.routes) {
+      const v4 = route.destination.address.family === 1;
+      assert.equal(route.interface, 'vpn-tun');
+      assert.deepEqual(route.gateway, v4 ? { address: '0.0.0.0', family: 1 } : { address: 'fe80::', family: 2 });
+      assert.equal(route.hasGateway, false);
+      assert.equal(route.isDefaultRoute, route.destination.prefixLength === 0);
+    }
+    assert.throws(() => toVpnConfig({ ...plan, routes: plan.routes.slice(0, 1) }), /routes_default/);
+  }
+
+  // ProfilePreparation: reads one revision, derives, hands back unopened owners; failure codes.
+  const ref = '0b5f2a8e-1c3d-4e5f-8a9b-0c1d2e3f4a5b:r3';
+  function preparationFixture(text = body(profile())) {
+    const calls = [], plans = [];
+    const source = { async readBody(value) { calls.push(`read:${value}`); return text; } };
+    const directories = { async workDir(value) { calls.push(`dir:${value}`); return '/files/profile-store/cores/x'; } };
+    const tunnel = { open: async () => { calls.push('open'); return 5; }, protect: async () => {},
+      close: async () => { calls.push('close'); } };
+    const binding = {
+      sessionStart(fd, config, workDir) { calls.push(`native:${fd}:${workDir}`); this.config = config; return Promise.resolve(); },
+      sessionCancel() {}, sessionStop: async () => {}, sessionDrain: async () => {}, sessionSettle: () => true
+    };
+    const preparation = new ProfilePreparation(source, directories, plan => { plans.push(plan); return tunnel; }, binding);
+    return { preparation, calls, plans, binding, tunnel, source, directories };
+  }
+  const live = { cancelled: false, whenCancelled: new Promise(() => {}) };
+  {
+    const f = preparationFixture();
+    const prepared = await f.preparation.prepare(ref, live);
+    assert.deepEqual(f.calls, [`read:${ref}`, `dir:${ref}`]); // nothing opened during preparation
+    assert.equal(f.plans.length, 1); contract.checkTunnelPlan(f.plans[0]);
+    assert.equal(await prepared.tunnel.open(), 5);
+    await prepared.core.start(5, live, { protect: async () => {} });
+    assert.equal(f.calls.at(-1), 'native:5:/files/profile-store/cores/x');
+    assert.equal(JSON.parse(f.binding.config).inbounds[0].type, 'tun');
+    assert.equal(f.preparation.failureReason(), '');
+  }
+  {
+    const f = preparationFixture(body(profile({ inbounds: [{ type: 'socks' }] })));
+    await assert.rejects(f.preparation.prepare(ref, live), DerivationError);
+    assert.equal(f.preparation.failureReason(), 'profile_unsupported:inbounds.0.type');
+    assert.deepEqual(f.calls, [`read:${ref}`]);
+  }
+  {
+    const f = preparationFixture();
+    f.source.readBody = async () => { const e = new Error('key gone'); e.code = 'key_unavailable'; throw e; };
+    await assert.rejects(f.preparation.prepare(ref, live), /key gone/);
+    assert.equal(f.preparation.failureReason(), 'store_key_unavailable');
+  }
+  {
+    const f = preparationFixture();
+    f.directories.workDir = async () => { throw new Error('mkdir'); };
+    await assert.rejects(f.preparation.prepare(ref, live), /mkdir/);
+    assert.equal(f.preparation.failureReason(), 'prepare_failed');
+    assert.equal(f.plans.length, 0);
+  }
+  {
+    // Cancelled while reading: no plan, no owners, and no failure code (a stop is not a failure).
+    const f = preparationFixture();
+    const token = { cancelled: false, whenCancelled: new Promise(() => {}) };
+    f.source.readBody = async () => { token.cancelled = true; return body(profile()); };
+    await assert.rejects(f.preparation.prepare(ref, token), /cancelled/);
+    assert.equal(f.plans.length, 0); assert.equal(f.preparation.failureReason(), '');
+  }
+  {
+    const f = preparationFixture();
+    f.tunnel.open = async () => { throw new Error('create'); };
+    const prepared = await f.preparation.prepare(ref, live);
+    await assert.rejects(prepared.tunnel.open(), /create/);
+    assert.equal(f.preparation.failureReason(), 'tunnel_open_failed');
+  }
+  {
+    const f = preparationFixture();
+    f.binding.sessionStart = () => Promise.reject(new Error('core'));
+    const prepared = await f.preparation.prepare(ref, live);
+    await assert.rejects(prepared.core.start(5, live, { protect: async () => {} }), /core/);
+    assert.equal(f.preparation.failureReason(), 'core_start_failed');
+  }
+  console.log('PASS: profile derivation, platform mapping and preparation with fakes; core start NOT RUN here');
+}
+main().catch(error => { console.error(error); process.exit(1); });

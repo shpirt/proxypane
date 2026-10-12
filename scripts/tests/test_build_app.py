@@ -94,12 +94,15 @@ REGISTRY = {"schemaVersion": 1, "cores": [
 SINGBOX = REGISTRY["cores"][0]["build"]
 
 
-def make_hap(libraries):
+MODULE = {"module": {"name": "entry", "extensionAbilities": [{"name": "VpnAbility", "type": "vpn", "exported": False}]}}
+
+
+def make_hap(libraries, module=None):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as package:
         for name, data in libraries.items():
             package.writestr(build_app.LIBS + name, data)
-        package.writestr("module.json", "{}")
+        package.writestr("module.json", json.dumps(MODULE if module is None else module))
     buffer.seek(0)
     return buffer
 
@@ -221,6 +224,23 @@ class Package(unittest.TestCase):
     def test_rejects_core_linked_into_the_bridge(self):
         with self.assertRaisesRegex(BuildError, "embeds a Go runtime"):
             self.check(self.libraries(["libppsingbox.so"], bridge_payload=buildinfo(["path\tx"])))
+
+    def test_module_config(self):
+        libraries = {build_app.BRIDGE: make_elf(build_app.BRIDGE, ["libppsingbox.so"]), "libppsingbox.so": CORE,
+                     build_app.RUNTIME: make_elf(build_app.RUNTIME)}
+        vpn = {"name": "VpnAbility", "type": "vpn", "exported": False}
+        backup = {"name": "EntryBackupAbility", "type": "backup", "exported": False}
+        cases = {
+            "backup Extension": [vpn, backup],
+            "exactly one unexported VPN": [],
+            "exactly one unexported VPN ": [dict(vpn, exported=True)],
+            "exactly one unexported VPN  ": [vpn, dict(vpn, name="Other")],
+        }
+        for message, extensions in cases.items():
+            with self.subTest(message), self.assertRaisesRegex(BuildError, message.strip()):
+                self.check(make_hap(libraries, {"module": {"extensionAbilities": extensions}}))
+        with self.assertRaisesRegex(BuildError, "not a module configuration"):
+            self.check(make_hap(libraries, {}))
 
     def test_rejects_a_packaged_core_other_than_the_input(self):
         other = make_elf("libppsingbox.so", exports=EXPORTS, payload=b"another build")
