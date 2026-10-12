@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "basis": "Each license file was read in full against its license template: the first independent M2-001 review (633b4a0) and the integration owner's re-check on 2026-10-12 found only standard template text; klauspost/compress and sagernet/gvisor concatenate Apache-2.0, BSD-3-Clause and MIT texts, and zeebo/blake3 is the CC0 1.0 legal code. A new or changed module fails the build until its license is read and an entry is added here.",
+  "basis": "Each license file was read in full against its license template: the first independent M2-001 review (633b4a0) and the integration owner's re-check on 2026-10-12 found only standard template text; klauspost/compress and sagernet/gvisor concatenate Apache-2.0, BSD-3-Clause and MIT texts, and zeebo/blake3 is the CC0 1.0 legal code. A new or changed module fails the build until its license is read and an entry is added here. Entries cover each module's root license file; license files in subdirectories (klauspost/compress s2 and snappy, utls dicttls, sing freelru: Apache-2.0, BSD-3-Clause or MIT) and PATENTS/NOTICE files are pinned only through the module h1 hash and were read in the second re-review. Re-review an entry whenever its version changes.",
   "reviewed": "2026-10-12",
   "modules": [
     {
