@@ -245,7 +245,11 @@ int main() {
     Send(carrier.fd[1], fragment);
     Send(carrier.fd[1], Packet());
     CheckResponse(Receive(carrier.fd[1]));
-    Await([&] { return Has(session, "\"readPackets\":7,"); }, std::chrono::milliseconds(1500), "watch packets read");
+    // The read counter is published before the reply and reject counters; wait for all three.
+    Await([&] {
+      return Has(session, "\"readPackets\":7,") && Has(session, "\"writePackets\":1,") &&
+          Has(session, "\"rejectedPackets\":6,");
+    }, std::chrono::milliseconds(1500), "watch packets read");
     Check(session->WatchSnapshot() == "{\"version\":1,\"packets\":4,\"syn\":3,\"sourcePorts\":[51000,51002,51006]}",
           "watch counts unfragmented TCP to the port on any address and records distinct source ports");
     Check(Has(session, "\"writePackets\":1,") && Has(session, "\"rejectedPackets\":6,"),
