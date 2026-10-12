@@ -1,6 +1,6 @@
 # M2-002：会话协调器与平台契约
 
-- 状态：in_progress（会话协调、资源驱动、HarmonyOS 平台封装与 Native 会话所有者；配置派生、控制协议与设备回归待完成）
+- 状态：in_progress（会话协调、资源驱动、HarmonyOS 平台封装、Native 会话所有者、配置派生与 Extension 组装已有主机与首次真机证据；控制协议事件/订阅、故障与网络矩阵的设备回归待完成）
 - 负责人：会话与平台集成负责人
 - 依赖：M1-001/002/004 的技术结论；M2-001 正式工程基线与签名装机证据
 - 关联：[架构](../architecture.md#会话与事件)、[控制通道 v2](../decisions/0007-control-channel-v2.md)、[M1 Go 条件](../reviews/2026-10-11-m1-go-review.md#进入-m2-的条件)、[路线图完整范围](../roadmap.md#首批任务)
@@ -22,8 +22,8 @@
 - [x] 本地 HAR 接入及隔离 ArkTS 消费夹具构建；正式 UI 尚不使用协调器。
 - [x] 资源驱动的获取/保护/逆序清理、HarmonyOS 平台封装及主机故障测试；隔离 ArkTS 消费构建。
 - [x] Native 会话所有者：每进程一次会话、保护派发与回调排空、环境退出不关闭已交出副本、终态后结束 Extension；主机与隔离 ArkTS 构建验证（独立复核与真机见下方切片）。
-- [ ] sing-box 配置派生、真实 TUN 启停与资源释放的真机验证。
-- [ ] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁。
+- [x] sing-box 配置派生、真实 TUN 启停与资源释放的真机验证（[首次端到端运行](../evidence/2026-10-12-extension-e2e.md)；故障路径见下方切片的 NOT RUN 项）。
+- [ ] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁（已完成：hello 修订号、epoch、幂等 start/stop、拉取快照；未完成：订阅与状态事件、流量采样、日志游标、客户端超时后的恢复）。
 - [ ] C1–C4、C10 的设备与故障回归，逐项记录实际范围。
 
 ## 证据
@@ -180,8 +180,43 @@ python3 native/bridge/tests/run_tests.py
 - 任何加载 `libproxypane.so` 的 Worker 或 TaskPool 环境退出都会锁定进程；Extension 不得在其它环境中加载桥接。
 - Extension 自行调用 `stopVpnExtensionAbility` 后进程约 0.1 s 内结束（[结束途径实验](../evidence/2026-10-12-stop-paths.md)，探针 3/3）；正式 Extension 接入后在设备回归中复验。
 
+## 配置派生与 Extension 组装切片
+
+基线 `origin/m2-003-config-storage`（`b06015b`）。约定只在[架构](../architecture.md#配置派生与-extension-组装)维护，此处只记录实现与验证。
+
+- `modules/contract/TunnelPlan.ts`：中立的隧道计划与 `checkTunnelPlan`（两族默认路由、DNS、MTU、地址格式）；`ControlProtocol.ts`：正式控制协议 v2 的请求/回复与快照（`ServiceSnapshot`：`phase` + 会话快照 + 诊断码）。
+- `apps/harmony/vpn/SingBoxProfile.ts`：sing-box JSON → TunnelPlan + 内核配置；`ProfilePreparation.ts`：生产 `SessionPreparation`，经存储只读入口读一个修订、派生、创建内核工作目录，返回未打开的平台与内核所有者，并记录首个失败阶段的诊断码；`ExtensionHost.ts`：控制端点上的协议、空闲自停、每进程一次会话与结束顺序；`HarmonyVpnConfig.ets`、`HarmonyExtensionAssembly.ets`：平台映射与组装；`CoreSelection.ts`：UI 唯一可见的内核相关面（标识与离线校验）。
+- entry：`VpnAbility.ets`（HAR 不能声明 Ability，且 entry 拥有 `libproxypane.so`，因此只做注入）、`NativeBindings.ets`、控制客户端与最小页面（文件导入、连接、断开、权威快照、HTTP 探针）。`modules/profile-store` 注册为本地 HAR。
+- `SessionCoordinator` 接受存储的引用格式 `<id>:r<rev>`（原正则拒绝 `:`，此前从未与存储连通）。
+- 删除模板 `EntryBackupAbility` 与 `allowToBackupRestore: true` 的备份配置（违反 ADR 0009 第 8 项）；`build.py` 检查编译后的 `module.json`：无备份 Extension、恰有一个不导出的 VPN Extension。
+
+```sh
+python3 tests/session/run_tests.py --node <Node> --tsc <tsc.js>
+python3 tests/session/run_mutations.py --node <Node> --tsc <tsc.js>
+python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目录> --module-cache <固定模块缓存>
+```
+
+| 检查 | 结果 | 范围 |
+| --- | --- | --- |
+| 主机测试 | `PASS` | [派生测试](../../tests/session/derivation.test.cjs)：计划与内核配置、覆盖说明、33 个拒绝用例、路径逃逸、UTF-8 大小、平台映射（`fe80::`、默认路由标记、无应用名单）、准备阶段的诊断码与取消；[宿主测试](../../tests/session/host.test.cjs)：修订号/epoch/非法请求、空闲自停、启动取消空闲、一进程一会话（含干净停止后）、停止回复先于关闭、结束顺序（关闭客户端 → 停止端点 → 平台结束）、关闭事件缺失时的上限、停止超时、端点打开失败，以及真实会话/驱动/准备在假平台与假 Native 上的启动、拒绝配置与内核启动失败 |
+| 失败对照 | `PASS` | `run_mutations.py` 在临时副本中逐项去掉守卫，21/21 被拒绝：接受监听入站、静默丢弃 tun 字段、接受系统解析器、接受绑定选项、去掉 DNS 劫持规则、不强制接口控制、接受绝对路径、计划缺 IPv6 默认路由、计划检查不查默认路由、IPv6 网关 `::`、不声明 IPv6、同进程第二会话、不查修订号、不查 epoch、无空闲上限、先结束后关闭、释放后不报告 `ending`、等待中停止不结束、取消记为失败、拒绝 `:` 引用、接受备份 Extension。另有一项与原实现等价、不计入：去掉“结束前等待在途回复”，因为会话从定时器触发结束，停止回复总在其之前发出 |
+| 本地 CI | `PASS` | `scripts/ci.py` 9/9（含 `PP_GO`），Native 会话套件经 `tests/session/packages.py` 解析编译后的包名 |
+| 正式构建与包检查 | `PASS` | `build.py`：ArkTS 编译、单内核包检查、新增 module.json 检查、67 包 SBOM；最终未签名 HAP SHA-256 `7a489a2876064508b841638c7563ce3974580475e3442fea33470f84ac274e38` |
+| 隔离 ArkTS 消费构建 | `PASS` | `prepare_compile.py --output build/assembly-compile` 后 `devecocli build --modules entry --build-mode debug` |
+| 真机端到端 | `PASS`（限证据范围） | [首次端到端运行](../evidence/2026-10-12-extension-e2e.md)：导入、授权、启动、代理/直连/域名流量、锁屏 140 秒、停止后进程退出码 0、第二会话新进程；运行 1 暴露停止回复快照阶段缺陷，修正后复验 |
+| IPv6 流量、切网、拒绝授权、故障路径、空闲自停（正式 Extension） | `NOT RUN` | 家庭 Wi-Fi 无 IPv6；其余不在本次运行范围 |
+| 独立复核 | 已请求 | 公共接口（TunnelPlan、控制协议、SessionCoordinator 输入）与生命周期改动，见 PR |
+
+### 发现与限制
+
+- 产品负责人的现用 sing-box 配置会被拒绝：`experimental.clash_api`（本机控制监听）、`type: local` 的 DNS 服务器（系统解析器不经逐 socket 保护）、tun 的 `exclude_package`（平台不支持按包排除）。拒绝符合“不静默吞掉”，但导入体验（例如经用户确认后移除）属于 M3-001/M3-003 的决定。
+- 派生只做平台约束校验；其它字段由 sing-box 在启动时校验，失败显示为 `core_start_failed`，不回显内核原始错误。启动时才发现的配置错误不阻止导入，M3 需要在导入时调用内核校验（CoreAdapter `validate`）。
+- 停止回复只表示释放已结算；Extension 随后结束，EOF 后再连接得到“端点不存在”（控制服务端停止时删除端点文件），与 ADR 0007 第 6 项的 `Connection refused` 不同，客户端两者都视为无服务。
+- hello 修订号为 `pp-control-2/<versionCode>/<updateTime>`：每次安装都变化，跨应用更新存活的旧 Extension 会被拒绝；同一安装内不同构建无法区分（开发时总伴随重装）。
+- 页面中的 HTTP 探针与默认地址仅为 M2 调试入口，M3 正式界面替换。
+
 ## 限制与下一步
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
-- 下一步：完成 Native 会话所有者切片的独立复核；然后实现配置到 TunnelPlan 与内核配置的校验/派生、VpnExtensionAbility 组装与控制协议接入，再做真实 VPN 与其它结束途径（系统关闭、抢占、低内存、崩溃）的设备回归。
+- 下一步：完成配置派生与 Extension 组装切片的独立复核；然后补齐控制协议的订阅与状态事件、客户端恢复，再做 IPv6（蜂窝）、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。

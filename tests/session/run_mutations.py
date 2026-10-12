@@ -51,6 +51,8 @@ MUTATIONS = [
      '    this.idleTimer = undefined && setTimeout(() => {\n      this.idleTimer = undefined;\n      if', 'session'),
     ('exit before closing clients and the endpoint', HOST,
      '    await Promise.resolve();\n    const deadline', '    await this.platformExit.end();\n    const deadline', 'session'),
+    ('released session not reported as ending', HOST,
+     "phase: ending ? 'ending' : this.phase,", 'phase: this.phase,', 'session'),
     ('stop before start keeps the Extension', HOST,
      "      this.endQuietly('stopped_waiting');", '', 'session'),
     ('cancellation reported as failure', PREPARATION,

@@ -35,8 +35,9 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 
 | 目录 | 所有权与允许依赖 |
 | --- | --- |
-| `apps/harmony/entry/` | UIAbility、页面、应用用例与配置仓库；依赖 `modules/contract` |
+| `apps/harmony/entry/` | UIAbility、页面、应用用例与配置写入；声明 VpnExtensionAbility 并注入 `libproxypane.so`（HAR 不能声明 Ability）。页面只依赖 `modules/contract`、`modules/profile-store` 与 vpn 的 `CoreSelection`（内核标识与离线校验）；会话只经控制通道 |
 | `apps/harmony/vpn/` | VpnExtensionAbility、会话协调器、平台 VPN 封装与组装入口；唯一选择具体内核的位置 |
+| `modules/profile-store/` | 加密配置仓库（[ADR 0009](decisions/0009-profile-storage-and-secrets.md)）；UI 写入，Extension 只读一个修订 |
 | `modules/contract/` | 领域类型、CoreAdapter 与平台回调定义、控制协议（请求/事件/快照、版本、传输抽象）；不依赖平台 SDK 或具体内核 |
 | `native/bridge/` | Node-API/C ABI、控制服务端、线程转接、内存与回调生命周期 |
 | `native/cores/sing-box/` | sing-box 构建、配置校验与 libbox 集成 |
@@ -75,7 +76,7 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 | 接口/资源 | 约定 |
 | --- | --- |
 | `TunnelPlan` | VPN 地址、路由、DNS、MTU、IPv4/IPv6 策略的中立描述；平台无法兑现即拒绝启动。须设置 VPN DNS；平台在 VPN DNS 否定、错误或无应答时回退到其他 DNS，拦截须用肯定答复（[VPN DNS 证据](evidence/2026-10-09-vpn-dns.md)）。始终声明 IPv6（地址与 `::/0`），IPv6 路由的网关用链路本地 `fe80::`：以 `::` 为网关的路由会被操作系统内核拒绝而平台不报告失败；未声明 IPv6 时底层 IPv6 连接会绕过 VPN（[手机平台证据](evidence/2026-10-11-phone-platform.md)、[ADR 0008](decisions/0008-ipv6-bypass.md)） |
-| Extension 启动输入 | 不依赖启动 Want 的参数：首次授权后系统以重建的 Want 启动 Extension。Extension 从应用持久化的当前会话请求读取并校验，缺失或过期即拒绝联网（[授权证据](evidence/2026-10-09-authorization.md)） |
+| Extension 启动输入 | 不依赖启动 Want 的参数：首次授权后系统以重建的 Want 启动 Extension（[授权证据](evidence/2026-10-09-authorization.md)）。启动输入只有控制通道的 `start{op, profileRef}`（[ADR 0007](decisions/0007-control-channel-v2.md)）；Extension 按引用读取并校验一个不可变修订，不可读或校验失败即拒绝联网 |
 | `openTun(plan)` | 在 Extension 内通过已授权平台 API 获取 fd；只允许当前 session 调用，禁止内核自行打开 `/dev/net/tun` |
 | TUN fd | 平台持有原 fd；适配器借用并为实际读写者取得独立副本；逐项记录 dup/close 的所有者，上游已 dup 的实现不得再无意重复 |
 | 出口保护策略 | 逐 socket `protect`（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）；内核 TCP/UDP、DNS、资源获取、探测和节点连接都必须在发送前经保护回调，失败不联网 |
@@ -108,9 +109,15 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 系统界面关闭 VPN、另一 VPN 抢占、低内存回收与崩溃等其它结束途径是否同样结束进程，仍待 M2-002 设备回归确认；出现进程存活而环境退出时，进程已锁定，按[契约缺口](research/platform-feasibility.md#m2-环境退出与在途保护的契约缺口)处理。
 
+## 配置派生与 Extension 组装
+
+**派生（不联网）。** sing-box 配置（方言 `sing-box-json`）经 `SingBoxProfile` 派生为 TunnelPlan 与内核配置。计划固定为：TUN `172.19.0.1/30` 与 `fdfe:dcba:9876::1/126`，路由 `0.0.0.0/0`、`::/0` 及两个 TUN 前缀，VPN DNS `172.19.0.2`，MTU 1400，所有应用经 VPN；平台映射一一对应，IPv6 路由网关为 `fe80::`，`/0` 标为默认路由，`checkTunnelPlan` 拒绝缺任一族默认路由的计划。内核配置只有一个平台拥有的 tun 入站（保留配置中的 tag，地址/MTU/栈等字段被替换并作为说明返回），路由首条为 VPN DNS 劫持规则，`auto_detect_interface` 恒为 true（逐 socket 保护经接口控制进入）。以下内容以字段级诊断码拒绝，不静默丢弃：非 tun 或多个入站（监听端口）、平台无法兑现的 tun 字段（按包/按 UID/路由排除等）、缺少 DNS 服务器或使用 `local`/`dhcp`/`mdns`（不经受保护拨号器）、出站/端点/DNS 的绑定选项（`bind_interface`、绑定地址、`routing_mark`、`netns`、`protect_path`）、路由的 `default_interface`/`default_mark`/`override_android_vpn` 与 `auto_detect_interface: false`、`clash_api`/`v2ray_api`/`services`、`log.output`、绝对或越出工作目录的路径、超过 1 MiB（UTF-8）。其它字段由内核在启动时校验。UI 导入与 Extension 启动运行同一派生。
+
+**Extension 组装。** `VpnAbility.onCreate` 只打开控制端点（`files/vpn-control.sock`）。`ExtensionHost` 处理协议：`hello` 修订号须相等（每次安装变化），其余请求须带本进程 epoch；首个 `start{op, profileRef}` 创建进程内唯一的 `ExtensionSession`（`ResourceSessionDriver` → `ProfilePreparation` → `HarmonyTunnel` + `NativeCoreResource`），同 op 重复返回快照，其它 op 回复 `busy`，干净停止后也一样；10 秒内无 `start`、或启动前收到 `stop`、或会话释放结算后，Extension 结束自身：先发出在途回复，关闭所有客户端（引擎冲刷待发数据，等待上限 1.5 秒），停止端点，再调用 `stopVpnExtensionAbility`。快照由客户端拉取：`phase`（`waiting`/`session`/`ending`）、会话状态与首个失败阶段的诊断码（`profile_…`、`store_…`、`tunnel_open_failed`、`core_start_failed`），不含内核或平台原始错误。会话释放后回复中的 `phase` 已为 `ending`，客户端据此确认服务结束。
+
 ## 会话与事件
 
-`modules/contract` 与 `apps/harmony/vpn` 已注册为本地源码 HAR，通过包名入口引用，保留 `useNormalizedOHMUrl`。entry 仅声明 contract 依赖；直接引用 vpn 的页面只存在于隔离编译夹具中，不进入产品 UI。
+`modules/contract`、`modules/profile-store` 与 `apps/harmony/vpn` 已注册为本地源码 HAR，通过包名入口（`.ets` 文件经子路径，如 `@proxypane/vpn/HarmonyTunnel`）引用，保留 `useNormalizedOHMUrl`。
 
 资源驱动独占每次准备返回的平台与内核资源；平台封装不自行派生路由，Native 适配负责 TUN 副本、保护副本和回调的最终释放，进程内的会话上限与 Extension 结束见[平台回调与资源所有权](#平台回调与资源所有权)。驱动在销毁平台 VPN 前等待在途保护与 Native 回调排空，失败保留对应所有者供重试。sing-box 的一次性关闭若失败，或 New/Start 返回错误而无法确认内部清理结果，保留清理未确认状态并拒绝进程内重启；后续停止仍返回失败，不把第二次 Close 的已关闭错误解释为成功。仅进程结束后才能重新核验资源；不能据此跳过平台 VPN 与回调释放验证。当前实现边界及验证见下方任务。
 

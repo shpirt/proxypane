@@ -85,8 +85,11 @@ export class ExtensionHost {
   }
 
   snapshot(): ServiceSnapshot {
+    // A released session has requested the exit already (ExtensionSession); the reply that carries
+    // this snapshot is the last one, so it says 'ending' rather than leaving the client to guess.
+    const ending = this.session !== undefined && this.session.extensionExit() !== 'running';
     return {
-      phase: this.phase,
+      phase: ending ? 'ending' : this.phase,
       session: this.session === undefined ? idleSession() : this.session.snapshot(),
       reason: this.factory.failureReason()
     };

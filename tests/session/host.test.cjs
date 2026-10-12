@@ -129,6 +129,7 @@ async function main() {
     const stopReply = f.endpoint.sent.find(item => item.response.id === 5).response;
     assert.equal(stopReply.ok, true);
     assert.equal(stopReply.snapshot.session.state, 'Idle');
+    assert.equal(stopReply.snapshot.phase, 'ending'); // the client learns the Extension is ending
     assert.ok(f.endpoint.events.lastIndexOf('send:1') < f.endpoint.events.indexOf('close:1:service_ending'));
     assert.equal(f.exits.length, 1);
     assert.deepEqual(f.endpoint.events.slice(-2), ['stop', 'platform-exit']);

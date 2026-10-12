@@ -15,14 +15,14 @@
 | [M1-003](tasks/M1-003-distribution-feasibility.md) | blocked，缺首发市场选择；不属 M1 出口 | 产品负责人选择首发市场后核验资格，M4 开始前复查 |
 | [M1-004](tasks/M1-004-ipc-spike.md) | done（2026-10-11） | 剩余项已移入 M2，见任务完成结论 |
 | [M2-001](tasks/M2-001-project-baseline.md) | in_progress | 工程骨架、单内核打包检查、审阅制许可证清单与 SBOM、本地与托管 CI、性能预算已建立，独立复核 `PASS`；剩余 `ci.py` 在有 NOT RUN 时仍总计 PASS 的问题（复核第 11 项）与耗电基线（需功耗计量设备） |
-| [M2-002](tasks/M2-002-session-coordinator.md) | in_progress | 会话协调、资源驱动与 HarmonyOS 封装、内核失败所有权、保护队列及 Native 会话所有者（每个 Extension 进程一次会话）已合并，主机与独立复核 `PASS`；本构建上 Extension 的全部已知结束途径都以进程终止为边界（[结束途径实验](evidence/2026-10-12-stop-paths.md)）。未完成：配置到 TunnelPlan 与内核配置的派生、VpnExtensionAbility 组装、控制协议接入与真实 VPN 设备回归 |
-| [M2-003](tasks/M2-003-config-storage.md) | in_progress | 存储逻辑（信封加密、EL2、UI 写入 / Extension 只读、失败保留上一有效修订）有主机故障测试与设备证据（[配置存储设备实验](evidence/2026-10-12-profile-store.md)）；待正式应用接入、锁屏下运行中会话的验证与独立复核 |
+| [M2-002](tasks/M2-002-session-coordinator.md) | in_progress | 会话协调、资源驱动、平台封装、Native 会话所有者已合并；配置派生与正式 VpnExtensionAbility 组装完成主机测试、21 项失败对照与首次真机端到端运行（[证据](evidence/2026-10-12-extension-e2e.md)：代理/直连/域名流量、锁屏、停止后进程结束），待独立复核。未完成：控制协议订阅与状态事件、客户端恢复，IPv6、切网、拒绝授权与故障路径的设备回归 |
+| [M2-003](tasks/M2-003-config-storage.md) | in_progress | 存储逻辑、HarmonyOS 适配、正式应用接入（UI 导入、Extension 读取、无备份的包检查）与锁屏下运行中会话均有证据；待独立复核 |
 
 ## 受影响的里程碑
 
 - **正式工程与编译隔离**（[路线图](roadmap.md#首批任务)）：已开始（M2-001）；sing-box 构建标签含 `with_clash_api`、`with_utls`；性能预算在采样基线后固定。
 - **会话协调器与平台契约**：可实现已证实的启停、进程死亡、快照+事件与逐 socket 保护，控制通道按 [ADR 0007](decisions/0007-control-channel-v2.md) 的 v2 实现；隧道计划始终声明 IPv6 并以 `fe80::` 为 IPv6 路由网关（ADR 0008）。
-- **配置持久化与敏感数据边界**：见 M2-003；正式应用接入随 VpnExtensionAbility 组装进行。
+- **配置持久化与敏感数据边界**：见 M2-003；已接入正式应用。
 - **公开发布（M5）**：候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料。
 
-下一步第一项动作：修正 `ci.py` 的 NOT RUN 汇总（M2-001 复核第 11 项）；随后把配置存储分支与 `main` 合并并评审，再实现配置派生与 VpnExtensionAbility 组装，进行首次真实 VPN 端到端设备运行。
+下一步第一项动作：完成配置派生与 Extension 组装切片（含 M2-003 接入）的独立复核并合并；随后补控制协议事件与设备故障/网络回归。
