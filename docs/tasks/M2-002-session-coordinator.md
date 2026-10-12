@@ -169,7 +169,7 @@ python3 native/bridge/tests/run_tests.py
 | 本地 CI | `PASS` | 合并 `origin/main` 后 `scripts/ci.py` 8/8，含新增 Native 会话套件 |
 | 正式构建与包检查 | `PASS` | `apps/harmony/build.py --core sing-box`（固定库 `337d9750…`）：单内核包检查与 67 包 SBOM；桥接新增依赖系统库 `libhilog_ndk.z.so`（不入包）。`devecocli build --modules vpn entry` 通过；最终未签名 HAP SHA-256 `19b256105f6e2cb6bf6725954ab077ad82a854bb9820ea0abb7140257e1c2b1d`，未安装 |
 | 隔离 ArkTS 消费构建 | `PASS` | `prepare_compile.py --output build/session-native-compile` 后 `devecocli build --modules entry --build-mode debug`：以 `libproxypane.so` 声明实现 `NativeSessionBinding`，并以 API 26 类型编译 `HarmonyExtensionExit`；仅编译 |
-| 独立复核 | `FAIL`（首轮） | 复核 `ea8bc78`：阻断 B1——被进程锁拒绝的启动仍把自己标为已尝试，随后其 stop/drain 会停止并释放正在运行的会话。已修正为只有桥接接受启动后才成为所有者，并加入回归用例（旧代码使其失败）。复核者遗留的两个突变：关闭顺序已由假内核“关闭等待拨号”捕获；钩子使派发器失效在 Node 中无法单独证明，已改写上方场景说明。非阻断项：Extension 自行 `stopVpnExtensionAbility` 后进程是否结束待设备验证；Worker/TaskPool 环境加载桥接也会锁定进程。修正待复核者复查 |
+| 独立复核 | `PASS`（主机范围） | 首轮复核 `ea8bc78` 发现阻断 B1：被进程锁拒绝的启动仍可停止并释放正在运行的会话。`faab7ce` 改为只有桥接接受启动后才成为所有者，并加入回归用例（旧代码使其失败）；关闭顺序突变由“关闭等待拨号”的假内核捕获；钩子使派发器失效在 Node 中无法单独证明，已改写场景说明；结算抛错不再产生未处理的拒绝。复查结论 `PASS`：复核者在真实插件上重跑第二资源实验，运行中的会话未受影响。ArkTS 运行时与设备仍为 `NOT RUN`；Extension 自行停止后进程是否结束、Worker 环境锁定进程列入限制 |
 | 真机 | `NOT RUN` | 尚无 VpnExtensionAbility 接入；不将主机结果当作设备证据 |
 
 ### 限制
