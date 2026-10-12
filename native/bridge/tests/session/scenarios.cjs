@@ -10,7 +10,7 @@ const fake = require(process.env.PP_FAKE_ADDON);
 const CONFIG = '{"log":{"level":"warn"}}', WORK_DIR = '/data/storage/el2/base/session';
 const CLOSED = -1, DISPATCH_FAILED = -2, TIMED_OUT = -3;
 
-const START = { ok: 0, decodeFails: 1, failsUncertain: 2 }, CLOSE = { ok: 0, fails: 1 };
+const START = { ok: 0, decodeFails: 1, failsUncertain: 2 }, CLOSE = { ok: 0, fails: 1, joinsDials: 2 };
 function configure({ start = 'ok', close = 'ok', dialsDuringStart = 0, dialFd = -1, gate = false } = {}) {
   fake.configure(START[start], CLOSE[close], dialsDuringStart, dialFd, gate);
 }
@@ -141,7 +141,7 @@ const scenarios = {
   },
 
   async 'stop-waits-for-drain-and-finalize'() {
-    configure();
+    configure({ close: 'joinsDials' }); // The core's close joins dialers, so the queue must close first.
     const delivered = [];
     await start((id, fd) => { delivered.push({ id, fd }); }); // The platform call stays in flight.
     const file = socketStandIn();

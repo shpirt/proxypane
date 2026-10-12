@@ -117,6 +117,39 @@ async function main() {
     await core.drainCallbacks();
     assert.deepEqual(f.calls.slice(-2), ['stop', 'drain']);
   }
+  { // Review B1: a refused start must not stop, drain or cancel the running owner's session.
+    const f = bindingFixture(), owner = cancellation(), refused = cancellation();
+    const running = new NativeCoreResource(f.binding, '{}', '/a');
+    const starting = running.start(9, owner.token, { protect: async () => {} });
+    f.start.resolve();
+    await starting;
+    const second = new NativeCoreResource(f.binding, '{}', '/b');
+    const start = f.binding.sessionStart;
+    f.binding.sessionStart = () => { throw new Error('process_session_used'); };
+    await assert.rejects(second.start(9, refused.token, { protect: async () => {} }), /process_session_used/);
+    f.binding.sessionStart = start;
+    refused.fire();
+    await tick();
+    await second.stop();
+    await second.drainCallbacks();
+    await assert.rejects(second.start(9, cancellation().token, { protect: async () => {} }), /core_already_started/);
+    assert.deepEqual(f.calls, ['start:9:{}:/a']); // Nothing reached the owner's session.
+    await running.stop();
+    assert.deepEqual(f.calls.slice(-1), ['stop']);
+  }
+  { // A settle the bridge rejects is dropped, not an unhandled rejection.
+    const f = bindingFixture();
+    f.binding.sessionSettle = () => { throw new Error('environment gone'); };
+    const core = new NativeCoreResource(f.binding, '{}', '/s');
+    const unhandled = [];
+    const listener = reason => unhandled.push(reason);
+    process.on('unhandledRejection', listener);
+    core.start(9, cancellation().token, { protect: async () => {} });
+    f.protect(1, 31);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    process.off('unhandledRejection', listener);
+    assert.deepEqual(unhandled, []);
+  }
   {
     const f = bindingFixture(), c = cancellation();
     c.fire();

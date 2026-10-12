@@ -9,18 +9,20 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <chrono>
 #include <thread>
 #include "libppsingbox.h" // Generated from the pp-box-1 declarations in config/cores.json.
 
 namespace {
 enum StartMode { kStartOk = 0, kStartDecodeFails = 1, kStartFailsUncertain = 2 };
-enum CloseMode { kCloseOk = 0, kCloseFails = 1 };
+enum CloseMode { kCloseOk = 0, kCloseFails = 1, kCloseJoinsDials = 2 };
 
 // Leaked: dial threads may still run while the test process exits.
 struct Fake {
     std::mutex access;        // instanceAccess in the Go wrapper.
     std::mutex mutex;         // Controls and counters.
     std::condition_variable gateOpened;
+    std::condition_variable dialSettled;
     pp_box_protect_fn protect = nullptr;
     pp_box_log_fn log = nullptr;
     bool running = false, uncertain = false;
@@ -100,12 +102,23 @@ int32_t PpBoxClose(char *errBuf, int32_t errLen)
 {
     auto &s = State();
     std::lock_guard<std::mutex> access(s.access);
-    std::lock_guard<std::mutex> lock(s.mutex);
+    std::unique_lock<std::mutex> lock(s.mutex);
     ++s.closes;
     if (s.uncertain) return Fail(errBuf, errLen, "cleanup unconfirmed; process teardown required");
     if (!s.running) return 0;
     s.uncertain = true;
     if (s.closeMode == kCloseFails) return Fail(errBuf, errLen, "close: injected failure");
+    if (s.closeMode == kCloseJoinsDials) {
+        // Like the real core: close joins its dialers, and a dialer returns only when protection
+        // settles or the bridge rejects it. Closing the core before the queue would hang here.
+        const bool joined = s.dialSettled.wait_for(lock, std::chrono::seconds(2), [&s] {
+            for (const auto &dial : s.dials) {
+                if (dial.second == INT32_MIN) return false;
+            }
+            return true;
+        });
+        if (!joined) return Fail(errBuf, errLen, "close: dials still wait for protection");
+    }
     s.running = false;
     s.uncertain = false;
     return 0;
@@ -139,6 +152,7 @@ uint32_t FakeBoxDial(int32_t fd)
         const int32_t result = CallProtect(fd);
         std::lock_guard<std::mutex> lock(State().mutex);
         State().dials[id] = result;
+        State().dialSettled.notify_all();
     }).detach();
     return id;
 }

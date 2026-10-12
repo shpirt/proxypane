@@ -161,15 +161,15 @@ python3 native/bridge/tests/run_tests.py
 
 | 检查 | 结果 | 范围 |
 | --- | --- | --- |
-| Native 会话主机场景 | `PASS` | 真实桥接源码（含 sing-box `core_adapter.cpp`）用 Node v24.14.1 的 Node-API 头文件构建为插件，链接按 `config/cores.json` pp-box-1 声明编译、模拟 Go owner 不确定语义的假内核共享库；10 个场景各在独立进程运行：第二次启动被拒且干净停止后仍拒绝；无效输入不占用进程；启动失败、不确定启动/关闭后持续失败；停止在保护期限前唤醒等待中的拨号；排空在未结算副本期间不完成（超时 `callbacks_pending` 可重试）并等待派发器 finalize；取消唤醒启动中的拨号；worker 环境在平台调用未结算时退出：钩子运行并锁定，副本在拨号超时后仍打开，新拨号立即失败，排空不宣称完成；未启动会话的环境退出也锁定进程。连续 5 次通过 |
+| Native 会话主机场景 | `PASS` | 真实桥接源码（含 sing-box `core_adapter.cpp`）用 Node v24.14.1 的 Node-API 头文件构建为插件，链接按 `config/cores.json` pp-box-1 声明编译、模拟 Go owner 不确定语义的假内核共享库；10 个场景各在独立进程运行：第二次启动被拒且干净停止后仍拒绝；无效输入不占用进程；启动失败、不确定启动/关闭后持续失败；停止在保护期限前唤醒等待中的拨号（假内核的关闭像真实内核一样等待拨号返回，因此先关闭内核、后关闭保护入口会使停止失败）；排空在未结算副本期间不完成（超时 `callbacks_pending` 可重试）并等待派发器 finalize；取消唤醒启动中的拨号；worker 环境在平台调用未结算时退出：钩子运行并锁定，副本在拨号超时后仍打开，排空不宣称完成；此后新拨号失败，但在 Node 中这由线程安全函数的 finalize 造成，不能单独证明钩子使派发器失效；未启动会话的环境退出也锁定进程。连续 5 次通过 |
 | VPN 模块在真实插件上的集成 | `PASS` | 编译后的 ExtensionSession→ResourceSessionDriver→NativeCoreResource 3 个场景：平台收到副本而非拨号 fd、平台拒绝使拨号失败、释放顺序、终态快照后才结束 Extension；不确定内核时 Failed、不销毁平台 VPN 且仍结束 Extension；启动中取消在平台结算前保留副本 |
-| TypeScript 单元测试 | `PASS` | [extension.test.cjs](../../tests/session/extension.test.cjs)：操作上限、停止超时期间不结束、失败释放也结束且只请求一次、结束失败可见；NativeCoreResource 回执映射、取消唤醒、等待 Native 启动；HarmonyExtensionExit 传入自身 Want |
+| TypeScript 单元测试 | `PASS` | [extension.test.cjs](../../tests/session/extension.test.cjs)：操作上限、停止超时期间不结束、失败释放也结束且只请求一次、结束失败可见；NativeCoreResource 回执映射、取消唤醒、等待 Native 启动；被桥接拒绝的启动不取得所有权，其停止、排空与取消不触及进程中正在运行的会话（复核 B1 的回归用例）；结算接口抛错时不产生未处理的拒绝；HarmonyExtensionExit 传入自身 Want |
 | 保护队列回归 | `PASS` | 新增 `WaitDrained`/`HeldDuplicates` 断言及工作线程退出唤醒等待者 |
 | 失败对照 | `PASS` | 临时副本中 14 个突变均因行为断言被拒绝：放行第二次启动、干净释放清除锁定、钩子释放已交出副本、钩子不锁定、排空不等队列、排空不等 finalize、停止不关闭保护入口、不确定清理报告成功、宿主接受其它操作、宿主不结束 Extension、释放结算前结束、NativeCoreResource 不等待 Native 启动、取消不唤醒、队列工作线程退出不唤醒等待者 |
 | 本地 CI | `PASS` | 合并 `origin/main` 后 `scripts/ci.py` 8/8，含新增 Native 会话套件 |
 | 正式构建与包检查 | `PASS` | `apps/harmony/build.py --core sing-box`（固定库 `337d9750…`）：单内核包检查与 67 包 SBOM；桥接新增依赖系统库 `libhilog_ndk.z.so`（不入包）。`devecocli build --modules vpn entry` 通过；最终未签名 HAP SHA-256 `19b256105f6e2cb6bf6725954ab077ad82a854bb9820ea0abb7140257e1c2b1d`，未安装 |
 | 隔离 ArkTS 消费构建 | `PASS` | `prepare_compile.py --output build/session-native-compile` 后 `devecocli build --modules entry --build-mode debug`：以 `libproxypane.so` 声明实现 `NativeSessionBinding`，并以 API 26 类型编译 `HarmonyExtensionExit`；仅编译 |
-| 独立复核 | `NOT RUN` | 已请求，结果待记录 |
+| 独立复核 | `FAIL`（首轮） | 复核 `ea8bc78`：阻断 B1——被进程锁拒绝的启动仍把自己标为已尝试，随后其 stop/drain 会停止并释放正在运行的会话。已修正为只有桥接接受启动后才成为所有者，并加入回归用例（旧代码使其失败）。复核者遗留的两个突变：关闭顺序已由假内核“关闭等待拨号”捕获；钩子使派发器失效在 Node 中无法单独证明，已改写上方场景说明。非阻断项：Extension 自行 `stopVpnExtensionAbility` 后进程是否结束待设备验证；Worker/TaskPool 环境加载桥接也会锁定进程。修正待复核者复查 |
 | 真机 | `NOT RUN` | 尚无 VpnExtensionAbility 接入；不将主机结果当作设备证据 |
 
 ### 限制
@@ -177,6 +177,8 @@ python3 native/bridge/tests/run_tests.py
 - Node 不是 ArkTS 运行时：线程安全函数在环境退出时的 finalize、清理钩子与 async work 的调度只在 Node 语义下验证。若 ArkTS 在不调用 finalize 且钩子未运行的情况下释放线程安全函数，派发入口无法得知；当前依据仍是 UI 停止路径以进程终止为边界。
 - 假内核只模拟 Go owner 的所有权语义，不证明真实 sing-box 的启动、关闭或 TUN 释放。
 - 配置上限 1 MiB、工作目录 1 KiB、排空每步 5 秒为本切片选定值，未经设备数据校准。
+- 任何加载 `libproxypane.so` 的 Worker 或 TaskPool 环境退出都会锁定进程；Extension 不得在其它环境中加载桥接。
+- Extension 自行调用 `stopVpnExtensionAbility` 后进程是否结束，进程边界实验只覆盖了 UI 发起的停止，列入设备回归。
 
 ## 限制与下一步
 

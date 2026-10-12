@@ -20,6 +20,9 @@ export interface NativeSessionBinding {
  */
 export class NativeCoreResource implements CoreResource {
   private attempted: boolean = false;
+  /** Set only once the bridge accepted this resource's start. A refused start (another owner in
+   * this process, invalid input) must never stop, drain or cancel someone else's session. */
+  private owner: boolean = false;
 
   constructor(private readonly binding: NativeSessionBinding, private readonly config: string,
     private readonly workDir: string) {}
@@ -32,13 +35,16 @@ export class NativeCoreResource implements CoreResource {
       throw new Error('cancelled');
     }
     this.attempted = true;
+    // Throws synchronously when the bridge refuses the start; then this resource owns nothing.
+    const started = this.binding.sessionStart(tunFd, this.config, this.workDir, (id: number, fd: number): void => {
+      this.protect(protector, id, fd);
+    });
+    this.owner = true;
     // Wakes core threads waiting for protection. The start itself is joined below, never raced.
     cancellation.whenCancelled.then(() => {
       this.binding.sessionCancel();
     });
-    await this.binding.sessionStart(tunFd, this.config, this.workDir, (id: number, fd: number): void => {
-      this.protect(protector, id, fd);
-    });
+    await started;
   }
 
   /** Never throws: the bridge keeps the duplicate until it learns the platform outcome. */
@@ -49,19 +55,25 @@ export class NativeCoreResource implements CoreResource {
     } catch (error) {
       platform = Promise.reject(error);
     }
-    platform.then(() => {
-      this.binding.sessionSettle(id, true);
-    }, () => {
-      this.binding.sessionSettle(id, false);
-    });
+    platform.then(() => this.settle(id, true), () => this.settle(id, false));
   }
 
-  /** After any start attempt, the process owner decides: it succeeds only when nothing is held. */
+  /** A settle the bridge cannot record (for example after the environment exited) is dropped:
+   * the bridge keeps the duplicate until process exit, so nothing is leaked into reuse. */
+  private settle(id: number, protectedOk: boolean): void {
+    try {
+      this.binding.sessionSettle(id, protectedOk);
+    } catch (error) {
+      // Intentionally ignored; see above.
+    }
+  }
+
+  /** Only the accepted owner reaches the process session; it succeeds only when nothing is held. */
   stop(): Promise<void> {
-    return this.attempted ? this.binding.sessionStop() : Promise.resolve();
+    return this.owner ? this.binding.sessionStop() : Promise.resolve();
   }
 
   drainCallbacks(): Promise<void> {
-    return this.attempted ? this.binding.sessionDrain() : Promise.resolve();
+    return this.owner ? this.binding.sessionDrain() : Promise.resolve();
   }
 }
