@@ -1,3 +1,4 @@
+#include <atomic>
 #include <cmath>
 #include "go_session.h"
 #include "tun_echo.h"
@@ -9,6 +10,8 @@
 #include <dirent.h>
 #include <string>
 #include <limits>
+#include <unistd.h>
+#include "hilog/log.h"
 #include "napi/native_api.h"
 #include "vpn_fd.h"
 
@@ -176,8 +179,25 @@ napi_value Add(napi_env env, napi_callback_info info)
     return result;
 }
 
+// Test-only: which module registration (ArkTS environment) in this process is being created or
+// cleaned up, to see whether an Extension restart reuses the process or the environment.
+std::atomic<intptr_t> g_envCount{0};
+void EnvCleanup(void *data)
+{
+    OH_LOG_Print(LOG_APP, LOG_ERROR, 0x0D00, "VpnEnv", "env cleanup pid=%{public}d env=%{public}ld fds=%{public}lld box=%{public}s",
+                 getpid(), static_cast<long>(reinterpret_cast<intptr_t>(data)),
+                 static_cast<long long>(CountEntries("/proc/self/fd")), SingBoxSnapshot().c_str());
+}
+
 napi_value Init(napi_env env, napi_value exports)
 {
+    const intptr_t index = ++g_envCount;
+    OH_LOG_Print(LOG_APP, LOG_ERROR, 0x0D00, "VpnEnv", "env init pid=%{public}d env=%{public}ld", getpid(),
+                 static_cast<long>(index));
+    if (napi_add_env_cleanup_hook(env, EnvCleanup, reinterpret_cast<void *>(index)) != napi_ok) {
+        napi_throw_error(env, "ENV_CLEANUP_HOOK", "Cannot register env cleanup hook");
+        return nullptr;
+    }
     napi_property_descriptor properties[] = {
         {"add", nullptr, Add, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getProbeMode", nullptr, GetProbeMode, nullptr, nullptr, nullptr, napi_default, nullptr},

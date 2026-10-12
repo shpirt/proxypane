@@ -1,0 +1,8 @@
+{
+  "name": "@proxypane/contract",
+  "version": "1.0.0",
+  "description": "ProxyPane contract module",
+  "main": "Index.ts",
+  "license": "GPL-3.0-or-later",
+  "dependencies": {}
+}

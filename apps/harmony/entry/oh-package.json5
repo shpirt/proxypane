@@ -6,6 +6,7 @@
   "author": "",
   "license": "",
   "dependencies": {
-    "libproxypane.so": "file:./src/main/cpp/types/libproxypane"
+    "libproxypane.so": "file:./src/main/cpp/types/libproxypane",
+    "@proxypane/contract": "file:../../../modules/contract"
   }
 }

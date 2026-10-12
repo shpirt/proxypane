@@ -1,0 +1,278 @@
+// One scenario per process (the session latch is process-wide); see run_session_tests.py.
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { Worker } = require('node:worker_threads');
+
+const bridge = require(process.env.PP_BRIDGE_ADDON);
+const fake = require(process.env.PP_FAKE_ADDON);
+const CONFIG = '{"log":{"level":"warn"}}', WORK_DIR = '/data/storage/el2/base/session';
+const CLOSED = -1, DISPATCH_FAILED = -2, TIMED_OUT = -3;
+
+const START = { ok: 0, decodeFails: 1, failsUncertain: 2 }, CLOSE = { ok: 0, fails: 1, joinsDials: 2 };
+function configure({ start = 'ok', close = 'ok', dialsDuringStart = 0, dialFd = -1, gate = false } = {}) {
+  fake.configure(START[start], CLOSE[close], dialsDuringStart, dialFd, gate);
+}
+const snapshot = () => JSON.parse(bridge.sessionSnapshot());
+const fakeState = () => JSON.parse(fake.state());
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function until(predicate, ms = 2000) {
+  const end = Date.now() + ms;
+  while (!predicate()) {
+    if (Date.now() > end) throw new Error('condition not reached');
+    await delay(5);
+  }
+}
+async function dialResult(handle, ms = 2000) {
+  await until(() => fake.dialResult(handle) !== null, ms);
+  return fake.dialResult(handle);
+}
+let files = 0;
+function socketStandIn() {
+  // A file with its own inode, so a duplicate can be told apart from a reused descriptor number.
+  return fs.openSync(path.join(process.env.PP_TEST_DIR, `fd-${process.pid}-${++files}`), 'w');
+}
+function holds(fd, original) {
+  try {
+    const a = fs.fstatSync(fd), b = fs.fstatSync(original);
+    return a.ino === b.ino && a.dev === b.dev;
+  } catch (_error) {
+    return false;
+  }
+}
+const refused = code => error => error.code === code;
+const start = onProtect => bridge.sessionStart(7, CONFIG, WORK_DIR, onProtect);
+const settleNow = (id) => { bridge.sessionSettle(id, true); };
+
+const scenarios = {
+  async 'single-session'() {
+    configure();
+    const delivered = [];
+    await start((id, fd) => { delivered.push(fd); settleNow(id); });
+    assert.equal(snapshot().phase, 'running');
+    assert.throws(() => start(settleNow), refused('process_session_used'));
+    const file = socketStandIn();
+    assert.equal(await dialResult(fake.dial(file)), 0);
+    assert.equal(delivered.length, 1);
+    assert.notEqual(delivered[0], file);
+    assert(!holds(delivered[0], file), 'settled duplicate was not released');
+    bridge.sessionCancel();
+    await bridge.sessionStop();
+    await bridge.sessionDrain();
+    const done = snapshot();
+    assert.equal(done.phase, 'released');
+    assert.equal(done.dispatcher, 'finalized');
+    // The latch survives a clean stop: the process never hosts a second session.
+    assert.throws(() => start(settleNow), refused('process_session_used'));
+    await bridge.sessionStop();
+    await bridge.sessionDrain();
+    assert.equal(snapshot().phase, 'released');
+    const core = fakeState();
+    assert.equal(core.starts, 1);
+    assert.equal(core.closes, 1);
+    assert.equal(core.lastTunFd, 7);
+    assert.equal(core.lastConfigBytes, CONFIG.length);
+  },
+
+  async 'invalid-input'() {
+    const fn = () => {};
+    for (const args of [[-1, CONFIG, WORK_DIR, fn], [1.5, CONFIG, WORK_DIR, fn], [2 ** 31, CONFIG, WORK_DIR, fn],
+      [NaN, CONFIG, WORK_DIR, fn], ['7', CONFIG, WORK_DIR, fn], [7, '', WORK_DIR, fn], [7, 'a\0b', WORK_DIR, fn],
+      [7, 'x'.repeat(1024 * 1024 + 1), WORK_DIR, fn], [7, CONFIG, '', fn], [7, CONFIG, 'w'.repeat(1025), fn],
+      [7, CONFIG, WORK_DIR, 'callback'], [7, CONFIG, WORK_DIR], [7, CONFIG, WORK_DIR, fn, fn]]) {
+      assert.throws(() => bridge.sessionStart(...args), refused('invalid_argument'));
+    }
+    for (const args of [[0, true], [2 ** 32, true], [1, 1], [1.5, false], [1]]) {
+      assert.throws(() => bridge.sessionSettle(...args), refused('invalid_argument'));
+    }
+    // Neither invalid input nor stop/drain before a start consumes the process.
+    await bridge.sessionStop();
+    await bridge.sessionDrain();
+    assert.equal(snapshot().phase, 'unclaimed');
+    assert.equal(snapshot().latched, false);
+    assert.equal(fakeState().starts, 0);
+    configure();
+    await start(settleNow);
+    await bridge.sessionStop();
+    await bridge.sessionDrain();
+    assert.equal(snapshot().phase, 'released');
+  },
+
+  async 'start-failure-latches'() {
+    configure({ start: 'decodeFails' });
+    await assert.rejects(start(settleNow), refused('core_start_failed'));
+    assert.equal(snapshot().phase, 'start_failed');
+    assert.throws(() => start(settleNow), refused('process_session_used'));
+    await bridge.sessionStop(); // The core reports nothing held.
+    await bridge.sessionDrain();
+    assert.equal(snapshot().phase, 'released');
+    assert.throws(() => start(settleNow), refused('process_session_used'));
+    assert.equal(fakeState().starts, 1);
+  },
+
+  async 'uncertain-start'() {
+    configure({ start: 'failsUncertain' });
+    await assert.rejects(start(settleNow), refused('core_start_failed'));
+    for (let i = 0; i < 2; i++) {
+      await assert.rejects(bridge.sessionStop(), refused('core_cleanup_failed'));
+      await assert.rejects(bridge.sessionDrain(), refused('core_not_stopped'));
+    }
+    const state = snapshot();
+    assert.equal(state.phase, 'core_failed');
+    assert.equal(state.dispatcher, 'attached'); // An uncertain core may still call protect.
+    assert.throws(() => start(settleNow), refused('process_session_used'));
+    assert.equal(fakeState().starts, 1);
+    // Protection stays closed: a late core dial ends without a platform call.
+    assert.equal(await dialResult(fake.dial(socketStandIn())), CLOSED);
+    return 'exit'; // The attached dispatcher keeps the loop alive, as the process boundary intends.
+  },
+
+  async 'uncertain-close'() {
+    configure({ close: 'fails' });
+    await start(settleNow);
+    await assert.rejects(bridge.sessionStop(), refused('core_cleanup_failed'));
+    await assert.rejects(bridge.sessionStop(), refused('core_cleanup_failed'));
+    await assert.rejects(bridge.sessionDrain(), refused('core_not_stopped'));
+    assert.equal(snapshot().phase, 'core_failed');
+    assert.equal(fakeState().closes, 2);
+    assert.throws(() => start(settleNow), refused('process_session_used'));
+    return 'exit';
+  },
+
+  async 'stop-waits-for-drain-and-finalize'() {
+    configure({ close: 'joinsDials' }); // The core's close joins dialers, so the queue must close first.
+    const delivered = [];
+    await start((id, fd) => { delivered.push({ id, fd }); }); // The platform call stays in flight.
+    const file = socketStandIn();
+    const dial = fake.dial(file);
+    await until(() => delivered.length === 1);
+    const { id, fd } = delivered[0];
+    assert(holds(fd, file));
+    await assert.rejects(bridge.sessionDrain(), refused('core_not_stopped'));
+    await bridge.sessionStop();
+    // Stop woke the waiting core thread long before the 5 s protection deadline.
+    assert.equal(await dialResult(dial, 1000), CLOSED);
+    assert(holds(fd, file), 'stop closed a duplicate the platform may still use');
+    let drained = false;
+    const drain = bridge.sessionDrain().then(() => { drained = true; return snapshot(); });
+    await delay(300);
+    assert.equal(drained, false, 'drain finished while a delivered duplicate was unsettled');
+    assert(holds(fd, file));
+    assert.equal(snapshot().dispatcher, 'attached');
+    await assert.rejects(bridge.sessionDrain(), refused('drain_pending'));
+    assert.equal(bridge.sessionSettle(id, true), false); // Late: the dial ended, the duplicate is released.
+    const atResolution = await drain;
+    assert.equal(atResolution.dispatcher, 'finalized', 'drain resolved before the dispatcher finalized');
+    assert.equal(atResolution.phase, 'released');
+    assert(!holds(fd, file));
+  },
+
+  async 'drain-timeout-retry'() {
+    configure();
+    const delivered = [];
+    await start((id, fd) => { delivered.push({ id, fd }); });
+    const file = socketStandIn();
+    fake.dial(file);
+    await until(() => delivered.length === 1);
+    await bridge.sessionStop();
+    const begin = Date.now();
+    await assert.rejects(bridge.sessionDrain(), refused('callbacks_pending'));
+    assert(Date.now() - begin >= 4500, 'drain gave up before its bound');
+    const state = snapshot();
+    assert.equal(state.phase, 'core_stopped');
+    assert.equal(state.heldDuplicates, 1);
+    assert.equal(state.dispatcher, 'attached');
+    assert(holds(delivered[0].fd, file));
+    bridge.sessionSettle(delivered[0].id, false);
+    await bridge.sessionDrain();
+    assert.equal(snapshot().phase, 'released');
+  },
+
+  async 'cancel-wakes-start'() {
+    const file = socketStandIn();
+    configure({ dialsDuringStart: 1, dialFd: file });
+    const delivered = [];
+    let started = false;
+    const starting = start((id, fd) => { delivered.push({ id, fd }); }).then(() => { started = true; });
+    await until(() => delivered.length === 1);
+    await delay(50);
+    assert.equal(started, false, 'start returned while its dial waited for protection');
+    assert.throws(() => start(settleNow), refused('process_session_used'));
+    await assert.rejects(bridge.sessionStop(), refused('start_pending'));
+    bridge.sessionCancel();
+    await starting;
+    assert.deepEqual(fakeState().startDials, [CLOSED]);
+    assert(holds(delivered[0].fd, file), 'cancel closed a delivered duplicate');
+    assert.equal(snapshot().cancelled, true);
+    await bridge.sessionStop();
+    assert.equal(bridge.sessionSettle(delivered[0].id, true), false);
+    await bridge.sessionDrain();
+    assert(!holds(delivered[0].fd, file));
+  },
+
+  async 'env-exit-keeps-delivered'() {
+    const file = socketStandIn();
+    // The session belongs to a worker environment, which exits with a platform call in flight.
+    const worker = new Worker(`
+      const { parentPort } = require('node:worker_threads');
+      const bridge = require(process.env.PP_BRIDGE_ADDON), fake = require(process.env.PP_FAKE_ADDON);
+      fake.configure(0, 0, 0, -1, false);
+      bridge.sessionStart(7, '{}', '/w', (id, fd) => parentPort.postMessage({ id, fd })).then(() => {
+        parentPort.postMessage({ dial: fake.dial(${file}) });
+      });
+      parentPort.on('message', () => process.exit(0));
+    `, { eval: true });
+    const messages = [];
+    worker.on('message', message => messages.push(message));
+    const exited = new Promise(resolve => worker.on('exit', resolve));
+    await until(() => messages.some(message => message.fd !== undefined));
+    const { fd } = messages.find(message => message.fd !== undefined);
+    const { dial } = messages.find(message => message.dial !== undefined);
+    assert(holds(fd, file));
+    worker.postMessage('exit');
+    await exited;
+    const state = snapshot();
+    assert.equal(state.latched, true);
+    assert.equal(state.envExits, 1, 'environment cleanup hook did not run');
+    assert.equal(state.envExitPhase, 'running');
+    assert.equal(state.envExitHeld, 1);
+    assert.equal(state.heldDuplicates, 1);
+    assert.equal(state.cancelled, false);
+    assert(holds(fd, file), 'environment exit closed a delivered duplicate');
+    assert.throws(() => start(settleNow), refused('process_session_used'));
+    // The departed environment's dispatcher is never touched again: new dials fail at once.
+    assert.equal(await dialResult(fake.dial(socketStandIn()), 1000), DISPATCH_FAILED);
+    // The waiting dial ends at its own deadline; its delivered duplicate stays owned.
+    assert.equal(await dialResult(dial, 7000), TIMED_OUT);
+    assert(holds(fd, file));
+    // Stopping from another environment is allowed; draining never claims the in-flight duplicate.
+    await bridge.sessionStop();
+    await assert.rejects(bridge.sessionDrain(), refused('callbacks_pending'));
+    assert(holds(fd, file));
+  },
+
+  async 'env-exit-latches-unused-process'() {
+    const worker = new Worker(`require(process.env.PP_BRIDGE_ADDON);`, { eval: true });
+    await new Promise(resolve => worker.on('exit', resolve));
+    const state = snapshot();
+    assert.equal(state.phase, 'unclaimed');
+    assert.equal(state.latched, true);
+    assert.equal(state.envExits, 1);
+    configure();
+    assert.throws(() => start(settleNow), refused('process_environment_exited'));
+    assert.equal(fakeState().starts, 0);
+  },
+};
+
+const name = process.argv[2];
+const watchdog = setTimeout(() => { console.error(`FAIL: ${name} did not settle`); process.exit(1); }, 30000);
+watchdog.unref(); // A released session leaves nothing referenced, so the process must exit by itself.
+scenarios[name]().then(result => {
+  console.log(`PASS: ${name}`);
+  if (result === 'exit') process.exit(0);
+}, error => {
+  console.error(`FAIL: ${name}`);
+  console.error(error);
+  process.exit(1);
+});

@@ -1,5 +1,7 @@
-# Host-side checks only (scripts/ci.py): repository rules, script tests and native host tests.
-# The HarmonyOS build needs DevEco and the pinned core artifacts and runs locally (apps/harmony/build.py).
+# Host-side checks only (scripts/ci.py): repository rules, script tests, native host tests, the
+# session coordinator and native session tests (Node with its Node-API headers + TypeScript, same
+# versions as DevEco) and the sing-box session owner tests (Go). The HarmonyOS build needs DevEco
+# and the pinned core artifacts and runs locally.
 name: ci
 on:
   push:
@@ -10,9 +12,22 @@ jobs:
   host-checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: TypeScript (DevEco version)
+        run: npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/ts" typescript@4.9.5
       - name: Host checks
-        run: python3 scripts/ci.py
+        env:
+          PP_CI_STRICT: "1"
+          PP_NODE: node
+          PP_TSC: ${{ runner.temp }}/ts/node_modules/typescript/lib/tsc.js
+        run: PP_NODE="$(command -v node)" PP_GO="$(command -v go)" python3 scripts/ci.py

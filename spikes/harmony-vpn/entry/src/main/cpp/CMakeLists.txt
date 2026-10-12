@@ -27,7 +27,7 @@ target_include_directories(nativeprobe PRIVATE ${BRIDGE_CONTROL})
 set_target_properties(nativeprobe PROPERTIES SKIP_BUILD_RPATH TRUE)
 target_compile_features(nativeprobe PRIVATE cxx_std_17)
 target_compile_options(nativeprobe PRIVATE -Wall -Wextra)
-target_link_libraries(nativeprobe PUBLIC libace_napi.z.so)
+target_link_libraries(nativeprobe PUBLIC libace_napi.z.so libhilog_ndk.z.so)
 
 set(PROBE_INPUTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.probe-inputs")
 if(NOT EXISTS "${PROBE_INPUTS}/mode.cmake")

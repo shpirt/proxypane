@@ -1,0 +1,9 @@
+{
+  "module": {
+    "name": "vpn",
+    "type": "har",
+    "deviceTypes": [
+      "phone"
+    ]
+  }
+}

@@ -118,6 +118,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private tcpTask: Promise<void> | undefined = undefined;
   private tunStartedAt: number = 0;
   private boxRunning: boolean = false;
+  private boxAttempted: boolean = false;
   private outbound: string | undefined = undefined;
   // Test-only protect fault injection for sing-box dials: none | reject | timeout | late | stall | skip.
   private protectFault: string = 'none';
@@ -146,6 +147,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
 
   onCreate(want: Want): void {
     hilog.error(0x0000, 'VpnProbe', 'diagnostic stage=onCreate entered');
+    hilog.error(0x0000, 'VpnEnv', 'extension onCreate pid=%{public}d', process.pid);
     // Names only (never values: some parameters carry credentials), to see which Want reached us.
     hilog.error(0x0000, 'VpnProbe', 'diagnostic want bundle=%{public}s ability=%{public}s action=%{public}s keys=%{public}s',
       want.bundleName ?? '', want.abilityName ?? '', want.action ?? '',
@@ -687,6 +689,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     if (this.protectMode === 'process') {
       await this.protectProcess(connection);
     }
+    this.boxAttempted = true;
     const raw = await nativeProbe.boxStart(this.fd, boxConfig, this.context.filesDir, onProtect);
     hilog.error(0x0000, 'SingBoxProtect', 'start %{public}s', raw);
     this.tcp = ('box start ' + raw + ' | ' + nativeProbe.boxSnapshot()).slice(0, 600);
@@ -930,14 +933,15 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         clearTimeout(this.boxTimer);
         this.boxTimer = -1;
       }
-      if (this.boxRunning) {
+      if (this.boxAttempted) {
         const closed = await nativeProbe.boxStop();
-        this.boxRunning = false;
         hilog.error(0x0000, 'SingBoxProtect', 'stop %{public}s snapshot %{public}s', closed, nativeProbe.boxSnapshot());
         this.tcp = ('box stop ' + closed + ' | ' + nativeProbe.boxSnapshot()).slice(0, 600);
         if (!closed.includes('"closed":true')) {
           throw new Error('sing-box close failed');
         }
+        this.boxRunning = false;
+        this.boxAttempted = false;
       }
       if (this.tcpTask) {
         // Each Native TCP run has its own 3-second bound; finish before stopping the reader.
@@ -1004,6 +1008,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   }
 
   onDestroy(): void {
+    hilog.error(0x0000, 'VpnEnv', 'extension onDestroy pid=%{public}d', process.pid);
     if (this.idleTimer !== -1) {
       clearTimeout(this.idleTimer);
       this.idleTimer = -1;

@@ -63,8 +63,7 @@ const (
 
 var (
 	instanceAccess sync.Mutex
-	instance       *box.Box
-	instanceCancel context.CancelFunc
+	owner          sessionOwner
 	metrics        [metricCount]atomic.Int64
 )
 
@@ -101,7 +100,7 @@ func PpBoxMetric(kind C.int32_t) C.int64_t {
 func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char, errLen C.int32_t) C.int32_t {
 	instanceAccess.Lock()
 	defer instanceAccess.Unlock()
-	if instance != nil {
+	if !owner.available() {
 		writeError(errBuf, errLen, E.New("instance already running"))
 		return -1
 	}
@@ -119,40 +118,29 @@ func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char
 		writeError(errBuf, errLen, E.Cause(err, "decode config"))
 		return -1
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	created, err := box.New(box.Options{Context: ctx, Options: options, PlatformLogWriter: platformLogWriter{}})
-	if err != nil {
-		cancel()
-		writeError(errBuf, errLen, E.Cause(err, "create"))
-		return -1
-	}
-	if err = created.Start(); err != nil {
-		closeErr := created.Close()
-		cancel()
-		if closeErr != nil {
-			err = E.Errors(err, E.Cause(closeErr, "close after start failure"))
+	err = owner.start(func() (ownedBox, context.CancelFunc, error) {
+		ctx, cancel := context.WithCancel(ctx)
+		created, err := box.New(box.Options{Context: ctx, Options: options, PlatformLogWriter: platformLogWriter{}})
+		// Avoid putting a typed nil *box.Box into the ownership interface.
+		if err != nil {
+			return nil, cancel, E.Cause(err, "create")
 		}
+		return created, cancel, nil
+	})
+	if err != nil {
 		writeError(errBuf, errLen, E.Cause(err, "start"))
 		return -1
 	}
-	instance = created
-	instanceCancel = cancel
 	return 0
 }
 
+// PpBoxClose is idempotent only after confirmed cleanup. An uncertain owner
+// remains failed until process teardown; repeated calls never claim success.
 //export PpBoxClose
 func PpBoxClose(errBuf *C.char, errLen C.int32_t) C.int32_t {
 	instanceAccess.Lock()
 	defer instanceAccess.Unlock()
-	if instance == nil {
-		writeError(errBuf, errLen, E.New("no running instance"))
-		return -1
-	}
-	err := instance.Close()
-	instanceCancel()
-	instance = nil
-	instanceCancel = nil
-	if err != nil {
+	if err := owner.close(); err != nil {
 		writeError(errBuf, errLen, err)
 		return -1
 	}
