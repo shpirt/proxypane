@@ -1,0 +1,511 @@
+{
+  "schemaVersion": 1,
+  "basis": "Each license file was read in full against its license template: the first independent M2-001 review (633b4a0) and the integration owner's re-check on 2026-10-12 found only standard template text; klauspost/compress and sagernet/gvisor concatenate Apache-2.0, BSD-3-Clause and MIT texts, and zeebo/blake3 is the CC0 1.0 legal code. A new or changed module fails the build until its license is read and an entry is added here. Entries cover each module's root license file; license files in subdirectories (klauspost/compress s2 and snappy, utls dicttls, sing freelru: Apache-2.0, BSD-3-Clause or MIT) and PATENTS/NOTICE files are pinned only through the module h1 hash and were read in the second re-review. Re-review an entry whenever its version changes.",
+  "reviewed": "2026-10-12",
+  "modules": [
+    {
+      "module": "github.com/ajg/form",
+      "version": "v1.5.1",
+      "goSum": "h1:t9c7v8JUKu/XxOGBU0yjNpaMloxGEJhUkqFRq0ibGeU=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "a66b5c17a29c5b28713fc55662593eb22fab1332d0060bdae5ff8c890e821c67",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "github.com/andybalholm/brotli",
+      "version": "v1.1.0",
+      "goSum": "h1:eLKJA0d02Lf0mVpIDgYnqXcUn0GqVmEFny3VuID1U3M=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/anytls/sing-anytls",
+      "version": "v0.0.11",
+      "goSum": "h1:w8e9Uj1oP3m4zxkyZDewPk0EcQbvVxb7Nn+rapEx4fc=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "df8e304aaa400c40a02bb48836a6172ee9ffb3666a5b28088d7201cf1a8b740e",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "module": "github.com/caddyserver/certmagic",
+      "version": "v0.25.3-0.20260421143802-60d9d8b415d6",
+      "goSum": "h1:LYSB6VgWzKtNrcxElw3c97BP40Oc7bizKxA9K1Vi/5k=",
+      "licenseFile": "LICENSE.txt",
+      "licenseSha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+      "license": "Apache-2.0"
+    },
+    {
+      "module": "github.com/caddyserver/zerossl",
+      "version": "v0.1.5",
+      "goSum": "h1:dkvOjBAEEtY6LIGAHei7sw2UgqSD6TrWweXpV7lvEvE=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "1ef7b0f3816510e2c4727a6e45b770ddb5ab123d73074e7f0b424767db0f9f7b",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/coder/websocket",
+      "version": "v1.8.14",
+      "goSum": "h1:9L0p0iKiNOibykf283eHkKUHHrpG7f65OE3BhhO7v9g=",
+      "licenseFile": "LICENSE.txt",
+      "licenseSha256": "cc0975a5f6305145bdd7b41ce9479632fdac3870e6ac4281f28017f18c767c4e",
+      "license": "ISC"
+    },
+    {
+      "module": "github.com/cretz/bine",
+      "version": "v0.2.0",
+      "goSum": "h1:8GiDRGlTgz+o8H9DSnsl+5MeBK4HsExxgl6WgzOCuZo=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "9808ceffe450ef163ae04ba0d42149c3742a55ddd8da580c2471f23a7f79a405",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/database64128/netx-go",
+      "version": "v0.1.1",
+      "goSum": "h1:dT5LG7Gs7zFZBthFBbzWE6K8wAHjSNAaK7wCYZT7NzM=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "github.com/database64128/tfo-go/v2",
+      "version": "v2.3.2",
+      "goSum": "h1:UhZMKiMq3swZGUiETkLBDzQnZBPSAeBMClpJGlnJ5Fw=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "092daaeb0ef37d1e9870febdaa8e2e19f263128bf4351f811bd5181d0f4a1081",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/florianl/go-nfqueue/v2",
+      "version": "v2.1.0",
+      "goSum": "h1:Fywt30TY/evxyDySpXjxQ1jsRW7nQbLpOhELqpr4068=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "5425254065e61bfe5f0b686aebe1132b4a1596e0e14ede729cfc52cc3e187af6",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/fsnotify/fsnotify",
+      "version": "v1.9.0",
+      "goSum": "h1:2Ml+OJNzbYCTzsxtv8vKSFD9PbJjmhYF14k/jKC7S9k=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "2dfbe6d2b5eb18b55148f3805d88648a09e0d17e38428123259afb08c8996e37",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "github.com/go-chi/chi/v5",
+      "version": "v5.2.5",
+      "goSum": "h1:Eg4myHZBjyvJmAFjFvWgrqDTXFyOzjj7YIm3L3mu6Ug=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "a2d51b7515acfaff2f7a88688650f2fc4fd99561383e72bba2305e3db59a1647",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/go-chi/render",
+      "version": "v1.0.3",
+      "goSum": "h1:AsXqd2a1/INaIfUSKq3G5uA8weYx20FOsM7uSoCyyt4=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "98e196bb920eee8b82b0ee2001d609b2cfe57cb83ee1d15f315f327e5599d6df",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/gobwas/httphead",
+      "version": "v0.1.0",
+      "goSum": "h1:exrUm0f4YX0L7EBwZHuCF4GDp8aJfVeBrlLQrs6NqWU=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "7d168561ad5212bf5b3023d55cba37c9594eb011ba74445d99f82055be662589",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/gobwas/pool",
+      "version": "v0.2.1",
+      "goSum": "h1:xfeeEhW7pwmX8nuLVlqbzVc7udMDrwetjEv+TZIz1og=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "bcc745631c0144db2c601650c55d108172c80d601cf2346c71594a0bc32f6f1c",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/godbus/dbus/v5",
+      "version": "v5.2.2",
+      "goSum": "h1:TUR3TgtSVDmjiXOgAAyaZbYmIeP3DPkld3jgKGV8mXQ=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "e4646a82a976369d7ae8f6ed5c11d35dc0af18433a8ccc24c85b459ad8b95128",
+      "license": "BSD-2-Clause"
+    },
+    {
+      "module": "github.com/gofrs/uuid/v5",
+      "version": "v5.5.1",
+      "goSum": "h1:z1Ce19/JwNidXpy3tOQc3241lnJLKdKyq/xlNvlD4Ng=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "92a328e1d5f3269b42e2ce32b4494eafdb3132f204a911c5c95cf3d8465490e4",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/google/btree",
+      "version": "v1.1.3",
+      "goSum": "h1:CVpQJjYgC4VbzxeGVHfvZrv1ctoYCAI8vbl07Fcxlyg=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "license": "Apache-2.0"
+    },
+    {
+      "module": "github.com/hashicorp/yamux",
+      "version": "v0.1.2",
+      "goSum": "h1:XtB8kyFOyHXYVFnwT5C3+Bdo8gArse7j2AQ0DA0Uey8=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "ba36895caa0717b51eacc64ad50ef0b399482e1b82b93cfcdd065307409b3d9d",
+      "license": "MPL-2.0"
+    },
+    {
+      "module": "github.com/jsimonetti/rtnetlink",
+      "version": "v1.4.1",
+      "goSum": "h1:JfD4jthWBqZMEffc5RjgmlzpYttAVw1sdnmiNaPO3hE=",
+      "licenseFile": "LICENSE.md",
+      "licenseSha256": "1f61baf667aacf74c2d17abcfc0ba6e9267265460a508629307c08020dcae39c",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/klauspost/compress",
+      "version": "v1.19.1",
+      "goSum": "h1:VsB4HPswih7mmZ8WleSFQ75c/Ui1M4trX5oAsJnhSlk=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "0d9e582ee4bff57bf1189c9e514e6da7ce277f9cd3bc2d488b22fbb39a6d87cf",
+      "license": "Apache-2.0 AND BSD-3-Clause AND MIT"
+    },
+    {
+      "module": "github.com/klauspost/cpuid/v2",
+      "version": "v2.3.0",
+      "goSum": "h1:S4CRMLnYUhGeDFDqkGriYKdfoFlDnMtqTiI/sFzhA9Y=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "5d966570d7a442d4e969892860a914e542c97f262c873baee8f0aa48e1f40212",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/libdns/libdns",
+      "version": "v1.1.1",
+      "goSum": "h1:wPrHrXILoSHKWJKGd0EiAVmiJbFShguILTg9leS/P/U=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "e75b5c81dc881b74f84c306c2d0b7db1affbe78d9c0feb5722eb432fd534bea5",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/logrusorgru/aurora",
+      "version": "v2.0.3+incompatible",
+      "goSum": "h1:tOpm7WcpBTn4fjmVfgpQq0EfczGlG91VSDkswnjF5A8=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c",
+      "license": "Unlicense"
+    },
+    {
+      "module": "github.com/mdlayher/netlink",
+      "version": "v1.11.2",
+      "goSum": "h1:HKh2jqe+omdSWcQ88nrT7INE61B0NXfiSPFdgL4YbNI=",
+      "licenseFile": "LICENSE.md",
+      "licenseSha256": "756eb71e459f59a9d187b8f6d09181157f8a5fb2b1d30ca359e1d7f35f91cb9d",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/mdlayher/socket",
+      "version": "v0.6.0",
+      "goSum": "h1:ScZPaAGyO1icQnbFrhPM8mnXyMu9qukC1K4ZoM2IQKU=",
+      "licenseFile": "LICENSE.md",
+      "licenseSha256": "7ac20f598f63dfd35c7c6c3844073af0bebfa436cfe58b91af9ac17cd727ea42",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/metacubex/utls",
+      "version": "v1.8.7",
+      "goSum": "h1:Cp+yWkNTFkSihETgGWq34hlVFds5HpYWVOR1xovUVTs=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "github.com/mholt/acmez/v3",
+      "version": "v3.1.6",
+      "goSum": "h1:eGVQNObP0pBN4sxqrXeg7MYqTOWyoiYpQqITVWlrevk=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "license": "Apache-2.0"
+    },
+    {
+      "module": "github.com/miekg/dns",
+      "version": "v1.1.72",
+      "goSum": "h1:vhmr+TF2A3tuoGNkLDFK9zi36F2LS+hKTRW0Uf8kbzI=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "f200ff9bad73385db2ed81e23ee2c1fe069eb5776e17fae4ee85ad0a9e1361a5",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "github.com/sagernet/bbolt",
+      "version": "v0.0.0-20231014093535-ea5cb2fe9f0a",
+      "goSum": "h1:+NkI2670SQpQWvkkD2QgdTuzQG263YZ+2emfpeyGqW0=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "c15d721c37e277a11584547de6d618541501f7aa10c4e32a945a4f9ff36cb0f6",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/sagernet/cors",
+      "version": "v1.2.1",
+      "goSum": "h1:Cv5Z8y9YSD6Gm+qSpNrL3LO4lD3eQVvbFYJSG7JCMHQ=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "df53da8b4f70a2d6e360b9c86ba7b9cc284654c126686656cbe9029809fca25f",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/sagernet/fswatch",
+      "version": "v0.1.2",
+      "goSum": "h1:/TT7k4mkce1qFPxamLO842WjqBgbTBiXP2mlUjp9PFk=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "module": "github.com/sagernet/gvisor",
+      "version": "v0.0.0-20260727.0-sing-box-mod.1",
+      "goSum": "h1:IdQ7yTKkB2wv8txwshxUroPlO4npOYAV71xb7xQ7Lys=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "0fbab5c58efbdf6d31e8085214f2dd821659c03d73cff3ed2b08e98826ea1cd9",
+      "license": "Apache-2.0 AND BSD-3-Clause AND MIT"
+    },
+    {
+      "module": "github.com/sagernet/netlink",
+      "version": "v0.0.0-20260814022025-64455d367bbf",
+      "goSum": "h1:b/3rm+KvxzuYRcnMdLq/hmcqX6/2B8k24l6SDHL2Piw=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "04cf148229e562c643203d1ee8c43aae2022e5130e95ceb8ba8357a27c1a9abe",
+      "license": "Apache-2.0"
+    },
+    {
+      "module": "github.com/sagernet/nftables",
+      "version": "v0.3.0-mod.4",
+      "goSum": "h1:vnOtcDYeSXv2e5RoRuGH0lrpttQFJ8iC4ICS2nhlDSo=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "license": "Apache-2.0"
+    },
+    {
+      "module": "github.com/sagernet/sing",
+      "version": "v0.9.0-beta.2",
+      "goSum": "h1:JZ6bF5cEobx1FjptNvSLfKXP66nU1U21AuEDnebg8u8=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "module": "github.com/sagernet/sing-mux",
+      "version": "v0.3.5",
+      "goSum": "h1:RHnhVEc+SFqkrK4xMygYjDwwLhzp2Bj3lztSukONfhI=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "module": "github.com/sagernet/sing-shadowsocks",
+      "version": "v0.2.8",
+      "goSum": "h1:PURj5PRoAkqeHh2ZW205RWzN9E9RtKCVCzByXruQWfE=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "module": "github.com/sagernet/sing-shadowsocks2",
+      "version": "v0.2.1",
+      "goSum": "h1:dWV9OXCeFPuYGHb6IRqlSptVnSzOelnqqs2gQ2/Qioo=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "module": "github.com/sagernet/sing-shadowtls",
+      "version": "v0.2.1",
+      "goSum": "h1:ZiHZdnEnP+YS73NMsxiZmIFCwNd0M4k7PkGCKNXhbaM=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "module": "github.com/sagernet/sing-snell",
+      "version": "v0.0.0-20260727093646-7cb813e07b73",
+      "goSum": "h1:Iyhoka9XutVbIhkhjn6s2Ez2AEuBG5i4KbkQKqRMsug=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "module": "github.com/sagernet/sing-tun",
+      "version": "v0.8.12-0.20260810140529-d67734281390",
+      "goSum": "h1:hEBG77TGYDLDtrcfexL+OuwMGNGw18nyhdEAmag2Ia8=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "module": "github.com/sagernet/sing-vmess",
+      "version": "v0.2.8-0.20250909125414-3aed155119a1",
+      "goSum": "h1:aSwUNYUkVyVvdmBSufR8/nRFonwJeKSIROxHcm5br9o=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "module": "github.com/sagernet/smux",
+      "version": "v1.5.50-sing-box-mod.1",
+      "goSum": "h1:XkJcivBC9V4wBjiGXIXZ229aZCU1hzcbp6kSkkyQ478=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "4d853d6e64790ccada70727c25334c50529b25ce57048129aaf6f8b0f2208516",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/sagernet/ws",
+      "version": "v0.0.0-20231204124109-acfe8907c854",
+      "goSum": "h1:6uUiZcDRnZSAegryaUGwPC/Fj13JSHwiTftrXhMmYOc=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "db823214b3ef18274418accda3812faac38a1545b8bd589aeb613a849b949c7a",
+      "license": "MIT"
+    },
+    {
+      "module": "github.com/vishvananda/netns",
+      "version": "v0.0.5",
+      "goSum": "h1:DfiHV+j8bA32MFM7bfEunvT8IAqQ/NzSJHtcmW5zdEY=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "04cf148229e562c643203d1ee8c43aae2022e5130e95ceb8ba8357a27c1a9abe",
+      "license": "Apache-2.0"
+    },
+    {
+      "module": "github.com/zeebo/blake3",
+      "version": "v0.2.4",
+      "goSum": "h1:KYQPkhpRtcqh0ssGYcKLG1JYvddkEA8QwCM/yBqhaZI=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "0589f544f68ffc436e6e21efec2cf7cc2dbb2ac09ce6cb8a8cdb75ab74489716",
+      "license": "CC0-1.0"
+    },
+    {
+      "module": "go.uber.org/multierr",
+      "version": "v1.11.0",
+      "goSum": "h1:blXXJkSxSSfBVBlC76pxqeO+LN3aDfLQo+309xJstO0=",
+      "licenseFile": "LICENSE.txt",
+      "licenseSha256": "dcdabe03bef2382a130640d1c3a4cd5ec42aba1035095c38272fde694eb72405",
+      "license": "MIT"
+    },
+    {
+      "module": "go.uber.org/zap",
+      "version": "v1.27.1",
+      "goSum": "h1:08RqriUEv8+ArZRYSTXy1LeBScaMpVSTBhCeaZYfMYc=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "c2b97b3281be272711909076c8402499b4b5a3216196af47a25b1d3674d86152",
+      "license": "MIT"
+    },
+    {
+      "module": "go.uber.org/zap/exp",
+      "version": "v0.3.0",
+      "goSum": "h1:6JYzdifzYkGmTdRR59oYH+Ng7k49H9qVpWwNSsGJj3U=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "c2b97b3281be272711909076c8402499b4b5a3216196af47a25b1d3674d86152",
+      "license": "MIT"
+    },
+    {
+      "module": "go4.org/netipx",
+      "version": "v0.0.0-20231129151722-fdeea329fbba",
+      "goSum": "h1:0b9z3AuHCjxk0x/opv64kcgZLBseWJUpBw5I82+2U4M=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "1bfc4f32f4ec8ca8fce54bd2d97784f003786753a69a78ca74ffae1574037fb9",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "golang.org/x/crypto",
+      "version": "v0.54.0",
+      "goSum": "h1:YLIA59K4fiNzHzjnZt2tUJQjQtUWfWbeHBqKtk3eScw=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "golang.org/x/exp",
+      "version": "v0.0.0-20260410095643-746e56fc9e2f",
+      "goSum": "h1:W3F4c+6OLc6H2lb//N1q4WpJkhzJCK5J6kUi1NTVXfM=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "golang.org/x/mod",
+      "version": "v0.37.0",
+      "goSum": "h1:vF1DjpVEshcIqoEaauuHebaLk1O1forxjxBaVn884JQ=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "golang.org/x/net",
+      "version": "v0.57.0",
+      "goSum": "h1:K5+3DljvIuDG9/Jv9rvyMywYNFCQ9RSUY6OOTTkT+tE=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "golang.org/x/sync",
+      "version": "v0.22.0",
+      "goSum": "h1:SZjpbeLmrCk4xhRSZFNZW5gFUeCeFgjekvI/+gfScek=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "golang.org/x/sys",
+      "version": "v0.47.0",
+      "goSum": "h1:o7XGOvZQCADBQQ4Y7VNq2dRWQR7JmOUW8Kxx4ZsNgWs=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "golang.org/x/text",
+      "version": "v0.40.0",
+      "goSum": "h1:Ub2Z6/xjgF1WrYQz2nuITOEegKFtiIy+rieRJ5lHZKs=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "golang.org/x/time",
+      "version": "v0.15.0",
+      "goSum": "h1:bbrp8t3bGUeFOx08pvsMYRTCVSMk89u4tKbNOZbp88U=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "google.golang.org/genproto/googleapis/rpc",
+      "version": "v0.0.0-20251202230838-ff82c1b0f217",
+      "goSum": "h1:gRkg/vSppuSQoDjxyiGfN4Upv/h/DQmIR10ZU8dh4Ww=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "license": "Apache-2.0"
+    },
+    {
+      "module": "google.golang.org/grpc",
+      "version": "v1.79.1",
+      "goSum": "h1:zGhSi45ODB9/p3VAawt9a+O/MULLl9dpizzNNpq7flY=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "license": "Apache-2.0"
+    },
+    {
+      "module": "google.golang.org/protobuf",
+      "version": "v1.36.11",
+      "goSum": "h1:fV6ZwhNocDyBLK0dj+fg8ektcVegBBuEolpbTQyBNVE=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "4835612df0098ca95f8e7d9e3bffcb02358d435dbb38057c844c99d7f725eb20",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "module": "lukechampine.com/blake3",
+      "version": "v1.3.0",
+      "goSum": "h1:sJ3XhFINmHSrYCgl958hscfIa3bw8x4DqMP3u1YvoYE=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "7a576402565d51f9c0c7ee5a639aa91d49ed1a54c21a8d0b56f0d25e72d8b2f1",
+      "license": "MIT"
+    }
+  ]
+}
