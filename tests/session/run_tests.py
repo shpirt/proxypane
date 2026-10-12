@@ -21,11 +21,12 @@ def main():
         subprocess.run([args.node, args.tsc, '--project', 'tests/session/tsconfig.json',
                         '--outDir', output],
                        cwd=ROOT, check=True, timeout=60)
-        subprocess.run([args.node, str(ROOT / 'tests/session/transpile_platform.cjs'),
-                        str(Path(args.tsc).resolve().with_name('typescript.js')),
-                        str(ROOT / 'apps/harmony/vpn/HarmonyTunnel.ets'),
-                        str(Path(output) / 'apps/harmony/vpn/HarmonyTunnel.js')], check=True, timeout=15)
-        for test in ('coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs'):
+        for adapter in ('HarmonyTunnel', 'HarmonyExtensionExit'):
+            subprocess.run([args.node, str(ROOT / 'tests/session/transpile_platform.cjs'),
+                            str(Path(args.tsc).resolve().with_name('typescript.js')),
+                            str(ROOT / f'apps/harmony/vpn/{adapter}.ets'),
+                            str(Path(output) / f'apps/harmony/vpn/{adapter}.js')], check=True, timeout=15)
+        for test in ('coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs'):
             subprocess.run([args.node, str(ROOT / 'tests/session' / test),
                             str(Path(output) / 'apps/harmony/vpn/SessionCoordinator.js')], check=True, timeout=15)
 

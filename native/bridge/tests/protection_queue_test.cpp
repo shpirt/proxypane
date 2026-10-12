@@ -29,9 +29,11 @@ int main()
         assert(fcntl(duplicate, F_GETFD) & FD_CLOEXEC);
         assert(q.Deliver(id) == -1); // a JS callback cannot start platform protect twice
         assert(!q.Drained() && worker.wait_for(5ms) == std::future_status::timeout);
+        assert(q.HeldDuplicates() == 1 && !q.WaitDrained(20ms));
         assert(q.Settle(id, 0));
         assert(worker.get() == 0 && !Open(duplicate) && Open(pipe.fds[0]));
         assert(q.Drained() && !q.Settle(id, 0));
+        assert(q.HeldDuplicates() == 0 && q.WaitDrained(0ms));
     }
     {
         Pipe pipe;
@@ -44,7 +46,7 @@ int main()
         const int duplicate = q.Deliver(id);
         assert(duplicate >= 0);
         assert(worker.get() == ProtectionQueue::kTimedOut);
-        assert(Open(duplicate) && !q.Drained());
+        assert(Open(duplicate) && !q.Drained() && q.HeldDuplicates() == 1);
         struct stat original{}, retained{};
         assert(fstat(duplicate, &original) == 0);
         const int old = pipe.fds[0]; close(old); pipe.fds[0] = -1;
@@ -105,6 +107,19 @@ int main()
         uint32_t expired = 0;
         assert(q.Protect(pipe.fds[0], [&](uint32_t id) { expired = id; return true; }) == ProtectionQueue::kTimedOut);
         assert(q.Deliver(expired) == -1 && q.Drained());
+    }
+    {
+        // A returning worker wakes drain waiters; the wait does not run to its bound.
+        Pipe pipe;
+        ProtectionQueue q(50ms);
+        std::promise<void> queued;
+        auto worker = std::async(std::launch::async, [&] {
+            return q.Protect(pipe.fds[0], [&](uint32_t) { queued.set_value(); return true; });
+        });
+        queued.get_future().wait();
+        const auto begin = std::chrono::steady_clock::now();
+        assert(!q.Drained() && q.WaitDrained(5s) && std::chrono::steady_clock::now() - begin < 2s);
+        assert(worker.get() == ProtectionQueue::kTimedOut && q.HeldDuplicates() == 0);
     }
     std::cout << "PASS: protection duplicate lifetime, deadlines, cancellation, dispatch failure and capacity\n";
 }

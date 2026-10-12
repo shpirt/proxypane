@@ -10,3 +10,20 @@ export const controlServerSend: (client: number, frame: string) => boolean;
 export const controlServerClose: (client: number, reason: string) => boolean;
 export const controlServerStop: () => Promise<string>;
 export const controlServerStats: () => string;
+
+/** The process's single core session (native/bridge/session); an Extension process hosts at most one.
+ * sessionStart throws for invalid input or when the process is latched (code process_session_used or
+ * process_environment_exited); its promise settles after the core start returned. onProtect receives a
+ * bridge-owned socket duplicate that stays open until sessionSettle reports the platform outcome. */
+export const sessionStart: (tunFd: number, config: string, workDir: string,
+  onProtect: (id: number, fd: number) => void) => Promise<void>;
+/** Refuses new and queued protection and wakes core threads waiting for it; idempotent. */
+export const sessionCancel: () => void;
+/** Closes protection, then the core; uncertain core cleanup keeps rejecting until the process ends. */
+export const sessionStop: () => Promise<void>;
+/** After sessionStop: waits for protection workers, unsettled duplicates and the dispatcher finalizer. */
+export const sessionDrain: () => Promise<void>;
+/** Reports the settled platform protect call; false if the dial had already ended. */
+export const sessionSettle: (id: number, protectedOk: boolean) => boolean;
+/** Bounded diagnostics JSON v1: phase, latch, dispatcher state, protection counters, environment exits. */
+export const sessionSnapshot: () => string;

@@ -28,6 +28,9 @@ add_library(proxypane SHARED
     ${BRIDGE}/napi_init.cpp
     ${BRIDGE}/control/control_server.cpp
     ${BRIDGE}/control/control_server_engine.cpp
+    ${BRIDGE}/session/protection_queue.cpp
+    ${BRIDGE}/session/session_owner.cpp
+    ${BRIDGE}/session/session_napi.cpp
     ${CORE_ADAPTER})
 set_target_properties(proxypane PROPERTIES SKIP_BUILD_RPATH TRUE)
 target_compile_features(proxypane PRIVATE cxx_std_17)
@@ -37,5 +40,5 @@ target_include_directories(proxypane PRIVATE ${BRIDGE} ${BRIDGE}/control ${CORE_
 add_library(ppcore SHARED IMPORTED)
 # The library's SONAME was checked against the registry before configuration.
 set_target_properties(ppcore PROPERTIES IMPORTED_LOCATION "${CORE_INPUTS}/${PP_CORE_LIBRARY}")
-target_link_libraries(proxypane PUBLIC libace_napi.z.so)
+target_link_libraries(proxypane PUBLIC libace_napi.z.so libhilog_ndk.z.so)
 target_link_libraries(proxypane PRIVATE ppcore)

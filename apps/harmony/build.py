@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """Build the ProxyPane HAP for exactly one core from config/cores.json, then check the package.
 
-The core must be a registered coreId with a build adapter; its library must be an AArch64 ELF with
-the registered SONAME, its header must carry the registered ABI declarations, and (unless
---allow-unpinned) its SHA-256 must equal the pinned artifact. The built HAP may contain only the
-bridge, the selected core library and the C++ runtime, and the bridge must depend on the selected
-core and on no other registered core. Every full build writes an SPDX inventory of the packaged core
-(sbom.py) next to the HAP and fails if any dependency license is unidentified or GPL-incompatible.
+The registry is validated first. The core must be a registered coreId with a build adapter; its
+library must be an AArch64 ELF with the registered SONAME that exports every declared ABI function,
+its header must carry the ABI declarations outside comments, and (unless --allow-unpinned, which
+marks the result UNPINNED and not releasable) its SHA-256 must equal the pinned artifact. The built
+HAP may contain only the bridge, the selected core library and the C++ runtime; the bridge must
+depend on the selected core and on no other registered core and must not embed a Go runtime, and the
+packaged (stripped) core must map exactly the input's contents. Every full build writes
+an SPDX inventory of the packaged core (sbom.py) next to the HAP and fails if any dependency license
+is unidentified or GPL-incompatible. On any failure after building, the HAP and SBOM are deleted.
 """
 
 import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -93,6 +97,102 @@ def elf_dynamic(elf):
         raise BuildError(f"malformed ELF ({error})") from error
 
 
+def elf_exports(elf):
+    """Names of the defined global or weak functions and objects in .dynsym (kept by strip)."""
+    try:
+        shoff = struct.unpack_from("<Q", elf, 40)[0]
+        shsize, shcount = struct.unpack_from("<HH", elf, 58)
+        if shoff == 0 or shcount == 0:
+            return set()
+        if shsize < 64 or shoff + shsize * shcount > len(elf):
+            raise BuildError("malformed section headers")
+        sections = [struct.unpack_from("<IIQQQQIIQQ", elf, shoff + index * shsize) for index in range(shcount)]
+        names = set()
+        for _, kind, _, _, offset, size, link, _, _, entsize in sections:
+            if kind != 11:  # SHT_DYNSYM
+                continue
+            if entsize != 24 or link >= len(sections) or offset + size > len(elf):
+                raise BuildError("malformed dynamic symbol table")
+            strtab = sections[link]
+            for pos in range(offset + 24, offset + size, 24):
+                name, info, _, index = struct.unpack_from("<IBBH", elf, pos)
+                if index == 0 or info >> 4 not in (1, 2) or info & 0xF not in (1, 2) or name >= strtab[5]:
+                    continue
+                start = strtab[4] + name
+                end = elf.find(b"\0", start, strtab[4] + strtab[5])
+                if end < 0:
+                    raise BuildError("unterminated symbol name")
+                names.add(elf[start:end].decode("ascii", "strict"))
+        return names
+    except (struct.error, UnicodeDecodeError) as error:
+        raise BuildError(f"malformed ELF symbols ({error})") from error
+
+
+def load_digest(elf):
+    """SHA-256 of everything the loader maps (PT_LOAD contents, addresses and flags), with the ELF
+    header's section-table fields masked: strip rewrites only those and the unmapped sections, so a
+    packaged (stripped) library has the same digest as its input exactly when the mapped code is the same."""
+    try:
+        image = bytearray(elf)
+        image[40:48] = bytes(8)   # e_shoff
+        image[58:64] = bytes(6)   # e_shentsize, e_shnum, e_shstrndx
+        phoff = struct.unpack_from("<Q", elf, 32)[0]
+        phsize, phcount = struct.unpack_from("<HH", elf, 54)
+        digest = hashlib.sha256()
+        for index in range(phcount):
+            kind, flags, offset, address, _, size, memory, _ = struct.unpack_from("<IIQQQQQQ", elf, phoff + index * phsize)
+            if kind == 1:
+                if offset + size > len(elf):
+                    raise BuildError("segment outside the file")
+                digest.update(struct.pack("<QQI", address, memory, flags))
+                digest.update(image[offset:offset + size])
+        return digest.hexdigest()
+    except struct.error as error:
+        raise BuildError(f"malformed ELF ({error})") from error
+
+
+DECLARED = re.compile(r"^extern\b[^(]*?\b([A-Za-z_]\w*)\s*\(")
+LIBRARY_NAME = re.compile(r"^lib[a-z0-9_]+\.so$")
+
+
+def declared_functions(declarations):
+    """Function names of the 'extern ...(' ABI declarations; typedefs are header-only."""
+    return [match.group(1) for match in map(DECLARED.match, declarations) if match]
+
+
+def validate_registry(registry):
+    """Reject registries this script does not understand instead of failing later with a KeyError."""
+    if registry.get("schemaVersion") != 1 or not isinstance(registry.get("cores"), list):
+        raise BuildError("config/cores.json: unsupported schemaVersion or no cores list")
+    ids, libraries = set(), set()
+    for entry in registry["cores"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not entry["id"]:
+            raise BuildError("config/cores.json: a core entry has no id")
+        if entry["id"] in ids:
+            raise BuildError(f"config/cores.json: duplicate core id {entry['id']!r}")
+        ids.add(entry["id"])
+        if "build" not in entry:
+            continue
+        build = entry["build"]
+        if not isinstance(build, dict):
+            raise BuildError(f"config/cores.json: core {entry['id']!r} build is not an object")
+        for field in ("library", "header", "abi", "abiDeclarations", "artifactSha256"):
+            if field not in build:
+                raise BuildError(f"config/cores.json: core {entry['id']!r} build lacks {field}")
+        if "familyId" not in entry:
+            raise BuildError(f"config/cores.json: core {entry['id']!r} lacks familyId")
+        if not LIBRARY_NAME.match(build["library"]) or build["library"] in libraries:
+            raise BuildError(f"config/cores.json: core {entry['id']!r} library name is invalid or not unique")
+        libraries.add(build["library"])
+        declarations = build["abiDeclarations"]
+        if (not isinstance(declarations, list) or not declarations or
+                not all(isinstance(line, str) for line in declarations) or not declared_functions(declarations)):
+            raise BuildError(f"config/cores.json: core {entry['id']!r} declares no ABI functions")
+        if not re.fullmatch(r"[0-9a-f]{64}", str(build["artifactSha256"])):
+            raise BuildError(f"config/cores.json: core {entry['id']!r} artifactSha256 is not a SHA-256")
+    return registry
+
+
 def select_core(registry, core_id):
     """Return (core entry, build adapter) for a registered core that can be built."""
     cores = {entry["id"]: entry for entry in registry.get("cores", [])}
@@ -118,23 +218,35 @@ def validate_artifacts(build, directory, allow_unpinned):
     if soname != build["library"]:
         raise BuildError(f"core library SONAME {soname!r} is not {build['library']!r}")
     header = payloads[build["header"]].decode("utf-8", "replace")
+    header = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", header, flags=re.DOTALL))
     missing = [line for line in build["abiDeclarations"] if line not in header]
     if missing:
         raise BuildError(f"core header lacks the {build['abi']} ABI: {missing[0]}")
+    unexported = sorted(set(declared_functions(build["abiDeclarations"])) - elf_exports(payloads[build["library"]]))
+    if unexported:
+        raise BuildError(f"core library does not export the {build['abi']} ABI: {', '.join(unexported)}")
     digest = hashlib.sha256(payloads[build["library"]]).hexdigest()
     if digest != build["artifactSha256"] and not allow_unpinned:
         raise BuildError(f"core library {digest[:12]}… is not the pinned {build['artifactSha256'][:12]}…")
     return payloads, digest
 
 
-def check_package(hap, registry, core_id, build):
-    """Check the HAP's native library inventory and the bridge's dependencies."""
+def check_package(hap, registry, core_id, build, input_library):
+    """Check the HAP's native library inventory, the bridge's dependencies, and that the packaged
+    (stripped) core is the input build: the same mapped contents, which include .dynsym, so the
+    exports validated on the input are the packaged exports."""
     with zipfile.ZipFile(hap) as package:
         libraries = sorted(name for name in package.namelist() if name.endswith(".so"))
         expected = sorted(LIBS + name for name in (BRIDGE, build["library"], RUNTIME))
         if libraries != expected:
             raise BuildError(f"HAP libraries {libraries} are not {expected}")
-        _, needed = elf_dynamic(package.read(LIBS + BRIDGE))
+        bridge = package.read(LIBS + BRIDGE)
+        packaged = package.read(LIBS + build["library"])
+    _, needed = elf_dynamic(bridge)
+    if sbom.MAGIC in bridge:
+        raise BuildError(f"{BRIDGE} embeds a Go runtime; a core may only be linked dynamically")
+    if load_digest(packaged) != load_digest(input_library):
+        raise BuildError(f"packaged {build['library']} is not the input build (mapped contents differ)")
     others = {entry["build"]["library"] for entry in registry["cores"]
               if entry["id"] != core_id and entry.get("build")}
     if build["library"] not in needed:
@@ -155,8 +267,9 @@ def main(argv=None):
                         help="Go module cache of the core's reproducible build (required to build: SBOM)")
     parser.add_argument("--check-only", action="store_true", help="validate inputs without building")
     args = parser.parse_args(argv)
+    built = False
     try:
-        registry = json.loads(REGISTRY.read_text(encoding="utf-8"))
+        registry = validate_registry(json.loads(REGISTRY.read_text(encoding="utf-8")))
         core, build = select_core(registry, args.core)
         payloads, digest = validate_artifacts(build, args.core_artifacts.expanduser().resolve(), args.allow_unpinned)
         if args.check_only:
@@ -169,7 +282,7 @@ def main(argv=None):
             raise BuildError("devecocli is required")
         if INPUTS.exists():
             shutil.rmtree(INPUTS)
-        INPUTS.mkdir()
+        INPUTS.mkdir(parents=True)
         for name, data in payloads.items():
             (INPUTS / name).write_bytes(data)
         (INPUTS / "core.cmake").write_text(
@@ -178,22 +291,32 @@ def main(argv=None):
             "coreId": args.core, "familyId": core["familyId"], "revision": core.get("revision"),
             "abi": build["abi"], "librarySha256": digest, "pinned": digest == build["artifactSha256"],
         }, indent=2) + "\n", encoding="utf-8")
+        sbom_path = HAP.with_name(f"proxypane-{args.core}.spdx.json")
+        for stale in (HAP, sbom_path):
+            stale.unlink(missing_ok=True)
+        built = True
         subprocess.run([cli, "build", "clean"], cwd=APP, check=True)
         subprocess.run([cli, "build", "--modules", "entry", "--build-mode", "debug"], cwd=APP, check=True)
-        libraries, needed = check_package(HAP, registry, args.core, build)
+        libraries, needed = check_package(HAP, registry, args.core, build, payloads[build["library"]])
         with zipfile.ZipFile(HAP) as package:
             packaged_core = package.read(LIBS + build["library"])
-        document, problems = sbom.build_document(args.core, core, packaged_core, args.module_cache)
-        sbom_path = HAP.with_name(f"proxypane-{args.core}.spdx.json")
+        reviews = sbom.load_reviews(ROOT / "config" / "license-review.json")
+        document, problems = sbom.build_document(args.core, core, packaged_core, args.module_cache, reviews)
         sbom_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         if problems:
             raise BuildError(f"SBOM: {len(problems)} dependency license problem(s): {'; '.join(problems)}")
-    except (BuildError, sbom.SbomError, OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (BuildError, sbom.SbomError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        if built:
+            # Nothing a later signing step could pick up may survive a failed check.
+            for output in (HAP, HAP.with_name(f"proxypane-{args.core}.spdx.json")):
+                output.unlink(missing_ok=True)
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
-    print(f"PASS package: core {args.core} ({digest[:12]}…); libraries {', '.join(n[len(LIBS):] for n in libraries)}; "
-          f"{BRIDGE} needs {', '.join(needed)}; SBOM {sbom_path.name} ({len(document['packages'])} packages); "
-          f"device runtime NOT RUN")
+    pinned = digest == build["artifactSha256"]
+    label = "PASS package" if pinned else "PASS package (UNPINNED development build, not releasable)"
+    print(f"{label}: core {args.core} ({digest[:12]}…); libraries {', '.join(n[len(LIBS):] for n in libraries)}; "
+          f"{BRIDGE} needs {', '.join(needed)}; packaged core matches the input build; "
+          f"SBOM {sbom_path.name} ({len(document['packages'])} packages); device runtime NOT RUN")
     return 0
 
 

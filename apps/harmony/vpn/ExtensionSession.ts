@@ -1,0 +1,78 @@
+import { Cancellation, SessionDriver, SessionSnapshot } from '@proxypane/contract';
+import { SessionCoordinator } from './SessionCoordinator';
+
+/** Ends the VPN Extension that hosts the session; see HarmonyExtensionExit.ets. */
+export interface ExtensionExit {
+  end(): Promise<void>;
+}
+
+export type ExtensionExitState = 'running' | 'requested' | 'failed';
+
+class ReleaseObserver implements SessionDriver {
+  constructor(private readonly inner: SessionDriver, private readonly settled: () => void) {}
+
+  start(profileRef: string, cancellation: Cancellation): Promise<void> {
+    return this.inner.start(profileRef, cancellation);
+  }
+
+  async release(): Promise<void> {
+    try {
+      await this.inner.release();
+    } finally {
+      this.settled();
+    }
+  }
+}
+
+/** The session host of one VPN Extension process, which hosts at most one session
+ * (docs/architecture.md). Only the first operation is accepted; repeating it returns its
+ * snapshot, and any other operation is refused, including after a clean stop. Once release has
+ * settled, success (Idle) or failure (Failed), the Extension ends itself: a released process has
+ * nothing left to host, and a failed release may hold core state only process exit reclaims.
+ * A stop past its deadline keeps Stopping and the Extension running until release settles.
+ */
+export class ExtensionSession {
+  private readonly coordinator: SessionCoordinator;
+  private operationId: string | undefined;
+  private exitState: ExtensionExitState = 'running';
+
+  constructor(driver: SessionDriver, private readonly exit: ExtensionExit, startTimeoutMs: number = 10000,
+    stopTimeoutMs: number = 10000) {
+    this.coordinator = new SessionCoordinator(new ReleaseObserver(driver, () => this.released()),
+      startTimeoutMs, stopTimeoutMs);
+  }
+
+  start(operationId: string, profileRef: string): SessionSnapshot {
+    if (this.operationId !== undefined && this.operationId !== operationId) {
+      throw new Error('process_session_used');
+    }
+    const snapshot = this.coordinator.start(operationId, profileRef);
+    this.operationId = operationId;
+    return snapshot;
+  }
+
+  stop(): Promise<SessionSnapshot> {
+    return this.coordinator.stop();
+  }
+
+  snapshot(): SessionSnapshot {
+    return this.coordinator.snapshot();
+  }
+
+  extensionExit(): ExtensionExitState {
+    return this.exitState;
+  }
+
+  private released(): void {
+    if (this.exitState !== 'running') {
+      return;
+    }
+    this.exitState = 'requested';
+    // After the coordinator has published the terminal snapshot for this release.
+    setTimeout(() => {
+      Promise.resolve().then(() => this.exit.end()).catch(() => {
+        this.exitState = 'failed';
+      });
+    }, 0);
+  }
+}

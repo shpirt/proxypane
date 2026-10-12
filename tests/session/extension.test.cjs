@@ -1,0 +1,180 @@
+// ExtensionSession, NativeCoreResource and HarmonyExtensionExit with injected fakes. The same
+// classes over the real bridge addon run in native/bridge/tests/run_session_tests.py.
+const assert = require('node:assert/strict');
+const Module = require('node:module');
+const path = require('node:path');
+const directory = path.dirname(process.argv[2]);
+const { ExtensionSession } = require(path.join(directory, 'ExtensionSession.js'));
+const { NativeCoreResource } = require(path.join(directory, 'NativeCoreResource.js'));
+const tick = () => new Promise(resolve => setImmediate(resolve));
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+function hostFixture() {
+  const release = deferred(), ends = [];
+  const driver = {
+    starts: 0, releases: 0,
+    async start() { this.starts++; },
+    release() { this.releases++; return release.promise; }
+  };
+  const exit = { end: async () => { ends.push(session.snapshot()); } };
+  const session = new ExtensionSession(driver, exit, 10000, 50);
+  return { session, driver, release, ends, exit };
+}
+function cancellation() {
+  const fired = deferred();
+  return { token: { cancelled: false, whenCancelled: fired.promise }, fire() { this.token.cancelled = true; fired.resolve(); } };
+}
+function bindingFixture() {
+  const calls = [];
+  const start = deferred();
+  let onProtect;
+  const binding = {
+    sessionStart(fd, config, dir, callback) { calls.push(`start:${fd}:${config}:${dir}`); onProtect = callback; return start.promise; },
+    sessionCancel() { calls.push('cancel'); },
+    async sessionStop() { calls.push('stop'); },
+    async sessionDrain() { calls.push('drain'); },
+    sessionSettle(id, ok) { calls.push(`settle:${id}:${ok}`); return true; }
+  };
+  return { binding, calls, start, protect: (id, fd) => onProtect(id, fd) };
+}
+async function main() {
+  {
+    const f = hostFixture();
+    assert.throws(() => f.session.start('bad op', 'profile'), /invalid_start/);
+    assert.equal(f.session.start('op', 'profile').state, 'Starting'); // Invalid input consumed nothing.
+    await tick();
+    assert.equal(f.session.snapshot().state, 'Connected');
+    assert.equal(f.session.start('op', 'profile').state, 'Connected');
+    assert.throws(() => f.session.start('other', 'profile'), /process_session_used/);
+    const stopping = f.session.stop();
+    assert.equal((await stopping).state, 'Stopping'); // Past the stop deadline, release still runs.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(f.ends.length, 0, 'the Extension ended before release settled');
+    assert.equal(f.session.extensionExit(), 'running');
+    f.release.resolve();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(f.ends.map(s => s.state), ['Idle']);
+    assert.equal(f.session.extensionExit(), 'requested');
+    assert.throws(() => f.session.start('other', 'profile'), /process_session_used/);
+    await f.session.stop();
+    assert.equal(f.driver.starts, 1);
+  }
+  {
+    const f = hostFixture();
+    f.session.start('op', 'profile');
+    await tick();
+    f.release.reject(new Error('cleanup failed'));
+    assert.equal((await f.session.stop()).state, 'Failed');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(f.ends.map(s => s.state), ['Failed']); // Process exit reclaims what release could not.
+    await f.session.stop(); // A retried release is not a second exit request.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(f.ends.length, 1);
+    assert.equal(f.driver.releases, 2);
+  }
+  for (const failure of ['reject', 'throw']) {
+    const f = hostFixture();
+    f.exit.end = failure === 'reject' ? async () => { throw new Error('denied'); } : () => { throw new Error('denied'); };
+    f.session.start('op', 'profile');
+    await tick();
+    f.release.resolve();
+    await f.session.stop();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(f.session.extensionExit(), 'failed');
+  }
+  {
+    const f = bindingFixture(), c = cancellation();
+    const core = new NativeCoreResource(f.binding, '{}', '/session');
+    await core.stop();
+    await core.drainCallbacks();
+    assert.deepEqual(f.calls, []); // Nothing attempted, nothing owned.
+    const protector = { calls: [], protect(fd) { this.calls.push(fd); return this.next(fd); } };
+    const starting = core.start(9, c.token, protector);
+    assert.deepEqual(f.calls, ['start:9:{}:/session']);
+    protector.next = async () => {};
+    f.protect(1, 31);
+    protector.next = async () => { throw new Error('denied'); };
+    f.protect(2, 32);
+    protector.next = () => { throw new Error('sync'); };
+    f.protect(3, 33);
+    await tick();
+    assert.deepEqual(protector.calls, [31, 32, 33]);
+    assert.deepEqual(f.calls.slice(1).sort(), ['settle:1:true', 'settle:2:false', 'settle:3:false']);
+    c.fire();
+    await tick();
+    assert.equal(f.calls.at(-1), 'cancel'); // Cancellation wakes the bridge before start returns.
+    let settled = false;
+    starting.then(() => { settled = true; });
+    await tick();
+    assert.equal(settled, false, 'start settled before the native start returned');
+    f.start.resolve();
+    await starting;
+    await assert.rejects(core.start(9, cancellation().token, protector), /core_already_started/);
+    await core.stop();
+    await core.drainCallbacks();
+    assert.deepEqual(f.calls.slice(-2), ['stop', 'drain']);
+  }
+  { // Review B1: a refused start must not stop, drain or cancel the running owner's session.
+    const f = bindingFixture(), owner = cancellation(), refused = cancellation();
+    const running = new NativeCoreResource(f.binding, '{}', '/a');
+    const starting = running.start(9, owner.token, { protect: async () => {} });
+    f.start.resolve();
+    await starting;
+    const second = new NativeCoreResource(f.binding, '{}', '/b');
+    const start = f.binding.sessionStart;
+    f.binding.sessionStart = () => { throw new Error('process_session_used'); };
+    await assert.rejects(second.start(9, refused.token, { protect: async () => {} }), /process_session_used/);
+    f.binding.sessionStart = start;
+    refused.fire();
+    await tick();
+    await second.stop();
+    await second.drainCallbacks();
+    await assert.rejects(second.start(9, cancellation().token, { protect: async () => {} }), /core_already_started/);
+    assert.deepEqual(f.calls, ['start:9:{}:/a']); // Nothing reached the owner's session.
+    await running.stop();
+    assert.deepEqual(f.calls.slice(-1), ['stop']);
+  }
+  { // A settle the bridge rejects is dropped, not an unhandled rejection.
+    const f = bindingFixture();
+    f.binding.sessionSettle = () => { throw new Error('environment gone'); };
+    const core = new NativeCoreResource(f.binding, '{}', '/s');
+    const unhandled = [];
+    const listener = reason => unhandled.push(reason);
+    process.on('unhandledRejection', listener);
+    core.start(9, cancellation().token, { protect: async () => {} });
+    f.protect(1, 31);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    process.off('unhandledRejection', listener);
+    assert.deepEqual(unhandled, []);
+  }
+  {
+    const f = bindingFixture(), c = cancellation();
+    c.fire();
+    const core = new NativeCoreResource(f.binding, '{}', '/session');
+    await assert.rejects(core.start(9, c.token, { protect: async () => {} }), /cancelled/);
+    await core.stop();
+    assert.deepEqual(f.calls, []); // A cancelled start never claims the process.
+  }
+  {
+    const wants = [];
+    const load = Module._load;
+    Module._load = function (request, ...rest) {
+      if (request === '@kit.NetworkKit') {
+        return { vpnExtension: { stopVpnExtensionAbility: async want => { wants.push(want); } } };
+      }
+      return load.call(this, request, ...rest);
+    };
+    const { HarmonyExtensionExit } = require(path.join(directory, 'HarmonyExtensionExit.js'));
+    Module._load = load;
+    await new HarmonyExtensionExit('com.example.app', 'VpnAbility').end();
+    assert.deepEqual(wants, [{ bundleName: 'com.example.app', abilityName: 'VpnAbility' }]);
+  }
+  console.log('PASS: Extension session host and native core resource with fakes; native runtime in its own suite');
+}
+const watchdog = setTimeout(() => { console.error('FAIL: extension test did not settle'); process.exit(1); }, 5000);
+main().then(() => clearTimeout(watchdog), error => {
+  clearTimeout(watchdog); console.error(error); process.exitCode = 1;
+});
