@@ -18,6 +18,7 @@
 #include <string>
 #include <sys/socket.h>
 #include <thread>
+#include <vector>
 #include <unistd.h>
 
 using pp::tcp::Probe;
@@ -198,7 +199,9 @@ int main() {
 
   {
     // Fake UDP DNS server: echoes the id (or a wrong one) with QR set and one answer.
-    const auto serve = [](bool wrongId) {
+    // Joined before counting descriptors: the server closes its socket on its own thread.
+    std::vector<std::thread> servers;
+    const auto serve = [&servers](bool wrongId) {
       const int fd = socket(AF_INET, SOCK_DGRAM, 0);
       sockaddr_in address{};
       address.sin_family = AF_INET;
@@ -206,7 +209,7 @@ int main() {
       Check(bind(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0, "dns bind");
       socklen_t size = sizeof(address);
       getsockname(fd, reinterpret_cast<sockaddr *>(&address), &size);
-      std::thread([fd, wrongId] {
+      servers.emplace_back([fd, wrongId] {
         unsigned char query[512];
         sockaddr_in peer{};
         socklen_t peerSize = sizeof(peer);
@@ -219,7 +222,7 @@ int main() {
           sendto(fd, reply, sizeof(reply), 0, reinterpret_cast<sockaddr *>(&peer), peerSize);
         }
         close(fd);
-      }).detach();
+      });
       return static_cast<int>(ntohs(address.sin_port));
     };
     auto result = pp::tcp::DnsQuery("127.0.0.1", serve(false), "example.com");
@@ -232,6 +235,7 @@ int main() {
                             pp::tcp::DnsQuery("127.0.0.1", 53, ".example.com"),
                             pp::tcp::DnsQuery("1.2.3", 53, "example.com")})
       Check(Has(bad, "Invalid DNS probe input") && Has(bad, "\"sent\":false"), "invalid DNS input rejected");
+    for (auto &server : servers) server.join();
   }
   Check(OpenDescriptors() == before, "DNS probe leaves no descriptors");
   std::cout << "PASS: DNS-over-UDP probe query shape, id check and input rejection\n";
