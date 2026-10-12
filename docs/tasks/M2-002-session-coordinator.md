@@ -205,7 +205,17 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 | 隔离 ArkTS 消费构建 | `PASS` | `prepare_compile.py --output build/assembly-compile` 后 `devecocli build --modules entry --build-mode debug` |
 | 真机端到端 | `PASS`（限证据范围） | [首次端到端运行](../evidence/2026-10-12-extension-e2e.md)：导入、授权、启动、代理/直连/域名流量、锁屏 140 秒、停止后进程退出码 0、第二会话新进程；运行 1 暴露停止回复快照阶段缺陷，修正后复验 |
 | IPv6 流量、切网、拒绝授权、故障路径、空闲自停（正式 Extension） | `NOT RUN` | 家庭 Wi-Fi 无 IPv6；其余不在本次运行范围 |
-| 独立复核 | 已请求 | 公共接口（TunnelPlan、控制协议、SessionCoordinator 输入）与生命周期改动，见 PR |
+| 独立复核 | `FAIL`（阻断 B1） | 独立技术审查固定于 `426ac2d`（基线 `b06015b`，提交 `e122dce`、`426ac2d`）：公共接口及全部实现/消费者、Extension 生命周期与清理所有者、派生拒绝策略、M2-003 敏感数据边界。复核者独立运行 `run_tests.py`（6 组 `PASS`）、`run_mutations.py`（21/21 `PASS`）、`python3 -m unittest scripts.tests.test_build_app`（21 项 `PASS`），并以自写派生探针对照固定 sing-box 源码；发现见下节。设备 `NOT RUN`（按委托不跑） |
+
+### 独立复核发现（`426ac2d`）
+
+- **B1 阻断：两条拨号路径绕过逐 socket 保护却被接受。** 依据：固定内核源码 `common/dialer/default.go` 的 `NewDefault` 中，`bind_interface`/`inet4_bind_address`/`inet6_bind_address` 置位时跳过 `AutoDetectInterfaceFunc`（保护入口），`routing_mark` 只打标记；`box.go` 以 `ntp` 的 `DialerOptions` 建拨号器，`route/rule/rule_action.go` 为 `action: "direct"` 的规则以其 `AbstractDialerOptions` 建拨号器。`SingBoxProfile.checkDial` 只检查出站、端点和 DNS 服务器。触发：配置含 `ntp.bind_interface`（或其它绑定字段）、或 `route.rules[]` 中 `action: "direct"` 带绑定字段；复核探针证实四种组合均被接受且原样进入内核配置。受影响验收：本切片“sing-box 配置派生”及[架构](../architecture.md#配置派生与-extension-组装)“绑定选项以诊断码拒绝”的目的（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md) 每个出口 socket 经平台保护）；失败对照未覆盖。修复建议：对整棵配置树（含逻辑规则的嵌套 `rules`）拒绝 `DIAL_REFUSED` 键，并补突变对照；修复后只复核派生与对照。
+- N1 非阻断：`checkPaths` 把任何名为 `path` 的键当作文件路径，`/` 开头即拒绝，因此 ws/httpupgrade/http 传输的 `path`、http 出站的 `path`、DoH 服务器的 `path` 都以 `unsupported_path` 拒绝（探针证实前两种）。不静默放行，但常见配置无法导入。建议仅对文件类键（`*_path`、`rule_set[].path`、`hosts` 服务器 `path`）检查；归本切片或 M3-001，负责人：会话与平台集成负责人。
+- N2 非阻断：诊断码含配置中的键名（如 `unsupported:inbounds[0].<键>`），UI 原样显示并以 `%{public}` 写入 hilog；快照经 `diagnosticCode` 只放行小写字符。键名不是值，但未知键是用户文本。建议未知键以固定标记代替；归 M3-001。
+- N3 非阻断：UI 连接时不看 `hello` 快照，已有会话（如 UI 重启后）时仍发送新 `start`，由 Extension 回复 `busy`。不会重复启动，但未按[架构](../architecture.md#会话与事件)先显示既有会话；归 M3 正式界面。
+- N4 非阻断：`MAX_REQUEST_BYTES`/`MAX_RESPONSE_BYTES` 与 UTF-16 长度比较，非 ASCII 时比字节上限宽；Native 引擎按字节强制，无实际越界。
+- N5 非阻断（当前不可达）：`ExtensionHost.start` 若 `factory.create` 或首个 `session.start` 抛错，空闲定时器已清、无释放可触发结束，Extension 不会自行结束。现有协议格式是协调器格式的子集、构造器不抛错，故不可达；后续改动输入校验时须保持。
+- 已核对无问题：TunnelPlan/控制协议/引用格式的所有实现与消费者（含 `compile-page.ets`）；端点打开失败（Native `Fail` 抛错）、空闲、等待中停止、释放后结束四条路径的顺序（回复 → 关闭客户端 → 停止端点 → `stopVpnExtensionAbility`）；快照与日志不含配置值或内核原始错误；`build.py` 的 module.json 检查与备份 Extension 删除；`coreWorkDirectory` 仅由校验过的 ID 组成路径。
 
 ### 发现与限制
 
@@ -219,4 +229,4 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
-- 下一步：完成配置派生与 Extension 组装切片的独立复核；然后补齐控制协议的订阅与状态事件、客户端恢复，再做 IPv6（蜂窝）、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。
+- 下一步：修复配置派生与 Extension 组装切片独立复核的阻断 B1 并复核受影响范围；然后补齐控制协议的订阅与状态事件、客户端恢复，再做 IPv6（蜂窝）、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。

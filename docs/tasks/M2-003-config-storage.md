@@ -32,7 +32,7 @@ python3 tests/profile/run_tests.py --node <DevEco工具目录>/node/bin/node --t
 | 失败对照 | `PASS` | 在临时副本中逐项突变，均使测试失败：同时信任文件头的槽位与 AAD、校验失败仍替换指针、保留被拒候选、不删除过旧修订、删除时遗留内核缓存、接受 http 订阅、跳过索引 ID 校验、跳过大小上限、配置引用不锚定开头、写入不串行、封装前不确保密钥。另有一项突变（只把 AAD 改为取自文件头）与原实现等价：文件头已先与调用方的槽位比对，因此不计入对照 |
 | HarmonyOS 适配与设备 | `PASS` | [设备证据](../evidence/2026-10-12-profile-store.md)；锁屏 `NOT RUN` |
 | 正式应用接入 | `PASS` | `modules/profile-store` 为本地 HAR；UI 经系统文件选择器导入并以内核派生校验（`checkProfile`），Extension 经 `openProfileReader` 读取被引用的修订；首次端到端运行两次导入与读取成功（[证据](../evidence/2026-10-12-extension-e2e.md)） |
-| 独立复核 | `NOT RUN` | 随 M2-002 配置派生与 Extension 组装切片一并请求 |
+| 独立复核（正式应用接入的敏感数据边界） | `PASS`（限范围） | 随 M2-002 组装切片复核，固定于 `426ac2d`：profile-store 本地 HAR 注册与 `coreWorkDirectory`、删除备份 Extension 及其配置、`build.py` 的 module.json 检查（脚本测试 `PASS`）、UI/Extension 日志与快照只含元数据与诊断码；无阻断项，非阻断 N2（诊断码含配置键名）见 [M2-002 复核发现](M2-002-session-coordinator.md#独立复核发现426ac2d)。存储逻辑与加密实现（`ProfileStore`、`SecretBox`、`HarmonyStore` 的 HUKS/GCM）不在本次范围，仍为 `NOT RUN` |
 
 审查：公共接口与敏感数据边界须独立复核（[记录分级](../workflow.md#记录分级)）。
 
