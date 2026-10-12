@@ -205,7 +205,7 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 | 隔离 ArkTS 消费构建 | `PASS` | `prepare_compile.py --output build/assembly-compile` 后 `devecocli build --modules entry --build-mode debug` |
 | 真机端到端 | `PASS`（限证据范围） | [首次端到端运行](../evidence/2026-10-12-extension-e2e.md)：导入、授权、启动、代理/直连/域名流量、锁屏 140 秒、停止后进程退出码 0、第二会话新进程；运行 1 暴露停止回复快照阶段缺陷，修正后复验 |
 | IPv6 流量、切网、拒绝授权、故障路径、空闲自停（正式 Extension） | `NOT RUN` | 家庭 Wi-Fi 无 IPv6；其余不在本次运行范围 |
-| 独立复核 | `FAIL`（阻断 B1；修正待复查，见“复核修正”） | 独立技术审查固定于 `426ac2d`（基线 `b06015b`，提交 `e122dce`、`426ac2d`）：公共接口及全部实现/消费者、Extension 生命周期与清理所有者、派生拒绝策略、M2-003 敏感数据边界。复核者独立运行 `run_tests.py`（6 组 `PASS`）、`run_mutations.py`（21/21 `PASS`）、`python3 -m unittest scripts.tests.test_build_app`（21 项 `PASS`），并以自写派生探针对照固定 sing-box 源码；发现见下节。设备 `NOT RUN`（按委托不跑） |
+| 独立复核 | `PASS`（复查 `e15f780`；首轮 `426ac2d` 为 `FAIL`，阻断 B1 已修正） | 首轮独立技术审查固定于 `426ac2d`（基线 `b06015b`，提交 `e122dce`、`426ac2d`）：公共接口及全部实现/消费者、Extension 生命周期与清理所有者、派生拒绝策略、M2-003 敏感数据边界。复核者独立运行 `run_tests.py`（6 组 `PASS`）、`run_mutations.py`（21/21 `PASS`）、`python3 -m unittest scripts.tests.test_build_app`（21 项 `PASS`），并以自写派生探针对照固定 sing-box 源码；发现见下节。设备 `NOT RUN`（按委托不跑）。复查只覆盖 `b49dc8a..e15f780` 中 B1、N1、N4、N5 的受影响范围：`run_tests.py` 6 组 `PASS`、`run_mutations.py` 27/27 `PASS`；首轮探针重跑于 `e15f780`，`ntp` 的三种绑定字段、`action: "direct"` 规则（含逻辑规则）、TLS 嵌套 `netns`、DNS 规则的 `routing_mark` 均被拒绝，ws/http/DoH 的 `path` 被接受，rule-set 与 hosts 服务器的绝对 `path` 及绝对 `certificate_path` 仍被拒绝；无新阻断项。`routing_mark` 理由更正与源码一致（标记追加在保护之外，不替代保护）。未复查：同提交对 ADR 0005、保护覆盖证据与 `local` DNS 理由的文字修改（拒绝行为未变） |
 
 ### 独立复核发现（`426ac2d`）
 
@@ -217,7 +217,7 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 - N5 非阻断（当前不可达）：`ExtensionHost.start` 若 `factory.create` 或首个 `session.start` 抛错，空闲定时器已清、无释放可触发结束，Extension 不会自行结束。现有协议格式是协调器格式的子集、构造器不抛错，故不可达；后续改动输入校验时须保持。
 - 已核对无问题：TunnelPlan/控制协议/引用格式的所有实现与消费者（含 `compile-page.ets`）；端点打开失败（Native `Fail` 抛错）、空闲、等待中停止、释放后结束四条路径的顺序（回复 → 关闭客户端 → 停止端点 → `stopVpnExtensionAbility`）；快照与日志不含配置值或内核原始错误；`build.py` 的 module.json 检查与备份 Extension 删除；`coreWorkDirectory` 仅由校验过的 ID 组成路径。
 
-### 复核修正（待复查）
+### 复核修正（已复查）
 
 | 发现 | 处理 | 验证 |
 | --- | --- | --- |
