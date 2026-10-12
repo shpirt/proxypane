@@ -188,6 +188,20 @@ async function main() {
     host.open(); await sleep(60);
     assert.ok(logs.includes('platform stop of the extension failed'));
   }
+  {
+    // N5: a session that cannot be created, or never accepts its first operation, ends the Extension.
+    for (const create of [() => { throw new Error('create'); },
+      () => ({ start() { throw new Error('invalid_start'); }, snapshot: () => ({ operationId: '', state: 'Idle', error: 'none' }),
+        extensionExit: () => 'running' })]) {
+      const f = hostFixture();
+      f.factory.create = create;
+      f.host.open(); f.endpoint.connect(1); f.endpoint.frame(1, request(1, 'hello'));
+      f.endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
+      assert.equal(f.endpoint.last(1).ok, false);
+      await sleep(60);
+      assert.equal(f.exits.length, 1);
+    }
+  }
   assert.throws(() => new ExtensionHost(new FakeEndpoint(), {}, {}, { epoch: EPOCH, revision: REV, idleMs: 0, flushMs: 1 }),
     /invalid_host_options/);
 

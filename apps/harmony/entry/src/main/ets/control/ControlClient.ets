@@ -2,7 +2,7 @@ import { socket } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import {
   CONTROL_PROTOCOL, ControlMethod, ControlRequest, ControlResponse, encodeFrame, MAX_RESPONSE_BYTES, parseResponse,
-  StartArgs
+  StartArgs, utf8Length
 } from '@proxypane/contract';
 
 // Deadline for every request; a timeout leaves the outcome unknown and the caller must resync.
@@ -17,7 +17,7 @@ interface Pending {
   timer: number;
 }
 
-/** Accumulates bytes and yields complete lines; undefined once a frame exceeds the limit. */
+/** Accumulates bytes and yields complete lines; undefined once a frame exceeds the byte limit. */
 class FrameReader {
   private pending: string = '';
   private decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
@@ -28,14 +28,14 @@ class FrameReader {
     let index = this.pending.indexOf('\n');
     while (index >= 0) {
       const line = this.pending.slice(0, index);
-      if (line.length > MAX_RESPONSE_BYTES) {
+      if (utf8Length(line) > MAX_RESPONSE_BYTES) {
         return undefined;
       }
       lines.push(line);
       this.pending = this.pending.slice(index + 1);
       index = this.pending.indexOf('\n');
     }
-    return this.pending.length > MAX_RESPONSE_BYTES ? undefined : lines;
+    return utf8Length(this.pending) > MAX_RESPONSE_BYTES ? undefined : lines;
   }
 }
 

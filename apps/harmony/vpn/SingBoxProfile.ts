@@ -1,4 +1,4 @@
-import { checkTunnelPlan, TunnelPlan } from '@proxypane/contract';
+import { checkTunnelPlan, TunnelPlan, utf8Length } from '@proxypane/contract';
 
 /** sing-box profile derivation (docs/architecture.md, CoreAdapter start and TunnelPlan).
  * A profile is a sing-box JSON configuration. Derivation runs without network access and yields
@@ -21,12 +21,18 @@ const VPN_DNS = '172.19.0.2';
 
 // Tun fields the platform owns; a profile value is replaced and reported.
 const TUN_OVERRIDDEN = ['address', 'mtu', 'auto_route', 'strict_route', 'stack', 'interface_name', 'dns_mode'];
-// Socket options that bind or mark sockets outside the platform's per-socket protection.
+// Dial options refused wherever they appear (outbounds, endpoints, DNS servers, ntp, route rule actions,
+// nested dialers such as TLS or shadowtls handshakes). With a binding set, the pinned sing-box drops the
+// interface control that carries per-socket protection (common/dialer/default.go). The others need
+// privileges or helpers an app does not have: routing_mark (SO_MARK, CAP_NET_ADMIN), netns (setns),
+// protect_path (an Android VPN service socket).
 const DIAL_REFUSED = ['bind_interface', 'inet4_bind_address', 'inet6_bind_address', 'routing_mark', 'netns',
   'protect_path'];
 // Route options owned by the platform.
 const ROUTE_REFUSED = ['default_interface', 'default_mark', 'override_android_vpn'];
-// DNS servers resolved outside the core's protected dialer (system resolver, interface DHCP, multicast).
+// DNS server types not supported in this build: dhcp and mdns query through a named interface; local
+// reads the system image's fixed /etc/resolv.conf rather than the network's resolvers (its queries do go
+// through the protected dialer); accepting it with a note is planned with the platform app lists.
 const DNS_REFUSED = ['local', 'dhcp', 'mdns'];
 const CACHE_FILE_ALLOWED = ['enabled', 'store_fakeip', 'store_rdrc', 'rdrc_timeout', 'store_dns'];
 const LOG_ALLOWED = ['disabled', 'level', 'timestamp'];
@@ -79,25 +85,27 @@ function arrayAt(parent: JsonObject, key: string, path: string): Json[] {
   return value;
 }
 
-function utf8Length(text: string): number {
-  let bytes = 0;
-  for (let index = 0; index < text.length; index++) {
-    const code = text.charCodeAt(index);
-    if (code < 0x80) {
-      bytes += 1;
-    } else if (code < 0x800) {
-      bytes += 2;
-    } else if (code >= 0xd800 && code <= 0xdbff) {
-      bytes += 4;
-      index++;
-    } else {
-      bytes += 3;
-    }
-  }
-  return bytes;
+function escapes(item: Json): boolean {
+  return typeof item === 'string' &&
+    (item.startsWith('/') || item.startsWith('~') || item.split(/[\\/]/).indexOf('..') >= 0);
 }
 
-/** Any path-like value must stay inside the session directory the host passes to the core. */
+/** A file path value (string or list of strings) must stay inside the session directory. */
+function checkFile(value: Json | undefined, path: string): void {
+  if (escapes(value ?? null)) {
+    throw new DerivationError(`unsupported_path:${path}`);
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item: Json, index: number) => {
+      if (escapes(item)) {
+        throw new DerivationError(`unsupported_path:${path}[${index}]`);
+      }
+    });
+  }
+}
+
+/** File-type keys anywhere: '*_path' (certificates, keys) and 'output'. A bare 'path' is a file only
+ * in known places (checkFilePaths); elsewhere it is a URL path (ws, httpupgrade, http, DoH). */
 function checkPaths(value: Json, path: string): void {
   if (Array.isArray(value)) {
     value.forEach((item: Json, index: number) => checkPaths(item, `${path}[${index}]`));
@@ -109,29 +117,58 @@ function checkPaths(value: Json, path: string): void {
   Object.keys(value).forEach((key: string) => {
     const child = value[key];
     const childPath = `${path}.${key}`;
-    if (key === 'path' || key.endsWith('_path') || key === 'output') {
-      const escapes = (item: Json): boolean => typeof item === 'string' &&
-        (item.startsWith('/') || item.startsWith('~') || item.split(/[\\/]/).indexOf('..') >= 0);
-      if (escapes(child)) {
-        throw new DerivationError(`unsupported_path:${childPath}`);
-      }
-      if (Array.isArray(child)) {
-        child.forEach((item: Json, index: number) => {
-          if (escapes(item)) {
-            throw new DerivationError(`unsupported_path:${childPath}[${index}]`);
-          }
-        });
-      }
+    if (key.endsWith('_path') || key === 'output') {
+      checkFile(child, childPath);
     }
     checkPaths(child, childPath);
   });
 }
 
-function checkDial(owner: JsonObject, path: string): void {
-  DIAL_REFUSED.forEach((key: string) => {
-    if (owner[key] !== undefined) {
-      throw new DerivationError(`unsupported:${path}.${key}`);
+/** The places where 'path' names a file: rule sets, geoip/geosite databases and hosts DNS servers. */
+function checkFilePaths(root: JsonObject): void {
+  const route = root['route'];
+  if (isObject(route)) {
+    const ruleSets = route['rule_set'];
+    if (Array.isArray(ruleSets)) {
+      ruleSets.forEach((ruleSet: Json, index: number) => {
+        if (isObject(ruleSet)) {
+          checkFile(ruleSet['path'], `$.route.rule_set[${index}].path`);
+        }
+      });
     }
+    ['geoip', 'geosite'].forEach((key: string) => {
+      const database = route[key];
+      if (isObject(database)) {
+        checkFile(database['path'], `$.route.${key}.path`);
+      }
+    });
+  }
+  const dns = root['dns'];
+  const servers = isObject(dns) ? dns['servers'] : undefined;
+  if (Array.isArray(servers)) {
+    servers.forEach((server: Json, index: number) => {
+      if (isObject(server) && server['type'] === 'hosts') {
+        checkFile(server['path'], `$.dns.servers[${index}].path`);
+      }
+    });
+  }
+}
+
+/** Refuses DIAL_REFUSED keys at any depth; their meaning does not depend on where they appear. */
+function checkDial(value: Json, path: string): void {
+  if (Array.isArray(value)) {
+    value.forEach((item: Json, index: number) => checkDial(item, `${path}[${index}]`));
+    return;
+  }
+  if (!isObject(value)) {
+    return;
+  }
+  Object.keys(value).forEach((key: string) => {
+    const childPath = path.length === 0 ? key : `${path}.${key}`;
+    if (DIAL_REFUSED.indexOf(key) >= 0) {
+      throw new DerivationError(`unsupported:${childPath}`);
+    }
+    checkDial(value[key], childPath);
   });
 }
 
@@ -189,7 +226,6 @@ function checkDns(root: JsonObject): void {
       (typeof address === 'string' && (address === 'local' || address.startsWith('dhcp://')))) {
       throw new DerivationError(`unsupported:${path}.type`);
     }
-    checkDial(server, path);
   });
 }
 
@@ -282,6 +318,8 @@ export function deriveSingBox(body: string): SingBoxDerivation {
     throw new DerivationError('unsupported:services');
   }
   checkPaths(root, '$');
+  checkFilePaths(root);
+  checkDial(root, '');
   checkLog(root);
   checkExperimental(root);
   checkDns(root);
@@ -289,13 +327,11 @@ export function deriveSingBox(body: string): SingBoxDerivation {
     if (!isObject(outbound)) {
       throw new DerivationError(`invalid:outbounds[${index}]`);
     }
-    checkDial(outbound, `outbounds[${index}]`);
   });
   arrayAt(root, 'endpoints', 'endpoints').forEach((endpoint: Json, index: number) => {
     if (!isObject(endpoint)) {
       throw new DerivationError(`invalid:endpoints[${index}]`);
     }
-    checkDial(endpoint, `endpoints[${index}]`);
   });
   const notes: string[] = [];
   const tunTag = deriveInbound(root, notes);

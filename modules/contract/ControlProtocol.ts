@@ -1,4 +1,5 @@
 import { SessionError, SessionSnapshot, SessionState } from './Session';
+import { utf8Length } from './Text';
 
 /** Control protocol v2 (ADR 0007): one JSON object per line over the app-private AF_UNIX socket
  * served by the native engine. UI and Extension ship in one HAP, so hello carries the build
@@ -87,7 +88,7 @@ function validStart(value: unknown): boolean {
 
 /** Throws on anything but a well-formed v2 request with a known method and only its fields. */
 export function parseRequest(line: string): ControlRequest {
-  if (line.length > MAX_REQUEST_BYTES) {
+  if (utf8Length(line) > MAX_REQUEST_BYTES) {
     throw new Error('invalid_request');
   }
   const value = JSON.parse(line) as ControlRequest;
@@ -125,7 +126,7 @@ function validSnapshot(value: unknown): boolean {
 }
 
 export function parseResponse(line: string): ControlResponse {
-  if (line.length > MAX_RESPONSE_BYTES) {
+  if (utf8Length(line) > MAX_RESPONSE_BYTES) {
     throw new Error('invalid_response');
   }
   const value = JSON.parse(line) as ControlResponse;

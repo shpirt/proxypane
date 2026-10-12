@@ -87,6 +87,18 @@ async function main() {
   refused(profile({ outbounds: [{ type: 'direct', inet4_bind_address: '0.0.0.0' }] }),
     'unsupported:outbounds[0].inet4_bind_address');
   refused(profile({ outbounds: ['direct'] }), 'invalid:outbounds[0]');
+  // B1 (review of 426ac2d): binding options are refused wherever a dialer is built, at any depth.
+  refused(profile({ ntp: { enabled: true, server: 'time.example', bind_interface: 'wlan0' } }),
+    'unsupported:ntp.bind_interface');
+  refused(profile({ route: { rules: [{ ip_cidr: ['192.0.2.0/24'], action: 'direct', inet4_bind_address: '0.0.0.0' }] } }),
+    'unsupported:route.rules[0].inet4_bind_address');
+  refused(profile({ route: { rules: [{ type: 'logical', mode: 'or', rules: [{ port: [443] }],
+    action: 'direct', inet6_bind_address: '::' }] } }), 'unsupported:route.rules[0].inet6_bind_address');
+  refused(profile({ outbounds: [{ type: 'shadowtls', tag: 's', handshake: { server: 'example.org', server_port: 443,
+    bind_interface: 'wlan0' } }] }), 'unsupported:outbounds[0].handshake.bind_interface');
+  refused(profile({ endpoints: [{ type: 'cloudflared', control_dialer: { routing_mark: 1 } }] }),
+    'unsupported:endpoints[0].control_dialer.routing_mark');
+  refused(profile({ outbounds: [{ type: 'direct', protect_path: 'protect' }] }), 'unsupported:outbounds[0].protect_path');
   refused(profile({ endpoints: [{ type: 'wireguard', netns: 'x' }] }), 'unsupported:endpoints[0].netns');
   refused(profile({ route: { default_interface: 'wlan0' } }), 'unsupported:route.default_interface');
   refused(profile({ route: { default_mark: 1 } }), 'unsupported:route.default_mark');
@@ -106,6 +118,21 @@ async function main() {
     'unsupported_path:$.certificate.certificate_path[1]');
   refused(profile({ outbounds: [{ ...outbound, tls: { enabled: true, certificate_path: '~/ca.pem' } }] }),
     'unsupported_path:$.outbounds[0].tls.certificate_path');
+  // N1: a bare 'path' is a file only for rule sets, geoip/geosite and hosts DNS servers; transport and DoH
+  // paths are URL paths and pass through.
+  refused(profile({ route: { geoip: { path: '/data/geoip.db' } } }), 'unsupported_path:$.route.geoip.path');
+  refused(profile({ dns: { servers: [{ type: 'udp', server: '223.5.5.5' }, { type: 'hosts', path: ['/etc/hosts'] }] } }),
+    'unsupported_path:$.dns.servers[1].path[0]');
+  {
+    const derived = deriveSingBox(body(profile({
+      dns: { servers: [{ type: 'https', server: '1.1.1.1', path: '/dns-query' }] },
+      outbounds: [{ ...outbound, transport: { type: 'ws', path: '/ws' } },
+        { type: 'http', tag: 'h', server: '192.0.2.30', server_port: 80, path: '/proxy' }]
+    })));
+    const config = JSON.parse(derived.config);
+    assert.equal(config.outbounds[0].transport.path, '/ws');
+    assert.equal(config.dns.servers[0].path, '/dns-query');
+  }
   {
     // Relative paths stay inside the session directory and are passed through.
     const config = JSON.parse(deriveSingBox(body(profile({ experimental: { cache_file: { enabled: true } },
@@ -133,6 +160,12 @@ async function main() {
     assert.throws(() => contract.checkTunnelPlan({ ...plan, ipv6: { address: '::1::', prefixLength: 126 } }), /ipv6/);
     assert.throws(() => contract.checkTunnelPlan({ ...plan, ipv4: { address: '300.1.1.1', prefixLength: 30 } }), /ipv4/);
     for (const good of ['::', 'fe80::', 'fdfe:dcba:9876::1', '1:2:3:4:5:6:7:8']) assert.ok(contract.isIpv6(good), good);
+    // N4: limits are UTF-8 bytes, as the native engine counts them.
+    assert.equal(contract.utf8Length('a\u00e9\u4e2d'), 6);
+    assert.equal(contract.utf8Length('\ud83d\ude00'), 4);
+    assert.equal(contract.utf8Length('\ud83d'), 3);
+    assert.throws(() => contract.parseRequest('"' + '\u4e2d'.repeat(6000) + '"'), /invalid_request/);
+    assert.throws(() => contract.parseResponse('"' + '\u4e2d'.repeat(90000) + '"'), /invalid_response/);
     for (const bad of ['1:2:3:4:5:6:7:8:9', ':::', '1::2::3', 'g::', '12345::']) assert.ok(!contract.isIpv6(bad), bad);
   }
 

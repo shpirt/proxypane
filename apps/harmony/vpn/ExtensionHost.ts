@@ -195,6 +195,11 @@ export class ExtensionHost {
       const message = (error as Error).message;
       response = this.reply(id, false, message === 'process_session_used' || message === 'busy' ? 'busy' :
         diagnosticCode(message));
+      // The idle bound is gone and no release will end the Extension if the session could not be created
+      // or never accepted an operation: end it here instead of waiting for the system.
+      if (this.session === undefined || this.session.snapshot().operationId === '') {
+        this.endQuietly('start_refused');
+      }
     }
     response.snapshot = this.snapshot();
     return response;

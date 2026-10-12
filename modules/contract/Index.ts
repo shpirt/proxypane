@@ -6,3 +6,4 @@ export {
   idleSession, isUuid, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, parseRequest, parseResponse, ServicePhase,
   ServiceSnapshot, StartArgs
 } from './ControlProtocol';
+export { utf8Length } from './Text';

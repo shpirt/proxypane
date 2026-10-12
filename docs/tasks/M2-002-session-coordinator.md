@@ -205,7 +205,7 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 | 隔离 ArkTS 消费构建 | `PASS` | `prepare_compile.py --output build/assembly-compile` 后 `devecocli build --modules entry --build-mode debug` |
 | 真机端到端 | `PASS`（限证据范围） | [首次端到端运行](../evidence/2026-10-12-extension-e2e.md)：导入、授权、启动、代理/直连/域名流量、锁屏 140 秒、停止后进程退出码 0、第二会话新进程；运行 1 暴露停止回复快照阶段缺陷，修正后复验 |
 | IPv6 流量、切网、拒绝授权、故障路径、空闲自停（正式 Extension） | `NOT RUN` | 家庭 Wi-Fi 无 IPv6；其余不在本次运行范围 |
-| 独立复核 | `FAIL`（阻断 B1） | 独立技术审查固定于 `426ac2d`（基线 `b06015b`，提交 `e122dce`、`426ac2d`）：公共接口及全部实现/消费者、Extension 生命周期与清理所有者、派生拒绝策略、M2-003 敏感数据边界。复核者独立运行 `run_tests.py`（6 组 `PASS`）、`run_mutations.py`（21/21 `PASS`）、`python3 -m unittest scripts.tests.test_build_app`（21 项 `PASS`），并以自写派生探针对照固定 sing-box 源码；发现见下节。设备 `NOT RUN`（按委托不跑） |
+| 独立复核 | `FAIL`（阻断 B1；修正待复查，见“复核修正”） | 独立技术审查固定于 `426ac2d`（基线 `b06015b`，提交 `e122dce`、`426ac2d`）：公共接口及全部实现/消费者、Extension 生命周期与清理所有者、派生拒绝策略、M2-003 敏感数据边界。复核者独立运行 `run_tests.py`（6 组 `PASS`）、`run_mutations.py`（21/21 `PASS`）、`python3 -m unittest scripts.tests.test_build_app`（21 项 `PASS`），并以自写派生探针对照固定 sing-box 源码；发现见下节。设备 `NOT RUN`（按委托不跑） |
 
 ### 独立复核发现（`426ac2d`）
 
@@ -217,10 +217,25 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 - N5 非阻断（当前不可达）：`ExtensionHost.start` 若 `factory.create` 或首个 `session.start` 抛错，空闲定时器已清、无释放可触发结束，Extension 不会自行结束。现有协议格式是协调器格式的子集、构造器不抛错，故不可达；后续改动输入校验时须保持。
 - 已核对无问题：TunnelPlan/控制协议/引用格式的所有实现与消费者（含 `compile-page.ets`）；端点打开失败（Native `Fail` 抛错）、空闲、等待中停止、释放后结束四条路径的顺序（回复 → 关闭客户端 → 停止端点 → `stopVpnExtensionAbility`）；快照与日志不含配置值或内核原始错误；`build.py` 的 module.json 检查与备份 Extension 删除；`coreWorkDirectory` 仅由校验过的 ID 组成路径。
 
+### 复核修正（待复查）
+
+| 发现 | 处理 | 验证 |
+| --- | --- | --- |
+| B1 | `checkDial` 改为遍历整个配置树：`bind_interface`、`inet4_bind_address`、`inet6_bind_address`、`routing_mark`、`netns`、`protect_path` 出现在任何位置（`ntp`、`action: "direct"` 的路由规则及逻辑规则、嵌套拨号器如 shadowtls 握手与 cloudflared `control_dialer`）都以带路径的诊断码拒绝。依据固定内核 `common/dialer/default.go:86–99`：前三者置位时不加入保护入口；`routing_mark` 不跳过保护，拒绝原因改为需要 `CAP_NET_ADMIN` 且标记由平台拥有，代码注释与[架构](../architecture.md#配置派生与-extension-组装)同步更正 | 6 个新拒绝用例；突变“只查顶层”“完全不查”均被拒绝 |
+| N1 | 裸 `path` 只在 rule-set、geoip/geosite 与 `hosts` DNS 服务器处按文件路径检查；`*_path` 与 `output` 仍在任意位置检查。ws 传输、http 出站与 DoH 的 `path` 原样通过 | 接受与拒绝用例；突变“所有 path 视为文件”“不查 rule-set path”被拒绝 |
+| N4 | `modules/contract/Text.ts` 的 `utf8Length` 统一计数；`parseRequest`/`parseResponse` 与 UI 分帧按 UTF-8 字节比较；派生改用同一函数 | 字节计数与超限用例；突变“按 UTF-16 计数”被拒绝 |
+| N5 | 会话无法创建或首个操作被拒绝时，宿主直接结束 Extension（`start_refused`） | 两个宿主用例；突变“被拒后不结束”被拒绝 |
+| N2、N3 | 未改，归 M3-001 与 M3 正式界面（见下方“限制与下一步”） | — |
+
+修正后：`run_tests.py` 6 组 `PASS`；`run_mutations.py` 27/27 `PASS`（原 21 项加上表 6 项）；`scripts/ci.py`、正式构建与隔离 ArkTS 构建结果见提交说明。修正只增加拒绝或放宽 URL 路径，不改变已验证的设备路径，未重跑设备。
+
 ### 发现与限制
 
 - 产品负责人的现用 sing-box 配置会被拒绝：`experimental.clash_api`（本机控制监听）、`type: local` 的 DNS 服务器（系统解析器不经逐 socket 保护）、tun 的 `exclude_package`（平台不支持按包排除）。拒绝符合“不静默吞掉”，但导入体验（例如经用户确认后移除）属于 M3-001/M3-003 的决定。
 - 派生只做平台约束校验；其它字段由 sing-box 在启动时校验，失败显示为 `core_start_failed`，不回显内核原始错误。启动时才发现的配置错误不阻止导入，M3 需要在导入时调用内核校验（CoreAdapter `validate`）。
+- 绑定选项（`bind_interface` 与绑定地址）要在本平台使用，需修补固定 sing-box 使其在绑定时仍加入保护入口（进入 `patchSet`、重新构建与复现），并以设备证明应用可绑定接口；接口名与地址随网络变化，更合适的产品形式是“该节点使用 Wi-Fi/蜂窝”并映射到平台网络选择。暂不实施，见 M3。
+- `local` DNS 与 `include_package`/`exclude_package` 在下一切片支持：前者以说明列出实际使用的服务器后接受；后者映射到 `VpnConfig.trustedApplications`/`blockedApplications`（官方 `js-apis-net-vpnextension`：二者不能同时配置，API 23 起各最多 256 项；值为 HarmonyOS 包名），需契约变更、复核与设备验证。
+- `protectProcessNet` 不覆盖 Go 内核 socket 的机制见[保护覆盖证据的源码核对](../evidence/2026-10-08-protect-coverage.md#源码核对2026-10-13)。
 - 停止回复只表示释放已结算；Extension 随后结束，EOF 后再连接得到“端点不存在”（控制服务端停止时删除端点文件），与 ADR 0007 第 6 项的 `Connection refused` 不同，客户端两者都视为无服务。
 - hello 修订号为 `pp-control-2/<versionCode>/<updateTime>`：每次安装都变化，跨应用更新存活的旧 Extension 会被拒绝；同一安装内不同构建无法区分（开发时总伴随重装）。
 - 页面中的 HTTP 探针与默认地址仅为 M2 调试入口，M3 正式界面替换。
@@ -229,4 +244,5 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
-- 下一步：修复配置派生与 Extension 组装切片独立复核的阻断 B1 并复核受影响范围；然后补齐控制协议的订阅与状态事件、客户端恢复，再做 IPv6（蜂窝）、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。
+- 下一步：复查 B1 修正并合并本切片；然后在新分支实现平台应用名单（`include_package`/`exclude_package`）与 `local` DNS，含设备验证与复核；再补齐控制协议的订阅与状态事件、客户端恢复，并做 IPv6（蜂窝）、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。
+- 记入 M3（不在本任务）：导入时对不支持字段提供“移除并继续”的确认（含 `clash_api` 与绑定选项）、复核 N2（诊断码含配置键名）与 N3（UI 先显示既有会话）、应用名称仍为模板 `label`。
