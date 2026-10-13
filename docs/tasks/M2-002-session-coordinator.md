@@ -245,17 +245,17 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 基线 `c18b45d`（本任务前一切片合并后的 `main`）。约定见[架构](../architecture.md#配置派生与-extension-组装)。
 
 - `TunnelPlan.apps`（契约变更）：`all` / `only` / `except` 与 HarmonyOS 包名（7–128 字符、点分段，最多 256 项，去重）；`checkTunnelPlan` 校验。
-- 派生：tun 的 `include_package` → `only`、`exclude_package` → `except`（接受单个字符串或列表，以说明返回），二者同时出现时拒绝；内核配置中不再保留这两项，由平台执行。`type: local`（及旧格式 `address: "local"`）被接受并返回说明；`dhcp`/`mdns` 仍拒绝。
+- 派生：tun 的 `include_package` → `only`、`exclude_package` → `except`（接受单个字符串或列表，以说明返回），二者同时出现时拒绝；内核配置中不再保留这两项，由平台执行。`local` DNS 首轮被接受，复核发现其本地区域查询不经保护（B1）后恢复拒绝；没有 `type` 或 `type: legacy` 的旧格式服务器在导入时拒绝。
 - 平台映射：`only` → `VpnConfig.trustedApplications`，`except` → `blockedApplications`，`all` 两者都不设（官方 `js-apis-net-vpnextension`：二者不能同时配置，API 23 起各最多 256 项）。
 - UI 导入提示由“platform overrides”改为“notes”，因为说明不只表示覆盖。
 
 | 检查 | 结果 | 范围 |
 | --- | --- | --- |
-| 主机测试 | `PASS` | 名单映射、单字符串、去重、同时出现、空列表、非法包名、超过 256 项、`local` 说明只出现一次、计划检查拒绝非法应用策略、平台映射到正确名单且不同时设置 |
+| 主机测试 | `PASS` | 名单映射、单字符串、去重、同时出现、空列表、非法包名、超过 256 项、计划检查拒绝非法应用策略、平台映射到正确名单且不同时设置 |
 | 失败对照 | `PASS` | `run_mutations.py` 33/33：新增名单不进计划、接受两份名单、不校验包名、排除名单映射为信任名单、计划检查不查应用策略、`local` 不给说明；原“接受系统解析器”改为“接受按接口查询的解析器” |
 | 本地 CI、正式构建、隔离 ArkTS 构建 | `PASS` | `scripts/ci.py` 9/9；`build.py`；`prepare_compile.py` + `devecocli build` |
 | 设备 | `PASS`（排除名单）/ `NOT RUN`（`local` 应答方） | [设备检查](../evidence/2026-10-13-app-lists.md)：手机上排除本应用时其流量走家庭出口，排除其它应用时本应用经 VPN；`local` 为唯一 DNS 时域名可解析，但平台 DNS 回退使应答方无法确认 |
-| 独立复核 | `FAIL`（首轮 `ae84186`，阻断 B1） | 独立技术审查固定于 `ae84186`（基线 `c18b45d`，提交 `35b6594`、`ae84186`）：契约 `TunnelPlan.apps`（`checkTunnelPlan`、`isBundleName`）及全部实现与消费者（`SingBoxProfile.ts`、`HarmonyVpnConfig.ets`、`ProfilePreparation.ts`、`HarmonyExtensionAssembly.ets`、测试与 `compile-page.ets`）、名单派生对照官方 `js-apis-net-vpnextension`（二者不能同时配置，API 23 起各最多 256 项）、`local` DNS 对照固定 sing-box 源码（`c82b9b8`，`build/repro-box-5` 清单）、设备证据的结论。复核者独立运行 `run_tests.py`（6 组 `PASS`）、`run_mutations.py`（33/33 `PASS`）、`scripts/ci.py`（8 组 `PASS`，sing-box 会话所有者 `NOT RUN`：未给 `PP_GO`），并以自写派生与计划检查探针补测 13 种名单/DNS 输入和 5 种非法应用策略；发现见下节。正式构建、隔离 ArkTS 构建与设备 `NOT RUN`（按委托不跑） |
+| 独立复核 | `FAIL`（首轮 `ae84186`，阻断 B1；修正待复查，见“复核修正”） | 独立技术审查固定于 `ae84186`（基线 `c18b45d`，提交 `35b6594`、`ae84186`）：契约 `TunnelPlan.apps`（`checkTunnelPlan`、`isBundleName`）及全部实现与消费者（`SingBoxProfile.ts`、`HarmonyVpnConfig.ets`、`ProfilePreparation.ts`、`HarmonyExtensionAssembly.ets`、测试与 `compile-page.ets`）、名单派生对照官方 `js-apis-net-vpnextension`（二者不能同时配置，API 23 起各最多 256 项）、`local` DNS 对照固定 sing-box 源码（`c82b9b8`，`build/repro-box-5` 清单）、设备证据的结论。复核者独立运行 `run_tests.py`（6 组 `PASS`）、`run_mutations.py`（33/33 `PASS`）、`scripts/ci.py`（8 组 `PASS`，sing-box 会话所有者 `NOT RUN`：未给 `PP_GO`），并以自写派生与计划检查探针补测 13 种名单/DNS 输入和 5 种非法应用策略；发现见下节。正式构建、隔离 ArkTS 构建与设备 `NOT RUN`（按委托不跑） |
 
 ### 独立复核发现（`ae84186`）
 
@@ -266,10 +266,21 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 - 已核对无问题：`TunnelPlan.apps` 的唯一构造者 `singBoxTunnelPlan` 复制名单，`toVpnConfig` 先 `checkTunnelPlan` 再按 `only`/`except` 只设一个列表、`all` 两者都不设，复制数组；`ProfilePreparation` 与 Extension 组装只透传计划，`compile-page.ets` 不构造计划；上限 256 与互斥符合官方文档。派生：两份名单同时出现、空列表、`null`、嵌套列表、非字符串、129 字符、非法包名与超过 256 项（含重复后才超限）均以诊断码拒绝；单字符串与 256 项接受；`include_uid`、`include_android_user` 等仍拒绝；tun 入站由平台值重建，名单不进入内核配置；`local` 服务器上的 `bind_interface` 仍被拒绝。`local` 对其余名称读取 `/etc/resolv.conf`（`systemconfig/source_resolv.go`）并经 `NewLocalDialer`（`DirectResolver` 的默认拨号器，含接口控制）发出；本差异未放行其它 DNS 类型。设备证据的 `PASS`（排除本应用走家庭出口、排除其它应用时本应用经 VPN、停止与崩溃记录）与观察一致，第 5 步 `NOT RUN` 的归因说明成立；设备步骤未重跑。
 - 范围外观察（未核对，不计入结论）：路由规则的 `package_name` 原样进入内核配置（探针 P12），其在本平台是否能匹配未核对，可在后续切片确认。
 
+### 复核修正（待复查）
+
+| 发现 | 处理 | 验证 |
+| --- | --- | --- |
+| B1 | `local` 重新列入拒绝的 DNS 类型；代码注释写明原因（固定内核 `dns/transport/local/local.go` 把本地区域名称交给只按接口绑定、无保护的 mDNS 传输）。架构与切片说明同步更正 | `local` 拒绝用例；突变“接受 local”被拒绝 |
+| N1 | 没有 `type`、空 `type` 或 `type: legacy` 的 DNS 服务器以 `unsupported:dns.servers[i].type` 拒绝（含旧格式 `address: "local"`、`address: "dhcp://…"`） | 4 个拒绝用例；突变“接受旧格式”被拒绝 |
+| N2 | `checkTunnelPlan` 对 `apps.bundles`、`routes`、`dnsServers` 中的非字符串或 `null` 条目返回本身的错误码 | 3 个用例；突变“包名不判类型”被拒绝 |
+| N3 | 删除限制中无证据来源的服务器值；`local` 已不再接受，该限制改为说明拒绝原因 | 文档 |
+
+修正后检查结果见提交说明。另据复核建议，绑定是否能让应用 socket 绕过 VPN 已在设备上实验，见下方“接口绑定实验”。
+
 ### 限制
 
 - 名单值按 HarmonyOS 包名解释；为 Android 编写的配置中的包名可能与对应 HarmonyOS 应用不同，被错列的应用不会被排除。导入时显示说明，名单内容的界面展示归 M3。
-- `local` 读取系统镜像中固定的 `/etc/resolv.conf`（设备上为 `114.114.114.114`、`8.8.8.8`），不是当前网络的 DNS；要在设备上确认其应答，需要可见的内核 DNS 诊断（例如桥接按传输类型计数），本切片未做。
+- `local` DNS 仍拒绝：其普通查询经受保护拨号器，但本地区域名称走无保护的 mDNS 传输；要支持它，需要内核补丁或证明接口绑定在本平台可绕过 VPN（见“接口绑定实验”）。
 - `include_package` 在正式应用中未上设备；探针曾以 `trustedApplications` 限定实验包。
 
 ## 限制与下一步

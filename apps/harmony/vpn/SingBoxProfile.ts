@@ -30,12 +30,12 @@ const DIAL_REFUSED = ['bind_interface', 'inet4_bind_address', 'inet6_bind_addres
   'protect_path'];
 // Route options owned by the platform.
 const ROUTE_REFUSED = ['default_interface', 'default_mark', 'override_android_vpn'];
-// DNS server types not supported: dhcp and mdns query through a named interface.
-const DNS_REFUSED = ['dhcp', 'mdns'];
-// local is accepted with a note: in the pinned core it reads /etc/resolv.conf (a fixed list in the
-// system image, not the current network's resolvers) and sends the queries through the protected
-// dialer (dns/transport/local/local_shared.go).
-const NOTE_LOCAL_DNS = 'note:local_dns_uses_system_image_resolvers';
+// DNS server types not supported: dhcp and mdns query through a named interface, and so does local
+// for local-zone names: the pinned core hands `*.local` and link-local reverse names to a raw mDNS
+// transport whose sockets are only bound to each interface, never protected
+// (dns/transport/local/local.go ExchangeAsync, dns/transport/mdns). Its other queries would use the
+// protected dialer, but the server type cannot be accepted for some names only.
+const DNS_REFUSED = ['local', 'dhcp', 'mdns'];
 // Tun app lists map to the platform's VpnConfig lists; values are HarmonyOS bundle names.
 const APP_LISTS = ['include_package', 'exclude_package'];
 const CACHE_FILE_ALLOWED = ['enabled', 'store_fakeip', 'store_rdrc', 'rdrc_timeout', 'store_dns'];
@@ -240,7 +240,7 @@ function deriveInbound(root: JsonObject, notes: string[]): InboundResult {
   return { tag: tag, apps: apps };
 }
 
-function checkDns(root: JsonObject, notes: string[]): void {
+function checkDns(root: JsonObject): void {
   const dns = objectAt(root, 'dns', 'dns');
   const servers = dns === undefined ? [] : arrayAt(dns, 'servers', 'dns.servers');
   if (servers.length === 0) {
@@ -253,13 +253,10 @@ function checkDns(root: JsonObject, notes: string[]): void {
       throw new DerivationError(`invalid:${path}`);
     }
     const type = server['type'];
-    const address = server['address'];
-    if ((typeof type === 'string' && DNS_REFUSED.indexOf(type) >= 0) ||
-      (typeof address === 'string' && address.startsWith('dhcp://'))) {
+    // A server without a type is the legacy format, which the pinned core no longer accepts
+    // (option/dns.go); refusing it here keeps the failure at import instead of at start.
+    if (typeof type !== 'string' || type.length === 0 || type === 'legacy' || DNS_REFUSED.indexOf(type) >= 0) {
       throw new DerivationError(`unsupported:${path}.type`);
-    }
-    if ((type === 'local' || address === 'local') && notes.indexOf(NOTE_LOCAL_DNS) < 0) {
-      notes.push(NOTE_LOCAL_DNS);
     }
   });
 }
@@ -359,7 +356,7 @@ export function deriveSingBox(body: string): SingBoxDerivation {
   checkLog(root);
   checkExperimental(root);
   const notes: string[] = [];
-  checkDns(root, notes);
+  checkDns(root);
   arrayAt(root, 'outbounds', 'outbounds').forEach((outbound: Json, index: number) => {
     if (!isObject(outbound)) {
       throw new DerivationError(`invalid:outbounds[${index}]`);

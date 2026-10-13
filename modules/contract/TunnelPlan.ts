@@ -67,7 +67,8 @@ export function isIpv6(address: string): boolean {
 }
 
 function validPrefix(prefix: IpPrefix): boolean {
-  if (!Number.isInteger(prefix.prefixLength) || prefix.prefixLength < 0) {
+  if (typeof prefix !== 'object' || prefix === null || typeof prefix.address !== 'string' ||
+    !Number.isInteger(prefix.prefixLength) || prefix.prefixLength < 0) {
     return false;
   }
   return (isIpv4(prefix.address) && prefix.prefixLength <= 32) ||
@@ -95,7 +96,7 @@ export function checkTunnelPlan(plan: TunnelPlan): void {
     fail('routes_default');
   }
   if (!Array.isArray(plan.dnsServers) || plan.dnsServers.length === 0 || plan.dnsServers.length > 4 ||
-    !plan.dnsServers.every((server: string) => isIpv4(server) || isIpv6(server))) {
+    !plan.dnsServers.every((server: string) => typeof server === 'string' && (isIpv4(server) || isIpv6(server)))) {
     fail('dns');
   }
   if (!Number.isInteger(plan.mtu) || plan.mtu < 1280 || plan.mtu > 9000) {
@@ -105,7 +106,8 @@ export function checkTunnelPlan(plan: TunnelPlan): void {
   if (apps === undefined || apps === null || !Array.isArray(apps.bundles) ||
     (apps.mode === 'all' ? apps.bundles.length !== 0 :
       (apps.mode !== 'only' && apps.mode !== 'except') || apps.bundles.length === 0 ||
-      apps.bundles.length > MAX_APP_BUNDLES || !apps.bundles.every(isBundleName) ||
+      apps.bundles.length > MAX_APP_BUNDLES ||
+      !apps.bundles.every((bundle: string) => typeof bundle === 'string' && isBundleName(bundle)) ||
       new Set<string>(apps.bundles).size !== apps.bundles.length)) {
     fail('apps');
   }

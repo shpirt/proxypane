@@ -71,13 +71,11 @@ async function main() {
     assert.deepEqual(twice.plan.apps.bundles, ['com.example.a']);
     assert.deepEqual(deriveSingBox(body(profile())).plan.apps, { mode: 'all', bundles: [] });
   }
-  {
-    // local DNS is accepted and reported once; dhcp/mdns stay refused.
-    for (const server of [{ type: 'local', tag: 'l' }, { address: 'local', tag: 'l' }]) {
-      const derived = deriveSingBox(body(profile({ dns: { servers: [server, { type: 'local', tag: 'l2' }] } })));
-      assert.deepEqual(derived.notes, ['note:local_dns_uses_system_image_resolvers']);
-      assert.deepEqual(JSON.parse(derived.config).dns.servers[0], server);
-    }
+  // local DNS sends local-zone names to an unprotected, interface-bound mDNS transport (review B1 of
+  // ae84186): refused. Untyped or 'legacy' servers are the removed legacy format: refused at import.
+  for (const server of [{ type: 'local', tag: 'l' }, { address: 'local', tag: 'l' }, { type: 'legacy', address: '1.1.1.1' },
+    { server: '1.1.1.1' }, { type: '', server: '1.1.1.1' }]) {
+    refused(profile({ dns: { servers: [{ type: 'udp', server: '223.5.5.5' }, server] } }), 'unsupported:dns.servers[1].type');
   }
   {
     const minimal = deriveSingBox(body({ dns: { servers: [{ type: 'https', server: '1.1.1.1' }] } }));
@@ -190,6 +188,10 @@ async function main() {
       { mode: 'except', bundles: ['com.example.a', 'com.example.a'] }]) {
       assert.throws(() => contract.checkTunnelPlan({ ...plan, apps }), /apps/, JSON.stringify(apps));
     }
+    // N2: malformed entries are refused with the plan's own code, never a TypeError.
+    assert.throws(() => contract.checkTunnelPlan({ ...plan, apps: { mode: 'except', bundles: [null] } }), /invalid_tunnel_plan:apps/);
+    assert.throws(() => contract.checkTunnelPlan({ ...plan, routes: [null, ...plan.routes] }), /invalid_tunnel_plan:routes/);
+    assert.throws(() => contract.checkTunnelPlan({ ...plan, dnsServers: [null] }), /invalid_tunnel_plan:dns/);
     for (const good of ['com.example.app', 'com.huawei.hmos.files', 'a_b.c12']) assert.ok(contract.isBundleName(good), good);
     for (const bad of ['com', 'ab.c', 'com.', '.com.example', '1com.example', 'com..example', 'com/example.x']) {
       assert.ok(!contract.isBundleName(bad), bad);
