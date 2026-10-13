@@ -60,6 +60,24 @@ async function main() {
       'overridden:inbounds[0].mtu', 'overridden:inbounds[0].stack', 'overridden:inbounds[0].strict_route']);
   }
   {
+    // exclude_package -> 'except', include_package (single string accepted, duplicates folded) -> 'only'.
+    const except = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', exclude_package: ['com.example.a', 'com.example.b'] }] })));
+    assert.deepEqual(except.plan.apps, { mode: 'except', bundles: ['com.example.a', 'com.example.b'] });
+    assert.deepEqual(except.notes, ['note:inbounds[0].exclude_package_as_harmony_bundle_names']);
+    assert.equal(JSON.parse(except.config).inbounds[0].exclude_package, undefined); // the platform applies it
+    const only = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', include_package: 'com.example.a' }] })));
+    assert.deepEqual(only.plan.apps, { mode: 'only', bundles: ['com.example.a'] });
+    const twice = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', include_package: ['com.example.a', 'com.example.a'] }] })));
+    assert.deepEqual(twice.plan.apps.bundles, ['com.example.a']);
+    assert.deepEqual(deriveSingBox(body(profile())).plan.apps, { mode: 'all', bundles: [] });
+  }
+  // local DNS sends local-zone names to an unprotected, interface-bound mDNS transport (review B1 of
+  // ae84186): refused. Untyped or 'legacy' servers are the removed legacy format: refused at import.
+  for (const server of [{ type: 'local', tag: 'l' }, { address: 'local', tag: 'l' }, { type: 'legacy', address: '1.1.1.1' },
+    { server: '1.1.1.1' }, { type: '', server: '1.1.1.1' }]) {
+    refused(profile({ dns: { servers: [{ type: 'udp', server: '223.5.5.5' }, server] } }), 'unsupported:dns.servers[1].type');
+  }
+  {
     const minimal = deriveSingBox(body({ dns: { servers: [{ type: 'https', server: '1.1.1.1' }] } }));
     assert.deepEqual(minimal.notes, ['default:route.final']);
     assert.equal(JSON.parse(minimal.config).route.rules.length, 1);
@@ -70,15 +88,23 @@ async function main() {
   refused(profile({ inbounds: [{ type: 'mixed', listen: '127.0.0.1', listen_port: 7890 }] }),
     'unsupported:inbounds[0].type');
   refused(profile({ inbounds: [{ type: 'tun' }, { type: 'tun' }] }), 'unsupported:inbounds');
-  refused(profile({ inbounds: [{ type: 'tun', include_package: ['x'] }] }), 'unsupported:inbounds[0].include_package');
+  refused(profile({ inbounds: [{ type: 'tun', include_uid: [10000] }] }), 'unsupported:inbounds[0].include_uid');
+  // App lists map to the platform's lists; both at once, empty or malformed names are refused.
+  refused(profile({ inbounds: [{ type: 'tun', include_package: ['com.example.a'], exclude_package: ['com.example.b'] }] }),
+    'unsupported:inbounds[0].include_package+exclude_package');
+  refused(profile({ inbounds: [{ type: 'tun', exclude_package: [] }] }), 'invalid:inbounds[0].exclude_package');
+  refused(profile({ inbounds: [{ type: 'tun', exclude_package: ['com.example.ok', 'x'] }] }),
+    'invalid:inbounds[0].exclude_package[1]');
+  refused(profile({ inbounds: [{ type: 'tun', include_package: ['../etc/passwd'] }] }),
+    'invalid:inbounds[0].include_package[0]');
+  refused(profile({ inbounds: [{ type: 'tun', exclude_package: Array.from({ length: 257 }, (_, i) => `com.example.a${i}`) }] }),
+    'invalid:inbounds[0].exclude_package');
   refused(profile({ inbounds: [{ type: 'tun', route_exclude_address: ['10.0.0.0/8'] }] }),
     'unsupported:inbounds[0].route_exclude_address');
   refused(profile({ inbounds: [{ type: 'tun', tag: '' }] }), 'invalid:inbounds[0].tag');
   refused(profile({ dns: undefined }), 'missing:dns.servers');
   refused(profile({ dns: { servers: [] } }), 'missing:dns.servers');
-  refused(profile({ dns: { servers: [{ type: 'local' }] } }), 'unsupported:dns.servers[0].type');
   refused(profile({ dns: { servers: [{ type: 'dhcp' }] } }), 'unsupported:dns.servers[0].type');
-  refused(profile({ dns: { servers: [{ address: 'local' }] } }), 'unsupported:dns.servers[0].type');
   refused(profile({ dns: { servers: [{ address: 'dhcp://auto' }] } }), 'unsupported:dns.servers[0].type');
   refused(profile({ dns: { servers: [{ type: 'udp', server: '1.1.1.1', bind_interface: 'wlan0' }] } }),
     'unsupported:dns.servers[0].bind_interface');
@@ -157,6 +183,19 @@ async function main() {
     assert.throws(() => contract.checkTunnelPlan({ ...plan, dnsServers: [] }), /dns/);
     assert.throws(() => contract.checkTunnelPlan({ ...plan, dnsServers: ['dns.example'] }), /dns/);
     assert.throws(() => contract.checkTunnelPlan({ ...plan, mtu: 576 }), /mtu/);
+    for (const apps of [undefined, { mode: 'all', bundles: ['com.example.a'] }, { mode: 'only', bundles: [] },
+      { mode: 'except', bundles: ['bad'] }, { mode: 'both', bundles: ['com.example.a'] },
+      { mode: 'except', bundles: ['com.example.a', 'com.example.a'] }]) {
+      assert.throws(() => contract.checkTunnelPlan({ ...plan, apps }), /apps/, JSON.stringify(apps));
+    }
+    // N2: malformed entries are refused with the plan's own code, never a TypeError.
+    assert.throws(() => contract.checkTunnelPlan({ ...plan, apps: { mode: 'except', bundles: [null] } }), /invalid_tunnel_plan:apps/);
+    assert.throws(() => contract.checkTunnelPlan({ ...plan, routes: [null, ...plan.routes] }), /invalid_tunnel_plan:routes/);
+    assert.throws(() => contract.checkTunnelPlan({ ...plan, dnsServers: [null] }), /invalid_tunnel_plan:dns/);
+    for (const good of ['com.example.app', 'com.huawei.hmos.files', 'a_b.c12']) assert.ok(contract.isBundleName(good), good);
+    for (const bad of ['com', 'ab.c', 'com.', '.com.example', '1com.example', 'com..example', 'com/example.x']) {
+      assert.ok(!contract.isBundleName(bad), bad);
+    }
     assert.throws(() => contract.checkTunnelPlan({ ...plan, ipv6: { address: '::1::', prefixLength: 126 } }), /ipv6/);
     assert.throws(() => contract.checkTunnelPlan({ ...plan, ipv4: { address: '300.1.1.1', prefixLength: 30 } }), /ipv4/);
     for (const good of ['::', 'fe80::', 'fdfe:dcba:9876::1', '1:2:3:4:5:6:7:8']) assert.ok(contract.isIpv6(good), good);
@@ -169,7 +208,7 @@ async function main() {
     for (const bad of ['1:2:3:4:5:6:7:8:9', ':::', '1::2::3', 'g::', '12345::']) assert.ok(!contract.isIpv6(bad), bad);
   }
 
-  // HarmonyVpnConfig: one-to-one, IPv6 routes via fe80:: (never '::'), defaults flagged, all apps.
+  // HarmonyVpnConfig: one-to-one, IPv6 routes via fe80:: (never '::'), defaults flagged, app lists mapped.
   {
     const plan = deriveSingBox(body(profile())).plan;
     const config = toVpnConfig(plan);
@@ -191,6 +230,14 @@ async function main() {
       assert.equal(route.isDefaultRoute, route.destination.prefixLength === 0);
     }
     assert.throws(() => toVpnConfig({ ...plan, routes: plan.routes.slice(0, 1) }), /routes_default/);
+    // App policy: 'only' -> trustedApplications, 'except' -> blockedApplications, never both.
+    const trusted = toVpnConfig({ ...plan, apps: { mode: 'only', bundles: ['com.example.a'] } });
+    assert.deepEqual(trusted.trustedApplications, ['com.example.a']);
+    assert.equal(trusted.blockedApplications, undefined);
+    const blocked = toVpnConfig({ ...plan, apps: { mode: 'except', bundles: ['com.example.a', 'com.example.b'] } });
+    assert.deepEqual(blocked.blockedApplications, ['com.example.a', 'com.example.b']);
+    assert.equal(blocked.trustedApplications, undefined);
+    assert.throws(() => toVpnConfig({ ...plan, apps: { mode: 'except', bundles: [] } }), /apps/);
   }
 
   // ProfilePreparation: reads one revision, derives, hands back unopened owners; failure codes.

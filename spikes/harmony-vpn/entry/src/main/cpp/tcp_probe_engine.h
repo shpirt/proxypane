@@ -21,6 +21,9 @@ public:
   Probe &operator=(const Probe &) = delete;
 
   int Descriptor() const;     // -1 once Run has started or the socket is closed.
+  // Binds the unconnected socket to a named interface before Run: SO_BINDTODEVICE when byIndex is
+  // false, SO_BINDTOIFINDEX (if_nametoindex) when true. Returns "ok" or "errno=<n>"/"no-interface".
+  std::string Bind(const std::string &interfaceName, bool byIndex);
   bool Settle(Outcome value); // Exactly one transition from Pending.
   std::string Run();          // Blocking, once; invoke only from a Native worker.
 

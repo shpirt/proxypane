@@ -15,7 +15,7 @@
 | [M1-003](tasks/M1-003-distribution-feasibility.md) | blocked，缺首发市场选择；不属 M1 出口 | 产品负责人选择首发市场后核验资格，M4 开始前复查 |
 | [M1-004](tasks/M1-004-ipc-spike.md) | done（2026-10-11） | 剩余项已移入 M2，见任务完成结论 |
 | [M2-001](tasks/M2-001-project-baseline.md) | in_progress | 工程骨架、单内核打包检查、审阅制许可证清单与 SBOM、本地与托管 CI、性能预算已建立，独立复核 `PASS`；剩余 `ci.py` 在有 NOT RUN 时仍总计 PASS 的问题（复核第 11 项）与耗电基线（需功耗计量设备） |
-| [M2-002](tasks/M2-002-session-coordinator.md) | in_progress | 会话协调、资源驱动、平台封装、Native 会话所有者已合并；配置派生与正式 VpnExtensionAbility 组装完成主机测试、27 项失败对照与首次真机端到端运行（[证据](evidence/2026-10-12-extension-e2e.md)：代理/直连/域名流量、锁屏、停止后进程结束）；独立复核阻断 B1（绑定选项绕过保护）已修正，待复查。未完成：平台应用名单与 `local` DNS、控制协议订阅与状态事件、客户端恢复，IPv6、切网、拒绝授权与故障路径的设备回归 |
+| [M2-002](tasks/M2-002-session-coordinator.md) | in_progress | 会话协调、资源驱动、平台封装、Native 会话所有者已合并；配置派生与正式 VpnExtensionAbility 组装完成主机测试、27 项失败对照与首次真机端到端运行（[证据](evidence/2026-10-12-extension-e2e.md)：代理/直连/域名流量、锁屏、停止后进程结束），独立复核 `PASS` 并已合并；平台应用名单已实现并有设备检查（[证据](evidence/2026-10-13-app-lists.md)），独立复核首轮阻断 B1 已修正（`local` DNS 恢复拒绝），复查 `PASS`；接口绑定在 TCP 上可绕过 VPN（[实验](evidence/2026-10-13-bind-escape.md)），放开 `local` DNS 与 `bind_interface` 前需补验 UDP/组播等。未完成：控制协议订阅与状态事件、客户端恢复，IPv6、切网、拒绝授权与故障路径的设备回归 |
 | [M2-003](tasks/M2-003-config-storage.md) | in_progress | 存储逻辑、HarmonyOS 适配、正式应用接入（UI 导入、Extension 读取、无备份的包检查）与锁屏下运行中会话均有证据；待独立复核 |
 
 ## 受影响的里程碑
@@ -25,4 +25,4 @@
 - **配置持久化与敏感数据边界**：见 M2-003；已接入正式应用。
 - **公开发布（M5）**：候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料。
 
-下一步第一项动作：复查 B1 修正并合并配置派生与 Extension 组装切片（含 M2-003 接入）；随后实现平台应用名单与 `local` DNS（含设备验证），再补控制协议事件与设备故障/网络回归。
+下一步第一项动作：合并平台应用名单切片；随后补控制协议事件与设备故障/网络回归，并决定是否补验接口绑定（UDP/组播、IPv6、蜂窝）以放开 `bind_interface` 与 `local` DNS。

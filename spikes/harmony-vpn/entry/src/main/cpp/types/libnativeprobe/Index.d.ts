@@ -54,6 +54,9 @@ export const tunEchoSend: (marker: string) => Promise<string>;
 export const tcpProbePrepare: (address: string, port: number, marker: string) => number;
 export const tcpProbeDescriptor: (probeId: number) => number;
 export const tcpProbeSettle: (probeId: number, outcome: string) => void;
+/** Experiment: binds the prepared socket to an interface (SO_BINDTODEVICE or SO_BINDTOIFINDEX) before
+ * settlement; returns "ok", "errno=<n>", "no-interface" or "unsupported". */
+export const tcpProbeBind: (probeId: number, interfaceName: string, method: string) => string;
 /** JSON v1: outcome, localPort, connectCalls, sendCalls, connected, echoed, closed, error. */
 export const tcpProbeRun: (probeId: number) => Promise<string>;
 /** A descriptor number not open at observation time (1000-4095), or -1. */

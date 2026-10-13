@@ -17,6 +17,14 @@ import {
 } from './ProbeChannel';
 import { FAKE_DNS_ADDRESS, fakeDnsNames } from './TcpProbe';
 
+// Interface for the binding experiment (B/BI); the test runs on Wi-Fi.
+const BIND_INTERFACE: string = 'wlan0';
+
+interface BindAttempt {
+  label: string;
+  method: string;
+}
+
 // Second address of the sing-box TUN /30; used as the VPN DNS server in the VPN DNS experiment.
 const VPN_DNS_ADDRESS: string = '172.19.0.2';
 // Socket-driven start (ADR 0007): how long an Extension without a start command waits.
@@ -748,6 +756,17 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
       }
     };
     try {
+      // B/BI (experiment 2026-10-13): unprotected sockets bound to the Wi-Fi interface by name
+      // (SO_BINDTODEVICE) and by index (SO_BINDTOIFINDEX). A connect proves the binding escapes the VPN
+      // route; a SYN in the TUN watch proves it does not; a bind error means apps may not bind.
+      const attempts: BindAttempt[] = [{ label: 'B', method: 'device' }, { label: 'BI', method: 'index' }];
+      for (const attempt of attempts) {
+        const bound = prepare(attempt.label, endpoint.address);
+        const bind = nativeProbe.tcpProbeBind(bound, BIND_INTERFACE, attempt.method);
+        record(attempt.label + '-bind', `${BIND_INTERFACE} ${attempt.method} ${bind}`);
+        nativeProbe.tcpProbeSettle(bound, bind === 'ok' ? 'unprotected' : 'rejected');
+        parts.push(`${attempt.label} bind=${bind}; ` + await run(attempt.label, bound));
+      }
       // X: unprotected control to the VPN-only reserved address (no LAN route competes).
       const reserved = prepare('X', RESERVED_ADDRESS);
       nativeProbe.tcpProbeSettle(reserved, 'unprotected');

@@ -8,6 +8,25 @@ export interface IpPrefix {
   prefixLength: number;
 }
 
+/** Which applications' traffic the VPN carries (routes still apply). 'all': every app; 'only': just the
+ * listed bundles; 'except': every app but the listed bundles. Values are HarmonyOS bundle names. */
+export type AppMode = 'all' | 'only' | 'except';
+
+export interface AppPolicy {
+  mode: AppMode;
+  /** Empty for 'all'; 1..MAX_APP_BUNDLES unique bundle names otherwise. */
+  bundles: string[];
+}
+
+/** VpnConfig accepts at most 256 trusted or blocked bundle names from API 23 (js-apis-net-vpnextension). */
+export const MAX_APP_BUNDLES = 256;
+// Bundle names: 7-128 characters, a letter first, dot-separated segments of letters, digits and '_'.
+const BUNDLE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
+
+export function isBundleName(value: string): boolean {
+  return value.length >= 7 && value.length <= 128 && BUNDLE.test(value);
+}
+
 export interface TunnelPlan {
   /** The TUN's own IPv4 address; the prefix must contain the next address (system stack). */
   ipv4: IpPrefix;
@@ -18,6 +37,7 @@ export interface TunnelPlan {
   /** VPN DNS servers; inside the TUN prefixes so the core answers them. At least one. */
   dnsServers: string[];
   mtu: number;
+  apps: AppPolicy;
 }
 
 const IPV4 = /^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$/;
@@ -47,7 +67,8 @@ export function isIpv6(address: string): boolean {
 }
 
 function validPrefix(prefix: IpPrefix): boolean {
-  if (!Number.isInteger(prefix.prefixLength) || prefix.prefixLength < 0) {
+  if (typeof prefix !== 'object' || prefix === null || typeof prefix.address !== 'string' ||
+    !Number.isInteger(prefix.prefixLength) || prefix.prefixLength < 0) {
     return false;
   }
   return (isIpv4(prefix.address) && prefix.prefixLength <= 32) ||
@@ -75,10 +96,19 @@ export function checkTunnelPlan(plan: TunnelPlan): void {
     fail('routes_default');
   }
   if (!Array.isArray(plan.dnsServers) || plan.dnsServers.length === 0 || plan.dnsServers.length > 4 ||
-    !plan.dnsServers.every((server: string) => isIpv4(server) || isIpv6(server))) {
+    !plan.dnsServers.every((server: string) => typeof server === 'string' && (isIpv4(server) || isIpv6(server)))) {
     fail('dns');
   }
   if (!Number.isInteger(plan.mtu) || plan.mtu < 1280 || plan.mtu > 9000) {
     fail('mtu');
+  }
+  const apps = plan.apps;
+  if (apps === undefined || apps === null || !Array.isArray(apps.bundles) ||
+    (apps.mode === 'all' ? apps.bundles.length !== 0 :
+      (apps.mode !== 'only' && apps.mode !== 'except') || apps.bundles.length === 0 ||
+      apps.bundles.length > MAX_APP_BUNDLES ||
+      !apps.bundles.every((bundle: string) => typeof bundle === 'string' && isBundleName(bundle)) ||
+      new Set<string>(apps.bundles).size !== apps.bundles.length)) {
+    fail('apps');
   }
 }

@@ -234,15 +234,64 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 - 产品负责人的现用 sing-box 配置会被拒绝：`experimental.clash_api`（本机控制监听）、`type: local` 的 DNS 服务器（系统解析器不经逐 socket 保护）、tun 的 `exclude_package`（平台不支持按包排除）。拒绝符合“不静默吞掉”，但导入体验（例如经用户确认后移除）属于 M3-001/M3-003 的决定。
 - 派生只做平台约束校验；其它字段由 sing-box 在启动时校验，失败显示为 `core_start_failed`，不回显内核原始错误。启动时才发现的配置错误不阻止导入，M3 需要在导入时调用内核校验（CoreAdapter `validate`）。
 - 绑定选项（`bind_interface` 与绑定地址）要在本平台使用，需修补固定 sing-box 使其在绑定时仍加入保护入口（进入 `patchSet`、重新构建与复现），并以设备证明应用可绑定接口；接口名与地址随网络变化，更合适的产品形式是“该节点使用 Wi-Fi/蜂窝”并映射到平台网络选择。暂不实施，见 M3。
-- `local` DNS 与 `include_package`/`exclude_package` 在下一切片支持：前者以说明列出实际使用的服务器后接受；后者映射到 `VpnConfig.trustedApplications`/`blockedApplications`（官方 `js-apis-net-vpnextension`：二者不能同时配置，API 23 起各最多 256 项；值为 HarmonyOS 包名），需契约变更、复核与设备验证。
+- `local` DNS 与 `include_package`/`exclude_package` 已在下方“平台应用名单与 local DNS 切片”支持。
 - `protectProcessNet` 不覆盖 Go 内核 socket 的机制见[保护覆盖证据的源码核对](../evidence/2026-10-08-protect-coverage.md#源码核对2026-10-13)。
 - 停止回复只表示释放已结算；Extension 随后结束，EOF 后再连接得到“端点不存在”（控制服务端停止时删除端点文件），与 ADR 0007 第 6 项的 `Connection refused` 不同，客户端两者都视为无服务。
 - hello 修订号为 `pp-control-2/<versionCode>/<updateTime>`：每次安装都变化，跨应用更新存活的旧 Extension 会被拒绝；同一安装内不同构建无法区分（开发时总伴随重装）。
 - 页面中的 HTTP 探针与默认地址仅为 M2 调试入口，M3 正式界面替换。
 
+## 平台应用名单与 local DNS 切片
+
+基线 `c18b45d`（本任务前一切片合并后的 `main`）。约定见[架构](../architecture.md#配置派生与-extension-组装)。
+
+- `TunnelPlan.apps`（契约变更）：`all` / `only` / `except` 与 HarmonyOS 包名（7–128 字符、点分段，最多 256 项，去重）；`checkTunnelPlan` 校验。
+- 派生：tun 的 `include_package` → `only`、`exclude_package` → `except`（接受单个字符串或列表，以说明返回），二者同时出现时拒绝；内核配置中不再保留这两项，由平台执行。`local` DNS 首轮被接受，复核发现其本地区域查询不经保护（B1）后恢复拒绝；没有 `type` 或 `type: legacy` 的旧格式服务器在导入时拒绝。
+- 平台映射：`only` → `VpnConfig.trustedApplications`，`except` → `blockedApplications`，`all` 两者都不设（官方 `js-apis-net-vpnextension`：二者不能同时配置，API 23 起各最多 256 项）。
+- UI 导入提示由“platform overrides”改为“notes”，因为说明不只表示覆盖。
+
+| 检查 | 结果 | 范围 |
+| --- | --- | --- |
+| 主机测试 | `PASS` | 名单映射、单字符串、去重、同时出现、空列表、非法包名、超过 256 项、计划检查拒绝非法应用策略、平台映射到正确名单且不同时设置 |
+| 失败对照 | `PASS` | `run_mutations.py` 33/33：新增名单不进计划、接受两份名单、不校验包名、排除名单映射为信任名单、计划检查不查应用策略、`local` 不给说明；原“接受系统解析器”改为“接受按接口查询的解析器” |
+| 本地 CI、正式构建、隔离 ArkTS 构建 | `PASS` | `scripts/ci.py` 9/9；`build.py`；`prepare_compile.py` + `devecocli build` |
+| 设备 | `PASS`（排除名单）/ `NOT RUN`（`local` 应答方） | [设备检查](../evidence/2026-10-13-app-lists.md)：手机上排除本应用时其流量走家庭出口，排除其它应用时本应用经 VPN；`local` 为唯一 DNS 时域名可解析，但平台 DNS 回退使应答方无法确认 |
+| 独立复核 | `PASS`（复查 `99f84fc`；首轮 `ae84186` 为 `FAIL`，阻断 B1 已修正） | 独立技术审查固定于 `ae84186`（基线 `c18b45d`，提交 `35b6594`、`ae84186`）：契约 `TunnelPlan.apps`（`checkTunnelPlan`、`isBundleName`）及全部实现与消费者（`SingBoxProfile.ts`、`HarmonyVpnConfig.ets`、`ProfilePreparation.ts`、`HarmonyExtensionAssembly.ets`、测试与 `compile-page.ets`）、名单派生对照官方 `js-apis-net-vpnextension`（二者不能同时配置，API 23 起各最多 256 项）、`local` DNS 对照固定 sing-box 源码（`c82b9b8`，`build/repro-box-5` 清单）、设备证据的结论。复核者独立运行 `run_tests.py`（6 组 `PASS`）、`run_mutations.py`（33/33 `PASS`）、`scripts/ci.py`（8 组 `PASS`，sing-box 会话所有者 `NOT RUN`：未给 `PP_GO`），并以自写派生与计划检查探针补测 13 种名单/DNS 输入和 5 种非法应用策略；发现见下节。正式构建、隔离 ArkTS 构建与设备 `NOT RUN`（按委托不跑）。复查只覆盖 `335fb53..99f84fc` 中 B1、N1–N3 的受影响范围：`run_tests.py` 6 组 `PASS`、`run_mutations.py` 35/35 `PASS`、`check.py` `PASS`；复查探针确认 `type: local`（含带 `detour`）、旧格式 `address: "local"` 与 `address: "dhcp://auto"`、`type` 为 `null`/数字/空串/`legacy` 均以 `unsupported:dns.servers[i].type` 拒绝，`tls`/`https`/`hosts`/`fakeip` 仍接受；大小写不同的 `type: "LOCAL"` 被派生接受，但固定内核按类型名区分大小写查表（`dns/transport_registry.go` `CreateOptions`），启动时以未知类型失败，不会建立 `local` 传输；`checkTunnelPlan` 对 `bundles`、`routes`、`dnsServers` 中的 `null`、对象、数字及 `ipv4: null`、`bundles: null` 均返回本身错误码，无 `TypeError`；证据更正注明 N3 数值的来源。无新阻断项。遗留非阻断：上方“失败对照”行仍写 33/33 与“`local` 不给说明”，应改为 35/35 与新突变；“复核修正”与“限制”引用的“接口绑定实验”小节尚不存在（设备实验待提交，不属本次复查） |
+
+### 独立复核发现（`ae84186`）
+
+- **B1 阻断：`local` DNS 对本地区域的查询不经受保护拨号器，而是走按接口绑定的 mDNS socket。** 依据：固定内核 `dns/transport/local/local.go` 的 `Start` 在非 Darwin 平台创建 `mdns.NewRawTransport`，`ExchangeAsync` 对 `mdns.IsLocalDomain` 为真的名称（`dns/transport/mdns/mdns.go` 的 `mdnsLocalZones`：`local.`、`254.169.in-addr.arpa.`、`8`–`b.e.f.ip6.arpa.`）转交该传输；其 `listenPacket` 以 `net.ListenConfig` 仅附加 `control.BindToInterface` 打开 UDP socket，对每个启用、支持组播、非回环的接口（`fetchInterfaces`）各发一次，不经 `dns.NewLocalDialer` 的拨号器，因此没有逐 socket 保护入口。这正是本派生拒绝 `type: mdns` 的理由（“经指定接口查询”），只是换成 `local` 后被接受；`local_shared.go` 的受保护路径只覆盖其余名称。触发：配置含 `type: local` 的服务器，且 `.local` 名称或链路本地地址的反向查询被分派到它（例如证据配置 B 中 `local` 是唯一服务器，设备上任何应用查询 `printer.local` 都经 VPN DNS 劫持到达它）。受影响验收：本切片“`local` 被接受，查询经受保护拨号器发出”（代码注释、[架构](../architecture.md#配置派生与-extension-组装)、上方切片说明）与 [ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md) 每个出口 socket 经平台保护；主机测试与失败对照都未覆盖该分支，设备证据第 5 步为 `NOT RUN`。修复建议（三选一）：恢复拒绝 `local`；或在派生中加入先于配置规则的 DNS 规则，对上述区域以 `action: "predefined"`（固定内核 `constant/rule.go` 有此动作）返回 NXDOMAIN，并更正说明、补拒绝用例与突变对照；或经产品决定接受链路本地 mDNS 不受保护，同时改写 `mdns` 的拒绝理由并以设备证据确认这些 socket 的去向。修复后只复核派生、说明与对照。
+- N1 非阻断：旧格式 `address: "local"` 被接受并给说明（主机测试断言接受），但固定内核已移除所有旧格式 DNS 服务器（`option/dns.go`：`type` 为空或 `legacy` 即返回 `legacyDNSServerRemovedMessage`），导入成功而启动显示 `core_start_failed`。失败为关闭方向，但切片说明“及旧格式被接受”不准确。建议派生对没有 `type` 的服务器以 `unsupported:dns.servers[i].type` 拒绝，或删除该分支与说明；归本切片，负责人：会话与平台集成负责人。
+- N2 非阻断：`checkTunnelPlan` 遇到 `apps.bundles` 中的 `null` 抛 `TypeError` 而非 `invalid_tunnel_plan:apps`（探针证实；`routes` 含 `null` 时已有同样行为）。派生先经 `appList` 校验，当前不可达，且仍是拒绝。可在契约入口先判字符串类型。
+- N3 非阻断：限制中“设备上为 `114.114.114.114`、`8.8.8.8`”在证据中没有来源，证据第 5 步反而写明 Extension 沙箱内的 `/etc/resolv.conf` 无法从 shell 读取。应在证据中补观察方法与原始记录位置，或删去该值。
+- 已核对无问题：`TunnelPlan.apps` 的唯一构造者 `singBoxTunnelPlan` 复制名单，`toVpnConfig` 先 `checkTunnelPlan` 再按 `only`/`except` 只设一个列表、`all` 两者都不设，复制数组；`ProfilePreparation` 与 Extension 组装只透传计划，`compile-page.ets` 不构造计划；上限 256 与互斥符合官方文档。派生：两份名单同时出现、空列表、`null`、嵌套列表、非字符串、129 字符、非法包名与超过 256 项（含重复后才超限）均以诊断码拒绝；单字符串与 256 项接受；`include_uid`、`include_android_user` 等仍拒绝；tun 入站由平台值重建，名单不进入内核配置；`local` 服务器上的 `bind_interface` 仍被拒绝。`local` 对其余名称读取 `/etc/resolv.conf`（`systemconfig/source_resolv.go`）并经 `NewLocalDialer`（`DirectResolver` 的默认拨号器，含接口控制）发出；本差异未放行其它 DNS 类型。设备证据的 `PASS`（排除本应用走家庭出口、排除其它应用时本应用经 VPN、停止与崩溃记录）与观察一致，第 5 步 `NOT RUN` 的归因说明成立；设备步骤未重跑。
+- 范围外观察（未核对，不计入结论）：路由规则的 `package_name` 原样进入内核配置（探针 P12），其在本平台是否能匹配未核对，可在后续切片确认。
+
+### 复核修正（已复查）
+
+| 发现 | 处理 | 验证 |
+| --- | --- | --- |
+| B1 | `local` 重新列入拒绝的 DNS 类型；代码注释写明原因（固定内核 `dns/transport/local/local.go` 把本地区域名称交给只按接口绑定、无保护的 mDNS 传输）。架构与切片说明同步更正 | `local` 拒绝用例；突变“接受 local”被拒绝 |
+| N1 | 没有 `type`、空 `type` 或 `type: legacy` 的 DNS 服务器以 `unsupported:dns.servers[i].type` 拒绝（含旧格式 `address: "local"`、`address: "dhcp://…"`） | 4 个拒绝用例；突变“接受旧格式”被拒绝 |
+| N2 | `checkTunnelPlan` 对 `apps.bundles`、`routes`、`dnsServers` 中的非字符串或 `null` 条目返回本身的错误码 | 3 个用例；突变“包名不判类型”被拒绝 |
+| N3 | 删除限制中无证据来源的服务器值；`local` 已不再接受，该限制改为说明拒绝原因 | 文档 |
+
+修正后检查结果见提交说明。另据复核建议，绑定是否能让应用 socket 绕过 VPN 已在设备上实验，见下方“接口绑定实验”。
+
+### 接口绑定实验
+
+复核 B1 之后的问题：sing-box 在设置接口绑定时跳过保护入口，在本平台是否因此回环。[接口绑定证据](../evidence/2026-10-13-bind-escape.md)：平板上未经保护、绑定到 `wlan0` 的 TCP socket（`SO_BINDTODEVICE` 与 `SO_BINDTOIFINDEX`）连上公网端点且不进入 TUN，未绑定的对照被 VPN 捕获。结论 `PASS`（限 TCP、IPv4、Wi-Fi、平板）。
+
+据此，`bind_interface` 与 `local` DNS 可能无需修补内核即可接受，但接受前须补验 UDP/组播（mDNS）、IPv6、蜂窝与切网、接口不存在时的失败，以及绑定地址选项；在此之前本切片保持拒绝。是否在后续切片放开由产品负责人决定。
+
+### 限制
+
+- 名单值按 HarmonyOS 包名解释；为 Android 编写的配置中的包名可能与对应 HarmonyOS 应用不同，被错列的应用不会被排除。导入时显示说明，名单内容的界面展示归 M3。
+- `local` DNS 仍拒绝：其普通查询经受保护拨号器，但本地区域名称走只按接口绑定的 mDNS 传输；接口绑定在本平台的 TCP 上可绕过 VPN（见“接口绑定实验”），UDP/组播尚未验证。
+- `include_package` 在正式应用中未上设备；探针曾以 `trustedApplications` 限定实验包。
+
 ## 限制与下一步
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
-- 下一步：复查 B1 修正并合并本切片；然后在新分支实现平台应用名单（`include_package`/`exclude_package`）与 `local` DNS，含设备验证与复核；再补齐控制协议的订阅与状态事件、客户端恢复，并做 IPv6（蜂窝）、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。
+- 下一步：复核并合并平台应用名单与 local DNS 切片；再补齐控制协议的订阅与状态事件、客户端恢复，并做 IPv6（蜂窝）、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。
 - 记入 M3（不在本任务）：导入时对不支持字段提供“移除并继续”的确认（含 `clash_api` 与绑定选项）、复核 N2（诊断码含配置键名）与 N3（UI 先显示既有会话）、应用名称仍为模板 `label`。
