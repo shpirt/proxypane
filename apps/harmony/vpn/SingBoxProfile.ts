@@ -1,4 +1,4 @@
-import { checkTunnelPlan, TunnelPlan, utf8Length } from '@proxypane/contract';
+import { AppPolicy, checkTunnelPlan, isBundleName, MAX_APP_BUNDLES, TunnelPlan, utf8Length } from '@proxypane/contract';
 
 /** sing-box profile derivation (docs/architecture.md, CoreAdapter start and TunnelPlan).
  * A profile is a sing-box JSON configuration. Derivation runs without network access and yields
@@ -30,10 +30,14 @@ const DIAL_REFUSED = ['bind_interface', 'inet4_bind_address', 'inet6_bind_addres
   'protect_path'];
 // Route options owned by the platform.
 const ROUTE_REFUSED = ['default_interface', 'default_mark', 'override_android_vpn'];
-// DNS server types not supported in this build: dhcp and mdns query through a named interface; local
-// reads the system image's fixed /etc/resolv.conf rather than the network's resolvers (its queries do go
-// through the protected dialer); accepting it with a note is planned with the platform app lists.
-const DNS_REFUSED = ['local', 'dhcp', 'mdns'];
+// DNS server types not supported: dhcp and mdns query through a named interface.
+const DNS_REFUSED = ['dhcp', 'mdns'];
+// local is accepted with a note: in the pinned core it reads /etc/resolv.conf (a fixed list in the
+// system image, not the current network's resolvers) and sends the queries through the protected
+// dialer (dns/transport/local/local_shared.go).
+const NOTE_LOCAL_DNS = 'note:local_dns_uses_system_image_resolvers';
+// Tun app lists map to the platform's VpnConfig lists; values are HarmonyOS bundle names.
+const APP_LISTS = ['include_package', 'exclude_package'];
 const CACHE_FILE_ALLOWED = ['enabled', 'store_fakeip', 'store_rdrc', 'rdrc_timeout', 'store_dns'];
 const LOG_ALLOWED = ['disabled', 'level', 'timestamp'];
 
@@ -172,12 +176,32 @@ function checkDial(value: Json, path: string): void {
   });
 }
 
-function deriveInbound(root: JsonObject, notes: string[]): string {
+function appList(value: Json, path: string): string[] {
+  // sing-box accepts a single string or a list.
+  const list = typeof value === 'string' ? [value] : value;
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_APP_BUNDLES) {
+    throw new DerivationError(`invalid:${path}`);
+  }
+  list.forEach((item: Json, index: number) => {
+    if (typeof item !== 'string' || !isBundleName(item)) {
+      throw new DerivationError(`invalid:${path}[${index}]`);
+    }
+  });
+  return Array.from(new Set<string>(list as string[]));
+}
+
+interface InboundResult {
+  tag: string;
+  apps: AppPolicy;
+}
+
+function deriveInbound(root: JsonObject, notes: string[]): InboundResult {
   const inbounds = arrayAt(root, 'inbounds', 'inbounds');
   if (inbounds.length > 1) {
     throw new DerivationError('unsupported:inbounds');
   }
   let tag = TUN_TAG;
+  let apps: AppPolicy = { mode: 'all', bundles: [] };
   if (inbounds.length === 1) {
     const inbound = inbounds[0];
     if (!isObject(inbound) || inbound['type'] !== 'tun') {
@@ -196,6 +220,14 @@ function deriveInbound(root: JsonObject, notes: string[]): string {
         tag = value;
       } else if (TUN_OVERRIDDEN.indexOf(key) >= 0) {
         notes.push(`overridden:inbounds[0].${key}`);
+      } else if (APP_LISTS.indexOf(key) >= 0) {
+        if (apps.mode !== 'all') {
+          // VpnConfig cannot carry trusted and blocked applications together.
+          throw new DerivationError('unsupported:inbounds[0].include_package+exclude_package');
+        }
+        apps = { mode: key === 'include_package' ? 'only' : 'except',
+          bundles: appList(inbound[key], `inbounds[0].${key}`) };
+        notes.push(`note:inbounds[0].${key}_as_harmony_bundle_names`);
       } else {
         throw new DerivationError(`unsupported:inbounds[0].${key}`);
       }
@@ -205,10 +237,10 @@ function deriveInbound(root: JsonObject, notes: string[]): string {
     type: 'tun', tag: tag, address: [`${TUN4}/30`, `${TUN6}/126`], mtu: MTU, stack: 'system', dns_mode: 'disabled'
   };
   root['inbounds'] = [tun];
-  return tag;
+  return { tag: tag, apps: apps };
 }
 
-function checkDns(root: JsonObject): void {
+function checkDns(root: JsonObject, notes: string[]): void {
   const dns = objectAt(root, 'dns', 'dns');
   const servers = dns === undefined ? [] : arrayAt(dns, 'servers', 'dns.servers');
   if (servers.length === 0) {
@@ -223,8 +255,11 @@ function checkDns(root: JsonObject): void {
     const type = server['type'];
     const address = server['address'];
     if ((typeof type === 'string' && DNS_REFUSED.indexOf(type) >= 0) ||
-      (typeof address === 'string' && (address === 'local' || address.startsWith('dhcp://')))) {
+      (typeof address === 'string' && address.startsWith('dhcp://'))) {
       throw new DerivationError(`unsupported:${path}.type`);
+    }
+    if ((type === 'local' || address === 'local') && notes.indexOf(NOTE_LOCAL_DNS) < 0) {
+      notes.push(NOTE_LOCAL_DNS);
     }
   });
 }
@@ -283,7 +318,7 @@ function checkLog(root: JsonObject): void {
   }
 }
 
-export function singBoxTunnelPlan(): TunnelPlan {
+export function singBoxTunnelPlan(apps: AppPolicy = { mode: 'all', bundles: [] }): TunnelPlan {
   return {
     ipv4: { address: TUN4, prefixLength: 30 },
     ipv6: { address: TUN6, prefixLength: 126 },
@@ -295,7 +330,8 @@ export function singBoxTunnelPlan(): TunnelPlan {
       { address: 'fdfe:dcba:9876::', prefixLength: 126 }
     ],
     dnsServers: [VPN_DNS],
-    mtu: MTU
+    mtu: MTU,
+    apps: { mode: apps.mode, bundles: apps.bundles.slice() }
   };
 }
 
@@ -322,7 +358,8 @@ export function deriveSingBox(body: string): SingBoxDerivation {
   checkDial(root, '');
   checkLog(root);
   checkExperimental(root);
-  checkDns(root);
+  const notes: string[] = [];
+  checkDns(root, notes);
   arrayAt(root, 'outbounds', 'outbounds').forEach((outbound: Json, index: number) => {
     if (!isObject(outbound)) {
       throw new DerivationError(`invalid:outbounds[${index}]`);
@@ -333,14 +370,13 @@ export function deriveSingBox(body: string): SingBoxDerivation {
       throw new DerivationError(`invalid:endpoints[${index}]`);
     }
   });
-  const notes: string[] = [];
-  const tunTag = deriveInbound(root, notes);
-  deriveRoute(root, tunTag, notes);
+  const inbound = deriveInbound(root, notes);
+  deriveRoute(root, inbound.tag, notes);
   const config = JSON.stringify(root);
   if (utf8Length(config) > MAX_CONFIG_BYTES) {
     throw new DerivationError('too_large:config');
   }
-  const plan = singBoxTunnelPlan();
+  const plan = singBoxTunnelPlan(inbound.apps);
   checkTunnelPlan(plan);
   return { plan: plan, config: config, notes: notes };
 }

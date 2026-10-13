@@ -25,12 +25,13 @@ function route(prefix: IpPrefix): vpnExtension.RouteInfo {
   };
 }
 
-/** Maps a checked TunnelPlan one to one; nothing is added, dropped or defaulted. Every app's
- * traffic uses the VPN (no trusted or blocked application lists) and both stacks are claimed.
+/** Maps a checked TunnelPlan one to one; nothing is added, dropped or defaulted. Both stacks are
+ * claimed. The app policy becomes trustedApplications ('only') or blockedApplications ('except');
+ * the platform does not accept both, and 'all' sets neither.
  */
 export function toVpnConfig(plan: TunnelPlan): vpnExtension.VpnConfig {
   checkTunnelPlan(plan);
-  return {
+  const config: vpnExtension.VpnConfig = {
     addresses: [linkAddress(plan.ipv4), linkAddress(plan.ipv6)],
     routes: plan.routes.map((prefix: IpPrefix) => route(prefix)),
     dnsAddresses: plan.dnsServers.slice(),
@@ -40,4 +41,10 @@ export function toVpnConfig(plan: TunnelPlan): vpnExtension.VpnConfig {
     isInternal: false,
     isBlocking: false
   };
+  if (plan.apps.mode === 'only') {
+    config.trustedApplications = plan.apps.bundles.slice();
+  } else if (plan.apps.mode === 'except') {
+    config.blockedApplications = plan.apps.bundles.slice();
+  }
+  return config;
 }
