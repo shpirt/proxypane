@@ -33,11 +33,11 @@ python3 tests/profile/run_tests.py --node <DevEco工具目录>/node/bin/node --t
 | HarmonyOS 适配与设备 | `PASS` | [设备证据](../evidence/2026-10-12-profile-store.md)；锁屏 `NOT RUN` |
 | 正式应用接入 | `PASS` | `modules/profile-store` 为本地 HAR；UI 经系统文件选择器导入并以内核派生校验（`checkProfile`），Extension 经 `openProfileReader` 读取被引用的修订；首次端到端运行两次导入与读取成功（[证据](../evidence/2026-10-12-extension-e2e.md)） |
 | 独立复核（正式应用接入的敏感数据边界） | `PASS`（限范围） | 随 M2-002 组装切片复核，固定于 `426ac2d`：profile-store 本地 HAR 注册与 `coreWorkDirectory`、删除备份 Extension 及其配置、`build.py` 的 module.json 检查（脚本测试 `PASS`）、UI/Extension 日志与快照只含元数据与诊断码；无阻断项，非阻断 N2（诊断码含配置键名）见 [M2-002 复核发现](M2-002-session-coordinator.md#独立复核发现426ac2d)。存储逻辑与加密实现（`ProfileStore`、`SecretBox`、`HarmonyStore` 的 HUKS/GCM）不在本次范围，仍为 `NOT RUN` |
-| 独立复核（存储模块全范围） | `PASS`（附条件，已处理） | 复核 `b06015b`：无阻断项，6 项应修。处理在分支 `m2-003-review-fixes`：（1）补充 P01 不变量测试——sweep 保留上一修订、索引保存失败时 update/remove 不删除任何修订；（2）只有确定性的失败才标不可读：秘密记录封装时的密钥 ID，ID 不符即 `key_unavailable`，其它 HUKS/加解密错误记为可重试的 `keystore_error`（文件头格式升为 v2，此前的测试数据须重新导入）；（3）新修订改名后读回并解密核对再校验；（4）上方验收行改为先查后建，覆盖行为未实测；（5）密钥丢失后 URL 不可读时标 `url_unreadable`，新增 `setSubscriptionUrl` 恢复；（6）create 校验来源、内核家族与方言。另按注记：名称拒绝双向控制字符，URL 拒绝反斜杠，remove/sweep 先校验内核 ID，sweep 清除遗留临时文件，读取前按上限检查文件大小，加解密错误统一映射。复核者遗留的 6 个突变与新增检查的 7 个突变均使测试失败，对照组通过；正式应用以固定产物完整构建 `PASS`。密钥 ID 机制的设备复验 `NOT RUN` |
+| 独立复核（存储模块全范围） | `PASS`（附条件，已处理） | 复核 `b06015b`：无阻断项，6 项应修。处理在分支 `m2-003-review-fixes`：（1）补充 P01 不变量测试——sweep 保留上一修订、索引保存失败时 update/remove 不删除任何修订；（2）只有确定性的失败才标不可读：秘密记录封装时的密钥 ID，ID 不符即 `key_unavailable`，其它 HUKS/加解密错误记为可重试的 `keystore_error`（文件头格式升为 v2，此前的测试数据须重新导入）；（3）新修订改名后读回并解密核对再校验；（4）上方验收行改为先查后建，覆盖行为未实测；（5）密钥丢失后 URL 不可读时标 `url_unreadable`，新增 `setSubscriptionUrl` 恢复；（6）create 校验来源、内核家族与方言。另按注记：名称拒绝双向控制字符，URL 拒绝反斜杠，remove/sweep 先校验内核 ID，sweep 清除遗留临时文件，读取前按上限检查文件大小，加解密错误统一映射。复核者遗留的 6 个突变与新增检查的 7 个突变均使测试失败，对照组通过；正式应用以固定产物完整构建 `PASS`。密钥 ID 机制已在平板复验 `PASS`（[证据](../evidence/2026-10-13-store-key-id.md)） |
 
 审查：公共接口与敏感数据边界须独立复核（[记录分级](../workflow.md#记录分级)）。
 
 ## 阻塞与下一步
 
 - 阻塞：无。设备实验需要用户先停止其个人 VPN 应用。
-- 下一步第一项动作：在平板上复验密钥 ID 机制（UI 封装、Extension 解封、删除密钥后 `key_unavailable`、重新封装）；导入时被拒绝配置的处理（移除不支持字段需用户确认）归 M3-001。
+- 下一步第一项动作：合并复核修正；导入时被拒绝配置的处理（移除不支持字段需用户确认）归 M3-001。
