@@ -6,13 +6,20 @@ const store = require(process.argv[2]);
 const { ProfileStore, ProfileReader, SecretBox, StoreError, NewProfile, ValidationResult } = store;
 
 class MemoryFiles {
-  constructor() { this.data = new Map(); this.failWrites = null; }
-  async read(path) { const value = this.data.get(path); return value === undefined ? undefined : Uint8Array.from(value); }
+  constructor() { this.data = new Map(); this.failWrites = null; this.corruptWrites = null; this.failRemoves = null; }
+  async read(path, maxBytes) {
+    assert.ok(Number.isInteger(maxBytes) && maxBytes > 0, `read of ${path} without a size cap`);
+    const value = this.data.get(path);
+    if (value !== undefined && value.length > maxBytes) throw new StoreError('too_large', 'cap');
+    return value === undefined ? undefined : Uint8Array.from(value);
+  }
   async writeAtomic(path, data) {
     if (this.failWrites !== null && this.failWrites.test(path)) throw new Error(`injected crash before rename of ${path}`);
-    this.data.set(path, Uint8Array.from(data));
+    const stored = Uint8Array.from(data);
+    if (this.corruptWrites !== null && this.corruptWrites.test(path)) stored[stored.length - 1] ^= 1; // bad write
+    this.data.set(path, stored);
   }
-  async remove(path) { this.data.delete(path); }
+  async remove(path) { this.removed = (this.removed || []).concat(path); this.data.delete(path); }
   async removeTree(path) { for (const key of [...this.data.keys()]) if (key.startsWith(`${path}/`)) this.data.delete(key); }
   async list(directory) {
     const names = new Set();
@@ -41,7 +48,11 @@ const aead = {
 
 class Keystore {
   constructor() { this.key = null; this.created = 0; }
-  async ensureKey() { if (this.key === null) { this.key = crypto.randomBytes(32); this.created++; } }
+  async ensureKey() {
+    if (this.key === null) { this.key = crypto.randomBytes(32); this.id = crypto.randomBytes(16).toString('hex'); this.created++; }
+    return this.id;
+  }
+  async currentKeyId() { return this.key === null ? '' : this.id; }
   async wrap(dataKey, aad) {
     if (this.key === null) throw new StoreError('key_unavailable', 'no key');
     const nonce = crypto.randomBytes(12);
@@ -142,7 +153,7 @@ async function main() {
     const { store: s, files, reader } = setup();
     const a = await s.create(profile('alpha'), accept), b = await s.create(profile('beta'), accept);
     const pathA = `profiles/${a.id}/r1.body`, pathB = `profiles/${b.id}/r1.body`;
-    const original = await files.read(pathA);
+    const original = await files.read(pathA, 1e9);
     const flipped = Uint8Array.from(original); flipped[flipped.length - 1] ^= 1;
     await files.writeAtomic(pathA, flipped);
     await code(reader.readBody(`${a.id}:r1`), 'integrity');
@@ -165,7 +176,8 @@ async function main() {
     assert.equal(keys.created, 2);
     assert.equal(updated.status, 'ok');
     assert.equal(await reader.readBody(`${meta.id}:r2`), 'new-secret');
-    await code(reader.readBody(`${meta.id}:r1`), 'integrity');
+    // Sealed under the lost key: definite, without asking the keystore (whose errors are ambiguous).
+    await code(reader.readBody(`${meta.id}:r1`), 'key_unavailable');
   }
   { // delete and orphan sweep
     const { store: s, files } = setup();
@@ -189,7 +201,7 @@ async function main() {
   { // persisted index is validated at the entry
     const { store: s, files } = setup();
     await s.create(profile('v1'), accept);
-    const good = Buffer.from(await files.read('index.json')).toString();
+    const good = Buffer.from(await files.read('index.json', 1e9)).toString();
     for (const bad of ['not json', '{"format":2,"selected":"","profiles":[]}',
       good.replace('"selected":""', '"selected":"00000000-0000-4000-8000-000000000000"'),
       good.replace(/"current":\{[^}]*\}/, '"current":null'), good.replace(/"id":"[^"]*"/, '"id":"../x"')]) {
@@ -201,6 +213,87 @@ async function main() {
     const { store: s } = setup();
     await Promise.all([s.create(profile('a'), accept), s.create(profile('b'), accept), s.create(profile('c'), accept)]);
     assert.equal((await s.list()).length, 3);
+  }
+  { // P01 invariants: sweep keeps previous; a failed index save loses no revision (review should-fix 1)
+    const { store: s, files, reader } = setup();
+    const meta = await s.create(profile('v1'), accept);
+    await s.update(meta.id, 'v2', accept);
+    await s.update(meta.id, 'v3', accept);
+    assert.equal(await s.sweep(['sing-box']), 0);
+    assert.equal(await reader.readBody(`${meta.id}:r2`), 'v2');
+    files.removed = [];
+    files.failWrites = /^index\.json$/;
+    await assert.rejects(s.update(meta.id, 'v4', accept), /injected crash/);
+    assert.ok(!files.removed.includes(`profiles/${meta.id}/r2.body`), 'previous revision deleted before the index save');
+    assert.equal(await reader.readBody(`${meta.id}:r2`), 'v2');
+    assert.equal(await reader.readBody(`${meta.id}:r3`), 'v3');
+    await assert.rejects(s.remove(meta.id, ['sing-box']), /injected crash/);
+    assert.equal(await reader.readBody(`${meta.id}:r3`), 'v3'); // files stay until the index no longer names them
+    files.failWrites = null;
+    assert.equal((await s.list())[0].current.rev, 3);
+  }
+  { // A revision that does not read back as written never becomes current (should-fix 3)
+    const { store: s, files } = setup();
+    const meta = await s.create(profile('v1'), accept);
+    files.corruptWrites = /r2\.body$/;
+    let validated = false;
+    await code(s.update(meta.id, 'v2', async () => { validated = true; return result(true); }), 'integrity');
+    assert.equal(validated, false);
+    assert.equal((await s.list())[0].current.rev, 1);
+    assert.ok(!files.paths().includes(`profiles/${meta.id}/r2.body`));
+    files.corruptWrites = /r1\.body$/;
+    await code(s.create(profile('again'), accept), 'integrity');
+    assert.equal((await s.list()).length, 1);
+  }
+  { // Key loss also loses the URL: the profile says so, and re-entering the URL fixes it (should-fix 5)
+    const { store: s, keys } = setup();
+    const meta = await s.create(profile('old', { source: 'subscription', subscriptionUrl: URL }), accept);
+    keys.key = null;
+    const updated = await s.update(meta.id, 'new', accept);
+    assert.equal(updated.status, 'url_unreadable');
+    await code(s.readSubscriptionUrl(meta.id), 'key_unavailable');
+    const fixed = await s.setSubscriptionUrl(meta.id, 'https://other.example/sub?token=NEW');
+    assert.equal(fixed.status, 'ok');
+    assert.equal(fixed.host, 'other.example');
+    assert.equal(await s.readSubscriptionUrl(meta.id), 'https://other.example/sub?token=NEW');
+    const plain = await s.create(profile('file body'), accept);
+    await code(s.setSubscriptionUrl(plain.id, URL), 'invalid_argument');
+  }
+  { // Entry validation added by the review (should-fix 6 and notes)
+    const { store: s, files } = setup();
+    for (const extra of [{ source: 'other' }, { family: '' }, { family: 'Sing Box' }, { dialect: '../x' },
+      { name: 'evil\u202Etxt.exe' }, { name: 'a\u2066b' }]) {
+      await code(s.create(profile(SECRET, extra), accept), 'invalid_argument');
+    }
+    await code(s.create(profile(SECRET, { source: 'subscription', subscriptionUrl: 'https://good.example\\@evil.example/' }), accept), 'invalid_argument');
+    assert.deepEqual(files.paths(), []);
+    const meta = await s.create(profile('v1'), accept);
+    await files.writeAtomic(`cores/sing-box/${meta.id}/cache.db`, new Uint8Array([1]));
+    await code(s.remove(meta.id, ['sing-box', '../x']), 'invalid_argument');
+    assert.ok(files.paths().includes(`profiles/${meta.id}/r1.body`), 'files deleted before core ids were checked');
+    await code(s.sweep(['BAD']), 'invalid_argument');
+  }
+  { // Leftover temporary files are swept; oversized files are refused before reading (notes)
+    const { store: s, files, reader } = setup();
+    const meta = await s.create(profile('v1'), accept);
+    await files.writeAtomic(`profiles/${meta.id}/r2.body.tmp-3`, new Uint8Array([1]));
+    assert.equal(await s.sweep([]), 1);
+    assert.ok(!files.paths().includes(`profiles/${meta.id}/r2.body.tmp-3`));
+    files.data.set(`profiles/${meta.id}/r1.body`, new Uint8Array(store.MAX_BODY_BYTES + 4096));
+    await code(reader.readBody(`${meta.id}:r1`), 'too_large');
+  }
+  { // Fresh nonce and data key per secret (review mutation I); inconsistent revisions in the index (mutation C)
+    const { box, files, store: s } = setup();
+    const a = await box.seal('body', '11111111-1111-4111-8111-111111111111', 1, text.encode('same'));
+    const b = await box.seal('body', '11111111-1111-4111-8111-111111111111', 1, text.encode('same'));
+    const nonce = data => JSON.parse(Buffer.from(data.subarray(8, 8 + Buffer.from(data).readUInt32BE(4))).toString()).nonce;
+    assert.notEqual(nonce(a), nonce(b));
+    assert.notDeepEqual(Buffer.from(a.subarray(-16)), Buffer.from(b.subarray(-16)));
+    const meta = await s.create(profile('v1'), accept);
+    await s.update(meta.id, 'v2', accept);
+    const good = Buffer.from(await files.read('index.json', 1e9)).toString();
+    await files.writeAtomic('index.json', new Uint8Array(Buffer.from(good.replace('"rev":1', '"rev":5'))));
+    await code(s.list(), 'corrupt_index');
   }
   console.log('PASS: profile store tests');
 }

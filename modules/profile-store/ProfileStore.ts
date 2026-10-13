@@ -11,13 +11,20 @@ import { SecretBox } from './SecretBox';
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 export const MAX_URL_LENGTH = 4096;
 export const MAX_NAME_LENGTH = 64;
+// A sealed body adds a header (at most 1 KiB) and the tag to the plaintext.
+const MAX_SEALED_BYTES = MAX_BODY_BYTES + 2048;
+const MAX_INDEX_BYTES = 4 * 1024 * 1024;
+const MAX_URL_SEALED_BYTES = MAX_URL_LENGTH * 4 + 2048;
 const INDEX = 'index.json';
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const REF = /^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):r([1-9][0-9]{0,8})$/;
 const CORE_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const DIALECT = /^[a-z0-9][a-z0-9.-]{0,31}$/;
+const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
 export type ProfileSource = 'file' | 'subscription';
-export type ProfileStatus = 'ok' | 'unreadable';
+// 'url_unreadable': the body is usable but the subscription URL was sealed under a lost key; re-enter it.
+export type ProfileStatus = 'ok' | 'unreadable' | 'url_unreadable';
 
 export class RevisionInfo {
   rev: number = 0;
@@ -86,7 +93,8 @@ export function parseProfileRef(ref: string): ParsedRef {
 
 // Host of an https URL, lower case, without user information or port; rejects everything else.
 export function subscriptionHost(url: string): string {
-  if (url.length === 0 || url.length > MAX_URL_LENGTH || /[\s\u0000-\u001f\u007f]/.test(url)) {
+  // A backslash counts as a path separator in WHATWG URL parsing, so the displayed host could differ.
+  if (url.length === 0 || url.length > MAX_URL_LENGTH || /[\s\u0000-\u001f\u007f\\]/.test(url)) {
     throw new StoreError('invalid_argument', 'subscription URL is empty, too long or has control characters');
   }
   const match = /^https:\/\/([^/?#]+)/i.exec(url);
@@ -131,12 +139,10 @@ export class ProfileReader {
 
   async readBody(ref: string): Promise<string> {
     const parsed = parseProfileRef(ref);
-    const data = await this.files.read(bodyPath(parsed.id, parsed.rev));
+    // Any revision file is readable by reference until sweep removes it; the index is not consulted.
+    const data = await this.files.read(bodyPath(parsed.id, parsed.rev), MAX_SEALED_BYTES);
     if (data === undefined) {
       throw new StoreError('not_found', 'profile revision does not exist');
-    }
-    if (data.length > MAX_BODY_BYTES + 2048) {
-      throw new StoreError('too_large', 'stored profile revision exceeds the size limit');
     }
     return this.text.decode(await this.box.open('body', parsed.id, parsed.rev, data));
   }
@@ -169,8 +175,11 @@ export class ProfileStore extends ProfileReader {
   create(input: NewProfile, validate: Validator): Promise<ProfileMeta> {
     return this.exclusive(async (): Promise<ProfileMeta> => {
       const name = checkName(input.name);
-      if (input.family.length === 0 || input.dialect.length === 0) {
-        throw new StoreError('invalid_argument', 'core family and dialect are required');
+      if (input.source !== 'file' && input.source !== 'subscription') {
+        throw new StoreError('invalid_argument', 'profile source must be file or subscription');
+      }
+      if (!DIALECT.test(input.family) || !DIALECT.test(input.dialect)) {
+        throw new StoreError('invalid_argument', 'core family and dialect must be short lower-case identifiers');
       }
       const host = input.source === 'subscription' ? subscriptionHost(input.subscriptionUrl) : '';
       if (input.source !== 'subscription' && input.subscriptionUrl.length > 0) {
@@ -213,7 +222,7 @@ export class ProfileStore extends ProfileReader {
       const dropped = meta.previous;
       meta.previous = meta.current;
       meta.current = revision;
-      meta.status = 'ok';
+      meta.status = meta.source === 'subscription' && !(await this.urlReadable(id)) ? 'url_unreadable' : 'ok';
       meta.updatedAt = revision.savedAt;
       try {
         await this.save(index);
@@ -226,6 +235,47 @@ export class ProfileStore extends ProfileReader {
       }
       return copyMeta(meta);
     });
+  }
+
+  // Re-seals the subscription URL, for example after the key that sealed it was lost.
+  setSubscriptionUrl(id: string, url: string): Promise<ProfileMeta> {
+    return this.exclusive(async (): Promise<ProfileMeta> => {
+      const index = await this.load();
+      const meta = find(index, id);
+      if (meta.source !== 'subscription') {
+        throw new StoreError('invalid_argument', 'profile has no subscription URL');
+      }
+      const host = subscriptionHost(url);
+      await this.files.writeAtomic(`profiles/${id}/url`, await this.box.seal('url', id, 0, this.text.encode(url)));
+      meta.host = host;
+      if (meta.status === 'url_unreadable') {
+        meta.status = 'ok';
+      }
+      meta.updatedAt = this.clock();
+      await this.save(index);
+      return copyMeta(meta);
+    });
+  }
+
+  private async urlReadable(id: string): Promise<boolean> {
+    try {
+      await this.openUrl(id);
+      return true;
+    } catch (error) {
+      const code = error instanceof StoreError ? (error as StoreError).code : '';
+      if (code === 'key_unavailable' || code === 'integrity' || code === 'not_found') {
+        return false;
+      }
+      throw error as Error;
+    }
+  }
+
+  private async openUrl(id: string): Promise<string> {
+    const data = await this.files.read(`profiles/${id}/url`, MAX_URL_SEALED_BYTES);
+    if (data === undefined) {
+      throw new StoreError('not_found', 'subscription URL is missing');
+    }
+    return this.text.decode(await this.box.open('url', id, 0, data));
   }
 
   select(id: string): Promise<void> {
@@ -245,11 +295,7 @@ export class ProfileStore extends ProfileReader {
       if (meta.source !== 'subscription') {
         throw new StoreError('invalid_argument', 'profile has no subscription URL');
       }
-      const data = await this.files.read(`profiles/${id}/url`);
-      if (data === undefined) {
-        throw new StoreError('not_found', 'subscription URL is missing');
-      }
-      return this.text.decode(await this.box.open('url', id, 0, data));
+      return this.openUrl(id);
     });
   }
 
@@ -266,6 +312,7 @@ export class ProfileStore extends ProfileReader {
   // leaves only orphan files, which sweep() removes.
   remove(id: string, coreIds: string[]): Promise<void> {
     return this.exclusive(async (): Promise<void> => {
+      checkCoreIds(coreIds);
       const index = await this.load();
       find(index, id);
       index.profiles = index.profiles.filter((profile: ProfileMeta) => profile.id !== id);
@@ -280,9 +327,10 @@ export class ProfileStore extends ProfileReader {
     });
   }
 
-  // Removes revisions and profile or core directories that the index does not reference.
+  // Removes revisions, leftover temporary files and profile or core directories the index does not reference.
   sweep(coreIds: string[]): Promise<number> {
     return this.exclusive(async (): Promise<number> => {
+      checkCoreIds(coreIds);
       const index = await this.load();
       let removed = 0;
       for (const name of await this.files.list('profiles')) {
@@ -323,6 +371,12 @@ export class ProfileStore extends ProfileReader {
     await this.files.writeAtomic(path, await this.box.seal('body', id, revision, plaintext));
     let result: ValidationResult;
     try {
+      // Read the renamed file back and open it before it can become current: what the Extension
+      // will read is what was validated (ADR 0009 decision 4).
+      const stored = await this.files.read(path, MAX_SEALED_BYTES);
+      if (stored === undefined || this.text.decode(await this.box.open('body', id, revision, stored)) !== body) {
+        throw new StoreError('integrity', 'stored revision does not read back as written');
+      }
       result = await validate(body, formatProfileRef(id, revision));
     } catch (error) {
       await this.files.remove(path);
@@ -352,7 +406,7 @@ export class ProfileStore extends ProfileReader {
   }
 
   private async load(): Promise<StoreIndex> {
-    const data = await this.files.read(INDEX);
+    const data = await this.files.read(INDEX, MAX_INDEX_BYTES);
     return data === undefined ? new StoreIndex() : parseIndex(this.text.decode(data));
   }
 
@@ -375,10 +429,17 @@ function find(index: StoreIndex, id: string): ProfileMeta {
   return meta;
 }
 
+function checkCoreIds(coreIds: string[]): void {
+  if (!coreIds.every((coreId: string) => CORE_ID.test(coreId))) {
+    throw new StoreError('invalid_argument', 'invalid core id');
+  }
+}
+
 function checkName(name: string): string {
   const trimmed = name.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_NAME_LENGTH || /[\u0000-\u001f\u007f]/.test(trimmed)) {
-    throw new StoreError('invalid_argument', 'profile name is empty, too long or has control characters');
+  if (trimmed.length === 0 || trimmed.length > MAX_NAME_LENGTH || /[\u0000-\u001f\u007f]/.test(trimmed) ||
+    BIDI.test(trimmed)) {
+    throw new StoreError('invalid_argument', 'profile name is empty, too long or has control or direction characters');
   }
   return trimmed;
 }
@@ -407,7 +468,7 @@ function parseMeta(value: ProfileMeta): ProfileMeta {
   if (value === null || typeof value !== 'object' || typeof value.id !== 'string' || !ID.test(value.id) ||
     typeof value.name !== 'string' || (value.source !== 'file' && value.source !== 'subscription') ||
     typeof value.family !== 'string' || typeof value.dialect !== 'string' || typeof value.host !== 'string' ||
-    (value.status !== 'ok' && value.status !== 'unreadable') || typeof value.updatedAt !== 'number') {
+    (value.status !== 'ok' && value.status !== 'unreadable' && value.status !== 'url_unreadable') || typeof value.updatedAt !== 'number') {
     throw new StoreError('corrupt_index', 'index has an invalid profile entry');
   }
   const meta = new ProfileMeta();
