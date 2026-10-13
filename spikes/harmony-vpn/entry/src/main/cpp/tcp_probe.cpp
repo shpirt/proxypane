@@ -144,6 +144,23 @@ napi_value Descriptor(napi_env env, napi_callback_info info)
     if (fd < 0 || napi_create_int32(env, fd, &result) != napi_ok) return Fail(env, "TCP socket unavailable");
     return result;
 }
+napi_value Bind(napi_env env, napi_callback_info info)
+{
+    size_t argc = 4;
+    napi_value args[4];
+    auto owner = Read(env, info, argc, args);
+    uint32_t id;
+    std::string name, method;
+    std::shared_ptr<pp::tcp::Probe> probe;
+    if (!owner || argc != 3 || !(probe = Find(owner, env, args[0], id)) || !String(env, args[1], name, 15) ||
+        !String(env, args[2], method, 6) || (method != "device" && method != "index"))
+        return Fail(env, "Expected TCP probe ID, interface name and device|index");
+    const std::string outcome = probe->Bind(name, method == "index");
+    napi_value result = nullptr;
+    if (napi_create_string_utf8(env, outcome.c_str(), outcome.size(), &result) != napi_ok)
+        return Fail(env, "Cannot create bind result");
+    return result;
+}
 napi_value Settle(napi_env env, napi_callback_info info)
 {
     size_t argc = 3;
@@ -313,6 +330,7 @@ bool RegisterTcpProbe(napi_env env, napi_value exports)
         {"tcpProbePrepare", nullptr, Prepare, nullptr, nullptr, nullptr, napi_default, holder},
         {"tcpProbeDescriptor", nullptr, Descriptor, nullptr, nullptr, nullptr, napi_default, holder},
         {"tcpProbeSettle", nullptr, Settle, nullptr, nullptr, nullptr, napi_default, holder},
+        {"tcpProbeBind", nullptr, Bind, nullptr, nullptr, nullptr, napi_default, holder},
         {"tcpProbeRun", nullptr, Run, nullptr, nullptr, nullptr, napi_default, holder},
         {"tcpProbeUnusedFd", nullptr, Unused, nullptr, nullptr, nullptr, napi_default, holder},
         {"httpProbeGet", nullptr, Http, nullptr, nullptr, nullptr, napi_default, holder},

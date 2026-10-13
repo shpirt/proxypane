@@ -1,5 +1,7 @@
 #include "tcp_probe_engine.h"
 
+#include <net/if.h>
+
 #include <arpa/inet.h>
 #include <array>
 #include <cerrno>
@@ -97,6 +99,26 @@ std::shared_ptr<Probe> Probe::Prepare(const std::string &address, int port, cons
       descriptorFlags < 0 || fcntl(fd, F_SETFD, descriptorFlags | FD_CLOEXEC) < 0)
     throw std::runtime_error(ErrnoMessage("Configure TCP socket", errno));
   return probe;
+}
+
+std::string Probe::Bind(const std::string &interfaceName, bool byIndex) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (ran_ || fd_ < 0) return "socket-unavailable";
+  if (interfaceName.empty() || interfaceName.size() >= IFNAMSIZ) return "invalid-interface";
+  int result;
+  if (byIndex) {
+#ifdef SO_BINDTOIFINDEX
+    const int index = static_cast<int>(if_nametoindex(interfaceName.c_str()));
+    if (index == 0) return "no-interface";
+    result = setsockopt(fd_, SOL_SOCKET, SO_BINDTOIFINDEX, &index, sizeof(index));
+#else
+    return "unsupported";
+#endif
+  } else {
+    result = setsockopt(fd_, SOL_SOCKET, SO_BINDTODEVICE, interfaceName.c_str(),
+                        static_cast<socklen_t>(interfaceName.size() + 1));
+  }
+  return result == 0 ? "ok" : "errno=" + std::to_string(errno);
 }
 
 int Probe::Descriptor() const {

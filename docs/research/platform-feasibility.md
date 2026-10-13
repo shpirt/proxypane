@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | 授权后 VPN 可创建/停止，同进程 Native 可读写并释放 TUN | — | [TUN 回送](../evidence/2026-09-27-tun-echo.md) |
 | 逐 socket `protect` 使 Native socket 绕过 VPN；注入的拒绝、超时、晚到均不外发 | 保护未确认不放行 | [TCP 保护](../evidence/2026-09-29-tcp-protect.md)、[保护失败](../evidence/2026-09-30-protect-fault.md) |
+| 未经 `protect` 的 Native TCP socket 以 `SO_BINDTODEVICE`/`SO_BINDTOIFINDEX` 绑定到 `wlan0` 后经物理网络外发、不进入 TUN；应用无需特权即可绑定 | 内核按接口绑定的路径（`bind_interface`、`local` DNS 的 mDNS）在本平台不回环；UDP/组播、IPv6、蜂窝与绑定地址待验证（M2-002） | [接口绑定](../evidence/2026-10-13-bind-escape.md) |
 | `protectProcessNet` 返回成功但不保护同进程 Native socket | 不使用（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)） | [保护覆盖](../evidence/2026-10-08-protect-coverage.md) |
 | `protect` 对非 socket 描述符与已销毁的 connection 仍 resolve | 停止开始后由会话门禁拒绝保护请求 | [重复启停](../evidence/2026-10-09-repeat-cycles.md) |
 | 91 轮启停无 VPN、TUN 或 Extension 残留 | — | [重复启停](../evidence/2026-10-09-repeat-cycles.md) |

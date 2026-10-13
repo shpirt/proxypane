@@ -55,11 +55,13 @@ function count(value: number, maximum: number): boolean {
 
 // Accepts "a.b.c.d:port": unicast IPv4 (no 0/8, loopback, link-local, multicast,
 // reserved or the probe's own 192.0.2.0/24) and an unprivileged port.
+// Ports 1024-65535, plus 443 so a public HTTPS server can serve as a connect-only endpoint (binding
+// experiment, 2026-10-13); such an endpoint does not echo, so only `connected` is meaningful.
 export function parseEndpoint(raw: string): ProbeEndpoint | undefined {
   if (typeof raw !== 'string' || raw.length > 21) {
     return undefined;
   }
-  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{4,5})$/.exec(raw);
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{3,5})$/.exec(raw);
   if (!match) {
     return undefined;
   }
@@ -75,7 +77,7 @@ export function parseEndpoint(raw: string): ProbeEndpoint | undefined {
   const port = Number(match[5]);
   const excluded = octets[0] === 0 || octets[0] === 127 || octets[0] >= 224 ||
     (octets[0] === 169 && octets[1] === 254) || (octets[0] === 192 && octets[1] === 0 && octets[2] === 2);
-  if (excluded || octets[3] === 0 || octets[3] === 255 || port < 1024 || port > 65535) {
+  if (excluded || octets[3] === 0 || octets[3] === 255 || (port < 1024 && port !== 443) || port > 65535) {
     return undefined;
   }
   return { address: octets.join('.'), port: port };

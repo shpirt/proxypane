@@ -51,17 +51,18 @@
 
 ## 受控 IPv4 TCP 保护对照
 
-启动 UI 时以 `aa start ... --ps probeEndpoint <IPv4>:<端口>` 注入一次性端点；UI 与 Extension 均只接受单播 IPv4（排除 0/8、回环、链路本地、组播/保留及 `192.0.2.0/24`）和1024–65535端口，非法值不创建连接。配置端点后，VPN 额外加入该地址 `/32` 路由，TUN 读线程以 `tunEchoStart(fd, marker, watchPort)` 统计发往该端口（任意地址）的 IPv4 TCP 包及至多8个源端口，经 `tunEchoWatch(id)` 读取；这些包计入拒绝，不应答、不转发。
+启动 UI 时以 `aa start ... --ps probeEndpoint <IPv4>:<端口>` 注入一次性端点；UI 与 Extension 均只接受单播 IPv4（排除 0/8、回环、链路本地、组播/保留及 `192.0.2.0/24`）和1024–65535端口（另允许 443，以便用不回显的公网 HTTPS 服务器只判定能否连上），非法值不创建连接。配置端点后，VPN 额外加入该地址 `/32` 路由，TUN 读线程以 `tunEchoStart(fd, marker, watchPort)` 统计发往该端口（任意地址）的 IPv4 TCP 包及至多8个源端口，经 `tunEchoWatch(id)` 读取；这些包计入拒绝，不应答、不转发。
 
 | 入口 | 调用方与结果 |
 | --- | --- |
 | `tcpProbePrepare(address, port, marker): number` | 创建非阻塞、close-on-exec、未连接的 IPv4 TCP socket，由 Native 拥有；同时最多4个 |
 | `tcpProbeDescriptor(id): number` | 只把描述符号借给同进程 `connection.protect()`；运行开始后不可再取 |
 | `tcpProbeSettle(id, outcome)` | 恰一次：`protected`、`unprotected` 或 `rejected` |
+| `tcpProbeBind(id, interfaceName, method)` | 实验：结算前把未连接的 socket 以 `SO_BINDTODEVICE`（`device`）或 `SO_BINDTOIFINDEX`（`index`）绑定到接口，返回 `ok`、`errno=<n>`、`no-interface` 或 `unsupported` |
 | `tcpProbeRun(id): Promise<string>` | 仅 `protected`/`unprotected` 连接、发送标识并核对精确回显（3秒截止）；`rejected` 或未结算直接关闭，connect 计数为0。结果 JSON v1 恰9字段 |
 | `tcpProbeUnusedFd(): number` | 观测时未打开的描述符号（1000–4095），供无效描述符对照 |
 
-Extension 在创建 VPN 后顺序执行 X（未保护到 `192.0.2.1`）、U（未保护到端点）、N（`protect(-1)` 与未打开描述符，随后 rejected）、P（`protect` resolve 后才 protected），最后读取 TUN 观察；UI 的 `tcp-ui-control` 执行未保护的 UI-U/UI-X。N 之后另以 T 记录对非 socket 描述符（本 Extension 的 TUN fd）调用 `protect` 的平台返回；停止时在 `destroy` 之后以 D 对已销毁的 connection 调用 `protect`，记录平台返回。T、D 只记录结果，D 的 socket 一律结算为 `rejected`，不连接。Promise 结果只作记录；出口由端点日志、物理网卡抓包与 TUN 源端口捕获判定。停止时 Extension 先等待 TCP 序列结束再停止读线程和 destroy。局域网目的地址不受 VPN 路由约束，见 [TCP 保护证据](../../docs/evidence/2026-09-29-tcp-protect.md)。
+Extension 在创建 VPN 后先执行 B/BI（未保护，分别以 `SO_BINDTODEVICE` 与 `SO_BINDTOIFINDEX` 绑定到 `wlan0` 后连接端点，绑定失败则结算为 rejected；[接口绑定证据](../../docs/evidence/2026-10-13-bind-escape.md)），再顺序执行 X（未保护到 `192.0.2.1`）、U（未保护到端点）、N（`protect(-1)` 与未打开描述符，随后 rejected）、P（`protect` resolve 后才 protected），最后读取 TUN 观察；UI 的 `tcp-ui-control` 执行未保护的 UI-U/UI-X。N 之后另以 T 记录对非 socket 描述符（本 Extension 的 TUN fd）调用 `protect` 的平台返回；停止时在 `destroy` 之后以 D 对已销毁的 connection 调用 `protect`，记录平台返回。T、D 只记录结果，D 的 socket 一律结算为 `rejected`，不连接。Promise 结果只作记录；出口由端点日志、物理网卡抓包与 TUN 源端口捕获判定。停止时 Extension 先等待 TCP 序列结束再停止读线程和 destroy。局域网目的地址不受 VPN 路由约束，见 [TCP 保护证据](../../docs/evidence/2026-09-29-tcp-protect.md)。
 
 ## sing-box 会话（`singbox` 模式）
 

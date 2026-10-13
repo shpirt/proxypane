@@ -277,10 +277,16 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 
 修正后检查结果见提交说明。另据复核建议，绑定是否能让应用 socket 绕过 VPN 已在设备上实验，见下方“接口绑定实验”。
 
+### 接口绑定实验
+
+复核 B1 之后的问题：sing-box 在设置接口绑定时跳过保护入口，在本平台是否因此回环。[接口绑定证据](../evidence/2026-10-13-bind-escape.md)：平板上未经保护、绑定到 `wlan0` 的 TCP socket（`SO_BINDTODEVICE` 与 `SO_BINDTOIFINDEX`）连上公网端点且不进入 TUN，未绑定的对照被 VPN 捕获。结论 `PASS`（限 TCP、IPv4、Wi-Fi、平板）。
+
+据此，`bind_interface` 与 `local` DNS 可能无需修补内核即可接受，但接受前须补验 UDP/组播（mDNS）、IPv6、蜂窝与切网、接口不存在时的失败，以及绑定地址选项；在此之前本切片保持拒绝。是否在后续切片放开由产品负责人决定。
+
 ### 限制
 
 - 名单值按 HarmonyOS 包名解释；为 Android 编写的配置中的包名可能与对应 HarmonyOS 应用不同，被错列的应用不会被排除。导入时显示说明，名单内容的界面展示归 M3。
-- `local` DNS 仍拒绝：其普通查询经受保护拨号器，但本地区域名称走无保护的 mDNS 传输；要支持它，需要内核补丁或证明接口绑定在本平台可绕过 VPN（见“接口绑定实验”）。
+- `local` DNS 仍拒绝：其普通查询经受保护拨号器，但本地区域名称走只按接口绑定的 mDNS 传输；接口绑定在本平台的 TCP 上可绕过 VPN（见“接口绑定实验”），UDP/组播尚未验证。
 - `include_package` 在正式应用中未上设备；探针曾以 `trustedApplications` 限定实验包。
 
 ## 限制与下一步
