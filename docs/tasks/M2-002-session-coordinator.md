@@ -255,7 +255,7 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 | 失败对照 | `PASS` | `run_mutations.py` 33/33：新增名单不进计划、接受两份名单、不校验包名、排除名单映射为信任名单、计划检查不查应用策略、`local` 不给说明；原“接受系统解析器”改为“接受按接口查询的解析器” |
 | 本地 CI、正式构建、隔离 ArkTS 构建 | `PASS` | `scripts/ci.py` 9/9；`build.py`；`prepare_compile.py` + `devecocli build` |
 | 设备 | `PASS`（排除名单）/ `NOT RUN`（`local` 应答方） | [设备检查](../evidence/2026-10-13-app-lists.md)：手机上排除本应用时其流量走家庭出口，排除其它应用时本应用经 VPN；`local` 为唯一 DNS 时域名可解析，但平台 DNS 回退使应答方无法确认 |
-| 独立复核 | `FAIL`（首轮 `ae84186`，阻断 B1；修正待复查，见“复核修正”） | 独立技术审查固定于 `ae84186`（基线 `c18b45d`，提交 `35b6594`、`ae84186`）：契约 `TunnelPlan.apps`（`checkTunnelPlan`、`isBundleName`）及全部实现与消费者（`SingBoxProfile.ts`、`HarmonyVpnConfig.ets`、`ProfilePreparation.ts`、`HarmonyExtensionAssembly.ets`、测试与 `compile-page.ets`）、名单派生对照官方 `js-apis-net-vpnextension`（二者不能同时配置，API 23 起各最多 256 项）、`local` DNS 对照固定 sing-box 源码（`c82b9b8`，`build/repro-box-5` 清单）、设备证据的结论。复核者独立运行 `run_tests.py`（6 组 `PASS`）、`run_mutations.py`（33/33 `PASS`）、`scripts/ci.py`（8 组 `PASS`，sing-box 会话所有者 `NOT RUN`：未给 `PP_GO`），并以自写派生与计划检查探针补测 13 种名单/DNS 输入和 5 种非法应用策略；发现见下节。正式构建、隔离 ArkTS 构建与设备 `NOT RUN`（按委托不跑） |
+| 独立复核 | `PASS`（复查 `99f84fc`；首轮 `ae84186` 为 `FAIL`，阻断 B1 已修正） | 独立技术审查固定于 `ae84186`（基线 `c18b45d`，提交 `35b6594`、`ae84186`）：契约 `TunnelPlan.apps`（`checkTunnelPlan`、`isBundleName`）及全部实现与消费者（`SingBoxProfile.ts`、`HarmonyVpnConfig.ets`、`ProfilePreparation.ts`、`HarmonyExtensionAssembly.ets`、测试与 `compile-page.ets`）、名单派生对照官方 `js-apis-net-vpnextension`（二者不能同时配置，API 23 起各最多 256 项）、`local` DNS 对照固定 sing-box 源码（`c82b9b8`，`build/repro-box-5` 清单）、设备证据的结论。复核者独立运行 `run_tests.py`（6 组 `PASS`）、`run_mutations.py`（33/33 `PASS`）、`scripts/ci.py`（8 组 `PASS`，sing-box 会话所有者 `NOT RUN`：未给 `PP_GO`），并以自写派生与计划检查探针补测 13 种名单/DNS 输入和 5 种非法应用策略；发现见下节。正式构建、隔离 ArkTS 构建与设备 `NOT RUN`（按委托不跑）。复查只覆盖 `335fb53..99f84fc` 中 B1、N1–N3 的受影响范围：`run_tests.py` 6 组 `PASS`、`run_mutations.py` 35/35 `PASS`、`check.py` `PASS`；复查探针确认 `type: local`（含带 `detour`）、旧格式 `address: "local"` 与 `address: "dhcp://auto"`、`type` 为 `null`/数字/空串/`legacy` 均以 `unsupported:dns.servers[i].type` 拒绝，`tls`/`https`/`hosts`/`fakeip` 仍接受；大小写不同的 `type: "LOCAL"` 被派生接受，但固定内核按类型名区分大小写查表（`dns/transport_registry.go` `CreateOptions`），启动时以未知类型失败，不会建立 `local` 传输；`checkTunnelPlan` 对 `bundles`、`routes`、`dnsServers` 中的 `null`、对象、数字及 `ipv4: null`、`bundles: null` 均返回本身错误码，无 `TypeError`；证据更正注明 N3 数值的来源。无新阻断项。遗留非阻断：上方“失败对照”行仍写 33/33 与“`local` 不给说明”，应改为 35/35 与新突变；“复核修正”与“限制”引用的“接口绑定实验”小节尚不存在（设备实验待提交，不属本次复查） |
 
 ### 独立复核发现（`ae84186`）
 
@@ -266,7 +266,7 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 - 已核对无问题：`TunnelPlan.apps` 的唯一构造者 `singBoxTunnelPlan` 复制名单，`toVpnConfig` 先 `checkTunnelPlan` 再按 `only`/`except` 只设一个列表、`all` 两者都不设，复制数组；`ProfilePreparation` 与 Extension 组装只透传计划，`compile-page.ets` 不构造计划；上限 256 与互斥符合官方文档。派生：两份名单同时出现、空列表、`null`、嵌套列表、非字符串、129 字符、非法包名与超过 256 项（含重复后才超限）均以诊断码拒绝；单字符串与 256 项接受；`include_uid`、`include_android_user` 等仍拒绝；tun 入站由平台值重建，名单不进入内核配置；`local` 服务器上的 `bind_interface` 仍被拒绝。`local` 对其余名称读取 `/etc/resolv.conf`（`systemconfig/source_resolv.go`）并经 `NewLocalDialer`（`DirectResolver` 的默认拨号器，含接口控制）发出；本差异未放行其它 DNS 类型。设备证据的 `PASS`（排除本应用走家庭出口、排除其它应用时本应用经 VPN、停止与崩溃记录）与观察一致，第 5 步 `NOT RUN` 的归因说明成立；设备步骤未重跑。
 - 范围外观察（未核对，不计入结论）：路由规则的 `package_name` 原样进入内核配置（探针 P12），其在本平台是否能匹配未核对，可在后续切片确认。
 
-### 复核修正（待复查）
+### 复核修正（已复查）
 
 | 发现 | 处理 | 验证 |
 | --- | --- | --- |
