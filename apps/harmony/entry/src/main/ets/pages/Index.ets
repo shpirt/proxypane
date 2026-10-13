@@ -177,7 +177,7 @@ struct Index {
       return;
     }
     await store.select(meta.id);
-    const notes = check.notes.length > 0 ? `; platform overrides ${check.notes.join(', ')}` : '';
+    const notes = check.notes.length > 0 ? `; notes: ${check.notes.join(', ')}` : '';
     this.show('message', `Imported${notes}`);
     await this.refreshProfile();
   }

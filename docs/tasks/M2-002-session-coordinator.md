@@ -234,15 +234,38 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 - 产品负责人的现用 sing-box 配置会被拒绝：`experimental.clash_api`（本机控制监听）、`type: local` 的 DNS 服务器（系统解析器不经逐 socket 保护）、tun 的 `exclude_package`（平台不支持按包排除）。拒绝符合“不静默吞掉”，但导入体验（例如经用户确认后移除）属于 M3-001/M3-003 的决定。
 - 派生只做平台约束校验；其它字段由 sing-box 在启动时校验，失败显示为 `core_start_failed`，不回显内核原始错误。启动时才发现的配置错误不阻止导入，M3 需要在导入时调用内核校验（CoreAdapter `validate`）。
 - 绑定选项（`bind_interface` 与绑定地址）要在本平台使用，需修补固定 sing-box 使其在绑定时仍加入保护入口（进入 `patchSet`、重新构建与复现），并以设备证明应用可绑定接口；接口名与地址随网络变化，更合适的产品形式是“该节点使用 Wi-Fi/蜂窝”并映射到平台网络选择。暂不实施，见 M3。
-- `local` DNS 与 `include_package`/`exclude_package` 在下一切片支持：前者以说明列出实际使用的服务器后接受；后者映射到 `VpnConfig.trustedApplications`/`blockedApplications`（官方 `js-apis-net-vpnextension`：二者不能同时配置，API 23 起各最多 256 项；值为 HarmonyOS 包名），需契约变更、复核与设备验证。
+- `local` DNS 与 `include_package`/`exclude_package` 已在下方“平台应用名单与 local DNS 切片”支持。
 - `protectProcessNet` 不覆盖 Go 内核 socket 的机制见[保护覆盖证据的源码核对](../evidence/2026-10-08-protect-coverage.md#源码核对2026-10-13)。
 - 停止回复只表示释放已结算；Extension 随后结束，EOF 后再连接得到“端点不存在”（控制服务端停止时删除端点文件），与 ADR 0007 第 6 项的 `Connection refused` 不同，客户端两者都视为无服务。
 - hello 修订号为 `pp-control-2/<versionCode>/<updateTime>`：每次安装都变化，跨应用更新存活的旧 Extension 会被拒绝；同一安装内不同构建无法区分（开发时总伴随重装）。
 - 页面中的 HTTP 探针与默认地址仅为 M2 调试入口，M3 正式界面替换。
 
+## 平台应用名单与 local DNS 切片
+
+基线 `c18b45d`（本任务前一切片合并后的 `main`）。约定见[架构](../architecture.md#配置派生与-extension-组装)。
+
+- `TunnelPlan.apps`（契约变更）：`all` / `only` / `except` 与 HarmonyOS 包名（7–128 字符、点分段，最多 256 项，去重）；`checkTunnelPlan` 校验。
+- 派生：tun 的 `include_package` → `only`、`exclude_package` → `except`（接受单个字符串或列表，以说明返回），二者同时出现时拒绝；内核配置中不再保留这两项，由平台执行。`type: local`（及旧格式 `address: "local"`）被接受并返回说明；`dhcp`/`mdns` 仍拒绝。
+- 平台映射：`only` → `VpnConfig.trustedApplications`，`except` → `blockedApplications`，`all` 两者都不设（官方 `js-apis-net-vpnextension`：二者不能同时配置，API 23 起各最多 256 项）。
+- UI 导入提示由“platform overrides”改为“notes”，因为说明不只表示覆盖。
+
+| 检查 | 结果 | 范围 |
+| --- | --- | --- |
+| 主机测试 | `PASS` | 名单映射、单字符串、去重、同时出现、空列表、非法包名、超过 256 项、`local` 说明只出现一次、计划检查拒绝非法应用策略、平台映射到正确名单且不同时设置 |
+| 失败对照 | `PASS` | `run_mutations.py` 33/33：新增名单不进计划、接受两份名单、不校验包名、排除名单映射为信任名单、计划检查不查应用策略、`local` 不给说明；原“接受系统解析器”改为“接受按接口查询的解析器” |
+| 本地 CI、正式构建、隔离 ArkTS 构建 | `PASS` | `scripts/ci.py` 9/9；`build.py`；`prepare_compile.py` + `devecocli build` |
+| 设备 | `PASS`（排除名单）/ `NOT RUN`（`local` 应答方） | [设备检查](../evidence/2026-10-13-app-lists.md)：手机上排除本应用时其流量走家庭出口，排除其它应用时本应用经 VPN；`local` 为唯一 DNS 时域名可解析，但平台 DNS 回退使应答方无法确认 |
+| 独立复核 | 已请求 | 契约变更（`TunnelPlan.apps`）及其全部实现与消费者 |
+
+### 限制
+
+- 名单值按 HarmonyOS 包名解释；为 Android 编写的配置中的包名可能与对应 HarmonyOS 应用不同，被错列的应用不会被排除。导入时显示说明，名单内容的界面展示归 M3。
+- `local` 读取系统镜像中固定的 `/etc/resolv.conf`（设备上为 `114.114.114.114`、`8.8.8.8`），不是当前网络的 DNS；要在设备上确认其应答，需要可见的内核 DNS 诊断（例如桥接按传输类型计数），本切片未做。
+- `include_package` 在正式应用中未上设备；探针曾以 `trustedApplications` 限定实验包。
+
 ## 限制与下一步
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
-- 下一步：复查 B1 修正并合并本切片；然后在新分支实现平台应用名单（`include_package`/`exclude_package`）与 `local` DNS，含设备验证与复核；再补齐控制协议的订阅与状态事件、客户端恢复，并做 IPv6（蜂窝）、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。
+- 下一步：复核并合并平台应用名单与 local DNS 切片；再补齐控制协议的订阅与状态事件、客户端恢复，并做 IPv6（蜂窝）、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。
 - 记入 M3（不在本任务）：导入时对不支持字段提供“移除并继续”的确认（含 `clash_api` 与绑定选项）、复核 N2（诊断码含配置键名）与 N3（UI 先显示既有会话）、应用名称仍为模板 `label`。
