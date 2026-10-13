@@ -47,6 +47,8 @@ export interface TunWatch {
   packets: number;
   syn: number;
   sourcePorts: number[];
+  udp: number;
+  udpSourcePorts: number[];
 }
 
 function count(value: number, maximum: number): boolean {
@@ -102,15 +104,18 @@ export function parseTcpProbeResult(raw: string): TcpProbeResult {
 }
 
 export function parseTunWatch(raw: string): TunWatch {
-  if (typeof raw !== 'string' || raw.length < 2 || raw.length > 200) {
+  if (typeof raw !== 'string' || raw.length < 2 || raw.length > 300) {
     throw new Error('TUN watch size invalid');
   }
   const value = JSON.parse(raw) as TunWatch;
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 4 ||
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 6 ||
     value.version !== 1 || !count(value.packets, Number.MAX_SAFE_INTEGER) ||
     !count(value.syn, value.packets) || !Array.isArray(value.sourcePorts) || value.sourcePorts.length > 8 ||
     value.sourcePorts.some((port: number) => !count(port, 65535)) ||
-    (value.packets === 0) !== (value.sourcePorts.length === 0)) {
+    (value.packets === 0) !== (value.sourcePorts.length === 0) || !count(value.udp, Number.MAX_SAFE_INTEGER) ||
+    !Array.isArray(value.udpSourcePorts) || value.udpSourcePorts.length > 8 ||
+    value.udpSourcePorts.some((port: number) => !count(port, 65535)) ||
+    (value.udp === 0) !== (value.udpSourcePorts.length === 0)) {
     throw new Error('TUN watch shape invalid');
   }
   return value;

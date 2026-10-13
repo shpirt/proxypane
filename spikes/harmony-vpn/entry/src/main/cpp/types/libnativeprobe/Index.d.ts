@@ -54,9 +54,14 @@ export const tunEchoSend: (marker: string) => Promise<string>;
 export const tcpProbePrepare: (address: string, port: number, marker: string) => number;
 export const tcpProbeDescriptor: (probeId: number) => number;
 export const tcpProbeSettle: (probeId: number, outcome: string) => void;
-/** Experiment: binds the prepared socket to an interface (SO_BINDTODEVICE or SO_BINDTOIFINDEX) before
- * settlement; returns "ok", "errno=<n>", "no-interface" or "unsupported". */
+/** Experiment: binds the prepared socket before settlement: method device (SO_BINDTODEVICE), index
+ * (SO_BINDTOIFINDEX) or address (bind to the interface's IPv4 address); returns "ok", "errno=<n>",
+ * "no-interface", "no-address" or "unsupported". */
 export const tcpProbeBind: (probeId: number, interfaceName: string, method: string) => string;
+/** Experiment: one unprotected IPv4 UDP DNS query (mDNS when the address is multicast) from a socket bound
+ * with method none|device|index|address. JSON v1: bind, sent, received, localPort, closed, error. */
+export const udpBoundQuery: (address: string, port: number, name: string, interfaceName: string,
+  method: string) => Promise<string>;
 /** JSON v1: outcome, localPort, connectCalls, sendCalls, connected, echoed, closed, error. */
 export const tcpProbeRun: (probeId: number) => Promise<string>;
 /** A descriptor number not open at observation time (1000-4095), or -1. */

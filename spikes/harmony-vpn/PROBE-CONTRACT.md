@@ -58,11 +58,12 @@
 | `tcpProbePrepare(address, port, marker): number` | 创建非阻塞、close-on-exec、未连接的 IPv4 TCP socket，由 Native 拥有；同时最多4个 |
 | `tcpProbeDescriptor(id): number` | 只把描述符号借给同进程 `connection.protect()`；运行开始后不可再取 |
 | `tcpProbeSettle(id, outcome)` | 恰一次：`protected`、`unprotected` 或 `rejected` |
-| `tcpProbeBind(id, interfaceName, method)` | 实验：结算前把未连接的 socket 以 `SO_BINDTODEVICE`（`device`）或 `SO_BINDTOIFINDEX`（`index`）绑定到接口，返回 `ok`、`errno=<n>`、`no-interface` 或 `unsupported` |
+| `tcpProbeBind(id, interfaceName, method)` | 实验：结算前把未连接的 socket 以 `SO_BINDTODEVICE`（`device`）、`SO_BINDTOIFINDEX`（`index`）或绑定到该接口的 IPv4 地址（`address`）绑定，返回 `ok`、`errno=<n>`、`no-interface`、`no-address` 或 `unsupported` |
+| `udpBoundQuery(address, port, name, interfaceName, method)` | 实验：未保护的 IPv4 UDP DNS 查询（组播地址时为 mDNS），先按 `none`/`device`/`index`/`address` 绑定，1.5 秒等待回复；JSON v1：`bind`、`sent`、`received`、`localPort`、`closed`、`error` |
 | `tcpProbeRun(id): Promise<string>` | 仅 `protected`/`unprotected` 连接、发送标识并核对精确回显（3秒截止）；`rejected` 或未结算直接关闭，connect 计数为0。结果 JSON v1 恰9字段 |
 | `tcpProbeUnusedFd(): number` | 观测时未打开的描述符号（1000–4095），供无效描述符对照 |
 
-Extension 在创建 VPN 后先执行 B/BI（未保护，分别以 `SO_BINDTODEVICE` 与 `SO_BINDTOIFINDEX` 绑定到 `wlan0` 后连接端点，绑定失败则结算为 rejected；[接口绑定证据](../../docs/evidence/2026-10-13-bind-escape.md)），再顺序执行 X（未保护到 `192.0.2.1`）、U（未保护到端点）、N（`protect(-1)` 与未打开描述符，随后 rejected）、P（`protect` resolve 后才 protected），最后读取 TUN 观察；UI 的 `tcp-ui-control` 执行未保护的 UI-U/UI-X。N 之后另以 T 记录对非 socket 描述符（本 Extension 的 TUN fd）调用 `protect` 的平台返回；停止时在 `destroy` 之后以 D 对已销毁的 connection 调用 `protect`，记录平台返回。T、D 只记录结果，D 的 socket 一律结算为 `rejected`，不连接。Promise 结果只作记录；出口由端点日志、物理网卡抓包与 TUN 源端口捕获判定。停止时 Extension 先等待 TCP 序列结束再停止读线程和 destroy。局域网目的地址不受 VPN 路由约束，见 [TCP 保护证据](../../docs/evidence/2026-09-29-tcp-protect.md)。
+Extension 在创建 VPN 后先执行 B/BI（未保护，分别以 `SO_BINDTODEVICE` 与 `SO_BINDTOIFINDEX` 绑定到 `wlan0` 后连接端点，绑定失败则结算为 rejected；[接口绑定证据](../../docs/evidence/2026-10-13-bind-escape.md)），启动参数 `--ps probeBindExperiment 1` 时另把 `224.0.0.251/32` 路由进 TUN，继续执行 BA（TCP 只绑定地址）、BN（绑定不存在的接口）、UN/UD/UI/UA（UDP DNS 未绑定与三种绑定）与 MN/MD（mDNS 未绑定与按名称绑定），并跳过 X、N、T 以留在 15 秒 TUN 窗口内；TUN 观察另统计目的端口 53/5353 的 UDP 包及源端口（JSON 增加 `udp`、`udpSourcePorts`）。之后再顺序执行 X（未保护到 `192.0.2.1`）、U（未保护到端点）、N（`protect(-1)` 与未打开描述符，随后 rejected）、P（`protect` resolve 后才 protected），最后读取 TUN 观察；UI 的 `tcp-ui-control` 执行未保护的 UI-U/UI-X。N 之后另以 T 记录对非 socket 描述符（本 Extension 的 TUN fd）调用 `protect` 的平台返回；停止时在 `destroy` 之后以 D 对已销毁的 connection 调用 `protect`，记录平台返回。T、D 只记录结果，D 的 socket 一律结算为 `rejected`，不连接。Promise 结果只作记录；出口由端点日志、物理网卡抓包与 TUN 源端口捕获判定。停止时 Extension 先等待 TCP 序列结束再停止读线程和 destroy。局域网目的地址不受 VPN 路由约束，见 [TCP 保护证据](../../docs/evidence/2026-09-29-tcp-protect.md)。
 
 ## sing-box 会话（`singbox` 模式）
 
