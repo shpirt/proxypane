@@ -252,7 +252,7 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 | 检查 | 结果 | 范围 |
 | --- | --- | --- |
 | 主机测试 | `PASS` | 名单映射、单字符串、去重、同时出现、空列表、非法包名、超过 256 项、计划检查拒绝非法应用策略、平台映射到正确名单且不同时设置 |
-| 失败对照 | `PASS` | `run_mutations.py` 33/33：新增名单不进计划、接受两份名单、不校验包名、排除名单映射为信任名单、计划检查不查应用策略、`local` 不给说明；原“接受系统解析器”改为“接受按接口查询的解析器” |
+| 失败对照 | `PASS` | `run_mutations.py` 35/35：新增名单不进计划、接受两份名单、不校验包名、排除名单映射为信任名单、计划检查不查应用策略、接受 local、接受旧格式、包名不判类型 |
 | 本地 CI、正式构建、隔离 ArkTS 构建 | `PASS` | `scripts/ci.py` 9/9；`build.py`；`prepare_compile.py` + `devecocli build` |
 | 设备 | `PASS`（排除名单）/ `NOT RUN`（`local` 应答方） | [设备检查](../evidence/2026-10-13-app-lists.md)：手机上排除本应用时其流量走家庭出口，排除其它应用时本应用经 VPN；`local` 为唯一 DNS 时域名可解析，但平台 DNS 回退使应答方无法确认 |
 | 独立复核 | `PASS`（复查 `99f84fc`；首轮 `ae84186` 为 `FAIL`，阻断 B1 已修正） | 独立技术审查固定于 `ae84186`（基线 `c18b45d`，提交 `35b6594`、`ae84186`）：契约 `TunnelPlan.apps`（`checkTunnelPlan`、`isBundleName`）及全部实现与消费者（`SingBoxProfile.ts`、`HarmonyVpnConfig.ets`、`ProfilePreparation.ts`、`HarmonyExtensionAssembly.ets`、测试与 `compile-page.ets`）、名单派生对照官方 `js-apis-net-vpnextension`（二者不能同时配置，API 23 起各最多 256 项）、`local` DNS 对照固定 sing-box 源码（`c82b9b8`，`build/repro-box-5` 清单）、设备证据的结论。复核者独立运行 `run_tests.py`（6 组 `PASS`）、`run_mutations.py`（33/33 `PASS`）、`scripts/ci.py`（8 组 `PASS`，sing-box 会话所有者 `NOT RUN`：未给 `PP_GO`），并以自写派生与计划检查探针补测 13 种名单/DNS 输入和 5 种非法应用策略；发现见下节。正式构建、隔离 ArkTS 构建与设备 `NOT RUN`（按委托不跑）。复查只覆盖 `335fb53..99f84fc` 中 B1、N1–N3 的受影响范围：`run_tests.py` 6 组 `PASS`、`run_mutations.py` 35/35 `PASS`、`check.py` `PASS`；复查探针确认 `type: local`（含带 `detour`）、旧格式 `address: "local"` 与 `address: "dhcp://auto"`、`type` 为 `null`/数字/空串/`legacy` 均以 `unsupported:dns.servers[i].type` 拒绝，`tls`/`https`/`hosts`/`fakeip` 仍接受；大小写不同的 `type: "LOCAL"` 被派生接受，但固定内核按类型名区分大小写查表（`dns/transport_registry.go` `CreateOptions`），启动时以未知类型失败，不会建立 `local` 传输；`checkTunnelPlan` 对 `bundles`、`routes`、`dnsServers` 中的 `null`、对象、数字及 `ipv4: null`、`bundles: null` 均返回本身错误码，无 `TypeError`；证据更正注明 N3 数值的来源。无新阻断项。遗留非阻断：上方“失败对照”行仍写 33/33 与“`local` 不给说明”，应改为 35/35 与新突变；“复核修正”与“限制”引用的“接口绑定实验”小节尚不存在（设备实验待提交，不属本次复查） |
@@ -293,5 +293,5 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
-- 下一步：复核并合并平台应用名单与 local DNS 切片；再补齐控制协议的订阅与状态事件、客户端恢复，并做 IPv6（蜂窝）、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。
+- 下一步：平台应用名单切片与第二轮接口绑定实验已合并；接下来补齐控制协议 v2 的订阅与状态事件、流量采样、日志游标及客户端恢复，并做 IPv6（蜂窝）、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。
 - 记入 M3（不在本任务）：导入时对不支持字段提供“移除并继续”的确认（含 `clash_api` 与绑定选项）、复核 N2（诊断码含配置键名）与 N3（UI 先显示既有会话）、应用名称仍为模板 `label`。

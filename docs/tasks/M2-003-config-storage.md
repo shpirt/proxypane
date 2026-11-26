@@ -1,6 +1,6 @@
 # M2-003：配置持久化与敏感数据边界
 
-- 状态：in_progress（存储逻辑、HarmonyOS 适配、正式应用接入与锁屏已有主机与设备证据；独立复核待做）
+- 状态：done（2026-11-26，PR #12 已合并；全部验收与全范围独立复核 `PASS`）
 - 负责人：配置存储负责人；可编辑 `modules/profile-store/`、`tests/profile/`、本任务与 [ADR 0009](../decisions/0009-profile-storage-and-secrets.md)
 - 依赖：M1 沙箱证据（UI 与 Extension 共享 `filesDir`，见[控制 IPC 证据](../evidence/2026-09-30-control-ipc.md)）；M2-002 的会话入口 `SessionDriver.start(profileRef)`，配置引用格式由本任务定义，不改契约类型
 - 关联：[章程](../project-charter.md) P01；[测试策略](../testing.md)“敏感数据持久化”；[路线图](../roadmap.md#首批任务)；[ADR 0009](../decisions/0009-profile-storage-and-secrets.md)
@@ -39,5 +39,5 @@ python3 tests/profile/run_tests.py --node <DevEco工具目录>/node/bin/node --t
 
 ## 阻塞与下一步
 
-- 阻塞：无。设备实验需要用户先停止其个人 VPN 应用。
-- 下一步第一项动作：合并复核修正；导入时被拒绝配置的处理（移除不支持字段需用户确认）归 M3-001。
+- 阻塞：无。
+- 后续归属：本任务已完成并合并（PR #12）；导入时被拒绝配置的处理（移除不支持字段需用户确认）归 M3-001。
