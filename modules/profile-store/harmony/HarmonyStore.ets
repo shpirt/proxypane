@@ -15,6 +15,7 @@ const KEK_ALIAS = 'proxypane-kek-v1';
 const NONCE_LENGTH = 12;
 const TAG_LENGTH = 16;
 const HUKS_ITEM_NOT_EXIST = 12000011;
+const CRYPTO_GCM_FAILED = 17630001;
 
 function concat(first: Uint8Array, second: Uint8Array): Uint8Array {
   const out = new Uint8Array(first.length + second.length);
@@ -45,18 +46,72 @@ function levelOnly(): huks.HuksOptions {
 // authentication (the Extension has no UI). Only the UI process creates it.
 export class HuksKeyWrapper implements KeyWrapper {
   private readonly aead: Aead;
+  private readonly idPath: string;
 
-  constructor(aead: Aead) {
+  // idPath: a non-secret file in the store root holding the current key's random id.
+  constructor(aead: Aead, idPath: string) {
     this.aead = aead;
+    this.idPath = idPath;
   }
 
-  async ensureKey(): Promise<void> {
-    if (await huks.hasKeyItem(KEK_ALIAS, levelOnly())) {
-      return;
+  async currentKeyId(): Promise<string> {
+    return await this.hasKey() ? this.readId() : '';
+  }
+
+  // Check-then-create: generateKeyItem itself would replace an existing alias, so a key is created
+  // only when hasKeyItem reports none. Only the UI process (single writer) calls this.
+  async ensureKey(): Promise<string> {
+    if (await this.hasKey()) {
+      const id = this.readId();
+      // A key without an id was created just before a crash, or survived a data clear that removed
+      // every secret: nothing usable is sealed under it, so it gets a fresh id.
+      return id !== '' ? id : this.writeNewId();
     }
-    await huks.generateKeyItem(KEK_ALIAS, {
-      properties: keyParams(huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_ENCRYPT | huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_DECRYPT)
+    try {
+      await huks.generateKeyItem(KEK_ALIAS, {
+        properties: keyParams(huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_ENCRYPT | huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_DECRYPT)
+      });
+    } catch (error) {
+      throw new StoreError('keystore_error', `keystore key setup failed (${(error as BusinessError).code})`);
+    }
+    return this.writeNewId();
+  }
+
+  private async hasKey(): Promise<boolean> {
+    try {
+      return await huks.hasKeyItem(KEK_ALIAS, levelOnly());
+    } catch (error) {
+      throw new StoreError('keystore_error', `keystore query failed (${(error as BusinessError).code})`);
+    }
+  }
+
+  private readId(): string {
+    if (!fileIo.accessSync(this.idPath)) {
+      return '';
+    }
+    const id = fileIo.readTextSync(this.idPath).trim();
+    return /^[0-9a-f]{32}$/.test(id) ? id : '';
+  }
+
+  private writeNewId(): string {
+    let id = '';
+    this.aead.random(16).forEach((value: number) => {
+      id += (value < 16 ? '0' : '') + value.toString(16);
     });
+    const directory = this.idPath.substring(0, this.idPath.lastIndexOf('/'));
+    if (!fileIo.accessSync(directory)) {
+      fileIo.mkdirSync(directory, true);
+    }
+    const temporary = `${this.idPath}.tmp`;
+    const file = fileIo.openSync(temporary, fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.WRITE_ONLY);
+    try {
+      fileIo.writeSync(file.fd, id);
+      fileIo.fsyncSync(file.fd);
+    } finally {
+      fileIo.closeSync(file);
+    }
+    fileIo.renameSync(temporary, this.idPath);
+    return id;
   }
 
   async wrap(dataKey: Uint8Array, aad: Uint8Array): Promise<Uint8Array> {
@@ -88,7 +143,7 @@ export class HuksKeyWrapper implements KeyWrapper {
       const result = await huks.finishSession(handle, options);
       handle = -1;
       if (result.outData === undefined) {
-        throw new StoreError('integrity', `keystore ${operation} returned no data`);
+        throw new StoreError('keystore_error', `keystore ${operation} returned no data`);
       }
       return result.outData;
     } catch (error) {
@@ -103,7 +158,9 @@ export class HuksKeyWrapper implements KeyWrapper {
       if (code === HUKS_ITEM_NOT_EXIST || !exists) {
         throw new StoreError('key_unavailable', `keystore key is unavailable for ${operation} (${code})`);
       }
-      throw new StoreError('integrity', `keystore ${operation} failed (${code})`);
+      // HUKS documents no distinct code for a GCM tag mismatch, so any other failure may be transient
+      // (busy keystore, locked CE level). Body tampering is still definite: see FrameworkAead.open.
+      throw new StoreError('keystore_error', `keystore ${operation} failed (${code})`);
     }
   }
 }
@@ -114,12 +171,16 @@ export class FrameworkAead implements Aead {
   }
 
   async seal(key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, plaintext: Uint8Array): Promise<Uint8Array> {
-    const cipher = cryptoFramework.createCipher('AES256|GCM');
-    await cipher.init(cryptoFramework.CryptoMode.ENCRYPT_MODE, await this.symKey(key),
-      this.spec(nonce, aad, new Uint8Array(TAG_LENGTH)));
-    const body = await cipher.update({ data: plaintext });
-    const tag = await cipher.doFinal(null);
-    return concat(body.data, tag.data);
+    try {
+      const cipher = cryptoFramework.createCipher('AES256|GCM');
+      await cipher.init(cryptoFramework.CryptoMode.ENCRYPT_MODE, await this.symKey(key),
+        this.spec(nonce, aad, new Uint8Array(TAG_LENGTH)));
+      const body = await cipher.update({ data: plaintext });
+      const tag = await cipher.doFinal(null);
+      return concat(body.data, tag.data);
+    } catch (error) {
+      throw new StoreError('keystore_error', `body encryption failed (${(error as BusinessError).code})`);
+    }
   }
 
   async open(key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, sealed: Uint8Array): Promise<Uint8Array> {
@@ -134,7 +195,9 @@ export class FrameworkAead implements Aead {
       await cipher.doFinal(null); // Verifies the tag; throws on mismatch.
       return body.data;
     } catch (error) {
-      throw new StoreError('integrity', `body decryption failed (${(error as BusinessError).code})`);
+      const code = (error as BusinessError).code;
+      // 17630001 is the documented failure of an AES-GCM decryption (tag mismatch); anything else may be transient.
+      throw new StoreError(code === CRYPTO_GCM_FAILED ? 'integrity' : 'keystore_error', `body decryption failed (${code})`);
     }
   }
 
@@ -170,7 +233,7 @@ export class SandboxFiles implements StoreFiles {
     this.root = root;
   }
 
-  async read(path: string): Promise<Uint8Array | undefined> {
+  async read(path: string, maxBytes: number): Promise<Uint8Array | undefined> {
     const full = this.resolve(path);
     if (!fileIo.accessSync(full)) {
       return undefined;
@@ -178,6 +241,9 @@ export class SandboxFiles implements StoreFiles {
     const file = fileIo.openSync(full, fileIo.OpenMode.READ_ONLY);
     try {
       const size = fileIo.statSync(file.fd).size;
+      if (size > maxBytes) {
+        throw new StoreError('too_large', 'stored file exceeds its size limit');
+      }
       const buffer = new ArrayBuffer(size);
       let offset = 0;
       while (offset < size) {
@@ -233,7 +299,7 @@ export class SandboxFiles implements StoreFiles {
 
   async list(directory: string): Promise<string[]> {
     const full = this.resolve(directory);
-    return fileIo.accessSync(full) ? fileIo.listFileSync(full).filter((name: string) => !name.includes('.tmp-')) : [];
+    return fileIo.accessSync(full) ? fileIo.listFileSync(full) : [];
   }
 
   private resolve(path: string): string {
@@ -276,14 +342,14 @@ export function coreWorkDirectory(context: common.Context, coreId: string, profi
 export function openProfileStoreAt(root: string): ProfileStore {
   const aead = new FrameworkAead();
   const text = new Utf8();
-  return new ProfileStore(new SandboxFiles(root), new SecretBox(new HuksKeyWrapper(aead), aead, text),
+  return new ProfileStore(new SandboxFiles(root), new SecretBox(new HuksKeyWrapper(aead, `${root}/key-id`), aead, text),
     text, (): number => Date.now(), (length: number): Uint8Array => aead.random(length));
 }
 
 export function openProfileReaderAt(root: string): ProfileReader {
   const aead = new FrameworkAead();
   const text = new Utf8();
-  return new ProfileReader(new SandboxFiles(root), new SecretBox(new HuksKeyWrapper(aead), aead, text), text);
+  return new ProfileReader(new SandboxFiles(root), new SecretBox(new HuksKeyWrapper(aead, `${root}/key-id`), aead, text), text);
 }
 
 // Test probes only: whether the key-encryption key exists.

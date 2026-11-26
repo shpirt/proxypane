@@ -5,7 +5,9 @@ import { Aead, KeyWrapper, StoreError, TextCodec } from './Ports';
 // authenticated data, which binds format, kind, profile and revision, so files cannot be swapped.
 //
 // Layout: "PPS1" | u32 header length (big endian) | header JSON | sealed body.
-// Header: {"v":1,"kind":..,"id":..,"rev":..,"nonce":base64,"key":base64 wrapped data key}.
+// Header: {"v":2,"kind":..,"id":..,"rev":..,"kek":key id,"nonce":base64,"key":base64 wrapped data key}.
+// The key id lets a secret sealed under a lost key fail as key_unavailable without asking the keystore,
+// whose failure codes do not distinguish a wrong key from a transient error.
 
 export type SecretKind = 'body' | 'url';
 
@@ -15,10 +17,11 @@ const KEY_LENGTH = 32;
 const MAX_HEADER = 1024;
 
 class Header {
-  v: number = 1;
+  v: number = 2;
   kind: string = '';
   id: string = '';
   rev: number = 0;
+  kek: string = '';
   nonce: string = '';
   key: string = '';
 }
@@ -39,7 +42,7 @@ export class SecretBox {
   }
 
   async seal(kind: SecretKind, id: string, revision: number, plaintext: Uint8Array): Promise<Uint8Array> {
-    await this.keys.ensureKey();
+    const keyId = await this.keys.ensureKey();
     const aad = this.text.encode(secretAad(kind, id, revision));
     const dataKey = this.aead.random(KEY_LENGTH);
     const nonce = this.aead.random(NONCE_LENGTH);
@@ -49,6 +52,7 @@ export class SecretBox {
       header.kind = kind;
       header.id = id;
       header.rev = revision;
+      header.kek = keyId;
       header.nonce = toBase64(nonce);
       header.key = toBase64(await this.keys.wrap(dataKey, aad));
       const headerBytes = this.text.encode(JSON.stringify(header));
@@ -76,6 +80,10 @@ export class SecretBox {
     if (header.kind !== kind || header.id !== id || header.rev !== revision) {
       throw new StoreError('integrity', 'secret file belongs to another slot');
     }
+    const current = await this.keys.currentKeyId();
+    if (current === '' || current !== header.kek) {
+      throw new StoreError('key_unavailable', 'secret was sealed under a key that is no longer available');
+    }
     const aad = this.text.encode(secretAad(kind, id, revision));
     const dataKey = await this.keys.unwrap(fromBase64(header.key), aad);
     try {
@@ -94,7 +102,7 @@ function parseHeader(text: string): Header {
     throw new StoreError('integrity', 'secret header is not JSON');
   }
   const header = value as Header;
-  if (header === null || typeof header !== 'object' || header.v !== 1 || typeof header.kind !== 'string' ||
+  if (header === null || typeof header !== 'object' || header.v !== 2 || typeof header.kek !== 'string' || typeof header.kind !== 'string' ||
     typeof header.id !== 'string' || typeof header.rev !== 'number' || typeof header.nonce !== 'string' ||
     typeof header.key !== 'string') {
     throw new StoreError('integrity', 'secret header has an unknown format');

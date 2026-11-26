@@ -14,11 +14,11 @@
 ## 验收
 
 - [x] 平台无关存储逻辑与主机故障测试：往返、Extension 只读入口、静态数据中无凭据明文、入口校验（URL、名称、大小、引用、索引）、校验失败与校验器异常不改变当前修订、保留两个修订、崩溃于索引替换前保持旧状态、篡改与换位被拒绝、密钥缺失不回退明文且只对新数据生成新密钥、删除与孤儿清理、写入串行。
-- [x] HarmonyOS 适配：HUKS 密钥加密密钥（CE、不可导出、不覆盖已有别名）、cryptoFramework AES-256-GCM、fileIo 原子写；在探针中以 API 26 编译。
+- [x] HarmonyOS 适配：HUKS 密钥加密密钥（CE 级、不要求认证；HUKS 生成的对称密钥按文档不可导出；只在 `hasKeyItem` 为否时生成——先查后建，`generateKeyItem` 对已有别名的覆盖行为未实测）、cryptoFramework AES-256-GCM、fileIo 原子写；在探针与正式应用中以 API 26 编译。
 - [x] 设备证据：UI 生成的密钥可在 Extension 进程使用；删除密钥与篡改密文时的失败；清除应用数据删除密文（密钥保留）、卸载删除两者；2 MiB 配置在 Extension 解封约 0.2 s（[证据](../evidence/2026-10-12-profile-store.md)）。
 - [x] 锁屏时运行中会话不受影响：正式应用锁屏 140 秒，VPN 与进程保留、解锁后流量正常（[端到端证据](../evidence/2026-10-12-extension-e2e.md)，限 Wi-Fi）。
 - [x] `allowToBackupRestore` 保持 false 并有包配置检查；内核工作目录按配置传入：删除模板备份 Extension 及其 `allowToBackupRestore: true` 配置，`apps/harmony/build.py` 拒绝含备份 Extension 的包（脚本测试与失败对照）；Extension 经 `coreWorkDirectory` 取得 `cores/sing-box/<配置 ID>/`。
-- [ ] 独立复核（公共接口与敏感数据边界）。
+- [x] 独立复核（公共接口与敏感数据边界）：见下方证据表。
 
 ## 证据
 
@@ -33,10 +33,11 @@ python3 tests/profile/run_tests.py --node <DevEco工具目录>/node/bin/node --t
 | HarmonyOS 适配与设备 | `PASS` | [设备证据](../evidence/2026-10-12-profile-store.md)；锁屏 `NOT RUN` |
 | 正式应用接入 | `PASS` | `modules/profile-store` 为本地 HAR；UI 经系统文件选择器导入并以内核派生校验（`checkProfile`），Extension 经 `openProfileReader` 读取被引用的修订；首次端到端运行两次导入与读取成功（[证据](../evidence/2026-10-12-extension-e2e.md)） |
 | 独立复核（正式应用接入的敏感数据边界） | `PASS`（限范围） | 随 M2-002 组装切片复核，固定于 `426ac2d`：profile-store 本地 HAR 注册与 `coreWorkDirectory`、删除备份 Extension 及其配置、`build.py` 的 module.json 检查（脚本测试 `PASS`）、UI/Extension 日志与快照只含元数据与诊断码；无阻断项，非阻断 N2（诊断码含配置键名）见 [M2-002 复核发现](M2-002-session-coordinator.md#独立复核发现426ac2d)。存储逻辑与加密实现（`ProfileStore`、`SecretBox`、`HarmonyStore` 的 HUKS/GCM）不在本次范围，仍为 `NOT RUN` |
+| 独立复核（存储模块全范围） | `PASS`（附条件，已处理） | 复核 `b06015b`：无阻断项，6 项应修。处理在分支 `m2-003-review-fixes`：（1）补充 P01 不变量测试——sweep 保留上一修订、索引保存失败时 update/remove 不删除任何修订；（2）只有确定性的失败才标不可读：秘密记录封装时的密钥 ID，ID 不符即 `key_unavailable`，其它 HUKS/加解密错误记为可重试的 `keystore_error`（文件头格式升为 v2，此前的测试数据须重新导入）；（3）新修订改名后读回并解密核对再校验；（4）上方验收行改为先查后建，覆盖行为未实测；（5）密钥丢失后 URL 不可读时标 `url_unreadable`，新增 `setSubscriptionUrl` 恢复；（6）create 校验来源、内核家族与方言。另按注记：名称拒绝双向控制字符，URL 拒绝反斜杠，remove/sweep 先校验内核 ID，sweep 清除遗留临时文件，读取前按上限检查文件大小，加解密错误统一映射。复核者遗留的 6 个突变与新增检查的 7 个突变均使测试失败，对照组通过；正式应用以固定产物完整构建 `PASS`。密钥 ID 机制已在平板复验 `PASS`（[证据](../evidence/2026-10-13-store-key-id.md)） |
 
 审查：公共接口与敏感数据边界须独立复核（[记录分级](../workflow.md#记录分级)）。
 
 ## 阻塞与下一步
 
 - 阻塞：无。设备实验需要用户先停止其个人 VPN 应用。
-- 下一步第一项动作：完成独立复核（公共接口与敏感数据边界）；导入时被拒绝配置的处理（移除不支持字段需用户确认）归 M3-001。
+- 下一步第一项动作：合并复核修正；导入时被拒绝配置的处理（移除不支持字段需用户确认）归 M3-001。
