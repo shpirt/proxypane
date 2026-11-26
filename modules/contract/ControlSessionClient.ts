@@ -266,7 +266,10 @@ export class ControlSessionClient {
     this.setStatus('connecting');
     try {
       const hello = await this.connectOnce(path, revision);
-      if (this.closed || this.stopIntent || token !== this.opToken) {
+      if (token !== this.opToken) {
+        throw new Error('attach aborted');
+      }
+      if (this.closed || this.stopIntent) {
         await this.dropTransport('attach aborted');
         throw new Error('attach aborted');
       }
@@ -310,7 +313,10 @@ export class ControlSessionClient {
     while (!this.closed && !this.stopIntent && token === this.opToken && Date.now() < until) {
       try {
         const hello = await this.connectOnce(path, revision);
-        if (this.closed || this.stopIntent || token !== this.opToken) {
+        if (token !== this.opToken) {
+          throw new Error('connect aborted');
+        }
+        if (this.closed || this.stopIntent) {
           await this.dropTransport('connect aborted');
           throw new Error('connect aborted');
         }
@@ -379,7 +385,7 @@ export class ControlSessionClient {
     if (revision !== undefined && revision.length > 0) {
       this.revision = revision;
     }
-    this.opToken++;
+    const token = ++this.opToken;
     this.stopIntent = true;
     this.desiredSubscription = undefined;
     this.cancelRetrySleep();
@@ -393,8 +399,14 @@ export class ControlSessionClient {
       this.setStatus('syncing', 'reconnecting for stop');
       try {
         await this.connectOnce(this.endpointPath, this.revision);
+        if (this.closed || token !== this.opToken) {
+          throw new Error('stop aborted');
+        }
         this.setStatus('connected');
       } catch (error) {
+        if (this.closed || token !== this.opToken) {
+          throw error as Error;
+        }
         if (isEndpointGoneError(error as Object)) {
           this.clearSessionIdentity();
           this.setStatus('service_ended', 'endpoint gone');
@@ -483,11 +495,15 @@ export class ControlSessionClient {
       try {
         hello = await this.request('hello', revision);
       } catch (error) {
-        await this.dropTransport('hello failed');
+        if (this.generation === gen) {
+          await this.dropTransport('hello failed');
+        }
         throw error as Error;
       }
       if (!hello.ok || !hello.epoch || hello.rev !== revision || hello.snapshot === undefined) {
-        await this.dropTransport('hello refused');
+        if (this.generation === gen) {
+          await this.dropTransport('hello refused');
+        }
         throw new Error('hello refused: ' + (hello.error ?? 'revision mismatch'));
       }
       if (this.epoch !== hello.epoch) {
@@ -629,11 +645,15 @@ export class ControlSessionClient {
   }
 
   private async tryReconnect(): Promise<void> {
-    if (this.closed || this.stopIntent || this.transport !== undefined) {
+    if (this.closed || this.stopIntent || this.transport !== undefined || this.handshaking) {
       return;
     }
+    const token = this.opToken;
     try {
       await this.connectOnce(this.endpointPath, this.revision);
+      if (token !== this.opToken) {
+        return;
+      }
       if (this.closed || this.stopIntent) {
         await this.dropTransport('reconnect aborted');
         return;
@@ -650,10 +670,17 @@ export class ControlSessionClient {
       if (this.desiredSubscription !== undefined && !this.stopIntent) {
         await this.subscribe(this.desiredSubscription);
       }
+      if (token !== this.opToken) {
+        return;
+      }
+      if (this.closed || this.stopIntent) {
+        await this.dropTransport('reconnect aborted');
+        return;
+      }
       this.backoffMs = this.reconnectMinMs;
       this.setStatus('connected');
     } catch (error) {
-      if (this.closed || this.stopIntent) {
+      if (this.closed || this.stopIntent || token !== this.opToken) {
         return;
       }
       if (this.isCurrentSessionTerminal()) {
@@ -682,6 +709,7 @@ export class ControlSessionClient {
   private dropTransport(reason: string): Promise<void> {
     const transport = this.transport;
     this.transport = undefined;
+    this.handshaking = false;
     this.generation++;
     if (this.pending.size > 0) {
       const pending = this.pending;

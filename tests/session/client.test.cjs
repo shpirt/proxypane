@@ -216,7 +216,7 @@ async function main() {
         }
         // stop times out when mode === 'timeout'.
       }
-    }), {}, { requestTimeoutMs: 35, reconnectMinMs: 20, reconnectMaxMs: 60 });
+    }), {}, { requestTimeoutMs: 35, stopTimeoutMs: 45, reconnectMinMs: 20, reconnectMaxMs: 60 });
 
     await client.attach('/tmp/sock', REV);
     await assert.rejects(client.stop(), /stop timed out; state unknown/);
@@ -227,6 +227,25 @@ async function main() {
     const res = await client.stop();
     assert.equal(res.ended, true);
     assert.equal(client.connectionStatus, 'service_ended');
+
+    // N2: stopTimeoutMs (80 ms) > requestTimeoutMs (20 ms) lets a 35 ms stop reply succeed.
+    const slowClient = new ControlSessionClient(() => new FakeTransport({
+      onSend(tr, data) {
+        const req = JSON.parse(data.trim());
+        if (req.m === 'hello') {
+          setTimeout(() => tr.emitText(encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV, snapshot: snap('session', 'Connected')
+          })), 1);
+        } else if (req.m === 'stop') {
+          setTimeout(() => tr.emitText(encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, snapshot: snap('ending', 'Idle')
+          })), 35);
+        }
+      }
+    }), {}, { requestTimeoutMs: 20, stopTimeoutMs: 80, reconnectMinMs: 20, reconnectMaxMs: 60 });
+    await slowClient.attach('/tmp/sock', REV);
+    const slowStop = await slowClient.stop();
+    assert.equal(slowStop.ended, true);
   }
 
   // 6. Multi-byte UTF-8 split across chunks decodes cleanly.
@@ -428,7 +447,7 @@ async function main() {
     assert.equal(client.connectionStatus, 'syncing');
     await assert.rejects(client.attach('/tmp/sock', REV), /hello timed out/);
     assert.equal(client.connectionStatus, 'syncing');
-    await sleep(60);
+    await sleep(90);
     assert.equal(client.connectionStatus, 'connected');
     await client.close();
   }
@@ -495,7 +514,55 @@ async function main() {
     await client.close();
   }
 
-  // 14. Oversize frame drops connection.
+  // 14. B4: slow in-flight tryReconnect() superseded by attach() must not drop attach()'s transport or clear epoch.
+  {
+    let attempt = 0;
+    let rejectSlowConnect;
+    const transports = [];
+    const client = new ControlSessionClient(() => {
+      const idx = attempt++;
+      const t = new FakeTransport({
+        onConnect() {
+          if (idx === 1) {
+            // In-flight tryReconnect(): hangs until attach() has already connected.
+            return new Promise((_resolve, reject) => { rejectSlowConnect = reject; });
+          }
+        },
+        onSend(tr, data) {
+          const req = JSON.parse(data.trim());
+          if (req.m === 'hello') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV, snapshot: snap('session', 'Connected')
+            })), 1);
+          }
+        }
+      });
+      transports.push(t);
+      return t;
+    }, {}, { requestTimeoutMs: 50, reconnectMinMs: 20, reconnectMaxMs: 60 });
+
+    await client.attach('/tmp/sock', REV);
+    transports[0].emitClose('eof');
+    await sleep(30); // tryReconnect() is now hanging inside transport[1].connect().
+    assert.equal(attempt, 2);
+
+    // User clicks Connect -> attach() supersedes tryReconnect() with transport[2].
+    await client.attach('/tmp/sock', REV);
+    assert.equal(client.connected, true);
+    assert.equal(client.connectionStatus, 'connected');
+    assert.equal(transports[2].closed, false);
+
+    // Superseded tryReconnect() rejects with ECONNREFUSED: must not wipe epoch or close transport[2].
+    rejectSlowConnect(new Error('connect ECONNREFUSED'));
+    await sleep(20);
+    assert.equal(client.connected, true);
+    assert.equal(client.connectionStatus, 'connected');
+    assert.equal(client.currentEpoch, EPOCH1);
+    assert.equal(transports[2].closed, false);
+    await client.close();
+  }
+
+  // 15. Oversize frame drops connection.
   {
     const transports = [];
     const client = new ControlSessionClient(() => {

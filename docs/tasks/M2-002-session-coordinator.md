@@ -310,11 +310,11 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 | Native 桥接与日志环测试 | `PASS` | `log_ring_test`（回绕丢弃计数、游标、UTF-8 截断、URL/JSON/Bearer 脱敏、并发读写）及控制/保护队列回归 |
 | Native 会话主机场景 | `PASS` | 13/13 场景通过；`fake_box.cpp` 注入含凭据日志，`scenarios.cjs` 验证 `sessionLogs` 脱敏与边界校验 |
 | 会话协调与客户端主机测试 | `PASS` | `run_tests.py` 7/7 套件，含新增 `client.test.cjs`（分片 UTF-8、乱序/旧 epoch/未请求回复、EOF 与 `ECONNREFUSED` 区分、`hello` 超时清理、未 `attach` 直接 `stop`、终态重连不重订阅）及 `host.test.cjs` 事件/流量/日志/参数校验 |
-| 失败对照 | `PASS` | `run_mutations.py` 50/50 拒绝（在原 35 项基础上新增 15 项覆盖客户端与服务端事件/协议/握手/重连守卫） |
-| 正式构建与包检查 | `PASS` | `build.py`（固定内核 `337d9750…`）：单内核包检查、module.json 检查与 67 包 SBOM；最终未签名 HAP SHA-256 `c7ca432b8eb2e955755e20597bf6fb8a16468c6c7ab17e552a34aba9f8a3c930` |
+| 失败对照 | `PASS` | `run_mutations.py` 51/51 拒绝（在原 35 项基础上新增 16 项覆盖客户端与服务端事件/协议/握手/重连守卫） |
+| 正式构建与包检查 | `PASS` | `build.py`（固定内核 `337d9750…`）：单内核包检查、module.json 检查与 67 包 SBOM；最终未签名 HAP SHA-256 `bd0c1f103e4732d9a1546309e6ab9ba39b7df990d3617ed15530527025c43ee3` |
 | 本地 CI | `PASS` | `PP_CI_STRICT=1` 下 `scripts/ci.py` 9/9 通过（0 `NOT RUN`） |
 | 隔离 ArkTS 消费构建 | `PASS` | `prepare_compile.py` + `devecocli build --modules entry --build-mode debug` |
-| 独立复核 | `FAIL`（`42f2a88`，3 阻断 B1–B3、10 非阻断 N1–N10）；修正后待复查 | 首轮独立技术审查固定于 `42f2a88`；B1–B3 与 N1–N10 均已在后续提交修正并重跑全量主机/突变/构建检查，待独立复查（设备 `NOT RUN`） |
+| 独立复核 | `FAIL`（`42f2a88` 发现 B1–B3、N1–N10；`31e0513` 复查全部关闭，另发现 B4 与 N11）；修正后待复查 | 首轮独立技术审查固定于 `42f2a88`；`31e0513` 复查关闭全部 B1–B3 与 N1–N10，另发现 `tryReconnect()` 缺 `opToken` 归属守卫（B4）与测试超时（N11）。B4 与 N11 已在后续提交修正并补全用例与 51/51 对照，待最终复查（设备 `NOT RUN`） |
 
 ### 独立复核发现（`42f2a88`）
 
@@ -325,7 +325,7 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 
 ### 复核修正（待复查）
 
-- 已全部修正 B1–B3 与 N1–N10：增加 `handshaking` 隔离、`lastSnapshotEpoch` 归属、`opToken` 与可取消 `retryTimer`、`stopTimeoutMs`（11 s）、严格 UTF-8 解码、`ExtensionHost.isEnding()` 与 `trafficGen`、`LocalSocket` `error` 监听、`Index.ets` `attach()` 严格分支与日志游标重置、`log_ring.cpp` 规则与 ≤ 512 字节截断，并补充全部回归测试与 50/50 失败对照；全部构建与主机检查已重跑通过。
+- 已全部修正 B1–B3、N1–N10，以及 `31e0513` 复查发现的 B4（`tryReconnect()` 追踪 `opToken` 与 `handshaking` 守卫、`dropTransport` 仅在归属有效时释放、`dropTransport` 复位 `handshaking`）与 N11（`client.test.cjs` #5 显式传入 `stopTimeoutMs: 45` 并补测 `stopTimeoutMs > requestTimeoutMs`）；全部构建、51/51 失败对照与主机检查已重跑通过。
 
 ### 限制
 
