@@ -24,6 +24,12 @@ def main():
                         str(tests.parent / "session/protection_queue.cpp"),
                         str(tests / "protection_queue_test.cpp"), "-o", str(executable)], check=True)
         subprocess.run([str(executable)], check=True, timeout=15)
+        executable = Path(temporary) / "log_ring_test"
+        subprocess.run([args.cxx, "-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror",
+                        "-I", str(tests.parent), "-I", str(tests.parent / "session"),
+                        str(tests.parent / "session/log_ring.cpp"),
+                        str(tests / "log_ring_test.cpp"), "-o", str(executable)], check=True)
+        subprocess.run([str(executable)], check=True, timeout=15)
 
 
 if __name__ == "__main__":

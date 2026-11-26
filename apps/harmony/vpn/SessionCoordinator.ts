@@ -29,6 +29,8 @@ export class SessionCoordinator {
   private stopping: Promise<SessionSnapshot> | undefined;
 
   private startTimer: number | undefined;
+  private observer: ((snapshot: SessionSnapshot) => void) | undefined;
+  private lastNotifiedKey: string = '';
 
   constructor(private readonly driver: SessionDriver, private readonly startTimeoutMs: number = 10000,
     private readonly stopTimeoutMs: number = 10000) {
@@ -37,6 +39,26 @@ export class SessionCoordinator {
     }
     if (!Number.isInteger(stopTimeoutMs) || stopTimeoutMs < 1 || stopTimeoutMs > 2147483647) {
       throw new Error('invalid_stop_timeout');
+    }
+  }
+
+  setObserver(observer: ((snapshot: SessionSnapshot) => void) | undefined): void {
+    this.observer = observer;
+  }
+
+  private notify(): void {
+    const snap = this.snapshot();
+    const key = `${snap.operationId}|${snap.state}|${snap.error}`;
+    if (key === this.lastNotifiedKey) {
+      return;
+    }
+    this.lastNotifiedKey = key;
+    if (this.observer !== undefined) {
+      try {
+        this.observer(snap);
+      } catch (_error) {
+        // Observer errors must never disrupt lifecycle transitions.
+      }
     }
   }
 
@@ -75,6 +97,7 @@ export class SessionCoordinator {
     this.operation = operation;
     this.state = 'Starting';
     this.error = 'none';
+    this.notify();
     this.startTimer = setTimeout(() => {
       if (this.operation === operation && this.state === 'Starting') {
         this.error = 'start_timeout';
@@ -89,6 +112,7 @@ export class SessionCoordinator {
         }
         if (!operation.cancelled) {
           this.state = 'Connected';
+          this.notify();
         }
       } catch (_error) {
         if (!operation.cancelled) {
@@ -120,10 +144,12 @@ export class SessionCoordinator {
     }
     this.clearStartTimer();
     this.state = 'Stopping';
+    this.notify();
     const previousError = this.error;
     this.stopping = new Promise<SessionSnapshot>((resolve) => {
       const timer = setTimeout(() => {
         this.error = 'stop_timeout';
+        this.notify();
         resolve(this.snapshot());
       }, this.stopTimeoutMs);
       // Keep joining acquisition and cleanup even after the caller's deadline.
@@ -138,6 +164,7 @@ export class SessionCoordinator {
         }
         clearTimeout(timer);
         this.stopping = undefined;
+        this.notify();
         resolve(this.snapshot());
       });
     });

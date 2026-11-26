@@ -23,7 +23,7 @@
 - [x] 资源驱动的获取/保护/逆序清理、HarmonyOS 平台封装及主机故障测试；隔离 ArkTS 消费构建。
 - [x] Native 会话所有者：每进程一次会话、保护派发与回调排空、环境退出不关闭已交出副本、终态后结束 Extension；主机与隔离 ArkTS 构建验证（独立复核与真机见下方切片）。
 - [x] sing-box 配置派生、真实 TUN 启停与资源释放的真机验证（[首次端到端运行](../evidence/2026-10-12-extension-e2e.md)；故障路径见下方切片的 NOT RUN 项）。
-- [ ] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁（已完成：hello 修订号、epoch、幂等 start/stop、拉取快照；未完成：订阅与状态事件、流量采样、日志游标、客户端超时后的恢复）。
+- [ ] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁（已完成：hello 修订号、epoch、幂等 start/stop、拉取快照、订阅/退订、合并 `state` 事件、1 Hz `traffic` 采样、Native 脱敏日志环形缓冲与游标拉取、`ControlSessionClient` 传输丢弃/退避重连/自动重订阅/`attach`/停止优先，独立复核 `PASS`（`dbe7cda`）；未完成：本切片的真机验证）。
 - [ ] C1–C4、C10 的设备与故障回归，逐项记录实际范围。
 
 ## 证据
@@ -289,9 +289,52 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 - `local` DNS 仍拒绝：其普通查询经受保护拨号器，但本地区域名称走只按接口绑定的 mDNS 传输；接口绑定在本平台的 TCP 上可绕过 VPN（见“接口绑定实验”），UDP/组播尚未验证。
 - `include_package` 在正式应用中未上设备；探针曾以 `trustedApplications` 限定实验包。
 
+## 控制协议 v2 事件、流量、日志与客户端恢复切片
+
+基线 `62e7860`（`main`）。约定只在[架构](../architecture.md#配置派生与-extension-组装)维护，此处只记录实现与验证。
+
+- Native 脱敏日志环（`native/bridge/session/log_ring.*`）：容量 256 条、单调序号，入口剥离控制字符、脱敏 URL 用户信息/查询串及常见凭据键值对（含 JSON 引号键与 `Authorization: Bearer/Basic/Digest`），按 UTF-8 边界截断至 512 字节；经 `SessionOwner` 与 `sessionLogs(afterSeq, limit)` 暴露给 Extension。
+- 契约与客户端（`modules/contract/`）：扩展 `ControlProtocol.ts`（`subscribe`/`unsubscribe`/`logs`、`ControlEvent`、`TrafficSnapshot`、`LogPage`、`parseEvent`、`parseServerMessage`、`parseLogPageJson`）；新增平台无关 `ControlTransport.ts` 与 `ControlSessionClient.ts`（字节级换行分帧、拒绝未请求回复/旧 epoch/乱序事件、超时丢弃旧传输并退避重连与自动重订阅、EOF 进入 `syncing` 仅在端点拒绝/不存在时判定 `service_ended`、`attach` 既有会话与 `stop` 优先）。
+- 服务端与 UI（`apps/harmony/vpn/`、`entry/`）：`SessionCoordinator` 与 `ExtensionSession` 增加 `setObserver`；`ExtensionHost` 支持 `subscribe`/`unsubscribe`/`logs`、微任务合并 `state` 事件、链式 1 Hz `traffic` 采样（`BigInt` 差值与速率，离开 `Connected` 或无订阅者立即停止定时器）；`HarmonyExtensionAssembly.ets` 接入 `statistics.getIfaceRxBytes/TxBytes('vpn-tun')` 与 `sessionLogs`；`Index.ets` 与 `LocalSocketTransport.ets` 替代轮询 `ControlClient.ets`，支持启动前 `attach` 既有会话（解决前轮复核 N3）与日志拉取展示。
+
+```sh
+python3 native/bridge/tests/run_tests.py
+python3 native/bridge/tests/run_session_tests.py --node <Node> --tsc <tsc.js>
+python3 tests/session/run_tests.py --node <Node> --tsc <tsc.js>
+python3 tests/session/run_mutations.py --node <Node> --tsc <tsc.js>
+python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目录> --module-cache <固定模块缓存>
+```
+
+| 检查 | 结果 | 范围 |
+| --- | --- | --- |
+| Native 桥接与日志环测试 | `PASS` | `log_ring_test`（回绕丢弃计数、游标、UTF-8 截断、URL/JSON/Bearer 脱敏、并发读写）及控制/保护队列回归 |
+| Native 会话主机场景 | `PASS` | 13/13 场景通过；`fake_box.cpp` 注入含凭据日志，`scenarios.cjs` 验证 `sessionLogs` 脱敏与边界校验 |
+| 会话协调与客户端主机测试 | `PASS` | `run_tests.py` 7/7 套件，含新增 `client.test.cjs`（分片 UTF-8、乱序/旧 epoch/未请求回复、EOF 与 `ECONNREFUSED` 区分、`hello` 超时清理、未 `attach` 直接 `stop`、终态重连不重订阅）及 `host.test.cjs` 事件/流量/日志/参数校验 |
+| 失败对照 | `PASS` | `run_mutations.py` 51/51 拒绝（在原 35 项基础上新增 16 项覆盖客户端与服务端事件/协议/握手/重连守卫） |
+| 正式构建与包检查 | `PASS` | `build.py`（固定内核 `337d9750…`）：单内核包检查、module.json 检查与 67 包 SBOM；最终未签名 HAP SHA-256 `bd0c1f103e4732d9a1546309e6ab9ba39b7df990d3617ed15530527025c43ee3` |
+| 本地 CI | `PASS` | `PP_CI_STRICT=1` 下 `scripts/ci.py` 9/9 通过（0 `NOT RUN`） |
+| 隔离 ArkTS 消费构建 | `PASS` | `prepare_compile.py` + `devecocli build --modules entry --build-mode debug` |
+| 独立复核 | `PASS`（终审 `dbe7cda`；首轮 `42f2a88` 为 `FAIL`，`31e0513` 关闭 B1–B3 与 N1–N10 并发现 B4/N11，`dbe7cda` 全部关闭） | 首轮独立技术审查固定于 `42f2a88`；`31e0513` 复查关闭全部 B1–B3 与 N1–N10，另发现 `tryReconnect()` 缺 `opToken` 归属守卫（B4）与测试超时（N11）。B4 与 N11 在 `dbe7cda` 修正后，最终只读复查（核对 `31e0513..dbe7cda` 差异、51 项突变锚点唯一性及 `scripts/check.py`）结论为 `PASS`；主机测试与构建由实现侧在 `dbe7cda` 运行并通过，真机回归仍为 `NOT RUN` |
+
+### 独立复核发现（`42f2a88`）
+
+- **B1 阻断**：`ControlSessionClient.connectOnce()` 在 `hello` 完成前即挂载 `this.transport`，`onClose`/帧错误未区分握手阶段而进入 `handleConnectionLoss()`，泄漏后台重连定时器并与 `connectWithRetry()` 竞态；`service_ended` 未清空 `epoch`/快照归属，第二会话在 `hello` 失败时可能误用上一会话的终态快照。
+- **B2 阻断**：`connectWithRetry()` 的休眠定时器不可取消且未检查 `stopIntent`，在 `stop()` 期间醒来会调用 `dropTransport` 中断在途 `stop` 请求或覆盖状态。
+- **B3 阻断**：`Index.ets` `connectVpn()` 使用 `.catch(() => undefined)` 吞掉非端点消失类 `attach()` 错误且未拦截 `phase === 'ending'`，可能在旧会话状态未知或仍在结束时直接拉起新 Extension；`attach()` 在 `syncing` 失败时也未恢复 `syncing` 重连。
+- **N1–N10 非阻断**：`tryReconnect` 中 `subscribe` 失败未丢弃传输、`stop` 默认 3 s 超时短于服务端 10 s、`attach`/`stop`/选项边界校验、`ExtensionHost` 宏任务退出窗口与在途 `sample()` 重复计数、`LogRing` 多 `@` URL/下划线前缀键/转义引号与截断严格 ≤ 512 字节、`decodeUtf8` 严格校验、`LocalSocket` 订阅 `error` 事件、服务结束后重置日志游标、补充对应测试与文档同步。
+
+### 复核修正（已复查）
+
+- 已全部修正 B1–B3、N1–N10，以及 `31e0513` 复查发现的 B4（`tryReconnect()` 追踪 `opToken` 与 `handshaking` 守卫、`dropTransport` 仅在归属有效时释放、`dropTransport` 复位 `handshaking`）与 N11（`client.test.cjs` #5 显式传入 `stopTimeoutMs: 45` 并补测 `stopTimeoutMs > requestTimeoutMs`）；全部构建、51/51 失败对照与主机检查已重跑通过，最终只读复查（`dbe7cda`）结论为 `PASS`。
+
+### 限制
+
+- 主机测试使用 `FakeTransport` 与 `FakeEndpoint`；ArkTS `LocalSocket` 真实连接/超时/断线行为与 `statistics.getIfaceRxBytes/TxBytes('vpn-tun')` 在设备上的可用性待真机回归验证。
+- 日志脱敏基于固定规则与关键词匹配，不能替代不在源头打印敏感字段的约束。
+
 ## 限制与下一步
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
-- 下一步：平台应用名单切片与第二轮接口绑定实验已合并；接下来补齐控制协议 v2 的订阅与状态事件、流量采样、日志游标及客户端恢复，并做 IPv6（蜂窝）、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。
-- 记入 M3（不在本任务）：导入时对不支持字段提供“移除并继续”的确认（含 `clash_api` 与绑定选项）、复核 N2（诊断码含配置键名）与 N3（UI 先显示既有会话）、应用名称仍为模板 `label`。
+- 下一步：开展控制协议 v2 现场行为（事件订阅、流量采样、日志游标与重连/恢复）及 IPv6、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。
+- 记入 M3（不在本任务）：导入时对不支持字段提供“移除并继续”的确认（含 `clash_api` 与绑定选项）、复核 N2（诊断码含配置键名）、应用名称仍为模板 `label`。

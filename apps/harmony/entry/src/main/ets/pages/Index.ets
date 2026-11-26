@@ -4,11 +4,13 @@ import { fileIo, picker } from '@kit.CoreFileKit';
 import { http, vpnExtension } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import bridge from 'libproxypane.so';
-import { CONTROL_SOCKET, ControlResponse, ServiceSnapshot } from '@proxypane/contract';
+import {
+  ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, LogEntry, ServiceSnapshot, TrafficSnapshot
+} from '@proxypane/contract';
 import { checkProfile, CORE_DIALECT, CORE_FAMILY, MAX_CONFIG_BYTES, ProfileCheck } from '@proxypane/vpn';
 import { formatProfileRef, NewProfile, ProfileMeta, ProfileStore, ValidationResult } from '@proxypane/profile-store';
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
-import { ControlClient } from '../control/ControlClient';
+import { LocalSocketTransport } from '../control/LocalSocketTransport';
 import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
 
 interface CoreInfo {
@@ -21,7 +23,8 @@ interface CoreInfo {
 
 const STATUS_TAG = 'PPStatus';
 const CONNECT_DEADLINE_MS = 10000;
-const POLL_MS = 1000;
+const LOG_PULL_LIMIT = 20;
+const MAX_DISPLAY_LOGS = 30;
 
 // Validates the bridge's bounded JSON; anything unexpected is shown as unknown, never as a core.
 function readCoreInfo(): string {
@@ -73,8 +76,9 @@ function profileName(uri: string): string {
 }
 
 /** Minimal M2 page: import one profile from a file into the store (the UI is the only writer),
- * start and stop over the control channel, and show the Extension's authoritative snapshot.
- * The full UI is M3. Status lines are mirrored to hilog (tag PPStatus) without secrets.
+ * attach/start/stop over the control channel v2, subscribe to state & traffic events, pull
+ * sanitized logs, and show the Extension's authoritative snapshot. Status lines are mirrored to
+ * hilog (tag PPStatus) without secrets.
  */
 @Entry
 @Component
@@ -82,7 +86,9 @@ struct Index {
   @State coreText: string = readCoreInfo();
   @State profileText: string = 'Profile: loading';
   @State serviceText: string = 'Service: not connected';
+  @State trafficText: string = 'Traffic: idle';
   @State messageText: string = '';
+  @State logsText: string = 'Logs: none';
   @State probeUrl: string = 'https://1.1.1.1/cdn-cgi/trace';
   @State probeText: string = '';
   @State busy: boolean = false;
@@ -90,9 +96,19 @@ struct Index {
   private store: ProfileStore | undefined = undefined;
   private profile: ProfileMeta | undefined = undefined;
   private self: SelfInfo | undefined = undefined;
-  private client: ControlClient = new ControlClient((reason: string) => this.onControlClosed(reason));
+  private client: ControlSessionClient = new ControlSessionClient(
+    (): LocalSocketTransport => new LocalSocketTransport(),
+    {
+      onStatus: (status: ConnectionStatus, detail?: string): void => this.onStatusChanged(status, detail),
+      onSnapshot: (snapshot: ServiceSnapshot): void => this.onSnapshotUpdated(snapshot),
+      onTraffic: (traffic: TrafficSnapshot): void => this.onTrafficUpdated(traffic),
+      onServiceEnded: (abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void =>
+        this.onServiceEnded(abnormal, lastSnapshot)
+    }
+  );
   private lastSnapshot: ServiceSnapshot | undefined = undefined;
-  private pollTimer: number = -1;
+  private logCursor: number = 0;
+  private logLines: string[] = [];
 
   aboutToAppear(): void {
     try {
@@ -104,11 +120,11 @@ struct Index {
       return;
     }
     this.refreshProfile();
+    this.run(() => this.attachExisting());
   }
 
   aboutToDisappear(): void {
-    this.stopPolling();
-    this.client.close();
+    this.client.close().catch(() => {});
   }
 
   /** logText replaces text in hilog when the UI line holds data the log must not (addresses). */
@@ -117,12 +133,63 @@ struct Index {
       this.profileText = text;
     } else if (kind === 'service') {
       this.serviceText = text;
+    } else if (kind === 'traffic') {
+      this.trafficText = text;
+    } else if (kind === 'logs') {
+      this.logsText = text;
     } else if (kind === 'probe') {
       this.probeText = text;
     } else {
       this.messageText = text;
     }
     hilog.info(0x0000, STATUS_TAG, '%{public}s: %{public}s', kind, logText ?? text);
+  }
+
+  private onStatusChanged(status: ConnectionStatus, detail?: string): void {
+    if (status === 'syncing') {
+      this.show('service', `Service: syncing (${detail ?? 'reconnecting'}); last ${describe(this.lastSnapshot)}`);
+    }
+  }
+
+  private onSnapshotUpdated(snapshot: ServiceSnapshot): void {
+    const prev = describe(this.lastSnapshot);
+    this.lastSnapshot = snapshot;
+    const next = describe(snapshot);
+    if (next !== prev) {
+      this.show('service', `Service: ${next}`);
+    }
+  }
+
+  private onTrafficUpdated(traffic: TrafficSnapshot): void {
+    if (!traffic.available) {
+      this.trafficText = `Traffic: unavailable (uptime ${Math.floor(traffic.uptimeMs / 1000)}s)`;
+      return;
+    }
+    this.trafficText = `Traffic: rx=${traffic.rxBytes}B (${traffic.rxRateBps} B/s) ` +
+      `tx=${traffic.txBytes}B (${traffic.txRateBps} B/s) uptime=${Math.floor(traffic.uptimeMs / 1000)}s`;
+  }
+
+  private onServiceEnded(abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void {
+    this.trafficText = 'Traffic: idle';
+    this.logCursor = 0;
+    this.logLines = [];
+    this.logsText = 'Logs: none';
+    if (abnormal) {
+      this.show('service', `Service: ended unexpectedly (last ${describe(lastSnapshot)})`);
+    } else {
+      this.show('service', `Service: ended (last ${describe(lastSnapshot)})`);
+    }
+  }
+
+  private async attachExisting(): Promise<void> {
+    const self = this.self;
+    if (self === undefined) {
+      return;
+    }
+    const existing = await this.client.attach(this.endpoint(), self.revision);
+    if (existing !== undefined && existing.phase !== 'ending') {
+      await this.client.subscribe({ state: true, traffic: true });
+    }
   }
 
   private async refreshProfile(): Promise<void> {
@@ -193,20 +260,58 @@ struct Index {
       this.show('message', 'Import a profile first');
       return;
     }
-    if (this.client.connected) {
-      this.show('message', 'Already connected to the service');
+    if (!this.client.connected) {
+      let existing: ServiceSnapshot | undefined;
+      try {
+        existing = await this.client.attach(this.endpoint(), self.revision);
+      } catch (_error) {
+        this.show('service', 'Service: previous session status unknown; use Disconnect to stop');
+        return;
+      }
+      if (existing !== undefined) {
+        if (existing.phase === 'session') {
+          await this.client.subscribe({ state: true, traffic: true });
+          this.show('message', 'Attached to running session');
+          return;
+        }
+        if (existing.phase === 'ending') {
+          this.show('message', 'Previous session is still ending; wait and retry');
+          return;
+        }
+        // existing.phase === 'waiting': start directly on the open waiting Extension.
+        this.logCursor = 0;
+        this.logLines = [];
+        this.logsText = 'Logs: none';
+        const op = util.generateRandomUUID(true).toLowerCase();
+        await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
+        await this.client.subscribe({ state: true, traffic: true });
+        return;
+      }
+    } else if (this.lastSnapshot !== undefined) {
+      if (this.lastSnapshot.phase === 'session') {
+        this.show('message', 'Session already active');
+        return;
+      }
+      if (this.lastSnapshot.phase === 'ending') {
+        this.show('message', 'Previous session is still ending; wait and retry');
+        return;
+      }
+      const op = util.generateRandomUUID(true).toLowerCase();
+      await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
+      await this.client.subscribe({ state: true, traffic: true });
       return;
     }
+    this.logCursor = 0;
+    this.logLines = [];
+    this.logsText = 'Logs: none';
     const want: Want = { bundleName: self.bundleName, abilityName: VPN_ABILITY };
     this.show('service', 'Service: starting (authorization may be requested)');
     // The first start shows the system authorization dialog; the Extension then waits for start.
     await vpnExtension.startVpnExtensionAbility(want);
     await this.client.connectWithRetry(this.endpoint(), self.revision, CONNECT_DEADLINE_MS);
     const op = util.generateRandomUUID(true).toLowerCase();
-    const response = await this.client.request('start', undefined,
-      { op: op, profileRef: formatProfileRef(meta.id, meta.current.rev) });
-    this.record(response, 'start');
-    this.startPolling();
+    await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
+    await this.client.subscribe({ state: true, traffic: true });
   }
 
   private async disconnectVpn(): Promise<void> {
@@ -214,64 +319,36 @@ struct Index {
     if (self === undefined) {
       return;
     }
-    if (!this.client.connected) {
-      // Never start a service to stop it: only reconnect to an existing endpoint.
-      try {
-        await this.client.connect(this.endpoint(), self.revision);
-      } catch (error) {
-        this.show('service', 'Service: not reachable (ended, or not started)');
-        return;
-      }
-    }
     this.show('service', 'Service: stopping');
-    const response = await this.client.request('stop');
-    this.record(response, 'stop');
-  }
-
-  private record(response: ControlResponse, action: string): void {
-    if (response.snapshot !== undefined) {
-      this.lastSnapshot = response.snapshot;
+    try {
+      const result = await this.client.stop(this.endpoint(), self.revision);
+      if (result.ended) {
+        this.show('service', `Service: ended (last ${describe(result.snapshot)})`);
+      } else {
+        this.show('service', `Service: ${describe(result.snapshot)}`);
+      }
+    } catch (error) {
+      this.show('service', `Service: stop state unknown (${(error as Error)?.message ?? 'error'})`);
     }
-    const outcome = response.ok ? '' : ` (${action} refused: ${response.error ?? 'unknown'})`;
-    this.show('service', `Service: ${describe(this.lastSnapshot)}${outcome}`);
   }
 
-  private startPolling(): void {
-    if (this.pollTimer !== -1) {
+  private async pullLogs(): Promise<void> {
+    if (!this.client.connected) {
+      this.show('message', 'Not connected to service');
       return;
     }
-    this.pollTimer = setInterval(() => {
-      if (!this.client.connected) {
-        this.stopPolling();
-        return;
-      }
-      this.client.request('snapshot').then((response: ControlResponse) => {
-        if (response.snapshot !== undefined && describe(response.snapshot) !== describe(this.lastSnapshot)) {
-          this.record(response, 'snapshot');
-        }
-      }, () => {
-        // A timed-out snapshot leaves the state unknown; the next poll or EOF decides.
-      });
-    }, POLL_MS);
-  }
-
-  private stopPolling(): void {
-    if (this.pollTimer !== -1) {
-      clearInterval(this.pollTimer);
-      this.pollTimer = -1;
+    const page = await this.client.pullLogs(this.logCursor, LOG_PULL_LIMIT);
+    this.logCursor = page.nextSeq;
+    if (page.dropped > 0) {
+      this.logLines.push(`[dropped ${page.dropped} earlier entries]`);
     }
-  }
-
-  private onControlClosed(reason: string): void {
-    this.stopPolling();
-    const last = this.lastSnapshot;
-    if (last !== undefined && last.phase === 'ending' &&
-      (last.session.state === 'Idle' || last.session.state === 'Failed')) {
-      this.show('service', `Service: ended (last ${describe(last)})`);
-    } else {
-      // EOF alone is not proof the service died (ADR 0007, item 6).
-      this.show('service', `Service: connection lost (${reason}); state unknown, last ${describe(last)}`);
+    page.entries.forEach((entry: LogEntry) => {
+      this.logLines.push(`#${entry.seq} [${entry.level}] ${entry.text}`);
+    });
+    if (this.logLines.length > MAX_DISPLAY_LOGS) {
+      this.logLines = this.logLines.slice(this.logLines.length - MAX_DISPLAY_LOGS);
     }
+    this.logsText = this.logLines.length === 0 ? 'Logs: none' : this.logLines.join('\n');
   }
 
   private async probe(): Promise<void> {
@@ -312,7 +389,7 @@ struct Index {
   }
 
   build() {
-    Column({ space: 12 }) {
+    Column({ space: 10 }) {
       Text('ProxyPane')
         .fontSize($r('app.float.page_text_font_size'))
         .fontWeight(FontWeight.Bold)
@@ -322,8 +399,10 @@ struct Index {
       Row({ space: 12 }) {
         Button('Connect').id('connect-btn').onClick(() => this.run(() => this.connectVpn()))
         Button('Disconnect').id('disconnect-btn').onClick(() => this.run(() => this.disconnectVpn()))
+        Button('Pull logs').id('logs-btn').onClick(() => this.run(() => this.pullLogs()))
       }
       Text(this.serviceText).id('service-text').fontSize(14)
+      Text(this.trafficText).id('traffic-text').fontSize(12)
       Text(this.messageText).id('message-text').fontSize(12)
       TextInput({ text: this.probeUrl }).id('probe-url').width('90%')
         .onChange((value: string) => {
@@ -331,6 +410,7 @@ struct Index {
         })
       Button('Fetch').id('probe-btn').onClick(() => this.run(() => this.probe()))
       Text(this.probeText).id('probe-text').fontSize(12)
+      Text(this.logsText).id('logs-text').fontSize(11).maxLines(8)
     }
     .height('100%')
     .width('100%')

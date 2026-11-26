@@ -28,6 +28,7 @@ add_library(proxypane SHARED
     ${BRIDGE}/napi_init.cpp
     ${BRIDGE}/control/control_server.cpp
     ${BRIDGE}/control/control_server_engine.cpp
+    ${BRIDGE}/session/log_ring.cpp
     ${BRIDGE}/session/protection_queue.cpp
     ${BRIDGE}/session/session_owner.cpp
     ${BRIDGE}/session/session_napi.cpp

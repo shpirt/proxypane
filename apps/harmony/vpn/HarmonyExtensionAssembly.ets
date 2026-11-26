@@ -1,9 +1,13 @@
-import { VpnExtensionContext, vpnExtension } from '@kit.NetworkKit';
+import { statistics, VpnExtensionContext, vpnExtension } from '@kit.NetworkKit';
 import { process, util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { CONTROL_SOCKET, TunnelPlan, TunnelResource } from '@proxypane/contract';
+import {
+  CONTROL_SOCKET, LogPage, parseLogPageJson, TunnelPlan, TunnelResource
+} from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
-import { ControlEndpoint, ExtensionHost, SessionFactory } from './ExtensionHost';
+import {
+  ControlEndpoint, ExtensionHost, LogSource, SessionFactory, TrafficCounters, TrafficSampler
+} from './ExtensionHost';
 import { HarmonyExtensionExit } from './HarmonyExtensionExit';
 import { HarmonyTunnel } from './HarmonyTunnel';
 import { toVpnConfig } from './HarmonyVpnConfig';
@@ -27,6 +31,10 @@ export interface NativeControlBinding {
   controlServerStop(): Promise<string>;
 }
 
+export interface NativeLogBinding {
+  sessionLogs(afterSeq: number, limit: number): string;
+}
+
 /** The profile store's Extension entry: one immutable revision and its core working directory. */
 export interface ProfileAccess extends ProfileSource, CoreDirectories {}
 
@@ -38,7 +46,38 @@ export interface AssemblyInput {
   revision: string;
   control: NativeControlBinding;
   session: NativeSessionBinding;
+  logs: NativeLogBinding;
   profiles: ProfileAccess;
+}
+
+class HarmonyTrafficSampler implements TrafficSampler {
+  async sample(): Promise<TrafficCounters | undefined> {
+    try {
+      const rx = await statistics.getIfaceRxBytes('vpn-tun');
+      const tx = await statistics.getIfaceTxBytes('vpn-tun');
+      if (!Number.isFinite(rx) || !Number.isFinite(tx) || rx < 0 || tx < 0) {
+        return undefined;
+      }
+      return {
+        rxBytes: String(Math.floor(rx)),
+        txBytes: String(Math.floor(tx))
+      };
+    } catch (_error) {
+      return undefined;
+    }
+  }
+}
+
+class NativeLogSource implements LogSource {
+  private readonly binding: NativeLogBinding;
+
+  constructor(binding: NativeLogBinding) {
+    this.binding = binding;
+  }
+
+  pull(afterSeq: number, limit: number): LogPage {
+    return parseLogPageJson(this.binding.sessionLogs(afterSeq, limit));
+  }
 }
 
 class NativeEndpoint implements ControlEndpoint {
@@ -100,7 +139,8 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
     { epoch: epoch, revision: input.revision, idleMs: IDLE_MS, flushMs: FLUSH_MS },
     (message: string): void => {
       hilog.info(DOMAIN, TAG, '%{public}s', message);
-    });
+    },
+    { traffic: new HarmonyTrafficSampler(), logs: new NativeLogSource(input.logs) });
   host.open();
   hilog.info(DOMAIN, TAG, 'control endpoint open pid=%{public}d', process.pid);
   return host;

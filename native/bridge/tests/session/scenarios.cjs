@@ -52,6 +52,17 @@ const scenarios = {
     await start((id, fd) => { delivered.push(fd); settleNow(id); });
     assert.equal(snapshot().phase, 'running');
     assert.throws(() => start(settleNow), refused('process_session_used'));
+    const logs1 = JSON.parse(bridge.sessionLogs(0, 10));
+    assert.equal(logs1.version, 1);
+    assert.equal(logs1.entries.length, 2);
+    assert(!logs1.entries[0].text.includes('secret123'));
+    assert(logs1.entries[0].text.includes('password=***'));
+    assert(!logs1.entries[1].text.includes('u:p@'));
+    assert(!logs1.entries[1].text.includes('token=abc'));
+    const logs2 = JSON.parse(bridge.sessionLogs(logs1.nextSeq, 10));
+    assert.equal(logs2.entries.length, 0);
+    assert.throws(() => bridge.sessionLogs(-1, 10), refused('invalid_argument'));
+    assert.throws(() => bridge.sessionLogs(0, 65), refused('invalid_argument'));
     const file = socketStandIn();
     assert.equal(await dialResult(fake.dial(file)), 0);
     assert.equal(delivered.length, 1);

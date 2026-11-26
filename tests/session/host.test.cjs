@@ -3,7 +3,7 @@
 // and ProfilePreparation with a fake platform tunnel and native binding.
 const assert = require('node:assert/strict');
 const { load } = require('./resolve.cjs');
-const { CONTROL_PROTOCOL, parseResponse } = require('@proxypane/contract');
+const { CONTROL_PROTOCOL, parseLogPageJson, parseResponse, parseServerMessage } = require('@proxypane/contract');
 const { ExtensionHost } = load('ExtensionHost.js');
 const { ExtensionSession } = load('ExtensionSession.js');
 const { ResourceSessionDriver } = load('ResourceSessionDriver.js');
@@ -23,9 +23,22 @@ function deferred() {
 }
 
 class FakeEndpoint {
-  constructor() { this.events = []; this.sent = []; this.onEvent = undefined; this.autoClose = true; this.failOpen = false; }
+  constructor() {
+    this.events = []; this.sent = []; this.pushed = []; this.onEvent = undefined;
+    this.autoClose = true; this.failOpen = false; this.failClients = new Set();
+  }
   open(onEvent) { if (this.failOpen) throw new Error('bind'); this.onEvent = onEvent; this.events.push('open'); }
-  send(client, frame) { this.sent.push({ client, response: parseResponse(frame) }); this.events.push(`send:${client}`); return true; }
+  send(client, frame) {
+    if (this.failClients.has(client)) return false;
+    const msg = parseServerMessage(frame);
+    if (msg.kind === 'response') {
+      this.sent.push({ client, response: msg.response });
+    } else {
+      this.pushed.push({ client, event: msg.event });
+    }
+    this.events.push(`send:${client}`);
+    return true;
+  }
   close(client, reason) {
     this.events.push(`close:${client}:${reason}`);
     if (this.autoClose) setTimeout(() => this.onEvent('closed', client, reason), 1);
@@ -204,6 +217,8 @@ async function main() {
   }
   assert.throws(() => new ExtensionHost(new FakeEndpoint(), {}, {}, { epoch: EPOCH, revision: REV, idleMs: 0, flushMs: 1 }),
     /invalid_host_options/);
+  assert.throws(() => new ExtensionHost(new FakeEndpoint(), {}, {}, { epoch: EPOCH, revision: REV, idleMs: 100, flushMs: 1 },
+    () => {}, { trafficIntervalMs: 0 }), /invalid_host_options/);
 
   // Assembly path: real session, driver and preparation; fake platform tunnel and native binding.
   function assembly(bodyText, nativeFails = false) {
@@ -266,6 +281,159 @@ async function main() {
     assert.equal(a.host.snapshot().reason, 'core_start_failed');
     assert.deepEqual(a.calls.filter(c => c === 'vpn-create' || c === 'vpn-destroy' || c === 'platform-exit'),
       ['vpn-create', 'vpn-destroy', 'platform-exit']);
+  }
+  {
+    // Subscribe/unsubscribe, coalesced state events, slow subscriber drop, 1 Hz traffic sampling, and logs pull.
+    const endpoint = new FakeEndpoint();
+    const driver = driverFixture();
+    let sampleCount = 0;
+    let nowMs = 10000;
+    const rxValues = ['1000', '2500', '4000'];
+    const txValues = ['500', '1200', '2000'];
+    const factory = {
+      create: exit => new ExtensionSession(driver, exit),
+      failureReason: () => ''
+    };
+    const host = new ExtensionHost(endpoint, factory, { end: async () => {} },
+      { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
+        trafficIntervalMs: 15,
+        clock: () => nowMs,
+        traffic: {
+          async sample() {
+            const idx = Math.min(sampleCount, rxValues.length - 1);
+            sampleCount++;
+            nowMs += 1000;
+            return { rxBytes: rxValues[idx], txBytes: txValues[idx] };
+          }
+        },
+        logs: {
+          pull(afterSeq, limit) {
+            return parseLogPageJson(JSON.stringify({
+              version: 1,
+              nextSeq: afterSeq + 1,
+              dropped: 0,
+              entries: [{ seq: afterSeq + 1, tsMs: 1000, level: 'info', text: `limit=${limit}` }]
+            }));
+          }
+        }
+      });
+    host.open();
+    endpoint.connect(1);
+    endpoint.connect(2);
+    endpoint.frame(1, request(1, 'hello'));
+    endpoint.frame(2, request(1, 'hello'));
+    endpoint.frame(1, request(2, 'subscribe', { subscribe: { state: true, traffic: true } }));
+    endpoint.frame(2, request(2, 'subscribe', { subscribe: { state: true, traffic: false } }));
+    assert.equal(endpoint.last(1).ok, true);
+    assert.deepEqual(endpoint.last(1).subscribed, { state: true, traffic: true });
+
+    // Invalid subscribe/logs args are rejected as invalid_request.
+    endpoint.connect(3);
+    endpoint.frame(3, request(1, 'hello'));
+    endpoint.frame(3, request(2, 'subscribe', { subscribe: { state: 'yes', traffic: false } }));
+    assert.equal(endpoint.last(3).error, 'invalid_request');
+    endpoint.connect(4);
+    endpoint.frame(4, request(1, 'hello'));
+    endpoint.frame(4, request(2, 'logs', { logs: { afterSeq: 0, limit: 65 } }));
+    assert.equal(endpoint.last(4).error, 'invalid_request');
+
+    // Logs pull works.
+    endpoint.frame(1, request(3, 'logs', { logs: { afterSeq: 5, limit: 10 } }));
+    assert.equal(endpoint.last(1).ok, true);
+    assert.equal(endpoint.last(1).logs.nextSeq, 6);
+    assert.equal(endpoint.last(1).logs.entries[0].text, 'limit=10');
+
+    // Make client 2 fail on send (slow subscriber); client 1 must keep receiving events, and client 2 is removed.
+    endpoint.failClients.add(2);
+    endpoint.frame(1, request(4, 'start', { start: { op: OP, profileRef: REF } }));
+    await sleep(60);
+    endpoint.failClients.delete(2);
+    const c1StateEvents = endpoint.pushed.filter(p => p.client === 1 && p.event.ev === 'state');
+    const c1TrafficEvents = endpoint.pushed.filter(p => p.client === 1 && p.event.ev === 'traffic');
+    assert(c1StateEvents.length >= 1);
+    assert.equal(c1StateEvents.at(-1).event.snapshot.session.state, 'Connected');
+    assert(c1TrafficEvents.length >= 2);
+    assert.equal(c1TrafficEvents[0].event.traffic.rxBytes, '0');
+    assert.equal(c1TrafficEvents[1].event.traffic.rxBytes, '1500');
+    assert.equal(c1TrafficEvents[1].event.traffic.rxRateBps, '1500');
+    assert.equal(c1TrafficEvents[1].event.traffic.available, true);
+
+    // Unsubscribe stops traffic sampling.
+    const samplesBeforeUnsub = sampleCount;
+    endpoint.frame(1, request(5, 'unsubscribe'));
+    assert.equal(endpoint.last(1).ok, true);
+    await sleep(45);
+    assert.equal(sampleCount, samplesBeforeUnsub);
+
+    // Re-subscribe state and verify final 'ending' state event arrives before close, and client 2 stays removed.
+    endpoint.frame(1, request(6, 'subscribe', { subscribe: { state: true, traffic: false } }));
+    endpoint.frame(1, request(7, 'stop'));
+    driver.released.resolve();
+    await sleep(50);
+    const finalStates = endpoint.pushed.filter(p => p.client === 1 && p.event.ev === 'state');
+    assert.equal(finalStates.at(-1).event.snapshot.phase, 'ending');
+    assert.equal(endpoint.pushed.filter(p => p.client === 2).length, 0);
+    // Subscribe while ending (stop before start, before client closed) is refused.
+    const f2 = hostFixture();
+    f2.host.open();
+    f2.endpoint.autoClose = false;
+    f2.endpoint.connect(1);
+    f2.endpoint.frame(1, request(1, 'hello'));
+    f2.endpoint.frame(1, request(2, 'stop'));
+    f2.endpoint.frame(1, request(3, 'subscribe', { subscribe: { state: true, traffic: false } }));
+    assert.equal(f2.endpoint.last(1).ok, false);
+    assert.equal(f2.endpoint.last(1).error, 'ending');
+    await sleep(120);
+  }
+  {
+    // N4: unsubscribe+resubscribe during in-flight traffic sample() does not emit stale sample or fork timer.
+    const endpoint = new FakeEndpoint();
+    const driver = driverFixture();
+    const firstSample = deferred();
+    let calls = 0;
+    const rxSamples = ['1000', '5000', '5123'];
+    const host = new ExtensionHost(endpoint, {
+      create: exit => new ExtensionSession(driver, exit),
+      failureReason: () => ''
+    }, { end: async () => {} }, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
+      trafficIntervalMs: 10,
+      traffic: {
+        sample() {
+          const idx = calls++;
+          if (idx === 0) return firstSample.promise;
+          const rx = rxSamples[Math.min(idx, rxSamples.length - 1)];
+          return Promise.resolve({ rxBytes: rx, txBytes: '6000' });
+        }
+      },
+      logs: {
+        pull() { throw new Error('ring_error'); }
+      }
+    });
+    host.open();
+    endpoint.connect(1);
+    endpoint.frame(1, request(1, 'hello'));
+    endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
+    endpoint.frame(1, request(3, 'subscribe', { subscribe: { state: false, traffic: true } }));
+    await sleep(20);
+    assert.equal(calls, 1);
+    // Unsubscribe and re-subscribe while sample 1 is still pending.
+    endpoint.frame(1, request(4, 'unsubscribe'));
+    endpoint.frame(1, request(5, 'subscribe', { subscribe: { state: false, traffic: true } }));
+    firstSample.resolve({ rxBytes: '1000', txBytes: '1000' });
+    await sleep(45);
+    const trafficEvents = endpoint.pushed.filter(p => p.event.ev === 'traffic');
+    assert(trafficEvents.length >= 2);
+    assert.equal(trafficEvents[0].event.traffic.rxBytes, '0');
+    assert.equal(trafficEvents[1].event.traffic.rxBytes, '123');
+
+    // logs.pull() throwing returns logs_unavailable.
+    endpoint.frame(1, request(6, 'logs', { logs: { afterSeq: 0, limit: 10 } }));
+    assert.equal(endpoint.last(1).ok, false);
+    assert.equal(endpoint.last(1).error, 'logs_unavailable');
+
+    endpoint.frame(1, request(7, 'stop'));
+    driver.released.resolve();
+    await sleep(30);
   }
   console.log('PASS: Extension host protocol, idle stop, one session and exit order with fakes; device NOT RUN here');
 }

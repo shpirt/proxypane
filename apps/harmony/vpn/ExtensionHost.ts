@@ -1,6 +1,6 @@
 import {
-  CONTROL_PROTOCOL, ControlRequest, ControlResponse, diagnosticCode, idleSession, parseRequest, ServicePhase,
-  ServiceSnapshot
+  CONTROL_PROTOCOL, ControlEvent, ControlRequest, ControlResponse, diagnosticCode, idleSession, LogPage,
+  MAX_RESPONSE_BYTES, parseRequest, ServicePhase, ServiceSnapshot, SubscribeArgs, TrafficSnapshot, utf8Length
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
 
@@ -37,33 +37,85 @@ export interface HostOptions {
   flushMs: number;
 }
 
+export interface TrafficCounters {
+  rxBytes: string;
+  txBytes: string;
+}
+
+export interface TrafficSampler {
+  sample(): Promise<TrafficCounters | undefined>;
+}
+
+export interface LogSource {
+  pull(afterSeq: number, limit: number): LogPage;
+}
+
+export interface HostPorts {
+  traffic?: TrafficSampler;
+  logs?: LogSource;
+  trafficIntervalMs?: number;
+  clock?: () => number;
+}
+
 export type HostLog = (message: string) => void;
 
 const MAX_CLIENTS_TRACKED = 16;
+const DEFAULT_TRAFFIC_INTERVAL_MS = 1000;
+
+function emptyLogs(): LogPage {
+  return { nextSeq: 0, dropped: 0, entries: [] };
+}
+
+function parseCounter(value: string): bigint {
+  return /^(0|[1-9][0-9]{0,19})$/.test(value) ? BigInt(value) : 0n;
+}
 
 /** The VPN Extension's host: serves the control protocol, creates the process's single session on
- * the first start, and ends the Extension when that session is released, when no start arrives
- * before the idle bound, or when a stop arrives before any start. Ending closes every client after
- * its pending replies, stops the endpoint, then asks the platform to stop this Extension; the
- * process then exits (evidence 2026-10-12-stop-paths). Runs on the Extension's ArkTS thread.
+ * the first start, pushes coalesced state events and ~1 Hz traffic samples to subscribers, serves
+ * cursor-based log pulls, and ends the Extension when that session is released, when no start
+ * arrives before the idle bound, or when a stop arrives before any start.
  */
 export class ExtensionHost {
   private phase: ServicePhase = 'waiting';
   private session: ExtensionSession | undefined;
   private clients: Set<number> = new Set<number>();
+  private subscribers: Map<number, SubscribeArgs> = new Map<number, SubscribeArgs>();
   private idleTimer: number | undefined;
   private inFlight: number = 0;
   private settledWaiters: (() => void)[] = [];
   private ending: Promise<void> | undefined;
   private stopRequested: boolean = false;
 
+  private eventSeq: number = 1;
+  private lastBroadcastKey: string = '';
+  private stateScheduled: boolean = false;
+
+  private readonly trafficIntervalMs: number;
+  private readonly clock: () => number;
+  private trafficTimer: number | undefined;
+  private trafficActive: boolean = false;
+  private trafficGen: number = 0;
+  private connectedAtMs: number = 0;
+  private baseRx: bigint | undefined;
+  private baseTx: bigint | undefined;
+  private prevRx: bigint | undefined;
+  private prevTx: bigint | undefined;
+  private prevSampleMs: number | undefined;
+
   constructor(private readonly endpoint: ControlEndpoint, private readonly factory: SessionFactory,
     private readonly platformExit: ExtensionExit, private readonly options: HostOptions,
-    private readonly log: HostLog = (): void => undefined) {
+    private readonly log: HostLog = (): void => undefined, private readonly ports: HostPorts = {}) {
     if (!Number.isInteger(options.idleMs) || options.idleMs < 1 || !Number.isInteger(options.flushMs) ||
       options.flushMs < 1) {
       throw new Error('invalid_host_options');
     }
+    if (ports.trafficIntervalMs !== undefined &&
+      (!Number.isInteger(ports.trafficIntervalMs) || ports.trafficIntervalMs < 1 ||
+        ports.trafficIntervalMs > 2147483647)) {
+      throw new Error('invalid_host_options');
+    }
+    this.trafficIntervalMs = ports.trafficIntervalMs ?? DEFAULT_TRAFFIC_INTERVAL_MS;
+    this.clock = ports.clock ?? ((): number => Date.now());
   }
 
   /** Opens the endpoint and arms the idle bound. A failure ends the Extension. */
@@ -84,6 +136,10 @@ export class ExtensionHost {
     }, this.options.idleMs);
   }
 
+  private isEnding(): boolean {
+    return this.phase === 'ending' || (this.session !== undefined && this.session.extensionExit() !== 'running');
+  }
+
   snapshot(): ServiceSnapshot {
     // A released session has requested the exit already (ExtensionSession); the reply that carries
     // this snapshot is the last one, so it says 'ending' rather than leaving the client to guess.
@@ -97,7 +153,7 @@ export class ExtensionHost {
 
   private onEvent(kind: string, client: number, data: string): void {
     if (kind === 'accepted') {
-      if (this.phase === 'ending' || this.clients.size >= MAX_CLIENTS_TRACKED) {
+      if (this.isEnding() || this.clients.size >= MAX_CLIENTS_TRACKED) {
         this.endpoint.close(client, 'service_ending');
         return;
       }
@@ -106,6 +162,8 @@ export class ExtensionHost {
       this.handle(client, data);
     } else if (kind === 'closed') {
       this.clients.delete(client);
+      this.subscribers.delete(client);
+      this.syncTrafficTimer();
       this.notifySettled();
     } else {
       this.log(`control connection rejected: ${diagnosticCode(data)}`);
@@ -120,9 +178,11 @@ export class ExtensionHost {
     return response;
   }
 
-  private send(client: number, response: ControlResponse): void {
-    if (!this.endpoint.send(client, JSON.stringify(response))) {
+  private send(client: number, payload: ControlResponse | ControlEvent): void {
+    if (!this.endpoint.send(client, JSON.stringify(payload))) {
       this.clients.delete(client);
+      this.subscribers.delete(client);
+      this.syncTrafficTimer();
       this.notifySettled();
     }
   }
@@ -169,7 +229,53 @@ export class ExtensionHost {
       this.send(client, this.start(request.id, request.start.op, request.start.profileRef));
     } else if (request.m === 'stop') {
       this.track(this.stop(client, request.id));
+    } else if (request.m === 'subscribe' && request.subscribe !== undefined) {
+      this.subscribe(client, request.id, request.subscribe);
+    } else if (request.m === 'unsubscribe') {
+      this.unsubscribe(client, request.id);
+    } else if (request.m === 'logs' && request.logs !== undefined) {
+      this.pullLogs(client, request.id, request.logs.afterSeq, request.logs.limit);
     }
+  }
+
+  private subscribe(client: number, id: number, args: SubscribeArgs): void {
+    if (this.isEnding()) {
+      const ending = this.reply(id, false, 'ending');
+      ending.snapshot = this.snapshot();
+      this.send(client, ending);
+      return;
+    }
+    this.subscribers.set(client, { state: args.state, traffic: args.traffic });
+    const response = this.reply(id, true);
+    response.subscribed = { state: args.state, traffic: args.traffic };
+    response.snapshot = this.snapshot();
+    this.send(client, response);
+    this.syncTrafficTimer();
+  }
+
+  private unsubscribe(client: number, id: number): void {
+    this.subscribers.delete(client);
+    const response = this.reply(id, true);
+    response.snapshot = this.snapshot();
+    this.send(client, response);
+    this.syncTrafficTimer();
+  }
+
+  private pullLogs(client: number, id: number, afterSeq: number, limit: number): void {
+    let page: LogPage;
+    try {
+      page = this.ports.logs !== undefined ? this.ports.logs.pull(afterSeq, limit) : emptyLogs();
+    } catch (_error) {
+      this.send(client, this.reply(id, false, 'logs_unavailable'));
+      return;
+    }
+    const response = this.reply(id, true);
+    response.logs = page;
+    if (utf8Length(JSON.stringify(response)) > MAX_RESPONSE_BYTES) {
+      this.send(client, this.reply(id, false, 'response_too_large'));
+      return;
+    }
+    this.send(client, response);
   }
 
   private start(id: number, op: string, profileRef: string): ControlResponse {
@@ -187,6 +293,9 @@ export class ExtensionHost {
         }
         this.phase = 'session';
         this.session = this.factory.create({ end: (): Promise<void> => this.end('released') });
+        if (typeof this.session.setObserver === 'function') {
+          this.session.setObserver(() => this.onSessionStateChange());
+        }
       }
       this.session.start(op, profileRef);
       response = this.reply(id, true);
@@ -202,6 +311,7 @@ export class ExtensionHost {
       }
     }
     response.snapshot = this.snapshot();
+    this.scheduleStateEvent();
     return response;
   }
 
@@ -232,6 +342,172 @@ export class ExtensionHost {
     const response = this.reply(id, true);
     response.snapshot = this.snapshot();
     this.send(client, response);
+    this.scheduleStateEvent();
+  }
+
+  private onSessionStateChange(): void {
+    const snap = this.snapshot();
+    if (snap.session.state === 'Connected' && this.connectedAtMs === 0) {
+      this.connectedAtMs = this.clock();
+    }
+    this.syncTrafficTimer();
+    this.scheduleStateEvent();
+  }
+
+  private scheduleStateEvent(): void {
+    if (this.stateScheduled) {
+      return;
+    }
+    this.stateScheduled = true;
+    Promise.resolve().then(() => {
+      this.stateScheduled = false;
+      this.flushStateEvent();
+    });
+  }
+
+  private flushStateEvent(): void {
+    const snap = this.snapshot();
+    const key = `${snap.phase}|${snap.session.operationId}|${snap.session.state}|${snap.session.error}|${snap.reason}`;
+    if (key === this.lastBroadcastKey) {
+      return;
+    }
+    this.lastBroadcastKey = key;
+    const targets: number[] = [];
+    this.subscribers.forEach((sub: SubscribeArgs, client: number) => {
+      if (sub.state) {
+        targets.push(client);
+      }
+    });
+    if (targets.length === 0) {
+      return;
+    }
+    const event: ControlEvent = {
+      v: CONTROL_PROTOCOL,
+      ev: 'state',
+      epoch: this.options.epoch,
+      seq: this.eventSeq++,
+      snapshot: snap
+    };
+    targets.forEach((client: number) => this.send(client, event));
+  }
+
+  private shouldSampleTraffic(): boolean {
+    if (this.isEnding() || this.phase !== 'session' || this.session === undefined ||
+      this.session.snapshot().state !== 'Connected') {
+      return false;
+    }
+    let wanted = false;
+    this.subscribers.forEach((sub: SubscribeArgs) => {
+      if (sub.traffic) {
+        wanted = true;
+      }
+    });
+    return wanted;
+  }
+
+  private syncTrafficTimer(): void {
+    const want = this.shouldSampleTraffic();
+    if (!want) {
+      this.clearTrafficTimer();
+      return;
+    }
+    if (this.trafficActive) {
+      return;
+    }
+    this.trafficActive = true;
+    if (this.connectedAtMs === 0) {
+      this.connectedAtMs = this.clock();
+    }
+    this.scheduleNextTrafficTick();
+  }
+
+  private clearTrafficTimer(): void {
+    this.trafficActive = false;
+    this.trafficGen++;
+    if (this.trafficTimer !== undefined) {
+      clearTimeout(this.trafficTimer);
+      this.trafficTimer = undefined;
+    }
+  }
+
+  private scheduleNextTrafficTick(): void {
+    if (!this.trafficActive || this.trafficTimer !== undefined) {
+      return;
+    }
+    this.trafficTimer = setTimeout(() => {
+      this.trafficTimer = undefined;
+      this.runTrafficTick().catch(() => {});
+    }, this.trafficIntervalMs);
+  }
+
+  private async runTrafficTick(): Promise<void> {
+    if (!this.trafficActive || !this.shouldSampleTraffic()) {
+      this.clearTrafficTimer();
+      return;
+    }
+    const gen = this.trafficGen;
+    let counters: TrafficCounters | undefined = undefined;
+    if (this.ports.traffic !== undefined) {
+      try {
+        counters = await this.ports.traffic.sample();
+      } catch (_error) {
+        counters = undefined;
+      }
+    }
+    if (gen !== this.trafficGen || !this.trafficActive || !this.shouldSampleTraffic()) {
+      return;
+    }
+    const nowMs = this.clock();
+    const uptimeMs = Math.max(0, nowMs - this.connectedAtMs);
+    let snapshot: TrafficSnapshot;
+    if (counters === undefined) {
+      snapshot = { rxBytes: '0', txBytes: '0', rxRateBps: '0', txRateBps: '0', uptimeMs: uptimeMs, available: false };
+    } else {
+      const rawRx = parseCounter(counters.rxBytes);
+      const rawTx = parseCounter(counters.txBytes);
+      if (this.baseRx === undefined || this.baseTx === undefined) {
+        this.baseRx = rawRx;
+        this.baseTx = rawTx;
+      }
+      const rx = rawRx >= this.baseRx ? rawRx - this.baseRx : 0n;
+      const tx = rawTx >= this.baseTx ? rawTx - this.baseTx : 0n;
+      let rxRate = 0n;
+      let txRate = 0n;
+      if (this.prevRx !== undefined && this.prevTx !== undefined && this.prevSampleMs !== undefined &&
+        nowMs > this.prevSampleMs) {
+        const dtMs = BigInt(nowMs - this.prevSampleMs);
+        rxRate = rx >= this.prevRx ? ((rx - this.prevRx) * 1000n) / dtMs : 0n;
+        txRate = tx >= this.prevTx ? ((tx - this.prevTx) * 1000n) / dtMs : 0n;
+      }
+      this.prevRx = rx;
+      this.prevTx = tx;
+      this.prevSampleMs = nowMs;
+      snapshot = {
+        rxBytes: rx.toString(),
+        txBytes: tx.toString(),
+        rxRateBps: rxRate.toString(),
+        txRateBps: txRate.toString(),
+        uptimeMs: uptimeMs,
+        available: true
+      };
+    }
+    const targets: number[] = [];
+    this.subscribers.forEach((sub: SubscribeArgs, client: number) => {
+      if (sub.traffic) {
+        targets.push(client);
+      }
+    });
+    if (targets.length > 0) {
+      const event: ControlEvent = {
+        v: CONTROL_PROTOCOL,
+        ev: 'traffic',
+        epoch: this.options.epoch,
+        seq: this.eventSeq++,
+        traffic: snapshot
+      };
+      targets.forEach((client: number) => this.send(client, event));
+    }
+    this.scheduleNextTrafficTick();
   }
 
   private track(work: Promise<void>): void {
@@ -272,6 +548,7 @@ export class ExtensionHost {
       return this.ending;
     }
     this.phase = 'ending';
+    this.clearTrafficTimer();
     if (this.idleTimer !== undefined) {
       clearTimeout(this.idleTimer);
       this.idleTimer = undefined;
@@ -286,8 +563,10 @@ export class ExtensionHost {
     await Promise.resolve();
     const deadline = Date.now() + this.options.flushMs;
     await this.waitUntil(() => this.inFlight === 0, deadline);
+    this.flushStateEvent();
     Array.from(this.clients).forEach((client: number) => this.endpoint.close(client, 'service_ending'));
     await this.waitUntil(() => this.clients.size === 0, deadline);
+    this.clearTrafficTimer();
     try {
       await this.endpoint.stop();
     } catch (error) {

@@ -93,8 +93,14 @@ int32_t PpBoxStart(int32_t tunFd, char *config, char *workDir, char *errBuf, int
     s.startDialResults = results;
     s.gateOpened.wait(lock, [&] { return !s.gate; });
     if (mode == kStartFailsUncertain) return Fail(errBuf, errLen, "start: injected failure");
+    pp_box_log_fn logFn = s.log;
     s.running = true;
     s.uncertain = false;
+    lock.unlock();
+    if (logFn) {
+        logFn(4, "fake-box started password=secret123");
+        logFn(3, "connect https://u:p@example.com/path?token=abc");
+    }
     return 0;
 }
 

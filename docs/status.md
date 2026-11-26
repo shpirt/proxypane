@@ -15,7 +15,7 @@
 | [M1-003](tasks/M1-003-distribution-feasibility.md) | blocked，缺首发市场选择；不属 M1 出口 | 产品负责人选择首发市场后核验资格，M4 开始前复查 |
 | [M1-004](tasks/M1-004-ipc-spike.md) | done（2026-10-11） | 剩余项已移入 M2，见任务完成结论 |
 | [M2-001](tasks/M2-001-project-baseline.md) | in_progress | 工程骨架、单内核打包检查、审阅制许可证清单与 SBOM、本地与托管 CI（含 PR #8 修正 `NOT RUN` 汇总）、性能预算已建立，独立复核 `PASS`；剩余耗电基线（`NOT RUN`，需功耗计量设备） |
-| [M2-002](tasks/M2-002-session-coordinator.md) | in_progress | 会话协调、资源驱动、平台封装、Native 会话所有者、配置派生与正式 VpnExtensionAbility 组装（[首次端到端](evidence/2026-10-12-extension-e2e.md)）、平台应用名单切片（PR #10，复核 `PASS`，按应用分流已纳入首版 P04）与两轮接口绑定实验（PR #13，[证据](evidence/2026-10-13-bind-escape.md)：Wi-Fi/IPv4 下按接口绑定对 TCP/UDP/组播绕过 VPN、仅绑定地址回流、缺失接口 `ENODEV`；产品代码维持拒绝，待产品决定）均已合并。未完成：控制协议 v2 订阅/状态事件、流量采样、日志游标与客户端恢复（C2），以及 IPv6、切网、拒绝授权与故障路径的设备回归（C1–C4、C10） |
+| [M2-002](tasks/M2-002-session-coordinator.md) | in_progress | 会话协调、资源驱动、平台封装、Native 会话所有者、配置派生与正式 VpnExtensionAbility 组装（[首次端到端](evidence/2026-10-12-extension-e2e.md)）、平台应用名单切片（PR #10，复核 `PASS`，按应用分流已纳入首版 P04）、两轮接口绑定实验（PR #13，[证据](evidence/2026-10-13-bind-escape.md)：Wi-Fi/IPv4 下按接口绑定对 TCP/UDP/组播绕过 VPN、仅绑定地址回流、缺失接口 `ENODEV`；产品代码维持拒绝，待产品决定）与控制协议 v2 订阅/状态事件、1 Hz 流量采样、Native 脱敏日志环与客户端恢复切片（PR #16，独立复核 `PASS`）均已完成主机验证。未完成：控制协议 v2 真机现场验证（C2）以及 IPv6、切网、拒绝授权与故障路径的设备回归（C1–C4、C10） |
 | [M2-003](tasks/M2-003-config-storage.md) | done（2026-11-26） | 存储逻辑、HarmonyOS 适配、正式应用接入、锁屏与去备份检查均已验证；全范围独立复核 `PASS`，6 项应修及密钥 ID 平板复验（[证据](evidence/2026-10-13-store-key-id.md)）已通过 PR #12 合并 |
 
 ## 受影响的里程碑
@@ -25,4 +25,4 @@
 - **配置持久化与敏感数据边界**：见 M2-003；已接入正式应用。
 - **公开发布（M5）**：候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料。
 
-下一步第一项动作：落实 M2-002 控制协议 v2 的订阅/状态事件、流量采样、日志游标与客户端恢复（C2），随后推进设备与故障回归（C1–C4、C10）。
+下一步第一项动作：开展 M2-002 控制协议 v2 真机验证与 C1–C4、C10 设备/故障回归。
