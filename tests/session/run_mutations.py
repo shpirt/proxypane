@@ -4,7 +4,10 @@ temporary copy of the tracked tree and must make its suite fail. The working tre
 modified. A mutation whose text is missing is an error, so a refactor cannot silently retire it.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
+import queue
 import shutil
 import subprocess
 import sys
@@ -154,39 +157,90 @@ def suite(root, kind, node, tsc):
         command = [sys.executable, '-m', 'unittest', 'scripts.tests.test_build_app']
     else:
         command = [sys.executable, 'tests/session/run_tests.py', '--node', node, '--tsc', tsc]
-    return subprocess.run(command, cwd=root, capture_output=True, timeout=180).returncode
+    try:
+        return subprocess.run(command, cwd=root, capture_output=True, timeout=180).returncode
+    except subprocess.TimeoutExpired:
+        return 124
+
+
+def run_single_mutation(worker_queue, node, tsc, item):
+    index, name, path, original, mutated, kind = item
+    worker_dir = worker_queue.get()
+    try:
+        target = worker_dir / path
+        text = target.read_text(encoding='utf-8')
+        target.write_text(text.replace(original, mutated), encoding='utf-8')
+        try:
+            code = suite(worker_dir, kind, node, tsc)
+        finally:
+            target.write_text(text, encoding='utf-8')
+        if code == 0:
+            return index, False, f'FAIL: mutation survived: {name}'
+        return index, True, f'PASS: mutation rejected: {name}'
+    finally:
+        worker_queue.put(worker_dir)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--node', required=True)
     parser.add_argument('--tsc', required=True)
+    parser.add_argument('--jobs', type=int, default=None,
+                        help='maximum parallel worker trees (default: min(cpu_count, 8, len(MUTATIONS)))')
     args = parser.parse_args()
+    if args.jobs is not None and args.jobs < 1:
+        print('FAIL: --jobs must be >= 1', file=sys.stderr)
+        return 2
+    jobs = args.jobs if args.jobs is not None else min(max(1, os.cpu_count() or 1), 8, len(MUTATIONS))
+
     failures = 0
+    results = [None] * len(MUTATIONS)
     with tempfile.TemporaryDirectory(prefix='proxypane-mutations-') as directory:
         base = Path(directory) / 'tree'
         tracked_tree(base)
-        for kind in ('session', 'build'):
-            if suite(base, kind, args.node, args.tsc) != 0:
-                print(f'FAIL: unmutated {kind} suite does not pass')
-                return 1
-        for name, path, original, mutated, kind in MUTATIONS:
+
+        with ThreadPoolExecutor(max_workers=2) as baseline_pool:
+            baseline_futures = {kind: baseline_pool.submit(suite, base, kind, args.node, args.tsc)
+                                for kind in ('session', 'build')}
+            for kind, future in baseline_futures.items():
+                if future.result() != 0:
+                    print(f'FAIL: unmutated {kind} suite does not pass')
+                    return 1
+
+        valid_mutations = []
+        for index, (name, path, original, mutated, kind) in enumerate(MUTATIONS):
             target = base / path
             text = target.read_text(encoding='utf-8')
             if text.count(original) != 1:
-                print(f'FAIL: mutation "{name}" does not match {path} exactly once')
-                failures += 1
-                continue
-            target.write_text(text.replace(original, mutated), encoding='utf-8')
-            try:
-                code = suite(base, kind, args.node, args.tsc)
-            finally:
-                target.write_text(text, encoding='utf-8')
-            if code == 0:
-                print(f'FAIL: mutation survived: {name}')
+                results[index] = (False, f'FAIL: mutation "{name}" does not match {path} exactly once')
                 failures += 1
             else:
-                print(f'PASS: mutation rejected: {name}')
+                valid_mutations.append((index, name, path, original, mutated, kind))
+
+        if valid_mutations:
+            worker_count = min(jobs, len(valid_mutations))
+            worker_queue = queue.Queue()
+            if worker_count == 1:
+                worker_queue.put(base)
+            else:
+                for worker_index in range(worker_count):
+                    worker_dir = Path(directory) / f'worker-{worker_index}'
+                    shutil.copytree(base, worker_dir, symlinks=True)
+                    worker_queue.put(worker_dir)
+
+            with ThreadPoolExecutor(max_workers=worker_count) as pool:
+                futures = [pool.submit(run_single_mutation, worker_queue, args.node, args.tsc, item)
+                           for item in valid_mutations]
+                for future in futures:
+                    index, passed, message = future.result()
+                    results[index] = (passed, message)
+                    if not passed:
+                        failures += 1
+
+        for item in results:
+            _, message = item
+            print(message)
+
     print(f'{"FAIL" if failures else "PASS"}: {len(MUTATIONS) - failures}/{len(MUTATIONS)} mutations rejected')
     return 1 if failures else 0
 
