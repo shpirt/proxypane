@@ -23,7 +23,7 @@
 - [x] 资源驱动的获取/保护/逆序清理、HarmonyOS 平台封装及主机故障测试；隔离 ArkTS 消费构建。
 - [x] Native 会话所有者：每进程一次会话、保护派发与回调排空、环境退出不关闭已交出副本、终态后结束 Extension；主机与隔离 ArkTS 构建验证（独立复核与真机见下方切片）。
 - [x] sing-box 配置派生、真实 TUN 启停与资源释放的真机验证（[首次端到端运行](../evidence/2026-10-12-extension-e2e.md)；故障路径见下方切片的 NOT RUN 项）。
-- [ ] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁（已完成：hello 修订号、epoch、幂等 start/stop、拉取快照、订阅/退订、合并 `state` 事件、1 Hz `traffic` 采样、Native 脱敏日志环形缓冲与游标拉取、`ControlSessionClient` 传输丢弃/退避重连/自动重订阅/`attach`/停止优先；未完成：本切片的独立复核与真机验证）。
+- [ ] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁（已完成：hello 修订号、epoch、幂等 start/stop、拉取快照、订阅/退订、合并 `state` 事件、1 Hz `traffic` 采样、Native 脱敏日志环形缓冲与游标拉取、`ControlSessionClient` 传输丢弃/退避重连/自动重订阅/`attach`/停止优先，独立复核 `PASS`（`dbe7cda`）；未完成：本切片的真机验证）。
 - [ ] C1–C4、C10 的设备与故障回归，逐项记录实际范围。
 
 ## 证据
@@ -314,7 +314,7 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 | 正式构建与包检查 | `PASS` | `build.py`（固定内核 `337d9750…`）：单内核包检查、module.json 检查与 67 包 SBOM；最终未签名 HAP SHA-256 `bd0c1f103e4732d9a1546309e6ab9ba39b7df990d3617ed15530527025c43ee3` |
 | 本地 CI | `PASS` | `PP_CI_STRICT=1` 下 `scripts/ci.py` 9/9 通过（0 `NOT RUN`） |
 | 隔离 ArkTS 消费构建 | `PASS` | `prepare_compile.py` + `devecocli build --modules entry --build-mode debug` |
-| 独立复核 | `FAIL`（`42f2a88` 发现 B1–B3、N1–N10；`31e0513` 复查全部关闭，另发现 B4 与 N11）；修正后待复查 | 首轮独立技术审查固定于 `42f2a88`；`31e0513` 复查关闭全部 B1–B3 与 N1–N10，另发现 `tryReconnect()` 缺 `opToken` 归属守卫（B4）与测试超时（N11）。B4 与 N11 已在后续提交修正并补全用例与 51/51 对照，待最终复查（设备 `NOT RUN`） |
+| 独立复核 | `PASS`（终审 `dbe7cda`；首轮 `42f2a88` 为 `FAIL`，`31e0513` 关闭 B1–B3 与 N1–N10 并发现 B4/N11，`dbe7cda` 全部关闭） | 首轮独立技术审查固定于 `42f2a88`；`31e0513` 复查关闭全部 B1–B3 与 N1–N10，另发现 `tryReconnect()` 缺 `opToken` 归属守卫（B4）与测试超时（N11）。B4 与 N11 在 `dbe7cda` 修正后，最终只读复查（核对 `31e0513..dbe7cda` 差异、51 项突变锚点唯一性及 `scripts/check.py`）结论为 `PASS`；主机测试与构建由实现侧在 `dbe7cda` 运行并通过，真机回归仍为 `NOT RUN` |
 
 ### 独立复核发现（`42f2a88`）
 
@@ -323,9 +323,9 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 - **B3 阻断**：`Index.ets` `connectVpn()` 使用 `.catch(() => undefined)` 吞掉非端点消失类 `attach()` 错误且未拦截 `phase === 'ending'`，可能在旧会话状态未知或仍在结束时直接拉起新 Extension；`attach()` 在 `syncing` 失败时也未恢复 `syncing` 重连。
 - **N1–N10 非阻断**：`tryReconnect` 中 `subscribe` 失败未丢弃传输、`stop` 默认 3 s 超时短于服务端 10 s、`attach`/`stop`/选项边界校验、`ExtensionHost` 宏任务退出窗口与在途 `sample()` 重复计数、`LogRing` 多 `@` URL/下划线前缀键/转义引号与截断严格 ≤ 512 字节、`decodeUtf8` 严格校验、`LocalSocket` 订阅 `error` 事件、服务结束后重置日志游标、补充对应测试与文档同步。
 
-### 复核修正（待复查）
+### 复核修正（已复查）
 
-- 已全部修正 B1–B3、N1–N10，以及 `31e0513` 复查发现的 B4（`tryReconnect()` 追踪 `opToken` 与 `handshaking` 守卫、`dropTransport` 仅在归属有效时释放、`dropTransport` 复位 `handshaking`）与 N11（`client.test.cjs` #5 显式传入 `stopTimeoutMs: 45` 并补测 `stopTimeoutMs > requestTimeoutMs`）；全部构建、51/51 失败对照与主机检查已重跑通过。
+- 已全部修正 B1–B3、N1–N10，以及 `31e0513` 复查发现的 B4（`tryReconnect()` 追踪 `opToken` 与 `handshaking` 守卫、`dropTransport` 仅在归属有效时释放、`dropTransport` 复位 `handshaking`）与 N11（`client.test.cjs` #5 显式传入 `stopTimeoutMs: 45` 并补测 `stopTimeoutMs > requestTimeoutMs`）；全部构建、51/51 失败对照与主机检查已重跑通过，最终只读复查（`dbe7cda`）结论为 `PASS`。
 
 ### 限制
 
@@ -336,5 +336,5 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
-- 下一步：独立复查本切片修正并合并 PR #16；随后开展控制协议 v2、IPv6（蜂窝）、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。
+- 下一步：开展控制协议 v2 现场行为（事件订阅、流量采样、日志游标与重连/恢复）及 IPv6、切网、拒绝授权与故障路径的设备回归（C1–C4、C10）。
 - 记入 M3（不在本任务）：导入时对不支持字段提供“移除并继续”的确认（含 `clash_api` 与绑定选项）、复核 N2（诊断码含配置键名）、应用名称仍为模板 `label`。
