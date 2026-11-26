@@ -19,6 +19,8 @@ import { FAKE_DNS_ADDRESS, fakeDnsNames } from './TcpProbe';
 
 // Interface for the binding experiment (B/BI); the test runs on Wi-Fi.
 const BIND_INTERFACE: string = 'wlan0';
+const MISSING_INTERFACE: string = 'ppnone0';
+const MDNS_GROUP: string = '224.0.0.251';
 
 interface BindAttempt {
   label: string;
@@ -123,6 +125,8 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
   private detail: string = 'Extension onCreate';
   private snapshotLogged: boolean = false;
   private endpoint: ProbeEndpoint | undefined = undefined;
+  // Binding experiment: adds the mDNS group route and runs the extended B* sequence instead of X/N/T.
+  private bindExperiment: boolean = false;
   private tcp: string = '';
   private tcpTask: Promise<void> | undefined = undefined;
   private tunStartedAt: number = 0;
@@ -191,6 +195,7 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         return;
       }
     }
+    this.bindExperiment = this.endpoint !== undefined && want.parameters?.probeBindExperiment === '1';
     this.control = want.parameters?.probeControl === '1';
     const protectMode = want.parameters?.probeProtectMode;
     this.protectMode = protectMode === 'process' ? 'process' : protectMode === 'process-early' ? 'process-early' :
@@ -296,6 +301,16 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
           isDefaultRoute: false
         });
       }
+    }
+    if (this.endpoint && this.bindExperiment) {
+      // Multicast DNS group: an unbound mDNS query must enter the TUN; a bound one must not.
+      routes.push({
+        interface: 'vpn-tun',
+        destination: { address: { address: MDNS_GROUP, family: 1 }, prefixLength: 32 },
+        gateway: { address: '0.0.0.0', family: 1 },
+        hasGateway: false,
+        isDefaultRoute: false
+      });
     }
     if (this.endpoint) {
       // Captures this app's unprotected traffic to the test endpoint only.
@@ -724,6 +739,34 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
     }, 45000);
   }
 
+  // Binding experiment (2026-10-13), after B/BI: TCP bound to the interface's address (BA) and to a
+  // missing interface (BN); unprotected UDP DNS to the endpoint, unbound (control) and bound by device,
+  // index and address (UN/UD/UI/UA); multicast DNS to 224.0.0.251:5353, unbound (control) and bound
+  // (MN/MD). UDP is judged from the TUN watch's UDP source ports and from replies.
+  private async runBindExperiment(endpoint: ProbeEndpoint, prepare: (label: string, address: string) => number,
+    run: (label: string, id: number) => Promise<string>, record: (label: string, raw: string) => void,
+    parts: string[]): Promise<void> {
+    const tcpAttempts: BindAttempt[] = [{ label: 'BA', method: 'address' }, { label: 'BN', method: 'device' }];
+    for (const attempt of tcpAttempts) {
+      const name = attempt.label === 'BN' ? MISSING_INTERFACE : BIND_INTERFACE;
+      const bound = prepare(attempt.label, endpoint.address);
+      const bind = nativeProbe.tcpProbeBind(bound, name, attempt.method);
+      record(attempt.label + '-bind', `${name} ${attempt.method} ${bind}`);
+      nativeProbe.tcpProbeSettle(bound, bind === 'ok' ? 'unprotected' : 'rejected');
+      parts.push(`${attempt.label} bind=${bind}; ` + await run(attempt.label, bound));
+    }
+    const udpAttempts: BindAttempt[] = [{ label: 'UN', method: 'none' }, { label: 'UD', method: 'device' },
+      { label: 'UI', method: 'index' }, { label: 'UA', method: 'address' }, { label: 'MN', method: 'none' },
+      { label: 'MD', method: 'device' }];
+    for (const attempt of udpAttempts) {
+      const multicast = attempt.label.startsWith('M');
+      const raw = await nativeProbe.udpBoundQuery(multicast ? MDNS_GROUP : endpoint.address, multicast ? 5353 : 53,
+        multicast ? 'pp-probe.local' : 'example.com', BIND_INTERFACE, attempt.method);
+      record(attempt.label, raw);
+      parts.push(`${attempt.label} ${raw.slice(0, 120)}`);
+    }
+  }
+
   // One bounded round in this process: an unprotected control that the VPN
   // route should capture, an invalid-descriptor protect that must never
   // release a socket, then per-socket protect before connect. A Promise
@@ -767,27 +810,35 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         nativeProbe.tcpProbeSettle(bound, bind === 'ok' ? 'unprotected' : 'rejected');
         parts.push(`${attempt.label} bind=${bind}; ` + await run(attempt.label, bound));
       }
+      if (this.bindExperiment) {
+        await this.runBindExperiment(endpoint, prepare, run, record, parts);
+      }
       // X: unprotected control to the VPN-only reserved address (no LAN route competes).
-      const reserved = prepare('X', RESERVED_ADDRESS);
-      nativeProbe.tcpProbeSettle(reserved, 'unprotected');
-      parts.push(await run('X', reserved));
+      // The binding experiment skips X, N and T to fit its attempts into the 15 s TUN window.
+      if (!this.bindExperiment) {
+        const reserved = prepare('X', RESERVED_ADDRESS);
+        nativeProbe.tcpProbeSettle(reserved, 'unprotected');
+        parts.push(await run('X', reserved));
+      }
       // U: unprotected control to the endpoint on its /32 VPN route.
       const control = prepare('U', endpoint.address);
       nativeProbe.tcpProbeSettle(control, 'unprotected');
       parts.push(await run('U', control));
       // N: invalid descriptors; the prepared socket is closed without connect regardless.
-      const negative = prepare('N', endpoint.address);
-      const unused = nativeProbe.tcpProbeUnusedFd();
-      const invalid = await protect(-1);
-      const closedNumber = unused >= 0 ? await protect(unused) : 'NOT RUN';
-      record('N-protect', `fd=-1 ${invalid}; fd=${unused} ${closedNumber}`);
-      nativeProbe.tcpProbeSettle(negative, 'rejected');
-      const unexpected = invalid === 'resolved' || closedNumber === 'resolved' ? ' UNEXPECTED-RESOLVE' : '';
-      parts.push(`N p(-1)=${invalid} p(${unused})=${closedNumber}${unexpected}; ` + await run('N', negative));
-      // T: a valid descriptor that is not a socket (this Extension's TUN fd); only the result is recorded.
-      const notSocket = await protect(this.fd);
-      record('T-protect', `fd=tun ${notSocket}`);
-      parts.push(`T p(tun)=${notSocket}`);
+      if (!this.bindExperiment) {
+        const negative = prepare('N', endpoint.address);
+        const unused = nativeProbe.tcpProbeUnusedFd();
+        const invalid = await protect(-1);
+        const closedNumber = unused >= 0 ? await protect(unused) : 'NOT RUN';
+        record('N-protect', `fd=-1 ${invalid}; fd=${unused} ${closedNumber}`);
+        nativeProbe.tcpProbeSettle(negative, 'rejected');
+        const unexpected = invalid === 'resolved' || closedNumber === 'resolved' ? ' UNEXPECTED-RESOLVE' : '';
+        parts.push(`N p(-1)=${invalid} p(${unused})=${closedNumber}${unexpected}; ` + await run('N', negative));
+        // T: a valid descriptor that is not a socket (this Extension's TUN fd); only the result is recorded.
+        const notSocket = await protect(this.fd);
+        record('T-protect', `fd=tun ${notSocket}`);
+        parts.push(`T p(tun)=${notSocket}`);
+      }
       if (this.stopping) {
         throw new Error('stopped before protected attempt');
       }
@@ -811,7 +862,8 @@ export default class ProbeVpnAbility extends VpnExtensionAbility {
         const raw = nativeProbe.tunEchoWatch(this.tunId);
         record('W', raw);
         const watch = parseTunWatch(raw);
-        parts.push(`W pk=${watch.packets} syn=${watch.syn} ports=${watch.sourcePorts.join(',')}`);
+        parts.push(`W pk=${watch.packets} syn=${watch.syn} ports=${watch.sourcePorts.join(',')} udp=${watch.udp} ` +
+          `udpPorts=${watch.udpSourcePorts.join(',')}`);
       }
     } catch (error) {
       parts.push('TUN watch error: ' + errorText(error as Error).slice(0, 60));

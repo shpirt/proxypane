@@ -21,6 +21,7 @@ struct Work {
     std::shared_ptr<pp::tcp::Probe> probe; // Null for an HTTP trace request.
     std::string address, host, path, dnsName; // dnsName set: DNS-over-UDP query.
     std::string resolveName;                  // Set: system resolution.
+    std::string bindInterface, bindMethod;    // bindMethod set: bound UDP query (experiment).
     int port = 0;
     uint32_t maxBytes = 0; // Set: counted HTTP download (throughput sampling).
     std::string result, error;
@@ -82,6 +83,8 @@ void Execute(napi_env, void *data)
     auto *work = static_cast<Work *>(data);
     try {
         work->result = work->probe ? work->probe->Run() :
+            !work->bindMethod.empty() ? pp::tcp::BoundUdpQuery(work->address, work->port, work->dnsName,
+                                                               work->bindInterface, work->bindMethod) :
             !work->dnsName.empty() ? pp::tcp::DnsQuery(work->address, work->port, work->dnsName) :
             !work->resolveName.empty() ? pp::tcp::Resolve(work->resolveName) :
             work->maxBytes > 0 ? pp::tcp::HttpDownload(work->address, work->port, work->host, work->path, work->maxBytes) :
@@ -153,9 +156,9 @@ napi_value Bind(napi_env env, napi_callback_info info)
     std::string name, method;
     std::shared_ptr<pp::tcp::Probe> probe;
     if (!owner || argc != 3 || !(probe = Find(owner, env, args[0], id)) || !String(env, args[1], name, 15) ||
-        !String(env, args[2], method, 6) || (method != "device" && method != "index"))
-        return Fail(env, "Expected TCP probe ID, interface name and device|index");
-    const std::string outcome = probe->Bind(name, method == "index");
+        !String(env, args[2], method, 7) || (method != "device" && method != "index" && method != "address"))
+        return Fail(env, "Expected TCP probe ID, interface name and device|index|address");
+    const std::string outcome = probe->Bind(name, method);
     napi_value result = nullptr;
     if (napi_create_string_utf8(env, outcome.c_str(), outcome.size(), &result) != napi_ok)
         return Fail(env, "Cannot create bind result");
@@ -289,6 +292,33 @@ napi_value Dns(napi_env env, napi_callback_info info)
     work.release();
     return promise;
 }
+napi_value BoundUdp(napi_env env, napi_callback_info info)
+{
+    size_t argc = 6;
+    napi_value args[6];
+    auto owner = Read(env, info, argc, args);
+    std::unique_ptr<Work> work(new (std::nothrow) Work);
+    uint32_t port;
+    if (!owner || !work || argc != 5 || !String(env, args[0], work->address, 15) ||
+        !Integer(env, args[1], port, 1, 65535) || !String(env, args[2], work->dnsName, 63) ||
+        !String(env, args[3], work->bindInterface, 15) || !String(env, args[4], work->bindMethod, 7) ||
+        (work->bindMethod != "none" && work->bindMethod != "device" && work->bindMethod != "index" &&
+         work->bindMethod != "address"))
+        return Fail(env, "Expected IPv4 literal, port, query name, interface and none|device|index|address");
+    if (owner->closing) return Fail(env, "Environment closing");
+    work->owner = owner;
+    work->port = static_cast<int>(port);
+    napi_value name = Text(env, "BoundUdpWork"), promise = nullptr;
+    if (!name || napi_create_async_work(env, nullptr, name, Execute, Complete, work.get(), &work->work) != napi_ok)
+        return Fail(env, "Cannot prepare UDP work");
+    if (napi_create_promise(env, &work->deferred, &promise) != napi_ok ||
+        napi_queue_async_work(env, work->work) != napi_ok) {
+        napi_delete_async_work(env, work->work);
+        return Fail(env, "Cannot queue UDP work");
+    }
+    work.release();
+    return promise;
+}
 napi_value ResolveName(napi_env env, napi_callback_info info)
 {
     size_t argc = 2;
@@ -336,6 +366,7 @@ bool RegisterTcpProbe(napi_env env, napi_value exports)
         {"httpProbeGet", nullptr, Http, nullptr, nullptr, nullptr, napi_default, holder},
         {"httpProbeDownload", nullptr, Download, nullptr, nullptr, nullptr, napi_default, holder},
         {"udpDnsQuery", nullptr, Dns, nullptr, nullptr, nullptr, napi_default, holder},
+        {"udpBoundQuery", nullptr, BoundUdp, nullptr, nullptr, nullptr, napi_default, holder},
         {"resolveName", nullptr, ResolveName, nullptr, nullptr, nullptr, napi_default, holder}
     };
     return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok;

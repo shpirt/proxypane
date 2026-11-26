@@ -279,9 +279,9 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 
 ### 接口绑定实验
 
-复核 B1 之后的问题：sing-box 在设置接口绑定时跳过保护入口，在本平台是否因此回环。[接口绑定证据](../evidence/2026-10-13-bind-escape.md)：平板上未经保护、绑定到 `wlan0` 的 TCP socket（`SO_BINDTODEVICE` 与 `SO_BINDTOIFINDEX`）连上公网端点且不进入 TUN，未绑定的对照被 VPN 捕获。结论 `PASS`（限 TCP、IPv4、Wi-Fi、平板）。
+复核 B1 之后的问题：sing-box 在设置接口绑定时跳过保护入口，在本平台是否因此回环。[接口绑定证据](../evidence/2026-10-13-bind-escape.md)两轮（平板、Wi-Fi、IPv4）：按接口绑定（名称或索引）的 TCP、UDP 单播与组播都离开 VPN，未绑定的对照被捕获；只绑定源地址的 TCP 与 UDP 仍进入 TUN；绑定不存在的接口返回 `ENODEV`。结论 `PASS`（限所列范围）。
 
-据此，`bind_interface` 与 `local` DNS 可能无需修补内核即可接受，但接受前须补验 UDP/组播（mDNS）、IPv6、蜂窝与切网、接口不存在时的失败，以及绑定地址选项；在此之前本切片保持拒绝。是否在后续切片放开由产品负责人决定。
+据此：`bind_interface` 与 `local` DNS（mDNS 按接口绑定）在本平台不回环，可以在后续切片接受（是否接受由产品负责人决定，接口名随设备与网络变化）；`inet4_bind_address`/`inet6_bind_address` 会回流，继续拒绝，拒绝理由由“跳过保护入口”补充为“设备实测回流”。IPv6 与蜂窝仍为 `NOT RUN`。
 
 ### 限制
 

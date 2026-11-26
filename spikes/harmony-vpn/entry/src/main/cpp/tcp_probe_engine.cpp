@@ -1,5 +1,6 @@
 #include "tcp_probe_engine.h"
 
+#include <ifaddrs.h>
 #include <net/if.h>
 
 #include <arpa/inet.h>
@@ -101,24 +102,60 @@ std::shared_ptr<Probe> Probe::Prepare(const std::string &address, int port, cons
   return probe;
 }
 
-std::string Probe::Bind(const std::string &interfaceName, bool byIndex) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (ran_ || fd_ < 0) return "socket-unavailable";
+namespace {
+// Binding experiment (2026-10-13): binds an unconnected IPv4 socket to an interface before use.
+// "device": SO_BINDTODEVICE; "index": SO_BINDTOIFINDEX; "address": bind() to the interface's first
+// IPv4 address (no interface binding); "none": unchanged. Returns "ok", "errno=<n>", "no-interface",
+// "no-address" or "unsupported".
+std::string BindSocket(int fd, const std::string &interfaceName, const std::string &method) {
+  if (method == "none") return "ok";
   if (interfaceName.empty() || interfaceName.size() >= IFNAMSIZ) return "invalid-interface";
   int result;
-  if (byIndex) {
+  if (method == "device") {
+    result = setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, interfaceName.c_str(),
+                        static_cast<socklen_t>(interfaceName.size() + 1));
+  } else if (method == "index") {
 #ifdef SO_BINDTOIFINDEX
     const int index = static_cast<int>(if_nametoindex(interfaceName.c_str()));
     if (index == 0) return "no-interface";
-    result = setsockopt(fd_, SOL_SOCKET, SO_BINDTOIFINDEX, &index, sizeof(index));
+    result = setsockopt(fd, SOL_SOCKET, SO_BINDTOIFINDEX, &index, sizeof(index));
 #else
     return "unsupported";
 #endif
+  } else if (method == "address") {
+    ifaddrs *list = nullptr;
+    if (getifaddrs(&list) != 0) return "errno=" + std::to_string(errno);
+    sockaddr_in local{};
+    bool found = false;
+    for (ifaddrs *item = list; item != nullptr && !found; item = item->ifa_next) {
+      if (item->ifa_addr != nullptr && item->ifa_addr->sa_family == AF_INET && item->ifa_name != nullptr &&
+          interfaceName == item->ifa_name) {
+        local = *reinterpret_cast<sockaddr_in *>(item->ifa_addr);
+        found = true;
+      }
+    }
+    freeifaddrs(list);
+    if (!found) return "no-address";
+    local.sin_port = 0;
+    result = bind(fd, reinterpret_cast<const sockaddr *>(&local), sizeof(local));
   } else {
-    result = setsockopt(fd_, SOL_SOCKET, SO_BINDTODEVICE, interfaceName.c_str(),
-                        static_cast<socklen_t>(interfaceName.size() + 1));
+    return "unsupported";
   }
   return result == 0 ? "ok" : "errno=" + std::to_string(errno);
+}
+
+int LocalPort(int fd) {
+  sockaddr_in local{};
+  socklen_t size = sizeof(local);
+  return getsockname(fd, reinterpret_cast<sockaddr *>(&local), &size) == 0 ? ntohs(local.sin_port) : 0;
+}
+} // namespace
+
+std::string Probe::Bind(const std::string &interfaceName, const std::string &method) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (ran_ || fd_ < 0) return "socket-unavailable";
+  if (method == "none") return "unsupported";
+  return BindSocket(fd_, interfaceName, method);
 }
 
 int Probe::Descriptor() const {
@@ -441,6 +478,76 @@ std::string HttpDownload(const std::string &address, int port, const std::string
   }
   if (connected && error.empty() && !body) error = "HTTP response without body";
   return result();
+}
+
+std::string BoundUdpQuery(const std::string &address, int port, const std::string &name,
+                          const std::string &interfaceName, const std::string &method) {
+  const auto result = [](const std::string &bind, bool sent, bool received, int localPort, bool closed,
+                         const std::string &error) {
+    std::ostringstream out;
+    out << "{\"version\":1,\"bind\":\"" << bind << "\",\"sent\":" << (sent ? "true" : "false")
+        << ",\"received\":" << (received ? "true" : "false") << ",\"localPort\":" << localPort
+        << ",\"closed\":" << (closed ? "true" : "false") << ",\"error\":\"" << error.substr(0, 80) << "\"}";
+    return out.str();
+  };
+  in_addr parsed{};
+  if (address.size() > 15 || inet_pton(AF_INET, address.c_str(), &parsed) != 1 || parsed.s_addr == 0 ||
+      port < 1 || port > 65535 || !SafeToken(name, 63, ".-") || name.front() == '.' || name.back() == '.')
+    return result("", false, false, 0, true, "Invalid UDP probe input");
+  // DNS header: id, RD unless multicast DNS, one question; QNAME labels, QTYPE A, QCLASS IN.
+  std::string query(12, '\0');
+  const uint16_t id = static_cast<uint16_t>(std::chrono::steady_clock::now().time_since_epoch().count() & 0xffff);
+  const bool multicast = IN_MULTICAST(ntohl(parsed.s_addr));
+  query[0] = static_cast<char>(multicast ? 0 : id >> 8);
+  query[1] = static_cast<char>(multicast ? 0 : id & 0xff);
+  query[2] = multicast ? 0x00 : 0x01;
+  query[5] = 0x01;
+  size_t start = 0;
+  while (start < name.size()) {
+    size_t end = name.find('.', start);
+    if (end == std::string::npos) end = name.size();
+    if (end == start || end - start > 63) return result("", false, false, 0, true, "Invalid DNS label");
+    query += static_cast<char>(end - start);
+    query += name.substr(start, end - start);
+    start = end + 1;
+  }
+  query += std::string("\0\0\x01\0\x01", 5);
+  const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+  if (fd < 0) return result("", false, false, 0, true, ErrnoMessage("Create UDP socket", errno));
+  std::string error;
+  const int flags = fcntl(fd, F_GETFL);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) error = ErrnoMessage("Configure UDP socket", errno);
+  const std::string bind = error.empty() ? BindSocket(fd, interfaceName, method) : "";
+  if (error.empty() && bind != "ok") error = "bind refused";
+  sockaddr_in destination{};
+  destination.sin_family = AF_INET;
+  destination.sin_addr = parsed;
+  destination.sin_port = htons(static_cast<uint16_t>(port));
+  bool sent = false, received = false;
+  if (error.empty()) {
+    const ssize_t count = sendto(fd, query.data(), query.size(), 0,
+                                 reinterpret_cast<const sockaddr *>(&destination), sizeof(destination));
+    if (count == static_cast<ssize_t>(query.size())) sent = true;
+    else error = count < 0 ? ErrnoMessage("UDP send", errno) : "UDP short send";
+  }
+  const int localPort = LocalPort(fd);
+  // 1.5 s: long enough for a resolver on the physical network, short enough to fit the TUN window.
+  const auto deadline = Clock::now() + std::chrono::milliseconds(1500);
+  std::array<unsigned char, 1500> response{};
+  while (sent && error.empty() && !received) {
+    const int ready = Wait(fd, POLLIN, deadline, error);
+    if (ready == 0) { error = "UDP receive deadline expired"; break; }
+    if (ready < 0) break;
+    const ssize_t count = recv(fd, response.data(), response.size(), 0);
+    if (count < 0) {
+      if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+      error = ErrnoMessage("UDP receive", errno);
+      break;
+    }
+    received = count >= 12;
+  }
+  const bool closed = close(fd) == 0;
+  return result(bind, sent, received, localPort, closed, error);
 }
 
 std::string DnsQuery(const std::string &address, int port, const std::string &name) {

@@ -21,9 +21,10 @@ public:
   Probe &operator=(const Probe &) = delete;
 
   int Descriptor() const;     // -1 once Run has started or the socket is closed.
-  // Binds the unconnected socket to a named interface before Run: SO_BINDTODEVICE when byIndex is
-  // false, SO_BINDTOIFINDEX (if_nametoindex) when true. Returns "ok" or "errno=<n>"/"no-interface".
-  std::string Bind(const std::string &interfaceName, bool byIndex);
+  // Experiment: binds the unconnected socket before Run. method "device" (SO_BINDTODEVICE), "index"
+  // (SO_BINDTOIFINDEX) or "address" (bind to the interface's IPv4 address). Returns "ok", "errno=<n>",
+  // "no-interface", "no-address" or "unsupported".
+  std::string Bind(const std::string &interfaceName, const std::string &method);
   bool Settle(Outcome value); // Exactly one transition from Pending.
   std::string Run();          // Blocking, once; invoke only from a Native worker.
 
@@ -61,6 +62,12 @@ std::string HttpDownload(const std::string &address, int port, const std::string
 // route decides the path. Returns JSON v1 {sent, received, idMatch, rcode,
 // answers, bytes, closed, error}. Only the header is interpreted.
 std::string DnsQuery(const std::string &address, int port, const std::string &name);
+
+// Experiment: one IPv4 UDP DNS query (multicast DNS when the address is multicast) from a socket bound
+// with method none|device|index|address (see Probe::Bind), without protect; 1.5 s receive bound.
+// Returns JSON v1 {bind, sent, received, localPort, closed, error}; the response is not interpreted.
+std::string BoundUdpQuery(const std::string &address, int port, const std::string &name,
+                          const std::string &interfaceName, const std::string &method);
 
 // Blocking system resolution (getaddrinfo, IPv4, no explicit server): the platform
 // resolver decides where the query goes. Returns JSON v1 {ok, addresses, first, gai,

@@ -48,6 +48,9 @@ function applyEndpoint(want: Want): void {
     const vpnDns = want.parameters?.probeVpnDns;
     vpnProbeController.setVpnDns(typeof vpnDns === 'string' ? vpnDns : 'off');
   }
+  if (want.parameters?.probeBindExperiment === '1') {
+    vpnProbeController.setBindExperiment(true);
+  }
   const fault = want.parameters?.probeProtectFault;
   if (typeof fault === 'string') {
     vpnProbeController.setProtectFault(fault);

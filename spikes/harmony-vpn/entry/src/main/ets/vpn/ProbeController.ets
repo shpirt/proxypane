@@ -65,6 +65,7 @@ class ProbeController {
   private lastLogged: string = '';
   private protectFault: string = 'none';
   private vpnDns: string = 'off';
+  private bindExperiment: boolean = false;
   private protectMode: string = 'socket';
   private coverage: boolean = false;
   private controlResult: string = 'Control: NOT RUN';
@@ -537,6 +538,12 @@ class ProbeController {
   }
 
   // Test-only: ask the Extension to set VpnConfig.dnsAddresses and hijack that server in sing-box.
+  // Binding experiment (2026-10-13): extended B* attempts plus a 224.0.0.251/32 route; needs an endpoint.
+  setBindExperiment(enabled: boolean): void {
+    this.bindExperiment = enabled;
+    this.note('Bind experiment ' + (enabled ? 'on' : 'off'));
+  }
+
   setVpnDns(mode: string): void {
     this.vpnDns = mode === '1' || mode === 'servfail' || mode === 'refused' || mode === 'nxdomain' ||
       mode === 'drop' || mode === 'fake' ? mode : 'off';
@@ -829,6 +836,9 @@ class ProbeController {
     }
     if (this.vpnDns !== 'off' && want.parameters) {
       want.parameters['probeVpnDns'] = this.vpnDns;
+    }
+    if (this.bindExperiment && want.parameters) {
+      want.parameters['probeBindExperiment'] = '1';
     }
     if (this.protectFault !== 'none' && want.parameters) {
       want.parameters['probeProtectFault'] = this.protectFault;

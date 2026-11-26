@@ -140,6 +140,14 @@ int WatchedSourcePort(const uint8_t *packet, size_t size, uint16_t port, bool &s
   syn = (packet[header + 13] & 0x02) != 0;
   return Read16(packet + header);
 }
+// Binding experiment: the source port of an unfragmented IPv4 UDP packet to port 53 or 5353, or -1.
+int WatchedUdpSourcePort(const uint8_t *packet, size_t size) {
+  if (size < 20 || (packet[0] >> 4) != 4) return -1;
+  const size_t header = static_cast<size_t>(packet[0] & 0x0f) * 4;
+  if (header < 20 || size < header + 8 || packet[9] != 17 || (Read16(packet + 6) & 0x1fff) != 0) return -1;
+  const uint16_t destination = Read16(packet + header + 2);
+  return destination == 53 || destination == 5353 ? Read16(packet + header) : -1;
+}
 constexpr size_t kMaxWatchPorts = 8;
 } // namespace
 
@@ -147,9 +155,9 @@ struct Session::Impl {
   Impl(std::string value, uint16_t port) : marker(std::move(value)), watchPort(port) {}
   const std::string marker;
   const uint16_t watchPort;
-  std::atomic<uint64_t> watchPackets{0}, watchSyn{0};
+  std::atomic<uint64_t> watchPackets{0}, watchSyn{0}, watchUdp{0};
   mutable std::mutex watchMutex;
-  std::vector<uint16_t> watchPorts;
+  std::vector<uint16_t> watchPorts, watchUdpPorts;
   int duplicate = -1, wake = -1, wakeWriter = -1;
   std::thread worker;
   std::mutex stopMutex, wakeMutex;
@@ -206,6 +214,15 @@ struct Session::Impl {
         if (watchPorts.size() < kMaxWatchPorts &&
             std::find(watchPorts.begin(), watchPorts.end(), value) == watchPorts.end())
           watchPorts.push_back(value);
+      }
+      const int udpSource = watchPort == 0 ? -1 : WatchedUdpSourcePort(packet.data(), static_cast<size_t>(size));
+      if (udpSource >= 0) {
+        ++watchUdp;
+        std::lock_guard<std::mutex> lock(watchMutex);
+        const auto value = static_cast<uint16_t>(udpSource);
+        if (watchUdpPorts.size() < kMaxWatchPorts &&
+            std::find(watchUdpPorts.begin(), watchUdpPorts.end(), value) == watchUdpPorts.end())
+          watchUdpPorts.push_back(value);
       }
       if (!EchoPacket(packet.data(), static_cast<size_t>(size), marker)) {
         ++rejectedPackets;
@@ -334,6 +351,8 @@ std::string Session::WatchSnapshot() const {
   out << "{\"version\":1,\"packets\":" << s.watchPackets.load() << ",\"syn\":" << s.watchSyn.load()
       << ",\"sourcePorts\":[";
   for (size_t i = 0; i < s.watchPorts.size(); ++i) out << (i ? "," : "") << s.watchPorts[i];
+  out << "],\"udp\":" << s.watchUdp.load() << ",\"udpSourcePorts\":[";
+  for (size_t i = 0; i < s.watchUdpPorts.size(); ++i) out << (i ? "," : "") << s.watchUdpPorts[i];
   out << "]}";
   return out.str();
 }
