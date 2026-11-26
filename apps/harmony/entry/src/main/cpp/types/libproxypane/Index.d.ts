@@ -27,3 +27,5 @@ export const sessionDrain: () => Promise<void>;
 export const sessionSettle: (id: number, protectedOk: boolean) => boolean;
 /** Bounded diagnostics JSON v1: phase, latch, dispatcher state, protection counters, environment exits. */
 export const sessionSnapshot: () => string;
+/** Pulls sanitized core log entries after `afterSeq` (up to `limit` in 1..64) as JSON v1. */
+export const sessionLogs: (afterSeq: number, limit: number) => string;

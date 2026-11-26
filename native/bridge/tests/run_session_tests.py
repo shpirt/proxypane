@@ -47,7 +47,8 @@ def build(cxx, node, output):
     link = ["-L", str(output), "-lppsingbox", "-Wl,-rpath," + str(output)]
     subprocess.run(flags + shared + [str(TESTS / "fake_box.cpp"), "-o", str(library)], check=True, timeout=120)
     sources = ["napi_init.cpp", "control/control_server.cpp", "control/control_server_engine.cpp",
-               "session/protection_queue.cpp", "session/session_owner.cpp", "session/session_napi.cpp"]
+               "session/log_ring.cpp", "session/protection_queue.cpp", "session/session_owner.cpp",
+               "session/session_napi.cpp"]
     subprocess.run(flags + addon + [str(BRIDGE / name) for name in sources] +
                    [str(ROOT / "native/cores/sing-box/core_adapter.cpp"), "-o", str(output / "proxypane.node")] + link,
                    check=True, timeout=300)

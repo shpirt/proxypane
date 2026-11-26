@@ -1,0 +1,116 @@
+#include "log_ring.h"
+#include "core_adapter.h"
+
+#include <cassert>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
+
+using proxypane::LogRing;
+using proxypane::SanitizeLogText;
+
+int main()
+{
+    // Control char replacement and nullptr safety.
+    assert(SanitizeLogText(nullptr).empty());
+    assert(SanitizeLogText("a\nb\rc\td\x7f" "e") == "a b c d e");
+
+    // URL userinfo and query redaction.
+    const std::string urlOut = SanitizeLogText("connect https://alice:s3cr3t@example.com:443/sub?token=xyz&foo=1");
+    assert(urlOut.find("alice") == std::string::npos);
+    assert(urlOut.find("s3cr3t") == std::string::npos);
+    assert(urlOut.find("xyz") == std::string::npos);
+    assert(urlOut.find("https://***@example.com:443/sub?...") != std::string::npos);
+
+    // Case-insensitive secret key/value redaction (including quoted and unquoted).
+    const std::string kvOut = SanitizeLogText("dial Password=my_pass Token: \"tok_val\" uuid=1234-5678 keyboard=ok");
+    assert(kvOut.find("my_pass") == std::string::npos);
+    assert(kvOut.find("tok_val") == std::string::npos);
+    assert(kvOut.find("1234-5678") == std::string::npos);
+    assert(kvOut.find("Password=***") != std::string::npos);
+    assert(kvOut.find("Token: \"***\"") != std::string::npos);
+    assert(kvOut.find("uuid=***") != std::string::npos);
+    assert(kvOut.find("keyboard=ok") != std::string::npos);
+
+    // JSON-quoted keys and Authorization Bearer/Basic headers.
+    const std::string jsonSecret = SanitizeLogText("{\"password\":\"json_secret\",\"uuid\":\"u-1234\"}");
+    assert(jsonSecret.find("json_secret") == std::string::npos);
+    assert(jsonSecret.find("u-1234") == std::string::npos);
+    assert(jsonSecret.find("\"password\":\"***\"") != std::string::npos);
+    const std::string bearerOut = SanitizeLogText("Authorization: Bearer top_secret_jwt");
+    assert(bearerOut.find("top_secret_jwt") == std::string::npos);
+    assert(bearerOut.find("Authorization: Bearer ***") != std::string::npos);
+
+    // UTF-8 safe truncation: 510 ASCII + 3-byte UTF-8 char (U+4E2D = \xe4\xb8\xad).
+    std::string utf8Input(511, 'a');
+    utf8Input += "\xe4\xb8\xad";
+    utf8Input += "tail";
+    const std::string truncated = SanitizeLogText(utf8Input.c_str());
+    assert(truncated.size() == 511 + 3); // Cut before the 3-byte char + "..."
+    assert(truncated.substr(511) == "...");
+
+    // Empty ring pull.
+    LogRing ring;
+    {
+        const auto empty = ring.Pull(0, 10);
+        assert(empty.nextSeq == 0);
+        assert(empty.dropped == 0);
+        assert(empty.entries.empty());
+    }
+
+    // Wrap-around and dropped count.
+    for (int i = 1; i <= 300; ++i) {
+        const uint64_t seq = ring.Append(i % 3 == 0 ? kPpLogError : i % 3 == 1 ? kPpLogWarn : kPpLogInfo,
+                                         ("msg " + std::to_string(i)).c_str(), 1000 + i);
+        assert(seq == static_cast<uint64_t>(i));
+    }
+    // Oldest in ring is 300 - 256 + 1 = 45. Pulling afterSeq=10 drops 11..44 -> 34 entries.
+    {
+        const auto page1 = ring.Pull(10, 100); // clamped to 64
+        assert(page1.dropped == 34);
+        assert(page1.entries.size() == LogRing::kMaxPullLimit);
+        assert(page1.entries.front().seq == 45);
+        assert(page1.entries.back().seq == 108);
+        assert(page1.nextSeq == 108);
+
+        const auto page2 = ring.Pull(page1.nextSeq, 0); // clamped to 1
+        assert(page2.dropped == 0);
+        assert(page2.entries.size() == 1);
+        assert(page2.entries.front().seq == 109);
+
+        // Future cursor.
+        const auto future = ring.Pull(999, 10);
+        assert(future.dropped == 0);
+        assert(future.entries.empty());
+        assert(future.nextSeq == 300);
+    }
+
+    // JSON escaping.
+    ring.Append(kPpLogError, "quote \" slash \\", 2000);
+    const std::string json = ring.PullJson(300, 10);
+    assert(json.find("\"seq\":301") != std::string::npos);
+    assert(json.find("\"level\":\"error\"") != std::string::npos);
+    assert(json.find("quote \\\" slash \\\\") != std::string::npos);
+
+    // Multi-thread concurrent append + pull.
+    LogRing mtRing;
+    std::vector<std::thread> writers;
+    for (int t = 0; t < 4; ++t) {
+        writers.emplace_back([&mtRing, t]() {
+            for (int i = 0; i < 100; ++i) {
+                mtRing.Append(kPpLogInfo, ("t" + std::to_string(t) + "-" + std::to_string(i)).c_str(), i);
+            }
+        });
+    }
+    for (int i = 0; i < 50; ++i) {
+        (void)mtRing.PullJson(0, 16);
+    }
+    for (auto &w : writers) w.join();
+    const auto finalPull = mtRing.Pull(399, 10);
+    assert(finalPull.nextSeq == 400);
+    assert(finalPull.entries.size() == 1);
+
+    std::cout << "PASS: log_ring_test\n";
+    return 0;
+}

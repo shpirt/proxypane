@@ -63,6 +63,10 @@ export class ExtensionSession {
     return this.exitState;
   }
 
+  setObserver(observer: ((snapshot: SessionSnapshot) => void) | undefined): void {
+    this.coordinator.setObserver(observer);
+  }
+
   private released(): void {
     if (this.exitState !== 'running') {
       return;

@@ -4,7 +4,9 @@ import { HarmonyExtensionExit } from '@proxypane/vpn/HarmonyExtensionExit';
 import { HarmonyTunnel } from '@proxypane/vpn/HarmonyTunnel';
 import { ExtensionSession, NativeCoreResource, NativeSessionBinding, ResourceSessionDriver,
   SessionCoordinator } from '@proxypane/vpn';
-import { Cancellation, SessionDriver, SessionPreparation } from '@proxypane/contract';
+import {
+  Cancellation, ControlSessionClient, ControlTransport, SessionDriver, SessionPreparation
+} from '@proxypane/contract';
 
 class CompileDriver implements SessionDriver {
   async start(profileRef: string, cancellation: Cancellation): Promise<void> {
@@ -41,6 +43,13 @@ class BridgeSession implements NativeSessionBinding {
   sessionSettle(id: number, protectedOk: boolean): boolean {
     return bridge.sessionSettle(id, protectedOk);
   }
+  sessionLogs(afterSeq: number, limit: number): string {
+    return bridge.sessionLogs(afterSeq, limit);
+  }
+}
+
+export function compileControlClient(factory: () => ControlTransport): ControlSessionClient {
+  return new ControlSessionClient(factory);
 }
 
 export function compileNativeCore(config: string, workDir: string): NativeCoreResource {

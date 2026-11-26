@@ -17,6 +17,8 @@ PLAN = 'modules/contract/TunnelPlan.ts'
 HOST = 'apps/harmony/vpn/ExtensionHost.ts'
 PREPARATION = 'apps/harmony/vpn/ProfilePreparation.ts'
 COORDINATOR = 'apps/harmony/vpn/SessionCoordinator.ts'
+CLIENT = 'modules/contract/ControlSessionClient.ts'
+PROTOCOL = 'modules/contract/ControlProtocol.ts'
 BUILD = 'apps/harmony/build.py'
 
 # (name, file, original text, mutated text, suite)
@@ -85,6 +87,42 @@ MUTATIONS = [
      '    } catch (error) {\n      if (true) {\n        this.record(failureCode', 'session'),
     ("profile refs with ':' refused", COORDINATOR, '[A-Za-z0-9_:-]{1,128}', '[A-Za-z0-9_-]{1,128}', 'session'),
     ('backup Extension accepted', BUILD, '    if "backup" in types:', '    if False:', 'build'),
+    ('client accepts unsolicited reply', CLIENT,
+     'if (pending !== undefined) {',
+     'if (pending === undefined) { this.adoptSnapshot(message.response.snapshot); } else {', 'session'),
+    ('client accepts stale-epoch events', CLIENT,
+     'if (event.epoch !== this.epoch || event.seq <= this.lastEventSeq) {',
+     'if (event.seq <= this.lastEventSeq) {', 'session'),
+    ('client accepts out-of-order events', CLIENT,
+     'if (event.epoch !== this.epoch || event.seq <= this.lastEventSeq) {',
+     'if (event.epoch !== this.epoch) {', 'session'),
+    ('client keeps old transport on timeout', CLIENT,
+     "        if (method !== 'hello') {\n          this.handleConnectionLoss(`${method} timed out`, true);\n        }",
+     '        if (false) {}', 'session'),
+    ('client marks EOF as service_ended without refused', CLIENT,
+     "    this.setStatus('syncing', reason);",
+     "    this.setStatus('service_ended', reason);", 'session'),
+    ('client does not reset seq on new epoch', CLIENT,
+     '    if (this.epoch !== hello.epoch) {\n      this.epoch = hello.epoch;\n      this.lastEventSeq = 0;\n    }',
+     '    this.epoch = hello.epoch;', 'session'),
+    ('client does not re-subscribe on reconnect', CLIENT,
+     '      if (this.desiredSubscription !== undefined && !this.stopIntent) {',
+     '      if (false) {', 'session'),
+    ('host does not remove failing subscriber', HOST,
+     '    if (!this.endpoint.send(client, JSON.stringify(payload))) {\n      this.clients.delete(client);\n      this.subscribers.delete(client);',
+     '    if (!this.endpoint.send(client, JSON.stringify(payload))) {\n      this.clients.delete(client);', 'session'),
+    ('host accepts subscribe while ending', HOST,
+     "  private subscribe(client: number, id: number, args: SubscribeArgs): void {\n    if (this.phase === 'ending') {",
+     "  private subscribe(client: number, id: number, args: SubscribeArgs): void {\n    if (false) {", 'session'),
+    ('protocol accepts oversize log limit', PROTOCOL,
+     '    validId(args.limit, 1) && args.limit <= MAX_LOG_LIMIT;',
+     '    validId(args.limit, 1);', 'session'),
+    ('protocol accepts event and response together', PROTOCOL,
+     '  if (hasEvent === hasResponse) {',
+     '  if (!hasEvent && !hasResponse) {', 'session'),
+    ('client leaks transport on hello failure', CLIENT,
+     "    } catch (error) {\n      await this.dropTransport('hello failed', false);\n      throw error as Error;",
+     '    } catch (error) {\n      throw error as Error;', 'session'),
 ]
 
 

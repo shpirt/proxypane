@@ -239,6 +239,16 @@ void SessionOwner::EnvironmentExited(const void *environment)
     envExitHeld_ = held;
 }
 
+void SessionOwner::RecordLog(int32_t level, const char *message)
+{
+    logs_.Append(level, message);
+}
+
+std::string SessionOwner::PullLogs(uint64_t afterSeq, size_t limit) const
+{
+    return logs_.PullJson(afterSeq, limit);
+}
+
 std::string SessionOwner::Snapshot() const
 {
     ProtectionQueue *queue;

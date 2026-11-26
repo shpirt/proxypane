@@ -23,7 +23,7 @@
 - [x] 资源驱动的获取/保护/逆序清理、HarmonyOS 平台封装及主机故障测试；隔离 ArkTS 消费构建。
 - [x] Native 会话所有者：每进程一次会话、保护派发与回调排空、环境退出不关闭已交出副本、终态后结束 Extension；主机与隔离 ArkTS 构建验证（独立复核与真机见下方切片）。
 - [x] sing-box 配置派生、真实 TUN 启停与资源释放的真机验证（[首次端到端运行](../evidence/2026-10-12-extension-e2e.md)；故障路径见下方切片的 NOT RUN 项）。
-- [ ] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁（已完成：hello 修订号、epoch、幂等 start/stop、拉取快照；未完成：订阅与状态事件、流量采样、日志游标、客户端超时后的恢复）。
+- [ ] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁（已完成：hello 修订号、epoch、幂等 start/stop、拉取快照、订阅/退订、合并 `state` 事件、1 Hz `traffic` 采样、Native 脱敏日志环形缓冲与游标拉取、`ControlSessionClient` 传输丢弃/退避重连/自动重订阅/`attach`/停止优先；未完成：本切片的独立复核与真机验证）。
 - [ ] C1–C4、C10 的设备与故障回归，逐项记录实际范围。
 
 ## 证据
@@ -288,6 +288,38 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 - 名单值按 HarmonyOS 包名解释；为 Android 编写的配置中的包名可能与对应 HarmonyOS 应用不同，被错列的应用不会被排除。导入时显示说明，名单内容的界面展示归 M3。
 - `local` DNS 仍拒绝：其普通查询经受保护拨号器，但本地区域名称走只按接口绑定的 mDNS 传输；接口绑定在本平台的 TCP 上可绕过 VPN（见“接口绑定实验”），UDP/组播尚未验证。
 - `include_package` 在正式应用中未上设备；探针曾以 `trustedApplications` 限定实验包。
+
+## 控制协议 v2 事件、流量、日志与客户端恢复切片
+
+基线 `62e7860`（`main`）。约定只在[架构](../architecture.md#配置派生与-extension-组装)维护，此处只记录实现与验证。
+
+- Native 脱敏日志环（`native/bridge/session/log_ring.*`）：容量 256 条、单调序号，入口剥离控制字符、脱敏 URL 用户信息/查询串及常见凭据键值对（含 JSON 引号键与 `Authorization: Bearer/Basic/Digest`），按 UTF-8 边界截断至 512 字节；经 `SessionOwner` 与 `sessionLogs(afterSeq, limit)` 暴露给 Extension。
+- 契约与客户端（`modules/contract/`）：扩展 `ControlProtocol.ts`（`subscribe`/`unsubscribe`/`logs`、`ControlEvent`、`TrafficSnapshot`、`LogPage`、`parseEvent`、`parseServerMessage`、`parseLogPageJson`）；新增平台无关 `ControlTransport.ts` 与 `ControlSessionClient.ts`（字节级换行分帧、拒绝未请求回复/旧 epoch/乱序事件、超时丢弃旧传输并退避重连与自动重订阅、EOF 进入 `syncing` 仅在端点拒绝/不存在时判定 `service_ended`、`attach` 既有会话与 `stop` 优先）。
+- 服务端与 UI（`apps/harmony/vpn/`、`entry/`）：`SessionCoordinator` 与 `ExtensionSession` 增加 `setObserver`；`ExtensionHost` 支持 `subscribe`/`unsubscribe`/`logs`、微任务合并 `state` 事件、链式 1 Hz `traffic` 采样（`BigInt` 差值与速率，离开 `Connected` 或无订阅者立即停止定时器）；`HarmonyExtensionAssembly.ets` 接入 `statistics.getIfaceRxBytes/TxBytes('vpn-tun')` 与 `sessionLogs`；`Index.ets` 与 `LocalSocketTransport.ets` 替代轮询 `ControlClient.ets`，支持启动前 `attach` 既有会话（解决前轮复核 N3）与日志拉取展示。
+
+```sh
+python3 native/bridge/tests/run_tests.py
+python3 native/bridge/tests/run_session_tests.py --node <Node> --tsc <tsc.js>
+python3 tests/session/run_tests.py --node <Node> --tsc <tsc.js>
+python3 tests/session/run_mutations.py --node <Node> --tsc <tsc.js>
+python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目录> --module-cache <固定模块缓存>
+```
+
+| 检查 | 结果 | 范围 |
+| --- | --- | --- |
+| Native 桥接与日志环测试 | `PASS` | `log_ring_test`（回绕丢弃计数、游标、UTF-8 截断、URL/JSON/Bearer 脱敏、并发读写）及控制/保护队列回归 |
+| Native 会话主机场景 | `PASS` | 13/13 场景通过；`fake_box.cpp` 注入含凭据日志，`scenarios.cjs` 验证 `sessionLogs` 脱敏与边界校验 |
+| 会话协调与客户端主机测试 | `PASS` | `run_tests.py` 7/7 套件，含新增 `client.test.cjs`（分片 UTF-8、乱序/旧 epoch/未请求回复、EOF 与 `ECONNREFUSED` 区分、`hello` 超时清理、未 `attach` 直接 `stop`、终态重连不重订阅）及 `host.test.cjs` 事件/流量/日志/参数校验 |
+| 失败对照 | `PASS` | `run_mutations.py` 47/47 拒绝（在原 35 项基础上新增 12 项覆盖客户端与服务端事件/协议守卫） |
+| 正式构建与包检查 | `PASS` | `build.py`（固定内核 `337d9750…`）：单内核包检查、module.json 检查与 67 包 SBOM；最终未签名 HAP SHA-256 `bef3e48b00c3ce026248636f4fbb173c6115369329d50891fdab6cd7d6896ca5` |
+| 本地 CI | `PASS` | `PP_CI_STRICT=1` 下 `scripts/ci.py` 9/9 通过（0 `NOT RUN`） |
+| 隔离 ArkTS 消费构建 | `PASS` | `prepare_compile.py` + `devecocli build --modules entry --build-mode debug` |
+| 独立复核与真机回归 | `NOT RUN` | 待本切片合入前独立复核及随后平板真机回归 |
+
+### 限制
+
+- 主机测试使用 `FakeTransport` 与 `FakeEndpoint`；ArkTS `LocalSocket` 真实连接/超时/断线行为与 `statistics.getIfaceRxBytes/TxBytes('vpn-tun')` 在设备上的可用性待真机回归验证。
+- 日志脱敏基于固定规则与关键词匹配，不能替代不在源头打印敏感字段的约束。
 
 ## 限制与下一步
 

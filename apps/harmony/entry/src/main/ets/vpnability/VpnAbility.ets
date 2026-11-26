@@ -36,13 +36,15 @@ export default class VpnAbility extends VpnExtensionAbility {
 
   onCreate(want: Want): void {
     const self = selfInfo();
+    const session = new BridgeSession();
     this.host = openExtensionHost({
       context: this.context,
       bundleName: self.bundleName,
       abilityName: VPN_ABILITY,
       revision: self.revision,
       control: new BridgeControl(),
-      session: new BridgeSession(),
+      session: session,
+      logs: session,
       profiles: new StoreProfiles(this.context)
     });
   }

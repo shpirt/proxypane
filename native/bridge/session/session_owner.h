@@ -1,5 +1,6 @@
 #pragma once
 #include "core_adapter.h"
+#include "log_ring.h"
 #include "protection_queue.h"
 #include <chrono>
 #include <condition_variable>
@@ -67,12 +68,15 @@ public:
     // gate of that environment's dispatcher. Never closes the queue or a delivered duplicate and
     // never frees state: platform calls may still be in flight and the hook may not run at all.
     void EnvironmentExited(const void *environment);
+    void RecordLog(int32_t level, const char *message);
+    std::string PullLogs(uint64_t afterSeq, size_t limit) const;
     std::string Snapshot() const;
 
 private:
     SessionOwner() = default;
     mutable std::mutex mutex_;
     std::condition_variable finalized_;
+    LogRing logs_;
     Phase phase_ = Phase::Unclaimed;
     bool latched_ = false, cancelled_ = false, draining_ = false;
     bool dispatcherReleased_ = false, dispatcherFinalized_ = false;

@@ -20,12 +20,10 @@ constexpr size_t kMaxConfig = 1024 * 1024, kMaxWorkDir = 1024;
 
 void LogFromCore(int32_t level, const char *message)
 {
+    SessionOwner::Process().RecordLog(level, message);
 #if defined(__OHOS__)
     const LogLevel mapped = level == kPpLogError ? LOG_ERROR : level == kPpLogWarn ? LOG_WARN : LOG_INFO;
     OH_LOG_Print(LOG_APP, mapped, 0x0D01, "ProxyPaneCore", "%{private}s", message);
-#else
-    (void)level;
-    (void)message;
 #endif
 }
 
@@ -267,6 +265,22 @@ napi_value GetSnapshot(napi_env env, napi_callback_info)
         return Throw(env, "snapshot_unavailable", "Cannot create the session snapshot");
     return value;
 }
+napi_value PullLogs(napi_env env, napi_callback_info info)
+{
+    size_t argc = 3;
+    napi_value args[3];
+    double afterSeq = 0;
+    double limit = 0;
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 2 ||
+        !ReadInteger(env, args[0], 0, 9007199254740991.0, afterSeq) || !ReadInteger(env, args[1], 1, 64, limit))
+        return Throw(env, "invalid_argument", "Expected an afterSeq cursor and a limit (1..64)");
+    const std::string text =
+        SessionOwner::Process().PullLogs(static_cast<uint64_t>(afterSeq), static_cast<size_t>(limit));
+    napi_value value = nullptr;
+    if (napi_create_string_utf8(env, text.c_str(), text.size(), &value) != napi_ok)
+        return Throw(env, "logs_unavailable", "Cannot create the log page");
+    return value;
+}
 
 // Diagnostics only. It may never run (it did not on UI-initiated stop), and platform protect calls
 // may still be in flight, so it closes nothing that the platform could still use.
@@ -291,6 +305,7 @@ bool RegisterSession(napi_env env, napi_value exports)
         {"sessionDrain", nullptr, Drain, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionSettle", nullptr, Settle, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionSnapshot", nullptr, GetSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionLogs", nullptr, PullLogs, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok &&
            napi_add_env_cleanup_hook(env, EnvironmentCleanup, env) == napi_ok;
