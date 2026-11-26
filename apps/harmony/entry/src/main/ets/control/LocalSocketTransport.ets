@@ -34,6 +34,14 @@ export class LocalSocketTransport implements ControlTransport {
         }
       }
     });
+    instance.on('error', () => {
+      if (!this.closed) {
+        this.closed = true;
+        if (this.closeHandler !== undefined) {
+          this.closeHandler('socket error');
+        }
+      }
+    });
     try {
       await instance.connect({ address: { address: path }, timeout: timeoutMs });
     } catch (error) {
@@ -59,6 +67,7 @@ export class LocalSocketTransport implements ControlTransport {
     }
     instance.off('message');
     instance.off('close');
+    instance.off('error');
     await instance.close().catch(() => {});
   }
 }

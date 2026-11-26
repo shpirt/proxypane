@@ -4,6 +4,7 @@ import { HarmonyExtensionExit } from '@proxypane/vpn/HarmonyExtensionExit';
 import { HarmonyTunnel } from '@proxypane/vpn/HarmonyTunnel';
 import { ExtensionSession, NativeCoreResource, NativeSessionBinding, ResourceSessionDriver,
   SessionCoordinator } from '@proxypane/vpn';
+import { NativeLogBinding } from '@proxypane/vpn/HarmonyExtensionAssembly';
 import {
   Cancellation, ControlSessionClient, ControlTransport, SessionDriver, SessionPreparation
 } from '@proxypane/contract';
@@ -25,8 +26,8 @@ export function compileDriver(preparation: SessionPreparation): SessionCoordinat
   return new SessionCoordinator(new ResourceSessionDriver(preparation));
 }
 
-// The Extension assembly's binding: checks NativeSessionBinding against libproxypane.so's declarations.
-class BridgeSession implements NativeSessionBinding {
+// The Extension assembly's binding: checks NativeSessionBinding and NativeLogBinding against libproxypane.so.
+class BridgeSession implements NativeSessionBinding, NativeLogBinding {
   sessionStart(tunFd: number, config: string, workDir: string,
     onProtect: (id: number, fd: number) => void): Promise<void> {
     return bridge.sessionStart(tunFd, config, workDir, onProtect);

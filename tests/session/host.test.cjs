@@ -385,6 +385,56 @@ async function main() {
     assert.equal(f2.endpoint.last(1).error, 'ending');
     await sleep(120);
   }
+  {
+    // N4: unsubscribe+resubscribe during in-flight traffic sample() does not emit stale sample or fork timer.
+    const endpoint = new FakeEndpoint();
+    const driver = driverFixture();
+    const firstSample = deferred();
+    let calls = 0;
+    const rxSamples = ['1000', '5000', '5123'];
+    const host = new ExtensionHost(endpoint, {
+      create: exit => new ExtensionSession(driver, exit),
+      failureReason: () => ''
+    }, { end: async () => {} }, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
+      trafficIntervalMs: 10,
+      traffic: {
+        sample() {
+          const idx = calls++;
+          if (idx === 0) return firstSample.promise;
+          const rx = rxSamples[Math.min(idx, rxSamples.length - 1)];
+          return Promise.resolve({ rxBytes: rx, txBytes: '6000' });
+        }
+      },
+      logs: {
+        pull() { throw new Error('ring_error'); }
+      }
+    });
+    host.open();
+    endpoint.connect(1);
+    endpoint.frame(1, request(1, 'hello'));
+    endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
+    endpoint.frame(1, request(3, 'subscribe', { subscribe: { state: false, traffic: true } }));
+    await sleep(20);
+    assert.equal(calls, 1);
+    // Unsubscribe and re-subscribe while sample 1 is still pending.
+    endpoint.frame(1, request(4, 'unsubscribe'));
+    endpoint.frame(1, request(5, 'subscribe', { subscribe: { state: false, traffic: true } }));
+    firstSample.resolve({ rxBytes: '1000', txBytes: '1000' });
+    await sleep(45);
+    const trafficEvents = endpoint.pushed.filter(p => p.event.ev === 'traffic');
+    assert(trafficEvents.length >= 2);
+    assert.equal(trafficEvents[0].event.traffic.rxBytes, '0');
+    assert.equal(trafficEvents[1].event.traffic.rxBytes, '123');
+
+    // logs.pull() throwing returns logs_unavailable.
+    endpoint.frame(1, request(6, 'logs', { logs: { afterSeq: 0, limit: 10 } }));
+    assert.equal(endpoint.last(1).ok, false);
+    assert.equal(endpoint.last(1).error, 'logs_unavailable');
+
+    endpoint.frame(1, request(7, 'stop'));
+    driver.released.resolve();
+    await sleep(30);
+  }
   console.log('PASS: Extension host protocol, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
 main().catch(error => { console.error(error); process.exit(1); });

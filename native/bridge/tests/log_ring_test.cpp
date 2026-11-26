@@ -42,13 +42,24 @@ int main()
     assert(bearerOut.find("top_secret_jwt") == std::string::npos);
     assert(bearerOut.find("Authorization: Bearer ***") != std::string::npos);
 
-    // UTF-8 safe truncation: 510 ASCII + 3-byte UTF-8 char (U+4E2D = \xe4\xb8\xad).
-    std::string utf8Input(511, 'a');
+    // URL with '@' inside password, underscore-prefixed keys, and Go-escaped JSON quotes.
+    const std::string atPass = SanitizeLogText("https://user:p@ss@host.example/path");
+    assert(atPass.find("p@ss") == std::string::npos);
+    assert(atPass == "https://***@host.example/path");
+    const std::string underKeys = SanitizeLogText("pre_shared_key=psk_123 access_token=tok_456");
+    assert(underKeys.find("psk_123") == std::string::npos);
+    assert(underKeys.find("tok_456") == std::string::npos);
+    const std::string escJson = SanitizeLogText("\\\"password\\\":\\\"esc_secret\\\"");
+    assert(escJson.find("esc_secret") == std::string::npos);
+
+    // UTF-8 safe truncation: strictly <= 512 bytes including "...".
+    std::string utf8Input(508, 'a');
     utf8Input += "\xe4\xb8\xad";
     utf8Input += "tail";
     const std::string truncated = SanitizeLogText(utf8Input.c_str());
-    assert(truncated.size() == 511 + 3); // Cut before the 3-byte char + "..."
-    assert(truncated.substr(511) == "...");
+    assert(truncated.size() <= 512);
+    assert(truncated.size() == 508 + 3); // Cut before the 3-byte char + "..."
+    assert(truncated.substr(508) == "...");
 
     // Empty ring pull.
     LogRing ring;

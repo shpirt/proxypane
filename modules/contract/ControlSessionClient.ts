@@ -1,6 +1,7 @@
 import {
   CONTROL_PROTOCOL, ControlEvent, ControlMethod, ControlRequest, ControlResponse, encodeFrame, LogPage,
-  LogsArgs, MAX_RESPONSE_BYTES, parseServerMessage, ServiceSnapshot, StartArgs, SubscribeArgs, TrafficSnapshot
+  LogsArgs, MAX_RESPONSE_BYTES, parseServerMessage, ServerMessage, ServiceSnapshot, StartArgs, SubscribeArgs,
+  TrafficSnapshot
 } from './ControlProtocol';
 import { ControlTransport, ControlTransportFactory, isEndpointGoneError } from './ControlTransport';
 
@@ -8,6 +9,7 @@ export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'sy
 
 export interface ControlClientOptions {
   requestTimeoutMs?: number;
+  stopTimeoutMs?: number;
   connectTimeoutMs?: number;
   reconnectMinMs?: number;
   reconnectMaxMs?: number;
@@ -31,6 +33,14 @@ interface PendingRequest {
   timer: number;
 }
 
+function validPositiveInt(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 1 && value <= 2147483647;
+}
+
+function isCont(byte: number): boolean {
+  return (byte & 0xc0) === 0x80;
+}
+
 function decodeUtf8(bytes: Uint8Array): string {
   let out = '';
   let i = 0;
@@ -39,20 +49,35 @@ function decodeUtf8(bytes: Uint8Array): string {
     if (b0 < 0x80) {
       out += String.fromCharCode(b0);
       i += 1;
-    } else if ((b0 & 0xe0) === 0xc0 && i + 1 < bytes.length) {
+    } else if (b0 >= 0xc2 && b0 <= 0xdf && i + 1 < bytes.length && isCont(bytes[i + 1])) {
       const cp = ((b0 & 0x1f) << 6) | (bytes[i + 1] & 0x3f);
       out += String.fromCharCode(cp);
       i += 2;
-    } else if ((b0 & 0xf0) === 0xe0 && i + 2 < bytes.length) {
-      const cp = ((b0 & 0x0f) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f);
-      out += String.fromCharCode(cp);
-      i += 3;
-    } else if ((b0 & 0xf8) === 0xf0 && i + 3 < bytes.length) {
-      const cp = ((b0 & 0x07) << 18) | ((bytes[i + 1] & 0x3f) << 12) | ((bytes[i + 2] & 0x3f) << 6) |
-        (bytes[i + 3] & 0x3f);
-      const offset = cp - 0x10000;
-      out += String.fromCharCode(0xd800 + (offset >> 10), 0xdc00 + (offset & 0x3ff));
-      i += 4;
+    } else if (b0 >= 0xe0 && b0 <= 0xef && i + 2 < bytes.length && isCont(bytes[i + 1]) && isCont(bytes[i + 2])) {
+      const b1 = bytes[i + 1];
+      const b2 = bytes[i + 2];
+      if ((b0 === 0xe0 && b1 < 0xa0) || (b0 === 0xed && b1 >= 0xa0)) {
+        out += '\ufffd';
+        i += 1;
+      } else {
+        const cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f);
+        out += String.fromCharCode(cp);
+        i += 3;
+      }
+    } else if (b0 >= 0xf0 && b0 <= 0xf4 && i + 3 < bytes.length &&
+      isCont(bytes[i + 1]) && isCont(bytes[i + 2]) && isCont(bytes[i + 3])) {
+      const b1 = bytes[i + 1];
+      const b2 = bytes[i + 2];
+      const b3 = bytes[i + 3];
+      if ((b0 === 0xf0 && b1 < 0x90) || (b0 === 0xf4 && b1 > 0x8f)) {
+        out += '\ufffd';
+        i += 1;
+      } else {
+        const cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
+        const offset = cp - 0x10000;
+        out += String.fromCharCode(0xd800 + (offset >> 10), 0xdc00 + (offset & 0x3ff));
+        i += 4;
+      }
     } else {
       out += '\ufffd';
       i += 1;
@@ -101,12 +126,15 @@ function isTerminalSnapshot(snapshot: ServiceSnapshot | undefined): boolean {
  */
 export class ControlSessionClient {
   private readonly requestTimeoutMs: number;
+  private readonly stopTimeoutMs: number;
   private readonly connectTimeoutMs: number;
   private readonly reconnectMinMs: number;
   private readonly reconnectMaxMs: number;
 
   private transport: ControlTransport | undefined = undefined;
   private generation: number = 0;
+  private handshaking: boolean = false;
+  private opToken: number = 0;
   private reader: ByteFrameReader = new ByteFrameReader();
   private nextId: number = 1;
   private pending: Map<number, PendingRequest> = new Map<number, PendingRequest>();
@@ -117,23 +145,32 @@ export class ControlSessionClient {
   private epoch: string = '';
   private lastEventSeq: number = 0;
   private lastSnapshot: ServiceSnapshot | undefined = undefined;
+  private lastSnapshotEpoch: string = '';
   private desiredSubscription: SubscribeArgs | undefined = undefined;
   private stopIntent: boolean = false;
   private closed: boolean = false;
   private reconnectTimer: number | undefined = undefined;
+  private retryTimer: number | undefined = undefined;
+  private retryWake: (() => void) | undefined = undefined;
   private backoffMs: number;
 
   constructor(private readonly factory: ControlTransportFactory,
     private readonly observer: ControlClientObserver = {}, options: ControlClientOptions = {}) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 3000;
+    this.stopTimeoutMs = options.stopTimeoutMs ?? 11000;
     this.connectTimeoutMs = options.connectTimeoutMs ?? 2000;
     this.reconnectMinMs = options.reconnectMinMs ?? 500;
     this.reconnectMaxMs = options.reconnectMaxMs ?? 4000;
+    if (!validPositiveInt(this.requestTimeoutMs) || !validPositiveInt(this.stopTimeoutMs) ||
+      !validPositiveInt(this.connectTimeoutMs) || !validPositiveInt(this.reconnectMinMs) ||
+      !validPositiveInt(this.reconnectMaxMs) || this.reconnectMaxMs < this.reconnectMinMs) {
+      throw new Error('invalid_client_options');
+    }
     this.backoffMs = this.reconnectMinMs;
   }
 
   get connected(): boolean {
-    return this.transport !== undefined && this.status === 'connected';
+    return this.transport !== undefined && !this.handshaking && this.status === 'connected';
   }
 
   get connectionStatus(): ConnectionStatus {
@@ -148,6 +185,16 @@ export class ControlSessionClient {
     return this.lastSnapshot;
   }
 
+  private isCurrentSessionTerminal(): boolean {
+    return this.epoch !== '' && this.lastSnapshotEpoch === this.epoch && isTerminalSnapshot(this.lastSnapshot);
+  }
+
+  private clearSessionIdentity(): void {
+    this.epoch = '';
+    this.lastEventSeq = 0;
+    this.lastSnapshotEpoch = '';
+  }
+
   private setStatus(next: ConnectionStatus, detail?: string): void {
     this.status = next;
     if (this.observer.onStatus) {
@@ -155,11 +202,12 @@ export class ControlSessionClient {
     }
   }
 
-  private adoptSnapshot(snapshot: ServiceSnapshot | undefined): void {
+  private adoptSnapshot(snapshot: ServiceSnapshot | undefined, epochForSnapshot: string = this.epoch): void {
     if (snapshot === undefined) {
       return;
     }
     this.lastSnapshot = snapshot;
+    this.lastSnapshotEpoch = epochForSnapshot;
     if (this.observer.onSnapshot) {
       this.observer.onSnapshot(snapshot);
     }
@@ -172,61 +220,114 @@ export class ControlSessionClient {
     }
   }
 
+  private cancelRetrySleep(): void {
+    if (this.retryTimer !== undefined) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = undefined;
+    }
+    if (this.retryWake !== undefined) {
+      const wake = this.retryWake;
+      this.retryWake = undefined;
+      wake();
+    }
+  }
+
+  private sleepRetry(ms: number): Promise<void> {
+    this.cancelRetrySleep();
+    return new Promise<void>((resolve: () => void) => {
+      this.retryWake = resolve;
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = undefined;
+        this.retryWake = undefined;
+        resolve();
+      }, ms);
+    });
+  }
+
   /** Attaches to an already-running Extension without starting one. Returns undefined if no
    * endpoint exists (service_ended). */
   async attach(path: string, revision: string): Promise<ServiceSnapshot | undefined> {
+    const token = ++this.opToken;
+    const wasSyncing = this.status === 'syncing';
     this.closed = false;
     this.stopIntent = false;
     this.endpointPath = path;
     this.revision = revision;
+    this.cancelRetrySleep();
     this.clearReconnectTimer();
     if (this.connected) {
       const response = await this.request('snapshot');
+      if (!response.ok || response.snapshot === undefined) {
+        throw new Error(response.error ?? 'snapshot_failed');
+      }
       this.adoptSnapshot(response.snapshot);
       return this.lastSnapshot;
     }
     this.setStatus('connecting');
     try {
       const hello = await this.connectOnce(path, revision);
+      if (this.closed || this.stopIntent || token !== this.opToken) {
+        await this.dropTransport('attach aborted');
+        throw new Error('attach aborted');
+      }
       this.backoffMs = this.reconnectMinMs;
       this.setStatus('connected');
       return hello.snapshot;
     } catch (error) {
+      if (this.closed || this.stopIntent || token !== this.opToken) {
+        throw error as Error;
+      }
       if (isEndpointGoneError(error as Object)) {
-        this.epoch = '';
-        this.lastEventSeq = 0;
+        this.clearSessionIdentity();
         this.setStatus('service_ended', 'endpoint gone');
         return undefined;
       }
-      this.setStatus('disconnected', (error as Error)?.message ?? 'attach failed');
+      const message = (error as Error)?.message ?? 'attach failed';
+      if (wasSyncing) {
+        this.setStatus('syncing', message);
+        this.scheduleReconnect();
+      } else {
+        this.setStatus('disconnected', message);
+      }
       throw error as Error;
     }
   }
 
   /** Connects to a starting Extension, retrying until deadlineMs at >= reconnectMinMs. */
   async connectWithRetry(path: string, revision: string, deadlineMs: number): Promise<ServiceSnapshot> {
+    const token = ++this.opToken;
     this.closed = false;
     this.stopIntent = false;
     this.endpointPath = path;
     this.revision = revision;
+    this.lastSnapshot = undefined;
+    this.clearSessionIdentity();
+    this.cancelRetrySleep();
     this.clearReconnectTimer();
     this.setStatus('connecting');
     const until = Date.now() + deadlineMs;
     let lastError = '';
-    while (!this.closed && Date.now() < until) {
+    while (!this.closed && !this.stopIntent && token === this.opToken && Date.now() < until) {
       try {
         const hello = await this.connectOnce(path, revision);
+        if (this.closed || this.stopIntent || token !== this.opToken) {
+          await this.dropTransport('connect aborted');
+          throw new Error('connect aborted');
+        }
         this.backoffMs = this.reconnectMinMs;
         this.setStatus('connected');
         return hello.snapshot as ServiceSnapshot;
       } catch (error) {
         lastError = (error as Error)?.message ?? 'unknown';
-        await new Promise<void>((resolve: () => void) => {
-          setTimeout(resolve, this.reconnectMinMs);
-        });
+        if (this.closed || this.stopIntent || token !== this.opToken) {
+          break;
+        }
+        await this.sleepRetry(this.reconnectMinMs);
       }
     }
-    this.setStatus('disconnected', lastError);
+    if (!this.closed && !this.stopIntent && token === this.opToken) {
+      this.setStatus('disconnected', lastError);
+    }
     throw new Error(`no service: ${lastError}`.slice(0, 120));
   }
 
@@ -235,20 +336,20 @@ export class ControlSessionClient {
     const args: StartArgs = { op: op, profileRef: profileRef };
     const response = await this.request('start', undefined, args);
     this.adoptSnapshot(response.snapshot);
-    if (!response.ok) {
+    if (!response.ok || response.snapshot === undefined) {
       throw new Error(response.error ?? 'start_refused');
     }
-    return response.snapshot as ServiceSnapshot;
+    return response.snapshot;
   }
 
   async subscribe(args: SubscribeArgs): Promise<ServiceSnapshot> {
     this.desiredSubscription = { state: args.state, traffic: args.traffic };
     const response = await this.request('subscribe', undefined, undefined, args);
     this.adoptSnapshot(response.snapshot);
-    if (!response.ok) {
+    if (!response.ok || response.snapshot === undefined) {
       throw new Error(response.error ?? 'subscribe_refused');
     }
-    return response.snapshot as ServiceSnapshot;
+    return response.snapshot;
   }
 
   async unsubscribe(): Promise<void> {
@@ -278,11 +379,14 @@ export class ControlSessionClient {
     if (revision !== undefined && revision.length > 0) {
       this.revision = revision;
     }
+    this.opToken++;
     this.stopIntent = true;
     this.desiredSubscription = undefined;
+    this.cancelRetrySleep();
     this.clearReconnectTimer();
     if (!this.connected) {
       if (this.endpointPath === '' || this.revision === '') {
+        this.clearSessionIdentity();
         this.setStatus('service_ended', 'no endpoint');
         return { ended: true, snapshot: this.lastSnapshot };
       }
@@ -292,8 +396,7 @@ export class ControlSessionClient {
         this.setStatus('connected');
       } catch (error) {
         if (isEndpointGoneError(error as Object)) {
-          this.epoch = '';
-          this.lastEventSeq = 0;
+          this.clearSessionIdentity();
           this.setStatus('service_ended', 'endpoint gone');
           if (this.observer.onServiceEnded) {
             this.observer.onServiceEnded(false, this.lastSnapshot);
@@ -306,8 +409,12 @@ export class ControlSessionClient {
     }
     const response = await this.request('stop');
     this.adoptSnapshot(response.snapshot);
-    if (isTerminalSnapshot(response.snapshot)) {
-      await this.dropTransport('stop terminal', false);
+    if (!response.ok && response.error !== 'already_stopping') {
+      throw new Error(response.error ?? 'stop_refused');
+    }
+    if (response.snapshot !== undefined && isTerminalSnapshot(response.snapshot)) {
+      await this.dropTransport('stop terminal');
+      this.clearSessionIdentity();
       this.setStatus('service_ended', 'stopped');
       if (this.observer.onServiceEnded) {
         this.observer.onServiceEnded(false, this.lastSnapshot);
@@ -318,65 +425,82 @@ export class ControlSessionClient {
   }
 
   async close(): Promise<void> {
+    this.opToken++;
     this.closed = true;
     this.desiredSubscription = undefined;
+    this.cancelRetrySleep();
     this.clearReconnectTimer();
-    await this.dropTransport('closed by client', false);
+    await this.dropTransport('closed by client');
     this.setStatus('disconnected', 'closed');
   }
 
   private async connectOnce(path: string, revision: string): Promise<ControlResponse> {
-    await this.dropTransport('replacing transport', false);
+    await this.dropTransport('replacing transport');
     const transport = this.factory();
     const gen = ++this.generation;
     this.reader = new ByteFrameReader();
-    transport.onData((chunk: Uint8Array) => {
-      if (this.generation !== gen || this.transport !== transport) {
-        return;
-      }
-      const lines = this.reader.push(chunk);
-      if (lines === undefined) {
-        this.handleConnectionLoss('response frame too large', false);
-        return;
-      }
-      for (const line of lines) {
-        this.dispatch(line, gen);
-      }
-    });
-    transport.onClose((reason: string) => {
-      if (this.generation !== gen || this.transport !== transport) {
-        return;
-      }
-      this.handleConnectionLoss(reason, false);
-    });
+    this.handshaking = true;
     try {
-      await transport.connect(path, this.connectTimeoutMs);
-    } catch (error) {
-      await transport.close().catch(() => {});
-      throw error as Error;
+      transport.onData((chunk: Uint8Array) => {
+        if (this.generation !== gen || this.transport !== transport) {
+          return;
+        }
+        const lines = this.reader.push(chunk);
+        if (lines === undefined) {
+          if (this.handshaking) {
+            this.dropTransport('response frame too large').catch(() => {});
+          } else {
+            this.handleConnectionLoss('response frame too large');
+          }
+          return;
+        }
+        for (const line of lines) {
+          this.dispatch(line, gen);
+        }
+      });
+      transport.onClose((reason: string) => {
+        if (this.generation !== gen || this.transport !== transport) {
+          return;
+        }
+        if (this.handshaking) {
+          this.dropTransport(reason).catch(() => {});
+        } else {
+          this.handleConnectionLoss(reason);
+        }
+      });
+      try {
+        await transport.connect(path, this.connectTimeoutMs);
+      } catch (error) {
+        await transport.close().catch(() => {});
+        throw error as Error;
+      }
+      if (this.closed || this.generation !== gen) {
+        await transport.close().catch(() => {});
+        throw new Error('client closed');
+      }
+      this.transport = transport;
+      let hello: ControlResponse;
+      try {
+        hello = await this.request('hello', revision);
+      } catch (error) {
+        await this.dropTransport('hello failed');
+        throw error as Error;
+      }
+      if (!hello.ok || !hello.epoch || hello.rev !== revision || hello.snapshot === undefined) {
+        await this.dropTransport('hello refused');
+        throw new Error('hello refused: ' + (hello.error ?? 'revision mismatch'));
+      }
+      if (this.epoch !== hello.epoch) {
+        this.epoch = hello.epoch;
+        this.lastEventSeq = 0;
+      }
+      this.adoptSnapshot(hello.snapshot, hello.epoch);
+      return hello;
+    } finally {
+      if (this.generation === gen) {
+        this.handshaking = false;
+      }
     }
-    if (this.closed || this.generation !== gen) {
-      await transport.close().catch(() => {});
-      throw new Error('client closed');
-    }
-    this.transport = transport;
-    let hello: ControlResponse;
-    try {
-      hello = await this.request('hello', revision);
-    } catch (error) {
-      await this.dropTransport('hello failed', false);
-      throw error as Error;
-    }
-    if (!hello.ok || !hello.epoch || hello.rev !== revision) {
-      await this.dropTransport('hello refused', false);
-      throw new Error('hello refused: ' + (hello.error ?? 'revision mismatch'));
-    }
-    if (this.epoch !== hello.epoch) {
-      this.epoch = hello.epoch;
-      this.lastEventSeq = 0;
-    }
-    this.adoptSnapshot(hello.snapshot);
-    return hello;
   }
 
   private request(method: ControlMethod, revision?: string, start?: StartArgs,
@@ -401,23 +525,24 @@ export class ControlSessionClient {
     if (logs !== undefined) {
       req.logs = logs;
     }
+    const timeoutMs = method === 'stop' ? this.stopTimeoutMs : this.requestTimeoutMs;
     return new Promise<ControlResponse>((resolve: (value: ControlResponse) => void,
       reject: (reason: Error) => void) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         // ADR 0007 item 8: discard the timed-out transport instance and resync with a fresh one.
-        if (method !== 'hello') {
-          this.handleConnectionLoss(`${method} timed out`, true);
+        if (method !== 'hello' && !this.handshaking) {
+          this.handleConnectionLoss(`${method} timed out`);
         }
         reject(new Error(`${method} timed out; state unknown`));
-      }, this.requestTimeoutMs);
+      }, timeoutMs);
       this.pending.set(id, { resolve: resolve, reject: reject, timer: timer });
       transport.send(encodeFrame(req)).catch((error: Error) => {
         if (this.pending.has(id)) {
           clearTimeout(timer);
           this.pending.delete(id);
-          if (method !== 'hello') {
-            this.handleConnectionLoss('send failed', false);
+          if (method !== 'hello' && !this.handshaking) {
+            this.handleConnectionLoss('send failed');
           }
           reject(new Error('send failed: ' + (error?.message ?? 'unknown')));
         }
@@ -429,14 +554,22 @@ export class ControlSessionClient {
     if (this.generation !== gen) {
       return;
     }
-    let message;
+    let message: ServerMessage;
     try {
       message = parseServerMessage(line);
     } catch (_error) {
-      this.handleConnectionLoss('invalid response', false);
+      if (this.handshaking) {
+        this.dropTransport('invalid response').catch(() => {});
+      } else {
+        this.handleConnectionLoss('invalid response');
+      }
       return;
     }
     if (message.kind === 'response') {
+      if (!this.handshaking && message.response.epoch !== undefined && message.response.epoch !== this.epoch) {
+        this.handleConnectionLoss('epoch mismatch');
+        return;
+      }
       const pending = this.pending.get(message.response.id);
       if (pending !== undefined) {
         clearTimeout(pending.timer);
@@ -446,7 +579,9 @@ export class ControlSessionClient {
       // Late or unsolicited replies without a pending request are never accepted.
       return;
     }
-    this.handleEvent(message.event);
+    if (!this.handshaking) {
+      this.handleEvent(message.event);
+    }
   }
 
   private handleEvent(event: ControlEvent): void {
@@ -455,19 +590,20 @@ export class ControlSessionClient {
     }
     this.lastEventSeq = event.seq;
     if (event.ev === 'state' && event.snapshot !== undefined) {
-      this.adoptSnapshot(event.snapshot);
+      this.adoptSnapshot(event.snapshot, event.epoch);
     } else if (event.ev === 'traffic' && event.traffic !== undefined && this.observer.onTraffic) {
       this.observer.onTraffic(event.traffic);
     }
   }
 
-  private handleConnectionLoss(reason: string, _wasTimeout: boolean): void {
+  private handleConnectionLoss(reason: string): void {
     const hadTransport = this.transport !== undefined || this.pending.size > 0;
-    this.dropTransport(reason, true).catch(() => {});
+    this.dropTransport(reason).catch(() => {});
     if (!hadTransport && this.status !== 'connected') {
       return;
     }
-    if (isTerminalSnapshot(this.lastSnapshot)) {
+    if (this.isCurrentSessionTerminal()) {
+      this.clearSessionIdentity();
       this.setStatus('service_ended', reason);
       if (this.observer.onServiceEnded) {
         this.observer.onServiceEnded(false, this.lastSnapshot);
@@ -498,41 +634,56 @@ export class ControlSessionClient {
     }
     try {
       await this.connectOnce(this.endpointPath, this.revision);
+      if (this.closed || this.stopIntent) {
+        await this.dropTransport('reconnect aborted');
+        return;
+      }
       if (isTerminalSnapshot(this.lastSnapshot)) {
-        await this.dropTransport('service terminal', false);
+        await this.dropTransport('service terminal');
+        this.clearSessionIdentity();
         this.setStatus('service_ended', 'service ended');
         if (this.observer.onServiceEnded) {
           this.observer.onServiceEnded(false, this.lastSnapshot);
         }
         return;
       }
-      this.backoffMs = this.reconnectMinMs;
-      this.setStatus('connected');
       if (this.desiredSubscription !== undefined && !this.stopIntent) {
         await this.subscribe(this.desiredSubscription);
       }
+      this.backoffMs = this.reconnectMinMs;
+      this.setStatus('connected');
     } catch (error) {
       if (this.closed || this.stopIntent) {
         return;
       }
+      if (this.isCurrentSessionTerminal()) {
+        await this.dropTransport('service terminal');
+        this.clearSessionIdentity();
+        this.setStatus('service_ended', 'service ended');
+        if (this.observer.onServiceEnded) {
+          this.observer.onServiceEnded(false, this.lastSnapshot);
+        }
+        return;
+      }
       if (isEndpointGoneError(error as Object)) {
-        this.epoch = '';
-        this.lastEventSeq = 0;
+        this.clearSessionIdentity();
         this.setStatus('service_ended', 'endpoint gone');
         if (this.observer.onServiceEnded) {
           this.observer.onServiceEnded(true, this.lastSnapshot);
         }
         return;
       }
+      await this.dropTransport('reconnect failed');
+      this.setStatus('syncing', (error as Error)?.message ?? 'reconnect failed');
       this.scheduleReconnect();
     }
   }
 
-  private dropTransport(reason: string, rejectPending: boolean): Promise<void> {
+  private dropTransport(reason: string): Promise<void> {
     const transport = this.transport;
     this.transport = undefined;
     this.generation++;
-    if (rejectPending || this.pending.size > 0) {
+    if (this.pending.size > 0) {
       const pending = this.pending;
       this.pending = new Map<number, PendingRequest>();
       pending.forEach((item: PendingRequest) => {

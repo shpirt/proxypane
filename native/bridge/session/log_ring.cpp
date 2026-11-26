@@ -63,7 +63,6 @@ std::string RedactUrls(const std::string &input)
                 if (c == ' ' || c == '/' || c == '?' || c == '#' || c == '"' || c == '\'') break;
                 if (c == '@') {
                     atPos = scan;
-                    break;
                 }
                 ++scan;
             }
@@ -102,30 +101,65 @@ std::string RedactSecrets(const std::string &input)
     size_t i = 0;
     while (i < input.size()) {
         bool matched = false;
-        if (i == 0 || !IsWordChar(static_cast<unsigned char>(input[i - 1]))) {
+        // Allow '_' before keyword so pre_shared_key / access_token / obfs_password match.
+        if (i == 0 || std::isalnum(static_cast<unsigned char>(input[i - 1])) == 0) {
             for (const char *kw : kKeys) {
                 const size_t kwLen = std::strlen(kw);
                 if (!StartsWithCaseInsensitive(input, i, kw)) continue;
                 size_t after = i + kwLen;
                 if (after < input.size() && IsWordChar(static_cast<unsigned char>(input[after]))) continue;
-                if (i > 0 && (input[i - 1] == '"' || input[i - 1] == '\'') && after < input.size() &&
-                    input[after] == input[i - 1]) {
-                    ++after;
+                if (i > 0 && (input[i - 1] == '"' || input[i - 1] == '\'')) {
+                    if (after + 1 < input.size() && input[after] == '\\' && input[after + 1] == input[i - 1]) {
+                        after += 2;
+                    } else if (after < input.size() && input[after] == input[i - 1]) {
+                        ++after;
+                    }
                 }
                 size_t ws1 = after;
                 while (ws1 < input.size() && input[ws1] == ' ') ++ws1;
                 if (ws1 >= input.size() || (input[ws1] != '=' && input[ws1] != ':')) continue;
                 size_t valStart = ws1 + 1;
                 while (valStart < input.size() && input[valStart] == ' ') ++valStart;
-                if (valStart < input.size() && (input[valStart] == '"' || input[valStart] == '\'')) {
+                const bool escapedQuote = valStart + 1 < input.size() && input[valStart] == '\\' &&
+                    (input[valStart + 1] == '"' || input[valStart + 1] == '\'');
+                if (escapedQuote) {
+                    const char quote = input[valStart + 1];
+                    out.append(input, i, valStart - i);
+                    out.push_back('\\');
+                    out.push_back(quote);
+                    out.append("***");
+                    size_t valEnd = valStart + 2;
+                    while (valEnd < input.size()) {
+                        if (input[valEnd] == '\\' && valEnd + 1 < input.size() && input[valEnd + 1] == quote) {
+                            out.push_back('\\');
+                            out.push_back(quote);
+                            valEnd += 2;
+                            break;
+                        }
+                        if (input[valEnd] == quote) {
+                            out.push_back(quote);
+                            ++valEnd;
+                            break;
+                        }
+                        ++valEnd;
+                    }
+                    i = valEnd;
+                } else if (valStart < input.size() && (input[valStart] == '"' || input[valStart] == '\'')) {
                     out.append(input, i, valStart - i);
                     const char quote = input[valStart];
                     out.push_back(quote);
                     out.append("***");
                     size_t valEnd = valStart + 1;
-                    while (valEnd < input.size() && input[valEnd] != quote) ++valEnd;
-                    if (valEnd < input.size()) {
-                        out.push_back(quote);
+                    while (valEnd < input.size()) {
+                        if (input[valEnd] == '\\' && valEnd + 1 < input.size()) {
+                            valEnd += 2;
+                            continue;
+                        }
+                        if (input[valEnd] == quote) {
+                            out.push_back(quote);
+                            ++valEnd;
+                            break;
+                        }
                         ++valEnd;
                     }
                     i = valEnd;
@@ -165,7 +199,8 @@ std::string RedactSecrets(const std::string &input)
 std::string TruncateUtf8(const std::string &text, size_t maxBytes)
 {
     if (text.size() <= maxBytes) return text;
-    size_t cut = maxBytes;
+    if (maxBytes <= 3) return std::string(maxBytes, '.');
+    size_t cut = maxBytes - 3;
     // Back off continuation bytes (10xxxxxx) so we never split a multi-byte UTF-8 sequence.
     while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
         --cut;

@@ -11,7 +11,10 @@ export type ControlTransportFactory = () => ControlTransport;
 
 /** ADR 0007 item 6: after EOF or during attach/stop, ECONNREFUSED/ENOENT on the endpoint means
  * the service has ended (as opposed to a transient timeout or EOF alone). */
-export function isEndpointGoneError(error: Object | string): boolean {
+export function isEndpointGoneError(error: Object | string | null | undefined): boolean {
+  if (error === null || error === undefined) {
+    return false;
+  }
   let text = '';
   if (typeof error === 'string') {
     text = error;

@@ -94,6 +94,7 @@ export class ExtensionHost {
   private readonly clock: () => number;
   private trafficTimer: number | undefined;
   private trafficActive: boolean = false;
+  private trafficGen: number = 0;
   private connectedAtMs: number = 0;
   private baseRx: bigint | undefined;
   private baseTx: bigint | undefined;
@@ -135,6 +136,10 @@ export class ExtensionHost {
     }, this.options.idleMs);
   }
 
+  private isEnding(): boolean {
+    return this.phase === 'ending' || (this.session !== undefined && this.session.extensionExit() !== 'running');
+  }
+
   snapshot(): ServiceSnapshot {
     // A released session has requested the exit already (ExtensionSession); the reply that carries
     // this snapshot is the last one, so it says 'ending' rather than leaving the client to guess.
@@ -148,7 +153,7 @@ export class ExtensionHost {
 
   private onEvent(kind: string, client: number, data: string): void {
     if (kind === 'accepted') {
-      if (this.phase === 'ending' || this.clients.size >= MAX_CLIENTS_TRACKED) {
+      if (this.isEnding() || this.clients.size >= MAX_CLIENTS_TRACKED) {
         this.endpoint.close(client, 'service_ending');
         return;
       }
@@ -234,7 +239,7 @@ export class ExtensionHost {
   }
 
   private subscribe(client: number, id: number, args: SubscribeArgs): void {
-    if (this.phase === 'ending') {
+    if (this.isEnding()) {
       const ending = this.reply(id, false, 'ending');
       ending.snapshot = this.snapshot();
       this.send(client, ending);
@@ -387,7 +392,8 @@ export class ExtensionHost {
   }
 
   private shouldSampleTraffic(): boolean {
-    if (this.phase !== 'session' || this.session === undefined || this.session.snapshot().state !== 'Connected') {
+    if (this.isEnding() || this.phase !== 'session' || this.session === undefined ||
+      this.session.snapshot().state !== 'Connected') {
       return false;
     }
     let wanted = false;
@@ -417,6 +423,7 @@ export class ExtensionHost {
 
   private clearTrafficTimer(): void {
     this.trafficActive = false;
+    this.trafficGen++;
     if (this.trafficTimer !== undefined) {
       clearTimeout(this.trafficTimer);
       this.trafficTimer = undefined;
@@ -438,6 +445,7 @@ export class ExtensionHost {
       this.clearTrafficTimer();
       return;
     }
+    const gen = this.trafficGen;
     let counters: TrafficCounters | undefined = undefined;
     if (this.ports.traffic !== undefined) {
       try {
@@ -446,8 +454,7 @@ export class ExtensionHost {
         counters = undefined;
       }
     }
-    if (!this.trafficActive || !this.shouldSampleTraffic()) {
-      this.clearTrafficTimer();
+    if (gen !== this.trafficGen || !this.trafficActive || !this.shouldSampleTraffic()) {
       return;
     }
     const nowMs = this.clock();

@@ -247,11 +247,7 @@ function validSnapshot(value: unknown): boolean {
     ERRORS.indexOf(session.error) >= 0;
 }
 
-export function parseResponse(line: string): ControlResponse {
-  if (utf8Length(line) > MAX_RESPONSE_BYTES) {
-    throw new Error('invalid_response');
-  }
-  const value = JSON.parse(line) as ControlResponse;
+function validateResponseObject(value: ControlResponse): ControlResponse {
   if (!isPlainObject(value) || value.v !== CONTROL_PROTOCOL || !validId(value.id, 0) ||
     typeof value.ok !== 'boolean' ||
     (value.error !== undefined && (typeof value.error !== 'string' || value.error.length > MAX_REASON_LENGTH ||
@@ -266,11 +262,14 @@ export function parseResponse(line: string): ControlResponse {
   return value;
 }
 
-export function parseEvent(line: string): ControlEvent {
+export function parseResponse(line: string): ControlResponse {
   if (utf8Length(line) > MAX_RESPONSE_BYTES) {
-    throw new Error('invalid_event');
+    throw new Error('invalid_response');
   }
-  const value = JSON.parse(line) as ControlEvent;
+  return validateResponseObject(JSON.parse(line) as ControlResponse);
+}
+
+function validateEventObject(value: ControlEvent): ControlEvent {
   if (!isPlainObject(value) || value.v !== CONTROL_PROTOCOL ||
     (value.ev !== 'state' && value.ev !== 'traffic') ||
     !isUuid(value.epoch) || !validId(value.seq, 1)) {
@@ -287,6 +286,13 @@ export function parseEvent(line: string): ControlEvent {
   return value;
 }
 
+export function parseEvent(line: string): ControlEvent {
+  if (utf8Length(line) > MAX_RESPONSE_BYTES) {
+    throw new Error('invalid_event');
+  }
+  return validateEventObject(JSON.parse(line) as ControlEvent);
+}
+
 export function parseServerMessage(line: string): ServerMessage {
   if (utf8Length(line) > MAX_RESPONSE_BYTES) {
     throw new Error('invalid_response');
@@ -300,7 +306,9 @@ export function parseServerMessage(line: string): ServerMessage {
   if (hasEvent === hasResponse) {
     throw new Error('invalid_response');
   }
-  return hasEvent ? { kind: 'event', event: parseEvent(line) } : { kind: 'response', response: parseResponse(line) };
+  return hasEvent ?
+    { kind: 'event', event: validateEventObject(raw as unknown as ControlEvent) } :
+    { kind: 'response', response: validateResponseObject(raw as unknown as ControlResponse) };
 }
 
 /** Validates JSON produced by native sessionLogs(afterSeq, limit) at the Extension boundary. */

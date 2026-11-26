@@ -171,6 +171,9 @@ struct Index {
 
   private onServiceEnded(abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void {
     this.trafficText = 'Traffic: idle';
+    this.logCursor = 0;
+    this.logLines = [];
+    this.logsText = 'Logs: none';
     if (abnormal) {
       this.show('service', `Service: ended unexpectedly (last ${describe(lastSnapshot)})`);
     } else {
@@ -258,14 +261,44 @@ struct Index {
       return;
     }
     if (!this.client.connected) {
-      const existing = await this.client.attach(this.endpoint(), self.revision).catch(() => undefined);
-      if (existing !== undefined && existing.phase === 'session') {
-        await this.client.subscribe({ state: true, traffic: true });
-        this.show('message', 'Attached to running session');
+      let existing: ServiceSnapshot | undefined;
+      try {
+        existing = await this.client.attach(this.endpoint(), self.revision);
+      } catch (_error) {
+        this.show('service', 'Service: previous session status unknown; use Disconnect to stop');
         return;
       }
-    } else if (this.lastSnapshot !== undefined && this.lastSnapshot.phase === 'session') {
-      this.show('message', 'Session already active');
+      if (existing !== undefined) {
+        if (existing.phase === 'session') {
+          await this.client.subscribe({ state: true, traffic: true });
+          this.show('message', 'Attached to running session');
+          return;
+        }
+        if (existing.phase === 'ending') {
+          this.show('message', 'Previous session is still ending; wait and retry');
+          return;
+        }
+        // existing.phase === 'waiting': start directly on the open waiting Extension.
+        this.logCursor = 0;
+        this.logLines = [];
+        this.logsText = 'Logs: none';
+        const op = util.generateRandomUUID(true).toLowerCase();
+        await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
+        await this.client.subscribe({ state: true, traffic: true });
+        return;
+      }
+    } else if (this.lastSnapshot !== undefined) {
+      if (this.lastSnapshot.phase === 'session') {
+        this.show('message', 'Session already active');
+        return;
+      }
+      if (this.lastSnapshot.phase === 'ending') {
+        this.show('message', 'Previous session is still ending; wait and retry');
+        return;
+      }
+      const op = util.generateRandomUUID(true).toLowerCase();
+      await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
+      await this.client.subscribe({ state: true, traffic: true });
       return;
     }
     this.logCursor = 0;

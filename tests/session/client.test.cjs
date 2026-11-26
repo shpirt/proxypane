@@ -322,7 +322,180 @@ async function main() {
     await client.close();
   }
 
-  // 10. Oversize frame drops connection.
+  // 10. B1: onClose during hello via attach/connectWithRetry does not leak reconnectTimer or fire stale service_ended.
+  {
+    let connects = 0;
+    const ended = [];
+    const client = new ControlSessionClient(() => {
+      connects++;
+      const t = new FakeTransport({
+        onSend(tr, data) {
+          const req = JSON.parse(data.trim());
+          if (req.m === 'hello') {
+            if (connects === 1) {
+              setTimeout(() => tr.emitText(encodeFrame({
+                v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV, snapshot: snap('session', 'Connected')
+              })), 1);
+            } else {
+              // Session 2: server closes immediately during hello.
+              setTimeout(() => tr.emitClose('service_ending'), 1);
+            }
+          } else if (req.m === 'stop') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, snapshot: snap('ending', 'Idle')
+            })), 1);
+          }
+        }
+      });
+      return t;
+    }, {
+      onServiceEnded: (abnormal) => ended.push(abnormal)
+    }, { requestTimeoutMs: 50, reconnectMinMs: 25, reconnectMaxMs: 60 });
+
+    // Session 1 connects and stops cleanly.
+    await client.attach('/tmp/sock', REV);
+    await client.stop();
+    assert.equal(ended.length, 1);
+
+    // attach() hitting onClose during hello must not fire stale service_ended or leak a background reconnectTimer.
+    await assert.rejects(client.attach('/tmp/sock', REV), /service_ending; state unknown/);
+    assert.equal(ended.length, 1);
+    const connectsAfterAttach = connects;
+    await sleep(60);
+    assert.equal(connects, connectsAfterAttach);
+
+    // connectWithRetry() hitting onClose during hello must not leak reconnectTimer after deadline.
+    await assert.rejects(client.connectWithRetry('/tmp/sock', REV, 60), /no service:/);
+    const connectsAfterDeadline = connects;
+    await sleep(60);
+    assert.equal(connects, connectsAfterDeadline);
+    await client.close();
+  }
+
+  // 11. B2: stop() during connectWithRetry() sleep aborts retry and is never clobbered.
+  {
+    let connects = 0;
+    let mode = 'refuse_first';
+    const client = new ControlSessionClient(() => {
+      connects++;
+      return new FakeTransport({
+        onConnect() {
+          if (mode === 'refuse_first' && connects === 1) throw new Error('starting');
+          if (mode === 'gone') throw new Error('ENOENT');
+        }
+      });
+    }, {}, { requestTimeoutMs: 40, reconnectMinMs: 60, reconnectMaxMs: 120 });
+
+    const connecting = client.connectWithRetry('/tmp/sock', REV, 500);
+    await sleep(15); // Now sleeping in retryTimer.
+    mode = 'gone';
+    const stopped = await client.stop('/tmp/sock', REV);
+    assert.equal(stopped.ended, true);
+    assert.equal(client.connectionStatus, 'service_ended');
+    await assert.rejects(connecting, /no service:/);
+    await sleep(80);
+    assert.equal(client.connectionStatus, 'service_ended');
+  }
+
+  // 12. B3: attach() failing with timeout while syncing restores syncing and re-arms reconnect.
+  {
+    let attempt = 0;
+    const transports = [];
+    const client = new ControlSessionClient(() => {
+      const idx = attempt++;
+      const t = new FakeTransport({
+        onSend(tr, data) {
+          const req = JSON.parse(data.trim());
+          if (req.m === 'hello' && idx === 0) {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV, snapshot: snap('session', 'Connected')
+            })), 1);
+          }
+          // idx === 1 (attach probe) times out; idx === 2 (scheduled reconnect) succeeds.
+          if (req.m === 'hello' && idx >= 2) {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV, snapshot: snap('session', 'Connected')
+            })), 1);
+          }
+        }
+      });
+      transports.push(t);
+      return t;
+    }, {}, { requestTimeoutMs: 30, reconnectMinMs: 25, reconnectMaxMs: 60 });
+
+    await client.attach('/tmp/sock', REV);
+    transports[0].emitClose('eof');
+    assert.equal(client.connectionStatus, 'syncing');
+    await assert.rejects(client.attach('/tmp/sock', REV), /hello timed out/);
+    assert.equal(client.connectionStatus, 'syncing');
+    await sleep(60);
+    assert.equal(client.connectionStatus, 'connected');
+    await client.close();
+  }
+
+  // 13. N1, N2, N3, N6: tryReconnect subscribe failure drops & retries; invalid options; start/unsubscribe; malformed UTF-8.
+  {
+    assert.throws(() => new ControlSessionClient(() => new FakeTransport({}), {}, { reconnectMinMs: 0 }),
+      /invalid_client_options/);
+    assert.equal(isEndpointGoneError(null), false);
+
+    let attempt = 0;
+    const transports = [];
+    const client = new ControlSessionClient(() => {
+      const idx = attempt++;
+      const t = new FakeTransport({
+        onSend(tr, data) {
+          const req = JSON.parse(data.trim());
+          if (req.m === 'hello') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV, snapshot: snap('waiting', 'Idle')
+            })), 1);
+          } else if (req.m === 'start') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, snapshot: snap('session', 'Connected')
+            })), 1);
+          } else if (req.m === 'subscribe') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: idx !== 1, error: idx === 1 ? 'temporary' : undefined,
+              epoch: EPOCH1, subscribed: req.subscribe, snapshot: snap('session', 'Connected')
+            })), 1);
+          } else if (req.m === 'unsubscribe') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, snapshot: snap('session', 'Connected')
+            })), 1);
+          } else if (req.m === 'logs') {
+            // Malformed UTF-8 byte (0xff) before valid ASCII text must not swallow JSON delimiter.
+            const prefix = new TextEncoder().encode('{"v":2,"id":' + req.id + ',"ok":true,"epoch":"' + EPOCH1 +
+              '","logs":{"nextSeq":1,"dropped":0,"entries":[{"seq":1,"tsMs":10,"level":"info","text":"');
+            const suffix = new TextEncoder().encode('ok"}]}}\n');
+            const frame = new Uint8Array(prefix.length + 1 + suffix.length);
+            frame.set(prefix, 0);
+            frame[prefix.length] = 0xff;
+            frame.set(suffix, prefix.length + 1);
+            setTimeout(() => tr.dataHandler(frame), 1);
+          }
+        }
+      });
+      transports.push(t);
+      return t;
+    }, {}, { requestTimeoutMs: 50, reconnectMinMs: 20, reconnectMaxMs: 60 });
+
+    await client.attach('/tmp/sock', REV);
+    await client.start(OP, REF);
+    await client.subscribe({ state: true, traffic: false });
+    const page = await client.pullLogs(0, 5);
+    assert.equal(page.entries[0].text, '\ufffdok');
+
+    // Trigger EOF -> idx=1 fails subscribe -> drops & retries -> idx=2 succeeds.
+    transports[0].emitClose('eof');
+    await sleep(90);
+    assert.equal(client.connectionStatus, 'connected');
+    assert.equal(transports.length >= 3, true);
+    await client.unsubscribe();
+    await client.close();
+  }
+
+  // 14. Oversize frame drops connection.
   {
     const transports = [];
     const client = new ControlSessionClient(() => {
