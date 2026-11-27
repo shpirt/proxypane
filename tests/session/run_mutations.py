@@ -165,6 +165,12 @@ MUTATIONS = [
     ('byte formatter accepts invalid byte string', 'modules/contract/UiFormat.ts',
      "  if (!UINT64_DECIMAL.test(decimalStr)) {\n    return '0 B';\n  }",
      '  if (false) {}', 'session'),
+    ('disconnected status shown as connected', 'modules/contract/UiFormat.ts',
+     "  if (status === 'disconnected') {",
+     '  if (false) {', 'session'),
+    ('byte formatter overflows to 1024 KiB', 'modules/contract/UiFormat.ts',
+     '  if (scaled >= 102400n && unitIdx < BYTE_UNITS.length - 1) {\n    unitIdx++;\n    scaled = 100n;\n  }',
+     '  if (false) {}', 'session'),
 ]
 
 

@@ -18,7 +18,11 @@ export function formatByteCount(decimalStr: string): string {
     divisor *= 1024n;
     unitIdx++;
   }
-  const scaled = (value * 100n + divisor / 2n) / divisor;
+  let scaled = (value * 100n + divisor / 2n) / divisor;
+  if (scaled >= 102400n && unitIdx < BYTE_UNITS.length - 1) {
+    unitIdx++;
+    scaled = 100n;
+  }
   const whole = scaled / 100n;
   const frac = Number(scaled % 100n);
   const fracStr = frac < 10 ? `0${frac}` : `${frac}`;
@@ -53,10 +57,19 @@ export function formatServiceStateLabel(status: ConnectionStatus, snapshot: Serv
   if (status === 'service_ended') {
     return snapshot !== undefined && snapshot.session.error === 'cleanup_failed' ? '清理未确认' : '未连接';
   }
+  if (status === 'disconnected') {
+    if (snapshot !== undefined && snapshot.phase !== 'ending' && snapshot.session.state !== 'Idle') {
+      return '状态未确认';
+    }
+    return snapshot !== undefined && snapshot.session.error === 'cleanup_failed' ? '清理未确认' : '未连接';
+  }
   if (snapshot === undefined) {
     return '未连接';
   }
   if (snapshot.phase === 'ending') {
+    if (snapshot.session.error === 'cleanup_failed') {
+      return '清理未确认';
+    }
     return snapshot.session.state === 'Failed' ? '已停止（异常）' : '正在结束';
   }
   const state = snapshot.session.state;
@@ -81,6 +94,10 @@ export function canStartConnection(status: ConnectionStatus, snapshot: ServiceSn
     return false;
   }
   if (status === 'connecting' || status === 'syncing') {
+    return false;
+  }
+  if (status === 'disconnected' && snapshot !== undefined && snapshot.phase !== 'ending' &&
+    snapshot.session.state !== 'Idle') {
     return false;
   }
   if (status === 'connected' && snapshot !== undefined && snapshot.phase !== 'waiting') {
@@ -143,7 +160,7 @@ export function describeUserError(code: string): string {
   if (trimmed === 'redirect_refused') {
     return '订阅重定向被拒绝（不支持降级或超出跳转限制）';
   }
-  if (trimmed === 'too_large') {
+  if (trimmed === 'too_large' || trimmed === 'store_too_large') {
     return '配置或响应体超出大小限制';
   }
   if (trimmed === 'invalid_utf8') {
@@ -161,10 +178,10 @@ export function describeUserError(code: string): string {
   if (trimmed === 'network_error') {
     return '订阅网络请求失败，请检查网络后重试';
   }
-  if (trimmed === 'not_found') {
+  if (trimmed === 'not_found' || trimmed === 'store_not_found') {
     return '目标配置或上一版本不存在';
   }
-  if (trimmed === 'invalid_argument') {
+  if (trimmed === 'invalid_argument' || trimmed === 'store_invalid_argument') {
     return '输入参数格式无效';
   }
   if (trimmed === 'busy') {

@@ -1,13 +1,18 @@
 // Contract tests for CoreDescriptor capability gating and UiFormat (64-bit bytes, duration,
 // service state labels, button gating, and sanitized user error mapping).
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 require('./resolve.cjs');
 const contract = require('@proxypane/contract');
 const vpn = require('@proxypane/vpn');
 
 function main() {
-  // 1. buildCoreDescriptor: valid linked sing-box descriptor
+  // 1. buildCoreDescriptor: valid linked sing-box descriptor matches config/cores.json
   {
+    const cores = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../config/cores.json'), 'utf8'));
+    const singBoxEntry = cores.cores.find(c => c.id === 'sing-box');
+    assert.ok(singBoxEntry);
     const raw = JSON.stringify({
       version: 1,
       coreId: 'sing-box',
@@ -16,10 +21,11 @@ function main() {
       linked: true
     });
     const desc = vpn.buildCoreDescriptor(raw);
-    assert.equal(desc.coreId, 'sing-box');
-    assert.equal(desc.coreVersion, vpn.CORE_VERSION);
-    assert.equal(desc.coreRevision, vpn.CORE_REVISION);
-    assert.equal(desc.bridgeAbiVersion, 'pp-box-1');
+    assert.equal(desc.coreId, singBoxEntry.id);
+    assert.equal(desc.familyId, singBoxEntry.familyId);
+    assert.equal(desc.coreVersion, singBoxEntry.version);
+    assert.equal(desc.coreRevision, singBoxEntry.revision);
+    assert.equal(desc.bridgeAbiVersion, singBoxEntry.build.abi);
     assert.equal(desc.linked, true);
     assert.equal(desc.capabilities.length, contract.ALL_CAPABILITY_KEYS.length);
     for (const key of ['tunFd', 'egressBypass', 'tcp', 'udp', 'traffic']) {
@@ -59,10 +65,16 @@ function main() {
   // 3. formatByteCount & formatByteRate (including 64-bit values > Number.MAX_SAFE_INTEGER)
   assert.equal(contract.formatByteCount('0'), '0 B');
   assert.equal(contract.formatByteCount('512'), '512 B');
+  assert.equal(contract.formatByteCount('1023'), '1023 B');
   assert.equal(contract.formatByteCount('1024'), '1.00 KiB');
   assert.equal(contract.formatByteCount('1536'), '1.50 KiB');
+  assert.equal(contract.formatByteCount('1048570'), '1023.99 KiB');
+  assert.equal(contract.formatByteCount('1048571'), '1.00 MiB');
+  assert.equal(contract.formatByteCount('1048575'), '1.00 MiB');
   assert.equal(contract.formatByteCount('1048576'), '1.00 MiB');
+  assert.equal(contract.formatByteCount('1073741823'), '1.00 GiB');
   assert.equal(contract.formatByteCount('1073741824'), '1.00 GiB');
+  assert.equal(contract.formatByteCount('1099511627775'), '1.00 TiB');
   assert.equal(contract.formatByteCount('1099511627776'), '1.00 TiB');
   assert.equal(contract.formatByteCount('18446744073709551615'), '16777216.00 TiB');
   assert.equal(contract.formatByteCount('abc'), '0 B');
@@ -84,15 +96,18 @@ function main() {
   const cleanupFailSnap = { phase: 'ending', session: { operationId: 'op', state: 'Failed', error: 'cleanup_failed' }, reason: 'core_start_failed' };
 
   assert.equal(contract.formatServiceStateLabel('disconnected', undefined), '未连接');
+  assert.equal(contract.formatServiceStateLabel('disconnected', connectedSnap), '状态未确认');
   assert.equal(contract.formatServiceStateLabel('connecting', undefined), '正在连接服务');
   assert.equal(contract.formatServiceStateLabel('syncing', connectedSnap), '状态待同步（正在重连）');
   assert.equal(contract.formatServiceStateLabel('connected', startingSnap), '正在启动 VPN');
   assert.equal(contract.formatServiceStateLabel('connected', connectedSnap), '已连接');
+  assert.equal(contract.formatServiceStateLabel('connected', cleanupFailSnap), '清理未确认');
   assert.equal(contract.formatServiceStateLabel('service_ended', cleanupFailSnap), '清理未确认');
 
   assert.equal(contract.canStartConnection('disconnected', undefined, false, true), false);
   assert.equal(contract.canStartConnection('disconnected', undefined, true, false), false);
   assert.equal(contract.canStartConnection('disconnected', undefined, true, true), true);
+  assert.equal(contract.canStartConnection('disconnected', connectedSnap, true, true), false);
   assert.equal(contract.canStartConnection('syncing', connectedSnap, true, true), false);
   assert.equal(contract.canStartConnection('service_ended', connectedSnap, true, true), true);
 
@@ -100,6 +115,7 @@ function main() {
   assert.equal(contract.canCancelConnection('connected', startingSnap), true);
   assert.equal(contract.canCancelConnection('connected', connectedSnap), false);
 
+  assert.equal(contract.canStopConnection('disconnected', connectedSnap), true);
   assert.equal(contract.canStopConnection('syncing', connectedSnap), true);
   assert.equal(contract.canStopConnection('syncing', undefined), true);
   assert.equal(contract.canStopConnection('connecting', undefined), true);
@@ -110,6 +126,9 @@ function main() {
   assert.equal(contract.describeUserError('none'), '');
   assert.ok(contract.describeUserError('core_start_failed').length > 0);
   assert.ok(contract.describeUserError('profile_unsupported:dns.servers[0].type').length > 0);
+  assert.equal(contract.describeUserError('store_not_found'), contract.describeUserError('not_found'));
+  assert.equal(contract.describeUserError('store_too_large'), contract.describeUserError('too_large'));
+  assert.equal(contract.describeUserError('store_invalid_argument'), contract.describeUserError('invalid_argument'));
   const unknown = contract.describeUserError('secret-token-xyz-123');
   assert.ok(unknown.length > 0 && !unknown.includes('secret-token-xyz-123'));
 

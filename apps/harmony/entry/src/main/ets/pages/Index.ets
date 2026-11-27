@@ -15,7 +15,7 @@ import {
 } from '@proxypane/vpn';
 import {
   formatProfileRef, ProfileActionError, ProfileManager, ProfileMeta, ProfileStore,
-  ProfileValidation, SubscriptionDownloader
+  ProfileValidation, StoreError, SubscriptionDownloader
 } from '@proxypane/profile-store';
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
@@ -110,6 +110,7 @@ struct Index {
   @State connectionStatus: ConnectionStatus = 'disconnected';
   @State snapshotView: ServiceSnapshot | undefined = undefined;
   @State connectBusy: boolean = false;
+  @State launchingService: boolean = false;
   @State stopBusy: boolean = false;
   @State profileBusy: boolean = false;
   @State logBusy: boolean = false;
@@ -134,6 +135,7 @@ struct Index {
   private logLines: string[] = [];
   private autoLogTimer: number = -1;
   private stopRequestedByUser: boolean = false;
+  private connectAttemptGen: number = 0;
 
   aboutToAppear(): void {
     try {
@@ -155,7 +157,17 @@ struct Index {
       return;
     }
     this.refreshProfile();
-    this.runConnect(() => this.attachExisting());
+    this.runAttach(() => this.attachExisting());
+  }
+
+  onPageShow(): void {
+    if (this.autoPullLogs && this.currentTab === 3) {
+      this.startAutoLogTimer();
+    }
+  }
+
+  onPageHide(): void {
+    this.stopAutoLogTimer();
   }
 
   aboutToDisappear(): void {
@@ -183,6 +195,13 @@ struct Index {
 
   private onStatusChanged(status: ConnectionStatus, detail?: string): void {
     this.connectionStatus = status;
+    if (status === 'connected') {
+      if (this.autoPullLogs && this.currentTab === 3 && this.snapshotView?.session.state === 'Connected') {
+        this.startAutoLogTimer();
+      }
+    } else {
+      this.stopAutoLogTimer();
+    }
     if (status === 'syncing') {
       this.show('service', `Service: syncing (${detail ?? 'reconnecting'}); last ${describe(this.lastSnapshot)}`);
     }
@@ -231,7 +250,8 @@ struct Index {
   private onServiceEnded(abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void {
     this.stopAutoLogTimer();
     this.lastSnapshot = undefined;
-    this.snapshotView = undefined;
+    this.snapshotView = lastSnapshot !== undefined && lastSnapshot.session.error === 'cleanup_failed' ?
+      lastSnapshot : undefined;
     this.connectionStatus = 'service_ended';
     this.trafficText = 'Traffic: idle';
     this.uptimeText = '00:00:00';
@@ -266,6 +286,9 @@ struct Index {
   }
 
   private isVpnSessionActive(): boolean {
+    if (this.connectBusy || this.stopBusy || this.launchingService) {
+      return true;
+    }
     const status = this.client.connectionStatus;
     if (status === 'service_ended') {
       return false;
@@ -293,8 +316,9 @@ struct Index {
       this.show('profile', meta === undefined || meta.current === null ? 'Profile: none imported' :
         `Profile: ${meta.name} (r${meta.current.rev}, ${meta.current.bytes} bytes, ${meta.status})`);
     } catch (error) {
+      const code = error instanceof StoreError ? (error as StoreError).code : 'store_error';
       const msg = (error as Error)?.message ?? 'unknown';
-      this.userErrorText = describeUserError(msg);
+      this.userErrorText = describeUserError(code);
       this.show('profile', `Profile: unreadable (${msg})`);
     }
   }
@@ -302,7 +326,9 @@ struct Index {
   private formatActionError(prefix: string, error: Object): string {
     if (error instanceof ProfileActionError) {
       const actionErr = error as ProfileActionError;
-      this.userErrorText = describeUserError(actionErr.code);
+      const errCode = actionErr.code === 'store_error' && actionErr.detailCode.length > 0 ?
+        actionErr.detailCode : actionErr.code;
+      this.userErrorText = describeUserError(errCode);
       return `${prefix}: ${actionErr.message}`;
     }
     this.userErrorText = describeUserError('store_error');
@@ -440,6 +466,10 @@ struct Index {
     return `${this.context?.filesDir ?? ''}/${CONTROL_SOCKET}`;
   }
 
+  private isConnectCancelled(attempt: number): boolean {
+    return this.stopRequestedByUser || attempt !== this.connectAttemptGen;
+  }
+
   private async connectVpn(): Promise<void> {
     const meta = this.profile;
     const self = this.self;
@@ -447,73 +477,90 @@ struct Index {
       this.show('message', 'Import a profile first');
       return;
     }
+    const attempt = ++this.connectAttemptGen;
     this.stopRequestedByUser = false;
     this.userErrorText = '';
-    if (!this.client.connected) {
-      let existing: ServiceSnapshot | undefined;
-      try {
-        existing = await this.client.attach(this.endpoint(), self.revision);
-      } catch (_error) {
-        this.show('service', 'Service: previous session status unknown; use Disconnect to stop');
-        return;
-      }
-      if (this.stopRequestedByUser) {
-        this.show('message', 'Connection cancelled');
-        return;
-      }
-      if (existing !== undefined) {
-        if (existing.phase === 'session') {
-          await this.client.subscribe({ state: true, traffic: true });
-          this.show('message', 'Attached to running session');
+    if (this.connectionStatus === 'service_ended') {
+      this.snapshotView = undefined;
+    }
+    this.launchingService = true;
+    try {
+      if (!this.client.connected) {
+        let existing: ServiceSnapshot | undefined;
+        try {
+          existing = await this.client.attach(this.endpoint(), self.revision);
+        } catch (_error) {
+          this.show('service', 'Service: previous session status unknown; use Disconnect to stop');
           return;
         }
-        if (existing.phase === 'ending') {
+        if (this.isConnectCancelled(attempt)) {
+          this.show('message', 'Connection cancelled');
+          return;
+        }
+        if (existing !== undefined) {
+          if (existing.phase === 'session') {
+            await this.client.subscribe({ state: true, traffic: true });
+            this.show('message', 'Attached to running session');
+            return;
+          }
+          if (existing.phase === 'ending') {
+            this.show('message', 'Previous session is still ending; wait and retry');
+            return;
+          }
+          // existing.phase === 'waiting': subscribe before start so fast failures deliver ending state.
+          this.resetLogs();
+          await this.client.subscribe({ state: true, traffic: true });
+          if (this.isConnectCancelled(attempt)) {
+            this.show('message', 'Connection cancelled');
+            return;
+          }
+          const op = util.generateRandomUUID(true).toLowerCase();
+          await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
+          return;
+        }
+      } else if (this.lastSnapshot !== undefined) {
+        if (this.lastSnapshot.phase === 'session') {
+          this.show('message', 'Session already active');
+          return;
+        }
+        if (this.lastSnapshot.phase === 'ending') {
           this.show('message', 'Previous session is still ending; wait and retry');
           return;
         }
-        // existing.phase === 'waiting': subscribe before start so fast failures deliver ending state.
         this.resetLogs();
         await this.client.subscribe({ state: true, traffic: true });
+        if (this.isConnectCancelled(attempt)) {
+          this.show('message', 'Connection cancelled');
+          return;
+        }
         const op = util.generateRandomUUID(true).toLowerCase();
         await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
         return;
       }
-    } else if (this.lastSnapshot !== undefined) {
-      if (this.lastSnapshot.phase === 'session') {
-        this.show('message', 'Session already active');
-        return;
-      }
-      if (this.lastSnapshot.phase === 'ending') {
-        this.show('message', 'Previous session is still ending; wait and retry');
-        return;
-      }
       this.resetLogs();
+      const want: Want = { bundleName: self.bundleName, abilityName: VPN_ABILITY };
+      this.show('service', 'Service: starting (authorization may be requested)');
+      // The first start shows the system authorization dialog; the Extension then waits for start.
+      await vpnExtension.startVpnExtensionAbility(want);
+      if (this.isConnectCancelled(attempt)) {
+        this.show('message', 'Connection cancelled');
+        return;
+      }
+      await this.client.connectWithRetry(this.endpoint(), self.revision, CONNECT_DEADLINE_MS);
+      if (this.isConnectCancelled(attempt)) {
+        this.show('message', 'Connection cancelled');
+        return;
+      }
       await this.client.subscribe({ state: true, traffic: true });
+      if (this.isConnectCancelled(attempt)) {
+        this.show('message', 'Connection cancelled');
+        return;
+      }
       const op = util.generateRandomUUID(true).toLowerCase();
       await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
-      return;
+    } finally {
+      this.launchingService = false;
     }
-    this.resetLogs();
-    const want: Want = { bundleName: self.bundleName, abilityName: VPN_ABILITY };
-    this.show('service', 'Service: starting (authorization may be requested)');
-    // The first start shows the system authorization dialog; the Extension then waits for start.
-    await vpnExtension.startVpnExtensionAbility(want);
-    if (this.stopRequestedByUser) {
-      this.show('message', 'Connection cancelled');
-      return;
-    }
-    await this.client.connectWithRetry(this.endpoint(), self.revision, CONNECT_DEADLINE_MS);
-    if (this.stopRequestedByUser) {
-      this.show('message', 'Connection cancelled');
-      return;
-    }
-    await this.client.subscribe({ state: true, traffic: true });
-    if (this.stopRequestedByUser) {
-      this.show('message', 'Connection cancelled');
-      return;
-    }
-    const op = util.generateRandomUUID(true).toLowerCase();
-    await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
   }
 
   private async disconnectVpn(): Promise<void> {
@@ -522,13 +569,15 @@ struct Index {
       return;
     }
     this.stopRequestedByUser = true;
+    this.connectAttemptGen++;
     this.stopAutoLogTimer();
     this.show('service', 'Service: stopping');
     try {
       const result = await this.client.stop(this.endpoint(), self.revision);
       if (result.ended) {
         this.lastSnapshot = undefined;
-        this.snapshotView = undefined;
+        this.snapshotView = result.snapshot !== undefined && result.snapshot.session.error === 'cleanup_failed' ?
+          result.snapshot : undefined;
         this.connectionStatus = 'service_ended';
         this.uptimeText = '00:00:00';
         this.rxTotalText = '0 B';
@@ -618,14 +667,28 @@ struct Index {
       this.show('probe', `Probe: ${response.responseCode} ${ip} ${body.length} bytes ${elapsed} ms`,
         `Probe: ${response.responseCode} ${ip === 'ip=?' ? 'no ip' : 'ip present'} ${body.length} bytes ${elapsed} ms`);
     } catch (error) {
-      this.show('probe', `Probe: failed ${(error as Error)?.message ?? 'unknown'} ${Date.now() - started} ms`);
+      const elapsed = Date.now() - started;
+      this.show('probe', `Probe: failed ${(error as Error)?.message ?? 'unknown'} ${elapsed} ms`,
+        `Probe: failed ${elapsed} ms`);
     } finally {
       request.destroy();
     }
   }
 
+  private runAttach(action: () => Promise<void>): void {
+    if (this.connectBusy || this.stopBusy) {
+      return;
+    }
+    this.connectBusy = true;
+    action().catch((error: Error) => {
+      this.show('message', `Attach failed: ${error?.message ?? 'unknown'}`);
+    }).finally(() => {
+      this.connectBusy = false;
+    });
+  }
+
   private runConnect(action: () => Promise<void>): void {
-    if (this.connectBusy) {
+    if (this.connectBusy || this.stopBusy) {
       return;
     }
     this.connectBusy = true;
@@ -689,18 +752,35 @@ struct Index {
     });
   }
 
+  private effectiveStatus(): ConnectionStatus {
+    if (this.launchingService && (this.connectionStatus === 'disconnected' || this.connectionStatus === 'service_ended')) {
+      return 'connecting';
+    }
+    return this.connectionStatus;
+  }
+
   private stateBadgeColor(): string {
-    if (this.connectionStatus === 'syncing') {
+    const status = this.effectiveStatus();
+    if (this.snapshotView?.session.error === 'cleanup_failed' || this.snapshotView?.session.state === 'Failed') {
+      return '#B91C1C';
+    }
+    if (status === 'syncing') {
       return '#D97706';
     }
-    if (this.snapshotView?.session.state === 'Connected') {
-      return '#15803D';
-    }
-    if (this.snapshotView?.session.state === 'Starting' || this.connectionStatus === 'connecting') {
+    if (status === 'connecting') {
       return '#2563EB';
     }
-    if (this.snapshotView?.session.state === 'Failed') {
-      return '#B91C1C';
+    if (status === 'disconnected' && this.snapshotView !== undefined && this.snapshotView.phase !== 'ending' &&
+      this.snapshotView.session.state !== 'Idle') {
+      return '#D97706';
+    }
+    if (status === 'connected') {
+      if (this.snapshotView?.session.state === 'Connected') {
+        return '#15803D';
+      }
+      if (this.snapshotView?.session.state === 'Starting') {
+        return '#2563EB';
+      }
     }
     return '#475569';
   }
@@ -716,16 +796,16 @@ struct Index {
   }
 
   private canStartUi(): boolean {
-    return !this.connectBusy &&
-      canStartConnection(this.connectionStatus, this.snapshotView, this.hasSelectedProfile, this.coreDescriptor.linked);
+    return !this.connectBusy && !this.stopBusy &&
+      canStartConnection(this.effectiveStatus(), this.snapshotView, this.hasSelectedProfile, this.coreDescriptor.linked);
   }
 
   private canCancelUi(): boolean {
-    return canCancelConnection(this.connectionStatus, this.snapshotView);
+    return canCancelConnection(this.effectiveStatus(), this.snapshotView);
   }
 
   private canStopUi(): boolean {
-    return !this.stopBusy && canStopConnection(this.connectionStatus, this.snapshotView);
+    return !this.stopBusy && canStopConnection(this.effectiveStatus(), this.snapshotView);
   }
 
   build() {
@@ -750,7 +830,7 @@ struct Index {
               .width('100%')
 
               Column({ space: 8 }) {
-                Text(formatServiceStateLabel(this.connectionStatus, this.snapshotView))
+                Text(formatServiceStateLabel(this.effectiveStatus(), this.snapshotView))
                   .fontSize(22)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(this.stateBadgeColor())
@@ -825,6 +905,7 @@ struct Index {
                   Button('Cancel')
                     .id('cancel-btn')
                     .layoutWeight(1)
+                    .enabled(!this.stopBusy)
                     .backgroundColor('#D97706')
                     .accessibilityText('取消启动 VPN')
                     .onClick(() => this.runStop(() => this.disconnectVpn()))
@@ -877,6 +958,7 @@ struct Index {
                 Button('Import profile')
                   .id('import-btn')
                   .width('100%')
+                  .enabled(!this.profileBusy)
                   .accessibilityText('导入本地配置文件')
                   .onClick(() => this.runProfile(() => this.importProfile()))
 
@@ -896,6 +978,7 @@ struct Index {
                   Button('Add sub')
                     .id('sub-add-btn')
                     .layoutWeight(1)
+                    .enabled(!this.profileBusy)
                     .accessibilityText('添加 HTTPS 订阅')
                     .onClick(() => this.runProfile(() => this.addSubscription()))
                 }
@@ -906,6 +989,16 @@ struct Index {
               .backgroundColor('#FFFFFF')
               .borderRadius(16)
 
+              if (this.userErrorText.length > 0) {
+                Text(this.userErrorText)
+                  .fontSize(13)
+                  .fontColor('#991B1B')
+                  .backgroundColor('#FEE2E2')
+                  .padding(12)
+                  .borderRadius(12)
+                  .width('100%')
+              }
+
               if (this.messageText.length > 0) {
                 Text(this.messageText)
                   .fontSize(12)
@@ -915,7 +1008,7 @@ struct Index {
               }
 
               ForEach(this.profiles, (item: ProfileMeta): void => {
-                Row({ space: 6 }) {
+                Column({ space: 8 }) {
                   Column({ space: 2 }) {
                     Text(`${item.id === this.selectedProfileId ? '* ' : ''}${item.name}`)
                       .fontSize(14)
@@ -925,31 +1018,40 @@ struct Index {
                       .fontSize(11)
                       .fontColor('#64748B')
                   }
-                  .layoutWeight(1)
+                  .width('100%')
                   .alignItems(HorizontalAlign.Start)
 
-                  Button('Use')
-                    .fontSize(11)
-                    .onClick(() => this.runProfile(() => this.selectProfile(item.id)))
-                  if (item.source === 'subscription') {
-                    Button('Refresh')
+                  Row({ space: 6 }) {
+                    Button('Use')
                       .fontSize(11)
-                      .onClick(() => this.runProfile(() => this.refreshSubscription(item.id)))
-                    if (item.status === 'url_unreadable') {
-                      Button('Fix URL')
+                      .enabled(!this.profileBusy)
+                      .onClick(() => this.runProfile(() => this.selectProfile(item.id)))
+                    if (item.source === 'subscription') {
+                      Button('Refresh')
                         .fontSize(11)
-                        .onClick(() => this.runProfile(() => this.updateSubscriptionUrl(item.id)))
+                        .enabled(!this.profileBusy)
+                        .onClick(() => this.runProfile(() => this.refreshSubscription(item.id)))
+                      if (item.status === 'url_unreadable') {
+                        Button('Fix URL')
+                          .fontSize(11)
+                          .enabled(!this.profileBusy)
+                          .onClick(() => this.runProfile(() => this.updateSubscriptionUrl(item.id)))
+                      }
                     }
-                  }
-                  if (item.previous !== null) {
-                    Button('Rollback')
+                    if (item.previous !== null) {
+                      Button('Rollback')
+                        .fontSize(11)
+                        .enabled(!this.profileBusy)
+                        .onClick(() => this.runProfile(() => this.rollbackProfile(item.id)))
+                    }
+                    Blank()
+                    Button('Del')
                       .fontSize(11)
-                      .onClick(() => this.runProfile(() => this.rollbackProfile(item.id)))
+                      .enabled(!this.profileBusy)
+                      .backgroundColor('#DC2626')
+                      .onClick(() => this.runProfile(() => this.deleteProfile(item.id)))
                   }
-                  Button('Del')
-                    .fontSize(11)
-                    .backgroundColor('#DC2626')
-                    .onClick(() => this.runProfile(() => this.deleteProfile(item.id)))
+                  .width('100%')
                 }
                 .width('100%')
                 .padding(12)
@@ -981,12 +1083,14 @@ struct Index {
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
                   .fontColor('#0F172A')
-                Text(`Version: ${this.coreDescriptor.coreVersion} · Dialect: ${this.coreDescriptor.configDialect}`)
-                  .fontSize(12)
-                  .fontColor('#475569')
-                Text(`Revision: ${this.coreDescriptor.coreRevision.slice(0, 12)}`)
-                  .fontSize(12)
-                  .fontColor('#64748B')
+                if (this.coreDescriptor.linked) {
+                  Text(`Version: ${this.coreDescriptor.coreVersion} · Dialect: ${this.coreDescriptor.configDialect}`)
+                    .fontSize(12)
+                    .fontColor('#475569')
+                  Text(`Revision: ${this.coreDescriptor.coreRevision.slice(0, 12)}`)
+                    .fontSize(12)
+                    .fontColor('#64748B')
+                }
               }
               .width('100%')
               .padding(14)
@@ -1000,7 +1104,7 @@ struct Index {
                     .fontSize(14)
                     .fontWeight(FontWeight.Medium)
                     .fontColor('#92400E')
-                  Text('当前内核 ABI（pp-box-1）未提供运行时策略组、选节点与探测接口，控件已按能力矩阵禁用，不伪造节点列表。')
+                  Text(`当前内核 ABI（${this.coreDescriptor.bridgeAbiVersion.length > 0 ? this.coreDescriptor.bridgeAbiVersion : 'unavailable'}）未提供运行时策略组、选节点与探测接口，控件已按能力矩阵禁用，不伪造节点列表。`)
                     .fontSize(12)
                     .fontColor('#78350F')
                 }
@@ -1056,6 +1160,7 @@ struct Index {
               Row({ space: 10 }) {
                 Button('Pull logs')
                   .id('logs-btn')
+                  .enabled(!this.logBusy && this.connectionStatus === 'connected')
                   .accessibilityText('拉取脱敏日志')
                   .onClick(() => this.runLog(() => this.pullLogs()))
                 Row({ space: 6 }) {
@@ -1095,6 +1200,14 @@ struct Index {
               .padding(12)
               .backgroundColor('#FFFFFF')
               .borderRadius(12)
+
+              if (this.messageText.length > 0) {
+                Text(this.messageText)
+                  .fontSize(12)
+                  .fontColor('#334155')
+                  .width('100%')
+                  .padding({ left: 4, right: 4 })
+              }
 
               Column({ space: 8 }) {
                 Text('HTTP 连通性探针')

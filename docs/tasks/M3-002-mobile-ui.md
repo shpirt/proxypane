@@ -19,10 +19,10 @@
 ## 验收
 
 - [x] `CoreDescriptor` 与 `isControlEnabled` 仅在 `linked === true && support === 'supported'` 时启用控件，`unsupported` 与 `unverified` 均禁用（主机测试与突变对照 `PASS`）。
-- [x] `UiFormat` 支持 64 位无损流量格式化、连接时长、IPC `syncing` 期间不断开禁用、启动中 `Cancel` 门禁与未知错误码脱敏（主机测试与突变对照 `PASS`）。
-- [x] 主机严格 CI（9/9）、`tests/session/run_mutations.py`（60/60）、`tests/profile/run_mutations.py`（15/15）与正式 HAP 打包检查全部通过。
-- [x] 平板四页签真机走查（[平板真机证据](../evidence/2026-11-27-m3-002-mobile-ui.md)）：`连接`（空闲/已连接/时长/流量/断开）、`配置`（选配）、`节点`（`pp-box-1` 能力矩阵与诚实禁用提示）、`日志`（HTTPS 探针与脱敏日志拉取）全部 `PASS`，0 崩溃。
-- [ ] 独立技术复核 `PASS`（Slice 1 待复核）。
+- [x] `UiFormat` 支持 64 位无损流量格式化（含进位不溢出 `1024`）、连接时长、IPC `disconnected`/`syncing` 独立状态与不断开禁用、启动中 `Cancel` 门禁与未知错误码脱敏（主机测试与突变对照 `PASS`）。
+- [x] 主机严格 CI（9/9）、`tests/session/run_mutations.py`（62/62）、`tests/profile/run_mutations.py`（15/15）与正式 HAP 打包检查全部通过。
+- [x] 平板四页签真机走查（[平板真机证据](../evidence/2026-11-27-m3-002-mobile-ui.md)）：`连接`（空闲/已连接/时长/流量/断开）、`配置`（双行堆叠卡片与选配）、`节点`（动态 ABI 能力矩阵与诚实禁用提示）、`日志`（HTTPS 探针与脱敏日志拉取）全部 `PASS`，0 崩溃。
+- [ ] 独立技术复核 `PASS`（第 1 轮 `d3e9aea` `FAIL`；B1–B3 与 N1–N6 已修正，待第 2 轮独立复核）。
 - [ ] Slice 2：运行时策略组列表/节点选择/延迟探测、系统通知与手机设备 UI 截图验收（`NOT RUN`）。
 
 ## 证据
@@ -30,11 +30,11 @@
 | 验收项 | 命令或操作 | 结果 | 证据 |
 | --- | --- | --- | --- |
 | 本地严格 CI（含 `ui_contract.test.cjs`） | `PP_CI_STRICT=1 python3 scripts/ci.py` | `PASS` | 9/9 通过（0 `NOT RUN`） |
-| 契约与会话突变对照 | `python3 tests/session/run_mutations.py --node <node> --tsc <tsc>` | `PASS` | 60/60 拒绝 |
+| 契约与会话突变对照 | `python3 tests/session/run_mutations.py --node <node> --tsc <tsc>` | `PASS` | 62/62 拒绝 |
 | 配置与订阅突变对照 | `python3 tests/profile/run_mutations.py --node <node> --tsc <tsc>` | `PASS` | 15/15 拒绝 |
-| 正式构建与单内核/SBOM 检查 | `python3 apps/harmony/build.py --core sing-box ...` | `PASS` | 67 包 SBOM；未签名 HAP SHA-256 `18892b20b099f753fd2e233e2137c4a922fd7d2bda10a5837814c6c5f97cb15d` |
-| 平板四页签真机走查 | 隔离签名副本（`554757a9…`）装机操作 | `PASS`（限平板四页签流程） | [平板真机证据](../evidence/2026-11-27-m3-002-mobile-ui.md)：4 页签全流程通过，0 崩溃；手机设备与启动中 `Cancel` 竞态为 `NOT RUN` |
-| 独立复核 | 独立技术审查 | `NOT RUN` | 待独立复核 |
+| 正式构建与单内核/SBOM 检查 | `python3 apps/harmony/build.py --core sing-box ...` | `PASS` | 67 包 SBOM；未签名 HAP SHA-256 `e7efe1150df15f3d80903622996883a22a9be71c05f52d4a1bcbf6c2d37a947b` |
+| 平板四页签真机走查 | 隔离签名副本（`554757a9…` / 修正后 `83f834d7…`）装机操作 | `PASS`（限平板四页签流程） | [平板真机证据](../evidence/2026-11-27-m3-002-mobile-ui.md)：4 页签全流程通过，0 崩溃；手机设备与启动中 `Cancel` 竞态为 `NOT RUN` |
+| 独立复核 | 独立技术审查 | `FAIL`（第 1 轮）；待复检 | 第 1 轮（`d3e9aea`）发现 B1–B3 与 N1–N6，均已修正并完成主机、突变、打包与平板复验，待独立复检 |
 
 ## 阻塞与下一步
 
