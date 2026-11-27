@@ -278,13 +278,13 @@ struct Index {
           this.show('message', 'Previous session is still ending; wait and retry');
           return;
         }
-        // existing.phase === 'waiting': start directly on the open waiting Extension.
+        // existing.phase === 'waiting': subscribe before start so fast failures deliver ending state.
         this.logCursor = 0;
         this.logLines = [];
         this.logsText = 'Logs: none';
+        await this.client.subscribe({ state: true, traffic: true });
         const op = util.generateRandomUUID(true).toLowerCase();
         await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
-        await this.client.subscribe({ state: true, traffic: true });
         return;
       }
     } else if (this.lastSnapshot !== undefined) {
@@ -296,9 +296,9 @@ struct Index {
         this.show('message', 'Previous session is still ending; wait and retry');
         return;
       }
+      await this.client.subscribe({ state: true, traffic: true });
       const op = util.generateRandomUUID(true).toLowerCase();
       await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
-      await this.client.subscribe({ state: true, traffic: true });
       return;
     }
     this.logCursor = 0;
@@ -309,9 +309,9 @@ struct Index {
     // The first start shows the system authorization dialog; the Extension then waits for start.
     await vpnExtension.startVpnExtensionAbility(want);
     await this.client.connectWithRetry(this.endpoint(), self.revision, CONNECT_DEADLINE_MS);
+    await this.client.subscribe({ state: true, traffic: true });
     const op = util.generateRandomUUID(true).toLowerCase();
     await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
-    await this.client.subscribe({ state: true, traffic: true });
   }
 
   private async disconnectVpn(): Promise<void> {

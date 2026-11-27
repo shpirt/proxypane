@@ -237,8 +237,17 @@ std::string SanitizeLogText(const char *raw)
     if (raw == nullptr) return "";
     std::string cleaned;
     cleaned.reserve(std::strlen(raw));
-    for (const unsigned char *p = reinterpret_cast<const unsigned char *>(raw); *p != 0; ++p) {
+    for (const unsigned char *p = reinterpret_cast<const unsigned char *>(raw); *p != 0;) {
+        // Strip ANSI CSI escape sequences (e.g. sing-box color codes) before control-char scrubbing.
+        if (*p == 0x1b && *(p + 1) == '[') {
+            p += 2;
+            while (*p >= 0x30 && *p <= 0x3f) ++p; // parameter bytes
+            while (*p >= 0x20 && *p <= 0x2f) ++p; // intermediate bytes
+            if (*p >= 0x40 && *p <= 0x7e) ++p;    // final byte
+            continue;
+        }
         cleaned.push_back((*p < 0x20 || *p == 0x7f) ? ' ' : static_cast<char>(*p));
+        ++p;
     }
     const std::string redacted = RedactSecrets(RedactUrls(cleaned));
     return TruncateUtf8(redacted, kMaxLogBytes);
