@@ -7,9 +7,15 @@ import bridge from 'libproxypane.so';
 import {
   ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, LogEntry, ServiceSnapshot, TrafficSnapshot
 } from '@proxypane/contract';
-import { checkProfile, CORE_DIALECT, CORE_FAMILY, MAX_CONFIG_BYTES, ProfileCheck } from '@proxypane/vpn';
-import { formatProfileRef, NewProfile, ProfileMeta, ProfileStore, ValidationResult } from '@proxypane/profile-store';
+import {
+  CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile, MAX_CONFIG_BYTES
+} from '@proxypane/vpn';
+import {
+  formatProfileRef, ProfileActionError, ProfileManager, ProfileMeta, ProfileStore,
+  ProfileValidation, SubscriptionDownloader
+} from '@proxypane/profile-store';
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
+import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
 import { LocalSocketTransport } from '../control/LocalSocketTransport';
 import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
 
@@ -91,9 +97,14 @@ struct Index {
   @State logsText: string = 'Logs: none';
   @State probeUrl: string = 'https://1.1.1.1/cdn-cgi/trace';
   @State probeText: string = '';
+  @State subName: string = '';
+  @State subUrl: string = '';
+  @State profiles: ProfileMeta[] = [];
+  @State selectedProfileId: string = '';
   @State busy: boolean = false;
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
+  private manager: ProfileManager | undefined = undefined;
   private profile: ProfileMeta | undefined = undefined;
   private self: SelfInfo | undefined = undefined;
   private client: ControlSessionClient = new ControlSessionClient(
@@ -115,6 +126,16 @@ struct Index {
       this.context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       this.self = selfInfo();
       this.store = openProfileStore(this.context);
+      this.manager = new ProfileManager({
+        store: this.store,
+        coreIds: [CORE_ID],
+        family: CORE_FAMILY,
+        dialect: CORE_DIALECT,
+        maxConfigBytes: MAX_CONFIG_BYTES,
+        check: (body: string): ProfileValidation => checkProfile(body),
+        downloader: new SubscriptionDownloader(new HarmonySubscriptionTransport()),
+        isVpnActive: (): boolean => this.isVpnSessionActive()
+      });
     } catch (error) {
       this.show('message', `Setup failed: ${(error as Error)?.message ?? 'unknown'}`);
       return;
@@ -170,6 +191,7 @@ struct Index {
   }
 
   private onServiceEnded(abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void {
+    this.lastSnapshot = undefined;
     this.trafficText = 'Traffic: idle';
     this.logCursor = 0;
     this.logLines = [];
@@ -192,15 +214,29 @@ struct Index {
     }
   }
 
+  private isVpnSessionActive(): boolean {
+    const status = this.client.connectionStatus;
+    if (status === 'service_ended') {
+      return false;
+    }
+    if (this.client.connected || status === 'connecting' || status === 'syncing') {
+      return true;
+    }
+    const snap = this.lastSnapshot;
+    return snap !== undefined && snap.phase !== 'ending' && snap.session.state !== 'Idle';
+  }
+
   private async refreshProfile(): Promise<void> {
-    const store = this.store;
-    if (store === undefined) {
+    const manager = this.manager;
+    if (manager === undefined) {
       return;
     }
     try {
-      const selected = await store.selected();
-      const profiles = await store.list();
-      this.profile = profiles.find((meta: ProfileMeta) => meta.id === selected);
+      const selected = await manager.selectedId();
+      const list = await manager.list();
+      this.selectedProfileId = selected;
+      this.profiles = list;
+      this.profile = list.find((meta: ProfileMeta) => meta.id === selected);
       const meta = this.profile;
       this.show('profile', meta === undefined || meta.current === null ? 'Profile: none imported' :
         `Profile: ${meta.name} (r${meta.current.rev}, ${meta.current.bytes} bytes, ${meta.status})`);
@@ -209,10 +245,17 @@ struct Index {
     }
   }
 
+  private formatActionError(prefix: string, error: Object): string {
+    if (error instanceof ProfileActionError) {
+      return `${prefix}: ${(error as ProfileActionError).message}`;
+    }
+    return `${prefix}: ${(error as Error)?.message ?? 'store error'}`;
+  }
+
   private async importProfile(): Promise<void> {
-    const store = this.store;
+    const manager = this.manager;
     const context = this.context;
-    if (store === undefined || context === undefined) {
+    if (manager === undefined || context === undefined) {
       return;
     }
     const options = new picker.DocumentSelectOptions();
@@ -223,30 +266,107 @@ struct Index {
       this.show('message', 'Import cancelled');
       return;
     }
-    const profile = new NewProfile();
-    profile.name = profileName(uris[0]);
-    profile.source = 'file';
-    profile.family = CORE_FAMILY;
-    profile.dialect = CORE_DIALECT;
-    profile.body = readFile(uris[0]);
-    let check: ProfileCheck = { ok: false, code: 'not_checked', notes: [] };
-    const meta = await store.create(profile, async (body: string): Promise<ValidationResult> => {
-      check = checkProfile(body);
-      const result = new ValidationResult();
-      result.ok = check.ok;
-      result.code = check.code;
-      return result;
-    }).catch((error: Error) => {
-      this.show('message', `Import refused: ${check.ok ? (error?.message ?? 'store error') : check.code}`);
-      return undefined;
-    });
-    if (meta === undefined) {
+    try {
+      const outcome = await manager.importFile(profileName(uris[0]), readFile(uris[0]), true);
+      const notes = outcome.notes.length > 0 ? `; notes: ${outcome.notes.join(', ')}` : '';
+      this.show('message', `Imported${notes}`);
+      await this.refreshProfile();
+    } catch (error) {
+      this.show('message', this.formatActionError('Import refused', error as Object));
+    }
+  }
+
+  private async addSubscription(): Promise<void> {
+    const manager = this.manager;
+    if (manager === undefined) {
       return;
     }
-    await store.select(meta.id);
-    const notes = check.notes.length > 0 ? `; notes: ${check.notes.join(', ')}` : '';
-    this.show('message', `Imported${notes}`);
-    await this.refreshProfile();
+    const name = this.subName;
+    const url = this.subUrl;
+    // Clear the URL input immediately so credentials/tokens do not linger in UI state.
+    this.subUrl = '';
+    try {
+      const outcome = await manager.addSubscription(name, url, true);
+      this.subName = '';
+      const notes = outcome.notes.length > 0 ? `; notes: ${outcome.notes.join(', ')}` : '';
+      this.show('message', `Subscription added (${outcome.meta.host})${notes}`);
+      await this.refreshProfile();
+    } catch (error) {
+      this.show('message', this.formatActionError('Subscription failed', error as Object));
+    }
+  }
+
+  private async selectProfile(id: string): Promise<void> {
+    const manager = this.manager;
+    if (manager === undefined) {
+      return;
+    }
+    try {
+      const meta = await manager.select(id);
+      this.show('message', `Selected ${meta.name}`);
+      await this.refreshProfile();
+    } catch (error) {
+      this.show('message', this.formatActionError('Select failed', error as Object));
+    }
+  }
+
+  private async refreshSubscription(id: string): Promise<void> {
+    const manager = this.manager;
+    if (manager === undefined) {
+      return;
+    }
+    try {
+      const outcome = await manager.refreshSubscription(id);
+      const notes = outcome.notes.length > 0 ? `; notes: ${outcome.notes.join(', ')}` : '';
+      this.show('message', `Updated ${outcome.meta.name} (r${outcome.meta.current?.rev ?? 0})${notes}`);
+      await this.refreshProfile();
+    } catch (error) {
+      this.show('message', this.formatActionError('Refresh failed', error as Object));
+    }
+  }
+
+  private async updateSubscriptionUrl(id: string): Promise<void> {
+    const manager = this.manager;
+    if (manager === undefined) {
+      return;
+    }
+    const url = this.subUrl;
+    this.subUrl = '';
+    try {
+      const meta = await manager.updateSubscriptionUrl(id, url);
+      this.show('message', `Updated URL (${meta.host})`);
+      await this.refreshProfile();
+    } catch (error) {
+      this.show('message', this.formatActionError('URL update failed', error as Object));
+    }
+  }
+
+  private async rollbackProfile(id: string): Promise<void> {
+    const manager = this.manager;
+    if (manager === undefined) {
+      return;
+    }
+    try {
+      const outcome = await manager.rollback(id);
+      this.show('message', `Rolled back ${outcome.meta.name} to r${outcome.meta.current?.rev ?? 0}`);
+      await this.refreshProfile();
+    } catch (error) {
+      this.show('message', this.formatActionError('Rollback failed', error as Object));
+    }
+  }
+
+  private async deleteProfile(id: string): Promise<void> {
+    const manager = this.manager;
+    if (manager === undefined) {
+      return;
+    }
+    try {
+      await manager.deleteProfile(id);
+      this.show('message', 'Profile deleted');
+      await this.refreshProfile();
+    } catch (error) {
+      this.show('message', this.formatActionError('Delete failed', error as Object));
+    }
   }
 
   private endpoint(): string {
@@ -296,6 +416,9 @@ struct Index {
         this.show('message', 'Previous session is still ending; wait and retry');
         return;
       }
+      this.logCursor = 0;
+      this.logLines = [];
+      this.logsText = 'Logs: none';
       await this.client.subscribe({ state: true, traffic: true });
       const op = util.generateRandomUUID(true).toLowerCase();
       await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
@@ -323,6 +446,7 @@ struct Index {
     try {
       const result = await this.client.stop(this.endpoint(), self.revision);
       if (result.ended) {
+        this.lastSnapshot = undefined;
         this.show('service', `Service: ended (last ${describe(result.snapshot)})`);
       } else {
         this.show('service', `Service: ${describe(result.snapshot)}`);
@@ -389,32 +513,65 @@ struct Index {
   }
 
   build() {
-    Column({ space: 10 }) {
-      Text('ProxyPane')
-        .fontSize($r('app.float.page_text_font_size'))
-        .fontWeight(FontWeight.Bold)
-      Text(this.coreText).id('core-info').fontSize(14)
-      Text(this.profileText).id('profile-text').fontSize(14)
-      Button('Import profile').id('import-btn').onClick(() => this.run(() => this.importProfile()))
-      Row({ space: 12 }) {
-        Button('Connect').id('connect-btn').onClick(() => this.run(() => this.connectVpn()))
-        Button('Disconnect').id('disconnect-btn').onClick(() => this.run(() => this.disconnectVpn()))
-        Button('Pull logs').id('logs-btn').onClick(() => this.run(() => this.pullLogs()))
+    Scroll() {
+      Column({ space: 10 }) {
+        Text('ProxyPane')
+          .fontSize($r('app.float.page_text_font_size'))
+          .fontWeight(FontWeight.Bold)
+        Text(this.coreText).id('core-info').fontSize(14)
+        Text(this.profileText).id('profile-text').fontSize(14)
+        Button('Import profile').id('import-btn').onClick(() => this.run(() => this.importProfile()))
+        Row({ space: 8 }) {
+          TextInput({ placeholder: 'Subscription name', text: this.subName }).id('sub-name').width('32%')
+            .onChange((value: string) => {
+              this.subName = value;
+            })
+          TextInput({ placeholder: 'https://...', text: this.subUrl }).id('sub-url').width('44%')
+            .onChange((value: string) => {
+              this.subUrl = value;
+            })
+          Button('Add sub').id('sub-add-btn').onClick(() => this.run(() => this.addSubscription()))
+        }
+        ForEach(this.profiles, (item: ProfileMeta) => {
+          Row({ space: 6 }) {
+            Text(`${item.id === this.selectedProfileId ? '* ' : ''}${item.name} (${item.source}` +
+              `${item.host.length > 0 ? ' ' + item.host : ''}, r${item.current?.rev ?? 0}, ${item.status})`)
+              .fontSize(12)
+              .layoutWeight(1)
+            Button('Use').fontSize(11).onClick(() => this.run(() => this.selectProfile(item.id)))
+            if (item.source === 'subscription') {
+              Button('Refresh').fontSize(11).onClick(() => this.run(() => this.refreshSubscription(item.id)))
+              if (item.status === 'url_unreadable') {
+                Button('Fix URL').fontSize(11).onClick(() => this.run(() => this.updateSubscriptionUrl(item.id)))
+              }
+            }
+            if (item.previous !== null) {
+              Button('Rollback').fontSize(11).onClick(() => this.run(() => this.rollbackProfile(item.id)))
+            }
+            Button('Del').fontSize(11).onClick(() => this.run(() => this.deleteProfile(item.id)))
+          }.width('95%')
+        }, (item: ProfileMeta) => `${item.id}:${item.current?.rev ?? 0}:${item.previous?.rev ?? 0}:${item.status}:${item.host}`)
+        Row({ space: 12 }) {
+          Button('Connect').id('connect-btn').onClick(() => this.run(() => this.connectVpn()))
+          Button('Disconnect').id('disconnect-btn').onClick(() => this.run(() => this.disconnectVpn()))
+          Button('Pull logs').id('logs-btn').onClick(() => this.run(() => this.pullLogs()))
+        }
+        Text(this.serviceText).id('service-text').fontSize(14)
+        Text(this.trafficText).id('traffic-text').fontSize(12)
+        Text(this.messageText).id('message-text').fontSize(12)
+        TextInput({ text: this.probeUrl }).id('probe-url').width('90%')
+          .onChange((value: string) => {
+            this.probeUrl = value;
+          })
+        Button('Fetch').id('probe-btn').onClick(() => this.run(() => this.probe()))
+        Text(this.probeText).id('probe-text').fontSize(12)
+        Text(this.logsText).id('logs-text').fontSize(11).maxLines(8)
       }
-      Text(this.serviceText).id('service-text').fontSize(14)
-      Text(this.trafficText).id('traffic-text').fontSize(12)
-      Text(this.messageText).id('message-text').fontSize(12)
-      TextInput({ text: this.probeUrl }).id('probe-url').width('90%')
-        .onChange((value: string) => {
-          this.probeUrl = value;
-        })
-      Button('Fetch').id('probe-btn').onClick(() => this.run(() => this.probe()))
-      Text(this.probeText).id('probe-text').fontSize(12)
-      Text(this.logsText).id('logs-text').fontSize(11).maxLines(8)
+      .width('100%')
+      .padding(16)
+      .justifyContent(FlexAlign.Center)
     }
     .height('100%')
     .width('100%')
-    .padding(16)
-    .justifyContent(FlexAlign.Center)
   }
 }

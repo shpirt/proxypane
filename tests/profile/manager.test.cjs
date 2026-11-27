@@ -1,0 +1,341 @@
+// ProfileManager, SubscriptionDownloader and ProfileStore.rollback host tests (no network).
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const storeMod = require(process.argv[2]);
+const {
+  decodeStrictUtf8, ProfileActionError, ProfileManager, ProfileReader, ProfileStore, resolveHttpsRedirect,
+  SecretBox, StoreError, SubscriptionDownloader
+} = storeMod;
+
+class MemoryFiles {
+  constructor() { this.data = new Map(); this.failWrites = null; this.readCount = 0; }
+  async read(path, maxBytes) {
+    this.readCount++;
+    assert.ok(Number.isInteger(maxBytes) && maxBytes > 0);
+    const value = this.data.get(path);
+    if (value !== undefined && value.length > maxBytes) throw new StoreError('too_large', 'cap');
+    return value === undefined ? undefined : Uint8Array.from(value);
+  }
+  async writeAtomic(path, data) {
+    if (this.failWrites !== null && this.failWrites.test(path)) throw new Error(`injected write fail: ${path}`);
+    this.data.set(path, Uint8Array.from(data));
+  }
+  async remove(path) { this.data.delete(path); }
+  async removeTree(path) { for (const key of [...this.data.keys()]) if (key.startsWith(`${path}/`)) this.data.delete(key); }
+  async list(directory) {
+    const names = new Set();
+    for (const key of this.data.keys()) if (key.startsWith(`${directory}/`)) names.add(key.slice(directory.length + 1).split('/')[0]);
+    return [...names].sort();
+  }
+  paths() { return [...this.data.keys()].sort(); }
+  everything() { return Buffer.concat([...this.data.values()].map(v => Buffer.from(v))).toString('latin1'); }
+}
+
+const aead = {
+  random: length => new Uint8Array(crypto.randomBytes(length)),
+  async seal(key, nonce, aad, plaintext) {
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce); cipher.setAAD(aad);
+    return new Uint8Array(Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]));
+  },
+  async open(key, nonce, aad, sealed) {
+    if (sealed.length < 16) throw new StoreError('integrity', 'short');
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, nonce); decipher.setAAD(aad);
+      decipher.setAuthTag(sealed.subarray(sealed.length - 16));
+      return new Uint8Array(Buffer.concat([decipher.update(sealed.subarray(0, sealed.length - 16)), decipher.final()]));
+    } catch (_error) { throw new StoreError('integrity', 'tag mismatch'); }
+  }
+};
+
+class Keystore {
+  constructor() { this.key = null; this.id = ''; }
+  async ensureKey() {
+    if (this.key === null) { this.key = crypto.randomBytes(32); this.id = crypto.randomBytes(16).toString('hex'); }
+    return this.id;
+  }
+  async currentKeyId() { return this.key === null ? '' : this.id; }
+  async wrap(dataKey, aad) {
+    if (this.key === null) throw new StoreError('key_unavailable', 'no key');
+    const nonce = crypto.randomBytes(12);
+    return new Uint8Array(Buffer.concat([nonce, await aead.seal(this.key, nonce, aad, dataKey)]));
+  }
+  async unwrap(wrapped, aad) {
+    if (this.key === null) throw new StoreError('key_unavailable', 'no key');
+    return aead.open(this.key, wrapped.subarray(0, 12), aad, wrapped.subarray(12));
+  }
+}
+
+const textCodec = { encode: s => new Uint8Array(Buffer.from(s, 'utf8')), decode: d => Buffer.from(d).toString('utf8') };
+let clockNow = 5000;
+
+function makeCheck() {
+  return (body) => {
+    try {
+      const parsed = JSON.parse(body);
+      if (parsed && parsed.ok === true) return { ok: true, code: '', notes: parsed.notes || [] };
+      return { ok: false, code: (parsed && parsed.code) || 'unsupported:profile', notes: [] };
+    } catch (_e) {
+      return { ok: false, code: 'invalid:json', notes: [] };
+    }
+  };
+}
+
+function setup(handler, vpnActiveFn) {
+  const files = new MemoryFiles();
+  const keys = new Keystore();
+  const box = new SecretBox(keys, aead, textCodec);
+  const store = new ProfileStore(files, box, textCodec, () => ++clockNow, aead.random);
+  const reader = new ProfileReader(files, new SecretBox(keys, aead, textCodec), textCodec);
+  const calls = [];
+  const transport = {
+    async get(url, timeoutMs, maxBytes) {
+      calls.push({ url, timeoutMs, maxBytes });
+      return handler(url, timeoutMs, maxBytes);
+    }
+  };
+  let active = false;
+  const downloader = new SubscriptionDownloader(transport);
+  const manager = new ProfileManager({
+    store,
+    coreIds: ['sing-box'],
+    family: 'sing-box',
+    dialect: 'sing-box-json',
+    maxConfigBytes: 1024 * 1024,
+    check: makeCheck(),
+    downloader,
+    isVpnActive: vpnActiveFn || (() => active)
+  });
+  return { files, keys, store, reader, calls, manager, setActive: v => { active = v; } };
+}
+
+async function expectActionError(promise, expectedCode, forbiddenText) {
+  let caught = null;
+  try {
+    await promise;
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught instanceof ProfileActionError, `expected ProfileActionError, got ${caught}`);
+  assert.equal(caught.code, expectedCode, caught.message);
+  if (forbiddenText) {
+    assert.ok(!caught.message.includes(forbiddenText), `leaked forbidden text in: ${caught.message}`);
+  }
+  return caught;
+}
+
+async function main() {
+  // 1. decodeStrictUtf8 accepts valid ASCII + multi-byte UTF-8 and rejects malformed sequences.
+  assert.equal(decodeStrictUtf8(Uint8Array.from(Buffer.from('hello-世界-🚀', 'utf8'))), 'hello-世界-🚀');
+  for (const bad of [
+    [0x80], // stray continuation
+    [0xc0, 0xaf], // overlong /
+    [0xe0, 0x80, 0xaf], // overlong 3-byte
+    [0xed, 0xa0, 0x80], // UTF-16 surrogate U+D800
+    [0xf4, 0x90, 0x80, 0x80], // > U+10FFFF
+    [0xe2, 0x82] // truncated
+  ]) {
+    assert.throws(() => decodeStrictUtf8(Uint8Array.from(bad)), err => err instanceof ProfileActionError && err.code === 'invalid_utf8');
+  }
+
+  // 2. resolveHttpsRedirect: HTTPS-only, relative paths, non-https refused.
+  assert.equal(resolveHttpsRedirect('https://sub.example.com/a/b?x=1', 'https://cdn.example.com/c'), 'https://cdn.example.com/c');
+  assert.equal(resolveHttpsRedirect('https://sub.example.com/a/b?x=1', '/v2/cfg'), 'https://sub.example.com/v2/cfg');
+  assert.equal(resolveHttpsRedirect('https://sub.example.com/a/b', 'next/../cfg.json'), 'https://sub.example.com/a/cfg.json');
+  assert.equal(resolveHttpsRedirect('https://sub.example.com/a/b', '//other.example.com/p'), 'https://other.example.com/p');
+  assert.equal(resolveHttpsRedirect('https://sub.example.com/a#b/c?d', 'rel'), 'https://sub.example.com/rel');
+  assert.equal(resolveHttpsRedirect('https://sub.example.com/a/b?x=1', '#frag'), 'https://sub.example.com/a/b?x=1#frag');
+  assert.equal(resolveHttpsRedirect('https://sub.example.com/a/b', '/a/b/..'), 'https://sub.example.com/a/');
+  assert.equal(resolveHttpsRedirect('https://sub.example.com/a/b', '/a/b/.'), 'https://sub.example.com/a/b/');
+  assert.equal(resolveHttpsRedirect('https://[2001:db8::1]:8443/a', '/b'), 'https://[2001:db8::1]:8443/b');
+  assert.throws(() => resolveHttpsRedirect('http://ab.example.com/x', '/y'),
+    err => err instanceof ProfileActionError && err.code === 'invalid_url');
+  for (const badTarget of ['https://[2001:db8::1]garbage/x', 'https://example.com:notaport/x']) {
+    assert.throws(() => resolveHttpsRedirect('https://sub.example.com/a', badTarget),
+      err => err instanceof ProfileActionError && err.code === 'redirect_refused');
+  }
+  for (const badLoc of ['http://sub.example.com/x', 'file:///etc/passwd', 'javascript:alert(1)', '', 'https://sub.example.com/a b']) {
+    assert.throws(() => resolveHttpsRedirect('https://sub.example.com/a', badLoc),
+      err => err instanceof ProfileActionError && err.code === 'redirect_refused');
+  }
+
+  // 3. SubscriptionDownloader: redirects, limits, error redaction.
+  {
+    const secretUrl = 'https://user:pw@sub.example.com/sub?token=SECRET-TOK-99';
+    const validBody = JSON.stringify({ ok: true, notes: ['overridden:inbounds[0].mtu'] });
+    let step = 0;
+    const dl = new SubscriptionDownloader({
+      async get(url) {
+        step++;
+        if (step === 1) return { statusCode: 302, location: '/step2?k=1', body: new Uint8Array(0) };
+        assert.equal(url, 'https://user:pw@sub.example.com/step2?k=1');
+        return { statusCode: 200, location: '', body: Uint8Array.from(Buffer.from(validBody, 'utf8')) };
+      }
+    });
+    assert.equal(await dl.download(secretUrl), validBody);
+
+    // Non-https redirect rejected
+    const nonHttpsErr = await expectActionError(
+      new SubscriptionDownloader({ async get() { return { statusCode: 302, location: 'http://evil.example/x', body: new Uint8Array(0) }; } }).download(secretUrl),
+      'redirect_refused'
+    );
+    assert.equal(nonHttpsErr.detailCode, 'redirect_non_https');
+    // Redirect limit rejected (returns 200 on hop 4 if limit of 2 were ignored)
+    let redirHops = 0;
+    await expectActionError(
+      new SubscriptionDownloader({
+        async get() {
+          redirHops++;
+          if (redirHops <= 3) return { statusCode: 302, location: '/loop', body: new Uint8Array(0) };
+          return { statusCode: 200, location: '', body: Uint8Array.from(Buffer.from(validBody, 'utf8')) };
+        }
+      }).download(secretUrl, { maxRedirects: 2 }),
+      'redirect_refused'
+    );
+    // Size limit rejected
+    await expectActionError(
+      new SubscriptionDownloader({ async get() { return { statusCode: 200, location: '', body: new Uint8Array(100) }; } }).download(secretUrl, { maxBytes: 50 }),
+      'too_large'
+    );
+    // Empty body rejected
+    await expectActionError(
+      new SubscriptionDownloader({ async get() { return { statusCode: 200, location: '', body: new Uint8Array(0) }; } }).download(secretUrl),
+      'invalid_profile'
+    );
+    // HTTP error status
+    const httpErr = await expectActionError(
+      new SubscriptionDownloader({ async get() { return { statusCode: 503, location: '', body: new Uint8Array(0) }; } }).download(secretUrl),
+      'http_status', 'SECRET-TOK-99'
+    );
+    assert.equal(httpErr.httpStatus, 503);
+    // Raw transport error with URL/token never leaks
+    await expectActionError(
+      new SubscriptionDownloader({ async get() { throw new Error(`connect failed for ${secretUrl}`); } }).download(secretUrl),
+      'network_error', 'SECRET-TOK-99'
+    );
+  }
+
+  // 4. ProfileManager lifecycle: add subscription, failed refresh preserves r1, successful refresh creates r2, rollback restores r1, delete cleans core workDir.
+  {
+    const subUrl = 'https://sub.example.com/api?token=SUB-SECRET-123';
+    const r1Body = JSON.stringify({ ok: true, rev: 1 });
+    const badBody = JSON.stringify({ ok: false, code: 'unsupported:dns.servers[0].type' });
+    const r2Body = JSON.stringify({ ok: true, rev: 2 });
+    let nextBody = r1Body;
+    const ctx = setup(async () => ({ statusCode: 200, location: '', body: Uint8Array.from(Buffer.from(nextBody, 'utf8')) }));
+
+    const added = await ctx.manager.addSubscription('My Sub', subUrl, true);
+    assert.equal(added.meta.host, 'sub.example.com');
+    assert.equal(added.meta.current.rev, 1);
+    assert.equal(await ctx.manager.selectedId(), added.meta.id);
+    assert.ok(!ctx.files.everything().includes('SUB-SECRET-123'));
+
+    // Failed refresh keeps r1 intact
+    nextBody = badBody;
+    await expectActionError(ctx.manager.refreshSubscription(added.meta.id), 'invalid_profile', 'SUB-SECRET-123');
+    assert.equal(await ctx.reader.readBody(`${added.meta.id}:r1`), r1Body);
+
+    // Successful refresh -> r2 (previous r1)
+    nextBody = r2Body;
+    const updated = await ctx.manager.refreshSubscription(added.meta.id);
+    assert.equal(updated.meta.current.rev, 2);
+    assert.equal(updated.meta.previous.rev, 1);
+    assert.equal(await ctx.reader.readBody(`${added.meta.id}:r2`), r2Body);
+
+    // Rollback whose previous revision fails validation is refused and keeps r2
+    await assert.rejects(
+      ctx.store.rollback(added.meta.id, async () => { const r = new storeMod.ValidationResult(); r.ok = false; r.code = 'bad'; return r; }),
+      err => err instanceof StoreError && err.code === 'invalid_profile'
+    );
+    assert.equal((await ctx.store.list())[0].current.rev, 2);
+
+    // Explicit rollback -> restores r1 and drops r2
+    const rolled = await ctx.manager.rollback(added.meta.id);
+    assert.equal(rolled.meta.current.rev, 1);
+    assert.equal(rolled.meta.previous, null);
+    assert.equal(await ctx.reader.readBody(`${added.meta.id}:r1`), r1Body);
+    await assert.rejects(ctx.reader.readBody(`${added.meta.id}:r2`), StoreError);
+    // Second rollback with no previous fails cleanly
+    await expectActionError(ctx.manager.rollback(added.meta.id), 'not_found');
+    // Subsequent update after rollback gets rev 3 (never reuses rolled-back rev 2)
+    const r3Body = JSON.stringify({ ok: true, rev: 3 });
+    nextBody = r3Body;
+    const afterRollback = await ctx.manager.refreshSubscription(added.meta.id);
+    assert.equal(afterRollback.meta.current.rev, 3);
+    assert.equal(afterRollback.meta.previous.rev, 1);
+    // Rollback index write failure preserves r3 and r1
+    ctx.files.failWrites = /^index\.json$/;
+    await expectActionError(ctx.manager.rollback(added.meta.id), 'store_error');
+    ctx.files.failWrites = null;
+    assert.equal((await ctx.manager.list())[0].current.rev, 3);
+    assert.equal(await ctx.reader.readBody(`${added.meta.id}:r1`), r1Body);
+    // select('') fails without clearing selectedId
+    await expectActionError(ctx.manager.select(''), 'invalid_argument');
+    assert.equal(await ctx.manager.selectedId(), added.meta.id);
+
+    // VPN-active guard blocks subscription fetch, refresh, rollback, delete with ZERO network or store-read calls
+    const callsBefore = ctx.calls.length;
+    const readsBefore = ctx.files.readCount;
+    ctx.setActive(true);
+    await expectActionError(ctx.manager.addSubscription('Blocked', subUrl, true), 'vpn_active_disconnect_required');
+    await expectActionError(ctx.manager.refreshSubscription(added.meta.id), 'vpn_active_disconnect_required');
+    await expectActionError(ctx.manager.rollback(added.meta.id), 'vpn_active_disconnect_required');
+    await expectActionError(ctx.manager.deleteProfile(added.meta.id), 'vpn_active_disconnect_required');
+    await expectActionError(ctx.manager.sweep(), 'vpn_active_disconnect_required');
+    assert.equal(ctx.calls.length, callsBefore, 'no network calls allowed while VPN is active');
+    assert.equal(ctx.files.readCount, readsBefore, 'no store reads allowed while VPN is active');
+    ctx.setActive(false);
+
+    // Delete removes profile + url + core workDir
+    await ctx.files.writeAtomic(`cores/sing-box/${added.meta.id}/cache.db`, new Uint8Array([1, 2, 3]));
+    await ctx.manager.deleteProfile(added.meta.id);
+    assert.deepEqual(ctx.files.paths(), ['index.json']);
+    assert.equal(await ctx.manager.selectedId(), '');
+  }
+
+  // 5. url_unreadable when key is lost + recovery via updateSubscriptionUrl + missing profile N1
+  {
+    const subUrl = 'https://sub.example.com/sub?t=abc';
+    const r1Body = JSON.stringify({ ok: true });
+    const ctx = setup(async () => ({ statusCode: 200, location: '', body: Uint8Array.from(Buffer.from(r1Body, 'utf8')) }));
+    await expectActionError(ctx.manager.refreshSubscription('00000000-0000-4000-8000-000000000000'), 'not_found');
+    const added = await ctx.manager.addSubscription('Sub2', subUrl, false);
+    ctx.keys.key = null;
+    ctx.keys.id = '';
+    await expectActionError(ctx.manager.refreshSubscription(added.meta.id), 'url_unreadable');
+    assert.equal((await ctx.manager.list())[0].status, 'url_unreadable');
+    await ctx.manager.updateSubscriptionUrl(added.meta.id, 'https://new.example.com/sub');
+    const refreshed = await ctx.manager.refreshSubscription(added.meta.id);
+    assert.equal(refreshed.meta.host, 'new.example.com');
+    assert.equal(refreshed.meta.current.rev, 2);
+  }
+
+  // 6. N5 & B2: ProfileManager sanitizes unsafe check codes and does not mask store errors when ok:true
+  {
+    const files = new MemoryFiles();
+    const keys = new Keystore();
+    const box = new SecretBox(keys, aead, textCodec);
+    const store = new ProfileStore(files, box, textCodec, () => ++clockNow, aead.random);
+    const dl = new SubscriptionDownloader({ async get() { return { statusCode: 200, location: '', body: new Uint8Array(0) }; } });
+    const manager = new ProfileManager({
+      store,
+      coreIds: ['sing-box'],
+      family: 'sing-box',
+      dialect: 'sing-box-json',
+      maxConfigBytes: 1024 * 1024,
+      check: (body) => body === 'good'
+        ? { ok: true, code: 'should_not_mask', notes: [] }
+        : { ok: false, code: `bad code\nwith spaces ${'x'.repeat(120)}`, notes: [] },
+      downloader: dl,
+      isVpnActive: () => false
+    });
+    const badErr = await expectActionError(manager.importFile('Unsafe', 'bad', false), 'invalid_profile', '\n');
+    assert.ok(!badErr.detailCode.includes(' '), badErr.detailCode);
+    assert.ok(badErr.detailCode.length <= 96);
+    files.failWrites = /^index\.json$/;
+    await expectActionError(manager.importFile('StoreFail', 'good', false), 'store_error', 'should_not_mask');
+  }
+
+  console.log('PASS: profile manager, subscription downloader and rollback fault tests');
+}
+
+main().catch(error => { console.error(error); process.exit(1); });
