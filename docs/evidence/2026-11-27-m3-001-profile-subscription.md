@@ -47,16 +47,23 @@
 - 本证据不证明：
   - 真实 HTTPS 端点返回合法 sing-box JSON 后完整落盘、手动更新（`Refresh`）成功升版、以及真机界面点击 `Rollback` 回退到上一修订的行为（本轮未自建外部合法 HTTPS JSON 订阅服务端；该路径已由 `tests/profile/manager.test.cjs` 与 `tests/profile/run_mutations.py` 15/15 覆盖）。
   - 经由 `resolveHttpsRedirect()` 完成多跳 HTTPS 重定向的真机路径（HarmonyOS `http` 模块在 `maxRedirects: 0` 时直接返回 `2300047` 错误码拦截重定向）。
-  - 复核修正后（B1/B2/N1–N5）的平板交互补测（见下节，因平板锁屏为 `NOT RUN`）。
+  - B1 `:vpn` 独立 `SIGKILL` 后配置守卫解除的真机故障复测（商业系统 `hdc shell kill -9` 返回 `Operation not permitted`，需隔离故障注入构建触发；`onServiceEnded` 清理与 `service_ended` 判据已通过 `0bf224e` 独立复核 `PASS`）。
   - 手机设备上的 UI 布局与交互。
-- 尚未覆盖：复核修正后的平板 B1（`:vpn` 异常终止后配置操作恢复）与 B2（递归路径/拨号键导入）交互复验、具备可控 HTTPS JSON 测试端点后的订阅拉取成功/更新/回滚真机闭环、手机真机验证。
+- 尚未覆盖：B1 `:vpn` `SIGKILL` 故障注入复验、具备可控 HTTPS JSON 测试端点后的订阅拉取成功/更新/回滚真机闭环、手机真机验证。
 - 清理结果：`vpn-tun` 不存在，无 `:vpn` 进程，下载目录 0 个临时文件，无崩溃记录。
-- 后续动作：完成主机检查与独立技术复核复检后合并 PR；后续解锁平板并具备测试 HTTPS JSON 端点时补测 B1/B2 交互复验及成功拉取、更新与界面回滚闭环。
+- 后续动作：完成 PR 合并后，于后续具备可控 HTTPS JSON 测试端点或故障注入复测时补测剩余 `NOT RUN` 项。
 
 ## 复核修正后构建与补测状态
 
-针对首轮独立复核指出的 B1（`:vpn` 异常终止后未清理 `lastSnapshot` 导致配置守卫锁死）、B2（`checkPaths`/`checkDial` 递归键名与校验诊断码未完全脱敏）及 N1–N5 完成源码修正后，已完成以下构建与安装校验：
+针对首轮独立复核指出的 B1（`:vpn` 异常终止后未清理 `lastSnapshot` 导致配置守卫锁死）、B2（`checkPaths`/`checkDial` 递归键名与校验诊断码未完全脱敏）及 N1–N5 完成源码修正（提交 `0bf224e`）后，已完成以下构建与平板补测：
 
 - 正式构建（`apps/harmony/build.py --core sing-box`）：`PASS package`，67 包 SBOM，未签名 HAP SHA-256 `dedb274ad87bfadec78f5baa60904648d9aab4c1dfa092fa00dbc8ae98934952`。
 - 隔离签名调试构建与装机（`hdc install -r`）：`PASS`，签名 HAP SHA-256 `f82b3cf3203a3668f9a0ee02292c3dc0f78c53fa1abf3138760d4e253be886e6`。
-- 复核修正后平板交互补测（B1 `:vpn` 异常终止后恢复配置操作、B2 递归路径/拨号键导入）：`NOT RUN`（设备处于锁屏状态，启动返回错误码 `10106102`；临时推入下载目录的 3 个测试 `.json` 文件已清理）。
+- 平板补测原始 `hilog` 归档：`private-evidence/2026-11-27-m3-001-profile-subscription/b1b2-reverify/`。
+
+| 补测项 | 操作/输入 | 实际观察 | 结果 |
+| --- | --- | --- | --- |
+| B2 递归路径未知键 | 导入 `pp-b2-path.json`（含 `secret_token_path`） | 显示 `Import refused: invalid_profile: unsupported_path:$.unknown_path`；`hilog` 中 `secret_token_path` 计数 `0` | `PASS` |
+| B2 递归拨号祖先键 | 导入 `pp-b2-dial.json`（含 `secret_token_key.bind_interface`） | 显示 `Import refused: invalid_profile: unsupported:unknown_field.bind_interface`；`hilog` 中 `secret_token_key` 计数 `0` | `PASS` |
+| 修正版连接、断开与删除 | 导入 `pp-b1-direct.json` → `Connect` → `Disconnect` → `Del` | `Connected` → `ended (last ending Idle error=none)` → `Profile deleted`（`Profile: none imported`）；`vpn-tun` 消失、`:vpn` 退出、下载目录 0 残留、`No crash logs found` | `PASS` |
+| B1 `:vpn` 独立 `SIGKILL` 后配置守卫 | 连接中从 `hdc shell` 执行 `kill -9 <vpn_pid>` | 商业系统返回 `Operation not permitted`（须隔离故障注入构建触发） | `NOT RUN` |

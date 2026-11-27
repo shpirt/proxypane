@@ -23,7 +23,7 @@
 - [x] 订阅更新或文件导入校验失败时保留当前有效修订；显式回滚可将 `previous` 修订校验后恢复为 `current` 且后续更新单调递增 `nextRev`；删除档案同时清理密文正文、订阅地址与各内核工作目录（主机测试 `PASS`）。
 - [x] 未知 JSON 键（M2-002 N2）在 `inbounds[0]`、`experimental`、`experimental.cache_file`、`log` 及递归 `checkPaths`/`checkDial` 处以 `unknown_field`/`unknown_path` 拒绝，并经 `CoreSelection` 与 `ProfileManager` 安全字符/长度上限清洗，不回显用户输入键名（主机与 55/55 突变对照 `PASS`）。
 - [x] 主机测试、失败对照突变套件（`tests/session/run_mutations.py` 55/55 与 `tests/profile/run_mutations.py` 15/15）、本地严格 CI（9/9）与正式 HAP 打包检查全部通过。
-- [ ] 独立技术复核 `PASS` 及平板真机验证（`6ebca17` 上非 HTTPS 拒绝、HTTPS 重定向/非 JSON 拦截、N2 `inbounds[0]` 未知键脱敏、VPN 活动期拦截与断开后删除已由[平板真机证据](../evidence/2026-11-27-m3-001-profile-subscription.md)覆盖；复核修正后 B1/B2 交互补测因平板锁屏为 `NOT RUN`，可控 HTTPS JSON 成功拉取/更新/界面回滚闭环待可控 HTTPS 端点补测）。
+- [ ] 独立技术复核 `PASS` 及平板真机验证（独立技术复核已在 `0bf224e` `PASS`；`6ebca17` 与 `0bf224e` 平板真机已覆盖非 HTTPS 拒绝、HTTPS 重定向/非 JSON 拦截、N2 `inbounds[0]` 与 B2 递归路径/拨号键脱敏、VPN 活动期拦截与连接/断开/删除、0 崩溃，见[平板真机证据](../evidence/2026-11-27-m3-001-profile-subscription.md)；B1 `:vpn` `SIGKILL` 故障注入补测与可控 HTTPS JSON 成功拉取/更新/界面回滚闭环为 `NOT RUN`）。
 
 ## 证据
 
@@ -34,10 +34,10 @@
 | 配置与订阅管理失败对照 | `python3 tests/profile/run_mutations.py --node <node> --tsc <tsc>` | `PASS` | 15/15 拒绝 |
 | 正式构建与单内核/SBOM 检查 | `python3 apps/harmony/build.py --core sing-box ...` | `PASS` | 67 包 SBOM；未签名 HAP SHA-256 `dedb274ad87bfadec78f5baa60904648d9aab4c1dfa092fa00dbc8ae98934952` |
 | 隔离签名构建与装机校验 | `apps/harmony/build.py`（签名副本）+ `hdc install -r` | `PASS` | 签名 HAP SHA-256 `f82b3cf3203a3668f9a0ee02292c3dc0f78c53fa1abf3138760d4e253be886e6` 装机成功 |
-| 平板真机回归 | 正式签名副本安装与操作 | `PASS`（限 `6ebca17` 证据范围） | [平板真机证据](../evidence/2026-11-27-m3-001-profile-subscription.md)：非 HTTPS 拒绝、HTTPS 重定向/非 JSON 拦截、N2 `inbounds[0]` 未知键脱敏、VPN 活动期拦截与断开后删除、0 崩溃；修正后 B1/B2 交互补测（锁屏）与成功拉取合法 HTTPS JSON 订阅/界面回滚为 `NOT RUN` |
-| 独立复核 | 独立技术审查 | `FAIL`（第 1 轮）；待复检 | 第 1 轮发现 B1/B2 与 N1–N6，均已修正并完成主机与构建校验，待独立复检 |
+| 平板真机回归 | 正式签名副本安装与操作 | `PASS`（限证据范围） | [平板真机证据](../evidence/2026-11-27-m3-001-profile-subscription.md)：`6ebca17` 非 HTTPS 拒绝、HTTPS 重定向/非 JSON 拦截、VPN 活动期拦截与断开后删除，及 `0bf224e`（`f82b3cf3…`）B2 递归路径/拨号键脱敏、连接/断开/删除、0 崩溃均 `PASS`；B1 `:vpn` `SIGKILL` 故障补测与可控 HTTPS JSON 成功拉取/更新/界面回滚为 `NOT RUN` |
+| 独立复核 | 独立技术审查 | `PASS` | 第 1 轮（`6ebca17`）`FAIL`（B1/B2 与 N1–N6）；修正后第 2 轮（`0bf224e`）独立复核 `PASS`（0 阻塞项；可选 N7 UI 体验优化留待后续界面工作） |
 
 ## 阻塞与下一步
 
-- 阻塞：无（平板补测需设备解锁与可控 HTTPS JSON 测试端点，不影响主机与静态复核）。
-- 下一步第一项动作：完成本轮修正后的独立技术复核复检并合并 PR；后续解锁平板并具备可控 HTTPS JSON 测试端点时补测 B1/B2 交互复验与订阅成功拉取/更新/界面回滚闭环。
+- 阻塞：无（B1 `:vpn` `SIGKILL` 真机补测需隔离故障注入构建，可控 HTTPS JSON 闭环需外部测试端点，不影响代码合并）。
+- 下一步第一项动作：合并 PR 后推进后续 M3 工作（连接与节点界面、路由模式与 DNS 策略），并在具备可控 HTTPS JSON 测试端点或故障注入复测时补测 B1/可控 HTTPS JSON 闭环。
