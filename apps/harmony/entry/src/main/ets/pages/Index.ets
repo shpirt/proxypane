@@ -5,10 +5,13 @@ import { http, vpnExtension } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import bridge from 'libproxypane.so';
 import {
-  ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, LogEntry, ServiceSnapshot, TrafficSnapshot
+  canCancelConnection, canStartConnection, canStopConnection, ConnectionStatus, CONTROL_SOCKET,
+  ControlSessionClient, CoreCapabilityEntry, CoreDescriptor, describeUserError, formatByteCount, formatByteRate,
+  formatDuration, formatServiceStateLabel, isControlEnabled, LogEntry, ServiceSnapshot, TrafficSnapshot,
+  unavailableCoreDescriptor
 } from '@proxypane/contract';
 import {
-  CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile, MAX_CONFIG_BYTES
+  buildCoreDescriptor, CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile, MAX_CONFIG_BYTES
 } from '@proxypane/vpn';
 import {
   formatProfileRef, ProfileActionError, ProfileManager, ProfileMeta, ProfileStore,
@@ -19,30 +22,25 @@ import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/H
 import { LocalSocketTransport } from '../control/LocalSocketTransport';
 import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
 
-interface CoreInfo {
-  version: number;
-  coreId: string;
-  familyId: string;
-  abi: string;
-  linked: boolean;
-}
-
 const STATUS_TAG = 'PPStatus';
 const CONNECT_DEADLINE_MS = 10000;
 const LOG_PULL_LIMIT = 20;
-const MAX_DISPLAY_LOGS = 30;
+const MAX_DISPLAY_LOGS = 40;
+const AUTO_LOG_INTERVAL_MS = 2000;
 
-// Validates the bridge's bounded JSON; anything unexpected is shown as unknown, never as a core.
-function readCoreInfo(): string {
+function loadCoreDescriptor(): CoreDescriptor {
   try {
-    const value = JSON.parse(bridge.coreInfo()) as CoreInfo;
-    if (value.version !== 1 || typeof value.coreId !== 'string' || typeof value.linked !== 'boolean') {
-      return 'Core: unknown (unexpected bridge response)';
-    }
-    return `Core: ${value.coreId} (${value.familyId}, ABI ${value.abi}, linked ${value.linked})`;
-  } catch (error) {
-    return 'Core: unavailable (' + ((error as Error)?.message ?? 'bridge error') + ')';
+    return buildCoreDescriptor(bridge.coreInfo());
+  } catch (_error) {
+    return unavailableCoreDescriptor('bridge_error');
   }
+}
+
+function formatCoreSummary(descriptor: CoreDescriptor): string {
+  if (!descriptor.linked) {
+    return 'Core: unavailable (not linked)';
+  }
+  return `Core: ${descriptor.coreId} (${descriptor.familyId}, ABI ${descriptor.bridgeAbiVersion}, linked true)`;
 }
 
 function describe(snapshot: ServiceSnapshot | undefined): string {
@@ -81,27 +79,41 @@ function profileName(uri: string): string {
   return (clean.length > 0 ? clean : 'Imported profile').slice(0, 64);
 }
 
-/** Minimal M2 page: import one profile from a file into the store (the UI is the only writer),
- * attach/start/stop over the control channel v2, subscribe to state & traffic events, pull
- * sanitized logs, and show the Extension's authoritative snapshot. Status lines are mirrored to
- * hilog (tag PPStatus) without secrets.
+/** Mobile-first 4-tab ProxyPane UI (连接 / 配置 / 节点 / 日志). All session state comes from
+ * ControlSessionClient; node/group controls stay gated by CoreDescriptor capabilities.
  */
 @Entry
 @Component
 struct Index {
-  @State coreText: string = readCoreInfo();
+  private readonly coreDescriptor: CoreDescriptor = loadCoreDescriptor();
+  @State currentTab: number = 0;
+  @State coreText: string = formatCoreSummary(this.coreDescriptor);
   @State profileText: string = 'Profile: loading';
   @State serviceText: string = 'Service: not connected';
   @State trafficText: string = 'Traffic: idle';
+  @State uptimeText: string = '00:00:00';
+  @State rxTotalText: string = '0 B';
+  @State txTotalText: string = '0 B';
+  @State rxRateText: string = '0 B/s';
+  @State txRateText: string = '0 B/s';
   @State messageText: string = '';
+  @State userErrorText: string = '';
   @State logsText: string = 'Logs: none';
-  @State probeUrl: string = 'https://1.1.1.1/cdn-cgi/trace';
+  @State autoPullLogs: boolean = false;
+  @State probeUrl: string = 'https://www.baidu.com';
   @State probeText: string = '';
   @State subName: string = '';
   @State subUrl: string = '';
   @State profiles: ProfileMeta[] = [];
   @State selectedProfileId: string = '';
-  @State busy: boolean = false;
+  @State hasSelectedProfile: boolean = false;
+  @State connectionStatus: ConnectionStatus = 'disconnected';
+  @State snapshotView: ServiceSnapshot | undefined = undefined;
+  @State connectBusy: boolean = false;
+  @State stopBusy: boolean = false;
+  @State profileBusy: boolean = false;
+  @State logBusy: boolean = false;
+  @State probeBusy: boolean = false;
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
   private manager: ProfileManager | undefined = undefined;
@@ -120,6 +132,8 @@ struct Index {
   private lastSnapshot: ServiceSnapshot | undefined = undefined;
   private logCursor: number = 0;
   private logLines: string[] = [];
+  private autoLogTimer: number = -1;
+  private stopRequestedByUser: boolean = false;
 
   aboutToAppear(): void {
     try {
@@ -141,10 +155,11 @@ struct Index {
       return;
     }
     this.refreshProfile();
-    this.run(() => this.attachExisting());
+    this.runConnect(() => this.attachExisting());
   }
 
   aboutToDisappear(): void {
+    this.stopAutoLogTimer();
     this.client.close().catch(() => {});
   }
 
@@ -167,6 +182,7 @@ struct Index {
   }
 
   private onStatusChanged(status: ConnectionStatus, detail?: string): void {
+    this.connectionStatus = status;
     if (status === 'syncing') {
       this.show('service', `Service: syncing (${detail ?? 'reconnecting'}); last ${describe(this.lastSnapshot)}`);
     }
@@ -175,6 +191,19 @@ struct Index {
   private onSnapshotUpdated(snapshot: ServiceSnapshot): void {
     const prev = describe(this.lastSnapshot);
     this.lastSnapshot = snapshot;
+    this.snapshotView = snapshot;
+    if (snapshot.session.state === 'Connected' && snapshot.session.error === 'none') {
+      this.userErrorText = '';
+    } else if (snapshot.reason.length > 0) {
+      this.userErrorText = describeUserError(snapshot.reason);
+    } else if (snapshot.session.error !== 'none') {
+      this.userErrorText = describeUserError(snapshot.session.error);
+    }
+    if (snapshot.session.state !== 'Connected') {
+      this.stopAutoLogTimer();
+    } else if (this.autoPullLogs && this.currentTab === 3) {
+      this.startAutoLogTimer();
+    }
     const next = describe(snapshot);
     if (next !== prev) {
       this.show('service', `Service: ${next}`);
@@ -182,20 +211,42 @@ struct Index {
   }
 
   private onTrafficUpdated(traffic: TrafficSnapshot): void {
+    this.uptimeText = formatDuration(traffic.uptimeMs);
     if (!traffic.available) {
+      this.rxTotalText = '0 B';
+      this.txTotalText = '0 B';
+      this.rxRateText = '0 B/s';
+      this.txRateText = '0 B/s';
       this.trafficText = `Traffic: unavailable (uptime ${Math.floor(traffic.uptimeMs / 1000)}s)`;
       return;
     }
+    this.rxTotalText = formatByteCount(traffic.rxBytes);
+    this.txTotalText = formatByteCount(traffic.txBytes);
+    this.rxRateText = formatByteRate(traffic.rxRateBps);
+    this.txRateText = formatByteRate(traffic.txRateBps);
     this.trafficText = `Traffic: rx=${traffic.rxBytes}B (${traffic.rxRateBps} B/s) ` +
       `tx=${traffic.txBytes}B (${traffic.txRateBps} B/s) uptime=${Math.floor(traffic.uptimeMs / 1000)}s`;
   }
 
   private onServiceEnded(abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void {
+    this.stopAutoLogTimer();
     this.lastSnapshot = undefined;
+    this.snapshotView = undefined;
+    this.connectionStatus = 'service_ended';
     this.trafficText = 'Traffic: idle';
+    this.uptimeText = '00:00:00';
+    this.rxTotalText = '0 B';
+    this.txTotalText = '0 B';
+    this.rxRateText = '0 B/s';
+    this.txRateText = '0 B/s';
     this.logCursor = 0;
     this.logLines = [];
     this.logsText = 'Logs: none';
+    if (lastSnapshot !== undefined && lastSnapshot.reason.length > 0) {
+      this.userErrorText = describeUserError(lastSnapshot.reason);
+    } else if (lastSnapshot !== undefined && lastSnapshot.session.error !== 'none') {
+      this.userErrorText = describeUserError(lastSnapshot.session.error);
+    }
     if (abnormal) {
       this.show('service', `Service: ended unexpectedly (last ${describe(lastSnapshot)})`);
     } else {
@@ -238,17 +289,23 @@ struct Index {
       this.profiles = list;
       this.profile = list.find((meta: ProfileMeta) => meta.id === selected);
       const meta = this.profile;
+      this.hasSelectedProfile = meta !== undefined && meta.current !== null;
       this.show('profile', meta === undefined || meta.current === null ? 'Profile: none imported' :
         `Profile: ${meta.name} (r${meta.current.rev}, ${meta.current.bytes} bytes, ${meta.status})`);
     } catch (error) {
-      this.show('profile', `Profile: unreadable (${(error as Error)?.message ?? 'unknown'})`);
+      const msg = (error as Error)?.message ?? 'unknown';
+      this.userErrorText = describeUserError(msg);
+      this.show('profile', `Profile: unreadable (${msg})`);
     }
   }
 
   private formatActionError(prefix: string, error: Object): string {
     if (error instanceof ProfileActionError) {
-      return `${prefix}: ${(error as ProfileActionError).message}`;
+      const actionErr = error as ProfileActionError;
+      this.userErrorText = describeUserError(actionErr.code);
+      return `${prefix}: ${actionErr.message}`;
     }
+    this.userErrorText = describeUserError('store_error');
     return `${prefix}: ${(error as Error)?.message ?? 'store error'}`;
   }
 
@@ -268,6 +325,7 @@ struct Index {
     }
     try {
       const outcome = await manager.importFile(profileName(uris[0]), readFile(uris[0]), true);
+      this.userErrorText = '';
       const notes = outcome.notes.length > 0 ? `; notes: ${outcome.notes.join(', ')}` : '';
       this.show('message', `Imported${notes}`);
       await this.refreshProfile();
@@ -288,6 +346,7 @@ struct Index {
     try {
       const outcome = await manager.addSubscription(name, url, true);
       this.subName = '';
+      this.userErrorText = '';
       const notes = outcome.notes.length > 0 ? `; notes: ${outcome.notes.join(', ')}` : '';
       this.show('message', `Subscription added (${outcome.meta.host})${notes}`);
       await this.refreshProfile();
@@ -303,6 +362,7 @@ struct Index {
     }
     try {
       const meta = await manager.select(id);
+      this.userErrorText = '';
       this.show('message', `Selected ${meta.name}`);
       await this.refreshProfile();
     } catch (error) {
@@ -317,11 +377,15 @@ struct Index {
     }
     try {
       const outcome = await manager.refreshSubscription(id);
+      this.userErrorText = '';
       const notes = outcome.notes.length > 0 ? `; notes: ${outcome.notes.join(', ')}` : '';
       this.show('message', `Updated ${outcome.meta.name} (r${outcome.meta.current?.rev ?? 0})${notes}`);
       await this.refreshProfile();
     } catch (error) {
       this.show('message', this.formatActionError('Refresh failed', error as Object));
+      if (error instanceof ProfileActionError && (error as ProfileActionError).code === 'url_unreadable') {
+        await this.refreshProfile();
+      }
     }
   }
 
@@ -334,6 +398,7 @@ struct Index {
     this.subUrl = '';
     try {
       const meta = await manager.updateSubscriptionUrl(id, url);
+      this.userErrorText = '';
       this.show('message', `Updated URL (${meta.host})`);
       await this.refreshProfile();
     } catch (error) {
@@ -348,6 +413,7 @@ struct Index {
     }
     try {
       const outcome = await manager.rollback(id);
+      this.userErrorText = '';
       this.show('message', `Rolled back ${outcome.meta.name} to r${outcome.meta.current?.rev ?? 0}`);
       await this.refreshProfile();
     } catch (error) {
@@ -362,6 +428,7 @@ struct Index {
     }
     try {
       await manager.deleteProfile(id);
+      this.userErrorText = '';
       this.show('message', 'Profile deleted');
       await this.refreshProfile();
     } catch (error) {
@@ -380,12 +447,18 @@ struct Index {
       this.show('message', 'Import a profile first');
       return;
     }
+    this.stopRequestedByUser = false;
+    this.userErrorText = '';
     if (!this.client.connected) {
       let existing: ServiceSnapshot | undefined;
       try {
         existing = await this.client.attach(this.endpoint(), self.revision);
       } catch (_error) {
         this.show('service', 'Service: previous session status unknown; use Disconnect to stop');
+        return;
+      }
+      if (this.stopRequestedByUser) {
+        this.show('message', 'Connection cancelled');
         return;
       }
       if (existing !== undefined) {
@@ -399,9 +472,7 @@ struct Index {
           return;
         }
         // existing.phase === 'waiting': subscribe before start so fast failures deliver ending state.
-        this.logCursor = 0;
-        this.logLines = [];
-        this.logsText = 'Logs: none';
+        this.resetLogs();
         await this.client.subscribe({ state: true, traffic: true });
         const op = util.generateRandomUUID(true).toLowerCase();
         await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
@@ -416,23 +487,31 @@ struct Index {
         this.show('message', 'Previous session is still ending; wait and retry');
         return;
       }
-      this.logCursor = 0;
-      this.logLines = [];
-      this.logsText = 'Logs: none';
+      this.resetLogs();
       await this.client.subscribe({ state: true, traffic: true });
       const op = util.generateRandomUUID(true).toLowerCase();
       await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
       return;
     }
-    this.logCursor = 0;
-    this.logLines = [];
-    this.logsText = 'Logs: none';
+    this.resetLogs();
     const want: Want = { bundleName: self.bundleName, abilityName: VPN_ABILITY };
     this.show('service', 'Service: starting (authorization may be requested)');
     // The first start shows the system authorization dialog; the Extension then waits for start.
     await vpnExtension.startVpnExtensionAbility(want);
+    if (this.stopRequestedByUser) {
+      this.show('message', 'Connection cancelled');
+      return;
+    }
     await this.client.connectWithRetry(this.endpoint(), self.revision, CONNECT_DEADLINE_MS);
+    if (this.stopRequestedByUser) {
+      this.show('message', 'Connection cancelled');
+      return;
+    }
     await this.client.subscribe({ state: true, traffic: true });
+    if (this.stopRequestedByUser) {
+      this.show('message', 'Connection cancelled');
+      return;
+    }
     const op = util.generateRandomUUID(true).toLowerCase();
     await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
   }
@@ -442,11 +521,20 @@ struct Index {
     if (self === undefined) {
       return;
     }
+    this.stopRequestedByUser = true;
+    this.stopAutoLogTimer();
     this.show('service', 'Service: stopping');
     try {
       const result = await this.client.stop(this.endpoint(), self.revision);
       if (result.ended) {
         this.lastSnapshot = undefined;
+        this.snapshotView = undefined;
+        this.connectionStatus = 'service_ended';
+        this.uptimeText = '00:00:00';
+        this.rxTotalText = '0 B';
+        this.txTotalText = '0 B';
+        this.rxRateText = '0 B/s';
+        this.txRateText = '0 B/s';
         this.show('service', `Service: ended (last ${describe(result.snapshot)})`);
       } else {
         this.show('service', `Service: ${describe(result.snapshot)}`);
@@ -454,6 +542,12 @@ struct Index {
     } catch (error) {
       this.show('service', `Service: stop state unknown (${(error as Error)?.message ?? 'error'})`);
     }
+  }
+
+  private resetLogs(): void {
+    this.logCursor = 0;
+    this.logLines = [];
+    this.logsText = 'Logs: none';
   }
 
   private async pullLogs(): Promise<void> {
@@ -466,13 +560,43 @@ struct Index {
     if (page.dropped > 0) {
       this.logLines.push(`[dropped ${page.dropped} earlier entries]`);
     }
-    page.entries.forEach((entry: LogEntry) => {
+    page.entries.forEach((entry: LogEntry): void => {
       this.logLines.push(`#${entry.seq} [${entry.level}] ${entry.text}`);
     });
     if (this.logLines.length > MAX_DISPLAY_LOGS) {
       this.logLines = this.logLines.slice(this.logLines.length - MAX_DISPLAY_LOGS);
     }
     this.logsText = this.logLines.length === 0 ? 'Logs: none' : this.logLines.join('\n');
+  }
+
+  private startAutoLogTimer(): void {
+    if (this.autoLogTimer >= 0 || !this.autoPullLogs || this.currentTab !== 3) {
+      return;
+    }
+    if (!this.client.connected || this.snapshotView?.session.state !== 'Connected') {
+      return;
+    }
+    this.autoLogTimer = setInterval((): void => {
+      if (!this.logBusy && this.client.connected && this.snapshotView?.session.state === 'Connected') {
+        this.runLog(() => this.pullLogs());
+      }
+    }, AUTO_LOG_INTERVAL_MS);
+  }
+
+  private stopAutoLogTimer(): void {
+    if (this.autoLogTimer >= 0) {
+      clearInterval(this.autoLogTimer);
+      this.autoLogTimer = -1;
+    }
+  }
+
+  private onTabChanged(index: number): void {
+    this.currentTab = index;
+    if (index === 3 && this.autoPullLogs) {
+      this.startAutoLogTimer();
+    } else {
+      this.stopAutoLogTimer();
+    }
   }
 
   private async probe(): Promise<void> {
@@ -500,78 +624,523 @@ struct Index {
     }
   }
 
-  private run(action: () => Promise<void>): void {
-    if (this.busy) {
+  private runConnect(action: () => Promise<void>): void {
+    if (this.connectBusy) {
       return;
     }
-    this.busy = true;
+    this.connectBusy = true;
     action().catch((error: Error) => {
+      if (this.stopRequestedByUser) {
+        this.show('message', 'Connection cancelled');
+        return;
+      }
+      this.userErrorText = describeUserError(error?.message ?? 'start_failed');
       this.show('message', `Failed: ${error?.message ?? 'unknown'}`);
     }).finally(() => {
-      this.busy = false;
+      this.connectBusy = false;
     });
   }
 
+  private runStop(action: () => Promise<void>): void {
+    if (this.stopBusy) {
+      return;
+    }
+    this.stopBusy = true;
+    action().catch((error: Error) => {
+      this.show('message', `Failed: ${error?.message ?? 'unknown'}`);
+    }).finally(() => {
+      this.stopBusy = false;
+    });
+  }
+
+  private runProfile(action: () => Promise<void>): void {
+    if (this.profileBusy) {
+      return;
+    }
+    this.profileBusy = true;
+    action().catch((error: Error) => {
+      this.show('message', `Failed: ${error?.message ?? 'unknown'}`);
+    }).finally(() => {
+      this.profileBusy = false;
+    });
+  }
+
+  private runLog(action: () => Promise<void>): void {
+    if (this.logBusy) {
+      return;
+    }
+    this.logBusy = true;
+    action().catch((error: Error) => {
+      this.show('message', `Failed: ${error?.message ?? 'unknown'}`);
+    }).finally(() => {
+      this.logBusy = false;
+    });
+  }
+
+  private runProbe(action: () => Promise<void>): void {
+    if (this.probeBusy) {
+      return;
+    }
+    this.probeBusy = true;
+    action().catch((error: Error) => {
+      this.show('message', `Failed: ${error?.message ?? 'unknown'}`);
+    }).finally(() => {
+      this.probeBusy = false;
+    });
+  }
+
+  private stateBadgeColor(): string {
+    if (this.connectionStatus === 'syncing') {
+      return '#D97706';
+    }
+    if (this.snapshotView?.session.state === 'Connected') {
+      return '#15803D';
+    }
+    if (this.snapshotView?.session.state === 'Starting' || this.connectionStatus === 'connecting') {
+      return '#2563EB';
+    }
+    if (this.snapshotView?.session.state === 'Failed') {
+      return '#B91C1C';
+    }
+    return '#475569';
+  }
+
+  private capabilityColor(support: string): string {
+    if (support === 'supported') {
+      return '#15803D';
+    }
+    if (support === 'unverified') {
+      return '#B45309';
+    }
+    return '#64748B';
+  }
+
+  private canStartUi(): boolean {
+    return !this.connectBusy &&
+      canStartConnection(this.connectionStatus, this.snapshotView, this.hasSelectedProfile, this.coreDescriptor.linked);
+  }
+
+  private canCancelUi(): boolean {
+    return canCancelConnection(this.connectionStatus, this.snapshotView);
+  }
+
+  private canStopUi(): boolean {
+    return !this.stopBusy && canStopConnection(this.connectionStatus, this.snapshotView);
+  }
+
   build() {
-    Scroll() {
-      Column({ space: 10 }) {
-        Text('ProxyPane')
-          .fontSize($r('app.float.page_text_font_size'))
-          .fontWeight(FontWeight.Bold)
-        Text(this.coreText).id('core-info').fontSize(14)
-        Text(this.profileText).id('profile-text').fontSize(14)
-        Button('Import profile').id('import-btn').onClick(() => this.run(() => this.importProfile()))
-        Row({ space: 8 }) {
-          TextInput({ placeholder: 'Subscription name', text: this.subName }).id('sub-name').width('32%')
-            .onChange((value: string) => {
-              this.subName = value;
-            })
-          TextInput({ placeholder: 'https://...', text: this.subUrl }).id('sub-url').width('44%')
-            .onChange((value: string) => {
-              this.subUrl = value;
-            })
-          Button('Add sub').id('sub-add-btn').onClick(() => this.run(() => this.addSubscription()))
-        }
-        ForEach(this.profiles, (item: ProfileMeta) => {
-          Row({ space: 6 }) {
-            Text(`${item.id === this.selectedProfileId ? '* ' : ''}${item.name} (${item.source}` +
-              `${item.host.length > 0 ? ' ' + item.host : ''}, r${item.current?.rev ?? 0}, ${item.status})`)
-              .fontSize(12)
-              .layoutWeight(1)
-            Button('Use').fontSize(11).onClick(() => this.run(() => this.selectProfile(item.id)))
-            if (item.source === 'subscription') {
-              Button('Refresh').fontSize(11).onClick(() => this.run(() => this.refreshSubscription(item.id)))
-              if (item.status === 'url_unreadable') {
-                Button('Fix URL').fontSize(11).onClick(() => this.run(() => this.updateSubscriptionUrl(item.id)))
+    Column() {
+      Tabs({ barPosition: BarPosition.End, index: this.currentTab }) {
+        TabContent() {
+          Scroll() {
+            Column({ space: 12 }) {
+              Row() {
+                Text('ProxyPane')
+                  .fontSize(24)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#0F172A')
+                Blank()
+                Text(this.coreDescriptor.coreId)
+                  .fontSize(12)
+                  .fontColor('#1E40AF')
+                  .backgroundColor('#DBEAFE')
+                  .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                  .borderRadius(12)
               }
+              .width('100%')
+
+              Column({ space: 8 }) {
+                Text(formatServiceStateLabel(this.connectionStatus, this.snapshotView))
+                  .fontSize(22)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.stateBadgeColor())
+                Text(this.serviceText)
+                  .id('service-text')
+                  .fontSize(13)
+                  .fontColor('#334155')
+                Text(this.profileText)
+                  .id('profile-text')
+                  .fontSize(13)
+                  .fontColor('#475569')
+                Row({ space: 12 }) {
+                  Column({ space: 2 }) {
+                    Text('时长')
+                      .fontSize(11)
+                      .fontColor('#64748B')
+                    Text(this.uptimeText)
+                      .id('uptime-text')
+                      .fontSize(15)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor('#0F172A')
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  Column({ space: 2 }) {
+                    Text('下行')
+                      .fontSize(11)
+                      .fontColor('#64748B')
+                    Text(`${this.rxTotalText} (${this.rxRateText})`)
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor('#0F172A')
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  Column({ space: 2 }) {
+                    Text('上行')
+                      .fontSize(11)
+                      .fontColor('#64748B')
+                    Text(`${this.txTotalText} (${this.txRateText})`)
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor('#0F172A')
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+                }
+                .width('100%')
+                .padding({ top: 6 })
+
+                Text(this.trafficText)
+                  .id('traffic-text')
+                  .fontSize(11)
+                  .fontColor('#64748B')
+              }
+              .width('100%')
+              .padding(16)
+              .backgroundColor('#FFFFFF')
+              .borderRadius(16)
+              .alignItems(HorizontalAlign.Start)
+
+              Row({ space: 10 }) {
+                Button('Connect')
+                  .id('connect-btn')
+                  .layoutWeight(1)
+                  .enabled(this.canStartUi())
+                  .accessibilityText('连接 VPN')
+                  .onClick(() => this.runConnect(() => this.connectVpn()))
+                if (this.canCancelUi()) {
+                  Button('Cancel')
+                    .id('cancel-btn')
+                    .layoutWeight(1)
+                    .backgroundColor('#D97706')
+                    .accessibilityText('取消启动 VPN')
+                    .onClick(() => this.runStop(() => this.disconnectVpn()))
+                }
+                Button('Disconnect')
+                  .id('disconnect-btn')
+                  .layoutWeight(1)
+                  .enabled(this.canStopUi())
+                  .backgroundColor('#475569')
+                  .accessibilityText('断开 VPN')
+                  .onClick(() => this.runStop(() => this.disconnectVpn()))
+              }
+              .width('100%')
+
+              if (this.userErrorText.length > 0) {
+                Text(this.userErrorText)
+                  .id('error-banner')
+                  .fontSize(13)
+                  .fontColor('#991B1B')
+                  .backgroundColor('#FEE2E2')
+                  .padding(12)
+                  .borderRadius(12)
+                  .width('100%')
+              }
+
+              Text(this.messageText)
+                .id('message-text')
+                .fontSize(12)
+                .fontColor('#334155')
+                .width('100%')
             }
-            if (item.previous !== null) {
-              Button('Rollback').fontSize(11).onClick(() => this.run(() => this.rollbackProfile(item.id)))
-            }
-            Button('Del').fontSize(11).onClick(() => this.run(() => this.deleteProfile(item.id)))
-          }.width('95%')
-        }, (item: ProfileMeta) => `${item.id}:${item.current?.rev ?? 0}:${item.previous?.rev ?? 0}:${item.status}:${item.host}`)
-        Row({ space: 12 }) {
-          Button('Connect').id('connect-btn').onClick(() => this.run(() => this.connectVpn()))
-          Button('Disconnect').id('disconnect-btn').onClick(() => this.run(() => this.disconnectVpn()))
-          Button('Pull logs').id('logs-btn').onClick(() => this.run(() => this.pullLogs()))
+            .width('100%')
+            .padding(16)
+          }
+          .height('100%')
+          .width('100%')
         }
-        Text(this.serviceText).id('service-text').fontSize(14)
-        Text(this.trafficText).id('traffic-text').fontSize(12)
-        Text(this.messageText).id('message-text').fontSize(12)
-        TextInput({ text: this.probeUrl }).id('probe-url').width('90%')
-          .onChange((value: string) => {
-            this.probeUrl = value;
-          })
-        Button('Fetch').id('probe-btn').onClick(() => this.run(() => this.probe()))
-        Text(this.probeText).id('probe-text').fontSize(12)
-        Text(this.logsText).id('logs-text').fontSize(11).maxLines(8)
+        .tabBar('连接')
+
+        TabContent() {
+          Scroll() {
+            Column({ space: 12 }) {
+              Text('配置与订阅')
+                .fontSize(20)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#0F172A')
+                .width('100%')
+
+              Column({ space: 10 }) {
+                Button('Import profile')
+                  .id('import-btn')
+                  .width('100%')
+                  .accessibilityText('导入本地配置文件')
+                  .onClick(() => this.runProfile(() => this.importProfile()))
+
+                Row({ space: 8 }) {
+                  TextInput({ placeholder: 'Subscription name', text: this.subName })
+                    .id('sub-name')
+                    .width('30%')
+                    .onChange((value: string): void => {
+                      this.subName = value;
+                    })
+                  TextInput({ placeholder: 'https://...', text: this.subUrl })
+                    .id('sub-url')
+                    .width('44%')
+                    .onChange((value: string): void => {
+                      this.subUrl = value;
+                    })
+                  Button('Add sub')
+                    .id('sub-add-btn')
+                    .layoutWeight(1)
+                    .accessibilityText('添加 HTTPS 订阅')
+                    .onClick(() => this.runProfile(() => this.addSubscription()))
+                }
+                .width('100%')
+              }
+              .width('100%')
+              .padding(14)
+              .backgroundColor('#FFFFFF')
+              .borderRadius(16)
+
+              if (this.messageText.length > 0) {
+                Text(this.messageText)
+                  .fontSize(12)
+                  .fontColor('#334155')
+                  .width('100%')
+                  .padding({ left: 4, right: 4 })
+              }
+
+              ForEach(this.profiles, (item: ProfileMeta): void => {
+                Row({ space: 6 }) {
+                  Column({ space: 2 }) {
+                    Text(`${item.id === this.selectedProfileId ? '* ' : ''}${item.name}`)
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor('#0F172A')
+                    Text(`${item.source}${item.host.length > 0 ? ' ' + item.host : ''} · r${item.current?.rev ?? 0} · ${item.status}`)
+                      .fontSize(11)
+                      .fontColor('#64748B')
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  Button('Use')
+                    .fontSize(11)
+                    .onClick(() => this.runProfile(() => this.selectProfile(item.id)))
+                  if (item.source === 'subscription') {
+                    Button('Refresh')
+                      .fontSize(11)
+                      .onClick(() => this.runProfile(() => this.refreshSubscription(item.id)))
+                    if (item.status === 'url_unreadable') {
+                      Button('Fix URL')
+                        .fontSize(11)
+                        .onClick(() => this.runProfile(() => this.updateSubscriptionUrl(item.id)))
+                    }
+                  }
+                  if (item.previous !== null) {
+                    Button('Rollback')
+                      .fontSize(11)
+                      .onClick(() => this.runProfile(() => this.rollbackProfile(item.id)))
+                  }
+                  Button('Del')
+                    .fontSize(11)
+                    .backgroundColor('#DC2626')
+                    .onClick(() => this.runProfile(() => this.deleteProfile(item.id)))
+                }
+                .width('100%')
+                .padding(12)
+                .backgroundColor('#FFFFFF')
+                .borderRadius(12)
+              }, (item: ProfileMeta): string =>
+                `${item.id}:${item.current?.rev ?? 0}:${item.previous?.rev ?? 0}:${item.status}:${item.host}`)
+            }
+            .width('100%')
+            .padding(16)
+          }
+          .height('100%')
+          .width('100%')
+        }
+        .tabBar('配置')
+
+        TabContent() {
+          Scroll() {
+            Column({ space: 12 }) {
+              Text('内核与能力')
+                .fontSize(20)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#0F172A')
+                .width('100%')
+
+              Column({ space: 6 }) {
+                Text(this.coreText)
+                  .id('core-info')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#0F172A')
+                Text(`Version: ${this.coreDescriptor.coreVersion} · Dialect: ${this.coreDescriptor.configDialect}`)
+                  .fontSize(12)
+                  .fontColor('#475569')
+                Text(`Revision: ${this.coreDescriptor.coreRevision.slice(0, 12)}`)
+                  .fontSize(12)
+                  .fontColor('#64748B')
+              }
+              .width('100%')
+              .padding(14)
+              .backgroundColor('#FFFFFF')
+              .borderRadius(16)
+              .alignItems(HorizontalAlign.Start)
+
+              if (!isControlEnabled(this.coreDescriptor, 'groups')) {
+                Column({ space: 4 }) {
+                  Text('节点组与延迟探测不可用')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor('#92400E')
+                  Text('当前内核 ABI（pp-box-1）未提供运行时策略组、选节点与探测接口，控件已按能力矩阵禁用，不伪造节点列表。')
+                    .fontSize(12)
+                    .fontColor('#78350F')
+                }
+                .width('100%')
+                .padding(14)
+                .backgroundColor('#FEF3C7')
+                .borderRadius(14)
+                .alignItems(HorizontalAlign.Start)
+              }
+
+              ForEach(this.coreDescriptor.capabilities, (cap: CoreCapabilityEntry): void => {
+                Row() {
+                  Column({ space: 2 }) {
+                    Text(cap.key)
+                      .fontSize(13)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor('#0F172A')
+                    Text(cap.reason)
+                      .fontSize(11)
+                      .fontColor('#64748B')
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  Text(cap.support)
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.capabilityColor(cap.support))
+                }
+                .width('100%')
+                .padding(12)
+                .backgroundColor('#FFFFFF')
+                .borderRadius(12)
+              }, (cap: CoreCapabilityEntry): string => cap.key)
+            }
+            .width('100%')
+            .padding(16)
+          }
+          .height('100%')
+          .width('100%')
+        }
+        .tabBar('节点')
+
+        TabContent() {
+          Scroll() {
+            Column({ space: 12 }) {
+              Text('日志与连通性检查')
+                .fontSize(20)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#0F172A')
+                .width('100%')
+
+              Row({ space: 10 }) {
+                Button('Pull logs')
+                  .id('logs-btn')
+                  .accessibilityText('拉取脱敏日志')
+                  .onClick(() => this.runLog(() => this.pullLogs()))
+                Row({ space: 6 }) {
+                  Text('自动刷新')
+                    .fontSize(12)
+                    .fontColor('#334155')
+                  Toggle({ type: ToggleType.Switch, isOn: this.autoPullLogs })
+                    .id('auto-logs-toggle')
+                    .onChange((isOn: boolean): void => {
+                      this.autoPullLogs = isOn;
+                      if (isOn) {
+                        this.startAutoLogTimer();
+                      } else {
+                        this.stopAutoLogTimer();
+                      }
+                    })
+                }
+                Blank()
+                Button('Clear')
+                  .id('clear-logs-btn')
+                  .backgroundColor('#64748B')
+                  .onClick((): void => {
+                    this.logLines = [];
+                    this.logsText = 'Logs: none';
+                  })
+              }
+              .width('100%')
+
+              Column() {
+                Text(this.logsText)
+                  .id('logs-text')
+                  .fontSize(11)
+                  .fontColor('#0F172A')
+                  .width('100%')
+              }
+              .width('100%')
+              .padding(12)
+              .backgroundColor('#FFFFFF')
+              .borderRadius(12)
+
+              Column({ space: 8 }) {
+                Text('HTTP 连通性探针')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#0F172A')
+                  .width('100%')
+                TextInput({ text: this.probeUrl })
+                  .id('probe-url')
+                  .width('100%')
+                  .onChange((value: string): void => {
+                    this.probeUrl = value;
+                  })
+                Button('Fetch')
+                  .id('probe-btn')
+                  .width('100%')
+                  .enabled(!this.probeBusy)
+                  .onClick(() => this.runProbe(() => this.probe()))
+                Text(this.probeText)
+                  .id('probe-text')
+                  .fontSize(12)
+                  .fontColor('#334155')
+                  .width('100%')
+              }
+              .width('100%')
+              .padding(14)
+              .backgroundColor('#FFFFFF')
+              .borderRadius(16)
+            }
+            .width('100%')
+            .padding(16)
+          }
+          .height('100%')
+          .width('100%')
+        }
+        .tabBar('日志')
       }
+      .barMode(BarMode.Fixed)
+      .onChange((index: number): void => {
+        this.onTabChanged(index);
+      })
+      .layoutWeight(1)
       .width('100%')
-      .padding(16)
-      .justifyContent(FlexAlign.Center)
     }
     .height('100%')
     .width('100%')
+    .backgroundColor('#F4F6F9')
   }
 }

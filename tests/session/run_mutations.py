@@ -150,6 +150,21 @@ MUTATIONS = [
     ('host emits stale traffic sample after resubscribe', HOST,
      '    if (gen !== this.trafficGen || !this.trafficActive || !this.shouldSampleTraffic()) {\n      return;\n    }',
      '    if (!this.trafficActive || !this.shouldSampleTraffic()) {\n      return;\n    }', 'session'),
+    ('capability gate ignores linked flag', 'modules/contract/CoreDescriptor.ts',
+     '  if (!descriptor.linked) {\n    return false;\n  }',
+     '  if (false) {\n    return false;\n  }', 'session'),
+    ('capability gate enables unverified controls', 'modules/contract/CoreDescriptor.ts',
+     "  return capabilityOf(descriptor, key).support === 'supported';",
+     "  return capabilityOf(descriptor, key).support !== 'unsupported';", 'session'),
+    ('stop button disabled while IPC syncing', 'modules/contract/UiFormat.ts',
+     "  if (status === 'connecting' || status === 'syncing' || status === 'connected') {",
+     "  if (status === 'connecting' || status === 'connected') {", 'session'),
+    ('user error echoes raw unknown code', 'modules/contract/UiFormat.ts',
+     "  return '操作未能完成，请查看脱敏诊断日志';",
+     '  return trimmed;', 'session'),
+    ('byte formatter accepts invalid byte string', 'modules/contract/UiFormat.ts',
+     "  if (!UINT64_DECIMAL.test(decimalStr)) {\n    return '0 B';\n  }",
+     '  if (false) {}', 'session'),
 ]
 
 
