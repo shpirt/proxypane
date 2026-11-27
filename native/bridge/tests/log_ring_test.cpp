@@ -122,6 +122,20 @@ int main()
     assert(finalPull.nextSeq == 400);
     assert(finalPull.entries.size() == 1);
 
+    // ANSI CSI escape sequence stripping (real sing-box colored output + secrets + truncated ESC).
+    assert(SanitizeLogText("\x1b[36mINFO\x1b[0m[0000] [\x1b[38;5;37m123\x1b[0m 0ms] sing-box started") ==
+           "INFO[0000] [123 0ms] sing-box started");
+    assert(SanitizeLogText("password=\x1b[31mtopsecret\x1b[0m ok") == "password=*** ok");
+    {
+        const std::string ansiKey = SanitizeLogText("\x1b[31mpassword\x1b[0m=ansi_secret");
+        assert(ansiKey.find("ansi_secret") == std::string::npos);
+        assert(ansiKey == "password=***");
+        const std::string truncEsc = SanitizeLogText("prefix\x1b[38;5");
+        assert(truncEsc.find('\x1b') == std::string::npos);
+        assert(truncEsc == "prefix");
+        assert(SanitizeLogText("\x1b") == " ");
+    }
+
     std::cout << "PASS: log_ring_test\n";
     return 0;
 }
