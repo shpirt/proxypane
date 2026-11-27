@@ -10,7 +10,7 @@
 | 设备 | 平板 WEB-W00（无线调试连接）；不替代手机复测 |
 | 系统 | 商业 HarmonyOS `7.0.0.111(SP12C00E111R5P4)` / API 26 |
 | 开发工具 | DevEco CLI，SDK 26.0.0 |
-| 验证对象（源码） | 分支 `m3-001-profile-subscription`（未提交工作区快照，基线 `main` `c082675`） |
+| 验证对象（源码） | 分支 `m3-001-profile-subscription` 提交 `6ebca17`（基线 `main` `c082675`） |
 | 应用产物 | `com.shpirt.proxypane` 1.0.0（1000000），隔离签名调试副本（仅加签名配置与 `deviceTypes` 中的 `tablet`），SHA-256 `59842c71e2c3def1c032dd208181c21aa6d2623b24f42aecfc3de61db73b26fc` |
 | 内核构建 | sing-box / sing-box，库 `337d9750…`（[注册表](../../config/cores.json)固定摘要），ABI `pp-box-1` |
 | 安装方式 | `hdc install -r` 覆盖安装，保留应用数据与 VPN 授权 |
@@ -42,12 +42,21 @@
 
 ## 结果与限制
 
-- 总体结论：**`PASS`**（限上表已执行项）。
+- 总体结论：**`PASS`**（限上表 `6ebca17` 已执行项）。
 - 失败或异常：无。
 - 本证据不证明：
-  - 真实 HTTPS 端点返回合法 sing-box JSON 后完整落盘、手动更新（`Refresh`）成功升版、以及真机界面点击 `Rollback` 回退到上一修订的行为（本轮未自建外部合法 HTTPS JSON 订阅服务端；该路径已由 `tests/profile/manager.test.cjs` 与 `tests/profile/run_mutations.py` 12/12 覆盖）。
+  - 真实 HTTPS 端点返回合法 sing-box JSON 后完整落盘、手动更新（`Refresh`）成功升版、以及真机界面点击 `Rollback` 回退到上一修订的行为（本轮未自建外部合法 HTTPS JSON 订阅服务端；该路径已由 `tests/profile/manager.test.cjs` 与 `tests/profile/run_mutations.py` 15/15 覆盖）。
   - 经由 `resolveHttpsRedirect()` 完成多跳 HTTPS 重定向的真机路径（HarmonyOS `http` 模块在 `maxRedirects: 0` 时直接返回 `2300047` 错误码拦截重定向）。
+  - 复核修正后（B1/B2/N1–N5）的平板交互补测（见下节，因平板锁屏为 `NOT RUN`）。
   - 手机设备上的 UI 布局与交互。
-- 尚未覆盖：具备可控 HTTPS JSON 测试端点后的订阅拉取成功/更新/回滚真机闭环、手机真机验证。
+- 尚未覆盖：复核修正后的平板 B1（`:vpn` 异常终止后配置操作恢复）与 B2（递归路径/拨号键导入）交互复验、具备可控 HTTPS JSON 测试端点后的订阅拉取成功/更新/回滚真机闭环、手机真机验证。
 - 清理结果：`vpn-tun` 不存在，无 `:vpn` 进程，下载目录 0 个临时文件，无崩溃记录。
-- 后续动作：完成主机检查与独立技术复核后合并 PR；后续具备测试 HTTPS JSON 端点时补测成功拉取、更新与界面回滚闭环。
+- 后续动作：完成主机检查与独立技术复核复检后合并 PR；后续解锁平板并具备测试 HTTPS JSON 端点时补测 B1/B2 交互复验及成功拉取、更新与界面回滚闭环。
+
+## 复核修正后构建与补测状态
+
+针对首轮独立复核指出的 B1（`:vpn` 异常终止后未清理 `lastSnapshot` 导致配置守卫锁死）、B2（`checkPaths`/`checkDial` 递归键名与校验诊断码未完全脱敏）及 N1–N5 完成源码修正后，已完成以下构建与安装校验：
+
+- 正式构建（`apps/harmony/build.py --core sing-box`）：`PASS package`，67 包 SBOM，未签名 HAP SHA-256 `dedb274ad87bfadec78f5baa60904648d9aab4c1dfa092fa00dbc8ae98934952`。
+- 隔离签名调试构建与装机（`hdc install -r`）：`PASS`，签名 HAP SHA-256 `f82b3cf3203a3668f9a0ee02292c3dc0f78c53fa1abf3138760d4e253be886e6`。
+- 复核修正后平板交互补测（B1 `:vpn` 异常终止后恢复配置操作、B2 递归路径/拨号键导入）：`NOT RUN`（设备处于锁屏状态，启动返回错误码 `10106102`；临时推入下载目录的 3 个测试 `.json` 文件已清理）。

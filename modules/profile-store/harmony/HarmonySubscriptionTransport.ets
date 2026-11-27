@@ -5,9 +5,10 @@ import { FetchResponse, HttpTransport, ProfileActionError } from '../ProfileMana
 const ERR_WRITE_FAILED = 2300023;
 const ERR_TIMED_OUT = 2300028;
 const ERR_TOO_MANY_REDIRECTS = 2300047;
+const ERR_FILESIZE_EXCEEDED = 2300063;
 
-function extractLocation(header: Object | undefined): string {
-  if (header === undefined || typeof header !== 'object') {
+function extractLocation(header: Object | null | undefined): string {
+  if (header === undefined || header === null || typeof header !== 'object') {
     return '';
   }
   const map = header as Record<string, Object>;
@@ -52,7 +53,7 @@ export class HarmonySubscriptionTransport implements HttpTransport {
       };
     } catch (error) {
       const code = (error as BusinessError)?.code;
-      if (code === ERR_WRITE_FAILED) {
+      if (code === ERR_WRITE_FAILED || code === ERR_FILESIZE_EXCEEDED) {
         throw new ProfileActionError('too_large', 'response_too_large');
       }
       if (code === ERR_TOO_MANY_REDIRECTS) {

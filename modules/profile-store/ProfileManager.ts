@@ -9,6 +9,12 @@ const DEFAULT_TIMEOUT_MS = 15000;
 const DEFAULT_MAX_REDIRECTS = 3;
 const MAX_ALLOWED_REDIRECTS = 5;
 
+function sanitizeDiagnosticCode(code: string): string {
+  const trimmed = code.trim();
+  const cleaned = trimmed.replace(/[^a-z0-9_:.\[\]$+-]/gi, '_').slice(0, 96);
+  return cleaned.length > 0 ? cleaned : 'invalid_profile';
+}
+
 export type ProfileActionErrorCode =
   'vpn_active_disconnect_required' | 'invalid_url' | 'network_error' | 'http_status' |
   'redirect_refused' | 'too_large' | 'invalid_utf8' | 'invalid_profile' | 'url_unreadable' |
@@ -71,6 +77,7 @@ export interface ProfileManagerOptions {
 /** Strict RFC 3629 UTF-8 decoder: rejects invalid leads, overlongs, surrogates, >0x10FFFF and truncation. */
 export function decodeStrictUtf8(bytes: Uint8Array): string {
   const chunks: string[] = [];
+  let chunk = '';
   let i = 0;
   while (i < bytes.length) {
     const b0 = bytes[i];
@@ -106,14 +113,55 @@ export function decodeStrictUtf8(bytes: Uint8Array): string {
       throw new ProfileActionError('invalid_utf8', 'invalid_utf8_codepoint');
     }
     if (cp <= 0xffff) {
-      chunks.push(String.fromCharCode(cp));
+      chunk += String.fromCharCode(cp);
     } else {
       const shifted = cp - 0x10000;
-      chunks.push(String.fromCharCode(0xd800 + (shifted >> 10), 0xdc00 + (shifted & 0x3ff)));
+      chunk += String.fromCharCode(0xd800 + (shifted >> 10), 0xdc00 + (shifted & 0x3ff));
+    }
+    if (chunk.length >= 4096) {
+      chunks.push(chunk);
+      chunk = '';
     }
     i += 1 + extra;
   }
+  if (chunk.length > 0) {
+    chunks.push(chunk);
+  }
   return chunks.join('');
+}
+
+function removeDotSegments(rawPath: string): string {
+  let input = rawPath;
+  let output = '';
+  while (input.length > 0) {
+    if (input.startsWith('../')) {
+      input = input.substring(3);
+    } else if (input.startsWith('./')) {
+      input = input.substring(2);
+    } else if (input.startsWith('/./')) {
+      input = '/' + input.substring(3);
+    } else if (input === '/.') {
+      input = '/';
+    } else if (input.startsWith('/../')) {
+      input = '/' + input.substring(4);
+      const lastSlash = output.lastIndexOf('/');
+      output = lastSlash >= 0 ? output.substring(0, lastSlash) : '';
+    } else if (input === '/..') {
+      input = '/';
+      const lastSlash = output.lastIndexOf('/');
+      output = lastSlash >= 0 ? output.substring(0, lastSlash) : '';
+    } else if (input === '.' || input === '..') {
+      input = '';
+    } else {
+      let nextSlash = input.indexOf('/', input.startsWith('/') ? 1 : 0);
+      if (nextSlash < 0) {
+        nextSlash = input.length;
+      }
+      output += input.substring(0, nextSlash);
+      input = input.substring(nextSlash);
+    }
+  }
+  return output;
 }
 
 function normalizePath(path: string): string {
@@ -128,26 +176,11 @@ function normalizePath(path: string): string {
   }
   const rawPath = path.substring(0, split);
   const suffix = path.substring(split);
-  const parts = rawPath.split('/');
-  const out: string[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    const seg = parts[i];
-    if (seg === '' || seg === '.') {
-      continue;
-    }
-    if (seg === '..') {
-      if (out.length > 0) {
-        out.pop();
-      }
-      continue;
-    }
-    out.push(seg);
-  }
-  const trailingSlash = rawPath.endsWith('/') && out.length > 0 ? '/' : '';
-  return '/' + out.join('/') + trailingSlash + suffix;
+  const normalized = removeDotSegments(rawPath);
+  return (normalized.startsWith('/') ? normalized : '/' + normalized) + suffix;
 }
 
-function splitBaseOriginAndPath(baseUrl: string): [string, string] {
+function splitBase(baseUrl: string): [string, string, string] {
   const afterScheme = baseUrl.substring(8); // after 'https://'
   const slash = afterScheme.indexOf('/');
   const q = afterScheme.indexOf('?');
@@ -164,13 +197,26 @@ function splitBaseOriginAndPath(baseUrl: string): [string, string] {
   }
   const origin = 'https://' + afterScheme.substring(0, cut);
   const rest = afterScheme.substring(cut);
-  const pathEnd = rest.indexOf('?') >= 0 ? rest.indexOf('?') : (rest.indexOf('#') >= 0 ? rest.indexOf('#') : rest.length);
+  const rq = rest.indexOf('?');
+  const rh = rest.indexOf('#');
+  let pathEnd = rest.length;
+  if (rq >= 0 && rq < pathEnd) {
+    pathEnd = rq;
+  }
+  if (rh >= 0 && rh < pathEnd) {
+    pathEnd = rh;
+  }
   const basePath = pathEnd > 0 ? rest.substring(0, pathEnd) : '/';
-  return [origin, basePath.startsWith('/') ? basePath : '/' + basePath];
+  let baseQuery = '';
+  if (rq >= 0 && (rh < 0 || rq < rh)) {
+    baseQuery = rh >= 0 ? rest.substring(rq, rh) : rest.substring(rq);
+  }
+  return [origin, basePath.startsWith('/') ? basePath : '/' + basePath, baseQuery];
 }
 
 /** Resolves an HTTP redirect Location against an https base URL, refusing non-https schemes. */
 export function resolveHttpsRedirect(baseUrl: string, location: string): string {
+  validateSubscriptionUrl(baseUrl);
   const trimmed = location.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_URL_LENGTH || /[\s\u0000-\u001f\u007f\\]/.test(trimmed)) {
     throw new ProfileActionError('redirect_refused', 'redirect_invalid_location');
@@ -184,13 +230,16 @@ export function resolveHttpsRedirect(baseUrl: string, location: string): string 
   } else if (trimmed.startsWith('//')) {
     resolved = 'https:' + trimmed;
   } else {
-    const parts = splitBaseOriginAndPath(baseUrl);
+    const parts = splitBase(baseUrl);
     const origin = parts[0];
     const basePath = parts[1];
+    const baseQuery = parts[2];
     if (trimmed.startsWith('/')) {
       resolved = origin + normalizePath(trimmed);
-    } else if (trimmed.startsWith('?') || trimmed.startsWith('#')) {
+    } else if (trimmed.startsWith('?')) {
       resolved = origin + basePath + trimmed;
+    } else if (trimmed.startsWith('#')) {
+      resolved = origin + basePath + baseQuery + trimmed;
     } else {
       const lastSlash = basePath.lastIndexOf('/');
       const dir = lastSlash >= 0 ? basePath.substring(0, lastSlash + 1) : '/';
@@ -297,7 +346,7 @@ function mapStoreError(error: Object, fallback: ProfileActionErrorCode = 'store_
       return new ProfileActionError('invalid_argument', 'store_invalid_argument');
     }
     if (storeErr.code === 'invalid_profile') {
-      return new ProfileActionError('invalid_profile', storeErr.message);
+      return new ProfileActionError('invalid_profile', sanitizeDiagnosticCode(storeErr.message));
     }
     return new ProfileActionError(fallback, storeErr.code);
   }
@@ -334,6 +383,9 @@ export class ProfileManager {
   }
 
   async select(id: string): Promise<ProfileMeta> {
+    if (id.trim().length === 0) {
+      throw new ProfileActionError('invalid_argument', 'empty_profile_id');
+    }
     try {
       await this.store.select(id);
       const profiles = await this.store.list();
@@ -377,6 +429,14 @@ export class ProfileManager {
 
   async refreshSubscription(id: string): Promise<ProfileOperationResult> {
     this.requireDisconnected();
+    const list = await this.store.list();
+    const existing = list.find((item: ProfileMeta) => item.id === id);
+    if (existing === undefined) {
+      throw new ProfileActionError('not_found', 'profile_not_found');
+    }
+    if (existing.source !== 'subscription') {
+      throw new ProfileActionError('invalid_argument', 'profile_not_subscription');
+    }
     let url = '';
     try {
       url = await this.store.readSubscriptionUrl(id);
@@ -384,29 +444,35 @@ export class ProfileManager {
       if (error instanceof StoreError) {
         const code = (error as StoreError).code;
         if (code === 'key_unavailable' || code === 'integrity' || code === 'not_found') {
+          await this.store.markUrlUnreadable(id).catch(() => {});
           throw new ProfileActionError('url_unreadable', code);
         }
       }
       throw mapStoreError(error as Object);
     }
+    this.requireDisconnected();
     const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes };
     const body = await this.downloader.download(url, downloadOpts);
     this.requireDisconnected();
     let notes: string[] = [];
+    let checkFailed = false;
     let checkCode = '';
     try {
       const meta = await this.store.update(id, body, async (candidate: string): Promise<ValidationResult> => {
         const checked = this.check(candidate);
         notes = checked.notes;
-        checkCode = checked.code;
+        if (!checked.ok) {
+          checkFailed = true;
+          checkCode = sanitizeDiagnosticCode(checked.code);
+        }
         const result = new ValidationResult();
         result.ok = checked.ok;
-        result.code = checked.code;
+        result.code = checked.ok ? '' : checkCode;
         return result;
       });
       return { meta: meta, notes: notes };
     } catch (error) {
-      if (checkCode.length > 0) {
+      if (checkFailed) {
         throw new ProfileActionError('invalid_profile', checkCode);
       }
       throw mapStoreError(error as Object);
@@ -425,20 +491,24 @@ export class ProfileManager {
   async rollback(id: string): Promise<ProfileOperationResult> {
     this.requireDisconnected();
     let notes: string[] = [];
+    let checkFailed = false;
     let checkCode = '';
     try {
       const meta = await this.store.rollback(id, async (candidate: string): Promise<ValidationResult> => {
         const checked = this.check(candidate);
         notes = checked.notes;
-        checkCode = checked.code;
+        if (!checked.ok) {
+          checkFailed = true;
+          checkCode = sanitizeDiagnosticCode(checked.code);
+        }
         const result = new ValidationResult();
         result.ok = checked.ok;
-        result.code = checked.code;
+        result.code = checked.ok ? '' : checkCode;
         return result;
       });
       return { meta: meta, notes: notes };
     } catch (error) {
-      if (checkCode.length > 0) {
+      if (checkFailed) {
         throw new ProfileActionError('invalid_profile', checkCode);
       }
       throw mapStoreError(error as Object);
@@ -465,15 +535,19 @@ export class ProfileManager {
 
   private async createValidated(input: NewProfile, selectAfter: boolean): Promise<ProfileOperationResult> {
     let notes: string[] = [];
+    let checkFailed = false;
     let checkCode = '';
     try {
       const meta = await this.store.create(input, async (candidate: string): Promise<ValidationResult> => {
         const checked = this.check(candidate);
         notes = checked.notes;
-        checkCode = checked.code;
+        if (!checked.ok) {
+          checkFailed = true;
+          checkCode = sanitizeDiagnosticCode(checked.code);
+        }
         const result = new ValidationResult();
         result.ok = checked.ok;
-        result.code = checked.code;
+        result.code = checked.ok ? '' : checkCode;
         return result;
       });
       if (selectAfter) {
@@ -481,7 +555,7 @@ export class ProfileManager {
       }
       return { meta: meta, notes: notes };
     } catch (error) {
-      if (checkCode.length > 0) {
+      if (checkFailed) {
         throw new ProfileActionError('invalid_profile', checkCode);
       }
       throw mapStoreError(error as Object);

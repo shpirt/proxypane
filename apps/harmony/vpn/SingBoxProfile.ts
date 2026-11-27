@@ -49,14 +49,37 @@ const TUN_KNOWN_REFUSED = [
 const EXPERIMENTAL_KNOWN_REFUSED = ['clash_api', 'v2ray_api'];
 const CACHE_FILE_KNOWN_REFUSED = ['path'];
 const LOG_KNOWN_REFUSED = ['output'];
+const KNOWN_STRUCTURAL_KEYS = [
+  'log', 'dns', 'ntp', 'certificate', 'endpoints', 'inbounds', 'outbounds', 'route',
+  'experimental', 'services', 'servers', 'rules', 'rule_set', 'geoip', 'geosite',
+  'cache_file', 'tls', 'reality', 'utls', 'ech', 'acme', 'transport', 'multiplex',
+  'dialer', 'control_dialer', 'handshake', 'handshake_for_server_name', 'headers',
+  'users', 'peers', 'brutal', 'obfs', 'udp_over_tcp', 'wireguard', 'tailscale',
+  'client', 'server'
+];
+const KNOWN_PATH_LEAF_KEYS = [
+  'output', 'certificate_path', 'key_path', 'client_certificate_path', 'client_key_path',
+  'config_path', 'cache_path', 'binary_path', 'data_directory_path', 'store_path',
+  'public_key_path', 'private_key_path', 'credentials_path', 'ech_config_path',
+  'ca_path', 'root_ca_path'
+];
+
+function safeSegment(key: string): string {
+  return KNOWN_STRUCTURAL_KEYS.indexOf(key) >= 0 ? key : 'unknown_field';
+}
+
+function safePathLeaf(key: string): string {
+  return KNOWN_PATH_LEAF_KEYS.indexOf(key) >= 0 ? key : 'unknown_path';
+}
 
 export class DerivationError extends Error {
   /** Diagnostic code: '<kind>:<json path>'; never contains profile values. */
   readonly code: string;
 
   constructor(code: string) {
-    super(code);
-    this.code = code;
+    const safe = code.replace(/[\s\u0000-\u001f\u007f]/g, '_').slice(0, 96);
+    super(safe);
+    this.code = safe;
   }
 }
 
@@ -129,10 +152,10 @@ function checkPaths(value: Json, path: string): void {
   }
   Object.keys(value).forEach((key: string) => {
     const child = value[key];
-    const childPath = `${path}.${key}`;
     if (key.endsWith('_path') || key === 'output') {
-      checkFile(child, childPath);
+      checkFile(child, `${path}.${safePathLeaf(key)}`);
     }
+    const childPath = `${path}.${safeSegment(key)}`;
     checkPaths(child, childPath);
   });
 }
@@ -177,10 +200,11 @@ function checkDial(value: Json, path: string): void {
     return;
   }
   Object.keys(value).forEach((key: string) => {
-    const childPath = path.length === 0 ? key : `${path}.${key}`;
     if (DIAL_REFUSED.indexOf(key) >= 0) {
-      throw new DerivationError(`unsupported:${childPath}`);
+      throw new DerivationError(`unsupported:${path.length === 0 ? key : `${path}.${key}`}`);
     }
+    const seg = safeSegment(key);
+    const childPath = path.length === 0 ? seg : `${path}.${seg}`;
     checkDial(value[key], childPath);
   });
 }

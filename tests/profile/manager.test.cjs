@@ -8,14 +8,18 @@ const {
 } = storeMod;
 
 class MemoryFiles {
-  constructor() { this.data = new Map(); }
+  constructor() { this.data = new Map(); this.failWrites = null; this.readCount = 0; }
   async read(path, maxBytes) {
+    this.readCount++;
     assert.ok(Number.isInteger(maxBytes) && maxBytes > 0);
     const value = this.data.get(path);
     if (value !== undefined && value.length > maxBytes) throw new StoreError('too_large', 'cap');
     return value === undefined ? undefined : Uint8Array.from(value);
   }
-  async writeAtomic(path, data) { this.data.set(path, Uint8Array.from(data)); }
+  async writeAtomic(path, data) {
+    if (this.failWrites !== null && this.failWrites.test(path)) throw new Error(`injected write fail: ${path}`);
+    this.data.set(path, Uint8Array.from(data));
+  }
   async remove(path) { this.data.delete(path); }
   async removeTree(path) { for (const key of [...this.data.keys()]) if (key.startsWith(`${path}/`)) this.data.delete(key); }
   async list(directory) {
@@ -138,6 +142,17 @@ async function main() {
   assert.equal(resolveHttpsRedirect('https://sub.example.com/a/b?x=1', '/v2/cfg'), 'https://sub.example.com/v2/cfg');
   assert.equal(resolveHttpsRedirect('https://sub.example.com/a/b', 'next/../cfg.json'), 'https://sub.example.com/a/cfg.json');
   assert.equal(resolveHttpsRedirect('https://sub.example.com/a/b', '//other.example.com/p'), 'https://other.example.com/p');
+  assert.equal(resolveHttpsRedirect('https://sub.example.com/a#b/c?d', 'rel'), 'https://sub.example.com/rel');
+  assert.equal(resolveHttpsRedirect('https://sub.example.com/a/b?x=1', '#frag'), 'https://sub.example.com/a/b?x=1#frag');
+  assert.equal(resolveHttpsRedirect('https://sub.example.com/a/b', '/a/b/..'), 'https://sub.example.com/a/');
+  assert.equal(resolveHttpsRedirect('https://sub.example.com/a/b', '/a/b/.'), 'https://sub.example.com/a/b/');
+  assert.equal(resolveHttpsRedirect('https://[2001:db8::1]:8443/a', '/b'), 'https://[2001:db8::1]:8443/b');
+  assert.throws(() => resolveHttpsRedirect('http://ab.example.com/x', '/y'),
+    err => err instanceof ProfileActionError && err.code === 'invalid_url');
+  for (const badTarget of ['https://[2001:db8::1]garbage/x', 'https://example.com:notaport/x']) {
+    assert.throws(() => resolveHttpsRedirect('https://sub.example.com/a', badTarget),
+      err => err instanceof ProfileActionError && err.code === 'redirect_refused');
+  }
   for (const badLoc of ['http://sub.example.com/x', 'file:///etc/passwd', 'javascript:alert(1)', '', 'https://sub.example.com/a b']) {
     assert.throws(() => resolveHttpsRedirect('https://sub.example.com/a', badLoc),
       err => err instanceof ProfileActionError && err.code === 'redirect_refused');
@@ -241,9 +256,25 @@ async function main() {
     await assert.rejects(ctx.reader.readBody(`${added.meta.id}:r2`), StoreError);
     // Second rollback with no previous fails cleanly
     await expectActionError(ctx.manager.rollback(added.meta.id), 'not_found');
+    // Subsequent update after rollback gets rev 3 (never reuses rolled-back rev 2)
+    const r3Body = JSON.stringify({ ok: true, rev: 3 });
+    nextBody = r3Body;
+    const afterRollback = await ctx.manager.refreshSubscription(added.meta.id);
+    assert.equal(afterRollback.meta.current.rev, 3);
+    assert.equal(afterRollback.meta.previous.rev, 1);
+    // Rollback index write failure preserves r3 and r1
+    ctx.files.failWrites = /^index\.json$/;
+    await expectActionError(ctx.manager.rollback(added.meta.id), 'store_error');
+    ctx.files.failWrites = null;
+    assert.equal((await ctx.manager.list())[0].current.rev, 3);
+    assert.equal(await ctx.reader.readBody(`${added.meta.id}:r1`), r1Body);
+    // select('') fails without clearing selectedId
+    await expectActionError(ctx.manager.select(''), 'invalid_argument');
+    assert.equal(await ctx.manager.selectedId(), added.meta.id);
 
-    // VPN-active guard blocks subscription fetch, refresh, rollback, delete with ZERO network calls
+    // VPN-active guard blocks subscription fetch, refresh, rollback, delete with ZERO network or store-read calls
     const callsBefore = ctx.calls.length;
+    const readsBefore = ctx.files.readCount;
     ctx.setActive(true);
     await expectActionError(ctx.manager.addSubscription('Blocked', subUrl, true), 'vpn_active_disconnect_required');
     await expectActionError(ctx.manager.refreshSubscription(added.meta.id), 'vpn_active_disconnect_required');
@@ -251,6 +282,7 @@ async function main() {
     await expectActionError(ctx.manager.deleteProfile(added.meta.id), 'vpn_active_disconnect_required');
     await expectActionError(ctx.manager.sweep(), 'vpn_active_disconnect_required');
     assert.equal(ctx.calls.length, callsBefore, 'no network calls allowed while VPN is active');
+    assert.equal(ctx.files.readCount, readsBefore, 'no store reads allowed while VPN is active');
     ctx.setActive(false);
 
     // Delete removes profile + url + core workDir
@@ -260,19 +292,47 @@ async function main() {
     assert.equal(await ctx.manager.selectedId(), '');
   }
 
-  // 5. url_unreadable when key is lost + recovery via updateSubscriptionUrl
+  // 5. url_unreadable when key is lost + recovery via updateSubscriptionUrl + missing profile N1
   {
     const subUrl = 'https://sub.example.com/sub?t=abc';
     const r1Body = JSON.stringify({ ok: true });
     const ctx = setup(async () => ({ statusCode: 200, location: '', body: Uint8Array.from(Buffer.from(r1Body, 'utf8')) }));
+    await expectActionError(ctx.manager.refreshSubscription('00000000-0000-4000-8000-000000000000'), 'not_found');
     const added = await ctx.manager.addSubscription('Sub2', subUrl, false);
     ctx.keys.key = null;
     ctx.keys.id = '';
     await expectActionError(ctx.manager.refreshSubscription(added.meta.id), 'url_unreadable');
+    assert.equal((await ctx.manager.list())[0].status, 'url_unreadable');
     await ctx.manager.updateSubscriptionUrl(added.meta.id, 'https://new.example.com/sub');
     const refreshed = await ctx.manager.refreshSubscription(added.meta.id);
     assert.equal(refreshed.meta.host, 'new.example.com');
     assert.equal(refreshed.meta.current.rev, 2);
+  }
+
+  // 6. N5 & B2: ProfileManager sanitizes unsafe check codes and does not mask store errors when ok:true
+  {
+    const files = new MemoryFiles();
+    const keys = new Keystore();
+    const box = new SecretBox(keys, aead, textCodec);
+    const store = new ProfileStore(files, box, textCodec, () => ++clockNow, aead.random);
+    const dl = new SubscriptionDownloader({ async get() { return { statusCode: 200, location: '', body: new Uint8Array(0) }; } });
+    const manager = new ProfileManager({
+      store,
+      coreIds: ['sing-box'],
+      family: 'sing-box',
+      dialect: 'sing-box-json',
+      maxConfigBytes: 1024 * 1024,
+      check: (body) => body === 'good'
+        ? { ok: true, code: 'should_not_mask', notes: [] }
+        : { ok: false, code: `bad code\nwith spaces ${'x'.repeat(120)}`, notes: [] },
+      downloader: dl,
+      isVpnActive: () => false
+    });
+    const badErr = await expectActionError(manager.importFile('Unsafe', 'bad', false), 'invalid_profile', '\n');
+    assert.ok(!badErr.detailCode.includes(' '), badErr.detailCode);
+    assert.ok(badErr.detailCode.length <= 96);
+    files.failWrites = /^index\.json$/;
+    await expectActionError(manager.importFile('StoreFail', 'good', false), 'store_error', 'should_not_mask');
   }
 
   console.log('PASS: profile manager, subscription downloader and rollback fault tests');

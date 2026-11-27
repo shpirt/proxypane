@@ -42,6 +42,7 @@ export class ProfileMeta {
   host: string = '';
   current: RevisionInfo | null = null;
   previous: RevisionInfo | null = null;
+  nextRev: number = 0;
   status: ProfileStatus = 'ok';
   updatedAt: number = 0;
 }
@@ -106,8 +107,45 @@ export function subscriptionHost(url: string): string {
   if (at >= 0) {
     authority = authority.substring(at + 1);
   }
-  const host = authority.startsWith('[') ? authority.substring(0, authority.indexOf(']') + 1) :
-    authority.split(':')[0];
+  let host = '';
+  let portStr = '';
+  if (authority.startsWith('[')) {
+    const close = authority.indexOf(']');
+    if (close < 0) {
+      throw new StoreError('invalid_argument', 'subscription URL has an invalid host');
+    }
+    host = authority.substring(0, close + 1);
+    const rest = authority.substring(close + 1);
+    if (rest.length > 0) {
+      if (!rest.startsWith(':')) {
+        throw new StoreError('invalid_argument', 'subscription URL has an invalid host');
+      }
+      portStr = rest.substring(1);
+      if (portStr.length === 0) {
+        throw new StoreError('invalid_argument', 'subscription URL has an invalid port');
+      }
+    }
+  } else {
+    const colon = authority.indexOf(':');
+    if (colon >= 0) {
+      host = authority.substring(0, colon);
+      portStr = authority.substring(colon + 1);
+      if (portStr.length === 0) {
+        throw new StoreError('invalid_argument', 'subscription URL has an invalid port');
+      }
+    } else {
+      host = authority;
+    }
+  }
+  if (portStr.length > 0) {
+    if (!/^[0-9]{1,5}$/.test(portStr)) {
+      throw new StoreError('invalid_argument', 'subscription URL has an invalid port');
+    }
+    const port = Number(portStr);
+    if (port < 1 || port > 65535) {
+      throw new StoreError('invalid_argument', 'subscription URL has an invalid port');
+    }
+  }
   if (!/^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)$/i.test(host) || host === '[]') {
     throw new StoreError('invalid_argument', 'subscription URL has an invalid host');
   }
@@ -201,6 +239,7 @@ export class ProfileStore extends ProfileReader {
         meta.dialect = input.dialect;
         meta.host = host;
         meta.current = revision;
+        meta.nextRev = 2;
         meta.updatedAt = revision.savedAt;
         index.profiles.push(meta);
         await this.save(index);
@@ -217,11 +256,12 @@ export class ProfileStore extends ProfileReader {
     return this.exclusive(async (): Promise<ProfileMeta> => {
       const index = await this.load();
       const meta = find(index, id);
-      const next = Math.max(meta.current?.rev ?? 0, meta.previous?.rev ?? 0) + 1;
+      const next = Math.max(meta.nextRev, (meta.current?.rev ?? 0) + 1, (meta.previous?.rev ?? 0) + 1);
       const revision = await this.sealCandidate(id, next, body, validate);
       const dropped = meta.previous;
       meta.previous = meta.current;
       meta.current = revision;
+      meta.nextRev = next + 1;
       meta.status = meta.source === 'subscription' && !(await this.urlReadable(id)) ? 'url_unreadable' : 'ok';
       meta.updatedAt = revision.savedAt;
       try {
@@ -336,6 +376,17 @@ export class ProfileStore extends ProfileReader {
       const index = await this.load();
       find(index, id).status = 'unreadable';
       await this.save(index);
+    });
+  }
+
+  markUrlUnreadable(id: string): Promise<void> {
+    return this.exclusive(async (): Promise<void> => {
+      const index = await this.load();
+      const meta = find(index, id);
+      if (meta.source === 'subscription') {
+        meta.status = 'url_unreadable';
+        await this.save(index);
+      }
     });
   }
 
@@ -515,6 +566,14 @@ function parseMeta(value: ProfileMeta): ProfileMeta {
   meta.updatedAt = value.updatedAt;
   if (meta.current === null || (meta.previous !== null && meta.previous.rev >= meta.current.rev)) {
     throw new StoreError('corrupt_index', 'index has inconsistent revisions');
+  }
+  const minNext = Math.max(meta.current.rev, meta.previous !== null ? meta.previous.rev : 0) + 1;
+  if (value.nextRev === undefined) {
+    meta.nextRev = minNext;
+  } else if (typeof value.nextRev !== 'number' || !Number.isInteger(value.nextRev) || value.nextRev < minNext) {
+    throw new StoreError('corrupt_index', 'index has an invalid nextRev');
+  } else {
+    meta.nextRev = value.nextRev;
   }
   return meta;
 }

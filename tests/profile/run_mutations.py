@@ -39,8 +39,8 @@ MUTATIONS = [
      "        throw new ProfileActionError('network_error', 'fetch_failed');",
      "        throw new ProfileActionError('network_error', (error as Error).message);", 'profile'),
     ('addSubscription skips VPN active guard', MANAGER,
-     '    this.requireDisconnected();\n    const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes };\n    const body = await this.downloader.download(url, downloadOpts);',
-     '    const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes };\n    const body = await this.downloader.download(url, downloadOpts);', 'profile'),
+     '    validateSubscriptionUrl(url);\n    this.requireDisconnected();\n    const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes };\n    const body = await this.downloader.download(url, downloadOpts);',
+     '    validateSubscriptionUrl(url);\n    const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes };\n    const body = await this.downloader.download(url, downloadOpts);', 'profile'),
     ('refreshSubscription skips VPN active guard', MANAGER,
      '  async refreshSubscription(id: string): Promise<ProfileOperationResult> {\n    this.requireDisconnected();',
      '  async refreshSubscription(id: string): Promise<ProfileOperationResult> {', 'profile'),
@@ -53,6 +53,15 @@ MUTATIONS = [
     ('deleteProfile skips core directory cleanup', MANAGER,
      '      await this.store.remove(id, this.coreIds);',
      '      await this.store.remove(id, []);', 'profile'),
+    ('update reuses rolled-back revision', STORE,
+     'const next = Math.max(meta.nextRev, (meta.current?.rev ?? 0) + 1, (meta.previous?.rev ?? 0) + 1);',
+     'const next = Math.max(meta.current?.rev ?? 0, meta.previous?.rev ?? 0) + 1;', 'profile'),
+    ('manager forwards unsanitized check code', MANAGER,
+     "const cleaned = trimmed.replace(/[^a-z0-9_:.\\[\\]$+-]/gi, '_').slice(0, 96);",
+     'const cleaned = trimmed;', 'profile'),
+    ('refreshSubscription misclassifies missing profile as url_unreadable', MANAGER,
+     "if (existing === undefined) {\n      throw new ProfileActionError('not_found', 'profile_not_found');\n    }",
+     'if (false) {}', 'profile'),
 ]
 
 

@@ -191,6 +191,7 @@ struct Index {
   }
 
   private onServiceEnded(abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void {
+    this.lastSnapshot = undefined;
     this.trafficText = 'Traffic: idle';
     this.logCursor = 0;
     this.logLines = [];
@@ -214,7 +215,11 @@ struct Index {
   }
 
   private isVpnSessionActive(): boolean {
-    if (this.client.connected || this.client.connectionStatus === 'syncing') {
+    const status = this.client.connectionStatus;
+    if (status === 'service_ended') {
+      return false;
+    }
+    if (this.client.connected || status === 'connecting' || status === 'syncing') {
       return true;
     }
     const snap = this.lastSnapshot;
@@ -317,6 +322,22 @@ struct Index {
       await this.refreshProfile();
     } catch (error) {
       this.show('message', this.formatActionError('Refresh failed', error as Object));
+    }
+  }
+
+  private async updateSubscriptionUrl(id: string): Promise<void> {
+    const manager = this.manager;
+    if (manager === undefined) {
+      return;
+    }
+    const url = this.subUrl;
+    this.subUrl = '';
+    try {
+      const meta = await manager.updateSubscriptionUrl(id, url);
+      this.show('message', `Updated URL (${meta.host})`);
+      await this.refreshProfile();
+    } catch (error) {
+      this.show('message', this.formatActionError('URL update failed', error as Object));
     }
   }
 
@@ -425,6 +446,7 @@ struct Index {
     try {
       const result = await this.client.stop(this.endpoint(), self.revision);
       if (result.ended) {
+        this.lastSnapshot = undefined;
         this.show('service', `Service: ended (last ${describe(result.snapshot)})`);
       } else {
         this.show('service', `Service: ${describe(result.snapshot)}`);
@@ -519,13 +541,16 @@ struct Index {
             Button('Use').fontSize(11).onClick(() => this.run(() => this.selectProfile(item.id)))
             if (item.source === 'subscription') {
               Button('Refresh').fontSize(11).onClick(() => this.run(() => this.refreshSubscription(item.id)))
+              if (item.status === 'url_unreadable') {
+                Button('Fix URL').fontSize(11).onClick(() => this.run(() => this.updateSubscriptionUrl(item.id)))
+              }
             }
             if (item.previous !== null) {
               Button('Rollback').fontSize(11).onClick(() => this.run(() => this.rollbackProfile(item.id)))
             }
             Button('Del').fontSize(11).onClick(() => this.run(() => this.deleteProfile(item.id)))
           }.width('95%')
-        }, (item: ProfileMeta) => `${item.id}:${item.current?.rev ?? 0}:${item.previous?.rev ?? 0}:${item.status}`)
+        }, (item: ProfileMeta) => `${item.id}:${item.current?.rev ?? 0}:${item.previous?.rev ?? 0}:${item.status}:${item.host}`)
         Row({ space: 12 }) {
           Button('Connect').id('connect-btn').onClick(() => this.run(() => this.connectVpn()))
           Button('Disconnect').id('disconnect-btn').onClick(() => this.run(() => this.disconnectVpn()))

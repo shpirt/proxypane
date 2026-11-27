@@ -316,6 +316,19 @@ async function main() {
   refused(profile({ log: { level: 'info', my_custom_secret_key: true } }), 'unsupported:log.unknown_field');
   assert.equal(checkProfile(body(profile({ inbounds: [{ type: 'tun', secret_token_key: 1 }] }))).code,
     'unsupported:inbounds[0].unknown_field');
+  // B2: checkPaths and checkDial never echo arbitrary user/response keys into diagnostics.
+  refused(profile({ secret_token_path: '/etc/passwd' }), 'unsupported_path:$.unknown_path');
+  refused(profile({ 'Authorization-SECRET': { certificate_path: '/etc/ca.pem' } }),
+    'unsupported_path:$.unknown_field.certificate_path');
+  refused(profile({ outbounds: [{ ...outbound, transport: { headers: { 'X-Secret': { output: '/tmp/x' } } } }] }),
+    'unsupported_path:$.outbounds[0].transport.headers.unknown_field.output');
+  refused(profile({ secret_token_key: { bind_interface: 'wlan0' } }), 'unsupported:unknown_field.bind_interface');
+  {
+    const checked = checkProfile(body(profile({ secret_token_path: '/etc/passwd' })));
+    assert.equal(checked.ok, false);
+    assert.equal(checked.code, 'unsupported_path:$.unknown_path');
+    assert.ok(!checked.code.includes('secret_token_path'));
+  }
   console.log('PASS: profile derivation, platform mapping and preparation with fakes; core start NOT RUN here');
 }
 main().catch(error => { console.error(error); process.exit(1); });
