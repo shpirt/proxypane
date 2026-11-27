@@ -36,7 +36,7 @@
 | 6 `entry` 强杀连带终止与正式空闲自停（Run 1） | 连接中 `aa force-stop` 主进程；另以 `aa start -a VpnAbility` 空闲拉起 | `entry` 死亡连带终止 VPN 与 `:vpn`；空转 10 秒后自停 | `force-stop` 2 秒内双进程消失、无 `vpn-tun`，重开显示 `Service: not connected`；空转 `:vpn` 于打开端点 10.001 秒后记录 `idle bound reached without start` → `ending extension: idle` → `onDestroy` 并退出 | `PASS` |
 | 7 其它应用默认路由与 VPN DNS（Run 1，C3） | 导入 `pp-m2-exclude-self`（排除本应用）并 Connect，使用系统浏览器访问 `http://example.com` 与后台应用流量 | 未被排除的其它应用流量经 `vpn-tun` 默认路由与 `hijack-dns` 劫持 | 触发前 `vpn-tun` 为 `RX 0B / TX 544B`；触发后升至 `RX 16067B (183 pkts) / TX 13467B (192 pkts)`，`traffic-text` 显示实时速率；`Pull logs` 显示 `[dropped 20 earlier entries]` 及多条其它应用的 `hijack-dns` / `dns: exchange ...` 记录；断开后清理完成 | `PASS` |
 
-### 隔离故障注入回归（Phase 3B）
+### 隔离故障注入回归
 
 | 实验 | 注入位置与行为 | 实际观察 | 结果 |
 | --- | --- | --- | --- |
@@ -53,12 +53,12 @@
 ## 结果与限制
 
 - 总体结论：**`PASS`**（限上表已执行项；Fault B 阻塞重叠断开、IPv6 流量与蜂窝/切网项为 `NOT RUN`）。
-- 失败或异常：Run 1 暴露的两处问题（sing-box 日志含 ANSI 颜色码、快速失败时后订阅丢终态事件）均已在代码修正后于 Run 2 复验通过；`pp-m2-badcore` 在 `core_start_failed` 时伴随 `error=cleanup_failed`，属 Go `sessionOwner` 在 `Start()` 失败置 `uncertain` 后的预期行为（不放行进程内重启，直接释放并结束 Extension）。
+- 失败或异常：Run 1 暴露的两处问题（sing-box 日志含 ANSI 颜色码、快速失败时后订阅丢终态事件）均已在代码修正后于 Run 2 复验通过；`pp-m2-badcore` 在 `core_start_failed` 时伴随 `error=cleanup_failed`，属 Go `sessionOwner.start()` 在 `create()`/`Start()` 前即置 `uncertain = true` 的预期行为（`core.stop()` 拒绝、`ResourceSessionDriver` 刻意跳过进程内 `tunnel.close()`，直接结束 Extension 由进程退出回收 `vpn-tun`）。
 - 本证据不证明：
   - IPv6 实际流量承载、AAAA 解析与 IPv6 保护失败路径（当前测试网络无 IPv6）。
-  - 蜂窝网络、Wi-Fi/蜂窝切换、飞行模式与无网恢复（平板无蜂窝网卡）。
+  - 蜂窝网络与 Wi-Fi/蜂窝切换（平板无蜂窝网卡）；飞行模式与无网恢复（无线调试连接下断网将中断调试通道，未执行）。
   - 正式应用首次授权弹窗与拒绝授权路径（平板已保留调试授权）、手机设备、`cache.db` 在沙箱私有目录中的实际文件落盘检查（仅观察到启用 `cache_file` 后正常启动）。
-  - 拨号阻塞在平台保护期间的重叠断开（真机窗口未命中，由主机测试与 M1 `2026-10-11-control-v2` 覆盖）。
+  - 拨号阻塞在平台保护期间的重叠断开与 C4 停止后会话门禁（真机窗口未命中，由主机测试覆盖；M1 [控制通道 v2 证据](2026-10-11-control-v2.md) 仅覆盖探针侧保护阻塞/超时与一次过期观察）。
   - 控制端点不同 uid 拒绝、100 次重连长稳、以及功耗/耗电基线。
 - 尚未覆盖：手机真机回归（C1/C3/C6/C7）、蜂窝与 IPv6 网络环境下的 C1/C10 回归、功耗计量设备下的 M2-001 耗电基线。
 - 清理结果：平板已重新安装干净的 Run 2 正式签名 HAP（`19f45e96…d4d5`），`vpn-tun` 不存在，无 `:vpn` 进程，下载目录 0 个临时文件，无崩溃记录。
