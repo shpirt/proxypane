@@ -5,3 +5,8 @@ export {
   parseProfileRef, ProfileMeta, ProfileReader, ProfileSource, ProfileStatus, ProfileStore, RevisionInfo,
   subscriptionHost, ValidationResult, Validator
 } from './ProfileStore';
+export {
+  decodeStrictUtf8, DownloadOptions, FetchResponse, formatProfileRefSafe, HttpTransport, ProfileActionError,
+  ProfileActionErrorCode, ProfileChecker, ProfileManager, ProfileManagerOptions, ProfileOperationResult,
+  ProfileValidation, resolveHttpsRedirect, SubscriptionDownloader
+} from './ProfileManager';

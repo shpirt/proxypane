@@ -1,0 +1,500 @@
+import { StoreError } from './Ports';
+import {
+  formatProfileRef, MAX_BODY_BYTES, MAX_NAME_LENGTH, MAX_URL_LENGTH, NewProfile, ProfileMeta, ProfileStore,
+  subscriptionHost, ValidationResult
+} from './ProfileStore';
+
+const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+const DEFAULT_TIMEOUT_MS = 15000;
+const DEFAULT_MAX_REDIRECTS = 3;
+const MAX_ALLOWED_REDIRECTS = 5;
+
+export type ProfileActionErrorCode =
+  'vpn_active_disconnect_required' | 'invalid_url' | 'network_error' | 'http_status' |
+  'redirect_refused' | 'too_large' | 'invalid_utf8' | 'invalid_profile' | 'url_unreadable' |
+  'store_error' | 'not_found' | 'invalid_argument';
+
+/** Safe action error: message carries only diagnostic codes, never URLs, credentials or bodies. */
+export class ProfileActionError extends Error {
+  readonly code: ProfileActionErrorCode;
+  readonly detailCode: string;
+  readonly httpStatus: number;
+
+  constructor(code: ProfileActionErrorCode, detailCode: string = '', httpStatus: number = 0) {
+    super(detailCode.length > 0 ? `${code}: ${detailCode}` : code);
+    this.code = code;
+    this.detailCode = detailCode;
+    this.httpStatus = httpStatus;
+  }
+}
+
+export interface FetchResponse {
+  statusCode: number;
+  location: string;
+  body: Uint8Array;
+}
+
+export interface HttpTransport {
+  get(url: string, timeoutMs: number, maxBytes: number): Promise<FetchResponse>;
+}
+
+export interface DownloadOptions {
+  maxBytes?: number;
+  timeoutMs?: number;
+  maxRedirects?: number;
+}
+
+export interface ProfileValidation {
+  ok: boolean;
+  code: string;
+  notes: string[];
+}
+
+export type ProfileChecker = (body: string) => ProfileValidation;
+
+export interface ProfileOperationResult {
+  meta: ProfileMeta;
+  notes: string[];
+}
+
+export interface ProfileManagerOptions {
+  store: ProfileStore;
+  coreIds: string[];
+  family: string;
+  dialect: string;
+  maxConfigBytes: number;
+  check: ProfileChecker;
+  downloader: SubscriptionDownloader;
+  isVpnActive: () => boolean;
+}
+
+/** Strict RFC 3629 UTF-8 decoder: rejects invalid leads, overlongs, surrogates, >0x10FFFF and truncation. */
+export function decodeStrictUtf8(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  let i = 0;
+  while (i < bytes.length) {
+    const b0 = bytes[i];
+    let cp = 0;
+    let extra = 0;
+    if (b0 <= 0x7f) {
+      cp = b0;
+      extra = 0;
+    } else if (b0 >= 0xc2 && b0 <= 0xdf) {
+      cp = b0 & 0x1f;
+      extra = 1;
+    } else if (b0 >= 0xe0 && b0 <= 0xef) {
+      cp = b0 & 0x0f;
+      extra = 2;
+    } else if (b0 >= 0xf0 && b0 <= 0xf4) {
+      cp = b0 & 0x07;
+      extra = 3;
+    } else {
+      throw new ProfileActionError('invalid_utf8', 'invalid_utf8_lead');
+    }
+    if (i + extra >= bytes.length) {
+      throw new ProfileActionError('invalid_utf8', 'truncated_utf8');
+    }
+    for (let k = 1; k <= extra; k++) {
+      const bk = bytes[i + k];
+      if ((bk & 0xc0) !== 0x80) {
+        throw new ProfileActionError('invalid_utf8', 'invalid_utf8_continuation');
+      }
+      cp = (cp << 6) | (bk & 0x3f);
+    }
+    if ((extra === 2 && cp < 0x800) || (extra === 3 && cp < 0x10000) ||
+      (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff) {
+      throw new ProfileActionError('invalid_utf8', 'invalid_utf8_codepoint');
+    }
+    if (cp <= 0xffff) {
+      chunks.push(String.fromCharCode(cp));
+    } else {
+      const shifted = cp - 0x10000;
+      chunks.push(String.fromCharCode(0xd800 + (shifted >> 10), 0xdc00 + (shifted & 0x3ff)));
+    }
+    i += 1 + extra;
+  }
+  return chunks.join('');
+}
+
+function normalizePath(path: string): string {
+  const queryIdx = path.indexOf('?');
+  const fragIdx = path.indexOf('#');
+  let split = path.length;
+  if (queryIdx >= 0 && queryIdx < split) {
+    split = queryIdx;
+  }
+  if (fragIdx >= 0 && fragIdx < split) {
+    split = fragIdx;
+  }
+  const rawPath = path.substring(0, split);
+  const suffix = path.substring(split);
+  const parts = rawPath.split('/');
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i];
+    if (seg === '' || seg === '.') {
+      continue;
+    }
+    if (seg === '..') {
+      if (out.length > 0) {
+        out.pop();
+      }
+      continue;
+    }
+    out.push(seg);
+  }
+  const trailingSlash = rawPath.endsWith('/') && out.length > 0 ? '/' : '';
+  return '/' + out.join('/') + trailingSlash + suffix;
+}
+
+function splitBaseOriginAndPath(baseUrl: string): [string, string] {
+  const afterScheme = baseUrl.substring(8); // after 'https://'
+  const slash = afterScheme.indexOf('/');
+  const q = afterScheme.indexOf('?');
+  const h = afterScheme.indexOf('#');
+  let cut = afterScheme.length;
+  if (slash >= 0 && slash < cut) {
+    cut = slash;
+  }
+  if (q >= 0 && q < cut) {
+    cut = q;
+  }
+  if (h >= 0 && h < cut) {
+    cut = h;
+  }
+  const origin = 'https://' + afterScheme.substring(0, cut);
+  const rest = afterScheme.substring(cut);
+  const pathEnd = rest.indexOf('?') >= 0 ? rest.indexOf('?') : (rest.indexOf('#') >= 0 ? rest.indexOf('#') : rest.length);
+  const basePath = pathEnd > 0 ? rest.substring(0, pathEnd) : '/';
+  return [origin, basePath.startsWith('/') ? basePath : '/' + basePath];
+}
+
+/** Resolves an HTTP redirect Location against an https base URL, refusing non-https schemes. */
+export function resolveHttpsRedirect(baseUrl: string, location: string): string {
+  const trimmed = location.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_URL_LENGTH || /[\s\u0000-\u001f\u007f\\]/.test(trimmed)) {
+    throw new ProfileActionError('redirect_refused', 'redirect_invalid_location');
+  }
+  let resolved = '';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+    if (!/^https:\/\//i.test(trimmed)) {
+      throw new ProfileActionError('redirect_refused', 'redirect_non_https');
+    }
+    resolved = trimmed;
+  } else if (trimmed.startsWith('//')) {
+    resolved = 'https:' + trimmed;
+  } else {
+    const parts = splitBaseOriginAndPath(baseUrl);
+    const origin = parts[0];
+    const basePath = parts[1];
+    if (trimmed.startsWith('/')) {
+      resolved = origin + normalizePath(trimmed);
+    } else if (trimmed.startsWith('?') || trimmed.startsWith('#')) {
+      resolved = origin + basePath + trimmed;
+    } else {
+      const lastSlash = basePath.lastIndexOf('/');
+      const dir = lastSlash >= 0 ? basePath.substring(0, lastSlash + 1) : '/';
+      resolved = origin + normalizePath(dir + trimmed);
+    }
+  }
+  if (resolved.length > MAX_URL_LENGTH) {
+    throw new ProfileActionError('redirect_refused', 'redirect_url_too_long');
+  }
+  try {
+    subscriptionHost(resolved);
+  } catch (_error) {
+    throw new ProfileActionError('redirect_refused', 'redirect_invalid_target');
+  }
+  return resolved;
+}
+
+function validateSubscriptionUrl(url: string): void {
+  try {
+    subscriptionHost(url);
+  } catch (_error) {
+    throw new ProfileActionError('invalid_url', 'invalid_subscription_url');
+  }
+}
+
+function validateProfileName(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_NAME_LENGTH || /[\u0000-\u001f\u007f]/.test(trimmed) ||
+    BIDI.test(trimmed)) {
+    throw new ProfileActionError('invalid_argument', 'invalid_profile_name');
+  }
+  return trimmed;
+}
+
+export class SubscriptionDownloader {
+  private readonly transport: HttpTransport;
+
+  constructor(transport: HttpTransport) {
+    this.transport = transport;
+  }
+
+  async download(url: string, options?: DownloadOptions): Promise<string> {
+    validateSubscriptionUrl(url);
+    const maxBytes = options?.maxBytes !== undefined ? options.maxBytes : MAX_BODY_BYTES;
+    const timeoutMs = options?.timeoutMs !== undefined ? options.timeoutMs : DEFAULT_TIMEOUT_MS;
+    const maxRedirects = options?.maxRedirects !== undefined ? options.maxRedirects : DEFAULT_MAX_REDIRECTS;
+    if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_BODY_BYTES) {
+      throw new ProfileActionError('invalid_argument', 'invalid_max_bytes');
+    }
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1) {
+      throw new ProfileActionError('invalid_argument', 'invalid_timeout');
+    }
+    if (!Number.isInteger(maxRedirects) || maxRedirects < 0 || maxRedirects > MAX_ALLOWED_REDIRECTS) {
+      throw new ProfileActionError('invalid_argument', 'invalid_redirect_limit');
+    }
+
+    let currentUrl = url;
+    for (let hop = 0; hop <= MAX_ALLOWED_REDIRECTS + 1; hop++) {
+      let response: FetchResponse;
+      try {
+        response = await this.transport.get(currentUrl, timeoutMs, maxBytes + 1);
+      } catch (error) {
+        if (error instanceof ProfileActionError) {
+          throw error;
+        }
+        throw new ProfileActionError('network_error', 'fetch_failed');
+      }
+      if (response.body.length > maxBytes) {
+        throw new ProfileActionError('too_large', 'response_too_large');
+      }
+      const status = response.statusCode;
+      if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
+        if (hop >= maxRedirects) {
+          throw new ProfileActionError('redirect_refused', 'redirect_limit');
+        }
+        currentUrl = resolveHttpsRedirect(currentUrl, response.location);
+        continue;
+      }
+      if (status < 200 || status >= 300) {
+        throw new ProfileActionError('http_status', `http_${status}`, status);
+      }
+      if (response.body.length === 0) {
+        throw new ProfileActionError('invalid_profile', 'empty_body');
+      }
+      return decodeStrictUtf8(response.body);
+    }
+    throw new ProfileActionError('redirect_refused', 'redirect_limit');
+  }
+}
+
+function mapStoreError(error: Object, fallback: ProfileActionErrorCode = 'store_error'): ProfileActionError {
+  if (error instanceof ProfileActionError) {
+    return error;
+  }
+  if (error instanceof StoreError) {
+    const storeErr = error as StoreError;
+    if (storeErr.code === 'too_large') {
+      return new ProfileActionError('too_large', 'store_too_large');
+    }
+    if (storeErr.code === 'not_found') {
+      return new ProfileActionError('not_found', 'store_not_found');
+    }
+    if (storeErr.code === 'invalid_argument') {
+      return new ProfileActionError('invalid_argument', 'store_invalid_argument');
+    }
+    if (storeErr.code === 'invalid_profile') {
+      return new ProfileActionError('invalid_profile', storeErr.message);
+    }
+    return new ProfileActionError(fallback, storeErr.code);
+  }
+  return new ProfileActionError(fallback, 'store_error');
+}
+
+export class ProfileManager {
+  private readonly store: ProfileStore;
+  private readonly coreIds: string[];
+  private readonly family: string;
+  private readonly dialect: string;
+  private readonly maxConfigBytes: number;
+  private readonly check: ProfileChecker;
+  private readonly downloader: SubscriptionDownloader;
+  private readonly isVpnActive: () => boolean;
+
+  constructor(options: ProfileManagerOptions) {
+    this.store = options.store;
+    this.coreIds = options.coreIds.slice();
+    this.family = options.family;
+    this.dialect = options.dialect;
+    this.maxConfigBytes = options.maxConfigBytes;
+    this.check = options.check;
+    this.downloader = options.downloader;
+    this.isVpnActive = options.isVpnActive;
+  }
+
+  list(): Promise<ProfileMeta[]> {
+    return this.store.list();
+  }
+
+  selectedId(): Promise<string> {
+    return this.store.selected();
+  }
+
+  async select(id: string): Promise<ProfileMeta> {
+    try {
+      await this.store.select(id);
+      const profiles = await this.store.list();
+      const found = profiles.find((item: ProfileMeta) => item.id === id);
+      if (found === undefined) {
+        throw new ProfileActionError('not_found', 'profile_not_found');
+      }
+      return found;
+    } catch (error) {
+      throw mapStoreError(error as Object);
+    }
+  }
+
+  async importFile(name: string, body: string, selectAfter: boolean): Promise<ProfileOperationResult> {
+    const cleanName = validateProfileName(name);
+    const input = new NewProfile();
+    input.name = cleanName;
+    input.source = 'file';
+    input.family = this.family;
+    input.dialect = this.dialect;
+    input.body = body;
+    return this.createValidated(input, selectAfter);
+  }
+
+  async addSubscription(name: string, url: string, selectAfter: boolean): Promise<ProfileOperationResult> {
+    const cleanName = validateProfileName(name);
+    validateSubscriptionUrl(url);
+    this.requireDisconnected();
+    const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes };
+    const body = await this.downloader.download(url, downloadOpts);
+    this.requireDisconnected();
+    const input = new NewProfile();
+    input.name = cleanName;
+    input.source = 'subscription';
+    input.family = this.family;
+    input.dialect = this.dialect;
+    input.body = body;
+    input.subscriptionUrl = url;
+    return this.createValidated(input, selectAfter);
+  }
+
+  async refreshSubscription(id: string): Promise<ProfileOperationResult> {
+    this.requireDisconnected();
+    let url = '';
+    try {
+      url = await this.store.readSubscriptionUrl(id);
+    } catch (error) {
+      if (error instanceof StoreError) {
+        const code = (error as StoreError).code;
+        if (code === 'key_unavailable' || code === 'integrity' || code === 'not_found') {
+          throw new ProfileActionError('url_unreadable', code);
+        }
+      }
+      throw mapStoreError(error as Object);
+    }
+    const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes };
+    const body = await this.downloader.download(url, downloadOpts);
+    this.requireDisconnected();
+    let notes: string[] = [];
+    let checkCode = '';
+    try {
+      const meta = await this.store.update(id, body, async (candidate: string): Promise<ValidationResult> => {
+        const checked = this.check(candidate);
+        notes = checked.notes;
+        checkCode = checked.code;
+        const result = new ValidationResult();
+        result.ok = checked.ok;
+        result.code = checked.code;
+        return result;
+      });
+      return { meta: meta, notes: notes };
+    } catch (error) {
+      if (checkCode.length > 0) {
+        throw new ProfileActionError('invalid_profile', checkCode);
+      }
+      throw mapStoreError(error as Object);
+    }
+  }
+
+  async updateSubscriptionUrl(id: string, url: string): Promise<ProfileMeta> {
+    validateSubscriptionUrl(url);
+    try {
+      return await this.store.setSubscriptionUrl(id, url);
+    } catch (error) {
+      throw mapStoreError(error as Object);
+    }
+  }
+
+  async rollback(id: string): Promise<ProfileOperationResult> {
+    this.requireDisconnected();
+    let notes: string[] = [];
+    let checkCode = '';
+    try {
+      const meta = await this.store.rollback(id, async (candidate: string): Promise<ValidationResult> => {
+        const checked = this.check(candidate);
+        notes = checked.notes;
+        checkCode = checked.code;
+        const result = new ValidationResult();
+        result.ok = checked.ok;
+        result.code = checked.code;
+        return result;
+      });
+      return { meta: meta, notes: notes };
+    } catch (error) {
+      if (checkCode.length > 0) {
+        throw new ProfileActionError('invalid_profile', checkCode);
+      }
+      throw mapStoreError(error as Object);
+    }
+  }
+
+  async deleteProfile(id: string): Promise<void> {
+    this.requireDisconnected();
+    try {
+      await this.store.remove(id, this.coreIds);
+    } catch (error) {
+      throw mapStoreError(error as Object);
+    }
+  }
+
+  async sweep(): Promise<number> {
+    this.requireDisconnected();
+    try {
+      return await this.store.sweep(this.coreIds);
+    } catch (error) {
+      throw mapStoreError(error as Object);
+    }
+  }
+
+  private async createValidated(input: NewProfile, selectAfter: boolean): Promise<ProfileOperationResult> {
+    let notes: string[] = [];
+    let checkCode = '';
+    try {
+      const meta = await this.store.create(input, async (candidate: string): Promise<ValidationResult> => {
+        const checked = this.check(candidate);
+        notes = checked.notes;
+        checkCode = checked.code;
+        const result = new ValidationResult();
+        result.ok = checked.ok;
+        result.code = checked.code;
+        return result;
+      });
+      if (selectAfter) {
+        await this.store.select(meta.id);
+      }
+      return { meta: meta, notes: notes };
+    } catch (error) {
+      if (checkCode.length > 0) {
+        throw new ProfileActionError('invalid_profile', checkCode);
+      }
+      throw mapStoreError(error as Object);
+    }
+  }
+
+  private requireDisconnected(): void {
+    if (this.isVpnActive()) {
+      throw new ProfileActionError('vpn_active_disconnect_required', 'disconnect_before_profile_change');
+    }
+  }
+}
+
+export function formatProfileRefSafe(meta: ProfileMeta): string {
+  return meta.current !== null ? formatProfileRef(meta.id, meta.current.rev) : '';
+}

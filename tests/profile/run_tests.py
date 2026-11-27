@@ -23,6 +23,8 @@ def main():
                        cwd=ROOT, check=True, timeout=60)
         subprocess.run([args.node, str(ROOT / 'tests/profile/store.test.cjs'),
                         str(Path(output) / 'modules/profile-store/Index.js')], check=True, timeout=30)
+        subprocess.run([args.node, str(ROOT / 'tests/profile/manager.test.cjs'),
+                        str(Path(output) / 'modules/profile-store/Index.js')], check=True, timeout=30)
 
 
 if __name__ == '__main__':

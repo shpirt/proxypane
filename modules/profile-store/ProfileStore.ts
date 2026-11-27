@@ -237,6 +237,37 @@ export class ProfileStore extends ProfileReader {
     });
   }
 
+  // Restores the previous revision after re-opening and re-validating it, then removes the replaced one.
+  rollback(id: string, validate: Validator): Promise<ProfileMeta> {
+    return this.exclusive(async (): Promise<ProfileMeta> => {
+      const index = await this.load();
+      const meta = find(index, id);
+      const previous = meta.previous;
+      if (previous === null) {
+        throw new StoreError('not_found', 'profile has no previous revision');
+      }
+      const data = await this.files.read(bodyPath(id, previous.rev), MAX_SEALED_BYTES);
+      if (data === undefined) {
+        throw new StoreError('not_found', 'previous revision file is missing');
+      }
+      const body = this.text.decode(await this.box.open('body', id, previous.rev, data));
+      const result = await validate(body, formatProfileRef(id, previous.rev));
+      if (!result.ok) {
+        throw new StoreError('invalid_profile', `profile failed validation: ${result.code}`);
+      }
+      const oldCurrent = meta.current;
+      meta.current = previous;
+      meta.previous = null;
+      meta.status = meta.source === 'subscription' && !(await this.urlReadable(id)) ? 'url_unreadable' : 'ok';
+      meta.updatedAt = this.clock();
+      await this.save(index);
+      if (oldCurrent !== null) {
+        await this.files.remove(bodyPath(id, oldCurrent.rev));
+      }
+      return copyMeta(meta);
+    });
+  }
+
   // Re-seals the subscription URL, for example after the key that sealed it was lost.
   setSubscriptionUrl(id: string, url: string): Promise<ProfileMeta> {
     return this.exclusive(async (): Promise<ProfileMeta> => {

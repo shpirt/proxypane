@@ -40,6 +40,15 @@ const DNS_REFUSED = ['local', 'dhcp', 'mdns'];
 const APP_LISTS = ['include_package', 'exclude_package'];
 const CACHE_FILE_ALLOWED = ['enabled', 'store_fakeip', 'store_rdrc', 'rdrc_timeout', 'store_dns'];
 const LOG_ALLOWED = ['disabled', 'level', 'timestamp'];
+const TUN_KNOWN_REFUSED = [
+  'include_uid', 'exclude_uid', 'include_uid_range', 'exclude_uid_range', 'include_android_user',
+  'route_address', 'route_exclude_address', 'route_address_set', 'route_exclude_address_set',
+  'auto_redirect', 'endpoint_independent_nat', 'udp_timeout', 'gso', 'platform',
+  'sniff', 'sniff_override_destination', 'domain_strategy'
+];
+const EXPERIMENTAL_KNOWN_REFUSED = ['clash_api', 'v2ray_api'];
+const CACHE_FILE_KNOWN_REFUSED = ['path'];
+const LOG_KNOWN_REFUSED = ['output'];
 
 export class DerivationError extends Error {
   /** Diagnostic code: '<kind>:<json path>'; never contains profile values. */
@@ -229,7 +238,8 @@ function deriveInbound(root: JsonObject, notes: string[]): InboundResult {
           bundles: appList(inbound[key], `inbounds[0].${key}`) };
         notes.push(`note:inbounds[0].${key}_as_harmony_bundle_names`);
       } else {
-        throw new DerivationError(`unsupported:inbounds[0].${key}`);
+        const label = TUN_KNOWN_REFUSED.indexOf(key) >= 0 ? key : 'unknown_field';
+        throw new DerivationError(`unsupported:inbounds[0].${label}`);
       }
     });
   }
@@ -290,15 +300,17 @@ function checkExperimental(root: JsonObject): void {
   }
   Object.keys(experimental).forEach((key: string) => {
     if (key !== 'cache_file') {
-      // clash_api and v2ray_api open control listeners.
-      throw new DerivationError(`unsupported:experimental.${key}`);
+      // clash_api and v2ray_api open control listeners; unknown keys never echo into diagnostics.
+      const label = EXPERIMENTAL_KNOWN_REFUSED.indexOf(key) >= 0 ? key : 'unknown_field';
+      throw new DerivationError(`unsupported:experimental.${label}`);
     }
   });
   const cache = objectAt(experimental, 'cache_file', 'experimental.cache_file');
   if (cache !== undefined) {
     Object.keys(cache).forEach((key: string) => {
       if (CACHE_FILE_ALLOWED.indexOf(key) < 0) {
-        throw new DerivationError(`unsupported:experimental.cache_file.${key}`);
+        const label = CACHE_FILE_KNOWN_REFUSED.indexOf(key) >= 0 ? key : 'unknown_field';
+        throw new DerivationError(`unsupported:experimental.cache_file.${label}`);
       }
     });
   }
@@ -309,7 +321,8 @@ function checkLog(root: JsonObject): void {
   if (log !== undefined) {
     Object.keys(log).forEach((key: string) => {
       if (LOG_ALLOWED.indexOf(key) < 0) {
-        throw new DerivationError(`unsupported:log.${key}`);
+        const label = LOG_KNOWN_REFUSED.indexOf(key) >= 0 ? key : 'unknown_field';
+        throw new DerivationError(`unsupported:log.${label}`);
       }
     });
   }

@@ -308,6 +308,14 @@ async function main() {
     await assert.rejects(prepared.core.start(5, live, { protect: async () => {} }), /core/);
     assert.equal(f.preparation.failureReason(), 'core_start_failed');
   }
+  // N2: unknown user keys in refused sections never echo into diagnostic codes.
+  refused(profile({ inbounds: [{ type: 'tun', my_custom_secret_key: 1 }] }), 'unsupported:inbounds[0].unknown_field');
+  refused(profile({ experimental: { my_custom_secret_key: {} } }), 'unsupported:experimental.unknown_field');
+  refused(profile({ experimental: { cache_file: { enabled: true, my_custom_secret_key: 1 } } }),
+    'unsupported:experimental.cache_file.unknown_field');
+  refused(profile({ log: { level: 'info', my_custom_secret_key: true } }), 'unsupported:log.unknown_field');
+  assert.equal(checkProfile(body(profile({ inbounds: [{ type: 'tun', secret_token_key: 1 }] }))).code,
+    'unsupported:inbounds[0].unknown_field');
   console.log('PASS: profile derivation, platform mapping and preparation with fakes; core start NOT RUN here');
 }
 main().catch(error => { console.error(error); process.exit(1); });
