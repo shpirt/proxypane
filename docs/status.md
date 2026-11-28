@@ -4,7 +4,7 @@
 
 验收基线：[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)依据提交 `4da913b` 的证据；各证据记录其实际源码与产物摘要，后续代码修改不继承其结论。
 
-已证实事实：平台与控制 IPC 见[平台事实索引](research/platform-feasibility.md#已证实事实索引m1)，sing-box 与工具链见[内核事实索引](research/core-feasibility.md#已证实事实索引m1)。已接受的限制：后台时系统可单独终止 Extension（平台缺陷，不做保活）；OHOS Go 工具链为临时上游（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）。
+已证实事实：平台与控制 IPC 见[平台事实索引](research/platform-feasibility.md#已证实事实索引m1)，sing-box 与工具链见[内核事实索引](research/core-feasibility.md#已证实事实索引m1)。已接受的限制：后台时系统可单独终止 Extension（平台缺陷，不做保活）；OHOS Go 工具链已由临时分支切换至官方 `openharmony-sig/ohos_golang_go` `release-branch.go1.26`（`d7907da0`，`go1.26.7`，[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)、[升级证据](evidence/2026-11-28-ohos-go-126-upgrade.md)）。
 
 ## 当前任务
 
