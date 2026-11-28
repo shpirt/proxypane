@@ -16,8 +16,11 @@ REASONS = {'pidof_missing', 'ls_missing', 'target_unavailable', 'target_not_uniq
            'fd_unavailable', 'clock_unavailable', 'target_changed'}
 
 
-def sample(hdc, device, name, script):
-    remote = 'sh -c ' + shlex.quote(script) + ' pp-perf ' + shlex.quote(name)
+FIELDS = {'basic': ['rss_kib', 'threads', 'cpu_ticks'], 'full': ['rss_kib', 'threads', 'cpu_ticks', 'fds']}
+
+
+def sample(hdc, device, name, script, metrics='full'):
+    remote = 'sh -c ' + shlex.quote(script) + ' pp-perf ' + shlex.quote(name) + ' ' + shlex.quote(metrics)
     try:
         r = subprocess.run([hdc, '-t', device, 'shell', remote], capture_output=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
@@ -28,12 +31,16 @@ def sample(hdc, device, name, script):
     line = r.stdout.decode('ascii', errors='replace').strip()
     if line.startswith('NOT_RUN ') and line[8:] in REASONS:
         return None, line[8:]
-    m = re.fullmatch(r'SAMPLE (\d+) (\d+) (\d+(?:\.\d+)?) (\d+) (\d+) (\d+) (\d+) (\d+)', line)
+    pattern = r' (\d+) (\d+) (\d+(?:\.\d+)?) (\d+) (\d+) (\d+) (\d+)'
+    m = re.fullmatch(metrics.upper() + pattern + (r' (\d+)' if metrics == 'full' else ''), line)
     if not m:
         return None, 'invalid_observation'
-    pid, start, uptime, rss, fds, threads, user, system = m.groups()
-    return {'pid': int(pid), 'start_ticks': int(start), 'uptime_s': float(uptime), 'rss_kib': int(rss),
-            'fds': int(fds), 'threads': int(threads), 'cpu_ticks': int(user) + int(system)}, None
+    pid, start, uptime, rss, threads, user, system, *fds = m.groups()
+    obs = {'pid': int(pid), 'start_ticks': int(start), 'uptime_s': float(uptime), 'rss_kib': int(rss),
+           'threads': int(threads), 'cpu_ticks': int(user) + int(system)}
+    if fds:
+        obs['fds'] = int(fds[0])
+    return obs, None
 
 
 def run(args):
@@ -41,8 +48,8 @@ def run(args):
     valid = intervals = 0
     previous = None
     for i in range(args.samples):
-        obs, reason = sample(args.hdc, args.device, args.process, script)
-        row = {'window': args.window, 'sample': i + 1}
+        obs, reason = sample(args.hdc, args.device, args.process, script, args.metrics)
+        row = {'window': args.window, 'metrics': args.metrics, 'sample': i + 1}
         if obs is None:
             row.update(result='NOT RUN', reason=reason)
         else:
@@ -63,6 +70,7 @@ def run(args):
             time.sleep(args.interval)
     complete = valid == args.samples and intervals == args.samples - 1
     print(json.dumps({'scope': 'sample continuity only; no budget or power verdict', 'result': 'PASS' if complete else 'NOT RUN',
+                      'metrics': args.metrics, 'metric_fields': FIELDS[args.metrics],
                       'samples': valid, 'requested': args.samples, 'contiguous_intervals': intervals}), flush=True)
     return 0 if complete else 2
 
@@ -72,6 +80,7 @@ def main(argv=None):
     parser.add_argument('--device', required=True, help='explicit authorized hdc target; never recorded')
     parser.add_argument('--process', required=True, help='exact app bundle process, optionally :vpn')
     parser.add_argument('--window', required=True, choices=['idle', 'traffic', 'unsubscribed', 'load', 'cleanup'])
+    parser.add_argument('--metrics', choices=FIELDS, default='full', help='full includes fd count; basic never enumerates fds')
     parser.add_argument('--hdc', default='hdc')
     parser.add_argument('--samples', type=int, default=10)
     parser.add_argument('--interval', type=float, default=2.0)

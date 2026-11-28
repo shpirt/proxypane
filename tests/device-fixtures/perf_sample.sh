@@ -5,7 +5,10 @@ set -f  # Split proc fields on whitespace only, never expand a filename pattern.
 proc=/proc
 name=$1
 no() { printf 'NOT_RUN %s\n' "$1"; exit 0; }
-for cmd in pidof ls; do command -v "$cmd" >/dev/null || no "${cmd}_missing"; done
+metrics=${2:-full}
+case "$metrics" in full|basic) ;; *) no invalid_metrics;; esac
+command -v pidof >/dev/null || no pidof_missing
+if [ "$metrics" = full ]; then command -v ls >/dev/null || no ls_missing; fi
 lookup() { pidof "$name"; }
 uint() { case "$1" in ''|*[!0-9]*) return 1;; *) return 0;; esac; }
 stats() {
@@ -40,9 +43,11 @@ while read -r key value unit extra; do
 done < "$proc/$pid/status" || no status_unavailable
 [ -n "$rss" ] && [ -n "$threads" ] && [ "$threads" -gt 0 ] || no status_unavailable
 # Preserve ls exit status: an unlistable fd directory is NOT a valid zero sample.
-fds=$(ls -1 "$proc/$pid/fd") || no fd_unavailable
-fdcount=0
-for fd in $fds; do uint "$fd" || no fd_unavailable; fdcount=$((fdcount + 1)); done
+if [ "$metrics" = full ]; then
+    fds=$(ls -1 "$proc/$pid/fd") || no fd_unavailable
+    fdcount=0
+    for fd in $fds; do uint "$fd" || no fd_unavailable; fdcount=$((fdcount + 1)); done
+fi
 read -r up rest < "$proc/uptime" || no clock_unavailable
 case "$up" in *.*) uint "${up%%.*}" && uint "${up#*.}" || no clock_unavailable;; *) uint "$up" || no clock_unavailable;; esac
 last=$(stats < "$proc/$pid/stat") || stat_failure stat_read_failed
@@ -51,4 +56,8 @@ set -- $last
 [ "$#" = 3 ] || stat_failure stat_invalid_format
 again=$(lookup) || no target_lost
 [ "$start" = "$3" ] && [ "$again" = "$pid" ] || no target_changed
-printf 'SAMPLE %s %s %s %s %s %s %s %s\n' "$pid" "$start" "$up" "$rss" "$fdcount" "$threads" "$1" "$2"
+if [ "$metrics" = full ]; then
+    printf 'FULL %s %s %s %s %s %s %s %s\n' "$pid" "$start" "$up" "$rss" "$threads" "$1" "$2" "$fdcount"
+else
+    printf 'BASIC %s %s %s %s %s %s %s\n' "$pid" "$start" "$up" "$rss" "$threads" "$1" "$2"
+fi

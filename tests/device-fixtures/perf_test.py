@@ -72,6 +72,31 @@ class Capture(unittest.TestCase):
         (self.pid_dir / 'status').write_text('Threads: 3\n')
         self.assertEqual(self.sample(), (None, 'status_unavailable'))
 
+    def test_basic_never_enumerates_fds_and_cannot_pass_as_full(self):
+        marker = self.root / 'ls-called'
+        ls = self.root / 'ls'
+        ls.write_text('#!/bin/sh\ntouch ' + shlex.quote(str(marker)) + '\nexit 13\n')
+        ls.chmod(0o755)
+        args = ['--hdc', str(self.hdc), '--device', 'test-only', '--process', 'com.fixture:vpn',
+                '--window', 'idle', '--samples', '1']
+        with patch.object(Path, 'read_text', return_value=self.script):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(perf.main(args + ['--metrics', 'basic']), 0)
+            rows = [json.loads(line) for line in out.getvalue().splitlines()]
+            self.assertFalse(marker.exists())
+            self.assertEqual(rows[0]['metrics'], 'basic'); self.assertNotIn('fds', rows[0])
+            self.assertEqual(rows[0]['cpu_ticks'], 333)
+            self.assertEqual(rows[-1]['metric_fields'], ['rss_kib', 'threads', 'cpu_ticks'])
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(perf.main(args), 2)
+            rows = [json.loads(line) for line in out.getvalue().splitlines()]
+            self.assertTrue(marker.exists())
+            self.assertEqual(rows[0]['reason'], 'fd_unavailable')
+            self.assertEqual(rows[-1]['metrics'], 'full'); self.assertEqual(rows[-1]['result'], 'NOT RUN')
+        # A valid basic wire row returned to a full request is a protocol error.
+        forced = self.script.replace('metrics=${2:-full}', 'metrics=basic')
+        self.assertEqual(perf.sample(str(self.hdc), 'test-only', 'com.fixture:vpn', forced), (None, 'invalid_observation'))
+
     def test_stat_read_format_and_process_lifecycle_are_distinct(self):
         stat = self.pid_dir / 'stat'
         stat.unlink()
