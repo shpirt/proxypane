@@ -26,7 +26,7 @@
 - [x] `UiFormat` 支持 64 位无损流量格式化（含进位不溢出 `1024`）、连接时长、IPC `disconnected`/`syncing` 独立状态与不断开禁用、启动中 `Cancel` 门禁与未知错误码脱敏（主机测试与突变对照 `PASS`）。
 - [x] `pp-box-2` 可复现构建、C++/N-API 桥接、控制协议 v2、`ExtensionHost` 与 `ControlSessionClient` 节点组/选节点/测速通过主机严格 CI（9/9）、`tests/session/run_mutations.py`（68/68）、`tests/profile/run_mutations.py`（15/15）与正式 HAP 打包检查（67 包 SBOM）。
 - [x] 平板四页签及 `pp-box-2` 运行时节点控制真机走查（[Slice 1 平板证据](../evidence/2026-11-27-m3-002-mobile-ui.md)、[Slice 2 平板证据](../evidence/2026-11-28-m3-002-pp-box-2.md)）：`selector`/`urltest` 加载、切换 `block-out` 阻断与切回 `direct-b` 恢复 HTTP 200、受保护 socket 延迟测速与断开清理全部 `PASS`，0 崩溃。
-- [x] Slice 1 独立技术复核 `PASS`（`75b84fd`）；Slice 2 复核待本轮提交后执行。
+- [x] Slice 1 与 Slice 2 独立技术复核均已 `PASS`（Slice 1：`75b84fd`；Slice 2：`b9c5ec1`，0 阻塞项、1 项轻微非阻塞 N1）。
 - [ ] Slice 2 剩余项：系统通知与手机设备 UI 截图验收（`NOT RUN`）。
 
 ## 证据
@@ -39,7 +39,7 @@
 | `pp-box-2` 可复现内核构建 | `python3 spikes/sing-box/build_box.py ...` + 二次独立构建比对 | `PASS` | `libppsingbox.so` SHA-256 `aaa20d2979e534937b261a1c4511608a0f014ddea5eafe194e516268cbca67b7`（两次一致） |
 | 正式构建与单内核/SBOM 检查 | `python3 apps/harmony/build.py --core sing-box ...` | `PASS` | 67 包 SBOM；未签名 HAP SHA-256 `5983c71f2df4259d158af32b5cfa0907d89f826e99b9e024e9d53a9470f07bd3` |
 | 平板真机走查（Slice 1 + Slice 2） | 隔离签名副本（Slice 2：`a626909f…`）装机操作 | `PASS`（限平板验证场景） | [Slice 1 证据](../evidence/2026-11-27-m3-002-mobile-ui.md) 与 [Slice 2 证据](../evidence/2026-11-28-m3-002-pp-box-2.md)：策略组加载、实时切换流量对照、延迟测速与断开清理通过，0 崩溃；手机设备与系统通知为 `NOT RUN` |
-| 独立复核 | 独立技术审查 | `PASS`（Slice 1）/ 待执行（Slice 2） | Slice 1 第 2 轮（`75b84fd`）`PASS`；Slice 2 将于当前分支提交后执行独立技术复核 |
+| 独立复核 | 独立技术审查 | `PASS` | Slice 1 第 2 轮（`75b84fd`）`PASS`；Slice 2（`b9c5ec1`）独立技术复核 `PASS`（0 阻塞项、1 项轻微非阻塞 N1） |
 
 ## 阻塞与下一步
 
