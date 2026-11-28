@@ -203,8 +203,10 @@ async function main() {
   // 5. Stop priority: stop while disconnected reconnects to existing endpoint; stop timeout stays unknown (not service_ended).
   {
     let mode = 'timeout';
+    let attempts = 0;
     const client = new ControlSessionClient(() => new FakeTransport({
       onConnect() {
+        attempts++;
         if (mode === 'gone') throw new Error('ENOENT');
       },
       onSend(tr, data) {
@@ -220,9 +222,13 @@ async function main() {
 
     await client.attach('/tmp/sock', REV);
     await assert.rejects(client.stop(), /stop timed out; state unknown/);
-    assert.notEqual(client.connectionStatus, 'service_ended');
+    // The endpoint is still reachable. Once stop times out, it must not be probed by
+    // automatic recovery. Any reconnect timer from that timeout precedes this barrier.
+    await sleep(61); // beyond reconnectMaxMs (60)
+    assert.equal(attempts, 1, 'stop timeout must not reconnect without a new user action');
+    assert.equal(client.connectionStatus, 'syncing');
 
-    // Now endpoint is gone -> stop confirms service_ended.
+    // Now endpoint is gone -> an explicit stop can still probe and confirm service_ended.
     mode = 'gone';
     const res = await client.stop();
     assert.equal(res.ended, true);

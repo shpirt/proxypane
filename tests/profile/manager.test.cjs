@@ -335,6 +335,43 @@ async function main() {
     await expectActionError(manager.importFile('StoreFail', 'good', false), 'store_error', 'should_not_mask');
   }
 
+  // 7. Mid-download VPN activation aborts addSubscription and refreshSubscription before committing
+  {
+    const subUrl = 'https://sub.example.com/midflight';
+    const r1Body = JSON.stringify({ ok: true, rev: 1 });
+    const r2Body = JSON.stringify({ ok: true, rev: 2 });
+    let nextBody = r1Body;
+    let flipActiveInFlight = false;
+    let ctxRef = null;
+    ctxRef = setup(async () => {
+      if (flipActiveInFlight) {
+        ctxRef.setActive(true);
+      }
+      return { statusCode: 200, location: '', body: Uint8Array.from(Buffer.from(nextBody, 'utf8')) };
+    });
+
+    const initial = await ctxRef.manager.addSubscription('Initial', subUrl, true);
+    assert.equal(await ctxRef.manager.selectedId(), initial.meta.id);
+
+    // 7a. addSubscription: VPN becomes active while download is in flight
+    flipActiveInFlight = true;
+    await expectActionError(ctxRef.manager.addSubscription('MidAdd', subUrl, true), 'vpn_active_disconnect_required');
+    flipActiveInFlight = false;
+    ctxRef.setActive(false);
+    assert.equal((await ctxRef.manager.list()).length, 1);
+    assert.equal(await ctxRef.manager.selectedId(), initial.meta.id);
+
+    // 7b. refreshSubscription: VPN becomes active while download is in flight
+    nextBody = r2Body;
+    flipActiveInFlight = true;
+    await expectActionError(ctxRef.manager.refreshSubscription(initial.meta.id), 'vpn_active_disconnect_required');
+    flipActiveInFlight = false;
+    ctxRef.setActive(false);
+    const listAfter = await ctxRef.manager.list();
+    assert.equal(listAfter[0].current.rev, 1);
+    assert.equal(await ctxRef.manager.selectedId(), initial.meta.id);
+  }
+
   console.log('PASS: profile manager, subscription downloader and rollback fault tests');
 }
 
