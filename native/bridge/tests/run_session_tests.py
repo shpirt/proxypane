@@ -62,15 +62,21 @@ def main():
     parser.add_argument("--node", required=True)
     parser.add_argument("--tsc", required=True, help="existing TypeScript tsc.js")
     parser.add_argument("--cxx", default="clang++")
+    parser.add_argument("--compiled-ts", type=Path,
+                        help="reuse precompiled read-only session TS output from this directory")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="proxypane-session-native-") as temporary:
         output = Path(temporary)
         build(args.cxx, args.node, output)
-        subprocess.run([args.node, args.tsc, "--project", "tests/session/tsconfig.json", "--outDir", str(output / "ts")],
-                       cwd=ROOT, check=True, timeout=120)
-        link_packages(output / "ts")
+        if args.compiled_ts:
+            ts_root = args.compiled_ts.resolve()
+        else:
+            ts_root = output / "ts"
+            subprocess.run([args.node, args.tsc, "--project", "tests/session/tsconfig.json", "--outDir", str(ts_root)],
+                           cwd=ROOT, check=True, timeout=120)
+            link_packages(ts_root)
         env = dict(os.environ, UV_THREADPOOL_SIZE="16", PP_BRIDGE_ADDON=str(output / "proxypane.node"),
-                   PP_FAKE_ADDON=str(output / "fakebox.node"), PP_VPN_MODULE=str(output / "ts/apps/harmony/vpn/Index.js"),
+                   PP_FAKE_ADDON=str(output / "fakebox.node"), PP_VPN_MODULE=str(ts_root / "apps/harmony/vpn/Index.js"),
                    PP_TEST_DIR=str(output))
         for script, names in (("scenarios.cjs", SCENARIOS), ("resource.test.cjs", RESOURCE_SCENARIOS)):
             for name in names:

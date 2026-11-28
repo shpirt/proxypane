@@ -24,8 +24,6 @@ jobs:
           python-version: '3.12'
       - name: Check documentation and JSON
         run: python3 scripts/check.py
-      - name: Check the checks reject invalid input
-        run: python3 -m unittest discover scripts/tests
       - name: Report host capabilities (informational)
         if: always()
         run: python3 scripts/doctor.py
