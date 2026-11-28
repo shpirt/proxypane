@@ -107,6 +107,40 @@ async function main() {
     await client.close();
   }
 
+  // A start ACK is admission. Newer state in the same transport batch must not be rewound
+  // by the start() promise continuation, including terminal failure.
+  const states = [snap(), snap('ending', 'Failed', 'start_failed'), snap('session', 'Failed', 'start_failed'),
+    snap('session', 'Stopping'), snap('ending', 'Idle')];
+  for (const finalState of states) for (const ackState of ['Starting', 'Connected']) for (const ackFirst of [true, false]) {
+    const state = finalState.session.state;
+    const nextOp = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
+    const observed = [];
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend(tr, data) {
+        const req = JSON.parse(data.trim());
+        if (req.m === 'hello') {
+          tr.emitText(encodeFrame({ v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV, snapshot: snap('waiting', 'Idle') }));
+        } else if (req.m === 'start') {
+          const ackSnapshot = snap('session', ackState);
+          ackSnapshot.session.operationId = req.start.op;
+          const ack = encodeFrame({ v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, snapshot: ackSnapshot });
+          if (req.start.op === nextOp) { tr.emitText(ack); return; }
+          const event = encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 1, snapshot: finalState });
+          tr.emitText(ackFirst ? ack + event : event + ack);
+        }
+      }
+    }), { onSnapshot: s => observed.push(s.session.state) });
+    try {
+      await client.attach('/tmp/sock', REV);
+      assert.equal((await client.start(OP, REF)).session.state, ackState);
+      assert.deepEqual(client.snapshot, finalState, 'the admission ACK must not overwrite newer service state');
+      assert.equal(observed.at(-1), state);
+      await client.start(nextOp, REF);
+      assert.equal(client.snapshot.session.operationId, nextOp);
+      assert.equal(client.snapshot.session.state, ackState);
+    } finally { await client.close(); }
+  }
+
   // 3. Request timeout discards old transport, enters syncing, reconnects with fresh instance,
   //    resets event seq on new epoch, and auto-resubscribes.
   {
