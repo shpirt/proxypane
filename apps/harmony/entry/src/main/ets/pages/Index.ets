@@ -314,7 +314,7 @@ struct Index {
   }
 
   private isVpnSessionActive(): boolean {
-    if (this.connectBusy || this.stopBusy || this.launchingService) {
+    if (this.connectBusy || this.stopBusy || this.switchingPolicy || this.launchingService) {
       return true;
     }
     const status = this.client.connectionStatus;
@@ -989,14 +989,15 @@ struct Index {
         await new Promise<void>((resolve: () => void): void => {
           setTimeout((): void => { resolve(); }, 400);
         });
-        if (this.stopRequestedByUser) {
-          this.show('message', 'Connection cancelled');
-          return;
-        }
         this.routingMode = nextPolicy.routingMode;
         this.dnsStrategy = nextPolicy.dnsStrategy;
         this.globalOutbound = nextPolicy.globalOutbound;
         await this.connectVpn();
+        if (!this.client.connected && this.connectionStatus === 'service_ended') {
+          this.routingMode = prevRouting;
+          this.dnsStrategy = prevDns;
+          this.globalOutbound = prevGlobal;
+        }
       } catch (error) {
         this.routingMode = prevRouting;
         this.dnsStrategy = prevDns;
@@ -1237,11 +1238,12 @@ struct Index {
                   }
 
                   if (this.profileRouting !== undefined && this.profileRouting.globalCandidates.length > 1) {
-                    Row({ space: 6 }) {
+                    Flex({ wrap: FlexWrap.Wrap }) {
                       ForEach(this.profileRouting.globalCandidates, (tag: string, idx: number): void => {
                         Button(tag)
                           .id(`global-out-${idx}`)
                           .fontSize(11)
+                          .margin({ right: 6, bottom: 6 })
                           .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
                           .backgroundColor(this.globalOutbound === tag ? '#1D4ED8' : '#64748B')
                           .onClick(() => {
