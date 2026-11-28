@@ -89,11 +89,11 @@ async function main() {
     assert.equal(hello.ok, true); assert.equal(hello.epoch, EPOCH); assert.equal(hello.rev, REV);
     assert.deepEqual(hello.snapshot, { phase: 'waiting', session: { operationId: '', state: 'Idle', error: 'none' }, reason: '' });
     f.endpoint.frame(1, { ...request(2, 'snapshot'), epoch: OTHER });
-    assert.equal(f.endpoint.last(1).error, 'stale_epoch');
+    assert.equal(f.endpoint.last(1).error, 'stale_epoch'); // rejects: no epoch check
     assert.ok(!f.endpoint.events.some(event => event.startsWith('close:1')));
     f.endpoint.connect(2);
     f.endpoint.frame(2, { ...request(1, 'hello'), rev: 'other' });
-    assert.equal(f.endpoint.last(2).error, 'revision_mismatch');
+    assert.equal(f.endpoint.last(2).error, 'revision_mismatch'); // rejects: no revision check
     assert.ok(f.endpoint.events.includes('close:2:revision_mismatch'));
     f.endpoint.connect(3);
     f.endpoint.frame(3, '{"v":2,"id":1,"m":"start","epoch":"' + EPOCH + '","start":{"op":"x","profileRef":"r"}}');
@@ -110,7 +110,7 @@ async function main() {
     const f = hostFixture({ idleMs: 30 });
     f.host.open(); f.endpoint.connect(1);
     await sleep(80);
-    assert.equal(f.exits.length, 1);
+    assert.equal(f.exits.length, 1); // rejects: exit before closing clients and the endpoint | no idle bound
     const order = f.endpoint.events.filter(e => e.startsWith('close') || e === 'stop' || e === 'platform-exit');
     assert.deepEqual(order, ['close:1:service_ending', 'stop', 'platform-exit']);
     assert.equal(f.host.snapshot().phase, 'ending');
@@ -131,7 +131,7 @@ async function main() {
     f.endpoint.frame(1, request(3, 'start', { start: { op: OP, profileRef: REF } }));
     assert.equal(f.endpoint.last(1).ok, true);
     f.endpoint.frame(1, request(4, 'start', { start: { op: OTHER, profileRef: REF } }));
-    assert.equal(f.endpoint.last(1).error, 'busy');
+    assert.equal(f.endpoint.last(1).error, 'busy'); // rejects: second session in one process
     assert.equal(f.created.length, 1); assert.deepEqual(f.driver.starts, [REF]);
     // Stop: the reply carries the terminal snapshot and is sent before any client is closed.
     f.endpoint.frame(1, request(5, 'stop'));
@@ -142,7 +142,7 @@ async function main() {
     const stopReply = f.endpoint.sent.find(item => item.response.id === 5).response;
     assert.equal(stopReply.ok, true);
     assert.equal(stopReply.snapshot.session.state, 'Idle');
-    assert.equal(stopReply.snapshot.phase, 'ending'); // the client learns the Extension is ending
+    assert.equal(stopReply.snapshot.phase, 'ending'); // the client learns the Extension is ending // rejects: released session not reported as ending
     assert.ok(f.endpoint.events.lastIndexOf('send:1') < f.endpoint.events.indexOf('close:1:service_ending'));
     assert.equal(f.exits.length, 1);
     assert.deepEqual(f.endpoint.events.slice(-2), ['stop', 'platform-exit']);
@@ -162,7 +162,8 @@ async function main() {
     assert.equal(f.endpoint.last(1).error, 'ending');
     // closed events never arrive: the flush bound still lets the Extension end.
     await sleep(300);
-    assert.equal(f.exits.length, 1); assert.equal(f.created.length, 0);
+    assert.equal(f.exits.length, 1); // rejects: stop before start keeps the Extension
+    assert.equal(f.created.length, 0);
   }
   {
     // A stop past its deadline replies Stopping and keeps the Extension running until release.
@@ -212,7 +213,7 @@ async function main() {
       f.endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
       assert.equal(f.endpoint.last(1).ok, false);
       await sleep(60);
-      assert.equal(f.exits.length, 1);
+      assert.equal(f.exits.length, 1); // rejects: refused first start keeps the Extension
     }
   }
   assert.throws(() => new ExtensionHost(new FakeEndpoint(), {}, {}, { epoch: EPOCH, revision: REV, idleMs: 0, flushMs: 1 }),
@@ -335,7 +336,7 @@ async function main() {
     endpoint.connect(4);
     endpoint.frame(4, request(1, 'hello'));
     endpoint.frame(4, request(2, 'logs', { logs: { afterSeq: 0, limit: 65 } }));
-    assert.equal(endpoint.last(4).error, 'invalid_request');
+    assert.equal(endpoint.last(4).error, 'invalid_request'); // rejects: protocol accepts oversize log limit
 
     // Logs pull works.
     endpoint.frame(1, request(3, 'logs', { logs: { afterSeq: 5, limit: 10 } }));
@@ -372,7 +373,7 @@ async function main() {
     await sleep(50);
     const finalStates = endpoint.pushed.filter(p => p.client === 1 && p.event.ev === 'state');
     assert.equal(finalStates.at(-1).event.snapshot.phase, 'ending');
-    assert.equal(endpoint.pushed.filter(p => p.client === 2).length, 0);
+    assert.equal(endpoint.pushed.filter(p => p.client === 2).length, 0); // rejects: host does not remove failing subscriber
     // Subscribe while ending (stop before start, before client closed) is refused.
     const f2 = hostFixture();
     f2.host.open();
@@ -381,7 +382,7 @@ async function main() {
     f2.endpoint.frame(1, request(1, 'hello'));
     f2.endpoint.frame(1, request(2, 'stop'));
     f2.endpoint.frame(1, request(3, 'subscribe', { subscribe: { state: true, traffic: false } }));
-    assert.equal(f2.endpoint.last(1).ok, false);
+    assert.equal(f2.endpoint.last(1).ok, false); // rejects: host accepts subscribe while ending
     assert.equal(f2.endpoint.last(1).error, 'ending');
     await sleep(120);
   }
@@ -424,7 +425,7 @@ async function main() {
     const trafficEvents = endpoint.pushed.filter(p => p.event.ev === 'traffic');
     assert(trafficEvents.length >= 2);
     assert.equal(trafficEvents[0].event.traffic.rxBytes, '0');
-    assert.equal(trafficEvents[1].event.traffic.rxBytes, '123');
+    assert.equal(trafficEvents[1].event.traffic.rxBytes, '123'); // rejects: host emits stale traffic sample after resubscribe
 
     // logs.pull() throwing returns logs_unavailable.
     endpoint.frame(1, request(6, 'logs', { logs: { afterSeq: 0, limit: 10 } }));
@@ -488,21 +489,21 @@ async function main() {
     // Before start -> not_running.
     endpoint.frame(1, request(2, 'groups', { groups: { offset: 0, limit: 16 } }));
     await tick();
-    assert.equal(endpoint.last(1).error, 'not_running');
+    assert.equal(endpoint.last(1).error, 'not_running'); // rejects: host allows node control while not Connected
 
     // Invalid args rejected.
     endpoint.connect(2);
     endpoint.frame(2, request(1, 'hello'));
     endpoint.frame(2, request(2, 'groups', { groups: { offset: 0, limit: 33 } }));
-    assert.equal(endpoint.last(2).error, 'invalid_request');
+    assert.equal(endpoint.last(2).error, 'invalid_request'); // rejects: protocol accepts oversize groups limit
     endpoint.connect(5);
     endpoint.frame(5, request(1, 'hello'));
     endpoint.frame(5, request(2, 'start', { start: { op: OP, profileRef: REF, policy: { routingMode: 'bad', dnsStrategy: 'profile', globalOutbound: '' } } }));
-    assert.equal(endpoint.last(5).error, 'invalid_request');
+    assert.equal(endpoint.last(5).error, 'invalid_request'); // rejects: protocol accepts invalid start policy
     endpoint.connect(3);
     endpoint.frame(3, request(1, 'hello'));
     endpoint.frame(3, request(2, 'probe', { probe: { nodeIds: ['direct-a'], timeoutMs: 5000, url: 'http://example.com' } }));
-    assert.equal(endpoint.last(3).error, 'invalid_request');
+    assert.equal(endpoint.last(3).error, 'invalid_request'); // rejects: probe URL accepts http or userinfo
     endpoint.connect(4);
     endpoint.frame(4, request(1, 'hello'));
     endpoint.frame(4, request(2, 'probe', { probe: { nodeIds: ['direct-a'], timeoutMs: 5000, url: 'https://user@example.com' } }));
@@ -531,7 +532,7 @@ async function main() {
     await tick();
     endpoint.frame(1, request(8, 'probe', { probe: { nodeIds: ['direct-b'], timeoutMs: 5000 } }));
     await tick();
-    assert.equal(endpoint.last(1).ok, false);
+    assert.equal(endpoint.last(1).ok, false); // rejects: host allows overlapping probes
     assert.equal(endpoint.last(1).error, 'probe_busy');
     firstProbe.resolve();
     await tick();
@@ -551,4 +552,4 @@ async function main() {
   }
   console.log('PASS: Extension host protocol, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
-main().catch(error => { console.error(error); process.exit(1); });
+main().catch(require('../mutation_failure.cjs'));

@@ -134,7 +134,7 @@ async function main() {
     [0xf4, 0x90, 0x80, 0x80], // > U+10FFFF
     [0xe2, 0x82] // truncated
   ]) {
-    assert.throws(() => decodeStrictUtf8(Uint8Array.from(bad)), err => err instanceof ProfileActionError && err.code === 'invalid_utf8');
+    assert.throws(() => decodeStrictUtf8(Uint8Array.from(bad)), err => err instanceof ProfileActionError && err.code === 'invalid_utf8'); // rejects: strict utf8 allows surrogates
   }
 
   // 2. resolveHttpsRedirect: HTTPS-only, relative paths, non-https refused.
@@ -178,10 +178,10 @@ async function main() {
       new SubscriptionDownloader({ async get() { return { statusCode: 302, location: 'http://evil.example/x', body: new Uint8Array(0) }; } }).download(secretUrl),
       'redirect_refused'
     );
-    assert.equal(nonHttpsErr.detailCode, 'redirect_non_https');
+    assert.equal(nonHttpsErr.detailCode, 'redirect_non_https'); // rejects: redirect allows non-https scheme
     // Redirect limit rejected (returns 200 on hop 4 if limit of 2 were ignored)
     let redirHops = 0;
-    await expectActionError(
+    await expectActionError( // rejects: downloader ignores redirect limit
       new SubscriptionDownloader({
         async get() {
           redirHops++;
@@ -192,7 +192,7 @@ async function main() {
       'redirect_refused'
     );
     // Size limit rejected
-    await expectActionError(
+    await expectActionError( // rejects: downloader ignores maxBytes
       new SubscriptionDownloader({ async get() { return { statusCode: 200, location: '', body: new Uint8Array(100) }; } }).download(secretUrl, { maxBytes: 50 }),
       'too_large'
     );
@@ -208,7 +208,7 @@ async function main() {
     );
     assert.equal(httpErr.httpStatus, 503);
     // Raw transport error with URL/token never leaks
-    await expectActionError(
+    await expectActionError( // rejects: downloader leaks raw transport error
       new SubscriptionDownloader({ async get() { throw new Error(`connect failed for ${secretUrl}`); } }).download(secretUrl),
       'network_error', 'SECRET-TOK-99'
     );
@@ -242,7 +242,7 @@ async function main() {
     assert.equal(await ctx.reader.readBody(`${added.meta.id}:r2`), r2Body);
 
     // Rollback whose previous revision fails validation is refused and keeps r2
-    await assert.rejects(
+    await assert.rejects( // rejects: rollback skips validation
       ctx.store.rollback(added.meta.id, async () => { const r = new storeMod.ValidationResult(); r.ok = false; r.code = 'bad'; return r; }),
       err => err instanceof StoreError && err.code === 'invalid_profile'
     );
@@ -255,12 +255,12 @@ async function main() {
     assert.equal(await ctx.reader.readBody(`${added.meta.id}:r1`), r1Body);
     await assert.rejects(ctx.reader.readBody(`${added.meta.id}:r2`), StoreError);
     // Second rollback with no previous fails cleanly
-    await expectActionError(ctx.manager.rollback(added.meta.id), 'not_found');
+    await expectActionError(ctx.manager.rollback(added.meta.id), 'not_found'); // rejects: rollback ignores missing previous
     // Subsequent update after rollback gets rev 3 (never reuses rolled-back rev 2)
     const r3Body = JSON.stringify({ ok: true, rev: 3 });
     nextBody = r3Body;
     const afterRollback = await ctx.manager.refreshSubscription(added.meta.id);
-    assert.equal(afterRollback.meta.current.rev, 3);
+    assert.equal(afterRollback.meta.current.rev, 3); // rejects: update reuses rolled-back revision
     assert.equal(afterRollback.meta.previous.rev, 1);
     // Rollback index write failure preserves r3 and r1
     ctx.files.failWrites = /^index\.json$/;
@@ -278,17 +278,17 @@ async function main() {
     ctx.setActive(true);
     await expectActionError(ctx.manager.addSubscription('Blocked', subUrl, true), 'vpn_active_disconnect_required');
     await expectActionError(ctx.manager.refreshSubscription(added.meta.id), 'vpn_active_disconnect_required');
-    await expectActionError(ctx.manager.rollback(added.meta.id), 'vpn_active_disconnect_required');
-    await expectActionError(ctx.manager.deleteProfile(added.meta.id), 'vpn_active_disconnect_required');
+    await expectActionError(ctx.manager.rollback(added.meta.id), 'vpn_active_disconnect_required'); // rejects: rollback skips VPN active guard
+    await expectActionError(ctx.manager.deleteProfile(added.meta.id), 'vpn_active_disconnect_required'); // rejects: deleteProfile skips VPN active guard
     await expectActionError(ctx.manager.sweep(), 'vpn_active_disconnect_required');
-    assert.equal(ctx.calls.length, callsBefore, 'no network calls allowed while VPN is active');
-    assert.equal(ctx.files.readCount, readsBefore, 'no store reads allowed while VPN is active');
+    assert.equal(ctx.calls.length, callsBefore, 'no network calls allowed while VPN is active'); // rejects: addSubscription skips VPN active guard
+    assert.equal(ctx.files.readCount, readsBefore, 'no store reads allowed while VPN is active'); // rejects: refreshSubscription skips VPN active guard
     ctx.setActive(false);
 
     // Delete removes profile + url + core workDir
     await ctx.files.writeAtomic(`cores/sing-box/${added.meta.id}/cache.db`, new Uint8Array([1, 2, 3]));
     await ctx.manager.deleteProfile(added.meta.id);
-    assert.deepEqual(ctx.files.paths(), ['index.json']);
+    assert.deepEqual(ctx.files.paths(), ['index.json']); // rejects: deleteProfile skips core directory cleanup
     assert.equal(await ctx.manager.selectedId(), '');
   }
 
@@ -297,7 +297,7 @@ async function main() {
     const subUrl = 'https://sub.example.com/sub?t=abc';
     const r1Body = JSON.stringify({ ok: true });
     const ctx = setup(async () => ({ statusCode: 200, location: '', body: Uint8Array.from(Buffer.from(r1Body, 'utf8')) }));
-    await expectActionError(ctx.manager.refreshSubscription('00000000-0000-4000-8000-000000000000'), 'not_found');
+    await expectActionError(ctx.manager.refreshSubscription('00000000-0000-4000-8000-000000000000'), 'not_found'); // rejects: refreshSubscription misclassifies missing profile as url_unreadable
     const added = await ctx.manager.addSubscription('Sub2', subUrl, false);
     ctx.keys.key = null;
     ctx.keys.id = '';
@@ -328,7 +328,7 @@ async function main() {
       downloader: dl,
       isVpnActive: () => false
     });
-    const badErr = await expectActionError(manager.importFile('Unsafe', 'bad', false), 'invalid_profile', '\n');
+    const badErr = await expectActionError(manager.importFile('Unsafe', 'bad', false), 'invalid_profile', '\n'); // rejects: manager forwards unsanitized check code
     assert.ok(!badErr.detailCode.includes(' '), badErr.detailCode);
     assert.ok(badErr.detailCode.length <= 96);
     files.failWrites = /^index\.json$/;
@@ -355,7 +355,7 @@ async function main() {
 
     // 7a. addSubscription: VPN becomes active while download is in flight
     flipActiveInFlight = true;
-    await expectActionError(ctxRef.manager.addSubscription('MidAdd', subUrl, true), 'vpn_active_disconnect_required');
+    await expectActionError(ctxRef.manager.addSubscription('MidAdd', subUrl, true), 'vpn_active_disconnect_required'); // rejects: addSubscription skips post-download VPN active guard
     flipActiveInFlight = false;
     ctxRef.setActive(false);
     assert.equal((await ctxRef.manager.list()).length, 1);
@@ -364,7 +364,7 @@ async function main() {
     // 7b. refreshSubscription: VPN becomes active while download is in flight
     nextBody = r2Body;
     flipActiveInFlight = true;
-    await expectActionError(ctxRef.manager.refreshSubscription(initial.meta.id), 'vpn_active_disconnect_required');
+    await expectActionError(ctxRef.manager.refreshSubscription(initial.meta.id), 'vpn_active_disconnect_required'); // rejects: refreshSubscription skips post-download VPN active guard
     flipActiveInFlight = false;
     ctxRef.setActive(false);
     const listAfter = await ctxRef.manager.list();
@@ -375,4 +375,4 @@ async function main() {
   console.log('PASS: profile manager, subscription downloader and rollback fault tests');
 }
 
-main().catch(error => { console.error(error); process.exit(1); });
+main().catch(require('../mutation_failure.cjs'));

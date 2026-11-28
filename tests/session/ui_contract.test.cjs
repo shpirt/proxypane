@@ -32,7 +32,7 @@ function main() {
       assert.equal(contract.isControlEnabled(desc, key), true, key);
     }
     for (const key of ['ipv6', 'networkChange']) {
-      assert.equal(contract.isControlEnabled(desc, key), false, key);
+      assert.equal(contract.isControlEnabled(desc, key), false, key); // rejects: capability gate enables unverified controls
     }
     assert.equal(contract.capabilityOf(desc, 'ipv6').support, 'unverified');
     assert.equal(contract.capabilityOf(desc, 'groups').support, 'supported');
@@ -51,7 +51,7 @@ function main() {
       assert.equal(contract.isControlEnabled(desc, key), false);
     }
   }
-  assert.equal(contract.isControlEnabled({
+  assert.equal(contract.isControlEnabled({ // rejects: capability gate ignores linked flag
     familyId: 'sing-box',
     coreId: 'sing-box',
     coreVersion: '1',
@@ -69,7 +69,7 @@ function main() {
   assert.equal(contract.formatByteCount('1024'), '1.00 KiB');
   assert.equal(contract.formatByteCount('1536'), '1.50 KiB');
   assert.equal(contract.formatByteCount('1048570'), '1023.99 KiB');
-  assert.equal(contract.formatByteCount('1048571'), '1.00 MiB');
+  assert.equal(contract.formatByteCount('1048571'), '1.00 MiB'); // rejects: byte formatter overflows to 1024 KiB
   assert.equal(contract.formatByteCount('1048575'), '1.00 MiB');
   assert.equal(contract.formatByteCount('1048576'), '1.00 MiB');
   assert.equal(contract.formatByteCount('1073741823'), '1.00 GiB');
@@ -77,7 +77,9 @@ function main() {
   assert.equal(contract.formatByteCount('1099511627775'), '1.00 TiB');
   assert.equal(contract.formatByteCount('1099511627776'), '1.00 TiB');
   assert.equal(contract.formatByteCount('18446744073709551615'), '16777216.00 TiB');
-  assert.equal(contract.formatByteCount('abc'), '0 B');
+  let invalidBytes;
+  assert.doesNotThrow(() => { invalidBytes = contract.formatByteCount('abc'); }); // rejects: byte formatter accepts invalid byte string
+  assert.equal(invalidBytes, '0 B');
   assert.equal(contract.formatByteCount('-1'), '0 B');
   assert.equal(contract.formatByteRate('2048'), '2.00 KiB/s');
 
@@ -95,7 +97,7 @@ function main() {
   const connectedSnap = { phase: 'session', session: { operationId: 'op', state: 'Connected', error: 'none' }, reason: '' };
   const cleanupFailSnap = { phase: 'ending', session: { operationId: 'op', state: 'Failed', error: 'cleanup_failed' }, reason: 'core_start_failed' };
 
-  assert.equal(contract.formatServiceStateLabel('disconnected', undefined), '未连接');
+  assert.equal(contract.formatServiceStateLabel('disconnected', undefined), '未连接'); // rejects: disconnected status shown as connected
   assert.equal(contract.formatServiceStateLabel('disconnected', connectedSnap), '状态未确认');
   assert.equal(contract.formatServiceStateLabel('connecting', undefined), '正在连接服务');
   assert.equal(contract.formatServiceStateLabel('syncing', connectedSnap), '状态待同步（正在重连）');
@@ -117,7 +119,7 @@ function main() {
 
   assert.equal(contract.canStopConnection('disconnected', connectedSnap), true);
   assert.equal(contract.canStopConnection('syncing', connectedSnap), true);
-  assert.equal(contract.canStopConnection('syncing', undefined), true);
+  assert.equal(contract.canStopConnection('syncing', undefined), true); // rejects: stop button disabled while IPC syncing
   assert.equal(contract.canStopConnection('connecting', undefined), true);
   assert.equal(contract.canStopConnection('service_ended', connectedSnap), false);
 
@@ -130,7 +132,7 @@ function main() {
   assert.equal(contract.describeUserError('store_too_large'), contract.describeUserError('too_large'));
   assert.equal(contract.describeUserError('store_invalid_argument'), contract.describeUserError('invalid_argument'));
   const unknown = contract.describeUserError('secret-token-xyz-123');
-  assert.ok(unknown.length > 0 && !unknown.includes('secret-token-xyz-123'));
+  assert.ok(unknown.length > 0 && !unknown.includes('secret-token-xyz-123')); // rejects: user error echoes raw unknown code
   for (const code of [
     'not_running', 'group_not_found', 'group_not_selectable', 'node_not_found', 'probe_busy', 'cancelled',
     'unsupported', 'policy_global_no_proxy', 'policy_global_ambiguous', 'policy_global_outbound', 'invalid_policy'
@@ -140,7 +142,7 @@ function main() {
 
   // 7. formatProbeDelay & RoutingPolicy helpers
   assert.equal(contract.formatProbeDelay(42), '42 ms');
-  assert.equal(contract.formatProbeDelay(null), '未测速');
+  assert.equal(contract.formatProbeDelay(null), '未测速'); // rejects: probe delay formatter treats null as 0 ms
   assert.equal(contract.formatProbeDelay(null, 'timeout'), '超时');
   assert.equal(contract.formatProbeDelay(null, 'unsupported_outbound'), '不可测');
   assert.equal(contract.formatProbeDelay(null, 'cancelled'), '已取消');
@@ -156,4 +158,4 @@ function main() {
   console.log('PASS: ui contract, capability gating, and formatting tests');
 }
 
-main();
+Promise.resolve().then(main).catch(require('../mutation_failure.cjs'));

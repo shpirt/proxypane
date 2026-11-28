@@ -28,7 +28,8 @@ const hasRoute = (plan, address) => plan.routes.some(r => r.address === address 
 
 async function main() {
   {
-    const derived = deriveSingBox(body(profile()));
+    let derived;
+    assert.doesNotThrow(() => { derived = deriveSingBox(body(profile())); }); // rejects: plan without the IPv6 default route
     const config = JSON.parse(derived.config);
     // TunnelPlan: both stacks claimed with defaults (ADR 0008); VPN DNS inside the IPv4 TUN prefix.
     contract.checkTunnelPlan(derived.plan);
@@ -39,8 +40,8 @@ async function main() {
     // The core gets exactly one platform-owned tun inbound on the plan's addresses and MTU.
     assert.deepEqual(config.inbounds, [{ type: 'tun', tag: 'tun-in', address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
       mtu: derived.plan.mtu, stack: 'system', dns_mode: 'disabled' }]);
-    assert.equal(config.route.auto_detect_interface, true);
-    assert.deepEqual(config.route.rules[0],
+    assert.equal(config.route.auto_detect_interface, true); // rejects: leave interface control to the profile
+    assert.deepEqual(config.route.rules[0], // rejects: omit the VPN DNS hijack rule
       { inbound: ['tun-in'], ip_cidr: ['172.19.0.2/32'], port: [53], action: 'hijack-dns' });
     assert.deepEqual(config.route.rules.slice(1), profile().route.rules);
     assert.equal(config.route.final, 'proxy');
@@ -64,7 +65,7 @@ async function main() {
   {
     // exclude_package -> 'except', include_package (single string accepted, duplicates folded) -> 'only'.
     const except = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', exclude_package: ['com.example.a', 'com.example.b'] }] })));
-    assert.deepEqual(except.plan.apps, { mode: 'except', bundles: ['com.example.a', 'com.example.b'] });
+    assert.deepEqual(except.plan.apps, { mode: 'except', bundles: ['com.example.a', 'com.example.b'] }); // rejects: app lists not carried into the plan
     assert.deepEqual(except.notes, ['note:inbounds[0].exclude_package_as_harmony_bundle_names']);
     assert.equal(JSON.parse(except.config).inbounds[0].exclude_package, undefined); // the platform applies it
     const only = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', include_package: 'com.example.a' }] })));
@@ -77,7 +78,7 @@ async function main() {
   // ae84186): refused. Untyped or 'legacy' servers are the removed legacy format: refused at import.
   for (const server of [{ type: 'local', tag: 'l' }, { address: 'local', tag: 'l' }, { type: 'legacy', address: '1.1.1.1' },
     { server: '1.1.1.1' }, { type: '', server: '1.1.1.1' }]) {
-    refused(profile({ dns: { servers: [{ type: 'udp', server: '223.5.5.5' }, server] } }), 'unsupported:dns.servers[1].type');
+    refused(profile({ dns: { servers: [{ type: 'udp', server: '223.5.5.5' }, server] } }), 'unsupported:dns.servers[1].type'); // rejects: accept interface-bound resolvers | legacy DNS servers accepted | local DNS accepted
   }
   {
     const minimal = deriveSingBox(body({ dns: { servers: [{ type: 'https', server: '1.1.1.1' }] } }));
@@ -87,15 +88,15 @@ async function main() {
   // Refusals: anything the platform cannot honour or that would leave the per-socket protection.
   refused('not json', 'invalid:json');
   refused('[]', 'invalid:root');
-  refused(profile({ inbounds: [{ type: 'mixed', listen: '127.0.0.1', listen_port: 7890 }] }),
+  refused(profile({ inbounds: [{ type: 'mixed', listen: '127.0.0.1', listen_port: 7890 }] }), // rejects: accept a listening inbound
     'unsupported:inbounds[0].type');
   refused(profile({ inbounds: [{ type: 'tun' }, { type: 'tun' }] }), 'unsupported:inbounds');
-  refused(profile({ inbounds: [{ type: 'tun', include_uid: [10000] }] }), 'unsupported:inbounds[0].include_uid');
+  refused(profile({ inbounds: [{ type: 'tun', include_uid: [10000] }] }), 'unsupported:inbounds[0].include_uid'); // rejects: drop unsupported tun options silently
   // App lists map to the platform's lists; both at once, empty or malformed names are refused.
-  refused(profile({ inbounds: [{ type: 'tun', include_package: ['com.example.a'], exclude_package: ['com.example.b'] }] }),
+  refused(profile({ inbounds: [{ type: 'tun', include_package: ['com.example.a'], exclude_package: ['com.example.b'] }] }), // rejects: both app lists accepted
     'unsupported:inbounds[0].include_package+exclude_package');
   refused(profile({ inbounds: [{ type: 'tun', exclude_package: [] }] }), 'invalid:inbounds[0].exclude_package');
-  refused(profile({ inbounds: [{ type: 'tun', exclude_package: ['com.example.ok', 'x'] }] }),
+  refused(profile({ inbounds: [{ type: 'tun', exclude_package: ['com.example.ok', 'x'] }] }), // rejects: bundle names not validated
     'invalid:inbounds[0].exclude_package[1]');
   refused(profile({ inbounds: [{ type: 'tun', include_package: ['../etc/passwd'] }] }),
     'invalid:inbounds[0].include_package[0]');
@@ -108,7 +109,7 @@ async function main() {
   refused(profile({ dns: { servers: [] } }), 'missing:dns.servers');
   refused(profile({ dns: { servers: [{ type: 'dhcp' }] } }), 'unsupported:dns.servers[0].type');
   refused(profile({ dns: { servers: [{ address: 'dhcp://auto' }] } }), 'unsupported:dns.servers[0].type');
-  refused(profile({ dns: { servers: [{ type: 'udp', server: '1.1.1.1', bind_interface: 'wlan0' }] } }),
+  refused(profile({ dns: { servers: [{ type: 'udp', server: '1.1.1.1', bind_interface: 'wlan0' }] } }), // rejects: accept socket binding options | binding options checked only at the top level | binding options not checked at all
     'unsupported:dns.servers[0].bind_interface');
   refused(profile({ outbounds: [{ ...outbound, bind_interface: 'wlan0' }] }), 'unsupported:outbounds[0].bind_interface');
   refused(profile({ outbounds: [{ type: 'direct', routing_mark: 1 }] }), 'unsupported:outbounds[0].routing_mark');
@@ -138,7 +139,7 @@ async function main() {
     'unsupported:experimental.cache_file.path');
   refused(profile({ log: { output: 'box.log' } }), 'unsupported:log.output');
   refused(profile({ services: [] }), 'unsupported:services');
-  refused(profile({ route: { rule_set: [{ type: 'local', tag: 'x', path: '/data/x.srs' }] } }),
+  refused(profile({ route: { rule_set: [{ type: 'local', tag: 'x', path: '/data/x.srs' }] } }), // rejects: accept absolute paths | every bare path treated as a file | file paths in rule sets not checked
     'unsupported_path:$.route.rule_set[0].path');
   refused(profile({ route: { rule_set: [{ type: 'local', tag: 'x', path: 'rules/../../x.srs' }] } }),
     'unsupported_path:$.route.rule_set[0].path');
@@ -171,7 +172,7 @@ async function main() {
     const large = body(profile({ padding: 'x'.repeat(MAX_CONFIG_BYTES) }));
     refused(large, 'too_large:profile');
     // Multi-byte text counts in UTF-8 bytes, as the native bridge does.
-    refused(body(profile({ padding: '中'.repeat(Math.ceil(MAX_CONFIG_BYTES / 3)) })), 'too_large:profile');
+    refused(body(profile({ padding: '中'.repeat(Math.ceil(MAX_CONFIG_BYTES / 3)) })), 'too_large:profile'); // rejects: frame limits counted in UTF-16 units
   }
   assert.deepEqual(checkProfile(body(profile())), { ok: true, code: '', notes: [] });
   assert.deepEqual(checkProfile('{}'), { ok: false, code: 'missing:dns.servers', notes: [] });
@@ -180,7 +181,7 @@ async function main() {
   {
     const plan = deriveSingBox(body(profile())).plan;
     const without = (address) => ({ ...plan, routes: plan.routes.filter(r => r.address !== address) });
-    assert.throws(() => contract.checkTunnelPlan(without('::')), /routes_default/);
+    assert.throws(() => contract.checkTunnelPlan(without('::')), /routes_default/); // rejects: plan check without the default routes
     assert.throws(() => contract.checkTunnelPlan(without('0.0.0.0')), /routes_default/);
     assert.throws(() => contract.checkTunnelPlan({ ...plan, dnsServers: [] }), /dns/);
     assert.throws(() => contract.checkTunnelPlan({ ...plan, dnsServers: ['dns.example'] }), /dns/);
@@ -188,10 +189,10 @@ async function main() {
     for (const apps of [undefined, { mode: 'all', bundles: ['com.example.a'] }, { mode: 'only', bundles: [] },
       { mode: 'except', bundles: ['bad'] }, { mode: 'both', bundles: ['com.example.a'] },
       { mode: 'except', bundles: ['com.example.a', 'com.example.a'] }]) {
-      assert.throws(() => contract.checkTunnelPlan({ ...plan, apps }), /apps/, JSON.stringify(apps));
+      assert.throws(() => contract.checkTunnelPlan({ ...plan, apps }), /apps/, JSON.stringify(apps)); // rejects: plan check accepts any app policy
     }
     // N2: malformed entries are refused with the plan's own code, never a TypeError.
-    assert.throws(() => contract.checkTunnelPlan({ ...plan, apps: { mode: 'except', bundles: [null] } }), /invalid_tunnel_plan:apps/);
+    assert.throws(() => contract.checkTunnelPlan({ ...plan, apps: { mode: 'except', bundles: [null] } }), /invalid_tunnel_plan:apps/); // rejects: plan check crashes on malformed bundles
     assert.throws(() => contract.checkTunnelPlan({ ...plan, routes: [null, ...plan.routes] }), /invalid_tunnel_plan:routes/);
     assert.throws(() => contract.checkTunnelPlan({ ...plan, dnsServers: [null] }), /invalid_tunnel_plan:dns/);
     for (const good of ['com.example.app', 'com.huawei.hmos.files', 'a_b.c12']) assert.ok(contract.isBundleName(good), good);
@@ -215,7 +216,7 @@ async function main() {
     const plan = deriveSingBox(body(profile())).plan;
     const config = toVpnConfig(plan);
     assert.equal(config.isIPv4Accepted, true);
-    assert.equal(config.isIPv6Accepted, true);
+    assert.equal(config.isIPv6Accepted, true); // rejects: IPv6 not claimed
     assert.equal(config.isBlocking, false);
     assert.equal(config.trustedApplications, undefined);
     assert.equal(config.blockedApplications, undefined);
@@ -227,7 +228,7 @@ async function main() {
     for (const route of config.routes) {
       const v4 = route.destination.address.family === 1;
       assert.equal(route.interface, 'vpn-tun');
-      assert.deepEqual(route.gateway, v4 ? { address: '0.0.0.0', family: 1 } : { address: 'fe80::', family: 2 });
+      assert.deepEqual(route.gateway, v4 ? { address: '0.0.0.0', family: 1 } : { address: 'fe80::', family: 2 }); // rejects: IPv6 routes via '::'
       assert.equal(route.hasGateway, false);
       assert.equal(route.isDefaultRoute, route.destination.prefixLength === 0);
     }
@@ -237,7 +238,7 @@ async function main() {
     assert.deepEqual(trusted.trustedApplications, ['com.example.a']);
     assert.equal(trusted.blockedApplications, undefined);
     const blocked = toVpnConfig({ ...plan, apps: { mode: 'except', bundles: ['com.example.a', 'com.example.b'] } });
-    assert.deepEqual(blocked.blockedApplications, ['com.example.a', 'com.example.b']);
+    assert.deepEqual(blocked.blockedApplications, ['com.example.a', 'com.example.b']); // rejects: excluded apps mapped to the trusted list
     assert.equal(blocked.trustedApplications, undefined);
     assert.throws(() => toVpnConfig({ ...plan, apps: { mode: 'except', bundles: [] } }), /apps/);
   }
@@ -294,7 +295,8 @@ async function main() {
     const token = { cancelled: false, whenCancelled: new Promise(() => {}) };
     f.source.readBody = async () => { token.cancelled = true; return body(profile()); };
     await assert.rejects(f.preparation.prepare(ref, token), /cancelled/);
-    assert.equal(f.plans.length, 0); assert.equal(f.preparation.failureReason(), '');
+    assert.equal(f.plans.length, 0);
+    assert.equal(f.preparation.failureReason(), ''); // rejects: cancellation reported as failure
   }
   {
     const f = preparationFixture();
@@ -311,16 +313,16 @@ async function main() {
     assert.equal(f.preparation.failureReason(), 'core_start_failed');
   }
   // N2: unknown user keys in refused sections never echo into diagnostic codes.
-  refused(profile({ inbounds: [{ type: 'tun', my_custom_secret_key: 1 }] }), 'unsupported:inbounds[0].unknown_field');
-  refused(profile({ experimental: { my_custom_secret_key: {} } }), 'unsupported:experimental.unknown_field');
+  refused(profile({ inbounds: [{ type: 'tun', my_custom_secret_key: 1 }] }), 'unsupported:inbounds[0].unknown_field'); // rejects: unknown tun key echoed in diagnostic
+  refused(profile({ experimental: { my_custom_secret_key: {} } }), 'unsupported:experimental.unknown_field'); // rejects: unknown experimental key echoed in diagnostic
   refused(profile({ experimental: { cache_file: { enabled: true, my_custom_secret_key: 1 } } }),
     'unsupported:experimental.cache_file.unknown_field');
   refused(profile({ log: { level: 'info', my_custom_secret_key: true } }), 'unsupported:log.unknown_field');
   assert.equal(checkProfile(body(profile({ inbounds: [{ type: 'tun', secret_token_key: 1 }] }))).code,
     'unsupported:inbounds[0].unknown_field');
   // B2: checkPaths and checkDial never echo arbitrary user/response keys into diagnostics.
-  refused(profile({ secret_token_path: '/etc/passwd' }), 'unsupported_path:$.unknown_path');
-  refused(profile({ 'Authorization-SECRET': { certificate_path: '/etc/ca.pem' } }),
+  refused(profile({ secret_token_path: '/etc/passwd' }), 'unsupported_path:$.unknown_path'); // rejects: unknown path leaf key echoed in diagnostic
+  refused(profile({ 'Authorization-SECRET': { certificate_path: '/etc/ca.pem' } }), // rejects: unknown structural key echoed in diagnostic
     'unsupported_path:$.unknown_field.certificate_path');
   refused(profile({ outbounds: [{ ...outbound, transport: { headers: { 'X-Secret': { output: '/tmp/x' } } } }] }),
     'unsupported_path:$.outbounds[0].transport.headers.unknown_field.output');
@@ -357,11 +359,11 @@ async function main() {
     const globalRes = deriveSingBox(multiRuleProfile, { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: '' });
     const globalCfg = JSON.parse(globalRes.config);
     assert.equal(globalCfg.route.final, 'proxy');
-    assert.equal(globalCfg.dns.strategy, 'ipv4_only');
+    assert.equal(globalCfg.dns.strategy, 'ipv4_only'); // rejects: dns strategy skips setting dns.strategy
     assert.ok(globalRes.notes.includes('overridden:dns.strategy'));
     assert.ok(globalRes.notes.includes('policy:routing_mode=global'));
     assert.ok(globalRes.notes.includes('policy:dns_strategy=ipv4_only'));
-    assert.equal(globalCfg.route.rules.length, 4); // hijack-dns + reject + block + protocol:dns
+    assert.equal(globalCfg.route.rules.length, 4); // hijack-dns + reject + block + protocol:dns // rejects: global mode drops safety deny rules
     assert.ok(!globalCfg.route.rules.some(r => Array.isArray(r.domain) && r.domain[0] === 'cn.example'));
 
     // Explicit globalOutbound selects backup.
@@ -379,7 +381,7 @@ async function main() {
     const directCfg = JSON.parse(directRes.config);
     assert.equal(directCfg.route.final, 'direct');
     assert.equal(directCfg.dns.strategy, 'prefer_ipv6');
-    assert.equal(directCfg.route.rules.length, 4);
+    assert.equal(directCfg.route.rules.length, 4); // rejects: direct mode drops safety deny rules
     assert.equal(directCfg.route.auto_detect_interface, true);
 
     // Direct-only profile refuses global mode cleanly without fabricating groups.
@@ -399,7 +401,7 @@ async function main() {
       dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
       outbounds: [outbound, { type: 'vless', tag: 'backup', server: '192.0.2.11', server_port: 443, uuid: 'placeholder-2' }]
     });
-    assert.throws(() => deriveSingBox(ambiguous, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' }),
+    assert.throws(() => deriveSingBox(ambiguous, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' }), // rejects: global mode guesses ambiguous proxy outbound
       e => e instanceof DerivationError && e.code === 'unsupported:policy.global_ambiguous');
     const ambCaps = analyzeSingBoxRouting(ambiguous);
     assert.equal(ambCaps.globalSupported, true);
@@ -420,9 +422,9 @@ async function main() {
     // ProfilePreparation forwards policy to deriveSingBox.
     const f = preparationFixture(multiRuleProfile);
     await f.preparation.prepare(ref, live, { routingMode: 'direct', dnsStrategy: 'ipv6_only', globalOutbound: '' });
-    assert.ok(f.preparation.notes().includes('policy:routing_mode=direct'));
+    assert.ok(f.preparation.notes().includes('policy:routing_mode=direct')); // rejects: preparation drops session policy
     assert.ok(f.preparation.notes().includes('policy:dns_strategy=ipv6_only'));
   }
   console.log('PASS: profile derivation, platform mapping and preparation with fakes; core start NOT RUN here');
 }
-main().catch(error => { console.error(error); process.exit(1); });
+main().catch(require('../mutation_failure.cjs'));
