@@ -45,7 +45,10 @@ def main():
     parser.add_argument("--bootstrap-root", required=True, type=Path, help="host Go GOROOT (Go 1.24.6 or later)")
     parser.add_argument("--work-dir", required=True, type=Path, help="new directory outside the inputs; never reused")
     parser.add_argument("--expect-sha256", help="fail unless libppsingbox.so has this SHA-256")
+    parser.add_argument("--jobs", type=int, default=4, help="Go build parallelism (GOMAXPROCS and -p; default: 4)")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be >= 1")
     go_source, box_source, sdk, bootstrap, work = (
         path.expanduser().resolve() for path in
         (args.go_source, args.box_source, args.native_sdk, args.bootstrap_root, args.work_dir))
@@ -74,7 +77,7 @@ def main():
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("GO", "CGO_")) and key not in ("CC", "CXX", "CFLAGS", "CXXFLAGS", "LDFLAGS", "SDKROOT")}
     env.update(GOTOOLCHAIN="local", GOENV="off", GOWORK="off", GOPROXY="off", GOSUMDB="off",
-               GOMAXPROCS="4", GOCACHE=str(work / "cache"), GOTMPDIR=str(work / "tmp"),
+               GOMAXPROCS=str(args.jobs), GOCACHE=str(work / "cache"), GOTMPDIR=str(work / "tmp"),
                TMPDIR=str(work / "tmp"), GOPATH=str(work / "gopath"), GOROOT_BOOTSTRAP=str(bootstrap))
 
     def run(name, command, cwd=work, extra=None):
@@ -120,7 +123,7 @@ def main():
     run("download", [go, "mod", "download"], cwd=work / "box", extra=target | fetch)
     run("verify", [go, "mod", "verify"], cwd=work / "box", extra=target)
     library = work / "artifacts/libppsingbox.so"
-    run("c-shared", [go, "build", "-p=4", "-trimpath", "-mod=readonly", "-buildmode=c-shared", f"-tags={TAGS}",
+    run("c-shared", [go, "build", f"-p={args.jobs}", "-trimpath", "-mod=readonly", "-buildmode=c-shared", f"-tags={TAGS}",
                      f"-ldflags={LDFLAGS}", "-o", library, work / "wrapper/main.go", work / "wrapper/session_owner.go"],
         cwd=work / "box", extra=target)
 
