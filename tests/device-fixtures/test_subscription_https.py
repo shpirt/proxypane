@@ -52,8 +52,9 @@ class Endpoint(unittest.TestCase):
                         status, data = fetch()
                         self.assertEqual(status, 200)
                         synthetic = json.loads(data)
-                        self.assertEqual(synthetic, {'route': {'final': 'fixture-' + rev},
-                                                     'outbounds': [{'type': 'direct', 'tag': 'fixture-' + rev}]})
+                        self.assertEqual(synthetic['route']['final'], 'fixture-' + rev)
+                        self.assertEqual(synthetic['outbounds'], [{'type': 'direct', 'tag': 'fixture-' + rev}])
+                        self.assertEqual([s['server'] for s in synthetic['dns']['servers']], ['192.0.2.53'])
                     state.write_text('bad')
                     status, data = fetch()
                     self.assertEqual(status, 200)

@@ -15,7 +15,8 @@ def revision_payload(revision):
     if revision not in ('r1', 'r2'):
         raise ValueError('invalid revision')
     tag = 'fixture-' + revision
-    config = {'outbounds': [{'type': 'direct', 'tag': tag}], 'route': {'final': tag}}
+    config = {'dns': {'servers': [{'type': 'udp', 'tag': 'fixture-dns', 'server': '192.0.2.53'}]},
+              'outbounds': [{'type': 'direct', 'tag': tag}], 'route': {'final': tag}}
     return json.dumps(config, separators=(',', ':')).encode('ascii')
 
 
