@@ -151,6 +151,16 @@ func validateProbeURL(raw string) (string, bool) {
 	return raw, true
 }
 
+func groupSelectedTag(grp adapter.OutboundGroup) string {
+	if selected := grp.Selected("tcp"); selected != nil {
+		return selected.Tag()
+	}
+	if selected := grp.Selected("udp"); selected != nil {
+		return selected.Tag()
+	}
+	return ""
+}
+
 func resolveProbeTarget(om adapter.OutboundManager, tag string) (adapter.Outbound, string, bool) {
 	visited := make(map[string]bool, 8)
 	cur := tag
@@ -164,7 +174,7 @@ func resolveProbeTarget(om adapter.OutboundManager, tag string) (adapter.Outboun
 			return nil, "", false
 		}
 		if grp, isGroup := out.(adapter.OutboundGroup); isGroup {
-			next := grp.Now()
+			next := groupSelectedTag(grp)
 			if next == "" {
 				return nil, "", false
 			}
@@ -311,7 +321,7 @@ func PpBoxListGroups(offset C.int32_t, limit C.int32_t, outBuf *C.char, outLen C
 					hist := rb.history.LoadURLTestHistory(tag)
 					if hist == nil && mOut != nil {
 						if subGrp, isSub := mOut.(adapter.OutboundGroup); isSub {
-							if nowTag := subGrp.Now(); nowTag != "" {
+							if nowTag := groupSelectedTag(subGrp); nowTag != "" {
 								hist = rb.history.LoadURLTestHistory(nowTag)
 							}
 						}
@@ -331,7 +341,7 @@ func PpBoxListGroups(offset C.int32_t, limit C.int32_t, outBuf *C.char, outLen C
 				ID:         grp.Tag(),
 				Type:       grp.Type(),
 				Selectable: selectable,
-				Selected:   grp.Now(),
+				Selected:   groupSelectedTag(grp),
 				Members:    members,
 			})
 		}
@@ -674,7 +684,7 @@ func (p *platformInterface) UnderNetworkExtension() bool              { return f
 func (p *platformInterface) NetworkExtensionIncludeAllNetworks() bool { return false }
 func (p *platformInterface) ClearDNSCache()                           {}
 func (p *platformInterface) RequestPermissionForWIFIState() error     { return nil }
-func (p *platformInterface) ReadWIFIState() adapter.WIFIState         { return adapter.WIFIState{} }
+func (p *platformInterface) ReadWIFIState(context.Context) adapter.WIFIState { return adapter.WIFIState{} }
 func (p *platformInterface) UsePlatformConnectionOwnerFinder() bool   { return false }
 func (p *platformInterface) FindConnectionOwner(*adapter.FindConnectionOwnerRequest) (*adapter.ConnectionOwner, error) {
 	return nil, os.ErrInvalid

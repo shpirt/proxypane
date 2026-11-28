@@ -4,7 +4,7 @@
 
 验收基线：[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)依据提交 `4da913b` 的证据；各证据记录其实际源码与产物摘要，后续代码修改不继承其结论。
 
-已证实事实：平台与控制 IPC 见[平台事实索引](research/platform-feasibility.md#已证实事实索引m1)，sing-box 与工具链见[内核事实索引](research/core-feasibility.md#已证实事实索引m1)。已接受的限制：后台时系统可单独终止 Extension（平台缺陷，不做保活）；OHOS Go 工具链已由临时分支切换至官方 `openharmony-sig/ohos_golang_go` `release-branch.go1.26`（`d7907da0`，`go1.26.7`，[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)、[升级证据](evidence/2026-11-28-ohos-go-126-upgrade.md)）。
+已证实事实：平台与控制 IPC 见[平台事实索引](research/platform-feasibility.md#已证实事实索引m1)，sing-box 与工具链见[内核事实索引](research/core-feasibility.md#已证实事实索引m1)。已接受的限制：后台时系统可单独终止 Extension（平台缺陷，不做保活）；OHOS Go 工具链已切换至官方 `openharmony-sig/ohos_golang_go` `release-branch.go1.26`（`d7907da0`，`go1.26.7`，[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)、[工具链证据](evidence/2026-11-28-ohos-go-126-upgrade.md)），`sing-box` 已升级至 `v1.14.6`（`a713aee3`，[内核升级证据](evidence/2026-11-28-sing-box-1146-upgrade.md)）。
 
 ## 当前任务
 
@@ -28,4 +28,4 @@
 - **配置持久化与敏感数据边界**：见 M2-003；已接入正式应用。
 - **公开发布（M5）**：候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料。
 
-下一步第一项动作：完成 M3-003 独立复核与合入后，分两个独立分支升级 OHOS Go 工具链与 sing-box 稳定版，并在具备可控 HTTPS JSON 端点、蜂窝与 IPv6 网络及手机设备时补测剩余 `NOT RUN` 项。
+下一步第一项动作：在具备可控 HTTPS JSON 端点、蜂窝与 IPv6 网络及手机设备时补测剩余 `NOT RUN` 项，并推进 M3 后续工作。

@@ -20,8 +20,8 @@ export interface ProfileCheck {
 export const CORE_ID = 'sing-box';
 export const CORE_FAMILY = SING_BOX_FAMILY;
 export const CORE_DIALECT = SING_BOX_DIALECT;
-export const CORE_VERSION = 'v1.14.0-beta.17';
-export const CORE_REVISION = 'c82b9b8dc92e1495968a1e0835644e4ad6fc303b';
+export const CORE_VERSION = 'v1.14.6';
+export const CORE_REVISION = 'a713aee3058f97f3facc98e85244a3e73c82dca1';
 export const CORE_ABI = 'pp-box-2';
 
 interface RawBridgeCoreInfo {
