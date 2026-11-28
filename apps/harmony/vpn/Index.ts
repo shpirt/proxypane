@@ -7,8 +7,10 @@ export {
   TrafficCounters, TrafficSampler
 } from './ExtensionHost';
 export { CoreDirectories, ProfilePreparation, ProfileSource, TunnelFactory } from './ProfilePreparation';
-export { DerivationError, deriveSingBox, MAX_CONFIG_BYTES, SingBoxDerivation, singBoxTunnelPlan } from './SingBoxProfile';
 export {
-  buildCoreDescriptor, checkProfile, CORE_ABI, CORE_DIALECT, CORE_FAMILY, CORE_ID, CORE_REVISION, CORE_VERSION,
-  ProfileCheck
+  analyzeSingBoxRouting, DerivationError, deriveSingBox, MAX_CONFIG_BYTES, SingBoxDerivation, singBoxTunnelPlan
+} from './SingBoxProfile';
+export {
+  analyzeProfileRouting, buildCoreDescriptor, checkProfile, CORE_ABI, CORE_DIALECT, CORE_FAMILY, CORE_ID,
+  CORE_REVISION, CORE_VERSION, ProfileCheck
 } from './CoreSelection';

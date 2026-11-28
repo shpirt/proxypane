@@ -1,4 +1,5 @@
 import { Cancellation } from './Session';
+import { SessionPolicy } from './RoutingPolicy';
 
 /** A bridge-owned socket duplicate, not the dialer's fd. The caller retains it until settlement. */
 export interface SocketProtector {
@@ -38,5 +39,5 @@ export interface SessionPreparation {
   /** Resolve and validate an immutable profile. No VPN, core, sockets, listeners or timers may
    * be acquired here; all acquisitions start through the returned resource owners.
    */
-  prepare(profileRef: string, cancellation: Cancellation): Promise<PreparedSession>;
+  prepare(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<PreparedSession>;
 }

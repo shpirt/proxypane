@@ -1,4 +1,4 @@
-import { Cancellation, PreparedSession, SessionDriver, SessionPreparation, SocketProtector } from '@proxypane/contract';
+import { Cancellation, PreparedSession, SessionDriver, SessionPolicy, SessionPreparation, SocketProtector } from '@proxypane/contract';
 
 class Attempt {
   closing: boolean = false;
@@ -25,14 +25,14 @@ export class ResourceSessionDriver implements SessionDriver {
 
   constructor(private readonly preparation: SessionPreparation) {}
 
-  async start(profileRef: string, cancellation: Cancellation): Promise<void> {
+  async start(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<void> {
     if (this.acquiring || this.attempt !== undefined || this.releasing !== undefined) {
       throw new Error('resources_busy');
     }
     this.acquiring = true;
     try {
       this.checkCancellation(cancellation);
-      const resources = await this.preparation.prepare(profileRef, cancellation);
+      const resources = await this.preparation.prepare(profileRef, cancellation, policy);
       const attempt = new Attempt(resources, cancellation);
       this.attempt = attempt; // Retain the owners even if cancellation arrived during preparation.
       this.checkCancellation(cancellation);

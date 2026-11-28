@@ -495,6 +495,10 @@ async function main() {
     endpoint.frame(2, request(1, 'hello'));
     endpoint.frame(2, request(2, 'groups', { groups: { offset: 0, limit: 33 } }));
     assert.equal(endpoint.last(2).error, 'invalid_request');
+    endpoint.connect(5);
+    endpoint.frame(5, request(1, 'hello'));
+    endpoint.frame(5, request(2, 'start', { start: { op: OP, profileRef: REF, policy: { routingMode: 'bad', dnsStrategy: 'profile', globalOutbound: '' } } }));
+    assert.equal(endpoint.last(5).error, 'invalid_request');
     endpoint.connect(3);
     endpoint.frame(3, request(1, 'hello'));
     endpoint.frame(3, request(2, 'probe', { probe: { nodeIds: ['direct-a'], timeoutMs: 5000, url: 'http://example.com' } }));

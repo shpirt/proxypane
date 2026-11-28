@@ -28,10 +28,10 @@ function main() {
     assert.equal(desc.bridgeAbiVersion, singBoxEntry.build.abi);
     assert.equal(desc.linked, true);
     assert.equal(desc.capabilities.length, contract.ALL_CAPABILITY_KEYS.length);
-    for (const key of ['tunFd', 'egressBypass', 'tcp', 'udp', 'traffic', 'groups', 'nodeSelection', 'probe']) {
+    for (const key of ['tunFd', 'egressBypass', 'tcp', 'udp', 'traffic', 'groups', 'nodeSelection', 'probe', 'routingModes', 'dnsPolicy']) {
       assert.equal(contract.isControlEnabled(desc, key), true, key);
     }
-    for (const key of ['ipv6', 'networkChange', 'dnsPolicy', 'routingModes']) {
+    for (const key of ['ipv6', 'networkChange']) {
       assert.equal(contract.isControlEnabled(desc, key), false, key);
     }
     assert.equal(contract.capabilityOf(desc, 'ipv6').support, 'unverified');
@@ -131,17 +131,27 @@ function main() {
   assert.equal(contract.describeUserError('store_invalid_argument'), contract.describeUserError('invalid_argument'));
   const unknown = contract.describeUserError('secret-token-xyz-123');
   assert.ok(unknown.length > 0 && !unknown.includes('secret-token-xyz-123'));
-  for (const code of ['not_running', 'group_not_found', 'group_not_selectable', 'node_not_found', 'probe_busy', 'cancelled', 'unsupported']) {
+  for (const code of [
+    'not_running', 'group_not_found', 'group_not_selectable', 'node_not_found', 'probe_busy', 'cancelled',
+    'unsupported', 'policy_global_no_proxy', 'policy_global_ambiguous', 'policy_global_outbound', 'invalid_policy'
+  ]) {
     assert.notEqual(contract.describeUserError(code), unknown, code);
   }
 
-  // 7. formatProbeDelay
+  // 7. formatProbeDelay & RoutingPolicy helpers
   assert.equal(contract.formatProbeDelay(42), '42 ms');
   assert.equal(contract.formatProbeDelay(null), '未测速');
   assert.equal(contract.formatProbeDelay(null, 'timeout'), '超时');
   assert.equal(contract.formatProbeDelay(null, 'unsupported_outbound'), '不可测');
   assert.equal(contract.formatProbeDelay(null, 'cancelled'), '已取消');
   assert.equal(contract.formatProbeDelay(null, 'probe_failed'), '失败');
+  assert.equal(contract.formatRoutingModeLabel('rule'), '规则');
+  assert.equal(contract.formatRoutingModeLabel('global'), '全局');
+  assert.equal(contract.formatRoutingModeLabel('direct'), '直连');
+  assert.equal(contract.formatDnsStrategyLabel('ipv4_only'), '仅 IPv4');
+  assert.equal(contract.validSessionPolicy({ routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: 'proxy' }), true);
+  assert.equal(contract.validSessionPolicy({ routingMode: 'invalid', dnsStrategy: 'profile', globalOutbound: '' }), false);
+  assert.equal(contract.validSessionPolicy({ routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: 'bad\n' }), false);
 
   console.log('PASS: ui contract, capability gating, and formatting tests');
 }

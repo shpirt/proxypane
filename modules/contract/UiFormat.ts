@@ -1,5 +1,6 @@
 import { ServiceSnapshot } from './ControlProtocol';
 import { ConnectionStatus } from './ControlSessionClient';
+import { DnsStrategy, RoutingMode } from './RoutingPolicy';
 
 const UINT64_DECIMAL = /^(0|[1-9][0-9]{0,19})$/;
 const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -211,7 +212,49 @@ export function describeUserError(code: string): string {
   if (trimmed === 'unsupported') {
     return '当前内核不支持该能力';
   }
+  if (trimmed === 'policy_global_no_proxy' || trimmed === 'unsupported:policy.global_no_proxy' ||
+    trimmed === 'profile_unsupported:policy.global_no_proxy') {
+    return '当前配置未定义代理出站，无法使用全局模式';
+  }
+  if (trimmed === 'policy_global_ambiguous' || trimmed === 'unsupported:policy.global_ambiguous' ||
+    trimmed === 'profile_unsupported:policy.global_ambiguous') {
+    return '当前配置存在多个代理出站且未指定默认出口，请先明确选择全局出站';
+  }
+  if (trimmed === 'policy_global_outbound' || trimmed === 'unsupported:policy.global_outbound' ||
+    trimmed === 'profile_unsupported:policy.global_outbound') {
+    return '所选全局出站不可用或不属于代理出站';
+  }
+  if (trimmed === 'invalid_policy' || trimmed === 'invalid:policy' ||
+    trimmed === 'profile_invalid:policy') {
+    return '路由或 DNS 策略参数无效';
+  }
   return '操作未能完成，请查看脱敏诊断日志';
+}
+
+export function formatRoutingModeLabel(mode: RoutingMode): string {
+  if (mode === 'global') {
+    return '全局';
+  }
+  if (mode === 'direct') {
+    return '直连';
+  }
+  return '规则';
+}
+
+export function formatDnsStrategyLabel(strategy: DnsStrategy): string {
+  if (strategy === 'ipv4_only') {
+    return '仅 IPv4';
+  }
+  if (strategy === 'prefer_ipv4') {
+    return '优先 IPv4';
+  }
+  if (strategy === 'prefer_ipv6') {
+    return '优先 IPv6';
+  }
+  if (strategy === 'ipv6_only') {
+    return '仅 IPv6';
+  }
+  return '跟随配置';
 }
 
 export function formatProbeDelay(delayMs: number | null, errorCode?: string): string {

@@ -1,7 +1,7 @@
 import {
   CONTROL_PROTOCOL, ControlEvent, ControlRequest, ControlResponse, diagnosticCode, GroupsArgs, GroupsPage,
   idleSession, LogPage, MAX_RESPONSE_BYTES, parseRequest, ProbeArgs, ProbePage, SelectNodeArgs, ServicePhase,
-  ServiceSnapshot, SubscribeArgs, TrafficSnapshot, utf8Length
+  ServiceSnapshot, SessionPolicy, SubscribeArgs, TrafficSnapshot, utf8Length
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
 
@@ -235,7 +235,7 @@ export class ExtensionHost {
       response.snapshot = this.snapshot();
       this.send(client, response);
     } else if (request.m === 'start' && request.start !== undefined) {
-      this.send(client, this.start(request.id, request.start.op, request.start.profileRef));
+      this.send(client, this.start(request.id, request.start.op, request.start.profileRef, request.start.policy));
     } else if (request.m === 'stop') {
       this.track(this.stop(client, request.id));
     } else if (request.m === 'subscribe' && request.subscribe !== undefined) {
@@ -380,7 +380,7 @@ export class ExtensionHost {
     }
   }
 
-  private start(id: number, op: string, profileRef: string): ControlResponse {
+  private start(id: number, op: string, profileRef: string, policy?: SessionPolicy): ControlResponse {
     if (this.phase === 'ending' && this.session === undefined) {
       const ending = this.reply(id, false, 'ending');
       ending.snapshot = this.snapshot();
@@ -399,7 +399,7 @@ export class ExtensionHost {
           this.session.setObserver(() => this.onSessionStateChange());
         }
       }
-      this.session.start(op, profileRef);
+      this.session.start(op, profileRef, policy);
       response = this.reply(id, true);
     } catch (error) {
       // One session per process: another op is refused, including after a clean stop.
