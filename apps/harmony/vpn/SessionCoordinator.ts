@@ -1,4 +1,4 @@
-import { Cancellation, SessionDriver, SessionError, SessionSnapshot, SessionState } from '@proxypane/contract';
+import { Cancellation, SessionDriver, SessionError, SessionPolicy, SessionSnapshot, SessionState } from '@proxypane/contract';
 
 class Operation implements Cancellation {
   cancelled: boolean = false;
@@ -82,7 +82,7 @@ export class SessionCoordinator {
    * profileRef is an opaque private-storage key (the store's `<id>:r<rev>`), never a path or
    * configuration body.
    */
-  start(operationId: string, profileRef: string): SessionSnapshot {
+  start(operationId: string, profileRef: string, policy?: SessionPolicy): SessionSnapshot {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(operationId) ||
         !/^[A-Za-z0-9_:-]{1,128}$/.test(profileRef)) {
       throw new Error('invalid_start');
@@ -108,7 +108,7 @@ export class SessionCoordinator {
     this.starting = Promise.resolve().then(async (): Promise<void> => {
       try {
         if (!operation.cancelled) {
-          await this.driver.start(profileRef, operation);
+          await this.driver.start(profileRef, operation, policy);
         }
         if (!operation.cancelled) {
           this.state = 'Connected';

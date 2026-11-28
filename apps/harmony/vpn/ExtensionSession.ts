@@ -1,4 +1,4 @@
-import { Cancellation, SessionDriver, SessionSnapshot } from '@proxypane/contract';
+import { Cancellation, SessionDriver, SessionPolicy, SessionSnapshot } from '@proxypane/contract';
 import { SessionCoordinator } from './SessionCoordinator';
 
 /** Ends the VPN Extension that hosts the session; see HarmonyExtensionExit.ets. */
@@ -11,8 +11,8 @@ export type ExtensionExitState = 'running' | 'requested' | 'failed';
 class ReleaseObserver implements SessionDriver {
   constructor(private readonly inner: SessionDriver, private readonly settled: () => void) {}
 
-  start(profileRef: string, cancellation: Cancellation): Promise<void> {
-    return this.inner.start(profileRef, cancellation);
+  start(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<void> {
+    return this.inner.start(profileRef, cancellation, policy);
   }
 
   async release(): Promise<void> {
@@ -42,11 +42,11 @@ export class ExtensionSession {
       startTimeoutMs, stopTimeoutMs);
   }
 
-  start(operationId: string, profileRef: string): SessionSnapshot {
+  start(operationId: string, profileRef: string, policy?: SessionPolicy): SessionSnapshot {
     if (this.operationId !== undefined && this.operationId !== operationId) {
       throw new Error('process_session_used');
     }
-    const snapshot = this.coordinator.start(operationId, profileRef);
+    const snapshot = this.coordinator.start(operationId, profileRef, policy);
     this.operationId = operationId;
     return snapshot;
   }

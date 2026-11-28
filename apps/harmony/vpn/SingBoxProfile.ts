@@ -1,4 +1,7 @@
-import { AppPolicy, checkTunnelPlan, isBundleName, MAX_APP_BUNDLES, TunnelPlan, utf8Length } from '@proxypane/contract';
+import {
+  AppPolicy, checkTunnelPlan, DEFAULT_SESSION_POLICY, isBundleName, MAX_APP_BUNDLES,
+  ProfileRoutingCapabilities, SessionPolicy, TunnelPlan, utf8Length, validSessionPolicy
+} from '@proxypane/contract';
 
 /** sing-box profile derivation (docs/architecture.md, CoreAdapter start and TunnelPlan).
  * A profile is a sing-box JSON configuration. Derivation runs without network access and yields
@@ -295,7 +298,128 @@ function checkDns(root: JsonObject): void {
   });
 }
 
-function deriveRoute(root: JsonObject, tunTag: string, notes: string[]): void {
+const NON_PROXY_TYPES = ['direct', 'block', 'dns'];
+
+function collectOutboundClasses(root: JsonObject): {
+  blockTags: Set<string>;
+  directTags: string[];
+  globalCandidates: string[];
+  allTags: Set<string>;
+} {
+  const blockTags = new Set<string>();
+  const directTags: string[] = [];
+  const globalCandidates: string[] = [];
+  const allTags = new Set<string>();
+  const inspect = (items: Json[]): void => {
+    items.forEach((item: Json) => {
+      if (!isObject(item)) {
+        return;
+      }
+      const tag = item['tag'];
+      const type = item['type'];
+      if (typeof tag !== 'string' || tag.length === 0) {
+        return;
+      }
+      allTags.add(tag);
+      if (type === 'block') {
+        blockTags.add(tag);
+      } else if (type === 'direct') {
+        if (directTags.indexOf(tag) < 0) {
+          directTags.push(tag);
+        }
+      } else if (typeof type === 'string' && type.length > 0 && NON_PROXY_TYPES.indexOf(type) < 0) {
+        if (globalCandidates.indexOf(tag) < 0) {
+          globalCandidates.push(tag);
+        }
+      }
+    });
+  };
+  inspect(arrayAt(root, 'outbounds', 'outbounds'));
+  inspect(arrayAt(root, 'endpoints', 'endpoints'));
+  return { blockTags: blockTags, directTags: directTags, globalCandidates: globalCandidates, allTags: allTags };
+}
+
+function isPreservedRule(rule: Json, blockTags: Set<string>): boolean {
+  if (!isObject(rule)) {
+    return false;
+  }
+  const action = rule['action'];
+  if (action === 'hijack-dns' || action === 'reject' || action === 'sniff' || action === 'resolve') {
+    return true;
+  }
+  const outbound = rule['outbound'];
+  if (typeof outbound === 'string' && blockTags.has(outbound)) {
+    return true;
+  }
+  const protocol = rule['protocol'];
+  if (protocol === 'dns' || (Array.isArray(protocol) && protocol.indexOf('dns') >= 0)) {
+    return true;
+  }
+  const port = rule['port'];
+  if (port === 53 || (Array.isArray(port) && port.length === 1 && port[0] === 53)) {
+    return true;
+  }
+  return false;
+}
+
+function resolveGlobalOutbound(route: JsonObject, globalCandidates: string[], requested: string): string {
+  if (requested.length > 0) {
+    if (globalCandidates.indexOf(requested) < 0) {
+      throw new DerivationError('unsupported:policy.global_outbound');
+    }
+    return requested;
+  }
+  const routeFinal = route['final'];
+  if (typeof routeFinal === 'string' && globalCandidates.indexOf(routeFinal) >= 0) {
+    return routeFinal;
+  }
+  if (globalCandidates.length === 1) {
+    return globalCandidates[0];
+  }
+  if (globalCandidates.length === 0) {
+    throw new DerivationError('unsupported:policy.global_no_proxy');
+  }
+  throw new DerivationError('unsupported:policy.global_ambiguous');
+}
+
+function resolveDirectOutbound(root: JsonObject, directTags: string[], allTags: Set<string>,
+  notes: string[]): string {
+  if (directTags.indexOf('direct') >= 0) {
+    return 'direct';
+  }
+  if (directTags.length > 0) {
+    return directTags[0];
+  }
+  let tag = '__pp_direct';
+  let suffix = 1;
+  while (allTags.has(tag)) {
+    tag = `__pp_direct_${suffix++}`;
+  }
+  const outbounds = arrayAt(root, 'outbounds', 'outbounds').slice();
+  outbounds.push({ type: 'direct', tag: tag });
+  root['outbounds'] = outbounds;
+  notes.push('note:policy.direct_synthesized');
+  return tag;
+}
+
+function deriveDns(root: JsonObject, notes: string[], policy: SessionPolicy): void {
+  checkDns(root);
+  if (policy.dnsStrategy === 'profile') {
+    return;
+  }
+  const dns = objectAt(root, 'dns', 'dns');
+  if (dns === undefined) {
+    return;
+  }
+  if (dns['strategy'] !== undefined && dns['strategy'] !== policy.dnsStrategy) {
+    notes.push('overridden:dns.strategy');
+  }
+  dns['strategy'] = policy.dnsStrategy;
+  notes.push(`policy:dns_strategy=${policy.dnsStrategy}`);
+}
+
+function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: SessionPolicy,
+  classes: { blockTags: Set<string>; directTags: string[]; globalCandidates: string[]; allTags: Set<string> }): void {
   const route = objectAt(root, 'route', 'route') ?? {};
   ROUTE_REFUSED.forEach((key: string) => {
     if (route[key] !== undefined) {
@@ -307,12 +431,23 @@ function deriveRoute(root: JsonObject, tunTag: string, notes: string[]): void {
     throw new DerivationError('unsupported:route.auto_detect_interface');
   }
   route['auto_detect_interface'] = true;
-  const rules = arrayAt(route, 'rules', 'route.rules');
+  let rules = arrayAt(route, 'rules', 'route.rules');
+  if (policy.routingMode === 'global') {
+    const target = resolveGlobalOutbound(route, classes.globalCandidates, policy.globalOutbound);
+    rules = rules.filter((rule: Json) => isPreservedRule(rule, classes.blockTags));
+    route['final'] = target;
+    notes.push('policy:routing_mode=global');
+  } else if (policy.routingMode === 'direct') {
+    const target = resolveDirectOutbound(root, classes.directTags, classes.allTags, notes);
+    rules = rules.filter((rule: Json) => isPreservedRule(rule, classes.blockTags));
+    route['final'] = target;
+    notes.push('policy:routing_mode=direct');
+  }
   // The VPN DNS address is answered by the core; this rule precedes every profile rule.
   const hijack: JsonObject = { inbound: [tunTag], ip_cidr: [`${VPN_DNS}/32`], port: [53], action: 'hijack-dns' };
   route['rules'] = [hijack as Json].concat(rules);
   root['route'] = route;
-  if (rules.length === 0 && route['final'] === undefined) {
+  if (policy.routingMode === 'rule' && rules.length === 0 && route['final'] === undefined) {
     notes.push('default:route.final');
   }
 }
@@ -369,8 +504,56 @@ export function singBoxTunnelPlan(apps: AppPolicy = { mode: 'all', bundles: [] }
   };
 }
 
+/** Offline capability analysis for routing modes and DNS policy on one sing-box profile. */
+export function analyzeSingBoxRouting(body: string): ProfileRoutingCapabilities {
+  try {
+    deriveSingBox(body);
+    const root = JSON.parse(body) as JsonObject;
+    const classes = collectOutboundClasses(root);
+    const route = isObject(root['route']) ? (root['route'] as JsonObject) : {};
+    const routeFinal = route['final'];
+    let defaultGlobal = '';
+    if (typeof routeFinal === 'string' && classes.globalCandidates.indexOf(routeFinal) >= 0) {
+      defaultGlobal = routeFinal;
+    } else if (classes.globalCandidates.length === 1) {
+      defaultGlobal = classes.globalCandidates[0];
+    }
+    const globalSupported = classes.globalCandidates.length > 0;
+    const globalReason = !globalSupported ? 'policy_global_no_proxy' :
+      defaultGlobal.length > 0 ? 'ok' : 'policy_global_ambiguous_select_required';
+    return {
+      ruleSupported: true,
+      globalSupported: globalSupported,
+      globalReason: globalReason,
+      globalCandidates: classes.globalCandidates,
+      defaultGlobalOutbound: defaultGlobal,
+      directSupported: true,
+      directReason: 'ok',
+      dnsStrategySupported: true,
+      dnsReason: 'ok'
+    };
+  } catch (error) {
+    const code = error instanceof DerivationError ? error.code : 'invalid';
+    return {
+      ruleSupported: false,
+      globalSupported: false,
+      globalReason: code,
+      globalCandidates: [],
+      defaultGlobalOutbound: '',
+      directSupported: false,
+      directReason: code,
+      dnsStrategySupported: false,
+      dnsReason: code
+    };
+  }
+}
+
 /** Throws DerivationError for anything the platform cannot honour or the input cannot be read as. */
-export function deriveSingBox(body: string): SingBoxDerivation {
+export function deriveSingBox(body: string, policy?: SessionPolicy): SingBoxDerivation {
+  const effectivePolicy = policy ?? DEFAULT_SESSION_POLICY;
+  if (!validSessionPolicy(effectivePolicy)) {
+    throw new DerivationError('invalid:policy');
+  }
   if (utf8Length(body) > MAX_CONFIG_BYTES) {
     throw new DerivationError('too_large:profile');
   }
@@ -393,7 +576,7 @@ export function deriveSingBox(body: string): SingBoxDerivation {
   checkLog(root);
   checkExperimental(root);
   const notes: string[] = [];
-  checkDns(root);
+  deriveDns(root, notes, effectivePolicy);
   arrayAt(root, 'outbounds', 'outbounds').forEach((outbound: Json, index: number) => {
     if (!isObject(outbound)) {
       throw new DerivationError(`invalid:outbounds[${index}]`);
@@ -404,8 +587,9 @@ export function deriveSingBox(body: string): SingBoxDerivation {
       throw new DerivationError(`invalid:endpoints[${index}]`);
     }
   });
+  const classes = collectOutboundClasses(root);
   const inbound = deriveInbound(root, notes);
-  deriveRoute(root, inbound.tag, notes);
+  deriveRoute(root, inbound.tag, notes, effectivePolicy, classes);
   const config = JSON.stringify(root);
   if (utf8Length(config) > MAX_CONFIG_BYTES) {
     throw new DerivationError('too_large:config');

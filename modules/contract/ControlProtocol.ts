@@ -1,4 +1,5 @@
 import { SessionError, SessionSnapshot, SessionState } from './Session';
+import { SessionPolicy, validSessionPolicy } from './RoutingPolicy';
 import { utf8Length } from './Text';
 
 /** Control protocol v2 (ADR 0007): one JSON object per line over the app-private AF_UNIX socket
@@ -61,6 +62,8 @@ export interface StartArgs {
   op: string;
   /** Immutable profile revision reference; its exact format is checked by the profile store. */
   profileRef: string;
+  /** Optional routing & DNS policy for this session (defaults to rule + profile DNS). */
+  policy?: SessionPolicy;
 }
 
 export interface SubscribeArgs {
@@ -220,8 +223,13 @@ function validStart(value: unknown): boolean {
     return false;
   }
   const start = value as StartArgs;
-  return Object.keys(start).length === 2 && isUuid(start.op) && typeof start.profileRef === 'string' &&
-    start.profileRef.length > 0 && start.profileRef.length <= MAX_REF_LENGTH && REF.test(start.profileRef);
+  const keys = Object.keys(start);
+  if (keys.some((key: string) => key !== 'op' && key !== 'profileRef' && key !== 'policy')) {
+    return false;
+  }
+  return isUuid(start.op) && typeof start.profileRef === 'string' &&
+    start.profileRef.length > 0 && start.profileRef.length <= MAX_REF_LENGTH && REF.test(start.profileRef) &&
+    (start.policy === undefined || validSessionPolicy(start.policy));
 }
 
 function validSubscribe(value: unknown): boolean {

@@ -3,7 +3,9 @@
 const assert = require('node:assert/strict');
 const { load } = require('./resolve.cjs');
 const contract = require('@proxypane/contract');
-const { deriveSingBox, DerivationError, MAX_CONFIG_BYTES, checkProfile } = require('@proxypane/vpn');
+const {
+  analyzeSingBoxRouting, deriveSingBox, DerivationError, MAX_CONFIG_BYTES, checkProfile
+} = require('@proxypane/vpn');
 const { ProfilePreparation } = load('ProfilePreparation.js');
 const { toVpnConfig } = load('HarmonyVpnConfig.js');
 
@@ -328,6 +330,98 @@ async function main() {
     assert.equal(checked.ok, false);
     assert.equal(checked.code, 'unsupported_path:$.unknown_path');
     assert.ok(!checked.code.includes('secret_token_path'));
+  }
+
+  // M3-003: Routing modes (rule/global/direct) & DNS strategy derivation + capability analysis.
+  {
+    const multiRuleProfile = body({
+      dns: { servers: [{ type: 'udp', tag: 'bootstrap', server: '223.5.5.5' }], strategy: 'prefer_ipv4' },
+      outbounds: [
+        outbound,
+        { type: 'vless', tag: 'backup', server: '192.0.2.11', server_port: 443, uuid: 'placeholder-2' },
+        { type: 'direct', tag: 'direct' },
+        { type: 'block', tag: 'block' }
+      ],
+      route: {
+        rules: [
+          { domain: ['example.com'], action: 'reject' },
+          { domain: ['ads.example'], action: 'route', outbound: 'block' },
+          { protocol: 'dns', action: 'route', outbound: 'direct' },
+          { domain: ['cn.example'], action: 'route', outbound: 'direct' }
+        ],
+        final: 'proxy'
+      }
+    });
+
+    // Global mode preserves safety deny & DNS rules, drops business route rules, keeps final=proxy.
+    const globalRes = deriveSingBox(multiRuleProfile, { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: '' });
+    const globalCfg = JSON.parse(globalRes.config);
+    assert.equal(globalCfg.route.final, 'proxy');
+    assert.equal(globalCfg.dns.strategy, 'ipv4_only');
+    assert.ok(globalRes.notes.includes('overridden:dns.strategy'));
+    assert.ok(globalRes.notes.includes('policy:routing_mode=global'));
+    assert.ok(globalRes.notes.includes('policy:dns_strategy=ipv4_only'));
+    assert.equal(globalCfg.route.rules.length, 4); // hijack-dns + reject + block + protocol:dns
+    assert.ok(!globalCfg.route.rules.some(r => Array.isArray(r.domain) && r.domain[0] === 'cn.example'));
+
+    // Explicit globalOutbound selects backup.
+    const backupRes = deriveSingBox(multiRuleProfile, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' });
+    const backupCfg = JSON.parse(backupRes.config);
+    assert.equal(backupCfg.route.final, 'backup');
+    assert.equal(backupCfg.dns.strategy, 'prefer_ipv4');
+
+    // Invalid/non-proxy globalOutbound refused.
+    assert.throws(() => deriveSingBox(multiRuleProfile, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'direct' }),
+      e => e instanceof DerivationError && e.code === 'unsupported:policy.global_outbound');
+
+    // Direct mode routes final=direct while preserving safety deny rules.
+    const directRes = deriveSingBox(multiRuleProfile, { routingMode: 'direct', dnsStrategy: 'prefer_ipv6', globalOutbound: '' });
+    const directCfg = JSON.parse(directRes.config);
+    assert.equal(directCfg.route.final, 'direct');
+    assert.equal(directCfg.dns.strategy, 'prefer_ipv6');
+    assert.equal(directCfg.route.rules.length, 4);
+    assert.equal(directCfg.route.auto_detect_interface, true);
+
+    // Direct-only profile refuses global mode cleanly without fabricating groups.
+    const directOnly = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [{ type: 'direct', tag: 'direct' }]
+    });
+    assert.throws(() => deriveSingBox(directOnly, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' }),
+      e => e instanceof DerivationError && e.code === 'unsupported:policy.global_no_proxy');
+    const directOnlyCaps = analyzeSingBoxRouting(directOnly);
+    assert.equal(directOnlyCaps.globalSupported, false);
+    assert.equal(directOnlyCaps.globalReason, 'policy_global_no_proxy');
+    assert.equal(directOnlyCaps.directSupported, true);
+
+    // Ambiguous multi-proxy profile without route.final refuses global when globalOutbound=''.
+    const ambiguous = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [outbound, { type: 'vless', tag: 'backup', server: '192.0.2.11', server_port: 443, uuid: 'placeholder-2' }]
+    });
+    assert.throws(() => deriveSingBox(ambiguous, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' }),
+      e => e instanceof DerivationError && e.code === 'unsupported:policy.global_ambiguous');
+    const ambCaps = analyzeSingBoxRouting(ambiguous);
+    assert.equal(ambCaps.globalSupported, true);
+    assert.equal(ambCaps.defaultGlobalOutbound, '');
+    assert.deepEqual(ambCaps.globalCandidates, ['proxy', 'backup']);
+
+    // Direct mode synthesizes protected __pp_direct when no direct outbound exists.
+    const proxyOnly = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [outbound]
+    });
+    const synthDirect = deriveSingBox(proxyOnly, { routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: '' });
+    const synthCfg = JSON.parse(synthDirect.config);
+    assert.equal(synthCfg.route.final, '__pp_direct');
+    assert.ok(synthCfg.outbounds.some(o => o.type === 'direct' && o.tag === '__pp_direct'));
+    assert.ok(synthDirect.notes.includes('note:policy.direct_synthesized'));
+
+    // ProfilePreparation forwards policy to deriveSingBox.
+    const f = preparationFixture(multiRuleProfile);
+    await f.preparation.prepare(ref, live, { routingMode: 'direct', dnsStrategy: 'ipv6_only', globalOutbound: '' });
+    assert.ok(f.preparation.notes().includes('policy:routing_mode=direct'));
+    assert.ok(f.preparation.notes().includes('policy:dns_strategy=ipv6_only'));
   }
   console.log('PASS: profile derivation, platform mapping and preparation with fakes; core start NOT RUN here');
 }

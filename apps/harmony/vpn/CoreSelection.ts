@@ -1,7 +1,9 @@
 import {
-  CoreCapabilityEntry, CoreDescriptor, unavailableCoreDescriptor
+  CoreCapabilityEntry, CoreDescriptor, ProfileRoutingCapabilities, SessionPolicy, unavailableCoreDescriptor
 } from '@proxypane/contract';
-import { DerivationError, deriveSingBox, SING_BOX_DIALECT, SING_BOX_FAMILY } from './SingBoxProfile';
+import {
+  analyzeSingBoxRouting, DerivationError, deriveSingBox, SING_BOX_DIALECT, SING_BOX_FAMILY
+} from './SingBoxProfile';
 
 /** The package's compiled-in core as the UI may see it: identity and the offline profile check.
  * This is the only core-specific surface the UI imports; sessions go through the control channel.
@@ -51,8 +53,8 @@ export function buildCoreDescriptor(bridgeJson: string): CoreDescriptor {
     { key: 'tcp', support: 'supported', reason: 'verified_device_tcp' },
     { key: 'udp', support: 'supported', reason: 'verified_device_udp' },
     { key: 'ipv6', support: 'unverified', reason: 'tunnel_declared_ipv6_traffic_unverified' },
-    { key: 'dnsPolicy', support: 'unsupported', reason: 'routing_dns_policy_not_wired' },
-    { key: 'routingModes', support: 'unsupported', reason: 'routing_modes_not_wired' },
+    { key: 'dnsPolicy', support: 'supported', reason: 'policy_dns_strategy_derivation' },
+    { key: 'routingModes', support: 'supported', reason: 'policy_rule_global_direct_derivation' },
     { key: 'groups', support: 'supported', reason: 'core_abi_pp_box_2_list_groups' },
     { key: 'nodeSelection', support: 'supported', reason: 'core_abi_pp_box_2_select_node' },
     { key: 'probe', support: 'supported', reason: 'core_abi_pp_box_2_urltest_probe' },
@@ -77,9 +79,9 @@ function sanitizeCheckCode(code: string): string {
 }
 
 /** The same derivation the Extension runs at start; no network, no side effects. */
-export function checkProfile(body: string): ProfileCheck {
+export function checkProfile(body: string, policy?: SessionPolicy): ProfileCheck {
   try {
-    const derived = deriveSingBox(body);
+    const derived = deriveSingBox(body, policy);
     return { ok: true, code: '', notes: derived.notes };
   } catch (error) {
     return {
@@ -88,4 +90,8 @@ export function checkProfile(body: string): ProfileCheck {
       notes: []
     };
   }
+}
+
+export function analyzeProfileRouting(body: string): ProfileRoutingCapabilities {
+  return analyzeSingBoxRouting(body);
 }

@@ -1,6 +1,6 @@
 import {
-  Cancellation, CoreResource, diagnosticCode, PreparedSession, SessionPreparation, SocketProtector, TunnelPlan,
-  TunnelResource
+  Cancellation, CoreResource, diagnosticCode, PreparedSession, SessionPolicy, SessionPreparation, SocketProtector,
+  TunnelPlan, TunnelResource
 } from '@proxypane/contract';
 import { NativeCoreResource, NativeSessionBinding } from './NativeCoreResource';
 import { DerivationError, deriveSingBox } from './SingBoxProfile';
@@ -94,13 +94,13 @@ export class ProfilePreparation implements SessionPreparation {
     return this.derivedNotes.slice();
   }
 
-  async prepare(profileRef: string, cancellation: Cancellation): Promise<PreparedSession> {
+  async prepare(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<PreparedSession> {
     try {
       const body = await this.source.readBody(profileRef);
       if (cancellation.cancelled) {
         throw new Error('cancelled');
       }
-      const derived = deriveSingBox(body);
+      const derived = deriveSingBox(body, policy);
       this.derivedNotes = derived.notes;
       const workDir = await this.directories.workDir(profileRef);
       if (cancellation.cancelled) {

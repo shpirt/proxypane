@@ -1,3 +1,5 @@
+import { SessionPolicy } from './RoutingPolicy';
+
 /** Extension-side lifecycle only. Authorization and IPC synchronization belong to the client. */
 export type SessionState = 'Idle' | 'Starting' | 'Connected' | 'Stopping' | 'Failed';
 export type SessionError = 'none' | 'start_failed' | 'start_timeout' | 'stop_timeout' | 'cleanup_failed';
@@ -26,6 +28,6 @@ export interface Cancellation {
  * The coordinator never handles fd values. Drivers must reject protection after cancellation.
  */
 export interface SessionDriver {
-  start(profileRef: string, cancellation: Cancellation): Promise<void>;
+  start(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<void>;
   release(): Promise<void>;
 }

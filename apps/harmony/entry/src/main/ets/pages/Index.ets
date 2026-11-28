@@ -6,13 +6,13 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import bridge from 'libproxypane.so';
 import {
   canCancelConnection, canStartConnection, canStopConnection, ConnectionStatus, CONTROL_SOCKET,
-  ControlSessionClient, CoreCapabilityEntry, CoreDescriptor, describeUserError, formatByteCount, formatByteRate,
-  formatDuration, formatProbeDelay, formatServiceStateLabel, GroupMember, isControlEnabled, LogEntry,
-  MAX_PROBE_NODES, NodeGroup, ProbeNodeResult, ServiceSnapshot, TrafficSnapshot, unavailableCoreDescriptor,
-  validProbeUrl
+  ControlSessionClient, CoreCapabilityEntry, CoreDescriptor, describeUserError, DnsStrategy, formatByteCount,
+  formatByteRate, formatDuration, formatProbeDelay, formatServiceStateLabel, GroupMember, isControlEnabled, LogEntry,
+  MAX_PROBE_NODES, NodeGroup, ProbeNodeResult, ProfileRoutingCapabilities, RoutingMode, ServiceSnapshot,
+  SessionPolicy, TrafficSnapshot, unavailableCoreDescriptor, validProbeUrl
 } from '@proxypane/contract';
 import {
-  buildCoreDescriptor, CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile, MAX_CONFIG_BYTES
+  analyzeProfileRouting, buildCoreDescriptor, CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile, MAX_CONFIG_BYTES
 } from '@proxypane/vpn';
 import {
   formatProfileRef, ProfileActionError, ProfileManager, ProfileMeta, ProfileStore,
@@ -122,6 +122,11 @@ struct Index {
   @State nodesStatusText: string = '';
   @State nodeProbeUrl: string = 'https://www.gstatic.com/generate_204';
   @State nodeDelayMap: Record<string, string> = {};
+  @State routingMode: RoutingMode = 'rule';
+  @State dnsStrategy: DnsStrategy = 'profile';
+  @State globalOutbound: string = '';
+  @State profileRouting: ProfileRoutingCapabilities | undefined = undefined;
+  @State switchingPolicy: boolean = false;
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
   private manager: ProfileManager | undefined = undefined;
@@ -308,7 +313,7 @@ struct Index {
     }
   }
 
-  private isVpnSessionActive(): boolean {
+  private hasExistingVpnSession(): boolean {
     if (this.connectBusy || this.stopBusy || this.launchingService) {
       return true;
     }
@@ -321,6 +326,10 @@ struct Index {
     }
     const snap = this.lastSnapshot;
     return snap !== undefined && snap.phase !== 'ending' && snap.session.state !== 'Idle';
+  }
+
+  private isVpnSessionActive(): boolean {
+    return this.switchingPolicy || this.hasExistingVpnSession();
   }
 
   private async refreshProfile(): Promise<void> {
@@ -336,6 +345,27 @@ struct Index {
       this.profile = list.find((meta: ProfileMeta) => meta.id === selected);
       const meta = this.profile;
       this.hasSelectedProfile = meta !== undefined && meta.current !== null;
+      if (meta !== undefined && meta.current !== null && this.store !== undefined) {
+        try {
+          const body = await this.store.readBody(formatProfileRef(meta.id, meta.current.rev));
+          const caps = analyzeProfileRouting(body);
+          this.profileRouting = caps;
+          if (this.globalOutbound.length === 0 || caps.globalCandidates.indexOf(this.globalOutbound) < 0) {
+            this.globalOutbound = caps.defaultGlobalOutbound;
+          }
+          if (this.routingMode === 'global' && (!caps.globalSupported || this.globalOutbound.length === 0)) {
+            this.routingMode = 'rule';
+          }
+        } catch (_readError) {
+          this.profileRouting = undefined;
+        }
+      } else {
+        this.profileRouting = undefined;
+        this.globalOutbound = '';
+        if (this.routingMode === 'global') {
+          this.routingMode = 'rule';
+        }
+      }
       this.show('profile', meta === undefined || meta.current === null ? 'Profile: none imported' :
         `Profile: ${meta.name} (r${meta.current.rev}, ${meta.current.bytes} bytes, ${meta.status})`);
     } catch (error) {
@@ -538,7 +568,7 @@ struct Index {
             return;
           }
           const op = util.generateRandomUUID(true).toLowerCase();
-          await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
+          await this.client.start(op, formatProfileRef(meta.id, meta.current.rev), this.currentPolicy());
           return;
         }
       } else if (this.lastSnapshot !== undefined) {
@@ -557,7 +587,7 @@ struct Index {
           return;
         }
         const op = util.generateRandomUUID(true).toLowerCase();
-        await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
+        await this.client.start(op, formatProfileRef(meta.id, meta.current.rev), this.currentPolicy());
         return;
       }
       this.resetLogs();
@@ -580,7 +610,7 @@ struct Index {
         return;
       }
       const op = util.generateRandomUUID(true).toLowerCase();
-      await this.client.start(op, formatProfileRef(meta.id, meta.current.rev));
+      await this.client.start(op, formatProfileRef(meta.id, meta.current.rev), this.currentPolicy());
     } finally {
       this.launchingService = false;
     }
@@ -817,7 +847,7 @@ struct Index {
   }
 
   private runConnect(action: () => Promise<void>): void {
-    if (this.connectBusy || this.stopBusy) {
+    if (this.connectBusy || this.stopBusy || this.switchingPolicy) {
       return;
     }
     this.connectBusy = true;
@@ -834,7 +864,7 @@ struct Index {
   }
 
   private runStop(action: () => Promise<void>): void {
-    if (this.stopBusy) {
+    if (this.stopBusy || this.switchingPolicy) {
       return;
     }
     this.stopBusy = true;
@@ -907,6 +937,83 @@ struct Index {
     });
   }
 
+  private currentPolicy(): SessionPolicy {
+    return {
+      routingMode: this.routingMode,
+      dnsStrategy: this.dnsStrategy,
+      globalOutbound: this.routingMode === 'global' ? this.globalOutbound : ''
+    };
+  }
+
+  private async applyPolicyChange(nextPolicy: SessionPolicy): Promise<void> {
+    if (this.connectBusy || this.stopBusy || this.switchingPolicy) {
+      return;
+    }
+    this.switchingPolicy = true;
+    const prevRouting = this.routingMode;
+    const prevDns = this.dnsStrategy;
+    const prevGlobal = this.globalOutbound;
+    try {
+      const meta = this.profile;
+      if (meta !== undefined && meta.current !== null && this.store !== undefined) {
+        try {
+          const body = await this.store.readBody(formatProfileRef(meta.id, meta.current.rev));
+          const checked = checkProfile(body, nextPolicy);
+          if (!checked.ok) {
+            this.userErrorText = describeUserError(checked.code);
+            this.show('message', `Policy refused: ${checked.code}`);
+            return;
+          }
+        } catch (_error) {
+          this.userErrorText = describeUserError('store_error');
+          return;
+        }
+      }
+      if (!this.hasExistingVpnSession()) {
+        this.routingMode = nextPolicy.routingMode;
+        this.dnsStrategy = nextPolicy.dnsStrategy;
+        this.globalOutbound = nextPolicy.globalOutbound;
+        this.userErrorText = '';
+        this.show('message', `策略已更新 (${nextPolicy.routingMode}, ${nextPolicy.dnsStrategy})`);
+        return;
+      }
+      if (!this.isSessionConnected()) {
+        this.show('message', '请等待当前连接状态稳定后再切换策略');
+        return;
+      }
+      this.userErrorText = '';
+      this.show('message', `正在切换策略并重启 VPN (${nextPolicy.routingMode}, ${nextPolicy.dnsStrategy})`);
+      try {
+        await this.disconnectVpn();
+        if (this.connectionStatus !== 'service_ended') {
+          this.userErrorText = describeUserError('stop_timeout');
+          return;
+        }
+        // Allow HarmonyOS :vpn process teardown (onDestroy) to settle before starting a new Extension.
+        await new Promise<void>((resolve: () => void): void => {
+          setTimeout((): void => { resolve(); }, 400);
+        });
+        this.routingMode = nextPolicy.routingMode;
+        this.dnsStrategy = nextPolicy.dnsStrategy;
+        this.globalOutbound = nextPolicy.globalOutbound;
+        await this.connectVpn();
+        if (!this.hasExistingVpnSession() || this.lastSnapshot?.phase === 'ending') {
+          this.routingMode = prevRouting;
+          this.dnsStrategy = prevDns;
+          this.globalOutbound = prevGlobal;
+        }
+      } catch (error) {
+        this.routingMode = prevRouting;
+        this.dnsStrategy = prevDns;
+        this.globalOutbound = prevGlobal;
+        this.userErrorText = describeUserError((error as Error)?.message ?? 'start_failed');
+        this.show('message', `Policy switch failed: ${(error as Error)?.message ?? 'unknown'}`);
+      }
+    } finally {
+      this.switchingPolicy = false;
+    }
+  }
+
   private effectiveStatus(): ConnectionStatus {
     if (this.launchingService && (this.connectionStatus === 'disconnected' || this.connectionStatus === 'service_ended')) {
       return 'connecting';
@@ -951,16 +1058,16 @@ struct Index {
   }
 
   private canStartUi(): boolean {
-    return !this.connectBusy && !this.stopBusy &&
+    return !this.connectBusy && !this.stopBusy && !this.switchingPolicy &&
       canStartConnection(this.effectiveStatus(), this.snapshotView, this.hasSelectedProfile, this.coreDescriptor.linked);
   }
 
   private canCancelUi(): boolean {
-    return canCancelConnection(this.effectiveStatus(), this.snapshotView);
+    return !this.switchingPolicy && canCancelConnection(this.effectiveStatus(), this.snapshotView);
   }
 
   private canStopUi(): boolean {
-    return !this.stopBusy && canStopConnection(this.effectiveStatus(), this.snapshotView);
+    return !this.stopBusy && !this.switchingPolicy && canStopConnection(this.effectiveStatus(), this.snapshotView);
   }
 
   build() {
@@ -1074,6 +1181,162 @@ struct Index {
                   .onClick(() => this.runStop(() => this.disconnectVpn()))
               }
               .width('100%')
+
+              if (isControlEnabled(this.coreDescriptor, 'routingModes') &&
+                isControlEnabled(this.coreDescriptor, 'dnsPolicy')) {
+                Column({ space: 10 }) {
+                  Text('路由模式与 DNS 策略')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor('#0F172A')
+
+                  Row({ space: 8 }) {
+                    Button('规则')
+                      .id('mode-rule-btn')
+                      .layoutWeight(1)
+                      .fontSize(13)
+                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
+                      .backgroundColor(this.routingMode === 'rule' ? '#2563EB' : '#64748B')
+                      .onClick(() => {
+                        this.applyPolicyChange({
+                          routingMode: 'rule',
+                          dnsStrategy: this.dnsStrategy,
+                          globalOutbound: this.globalOutbound
+                        }).catch(() => {});
+                      })
+                    Button('全局')
+                      .id('mode-global-btn')
+                      .layoutWeight(1)
+                      .fontSize(13)
+                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy &&
+                        (this.profileRouting?.globalSupported ?? true))
+                      .backgroundColor(this.routingMode === 'global' ? '#2563EB' : '#64748B')
+                      .onClick(() => {
+                        this.applyPolicyChange({
+                          routingMode: 'global',
+                          dnsStrategy: this.dnsStrategy,
+                          globalOutbound: this.globalOutbound
+                        }).catch(() => {});
+                      })
+                    Button('直连')
+                      .id('mode-direct-btn')
+                      .layoutWeight(1)
+                      .fontSize(13)
+                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
+                      .backgroundColor(this.routingMode === 'direct' ? '#2563EB' : '#64748B')
+                      .onClick(() => {
+                        this.applyPolicyChange({
+                          routingMode: 'direct',
+                          dnsStrategy: this.dnsStrategy,
+                          globalOutbound: this.globalOutbound
+                        }).catch(() => {});
+                      })
+                  }
+                  .width('100%')
+
+                  if (this.profileRouting !== undefined && !this.profileRouting.globalSupported) {
+                    Text('当前配置无明确代理出站，不支持全局模式')
+                      .id('global-unsupported-hint')
+                      .fontSize(11)
+                      .fontColor('#92400E')
+                  }
+
+                  if (this.profileRouting !== undefined && this.profileRouting.globalCandidates.length > 1) {
+                    Flex({ wrap: FlexWrap.Wrap }) {
+                      ForEach(this.profileRouting.globalCandidates, (tag: string, idx: number): void => {
+                        Button(tag)
+                          .id(`global-out-${idx}`)
+                          .fontSize(11)
+                          .margin({ right: 6, bottom: 6 })
+                          .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
+                          .backgroundColor(this.globalOutbound === tag ? '#1D4ED8' : '#64748B')
+                          .onClick(() => {
+                            this.applyPolicyChange({
+                              routingMode: 'global',
+                              dnsStrategy: this.dnsStrategy,
+                              globalOutbound: tag
+                            }).catch(() => {});
+                          })
+                      }, (tag: string): string => `${tag}:${this.globalOutbound === tag}`)
+                    }
+                    .width('100%')
+                  }
+
+                  Row({ space: 6 }) {
+                    Button('跟随')
+                      .id('dns-profile-btn')
+                      .layoutWeight(1)
+                      .fontSize(11)
+                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
+                      .backgroundColor(this.dnsStrategy === 'profile' ? '#0F766E' : '#64748B')
+                      .onClick(() => {
+                        this.applyPolicyChange({
+                          routingMode: this.routingMode,
+                          dnsStrategy: 'profile',
+                          globalOutbound: this.globalOutbound
+                        }).catch(() => {});
+                      })
+                    Button('仅IPv4')
+                      .id('dns-ipv4-btn')
+                      .layoutWeight(1)
+                      .fontSize(11)
+                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
+                      .backgroundColor(this.dnsStrategy === 'ipv4_only' ? '#0F766E' : '#64748B')
+                      .onClick(() => {
+                        this.applyPolicyChange({
+                          routingMode: this.routingMode,
+                          dnsStrategy: 'ipv4_only',
+                          globalOutbound: this.globalOutbound
+                        }).catch(() => {});
+                      })
+                    Button('优先4')
+                      .id('dns-prefer4-btn')
+                      .layoutWeight(1)
+                      .fontSize(11)
+                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
+                      .backgroundColor(this.dnsStrategy === 'prefer_ipv4' ? '#0F766E' : '#64748B')
+                      .onClick(() => {
+                        this.applyPolicyChange({
+                          routingMode: this.routingMode,
+                          dnsStrategy: 'prefer_ipv4',
+                          globalOutbound: this.globalOutbound
+                        }).catch(() => {});
+                      })
+                    Button('优先6')
+                      .id('dns-prefer6-btn')
+                      .layoutWeight(1)
+                      .fontSize(11)
+                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
+                      .backgroundColor(this.dnsStrategy === 'prefer_ipv6' ? '#0F766E' : '#64748B')
+                      .onClick(() => {
+                        this.applyPolicyChange({
+                          routingMode: this.routingMode,
+                          dnsStrategy: 'prefer_ipv6',
+                          globalOutbound: this.globalOutbound
+                        }).catch(() => {});
+                      })
+                    Button('仅IPv6')
+                      .id('dns-ipv6-btn')
+                      .layoutWeight(1)
+                      .fontSize(11)
+                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
+                      .backgroundColor(this.dnsStrategy === 'ipv6_only' ? '#0F766E' : '#64748B')
+                      .onClick(() => {
+                        this.applyPolicyChange({
+                          routingMode: this.routingMode,
+                          dnsStrategy: 'ipv6_only',
+                          globalOutbound: this.globalOutbound
+                        }).catch(() => {});
+                      })
+                  }
+                  .width('100%')
+                }
+                .width('100%')
+                .padding(14)
+                .backgroundColor('#FFFFFF')
+                .borderRadius(16)
+                .alignItems(HorizontalAlign.Start)
+              }
 
               if (this.userErrorText.length > 0) {
                 Text(this.userErrorText)

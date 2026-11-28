@@ -4,6 +4,7 @@ import {
   ServiceSnapshot, StartArgs, SubscribeArgs, TrafficSnapshot
 } from './ControlProtocol';
 import { ControlTransport, ControlTransportFactory, isEndpointGoneError } from './ControlTransport';
+import { SessionPolicy } from './RoutingPolicy';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'syncing' | 'service_ended';
 
@@ -337,9 +338,11 @@ export class ControlSessionClient {
     throw new Error(`no service: ${lastError}`.slice(0, 120));
   }
 
-  async start(op: string, profileRef: string): Promise<ServiceSnapshot> {
+  async start(op: string, profileRef: string, policy?: SessionPolicy): Promise<ServiceSnapshot> {
     this.stopIntent = false;
-    const args: StartArgs = { op: op, profileRef: profileRef };
+    const args: StartArgs = policy !== undefined ?
+      { op: op, profileRef: profileRef, policy: policy } :
+      { op: op, profileRef: profileRef };
     const response = await this.request('start', undefined, args);
     this.adoptSnapshot(response.snapshot);
     if (!response.ok || response.snapshot === undefined) {

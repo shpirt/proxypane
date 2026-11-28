@@ -23,5 +23,9 @@ export {
 } from './CoreDescriptor';
 export {
   canCancelConnection, canStartConnection, canStopConnection, describeUserError, formatByteCount, formatByteRate,
-  formatDuration, formatProbeDelay, formatServiceStateLabel
+  formatDnsStrategyLabel, formatDuration, formatProbeDelay, formatRoutingModeLabel, formatServiceStateLabel
 } from './UiFormat';
+export {
+  DEFAULT_SESSION_POLICY, DnsStrategy, normalizeSessionPolicy, ProfileRoutingCapabilities, RoutingMode, SessionPolicy,
+  validDnsStrategy, validRoutingMode, validSessionPolicy
+} from './RoutingPolicy';
