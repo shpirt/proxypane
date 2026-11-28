@@ -1,0 +1,100 @@
+"""Offline end-to-end collector/analysis regression; never contacts a hdc device."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import shlex
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import perf_capture as perf
+
+
+class Capture(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.proc = self.root / 'proc'
+        self.pid_dir = self.proc / '4242'
+        (self.pid_dir / 'fd').mkdir(parents=True)
+        for fd in ['0', '2']:
+            (self.pid_dir / 'fd' / fd).touch()
+        self.stat = [0] * 30
+        self.stat[14 - 3] = 321
+        self.stat[15 - 3] = 12
+        self.stat[22 - 3] = 900
+        self.stats()
+        (self.pid_dir / 'status').write_text('Name:\tprivate\nVmRSS:\t101 kB\nThreads:\t2\n')
+        (self.proc / 'uptime').write_text('100.25 0.00\n')
+        self.hdc = self.root / 'hdc'
+        self.hdc.write_text('#!/bin/sh\n[ "$1" = -t ] && [ "$2" = test-only ] && [ "$3" = shell ] || exit 31\nexec sh -c "$4"\n')
+        self.hdc.chmod(0o755)
+        self.pidof('echo 4242')
+        self.script = perf.COLLECTOR.read_text().replace('proc=/proc', 'proc=' + shlex.quote(str(self.proc)))
+        path = patch.dict(os.environ, {'PATH': str(self.root) + ':' + os.environ['PATH']})
+        path.start()
+        self.addCleanup(path.stop)
+
+    def stats(self):
+        (self.pid_dir / 'stat').write_text('4242 (name with ) space) S ' + ' '.join(map(str, self.stat[1:])) + '\n')
+
+    def pidof(self, body):
+        path = self.root / 'pidof'
+        path.write_text('#!/bin/sh\n[ "$1" = com.fixture:vpn ] || exit 1\n' + body + '\n')
+        path.chmod(0o755)
+
+    def sample(self):
+        return perf.sample(str(self.hdc), 'test-only', 'com.fixture:vpn', self.script)
+
+    def test_read_only_shell_aggregates_and_refusals(self):
+        data, reason = self.sample()
+        self.assertEqual(reason, None)
+        self.assertEqual(data, {'pid': 4242, 'start_ticks': 900, 'uptime_s': 100.25, 'rss_kib': 101,
+                                'fds': 2, 'threads': 2, 'cpu_ticks': 333})
+        self.pidof('echo "4242 4243"')
+        self.assertEqual(self.sample(), (None, 'target_not_unique'))
+        self.pidof('exit 1')
+        self.assertEqual(self.sample(), (None, 'target_unavailable'))
+        seen = shlex.quote(str(self.root / 'seen'))
+        self.pidof('if [ -f ' + seen + ' ]; then echo 4243; else touch ' + seen + '; echo 4242; fi')
+        self.assertEqual(self.sample(), (None, 'target_changed'))
+        self.pidof('echo 4242')
+        blocked_ls = self.root / 'ls'
+        blocked_ls.write_text('#!/bin/sh\necho secret-raw-os-diagnostic >&2\nexit 13\n')
+        blocked_ls.chmod(0o755)
+        self.assertEqual(self.sample(), (None, 'fd_unavailable'))
+        (self.pid_dir / 'fd').rename(self.pid_dir / 'no-fd')
+        self.assertEqual(self.sample(), (None, 'fd_unavailable'))
+        (self.pid_dir / 'status').write_text('Threads: 3\n')
+        self.assertEqual(self.sample(), (None, 'status_unavailable'))
+
+    @unittest.skipUnless(Path('/proc/self/stat').is_file(), 'real /proc only on Linux; synthetic shell test still runs')
+    def test_actual_local_test_process(self):
+        self.pidof('echo ' + str(os.getpid()))
+        obs, reason = perf.sample(str(self.hdc), 'test-only', 'com.fixture:vpn', perf.COLLECTOR.read_text())
+        self.assertIsNone(reason)
+        self.assertEqual(obs['pid'], os.getpid())
+        self.assertGreater(obs['rss_kib'], 0)
+
+    def test_trend_breaks_and_missing_never_equal_a_good_window(self):
+        first, _ = self.sample()
+        sequence = [(first, None), (dict(first, uptime_s=101.25, cpu_ticks=334), None),
+                    (dict(first, start_ticks=901), None), (dict(first, start_ticks=901, uptime_s=50), None),
+                    (None, 'fd_unavailable'), (first, None)]
+        with patch.object(perf, 'sample', side_effect=sequence), patch.object(perf.time, 'sleep'), \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            code = perf.main(['--device', 'test-only', '--process', 'com.fixture:vpn', '--window', 'idle', '--samples', '6'])
+        self.assertEqual(code, 2)
+        rows = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual((rows[1]['elapsed_s'], rows[1]['cpu_delta_ticks']), (1, 1))
+        self.assertEqual([r['gap'] for r in rows if 'gap' in r], ['new_generation', 'counter_or_clock_reset'])
+        self.assertNotIn('cpu_delta_ticks', rows[5])
+        self.assertEqual((rows[-1]['result'], rows[-1]['contiguous_intervals']), ('NOT RUN', 1))
+
+
+if __name__ == '__main__':
+    unittest.main()
