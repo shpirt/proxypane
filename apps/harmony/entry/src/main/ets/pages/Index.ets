@@ -313,8 +313,8 @@ struct Index {
     }
   }
 
-  private isVpnSessionActive(): boolean {
-    if (this.connectBusy || this.stopBusy || this.switchingPolicy || this.launchingService) {
+  private hasExistingVpnSession(): boolean {
+    if (this.connectBusy || this.stopBusy || this.launchingService) {
       return true;
     }
     const status = this.client.connectionStatus;
@@ -326,6 +326,10 @@ struct Index {
     }
     const snap = this.lastSnapshot;
     return snap !== undefined && snap.phase !== 'ending' && snap.session.state !== 'Idle';
+  }
+
+  private isVpnSessionActive(): boolean {
+    return this.switchingPolicy || this.hasExistingVpnSession();
   }
 
   private async refreshProfile(): Promise<void> {
@@ -965,7 +969,7 @@ struct Index {
           return;
         }
       }
-      if (!this.isVpnSessionActive()) {
+      if (!this.hasExistingVpnSession()) {
         this.routingMode = nextPolicy.routingMode;
         this.dnsStrategy = nextPolicy.dnsStrategy;
         this.globalOutbound = nextPolicy.globalOutbound;
@@ -993,7 +997,7 @@ struct Index {
         this.dnsStrategy = nextPolicy.dnsStrategy;
         this.globalOutbound = nextPolicy.globalOutbound;
         await this.connectVpn();
-        if (!this.client.connected && this.connectionStatus === 'service_ended') {
+        if (!this.hasExistingVpnSession() || this.lastSnapshot?.phase === 'ending') {
           this.routingMode = prevRouting;
           this.dnsStrategy = prevDns;
           this.globalOutbound = prevGlobal;
