@@ -8,7 +8,7 @@ import {
   canCancelConnection, canStartConnection, canStopConnection, ConnectionStatus, CONTROL_SOCKET,
   ControlSessionClient, CoreCapabilityEntry, CoreDescriptor, describeUserError, DnsStrategy, formatByteCount,
   formatByteRate, formatDuration, formatProbeDelay, formatServiceStateLabel, GroupMember, isControlEnabled, LogEntry,
-  MAX_PROBE_NODES, NodeGroup, ProbeNodeResult, ProfileRoutingCapabilities, RoutingMode, ServiceSnapshot,
+  MAX_PROBE_NODES, NodeGroup, PolicySwitch, PolicySwitchPorts, PolicySwitchState, ProbeNodeResult, ProfileRoutingCapabilities, RoutingMode, ServiceSnapshot,
   SessionPolicy, TrafficSnapshot, unavailableCoreDescriptor, validProbeUrl
 } from '@proxypane/contract';
 import {
@@ -126,6 +126,7 @@ struct Index {
   @State dnsStrategy: DnsStrategy = 'profile';
   @State globalOutbound: string = '';
   @State profileRouting: ProfileRoutingCapabilities | undefined = undefined;
+  private readonly policySwitch: PolicySwitch = new PolicySwitch();
   @State switchingPolicy: boolean = false;
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
@@ -208,6 +209,9 @@ struct Index {
 
   private onStatusChanged(status: ConnectionStatus, detail?: string): void {
     this.connectionStatus = status;
+    if (status === 'syncing' || status === 'disconnected' || status === 'service_ended') {
+      this.policySwitch.interrupt();
+    }
     if (status === 'connected') {
       if (this.autoPullLogs && this.currentTab === 3 && this.snapshotView?.session.state === 'Connected') {
         this.startAutoLogTimer();
@@ -228,6 +232,7 @@ struct Index {
   }
 
   private onSnapshotUpdated(snapshot: ServiceSnapshot): void {
+    this.policySwitch.observe(snapshot);
     const prev = describe(this.lastSnapshot);
     this.lastSnapshot = snapshot;
     this.snapshotView = snapshot;
@@ -523,12 +528,12 @@ struct Index {
     return this.stopRequestedByUser || attempt !== this.connectAttemptGen;
   }
 
-  private async connectVpn(): Promise<void> {
+  private async connectVpn(policy: SessionPolicy = this.currentPolicy()): Promise<boolean> {
     const meta = this.profile;
     const self = this.self;
     if (meta === undefined || meta.current === null || self === undefined) {
       this.show('message', 'Import a profile first');
-      return;
+      return false;
     }
     const attempt = ++this.connectAttemptGen;
     this.stopRequestedByUser = false;
@@ -544,51 +549,49 @@ struct Index {
           existing = await this.client.attach(this.endpoint(), self.revision);
         } catch (_error) {
           this.show('service', 'Service: previous session status unknown; use Disconnect to stop');
-          return;
+          return false;
         }
         if (this.isConnectCancelled(attempt)) {
           this.show('message', 'Connection cancelled');
-          return;
+          return false;
         }
         if (existing !== undefined) {
           if (existing.phase === 'session') {
             await this.client.subscribe({ state: true, traffic: true });
             this.show('message', 'Attached to running session');
-            return;
+            return false;
           }
           if (existing.phase === 'ending') {
             this.show('message', 'Previous session is still ending; wait and retry');
-            return;
+            return false;
           }
           // existing.phase === 'waiting': subscribe before start so fast failures deliver ending state.
           this.resetLogs();
           await this.client.subscribe({ state: true, traffic: true });
           if (this.isConnectCancelled(attempt)) {
             this.show('message', 'Connection cancelled');
-            return;
+            return false;
           }
           const op = util.generateRandomUUID(true).toLowerCase();
-          await this.client.start(op, formatProfileRef(meta.id, meta.current.rev), this.currentPolicy());
-          return;
+          return await this.startPolicy(op, formatProfileRef(meta.id, meta.current.rev), policy);
         }
       } else if (this.lastSnapshot !== undefined) {
         if (this.lastSnapshot.phase === 'session') {
           this.show('message', 'Session already active');
-          return;
+          return false;
         }
         if (this.lastSnapshot.phase === 'ending') {
           this.show('message', 'Previous session is still ending; wait and retry');
-          return;
+          return false;
         }
         this.resetLogs();
         await this.client.subscribe({ state: true, traffic: true });
         if (this.isConnectCancelled(attempt)) {
           this.show('message', 'Connection cancelled');
-          return;
+          return false;
         }
         const op = util.generateRandomUUID(true).toLowerCase();
-        await this.client.start(op, formatProfileRef(meta.id, meta.current.rev), this.currentPolicy());
-        return;
+        return await this.startPolicy(op, formatProfileRef(meta.id, meta.current.rev), policy);
       }
       this.resetLogs();
       const want: Want = { bundleName: self.bundleName, abilityName: VPN_ABILITY };
@@ -597,29 +600,39 @@ struct Index {
       await vpnExtension.startVpnExtensionAbility(want);
       if (this.isConnectCancelled(attempt)) {
         this.show('message', 'Connection cancelled');
-        return;
+        return false;
       }
       await this.client.connectWithRetry(this.endpoint(), self.revision, CONNECT_DEADLINE_MS);
       if (this.isConnectCancelled(attempt)) {
         this.show('message', 'Connection cancelled');
-        return;
+        return false;
       }
       await this.client.subscribe({ state: true, traffic: true });
       if (this.isConnectCancelled(attempt)) {
         this.show('message', 'Connection cancelled');
-        return;
+        return false;
       }
       const op = util.generateRandomUUID(true).toLowerCase();
-      await this.client.start(op, formatProfileRef(meta.id, meta.current.rev), this.currentPolicy());
+      return await this.startPolicy(op, formatProfileRef(meta.id, meta.current.rev), policy);
     } finally {
       this.launchingService = false;
     }
   }
 
-  private async disconnectVpn(): Promise<void> {
+  private async startPolicy(op: string, ref: string, policy: SessionPolicy): Promise<boolean> {
+    if (this.switchingPolicy) {
+      return this.policySwitch.confirmStart(op, (): Promise<ServiceSnapshot> => this.client.start(op, ref, policy),
+        CONNECT_DEADLINE_MS);
+    }
+    const snapshot = await this.client.start(op, ref, policy);
+    return snapshot.phase === 'session' && snapshot.session.operationId === op &&
+      (snapshot.session.state === 'Starting' || snapshot.session.state === 'Connected');
+  }
+
+  private async disconnectVpn(): Promise<boolean> {
     const self = this.self;
     if (self === undefined) {
-      return;
+      return false;
     }
     this.stopRequestedByUser = true;
     this.connectAttemptGen++;
@@ -639,12 +652,14 @@ struct Index {
         this.rxRateText = '0 B/s';
         this.txRateText = '0 B/s';
         this.show('service', `Service: ended (last ${describe(result.snapshot)})`);
+        return result.snapshot?.session.error !== 'cleanup_failed';
       } else {
         this.show('service', `Service: ${describe(result.snapshot)}`);
       }
     } catch (error) {
       this.show('service', `Service: stop state unknown (${(error as Error)?.message ?? 'error'})`);
     }
+    return false;
   }
 
   private resetLogs(): void {
@@ -846,7 +861,7 @@ struct Index {
     });
   }
 
-  private runConnect(action: () => Promise<void>): void {
+  private runConnect(action: () => Promise<boolean>): void {
     if (this.connectBusy || this.stopBusy || this.switchingPolicy) {
       return;
     }
@@ -863,7 +878,7 @@ struct Index {
     });
   }
 
-  private runStop(action: () => Promise<void>): void {
+  private runStop(action: () => Promise<boolean>): void {
     if (this.stopBusy || this.switchingPolicy) {
       return;
     }
@@ -945,72 +960,65 @@ struct Index {
     };
   }
 
+  private async validatePolicyChange(next: SessionPolicy): Promise<boolean> {
+    const meta = this.profile;
+    if (meta !== undefined && meta.current !== null && this.store !== undefined) {
+      try {
+        const body = await this.store.readBody(formatProfileRef(meta.id, meta.current.rev));
+        const checked = checkProfile(body, next);
+        if (!checked.ok) {
+          this.userErrorText = describeUserError(checked.code);
+          this.show('message', `Policy refused: ${checked.code}`);
+          return false;
+        }
+      } catch (_error) {
+        this.userErrorText = describeUserError('store_error');
+        return false;
+      }
+    }
+    return true;
+  }
+
   private async applyPolicyChange(nextPolicy: SessionPolicy): Promise<void> {
-    if (this.connectBusy || this.stopBusy || this.switchingPolicy) {
+    if (this.connectBusy || this.stopBusy) {
       return;
     }
-    this.switchingPolicy = true;
-    const prevRouting = this.routingMode;
-    const prevDns = this.dnsStrategy;
-    const prevGlobal = this.globalOutbound;
-    try {
-      const meta = this.profile;
-      if (meta !== undefined && meta.current !== null && this.store !== undefined) {
-        try {
-          const body = await this.store.readBody(formatProfileRef(meta.id, meta.current.rev));
-          const checked = checkProfile(body, nextPolicy);
-          if (!checked.ok) {
-            this.userErrorText = describeUserError(checked.code);
-            this.show('message', `Policy refused: ${checked.code}`);
-            return;
-          }
-        } catch (_error) {
-          this.userErrorText = describeUserError('store_error');
-          return;
-        }
+    const ports: PolicySwitchPorts = {
+      setBusy: (busy: boolean): void => { this.switchingPolicy = busy; },
+      validate: (): Promise<boolean> => this.validatePolicyChange(nextPolicy),
+      state: (): PolicySwitchState => !this.hasExistingVpnSession() ? 'idle' :
+        this.isSessionConnected() ? 'connected' : 'unstable',
+      stop: (): Promise<boolean> => {
+        this.userErrorText = '';
+        this.show('message', `正在切换策略并重启 VPN (${nextPolicy.routingMode}, ${nextPolicy.dnsStrategy})`);
+        return this.disconnectVpn();
+      },
+      // Allow HarmonyOS :vpn teardown to settle; the stop acknowledgement is checked separately.
+      settle: (): Promise<void> => new Promise<void>((resolve: () => void): void => {
+        setTimeout((): void => { resolve(); }, 400);
+      }),
+      start: (policy: SessionPolicy): Promise<boolean> => this.connectVpn(policy),
+      select: (policy: SessionPolicy): void => {
+        this.routingMode = policy.routingMode;
+        this.dnsStrategy = policy.dnsStrategy;
+        this.globalOutbound = policy.globalOutbound;
       }
-      if (!this.hasExistingVpnSession()) {
-        this.routingMode = nextPolicy.routingMode;
-        this.dnsStrategy = nextPolicy.dnsStrategy;
-        this.globalOutbound = nextPolicy.globalOutbound;
+    };
+    try {
+      const result = await this.policySwitch.apply(nextPolicy, ports);
+      if (result === 'updated') {
         this.userErrorText = '';
         this.show('message', `策略已更新 (${nextPolicy.routingMode}, ${nextPolicy.dnsStrategy})`);
-        return;
-      }
-      if (!this.isSessionConnected()) {
+      } else if (result === 'unstable') {
         this.show('message', '请等待当前连接状态稳定后再切换策略');
-        return;
+      } else if (result === 'stop_unconfirmed') {
+        this.userErrorText = describeUserError('stop_timeout');
+      } else if (result === 'start_unconfirmed') {
+        this.show('message', '新策略启动未确认，保留原选择；请先核对服务状态');
       }
-      this.userErrorText = '';
-      this.show('message', `正在切换策略并重启 VPN (${nextPolicy.routingMode}, ${nextPolicy.dnsStrategy})`);
-      try {
-        await this.disconnectVpn();
-        if (this.connectionStatus !== 'service_ended') {
-          this.userErrorText = describeUserError('stop_timeout');
-          return;
-        }
-        // Allow HarmonyOS :vpn process teardown (onDestroy) to settle before starting a new Extension.
-        await new Promise<void>((resolve: () => void): void => {
-          setTimeout((): void => { resolve(); }, 400);
-        });
-        this.routingMode = nextPolicy.routingMode;
-        this.dnsStrategy = nextPolicy.dnsStrategy;
-        this.globalOutbound = nextPolicy.globalOutbound;
-        await this.connectVpn();
-        if (!this.hasExistingVpnSession() || this.lastSnapshot?.phase === 'ending') {
-          this.routingMode = prevRouting;
-          this.dnsStrategy = prevDns;
-          this.globalOutbound = prevGlobal;
-        }
-      } catch (error) {
-        this.routingMode = prevRouting;
-        this.dnsStrategy = prevDns;
-        this.globalOutbound = prevGlobal;
-        this.userErrorText = describeUserError((error as Error)?.message ?? 'start_failed');
-        this.show('message', `Policy switch failed: ${(error as Error)?.message ?? 'unknown'}`);
-      }
-    } finally {
-      this.switchingPolicy = false;
+    } catch (error) {
+      this.userErrorText = describeUserError((error as Error)?.message ?? 'start_failed');
+      this.show('message', this.userErrorText);
     }
   }
 

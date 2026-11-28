@@ -7,7 +7,86 @@ require('./resolve.cjs');
 const contract = require('@proxypane/contract');
 const vpn = require('@proxypane/vpn');
 
-function main() {
+async function testPolicySwitch() {
+  const old = { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
+  const next = { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: 'group' };
+  function deferred() { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; }
+  function setup() {
+    const owner = new contract.PolicySwitch(), calls = [];
+    const view = { policy: old, busy: false };
+    const ports = {
+      setBusy: b => { view.busy = b; }, validate: async () => true, state: () => 'connected',
+      stop: async () => { calls.push('stop'); return true; }, settle: async () => { calls.push('settle'); },
+      start: async p => { calls.push('start'); assert.deepEqual(p, next); return true; },
+      select: p => { calls.push('select'); view.policy = p; }
+    };
+    return { owner, calls, view, ports, apply: () => owner.apply(next, ports) };
+  }
+  for (const stage of ['validate', 'stop', 'settle', 'start']) {
+    const s = setup(), entered = deferred(), release = deferred(), original = s.ports[stage];
+    s.ports[stage] = async (...args) => { entered.resolve(); await release.promise; return original(...args); };
+    const first = s.apply(); await entered.promise;
+    assert.equal(s.view.busy, true); assert.deepEqual(s.view.policy, old);
+    assert.equal(await s.apply(), 'busy'); release.resolve(); assert.equal(await first, 'accepted');
+    assert.deepEqual(s.calls, ['stop', 'settle', 'start', 'select']); assert.deepEqual(s.view.policy, next);
+    assert.equal(s.view.busy, false);
+  }
+  for (const [stage, outcome] of [['validate', 'refused'], ['stop', 'stop_unconfirmed'], ['start', 'start_unconfirmed']]) {
+    const s = setup(), original = s.ports[stage];
+    s.ports[stage] = async () => false;
+    assert.equal(await s.apply(), outcome); assert.deepEqual(s.view.policy, old); assert.equal(s.view.busy, false);
+    if (stage !== 'start') assert.ok(!s.calls.includes('start'), 'unconfirmed stop or invalid input must not start');
+    s.ports[stage] = original; assert.equal(await s.apply(), 'accepted');
+  }
+  const failed = setup(); failed.ports.start = async () => { throw new Error('start refused'); };
+  await assert.rejects(failed.apply(), /start refused/); assert.deepEqual(failed.view.policy, old); assert.equal(failed.view.busy, false);
+  const idle = setup(); idle.ports.state = () => 'unstable'; assert.equal(await idle.apply(), 'unstable');
+  idle.ports.state = () => 'idle'; assert.equal(await idle.apply(), 'updated'); assert.deepEqual(idle.calls, ['select']);
+  const snap = (op, state) => ({ phase: state === 'Failed' ? 'ending' : 'session', session: { operationId: op, state, error: state === 'Failed' ? 'start_failed' : 'none' }, reason: '' });
+  const refused = setup(), refusedAck = deferred();
+  const refusedResult = refused.owner.confirmStart('new', () => refusedAck.promise, 1000);
+  refused.owner.observe(snap('new', 'Connected')); refusedAck.resolve(snap('new', 'Failed'));
+  assert.equal(await refusedResult, false);
+  for (const terminal of ['Failed', 'interrupt', 'timeout']) {
+    const owner = setup().owner;
+    let rejectLate;
+    const late = new Promise((resolve, reject) => { rejectLate = reject; });
+    const beforeAck = owner.confirmStart('first', () => late, terminal === 'timeout' ? 5 : 2000);
+    owner.observe(snap('first', 'Connected'));
+    if (terminal === 'Failed') owner.observe(snap('first', 'Failed'));
+    if (terminal === 'interrupt') owner.interrupt();
+    let watchdog;
+    try {
+      assert.equal(await Promise.race([beforeAck, new Promise(resolve => {
+        watchdog = setTimeout(() => resolve('still waiting for ACK'), 500);
+      })]), false);
+    } finally { clearTimeout(watchdog); }
+    const laterAck = deferred();
+    const retry = owner.confirmStart('second', () => laterAck.promise, 1000);
+    rejectLate(new Error('old send abandoned')); await Promise.resolve();
+    owner.observe(snap('first', 'Failed')); owner.observe(snap('second', 'Connected'));
+    laterAck.resolve(snap('second', 'Starting')); assert.equal(await retry, true);
+  }
+  // Even a well-formed late ACK must not revive an interrupted operation or clobber the next one.
+  const owner = setup().owner, oldAck = deferred(), newAck = deferred();
+  const interrupted = owner.confirmStart('old', () => oldAck.promise, 1000);
+  owner.observe(snap('old', 'Connected')); owner.interrupt();
+  const replacement = owner.confirmStart('replacement', () => newAck.promise, 1000);
+  oldAck.resolve(snap('old', 'Connected')); assert.equal(await interrupted, false);
+  newAck.resolve(snap('replacement', 'Starting')); await Promise.resolve();
+  owner.observe(snap('replacement', 'Connected')); assert.equal(await replacement, true);
+  for (const stop of ['Failed', 'Connected', 'lost', 'timeout']) {
+    const s = setup(); const ack = deferred();
+    const pending = s.owner.confirmStart('new', () => ack.promise, stop === 'timeout' ? 1 : 1000);
+    s.owner.observe(snap('old', 'Connected')); // never a substitute for this operation
+    if (stop === 'lost') s.owner.interrupt();
+    else if (stop !== 'timeout') s.owner.observe(snap('new', stop)); // event before ack
+    ack.resolve(snap('new', 'Starting'));
+    assert.equal(await pending, stop === 'Connected');
+  }
+}
+
+async function main() {
   // 1. buildCoreDescriptor: valid linked sing-box descriptor matches config/cores.json
   {
     const cores = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../config/cores.json'), 'utf8'));
@@ -155,7 +234,8 @@ function main() {
   assert.equal(contract.validSessionPolicy({ routingMode: 'invalid', dnsStrategy: 'profile', globalOutbound: '' }), false);
   assert.equal(contract.validSessionPolicy({ routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: 'bad\n' }), false);
 
-  console.log('PASS: ui contract, capability gating, and formatting tests');
+  await testPolicySwitch();
+  console.log('PASS: ui contract, capability gating, formatting and policy switch tests');
 }
 
 Promise.resolve().then(main).catch(require('../mutation_failure.cjs'));

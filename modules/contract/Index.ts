@@ -29,3 +29,4 @@ export {
   DEFAULT_SESSION_POLICY, DnsStrategy, normalizeSessionPolicy, ProfileRoutingCapabilities, RoutingMode, SessionPolicy,
   validDnsStrategy, validRoutingMode, validSessionPolicy
 } from './RoutingPolicy';
+export { PolicySwitch, PolicySwitchPorts, PolicySwitchResult, PolicySwitchState } from './PolicySwitch';
