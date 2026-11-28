@@ -35,7 +35,7 @@
 | 本地严格 CI | `PP_CI_STRICT=1 python3 scripts/ci.py` | `PASS` | 9/9 通过（0 `NOT RUN`） |
 | 契约与会话突变对照 | `python3 tests/session/run_mutations.py --node <node> --tsc <tsc>` | `PASS` | 74/74 拒绝（含 6 项 M3-003 新增突变） |
 | 配置与订阅突变对照 | `python3 tests/profile/run_mutations.py --node <node> --tsc <tsc>` | `PASS` | 15/15 拒绝 |
-| 正式构建与单内核/SBOM 检查 | `python3 apps/harmony/build.py --core sing-box ...` | `PASS` | 67 包 SBOM；未签名 HAP SHA-256 `c2e321f10a8c349f908b03cf630bd6a3f6d745973e00beb0bca1b905ccd2d797` |
+| 正式构建与单内核/SBOM 检查 | `python3 apps/harmony/build.py --core sing-box ...` | `PASS` | 67 包 SBOM；未签名 HAP SHA-256 `d9afef5d086ec87ab88907f8ae709852f1a68714ffb2ed90d7c096e62cb80e7f` |
 | 平板真机走查 | 隔离签名副本（`85838e20…`）装机操作 | `PASS`（限平板 Wi-Fi IPv4 场景） | [平板验证证据](../evidence/2026-11-28-m3-003-routing-dns.md)：`rule`/`global`/`direct` 受控重连切换、安全规则保留、纯直连禁用 `global` 与断开清理全部通过，0 崩溃；IPv6 与蜂窝场景为 `NOT RUN` |
 
 ## 阻塞与下一步

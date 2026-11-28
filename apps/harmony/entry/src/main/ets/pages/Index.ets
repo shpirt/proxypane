@@ -843,7 +843,7 @@ struct Index {
   }
 
   private runConnect(action: () => Promise<void>): void {
-    if (this.connectBusy || this.stopBusy) {
+    if (this.connectBusy || this.stopBusy || this.switchingPolicy) {
       return;
     }
     this.connectBusy = true;
@@ -860,7 +860,7 @@ struct Index {
   }
 
   private runStop(action: () => Promise<void>): void {
-    if (this.stopBusy) {
+    if (this.stopBusy || this.switchingPolicy) {
       return;
     }
     this.stopBusy = true;
@@ -945,53 +945,65 @@ struct Index {
     if (this.connectBusy || this.stopBusy || this.switchingPolicy) {
       return;
     }
-    const meta = this.profile;
-    if (meta !== undefined && meta.current !== null && this.store !== undefined) {
-      try {
-        const body = await this.store.readBody(formatProfileRef(meta.id, meta.current.rev));
-        const checked = checkProfile(body, nextPolicy);
-        if (!checked.ok) {
-          this.userErrorText = describeUserError(checked.code);
-          this.show('message', `Policy refused: ${checked.code}`);
+    this.switchingPolicy = true;
+    const prevRouting = this.routingMode;
+    const prevDns = this.dnsStrategy;
+    const prevGlobal = this.globalOutbound;
+    try {
+      const meta = this.profile;
+      if (meta !== undefined && meta.current !== null && this.store !== undefined) {
+        try {
+          const body = await this.store.readBody(formatProfileRef(meta.id, meta.current.rev));
+          const checked = checkProfile(body, nextPolicy);
+          if (!checked.ok) {
+            this.userErrorText = describeUserError(checked.code);
+            this.show('message', `Policy refused: ${checked.code}`);
+            return;
+          }
+        } catch (_error) {
+          this.userErrorText = describeUserError('store_error');
           return;
         }
-      } catch (_error) {
-        this.userErrorText = describeUserError('store_error');
+      }
+      if (!this.isVpnSessionActive()) {
+        this.routingMode = nextPolicy.routingMode;
+        this.dnsStrategy = nextPolicy.dnsStrategy;
+        this.globalOutbound = nextPolicy.globalOutbound;
+        this.userErrorText = '';
+        this.show('message', `策略已更新 (${nextPolicy.routingMode}, ${nextPolicy.dnsStrategy})`);
         return;
       }
-    }
-    if (!this.isVpnSessionActive()) {
-      this.routingMode = nextPolicy.routingMode;
-      this.dnsStrategy = nextPolicy.dnsStrategy;
-      this.globalOutbound = nextPolicy.globalOutbound;
+      if (!this.isSessionConnected()) {
+        this.show('message', '请等待当前连接状态稳定后再切换策略');
+        return;
+      }
       this.userErrorText = '';
-      this.show('message', `策略已更新 (${nextPolicy.routingMode}, ${nextPolicy.dnsStrategy})`);
-      return;
-    }
-    if (!this.isSessionConnected()) {
-      this.show('message', '请等待当前连接状态稳定后再切换策略');
-      return;
-    }
-    this.switchingPolicy = true;
-    this.userErrorText = '';
-    this.show('message', `正在切换策略并重启 VPN (${nextPolicy.routingMode}, ${nextPolicy.dnsStrategy})`);
-    try {
-      await this.disconnectVpn();
-      if (this.connectionStatus !== 'service_ended') {
-        this.userErrorText = describeUserError('stop_timeout');
-        return;
+      this.show('message', `正在切换策略并重启 VPN (${nextPolicy.routingMode}, ${nextPolicy.dnsStrategy})`);
+      try {
+        await this.disconnectVpn();
+        if (this.connectionStatus !== 'service_ended') {
+          this.userErrorText = describeUserError('stop_timeout');
+          return;
+        }
+        // Allow HarmonyOS :vpn process teardown (onDestroy) to settle before starting a new Extension.
+        await new Promise<void>((resolve: () => void): void => {
+          setTimeout((): void => { resolve(); }, 400);
+        });
+        if (this.stopRequestedByUser) {
+          this.show('message', 'Connection cancelled');
+          return;
+        }
+        this.routingMode = nextPolicy.routingMode;
+        this.dnsStrategy = nextPolicy.dnsStrategy;
+        this.globalOutbound = nextPolicy.globalOutbound;
+        await this.connectVpn();
+      } catch (error) {
+        this.routingMode = prevRouting;
+        this.dnsStrategy = prevDns;
+        this.globalOutbound = prevGlobal;
+        this.userErrorText = describeUserError((error as Error)?.message ?? 'start_failed');
+        this.show('message', `Policy switch failed: ${(error as Error)?.message ?? 'unknown'}`);
       }
-      // Allow HarmonyOS :vpn process teardown (onDestroy) to settle before starting a new Extension.
-      await new Promise<void>((resolve: () => void): void => {
-        setTimeout((): void => { resolve(); }, 400);
-      });
-      this.routingMode = nextPolicy.routingMode;
-      this.dnsStrategy = nextPolicy.dnsStrategy;
-      this.globalOutbound = nextPolicy.globalOutbound;
-      await this.connectVpn();
-    } catch (error) {
-      this.userErrorText = describeUserError((error as Error)?.message ?? 'start_failed');
-      this.show('message', `Policy switch failed: ${(error as Error)?.message ?? 'unknown'}`);
     } finally {
       this.switchingPolicy = false;
     }
@@ -1041,16 +1053,16 @@ struct Index {
   }
 
   private canStartUi(): boolean {
-    return !this.connectBusy && !this.stopBusy &&
+    return !this.connectBusy && !this.stopBusy && !this.switchingPolicy &&
       canStartConnection(this.effectiveStatus(), this.snapshotView, this.hasSelectedProfile, this.coreDescriptor.linked);
   }
 
   private canCancelUi(): boolean {
-    return canCancelConnection(this.effectiveStatus(), this.snapshotView);
+    return !this.switchingPolicy && canCancelConnection(this.effectiveStatus(), this.snapshotView);
   }
 
   private canStopUi(): boolean {
-    return !this.stopBusy && canStopConnection(this.effectiveStatus(), this.snapshotView);
+    return !this.stopBusy && !this.switchingPolicy && canStopConnection(this.effectiveStatus(), this.snapshotView);
   }
 
   build() {
@@ -1224,8 +1236,7 @@ struct Index {
                       .fontColor('#92400E')
                   }
 
-                  if (this.routingMode === 'global' && this.profileRouting !== undefined &&
-                    this.profileRouting.globalCandidates.length > 1) {
+                  if (this.profileRouting !== undefined && this.profileRouting.globalCandidates.length > 1) {
                     Row({ space: 6 }) {
                       ForEach(this.profileRouting.globalCandidates, (tag: string, idx: number): void => {
                         Button(tag)
