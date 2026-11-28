@@ -44,16 +44,11 @@ def compile_ts(node, tsc, output):
         return False
     link_packages(output)
     ts_api = str(Path(tsc).resolve().with_name('typescript.js'))
+    cmd = [node, str(ROOT / 'tests/session/transpile_platform.cjs'), ts_api]
     for adapter in ADAPTERS:
-        res = subprocess.run(
-            [node, str(ROOT / 'tests/session/transpile_platform.cjs'), ts_api,
-             str(ROOT / f'apps/harmony/vpn/{adapter}.ets'),
-             str(output / f'apps/harmony/vpn/{adapter}.js')],
-            timeout=15,
-        )
-        if not compile_succeeded(res):
-            return False
-    return True
+        cmd.extend([str(ROOT / f'apps/harmony/vpn/{adapter}.ets'),
+                    str(output / f'apps/harmony/vpn/{adapter}.js')])
+    return compile_succeeded(subprocess.run(cmd, timeout=15 * len(ADAPTERS)))
 
 
 def run_selected_tests(node, output, selected):
