@@ -10,7 +10,7 @@ import shlex
 import subprocess
 import sys
 
-GO_COMMIT = "957d11845bd3facef7ac2a1334bf77c40745ca4a"
+GO_COMMIT = "d7907da022af654c5ddc24b49ecf639ed79b44a1"
 GO_VERSION = "go1.26.7"
 BOX_COMMIT = "c82b9b8dc92e1495968a1e0835644e4ad6fc303b"
 BOX_VERSION = "1.14.0-beta.17"

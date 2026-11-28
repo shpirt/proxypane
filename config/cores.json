@@ -16,7 +16,7 @@
       "build": {
         "producer": "spikes/sing-box/build_box.py",
         "toolchain": {
-          "ohosGoCommit": "957d11845bd3facef7ac2a1334bf77c40745ca4a",
+          "ohosGoCommit": "d7907da022af654c5ddc24b49ecf639ed79b44a1",
           "goVersion": "go1.26.7"
         },
         "tags": [
@@ -38,7 +38,7 @@
           "extern int32_t PpBoxSelectNode(char* groupId, char* nodeId, char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxProbe(char* reqJson, char* outBuf, int32_t outLen, char* errBuf, int32_t errLen);"
         ],
-        "artifactSha256": "aaa20d2979e534937b261a1c4511608a0f014ddea5eafe194e516268cbca67b7",
+        "artifactSha256": "aa0d9db1ceb5ff161175eb185320a03f906a9010844d937a470f0e6240e61039",
         "goModule": "github.com/sagernet/sing-box"
       },
       "license": "GPL-3.0-or-later"

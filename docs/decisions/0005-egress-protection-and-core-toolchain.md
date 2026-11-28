@@ -32,3 +32,5 @@ mDNS DNS 传输、libbox 独立 STUN、网络质量测试与独立 HTTP 辅助�
 - 跟踪 issue #62–#75 的合入与改动，另行跟踪 `cross compile` 提交；
 - 官方仓库发布含 openharmony 支持的 1.26（或更高）版本后切换，并重新执行构建、保护覆盖与设备验证；
 - 切换前，上游 Go 安全发布由项目自行评估是否需要回合。
+
+2026-11-28 变更记录：已按上述条件将工具链切换至官方仓 `openharmony-sig/ohos_golang_go` 的 `release-branch.go1.26`（`d7907da022af654c5ddc24b49ecf639ed79b44a1`，`go1.26.7`），并完成两次独立可复现 `libppsingbox.so` 构建（`aa0d9db1…`）、67 包 SBOM 正式打包与平板真机冒烟验证（[证据](../evidence/2026-11-28-ohos-go-126-upgrade.md)）。
