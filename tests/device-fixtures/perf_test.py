@@ -91,13 +91,27 @@ class Capture(unittest.TestCase):
         import shutil
         only = self.root / 'only'
         only.mkdir()
-        for command in ('sh', 'awk', 'ls'):
+        for command in ('sh', 'ls'):
             (only / command).symlink_to(shutil.which(command))
         with patch.dict(os.environ, {'PATH': str(only)}):
             self.assertEqual(self.sample(), (None, 'pidof_missing'))
             (only / 'pidof').symlink_to(self.root / 'pidof')
-            (only / 'awk').unlink()
-            self.assertEqual(self.sample(), (None, 'awk_missing'))
+            self.assertIsNone(shutil.which('awk'))
+            data, reason = self.sample()
+            self.assertIsNone(reason)
+            self.assertEqual(data['cpu_ticks'], 333)
+            (only / 'ls').unlink()
+            self.assertEqual(self.sample(), (None, 'ls_missing'))
+
+    def test_shell_rejects_malformed_numbers_without_returning_original_data(self):
+        for index in (11, 12, 19):
+            old = self.stat[index]; self.stat[index] = '1*'; self.stats()
+            self.assertEqual(self.sample(), (None, 'stat_invalid_format'))
+            self.stat[index] = old
+        self.stats()
+        for invalid in ('1.', '1.2.3', '-3', 'private'):
+            (self.proc / 'uptime').write_text(invalid + ' 0.00\n')
+            self.assertEqual(self.sample(), (None, 'clock_unavailable'))
 
     @unittest.skipUnless(Path('/proc/self/stat').is_file(), 'real /proc only on Linux; synthetic shell test still runs')
     def test_actual_local_test_process(self):
