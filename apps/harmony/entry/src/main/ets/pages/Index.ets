@@ -7,8 +7,9 @@ import bridge from 'libproxypane.so';
 import {
   canCancelConnection, canStartConnection, canStopConnection, ConnectionStatus, CONTROL_SOCKET,
   ControlSessionClient, CoreCapabilityEntry, CoreDescriptor, describeUserError, formatByteCount, formatByteRate,
-  formatDuration, formatServiceStateLabel, isControlEnabled, LogEntry, ServiceSnapshot, TrafficSnapshot,
-  unavailableCoreDescriptor
+  formatDuration, formatProbeDelay, formatServiceStateLabel, GroupMember, isControlEnabled, LogEntry,
+  MAX_PROBE_NODES, NodeGroup, ProbeNodeResult, ServiceSnapshot, TrafficSnapshot, unavailableCoreDescriptor,
+  validProbeUrl
 } from '@proxypane/contract';
 import {
   buildCoreDescriptor, CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile, MAX_CONFIG_BYTES
@@ -115,6 +116,12 @@ struct Index {
   @State profileBusy: boolean = false;
   @State logBusy: boolean = false;
   @State probeBusy: boolean = false;
+  @State nodeGroups: NodeGroup[] = [];
+  @State nodesBusy: boolean = false;
+  @State nodesProbeBusy: boolean = false;
+  @State nodesStatusText: string = '';
+  @State nodeProbeUrl: string = 'https://www.gstatic.com/generate_204';
+  @State nodeDelayMap: Record<string, string> = {};
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
   private manager: ProfileManager | undefined = undefined;
@@ -136,6 +143,7 @@ struct Index {
   private autoLogTimer: number = -1;
   private stopRequestedByUser: boolean = false;
   private connectAttemptGen: number = 0;
+  private nodesOpGen: number = 0;
 
   aboutToAppear(): void {
     try {
@@ -199,8 +207,15 @@ struct Index {
       if (this.autoPullLogs && this.currentTab === 3 && this.snapshotView?.session.state === 'Connected') {
         this.startAutoLogTimer();
       }
+      if (this.currentTab === 2 && this.snapshotView?.session.state === 'Connected' &&
+        isControlEnabled(this.coreDescriptor, 'groups')) {
+        this.runNodes(() => this.loadNodeGroups());
+      }
     } else {
       this.stopAutoLogTimer();
+      if (status !== 'syncing') {
+        this.clearNodeRuntimeState();
+      }
     }
     if (status === 'syncing') {
       this.show('service', `Service: syncing (${detail ?? 'reconnecting'}); last ${describe(this.lastSnapshot)}`);
@@ -220,8 +235,15 @@ struct Index {
     }
     if (snapshot.session.state !== 'Connected') {
       this.stopAutoLogTimer();
-    } else if (this.autoPullLogs && this.currentTab === 3) {
-      this.startAutoLogTimer();
+      this.clearNodeRuntimeState();
+    } else {
+      if (this.autoPullLogs && this.currentTab === 3) {
+        this.startAutoLogTimer();
+      }
+      if (this.currentTab === 2 && this.connectionStatus === 'connected' && this.nodeGroups.length === 0 &&
+        !this.nodesBusy && isControlEnabled(this.coreDescriptor, 'groups')) {
+        this.runNodes(() => this.loadNodeGroups());
+      }
     }
     const next = describe(snapshot);
     if (next !== prev) {
@@ -249,6 +271,7 @@ struct Index {
 
   private onServiceEnded(abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void {
     this.stopAutoLogTimer();
+    this.clearNodeRuntimeState();
     this.lastSnapshot = undefined;
     this.snapshotView = lastSnapshot !== undefined && lastSnapshot.session.error === 'cleanup_failed' ?
       lastSnapshot : undefined;
@@ -571,6 +594,7 @@ struct Index {
     this.stopRequestedByUser = true;
     this.connectAttemptGen++;
     this.stopAutoLogTimer();
+    this.clearNodeRuntimeState();
     this.show('service', 'Service: stopping');
     try {
       const result = await this.client.stop(this.endpoint(), self.revision);
@@ -646,6 +670,111 @@ struct Index {
     } else {
       this.stopAutoLogTimer();
     }
+    if (index === 2 && this.isSessionConnected() && isControlEnabled(this.coreDescriptor, 'groups')) {
+      this.runNodes(() => this.loadNodeGroups());
+    }
+  }
+
+  private isSessionConnected(): boolean {
+    return this.connectionStatus === 'connected' && this.snapshotView?.phase === 'session' &&
+      this.snapshotView?.session.state === 'Connected';
+  }
+
+  private clearNodeRuntimeState(): void {
+    this.nodesOpGen++;
+    this.nodeGroups = [];
+    this.nodeDelayMap = {};
+    this.nodesStatusText = '';
+  }
+
+  private memberDelayLabel(member: GroupMember): string {
+    const cached = this.nodeDelayMap[member.id];
+    if (cached !== undefined && cached.length > 0) {
+      return cached;
+    }
+    return formatProbeDelay(member.delayMs);
+  }
+
+  private async loadNodeGroups(): Promise<void> {
+    if (!isControlEnabled(this.coreDescriptor, 'groups') || !this.isSessionConnected()) {
+      this.clearNodeRuntimeState();
+      return;
+    }
+    const gen = ++this.nodesOpGen;
+    const collected: NodeGroup[] = [];
+    let offset = 0;
+    for (let pageIdx = 0; pageIdx < 16; pageIdx++) {
+      const page = await this.client.listGroups(offset, 16);
+      if (gen !== this.nodesOpGen || !this.isSessionConnected()) {
+        return;
+      }
+      page.groups.forEach((group: NodeGroup): void => { collected.push(group); });
+      if (!page.hasMore || page.nextOffset <= offset) {
+        break;
+      }
+      offset = page.nextOffset;
+    }
+    const nextMap: Record<string, string> = {};
+    Object.keys(this.nodeDelayMap).forEach((key: string): void => {
+      nextMap[key] = this.nodeDelayMap[key];
+    });
+    collected.forEach((group: NodeGroup): void => {
+      group.members.forEach((member: GroupMember): void => {
+        if (member.delayMs !== null) {
+          nextMap[member.id] = formatProbeDelay(member.delayMs);
+        }
+      });
+    });
+    this.nodeDelayMap = nextMap;
+    this.nodeGroups = collected;
+    this.nodesStatusText = collected.length === 0 ?
+      '当前配置未定义策略组（selector / urltest）' : `已加载 ${collected.length} 个策略组`;
+    hilog.info(0x0000, STATUS_TAG, 'nodes: loaded %{public}d group(s)', collected.length);
+  }
+
+  private async selectGroupNode(groupId: string, nodeId: string): Promise<void> {
+    if (!isControlEnabled(this.coreDescriptor, 'nodeSelection') || !this.isSessionConnected()) {
+      return;
+    }
+    await this.client.selectNode(groupId, nodeId);
+    await this.loadNodeGroups();
+    this.nodesStatusText = '已切换节点';
+  }
+
+  private async probeGroupNodes(group: NodeGroup): Promise<void> {
+    if (!isControlEnabled(this.coreDescriptor, 'probe') || !this.isSessionConnected()) {
+      return;
+    }
+    const url = this.nodeProbeUrl.trim();
+    if (!validProbeUrl(url)) {
+      this.nodesStatusText = '测速 URL 必须为有效的 https:// 地址（不含凭据）';
+      return;
+    }
+    const nodeIds = group.members.slice(0, MAX_PROBE_NODES).map((member: GroupMember): string => member.id);
+    if (nodeIds.length === 0) {
+      this.nodesStatusText = '该策略组暂无可测节点';
+      return;
+    }
+    const gen = this.nodesOpGen;
+    const page = await this.client.probeNodes({ nodeIds: nodeIds, timeoutMs: 5000, url: url });
+    if (gen !== this.nodesOpGen || !this.isSessionConnected()) {
+      return;
+    }
+    const nextMap: Record<string, string> = {};
+    Object.keys(this.nodeDelayMap).forEach((key: string): void => {
+      nextMap[key] = this.nodeDelayMap[key];
+    });
+    let okCount = 0;
+    page.results.forEach((res: ProbeNodeResult): void => {
+      if (res.ok) {
+        okCount++;
+      }
+      nextMap[res.id] = formatProbeDelay(res.delayMs, res.errorCode);
+    });
+    this.nodeDelayMap = nextMap;
+    await this.loadNodeGroups();
+    this.nodesStatusText = `测速完成：${okCount}/${page.results.length} 可达`;
+    hilog.info(0x0000, STATUS_TAG, 'nodes: probe %{public}d/%{public}d ok', okCount, page.results.length);
   }
 
   private async probe(): Promise<void> {
@@ -746,9 +875,35 @@ struct Index {
     }
     this.probeBusy = true;
     action().catch((error: Error) => {
-      this.show('message', `Failed: ${error?.message ?? 'unknown'}`);
+      this.show('probe', `Probe: failed ${(error as Error)?.message ?? 'unknown'}`);
     }).finally(() => {
       this.probeBusy = false;
+    });
+  }
+
+  private runNodes(action: () => Promise<void>): void {
+    if (this.nodesBusy || this.nodesProbeBusy) {
+      return;
+    }
+    this.nodesBusy = true;
+    action().catch((error: Error) => {
+      const code = (error as Error)?.message ?? 'core_error';
+      this.nodesStatusText = describeUserError(code);
+    }).finally(() => {
+      this.nodesBusy = false;
+    });
+  }
+
+  private runNodeProbe(action: () => Promise<void>): void {
+    if (this.nodesProbeBusy || this.nodesBusy) {
+      return;
+    }
+    this.nodesProbeBusy = true;
+    action().catch((error: Error) => {
+      const code = (error as Error)?.message ?? 'core_error';
+      this.nodesStatusText = describeUserError(code);
+    }).finally(() => {
+      this.nodesProbeBusy = false;
     });
   }
 
@@ -1071,11 +1226,144 @@ struct Index {
         TabContent() {
           Scroll() {
             Column({ space: 12 }) {
-              Text('内核与能力')
-                .fontSize(20)
-                .fontWeight(FontWeight.Bold)
-                .fontColor('#0F172A')
+              Row() {
+                Text('节点与能力')
+                  .fontSize(20)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#0F172A')
+                Blank()
+                if (isControlEnabled(this.coreDescriptor, 'groups')) {
+                  Button(this.nodesBusy ? '刷新中…' : '刷新节点')
+                    .id('refresh-nodes-btn')
+                    .fontSize(12)
+                    .enabled(!this.nodesBusy && !this.nodesProbeBusy && this.isSessionConnected())
+                    .onClick(() => this.runNodes(() => this.loadNodeGroups()))
+                }
+              }
+              .width('100%')
+
+              if (!isControlEnabled(this.coreDescriptor, 'groups')) {
+                Column({ space: 4 }) {
+                  Text('节点组与延迟探测不可用')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor('#92400E')
+                  Text(`当前内核 ABI（${this.coreDescriptor.bridgeAbiVersion.length > 0 ? this.coreDescriptor.bridgeAbiVersion : 'unavailable'}）未提供运行时策略组、选节点与探测接口，控件已按能力矩阵禁用，不伪造节点列表。`)
+                    .fontSize(12)
+                    .fontColor('#78350F')
+                }
                 .width('100%')
+                .padding(14)
+                .backgroundColor('#FEF3C7')
+                .borderRadius(14)
+                .alignItems(HorizontalAlign.Start)
+              } else if (!this.isSessionConnected()) {
+                Column({ space: 4 }) {
+                  Text('连接 VPN 后可查看并切换节点组')
+                    .id('nodes-disconnected-hint')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor('#1E40AF')
+                  Text('当前内核已支持策略组列表、手动选节点与受保护 socket 延迟测速；建立连接后将自动加载运行时策略组。')
+                    .fontSize(12)
+                    .fontColor('#334155')
+                }
+                .width('100%')
+                .padding(14)
+                .backgroundColor('#EFF6FF')
+                .borderRadius(14)
+                .alignItems(HorizontalAlign.Start)
+              } else {
+                Column({ space: 8 }) {
+                  Text('测速目标 URL（仅 HTTPS）')
+                    .fontSize(12)
+                    .fontColor('#475569')
+                  TextInput({ text: this.nodeProbeUrl })
+                    .id('node-probe-url')
+                    .width('100%')
+                    .onChange((value: string): void => {
+                      this.nodeProbeUrl = value;
+                    })
+                  if (this.nodesStatusText.length > 0) {
+                    Text(this.nodesStatusText)
+                      .id('nodes-status-text')
+                      .fontSize(12)
+                      .fontColor('#334155')
+                  }
+                }
+                .width('100%')
+                .padding(12)
+                .backgroundColor('#FFFFFF')
+                .borderRadius(14)
+                .alignItems(HorizontalAlign.Start)
+
+                ForEach(this.nodeGroups, (group: NodeGroup, gIdx: number): void => {
+                  Column({ space: 8 }) {
+                    Row({ space: 8 }) {
+                      Column({ space: 2 }) {
+                        Text(`${group.id} (${group.type})`)
+                          .fontSize(15)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor('#0F172A')
+                        Text(`当前选中: ${group.selected.length > 0 ? group.selected : '—'}`)
+                          .fontSize(12)
+                          .fontColor('#475569')
+                      }
+                      .layoutWeight(1)
+                      .alignItems(HorizontalAlign.Start)
+
+                      if (isControlEnabled(this.coreDescriptor, 'probe')) {
+                        Button(this.nodesProbeBusy ? '测速中…' : '测速')
+                          .id(`probe-group-${gIdx}`)
+                          .fontSize(12)
+                          .enabled(!this.nodesProbeBusy && !this.nodesBusy)
+                          .onClick(() => this.runNodeProbe(() => this.probeGroupNodes(group)))
+                      }
+                    }
+                    .width('100%')
+
+                    ForEach(group.members, (member: GroupMember, mIdx: number): void => {
+                      Row() {
+                        Column({ space: 2 }) {
+                          Text(`${group.selected === member.id ? '* ' : ''}${member.id}`)
+                            .fontSize(13)
+                            .fontWeight(group.selected === member.id ? FontWeight.Bold : FontWeight.Normal)
+                            .fontColor(group.selected === member.id ? '#1D4ED8' : '#0F172A')
+                          Text(member.type)
+                            .fontSize(11)
+                            .fontColor('#64748B')
+                        }
+                        .layoutWeight(1)
+                        .alignItems(HorizontalAlign.Start)
+
+                        Text(this.memberDelayLabel(member))
+                          .fontSize(12)
+                          .fontColor('#334155')
+                          .margin({ right: 8 })
+
+                        if (group.selectable && isControlEnabled(this.coreDescriptor, 'nodeSelection')) {
+                          Button(group.selected === member.id ? '已选' : '选择')
+                            .id(`node-${gIdx}-${mIdx}`)
+                            .fontSize(11)
+                            .enabled(!this.nodesBusy && !this.nodesProbeBusy && group.selected !== member.id)
+                            .onClick(() => this.runNodes(() => this.selectGroupNode(group.id, member.id)))
+                        }
+                      }
+                      .width('100%')
+                      .padding(10)
+                      .backgroundColor(group.selected === member.id ? '#EFF6FF' : '#F8FAFC')
+                      .borderRadius(10)
+                    }, (member: GroupMember): string =>
+                      `${group.id}:${member.id}:${group.selected === member.id}:${this.memberDelayLabel(member)}`)
+                  }
+                  .width('100%')
+                  .padding(12)
+                  .backgroundColor('#FFFFFF')
+                  .borderRadius(14)
+                  .alignItems(HorizontalAlign.Start)
+                }, (group: NodeGroup): string =>
+                  `${group.id}:${group.selected}:${group.members.length}:${this.nodesStatusText}`)
+              }
 
               Column({ space: 6 }) {
                 Text(this.coreText)
@@ -1097,23 +1385,6 @@ struct Index {
               .backgroundColor('#FFFFFF')
               .borderRadius(16)
               .alignItems(HorizontalAlign.Start)
-
-              if (!isControlEnabled(this.coreDescriptor, 'groups')) {
-                Column({ space: 4 }) {
-                  Text('节点组与延迟探测不可用')
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor('#92400E')
-                  Text(`当前内核 ABI（${this.coreDescriptor.bridgeAbiVersion.length > 0 ? this.coreDescriptor.bridgeAbiVersion : 'unavailable'}）未提供运行时策略组、选节点与探测接口，控件已按能力矩阵禁用，不伪造节点列表。`)
-                    .fontSize(12)
-                    .fontColor('#78350F')
-                }
-                .width('100%')
-                .padding(14)
-                .backgroundColor('#FEF3C7')
-                .borderRadius(14)
-                .alignItems(HorizontalAlign.Start)
-              }
 
               ForEach(this.coreDescriptor.capabilities, (cap: CoreCapabilityEntry): void => {
                 Row() {

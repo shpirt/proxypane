@@ -1,7 +1,7 @@
 import {
-  CONTROL_PROTOCOL, ControlEvent, ControlMethod, ControlRequest, ControlResponse, encodeFrame, LogPage,
-  LogsArgs, MAX_RESPONSE_BYTES, parseServerMessage, ServerMessage, ServiceSnapshot, StartArgs, SubscribeArgs,
-  TrafficSnapshot
+  CONTROL_PROTOCOL, ControlEvent, ControlMethod, ControlRequest, ControlResponse, encodeFrame, GroupsArgs, GroupsPage,
+  LogPage, LogsArgs, MAX_RESPONSE_BYTES, parseServerMessage, ProbeArgs, ProbePage, SelectNodeArgs, ServerMessage,
+  ServiceSnapshot, StartArgs, SubscribeArgs, TrafficSnapshot
 } from './ControlProtocol';
 import { ControlTransport, ControlTransportFactory, isEndpointGoneError } from './ControlTransport';
 
@@ -376,6 +376,33 @@ export class ControlSessionClient {
     return response.logs;
   }
 
+  async listGroups(offset: number = 0, limit: number = 16): Promise<GroupsPage> {
+    const args: GroupsArgs = { offset: offset, limit: limit };
+    const response = await this.request('groups', undefined, undefined, undefined, undefined, args);
+    if (!response.ok || response.groups === undefined) {
+      throw new Error(response.error ?? 'groups_failed');
+    }
+    return response.groups;
+  }
+
+  async selectNode(groupId: string, nodeId: string): Promise<ServiceSnapshot> {
+    const args: SelectNodeArgs = { groupId: groupId, nodeId: nodeId };
+    const response = await this.request('select', undefined, undefined, undefined, undefined, undefined, args);
+    this.adoptSnapshot(response.snapshot);
+    if (!response.ok) {
+      throw new Error(response.error ?? 'select_failed');
+    }
+    return (response.snapshot ?? this.lastSnapshot) as ServiceSnapshot;
+  }
+
+  async probeNodes(args: ProbeArgs): Promise<ProbePage> {
+    const response = await this.request('probe', undefined, undefined, undefined, undefined, undefined, undefined, args);
+    if (!response.ok || response.probe === undefined) {
+      throw new Error(response.error ?? 'probe_failed');
+    }
+    return response.probe;
+  }
+
   /** Sends stop; if disconnected, reconnects only to an existing endpoint (never starts Extension).
    * If endpoint is gone, confirms service_ended. If stop times out, leaves state unknown ('syncing'). */
   async stop(path?: string, revision?: string): Promise<StopResult> {
@@ -520,7 +547,8 @@ export class ControlSessionClient {
   }
 
   private request(method: ControlMethod, revision?: string, start?: StartArgs,
-    subscribe?: SubscribeArgs, logs?: LogsArgs): Promise<ControlResponse> {
+    subscribe?: SubscribeArgs, logs?: LogsArgs, groups?: GroupsArgs,
+    select?: SelectNodeArgs, probe?: ProbeArgs): Promise<ControlResponse> {
     const transport = this.transport;
     if (transport === undefined) {
       return Promise.reject(new Error('not connected'));
@@ -541,7 +569,19 @@ export class ControlSessionClient {
     if (logs !== undefined) {
       req.logs = logs;
     }
-    const timeoutMs = method === 'stop' ? this.stopTimeoutMs : this.requestTimeoutMs;
+    if (groups !== undefined) {
+      req.groups = groups;
+    }
+    if (select !== undefined) {
+      req.select = select;
+    }
+    if (probe !== undefined) {
+      req.probe = probe;
+    }
+    const timeoutMs = method === 'stop' ? this.stopTimeoutMs :
+      method === 'probe' && probe !== undefined ?
+        Math.max(this.requestTimeoutMs, Math.min(20000, probe.timeoutMs * 3 + 3000)) :
+        this.requestTimeoutMs;
     return new Promise<ControlResponse>((resolve: (value: ControlResponse) => void,
       reject: (reason: Error) => void) => {
       const timer = setTimeout(() => {

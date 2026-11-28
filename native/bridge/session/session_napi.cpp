@@ -16,7 +16,7 @@
 namespace {
 using proxypane::SessionOwner;
 constexpr auto kDrainBound = std::chrono::seconds(5);
-constexpr size_t kMaxConfig = 1024 * 1024, kMaxWorkDir = 1024;
+constexpr size_t kMaxConfig = 1024 * 1024, kMaxWorkDir = 1024, kMaxNodeId = 256, kMaxProbeReq = 16384;
 
 void LogFromCore(int32_t level, const char *message)
 {
@@ -118,17 +118,24 @@ bool ReadInteger(napi_env env, napi_value value, double minimum, double maximum,
     return napi_get_value_double(env, value, &out) == napi_ok && std::isfinite(out) && std::trunc(out) == out &&
            out >= minimum && out <= maximum;
 }
+bool HasControlChars(const std::string &text)
+{
+    for (unsigned char c : text) {
+        if (c < 0x20 || c == 0x7f) return true;
+    }
+    return false;
+}
 
 // One blocking owner call on a worker thread, settled as a promise on the ArkTS thread.
 struct Work {
-    enum class Kind { Start, Stop, Drain };
+    enum class Kind { Start, Stop, Drain, Groups, SelectNode, Probe };
     explicit Work(Kind value) : kind(value) {}
     const Kind kind;
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
-    int32_t tunFd = -1;
-    std::string config, workDir;
-    bool executed = false;
+    int32_t tunFd = -1, offset = 0, limit = 0;
+    std::string config, workDir, groupId, nodeId, requestJson, payload;
+    bool executed = false, returnsPayload = false;
     SessionOwner::Result result{false, "not_run", ""};
 };
 
@@ -142,6 +149,23 @@ void Execute(napi_env, void *data)
             work->result = owner.RunStart(work->tunFd, std::move(work->config), std::move(work->workDir), LogFromCore);
             break;
         case Work::Kind::Stop: work->result = owner.Stop(); break;
+        case Work::Kind::Groups: {
+            work->returnsPayload = true;
+            auto res = owner.ListGroups(work->offset, work->limit);
+            work->result = {res.ok, res.code, res.code};
+            work->payload = std::move(res.payload);
+            break;
+        }
+        case Work::Kind::SelectNode:
+            work->result = owner.SelectNode(work->groupId, work->nodeId);
+            break;
+        case Work::Kind::Probe: {
+            work->returnsPayload = true;
+            auto res = owner.Probe(work->requestJson);
+            work->result = {res.ok, res.code, res.code};
+            work->payload = std::move(res.payload);
+            break;
+        }
         default: work->result = owner.Drain(kDrainBound); break;
     }
 }
@@ -153,8 +177,17 @@ void Complete(napi_env env, napi_status, void *data)
     if (env == nullptr) return;
     napi_delete_async_work(env, work->work);
     if (work->executed && work->result.ok) {
-        napi_resolve_deferred(env, work->deferred, Undefined(env));
-        return;
+        if (work->returnsPayload) {
+            napi_value value = nullptr;
+            if (napi_create_string_utf8(env, work->payload.c_str(), work->payload.size(), &value) == napi_ok) {
+                napi_resolve_deferred(env, work->deferred, value);
+                return;
+            }
+            work->result = {false, "result_unavailable", "Cannot create result string"};
+        } else {
+            napi_resolve_deferred(env, work->deferred, Undefined(env));
+            return;
+        }
     }
     napi_value code = nullptr, message = nullptr, error = nullptr;
     const std::string text = work->result.detail.empty() ? work->result.code : work->result.detail;
@@ -282,6 +315,53 @@ napi_value PullLogs(napi_env env, napi_callback_info info)
     return value;
 }
 
+napi_value Groups(napi_env env, napi_callback_info info)
+{
+    size_t argc = 3;
+    napi_value args[3];
+    double offset = 0, limit = 0;
+    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::Groups));
+    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 2 ||
+        !ReadInteger(env, args[0], 0, 100000, offset) || !ReadInteger(env, args[1], 1, 32, limit))
+        return Throw(env, "invalid_argument", "Expected offset (0..100000) and limit (1..32)");
+    work->offset = static_cast<int32_t>(offset);
+    work->limit = static_cast<int32_t>(limit);
+    napi_value promise = Queue(env, work.get(), "ProxyPaneSessionGroups");
+    if (promise) work.release();
+    return promise;
+}
+
+napi_value SelectNode(napi_env env, napi_callback_info info)
+{
+    size_t argc = 3;
+    napi_value args[3];
+    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::SelectNode));
+    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 2 ||
+        !ReadString(env, args[0], work->groupId, kMaxNodeId) ||
+        !ReadString(env, args[1], work->nodeId, kMaxNodeId) ||
+        HasControlChars(work->groupId) || HasControlChars(work->nodeId))
+        return Throw(env, "invalid_argument", "Expected valid groupId and nodeId");
+    napi_value promise = Queue(env, work.get(), "ProxyPaneSessionSelectNode");
+    if (promise) work.release();
+    return promise;
+}
+
+napi_value Probe(napi_env env, napi_callback_info info)
+{
+    size_t argc = 2;
+    napi_value args[2];
+    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::Probe));
+    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 1 ||
+        !ReadString(env, args[0], work->requestJson, kMaxProbeReq) || work->requestJson.size() < 2)
+        return Throw(env, "invalid_argument", "Expected probe request JSON");
+    napi_value promise = Queue(env, work.get(), "ProxyPaneSessionProbe");
+    if (promise) work.release();
+    return promise;
+}
+
 // Diagnostics only. It may never run (it did not on UI-initiated stop), and platform protect calls
 // may still be in flight, so it closes nothing that the platform could still use.
 void EnvironmentCleanup(void *environment)
@@ -306,6 +386,9 @@ bool RegisterSession(napi_env env, napi_value exports)
         {"sessionSettle", nullptr, Settle, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionSnapshot", nullptr, GetSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionLogs", nullptr, PullLogs, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionGroups", nullptr, Groups, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionSelectNode", nullptr, SelectNode, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionProbe", nullptr, Probe, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok &&
            napi_add_env_cleanup_hook(env, EnvironmentCleanup, env) == napi_ok;

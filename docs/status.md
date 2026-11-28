@@ -18,7 +18,7 @@
 | [M2-002](tasks/M2-002-session-coordinator.md) | in_progress | 会话协调、资源驱动、平台封装、Native 会话所有者、配置派生与正式 VpnExtensionAbility 组装（[首次端到端](evidence/2026-10-12-extension-e2e.md)）、平台应用名单切片（PR #10，复核 `PASS`）、两轮接口绑定实验（PR #13，[证据](evidence/2026-10-13-bind-escape.md)）、控制协议 v2 订阅/状态事件/1 Hz 流量/脱敏日志环与客户端恢复（PR #16，复核 `PASS`）及平板端回归与故障注入（[证据](evidence/2026-11-26-m2-device-regression.md)：v2 事件/流量/日志、`core_start_failed`、35 秒后台与故障构建约 20 小时跨夜存活、10 秒空闲自停、`:vpn` SIGKILL 恢复、`fe80::` 路由无误、C3 其它应用默认路由与 VPN DNS、C4 UDP/UDP DNS 平台保护失败不外发，本次修正复核 `PASS`）均已完成。C2 客户端结论：保留 ArkTS `LocalSocket` + 超时丢弃重连。剩余 `NOT RUN`：环境受限项（IPv6 流量/保护失败、蜂窝切网、手机与首次拒权弹窗）及尚未执行项（阻塞保护重叠断开与 C4 停后门禁、飞行模式/无网恢复、不同 uid 拒绝、`cache.db` 落盘核查与长期 RSS 基线） |
 | [M2-003](tasks/M2-003-config-storage.md) | done（2026-11-26） | 存储逻辑、HarmonyOS 适配、正式应用接入、锁屏与去备份检查均已验证；全范围独立复核 `PASS`，6 项应修及密钥 ID 平板复验（[证据](evidence/2026-10-13-store-key-id.md)）已通过 PR #12 合并 |
 | [M3-001](tasks/M3-001-profile-subscription.md) | in_progress | 已完成配置与订阅管理领域层（`ProfileManager` / `SubscriptionDownloader` / `ProfileStore.rollback`）、HarmonyOS HTTPS 下载适配、VPN 活动期间守卫、未知键诊断脱敏（N2）与基础管理界面，第 1 轮复核全部意见（B1/B2 与 N1–N6）已修正，第 2 轮独立技术复核 `PASS`（`0bf224e`，0 阻塞项）；主机 9/9 严格 CI、55+15 项突变对照、正式构建（`dedb274a…`）与隔离签名装机（`f82b3cf3…`）均已通过；`6ebca17` 与 `0bf224e` 平板真机已覆盖非 HTTPS/HTTPS 重定向/非 JSON 拦截、N2 与 B2 递归键脱敏、VPN 活动期拦截与连接/断开/删除（[证据](evidence/2026-11-27-m3-001-profile-subscription.md)），B1 `:vpn` `SIGKILL` 故障补测与可控 HTTPS JSON 成功拉取/更新/界面回滚为 `NOT RUN` |
-| [M3-002](tasks/M3-002-mobile-ui.md) | in_progress | 已完成 Slice 1：`CoreDescriptor` 12 项能力矩阵与控件门禁、`UiFormat` 64 位流量/时长/状态/脱敏错误映射、`buildCoreDescriptor`（`pp-box-1`）、P02 启动取消与四页签手机优先 UI，第 1 轮复核意见（B1–B3 与 N1–N6）已全部修正，第 2 轮独立技术复核 `PASS`（`75b84fd`，0 阻塞项）；主机 9/9 严格 CI、62+15 项突变对照、正式构建（`e7efe115…`）与平板四页签复验（[证据](evidence/2026-11-27-m3-002-mobile-ui.md)，`83f834d7…`，0 崩溃）均已通过；Slice 2（`pp-box-2` 运行时节点组/探测、通知与手机截图）待推进 |
+| [M3-002](tasks/M3-002-mobile-ui.md) | in_progress | 已完成 Slice 1（`CoreDescriptor` 12 项能力矩阵、`UiFormat`、四页签 UI，复核 `PASS`）与 Slice 2 的 `pp-box-2` 运行时节点组列表/手动切节点/受保护 socket 延迟测速（可复现 `libppsingbox.so` `aaa20d29…`、9/9 严格 CI、68+15 项突变对照、正式构建 `5983c71f…` 67 包 SBOM 及[平板真机实测](evidence/2026-11-28-m3-002-pp-box-2.md)全部 `PASS`，0 崩溃）；剩余 Slice 2 独立复核、系统通知与手机真机截图 |
 
 ## 受影响的里程碑
 
@@ -27,4 +27,4 @@
 - **配置持久化与敏感数据边界**：见 M2-003；已接入正式应用。
 - **公开发布（M5）**：候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料。
 
-下一步第一项动作：推进路由模式与 DNS 策略或 M3-002 Slice 2（`pp-box-2` 节点组/探测与通知），并在具备可控 HTTPS JSON 端点、蜂窝与 IPv6 网络及手机设备时补测剩余 `NOT RUN` 项。
+下一步第一项动作：完成 M3-002 Slice 2（`pp-box-2`）独立复核与合并后推进路由模式与 DNS 策略，并在具备可控 HTTPS JSON 端点、蜂窝与 IPv6 网络及手机设备时补测剩余 `NOT RUN` 项。

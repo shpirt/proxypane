@@ -1,5 +1,5 @@
 // The compiled VPN module (ExtensionSession, ResourceSessionDriver, NativeCoreResource) over the
-// real bridge addon and the fake pp-box-1 core. One scenario per process; see run_session_tests.py.
+// real bridge addon and the fake pp-box-2 core. One scenario per process; see run_session_tests.py.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

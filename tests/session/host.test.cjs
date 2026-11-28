@@ -435,6 +435,116 @@ async function main() {
     driver.released.resolve();
     await sleep(30);
   }
+  {
+    // pp-box-2 runtime node groups, selection, and probe over ExtensionHost.
+    const endpoint = new FakeEndpoint();
+    const driver = driverFixture();
+    const firstProbe = deferred();
+    let selected = 'direct-a';
+    let probeCalls = 0;
+    const host = new ExtensionHost(endpoint, {
+      create: exit => new ExtensionSession(driver, exit),
+      failureReason: () => ''
+    }, { end: async () => {} }, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
+      nodes: {
+        async listGroups(offset, limit) {
+          assert.equal(offset, 0);
+          assert.equal(limit, 16);
+          return {
+            total: 1,
+            offset: 0,
+            hasMore: false,
+            nextOffset: 1,
+            groups: [{
+              id: 'proxy',
+              type: 'selector',
+              selectable: true,
+              selected: selected,
+              members: [
+                { id: 'direct-a', type: 'direct', delayMs: 25 },
+                { id: 'direct-b', type: 'direct', delayMs: null }
+              ]
+            }]
+          };
+        },
+        async selectNode(groupId, nodeId) {
+          if (groupId !== 'proxy') { const e = new Error('group_not_found'); e.code = 'group_not_found'; throw e; }
+          if (nodeId !== 'direct-a' && nodeId !== 'direct-b') { const e = new Error('node_not_found'); e.code = 'node_not_found'; throw e; }
+          selected = nodeId;
+        },
+        async probe(args) {
+          probeCalls++;
+          if (probeCalls === 1) {
+            await firstProbe.promise;
+          }
+          return { results: args.nodeIds.map(id => ({ id, ok: true, delayMs: 31 })) };
+        }
+      }
+    });
+    host.open();
+    endpoint.connect(1);
+    endpoint.frame(1, request(1, 'hello'));
+
+    // Before start -> not_running.
+    endpoint.frame(1, request(2, 'groups', { groups: { offset: 0, limit: 16 } }));
+    await tick();
+    assert.equal(endpoint.last(1).error, 'not_running');
+
+    // Invalid args rejected.
+    endpoint.connect(2);
+    endpoint.frame(2, request(1, 'hello'));
+    endpoint.frame(2, request(2, 'groups', { groups: { offset: 0, limit: 33 } }));
+    assert.equal(endpoint.last(2).error, 'invalid_request');
+    endpoint.connect(3);
+    endpoint.frame(3, request(1, 'hello'));
+    endpoint.frame(3, request(2, 'probe', { probe: { nodeIds: ['direct-a'], timeoutMs: 5000, url: 'http://example.com' } }));
+    assert.equal(endpoint.last(3).error, 'invalid_request');
+    endpoint.connect(4);
+    endpoint.frame(4, request(1, 'hello'));
+    endpoint.frame(4, request(2, 'probe', { probe: { nodeIds: ['direct-a'], timeoutMs: 5000, url: 'https://user@example.com' } }));
+    assert.equal(endpoint.last(4).error, 'invalid_request');
+
+    // Start session -> groups, select, and probe succeed.
+    endpoint.frame(1, request(3, 'start', { start: { op: OP, profileRef: REF } }));
+    await tick();
+    endpoint.frame(1, request(4, 'groups', { groups: { offset: 0, limit: 16 } }));
+    await tick();
+    assert.equal(endpoint.last(1).ok, true);
+    assert.equal(endpoint.last(1).groups.groups[0].selected, 'direct-a');
+
+    endpoint.frame(1, request(5, 'select', { select: { groupId: 'proxy', nodeId: 'direct-b' } }));
+    await tick();
+    assert.equal(endpoint.last(1).ok, true);
+    assert.equal(endpoint.last(1).snapshot.session.state, 'Connected');
+
+    endpoint.frame(1, request(6, 'select', { select: { groupId: 'proxy', nodeId: 'missing' } }));
+    await tick();
+    assert.equal(endpoint.last(1).ok, false);
+    assert.equal(endpoint.last(1).error, 'node_not_found');
+
+    // Overlapping probe returns probe_busy.
+    endpoint.frame(1, request(7, 'probe', { probe: { nodeIds: ['direct-a'], timeoutMs: 5000, url: 'https://example.com' } }));
+    await tick();
+    endpoint.frame(1, request(8, 'probe', { probe: { nodeIds: ['direct-b'], timeoutMs: 5000 } }));
+    await tick();
+    assert.equal(endpoint.last(1).ok, false);
+    assert.equal(endpoint.last(1).error, 'probe_busy');
+    firstProbe.resolve();
+    await tick();
+    const probeReply = endpoint.sent.find(item => item.response.id === 7).response;
+    assert.equal(probeReply.ok, true);
+    assert.equal(probeReply.probe.results[0].delayMs, 31);
+
+    endpoint.autoClose = false;
+    endpoint.frame(1, request(9, 'stop'));
+    driver.released.resolve();
+    await sleep(10);
+    // Ending -> refused with ending.
+    endpoint.frame(1, request(10, 'groups', { groups: { offset: 0, limit: 16 } }));
+    await tick();
+    assert.equal(endpoint.sent.find(item => item.response.id === 10).response.error, 'ending');
+    await sleep(120);
+  }
   console.log('PASS: Extension host protocol, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
 main().catch(error => { console.error(error); process.exit(1); });

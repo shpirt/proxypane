@@ -17,9 +17,29 @@ const MAX_REF_LENGTH = 64;
 const MAX_REASON_LENGTH = 64;
 export const MAX_LOG_LIMIT = 64;
 const MAX_LOG_TEXT_LENGTH = 1024;
+export const MAX_GROUPS_LIMIT = 32;
+export const MAX_GROUPS_OFFSET = 100000;
+export const MAX_GROUP_MEMBERS = 1024;
+export const MAX_NODE_ID_LENGTH = 256;
+export const MAX_PROBE_NODES = 32;
+export const MIN_PROBE_TIMEOUT_MS = 500;
+export const MAX_PROBE_TIMEOUT_MS = 8000;
+export const MAX_PROBE_URL_LENGTH = 256;
 
-export type ControlMethod = 'hello' | 'snapshot' | 'start' | 'stop' | 'subscribe' | 'unsubscribe' | 'logs';
-const METHODS: string[] = ['hello', 'snapshot', 'start', 'stop', 'subscribe', 'unsubscribe', 'logs'];
+export type ControlMethod =
+  | 'hello'
+  | 'snapshot'
+  | 'start'
+  | 'stop'
+  | 'subscribe'
+  | 'unsubscribe'
+  | 'logs'
+  | 'groups'
+  | 'select'
+  | 'probe';
+const METHODS: string[] = [
+  'hello', 'snapshot', 'start', 'stop', 'subscribe', 'unsubscribe', 'logs', 'groups', 'select', 'probe'
+];
 const STATES: string[] = ['Idle', 'Starting', 'Connected', 'Stopping', 'Failed'];
 const ERRORS: string[] = ['none', 'start_failed', 'start_timeout', 'stop_timeout', 'cleanup_failed'];
 const LOG_LEVELS: string[] = ['error', 'warn', 'info'];
@@ -51,6 +71,55 @@ export interface SubscribeArgs {
 export interface LogsArgs {
   afterSeq: number;
   limit: number;
+}
+
+export interface GroupsArgs {
+  offset: number;
+  limit: number;
+}
+
+export interface SelectNodeArgs {
+  groupId: string;
+  nodeId: string;
+}
+
+export interface ProbeArgs {
+  nodeIds: string[];
+  timeoutMs: number;
+  url?: string;
+}
+
+export interface GroupMember {
+  id: string;
+  type: string;
+  delayMs: number | null;
+}
+
+export interface NodeGroup {
+  id: string;
+  type: string;
+  selectable: boolean;
+  selected: string;
+  members: GroupMember[];
+}
+
+export interface GroupsPage {
+  total: number;
+  offset: number;
+  hasMore: boolean;
+  nextOffset: number;
+  groups: NodeGroup[];
+}
+
+export interface ProbeNodeResult {
+  id: string;
+  ok: boolean;
+  delayMs: number | null;
+  errorCode?: string;
+}
+
+export interface ProbePage {
+  results: ProbeNodeResult[];
 }
 
 export type LogLevel = 'error' | 'warn' | 'info';
@@ -103,6 +172,12 @@ export interface ControlRequest {
   subscribe?: SubscribeArgs;
   /** logs only. */
   logs?: LogsArgs;
+  /** groups only. */
+  groups?: GroupsArgs;
+  /** select only. */
+  select?: SelectNodeArgs;
+  /** probe only. */
+  probe?: ProbeArgs;
 }
 
 export interface ControlResponse {
@@ -115,6 +190,8 @@ export interface ControlResponse {
   snapshot?: ServiceSnapshot;
   subscribed?: SubscribeArgs;
   logs?: LogPage;
+  groups?: GroupsPage;
+  probe?: ProbePage;
 }
 
 export type ServerMessage =
@@ -162,6 +239,126 @@ function validLogsArgs(value: unknown): boolean {
   const args = value as LogsArgs;
   return Object.keys(args).length === 2 && validId(args.afterSeq, 0) &&
     validId(args.limit, 1) && args.limit <= MAX_LOG_LIMIT;
+}
+
+export function validNodeId(value: unknown): boolean {
+  return typeof value === 'string' && value.length > 0 && value.length <= MAX_NODE_ID_LENGTH &&
+    !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+export function validProbeUrl(value: unknown): boolean {
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_PROBE_URL_LENGTH) {
+    return false;
+  }
+  if (/[\u0000-\u0020\u007f]/.test(value) || !value.startsWith('https://') || value.indexOf('#') >= 0) {
+    return false;
+  }
+  const rest = value.slice('https://'.length);
+  const slashIdx = rest.indexOf('/');
+  const authority = slashIdx >= 0 ? rest.slice(0, slashIdx) : rest;
+  if (authority.length === 0 || authority.indexOf('@') >= 0 || authority.indexOf('?') >= 0) {
+    return false;
+  }
+  return true;
+}
+
+function validGroupsArgs(value: unknown): boolean {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  const args = value as GroupsArgs;
+  return Object.keys(args).length === 2 && validId(args.offset, 0) && args.offset <= MAX_GROUPS_OFFSET &&
+    validId(args.limit, 1) && args.limit <= MAX_GROUPS_LIMIT;
+}
+
+function validSelectArgs(value: unknown): boolean {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  const args = value as SelectNodeArgs;
+  return Object.keys(args).length === 2 && validNodeId(args.groupId) && validNodeId(args.nodeId);
+}
+
+function validProbeArgs(value: unknown): boolean {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  const args = value as ProbeArgs;
+  const keys = Object.keys(args);
+  if (keys.some((k: string) => k !== 'nodeIds' && k !== 'timeoutMs' && k !== 'url')) {
+    return false;
+  }
+  if (!Array.isArray(args.nodeIds) || args.nodeIds.length === 0 || args.nodeIds.length > MAX_PROBE_NODES ||
+    !args.nodeIds.every((id: unknown) => validNodeId(id))) {
+    return false;
+  }
+  if (!validId(args.timeoutMs, MIN_PROBE_TIMEOUT_MS) || args.timeoutMs > MAX_PROBE_TIMEOUT_MS) {
+    return false;
+  }
+  if (args.url !== undefined && !validProbeUrl(args.url)) {
+    return false;
+  }
+  return true;
+}
+
+function validGroupMember(value: unknown): boolean {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  const member = value as GroupMember;
+  return Object.keys(member).length === 3 && validNodeId(member.id) &&
+    typeof member.type === 'string' && member.type.length > 0 && member.type.length <= 64 &&
+    (member.delayMs === null || (validId(member.delayMs, 0) && member.delayMs <= 65535));
+}
+
+function validNodeGroup(value: unknown): boolean {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  const group = value as NodeGroup;
+  return Object.keys(group).length === 5 && validNodeId(group.id) &&
+    typeof group.type === 'string' && group.type.length > 0 && group.type.length <= 64 &&
+    typeof group.selectable === 'boolean' &&
+    typeof group.selected === 'string' && group.selected.length <= MAX_NODE_ID_LENGTH &&
+    !/[\u0000-\u001f\u007f]/.test(group.selected) &&
+    Array.isArray(group.members) && group.members.length <= MAX_GROUP_MEMBERS &&
+    group.members.every((m: unknown) => validGroupMember(m));
+}
+
+function validGroupsPage(value: unknown): boolean {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  const page = value as GroupsPage;
+  return Object.keys(page).length === 5 && validId(page.total, 0) && validId(page.offset, 0) &&
+    typeof page.hasMore === 'boolean' && validId(page.nextOffset, 0) &&
+    Array.isArray(page.groups) && page.groups.length <= MAX_GROUPS_LIMIT &&
+    page.groups.every((g: unknown) => validNodeGroup(g));
+}
+
+function validProbeNodeResult(value: unknown): boolean {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  const item = value as ProbeNodeResult;
+  const keys = Object.keys(item);
+  if (keys.some((k: string) => k !== 'id' && k !== 'ok' && k !== 'delayMs' && k !== 'errorCode')) {
+    return false;
+  }
+  return validNodeId(item.id) && typeof item.ok === 'boolean' &&
+    (item.delayMs === null || (validId(item.delayMs, 0) && item.delayMs <= 65535)) &&
+    (item.errorCode === undefined || (typeof item.errorCode === 'string' &&
+      item.errorCode.length <= MAX_REASON_LENGTH && CODE.test(item.errorCode)));
+}
+
+function validProbePage(value: unknown): boolean {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  const page = value as ProbePage;
+  return Object.keys(page).length === 1 && Array.isArray(page.results) &&
+    page.results.length <= MAX_PROBE_NODES &&
+    page.results.every((r: unknown) => validProbeNodeResult(r));
 }
 
 function validLogEntry(value: unknown): boolean {
@@ -215,6 +412,12 @@ export function parseRequest(line: string): ControlRequest {
     allowed.push('subscribe');
   } else if (value.m === 'logs') {
     allowed.push('logs');
+  } else if (value.m === 'groups') {
+    allowed.push('groups');
+  } else if (value.m === 'select') {
+    allowed.push('select');
+  } else if (value.m === 'probe') {
+    allowed.push('probe');
   }
   if (Object.keys(value).some((key: string) => allowed.indexOf(key) < 0)) {
     throw new Error('invalid_request');
@@ -230,6 +433,15 @@ export function parseRequest(line: string): ControlRequest {
     throw new Error('invalid_request');
   }
   if (value.m === 'logs' && !validLogsArgs(value.logs)) {
+    throw new Error('invalid_request');
+  }
+  if (value.m === 'groups' && !validGroupsArgs(value.groups)) {
+    throw new Error('invalid_request');
+  }
+  if (value.m === 'select' && !validSelectArgs(value.select)) {
+    throw new Error('invalid_request');
+  }
+  if (value.m === 'probe' && !validProbeArgs(value.probe)) {
     throw new Error('invalid_request');
   }
   return value;
@@ -256,7 +468,9 @@ function validateResponseObject(value: ControlResponse): ControlResponse {
     (value.rev !== undefined && (typeof value.rev !== 'string' || value.rev.length > MAX_REVISION_LENGTH)) ||
     (value.snapshot !== undefined && !validSnapshot(value.snapshot)) ||
     (value.subscribed !== undefined && !validSubscribe(value.subscribed)) ||
-    (value.logs !== undefined && !validLogPage(value.logs))) {
+    (value.logs !== undefined && !validLogPage(value.logs)) ||
+    (value.groups !== undefined && !validGroupsPage(value.groups)) ||
+    (value.probe !== undefined && !validProbePage(value.probe))) {
     throw new Error('invalid_response');
   }
   return value;
@@ -327,6 +541,46 @@ export function parseLogPageJson(text: string): LogPage {
   };
   if (!validLogPage(page)) {
     throw new Error('invalid_log_page');
+  }
+  return page;
+}
+
+/** Validates JSON produced by native sessionGroups(offset, limit) at the Extension boundary. */
+export function parseGroupsPageJson(text: string): GroupsPage {
+  if (utf8Length(text) > MAX_RESPONSE_BYTES) {
+    throw new Error('invalid_groups_page');
+  }
+  const raw = JSON.parse(text) as Record<string, unknown>;
+  if (!isPlainObject(raw) || raw['version'] !== 1) {
+    throw new Error('invalid_groups_page');
+  }
+  const page: GroupsPage = {
+    total: raw['total'] as number,
+    offset: raw['offset'] as number,
+    hasMore: raw['hasMore'] as boolean,
+    nextOffset: raw['nextOffset'] as number,
+    groups: raw['groups'] as NodeGroup[]
+  };
+  if (!validGroupsPage(page)) {
+    throw new Error('invalid_groups_page');
+  }
+  return page;
+}
+
+/** Validates JSON produced by native sessionProbe(reqJson) at the Extension boundary. */
+export function parseProbePageJson(text: string): ProbePage {
+  if (utf8Length(text) > MAX_RESPONSE_BYTES) {
+    throw new Error('invalid_probe_page');
+  }
+  const raw = JSON.parse(text) as Record<string, unknown>;
+  if (!isPlainObject(raw) || raw['version'] !== 1) {
+    throw new Error('invalid_probe_page');
+  }
+  const page: ProbePage = {
+    results: raw['results'] as ProbeNodeResult[]
+  };
+  if (!validProbePage(page)) {
+    throw new Error('invalid_probe_page');
   }
   return page;
 }

@@ -4,30 +4,64 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
-type fakeBox struct { starts, closes int; startErr, closeErr error }
-func (b *fakeBox) Start() error { b.starts++; return b.startErr }
-func (b *fakeBox) Close() error { b.closes++; return b.closeErr }
+type fakeBox struct {
+	starts, closes     int
+	startErr, closeErr error
+	onClose            func()
+}
 
-func factory(b *fakeBox, cancels *int) func() (ownedBox, context.CancelFunc, error) {
-	return func() (ownedBox, context.CancelFunc, error) {
-		return b, func() { *cancels++ }, nil
+func (b *fakeBox) Start() error { b.starts++; return b.startErr }
+func (b *fakeBox) Close() error {
+	b.closes++
+	if b.onClose != nil {
+		b.onClose()
+	}
+	return b.closeErr
+}
+
+func factory(b *fakeBox, cancels *int) func() (ownedBox, context.Context, context.CancelFunc, error) {
+	return func() (ownedBox, context.Context, context.CancelFunc, error) {
+		ctx, cancel := context.WithCancel(context.Background())
+		return b, ctx, func() {
+			*cancels++
+			cancel()
+		}, nil
 	}
 }
 
 func TestCleanLifecycle(t *testing.T) {
 	var s sessionOwner
 	b, cancels := &fakeBox{}, 0
-	if err := s.close(); err != nil { t.Fatal(err) }
-	if err := s.start(factory(b, &cancels)); err != nil { t.Fatal(err) }
-	if s.available() { t.Fatal("active owner lost") }
-	if err := s.start(factory(b, &cancels)); err == nil { t.Fatal("overlapping start") }
-	if err := s.close(); err != nil { t.Fatal(err) }
-	if !s.available() || cancels != 1 || b.closes != 1 { t.Fatal("cleanup not complete") }
-	if err := s.close(); err != nil || b.closes != 1 { t.Fatal("duplicate close") }
-	if err := s.start(factory(b, &cancels)); err != nil { t.Fatal(err) }
-	if err := s.close(); err != nil { t.Fatal(err) }
+	if err := s.close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.start(factory(b, &cancels)); err != nil {
+		t.Fatal(err)
+	}
+	if s.available() {
+		t.Fatal("active owner lost")
+	}
+	if err := s.start(factory(b, &cancels)); err == nil {
+		t.Fatal("overlapping start")
+	}
+	if err := s.close(); err != nil {
+		t.Fatal(err)
+	}
+	if !s.available() || cancels != 1 || b.closes != 1 {
+		t.Fatal("cleanup not complete")
+	}
+	if err := s.close(); err != nil || b.closes != 1 {
+		t.Fatal("duplicate close")
+	}
+	if err := s.start(factory(b, &cancels)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestUnconfirmedCleanup(t *testing.T) {
@@ -38,23 +72,120 @@ func TestUnconfirmedCleanup(t *testing.T) {
 			fault := errors.New("injected failure")
 			create := factory(b, &cancels)
 			if stage == "new" {
-				create = func() (ownedBox, context.CancelFunc, error) {
-					return nil, func() { cancels++ }, fault
+				create = func() (ownedBox, context.Context, context.CancelFunc, error) {
+					return nil, nil, func() { cancels++ }, fault
 				}
-			} else if stage == "start" { b.startErr = fault } else { b.closeErr = fault }
+			} else if stage == "start" {
+				b.startErr = fault
+			} else {
+				b.closeErr = fault
+			}
 			err := s.start(create)
 			if stage == "close" {
-				if err != nil { t.Fatal(err) }
-				if err = s.close(); err == nil { t.Fatal("lost close failure") }
-			} else if err == nil { t.Fatal("lost start failure") }
-			if cancels != 1 || s.available() { t.Fatal("failed owner was forgotten") }
-			for i := 0; i < 2; i++ {
-				if s.close() == nil { t.Fatal("unconfirmed cleanup reported success") }
-				if s.start(factory(&fakeBox{}, &cancels)) == nil { t.Fatal("unsafe restart") }
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = s.close(); err == nil {
+					t.Fatal("lost close failure")
+				}
+			} else if err == nil {
+				t.Fatal("lost start failure")
 			}
-			if stage == "close" && b.closes != 1 { t.Fatal("retried one-shot close") }
-			if stage == "start" && b.closes != 0 { t.Fatal("double-close after internal rollback") }
-			if stage != "new" && s.box != b { t.Fatal("dropped owner") }
+			if cancels != 1 || s.available() {
+				t.Fatal("failed owner was forgotten")
+			}
+			for i := 0; i < 2; i++ {
+				if s.close() == nil {
+					t.Fatal("unconfirmed cleanup reported success")
+				}
+				if s.start(factory(&fakeBox{}, &cancels)) == nil {
+					t.Fatal("unsafe restart")
+				}
+			}
+			if stage == "close" && b.closes != 1 {
+				t.Fatal("retried one-shot close")
+			}
+			if stage == "start" && b.closes != 0 {
+				t.Fatal("double-close after internal rollback")
+			}
+			if stage != "new" && s.box != b {
+				t.Fatal("dropped owner")
+			}
 		})
+	}
+}
+
+func TestWithRunningCancelledOnClose(t *testing.T) {
+	var s sessionOwner
+	opFinishedBeforeClose := false
+	b := &fakeBox{}
+	b.onClose = func() {
+		if !opFinishedBeforeClose {
+			t.Error("box.Close ran before in-flight operation finished")
+		}
+	}
+	cancels := 0
+	if err := s.withRunning(func(ownedBox, context.Context) error { return nil }); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("expected ErrNotRunning before start, got %v", err)
+	}
+	if err := s.start(factory(b, &cancels)); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	opErrCh := make(chan error, 1)
+	go func() {
+		opErrCh <- s.withRunning(func(_ ownedBox, opCtx context.Context) error {
+			close(started)
+			<-opCtx.Done()
+			opFinishedBeforeClose = true
+			return opCtx.Err()
+		})
+	}()
+	<-started
+	if err := s.close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-opErrCh; !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	if err := s.withRunning(func(ownedBox, context.Context) error { return nil }); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("expected ErrNotRunning after close, got %v", err)
+	}
+}
+
+func TestStuckOperationLeavesCloseUncertain(t *testing.T) {
+	var s sessionOwner
+	s.closeWait = 50 * time.Millisecond
+	b, cancels := &fakeBox{}, 0
+	if err := s.start(factory(b, &cancels)); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	opDone := make(chan struct{})
+	defer func() {
+		close(release)
+		<-opDone
+	}()
+	go func() {
+		defer close(opDone)
+		_ = s.withRunning(func(_ ownedBox, _ context.Context) error {
+			close(started)
+			<-release
+			return nil
+		})
+	}()
+	<-started
+	if err := s.close(); err == nil {
+		t.Fatal("expected timeout error when operation ignores cancellation")
+	}
+	if b.closes != 0 {
+		t.Fatalf("expected box.Close not to be called while operation is stuck, got %d", b.closes)
+	}
+	if s.available() {
+		t.Fatal("owner should remain unavailable after stuck close")
+	}
+	if err := s.close(); err == nil {
+		t.Fatal("repeated close must keep failing as uncertain")
 	}
 }

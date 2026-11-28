@@ -1,9 +1,11 @@
 import bridge from 'libproxypane.so';
 import { NativeSessionBinding } from '@proxypane/vpn';
-import { NativeControlBinding, NativeLogBinding } from '@proxypane/vpn/HarmonyExtensionAssembly';
+import {
+  NativeControlBinding, NativeLogBinding, NativeNodeBinding
+} from '@proxypane/vpn/HarmonyExtensionAssembly';
 
 /** libproxypane.so's session functions; the compiler checks them against NativeSessionBinding. */
-export class BridgeSession implements NativeSessionBinding, NativeLogBinding {
+export class BridgeSession implements NativeSessionBinding, NativeLogBinding, NativeNodeBinding {
   sessionStart(tunFd: number, config: string, workDir: string,
     onProtect: (id: number, fd: number) => void): Promise<void> {
     return bridge.sessionStart(tunFd, config, workDir, onProtect);
@@ -27,6 +29,18 @@ export class BridgeSession implements NativeSessionBinding, NativeLogBinding {
 
   sessionLogs(afterSeq: number, limit: number): string {
     return bridge.sessionLogs(afterSeq, limit);
+  }
+
+  sessionGroups(offset: number, limit: number): Promise<string> {
+    return bridge.sessionGroups(offset, limit);
+  }
+
+  sessionSelectNode(groupId: string, nodeId: string): Promise<void> {
+    return bridge.sessionSelectNode(groupId, nodeId);
+  }
+
+  sessionProbe(requestJson: string): Promise<string> {
+    return bridge.sessionProbe(requestJson);
   }
 }
 

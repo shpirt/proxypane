@@ -45,6 +45,7 @@ export default class VpnAbility extends VpnExtensionAbility {
       control: new BridgeControl(),
       session: session,
       logs: session,
+      nodes: session,
       profiles: new StoreProfiles(this.context)
     });
   }

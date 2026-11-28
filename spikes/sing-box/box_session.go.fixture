@@ -27,21 +27,29 @@ import "C"
 
 import (
 	"context"
+	stdjson "encoding/json"
+	"errors"
+	"io"
 	"net/netip"
+	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/urltest"
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-box/protocol/group"
 	tun "github.com/sagernet/sing-tun"
+	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/json"
-	"github.com/sagernet/sing/common/control"
 	"github.com/sagernet/sing/common/logger"
 	"github.com/sagernet/sing/common/x/list"
 	"github.com/sagernet/sing/service"
@@ -49,8 +57,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Spike-only ABI: one sing-box instance per process, started and closed from
-// a Native worker thread. It is not the production CoreAdapter.
+// pp-box-2 ABI: one sing-box instance per process, started and closed from
+// a Native worker thread, plus runtime group listing, selection, and probing.
 
 const (
 	metricProtectCalls = iota
@@ -59,25 +67,113 @@ const (
 	metricTunNameQueried
 	metricTunNameMatched
 	metricCount
+
+	defaultProbeURL     = "https://www.gstatic.com/generate_204"
+	defaultProbeTimeout = 5000
+	maxGroupListLimit   = 32
+	maxGroupListOffset  = 100000
+	maxGroupMembers     = 1024
+	maxProbeNodes       = 32
+	maxProbeConcurrency = 8
+	maxNodeIDBytes      = 256
+	maxProbeURLBytes    = 256
+	maxOutJsonBytes     = 220 * 1024
 )
 
+type runtimeBox struct {
+	box     *box.Box
+	history *urltest.HistoryStorage
+}
+
+func (r *runtimeBox) Start() error { return r.box.Start() }
+func (r *runtimeBox) Close() error { return r.box.Close() }
+
 var (
-	instanceAccess sync.Mutex
-	owner          sessionOwner
-	metrics        [metricCount]atomic.Int64
+	owner   sessionOwner
+	metrics [metricCount]atomic.Int64
 )
+
+func writeString(buffer *C.char, length C.int32_t, text string) bool {
+	if buffer == nil || length <= 0 || len(text) >= int(length) {
+		return false
+	}
+	out := unsafe.Slice((*byte)(unsafe.Pointer(buffer)), int(length))
+	copy(out, text)
+	out[len(text)] = 0
+	return true
+}
 
 func writeError(buffer *C.char, length C.int32_t, err error) {
 	if buffer == nil || length <= 0 {
 		return
 	}
-	message := err.Error()
+	message := "error"
+	if err != nil {
+		message = err.Error()
+	}
 	if len(message) >= int(length) {
 		message = message[:int(length)-1]
 	}
 	out := unsafe.Slice((*byte)(unsafe.Pointer(buffer)), int(length))
 	copy(out, message)
 	out[len(message)] = 0
+}
+
+func validTag(tag string) bool {
+	if len(tag) == 0 || len(tag) > maxNodeIDBytes {
+		return false
+	}
+	for i := 0; i < len(tag); i++ {
+		if tag[i] < 0x20 || tag[i] == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func validateProbeURL(raw string) (string, bool) {
+	if raw == "" {
+		return defaultProbeURL, true
+	}
+	if len(raw) > maxProbeURLBytes {
+		return "", false
+	}
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c <= 0x20 || c == 0x7f {
+			return "", false
+		}
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed == nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" {
+		return "", false
+	}
+	return raw, true
+}
+
+func resolveProbeTarget(om adapter.OutboundManager, tag string) (adapter.Outbound, string, bool) {
+	visited := make(map[string]bool, 8)
+	cur := tag
+	for depth := 0; depth < 8; depth++ {
+		if visited[cur] {
+			return nil, "", false
+		}
+		visited[cur] = true
+		out, loaded := om.Outbound(cur)
+		if !loaded || out == nil {
+			return nil, "", false
+		}
+		if grp, isGroup := out.(adapter.OutboundGroup); isGroup {
+			next := grp.Now()
+			if next == "" {
+				return nil, "", false
+			}
+			cur = next
+			continue
+		}
+		return out, cur, true
+	}
+	return nil, "", false
 }
 
 //export PpBoxSetCallbacks
@@ -98,8 +194,6 @@ func PpBoxMetric(kind C.int32_t) C.int64_t {
 //
 //export PpBoxStart
 func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char, errLen C.int32_t) C.int32_t {
-	instanceAccess.Lock()
-	defer instanceAccess.Unlock()
 	if !owner.available() {
 		writeError(errBuf, errLen, E.New("instance already running"))
 		return -1
@@ -113,19 +207,21 @@ func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char
 	ctx := filemanager.WithDefault(context.Background(), directory, directory, os.Getuid(), os.Getgid())
 	ctx = include.Context(ctx)
 	ctx = service.ContextWith[adapter.PlatformInterface](ctx, platform)
+	history := urltest.NewHistoryStorage()
+	ctx = service.ContextWithPtr(ctx, history)
 	options, err := json.UnmarshalExtendedContext[option.Options](ctx, []byte(C.GoString(config)))
 	if err != nil {
 		writeError(errBuf, errLen, E.Cause(err, "decode config"))
 		return -1
 	}
-	err = owner.start(func() (ownedBox, context.CancelFunc, error) {
-		ctx, cancel := context.WithCancel(ctx)
-		created, err := box.New(box.Options{Context: ctx, Options: options, PlatformLogWriter: platformLogWriter{}})
+	err = owner.start(func() (ownedBox, context.Context, context.CancelFunc, error) {
+		boxCtx, cancel := context.WithCancel(ctx)
+		created, err := box.New(box.Options{Context: boxCtx, Options: options, PlatformLogWriter: platformLogWriter{}})
 		// Avoid putting a typed nil *box.Box into the ownership interface.
 		if err != nil {
-			return nil, cancel, E.Cause(err, "create")
+			return nil, nil, cancel, E.Cause(err, "create")
 		}
-		return created, cancel, nil
+		return &runtimeBox{box: created, history: history}, boxCtx, cancel, nil
 	})
 	if err != nil {
 		writeError(errBuf, errLen, E.Cause(err, "start"))
@@ -138,10 +234,351 @@ func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char
 // remains failed until process teardown; repeated calls never claim success.
 //export PpBoxClose
 func PpBoxClose(errBuf *C.char, errLen C.int32_t) C.int32_t {
-	instanceAccess.Lock()
-	defer instanceAccess.Unlock()
 	if err := owner.close(); err != nil {
 		writeError(errBuf, errLen, err)
+		return -1
+	}
+	return 0
+}
+
+type groupMemberDTO struct {
+	ID      string `json:"id"`
+	Type    string `json:"type"`
+	DelayMs *int32 `json:"delayMs"`
+}
+
+type nodeGroupDTO struct {
+	ID         string           `json:"id"`
+	Type       string           `json:"type"`
+	Selectable bool             `json:"selectable"`
+	Selected   string           `json:"selected"`
+	Members    []groupMemberDTO `json:"members"`
+}
+
+type groupsPageDTO struct {
+	Version    int            `json:"version"`
+	Total      int            `json:"total"`
+	Offset     int            `json:"offset"`
+	HasMore    bool           `json:"hasMore"`
+	NextOffset int            `json:"nextOffset"`
+	Groups     []nodeGroupDTO `json:"groups"`
+}
+
+//export PpBoxListGroups
+func PpBoxListGroups(offset C.int32_t, limit C.int32_t, outBuf *C.char, outLen C.int32_t, errBuf *C.char, errLen C.int32_t) C.int32_t {
+	if offset < 0 || offset > maxGroupListOffset || limit < 1 || limit > maxGroupListLimit || outBuf == nil || outLen < 128 {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	var encoded []byte
+	err := owner.withRunning(func(b ownedBox, _ context.Context) error {
+		rb, ok := b.(*runtimeBox)
+		if !ok || rb == nil || rb.box == nil {
+			return ErrNotRunning
+		}
+		om := rb.box.Outbound()
+		var allGroups []adapter.OutboundGroup
+		for _, out := range om.Outbounds() {
+			if grp, isGroup := out.(adapter.OutboundGroup); isGroup && grp.Tag() != "" {
+				allGroups = append(allGroups, grp)
+			}
+		}
+		total := len(allGroups)
+		start := int(offset)
+		if start > total {
+			start = total
+		}
+		end := start + int(limit)
+		if end > total {
+			end = total
+		}
+		pageGroups := make([]nodeGroupDTO, 0, end-start)
+		for _, grp := range allGroups[start:end] {
+			allTags := grp.All()
+			if len(allTags) > maxGroupMembers {
+				return E.New("group_too_large")
+			}
+			_, selectable := grp.(*group.Selector)
+			members := make([]groupMemberDTO, 0, len(allTags))
+			for _, tag := range allTags {
+				mType := "unknown"
+				mOut, loaded := om.Outbound(tag)
+				if loaded && mOut != nil {
+					mType = mOut.Type()
+				}
+				var delayPtr *int32
+				if rb.history != nil {
+					hist := rb.history.LoadURLTestHistory(tag)
+					if hist == nil && mOut != nil {
+						if subGrp, isSub := mOut.(adapter.OutboundGroup); isSub {
+							if nowTag := subGrp.Now(); nowTag != "" {
+								hist = rb.history.LoadURLTestHistory(nowTag)
+							}
+						}
+					}
+					if hist != nil && hist.Delay > 0 {
+						d := int32(hist.Delay)
+						delayPtr = &d
+					}
+				}
+				members = append(members, groupMemberDTO{
+					ID:      tag,
+					Type:    mType,
+					DelayMs: delayPtr,
+				})
+			}
+			pageGroups = append(pageGroups, nodeGroupDTO{
+				ID:         grp.Tag(),
+				Type:       grp.Type(),
+				Selectable: selectable,
+				Selected:   grp.Now(),
+				Members:    members,
+			})
+		}
+		maxBytes := int(outLen) - 1
+		if maxBytes > maxOutJsonBytes {
+			maxBytes = maxOutJsonBytes
+		}
+		for {
+			page := groupsPageDTO{
+				Version:    1,
+				Total:      total,
+				Offset:     start,
+				HasMore:    start+len(pageGroups) < total,
+				NextOffset: start + len(pageGroups),
+				Groups:     pageGroups,
+			}
+			data, err := stdjson.Marshal(page)
+			if err != nil {
+				return err
+			}
+			if len(data) <= maxBytes {
+				encoded = data
+				return nil
+			}
+			if len(pageGroups) <= 1 {
+				return E.New("output_too_large")
+			}
+			pageGroups = pageGroups[:len(pageGroups)-1]
+		}
+	})
+	if err != nil {
+		writeError(errBuf, errLen, err)
+		return -1
+	}
+	if !writeString(outBuf, outLen, string(encoded)) {
+		writeError(errBuf, errLen, E.New("output_too_large"))
+		return -1
+	}
+	return 0
+}
+
+//export PpBoxSelectNode
+func PpBoxSelectNode(groupId *C.char, nodeId *C.char, errBuf *C.char, errLen C.int32_t) C.int32_t {
+	if groupId == nil || nodeId == nil {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	gid := C.GoString(groupId)
+	nid := C.GoString(nodeId)
+	if !validTag(gid) || !validTag(nid) {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	err := owner.withRunning(func(b ownedBox, _ context.Context) error {
+		rb, ok := b.(*runtimeBox)
+		if !ok || rb == nil || rb.box == nil {
+			return ErrNotRunning
+		}
+		out, loaded := rb.box.Outbound().Outbound(gid)
+		if !loaded || out == nil {
+			return E.New("group_not_found")
+		}
+		sel, ok := out.(*group.Selector)
+		if !ok {
+			return E.New("group_not_selectable")
+		}
+		if !sel.SelectOutbound(nid) {
+			return E.New("node_not_found")
+		}
+		return nil
+	})
+	if err != nil {
+		writeError(errBuf, errLen, err)
+		return -1
+	}
+	return 0
+}
+
+type probeRequestDTO struct {
+	NodeIDs   []string `json:"nodeIds"`
+	URL       string   `json:"url"`
+	TimeoutMs int      `json:"timeoutMs"`
+}
+
+type probeResultDTO struct {
+	ID        string `json:"id"`
+	OK        bool   `json:"ok"`
+	DelayMs   *int32 `json:"delayMs"`
+	ErrorCode string `json:"errorCode,omitempty"`
+}
+
+type probeResponseDTO struct {
+	Version int              `json:"version"`
+	Results []probeResultDTO `json:"results"`
+}
+
+//export PpBoxProbe
+func PpBoxProbe(reqJson *C.char, outBuf *C.char, outLen C.int32_t, errBuf *C.char, errLen C.int32_t) C.int32_t {
+	if reqJson == nil || outBuf == nil || outLen < 128 {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	var req probeRequestDTO
+	dec := stdjson.NewDecoder(strings.NewReader(C.GoString(reqJson)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	if len(req.NodeIDs) == 0 || len(req.NodeIDs) > maxProbeNodes {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	timeoutMs := req.TimeoutMs
+	if timeoutMs == 0 {
+		timeoutMs = defaultProbeTimeout
+	}
+	if timeoutMs < 500 || timeoutMs > 8000 {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	probeURL, ok := validateProbeURL(req.URL)
+	if !ok {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	uniqueIDs := make([]string, 0, len(req.NodeIDs))
+	seen := make(map[string]bool, len(req.NodeIDs))
+	for _, id := range req.NodeIDs {
+		if !validTag(id) {
+			writeError(errBuf, errLen, E.New("invalid_argument"))
+			return -1
+		}
+		if !seen[id] {
+			seen[id] = true
+			uniqueIDs = append(uniqueIDs, id)
+		}
+	}
+
+	var encoded []byte
+	err := owner.withRunning(func(b ownedBox, opCtx context.Context) error {
+		rb, ok := b.(*runtimeBox)
+		if !ok || rb == nil || rb.box == nil {
+			return ErrNotRunning
+		}
+		om := rb.box.Outbound()
+		overallMs := timeoutMs * 2
+		if overallMs < timeoutMs+1000 {
+			overallMs = timeoutMs + 1000
+		}
+		if overallMs > 15000 {
+			overallMs = 15000
+		}
+		overallCtx, overallCancel := context.WithTimeout(opCtx, time.Duration(overallMs)*time.Millisecond)
+		defer overallCancel()
+
+		results := make([]probeResultDTO, len(uniqueIDs))
+		sem := make(chan struct{}, maxProbeConcurrency)
+		var wg sync.WaitGroup
+
+		for i, id := range uniqueIDs {
+			target, realTag, resolved := resolveProbeTarget(om, id)
+			if !resolved {
+				results[i] = probeResultDTO{ID: id, OK: false, ErrorCode: "not_found"}
+				continue
+			}
+			if target.Type() == "block" || target.Type() == "dns" {
+				results[i] = probeResultDTO{ID: id, OK: false, ErrorCode: "unsupported_outbound"}
+				continue
+			}
+			wg.Add(1)
+			go func(idx int, nodeID string, detour adapter.Outbound, targetTag string) {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+				case <-overallCtx.Done():
+					code := "timeout"
+					if opCtx.Err() != nil {
+						code = "cancelled"
+					}
+					results[idx] = probeResultDTO{ID: nodeID, OK: false, ErrorCode: code}
+					return
+				}
+				defer func() { <-sem }()
+
+				nodeCtx, nodeCancel := context.WithTimeout(overallCtx, time.Duration(timeoutMs)*time.Millisecond)
+				defer nodeCancel()
+
+				delay, probeErr := urltest.URLTest(nodeCtx, probeURL, detour)
+				if probeErr != nil {
+					if rb.history != nil {
+						rb.history.DeleteURLTestHistory(targetTag)
+					}
+					code := "probe_failed"
+					if opCtx.Err() != nil || errors.Is(probeErr, context.Canceled) {
+						code = "cancelled"
+					} else if errors.Is(probeErr, context.DeadlineExceeded) || nodeCtx.Err() != nil {
+						code = "timeout"
+					}
+					results[idx] = probeResultDTO{ID: nodeID, OK: false, ErrorCode: code}
+					return
+				}
+				if delay < 1 {
+					delay = 1
+				}
+				if rb.history != nil {
+					rb.history.StoreURLTestHistory(targetTag, &adapter.URLTestHistory{
+						Time:  time.Now(),
+						Delay: delay,
+					})
+				}
+				d := int32(delay)
+				results[idx] = probeResultDTO{ID: nodeID, OK: true, DelayMs: &d}
+			}(i, id, target, realTag)
+		}
+		wg.Wait()
+		if opCtx.Err() != nil {
+			return E.New("cancelled")
+		}
+		data, err := stdjson.Marshal(probeResponseDTO{
+			Version: 1,
+			Results: results,
+		})
+		if err != nil {
+			return err
+		}
+		maxBytes := int(outLen) - 1
+		if maxBytes > maxOutJsonBytes {
+			maxBytes = maxOutJsonBytes
+		}
+		if len(data) > maxBytes {
+			return E.New("output_too_large")
+		}
+		encoded = data
+		return nil
+	})
+	if err != nil {
+		writeError(errBuf, errLen, err)
+		return -1
+	}
+	if !writeString(outBuf, outLen, string(encoded)) {
+		writeError(errBuf, errLen, E.New("output_too_large"))
 		return -1
 	}
 	return 0

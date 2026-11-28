@@ -274,6 +274,68 @@ const scenarios = {
     assert.throws(() => start(settleNow), refused('process_environment_exited'));
     assert.equal(fakeState().starts, 0);
   },
+
+  async 'runtime-groups-select-probe'() {
+    const info = JSON.parse(bridge.coreInfo());
+    assert.equal(info.abi, 'pp-box-2');
+    // Before start: runtime controls fail with not_running without latching the process.
+    await assert.rejects(bridge.sessionGroups(0, 16), refused('not_running'));
+    await assert.rejects(bridge.sessionSelectNode('proxy', 'direct-b'), refused('not_running'));
+    await assert.rejects(bridge.sessionProbe('{"nodeIds":["direct-a"],"timeoutMs":5000}'), refused('not_running'));
+    assert.equal(snapshot().latched, false);
+
+    assert.throws(() => bridge.sessionGroups(-1, 16), refused('invalid_argument'));
+    assert.throws(() => bridge.sessionGroups(0, 33), refused('invalid_argument'));
+    assert.throws(() => bridge.sessionSelectNode('', 'direct-b'), refused('invalid_argument'));
+    assert.throws(() => bridge.sessionSelectNode('proxy\n', 'direct-b'), refused('invalid_argument'));
+    assert.throws(() => bridge.sessionProbe('x'), refused('invalid_argument'));
+
+    configure();
+    await start(settleNow);
+    const page1 = JSON.parse(await bridge.sessionGroups(0, 1));
+    assert.equal(page1.total, 2);
+    assert.equal(page1.hasMore, true);
+    assert.equal(page1.nextOffset, 1);
+    assert.equal(page1.groups[0].id, 'proxy');
+    assert.equal(page1.groups[0].selected, 'direct-a');
+    const page2 = JSON.parse(await bridge.sessionGroups(1, 1));
+    assert.equal(page2.hasMore, false);
+    assert.equal(page2.groups[0].id, 'auto');
+
+    await bridge.sessionSelectNode('proxy', 'direct-b');
+    const updated = JSON.parse(await bridge.sessionGroups(0, 1));
+    assert.equal(updated.groups[0].selected, 'direct-b');
+
+    await assert.rejects(bridge.sessionSelectNode('auto', 'direct-a'), refused('group_not_selectable'));
+    await assert.rejects(bridge.sessionSelectNode('missing', 'direct-a'), refused('group_not_found'));
+    await assert.rejects(bridge.sessionSelectNode('proxy', 'missing'), refused('node_not_found'));
+
+    const probed = JSON.parse(await bridge.sessionProbe('{"nodeIds":["direct-a","block-out"],"timeoutMs":5000}'));
+    assert.equal(probed.version, 1);
+    assert.equal(probed.results[0].ok, true);
+    assert.equal(probed.results[0].delayMs, 24);
+    assert.equal(probed.results[1].ok, false);
+    assert.equal(probed.results[1].errorCode, 'unsupported_outbound');
+
+    bridge.sessionCancel();
+    await bridge.sessionStop();
+    await bridge.sessionDrain();
+    await assert.rejects(bridge.sessionGroups(0, 16), refused('not_running'));
+  },
+
+  async 'stop-cancels-inflight-probe'() {
+    configure();
+    await start(settleNow);
+    fake.configureProbe(true);
+    const firstProbe = bridge.sessionProbe('{"nodeIds":["direct-a"],"timeoutMs":5000}');
+    await delay(30);
+    await assert.rejects(bridge.sessionProbe('{"nodeIds":["direct-a"],"timeoutMs":5000}'), refused('probe_busy'));
+    bridge.sessionCancel();
+    await bridge.sessionStop();
+    await assert.rejects(firstProbe, e => e.code === 'cancelled' || e.code === 'not_running');
+    await bridge.sessionDrain();
+    assert.equal(snapshot().phase, 'released');
+  },
 };
 
 const name = process.argv[2];

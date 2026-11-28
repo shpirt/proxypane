@@ -19,11 +19,14 @@ TAGS = "with_clash_api,with_gvisor,with_utls"
 # build inputs including the CC wrapper path, and the linker derives the GNU build-id from it.
 LDFLAGS = (f"-checklinkname=0 -buildid= -X github.com/sagernet/sing-box/constant.Version={BOX_VERSION} "
            "-extldflags=-Wl,-soname,libppsingbox.so")
-# Session ABI the harmony-vpn probe links against; build_probe.py checks the same declarations.
+# Session ABI the harmony-vpn probe and formal bridge link against; config/cores.json checks the same declarations.
 ABI = ("extern void PpBoxSetCallbacks(pp_box_protect_fn protect, pp_box_log_fn logFn);",
        "extern int64_t PpBoxMetric(int32_t kind);",
        "extern int32_t PpBoxStart(int32_t tunFd, char* config, char* workDir, char* errBuf, int32_t errLen);",
-       "extern int32_t PpBoxClose(char* errBuf, int32_t errLen);")
+       "extern int32_t PpBoxClose(char* errBuf, int32_t errLen);",
+       "extern int32_t PpBoxListGroups(int32_t offset, int32_t limit, char* outBuf, int32_t outLen, char* errBuf, int32_t errLen);",
+       "extern int32_t PpBoxSelectNode(char* groupId, char* nodeId, char* errBuf, int32_t errLen);",
+       "extern int32_t PpBoxProbe(char* reqJson, char* outBuf, int32_t outLen, char* errBuf, int32_t errLen);")
 
 
 def sha256(path):

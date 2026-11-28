@@ -270,4 +270,72 @@ std::string SessionOwner::Snapshot() const
         ",\"envExitPhase\":\"" + (envExits_ ? PhaseName(envExitPhase_) : "") +
         "\",\"envExitHeld\":" + std::to_string(envExitHeld_) + ",\"error\":\"" + Escape(error_) + "\"}";
 }
+
+namespace {
+const char *MapCoreErrorCode(const std::string &error)
+{
+    if (error.find("not_running") != std::string::npos) return "not_running";
+    if (error.find("invalid_argument") != std::string::npos) return "invalid_argument";
+    if (error.find("group_not_found") != std::string::npos) return "group_not_found";
+    if (error.find("group_not_selectable") != std::string::npos) return "group_not_selectable";
+    if (error.find("node_not_found") != std::string::npos) return "node_not_found";
+    if (error.find("group_too_large") != std::string::npos) return "group_too_large";
+    if (error.find("output_too_large") != std::string::npos) return "output_too_large";
+    if (error.find("probe_busy") != std::string::npos) return "probe_busy";
+    if (error.find("cancelled") != std::string::npos) return "cancelled";
+    return "core_error";
+}
+} // namespace
+
+SessionOwner::JsonResult SessionOwner::ListGroups(int32_t offset, int32_t limit)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (phase_ != Phase::Running || cancelled_) return {false, "not_running", ""};
+    }
+    std::string out, error;
+    if (!PpCoreListGroups(offset, limit, out, error)) {
+        return {false, MapCoreErrorCode(error), ""};
+    }
+    return {true, "", std::move(out)};
+}
+
+SessionOwner::Result SessionOwner::SelectNode(const std::string &groupId, const std::string &nodeId)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (phase_ != Phase::Running || cancelled_) return {false, "not_running", "session is not running"};
+    }
+    std::string error;
+    if (!PpCoreSelectNode(groupId, nodeId, error)) {
+        const char *code = MapCoreErrorCode(error);
+        return {false, code, code};
+    }
+    return {true, "", ""};
+}
+
+SessionOwner::JsonResult SessionOwner::Probe(const std::string &requestJson)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (phase_ != Phase::Running || cancelled_) return {false, "not_running", ""};
+        if (probing_) return {false, "probe_busy", ""};
+        probing_ = true;
+    }
+    struct ProbeReset {
+        std::mutex &mu;
+        bool &flag;
+        ~ProbeReset()
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            flag = false;
+        }
+    } reset{mutex_, probing_};
+
+    std::string out, error;
+    if (!PpCoreProbe(requestJson, out, error)) {
+        return {false, MapCoreErrorCode(error), ""};
+    }
+    return {true, "", std::move(out)};
+}
 } // namespace proxypane

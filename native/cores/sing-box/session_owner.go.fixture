@@ -3,64 +3,157 @@ package main
 import (
 	"context"
 	"errors"
+	"sync"
+	"time"
 )
 
-// Serialized by instanceAccess. A Box's Start closes internally on failure and
-// discards that close result; Close itself is one-shot. Never infer successful
-// cleanup from a second Close returning os.ErrClosed or a missing instance.
+// ErrNotRunning indicates the core session is not currently active for runtime control.
+var ErrNotRunning = errors.New("not_running")
+
+// A Box's Start closes internally on failure and discards that close result; Close itself is
+// one-shot. Never infer successful cleanup from a second Close returning os.ErrClosed or a
+// missing instance.
 type ownedBox interface {
 	Start() error
 	Close() error
 }
 
 type sessionOwner struct {
-	box ownedBox
-	cancel context.CancelFunc
+	mu        sync.Mutex
+	box       ownedBox
+	cancel    context.CancelFunc
+	opCtx     context.Context
+	opCancel  context.CancelFunc
+	starting  bool
+	closing   bool
 	uncertain bool
+	activeOps sync.WaitGroup
+	closeWait time.Duration
+}
+
+func (s *sessionOwner) availableLocked() bool {
+	return s.box == nil && !s.uncertain && !s.starting && !s.closing
 }
 
 func (s *sessionOwner) available() bool {
-	return s.box == nil && !s.uncertain
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.availableLocked()
 }
 
-func (s *sessionOwner) start(create func() (ownedBox, context.CancelFunc, error)) error {
-	if !s.available() {
+func (s *sessionOwner) start(create func() (ownedBox, context.Context, context.CancelFunc, error)) error {
+	s.mu.Lock()
+	if !s.availableLocked() {
+		s.mu.Unlock()
 		return errors.New("session resources still owned")
 	}
 	// New can fail after creating services without returning their owner.
 	// Start can close internally without reporting the cleanup outcome.
 	// Both require process teardown if they fail, not a fresh in-process start.
+	s.starting = true
 	s.uncertain = true
-	created, cancel, err := create()
-	s.box, s.cancel = created, cancel
+	s.mu.Unlock()
+
+	created, boxCtx, cancel, err := create()
 	if err == nil {
 		err = created.Start()
 	}
+
+	s.mu.Lock()
+	s.box = created
+	s.cancel = cancel
+	s.starting = false
 	if err != nil {
+		s.mu.Unlock()
 		if cancel != nil {
 			cancel()
 		}
 		return err
 	}
+	if boxCtx == nil {
+		boxCtx = context.Background()
+	}
+	s.opCtx, s.opCancel = context.WithCancel(boxCtx)
 	s.uncertain = false
+	s.mu.Unlock()
 	return nil
 }
 
+func (s *sessionOwner) withRunning(fn func(b ownedBox, opCtx context.Context) error) error {
+	s.mu.Lock()
+	if s.box == nil || s.uncertain || s.starting || s.closing {
+		s.mu.Unlock()
+		return ErrNotRunning
+	}
+	b, opCtx := s.box, s.opCtx
+	s.activeOps.Add(1)
+	s.mu.Unlock()
+
+	defer s.activeOps.Done()
+	return fn(b, opCtx)
+}
+
 func (s *sessionOwner) close() error {
+	s.mu.Lock()
+	if s.starting {
+		s.mu.Unlock()
+		return errors.New("start in progress")
+	}
+	if s.closing {
+		s.mu.Unlock()
+		return errors.New("close in progress")
+	}
 	if s.uncertain {
+		s.mu.Unlock()
 		return errors.New("cleanup unconfirmed; process teardown required")
 	}
 	if s.box == nil {
+		s.mu.Unlock()
 		return nil
 	}
+	s.closing = true
 	s.uncertain = true
-	err := s.box.Close()
-	if s.cancel != nil {
-		s.cancel()
+	b, cancel, opCancel := s.box, s.cancel, s.opCancel
+	wait := s.closeWait
+	if wait <= 0 {
+		wait = 5 * time.Second
 	}
+	s.mu.Unlock()
+
+	if opCancel != nil {
+		opCancel()
+	}
+	done := make(chan struct{})
+	go func() {
+		s.activeOps.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(wait)
+	select {
+	case <-done:
+		timer.Stop()
+	case <-timer.C:
+		if cancel != nil {
+			cancel()
+		}
+		s.mu.Lock()
+		s.closing = false
+		s.mu.Unlock()
+		return errors.New("runtime operations did not cancel before close")
+	}
+
+	err := b.Close()
+	if cancel != nil {
+		cancel()
+	}
+
+	s.mu.Lock()
+	s.closing = false
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
-	s.box, s.cancel, s.uncertain = nil, nil, false
+	s.box, s.cancel, s.opCtx, s.opCancel, s.uncertain = nil, nil, nil, nil, false
+	s.mu.Unlock()
 	return nil
 }
