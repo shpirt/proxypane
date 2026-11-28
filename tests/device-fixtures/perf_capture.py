@@ -11,7 +11,8 @@ from pathlib import Path
 
 
 COLLECTOR = Path(__file__).with_name('perf_sample.sh')
-REASONS = {'target_unavailable', 'target_not_unique', 'stat_unavailable', 'status_unavailable',
+REASONS = {'pidof_missing', 'awk_missing', 'ls_missing', 'target_unavailable', 'target_not_unique',
+           'target_lost', 'target_exited', 'stat_read_failed', 'stat_invalid_format', 'status_unavailable',
            'fd_unavailable', 'clock_unavailable', 'target_changed'}
 
 

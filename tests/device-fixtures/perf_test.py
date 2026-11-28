@@ -72,6 +72,33 @@ class Capture(unittest.TestCase):
         (self.pid_dir / 'status').write_text('Threads: 3\n')
         self.assertEqual(self.sample(), (None, 'status_unavailable'))
 
+    def test_stat_read_format_and_process_lifecycle_are_distinct(self):
+        stat = self.pid_dir / 'stat'
+        stat.unlink()
+        self.assertEqual(self.sample(), (None, 'stat_read_failed'))  # same PID, no evidence of EACCES
+        seen = shlex.quote(str(self.root / 'seen'))
+        self.pidof('if [ -f ' + seen + ' ]; then exit 1; else touch ' + seen + '; echo 4242; fi')
+        self.assertEqual(self.sample(), (None, 'target_lost'))
+        self.pidof('echo 4242')
+        for malformed in ('', 'private-raw-stat', '11 (unexpected PID) S ' + '0 ' * 30):
+            stat.write_text(malformed)
+            self.assertEqual(self.sample(), (None, 'stat_invalid_format'))
+        self.stats()
+        stat.write_text(stat.read_text().replace(') S ', ') Z '))
+        self.assertEqual(self.sample(), (None, 'target_exited'))
+
+    def test_missing_tools_are_not_read_errors(self):
+        import shutil
+        only = self.root / 'only'
+        only.mkdir()
+        for command in ('sh', 'awk', 'ls'):
+            (only / command).symlink_to(shutil.which(command))
+        with patch.dict(os.environ, {'PATH': str(only)}):
+            self.assertEqual(self.sample(), (None, 'pidof_missing'))
+            (only / 'pidof').symlink_to(self.root / 'pidof')
+            (only / 'awk').unlink()
+            self.assertEqual(self.sample(), (None, 'awk_missing'))
+
     @unittest.skipUnless(Path('/proc/self/stat').is_file(), 'real /proc only on Linux; synthetic shell test still runs')
     def test_actual_local_test_process(self):
         self.pidof('echo ' + str(os.getpid()))
