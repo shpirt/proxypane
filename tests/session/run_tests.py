@@ -31,7 +31,7 @@ def main():
                             str(ROOT / f'apps/harmony/vpn/{adapter}.ets'),
                             str(Path(output) / f'apps/harmony/vpn/{adapter}.js')], check=True, timeout=15)
         for test in ('coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs',
-                     'derivation.test.cjs', 'host.test.cjs', 'client.test.cjs'):
+                     'derivation.test.cjs', 'host.test.cjs', 'client.test.cjs', 'ui_contract.test.cjs'):
             subprocess.run([args.node, str(ROOT / 'tests/session' / test),
                             str(Path(output) / 'apps/harmony/vpn/SessionCoordinator.js')], check=True, timeout=15)
 

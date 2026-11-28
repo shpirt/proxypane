@@ -14,3 +14,11 @@ export {
   ConnectionStatus, ControlClientObserver, ControlClientOptions, ControlSessionClient, StopResult
 } from './ControlSessionClient';
 export { utf8Length } from './Text';
+export {
+  ALL_CAPABILITY_KEYS, CapabilityKey, capabilityOf, CapabilitySupport, CoreCapabilityEntry, CoreDescriptor,
+  isControlEnabled, unavailableCoreDescriptor
+} from './CoreDescriptor';
+export {
+  canCancelConnection, canStartConnection, canStopConnection, describeUserError, formatByteCount, formatByteRate,
+  formatDuration, formatServiceStateLabel
+} from './UiFormat';

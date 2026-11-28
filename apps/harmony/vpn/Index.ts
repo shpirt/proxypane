@@ -8,4 +8,7 @@ export {
 } from './ExtensionHost';
 export { CoreDirectories, ProfilePreparation, ProfileSource, TunnelFactory } from './ProfilePreparation';
 export { DerivationError, deriveSingBox, MAX_CONFIG_BYTES, SingBoxDerivation, singBoxTunnelPlan } from './SingBoxProfile';
-export { checkProfile, CORE_DIALECT, CORE_FAMILY, CORE_ID, ProfileCheck } from './CoreSelection';
+export {
+  buildCoreDescriptor, checkProfile, CORE_ABI, CORE_DIALECT, CORE_FAMILY, CORE_ID, CORE_REVISION, CORE_VERSION,
+  ProfileCheck
+} from './CoreSelection';
