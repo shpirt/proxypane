@@ -35,6 +35,11 @@ public:
         const char *code; // Stable code for the JS error, e.g. "process_session_used".
         std::string detail;
     };
+    struct JsonResult {
+        bool ok;
+        const char *code;
+        std::string payload;
+    };
     static SessionOwner &Process();
 
     // JS thread. Latches the process before acquiring anything; refuses every later session.
@@ -71,6 +76,9 @@ public:
     void RecordLog(int32_t level, const char *message);
     std::string PullLogs(uint64_t afterSeq, size_t limit) const;
     std::string Snapshot() const;
+    JsonResult ListGroups(int32_t offset, int32_t limit);
+    Result SelectNode(const std::string &groupId, const std::string &nodeId);
+    JsonResult Probe(const std::string &requestJson);
 
 private:
     SessionOwner() = default;
@@ -78,7 +86,7 @@ private:
     std::condition_variable finalized_;
     LogRing logs_;
     Phase phase_ = Phase::Unclaimed;
-    bool latched_ = false, cancelled_ = false, draining_ = false;
+    bool latched_ = false, cancelled_ = false, draining_ = false, probing_ = false;
     bool dispatcherReleased_ = false, dispatcherFinalized_ = false;
     std::unique_ptr<ProtectionQueue> queue_;     // Created by Claim; never reset.
     std::shared_ptr<Dispatcher> dispatcher_;     // Set by Attach; never reset.

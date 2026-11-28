@@ -585,6 +585,56 @@ async function main() {
     await client.close();
   }
 
+  // 16. listGroups, selectNode, and probeNodes (probe uses extended timeout > requestTimeoutMs).
+  {
+    const transports = [];
+    const client = new ControlSessionClient(() => {
+      const t = new FakeTransport({
+        onSend(tr, data) {
+          const req = JSON.parse(data.trim());
+          if (req.m === 'hello') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV, snapshot: snap('session', 'Connected')
+            })), 1);
+          } else if (req.m === 'groups') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
+              groups: {
+                total: 1, offset: 0, hasMore: false, nextOffset: 1,
+                groups: [{
+                  id: 'proxy', type: 'selector', selectable: true, selected: 'direct-a',
+                  members: [{ id: 'direct-a', type: 'direct', delayMs: 18 }]
+                }]
+              }
+            })), 1);
+          } else if (req.m === 'select') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, snapshot: snap('session', 'Connected')
+            })), 1);
+          } else if (req.m === 'probe') {
+            // Reply after requestTimeoutMs (30 ms) to verify extended probe timeout.
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
+              probe: { results: [{ id: 'direct-a', ok: true, delayMs: 22 }] }
+            })), 45);
+          }
+        }
+      });
+      transports.push(t);
+      return t;
+    }, {}, { requestTimeoutMs: 30, reconnectMinMs: 20, reconnectMaxMs: 60 });
+
+    await client.attach('/tmp/sock', REV);
+    const groupsPage = await client.listGroups(0, 16);
+    assert.equal(groupsPage.groups[0].id, 'proxy');
+    const selectedSnap = await client.selectNode('proxy', 'direct-a');
+    assert.equal(selectedSnap.session.state, 'Connected');
+    const probePage = await client.probeNodes({ nodeIds: ['direct-a'], timeoutMs: 1000, url: 'https://www.baidu.com' });
+    assert.equal(probePage.results[0].delayMs, 22);
+    assert.equal(transports[0].closed, false);
+    await client.close();
+  }
+
   console.log('PASS: ControlSessionClient framing, events, recovery, stop priority and limits');
 }
 

@@ -1,6 +1,7 @@
 import {
-  CONTROL_PROTOCOL, ControlEvent, ControlRequest, ControlResponse, diagnosticCode, idleSession, LogPage,
-  MAX_RESPONSE_BYTES, parseRequest, ServicePhase, ServiceSnapshot, SubscribeArgs, TrafficSnapshot, utf8Length
+  CONTROL_PROTOCOL, ControlEvent, ControlRequest, ControlResponse, diagnosticCode, GroupsArgs, GroupsPage,
+  idleSession, LogPage, MAX_RESPONSE_BYTES, parseRequest, ProbeArgs, ProbePage, SelectNodeArgs, ServicePhase,
+  ServiceSnapshot, SubscribeArgs, TrafficSnapshot, utf8Length
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
 
@@ -50,9 +51,16 @@ export interface LogSource {
   pull(afterSeq: number, limit: number): LogPage;
 }
 
+export interface RuntimeNodeControl {
+  listGroups(offset: number, limit: number): Promise<GroupsPage>;
+  selectNode(groupId: string, nodeId: string): Promise<void>;
+  probe(args: ProbeArgs): Promise<ProbePage>;
+}
+
 export interface HostPorts {
   traffic?: TrafficSampler;
   logs?: LogSource;
+  nodes?: RuntimeNodeControl;
   trafficIntervalMs?: number;
   clock?: () => number;
 }
@@ -85,6 +93,7 @@ export class ExtensionHost {
   private settledWaiters: (() => void)[] = [];
   private ending: Promise<void> | undefined;
   private stopRequested: boolean = false;
+  private probeInFlight: boolean = false;
 
   private eventSeq: number = 1;
   private lastBroadcastKey: string = '';
@@ -235,6 +244,12 @@ export class ExtensionHost {
       this.unsubscribe(client, request.id);
     } else if (request.m === 'logs' && request.logs !== undefined) {
       this.pullLogs(client, request.id, request.logs.afterSeq, request.logs.limit);
+    } else if (request.m === 'groups' && request.groups !== undefined) {
+      this.track(this.handleGroups(client, request.id, request.groups));
+    } else if (request.m === 'select' && request.select !== undefined) {
+      this.track(this.handleSelectNode(client, request.id, request.select));
+    } else if (request.m === 'probe' && request.probe !== undefined) {
+      this.track(this.handleProbe(client, request.id, request.probe));
     }
   }
 
@@ -276,6 +291,93 @@ export class ExtensionHost {
       return;
     }
     this.send(client, response);
+  }
+
+  private errorCodeFrom(error: unknown, fallback: string): string {
+    const code = (error as { code?: string } | undefined)?.code;
+    if (typeof code === 'string' && code.length > 0) {
+      return diagnosticCode(code);
+    }
+    const msg = (error as Error | undefined)?.message ?? '';
+    return msg.length > 0 ? diagnosticCode(msg) : fallback;
+  }
+
+  private checkNodeControlReady(client: number, id: number): RuntimeNodeControl | undefined {
+    if (this.isEnding()) {
+      const ending = this.reply(id, false, 'ending');
+      ending.snapshot = this.snapshot();
+      this.send(client, ending);
+      return undefined;
+    }
+    if (this.session === undefined || this.session.snapshot().state !== 'Connected') {
+      this.send(client, this.reply(id, false, 'not_running'));
+      return undefined;
+    }
+    if (this.ports.nodes === undefined) {
+      this.send(client, this.reply(id, false, 'unsupported'));
+      return undefined;
+    }
+    return this.ports.nodes;
+  }
+
+  private async handleGroups(client: number, id: number, args: GroupsArgs): Promise<void> {
+    const nodes = this.checkNodeControlReady(client, id);
+    if (nodes === undefined) {
+      return;
+    }
+    try {
+      const page = await nodes.listGroups(args.offset, args.limit);
+      const response = this.reply(id, true);
+      response.groups = page;
+      if (utf8Length(JSON.stringify(response)) > MAX_RESPONSE_BYTES) {
+        this.send(client, this.reply(id, false, 'response_too_large'));
+        return;
+      }
+      this.send(client, response);
+    } catch (error) {
+      this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'core_error')));
+    }
+  }
+
+  private async handleSelectNode(client: number, id: number, args: SelectNodeArgs): Promise<void> {
+    const nodes = this.checkNodeControlReady(client, id);
+    if (nodes === undefined) {
+      return;
+    }
+    try {
+      await nodes.selectNode(args.groupId, args.nodeId);
+      const response = this.reply(id, true);
+      response.snapshot = this.snapshot();
+      this.send(client, response);
+    } catch (error) {
+      this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'core_error')));
+    }
+  }
+
+  private async handleProbe(client: number, id: number, args: ProbeArgs): Promise<void> {
+    const nodes = this.checkNodeControlReady(client, id);
+    if (nodes === undefined) {
+      return;
+    }
+    if (this.probeInFlight) {
+      this.send(client, this.reply(id, false, 'probe_busy'));
+      return;
+    }
+    this.probeInFlight = true;
+    try {
+      const page = await nodes.probe(args);
+      const response = this.reply(id, true);
+      response.probe = page;
+      if (utf8Length(JSON.stringify(response)) > MAX_RESPONSE_BYTES) {
+        this.send(client, this.reply(id, false, 'response_too_large'));
+        return;
+      }
+      this.send(client, response);
+    } catch (error) {
+      this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'core_error')));
+    } finally {
+      this.probeInFlight = false;
+    }
   }
 
   private start(id: number, op: string, profileRef: string): ControlResponse {

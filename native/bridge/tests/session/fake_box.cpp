@@ -1,4 +1,4 @@
-// Host stand-in for libppsingbox.so (pp-box-1), built as a shared library so the real sing-box
+// Host stand-in for libppsingbox.so (pp-box-2), built as a shared library so the real sing-box
 // core_adapter.cpp links against it. Ownership mirrors the Go sessionOwner
 // (native/cores/sing-box/session_owner.go.fixture): a decode failure leaves the owner available;
 // a failure after creation, or a failed Close, leaves it uncertain and every later Close fails.
@@ -11,7 +11,7 @@
 #include <string>
 #include <chrono>
 #include <thread>
-#include "libppsingbox.h" // Generated from the pp-box-1 declarations in config/cores.json.
+#include "libppsingbox.h" // Generated from the pp-box-2 declarations in config/cores.json.
 
 namespace {
 enum StartMode { kStartOk = 0, kStartDecodeFails = 1, kStartFailsUncertain = 2 };
@@ -28,6 +28,8 @@ struct Fake {
     bool running = false, uncertain = false;
     int startMode = kStartOk, closeMode = kCloseOk, dialsDuringStart = 0, dialFd = -1;
     bool gate = false;
+    bool probeGate = false;
+    std::string selectedNode = "direct-a";
     int starts = 0, closes = 0, setCallbacks = 0, lastTunFd = -1;
     std::string lastConfig, lastWorkDir, startDialResults;
     uint32_t nextDial = 0;
@@ -113,6 +115,8 @@ int32_t PpBoxClose(char *errBuf, int32_t errLen)
     if (s.uncertain) return Fail(errBuf, errLen, "cleanup unconfirmed; process teardown required");
     if (!s.running) return 0;
     s.uncertain = true;
+    s.probeGate = false;
+    s.gateOpened.notify_all();
     if (s.closeMode == kCloseFails) return Fail(errBuf, errLen, "close: injected failure");
     if (s.closeMode == kCloseJoinsDials) {
         // Like the real core: close joins its dialers, and a dialer returns only when protection
@@ -130,7 +134,84 @@ int32_t PpBoxClose(char *errBuf, int32_t errLen)
     return 0;
 }
 
+int32_t PpBoxListGroups(int32_t offset, int32_t limit, char *outBuf, int32_t outLen, char *errBuf, int32_t errLen)
+{
+    if (offset < 0 || limit < 1 || limit > 32 || !outBuf || outLen < 128) {
+        return Fail(errBuf, errLen, "invalid_argument");
+    }
+    auto &s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (!s.running || s.uncertain) return Fail(errBuf, errLen, "not_running");
+    const std::string g0 = std::string("{\"id\":\"proxy\",\"type\":\"selector\",\"selectable\":true,\"selected\":\"") +
+        s.selectedNode + "\",\"members\":[{\"id\":\"auto\",\"type\":\"urltest\",\"delayMs\":null}," +
+        "{\"id\":\"direct-a\",\"type\":\"direct\",\"delayMs\":15},{\"id\":\"direct-b\",\"type\":\"direct\",\"delayMs\":null}," +
+        "{\"id\":\"block-out\",\"type\":\"block\",\"delayMs\":null}]}";
+    const std::string g1 = "{\"id\":\"auto\",\"type\":\"urltest\",\"selectable\":false,\"selected\":\"direct-a\","
+        "\"members\":[{\"id\":\"direct-a\",\"type\":\"direct\",\"delayMs\":15},{\"id\":\"direct-b\",\"type\":\"direct\",\"delayMs\":null}]}";
+    std::string groups = "[";
+    int count = 0;
+    if (offset == 0) {
+        groups += g0;
+        count++;
+        if (limit >= 2) {
+            groups += "," + g1;
+            count++;
+        }
+    } else if (offset == 1) {
+        groups += g1;
+        count++;
+    }
+    groups += "]";
+    const int nextOffset = (offset > 2 ? 2 : offset) + count;
+    const bool hasMore = nextOffset < 2;
+    const std::string out = std::string("{\"version\":1,\"total\":2,\"offset\":") + std::to_string(offset) +
+        ",\"hasMore\":" + (hasMore ? "true" : "false") + ",\"nextOffset\":" + std::to_string(nextOffset) +
+        ",\"groups\":" + groups + "}";
+    if (static_cast<int32_t>(out.size()) >= outLen) return Fail(errBuf, errLen, "output_too_large");
+    std::memcpy(outBuf, out.c_str(), out.size() + 1);
+    return 0;
+}
+
+int32_t PpBoxSelectNode(char *groupId, char *nodeId, char *errBuf, int32_t errLen)
+{
+    if (!groupId || !nodeId || !groupId[0] || !nodeId[0]) return Fail(errBuf, errLen, "invalid_argument");
+    auto &s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (!s.running || s.uncertain) return Fail(errBuf, errLen, "not_running");
+    const std::string gid(groupId), nid(nodeId);
+    if (gid == "auto") return Fail(errBuf, errLen, "group_not_selectable");
+    if (gid != "proxy") return Fail(errBuf, errLen, "group_not_found");
+    if (nid != "auto" && nid != "direct-a" && nid != "direct-b" && nid != "block-out") {
+        return Fail(errBuf, errLen, "node_not_found");
+    }
+    s.selectedNode = nid;
+    return 0;
+}
+
+int32_t PpBoxProbe(char *reqJson, char *outBuf, int32_t outLen, char *errBuf, int32_t errLen)
+{
+    if (!reqJson || !outBuf || outLen < 128) return Fail(errBuf, errLen, "invalid_argument");
+    auto &s = State();
+    std::unique_lock<std::mutex> lock(s.mutex);
+    if (!s.running || s.uncertain) return Fail(errBuf, errLen, "not_running");
+    if (s.probeGate) {
+        s.gateOpened.wait(lock, [&] { return !s.probeGate || !s.running; });
+        return Fail(errBuf, errLen, "cancelled");
+    }
+    const std::string out = "{\"version\":1,\"results\":[{\"id\":\"direct-a\",\"ok\":true,\"delayMs\":24},"
+        "{\"id\":\"block-out\",\"ok\":false,\"delayMs\":null,\"errorCode\":\"unsupported_outbound\"}]}";
+    if (static_cast<int32_t>(out.size()) >= outLen) return Fail(errBuf, errLen, "output_too_large");
+    std::memcpy(outBuf, out.c_str(), out.size() + 1);
+    return 0;
+}
+
 // Test controls (fake_box_napi.cpp).
+void FakeBoxConfigureProbe(bool gate)
+{
+    std::lock_guard<std::mutex> lock(State().mutex);
+    State().probeGate = gate;
+    if (!gate) State().gateOpened.notify_all();
+}
 void FakeBoxConfigure(int startMode, int closeMode, int dialsDuringStart, int dialFd, bool gate)
 {
     std::lock_guard<std::mutex> lock(State().mutex);

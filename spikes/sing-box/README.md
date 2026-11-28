@@ -85,7 +85,7 @@ devecocli run --device '<TEST_DEVICE>' --skip-build --module entry
 
 ## 会话包装（受控数据路径）
 
-[`box_session.go.fixture`](box_session.go.fixture) 导出 `PpBoxSetCallbacks`、`PpBoxStart`、`PpBoxClose`、`PpBoxMetric`，直接以 `box.New → Start → Close` 运行并实现内部 `adapter.PlatformInterface`（TUN 副本、connect 前的平台保护回调、hilog 日志）。它是实验包装，不是正式 CoreAdapter。 其资源归属逻辑由 `native/cores/sing-box/session_owner.go.fixture` 提供；`pp-box-1` 在干净空闲时幂等关闭，New/Start/Close 清理结果不明时持续拒绝关闭成功与进程内重启，具体限制和证据见 [M2-002](../../docs/tasks/M2-002-session-coordinator.md)。当前产物由 [`build_box.py`](build_box.py) 从固定提交重建 OHOS Go 工具链并构建，tags 为 `with_clash_api,with_gvisor,with_utls`（`with_clash_api` 为 `PlatformLogWriter` 所必需；`with_utls` 为 REALITY/uTLS 出站所必需；`with_gvisor` 当前仅保留作对照，gVisor 默认端点在平台 TUN 上不可用）。依赖由 `go.sum` 与公共校验库校验。ldflags 含 `-buildid=`，使产物不随工作目录变化。
+[`box_session.go.fixture`](box_session.go.fixture) 导出 `PpBoxSetCallbacks`、`PpBoxStart`、`PpBoxClose`、`PpBoxMetric`、`PpBoxListGroups`、`PpBoxSelectNode`、`PpBoxProbe`，直接以 `box.New → Start → Close` 运行并实现内部 `adapter.PlatformInterface`（TUN 副本、connect 前的平台保护回调、hilog 日志），并在 `pp-box-2` 中通过 `box.Outbound()` 与 `common/urltest` 提供运行时策略组列表、选节点与受保护 socket 测速（不开放监听端口）。它是实验包装，不是正式 CoreAdapter。 其资源归属逻辑由 `native/cores/sing-box/session_owner.go.fixture` 提供；`pp-box-2` 在干净空闲时幂等关闭，New/Start/Close 清理结果不明或关闭前在途操作未响应取消时持续拒绝关闭成功与进程内重启，具体限制和证据见 [M2-002](../../docs/tasks/M2-002-session-coordinator.md)。当前产物由 [`build_box.py`](build_box.py) 从固定提交重建 OHOS Go 工具链并构建，tags 为 `with_clash_api,with_gvisor,with_utls`（`with_clash_api` 为 `PlatformLogWriter` 所必需；`with_utls` 为 REALITY/uTLS 出站所必需；`with_gvisor` 当前仅保留作对照，gVisor 默认端点在平台 TUN 上不可用）。依赖由 `go.sum` 与公共校验库校验。ldflags 含 `-buildid=`，使产物不随工作目录变化。
 
 ```sh
 python3 spikes/sing-box/build_box.py \

@@ -29,3 +29,9 @@ export const sessionSettle: (id: number, protectedOk: boolean) => boolean;
 export const sessionSnapshot: () => string;
 /** Pulls sanitized core log entries after `afterSeq` (up to `limit` in 1..64) as JSON v1. */
 export const sessionLogs: (afterSeq: number, limit: number) => string;
+/** Lists runtime outbound groups with pagination as JSON v1. */
+export const sessionGroups: (offset: number, limit: number) => Promise<string>;
+/** Selects a member outbound inside a selector group. */
+export const sessionSelectNode: (groupId: string, nodeId: string) => Promise<void>;
+/** Probes one or more outbounds over protected sockets as JSON v1. */
+export const sessionProbe: (requestJson: string) => Promise<string>;

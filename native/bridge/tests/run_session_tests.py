@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build the actual bridge as a Node addon over a fake pp-box-1 core and run the session scenarios.
+"""Build the actual bridge as a Node addon over a fake pp-box-2 core and run the session scenarios.
 
 The bridge sources, including the real sing-box core_adapter.cpp, compile against Node's Node-API
-headers (from the given Node installation) and a header generated from the pp-box-1 declarations
+headers (from the given Node installation) and a header generated from the pp-box-2 declarations
 in config/cores.json. Each scenario runs in a fresh process because the session latch is
 process-wide. Node is not the ArkTS runtime: this proves bridge logic, not HarmonyOS behaviour.
 """
@@ -21,7 +21,8 @@ sys.path.insert(0, str(ROOT / "tests/session"))
 from packages import link_packages  # noqa: E402  (shared with tests/session/run_tests.py)
 SCENARIOS = ("single-session", "invalid-input", "start-failure-latches", "uncertain-start", "uncertain-close",
              "stop-waits-for-drain-and-finalize", "drain-timeout-retry", "cancel-wakes-start",
-             "env-exit-keeps-delivered", "env-exit-latches-unused-process")
+             "env-exit-keeps-delivered", "env-exit-latches-unused-process",
+             "runtime-groups-select-probe", "stop-cancels-inflight-probe")
 RESOURCE_SCENARIOS = ("extension-lifecycle", "uncertain-core-ends-extension", "cancel-during-start")
 
 
@@ -74,7 +75,7 @@ def main():
         for script, names in (("scenarios.cjs", SCENARIOS), ("resource.test.cjs", RESOURCE_SCENARIOS)):
             for name in names:
                 subprocess.run([args.node, str(TESTS / script), name], env=env, check=True, timeout=60)
-    print("PASS: native session host scenarios (Node-API runtime, fake pp-box-1 core); "
+    print("PASS: native session host scenarios (Node-API runtime, fake pp-box-2 core); "
           "ArkTS runtime and device NOT RUN")
 
 

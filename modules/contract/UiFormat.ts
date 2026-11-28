@@ -190,5 +190,45 @@ export function describeUserError(code: string): string {
   if (trimmed === 'ending') {
     return 'VPN 服务正在结束，请稍后重试';
   }
+  if (trimmed === 'not_running') {
+    return 'VPN 未处于已连接状态，无法操作节点';
+  }
+  if (trimmed === 'group_not_found') {
+    return '目标策略组不存在';
+  }
+  if (trimmed === 'group_not_selectable') {
+    return '该策略组不支持手动切换节点';
+  }
+  if (trimmed === 'node_not_found') {
+    return '目标节点不在该策略组中';
+  }
+  if (trimmed === 'probe_busy') {
+    return '已有延迟测速正在进行，请稍后重试';
+  }
+  if (trimmed === 'cancelled') {
+    return '操作已取消';
+  }
+  if (trimmed === 'unsupported') {
+    return '当前内核不支持该能力';
+  }
   return '操作未能完成，请查看脱敏诊断日志';
+}
+
+export function formatProbeDelay(delayMs: number | null, errorCode?: string): string {
+  if (delayMs !== null && Number.isFinite(delayMs) && delayMs >= 0) {
+    return `${Math.floor(delayMs)} ms`;
+  }
+  if (errorCode === 'timeout') {
+    return '超时';
+  }
+  if (errorCode === 'unsupported_outbound') {
+    return '不可测';
+  }
+  if (errorCode === 'cancelled') {
+    return '已取消';
+  }
+  if (errorCode !== undefined && errorCode.length > 0) {
+    return '失败';
+  }
+  return '未测速';
 }

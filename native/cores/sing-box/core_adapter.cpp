@@ -13,7 +13,7 @@
 
 const char *PpCoreId() { return "sing-box"; }
 const char *PpCoreFamilyId() { return "sing-box"; }
-const char *PpCoreAbi() { return "pp-box-1"; }
+const char *PpCoreAbi() { return "pp-box-2"; }
 
 bool PpCoreLinked()
 {
@@ -58,4 +58,35 @@ bool PpCoreClose(std::string &error)
     char buffer[512] = {0};
     // The Go owner keeps New/Start/Close failures uncertain and repeats the failure on every call.
     return Result(PpBoxClose(buffer, sizeof(buffer)), buffer, error);
+}
+
+bool PpCoreListGroups(int32_t offset, int32_t limit, std::string &jsonOut, std::string &error)
+{
+    std::string out(256 * 1024, '\0');
+    char buffer[512] = {0};
+    const int32_t code = PpBoxListGroups(offset, limit, out.data(), static_cast<int32_t>(out.size()),
+                                         buffer, sizeof(buffer));
+    if (!Result(code, buffer, error)) return false;
+    jsonOut.assign(out.c_str());
+    return true;
+}
+
+bool PpCoreSelectNode(const std::string &groupId, const std::string &nodeId, std::string &error)
+{
+    std::string gid = groupId;
+    std::string nid = nodeId;
+    char buffer[512] = {0};
+    return Result(PpBoxSelectNode(gid.data(), nid.data(), buffer, sizeof(buffer)), buffer, error);
+}
+
+bool PpCoreProbe(const std::string &requestJson, std::string &jsonOut, std::string &error)
+{
+    std::string req = requestJson;
+    std::string out(256 * 1024, '\0');
+    char buffer[512] = {0};
+    const int32_t code = PpBoxProbe(req.data(), out.data(), static_cast<int32_t>(out.size()),
+                                    buffer, sizeof(buffer));
+    if (!Result(code, buffer, error)) return false;
+    jsonOut.assign(out.c_str());
+    return true;
 }

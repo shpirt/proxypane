@@ -17,7 +17,7 @@ function main() {
       version: 1,
       coreId: 'sing-box',
       familyId: 'sing-box',
-      abi: 'pp-box-1',
+      abi: 'pp-box-2',
       linked: true
     });
     const desc = vpn.buildCoreDescriptor(raw);
@@ -28,22 +28,22 @@ function main() {
     assert.equal(desc.bridgeAbiVersion, singBoxEntry.build.abi);
     assert.equal(desc.linked, true);
     assert.equal(desc.capabilities.length, contract.ALL_CAPABILITY_KEYS.length);
-    for (const key of ['tunFd', 'egressBypass', 'tcp', 'udp', 'traffic']) {
+    for (const key of ['tunFd', 'egressBypass', 'tcp', 'udp', 'traffic', 'groups', 'nodeSelection', 'probe']) {
       assert.equal(contract.isControlEnabled(desc, key), true, key);
     }
-    for (const key of ['ipv6', 'networkChange', 'dnsPolicy', 'routingModes', 'groups', 'nodeSelection', 'probe']) {
+    for (const key of ['ipv6', 'networkChange', 'dnsPolicy', 'routingModes']) {
       assert.equal(contract.isControlEnabled(desc, key), false, key);
     }
     assert.equal(contract.capabilityOf(desc, 'ipv6').support, 'unverified');
-    assert.equal(contract.capabilityOf(desc, 'groups').support, 'unsupported');
+    assert.equal(contract.capabilityOf(desc, 'groups').support, 'supported');
   }
 
   // 2. buildCoreDescriptor: invalid JSON, mismatch, or linked: false disables all controls
   for (const bad of [
     'not json',
-    JSON.stringify({ version: 2, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-1', linked: true }),
-    JSON.stringify({ version: 1, coreId: 'mihomo', familyId: 'clash', abi: 'pp-box-1', linked: true }),
-    JSON.stringify({ version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-1', linked: false })
+    JSON.stringify({ version: 2, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-2', linked: true }),
+    JSON.stringify({ version: 1, coreId: 'mihomo', familyId: 'clash', abi: 'pp-box-2', linked: true }),
+    JSON.stringify({ version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-2', linked: false })
   ]) {
     const desc = vpn.buildCoreDescriptor(bad);
     assert.equal(desc.linked, false);
@@ -56,7 +56,7 @@ function main() {
     coreId: 'sing-box',
     coreVersion: '1',
     coreRevision: 'abc',
-    bridgeAbiVersion: 'pp-box-1',
+    bridgeAbiVersion: 'pp-box-2',
     configDialect: 'sing-box-json',
     linked: false,
     capabilities: [{ key: 'traffic', support: 'supported', reason: 'ok' }]
@@ -131,6 +131,17 @@ function main() {
   assert.equal(contract.describeUserError('store_invalid_argument'), contract.describeUserError('invalid_argument'));
   const unknown = contract.describeUserError('secret-token-xyz-123');
   assert.ok(unknown.length > 0 && !unknown.includes('secret-token-xyz-123'));
+  for (const code of ['not_running', 'group_not_found', 'group_not_selectable', 'node_not_found', 'probe_busy', 'cancelled', 'unsupported']) {
+    assert.notEqual(contract.describeUserError(code), unknown, code);
+  }
+
+  // 7. formatProbeDelay
+  assert.equal(contract.formatProbeDelay(42), '42 ms');
+  assert.equal(contract.formatProbeDelay(null), '未测速');
+  assert.equal(contract.formatProbeDelay(null, 'timeout'), '超时');
+  assert.equal(contract.formatProbeDelay(null, 'unsupported_outbound'), '不可测');
+  assert.equal(contract.formatProbeDelay(null, 'cancelled'), '已取消');
+  assert.equal(contract.formatProbeDelay(null, 'probe_failed'), '失败');
 
   console.log('PASS: ui contract, capability gating, and formatting tests');
 }

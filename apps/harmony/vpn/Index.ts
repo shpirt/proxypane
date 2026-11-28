@@ -3,8 +3,8 @@ export { ResourceSessionDriver } from './ResourceSessionDriver';
 export { NativeCoreResource, NativeSessionBinding } from './NativeCoreResource';
 export { ExtensionExit, ExtensionExitState, ExtensionSession } from './ExtensionSession';
 export {
-  ControlEndpoint, ExtensionHost, HostLog, HostOptions, HostPorts, LogSource, SessionFactory, TrafficCounters,
-  TrafficSampler
+  ControlEndpoint, ExtensionHost, HostLog, HostOptions, HostPorts, LogSource, RuntimeNodeControl, SessionFactory,
+  TrafficCounters, TrafficSampler
 } from './ExtensionHost';
 export { CoreDirectories, ProfilePreparation, ProfileSource, TunnelFactory } from './ProfilePreparation';
 export { DerivationError, deriveSingBox, MAX_CONFIG_BYTES, SingBoxDerivation, singBoxTunnelPlan } from './SingBoxProfile';

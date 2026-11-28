@@ -25,3 +25,8 @@ bool PpCoreStart(int32_t tunFd, std::string config, std::string workDir, std::st
 // Blocking. Succeeds when the core holds nothing (including before any start). Uncertain cleanup
 // keeps failing on every call; it is resolved only by process termination.
 bool PpCoreClose(std::string &error);
+
+// Runtime node group / selection / probe controls (pp-box-2+). Only valid while session is running.
+bool PpCoreListGroups(int32_t offset, int32_t limit, std::string &jsonOut, std::string &error);
+bool PpCoreSelectNode(const std::string &groupId, const std::string &nodeId, std::string &error);
+bool PpCoreProbe(const std::string &requestJson, std::string &jsonOut, std::string &error);

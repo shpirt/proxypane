@@ -1,9 +1,10 @@
-// Test-only addon that drives the fake pp-box-1 library shared with the bridge addon.
+// Test-only addon that drives the fake pp-box-2 library shared with the bridge addon.
 #include "napi/native_api.h"
 #include <cstdint>
 
 extern "C" {
 void FakeBoxConfigure(int startMode, int closeMode, int dialsDuringStart, int dialFd, bool gate);
+void FakeBoxConfigureProbe(bool gate);
 void FakeBoxOpenGate();
 uint32_t FakeBoxDial(int32_t fd);
 bool FakeBoxDialResult(uint32_t id, int32_t *result);
@@ -30,6 +31,16 @@ napi_value Configure(napi_env env, napi_callback_info info)
 napi_value OpenGate(napi_env, napi_callback_info)
 {
     FakeBoxOpenGate();
+    return nullptr;
+}
+napi_value ConfigureProbe(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value arg;
+    bool gate = false;
+    napi_get_cb_info(env, info, &argc, &arg, nullptr, nullptr);
+    napi_get_value_bool(env, arg, &gate);
+    FakeBoxConfigureProbe(gate);
     return nullptr;
 }
 napi_value Dial(napi_env env, napi_callback_info info)
@@ -64,6 +75,7 @@ napi_value Init(napi_env env, napi_value exports)
 {
     napi_property_descriptor properties[] = {
         {"configure", nullptr, Configure, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"configureProbe", nullptr, ConfigureProbe, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"openGate", nullptr, OpenGate, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"dial", nullptr, Dial, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"dialResult", nullptr, DialResult, nullptr, nullptr, nullptr, napi_default, nullptr},

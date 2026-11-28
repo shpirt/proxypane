@@ -20,7 +20,7 @@ export const CORE_FAMILY = SING_BOX_FAMILY;
 export const CORE_DIALECT = SING_BOX_DIALECT;
 export const CORE_VERSION = 'v1.14.0-beta.17';
 export const CORE_REVISION = 'c82b9b8dc92e1495968a1e0835644e4ad6fc303b';
-export const CORE_ABI = 'pp-box-1';
+export const CORE_ABI = 'pp-box-2';
 
 interface RawBridgeCoreInfo {
   version: number;
@@ -53,9 +53,9 @@ export function buildCoreDescriptor(bridgeJson: string): CoreDescriptor {
     { key: 'ipv6', support: 'unverified', reason: 'tunnel_declared_ipv6_traffic_unverified' },
     { key: 'dnsPolicy', support: 'unsupported', reason: 'routing_dns_policy_not_wired' },
     { key: 'routingModes', support: 'unsupported', reason: 'routing_modes_not_wired' },
-    { key: 'groups', support: 'unsupported', reason: 'core_abi_pp_box_1_no_group_control' },
-    { key: 'nodeSelection', support: 'unsupported', reason: 'core_abi_pp_box_1_no_group_control' },
-    { key: 'probe', support: 'unsupported', reason: 'core_abi_pp_box_1_no_probe_control' },
+    { key: 'groups', support: 'supported', reason: 'core_abi_pp_box_2_list_groups' },
+    { key: 'nodeSelection', support: 'supported', reason: 'core_abi_pp_box_2_select_node' },
+    { key: 'probe', support: 'supported', reason: 'core_abi_pp_box_2_urltest_probe' },
     { key: 'traffic', support: 'supported', reason: 'vpn_tun_1hz_counter' },
     { key: 'networkChange', support: 'unverified', reason: 'cellular_switch_unverified' }
   ];
