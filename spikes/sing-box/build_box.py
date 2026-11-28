@@ -12,8 +12,8 @@ import sys
 
 GO_COMMIT = "d7907da022af654c5ddc24b49ecf639ed79b44a1"
 GO_VERSION = "go1.26.7"
-BOX_COMMIT = "c82b9b8dc92e1495968a1e0835644e4ad6fc303b"
-BOX_VERSION = "1.14.0-beta.17"
+BOX_COMMIT = "a713aee3058f97f3facc98e85244a3e73c82dca1"
+BOX_VERSION = "1.14.6"
 TAGS = "with_clash_api,with_gvisor,with_utls"
 # An empty Go build ID keeps the output independent of the work directory: the default ID hashes
 # build inputs including the CC wrapper path, and the linker derives the GNU build-id from it.

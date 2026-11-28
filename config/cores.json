@@ -7,8 +7,8 @@
       "familyId": "sing-box",
       "implementationLanguage": "go",
       "upstream": "https://github.com/SagerNet/sing-box",
-      "revision": "c82b9b8dc92e1495968a1e0835644e4ad6fc303b",
-      "version": "v1.14.0-beta.17",
+      "revision": "a713aee3058f97f3facc98e85244a3e73c82dca1",
+      "version": "v1.14.6",
       "sourceSha256": null,
       "patchSet": [],
       "licenseReview": "upstream LICENSE at the pinned revision: GPL v3 or later",
@@ -38,7 +38,7 @@
           "extern int32_t PpBoxSelectNode(char* groupId, char* nodeId, char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxProbe(char* reqJson, char* outBuf, int32_t outLen, char* errBuf, int32_t errLen);"
         ],
-        "artifactSha256": "aa0d9db1ceb5ff161175eb185320a03f906a9010844d937a470f0e6240e61039",
+        "artifactSha256": "dc1260866895e215c68e9627bf85f458cbf539076227cd0db7739c91c6bdef42",
         "goModule": "github.com/sagernet/sing-box"
       },
       "license": "GPL-3.0-or-later"
