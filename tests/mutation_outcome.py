@@ -72,9 +72,10 @@ def build_control():
     sys.path.insert(0, str(Path.cwd()))
     suite = unittest.defaultTestLoader.loadTestsFromName(BUILD_METHOD)
     result = unittest.TextTestRunner().run(suite)
-    if (result.testsRun == 1 and not result.errors and not result.skipped and len(result.failures) == 1
-            and result.failures[0][0].id() == BUILD_METHOD + ' [backup Extension]'):
-        Path(os.environ['PP_MUTATION_WITNESS']).write_text(json.dumps({'test': 'build', 'case': BUILD_CASE}))
+    witness = os.environ.get('PP_MUTATION_WITNESS')
+    if (witness and result.testsRun == 1 and not result.errors and not result.skipped
+            and len(result.failures) == 1 and result.failures[0][0].id() == BUILD_METHOD + ' [backup Extension]'):
+        Path(witness).write_text(json.dumps({'test': 'build', 'case': BUILD_CASE}))
     return int(not result.wasSuccessful())
 
 

@@ -95,7 +95,9 @@ MUTATIONS = [
     ('no idle bound', HOST, '    this.idleTimer = setTimeout(() => {\n      this.idleTimer = undefined;\n      if',
      '    this.idleTimer = undefined && setTimeout(() => {\n      this.idleTimer = undefined;\n      if', 'host.test.cjs'),
     ('exit before closing clients and the endpoint', HOST,
-     '    await Promise.resolve();\n    const deadline', '    await this.platformExit.end();\n    const deadline', 'host.test.cjs'),
+     '    await Promise.resolve();\n    const deadline = Date.now() + this.options.flushMs;\n    await this.waitUntil(() => this.inFlight === 0, deadline);\n    this.flushStateEvent();\n    Array.from(this.clients).forEach((client: number) => this.endpoint.close(client, \'service_ending\'));\n    await this.waitUntil(() => this.clients.size === 0, deadline);\n    this.clearTrafficTimer();\n    try {\n      await this.endpoint.stop();\n    } catch (error) {\n      this.log(\'control endpoint stop failed\');\n    }\n    await this.platformExit.end();',
+     '    await this.platformExit.end();\n    const deadline = Date.now() + this.options.flushMs;\n    await this.waitUntil(() => this.inFlight === 0, deadline);\n    this.flushStateEvent();\n    Array.from(this.clients).forEach((client: number) => this.endpoint.close(client, \'service_ending\'));\n    await this.waitUntil(() => this.clients.size === 0, deadline);\n    this.clearTrafficTimer();\n    try {\n      await this.endpoint.stop();\n    } catch (error) {\n      this.log(\'control endpoint stop failed\');\n    }',
+     'host.test.cjs'),
     ('released session not reported as ending', HOST,
      "phase: ending ? 'ending' : this.phase,", 'phase: this.phase,', 'host.test.cjs'),
     ('stop before start keeps the Extension', HOST,
@@ -241,7 +243,7 @@ def run_single_mutation(worker_queue, node, tsc, item):
         compiled_dir = worker_dir / '.compiled-session-mut'
         try:
             if target == 'build':
-                passed, message = check_target(worker_dir, [sys.executable, 'tests/mutation_outcome.py'],
+                passed, message = check_target(worker_dir, [sys.executable, '-B', 'tests/mutation_outcome.py'],
                                                180, name, target, worker_dir / 'tests/session')
                 return index, passed, message
             shutil.rmtree(compiled_dir, ignore_errors=True)
@@ -294,7 +296,7 @@ def main():
                     run_step, base, [sys.executable, 'tests/session/run_tests.py', '--node', args.node, '--tsc', args.tsc], 180
                 ),
                 'build': baseline_pool.submit(
-                    run_step, base, [sys.executable, '-m', 'unittest', 'scripts.tests.test_build_app'], 180
+                    run_step, base, [sys.executable, '-B', '-m', 'unittest', 'scripts.tests.test_build_app'], 180
                 ),
             }
             for kind, future in baseline_futures.items():

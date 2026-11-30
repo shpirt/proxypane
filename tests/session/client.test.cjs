@@ -141,6 +141,29 @@ async function main() {
     } finally { await client.close(); }
   }
 
+  // Coalesced subscribe reply + newer state event in the same batch must preserve the newer event.
+  {
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend(tr, data) {
+        const req = JSON.parse(data.trim());
+        if (req.m === 'hello') {
+          tr.emitText(encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV, snapshot: snap('waiting', 'Idle')
+          }));
+        } else if (req.m === 'subscribe') {
+          const ack = encodeFrame({ v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, snapshot: snap('session', 'Starting') });
+          const ev = encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 1, snapshot: snap('session', 'Connected') });
+          tr.emitText(ack + ev);
+        }
+      }
+    }));
+    try {
+      await client.attach('/tmp/sock', REV);
+      await client.subscribe({ state: true, traffic: false });
+      assert.equal(client.snapshot.session.state, 'Connected');
+    } finally { await client.close(); }
+  }
+
   // 3. Request timeout discards old transport, enters syncing, reconnects with fresh instance,
   //    resets event seq on new epoch, and auto-resubscribes.
   {

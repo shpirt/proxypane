@@ -93,7 +93,7 @@ class Tools(unittest.TestCase):
             code, _ = run(checks, {key: sys.executable for key in tools})
         self.assertEqual(code, 0)
         commands = [entry.args[0] for entry in spawn.call_args_list]
-        self.assertEqual(len(commands), 3)
+        self.assertEqual(len(commands), len(checks) + 1)
         self.assertEqual(commands[0][-2], '--compile-only')
         shared = commands[0][-1]
         self.assertTrue(Path(shared).is_absolute())

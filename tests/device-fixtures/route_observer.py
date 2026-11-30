@@ -87,6 +87,8 @@ def main():
     count = 0
     with socket.socket(socket.AF_INET if a.bind.version == 4 else socket.AF_INET6,
                        socket.SOCK_DGRAM if dns else socket.SOCK_STREAM) as sock:
+        if not dns:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind((str(a.bind), a.port))
         if not dns:
             sock.listen(4)

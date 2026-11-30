@@ -34,8 +34,11 @@ CHECKS = (
      ("PP_NODE", "PP_TSC")),
     ("sing-box session owner tests",
      [sys.executable, "native/cores/sing-box/tests/run_tests.py", "--go", "{PP_GO}"], ("PP_GO",)),
+    ("device fixture tests",
+     [sys.executable, "tests/device-fixtures/run_tests.py", "--node", "{PP_NODE}", "--tsc", "{PP_TSC}"],
+     ("PP_NODE", "PP_TSC")),
 )
-SESSION_TS_CONSUMERS = {"session coordinator tests", "native session tests"}
+SESSION_TS_CONSUMERS = {"session coordinator tests", "native session tests", "device fixture tests"}
 
 
 def tool_path(value):

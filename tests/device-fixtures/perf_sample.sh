@@ -44,12 +44,16 @@ done < "$proc/$pid/status" || no status_unavailable
 [ -n "$rss" ] && [ -n "$threads" ] && [ "$threads" -gt 0 ] || no status_unavailable
 # Preserve ls exit status: an unlistable fd directory is NOT a valid zero sample.
 if [ "$metrics" = full ]; then
-    fds=$(ls -1 "$proc/$pid/fd") || no fd_unavailable
+    fds=$(ls -1 "$proc/$pid/fd") || no fd_read_failed
     fdcount=0
-    for fd in $fds; do uint "$fd" || no fd_unavailable; fdcount=$((fdcount + 1)); done
+    for fd in $fds; do uint "$fd" || no fd_invalid_format; fdcount=$((fdcount + 1)); done
 fi
-read -r up rest < "$proc/uptime" || no clock_unavailable
-case "$up" in *.*) uint "${up%%.*}" && uint "${up#*.}" || no clock_unavailable;; *) uint "$up" || no clock_unavailable;; esac
+up_row=''; { IFS= read -r up_row || [ -n "$up_row" ]; } < "$proc/uptime" || no clock_read_failed
+set -- $up_row
+cr=$(printf '\r')
+up=${1%"$cr"}
+[ -n "$up" ] || no clock_invalid_format
+case "$up" in *.*) uint "${up%%.*}" && uint "${up#*.}" || no clock_invalid_format;; *) uint "$up" || no clock_invalid_format;; esac
 last=$(stats < "$proc/$pid/stat") || stat_failure stat_read_failed
 [ "$last" != exited ] || no target_exited
 set -- $last

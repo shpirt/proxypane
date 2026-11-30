@@ -139,7 +139,22 @@ async function main() {
     'unsupported:experimental.cache_file.path');
   refused(profile({ log: { output: 'box.log' } }), 'unsupported:log.output');
   refused(profile({ services: [] }), 'unsupported:services');
-  refused(profile({ route: { rule_set: [{ type: 'local', tag: 'x', path: '/data/x.srs' }] } }), // rejects: accept absolute paths | every bare path treated as a file | file paths in rule sets not checked
+  // N1: a bare 'path' is a file only for rule sets, geoip/geosite and hosts DNS servers; transport and DoH
+  // paths are URL paths and pass through.
+  {
+    let derived;
+    assert.doesNotThrow(() => { // rejects: every bare path treated as a file
+      derived = deriveSingBox(body(profile({
+        dns: { servers: [{ type: 'https', server: '1.1.1.1', path: '/dns-query' }] },
+        outbounds: [{ ...outbound, transport: { type: 'ws', path: '/ws' } },
+          { type: 'http', tag: 'h', server: '192.0.2.30', server_port: 80, path: '/proxy' }]
+      })));
+    });
+    const config = JSON.parse(derived.config);
+    assert.equal(config.outbounds[0].transport.path, '/ws');
+    assert.equal(config.dns.servers[0].path, '/dns-query');
+  }
+  refused(profile({ route: { rule_set: [{ type: 'local', tag: 'x', path: '/data/x.srs' }] } }), // rejects: accept absolute paths | file paths in rule sets not checked
     'unsupported_path:$.route.rule_set[0].path');
   refused(profile({ route: { rule_set: [{ type: 'local', tag: 'x', path: 'rules/../../x.srs' }] } }),
     'unsupported_path:$.route.rule_set[0].path');
@@ -147,21 +162,9 @@ async function main() {
     'unsupported_path:$.certificate.certificate_path[1]');
   refused(profile({ outbounds: [{ ...outbound, tls: { enabled: true, certificate_path: '~/ca.pem' } }] }),
     'unsupported_path:$.outbounds[0].tls.certificate_path');
-  // N1: a bare 'path' is a file only for rule sets, geoip/geosite and hosts DNS servers; transport and DoH
-  // paths are URL paths and pass through.
   refused(profile({ route: { geoip: { path: '/data/geoip.db' } } }), 'unsupported_path:$.route.geoip.path');
   refused(profile({ dns: { servers: [{ type: 'udp', server: '223.5.5.5' }, { type: 'hosts', path: ['/etc/hosts'] }] } }),
     'unsupported_path:$.dns.servers[1].path[0]');
-  {
-    const derived = deriveSingBox(body(profile({
-      dns: { servers: [{ type: 'https', server: '1.1.1.1', path: '/dns-query' }] },
-      outbounds: [{ ...outbound, transport: { type: 'ws', path: '/ws' } },
-        { type: 'http', tag: 'h', server: '192.0.2.30', server_port: 80, path: '/proxy' }]
-    })));
-    const config = JSON.parse(derived.config);
-    assert.equal(config.outbounds[0].transport.path, '/ws');
-    assert.equal(config.dns.servers[0].path, '/dns-query');
-  }
   {
     // Relative paths stay inside the session directory and are passed through.
     const config = JSON.parse(deriveSingBox(body(profile({ experimental: { cache_file: { enabled: true } },

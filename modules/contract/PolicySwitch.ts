@@ -32,14 +32,13 @@ export class PolicySwitch {
       let done = false;
       let accepted = false;
       let connected = false;
-      const end = Date.now() + deadlineMs;
       const finish = (ok: boolean): void => {
         if (done) { return; }
         done = true;
         clearTimeout(timer);
         this.observeStart = undefined;
         this.abortStart = undefined;
-        resolve(ok && Date.now() < end);
+        resolve(ok);
       };
       const timer = setTimeout((): void => finish(false), deadlineMs);
       const observe = (snapshot: ServiceSnapshot, isAck: boolean): void => {

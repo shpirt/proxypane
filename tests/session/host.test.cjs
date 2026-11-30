@@ -110,9 +110,9 @@ async function main() {
     const f = hostFixture({ idleMs: 30 });
     f.host.open(); f.endpoint.connect(1);
     await sleep(80);
-    assert.equal(f.exits.length, 1); // rejects: exit before closing clients and the endpoint | no idle bound
+    assert.equal(f.exits.length, 1); // rejects: no idle bound
     const order = f.endpoint.events.filter(e => e.startsWith('close') || e === 'stop' || e === 'platform-exit');
-    assert.deepEqual(order, ['close:1:service_ending', 'stop', 'platform-exit']);
+    assert.deepEqual(order, ['close:1:service_ending', 'stop', 'platform-exit']); // rejects: exit before closing clients and the endpoint
     assert.equal(f.host.snapshot().phase, 'ending');
     f.endpoint.connect(2); // a late client is closed, never served
     assert.ok(f.endpoint.events.includes('close:2:service_ending'));

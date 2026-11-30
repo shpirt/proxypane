@@ -66,9 +66,14 @@ class Capture(unittest.TestCase):
         blocked_ls = self.root / 'ls'
         blocked_ls.write_text('#!/bin/sh\necho secret-raw-os-diagnostic >&2\nexit 13\n')
         blocked_ls.chmod(0o755)
-        self.assertEqual(self.sample(), (None, 'fd_unavailable'))
+        self.assertEqual(self.sample(), (None, 'fd_read_failed'))
         (self.pid_dir / 'fd').rename(self.pid_dir / 'no-fd')
-        self.assertEqual(self.sample(), (None, 'fd_unavailable'))
+        self.assertEqual(self.sample(), (None, 'fd_read_failed'))
+        (self.pid_dir / 'no-fd').rename(self.pid_dir / 'fd')
+        blocked_ls.unlink()
+        (self.pid_dir / 'fd' / 'bad').touch()
+        self.assertEqual(self.sample(), (None, 'fd_invalid_format'))
+        (self.pid_dir / 'fd' / 'bad').unlink()
         (self.pid_dir / 'status').write_text('Threads: 3\n')
         self.assertEqual(self.sample(), (None, 'status_unavailable'))
 
@@ -91,7 +96,7 @@ class Capture(unittest.TestCase):
                 self.assertEqual(perf.main(args), 2)
             rows = [json.loads(line) for line in out.getvalue().splitlines()]
             self.assertTrue(marker.exists())
-            self.assertEqual(rows[0]['reason'], 'fd_unavailable')
+            self.assertEqual(rows[0]['reason'], 'fd_read_failed')
             self.assertEqual(rows[-1]['metrics'], 'full'); self.assertEqual(rows[-1]['result'], 'NOT RUN')
         # A valid basic wire row returned to a full request is a protocol error.
         forced = self.script.replace('metrics=${2:-full}', 'metrics=basic')
@@ -136,7 +141,16 @@ class Capture(unittest.TestCase):
         self.stats()
         for invalid in ('1.', '1.2.3', '-3', 'private'):
             (self.proc / 'uptime').write_text(invalid + ' 0.00\n')
-            self.assertEqual(self.sample(), (None, 'clock_unavailable'))
+            self.assertEqual(self.sample(), (None, 'clock_invalid_format'))
+        # Missing trailing newline (and CR) must still parse cleanly; missing file is clock_read_failed.
+        (self.proc / 'uptime').write_text('200.50\r')
+        data, reason = self.sample()
+        self.assertIsNone(reason)
+        self.assertEqual(data['uptime_s'], 200.5)
+        (self.proc / 'uptime').unlink()
+        self.assertEqual(self.sample(), (None, 'clock_read_failed'))
+        self.assertEqual(perf.sample(str(self.hdc), 'test-only', 'com.fixture:vpn', self.script, metrics='bogus'),
+                         (None, 'invalid_metrics'))
 
     @unittest.skipUnless(Path('/proc/self/stat').is_file(), 'real /proc only on Linux; synthetic shell test still runs')
     def test_actual_local_test_process(self):
@@ -150,7 +164,7 @@ class Capture(unittest.TestCase):
         first, _ = self.sample()
         sequence = [(first, None), (dict(first, uptime_s=101.25, cpu_ticks=334), None),
                     (dict(first, start_ticks=901), None), (dict(first, start_ticks=901, uptime_s=50), None),
-                    (None, 'fd_unavailable'), (first, None)]
+                    (None, 'fd_read_failed'), (first, None)]
         with patch.object(perf, 'sample', side_effect=sequence), patch.object(perf.time, 'sleep'), \
              contextlib.redirect_stdout(io.StringIO()) as out:
             code = perf.main(['--device', 'test-only', '--process', 'com.fixture:vpn', '--window', 'idle', '--samples', '6'])

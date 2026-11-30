@@ -353,7 +353,6 @@ export class ControlSessionClient {
   async subscribe(args: SubscribeArgs): Promise<ServiceSnapshot> {
     this.desiredSubscription = { state: args.state, traffic: args.traffic };
     const response = await this.request('subscribe', undefined, undefined, args);
-    this.adoptSnapshot(response.snapshot);
     if (!response.ok || response.snapshot === undefined) {
       throw new Error(response.error ?? 'subscribe_refused');
     }
@@ -365,8 +364,7 @@ export class ControlSessionClient {
     if (!this.connected) {
       return;
     }
-    const response = await this.request('unsubscribe');
-    this.adoptSnapshot(response.snapshot);
+    await this.request('unsubscribe');
   }
 
   async pullLogs(afterSeq: number, limit: number): Promise<LogPage> {
@@ -390,7 +388,6 @@ export class ControlSessionClient {
   async selectNode(groupId: string, nodeId: string): Promise<ServiceSnapshot> {
     const args: SelectNodeArgs = { groupId: groupId, nodeId: nodeId };
     const response = await this.request('select', undefined, undefined, undefined, undefined, undefined, args);
-    this.adoptSnapshot(response.snapshot);
     if (!response.ok) {
       throw new Error(response.error ?? 'select_failed');
     }
@@ -449,7 +446,6 @@ export class ControlSessionClient {
       }
     }
     const response = await this.request('stop');
-    this.adoptSnapshot(response.snapshot);
     if (!response.ok && response.error !== 'already_stopping') {
       throw new Error(response.error ?? 'stop_refused');
     }
@@ -596,8 +592,8 @@ export class ControlSessionClient {
       }, timeoutMs);
       const accept = (response: ControlResponse): void => {
         resolve(response);
-        // Adopt a start ACK in frame order, not in the later start() continuation. If an
-        // event for this op already advanced the session, do not replay a stale Starting.
+        // Adopt replies in frame order, not in a later continuation. If an event for this
+        // op already advanced the session, do not replay a stale Starting acknowledgement.
         if (method === 'start') {
           const ack = response.snapshot;
           const current = this.lastSnapshot;
@@ -607,6 +603,8 @@ export class ControlSessionClient {
             (current.phase === 'ending' || current.session.state === 'Failed' || current.session.state === 'Stopping' ||
               (current.session.state === 'Connected' && ack.session.state === 'Starting'));
           if (!staleAdmission) { this.adoptSnapshot(ack); }
+        } else if (method === 'subscribe' || method === 'unsubscribe' || method === 'select' || method === 'stop') {
+          this.adoptSnapshot(response.snapshot);
         }
       };
       this.pending.set(id, { resolve: accept, reject: reject, timer: timer });

@@ -4,7 +4,7 @@
 
 ## 当前可执行检查
 
-仓库检查及其范围见[开发流程](workflow.md#检查与证据)；它们不验证架构语义或原生代码。托管工作流拆分为快速文档/环境检查（[.github/workflows/check.yml](../.github/workflows/check.yml)，运行 `scripts/check.py` 与 `scripts/doctor.py`）与严格主机检查（[.github/workflows/ci.yml](../.github/workflows/ci.yml)，以 `PP_CI_STRICT=1` 运行 [`scripts/ci.py`](../scripts/ci.py) 全部 9 项主机检查）；应用打包与真机门禁在具备 SDK 与设备时执行。测试设计评审见[2026-11-28 测试设计评审](reviews/2026-11-28-test-design-review.md)。
+仓库检查及其范围见[开发流程](workflow.md#检查与证据)；它们不验证架构语义或原生代码。托管工作流拆分为快速文档/环境检查（[.github/workflows/check.yml](../.github/workflows/check.yml)，运行 `scripts/check.py` 与 `scripts/doctor.py`）与严格主机检查（[.github/workflows/ci.yml](../.github/workflows/ci.yml)，以 `PP_CI_STRICT=1` 运行 [`scripts/ci.py`](../scripts/ci.py) 全部主机检查）；应用打包与真机门禁在具备 SDK 与设备时执行。测试设计评审见[2026-11-28 测试设计评审](reviews/2026-11-28-test-design-review.md)。
 
 需要同时验收主机检查与定向变异时，配置 `PP_NODE`、`PP_TSC`、`PP_GO` 后执行 `python3 scripts/ci.py --with-mutations`。此入口在默认 9 项之外依次运行配置与会话变异；任一项失败或缺少必需工具，最终退出码均非零。普通 PR 仍走默认入口，不增加变异编译开销。
 
