@@ -8,8 +8,10 @@ import {
   canCancelConnection, canStartConnection, canStopConnection, ConnectionStatus, CONTROL_SOCKET,
   ControlSessionClient, CoreCapabilityEntry, CoreDescriptor, describeUserError, DnsStrategy, formatByteCount,
   formatByteRate, formatDuration, formatProbeDelay, formatServiceStateLabel, GroupMember, isControlEnabled, LogEntry,
-  MAX_PROBE_NODES, NodeGroup, PolicySwitch, PolicySwitchPorts, PolicySwitchState, ProbeNodeResult, ProfileRoutingCapabilities, RoutingMode, ServiceSnapshot,
-  SessionPolicy, TrafficSnapshot, unavailableCoreDescriptor, validProbeUrl
+  MAX_PROBE_NODES, NodeGroup, NotificationPermission, PolicySwitch, PolicySwitchPorts, PolicySwitchState,
+  ProbeNodeResult, ProfileRoutingCapabilities, projectVpnNotification, RoutingMode, ServiceSnapshot, SessionPolicy,
+  TrafficSnapshot, unavailableCoreDescriptor, validProbeUrl, VpnNotificationController, VpnNotificationSpec,
+  VpnNotificationState
 } from '@proxypane/contract';
 import {
   analyzeProfileRouting, buildCoreDescriptor, CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile, MAX_CONFIG_BYTES
@@ -22,6 +24,7 @@ import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore'
 import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
 import { LocalSocketTransport } from '../control/LocalSocketTransport';
 import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
+import { HarmonyNotificationPort } from '../notification/HarmonyNotificationPort';
 
 const STATUS_TAG = 'PPStatus';
 const CONNECT_DEADLINE_MS = 10000;
@@ -128,11 +131,14 @@ struct Index {
   @State profileRouting: ProfileRoutingCapabilities | undefined = undefined;
   private readonly policySwitch: PolicySwitch = new PolicySwitch();
   @State switchingPolicy: boolean = false;
+  @State notificationPermission: NotificationPermission = 'unknown';
+  @State notificationBusy: boolean = false;
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
   private manager: ProfileManager | undefined = undefined;
   private profile: ProfileMeta | undefined = undefined;
   private self: SelfInfo | undefined = undefined;
+  private notifications: VpnNotificationController | undefined = undefined;
   private client: ControlSessionClient = new ControlSessionClient(
     (): LocalSocketTransport => new LocalSocketTransport(),
     {
@@ -166,6 +172,12 @@ struct Index {
         downloader: new SubscriptionDownloader(new HarmonySubscriptionTransport()),
         isVpnActive: (): boolean => this.isVpnSessionActive()
       });
+      this.notifications = new VpnNotificationController(
+        new HarmonyNotificationPort(this.context, this.self.bundleName),
+        (state: VpnNotificationState): void => {
+          this.notificationPermission = state.permission;
+        }
+      );
     } catch (error) {
       this.show('message', `Setup failed: ${(error as Error)?.message ?? 'unknown'}`);
       return;
@@ -175,6 +187,7 @@ struct Index {
   }
 
   onPageShow(): void {
+    this.notifications?.refreshPermission().catch(() => {});
     if (this.autoPullLogs && this.currentTab === 3) {
       this.startAutoLogTimer();
     }
@@ -186,6 +199,7 @@ struct Index {
 
   aboutToDisappear(): void {
     this.stopAutoLogTimer();
+    this.notifications?.dispose();
     this.client.close().catch(() => {});
   }
 
@@ -229,6 +243,7 @@ struct Index {
     if (status === 'syncing') {
       this.show('service', `Service: syncing (${detail ?? 'reconnecting'}); last ${describe(this.lastSnapshot)}`);
     }
+    this.syncNotification();
   }
 
   private onSnapshotUpdated(snapshot: ServiceSnapshot): void {
@@ -259,6 +274,7 @@ struct Index {
     if (next !== prev) {
       this.show('service', `Service: ${next}`);
     }
+    this.syncNotification();
   }
 
   private onTrafficUpdated(traffic: TrafficSnapshot): void {
@@ -305,6 +321,7 @@ struct Index {
     } else {
       this.show('service', `Service: ended (last ${describe(lastSnapshot)})`);
     }
+    this.syncNotification();
   }
 
   private async attachExisting(): Promise<void> {
@@ -542,6 +559,7 @@ struct Index {
       this.snapshotView = undefined;
     }
     this.launchingService = true;
+    this.syncNotification();
     try {
       if (!this.client.connected) {
         let existing: ServiceSnapshot | undefined;
@@ -616,6 +634,7 @@ struct Index {
       return await this.startPolicy(op, formatProfileRef(meta.id, meta.current.rev), policy);
     } finally {
       this.launchingService = false;
+      this.syncNotification();
     }
   }
 
@@ -652,6 +671,7 @@ struct Index {
         this.rxRateText = '0 B/s';
         this.txRateText = '0 B/s';
         this.show('service', `Service: ended (last ${describe(result.snapshot)})`);
+        this.syncNotification();
         return result.snapshot?.session.error !== 'cleanup_failed';
       } else {
         this.show('service', `Service: ${describe(result.snapshot)}`);
@@ -659,6 +679,7 @@ struct Index {
     } catch (error) {
       this.show('service', `Service: stop state unknown (${(error as Error)?.message ?? 'error'})`);
     }
+    this.syncNotification();
     return false;
   }
 
@@ -858,6 +879,7 @@ struct Index {
       this.show('message', `Attach failed: ${error?.message ?? 'unknown'}`);
     }).finally(() => {
       this.connectBusy = false;
+      this.notifications?.reconcileStartup(this.currentNotificationSpec()).catch(() => {});
     });
   }
 
@@ -1002,6 +1024,7 @@ struct Index {
         this.routingMode = policy.routingMode;
         this.dnsStrategy = policy.dnsStrategy;
         this.globalOutbound = policy.globalOutbound;
+        this.syncNotification();
       }
     };
     try {
@@ -1029,40 +1052,76 @@ struct Index {
     return this.connectionStatus;
   }
 
-  private stateBadgeColor(): string {
+  private currentNotificationSpec(): VpnNotificationSpec {
+    return projectVpnNotification(this.effectiveStatus(), this.snapshotView, this.coreDescriptor.coreId, this.routingMode);
+  }
+
+  private syncNotification(): void {
+    this.notifications?.sync(this.currentNotificationSpec()).catch(() => {});
+  }
+
+  private notificationPermissionLabel(): string {
+    if (this.notificationPermission === 'enabled') {
+      return '系统通知：已开启';
+    }
+    if (this.notificationPermission === 'denied') {
+      return '系统通知：未授权';
+    }
+    if (this.notificationPermission === 'unavailable') {
+      return '系统通知：不可用';
+    }
+    return '系统通知：待检查';
+  }
+
+  private handleNotificationAction(): void {
+    const controller = this.notifications;
+    if (controller === undefined || this.notificationBusy) {
+      return;
+    }
+    this.notificationBusy = true;
+    const action = this.notificationPermission === 'denied' ?
+      controller.openSettings() : controller.requestEnable();
+    action.catch(() => {
+      this.show('message', 'Notification permission update failed');
+    }).finally(() => {
+      this.notificationBusy = false;
+    });
+  }
+
+  private stateBadgeColor(): ResourceColor {
     const status = this.effectiveStatus();
     if (this.snapshotView?.session.error === 'cleanup_failed' || this.snapshotView?.session.state === 'Failed') {
-      return '#B91C1C';
+      return $r('app.color.status_error');
     }
     if (status === 'syncing') {
-      return '#D97706';
+      return $r('app.color.status_warn');
     }
     if (status === 'connecting') {
-      return '#2563EB';
+      return $r('app.color.accent_primary');
     }
     if (status === 'disconnected' && this.snapshotView !== undefined && this.snapshotView.phase !== 'ending' &&
       this.snapshotView.session.state !== 'Idle') {
-      return '#D97706';
+      return $r('app.color.status_warn');
     }
     if (status === 'connected') {
       if (this.snapshotView?.session.state === 'Connected') {
-        return '#15803D';
+        return $r('app.color.status_ok');
       }
       if (this.snapshotView?.session.state === 'Starting') {
-        return '#2563EB';
+        return $r('app.color.accent_primary');
       }
     }
-    return '#475569';
+    return $r('app.color.text_muted');
   }
 
-  private capabilityColor(support: string): string {
+  private capabilityColor(support: string): ResourceColor {
     if (support === 'supported') {
-      return '#15803D';
+      return $r('app.color.status_ok');
     }
     if (support === 'unverified') {
-      return '#B45309';
+      return $r('app.color.status_warn');
     }
-    return '#64748B';
+    return $r('app.color.text_subtle');
   }
 
   private canStartUi(): boolean {
@@ -1088,12 +1147,12 @@ struct Index {
                 Text('ProxyPane')
                   .fontSize(24)
                   .fontWeight(FontWeight.Bold)
-                  .fontColor('#0F172A')
+                  .fontColor($r('app.color.text_primary'))
                 Blank()
                 Text(this.coreDescriptor.coreId)
                   .fontSize(12)
-                  .fontColor('#1E40AF')
-                  .backgroundColor('#DBEAFE')
+                  .fontColor($r('app.color.badge_info_text'))
+                  .backgroundColor($r('app.color.badge_info_bg'))
                   .padding({ left: 10, right: 10, top: 4, bottom: 4 })
                   .borderRadius(12)
               }
@@ -1107,21 +1166,21 @@ struct Index {
                 Text(this.serviceText)
                   .id('service-text')
                   .fontSize(13)
-                  .fontColor('#334155')
+                  .fontColor($r('app.color.text_secondary'))
                 Text(this.profileText)
                   .id('profile-text')
                   .fontSize(13)
-                  .fontColor('#475569')
+                  .fontColor($r('app.color.text_muted'))
                 Row({ space: 12 }) {
                   Column({ space: 2 }) {
                     Text('时长')
                       .fontSize(11)
-                      .fontColor('#64748B')
+                      .fontColor($r('app.color.text_subtle'))
                     Text(this.uptimeText)
                       .id('uptime-text')
                       .fontSize(15)
                       .fontWeight(FontWeight.Medium)
-                      .fontColor('#0F172A')
+                      .fontColor($r('app.color.text_primary'))
                   }
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start)
@@ -1129,11 +1188,11 @@ struct Index {
                   Column({ space: 2 }) {
                     Text('下行')
                       .fontSize(11)
-                      .fontColor('#64748B')
+                      .fontColor($r('app.color.text_subtle'))
                     Text(`${this.rxTotalText} (${this.rxRateText})`)
                       .fontSize(14)
                       .fontWeight(FontWeight.Medium)
-                      .fontColor('#0F172A')
+                      .fontColor($r('app.color.text_primary'))
                   }
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start)
@@ -1141,11 +1200,11 @@ struct Index {
                   Column({ space: 2 }) {
                     Text('上行')
                       .fontSize(11)
-                      .fontColor('#64748B')
+                      .fontColor($r('app.color.text_subtle'))
                     Text(`${this.txTotalText} (${this.txRateText})`)
                       .fontSize(14)
                       .fontWeight(FontWeight.Medium)
-                      .fontColor('#0F172A')
+                      .fontColor($r('app.color.text_primary'))
                   }
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start)
@@ -1156,11 +1215,30 @@ struct Index {
                 Text(this.trafficText)
                   .id('traffic-text')
                   .fontSize(11)
-                  .fontColor('#64748B')
+                  .fontColor($r('app.color.text_subtle'))
+
+                Row({ space: 8 }) {
+                  Text(this.notificationPermissionLabel())
+                    .id('notification-status-text')
+                    .fontSize(12)
+                    .fontColor($r('app.color.text_muted'))
+                    .layoutWeight(1)
+                  if (this.notificationPermission !== 'enabled') {
+                    Button(this.notificationPermission === 'denied' ? '通知设置' : '开启通知')
+                      .id('notification-action-btn')
+                      .fontSize(11)
+                      .enabled(!this.notificationBusy)
+                      .backgroundColor($r('app.color.btn_neutral'))
+                      .accessibilityText(this.notificationPermission === 'denied' ? '打开系统通知设置' : '请求开启系统通知')
+                      .onClick(() => this.handleNotificationAction())
+                  }
+                }
+                .width('100%')
+                .padding({ top: 4 })
               }
               .width('100%')
               .padding(16)
-              .backgroundColor('#FFFFFF')
+              .backgroundColor($r('app.color.card_bg'))
               .borderRadius(16)
               .alignItems(HorizontalAlign.Start)
 
@@ -1176,7 +1254,7 @@ struct Index {
                     .id('cancel-btn')
                     .layoutWeight(1)
                     .enabled(!this.stopBusy)
-                    .backgroundColor('#D97706')
+                    .backgroundColor($r('app.color.status_warn'))
                     .accessibilityText('取消启动 VPN')
                     .onClick(() => this.runStop(() => this.disconnectVpn()))
                 }
@@ -1184,7 +1262,7 @@ struct Index {
                   .id('disconnect-btn')
                   .layoutWeight(1)
                   .enabled(this.canStopUi())
-                  .backgroundColor('#475569')
+                  .backgroundColor($r('app.color.btn_neutral'))
                   .accessibilityText('断开 VPN')
                   .onClick(() => this.runStop(() => this.disconnectVpn()))
               }
@@ -1196,7 +1274,7 @@ struct Index {
                   Text('路由模式与 DNS 策略')
                     .fontSize(14)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor('#0F172A')
+                    .fontColor($r('app.color.text_primary'))
 
                   Row({ space: 8 }) {
                     Button('规则')
@@ -1204,7 +1282,9 @@ struct Index {
                       .layoutWeight(1)
                       .fontSize(13)
                       .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                      .backgroundColor(this.routingMode === 'rule' ? '#2563EB' : '#64748B')
+                      .backgroundColor(this.routingMode === 'rule' ?
+                        $r('app.color.accent_primary') : $r('app.color.btn_muted'))
+                      .accessibilityText('切换为规则路由模式')
                       .onClick(() => {
                         this.applyPolicyChange({
                           routingMode: 'rule',
@@ -1218,7 +1298,9 @@ struct Index {
                       .fontSize(13)
                       .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy &&
                         (this.profileRouting?.globalSupported ?? true))
-                      .backgroundColor(this.routingMode === 'global' ? '#2563EB' : '#64748B')
+                      .backgroundColor(this.routingMode === 'global' ?
+                        $r('app.color.accent_primary') : $r('app.color.btn_muted'))
+                      .accessibilityText('切换为全局路由模式')
                       .onClick(() => {
                         this.applyPolicyChange({
                           routingMode: 'global',
@@ -1231,7 +1313,9 @@ struct Index {
                       .layoutWeight(1)
                       .fontSize(13)
                       .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                      .backgroundColor(this.routingMode === 'direct' ? '#2563EB' : '#64748B')
+                      .backgroundColor(this.routingMode === 'direct' ?
+                        $r('app.color.accent_primary') : $r('app.color.btn_muted'))
+                      .accessibilityText('切换为直连路由模式')
                       .onClick(() => {
                         this.applyPolicyChange({
                           routingMode: 'direct',
@@ -1246,7 +1330,7 @@ struct Index {
                     Text('当前配置无明确代理出站，不支持全局模式')
                       .id('global-unsupported-hint')
                       .fontSize(11)
-                      .fontColor('#92400E')
+                      .fontColor($r('app.color.banner_warn_title'))
                   }
 
                   if (this.profileRouting !== undefined && this.profileRouting.globalCandidates.length > 1) {
@@ -1257,7 +1341,9 @@ struct Index {
                           .fontSize(11)
                           .margin({ right: 6, bottom: 6 })
                           .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                          .backgroundColor(this.globalOutbound === tag ? '#1D4ED8' : '#64748B')
+                          .backgroundColor(this.globalOutbound === tag ?
+                            $r('app.color.accent_selected') : $r('app.color.btn_muted'))
+                          .accessibilityText(`选择全局出站 ${tag}`)
                           .onClick(() => {
                             this.applyPolicyChange({
                               routingMode: 'global',
@@ -1270,13 +1356,15 @@ struct Index {
                     .width('100%')
                   }
 
-                  Row({ space: 6 }) {
+                  Flex({ wrap: FlexWrap.Wrap }) {
                     Button('跟随')
                       .id('dns-profile-btn')
-                      .layoutWeight(1)
                       .fontSize(11)
+                      .margin({ right: 6, bottom: 6 })
                       .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                      .backgroundColor(this.dnsStrategy === 'profile' ? '#0F766E' : '#64748B')
+                      .backgroundColor(this.dnsStrategy === 'profile' ?
+                        $r('app.color.accent_teal') : $r('app.color.btn_muted'))
+                      .accessibilityText('DNS 策略跟随配置')
                       .onClick(() => {
                         this.applyPolicyChange({
                           routingMode: this.routingMode,
@@ -1286,10 +1374,12 @@ struct Index {
                       })
                     Button('仅IPv4')
                       .id('dns-ipv4-btn')
-                      .layoutWeight(1)
                       .fontSize(11)
+                      .margin({ right: 6, bottom: 6 })
                       .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                      .backgroundColor(this.dnsStrategy === 'ipv4_only' ? '#0F766E' : '#64748B')
+                      .backgroundColor(this.dnsStrategy === 'ipv4_only' ?
+                        $r('app.color.accent_teal') : $r('app.color.btn_muted'))
+                      .accessibilityText('DNS 策略仅 IPv4')
                       .onClick(() => {
                         this.applyPolicyChange({
                           routingMode: this.routingMode,
@@ -1299,10 +1389,12 @@ struct Index {
                       })
                     Button('优先4')
                       .id('dns-prefer4-btn')
-                      .layoutWeight(1)
                       .fontSize(11)
+                      .margin({ right: 6, bottom: 6 })
                       .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                      .backgroundColor(this.dnsStrategy === 'prefer_ipv4' ? '#0F766E' : '#64748B')
+                      .backgroundColor(this.dnsStrategy === 'prefer_ipv4' ?
+                        $r('app.color.accent_teal') : $r('app.color.btn_muted'))
+                      .accessibilityText('DNS 策略优先 IPv4')
                       .onClick(() => {
                         this.applyPolicyChange({
                           routingMode: this.routingMode,
@@ -1312,10 +1404,12 @@ struct Index {
                       })
                     Button('优先6')
                       .id('dns-prefer6-btn')
-                      .layoutWeight(1)
                       .fontSize(11)
+                      .margin({ right: 6, bottom: 6 })
                       .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                      .backgroundColor(this.dnsStrategy === 'prefer_ipv6' ? '#0F766E' : '#64748B')
+                      .backgroundColor(this.dnsStrategy === 'prefer_ipv6' ?
+                        $r('app.color.accent_teal') : $r('app.color.btn_muted'))
+                      .accessibilityText('DNS 策略优先 IPv6')
                       .onClick(() => {
                         this.applyPolicyChange({
                           routingMode: this.routingMode,
@@ -1325,10 +1419,12 @@ struct Index {
                       })
                     Button('仅IPv6')
                       .id('dns-ipv6-btn')
-                      .layoutWeight(1)
                       .fontSize(11)
+                      .margin({ right: 6, bottom: 6 })
                       .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                      .backgroundColor(this.dnsStrategy === 'ipv6_only' ? '#0F766E' : '#64748B')
+                      .backgroundColor(this.dnsStrategy === 'ipv6_only' ?
+                        $r('app.color.accent_teal') : $r('app.color.btn_muted'))
+                      .accessibilityText('DNS 策略仅 IPv6')
                       .onClick(() => {
                         this.applyPolicyChange({
                           routingMode: this.routingMode,
@@ -1341,7 +1437,7 @@ struct Index {
                 }
                 .width('100%')
                 .padding(14)
-                .backgroundColor('#FFFFFF')
+                .backgroundColor($r('app.color.card_bg'))
                 .borderRadius(16)
                 .alignItems(HorizontalAlign.Start)
               }
@@ -1350,8 +1446,8 @@ struct Index {
                 Text(this.userErrorText)
                   .id('error-banner')
                   .fontSize(13)
-                  .fontColor('#991B1B')
-                  .backgroundColor('#FEE2E2')
+                  .fontColor($r('app.color.banner_error_text'))
+                  .backgroundColor($r('app.color.banner_error_bg'))
                   .padding(12)
                   .borderRadius(12)
                   .width('100%')
@@ -1360,7 +1456,7 @@ struct Index {
               Text(this.messageText)
                 .id('message-text')
                 .fontSize(12)
-                .fontColor('#334155')
+                .fontColor($r('app.color.text_secondary'))
                 .width('100%')
             }
             .width('100%')
@@ -1377,7 +1473,7 @@ struct Index {
               Text('配置与订阅')
                 .fontSize(20)
                 .fontWeight(FontWeight.Bold)
-                .fontColor('#0F172A')
+                .fontColor($r('app.color.text_primary'))
                 .width('100%')
 
               Column({ space: 10 }) {
@@ -1412,14 +1508,14 @@ struct Index {
               }
               .width('100%')
               .padding(14)
-              .backgroundColor('#FFFFFF')
+              .backgroundColor($r('app.color.card_bg'))
               .borderRadius(16)
 
               if (this.userErrorText.length > 0) {
                 Text(this.userErrorText)
                   .fontSize(13)
-                  .fontColor('#991B1B')
-                  .backgroundColor('#FEE2E2')
+                  .fontColor($r('app.color.banner_error_text'))
+                  .backgroundColor($r('app.color.banner_error_bg'))
                   .padding(12)
                   .borderRadius(12)
                   .width('100%')
@@ -1428,7 +1524,7 @@ struct Index {
               if (this.messageText.length > 0) {
                 Text(this.messageText)
                   .fontSize(12)
-                  .fontColor('#334155')
+                  .fontColor($r('app.color.text_secondary'))
                   .width('100%')
                   .padding({ left: 4, right: 4 })
               }
@@ -1439,49 +1535,58 @@ struct Index {
                     Text(`${item.id === this.selectedProfileId ? '* ' : ''}${item.name}`)
                       .fontSize(14)
                       .fontWeight(FontWeight.Medium)
-                      .fontColor('#0F172A')
+                      .fontColor($r('app.color.text_primary'))
                     Text(`${item.source}${item.host.length > 0 ? ' ' + item.host : ''} · r${item.current?.rev ?? 0} · ${item.status}`)
                       .fontSize(11)
-                      .fontColor('#64748B')
+                      .fontColor($r('app.color.text_subtle'))
                   }
                   .width('100%')
                   .alignItems(HorizontalAlign.Start)
 
-                  Row({ space: 6 }) {
+                  Flex({ wrap: FlexWrap.Wrap }) {
                     Button('Use')
                       .fontSize(11)
+                      .margin({ right: 6, bottom: 4 })
                       .enabled(!this.profileBusy)
+                      .accessibilityText(`选用配置 ${item.name}`)
                       .onClick(() => this.runProfile(() => this.selectProfile(item.id)))
                     if (item.source === 'subscription') {
                       Button('Refresh')
                         .fontSize(11)
+                        .margin({ right: 6, bottom: 4 })
                         .enabled(!this.profileBusy)
+                        .accessibilityText(`刷新订阅 ${item.name}`)
                         .onClick(() => this.runProfile(() => this.refreshSubscription(item.id)))
                       if (item.status === 'url_unreadable') {
                         Button('Fix URL')
                           .fontSize(11)
+                          .margin({ right: 6, bottom: 4 })
                           .enabled(!this.profileBusy)
+                          .accessibilityText(`修复订阅地址 ${item.name}`)
                           .onClick(() => this.runProfile(() => this.updateSubscriptionUrl(item.id)))
                       }
                     }
                     if (item.previous !== null) {
                       Button('Rollback')
                         .fontSize(11)
+                        .margin({ right: 6, bottom: 4 })
                         .enabled(!this.profileBusy)
+                        .accessibilityText(`回滚配置 ${item.name}`)
                         .onClick(() => this.runProfile(() => this.rollbackProfile(item.id)))
                     }
-                    Blank()
                     Button('Del')
                       .fontSize(11)
+                      .margin({ bottom: 4 })
                       .enabled(!this.profileBusy)
-                      .backgroundColor('#DC2626')
+                      .backgroundColor($r('app.color.btn_danger'))
+                      .accessibilityText(`删除配置 ${item.name}`)
                       .onClick(() => this.runProfile(() => this.deleteProfile(item.id)))
                   }
                   .width('100%')
                 }
                 .width('100%')
                 .padding(12)
-                .backgroundColor('#FFFFFF')
+                .backgroundColor($r('app.color.card_bg'))
                 .borderRadius(12)
               }, (item: ProfileMeta): string =>
                 `${item.id}:${item.current?.rev ?? 0}:${item.previous?.rev ?? 0}:${item.status}:${item.host}`)
@@ -1501,13 +1606,14 @@ struct Index {
                 Text('节点与能力')
                   .fontSize(20)
                   .fontWeight(FontWeight.Bold)
-                  .fontColor('#0F172A')
+                  .fontColor($r('app.color.text_primary'))
                 Blank()
                 if (isControlEnabled(this.coreDescriptor, 'groups')) {
                   Button(this.nodesBusy ? '刷新中…' : '刷新节点')
                     .id('refresh-nodes-btn')
                     .fontSize(12)
                     .enabled(!this.nodesBusy && !this.nodesProbeBusy && this.isSessionConnected())
+                    .accessibilityText('刷新策略组与节点列表')
                     .onClick(() => this.runNodes(() => this.loadNodeGroups()))
                 }
               }
@@ -1518,14 +1624,14 @@ struct Index {
                   Text('节点组与延迟探测不可用')
                     .fontSize(14)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor('#92400E')
+                    .fontColor($r('app.color.banner_warn_title'))
                   Text(`当前内核 ABI（${this.coreDescriptor.bridgeAbiVersion.length > 0 ? this.coreDescriptor.bridgeAbiVersion : 'unavailable'}）未提供运行时策略组、选节点与探测接口，控件已按能力矩阵禁用，不伪造节点列表。`)
                     .fontSize(12)
-                    .fontColor('#78350F')
+                    .fontColor($r('app.color.banner_warn_text'))
                 }
                 .width('100%')
                 .padding(14)
-                .backgroundColor('#FEF3C7')
+                .backgroundColor($r('app.color.banner_warn_bg'))
                 .borderRadius(14)
                 .alignItems(HorizontalAlign.Start)
               } else if (!this.isSessionConnected()) {
@@ -1534,21 +1640,21 @@ struct Index {
                     .id('nodes-disconnected-hint')
                     .fontSize(14)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor('#1E40AF')
+                    .fontColor($r('app.color.badge_info_text'))
                   Text('当前内核已支持策略组列表、手动选节点与受保护 socket 延迟测速；建立连接后将自动加载运行时策略组。')
                     .fontSize(12)
-                    .fontColor('#334155')
+                    .fontColor($r('app.color.text_secondary'))
                 }
                 .width('100%')
                 .padding(14)
-                .backgroundColor('#EFF6FF')
+                .backgroundColor($r('app.color.banner_info_bg'))
                 .borderRadius(14)
                 .alignItems(HorizontalAlign.Start)
               } else {
                 Column({ space: 8 }) {
                   Text('测速目标 URL（仅 HTTPS）')
                     .fontSize(12)
-                    .fontColor('#475569')
+                    .fontColor($r('app.color.text_muted'))
                   TextInput({ text: this.nodeProbeUrl })
                     .id('node-probe-url')
                     .width('100%')
@@ -1559,12 +1665,12 @@ struct Index {
                     Text(this.nodesStatusText)
                       .id('nodes-status-text')
                       .fontSize(12)
-                      .fontColor('#334155')
+                      .fontColor($r('app.color.text_secondary'))
                   }
                 }
                 .width('100%')
                 .padding(12)
-                .backgroundColor('#FFFFFF')
+                .backgroundColor($r('app.color.card_bg'))
                 .borderRadius(14)
                 .alignItems(HorizontalAlign.Start)
 
@@ -1575,10 +1681,10 @@ struct Index {
                         Text(`${group.id} (${group.type})`)
                           .fontSize(15)
                           .fontWeight(FontWeight.Bold)
-                          .fontColor('#0F172A')
+                          .fontColor($r('app.color.text_primary'))
                         Text(`当前选中: ${group.selected.length > 0 ? group.selected : '—'}`)
                           .fontSize(12)
-                          .fontColor('#475569')
+                          .fontColor($r('app.color.text_muted'))
                       }
                       .layoutWeight(1)
                       .alignItems(HorizontalAlign.Start)
@@ -1588,6 +1694,7 @@ struct Index {
                           .id(`probe-group-${gIdx}`)
                           .fontSize(12)
                           .enabled(!this.nodesProbeBusy && !this.nodesBusy)
+                          .accessibilityText(`测速策略组 ${group.id}`)
                           .onClick(() => this.runNodeProbe(() => this.probeGroupNodes(group)))
                       }
                     }
@@ -1599,17 +1706,18 @@ struct Index {
                           Text(`${group.selected === member.id ? '* ' : ''}${member.id}`)
                             .fontSize(13)
                             .fontWeight(group.selected === member.id ? FontWeight.Bold : FontWeight.Normal)
-                            .fontColor(group.selected === member.id ? '#1D4ED8' : '#0F172A')
+                            .fontColor(group.selected === member.id ?
+                              $r('app.color.accent_selected') : $r('app.color.text_primary'))
                           Text(member.type)
                             .fontSize(11)
-                            .fontColor('#64748B')
+                            .fontColor($r('app.color.text_subtle'))
                         }
                         .layoutWeight(1)
                         .alignItems(HorizontalAlign.Start)
 
                         Text(this.memberDelayLabel(member))
                           .fontSize(12)
-                          .fontColor('#334155')
+                          .fontColor($r('app.color.text_secondary'))
                           .margin({ right: 8 })
 
                         if (group.selectable && isControlEnabled(this.coreDescriptor, 'nodeSelection')) {
@@ -1617,19 +1725,21 @@ struct Index {
                             .id(`node-${gIdx}-${mIdx}`)
                             .fontSize(11)
                             .enabled(!this.nodesBusy && !this.nodesProbeBusy && group.selected !== member.id)
+                            .accessibilityText(`选择节点 ${member.id}`)
                             .onClick(() => this.runNodes(() => this.selectGroupNode(group.id, member.id)))
                         }
                       }
                       .width('100%')
                       .padding(10)
-                      .backgroundColor(group.selected === member.id ? '#EFF6FF' : '#F8FAFC')
+                      .backgroundColor(group.selected === member.id ?
+                        $r('app.color.selected_bg') : $r('app.color.subtle_bg'))
                       .borderRadius(10)
                     }, (member: GroupMember): string =>
                       `${group.id}:${member.id}:${group.selected === member.id}:${this.memberDelayLabel(member)}`)
                   }
                   .width('100%')
                   .padding(12)
-                  .backgroundColor('#FFFFFF')
+                  .backgroundColor($r('app.color.card_bg'))
                   .borderRadius(14)
                   .alignItems(HorizontalAlign.Start)
                 }, (group: NodeGroup): string =>
@@ -1641,19 +1751,19 @@ struct Index {
                   .id('core-info')
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor('#0F172A')
+                  .fontColor($r('app.color.text_primary'))
                 if (this.coreDescriptor.linked) {
                   Text(`Version: ${this.coreDescriptor.coreVersion} · Dialect: ${this.coreDescriptor.configDialect}`)
                     .fontSize(12)
-                    .fontColor('#475569')
+                    .fontColor($r('app.color.text_muted'))
                   Text(`Revision: ${this.coreDescriptor.coreRevision.slice(0, 12)}`)
                     .fontSize(12)
-                    .fontColor('#64748B')
+                    .fontColor($r('app.color.text_subtle'))
                 }
               }
               .width('100%')
               .padding(14)
-              .backgroundColor('#FFFFFF')
+              .backgroundColor($r('app.color.card_bg'))
               .borderRadius(16)
               .alignItems(HorizontalAlign.Start)
 
@@ -1663,10 +1773,10 @@ struct Index {
                     Text(cap.key)
                       .fontSize(13)
                       .fontWeight(FontWeight.Medium)
-                      .fontColor('#0F172A')
+                      .fontColor($r('app.color.text_primary'))
                     Text(cap.reason)
                       .fontSize(11)
-                      .fontColor('#64748B')
+                      .fontColor($r('app.color.text_subtle'))
                   }
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start)
@@ -1678,7 +1788,7 @@ struct Index {
                 }
                 .width('100%')
                 .padding(12)
-                .backgroundColor('#FFFFFF')
+                .backgroundColor($r('app.color.card_bg'))
                 .borderRadius(12)
               }, (cap: CoreCapabilityEntry): string => cap.key)
             }
@@ -1696,7 +1806,7 @@ struct Index {
               Text('日志与连通性检查')
                 .fontSize(20)
                 .fontWeight(FontWeight.Bold)
-                .fontColor('#0F172A')
+                .fontColor($r('app.color.text_primary'))
                 .width('100%')
 
               Row({ space: 10 }) {
@@ -1708,9 +1818,10 @@ struct Index {
                 Row({ space: 6 }) {
                   Text('自动刷新')
                     .fontSize(12)
-                    .fontColor('#334155')
+                    .fontColor($r('app.color.text_secondary'))
                   Toggle({ type: ToggleType.Switch, isOn: this.autoPullLogs })
                     .id('auto-logs-toggle')
+                    .accessibilityText('自动刷新日志开关')
                     .onChange((isOn: boolean): void => {
                       this.autoPullLogs = isOn;
                       if (isOn) {
@@ -1723,7 +1834,8 @@ struct Index {
                 Blank()
                 Button('Clear')
                   .id('clear-logs-btn')
-                  .backgroundColor('#64748B')
+                  .backgroundColor($r('app.color.btn_muted'))
+                  .accessibilityText('清空日志显示')
                   .onClick((): void => {
                     this.logLines = [];
                     this.logsText = 'Logs: none';
@@ -1735,18 +1847,18 @@ struct Index {
                 Text(this.logsText)
                   .id('logs-text')
                   .fontSize(11)
-                  .fontColor('#0F172A')
+                  .fontColor($r('app.color.text_primary'))
                   .width('100%')
               }
               .width('100%')
               .padding(12)
-              .backgroundColor('#FFFFFF')
+              .backgroundColor($r('app.color.card_bg'))
               .borderRadius(12)
 
               if (this.messageText.length > 0) {
                 Text(this.messageText)
                   .fontSize(12)
-                  .fontColor('#334155')
+                  .fontColor($r('app.color.text_secondary'))
                   .width('100%')
                   .padding({ left: 4, right: 4 })
               }
@@ -1755,7 +1867,7 @@ struct Index {
                 Text('HTTP 连通性探针')
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor('#0F172A')
+                  .fontColor($r('app.color.text_primary'))
                   .width('100%')
                 TextInput({ text: this.probeUrl })
                   .id('probe-url')
@@ -1767,16 +1879,17 @@ struct Index {
                   .id('probe-btn')
                   .width('100%')
                   .enabled(!this.probeBusy)
+                  .accessibilityText('发起 HTTP 连通性探针请求')
                   .onClick(() => this.runProbe(() => this.probe()))
                 Text(this.probeText)
                   .id('probe-text')
                   .fontSize(12)
-                  .fontColor('#334155')
+                  .fontColor($r('app.color.text_secondary'))
                   .width('100%')
               }
               .width('100%')
               .padding(14)
-              .backgroundColor('#FFFFFF')
+              .backgroundColor($r('app.color.card_bg'))
               .borderRadius(16)
             }
             .width('100%')
@@ -1796,6 +1909,6 @@ struct Index {
     }
     .height('100%')
     .width('100%')
-    .backgroundColor('#F4F6F9')
+    .backgroundColor($r('app.color.page_bg'))
   }
 }

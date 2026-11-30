@@ -235,7 +235,157 @@ async function main() {
   assert.equal(contract.validSessionPolicy({ routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: 'bad\n' }), false);
 
   await testPolicySwitch();
-  console.log('PASS: ui contract, capability gating, formatting and policy switch tests');
+
+  // 8. VpnNotification projection, startup reconciliation, permission gating, deduplication & serialization
+  {
+    const snap = (state, phase = 'session') => ({
+      phase,
+      session: { operationId: 'op-1', state, error: state === 'Failed' ? 'start_failed' : 'none' },
+      reason: ''
+    });
+
+    assert.equal(contract.projectVpnNotification('disconnected', undefined, 'sing-box', 'rule').active, false);
+    assert.equal(contract.projectVpnNotification('disconnected', snap('Connected'), 'sing-box', 'rule').active, false);
+    assert.equal(contract.projectVpnNotification('service_ended', snap('Connected'), 'sing-box', 'rule').active, false); // rejects: notification left active on service_ended
+    assert.equal(contract.projectVpnNotification('connected', snap('Idle', 'waiting'), 'sing-box', 'rule').active, false);
+    assert.equal(contract.projectVpnNotification('connected', snap('Connected', 'ending'), 'sing-box', 'rule').active, false);
+    assert.equal(contract.projectVpnNotification('connected', snap('Failed'), 'sing-box', 'rule').active, false);
+
+    const connecting = contract.projectVpnNotification('connecting', undefined, 'sing-box', 'rule');
+    assert.equal(connecting.active, true);
+    assert.equal(connecting.content.title, 'ProxyPane VPN');
+    assert.ok(connecting.content.text.includes('正在连接'));
+
+    const syncing = contract.projectVpnNotification('syncing', snap('Connected'), 'sing-box', 'rule');
+    assert.equal(syncing.active, true);
+    assert.ok(syncing.content.text.includes('待同步'));
+
+    for (const mode of ['rule', 'global', 'direct']) {
+      const conn = contract.projectVpnNotification('connected', snap('Connected'), 'sing-box', mode);
+      assert.equal(conn.active, true);
+      assert.ok(conn.content.text.includes(contract.formatRoutingModeLabel(mode)));
+    }
+    const unsanitized = contract.projectVpnNotification('connected', snap('Connected'), 'https://secret.example/sub?token=abc', 'rule');
+    assert.equal(unsanitized.content.additionalText, 'vpn'); // rejects: notification leaks unsanitized coreId
+
+    function makePort(overrides = {}) {
+      const events = [];
+      const port = {
+        enabled: true,
+        requestResult: true,
+        settingsResult: true,
+        isEnabled: async () => port.enabled,
+        requestEnable: async () => { events.push('requestEnable'); return port.requestResult; },
+        openSettings: async () => { events.push('openSettings'); return port.settingsResult; },
+        publish: async (id, label, content) => { events.push({ op: 'publish', id, label, text: content.text }); },
+        cancel: async (id, label) => { events.push({ op: 'cancel', id, label }); },
+        ...overrides
+      };
+      return { port, events };
+    }
+
+    {
+      const { port, events } = makePort();
+      const states = [];
+      const ctrl = new contract.VpnNotificationController(port, s => states.push(s));
+      await ctrl.reconcileStartup({ active: false });
+      assert.equal(events.length, 1); // rejects: stale notification not cancelled on startup
+      assert.deepEqual(events[0], {
+        op: 'cancel',
+        id: contract.VPN_NOTIFICATION_ID,
+        label: contract.VPN_NOTIFICATION_LABEL
+      });
+      assert.equal(ctrl.snapshot().permission, 'enabled');
+      assert.equal(ctrl.snapshot().published, false);
+      assert.ok(states.length >= 1);
+    }
+
+    {
+      const { port, events } = makePort({ enabled: false, settingsResult: true });
+      const ctrl = new contract.VpnNotificationController(port);
+      const activeSpec = contract.projectVpnNotification('connected', snap('Connected'), 'sing-box', 'rule');
+      await ctrl.sync(activeSpec);
+      assert.equal(ctrl.snapshot().permission, 'denied');
+      assert.equal(events.filter(e => e.op === 'publish').length, 0); // rejects: notification published when permission denied
+      assert.equal(await ctrl.openSettings(), 'enabled');
+      assert.equal(events.filter(e => e.op === 'publish').length, 1);
+      assert.equal(ctrl.snapshot().published, true);
+    }
+
+    {
+      const { port, events } = makePort();
+      const ctrl = new contract.VpnNotificationController(port);
+      const ruleSpec = contract.projectVpnNotification('connected', snap('Connected'), 'sing-box', 'rule');
+      await ctrl.sync(ruleSpec);
+      await ctrl.sync(ruleSpec);
+      assert.equal(events.filter(e => e.op === 'publish').length, 1); // rejects: duplicate notification published on unchanged state
+      const globalSpec = contract.projectVpnNotification('connected', snap('Connected'), 'sing-box', 'global');
+      await ctrl.sync(globalSpec);
+      assert.equal(events.filter(e => e.op === 'publish').length, 2);
+    }
+
+    {
+      let releasePublish;
+      const publishEntered = new Promise(resolve => {
+        releasePublish = resolve;
+      });
+      let resumePublish;
+      const { port, events } = makePort({
+        publish: async (id, label, content) => {
+          events.push({ op: 'publish-start', text: content.text });
+          releasePublish();
+          await new Promise(resolve => { resumePublish = resolve; });
+          events.push({ op: 'publish-end', id, label });
+        }
+      });
+      const ctrl = new contract.VpnNotificationController(port);
+      const p1 = ctrl.sync(contract.projectVpnNotification('connected', snap('Connected'), 'sing-box', 'rule'));
+      await publishEntered;
+      const p2 = ctrl.sync({ active: false });
+      resumePublish();
+      await Promise.all([p1, p2]);
+      assert.deepEqual(events.map(e => e.op), ['publish-start', 'publish-end', 'cancel']); // rejects: slow publish not followed by cancel after disconnect
+      assert.equal(ctrl.snapshot().published, false);
+    }
+
+    {
+      let enteredEnabled;
+      const enabledPromise = new Promise(resolve => { enteredEnabled = resolve; });
+      let resumeEnabled;
+      const { port, events } = makePort({
+        isEnabled: async () => {
+          enteredEnabled();
+          await new Promise(resolve => { resumeEnabled = resolve; });
+          return true;
+        }
+      });
+      const ctrl = new contract.VpnNotificationController(port);
+      const p1 = ctrl.sync(contract.projectVpnNotification('connected', snap('Connected'), 'sing-box', 'rule'));
+      await enabledPromise;
+      const p2 = ctrl.sync({ active: false });
+      resumeEnabled();
+      await Promise.all([p1, p2]);
+      assert.equal(events.filter(e => e.op === 'publish').length, 0);
+      assert.equal(events.filter(e => e.op === 'cancel').length, 1);
+    }
+
+    {
+      const { port, events } = makePort({
+        publish: async () => { throw new Error('ipc down'); },
+        cancel: async () => { throw new Error('ipc down'); }
+      });
+      const ctrl = new contract.VpnNotificationController(port);
+      await ctrl.sync(contract.projectVpnNotification('connected', snap('Connected'), 'sing-box', 'rule'));
+      assert.equal(ctrl.snapshot().lastErrorCode, 'notification_publish_failed');
+      await ctrl.sync({ active: false });
+      assert.equal(ctrl.snapshot().lastErrorCode, 'notification_cancel_failed');
+      ctrl.dispose();
+      await ctrl.sync(contract.projectVpnNotification('connected', snap('Connected'), 'sing-box', 'rule'));
+      assert.equal(events.length, 0);
+    }
+  }
+
+  console.log('PASS: ui contract, capability gating, formatting, policy switch and notification tests');
 }
 
 Promise.resolve().then(main).catch(require('../mutation_failure.cjs'));
