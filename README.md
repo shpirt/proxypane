@@ -1,6 +1,6 @@
 # ProxyPane
 
-ProxyPane 是面向公众发布的 HarmonyOS 原生手机代理客户端，项目标识为 `proxypane`。开发基线为 HarmonyOS 7.0 / API 26（[ADR 0006](docs/decisions/0006-baseline-and-m1-scope.md)）。支持 sing-box 与 Clash 兼容家族，后者包括 mihomo、clash-rs 等沿用 Clash 规则和控制接口的主要衍生实现。先打通 sing-box；每个安装包在编译时选择一个具体内核，通过统一接口隔离差异。
+ProxyPane 是面向公众发布的 HarmonyOS 原生手机代理客户端，项目标识为 `proxypane`。开发基线为 HarmonyOS 7.0 / API 26（[ADR 0006](docs/decisions/0006-baseline-and-m1-scope.md)）。当前聚焦完整交付 `sing-box` 并完成全部应用功能；Clash 兼容家族（包括 `mihomo`、`clash-rs` 等沿用 Clash 规则和控制接口的主要衍生实现）保留为完整交付 `sing-box` 后的可选后置候选扩展（[ADR 0010](docs/decisions/0010-sing-box-first-and-optional-clash.md)、[ADR 0003](docs/decisions/0003-clash-family-compatibility.md)）。每个安装包在编译时选择一个具体内核，通过统一接口隔离差异。
 
 仓库包含项目文档、正式工程骨架（`apps/harmony/`、`native/`）与 M1 技术验证探针（`spikes/`）。探针不是产品代码；验证结论与当前进度见[项目状态](docs/status.md)。
 

@@ -13,7 +13,7 @@
 
 ## 产品与模块要点
 
-- 基线为 HarmonyOS 7.0 / API 26（[ADR 0006](docs/decisions/0006-baseline-and-m1-scope.md)），手机优先、面向公众；先交付 sing-box，再接入 Clash 家族（[ADR 0003](docs/decisions/0003-clash-family-compatibility.md)）。
+- 基线为 HarmonyOS 7.0 / API 26（[ADR 0006](docs/decisions/0006-baseline-and-m1-scope.md)），手机优先、面向公众；先完整交付 sing-box 与全部应用功能，Clash 家族作为后续可选扩展（[ADR 0010](docs/decisions/0010-sing-box-first-and-optional-clash.md)、[ADR 0003](docs/decisions/0003-clash-family-compatibility.md)）。
 - 编译时选择单一内核；UI 与领域只依赖统一接口，内核差异由适配层处理。修改接口须检查所有实现与消费者。
 - 生命周期、取消、并发与资源清理的变更须明确 fd、回调、线程、VPN 会话和订阅的所有者，并验证失败路径与释放。外部配置、网络响应、持久化数据和跨语言调用在入口校验。
 - 真机行为须有真机证据，不以 mock 或静态检查替代；`check.py` 与 `doctor.py` 通过不代表应用可构建或网络可用。

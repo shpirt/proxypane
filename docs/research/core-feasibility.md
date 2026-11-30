@@ -92,7 +92,7 @@ SDK 附带 CMake 3.28.2 的 `--help-property IMPORTED_NO_SONAME` 提供相应导
 
 ## 技术方案与未决问题
 
-首选路径是 ArkTS → Node-API/C++ → 项目版本化 C ABI → 具体实现 adapter → 固定版本内核，返回路径通过线程安全队列。Go 实现接入 cgo/runtime，Rust 实现接入其 FFI/运行时；共同规则和 REST API 不保证相同嵌入 ABI。这是项目设计方案；最小 Go 标量路径已取证，正式 adapter、异步返回和完整内核尚未验证。sing-box 的 `c-shared` 与 `c-archive` 选择由 [M1-002](../tasks/M1-002-native-core-spike.md) 实测决定；clash-rs 的库加载和平台回调在 M4 独立验证。
+首选路径是 ArkTS → Node-API/C++ → 项目版本化 C ABI → 具体实现 adapter → 固定版本内核，返回路径通过线程安全队列。Go 实现接入 cgo/runtime，Rust 实现接入其 FFI/运行时；共同规则和 REST API 不保证相同嵌入 ABI。这是项目设计方案；最小 Go 标量路径已取证，正式 adapter、异步返回和完整内核尚未验证。sing-box 的 `c-shared` 与 `c-archive` 选择由 [M1-002](../tasks/M1-002-native-core-spike.md) 实测决定；clash-rs 的库加载和平台回调仅在启用可选 M4 后置扩展时独立验证（[ADR 0010](../decisions/0010-sing-box-first-and-optional-clash.md)）。
 
 - Native ABI：目标 sysroot/libc、动态链接器、TLS、线程、signal、栈与各语言运行时；C++ 能加载 `.so` 不足以证明 Go/Rust 内核可运行。
 - TUN：fd 接口名查询、包格式、读写、MTU、路由覆盖及 IPv6。禁止借用上游 Linux 的 root、netlink、iptables/nftables 流程冒充系统 VPN 集成。
@@ -102,6 +102,6 @@ SDK 附带 CMake 3.28.2 的 `--help-property IMPORTED_NO_SONAME` 提供相应导
 
 ## 固定版本与发布材料
 
-[cores.json](../../config/cores.json) 目前只记录候选来源。M1 为 sing-box 选稳定候选并固定 commit、源码校验和、Go modules 锁、补丁及工具链；M4 对 mihomo、clash-rs 分别固定其依赖锁和工具链，同时生成规则/控制 API 兼容矩阵。clash-rs 的完整许可与传递依赖审查仍为 pending，不能继承其他 Clash 实现的许可结论。研究过开发分支不等于选择它作为发布版本。
+[cores.json](../../config/cores.json) 目前只记录候选来源。M1 为 sing-box 选稳定候选并固定 commit、源码校验和、Go modules 锁、补丁及工具链；M4（[ADR 0010](../decisions/0010-sing-box-first-and-optional-clash.md) 起为可选后置扩展）仅在选择性启用时对 mihomo、clash-rs 分别固定其依赖锁和工具链，同时生成规则/控制 API 兼容矩阵。clash-rs 的完整许可与传递依赖审查仍为 pending，不能继承其他 Clash 实现的许可结论。研究过开发分支不等于选择它作为发布版本。
 
 公开发布前审查内核、桥接、修改与全部依赖的授权条件，生成第三方声明、SBOM 和与二进制一致的对应源码/构建材料，并落实应用品牌避免误示上游官方关联。链接或适配器隔离本身不构成免除许可证义务的结论。正式项目许可、源码发布地点和商店条款适配由发布负责人在 M1 决策、M5 复核。
