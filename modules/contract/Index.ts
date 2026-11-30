@@ -30,3 +30,7 @@ export {
   validDnsStrategy, validRoutingMode, validSessionPolicy
 } from './RoutingPolicy';
 export { PolicySwitch, PolicySwitchPorts, PolicySwitchResult, PolicySwitchState } from './PolicySwitch';
+export {
+  NotificationPermission, NotificationPort, projectVpnNotification, VPN_NOTIFICATION_ID, VPN_NOTIFICATION_LABEL,
+  VpnNotificationContent, VpnNotificationController, VpnNotificationSpec, VpnNotificationState
+} from './VpnNotification';

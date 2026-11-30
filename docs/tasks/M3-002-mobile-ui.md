@@ -1,6 +1,6 @@
 # M3-002：连接、节点与运行状态手机界面
 
-- 状态：in_progress（已完成 Slice 1 与 Slice 2 的 `pp-box-2` 运行时节点组/手动选节点/受保护 socket 延迟测速及平板真机复验；剩余系统通知与手机真机截图验收待后续补齐）
+- 状态：in_progress（已完成 Slice 1、Slice 2 运行时节点/测速与 Slice 3 系统通知契约/NotificationKit 适配/深浅色语义主题/无障碍与大字号换行优化及主机全量构建校验；系统通知真机与手机真机截图验收为 `NOT RUN`）
 - 负责人：UI 与应用集成负责人
 - 依赖：M2-001、M2-002、M3-001
 - 关联：[项目章程 P02/P03/P05](../project-charter.md#首版范围)、[架构 CoreAdapter 与状态机](../architecture.md#coreadapter-行为约定-v1提案)、[路线图](../roadmap.md#首批任务)
@@ -19,6 +19,10 @@
   - C++ / Node-API 桥接（`native/bridge/`、`native/cores/sing-box/core_adapter.cpp`）：新增 `sessionGroups`、`sessionSelectNode`、`sessionProbe` 异步工作线程调用与原生主机场景测试。
   - 控制协议 v2、`ExtensionHost`、`ControlSessionClient` 与 `CoreSelection`：新增 `groups`（分页）、`select`、`probe` 方法与严格字段校验、`probeInFlight` 互斥及探测长超时；`CoreSelection` 切换至 `pp-box-2`，启用 `groups`/`nodeSelection`/`probe`。
   - `节点` 页签 UI（`apps/harmony/entry/src/main/ets/pages/Index.ets`）：支持连接态自动加载策略组、`selector` 节点切换、HTTPS 目标测速及延迟展示，不向 `hilog` 泄漏 URL 或节点标识。
+- Slice 3（本轮交付系统通知、深浅色主题与无障碍/字号适配；真机通知与手机截图仍为 `NOT RUN`）：
+  - 平台无关通知契约与串行控制器（`modules/contract/VpnNotification.ts`）：提供 `projectVpnNotification`（对 `coreId` 脱敏且仅覆盖活动会话状态）、`VpnNotificationController`（串行化 `publish`/`cancel` 队列防止慢发布与断开竞态、启动 `reconcileStartup` 清理残留通知、权限门控与去重）。
+  - HarmonyOS API 26 通知适配（`apps/harmony/entry/src/main/ets/notification/HarmonyNotificationPort.ets`）：封装 `notificationManager` 权限查询/引导/设置页、`SlotType.SERVICE_INFORMATION` 发布、`wantAgent` 回到 `EntryAbility`（不自动重连）及 `cancel` 幂等处理（忽略 `1600007`）；不添加不支持的 `isOngoing`/`isUnremovable` 或多余权限。
+  - 深浅色语义配色与无障碍/大字号适配（`apps/harmony/entry/src/main/resources/{base,dark}/element/color.json`、`Index.ets`）：替换全部硬编码颜色为 `$r('app.color.*')` 语义资源，补充按钮/开关 `accessibilityText`，并将 DNS 策略与配置操作行改为 `Flex({ wrap: FlexWrap.Wrap })`，在连接卡片新增独立的系统通知状态行与授权引导按钮。
 
 ## 验收
 
@@ -27,7 +31,8 @@
 - [x] `pp-box-2` 可复现构建、C++/N-API 桥接、控制协议 v2、`ExtensionHost` 与 `ControlSessionClient` 节点组/选节点/测速通过主机严格 CI（9/9）、`tests/session/run_mutations.py`（68/68）、`tests/profile/run_mutations.py`（15/15）与正式 HAP 打包检查（67 包 SBOM）。
 - [x] 平板四页签及 `pp-box-2` 运行时节点控制真机走查（[Slice 1 平板证据](../evidence/2026-11-27-m3-002-mobile-ui.md)、[Slice 2 平板证据](../evidence/2026-11-28-m3-002-pp-box-2.md)）：`selector`/`urltest` 加载、切换 `block-out` 阻断与切回 `direct-b` 恢复 HTTP 200、受保护 socket 延迟测速与断开清理全部 `PASS`，0 崩溃。
 - [x] Slice 1 与 Slice 2 独立技术复核均已 `PASS`（Slice 1：`75b84fd`；Slice 2：`b9c5ec1`，0 阻塞项、1 项轻微非阻塞 N1）。
-- [ ] Slice 2 剩余项：系统通知与手机设备 UI 截图验收（`NOT RUN`）。
+- [x] Slice 3 系统通知契约/控制器、HarmonyOS API 26 `NotificationKit` 适配、深浅色语义资源与无障碍/换行优化通过主机严格 CI（10/10）、`tests/session/run_mutations.py`（80/80）、`tests/profile/run_mutations.py`（17/17）与正式 HAP/SBOM 构建（`PASS`）。
+- [ ] Slice 3 剩余项：真机系统通知授权/取消/拉起流程与手机设备 UI（含深浅色与大字号）截图验收（`NOT RUN`）。
 
 ## 证据
 
@@ -40,6 +45,7 @@
 | 正式构建与单内核/SBOM 检查 | `python3 apps/harmony/build.py --core sing-box ...` | `PASS` | 67 包 SBOM；未签名 HAP SHA-256 `5983c71f2df4259d158af32b5cfa0907d89f826e99b9e024e9d53a9470f07bd3` |
 | 平板真机走查（Slice 1 + Slice 2） | 隔离签名副本（Slice 2：`a626909f…`）装机操作 | `PASS`（限平板验证场景） | [Slice 1 证据](../evidence/2026-11-27-m3-002-mobile-ui.md) 与 [Slice 2 证据](../evidence/2026-11-28-m3-002-pp-box-2.md)：策略组加载、实时切换流量对照、延迟测速与断开清理通过，0 崩溃；手机设备与系统通知为 `NOT RUN` |
 | 独立复核 | 独立技术审查 | `PASS` | Slice 1 第 2 轮（`75b84fd`）`PASS`；Slice 2（`b9c5ec1`）独立技术复核 `PASS`（0 阻塞项、1 项轻微非阻塞 N1） |
+| Slice 3 主机 CI 与正式构建 | `PP_CI_STRICT=1 python3 scripts/ci.py --with-mutations` + `apps/harmony/build.py --core sing-box ...` | `PASS`（真机通知与手机截图 `NOT RUN`） | 主机 12/12 通过（`ui_contract.test.cjs` 含通知契约与竞态测试、`session` 80/80、`profile` 17/17 突变拒绝）；未签名 HAP SHA-256 `397a734bf15d9fcffc466378debca8a37bc4f8786612c83b65f380d64e6bf07e`（67 包 SBOM） |
 
 ## 阻塞与下一步
 
