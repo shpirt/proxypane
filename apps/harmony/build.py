@@ -274,6 +274,14 @@ def check_package(hap, registry, core_id, build, input_library):
     return libraries, needed
 
 
+def staged_inputs_match(expected):
+    """Never reuse an incomplete, extra, or symlinked set of native inputs."""
+    if INPUTS.is_symlink() or not INPUTS.is_dir() or {p.name for p in INPUTS.iterdir()} != set(expected):
+        return False
+    return all(not (INPUTS / name).is_symlink() and (INPUTS / name).is_file()
+               and (INPUTS / name).read_bytes() == data for name, data in expected.items())
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--core", required=True, help="registered coreId, e.g. sing-box (no default)")
@@ -283,7 +291,11 @@ def main(argv=None):
     parser.add_argument("--module-cache", type=Path,
                         help="Go module cache of the core's reproducible build (required to build: SBOM)")
     parser.add_argument("--check-only", action="store_true", help="validate inputs without building")
+    parser.add_argument("--dev-incremental", action="store_true",
+                        help="developer iteration only: reuse intermediate compilation for unchanged core inputs")
     args = parser.parse_args(argv)
+    if args.check_only and args.dev_incremental:
+        parser.error("--dev-incremental requires a build, not --check-only")
     built = False
     try:
         registry = validate_registry(json.loads(REGISTRY.read_text(encoding="utf-8")))
@@ -297,22 +309,28 @@ def main(argv=None):
         cli = shutil.which("devecocli")
         if cli is None:
             raise BuildError("devecocli is required")
-        if INPUTS.exists():
-            shutil.rmtree(INPUTS)
-        INPUTS.mkdir(parents=True)
-        for name, data in payloads.items():
-            (INPUTS / name).write_bytes(data)
-        (INPUTS / "core.cmake").write_text(
-            f'set(PP_CORE_ID "{args.core}")\nset(PP_CORE_LIBRARY "{build["library"]}")\n', encoding="utf-8")
-        (INPUTS / "inputs.json").write_text(json.dumps({
+        inputs = dict(payloads)
+        inputs['core.cmake'] = (
+            f'set(PP_CORE_ID "{args.core}")\nset(PP_CORE_LIBRARY "{build["library"]}")\n').encode()
+        inputs['inputs.json'] = (json.dumps({
             "coreId": args.core, "familyId": core["familyId"], "revision": core.get("revision"),
             "abi": build["abi"], "librarySha256": digest, "pinned": digest == build["artifactSha256"],
-        }, indent=2) + "\n", encoding="utf-8")
+        }, indent=2) + "\n").encode()
         sbom_path = HAP.with_name(f"proxypane-{args.core}.spdx.json")
+        reuse = (args.dev_incremental and HAP.is_file() and sbom_path.is_file() and staged_inputs_match(inputs))
+        if not reuse:
+            if INPUTS.is_symlink():
+                raise BuildError("staged input directory must not be a symlink")
+            if INPUTS.exists():
+                shutil.rmtree(INPUTS)
+            INPUTS.mkdir(parents=True)
+            for name, data in inputs.items():
+                (INPUTS / name).write_bytes(data)
         for stale in (HAP, sbom_path):
             stale.unlink(missing_ok=True)
         built = True
-        subprocess.run([cli, "build", "clean"], cwd=APP, check=True)
+        if not reuse:
+            subprocess.run([cli, "build", "clean"], cwd=APP, check=True)
         subprocess.run([cli, "build", "--modules", "entry", "--build-mode", "debug"], cwd=APP, check=True)
         libraries, needed = check_package(HAP, registry, args.core, build, payloads[build["library"]])
         with zipfile.ZipFile(HAP) as package:
@@ -331,6 +349,8 @@ def main(argv=None):
         return 1
     pinned = digest == build["artifactSha256"]
     label = "PASS package" if pinned else "PASS package (UNPINNED development build, not releasable)"
+    if args.dev_incremental:
+        label += f" (development only, {'incremental' if reuse else 'clean fallback'}, not releasable)"
     print(f"{label}: core {args.core} ({digest[:12]}…); libraries {', '.join(n[len(LIBS):] for n in libraries)}; "
           f"{BRIDGE} needs {', '.join(needed)}; packaged core matches the input build; "
           f"SBOM {sbom_path.name} ({len(document['packages'])} packages); device runtime NOT RUN")

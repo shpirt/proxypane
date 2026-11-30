@@ -89,7 +89,9 @@ async function main() {
     const ref = '0b5f2a8e-1c3d-4e5f-8a9b-0c1d2e3f4a5b:r12';
     let seen;
     d.start = function (value) { this.starts++; seen = value; return a.promise; };
-    assert.equal(c.start('op', ref).state, 'Starting');
+    let started;
+    assert.doesNotThrow(() => { started = c.start('op', ref); }); // rejects: profile refs with ':' refused
+    assert.equal(started.state, 'Starting');
     await tick(); assert.equal(seen, ref);
     a.resolve(); r.resolve(); assert.equal((await c.stop()).state, 'Idle');
   }
@@ -196,5 +198,5 @@ const watchdog = setTimeout(() => {
   process.exit(1);
 }, 5000);
 main().then(() => clearTimeout(watchdog), error => {
-  clearTimeout(watchdog); console.error(error); process.exitCode = 1;
+  clearTimeout(watchdog); require('../mutation_failure.cjs')(error);
 });

@@ -66,8 +66,13 @@ class Keystore {
 
 const text = { encode: s => new Uint8Array(Buffer.from(s, 'utf8')), decode: d => Buffer.from(d).toString('utf8') };
 let now = 1000;
-function setup() {
-  const files = new MemoryFiles(), keys = new Keystore();
+function setupDisk(files) {
+  // Stable synthetic host key: a fresh process can unwrap records made by the writer.
+  const keys = new Keystore();
+  keys.key = Buffer.alloc(32, 0x41); keys.id = 'a'.repeat(32);
+  return setup(files, keys);
+}
+function setup(files = new MemoryFiles(), keys = new Keystore()) {
   const box = new SecretBox(keys, aead, text);
   return { files, keys, box, store: new ProfileStore(files, box, text, () => ++now, aead.random),
     reader: new ProfileReader(files, new SecretBox(keys, aead, text), text) };
@@ -295,8 +300,12 @@ async function main() {
     await files.writeAtomic('index.json', new Uint8Array(Buffer.from(good.replace('"rev":1', '"rev":5'))));
     await code(s.list(), 'corrupt_index');
   }
-  console.log('PASS: profile store tests');
+  await require('./crash-store.cjs').verify(setupDisk);
+  console.log('PASS: profile store tests (including process death before/after index rename)');
 }
 
 const watchdog = setTimeout(() => { console.error('FAIL: profile store tests did not settle'); process.exit(1); }, 20000);
-main().then(() => clearTimeout(watchdog), error => { console.error(error); process.exit(1); });
+const run = process.argv[3] === '--crash-writer'
+  ? require('./crash-store.cjs').writer(setupDisk, process.argv[4], process.argv[5], profile, accept)
+  : main();
+run.then(() => clearTimeout(watchdog), error => { console.error(error); process.exit(1); });

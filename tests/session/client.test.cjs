@@ -45,7 +45,7 @@ async function main() {
   assert.equal(isEndpointGoneError(new Error('connect ECONNREFUSED')), true);
   assert.equal(isEndpointGoneError({ code: 2301111, message: 'refused' }), true);
   assert.equal(isEndpointGoneError(new Error('timed out')), false);
-  assert.throws(() => parseServerMessage(JSON.stringify({
+  assert.throws(() => parseServerMessage(JSON.stringify({ // rejects: protocol accepts event and response together
     v: CONTROL_PROTOCOL, id: 1, ok: true, ev: 'state', epoch: EPOCH1, seq: 1, snapshot: snap()
   })), /invalid_response/);
 
@@ -85,17 +85,17 @@ async function main() {
     const t0 = transports[0];
     // Unsolicited reply without matching pending id is ignored.
     t0.emitText(encodeFrame({ v: CONTROL_PROTOCOL, id: 999, ok: true, epoch: EPOCH1, snapshot: snap('ending', 'Idle') }));
-    assert.equal(client.snapshot.session.state, 'Starting');
+    assert.equal(client.snapshot.session.state, 'Starting'); // rejects: client accepts unsolicited reply
 
     // Stale epoch event is ignored.
     t0.emitText(encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH2, seq: 1, snapshot: snap('session', 'Failed') }));
-    assert.equal(client.snapshot.session.state, 'Starting');
+    assert.equal(client.snapshot.session.state, 'Starting'); // rejects: client accepts stale-epoch events
 
     // Valid event seq=2 accepted; out-of-order seq=1 ignored.
     t0.emitText(encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 2, snapshot: snap('session', 'Connected') }));
     assert.equal(client.snapshot.session.state, 'Connected');
     t0.emitText(encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 1, snapshot: snap('session', 'Failed') }));
-    assert.equal(client.snapshot.session.state, 'Connected');
+    assert.equal(client.snapshot.session.state, 'Connected'); // rejects: client accepts out-of-order events
 
     // Traffic event accepted.
     t0.emitText(encodeFrame({
@@ -105,6 +105,63 @@ async function main() {
     assert.equal(traffics.length, 1);
     assert.equal(traffics[0].rxBytes, '123');
     await client.close();
+  }
+
+  // A start ACK is admission. Newer state in the same transport batch must not be rewound
+  // by the start() promise continuation, including terminal failure.
+  const states = [snap(), snap('ending', 'Failed', 'start_failed'), snap('session', 'Failed', 'start_failed'),
+    snap('session', 'Stopping'), snap('ending', 'Idle')];
+  for (const finalState of states) for (const ackState of ['Starting', 'Connected']) for (const ackFirst of [true, false]) {
+    const state = finalState.session.state;
+    const nextOp = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
+    const observed = [];
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend(tr, data) {
+        const req = JSON.parse(data.trim());
+        if (req.m === 'hello') {
+          tr.emitText(encodeFrame({ v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV, snapshot: snap('waiting', 'Idle') }));
+        } else if (req.m === 'start') {
+          const ackSnapshot = snap('session', ackState);
+          ackSnapshot.session.operationId = req.start.op;
+          const ack = encodeFrame({ v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, snapshot: ackSnapshot });
+          if (req.start.op === nextOp) { tr.emitText(ack); return; }
+          const event = encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 1, snapshot: finalState });
+          tr.emitText(ackFirst ? ack + event : event + ack);
+        }
+      }
+    }), { onSnapshot: s => observed.push(s.session.state) });
+    try {
+      await client.attach('/tmp/sock', REV);
+      assert.equal((await client.start(OP, REF)).session.state, ackState);
+      assert.deepEqual(client.snapshot, finalState, 'the admission ACK must not overwrite newer service state');
+      assert.equal(observed.at(-1), state);
+      await client.start(nextOp, REF);
+      assert.equal(client.snapshot.session.operationId, nextOp);
+      assert.equal(client.snapshot.session.state, ackState);
+    } finally { await client.close(); }
+  }
+
+  // Coalesced subscribe reply + newer state event in the same batch must preserve the newer event.
+  {
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend(tr, data) {
+        const req = JSON.parse(data.trim());
+        if (req.m === 'hello') {
+          tr.emitText(encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV, snapshot: snap('waiting', 'Idle')
+          }));
+        } else if (req.m === 'subscribe') {
+          const ack = encodeFrame({ v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, snapshot: snap('session', 'Starting') });
+          const ev = encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 1, snapshot: snap('session', 'Connected') });
+          tr.emitText(ack + ev);
+        }
+      }
+    }));
+    try {
+      await client.attach('/tmp/sock', REV);
+      await client.subscribe({ state: true, traffic: false });
+      assert.equal(client.snapshot.session.state, 'Connected');
+    } finally { await client.close(); }
   }
 
   // 3. Request timeout discards old transport, enters syncing, reconnects with fresh instance,
@@ -145,18 +202,18 @@ async function main() {
     transports[0].emitText(encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 10, snapshot: snap('session', 'Connected') }));
 
     await assert.rejects(client.pullLogs(0, 10), /timed out; state unknown/);
-    assert.equal(transports[0].closed, true);
-    assert(statuses.includes('syncing'));
+    assert.equal(transports[0].closed, true); // rejects: client keeps old transport on timeout
+    assert(statuses.includes('syncing')); // rejects: client marks EOF as service_ended without refused
 
     // Wait for backoff reconnect + auto-resubscribe on fresh transport[1] with EPOCH2.
     await sleep(80);
     assert.equal(transports.length >= 2, true);
     assert.equal(client.connectionStatus, 'connected');
     assert.equal(client.currentEpoch, EPOCH2);
-    assert(transports[1].sent.some(s => JSON.parse(s.trim()).m === 'subscribe'));
+    assert(transports[1].sent.some(s => JSON.parse(s.trim()).m === 'subscribe')); // rejects: client does not re-subscribe on reconnect
     // seq=1 on EPOCH2 is accepted because lastEventSeq reset on epoch change.
     transports[1].emitText(encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH2, seq: 1, snapshot: snap('session', 'Stopping') }));
-    assert.equal(client.snapshot.session.state, 'Stopping');
+    assert.equal(client.snapshot.session.state, 'Stopping'); // rejects: client does not reset seq on new epoch
     await client.close();
   }
 
@@ -203,8 +260,10 @@ async function main() {
   // 5. Stop priority: stop while disconnected reconnects to existing endpoint; stop timeout stays unknown (not service_ended).
   {
     let mode = 'timeout';
+    let attempts = 0;
     const client = new ControlSessionClient(() => new FakeTransport({
       onConnect() {
+        attempts++;
         if (mode === 'gone') throw new Error('ENOENT');
       },
       onSend(tr, data) {
@@ -220,9 +279,13 @@ async function main() {
 
     await client.attach('/tmp/sock', REV);
     await assert.rejects(client.stop(), /stop timed out; state unknown/);
-    assert.notEqual(client.connectionStatus, 'service_ended');
+    // The endpoint is still reachable. Once stop times out, it must not be probed by
+    // automatic recovery. Any reconnect timer from that timeout precedes this barrier.
+    await sleep(61); // beyond reconnectMaxMs (60)
+    assert.equal(attempts, 1, 'stop timeout must not reconnect without a new user action'); // rejects: client connectWithRetry ignores stopIntent
+    assert.equal(client.connectionStatus, 'syncing');
 
-    // Now endpoint is gone -> stop confirms service_ended.
+    // Now endpoint is gone -> an explicit stop can still probe and confirm service_ended.
     mode = 'gone';
     const res = await client.stop();
     assert.equal(res.ended, true);
@@ -286,7 +349,7 @@ async function main() {
       return t;
     }, {}, { requestTimeoutMs: 30, reconnectMinMs: 20, reconnectMaxMs: 60 });
     await assert.rejects(client.attach('/tmp/sock', REV), /hello timed out/);
-    assert.equal(transports[0].closed, true);
+    assert.equal(transports[0].closed, true); // rejects: client leaks transport on hello failure
     assert.equal(client.connected, false);
   }
 
@@ -381,7 +444,7 @@ async function main() {
     assert.equal(ended.length, 1);
     const connectsAfterAttach = connects;
     await sleep(60);
-    assert.equal(connects, connectsAfterAttach);
+    assert.equal(connects, connectsAfterAttach); // rejects: client enters reconnect on handshake close
 
     // connectWithRetry() hitting onClose during hello must not leak reconnectTimer after deadline.
     await assert.rejects(client.connectWithRetry('/tmp/sock', REV, 60), /no service:/);
@@ -555,7 +618,7 @@ async function main() {
     // Superseded tryReconnect() rejects with ECONNREFUSED: must not wipe epoch or close transport[2].
     rejectSlowConnect(new Error('connect ECONNREFUSED'));
     await sleep(20);
-    assert.equal(client.connected, true);
+    assert.equal(client.connected, true); // rejects: tryReconnect without opToken clobbers attach
     assert.equal(client.connectionStatus, 'connected');
     assert.equal(client.currentEpoch, EPOCH1);
     assert.equal(transports[2].closed, false);
@@ -629,7 +692,10 @@ async function main() {
     assert.equal(groupsPage.groups[0].id, 'proxy');
     const selectedSnap = await client.selectNode('proxy', 'direct-a');
     assert.equal(selectedSnap.session.state, 'Connected');
-    const probePage = await client.probeNodes({ nodeIds: ['direct-a'], timeoutMs: 1000, url: 'https://www.baidu.com' });
+    let probePage;
+    await assert.doesNotReject(async () => { // rejects: client uses short timeout for probe
+      probePage = await client.probeNodes({ nodeIds: ['direct-a'], timeoutMs: 1000, url: 'https://www.baidu.com' });
+    });
     assert.equal(probePage.results[0].delayMs, 22);
     assert.equal(transports[0].closed, false);
     await client.close();
@@ -638,4 +704,4 @@ async function main() {
   console.log('PASS: ControlSessionClient framing, events, recovery, stop priority and limits');
 }
 
-main().catch(error => { console.error(error); process.exit(1); });
+main().catch(require('../mutation_failure.cjs'));

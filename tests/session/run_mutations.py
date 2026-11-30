@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Failure controls for the Extension assembly slice: each mutation removes one guard in a
-temporary copy of the tracked tree and must make its suite fail. The working tree is never
+temporary copy of the tracked tree and must make its targeted test fail. The working tree is never
 modified. A mutation whose text is missing is an error, so a refactor cannot silently retire it.
 """
 import argparse
@@ -12,8 +12,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tests'))
+from mutation_outcome import check_target, classify_outcome  # noqa: E402
 PROFILE = 'apps/harmony/vpn/SingBoxProfile.ts'
 CONFIG = 'apps/harmony/vpn/HarmonyVpnConfig.ets'
 PLAN = 'modules/contract/TunnelPlan.ts'
@@ -24,189 +27,191 @@ CLIENT = 'modules/contract/ControlSessionClient.ts'
 PROTOCOL = 'modules/contract/ControlProtocol.ts'
 BUILD = 'apps/harmony/build.py'
 
-# (name, file, original text, mutated text, suite)
+# (name, file, original text, mutated text, target test or 'build')
 MUTATIONS = [
     ('accept a listening inbound', PROFILE,
-     "if (!isObject(inbound) || inbound['type'] !== 'tun') {", 'if (!isObject(inbound)) {', 'session'),
+     "if (!isObject(inbound) || inbound['type'] !== 'tun') {", 'if (!isObject(inbound)) {', 'derivation.test.cjs'),
     ('drop unsupported tun options silently', PROFILE,
-     'throw new DerivationError(`unsupported:inbounds[0].${label}`);', "notes.push('dropped');", 'session'),
+     'throw new DerivationError(`unsupported:inbounds[0].${label}`);', "notes.push('dropped');", 'derivation.test.cjs'),
     ('unknown tun key echoed in diagnostic', PROFILE,
      "const label = TUN_KNOWN_REFUSED.indexOf(key) >= 0 ? key : 'unknown_field';",
-     'const label = key;', 'session'),
+     'const label = key;', 'derivation.test.cjs'),
     ('unknown experimental key echoed in diagnostic', PROFILE,
      "const label = EXPERIMENTAL_KNOWN_REFUSED.indexOf(key) >= 0 ? key : 'unknown_field';",
-     'const label = key;', 'session'),
+     'const label = key;', 'derivation.test.cjs'),
     ('unknown path leaf key echoed in diagnostic', PROFILE,
      "return KNOWN_PATH_LEAF_KEYS.indexOf(key) >= 0 ? key : 'unknown_path';",
-     'return key;', 'session'),
+     'return key;', 'derivation.test.cjs'),
     ('unknown structural key echoed in diagnostic', PROFILE,
      "return KNOWN_STRUCTURAL_KEYS.indexOf(key) >= 0 ? key : 'unknown_field';",
-     'return key;', 'session'),
+     'return key;', 'derivation.test.cjs'),
     ('accept interface-bound resolvers', PROFILE,
-     "const DNS_REFUSED = ['local', 'dhcp', 'mdns'];", 'const DNS_REFUSED: string[] = [];', 'session'),
+     "const DNS_REFUSED = ['local', 'dhcp', 'mdns'];", 'const DNS_REFUSED: string[] = [];', 'derivation.test.cjs'),
     ('accept socket binding options', PROFILE,
-     "const DIAL_REFUSED = ['bind_interface',", "const DIAL_REFUSED = ['not_bind_interface',", 'session'),
+     "const DIAL_REFUSED = ['bind_interface',", "const DIAL_REFUSED = ['not_bind_interface',", 'derivation.test.cjs'),
     ('binding options checked only at the top level', PROFILE,
-     '    checkDial(value[key], childPath);\n', '', 'session'),
-    ('binding options not checked at all', PROFILE, "  checkDial(root, '');\n", '', 'session'),
+     '    checkDial(value[key], childPath);\n', '', 'derivation.test.cjs'),
+    ('binding options not checked at all', PROFILE, "  checkDial(root, '');\n", '', 'derivation.test.cjs'),
     ('file paths in rule sets not checked', PROFILE,
-     "checkFile(ruleSet['path'], `$.route.rule_set[${index}].path`);", '', 'session'),
+     "checkFile(ruleSet['path'], `$.route.rule_set[${index}].path`);", '', 'derivation.test.cjs'),
     ('every bare path treated as a file', PROFILE,
      "if (key.endsWith('_path') || key === 'output') {", "if (key === 'path' || key.endsWith('_path') || key === 'output') {",
-     'session'),
-    ('frame limits counted in UTF-16 units', 'modules/contract/Text.ts', '      bytes += 3;', '      bytes += 1;', 'session'),
-    ('refused first start keeps the Extension', HOST, "        this.endQuietly('start_refused');\n", '', 'session'),
+     'derivation.test.cjs'),
+    ('frame limits counted in UTF-16 units', 'modules/contract/Text.ts', '      bytes += 3;', '      bytes += 1;', 'derivation.test.cjs'),
+    ('refused first start keeps the Extension', HOST, "        this.endQuietly('start_refused');\n", '', 'host.test.cjs'),
     ('app lists not carried into the plan', PROFILE,
-     '  const plan = singBoxTunnelPlan(inbound.apps);', '  const plan = singBoxTunnelPlan();', 'session'),
-    ('both app lists accepted', PROFILE, "        if (apps.mode !== 'all') {", '        if (false) {', 'session'),
+     '  const plan = singBoxTunnelPlan(inbound.apps);', '  const plan = singBoxTunnelPlan();', 'derivation.test.cjs'),
+    ('both app lists accepted', PROFILE, "        if (apps.mode !== 'all') {", '        if (false) {', 'derivation.test.cjs'),
     ('bundle names not validated', PROFILE, "if (typeof item !== 'string' || !isBundleName(item)) {",
-     "if (typeof item !== 'string') {", 'session'),
+     "if (typeof item !== 'string') {", 'derivation.test.cjs'),
     ('excluded apps mapped to the trusted list', CONFIG,
      '    config.blockedApplications = plan.apps.bundles.slice();', '    config.trustedApplications = plan.apps.bundles.slice();',
-     'session'),
-    ('plan check accepts any app policy', PLAN, "    fail('apps');", '', 'session'),
+     'derivation.test.cjs'),
+    ('plan check accepts any app policy', PLAN, "    fail('apps');", '', 'derivation.test.cjs'),
     ('local DNS accepted', PROFILE, "const DNS_REFUSED = ['local', 'dhcp', 'mdns'];",
-     "const DNS_REFUSED = ['dhcp', 'mdns'];", 'session'),
+     "const DNS_REFUSED = ['dhcp', 'mdns'];", 'derivation.test.cjs'),
     ('legacy DNS servers accepted', PROFILE, "typeof type !== 'string' || type.length === 0 || type === 'legacy' || ",
-     "typeof type === 'string' && ", 'session'),
+     "typeof type === 'string' && ", 'derivation.test.cjs'),
     ('plan check crashes on malformed bundles', PLAN, "typeof bundle === 'string' && isBundleName(bundle)",
-     'isBundleName(bundle)', 'session'),
+     'isBundleName(bundle)', 'derivation.test.cjs'),
     ('omit the VPN DNS hijack rule', PROFILE,
-     "route['rules'] = [hijack as Json].concat(rules);", "route['rules'] = rules;", 'session'),
+     "route['rules'] = [hijack as Json].concat(rules);", "route['rules'] = rules;", 'derivation.test.cjs'),
     ('leave interface control to the profile', PROFILE,
-     "route['auto_detect_interface'] = true;", '', 'session'),
+     "route['auto_detect_interface'] = true;", '', 'derivation.test.cjs'),
     ('accept absolute paths', PROFILE,
-     "(item.startsWith('/') || item.startsWith('~') ||", '(false ||', 'session'),
+     "(item.startsWith('/') || item.startsWith('~') ||", '(false ||', 'derivation.test.cjs'),
     ('plan without the IPv6 default route', PROFILE,
-     "      { address: '::', prefixLength: 0 },\n", '', 'session'),
+     "      { address: '::', prefixLength: 0 },\n", '', 'derivation.test.cjs'),
     ('plan check without the default routes', PLAN,
-     "if (!has('0.0.0.0') || !has('::')) {", 'if (false) {', 'session'),
+     "if (!has('0.0.0.0') || !has('::')) {", 'if (false) {', 'derivation.test.cjs'),
     ("IPv6 routes via '::'", CONFIG,
-     "{ address: 'fe80::', family: FAMILY_IPV6 }", "{ address: '::', family: FAMILY_IPV6 }", 'session'),
-    ('IPv6 not claimed', CONFIG, 'isIPv6Accepted: true,', 'isIPv6Accepted: false,', 'session'),
+     "{ address: 'fe80::', family: FAMILY_IPV6 }", "{ address: '::', family: FAMILY_IPV6 }", 'derivation.test.cjs'),
+    ('IPv6 not claimed', CONFIG, 'isIPv6Accepted: true,', 'isIPv6Accepted: false,', 'derivation.test.cjs'),
     ('second session in one process', HOST,
      '      if (this.session === undefined) {\n        if (this.idleTimer', '      if (true) {\n        if (this.idleTimer',
-     'session'),
-    ('no revision check', HOST, 'if (request.rev !== this.options.revision) {', 'if (false) {', 'session'),
-    ('no epoch check', HOST, 'if (request.epoch !== this.options.epoch) {', 'if (false) {', 'session'),
+     'host.test.cjs'),
+    ('no revision check', HOST, 'if (request.rev !== this.options.revision) {', 'if (false) {', 'host.test.cjs'),
+    ('no epoch check', HOST, 'if (request.epoch !== this.options.epoch) {', 'if (false) {', 'host.test.cjs'),
     ('no idle bound', HOST, '    this.idleTimer = setTimeout(() => {\n      this.idleTimer = undefined;\n      if',
-     '    this.idleTimer = undefined && setTimeout(() => {\n      this.idleTimer = undefined;\n      if', 'session'),
+     '    this.idleTimer = undefined && setTimeout(() => {\n      this.idleTimer = undefined;\n      if', 'host.test.cjs'),
     ('exit before closing clients and the endpoint', HOST,
-     '    await Promise.resolve();\n    const deadline', '    await this.platformExit.end();\n    const deadline', 'session'),
+     '    await Promise.resolve();\n    const deadline = Date.now() + this.options.flushMs;\n    await this.waitUntil(() => this.inFlight === 0, deadline);\n    this.flushStateEvent();\n    Array.from(this.clients).forEach((client: number) => this.endpoint.close(client, \'service_ending\'));\n    await this.waitUntil(() => this.clients.size === 0, deadline);\n    this.clearTrafficTimer();\n    try {\n      await this.endpoint.stop();\n    } catch (error) {\n      this.log(\'control endpoint stop failed\');\n    }\n    await this.platformExit.end();',
+     '    await this.platformExit.end();\n    const deadline = Date.now() + this.options.flushMs;\n    await this.waitUntil(() => this.inFlight === 0, deadline);\n    this.flushStateEvent();\n    Array.from(this.clients).forEach((client: number) => this.endpoint.close(client, \'service_ending\'));\n    await this.waitUntil(() => this.clients.size === 0, deadline);\n    this.clearTrafficTimer();\n    try {\n      await this.endpoint.stop();\n    } catch (error) {\n      this.log(\'control endpoint stop failed\');\n    }',
+     'host.test.cjs'),
     ('released session not reported as ending', HOST,
-     "phase: ending ? 'ending' : this.phase,", 'phase: this.phase,', 'session'),
+     "phase: ending ? 'ending' : this.phase,", 'phase: this.phase,', 'host.test.cjs'),
     ('stop before start keeps the Extension', HOST,
-     "      this.endQuietly('stopped_waiting');", '', 'session'),
+     "      this.endQuietly('stopped_waiting');", '', 'host.test.cjs'),
     ('cancellation reported as failure', PREPARATION,
      '    } catch (error) {\n      if (!cancellation.cancelled) {\n        this.record(failureCode',
-     '    } catch (error) {\n      if (true) {\n        this.record(failureCode', 'session'),
-    ("profile refs with ':' refused", COORDINATOR, '[A-Za-z0-9_:-]{1,128}', '[A-Za-z0-9_-]{1,128}', 'session'),
+     '    } catch (error) {\n      if (true) {\n        this.record(failureCode', 'derivation.test.cjs'),
+    ("profile refs with ':' refused", COORDINATOR, '[A-Za-z0-9_:-]{1,128}', '[A-Za-z0-9_-]{1,128}', 'coordinator.test.cjs'),
     ('backup Extension accepted', BUILD, '    if "backup" in types:', '    if False:', 'build'),
     ('client accepts unsolicited reply', CLIENT,
      'if (pending !== undefined) {',
-     'if (pending === undefined) { this.adoptSnapshot(message.response.snapshot); } else {', 'session'),
+     'if (pending === undefined) { this.adoptSnapshot(message.response.snapshot); } else {', 'client.test.cjs'),
     ('client accepts stale-epoch events', CLIENT,
      'if (event.epoch !== this.epoch || event.seq <= this.lastEventSeq) {',
-     'if (event.seq <= this.lastEventSeq) {', 'session'),
+     'if (event.seq <= this.lastEventSeq) {', 'client.test.cjs'),
     ('client accepts out-of-order events', CLIENT,
      'if (event.epoch !== this.epoch || event.seq <= this.lastEventSeq) {',
-     'if (event.epoch !== this.epoch) {', 'session'),
+     'if (event.epoch !== this.epoch) {', 'client.test.cjs'),
     ('client keeps old transport on timeout', CLIENT,
      "        if (method !== 'hello' && !this.handshaking) {\n          this.handleConnectionLoss(`${method} timed out`);\n        }",
-     '        if (false) {}', 'session'),
+     '        if (false) {}', 'client.test.cjs'),
     ('client marks EOF as service_ended without refused', CLIENT,
      "    this.setStatus('syncing', reason);",
-     "    this.setStatus('service_ended', reason);", 'session'),
+     "    this.setStatus('service_ended', reason);", 'client.test.cjs'),
     ('client does not reset seq on new epoch', CLIENT,
      '      if (this.epoch !== hello.epoch) {\n        this.epoch = hello.epoch;\n        this.lastEventSeq = 0;\n      }',
-     '      this.epoch = hello.epoch;', 'session'),
+     '      this.epoch = hello.epoch;', 'client.test.cjs'),
     ('client does not re-subscribe on reconnect', CLIENT,
      '      if (this.desiredSubscription !== undefined && !this.stopIntent) {',
-     '      if (false) {', 'session'),
+     '      if (this.stopIntent && this.desiredSubscription !== undefined) {', 'client.test.cjs'),
     ('host does not remove failing subscriber', HOST,
      '    if (!this.endpoint.send(client, JSON.stringify(payload))) {\n      this.clients.delete(client);\n      this.subscribers.delete(client);',
-     '    if (!this.endpoint.send(client, JSON.stringify(payload))) {\n      this.clients.delete(client);', 'session'),
+     '    if (!this.endpoint.send(client, JSON.stringify(payload))) {\n      this.clients.delete(client);', 'host.test.cjs'),
     ('host accepts subscribe while ending', HOST,
      '  private subscribe(client: number, id: number, args: SubscribeArgs): void {\n    if (this.isEnding()) {',
-     '  private subscribe(client: number, id: number, args: SubscribeArgs): void {\n    if (false) {', 'session'),
+     '  private subscribe(client: number, id: number, args: SubscribeArgs): void {\n    if (false) {', 'host.test.cjs'),
     ('protocol accepts oversize log limit', PROTOCOL,
      '    validId(args.limit, 1) && args.limit <= MAX_LOG_LIMIT;',
-     '    validId(args.limit, 1);', 'session'),
+     '    validId(args.limit, 1);', 'host.test.cjs'),
     ('protocol accepts event and response together', PROTOCOL,
      '  if (hasEvent === hasResponse) {',
-     '  if (!hasEvent && !hasResponse) {', 'session'),
+     '  if (!hasEvent && !hasResponse) {', 'client.test.cjs'),
     ('client leaks transport on hello failure', CLIENT,
      "      try {\n        hello = await this.request('hello', revision);\n      } catch (error) {\n        if (this.generation === gen) {\n          await this.dropTransport('hello failed');\n        }",
-     "      try {\n        hello = await this.request('hello', revision);\n      } catch (error) {", 'session'),
+     "      try {\n        hello = await this.request('hello', revision);\n      } catch (error) {", 'client.test.cjs'),
     ('client enters reconnect on handshake close', CLIENT,
      "        if (this.handshaking) {\n          this.dropTransport(reason).catch(() => {});\n        } else {\n          this.handleConnectionLoss(reason);\n        }",
-     '        this.handleConnectionLoss(reason);', 'session'),
+     '        this.handleConnectionLoss(reason);', 'client.test.cjs'),
     ('client connectWithRetry ignores stopIntent', CLIENT,
      '    const token = ++this.opToken;\n    this.stopIntent = true;\n    this.desiredSubscription = undefined;\n    this.cancelRetrySleep();',
-     '    this.desiredSubscription = undefined;', 'session'),
+     '    const token = ++this.opToken;\n    this.desiredSubscription = undefined;\n    this.cancelRetrySleep();', 'client.test.cjs'),
     ('tryReconnect without opToken clobbers attach', CLIENT,
      '    } catch (error) {\n      if (this.closed || this.stopIntent || token !== this.opToken) {\n        return;\n      }',
-     '    } catch (error) {\n      if (this.closed || this.stopIntent) {\n        return;\n      }', 'session'),
+     '    } catch (error) {\n      if (this.closed || this.stopIntent) {\n        return;\n      }', 'client.test.cjs'),
     ('host emits stale traffic sample after resubscribe', HOST,
      '    if (gen !== this.trafficGen || !this.trafficActive || !this.shouldSampleTraffic()) {\n      return;\n    }',
-     '    if (!this.trafficActive || !this.shouldSampleTraffic()) {\n      return;\n    }', 'session'),
+     '    if (!this.trafficActive || !this.shouldSampleTraffic()) {\n      return;\n    }', 'host.test.cjs'),
     ('capability gate ignores linked flag', 'modules/contract/CoreDescriptor.ts',
      '  if (!descriptor.linked) {\n    return false;\n  }',
-     '  if (false) {\n    return false;\n  }', 'session'),
+     '  if (false) {\n    return false;\n  }', 'ui_contract.test.cjs'),
     ('capability gate enables unverified controls', 'modules/contract/CoreDescriptor.ts',
      "  return capabilityOf(descriptor, key).support === 'supported';",
-     "  return capabilityOf(descriptor, key).support !== 'unsupported';", 'session'),
+     "  return capabilityOf(descriptor, key).support !== 'unsupported';", 'ui_contract.test.cjs'),
     ('stop button disabled while IPC syncing', 'modules/contract/UiFormat.ts',
      "  if (status === 'connecting' || status === 'syncing' || status === 'connected') {",
-     "  if (status === 'connecting' || status === 'connected') {", 'session'),
+     "  if (status === 'connecting' || status === 'connected') {", 'ui_contract.test.cjs'),
     ('user error echoes raw unknown code', 'modules/contract/UiFormat.ts',
      "  return '操作未能完成，请查看脱敏诊断日志';",
-     '  return trimmed;', 'session'),
+     '  return trimmed;', 'ui_contract.test.cjs'),
     ('byte formatter accepts invalid byte string', 'modules/contract/UiFormat.ts',
      "  if (!UINT64_DECIMAL.test(decimalStr)) {\n    return '0 B';\n  }",
-     '  if (false) {}', 'session'),
+     '  if (false) {}', 'ui_contract.test.cjs'),
     ('disconnected status shown as connected', 'modules/contract/UiFormat.ts',
      "  if (status === 'disconnected') {",
-     '  if (false) {', 'session'),
+     "  if (status === 'disconnected' && snapshot === undefined) { return '已连接'; }\n  if (status === 'disconnected') {", 'ui_contract.test.cjs'),
     ('byte formatter overflows to 1024 KiB', 'modules/contract/UiFormat.ts',
      '  if (scaled >= 102400n && unitIdx < BYTE_UNITS.length - 1) {\n    unitIdx++;\n    scaled = 100n;\n  }',
-     '  if (false) {}', 'session'),
+     '  if (false) {}', 'ui_contract.test.cjs'),
     ('probe URL accepts http or userinfo', PROTOCOL,
      "  if (/[\\u0000-\\u0020\\u007f]/.test(value) || !value.startsWith('https://') || value.indexOf('#') >= 0) {\n    return false;\n  }",
-     '  if (false) { return false; }', 'session'),
+     '  if (false) { return false; }', 'host.test.cjs'),
     ('protocol accepts oversize groups limit', PROTOCOL,
      '    validId(args.limit, 1) && args.limit <= MAX_GROUPS_LIMIT;',
-     '    validId(args.limit, 1);', 'session'),
+     '    validId(args.limit, 1);', 'host.test.cjs'),
     ('host allows node control while not Connected', HOST,
      "    if (this.session === undefined || this.session.snapshot().state !== 'Connected') {",
-     '    if (false) {', 'session'),
+     '    if (false) {', 'host.test.cjs'),
     ('host allows overlapping probes', HOST,
      '    if (this.probeInFlight) {',
-     '    if (false) {', 'session'),
+     '    if (false) {', 'host.test.cjs'),
     ('client uses short timeout for probe', CLIENT,
-     "      method === 'probe' && probe !== undefined ?",
-     '      false ?', 'session'),
+     '        Math.max(this.requestTimeoutMs, Math.min(20000, probe.timeoutMs * 3 + 3000)) :',
+     '        this.requestTimeoutMs :', 'client.test.cjs'),
     ('probe delay formatter treats null as 0 ms', 'modules/contract/UiFormat.ts',
      "  if (delayMs !== null && Number.isFinite(delayMs) && delayMs >= 0) {",
-     '  if (delayMs === null) { return \'0 ms\'; }\n  if (Number.isFinite(delayMs) && delayMs >= 0) {', 'session'),
+     '  if (delayMs === null) { return \'0 ms\'; }\n  if (Number.isFinite(delayMs) && delayMs >= 0) {', 'ui_contract.test.cjs'),
     ('global mode drops safety deny rules', PROFILE,
      "  if (policy.routingMode === 'global') {\n    const target = resolveGlobalOutbound(route, classes.globalCandidates, policy.globalOutbound);\n    rules = rules.filter((rule: Json) => isPreservedRule(rule, classes.blockTags));",
-     "  if (policy.routingMode === 'global') {\n    const target = resolveGlobalOutbound(route, classes.globalCandidates, policy.globalOutbound);\n    rules = [];", 'session'),
+     "  if (policy.routingMode === 'global') {\n    const target = resolveGlobalOutbound(route, classes.globalCandidates, policy.globalOutbound);\n    rules = [];", 'derivation.test.cjs'),
     ('direct mode drops safety deny rules', PROFILE,
      "  } else if (policy.routingMode === 'direct') {\n    const target = resolveDirectOutbound(root, classes.directTags, classes.allTags, notes);\n    rules = rules.filter((rule: Json) => isPreservedRule(rule, classes.blockTags));",
-     "  } else if (policy.routingMode === 'direct') {\n    const target = resolveDirectOutbound(root, classes.directTags, classes.allTags, notes);\n    rules = [];", 'session'),
+     "  } else if (policy.routingMode === 'direct') {\n    const target = resolveDirectOutbound(root, classes.directTags, classes.allTags, notes);\n    rules = [];", 'derivation.test.cjs'),
     ('global mode guesses ambiguous proxy outbound', PROFILE,
      "  throw new DerivationError('unsupported:policy.global_ambiguous');",
-     '  return globalCandidates[0];', 'session'),
+     '  return globalCandidates[0];', 'derivation.test.cjs'),
     ('dns strategy skips setting dns.strategy', PROFILE,
      "  dns['strategy'] = policy.dnsStrategy;",
-     '', 'session'),
+     '', 'derivation.test.cjs'),
     ('protocol accepts invalid start policy', PROTOCOL,
      '    (start.policy === undefined || validSessionPolicy(start.policy));',
-     '    true;', 'session'),
+     '    true;', 'host.test.cjs'),
     ('preparation drops session policy', PREPARATION,
      '      const derived = deriveSingBox(body, policy);',
-     '      const derived = deriveSingBox(body);', 'session'),
+     '      const derived = deriveSingBox(body);', 'derivation.test.cjs'),
 ]
 
 
@@ -221,31 +226,46 @@ def tracked_tree(destination):
             shutil.copy2(source, target)
 
 
-def suite(root, kind, node, tsc):
-    if kind == 'build':
-        command = [sys.executable, '-m', 'unittest', 'scripts.tests.test_build_app']
-    else:
-        command = [sys.executable, 'tests/session/run_tests.py', '--node', node, '--tsc', tsc]
+def run_step(root, cmd, timeout):
     try:
-        return subprocess.run(command, cwd=root, capture_output=True, timeout=180).returncode
+        return subprocess.run(cmd, cwd=root, capture_output=True, timeout=timeout).returncode
     except subprocess.TimeoutExpired:
         return 124
 
 
 def run_single_mutation(worker_queue, node, tsc, item):
-    index, name, path, original, mutated, kind = item
+    index, name, path, original, mutated, target = item
     worker_dir = worker_queue.get()
     try:
-        target = worker_dir / path
-        text = target.read_text(encoding='utf-8')
-        target.write_text(text.replace(original, mutated), encoding='utf-8')
+        target_file = worker_dir / path
+        text = target_file.read_text(encoding='utf-8')
+        target_file.write_text(text.replace(original, mutated), encoding='utf-8')
+        compiled_dir = worker_dir / '.compiled-session-mut'
         try:
-            code = suite(worker_dir, kind, node, tsc)
+            if target == 'build':
+                passed, message = check_target(worker_dir, [sys.executable, '-B', 'tests/mutation_outcome.py'],
+                                               180, name, target, worker_dir / 'tests/session')
+                return index, passed, message
+            shutil.rmtree(compiled_dir, ignore_errors=True)
+            compile_code = run_step(
+                worker_dir,
+                [sys.executable, 'tests/session/run_tests.py', '--node', node, '--tsc', tsc,
+                 '--compile-only', str(compiled_dir)],
+                timeout=90,
+            )
+            if compile_code != 0:
+                passed, message = classify_outcome('compile', compile_code, name)
+                return index, passed, message
+            passed, message = check_target(
+                worker_dir,
+                [sys.executable, 'tests/session/run_tests.py', '--node', node, '--tsc', tsc,
+                 '--compiled-ts', str(compiled_dir), '--only', target],
+                90, name, target, worker_dir / 'tests/session',
+            )
+            return index, passed, message
         finally:
-            target.write_text(text, encoding='utf-8')
-        if code == 0:
-            return index, False, f'FAIL: mutation survived: {name}'
-        return index, True, f'PASS: mutation rejected: {name}'
+            shutil.rmtree(compiled_dir, ignore_errors=True)
+            target_file.write_text(text, encoding='utf-8')
     finally:
         worker_queue.put(worker_dir)
 
@@ -264,28 +284,38 @@ def main():
 
     failures = 0
     results = [None] * len(MUTATIONS)
+    t_start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix='proxypane-mutations-') as directory:
         base = Path(directory) / 'tree'
         tracked_tree(base)
 
+        t_base0 = time.monotonic()
         with ThreadPoolExecutor(max_workers=2) as baseline_pool:
-            baseline_futures = {kind: baseline_pool.submit(suite, base, kind, args.node, args.tsc)
-                                for kind in ('session', 'build')}
+            baseline_futures = {
+                'session': baseline_pool.submit(
+                    run_step, base, [sys.executable, 'tests/session/run_tests.py', '--node', args.node, '--tsc', args.tsc], 180
+                ),
+                'build': baseline_pool.submit(
+                    run_step, base, [sys.executable, '-B', '-m', 'unittest', 'scripts.tests.test_build_app'], 180
+                ),
+            }
             for kind, future in baseline_futures.items():
                 if future.result() != 0:
                     print(f'FAIL: unmutated {kind} suite does not pass')
                     return 1
+        t_baseline = time.monotonic() - t_base0
 
         valid_mutations = []
-        for index, (name, path, original, mutated, kind) in enumerate(MUTATIONS):
-            target = base / path
-            text = target.read_text(encoding='utf-8')
+        for index, (name, path, original, mutated, target) in enumerate(MUTATIONS):
+            text = (base / path).read_text(encoding='utf-8')
             if text.count(original) != 1:
                 results[index] = (False, f'FAIL: mutation "{name}" does not match {path} exactly once')
                 failures += 1
             else:
-                valid_mutations.append((index, name, path, original, mutated, kind))
+                valid_mutations.append((index, name, path, original, mutated, target))
 
+        t_mut0 = time.monotonic()
+        worker_count = 0
         if valid_mutations:
             worker_count = min(jobs, len(valid_mutations))
             worker_queue = queue.Queue()
@@ -305,11 +335,14 @@ def main():
                     results[index] = (passed, message)
                     if not passed:
                         failures += 1
+        t_mut = time.monotonic() - t_mut0
 
         for item in results:
             _, message = item
             print(message)
 
+    t_total = time.monotonic() - t_start
+    print(f'Timing: baseline={t_baseline:.2f}s mutations={t_mut:.2f}s total={t_total:.2f}s workers={worker_count}')
     print(f'{"FAIL" if failures else "PASS"}: {len(MUTATIONS) - failures}/{len(MUTATIONS)} mutations rejected')
     return 1 if failures else 0
 

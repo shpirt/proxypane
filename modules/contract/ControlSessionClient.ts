@@ -344,7 +344,6 @@ export class ControlSessionClient {
       { op: op, profileRef: profileRef, policy: policy } :
       { op: op, profileRef: profileRef };
     const response = await this.request('start', undefined, args);
-    this.adoptSnapshot(response.snapshot);
     if (!response.ok || response.snapshot === undefined) {
       throw new Error(response.error ?? 'start_refused');
     }
@@ -354,7 +353,6 @@ export class ControlSessionClient {
   async subscribe(args: SubscribeArgs): Promise<ServiceSnapshot> {
     this.desiredSubscription = { state: args.state, traffic: args.traffic };
     const response = await this.request('subscribe', undefined, undefined, args);
-    this.adoptSnapshot(response.snapshot);
     if (!response.ok || response.snapshot === undefined) {
       throw new Error(response.error ?? 'subscribe_refused');
     }
@@ -366,8 +364,7 @@ export class ControlSessionClient {
     if (!this.connected) {
       return;
     }
-    const response = await this.request('unsubscribe');
-    this.adoptSnapshot(response.snapshot);
+    await this.request('unsubscribe');
   }
 
   async pullLogs(afterSeq: number, limit: number): Promise<LogPage> {
@@ -391,7 +388,6 @@ export class ControlSessionClient {
   async selectNode(groupId: string, nodeId: string): Promise<ServiceSnapshot> {
     const args: SelectNodeArgs = { groupId: groupId, nodeId: nodeId };
     const response = await this.request('select', undefined, undefined, undefined, undefined, undefined, args);
-    this.adoptSnapshot(response.snapshot);
     if (!response.ok) {
       throw new Error(response.error ?? 'select_failed');
     }
@@ -450,7 +446,6 @@ export class ControlSessionClient {
       }
     }
     const response = await this.request('stop');
-    this.adoptSnapshot(response.snapshot);
     if (!response.ok && response.error !== 'already_stopping') {
       throw new Error(response.error ?? 'stop_refused');
     }
@@ -595,7 +590,24 @@ export class ControlSessionClient {
         }
         reject(new Error(`${method} timed out; state unknown`));
       }, timeoutMs);
-      this.pending.set(id, { resolve: resolve, reject: reject, timer: timer });
+      const accept = (response: ControlResponse): void => {
+        resolve(response);
+        // Adopt replies in frame order, not in a later continuation. If an event for this
+        // op already advanced the session, do not replay a stale Starting acknowledgement.
+        if (method === 'start') {
+          const ack = response.snapshot;
+          const current = this.lastSnapshot;
+          const staleAdmission = ack !== undefined && current !== undefined &&
+            current.session.operationId === ack.session.operationId && ack.phase === 'session' &&
+            (ack.session.state === 'Starting' || ack.session.state === 'Connected') &&
+            (current.phase === 'ending' || current.session.state === 'Failed' || current.session.state === 'Stopping' ||
+              (current.session.state === 'Connected' && ack.session.state === 'Starting'));
+          if (!staleAdmission) { this.adoptSnapshot(ack); }
+        } else if (method === 'subscribe' || method === 'unsubscribe' || method === 'select' || method === 'stop') {
+          this.adoptSnapshot(response.snapshot);
+        }
+      };
+      this.pending.set(id, { resolve: accept, reject: reject, timer: timer });
       transport.send(encodeFrame(req)).catch((error: Error) => {
         if (this.pending.has(id)) {
           clearTimeout(timer);

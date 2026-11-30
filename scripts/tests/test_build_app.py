@@ -280,7 +280,7 @@ class Main(unittest.TestCase):
         self.hap = base / "app/entry/build/default/outputs/default/entry-default-unsigned.hap"
         self.packaged = {build_app.BRIDGE: make_elf(build_app.BRIDGE, ["libppsingbox.so"]),
                          build_app.RUNTIME: make_elf(build_app.RUNTIME)}
-        self.builds = 0
+        self.builds = self.cleans = 0
         patches = [mock.patch.object(build_app, "ROOT", base / "root"), mock.patch.object(build_app, "APP", base / "app"),
                    mock.patch.object(build_app, "REGISTRY", self.registry),
                    mock.patch.object(build_app, "INPUTS", base / "app/.core-inputs"),
@@ -301,6 +301,8 @@ class Main(unittest.TestCase):
              "licenseSha256": digest, "license": spdx}]}))
 
     def fake_cli(self, command, **_):
+        if 'clean' in command:
+            self.cleans += 1
         if "--modules" in command:
             self.builds += 1
             self.hap.parent.mkdir(parents=True, exist_ok=True)
@@ -328,6 +330,39 @@ class Main(unittest.TestCase):
         self.assertTrue(self.hap.exists() and self.sbom_path().exists())
         inputs = json.loads((build_app.INPUTS / "inputs.json").read_text())
         self.assertTrue(inputs["pinned"])
+
+    def test_developer_incremental_keeps_inputs_but_repackages(self):
+        self.assertIn('clean fallback', self.run_main('--dev-incremental')[1])
+        mtimes = {p: p.stat().st_mtime_ns for p in build_app.INPUTS.iterdir()}
+        code, message = self.run_main('--dev-incremental')
+        self.assertEqual(code, 0, message)
+        self.assertIn('incremental, not releasable', message)
+        self.assertEqual((self.cleans, self.builds), (1, 2))
+        self.assertEqual(mtimes, {p: p.stat().st_mtime_ns for p in build_app.INPUTS.iterdir()})
+        self.assertEqual(self.run_main()[0], 0)
+        self.assertEqual((self.cleans, self.builds), (2, 3))
+
+    def test_developer_incremental_falls_back_on_input_drift_or_missing_output(self):
+        self.assertEqual(self.run_main()[0], 0)
+        header = self.artifacts / 'libppsingbox.h'
+        header.write_text(header.read_text() + '// changed ABI header contents\n')
+        self.assertIn('clean fallback', self.run_main('--dev-incremental')[1])
+        (build_app.INPUTS / 'other-core.so').write_bytes(b'stale')
+        self.assertIn('clean fallback', self.run_main('--dev-incremental')[1])
+        self.assertFalse((build_app.INPUTS / 'other-core.so').exists())
+        self.sbom_path().unlink()
+        self.assertIn('clean fallback', self.run_main('--dev-incremental')[1])
+        self.assertEqual((self.cleans, self.builds), (4, 4))
+
+    def test_developer_incremental_does_not_accept_stale_or_broken_outputs(self):
+        self.assertEqual(self.run_main()[0], 0)
+        with mock.patch.object(build_app.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)):
+            self.assertEqual(self.run_main('--dev-incremental')[0], 1)
+        self.assertFalse(self.hap.exists() or self.sbom_path().exists())
+        self.assertEqual(self.run_main()[0], 0)
+        self.packaged['unexpected.so'] = make_elf('unexpected.so')
+        self.assertEqual(self.run_main('--dev-incremental')[0], 1)
+        self.assertFalse(self.hap.exists() or self.sbom_path().exists())
 
     def test_unpinned_needs_the_flag_and_is_labelled(self):
         checksum = sbom.module_hash(self.cache / "example.com/m@v1.0.0", "example.com/m@v1.0.0")

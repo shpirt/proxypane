@@ -7,7 +7,86 @@ require('./resolve.cjs');
 const contract = require('@proxypane/contract');
 const vpn = require('@proxypane/vpn');
 
-function main() {
+async function testPolicySwitch() {
+  const old = { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
+  const next = { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: 'group' };
+  function deferred() { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; }
+  function setup() {
+    const owner = new contract.PolicySwitch(), calls = [];
+    const view = { policy: old, busy: false };
+    const ports = {
+      setBusy: b => { view.busy = b; }, validate: async () => true, state: () => 'connected',
+      stop: async () => { calls.push('stop'); return true; }, settle: async () => { calls.push('settle'); },
+      start: async p => { calls.push('start'); assert.deepEqual(p, next); return true; },
+      select: p => { calls.push('select'); view.policy = p; }
+    };
+    return { owner, calls, view, ports, apply: () => owner.apply(next, ports) };
+  }
+  for (const stage of ['validate', 'stop', 'settle', 'start']) {
+    const s = setup(), entered = deferred(), release = deferred(), original = s.ports[stage];
+    s.ports[stage] = async (...args) => { entered.resolve(); await release.promise; return original(...args); };
+    const first = s.apply(); await entered.promise;
+    assert.equal(s.view.busy, true); assert.deepEqual(s.view.policy, old);
+    assert.equal(await s.apply(), 'busy'); release.resolve(); assert.equal(await first, 'accepted');
+    assert.deepEqual(s.calls, ['stop', 'settle', 'start', 'select']); assert.deepEqual(s.view.policy, next);
+    assert.equal(s.view.busy, false);
+  }
+  for (const [stage, outcome] of [['validate', 'refused'], ['stop', 'stop_unconfirmed'], ['start', 'start_unconfirmed']]) {
+    const s = setup(), original = s.ports[stage];
+    s.ports[stage] = async () => false;
+    assert.equal(await s.apply(), outcome); assert.deepEqual(s.view.policy, old); assert.equal(s.view.busy, false);
+    if (stage !== 'start') assert.ok(!s.calls.includes('start'), 'unconfirmed stop or invalid input must not start');
+    s.ports[stage] = original; assert.equal(await s.apply(), 'accepted');
+  }
+  const failed = setup(); failed.ports.start = async () => { throw new Error('start refused'); };
+  await assert.rejects(failed.apply(), /start refused/); assert.deepEqual(failed.view.policy, old); assert.equal(failed.view.busy, false);
+  const idle = setup(); idle.ports.state = () => 'unstable'; assert.equal(await idle.apply(), 'unstable');
+  idle.ports.state = () => 'idle'; assert.equal(await idle.apply(), 'updated'); assert.deepEqual(idle.calls, ['select']);
+  const snap = (op, state) => ({ phase: state === 'Failed' ? 'ending' : 'session', session: { operationId: op, state, error: state === 'Failed' ? 'start_failed' : 'none' }, reason: '' });
+  const refused = setup(), refusedAck = deferred();
+  const refusedResult = refused.owner.confirmStart('new', () => refusedAck.promise, 1000);
+  refused.owner.observe(snap('new', 'Connected')); refusedAck.resolve(snap('new', 'Failed'));
+  assert.equal(await refusedResult, false);
+  for (const terminal of ['Failed', 'interrupt', 'timeout']) {
+    const owner = setup().owner;
+    let rejectLate;
+    const late = new Promise((resolve, reject) => { rejectLate = reject; });
+    const beforeAck = owner.confirmStart('first', () => late, terminal === 'timeout' ? 5 : 2000);
+    owner.observe(snap('first', 'Connected'));
+    if (terminal === 'Failed') owner.observe(snap('first', 'Failed'));
+    if (terminal === 'interrupt') owner.interrupt();
+    let watchdog;
+    try {
+      assert.equal(await Promise.race([beforeAck, new Promise(resolve => {
+        watchdog = setTimeout(() => resolve('still waiting for ACK'), 500);
+      })]), false);
+    } finally { clearTimeout(watchdog); }
+    const laterAck = deferred();
+    const retry = owner.confirmStart('second', () => laterAck.promise, 1000);
+    rejectLate(new Error('old send abandoned')); await Promise.resolve();
+    owner.observe(snap('first', 'Failed')); owner.observe(snap('second', 'Connected'));
+    laterAck.resolve(snap('second', 'Starting')); assert.equal(await retry, true);
+  }
+  // Even a well-formed late ACK must not revive an interrupted operation or clobber the next one.
+  const owner = setup().owner, oldAck = deferred(), newAck = deferred();
+  const interrupted = owner.confirmStart('old', () => oldAck.promise, 1000);
+  owner.observe(snap('old', 'Connected')); owner.interrupt();
+  const replacement = owner.confirmStart('replacement', () => newAck.promise, 1000);
+  oldAck.resolve(snap('old', 'Connected')); assert.equal(await interrupted, false);
+  newAck.resolve(snap('replacement', 'Starting')); await Promise.resolve();
+  owner.observe(snap('replacement', 'Connected')); assert.equal(await replacement, true);
+  for (const stop of ['Failed', 'Connected', 'lost', 'timeout']) {
+    const s = setup(); const ack = deferred();
+    const pending = s.owner.confirmStart('new', () => ack.promise, stop === 'timeout' ? 1 : 1000);
+    s.owner.observe(snap('old', 'Connected')); // never a substitute for this operation
+    if (stop === 'lost') s.owner.interrupt();
+    else if (stop !== 'timeout') s.owner.observe(snap('new', stop)); // event before ack
+    ack.resolve(snap('new', 'Starting'));
+    assert.equal(await pending, stop === 'Connected');
+  }
+}
+
+async function main() {
   // 1. buildCoreDescriptor: valid linked sing-box descriptor matches config/cores.json
   {
     const cores = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../config/cores.json'), 'utf8'));
@@ -32,7 +111,7 @@ function main() {
       assert.equal(contract.isControlEnabled(desc, key), true, key);
     }
     for (const key of ['ipv6', 'networkChange']) {
-      assert.equal(contract.isControlEnabled(desc, key), false, key);
+      assert.equal(contract.isControlEnabled(desc, key), false, key); // rejects: capability gate enables unverified controls
     }
     assert.equal(contract.capabilityOf(desc, 'ipv6').support, 'unverified');
     assert.equal(contract.capabilityOf(desc, 'groups').support, 'supported');
@@ -51,7 +130,7 @@ function main() {
       assert.equal(contract.isControlEnabled(desc, key), false);
     }
   }
-  assert.equal(contract.isControlEnabled({
+  assert.equal(contract.isControlEnabled({ // rejects: capability gate ignores linked flag
     familyId: 'sing-box',
     coreId: 'sing-box',
     coreVersion: '1',
@@ -69,7 +148,7 @@ function main() {
   assert.equal(contract.formatByteCount('1024'), '1.00 KiB');
   assert.equal(contract.formatByteCount('1536'), '1.50 KiB');
   assert.equal(contract.formatByteCount('1048570'), '1023.99 KiB');
-  assert.equal(contract.formatByteCount('1048571'), '1.00 MiB');
+  assert.equal(contract.formatByteCount('1048571'), '1.00 MiB'); // rejects: byte formatter overflows to 1024 KiB
   assert.equal(contract.formatByteCount('1048575'), '1.00 MiB');
   assert.equal(contract.formatByteCount('1048576'), '1.00 MiB');
   assert.equal(contract.formatByteCount('1073741823'), '1.00 GiB');
@@ -77,7 +156,9 @@ function main() {
   assert.equal(contract.formatByteCount('1099511627775'), '1.00 TiB');
   assert.equal(contract.formatByteCount('1099511627776'), '1.00 TiB');
   assert.equal(contract.formatByteCount('18446744073709551615'), '16777216.00 TiB');
-  assert.equal(contract.formatByteCount('abc'), '0 B');
+  let invalidBytes;
+  assert.doesNotThrow(() => { invalidBytes = contract.formatByteCount('abc'); }); // rejects: byte formatter accepts invalid byte string
+  assert.equal(invalidBytes, '0 B');
   assert.equal(contract.formatByteCount('-1'), '0 B');
   assert.equal(contract.formatByteRate('2048'), '2.00 KiB/s');
 
@@ -95,7 +176,7 @@ function main() {
   const connectedSnap = { phase: 'session', session: { operationId: 'op', state: 'Connected', error: 'none' }, reason: '' };
   const cleanupFailSnap = { phase: 'ending', session: { operationId: 'op', state: 'Failed', error: 'cleanup_failed' }, reason: 'core_start_failed' };
 
-  assert.equal(contract.formatServiceStateLabel('disconnected', undefined), '未连接');
+  assert.equal(contract.formatServiceStateLabel('disconnected', undefined), '未连接'); // rejects: disconnected status shown as connected
   assert.equal(contract.formatServiceStateLabel('disconnected', connectedSnap), '状态未确认');
   assert.equal(contract.formatServiceStateLabel('connecting', undefined), '正在连接服务');
   assert.equal(contract.formatServiceStateLabel('syncing', connectedSnap), '状态待同步（正在重连）');
@@ -117,7 +198,7 @@ function main() {
 
   assert.equal(contract.canStopConnection('disconnected', connectedSnap), true);
   assert.equal(contract.canStopConnection('syncing', connectedSnap), true);
-  assert.equal(contract.canStopConnection('syncing', undefined), true);
+  assert.equal(contract.canStopConnection('syncing', undefined), true); // rejects: stop button disabled while IPC syncing
   assert.equal(contract.canStopConnection('connecting', undefined), true);
   assert.equal(contract.canStopConnection('service_ended', connectedSnap), false);
 
@@ -130,7 +211,7 @@ function main() {
   assert.equal(contract.describeUserError('store_too_large'), contract.describeUserError('too_large'));
   assert.equal(contract.describeUserError('store_invalid_argument'), contract.describeUserError('invalid_argument'));
   const unknown = contract.describeUserError('secret-token-xyz-123');
-  assert.ok(unknown.length > 0 && !unknown.includes('secret-token-xyz-123'));
+  assert.ok(unknown.length > 0 && !unknown.includes('secret-token-xyz-123')); // rejects: user error echoes raw unknown code
   for (const code of [
     'not_running', 'group_not_found', 'group_not_selectable', 'node_not_found', 'probe_busy', 'cancelled',
     'unsupported', 'policy_global_no_proxy', 'policy_global_ambiguous', 'policy_global_outbound', 'invalid_policy'
@@ -140,7 +221,7 @@ function main() {
 
   // 7. formatProbeDelay & RoutingPolicy helpers
   assert.equal(contract.formatProbeDelay(42), '42 ms');
-  assert.equal(contract.formatProbeDelay(null), '未测速');
+  assert.equal(contract.formatProbeDelay(null), '未测速'); // rejects: probe delay formatter treats null as 0 ms
   assert.equal(contract.formatProbeDelay(null, 'timeout'), '超时');
   assert.equal(contract.formatProbeDelay(null, 'unsupported_outbound'), '不可测');
   assert.equal(contract.formatProbeDelay(null, 'cancelled'), '已取消');
@@ -153,7 +234,8 @@ function main() {
   assert.equal(contract.validSessionPolicy({ routingMode: 'invalid', dnsStrategy: 'profile', globalOutbound: '' }), false);
   assert.equal(contract.validSessionPolicy({ routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: 'bad\n' }), false);
 
-  console.log('PASS: ui contract, capability gating, and formatting tests');
+  await testPolicySwitch();
+  console.log('PASS: ui contract, capability gating, formatting and policy switch tests');
 }
 
-main();
+Promise.resolve().then(main).catch(require('../mutation_failure.cjs'));

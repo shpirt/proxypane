@@ -3,38 +3,97 @@
 
 Uses an existing Node/TypeScript installation, for example the project's DevEco tools;
 never downloads a compiler. This is not an ArkTS or device validation.
+Exit codes: 0=pass, 1=test failure, 2=bad arguments, 3=TypeScript/transpile compile failure,
+4=runner error, 124=timeout.
 """
 import argparse
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import traceback
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from packages import link_packages  # noqa: E402  (sibling module)
+
+ADAPTERS = ('HarmonyTunnel', 'HarmonyExtensionExit', 'HarmonyVpnConfig')
+TESTS = (
+    'coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs',
+    'derivation.test.cjs', 'host.test.cjs', 'client.test.cjs', 'ui_contract.test.cjs', 'subscription_fixture.test.cjs',
+)
+
+
+def compile_succeeded(result):
+    if result.returncode == 124:
+        raise TimeoutError(f'compiler exited with timeout status: {result.args}')
+    if result.returncode < 0:
+        raise RuntimeError(f'compiler terminated by signal {-result.returncode}: {result.args}')
+    return result.returncode == 0
+
+
+def compile_ts(node, tsc, output):
+    """Compile session TypeScript and transpile Harmony .ets adapters into output."""
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    res = subprocess.run(
+        [node, tsc, '--project', 'tests/session/tsconfig.json', '--outDir', str(output)],
+        cwd=ROOT, timeout=60,
+    )
+    if not compile_succeeded(res):
+        return False
+    link_packages(output)
+    ts_api = str(Path(tsc).resolve().with_name('typescript.js'))
+    cmd = [node, str(ROOT / 'tests/session/transpile_platform.cjs'), ts_api]
+    for adapter in ADAPTERS:
+        cmd.extend([str(ROOT / f'apps/harmony/vpn/{adapter}.ets'),
+                    str(output / f'apps/harmony/vpn/{adapter}.js')])
+    return compile_succeeded(subprocess.run(cmd, timeout=15 * len(ADAPTERS)))
+
+
+def run_selected_tests(node, output, selected):
+    coord = str(Path(output) / 'apps/harmony/vpn/SessionCoordinator.js')
+    for test in selected:
+        res = subprocess.run([node, str(ROOT / 'tests/session' / test), coord], timeout=15)
+        if res.returncode == 1:
+            return 1
+        if res.returncode != 0:
+            print(f'FAIL: {test} exited with {res.returncode}', file=sys.stderr)
+            return 124 if res.returncode == 124 else 4
+    return 0
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--node', required=True)
     parser.add_argument('--tsc', required=True, help='existing TypeScript tsc.js')
+    parser.add_argument('--compile-only', type=Path, help='compile TS and adapters into this directory and exit')
+    parser.add_argument('--compiled-ts', type=Path, help='reuse precompiled read-only TS output from this directory')
+    parser.add_argument('--only', choices=TESTS, help='run only this single test script')
     args = parser.parse_args()
+    if args.compile_only and args.compiled_ts:
+        parser.error('--compile-only and --compiled-ts are mutually exclusive')
+
+    if args.compile_only:
+        return 0 if compile_ts(args.node, args.tsc, args.compile_only) else 3
+
+    selected = (args.only,) if args.only else TESTS
+    if args.compiled_ts:
+        return run_selected_tests(args.node, args.compiled_ts, selected)
+
     with tempfile.TemporaryDirectory(prefix='proxypane-session-') as output:
-        subprocess.run([args.node, args.tsc, '--project', 'tests/session/tsconfig.json',
-                        '--outDir', output],
-                       cwd=ROOT, check=True, timeout=60)
-        link_packages(output)
-        for adapter in ('HarmonyTunnel', 'HarmonyExtensionExit', 'HarmonyVpnConfig'):
-            subprocess.run([args.node, str(ROOT / 'tests/session/transpile_platform.cjs'),
-                            str(Path(args.tsc).resolve().with_name('typescript.js')),
-                            str(ROOT / f'apps/harmony/vpn/{adapter}.ets'),
-                            str(Path(output) / f'apps/harmony/vpn/{adapter}.js')], check=True, timeout=15)
-        for test in ('coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs',
-                     'derivation.test.cjs', 'host.test.cjs', 'client.test.cjs', 'ui_contract.test.cjs'):
-            subprocess.run([args.node, str(ROOT / 'tests/session' / test),
-                            str(Path(output) / 'apps/harmony/vpn/SessionCoordinator.js')], check=True, timeout=15)
+        if not compile_ts(args.node, args.tsc, output):
+            return 3
+        return run_selected_tests(args.node, output, selected)
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        sys.exit(main())
+    except (subprocess.TimeoutExpired, TimeoutError) as exc:
+        print(f'FAIL: runner timed out: {exc}', file=sys.stderr)
+        sys.exit(124)
+    except Exception:
+        # Do not let Python's default unhandled-exception exit (1) count as a test failure.
+        traceback.print_exc()
+        sys.exit(4)
