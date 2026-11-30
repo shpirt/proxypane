@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "status": "sing-box-pinned; other entries are candidates without a build adapter",
+  "status": "sing-box-pinned; clash entries are optional post-sing-box candidates without a build adapter",
   "cores": [
     {
       "id": "sing-box",

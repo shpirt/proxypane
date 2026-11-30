@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | [M1-001](tasks/M1-001-vpn-spike.md) | done（2026-10-11） | IPv6 须按 [ADR 0008](decisions/0008-ipv6-bypass.md) 由 VPN 接管；移出项见任务完成结论 |
 | [M1-002](tasks/M1-002-native-core-spike.md) | done（2026-10-11） | 剩余项已移入 M2 或转交 M1-001，见任务完成结论 |
-| [M1-003](tasks/M1-003-distribution-feasibility.md) | blocked，缺首发市场选择；不属 M1 出口 | 产品负责人选择首发市场后核验资格，M4 开始前复查 |
+| [M1-003](tasks/M1-003-distribution-feasibility.md) | blocked，缺首发市场选择；不属 M1 出口 | 产品负责人选择首发市场后核验资格，M5 候选就绪前必须完成（[ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)） |
 | [M1-004](tasks/M1-004-ipc-spike.md) | done（2026-10-11） | 剩余项已移入 M2，见任务完成结论 |
 | [M2-001](tasks/M2-001-project-baseline.md) | in_progress | 工程骨架、单内核打包检查、审阅制许可证清单与 SBOM、本地与托管 CI（含 PR #8 修正 `NOT RUN` 汇总）、性能预算已建立，独立复核 `PASS`；剩余耗电基线（`NOT RUN`，需功耗计量设备） |
 | [M2-002](tasks/M2-002-session-coordinator.md) | in_progress | 会话协调、资源驱动、平台封装、Native 会话所有者、配置派生与正式 VpnExtensionAbility 组装（[首次端到端](evidence/2026-10-12-extension-e2e.md)）、平台应用名单切片（PR #10，复核 `PASS`）、两轮接口绑定实验（PR #13，[证据](evidence/2026-10-13-bind-escape.md)）、控制协议 v2 订阅/状态事件/1 Hz 流量/脱敏日志环与客户端恢复（PR #16，复核 `PASS`）及平板端回归与故障注入（[证据](evidence/2026-11-26-m2-device-regression.md)：v2 事件/流量/日志、`core_start_failed`、35 秒后台与故障构建约 20 小时跨夜存活、10 秒空闲自停、`:vpn` SIGKILL 恢复、`fe80::` 路由无误、C3 其它应用默认路由与 VPN DNS、C4 UDP/UDP DNS 平台保护失败不外发，本次修正复核 `PASS`）均已完成。C2 客户端结论：保留 ArkTS `LocalSocket` + 超时丢弃重连。剩余 `NOT RUN`：环境受限项（IPv6 流量/保护失败、蜂窝切网、手机与首次拒权弹窗）及尚未执行项（阻塞保护重叠断开与 C4 停后门禁、飞行模式/无网恢复、不同 uid 拒绝、`cache.db` 落盘核查与长期 RSS 基线） |
@@ -26,6 +26,6 @@
 - **正式工程与编译隔离**（[路线图](roadmap.md#首批任务)）：已开始（M2-001）；sing-box 构建标签含 `with_clash_api`、`with_utls`；性能预算在采样基线后固定。
 - **会话协调器与平台契约**：可实现已证实的启停、进程死亡、快照+事件与逐 socket 保护，控制通道按 [ADR 0007](decisions/0007-control-channel-v2.md) 的 v2 实现；隧道计划始终声明 IPv6 并以 `fe80::` 为 IPv6 路由网关（ADR 0008）。
 - **配置持久化与敏感数据边界**：见 M2-003；已接入正式应用。
-- **公开发布（M5）**：候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料。
+- **公开发布（M5）与可选 Clash 扩展（M4）**：按 [ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)，首版优先完整接入 `sing-box` 并完成全部应用功能与真机验收后直接推进 `M5`（候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料）；Clash 家族（`M4`）调整为可选后置扩展，不阻塞 `M5`。
 
-下一步第一项动作：在具备可控 HTTPS JSON 端点、蜂窝与 IPv6 网络及手机设备时补测剩余 `NOT RUN` 项，并推进 M3 后续工作。
+下一步第一项动作：在已连接的真机上补测 M2/M3 剩余 `NOT RUN` 项（含系统通知、手机界面截图、IPv6/蜂窝切网等）并完善 `sing-box` 完整应用功能，随后推进 `M5` 公开发布准备。

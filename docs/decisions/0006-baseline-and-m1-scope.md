@@ -35,7 +35,7 @@ M1 已证实 TUN、逐 socket 保护及失败不外发、进程死亡语义、�
 
 ## 3. Clash 家族的详细设计推迟到 M4
 
-[ADR 0003](0003-clash-family-compatibility.md) 的家族范围与实现分离决定不变。架构文档在 M4 之前只保留按 coreId 注册 provider 的扩展点，`CoreAdapter` 按 sing-box 的实际需要定义；Clash 共同规则、控制 API 映射与三类适配的接口细节在 M4-001 依据 mihomo、clash-rs 的实测设计。
+[ADR 0003](0003-clash-family-compatibility.md) 的家族范围与实现分离决定不变。架构文档在 M4 之前只保留按 coreId 注册 provider 的扩展点，`CoreAdapter` 按 sing-box 的实际需要定义；Clash 共同规则、控制 API 映射与三类适配的接口细节在 M4-001 依据 mihomo、clash-rs 的实测设计。按 [ADR 0010](0010-sing-box-first-and-optional-clash.md)（2026-11-30），Clash 家族（M4）已进一步调整为完整接入 `sing-box` 与完成全部应用功能后的可选后置扩展，不再阻塞 `M5` 公开发布。
 
 ## 代价与验证
 
