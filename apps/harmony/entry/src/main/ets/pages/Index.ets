@@ -15,7 +15,8 @@ import {
   VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from '@proxypane/contract';
 import {
-  analyzeProfileRouting, buildCoreDescriptor, CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile, MAX_CONFIG_BYTES
+  analyzeProfileRouting, buildCoreDescriptor, CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile, deriveProfileCheck,
+  MAX_CONFIG_BYTES
 } from '@proxypane/vpn';
 import {
   formatProfileRef, ProfileActionError, ProfileManager, ProfileMeta, ProfileStore,
@@ -173,7 +174,21 @@ struct Index {
         family: CORE_FAMILY,
         dialect: CORE_DIALECT,
         maxConfigBytes: MAX_CONFIG_BYTES,
-        check: (body: string): ProfileValidation => checkProfile(body),
+        check: async (body: string): Promise<ProfileValidation> => {
+          const checked = deriveProfileCheck(body);
+          if (!checked.ok) {
+            return { ok: false, code: checked.code, notes: checked.notes };
+          }
+          try {
+            await bridge.checkConfig(checked.config, this.context?.filesDir ?? '');
+            return { ok: true, code: '', notes: checked.notes };
+          } catch (error) {
+            const msg = (error as Error)?.message ?? '';
+            const cleaned = msg.replace(/[^a-z0-9_:.\[\]$+-]/gi, '_').slice(0, 72);
+            const code = cleaned.length > 0 ? `core_check:${cleaned}` : 'invalid_config';
+            return { ok: false, code: code, notes: [] };
+          }
+        },
         downloader: new SubscriptionDownloader(new HarmonySubscriptionTransport()),
         isVpnActive: (): boolean => this.isVpnSessionActive()
       });
@@ -465,11 +480,25 @@ struct Index {
     }
   }
 
+  private formatImportNotes(notes: string[]): string {
+    if (notes.length === 0) {
+      return '';
+    }
+    if (notes.length <= 4) {
+      return `; notes: ${notes.join(', ')}`;
+    }
+    return `; notes (${notes.length}): ${notes.slice(0, 4).join(', ')}...`;
+  }
+
   private formatActionError(prefix: string, error: Object): string {
     if (error instanceof ProfileActionError) {
       const actionErr = error as ProfileActionError;
-      const errCode = actionErr.code === 'store_error' && actionErr.detailCode.length > 0 ?
-        actionErr.detailCode : actionErr.code;
+      const useDetail = actionErr.detailCode.length > 0 && (
+        actionErr.code === 'store_error' ||
+        (actionErr.code === 'invalid_profile' &&
+          (actionErr.detailCode === 'invalid_config' || actionErr.detailCode.startsWith('core_check:')))
+      );
+      const errCode = useDetail ? actionErr.detailCode : actionErr.code;
       this.userErrorText = describeUserError(errCode);
       return `${prefix}: ${actionErr.message}`;
     }
@@ -494,7 +523,7 @@ struct Index {
     try {
       const outcome = await manager.importFile(profileName(uris[0]), readFile(uris[0]), true);
       this.userErrorText = '';
-      const notes = outcome.notes.length > 0 ? `; notes: ${outcome.notes.join(', ')}` : '';
+      const notes = this.formatImportNotes(outcome.notes);
       this.show('message', `Imported${notes}`);
       await this.refreshProfile();
     } catch (error) {
@@ -515,7 +544,7 @@ struct Index {
       const outcome = await manager.addSubscription(name, url, true);
       this.subName = '';
       this.userErrorText = '';
-      const notes = outcome.notes.length > 0 ? `; notes: ${outcome.notes.join(', ')}` : '';
+      const notes = this.formatImportNotes(outcome.notes);
       this.show('message', `Subscription added (${outcome.meta.host})${notes}`);
       await this.refreshProfile();
     } catch (error) {
@@ -546,7 +575,7 @@ struct Index {
     try {
       const outcome = await manager.refreshSubscription(id);
       this.userErrorText = '';
-      const notes = outcome.notes.length > 0 ? `; notes: ${outcome.notes.join(', ')}` : '';
+      const notes = this.formatImportNotes(outcome.notes);
       this.show('message', `Updated ${outcome.meta.name} (r${outcome.meta.current?.rev ?? 0})${notes}`);
       await this.refreshProfile();
     } catch (error) {

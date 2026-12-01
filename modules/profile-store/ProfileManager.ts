@@ -56,7 +56,7 @@ export interface ProfileValidation {
   notes: string[];
 }
 
-export type ProfileChecker = (body: string) => ProfileValidation;
+export type ProfileChecker = (body: string) => ProfileValidation | Promise<ProfileValidation>;
 
 export interface ProfileOperationResult {
   meta: ProfileMeta;
@@ -459,7 +459,7 @@ export class ProfileManager {
     let checkCode = '';
     try {
       const meta = await this.store.update(id, body, async (candidate: string): Promise<ValidationResult> => {
-        const checked = this.check(candidate);
+        const checked = await this.check(candidate);
         notes = checked.notes;
         if (!checked.ok) {
           checkFailed = true;
@@ -495,7 +495,7 @@ export class ProfileManager {
     let checkCode = '';
     try {
       const meta = await this.store.rollback(id, async (candidate: string): Promise<ValidationResult> => {
-        const checked = this.check(candidate);
+        const checked = await this.check(candidate);
         notes = checked.notes;
         if (!checked.ok) {
           checkFailed = true;
@@ -539,7 +539,7 @@ export class ProfileManager {
     let checkCode = '';
     try {
       const meta = await this.store.create(input, async (candidate: string): Promise<ValidationResult> => {
-        const checked = this.check(candidate);
+        const checked = await this.check(candidate);
         notes = checked.notes;
         if (!checked.ok) {
           checkFailed = true;

@@ -88,10 +88,26 @@ async function main() {
   // Refusals: anything the platform cannot honour or that would leave the per-socket protection.
   refused('not json', 'invalid:json');
   refused('[]', 'invalid:root');
-  refused(profile({ inbounds: [{ type: 'mixed', listen: '127.0.0.1', listen_port: 7890 }] }), // rejects: accept a listening inbound
-    'unsupported:inbounds[0].type');
-  refused(profile({ inbounds: [{ type: 'tun' }, { type: 'tun' }] }), 'unsupported:inbounds');
-  refused(profile({ inbounds: [{ type: 'tun', include_uid: [10000] }] }), 'unsupported:inbounds[0].include_uid'); // rejects: drop unsupported tun options silently
+  // Desktop / cross-platform fields are picked up by allowlist or ignored with explicit notes (never silently dropped).
+  {
+    const mixed = deriveSingBox(body(profile({ inbounds: [{ type: 'mixed', listen: '127.0.0.1', listen_port: 7890 }] })));
+    assert.equal(JSON.parse(mixed.config).inbounds.length, 1);
+    assert.equal(JSON.parse(mixed.config).inbounds[0].type, 'tun');
+    assert.ok(mixed.notes.includes('ignored:inbounds[0].non_tun')); // rejects: accept a listening inbound
+  }
+  {
+    const extraTun = deriveSingBox(body(profile({ inbounds: [{ type: 'tun' }, { type: 'tun' }] })));
+    assert.equal(JSON.parse(extraTun.config).inbounds.length, 1);
+    assert.ok(extraTun.notes.includes('ignored:inbounds[1].extra_tun'));
+  }
+  {
+    const uidTun = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', include_uid: [10000] }] })));
+    assert.ok(uidTun.notes.includes('ignored:inbounds[0].include_uid')); // rejects: drop unsupported tun options silently
+  }
+  {
+    const routeExcl = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', route_exclude_address: ['10.0.0.0/8'] }] })));
+    assert.ok(routeExcl.notes.includes('ignored:inbounds[0].route_exclude_address'));
+  }
   // App lists map to the platform's lists; both at once, empty or malformed names are refused.
   refused(profile({ inbounds: [{ type: 'tun', include_package: ['com.example.a'], exclude_package: ['com.example.b'] }] }), // rejects: both app lists accepted
     'unsupported:inbounds[0].include_package+exclude_package');
@@ -102,8 +118,6 @@ async function main() {
     'invalid:inbounds[0].include_package[0]');
   refused(profile({ inbounds: [{ type: 'tun', exclude_package: Array.from({ length: 257 }, (_, i) => `com.example.a${i}`) }] }),
     'invalid:inbounds[0].exclude_package');
-  refused(profile({ inbounds: [{ type: 'tun', route_exclude_address: ['10.0.0.0/8'] }] }),
-    'unsupported:inbounds[0].route_exclude_address');
   refused(profile({ inbounds: [{ type: 'tun', tag: '' }] }), 'invalid:inbounds[0].tag');
   refused(profile({ dns: undefined }), 'missing:dns.servers');
   refused(profile({ dns: { servers: [] } }), 'missing:dns.servers');
@@ -117,8 +131,11 @@ async function main() {
     'unsupported:outbounds[0].inet4_bind_address');
   refused(profile({ outbounds: ['direct'] }), 'invalid:outbounds[0]');
   // B1 (review of 426ac2d): binding options are refused wherever a dialer is built, at any depth.
-  refused(profile({ ntp: { enabled: true, server: 'time.example', bind_interface: 'wlan0' } }),
-    'unsupported:ntp.bind_interface');
+  {
+    const ntp = deriveSingBox(body(profile({ ntp: { enabled: true, server: 'time.example', bind_interface: 'wlan0' } })));
+    assert.equal(JSON.parse(ntp.config).ntp, undefined);
+    assert.ok(ntp.notes.includes('ignored:ntp'));
+  }
   refused(profile({ route: { rules: [{ ip_cidr: ['192.0.2.0/24'], action: 'direct', inet4_bind_address: '0.0.0.0' }] } }),
     'unsupported:route.rules[0].inet4_bind_address');
   refused(profile({ route: { rules: [{ type: 'logical', mode: 'or', rules: [{ port: [443] }],
@@ -133,12 +150,30 @@ async function main() {
   refused(profile({ route: { default_mark: 1 } }), 'unsupported:route.default_mark');
   refused(profile({ route: { auto_detect_interface: false } }), 'unsupported:route.auto_detect_interface');
   refused(profile({ route: { rules: {} } }), 'invalid:route.rules');
-  refused(profile({ experimental: { clash_api: { external_controller: '127.0.0.1:9090' } } }),
-    'unsupported:experimental.clash_api');
-  refused(profile({ experimental: { cache_file: { enabled: true, path: 'cache.db' } } }),
-    'unsupported:experimental.cache_file.path');
-  refused(profile({ log: { output: 'box.log' } }), 'unsupported:log.output');
-  refused(profile({ services: [] }), 'unsupported:services');
+  {
+    const clash = deriveSingBox(body(profile({
+      experimental: { clash_api: { external_controller: '127.0.0.1:9090', secret: 'abc', default_mode: 'global' } }
+    })));
+    const clashCfg = JSON.parse(clash.config).experimental.clash_api;
+    assert.deepEqual(clashCfg, { default_mode: 'global' }); // rejects: clash_api external_controller leaked to core
+    assert.ok(clash.notes.includes('ignored:experimental.clash_api.external_controller'));
+    assert.ok(clash.notes.includes('ignored:experimental.clash_api.secret'));
+  }
+  {
+    const cache = deriveSingBox(body(profile({ experimental: { cache_file: { enabled: true, path: 'cache.db' } } })));
+    assert.deepEqual(JSON.parse(cache.config).experimental.cache_file, { enabled: true });
+    assert.ok(cache.notes.includes('ignored:experimental.cache_file.path'));
+  }
+  {
+    const logOut = deriveSingBox(body(profile({ log: { level: 'info', output: 'box.log' } })));
+    assert.deepEqual(JSON.parse(logOut.config).log, { level: 'info' });
+    assert.ok(logOut.notes.includes('ignored:log.output'));
+  }
+  {
+    const svc = deriveSingBox(body(profile({ services: [] })));
+    assert.equal(JSON.parse(svc.config).services, undefined); // rejects: top-level services leaked to core
+    assert.ok(svc.notes.includes('ignored:services'));
+  }
   // N1: a bare 'path' is a file only for rule sets, geoip/geosite and hosts DNS servers; transport and DoH
   // paths are URL paths and pass through.
   {
@@ -158,8 +193,13 @@ async function main() {
     'unsupported_path:$.route.rule_set[0].path');
   refused(profile({ route: { rule_set: [{ type: 'local', tag: 'x', path: 'rules/../../x.srs' }] } }),
     'unsupported_path:$.route.rule_set[0].path');
-  refused(profile({ certificate: { certificate_path: ['ca.pem', '/etc/ca.pem'] } }),
-    'unsupported_path:$.certificate.certificate_path[1]');
+  {
+    const cert = deriveSingBox(body(profile({ certificate: { certificate_path: ['ca.pem', '/etc/ca.pem'] } })));
+    assert.equal(JSON.parse(cert.config).certificate, undefined);
+    assert.ok(cert.notes.includes('ignored:certificate'));
+  }
+  refused(profile({ outbounds: [{ ...outbound, tls: { enabled: true, certificate_path: ['ca.pem', '/etc/ca.pem'] } }] }),
+    'unsupported_path:$.outbounds[0].tls.certificate_path[1]');
   refused(profile({ outbounds: [{ ...outbound, tls: { enabled: true, certificate_path: '~/ca.pem' } }] }),
     'unsupported_path:$.outbounds[0].tls.certificate_path');
   refused(profile({ route: { geoip: { path: '/data/geoip.db' } } }), 'unsupported_path:$.route.geoip.path');
@@ -274,9 +314,9 @@ async function main() {
     assert.equal(f.preparation.failureReason(), '');
   }
   {
-    const f = preparationFixture(body(profile({ inbounds: [{ type: 'socks' }] })));
+    const f = preparationFixture(body(profile({ outbounds: [{ ...outbound, bind_interface: 'wlan0' }] })));
     await assert.rejects(f.preparation.prepare(ref, live), DerivationError);
-    assert.equal(f.preparation.failureReason(), 'profile_unsupported:inbounds.0.type');
+    assert.equal(f.preparation.failureReason(), 'profile_unsupported:outbounds.0.bind_interface');
     assert.deepEqual(f.calls, [`read:${ref}`]);
   }
   {
@@ -315,27 +355,55 @@ async function main() {
     await assert.rejects(prepared.core.start(5, live, { protect: async () => {} }), /core/);
     assert.equal(f.preparation.failureReason(), 'core_start_failed');
   }
-  // N2: unknown user keys in refused sections never echo into diagnostic codes.
-  refused(profile({ inbounds: [{ type: 'tun', my_custom_secret_key: 1 }] }), 'unsupported:inbounds[0].unknown_field'); // rejects: unknown tun key echoed in diagnostic
-  refused(profile({ experimental: { my_custom_secret_key: {} } }), 'unsupported:experimental.unknown_field'); // rejects: unknown experimental key echoed in diagnostic
-  refused(profile({ experimental: { cache_file: { enabled: true, my_custom_secret_key: 1 } } }),
-    'unsupported:experimental.cache_file.unknown_field');
-  refused(profile({ log: { level: 'info', my_custom_secret_key: true } }), 'unsupported:log.unknown_field');
-  assert.equal(checkProfile(body(profile({ inbounds: [{ type: 'tun', secret_token_key: 1 }] }))).code,
-    'unsupported:inbounds[0].unknown_field');
+  // N2: unknown user keys in allowlisted sections never echo into notes or config.
+  {
+    const d1 = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', my_custom_secret_key: 1 }] })));
+    assert.ok(d1.notes.includes('ignored:inbounds[0].unknown_field')); // rejects: unknown tun key echoed in diagnostic
+    assert.ok(!d1.notes.some(n => n.includes('my_custom_secret_key')));
+    const d2 = deriveSingBox(body(profile({ experimental: { my_custom_secret_key: {} } })));
+    assert.ok(d2.notes.includes('ignored:experimental.unknown_field')); // rejects: unknown experimental key echoed in diagnostic
+    assert.ok(!d2.notes.some(n => n.includes('my_custom_secret_key')));
+    const d3 = deriveSingBox(body(profile({ experimental: { cache_file: { enabled: true, my_custom_secret_key: 1 } } })));
+    assert.ok(d3.notes.includes('ignored:experimental.cache_file.unknown_field'));
+    assert.ok(!d3.notes.some(n => n.includes('my_custom_secret_key')));
+    const d4 = deriveSingBox(body(profile({ log: { level: 'info', my_custom_secret_key: true } })));
+    assert.ok(d4.notes.includes('ignored:log.unknown_field'));
+    assert.ok(!d4.notes.some(n => n.includes('my_custom_secret_key')));
+    const c1 = checkProfile(body(profile({ inbounds: [{ type: 'tun', secret_token_key: 1 }] })));
+    assert.equal(c1.ok, true);
+    assert.ok(c1.notes.includes('ignored:inbounds[0].unknown_field'));
+    assert.ok(!c1.notes.some(n => n.includes('secret_token_key')));
+  }
   // B2: checkPaths and checkDial never echo arbitrary user/response keys into diagnostics.
-  refused(profile({ secret_token_path: '/etc/passwd' }), 'unsupported_path:$.unknown_path'); // rejects: unknown path leaf key echoed in diagnostic
-  refused(profile({ 'Authorization-SECRET': { certificate_path: '/etc/ca.pem' } }), // rejects: unknown structural key echoed in diagnostic
-    'unsupported_path:$.unknown_field.certificate_path');
+  refused(profile({ outbounds: [{ ...outbound, secret_token_path: '/etc/passwd' }] }), // rejects: unknown path leaf key echoed in diagnostic
+    'unsupported_path:$.outbounds[0].unknown_path');
+  refused(profile({ outbounds: [{ ...outbound, 'Authorization-SECRET': { certificate_path: '/etc/ca.pem' } }] }), // rejects: unknown structural key echoed in diagnostic
+    'unsupported_path:$.outbounds[0].unknown_field.certificate_path');
   refused(profile({ outbounds: [{ ...outbound, transport: { headers: { 'X-Secret': { output: '/tmp/x' } } } }] }),
     'unsupported_path:$.outbounds[0].transport.headers.unknown_field.output');
-  refused(profile({ secret_token_key: { bind_interface: 'wlan0' } }), 'unsupported:unknown_field.bind_interface');
+  refused(profile({ outbounds: [{ ...outbound, secret_token_key: { bind_interface: 'wlan0' } }] }),
+    'unsupported:outbounds[0].unknown_field.bind_interface');
   {
-    const checked = checkProfile(body(profile({ secret_token_path: '/etc/passwd' })));
+    const checked = checkProfile(body(profile({ outbounds: [{ ...outbound, secret_token_path: '/etc/passwd' }] })));
     assert.equal(checked.ok, false);
-    assert.equal(checked.code, 'unsupported_path:$.unknown_path');
+    assert.equal(checked.code, 'unsupported_path:$.outbounds[0].unknown_path');
     assert.ok(!checked.code.includes('secret_token_path'));
   }
+  {
+    const topSecret = deriveSingBox(body(profile({ secret_top_level_key: { bind_interface: 'wlan0' } })));
+    assert.equal(JSON.parse(topSecret.config).secret_top_level_key, undefined);
+    assert.ok(topSecret.notes.includes('ignored:unknown_field'));
+    assert.ok(!topSecret.notes.some(n => n.includes('secret_top_level_key')));
+  }
+  {
+    const hc = deriveSingBox(body(profile({ http_clients: [{ tag: 'default' }] })));
+    assert.deepEqual(JSON.parse(hc.config).http_clients, [{ tag: 'default' }]);
+    assert.equal(hc.notes.filter(n => n.startsWith('ignored:')).length, 0);
+  }
+  refused(profile({ http_clients: [{ tag: 'default', bind_interface: 'wlan0' }] }), 'unsupported:http_clients[0].bind_interface');
+  refused(profile({ http_clients: [{ tag: 'default', tls: { certificate_path: '/etc/ca.pem' } }] }),
+    'unsupported_path:$.http_clients[0].tls.certificate_path');
+  refused(profile({ http_clients: ['bad'] }), 'invalid:http_clients[0]');
 
   // M3-003: Routing modes (rule/global/direct) & DNS strategy derivation + capability analysis.
   {

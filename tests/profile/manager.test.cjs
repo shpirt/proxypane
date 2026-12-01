@@ -372,6 +372,34 @@ async function main() {
     assert.equal(await ctxRef.manager.selectedId(), initial.meta.id);
   }
 
+  // 8. Async ProfileChecker (e.g. native PpBoxCheckConfig) is awaited on import and rejection
+  {
+    const files = new MemoryFiles();
+    const keys = new Keystore();
+    const box = new SecretBox(keys, aead, textCodec);
+    const store = new ProfileStore(files, box, textCodec, () => ++clockNow, aead.random);
+    const dl = new SubscriptionDownloader({ async get() { return { statusCode: 200, location: '', body: new Uint8Array(0) }; } });
+    const manager = new ProfileManager({
+      store,
+      coreIds: ['sing-box'],
+      family: 'sing-box',
+      dialect: 'sing-box-json',
+      maxConfigBytes: 1024 * 1024,
+      check: async (body) => {
+        await Promise.resolve();
+        return body === 'good'
+          ? { ok: true, code: '', notes: ['ignored:services'] }
+          : { ok: false, code: 'core_check:invalid_config', notes: [] };
+      },
+      downloader: dl,
+      isVpnActive: () => false
+    });
+    const okRes = await manager.importFile('AsyncOk', 'good', true);
+    assert.deepEqual(okRes.notes, ['ignored:services']);
+    const asyncBad = await expectActionError(manager.importFile('AsyncBad', 'bad', false), 'invalid_profile');
+    assert.equal(asyncBad.detailCode, 'core_check:invalid_config');
+  }
+
   console.log('PASS: profile manager, subscription downloader and rollback fault tests');
 }
 
