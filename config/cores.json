@@ -26,7 +26,7 @@
         ],
         "library": "libppsingbox.so",
         "header": "libppsingbox.h",
-        "abi": "pp-box-3",
+        "abi": "pp-box-4",
         "abiDeclarations": [
           "typedef int32_t (*pp_box_protect_fn)(int32_t fd);",
           "typedef void (*pp_box_log_fn)(int32_t level, const char *message);",
@@ -40,9 +40,10 @@
           "extern int32_t PpBoxCheckConfig(char* config, char* workDir, char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxGetMode(char* outBuf, int32_t outLen, char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxSetMode(char* mode, char* errBuf, int32_t errLen);",
-          "extern int32_t PpBoxResetNetwork(char* errBuf, int32_t errLen);"
+          "extern int32_t PpBoxResetNetwork(char* errBuf, int32_t errLen);",
+          "extern int32_t PpBoxSetLocalDns(char* serversJson, char* errBuf, int32_t errLen);"
         ],
-        "artifactSha256": "55159b67a6c2a02b74489c33ec6e1bf63d004b93ef872e6199377685b7623f1a",
+        "artifactSha256": "fc27cfdb8dd6679c00f1e39f30e9c5ac31508bf11861319d0aeb9f18f47a5159",
         "goModule": "github.com/sagernet/sing-box"
       },
       "license": "GPL-3.0-or-later"

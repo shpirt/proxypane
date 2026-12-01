@@ -560,8 +560,10 @@ async function main() {
     let currentMode = 'rule';
     const setModeCalls = [];
     let netCallback = null;
+    let dnsCallback = null;
     let netStopped = 0;
     let resetCalls = 0;
+    const setLocalDnsCalls = [];
     const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 200, flushMs: 50 }, () => {}, {
       trafficIntervalMs: 1000,
       networkResetDebounceMs: 15,
@@ -576,9 +578,11 @@ async function main() {
         }
       },
       network: {
-        start(cb) { netCallback = cb; },
-        stop() { netStopped++; netCallback = null; }
+        start(cb, onDns) { netCallback = cb; dnsCallback = onDns; },
+        stop() { netStopped++; netCallback = null; dnsCallback = null; },
+        snapshotDns() { return ['223.5.5.5']; }
       },
+      async setLocalDns(servers) { setLocalDnsCalls.push(servers); },
       async resetNetwork() { resetCalls++; }
     });
     host.open();
@@ -614,12 +618,15 @@ async function main() {
     assert.ok(setModeReply && setModeReply.response.ok);
     assert.equal(currentMode, 'direct');
 
-    // Burst network change callbacks coalesce into one debounced resetNetwork call.
+    // Burst network change callbacks coalesce into one debounced resetNetwork call; onDnsChange pushes DNS list.
+    assert.deepEqual(setLocalDnsCalls, [['223.5.5.5']]);
+    dnsCallback(['119.29.29.29']);
     netCallback();
     netCallback();
     netCallback();
     await sleep(40);
     assert.equal(resetCalls, 1);
+    assert.deepEqual(setLocalDnsCalls, [['223.5.5.5'], ['119.29.29.29']]);
 
     endpoint.autoClose = false;
     endpoint.frame(1, request(7, 'stop'));

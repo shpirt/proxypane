@@ -78,11 +78,15 @@ async function main() {
     assert.deepEqual(twice.plan.apps.bundles, ['com.example.a']);
     assert.deepEqual(deriveSingBox(body(profile())).plan.apps, { mode: 'all', bundles: [] });
   }
-  // local DNS sends local-zone names to an unprotected, interface-bound mDNS transport (review B1 of
-  // ae84186): refused. Untyped or 'legacy' servers are the removed legacy format: refused at import.
-  for (const server of [{ type: 'local', tag: 'l' }, { address: 'local', tag: 'l' }, { type: 'legacy', address: '1.1.1.1' },
-    { server: '1.1.1.1' }, { type: '', server: '1.1.1.1' }]) {
-    refused(profile({ dns: { servers: [{ type: 'udp', server: '223.5.5.5' }, server] } }), 'unsupported:dns.servers[1].type'); // rejects: accept interface-bound resolvers | legacy DNS servers accepted | local DNS accepted
+  // type="local" is served via harmonyLocalTransport (pp-box-4) over protected sockets using physical DNS servers.
+  {
+    const localDns = deriveSingBox(body(profile({ dns: { servers: [{ type: 'local', tag: 'local-dns' }] } })));
+    assert.equal(JSON.parse(localDns.config).dns.servers[0].type, 'local');
+  }
+  // dhcp/mdns query through named interfaces without per-socket protection; untyped or 'legacy' servers are refused.
+  for (const server of [{ type: 'dhcp', tag: 'd' }, { type: 'mdns', tag: 'm' }, { address: 'local', tag: 'l' },
+    { type: 'legacy', address: '1.1.1.1' }, { server: '1.1.1.1' }, { type: '', server: '1.1.1.1' }]) {
+    refused(profile({ dns: { servers: [{ type: 'udp', server: '223.5.5.5' }, server] } }), 'unsupported:dns.servers[1].type'); // rejects: accept interface-bound resolvers | legacy DNS servers accepted | mdns DNS accepted
   }
   {
     const minimal = deriveSingBox(body({ dns: { servers: [{ type: 'https', server: '1.1.1.1' }] } }));

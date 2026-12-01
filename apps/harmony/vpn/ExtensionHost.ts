@@ -63,8 +63,9 @@ export interface RuntimeModeControl {
 }
 
 export interface NetworkMonitor {
-  start(onNetworkChange: () => void): void;
+  start(onNetworkChange: () => void, onDnsChange?: (servers: string[]) => void): void;
   stop(): void;
+  snapshotDns?(): string[];
 }
 
 export interface HostPorts {
@@ -74,6 +75,7 @@ export interface HostPorts {
   mode?: RuntimeModeControl;
   network?: NetworkMonitor;
   resetNetwork?: () => Promise<void>;
+  setLocalDns?: (servers: string[]) => Promise<void>;
   trafficIntervalMs?: number;
   networkResetDebounceMs?: number;
   clock?: () => number;
@@ -517,6 +519,10 @@ export class ExtensionHost {
           this.session.setObserver(() => this.onSessionStateChange());
         }
       }
+      if (this.ports.setLocalDns !== undefined && this.ports.network?.snapshotDns !== undefined) {
+        const initialDns = this.ports.network.snapshotDns();
+        this.ports.setLocalDns(initialDns).catch(() => {});
+      }
       this.session.start(op, profileRef, policy);
       if (this.startPolicy === undefined) {
         this.startPolicy = policy;
@@ -580,9 +586,23 @@ export class ExtensionHost {
           this.ports.mode.setMode(this.startPolicy.routingMode).catch(() => {});
         }
         if (this.ports.network !== undefined) {
-          this.ports.network.start((): void => {
-            this.scheduleNetworkReset();
-          });
+          this.ports.network.start(
+            (): void => {
+              this.scheduleNetworkReset();
+            },
+            (servers: string[]): void => {
+              if (this.ports.setLocalDns !== undefined) {
+                this.ports.setLocalDns(servers)
+                  .then((): void => {
+                    this.log(`local dns updated count=${servers.length}`);
+                  })
+                  .catch((): void => {
+                    this.log('local dns update failed');
+                  });
+              }
+              this.scheduleNetworkReset();
+            }
+          );
         }
       }
     } else {

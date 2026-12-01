@@ -277,10 +277,13 @@ const scenarios = {
 
   async 'runtime-groups-select-probe'() {
     const info = JSON.parse(bridge.coreInfo());
-    assert.equal(info.abi, 'pp-box-3');
+    assert.equal(info.abi, 'pp-box-4');
     // Offline checkConfig works before start and never latches the process on failure.
     await bridge.checkConfig('{"ok":true}', WORK_DIR);
     await assert.rejects(bridge.checkConfig('{"__fake_bad_config__":true}', WORK_DIR), refused('invalid_config'));
+    await bridge.sessionSetLocalDns('["223.5.5.5"]');
+    await assert.rejects(bridge.sessionSetLocalDns('not-json'), refused('invalid_argument'));
+    assert.throws(() => bridge.sessionSetLocalDns(''), refused('invalid_argument'));
     assert.equal(snapshot().latched, false);
 
     // Before start: runtime controls fail with not_running without latching the process.

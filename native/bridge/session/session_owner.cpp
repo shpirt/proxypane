@@ -392,4 +392,15 @@ SessionOwner::Result SessionOwner::ResetNetwork()
     }
     return {true, "", ""};
 }
+
+SessionOwner::Result SessionOwner::SetLocalDns(const std::string &serversJson)
+{
+    std::string error;
+    if (!PpCoreSetLocalDns(serversJson, error)) {
+        std::string sanitized = SanitizeLogText(error.c_str());
+        if (sanitized.size() > 256) sanitized.resize(256);
+        return {false, "invalid_argument", sanitized};
+    }
+    return {true, "", ""};
+}
 } // namespace proxypane

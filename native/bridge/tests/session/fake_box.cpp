@@ -32,7 +32,7 @@ struct Fake {
     std::string selectedNode = "direct-a";
     std::string clashMode = "Rule";
     int starts = 0, closes = 0, setCallbacks = 0, lastTunFd = -1, networkResets = 0;
-    std::string lastConfig, lastWorkDir, startDialResults;
+    std::string lastConfig, lastWorkDir, startDialResults, lastLocalDns;
     uint32_t nextDial = 0;
     std::map<uint32_t, int32_t> dials; // INT32_MIN while the dial still waits.
 };
@@ -253,6 +253,17 @@ int32_t PpBoxResetNetwork(char *errBuf, int32_t errLen)
     std::lock_guard<std::mutex> lock(s.mutex);
     if (!s.running || s.uncertain) return Fail(errBuf, errLen, "not_running");
     ++s.networkResets;
+    return 0;
+}
+
+int32_t PpBoxSetLocalDns(char *serversJson, char *errBuf, int32_t errLen)
+{
+    if (serversJson == nullptr || serversJson[0] != '[') {
+        return Fail(errBuf, errLen, "decode local dns");
+    }
+    auto &s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.lastLocalDns = serversJson;
     return 0;
 }
 
