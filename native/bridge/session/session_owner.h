@@ -83,6 +83,7 @@ public:
     JsonResult GetMode();
     Result SetMode(const std::string &mode);
     Result ResetNetwork();
+    Result SetLocalDns(const std::string &serversJson);
 
 private:
     SessionOwner() = default;

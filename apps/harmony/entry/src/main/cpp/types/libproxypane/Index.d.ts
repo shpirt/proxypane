@@ -43,3 +43,5 @@ export const sessionGetMode: () => Promise<string>;
 export const sessionSetMode: (mode: string) => Promise<void>;
 /** Resets core network connections and DNS/transport pools after interface changes. */
 export const sessionResetNetwork: () => Promise<void>;
+/** Updates the physical network DNS server IP list for type="local" DNS transport. */
+export const sessionSetLocalDns: (serversJson: string) => Promise<void>;

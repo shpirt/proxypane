@@ -48,6 +48,7 @@ export interface NativeModeBinding {
   sessionGetMode(): Promise<string>;
   sessionSetMode(mode: string): Promise<void>;
   sessionResetNetwork(): Promise<void>;
+  sessionSetLocalDns(serversJson: string): Promise<void>;
 }
 
 /** The profile store's Extension entry: one immutable revision and its core working directory. */
@@ -188,6 +189,11 @@ class ProductionSessions implements SessionFactory {
 export function openExtensionHost(input: AssemblyInput): ExtensionHost {
   const epoch = util.generateRandomUUID(true).toLowerCase();
   const endpoint = new NativeEndpoint(`${input.context.filesDir}/${CONTROL_SOCKET}`, input.control);
+  const monitor = input.mode !== undefined ? new HarmonyNetworkMonitor() : undefined;
+  if (input.mode !== undefined && monitor !== undefined) {
+    const initialDns = monitor.snapshotDns();
+    input.mode.sessionSetLocalDns(JSON.stringify(initialDns)).catch(() => {});
+  }
   const host = new ExtensionHost(endpoint, new ProductionSessions(input),
     new HarmonyExtensionExit(input.bundleName, input.abilityName),
     { epoch: epoch, revision: input.revision, idleMs: IDLE_MS, flushMs: FLUSH_MS },
@@ -199,8 +205,10 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
       logs: new NativeLogSource(input.logs),
       nodes: input.nodes !== undefined ? new NativeRuntimeNodeControl(input.nodes) : undefined,
       mode: input.mode !== undefined ? new NativeRuntimeModeControl(input.mode) : undefined,
-      network: input.mode !== undefined ? new HarmonyNetworkMonitor() : undefined,
-      resetNetwork: input.mode !== undefined ? (): Promise<void> => input.mode!.sessionResetNetwork() : undefined
+      network: monitor,
+      resetNetwork: input.mode !== undefined ? (): Promise<void> => input.mode!.sessionResetNetwork() : undefined,
+      setLocalDns: input.mode !== undefined ?
+        (servers: string[]): Promise<void> => input.mode!.sessionSetLocalDns(JSON.stringify(servers)) : undefined
     });
   host.open();
   hilog.info(DOMAIN, TAG, 'control endpoint open pid=%{public}d', process.pid);

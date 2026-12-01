@@ -34,12 +34,10 @@ const DIAL_REFUSED = ['bind_interface', 'inet4_bind_address', 'inet6_bind_addres
   'protect_path'];
 // Route options owned by the platform.
 const ROUTE_REFUSED = ['default_interface', 'default_mark', 'override_android_vpn'];
-// DNS server types not supported: dhcp and mdns query through a named interface, and so does local
-// for local-zone names: the pinned core hands `*.local` and link-local reverse names to a raw mDNS
-// transport whose sockets are only bound to each interface, never protected
-// (dns/transport/local/local.go ExchangeAsync, dns/transport/mdns). Its other queries would use the
-// protected dialer, but the server type cannot be accepted for some names only.
-const DNS_REFUSED = ['local', 'dhcp', 'mdns'];
+// DNS server types not supported: dhcp and mdns query through a named interface without
+// per-socket protection. type="local" is supported via harmonyLocalTransport (pp-box-4) over
+// protected sockets using physical network DNS servers injected by HarmonyNetworkMonitor.
+const DNS_REFUSED = ['dhcp', 'mdns'];
 // Tun app lists map to the platform's VpnConfig lists; values are HarmonyOS bundle names.
 const APP_LISTS = ['include_package', 'exclude_package'];
 const CACHE_FILE_ALLOWED = ['enabled', 'store_fakeip', 'store_rdrc', 'rdrc_timeout', 'store_dns'];

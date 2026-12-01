@@ -54,6 +54,10 @@ export class BridgeSession implements NativeSessionBinding, NativeLogBinding, Na
   sessionResetNetwork(): Promise<void> {
     return bridge.sessionResetNetwork();
   }
+
+  sessionSetLocalDns(serversJson: string): Promise<void> {
+    return bridge.sessionSetLocalDns(serversJson);
+  }
 }
 
 /** libproxypane.so's control server functions (native/bridge/control). */

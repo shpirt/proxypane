@@ -27,6 +27,7 @@ import "C"
 
 import (
 	"context"
+	"encoding/binary"
 	stdjson "encoding/json"
 	"errors"
 	"io"
@@ -40,9 +41,13 @@ import (
 	"time"
 	"unsafe"
 
+	mDNS "github.com/miekg/dns"
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/urltest"
+	constant "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing-box/experimental/clashmode"
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/log"
@@ -53,15 +58,18 @@ import (
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/common/logger"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/common/x/list"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/filemanager"
 	"golang.org/x/sys/unix"
 )
 
-// pp-box-3 ABI: one sing-box instance per process, started and closed from
+// pp-box-4 ABI: one sing-box instance per process, started and closed from
 // a Native worker thread, plus offline config validation, runtime group
-// listing, selection, probing, clash_mode switching, and network reset.
+// listing, selection, probing, clash_mode switching, network reset, and
+// protected HarmonyOS physical local DNS transport.
 
 const (
 	metricProtectCalls = iota
@@ -218,8 +226,7 @@ func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char
 	}
 	directory := C.GoString(workDir)
 	platform := &platformInterface{tunFd: int(tunFd)}
-	ctx := filemanager.WithDefault(context.Background(), directory, directory, os.Getuid(), os.Getgid())
-	ctx = include.Context(ctx)
+	ctx := harmonyContext(directory)
 	ctx = service.ContextWith[adapter.PlatformInterface](ctx, platform)
 	history := urltest.NewHistoryStorage()
 	ctx = service.ContextWithPtr(ctx, history)
@@ -623,8 +630,7 @@ func PpBoxCheckConfig(config *C.char, workDir *C.char, errBuf *C.char, errLen C.
 		writeError(errBuf, errLen, E.New("invalid_argument"))
 		return -1
 	}
-	ctx := filemanager.WithDefault(context.Background(), dir, dir, os.Getuid(), os.Getgid())
-	ctx = include.Context(ctx)
+	ctx := harmonyContext(dir)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ctx = service.ContextWith[adapter.PlatformInterface](ctx, &checkPlatformInterface{})
@@ -640,6 +646,216 @@ func PpBoxCheckConfig(config *C.char, workDir *C.char, errBuf *C.char, errLen C.
 	}
 	_ = created.Close()
 	return 0
+}
+
+var (
+	localDNSServers atomic.Pointer[[]netip.AddrPort]
+	tunNetPrefix4   = netip.MustParsePrefix("172.19.0.0/30")
+	tunNetPrefix6   = netip.MustParsePrefix("fdfe:dcba:9876::/126")
+)
+
+func parseLocalDNSServers(raw string) ([]netip.AddrPort, error) {
+	if len(raw) > 2048 {
+		return nil, E.New("local_dns_too_large")
+	}
+	var items []string
+	if err := stdjson.Unmarshal([]byte(raw), &items); err != nil {
+		return nil, E.Cause(err, "decode local dns")
+	}
+	if len(items) > 16 {
+		return nil, E.New("local_dns_too_many")
+	}
+	seen := make(map[netip.AddrPort]struct{}, len(items))
+	out := make([]netip.AddrPort, 0, len(items))
+	for _, item := range items {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		var ap netip.AddrPort
+		if parsed, err := netip.ParseAddrPort(trimmed); err == nil {
+			ap = parsed
+		} else {
+			host := strings.TrimSuffix(strings.TrimPrefix(trimmed, "["), "]")
+			addr, addrErr := netip.ParseAddr(host)
+			if addrErr != nil {
+				continue
+			}
+			ap = netip.AddrPortFrom(addr, 53)
+		}
+		addr := ap.Addr().Unmap()
+		if !addr.IsValid() || addr.IsUnspecified() || addr.IsLoopback() || addr.IsMulticast() ||
+			tunNetPrefix4.Contains(addr) || tunNetPrefix6.Contains(addr) {
+			continue
+		}
+		normalized := netip.AddrPortFrom(addr, ap.Port())
+		if _, dup := seen[normalized]; dup {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		out = append(out, normalized)
+	}
+	return out, nil
+}
+
+//export PpBoxSetLocalDns
+func PpBoxSetLocalDns(serversJson *C.char, errBuf *C.char, errLen C.int32_t) C.int32_t {
+	if serversJson == nil {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	servers, err := parseLocalDNSServers(C.GoString(serversJson))
+	if err != nil {
+		writeError(errBuf, errLen, err)
+		return -1
+	}
+	localDNSServers.Store(&servers)
+	return 0
+}
+
+type harmonyLocalTransport struct {
+	dns.TransportAdapter
+	dialer N.Dialer
+}
+
+var (
+	_ adapter.DNSTransport                = (*harmonyLocalTransport)(nil)
+	_ adapter.DNSTransportWithEnvironment = (*harmonyLocalTransport)(nil)
+)
+
+func newHarmonyLocalTransport(ctx context.Context, _ log.ContextLogger, tag string, options option.LocalDNSServerOptions) (adapter.DNSTransport, error) {
+	transportDialer, err := dns.NewLocalDialer(ctx, options)
+	if err != nil {
+		return nil, err
+	}
+	return &harmonyLocalTransport{
+		TransportAdapter: dns.NewTransportAdapterWithLocalOptions(constant.DNSTypeLocal, tag, options),
+		dialer:           transportDialer,
+	}, nil
+}
+
+func (t *harmonyLocalTransport) Start(stage adapter.StartStage, _ *adapter.Scope) error {
+	if stage != adapter.StartStateStart {
+		return nil
+	}
+	return dialer.InitializeDetour(t.dialer)
+}
+
+func (t *harmonyLocalTransport) Reset() {}
+
+func (t *harmonyLocalTransport) Environment() []string {
+	servers := localDNSServers.Load()
+	if servers == nil || len(*servers) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(*servers))
+	for _, ap := range *servers {
+		out = append(out, ap.Addr().String())
+	}
+	return out
+}
+
+func (t *harmonyLocalTransport) exchangeServer(ctx context.Context, server netip.AddrPort, payload []byte, queryID uint16) (*mDNS.Msg, error) {
+	attemptCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	conn, err := t.dialer.DialContext(attemptCtx, N.NetworkUDP, M.SocksaddrFromNetIP(server))
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if deadline, ok := attemptCtx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	if _, err = conn.Write(payload); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 4096)
+	n, err := conn.Read(buf)
+	if err != nil {
+		return nil, err
+	}
+	var resp mDNS.Msg
+	if err = resp.Unpack(buf[:n]); err != nil {
+		return nil, err
+	}
+	if resp.Truncated {
+		tcpConn, tcpErr := t.dialer.DialContext(attemptCtx, N.NetworkTCP, M.SocksaddrFromNetIP(server))
+		if tcpErr == nil {
+			defer tcpConn.Close()
+			if deadline, ok := attemptCtx.Deadline(); ok {
+				_ = tcpConn.SetDeadline(deadline)
+			}
+			frame := make([]byte, 2+len(payload))
+			binary.BigEndian.PutUint16(frame[:2], uint16(len(payload)))
+			copy(frame[2:], payload)
+			if _, writeErr := tcpConn.Write(frame); writeErr == nil {
+				var lenBuf [2]byte
+				if _, readErr := io.ReadFull(tcpConn, lenBuf[:]); readErr == nil {
+					respLen := int(binary.BigEndian.Uint16(lenBuf[:]))
+					if respLen > 0 && respLen <= 65535 {
+						tcpBuf := make([]byte, respLen)
+						if _, bodyErr := io.ReadFull(tcpConn, tcpBuf); bodyErr == nil {
+							var tcpResp mDNS.Msg
+							if unpackErr := tcpResp.Unpack(tcpBuf); unpackErr == nil && tcpResp.Id == queryID {
+								return &tcpResp, nil
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if resp.Id != queryID {
+		return nil, E.New("local dns: mismatched response id")
+	}
+	return &resp, nil
+}
+
+func (t *harmonyLocalTransport) Exchange(ctx context.Context, message *mDNS.Msg) (*mDNS.Msg, error) {
+	servers := localDNSServers.Load()
+	if servers == nil || len(*servers) == 0 {
+		return nil, E.New("local dns: no physical network dns servers available")
+	}
+	payload, err := message.Copy().Pack()
+	if err != nil {
+		return nil, err
+	}
+	var lastErr error
+	for _, server := range *servers {
+		resp, exErr := t.exchangeServer(ctx, server, payload, message.Id)
+		if exErr == nil {
+			return resp, nil
+		}
+		lastErr = exErr
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	if lastErr == nil {
+		lastErr = E.New("local dns: exchange failed")
+	}
+	return nil, lastErr
+}
+
+func (t *harmonyLocalTransport) ExchangeAsync(ctx context.Context, message *mDNS.Msg, callback func(response *mDNS.Msg, err error)) {
+	go func() {
+		callback(t.Exchange(ctx, message))
+	}()
+}
+
+func harmonyContext(directory string) context.Context {
+	dnsRegistry := include.DNSTransportRegistry()
+	dns.RegisterTransport[option.LocalDNSServerOptions](dnsRegistry, constant.DNSTypeLocal, newHarmonyLocalTransport)
+	ctx := filemanager.WithDefault(context.Background(), directory, directory, os.Getuid(), os.Getgid())
+	return box.Context(
+		ctx,
+		include.InboundRegistry(),
+		include.OutboundRegistry(),
+		include.EndpointRegistry(),
+		dnsRegistry,
+		include.ServiceRegistry(),
+		include.CertificateProviderRegistry(),
+	)
 }
 
 type clashModeDTO struct {
