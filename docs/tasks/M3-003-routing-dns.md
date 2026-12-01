@@ -1,6 +1,6 @@
 # M3-003：路由模式（rule / global / direct）与 DNS 策略
 
-- 状态：in_progress（已完成契约、sing-box 派生、`ExtensionHost`/UI 受控重连切换、主机 9/9 严格 CI、74+15 项突变对照、正式 HAP/SBOM 构建与平板真机闭环验证；IPv6 与蜂窝网络环境下验证为 `NOT RUN`）
+- 状态：in_progress（已完成契约、sing-box 派生、`ExtensionHost`/UI 受控重连切换、主机 9/9 严格 CI、74+15 项突变对照、正式 HAP/SBOM 构建、平板 Wi-Fi/IPv4 及手机蜂窝 IPv6 下 `rule`/`global`/`direct` 与 `ipv6_only` 实测；经代理节点转发 IPv6 流量与 Wi-Fi↔蜂窝 20 轮切换为 `NOT RUN`）
 - 负责人：UI 与应用集成负责人
 - 依赖：M2-002、M3-001、M3-002
 - 关联：[项目章程 P02/P03](../project-charter.md#首版范围)、[架构 CoreAdapter 与策略约定](../architecture.md#coreadapter-行为约定-v1提案)、[路线图](../roadmap.md#首批任务)
@@ -26,7 +26,8 @@
 - [x] `deriveSingBox` 在 `global`/`direct` 下保留安全拒绝与 DNS 劫持规则、不伪造/猜测 `global` 代理出站、按需注入 `dns.strategy`，并通过 `derivation.test.cjs` 与 `tests/session/run_mutations.py` 74/74 突变拒绝（`PASS`）。
 - [x] 主机严格 CI（`PP_CI_STRICT=1 python3 scripts/ci.py`）9/9 通过、`tests/profile/run_mutations.py` 15/15 拒绝、正式 HAP 构建（67 包 SBOM）通过（`PASS`）。
 - [x] 平板真机走查（[平板证据](../evidence/2026-11-28-m3-003-routing-dns.md)）：`rule` + `ipv4_only`（`www.baidu.com` 200、`example.com` `reject` 阻断）-> 受控重启切至 `global`（`www.baidu.com` 经 `proxy-group -> block-out` 阻断）-> 受控重启切至 `direct`（`www.baidu.com` 200、`example.com` 仍被保留 `reject` 规则拦截）-> 断开清理（`vpn-tun` 消失、`:vpn` 退出、0 崩溃）-> 纯直连配置禁用 `global` 按钮全部 `PASS`。
-- [ ] IPv6 网络与蜂窝切网下的策略切换实测（`NOT RUN`，缺 IPv6 与蜂窝实验环境）。
+- [x] 手机蜂窝 IPv6 环境下策略切换与纯 IPv6 端点实测（[手机端证据](../evidence/2026-11-30-phone-m3-ipv6.md)）：纯 IPv4 Wi-Fi 下 `ipv6_only` 解析失败负对照通过；蜂窝 IPv6（`rmnet0`）下 `rule + ipv6_only`（`baidu.com` 200、`mirrors6.tuna.tsinghua.edu.cn` 命中 `block-out` 阻断、`example.com` `reject` 拦截）→ 受控切 `global`（`baidu.com` 阻断）→ 受控切 `direct`（`mirrors6.tuna.tsinghua.edu.cn` 与 `baidu.com` 均 200、`example.com` 仍被 `reject` 拦截）→ 断开清理全部 `PASS`。
+- [ ] 经代理节点（非 `direct-out`）承载 IPv6 流量与 Wi-Fi↔蜂窝 20 轮连续切换（`NOT RUN`）。
 
 ## 证据
 
@@ -37,6 +38,7 @@
 | 配置与订阅突变对照 | `python3 tests/profile/run_mutations.py --node <node> --tsc <tsc>` | `PASS` | 15/15 拒绝 |
 | 正式构建与单内核/SBOM 检查 | `python3 apps/harmony/build.py --core sing-box ...` | `PASS` | 67 包 SBOM；未签名 HAP SHA-256 `6201bab1990893cd17a7e4faae19ea1bf3698d34057db8abe6b66c231cc2a736` |
 | 平板真机走查 | 隔离签名副本（`f4ac89b9…`）装机操作 | `PASS`（限平板 Wi-Fi IPv4 场景） | [平板验证证据](../evidence/2026-11-28-m3-003-routing-dns.md)：未连接态策略更新、`rule`/`global`/`direct` 受控重连切换、安全规则保留、纯直连禁用 `global` 与断开清理全部通过，0 崩溃；IPv6 与蜂窝场景为 `NOT RUN` |
+| 手机蜂窝 IPv6 走查 | 隔离签名副本（`2d4e227b…`）USB 装机操作 | `PASS`（限蜂窝直连/阻断出站与 `ipv6_only` 场景） | [手机端证据](../evidence/2026-11-30-phone-m3-ipv6.md)：纯 IPv4 Wi-Fi 负对照及蜂窝 IPv6 下 `rule`/`global`/`direct` + `ipv6_only`、`mirrors6.tuna.tsinghua.edu.cn` 端到端 200 与安全规则保留全部通过；经代理节点 IPv6 为 `NOT RUN` |
 
 ## 阻塞与下一步
 

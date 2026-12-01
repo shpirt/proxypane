@@ -230,6 +230,15 @@ MUTATIONS = [
     ('slow publish not followed by cancel after disconnect', 'modules/contract/VpnNotification.ts',
      '    while (this.dirty && !this.disposed) {',
      '    for (let once = true; once && this.dirty && !this.disposed; once = false) {', 'ui_contract.test.cjs'),
+    ('diagnostic report leaks URL query or credentials', 'modules/contract/DiagnosticReport.ts',
+     "  clean = clean.replace(/([a-z][a-z0-9+.-]*:\\/\\/)[^\\s/@]+@/gi, '$1<redacted>@');\n  clean = clean.replace(/([a-z][a-z0-9+.-]*:\\/\\/[^\\s?#]+)[?#][^\\s]*/gi, '$1?<redacted>');",
+     '', 'ui_contract.test.cjs'),
+    ('diagnostic report leaks key-value secrets', 'modules/contract/DiagnosticReport.ts',
+     "  clean = clean.replace(\n    /(\\b(?:token|password|passwd|secret|apikey|api_key|authorization|auth|uuid|key)\\s*[:=]\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s,;\\]})]+)/gi,\n    '$1<redacted>'\n  );",
+     '', 'ui_contract.test.cjs'),
+    ('diagnostic report unbounded log lines', 'modules/contract/DiagnosticReport.ts',
+     '  const tail = input.logs.slice(-MAX_DIAGNOSTIC_LOG_LINES);',
+     '  const tail = input.logs;', 'ui_contract.test.cjs'),
 ]
 
 

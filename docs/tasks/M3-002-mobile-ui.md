@@ -1,6 +1,6 @@
 # M3-002：连接、节点与运行状态手机界面
 
-- 状态：in_progress（已完成 Slice 1、Slice 2 运行时节点/测速与 Slice 3 系统通知契约/NotificationKit 适配/深浅色语义主题/无障碍与大字号换行优化及主机全量构建校验；系统通知真机与手机真机截图验收为 `NOT RUN`）
+- 状态：in_progress（已完成 Slice 1–4 全部主机/构建校验及手机端浅色四页签、脱敏诊断复制、关于页与系统通知真机验收；剩余深色模式视觉对比与强杀后重开通知清理复测为 `NOT RUN`）
 - 负责人：UI 与应用集成负责人
 - 依赖：M2-001、M2-002、M3-001
 - 关联：[项目章程 P02/P03/P05](../project-charter.md#首版范围)、[架构 CoreAdapter 与状态机](../architecture.md#coreadapter-行为约定-v1提案)、[路线图](../roadmap.md#首批任务)
@@ -23,6 +23,9 @@
   - 平台无关通知契约与串行控制器（`modules/contract/VpnNotification.ts`）：提供 `projectVpnNotification`（对 `coreId` 脱敏且仅覆盖活动会话状态）、`VpnNotificationController`（串行化 `publish`/`cancel` 队列防止慢发布与断开竞态、启动 `reconcileStartup` 清理残留通知、权限门控与去重）。
   - HarmonyOS API 26 通知适配（`apps/harmony/entry/src/main/ets/notification/HarmonyNotificationPort.ets`）：封装 `notificationManager` 权限查询/引导/设置页、`SlotType.SERVICE_INFORMATION` 发布、`wantAgent` 回到 `EntryAbility`（不自动重连）及 `cancel` 幂等处理（忽略 `1600007`）；不添加不支持的 `isOngoing`/`isUnremovable` 或多余权限。
   - 深浅色语义配色与无障碍/大字号适配（`apps/harmony/entry/src/main/resources/{base,dark}/element/color.json`、`Index.ets`）：替换全部硬编码颜色为 `$r('app.color.*')` 语义资源，补充按钮/开关 `accessibilityText`，并将 DNS 策略与配置操作行改为 `Flex({ wrap: FlexWrap.Wrap })`，在连接卡片新增独立的系统通知状态行与授权引导按钮。
+- Slice 4（本轮交付 UI 产品化收口、脱敏诊断报告复制与关于/隐私/许可卡片；真机复测仍为 `NOT RUN`）：
+  - 脱敏诊断报告契约（`modules/contract/DiagnosticReport.ts`）：提供 `sanitizeDiagnosticText` 与 `buildDiagnosticReport`，剥离控制字符、URL 凭据/查询串/片段及常见键值对凭据，限制最近 40 条日志与 8192 字符上限，不导出配置名称或节点凭据。
+  - UI 产品化与关于页（`apps/harmony/entry/src/main/ets/control/ControlRevision.ets`、`Index.ets`）：统一四页签中文操作文案与错误提示（保留全部控件测试 ID），默认折叠 M2 调试用的 `高级连通性诊断`（HTTP 探针），在「日志与关于」页签新增 `复制诊断`（写入系统剪贴板）及「关于、隐私与开源许可」卡片（应用版本、内核版本、无官方关联声明、本地加密存储与无系统级 kill switch 边界、GPL-3.0-or-later 与 SBOM 说明）。
 
 ## 验收
 
@@ -31,8 +34,10 @@
 - [x] `pp-box-2` 可复现构建、C++/N-API 桥接、控制协议 v2、`ExtensionHost` 与 `ControlSessionClient` 节点组/选节点/测速通过主机严格 CI（9/9）、`tests/session/run_mutations.py`（68/68）、`tests/profile/run_mutations.py`（15/15）与正式 HAP 打包检查（67 包 SBOM）。
 - [x] 平板四页签及 `pp-box-2` 运行时节点控制真机走查（[Slice 1 平板证据](../evidence/2026-11-27-m3-002-mobile-ui.md)、[Slice 2 平板证据](../evidence/2026-11-28-m3-002-pp-box-2.md)）：`selector`/`urltest` 加载、切换 `block-out` 阻断与切回 `direct-b` 恢复 HTTP 200、受保护 socket 延迟测速与断开清理全部 `PASS`，0 崩溃。
 - [x] Slice 1 与 Slice 2 独立技术复核均已 `PASS`（Slice 1：`75b84fd`；Slice 2：`b9c5ec1`，0 阻塞项、1 项轻微非阻塞 N1）。
-- [x] Slice 3 系统通知契约/控制器、HarmonyOS API 26 `NotificationKit` 适配、深浅色语义资源与无障碍/换行优化通过主机严格 CI（10/10）、`tests/session/run_mutations.py`（80/80）、`tests/profile/run_mutations.py`（17/17）与正式 HAP/SBOM 构建（`PASS`）。
-- [ ] Slice 3 剩余项：真机系统通知授权/取消/拉起流程与手机设备 UI（含深浅色与大字号）截图验收（`NOT RUN`）。
+- [x] Slice 3 系统通知契约/控制器、HarmonyOS API 26 `NotificationKit` 适配、深浅色语义资源与无障碍/换行优化通过主机严格 CI（10/10）、`tests/session/run_mutations.py`（80/80）、`tests/profile/run_mutations.py`（17/17）与正式 HAP/SBOM 构建（`PASS`），独立技术复核 `f091dd6` `PASS`（0 阻塞项）。
+- [x] Slice 4 脱敏诊断报告契约（`DiagnosticReport`）、中文界面统一、调试探针折叠与「关于、隐私与开源许可」卡片通过主机严格 CI（10/10）、`tests/session/run_mutations.py`（83/83）、`tests/profile/run_mutations.py`（17/17）与正式 HAP/SBOM 构建（`PASS`）。
+- [x] Slice 3/4 手机端真机验收（[手机端证据](../evidence/2026-11-30-phone-m3-ipv6.md)）：四页签与大字号换行、`#about-card`、脱敏诊断报告剪贴板复制、系统通知权限开启/展示/更新/点击回前台及断开移除均已 `PASS`，0 崩溃。
+- [ ] Slice 3/4 剩余项：深色模式真机视觉对比及强杀进程重开清理通知复测（`NOT RUN`）。
 
 ## 证据
 
@@ -45,9 +50,11 @@
 | 正式构建与单内核/SBOM 检查 | `python3 apps/harmony/build.py --core sing-box ...` | `PASS` | 67 包 SBOM；未签名 HAP SHA-256 `5983c71f2df4259d158af32b5cfa0907d89f826e99b9e024e9d53a9470f07bd3` |
 | 平板真机走查（Slice 1 + Slice 2） | 隔离签名副本（Slice 2：`a626909f…`）装机操作 | `PASS`（限平板验证场景） | [Slice 1 证据](../evidence/2026-11-27-m3-002-mobile-ui.md) 与 [Slice 2 证据](../evidence/2026-11-28-m3-002-pp-box-2.md)：策略组加载、实时切换流量对照、延迟测速与断开清理通过，0 崩溃；手机设备与系统通知为 `NOT RUN` |
 | 独立复核 | 独立技术审查 | `PASS` | Slice 1 第 2 轮（`75b84fd`）`PASS`；Slice 2（`b9c5ec1`）独立技术复核 `PASS`（0 阻塞项、1 项轻微非阻塞 N1） |
-| Slice 3 主机 CI 与正式构建 | `PP_CI_STRICT=1 python3 scripts/ci.py --with-mutations` + `apps/harmony/build.py --core sing-box ...` | `PASS`（真机通知与手机截图 `NOT RUN`） | 主机 12/12 通过（`ui_contract.test.cjs` 含通知契约与竞态测试、`session` 80/80、`profile` 17/17 突变拒绝）；未签名 HAP SHA-256 `397a734bf15d9fcffc466378debca8a37bc4f8786612c83b65f380d64e6bf07e`（67 包 SBOM） |
+| Slice 3 主机 CI 与正式构建 | `PP_CI_STRICT=1 python3 scripts/ci.py --with-mutations` + `apps/harmony/build.py --core sing-box ...` | `PASS`（真机通知与手机截图 `NOT RUN`） | 主机 12/12 通过（`ui_contract.test.cjs` 含通知契约与竞态测试、`session` 80/80、`profile` 17/17 突变拒绝）；未签名 HAP SHA-256 `397a734bf15d9fcffc466378debca8a37bc4f8786612c83b65f380d64e6bf07e`（67 包 SBOM）；独立复核 `f091dd6` `PASS` |
+| Slice 4 主机 CI 与正式构建 | `PP_CI_STRICT=1 python3 scripts/ci.py --with-mutations` + `apps/harmony/build.py --core sing-box ...` | `PASS`（真机另见下行） | 主机 12/12 通过（`ui_contract.test.cjs` 含诊断报告脱敏与边界测试、`session` 83/83、`profile` 17/17 突变拒绝）；未签名 HAP SHA-256 `5d4a0aa5441d3a1e486736b293fe80183160cb1be8e889a08e180b91320e64ab`（67 包 SBOM） |
+| 手机真机走查（Slice 3 + Slice 4） | 隔离签名副本（`2d4e227b…`）USB 装机操作 | `PASS`（限手机浅色模式场景） | [手机端证据](../evidence/2026-11-30-phone-m3-ipv6.md)：四页签换行、关于页、剪贴板脱敏诊断复制、通知授权/展示/更新/点击回前台与断开移除全部通过；深色模式视觉对比与强杀清理复测为 `NOT RUN` |
 
 ## 阻塞与下一步
 
-- 阻塞：运行态节点组与测速已无阻塞；系统通知与手机界面验证缺手机设备。
-- 下一步第一项动作：完成 Slice 2 独立复核与合并后推进路由模式（`rule` / `global` / `direct`）与 DNS 策略。
+- 阻塞：运行态节点组、测速、通知与关于/诊断界面代码均已无阻塞；真机通知与手机界面验证缺当前在线真机。
+- 下一步第一项动作：连接 HarmonyOS 真机补测 Slice 3/4 与 M2/M3 剩余 `NOT RUN` 项，或接入离线内核配置校验（`CoreAdapter.validate`）。

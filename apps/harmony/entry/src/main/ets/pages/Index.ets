@@ -1,17 +1,18 @@
 import { common, Want } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { http, vpnExtension } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import bridge from 'libproxypane.so';
 import {
-  canCancelConnection, canStartConnection, canStopConnection, ConnectionStatus, CONTROL_SOCKET,
-  ControlSessionClient, CoreCapabilityEntry, CoreDescriptor, describeUserError, DnsStrategy, formatByteCount,
-  formatByteRate, formatDuration, formatProbeDelay, formatServiceStateLabel, GroupMember, isControlEnabled, LogEntry,
-  MAX_PROBE_NODES, NodeGroup, NotificationPermission, PolicySwitch, PolicySwitchPorts, PolicySwitchState,
-  ProbeNodeResult, ProfileRoutingCapabilities, projectVpnNotification, RoutingMode, ServiceSnapshot, SessionPolicy,
-  TrafficSnapshot, unavailableCoreDescriptor, validProbeUrl, VpnNotificationController, VpnNotificationSpec,
-  VpnNotificationState
+  buildDiagnosticReport, canCancelConnection, canStartConnection, canStopConnection, ConnectionStatus,
+  CONTROL_SOCKET, ControlSessionClient, CoreCapabilityEntry, CoreDescriptor, describeUserError, DnsStrategy,
+  formatByteCount, formatByteRate, formatDuration, formatProbeDelay, formatServiceStateLabel, GroupMember,
+  isControlEnabled, LogEntry, MAX_PROBE_NODES, NodeGroup, NotificationPermission, PolicySwitch, PolicySwitchPorts,
+  PolicySwitchState, ProbeNodeResult, ProfileRoutingCapabilities, projectVpnNotification, RoutingMode,
+  ServiceSnapshot, SessionPolicy, TrafficSnapshot, unavailableCoreDescriptor, validProbeUrl,
+  VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from '@proxypane/contract';
 import {
   analyzeProfileRouting, buildCoreDescriptor, CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile, MAX_CONFIG_BYTES
@@ -42,9 +43,9 @@ function loadCoreDescriptor(): CoreDescriptor {
 
 function formatCoreSummary(descriptor: CoreDescriptor): string {
   if (!descriptor.linked) {
-    return 'Core: unavailable (not linked)';
+    return '内核：未链接';
   }
-  return `Core: ${descriptor.coreId} (${descriptor.familyId}, ABI ${descriptor.bridgeAbiVersion}, linked true)`;
+  return `内核：${descriptor.coreId} (${descriptor.familyId}, ABI ${descriptor.bridgeAbiVersion})`;
 }
 
 function describe(snapshot: ServiceSnapshot | undefined): string {
@@ -92,9 +93,9 @@ struct Index {
   private readonly coreDescriptor: CoreDescriptor = loadCoreDescriptor();
   @State currentTab: number = 0;
   @State coreText: string = formatCoreSummary(this.coreDescriptor);
-  @State profileText: string = 'Profile: loading';
-  @State serviceText: string = 'Service: not connected';
-  @State trafficText: string = 'Traffic: idle';
+  @State profileText: string = '当前配置：正在加载';
+  @State serviceText: string = '服务状态：未连接';
+  @State trafficText: string = '流量统计：空闲';
   @State uptimeText: string = '00:00:00';
   @State rxTotalText: string = '0 B';
   @State txTotalText: string = '0 B';
@@ -102,8 +103,9 @@ struct Index {
   @State txRateText: string = '0 B/s';
   @State messageText: string = '';
   @State userErrorText: string = '';
-  @State logsText: string = 'Logs: none';
+  @State logsText: string = '暂无日志';
   @State autoPullLogs: boolean = false;
+  @State showAdvancedProbe: boolean = false;
   @State probeUrl: string = 'https://www.baidu.com';
   @State probeText: string = '';
   @State subName: string = '';
@@ -388,8 +390,8 @@ struct Index {
           this.routingMode = 'rule';
         }
       }
-      this.show('profile', meta === undefined || meta.current === null ? 'Profile: none imported' :
-        `Profile: ${meta.name} (r${meta.current.rev}, ${meta.current.bytes} bytes, ${meta.status})`);
+      this.show('profile', meta === undefined || meta.current === null ? '当前配置：未导入' :
+        `当前配置：${meta.name} (r${meta.current.rev}, ${meta.current.bytes} B, ${meta.status})`);
     } catch (error) {
       const code = error instanceof StoreError ? (error as StoreError).code : 'store_error';
       const msg = (error as Error)?.message ?? 'unknown';
@@ -686,12 +688,12 @@ struct Index {
   private resetLogs(): void {
     this.logCursor = 0;
     this.logLines = [];
-    this.logsText = 'Logs: none';
+    this.logsText = '暂无日志';
   }
 
   private async pullLogs(): Promise<void> {
     if (!this.client.connected) {
-      this.show('message', 'Not connected to service');
+      this.show('message', '尚未连接到 VPN 服务');
       return;
     }
     const page = await this.client.pullLogs(this.logCursor, LOG_PULL_LIMIT);
@@ -705,7 +707,29 @@ struct Index {
     if (this.logLines.length > MAX_DISPLAY_LOGS) {
       this.logLines = this.logLines.slice(this.logLines.length - MAX_DISPLAY_LOGS);
     }
-    this.logsText = this.logLines.length === 0 ? 'Logs: none' : this.logLines.join('\n');
+    this.logsText = this.logLines.length === 0 ? '暂无日志' : this.logLines.join('\n');
+  }
+
+  private async copyDiagnosticReport(): Promise<void> {
+    const report = buildDiagnosticReport({
+      appVersion: this.self?.versionName ?? '1.0.0',
+      core: this.coreDescriptor,
+      status: this.effectiveStatus(),
+      snapshot: this.snapshotView,
+      routingMode: this.routingMode,
+      dnsStrategy: this.dnsStrategy,
+      notificationPermission: this.notificationPermission,
+      profileCount: this.profiles.length,
+      hasSelectedProfile: this.hasSelectedProfile,
+      logs: this.logLines
+    });
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, report);
+      await pasteboard.getSystemPasteboard().setData(data);
+      this.show('message', '已复制脱敏诊断报告');
+    } catch (_error) {
+      this.show('message', '复制诊断报告失败');
+    }
   }
 
   private startAutoLogTimer(): void {
@@ -1243,14 +1267,14 @@ struct Index {
               .alignItems(HorizontalAlign.Start)
 
               Row({ space: 10 }) {
-                Button('Connect')
+                Button('连接')
                   .id('connect-btn')
                   .layoutWeight(1)
                   .enabled(this.canStartUi())
                   .accessibilityText('连接 VPN')
                   .onClick(() => this.runConnect(() => this.connectVpn()))
                 if (this.canCancelUi()) {
-                  Button('Cancel')
+                  Button('取消')
                     .id('cancel-btn')
                     .layoutWeight(1)
                     .enabled(!this.stopBusy)
@@ -1258,7 +1282,7 @@ struct Index {
                     .accessibilityText('取消启动 VPN')
                     .onClick(() => this.runStop(() => this.disconnectVpn()))
                 }
-                Button('Disconnect')
+                Button('断开')
                   .id('disconnect-btn')
                   .layoutWeight(1)
                   .enabled(this.canStopUi())
@@ -1477,7 +1501,7 @@ struct Index {
                 .width('100%')
 
               Column({ space: 10 }) {
-                Button('Import profile')
+                Button('导入本地配置')
                   .id('import-btn')
                   .width('100%')
                   .enabled(!this.profileBusy)
@@ -1485,7 +1509,7 @@ struct Index {
                   .onClick(() => this.runProfile(() => this.importProfile()))
 
                 Row({ space: 8 }) {
-                  TextInput({ placeholder: 'Subscription name', text: this.subName })
+                  TextInput({ placeholder: '订阅名称', text: this.subName })
                     .id('sub-name')
                     .width('30%')
                     .onChange((value: string): void => {
@@ -1497,7 +1521,7 @@ struct Index {
                     .onChange((value: string): void => {
                       this.subUrl = value;
                     })
-                  Button('Add sub')
+                  Button('添加订阅')
                     .id('sub-add-btn')
                     .layoutWeight(1)
                     .enabled(!this.profileBusy)
@@ -1544,21 +1568,21 @@ struct Index {
                   .alignItems(HorizontalAlign.Start)
 
                   Flex({ wrap: FlexWrap.Wrap }) {
-                    Button('Use')
+                    Button('选用')
                       .fontSize(11)
                       .margin({ right: 6, bottom: 4 })
                       .enabled(!this.profileBusy)
                       .accessibilityText(`选用配置 ${item.name}`)
                       .onClick(() => this.runProfile(() => this.selectProfile(item.id)))
                     if (item.source === 'subscription') {
-                      Button('Refresh')
+                      Button('刷新')
                         .fontSize(11)
                         .margin({ right: 6, bottom: 4 })
                         .enabled(!this.profileBusy)
                         .accessibilityText(`刷新订阅 ${item.name}`)
                         .onClick(() => this.runProfile(() => this.refreshSubscription(item.id)))
                       if (item.status === 'url_unreadable') {
-                        Button('Fix URL')
+                        Button('修复地址')
                           .fontSize(11)
                           .margin({ right: 6, bottom: 4 })
                           .enabled(!this.profileBusy)
@@ -1567,14 +1591,14 @@ struct Index {
                       }
                     }
                     if (item.previous !== null) {
-                      Button('Rollback')
+                      Button('回滚')
                         .fontSize(11)
                         .margin({ right: 6, bottom: 4 })
                         .enabled(!this.profileBusy)
                         .accessibilityText(`回滚配置 ${item.name}`)
                         .onClick(() => this.runProfile(() => this.rollbackProfile(item.id)))
                     }
-                    Button('Del')
+                    Button('删除')
                       .fontSize(11)
                       .margin({ bottom: 4 })
                       .enabled(!this.profileBusy)
@@ -1753,10 +1777,10 @@ struct Index {
                   .fontWeight(FontWeight.Medium)
                   .fontColor($r('app.color.text_primary'))
                 if (this.coreDescriptor.linked) {
-                  Text(`Version: ${this.coreDescriptor.coreVersion} · Dialect: ${this.coreDescriptor.configDialect}`)
+                  Text(`版本：${this.coreDescriptor.coreVersion} · 方言：${this.coreDescriptor.configDialect}`)
                     .fontSize(12)
                     .fontColor($r('app.color.text_muted'))
-                  Text(`Revision: ${this.coreDescriptor.coreRevision.slice(0, 12)}`)
+                  Text(`提交：${this.coreDescriptor.coreRevision.slice(0, 12)}`)
                     .fontSize(12)
                     .fontColor($r('app.color.text_subtle'))
                 }
@@ -1803,18 +1827,36 @@ struct Index {
         TabContent() {
           Scroll() {
             Column({ space: 12 }) {
-              Text('日志与连通性检查')
+              Text('日志与关于')
                 .fontSize(20)
                 .fontWeight(FontWeight.Bold)
                 .fontColor($r('app.color.text_primary'))
                 .width('100%')
 
-              Row({ space: 10 }) {
-                Button('Pull logs')
+              Flex({ wrap: FlexWrap.Wrap }) {
+                Button('拉取日志')
                   .id('logs-btn')
+                  .margin({ right: 8, bottom: 6 })
                   .enabled(!this.logBusy && this.connectionStatus === 'connected')
                   .accessibilityText('拉取脱敏日志')
                   .onClick(() => this.runLog(() => this.pullLogs()))
+                Button('复制诊断')
+                  .id('copy-diag-btn')
+                  .margin({ right: 8, bottom: 6 })
+                  .backgroundColor($r('app.color.btn_neutral'))
+                  .accessibilityText('复制脱敏诊断报告')
+                  .onClick(() => {
+                    this.copyDiagnosticReport().catch(() => {});
+                  })
+                Button('清空')
+                  .id('clear-logs-btn')
+                  .margin({ right: 8, bottom: 6 })
+                  .backgroundColor($r('app.color.btn_muted'))
+                  .accessibilityText('清空日志显示')
+                  .onClick((): void => {
+                    this.logLines = [];
+                    this.logsText = '暂无日志';
+                  })
                 Row({ space: 6 }) {
                   Text('自动刷新')
                     .fontSize(12)
@@ -1831,15 +1873,7 @@ struct Index {
                       }
                     })
                 }
-                Blank()
-                Button('Clear')
-                  .id('clear-logs-btn')
-                  .backgroundColor($r('app.color.btn_muted'))
-                  .accessibilityText('清空日志显示')
-                  .onClick((): void => {
-                    this.logLines = [];
-                    this.logsText = 'Logs: none';
-                  })
+                .margin({ bottom: 6 })
               }
               .width('100%')
 
@@ -1864,33 +1898,72 @@ struct Index {
               }
 
               Column({ space: 8 }) {
-                Text('HTTP 连通性探针')
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.text_primary'))
-                  .width('100%')
-                TextInput({ text: this.probeUrl })
-                  .id('probe-url')
-                  .width('100%')
-                  .onChange((value: string): void => {
-                    this.probeUrl = value;
-                  })
-                Button('Fetch')
-                  .id('probe-btn')
-                  .width('100%')
-                  .enabled(!this.probeBusy)
-                  .accessibilityText('发起 HTTP 连通性探针请求')
-                  .onClick(() => this.runProbe(() => this.probe()))
-                Text(this.probeText)
-                  .id('probe-text')
-                  .fontSize(12)
-                  .fontColor($r('app.color.text_secondary'))
-                  .width('100%')
+                Row() {
+                  Text('高级连通性诊断')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('app.color.text_primary'))
+                    .layoutWeight(1)
+                  Button(this.showAdvancedProbe ? '收起' : '展开')
+                    .id('toggle-probe-btn')
+                    .fontSize(11)
+                    .backgroundColor($r('app.color.btn_muted'))
+                    .accessibilityText(this.showAdvancedProbe ? '收起高级连通性诊断' : '展开高级连通性诊断')
+                    .onClick((): void => {
+                      this.showAdvancedProbe = !this.showAdvancedProbe;
+                    })
+                }
+                .width('100%')
+
+                if (this.showAdvancedProbe) {
+                  TextInput({ text: this.probeUrl })
+                    .id('probe-url')
+                    .width('100%')
+                    .onChange((value: string): void => {
+                      this.probeUrl = value;
+                    })
+                  Button('发起探测')
+                    .id('probe-btn')
+                    .width('100%')
+                    .enabled(!this.probeBusy)
+                    .accessibilityText('发起 HTTP 连通性探针请求')
+                    .onClick(() => this.runProbe(() => this.probe()))
+                  Text(this.probeText)
+                    .id('probe-text')
+                    .fontSize(12)
+                    .fontColor($r('app.color.text_secondary'))
+                    .width('100%')
+                }
               }
               .width('100%')
               .padding(14)
               .backgroundColor($r('app.color.card_bg'))
               .borderRadius(16)
+
+              Column({ space: 6 }) {
+                Text('关于、隐私与开源许可')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.text_primary'))
+                Text(`ProxyPane v${this.self?.versionName ?? '1.0.0'} · 内核：${this.coreDescriptor.coreId} ${this.coreDescriptor.coreVersion}`)
+                  .fontSize(12)
+                  .fontColor($r('app.color.text_secondary'))
+                Text('独立客户端，与上游内核项目无官方关联或背书。')
+                  .fontSize(11)
+                  .fontColor($r('app.color.text_muted'))
+                Text('隐私与边界：不内置代理节点或服务端；配置与订阅地址仅存于本机加密存储；默认诊断报告已脱敏，不含凭据或个人流量。不提供系统级永久断网保护；退至后台时系统可能单独回收 VPN 扩展进程。')
+                  .fontSize(11)
+                  .fontColor($r('app.color.text_muted'))
+                Text('开源许可：GNU GPL-3.0-or-later，随发布产物提供第三方许可清单（SPDX SBOM）与对应源码材料。')
+                  .fontSize(11)
+                  .fontColor($r('app.color.text_muted'))
+              }
+              .id('about-card')
+              .width('100%')
+              .padding(14)
+              .backgroundColor($r('app.color.card_bg'))
+              .borderRadius(16)
+              .alignItems(HorizontalAlign.Start)
             }
             .width('100%')
             .padding(16)
@@ -1898,7 +1971,7 @@ struct Index {
           .height('100%')
           .width('100%')
         }
-        .tabBar('日志')
+        .tabBar('日志与关于')
       }
       .barMode(BarMode.Fixed)
       .onChange((index: number): void => {

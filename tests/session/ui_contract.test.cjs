@@ -385,7 +385,42 @@ async function main() {
     }
   }
 
-  console.log('PASS: ui contract, capability gating, formatting, policy switch and notification tests');
+  // 9. DiagnosticReport sanitization & bounds
+  {
+    const desc = vpn.buildCoreDescriptor(JSON.stringify({
+      version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-2', linked: true
+    }));
+    const manyLogs = [];
+    for (let i = 1; i <= 55; i++) {
+      manyLogs.push(`#${i} [info] line-${i} https://user:pass@sub.example/path?token=xyz#frag password=s3cr3t token=abc123`);
+    }
+    const report = contract.buildDiagnosticReport({
+      appVersion: '1.0.0',
+      core: desc,
+      status: 'connected',
+      snapshot: {
+        phase: 'session',
+        session: { operationId: 'op-1', state: 'Connected', error: 'none' },
+        reason: ''
+      },
+      routingMode: 'rule',
+      dnsStrategy: 'ipv4_only',
+      notificationPermission: 'enabled',
+      profileCount: 2,
+      hasSelectedProfile: true,
+      logs: manyLogs
+    });
+    assert.ok(report.includes('ProxyPane 脱敏诊断报告'));
+    assert.ok(report.includes('应用版本: 1.0.0'));
+    assert.ok(report.includes('配置概况: count=2 selected=yes'));
+    assert.ok(report.includes('能力统计: supported=10 unverified=2 unsupported=0'));
+    assert.ok(!report.includes('user:pass') && !report.includes('token=xyz') && !report.includes('#frag')); // rejects: diagnostic report leaks URL query or credentials
+    assert.ok(!report.includes('s3cr3t') && !report.includes('abc123')); // rejects: diagnostic report leaks key-value secrets
+    assert.ok(!report.includes('line-1\n') && !report.includes('#15 [info]') && report.includes('#55 [info]')); // rejects: diagnostic report unbounded log lines
+    assert.ok(report.length <= contract.MAX_DIAGNOSTIC_REPORT_CHARS);
+  }
+
+  console.log('PASS: ui contract, capability gating, formatting, policy switch, notification and diagnostic tests');
 }
 
 Promise.resolve().then(main).catch(require('../mutation_failure.cjs'));
