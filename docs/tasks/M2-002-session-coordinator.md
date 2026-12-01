@@ -1,6 +1,6 @@
 # M2-002：会话协调器与平台契约
 
-- 状态：in_progress（会话协调、资源驱动、HarmonyOS 平台封装、Native 会话所有者、配置派生与 Extension 组装、控制协议 v2 订阅/流量/日志/恢复及平板 Wi-Fi/IPv4 端与部分故障注入回归已完成；剩余 IPv6 流量、蜂窝/切网、阻塞保护重叠断开、手机与首次拒权等 `NOT RUN` 项待补）
+- 状态：in_progress（会话协调、资源驱动、HarmonyOS 平台封装、Native 会话所有者、配置派生与 Extension 组装、控制协议 v2 订阅/流量/日志/恢复、平板 Wi-Fi/IPv4 回归及手机蜂窝 IPv6/真实代理/IPv6 保护失败注入/Wi-Fi↔蜂窝 20 轮切网回归均已完成；剩余阻塞保护重叠断开、首次拒权弹窗等 `NOT RUN` 项待补）
 - 负责人：会话与平台集成负责人
 - 依赖：M1-001/002/004 的技术结论；M2-001 正式工程基线与签名装机证据
 - 关联：[架构](../architecture.md#会话与事件)、[控制通道 v2](../decisions/0007-control-channel-v2.md)、[M1 Go 条件](../reviews/2026-10-11-m1-go-review.md#进入-m2-的条件)、[路线图完整范围](../roadmap.md#首批任务)
@@ -24,7 +24,7 @@
 - [x] Native 会话所有者：每进程一次会话、保护派发与回调排空、环境退出不关闭已交出副本、终态后结束 Extension；主机与隔离 ArkTS 构建验证（独立复核与真机见下方切片）。
 - [x] sing-box 配置派生、真实 TUN 启停与资源释放的真机验证（[首次端到端运行](../evidence/2026-10-12-extension-e2e.md)；故障路径见下方切片的 NOT RUN 项）。
 - [x] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁（已完成：hello 修订号、epoch、幂等 start/stop、拉取快照、订阅/退订、合并 `state` 事件、1 Hz `traffic` 采样、Native 脱敏日志环形缓冲与游标拉取、`ControlSessionClient` 传输丢弃/退避重连/自动重订阅/`attach`/停止优先，独立复核 `PASS`（`dbe7cda`）；平板真机回归 `PASS` 见[设备回归证据](../evidence/2026-11-26-m2-device-regression.md)；限：瞬断自动重连到存活会话与自动重订阅仅主机测试、后台/熄屏空闲存活、`POLLHUP` 移除、分帧收发顺序设备复核、不同 uid 拒绝、手机与 100 次重连长稳未测）。
-- [ ] C1–C4、C10 的设备与故障回归，逐项记录实际范围（已完成平板 Wi-Fi/IPv4 范围：C1 `fe80::` 路由无误、C2 `:vpn` SIGKILL 恢复与状态推送、C3 其它应用默认路由与 VPN DNS、C4 UDP/UDP DNS 平台保护失败不外发、C6 35 秒后台与故障构建约 20 小时跨夜存活、正式空闲 10 秒自停与 `core_start_failed` 清理，见[设备回归证据](../evidence/2026-11-26-m2-device-regression.md)；另已完成手机蜂窝 IPv6 下 `vpn-tun` + `fe80::` 默认路由与端到端 IPv6 HTTPS 200 实测，见[手机端证据](../evidence/2026-11-30-phone-m3-ipv6.md)；未完成：[M1 Go 条件](../reviews/2026-10-11-m1-go-review.md#进入-m2-的条件) 中 IPv6 保护失败注入、Wi-Fi↔蜂窝 20 轮切网、飞行模式/无网恢复、阻塞保护重叠断开与 C4 停止后会话门禁、`cache.db` 沙箱落盘核查、Go runtime 长期 RSS 基线与首次拒权弹窗）。
+- [ ] C1–C4、C10 的设备与故障回归，逐项记录实际范围（已完成平板 Wi-Fi/IPv4 范围：C1 `fe80::` 路由无误、C2 `:vpn` SIGKILL 恢复与状态推送、C3 其它应用默认路由与 VPN DNS、C4 UDP/UDP DNS 平台保护失败不外发、C6 35 秒后台与故障构建约 20 小时跨夜存活、正式空闲 10 秒自停与 `core_start_failed` 清理，见[设备回归证据](../evidence/2026-11-26-m2-device-regression.md)；另已完成手机蜂窝 IPv6 下 `vpn-tun` + `fe80::` 默认路由与端到端 IPv6 HTTPS 200 实测，见[手机端证据](../evidence/2026-11-30-phone-m3-ipv6.md)，以及手机端经真实代理节点 IPv6 转发、IPv6 UDP DNS + IPv6 TCP `protect` 失败注入无回环、Wi-Fi↔蜂窝 20 轮连续切网 20/20 存活恢复，见[手机端深度验证证据](../evidence/2026-12-01-phone-ipv6-deep-verify.md)；未完成：[M1 Go 条件](../reviews/2026-10-11-m1-go-review.md#进入-m2-的条件) 中故障注入外部观察端抓包对照、飞行模式/无网恢复、阻塞保护重叠断开与 C4 停止后会话门禁、`cache.db` 沙箱落盘核查、Go runtime 长期 RSS 基线与首次拒权弹窗）。
 
 ## 证据
 
