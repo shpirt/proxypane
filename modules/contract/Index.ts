@@ -8,9 +8,10 @@ export {
   diagnosticCode, encodeFrame, GroupMember, GroupsArgs, GroupsPage, idleSession, isUuid, LogEntry, LogLevel,
   LogPage, LogsArgs, MAX_GROUP_MEMBERS, MAX_GROUPS_LIMIT, MAX_GROUPS_OFFSET, MAX_LOG_LIMIT, MAX_NODE_ID_LENGTH,
   MAX_PROBE_NODES, MAX_PROBE_TIMEOUT_MS, MAX_PROBE_URL_LENGTH, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
-  MIN_PROBE_TIMEOUT_MS, NodeGroup, parseEvent, parseGroupsPageJson, parseLogPageJson, parseProbePageJson,
-  parseRequest, parseResponse, parseServerMessage, ProbeArgs, ProbeNodeResult, ProbePage, SelectNodeArgs,
-  ServerMessage, ServicePhase, ServiceSnapshot, StartArgs, SubscribeArgs, TrafficSnapshot, validNodeId, validProbeUrl
+  MIN_PROBE_TIMEOUT_MS, ModeState, NodeGroup, parseEvent, parseGroupsPageJson, parseLogPageJson,
+  parseModeStateJson, parseProbePageJson, parseRequest, parseResponse, parseServerMessage, ProbeArgs,
+  ProbeNodeResult, ProbePage, SelectNodeArgs, ServerMessage, ServicePhase, ServiceSnapshot, SetModeArgs, StartArgs,
+  SubscribeArgs, TrafficSnapshot, validNodeId, validProbeUrl, validSetModeArgs
 } from './ControlProtocol';
 export { ControlTransport, ControlTransportFactory, isEndpointGoneError } from './ControlTransport';
 export {

@@ -37,9 +37,12 @@ export type ControlMethod =
   | 'logs'
   | 'groups'
   | 'select'
-  | 'probe';
+  | 'probe'
+  | 'get_mode'
+  | 'set_mode';
 const METHODS: string[] = [
-  'hello', 'snapshot', 'start', 'stop', 'subscribe', 'unsubscribe', 'logs', 'groups', 'select', 'probe'
+  'hello', 'snapshot', 'start', 'stop', 'subscribe', 'unsubscribe', 'logs', 'groups', 'select', 'probe',
+  'get_mode', 'set_mode'
 ];
 const STATES: string[] = ['Idle', 'Starting', 'Connected', 'Stopping', 'Failed'];
 const ERRORS: string[] = ['none', 'start_failed', 'start_timeout', 'stop_timeout', 'cleanup_failed'];
@@ -90,6 +93,15 @@ export interface ProbeArgs {
   nodeIds: string[];
   timeoutMs: number;
   url?: string;
+}
+
+export interface SetModeArgs {
+  mode: string;
+}
+
+export interface ModeState {
+  current: string;
+  modes: string[];
 }
 
 export interface GroupMember {
@@ -181,6 +193,8 @@ export interface ControlRequest {
   select?: SelectNodeArgs;
   /** probe only. */
   probe?: ProbeArgs;
+  /** set_mode only. */
+  mode?: SetModeArgs;
 }
 
 export interface ControlResponse {
@@ -195,6 +209,7 @@ export interface ControlResponse {
   logs?: LogPage;
   groups?: GroupsPage;
   probe?: ProbePage;
+  modeState?: ModeState;
 }
 
 export type ServerMessage =
@@ -426,6 +441,8 @@ export function parseRequest(line: string): ControlRequest {
     allowed.push('select');
   } else if (value.m === 'probe') {
     allowed.push('probe');
+  } else if (value.m === 'set_mode') {
+    allowed.push('mode');
   }
   if (Object.keys(value).some((key: string) => allowed.indexOf(key) < 0)) {
     throw new Error('invalid_request');
@@ -450,6 +467,9 @@ export function parseRequest(line: string): ControlRequest {
     throw new Error('invalid_request');
   }
   if (value.m === 'probe' && !validProbeArgs(value.probe)) {
+    throw new Error('invalid_request');
+  }
+  if (value.m === 'set_mode' && !validSetModeArgs(value.mode)) {
     throw new Error('invalid_request');
   }
   return value;
@@ -478,7 +498,8 @@ function validateResponseObject(value: ControlResponse): ControlResponse {
     (value.subscribed !== undefined && !validSubscribe(value.subscribed)) ||
     (value.logs !== undefined && !validLogPage(value.logs)) ||
     (value.groups !== undefined && !validGroupsPage(value.groups)) ||
-    (value.probe !== undefined && !validProbePage(value.probe))) {
+    (value.probe !== undefined && !validProbePage(value.probe)) ||
+    (value.modeState !== undefined && !validModeState(value.modeState))) {
     throw new Error('invalid_response');
   }
   return value;
@@ -591,6 +612,45 @@ export function parseProbePageJson(text: string): ProbePage {
     throw new Error('invalid_probe_page');
   }
   return page;
+}
+
+const MODE_NAME = /^[a-zA-Z0-9_-]{1,32}$/;
+
+export function validSetModeArgs(value: unknown): boolean {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  const args = value as SetModeArgs;
+  return typeof args.mode === 'string' && MODE_NAME.test(args.mode) && Object.keys(value as Object).length === 1;
+}
+
+function validModeState(value: unknown): boolean {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  const state = value as ModeState;
+  return typeof state.current === 'string' && (state.current === '' || MODE_NAME.test(state.current)) &&
+    Array.isArray(state.modes) && state.modes.length <= 32 &&
+    state.modes.every((m: unknown) => typeof m === 'string' && MODE_NAME.test(m));
+}
+
+/** Validates JSON produced by native sessionGetMode() at the Extension boundary. */
+export function parseModeStateJson(text: string): ModeState {
+  if (utf8Length(text) > MAX_RESPONSE_BYTES) {
+    throw new Error('invalid_mode_state');
+  }
+  const raw = JSON.parse(text) as Record<string, unknown>;
+  if (!isPlainObject(raw) || raw['version'] !== 1) {
+    throw new Error('invalid_mode_state');
+  }
+  const state: ModeState = {
+    current: raw['current'] as string,
+    modes: raw['modes'] as string[]
+  };
+  if (!validModeState(state)) {
+    throw new Error('invalid_mode_state');
+  }
+  return state;
 }
 
 export function encodeFrame(value: ControlRequest | ControlResponse | ControlEvent): string {

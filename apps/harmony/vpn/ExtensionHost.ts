@@ -1,7 +1,7 @@
 import {
   CONTROL_PROTOCOL, ControlEvent, ControlRequest, ControlResponse, diagnosticCode, GroupsArgs, GroupsPage,
-  idleSession, LogPage, MAX_RESPONSE_BYTES, parseRequest, ProbeArgs, ProbePage, SelectNodeArgs, ServicePhase,
-  ServiceSnapshot, SessionPolicy, SubscribeArgs, TrafficSnapshot, utf8Length
+  idleSession, LogPage, MAX_RESPONSE_BYTES, ModeState, parseRequest, ProbeArgs, ProbePage, SelectNodeArgs,
+  ServicePhase, ServiceSnapshot, SessionPolicy, SetModeArgs, SubscribeArgs, TrafficSnapshot, utf8Length
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
 
@@ -57,11 +57,25 @@ export interface RuntimeNodeControl {
   probe(args: ProbeArgs): Promise<ProbePage>;
 }
 
+export interface RuntimeModeControl {
+  getMode(): Promise<ModeState>;
+  setMode(mode: string): Promise<void>;
+}
+
+export interface NetworkMonitor {
+  start(onNetworkChange: () => void): void;
+  stop(): void;
+}
+
 export interface HostPorts {
   traffic?: TrafficSampler;
   logs?: LogSource;
   nodes?: RuntimeNodeControl;
+  mode?: RuntimeModeControl;
+  network?: NetworkMonitor;
+  resetNetwork?: () => Promise<void>;
   trafficIntervalMs?: number;
+  networkResetDebounceMs?: number;
   clock?: () => number;
 }
 
@@ -94,6 +108,11 @@ export class ExtensionHost {
   private ending: Promise<void> | undefined;
   private stopRequested: boolean = false;
   private probeInFlight: boolean = false;
+  private startPolicy: SessionPolicy | undefined;
+  private connectedHooksArmed: boolean = false;
+  private networkResetTimer: number | undefined;
+  private networkResetInFlight: boolean = false;
+  private networkResetPending: boolean = false;
 
   private eventSeq: number = 1;
   private lastBroadcastKey: string = '';
@@ -250,6 +269,10 @@ export class ExtensionHost {
       this.track(this.handleSelectNode(client, request.id, request.select));
     } else if (request.m === 'probe' && request.probe !== undefined) {
       this.track(this.handleProbe(client, request.id, request.probe));
+    } else if (request.m === 'get_mode') {
+      this.track(this.handleGetMode(client, request.id));
+    } else if (request.m === 'set_mode' && request.mode !== undefined) {
+      this.track(this.handleSetMode(client, request.id, request.mode));
     }
   }
 
@@ -380,6 +403,101 @@ export class ExtensionHost {
     }
   }
 
+  private checkModeControlReady(client: number, id: number): RuntimeModeControl | undefined {
+    if (this.isEnding()) {
+      const ending = this.reply(id, false, 'ending');
+      ending.snapshot = this.snapshot();
+      this.send(client, ending);
+      return undefined;
+    }
+    if (this.session === undefined || this.session.snapshot().state !== 'Connected') {
+      this.send(client, this.reply(id, false, 'not_running'));
+      return undefined;
+    }
+    if (this.ports.mode === undefined) {
+      this.send(client, this.reply(id, false, 'mode_unavailable'));
+      return undefined;
+    }
+    return this.ports.mode;
+  }
+
+  private async handleGetMode(client: number, id: number): Promise<void> {
+    const modeCtrl = this.checkModeControlReady(client, id);
+    if (modeCtrl === undefined) {
+      return;
+    }
+    try {
+      const state = await modeCtrl.getMode();
+      const response = this.reply(id, true);
+      response.modeState = state;
+      this.send(client, response);
+    } catch (error) {
+      this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'mode_unavailable')));
+    }
+  }
+
+  private async handleSetMode(client: number, id: number, args: SetModeArgs): Promise<void> {
+    const modeCtrl = this.checkModeControlReady(client, id);
+    if (modeCtrl === undefined) {
+      return;
+    }
+    try {
+      await modeCtrl.setMode(args.mode);
+      this.send(client, this.reply(id, true));
+    } catch (error) {
+      this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'mode_not_found')));
+    }
+  }
+
+  private scheduleNetworkReset(): void {
+    if (this.isEnding() || this.session === undefined || this.session.snapshot().state !== 'Connected' ||
+      this.ports.resetNetwork === undefined) {
+      return;
+    }
+    if (this.networkResetTimer !== undefined) {
+      clearTimeout(this.networkResetTimer);
+      this.networkResetTimer = undefined;
+    }
+    const delayMs = this.ports.networkResetDebounceMs ?? 250;
+    this.networkResetTimer = setTimeout((): void => {
+      this.networkResetTimer = undefined;
+      void this.runNetworkReset();
+    }, delayMs) as unknown as number;
+  }
+
+  private async runNetworkReset(): Promise<void> {
+    if (this.isEnding() || this.session === undefined || this.session.snapshot().state !== 'Connected' ||
+      this.ports.resetNetwork === undefined) {
+      return;
+    }
+    if (this.networkResetInFlight) {
+      this.networkResetPending = true;
+      return;
+    }
+    this.networkResetInFlight = true;
+    try {
+      await this.ports.resetNetwork();
+      this.log('network reset ok');
+    } catch (_error) {
+      this.log('network reset failed');
+    } finally {
+      this.networkResetInFlight = false;
+      if (this.networkResetPending) {
+        this.networkResetPending = false;
+        this.scheduleNetworkReset();
+      }
+    }
+  }
+
+  private stopNetworkMonitor(): void {
+    if (this.networkResetTimer !== undefined) {
+      clearTimeout(this.networkResetTimer);
+      this.networkResetTimer = undefined;
+    }
+    this.networkResetPending = false;
+    this.ports.network?.stop();
+  }
+
   private start(id: number, op: string, profileRef: string, policy?: SessionPolicy): ControlResponse {
     if (this.phase === 'ending' && this.session === undefined) {
       const ending = this.reply(id, false, 'ending');
@@ -400,6 +518,9 @@ export class ExtensionHost {
         }
       }
       this.session.start(op, profileRef, policy);
+      if (this.startPolicy === undefined) {
+        this.startPolicy = policy;
+      }
       response = this.reply(id, true);
     } catch (error) {
       // One session per process: another op is refused, including after a clean stop.
@@ -449,8 +570,23 @@ export class ExtensionHost {
 
   private onSessionStateChange(): void {
     const snap = this.snapshot();
-    if (snap.session.state === 'Connected' && this.connectedAtMs === 0) {
-      this.connectedAtMs = this.clock();
+    if (snap.session.state === 'Connected') {
+      if (this.connectedAtMs === 0) {
+        this.connectedAtMs = this.clock();
+      }
+      if (!this.connectedHooksArmed) {
+        this.connectedHooksArmed = true;
+        if (this.ports.mode !== undefined && this.startPolicy !== undefined) {
+          this.ports.mode.setMode(this.startPolicy.routingMode).catch(() => {});
+        }
+        if (this.ports.network !== undefined) {
+          this.ports.network.start((): void => {
+            this.scheduleNetworkReset();
+          });
+        }
+      }
+    } else {
+      this.stopNetworkMonitor();
     }
     this.syncTrafficTimer();
     this.scheduleStateEvent();
@@ -651,6 +787,7 @@ export class ExtensionHost {
     }
     this.phase = 'ending';
     this.clearTrafficTimer();
+    this.stopNetworkMonitor();
     if (this.idleTimer !== undefined) {
       clearTimeout(this.idleTimer);
       this.idleTimer = undefined;

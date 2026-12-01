@@ -43,7 +43,11 @@ async function main() {
     assert.equal(config.route.auto_detect_interface, true); // rejects: leave interface control to the profile
     assert.deepEqual(config.route.rules[0], // rejects: omit the VPN DNS hijack rule
       { inbound: ['tun-in'], ip_cidr: ['172.19.0.2/32'], port: [53], action: 'hijack-dns' });
-    assert.deepEqual(config.route.rules.slice(1), profile().route.rules);
+    assert.deepEqual(config.route.rules.slice(1), [
+      { ip_cidr: ['192.0.2.20/32'], action: 'route', outbound: 'direct', clash_mode: 'rule' },
+      { clash_mode: 'direct', action: 'route', outbound: 'direct' },
+      { clash_mode: 'global', action: 'route', outbound: 'proxy' }
+    ]);
     assert.equal(config.route.final, 'proxy');
     assert.deepEqual(config.outbounds, profile().outbounds);
     assert.deepEqual(derived.notes, []);
@@ -83,7 +87,7 @@ async function main() {
   {
     const minimal = deriveSingBox(body({ dns: { servers: [{ type: 'https', server: '1.1.1.1' }] } }));
     assert.deepEqual(minimal.notes, ['default:route.final']);
-    assert.equal(JSON.parse(minimal.config).route.rules.length, 1);
+    assert.equal(JSON.parse(minimal.config).route.rules.length, 3);
   }
   // Refusals: anything the platform cannot honour or that would leave the per-socket protection.
   refused('not json', 'invalid:json');
@@ -155,7 +159,7 @@ async function main() {
       experimental: { clash_api: { external_controller: '127.0.0.1:9090', secret: 'abc', default_mode: 'global' } }
     })));
     const clashCfg = JSON.parse(clash.config).experimental.clash_api;
-    assert.deepEqual(clashCfg, { default_mode: 'global' }); // rejects: clash_api external_controller leaked to core
+    assert.deepEqual(clashCfg, { default_mode: 'rule' }); // rejects: clash_api external_controller leaked to core
     assert.ok(clash.notes.includes('ignored:experimental.clash_api.external_controller'));
     assert.ok(clash.notes.includes('ignored:experimental.clash_api.secret'));
   }
@@ -426,34 +430,102 @@ async function main() {
       }
     });
 
-    // Global mode preserves safety deny & DNS rules, drops business route rules, keeps final=proxy.
+    // Global mode sets experimental.clash_api.default_mode=global, keeps safety deny/DNS rules active in all modes,
+    // scopes business rules to clash_mode=rule, and adds catch-all direct/global clash_mode rules for hot switching.
     const globalRes = deriveSingBox(multiRuleProfile, { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: '' });
     const globalCfg = JSON.parse(globalRes.config);
+    assert.equal(globalCfg.experimental.clash_api.default_mode, 'global');
+    assert.equal(globalCfg.experimental.clash_api.external_controller, undefined);
     assert.equal(globalCfg.route.final, 'proxy');
     assert.equal(globalCfg.dns.strategy, 'ipv4_only'); // rejects: dns strategy skips setting dns.strategy
     assert.ok(globalRes.notes.includes('overridden:dns.strategy'));
     assert.ok(globalRes.notes.includes('policy:routing_mode=global'));
     assert.ok(globalRes.notes.includes('policy:dns_strategy=ipv4_only'));
-    assert.equal(globalCfg.route.rules.length, 4); // hijack-dns + reject + block + protocol:dns // rejects: global mode drops safety deny rules
-    assert.ok(!globalCfg.route.rules.some(r => Array.isArray(r.domain) && r.domain[0] === 'cn.example'));
+    const globalRejectRule = globalCfg.route.rules.find(r => r.action === 'reject');
+    assert.equal(globalRejectRule.clash_mode, undefined); // rejects: global mode drops safety deny rules
+    const globalBlockRule = globalCfg.route.rules.find(r => r.outbound === 'block');
+    assert.equal(globalBlockRule.clash_mode, undefined); // rejects: direct mode drops safety deny rules
+    const scopedCnRule = globalCfg.route.rules.find(r => Array.isArray(r.domain) && r.domain[0] === 'cn.example');
+    assert.equal(scopedCnRule.clash_mode, 'rule');
+    assert.ok(globalCfg.route.rules.some(r => r.clash_mode === 'global' && r.outbound === 'proxy'));
+    assert.ok(globalCfg.route.rules.some(r => r.clash_mode === 'direct' && r.outbound === 'direct'));
 
-    // Explicit globalOutbound selects backup.
+    // Explicit globalOutbound selects backup in clash_mode=global catch-all rule.
     const backupRes = deriveSingBox(multiRuleProfile, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' });
     const backupCfg = JSON.parse(backupRes.config);
-    assert.equal(backupCfg.route.final, 'backup');
+    assert.ok(backupCfg.route.rules.some(r => r.clash_mode === 'global' && r.outbound === 'backup'));
     assert.equal(backupCfg.dns.strategy, 'prefer_ipv4');
 
     // Invalid/non-proxy globalOutbound refused.
     assert.throws(() => deriveSingBox(multiRuleProfile, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'direct' }),
       e => e instanceof DerivationError && e.code === 'unsupported:policy.global_outbound');
 
-    // Direct mode routes final=direct while preserving safety deny rules.
+    // Direct mode sets default_mode=direct while keeping safety deny rules active in all modes.
     const directRes = deriveSingBox(multiRuleProfile, { routingMode: 'direct', dnsStrategy: 'prefer_ipv6', globalOutbound: '' });
     const directCfg = JSON.parse(directRes.config);
-    assert.equal(directCfg.route.final, 'direct');
+    assert.equal(directCfg.experimental.clash_api.default_mode, 'direct');
     assert.equal(directCfg.dns.strategy, 'prefer_ipv6');
-    assert.equal(directCfg.route.rules.length, 4); // rejects: direct mode drops safety deny rules
+    const directBlockRule = directCfg.route.rules.find(r => r.outbound === 'block');
+    assert.equal(directBlockRule.clash_mode, undefined);
     assert.equal(directCfg.route.auto_detect_interface, true);
+    assert.ok(directCfg.route.rules.some(r => r.clash_mode === 'direct' && r.outbound === 'direct'));
+
+    // Logical rules are wrapped safely under clash_mode=rule without mutating user boolean logic.
+    const logicalProfile = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [outbound, { type: 'direct', tag: 'direct' }],
+      route: {
+        rules: [
+          { type: 'logical', mode: 'or', rules: [{ domain: ['a.example'] }, { domain: ['b.example'] }], action: 'route', outbound: 'direct' }
+        ],
+        final: 'proxy'
+      }
+    });
+    const logicalCfg = JSON.parse(deriveSingBox(logicalProfile).config);
+    const logicalRule = logicalCfg.route.rules.find(r => r.type === 'logical');
+    assert.equal(logicalRule.mode, 'and');
+    assert.equal(logicalRule.rules[0].clash_mode, 'rule');
+    assert.equal(logicalRule.rules[1].type, 'logical');
+    assert.equal(logicalRule.rules[1].mode, 'or');
+
+    // Inverted rules keep invert inside an unscoped inner sub-rule so global/direct modes do not match !clash_mode.
+    const invertProfile = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [outbound, { type: 'direct', tag: 'direct' }],
+      route: {
+        rules: [
+          { domain_suffix: ['.cn'], invert: true, action: 'route', outbound: 'proxy' }
+        ],
+        final: 'direct'
+      }
+    });
+    const invertCfg = JSON.parse(deriveSingBox(invertProfile).config);
+    const invertRule = invertCfg.route.rules.find(r => r.type === 'logical');
+    assert.equal(invertRule.mode, 'and');
+    assert.equal(invertRule.invert, undefined);
+    assert.equal(invertRule.action, 'route');
+    assert.equal(invertRule.outbound, 'proxy');
+    assert.equal(invertRule.rules[0].clash_mode, 'rule');
+    assert.equal(invertRule.rules[1].invert, true);
+    assert.equal(invertRule.rules[1].action, undefined);
+
+    // Explicit user clash_mode rules are preserved untouched and default_mode matches case-insensitively.
+    const explicitClashProfile = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [outbound, { type: 'direct', tag: 'direct' }],
+      route: {
+        rules: [
+          { clash_mode: 'Global', action: 'route', outbound: 'proxy' },
+          { clash_mode: 'Direct', action: 'route', outbound: 'direct' }
+        ],
+        final: 'proxy'
+      }
+    });
+    const explicitCfg = JSON.parse(deriveSingBox(explicitClashProfile, {
+      routingMode: 'global', dnsStrategy: 'profile', globalOutbound: ''
+    }).config);
+    assert.equal(explicitCfg.experimental.clash_api.default_mode, 'Global');
+    assert.equal(explicitCfg.route.rules.length, 3); // hijack-dns + 2 user clash_mode rules
 
     // Direct-only profile refuses global mode cleanly without fabricating groups.
     const directOnly = body({
@@ -486,7 +558,8 @@ async function main() {
     });
     const synthDirect = deriveSingBox(proxyOnly, { routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: '' });
     const synthCfg = JSON.parse(synthDirect.config);
-    assert.equal(synthCfg.route.final, '__pp_direct');
+    assert.equal(synthCfg.experimental.clash_api.default_mode, 'direct');
+    assert.ok(synthCfg.route.rules.some(r => r.clash_mode === 'direct' && r.outbound === '__pp_direct'));
     assert.ok(synthCfg.outbounds.some(o => o.type === 'direct' && o.tag === '__pp_direct'));
     assert.ok(synthDirect.notes.includes('note:policy.direct_synthesized'));
 

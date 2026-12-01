@@ -680,6 +680,15 @@ async function main() {
               v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
               probe: { results: [{ id: 'direct-a', ok: true, delayMs: 22 }] }
             })), 45);
+          } else if (req.m === 'get_mode') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
+              modeState: { current: 'rule', modes: ['rule', 'global', 'direct'] }
+            })), 1);
+          } else if (req.m === 'set_mode') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1
+            })), 1);
           }
         }
       });
@@ -692,6 +701,9 @@ async function main() {
     assert.equal(groupsPage.groups[0].id, 'proxy');
     const selectedSnap = await client.selectNode('proxy', 'direct-a');
     assert.equal(selectedSnap.session.state, 'Connected');
+    const modeState = await client.getMode();
+    assert.equal(modeState.current, 'rule');
+    await client.setMode('global');
     let probePage;
     await assert.doesNotReject(async () => { // rejects: client uses short timeout for probe
       probePage = await client.probeNodes({ nodeIds: ['direct-a'], timeoutMs: 1000, url: 'https://www.baidu.com' });
