@@ -1,6 +1,6 @@
 # M3-002：连接、节点与运行状态手机界面
 
-- 状态：in_progress（已完成 Slice 1–4 全部主机/构建校验及手机端浅色四页签、脱敏诊断复制、关于页与系统通知真机验收；剩余深色模式视觉对比与强杀后重开通知清理复测为 `NOT RUN`）
+- 状态：done（2026-12-01；已完成 Slice 1–4 全部主机/构建校验、12/12 能力升级、`SessionPolicy`/节点选择持久化、手机端四页签/脱敏诊断/关于页/系统通知/强杀重开通知清理/策略重启持久化实测，以及产品负责人深色模式真机核验）
 - 负责人：UI 与应用集成负责人
 - 依赖：M2-001、M2-002、M3-001
 - 关联：[项目章程 P02/P03/P05](../project-charter.md#首版范围)、[架构 CoreAdapter 与状态机](../architecture.md#coreadapter-行为约定-v1提案)、[路线图](../roadmap.md#首批任务)
@@ -37,7 +37,7 @@
 - [x] Slice 3 系统通知契约/控制器、HarmonyOS API 26 `NotificationKit` 适配、深浅色语义资源与无障碍/换行优化通过主机严格 CI（10/10）、`tests/session/run_mutations.py`（80/80）、`tests/profile/run_mutations.py`（17/17）与正式 HAP/SBOM 构建（`PASS`），独立技术复核 `f091dd6` `PASS`（0 阻塞项）。
 - [x] Slice 4 脱敏诊断报告契约（`DiagnosticReport`）、中文界面统一、调试探针折叠与「关于、隐私与开源许可」卡片通过主机严格 CI（10/10）、`tests/session/run_mutations.py`（83/83）、`tests/profile/run_mutations.py`（17/17）与正式 HAP/SBOM 构建（`PASS`）。
 - [x] Slice 3/4 手机端真机验收（[手机端证据](../evidence/2026-11-30-phone-m3-ipv6.md)）：四页签与大字号换行、`#about-card`、脱敏诊断报告剪贴板复制、系统通知权限开启/展示/更新/点击回前台及断开移除均已 `PASS`，0 崩溃。
-- [ ] Slice 3/4 剩余项：深色模式真机视觉对比及强杀进程重开清理通知复测（`NOT RUN`）。
+- [x] Slice 3/4 收尾与持久化项（[2026-12-01 手机端复验证据](../evidence/2026-12-01-phone-policy-persist-notify.md)）：`CoreSelection` 12/12 能力就绪、`SessionPreferences` 策略持久化跨 `aa force-stop` 复测通过、`aa force-stop` 强杀重开自动取消残留通知 `1001` 通过、产品负责人手工确认手机深色模式显示正常（`PASS`）。
 
 ## 证据
 
@@ -52,9 +52,10 @@
 | 独立复核 | 独立技术审查 | `PASS` | Slice 1 第 2 轮（`75b84fd`）`PASS`；Slice 2（`b9c5ec1`）独立技术复核 `PASS`（0 阻塞项、1 项轻微非阻塞 N1） |
 | Slice 3 主机 CI 与正式构建 | `PP_CI_STRICT=1 python3 scripts/ci.py --with-mutations` + `apps/harmony/build.py --core sing-box ...` | `PASS`（真机通知与手机截图 `NOT RUN`） | 主机 12/12 通过（`ui_contract.test.cjs` 含通知契约与竞态测试、`session` 80/80、`profile` 17/17 突变拒绝）；未签名 HAP SHA-256 `397a734bf15d9fcffc466378debca8a37bc4f8786612c83b65f380d64e6bf07e`（67 包 SBOM）；独立复核 `f091dd6` `PASS` |
 | Slice 4 主机 CI 与正式构建 | `PP_CI_STRICT=1 python3 scripts/ci.py --with-mutations` + `apps/harmony/build.py --core sing-box ...` | `PASS`（真机另见下行） | 主机 12/12 通过（`ui_contract.test.cjs` 含诊断报告脱敏与边界测试、`session` 83/83、`profile` 17/17 突变拒绝）；未签名 HAP SHA-256 `5d4a0aa5441d3a1e486736b293fe80183160cb1be8e889a08e180b91320e64ab`（67 包 SBOM） |
-| 手机真机走查（Slice 3 + Slice 4） | 隔离签名副本（`2d4e227b…`）USB 装机操作 | `PASS`（限手机浅色模式场景） | [手机端证据](../evidence/2026-11-30-phone-m3-ipv6.md)：四页签换行、关于页、剪贴板脱敏诊断复制、通知授权/展示/更新/点击回前台与断开移除全部通过；深色模式视觉对比与强杀清理复测为 `NOT RUN` |
+| 手机真机走查（Slice 3 + Slice 4） | 隔离签名副本（`2d4e227b…`）USB 装机操作 | `PASS`（限手机浅色模式场景） | [手机端证据](../evidence/2026-11-30-phone-m3-ipv6.md)：四页签换行、关于页、剪贴板脱敏诊断复制、通知授权/展示/更新/点击回前台与断开移除全部通过 |
+| 12/12 能力、策略持久化与强杀通知清理 | 隔离签名副本（`63c0011e…`）USB 装机 + 12/12 严格 CI（86+17 突变） | `PASS` | [策略持久化与通知清理证据](../evidence/2026-12-01-phone-policy-persist-notify.md)：12/12 能力、`aa force-stop` 强杀重开清理通知 `1001`、策略跨重启持久化（Run 2 复验）与产品负责人手工深色模式核验均 `PASS`，0 崩溃；正式未签名 HAP `1b4ab0ee…`（67 包 SBOM） |
 
 ## 阻塞与下一步
 
-- 阻塞：当前无代码或工具链阻塞；剩余真机项为深色模式视觉对比及强杀进程后重开清理残留通知复测。
-- 下一步第一项动作：在后续真机回归窗口补齐深色模式视觉对比与强杀通知清理复测，并推进 M5 公开发布准备（见[项目状态](../status.md)）。
+- 阻塞：无（`M3-002` 全部验收项已闭环）。
+- 下一步第一项动作：推进 `M3-001` 尾项或 GitHub 开源源码发布与离线校验准备（见[项目状态](../status.md)）。

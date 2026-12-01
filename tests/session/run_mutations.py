@@ -239,6 +239,15 @@ MUTATIONS = [
     ('diagnostic report unbounded log lines', 'modules/contract/DiagnosticReport.ts',
      '  const tail = input.logs.slice(-MAX_DIAGNOSTIC_LOG_LINES);',
      '  const tail = input.logs;', 'ui_contract.test.cjs'),
+    ('preferences parser fails to bound profiles', 'modules/contract/SessionPreferences.ts',
+     '  for (let i = 0; i < profileIds.length && profileCount < MAX_PREF_PROFILES; i++) {',
+     '  for (let i = 0; i < profileIds.length; i++) {', 'ui_contract.test.cjs'),
+    ('preferences removeProfile leaves stale profile entry', 'modules/contract/SessionPreferences.ts',
+     '    if (key === profileId) {\n      continue;\n    }',
+     '', 'ui_contract.test.cjs'),
+    ('preferences store drops serialized flush loop', 'modules/contract/SessionPreferences.ts',
+     '      while (this.dirty) {',
+     '      for (let once = true; once && this.dirty; once = false) {', 'ui_contract.test.cjs'),
 ]
 
 

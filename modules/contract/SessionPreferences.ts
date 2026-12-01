@@ -1,0 +1,306 @@
+import { DEFAULT_SESSION_POLICY, normalizeSessionPolicy, SessionPolicy } from './RoutingPolicy';
+
+export const SESSION_PREFS_VERSION = 1;
+export const MAX_PREF_PROFILES = 32;
+export const MAX_PREF_GROUPS_PER_PROFILE = 32;
+export const MAX_PREF_TAG_LENGTH = 256;
+export const MAX_PREF_BYTES = 65536;
+
+export interface SessionPreferences {
+  version: number;
+  policy: SessionPolicy;
+  nodeSelections: Record<string, Record<string, string>>;
+}
+
+export interface PreferencesStorage {
+  read(): Promise<string | undefined>;
+  write(data: string): Promise<void>;
+}
+
+const PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+
+export function validPrefProfileId(id: string): boolean {
+  return PROFILE_ID_PATTERN.test(id);
+}
+
+export function validPrefTag(tag: string): boolean {
+  return tag.length > 0 && tag.length <= MAX_PREF_TAG_LENGTH && !CONTROL_CHAR_PATTERN.test(tag);
+}
+
+function copyPolicy(policy: SessionPolicy): SessionPolicy {
+  const normalized = normalizeSessionPolicy(policy);
+  const globalOutbound = validPrefTag(normalized.globalOutbound) ? normalized.globalOutbound : '';
+  return {
+    routingMode: normalized.routingMode,
+    dnsStrategy: normalized.dnsStrategy,
+    globalOutbound: globalOutbound
+  };
+}
+
+function copySelectionsMap(raw: Record<string, Record<string, string>>): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {};
+  const profileIds = Object.keys(raw);
+  let profileCount = 0;
+  for (let i = 0; i < profileIds.length && profileCount < MAX_PREF_PROFILES; i++) {
+    const profileId = profileIds[i];
+    if (!validPrefProfileId(profileId)) {
+      continue;
+    }
+    const groupMap = raw[profileId];
+    if (groupMap === null || typeof groupMap !== 'object' || Array.isArray(groupMap)) {
+      continue;
+    }
+    const cleanGroups: Record<string, string> = {};
+    const groupIds = Object.keys(groupMap);
+    let groupCount = 0;
+    for (let j = 0; j < groupIds.length && groupCount < MAX_PREF_GROUPS_PER_PROFILE; j++) {
+      const groupId = groupIds[j];
+      const nodeId = groupMap[groupId];
+      if (!validPrefTag(groupId) || typeof nodeId !== 'string' || !validPrefTag(nodeId)) {
+        continue;
+      }
+      cleanGroups[groupId] = nodeId;
+      groupCount++;
+    }
+    if (groupCount > 0) {
+      out[profileId] = cleanGroups;
+      profileCount++;
+    }
+  }
+  return out;
+}
+
+export function defaultSessionPreferences(): SessionPreferences {
+  return {
+    version: SESSION_PREFS_VERSION,
+    policy: {
+      routingMode: DEFAULT_SESSION_POLICY.routingMode,
+      dnsStrategy: DEFAULT_SESSION_POLICY.dnsStrategy,
+      globalOutbound: DEFAULT_SESSION_POLICY.globalOutbound
+    },
+    nodeSelections: {}
+  };
+}
+
+export function sanitizeNodeSelections(raw: unknown): Record<string, Record<string, string>> {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  return copySelectionsMap(raw as Record<string, Record<string, string>>);
+}
+
+export function parseSessionPreferences(raw: string): SessionPreferences {
+  if (raw.length === 0 || raw.length > MAX_PREF_BYTES) {
+    return defaultSessionPreferences();
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch (_error) {
+    return defaultSessionPreferences();
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return defaultSessionPreferences();
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (obj['version'] !== SESSION_PREFS_VERSION) {
+    return defaultSessionPreferences();
+  }
+  const rawPolicy = obj['policy'];
+  const policy = rawPolicy !== null && typeof rawPolicy === 'object' && !Array.isArray(rawPolicy) ?
+    copyPolicy(normalizeSessionPolicy(rawPolicy as Partial<SessionPolicy>)) :
+    copyPolicy(DEFAULT_SESSION_POLICY);
+  const nodeSelections = sanitizeNodeSelections(obj['nodeSelections']);
+  return {
+    version: SESSION_PREFS_VERSION,
+    policy: policy,
+    nodeSelections: nodeSelections
+  };
+}
+
+export function serializeSessionPreferences(prefs: SessionPreferences): string {
+  const clean: SessionPreferences = {
+    version: SESSION_PREFS_VERSION,
+    policy: copyPolicy(prefs.policy),
+    nodeSelections: sanitizeNodeSelections(prefs.nodeSelections)
+  };
+  return JSON.stringify(clean);
+}
+
+export function setPolicyPreference(prefs: SessionPreferences, policy: SessionPolicy): SessionPreferences {
+  return {
+    version: SESSION_PREFS_VERSION,
+    policy: copyPolicy(policy),
+    nodeSelections: copySelectionsMap(prefs.nodeSelections)
+  };
+}
+
+export function setProfileNodeSelection(
+  prefs: SessionPreferences,
+  profileId: string,
+  groupId: string,
+  nodeId: string
+): SessionPreferences {
+  const nextSelections = copySelectionsMap(prefs.nodeSelections);
+  if (!validPrefProfileId(profileId) || !validPrefTag(groupId) || !validPrefTag(nodeId)) {
+    return {
+      version: SESSION_PREFS_VERSION,
+      policy: copyPolicy(prefs.policy),
+      nodeSelections: nextSelections
+    };
+  }
+  const existing = nextSelections[profileId];
+  const nextGroups: Record<string, string> = {};
+  if (existing !== undefined) {
+    const keys = Object.keys(existing);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      nextGroups[key] = existing[key];
+    }
+  } else if (Object.keys(nextSelections).length >= MAX_PREF_PROFILES) {
+    return {
+      version: SESSION_PREFS_VERSION,
+      policy: copyPolicy(prefs.policy),
+      nodeSelections: nextSelections
+    };
+  }
+  if (nextGroups[groupId] === undefined && Object.keys(nextGroups).length >= MAX_PREF_GROUPS_PER_PROFILE) {
+    return {
+      version: SESSION_PREFS_VERSION,
+      policy: copyPolicy(prefs.policy),
+      nodeSelections: nextSelections
+    };
+  }
+  nextGroups[groupId] = nodeId;
+  nextSelections[profileId] = nextGroups;
+  return {
+    version: SESSION_PREFS_VERSION,
+    policy: copyPolicy(prefs.policy),
+    nodeSelections: nextSelections
+  };
+}
+
+export function getProfileNodeSelections(prefs: SessionPreferences, profileId: string): Record<string, string> {
+  if (!validPrefProfileId(profileId)) {
+    return {};
+  }
+  const groups = prefs.nodeSelections[profileId];
+  if (groups === undefined) {
+    return {};
+  }
+  const copy: Record<string, string> = {};
+  const keys = Object.keys(groups);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    copy[key] = groups[key];
+  }
+  return copy;
+}
+
+export function removeProfilePreferences(prefs: SessionPreferences, profileId: string): SessionPreferences {
+  const nextSelections: Record<string, Record<string, string>> = {};
+  const keys = Object.keys(prefs.nodeSelections);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (key === profileId) {
+      continue;
+    }
+    const groups = prefs.nodeSelections[key];
+    const cleanGroups: Record<string, string> = {};
+    const groupKeys = Object.keys(groups);
+    for (let j = 0; j < groupKeys.length; j++) {
+      const gKey = groupKeys[j];
+      cleanGroups[gKey] = groups[gKey];
+    }
+    nextSelections[key] = cleanGroups;
+  }
+  return {
+    version: SESSION_PREFS_VERSION,
+    policy: copyPolicy(prefs.policy),
+    nodeSelections: nextSelections
+  };
+}
+
+/** Serializes preference writes so concurrent policy/node updates never overwrite newer state. */
+export class SessionPreferencesStore {
+  private readonly storage: PreferencesStorage;
+  private state: SessionPreferences = defaultSessionPreferences();
+  private saving: boolean = false;
+  private dirty: boolean = false;
+  private waiters: Array<() => void> = [];
+
+  constructor(storage: PreferencesStorage) {
+    this.storage = storage;
+  }
+
+  async load(): Promise<SessionPreferences> {
+    try {
+      const raw = await this.storage.read();
+      this.state = raw !== undefined ? parseSessionPreferences(raw) : defaultSessionPreferences();
+    } catch (_error) {
+      this.state = defaultSessionPreferences();
+    }
+    return this.current();
+  }
+
+  current(): SessionPreferences {
+    return {
+      version: this.state.version,
+      policy: copyPolicy(this.state.policy),
+      nodeSelections: copySelectionsMap(this.state.nodeSelections)
+    };
+  }
+
+  async updatePolicy(policy: SessionPolicy): Promise<void> {
+    this.state = setPolicyPreference(this.state, policy);
+    await this.flush();
+  }
+
+  async setNodeSelection(profileId: string, groupId: string, nodeId: string): Promise<void> {
+    this.state = setProfileNodeSelection(this.state, profileId, groupId, nodeId);
+    await this.flush();
+  }
+
+  async removeProfile(profileId: string): Promise<void> {
+    this.state = removeProfilePreferences(this.state, profileId);
+    await this.flush();
+  }
+
+  nodeSelectionsFor(profileId: string): Record<string, string> {
+    return getProfileNodeSelections(this.state, profileId);
+  }
+
+  private flush(): Promise<void> {
+    this.dirty = true;
+    const settled = new Promise<void>((resolve: () => void): void => {
+      this.waiters.push(resolve);
+    });
+    if (!this.saving) {
+      this.drain().catch(() => {});
+    }
+    return settled;
+  }
+
+  private async drain(): Promise<void> {
+    this.saving = true;
+    try {
+      while (this.dirty) {
+        this.dirty = false;
+        const payload = serializeSessionPreferences(this.state);
+        try {
+          await this.storage.write(payload);
+        } catch (_error) {
+          // Keep in-memory state; callers do not fail VPN operations on preference write errors.
+        }
+      }
+    } finally {
+      this.saving = false;
+      const pending = this.waiters;
+      this.waiters = [];
+      for (let i = 0; i < pending.length; i++) {
+        pending[i]();
+      }
+    }
+  }
+}

@@ -11,7 +11,7 @@ import {
   formatByteCount, formatByteRate, formatDuration, formatProbeDelay, formatServiceStateLabel, GroupMember,
   isControlEnabled, LogEntry, MAX_PROBE_NODES, NodeGroup, NotificationPermission, PolicySwitch, PolicySwitchPorts,
   PolicySwitchState, ProbeNodeResult, ProfileRoutingCapabilities, projectVpnNotification, RoutingMode,
-  ServiceSnapshot, SessionPolicy, TrafficSnapshot, unavailableCoreDescriptor, validProbeUrl,
+  ServiceSnapshot, SessionPolicy, SessionPreferencesStore, TrafficSnapshot, unavailableCoreDescriptor, validProbeUrl,
   VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from '@proxypane/contract';
 import {
@@ -25,6 +25,7 @@ import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore'
 import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
 import { LocalSocketTransport } from '../control/LocalSocketTransport';
 import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
+import { HarmonyPreferencesStorage } from '../control/HarmonyPreferencesStorage';
 import { HarmonyNotificationPort } from '../notification/HarmonyNotificationPort';
 
 const STATUS_TAG = 'PPStatus';
@@ -140,6 +141,8 @@ struct Index {
   private manager: ProfileManager | undefined = undefined;
   private profile: ProfileMeta | undefined = undefined;
   private self: SelfInfo | undefined = undefined;
+  private prefs: SessionPreferencesStore | undefined = undefined;
+  private appliedNodeReplayOp: string = '';
   private notifications: VpnNotificationController | undefined = undefined;
   private client: ControlSessionClient = new ControlSessionClient(
     (): LocalSocketTransport => new LocalSocketTransport(),
@@ -174,6 +177,7 @@ struct Index {
         downloader: new SubscriptionDownloader(new HarmonySubscriptionTransport()),
         isVpnActive: (): boolean => this.isVpnSessionActive()
       });
+      this.prefs = new SessionPreferencesStore(new HarmonyPreferencesStorage(this.context));
       this.notifications = new VpnNotificationController(
         new HarmonyNotificationPort(this.context, this.self.bundleName),
         (state: VpnNotificationState): void => {
@@ -184,7 +188,7 @@ struct Index {
       this.show('message', `Setup failed: ${(error as Error)?.message ?? 'unknown'}`);
       return;
     }
-    this.refreshProfile();
+    this.loadInitialState();
     this.runAttach(() => this.attachExisting());
   }
 
@@ -271,6 +275,10 @@ struct Index {
         !this.nodesBusy && isControlEnabled(this.coreDescriptor, 'groups')) {
         this.runNodes(() => this.loadNodeGroups());
       }
+      if (snapshot.session.operationId.length > 0 && snapshot.session.operationId !== this.appliedNodeReplayOp) {
+        this.appliedNodeReplayOp = snapshot.session.operationId;
+        this.replaySavedNodeSelections(snapshot.session.operationId).catch(() => {});
+      }
     }
     const next = describe(snapshot);
     if (next !== prev) {
@@ -354,6 +362,63 @@ struct Index {
 
   private isVpnSessionActive(): boolean {
     return this.switchingPolicy || this.hasExistingVpnSession();
+  }
+
+  private async loadInitialState(): Promise<void> {
+    if (this.prefs !== undefined) {
+      const loaded = await this.prefs.load();
+      if (!this.switchingPolicy && !this.launchingService && !this.client.connected &&
+        this.lastSnapshot === undefined) {
+        this.routingMode = loaded.policy.routingMode;
+        this.dnsStrategy = loaded.policy.dnsStrategy;
+        this.globalOutbound = loaded.policy.globalOutbound;
+      }
+    }
+    await this.refreshProfile();
+  }
+
+  private async replaySavedNodeSelections(opId: string): Promise<void> {
+    if (this.prefs === undefined || this.selectedProfileId.length === 0 ||
+      !isControlEnabled(this.coreDescriptor, 'nodeSelection') || !isControlEnabled(this.coreDescriptor, 'groups')) {
+      return;
+    }
+    const saved = this.prefs.nodeSelectionsFor(this.selectedProfileId);
+    const savedGroupIds = Object.keys(saved);
+    if (savedGroupIds.length === 0) {
+      return;
+    }
+    let offset = 0;
+    let replayed = false;
+    for (let pageIdx = 0; pageIdx < 4; pageIdx++) {
+      if (!this.isSessionConnected() || this.snapshotView?.session.operationId !== opId) {
+        return;
+      }
+      const page = await this.client.listGroups(offset, 16);
+      for (let i = 0; i < page.groups.length; i++) {
+        const group = page.groups[i];
+        const targetNode = saved[group.id];
+        if (group.type !== 'selector' || targetNode === undefined || group.selected === targetNode) {
+          continue;
+        }
+        const exists = group.members.some((m: GroupMember): boolean => m.id === targetNode);
+        if (!exists || !this.isSessionConnected() || this.snapshotView?.session.operationId !== opId) {
+          continue;
+        }
+        try {
+          await this.client.selectNode(group.id, targetNode);
+          replayed = true;
+        } catch (_error) {
+          // Best-effort replay; ignore transient mismatch.
+        }
+      }
+      if (!page.hasMore || page.nextOffset <= offset) {
+        break;
+      }
+      offset = page.nextOffset;
+    }
+    if (replayed && this.currentTab === 2 && this.isSessionConnected()) {
+      this.runNodes(() => this.loadNodeGroups());
+    }
   }
 
   private async refreshProfile(): Promise<void> {
@@ -531,6 +596,7 @@ struct Index {
     }
     try {
       await manager.deleteProfile(id);
+      this.prefs?.removeProfile(id).catch(() => {});
       this.userErrorText = '';
       this.show('message', 'Profile deleted');
       await this.refreshProfile();
@@ -689,6 +755,7 @@ struct Index {
     this.logCursor = 0;
     this.logLines = [];
     this.logsText = '暂无日志';
+    this.appliedNodeReplayOp = '';
   }
 
   private async pullLogs(): Promise<void> {
@@ -827,6 +894,9 @@ struct Index {
       return;
     }
     await this.client.selectNode(groupId, nodeId);
+    if (this.selectedProfileId.length > 0) {
+      this.prefs?.setNodeSelection(this.selectedProfileId, groupId, nodeId).catch(() => {});
+    }
     await this.loadNodeGroups();
     this.nodesStatusText = '已切换节点';
   }
@@ -1048,6 +1118,7 @@ struct Index {
         this.routingMode = policy.routingMode;
         this.dnsStrategy = policy.dnsStrategy;
         this.globalOutbound = policy.globalOutbound;
+        this.prefs?.updatePolicy(policy).catch(() => {});
         this.syncNotification();
       }
     };

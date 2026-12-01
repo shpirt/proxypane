@@ -52,14 +52,14 @@ export function buildCoreDescriptor(bridgeJson: string): CoreDescriptor {
     { key: 'egressBypass', support: 'supported', reason: 'per_socket_protect' },
     { key: 'tcp', support: 'supported', reason: 'verified_device_tcp' },
     { key: 'udp', support: 'supported', reason: 'verified_device_udp' },
-    { key: 'ipv6', support: 'unverified', reason: 'tunnel_declared_ipv6_traffic_unverified' },
+    { key: 'ipv6', support: 'supported', reason: 'verified_device_ipv6_proxy_and_protect' },
     { key: 'dnsPolicy', support: 'supported', reason: 'policy_dns_strategy_derivation' },
     { key: 'routingModes', support: 'supported', reason: 'policy_rule_global_direct_derivation' },
     { key: 'groups', support: 'supported', reason: 'core_abi_pp_box_2_list_groups' },
     { key: 'nodeSelection', support: 'supported', reason: 'core_abi_pp_box_2_select_node' },
     { key: 'probe', support: 'supported', reason: 'core_abi_pp_box_2_urltest_probe' },
     { key: 'traffic', support: 'supported', reason: 'vpn_tun_1hz_counter' },
-    { key: 'networkChange', support: 'unverified', reason: 'cellular_switch_unverified' }
+    { key: 'networkChange', support: 'supported', reason: 'verified_device_20_round_switch' }
   ];
   return {
     familyId: CORE_FAMILY,

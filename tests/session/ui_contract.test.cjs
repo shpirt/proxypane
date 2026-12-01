@@ -107,14 +107,17 @@ async function main() {
     assert.equal(desc.bridgeAbiVersion, singBoxEntry.build.abi);
     assert.equal(desc.linked, true);
     assert.equal(desc.capabilities.length, contract.ALL_CAPABILITY_KEYS.length);
-    for (const key of ['tunFd', 'egressBypass', 'tcp', 'udp', 'traffic', 'groups', 'nodeSelection', 'probe', 'routingModes', 'dnsPolicy']) {
+    for (const key of contract.ALL_CAPABILITY_KEYS) {
       assert.equal(contract.isControlEnabled(desc, key), true, key);
     }
-    for (const key of ['ipv6', 'networkChange']) {
-      assert.equal(contract.isControlEnabled(desc, key), false, key); // rejects: capability gate enables unverified controls
-    }
-    assert.equal(contract.capabilityOf(desc, 'ipv6').support, 'unverified');
+    assert.equal(contract.capabilityOf(desc, 'ipv6').support, 'supported');
+    assert.equal(contract.capabilityOf(desc, 'networkChange').support, 'supported');
     assert.equal(contract.capabilityOf(desc, 'groups').support, 'supported');
+    const unverifiedDesc = {
+      ...desc,
+      capabilities: [{ key: 'ipv6', support: 'unverified', reason: 'synthetic' }]
+    };
+    assert.equal(contract.isControlEnabled(unverifiedDesc, 'ipv6'), false); // rejects: capability gate enables unverified controls
   }
 
   // 2. buildCoreDescriptor: invalid JSON, mismatch, or linked: false disables all controls
@@ -413,14 +416,93 @@ async function main() {
     assert.ok(report.includes('ProxyPane 脱敏诊断报告'));
     assert.ok(report.includes('应用版本: 1.0.0'));
     assert.ok(report.includes('配置概况: count=2 selected=yes'));
-    assert.ok(report.includes('能力统计: supported=10 unverified=2 unsupported=0'));
+    assert.ok(report.includes('能力统计: supported=12 unverified=0 unsupported=0'));
     assert.ok(!report.includes('user:pass') && !report.includes('token=xyz') && !report.includes('#frag')); // rejects: diagnostic report leaks URL query or credentials
     assert.ok(!report.includes('s3cr3t') && !report.includes('abc123')); // rejects: diagnostic report leaks key-value secrets
     assert.ok(!report.includes('line-1\n') && !report.includes('#15 [info]') && report.includes('#55 [info]')); // rejects: diagnostic report unbounded log lines
     assert.ok(report.length <= contract.MAX_DIAGNOSTIC_REPORT_CHARS);
   }
 
-  console.log('PASS: ui contract, capability gating, formatting, policy switch, notification and diagnostic tests');
+  // 10. SessionPreferences parsing, bounds, profile cleanup & serialized store writes
+  {
+    let prefs = contract.defaultSessionPreferences();
+    prefs = contract.setPolicyPreference(prefs, {
+      routingMode: 'global',
+      dnsStrategy: 'prefer_ipv6',
+      globalOutbound: 'proxy-group'
+    });
+    prefs = contract.setProfileNodeSelection(prefs, 'prof_1', 'proxy-group', 'node-a');
+    prefs = contract.setProfileNodeSelection(prefs, 'prof_2', 'proxy-group', 'node-b');
+    const serialized = contract.serializeSessionPreferences(prefs);
+    const roundTrip = contract.parseSessionPreferences(serialized);
+    assert.deepEqual(roundTrip.policy, {
+      routingMode: 'global',
+      dnsStrategy: 'prefer_ipv6',
+      globalOutbound: 'proxy-group'
+    });
+    assert.deepEqual(contract.getProfileNodeSelections(roundTrip, 'prof_1'), { 'proxy-group': 'node-a' });
+    assert.deepEqual(contract.getProfileNodeSelections(roundTrip, 'prof_2'), { 'proxy-group': 'node-b' });
+
+    // Corrupt, wrong-version, or oversized payloads fall back safely to defaults.
+    assert.deepEqual(contract.parseSessionPreferences('not-json'), contract.defaultSessionPreferences());
+    assert.deepEqual(contract.parseSessionPreferences(JSON.stringify({ version: 99, policy: { routingMode: 'direct' } })),
+      contract.defaultSessionPreferences());
+    assert.deepEqual(contract.parseSessionPreferences('x'.repeat(contract.MAX_PREF_BYTES + 1)),
+      contract.defaultSessionPreferences());
+
+    // Bounds enforcement: cap profiles and groups per profile.
+    const bloated = { version: 1, policy: { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' }, nodeSelections: {} };
+    for (let i = 0; i < contract.MAX_PREF_PROFILES + 8; i++) {
+      bloated.nodeSelections[`prof_${i}`] = { g1: 'n1' };
+    }
+    const boundedProfiles = contract.parseSessionPreferences(JSON.stringify(bloated));
+    assert.equal(Object.keys(boundedProfiles.nodeSelections).length, contract.MAX_PREF_PROFILES); // rejects: preferences parser fails to bound profiles
+
+    const manyGroups = { g0: 'n0' };
+    for (let j = 1; j < contract.MAX_PREF_GROUPS_PER_PROFILE + 6; j++) {
+      manyGroups[`g_${j}`] = `n_${j}`;
+    }
+    const boundedGroups = contract.parseSessionPreferences(JSON.stringify({
+      version: 1,
+      policy: { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' },
+      nodeSelections: { prof_1: manyGroups }
+    }));
+    assert.equal(Object.keys(boundedGroups.nodeSelections['prof_1']).length, contract.MAX_PREF_GROUPS_PER_PROFILE);
+
+    // removeProfilePreferences removes only target profile.
+    const cleaned = contract.removeProfilePreferences(roundTrip, 'prof_1');
+    assert.deepEqual(contract.getProfileNodeSelections(cleaned, 'prof_1'), {}); // rejects: preferences removeProfile leaves stale profile entry
+    assert.deepEqual(contract.getProfileNodeSelections(cleaned, 'prof_2'), { 'proxy-group': 'node-b' });
+
+    // Serialized store writes: a slow first write must not overwrite a newer update.
+    let savedRaw = undefined;
+    let releaseFirst;
+    let writeCount = 0;
+    const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+    const store = new contract.SessionPreferencesStore({
+      read: async () => savedRaw,
+      write: async data => {
+        writeCount++;
+        if (writeCount === 1) {
+          await firstGate;
+        }
+        savedRaw = data;
+      }
+    });
+    await store.load();
+    const p1 = store.updatePolicy({ routingMode: 'direct', dnsStrategy: 'ipv4_only', globalOutbound: '' });
+    const p2 = store.updatePolicy({ routingMode: 'global', dnsStrategy: 'ipv6_only', globalOutbound: 'proxy-group' });
+    releaseFirst();
+    await Promise.all([p1, p2]);
+    assert.equal(writeCount, 2); // rejects: preferences store drops serialized flush loop
+    assert.deepEqual(contract.parseSessionPreferences(savedRaw).policy, {
+      routingMode: 'global',
+      dnsStrategy: 'ipv6_only',
+      globalOutbound: 'proxy-group'
+    });
+  }
+
+  console.log('PASS: ui contract, capability gating, formatting, policy switch, notification, diagnostic and preferences tests');
 }
 
 Promise.resolve().then(main).catch(require('../mutation_failure.cjs'));

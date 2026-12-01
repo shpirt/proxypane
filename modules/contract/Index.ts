@@ -38,3 +38,9 @@ export {
   buildDiagnosticReport, DiagnosticInput, MAX_DIAGNOSTIC_LINE_CHARS, MAX_DIAGNOSTIC_LOG_LINES,
   MAX_DIAGNOSTIC_REPORT_CHARS, sanitizeDiagnosticText
 } from './DiagnosticReport';
+export {
+  defaultSessionPreferences, getProfileNodeSelections, MAX_PREF_BYTES, MAX_PREF_GROUPS_PER_PROFILE,
+  MAX_PREF_PROFILES, MAX_PREF_TAG_LENGTH, parseSessionPreferences, PreferencesStorage, removeProfilePreferences,
+  sanitizeNodeSelections, serializeSessionPreferences, SESSION_PREFS_VERSION, SessionPreferences,
+  SessionPreferencesStore, setPolicyPreference, setProfileNodeSelection, validPrefProfileId, validPrefTag
+} from './SessionPreferences';
