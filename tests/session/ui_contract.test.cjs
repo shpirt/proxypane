@@ -96,7 +96,7 @@ async function main() {
       version: 1,
       coreId: 'sing-box',
       familyId: 'sing-box',
-      abi: 'pp-box-2',
+      abi: 'pp-box-3',
       linked: true
     });
     const desc = vpn.buildCoreDescriptor(raw);
@@ -138,7 +138,7 @@ async function main() {
     coreId: 'sing-box',
     coreVersion: '1',
     coreRevision: 'abc',
-    bridgeAbiVersion: 'pp-box-2',
+    bridgeAbiVersion: 'pp-box-3',
     configDialect: 'sing-box-json',
     linked: false,
     capabilities: [{ key: 'traffic', support: 'supported', reason: 'ok' }]
@@ -391,7 +391,7 @@ async function main() {
   // 9. DiagnosticReport sanitization & bounds
   {
     const desc = vpn.buildCoreDescriptor(JSON.stringify({
-      version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-2', linked: true
+      version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-3', linked: true
     }));
     const manyLogs = [];
     for (let i = 1; i <= 55; i++) {

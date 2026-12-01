@@ -128,13 +128,13 @@ bool HasControlChars(const std::string &text)
 
 // One blocking owner call on a worker thread, settled as a promise on the ArkTS thread.
 struct Work {
-    enum class Kind { Start, Stop, Drain, Groups, SelectNode, Probe };
+    enum class Kind { Start, Stop, Drain, Groups, SelectNode, Probe, CheckConfig, GetMode, SetMode, ResetNetwork };
     explicit Work(Kind value) : kind(value) {}
     const Kind kind;
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
     int32_t tunFd = -1, offset = 0, limit = 0;
-    std::string config, workDir, groupId, nodeId, requestJson, payload;
+    std::string config, workDir, groupId, nodeId, requestJson, mode, payload;
     bool executed = false, returnsPayload = false;
     SessionOwner::Result result{false, "not_run", ""};
 };
@@ -166,6 +166,22 @@ void Execute(napi_env, void *data)
             work->payload = std::move(res.payload);
             break;
         }
+        case Work::Kind::CheckConfig:
+            work->result = owner.CheckConfig(work->config, work->workDir);
+            break;
+        case Work::Kind::GetMode: {
+            work->returnsPayload = true;
+            auto res = owner.GetMode();
+            work->result = {res.ok, res.code, res.code};
+            work->payload = std::move(res.payload);
+            break;
+        }
+        case Work::Kind::SetMode:
+            work->result = owner.SetMode(work->mode);
+            break;
+        case Work::Kind::ResetNetwork:
+            work->result = owner.ResetNetwork();
+            break;
         default: work->result = owner.Drain(kDrainBound); break;
     }
 }
@@ -362,6 +378,61 @@ napi_value Probe(napi_env env, napi_callback_info info)
     return promise;
 }
 
+napi_value CheckConfig(napi_env env, napi_callback_info info)
+{
+    size_t argc = 3;
+    napi_value args[3];
+    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::CheckConfig));
+    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 2 ||
+        !ReadString(env, args[0], work->config, kMaxConfig) ||
+        !ReadString(env, args[1], work->workDir, kMaxWorkDir) || HasControlChars(work->workDir))
+        return Throw(env, "invalid_argument", "Expected config JSON and work directory");
+    napi_value promise = Queue(env, work.get(), "ProxyPaneCheckConfig");
+    if (promise) work.release();
+    return promise;
+}
+
+napi_value GetMode(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value args[1];
+    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::GetMode));
+    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 0)
+        return Throw(env, "invalid_argument", "sessionGetMode takes no arguments");
+    napi_value promise = Queue(env, work.get(), "ProxyPaneSessionGetMode");
+    if (promise) work.release();
+    return promise;
+}
+
+napi_value SetMode(napi_env env, napi_callback_info info)
+{
+    size_t argc = 2;
+    napi_value args[2];
+    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::SetMode));
+    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 1 ||
+        !ReadString(env, args[0], work->mode, kMaxNodeId) || HasControlChars(work->mode))
+        return Throw(env, "invalid_argument", "Expected a valid mode name");
+    napi_value promise = Queue(env, work.get(), "ProxyPaneSessionSetMode");
+    if (promise) work.release();
+    return promise;
+}
+
+napi_value ResetNetwork(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value args[1];
+    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::ResetNetwork));
+    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 0)
+        return Throw(env, "invalid_argument", "sessionResetNetwork takes no arguments");
+    napi_value promise = Queue(env, work.get(), "ProxyPaneSessionResetNetwork");
+    if (promise) work.release();
+    return promise;
+}
+
 // Diagnostics only. It may never run (it did not on UI-initiated stop), and platform protect calls
 // may still be in flight, so it closes nothing that the platform could still use.
 void EnvironmentCleanup(void *environment)
@@ -389,6 +460,10 @@ bool RegisterSession(napi_env env, napi_value exports)
         {"sessionGroups", nullptr, Groups, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionSelectNode", nullptr, SelectNode, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionProbe", nullptr, Probe, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"checkConfig", nullptr, CheckConfig, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionGetMode", nullptr, GetMode, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionSetMode", nullptr, SetMode, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionResetNetwork", nullptr, ResetNetwork, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok &&
            napi_add_env_cleanup_hook(env, EnvironmentCleanup, env) == napi_ok;

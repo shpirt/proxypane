@@ -33,6 +33,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,6 +43,7 @@ import (
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/urltest"
+	"github.com/sagernet/sing-box/experimental/clashmode"
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -57,8 +59,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// pp-box-2 ABI: one sing-box instance per process, started and closed from
-// a Native worker thread, plus runtime group listing, selection, and probing.
+// pp-box-3 ABI: one sing-box instance per process, started and closed from
+// a Native worker thread, plus offline config validation, runtime group
+// listing, selection, probing, clash_mode switching, and network reset.
 
 const (
 	metricProtectCalls = iota
@@ -81,8 +84,9 @@ const (
 )
 
 type runtimeBox struct {
-	box     *box.Box
-	history *urltest.HistoryStorage
+	box       *box.Box
+	history   *urltest.HistoryStorage
+	clashMode *clashmode.Manager
 }
 
 func (r *runtimeBox) Start() error { return r.box.Start() }
@@ -231,12 +235,17 @@ func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char
 		if err != nil {
 			return nil, nil, cancel, E.Cause(err, "create")
 		}
-		return &runtimeBox{box: created, history: history}, boxCtx, cancel, nil
+		return &runtimeBox{
+			box:       created,
+			history:   history,
+			clashMode: service.PtrFromContext[clashmode.Manager](boxCtx),
+		}, boxCtx, cancel, nil
 	})
 	if err != nil {
 		writeError(errBuf, errLen, E.Cause(err, "start"))
 		return -1
 	}
+	debug.FreeOSMemory()
 	return 0
 }
 
@@ -589,6 +598,152 @@ func PpBoxProbe(reqJson *C.char, outBuf *C.char, outLen C.int32_t, errBuf *C.cha
 	}
 	if !writeString(outBuf, outLen, string(encoded)) {
 		writeError(errBuf, errLen, E.New("output_too_large"))
+		return -1
+	}
+	return 0
+}
+
+type checkPlatformInterface struct {
+	platformInterface
+}
+
+func (*checkPlatformInterface) UsePlatformInterface() bool { return false }
+
+func (*checkPlatformInterface) AutoDetectInterfaceControl(int) error { return os.ErrInvalid }
+
+//export PpBoxCheckConfig
+func PpBoxCheckConfig(config *C.char, workDir *C.char, errBuf *C.char, errLen C.int32_t) C.int32_t {
+	if config == nil || workDir == nil {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	cfg := C.GoString(config)
+	dir := C.GoString(workDir)
+	if len(cfg) == 0 || len(cfg) > 1024*1024 || len(dir) == 0 {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	ctx := filemanager.WithDefault(context.Background(), dir, dir, os.Getuid(), os.Getgid())
+	ctx = include.Context(ctx)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ctx = service.ContextWith[adapter.PlatformInterface](ctx, &checkPlatformInterface{})
+	options, err := json.UnmarshalExtendedContext[option.Options](ctx, []byte(cfg))
+	if err != nil {
+		writeError(errBuf, errLen, E.Cause(err, "decode config"))
+		return -1
+	}
+	created, err := box.New(box.Options{Context: ctx, Options: options})
+	if err != nil {
+		writeError(errBuf, errLen, E.Cause(err, "check config"))
+		return -1
+	}
+	_ = created.Close()
+	return 0
+}
+
+type clashModeDTO struct {
+	Version int      `json:"version"`
+	Current string   `json:"current"`
+	Modes   []string `json:"modes"`
+}
+
+//export PpBoxGetMode
+func PpBoxGetMode(outBuf *C.char, outLen C.int32_t, errBuf *C.char, errLen C.int32_t) C.int32_t {
+	if outBuf == nil || outLen < 64 {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	var encoded []byte
+	err := owner.withRunning(func(b ownedBox, _ context.Context) error {
+		rb, ok := b.(*runtimeBox)
+		if !ok || rb == nil || rb.box == nil {
+			return ErrNotRunning
+		}
+		if rb.clashMode == nil {
+			return E.New("mode_unavailable")
+		}
+		modes := rb.clashMode.ModeList()
+		if modes == nil {
+			modes = []string{}
+		}
+		dto := clashModeDTO{
+			Version: 1,
+			Current: rb.clashMode.Mode(),
+			Modes:   modes,
+		}
+		data, err := stdjson.Marshal(dto)
+		if err != nil {
+			return err
+		}
+		if len(data) >= int(outLen) {
+			return E.New("output_too_large")
+		}
+		encoded = data
+		return nil
+	})
+	if err != nil {
+		writeError(errBuf, errLen, err)
+		return -1
+	}
+	if !writeString(outBuf, outLen, string(encoded)) {
+		writeError(errBuf, errLen, E.New("output_too_large"))
+		return -1
+	}
+	return 0
+}
+
+//export PpBoxSetMode
+func PpBoxSetMode(mode *C.char, errBuf *C.char, errLen C.int32_t) C.int32_t {
+	if mode == nil {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	req := C.GoString(mode)
+	if !validTag(req) {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	err := owner.withRunning(func(b ownedBox, _ context.Context) error {
+		rb, ok := b.(*runtimeBox)
+		if !ok || rb == nil || rb.box == nil {
+			return ErrNotRunning
+		}
+		if rb.clashMode == nil {
+			return E.New("mode_unavailable")
+		}
+		matched := ""
+		for _, candidate := range rb.clashMode.ModeList() {
+			if strings.EqualFold(candidate, req) {
+				matched = candidate
+				break
+			}
+		}
+		if matched == "" {
+			return E.New("mode_not_found")
+		}
+		rb.clashMode.SetMode(matched)
+		return nil
+	})
+	if err != nil {
+		writeError(errBuf, errLen, err)
+		return -1
+	}
+	return 0
+}
+
+//export PpBoxResetNetwork
+func PpBoxResetNetwork(errBuf *C.char, errLen C.int32_t) C.int32_t {
+	err := owner.withRunning(func(b ownedBox, opCtx context.Context) error {
+		rb, ok := b.(*runtimeBox)
+		if !ok || rb == nil || rb.box == nil || rb.box.Network() == nil {
+			return ErrNotRunning
+		}
+		rb.box.Network().ResetNetwork(opCtx)
+		return nil
+	})
+	if err != nil {
+		writeError(errBuf, errLen, err)
 		return -1
 	}
 	return 0
