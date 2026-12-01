@@ -40,4 +40,5 @@
 ## 阻塞与下一步
 
 - 阻塞：无（B1 `:vpn` `SIGKILL` 真机补测需隔离故障注入构建，可控 HTTPS JSON 闭环需外部测试端点，不影响代码合并）。
+- 后续兼容增强：`dns.servers[].type = "local"` 当前仍保持拒绝，待后续切片研究并实现 HarmonyOS 平台 `LocalDNSTransport` 桥接后放开。
 - 下一步第一项动作：合并 PR 后推进后续 M3 工作（连接与节点界面、路由模式与 DNS 策略），并在具备可控 HTTPS JSON 测试端点或故障注入复测时补测 B1/可控 HTTPS JSON 闭环。

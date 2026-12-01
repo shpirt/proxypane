@@ -395,6 +395,15 @@ async function main() {
     assert.ok(topSecret.notes.includes('ignored:unknown_field'));
     assert.ok(!topSecret.notes.some(n => n.includes('secret_top_level_key')));
   }
+  {
+    const hc = deriveSingBox(body(profile({ http_clients: [{ tag: 'default' }] })));
+    assert.deepEqual(JSON.parse(hc.config).http_clients, [{ tag: 'default' }]);
+    assert.equal(hc.notes.filter(n => n.startsWith('ignored:')).length, 0);
+  }
+  refused(profile({ http_clients: [{ tag: 'default', bind_interface: 'wlan0' }] }), 'unsupported:http_clients[0].bind_interface');
+  refused(profile({ http_clients: [{ tag: 'default', tls: { certificate_path: '/etc/ca.pem' } }] }),
+    'unsupported_path:$.http_clients[0].tls.certificate_path');
+  refused(profile({ http_clients: ['bad'] }), 'invalid:http_clients[0]');
 
   // M3-003: Routing modes (rule/global/direct) & DNS strategy derivation + capability analysis.
   {

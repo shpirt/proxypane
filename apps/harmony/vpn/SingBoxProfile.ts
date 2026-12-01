@@ -23,7 +23,7 @@ const TUN6 = 'fdfe:dcba:9876::1';
 const VPN_DNS = '172.19.0.2';
 
 // Tun fields the platform owns; a profile value is replaced and reported.
-const TOP_LEVEL_ALLOWED = ['log', 'dns', 'inbounds', 'outbounds', 'endpoints', 'route', 'experimental'];
+const TOP_LEVEL_ALLOWED = ['log', 'dns', 'inbounds', 'outbounds', 'endpoints', 'http_clients', 'route', 'experimental'];
 const TUN_OVERRIDDEN = ['address', 'mtu', 'auto_route', 'strict_route', 'stack', 'interface_name', 'dns_mode'];
 // Dial options refused wherever they appear (outbounds, endpoints, DNS servers, ntp, route rule actions,
 // nested dialers such as TLS or shadowtls handshakes). With a binding set, the pinned sing-box drops the
@@ -58,7 +58,7 @@ const CLASH_API_KNOWN_IGNORED = [
 const CACHE_FILE_KNOWN_IGNORED = ['path'];
 const LOG_KNOWN_IGNORED = ['output'];
 const KNOWN_STRUCTURAL_KEYS = [
-  'log', 'dns', 'ntp', 'certificate', 'endpoints', 'inbounds', 'outbounds', 'route',
+  'log', 'dns', 'ntp', 'certificate', 'endpoints', 'http_clients', 'inbounds', 'outbounds', 'route',
   'experimental', 'services', 'servers', 'rules', 'rule_set', 'geoip', 'geosite',
   'cache_file', 'tls', 'reality', 'utls', 'ech', 'acme', 'transport', 'multiplex',
   'dialer', 'control_dialer', 'handshake', 'handshake_for_server_name', 'headers',
@@ -633,6 +633,11 @@ export function deriveSingBox(body: string, policy?: SessionPolicy): SingBoxDeri
   arrayAt(root, 'endpoints', 'endpoints').forEach((endpoint: Json, index: number) => {
     if (!isObject(endpoint)) {
       throw new DerivationError(`invalid:endpoints[${index}]`);
+    }
+  });
+  arrayAt(root, 'http_clients', 'http_clients').forEach((client: Json, index: number) => {
+    if (!isObject(client)) {
+      throw new DerivationError(`invalid:http_clients[${index}]`);
     }
   });
   const inbound = deriveInbound(root, notes);
