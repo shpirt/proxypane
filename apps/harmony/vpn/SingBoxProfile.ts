@@ -23,6 +23,7 @@ const TUN6 = 'fdfe:dcba:9876::1';
 const VPN_DNS = '172.19.0.2';
 
 // Tun fields the platform owns; a profile value is replaced and reported.
+const TOP_LEVEL_ALLOWED = ['log', 'dns', 'inbounds', 'outbounds', 'endpoints', 'route', 'experimental'];
 const TUN_OVERRIDDEN = ['address', 'mtu', 'auto_route', 'strict_route', 'stack', 'interface_name', 'dns_mode'];
 // Dial options refused wherever they appear (outbounds, endpoints, DNS servers, ntp, route rule actions,
 // nested dialers such as TLS or shadowtls handshakes). With a binding set, the pinned sing-box drops the
@@ -43,15 +44,19 @@ const DNS_REFUSED = ['local', 'dhcp', 'mdns'];
 const APP_LISTS = ['include_package', 'exclude_package'];
 const CACHE_FILE_ALLOWED = ['enabled', 'store_fakeip', 'store_rdrc', 'rdrc_timeout', 'store_dns'];
 const LOG_ALLOWED = ['disabled', 'level', 'timestamp'];
-const TUN_KNOWN_REFUSED = [
+const TUN_KNOWN_IGNORED = [
   'include_uid', 'exclude_uid', 'include_uid_range', 'exclude_uid_range', 'include_android_user',
   'route_address', 'route_exclude_address', 'route_address_set', 'route_exclude_address_set',
   'auto_redirect', 'endpoint_independent_nat', 'udp_timeout', 'gso', 'platform',
   'sniff', 'sniff_override_destination', 'domain_strategy'
 ];
-const EXPERIMENTAL_KNOWN_REFUSED = ['clash_api', 'v2ray_api'];
-const CACHE_FILE_KNOWN_REFUSED = ['path'];
-const LOG_KNOWN_REFUSED = ['output'];
+const EXPERIMENTAL_KNOWN_IGNORED = ['v2ray_api'];
+const CLASH_API_KNOWN_IGNORED = [
+  'external_controller', 'external_ui', 'external_ui_download_url', 'external_ui_download_detour',
+  'secret', 'access_control_allow_origin', 'access_control_allow_private_network'
+];
+const CACHE_FILE_KNOWN_IGNORED = ['path'];
+const LOG_KNOWN_IGNORED = ['output'];
 const KNOWN_STRUCTURAL_KEYS = [
   'log', 'dns', 'ntp', 'certificate', 'endpoints', 'inbounds', 'outbounds', 'route',
   'experimental', 'services', 'servers', 'rules', 'rule_set', 'geoip', 'geosite',
@@ -233,17 +238,23 @@ interface InboundResult {
 
 function deriveInbound(root: JsonObject, notes: string[]): InboundResult {
   const inbounds = arrayAt(root, 'inbounds', 'inbounds');
-  if (inbounds.length > 1) {
-    throw new DerivationError('unsupported:inbounds');
-  }
   let tag = TUN_TAG;
   let apps: AppPolicy = { mode: 'all', bundles: [] };
-  if (inbounds.length === 1) {
-    const inbound = inbounds[0];
-    if (!isObject(inbound) || inbound['type'] !== 'tun') {
-      // Any other inbound is a listener; the package opens none (docs/architecture.md).
-      throw new DerivationError('unsupported:inbounds[0].type');
+  let tunPicked = false;
+  inbounds.forEach((inbound: Json, index: number) => {
+    if (!isObject(inbound)) {
+      throw new DerivationError(`invalid:inbounds[${index}]`);
     }
+    if (inbound['type'] !== 'tun') {
+      // Any other inbound is a listener; the package opens none (docs/architecture.md).
+      notes.push(`ignored:inbounds[${index}].non_tun`);
+      return;
+    }
+    if (tunPicked) {
+      notes.push(`ignored:inbounds[${index}].extra_tun`);
+      return;
+    }
+    tunPicked = true;
     Object.keys(inbound).forEach((key: string) => {
       if (key === 'type') {
         return;
@@ -251,25 +262,25 @@ function deriveInbound(root: JsonObject, notes: string[]): InboundResult {
       if (key === 'tag') {
         const value = inbound[key];
         if (typeof value !== 'string' || value.length === 0 || value.length > 64) {
-          throw new DerivationError('invalid:inbounds[0].tag');
+          throw new DerivationError(`invalid:inbounds[${index}].tag`);
         }
         tag = value;
       } else if (TUN_OVERRIDDEN.indexOf(key) >= 0) {
-        notes.push(`overridden:inbounds[0].${key}`);
+        notes.push(`overridden:inbounds[${index}].${key}`);
       } else if (APP_LISTS.indexOf(key) >= 0) {
         if (apps.mode !== 'all') {
           // VpnConfig cannot carry trusted and blocked applications together.
-          throw new DerivationError('unsupported:inbounds[0].include_package+exclude_package');
+          throw new DerivationError(`unsupported:inbounds[${index}].include_package+exclude_package`);
         }
         apps = { mode: key === 'include_package' ? 'only' : 'except',
-          bundles: appList(inbound[key], `inbounds[0].${key}`) };
-        notes.push(`note:inbounds[0].${key}_as_harmony_bundle_names`);
+          bundles: appList(inbound[key], `inbounds[${index}].${key}`) };
+        notes.push(`note:inbounds[${index}].${key}_as_harmony_bundle_names`);
       } else {
-        const label = TUN_KNOWN_REFUSED.indexOf(key) >= 0 ? key : 'unknown_field';
-        throw new DerivationError(`unsupported:inbounds[0].${label}`);
+        const label = TUN_KNOWN_IGNORED.indexOf(key) >= 0 ? key : 'unknown_field';
+        notes.push(`ignored:inbounds[${index}].${label}`);
       }
     });
-  }
+  });
   const tun: JsonObject = {
     type: 'tun', tag: tag, address: [`${TUN4}/30`, `${TUN6}/126`], mtu: MTU, stack: 'system', dns_mode: 'disabled'
   };
@@ -452,38 +463,73 @@ function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: 
   }
 }
 
-function checkExperimental(root: JsonObject): void {
+function deriveExperimental(root: JsonObject, notes: string[]): void {
   const experimental = objectAt(root, 'experimental', 'experimental');
   if (experimental === undefined) {
     return;
   }
+  const picked: JsonObject = {};
   Object.keys(experimental).forEach((key: string) => {
-    if (key !== 'cache_file') {
-      // clash_api and v2ray_api open control listeners; unknown keys never echo into diagnostics.
-      const label = EXPERIMENTAL_KNOWN_REFUSED.indexOf(key) >= 0 ? key : 'unknown_field';
-      throw new DerivationError(`unsupported:experimental.${label}`);
+    if (key === 'cache_file') {
+      const cache = objectAt(experimental, 'cache_file', 'experimental.cache_file');
+      if (cache !== undefined) {
+        const pickedCache: JsonObject = {};
+        Object.keys(cache).forEach((ck: string) => {
+          if (CACHE_FILE_ALLOWED.indexOf(ck) >= 0) {
+            pickedCache[ck] = cache[ck];
+          } else {
+            const label = CACHE_FILE_KNOWN_IGNORED.indexOf(ck) >= 0 ? ck : 'unknown_field';
+            notes.push(`ignored:experimental.cache_file.${label}`);
+          }
+        });
+        picked['cache_file'] = pickedCache;
+      }
+    } else if (key === 'clash_api') {
+      const clashApi = objectAt(experimental, 'clash_api', 'experimental.clash_api');
+      if (clashApi !== undefined) {
+        const pickedClash: JsonObject = {};
+        Object.keys(clashApi).forEach((ak: string) => {
+          if (ak === 'default_mode') {
+            pickedClash[ak] = clashApi[ak];
+          } else {
+            const label = CLASH_API_KNOWN_IGNORED.indexOf(ak) >= 0 ? ak : 'unknown_field';
+            notes.push(`ignored:experimental.clash_api.${label}`);
+          }
+        });
+        if (Object.keys(pickedClash).length > 0) {
+          picked['clash_api'] = pickedClash;
+        }
+      }
+    } else {
+      const label = EXPERIMENTAL_KNOWN_IGNORED.indexOf(key) >= 0 ? key : 'unknown_field';
+      notes.push(`ignored:experimental.${label}`);
     }
   });
-  const cache = objectAt(experimental, 'cache_file', 'experimental.cache_file');
-  if (cache !== undefined) {
-    Object.keys(cache).forEach((key: string) => {
-      if (CACHE_FILE_ALLOWED.indexOf(key) < 0) {
-        const label = CACHE_FILE_KNOWN_REFUSED.indexOf(key) >= 0 ? key : 'unknown_field';
-        throw new DerivationError(`unsupported:experimental.cache_file.${label}`);
-      }
-    });
+  if (Object.keys(picked).length > 0) {
+    root['experimental'] = picked;
+  } else {
+    delete root['experimental'];
   }
 }
 
-function checkLog(root: JsonObject): void {
+function deriveLog(root: JsonObject, notes: string[]): void {
   const log = objectAt(root, 'log', 'log');
-  if (log !== undefined) {
-    Object.keys(log).forEach((key: string) => {
-      if (LOG_ALLOWED.indexOf(key) < 0) {
-        const label = LOG_KNOWN_REFUSED.indexOf(key) >= 0 ? key : 'unknown_field';
-        throw new DerivationError(`unsupported:log.${label}`);
-      }
-    });
+  if (log === undefined) {
+    return;
+  }
+  const picked: JsonObject = {};
+  Object.keys(log).forEach((key: string) => {
+    if (LOG_ALLOWED.indexOf(key) >= 0) {
+      picked[key] = log[key];
+    } else {
+      const label = LOG_KNOWN_IGNORED.indexOf(key) >= 0 ? key : 'unknown_field';
+      notes.push(`ignored:log.${label}`);
+    }
+  });
+  if (Object.keys(picked).length > 0) {
+    root['log'] = picked;
+  } else {
+    delete root['log'];
   }
 }
 
@@ -566,17 +612,19 @@ export function deriveSingBox(body: string, policy?: SessionPolicy): SingBoxDeri
   if (!isObject(parsed)) {
     throw new DerivationError('invalid:root');
   }
-  const root = parsed;
-  if (root['services'] !== undefined) {
-    throw new DerivationError('unsupported:services');
-  }
-  checkPaths(root, '$');
-  checkFilePaths(root);
-  checkDial(root, '');
-  checkLog(root);
-  checkExperimental(root);
   const notes: string[] = [];
-  deriveDns(root, notes, effectivePolicy);
+  const src: JsonObject = parsed;
+  const root: JsonObject = {};
+  Object.keys(src).forEach((key: string) => {
+    if (TOP_LEVEL_ALLOWED.indexOf(key) >= 0) {
+      root[key] = src[key];
+    } else {
+      const label = KNOWN_STRUCTURAL_KEYS.indexOf(key) >= 0 ? key : 'unknown_field';
+      notes.push(`ignored:${label}`);
+    }
+  });
+  deriveLog(root, notes);
+  deriveExperimental(root, notes);
   arrayAt(root, 'outbounds', 'outbounds').forEach((outbound: Json, index: number) => {
     if (!isObject(outbound)) {
       throw new DerivationError(`invalid:outbounds[${index}]`);
@@ -587,8 +635,12 @@ export function deriveSingBox(body: string, policy?: SessionPolicy): SingBoxDeri
       throw new DerivationError(`invalid:endpoints[${index}]`);
     }
   });
-  const classes = collectOutboundClasses(root);
   const inbound = deriveInbound(root, notes);
+  checkPaths(root, '$');
+  checkFilePaths(root);
+  checkDial(root, '');
+  deriveDns(root, notes, effectivePolicy);
+  const classes = collectOutboundClasses(root);
   deriveRoute(root, inbound.tag, notes, effectivePolicy, classes);
   const config = JSON.stringify(root);
   if (utf8Length(config) > MAX_CONFIG_BYTES) {

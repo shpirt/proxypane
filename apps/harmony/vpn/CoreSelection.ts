@@ -78,6 +78,10 @@ function sanitizeCheckCode(code: string): string {
   return cleaned.length > 0 ? cleaned : 'invalid';
 }
 
+export interface DerivedProfileCheck extends ProfileCheck {
+  config: string;
+}
+
 /** The same derivation the Extension runs at start; no network, no side effects. */
 export function checkProfile(body: string, policy?: SessionPolicy): ProfileCheck {
   try {
@@ -88,6 +92,21 @@ export function checkProfile(body: string, policy?: SessionPolicy): ProfileCheck
       ok: false,
       code: error instanceof DerivationError ? sanitizeCheckCode(error.code) : 'invalid',
       notes: []
+    };
+  }
+}
+
+/** Derives the core config and returns it alongside validation metadata for native checkConfig. */
+export function deriveProfileCheck(body: string, policy?: SessionPolicy): DerivedProfileCheck {
+  try {
+    const derived = deriveSingBox(body, policy);
+    return { ok: true, code: '', notes: derived.notes, config: derived.config };
+  } catch (error) {
+    return {
+      ok: false,
+      code: error instanceof DerivationError ? sanitizeCheckCode(error.code) : 'invalid',
+      notes: [],
+      config: ''
     };
   }
 }
