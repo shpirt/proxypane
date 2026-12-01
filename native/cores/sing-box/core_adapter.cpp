@@ -13,7 +13,7 @@
 
 const char *PpCoreId() { return "sing-box"; }
 const char *PpCoreFamilyId() { return "sing-box"; }
-const char *PpCoreAbi() { return "pp-box-2"; }
+const char *PpCoreAbi() { return "pp-box-3"; }
 
 bool PpCoreLinked()
 {
@@ -89,4 +89,35 @@ bool PpCoreProbe(const std::string &requestJson, std::string &jsonOut, std::stri
     if (!Result(code, buffer, error)) return false;
     jsonOut.assign(out.c_str());
     return true;
+}
+
+bool PpCoreCheckConfig(const std::string &config, const std::string &workDir, std::string &error)
+{
+    std::string cfg = config;
+    std::string dir = workDir;
+    char buffer[512] = {0};
+    return Result(PpBoxCheckConfig(cfg.data(), dir.data(), buffer, sizeof(buffer)), buffer, error);
+}
+
+bool PpCoreGetMode(std::string &jsonOut, std::string &error)
+{
+    std::string out(64 * 1024, '\0');
+    char buffer[512] = {0};
+    const int32_t code = PpBoxGetMode(out.data(), static_cast<int32_t>(out.size()), buffer, sizeof(buffer));
+    if (!Result(code, buffer, error)) return false;
+    jsonOut.assign(out.c_str());
+    return true;
+}
+
+bool PpCoreSetMode(const std::string &mode, std::string &error)
+{
+    std::string req = mode;
+    char buffer[512] = {0};
+    return Result(PpBoxSetMode(req.data(), buffer, sizeof(buffer)), buffer, error);
+}
+
+bool PpCoreResetNetwork(std::string &error)
+{
+    char buffer[512] = {0};
+    return Result(PpBoxResetNetwork(buffer, sizeof(buffer)), buffer, error);
 }

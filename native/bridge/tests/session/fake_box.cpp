@@ -30,7 +30,8 @@ struct Fake {
     bool gate = false;
     bool probeGate = false;
     std::string selectedNode = "direct-a";
-    int starts = 0, closes = 0, setCallbacks = 0, lastTunFd = -1;
+    std::string clashMode = "Rule";
+    int starts = 0, closes = 0, setCallbacks = 0, lastTunFd = -1, networkResets = 0;
     std::string lastConfig, lastWorkDir, startDialResults;
     uint32_t nextDial = 0;
     std::map<uint32_t, int32_t> dials; // INT32_MIN while the dial still waits.
@@ -205,6 +206,56 @@ int32_t PpBoxProbe(char *reqJson, char *outBuf, int32_t outLen, char *errBuf, in
     return 0;
 }
 
+int32_t PpBoxCheckConfig(char *config, char *workDir, char *errBuf, int32_t errLen)
+{
+    if (!config || !config[0] || !workDir || !workDir[0]) return Fail(errBuf, errLen, "invalid_argument");
+    const std::string cfg(config);
+    if (cfg.find("__fake_bad_config__") != std::string::npos) {
+        return Fail(errBuf, errLen, "check config: invalid outbound");
+    }
+    return 0;
+}
+
+int32_t PpBoxGetMode(char *outBuf, int32_t outLen, char *errBuf, int32_t errLen)
+{
+    if (!outBuf || outLen < 64) return Fail(errBuf, errLen, "invalid_argument");
+    auto &s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (!s.running || s.uncertain) return Fail(errBuf, errLen, "not_running");
+    const std::string out = std::string("{\"version\":1,\"current\":\"") + s.clashMode +
+        "\",\"modes\":[\"Rule\",\"Global\",\"Direct\"]}";
+    if (static_cast<int32_t>(out.size()) >= outLen) return Fail(errBuf, errLen, "output_too_large");
+    std::memcpy(outBuf, out.c_str(), out.size() + 1);
+    return 0;
+}
+
+int32_t PpBoxSetMode(char *mode, char *errBuf, int32_t errLen)
+{
+    if (!mode || !mode[0]) return Fail(errBuf, errLen, "invalid_argument");
+    auto &s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (!s.running || s.uncertain) return Fail(errBuf, errLen, "not_running");
+    std::string req(mode);
+    std::string lower = req;
+    for (char &ch : lower) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    }
+    if (lower == "rule") s.clashMode = "Rule";
+    else if (lower == "global") s.clashMode = "Global";
+    else if (lower == "direct") s.clashMode = "Direct";
+    else return Fail(errBuf, errLen, "mode_not_found");
+    return 0;
+}
+
+int32_t PpBoxResetNetwork(char *errBuf, int32_t errLen)
+{
+    auto &s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (!s.running || s.uncertain) return Fail(errBuf, errLen, "not_running");
+    ++s.networkResets;
+    return 0;
+}
+
 // Test controls (fake_box_napi.cpp).
 void FakeBoxConfigureProbe(bool gate)
 {
@@ -259,9 +310,9 @@ void FakeBoxState(char *buffer, int32_t length)
     const std::string text = std::string("{\"starts\":") + std::to_string(s.starts) + ",\"closes\":" +
         std::to_string(s.closes) + ",\"setCallbacks\":" + std::to_string(s.setCallbacks) + ",\"running\":" +
         (s.running ? "true" : "false") + ",\"uncertain\":" + (s.uncertain ? "true" : "false") +
-        ",\"lastTunFd\":" + std::to_string(s.lastTunFd) + ",\"lastConfigBytes\":" +
-        std::to_string(s.lastConfig.size()) + ",\"lastWorkDirBytes\":" + std::to_string(s.lastWorkDir.size()) +
-        ",\"startDials\":[" + s.startDialResults + "]}";
+        ",\"lastTunFd\":" + std::to_string(s.lastTunFd) + ",\"networkResets\":" + std::to_string(s.networkResets) +
+        ",\"lastConfigBytes\":" + std::to_string(s.lastConfig.size()) + ",\"lastWorkDirBytes\":" +
+        std::to_string(s.lastWorkDir.size()) + ",\"startDials\":[" + s.startDialResults + "]}";
     std::strncpy(buffer, text.c_str(), static_cast<size_t>(length) - 1);
     buffer[length - 1] = 0;
 }

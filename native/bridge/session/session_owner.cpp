@@ -282,6 +282,8 @@ const char *MapCoreErrorCode(const std::string &error)
     if (error.find("group_too_large") != std::string::npos) return "group_too_large";
     if (error.find("output_too_large") != std::string::npos) return "output_too_large";
     if (error.find("probe_busy") != std::string::npos) return "probe_busy";
+    if (error.find("mode_unavailable") != std::string::npos) return "mode_unavailable";
+    if (error.find("mode_not_found") != std::string::npos) return "mode_not_found";
     if (error.find("cancelled") != std::string::npos) return "cancelled";
     return "core_error";
 }
@@ -337,5 +339,57 @@ SessionOwner::JsonResult SessionOwner::Probe(const std::string &requestJson)
         return {false, MapCoreErrorCode(error), ""};
     }
     return {true, "", std::move(out)};
+}
+
+SessionOwner::Result SessionOwner::CheckConfig(const std::string &config, const std::string &workDir)
+{
+    std::string error;
+    if (!PpCoreCheckConfig(config, workDir, error)) {
+        std::string sanitized = SanitizeLogText(error.c_str());
+        if (sanitized.size() > 256) sanitized.resize(256);
+        return {false, "invalid_config", sanitized};
+    }
+    return {true, "", ""};
+}
+
+SessionOwner::JsonResult SessionOwner::GetMode()
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (phase_ != Phase::Running || cancelled_) return {false, "not_running", ""};
+    }
+    std::string out, error;
+    if (!PpCoreGetMode(out, error)) {
+        return {false, MapCoreErrorCode(error), ""};
+    }
+    return {true, "", std::move(out)};
+}
+
+SessionOwner::Result SessionOwner::SetMode(const std::string &mode)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (phase_ != Phase::Running || cancelled_) return {false, "not_running", "session is not running"};
+    }
+    std::string error;
+    if (!PpCoreSetMode(mode, error)) {
+        const char *code = MapCoreErrorCode(error);
+        return {false, code, code};
+    }
+    return {true, "", ""};
+}
+
+SessionOwner::Result SessionOwner::ResetNetwork()
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (phase_ != Phase::Running || cancelled_) return {false, "not_running", "session is not running"};
+    }
+    std::string error;
+    if (!PpCoreResetNetwork(error)) {
+        const char *code = MapCoreErrorCode(error);
+        return {false, code, code};
+    }
+    return {true, "", ""};
 }
 } // namespace proxypane

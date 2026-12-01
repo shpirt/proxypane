@@ -277,11 +277,19 @@ const scenarios = {
 
   async 'runtime-groups-select-probe'() {
     const info = JSON.parse(bridge.coreInfo());
-    assert.equal(info.abi, 'pp-box-2');
+    assert.equal(info.abi, 'pp-box-3');
+    // Offline checkConfig works before start and never latches the process on failure.
+    await bridge.checkConfig('{"ok":true}', WORK_DIR);
+    await assert.rejects(bridge.checkConfig('{"__fake_bad_config__":true}', WORK_DIR), refused('invalid_config'));
+    assert.equal(snapshot().latched, false);
+
     // Before start: runtime controls fail with not_running without latching the process.
     await assert.rejects(bridge.sessionGroups(0, 16), refused('not_running'));
     await assert.rejects(bridge.sessionSelectNode('proxy', 'direct-b'), refused('not_running'));
     await assert.rejects(bridge.sessionProbe('{"nodeIds":["direct-a"],"timeoutMs":5000}'), refused('not_running'));
+    await assert.rejects(bridge.sessionGetMode(), refused('not_running'));
+    await assert.rejects(bridge.sessionSetMode('global'), refused('not_running'));
+    await assert.rejects(bridge.sessionResetNetwork(), refused('not_running'));
     assert.equal(snapshot().latched, false);
 
     assert.throws(() => bridge.sessionGroups(-1, 16), refused('invalid_argument'));
@@ -289,9 +297,21 @@ const scenarios = {
     assert.throws(() => bridge.sessionSelectNode('', 'direct-b'), refused('invalid_argument'));
     assert.throws(() => bridge.sessionSelectNode('proxy\n', 'direct-b'), refused('invalid_argument'));
     assert.throws(() => bridge.sessionProbe('x'), refused('invalid_argument'));
+    assert.throws(() => bridge.checkConfig('', WORK_DIR), refused('invalid_argument'));
+    assert.throws(() => bridge.sessionSetMode(''), refused('invalid_argument'));
+    assert.throws(() => bridge.sessionSetMode('rule\n'), refused('invalid_argument'));
 
     configure();
     await start(settleNow);
+    const mode0 = JSON.parse(await bridge.sessionGetMode());
+    assert.equal(mode0.current, 'Rule');
+    assert.deepEqual(mode0.modes, ['Rule', 'Global', 'Direct']);
+    await bridge.sessionSetMode('global');
+    assert.equal(JSON.parse(await bridge.sessionGetMode()).current, 'Global');
+    await assert.rejects(bridge.sessionSetMode('unknown'), refused('mode_not_found'));
+    await bridge.sessionResetNetwork();
+    assert.equal(fakeState().networkResets, 1);
+
     const page1 = JSON.parse(await bridge.sessionGroups(0, 1));
     assert.equal(page1.total, 2);
     assert.equal(page1.hasMore, true);

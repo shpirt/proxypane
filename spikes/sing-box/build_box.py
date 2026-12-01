@@ -12,8 +12,8 @@ import sys
 
 GO_COMMIT = "d7907da022af654c5ddc24b49ecf639ed79b44a1"
 GO_VERSION = "go1.26.7"
-BOX_COMMIT = "a713aee3058f97f3facc98e85244a3e73c82dca1"
-BOX_VERSION = "1.14.6"
+BOX_COMMIT = "36c518d82febfc36a2ce65ab5557ab14948e9afa"
+BOX_VERSION = "1.14.7"
 TAGS = "with_clash_api,with_gvisor,with_utls"
 # An empty Go build ID keeps the output independent of the work directory: the default ID hashes
 # build inputs including the CC wrapper path, and the linker derives the GNU build-id from it.
@@ -26,7 +26,11 @@ ABI = ("extern void PpBoxSetCallbacks(pp_box_protect_fn protect, pp_box_log_fn l
        "extern int32_t PpBoxClose(char* errBuf, int32_t errLen);",
        "extern int32_t PpBoxListGroups(int32_t offset, int32_t limit, char* outBuf, int32_t outLen, char* errBuf, int32_t errLen);",
        "extern int32_t PpBoxSelectNode(char* groupId, char* nodeId, char* errBuf, int32_t errLen);",
-       "extern int32_t PpBoxProbe(char* reqJson, char* outBuf, int32_t outLen, char* errBuf, int32_t errLen);")
+       "extern int32_t PpBoxProbe(char* reqJson, char* outBuf, int32_t outLen, char* errBuf, int32_t errLen);",
+       "extern int32_t PpBoxCheckConfig(char* config, char* workDir, char* errBuf, int32_t errLen);",
+       "extern int32_t PpBoxGetMode(char* outBuf, int32_t outLen, char* errBuf, int32_t errLen);",
+       "extern int32_t PpBoxSetMode(char* mode, char* errBuf, int32_t errLen);",
+       "extern int32_t PpBoxResetNetwork(char* errBuf, int32_t errLen);")
 
 
 def sha256(path):
