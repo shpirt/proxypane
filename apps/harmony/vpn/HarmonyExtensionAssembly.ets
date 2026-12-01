@@ -2,14 +2,16 @@ import { statistics, VpnExtensionContext, vpnExtension } from '@kit.NetworkKit';
 import { process, util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  CONTROL_SOCKET, GroupsPage, LogPage, parseGroupsPageJson, parseLogPageJson, parseProbePageJson, ProbeArgs,
-  ProbePage, TunnelPlan, TunnelResource
+  CONTROL_SOCKET, GroupsPage, LogPage, ModeState, parseGroupsPageJson, parseLogPageJson, parseModeStateJson,
+  parseProbePageJson, ProbeArgs, ProbePage, TunnelPlan, TunnelResource
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
 import {
-  ControlEndpoint, ExtensionHost, LogSource, RuntimeNodeControl, SessionFactory, TrafficCounters, TrafficSampler
+  ControlEndpoint, ExtensionHost, LogSource, RuntimeModeControl, RuntimeNodeControl, SessionFactory,
+  TrafficCounters, TrafficSampler
 } from './ExtensionHost';
 import { HarmonyExtensionExit } from './HarmonyExtensionExit';
+import { HarmonyNetworkMonitor } from './HarmonyNetworkMonitor';
 import { HarmonyTunnel } from './HarmonyTunnel';
 import { toVpnConfig } from './HarmonyVpnConfig';
 import { NativeSessionBinding } from './NativeCoreResource';
@@ -42,6 +44,12 @@ export interface NativeNodeBinding {
   sessionProbe(requestJson: string): Promise<string>;
 }
 
+export interface NativeModeBinding {
+  sessionGetMode(): Promise<string>;
+  sessionSetMode(mode: string): Promise<void>;
+  sessionResetNetwork(): Promise<void>;
+}
+
 /** The profile store's Extension entry: one immutable revision and its core working directory. */
 export interface ProfileAccess extends ProfileSource, CoreDirectories {}
 
@@ -55,6 +63,7 @@ export interface AssemblyInput {
   session: NativeSessionBinding;
   logs: NativeLogBinding;
   nodes?: NativeNodeBinding;
+  mode?: NativeModeBinding;
   profiles: ProfileAccess;
 }
 
@@ -106,6 +115,22 @@ class NativeRuntimeNodeControl implements RuntimeNodeControl {
   async probe(args: ProbeArgs): Promise<ProbePage> {
     const payload = JSON.stringify({ nodeIds: args.nodeIds, timeoutMs: args.timeoutMs, url: args.url ?? '' });
     return parseProbePageJson(await this.binding.sessionProbe(payload));
+  }
+}
+
+class NativeRuntimeModeControl implements RuntimeModeControl {
+  private readonly binding: NativeModeBinding;
+
+  constructor(binding: NativeModeBinding) {
+    this.binding = binding;
+  }
+
+  async getMode(): Promise<ModeState> {
+    return parseModeStateJson(await this.binding.sessionGetMode());
+  }
+
+  setMode(mode: string): Promise<void> {
+    return this.binding.sessionSetMode(mode);
   }
 }
 
@@ -172,7 +197,10 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
     {
       traffic: new HarmonyTrafficSampler(),
       logs: new NativeLogSource(input.logs),
-      nodes: input.nodes !== undefined ? new NativeRuntimeNodeControl(input.nodes) : undefined
+      nodes: input.nodes !== undefined ? new NativeRuntimeNodeControl(input.nodes) : undefined,
+      mode: input.mode !== undefined ? new NativeRuntimeModeControl(input.mode) : undefined,
+      network: input.mode !== undefined ? new HarmonyNetworkMonitor() : undefined,
+      resetNetwork: input.mode !== undefined ? (): Promise<void> => input.mode!.sessionResetNetwork() : undefined
     });
   host.open();
   hilog.info(DOMAIN, TAG, 'control endpoint open pid=%{public}d', process.pid);

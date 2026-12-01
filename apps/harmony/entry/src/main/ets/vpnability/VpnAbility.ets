@@ -46,6 +46,7 @@ export default class VpnAbility extends VpnExtensionAbility {
       session: session,
       logs: session,
       nodes: session,
+      mode: session,
       profiles: new StoreProfiles(this.context)
     });
   }

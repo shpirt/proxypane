@@ -1,7 +1,7 @@
 import {
   CONTROL_PROTOCOL, ControlEvent, ControlMethod, ControlRequest, ControlResponse, encodeFrame, GroupsArgs, GroupsPage,
-  LogPage, LogsArgs, MAX_RESPONSE_BYTES, parseServerMessage, ProbeArgs, ProbePage, SelectNodeArgs, ServerMessage,
-  ServiceSnapshot, StartArgs, SubscribeArgs, TrafficSnapshot
+  LogPage, LogsArgs, MAX_RESPONSE_BYTES, ModeState, parseServerMessage, ProbeArgs, ProbePage, SelectNodeArgs,
+  ServerMessage, ServiceSnapshot, SetModeArgs, StartArgs, SubscribeArgs, TrafficSnapshot
 } from './ControlProtocol';
 import { ControlTransport, ControlTransportFactory, isEndpointGoneError } from './ControlTransport';
 import { SessionPolicy } from './RoutingPolicy';
@@ -402,6 +402,23 @@ export class ControlSessionClient {
     return response.probe;
   }
 
+  async getMode(): Promise<ModeState> {
+    const response = await this.request('get_mode');
+    if (!response.ok || response.modeState === undefined) {
+      throw new Error(response.error ?? 'mode_unavailable');
+    }
+    return response.modeState;
+  }
+
+  async setMode(mode: string): Promise<void> {
+    const args: SetModeArgs = { mode: mode };
+    const response = await this.request('set_mode', undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, args);
+    if (!response.ok) {
+      throw new Error(response.error ?? 'mode_set_failed');
+    }
+  }
+
   /** Sends stop; if disconnected, reconnects only to an existing endpoint (never starts Extension).
    * If endpoint is gone, confirms service_ended. If stop times out, leaves state unknown ('syncing'). */
   async stop(path?: string, revision?: string): Promise<StopResult> {
@@ -546,7 +563,7 @@ export class ControlSessionClient {
 
   private request(method: ControlMethod, revision?: string, start?: StartArgs,
     subscribe?: SubscribeArgs, logs?: LogsArgs, groups?: GroupsArgs,
-    select?: SelectNodeArgs, probe?: ProbeArgs): Promise<ControlResponse> {
+    select?: SelectNodeArgs, probe?: ProbeArgs, mode?: SetModeArgs): Promise<ControlResponse> {
     const transport = this.transport;
     if (transport === undefined) {
       return Promise.reject(new Error('not connected'));
@@ -575,6 +592,9 @@ export class ControlSessionClient {
     }
     if (probe !== undefined) {
       req.probe = probe;
+    }
+    if (mode !== undefined) {
+      req.mode = mode;
     }
     const timeoutMs = method === 'stop' ? this.stopTimeoutMs :
       method === 'probe' && probe !== undefined ?

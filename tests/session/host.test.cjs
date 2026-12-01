@@ -550,6 +550,83 @@ async function main() {
     assert.equal(endpoint.sent.find(item => item.response.id === 10).response.error, 'ending');
     await sleep(120);
   }
+
+  // 10. Hot clash_mode IPC (get_mode / set_mode), startup mode sync, and debounced NetworkMonitor reset.
+  {
+    const endpoint = new FakeEndpoint();
+    const driver = driverFixture();
+    const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
+    const exit = { calls: 0, async end() { this.calls++; } };
+    let currentMode = 'rule';
+    const setModeCalls = [];
+    let netCallback = null;
+    let netStopped = 0;
+    let resetCalls = 0;
+    const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 200, flushMs: 50 }, () => {}, {
+      trafficIntervalMs: 1000,
+      networkResetDebounceMs: 15,
+      mode: {
+        async getMode() { return { current: currentMode, modes: ['rule', 'global', 'direct'] }; },
+        async setMode(mode) {
+          setModeCalls.push(mode);
+          if (['rule', 'global', 'direct'].indexOf(mode) < 0) {
+            throw new Error('mode_not_found');
+          }
+          currentMode = mode;
+        }
+      },
+      network: {
+        start(cb) { netCallback = cb; },
+        stop() { netStopped++; netCallback = null; }
+      },
+      async resetNetwork() { resetCalls++; }
+    });
+    host.open();
+    endpoint.connect(1);
+    endpoint.frame(1, request(1, 'hello'));
+
+    // Mode control refused before Connected.
+    endpoint.frame(1, request(2, 'get_mode'));
+    await tick();
+    assert.equal(endpoint.last(1).error, 'not_running'); // rejects: host allows mode control while not Connected
+
+    // Unsafe mode name rejected by protocol (separate client since invalid_request closes the peer).
+    endpoint.connect(2);
+    endpoint.frame(2, request(1, 'hello'));
+    endpoint.frame(2, request(2, 'set_mode', { mode: { mode: 'bad mode!' } }));
+    assert.equal(endpoint.last(2).error, 'invalid_request'); // rejects: protocol accepts unsafe mode name
+
+    // Start with policy routingMode='global' -> startup sync overrides stale mode once Connected.
+    endpoint.frame(1, request(4, 'start', { start: { op: OP, profileRef: REF, policy: { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' } } }));
+    await sleep(15);
+    assert.deepEqual(setModeCalls, ['global']);
+    assert.equal(typeof netCallback, 'function');
+
+    endpoint.frame(1, request(5, 'get_mode'));
+    await sleep(15);
+    const getModeReply = endpoint.sent.find(item => item.response.id === 5);
+    assert.ok(getModeReply && getModeReply.response.ok);
+    assert.equal(getModeReply.response.modeState.current, 'global');
+
+    endpoint.frame(1, request(6, 'set_mode', { mode: { mode: 'direct' } }));
+    await sleep(15);
+    const setModeReply = endpoint.sent.find(item => item.response.id === 6);
+    assert.ok(setModeReply && setModeReply.response.ok);
+    assert.equal(currentMode, 'direct');
+
+    // Burst network change callbacks coalesce into one debounced resetNetwork call.
+    netCallback();
+    netCallback();
+    netCallback();
+    await sleep(40);
+    assert.equal(resetCalls, 1);
+
+    endpoint.autoClose = false;
+    endpoint.frame(1, request(7, 'stop'));
+    driver.released.resolve();
+    await sleep(80);
+    assert.ok(netStopped >= 1); // rejects: network monitor not stopped on session end
+  }
   console.log('PASS: Extension host protocol, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
 main().catch(require('../mutation_failure.cjs'));

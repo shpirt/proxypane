@@ -8,7 +8,8 @@ import bridge from 'libproxypane.so';
 import {
   buildDiagnosticReport, canCancelConnection, canStartConnection, canStopConnection, ConnectionStatus,
   CONTROL_SOCKET, ControlSessionClient, CoreCapabilityEntry, CoreDescriptor, describeUserError, DnsStrategy,
-  formatByteCount, formatByteRate, formatDuration, formatProbeDelay, formatServiceStateLabel, GroupMember,
+  formatByteCount, formatByteRate, formatDuration, formatProbeDelay, formatRoutingModeLabel,
+  formatServiceStateLabel, GroupMember,
   isControlEnabled, LogEntry, MAX_PROBE_NODES, NodeGroup, NotificationPermission, PolicySwitch, PolicySwitchPorts,
   PolicySwitchState, ProbeNodeResult, ProfileRoutingCapabilities, projectVpnNotification, RoutingMode,
   ServiceSnapshot, SessionPolicy, SessionPreferencesStore, TrafficSnapshot, unavailableCoreDescriptor, validProbeUrl,
@@ -130,6 +131,7 @@ struct Index {
   @State nodeProbeUrl: string = 'https://www.gstatic.com/generate_204';
   @State nodeDelayMap: Record<string, string> = {};
   @State routingMode: RoutingMode = 'rule';
+  private activeSessionPolicy: SessionPolicy | undefined = undefined;
   @State dnsStrategy: DnsStrategy = 'profile';
   @State globalOutbound: string = '';
   @State profileRouting: ProfileRoutingCapabilities | undefined = undefined;
@@ -327,6 +329,7 @@ struct Index {
     this.snapshotView = lastSnapshot !== undefined && lastSnapshot.session.error === 'cleanup_failed' ?
       lastSnapshot : undefined;
     this.connectionStatus = 'service_ended';
+    this.activeSessionPolicy = undefined;
     this.trafficText = 'Traffic: idle';
     this.uptimeText = '00:00:00';
     this.rxTotalText = '0 B';
@@ -737,12 +740,20 @@ struct Index {
 
   private async startPolicy(op: string, ref: string, policy: SessionPolicy): Promise<boolean> {
     if (this.switchingPolicy) {
-      return this.policySwitch.confirmStart(op, (): Promise<ServiceSnapshot> => this.client.start(op, ref, policy),
-        CONNECT_DEADLINE_MS);
+      const ok = await this.policySwitch.confirmStart(op,
+        (): Promise<ServiceSnapshot> => this.client.start(op, ref, policy), CONNECT_DEADLINE_MS);
+      if (ok) {
+        this.activeSessionPolicy = policy;
+      }
+      return ok;
     }
     const snapshot = await this.client.start(op, ref, policy);
-    return snapshot.phase === 'session' && snapshot.session.operationId === op &&
+    const ok = snapshot.phase === 'session' && snapshot.session.operationId === op &&
       (snapshot.session.state === 'Starting' || snapshot.session.state === 'Connected');
+    if (ok) {
+      this.activeSessionPolicy = policy;
+    }
+    return ok;
   }
 
   private async disconnectVpn(): Promise<boolean> {
@@ -762,6 +773,7 @@ struct Index {
         this.snapshotView = result.snapshot !== undefined && result.snapshot.session.error === 'cleanup_failed' ?
           result.snapshot : undefined;
         this.connectionStatus = 'service_ended';
+    this.activeSessionPolicy = undefined;
         this.uptimeText = '00:00:00';
         this.rxTotalText = '0 B';
         this.txTotalText = '0 B';
@@ -1125,8 +1137,49 @@ struct Index {
   }
 
   private async applyPolicyChange(nextPolicy: SessionPolicy): Promise<void> {
-    if (this.connectBusy || this.stopBusy) {
+    if (this.connectBusy || this.stopBusy || this.switchingPolicy) {
       return;
+    }
+    const active = this.activeSessionPolicy;
+    const effectiveActiveGlobal: string = active !== undefined && active.globalOutbound.length > 0 ?
+      active.globalOutbound : (this.profileRouting?.defaultGlobalOutbound ?? '');
+    const sameGlobalTarget = nextPolicy.routingMode !== 'global' || active === undefined ||
+      nextPolicy.globalOutbound === effectiveActiveGlobal;
+    const canHotSwitch = this.isSessionConnected() && this.client.connected &&
+      nextPolicy.routingMode !== this.routingMode &&
+      nextPolicy.dnsStrategy === this.dnsStrategy &&
+      sameGlobalTarget;
+    if (canHotSwitch) {
+      if (!await this.validatePolicyChange(nextPolicy)) {
+        return;
+      }
+      this.switchingPolicy = true;
+      let fallbackToRestart = false;
+      try {
+        await this.client.setMode(nextPolicy.routingMode);
+        this.routingMode = nextPolicy.routingMode;
+        this.globalOutbound = nextPolicy.globalOutbound;
+        this.activeSessionPolicy = nextPolicy;
+        this.prefs?.updatePolicy(nextPolicy).catch(() => {});
+        this.syncNotification();
+        this.userErrorText = '';
+        this.show('message', `已热切换路由模式：${formatRoutingModeLabel(nextPolicy.routingMode)}（未重启 VPN）`);
+        return;
+      } catch (error) {
+        const code = (error as Error)?.message ?? 'mode_set_failed';
+        if (code === 'mode_unavailable' || code === 'mode_not_found') {
+          fallbackToRestart = true;
+        } else {
+          this.userErrorText = describeUserError(code);
+          this.show('message', this.userErrorText);
+          return;
+        }
+      } finally {
+        this.switchingPolicy = false;
+      }
+      if (!fallbackToRestart) {
+        return;
+      }
     }
     const ports: PolicySwitchPorts = {
       setBusy: (busy: boolean): void => { this.switchingPolicy = busy; },

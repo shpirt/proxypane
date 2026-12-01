@@ -209,6 +209,12 @@ export function describeUserError(code: string): string {
   if (trimmed === 'node_not_found') {
     return '目标节点不在该策略组中';
   }
+  if (trimmed === 'mode_unavailable') {
+    return '当前配置不支持热切换路由模式';
+  }
+  if (trimmed === 'mode_not_found') {
+    return '当前配置不包含目标路由模式';
+  }
   if (trimmed === 'probe_busy') {
     return '已有延迟测速正在进行，请稍后重试';
   }
