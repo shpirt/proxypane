@@ -133,7 +133,6 @@ export class VpnNotificationController {
   private hasReconciledCancel: boolean = false;
   private desired: VpnNotificationSpec = { active: false };
   private lastErrorCode: string = '';
-  private draining: boolean = false;
   private dirty: boolean = false;
   private pendingDrain: Promise<void> | undefined = undefined;
   private permissionBusy: boolean = false;
@@ -270,9 +269,7 @@ export class VpnNotificationController {
     if (this.pendingDrain !== undefined) {
       return this.pendingDrain;
     }
-    this.draining = true;
     this.pendingDrain = this.drainLoop().finally(() => {
-      this.draining = false;
       this.pendingDrain = undefined;
     });
     return this.pendingDrain;

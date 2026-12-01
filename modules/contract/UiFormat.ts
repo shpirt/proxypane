@@ -171,7 +171,7 @@ export function describeUserError(code: string): string {
     return '配置字段不兼容或含受限项，原有效配置已保留';
   }
   if (trimmed === 'url_unreadable') {
-    return '订阅地址已无法解密，请点击 Fix URL 重新输入';
+    return '订阅地址已无法解密，请点击「修复地址」重新输入';
   }
   if (trimmed === 'http_status') {
     return '订阅服务器返回异常状态码，请稍后重试';
