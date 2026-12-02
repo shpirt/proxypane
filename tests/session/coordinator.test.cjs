@@ -90,7 +90,7 @@ async function main() {
     let seen;
     d.start = function (value) { this.starts++; seen = value; return a.promise; };
     let started;
-    assert.doesNotThrow(() => { started = c.start('op', ref); }); // rejects: profile refs with ':' refused
+    assert.doesNotThrow(() => { started = c.start('op', ref); });
     assert.equal(started.state, 'Starting');
     await tick(); assert.equal(seen, ref);
     a.resolve(); r.resolve(); assert.equal((await c.stop()).state, 'Idle');

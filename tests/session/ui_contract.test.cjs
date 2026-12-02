@@ -117,7 +117,7 @@ async function main() {
       ...desc,
       capabilities: [{ key: 'ipv6', support: 'unverified', reason: 'synthetic' }]
     };
-    assert.equal(contract.isControlEnabled(unverifiedDesc, 'ipv6'), false); // rejects: capability gate enables unverified controls
+    assert.equal(contract.isControlEnabled(unverifiedDesc, 'ipv6'), false);
   }
 
   // 2. buildCoreDescriptor: invalid JSON, mismatch, or linked: false disables all controls
@@ -133,7 +133,7 @@ async function main() {
       assert.equal(contract.isControlEnabled(desc, key), false);
     }
   }
-  assert.equal(contract.isControlEnabled({ // rejects: capability gate ignores linked flag
+  assert.equal(contract.isControlEnabled({
     familyId: 'sing-box',
     coreId: 'sing-box',
     coreVersion: '1',
@@ -151,7 +151,7 @@ async function main() {
   assert.equal(contract.formatByteCount('1024'), '1.00 KiB');
   assert.equal(contract.formatByteCount('1536'), '1.50 KiB');
   assert.equal(contract.formatByteCount('1048570'), '1023.99 KiB');
-  assert.equal(contract.formatByteCount('1048571'), '1.00 MiB'); // rejects: byte formatter overflows to 1024 KiB
+  assert.equal(contract.formatByteCount('1048571'), '1.00 MiB');
   assert.equal(contract.formatByteCount('1048575'), '1.00 MiB');
   assert.equal(contract.formatByteCount('1048576'), '1.00 MiB');
   assert.equal(contract.formatByteCount('1073741823'), '1.00 GiB');
@@ -160,7 +160,7 @@ async function main() {
   assert.equal(contract.formatByteCount('1099511627776'), '1.00 TiB');
   assert.equal(contract.formatByteCount('18446744073709551615'), '16777216.00 TiB');
   let invalidBytes;
-  assert.doesNotThrow(() => { invalidBytes = contract.formatByteCount('abc'); }); // rejects: byte formatter accepts invalid byte string
+  assert.doesNotThrow(() => { invalidBytes = contract.formatByteCount('abc'); });
   assert.equal(invalidBytes, '0 B');
   assert.equal(contract.formatByteCount('-1'), '0 B');
   assert.equal(contract.formatByteRate('2048'), '2.00 KiB/s');
@@ -179,7 +179,7 @@ async function main() {
   const connectedSnap = { phase: 'session', session: { operationId: 'op', state: 'Connected', error: 'none' }, reason: '' };
   const cleanupFailSnap = { phase: 'ending', session: { operationId: 'op', state: 'Failed', error: 'cleanup_failed' }, reason: 'core_start_failed' };
 
-  assert.equal(contract.formatServiceStateLabel('disconnected', undefined), '未连接'); // rejects: disconnected status shown as connected
+  assert.equal(contract.formatServiceStateLabel('disconnected', undefined), '未连接');
   assert.equal(contract.formatServiceStateLabel('disconnected', connectedSnap), '状态未确认');
   assert.equal(contract.formatServiceStateLabel('connecting', undefined), '正在连接服务');
   assert.equal(contract.formatServiceStateLabel('syncing', connectedSnap), '状态待同步（正在重连）');
@@ -201,7 +201,7 @@ async function main() {
 
   assert.equal(contract.canStopConnection('disconnected', connectedSnap), true);
   assert.equal(contract.canStopConnection('syncing', connectedSnap), true);
-  assert.equal(contract.canStopConnection('syncing', undefined), true); // rejects: stop button disabled while IPC syncing
+  assert.equal(contract.canStopConnection('syncing', undefined), true);
   assert.equal(contract.canStopConnection('connecting', undefined), true);
   assert.equal(contract.canStopConnection('service_ended', connectedSnap), false);
 
@@ -225,7 +225,7 @@ async function main() {
 
   // 7. formatProbeDelay & RoutingPolicy helpers
   assert.equal(contract.formatProbeDelay(42), '42 ms');
-  assert.equal(contract.formatProbeDelay(null), '未测速'); // rejects: probe delay formatter treats null as 0 ms
+  assert.equal(contract.formatProbeDelay(null), '未测速');
   assert.equal(contract.formatProbeDelay(null, 'timeout'), '超时');
   assert.equal(contract.formatProbeDelay(null, 'unsupported_outbound'), '不可测');
   assert.equal(contract.formatProbeDelay(null, 'cancelled'), '已取消');
@@ -250,7 +250,7 @@ async function main() {
 
     assert.equal(contract.projectVpnNotification('disconnected', undefined, 'sing-box', 'rule').active, false);
     assert.equal(contract.projectVpnNotification('disconnected', snap('Connected'), 'sing-box', 'rule').active, false);
-    assert.equal(contract.projectVpnNotification('service_ended', snap('Connected'), 'sing-box', 'rule').active, false); // rejects: notification left active on service_ended
+    assert.equal(contract.projectVpnNotification('service_ended', snap('Connected'), 'sing-box', 'rule').active, false);
     assert.equal(contract.projectVpnNotification('connected', snap('Idle', 'waiting'), 'sing-box', 'rule').active, false);
     assert.equal(contract.projectVpnNotification('connected', snap('Connected', 'ending'), 'sing-box', 'rule').active, false);
     assert.equal(contract.projectVpnNotification('connected', snap('Failed'), 'sing-box', 'rule').active, false);
@@ -293,7 +293,7 @@ async function main() {
       const states = [];
       const ctrl = new contract.VpnNotificationController(port, s => states.push(s));
       await ctrl.reconcileStartup({ active: false });
-      assert.equal(events.length, 1); // rejects: stale notification not cancelled on startup
+      assert.equal(events.length, 1);
       assert.deepEqual(events[0], {
         op: 'cancel',
         id: contract.VPN_NOTIFICATION_ID,
@@ -310,7 +310,7 @@ async function main() {
       const activeSpec = contract.projectVpnNotification('connected', snap('Connected'), 'sing-box', 'rule');
       await ctrl.sync(activeSpec);
       assert.equal(ctrl.snapshot().permission, 'denied');
-      assert.equal(events.filter(e => e.op === 'publish').length, 0); // rejects: notification published when permission denied
+      assert.equal(events.filter(e => e.op === 'publish').length, 0);
       assert.equal(await ctrl.openSettings(), 'enabled');
       assert.equal(events.filter(e => e.op === 'publish').length, 1);
       assert.equal(ctrl.snapshot().published, true);
@@ -322,7 +322,7 @@ async function main() {
       const ruleSpec = contract.projectVpnNotification('connected', snap('Connected'), 'sing-box', 'rule');
       await ctrl.sync(ruleSpec);
       await ctrl.sync(ruleSpec);
-      assert.equal(events.filter(e => e.op === 'publish').length, 1); // rejects: duplicate notification published on unchanged state
+      assert.equal(events.filter(e => e.op === 'publish').length, 1);
       const globalSpec = contract.projectVpnNotification('connected', snap('Connected'), 'sing-box', 'global');
       await ctrl.sync(globalSpec);
       assert.equal(events.filter(e => e.op === 'publish').length, 2);
@@ -348,7 +348,7 @@ async function main() {
       const p2 = ctrl.sync({ active: false });
       resumePublish();
       await Promise.all([p1, p2]);
-      assert.deepEqual(events.map(e => e.op), ['publish-start', 'publish-end', 'cancel']); // rejects: slow publish not followed by cancel after disconnect
+      assert.deepEqual(events.map(e => e.op), ['publish-start', 'publish-end', 'cancel']);
       assert.equal(ctrl.snapshot().published, false);
     }
 
@@ -420,7 +420,7 @@ async function main() {
     assert.ok(report.includes('能力统计: supported=12 unverified=0 unsupported=0'));
     assert.ok(!report.includes('user:pass') && !report.includes('token=xyz') && !report.includes('#frag')); // rejects: diagnostic report leaks URL query or credentials
     assert.ok(!report.includes('s3cr3t') && !report.includes('abc123')); // rejects: diagnostic report leaks key-value secrets
-    assert.ok(!report.includes('line-1\n') && !report.includes('#15 [info]') && report.includes('#55 [info]')); // rejects: diagnostic report unbounded log lines
+    assert.ok(!report.includes('line-1\n') && !report.includes('#15 [info]') && report.includes('#55 [info]'));
     assert.ok(report.length <= contract.MAX_DIAGNOSTIC_REPORT_CHARS);
   }
 
@@ -457,7 +457,7 @@ async function main() {
       bloated.nodeSelections[`prof_${i}`] = { g1: 'n1' };
     }
     const boundedProfiles = contract.parseSessionPreferences(JSON.stringify(bloated));
-    assert.equal(Object.keys(boundedProfiles.nodeSelections).length, contract.MAX_PREF_PROFILES); // rejects: preferences parser fails to bound profiles
+    assert.equal(Object.keys(boundedProfiles.nodeSelections).length, contract.MAX_PREF_PROFILES);
 
     const manyGroups = { g0: 'n0' };
     for (let j = 1; j < contract.MAX_PREF_GROUPS_PER_PROFILE + 6; j++) {
@@ -472,7 +472,7 @@ async function main() {
 
     // removeProfilePreferences removes only target profile.
     const cleaned = contract.removeProfilePreferences(roundTrip, 'prof_1');
-    assert.deepEqual(contract.getProfileNodeSelections(cleaned, 'prof_1'), {}); // rejects: preferences removeProfile leaves stale profile entry
+    assert.deepEqual(contract.getProfileNodeSelections(cleaned, 'prof_1'), {});
     assert.deepEqual(contract.getProfileNodeSelections(cleaned, 'prof_2'), { 'proxy-group': 'node-b' });
 
     // Serialized store writes: a slow first write must not overwrite a newer update.
@@ -495,7 +495,7 @@ async function main() {
     const p2 = store.updatePolicy({ routingMode: 'global', dnsStrategy: 'ipv6_only', globalOutbound: 'proxy-group' });
     releaseFirst();
     await Promise.all([p1, p2]);
-    assert.equal(writeCount, 2); // rejects: preferences store drops serialized flush loop
+    assert.equal(writeCount, 2);
     assert.deepEqual(contract.parseSessionPreferences(savedRaw).policy, {
       routingMode: 'global',
       dnsStrategy: 'ipv6_only',

@@ -6,7 +6,7 @@
 
 仓库检查及其范围见[开发流程](workflow.md#检查与证据)；它们不验证架构语义或原生代码。托管工作流拆分为快速文档/环境检查（[.github/workflows/check.yml](../.github/workflows/check.yml)，运行 `scripts/check.py` 与 `scripts/doctor.py`）与严格主机检查（[.github/workflows/ci.yml](../.github/workflows/ci.yml)，以 `PP_CI_STRICT=1` 运行 [`scripts/ci.py`](../scripts/ci.py) 全部主机检查）；应用打包与真机门禁在具备 SDK 与设备时执行。测试设计评审见[2026-11-28 测试设计评审](reviews/2026-11-28-test-design-review.md)。
 
-需要同时验收主机检查与定向变异时，配置 `PP_NODE`、`PP_TSC`、`PP_GO` 后执行 `python3 scripts/ci.py --with-mutations`。此入口在默认 10 项之外依次运行配置与会话变异；任一项失败或缺少必需工具，最终退出码均非零。普通 PR 仍走默认入口，不增加变异编译开销。
+需要按需验收高危安全与状态不变量（凭据/错误脱敏、出站/路由/DNS 安全规则、单会话并发/取消/清理门禁、存储提交原子性与回滚、备份拒绝）的定向变异对照时，配置 `PP_NODE`、`PP_TSC`、`PP_GO` 后执行 `python3 scripts/ci.py --with-mutations`。该入口仅保留高价值不变量并按需运行（如改动上述高危门禁或版本封板前）；日常开发、重构与普通 PR 仅运行默认 `scripts/ci.py` 与对应单元测试，不为常规格式校验或普通重构新增易碎的字符串替换变异体。
 
 设备窗口可使用[合法 HTTPS 订阅与坏更新](../tests/device-fixtures/README.md)、[独立 DNS/目的端标记对照](../tests/device-fixtures/route-observer.md)、[按进程代际采集资源样本](../tests/device-fixtures/perf-observation.md)与[保护回调重叠重放](../tests/device-fixtures/fault-protect.md)。这些夹具的主机通过不代替同一签名候选在设备上的观测。
 
