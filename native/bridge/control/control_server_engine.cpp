@@ -136,7 +136,7 @@ struct Server::Impl {
         // Best-effort single error frame on a fresh socket, then close: the
         // server owns this descriptor and closes it itself.
         const char *frame = ErrorFrame(reject);
-        (void)send(fd, frame, std::strlen(frame), 0);
+        (void)send(fd, frame, std::strlen(frame), MSG_NOSIGNAL);
         close(fd);
         if (std::strcmp(reject, "connection limit") == 0) ++rejectedLimit; else ++rejectedUid;
         Deliver(lock, Event{Event::Kind::Rejected, 0, pid, uid, reject});
