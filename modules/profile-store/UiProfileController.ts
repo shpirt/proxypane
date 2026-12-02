@@ -1,0 +1,486 @@
+import { StoreError } from './Ports';
+import { ProfileActionError, ProfileManager, ProfileOperationResult, suggestProfileName } from './ProfileManager';
+import { ProfileMeta, subscriptionHost } from './ProfileStore';
+
+export interface UiProfileState {
+  profiles: ProfileMeta[];
+  selectedProfileId: string;
+  selectedMeta: ProfileMeta | undefined;
+  hasSelectedProfile: boolean;
+  profileBusy: boolean;
+  refreshingProfileId: string;
+  profileErrorText: string;
+  profileStatusMessage: string;
+  addSheetError: string;
+  editSheetError: string;
+  profileText: string;
+}
+
+export interface PickedJsonFile {
+  name: string;
+  content: string;
+}
+
+export interface UiProfilePorts {
+  manager: ProfileManager;
+  describeError: (code: string) => string;
+  isVpnActive: () => boolean;
+  disconnectVpn: () => Promise<boolean>;
+  confirmDisconnect: (title: string, message: string, confirmLabel: string, onConfirm: () => void) => void;
+  confirmDelete: (targetName: string, active: boolean, onConfirm: () => void) => void;
+  pickJsonFile: () => Promise<PickedJsonFile | undefined>;
+  onNeedsUrlFix: (id: string) => void;
+  onStateChange: (state: UiProfileState) => void;
+  onSelectedLoaded: (meta: ProfileMeta | undefined) => Promise<void>;
+  onProfileDeleted: (id: string) => void;
+  onShow: (kind: string, text: string) => void;
+  onToast: (message: string) => void;
+}
+
+export function formatImportNotes(notes: string[]): string {
+  if (notes.length === 0) {
+    return '';
+  }
+  if (notes.length <= 4) {
+    return `; notes: ${notes.join(', ')}`;
+  }
+  return `; notes (${notes.length}): ${notes.slice(0, 4).join(', ')}...`;
+}
+
+export function describeProfileActionError(error: Object, describeError: (code: string) => string): string {
+  if (error instanceof ProfileActionError) {
+    const actionErr = error as ProfileActionError;
+    const useDetail = actionErr.detailCode.length > 0 && (
+      actionErr.code === 'store_error' ||
+      (actionErr.code === 'invalid_profile' &&
+        (actionErr.detailCode === 'invalid_config' || actionErr.detailCode.startsWith('core_check:')))
+    );
+    const errCode = useDetail ? actionErr.detailCode : actionErr.code;
+    return describeError(errCode);
+  }
+  return describeError('store_error');
+}
+
+export function formatProfileActionLog(prefix: string, error: Object): string {
+  if (error instanceof ProfileActionError) {
+    return `${prefix}: ${(error as ProfileActionError).message}`;
+  }
+  return `${prefix}: ${(error as Error)?.message ?? 'store error'}`;
+}
+
+export class UiProfileController {
+  private readonly ports: UiProfilePorts;
+  private profiles: ProfileMeta[] = [];
+  private selectedProfileId: string = '';
+  private selectedMeta: ProfileMeta | undefined = undefined;
+  private hasSelectedProfile: boolean = false;
+  private profileBusy: boolean = false;
+  private refreshingProfileId: string = '';
+  private profileErrorText: string = '';
+  private profileStatusMessage: string = '';
+  private addSheetError: string = '';
+  private editSheetError: string = '';
+  private profileText: string = '当前配置：正在加载';
+
+  constructor(ports: UiProfilePorts) {
+    this.ports = ports;
+  }
+
+  snapshot(): UiProfileState {
+    return {
+      profiles: this.profiles,
+      selectedProfileId: this.selectedProfileId,
+      selectedMeta: this.selectedMeta,
+      hasSelectedProfile: this.hasSelectedProfile,
+      profileBusy: this.profileBusy,
+      refreshingProfileId: this.refreshingProfileId,
+      profileErrorText: this.profileErrorText,
+      profileStatusMessage: this.profileStatusMessage,
+      addSheetError: this.addSheetError,
+      editSheetError: this.editSheetError,
+      profileText: this.profileText
+    };
+  }
+
+  private emit(): void {
+    this.ports.onStateChange(this.snapshot());
+  }
+
+  clearAddSheetError(): void {
+    if (this.addSheetError.length > 0) {
+      this.addSheetError = '';
+      this.emit();
+    }
+  }
+
+  clearEditSheetError(): void {
+    if (this.editSheetError.length > 0) {
+      this.editSheetError = '';
+      this.emit();
+    }
+  }
+
+  clearProfileStatusMessage(): void {
+    if (this.profileStatusMessage.length > 0) {
+      this.profileStatusMessage = '';
+      this.emit();
+    }
+  }
+
+  private runProfile(action: () => Promise<void>): void {
+    if (this.profileBusy) {
+      return;
+    }
+    this.profileBusy = true;
+    this.emit();
+    action().catch((error: Error): void => {
+      this.ports.onShow('message', `Failed: ${error?.message ?? 'unknown'}`);
+    }).finally((): void => {
+      this.profileBusy = false;
+      this.emit();
+    });
+  }
+
+  private confirmDisconnectAndRun(
+    title: string,
+    message: string,
+    confirmLabel: string,
+    action: () => Promise<void>,
+    onDisconnectFailed?: (msg: string) => void
+  ): void {
+    if (!this.ports.isVpnActive()) {
+      this.runProfile(action);
+      return;
+    }
+    this.ports.confirmDisconnect(title, message, confirmLabel, (): void => {
+      this.runProfile(async (): Promise<void> => {
+        const stopped = await this.ports.disconnectVpn();
+        if (!stopped) {
+          const errMsg = '请先断开当前 VPN 连接后再试';
+          if (onDisconnectFailed !== undefined) {
+            onDisconnectFailed(errMsg);
+          } else {
+            this.profileErrorText = errMsg;
+            this.emit();
+          }
+          return;
+        }
+        await action();
+      });
+    });
+  }
+
+  async refresh(): Promise<void> {
+    try {
+      const selected = await this.ports.manager.selectedId();
+      const list = await this.ports.manager.list();
+      this.selectedProfileId = selected;
+      this.profiles = list;
+      this.selectedMeta = list.find((meta: ProfileMeta): boolean => meta.id === selected);
+      this.hasSelectedProfile = this.selectedMeta !== undefined && this.selectedMeta.current !== null;
+      await this.ports.onSelectedLoaded(this.selectedMeta);
+      const meta = this.selectedMeta;
+      this.profileText = meta === undefined || meta.current === null ? '当前配置：未导入' :
+        `当前配置：${meta.name} (r${meta.current.rev}, ${meta.current.bytes} B, ${meta.status})`;
+      this.ports.onShow('profile', this.profileText);
+      this.emit();
+    } catch (error) {
+      const code = error instanceof StoreError ? (error as StoreError).code : 'store_error';
+      const msg = (error as Error)?.message ?? 'unknown';
+      this.profileErrorText = this.ports.describeError(code);
+      this.profileText = `Profile: unreadable (${msg})`;
+      this.ports.onShow('profile', this.profileText);
+      this.emit();
+    }
+  }
+
+  runSelect(id: string): void {
+    this.runProfile((): Promise<void> => this.select(id));
+  }
+
+  async select(id: string): Promise<void> {
+    try {
+      const meta = await this.ports.manager.select(id);
+      this.profileErrorText = '';
+      this.ports.onShow('message', `Selected ${meta.name}`);
+      await this.refresh();
+    } catch (error) {
+      this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+      this.ports.onShow('message', formatProfileActionLog('Select failed', error as Object));
+      this.emit();
+    }
+  }
+
+  runImportLocal(): void {
+    this.runProfile((): Promise<void> => this.importLocal());
+  }
+
+  async importLocal(): Promise<void> {
+    const picked = await this.ports.pickJsonFile();
+    if (picked === undefined) {
+      this.ports.onShow('message', 'Import cancelled');
+      return;
+    }
+    try {
+      const outcome: ProfileOperationResult = await this.ports.manager.importFile(picked.name, picked.content, true);
+      this.profileErrorText = '';
+      const notes = formatImportNotes(outcome.notes);
+      this.ports.onShow('message', `Imported${notes}`);
+      await this.refresh();
+    } catch (error) {
+      this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+      this.ports.onShow('message', formatProfileActionLog('Import refused', error as Object));
+      this.emit();
+    }
+  }
+
+  submitAddSubscription(rawName: string, rawUrl: string, onSuccess: () => void): void {
+    if (this.profileBusy) {
+      return;
+    }
+    const trimmedUrl = rawUrl.trim();
+    if (trimmedUrl.length === 0) {
+      this.addSheetError = '请输入 https:// 订阅链接';
+      this.emit();
+      return;
+    }
+    try {
+      subscriptionHost(trimmedUrl);
+    } catch (_error) {
+      this.addSheetError = this.ports.describeError('invalid_url');
+      this.emit();
+      return;
+    }
+    this.addSheetError = '';
+    this.emit();
+    this.confirmDisconnectAndRun(
+      '断开连接并添加？',
+      '添加新订阅需要先断开当前 VPN 连接，是否继续？',
+      '断开并添加',
+      async (): Promise<void> => {
+        const finalName = suggestProfileName(rawName, trimmedUrl);
+        try {
+          const outcome = await this.ports.manager.addSubscription(finalName, trimmedUrl, true);
+          this.profileErrorText = '';
+          this.addSheetError = '';
+          const notes = formatImportNotes(outcome.notes);
+          this.ports.onShow('message', `Subscription added (${outcome.meta.host})${notes}`);
+          await this.refresh();
+          onSuccess();
+          this.ports.onToast('订阅已添加');
+        } catch (error) {
+          this.ports.onShow('message', formatProfileActionLog('Subscription failed', error as Object));
+          this.addSheetError = describeProfileActionError(error as Object, this.ports.describeError);
+          this.emit();
+        }
+      },
+      (errMsg: string): void => {
+        this.addSheetError = errMsg;
+        this.emit();
+      }
+    );
+  }
+
+  private async refreshSubscriptionInternal(id: string): Promise<void> {
+    try {
+      const outcome = await this.ports.manager.refreshSubscription(id);
+      this.profileErrorText = '';
+      const notes = formatImportNotes(outcome.notes);
+      this.ports.onShow('message', `Updated ${outcome.meta.name} (r${outcome.meta.current?.rev ?? 0})${notes}`);
+      await this.refresh();
+    } catch (error) {
+      this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+      this.ports.onShow('message', formatProfileActionLog('Refresh failed', error as Object));
+      if (error instanceof ProfileActionError && (error as ProfileActionError).code === 'url_unreadable') {
+        await this.refresh();
+      } else {
+        this.emit();
+      }
+    }
+  }
+
+  refreshSingle(id: string): void {
+    if (this.profileBusy) {
+      return;
+    }
+    const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
+    if (target !== undefined && target.status === 'url_unreadable') {
+      this.ports.onNeedsUrlFix(id);
+      return;
+    }
+    this.confirmDisconnectAndRun(
+      '断开连接并更新？',
+      '更新订阅需要先断开当前 VPN 连接，是否继续？',
+      '断开并更新',
+      async (): Promise<void> => {
+        this.refreshingProfileId = id;
+        this.emit();
+        try {
+          await this.refreshSubscriptionInternal(id);
+          if (this.profileErrorText.length === 0) {
+            this.profileStatusMessage = '订阅已更新';
+          }
+        } finally {
+          this.refreshingProfileId = '';
+          this.emit();
+        }
+      }
+    );
+  }
+
+  refreshAll(): void {
+    if (this.profileBusy) {
+      return;
+    }
+    const subIds: string[] = [];
+    for (let i = 0; i < this.profiles.length; i++) {
+      const p = this.profiles[i];
+      if (p.source === 'subscription' && p.status !== 'url_unreadable') {
+        subIds.push(p.id);
+      }
+    }
+    if (subIds.length === 0) {
+      this.profileStatusMessage = '暂无可直接更新的订阅（请先修复链接）';
+      this.emit();
+      return;
+    }
+    this.confirmDisconnectAndRun(
+      '断开连接并全部更新？',
+      '更新订阅需要先断开当前 VPN 连接，是否继续？',
+      '断开并更新',
+      async (): Promise<void> => {
+        let okCount = 0;
+        for (let i = 0; i < subIds.length; i++) {
+          this.refreshingProfileId = subIds[i];
+          this.emit();
+          await this.refreshSubscriptionInternal(subIds[i]);
+          if (this.profileErrorText.length === 0) {
+            okCount++;
+          }
+        }
+        this.refreshingProfileId = '';
+        this.profileStatusMessage = `已更新 ${okCount}/${subIds.length} 个订阅`;
+        this.emit();
+      }
+    );
+  }
+
+  replaceLocal(id: string): void {
+    this.confirmDisconnectAndRun(
+      '断开连接并重新导入？',
+      '覆盖重导本地配置需要先断开当前 VPN 连接，是否继续？',
+      '断开并重导',
+      async (): Promise<void> => {
+        const picked = await this.ports.pickJsonFile();
+        if (picked === undefined) {
+          return;
+        }
+        try {
+          const outcome = await this.ports.manager.replaceLocalProfile(id, picked.content);
+          this.profileErrorText = '';
+          this.profileStatusMessage = `已重新导入 ${outcome.meta.name}`;
+          await this.refresh();
+        } catch (error) {
+          this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+          this.ports.onShow('message', formatProfileActionLog('Reimport refused', error as Object));
+          this.emit();
+        }
+      }
+    );
+  }
+
+  rollback(id: string): void {
+    this.confirmDisconnectAndRun(
+      '断开连接并恢复历史版本？',
+      '恢复上次可用配置需要先断开当前 VPN 连接，是否继续？',
+      '断开并恢复',
+      async (): Promise<void> => {
+        try {
+          const outcome = await this.ports.manager.rollback(id);
+          this.profileErrorText = '';
+          this.ports.onShow('message', `Rolled back ${outcome.meta.name} to r${outcome.meta.current?.rev ?? 0}`);
+          await this.refresh();
+          this.profileStatusMessage = '已恢复上一可用配置';
+          this.emit();
+        } catch (error) {
+          this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+          this.ports.onShow('message', formatProfileActionLog('Rollback failed', error as Object));
+          this.emit();
+        }
+      }
+    );
+  }
+
+  askDelete(id: string): void {
+    const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
+    if (target === undefined) {
+      return;
+    }
+    const active = this.ports.isVpnActive();
+    this.ports.confirmDelete(target.name, active, (): void => {
+      this.runProfile(async (): Promise<void> => {
+        if (this.ports.isVpnActive()) {
+          const stopped = await this.ports.disconnectVpn();
+          if (!stopped) {
+            this.profileErrorText = '请先断开当前 VPN 连接后再试';
+            this.emit();
+            return;
+          }
+        }
+        try {
+          await this.ports.manager.deleteProfile(id);
+          this.ports.onProfileDeleted(id);
+          this.profileErrorText = '';
+          this.ports.onShow('message', 'Profile deleted');
+          await this.refresh();
+          this.profileStatusMessage = '配置已删除';
+          this.emit();
+        } catch (error) {
+          this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+          this.ports.onShow('message', formatProfileActionLog('Delete failed', error as Object));
+          this.emit();
+        }
+      });
+    });
+  }
+
+  runSaveEdit(id: string, rawName: string, rawUrl: string, onSuccess: () => void): void {
+    this.runProfile((): Promise<void> => this.saveEdit(id, rawName, rawUrl, onSuccess));
+  }
+
+  async saveEdit(id: string, rawName: string, rawUrl: string, onSuccess: () => void): Promise<void> {
+    const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
+    if (target === undefined) {
+      return;
+    }
+    const nextName = rawName.trim();
+    const nextUrl = rawUrl.trim();
+    if (nextName.length === 0) {
+      this.editSheetError = '配置名称不能为空';
+      this.emit();
+      return;
+    }
+    if (target.source === 'subscription' && target.status === 'url_unreadable' && nextUrl.length === 0) {
+      this.editSheetError = '原链接已不可读，请输入新的 https:// 订阅链接';
+      this.emit();
+      return;
+    }
+    try {
+      if (nextName !== target.name) {
+        await this.ports.manager.renameProfile(target.id, nextName);
+      }
+      if (target.source === 'subscription' && nextUrl.length > 0) {
+        await this.ports.manager.updateSubscriptionUrl(target.id, nextUrl);
+      }
+      this.profileErrorText = '';
+      this.editSheetError = '';
+      this.profileStatusMessage = '配置已更新';
+      await this.refresh();
+      onSuccess();
+    } catch (error) {
+      this.ports.onShow('message', formatProfileActionLog('Edit failed', error as Object));
+      this.editSheetError = describeProfileActionError(error as Object, this.ports.describeError);
+      this.emit();
+    }
+  }
+}

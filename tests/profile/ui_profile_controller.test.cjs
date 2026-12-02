@@ -1,0 +1,251 @@
+// Host Node tests for UiProfileController (error isolation, VPN-active confirmation, busy guard).
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const storeMod = require(process.argv[2]);
+const {
+  ProfileManager, ProfileStore, SecretBox, StoreError, SubscriptionDownloader, UiProfileController
+} = storeMod;
+
+class MemoryFiles {
+  constructor() { this.data = new Map(); }
+  async read(path, maxBytes) {
+    const value = this.data.get(path);
+    if (value !== undefined && value.length > maxBytes) throw new StoreError('too_large', 'cap');
+    return value === undefined ? undefined : Uint8Array.from(value);
+  }
+  async writeAtomic(path, data) { this.data.set(path, Uint8Array.from(data)); }
+  async remove(path) { this.data.delete(path); }
+  async removeTree(prefix) {
+    const p = prefix.endsWith('/') ? prefix : prefix + '/';
+    for (const key of [...this.data.keys()]) if (key === prefix || key.startsWith(p)) this.data.delete(key);
+  }
+  async list(directory) {
+    const names = new Set();
+    const p = directory.endsWith('/') ? directory : directory + '/';
+    for (const key of this.data.keys()) {
+      if (key.startsWith(p)) names.add(key.slice(p.length).split('/')[0]);
+    }
+    return [...names].sort();
+  }
+}
+
+const aead = {
+  random: (length) => new Uint8Array(crypto.randomBytes(length)),
+  async seal(key, nonce, aad, plaintext) {
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);
+    cipher.setAAD(aad);
+    return new Uint8Array(Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]));
+  },
+  async open(key, nonce, aad, sealed) {
+    if (sealed.length < 16) throw new StoreError('integrity', 'short');
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, nonce);
+      decipher.setAAD(aad);
+      decipher.setAuthTag(sealed.subarray(sealed.length - 16));
+      return new Uint8Array(Buffer.concat([decipher.update(sealed.subarray(0, sealed.length - 16)), decipher.final()]));
+    } catch (_error) {
+      throw new StoreError('integrity', 'tag mismatch');
+    }
+  }
+};
+
+class FakeKeys {
+  constructor() { this.key = crypto.randomBytes(32); this.id = 'k1'; }
+  async ensureKey() {
+    if (this.key === null) { this.key = crypto.randomBytes(32); this.id = crypto.randomBytes(16).toString('hex'); }
+    return this.id;
+  }
+  async currentKeyId() { return this.key === null ? '' : this.id; }
+  async wrap(dataKey, aad) {
+    if (this.key === null) throw new StoreError('key_unavailable', 'no key');
+    const nonce = crypto.randomBytes(12);
+    return new Uint8Array(Buffer.concat([nonce, await aead.seal(this.key, nonce, aad, dataKey)]));
+  }
+  async unwrap(wrapped, aad) {
+    if (this.key === null) throw new StoreError('key_unavailable', 'no key');
+    return aead.open(this.key, wrapped.subarray(0, 12), aad, wrapped.subarray(12));
+  }
+}
+
+const textCodec = {
+  encode: (s) => new Uint8Array(Buffer.from(s, 'utf8')),
+  decode: (b) => Buffer.from(b).toString('utf8')
+};
+
+function setup(options = {}) {
+  const files = new MemoryFiles();
+  const keys = new FakeKeys();
+  const box = new SecretBox(keys, aead, textCodec);
+  let clockNow = 1000;
+  const store = new ProfileStore(files, box, textCodec, () => ++clockNow, aead.random);
+  let vpnActive = false;
+  let disconnectOk = true;
+  let confirmCalls = [];
+  let deleteCalls = [];
+  let needsUrlFixIds = [];
+  let deletedIds = [];
+  let pickedFile = undefined;
+  let selectedMetaHistory = [];
+  const toasts = [];
+  const shows = [];
+
+  const manager = new ProfileManager({
+    store,
+    coreIds: ['sing-box'],
+    family: 'sing-box',
+    dialect: 'sing-box-json',
+    maxConfigBytes: 1024 * 1024,
+    check: async (body) => {
+      if (body.includes('bad')) return { ok: false, code: 'invalid_config', notes: [] };
+      return { ok: true, code: '', notes: ['trimmed'], nodeCount: 2, appScope: 'all', appCount: 0 };
+    },
+    downloader: new SubscriptionDownloader({
+      get: options.fetch ?? (async () => ({
+        statusCode: 200,
+        location: '',
+        body: Uint8Array.from(Buffer.from('{"outbounds":[{"type":"direct","tag":"d"}]}', 'utf8'))
+      }))
+    }),
+    isVpnActive: () => vpnActive
+  });
+
+  const controller = new UiProfileController({
+    manager,
+    describeError: (code) => `err:${code}`,
+    isVpnActive: () => vpnActive,
+    disconnectVpn: async () => {
+      if (disconnectOk) vpnActive = false;
+      return disconnectOk;
+    },
+    confirmDisconnect: (title, _msg, _label, onConfirm) => {
+      confirmCalls.push({ title, onConfirm });
+    },
+    confirmDelete: (name, active, onConfirm) => {
+      deleteCalls.push({ name, active, onConfirm });
+    },
+    pickJsonFile: async () => pickedFile,
+    onNeedsUrlFix: (id) => { needsUrlFixIds.push(id); },
+    onStateChange: () => {},
+    onSelectedLoaded: async (meta) => { selectedMetaHistory.push(meta ? meta.id : ''); },
+    onProfileDeleted: (id) => { deletedIds.push(id); },
+    onShow: (kind, text) => { shows.push(`${kind}:${text}`); },
+    onToast: (msg) => { toasts.push(msg); }
+  });
+
+  return {
+    controller,
+    keys,
+    setVpnActive: (v) => { vpnActive = v; },
+    setDisconnectOk: (v) => { disconnectOk = v; },
+    setPickedFile: (f) => { pickedFile = f; },
+    confirmCalls,
+    deleteCalls,
+    needsUrlFixIds,
+    deletedIds,
+    selectedMetaHistory,
+    toasts,
+    shows
+  };
+}
+
+async function waitIdle(controller) {
+  for (let i = 0; i < 40; i++) {
+    if (!controller.snapshot().profileBusy) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error('controller stayed busy');
+}
+
+async function main() {
+  // 1. Invalid URL in addSubscription isolates error to addSheetError (never pollutes profileErrorText)
+  {
+    const h = setup();
+    let closed = false;
+    h.controller.submitAddSubscription('Bad', 'http://insecure.example/sub', () => { closed = true; });
+    assert.equal(closed, false);
+    assert.equal(h.controller.snapshot().addSheetError, 'err:invalid_url');
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+  }
+
+  // 2. Import local JSON, then addSubscription while VPN active: disconnect failure stays in addSheetError, success closes sheet
+  {
+    const h = setup();
+    h.setPickedFile({ name: 'local.json', content: '{"outbounds":[{"type":"direct","tag":"d"}]}' });
+    h.controller.runImportLocal();
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().profiles.length, 1);
+
+    h.setVpnActive(true);
+    h.setDisconnectOk(false);
+    let closed = false;
+    h.controller.submitAddSubscription('MySub', 'https://sub.example/path', () => { closed = true; });
+    assert.equal(h.confirmCalls.length, 1);
+    h.confirmCalls[0].onConfirm();
+    await waitIdle(h.controller);
+    assert.equal(closed, false);
+    assert.equal(h.controller.snapshot().addSheetError, '请先断开当前 VPN 连接后再试');
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+
+    h.setDisconnectOk(true);
+    h.controller.submitAddSubscription('MySub', 'https://sub.example/path', () => { closed = true; });
+    assert.equal(h.confirmCalls.length, 2);
+    h.confirmCalls[1].onConfirm();
+    await waitIdle(h.controller);
+    assert.equal(closed, true);
+    assert.equal(h.controller.snapshot().profiles.length, 2);
+    assert.ok(h.toasts.includes('订阅已添加'));
+  }
+
+  // 3. saveEdit validates empty name / unreadable URL and isolates errors to editSheetError
+  {
+    const h = setup();
+    let closed = false;
+    h.controller.submitAddSubscription('Sub1', 'https://sub.example/1', () => { closed = true; });
+    await waitIdle(h.controller);
+    const id = h.controller.snapshot().profiles[0].id;
+
+    await h.controller.saveEdit(id, '   ', '', () => {});
+    assert.equal(h.controller.snapshot().editSheetError, '配置名称不能为空');
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+
+    // Trigger url_unreadable via key loss + refreshSingle -> next refreshSingle routes to onNeedsUrlFix
+    h.keys.key = null;
+    h.controller.refreshSingle(id);
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().profiles[0].status, 'url_unreadable');
+    h.controller.refreshSingle(id);
+    assert.deepEqual(h.needsUrlFixIds, [id]);
+
+    // url_unreadable requires a new URL in saveEdit
+    await h.controller.saveEdit(id, 'Renamed', '', () => { closed = true; });
+    assert.equal(h.controller.snapshot().editSheetError, '原链接已不可读，请输入新的 https:// 订阅链接');
+
+    // Provide new URL -> saveEdit succeeds and clears editSheetError
+    await h.controller.saveEdit(id, 'Renamed', 'https://sub.example/2', () => { closed = true; });
+    assert.equal(h.controller.snapshot().profiles[0].name, 'Renamed');
+    assert.equal(h.controller.snapshot().profiles[0].status, 'ok');
+    assert.equal(h.controller.snapshot().profileStatusMessage, '配置已更新');
+  }
+
+  // 4. askDelete confirms and deletes profile + fires onProfileDeleted
+  {
+    const h = setup();
+    h.setPickedFile({ name: 'a.json', content: '{"outbounds":[{"type":"direct","tag":"d"}]}' });
+    h.controller.runImportLocal();
+    await waitIdle(h.controller);
+    const id = h.controller.snapshot().profiles[0].id;
+    h.controller.askDelete(id);
+    assert.equal(h.deleteCalls.length, 1);
+    h.deleteCalls[0].onConfirm();
+    await waitIdle(h.controller);
+    assert.deepEqual(h.deletedIds, [id]);
+    assert.equal(h.controller.snapshot().profiles.length, 0);
+  }
+
+  console.log('PASS: ui_profile_controller host tests');
+}
+
+Promise.resolve().then(main).catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

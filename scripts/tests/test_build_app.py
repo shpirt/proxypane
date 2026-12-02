@@ -420,5 +420,25 @@ class Main(unittest.TestCase):
         self.assertIn("FAIL: config/cores.json", output)
 
 
+class CoreBuildScriptConsistencyTests(unittest.TestCase):
+    def test_cores_json_matches_build_box_script(self):
+        registry = json.loads((ROOT / "config" / "cores.json").read_text(encoding="utf-8"))
+        core = next(c for c in registry["cores"] if c["id"] == "sing-box")
+        build = core["build"]
+        producer_rel = build["producer"]
+        self.assertEqual(producer_rel, "spikes/sing-box/build_box.py")
+        producer_path = ROOT / producer_rel
+        self.assertTrue(producer_path.is_file())
+        spec = importlib.util.spec_from_file_location("build_box", producer_path)
+        build_box = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build_box)
+        self.assertEqual(build_box.GO_COMMIT, build["toolchain"]["ohosGoCommit"])
+        self.assertEqual(build_box.GO_VERSION, build["toolchain"]["goVersion"])
+        self.assertEqual(build_box.BOX_COMMIT, core["revision"])
+        self.assertEqual(f"v{build_box.BOX_VERSION}", core["version"])
+        self.assertEqual(build_box.TAGS.split(","), build["tags"])
+        self.assertEqual(list(build_box.ABI), [d for d in build["abiDeclarations"] if d.startswith("extern ")])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,3 +11,7 @@ export {
   ProfileManagerOptions, ProfileOperationResult, ProfileValidation, resolveHttpsRedirect, SubscriptionDownloader,
   SubscriptionDownloadResult, suggestProfileName
 } from './ProfileManager';
+export {
+  describeProfileActionError, formatImportNotes, formatProfileActionLog, PickedJsonFile, UiProfileController,
+  UiProfilePorts, UiProfileState
+} from './UiProfileController';

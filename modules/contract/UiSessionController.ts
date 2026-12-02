@@ -1,5 +1,15 @@
 /** Single-owner session operation guards and online/selected profile identity separation. */
 
+import { ServiceSnapshot, SubscribeArgs, TrafficSnapshot } from './ControlProtocol';
+import { ConnectionStatus, StopResult } from './ControlSessionClient';
+import { CoreDescriptor } from './CoreDescriptor';
+import { PolicySwitch, PolicySwitchPorts, PolicySwitchResult, PolicySwitchState } from './PolicySwitch';
+import { DnsStrategy, ProfileRoutingCapabilities, RoutingMode, SessionPolicy } from './RoutingPolicy';
+import {
+  canCancelConnection, canStartConnection, canStopConnection, describeUserError, formatByteCount, formatByteRate,
+  formatDuration, formatRoutingModeLabel
+} from './UiFormat';
+
 export interface SessionBusyFlags {
   connectBusy: boolean;
   stopBusy: boolean;
@@ -110,4 +120,886 @@ export async function executeOnlineNodeSelection(options: OnlineNodeSelectionOpt
     await options.onApplied(options.captured);
   }
   return true;
+}
+
+export interface UiSessionState {
+  connectionStatus: ConnectionStatus;
+  snapshotView: ServiceSnapshot | undefined;
+  connectBusy: boolean;
+  stopBusy: boolean;
+  launchingService: boolean;
+  switchingPolicy: boolean;
+  runningProfileId: string;
+  runningProfileRouting: ProfileRoutingCapabilities | undefined;
+  selectedProfileId: string;
+  selectedProfileRouting: ProfileRoutingCapabilities | undefined;
+  routingMode: RoutingMode;
+  dnsStrategy: DnsStrategy;
+  globalOutbound: string;
+  userErrorText: string;
+  homeErrorKind: string;
+  serviceEndedAbnormal: boolean;
+  uptimeText: string;
+  trafficAvailable: boolean;
+  rxTotalText: string;
+  txTotalText: string;
+  rxRateText: string;
+  txRateText: string;
+  trafficText: string;
+  serviceText: string;
+}
+
+export interface UiSessionClientLike {
+  isConnected(): boolean;
+  getConnectionStatus(): ConnectionStatus;
+  attach(endpoint: string, revision: string): Promise<ServiceSnapshot | undefined>;
+  connectWithRetry(endpoint: string, revision: string, deadlineMs: number): Promise<void>;
+  subscribe(args: SubscribeArgs): Promise<void>;
+  start(operationId: string, profileRef: string, policy: SessionPolicy): Promise<ServiceSnapshot>;
+  stop(endpoint: string, revision: string): Promise<StopResult>;
+  selectNode(groupId: string, nodeId: string): Promise<ServiceSnapshot>;
+  setMode(mode: RoutingMode): Promise<void>;
+}
+
+export interface UiSessionStartError {
+  code?: number;
+  message?: string;
+}
+
+export interface UiSessionPorts {
+  coreDescriptor: CoreDescriptor;
+  client: UiSessionClientLike;
+  getEndpoint: () => string;
+  getRevision: () => string;
+  getSelectedProfileRef: () => string;
+  startVpnExtension: (attempt: number) => Promise<void>;
+  validateProfilePolicy: (policy: SessionPolicy) => Promise<string>;
+  persistPolicy: (policy: SessionPolicy) => Promise<void>;
+  persistNodeSelection: (profileId: string, groupId: string, nodeId: string) => Promise<void>;
+  generateOperationId: () => string;
+  delay: (ms: number) => Promise<void>;
+  onStateChange: (state: UiSessionState) => void;
+  onShow: (kind: string, text: string) => void;
+  onNotificationSync: () => void;
+  onNotificationReconcileStartup: () => void;
+  onResetLogs: () => void;
+  onAppendUnexpectedEndLog: (reasonCode: string) => void;
+  onAutoLogSync: (shouldRun: boolean) => void;
+  onNodesRefresh: (ifEmptyOnly: boolean) => void;
+  onNodesClear: () => void;
+  onReplaySavedNodes: (opId: string) => void;
+  onRequestGlobalExitSheet: () => void;
+  connectDeadlineMs?: number;
+  reconnectSettleMs?: number;
+  stopRetryDelayMs?: number;
+}
+
+export function describeServiceSnapshot(snapshot: ServiceSnapshot | undefined): string {
+  if (snapshot === undefined) {
+    return 'no snapshot';
+  }
+  const reason = snapshot.reason.length > 0 ? ` reason=${snapshot.reason}` : '';
+  return `${snapshot.phase} ${snapshot.session.state} error=${snapshot.session.error}${reason}`;
+}
+
+export class UiSessionCoordinator {
+  private readonly ports: UiSessionPorts;
+  private readonly policySwitch: PolicySwitch = new PolicySwitch();
+  private readonly executor: SessionOperationExecutor;
+  private readonly connectDeadlineMs: number;
+  private readonly reconnectSettleMs: number;
+  private readonly stopRetryDelayMs: number;
+
+  private connectionStatus: ConnectionStatus = 'disconnected';
+  private snapshotView: ServiceSnapshot | undefined = undefined;
+  private lastSnapshot: ServiceSnapshot | undefined = undefined;
+  private connectBusy: boolean = false;
+  private stopBusy: boolean = false;
+  private launchingService: boolean = false;
+  private switchingPolicy: boolean = false;
+  private policyOpInFlight: boolean = false;
+  private runningProfileId: string = '';
+  private runningProfileRouting: ProfileRoutingCapabilities | undefined = undefined;
+  private selectedProfileId: string = '';
+  private selectedProfileRouting: ProfileRoutingCapabilities | undefined = undefined;
+  private routingMode: RoutingMode = 'rule';
+  private dnsStrategy: DnsStrategy = 'profile';
+  private globalOutbound: string = '';
+  private activeSessionPolicy: SessionPolicy | undefined = undefined;
+  private userErrorText: string = '';
+  private homeErrorKind: string = '';
+  private serviceEndedAbnormal: boolean = false;
+  private uptimeText: string = '00:00:00';
+  private trafficAvailable: boolean = false;
+  private rxTotalText: string = '—';
+  private txTotalText: string = '—';
+  private rxRateText: string = '—';
+  private txRateText: string = '—';
+  private trafficText: string = '流量统计：空闲';
+  private serviceText: string = '服务状态：未连接';
+  private appliedNodeReplayOp: string = '';
+  private stopRequestedByUser: boolean = false;
+  private connectAttemptGen: number = 0;
+  private lastAuthDeniedAttempt: number = 0;
+  private lastFailedStartAttempt: number = 0;
+
+  constructor(ports: UiSessionPorts) {
+    this.ports = ports;
+    this.connectDeadlineMs = ports.connectDeadlineMs ?? 15000;
+    this.reconnectSettleMs = ports.reconnectSettleMs ?? 400;
+    this.stopRetryDelayMs = ports.stopRetryDelayMs ?? 150;
+    this.executor = new SessionOperationExecutor(
+      (): SessionBusyFlags => ({
+        connectBusy: this.connectBusy,
+        stopBusy: this.stopBusy,
+        switchingPolicy: this.switchingPolicy
+      }),
+      (busy: boolean): void => {
+        this.connectBusy = busy;
+        this.emit();
+      },
+      (busy: boolean): void => {
+        this.stopBusy = busy;
+        this.emit();
+      }
+    );
+  }
+
+  snapshot(): UiSessionState {
+    return {
+      connectionStatus: this.connectionStatus,
+      snapshotView: this.snapshotView,
+      connectBusy: this.connectBusy,
+      stopBusy: this.stopBusy,
+      launchingService: this.launchingService,
+      switchingPolicy: this.switchingPolicy,
+      runningProfileId: this.runningProfileId,
+      runningProfileRouting: this.runningProfileRouting,
+      selectedProfileId: this.selectedProfileId,
+      selectedProfileRouting: this.selectedProfileRouting,
+      routingMode: this.routingMode,
+      dnsStrategy: this.dnsStrategy,
+      globalOutbound: this.globalOutbound,
+      userErrorText: this.userErrorText,
+      homeErrorKind: this.homeErrorKind,
+      serviceEndedAbnormal: this.serviceEndedAbnormal,
+      uptimeText: this.uptimeText,
+      trafficAvailable: this.trafficAvailable,
+      rxTotalText: this.rxTotalText,
+      txTotalText: this.txTotalText,
+      rxRateText: this.rxRateText,
+      txRateText: this.txRateText,
+      trafficText: this.trafficText,
+      serviceText: this.serviceText
+    };
+  }
+
+  private emit(): void {
+    this.ports.onStateChange(this.snapshot());
+  }
+
+  private setServiceShow(text: string): void {
+    this.serviceText = text;
+    this.ports.onShow('service', text);
+    this.emit();
+  }
+
+  private clearTrafficCounters(trafficText?: string): void {
+    this.trafficAvailable = false;
+    this.rxTotalText = '—';
+    this.txTotalText = '—';
+    this.rxRateText = '—';
+    this.txRateText = '—';
+    if (trafficText !== undefined) {
+      this.trafficText = trafficText;
+    }
+  }
+
+  getOperationId(): string {
+    return this.snapshotView?.session.operationId ?? '';
+  }
+
+  getLastSnapshot(): ServiceSnapshot | undefined {
+    return this.lastSnapshot;
+  }
+
+  getSelectedProfileId(): string {
+    return this.selectedProfileId;
+  }
+
+  getRunningProfileId(): string {
+    return this.runningProfileId;
+  }
+
+  getSelectedRouting(): ProfileRoutingCapabilities | undefined {
+    return this.selectedProfileRouting;
+  }
+
+  activeProfileRouting(): ProfileRoutingCapabilities | undefined {
+    if (this.isVpnSessionActive() && this.runningProfileRouting !== undefined) {
+      return this.runningProfileRouting;
+    }
+    return this.selectedProfileRouting;
+  }
+
+  isSessionConnected(): boolean {
+    return this.connectionStatus === 'connected' && this.snapshotView?.phase === 'session' &&
+      this.snapshotView?.session.state === 'Connected';
+  }
+
+  hasExistingVpnSession(): boolean {
+    if (this.connectBusy || this.stopBusy || this.launchingService) {
+      return true;
+    }
+    const status = this.ports.client.getConnectionStatus();
+    if (status === 'service_ended') {
+      return false;
+    }
+    if (this.ports.client.isConnected() || status === 'connecting' || status === 'syncing') {
+      return true;
+    }
+    const snap = this.lastSnapshot;
+    return snap !== undefined && snap.phase !== 'ending' && snap.session.state !== 'Idle';
+  }
+
+  isVpnSessionActive(): boolean {
+    return this.switchingPolicy || this.hasExistingVpnSession();
+  }
+
+  effectiveStatus(): ConnectionStatus {
+    if (this.launchingService && (
+      this.connectionStatus === 'disconnected' ||
+      this.connectionStatus === 'service_ended' ||
+      (this.connectionStatus === 'connected' &&
+        (this.snapshotView === undefined || this.snapshotView.phase === 'waiting'))
+    )) {
+      return 'connecting';
+    }
+    return this.connectionStatus;
+  }
+
+  currentPolicy(): SessionPolicy {
+    return {
+      routingMode: this.routingMode,
+      dnsStrategy: this.dnsStrategy,
+      globalOutbound: this.routingMode === 'global' ? this.globalOutbound : ''
+    };
+  }
+
+  canStartUi(hasSelectedProfile: boolean, coreLinked: boolean): boolean {
+    return !this.connectBusy && !this.stopBusy && !this.switchingPolicy &&
+      canStartConnection(this.effectiveStatus(), this.snapshotView, hasSelectedProfile, coreLinked);
+  }
+
+  canCancelUi(): boolean {
+    return !this.switchingPolicy && canCancelConnection(this.effectiveStatus(), this.snapshotView);
+  }
+
+  canStopUi(): boolean {
+    return !this.stopBusy && !this.switchingPolicy && canStopConnection(this.effectiveStatus(), this.snapshotView);
+  }
+
+  applyLoadedPolicy(policy: SessionPolicy): void {
+    if (!this.switchingPolicy && !this.launchingService && !this.ports.client.isConnected() &&
+      this.lastSnapshot === undefined) {
+      this.routingMode = policy.routingMode;
+      this.dnsStrategy = policy.dnsStrategy;
+      this.globalOutbound = policy.globalOutbound;
+      this.emit();
+    }
+  }
+
+  setSelectedProfile(profileId: string, routing: ProfileRoutingCapabilities | undefined): void {
+    this.selectedProfileId = profileId;
+    this.selectedProfileRouting = routing;
+    if (routing !== undefined) {
+      if (this.isVpnSessionActive() && this.runningProfileId === profileId && this.runningProfileRouting === undefined) {
+        this.runningProfileRouting = routing;
+      }
+      if (!this.isVpnSessionActive()) {
+        if (this.globalOutbound.length === 0 || routing.globalCandidates.indexOf(this.globalOutbound) < 0) {
+          this.globalOutbound = routing.defaultGlobalOutbound;
+        }
+        if (this.routingMode === 'global' && (!routing.globalSupported || this.globalOutbound.length === 0)) {
+          this.routingMode = 'rule';
+        }
+      }
+    } else if (!this.isVpnSessionActive()) {
+      this.globalOutbound = '';
+      if (this.routingMode === 'global') {
+        this.routingMode = 'rule';
+      }
+    }
+    this.emit();
+  }
+
+  onGlobalOutboundSelected(nodeId: string, online: boolean): void {
+    this.globalOutbound = nodeId;
+    if (online && this.activeSessionPolicy !== undefined && this.activeSessionPolicy.routingMode === 'global') {
+      this.activeSessionPolicy = {
+        routingMode: this.activeSessionPolicy.routingMode,
+        dnsStrategy: this.activeSessionPolicy.dnsStrategy,
+        globalOutbound: nodeId
+      };
+    }
+    this.emit();
+  }
+
+  resetReplayOp(): void {
+    this.appliedNodeReplayOp = '';
+  }
+
+  handleAuthResult(attempt: number, granted: boolean): void {
+    if (!granted) {
+      this.lastAuthDeniedAttempt = attempt;
+      if (!this.stopRequestedByUser &&
+        (attempt === this.connectAttemptGen || attempt === this.lastFailedStartAttempt)) {
+        this.homeErrorKind = 'auth_denied';
+        this.userErrorText = describeUserError('auth_denied');
+        this.connectAttemptGen++;
+        this.launchingService = false;
+        this.setServiceShow('Service: authorization denied');
+        this.ports.onNotificationSync();
+      }
+      return;
+    }
+    if (this.isConnectCancelled(attempt)) {
+      const rev = this.ports.getRevision();
+      if (rev.length > 0) {
+        this.ports.client.stop(this.ports.getEndpoint(), rev).catch((): void => {});
+      }
+    }
+  }
+
+  observeStatus(status: ConnectionStatus, detail?: string): void {
+    this.connectionStatus = status;
+    if (status === 'syncing' || status === 'disconnected' || status === 'service_ended') {
+      this.policySwitch.interrupt();
+    }
+    if (status === 'connected') {
+      if (this.snapshotView?.session.state === 'Connected') {
+        this.ports.onAutoLogSync(true);
+        this.ports.onNodesRefresh(false);
+      }
+    } else {
+      this.ports.onAutoLogSync(false);
+      this.clearTrafficCounters();
+      if (status !== 'syncing') {
+        this.ports.onNodesClear();
+      }
+    }
+    if (status === 'syncing') {
+      this.setServiceShow(
+        `Service: syncing (${detail ?? 'reconnecting'}); last ${describeServiceSnapshot(this.lastSnapshot)}`
+      );
+    } else {
+      this.emit();
+    }
+    this.ports.onNotificationSync();
+  }
+
+  observeSnapshot(snapshot: ServiceSnapshot): void {
+    this.policySwitch.observe(snapshot);
+    const prev = describeServiceSnapshot(this.lastSnapshot);
+    this.lastSnapshot = snapshot;
+    this.snapshotView = snapshot;
+    if (snapshot.session.state === 'Connected' && snapshot.session.error === 'none') {
+      this.userErrorText = '';
+      this.homeErrorKind = '';
+      this.serviceEndedAbnormal = false;
+      if (this.runningProfileId.length === 0) {
+        this.runningProfileId = this.selectedProfileId;
+        this.runningProfileRouting = this.selectedProfileRouting;
+      }
+    } else if (snapshot.reason === 'vpn_conflict') {
+      this.homeErrorKind = 'vpn_conflict';
+      this.userErrorText = describeUserError('vpn_conflict');
+    } else if (snapshot.reason.length > 0) {
+      this.userErrorText = describeUserError(snapshot.reason);
+    } else if (snapshot.session.error !== 'none') {
+      this.userErrorText = describeUserError(snapshot.session.error);
+    }
+    if (snapshot.session.state !== 'Connected') {
+      this.ports.onAutoLogSync(false);
+      this.clearTrafficCounters();
+      this.ports.onNodesClear();
+    } else {
+      this.ports.onAutoLogSync(true);
+      if (this.connectionStatus === 'connected') {
+        this.ports.onNodesRefresh(true);
+      }
+      if (snapshot.session.operationId.length > 0 && snapshot.session.operationId !== this.appliedNodeReplayOp) {
+        this.appliedNodeReplayOp = snapshot.session.operationId;
+        this.ports.onReplaySavedNodes(snapshot.session.operationId);
+      }
+    }
+    const next = describeServiceSnapshot(snapshot);
+    if (next !== prev) {
+      this.setServiceShow(`Service: ${next}`);
+    } else {
+      this.emit();
+    }
+    this.ports.onNotificationSync();
+  }
+
+  observeTraffic(traffic: TrafficSnapshot): void {
+    this.uptimeText = formatDuration(traffic.uptimeMs);
+    this.trafficAvailable = traffic.available;
+    if (!traffic.available) {
+      this.clearTrafficCounters(`Traffic: unavailable (uptime ${Math.floor(traffic.uptimeMs / 1000)}s)`);
+      this.emit();
+      return;
+    }
+    this.rxTotalText = formatByteCount(traffic.rxBytes);
+    this.txTotalText = formatByteCount(traffic.txBytes);
+    this.rxRateText = formatByteRate(traffic.rxRateBps);
+    this.txRateText = formatByteRate(traffic.txRateBps);
+    this.trafficText = `Traffic: rx=${traffic.rxBytes}B (${traffic.rxRateBps} B/s) ` +
+      `tx=${traffic.txBytes}B (${traffic.txRateBps} B/s) uptime=${Math.floor(traffic.uptimeMs / 1000)}s`;
+    this.emit();
+  }
+
+  observeServiceEnded(abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void {
+    this.ports.onAutoLogSync(false);
+    this.ports.onNodesClear();
+    this.lastSnapshot = undefined;
+    this.snapshotView = lastSnapshot !== undefined && lastSnapshot.session.error === 'cleanup_failed' ?
+      lastSnapshot : undefined;
+    this.connectionStatus = 'service_ended';
+    this.activeSessionPolicy = undefined;
+    this.runningProfileId = '';
+    this.runningProfileRouting = undefined;
+    this.clearTrafficCounters('Traffic: idle');
+    this.uptimeText = '00:00:00';
+    const endedUnexpectedly = abnormal && !this.stopRequestedByUser;
+    this.serviceEndedAbnormal = endedUnexpectedly;
+    if (endedUnexpectedly) {
+      const reasonCode = lastSnapshot !== undefined && lastSnapshot.reason.length > 0 ?
+        lastSnapshot.reason : (lastSnapshot?.session.error ?? 'ended');
+      this.ports.onAppendUnexpectedEndLog(reasonCode);
+    }
+    if (lastSnapshot !== undefined && lastSnapshot.reason === 'vpn_conflict') {
+      this.homeErrorKind = 'vpn_conflict';
+      this.userErrorText = describeUserError('vpn_conflict');
+    } else if (lastSnapshot !== undefined && lastSnapshot.reason.length > 0) {
+      this.userErrorText = describeUserError(lastSnapshot.reason);
+    } else if (lastSnapshot !== undefined && lastSnapshot.session.error !== 'none') {
+      this.userErrorText = describeUserError(lastSnapshot.session.error);
+    }
+    if (abnormal) {
+      this.setServiceShow(`Service: ended unexpectedly (last ${describeServiceSnapshot(lastSnapshot)})`);
+    } else {
+      this.setServiceShow(`Service: ended (last ${describeServiceSnapshot(lastSnapshot)})`);
+    }
+    this.ports.onNotificationSync();
+  }
+
+  private isConnectCancelled(attempt: number): boolean {
+    return this.stopRequestedByUser || attempt !== this.connectAttemptGen;
+  }
+
+  runAttach(): void {
+    if (this.connectBusy || this.stopBusy) {
+      return;
+    }
+    this.connectBusy = true;
+    this.emit();
+    this.attachExisting().catch((error: Error): void => {
+      this.ports.onShow('message', `Attach failed: ${error?.message ?? 'unknown'}`);
+    }).finally((): void => {
+      this.connectBusy = false;
+      this.emit();
+      this.ports.onNotificationReconcileStartup();
+    });
+  }
+
+  async attachExisting(): Promise<void> {
+    const rev = this.ports.getRevision();
+    if (rev.length === 0) {
+      return;
+    }
+    const existing = await this.ports.client.attach(this.ports.getEndpoint(), rev);
+    if (existing !== undefined && existing.phase !== 'ending') {
+      await this.ports.client.subscribe({ state: true, traffic: true });
+    }
+  }
+
+  runConnect(policy: SessionPolicy = this.currentPolicy()): void {
+    this.executor.runConnect((): Promise<boolean> => this.connectVpn(policy)).catch((error: Error): void => {
+      if (this.stopRequestedByUser) {
+        this.ports.onShow('message', 'Connection cancelled');
+        return;
+      }
+      this.userErrorText = describeUserError(error?.message ?? 'start_failed');
+      this.emit();
+      this.ports.onShow('message', `Failed: ${error?.message ?? 'unknown'}`);
+    });
+  }
+
+  runReconnect(): void {
+    this.executor.runReconnect(
+      (): Promise<boolean> => this.disconnectVpn(),
+      (): Promise<void> => this.ports.delay(this.reconnectSettleMs),
+      (): Promise<boolean> => this.connectVpn()
+    ).catch((error: Error): void => {
+      if (this.stopRequestedByUser) {
+        this.ports.onShow('message', 'Connection cancelled');
+        return;
+      }
+      this.userErrorText = describeUserError(error?.message ?? 'start_failed');
+      this.emit();
+      this.ports.onShow('message', `Failed: ${error?.message ?? 'unknown'}`);
+    });
+  }
+
+  runDisconnect(): void {
+    this.executor.runDisconnect((): Promise<boolean> => this.disconnectVpn()).catch((error: Error): void => {
+      this.ports.onShow('message', `Failed: ${error?.message ?? 'unknown'}`);
+    });
+  }
+
+  async connectVpn(policy: SessionPolicy = this.currentPolicy()): Promise<boolean> {
+    const profileRef = this.ports.getSelectedProfileRef();
+    const rev = this.ports.getRevision();
+    if (profileRef.length === 0 || rev.length === 0) {
+      this.ports.onShow('message', 'Import a profile first');
+      return false;
+    }
+    const targetProfileId = this.selectedProfileId;
+    const targetRouting = this.selectedProfileRouting;
+    const attempt = ++this.connectAttemptGen;
+    this.stopRequestedByUser = false;
+    this.userErrorText = '';
+    this.homeErrorKind = '';
+    this.serviceEndedAbnormal = false;
+    if (this.connectionStatus === 'service_ended') {
+      this.snapshotView = undefined;
+    }
+    this.launchingService = true;
+    this.emit();
+    this.ports.onNotificationSync();
+    try {
+      const endpoint = this.ports.getEndpoint();
+      if (!this.ports.client.isConnected()) {
+        let existing: ServiceSnapshot | undefined;
+        try {
+          existing = await this.ports.client.attach(endpoint, rev);
+        } catch (_error) {
+          this.setServiceShow('Service: previous session status unknown; use Disconnect to stop');
+          return false;
+        }
+        if (this.isConnectCancelled(attempt)) {
+          this.ports.onShow('message', 'Connection cancelled');
+          return false;
+        }
+        if (existing !== undefined) {
+          if (existing.phase === 'session') {
+            await this.ports.client.subscribe({ state: true, traffic: true });
+            this.ports.onShow('message', 'Attached to running session');
+            return false;
+          }
+          if (existing.phase === 'ending') {
+            this.ports.onShow('message', 'Previous session is still ending; wait and retry');
+            return false;
+          }
+          this.ports.onResetLogs();
+          await this.ports.client.subscribe({ state: true, traffic: true });
+          if (this.isConnectCancelled(attempt)) {
+            this.ports.onShow('message', 'Connection cancelled');
+            return false;
+          }
+          return await this.startPolicy(this.ports.generateOperationId(), profileRef, policy,
+            targetProfileId, targetRouting);
+        }
+      } else if (this.lastSnapshot !== undefined) {
+        if (this.lastSnapshot.phase === 'session') {
+          this.ports.onShow('message', 'Session already active');
+          return false;
+        }
+        if (this.lastSnapshot.phase === 'ending') {
+          this.ports.onShow('message', 'Previous session is still ending; wait and retry');
+          return false;
+        }
+        this.ports.onResetLogs();
+        await this.ports.client.subscribe({ state: true, traffic: true });
+        if (this.isConnectCancelled(attempt)) {
+          this.ports.onShow('message', 'Connection cancelled');
+          return false;
+        }
+        return await this.startPolicy(this.ports.generateOperationId(), profileRef, policy,
+          targetProfileId, targetRouting);
+      }
+      this.ports.onResetLogs();
+      this.setServiceShow('Service: starting (authorization may be requested)');
+      try {
+        await this.ports.startVpnExtension(attempt);
+      } catch (startErr) {
+        const errObj = startErr as UiSessionStartError;
+        if (errObj?.code === 2203002) {
+          this.homeErrorKind = 'vpn_conflict';
+          this.userErrorText = describeUserError('vpn_conflict');
+          this.emit();
+          return false;
+        }
+        this.lastFailedStartAttempt = attempt;
+        if (this.lastAuthDeniedAttempt === attempt) {
+          this.homeErrorKind = 'auth_denied';
+          this.userErrorText = describeUserError('auth_denied');
+          this.emit();
+          return false;
+        }
+        throw startErr as Error;
+      }
+      if (this.isConnectCancelled(attempt)) {
+        this.ports.client.stop(endpoint, rev).catch((): void => {});
+        this.ports.onShow('message', 'Connection cancelled');
+        return false;
+      }
+      await this.ports.client.connectWithRetry(endpoint, rev, this.connectDeadlineMs);
+      if (this.isConnectCancelled(attempt)) {
+        this.ports.client.stop(endpoint, rev).catch((): void => {});
+        this.ports.onShow('message', 'Connection cancelled');
+        return false;
+      }
+      await this.ports.client.subscribe({ state: true, traffic: true });
+      if (this.isConnectCancelled(attempt)) {
+        this.ports.client.stop(endpoint, rev).catch((): void => {});
+        this.ports.onShow('message', 'Connection cancelled');
+        return false;
+      }
+      return await this.startPolicy(this.ports.generateOperationId(), profileRef, policy,
+        targetProfileId, targetRouting);
+    } finally {
+      this.launchingService = false;
+      this.emit();
+      this.ports.onNotificationSync();
+    }
+  }
+
+  private async startPolicy(
+    op: string,
+    ref: string,
+    policy: SessionPolicy,
+    targetProfileId: string,
+    targetRouting: ProfileRoutingCapabilities | undefined
+  ): Promise<boolean> {
+    if (this.switchingPolicy) {
+      const ok = await this.policySwitch.confirmStart(op,
+        (): Promise<ServiceSnapshot> => this.ports.client.start(op, ref, policy), this.connectDeadlineMs);
+      if (ok) {
+        this.activeSessionPolicy = policy;
+        this.runningProfileId = targetProfileId;
+        this.runningProfileRouting = targetRouting;
+        this.emit();
+      }
+      return ok;
+    }
+    const snapshot = await this.ports.client.start(op, ref, policy);
+    const ok = snapshot.phase === 'session' && snapshot.session.operationId === op &&
+      (snapshot.session.state === 'Starting' || snapshot.session.state === 'Connected');
+    if (ok) {
+      this.activeSessionPolicy = policy;
+      this.runningProfileId = targetProfileId;
+      this.runningProfileRouting = targetRouting;
+      this.emit();
+    }
+    return ok;
+  }
+
+  async disconnectVpn(): Promise<boolean> {
+    const rev = this.ports.getRevision();
+    if (rev.length === 0) {
+      return false;
+    }
+    const endpoint = this.ports.getEndpoint();
+    this.stopRequestedByUser = true;
+    this.connectAttemptGen++;
+    this.ports.onAutoLogSync(false);
+    this.ports.onNodesClear();
+    this.setServiceShow('Service: stopping');
+    try {
+      let result: StopResult;
+      try {
+        result = await this.ports.client.stop(endpoint, rev);
+      } catch (firstErr) {
+        const msg = (firstErr as Error)?.message ?? '';
+        if (!msg.includes('server closed')) {
+          throw firstErr as Error;
+        }
+        await this.ports.delay(this.stopRetryDelayMs);
+        result = await this.ports.client.stop(endpoint, rev);
+      }
+      if (result.ended) {
+        this.lastSnapshot = undefined;
+        this.snapshotView = result.snapshot !== undefined && result.snapshot.session.error === 'cleanup_failed' ?
+          result.snapshot : undefined;
+        this.connectionStatus = 'service_ended';
+        this.activeSessionPolicy = undefined;
+        this.runningProfileId = '';
+        this.runningProfileRouting = undefined;
+        this.clearTrafficCounters();
+        this.uptimeText = '00:00:00';
+        this.setServiceShow(`Service: ended (last ${describeServiceSnapshot(result.snapshot)})`);
+        this.ports.onNotificationSync();
+        return result.snapshot?.session.error !== 'cleanup_failed';
+      } else {
+        this.setServiceShow(`Service: ${describeServiceSnapshot(result.snapshot)}`);
+      }
+    } catch (error) {
+      this.setServiceShow(`Service: stop state unknown (${(error as Error)?.message ?? 'error'})`);
+    }
+    this.ports.onNotificationSync();
+    return false;
+  }
+
+  private async validatePolicyChange(next: SessionPolicy): Promise<boolean> {
+    const refusedCode = await this.ports.validateProfilePolicy(next);
+    if (refusedCode.length === 0) {
+      return true;
+    }
+    this.userErrorText = describeUserError(refusedCode);
+    this.emit();
+    this.ports.onShow('message', `Policy refused: ${refusedCode}`);
+    return false;
+  }
+
+  async applyPolicyChange(nextPolicy: SessionPolicy): Promise<void> {
+    if (this.connectBusy || this.stopBusy || this.switchingPolicy || this.policyOpInFlight) {
+      return;
+    }
+    this.policyOpInFlight = true;
+    try {
+      const activeRouting = this.activeProfileRouting();
+      let resolvedPolicy = nextPolicy;
+      if (resolvedPolicy.routingMode === 'global' && resolvedPolicy.globalOutbound.length === 0) {
+        const fallbackGlobal = activeRouting?.defaultGlobalOutbound ?? '';
+        if (fallbackGlobal.length > 0) {
+          resolvedPolicy = {
+            routingMode: resolvedPolicy.routingMode,
+            dnsStrategy: resolvedPolicy.dnsStrategy,
+            globalOutbound: fallbackGlobal
+          };
+        } else if ((activeRouting?.globalCandidates.length ?? 0) > 0) {
+          this.ports.onRequestGlobalExitSheet();
+          return;
+        }
+      }
+      const active = this.activeSessionPolicy;
+      const effectiveActiveGlobal: string = active !== undefined && active.globalOutbound.length > 0 ?
+        active.globalOutbound : (activeRouting?.defaultGlobalOutbound ?? '');
+      const globalTag = activeRouting?.globalSelectorTag ?? '';
+      const routingModeChanged = resolvedPolicy.routingMode !== this.routingMode;
+      const globalTargetChanged = resolvedPolicy.routingMode === 'global' &&
+        resolvedPolicy.globalOutbound.length > 0 &&
+        resolvedPolicy.globalOutbound !== effectiveActiveGlobal;
+      const canHotSwitch = this.isSessionConnected() && this.ports.client.isConnected() &&
+        resolvedPolicy.dnsStrategy === this.dnsStrategy &&
+        (routingModeChanged || globalTargetChanged) &&
+        (!globalTargetChanged || globalTag.length > 0);
+      if (canHotSwitch) {
+        if (!await this.validatePolicyChange(resolvedPolicy)) {
+          return;
+        }
+        const captured: OnlineSelectionIdentity = {
+          profileId: this.runningProfileId,
+          operationId: this.getOperationId()
+        };
+        let fallbackToRestart = false;
+        try {
+          if (globalTargetChanged) {
+            await this.ports.client.selectNode(globalTag, resolvedPolicy.globalOutbound);
+          }
+          if (routingModeChanged) {
+            await this.ports.client.setMode(resolvedPolicy.routingMode);
+          }
+          this.routingMode = resolvedPolicy.routingMode;
+          this.globalOutbound = resolvedPolicy.globalOutbound;
+          this.activeSessionPolicy = resolvedPolicy;
+          this.ports.persistPolicy(resolvedPolicy).catch((): void => {});
+          if (globalTargetChanged && !activeRouting?.globalSelectorInternal &&
+            canPersistOnlineSelection(captured, {
+              profileId: this.runningProfileId,
+              operationId: this.getOperationId()
+            })) {
+            this.ports.persistNodeSelection(captured.profileId, globalTag, resolvedPolicy.globalOutbound)
+              .catch((): void => {});
+            this.ports.onNodesRefresh(false);
+          }
+          this.userErrorText = '';
+          this.emit();
+          this.ports.onNotificationSync();
+          this.ports.onShow('message', routingModeChanged ?
+            `已热切换路由模式：${formatRoutingModeLabel(resolvedPolicy.routingMode)}（未重启 VPN）` :
+            `已热切换全局节点：${resolvedPolicy.globalOutbound}（未重启 VPN）`);
+          return;
+        } catch (error) {
+          const code = (error as Error)?.message ?? 'mode_set_failed';
+          if (code === 'mode_unavailable' || code === 'mode_not_found' || code === 'group_not_found') {
+            this.ports.onShow('message', `policy: hot-switch fallback (${code})`);
+            fallbackToRestart = true;
+          } else {
+            this.userErrorText = describeUserError(code);
+            this.emit();
+            this.ports.onShow('message', this.userErrorText);
+            return;
+          }
+        }
+        if (!fallbackToRestart) {
+          return;
+        }
+      }
+      const willRestartVpn = this.hasExistingVpnSession();
+      const ports: PolicySwitchPorts = {
+        setBusy: (busy: boolean): void => {
+          if (willRestartVpn || !busy) {
+            this.switchingPolicy = busy;
+            this.emit();
+          }
+        },
+        validate: (): Promise<boolean> => this.validatePolicyChange(resolvedPolicy),
+        state: (): PolicySwitchState => !this.hasExistingVpnSession() ? 'idle' :
+          this.isSessionConnected() ? 'connected' : 'unstable',
+        stop: (): Promise<boolean> => {
+          this.userErrorText = '';
+          this.emit();
+          this.ports.onShow('message',
+            `正在切换策略并重启 VPN (${resolvedPolicy.routingMode}, ${resolvedPolicy.dnsStrategy})`);
+          return this.disconnectVpn();
+        },
+        settle: (): Promise<void> => this.ports.delay(this.reconnectSettleMs),
+        start: (policy: SessionPolicy): Promise<boolean> => this.connectVpn(policy),
+        select: (policy: SessionPolicy): void => {
+          this.routingMode = policy.routingMode;
+          this.dnsStrategy = policy.dnsStrategy;
+          this.globalOutbound = policy.globalOutbound;
+          this.emit();
+          this.ports.persistPolicy(policy).catch((): void => {});
+          this.ports.onNotificationSync();
+        }
+      };
+      try {
+        const result: PolicySwitchResult = await this.policySwitch.apply(resolvedPolicy, ports);
+        if (result === 'updated') {
+          this.userErrorText = '';
+          this.emit();
+          this.ports.onShow('message', `策略已更新 (${resolvedPolicy.routingMode}, ${resolvedPolicy.dnsStrategy})`);
+        } else if (result === 'unstable') {
+          this.ports.onShow('message', '请等待当前连接状态稳定后再切换策略');
+        } else if (result === 'stop_unconfirmed') {
+          this.userErrorText = describeUserError('stop_timeout');
+          this.emit();
+          this.ports.onShow('message', '已发送停止请求，正在等待服务确认停止');
+        } else if (result === 'start_unconfirmed') {
+          this.ports.onShow('message', '新策略启动未确认，保留原选择；请先核对服务状态');
+        }
+      } catch (error) {
+        const msg = (error as Error)?.message ?? 'start_failed';
+        this.userErrorText = describeUserError(msg);
+        this.emit();
+        this.ports.onShow('message', `Failed: ${msg}`);
+      }
+    } finally {
+      this.policyOpInFlight = false;
+    }
+  }
 }
