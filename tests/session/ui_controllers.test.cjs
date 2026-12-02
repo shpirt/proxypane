@@ -9,7 +9,7 @@ function makeDescriptor() {
     coreId: 'sing-box',
     coreVersion: '1.14.7',
     coreRevision: '36c518d8',
-    bridgeAbiVersion: 'pp-box-4',
+    bridgeAbiVersion: 'pp-box-5',
     configDialect: 'sing-box-json',
     linked: true,
     capabilities: contract.ALL_CAPABILITY_KEYS.map((key) => ({ key, support: 'supported', reason: '' }))
@@ -54,6 +54,7 @@ function setupHarness(overrides = {}) {
     attachResult: undefined,
     stopErrors: [],
     stopResult: { ended: true, snapshot: makeSnapshot('ending', 'Idle', 'op-1') },
+    reloadError: null,
     selectNodeError: null,
     setModeError: null,
     groupsPages: [
@@ -92,6 +93,15 @@ function setupHarness(overrides = {}) {
       client.connected = true;
       client.connectionStatus = 'connected';
       session.observeStatus('connected');
+      session.observeSnapshot(snap);
+      return snap;
+    },
+    async reload(op, ref, policy) {
+      calls.push(['reload', op, ref, policy]);
+      if (client.reloadError !== null) {
+        throw client.reloadError;
+      }
+      const snap = makeSnapshot('session', 'Connected', op);
       session.observeSnapshot(snap);
       return snap;
     },
@@ -223,12 +233,12 @@ async function main() {
     assert.deepEqual(h.persistedNodes, [{ pId: 'prof-a', gId: 'Proxy', nId: 'jp-01' }]);
     assert.ok(h.toasts.includes('已切换节点'));
 
-    // Reconnect button disconnects prof-a and connects prof-b without blocking itself.
+    // Reconnect button reloads prof-b in-session when reload is supported.
     h.session.runReconnect();
     await new Promise((r) => setTimeout(r, 20));
-    const stopIdx = h.calls.findIndex((c) => c[0] === 'stop');
-    const secondStartIdx = h.calls.findIndex((c, idx) => idx > stopIdx && c[0] === 'start');
-    assert.ok(stopIdx >= 0 && secondStartIdx > stopIdx);
+    const reloadIdx = h.calls.findIndex((c) => c[0] === 'reload' && c[2] === 'prof-b:r1');
+    assert.ok(reloadIdx >= 0);
+    assert.equal(h.calls.filter((c) => c[0] === 'stop').length, 0);
     assert.equal(h.session.snapshot().runningProfileId, 'prof-b');
     assert.equal(h.session.snapshot().connectBusy, false);
   }
@@ -260,11 +270,19 @@ async function main() {
     assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
     assert.equal(h.persistedPolicies.length, 1);
 
-    // Fallback to restart when setMode returns mode_unavailable
+    // Fallback to in-session reload when setMode returns mode_unavailable
     h.client.setModeError = new Error('mode_unavailable');
     await h.session.applyPolicyChange({ routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: '' });
-    assert.equal(h.calls.filter((c) => c[0] === 'stop').length, stopsBefore + 1);
+    assert.equal(h.calls.filter((c) => c[0] === 'stop').length, stopsBefore);
+    assert.equal(h.calls.filter((c) => c[0] === 'reload').length, 1);
     assert.equal(h.session.snapshot().routingMode, 'direct');
+
+    // Fallback to full restart when reload also returns reload_unsupported
+    h.client.reloadError = new Error('reload_unsupported');
+    await h.session.applyPolicyChange({ routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' });
+    assert.equal(h.calls.filter((c) => c[0] === 'stop').length, stopsBefore + 1);
+    assert.equal(h.session.snapshot().routingMode, 'rule');
+    h.client.reloadError = null;
   }
 
   // 4. Disconnect retries once on 'server closed', handles vpn_conflict (2203002), and logs abnormal service_ended
@@ -302,6 +320,34 @@ async function main() {
     await h.nodesCtrl.probeGroup(h.client.groupsPages[0].groups[0], 'https://www.gstatic.com/generate_204');
     assert.equal(h.nodesCtrl.snapshot().nodeLatencyMap['block-out'].status, 'unsupported');
     assert.ok(h.toasts.some((t) => t.startsWith('测速完成：')));
+  }
+
+  // 6. In-session reloadSelectedProfile, fallback on tunnel_plan_changed, and DNS strategy reload
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    const stopsBefore = h.calls.filter((c) => c[0] === 'stop').length;
+
+    // Switch profile -> reloadSelectedProfile succeeds without stop/start
+    h.setSelectedRef('prof-b:r2');
+    h.session.setSelectedProfile('prof-b', makeRouting());
+    assert.equal(await h.session.reloadSelectedProfile(), true);
+    assert.equal(h.calls.filter((c) => c[0] === 'stop').length, stopsBefore);
+    assert.equal(h.session.snapshot().runningProfileId, 'prof-b');
+
+    // DNS strategy change -> uses reload without stop/start
+    await h.session.applyPolicyChange({ routingMode: 'rule', dnsStrategy: 'doh', globalOutbound: '' });
+    assert.equal(h.calls.filter((c) => c[0] === 'stop').length, stopsBefore);
+    assert.equal(h.session.snapshot().dnsStrategy, 'doh');
+
+    // tunnel_plan_changed -> falls back cleanly to disconnect + connect
+    h.setSelectedRef('prof-c:r1');
+    h.session.setSelectedProfile('prof-c', makeRouting());
+    h.client.reloadError = new Error('tunnel_plan_changed');
+    assert.equal(await h.session.reloadSelectedProfile(), true);
+    assert.equal(h.calls.filter((c) => c[0] === 'stop').length, stopsBefore + 1);
+    assert.equal(h.session.snapshot().runningProfileId, 'prof-c');
   }
 
   console.log('PASS: ui_controllers full-chain tests (session + nodes)');

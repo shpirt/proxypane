@@ -277,7 +277,7 @@ const scenarios = {
 
   async 'runtime-groups-select-probe'() {
     const info = JSON.parse(bridge.coreInfo());
-    assert.equal(info.abi, 'pp-box-4');
+    assert.equal(info.abi, 'pp-box-5');
     // Offline checkConfig works before start and never latches the process on failure.
     await bridge.checkConfig('{"ok":true}', WORK_DIR);
     await assert.rejects(bridge.checkConfig('{"__fake_bad_config__":true}', WORK_DIR), refused('invalid_config'));
@@ -293,6 +293,9 @@ const scenarios = {
     await assert.rejects(bridge.sessionGetMode(), refused('not_running'));
     await assert.rejects(bridge.sessionSetMode('global'), refused('not_running'));
     await assert.rejects(bridge.sessionResetNetwork(), refused('not_running'));
+    await assert.rejects(bridge.sessionPause(), refused('not_running'));
+    await assert.rejects(bridge.sessionWake(), refused('not_running'));
+    await assert.rejects(bridge.sessionReload(7, '{"ok":true}', WORK_DIR), refused('not_running'));
     assert.equal(snapshot().latched, false);
 
     assert.throws(() => bridge.sessionGroups(-1, 16), refused('invalid_argument'));
@@ -314,6 +317,12 @@ const scenarios = {
     await assert.rejects(bridge.sessionSetMode('unknown'), refused('mode_not_found'));
     await bridge.sessionResetNetwork();
     assert.equal(fakeState().networkResets, 1);
+    await bridge.sessionPause();
+    assert.equal(fakeState().pauses, 1);
+    assert.equal(fakeState().paused, true);
+    await bridge.sessionWake();
+    assert.equal(fakeState().wakes, 1);
+    assert.equal(fakeState().paused, false);
 
     const page1 = JSON.parse(await bridge.sessionGroups(0, 1));
     assert.equal(page1.total, 2);
@@ -356,6 +365,104 @@ const scenarios = {
     bridge.sessionCancel();
     await bridge.sessionStop();
     await assert.rejects(firstProbe, e => e.code === 'cancelled' || e.code === 'not_running');
+    await bridge.sessionDrain();
+    assert.equal(snapshot().phase, 'released');
+  },
+
+  async 'reload-happy-and-non-destructive-reject'() {
+    configure();
+    await start(settleNow);
+    assert.equal(fakeState().starts, 1);
+    assert.equal(fakeState().lastTunFd, 7);
+
+    // Invalid config fails non-destructively without closing the running box.
+    await assert.rejects(bridge.sessionReload(7, '{"__fake_bad_config__":true}', WORK_DIR), refused('invalid_config'));
+    assert.equal(snapshot().phase, 'running');
+    assert.equal(fakeState().closes, 0);
+    assert.equal(fakeState().starts, 1);
+
+    // Valid reload closes old box and starts new box on the same TUN fd.
+    await bridge.sessionReload(7, '{"reloaded":true}', WORK_DIR);
+    assert.equal(snapshot().phase, 'running');
+    assert.equal(fakeState().closes, 1);
+    assert.equal(fakeState().starts, 2);
+    assert.equal(fakeState().lastTunFd, 7);
+
+    // Protection still works after reload.
+    const file = socketStandIn();
+    assert.equal(await dialResult(fake.dial(file)), 0);
+
+    await bridge.sessionStop();
+    await bridge.sessionDrain();
+    assert.equal(snapshot().phase, 'released');
+  },
+
+  async 'reload-suspend-wakes-dials-and-resumes'() {
+    configure({ close: 'joinsDials' });
+    const deliveredIds = [];
+    await start((id) => { deliveredIds.push(id); });
+    const stuckFile = socketStandIn();
+    const stuckDial = fake.dial(stuckFile);
+    await until(() => deliveredIds.length === 1);
+    // Reload suspends the queue, waking the stuck dial with kClosed so PpBoxClose joins cleanly,
+    // while keeping the delivered duplicate owned until JS settles it.
+    await bridge.sessionReload(7, '{"reloaded":true}', WORK_DIR);
+    assert.equal(await dialResult(stuckDial), CLOSED);
+    assert.equal(snapshot().phase, 'running');
+    assert.equal(snapshot().heldDuplicates, 1);
+
+    // Late settle of the pre-reload delivered duplicate releases the duplicate (returns false since dial already ended).
+    assert.equal(bridge.sessionSettle(deliveredIds[0], false), false);
+    assert.equal(snapshot().heldDuplicates, 0);
+
+    // Post-reload dial works after Resume().
+    const postFile = socketStandIn();
+    const postDial = fake.dial(postFile);
+    await until(() => deliveredIds.length === 2);
+    assert.equal(bridge.sessionSettle(deliveredIds[1], true), true);
+    assert.equal(await dialResult(postDial), 0);
+
+    configure({ close: 'ok' });
+    await bridge.sessionStop();
+    await bridge.sessionDrain();
+    assert.equal(snapshot().phase, 'released');
+  },
+
+  async 'reload-close-failure-latches'() {
+    configure({ close: 'fails' });
+    await start(settleNow);
+    await assert.rejects(bridge.sessionReload(7, '{"reloaded":true}', WORK_DIR), refused('core_cleanup_failed'));
+    assert.equal(snapshot().phase, 'core_failed');
+    await assert.rejects(bridge.sessionStop(), refused('core_cleanup_failed'));
+    await assert.rejects(bridge.sessionDrain(), refused('core_not_stopped'));
+    return 'exit';
+  },
+
+  async 'reload-start-failure-latches'() {
+    configure();
+    await start(settleNow);
+    configure({ start: 'failsUncertain' });
+    await assert.rejects(bridge.sessionReload(7, '{"reloaded":true}', WORK_DIR), refused('core_start_failed'));
+    assert.equal(snapshot().phase, 'start_failed');
+    await assert.rejects(bridge.sessionStop(), refused('core_cleanup_failed'));
+    return 'exit';
+  },
+
+  async 'reload-cancel-during-reload'() {
+    configure();
+    const deliveredIds = [];
+    await start((id) => { deliveredIds.push(id); });
+    const dialFile = socketStandIn();
+    // Dial during reload start blocks until sessionCancel() wakes it with kClosed;
+    // the delivered duplicate remains owned until sessionSettle releases it.
+    configure({ dialsDuringStart: 1, dialFd: dialFile });
+    const pendingReload = bridge.sessionReload(7, '{"reloaded":true}', WORK_DIR);
+    await until(() => deliveredIds.length === 1);
+    bridge.sessionCancel();
+    await pendingReload;
+    assert.deepEqual(fakeState().startDials, [CLOSED]);
+    assert.equal(bridge.sessionSettle(deliveredIds[0], false), false);
+    await bridge.sessionStop();
     await bridge.sessionDrain();
     assert.equal(snapshot().phase, 'released');
   },

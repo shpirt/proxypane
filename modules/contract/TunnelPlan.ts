@@ -112,3 +112,31 @@ export function checkTunnelPlan(plan: TunnelPlan): void {
     fail('apps');
   }
 }
+
+export function sameTunnelPlan(a: TunnelPlan, b: TunnelPlan): boolean {
+  if (a.mtu !== b.mtu ||
+    a.ipv4.address !== b.ipv4.address || a.ipv4.prefixLength !== b.ipv4.prefixLength ||
+    a.ipv6.address !== b.ipv6.address || a.ipv6.prefixLength !== b.ipv6.prefixLength ||
+    a.apps.mode !== b.apps.mode ||
+    a.apps.bundles.length !== b.apps.bundles.length ||
+    a.routes.length !== b.routes.length ||
+    a.dnsServers.length !== b.dnsServers.length) {
+    return false;
+  }
+  for (let i = 0; i < a.routes.length; i++) {
+    if (a.routes[i].address !== b.routes[i].address || a.routes[i].prefixLength !== b.routes[i].prefixLength) {
+      return false;
+    }
+  }
+  for (let i = 0; i < a.dnsServers.length; i++) {
+    if (a.dnsServers[i] !== b.dnsServers[i]) {
+      return false;
+    }
+  }
+  for (let i = 0; i < a.apps.bundles.length; i++) {
+    if (a.apps.bundles[i] !== b.apps.bundles[i]) {
+      return false;
+    }
+  }
+  return true;
+}

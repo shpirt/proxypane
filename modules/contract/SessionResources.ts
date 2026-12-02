@@ -1,5 +1,6 @@
 import { Cancellation } from './Session';
 import { SessionPolicy } from './RoutingPolicy';
+import { TunnelPlan } from './TunnelPlan';
 
 /** A bridge-owned socket duplicate, not the dialer's fd. The caller retains it until settlement. */
 export interface SocketProtector {
@@ -28,11 +29,21 @@ export interface CoreResource {
    * On rejection retain remaining callbacks/duplicates and support a later retry.
    */
   drainCallbacks(): Promise<void>;
+  /** Optional in-session atomic core reload on the same borrowed TUN fd. */
+  reload?(tunFd: number, config: string, workDir: string, cancellation: Cancellation): Promise<void>;
 }
 
 export interface PreparedSession {
   tunnel: TunnelResource;
   core: CoreResource;
+  plan?: TunnelPlan;
+}
+
+export interface PreparedReload {
+  plan: TunnelPlan;
+  config: string;
+  workDir: string;
+  globalSelectorTag?: string;
 }
 
 export interface SessionPreparation {
@@ -40,4 +51,5 @@ export interface SessionPreparation {
    * be acquired here; all acquisitions start through the returned resource owners.
    */
   prepare(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<PreparedSession>;
+  prepareReload?(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<PreparedReload>;
 }

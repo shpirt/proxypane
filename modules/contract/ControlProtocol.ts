@@ -31,6 +31,7 @@ export type ControlMethod =
   | 'hello'
   | 'snapshot'
   | 'start'
+  | 'reload'
   | 'stop'
   | 'subscribe'
   | 'unsubscribe'
@@ -41,7 +42,7 @@ export type ControlMethod =
   | 'get_mode'
   | 'set_mode';
 const METHODS: string[] = [
-  'hello', 'snapshot', 'start', 'stop', 'subscribe', 'unsubscribe', 'logs', 'groups', 'select', 'probe',
+  'hello', 'snapshot', 'start', 'reload', 'stop', 'subscribe', 'unsubscribe', 'logs', 'groups', 'select', 'probe',
   'get_mode', 'set_mode'
 ];
 const STATES: string[] = ['Idle', 'Starting', 'Connected', 'Stopping', 'Failed'];
@@ -183,6 +184,8 @@ export interface ControlRequest {
   rev?: string;
   /** start only. */
   start?: StartArgs;
+  /** reload only. */
+  reload?: StartArgs;
   /** subscribe only. */
   subscribe?: SubscribeArgs;
   /** logs only. */
@@ -431,6 +434,8 @@ export function parseRequest(line: string): ControlRequest {
   const allowed = ['v', 'id', 'm', value.m === 'hello' ? 'rev' : 'epoch'];
   if (value.m === 'start') {
     allowed.push('start');
+  } else if (value.m === 'reload') {
+    allowed.push('reload');
   } else if (value.m === 'subscribe') {
     allowed.push('subscribe');
   } else if (value.m === 'logs') {
@@ -452,6 +457,9 @@ export function parseRequest(line: string): ControlRequest {
     throw new Error('invalid_request');
   }
   if (value.m === 'start' && !validStart(value.start)) {
+    throw new Error('invalid_request');
+  }
+  if (value.m === 'reload' && !validStart(value.reload)) {
     throw new Error('invalid_request');
   }
   if (value.m === 'subscribe' && !validSubscribe(value.subscribe)) {

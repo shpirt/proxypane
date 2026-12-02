@@ -15,6 +15,13 @@ class ReleaseObserver implements SessionDriver {
     return this.inner.start(profileRef, cancellation, policy);
   }
 
+  reload(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<void> {
+    if (typeof this.inner.reload !== 'function') {
+      return Promise.reject(new Error('reload_unsupported'));
+    }
+    return this.inner.reload(profileRef, cancellation, policy);
+  }
+
   async release(): Promise<void> {
     try {
       await this.inner.release();
@@ -47,6 +54,12 @@ export class ExtensionSession {
       throw new Error('process_session_used');
     }
     const snapshot = this.coordinator.start(operationId, profileRef, policy);
+    this.operationId = operationId;
+    return snapshot;
+  }
+
+  async reload(operationId: string, profileRef: string, policy?: SessionPolicy): Promise<SessionSnapshot> {
+    const snapshot = await this.coordinator.reload(operationId, profileRef, policy);
     this.operationId = operationId;
     return snapshot;
   }

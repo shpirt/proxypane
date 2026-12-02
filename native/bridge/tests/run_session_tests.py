@@ -22,7 +22,9 @@ from packages import link_packages  # noqa: E402  (shared with tests/session/run
 SCENARIOS = ("single-session", "invalid-input", "start-failure-latches", "uncertain-start", "uncertain-close",
              "stop-waits-for-drain-and-finalize", "drain-timeout-retry", "cancel-wakes-start",
              "env-exit-keeps-delivered", "env-exit-latches-unused-process",
-             "runtime-groups-select-probe", "stop-cancels-inflight-probe")
+             "runtime-groups-select-probe", "stop-cancels-inflight-probe",
+             "reload-happy-and-non-destructive-reject", "reload-suspend-wakes-dials-and-resumes",
+             "reload-close-failure-latches", "reload-start-failure-latches", "reload-cancel-during-reload")
 RESOURCE_SCENARIOS = ("extension-lifecycle", "uncertain-core-ends-extension", "cancel-during-start")
 
 

@@ -12,6 +12,7 @@ export interface NativeSessionBinding {
   sessionStop(): Promise<void>;
   sessionDrain(): Promise<void>;
   sessionSettle(id: number, protectedOk: boolean): boolean;
+  sessionReload?(tunFd: number, config: string, workDir: string): Promise<void>;
 }
 
 /** CoreResource backed by the process's only native core session. The bridge refuses a second
@@ -75,5 +76,21 @@ export class NativeCoreResource implements CoreResource {
 
   drainCallbacks(): Promise<void> {
     return this.owner ? this.binding.sessionDrain() : Promise.resolve();
+  }
+
+  async reload(tunFd: number, config: string, workDir: string, cancellation: Cancellation): Promise<void> {
+    if (!this.owner) {
+      throw new Error('not_running');
+    }
+    if (typeof this.binding.sessionReload !== 'function') {
+      throw new Error('reload_unsupported');
+    }
+    if (cancellation.cancelled) {
+      throw new Error('cancelled');
+    }
+    await this.binding.sessionReload(tunFd, config, workDir);
+    if (cancellation.cancelled) {
+      throw new Error('cancelled');
+    }
   }
 }

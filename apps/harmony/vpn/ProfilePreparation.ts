@@ -1,6 +1,6 @@
 import {
-  Cancellation, CoreResource, diagnosticCode, PreparedSession, SessionPolicy, SessionPreparation, SocketProtector,
-  TunnelPlan, TunnelResource
+  Cancellation, CoreResource, diagnosticCode, PreparedReload, PreparedSession, SessionPolicy, SessionPreparation,
+  SocketProtector, TunnelPlan, TunnelResource
 } from '@proxypane/contract';
 import { NativeCoreResource, NativeSessionBinding } from './NativeCoreResource';
 import { DerivationError, deriveSingBox } from './SingBoxProfile';
@@ -72,6 +72,13 @@ class StageCore implements CoreResource {
   drainCallbacks(): Promise<void> {
     return this.inner.drainCallbacks();
   }
+
+  reload(tunFd: number, config: string, workDir: string, cancellation: Cancellation): Promise<void> {
+    if (typeof this.inner.reload !== 'function') {
+      return Promise.reject(new Error('reload_unsupported'));
+    }
+    return this.inner.reload(tunFd, config, workDir, cancellation);
+  }
 }
 
 /** The production SessionPreparation: read the referenced revision, derive the plan and core
@@ -116,7 +123,8 @@ export class ProfilePreparation implements SessionPreparation {
       const record = (code: string): void => this.record(code);
       return {
         tunnel: new StageTunnel(this.tunnels(derived.plan), record),
-        core: new StageCore(new NativeCoreResource(this.binding, derived.config, workDir), record)
+        core: new StageCore(new NativeCoreResource(this.binding, derived.config, workDir), record),
+        plan: derived.plan
       };
     } catch (error) {
       if (!cancellation.cancelled) {
@@ -124,6 +132,30 @@ export class ProfilePreparation implements SessionPreparation {
       }
       throw error as Error;
     }
+  }
+
+  /** Non-destructive preparation for in-session core reload; never mutates failure/notes/tag until committed. */
+  async prepareReload(profileRef: string, cancellation: Cancellation,
+    policy?: SessionPolicy): Promise<PreparedReload> {
+    const body = await this.source.readBody(profileRef);
+    if (cancellation.cancelled) {
+      throw new Error('cancelled');
+    }
+    const derived = deriveSingBox(body, policy);
+    const workDir = await this.directories.workDir(profileRef);
+    if (cancellation.cancelled) {
+      throw new Error('cancelled');
+    }
+    return {
+      plan: derived.plan,
+      config: derived.config,
+      workDir: workDir,
+      globalSelectorTag: derived.globalSelectorTag
+    };
+  }
+
+  commitGlobalSelectorTag(tag: string): void {
+    this.derivedGlobalSelectorTag = tag;
   }
 
   private record(code: string): void {

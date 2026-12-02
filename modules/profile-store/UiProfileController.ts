@@ -32,6 +32,7 @@ export interface UiProfilePorts {
   onNeedsUrlFix: (id: string) => void;
   onStateChange: (state: UiProfileState) => void;
   onSelectedLoaded: (meta: ProfileMeta | undefined) => Promise<void>;
+  onProfileSelectedByUser?: (meta: ProfileMeta) => void;
   onProfileDeleted: (id: string) => void;
   onShow: (kind: string, text: string) => void;
   onToast: (message: string) => void;
@@ -204,6 +205,7 @@ export class UiProfileController {
       this.profileErrorText = '';
       this.ports.onShow('message', `Selected ${meta.name}`);
       await this.refresh();
+      this.ports.onProfileSelectedByUser?.(meta);
     } catch (error) {
       this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
       this.ports.onShow('message', formatProfileActionLog('Select failed', error as Object));

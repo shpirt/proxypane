@@ -29,5 +29,6 @@ export interface Cancellation {
  */
 export interface SessionDriver {
   start(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<void>;
+  reload?(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<void>;
   release(): Promise<void>;
 }

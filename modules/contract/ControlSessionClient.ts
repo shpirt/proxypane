@@ -350,6 +350,18 @@ export class ControlSessionClient {
     return response.snapshot;
   }
 
+  async reload(op: string, profileRef: string, policy?: SessionPolicy): Promise<ServiceSnapshot> {
+    const args: StartArgs = policy !== undefined ?
+      { op: op, profileRef: profileRef, policy: policy } :
+      { op: op, profileRef: profileRef };
+    const response = await this.request('reload', undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, args);
+    if (!response.ok || response.snapshot === undefined) {
+      throw new Error(response.error ?? 'reload_failed');
+    }
+    return response.snapshot;
+  }
+
   async subscribe(args: SubscribeArgs): Promise<ServiceSnapshot> {
     this.desiredSubscription = { state: args.state, traffic: args.traffic };
     const response = await this.request('subscribe', undefined, undefined, args);
@@ -563,7 +575,7 @@ export class ControlSessionClient {
 
   private request(method: ControlMethod, revision?: string, start?: StartArgs,
     subscribe?: SubscribeArgs, logs?: LogsArgs, groups?: GroupsArgs,
-    select?: SelectNodeArgs, probe?: ProbeArgs, mode?: SetModeArgs): Promise<ControlResponse> {
+    select?: SelectNodeArgs, probe?: ProbeArgs, mode?: SetModeArgs, reload?: StartArgs): Promise<ControlResponse> {
     const transport = this.transport;
     if (transport === undefined) {
       return Promise.reject(new Error('not connected'));
@@ -596,7 +608,10 @@ export class ControlSessionClient {
     if (mode !== undefined) {
       req.mode = mode;
     }
-    const timeoutMs = method === 'stop' ? this.stopTimeoutMs :
+    if (reload !== undefined) {
+      req.reload = reload;
+    }
+    const timeoutMs = (method === 'stop' || method === 'reload') ? this.stopTimeoutMs :
       method === 'probe' && probe !== undefined ?
         Math.max(this.requestTimeoutMs, Math.min(20000, probe.timeoutMs * 3 + 3000)) :
         this.requestTimeoutMs;
@@ -623,7 +638,8 @@ export class ControlSessionClient {
             (current.phase === 'ending' || current.session.state === 'Failed' || current.session.state === 'Stopping' ||
               (current.session.state === 'Connected' && ack.session.state === 'Starting'));
           if (!staleAdmission) { this.adoptSnapshot(ack); }
-        } else if (method === 'subscribe' || method === 'unsubscribe' || method === 'select' || method === 'stop') {
+        } else if (method === 'subscribe' || method === 'unsubscribe' || method === 'select' || method === 'stop' ||
+          method === 'reload') {
           this.adoptSnapshot(response.snapshot);
         }
       };
