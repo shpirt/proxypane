@@ -1391,7 +1391,6 @@ struct Index {
       .barOverlap(true)
       .animationDuration(0)
       .barFloatingStyle({
-        barBottomMargin: 16,
         systemMaterialEffect: {
           materialType: hdsMaterial.MaterialType.IMMERSIVE,
           materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE

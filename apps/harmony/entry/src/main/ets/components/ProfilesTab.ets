@@ -408,7 +408,7 @@ export struct ProfilesTab {
         .width('100%')
         .padding({ left: 16, right: 16 })
         .contentStartOffset(4)
-        .contentEndOffset(92)
+        .contentEndOffset(76)
         .scrollBar(BarState.Off)
       }
     }
