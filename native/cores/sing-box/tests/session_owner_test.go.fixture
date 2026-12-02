@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"io"
+	"net"
 	"testing"
 	"time"
 )
@@ -187,5 +190,149 @@ func TestStuckOperationLeavesCloseUncertain(t *testing.T) {
 	}
 	if err := s.close(); err == nil {
 		t.Fatal("repeated close must keep failing as uncertain")
+	}
+}
+
+func makeDnsPacket(id uint16, truncated bool, marker byte) []byte {
+	pkt := make([]byte, 16)
+	binary.BigEndian.PutUint16(pkt[:2], id)
+	pkt[2] = 0x81
+	if truncated {
+		pkt[2] |= 0x02
+	}
+	pkt[15] = marker
+	return pkt
+}
+
+func startUdpResponder(t *testing.T, reply []byte) string {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pc.Close() })
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			_, addr, rerr := pc.ReadFrom(buf)
+			if rerr != nil {
+				return
+			}
+			_, _ = pc.WriteTo(reply, addr)
+		}
+	}()
+	return pc.LocalAddr().String()
+}
+
+func startTcpDnsResponder(t *testing.T, reply []byte, closeEarly bool) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				var lenBuf [2]byte
+				if _, rerr := io.ReadFull(conn, lenBuf[:]); rerr != nil {
+					return
+				}
+				qlen := int(binary.BigEndian.Uint16(lenBuf[:]))
+				if qlen > 0 && qlen <= 4096 {
+					q := make([]byte, qlen)
+					_, _ = io.ReadFull(conn, q)
+				}
+				if closeEarly {
+					return
+				}
+				frame := make([]byte, 2+len(reply))
+				binary.BigEndian.PutUint16(frame[:2], uint16(len(reply)))
+				copy(frame[2:], reply)
+				_, _ = conn.Write(frame)
+			}(c)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func TestLocalDnsTcpFallbackErrorsReachSecondaryServer(t *testing.T) {
+	const qid uint16 = 0x1234
+	query := makeDnsPacket(qid, false, 0x00)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	// Case 1: Primary UDP returns TC=1, primary TCP fails (early EOF); secondary UDP succeeds -> returns secondary.
+	primaryUDP := startUdpResponder(t, makeDnsPacket(qid, true, 0x11))
+	primaryTCP := startTcpDnsResponder(t, nil, true)
+	secondaryUDP := startUdpResponder(t, makeDnsPacket(qid, false, 0x22))
+	secondaryHits := 0
+	resp, err := exchangeDnsServers(ctx, 2, func(idx int) ([]byte, error) {
+		if idx == 0 {
+			return exchangeDnsWithTcpFallback(
+				ctx,
+				func(c context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(c, "udp", primaryUDP) },
+				func(c context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(c, "tcp", primaryTCP) },
+				query, qid,
+			)
+		}
+		secondaryHits++
+		return exchangeDnsWithTcpFallback(
+			ctx,
+			func(c context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(c, "udp", secondaryUDP) },
+			func(c context.Context) (net.Conn, error) { return nil, errors.New("unexpected tcp dial") },
+			query, qid,
+		)
+	})
+	if err != nil {
+		t.Fatalf("expected secondary server fallback to succeed, got %v", err)
+	}
+	if secondaryHits != 1 || resp[15] != 0x22 {
+		t.Fatalf("expected secondary response 0x22 (hits=%d), got %#x", secondaryHits, resp[15])
+	}
+
+	// Case 2: Primary UDP returns TC=1 and primary TCP returns still-truncated TC=1 -> must reject and hit secondary.
+	truncTCP := startTcpDnsResponder(t, makeDnsPacket(qid, true, 0x33), false)
+	resp, err = exchangeDnsServers(ctx, 2, func(idx int) ([]byte, error) {
+		if idx == 0 {
+			return exchangeDnsWithTcpFallback(
+				ctx,
+				func(c context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(c, "udp", primaryUDP) },
+				func(c context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(c, "tcp", truncTCP) },
+				query, qid,
+			)
+		}
+		return exchangeDnsWithTcpFallback(
+			ctx,
+			func(c context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(c, "udp", secondaryUDP) },
+			func(c context.Context) (net.Conn, error) { return nil, errors.New("unexpected tcp dial") },
+			query, qid,
+		)
+	})
+	if err != nil || resp[15] != 0x22 {
+		t.Fatalf("expected still-truncated TCP response to fall back to secondary, got resp=%v err=%v", resp, err)
+	}
+
+	// Case 3: Primary UDP returns TC=1 and primary TCP returns full response -> returns primary TCP without hitting secondary.
+	goodTCP := startTcpDnsResponder(t, makeDnsPacket(qid, false, 0x44), false)
+	resp, err = exchangeDnsServers(ctx, 2, func(idx int) ([]byte, error) {
+		if idx == 0 {
+			return exchangeDnsWithTcpFallback(
+				ctx,
+				func(c context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(c, "udp", primaryUDP) },
+				func(c context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(c, "tcp", goodTCP) },
+				query, qid,
+			)
+		}
+		t.Fatal("secondary server should not be called when primary TCP succeeds")
+		return nil, nil
+	})
+	if err != nil || resp[15] != 0x44 {
+		t.Fatalf("expected primary TCP response 0x44, got resp=%v err=%v", resp, err)
 	}
 }

@@ -164,6 +164,7 @@ std::string RedactSecrets(const std::string &input)
                     }
                     i = valEnd;
                 } else {
+                    const bool isAuthHeader = std::strcmp(kw, "authorization") == 0;
                     for (const char *scheme : {"bearer ", "basic ", "digest "}) {
                         if (StartsWithCaseInsensitive(input, valStart, scheme)) {
                             valStart += std::strlen(scheme);
@@ -174,13 +175,40 @@ std::string RedactSecrets(const std::string &input)
                     out.append(input, i, valStart - i);
                     out.append("***");
                     size_t valEnd = valStart;
-                    while (valEnd < input.size()) {
-                        const char c = input[valEnd];
-                        if (c == ' ' || c == ',' || c == ';' || c == '&' || c == '"' || c == '\'' ||
-                            c == ')' || c == ']' || c == '}') {
-                            break;
+                    if (isAuthHeader) {
+                        char inQuote = 0;
+                        while (valEnd < input.size()) {
+                            const char c = input[valEnd];
+                            if (inQuote != 0) {
+                                if (c == '\\' && valEnd + 1 < input.size()) {
+                                    valEnd += 2;
+                                    continue;
+                                }
+                                if (c == inQuote) {
+                                    inQuote = 0;
+                                }
+                                ++valEnd;
+                                continue;
+                            }
+                            if (c == '"' || c == '\'') {
+                                inQuote = c;
+                                ++valEnd;
+                                continue;
+                            }
+                            if (c == ';' || c == '}' || c == ']' || c == ')') {
+                                break;
+                            }
+                            ++valEnd;
                         }
-                        ++valEnd;
+                    } else {
+                        while (valEnd < input.size()) {
+                            const char c = input[valEnd];
+                            if (c == ' ' || c == ',' || c == ';' || c == '&' || c == '"' || c == '\'' ||
+                                c == ')' || c == ']' || c == '}') {
+                                break;
+                            }
+                            ++valEnd;
+                        }
                     }
                     i = valEnd;
                 }

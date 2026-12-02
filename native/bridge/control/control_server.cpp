@@ -207,6 +207,18 @@ void StopComplete(napi_env env, napi_status status, void *data)
     }
     napi_resolve_deferred(env, work->deferred, value);
 }
+struct AsyncWorkGuard {
+    napi_env env = nullptr;
+    napi_async_work work = nullptr;
+    ~AsyncWorkGuard()
+    {
+        if (work != nullptr) {
+            napi_delete_async_work(env, work);
+        }
+    }
+    void release() { work = nullptr; }
+};
+
 napi_value Stop(napi_env env, napi_callback_info)
 {
     auto &s = State();
@@ -220,13 +232,19 @@ napi_value Stop(napi_env env, napi_callback_info)
     }
     napi_value name = nullptr, promise = nullptr;
     if (napi_create_string_utf8(env, "ControlServerStop", NAPI_AUTO_LENGTH, &name) != napi_ok ||
-        napi_create_async_work(env, nullptr, name, StopExecute, StopComplete, work.get(), &work->work) != napi_ok ||
         napi_create_promise(env, &work->deferred, &promise) != napi_ok ||
-        napi_queue_async_work(env, work->work) != napi_ok) {
+        napi_create_async_work(env, nullptr, name, StopExecute, StopComplete, work.get(), &work->work) != napi_ok) {
         std::lock_guard<std::mutex> lock(s.mutex);
         s.stopping = false;
         return Fail(env, "Cannot queue control server stop");
     }
+    AsyncWorkGuard guard{env, work->work};
+    if (napi_queue_async_work(env, work->work) != napi_ok) {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        s.stopping = false;
+        return Fail(env, "Cannot queue control server stop");
+    }
+    guard.release();
     work.release();
     return promise;
 }
