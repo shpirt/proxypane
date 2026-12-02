@@ -21,7 +21,7 @@ import {
 } from '@proxypane/vpn';
 import {
   formatProfileRef, ProfileActionError, ProfileManager, ProfileMeta, ProfileStore,
-  ProfileValidation, StoreError, SubscriptionDownloader
+  ProfileValidation, StoreError, SubscriptionDownloader, subscriptionHost, suggestProfileName
 } from '@proxypane/profile-store';
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
@@ -119,6 +119,7 @@ struct Index {
   @State txRateText: string = '—';
   @State messageText: string = '';
   @State userErrorText: string = '';
+  @State profileErrorText: string = '';
   @State homeErrorKind: string = '';
   @State serviceEndedAbnormal: boolean = false;
   @State logsText: string = '';
@@ -635,7 +636,7 @@ struct Index {
     } catch (error) {
       const code = error instanceof StoreError ? (error as StoreError).code : 'store_error';
       const msg = (error as Error)?.message ?? 'unknown';
-      this.userErrorText = describeUserError(code);
+      this.profileErrorText = describeUserError(code);
       this.show('profile', `Profile: unreadable (${msg})`);
     }
   }
@@ -650,7 +651,7 @@ struct Index {
     return `; notes (${notes.length}): ${notes.slice(0, 4).join(', ')}...`;
   }
 
-  private formatActionError(prefix: string, error: Object): string {
+  private describeActionError(error: Object): string {
     if (error instanceof ProfileActionError) {
       const actionErr = error as ProfileActionError;
       const useDetail = actionErr.detailCode.length > 0 && (
@@ -659,10 +660,15 @@ struct Index {
           (actionErr.detailCode === 'invalid_config' || actionErr.detailCode.startsWith('core_check:')))
       );
       const errCode = useDetail ? actionErr.detailCode : actionErr.code;
-      this.userErrorText = describeUserError(errCode);
-      return `${prefix}: ${actionErr.message}`;
+      return describeUserError(errCode);
     }
-    this.userErrorText = describeUserError('store_error');
+    return describeUserError('store_error');
+  }
+
+  private formatActionLog(prefix: string, error: Object): string {
+    if (error instanceof ProfileActionError) {
+      return `${prefix}: ${(error as ProfileActionError).message}`;
+    }
     return `${prefix}: ${(error as Error)?.message ?? 'store error'}`;
   }
 
@@ -682,33 +688,37 @@ struct Index {
     }
     try {
       const outcome = await manager.importFile(profileName(uris[0]), readFile(uris[0]), true);
-      this.userErrorText = '';
+      this.profileErrorText = '';
       const notes = this.formatImportNotes(outcome.notes);
       this.show('message', `Imported${notes}`);
       await this.refreshProfile();
     } catch (error) {
-      this.show('message', this.formatActionError('Import refused', error as Object));
+      this.profileErrorText = this.describeActionError(error as Object);
+      this.show('message', this.formatActionLog('Import refused', error as Object));
     }
   }
 
-  private async addSubscription(): Promise<void> {
+  private async addSubscription(): Promise<string> {
     const manager = this.manager;
     if (manager === undefined) {
-      return;
+      return describeUserError('store_error');
     }
-    const name = this.subName;
-    const url = this.subUrl;
+    const rawName = this.subName;
+    const trimmedUrl = this.subUrl.trim();
     // Clear the URL input immediately so credentials/tokens do not linger in UI state.
     this.subUrl = '';
+    const finalName = suggestProfileName(rawName, trimmedUrl);
     try {
-      const outcome = await manager.addSubscription(name, url, true);
+      const outcome = await manager.addSubscription(finalName, trimmedUrl, true);
       this.subName = '';
-      this.userErrorText = '';
+      this.profileErrorText = '';
       const notes = this.formatImportNotes(outcome.notes);
       this.show('message', `Subscription added (${outcome.meta.host})${notes}`);
       await this.refreshProfile();
+      return '';
     } catch (error) {
-      this.show('message', this.formatActionError('Subscription failed', error as Object));
+      this.show('message', this.formatActionLog('Subscription failed', error as Object));
+      return this.describeActionError(error as Object);
     }
   }
 
@@ -719,11 +729,12 @@ struct Index {
     }
     try {
       const meta = await manager.select(id);
-      this.userErrorText = '';
+      this.profileErrorText = '';
       this.show('message', `Selected ${meta.name}`);
       await this.refreshProfile();
     } catch (error) {
-      this.show('message', this.formatActionError('Select failed', error as Object));
+      this.profileErrorText = this.describeActionError(error as Object);
+      this.show('message', this.formatActionLog('Select failed', error as Object));
     }
   }
 
@@ -734,32 +745,16 @@ struct Index {
     }
     try {
       const outcome = await manager.refreshSubscription(id);
-      this.userErrorText = '';
+      this.profileErrorText = '';
       const notes = this.formatImportNotes(outcome.notes);
       this.show('message', `Updated ${outcome.meta.name} (r${outcome.meta.current?.rev ?? 0})${notes}`);
       await this.refreshProfile();
     } catch (error) {
-      this.show('message', this.formatActionError('Refresh failed', error as Object));
+      this.profileErrorText = this.describeActionError(error as Object);
+      this.show('message', this.formatActionLog('Refresh failed', error as Object));
       if (error instanceof ProfileActionError && (error as ProfileActionError).code === 'url_unreadable') {
         await this.refreshProfile();
       }
-    }
-  }
-
-  private async updateSubscriptionUrl(id: string): Promise<void> {
-    const manager = this.manager;
-    if (manager === undefined) {
-      return;
-    }
-    const url = this.subUrl;
-    this.subUrl = '';
-    try {
-      const meta = await manager.updateSubscriptionUrl(id, url);
-      this.userErrorText = '';
-      this.show('message', `Updated URL (${meta.host})`);
-      await this.refreshProfile();
-    } catch (error) {
-      this.show('message', this.formatActionError('URL update failed', error as Object));
     }
   }
 
@@ -770,11 +765,12 @@ struct Index {
     }
     try {
       const outcome = await manager.rollback(id);
-      this.userErrorText = '';
+      this.profileErrorText = '';
       this.show('message', `Rolled back ${outcome.meta.name} to r${outcome.meta.current?.rev ?? 0}`);
       await this.refreshProfile();
     } catch (error) {
-      this.show('message', this.formatActionError('Rollback failed', error as Object));
+      this.profileErrorText = this.describeActionError(error as Object);
+      this.show('message', this.formatActionLog('Rollback failed', error as Object));
     }
   }
 
@@ -786,11 +782,12 @@ struct Index {
     try {
       await manager.deleteProfile(id);
       this.prefs?.removeProfile(id).catch(() => {});
-      this.userErrorText = '';
+      this.profileErrorText = '';
       this.show('message', 'Profile deleted');
       await this.refreshProfile();
     } catch (error) {
-      this.show('message', this.formatActionError('Delete failed', error as Object));
+      this.profileErrorText = this.describeActionError(error as Object);
+      this.show('message', this.formatActionLog('Delete failed', error as Object));
     }
   }
 
@@ -1737,7 +1734,7 @@ struct Index {
               if (onDisconnectFailed !== undefined) {
                 onDisconnectFailed(errMsg);
               } else {
-                this.userErrorText = errMsg;
+                this.profileErrorText = errMsg;
               }
               return;
             }
@@ -1796,7 +1793,7 @@ struct Index {
         this.refreshingProfileId = id;
         try {
           await this.refreshSubscription(id);
-          if (this.userErrorText.length === 0) {
+          if (this.profileErrorText.length === 0) {
             this.profileStatusMessage = '订阅已更新';
           }
         } finally {
@@ -1830,7 +1827,7 @@ struct Index {
         for (let i = 0; i < subIds.length; i++) {
           this.refreshingProfileId = subIds[i];
           await this.refreshSubscription(subIds[i]);
-          if (this.userErrorText.length === 0) {
+          if (this.profileErrorText.length === 0) {
             okCount++;
           }
         }
@@ -1861,11 +1858,12 @@ struct Index {
         }
         try {
           const outcome = await manager.replaceLocalProfile(id, readFile(uris[0]));
-          this.userErrorText = '';
+          this.profileErrorText = '';
           this.profileStatusMessage = `已重新导入 ${outcome.meta.name}`;
           await this.refreshProfile();
         } catch (error) {
-          this.show('message', this.formatActionError('Reimport refused', error as Object));
+          this.profileErrorText = this.describeActionError(error as Object);
+          this.show('message', this.formatActionLog('Reimport refused', error as Object));
         }
       }
     );
@@ -1879,7 +1877,7 @@ struct Index {
       '断开并恢复',
       async (): Promise<void> => {
         await this.rollbackProfile(id);
-        if (this.userErrorText.length === 0) {
+        if (this.profileErrorText.length === 0) {
           this.profileStatusMessage = '已恢复上一可用配置';
         }
       }
@@ -1910,12 +1908,12 @@ struct Index {
             if (this.isVpnSessionActive()) {
               const stopped = await this.disconnectVpn();
               if (!stopped) {
-                this.userErrorText = '请先断开当前 VPN 连接后再试';
+                this.profileErrorText = '请先断开当前 VPN 连接后再试';
                 return;
               }
             }
             await this.deleteProfile(id);
-            if (this.userErrorText.length === 0) {
+            if (this.profileErrorText.length === 0) {
               this.profileStatusMessage = '配置已删除';
             }
           });
@@ -1949,14 +1947,14 @@ struct Index {
       if (target.source === 'subscription' && nextUrl.length > 0) {
         await manager.updateSubscriptionUrl(target.id, nextUrl);
       }
-      this.userErrorText = '';
+      this.profileErrorText = '';
       this.editSheetError = '';
       this.showEditProfileSheet = false;
       this.profileStatusMessage = '配置已更新';
       await this.refreshProfile();
     } catch (error) {
-      this.show('message', this.formatActionError('Edit failed', error as Object));
-      this.editSheetError = this.userErrorText.length > 0 ? this.userErrorText : '保存失败';
+      this.show('message', this.formatActionLog('Edit failed', error as Object));
+      this.editSheetError = this.describeActionError(error as Object);
     }
   }
 
@@ -1964,6 +1962,18 @@ struct Index {
     if (this.profileBusy) {
       return;
     }
+    const trimmedUrl = this.subUrl.trim();
+    if (trimmedUrl.length === 0) {
+      this.addSheetError = '请输入 https:// 订阅链接';
+      return;
+    }
+    try {
+      subscriptionHost(trimmedUrl);
+    } catch (_error) {
+      this.addSheetError = describeUserError('invalid_url');
+      return;
+    }
+    this.addSheetError = '';
     this.confirmDisconnectAndRun(
       '断开连接并添加？',
       '添加新订阅需要先断开当前 VPN 连接，是否继续？',
@@ -1976,12 +1986,13 @@ struct Index {
   }
 
   private async executeAddSubscriptionFromSheet(): Promise<void> {
-    await this.addSubscription();
-    if (this.userErrorText.length > 0) {
-      this.addSheetError = this.userErrorText;
+    const errMsg = await this.addSubscription();
+    if (errMsg.length > 0) {
+      this.addSheetError = errMsg;
     } else {
       this.addSheetError = '';
       this.showAddProfileSheet = false;
+      this.showToast('订阅已添加');
     }
   }
 
@@ -2400,7 +2411,7 @@ struct Index {
             sessionActive: this.isVpnSessionActive(),
             profileBusy: this.profileBusy,
             refreshingProfileId: this.refreshingProfileId,
-            userErrorText: this.userErrorText,
+            userErrorText: this.profileErrorText,
             statusMessage: this.profileStatusMessage,
             onOpenAddProfile: (): void => {
               this.addSheetError = '';
