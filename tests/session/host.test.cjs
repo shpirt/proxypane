@@ -110,7 +110,7 @@ async function main() {
     const f = hostFixture({ idleMs: 30 });
     f.host.open(); f.endpoint.connect(1);
     await sleep(80);
-    assert.equal(f.exits.length, 1); // rejects: no idle bound
+    assert.equal(f.exits.length, 1);
     const order = f.endpoint.events.filter(e => e.startsWith('close') || e === 'stop' || e === 'platform-exit');
     assert.deepEqual(order, ['close:1:service_ending', 'stop', 'platform-exit']); // rejects: exit before closing clients and the endpoint
     assert.equal(f.host.snapshot().phase, 'ending');
@@ -142,7 +142,7 @@ async function main() {
     const stopReply = f.endpoint.sent.find(item => item.response.id === 5).response;
     assert.equal(stopReply.ok, true);
     assert.equal(stopReply.snapshot.session.state, 'Idle');
-    assert.equal(stopReply.snapshot.phase, 'ending'); // the client learns the Extension is ending // rejects: released session not reported as ending
+    assert.equal(stopReply.snapshot.phase, 'ending'); // the client learns the Extension is ending
     assert.ok(f.endpoint.events.lastIndexOf('send:1') < f.endpoint.events.indexOf('close:1:service_ending'));
     assert.equal(f.exits.length, 1);
     assert.deepEqual(f.endpoint.events.slice(-2), ['stop', 'platform-exit']);
@@ -162,7 +162,7 @@ async function main() {
     assert.equal(f.endpoint.last(1).error, 'ending');
     // closed events never arrive: the flush bound still lets the Extension end.
     await sleep(300);
-    assert.equal(f.exits.length, 1); // rejects: stop before start keeps the Extension
+    assert.equal(f.exits.length, 1);
     assert.equal(f.created.length, 0);
   }
   {
@@ -213,7 +213,7 @@ async function main() {
       f.endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
       assert.equal(f.endpoint.last(1).ok, false);
       await sleep(60);
-      assert.equal(f.exits.length, 1); // rejects: refused first start keeps the Extension
+      assert.equal(f.exits.length, 1);
     }
   }
   assert.throws(() => new ExtensionHost(new FakeEndpoint(), {}, {}, { epoch: EPOCH, revision: REV, idleMs: 0, flushMs: 1 }),
@@ -336,7 +336,7 @@ async function main() {
     endpoint.connect(4);
     endpoint.frame(4, request(1, 'hello'));
     endpoint.frame(4, request(2, 'logs', { logs: { afterSeq: 0, limit: 65 } }));
-    assert.equal(endpoint.last(4).error, 'invalid_request'); // rejects: protocol accepts oversize log limit
+    assert.equal(endpoint.last(4).error, 'invalid_request');
 
     // Logs pull works.
     endpoint.frame(1, request(3, 'logs', { logs: { afterSeq: 5, limit: 10 } }));
@@ -373,7 +373,7 @@ async function main() {
     await sleep(50);
     const finalStates = endpoint.pushed.filter(p => p.client === 1 && p.event.ev === 'state');
     assert.equal(finalStates.at(-1).event.snapshot.phase, 'ending');
-    assert.equal(endpoint.pushed.filter(p => p.client === 2).length, 0); // rejects: host does not remove failing subscriber
+    assert.equal(endpoint.pushed.filter(p => p.client === 2).length, 0);
     // Subscribe while ending (stop before start, before client closed) is refused.
     const f2 = hostFixture();
     f2.host.open();
@@ -425,7 +425,7 @@ async function main() {
     const trafficEvents = endpoint.pushed.filter(p => p.event.ev === 'traffic');
     assert(trafficEvents.length >= 2);
     assert.equal(trafficEvents[0].event.traffic.rxBytes, '0');
-    assert.equal(trafficEvents[1].event.traffic.rxBytes, '123'); // rejects: host emits stale traffic sample after resubscribe
+    assert.equal(trafficEvents[1].event.traffic.rxBytes, '123');
 
     // logs.pull() throwing returns logs_unavailable.
     endpoint.frame(1, request(6, 'logs', { logs: { afterSeq: 0, limit: 10 } }));
@@ -495,11 +495,11 @@ async function main() {
     endpoint.connect(2);
     endpoint.frame(2, request(1, 'hello'));
     endpoint.frame(2, request(2, 'groups', { groups: { offset: 0, limit: 33 } }));
-    assert.equal(endpoint.last(2).error, 'invalid_request'); // rejects: protocol accepts oversize groups limit
+    assert.equal(endpoint.last(2).error, 'invalid_request');
     endpoint.connect(5);
     endpoint.frame(5, request(1, 'hello'));
     endpoint.frame(5, request(2, 'start', { start: { op: OP, profileRef: REF, policy: { routingMode: 'bad', dnsStrategy: 'profile', globalOutbound: '' } } }));
-    assert.equal(endpoint.last(5).error, 'invalid_request'); // rejects: protocol accepts invalid start policy
+    assert.equal(endpoint.last(5).error, 'invalid_request');
     endpoint.connect(3);
     endpoint.frame(3, request(1, 'hello'));
     endpoint.frame(3, request(2, 'probe', { probe: { nodeIds: ['direct-a'], timeoutMs: 5000, url: 'http://example.com' } }));
@@ -598,7 +598,7 @@ async function main() {
     endpoint.connect(2);
     endpoint.frame(2, request(1, 'hello'));
     endpoint.frame(2, request(2, 'set_mode', { mode: { mode: 'bad mode!' } }));
-    assert.equal(endpoint.last(2).error, 'invalid_request'); // rejects: protocol accepts unsafe mode name
+    assert.equal(endpoint.last(2).error, 'invalid_request');
 
     // Start with policy routingMode='global' -> startup sync overrides stale mode once Connected.
     endpoint.frame(1, request(4, 'start', { start: { op: OP, profileRef: REF, policy: { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' } } }));
