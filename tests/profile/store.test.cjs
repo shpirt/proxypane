@@ -19,8 +19,15 @@ class MemoryFiles {
     if (this.corruptWrites !== null && this.corruptWrites.test(path)) stored[stored.length - 1] ^= 1; // bad write
     this.data.set(path, stored);
   }
-  async remove(path) { this.removed = (this.removed || []).concat(path); this.data.delete(path); }
-  async removeTree(path) { for (const key of [...this.data.keys()]) if (key.startsWith(`${path}/`)) this.data.delete(key); }
+  async remove(path) {
+    if (this.failRemoves !== null && this.failRemoves.test(path)) throw new Error(`injected remove failure for ${path}`);
+    this.removed = (this.removed || []).concat(path);
+    this.data.delete(path);
+  }
+  async removeTree(path) {
+    if (this.failRemoves !== null && this.failRemoves.test(path)) throw new Error(`injected removeTree failure for ${path}`);
+    for (const key of [...this.data.keys()]) if (key.startsWith(`${path}/`)) this.data.delete(key);
+  }
   async list(directory) {
     const names = new Set();
     for (const key of this.data.keys()) if (key.startsWith(`${directory}/`)) names.add(key.slice(directory.length + 1).split('/')[0]);
@@ -103,7 +110,7 @@ async function main() {
     assert.equal(await s.readSubscriptionUrl(meta.id), URL);
     const raw = files.everything();
     for (const secret of ['SECRET-UUID', 'hunter2', 'TOKEN-abcdef', 'subscribe', 'user:pw']) assert.ok(!raw.includes(secret), secret);
-    assert.deepEqual(files.paths(), ['index.json', `profiles/${meta.id}/r1.body`, `profiles/${meta.id}/url`]);
+    assert.deepEqual(files.paths(), ['index.json', `profiles/${meta.id}/r1.body`, `profiles/${meta.id}/u1.url`]);
   }
   { // input validation at the entry
     const { store: s, files } = setup();
@@ -316,6 +323,85 @@ async function main() {
     const good = Buffer.from(await files.read('index.json', 1e9)).toString();
     await files.writeAtomic('index.json', new Uint8Array(Buffer.from(good.replace('"nodeCount":8', '"nodeCount":-3'))));
     await code(s.list(), 'corrupt_index');
+  }
+  { // R5: setSubscriptionUrl atomic commit point (index.json write failure preserves old URL & host; sweep cleans orphan)
+    const { store: s, files } = setup();
+    const meta = await s.create(profile('sub-body', { source: 'subscription', subscriptionUrl: 'https://old.example/sub?token=OLD' }), accept);
+    assert.equal(meta.urlRev, 1);
+    files.failWrites = /^index\.json$/;
+    await assert.rejects(() => s.setSubscriptionUrl(meta.id, 'https://new.example/sub?token=NEW'), /injected crash/);
+    files.failWrites = null;
+    assert.equal(await s.readSubscriptionUrl(meta.id), 'https://old.example/sub?token=OLD');
+    const listed = await s.list();
+    assert.equal(listed[0].host, 'old.example');
+    assert.equal(listed[0].urlRev, 1);
+    assert.ok(!files.paths().includes(`profiles/${meta.id}/u2.url`));
+    // Simulate crash leaving unreferenced u2.url behind -> sweep() reclaims it
+    files.failWrites = /^index\.json$/;
+    files.failRemoves = /u2\.url$/;
+    await assert.rejects(() => s.setSubscriptionUrl(meta.id, 'https://new2.example/sub?token=NEW2'), /injected crash/);
+    files.failWrites = null;
+    files.failRemoves = null;
+    assert.ok(files.paths().includes(`profiles/${meta.id}/u2.url`));
+    assert.equal(await s.sweep([]), 1);
+    assert.ok(!files.paths().includes(`profiles/${meta.id}/u2.url`));
+    assert.equal(await s.readSubscriptionUrl(meta.id), 'https://old.example/sub?token=OLD');
+  }
+  { // R5 backward compatibility: legacy index.json without urlRev reads profiles/<id>/url and migrates to u1.url
+    const { store: s, files, box } = setup();
+    const id = '22222222-2222-4222-8222-222222222222';
+    await files.writeAtomic(`profiles/${id}/r1.body`, await box.seal('body', id, 1, text.encode('legacy-body')));
+    await files.writeAtomic(`profiles/${id}/url`, await box.seal('url', id, 0, text.encode('https://legacy.example/sub')));
+    const legacyIndex = {
+      format: 1,
+      selected: id,
+      profiles: [{
+        id, name: 'Legacy', source: 'subscription', family: 'sing-box', dialect: 'sing-box-json',
+        host: 'legacy.example', current: { rev: 1, savedAt: 100, bytes: 11 }, previous: null,
+        nextRev: 2, status: 'ok', updatedAt: 100
+      }]
+    };
+    await files.writeAtomic('index.json', new Uint8Array(Buffer.from(JSON.stringify(legacyIndex))));
+    assert.equal(await s.readSubscriptionUrl(id), 'https://legacy.example/sub');
+    const updated = await s.setSubscriptionUrl(id, 'https://migrated.example/sub');
+    assert.equal(updated.urlRev, 1);
+    assert.equal(updated.host, 'migrated.example');
+    assert.equal(await s.readSubscriptionUrl(id), 'https://migrated.example/sub');
+    assert.ok(!files.paths().includes(`profiles/${id}/url`));
+  }
+  { // R6: post-commit cleanup failures do not fail committed update, rollback, setSubscriptionUrl, or remove; sweep reclaims
+    const { store: s, files } = setup();
+    const meta = await s.create(profile('v1', { source: 'subscription', subscriptionUrl: 'https://a.example/1' }), accept);
+    await s.update(meta.id, 'v2', accept);
+    files.failRemoves = /r1\.body$/;
+    const afterUpdate = await s.update(meta.id, 'v3', accept);
+    assert.equal(afterUpdate.current.rev, 3);
+    assert.equal(s.pendingCleanupCount(), 1);
+    assert.ok(files.paths().includes(`profiles/${meta.id}/r1.body`));
+
+    files.failRemoves = /r3\.body$/;
+    const afterRollback = await s.rollback(meta.id, accept);
+    assert.equal(afterRollback.current.rev, 2);
+    assert.equal(s.pendingCleanupCount(), 2);
+    assert.ok(files.paths().includes(`profiles/${meta.id}/r3.body`));
+
+    files.failRemoves = /u1\.url$/;
+    const afterUrl = await s.setSubscriptionUrl(meta.id, 'https://b.example/2');
+    assert.equal(afterUrl.urlRev, 2);
+    assert.equal(s.pendingCleanupCount(), 3);
+    assert.ok(files.paths().includes(`profiles/${meta.id}/u1.url`));
+
+    files.failRemoves = null;
+    assert.equal(await s.sweep([]), 3);
+    assert.deepEqual(files.paths(), ['index.json', `profiles/${meta.id}/r2.body`, `profiles/${meta.id}/u2.url`]);
+
+    files.failRemoves = new RegExp(`^profiles/${meta.id}$`);
+    await s.remove(meta.id, []);
+    assert.equal(s.pendingCleanupCount(), 4);
+    assert.equal((await s.list()).length, 0);
+    files.failRemoves = null;
+    assert.equal(await s.sweep([]), 1);
+    assert.deepEqual(files.paths(), ['index.json']);
   }
   await require('./crash-store.cjs').verify(setupDisk);
   console.log('PASS: profile store tests (including process death before/after index rename)');

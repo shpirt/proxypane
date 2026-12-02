@@ -72,6 +72,15 @@ MUTATIONS = [
     ('refreshSubscription misclassifies missing profile as url_unreadable', MANAGER,
      "    if (existing === undefined) {\n      throw new ProfileActionError('not_found', 'profile_not_found');\n    }\n    if (existing.source !== 'subscription') {",
      "    if (existing === undefined) {\n      throw new ProfileActionError('url_unreadable', 'not_found');\n    }\n    if (existing.source !== 'subscription') {", 'manager.test.cjs'),
+    ('setSubscriptionUrl overwrites old URL before index commit', STORE,
+     '      const oldUrlRev = meta.urlRev;\n      const nextUrlRev = oldUrlRev + 1;',
+     '      const oldUrlRev = meta.urlRev;\n      const nextUrlRev = oldUrlRev;', 'store.test.cjs'),
+    ('update throws on post-commit old revision cleanup failure', STORE,
+     '      if (dropped !== null) {\n        await this.bestEffortRemove(bodyPath(id, dropped.rev));\n      }',
+     '      if (dropped !== null) {\n        await this.files.remove(bodyPath(id, dropped.rev));\n      }', 'store.test.cjs'),
+    ('rollback throws on post-commit old revision cleanup failure', STORE,
+     '      if (oldCurrent !== null) {\n        await this.bestEffortRemove(bodyPath(id, oldCurrent.rev));\n      }',
+     '      if (oldCurrent !== null) {\n        await this.files.remove(bodyPath(id, oldCurrent.rev));\n      }', 'store.test.cjs'),
 ]
 
 
