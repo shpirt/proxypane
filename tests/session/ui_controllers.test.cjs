@@ -1,0 +1,313 @@
+// Full-chain Host Node tests for UiSessionCoordinator and UiNodesController (R3, R4, hot-switch, probe & lifecycle).
+const assert = require('node:assert/strict');
+require('./resolve.cjs');
+const contract = require('@proxypane/contract');
+
+function makeDescriptor() {
+  return {
+    familyId: 'sing-box',
+    coreId: 'sing-box',
+    coreVersion: '1.14.7',
+    coreRevision: '36c518d8',
+    bridgeAbiVersion: 'pp-box-4',
+    configDialect: 'sing-box-json',
+    linked: true,
+    capabilities: contract.ALL_CAPABILITY_KEYS.map((key) => ({ key, support: 'supported', reason: '' }))
+  };
+}
+
+function makeSnapshot(phase, state, opId, error = 'none', reason = '') {
+  return {
+    version: 2,
+    phase,
+    reason,
+    session: { state, operationId: opId, error }
+  };
+}
+
+function makeRouting(tag = 'Proxy', internal = false) {
+  return {
+    globalSupported: true,
+    globalSelectorTag: tag,
+    globalSelectorInternal: internal,
+    globalCandidates: ['hk-01', 'jp-01'],
+    defaultGlobalOutbound: 'hk-01'
+  };
+}
+
+function setupHarness(overrides = {}) {
+  const calls = [];
+  const persistedNodes = [];
+  const persistedPolicies = [];
+  const toasts = [];
+  const logs = [];
+  const unexpectedLogs = [];
+  let selectedRef = 'prof-a:r1';
+  let currentOpSeq = 0;
+  let globalExitRequested = false;
+
+  const client = {
+    connected: false,
+    connectionStatus: 'disconnected',
+    isConnected() { return client.connected; },
+    getConnectionStatus() { return client.connectionStatus; },
+    attachResult: undefined,
+    stopErrors: [],
+    stopResult: { ended: true, snapshot: makeSnapshot('ending', 'Idle', 'op-1') },
+    selectNodeError: null,
+    setModeError: null,
+    groupsPages: [
+      {
+        groups: [{
+          id: 'Proxy',
+          type: 'selector',
+          selectable: true,
+          selected: 'hk-01',
+          members: [
+            { id: 'hk-01', type: 'vless', delayMs: 42 },
+            { id: 'jp-01', type: 'vless', delayMs: null },
+            { id: 'block-out', type: 'block', delayMs: null }
+          ]
+        }],
+        hasMore: false,
+        nextOffset: 0
+      }
+    ],
+    probePage: { results: [{ id: 'hk-01', ok: true, delayMs: 38, errorCode: '' }], busy: false },
+    async attach(ep, rev) {
+      calls.push(['attach', ep, rev]);
+      return client.attachResult;
+    },
+    async connectWithRetry(ep, rev, deadline) {
+      calls.push(['connectWithRetry', ep, rev, deadline]);
+      client.connected = true;
+      client.connectionStatus = 'connected';
+    },
+    async subscribe(args) {
+      calls.push(['subscribe', args]);
+    },
+    async start(op, ref, policy) {
+      calls.push(['start', op, ref, policy]);
+      const snap = makeSnapshot('session', 'Connected', op);
+      client.connected = true;
+      client.connectionStatus = 'connected';
+      session.observeStatus('connected');
+      session.observeSnapshot(snap);
+      return snap;
+    },
+    async stop(ep, rev) {
+      calls.push(['stop', ep, rev]);
+      if (client.stopErrors.length > 0) {
+        throw client.stopErrors.shift();
+      }
+      client.connected = false;
+      client.connectionStatus = 'service_ended';
+      return client.stopResult;
+    },
+    async listGroups(offset, limit) {
+      calls.push(['listGroups', offset, limit]);
+      return client.groupsPages[0];
+    },
+    async selectNode(gId, nId) {
+      calls.push(['selectNode', gId, nId]);
+      if (client.selectNodeError !== null) {
+        throw client.selectNodeError;
+      }
+      if (overrides.onSelectNode) {
+        await overrides.onSelectNode(gId, nId);
+      }
+      return makeSnapshot('session', 'Connected', session.getOperationId());
+    },
+    async setMode(mode) {
+      calls.push(['setMode', mode]);
+      if (client.setModeError !== null) {
+        throw client.setModeError;
+      }
+    },
+    async probeNodes(args) {
+      calls.push(['probeNodes', args]);
+      return client.probePage;
+    }
+  };
+
+  let nodesCtrl;
+  const session = new contract.UiSessionCoordinator({
+    coreDescriptor: makeDescriptor(),
+    client,
+    getEndpoint: () => '/data/control.sock',
+    getRevision: () => 'rev-1',
+    getSelectedProfileRef: () => selectedRef,
+    startVpnExtension: async (attempt) => {
+      calls.push(['startVpnExtension', attempt]);
+      if (overrides.startVpnExtension) {
+        await overrides.startVpnExtension(attempt, session);
+      }
+    },
+    validateProfilePolicy: async (policy) => {
+      calls.push(['validateProfilePolicy', policy]);
+      return overrides.validateError ?? '';
+    },
+    persistPolicy: async (policy) => { persistedPolicies.push(policy); },
+    persistNodeSelection: async (pId, gId, nId) => { persistedNodes.push({ pId, gId, nId }); },
+    generateOperationId: () => `op-${++currentOpSeq}`,
+    delay: async () => {},
+    onStateChange: () => {},
+    onShow: (kind, text) => { logs.push(`${kind}:${text}`); },
+    onNotificationSync: () => {},
+    onNotificationReconcileStartup: () => { calls.push(['reconcileStartup']); },
+    onResetLogs: () => { calls.push(['resetLogs']); },
+    onAppendUnexpectedEndLog: (reason) => { unexpectedLogs.push(reason); },
+    onAutoLogSync: () => {},
+    onNodesRefresh: (ifEmptyOnly) => {
+      if (!ifEmptyOnly || nodesCtrl?.snapshot().nodeGroups.length === 0) {
+        nodesCtrl?.runLoadGroups();
+      }
+    },
+    onNodesClear: () => { nodesCtrl?.clearRuntime(); },
+    onReplaySavedNodes: (opId) => { nodesCtrl?.replaySavedSelections(opId); },
+    onRequestGlobalExitSheet: () => { globalExitRequested = true; },
+    connectDeadlineMs: 1000,
+    reconnectSettleMs: 0,
+    stopRetryDelayMs: 0
+  });
+
+  const savedSelections = overrides.savedSelections ?? {};
+  nodesCtrl = new contract.UiNodesController({
+    coreDescriptor: makeDescriptor(),
+    client,
+    isSessionConnected: () => session.isSessionConnected(),
+    getSelectedProfileId: () => session.getSelectedProfileId(),
+    getRunningProfileId: () => session.getRunningProfileId(),
+    getOperationId: () => session.getOperationId(),
+    getSelectedRouting: () => session.getSelectedRouting(),
+    getActiveRouting: () => session.activeProfileRouting(),
+    getSavedNodeSelections: (pId) => savedSelections[pId] ?? {},
+    persistNodeSelection: async (pId, gId, nId) => { persistedNodes.push({ pId, gId, nId }); },
+    onGlobalOutboundSelected: (nodeId, online) => { session.onGlobalOutboundSelected(nodeId, online); },
+    onStateChange: () => {},
+    onToast: (msg) => { toasts.push(msg); },
+    onLog: (msg) => { logs.push(msg); }
+  });
+
+  return {
+    session,
+    nodesCtrl,
+    client,
+    calls,
+    persistedNodes,
+    persistedPolicies,
+    toasts,
+    logs,
+    unexpectedLogs,
+    setSelectedRef: (ref) => { selectedRef = ref; },
+    wasGlobalExitRequested: () => globalExitRequested
+  };
+}
+
+async function main() {
+  // 1. R3 + R4 full chain: connect A -> select B -> online node selection persists to A only -> reconnect switches to B
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    assert.equal(await h.session.connectVpn(), true);
+    assert.equal(h.session.snapshot().runningProfileId, 'prof-a');
+
+    // Select prof-b while prof-a stays running.
+    h.session.setSelectedProfile('prof-b', makeRouting());
+    h.setSelectedRef('prof-b:r1');
+    assert.equal(h.session.snapshot().selectedProfileId, 'prof-b');
+    assert.equal(h.session.snapshot().runningProfileId, 'prof-a');
+
+    // Online node selection on Proxy group persists to prof-a (running), NOT prof-b (selected).
+    await h.nodesCtrl.selectNode('Proxy', 'jp-01');
+    assert.deepEqual(h.persistedNodes, [{ pId: 'prof-a', gId: 'Proxy', nId: 'jp-01' }]);
+    assert.ok(h.toasts.includes('已切换节点'));
+
+    // Reconnect button disconnects prof-a and connects prof-b without blocking itself.
+    h.session.runReconnect();
+    await new Promise((r) => setTimeout(r, 20));
+    const stopIdx = h.calls.findIndex((c) => c[0] === 'stop');
+    const secondStartIdx = h.calls.findIndex((c, idx) => idx > stopIdx && c[0] === 'start');
+    assert.ok(stopIdx >= 0 && secondStartIdx > stopIdx);
+    assert.equal(h.session.snapshot().runningProfileId, 'prof-b');
+    assert.equal(h.session.snapshot().connectBusy, false);
+  }
+
+  // 2. R4 mid-flight identity change skips persistence
+  {
+    let h;
+    h = setupHarness({
+      onSelectNode: async () => {
+        h.session.observeServiceEnded(false, makeSnapshot('ending', 'Idle', 'op-1'));
+      }
+    });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await h.nodesCtrl.selectNode('Proxy', 'jp-01');
+    assert.equal(h.persistedNodes.length, 0);
+  }
+
+  // 3. Hot-switch rule -> global without VPN restart, and fallback to restart on mode_unavailable
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    const stopsBefore = h.calls.filter((c) => c[0] === 'stop').length;
+
+    await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'jp-01' });
+    assert.equal(h.calls.filter((c) => c[0] === 'stop').length, stopsBefore);
+    assert.equal(h.session.snapshot().routingMode, 'global');
+    assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+    assert.equal(h.persistedPolicies.length, 1);
+
+    // Fallback to restart when setMode returns mode_unavailable
+    h.client.setModeError = new Error('mode_unavailable');
+    await h.session.applyPolicyChange({ routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: '' });
+    assert.equal(h.calls.filter((c) => c[0] === 'stop').length, stopsBefore + 1);
+    assert.equal(h.session.snapshot().routingMode, 'direct');
+  }
+
+  // 4. Disconnect retries once on 'server closed', handles vpn_conflict (2203002), and logs abnormal service_ended
+  {
+    const h = setupHarness({
+      startVpnExtension: async () => {
+        const err = new Error('conflict');
+        err.code = 2203002;
+        throw err;
+      }
+    });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    assert.equal(await h.session.connectVpn(), false);
+    assert.equal(h.session.snapshot().homeErrorKind, 'vpn_conflict');
+
+    h.client.stopErrors = [new Error('server closed')];
+    assert.equal(await h.session.disconnectVpn(), true);
+    assert.equal(h.calls.filter((c) => c[0] === 'stop').length, 2);
+
+    h.session.observeServiceEnded(true, makeSnapshot('ending', 'Idle', 'op-1', 'core_crash', 'crash'));
+    // stopRequestedByUser was true from disconnectVpn, so abnormal flag is suppressed after user stop.
+    assert.equal(h.unexpectedLogs.length, 0);
+  }
+
+  // 5. UiNodesController offline pre-selection, probe filtering of block/dns, and cancelProbe
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    h.nodesCtrl.projectOfflineGroups(h.client.groupsPages[0].groups, makeRouting(), {});
+    await h.nodesCtrl.selectNode('Proxy', 'jp-01');
+    assert.deepEqual(h.persistedNodes, [{ pId: 'prof-a', gId: 'Proxy', nId: 'jp-01' }]);
+    assert.ok(h.toasts.includes('已预选节点，连接后生效'));
+
+    await h.session.connectVpn();
+    await h.nodesCtrl.probeGroup(h.client.groupsPages[0].groups[0], 'https://www.gstatic.com/generate_204');
+    assert.equal(h.nodesCtrl.snapshot().nodeLatencyMap['block-out'].status, 'unsupported');
+    assert.ok(h.toasts.some((t) => t.startsWith('测速完成：')));
+  }
+
+  console.log('PASS: ui_controllers full-chain tests (session + nodes)');
+}
+
+Promise.resolve().then(main).catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

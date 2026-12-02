@@ -20,7 +20,8 @@ from packages import link_packages  # noqa: E402  (sibling module)
 ADAPTERS = ('HarmonyTunnel', 'HarmonyExtensionExit', 'HarmonyVpnConfig')
 TESTS = (
     'coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs',
-    'derivation.test.cjs', 'host.test.cjs', 'client.test.cjs', 'ui_contract.test.cjs', 'subscription_fixture.test.cjs',
+    'derivation.test.cjs', 'host.test.cjs', 'client.test.cjs', 'ui_contract.test.cjs', 'ui_controllers.test.cjs',
+    'subscription_fixture.test.cjs',
 )
 
 

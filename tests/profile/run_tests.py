@@ -15,7 +15,7 @@ import tempfile
 import traceback
 
 ROOT = Path(__file__).resolve().parents[2]
-TESTS = ('store.test.cjs', 'manager.test.cjs')
+TESTS = ('store.test.cjs', 'manager.test.cjs', 'ui_profile_controller.test.cjs')
 
 
 def compile_succeeded(result):
