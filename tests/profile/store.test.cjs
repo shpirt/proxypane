@@ -331,7 +331,11 @@ async function main() {
     files.failWrites = /^index\.json$/;
     await assert.rejects(() => s.setSubscriptionUrl(meta.id, 'https://new.example/sub?token=NEW'), /injected crash/);
     files.failWrites = null;
-    assert.equal(await s.readSubscriptionUrl(meta.id), 'https://old.example/sub?token=OLD');
+    const oldUrlResult = await s.readSubscriptionUrl(meta.id).then(
+      value => ({ ok: true, value }),
+      err => ({ ok: false, message: err.message })
+    );
+    assert.deepEqual(oldUrlResult, { ok: true, value: 'https://old.example/sub?token=OLD' }); // rejects: setSubscriptionUrl overwrites old URL before index commit
     const listed = await s.list();
     assert.equal(listed[0].host, 'old.example');
     assert.equal(listed[0].urlRev, 1);
@@ -374,13 +378,23 @@ async function main() {
     const meta = await s.create(profile('v1', { source: 'subscription', subscriptionUrl: 'https://a.example/1' }), accept);
     await s.update(meta.id, 'v2', accept);
     files.failRemoves = /r1\.body$/;
-    const afterUpdate = await s.update(meta.id, 'v3', accept);
+    const updateOutcome = await s.update(meta.id, 'v3', accept).then(
+      value => ({ ok: true, value }),
+      err => ({ ok: false, error: err.message })
+    );
+    assert.equal(updateOutcome.ok, true, updateOutcome.error || ''); // rejects: update throws on post-commit old revision cleanup failure
+    const afterUpdate = updateOutcome.value;
     assert.equal(afterUpdate.current.rev, 3);
     assert.equal(s.pendingCleanupCount(), 1);
     assert.ok(files.paths().includes(`profiles/${meta.id}/r1.body`));
 
     files.failRemoves = /r3\.body$/;
-    const afterRollback = await s.rollback(meta.id, accept);
+    const rollbackOutcome = await s.rollback(meta.id, accept).then(
+      value => ({ ok: true, value }),
+      err => ({ ok: false, error: err.message })
+    );
+    assert.equal(rollbackOutcome.ok, true, rollbackOutcome.error || ''); // rejects: rollback throws on post-commit old revision cleanup failure
+    const afterRollback = rollbackOutcome.value;
     assert.equal(afterRollback.current.rev, 2);
     assert.equal(s.pendingCleanupCount(), 2);
     assert.ok(files.paths().includes(`profiles/${meta.id}/r3.body`));
@@ -411,4 +425,4 @@ const watchdog = setTimeout(() => { console.error('FAIL: profile store tests did
 const run = process.argv[3] === '--crash-writer'
   ? require('./crash-store.cjs').writer(setupDisk, process.argv[4], process.argv[5], profile, accept)
   : main();
-run.then(() => clearTimeout(watchdog), error => { console.error(error); process.exit(1); });
+run.then(() => clearTimeout(watchdog), require('../mutation_failure.cjs'));

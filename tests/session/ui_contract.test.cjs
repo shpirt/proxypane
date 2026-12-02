@@ -626,7 +626,7 @@ async function main() {
         return true;
       }
     );
-    assert.equal(ok, true);
+    assert.equal(ok, true); // rejects: reconnect skips connect when connectBusy is true
     assert.equal(stops, 1);
     assert.equal(starts, 1);
     assert.equal(settles, 1);
@@ -684,7 +684,7 @@ async function main() {
       },
       persist: async (pId, gId, nId) => { persisted.push({ pId, gId, nId }); }
     });
-    assert.equal(staleResult, false);
+    assert.equal(staleResult, false); // rejects: online node selection ignores identity change
     assert.equal(persisted.length, 1);
   }
 

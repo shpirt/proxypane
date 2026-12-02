@@ -1282,7 +1282,9 @@ struct Index {
         profileId: this.runningProfileId,
         operationId: this.snapshotView?.session.operationId ?? ''
       }),
-      selectNode: (gId: string, nId: string): Promise<void> => this.client.selectNode(gId, nId),
+      selectNode: async (gId: string, nId: string): Promise<void> => {
+        await this.client.selectNode(gId, nId);
+      },
       persist: async (pId: string, gId: string, nId: string): Promise<void> => {
         if (this.prefs !== undefined) {
           await this.prefs.setNodeSelection(pId, gId, nId).catch(() => {});
