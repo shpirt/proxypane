@@ -32,17 +32,11 @@ export struct AboutPage {
     Scroll() {
       Column() {
         Column({ space: 10 }) {
-          Column() {
-            SymbolGlyph($r('sys.symbol.checkmark_shield_fill'))
-              .fontSize(32)
-              .fontColor([ThemeColors.onAccent])
-          }
-          .width(60)
-          .height(60)
-          .backgroundColor(ThemeColors.accentFill)
-          .borderRadius(ThemeRadius.mark)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
+          Image($r('app.media.app_icon'))
+            .width(60)
+            .height(60)
+            .objectFit(ImageFit.Contain)
+            .accessibilityText('ProxyPane 应用图标')
 
           Text('ProxyPane')
             .fontSize(ThemeFont.heroTitle)
