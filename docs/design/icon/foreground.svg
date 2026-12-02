@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="a_back_pane_fill" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#B6D8FF" stop-opacity="0.20"/>
+    </linearGradient>
+    <linearGradient id="a_back_pane_rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.76"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+    </linearGradient>
+    <linearGradient id="a_back_pane_sheen" x1="0%" y1="0%" x2="80%" y2="80%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="a_front_p_fill" x1="20%" y1="5%" x2="80%" y2="95%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E6F0FF"/>
+    </linearGradient>
+    <filter id="a_back_shadow" x="-20%" y="-20%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#001B6B" flood-opacity="0.22"/>
+    </filter>
+    <filter id="a_front_shadow" x="-20%" y="-20%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="20" stdDeviation="22" flood-color="#001B6B" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+
+  <!-- Back-right translucent frosted glass pane -->
+  <g filter="url(#a_back_shadow)">
+    <rect x="444" y="444" width="320" height="320" rx="78" fill="url(#a_back_pane_fill)" stroke="url(#a_back_pane_rim)" stroke-width="4"/>
+    <rect x="446" y="446" width="316" height="316" rx="76" fill="url(#a_back_pane_sheen)"/>
+  </g>
+
+  <!-- Front sculpted architectural P window-frame with evenodd aperture -->
+  <path
+    filter="url(#a_front_shadow)"
+    fill="url(#a_front_p_fill)"
+    fill-rule="evenodd"
+    d="M 320,236
+       L 644,236
+       A 84,84 0 0 1 728,320
+       L 728,500
+       A 84,84 0 0 1 644,584
+       L 420,584
+       A 24,24 0 0 0 396,608
+       L 396,728
+       A 56,56 0 0 1 340,784
+       L 320,784
+       A 56,56 0 0 1 264,728
+       L 264,292
+       A 56,56 0 0 1 320,236
+       Z
+       M 440,346
+       L 564,346
+       A 44,44 0 0 1 608,390
+       L 608,430
+       A 44,44 0 0 1 564,474
+       L 440,474
+       A 44,44 0 0 1 396,430
+       L 396,390
+       A 44,44 0 0 1 440,346
+       Z"
+  />
+</svg>

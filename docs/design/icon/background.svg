@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="a_bg_grad" x1="12%" y1="8%" x2="88%" y2="92%">
+      <stop offset="0%" stop-color="#2B79FF"/>
+      <stop offset="48%" stop-color="#0A59F7"/>
+      <stop offset="100%" stop-color="#0038BE"/>
+    </linearGradient>
+    <radialGradient id="a_bg_glow" cx="22%" cy="18%" r="65%">
+      <stop offset="0%" stop-color="#74B0FF" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#74B0FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="a_bg_depth" cx="85%" cy="88%" r="55%">
+      <stop offset="0%" stop-color="#001C70" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#001C70" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#a_bg_grad)"/>
+  <rect width="1024" height="1024" fill="url(#a_bg_glow)"/>
+  <rect width="1024" height="1024" fill="url(#a_bg_depth)"/>
+</svg>
