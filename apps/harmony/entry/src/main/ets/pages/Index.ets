@@ -21,7 +21,7 @@ import {
 } from '@proxypane/vpn';
 import {
   formatProfileRef, ProfileActionError, ProfileManager, ProfileMeta, ProfileStore,
-  ProfileValidation, StoreError, SubscriptionDownloader
+  ProfileValidation, StoreError, SubscriptionDownloader, subscriptionHost, suggestProfileName
 } from '@proxypane/profile-store';
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
@@ -119,6 +119,7 @@ struct Index {
   @State txRateText: string = '—';
   @State messageText: string = '';
   @State userErrorText: string = '';
+  @State profileErrorText: string = '';
   @State homeErrorKind: string = '';
   @State serviceEndedAbnormal: boolean = false;
   @State logsText: string = '';
@@ -144,7 +145,6 @@ struct Index {
   @State memberTypeMap: Record<string, string> = {};
   @State nodesBusy: boolean = false;
   @State nodesProbeBusy: boolean = false;
-  @State nodesStatusText: string = '';
   @State nodeProbeUrl: string = 'https://www.gstatic.com/generate_204';
   @State nodeDelayMap: Record<string, string> = {};
   @State nodeLatencyMap: Record<string, StructuredLatency> = {};
@@ -157,6 +157,7 @@ struct Index {
   @State globalOutbound: string = '';
   @State profileRouting: ProfileRoutingCapabilities | undefined = undefined;
   private readonly policySwitch: PolicySwitch = new PolicySwitch();
+  private policyOpInFlight: boolean = false;
   @State switchingPolicy: boolean = false;
   @State notificationPermission: NotificationPermission = 'unknown';
   @State notificationBusy: boolean = false;
@@ -635,7 +636,7 @@ struct Index {
     } catch (error) {
       const code = error instanceof StoreError ? (error as StoreError).code : 'store_error';
       const msg = (error as Error)?.message ?? 'unknown';
-      this.userErrorText = describeUserError(code);
+      this.profileErrorText = describeUserError(code);
       this.show('profile', `Profile: unreadable (${msg})`);
     }
   }
@@ -650,7 +651,7 @@ struct Index {
     return `; notes (${notes.length}): ${notes.slice(0, 4).join(', ')}...`;
   }
 
-  private formatActionError(prefix: string, error: Object): string {
+  private describeActionError(error: Object): string {
     if (error instanceof ProfileActionError) {
       const actionErr = error as ProfileActionError;
       const useDetail = actionErr.detailCode.length > 0 && (
@@ -659,10 +660,15 @@ struct Index {
           (actionErr.detailCode === 'invalid_config' || actionErr.detailCode.startsWith('core_check:')))
       );
       const errCode = useDetail ? actionErr.detailCode : actionErr.code;
-      this.userErrorText = describeUserError(errCode);
-      return `${prefix}: ${actionErr.message}`;
+      return describeUserError(errCode);
     }
-    this.userErrorText = describeUserError('store_error');
+    return describeUserError('store_error');
+  }
+
+  private formatActionLog(prefix: string, error: Object): string {
+    if (error instanceof ProfileActionError) {
+      return `${prefix}: ${(error as ProfileActionError).message}`;
+    }
     return `${prefix}: ${(error as Error)?.message ?? 'store error'}`;
   }
 
@@ -682,33 +688,37 @@ struct Index {
     }
     try {
       const outcome = await manager.importFile(profileName(uris[0]), readFile(uris[0]), true);
-      this.userErrorText = '';
+      this.profileErrorText = '';
       const notes = this.formatImportNotes(outcome.notes);
       this.show('message', `Imported${notes}`);
       await this.refreshProfile();
     } catch (error) {
-      this.show('message', this.formatActionError('Import refused', error as Object));
+      this.profileErrorText = this.describeActionError(error as Object);
+      this.show('message', this.formatActionLog('Import refused', error as Object));
     }
   }
 
-  private async addSubscription(): Promise<void> {
+  private async addSubscription(): Promise<string> {
     const manager = this.manager;
     if (manager === undefined) {
-      return;
+      return describeUserError('store_error');
     }
-    const name = this.subName;
-    const url = this.subUrl;
+    const rawName = this.subName;
+    const trimmedUrl = this.subUrl.trim();
     // Clear the URL input immediately so credentials/tokens do not linger in UI state.
     this.subUrl = '';
+    const finalName = suggestProfileName(rawName, trimmedUrl);
     try {
-      const outcome = await manager.addSubscription(name, url, true);
+      const outcome = await manager.addSubscription(finalName, trimmedUrl, true);
       this.subName = '';
-      this.userErrorText = '';
+      this.profileErrorText = '';
       const notes = this.formatImportNotes(outcome.notes);
       this.show('message', `Subscription added (${outcome.meta.host})${notes}`);
       await this.refreshProfile();
+      return '';
     } catch (error) {
-      this.show('message', this.formatActionError('Subscription failed', error as Object));
+      this.show('message', this.formatActionLog('Subscription failed', error as Object));
+      return this.describeActionError(error as Object);
     }
   }
 
@@ -719,11 +729,12 @@ struct Index {
     }
     try {
       const meta = await manager.select(id);
-      this.userErrorText = '';
+      this.profileErrorText = '';
       this.show('message', `Selected ${meta.name}`);
       await this.refreshProfile();
     } catch (error) {
-      this.show('message', this.formatActionError('Select failed', error as Object));
+      this.profileErrorText = this.describeActionError(error as Object);
+      this.show('message', this.formatActionLog('Select failed', error as Object));
     }
   }
 
@@ -734,32 +745,16 @@ struct Index {
     }
     try {
       const outcome = await manager.refreshSubscription(id);
-      this.userErrorText = '';
+      this.profileErrorText = '';
       const notes = this.formatImportNotes(outcome.notes);
       this.show('message', `Updated ${outcome.meta.name} (r${outcome.meta.current?.rev ?? 0})${notes}`);
       await this.refreshProfile();
     } catch (error) {
-      this.show('message', this.formatActionError('Refresh failed', error as Object));
+      this.profileErrorText = this.describeActionError(error as Object);
+      this.show('message', this.formatActionLog('Refresh failed', error as Object));
       if (error instanceof ProfileActionError && (error as ProfileActionError).code === 'url_unreadable') {
         await this.refreshProfile();
       }
-    }
-  }
-
-  private async updateSubscriptionUrl(id: string): Promise<void> {
-    const manager = this.manager;
-    if (manager === undefined) {
-      return;
-    }
-    const url = this.subUrl;
-    this.subUrl = '';
-    try {
-      const meta = await manager.updateSubscriptionUrl(id, url);
-      this.userErrorText = '';
-      this.show('message', `Updated URL (${meta.host})`);
-      await this.refreshProfile();
-    } catch (error) {
-      this.show('message', this.formatActionError('URL update failed', error as Object));
     }
   }
 
@@ -770,11 +765,12 @@ struct Index {
     }
     try {
       const outcome = await manager.rollback(id);
-      this.userErrorText = '';
+      this.profileErrorText = '';
       this.show('message', `Rolled back ${outcome.meta.name} to r${outcome.meta.current?.rev ?? 0}`);
       await this.refreshProfile();
     } catch (error) {
-      this.show('message', this.formatActionError('Rollback failed', error as Object));
+      this.profileErrorText = this.describeActionError(error as Object);
+      this.show('message', this.formatActionLog('Rollback failed', error as Object));
     }
   }
 
@@ -786,11 +782,12 @@ struct Index {
     try {
       await manager.deleteProfile(id);
       this.prefs?.removeProfile(id).catch(() => {});
-      this.userErrorText = '';
+      this.profileErrorText = '';
       this.show('message', 'Profile deleted');
       await this.refreshProfile();
     } catch (error) {
-      this.show('message', this.formatActionError('Delete failed', error as Object));
+      this.profileErrorText = this.describeActionError(error as Object);
+      this.show('message', this.formatActionLog('Delete failed', error as Object));
     }
   }
 
@@ -1086,7 +1083,17 @@ struct Index {
     this.nodeDelayMap = {};
     this.nodeLatencyMap = {};
     this.probingGroupId = '';
-    this.nodesStatusText = '';
+  }
+
+  private showToast(message: string): void {
+    if (message.length === 0) {
+      return;
+    }
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: message, duration: 1800 });
+    } catch (_error) {
+      // Ignore when UI context is detached.
+    }
   }
 
   private syncDefaultExpandedGroups(groups: NodeGroup[]): void {
@@ -1175,8 +1182,6 @@ struct Index {
     this.nodeLatencyMap = nextLatMap;
     this.nodeGroups = collected;
     this.syncDefaultExpandedGroups(collected);
-    this.nodesStatusText = collected.length === 0 ?
-      '当前配置未定义策略组（selector / urltest）' : '';
     hilog.info(0x0000, STATUS_TAG, 'nodes: loaded %{public}d group(s)', collected.length);
   }
 
@@ -1214,7 +1219,7 @@ struct Index {
       if (!this.profileRouting?.globalSelectorInternal && groupId === (this.profileRouting?.globalSelectorTag ?? '')) {
         this.globalOutbound = nodeId;
       }
-      this.nodesStatusText = '已预选节点，连接后生效';
+      this.showToast('已预选节点，连接后生效');
       return;
     }
     await this.client.selectNode(groupId, nodeId);
@@ -1232,7 +1237,7 @@ struct Index {
       }
     }
     await this.loadNodeGroups();
-    this.nodesStatusText = '已切换节点';
+    this.showToast('已切换节点');
   }
 
   private async probeGroupNodes(group: NodeGroup): Promise<void> {
@@ -1241,7 +1246,7 @@ struct Index {
     }
     const url = this.nodeProbeUrl.trim();
     if (!validProbeUrl(url)) {
-      this.nodesStatusText = '测速 URL 必须为有效的 https:// 地址（不含凭据）';
+      this.showToast('测速 URL 必须为有效的 https:// 地址（不含凭据）');
       return;
     }
     const nodeIds: string[] = [];
@@ -1256,12 +1261,11 @@ struct Index {
     }
     this.nodeLatencyMap = preLatMap;
     if (nodeIds.length === 0) {
-      this.nodesStatusText = '该策略组暂无可测节点';
+      this.showToast('该策略组暂无可测节点');
       return;
     }
     const gen = ++this.nodesOpGen;
     this.probingGroupId = group.id;
-    this.nodesStatusText = `正在测速（0/${nodeIds.length}）…`;
     try {
       const summary = await runBatchedProbe({
         nodeIds: nodeIds,
@@ -1286,7 +1290,7 @@ struct Index {
         }
       });
       if (summary.busy) {
-        this.nodesStatusText = describeUserError('probe_busy');
+        this.showToast(describeUserError('probe_busy'));
         return;
       }
       if (summary.cancelled || gen !== this.nodesOpGen || !this.isSessionConnected()) {
@@ -1299,7 +1303,7 @@ struct Index {
         }
       }
       await this.loadNodeGroups();
-      this.nodesStatusText = `测速完成：${okCount}/${summary.results.length} 可达`;
+      this.showToast(`测速完成：${okCount}/${summary.results.length} 可达`);
       hilog.info(0x0000, STATUS_TAG, 'nodes: probe %{public}d/%{public}d ok', okCount, summary.results.length);
     } finally {
       if (this.probingGroupId === group.id) {
@@ -1381,7 +1385,7 @@ struct Index {
     this.nodesBusy = true;
     action().catch((error: Error) => {
       const code = (error as Error)?.message ?? 'core_error';
-      this.nodesStatusText = describeUserError(code);
+      this.showToast(describeUserError(code));
     }).finally(() => {
       this.nodesBusy = false;
     });
@@ -1394,7 +1398,7 @@ struct Index {
     this.nodesProbeBusy = true;
     action().catch((error: Error) => {
       const code = (error as Error)?.message ?? 'core_error';
-      this.nodesStatusText = describeUserError(code);
+      this.showToast(describeUserError(code));
     }).finally(() => {
       this.nodesProbeBusy = false;
     });
@@ -1428,119 +1432,126 @@ struct Index {
   }
 
   private async applyPolicyChange(nextPolicy: SessionPolicy): Promise<void> {
-    if (this.connectBusy || this.stopBusy || this.switchingPolicy) {
+    if (this.connectBusy || this.stopBusy || this.switchingPolicy || this.policyOpInFlight) {
       return;
     }
-    let resolvedPolicy = nextPolicy;
-    if (resolvedPolicy.routingMode === 'global' && resolvedPolicy.globalOutbound.length === 0) {
-      const fallbackGlobal = this.profileRouting?.defaultGlobalOutbound ?? '';
-      if (fallbackGlobal.length > 0) {
-        resolvedPolicy = {
-          routingMode: resolvedPolicy.routingMode,
-          dnsStrategy: resolvedPolicy.dnsStrategy,
-          globalOutbound: fallbackGlobal
-        };
-      } else if ((this.profileRouting?.globalCandidates.length ?? 0) > 0) {
-        this.showGlobalExitSheet = true;
-        return;
-      }
-    }
-    const active = this.activeSessionPolicy;
-    const effectiveActiveGlobal: string = active !== undefined && active.globalOutbound.length > 0 ?
-      active.globalOutbound : (this.profileRouting?.defaultGlobalOutbound ?? '');
-    const globalTag = this.profileRouting?.globalSelectorTag ?? '';
-    const routingModeChanged = resolvedPolicy.routingMode !== this.routingMode;
-    const globalTargetChanged = resolvedPolicy.routingMode === 'global' &&
-      resolvedPolicy.globalOutbound.length > 0 &&
-      resolvedPolicy.globalOutbound !== effectiveActiveGlobal;
-    const canHotSwitch = this.isSessionConnected() && this.client.connected &&
-      resolvedPolicy.dnsStrategy === this.dnsStrategy &&
-      (routingModeChanged || globalTargetChanged) &&
-      (!globalTargetChanged || globalTag.length > 0);
-    if (canHotSwitch) {
-      if (!await this.validatePolicyChange(resolvedPolicy)) {
-        return;
-      }
-      this.switchingPolicy = true;
-      let fallbackToRestart = false;
-      try {
-        if (globalTargetChanged) {
-          await this.client.selectNode(globalTag, resolvedPolicy.globalOutbound);
-        }
-        if (routingModeChanged) {
-          await this.client.setMode(resolvedPolicy.routingMode);
-        }
-        this.routingMode = resolvedPolicy.routingMode;
-        this.globalOutbound = resolvedPolicy.globalOutbound;
-        this.activeSessionPolicy = resolvedPolicy;
-        this.prefs?.updatePolicy(resolvedPolicy).catch(() => {});
-        if (globalTargetChanged && !this.profileRouting?.globalSelectorInternal && this.selectedProfileId.length > 0) {
-          this.prefs?.setNodeSelection(this.selectedProfileId, globalTag, resolvedPolicy.globalOutbound).catch(() => {});
-          if (isControlEnabled(this.coreDescriptor, 'groups')) {
-            this.runNodes(() => this.loadNodeGroups());
-          }
-        }
-        this.syncNotification();
-        this.userErrorText = '';
-        this.show('message', routingModeChanged ?
-          `已热切换路由模式：${formatRoutingModeLabel(resolvedPolicy.routingMode)}（未重启 VPN）` :
-          `已热切换全局节点：${resolvedPolicy.globalOutbound}（未重启 VPN）`);
-        return;
-      } catch (error) {
-        const code = (error as Error)?.message ?? 'mode_set_failed';
-        if (code === 'mode_unavailable' || code === 'mode_not_found' || code === 'group_not_found') {
-          hilog.info(0x0000, STATUS_TAG, 'policy: hot-switch fallback (%{public}s)', code);
-          fallbackToRestart = true;
-        } else {
-          this.userErrorText = describeUserError(code);
-          this.show('message', this.userErrorText);
+    this.policyOpInFlight = true;
+    try {
+      let resolvedPolicy = nextPolicy;
+      if (resolvedPolicy.routingMode === 'global' && resolvedPolicy.globalOutbound.length === 0) {
+        const fallbackGlobal = this.profileRouting?.defaultGlobalOutbound ?? '';
+        if (fallbackGlobal.length > 0) {
+          resolvedPolicy = {
+            routingMode: resolvedPolicy.routingMode,
+            dnsStrategy: resolvedPolicy.dnsStrategy,
+            globalOutbound: fallbackGlobal
+          };
+        } else if ((this.profileRouting?.globalCandidates.length ?? 0) > 0) {
+          this.showGlobalExitSheet = true;
           return;
         }
-      } finally {
-        this.switchingPolicy = false;
       }
-      if (!fallbackToRestart) {
-        return;
+      const active = this.activeSessionPolicy;
+      const effectiveActiveGlobal: string = active !== undefined && active.globalOutbound.length > 0 ?
+        active.globalOutbound : (this.profileRouting?.defaultGlobalOutbound ?? '');
+      const globalTag = this.profileRouting?.globalSelectorTag ?? '';
+      const routingModeChanged = resolvedPolicy.routingMode !== this.routingMode;
+      const globalTargetChanged = resolvedPolicy.routingMode === 'global' &&
+        resolvedPolicy.globalOutbound.length > 0 &&
+        resolvedPolicy.globalOutbound !== effectiveActiveGlobal;
+      const canHotSwitch = this.isSessionConnected() && this.client.connected &&
+        resolvedPolicy.dnsStrategy === this.dnsStrategy &&
+        (routingModeChanged || globalTargetChanged) &&
+        (!globalTargetChanged || globalTag.length > 0);
+      if (canHotSwitch) {
+        if (!await this.validatePolicyChange(resolvedPolicy)) {
+          return;
+        }
+        let fallbackToRestart = false;
+        try {
+          if (globalTargetChanged) {
+            await this.client.selectNode(globalTag, resolvedPolicy.globalOutbound);
+          }
+          if (routingModeChanged) {
+            await this.client.setMode(resolvedPolicy.routingMode);
+          }
+          this.routingMode = resolvedPolicy.routingMode;
+          this.globalOutbound = resolvedPolicy.globalOutbound;
+          this.activeSessionPolicy = resolvedPolicy;
+          this.prefs?.updatePolicy(resolvedPolicy).catch(() => {});
+          if (globalTargetChanged && !this.profileRouting?.globalSelectorInternal && this.selectedProfileId.length > 0) {
+            this.prefs?.setNodeSelection(this.selectedProfileId, globalTag, resolvedPolicy.globalOutbound).catch(() => {});
+            if (isControlEnabled(this.coreDescriptor, 'groups')) {
+              this.runNodes(() => this.loadNodeGroups());
+            }
+          }
+          this.syncNotification();
+          this.userErrorText = '';
+          this.show('message', routingModeChanged ?
+            `已热切换路由模式：${formatRoutingModeLabel(resolvedPolicy.routingMode)}（未重启 VPN）` :
+            `已热切换全局节点：${resolvedPolicy.globalOutbound}（未重启 VPN）`);
+          return;
+        } catch (error) {
+          const code = (error as Error)?.message ?? 'mode_set_failed';
+          if (code === 'mode_unavailable' || code === 'mode_not_found' || code === 'group_not_found') {
+            hilog.info(0x0000, STATUS_TAG, 'policy: hot-switch fallback (%{public}s)', code);
+            fallbackToRestart = true;
+          } else {
+            this.userErrorText = describeUserError(code);
+            this.show('message', this.userErrorText);
+            return;
+          }
+        }
+        if (!fallbackToRestart) {
+          return;
+        }
       }
-    }
-    const ports: PolicySwitchPorts = {
-      setBusy: (busy: boolean): void => { this.switchingPolicy = busy; },
-      validate: (): Promise<boolean> => this.validatePolicyChange(resolvedPolicy),
-      state: (): PolicySwitchState => !this.hasExistingVpnSession() ? 'idle' :
-        this.isSessionConnected() ? 'connected' : 'unstable',
-      stop: (): Promise<boolean> => {
-        this.userErrorText = '';
-        this.show('message', `正在切换策略并重启 VPN (${resolvedPolicy.routingMode}, ${resolvedPolicy.dnsStrategy})`);
-        return this.disconnectVpn();
-      },
-      // Allow HarmonyOS :vpn teardown to settle; the stop acknowledgement is checked separately.
-      settle: (): Promise<void> => new Promise<void>((resolve: () => void): void => {
-        setTimeout((): void => { resolve(); }, 400);
-      }),
-      start: (policy: SessionPolicy): Promise<boolean> => this.connectVpn(policy),
-      select: (policy: SessionPolicy): void => {
-        this.routingMode = policy.routingMode;
-        this.dnsStrategy = policy.dnsStrategy;
-        this.globalOutbound = policy.globalOutbound;
-        this.prefs?.updatePolicy(policy).catch(() => {});
-        this.syncNotification();
+      const willRestartVpn = this.hasExistingVpnSession();
+      const ports: PolicySwitchPorts = {
+        setBusy: (busy: boolean): void => {
+          if (willRestartVpn || !busy) {
+            this.switchingPolicy = busy;
+          }
+        },
+        validate: (): Promise<boolean> => this.validatePolicyChange(resolvedPolicy),
+        state: (): PolicySwitchState => !this.hasExistingVpnSession() ? 'idle' :
+          this.isSessionConnected() ? 'connected' : 'unstable',
+        stop: (): Promise<boolean> => {
+          this.userErrorText = '';
+          this.show('message', `正在切换策略并重启 VPN (${resolvedPolicy.routingMode}, ${resolvedPolicy.dnsStrategy})`);
+          return this.disconnectVpn();
+        },
+        // Allow HarmonyOS :vpn teardown to settle; the stop acknowledgement is checked separately.
+        settle: (): Promise<void> => new Promise<void>((resolve: () => void): void => {
+          setTimeout((): void => { resolve(); }, 400);
+        }),
+        start: (policy: SessionPolicy): Promise<boolean> => this.connectVpn(policy),
+        select: (policy: SessionPolicy): void => {
+          this.routingMode = policy.routingMode;
+          this.dnsStrategy = policy.dnsStrategy;
+          this.globalOutbound = policy.globalOutbound;
+          this.prefs?.updatePolicy(policy).catch(() => {});
+          this.syncNotification();
+        }
+      };
+      try {
+        const result = await this.policySwitch.apply(resolvedPolicy, ports);
+        if (result === 'updated') {
+          this.userErrorText = '';
+          this.show('message', `策略已更新 (${resolvedPolicy.routingMode}, ${resolvedPolicy.dnsStrategy})`);
+        } else if (result === 'unstable') {
+          this.show('message', '请等待当前连接状态稳定后再切换策略');
+        } else if (result === 'stop_unconfirmed') {
+          this.userErrorText = describeUserError('stop_timeout');
+        } else if (result === 'start_unconfirmed') {
+          this.show('message', '新策略启动未确认，保留原选择；请先核对服务状态');
+        }
+      } catch (error) {
+        this.userErrorText = describeUserError((error as Error)?.message ?? 'start_failed');
+        this.show('message', this.userErrorText);
       }
-    };
-    try {
-      const result = await this.policySwitch.apply(resolvedPolicy, ports);
-      if (result === 'updated') {
-        this.userErrorText = '';
-        this.show('message', `策略已更新 (${resolvedPolicy.routingMode}, ${resolvedPolicy.dnsStrategy})`);
-      } else if (result === 'unstable') {
-        this.show('message', '请等待当前连接状态稳定后再切换策略');
-      } else if (result === 'stop_unconfirmed') {
-        this.userErrorText = describeUserError('stop_timeout');
-      } else if (result === 'start_unconfirmed') {
-        this.show('message', '新策略启动未确认，保留原选择；请先核对服务状态');
-      }
-    } catch (error) {
-      this.userErrorText = describeUserError((error as Error)?.message ?? 'start_failed');
-      this.show('message', this.userErrorText);
+    } finally {
+      this.policyOpInFlight = false;
     }
   }
 
@@ -1723,7 +1734,7 @@ struct Index {
               if (onDisconnectFailed !== undefined) {
                 onDisconnectFailed(errMsg);
               } else {
-                this.userErrorText = errMsg;
+                this.profileErrorText = errMsg;
               }
               return;
             }
@@ -1782,7 +1793,7 @@ struct Index {
         this.refreshingProfileId = id;
         try {
           await this.refreshSubscription(id);
-          if (this.userErrorText.length === 0) {
+          if (this.profileErrorText.length === 0) {
             this.profileStatusMessage = '订阅已更新';
           }
         } finally {
@@ -1816,7 +1827,7 @@ struct Index {
         for (let i = 0; i < subIds.length; i++) {
           this.refreshingProfileId = subIds[i];
           await this.refreshSubscription(subIds[i]);
-          if (this.userErrorText.length === 0) {
+          if (this.profileErrorText.length === 0) {
             okCount++;
           }
         }
@@ -1847,11 +1858,12 @@ struct Index {
         }
         try {
           const outcome = await manager.replaceLocalProfile(id, readFile(uris[0]));
-          this.userErrorText = '';
+          this.profileErrorText = '';
           this.profileStatusMessage = `已重新导入 ${outcome.meta.name}`;
           await this.refreshProfile();
         } catch (error) {
-          this.show('message', this.formatActionError('Reimport refused', error as Object));
+          this.profileErrorText = this.describeActionError(error as Object);
+          this.show('message', this.formatActionLog('Reimport refused', error as Object));
         }
       }
     );
@@ -1865,7 +1877,7 @@ struct Index {
       '断开并恢复',
       async (): Promise<void> => {
         await this.rollbackProfile(id);
-        if (this.userErrorText.length === 0) {
+        if (this.profileErrorText.length === 0) {
           this.profileStatusMessage = '已恢复上一可用配置';
         }
       }
@@ -1896,12 +1908,12 @@ struct Index {
             if (this.isVpnSessionActive()) {
               const stopped = await this.disconnectVpn();
               if (!stopped) {
-                this.userErrorText = '请先断开当前 VPN 连接后再试';
+                this.profileErrorText = '请先断开当前 VPN 连接后再试';
                 return;
               }
             }
             await this.deleteProfile(id);
-            if (this.userErrorText.length === 0) {
+            if (this.profileErrorText.length === 0) {
               this.profileStatusMessage = '配置已删除';
             }
           });
@@ -1935,14 +1947,14 @@ struct Index {
       if (target.source === 'subscription' && nextUrl.length > 0) {
         await manager.updateSubscriptionUrl(target.id, nextUrl);
       }
-      this.userErrorText = '';
+      this.profileErrorText = '';
       this.editSheetError = '';
       this.showEditProfileSheet = false;
       this.profileStatusMessage = '配置已更新';
       await this.refreshProfile();
     } catch (error) {
-      this.show('message', this.formatActionError('Edit failed', error as Object));
-      this.editSheetError = this.userErrorText.length > 0 ? this.userErrorText : '保存失败';
+      this.show('message', this.formatActionLog('Edit failed', error as Object));
+      this.editSheetError = this.describeActionError(error as Object);
     }
   }
 
@@ -1950,6 +1962,18 @@ struct Index {
     if (this.profileBusy) {
       return;
     }
+    const trimmedUrl = this.subUrl.trim();
+    if (trimmedUrl.length === 0) {
+      this.addSheetError = '请输入 https:// 订阅链接';
+      return;
+    }
+    try {
+      subscriptionHost(trimmedUrl);
+    } catch (_error) {
+      this.addSheetError = describeUserError('invalid_url');
+      return;
+    }
+    this.addSheetError = '';
     this.confirmDisconnectAndRun(
       '断开连接并添加？',
       '添加新订阅需要先断开当前 VPN 连接，是否继续？',
@@ -1962,12 +1986,13 @@ struct Index {
   }
 
   private async executeAddSubscriptionFromSheet(): Promise<void> {
-    await this.addSubscription();
-    if (this.userErrorText.length > 0) {
-      this.addSheetError = this.userErrorText;
+    const errMsg = await this.addSubscription();
+    if (errMsg.length > 0) {
+      this.addSheetError = errMsg;
     } else {
       this.addSheetError = '';
       this.showAddProfileSheet = false;
+      this.showToast('订阅已添加');
     }
   }
 
@@ -2004,10 +2029,6 @@ struct Index {
       },
       onSubmitSubscription: (): void => {
         this.submitAddSubscriptionFromSheet().catch(() => {});
-      },
-      onImportLocal: (): void => {
-        this.showAddProfileSheet = false;
-        this.runProfile(() => this.importProfile());
       },
       onError: (msg: string): void => {
         this.addSheetError = msg;
@@ -2350,7 +2371,6 @@ struct Index {
             bridgeAbiVersion: this.coreDescriptor.bridgeAbiVersion,
             nodesBusy: this.nodesBusy,
             probingGroupId: this.probingGroupId,
-            nodesStatusText: this.nodesStatusText,
             nodeLayout: this.nodeLayout,
             nodeSortMode: this.nodeSortMode,
             nodeLatencyMap: this.nodeLatencyMap,
@@ -2358,6 +2378,9 @@ struct Index {
             onOpenAddProfile: (): void => {
               this.addSheetError = '';
               this.showAddProfileSheet = true;
+            },
+            onImportLocal: (): void => {
+              this.runProfile(() => this.importProfile());
             },
             onOpenSortSheet: (): void => {
               this.showNodeSortSheet = true;
@@ -2388,11 +2411,14 @@ struct Index {
             sessionActive: this.isVpnSessionActive(),
             profileBusy: this.profileBusy,
             refreshingProfileId: this.refreshingProfileId,
-            userErrorText: this.userErrorText,
+            userErrorText: this.profileErrorText,
             statusMessage: this.profileStatusMessage,
             onOpenAddProfile: (): void => {
               this.addSheetError = '';
               this.showAddProfileSheet = true;
+            },
+            onImportLocal: (): void => {
+              this.runProfile(() => this.importProfile());
             },
             onRefreshAll: (): void => {
               this.refreshAllSubscriptions();
@@ -2426,7 +2452,9 @@ struct Index {
               this.showDnsSheet = true;
             },
             onOpenProbeUrlSheet: (): void => {
-              this.probeDraftUrl = this.nodeProbeUrl;
+              const isPreset = this.nodeProbeUrl === 'https://www.gstatic.com/generate_204' ||
+                this.nodeProbeUrl === 'https://cp.cloudflare.com/generate_204';
+              this.probeDraftUrl = isPreset ? '' : this.nodeProbeUrl;
               this.probeSheetError = '';
               this.showProbeUrlSheet = true;
             },
@@ -2460,7 +2488,7 @@ struct Index {
       Column()
         .height(0)
         .bindSheet($$this.showAddProfileSheet, this.buildAddProfileSheet(), {
-          title: { title: '添加配置' },
+          title: { title: '添加订阅' },
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,

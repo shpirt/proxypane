@@ -21,7 +21,6 @@ export struct NodesTab {
   @Prop bridgeAbiVersion: string = '';
   @Prop nodesBusy: boolean = false;
   @Prop probingGroupId: string = '';
-  @Prop nodesStatusText: string = '';
   @Prop nodeLayout: NodeLayoutMode = 'grid';
   @Prop nodeSortMode: NodeSortMode = 'default';
   @Prop nodeLatencyMap: Record<string, StructuredLatency> = {};
@@ -31,6 +30,7 @@ export struct NodesTab {
   @State private searchQuery: string = '';
 
   onOpenAddProfile: () => void = (): void => {};
+  onImportLocal: () => void = (): void => {};
   onOpenSortSheet: () => void = (): void => {};
   onToggleGroup: (groupId: string) => void = (): void => {};
   onToggleAllGroups: () => void = (): void => {};
@@ -369,18 +369,35 @@ export struct NodesTab {
               .lineHeight(20)
               .margin({ bottom: 8 })
 
-            Button('添加配置')
-              .id('nodes-empty-add-btn')
-              .width(180)
-              .height(ThemeSpacing.touchMinHeight)
-              .borderRadius(ThemeRadius.pill)
-              .fontSize(ThemeFont.button)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(ThemeColors.onAccent)
-              .backgroundColor(ThemeColors.accentFill)
-              .onClick((): void => {
-                this.onOpenAddProfile();
-              })
+            Column({ space: 10 }) {
+              Button('添加订阅链接')
+                .id('nodes-empty-add-btn')
+                .width('100%')
+                .height(ThemeSpacing.touchMinHeight)
+                .borderRadius(ThemeRadius.pill)
+                .fontSize(ThemeFont.button)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeColors.onAccent)
+                .backgroundColor(ThemeColors.accentFill)
+                .onClick((): void => {
+                  this.onOpenAddProfile();
+                })
+
+              Button('从本地文件导入')
+                .id('nodes-empty-import-btn')
+                .width('100%')
+                .height(ThemeSpacing.touchMinHeight)
+                .borderRadius(ThemeRadius.pill)
+                .fontSize(ThemeFont.button)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeColors.accentText)
+                .backgroundColor(ThemeColors.bgSub)
+                .onClick((): void => {
+                  this.onImportLocal();
+                })
+            }
+            .width('100%')
+            .constraintSize({ maxWidth: 240 })
           }
           .width('100%')
           .padding({ top: 36, bottom: 36, left: 22, right: 22 })
@@ -469,15 +486,6 @@ export struct NodesTab {
           .margin({ left: 16, right: 16, bottom: 8 })
           .backgroundColor(ThemeColors.bgCard)
           .borderRadius(ThemeRadius.pill)
-        }
-
-        if (this.nodesStatusText.length > 0) {
-          Text(this.nodesStatusText)
-            .id('nodes-status-text')
-            .fontSize(ThemeFont.caption)
-            .fontColor(ThemeColors.textMuted)
-            .padding({ left: 20, right: 20, bottom: 6 })
-            .width('100%')
         }
 
         List({ space: ThemeSpacing.cardGap }) {
@@ -659,7 +667,7 @@ export struct NodesTab {
               .borderRadius(ThemeRadius.card)
             }
           }, (group: NodeGroup): string =>
-            `${group.id}:${group.selected}:${group.members.length}:${this.isGroupExpanded(group.id)}:${this.nodeLayout}:${this.nodeSortMode}:${this.searchQuery}:${this.probingGroupId}:${this.isConnected}:${this.nodesBusy}:${this.nodesStatusText}`)
+            `${group.id}:${group.selected}:${group.members.length}:${this.isGroupExpanded(group.id)}:${this.nodeLayout}:${this.nodeSortMode}:${this.searchQuery}:${this.probingGroupId}:${this.isConnected}:${this.nodesBusy}`)
         }
         .layoutWeight(1)
         .width('100%')

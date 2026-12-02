@@ -293,9 +293,7 @@ export struct HomeTab {
       .enabled(!disabled)
       .onClick((): void => {
         if (this.routingMode !== mode) {
-          this.getUIContext().animateTo({ duration: 160, curve: Curve.EaseOut }, (): void => {
-            this.onSetRoutingMode(mode);
-          });
+          this.onSetRoutingMode(mode);
         }
       })
   }

@@ -14,6 +14,7 @@ export struct ProfilesTab {
   @Prop statusMessage: string = '';
 
   onOpenAddProfile: () => void = (): void => {};
+  onImportLocal: () => void = (): void => {};
   onRefreshAll: () => void = (): void => {};
   onSelectProfile: (id: string) => void = (): void => {};
   onRefreshProfile: (id: string) => void = (): void => {};
@@ -80,6 +81,23 @@ export struct ProfilesTab {
     return ThemeColors.statusWarn;
   }
 
+  @Builder
+  private buildAddMenu() {
+    Menu() {
+      MenuItem({ content: '添加订阅链接' })
+        .id('add-menu-subscription')
+        .onClick((): void => {
+          this.onOpenAddProfile();
+        })
+
+      MenuItem({ content: '从本地文件导入 (.json)' })
+        .id('add-menu-local')
+        .onClick((): void => {
+          this.onImportLocal();
+        })
+    }
+  }
+
   build() {
     Column() {
       Row() {
@@ -136,9 +154,7 @@ export struct ProfilesTab {
           .justifyContent(FlexAlign.Center)
           .enabled(!this.profileBusy)
           .accessibilityText('添加配置')
-          .onClick((): void => {
-            this.onOpenAddProfile();
-          })
+          .bindMenu(this.buildAddMenu())
         }
       }
       .width('100%')
@@ -173,18 +189,35 @@ export struct ProfilesTab {
               .lineHeight(20)
               .margin({ bottom: 8 })
 
-            Button('添加配置')
-              .id('profiles-empty-add-btn')
-              .width(180)
-              .height(ThemeSpacing.touchMinHeight)
-              .borderRadius(ThemeRadius.pill)
-              .fontSize(ThemeFont.button)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(ThemeColors.onAccent)
-              .backgroundColor(ThemeColors.accentFill)
-              .onClick((): void => {
-                this.onOpenAddProfile();
-              })
+            Column({ space: 10 }) {
+              Button('添加订阅链接')
+                .id('profiles-empty-add-btn')
+                .width('100%')
+                .height(ThemeSpacing.touchMinHeight)
+                .borderRadius(ThemeRadius.pill)
+                .fontSize(ThemeFont.button)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeColors.onAccent)
+                .backgroundColor(ThemeColors.accentFill)
+                .onClick((): void => {
+                  this.onOpenAddProfile();
+                })
+
+              Button('从本地文件导入')
+                .id('profiles-empty-import-btn')
+                .width('100%')
+                .height(ThemeSpacing.touchMinHeight)
+                .borderRadius(ThemeRadius.pill)
+                .fontSize(ThemeFont.button)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeColors.accentText)
+                .backgroundColor(ThemeColors.bgSub)
+                .onClick((): void => {
+                  this.onImportLocal();
+                })
+            }
+            .width('100%')
+            .constraintSize({ maxWidth: 240 })
           }
           .width('100%')
           .padding({ top: 36, bottom: 36, left: 22, right: 22 })

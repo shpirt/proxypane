@@ -24,9 +24,21 @@ export struct ProbeUrlSheet {
   @Prop currentUrl: string = '';
   @Prop draftUrl: string = '';
   @Prop errorText: string = '';
+  @State private customExpanded: boolean = false;
   onDraftChange: (value: string) => void = (): void => {};
   onPickPreset: (url: string) => void = (): void => {};
   onSave: () => void = (): void => {};
+
+  private isCustomCurrent(): boolean {
+    if (this.currentUrl.length === 0) {
+      return false;
+    }
+    return !PROBE_PRESETS.some((p: ProbePreset): boolean => p.url === this.currentUrl);
+  }
+
+  aboutToAppear(): void {
+    this.customExpanded = this.isCustomCurrent();
+  }
 
   build() {
     Column({ space: 14 }) {
@@ -53,7 +65,8 @@ export struct ProbeUrlSheet {
             Column({ space: 2 }) {
               Text(preset.label)
                 .fontSize(ThemeFont.rowLabel)
-                .fontWeight(this.currentUrl === preset.url ? FontWeight.Medium : FontWeight.Regular)
+                .fontWeight(!this.customExpanded && this.currentUrl === preset.url ?
+                  FontWeight.Medium : FontWeight.Regular)
                 .fontColor(ThemeColors.textPrimary)
               Text(preset.url)
                 .fontSize(ThemeFont.caption)
@@ -64,7 +77,7 @@ export struct ProbeUrlSheet {
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)
 
-            if (this.currentUrl === preset.url) {
+            if (!this.customExpanded && this.currentUrl === preset.url) {
               SymbolGlyph($r('sys.symbol.checkmark'))
                 .fontSize(18)
                 .fontColor([ThemeColors.accentText])
@@ -75,48 +88,84 @@ export struct ProbeUrlSheet {
           .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
           .padding({ left: 16, right: 16, top: 10, bottom: 10 })
           .onClick((): void => {
+            this.customExpanded = false;
             this.onPickPreset(preset.url);
           })
-        }, (preset: ProbePreset): string => `${preset.url}:${this.currentUrl === preset.url}`)
+        }, (preset: ProbePreset): string => `${preset.url}:${!this.customExpanded && this.currentUrl === preset.url}`)
+
+        Divider()
+          .strokeWidth('1px')
+          .color(ThemeColors.divider)
+          .margin({ left: 16 })
+
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text('自定义')
+              .fontSize(ThemeFont.rowLabel)
+              .fontWeight(this.customExpanded || this.isCustomCurrent() ?
+                FontWeight.Medium : FontWeight.Regular)
+              .fontColor(ThemeColors.textPrimary)
+            Text(this.isCustomCurrent() ? this.currentUrl : '输入自定义 HTTPS 测速地址')
+              .fontSize(ThemeFont.caption)
+              .fontColor(ThemeColors.textMuted)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+
+          if (this.customExpanded || this.isCustomCurrent()) {
+            SymbolGlyph($r('sys.symbol.checkmark'))
+              .fontSize(18)
+              .fontColor([ThemeColors.accentText])
+          }
+        }
+        .id('probe-custom-row-btn')
+        .width('100%')
+        .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
+        .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+        .onClick((): void => {
+          this.customExpanded = true;
+          const isPresetDraft = PROBE_PRESETS.some((p: ProbePreset): boolean => p.url === this.draftUrl);
+          if (isPresetDraft) {
+            this.onDraftChange('');
+          }
+        })
       }
       .width('100%')
       .backgroundColor(ThemeColors.bgCard)
       .borderRadius(ThemeRadius.card)
 
-      Column({ space: 6 }) {
-        Text('自定义测速地址 (HTTPS)')
-          .fontSize(ThemeFont.caption)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(ThemeColors.textMuted)
-          .width('100%')
+      if (this.customExpanded) {
+        Column({ space: 12 }) {
+          TextInput({ placeholder: 'https://example.com/generate_204', text: this.draftUrl })
+            .id('probe-url-input')
+            .width('100%')
+            .height(ThemeSpacing.touchMinHeight)
+            .backgroundColor(ThemeColors.bgCard)
+            .fontColor(ThemeColors.textPrimary)
+            .placeholderColor(ThemeColors.textMuted)
+            .borderRadius(ThemeRadius.control)
+            .padding({ left: 16, right: 16 })
+            .onChange((value: string): void => {
+              this.onDraftChange(value);
+            })
 
-        TextInput({ placeholder: 'https://...', text: this.draftUrl })
-          .id('probe-url-input')
-          .width('100%')
-          .height(ThemeSpacing.touchMinHeight)
-          .backgroundColor(ThemeColors.bgCard)
-          .fontColor(ThemeColors.textPrimary)
-          .placeholderColor(ThemeColors.textMuted)
-          .borderRadius(ThemeRadius.pill)
-          .padding({ left: 16, right: 16 })
-          .onChange((value: string): void => {
-            this.onDraftChange(value);
-          })
-      }
-      .width('100%')
-
-      Button('保存')
-        .id('probe-url-save-btn')
+          Button('保存')
+            .id('probe-url-save-btn')
+            .width('100%')
+            .height(ThemeSpacing.touchMinHeight)
+            .borderRadius(ThemeRadius.pill)
+            .fontSize(ThemeFont.button)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(ThemeColors.onAccent)
+            .backgroundColor(ThemeColors.accentFill)
+            .onClick((): void => {
+              this.onSave();
+            })
+        }
         .width('100%')
-        .height(ThemeSpacing.touchMinHeight)
-        .borderRadius(ThemeRadius.pill)
-        .fontSize(ThemeFont.button)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(ThemeColors.onAccent)
-        .backgroundColor(ThemeColors.accentFill)
-        .onClick((): void => {
-          this.onSave();
-        })
+      }
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 4, bottom: 20 })

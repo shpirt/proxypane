@@ -90,12 +90,22 @@ export struct LogsPage {
 
           Column() {
             if (this.hasLogLines) {
-              Text(this.logsText)
-                .id('logs-text')
-                .fontSize(ThemeFont.caption)
-                .fontColor(ThemeColors.textPrimary)
-                .lineHeight(18)
-                .width('100%')
+              Scroll() {
+                Text(this.logsText)
+                  .id('logs-text')
+                  .fontSize(ThemeFont.caption)
+                  .fontColor(ThemeColors.textPrimary)
+                  .lineHeight(18)
+                  .width('100%')
+              }
+              .align(Alignment.TopStart)
+              .width('100%')
+              .constraintSize({ minHeight: 120, maxHeight: 280 })
+              .scrollBar(BarState.Auto)
+              .nestedScroll({
+                scrollForward: NestedScrollMode.SELF_FIRST,
+                scrollBackward: NestedScrollMode.SELF_FIRST
+              })
             } else if (!this.canPullLogs) {
               Text('连接开启后将在此显示运行日志')
                 .id('logs-text')
