@@ -35,85 +35,97 @@ export struct EditProfileSheet {
           .width('100%')
       }
 
-      Column({ space: 6 }) {
-        Text('配置名称')
-          .fontSize(ThemeFont.caption)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(ThemeColors.textMuted)
-          .width('100%')
-
-        TextInput({ placeholder: '配置名称', text: this.draftName })
-          .id('edit-prof-name-input')
-          .width('100%')
-          .height(ThemeSpacing.touchMinHeight)
-          .maxLength(64)
-          .backgroundColor(ThemeColors.bgCard)
-          .fontColor(ThemeColors.textPrimary)
-          .placeholderColor(ThemeColors.textMuted)
-          .borderRadius(ThemeRadius.pill)
-          .padding({ left: 16, right: 16 })
-          .onChange((value: string): void => {
-            this.onNameChange(value);
-          })
-      }
-      .width('100%')
-
-      if (this.profile?.source === 'subscription') {
-        Column({ space: 6 }) {
-          Text(this.profile.status === 'url_unreadable' ? '新订阅链接（必填）' : '新订阅链接（选填）')
+      Column() {
+        Column({ space: 8 }) {
+          Text('配置名称')
             .fontSize(ThemeFont.caption)
             .fontWeight(FontWeight.Medium)
             .fontColor(ThemeColors.textMuted)
             .width('100%')
 
-          Row({ space: 8 }) {
-            TextInput({ placeholder: this.urlPlaceholder(), text: this.draftUrl })
-              .id('edit-prof-url-input')
-              .layoutWeight(1)
-              .height(ThemeSpacing.touchMinHeight)
-              .backgroundColor(ThemeColors.bgCard)
-              .fontColor(ThemeColors.textPrimary)
-              .placeholderColor(ThemeColors.textMuted)
-              .borderRadius(ThemeRadius.pill)
-              .padding({ left: 16, right: 16 })
-              .onChange((value: string): void => {
-                this.onUrlChange(value);
-              })
-
-            PasteButton({
-              icon: PasteIconStyle.LINES,
-              text: PasteDescription.PASTE,
-              buttonType: ButtonType.Capsule
+          TextInput({ placeholder: '配置名称', text: this.draftName })
+            .id('edit-prof-name-input')
+            .width('100%')
+            .height(ThemeSpacing.touchMinHeight)
+            .maxLength(64)
+            .backgroundColor(ThemeColors.bgSub)
+            .fontColor(ThemeColors.textPrimary)
+            .placeholderColor(ThemeColors.textMuted)
+            .borderRadius(ThemeRadius.control)
+            .padding({ left: 14, right: 14 })
+            .onChange((value: string): void => {
+              this.onNameChange(value);
             })
-              .id('edit-prof-paste-btn')
-              .height(ThemeSpacing.touchMinHeight)
-              .backgroundColor(ThemeColors.accentFill)
-              .fontColor(ThemeColors.onAccent)
-              .iconColor(ThemeColors.onAccent)
-              .enabled(!this.busy)
-              .onClick((_event: ClickEvent, result: PasteButtonOnClickResult): void => {
-                if (result === PasteButtonOnClickResult.SUCCESS) {
-                  pasteboard.getSystemPasteboard().getData().then((data: pasteboard.PasteData): void => {
-                    const text = data.getPrimaryText().trim();
-                    if (text.length > 0) {
-                      this.onUrlChange(text);
-                      this.onError('');
-                    } else {
-                      this.onError('剪贴板中没有文本内容');
-                    }
-                  }).catch((): void => {
-                    this.onError('未能读取剪贴板，请长按输入框手动粘贴');
-                  });
-                } else {
-                  this.onError('未能读取剪贴板，请长按输入框手动粘贴');
-                }
-              })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
         }
         .width('100%')
+        .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+
+        if (this.profile?.source === 'subscription') {
+          Divider()
+            .strokeWidth('1px')
+            .color(ThemeColors.divider)
+            .margin({ left: 16 })
+
+          Column({ space: 8 }) {
+            Text(this.profile.status === 'url_unreadable' ? '新订阅链接（必填）' : '新订阅链接（选填）')
+              .fontSize(ThemeFont.caption)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeColors.textMuted)
+              .width('100%')
+
+            Row({ space: 8 }) {
+              TextInput({ placeholder: this.urlPlaceholder(), text: this.draftUrl })
+                .id('edit-prof-url-input')
+                .layoutWeight(1)
+                .height(ThemeSpacing.touchMinHeight)
+                .backgroundColor(ThemeColors.bgSub)
+                .fontColor(ThemeColors.textPrimary)
+                .placeholderColor(ThemeColors.textMuted)
+                .borderRadius(ThemeRadius.control)
+                .padding({ left: 14, right: 14 })
+                .onChange((value: string): void => {
+                  this.onUrlChange(value);
+                })
+
+              PasteButton({
+                icon: PasteIconStyle.LINES,
+                text: PasteDescription.PASTE,
+                buttonType: ButtonType.Capsule
+              })
+                .id('edit-prof-paste-btn')
+                .height(ThemeSpacing.touchMinHeight)
+                .backgroundColor(ThemeColors.tileSelectedBg)
+                .fontColor(ThemeColors.accentText)
+                .iconColor(ThemeColors.accentText)
+                .enabled(!this.busy)
+                .onClick((_event: ClickEvent, result: PasteButtonOnClickResult): void => {
+                  if (result === PasteButtonOnClickResult.SUCCESS) {
+                    pasteboard.getSystemPasteboard().getData().then((data: pasteboard.PasteData): void => {
+                      const text = data.getPrimaryText().trim();
+                      if (text.length > 0) {
+                        this.onUrlChange(text);
+                        this.onError('');
+                      } else {
+                        this.onError('剪贴板中没有文本内容');
+                      }
+                    }).catch((): void => {
+                      this.onError('未能读取剪贴板，请长按输入框手动粘贴');
+                    });
+                  } else {
+                    this.onError('未能读取剪贴板，请长按输入框手动粘贴');
+                  }
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+        }
       }
+      .width('100%')
+      .backgroundColor(ThemeColors.bgCard)
+      .borderRadius(ThemeRadius.card)
 
       Button(this.busy ? '正在保存…' : '保存')
         .id('edit-prof-save-btn')

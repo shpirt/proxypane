@@ -21,7 +21,6 @@ export struct NodesTab {
   @Prop bridgeAbiVersion: string = '';
   @Prop nodesBusy: boolean = false;
   @Prop probingGroupId: string = '';
-  @Prop nodesStatusText: string = '';
   @Prop nodeLayout: NodeLayoutMode = 'grid';
   @Prop nodeSortMode: NodeSortMode = 'default';
   @Prop nodeLatencyMap: Record<string, StructuredLatency> = {};
@@ -471,15 +470,6 @@ export struct NodesTab {
           .borderRadius(ThemeRadius.pill)
         }
 
-        if (this.nodesStatusText.length > 0) {
-          Text(this.nodesStatusText)
-            .id('nodes-status-text')
-            .fontSize(ThemeFont.caption)
-            .fontColor(ThemeColors.textMuted)
-            .padding({ left: 20, right: 20, bottom: 6 })
-            .width('100%')
-        }
-
         List({ space: ThemeSpacing.cardGap }) {
           ForEach(this.groups, (group: NodeGroup, gIdx: number): void => {
             ListItem() {
@@ -659,7 +649,7 @@ export struct NodesTab {
               .borderRadius(ThemeRadius.card)
             }
           }, (group: NodeGroup): string =>
-            `${group.id}:${group.selected}:${group.members.length}:${this.isGroupExpanded(group.id)}:${this.nodeLayout}:${this.nodeSortMode}:${this.searchQuery}:${this.probingGroupId}:${this.isConnected}:${this.nodesBusy}:${this.nodesStatusText}`)
+            `${group.id}:${group.selected}:${group.members.length}:${this.isGroupExpanded(group.id)}:${this.nodeLayout}:${this.nodeSortMode}:${this.searchQuery}:${this.probingGroupId}:${this.isConnected}:${this.nodesBusy}`)
         }
         .layoutWeight(1)
         .width('100%')
