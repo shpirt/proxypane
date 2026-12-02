@@ -1,9 +1,11 @@
 import { common, ConfigurationConstant, Want } from '@kit.AbilityKit';
+import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { vpnExtension } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import bridge from 'libproxypane.so';
 import {
   buildDiagnosticReport, ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, describeUserError,
@@ -105,6 +107,7 @@ function profileName(uri: string): string {
 struct Index {
   private readonly coreDescriptor: CoreDescriptor = loadCoreDescriptor();
   private readonly navPathStack: NavPathStack = new NavPathStack();
+  private readonly tabsController: HdsTabsController = new HdsTabsController();
   @State currentTab: number = 0;
   @State profileText: string = '当前配置：正在加载';
   @State serviceText: string = '服务状态：未连接';
@@ -671,6 +674,11 @@ struct Index {
     }
   }
 
+  private switchTab(index: number): void {
+    this.currentTab = index;
+    this.tabsController.changeIndex(index);
+  }
+
   private onTabChanged(index: number): void {
     this.currentTab = index;
     if (index !== 1) {
@@ -897,21 +905,20 @@ struct Index {
     });
   }
 
-  @Builder
-  private buildTabBarItem(index: number, label: string, icon: Resource, activeIcon: Resource) {
-    Column({ space: 3 }) {
-      SymbolGlyph(this.currentTab === index ? activeIcon : icon)
+  private buildBottomTabStyle(label: string, icon: Resource, activeIcon: Resource): BottomTabBarStyle {
+    const symbol: TabBarSymbol = {
+      normal: new SymbolGlyphModifier(icon)
         .fontSize(22)
-        .fontColor([this.currentTab === index ? ThemeColors.accentText : ThemeColors.textMuted])
-      Text(label)
-        .fontSize(ThemeFont.tabLabel)
-        .fontWeight(this.currentTab === index ? FontWeight.Medium : FontWeight.Regular)
-        .fontColor(this.currentTab === index ? ThemeColors.accentText : ThemeColors.textMuted)
-    }
-    .width('100%')
-    .height('100%')
-    .justifyContent(FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
+        .fontColor([ThemeColors.textMuted]),
+      selected: new SymbolGlyphModifier(activeIcon)
+        .fontSize(22)
+        .fontColor([ThemeColors.accentText])
+    };
+    return BottomTabBarStyle.of(symbol, label)
+      .labelStyle({
+        selectedColor: ThemeColors.accentText,
+        unselectedColor: ThemeColors.textMuted
+      });
   }
 
   @Builder
@@ -953,7 +960,7 @@ struct Index {
       },
       onManageProfiles: (): void => {
         this.showSwitchProfileSheet = false;
-        this.currentTab = 2;
+        this.switchTab(2);
       }
     })
   }
@@ -1189,7 +1196,7 @@ struct Index {
   build() {
     Navigation(this.navPathStack) {
       Column() {
-        Tabs({ barPosition: BarPosition.End, index: this.currentTab }) {
+        HdsTabs({ controller: this.tabsController }) {
         TabContent() {
           HomeTab({
             profiles: this.profiles,
@@ -1234,10 +1241,10 @@ struct Index {
               this.openSubPage('logs');
             },
             onOpenNodes: (): void => {
-              this.currentTab = 1;
+              this.switchTab(1);
             },
             onOpenProfiles: (): void => {
-              this.currentTab = 2;
+              this.switchTab(2);
             },
             onOpenAddProfile: (): void => {
               this.addSheetError = '';
@@ -1261,7 +1268,7 @@ struct Index {
             }
           })
         }
-        .tabBar(this.buildTabBarItem(0, '首页', $r('sys.symbol.house'), $r('sys.symbol.house_fill')))
+        .tabBar(this.buildBottomTabStyle('首页', $r('sys.symbol.house'), $r('sys.symbol.house_fill')))
 
         TabContent() {
           NodesTab({
@@ -1305,7 +1312,7 @@ struct Index {
             }
           })
         }
-        .tabBar(this.buildTabBarItem(1, '节点', $r('sys.symbol.worldclock'), $r('sys.symbol.worldclock_fill')))
+        .tabBar(this.buildBottomTabStyle('节点', $r('sys.symbol.worldclock'), $r('sys.symbol.worldclock_fill')))
 
         TabContent() {
           ProfilesTab({
@@ -1341,7 +1348,7 @@ struct Index {
             }
           })
         }
-        .tabBar(this.buildTabBarItem(2, '配置', $r('sys.symbol.doc_text'), $r('sys.symbol.doc_text_fill')))
+        .tabBar(this.buildBottomTabStyle('配置', $r('sys.symbol.doc_text'), $r('sys.symbol.doc_text_fill')))
 
         TabContent() {
           SettingsTab({
@@ -1377,12 +1384,22 @@ struct Index {
             }
           })
         }
-        .tabBar(this.buildTabBarItem(3, '设置', $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill')))
+        .tabBar(this.buildBottomTabStyle('设置', $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill')))
       }
-      .barMode(BarMode.Fixed)
-      .barHeight(56)
-      .barBackgroundColor(ThemeColors.tabbarBg)
-      .divider({ strokeWidth: '1px', color: ThemeColors.divider })
+      .barPosition(BarPosition.End)
+      .vertical(false)
+      .barOverlap(true)
+      .animationDuration(0)
+      .barFloatingStyle({
+        barBottomMargin: 16,
+        systemMaterialEffect: {
+          materialType: hdsMaterial.MaterialType.IMMERSIVE,
+          materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
+        }
+      })
+      .onSelected((index: number): void => {
+        this.currentTab = index;
+      })
       .onChange((index: number): void => {
         this.onTabChanged(index);
       })
