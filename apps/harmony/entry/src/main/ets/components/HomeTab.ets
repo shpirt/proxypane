@@ -374,7 +374,7 @@ export struct HomeTab {
           }
           .width('100%')
           .constraintSize({ minHeight: '100%' })
-          .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+          .padding({ left: 16, right: 16, top: 4, bottom: 92 })
           .justifyContent(FlexAlign.Center)
         }
         .layoutWeight(1)
@@ -698,7 +698,7 @@ export struct HomeTab {
             }
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+          .padding({ left: 16, right: 16, top: 4, bottom: 92 })
         }
         .layoutWeight(1)
         .width('100%')

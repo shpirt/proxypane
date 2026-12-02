@@ -216,7 +216,7 @@ export struct SettingsTab {
           .borderRadius(ThemeRadius.card)
         }
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 24 })
+        .padding({ left: 16, right: 16, bottom: 92 })
       }
       .align(Alignment.Top)
       .layoutWeight(1)
