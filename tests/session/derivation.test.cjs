@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const { load } = require('./resolve.cjs');
 const contract = require('@proxypane/contract');
 const {
-  analyzeSingBoxRouting, deriveSingBox, DerivationError, MAX_CONFIG_BYTES, checkProfile
+  analyzeProfileGroups, analyzeSingBoxGroups, analyzeSingBoxRouting, deriveSingBox, DerivationError,
+  MAX_CONFIG_BYTES, checkProfile
 } = require('@proxypane/vpn');
 const { ProfilePreparation } = load('ProfilePreparation.js');
 const { toVpnConfig } = load('HarmonyVpnConfig.js');
@@ -225,7 +226,7 @@ async function main() {
     // Multi-byte text counts in UTF-8 bytes, as the native bridge does.
     refused(body(profile({ padding: '中'.repeat(Math.ceil(MAX_CONFIG_BYTES / 3)) })), 'too_large:profile'); // rejects: frame limits counted in UTF-16 units
   }
-  assert.deepEqual(checkProfile(body(profile())), { ok: true, code: '', notes: [] });
+  assert.deepEqual(checkProfile(body(profile())), { ok: true, code: '', notes: [], nodeCount: 1, appScope: 'all', appCount: 0 });
   assert.deepEqual(checkProfile('{}'), { ok: false, code: 'missing:dns.servers', notes: [] });
 
   // checkTunnelPlan guards the platform adapter against plans without both defaults.
@@ -358,6 +359,13 @@ async function main() {
   }
   {
     const f = preparationFixture();
+    f.tunnel.open = async () => { throw new Error('vpn_conflict'); };
+    const prepared = await f.preparation.prepare(ref, live);
+    await assert.rejects(prepared.tunnel.open(), /vpn_conflict/);
+    assert.equal(f.preparation.failureReason(), 'vpn_conflict'); // rejects: vpn_conflict collapsed into tunnel_open_failed
+  }
+  {
+    const f = preparationFixture();
     f.binding.sessionStart = () => Promise.reject(new Error('core'));
     const prepared = await f.preparation.prepare(ref, live);
     await assert.rejects(prepared.core.start(5, live, { protect: async () => {} }), /core/);
@@ -451,13 +459,19 @@ async function main() {
     assert.equal(globalBlockRule.clash_mode, undefined); // rejects: direct mode drops safety deny rules
     const scopedCnRule = globalCfg.route.rules.find(r => Array.isArray(r.domain) && r.domain[0] === 'cn.example');
     assert.equal(scopedCnRule.clash_mode, 'rule');
-    assert.ok(globalCfg.route.rules.some(r => r.clash_mode === 'global' && r.outbound === 'proxy'));
+    assert.equal(globalRes.globalSelectorTag, '__pp_global__');
+    assert.ok(globalCfg.route.rules.some(r => r.clash_mode === 'global' && r.outbound === '__pp_global__'));
+    const globalSelector = globalCfg.outbounds.find(o => o.tag === '__pp_global__');
+    assert.ok(globalSelector && globalSelector.type === 'selector' && globalSelector.default === 'proxy');
+    assert.deepEqual(globalSelector.outbounds, ['proxy', 'backup']);
     assert.ok(globalCfg.route.rules.some(r => r.clash_mode === 'direct' && r.outbound === 'direct'));
 
-    // Explicit globalOutbound selects backup in clash_mode=global catch-all rule.
+    // Explicit globalOutbound selects backup in __pp_global__ selector default for hot-switching.
     const backupRes = deriveSingBox(multiRuleProfile, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' });
     const backupCfg = JSON.parse(backupRes.config);
-    assert.ok(backupCfg.route.rules.some(r => r.clash_mode === 'global' && r.outbound === 'backup'));
+    const backupSelector = backupCfg.outbounds.find(o => o.tag === '__pp_global__');
+    assert.ok(backupSelector && backupSelector.default === 'backup');
+    assert.ok(backupCfg.route.rules.some(r => r.clash_mode === 'global' && r.outbound === '__pp_global__'));
     assert.equal(backupCfg.dns.strategy, 'prefer_ipv4');
 
     // Invalid/non-proxy globalOutbound refused.
@@ -572,6 +586,52 @@ async function main() {
     await f.preparation.prepare(ref, live, { routingMode: 'direct', dnsStrategy: 'ipv6_only', globalOutbound: '' });
     assert.ok(f.preparation.notes().includes('policy:routing_mode=direct')); // rejects: preparation drops session policy
     assert.ok(f.preparation.notes().includes('policy:dns_strategy=ipv6_only'));
+    assert.equal(f.preparation.globalSelectorTag(), '__pp_global__');
+
+    // Collision-safe __pp_global___1 when user profile already defines __pp_global__.
+    const collisionProfile = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [
+        { type: 'selector', tag: '__pp_global__', outbounds: ['proxy', 'backup'] },
+        outbound,
+        { type: 'vless', tag: 'backup', server: '192.0.2.11', server_port: 443, uuid: 'placeholder-2' },
+        { type: 'direct', tag: 'direct' }
+      ],
+      route: { final: '__pp_global__' }
+    });
+    const colCaps = analyzeSingBoxRouting(collisionProfile);
+    assert.equal(colCaps.globalSelectorTag, '__pp_global___1');
+    const colDerived = deriveSingBox(collisionProfile, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' });
+    assert.equal(colDerived.globalSelectorTag, '__pp_global___1');
+    const colCfg = JSON.parse(colDerived.config);
+    assert.ok(colCfg.route.rules.some(r => r.clash_mode === 'global' && r.outbound === '__pp_global___1'));
+
+    // Explicit clash_mode rules yield empty globalSelectorTag (falls back to PolicySwitch).
+    const explicitCaps = analyzeSingBoxRouting(explicitClashProfile);
+    assert.equal(explicitCaps.globalSelectorTag, '');
+
+    // Offline group extraction & checkProfile summary metadata.
+    const groupedProfile = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      inbounds: [{ type: 'tun', include_package: ['com.example.a', 'com.example.b'] }],
+      outbounds: [
+        { type: 'selector', tag: 'Select', outbounds: ['Auto', 'proxy', 'direct'], default: 'proxy' },
+        { type: 'urltest', tag: 'Auto', outbounds: ['proxy'] },
+        outbound,
+        { type: 'direct', tag: 'direct' }
+      ]
+    });
+    const offlineGroups = analyzeProfileGroups(groupedProfile);
+    assert.equal(offlineGroups.length, 2);
+    assert.equal(offlineGroups[0].selectable, true);
+    assert.equal(offlineGroups[0].selected, 'proxy');
+    assert.equal(offlineGroups[1].selectable, false);
+    assert.deepEqual(analyzeSingBoxGroups('not-json'), []);
+    const summaryCheck = checkProfile(groupedProfile);
+    assert.equal(summaryCheck.ok, true);
+    assert.equal(summaryCheck.nodeCount, 1);
+    assert.equal(summaryCheck.appScope, 'only');
+    assert.equal(summaryCheck.appCount, 2);
   }
   console.log('PASS: profile derivation, platform mapping and preparation with fakes; core start NOT RUN here');
 }

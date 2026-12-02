@@ -216,6 +216,7 @@ async function main() {
   const unknown = contract.describeUserError('secret-token-xyz-123');
   assert.ok(unknown.length > 0 && !unknown.includes('secret-token-xyz-123')); // rejects: user error echoes raw unknown code
   for (const code of [
+    'vpn_conflict', 'auth_denied',
     'not_running', 'group_not_found', 'group_not_selectable', 'node_not_found', 'probe_busy', 'cancelled',
     'unsupported', 'policy_global_no_proxy', 'policy_global_ambiguous', 'policy_global_outbound', 'invalid_policy'
   ]) {
@@ -500,6 +501,103 @@ async function main() {
       dnsStrategy: 'ipv6_only',
       globalOutbound: 'proxy-group'
     });
+
+    // Backward compatibility: legacy v1 preferences without UI fields preserve policy & nodeSelections.
+    const legacyV1 = contract.parseSessionPreferences(JSON.stringify({
+      version: 1,
+      policy: { routingMode: 'global', dnsStrategy: 'prefer_ipv4', globalOutbound: 'hk-01' },
+      nodeSelections: { prof_1: { select: 'hk-01' } }
+    }));
+    assert.equal(legacyV1.policy.routingMode, 'global');
+    assert.deepEqual(legacyV1.nodeSelections, { prof_1: { select: 'hk-01' } });
+    assert.equal(legacyV1.themeMode, 'system');
+    assert.equal(legacyV1.nodeProbeUrl, contract.DEFAULT_NODE_PROBE_URL);
+    assert.equal(legacyV1.nodeLayout, 'grid');
+    assert.equal(legacyV1.nodeSortMode, 'default');
+
+    // Invalid UI fields fall back to defaults without wiping valid policy/nodeSelections.
+    const invalidUiFields = contract.parseSessionPreferences(JSON.stringify({
+      version: 1,
+      policy: { routingMode: 'direct', dnsStrategy: 'ipv4_only', globalOutbound: '' },
+      nodeSelections: { prof_1: { select: 'node-a' } },
+      themeMode: 'neon',
+      nodeProbeUrl: 'http://insecure.example.com',
+      nodeLayout: 'masonry',
+      nodeSortMode: 'random'
+    }));
+    assert.equal(invalidUiFields.policy.routingMode, 'direct');
+    assert.deepEqual(invalidUiFields.nodeSelections, { prof_1: { select: 'node-a' } });
+    assert.equal(invalidUiFields.themeMode, 'system');
+    assert.equal(invalidUiFields.nodeProbeUrl, contract.DEFAULT_NODE_PROBE_URL);
+    assert.equal(invalidUiFields.nodeLayout, 'grid');
+    assert.equal(invalidUiFields.nodeSortMode, 'default');
+
+    // UI preference updates round-trip through SessionPreferencesStore.
+    await store.updateThemeMode('dark');
+    await store.updateNodeProbeUrl('https://cp.cloudflare.com/generate_204');
+    await store.updateNodeLayout('list');
+    await store.updateNodeSortMode('latency_asc');
+    const reloadedUi = contract.parseSessionPreferences(savedRaw);
+    assert.equal(reloadedUi.themeMode, 'dark');
+    assert.equal(reloadedUi.nodeProbeUrl, 'https://cp.cloudflare.com/generate_204');
+    assert.equal(reloadedUi.nodeLayout, 'list');
+    assert.equal(reloadedUi.nodeSortMode, 'latency_asc');
+  }
+
+  // 11. Serial batched probe & structured latency ordering
+  {
+    const ids = Array.from({ length: 70 }, (_, i) => `node-${i}`);
+    const batches = [];
+    const summary = await contract.runBatchedProbe({
+      nodeIds: ids,
+      url: contract.DEFAULT_NODE_PROBE_URL,
+      timeoutMs: 3000,
+      probeBatch: async (batchIds) => {
+        batches.push(batchIds.length);
+        return {
+          results: batchIds.map((id, idx) => ({ nodeId: id, delayMs: idx === 0 ? 40 : null, errorCode: idx === 0 ? '' : 'timeout' }))
+        };
+      },
+      isCancelled: () => false
+    });
+    assert.deepEqual(batches, [32, 32, 6]);
+    assert.equal(summary.completed, 70);
+    assert.equal(summary.cancelled, false);
+    assert.equal(summary.busy, false);
+
+    // Cancellation stops subsequent batches
+    let cancelAfterFirst = false;
+    const cancelBatches = [];
+    const cancelledSummary = await contract.runBatchedProbe({
+      nodeIds: ids,
+      url: contract.DEFAULT_NODE_PROBE_URL,
+      timeoutMs: 3000,
+      probeBatch: async (batchIds) => {
+        cancelBatches.push(batchIds.length);
+        cancelAfterFirst = true;
+        return { results: batchIds.map(id => ({ nodeId: id, delayMs: 20, errorCode: '' })) };
+      },
+      isCancelled: () => cancelAfterFirst
+    });
+    assert.deepEqual(cancelBatches, [32]);
+    assert.equal(cancelledSummary.cancelled, true);
+
+    // probe_busy stops cleanly
+    const busySummary = await contract.runBatchedProbe({
+      nodeIds: ids,
+      url: contract.DEFAULT_NODE_PROBE_URL,
+      timeoutMs: 3000,
+      probeBatch: async () => { throw new Error('probe_busy'); },
+      isCancelled: () => false
+    });
+    assert.equal(busySummary.busy, true);
+
+    // Structured latency sort order: ok(38ms) < unprobed < timeout
+    const okLat = contract.toStructuredLatency({ nodeId: 'a', delayMs: 38, errorCode: '' });
+    const unprobedLat = contract.toStructuredLatency({ nodeId: 'b', delayMs: null, errorCode: '' });
+    const timeoutLat = contract.toStructuredLatency({ nodeId: 'c', delayMs: null, errorCode: 'timeout' });
+    const sorted = [timeoutLat, unprobedLat, okLat].sort(contract.compareLatencyAsc);
+    assert.deepEqual(sorted.map(x => x.status), ['ok', 'unprobed', 'timeout']);
   }
 
   console.log('PASS: ui contract, capability gating, formatting, policy switch, notification, diagnostic and preferences tests');

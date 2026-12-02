@@ -40,8 +40,15 @@ export {
   MAX_DIAGNOSTIC_REPORT_CHARS, sanitizeDiagnosticText
 } from './DiagnosticReport';
 export {
-  defaultSessionPreferences, getProfileNodeSelections, MAX_PREF_BYTES, MAX_PREF_GROUPS_PER_PROFILE,
-  MAX_PREF_PROFILES, MAX_PREF_TAG_LENGTH, parseSessionPreferences, PreferencesStorage, removeProfilePreferences,
-  sanitizeNodeSelections, serializeSessionPreferences, SESSION_PREFS_VERSION, SessionPreferences,
-  SessionPreferencesStore, setPolicyPreference, setProfileNodeSelection, validPrefProfileId, validPrefTag
+  DEFAULT_NODE_PROBE_URL, defaultSessionPreferences, getProfileNodeSelections, MAX_PREF_BYTES,
+  MAX_PREF_GROUPS_PER_PROFILE, MAX_PREF_PROFILES, MAX_PREF_TAG_LENGTH, NodeLayoutMode, NodeSortMode,
+  parseSessionPreferences, PreferencesStorage, removeProfilePreferences, sanitizeNodeSelections,
+  serializeSessionPreferences, SESSION_PREFS_VERSION, SessionPreferences, SessionPreferencesStore,
+  setNodeLayoutPreference, setNodeProbeUrlPreference, setNodeSortModePreference, setPolicyPreference,
+  setProfileNodeSelection, setThemeModePreference, ThemeMode, validNodeLayoutMode, validNodeSortMode,
+  validPrefProfileId, validPrefTag, validThemeMode
 } from './SessionPreferences';
+export {
+  BatchProbeOptions, BatchProbeSummary, compareLatencyAsc, LatencyStatus, runBatchedProbe,
+  StructuredLatency, toStructuredLatency
+} from './BatchProbe';

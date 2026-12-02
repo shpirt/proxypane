@@ -1,3 +1,4 @@
+import { validProbeUrl } from './ControlProtocol';
 import { DEFAULT_SESSION_POLICY, normalizeSessionPolicy, SessionPolicy } from './RoutingPolicy';
 
 export const SESSION_PREFS_VERSION = 1;
@@ -5,11 +6,52 @@ export const MAX_PREF_PROFILES = 32;
 export const MAX_PREF_GROUPS_PER_PROFILE = 32;
 export const MAX_PREF_TAG_LENGTH = 256;
 export const MAX_PREF_BYTES = 65536;
+export const DEFAULT_NODE_PROBE_URL = 'https://www.gstatic.com/generate_204';
+
+export type ThemeMode = 'system' | 'light' | 'dark';
+export type NodeLayoutMode = 'grid' | 'list';
+export type NodeSortMode = 'default' | 'latency_asc' | 'hide_timeout';
 
 export interface SessionPreferences {
   version: number;
   policy: SessionPolicy;
   nodeSelections: Record<string, Record<string, string>>;
+  themeMode: ThemeMode;
+  nodeProbeUrl: string;
+  nodeLayout: NodeLayoutMode;
+  nodeSortMode: NodeSortMode;
+}
+
+const THEME_MODES: string[] = ['system', 'light', 'dark'];
+const NODE_LAYOUT_MODES: string[] = ['grid', 'list'];
+const NODE_SORT_MODES: string[] = ['default', 'latency_asc', 'hide_timeout'];
+
+export function validThemeMode(value: unknown): boolean {
+  return typeof value === 'string' && THEME_MODES.indexOf(value) >= 0;
+}
+
+export function validNodeLayoutMode(value: unknown): boolean {
+  return typeof value === 'string' && NODE_LAYOUT_MODES.indexOf(value) >= 0;
+}
+
+export function validNodeSortMode(value: unknown): boolean {
+  return typeof value === 'string' && NODE_SORT_MODES.indexOf(value) >= 0;
+}
+
+function normalizeThemeMode(value: unknown): ThemeMode {
+  return validThemeMode(value) ? (value as ThemeMode) : 'system';
+}
+
+function normalizeNodeProbeUrl(value: unknown): string {
+  return typeof value === 'string' && validProbeUrl(value) ? value : DEFAULT_NODE_PROBE_URL;
+}
+
+function normalizeNodeLayout(value: unknown): NodeLayoutMode {
+  return validNodeLayoutMode(value) ? (value as NodeLayoutMode) : 'grid';
+}
+
+function normalizeNodeSortMode(value: unknown): NodeSortMode {
+  return validNodeSortMode(value) ? (value as NodeSortMode) : 'default';
 }
 
 export interface PreferencesStorage {
@@ -79,7 +121,11 @@ export function defaultSessionPreferences(): SessionPreferences {
       dnsStrategy: DEFAULT_SESSION_POLICY.dnsStrategy,
       globalOutbound: DEFAULT_SESSION_POLICY.globalOutbound
     },
-    nodeSelections: {}
+    nodeSelections: {},
+    themeMode: 'system',
+    nodeProbeUrl: DEFAULT_NODE_PROBE_URL,
+    nodeLayout: 'grid',
+    nodeSortMode: 'default'
   };
 }
 
@@ -115,7 +161,11 @@ export function parseSessionPreferences(raw: string): SessionPreferences {
   return {
     version: SESSION_PREFS_VERSION,
     policy: policy,
-    nodeSelections: nodeSelections
+    nodeSelections: nodeSelections,
+    themeMode: normalizeThemeMode(obj['themeMode']),
+    nodeProbeUrl: normalizeNodeProbeUrl(obj['nodeProbeUrl']),
+    nodeLayout: normalizeNodeLayout(obj['nodeLayout']),
+    nodeSortMode: normalizeNodeSortMode(obj['nodeSortMode'])
   };
 }
 
@@ -123,7 +173,11 @@ export function serializeSessionPreferences(prefs: SessionPreferences): string {
   const clean: SessionPreferences = {
     version: SESSION_PREFS_VERSION,
     policy: copyPolicy(prefs.policy),
-    nodeSelections: sanitizeNodeSelections(prefs.nodeSelections)
+    nodeSelections: sanitizeNodeSelections(prefs.nodeSelections),
+    themeMode: normalizeThemeMode(prefs.themeMode),
+    nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
+    nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
   };
   return JSON.stringify(clean);
 }
@@ -132,7 +186,59 @@ export function setPolicyPreference(prefs: SessionPreferences, policy: SessionPo
   return {
     version: SESSION_PREFS_VERSION,
     policy: copyPolicy(policy),
-    nodeSelections: copySelectionsMap(prefs.nodeSelections)
+    nodeSelections: copySelectionsMap(prefs.nodeSelections),
+    themeMode: normalizeThemeMode(prefs.themeMode),
+    nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
+    nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
+  };
+}
+
+export function setThemeModePreference(prefs: SessionPreferences, themeMode: ThemeMode): SessionPreferences {
+  return {
+    version: SESSION_PREFS_VERSION,
+    policy: copyPolicy(prefs.policy),
+    nodeSelections: copySelectionsMap(prefs.nodeSelections),
+    themeMode: normalizeThemeMode(themeMode),
+    nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
+    nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
+  };
+}
+
+export function setNodeProbeUrlPreference(prefs: SessionPreferences, url: string): SessionPreferences {
+  return {
+    version: SESSION_PREFS_VERSION,
+    policy: copyPolicy(prefs.policy),
+    nodeSelections: copySelectionsMap(prefs.nodeSelections),
+    themeMode: normalizeThemeMode(prefs.themeMode),
+    nodeProbeUrl: normalizeNodeProbeUrl(url),
+    nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
+  };
+}
+
+export function setNodeLayoutPreference(prefs: SessionPreferences, layout: NodeLayoutMode): SessionPreferences {
+  return {
+    version: SESSION_PREFS_VERSION,
+    policy: copyPolicy(prefs.policy),
+    nodeSelections: copySelectionsMap(prefs.nodeSelections),
+    themeMode: normalizeThemeMode(prefs.themeMode),
+    nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
+    nodeLayout: normalizeNodeLayout(layout),
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
+  };
+}
+
+export function setNodeSortModePreference(prefs: SessionPreferences, sortMode: NodeSortMode): SessionPreferences {
+  return {
+    version: SESSION_PREFS_VERSION,
+    policy: copyPolicy(prefs.policy),
+    nodeSelections: copySelectionsMap(prefs.nodeSelections),
+    themeMode: normalizeThemeMode(prefs.themeMode),
+    nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
+    nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
+    nodeSortMode: normalizeNodeSortMode(sortMode)
   };
 }
 
@@ -147,7 +253,11 @@ export function setProfileNodeSelection(
     return {
       version: SESSION_PREFS_VERSION,
       policy: copyPolicy(prefs.policy),
-      nodeSelections: nextSelections
+      nodeSelections: nextSelections,
+      themeMode: normalizeThemeMode(prefs.themeMode),
+      nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
+      nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
+      nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
     };
   }
   const existing = nextSelections[profileId];
@@ -162,14 +272,22 @@ export function setProfileNodeSelection(
     return {
       version: SESSION_PREFS_VERSION,
       policy: copyPolicy(prefs.policy),
-      nodeSelections: nextSelections
+      nodeSelections: nextSelections,
+      themeMode: normalizeThemeMode(prefs.themeMode),
+      nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
+      nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
+      nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
     };
   }
   if (nextGroups[groupId] === undefined && Object.keys(nextGroups).length >= MAX_PREF_GROUPS_PER_PROFILE) {
     return {
       version: SESSION_PREFS_VERSION,
       policy: copyPolicy(prefs.policy),
-      nodeSelections: nextSelections
+      nodeSelections: nextSelections,
+      themeMode: normalizeThemeMode(prefs.themeMode),
+      nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
+      nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
+      nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
     };
   }
   nextGroups[groupId] = nodeId;
@@ -177,7 +295,11 @@ export function setProfileNodeSelection(
   return {
     version: SESSION_PREFS_VERSION,
     policy: copyPolicy(prefs.policy),
-    nodeSelections: nextSelections
+    nodeSelections: nextSelections,
+    themeMode: normalizeThemeMode(prefs.themeMode),
+    nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
+    nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
   };
 }
 
@@ -218,7 +340,11 @@ export function removeProfilePreferences(prefs: SessionPreferences, profileId: s
   return {
     version: SESSION_PREFS_VERSION,
     policy: copyPolicy(prefs.policy),
-    nodeSelections: nextSelections
+    nodeSelections: nextSelections,
+    themeMode: normalizeThemeMode(prefs.themeMode),
+    nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
+    nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
   };
 }
 
@@ -248,12 +374,36 @@ export class SessionPreferencesStore {
     return {
       version: this.state.version,
       policy: copyPolicy(this.state.policy),
-      nodeSelections: copySelectionsMap(this.state.nodeSelections)
+      nodeSelections: copySelectionsMap(this.state.nodeSelections),
+      themeMode: normalizeThemeMode(this.state.themeMode),
+      nodeProbeUrl: normalizeNodeProbeUrl(this.state.nodeProbeUrl),
+      nodeLayout: normalizeNodeLayout(this.state.nodeLayout),
+      nodeSortMode: normalizeNodeSortMode(this.state.nodeSortMode)
     };
   }
 
   async updatePolicy(policy: SessionPolicy): Promise<void> {
     this.state = setPolicyPreference(this.state, policy);
+    await this.flush();
+  }
+
+  async updateThemeMode(themeMode: ThemeMode): Promise<void> {
+    this.state = setThemeModePreference(this.state, themeMode);
+    await this.flush();
+  }
+
+  async updateNodeProbeUrl(url: string): Promise<void> {
+    this.state = setNodeProbeUrlPreference(this.state, url);
+    await this.flush();
+  }
+
+  async updateNodeLayout(layout: NodeLayoutMode): Promise<void> {
+    this.state = setNodeLayoutPreference(this.state, layout);
+    await this.flush();
+  }
+
+  async updateNodeSortMode(sortMode: NodeSortMode): Promise<void> {
+    this.state = setNodeSortModePreference(this.state, sortMode);
     await this.flush();
   }
 

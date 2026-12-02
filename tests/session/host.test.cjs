@@ -634,6 +634,32 @@ async function main() {
     await sleep(80);
     assert.ok(netStopped >= 1); // rejects: network monitor not stopped on session end
   }
+  {
+    // Connected hooks sync globalSelectorTag selection to override stale cache.db.
+    const endpoint = new FakeEndpoint();
+    const driver = driverFixture();
+    const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
+    const exit = { calls: 0, async end() { this.calls++; } };
+    const selectCalls = [];
+    const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
+        nodes: {
+          listGroups: async () => ({ groups: [], total: 0 }),
+          selectNode: async (g, n) => { selectCalls.push([g, n]); },
+          probe: async () => ({ results: [] })
+        },
+        globalSelectorTag: () => '__pp_global__'
+      });
+    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    endpoint.frame(1, request(2, 'start', {
+      start: { op: OP, profileRef: REF, policy: { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' } }
+    }));
+    await sleep(20);
+    assert.deepEqual(selectCalls, [['__pp_global__', 'backup']]);
+    endpoint.autoClose = false;
+    endpoint.frame(1, request(3, 'stop'));
+    driver.released.resolve();
+    await sleep(40);
+  }
   console.log('PASS: Extension host protocol, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
 main().catch(require('../mutation_failure.cjs'));

@@ -8,9 +8,10 @@ export {
 } from './ExtensionHost';
 export { CoreDirectories, ProfilePreparation, ProfileSource, TunnelFactory } from './ProfilePreparation';
 export {
-  analyzeSingBoxRouting, DerivationError, deriveSingBox, MAX_CONFIG_BYTES, SingBoxDerivation, singBoxTunnelPlan
+  analyzeSingBoxGroups, analyzeSingBoxRouting, DerivationError, deriveSingBox, MAX_CONFIG_BYTES, SingBoxDerivation,
+  singBoxTunnelPlan
 } from './SingBoxProfile';
 export {
-  analyzeProfileRouting, buildCoreDescriptor, checkProfile, CORE_ABI, CORE_DIALECT, CORE_FAMILY, CORE_ID,
-  CORE_REVISION, CORE_VERSION, DerivedProfileCheck, deriveProfileCheck, ProfileCheck
+  analyzeProfileGroups, analyzeProfileRouting, buildCoreDescriptor, checkProfile, CORE_ABI, CORE_DIALECT,
+  CORE_FAMILY, CORE_ID, CORE_REVISION, CORE_VERSION, DerivedProfileCheck, deriveProfileCheck, ProfileCheck
 } from './CoreSelection';

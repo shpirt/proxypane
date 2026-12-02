@@ -1,6 +1,7 @@
 import {
-  AppPolicy, checkTunnelPlan, DEFAULT_SESSION_POLICY, isBundleName, MAX_APP_BUNDLES,
-  ProfileRoutingCapabilities, SessionPolicy, TunnelPlan, utf8Length, validSessionPolicy
+  AppPolicy, checkTunnelPlan, DEFAULT_SESSION_POLICY, GroupMember, isBundleName, MAX_APP_BUNDLES,
+  MAX_GROUP_MEMBERS, MAX_GROUPS_LIMIT, NodeGroup, ProfileRoutingCapabilities, SessionPolicy, TunnelPlan,
+  utf8Length, validSessionPolicy
 } from '@proxypane/contract';
 
 /** sing-box profile derivation (docs/architecture.md, CoreAdapter start and TunnelPlan).
@@ -94,6 +95,8 @@ export interface SingBoxDerivation {
   config: string;
   /** Codes of profile fields replaced by platform-owned values, e.g. 'overridden:inbounds[0].auto_route'. */
   notes: string[];
+  globalSelectorTag: string;
+  nodeCount: number;
 }
 
 type Json = null | boolean | number | string | Json[] | JsonObject;
@@ -391,6 +394,35 @@ function resolveGlobalOutbound(route: JsonObject, globalCandidates: string[], re
   throw new DerivationError('unsupported:policy.global_ambiguous');
 }
 
+function resolveGlobalSelectorTag(allTags: Set<string>): string {
+  let tag = '__pp_global__';
+  let suffix = 1;
+  while (allTags.has(tag)) {
+    tag = `__pp_global___${suffix++}`;
+  }
+  return tag;
+}
+
+function countProxyNodes(root: JsonObject): number {
+  const outbounds = root['outbounds'];
+  if (!Array.isArray(outbounds)) {
+    return 0;
+  }
+  let count = 0;
+  for (let i = 0; i < outbounds.length; i++) {
+    const item = outbounds[i];
+    if (!isObject(item)) {
+      continue;
+    }
+    const type = item['type'];
+    if (typeof type === 'string' && NON_PROXY_TYPES.indexOf(type) < 0 &&
+      type !== 'selector' && type !== 'urltest') {
+      count++;
+    }
+  }
+  return count;
+}
+
 function resolveDirectOutbound(root: JsonObject, directTags: string[], allTags: Set<string>,
   notes: string[], emitNote: boolean): string {
   if (directTags.indexOf('direct') >= 0) {
@@ -523,7 +555,8 @@ function deriveDns(root: JsonObject, notes: string[], policy: SessionPolicy): vo
 }
 
 function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: SessionPolicy,
-  classes: { blockTags: Set<string>; directTags: string[]; globalCandidates: string[]; allTags: Set<string> }): void {
+  classes: { blockTags: Set<string>; directTags: string[]; globalCandidates: string[]; allTags: Set<string> }): string {
+  let globalSelectorTag = '';
   const route = objectAt(root, 'route', 'route') ?? {};
   ROUTE_REFUSED.forEach((key: string) => {
     if (route[key] !== undefined) {
@@ -567,7 +600,20 @@ function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: 
     }
     mapped.push({ clash_mode: 'direct', action: 'route', outbound: directTarget });
     if (hotGlobalTarget.length > 0) {
-      mapped.push({ clash_mode: 'global', action: 'route', outbound: hotGlobalTarget });
+      if (classes.globalCandidates.length > 1) {
+        globalSelectorTag = resolveGlobalSelectorTag(classes.allTags);
+        const outbounds = arrayAt(root, 'outbounds', 'outbounds').slice();
+        outbounds.push({
+          type: 'selector',
+          tag: globalSelectorTag,
+          outbounds: classes.globalCandidates.slice(),
+          default: hotGlobalTarget
+        });
+        root['outbounds'] = outbounds;
+        mapped.push({ clash_mode: 'global', action: 'route', outbound: globalSelectorTag });
+      } else {
+        mapped.push({ clash_mode: 'global', action: 'route', outbound: hotGlobalTarget });
+      }
     }
     rules = mapped;
     if (policy.routingMode === 'global') {
@@ -587,6 +633,7 @@ function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: 
   if (policy.routingMode === 'rule' && userRulesEmpty && route['final'] === undefined) {
     notes.push('default:route.final');
   }
+  return globalSelectorTag;
 }
 
 function deriveExperimental(root: JsonObject, notes: string[]): void {
@@ -683,6 +730,7 @@ export function analyzeSingBoxRouting(body: string): ProfileRoutingCapabilities 
     const root = JSON.parse(body) as JsonObject;
     const classes = collectOutboundClasses(root);
     const route = isObject(root['route']) ? (root['route'] as JsonObject) : {};
+    const rules = Array.isArray(route['rules']) ? (route['rules'] as Json[]) : [];
     const routeFinal = route['final'];
     let defaultGlobal = '';
     if (typeof routeFinal === 'string' && classes.globalCandidates.indexOf(routeFinal) >= 0) {
@@ -691,6 +739,9 @@ export function analyzeSingBoxRouting(body: string): ProfileRoutingCapabilities 
       defaultGlobal = classes.globalCandidates[0];
     }
     const globalSupported = classes.globalCandidates.length > 0;
+    const globalSelectorTag = !hasExplicitClashMode(rules) && classes.globalCandidates.length > 1
+      ? resolveGlobalSelectorTag(classes.allTags)
+      : '';
     const globalReason = !globalSupported ? 'policy_global_no_proxy' :
       defaultGlobal.length > 0 ? 'ok' : 'policy_global_ambiguous_select_required';
     return {
@@ -699,6 +750,7 @@ export function analyzeSingBoxRouting(body: string): ProfileRoutingCapabilities 
       globalReason: globalReason,
       globalCandidates: classes.globalCandidates,
       defaultGlobalOutbound: defaultGlobal,
+      globalSelectorTag: globalSelectorTag,
       directSupported: true,
       directReason: 'ok',
       dnsStrategySupported: true,
@@ -712,12 +764,74 @@ export function analyzeSingBoxRouting(body: string): ProfileRoutingCapabilities 
       globalReason: code,
       globalCandidates: [],
       defaultGlobalOutbound: '',
+      globalSelectorTag: '',
       directSupported: false,
       directReason: code,
       dnsStrategySupported: false,
       dnsReason: code
     };
   }
+}
+
+/** Offline extraction of selector and urltest groups from a sing-box JSON profile for preview/pre-selection. */
+export function analyzeSingBoxGroups(body: string): NodeGroup[] {
+  let parsed: Json;
+  try {
+    parsed = JSON.parse(body) as Json;
+  } catch (_error) {
+    return [];
+  }
+  if (!isObject(parsed) || !Array.isArray(parsed['outbounds'])) {
+    return [];
+  }
+  const outbounds = parsed['outbounds'] as Json[];
+  const typeByTag: Record<string, string> = {};
+  for (let i = 0; i < outbounds.length; i++) {
+    const item = outbounds[i];
+    if (!isObject(item)) {
+      continue;
+    }
+    const tag = item['tag'];
+    const type = item['type'];
+    if (typeof tag === 'string' && tag.length > 0 && typeof type === 'string') {
+      typeByTag[tag] = type;
+    }
+  }
+  const groups: NodeGroup[] = [];
+  for (let i = 0; i < outbounds.length && groups.length < MAX_GROUPS_LIMIT; i++) {
+    const item = outbounds[i];
+    if (!isObject(item)) {
+      continue;
+    }
+    const type = item['type'];
+    const tag = item['tag'];
+    if ((type !== 'selector' && type !== 'urltest') || typeof tag !== 'string' || tag.length === 0) {
+      continue;
+    }
+    const rawMembers = item['outbounds'];
+    if (!Array.isArray(rawMembers)) {
+      continue;
+    }
+    const members: GroupMember[] = [];
+    for (let j = 0; j < rawMembers.length && members.length < MAX_GROUP_MEMBERS; j++) {
+      const mTag = rawMembers[j];
+      if (typeof mTag !== 'string' || mTag.length === 0) {
+        continue;
+      }
+      members.push({ id: mTag, type: typeByTag[mTag] ?? '', delayMs: null });
+    }
+    const defaultTag = typeof item['default'] === 'string' ? item['default'] : '';
+    const hasDefault = defaultTag.length > 0 && members.some((m: GroupMember) => m.id === defaultTag);
+    const selected = hasDefault ? defaultTag : (members.length > 0 ? members[0].id : '');
+    groups.push({
+      id: tag,
+      type: type,
+      selectable: type === 'selector',
+      selected: selected,
+      members: members
+    });
+  }
+  return groups;
 }
 
 /** Throws DerivationError for anything the platform cannot honour or the input cannot be read as. */
@@ -771,13 +885,14 @@ export function deriveSingBox(body: string, policy?: SessionPolicy): SingBoxDeri
   checkFilePaths(root);
   checkDial(root, '');
   deriveDns(root, notes, effectivePolicy);
+  const nodeCount = countProxyNodes(root);
   const classes = collectOutboundClasses(root);
-  deriveRoute(root, inbound.tag, notes, effectivePolicy, classes);
+  const globalSelectorTag = deriveRoute(root, inbound.tag, notes, effectivePolicy, classes);
   const config = JSON.stringify(root);
   if (utf8Length(config) > MAX_CONFIG_BYTES) {
     throw new DerivationError('too_large:config');
   }
   const plan = singBoxTunnelPlan(inbound.apps);
   checkTunnelPlan(plan);
-  return { plan: plan, config: config, notes: notes };
+  return { plan: plan, config: config, notes: notes, globalSelectorTag: globalSelectorTag, nodeCount: nodeCount };
 }

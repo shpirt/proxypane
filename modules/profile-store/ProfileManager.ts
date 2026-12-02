@@ -1,13 +1,15 @@
 import { StoreError } from './Ports';
 import {
-  formatProfileRef, MAX_BODY_BYTES, MAX_NAME_LENGTH, MAX_URL_LENGTH, NewProfile, ProfileMeta, ProfileStore,
-  subscriptionHost, ValidationResult
+  formatProfileRef, MAX_BODY_BYTES, MAX_NAME_LENGTH, MAX_URL_LENGTH, NewProfile, ProfileAppScope, ProfileMeta,
+  ProfileStore, ProfileSummaryPatch, subscriptionHost, SubscriptionQuota, ValidationResult
 } from './ProfileStore';
 
 const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+const CONTROL = /[\u0000-\u001f\u007f]/;
 const DEFAULT_TIMEOUT_MS = 15000;
 const DEFAULT_MAX_REDIRECTS = 3;
 const MAX_ALLOWED_REDIRECTS = 5;
+export const MAX_USERINFO_HEADER_LENGTH = 512;
 
 function sanitizeDiagnosticCode(code: string): string {
   const trimmed = code.trim();
@@ -38,6 +40,12 @@ export interface FetchResponse {
   statusCode: number;
   location: string;
   body: Uint8Array;
+  userInfoHeader?: string;
+}
+
+export interface SubscriptionDownloadResult {
+  body: string;
+  quota: SubscriptionQuota | null;
 }
 
 export interface HttpTransport {
@@ -54,6 +62,9 @@ export interface ProfileValidation {
   ok: boolean;
   code: string;
   notes: string[];
+  nodeCount?: number;
+  appScope?: ProfileAppScope;
+  appCount?: number;
 }
 
 export type ProfileChecker = (body: string) => ProfileValidation | Promise<ProfileValidation>;
@@ -274,6 +285,75 @@ function validateProfileName(name: string): string {
   return trimmed;
 }
 
+export function parseSubscriptionUserInfo(header: string | undefined): SubscriptionQuota | null {
+  if (typeof header !== 'string') {
+    return null;
+  }
+  const stripped = header.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (stripped.length === 0 || stripped.length > MAX_USERINFO_HEADER_LENGTH) {
+    return null;
+  }
+  const quota = new SubscriptionQuota();
+  let recognized = false;
+  const parts = stripped.split(';');
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i].trim();
+    if (part.length === 0) {
+      continue;
+    }
+    const eq = part.indexOf('=');
+    if (eq <= 0) {
+      continue;
+    }
+    const key = part.slice(0, eq).trim().toLowerCase();
+    const rawVal = part.slice(eq + 1).trim();
+    if (key !== 'upload' && key !== 'download' && key !== 'total' && key !== 'expire') {
+      continue;
+    }
+    if (!/^(0|[1-9][0-9]{0,15})$/.test(rawVal)) {
+      return null;
+    }
+    const num = Number(rawVal);
+    if (!Number.isSafeInteger(num) || num < 0) {
+      return null;
+    }
+    recognized = true;
+    if (key === 'upload') {
+      quota.upload = num;
+    } else if (key === 'download') {
+      quota.download = num;
+    } else if (key === 'total') {
+      quota.total = num;
+    } else if (key === 'expire') {
+      quota.expire = num;
+    }
+  }
+  return recognized ? quota : null;
+}
+
+export function suggestProfileName(rawName: string, fallbackSource: string): string {
+  const cleanUser = rawName.replace(CONTROL, '').replace(BIDI, '').trim();
+  if (cleanUser.length > 0) {
+    return cleanUser.slice(0, MAX_NAME_LENGTH);
+  }
+  let candidate = fallbackSource.trim();
+  if (/^https:\/\//i.test(candidate)) {
+    try {
+      candidate = subscriptionHost(candidate);
+    } catch (_error) {
+      candidate = '';
+    }
+  } else {
+    const slash = Math.max(candidate.lastIndexOf('/'), candidate.lastIndexOf('\\'));
+    if (slash >= 0) {
+      candidate = candidate.slice(slash + 1);
+    }
+    candidate = candidate.replace(/\.json$/i, '');
+  }
+  const sanitized = candidate.replace(CONTROL, '').replace(BIDI, '').trim().slice(0, MAX_NAME_LENGTH);
+  return sanitized.length > 0 ? sanitized : '未命名配置';
+}
+
 export class SubscriptionDownloader {
   private readonly transport: HttpTransport;
 
@@ -282,6 +362,11 @@ export class SubscriptionDownloader {
   }
 
   async download(url: string, options?: DownloadOptions): Promise<string> {
+    const res = await this.downloadWithMeta(url, options);
+    return res.body;
+  }
+
+  async downloadWithMeta(url: string, options?: DownloadOptions): Promise<SubscriptionDownloadResult> {
     validateSubscriptionUrl(url);
     const maxBytes = options?.maxBytes !== undefined ? options.maxBytes : MAX_BODY_BYTES;
     const timeoutMs = options?.timeoutMs !== undefined ? options.timeoutMs : DEFAULT_TIMEOUT_MS;
@@ -324,7 +409,10 @@ export class SubscriptionDownloader {
       if (response.body.length === 0) {
         throw new ProfileActionError('invalid_profile', 'empty_body');
       }
-      return decodeStrictUtf8(response.body);
+      return {
+        body: decodeStrictUtf8(response.body),
+        quota: parseSubscriptionUserInfo(response.userInfoHeader)
+      };
     }
     throw new ProfileActionError('redirect_refused', 'redirect_limit');
   }
@@ -415,15 +503,16 @@ export class ProfileManager {
     validateSubscriptionUrl(url);
     this.requireDisconnected();
     const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes };
-    const body = await this.downloader.download(url, downloadOpts);
+    const downloaded = await this.downloader.downloadWithMeta(url, downloadOpts);
     this.requireDisconnected();
     const input = new NewProfile();
     input.name = cleanName;
     input.source = 'subscription';
     input.family = this.family;
     input.dialect = this.dialect;
-    input.body = body;
+    input.body = downloaded.body;
     input.subscriptionUrl = url;
+    input.quota = downloaded.quota;
     return this.createValidated(input, selectAfter);
   }
 
@@ -452,15 +541,27 @@ export class ProfileManager {
     }
     this.requireDisconnected();
     const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes };
-    const body = await this.downloader.download(url, downloadOpts);
+    let downloaded: SubscriptionDownloadResult;
+    try {
+      downloaded = await this.downloader.downloadWithMeta(url, downloadOpts);
+    } catch (error) {
+      const code = error instanceof ProfileActionError ? error.code : 'network_error';
+      await this.store.recordRefreshFailure(id, code).catch(() => {});
+      throw error as Error;
+    }
     this.requireDisconnected();
     let notes: string[] = [];
     let checkFailed = false;
     let checkCode = '';
+    const summary: ProfileSummaryPatch = { quota: downloaded.quota };
     try {
-      const meta = await this.store.update(id, body, async (candidate: string): Promise<ValidationResult> => {
+      const meta = await this.store.update(id, downloaded.body, async (candidate: string): Promise<ValidationResult> => {
         const checked = await this.check(candidate);
         notes = checked.notes;
+        summary.nodeCount = checked.nodeCount;
+        summary.appScope = checked.appScope;
+        summary.appCount = checked.appCount;
+        summary.skippedNotesCount = notes.length;
         if (!checked.ok) {
           checkFailed = true;
           checkCode = sanitizeDiagnosticCode(checked.code);
@@ -469,7 +570,59 @@ export class ProfileManager {
         result.ok = checked.ok;
         result.code = checked.ok ? '' : checkCode;
         return result;
-      });
+      }, summary);
+      return { meta: meta, notes: notes };
+    } catch (error) {
+      if (checkFailed) {
+        await this.store.recordRefreshFailure(id, checkCode).catch(() => {});
+        throw new ProfileActionError('invalid_profile', checkCode);
+      }
+      const errCode = error instanceof ProfileActionError ? error.code : 'store_error';
+      await this.store.recordRefreshFailure(id, errCode).catch(() => {});
+      throw mapStoreError(error as Object);
+    }
+  }
+
+  async renameProfile(id: string, name: string): Promise<ProfileMeta> {
+    const cleanName = validateProfileName(name);
+    try {
+      return await this.store.rename(id, cleanName);
+    } catch (error) {
+      throw mapStoreError(error as Object);
+    }
+  }
+
+  async replaceLocalProfile(id: string, body: string): Promise<ProfileOperationResult> {
+    this.requireDisconnected();
+    const list = await this.store.list();
+    const existing = list.find((item: ProfileMeta) => item.id === id);
+    if (existing === undefined) {
+      throw new ProfileActionError('not_found', 'profile_not_found');
+    }
+    if (existing.source !== 'file') {
+      throw new ProfileActionError('invalid_argument', 'profile_not_local_file');
+    }
+    let notes: string[] = [];
+    let checkFailed = false;
+    let checkCode = '';
+    const summary: ProfileSummaryPatch = {};
+    try {
+      const meta = await this.store.update(id, body, async (candidate: string): Promise<ValidationResult> => {
+        const checked = await this.check(candidate);
+        notes = checked.notes;
+        summary.nodeCount = checked.nodeCount;
+        summary.appScope = checked.appScope;
+        summary.appCount = checked.appCount;
+        summary.skippedNotesCount = notes.length;
+        if (!checked.ok) {
+          checkFailed = true;
+          checkCode = sanitizeDiagnosticCode(checked.code);
+        }
+        const result = new ValidationResult();
+        result.ok = checked.ok;
+        result.code = checked.ok ? '' : checkCode;
+        return result;
+      }, summary);
       return { meta: meta, notes: notes };
     } catch (error) {
       if (checkFailed) {
@@ -493,10 +646,15 @@ export class ProfileManager {
     let notes: string[] = [];
     let checkFailed = false;
     let checkCode = '';
+    const summary: ProfileSummaryPatch = {};
     try {
       const meta = await this.store.rollback(id, async (candidate: string): Promise<ValidationResult> => {
         const checked = await this.check(candidate);
         notes = checked.notes;
+        summary.nodeCount = checked.nodeCount;
+        summary.appScope = checked.appScope;
+        summary.appCount = checked.appCount;
+        summary.skippedNotesCount = notes.length;
         if (!checked.ok) {
           checkFailed = true;
           checkCode = sanitizeDiagnosticCode(checked.code);
@@ -505,7 +663,7 @@ export class ProfileManager {
         result.ok = checked.ok;
         result.code = checked.ok ? '' : checkCode;
         return result;
-      });
+      }, summary);
       return { meta: meta, notes: notes };
     } catch (error) {
       if (checkFailed) {
@@ -541,6 +699,10 @@ export class ProfileManager {
       const meta = await this.store.create(input, async (candidate: string): Promise<ValidationResult> => {
         const checked = await this.check(candidate);
         notes = checked.notes;
+        input.nodeCount = checked.nodeCount;
+        input.appScope = checked.appScope;
+        input.appCount = checked.appCount;
+        input.skippedNotesCount = notes.length;
         if (!checked.ok) {
           checkFailed = true;
           checkCode = sanitizeDiagnosticCode(checked.code);

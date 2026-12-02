@@ -20,6 +20,7 @@ export interface ProfileRoutingCapabilities {
   globalReason: string;
   globalCandidates: string[];
   defaultGlobalOutbound: string;
+  globalSelectorTag: string;
   directSupported: boolean;
   directReason: string;
   dnsStrategySupported: boolean;

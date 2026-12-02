@@ -25,6 +25,22 @@ const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 export type ProfileSource = 'file' | 'subscription';
 // 'url_unreadable': the body is usable but the subscription URL was sealed under a lost key; re-enter it.
 export type ProfileStatus = 'ok' | 'unreadable' | 'url_unreadable';
+export type ProfileAppScope = 'all' | 'only' | 'except';
+
+export class SubscriptionQuota {
+  upload: number = 0;
+  download: number = 0;
+  total: number = 0;
+  expire: number = 0;
+}
+
+export interface ProfileSummaryPatch {
+  quota?: SubscriptionQuota | null;
+  nodeCount?: number;
+  appScope?: ProfileAppScope;
+  appCount?: number;
+  skippedNotesCount?: number;
+}
 
 export class RevisionInfo {
   rev: number = 0;
@@ -45,6 +61,13 @@ export class ProfileMeta {
   nextRev: number = 0;
   status: ProfileStatus = 'ok';
   updatedAt: number = 0;
+  quota: SubscriptionQuota | null = null;
+  nodeCount: number = 0;
+  appScope: ProfileAppScope = 'all';
+  appCount: number = 0;
+  skippedNotesCount: number = 0;
+  lastRefreshErrorCode: string = '';
+  lastRefreshFailedAt: number = 0;
 }
 
 class StoreIndex {
@@ -69,6 +92,11 @@ export class NewProfile {
   dialect: string = '';
   body: string = '';
   subscriptionUrl: string = '';
+  quota?: SubscriptionQuota | null;
+  nodeCount?: number;
+  appScope?: ProfileAppScope;
+  appCount?: number;
+  skippedNotesCount?: number;
 }
 
 export function formatProfileRef(id: string, revision: number): string {
@@ -241,6 +269,13 @@ export class ProfileStore extends ProfileReader {
         meta.current = revision;
         meta.nextRev = 2;
         meta.updatedAt = revision.savedAt;
+        applySummaryPatch(meta, {
+          quota: input.quota,
+          nodeCount: input.nodeCount,
+          appScope: input.appScope,
+          appCount: input.appCount,
+          skippedNotesCount: input.skippedNotesCount
+        });
         index.profiles.push(meta);
         await this.save(index);
         return copyMeta(meta);
@@ -252,7 +287,7 @@ export class ProfileStore extends ProfileReader {
   }
 
   // A failed candidate is removed and the current revision stays (P01).
-  update(id: string, body: string, validate: Validator): Promise<ProfileMeta> {
+  update(id: string, body: string, validate: Validator, summary?: ProfileSummaryPatch): Promise<ProfileMeta> {
     return this.exclusive(async (): Promise<ProfileMeta> => {
       const index = await this.load();
       const meta = find(index, id);
@@ -264,6 +299,9 @@ export class ProfileStore extends ProfileReader {
       meta.nextRev = next + 1;
       meta.status = meta.source === 'subscription' && !(await this.urlReadable(id)) ? 'url_unreadable' : 'ok';
       meta.updatedAt = revision.savedAt;
+      meta.lastRefreshErrorCode = '';
+      meta.lastRefreshFailedAt = 0;
+      applySummaryPatch(meta, summary);
       try {
         await this.save(index);
       } catch (error) {
@@ -278,7 +316,7 @@ export class ProfileStore extends ProfileReader {
   }
 
   // Restores the previous revision after re-opening and re-validating it, then removes the replaced one.
-  rollback(id: string, validate: Validator): Promise<ProfileMeta> {
+  rollback(id: string, validate: Validator, summary?: ProfileSummaryPatch): Promise<ProfileMeta> {
     return this.exclusive(async (): Promise<ProfileMeta> => {
       const index = await this.load();
       const meta = find(index, id);
@@ -300,10 +338,37 @@ export class ProfileStore extends ProfileReader {
       meta.previous = null;
       meta.status = meta.source === 'subscription' && !(await this.urlReadable(id)) ? 'url_unreadable' : 'ok';
       meta.updatedAt = this.clock();
+      meta.lastRefreshErrorCode = '';
+      meta.lastRefreshFailedAt = 0;
+      applySummaryPatch(meta, summary);
       await this.save(index);
       if (oldCurrent !== null) {
         await this.files.remove(bodyPath(id, oldCurrent.rev));
       }
+      return copyMeta(meta);
+    });
+  }
+
+  rename(id: string, name: string): Promise<ProfileMeta> {
+    return this.exclusive(async (): Promise<ProfileMeta> => {
+      const cleanName = checkName(name);
+      const index = await this.load();
+      const meta = find(index, id);
+      meta.name = cleanName;
+      meta.updatedAt = this.clock();
+      await this.save(index);
+      return copyMeta(meta);
+    });
+  }
+
+  recordRefreshFailure(id: string, errorCode: string): Promise<ProfileMeta> {
+    return this.exclusive(async (): Promise<ProfileMeta> => {
+      const index = await this.load();
+      const meta = find(index, id);
+      const safeCode = errorCode.trim().replace(/[^a-z0-9_:.-]/gi, '_').slice(0, 64) || 'refresh_failed';
+      meta.lastRefreshErrorCode = safeCode;
+      meta.lastRefreshFailedAt = this.clock();
+      await this.save(index);
       return copyMeta(meta);
     });
   }
@@ -546,6 +611,69 @@ function parseRevision(value: RevisionInfo | null): RevisionInfo | null {
   return info;
 }
 
+function copyQuota(quota: SubscriptionQuota): SubscriptionQuota {
+  const copy = new SubscriptionQuota();
+  copy.upload = quota.upload;
+  copy.download = quota.download;
+  copy.total = quota.total;
+  copy.expire = quota.expire;
+  return copy;
+}
+
+function applySummaryPatch(meta: ProfileMeta, summary?: ProfileSummaryPatch): void {
+  if (summary === undefined) {
+    return;
+  }
+  if (summary.quota !== undefined) {
+    meta.quota = summary.quota === null ? null : copyQuota(summary.quota);
+  }
+  if (summary.nodeCount !== undefined && Number.isInteger(summary.nodeCount) && summary.nodeCount >= 0) {
+    meta.nodeCount = summary.nodeCount;
+  }
+  if (summary.appScope === 'all' || summary.appScope === 'only' || summary.appScope === 'except') {
+    meta.appScope = summary.appScope;
+  }
+  if (summary.appCount !== undefined && Number.isInteger(summary.appCount) && summary.appCount >= 0) {
+    meta.appCount = summary.appCount;
+  }
+  if (summary.skippedNotesCount !== undefined && Number.isInteger(summary.skippedNotesCount) &&
+    summary.skippedNotesCount >= 0) {
+    meta.skippedNotesCount = summary.skippedNotesCount;
+  }
+}
+
+function parseQuota(value: SubscriptionQuota | null | undefined): SubscriptionQuota | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (typeof value !== 'object') {
+    throw new StoreError('corrupt_index', 'index has an invalid quota');
+  }
+  const fields = [value.upload, value.download, value.total, value.expire];
+  for (let i = 0; i < fields.length; i++) {
+    const n = fields[i];
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > Number.MAX_SAFE_INTEGER) {
+      throw new StoreError('corrupt_index', 'index has an invalid quota number');
+    }
+  }
+  const q = new SubscriptionQuota();
+  q.upload = value.upload;
+  q.download = value.download;
+  q.total = value.total;
+  q.expire = value.expire;
+  return q;
+}
+
+function parseNonNegInt(value: number | undefined, fieldName: string): number {
+  if (value === undefined) {
+    return 0;
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > Number.MAX_SAFE_INTEGER) {
+    throw new StoreError('corrupt_index', `index has an invalid ${fieldName}`);
+  }
+  return value;
+}
+
 function parseMeta(value: ProfileMeta): ProfileMeta {
   if (value === null || typeof value !== 'object' || typeof value.id !== 'string' || !ID.test(value.id) ||
     typeof value.name !== 'string' || (value.source !== 'file' && value.source !== 'subscription') ||
@@ -564,6 +692,24 @@ function parseMeta(value: ProfileMeta): ProfileMeta {
   meta.previous = parseRevision(value.previous);
   meta.status = value.status;
   meta.updatedAt = value.updatedAt;
+  meta.quota = parseQuota(value.quota);
+  meta.nodeCount = parseNonNegInt(value.nodeCount, 'nodeCount');
+  if (value.appScope === undefined) {
+    meta.appScope = 'all';
+  } else if (value.appScope === 'all' || value.appScope === 'only' || value.appScope === 'except') {
+    meta.appScope = value.appScope;
+  } else {
+    throw new StoreError('corrupt_index', 'index has an invalid appScope');
+  }
+  meta.appCount = parseNonNegInt(value.appCount, 'appCount');
+  meta.skippedNotesCount = parseNonNegInt(value.skippedNotesCount, 'skippedNotesCount');
+  if (value.lastRefreshErrorCode !== undefined) {
+    if (typeof value.lastRefreshErrorCode !== 'string' || value.lastRefreshErrorCode.length > 64) {
+      throw new StoreError('corrupt_index', 'index has an invalid lastRefreshErrorCode');
+    }
+    meta.lastRefreshErrorCode = value.lastRefreshErrorCode;
+  }
+  meta.lastRefreshFailedAt = parseNonNegInt(value.lastRefreshFailedAt, 'lastRefreshFailedAt');
   if (meta.current === null || (meta.previous !== null && meta.previous.rev >= meta.current.rev)) {
     throw new StoreError('corrupt_index', 'index has inconsistent revisions');
   }

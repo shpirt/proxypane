@@ -27,7 +27,10 @@
 | 验收项 | 命令或操作 | 结果 | 证据 |
 | --- | --- | --- | --- |
 | 设计定稿与文档校验 | `python3 scripts/check.py` | `PASS` | [UI 改版与代码补齐计划](../design/ui-redesign-plan.md) |
-| 第 1 阶段宿主机 CI 与变异测试 | `PP_CI_STRICT=1 python3 scripts/ci.py` | `NOT RUN` | 待第 1 阶段完成后登记 |
+| 第 1 阶段宿主机严格 CI | `PP_CI_STRICT=1 python3 scripts/ci.py` | `PASS` | 10/10 宿主机检查通过，0 NOT RUN |
+| 第 1 阶段会话变异测试 | `python3 tests/session/run_mutations.py` | `PASS` | 91/91 变异体被拦截 |
+| 第 1 阶段配置变异测试 | `python3 tests/profile/run_mutations.py` | `PASS` | 17/17 变异体被拦截 |
+| 第 1 阶段 HarmonyOS 应用构建与真机验证 | HarmonyOS HAP 构建与真机测试 | `NOT RUN` | 宿主机基线已完成；待 UI 阶段或真机阶段构建实测 |
 | 第 2 ~ 5 阶段真机视觉与交互实测 | 逐阶段真机截屏与操作验证 | `NOT RUN` | 待第 2 ~ 5 阶段完成后登记 |
 
 审查：设计定稿与改版计划已经独立技术与 UX 复核（P1/P2/P3 全量修复）；后续公共接口与生命周期改动按开发流程执行独立复核。
@@ -35,4 +38,4 @@
 ## 阻塞与下一步
 
 - 阻塞：无。
-- 下一步第一项动作：在 `m3-004-ui-redesign-slice1` 分支实施第 1 阶段底层契约与适配改动并跑通宿主机单测与变异测试。
+- 下一步第一项动作：进入第 2 阶段（`ThemeTokens` 与 `HomeTab.ets` 拆分），落地主题配色、首页连接开关与首屏空状态。

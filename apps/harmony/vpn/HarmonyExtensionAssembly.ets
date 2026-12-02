@@ -181,6 +181,10 @@ class ProductionSessions implements SessionFactory {
   failureReason(): string {
     return this.preparation.failureReason();
   }
+
+  globalSelectorTag(): string {
+    return this.preparation.globalSelectorTag();
+  }
 }
 
 /** Opens the control endpoint of this VPN Extension process; the VPN is created only on start
@@ -194,7 +198,8 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
     const initialDns = monitor.snapshotDns();
     input.mode.sessionSetLocalDns(JSON.stringify(initialDns)).catch(() => {});
   }
-  const host = new ExtensionHost(endpoint, new ProductionSessions(input),
+  const sessions = new ProductionSessions(input);
+  const host = new ExtensionHost(endpoint, sessions,
     new HarmonyExtensionExit(input.bundleName, input.abilityName),
     { epoch: epoch, revision: input.revision, idleMs: IDLE_MS, flushMs: FLUSH_MS },
     (message: string): void => {
@@ -208,7 +213,8 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
       network: monitor,
       resetNetwork: input.mode !== undefined ? (): Promise<void> => input.mode!.sessionResetNetwork() : undefined,
       setLocalDns: input.mode !== undefined ?
-        (servers: string[]): Promise<void> => input.mode!.sessionSetLocalDns(JSON.stringify(servers)) : undefined
+        (servers: string[]): Promise<void> => input.mode!.sessionSetLocalDns(JSON.stringify(servers)) : undefined,
+      globalSelectorTag: (): string => sessions.globalSelectorTag()
     });
   host.open();
   hilog.info(DOMAIN, TAG, 'control endpoint open pid=%{public}d', process.pid);

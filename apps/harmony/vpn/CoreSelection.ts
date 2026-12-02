@@ -1,8 +1,8 @@
 import {
-  CoreCapabilityEntry, CoreDescriptor, ProfileRoutingCapabilities, SessionPolicy, unavailableCoreDescriptor
+  CoreCapabilityEntry, CoreDescriptor, NodeGroup, ProfileRoutingCapabilities, SessionPolicy, unavailableCoreDescriptor
 } from '@proxypane/contract';
 import {
-  analyzeSingBoxRouting, DerivationError, deriveSingBox, SING_BOX_DIALECT, SING_BOX_FAMILY
+  analyzeSingBoxGroups, analyzeSingBoxRouting, DerivationError, deriveSingBox, SING_BOX_DIALECT, SING_BOX_FAMILY
 } from './SingBoxProfile';
 
 /** The package's compiled-in core as the UI may see it: identity and the offline profile check.
@@ -14,6 +14,9 @@ export interface ProfileCheck {
   code: string;
   /** Profile fields the platform will override, as codes. */
   notes: string[];
+  nodeCount?: number;
+  appScope?: 'all' | 'only' | 'except';
+  appCount?: number;
 }
 
 /** The registered coreId (config/cores.json); names the core's per-profile working directory. */
@@ -86,7 +89,14 @@ export interface DerivedProfileCheck extends ProfileCheck {
 export function checkProfile(body: string, policy?: SessionPolicy): ProfileCheck {
   try {
     const derived = deriveSingBox(body, policy);
-    return { ok: true, code: '', notes: derived.notes };
+    return {
+      ok: true,
+      code: '',
+      notes: derived.notes,
+      nodeCount: derived.nodeCount,
+      appScope: derived.plan.apps.mode,
+      appCount: derived.plan.apps.bundles.length
+    };
   } catch (error) {
     return {
       ok: false,
@@ -100,7 +110,15 @@ export function checkProfile(body: string, policy?: SessionPolicy): ProfileCheck
 export function deriveProfileCheck(body: string, policy?: SessionPolicy): DerivedProfileCheck {
   try {
     const derived = deriveSingBox(body, policy);
-    return { ok: true, code: '', notes: derived.notes, config: derived.config };
+    return {
+      ok: true,
+      code: '',
+      notes: derived.notes,
+      config: derived.config,
+      nodeCount: derived.nodeCount,
+      appScope: derived.plan.apps.mode,
+      appCount: derived.plan.apps.bundles.length
+    };
   } catch (error) {
     return {
       ok: false,
@@ -113,4 +131,8 @@ export function deriveProfileCheck(body: string, policy?: SessionPolicy): Derive
 
 export function analyzeProfileRouting(body: string): ProfileRoutingCapabilities {
   return analyzeSingBoxRouting(body);
+}
+
+export function analyzeProfileGroups(body: string): NodeGroup[] {
+  return analyzeSingBoxGroups(body);
 }
