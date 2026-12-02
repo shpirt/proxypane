@@ -1,6 +1,7 @@
 import {
-  AppPolicy, checkTunnelPlan, DEFAULT_SESSION_POLICY, isBundleName, MAX_APP_BUNDLES,
-  ProfileRoutingCapabilities, SessionPolicy, TunnelPlan, utf8Length, validSessionPolicy
+  AppPolicy, checkTunnelPlan, DEFAULT_SESSION_POLICY, GroupMember, isBundleName, MAX_APP_BUNDLES,
+  MAX_GROUP_MEMBERS, MAX_GROUPS_LIMIT, NodeGroup, ProfileRoutingCapabilities, SessionPolicy, TunnelPlan,
+  utf8Length, validSessionPolicy
 } from '@proxypane/contract';
 
 /** sing-box profile derivation (docs/architecture.md, CoreAdapter start and TunnelPlan).
@@ -94,6 +95,8 @@ export interface SingBoxDerivation {
   config: string;
   /** Codes of profile fields replaced by platform-owned values, e.g. 'overridden:inbounds[0].auto_route'. */
   notes: string[];
+  globalSelectorTag: string;
+  nodeCount: number;
 }
 
 type Json = null | boolean | number | string | Json[] | JsonObject;
@@ -391,6 +394,35 @@ function resolveGlobalOutbound(route: JsonObject, globalCandidates: string[], re
   throw new DerivationError('unsupported:policy.global_ambiguous');
 }
 
+function resolveGlobalSelectorTag(allTags: Set<string>): string {
+  let tag = '__pp_global__';
+  let suffix = 1;
+  while (allTags.has(tag)) {
+    tag = `__pp_global___${suffix++}`;
+  }
+  return tag;
+}
+
+function countProxyNodes(root: JsonObject): number {
+  const outbounds = root['outbounds'];
+  if (!Array.isArray(outbounds)) {
+    return 0;
+  }
+  let count = 0;
+  for (let i = 0; i < outbounds.length; i++) {
+    const item = outbounds[i];
+    if (!isObject(item)) {
+      continue;
+    }
+    const type = item['type'];
+    if (typeof type === 'string' && NON_PROXY_TYPES.indexOf(type) < 0 &&
+      type !== 'selector' && type !== 'urltest') {
+      count++;
+    }
+  }
+  return count;
+}
+
 function resolveDirectOutbound(root: JsonObject, directTags: string[], allTags: Set<string>,
   notes: string[], emitNote: boolean): string {
   if (directTags.indexOf('direct') >= 0) {
@@ -459,6 +491,113 @@ function findExplicitModeName(rules: Json[], target: string): string {
   return '';
 }
 
+function findExplicitGlobalRuleOutbound(rules: Json[]): string {
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i];
+    if (!isObject(rule)) {
+      continue;
+    }
+    const mode = rule['clash_mode'];
+    if (typeof mode !== 'string' || mode.toLowerCase() !== 'global') {
+      continue;
+    }
+    const action = rule['action'];
+    if (action !== undefined && action !== 'route') {
+      continue;
+    }
+    const outbound = rule['outbound'];
+    if (typeof outbound === 'string' && outbound.length > 0) {
+      return outbound;
+    }
+  }
+  return '';
+}
+
+interface SelectorOutboundInfo {
+  index: number;
+  members: string[];
+  defaultTag: string;
+}
+
+function findSelectorOutbound(root: JsonObject, tag: string): SelectorOutboundInfo | undefined {
+  const outbounds = root['outbounds'];
+  if (!Array.isArray(outbounds) || tag.length === 0) {
+    return undefined;
+  }
+  const nonProxyByTag = new Set<string>();
+  for (let i = 0; i < outbounds.length; i++) {
+    const item = outbounds[i];
+    if (!isObject(item)) {
+      continue;
+    }
+    const t = item['tag'];
+    const type = item['type'];
+    if (typeof t === 'string' && typeof type === 'string' && NON_PROXY_TYPES.indexOf(type) >= 0) {
+      nonProxyByTag.add(t);
+    }
+  }
+  for (let i = 0; i < outbounds.length; i++) {
+    const item = outbounds[i];
+    if (!isObject(item) || item['tag'] !== tag || item['type'] !== 'selector') {
+      continue;
+    }
+    const rawMembers = item['outbounds'];
+    if (!Array.isArray(rawMembers)) {
+      return undefined;
+    }
+    const allMembers: string[] = [];
+    const proxyMembers: string[] = [];
+    for (let j = 0; j < rawMembers.length; j++) {
+      const m = rawMembers[j];
+      if (typeof m !== 'string' || m.length === 0) {
+        continue;
+      }
+      allMembers.push(m);
+      if (!nonProxyByTag.has(m)) {
+        proxyMembers.push(m);
+      }
+    }
+    const members = proxyMembers.length > 0 ? proxyMembers : allMembers;
+    if (members.length === 0) {
+      return undefined;
+    }
+    const def = item['default'];
+    const defaultTag = typeof def === 'string' && members.indexOf(def) >= 0 ? def : members[0];
+    return { index: i, members: members, defaultTag: defaultTag };
+  }
+  return undefined;
+}
+
+function setSelectorDefaultOutbound(root: JsonObject, index: number, target: string): void {
+  const outbounds = arrayAt(root, 'outbounds', 'outbounds').slice();
+  const item = outbounds[index];
+  if (!isObject(item)) {
+    return;
+  }
+  const copy = copyObject(item);
+  copy['default'] = target;
+  outbounds[index] = copy as Json;
+  root['outbounds'] = outbounds;
+}
+
+function rewriteExplicitGlobalRule(rules: Json[], newOutbound: string): Json[] {
+  return rules.map((rule: Json): Json => {
+    if (!isObject(rule)) {
+      return rule;
+    }
+    const mode = rule['clash_mode'];
+    const action = rule['action'];
+    if (typeof mode === 'string' && mode.toLowerCase() === 'global' &&
+      (action === undefined || action === 'route') &&
+      typeof rule['outbound'] === 'string' && rule['outbound'].length > 0) {
+      const copy = copyObject(rule);
+      copy['outbound'] = newOutbound;
+      return copy as Json;
+    }
+    return rule;
+  });
+}
+
 function scopeRuleToClashMode(rule: JsonObject, mode: string): JsonObject {
   if (rule['invert'] === true) {
     const inner = copyObject(rule);
@@ -523,7 +662,8 @@ function deriveDns(root: JsonObject, notes: string[], policy: SessionPolicy): vo
 }
 
 function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: SessionPolicy,
-  classes: { blockTags: Set<string>; directTags: string[]; globalCandidates: string[]; allTags: Set<string> }): void {
+  classes: { blockTags: Set<string>; directTags: string[]; globalCandidates: string[]; allTags: Set<string> }): string {
+  let globalSelectorTag = '';
   const route = objectAt(root, 'route', 'route') ?? {};
   ROUTE_REFUSED.forEach((key: string) => {
     if (route[key] !== undefined) {
@@ -544,7 +684,7 @@ function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: 
     try {
       hotGlobalTarget = resolveGlobalOutbound(route, classes.globalCandidates, policy.globalOutbound);
     } catch (_error) {
-      hotGlobalTarget = '';
+      hotGlobalTarget = classes.globalCandidates.length > 0 ? classes.globalCandidates[0] : '';
     }
   }
   const directTarget = resolveDirectOutbound(root, classes.directTags, classes.allTags, notes,
@@ -567,7 +707,20 @@ function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: 
     }
     mapped.push({ clash_mode: 'direct', action: 'route', outbound: directTarget });
     if (hotGlobalTarget.length > 0) {
-      mapped.push({ clash_mode: 'global', action: 'route', outbound: hotGlobalTarget });
+      if (classes.globalCandidates.length > 1) {
+        globalSelectorTag = resolveGlobalSelectorTag(classes.allTags);
+        const outbounds = arrayAt(root, 'outbounds', 'outbounds').slice();
+        outbounds.push({
+          type: 'selector',
+          tag: globalSelectorTag,
+          outbounds: classes.globalCandidates.slice(),
+          default: hotGlobalTarget
+        });
+        root['outbounds'] = outbounds;
+        mapped.push({ clash_mode: 'global', action: 'route', outbound: globalSelectorTag });
+      } else {
+        mapped.push({ clash_mode: 'global', action: 'route', outbound: hotGlobalTarget });
+      }
     }
     rules = mapped;
     if (policy.routingMode === 'global') {
@@ -577,8 +730,43 @@ function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: 
     }
     setExperimentalDefaultMode(root, policy.routingMode);
   } else {
-    const matchedMode = findExplicitModeName(rules, policy.routingMode);
-    setExperimentalDefaultMode(root, matchedMode.length > 0 ? matchedMode : policy.routingMode);
+    const explicitRuleMode = findExplicitModeName(rules, 'rule');
+    if (explicitRuleMode.length > 0) {
+      const matchedMode = findExplicitModeName(rules, policy.routingMode);
+      setExperimentalDefaultMode(root, matchedMode.length > 0 ? matchedMode : policy.routingMode);
+    } else {
+      // Preserve 'Rule' in sing-box clashMode.ModeList() even when user rules only list Global/Direct.
+      const exp = isObject(root['experimental']) ? (root['experimental'] as JsonObject) : undefined;
+      const clashApi = exp !== undefined && isObject(exp['clash_api']) ?
+        (exp['clash_api'] as JsonObject) : undefined;
+      const existingDefault = clashApi !== undefined && typeof clashApi['default_mode'] === 'string' ?
+        clashApi['default_mode'] : '';
+      const preservedRuleDefault = existingDefault.toLowerCase() === 'rule' ? existingDefault : 'Rule';
+      setExperimentalDefaultMode(root, preservedRuleDefault);
+    }
+
+    const explicitGlobalTag = findExplicitGlobalRuleOutbound(rules);
+    const existingSel = explicitGlobalTag.length > 0 ? findSelectorOutbound(root, explicitGlobalTag) : undefined;
+    if (existingSel !== undefined) {
+      if (policy.globalOutbound.length > 0) {
+        if (existingSel.members.indexOf(policy.globalOutbound) < 0) {
+          throw new DerivationError('unsupported:policy.global_outbound');
+        }
+        setSelectorDefaultOutbound(root, existingSel.index, policy.globalOutbound);
+      }
+      globalSelectorTag = explicitGlobalTag;
+    } else if (explicitGlobalTag.length > 0 && classes.globalCandidates.length > 1 && hotGlobalTarget.length > 0) {
+      globalSelectorTag = resolveGlobalSelectorTag(classes.allTags);
+      const outbounds = arrayAt(root, 'outbounds', 'outbounds').slice();
+      outbounds.push({
+        type: 'selector',
+        tag: globalSelectorTag,
+        outbounds: classes.globalCandidates.slice(),
+        default: hotGlobalTarget
+      });
+      root['outbounds'] = outbounds;
+      rules = rewriteExplicitGlobalRule(rules, globalSelectorTag);
+    }
   }
   // The VPN DNS address is answered by the core; this rule precedes every profile rule.
   const hijack: JsonObject = { inbound: [tunTag], ip_cidr: [`${VPN_DNS}/32`], port: [53], action: 'hijack-dns' };
@@ -587,6 +775,7 @@ function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: 
   if (policy.routingMode === 'rule' && userRulesEmpty && route['final'] === undefined) {
     notes.push('default:route.final');
   }
+  return globalSelectorTag;
 }
 
 function deriveExperimental(root: JsonObject, notes: string[]): void {
@@ -683,6 +872,7 @@ export function analyzeSingBoxRouting(body: string): ProfileRoutingCapabilities 
     const root = JSON.parse(body) as JsonObject;
     const classes = collectOutboundClasses(root);
     const route = isObject(root['route']) ? (root['route'] as JsonObject) : {};
+    const rules = Array.isArray(route['rules']) ? (route['rules'] as Json[]) : [];
     const routeFinal = route['final'];
     let defaultGlobal = '';
     if (typeof routeFinal === 'string' && classes.globalCandidates.indexOf(routeFinal) >= 0) {
@@ -690,15 +880,38 @@ export function analyzeSingBoxRouting(body: string): ProfileRoutingCapabilities 
     } else if (classes.globalCandidates.length === 1) {
       defaultGlobal = classes.globalCandidates[0];
     }
-    const globalSupported = classes.globalCandidates.length > 0;
+    const explicitClash = hasExplicitClashMode(rules);
+    let globalSupported = classes.globalCandidates.length > 0;
+    let globalCandidates = classes.globalCandidates;
+    let globalSelectorTag = '';
+    let globalSelectorInternal = false;
+    if (explicitClash) {
+      const explicitGlobalTag = findExplicitGlobalRuleOutbound(rules);
+      const existingSel = explicitGlobalTag.length > 0 ? findSelectorOutbound(root, explicitGlobalTag) : undefined;
+      if (existingSel !== undefined) {
+        globalSupported = true;
+        globalCandidates = existingSel.members;
+        defaultGlobal = existingSel.defaultTag;
+        globalSelectorTag = explicitGlobalTag;
+        globalSelectorInternal = false;
+      } else if (explicitGlobalTag.length > 0 && classes.globalCandidates.length > 1) {
+        globalSelectorTag = resolveGlobalSelectorTag(classes.allTags);
+        globalSelectorInternal = true;
+      }
+    } else if (classes.globalCandidates.length > 1) {
+      globalSelectorTag = resolveGlobalSelectorTag(classes.allTags);
+      globalSelectorInternal = true;
+    }
     const globalReason = !globalSupported ? 'policy_global_no_proxy' :
       defaultGlobal.length > 0 ? 'ok' : 'policy_global_ambiguous_select_required';
     return {
       ruleSupported: true,
       globalSupported: globalSupported,
       globalReason: globalReason,
-      globalCandidates: classes.globalCandidates,
+      globalCandidates: globalCandidates,
       defaultGlobalOutbound: defaultGlobal,
+      globalSelectorTag: globalSelectorTag,
+      globalSelectorInternal: globalSelectorInternal,
       directSupported: true,
       directReason: 'ok',
       dnsStrategySupported: true,
@@ -712,12 +925,75 @@ export function analyzeSingBoxRouting(body: string): ProfileRoutingCapabilities 
       globalReason: code,
       globalCandidates: [],
       defaultGlobalOutbound: '',
+      globalSelectorTag: '',
+      globalSelectorInternal: false,
       directSupported: false,
       directReason: code,
       dnsStrategySupported: false,
       dnsReason: code
     };
   }
+}
+
+/** Offline extraction of selector and urltest groups from a sing-box JSON profile for preview/pre-selection. */
+export function analyzeSingBoxGroups(body: string): NodeGroup[] {
+  let parsed: Json;
+  try {
+    parsed = JSON.parse(body) as Json;
+  } catch (_error) {
+    return [];
+  }
+  if (!isObject(parsed) || !Array.isArray(parsed['outbounds'])) {
+    return [];
+  }
+  const outbounds = parsed['outbounds'] as Json[];
+  const typeByTag: Record<string, string> = {};
+  for (let i = 0; i < outbounds.length; i++) {
+    const item = outbounds[i];
+    if (!isObject(item)) {
+      continue;
+    }
+    const tag = item['tag'];
+    const type = item['type'];
+    if (typeof tag === 'string' && tag.length > 0 && typeof type === 'string') {
+      typeByTag[tag] = type;
+    }
+  }
+  const groups: NodeGroup[] = [];
+  for (let i = 0; i < outbounds.length && groups.length < MAX_GROUPS_LIMIT; i++) {
+    const item = outbounds[i];
+    if (!isObject(item)) {
+      continue;
+    }
+    const type = item['type'];
+    const tag = item['tag'];
+    if ((type !== 'selector' && type !== 'urltest') || typeof tag !== 'string' || tag.length === 0) {
+      continue;
+    }
+    const rawMembers = item['outbounds'];
+    if (!Array.isArray(rawMembers)) {
+      continue;
+    }
+    const members: GroupMember[] = [];
+    for (let j = 0; j < rawMembers.length && members.length < MAX_GROUP_MEMBERS; j++) {
+      const mTag = rawMembers[j];
+      if (typeof mTag !== 'string' || mTag.length === 0) {
+        continue;
+      }
+      members.push({ id: mTag, type: typeByTag[mTag] ?? '', delayMs: null });
+    }
+    const defaultTag = typeof item['default'] === 'string' ? item['default'] : '';
+    const hasDefault = defaultTag.length > 0 && members.some((m: GroupMember) => m.id === defaultTag);
+    const selected = hasDefault ? defaultTag : (members.length > 0 ? members[0].id : '');
+    groups.push({
+      id: tag,
+      type: type,
+      selectable: type === 'selector',
+      selected: selected,
+      members: members
+    });
+  }
+  return groups;
 }
 
 /** Throws DerivationError for anything the platform cannot honour or the input cannot be read as. */
@@ -771,13 +1047,14 @@ export function deriveSingBox(body: string, policy?: SessionPolicy): SingBoxDeri
   checkFilePaths(root);
   checkDial(root, '');
   deriveDns(root, notes, effectivePolicy);
+  const nodeCount = countProxyNodes(root);
   const classes = collectOutboundClasses(root);
-  deriveRoute(root, inbound.tag, notes, effectivePolicy, classes);
+  const globalSelectorTag = deriveRoute(root, inbound.tag, notes, effectivePolicy, classes);
   const config = JSON.stringify(root);
   if (utf8Length(config) > MAX_CONFIG_BYTES) {
     throw new DerivationError('too_large:config');
   }
   const plan = singBoxTunnelPlan(inbound.apps);
   checkTunnelPlan(plan);
-  return { plan: plan, config: config, notes: notes };
+  return { plan: plan, config: config, notes: notes, globalSelectorTag: globalSelectorTag, nodeCount: nodeCount };
 }

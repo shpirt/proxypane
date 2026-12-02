@@ -36,7 +36,8 @@ class StageTunnel implements TunnelResource {
     try {
       return await this.inner.open();
     } catch (error) {
-      this.record('tunnel_open_failed');
+      const msg = error instanceof Error ? error.message : '';
+      this.record(msg === 'vpn_conflict' ? 'vpn_conflict' : 'tunnel_open_failed');
       throw error as Error;
     }
   }
@@ -80,6 +81,7 @@ class StageCore implements CoreResource {
 export class ProfilePreparation implements SessionPreparation {
   private failure: string = '';
   private derivedNotes: string[] = [];
+  private derivedGlobalSelectorTag: string = '';
 
   constructor(private readonly source: ProfileSource, private readonly directories: CoreDirectories,
     private readonly tunnels: TunnelFactory, private readonly binding: NativeSessionBinding) {}
@@ -94,6 +96,10 @@ export class ProfilePreparation implements SessionPreparation {
     return this.derivedNotes.slice();
   }
 
+  globalSelectorTag(): string {
+    return this.derivedGlobalSelectorTag;
+  }
+
   async prepare(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<PreparedSession> {
     try {
       const body = await this.source.readBody(profileRef);
@@ -102,6 +108,7 @@ export class ProfilePreparation implements SessionPreparation {
       }
       const derived = deriveSingBox(body, policy);
       this.derivedNotes = derived.notes;
+      this.derivedGlobalSelectorTag = derived.globalSelectorTag;
       const workDir = await this.directories.workDir(profileRef);
       if (cancellation.cancelled) {
         throw new Error('cancelled');

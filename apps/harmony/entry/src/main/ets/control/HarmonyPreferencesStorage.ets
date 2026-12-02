@@ -15,7 +15,7 @@ export class HarmonyPreferencesStorage implements PreferencesStorage {
     this.path = `${context.filesDir}/session-prefs.json`;
   }
 
-  async read(): Promise<string | undefined> {
+  readSync(): string | undefined {
     if (!fileIo.accessSync(this.path)) {
       return undefined;
     }
@@ -38,6 +38,10 @@ export class HarmonyPreferencesStorage implements PreferencesStorage {
     } finally {
       fileIo.closeSync(file);
     }
+  }
+
+  async read(): Promise<string | undefined> {
+    return this.readSync();
   }
 
   async write(data: string): Promise<void> {

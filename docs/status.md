@@ -1,6 +1,6 @@
 # 项目状态
 
-更新日期：2026-12-01。当前阶段：**M2 工程基线**。M1 结论为 **Go（附条件）**，已经独立复核定稿（[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)），进入 M2 的条件 C1–C12 列有责任与期限。
+更新日期：2026-12-02。当前阶段：**M2 工程基线**。M1 结论为 **Go（附条件）**，已经独立复核定稿（[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)），进入 M2 的条件 C1–C12 列有责任与期限。
 
 验收基线：[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)依据提交 `4da913b` 的证据；各证据记录其实际源码与产物摘要，后续代码修改不继承其结论。
 
@@ -20,6 +20,7 @@
 | [M3-001](tasks/M3-001-profile-subscription.md) | in_progress | 已完成配置与订阅管理领域层（`ProfileManager` / `SubscriptionDownloader` / `ProfileStore.rollback`）、HarmonyOS HTTPS 下载适配、VPN 活动期间守卫、未知键诊断脱敏（N2）、基础管理界面、PR #32 白名单拾取与离线 `PpBoxCheckConfig` 内核校验（[真机验证](evidence/2026-12-01-phone-allowlist-checkconfig.md)），以及 `pp-box-4` `harmonyLocalTransport` 放开 `type: "local"` DNS（[local DNS 证据](evidence/2026-12-01-phone-local-dns-pp-box-4.md)）；`dhcp`/`mdns` 仍拒绝 |
 | [M3-002](tasks/M3-002-mobile-ui.md) | done（2026-12-01） | 已完成 Slice 1–4（`CoreDescriptor` 12/12 能力、`UiFormat`、`pp-box-2` 运行时节点/测速、`VpnNotification`、`DiagnosticReport` 脱敏诊断复制、关于/隐私/许可卡片、以及 `SessionPreferences` 策略与节点选择持久化，主机 12/12 严格 CI 含 86+17 突变与正式构建 `1b4ab0ee…` 67 包 SBOM `PASS`）；[手机端基础实测](evidence/2026-11-30-phone-m3-ipv6.md)与[策略持久化/通知清理复验](evidence/2026-12-01-phone-policy-persist-notify.md)及产品负责人手工深色模式核验均已 `PASS`，0 崩溃 |
 | [M3-003](tasks/M3-003-routing-dns.md) | done（2026-12-01） | 已完成 `RoutingPolicy`、`StartArgs.policy` 契约、`deriveSingBox`（`rule`/`global`/`direct` 与 `dns.strategy`，保留 `hijack-dns`/`reject`/`block` 安全规则，不猜测歧义 `global` 出站）、UI 受控重连切换、主机 9/9 严格 CI、74+15 项突变对照、正式构建（`6201bab1…` 67 包 SBOM）、[平板真机实测](evidence/2026-11-28-m3-003-routing-dns.md)（Wi-Fi IPv4）、[手机蜂窝 IPv6 实测](evidence/2026-11-30-phone-m3-ipv6.md)及[手机端深度验证](evidence/2026-12-01-phone-ipv6-deep-verify.md)（真实 VLESS+Reality 节点 IPv6 转发 `rule`/`global` + `ipv6_only`、节点测速、IPv6 `protect` 失败注入与 Wi-Fi↔蜂窝 20 轮连续切网 20/20 通过，0 崩溃） |
+| [M3-004](tasks/M3-004-ui-redesign.md) | in_progress | 已完成 Slices 1–5 全部模块化拆分与底层契约补齐（`Index.ets` 拆分、`ThemeTokens`、零重启 `clash_mode`/全局出口热切换、`PasteButton`、深/浅色即时切换与冷启动、严格 CI 10/10 与逐切片真机实测 `PASS`，0 崩溃）；剩余 `1.2x` 大字号/`urltest` 补测（`NOT RUN`）及合入 `main` |
 
 ## 受影响的里程碑
 

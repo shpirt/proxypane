@@ -1,0 +1,53 @@
+/** HarmonyOS 7.0 (API 26) surface, semantic color, radius, spacing, and typography tokens. */
+export class ThemeColors {
+  static readonly bgCanvas: Resource = $r('app.color.bg_canvas');
+  static readonly bgCard: Resource = $r('app.color.bg_card');
+  static readonly bgSub: Resource = $r('app.color.bg_sub');
+  static readonly textPrimary: Resource = $r('app.color.text_primary');
+  static readonly textSecondary: Resource = $r('app.color.text_secondary');
+  static readonly textMuted: Resource = $r('app.color.text_muted');
+  static readonly accentText: Resource = $r('app.color.accent_text');
+  static readonly accentFill: Resource = $r('app.color.accent_fill');
+  static readonly onAccent: Resource = $r('app.color.on_accent');
+  static readonly statusOk: Resource = $r('app.color.status_ok');
+  static readonly statusWarn: Resource = $r('app.color.status_warn');
+  static readonly statusError: Resource = $r('app.color.status_error');
+  static readonly divider: Resource = $r('app.color.divider');
+  static readonly circleBtnBg: Resource = $r('app.color.circle_btn_bg');
+  static readonly pressOverlay: Resource = $r('app.color.press_overlay');
+  static readonly tabbarBg: Resource = $r('app.color.tabbar_bg');
+  static readonly alertAmberBg: Resource = $r('app.color.alert_amber_bg');
+  static readonly alertRedBg: Resource = $r('app.color.alert_red_bg');
+  static readonly tileSelectedBg: Resource = $r('app.color.tile_selected_bg');
+  static readonly tileSelectedRing: Resource = $r('app.color.tile_selected_ring');
+}
+
+export class ThemeRadius {
+  static readonly card: number = 16;
+  static readonly pill: number = 999;
+  static readonly control: number = 12;
+  static readonly tile: number = 12;
+  static readonly mark: number = 16;
+}
+
+export class ThemeSpacing {
+  static readonly pageHorizontal: number = 16;
+  static readonly cardGap: number = 12;
+  static readonly cardPadding: number = 16;
+  static readonly rowMinHeight: number = 52;
+  static readonly touchMinHeight: number = 44;
+}
+
+export class ThemeFont {
+  static readonly appTitle: number = 26;
+  static readonly heroTitle: number = 22;
+  static readonly emptyTitle: number = 19;
+  static readonly trafficRate: number = 16.5;
+  static readonly rowLabel: number = 15.5;
+  static readonly button: number = 15;
+  static readonly rowValue: number = 14;
+  static readonly body: number = 13.5;
+  static readonly alert: number = 13;
+  static readonly caption: number = 12;
+  static readonly tabLabel: number = 11;
+}

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ProxyPane · HarmonyOS 7.0 设计定稿</title>
+<link rel="stylesheet" href="styles/tokens.css" />
+<link rel="stylesheet" href="styles/shell.css" />
+<link rel="stylesheet" href="styles/tabs.css" />
+<link rel="stylesheet" href="styles/overlays.css" />
+</head>
+<body>
+
+<header class="workbench-bar">
+  <div class="wb-inner">
+    <!-- Row 1: Brand, View Mode, Theme, Font Scale -->
+    <div class="wb-row">
+      <div class="wb-brand">ProxyPane · HarmonyOS 7.0 设计定稿</div>
+
+      <div class="wb-group" id="wb-view-group">
+        <span class="wb-label">视图</span>
+        <button type="button" class="wb-btn active" data-view="single">单机交互</button>
+        <button type="button" class="wb-btn" data-view="overview">四屏总览</button>
+      </div>
+
+      <div class="wb-group" id="wb-theme-group">
+        <span class="wb-label">主题</span>
+        <button type="button" class="wb-btn active" data-theme-val="light">浅色</button>
+        <button type="button" class="wb-btn" data-theme-val="dark">深色</button>
+      </div>
+
+      <div class="wb-group" id="wb-font-group">
+        <span class="wb-label">字号</span>
+        <button type="button" class="wb-btn active" data-font="standard">标准</button>
+        <button type="button" class="wb-btn" data-font="large">大字号 1.2x</button>
+      </div>
+    </div>
+
+    <!-- Row 2: 12 Connection & Boundary Scenarios -->
+    <div class="wb-row wb-row-scenarios">
+      <div class="wb-group" id="wb-scenario-group">
+        <span class="wb-label">状态场景</span>
+        <button type="button" class="wb-btn active" data-scenario="connected_rule">已连接(规则)</button>
+        <button type="button" class="wb-btn" data-scenario="connected_global">已连接(全局)</button>
+        <button type="button" class="wb-btn" data-scenario="connected_direct">已连接(直连)</button>
+        <button type="button" class="wb-btn" data-scenario="disconnected">未连接</button>
+        <button type="button" class="wb-btn" data-scenario="connecting">连接中</button>
+        <button type="button" class="wb-btn" data-scenario="auth_denied">权限未开启</button>
+        <button type="button" class="wb-btn" data-scenario="vpn_conflict">VPN 冲突</button>
+        <button type="button" class="wb-btn" data-scenario="stopping">断开中</button>
+        <button type="button" class="wb-btn" data-scenario="syncing">恢复状态中</button>
+        <button type="button" class="wb-btn" data-scenario="config_error">配置不可用</button>
+        <button type="button" class="wb-btn" data-scenario="service_ended">后台被中断</button>
+        <button type="button" class="wb-btn" data-scenario="empty">空配置</button>
+      </div>
+    </div>
+
+    <!-- Row 3: External OS / Fault Simulation & Quick Preview -->
+    <div class="wb-row">
+      <span class="wb-label" style="padding-left:0;">外部系统事件模拟</span>
+      <div class="wb-sim-group">
+        <button type="button" class="wb-sim-btn" id="wb-sim-auth-allow">模拟系统弹窗：允许 VPN</button>
+        <button type="button" class="wb-sim-btn" id="wb-sim-auth-deny">模拟系统弹窗：拒绝 VPN</button>
+        <button type="button" class="wb-sim-btn" id="wb-sim-err-format">模拟导入：格式不支持 (Clash)</button>
+        <button type="button" class="wb-sim-btn" id="wb-sim-err-net">模拟更新：网络失败保留旧配置</button>
+        <button type="button" class="wb-sim-btn" id="wb-sim-traffic-unavail">模拟流量不可用</button>
+      </div>
+
+      <span class="wb-divider-v" aria-hidden="true"></span>
+
+      <span class="wb-label" style="padding-left:0;">快捷预览</span>
+      <div class="wb-sim-group" id="wb-quick-pills">
+        <button type="button" class="wb-pill" data-jump="add_profile">添加配置弹窗</button>
+        <button type="button" class="wb-pill" data-jump="global_exit">全局节点选择</button>
+        <button type="button" class="wb-pill" data-jump="logs">运行日志</button>
+        <button type="button" class="wb-pill" data-jump="about">关于页面</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="stage" id="stage"></main>
+
+<script src="js/icons.js"></script>
+<script src="js/state.js"></script>
+<script src="js/tab-home.js"></script>
+<script src="js/tab-nodes.js"></script>
+<script src="js/tab-profiles.js"></script>
+<script src="js/tab-settings.js"></script>
+<script src="js/overlays.js"></script>
+<script src="js/workbench.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

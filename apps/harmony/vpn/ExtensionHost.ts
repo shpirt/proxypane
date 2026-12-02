@@ -76,6 +76,7 @@ export interface HostPorts {
   network?: NetworkMonitor;
   resetNetwork?: () => Promise<void>;
   setLocalDns?: (servers: string[]) => Promise<void>;
+  globalSelectorTag?: () => string;
   trafficIntervalMs?: number;
   networkResetDebounceMs?: number;
   clock?: () => number;
@@ -584,6 +585,13 @@ export class ExtensionHost {
         this.connectedHooksArmed = true;
         if (this.ports.mode !== undefined && this.startPolicy !== undefined) {
           this.ports.mode.setMode(this.startPolicy.routingMode).catch(() => {});
+        }
+        if (this.ports.nodes !== undefined && this.ports.globalSelectorTag !== undefined &&
+          this.startPolicy !== undefined && this.startPolicy.globalOutbound.length > 0) {
+          const globalTag = this.ports.globalSelectorTag();
+          if (globalTag.length > 0) {
+            this.ports.nodes.selectNode(globalTag, this.startPolicy.globalOutbound).catch(() => {});
+          }
         }
         if (this.ports.network !== undefined) {
           this.ports.network.start(

@@ -300,6 +300,23 @@ async function main() {
     await files.writeAtomic('index.json', new Uint8Array(Buffer.from(good.replace('"rev":1', '"rev":5'))));
     await code(s.list(), 'corrupt_index');
   }
+  { // Rename preserves current.savedAt; corrupt summary fields in index.json are rejected
+    const { store: s, files } = setup();
+    const created = await s.create(profile('v1', { nodeCount: 8, appScope: 'only', appCount: 2, skippedNotesCount: 1 }), accept);
+    assert.equal(created.nodeCount, 8);
+    assert.equal(created.appScope, 'only');
+    assert.equal(created.appCount, 2);
+    assert.equal(created.skippedNotesCount, 1);
+    const savedAtBefore = created.current.savedAt;
+    const renamed = await s.rename(created.id, 'Renamed');
+    assert.equal(renamed.name, 'Renamed');
+    assert.equal(renamed.current.savedAt, savedAtBefore);
+    await code(s.rename(created.id, 'bad\u202ename'), 'invalid_argument');
+
+    const good = Buffer.from(await files.read('index.json', 1e9)).toString();
+    await files.writeAtomic('index.json', new Uint8Array(Buffer.from(good.replace('"nodeCount":8', '"nodeCount":-3'))));
+    await code(s.list(), 'corrupt_index');
+  }
   await require('./crash-store.cjs').verify(setupDisk);
   console.log('PASS: profile store tests (including process death before/after index rename)');
 }

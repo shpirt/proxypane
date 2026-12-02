@@ -1,23 +1,23 @@
-import { common, Want } from '@kit.AbilityKit';
+import { common, ConfigurationConstant, Want } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
-import { pasteboard } from '@kit.BasicServicesKit';
+import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
-import { http, vpnExtension } from '@kit.NetworkKit';
+import { vpnExtension } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import bridge from 'libproxypane.so';
 import {
   buildDiagnosticReport, canCancelConnection, canStartConnection, canStopConnection, ConnectionStatus,
-  CONTROL_SOCKET, ControlSessionClient, CoreCapabilityEntry, CoreDescriptor, describeUserError, DnsStrategy,
+  CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, describeUserError, DnsStrategy,
   formatByteCount, formatByteRate, formatDuration, formatProbeDelay, formatRoutingModeLabel,
-  formatServiceStateLabel, GroupMember,
-  isControlEnabled, LogEntry, MAX_PROBE_NODES, NodeGroup, NotificationPermission, PolicySwitch, PolicySwitchPorts,
-  PolicySwitchState, ProbeNodeResult, ProfileRoutingCapabilities, projectVpnNotification, RoutingMode,
-  ServiceSnapshot, SessionPolicy, SessionPreferencesStore, TrafficSnapshot, unavailableCoreDescriptor, validProbeUrl,
-  VpnNotificationController, VpnNotificationSpec, VpnNotificationState
+  GroupMember, isControlEnabled, LogEntry, NodeGroup, NodeLayoutMode,
+  NodeSortMode, NotificationPermission, PolicySwitch, PolicySwitchPorts, PolicySwitchState, ProbeNodeResult,
+  ProfileRoutingCapabilities, projectVpnNotification, RoutingMode, runBatchedProbe, ServiceSnapshot, SessionPolicy,
+  SessionPreferencesStore, StopResult, StructuredLatency, ThemeMode, toStructuredLatency, TrafficSnapshot,
+  unavailableCoreDescriptor, validProbeUrl, VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from '@proxypane/contract';
 import {
-  analyzeProfileRouting, buildCoreDescriptor, CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile, deriveProfileCheck,
-  MAX_CONFIG_BYTES
+  analyzeProfileGroups, analyzeProfileRouting, buildCoreDescriptor, CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile,
+  deriveProfileCheck, MAX_CONFIG_BYTES
 } from '@proxypane/vpn';
 import {
   formatProfileRef, ProfileActionError, ProfileManager, ProfileMeta, ProfileStore,
@@ -28,7 +28,26 @@ import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/H
 import { LocalSocketTransport } from '../control/LocalSocketTransport';
 import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
 import { HarmonyPreferencesStorage } from '../control/HarmonyPreferencesStorage';
+import { VpnAuthObserver } from '../control/VpnAuthObserver';
 import { HarmonyNotificationPort } from '../notification/HarmonyNotificationPort';
+import { ThemeColors, ThemeFont } from '../theme/ThemeTokens';
+import { HomeTab } from '../components/HomeTab';
+import { AddProfileSheet } from '../components/AddProfileSheet';
+import { SwitchProfileSheet } from '../components/SwitchProfileSheet';
+import { GlobalExitSheet } from '../components/GlobalExitSheet';
+import { NodesTab } from '../components/NodesTab';
+import { NodeSortSheet } from '../components/NodeSortSheet';
+import { ProfilesTab } from '../components/ProfilesTab';
+import { ProfileMoreSheet } from '../components/ProfileMoreSheet';
+import { EditProfileSheet } from '../components/EditProfileSheet';
+import { ProfileInfoSheet } from '../components/ProfileInfoSheet';
+import { SettingsTab } from '../components/SettingsTab';
+import { LogsPage } from '../components/LogsPage';
+import { AboutPage } from '../components/AboutPage';
+import { DnsStrategySheet } from '../components/DnsStrategySheet';
+import { ProbeUrlSheet } from '../components/ProbeUrlSheet';
+import { ThemeModeSheet } from '../components/ThemeModeSheet';
+import { NotifySheet } from '../components/NotifySheet';
 
 const STATUS_TAG = 'PPStatus';
 const CONNECT_DEADLINE_MS = 10000;
@@ -42,13 +61,6 @@ function loadCoreDescriptor(): CoreDescriptor {
   } catch (_error) {
     return unavailableCoreDescriptor('bridge_error');
   }
-}
-
-function formatCoreSummary(descriptor: CoreDescriptor): string {
-  if (!descriptor.linked) {
-    return '内核：未链接';
-  }
-  return `内核：${descriptor.coreId} (${descriptor.familyId}, ABI ${descriptor.bridgeAbiVersion})`;
 }
 
 function describe(snapshot: ServiceSnapshot | undefined): string {
@@ -87,34 +99,38 @@ function profileName(uri: string): string {
   return (clean.length > 0 ? clean : 'Imported profile').slice(0, 64);
 }
 
-/** Mobile-first 4-tab ProxyPane UI (连接 / 配置 / 节点 / 日志). All session state comes from
- * ControlSessionClient; node/group controls stay gated by CoreDescriptor capabilities.
+/** Mobile-first 4-tab ProxyPane UI (首页 / 节点 / 配置 / 设置) with Navigation subpages.
+ * All session state comes from ControlSessionClient; controls stay gated by CoreDescriptor capabilities.
  */
 @Entry
 @Component
 struct Index {
   private readonly coreDescriptor: CoreDescriptor = loadCoreDescriptor();
+  private readonly navPathStack: NavPathStack = new NavPathStack();
   @State currentTab: number = 0;
-  @State coreText: string = formatCoreSummary(this.coreDescriptor);
   @State profileText: string = '当前配置：正在加载';
   @State serviceText: string = '服务状态：未连接';
   @State trafficText: string = '流量统计：空闲';
   @State uptimeText: string = '00:00:00';
-  @State rxTotalText: string = '0 B';
-  @State txTotalText: string = '0 B';
-  @State rxRateText: string = '0 B/s';
-  @State txRateText: string = '0 B/s';
+  @State trafficAvailable: boolean = false;
+  @State rxTotalText: string = '—';
+  @State txTotalText: string = '—';
+  @State rxRateText: string = '—';
+  @State txRateText: string = '—';
   @State messageText: string = '';
   @State userErrorText: string = '';
-  @State logsText: string = '暂无日志';
+  @State homeErrorKind: string = '';
+  @State serviceEndedAbnormal: boolean = false;
+  @State logsText: string = '';
+  @State logCount: number = 0;
+  @State logsPageVisible: boolean = false;
+  @State diagStatusText: string = '';
   @State autoPullLogs: boolean = false;
-  @State showAdvancedProbe: boolean = false;
-  @State probeUrl: string = 'https://www.baidu.com';
-  @State probeText: string = '';
   @State subName: string = '';
   @State subUrl: string = '';
   @State profiles: ProfileMeta[] = [];
   @State selectedProfileId: string = '';
+  @State runningProfileId: string = '';
   @State hasSelectedProfile: boolean = false;
   @State connectionStatus: ConnectionStatus = 'disconnected';
   @State snapshotView: ServiceSnapshot | undefined = undefined;
@@ -123,13 +139,18 @@ struct Index {
   @State stopBusy: boolean = false;
   @State profileBusy: boolean = false;
   @State logBusy: boolean = false;
-  @State probeBusy: boolean = false;
   @State nodeGroups: NodeGroup[] = [];
+  @State offlineNodeGroups: NodeGroup[] = [];
+  @State memberTypeMap: Record<string, string> = {};
   @State nodesBusy: boolean = false;
   @State nodesProbeBusy: boolean = false;
   @State nodesStatusText: string = '';
   @State nodeProbeUrl: string = 'https://www.gstatic.com/generate_204';
   @State nodeDelayMap: Record<string, string> = {};
+  @State nodeLatencyMap: Record<string, StructuredLatency> = {};
+  @State probingGroupId: string = '';
+  @State expandedGroupIds: string[] = [];
+  @State showNodeSortSheet: boolean = false;
   @State routingMode: RoutingMode = 'rule';
   private activeSessionPolicy: SessionPolicy | undefined = undefined;
   @State dnsStrategy: DnsStrategy = 'profile';
@@ -139,6 +160,28 @@ struct Index {
   @State switchingPolicy: boolean = false;
   @State notificationPermission: NotificationPermission = 'unknown';
   @State notificationBusy: boolean = false;
+  @State themeMode: ThemeMode = 'system';
+  @State nodeLayout: NodeLayoutMode = 'grid';
+  @State nodeSortMode: NodeSortMode = 'default';
+  @State showAddProfileSheet: boolean = false;
+  @State showSwitchProfileSheet: boolean = false;
+  @State showGlobalExitSheet: boolean = false;
+  @State addSheetError: string = '';
+  @State activeProfileSheetId: string = '';
+  @State showProfileMoreSheet: boolean = false;
+  @State showEditProfileSheet: boolean = false;
+  @State showProfileInfoSheet: boolean = false;
+  @State editDraftName: string = '';
+  @State editDraftUrl: string = '';
+  @State editSheetError: string = '';
+  @State refreshingProfileId: string = '';
+  @State profileStatusMessage: string = '';
+  @State showDnsSheet: boolean = false;
+  @State showProbeUrlSheet: boolean = false;
+  @State showThemeSheet: boolean = false;
+  @State showNotifySheet: boolean = false;
+  @State probeDraftUrl: string = '';
+  @State probeSheetError: string = '';
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
   private manager: ProfileManager | undefined = undefined;
@@ -147,6 +190,9 @@ struct Index {
   private prefs: SessionPreferencesStore | undefined = undefined;
   private appliedNodeReplayOp: string = '';
   private notifications: VpnNotificationController | undefined = undefined;
+  private authObserver: VpnAuthObserver | undefined = undefined;
+  private lastAuthDeniedAttempt: number = 0;
+  private lastFailedStartAttempt: number = 0;
   private client: ControlSessionClient = new ControlSessionClient(
     (): LocalSocketTransport => new LocalSocketTransport(),
     {
@@ -183,7 +229,14 @@ struct Index {
           }
           try {
             await bridge.checkConfig(checked.config, this.context?.filesDir ?? '');
-            return { ok: true, code: '', notes: checked.notes };
+            return {
+              ok: true,
+              code: '',
+              notes: checked.notes,
+              nodeCount: checked.nodeCount,
+              appScope: checked.appScope,
+              appCount: checked.appCount
+            };
           } catch (error) {
             const msg = (error as Error)?.message ?? '';
             const cleaned = msg.replace(/[^a-z0-9_:.\[\]$+-]/gi, '_').slice(0, 72);
@@ -201,6 +254,9 @@ struct Index {
           this.notificationPermission = state.permission;
         }
       );
+      this.authObserver = new VpnAuthObserver((attempt: number, granted: boolean): void => {
+        this.handleVpnAuthResult(attempt, granted);
+      });
     } catch (error) {
       this.show('message', `Setup failed: ${(error as Error)?.message ?? 'unknown'}`);
       return;
@@ -211,7 +267,7 @@ struct Index {
 
   onPageShow(): void {
     this.notifications?.refreshPermission().catch(() => {});
-    if (this.autoPullLogs && this.currentTab === 3) {
+    if (this.autoPullLogs && this.logsPageVisible) {
       this.startAutoLogTimer();
     }
   }
@@ -222,8 +278,29 @@ struct Index {
 
   aboutToDisappear(): void {
     this.stopAutoLogTimer();
+    this.authObserver?.dispose();
     this.notifications?.dispose();
     this.client.close().catch(() => {});
+  }
+
+  private handleVpnAuthResult(attempt: number, granted: boolean): void {
+    if (!granted) {
+      this.lastAuthDeniedAttempt = attempt;
+      if (!this.stopRequestedByUser &&
+        (attempt === this.connectAttemptGen || attempt === this.lastFailedStartAttempt)) {
+        this.homeErrorKind = 'auth_denied';
+        this.userErrorText = describeUserError('auth_denied');
+        this.connectAttemptGen++;
+        this.launchingService = false;
+        this.syncNotification();
+        this.show('service', 'Service: authorization denied');
+      }
+      return;
+    }
+    if (this.isConnectCancelled(attempt) && this.self !== undefined) {
+      // User cancelled while system authorization dialog was open: stop waiting Extension instead of starting.
+      this.client.stop(this.endpoint(), this.self.revision).catch(() => {});
+    }
   }
 
   /** logText replaces text in hilog when the UI line holds data the log must not (addresses). */
@@ -236,8 +313,6 @@ struct Index {
       this.trafficText = text;
     } else if (kind === 'logs') {
       this.logsText = text;
-    } else if (kind === 'probe') {
-      this.probeText = text;
     } else {
       this.messageText = text;
     }
@@ -250,15 +325,19 @@ struct Index {
       this.policySwitch.interrupt();
     }
     if (status === 'connected') {
-      if (this.autoPullLogs && this.currentTab === 3 && this.snapshotView?.session.state === 'Connected') {
+      if (this.autoPullLogs && this.logsPageVisible && this.snapshotView?.session.state === 'Connected') {
         this.startAutoLogTimer();
       }
-      if (this.currentTab === 2 && this.snapshotView?.session.state === 'Connected' &&
-        isControlEnabled(this.coreDescriptor, 'groups')) {
+      if (this.snapshotView?.session.state === 'Connected' && isControlEnabled(this.coreDescriptor, 'groups')) {
         this.runNodes(() => this.loadNodeGroups());
       }
     } else {
       this.stopAutoLogTimer();
+      this.trafficAvailable = false;
+      this.rxTotalText = '—';
+      this.txTotalText = '—';
+      this.rxRateText = '—';
+      this.txRateText = '—';
       if (status !== 'syncing') {
         this.clearNodeRuntimeState();
       }
@@ -276,6 +355,14 @@ struct Index {
     this.snapshotView = snapshot;
     if (snapshot.session.state === 'Connected' && snapshot.session.error === 'none') {
       this.userErrorText = '';
+      this.homeErrorKind = '';
+      this.serviceEndedAbnormal = false;
+      if (this.runningProfileId.length === 0) {
+        this.runningProfileId = this.selectedProfileId;
+      }
+    } else if (snapshot.reason === 'vpn_conflict') {
+      this.homeErrorKind = 'vpn_conflict';
+      this.userErrorText = describeUserError('vpn_conflict');
     } else if (snapshot.reason.length > 0) {
       this.userErrorText = describeUserError(snapshot.reason);
     } else if (snapshot.session.error !== 'none') {
@@ -283,12 +370,17 @@ struct Index {
     }
     if (snapshot.session.state !== 'Connected') {
       this.stopAutoLogTimer();
+      this.trafficAvailable = false;
+      this.rxTotalText = '—';
+      this.txTotalText = '—';
+      this.rxRateText = '—';
+      this.txRateText = '—';
       this.clearNodeRuntimeState();
     } else {
-      if (this.autoPullLogs && this.currentTab === 3) {
+      if (this.autoPullLogs && this.logsPageVisible) {
         this.startAutoLogTimer();
       }
-      if (this.currentTab === 2 && this.connectionStatus === 'connected' && this.nodeGroups.length === 0 &&
+      if (this.connectionStatus === 'connected' && this.nodeGroups.length === 0 &&
         !this.nodesBusy && isControlEnabled(this.coreDescriptor, 'groups')) {
         this.runNodes(() => this.loadNodeGroups());
       }
@@ -306,11 +398,12 @@ struct Index {
 
   private onTrafficUpdated(traffic: TrafficSnapshot): void {
     this.uptimeText = formatDuration(traffic.uptimeMs);
+    this.trafficAvailable = traffic.available;
     if (!traffic.available) {
-      this.rxTotalText = '0 B';
-      this.txTotalText = '0 B';
-      this.rxRateText = '0 B/s';
-      this.txRateText = '0 B/s';
+      this.rxTotalText = '—';
+      this.txTotalText = '—';
+      this.rxRateText = '—';
+      this.txRateText = '—';
       this.trafficText = `Traffic: unavailable (uptime ${Math.floor(traffic.uptimeMs / 1000)}s)`;
       return;
     }
@@ -330,16 +423,31 @@ struct Index {
       lastSnapshot : undefined;
     this.connectionStatus = 'service_ended';
     this.activeSessionPolicy = undefined;
+    this.runningProfileId = '';
+    this.trafficAvailable = false;
     this.trafficText = 'Traffic: idle';
     this.uptimeText = '00:00:00';
-    this.rxTotalText = '0 B';
-    this.txTotalText = '0 B';
-    this.rxRateText = '0 B/s';
-    this.txRateText = '0 B/s';
+    this.rxTotalText = '—';
+    this.txTotalText = '—';
+    this.rxRateText = '—';
+    this.txRateText = '—';
     this.logCursor = 0;
-    this.logLines = [];
-    this.logsText = 'Logs: none';
-    if (lastSnapshot !== undefined && lastSnapshot.reason.length > 0) {
+    const endedUnexpectedly = abnormal && !this.stopRequestedByUser;
+    this.serviceEndedAbnormal = endedUnexpectedly;
+    if (endedUnexpectedly) {
+      const reasonCode = lastSnapshot !== undefined && lastSnapshot.reason.length > 0 ?
+        lastSnapshot.reason : (lastSnapshot?.session.error ?? 'ended');
+      this.logLines.push(`[service] 后台连接已中断 (${reasonCode})`);
+      if (this.logLines.length > MAX_DISPLAY_LOGS) {
+        this.logLines = this.logLines.slice(this.logLines.length - MAX_DISPLAY_LOGS);
+      }
+      this.logCount = this.logLines.length;
+      this.logsText = this.logLines.join('\n');
+    }
+    if (lastSnapshot !== undefined && lastSnapshot.reason === 'vpn_conflict') {
+      this.homeErrorKind = 'vpn_conflict';
+      this.userErrorText = describeUserError('vpn_conflict');
+    } else if (lastSnapshot !== undefined && lastSnapshot.reason.length > 0) {
       this.userErrorText = describeUserError(lastSnapshot.reason);
     } else if (lastSnapshot !== undefined && lastSnapshot.session.error !== 'none') {
       this.userErrorText = describeUserError(lastSnapshot.session.error);
@@ -385,6 +493,10 @@ struct Index {
   private async loadInitialState(): Promise<void> {
     if (this.prefs !== undefined) {
       const loaded = await this.prefs.load();
+      this.themeMode = loaded.themeMode;
+      this.nodeProbeUrl = loaded.nodeProbeUrl;
+      this.nodeLayout = loaded.nodeLayout;
+      this.nodeSortMode = loaded.nodeSortMode;
       if (!this.switchingPolicy && !this.launchingService && !this.client.connected &&
         this.lastSnapshot === undefined) {
         this.routingMode = loaded.policy.routingMode;
@@ -405,6 +517,8 @@ struct Index {
     if (savedGroupIds.length === 0) {
       return;
     }
+    const internalGlobalTag = this.profileRouting?.globalSelectorInternal ?
+      (this.profileRouting?.globalSelectorTag ?? '') : '';
     let offset = 0;
     let replayed = false;
     for (let pageIdx = 0; pageIdx < 4; pageIdx++) {
@@ -414,6 +528,9 @@ struct Index {
       const page = await this.client.listGroups(offset, 16);
       for (let i = 0; i < page.groups.length; i++) {
         const group = page.groups[i];
+        if (internalGlobalTag.length > 0 && group.id === internalGlobalTag) {
+          continue;
+        }
         const targetNode = saved[group.id];
         if (group.type !== 'selector' || targetNode === undefined || group.selected === targetNode) {
           continue;
@@ -434,7 +551,7 @@ struct Index {
       }
       offset = page.nextOffset;
     }
-    if (replayed && this.currentTab === 2 && this.isSessionConnected()) {
+    if (replayed && this.isSessionConnected()) {
       this.runNodes(() => this.loadNodeGroups());
     }
   }
@@ -463,11 +580,51 @@ struct Index {
           if (this.routingMode === 'global' && (!caps.globalSupported || this.globalOutbound.length === 0)) {
             this.routingMode = 'rule';
           }
+          const parsedGroups = analyzeProfileGroups(body);
+          const savedSel: Record<string, string> =
+            this.prefs !== undefined ? this.prefs.nodeSelectionsFor(meta.id) : {};
+          const nextTypeMap: Record<string, string> = {};
+          const visibleOffline: NodeGroup[] = [];
+          for (let i = 0; i < parsedGroups.length; i++) {
+            const g = parsedGroups[i];
+            for (let j = 0; j < g.members.length; j++) {
+              const m = g.members[j];
+              if (nextTypeMap[m.id] === undefined && m.type.length > 0) {
+                nextTypeMap[m.id] = m.type;
+              }
+            }
+            if (caps.globalSelectorInternal && caps.globalSelectorTag.length > 0 && g.id === caps.globalSelectorTag) {
+              continue;
+            }
+            let selectedMember = g.selected;
+            const savedNode = savedSel[g.id];
+            if (g.type === 'selector' && savedNode !== undefined &&
+              g.members.some((m: GroupMember): boolean => m.id === savedNode)) {
+              selectedMember = savedNode;
+            }
+            const updatedGroup: NodeGroup = {
+              id: g.id,
+              type: g.type,
+              selectable: g.selectable,
+              selected: selectedMember,
+              members: g.members
+            };
+            visibleOffline.push(updatedGroup);
+          }
+          this.memberTypeMap = nextTypeMap;
+          this.offlineNodeGroups = visibleOffline;
+          if (!this.isSessionConnected()) {
+            this.syncDefaultExpandedGroups(visibleOffline);
+          }
         } catch (_readError) {
           this.profileRouting = undefined;
+          this.offlineNodeGroups = [];
+          this.memberTypeMap = {};
         }
       } else {
         this.profileRouting = undefined;
+        this.offlineNodeGroups = [];
+        this.memberTypeMap = {};
         this.globalOutbound = '';
         if (this.routingMode === 'global') {
           this.routingMode = 'rule';
@@ -655,6 +812,8 @@ struct Index {
     const attempt = ++this.connectAttemptGen;
     this.stopRequestedByUser = false;
     this.userErrorText = '';
+    this.homeErrorKind = '';
+    this.serviceEndedAbnormal = false;
     if (this.connectionStatus === 'service_ended') {
       this.snapshotView = undefined;
     }
@@ -714,19 +873,39 @@ struct Index {
       this.resetLogs();
       const want: Want = { bundleName: self.bundleName, abilityName: VPN_ABILITY };
       this.show('service', 'Service: starting (authorization may be requested)');
+      this.authObserver?.arm(attempt);
       // The first start shows the system authorization dialog; the Extension then waits for start.
-      await vpnExtension.startVpnExtensionAbility(want);
+      try {
+        await vpnExtension.startVpnExtensionAbility(want);
+      } catch (startErr) {
+        const bizErr = startErr as BusinessError;
+        if (bizErr?.code === 2203002) {
+          this.homeErrorKind = 'vpn_conflict';
+          this.userErrorText = describeUserError('vpn_conflict');
+          return false;
+        }
+        this.lastFailedStartAttempt = attempt;
+        if (this.lastAuthDeniedAttempt === attempt) {
+          this.homeErrorKind = 'auth_denied';
+          this.userErrorText = describeUserError('auth_denied');
+          return false;
+        }
+        throw startErr as Error;
+      }
       if (this.isConnectCancelled(attempt)) {
+        this.client.stop(this.endpoint(), self.revision).catch(() => {});
         this.show('message', 'Connection cancelled');
         return false;
       }
       await this.client.connectWithRetry(this.endpoint(), self.revision, CONNECT_DEADLINE_MS);
       if (this.isConnectCancelled(attempt)) {
+        this.client.stop(this.endpoint(), self.revision).catch(() => {});
         this.show('message', 'Connection cancelled');
         return false;
       }
       await this.client.subscribe({ state: true, traffic: true });
       if (this.isConnectCancelled(attempt)) {
+        this.client.stop(this.endpoint(), self.revision).catch(() => {});
         this.show('message', 'Connection cancelled');
         return false;
       }
@@ -767,18 +946,32 @@ struct Index {
     this.clearNodeRuntimeState();
     this.show('service', 'Service: stopping');
     try {
-      const result = await this.client.stop(this.endpoint(), self.revision);
+      let result: StopResult;
+      try {
+        result = await this.client.stop(this.endpoint(), self.revision);
+      } catch (firstErr) {
+        const msg = (firstErr as Error)?.message ?? '';
+        if (!msg.includes('server closed')) {
+          throw firstErr as Error;
+        }
+        await new Promise<void>((resolve: () => void): void => {
+          setTimeout((): void => { resolve(); }, 150);
+        });
+        result = await this.client.stop(this.endpoint(), self.revision);
+      }
       if (result.ended) {
         this.lastSnapshot = undefined;
         this.snapshotView = result.snapshot !== undefined && result.snapshot.session.error === 'cleanup_failed' ?
           result.snapshot : undefined;
         this.connectionStatus = 'service_ended';
-    this.activeSessionPolicy = undefined;
+        this.activeSessionPolicy = undefined;
+        this.runningProfileId = '';
+        this.trafficAvailable = false;
         this.uptimeText = '00:00:00';
-        this.rxTotalText = '0 B';
-        this.txTotalText = '0 B';
-        this.rxRateText = '0 B/s';
-        this.txRateText = '0 B/s';
+        this.rxTotalText = '—';
+        this.txTotalText = '—';
+        this.rxRateText = '—';
+        this.txRateText = '—';
         this.show('service', `Service: ended (last ${describe(result.snapshot)})`);
         this.syncNotification();
         return result.snapshot?.session.error !== 'cleanup_failed';
@@ -795,7 +988,8 @@ struct Index {
   private resetLogs(): void {
     this.logCursor = 0;
     this.logLines = [];
-    this.logsText = '暂无日志';
+    this.logCount = 0;
+    this.logsText = '';
     this.appliedNodeReplayOp = '';
   }
 
@@ -815,7 +1009,14 @@ struct Index {
     if (this.logLines.length > MAX_DISPLAY_LOGS) {
       this.logLines = this.logLines.slice(this.logLines.length - MAX_DISPLAY_LOGS);
     }
-    this.logsText = this.logLines.length === 0 ? '暂无日志' : this.logLines.join('\n');
+    this.logCount = this.logLines.length;
+    this.logsText = this.logLines.join('\n');
+  }
+
+  private clearLogs(): void {
+    this.logLines = [];
+    this.logCount = 0;
+    this.logsText = '';
   }
 
   private async copyDiagnosticReport(): Promise<void> {
@@ -834,14 +1035,16 @@ struct Index {
     try {
       const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, report);
       await pasteboard.getSystemPasteboard().setData(data);
+      this.diagStatusText = '已复制脱敏诊断报告';
       this.show('message', '已复制脱敏诊断报告');
     } catch (_error) {
+      this.diagStatusText = '复制诊断报告失败';
       this.show('message', '复制诊断报告失败');
     }
   }
 
   private startAutoLogTimer(): void {
-    if (this.autoLogTimer >= 0 || !this.autoPullLogs || this.currentTab !== 3) {
+    if (this.autoLogTimer >= 0 || !this.autoPullLogs || !this.logsPageVisible) {
       return;
     }
     if (!this.client.connected || this.snapshotView?.session.state !== 'Connected') {
@@ -863,12 +1066,11 @@ struct Index {
 
   private onTabChanged(index: number): void {
     this.currentTab = index;
-    if (index === 3 && this.autoPullLogs) {
-      this.startAutoLogTimer();
-    } else {
-      this.stopAutoLogTimer();
+    if (index !== 1 && this.probingGroupId.length > 0) {
+      this.nodesOpGen++;
+      this.probingGroupId = '';
     }
-    if (index === 2 && this.isSessionConnected() && isControlEnabled(this.coreDescriptor, 'groups')) {
+    if (index === 1 && this.isSessionConnected() && isControlEnabled(this.coreDescriptor, 'groups')) {
       this.runNodes(() => this.loadNodeGroups());
     }
   }
@@ -882,15 +1084,56 @@ struct Index {
     this.nodesOpGen++;
     this.nodeGroups = [];
     this.nodeDelayMap = {};
+    this.nodeLatencyMap = {};
+    this.probingGroupId = '';
     this.nodesStatusText = '';
   }
 
-  private memberDelayLabel(member: GroupMember): string {
-    const cached = this.nodeDelayMap[member.id];
-    if (cached !== undefined && cached.length > 0) {
-      return cached;
+  private syncDefaultExpandedGroups(groups: NodeGroup[]): void {
+    if (groups.length === 0) {
+      this.expandedGroupIds = [];
+      return;
     }
-    return formatProbeDelay(member.delayMs);
+    const validIds = new Set<string>(groups.map((g: NodeGroup): string => g.id));
+    const kept = this.expandedGroupIds.filter((id: string): boolean => validIds.has(id));
+    if (kept.length > 0) {
+      this.expandedGroupIds = kept;
+    } else {
+      this.expandedGroupIds = [groups[0].id];
+    }
+  }
+
+  private toggleGroupExpanded(groupId: string): void {
+    if (this.expandedGroupIds.indexOf(groupId) >= 0) {
+      this.expandedGroupIds = this.expandedGroupIds.filter((id: string): boolean => id !== groupId);
+    } else {
+      this.expandedGroupIds = this.expandedGroupIds.concat([groupId]);
+    }
+  }
+
+  private toggleAllGroupsExpanded(groups: NodeGroup[]): void {
+    const anyExpanded = groups.some((g: NodeGroup): boolean => this.expandedGroupIds.indexOf(g.id) >= 0);
+    if (anyExpanded) {
+      this.expandedGroupIds = [];
+    } else {
+      this.expandedGroupIds = groups.map((g: NodeGroup): string => g.id);
+    }
+  }
+
+  private copyDelayMap(src: Record<string, string>): Record<string, string> {
+    const next: Record<string, string> = {};
+    Object.keys(src).forEach((key: string): void => {
+      next[key] = src[key];
+    });
+    return next;
+  }
+
+  private copyLatencyMap(src: Record<string, StructuredLatency>): Record<string, StructuredLatency> {
+    const next: Record<string, StructuredLatency> = {};
+    Object.keys(src).forEach((key: string): void => {
+      next[key] = src[key];
+    });
+    return next;
   }
 
   private async loadNodeGroups(): Promise<void> {
@@ -900,43 +1143,93 @@ struct Index {
     }
     const gen = ++this.nodesOpGen;
     const collected: NodeGroup[] = [];
+    const internalGlobalTag = this.profileRouting?.globalSelectorInternal ?
+      (this.profileRouting?.globalSelectorTag ?? '') : '';
     let offset = 0;
     for (let pageIdx = 0; pageIdx < 16; pageIdx++) {
       const page = await this.client.listGroups(offset, 16);
       if (gen !== this.nodesOpGen || !this.isSessionConnected()) {
         return;
       }
-      page.groups.forEach((group: NodeGroup): void => { collected.push(group); });
+      page.groups.forEach((group: NodeGroup): void => {
+        if (internalGlobalTag.length === 0 || group.id !== internalGlobalTag) {
+          collected.push(group);
+        }
+      });
       if (!page.hasMore || page.nextOffset <= offset) {
         break;
       }
       offset = page.nextOffset;
     }
-    const nextMap: Record<string, string> = {};
-    Object.keys(this.nodeDelayMap).forEach((key: string): void => {
-      nextMap[key] = this.nodeDelayMap[key];
-    });
+    const nextMap = this.copyDelayMap(this.nodeDelayMap);
+    const nextLatMap = this.copyLatencyMap(this.nodeLatencyMap);
     collected.forEach((group: NodeGroup): void => {
       group.members.forEach((member: GroupMember): void => {
         if (member.delayMs !== null) {
           nextMap[member.id] = formatProbeDelay(member.delayMs);
+          nextLatMap[member.id] = { status: 'ok', delayMs: Math.floor(member.delayMs), errorCode: '' };
         }
       });
     });
     this.nodeDelayMap = nextMap;
+    this.nodeLatencyMap = nextLatMap;
     this.nodeGroups = collected;
+    this.syncDefaultExpandedGroups(collected);
     this.nodesStatusText = collected.length === 0 ?
-      '当前配置未定义策略组（selector / urltest）' : `已加载 ${collected.length} 个策略组`;
+      '当前配置未定义策略组（selector / urltest）' : '';
     hilog.info(0x0000, STATUS_TAG, 'nodes: loaded %{public}d group(s)', collected.length);
   }
 
   private async selectGroupNode(groupId: string, nodeId: string): Promise<void> {
-    if (!isControlEnabled(this.coreDescriptor, 'nodeSelection') || !this.isSessionConnected()) {
+    if (!isControlEnabled(this.coreDescriptor, 'nodeSelection')) {
+      return;
+    }
+    if (!this.isSessionConnected()) {
+      let changed = false;
+      const updated: NodeGroup[] = this.offlineNodeGroups.map((g: NodeGroup): NodeGroup => {
+        if (g.id !== groupId || !g.selectable) {
+          return g;
+        }
+        const exists = g.members.some((m: GroupMember): boolean => m.id === nodeId);
+        if (!exists) {
+          return g;
+        }
+        changed = true;
+        const copy: NodeGroup = {
+          id: g.id,
+          type: g.type,
+          selectable: g.selectable,
+          selected: nodeId,
+          members: g.members
+        };
+        return copy;
+      });
+      if (!changed) {
+        return;
+      }
+      this.offlineNodeGroups = updated;
+      if (this.selectedProfileId.length > 0) {
+        await this.prefs?.setNodeSelection(this.selectedProfileId, groupId, nodeId).catch(() => {});
+      }
+      if (!this.profileRouting?.globalSelectorInternal && groupId === (this.profileRouting?.globalSelectorTag ?? '')) {
+        this.globalOutbound = nodeId;
+      }
+      this.nodesStatusText = '已预选节点，连接后生效';
       return;
     }
     await this.client.selectNode(groupId, nodeId);
     if (this.selectedProfileId.length > 0) {
       this.prefs?.setNodeSelection(this.selectedProfileId, groupId, nodeId).catch(() => {});
+    }
+    if (!this.profileRouting?.globalSelectorInternal && groupId === (this.profileRouting?.globalSelectorTag ?? '')) {
+      this.globalOutbound = nodeId;
+      if (this.activeSessionPolicy !== undefined && this.activeSessionPolicy.routingMode === 'global') {
+        this.activeSessionPolicy = {
+          routingMode: this.activeSessionPolicy.routingMode,
+          dnsStrategy: this.activeSessionPolicy.dnsStrategy,
+          globalOutbound: nodeId
+        };
+      }
     }
     await this.loadNodeGroups();
     this.nodesStatusText = '已切换节点';
@@ -951,57 +1244,67 @@ struct Index {
       this.nodesStatusText = '测速 URL 必须为有效的 https:// 地址（不含凭据）';
       return;
     }
-    const nodeIds = group.members.slice(0, MAX_PROBE_NODES).map((member: GroupMember): string => member.id);
+    const nodeIds: string[] = [];
+    const preLatMap = this.copyLatencyMap(this.nodeLatencyMap);
+    for (let i = 0; i < group.members.length; i++) {
+      const m = group.members[i];
+      if (m.type === 'block' || m.type === 'dns') {
+        preLatMap[m.id] = { status: 'unsupported', delayMs: null, errorCode: 'unsupported_outbound' };
+      } else {
+        nodeIds.push(m.id);
+      }
+    }
+    this.nodeLatencyMap = preLatMap;
     if (nodeIds.length === 0) {
       this.nodesStatusText = '该策略组暂无可测节点';
       return;
     }
-    const gen = this.nodesOpGen;
-    const page = await this.client.probeNodes({ nodeIds: nodeIds, timeoutMs: 5000, url: url });
-    if (gen !== this.nodesOpGen || !this.isSessionConnected()) {
-      return;
-    }
-    const nextMap: Record<string, string> = {};
-    Object.keys(this.nodeDelayMap).forEach((key: string): void => {
-      nextMap[key] = this.nodeDelayMap[key];
-    });
-    let okCount = 0;
-    page.results.forEach((res: ProbeNodeResult): void => {
-      if (res.ok) {
-        okCount++;
-      }
-      nextMap[res.id] = formatProbeDelay(res.delayMs, res.errorCode);
-    });
-    this.nodeDelayMap = nextMap;
-    await this.loadNodeGroups();
-    this.nodesStatusText = `测速完成：${okCount}/${page.results.length} 可达`;
-    hilog.info(0x0000, STATUS_TAG, 'nodes: probe %{public}d/%{public}d ok', okCount, page.results.length);
-  }
-
-  private async probe(): Promise<void> {
-    const url = this.probeUrl.trim();
-    if (!/^https?:\/\/[^\s]{1,200}$/.test(url)) {
-      this.show('probe', 'Probe: enter an http(s) URL');
-      return;
-    }
-    const request = http.createHttp();
-    const started = Date.now();
+    const gen = ++this.nodesOpGen;
+    this.probingGroupId = group.id;
+    this.nodesStatusText = `正在测速（0/${nodeIds.length}）…`;
     try {
-      const response = await request.request(url, {
-        method: http.RequestMethod.GET, connectTimeout: 8000, readTimeout: 8000,
-        expectDataType: http.HttpDataType.STRING
+      const summary = await runBatchedProbe({
+        nodeIds: nodeIds,
+        url: url,
+        timeoutMs: 5000,
+        probeBatch: (ids: string[], targetUrl: string, timeoutMs: number) =>
+          this.client.probeNodes({ nodeIds: ids, url: targetUrl, timeoutMs: timeoutMs }),
+        isCancelled: (): boolean => gen !== this.nodesOpGen || !this.isSessionConnected(),
+        onBatch: (batchResults: ProbeNodeResult[]): void => {
+          if (gen !== this.nodesOpGen || !this.isSessionConnected()) {
+            return;
+          }
+          const nextDelay = this.copyDelayMap(this.nodeDelayMap);
+          const nextLat = this.copyLatencyMap(this.nodeLatencyMap);
+          for (let i = 0; i < batchResults.length; i++) {
+            const res = batchResults[i];
+            nextDelay[res.id] = formatProbeDelay(res.delayMs, res.errorCode);
+            nextLat[res.id] = toStructuredLatency(res);
+          }
+          this.nodeDelayMap = nextDelay;
+          this.nodeLatencyMap = nextLat;
+        }
       });
-      const body = typeof response.result === 'string' ? response.result : '';
-      const ip = body.split('\n').find((line: string) => line.startsWith('ip=')) ?? 'ip=?';
-      const elapsed = Date.now() - started;
-      this.show('probe', `Probe: ${response.responseCode} ${ip} ${body.length} bytes ${elapsed} ms`,
-        `Probe: ${response.responseCode} ${ip === 'ip=?' ? 'no ip' : 'ip present'} ${body.length} bytes ${elapsed} ms`);
-    } catch (error) {
-      const elapsed = Date.now() - started;
-      this.show('probe', `Probe: failed ${(error as Error)?.message ?? 'unknown'} ${elapsed} ms`,
-        `Probe: failed ${elapsed} ms`);
+      if (summary.busy) {
+        this.nodesStatusText = describeUserError('probe_busy');
+        return;
+      }
+      if (summary.cancelled || gen !== this.nodesOpGen || !this.isSessionConnected()) {
+        return;
+      }
+      let okCount = 0;
+      for (let i = 0; i < summary.results.length; i++) {
+        if (summary.results[i].ok) {
+          okCount++;
+        }
+      }
+      await this.loadNodeGroups();
+      this.nodesStatusText = `测速完成：${okCount}/${summary.results.length} 可达`;
+      hilog.info(0x0000, STATUS_TAG, 'nodes: probe %{public}d/%{public}d ok', okCount, summary.results.length);
     } finally {
-      request.destroy();
+      if (this.probingGroupId === group.id) {
+        this.probingGroupId = '';
+      }
     }
   }
 
@@ -1071,18 +1374,6 @@ struct Index {
     });
   }
 
-  private runProbe(action: () => Promise<void>): void {
-    if (this.probeBusy) {
-      return;
-    }
-    this.probeBusy = true;
-    action().catch((error: Error) => {
-      this.show('probe', `Probe: failed ${(error as Error)?.message ?? 'unknown'}`);
-    }).finally(() => {
-      this.probeBusy = false;
-    });
-  }
-
   private runNodes(action: () => Promise<void>): void {
     if (this.nodesBusy || this.nodesProbeBusy) {
       return;
@@ -1140,34 +1431,65 @@ struct Index {
     if (this.connectBusy || this.stopBusy || this.switchingPolicy) {
       return;
     }
+    let resolvedPolicy = nextPolicy;
+    if (resolvedPolicy.routingMode === 'global' && resolvedPolicy.globalOutbound.length === 0) {
+      const fallbackGlobal = this.profileRouting?.defaultGlobalOutbound ?? '';
+      if (fallbackGlobal.length > 0) {
+        resolvedPolicy = {
+          routingMode: resolvedPolicy.routingMode,
+          dnsStrategy: resolvedPolicy.dnsStrategy,
+          globalOutbound: fallbackGlobal
+        };
+      } else if ((this.profileRouting?.globalCandidates.length ?? 0) > 0) {
+        this.showGlobalExitSheet = true;
+        return;
+      }
+    }
     const active = this.activeSessionPolicy;
     const effectiveActiveGlobal: string = active !== undefined && active.globalOutbound.length > 0 ?
       active.globalOutbound : (this.profileRouting?.defaultGlobalOutbound ?? '');
-    const sameGlobalTarget = nextPolicy.routingMode !== 'global' || active === undefined ||
-      nextPolicy.globalOutbound === effectiveActiveGlobal;
+    const globalTag = this.profileRouting?.globalSelectorTag ?? '';
+    const routingModeChanged = resolvedPolicy.routingMode !== this.routingMode;
+    const globalTargetChanged = resolvedPolicy.routingMode === 'global' &&
+      resolvedPolicy.globalOutbound.length > 0 &&
+      resolvedPolicy.globalOutbound !== effectiveActiveGlobal;
     const canHotSwitch = this.isSessionConnected() && this.client.connected &&
-      nextPolicy.routingMode !== this.routingMode &&
-      nextPolicy.dnsStrategy === this.dnsStrategy &&
-      sameGlobalTarget;
+      resolvedPolicy.dnsStrategy === this.dnsStrategy &&
+      (routingModeChanged || globalTargetChanged) &&
+      (!globalTargetChanged || globalTag.length > 0);
     if (canHotSwitch) {
-      if (!await this.validatePolicyChange(nextPolicy)) {
+      if (!await this.validatePolicyChange(resolvedPolicy)) {
         return;
       }
       this.switchingPolicy = true;
       let fallbackToRestart = false;
       try {
-        await this.client.setMode(nextPolicy.routingMode);
-        this.routingMode = nextPolicy.routingMode;
-        this.globalOutbound = nextPolicy.globalOutbound;
-        this.activeSessionPolicy = nextPolicy;
-        this.prefs?.updatePolicy(nextPolicy).catch(() => {});
+        if (globalTargetChanged) {
+          await this.client.selectNode(globalTag, resolvedPolicy.globalOutbound);
+        }
+        if (routingModeChanged) {
+          await this.client.setMode(resolvedPolicy.routingMode);
+        }
+        this.routingMode = resolvedPolicy.routingMode;
+        this.globalOutbound = resolvedPolicy.globalOutbound;
+        this.activeSessionPolicy = resolvedPolicy;
+        this.prefs?.updatePolicy(resolvedPolicy).catch(() => {});
+        if (globalTargetChanged && !this.profileRouting?.globalSelectorInternal && this.selectedProfileId.length > 0) {
+          this.prefs?.setNodeSelection(this.selectedProfileId, globalTag, resolvedPolicy.globalOutbound).catch(() => {});
+          if (isControlEnabled(this.coreDescriptor, 'groups')) {
+            this.runNodes(() => this.loadNodeGroups());
+          }
+        }
         this.syncNotification();
         this.userErrorText = '';
-        this.show('message', `已热切换路由模式：${formatRoutingModeLabel(nextPolicy.routingMode)}（未重启 VPN）`);
+        this.show('message', routingModeChanged ?
+          `已热切换路由模式：${formatRoutingModeLabel(resolvedPolicy.routingMode)}（未重启 VPN）` :
+          `已热切换全局节点：${resolvedPolicy.globalOutbound}（未重启 VPN）`);
         return;
       } catch (error) {
         const code = (error as Error)?.message ?? 'mode_set_failed';
-        if (code === 'mode_unavailable' || code === 'mode_not_found') {
+        if (code === 'mode_unavailable' || code === 'mode_not_found' || code === 'group_not_found') {
+          hilog.info(0x0000, STATUS_TAG, 'policy: hot-switch fallback (%{public}s)', code);
           fallbackToRestart = true;
         } else {
           this.userErrorText = describeUserError(code);
@@ -1183,12 +1505,12 @@ struct Index {
     }
     const ports: PolicySwitchPorts = {
       setBusy: (busy: boolean): void => { this.switchingPolicy = busy; },
-      validate: (): Promise<boolean> => this.validatePolicyChange(nextPolicy),
+      validate: (): Promise<boolean> => this.validatePolicyChange(resolvedPolicy),
       state: (): PolicySwitchState => !this.hasExistingVpnSession() ? 'idle' :
         this.isSessionConnected() ? 'connected' : 'unstable',
       stop: (): Promise<boolean> => {
         this.userErrorText = '';
-        this.show('message', `正在切换策略并重启 VPN (${nextPolicy.routingMode}, ${nextPolicy.dnsStrategy})`);
+        this.show('message', `正在切换策略并重启 VPN (${resolvedPolicy.routingMode}, ${resolvedPolicy.dnsStrategy})`);
         return this.disconnectVpn();
       },
       // Allow HarmonyOS :vpn teardown to settle; the stop acknowledgement is checked separately.
@@ -1205,10 +1527,10 @@ struct Index {
       }
     };
     try {
-      const result = await this.policySwitch.apply(nextPolicy, ports);
+      const result = await this.policySwitch.apply(resolvedPolicy, ports);
       if (result === 'updated') {
         this.userErrorText = '';
-        this.show('message', `策略已更新 (${nextPolicy.routingMode}, ${nextPolicy.dnsStrategy})`);
+        this.show('message', `策略已更新 (${resolvedPolicy.routingMode}, ${resolvedPolicy.dnsStrategy})`);
       } else if (result === 'unstable') {
         this.show('message', '请等待当前连接状态稳定后再切换策略');
       } else if (result === 'stop_unconfirmed') {
@@ -1223,7 +1545,12 @@ struct Index {
   }
 
   private effectiveStatus(): ConnectionStatus {
-    if (this.launchingService && (this.connectionStatus === 'disconnected' || this.connectionStatus === 'service_ended')) {
+    if (this.launchingService && (
+      this.connectionStatus === 'disconnected' ||
+      this.connectionStatus === 'service_ended' ||
+      (this.connectionStatus === 'connected' &&
+        (this.snapshotView === undefined || this.snapshotView.phase === 'waiting'))
+    )) {
       return 'connecting';
     }
     return this.connectionStatus;
@@ -1237,68 +1564,66 @@ struct Index {
     this.notifications?.sync(this.currentNotificationSpec()).catch(() => {});
   }
 
-  private notificationPermissionLabel(): string {
-    if (this.notificationPermission === 'enabled') {
-      return '系统通知：已开启';
+  private openSubPage(name: string): void {
+    if (name === 'logs') {
+      this.diagStatusText = '';
     }
-    if (this.notificationPermission === 'denied') {
-      return '系统通知：未授权';
-    }
-    if (this.notificationPermission === 'unavailable') {
-      return '系统通知：不可用';
-    }
-    return '系统通知：待检查';
+    this.navPathStack.pushPath({ name: name });
   }
 
-  private handleNotificationAction(): void {
+  private applyThemeMode(mode: ThemeMode): void {
+    this.themeMode = mode;
+    this.prefs?.updateThemeMode(mode).catch(() => {});
+    try {
+      let colorMode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
+      if (mode === 'dark') {
+        colorMode = ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+      } else if (mode === 'light') {
+        colorMode = ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
+      }
+      this.context?.getApplicationContext().setColorMode(colorMode);
+    } catch (_error) {
+      // Preference is already persisted; next cold start applies colorMode.
+    }
+  }
+
+  private saveProbeUrl(rawUrl: string): void {
+    const trimmed = rawUrl.trim();
+    if (!validProbeUrl(trimmed)) {
+      this.probeSheetError = '请输入有效的 https:// 测速地址（不含凭据）';
+      return;
+    }
+    this.probeSheetError = '';
+    this.nodeProbeUrl = trimmed;
+    this.probeDraftUrl = trimmed;
+    this.prefs?.updateNodeProbeUrl(trimmed).catch(() => {});
+    this.showProbeUrlSheet = false;
+  }
+
+  private requestNotificationEnable(): void {
     const controller = this.notifications;
     if (controller === undefined || this.notificationBusy) {
       return;
     }
     this.notificationBusy = true;
-    const action = this.notificationPermission === 'denied' ?
-      controller.openSettings() : controller.requestEnable();
-    action.catch(() => {
+    controller.requestEnable().catch(() => {
       this.show('message', 'Notification permission update failed');
     }).finally(() => {
       this.notificationBusy = false;
     });
   }
 
-  private stateBadgeColor(): ResourceColor {
-    const status = this.effectiveStatus();
-    if (this.snapshotView?.session.error === 'cleanup_failed' || this.snapshotView?.session.state === 'Failed') {
-      return $r('app.color.status_error');
+  private openNotificationSettings(): void {
+    const controller = this.notifications;
+    if (controller === undefined || this.notificationBusy) {
+      return;
     }
-    if (status === 'syncing') {
-      return $r('app.color.status_warn');
-    }
-    if (status === 'connecting') {
-      return $r('app.color.accent_primary');
-    }
-    if (status === 'disconnected' && this.snapshotView !== undefined && this.snapshotView.phase !== 'ending' &&
-      this.snapshotView.session.state !== 'Idle') {
-      return $r('app.color.status_warn');
-    }
-    if (status === 'connected') {
-      if (this.snapshotView?.session.state === 'Connected') {
-        return $r('app.color.status_ok');
-      }
-      if (this.snapshotView?.session.state === 'Starting') {
-        return $r('app.color.accent_primary');
-      }
-    }
-    return $r('app.color.text_muted');
-  }
-
-  private capabilityColor(support: string): ResourceColor {
-    if (support === 'supported') {
-      return $r('app.color.status_ok');
-    }
-    if (support === 'unverified') {
-      return $r('app.color.status_warn');
-    }
-    return $r('app.color.text_subtle');
+    this.notificationBusy = true;
+    controller.openSettings().catch(() => {
+      this.show('message', 'Notification settings open failed');
+    }).finally(() => {
+      this.notificationBusy = false;
+    });
   }
 
   private canStartUi(): boolean {
@@ -1314,827 +1639,957 @@ struct Index {
     return !this.stopBusy && !this.switchingPolicy && canStopConnection(this.effectiveStatus(), this.snapshotView);
   }
 
-  build() {
-    Column() {
-      Tabs({ barPosition: BarPosition.End, index: this.currentTab }) {
-        TabContent() {
-          Scroll() {
-            Column({ space: 12 }) {
-              Row() {
-                Text('ProxyPane')
-                  .fontSize(24)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor($r('app.color.text_primary'))
-                Blank()
-                Text(this.coreDescriptor.coreId)
-                  .fontSize(12)
-                  .fontColor($r('app.color.badge_info_text'))
-                  .backgroundColor($r('app.color.badge_info_bg'))
-                  .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-                  .borderRadius(12)
-              }
-              .width('100%')
+  private selectedProfileMeta(): ProfileMeta | undefined {
+    return this.profiles.find((p: ProfileMeta): boolean => p.id === this.selectedProfileId);
+  }
 
-              Column({ space: 8 }) {
-                Text(formatServiceStateLabel(this.effectiveStatus(), this.snapshotView))
-                  .fontSize(22)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(this.stateBadgeColor())
-                Text(this.serviceText)
-                  .id('service-text')
-                  .fontSize(13)
-                  .fontColor($r('app.color.text_secondary'))
-                Text(this.profileText)
-                  .id('profile-text')
-                  .fontSize(13)
-                  .fontColor($r('app.color.text_muted'))
-                Row({ space: 12 }) {
-                  Column({ space: 2 }) {
-                    Text('时长')
-                      .fontSize(11)
-                      .fontColor($r('app.color.text_subtle'))
-                    Text(this.uptimeText)
-                      .id('uptime-text')
-                      .fontSize(15)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor($r('app.color.text_primary'))
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
+  private runningProfileMeta(): ProfileMeta | undefined {
+    if (this.runningProfileId.length === 0) {
+      return undefined;
+    }
+    return this.profiles.find((p: ProfileMeta): boolean => p.id === this.runningProfileId);
+  }
 
-                  Column({ space: 2 }) {
-                    Text('下行')
-                      .fontSize(11)
-                      .fontColor($r('app.color.text_subtle'))
-                    Text(`${this.rxTotalText} (${this.rxRateText})`)
-                      .fontSize(14)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor($r('app.color.text_primary'))
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
+  private activeRuleNodeName(): string {
+    const groups = this.isSessionConnected() && this.nodeGroups.length > 0 ?
+      this.nodeGroups : this.offlineNodeGroups;
+    if (groups.length === 0) {
+      return '';
+    }
+    const primary = groups.find((g: NodeGroup): boolean => g.selectable) ?? groups[0];
+    if (primary === undefined) {
+      return '';
+    }
+    return primary.selected.length > 0 ? primary.selected : (primary.members[0]?.id ?? '');
+  }
 
-                  Column({ space: 2 }) {
-                    Text('上行')
-                      .fontSize(11)
-                      .fontColor($r('app.color.text_subtle'))
-                    Text(`${this.txTotalText} (${this.txRateText})`)
-                      .fontSize(14)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor($r('app.color.text_primary'))
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
-                }
-                .width('100%')
-                .padding({ top: 6 })
+  private activeRuleNodeDelay(): string {
+    const name = this.activeRuleNodeName();
+    if (name.length === 0) {
+      return '';
+    }
+    return this.nodeDelayMap[name] ?? '';
+  }
 
-                Text(this.trafficText)
-                  .id('traffic-text')
-                  .fontSize(11)
-                  .fontColor($r('app.color.text_subtle'))
+  private globalExitDelay(): string {
+    if (this.globalOutbound.length === 0) {
+      return '';
+    }
+    return this.nodeDelayMap[this.globalOutbound] ?? '';
+  }
 
-                Row({ space: 8 }) {
-                  Text(this.notificationPermissionLabel())
-                    .id('notification-status-text')
-                    .fontSize(12)
-                    .fontColor($r('app.color.text_muted'))
-                    .layoutWeight(1)
-                  if (this.notificationPermission !== 'enabled') {
-                    Button(this.notificationPermission === 'denied' ? '通知设置' : '开启通知')
-                      .id('notification-action-btn')
-                      .fontSize(11)
-                      .enabled(!this.notificationBusy)
-                      .backgroundColor($r('app.color.btn_neutral'))
-                      .accessibilityText(this.notificationPermission === 'denied' ? '打开系统通知设置' : '请求开启系统通知')
-                      .onClick(() => this.handleNotificationAction())
-                  }
-                }
-                .width('100%')
-                .padding({ top: 4 })
-              }
-              .width('100%')
-              .padding(16)
-              .backgroundColor($r('app.color.card_bg'))
-              .borderRadius(16)
-              .alignItems(HorizontalAlign.Start)
+  private async reconnectSelectedProfile(): Promise<void> {
+    if (this.connectBusy || this.stopBusy || this.switchingPolicy) {
+      return;
+    }
+    const stopped = await this.disconnectVpn();
+    if (!stopped) {
+      return;
+    }
+    await new Promise<void>((resolve: () => void): void => {
+      setTimeout((): void => { resolve(); }, 400);
+    });
+    await this.connectVpn();
+  }
 
-              Row({ space: 10 }) {
-                Button('连接')
-                  .id('connect-btn')
-                  .layoutWeight(1)
-                  .enabled(this.canStartUi())
-                  .accessibilityText('连接 VPN')
-                  .onClick(() => this.runConnect(() => this.connectVpn()))
-                if (this.canCancelUi()) {
-                  Button('取消')
-                    .id('cancel-btn')
-                    .layoutWeight(1)
-                    .enabled(!this.stopBusy)
-                    .backgroundColor($r('app.color.status_warn'))
-                    .accessibilityText('取消启动 VPN')
-                    .onClick(() => this.runStop(() => this.disconnectVpn()))
-                }
-                Button('断开')
-                  .id('disconnect-btn')
-                  .layoutWeight(1)
-                  .enabled(this.canStopUi())
-                  .backgroundColor($r('app.color.btn_neutral'))
-                  .accessibilityText('断开 VPN')
-                  .onClick(() => this.runStop(() => this.disconnectVpn()))
-              }
-              .width('100%')
+  private activeSheetProfile(): ProfileMeta | undefined {
+    if (this.activeProfileSheetId.length === 0) {
+      return undefined;
+    }
+    return this.profiles.find((p: ProfileMeta): boolean => p.id === this.activeProfileSheetId);
+  }
 
-              if (isControlEnabled(this.coreDescriptor, 'routingModes') &&
-                isControlEnabled(this.coreDescriptor, 'dnsPolicy')) {
-                Column({ space: 10 }) {
-                  Text('路由模式与 DNS 策略')
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor($r('app.color.text_primary'))
-
-                  Row({ space: 8 }) {
-                    Button('规则')
-                      .id('mode-rule-btn')
-                      .layoutWeight(1)
-                      .fontSize(13)
-                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                      .backgroundColor(this.routingMode === 'rule' ?
-                        $r('app.color.accent_primary') : $r('app.color.btn_muted'))
-                      .accessibilityText('切换为规则路由模式')
-                      .onClick(() => {
-                        this.applyPolicyChange({
-                          routingMode: 'rule',
-                          dnsStrategy: this.dnsStrategy,
-                          globalOutbound: this.globalOutbound
-                        }).catch(() => {});
-                      })
-                    Button('全局')
-                      .id('mode-global-btn')
-                      .layoutWeight(1)
-                      .fontSize(13)
-                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy &&
-                        (this.profileRouting?.globalSupported ?? true))
-                      .backgroundColor(this.routingMode === 'global' ?
-                        $r('app.color.accent_primary') : $r('app.color.btn_muted'))
-                      .accessibilityText('切换为全局路由模式')
-                      .onClick(() => {
-                        this.applyPolicyChange({
-                          routingMode: 'global',
-                          dnsStrategy: this.dnsStrategy,
-                          globalOutbound: this.globalOutbound
-                        }).catch(() => {});
-                      })
-                    Button('直连')
-                      .id('mode-direct-btn')
-                      .layoutWeight(1)
-                      .fontSize(13)
-                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                      .backgroundColor(this.routingMode === 'direct' ?
-                        $r('app.color.accent_primary') : $r('app.color.btn_muted'))
-                      .accessibilityText('切换为直连路由模式')
-                      .onClick(() => {
-                        this.applyPolicyChange({
-                          routingMode: 'direct',
-                          dnsStrategy: this.dnsStrategy,
-                          globalOutbound: this.globalOutbound
-                        }).catch(() => {});
-                      })
-                  }
-                  .width('100%')
-
-                  if (this.profileRouting !== undefined && !this.profileRouting.globalSupported) {
-                    Text('当前配置无明确代理出站，不支持全局模式')
-                      .id('global-unsupported-hint')
-                      .fontSize(11)
-                      .fontColor($r('app.color.banner_warn_title'))
-                  }
-
-                  if (this.profileRouting !== undefined && this.profileRouting.globalCandidates.length > 1) {
-                    Flex({ wrap: FlexWrap.Wrap }) {
-                      ForEach(this.profileRouting.globalCandidates, (tag: string, idx: number): void => {
-                        Button(tag)
-                          .id(`global-out-${idx}`)
-                          .fontSize(11)
-                          .margin({ right: 6, bottom: 6 })
-                          .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                          .backgroundColor(this.globalOutbound === tag ?
-                            $r('app.color.accent_selected') : $r('app.color.btn_muted'))
-                          .accessibilityText(`选择全局出站 ${tag}`)
-                          .onClick(() => {
-                            this.applyPolicyChange({
-                              routingMode: 'global',
-                              dnsStrategy: this.dnsStrategy,
-                              globalOutbound: tag
-                            }).catch(() => {});
-                          })
-                      }, (tag: string): string => `${tag}:${this.globalOutbound === tag}`)
-                    }
-                    .width('100%')
-                  }
-
-                  Flex({ wrap: FlexWrap.Wrap }) {
-                    Button('跟随')
-                      .id('dns-profile-btn')
-                      .fontSize(11)
-                      .margin({ right: 6, bottom: 6 })
-                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                      .backgroundColor(this.dnsStrategy === 'profile' ?
-                        $r('app.color.accent_teal') : $r('app.color.btn_muted'))
-                      .accessibilityText('DNS 策略跟随配置')
-                      .onClick(() => {
-                        this.applyPolicyChange({
-                          routingMode: this.routingMode,
-                          dnsStrategy: 'profile',
-                          globalOutbound: this.globalOutbound
-                        }).catch(() => {});
-                      })
-                    Button('仅IPv4')
-                      .id('dns-ipv4-btn')
-                      .fontSize(11)
-                      .margin({ right: 6, bottom: 6 })
-                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                      .backgroundColor(this.dnsStrategy === 'ipv4_only' ?
-                        $r('app.color.accent_teal') : $r('app.color.btn_muted'))
-                      .accessibilityText('DNS 策略仅 IPv4')
-                      .onClick(() => {
-                        this.applyPolicyChange({
-                          routingMode: this.routingMode,
-                          dnsStrategy: 'ipv4_only',
-                          globalOutbound: this.globalOutbound
-                        }).catch(() => {});
-                      })
-                    Button('优先4')
-                      .id('dns-prefer4-btn')
-                      .fontSize(11)
-                      .margin({ right: 6, bottom: 6 })
-                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                      .backgroundColor(this.dnsStrategy === 'prefer_ipv4' ?
-                        $r('app.color.accent_teal') : $r('app.color.btn_muted'))
-                      .accessibilityText('DNS 策略优先 IPv4')
-                      .onClick(() => {
-                        this.applyPolicyChange({
-                          routingMode: this.routingMode,
-                          dnsStrategy: 'prefer_ipv4',
-                          globalOutbound: this.globalOutbound
-                        }).catch(() => {});
-                      })
-                    Button('优先6')
-                      .id('dns-prefer6-btn')
-                      .fontSize(11)
-                      .margin({ right: 6, bottom: 6 })
-                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                      .backgroundColor(this.dnsStrategy === 'prefer_ipv6' ?
-                        $r('app.color.accent_teal') : $r('app.color.btn_muted'))
-                      .accessibilityText('DNS 策略优先 IPv6')
-                      .onClick(() => {
-                        this.applyPolicyChange({
-                          routingMode: this.routingMode,
-                          dnsStrategy: 'prefer_ipv6',
-                          globalOutbound: this.globalOutbound
-                        }).catch(() => {});
-                      })
-                    Button('仅IPv6')
-                      .id('dns-ipv6-btn')
-                      .fontSize(11)
-                      .margin({ right: 6, bottom: 6 })
-                      .enabled(!this.connectBusy && !this.stopBusy && !this.switchingPolicy)
-                      .backgroundColor(this.dnsStrategy === 'ipv6_only' ?
-                        $r('app.color.accent_teal') : $r('app.color.btn_muted'))
-                      .accessibilityText('DNS 策略仅 IPv6')
-                      .onClick(() => {
-                        this.applyPolicyChange({
-                          routingMode: this.routingMode,
-                          dnsStrategy: 'ipv6_only',
-                          globalOutbound: this.globalOutbound
-                        }).catch(() => {});
-                      })
-                  }
-                  .width('100%')
-                }
-                .width('100%')
-                .padding(14)
-                .backgroundColor($r('app.color.card_bg'))
-                .borderRadius(16)
-                .alignItems(HorizontalAlign.Start)
-              }
-
-              if (this.userErrorText.length > 0) {
-                Text(this.userErrorText)
-                  .id('error-banner')
-                  .fontSize(13)
-                  .fontColor($r('app.color.banner_error_text'))
-                  .backgroundColor($r('app.color.banner_error_bg'))
-                  .padding(12)
-                  .borderRadius(12)
-                  .width('100%')
-              }
-
-              Text(this.messageText)
-                .id('message-text')
-                .fontSize(12)
-                .fontColor($r('app.color.text_secondary'))
-                .width('100%')
-            }
-            .width('100%')
-            .padding(16)
-          }
-          .height('100%')
-          .width('100%')
-        }
-        .tabBar('连接')
-
-        TabContent() {
-          Scroll() {
-            Column({ space: 12 }) {
-              Text('配置与订阅')
-                .fontSize(20)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.text_primary'))
-                .width('100%')
-
-              Column({ space: 10 }) {
-                Button('导入本地配置')
-                  .id('import-btn')
-                  .width('100%')
-                  .enabled(!this.profileBusy)
-                  .accessibilityText('导入本地配置文件')
-                  .onClick(() => this.runProfile(() => this.importProfile()))
-
-                Row({ space: 8 }) {
-                  TextInput({ placeholder: '订阅名称', text: this.subName })
-                    .id('sub-name')
-                    .width('30%')
-                    .onChange((value: string): void => {
-                      this.subName = value;
-                    })
-                  TextInput({ placeholder: 'https://...', text: this.subUrl })
-                    .id('sub-url')
-                    .width('44%')
-                    .onChange((value: string): void => {
-                      this.subUrl = value;
-                    })
-                  Button('添加订阅')
-                    .id('sub-add-btn')
-                    .layoutWeight(1)
-                    .enabled(!this.profileBusy)
-                    .accessibilityText('添加 HTTPS 订阅')
-                    .onClick(() => this.runProfile(() => this.addSubscription()))
-                }
-                .width('100%')
-              }
-              .width('100%')
-              .padding(14)
-              .backgroundColor($r('app.color.card_bg'))
-              .borderRadius(16)
-
-              if (this.userErrorText.length > 0) {
-                Text(this.userErrorText)
-                  .fontSize(13)
-                  .fontColor($r('app.color.banner_error_text'))
-                  .backgroundColor($r('app.color.banner_error_bg'))
-                  .padding(12)
-                  .borderRadius(12)
-                  .width('100%')
-              }
-
-              if (this.messageText.length > 0) {
-                Text(this.messageText)
-                  .fontSize(12)
-                  .fontColor($r('app.color.text_secondary'))
-                  .width('100%')
-                  .padding({ left: 4, right: 4 })
-              }
-
-              ForEach(this.profiles, (item: ProfileMeta): void => {
-                Column({ space: 8 }) {
-                  Column({ space: 2 }) {
-                    Text(`${item.id === this.selectedProfileId ? '* ' : ''}${item.name}`)
-                      .fontSize(14)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor($r('app.color.text_primary'))
-                    Text(`${item.source}${item.host.length > 0 ? ' ' + item.host : ''} · r${item.current?.rev ?? 0} · ${item.status}`)
-                      .fontSize(11)
-                      .fontColor($r('app.color.text_subtle'))
-                  }
-                  .width('100%')
-                  .alignItems(HorizontalAlign.Start)
-
-                  Flex({ wrap: FlexWrap.Wrap }) {
-                    Button('选用')
-                      .fontSize(11)
-                      .margin({ right: 6, bottom: 4 })
-                      .enabled(!this.profileBusy)
-                      .accessibilityText(`选用配置 ${item.name}`)
-                      .onClick(() => this.runProfile(() => this.selectProfile(item.id)))
-                    if (item.source === 'subscription') {
-                      Button('刷新')
-                        .fontSize(11)
-                        .margin({ right: 6, bottom: 4 })
-                        .enabled(!this.profileBusy)
-                        .accessibilityText(`刷新订阅 ${item.name}`)
-                        .onClick(() => this.runProfile(() => this.refreshSubscription(item.id)))
-                      if (item.status === 'url_unreadable') {
-                        Button('修复地址')
-                          .fontSize(11)
-                          .margin({ right: 6, bottom: 4 })
-                          .enabled(!this.profileBusy)
-                          .accessibilityText(`修复订阅地址 ${item.name}`)
-                          .onClick(() => this.runProfile(() => this.updateSubscriptionUrl(item.id)))
-                      }
-                    }
-                    if (item.previous !== null) {
-                      Button('回滚')
-                        .fontSize(11)
-                        .margin({ right: 6, bottom: 4 })
-                        .enabled(!this.profileBusy)
-                        .accessibilityText(`回滚配置 ${item.name}`)
-                        .onClick(() => this.runProfile(() => this.rollbackProfile(item.id)))
-                    }
-                    Button('删除')
-                      .fontSize(11)
-                      .margin({ bottom: 4 })
-                      .enabled(!this.profileBusy)
-                      .backgroundColor($r('app.color.btn_danger'))
-                      .accessibilityText(`删除配置 ${item.name}`)
-                      .onClick(() => this.runProfile(() => this.deleteProfile(item.id)))
-                  }
-                  .width('100%')
-                }
-                .width('100%')
-                .padding(12)
-                .backgroundColor($r('app.color.card_bg'))
-                .borderRadius(12)
-              }, (item: ProfileMeta): string =>
-                `${item.id}:${item.current?.rev ?? 0}:${item.previous?.rev ?? 0}:${item.status}:${item.host}`)
-            }
-            .width('100%')
-            .padding(16)
-          }
-          .height('100%')
-          .width('100%')
-        }
-        .tabBar('配置')
-
-        TabContent() {
-          Scroll() {
-            Column({ space: 12 }) {
-              Row() {
-                Text('节点与能力')
-                  .fontSize(20)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor($r('app.color.text_primary'))
-                Blank()
-                if (isControlEnabled(this.coreDescriptor, 'groups')) {
-                  Button(this.nodesBusy ? '刷新中…' : '刷新节点')
-                    .id('refresh-nodes-btn')
-                    .fontSize(12)
-                    .enabled(!this.nodesBusy && !this.nodesProbeBusy && this.isSessionConnected())
-                    .accessibilityText('刷新策略组与节点列表')
-                    .onClick(() => this.runNodes(() => this.loadNodeGroups()))
-                }
-              }
-              .width('100%')
-
-              if (!isControlEnabled(this.coreDescriptor, 'groups')) {
-                Column({ space: 4 }) {
-                  Text('节点组与延迟探测不可用')
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor($r('app.color.banner_warn_title'))
-                  Text(`当前内核 ABI（${this.coreDescriptor.bridgeAbiVersion.length > 0 ? this.coreDescriptor.bridgeAbiVersion : 'unavailable'}）未提供运行时策略组、选节点与探测接口，控件已按能力矩阵禁用，不伪造节点列表。`)
-                    .fontSize(12)
-                    .fontColor($r('app.color.banner_warn_text'))
-                }
-                .width('100%')
-                .padding(14)
-                .backgroundColor($r('app.color.banner_warn_bg'))
-                .borderRadius(14)
-                .alignItems(HorizontalAlign.Start)
-              } else if (!this.isSessionConnected()) {
-                Column({ space: 4 }) {
-                  Text('连接 VPN 后可查看并切换节点组')
-                    .id('nodes-disconnected-hint')
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor($r('app.color.badge_info_text'))
-                  Text('当前内核已支持策略组列表、手动选节点与受保护 socket 延迟测速；建立连接后将自动加载运行时策略组。')
-                    .fontSize(12)
-                    .fontColor($r('app.color.text_secondary'))
-                }
-                .width('100%')
-                .padding(14)
-                .backgroundColor($r('app.color.banner_info_bg'))
-                .borderRadius(14)
-                .alignItems(HorizontalAlign.Start)
+  private confirmDisconnectAndRun(title: string, message: string, confirmLabel: string,
+    action: () => Promise<void>, onDisconnectFailed?: (msg: string) => void): void {
+    if (!this.isVpnSessionActive()) {
+      this.runProfile(action);
+      return;
+    }
+    this.getUIContext().showAlertDialog({
+      title: title,
+      message: message,
+      primaryButton: {
+        value: '取消',
+        action: (): void => {}
+      },
+      secondaryButton: {
+        value: confirmLabel,
+        fontColor: ThemeColors.statusError,
+        action: (): void => {
+          this.runProfile(async (): Promise<void> => {
+            const stopped = await this.disconnectVpn();
+            if (!stopped) {
+              const errMsg = '请先断开当前 VPN 连接后再试';
+              if (onDisconnectFailed !== undefined) {
+                onDisconnectFailed(errMsg);
               } else {
-                Column({ space: 8 }) {
-                  Text('测速目标 URL（仅 HTTPS）')
-                    .fontSize(12)
-                    .fontColor($r('app.color.text_muted'))
-                  TextInput({ text: this.nodeProbeUrl })
-                    .id('node-probe-url')
-                    .width('100%')
-                    .onChange((value: string): void => {
-                      this.nodeProbeUrl = value;
-                    })
-                  if (this.nodesStatusText.length > 0) {
-                    Text(this.nodesStatusText)
-                      .id('nodes-status-text')
-                      .fontSize(12)
-                      .fontColor($r('app.color.text_secondary'))
-                  }
-                }
-                .width('100%')
-                .padding(12)
-                .backgroundColor($r('app.color.card_bg'))
-                .borderRadius(14)
-                .alignItems(HorizontalAlign.Start)
-
-                ForEach(this.nodeGroups, (group: NodeGroup, gIdx: number): void => {
-                  Column({ space: 8 }) {
-                    Row({ space: 8 }) {
-                      Column({ space: 2 }) {
-                        Text(`${group.id} (${group.type})`)
-                          .fontSize(15)
-                          .fontWeight(FontWeight.Bold)
-                          .fontColor($r('app.color.text_primary'))
-                        Text(`当前选中: ${group.selected.length > 0 ? group.selected : '—'}`)
-                          .fontSize(12)
-                          .fontColor($r('app.color.text_muted'))
-                      }
-                      .layoutWeight(1)
-                      .alignItems(HorizontalAlign.Start)
-
-                      if (isControlEnabled(this.coreDescriptor, 'probe')) {
-                        Button(this.nodesProbeBusy ? '测速中…' : '测速')
-                          .id(`probe-group-${gIdx}`)
-                          .fontSize(12)
-                          .enabled(!this.nodesProbeBusy && !this.nodesBusy)
-                          .accessibilityText(`测速策略组 ${group.id}`)
-                          .onClick(() => this.runNodeProbe(() => this.probeGroupNodes(group)))
-                      }
-                    }
-                    .width('100%')
-
-                    ForEach(group.members, (member: GroupMember, mIdx: number): void => {
-                      Row() {
-                        Column({ space: 2 }) {
-                          Text(`${group.selected === member.id ? '* ' : ''}${member.id}`)
-                            .fontSize(13)
-                            .fontWeight(group.selected === member.id ? FontWeight.Bold : FontWeight.Normal)
-                            .fontColor(group.selected === member.id ?
-                              $r('app.color.accent_selected') : $r('app.color.text_primary'))
-                          Text(member.type)
-                            .fontSize(11)
-                            .fontColor($r('app.color.text_subtle'))
-                        }
-                        .layoutWeight(1)
-                        .alignItems(HorizontalAlign.Start)
-
-                        Text(this.memberDelayLabel(member))
-                          .fontSize(12)
-                          .fontColor($r('app.color.text_secondary'))
-                          .margin({ right: 8 })
-
-                        if (group.selectable && isControlEnabled(this.coreDescriptor, 'nodeSelection')) {
-                          Button(group.selected === member.id ? '已选' : '选择')
-                            .id(`node-${gIdx}-${mIdx}`)
-                            .fontSize(11)
-                            .enabled(!this.nodesBusy && !this.nodesProbeBusy && group.selected !== member.id)
-                            .accessibilityText(`选择节点 ${member.id}`)
-                            .onClick(() => this.runNodes(() => this.selectGroupNode(group.id, member.id)))
-                        }
-                      }
-                      .width('100%')
-                      .padding(10)
-                      .backgroundColor(group.selected === member.id ?
-                        $r('app.color.selected_bg') : $r('app.color.subtle_bg'))
-                      .borderRadius(10)
-                    }, (member: GroupMember): string =>
-                      `${group.id}:${member.id}:${group.selected === member.id}:${this.memberDelayLabel(member)}`)
-                  }
-                  .width('100%')
-                  .padding(12)
-                  .backgroundColor($r('app.color.card_bg'))
-                  .borderRadius(14)
-                  .alignItems(HorizontalAlign.Start)
-                }, (group: NodeGroup): string =>
-                  `${group.id}:${group.selected}:${group.members.length}:${this.nodesStatusText}`)
+                this.userErrorText = errMsg;
               }
-
-              Column({ space: 6 }) {
-                Text(this.coreText)
-                  .id('core-info')
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.text_primary'))
-                if (this.coreDescriptor.linked) {
-                  Text(`版本：${this.coreDescriptor.coreVersion} · 方言：${this.coreDescriptor.configDialect}`)
-                    .fontSize(12)
-                    .fontColor($r('app.color.text_muted'))
-                  Text(`提交：${this.coreDescriptor.coreRevision.slice(0, 12)}`)
-                    .fontSize(12)
-                    .fontColor($r('app.color.text_subtle'))
-                }
-              }
-              .width('100%')
-              .padding(14)
-              .backgroundColor($r('app.color.card_bg'))
-              .borderRadius(16)
-              .alignItems(HorizontalAlign.Start)
-
-              ForEach(this.coreDescriptor.capabilities, (cap: CoreCapabilityEntry): void => {
-                Row() {
-                  Column({ space: 2 }) {
-                    Text(cap.key)
-                      .fontSize(13)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor($r('app.color.text_primary'))
-                    Text(cap.reason)
-                      .fontSize(11)
-                      .fontColor($r('app.color.text_subtle'))
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
-
-                  Text(cap.support)
-                    .fontSize(12)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.capabilityColor(cap.support))
-                }
-                .width('100%')
-                .padding(12)
-                .backgroundColor($r('app.color.card_bg'))
-                .borderRadius(12)
-              }, (cap: CoreCapabilityEntry): string => cap.key)
+              return;
             }
-            .width('100%')
-            .padding(16)
-          }
-          .height('100%')
-          .width('100%')
+            await action();
+          });
         }
-        .tabBar('节点')
+      }
+    });
+  }
+
+  private openEditProfileSheet(id: string): void {
+    const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
+    if (target === undefined) {
+      return;
+    }
+    this.activeProfileSheetId = id;
+    this.editDraftName = target.name;
+    this.editDraftUrl = '';
+    this.editSheetError = '';
+    if (this.showProfileMoreSheet) {
+      this.showProfileMoreSheet = false;
+      setTimeout((): void => {
+        this.showEditProfileSheet = true;
+      }, 150);
+    } else {
+      this.showEditProfileSheet = true;
+    }
+  }
+
+  private openProfileInfoSheet(id: string): void {
+    this.activeProfileSheetId = id;
+    if (this.showProfileMoreSheet) {
+      this.showProfileMoreSheet = false;
+      setTimeout((): void => {
+        this.showProfileInfoSheet = true;
+      }, 150);
+    } else {
+      this.showProfileInfoSheet = true;
+    }
+  }
+
+  private refreshSingleProfile(id: string): void {
+    if (this.profileBusy) {
+      return;
+    }
+    const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
+    if (target !== undefined && target.status === 'url_unreadable') {
+      this.openEditProfileSheet(id);
+      return;
+    }
+    this.confirmDisconnectAndRun(
+      '断开连接并更新？',
+      '更新订阅需要先断开当前 VPN 连接，是否继续？',
+      '断开并更新',
+      async (): Promise<void> => {
+        this.refreshingProfileId = id;
+        try {
+          await this.refreshSubscription(id);
+          if (this.userErrorText.length === 0) {
+            this.profileStatusMessage = '订阅已更新';
+          }
+        } finally {
+          this.refreshingProfileId = '';
+        }
+      }
+    );
+  }
+
+  private refreshAllSubscriptions(): void {
+    if (this.profileBusy) {
+      return;
+    }
+    const subIds: string[] = [];
+    for (let i = 0; i < this.profiles.length; i++) {
+      const p = this.profiles[i];
+      if (p.source === 'subscription' && p.status !== 'url_unreadable') {
+        subIds.push(p.id);
+      }
+    }
+    if (subIds.length === 0) {
+      this.profileStatusMessage = '暂无可直接更新的订阅（请先修复链接）';
+      return;
+    }
+    this.confirmDisconnectAndRun(
+      '断开连接并全部更新？',
+      '更新订阅需要先断开当前 VPN 连接，是否继续？',
+      '断开并更新',
+      async (): Promise<void> => {
+        let okCount = 0;
+        for (let i = 0; i < subIds.length; i++) {
+          this.refreshingProfileId = subIds[i];
+          await this.refreshSubscription(subIds[i]);
+          if (this.userErrorText.length === 0) {
+            okCount++;
+          }
+        }
+        this.refreshingProfileId = '';
+        this.profileStatusMessage = `已更新 ${okCount}/${subIds.length} 个订阅`;
+      }
+    );
+  }
+
+  private replaceLocalProfileAction(id: string): void {
+    this.showProfileMoreSheet = false;
+    this.confirmDisconnectAndRun(
+      '断开连接并重新导入？',
+      '覆盖重导本地配置需要先断开当前 VPN 连接，是否继续？',
+      '断开并重导',
+      async (): Promise<void> => {
+        const manager = this.manager;
+        const context = this.context;
+        if (manager === undefined || context === undefined) {
+          return;
+        }
+        const options = new picker.DocumentSelectOptions();
+        options.maxSelectNumber = 1;
+        options.fileSuffixFilters = ['.json'];
+        const uris = await new picker.DocumentViewPicker(context).select(options);
+        if (uris.length === 0) {
+          return;
+        }
+        try {
+          const outcome = await manager.replaceLocalProfile(id, readFile(uris[0]));
+          this.userErrorText = '';
+          this.profileStatusMessage = `已重新导入 ${outcome.meta.name}`;
+          await this.refreshProfile();
+        } catch (error) {
+          this.show('message', this.formatActionError('Reimport refused', error as Object));
+        }
+      }
+    );
+  }
+
+  private rollbackProfileAction(id: string): void {
+    this.showProfileMoreSheet = false;
+    this.confirmDisconnectAndRun(
+      '断开连接并恢复历史版本？',
+      '恢复上次可用配置需要先断开当前 VPN 连接，是否继续？',
+      '断开并恢复',
+      async (): Promise<void> => {
+        await this.rollbackProfile(id);
+        if (this.userErrorText.length === 0) {
+          this.profileStatusMessage = '已恢复上一可用配置';
+        }
+      }
+    );
+  }
+
+  private askDeleteProfile(id: string): void {
+    const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
+    if (target === undefined) {
+      return;
+    }
+    this.showProfileMoreSheet = false;
+    const active = this.isVpnSessionActive();
+    this.getUIContext().showAlertDialog({
+      title: `删除「${target.name}」？`,
+      message: active ?
+        '删除配置将先断开当前 VPN 连接，且不可撤销。' :
+        '删除后该配置及历史备份将从本机移除，且不可撤销。',
+      primaryButton: {
+        value: '取消',
+        action: (): void => {}
+      },
+      secondaryButton: {
+        value: active ? '断开并删除' : '删除',
+        fontColor: ThemeColors.statusError,
+        action: (): void => {
+          this.runProfile(async (): Promise<void> => {
+            if (this.isVpnSessionActive()) {
+              const stopped = await this.disconnectVpn();
+              if (!stopped) {
+                this.userErrorText = '请先断开当前 VPN 连接后再试';
+                return;
+              }
+            }
+            await this.deleteProfile(id);
+            if (this.userErrorText.length === 0) {
+              this.profileStatusMessage = '配置已删除';
+            }
+          });
+        }
+      }
+    });
+  }
+
+  private async saveEditProfile(): Promise<void> {
+    const manager = this.manager;
+    const target = this.activeSheetProfile();
+    if (manager === undefined || target === undefined) {
+      return;
+    }
+    const nextName = this.editDraftName.trim();
+    const nextUrl = this.editDraftUrl.trim();
+    // Clear plaintext URL from UI state immediately (ADR 0009).
+    this.editDraftUrl = '';
+    if (nextName.length === 0) {
+      this.editSheetError = '配置名称不能为空';
+      return;
+    }
+    if (target.source === 'subscription' && target.status === 'url_unreadable' && nextUrl.length === 0) {
+      this.editSheetError = '原链接已不可读，请输入新的 https:// 订阅链接';
+      return;
+    }
+    try {
+      if (nextName !== target.name) {
+        await manager.renameProfile(target.id, nextName);
+      }
+      if (target.source === 'subscription' && nextUrl.length > 0) {
+        await manager.updateSubscriptionUrl(target.id, nextUrl);
+      }
+      this.userErrorText = '';
+      this.editSheetError = '';
+      this.showEditProfileSheet = false;
+      this.profileStatusMessage = '配置已更新';
+      await this.refreshProfile();
+    } catch (error) {
+      this.show('message', this.formatActionError('Edit failed', error as Object));
+      this.editSheetError = this.userErrorText.length > 0 ? this.userErrorText : '保存失败';
+    }
+  }
+
+  private async submitAddSubscriptionFromSheet(): Promise<void> {
+    if (this.profileBusy) {
+      return;
+    }
+    this.confirmDisconnectAndRun(
+      '断开连接并添加？',
+      '添加新订阅需要先断开当前 VPN 连接，是否继续？',
+      '断开并添加',
+      (): Promise<void> => this.executeAddSubscriptionFromSheet(),
+      (errMsg: string): void => {
+        this.addSheetError = errMsg;
+      }
+    );
+  }
+
+  private async executeAddSubscriptionFromSheet(): Promise<void> {
+    await this.addSubscription();
+    if (this.userErrorText.length > 0) {
+      this.addSheetError = this.userErrorText;
+    } else {
+      this.addSheetError = '';
+      this.showAddProfileSheet = false;
+    }
+  }
+
+  @Builder
+  private buildTabBarItem(index: number, label: string, icon: Resource, activeIcon: Resource) {
+    Column({ space: 3 }) {
+      SymbolGlyph(this.currentTab === index ? activeIcon : icon)
+        .fontSize(22)
+        .fontColor([this.currentTab === index ? ThemeColors.accentText : ThemeColors.textMuted])
+      Text(label)
+        .fontSize(ThemeFont.tabLabel)
+        .fontWeight(this.currentTab === index ? FontWeight.Medium : FontWeight.Regular)
+        .fontColor(this.currentTab === index ? ThemeColors.accentText : ThemeColors.textMuted)
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  private buildAddProfileSheet() {
+    AddProfileSheet({
+      subName: this.subName,
+      subUrl: this.subUrl,
+      profileBusy: this.profileBusy,
+      sessionActive: this.isVpnSessionActive(),
+      errorText: this.addSheetError,
+      onNameChange: (v: string): void => {
+        this.subName = v;
+      },
+      onUrlChange: (v: string): void => {
+        this.subUrl = v;
+      },
+      onSubmitSubscription: (): void => {
+        this.submitAddSubscriptionFromSheet().catch(() => {});
+      },
+      onImportLocal: (): void => {
+        this.showAddProfileSheet = false;
+        this.runProfile(() => this.importProfile());
+      },
+      onError: (msg: string): void => {
+        this.addSheetError = msg;
+      }
+    })
+  }
+
+  @Builder
+  private buildSwitchProfileSheet() {
+    SwitchProfileSheet({
+      profiles: this.profiles,
+      selectedProfileId: this.selectedProfileId,
+      runningProfileId: this.runningProfileId,
+      sessionActive: this.isVpnSessionActive(),
+      busy: this.profileBusy,
+      onSelectProfile: (id: string): void => {
+        this.showSwitchProfileSheet = false;
+        if (id !== this.selectedProfileId) {
+          this.runProfile(() => this.selectProfile(id));
+        }
+      },
+      onManageProfiles: (): void => {
+        this.showSwitchProfileSheet = false;
+        this.currentTab = 2;
+      }
+    })
+  }
+
+  @Builder
+  private buildNodeSortSheet() {
+    NodeSortSheet({
+      nodeLayout: this.nodeLayout,
+      nodeSortMode: this.nodeSortMode,
+      onSetLayout: (mode: NodeLayoutMode): void => {
+        this.nodeLayout = mode;
+        this.prefs?.updateNodeLayout(mode).catch(() => {});
+        this.showNodeSortSheet = false;
+      },
+      onSetSort: (mode: NodeSortMode): void => {
+        this.nodeSortMode = mode;
+        this.prefs?.updateNodeSortMode(mode).catch(() => {});
+        this.showNodeSortSheet = false;
+      }
+    })
+  }
+
+  @Builder
+  private buildProfileMoreSheet() {
+    ProfileMoreSheet({
+      profile: this.activeSheetProfile(),
+      busy: this.profileBusy,
+      onEdit: (): void => {
+        if (this.activeProfileSheetId.length > 0) {
+          this.openEditProfileSheet(this.activeProfileSheetId);
+        }
+      },
+      onReimportLocal: (): void => {
+        if (this.activeProfileSheetId.length > 0) {
+          this.replaceLocalProfileAction(this.activeProfileSheetId);
+        }
+      },
+      onShowInfo: (): void => {
+        if (this.activeProfileSheetId.length > 0) {
+          this.openProfileInfoSheet(this.activeProfileSheetId);
+        }
+      },
+      onRollback: (): void => {
+        if (this.activeProfileSheetId.length > 0) {
+          this.rollbackProfileAction(this.activeProfileSheetId);
+        }
+      },
+      onAskDelete: (): void => {
+        if (this.activeProfileSheetId.length > 0) {
+          this.askDeleteProfile(this.activeProfileSheetId);
+        }
+      }
+    })
+  }
+
+  @Builder
+  private buildEditProfileSheet() {
+    EditProfileSheet({
+      profile: this.activeSheetProfile(),
+      draftName: this.editDraftName,
+      draftUrl: this.editDraftUrl,
+      busy: this.profileBusy,
+      errorText: this.editSheetError,
+      onNameChange: (v: string): void => {
+        this.editDraftName = v;
+      },
+      onUrlChange: (v: string): void => {
+        this.editDraftUrl = v;
+      },
+      onSave: (): void => {
+        this.runProfile(() => this.saveEditProfile());
+      },
+      onError: (msg: string): void => {
+        this.editSheetError = msg;
+      }
+    })
+  }
+
+  @Builder
+  private buildProfileInfoSheet() {
+    ProfileInfoSheet({
+      profile: this.activeSheetProfile()
+    })
+  }
+
+  @Builder
+  private buildGlobalExitSheet() {
+    GlobalExitSheet({
+      candidates: this.profileRouting?.globalCandidates ?? [],
+      selectedTag: this.globalOutbound,
+      nodeDelayMap: this.nodeDelayMap,
+      memberTypeMap: this.memberTypeMap,
+      busy: this.switchingPolicy || this.connectBusy || this.stopBusy,
+      onPick: (tag: string): void => {
+        this.showGlobalExitSheet = false;
+        this.applyPolicyChange({
+          routingMode: 'global',
+          dnsStrategy: this.dnsStrategy,
+          globalOutbound: tag
+        }).catch(() => {});
+      }
+    })
+  }
+
+  @Builder
+  private buildDnsStrategySheet() {
+    DnsStrategySheet({
+      dnsStrategy: this.dnsStrategy,
+      isConnected: this.isSessionConnected(),
+      busy: this.connectBusy || this.stopBusy || this.switchingPolicy,
+      onSelect: (strategy: DnsStrategy): void => {
+        this.showDnsSheet = false;
+        if (strategy !== this.dnsStrategy) {
+          this.applyPolicyChange({
+            routingMode: this.routingMode,
+            dnsStrategy: strategy,
+            globalOutbound: this.globalOutbound
+          }).catch(() => {});
+        }
+      }
+    })
+  }
+
+  @Builder
+  private buildProbeUrlSheet() {
+    ProbeUrlSheet({
+      currentUrl: this.nodeProbeUrl,
+      draftUrl: this.probeDraftUrl,
+      errorText: this.probeSheetError,
+      onDraftChange: (v: string): void => {
+        this.probeDraftUrl = v;
+        if (this.probeSheetError.length > 0) {
+          this.probeSheetError = '';
+        }
+      },
+      onPickPreset: (url: string): void => {
+        this.saveProbeUrl(url);
+      },
+      onSave: (): void => {
+        this.saveProbeUrl(this.probeDraftUrl);
+      }
+    })
+  }
+
+  @Builder
+  private buildThemeModeSheet() {
+    ThemeModeSheet({
+      themeMode: this.themeMode,
+      onSelect: (mode: ThemeMode): void => {
+        this.showThemeSheet = false;
+        this.applyThemeMode(mode);
+      }
+    })
+  }
+
+  @Builder
+  private buildNotifySheet() {
+    NotifySheet({
+      permission: this.notificationPermission,
+      busy: this.notificationBusy,
+      onRequestEnable: (): void => {
+        this.requestNotificationEnable();
+      },
+      onOpenSettings: (): void => {
+        this.openNotificationSettings();
+      }
+    })
+  }
+
+  @Builder
+  private buildNavDestination(name: string) {
+    if (name === 'logs') {
+      NavDestination() {
+        LogsPage({
+          logsText: this.logsText,
+          hasLogLines: this.logCount > 0,
+          autoPullLogs: this.autoPullLogs,
+          logBusy: this.logBusy,
+          canPullLogs: this.isSessionConnected(),
+          serviceEnded: this.connectionStatus === 'service_ended',
+          diagStatusText: this.diagStatusText,
+          coreDescriptor: this.coreDescriptor,
+          onToggleAutoPull: (isOn: boolean): void => {
+            this.autoPullLogs = isOn;
+            if (isOn) {
+              this.startAutoLogTimer();
+            } else {
+              this.stopAutoLogTimer();
+            }
+          },
+          onPullLogs: (): void => {
+            this.runLog(() => this.pullLogs());
+          },
+          onClearLogs: (): void => {
+            this.clearLogs();
+          },
+          onCopyDiagnostic: (): void => {
+            this.copyDiagnosticReport().catch(() => {});
+          }
+        })
+      }
+      .title('运行日志')
+      .backgroundColor(ThemeColors.bgCanvas)
+      .onShown((): void => {
+        this.logsPageVisible = true;
+        if (this.autoPullLogs) {
+          this.startAutoLogTimer();
+        }
+      })
+      .onHidden((): void => {
+        this.logsPageVisible = false;
+        this.stopAutoLogTimer();
+      })
+      .onBackPressed((): boolean => {
+        this.logsPageVisible = false;
+        this.stopAutoLogTimer();
+        return false;
+      })
+    } else if (name === 'about') {
+      NavDestination() {
+        AboutPage({
+          versionName: this.self?.versionName ?? '1.0.0'
+        })
+      }
+      .title('关于')
+      .backgroundColor(ThemeColors.bgCanvas)
+    }
+  }
+
+  build() {
+    Navigation(this.navPathStack) {
+      Column() {
+        Tabs({ barPosition: BarPosition.End, index: this.currentTab }) {
+        TabContent() {
+          HomeTab({
+            profiles: this.profiles,
+            selectedProfile: this.selectedProfileMeta(),
+            runningProfile: this.runningProfileMeta(),
+            effectiveStatus: this.effectiveStatus(),
+            snapshotView: this.snapshotView,
+            coreLinked: this.coreDescriptor.linked,
+            routingModesEnabled: isControlEnabled(this.coreDescriptor, 'routingModes'),
+            connectBusy: this.connectBusy,
+            stopBusy: this.stopBusy,
+            switchingPolicy: this.switchingPolicy,
+            serviceEndedAbnormal: this.serviceEndedAbnormal,
+            homeErrorKind: this.homeErrorKind,
+            userErrorText: this.userErrorText,
+            uptimeText: this.uptimeText,
+            trafficAvailable: this.trafficAvailable,
+            rxRateText: this.rxRateText,
+            rxTotalText: this.rxTotalText,
+            txRateText: this.txRateText,
+            txTotalText: this.txTotalText,
+            routingMode: this.routingMode,
+            globalSupported: this.profileRouting?.globalSupported ?? true,
+            globalOutbound: this.globalOutbound,
+            globalCandidatesCount: this.profileRouting?.globalCandidates.length ?? 0,
+            activeRuleNodeName: this.activeRuleNodeName(),
+            activeRuleNodeDelay: this.activeRuleNodeDelay(),
+            globalExitDelay: this.globalExitDelay(),
+            canStart: this.canStartUi(),
+            canCancel: this.canCancelUi(),
+            canStop: this.canStopUi(),
+            onConnect: (): void => {
+              this.runConnect(() => this.connectVpn());
+            },
+            onDisconnect: (): void => {
+              this.runStop(() => this.disconnectVpn());
+            },
+            onReconnectSelected: (): void => {
+              this.runConnect(() => this.reconnectSelectedProfile().then((): boolean => true));
+            },
+            onOpenLogs: (): void => {
+              this.openSubPage('logs');
+            },
+            onOpenNodes: (): void => {
+              this.currentTab = 1;
+            },
+            onOpenProfiles: (): void => {
+              this.currentTab = 2;
+            },
+            onOpenAddProfile: (): void => {
+              this.addSheetError = '';
+              this.showAddProfileSheet = true;
+            },
+            onImportLocal: (): void => {
+              this.runProfile(() => this.importProfile());
+            },
+            onOpenSwitchProfile: (): void => {
+              this.showSwitchProfileSheet = true;
+            },
+            onOpenGlobalExit: (): void => {
+              this.showGlobalExitSheet = true;
+            },
+            onSetRoutingMode: (mode: RoutingMode): void => {
+              this.applyPolicyChange({
+                routingMode: mode,
+                dnsStrategy: this.dnsStrategy,
+                globalOutbound: this.globalOutbound
+              }).catch(() => {});
+            }
+          })
+        }
+        .tabBar(this.buildTabBarItem(0, '首页', $r('sys.symbol.house'), $r('sys.symbol.house_fill')))
 
         TabContent() {
-          Scroll() {
-            Column({ space: 12 }) {
-              Text('日志与关于')
-                .fontSize(20)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.text_primary'))
-                .width('100%')
-
-              Flex({ wrap: FlexWrap.Wrap }) {
-                Button('拉取日志')
-                  .id('logs-btn')
-                  .margin({ right: 8, bottom: 6 })
-                  .enabled(!this.logBusy && this.connectionStatus === 'connected')
-                  .accessibilityText('拉取脱敏日志')
-                  .onClick(() => this.runLog(() => this.pullLogs()))
-                Button('复制诊断')
-                  .id('copy-diag-btn')
-                  .margin({ right: 8, bottom: 6 })
-                  .backgroundColor($r('app.color.btn_neutral'))
-                  .accessibilityText('复制脱敏诊断报告')
-                  .onClick(() => {
-                    this.copyDiagnosticReport().catch(() => {});
-                  })
-                Button('清空')
-                  .id('clear-logs-btn')
-                  .margin({ right: 8, bottom: 6 })
-                  .backgroundColor($r('app.color.btn_muted'))
-                  .accessibilityText('清空日志显示')
-                  .onClick((): void => {
-                    this.logLines = [];
-                    this.logsText = '暂无日志';
-                  })
-                Row({ space: 6 }) {
-                  Text('自动刷新')
-                    .fontSize(12)
-                    .fontColor($r('app.color.text_secondary'))
-                  Toggle({ type: ToggleType.Switch, isOn: this.autoPullLogs })
-                    .id('auto-logs-toggle')
-                    .accessibilityText('自动刷新日志开关')
-                    .onChange((isOn: boolean): void => {
-                      this.autoPullLogs = isOn;
-                      if (isOn) {
-                        this.startAutoLogTimer();
-                      } else {
-                        this.stopAutoLogTimer();
-                      }
-                    })
-                }
-                .margin({ bottom: 6 })
-              }
-              .width('100%')
-
-              Column() {
-                Text(this.logsText)
-                  .id('logs-text')
-                  .fontSize(11)
-                  .fontColor($r('app.color.text_primary'))
-                  .width('100%')
-              }
-              .width('100%')
-              .padding(12)
-              .backgroundColor($r('app.color.card_bg'))
-              .borderRadius(12)
-
-              if (this.messageText.length > 0) {
-                Text(this.messageText)
-                  .fontSize(12)
-                  .fontColor($r('app.color.text_secondary'))
-                  .width('100%')
-                  .padding({ left: 4, right: 4 })
-              }
-
-              Column({ space: 8 }) {
-                Row() {
-                  Text('高级连通性诊断')
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor($r('app.color.text_primary'))
-                    .layoutWeight(1)
-                  Button(this.showAdvancedProbe ? '收起' : '展开')
-                    .id('toggle-probe-btn')
-                    .fontSize(11)
-                    .backgroundColor($r('app.color.btn_muted'))
-                    .accessibilityText(this.showAdvancedProbe ? '收起高级连通性诊断' : '展开高级连通性诊断')
-                    .onClick((): void => {
-                      this.showAdvancedProbe = !this.showAdvancedProbe;
-                    })
-                }
-                .width('100%')
-
-                if (this.showAdvancedProbe) {
-                  TextInput({ text: this.probeUrl })
-                    .id('probe-url')
-                    .width('100%')
-                    .onChange((value: string): void => {
-                      this.probeUrl = value;
-                    })
-                  Button('发起探测')
-                    .id('probe-btn')
-                    .width('100%')
-                    .enabled(!this.probeBusy)
-                    .accessibilityText('发起 HTTP 连通性探针请求')
-                    .onClick(() => this.runProbe(() => this.probe()))
-                  Text(this.probeText)
-                    .id('probe-text')
-                    .fontSize(12)
-                    .fontColor($r('app.color.text_secondary'))
-                    .width('100%')
-                }
-              }
-              .width('100%')
-              .padding(14)
-              .backgroundColor($r('app.color.card_bg'))
-              .borderRadius(16)
-
-              Column({ space: 6 }) {
-                Text('关于、隐私与开源许可')
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.text_primary'))
-                Text(`ProxyPane v${this.self?.versionName ?? '1.0.0'} · 内核：${this.coreDescriptor.coreId} ${this.coreDescriptor.coreVersion}`)
-                  .fontSize(12)
-                  .fontColor($r('app.color.text_secondary'))
-                Text('独立客户端，与上游内核项目无官方关联或背书。')
-                  .fontSize(11)
-                  .fontColor($r('app.color.text_muted'))
-                Text('隐私与边界：不内置代理节点或服务端；配置与订阅地址仅存于本机加密存储；默认诊断报告已脱敏，不含凭据或个人流量。不提供系统级永久断网保护；退至后台时系统可能单独回收 VPN 扩展进程。')
-                  .fontSize(11)
-                  .fontColor($r('app.color.text_muted'))
-                Text('开源许可：GNU GPL-3.0-or-later，随发布产物提供第三方许可清单（SPDX SBOM）与对应源码材料。')
-                  .fontSize(11)
-                  .fontColor($r('app.color.text_muted'))
-              }
-              .id('about-card')
-              .width('100%')
-              .padding(14)
-              .backgroundColor($r('app.color.card_bg'))
-              .borderRadius(16)
-              .alignItems(HorizontalAlign.Start)
+          NodesTab({
+            profilesCount: this.profiles.length,
+            groups: this.isSessionConnected() && this.nodeGroups.length > 0 ?
+              this.nodeGroups : this.offlineNodeGroups,
+            isConnected: this.isSessionConnected(),
+            groupsEnabled: isControlEnabled(this.coreDescriptor, 'groups'),
+            nodeSelectionEnabled: isControlEnabled(this.coreDescriptor, 'nodeSelection'),
+            probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
+            bridgeAbiVersion: this.coreDescriptor.bridgeAbiVersion,
+            nodesBusy: this.nodesBusy,
+            probingGroupId: this.probingGroupId,
+            nodesStatusText: this.nodesStatusText,
+            nodeLayout: this.nodeLayout,
+            nodeSortMode: this.nodeSortMode,
+            nodeLatencyMap: this.nodeLatencyMap,
+            expandedGroupIds: this.expandedGroupIds,
+            onOpenAddProfile: (): void => {
+              this.addSheetError = '';
+              this.showAddProfileSheet = true;
+            },
+            onOpenSortSheet: (): void => {
+              this.showNodeSortSheet = true;
+            },
+            onToggleGroup: (groupId: string): void => {
+              this.toggleGroupExpanded(groupId);
+            },
+            onToggleAllGroups: (): void => {
+              const currentGroups = this.isSessionConnected() && this.nodeGroups.length > 0 ?
+                this.nodeGroups : this.offlineNodeGroups;
+              this.toggleAllGroupsExpanded(currentGroups);
+            },
+            onSelectNode: (groupId: string, nodeId: string): void => {
+              this.runNodes(() => this.selectGroupNode(groupId, nodeId));
+            },
+            onProbeGroup: (group: NodeGroup): void => {
+              this.runNodeProbe(() => this.probeGroupNodes(group));
             }
-            .width('100%')
-            .padding(16)
-          }
-          .height('100%')
-          .width('100%')
+          })
         }
-        .tabBar('日志与关于')
+        .tabBar(this.buildTabBarItem(1, '节点', $r('sys.symbol.worldclock'), $r('sys.symbol.worldclock_fill')))
+
+        TabContent() {
+          ProfilesTab({
+            profiles: this.profiles,
+            selectedProfileId: this.selectedProfileId,
+            runningProfileId: this.runningProfileId,
+            sessionActive: this.isVpnSessionActive(),
+            profileBusy: this.profileBusy,
+            refreshingProfileId: this.refreshingProfileId,
+            userErrorText: this.userErrorText,
+            statusMessage: this.profileStatusMessage,
+            onOpenAddProfile: (): void => {
+              this.addSheetError = '';
+              this.showAddProfileSheet = true;
+            },
+            onRefreshAll: (): void => {
+              this.refreshAllSubscriptions();
+            },
+            onSelectProfile: (id: string): void => {
+              if (id !== this.selectedProfileId) {
+                this.runProfile(() => this.selectProfile(id));
+              }
+            },
+            onRefreshProfile: (id: string): void => {
+              this.refreshSingleProfile(id);
+            },
+            onMoreProfile: (id: string): void => {
+              this.activeProfileSheetId = id;
+              this.showProfileMoreSheet = true;
+            }
+          })
+        }
+        .tabBar(this.buildTabBarItem(2, '配置', $r('sys.symbol.doc_text'), $r('sys.symbol.doc_text_fill')))
+
+        TabContent() {
+          SettingsTab({
+            dnsStrategy: this.dnsStrategy,
+            nodeProbeUrl: this.nodeProbeUrl,
+            themeMode: this.themeMode,
+            notificationPermission: this.notificationPermission,
+            versionName: this.self?.versionName ?? '1.0.0',
+            dnsPolicyEnabled: isControlEnabled(this.coreDescriptor, 'dnsPolicy'),
+            probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
+            onOpenDnsSheet: (): void => {
+              this.showDnsSheet = true;
+            },
+            onOpenProbeUrlSheet: (): void => {
+              this.probeDraftUrl = this.nodeProbeUrl;
+              this.probeSheetError = '';
+              this.showProbeUrlSheet = true;
+            },
+            onOpenThemeSheet: (): void => {
+              this.showThemeSheet = true;
+            },
+            onOpenNotifySheet: (): void => {
+              this.notifications?.refreshPermission().catch(() => {});
+              this.showNotifySheet = true;
+            },
+            onOpenLogs: (): void => {
+              this.openSubPage('logs');
+            },
+            onOpenAbout: (): void => {
+              this.openSubPage('about');
+            }
+          })
+        }
+        .tabBar(this.buildTabBarItem(3, '设置', $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill')))
       }
       .barMode(BarMode.Fixed)
+      .barHeight(56)
+      .barBackgroundColor(ThemeColors.tabbarBg)
+      .divider({ strokeWidth: '1px', color: ThemeColors.divider })
       .onChange((index: number): void => {
         this.onTabChanged(index);
       })
       .layoutWeight(1)
       .width('100%')
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showAddProfileSheet, this.buildAddProfileSheet(), {
+          title: { title: '添加配置' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas,
+          onDisappear: (): void => {
+            this.subUrl = '';
+            this.addSheetError = '';
+          }
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showSwitchProfileSheet, this.buildSwitchProfileSheet(), {
+          title: { title: '切换配置' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
+          title: { title: '选择全局节点' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showNodeSortSheet, this.buildNodeSortSheet(), {
+          title: { title: '排序与视图' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showProfileMoreSheet, this.buildProfileMoreSheet(), {
+          title: { title: this.activeSheetProfile()?.name ?? '更多操作' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showEditProfileSheet, this.buildEditProfileSheet(), {
+          title: { title: this.activeSheetProfile()?.source === 'subscription' ? '编辑名称与链接' : '重命名' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas,
+          onDisappear: (): void => {
+            this.editDraftUrl = '';
+            this.editSheetError = '';
+          }
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showProfileInfoSheet, this.buildProfileInfoSheet(), {
+          title: { title: '配置信息' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showDnsSheet, this.buildDnsStrategySheet(), {
+          title: { title: 'DNS 解析' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showProbeUrlSheet, this.buildProbeUrlSheet(), {
+          title: { title: '延迟测速地址' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas,
+          onDisappear: (): void => {
+            this.probeSheetError = '';
+          }
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showThemeSheet, this.buildThemeModeSheet(), {
+          title: { title: '深色模式' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showNotifySheet, this.buildNotifySheet(), {
+          title: { title: '状态栏与通知' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas
+        })
+      }
+      .height('100%')
+      .width('100%')
+      .backgroundColor(ThemeColors.bgCanvas)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
     }
-    .height('100%')
+    .mode(NavigationMode.Stack)
+    .hideTitleBar(true)
+    .hideToolBar(true)
+    .navDestination(this.buildNavDestination)
     .width('100%')
-    .backgroundColor($r('app.color.page_bg'))
+    .height('100%')
+    .backgroundColor(ThemeColors.bgCanvas)
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }

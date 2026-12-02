@@ -7,7 +7,7 @@ const ERR_TIMED_OUT = 2300028;
 const ERR_TOO_MANY_REDIRECTS = 2300047;
 const ERR_FILESIZE_EXCEEDED = 2300063;
 
-function extractLocation(header: Object | null | undefined): string {
+function extractHeader(header: Object | null | undefined, targetName: string): string {
   if (header === undefined || header === null || typeof header !== 'object') {
     return '';
   }
@@ -15,7 +15,7 @@ function extractLocation(header: Object | null | undefined): string {
   const keys = Object.keys(map);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
-    if (key.toLowerCase() === 'location') {
+    if (key.toLowerCase() === targetName) {
       const value = map[key];
       if (typeof value === 'string') {
         return value;
@@ -26,6 +26,11 @@ function extractLocation(header: Object | null | undefined): string {
     }
   }
   return '';
+}
+
+function extractUserInfoHeader(header: Object | null | undefined): string {
+  const raw = extractHeader(header, 'subscription-userinfo').replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  return raw.length > 512 ? '' : raw;
 }
 
 /** HarmonyOS @kit.NetworkKit HTTP transport for subscription downloads (HTTPS-only enforced by caller). */
@@ -48,8 +53,9 @@ export class HarmonySubscriptionTransport implements HttpTransport {
       const body = result instanceof ArrayBuffer ? new Uint8Array(result) : new Uint8Array(0);
       return {
         statusCode: response.responseCode,
-        location: extractLocation(response.header),
-        body: body
+        location: extractHeader(response.header, 'location'),
+        body: body,
+        userInfoHeader: extractUserInfoHeader(response.header)
       };
     } catch (error) {
       const code = (error as BusinessError)?.code;

@@ -400,6 +400,65 @@ async function main() {
     assert.equal(asyncBad.detailCode, 'core_check:invalid_config');
   }
 
+  // 9. subscription-userinfo parsing, suggestProfileName, renameProfile, replaceLocalProfile & refresh failure record
+  {
+    assert.equal(storeMod.parseSubscriptionUserInfo(undefined), null);
+    assert.equal(storeMod.parseSubscriptionUserInfo(''), null);
+    assert.equal(storeMod.parseSubscriptionUserInfo('x'.repeat(storeMod.MAX_USERINFO_HEADER_LENGTH + 1)), null);
+    assert.equal(storeMod.parseSubscriptionUserInfo('upload=-1; total=100'), null);
+    assert.equal(storeMod.parseSubscriptionUserInfo('upload=abc; total=100'), null);
+    const parsedQuota = storeMod.parseSubscriptionUserInfo('Upload=1024; DOWNLOAD=2048; total=0; expire=0');
+    assert.deepEqual({ ...parsedQuota }, { upload: 1024, download: 2048, total: 0, expire: 0 });
+
+    assert.equal(storeMod.suggestProfileName('', 'https://Sub.Example.COM:8443/feed'), 'sub.example.com');
+    assert.equal(storeMod.suggestProfileName('', '/tmp/my\u202e-cfg.json'), 'my-cfg');
+    assert.equal(storeMod.suggestProfileName('  Custom\u200eName  ', 'https://a.example.com/1'), 'CustomName');
+
+    let nextResp = {
+      statusCode: 200,
+      location: '',
+      body: Uint8Array.from(Buffer.from(JSON.stringify({ ok: true, rev: 1 }), 'utf8')),
+      userInfoHeader: 'upload=100; download=200; total=1000; expire=1893456000'
+    };
+    let shouldFailDownload = false;
+    const ctx = setup(async () => {
+      if (shouldFailDownload) {
+        throw new ProfileActionError('network_error', 'timeout');
+      }
+      return nextResp;
+    });
+
+    const sub = await ctx.manager.addSubscription('SubQuota', 'https://sub.example.com/q', true);
+    assert.equal(sub.meta.quota.total, 1000);
+    assert.equal(sub.meta.quota.expire, 1893456000);
+
+    shouldFailDownload = true;
+    await expectActionError(ctx.manager.refreshSubscription(sub.meta.id), 'network_error');
+    const afterFail = (await ctx.manager.list()).find(p => p.id === sub.meta.id);
+    assert.equal(afterFail.status, 'ok');
+    assert.equal(afterFail.lastRefreshErrorCode, 'network_error');
+    assert.ok(afterFail.lastRefreshFailedAt > 0);
+
+    shouldFailDownload = false;
+    await ctx.manager.refreshSubscription(sub.meta.id);
+    const afterRecover = (await ctx.manager.list()).find(p => p.id === sub.meta.id);
+    assert.equal(afterRecover.lastRefreshErrorCode, '');
+    assert.equal(afterRecover.lastRefreshFailedAt, 0);
+
+    const local = await ctx.manager.importFile('LocalOne', JSON.stringify({ ok: true, v: 1 }), false);
+    const renamed = await ctx.manager.renameProfile(local.meta.id, 'LocalRenamed');
+    assert.equal(renamed.name, 'LocalRenamed');
+    await expectActionError(ctx.manager.replaceLocalProfile(sub.meta.id, JSON.stringify({ ok: true })), 'invalid_argument');
+
+    ctx.setActive(true);
+    await expectActionError(ctx.manager.replaceLocalProfile(local.meta.id, JSON.stringify({ ok: true, v: 2 })),
+      'vpn_active_disconnect_required');
+    ctx.setActive(false);
+    const replaced = await ctx.manager.replaceLocalProfile(local.meta.id, JSON.stringify({ ok: true, v: 2 }));
+    assert.equal(replaced.meta.current.rev, 2);
+    assert.equal(replaced.meta.previous.rev, 1);
+  }
+
   console.log('PASS: profile manager, subscription downloader and rollback fault tests');
 }
 

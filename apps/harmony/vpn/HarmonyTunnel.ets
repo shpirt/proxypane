@@ -1,5 +1,8 @@
+import { BusinessError } from '@kit.BasicServicesKit';
 import { vpnExtension } from '@kit.NetworkKit';
 import { TunnelResource } from '@proxypane/contract';
+
+const ERR_VPN_EXISTS = 2203002;
 
 /** Construct during preparation using a validated, session-private VpnConfig. This adapter does
  * not derive routing/DNS policy. The factory must create a fresh connection for this session.
@@ -22,7 +25,15 @@ export class HarmonyTunnel implements TunnelResource {
     }
     const connection = this.factory();
     this.connection = connection; // Retain it on create failure for cleanup by the driver.
-    const fd = await connection.create(this.config);
+    let fd: number;
+    try {
+      fd = await connection.create(this.config);
+    } catch (error) {
+      if ((error as BusinessError)?.code === ERR_VPN_EXISTS) {
+        throw new Error('vpn_conflict');
+      }
+      throw error as Error;
+    }
     if (!Number.isInteger(fd) || fd < 0 || fd > 2147483647) {
       throw new Error('invalid_tun_fd');
     }

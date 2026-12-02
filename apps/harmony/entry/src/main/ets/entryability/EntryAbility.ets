@@ -16,13 +16,34 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { parseSessionPreferences, ThemeMode } from '@proxypane/contract';
+import { HarmonyPreferencesStorage } from '../control/HarmonyPreferencesStorage';
 
 const DOMAIN = 0x0000;
+
+function toColorMode(themeMode: ThemeMode): ConfigurationConstant.ColorMode {
+  if (themeMode === 'dark') {
+    return ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+  }
+  if (themeMode === 'light') {
+    return ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
+  }
+  return ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
+}
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     try {
-      this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
+      let mode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
+      try {
+        const raw = new HarmonyPreferencesStorage(this.context).readSync();
+        if (raw !== undefined) {
+          mode = toColorMode(parseSessionPreferences(raw).themeMode);
+        }
+      } catch (_prefErr) {
+        mode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
+      }
+      this.context.getApplicationContext().setColorMode(mode);
     } catch (err) {
       hilog.error(DOMAIN, 'testTag', 'Failed to set colorMode. Cause: %{public}s', JSON.stringify(err));
     }

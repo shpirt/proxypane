@@ -137,6 +137,12 @@ export function describeUserError(code: string): string {
   if (trimmed === 'tunnel_open_failed') {
     return 'VPN 隧道创建失败，请确认系统 VPN 授权后重试';
   }
+  if (trimmed === 'vpn_conflict') {
+    return '已有其他应用的 VPN 正在运行，请先断开后再试';
+  }
+  if (trimmed === 'auth_denied') {
+    return '未开启系统 VPN 权限，请重新连接并在系统弹窗中点击允许';
+  }
   if (trimmed === 'start_timeout') {
     return '启动超时并已触发回收，请重试';
   }
