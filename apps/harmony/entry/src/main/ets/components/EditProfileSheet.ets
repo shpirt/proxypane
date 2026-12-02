@@ -16,10 +16,10 @@ export struct EditProfileSheet {
 
   private urlPlaceholder(): string {
     if (this.profile?.status === 'url_unreadable') {
-      return '原链接不可读，请重新输入 https://...';
+      return '原链接不可读，请输入 https://...';
     }
     const host = this.profile?.host ?? '';
-    return host.length > 0 ? `留空保持原链接（${host}）` : '留空保持原链接（已加密保存）';
+    return host.length > 0 ? `留空保留（${host}）` : '留空保留原链接';
   }
 
   build() {
@@ -47,7 +47,7 @@ export struct EditProfileSheet {
           .width('100%')
           .height(ThemeSpacing.touchMinHeight)
           .maxLength(64)
-          .backgroundColor(ThemeColors.bgSub)
+          .backgroundColor(ThemeColors.bgCard)
           .fontColor(ThemeColors.textPrimary)
           .placeholderColor(ThemeColors.textMuted)
           .borderRadius(ThemeRadius.pill)
@@ -71,7 +71,7 @@ export struct EditProfileSheet {
               .id('edit-prof-url-input')
               .layoutWeight(1)
               .height(ThemeSpacing.touchMinHeight)
-              .backgroundColor(ThemeColors.bgSub)
+              .backgroundColor(ThemeColors.bgCard)
               .fontColor(ThemeColors.textPrimary)
               .placeholderColor(ThemeColors.textMuted)
               .borderRadius(ThemeRadius.pill)

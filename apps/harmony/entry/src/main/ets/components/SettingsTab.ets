@@ -1,0 +1,196 @@
+import {
+  DnsStrategy, formatDnsStrategyLabel, NotificationPermission, ThemeMode
+} from '@proxypane/contract';
+import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+
+function shortProbeLabel(url: string): string {
+  const trimmed = url.trim();
+  if (trimmed === 'https://www.gstatic.com/generate_204') {
+    return 'gstatic';
+  }
+  if (trimmed === 'https://cp.cloudflare.com/generate_204') {
+    return 'Cloudflare';
+  }
+  const withoutScheme = trimmed.replace(/^https?:\/\//i, '');
+  const slashIdx = withoutScheme.indexOf('/');
+  const host = slashIdx >= 0 ? withoutScheme.slice(0, slashIdx) : withoutScheme;
+  return host.length > 0 ? host : '自定义';
+}
+
+function formatThemeLabel(mode: ThemeMode): string {
+  if (mode === 'light') {
+    return '浅色';
+  }
+  if (mode === 'dark') {
+    return '深色';
+  }
+  return '跟随系统';
+}
+
+function formatNotifyLabel(permission: NotificationPermission): string {
+  if (permission === 'enabled') {
+    return '已开启';
+  }
+  if (permission === 'denied') {
+    return '未开启';
+  }
+  if (permission === 'unavailable') {
+    return '不可用';
+  }
+  return '待检查';
+}
+
+@Component
+export struct SettingsTab {
+  @Prop dnsStrategy: DnsStrategy = 'profile';
+  @Prop nodeProbeUrl: string = '';
+  @Prop themeMode: ThemeMode = 'system';
+  @Prop notificationPermission: NotificationPermission = 'unknown';
+  @Prop versionName: string = '1.0.0';
+  @Prop dnsPolicyEnabled: boolean = true;
+  @Prop probeEnabled: boolean = true;
+  onOpenDnsSheet: () => void = (): void => {};
+  onOpenProbeUrlSheet: () => void = (): void => {};
+  onOpenThemeSheet: () => void = (): void => {};
+  onOpenNotifySheet: () => void = (): void => {};
+  onOpenLogs: () => void = (): void => {};
+  onOpenAbout: () => void = (): void => {};
+
+  @Builder
+  private buildSectionHeader(title: string) {
+    Text(title)
+      .fontSize(ThemeFont.caption)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(ThemeColors.textMuted)
+      .padding({ left: 4, top: 4 })
+      .width('100%')
+  }
+
+  @Builder
+  private buildSettingRow(rowId: string, label: string, value: string, onTap: () => void) {
+    Row({ space: 10 }) {
+      Text(label)
+        .fontSize(ThemeFont.rowLabel)
+        .fontWeight(FontWeight.Regular)
+        .fontColor(ThemeColors.textPrimary)
+
+      Row({ space: 6 }) {
+        if (value.length > 0) {
+          Text(value)
+            .fontSize(ThemeFont.rowValue)
+            .fontColor(ThemeColors.textMuted)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .textAlign(TextAlign.End)
+            .layoutWeight(1)
+        } else {
+          Blank()
+            .layoutWeight(1)
+        }
+
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(16)
+          .fontColor([ThemeColors.textMuted])
+      }
+      .layoutWeight(1)
+      .alignItems(VerticalAlign.Center)
+    }
+    .id(rowId)
+    .width('100%')
+    .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
+    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+    .alignItems(VerticalAlign.Center)
+    .onClick((): void => {
+      onTap();
+    })
+  }
+
+  build() {
+    Column() {
+      Row() {
+        Text('设置')
+          .fontSize(ThemeFont.appTitle)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(ThemeColors.textPrimary)
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 12, bottom: 8 })
+
+      Scroll() {
+        Column({ space: 12 }) {
+          if (this.dnsPolicyEnabled || this.probeEnabled) {
+            this.buildSectionHeader('网络')
+            Column() {
+              if (this.dnsPolicyEnabled) {
+                this.buildSettingRow('settings-dns-row', 'DNS 解析',
+                  formatDnsStrategyLabel(this.dnsStrategy), (): void => {
+                    this.onOpenDnsSheet();
+                  })
+              }
+              if (this.dnsPolicyEnabled && this.probeEnabled) {
+                Divider()
+                  .strokeWidth('1px')
+                  .color(ThemeColors.divider)
+                  .margin({ left: 16 })
+              }
+              if (this.probeEnabled) {
+                this.buildSettingRow('settings-probe-url-row', '延迟测速地址',
+                  shortProbeLabel(this.nodeProbeUrl), (): void => {
+                    this.onOpenProbeUrlSheet();
+                  })
+              }
+            }
+            .width('100%')
+            .backgroundColor(ThemeColors.bgCard)
+            .borderRadius(ThemeRadius.card)
+          }
+
+          this.buildSectionHeader('通用')
+          Column() {
+            this.buildSettingRow('settings-theme-row', '深色模式',
+              formatThemeLabel(this.themeMode), (): void => {
+                this.onOpenThemeSheet();
+              })
+            Divider()
+              .strokeWidth('1px')
+              .color(ThemeColors.divider)
+              .margin({ left: 16 })
+            this.buildSettingRow('settings-notify-row', '状态栏与通知',
+              formatNotifyLabel(this.notificationPermission), (): void => {
+                this.onOpenNotifySheet();
+              })
+          }
+          .width('100%')
+          .backgroundColor(ThemeColors.bgCard)
+          .borderRadius(ThemeRadius.card)
+
+          this.buildSectionHeader('支持与关于')
+          Column() {
+            this.buildSettingRow('settings-logs-row', '运行日志', '', (): void => {
+              this.onOpenLogs();
+            })
+            Divider()
+              .strokeWidth('1px')
+              .color(ThemeColors.divider)
+              .margin({ left: 16 })
+            this.buildSettingRow('settings-about-row', '关于', `v${this.versionName}`, (): void => {
+              this.onOpenAbout();
+            })
+          }
+          .width('100%')
+          .backgroundColor(ThemeColors.bgCard)
+          .borderRadius(ThemeRadius.card)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 24 })
+      }
+      .align(Alignment.Top)
+      .layoutWeight(1)
+      .width('100%')
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(ThemeColors.bgCanvas)
+  }
+}

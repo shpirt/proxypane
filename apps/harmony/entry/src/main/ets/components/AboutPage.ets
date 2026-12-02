@@ -1,0 +1,96 @@
+import { ThemeColors, ThemeFont, ThemeRadius } from '../theme/ThemeTokens';
+
+interface AboutItem {
+  title: string;
+  desc: string;
+}
+
+const ABOUT_ITEMS: AboutItem[] = [
+  {
+    title: '应用性质',
+    desc: '独立开源客户端，与上游内核项目无官方关联或背书，不提供任何内置节点或付费代理服务。'
+  },
+  {
+    title: '数据与隐私',
+    desc: '订阅链接与配置文件仅加密保存在本机，导出诊断默认脱敏。'
+  },
+  {
+    title: '运行说明',
+    desc: '仅在连接开启期间接管网络；若后台被系统回收，重开应用不会自动连接。'
+  },
+  {
+    title: '开源许可',
+    desc: 'GNU GPL-3.0-or-later，随发布包提供第三方组件清单（SPDX SBOM）与对应源码。'
+  }
+];
+
+@Component
+export struct AboutPage {
+  @Prop versionName: string = '1.0.0';
+
+  build() {
+    Scroll() {
+      Column() {
+        Column({ space: 10 }) {
+          Column() {
+            SymbolGlyph($r('sys.symbol.checkmark_shield_fill'))
+              .fontSize(32)
+              .fontColor([ThemeColors.onAccent])
+          }
+          .width(60)
+          .height(60)
+          .backgroundColor(ThemeColors.accentFill)
+          .borderRadius(ThemeRadius.mark)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+
+          Text('ProxyPane')
+            .fontSize(ThemeFont.heroTitle)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(ThemeColors.textPrimary)
+
+          Text(`版本 ${this.versionName}`)
+            .fontSize(ThemeFont.body)
+            .fontColor(ThemeColors.textMuted)
+        }
+        .width('100%')
+        .padding({ top: 20, bottom: 24 })
+        .alignItems(HorizontalAlign.Center)
+
+        Column() {
+          ForEach(ABOUT_ITEMS, (item: AboutItem, index: number): void => {
+            if (index > 0) {
+              Divider()
+                .strokeWidth('1px')
+                .color(ThemeColors.divider)
+                .margin({ left: 16 })
+            }
+            Column({ space: 4 }) {
+              Text(item.title)
+                .fontSize(14.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeColors.textPrimary)
+              Text(item.desc)
+                .fontSize(ThemeFont.alert)
+                .fontColor(ThemeColors.textMuted)
+                .lineHeight(19)
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+            .alignItems(HorizontalAlign.Start)
+          }, (item: AboutItem): string => item.title)
+        }
+        .id('about-card')
+        .width('100%')
+        .backgroundColor(ThemeColors.bgCard)
+        .borderRadius(ThemeRadius.card)
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+    }
+    .align(Alignment.Top)
+    .width('100%')
+    .height('100%')
+    .backgroundColor(ThemeColors.bgCanvas)
+  }
+}
