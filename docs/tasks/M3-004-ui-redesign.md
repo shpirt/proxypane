@@ -30,12 +30,14 @@
 | 第 1 阶段宿主机严格 CI | `PP_CI_STRICT=1 python3 scripts/ci.py` | `PASS` | 10/10 宿主机检查通过，0 NOT RUN |
 | 第 1 阶段会话变异测试 | `python3 tests/session/run_mutations.py` | `PASS` | 91/91 变异体被拦截 |
 | 第 1 阶段配置变异测试 | `python3 tests/profile/run_mutations.py` | `PASS` | 17/17 变异体被拦截 |
-| 第 1 阶段 HarmonyOS 应用构建与真机验证 | HarmonyOS HAP 构建与真机测试 | `NOT RUN` | 宿主机基线已完成；待 UI 阶段或真机阶段构建实测 |
-| 第 2 ~ 5 阶段真机视觉与交互实测 | 逐阶段真机截屏与操作验证 | `NOT RUN` | 待第 2 ~ 5 阶段完成后登记 |
+| 第 1 阶段 HarmonyOS HAP 编译检查 | `devecocli build --modules entry --build-mode debug` | `PASS` | `BUILD SUCCESSFUL in 7 s 639 ms`（0 ArkTS 错误） |
+| 第 2 阶段 HarmonyOS HAP 编译检查 | `devecocli build --modules entry --build-mode debug` | `PASS` | `BUILD SUCCESSFUL in 3 s 331 ms`（0 ArkTS 错误） |
+| 第 2 阶段宿主机严格 CI | `PP_CI_STRICT=1 python3 scripts/ci.py` | `PASS` | 10/10 宿主机检查通过，0 NOT RUN |
+| 第 2 ~ 5 阶段真机视觉与交互实测 | 逐阶段真机截屏与操作验证 | `NOT RUN` | 待真机签包安装后开展第 2 阶段实测 |
 
 审查：设计定稿与改版计划已经独立技术与 UX 复核（P1/P2/P3 全量修复）；后续公共接口与生命周期改动按开发流程执行独立复核。
 
 ## 阻塞与下一步
 
 - 阻塞：无。
-- 下一步第一项动作：进入第 2 阶段（`ThemeTokens` 与 `HomeTab.ets` 拆分），落地主题配色、首页连接开关与首屏空状态。
+- 下一步第一项动作：对第 2 阶段进行真机视觉与交互实测，或继续进入第 3 阶段（`NodesTab.ets` 节点页重构）。
