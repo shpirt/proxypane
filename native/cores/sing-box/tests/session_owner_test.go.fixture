@@ -336,3 +336,45 @@ func TestLocalDnsTcpFallbackErrorsReachSecondaryServer(t *testing.T) {
 		t.Fatalf("expected primary TCP response 0x44, got resp=%v err=%v", resp, err)
 	}
 }
+
+func TestReloadLifecycleAndFailureLatch(t *testing.T) {
+	var s sessionOwner
+	cancels := 0
+	b1 := &fakeBox{}
+	b2 := &fakeBox{}
+	b3 := &fakeBox{}
+
+	if err := s.start(factory(b1, &cancels)); err != nil {
+		t.Fatalf("initial start failed: %v", err)
+	}
+	if err := s.close(); err != nil {
+		t.Fatalf("first close failed: %v", err)
+	}
+	if !s.available() || cancels != 1 || b1.closes != 1 {
+		t.Fatal("expected clean owner reset after first close")
+	}
+	if err := s.start(factory(b2, &cancels)); err != nil {
+		t.Fatalf("reload start failed: %v", err)
+	}
+	if err := s.close(); err != nil {
+		t.Fatalf("second close failed: %v", err)
+	}
+	if !s.available() || cancels != 2 || b2.closes != 1 {
+		t.Fatal("expected clean owner reset after second close")
+	}
+
+	// Failure during reload start latches uncertain = true and refuses both start and close.
+	b3.startErr = errors.New("reload start failed")
+	if err := s.start(factory(b3, &cancels)); err == nil {
+		t.Fatal("expected reload start failure")
+	}
+	if s.available() || cancels != 3 {
+		t.Fatal("expected uncertain latch after reload start failure")
+	}
+	if s.start(factory(&fakeBox{}, &cancels)) == nil {
+		t.Fatal("expected start refusal after uncertain reload failure")
+	}
+	if s.close() == nil {
+		t.Fatal("expected close refusal after uncertain reload failure")
+	}
+}

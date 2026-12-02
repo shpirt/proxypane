@@ -29,9 +29,10 @@ struct Fake {
     int startMode = kStartOk, closeMode = kCloseOk, dialsDuringStart = 0, dialFd = -1;
     bool gate = false;
     bool probeGate = false;
+    bool paused = false;
     std::string selectedNode = "direct-a";
     std::string clashMode = "Rule";
-    int starts = 0, closes = 0, setCallbacks = 0, lastTunFd = -1, networkResets = 0;
+    int starts = 0, closes = 0, setCallbacks = 0, lastTunFd = -1, networkResets = 0, pauses = 0, wakes = 0;
     std::string lastConfig, lastWorkDir, startDialResults, lastLocalDns;
     uint32_t nextDial = 0;
     std::map<uint32_t, int32_t> dials; // INT32_MIN while the dial still waits.
@@ -267,6 +268,26 @@ int32_t PpBoxSetLocalDns(char *serversJson, char *errBuf, int32_t errLen)
     return 0;
 }
 
+int32_t PpBoxPause(char *errBuf, int32_t errLen)
+{
+    auto &s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (!s.running || s.uncertain) return Fail(errBuf, errLen, "not_running");
+    s.paused = true;
+    ++s.pauses;
+    return 0;
+}
+
+int32_t PpBoxWake(char *errBuf, int32_t errLen)
+{
+    auto &s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (!s.running || s.uncertain) return Fail(errBuf, errLen, "not_running");
+    s.paused = false;
+    ++s.wakes;
+    return 0;
+}
+
 // Test controls (fake_box_napi.cpp).
 void FakeBoxConfigureProbe(bool gate)
 {
@@ -322,6 +343,8 @@ void FakeBoxState(char *buffer, int32_t length)
         std::to_string(s.closes) + ",\"setCallbacks\":" + std::to_string(s.setCallbacks) + ",\"running\":" +
         (s.running ? "true" : "false") + ",\"uncertain\":" + (s.uncertain ? "true" : "false") +
         ",\"lastTunFd\":" + std::to_string(s.lastTunFd) + ",\"networkResets\":" + std::to_string(s.networkResets) +
+        ",\"pauses\":" + std::to_string(s.pauses) + ",\"wakes\":" + std::to_string(s.wakes) +
+        ",\"paused\":" + (s.paused ? "true" : "false") +
         ",\"lastConfigBytes\":" + std::to_string(s.lastConfig.size()) + ",\"lastWorkDirBytes\":" +
         std::to_string(s.lastWorkDir.size()) + ",\"startDials\":[" + s.startDialResults + "]}";
     std::strncpy(buffer, text.c_str(), static_cast<size_t>(length) - 1);

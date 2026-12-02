@@ -28,7 +28,7 @@ public:
 // callbacks can always reach it; its queue and dispatcher are kept until the process ends.
 class SessionOwner {
 public:
-    enum class Phase { Unclaimed, Starting, Running, StartFailed, Stopping, CoreStopped, CoreFailed, Released };
+    enum class Phase { Unclaimed, Starting, Running, Reloading, StartFailed, Stopping, CoreStopped, CoreFailed, Released };
     static constexpr int32_t kPlatformRejected = -6;
     struct Result {
         bool ok;
@@ -50,6 +50,9 @@ public:
     void AbortStart(const char *code);
     // Worker thread. Installs the core callbacks and runs the blocking core start.
     Result RunStart(int32_t tunFd, std::string config, std::string workDir, PpCoreLogFn log);
+    // Worker thread. Non-destructively validates config, then atomically closes and restarts
+    // the core on the same TUN fd while preserving the process session and protection dispatcher.
+    Result Reload(int32_t tunFd, std::string config, std::string workDir, PpCoreLogFn log);
     // Any thread. Refuses new and queued protection and wakes core threads waiting for it.
     // Delivered duplicates stay open until their platform call settles.
     void Cancel();
@@ -84,6 +87,8 @@ public:
     Result SetMode(const std::string &mode);
     Result ResetNetwork();
     Result SetLocalDns(const std::string &serversJson);
+    Result Pause();
+    Result Wake();
 
 private:
     SessionOwner() = default;

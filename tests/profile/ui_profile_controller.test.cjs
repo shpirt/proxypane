@@ -127,6 +127,7 @@ function setup(options = {}) {
     onNeedsUrlFix: (id) => { needsUrlFixIds.push(id); },
     onStateChange: () => {},
     onSelectedLoaded: async (meta) => { selectedMetaHistory.push(meta ? meta.id : ''); },
+    onProfileSelectedByUser: options.onProfileSelectedByUser,
     onProfileDeleted: (id) => { deletedIds.push(id); },
     onShow: (kind, text) => { shows.push(`${kind}:${text}`); },
     onToast: (msg) => { toasts.push(msg); }
@@ -240,6 +241,31 @@ async function main() {
     await waitIdle(h.controller);
     assert.deepEqual(h.deletedIds, [id]);
     assert.equal(h.controller.snapshot().profiles.length, 0);
+  }
+
+  // 5. select(id) invokes onProfileSelectedByUser after refresh()
+  {
+    let userPicked = '';
+    let pickedMeta = null;
+    const h = setup({
+      onProfileSelectedByUser: (meta) => {
+        pickedMeta = meta;
+        userPicked = meta.id;
+      }
+    });
+    h.setPickedFile({ name: 'a.json', content: '{"outbounds":[{"type":"direct","tag":"d"}]}' });
+    h.controller.runImportLocal();
+    await waitIdle(h.controller);
+    h.setPickedFile({ name: 'b.json', content: '{"outbounds":[{"type":"direct","tag":"d"}]}' });
+    h.controller.runImportLocal();
+    await waitIdle(h.controller);
+    const firstId = h.controller.snapshot().profiles[0].id;
+    userPicked = '';
+    pickedMeta = null;
+    h.controller.runSelect(firstId);
+    await waitIdle(h.controller);
+    assert.equal(userPicked, firstId);
+    assert.ok(pickedMeta && pickedMeta.id === firstId);
   }
 
   console.log('PASS: ui_profile_controller host tests');

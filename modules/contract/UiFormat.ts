@@ -230,6 +230,15 @@ export function describeUserError(code: string): string {
   if (trimmed === 'unsupported') {
     return '当前内核不支持该能力';
   }
+  if (trimmed === 'tunnel_plan_changed') {
+    return '新配置的隧道或分应用规则不同，需要重建 VPN';
+  }
+  if (trimmed === 'reload_unsupported') {
+    return '当前服务版本不支持热重载，将重新建立连接';
+  }
+  if (trimmed === 'reload_failed') {
+    return '配置热重载失败，请检查日志或重试';
+  }
   if (trimmed === 'policy_global_no_proxy' || trimmed === 'unsupported:policy.global_no_proxy' ||
     trimmed === 'profile_unsupported:policy.global_no_proxy') {
     return '当前配置未定义代理出站，无法使用全局模式';

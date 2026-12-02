@@ -28,6 +28,11 @@ public:
     bool Settle(uint32_t id, int32_t result);
     // Reject new/queued calls, wake workers; delivered duplicates remain owned.
     void Close();
+    // Temporarily reject new/queued calls and wake waiting workers during core reload;
+    // delivered duplicates remain owned until Settle().
+    void Suspend();
+    // Allow protection requests again after Suspend(); never re-opens after Close().
+    void Resume();
     bool Drained() const;
     // Blocks until Drained() or the bound passes; a request ends only when its worker returned
     // and any delivered duplicate settled.
@@ -50,5 +55,6 @@ private:
     std::map<uint32_t, Request> requests_;
     uint32_t nextId_ = 0;
     bool closed_ = false;
+    bool suspended_ = false;
 };
 } // namespace proxypane

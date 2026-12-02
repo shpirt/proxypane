@@ -20,12 +20,21 @@ class Operation implements Cancellation {
   }
 }
 
+function isNonDestructiveReloadError(error: unknown): boolean {
+  const msg = (error as Error)?.message ?? '';
+  return msg === 'tunnel_plan_changed' || msg === 'invalid_config' || msg === 'reload_unsupported' ||
+    msg === 'not_running' || msg === 'prepare_failed' ||
+    msg.startsWith('profile_') || msg.startsWith('store_');
+}
+
 /** Called on the Extension's single event loop. Only this object may invoke its driver. */
 export class SessionCoordinator {
   private operation: Operation | undefined;
+  private currentOperationId: string = '';
   private state: SessionState = 'Idle';
   private error: SessionError = 'none';
   private starting: Promise<void> = Promise.resolve();
+  private reloading: boolean = false;
   private stopping: Promise<SessionSnapshot> | undefined;
 
   private startTimer: number | undefined;
@@ -71,7 +80,7 @@ export class SessionCoordinator {
 
   snapshot(): SessionSnapshot {
     return {
-      operationId: this.operation === undefined ? '' : this.operation.id,
+      operationId: this.currentOperationId,
       state: this.state,
       error: this.error
     };
@@ -95,6 +104,7 @@ export class SessionCoordinator {
     }
     const operation = new Operation(operationId);
     this.operation = operation;
+    this.currentOperationId = operationId;
     this.state = 'Starting';
     this.error = 'none';
     this.notify();
@@ -125,6 +135,50 @@ export class SessionCoordinator {
       }
     });
     return this.snapshot();
+  }
+
+  /** Atomically reloads the core inside an already-Connected session. Non-destructive failures
+   * (e.g. invalid config or tunnel_plan_changed) preserve Connected and the previous operationId;
+   * fatal core failures trigger stop/teardown.
+   */
+  async reload(operationId: string, profileRef: string, policy?: SessionPolicy): Promise<SessionSnapshot> {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(operationId) ||
+        !/^[A-Za-z0-9_:-]{1,128}$/.test(profileRef)) {
+      throw new Error('invalid_start');
+    }
+    if (this.operation === undefined || this.state !== 'Connected' || this.stopping !== undefined) {
+      throw new Error('not_running');
+    }
+    if (this.reloading) {
+      throw new Error('busy');
+    }
+    if (typeof this.driver.reload !== 'function') {
+      throw new Error('reload_unsupported');
+    }
+    const op = this.operation;
+    this.reloading = true;
+    const reloadWork = this.driver.reload(profileRef, op, policy);
+    // Join any in-flight reload before release() runs if stop() arrives concurrently.
+    this.starting = reloadWork.catch((): void => undefined);
+    try {
+      await reloadWork;
+      if (op.cancelled) {
+        throw new Error('cancelled');
+      }
+      this.currentOperationId = operationId;
+      this.notify();
+      return this.snapshot();
+    } catch (error) {
+      if (!isNonDestructiveReloadError(error)) {
+        if (!op.cancelled) {
+          this.error = 'start_failed';
+        }
+        this.stop();
+      }
+      throw error as Error;
+    } finally {
+      this.reloading = false;
+    }
   }
 
   /** Cancellation is visible synchronously. No new start until acquisition and release settle.

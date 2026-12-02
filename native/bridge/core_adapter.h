@@ -37,3 +37,5 @@ bool PpCoreGetMode(std::string &jsonOut, std::string &error);
 bool PpCoreSetMode(const std::string &mode, std::string &error);
 bool PpCoreResetNetwork(std::string &error);
 bool PpCoreSetLocalDns(const std::string &serversJson, std::string &error);
+bool PpCorePause(std::string &error);
+bool PpCoreWake(std::string &error);

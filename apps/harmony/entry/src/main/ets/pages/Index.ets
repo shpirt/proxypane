@@ -278,6 +278,8 @@ struct Index {
       },
       start: (op: string, ref: string, policy: SessionPolicy): Promise<ServiceSnapshot> =>
         this.client.start(op, ref, policy),
+      reload: (op: string, ref: string, policy: SessionPolicy): Promise<ServiceSnapshot> =>
+        this.client.reload(op, ref, policy),
       stop: (endpoint: string, revision: string): Promise<StopResult> =>
         this.client.stop(endpoint, revision),
       selectNode: (groupId: string, nodeId: string): Promise<ServiceSnapshot> =>
@@ -442,6 +444,11 @@ struct Index {
         onStateChange: (state: UiProfileState): void => { this.syncProfileState(state); },
         onSelectedLoaded: async (meta: ProfileMeta | undefined): Promise<void> => {
           await this.projectSelectedProfile(meta);
+        },
+        onProfileSelectedByUser: (meta: ProfileMeta): void => {
+          if (this.sessionCtrl?.isSessionConnected() && meta.id !== this.runningProfileId) {
+            this.sessionCtrl.runReloadSelectedProfile();
+          }
         },
         onProfileDeleted: (id: string): void => {
           this.prefs?.removeProfile(id).catch(() => {});

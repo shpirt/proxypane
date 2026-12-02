@@ -694,6 +694,16 @@ async function main() {
     assert.equal(summaryCheck.nodeCount, 1);
     assert.equal(summaryCheck.appScope, 'only');
     assert.equal(summaryCheck.appCount, 2);
+
+    // sameTunnelPlan checks equality across ipv4, ipv6, mtu, routes, dnsServers, and apps.
+    const { sameTunnelPlan } = contract;
+    const p1 = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', include_package: ['com.example.a'] }] }))).plan;
+    const p2 = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', include_package: ['com.example.a'] }] }))).plan;
+    const p3 = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', include_package: ['com.example.b'] }] }))).plan;
+    const p4 = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', exclude_package: ['com.example.a'] }] }))).plan;
+    assert.equal(sameTunnelPlan(p1, p2), true);
+    assert.equal(sameTunnelPlan(p1, p3), false);
+    assert.equal(sameTunnelPlan(p1, p4), false);
   }
   console.log('PASS: profile derivation, platform mapping and preparation with fakes; core start NOT RUN here');
 }

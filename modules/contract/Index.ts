@@ -1,7 +1,10 @@
 export { Cancellation, SessionDriver, SessionError, SessionSnapshot, SessionState } from './Session';
-export { CoreResource, PreparedSession, SessionPreparation, SocketProtector, TunnelResource } from './SessionResources';
 export {
-  AppMode, AppPolicy, checkTunnelPlan, IpPrefix, isBundleName, isIpv4, isIpv6, MAX_APP_BUNDLES, TunnelPlan
+  CoreResource, PreparedReload, PreparedSession, SessionPreparation, SocketProtector, TunnelResource
+} from './SessionResources';
+export {
+  AppMode, AppPolicy, checkTunnelPlan, IpPrefix, isBundleName, isIpv4, isIpv6, MAX_APP_BUNDLES,
+  sameTunnelPlan, TunnelPlan
 } from './TunnelPlan';
 export {
   CONTROL_PROTOCOL, CONTROL_SOCKET, ControlEvent, ControlEventKind, ControlMethod, ControlRequest, ControlResponse,

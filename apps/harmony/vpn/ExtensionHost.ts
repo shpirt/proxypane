@@ -68,14 +68,22 @@ export interface NetworkMonitor {
   snapshotDns?(): string[];
 }
 
+export interface ScreenMonitor {
+  start(onScreenOff: () => void, onScreenOn: () => void): void;
+  stop(): void;
+}
+
 export interface HostPorts {
   traffic?: TrafficSampler;
   logs?: LogSource;
   nodes?: RuntimeNodeControl;
   mode?: RuntimeModeControl;
   network?: NetworkMonitor;
+  screen?: ScreenMonitor;
   resetNetwork?: () => Promise<void>;
   setLocalDns?: (servers: string[]) => Promise<void>;
+  pauseCore?: () => Promise<void>;
+  wakeCore?: () => Promise<void>;
   globalSelectorTag?: () => string;
   trafficIntervalMs?: number;
   networkResetDebounceMs?: number;
@@ -258,6 +266,8 @@ export class ExtensionHost {
       this.send(client, response);
     } else if (request.m === 'start' && request.start !== undefined) {
       this.send(client, this.start(request.id, request.start.op, request.start.profileRef, request.start.policy));
+    } else if (request.m === 'reload' && request.reload !== undefined) {
+      this.track(this.handleReload(client, request.id, request.reload.op, request.reload.profileRef, request.reload.policy));
     } else if (request.m === 'stop') {
       this.track(this.stop(client, request.id));
     } else if (request.m === 'subscribe' && request.subscribe !== undefined) {
@@ -499,6 +509,7 @@ export class ExtensionHost {
     }
     this.networkResetPending = false;
     this.ports.network?.stop();
+    this.ports.screen?.stop();
   }
 
   private start(id: number, op: string, profileRef: string, policy?: SessionPolicy): ControlResponse {
@@ -543,6 +554,50 @@ export class ExtensionHost {
     response.snapshot = this.snapshot();
     this.scheduleStateEvent();
     return response;
+  }
+
+  private async handleReload(client: number, id: number, op: string, profileRef: string,
+    policy?: SessionPolicy): Promise<void> {
+    if (this.isEnding()) {
+      const ending = this.reply(id, false, 'ending');
+      ending.snapshot = this.snapshot();
+      this.send(client, ending);
+      return;
+    }
+    if (this.session === undefined || this.session.snapshot().state !== 'Connected') {
+      const notRunning = this.reply(id, false, 'not_running');
+      notRunning.snapshot = this.snapshot();
+      this.send(client, notRunning);
+      return;
+    }
+    if (this.ports.setLocalDns !== undefined && this.ports.network?.snapshotDns !== undefined) {
+      const currentDns = this.ports.network.snapshotDns();
+      await this.ports.setLocalDns(currentDns).catch(() => {});
+    }
+    try {
+      const sessionSnap = await this.session.reload(op, profileRef, policy);
+      this.startPolicy = policy;
+      if (sessionSnap.state === 'Connected') {
+        if (this.ports.mode !== undefined && policy !== undefined) {
+          this.ports.mode.setMode(policy.routingMode).catch(() => {});
+        }
+        if (this.ports.nodes !== undefined && this.ports.globalSelectorTag !== undefined &&
+          policy !== undefined && policy.globalOutbound.length > 0) {
+          const globalTag = this.ports.globalSelectorTag();
+          if (globalTag.length > 0) {
+            this.ports.nodes.selectNode(globalTag, policy.globalOutbound).catch(() => {});
+          }
+        }
+      }
+      const response = this.reply(id, true);
+      response.snapshot = this.snapshot();
+      this.send(client, response);
+    } catch (error) {
+      const response = this.reply(id, false, this.errorCodeFrom(error, 'reload_failed'));
+      response.snapshot = this.snapshot();
+      this.send(client, response);
+    }
+    this.scheduleStateEvent();
   }
 
   private async stop(client: number, id: number): Promise<void> {
@@ -609,6 +664,22 @@ export class ExtensionHost {
                   });
               }
               this.scheduleNetworkReset();
+            }
+          );
+        }
+        if (this.ports.screen !== undefined) {
+          this.ports.screen.start(
+            (): void => {
+              if (!this.isEnding() && this.session?.snapshot().state === 'Connected' &&
+                this.ports.pauseCore !== undefined) {
+                this.ports.pauseCore().catch(() => {});
+              }
+            },
+            (): void => {
+              if (!this.isEnding() && this.session?.snapshot().state === 'Connected' &&
+                this.ports.wakeCore !== undefined) {
+                this.ports.wakeCore().catch(() => {});
+              }
             }
           );
         }

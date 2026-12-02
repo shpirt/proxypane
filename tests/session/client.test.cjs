@@ -689,6 +689,15 @@ async function main() {
             setTimeout(() => tr.emitText(encodeFrame({
               v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1
             })), 1);
+          } else if (req.m === 'reload') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
+              snapshot: {
+                phase: 'session',
+                session: { operationId: req.reload.op, state: 'Connected', error: 'none' },
+                reason: ''
+              }
+            })), 1);
           }
         }
       });
@@ -709,6 +718,10 @@ async function main() {
       probePage = await client.probeNodes({ nodeIds: ['direct-a'], timeoutMs: 1000, url: 'https://www.baidu.com' });
     });
     assert.equal(probePage.results[0].delayMs, 22);
+    const OP2 = '22222222-2222-4222-8222-222222222222';
+    const reloadedSnap = await client.reload(OP2, 'p1:r2', { routingMode: 'rule', dnsStrategy: 'doh', globalOutbound: '' });
+    assert.equal(reloadedSnap.session.operationId, OP2);
+    assert.equal(reloadedSnap.session.state, 'Connected');
     assert.equal(transports[0].closed, false);
     await client.close();
   }

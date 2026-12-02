@@ -13,7 +13,7 @@
 
 const char *PpCoreId() { return "sing-box"; }
 const char *PpCoreFamilyId() { return "sing-box"; }
-const char *PpCoreAbi() { return "pp-box-4"; }
+const char *PpCoreAbi() { return "pp-box-5"; }
 
 bool PpCoreLinked()
 {
@@ -127,4 +127,16 @@ bool PpCoreSetLocalDns(const std::string &serversJson, std::string &error)
     std::string req = serversJson;
     char buffer[512] = {0};
     return Result(PpBoxSetLocalDns(req.data(), buffer, sizeof(buffer)), buffer, error);
+}
+
+bool PpCorePause(std::string &error)
+{
+    char buffer[512] = {0};
+    return Result(PpBoxPause(buffer, sizeof(buffer)), buffer, error);
+}
+
+bool PpCoreWake(std::string &error)
+{
+    char buffer[512] = {0};
+    return Result(PpBoxWake(buffer, sizeof(buffer)), buffer, error);
 }

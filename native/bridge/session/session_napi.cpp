@@ -129,8 +129,8 @@ bool HasControlChars(const std::string &text)
 
 // One blocking owner call on a worker thread, settled as a promise on the ArkTS thread.
 struct Work {
-    enum class Kind { Start, Stop, Drain, Groups, SelectNode, Probe, CheckConfig, GetMode, SetMode, ResetNetwork,
-                      SetLocalDns };
+    enum class Kind { Start, Reload, Stop, Drain, Groups, SelectNode, Probe, CheckConfig, GetMode, SetMode,
+                      ResetNetwork, SetLocalDns, Pause, Wake };
     explicit Work(Kind value) : kind(value) {}
     const Kind kind;
     napi_async_work work = nullptr;
@@ -149,6 +149,9 @@ void Execute(napi_env, void *data)
     switch (work->kind) {
         case Work::Kind::Start:
             work->result = owner.RunStart(work->tunFd, std::move(work->config), std::move(work->workDir), LogFromCore);
+            break;
+        case Work::Kind::Reload:
+            work->result = owner.Reload(work->tunFd, std::move(work->config), std::move(work->workDir), LogFromCore);
             break;
         case Work::Kind::Stop: work->result = owner.Stop(); break;
         case Work::Kind::Groups: {
@@ -186,6 +189,12 @@ void Execute(napi_env, void *data)
             break;
         case Work::Kind::SetLocalDns:
             work->result = owner.SetLocalDns(work->requestJson);
+            break;
+        case Work::Kind::Pause:
+            work->result = owner.Pause();
+            break;
+        case Work::Kind::Wake:
+            work->result = owner.Wake();
             break;
         default: work->result = owner.Drain(kDrainBound); break;
     }
@@ -452,6 +461,49 @@ napi_value SetLocalDns(napi_env env, napi_callback_info info)
     return promise;
 }
 
+napi_value Reload(napi_env env, napi_callback_info info)
+{
+    size_t argc = 4;
+    napi_value args[4];
+    double fd = 0;
+    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::Reload));
+    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 3 ||
+        !ReadInteger(env, args[0], 0, INT32_MAX, fd) || !ReadString(env, args[1], work->config, kMaxConfig) ||
+        !ReadString(env, args[2], work->workDir, kMaxWorkDir) || HasControlChars(work->workDir))
+        return Throw(env, "invalid_argument", "Expected a borrowed TUN fd, config JSON and work directory");
+    work->tunFd = static_cast<int32_t>(fd);
+    napi_value promise = Queue(env, work.get(), "ProxyPaneSessionReload");
+    if (promise) work.release();
+    return promise;
+}
+
+napi_value Pause(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value args[1];
+    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::Pause));
+    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 0)
+        return Throw(env, "invalid_argument", "sessionPause takes no arguments");
+    napi_value promise = Queue(env, work.get(), "ProxyPaneSessionPause");
+    if (promise) work.release();
+    return promise;
+}
+
+napi_value Wake(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value args[1];
+    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::Wake));
+    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 0)
+        return Throw(env, "invalid_argument", "sessionWake takes no arguments");
+    napi_value promise = Queue(env, work.get(), "ProxyPaneSessionWake");
+    if (promise) work.release();
+    return promise;
+}
+
 // Diagnostics only. It may never run (it did not on UI-initiated stop), and platform protect calls
 // may still be in flight, so it closes nothing that the platform could still use.
 void EnvironmentCleanup(void *environment)
@@ -484,6 +536,9 @@ bool RegisterSession(napi_env env, napi_value exports)
         {"sessionSetMode", nullptr, SetMode, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionResetNetwork", nullptr, ResetNetwork, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionSetLocalDns", nullptr, SetLocalDns, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionReload", nullptr, Reload, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionPause", nullptr, Pause, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionWake", nullptr, Wake, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok &&
            napi_add_env_cleanup_hook(env, EnvironmentCleanup, env) == napi_ok;

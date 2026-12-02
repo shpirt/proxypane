@@ -12,6 +12,7 @@ import {
 } from './ExtensionHost';
 import { HarmonyExtensionExit } from './HarmonyExtensionExit';
 import { HarmonyNetworkMonitor } from './HarmonyNetworkMonitor';
+import { HarmonyScreenMonitor } from './HarmonyScreenMonitor';
 import { HarmonyTunnel } from './HarmonyTunnel';
 import { toVpnConfig } from './HarmonyVpnConfig';
 import { NativeSessionBinding } from './NativeCoreResource';
@@ -49,6 +50,8 @@ export interface NativeModeBinding {
   sessionSetMode(mode: string): Promise<void>;
   sessionResetNetwork(): Promise<void>;
   sessionSetLocalDns(serversJson: string): Promise<void>;
+  sessionPause(): Promise<void>;
+  sessionWake(): Promise<void>;
 }
 
 /** The profile store's Extension entry: one immutable revision and its core working directory. */
@@ -211,9 +214,12 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
       nodes: input.nodes !== undefined ? new NativeRuntimeNodeControl(input.nodes) : undefined,
       mode: input.mode !== undefined ? new NativeRuntimeModeControl(input.mode) : undefined,
       network: monitor,
+      screen: input.mode !== undefined ? new HarmonyScreenMonitor() : undefined,
       resetNetwork: input.mode !== undefined ? (): Promise<void> => input.mode!.sessionResetNetwork() : undefined,
       setLocalDns: input.mode !== undefined ?
         (servers: string[]): Promise<void> => input.mode!.sessionSetLocalDns(JSON.stringify(servers)) : undefined,
+      pauseCore: input.mode !== undefined ? (): Promise<void> => input.mode!.sessionPause() : undefined,
+      wakeCore: input.mode !== undefined ? (): Promise<void> => input.mode!.sessionWake() : undefined,
       globalSelectorTag: (): string => sessions.globalSelectorTag()
     });
   host.open();

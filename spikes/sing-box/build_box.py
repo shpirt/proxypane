@@ -31,7 +31,9 @@ ABI = ("extern void PpBoxSetCallbacks(pp_box_protect_fn protect, pp_box_log_fn l
        "extern int32_t PpBoxGetMode(char* outBuf, int32_t outLen, char* errBuf, int32_t errLen);",
        "extern int32_t PpBoxSetMode(char* mode, char* errBuf, int32_t errLen);",
        "extern int32_t PpBoxResetNetwork(char* errBuf, int32_t errLen);",
-       "extern int32_t PpBoxSetLocalDns(char* serversJson, char* errBuf, int32_t errLen);")
+       "extern int32_t PpBoxSetLocalDns(char* serversJson, char* errBuf, int32_t errLen);",
+       "extern int32_t PpBoxPause(char* errBuf, int32_t errLen);",
+       "extern int32_t PpBoxWake(char* errBuf, int32_t errLen);")
 
 
 def sha256(path):

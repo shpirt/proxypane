@@ -660,6 +660,69 @@ async function main() {
     driver.released.resolve();
     await sleep(40);
   }
+  {
+    // In-session reload happy path, non-destructive failure, and screen pause/wake hooks.
+    const endpoint = new FakeEndpoint();
+    let reloadError = null;
+    const reloadCalls = [];
+    const driver = {
+      ...driverFixture(),
+      async reload(profileRef, _cancellation, policy) {
+        reloadCalls.push([profileRef, policy]);
+        if (reloadError) {
+          throw reloadError;
+        }
+      }
+    };
+    const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
+    const exit = { calls: 0, async end() { this.calls++; } };
+    let screenOffCb, screenOnCb, screenStopped = 0;
+    let pauseCalls = 0, wakeCalls = 0;
+    const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
+      screen: {
+        start(onOff, onOn) { screenOffCb = onOff; screenOnCb = onOn; },
+        stop() { screenStopped++; }
+      },
+      pauseCore: async () => { pauseCalls++; },
+      wakeCore: async () => { wakeCalls++; }
+    });
+    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
+    await sleep(20);
+
+    // Screen off / on triggers pauseCore / wakeCore.
+    screenOffCb();
+    screenOnCb();
+    await sleep(10);
+    assert.equal(pauseCalls, 1);
+    assert.equal(wakeCalls, 1);
+
+    // Non-destructive reload failure preserves Connected and previous operationId.
+    const OP2 = '22222222-2222-4222-8222-222222222222';
+    reloadError = new Error('tunnel_plan_changed');
+    endpoint.frame(1, request(3, 'reload', { reload: { op: OP2, profileRef: 'prof-2:r1' } }));
+    await sleep(15);
+    const badReloadReply = endpoint.sent.find(item => item.response.id === 3);
+    assert.ok(badReloadReply && !badReloadReply.response.ok);
+    assert.equal(badReloadReply.response.error, 'tunnel_plan_changed');
+    assert.equal(badReloadReply.response.snapshot.session.state, 'Connected');
+    assert.equal(badReloadReply.response.snapshot.session.operationId, OP);
+
+    // Valid reload updates operationId without ending Extension.
+    reloadError = null;
+    endpoint.frame(1, request(4, 'reload', { reload: { op: OP2, profileRef: 'prof-2:r1' } }));
+    await sleep(15);
+    const okReloadReply = endpoint.sent.find(item => item.response.id === 4);
+    assert.ok(okReloadReply && okReloadReply.response.ok);
+    assert.equal(okReloadReply.response.snapshot.session.operationId, OP2);
+    assert.equal(exit.calls, 0);
+
+    endpoint.autoClose = false;
+    endpoint.frame(1, request(5, 'stop'));
+    driver.released.resolve();
+    await sleep(40);
+    assert.ok(screenStopped >= 1);
+  }
   console.log('PASS: Extension host protocol, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
 main().catch(require('../mutation_failure.cjs'));

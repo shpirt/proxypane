@@ -28,7 +28,7 @@ int32_t ProtectionQueue::Protect(int fd, const Dispatch &dispatch)
     uint32_t id;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (closed_) return kClosed;
+        if (closed_ || suspended_) return kClosed;
         if (requests_.size() >= capacity_ || nextId_ == std::numeric_limits<uint32_t>::max()) return kCapacity;
         if (fd < 0) return kDuplicateFailed;
         const int duplicate = fcntl(fd, F_DUPFD_CLOEXEC, 3);
@@ -54,7 +54,7 @@ int32_t ProtectionQueue::Protect(int fd, const Dispatch &dispatch)
         request.settled = true;
         request.result = kTimedOut;
     }
-    const int32_t result = closed_ ? kClosed : request.result;
+    const int32_t result = (closed_ || suspended_) ? kClosed : request.result;
     request.workerDone = true;
     if (!request.delivered) CloseDuplicate(request);
     EraseFinished(id);
@@ -65,7 +65,7 @@ int ProtectionQueue::Deliver(uint32_t id)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = requests_.find(id);
-    if (it == requests_.end() || closed_ || it->second.settled || it->second.delivered) return -1;
+    if (it == requests_.end() || closed_ || suspended_ || it->second.settled || it->second.delivered) return -1;
     it->second.delivered = true;
     return it->second.duplicate;
 }
@@ -76,7 +76,7 @@ bool ProtectionQueue::Settle(uint32_t id, int32_t result)
     if (it == requests_.end() || !it->second.delivered || it->second.duplicate < 0) return false;
     Request &request = it->second;
     CloseDuplicate(request);
-    const bool accepted = !request.settled && !closed_;
+    const bool accepted = !request.settled && !closed_ && !suspended_;
     if (accepted) {
         request.result = result;
         request.settled = true;
@@ -96,6 +96,25 @@ void ProtectionQueue::Close()
         if (request.workerDone && request.duplicate < 0) it = requests_.erase(it); else ++it;
     }
     changed_.notify_all();
+}
+void ProtectionQueue::Suspend()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    suspended_ = true;
+    for (auto it = requests_.begin(); it != requests_.end();) {
+        Request &request = it->second;
+        if (!request.settled) { request.result = kClosed; request.settled = true; }
+        if (!request.delivered) CloseDuplicate(request);
+        if (request.workerDone && request.duplicate < 0) it = requests_.erase(it); else ++it;
+    }
+    changed_.notify_all();
+}
+void ProtectionQueue::Resume()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!closed_) {
+        suspended_ = false;
+    }
 }
 bool ProtectionQueue::Drained() const { return Pending() == 0; }
 bool ProtectionQueue::WaitDrained(std::chrono::milliseconds bound) const
