@@ -94,8 +94,7 @@ export struct HomeTab {
     if (this.isSessionConnected()) {
       return ThemeColors.statusOk;
     }
-    if (this.stopBusy || this.snapshotView?.session.state === 'Stopping' ||
-      this.canCancel || this.effectiveStatus === 'syncing') {
+    if (this.stopBusy || this.canCancel || this.effectiveStatus === 'syncing') {
       return ThemeColors.accentText;
     }
     if (this.canStop && !this.canStart) {
@@ -114,7 +113,7 @@ export struct HomeTab {
     if (this.isSessionConnected()) {
       return '已连接';
     }
-    if (this.stopBusy || this.snapshotView?.session.state === 'Stopping') {
+    if (this.stopBusy) {
       return '正在断开…';
     }
     if (this.canCancel) {
@@ -142,7 +141,7 @@ export struct HomeTab {
   }
 
   private heroSubtitle(): string {
-    if (this.stopBusy || this.snapshotView?.session.state === 'Stopping') {
+    if (this.stopBusy) {
       return '正在恢复系统默认网络…';
     }
     if (this.canCancel) {
@@ -206,7 +205,7 @@ export struct HomeTab {
         .onClick((): void => {
           this.onDisconnect();
         })
-    } else if (this.stopBusy || this.snapshotView?.session.state === 'Stopping') {
+    } else if (this.stopBusy) {
       Button('正在断开…')
         .id('disconnect-btn')
         .width('100%')
@@ -382,6 +381,7 @@ export struct HomeTab {
         }
         .layoutWeight(1)
         .width('100%')
+        .align(Alignment.Top)
         .scrollBar(BarState.Off)
       } else {
         Scroll() {
@@ -704,6 +704,7 @@ export struct HomeTab {
         }
         .layoutWeight(1)
         .width('100%')
+        .align(Alignment.Top)
         .scrollBar(BarState.Off)
       }
     }

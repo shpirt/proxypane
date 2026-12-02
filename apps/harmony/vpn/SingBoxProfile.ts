@@ -577,7 +577,7 @@ function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: 
     try {
       hotGlobalTarget = resolveGlobalOutbound(route, classes.globalCandidates, policy.globalOutbound);
     } catch (_error) {
-      hotGlobalTarget = '';
+      hotGlobalTarget = classes.globalCandidates.length > 0 ? classes.globalCandidates[0] : '';
     }
   }
   const directTarget = resolveDirectOutbound(root, classes.directTags, classes.allTags, notes,

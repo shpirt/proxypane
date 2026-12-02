@@ -568,6 +568,11 @@ async function main() {
     assert.equal(ambCaps.globalSupported, true);
     assert.equal(ambCaps.defaultGlobalOutbound, '');
     assert.deepEqual(ambCaps.globalCandidates, ['proxy', 'backup']);
+    const ambRuleRes = deriveSingBox(ambiguous, { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' });
+    assert.equal(ambRuleRes.globalSelectorTag, '__pp_global__');
+    const ambRuleCfg = JSON.parse(ambRuleRes.config);
+    assert.ok(ambRuleCfg.outbounds.some(o => o.tag === '__pp_global__' && o.type === 'selector'));
+    assert.ok(ambRuleCfg.route.rules.some(r => r.clash_mode === 'global' && r.outbound === '__pp_global__'));
 
     // Direct mode synthesizes protected __pp_direct when no direct outbound exists.
     const proxyOnly = body({

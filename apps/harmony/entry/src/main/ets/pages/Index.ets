@@ -12,7 +12,7 @@ import {
   formatServiceStateLabel, GroupMember, isControlEnabled, LogEntry, MAX_PROBE_NODES, NodeGroup, NodeLayoutMode,
   NodeSortMode, NotificationPermission, PolicySwitch, PolicySwitchPorts, PolicySwitchState, ProbeNodeResult,
   ProfileRoutingCapabilities, projectVpnNotification, RoutingMode, ServiceSnapshot, SessionPolicy,
-  SessionPreferencesStore, ThemeMode, TrafficSnapshot, unavailableCoreDescriptor, validProbeUrl,
+  SessionPreferencesStore, StopResult, ThemeMode, TrafficSnapshot, unavailableCoreDescriptor, validProbeUrl,
   VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from '@proxypane/contract';
 import {
@@ -919,7 +919,19 @@ struct Index {
     this.clearNodeRuntimeState();
     this.show('service', 'Service: stopping');
     try {
-      const result = await this.client.stop(this.endpoint(), self.revision);
+      let result: StopResult;
+      try {
+        result = await this.client.stop(this.endpoint(), self.revision);
+      } catch (firstErr) {
+        const msg = (firstErr as Error)?.message ?? '';
+        if (!msg.includes('server closed')) {
+          throw firstErr as Error;
+        }
+        await new Promise<void>((resolve: () => void): void => {
+          setTimeout((): void => { resolve(); }, 150);
+        });
+        result = await this.client.stop(this.endpoint(), self.revision);
+      }
       if (result.ended) {
         this.lastSnapshot = undefined;
         this.snapshotView = result.snapshot !== undefined && result.snapshot.session.error === 'cleanup_failed' ?
@@ -1299,44 +1311,59 @@ struct Index {
     if (this.connectBusy || this.stopBusy || this.switchingPolicy) {
       return;
     }
+    let resolvedPolicy = nextPolicy;
+    if (resolvedPolicy.routingMode === 'global' && resolvedPolicy.globalOutbound.length === 0) {
+      const fallbackGlobal = this.profileRouting?.defaultGlobalOutbound ?? '';
+      if (fallbackGlobal.length > 0) {
+        resolvedPolicy = {
+          routingMode: resolvedPolicy.routingMode,
+          dnsStrategy: resolvedPolicy.dnsStrategy,
+          globalOutbound: fallbackGlobal
+        };
+      } else if ((this.profileRouting?.globalCandidates.length ?? 0) > 0) {
+        this.showGlobalExitSheet = true;
+        return;
+      }
+    }
     const active = this.activeSessionPolicy;
     const effectiveActiveGlobal: string = active !== undefined && active.globalOutbound.length > 0 ?
       active.globalOutbound : (this.profileRouting?.defaultGlobalOutbound ?? '');
     const globalTag = this.profileRouting?.globalSelectorTag ?? '';
-    const routingModeChanged = nextPolicy.routingMode !== this.routingMode;
-    const globalTargetChanged = nextPolicy.routingMode === 'global' &&
-      nextPolicy.globalOutbound.length > 0 &&
-      nextPolicy.globalOutbound !== effectiveActiveGlobal;
+    const routingModeChanged = resolvedPolicy.routingMode !== this.routingMode;
+    const globalTargetChanged = resolvedPolicy.routingMode === 'global' &&
+      resolvedPolicy.globalOutbound.length > 0 &&
+      resolvedPolicy.globalOutbound !== effectiveActiveGlobal;
     const canHotSwitch = this.isSessionConnected() && this.client.connected &&
-      nextPolicy.dnsStrategy === this.dnsStrategy &&
+      resolvedPolicy.dnsStrategy === this.dnsStrategy &&
       (routingModeChanged || globalTargetChanged) &&
       (!globalTargetChanged || globalTag.length > 0);
     if (canHotSwitch) {
-      if (!await this.validatePolicyChange(nextPolicy)) {
+      if (!await this.validatePolicyChange(resolvedPolicy)) {
         return;
       }
       this.switchingPolicy = true;
       let fallbackToRestart = false;
       try {
         if (globalTargetChanged) {
-          await this.client.selectNode(globalTag, nextPolicy.globalOutbound);
+          await this.client.selectNode(globalTag, resolvedPolicy.globalOutbound);
         }
         if (routingModeChanged) {
-          await this.client.setMode(nextPolicy.routingMode);
+          await this.client.setMode(resolvedPolicy.routingMode);
         }
-        this.routingMode = nextPolicy.routingMode;
-        this.globalOutbound = nextPolicy.globalOutbound;
-        this.activeSessionPolicy = nextPolicy;
-        this.prefs?.updatePolicy(nextPolicy).catch(() => {});
+        this.routingMode = resolvedPolicy.routingMode;
+        this.globalOutbound = resolvedPolicy.globalOutbound;
+        this.activeSessionPolicy = resolvedPolicy;
+        this.prefs?.updatePolicy(resolvedPolicy).catch(() => {});
         this.syncNotification();
         this.userErrorText = '';
         this.show('message', routingModeChanged ?
-          `已热切换路由模式：${formatRoutingModeLabel(nextPolicy.routingMode)}（未重启 VPN）` :
-          `已热切换全局节点：${nextPolicy.globalOutbound}（未重启 VPN）`);
+          `已热切换路由模式：${formatRoutingModeLabel(resolvedPolicy.routingMode)}（未重启 VPN）` :
+          `已热切换全局节点：${resolvedPolicy.globalOutbound}（未重启 VPN）`);
         return;
       } catch (error) {
         const code = (error as Error)?.message ?? 'mode_set_failed';
         if (code === 'mode_unavailable' || code === 'mode_not_found' || code === 'group_not_found') {
+          hilog.info(0x0000, STATUS_TAG, 'policy: hot-switch fallback (%{public}s)', code);
           fallbackToRestart = true;
         } else {
           this.userErrorText = describeUserError(code);
@@ -1352,12 +1379,12 @@ struct Index {
     }
     const ports: PolicySwitchPorts = {
       setBusy: (busy: boolean): void => { this.switchingPolicy = busy; },
-      validate: (): Promise<boolean> => this.validatePolicyChange(nextPolicy),
+      validate: (): Promise<boolean> => this.validatePolicyChange(resolvedPolicy),
       state: (): PolicySwitchState => !this.hasExistingVpnSession() ? 'idle' :
         this.isSessionConnected() ? 'connected' : 'unstable',
       stop: (): Promise<boolean> => {
         this.userErrorText = '';
-        this.show('message', `正在切换策略并重启 VPN (${nextPolicy.routingMode}, ${nextPolicy.dnsStrategy})`);
+        this.show('message', `正在切换策略并重启 VPN (${resolvedPolicy.routingMode}, ${resolvedPolicy.dnsStrategy})`);
         return this.disconnectVpn();
       },
       // Allow HarmonyOS :vpn teardown to settle; the stop acknowledgement is checked separately.
@@ -1374,10 +1401,10 @@ struct Index {
       }
     };
     try {
-      const result = await this.policySwitch.apply(nextPolicy, ports);
+      const result = await this.policySwitch.apply(resolvedPolicy, ports);
       if (result === 'updated') {
         this.userErrorText = '';
-        this.show('message', `策略已更新 (${nextPolicy.routingMode}, ${nextPolicy.dnsStrategy})`);
+        this.show('message', `策略已更新 (${resolvedPolicy.routingMode}, ${resolvedPolicy.dnsStrategy})`);
       } else if (result === 'unstable') {
         this.show('message', '请等待当前连接状态稳定后再切换策略');
       } else if (result === 'stop_unconfirmed') {
@@ -1392,7 +1419,12 @@ struct Index {
   }
 
   private effectiveStatus(): ConnectionStatus {
-    if (this.launchingService && (this.connectionStatus === 'disconnected' || this.connectionStatus === 'service_ended')) {
+    if (this.launchingService && (
+      this.connectionStatus === 'disconnected' ||
+      this.connectionStatus === 'service_ended' ||
+      (this.connectionStatus === 'connected' &&
+        (this.snapshotView === undefined || this.snapshotView.phase === 'waiting'))
+    )) {
       return 'connecting';
     }
     return this.connectionStatus;
