@@ -494,7 +494,8 @@ struct Index {
     if (savedGroupIds.length === 0) {
       return;
     }
-    const internalGlobalTag = this.profileRouting?.globalSelectorTag ?? '';
+    const internalGlobalTag = this.profileRouting?.globalSelectorInternal ?
+      (this.profileRouting?.globalSelectorTag ?? '') : '';
     let offset = 0;
     let replayed = false;
     for (let pageIdx = 0; pageIdx < 4; pageIdx++) {
@@ -569,7 +570,7 @@ struct Index {
                 nextTypeMap[m.id] = m.type;
               }
             }
-            if (caps.globalSelectorTag.length > 0 && g.id === caps.globalSelectorTag) {
+            if (caps.globalSelectorInternal && caps.globalSelectorTag.length > 0 && g.id === caps.globalSelectorTag) {
               continue;
             }
             let selectedMember = g.selected;
@@ -1066,7 +1067,8 @@ struct Index {
     }
     const gen = ++this.nodesOpGen;
     const collected: NodeGroup[] = [];
-    const internalGlobalTag = this.profileRouting?.globalSelectorTag ?? '';
+    const internalGlobalTag = this.profileRouting?.globalSelectorInternal ?
+      (this.profileRouting?.globalSelectorTag ?? '') : '';
     let offset = 0;
     for (let pageIdx = 0; pageIdx < 16; pageIdx++) {
       const page = await this.client.listGroups(offset, 16);
@@ -1108,6 +1110,16 @@ struct Index {
     await this.client.selectNode(groupId, nodeId);
     if (this.selectedProfileId.length > 0) {
       this.prefs?.setNodeSelection(this.selectedProfileId, groupId, nodeId).catch(() => {});
+    }
+    if (!this.profileRouting?.globalSelectorInternal && groupId === (this.profileRouting?.globalSelectorTag ?? '')) {
+      this.globalOutbound = nodeId;
+      if (this.activeSessionPolicy !== undefined && this.activeSessionPolicy.routingMode === 'global') {
+        this.activeSessionPolicy = {
+          routingMode: this.activeSessionPolicy.routingMode,
+          dnsStrategy: this.activeSessionPolicy.dnsStrategy,
+          globalOutbound: nodeId
+        };
+      }
     }
     await this.loadNodeGroups();
     this.nodesStatusText = '已切换节点';
@@ -1354,6 +1366,12 @@ struct Index {
         this.globalOutbound = resolvedPolicy.globalOutbound;
         this.activeSessionPolicy = resolvedPolicy;
         this.prefs?.updatePolicy(resolvedPolicy).catch(() => {});
+        if (globalTargetChanged && !this.profileRouting?.globalSelectorInternal && this.selectedProfileId.length > 0) {
+          this.prefs?.setNodeSelection(this.selectedProfileId, globalTag, resolvedPolicy.globalOutbound).catch(() => {});
+          if (isControlEnabled(this.coreDescriptor, 'groups')) {
+            this.runNodes(() => this.loadNodeGroups());
+          }
+        }
         this.syncNotification();
         this.userErrorText = '';
         this.show('message', routingModeChanged ?

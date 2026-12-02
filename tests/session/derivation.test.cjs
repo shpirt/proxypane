@@ -542,7 +542,7 @@ async function main() {
     const explicitCfg = JSON.parse(deriveSingBox(explicitClashProfile, {
       routingMode: 'global', dnsStrategy: 'profile', globalOutbound: ''
     }).config);
-    assert.equal(explicitCfg.experimental.clash_api.default_mode, 'Global');
+    assert.equal(explicitCfg.experimental.clash_api.default_mode, 'Rule');
     assert.equal(explicitCfg.route.rules.length, 3); // hijack-dns + 2 user clash_mode rules
 
     // Direct-only profile refuses global mode cleanly without fabricating groups.
@@ -611,9 +611,66 @@ async function main() {
     const colCfg = JSON.parse(colDerived.config);
     assert.ok(colCfg.route.rules.some(r => r.clash_mode === 'global' && r.outbound === '__pp_global___1'));
 
-    // Explicit clash_mode rules yield empty globalSelectorTag (falls back to PolicySwitch).
+    // Explicit clash_mode rules with 1 proxy yield empty globalSelectorTag; with user selector reuse it; with static >1 proxies inject __pp_global__.
     const explicitCaps = analyzeSingBoxRouting(explicitClashProfile);
     assert.equal(explicitCaps.globalSelectorTag, '');
+    assert.equal(explicitCaps.globalSelectorInternal, false);
+
+    const explicitSelectorProfile = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [
+        { type: 'selector', tag: 'GLOBAL', outbounds: ['proxy', 'backup', 'direct'], default: 'proxy' },
+        outbound,
+        { type: 'vless', tag: 'backup', server: '192.0.2.11', server_port: 443, uuid: 'placeholder-2' },
+        { type: 'direct', tag: 'direct' }
+      ],
+      route: {
+        rules: [
+          { clash_mode: 'Global', action: 'route', outbound: 'GLOBAL' },
+          { clash_mode: 'Direct', action: 'route', outbound: 'direct' }
+        ],
+        final: 'GLOBAL'
+      }
+    });
+    const expSelCaps = analyzeSingBoxRouting(explicitSelectorProfile);
+    assert.equal(expSelCaps.globalSelectorTag, 'GLOBAL');
+    assert.equal(expSelCaps.globalSelectorInternal, false);
+    assert.deepEqual(expSelCaps.globalCandidates, ['proxy', 'backup']);
+    assert.equal(expSelCaps.defaultGlobalOutbound, 'proxy');
+    const expSelDerived = deriveSingBox(explicitSelectorProfile, {
+      routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup'
+    });
+    assert.equal(expSelDerived.globalSelectorTag, 'GLOBAL');
+    const expSelCfg = JSON.parse(expSelDerived.config);
+    assert.equal(expSelCfg.experimental.clash_api.default_mode, 'Rule');
+    assert.equal(expSelCfg.outbounds.some(o => o.tag === '__pp_global__'), false);
+    assert.equal(expSelCfg.outbounds.find(o => o.tag === 'GLOBAL').default, 'backup');
+
+    const explicitStaticMulti = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [
+        outbound,
+        { type: 'vless', tag: 'backup', server: '192.0.2.11', server_port: 443, uuid: 'placeholder-2' },
+        { type: 'direct', tag: 'direct' }
+      ],
+      route: {
+        rules: [
+          { clash_mode: 'Global', action: 'route', outbound: 'proxy' },
+          { clash_mode: 'Direct', action: 'route', outbound: 'direct' }
+        ],
+        final: 'proxy'
+      }
+    });
+    const expStaticCaps = analyzeSingBoxRouting(explicitStaticMulti);
+    assert.equal(expStaticCaps.globalSelectorTag, '__pp_global__');
+    assert.equal(expStaticCaps.globalSelectorInternal, true);
+    const expStaticDerived = deriveSingBox(explicitStaticMulti, {
+      routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: ''
+    });
+    assert.equal(expStaticDerived.globalSelectorTag, '__pp_global__');
+    const expStaticCfg = JSON.parse(expStaticDerived.config);
+    assert.equal(expStaticCfg.experimental.clash_api.default_mode, 'Rule');
+    assert.ok(expStaticCfg.route.rules.some(r => r.clash_mode === 'Global' && r.outbound === '__pp_global__'));
 
     // Offline group extraction & checkProfile summary metadata.
     const groupedProfile = body({
