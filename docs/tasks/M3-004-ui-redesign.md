@@ -33,11 +33,14 @@
 | 第 1 阶段 HarmonyOS HAP 编译检查 | `devecocli build --modules entry --build-mode debug` | `PASS` | `BUILD SUCCESSFUL in 7 s 639 ms`（0 ArkTS 错误） |
 | 第 2 阶段 HarmonyOS HAP 编译检查 | `devecocli build --modules entry --build-mode debug` | `PASS` | `BUILD SUCCESSFUL in 3 s 331 ms`（0 ArkTS 错误） |
 | 第 2 阶段宿主机严格 CI | `PP_CI_STRICT=1 python3 scripts/ci.py` | `PASS` | 10/10 宿主机检查通过，0 NOT RUN |
-| 第 2 ~ 5 阶段真机视觉与交互实测 | 逐阶段真机截屏与操作验证 | `NOT RUN` | 待真机签包安装后开展第 2 阶段实测 |
+| 第 2 阶段真机视觉、热切换与交互实测 | 首页布局、授权、零重启热切换与断连 | `PASS` | `:vpn` PID `65464` 在规则↔全局↔直连与全局切节点全程不变；0 崩溃 |
+| 第 3 阶段 HarmonyOS HAP 编译检查 | `devecocli build --modules entry --build-mode debug` | `PASS` | `BUILD SUCCESSFUL in 2 s 650 ms`（0 ArkTS 错误） |
+| 第 3 阶段宿主机严格 CI | `PP_CI_STRICT=1 python3 scripts/ci.py` | `PASS` | 10/10 宿主机检查通过，0 NOT RUN |
+| 第 3 ~ 5 阶段真机视觉与交互实测 | 逐阶段真机截屏与操作验证 | `NOT RUN` | 待第 3 阶段真机签包安装后实测 |
 
 审查：设计定稿与改版计划已经独立技术与 UX 复核（P1/P2/P3 全量修复）；后续公共接口与生命周期改动按开发流程执行独立复核。
 
 ## 阻塞与下一步
 
 - 阻塞：无。
-- 下一步第一项动作：对第 2 阶段进行真机视觉与交互实测，或继续进入第 3 阶段（`NodesTab.ets` 节点页重构）。
+- 下一步第一项动作：对第 3 阶段 `NodesTab` 进行真机视觉与交互实测（双列/单列切换、搜索、串行分批测速、离线预选）。

@@ -11,9 +11,9 @@ import {
   formatByteCount, formatByteRate, formatDuration, formatProbeDelay, formatRoutingModeLabel,
   formatServiceStateLabel, GroupMember, isControlEnabled, LogEntry, MAX_PROBE_NODES, NodeGroup, NodeLayoutMode,
   NodeSortMode, NotificationPermission, PolicySwitch, PolicySwitchPorts, PolicySwitchState, ProbeNodeResult,
-  ProfileRoutingCapabilities, projectVpnNotification, RoutingMode, ServiceSnapshot, SessionPolicy,
-  SessionPreferencesStore, StopResult, ThemeMode, TrafficSnapshot, unavailableCoreDescriptor, validProbeUrl,
-  VpnNotificationController, VpnNotificationSpec, VpnNotificationState
+  ProfileRoutingCapabilities, projectVpnNotification, RoutingMode, runBatchedProbe, ServiceSnapshot, SessionPolicy,
+  SessionPreferencesStore, StopResult, StructuredLatency, ThemeMode, toStructuredLatency, TrafficSnapshot,
+  unavailableCoreDescriptor, validProbeUrl, VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from '@proxypane/contract';
 import {
   analyzeProfileGroups, analyzeProfileRouting, buildCoreDescriptor, CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile,
@@ -35,6 +35,8 @@ import { HomeTab } from '../components/HomeTab';
 import { AddProfileSheet } from '../components/AddProfileSheet';
 import { SwitchProfileSheet } from '../components/SwitchProfileSheet';
 import { GlobalExitSheet } from '../components/GlobalExitSheet';
+import { NodesTab } from '../components/NodesTab';
+import { NodeSortSheet } from '../components/NodeSortSheet';
 
 const STATUS_TAG = 'PPStatus';
 const CONNECT_DEADLINE_MS = 10000;
@@ -142,6 +144,10 @@ struct Index {
   @State nodesStatusText: string = '';
   @State nodeProbeUrl: string = 'https://www.gstatic.com/generate_204';
   @State nodeDelayMap: Record<string, string> = {};
+  @State nodeLatencyMap: Record<string, StructuredLatency> = {};
+  @State probingGroupId: string = '';
+  @State expandedGroupIds: string[] = [];
+  @State showNodeSortSheet: boolean = false;
   @State routingMode: RoutingMode = 'rule';
   private activeSessionPolicy: SessionPolicy | undefined = undefined;
   @State dnsStrategy: DnsStrategy = 'profile';
@@ -590,6 +596,9 @@ struct Index {
           }
           this.memberTypeMap = nextTypeMap;
           this.offlineNodeGroups = visibleOffline;
+          if (!this.isSessionConnected()) {
+            this.syncDefaultExpandedGroups(visibleOffline);
+          }
         } catch (_readError) {
           this.profileRouting = undefined;
           this.offlineNodeGroups = [];
@@ -1035,6 +1044,10 @@ struct Index {
     } else {
       this.stopAutoLogTimer();
     }
+    if (index !== 1 && this.probingGroupId.length > 0) {
+      this.nodesOpGen++;
+      this.probingGroupId = '';
+    }
     if (index === 1 && this.isSessionConnected() && isControlEnabled(this.coreDescriptor, 'groups')) {
       this.runNodes(() => this.loadNodeGroups());
     }
@@ -1049,15 +1062,56 @@ struct Index {
     this.nodesOpGen++;
     this.nodeGroups = [];
     this.nodeDelayMap = {};
+    this.nodeLatencyMap = {};
+    this.probingGroupId = '';
     this.nodesStatusText = '';
   }
 
-  private memberDelayLabel(member: GroupMember): string {
-    const cached = this.nodeDelayMap[member.id];
-    if (cached !== undefined && cached.length > 0) {
-      return cached;
+  private syncDefaultExpandedGroups(groups: NodeGroup[]): void {
+    if (groups.length === 0) {
+      this.expandedGroupIds = [];
+      return;
     }
-    return formatProbeDelay(member.delayMs);
+    const validIds = new Set<string>(groups.map((g: NodeGroup): string => g.id));
+    const kept = this.expandedGroupIds.filter((id: string): boolean => validIds.has(id));
+    if (kept.length > 0) {
+      this.expandedGroupIds = kept;
+    } else {
+      this.expandedGroupIds = [groups[0].id];
+    }
+  }
+
+  private toggleGroupExpanded(groupId: string): void {
+    if (this.expandedGroupIds.indexOf(groupId) >= 0) {
+      this.expandedGroupIds = this.expandedGroupIds.filter((id: string): boolean => id !== groupId);
+    } else {
+      this.expandedGroupIds = this.expandedGroupIds.concat([groupId]);
+    }
+  }
+
+  private toggleAllGroupsExpanded(groups: NodeGroup[]): void {
+    const anyExpanded = groups.some((g: NodeGroup): boolean => this.expandedGroupIds.indexOf(g.id) >= 0);
+    if (anyExpanded) {
+      this.expandedGroupIds = [];
+    } else {
+      this.expandedGroupIds = groups.map((g: NodeGroup): string => g.id);
+    }
+  }
+
+  private copyDelayMap(src: Record<string, string>): Record<string, string> {
+    const next: Record<string, string> = {};
+    Object.keys(src).forEach((key: string): void => {
+      next[key] = src[key];
+    });
+    return next;
+  }
+
+  private copyLatencyMap(src: Record<string, StructuredLatency>): Record<string, StructuredLatency> {
+    const next: Record<string, StructuredLatency> = {};
+    Object.keys(src).forEach((key: string): void => {
+      next[key] = src[key];
+    });
+    return next;
   }
 
   private async loadNodeGroups(): Promise<void> {
@@ -1085,26 +1139,60 @@ struct Index {
       }
       offset = page.nextOffset;
     }
-    const nextMap: Record<string, string> = {};
-    Object.keys(this.nodeDelayMap).forEach((key: string): void => {
-      nextMap[key] = this.nodeDelayMap[key];
-    });
+    const nextMap = this.copyDelayMap(this.nodeDelayMap);
+    const nextLatMap = this.copyLatencyMap(this.nodeLatencyMap);
     collected.forEach((group: NodeGroup): void => {
       group.members.forEach((member: GroupMember): void => {
         if (member.delayMs !== null) {
           nextMap[member.id] = formatProbeDelay(member.delayMs);
+          nextLatMap[member.id] = { status: 'ok', delayMs: Math.floor(member.delayMs), errorCode: '' };
         }
       });
     });
     this.nodeDelayMap = nextMap;
+    this.nodeLatencyMap = nextLatMap;
     this.nodeGroups = collected;
+    this.syncDefaultExpandedGroups(collected);
     this.nodesStatusText = collected.length === 0 ?
-      '当前配置未定义策略组（selector / urltest）' : `已加载 ${collected.length} 个策略组`;
+      '当前配置未定义策略组（selector / urltest）' : '';
     hilog.info(0x0000, STATUS_TAG, 'nodes: loaded %{public}d group(s)', collected.length);
   }
 
   private async selectGroupNode(groupId: string, nodeId: string): Promise<void> {
-    if (!isControlEnabled(this.coreDescriptor, 'nodeSelection') || !this.isSessionConnected()) {
+    if (!isControlEnabled(this.coreDescriptor, 'nodeSelection')) {
+      return;
+    }
+    if (!this.isSessionConnected()) {
+      let changed = false;
+      const updated: NodeGroup[] = this.offlineNodeGroups.map((g: NodeGroup): NodeGroup => {
+        if (g.id !== groupId || !g.selectable) {
+          return g;
+        }
+        const exists = g.members.some((m: GroupMember): boolean => m.id === nodeId);
+        if (!exists) {
+          return g;
+        }
+        changed = true;
+        const copy: NodeGroup = {
+          id: g.id,
+          type: g.type,
+          selectable: g.selectable,
+          selected: nodeId,
+          members: g.members
+        };
+        return copy;
+      });
+      if (!changed) {
+        return;
+      }
+      this.offlineNodeGroups = updated;
+      if (this.selectedProfileId.length > 0) {
+        await this.prefs?.setNodeSelection(this.selectedProfileId, groupId, nodeId).catch(() => {});
+      }
+      if (!this.profileRouting?.globalSelectorInternal && groupId === (this.profileRouting?.globalSelectorTag ?? '')) {
+        this.globalOutbound = nodeId;
+      }
+      this.nodesStatusText = '已预选节点，连接后生效';
       return;
     }
     await this.client.selectNode(groupId, nodeId);
@@ -1134,31 +1222,68 @@ struct Index {
       this.nodesStatusText = '测速 URL 必须为有效的 https:// 地址（不含凭据）';
       return;
     }
-    const nodeIds = group.members.slice(0, MAX_PROBE_NODES).map((member: GroupMember): string => member.id);
+    const nodeIds: string[] = [];
+    const preLatMap = this.copyLatencyMap(this.nodeLatencyMap);
+    for (let i = 0; i < group.members.length; i++) {
+      const m = group.members[i];
+      if (m.type === 'block' || m.type === 'dns') {
+        preLatMap[m.id] = { status: 'unsupported', delayMs: null, errorCode: 'unsupported_outbound' };
+      } else {
+        nodeIds.push(m.id);
+      }
+    }
+    this.nodeLatencyMap = preLatMap;
     if (nodeIds.length === 0) {
       this.nodesStatusText = '该策略组暂无可测节点';
       return;
     }
-    const gen = this.nodesOpGen;
-    const page = await this.client.probeNodes({ nodeIds: nodeIds, timeoutMs: 5000, url: url });
-    if (gen !== this.nodesOpGen || !this.isSessionConnected()) {
-      return;
-    }
-    const nextMap: Record<string, string> = {};
-    Object.keys(this.nodeDelayMap).forEach((key: string): void => {
-      nextMap[key] = this.nodeDelayMap[key];
-    });
-    let okCount = 0;
-    page.results.forEach((res: ProbeNodeResult): void => {
-      if (res.ok) {
-        okCount++;
+    const gen = ++this.nodesOpGen;
+    this.probingGroupId = group.id;
+    this.nodesStatusText = `正在测速（0/${nodeIds.length}）…`;
+    try {
+      const summary = await runBatchedProbe({
+        nodeIds: nodeIds,
+        url: url,
+        timeoutMs: 5000,
+        probeBatch: (ids: string[], targetUrl: string, timeoutMs: number) =>
+          this.client.probeNodes({ nodeIds: ids, url: targetUrl, timeoutMs: timeoutMs }),
+        isCancelled: (): boolean => gen !== this.nodesOpGen || !this.isSessionConnected(),
+        onBatch: (batchResults: ProbeNodeResult[]): void => {
+          if (gen !== this.nodesOpGen || !this.isSessionConnected()) {
+            return;
+          }
+          const nextDelay = this.copyDelayMap(this.nodeDelayMap);
+          const nextLat = this.copyLatencyMap(this.nodeLatencyMap);
+          for (let i = 0; i < batchResults.length; i++) {
+            const res = batchResults[i];
+            nextDelay[res.id] = formatProbeDelay(res.delayMs, res.errorCode);
+            nextLat[res.id] = toStructuredLatency(res);
+          }
+          this.nodeDelayMap = nextDelay;
+          this.nodeLatencyMap = nextLat;
+        }
+      });
+      if (summary.busy) {
+        this.nodesStatusText = describeUserError('probe_busy');
+        return;
       }
-      nextMap[res.id] = formatProbeDelay(res.delayMs, res.errorCode);
-    });
-    this.nodeDelayMap = nextMap;
-    await this.loadNodeGroups();
-    this.nodesStatusText = `测速完成：${okCount}/${page.results.length} 可达`;
-    hilog.info(0x0000, STATUS_TAG, 'nodes: probe %{public}d/%{public}d ok', okCount, page.results.length);
+      if (summary.cancelled || gen !== this.nodesOpGen || !this.isSessionConnected()) {
+        return;
+      }
+      let okCount = 0;
+      for (let i = 0; i < summary.results.length; i++) {
+        if (summary.results[i].ok) {
+          okCount++;
+        }
+      }
+      await this.loadNodeGroups();
+      this.nodesStatusText = `测速完成：${okCount}/${summary.results.length} 可达`;
+      hilog.info(0x0000, STATUS_TAG, 'nodes: probe %{public}d/%{public}d ok', okCount, summary.results.length);
+    } finally {
+      if (this.probingGroupId === group.id) {
+        this.probingGroupId = '';
+      }
+    }
   }
 
   private async probe(): Promise<void> {
@@ -1694,6 +1819,24 @@ struct Index {
   }
 
   @Builder
+  private buildNodeSortSheet() {
+    NodeSortSheet({
+      nodeLayout: this.nodeLayout,
+      nodeSortMode: this.nodeSortMode,
+      onSetLayout: (mode: NodeLayoutMode): void => {
+        this.nodeLayout = mode;
+        this.prefs?.updateNodeLayout(mode).catch(() => {});
+        this.showNodeSortSheet = false;
+      },
+      onSetSort: (mode: NodeSortMode): void => {
+        this.nodeSortMode = mode;
+        this.prefs?.updateNodeSortMode(mode).catch(() => {});
+        this.showNodeSortSheet = false;
+      }
+    })
+  }
+
+  @Builder
   private buildGlobalExitSheet() {
     GlobalExitSheet({
       candidates: this.profileRouting?.globalCandidates ?? [],
@@ -1789,203 +1932,44 @@ struct Index {
         .tabBar(this.buildTabBarItem(0, '首页', $r('sys.symbol.house'), $r('sys.symbol.house_fill')))
 
         TabContent() {
-          Scroll() {
-            Column({ space: 12 }) {
-              Row() {
-                Text('节点与能力')
-                  .fontSize(20)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor($r('app.color.text_primary'))
-                Blank()
-                if (isControlEnabled(this.coreDescriptor, 'groups')) {
-                  Button(this.nodesBusy ? '刷新中…' : '刷新节点')
-                    .id('refresh-nodes-btn')
-                    .fontSize(12)
-                    .enabled(!this.nodesBusy && !this.nodesProbeBusy && this.isSessionConnected())
-                    .accessibilityText('刷新策略组与节点列表')
-                    .onClick(() => this.runNodes(() => this.loadNodeGroups()))
-                }
-              }
-              .width('100%')
-
-              if (!isControlEnabled(this.coreDescriptor, 'groups')) {
-                Column({ space: 4 }) {
-                  Text('节点组与延迟探测不可用')
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor($r('app.color.banner_warn_title'))
-                  Text(`当前内核 ABI（${this.coreDescriptor.bridgeAbiVersion.length > 0 ? this.coreDescriptor.bridgeAbiVersion : 'unavailable'}）未提供运行时策略组、选节点与探测接口，控件已按能力矩阵禁用，不伪造节点列表。`)
-                    .fontSize(12)
-                    .fontColor($r('app.color.banner_warn_text'))
-                }
-                .width('100%')
-                .padding(14)
-                .backgroundColor($r('app.color.banner_warn_bg'))
-                .borderRadius(14)
-                .alignItems(HorizontalAlign.Start)
-              } else if (!this.isSessionConnected()) {
-                Column({ space: 4 }) {
-                  Text('连接 VPN 后可查看并切换节点组')
-                    .id('nodes-disconnected-hint')
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor($r('app.color.badge_info_text'))
-                  Text('当前内核已支持策略组列表、手动选节点与受保护 socket 延迟测速；建立连接后将自动加载运行时策略组。')
-                    .fontSize(12)
-                    .fontColor($r('app.color.text_secondary'))
-                }
-                .width('100%')
-                .padding(14)
-                .backgroundColor($r('app.color.banner_info_bg'))
-                .borderRadius(14)
-                .alignItems(HorizontalAlign.Start)
-              } else {
-                Column({ space: 8 }) {
-                  Text('测速目标 URL（仅 HTTPS）')
-                    .fontSize(12)
-                    .fontColor($r('app.color.text_muted'))
-                  TextInput({ text: this.nodeProbeUrl })
-                    .id('node-probe-url')
-                    .width('100%')
-                    .onChange((value: string): void => {
-                      this.nodeProbeUrl = value;
-                    })
-                  if (this.nodesStatusText.length > 0) {
-                    Text(this.nodesStatusText)
-                      .id('nodes-status-text')
-                      .fontSize(12)
-                      .fontColor($r('app.color.text_secondary'))
-                  }
-                }
-                .width('100%')
-                .padding(12)
-                .backgroundColor($r('app.color.card_bg'))
-                .borderRadius(14)
-                .alignItems(HorizontalAlign.Start)
-
-                ForEach(this.nodeGroups, (group: NodeGroup, gIdx: number): void => {
-                  Column({ space: 8 }) {
-                    Row({ space: 8 }) {
-                      Column({ space: 2 }) {
-                        Text(`${group.id} (${group.type})`)
-                          .fontSize(15)
-                          .fontWeight(FontWeight.Bold)
-                          .fontColor($r('app.color.text_primary'))
-                        Text(`当前选中: ${group.selected.length > 0 ? group.selected : '—'}`)
-                          .fontSize(12)
-                          .fontColor($r('app.color.text_muted'))
-                      }
-                      .layoutWeight(1)
-                      .alignItems(HorizontalAlign.Start)
-
-                      if (isControlEnabled(this.coreDescriptor, 'probe')) {
-                        Button(this.nodesProbeBusy ? '测速中…' : '测速')
-                          .id(`probe-group-${gIdx}`)
-                          .fontSize(12)
-                          .enabled(!this.nodesProbeBusy && !this.nodesBusy)
-                          .accessibilityText(`测速策略组 ${group.id}`)
-                          .onClick(() => this.runNodeProbe(() => this.probeGroupNodes(group)))
-                      }
-                    }
-                    .width('100%')
-
-                    ForEach(group.members, (member: GroupMember, mIdx: number): void => {
-                      Row() {
-                        Column({ space: 2 }) {
-                          Text(`${group.selected === member.id ? '* ' : ''}${member.id}`)
-                            .fontSize(13)
-                            .fontWeight(group.selected === member.id ? FontWeight.Bold : FontWeight.Normal)
-                            .fontColor(group.selected === member.id ?
-                              $r('app.color.accent_selected') : $r('app.color.text_primary'))
-                          Text(member.type)
-                            .fontSize(11)
-                            .fontColor($r('app.color.text_subtle'))
-                        }
-                        .layoutWeight(1)
-                        .alignItems(HorizontalAlign.Start)
-
-                        Text(this.memberDelayLabel(member))
-                          .fontSize(12)
-                          .fontColor($r('app.color.text_secondary'))
-                          .margin({ right: 8 })
-
-                        if (group.selectable && isControlEnabled(this.coreDescriptor, 'nodeSelection')) {
-                          Button(group.selected === member.id ? '已选' : '选择')
-                            .id(`node-${gIdx}-${mIdx}`)
-                            .fontSize(11)
-                            .enabled(!this.nodesBusy && !this.nodesProbeBusy && group.selected !== member.id)
-                            .accessibilityText(`选择节点 ${member.id}`)
-                            .onClick(() => this.runNodes(() => this.selectGroupNode(group.id, member.id)))
-                        }
-                      }
-                      .width('100%')
-                      .padding(10)
-                      .backgroundColor(group.selected === member.id ?
-                        $r('app.color.selected_bg') : $r('app.color.subtle_bg'))
-                      .borderRadius(10)
-                    }, (member: GroupMember): string =>
-                      `${group.id}:${member.id}:${group.selected === member.id}:${this.memberDelayLabel(member)}`)
-                  }
-                  .width('100%')
-                  .padding(12)
-                  .backgroundColor($r('app.color.card_bg'))
-                  .borderRadius(14)
-                  .alignItems(HorizontalAlign.Start)
-                }, (group: NodeGroup): string =>
-                  `${group.id}:${group.selected}:${group.members.length}:${this.nodesStatusText}`)
-              }
-
-              Column({ space: 6 }) {
-                Text(this.coreText)
-                  .id('core-info')
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.text_primary'))
-                if (this.coreDescriptor.linked) {
-                  Text(`版本：${this.coreDescriptor.coreVersion} · 方言：${this.coreDescriptor.configDialect}`)
-                    .fontSize(12)
-                    .fontColor($r('app.color.text_muted'))
-                  Text(`提交：${this.coreDescriptor.coreRevision.slice(0, 12)}`)
-                    .fontSize(12)
-                    .fontColor($r('app.color.text_subtle'))
-                }
-              }
-              .width('100%')
-              .padding(14)
-              .backgroundColor($r('app.color.card_bg'))
-              .borderRadius(16)
-              .alignItems(HorizontalAlign.Start)
-
-              ForEach(this.coreDescriptor.capabilities, (cap: CoreCapabilityEntry): void => {
-                Row() {
-                  Column({ space: 2 }) {
-                    Text(cap.key)
-                      .fontSize(13)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor($r('app.color.text_primary'))
-                    Text(cap.reason)
-                      .fontSize(11)
-                      .fontColor($r('app.color.text_subtle'))
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
-
-                  Text(cap.support)
-                    .fontSize(12)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.capabilityColor(cap.support))
-                }
-                .width('100%')
-                .padding(12)
-                .backgroundColor($r('app.color.card_bg'))
-                .borderRadius(12)
-              }, (cap: CoreCapabilityEntry): string => cap.key)
+          NodesTab({
+            profilesCount: this.profiles.length,
+            groups: this.isSessionConnected() && this.nodeGroups.length > 0 ?
+              this.nodeGroups : this.offlineNodeGroups,
+            isConnected: this.isSessionConnected(),
+            groupsEnabled: isControlEnabled(this.coreDescriptor, 'groups'),
+            nodeSelectionEnabled: isControlEnabled(this.coreDescriptor, 'nodeSelection'),
+            probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
+            bridgeAbiVersion: this.coreDescriptor.bridgeAbiVersion,
+            nodesBusy: this.nodesBusy,
+            probingGroupId: this.probingGroupId,
+            nodesStatusText: this.nodesStatusText,
+            nodeLayout: this.nodeLayout,
+            nodeSortMode: this.nodeSortMode,
+            nodeLatencyMap: this.nodeLatencyMap,
+            expandedGroupIds: this.expandedGroupIds,
+            onOpenAddProfile: (): void => {
+              this.addSheetError = '';
+              this.showAddProfileSheet = true;
+            },
+            onOpenSortSheet: (): void => {
+              this.showNodeSortSheet = true;
+            },
+            onToggleGroup: (groupId: string): void => {
+              this.toggleGroupExpanded(groupId);
+            },
+            onToggleAllGroups: (): void => {
+              const currentGroups = this.isSessionConnected() && this.nodeGroups.length > 0 ?
+                this.nodeGroups : this.offlineNodeGroups;
+              this.toggleAllGroupsExpanded(currentGroups);
+            },
+            onSelectNode: (groupId: string, nodeId: string): void => {
+              this.runNodes(() => this.selectGroupNode(groupId, nodeId));
+            },
+            onProbeGroup: (group: NodeGroup): void => {
+              this.runNodeProbe(() => this.probeGroupNodes(group));
             }
-            .width('100%')
-            .padding(16)
-          }
-          .height('100%')
-          .width('100%')
+          })
         }
         .tabBar(this.buildTabBarItem(1, '节点', $r('sys.symbol.worldclock'), $r('sys.symbol.worldclock_fill')))
 
@@ -2343,6 +2327,52 @@ struct Index {
               .borderRadius(16)
 
               Column({ space: 6 }) {
+                Text(this.coreText)
+                  .id('core-info')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.text_primary'))
+                if (this.coreDescriptor.linked) {
+                  Text(`版本：${this.coreDescriptor.coreVersion} · 方言：${this.coreDescriptor.configDialect}`)
+                    .fontSize(12)
+                    .fontColor($r('app.color.text_muted'))
+                  Text(`提交：${this.coreDescriptor.coreRevision.slice(0, 12)}`)
+                    .fontSize(12)
+                    .fontColor($r('app.color.text_subtle'))
+                }
+              }
+              .width('100%')
+              .padding(14)
+              .backgroundColor($r('app.color.card_bg'))
+              .borderRadius(16)
+              .alignItems(HorizontalAlign.Start)
+
+              ForEach(this.coreDescriptor.capabilities, (cap: CoreCapabilityEntry): void => {
+                Row() {
+                  Column({ space: 2 }) {
+                    Text(cap.key)
+                      .fontSize(13)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor($r('app.color.text_primary'))
+                    Text(cap.reason)
+                      .fontSize(11)
+                      .fontColor($r('app.color.text_subtle'))
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  Text(cap.support)
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.capabilityColor(cap.support))
+                }
+                .width('100%')
+                .padding(12)
+                .backgroundColor($r('app.color.card_bg'))
+                .borderRadius(12)
+              }, (cap: CoreCapabilityEntry): string => cap.key)
+
+              Column({ space: 6 }) {
                 Text('关于、隐私与开源许可')
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
@@ -2413,6 +2443,16 @@ struct Index {
         .height(0)
         .bindSheet($$this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
           title: { title: '选择全局节点' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showNodeSortSheet, this.buildNodeSortSheet(), {
+          title: { title: '排序与视图' },
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
