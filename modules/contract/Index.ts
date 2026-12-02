@@ -52,3 +52,7 @@ export {
   BatchProbeOptions, BatchProbeSummary, compareLatencyAsc, LatencyStatus, runBatchedProbe,
   StructuredLatency, toStructuredLatency
 } from './BatchProbe';
+export {
+  canPersistOnlineSelection, executeOnlineNodeSelection, OnlineNodeSelectionOptions, OnlineSelectionIdentity,
+  resolveOnlineProfileId, SessionBusyFlags, SessionOperationExecutor
+} from './UiSessionController';

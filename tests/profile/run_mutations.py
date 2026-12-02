@@ -72,6 +72,15 @@ MUTATIONS = [
     ('refreshSubscription misclassifies missing profile as url_unreadable', MANAGER,
      "    if (existing === undefined) {\n      throw new ProfileActionError('not_found', 'profile_not_found');\n    }\n    if (existing.source !== 'subscription') {",
      "    if (existing === undefined) {\n      throw new ProfileActionError('url_unreadable', 'not_found');\n    }\n    if (existing.source !== 'subscription') {", 'manager.test.cjs'),
+    ('setSubscriptionUrl overwrites old URL before index commit', STORE,
+     '      const oldUrlRev = meta.urlRev;\n      const nextUrlRev = oldUrlRev + 1;\n      const nextPath = urlPath(id, nextUrlRev);\n      await this.files.writeAtomic(nextPath, await this.box.seal(\'url\', id, nextUrlRev, this.text.encode(url)));\n      meta.urlRev = nextUrlRev;\n      meta.host = host;\n      if (meta.status === \'url_unreadable\') {\n        meta.status = \'ok\';\n      }\n      meta.updatedAt = this.clock();\n      try {\n        await this.save(index);\n      } catch (error) {\n        await this.bestEffortRemove(nextPath);\n        throw error as Error;\n      }\n      await this.bestEffortRemove(urlPath(id, oldUrlRev));',
+     '      const oldUrlRev = meta.urlRev;\n      const nextPath = urlPath(id, oldUrlRev);\n      await this.files.writeAtomic(nextPath, await this.box.seal(\'url\', id, oldUrlRev, this.text.encode(url)));\n      meta.host = host;\n      if (meta.status === \'url_unreadable\') {\n        meta.status = \'ok\';\n      }\n      meta.updatedAt = this.clock();\n      await this.save(index);', 'store.test.cjs'),
+    ('update throws on post-commit old revision cleanup failure', STORE,
+     '      if (dropped !== null) {\n        await this.bestEffortRemove(bodyPath(id, dropped.rev));\n      }',
+     '      if (dropped !== null) {\n        await this.files.remove(bodyPath(id, dropped.rev));\n      }', 'store.test.cjs'),
+    ('rollback throws on post-commit old revision cleanup failure', STORE,
+     '      if (oldCurrent !== null) {\n        await this.bestEffortRemove(bodyPath(id, oldCurrent.rev));\n      }',
+     '      if (oldCurrent !== null) {\n        await this.files.remove(bodyPath(id, oldCurrent.rev));\n      }', 'store.test.cjs'),
 ]
 
 

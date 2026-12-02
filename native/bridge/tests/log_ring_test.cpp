@@ -42,6 +42,25 @@ int main()
     assert(bearerOut.find("top_secret_jwt") == std::string::npos);
     assert(bearerOut.find("Authorization: Bearer ***") != std::string::npos);
 
+    // R1: Multi-field Digest Authorization headers, quoted params with spaces/semicolons, and container bounds.
+    const std::string digestOut = SanitizeLogText(
+        "Authorization: Digest username=alice, nonce=SUPERSECRET, response=SECRETRESPONSE");
+    assert(digestOut.find("alice") == std::string::npos);
+    assert(digestOut.find("SUPERSECRET") == std::string::npos);
+    assert(digestOut.find("SECRETRESPONSE") == std::string::npos);
+    assert(digestOut == "Authorization: Digest ***");
+    const std::string digestQuoted = SanitizeLogText(
+        "Proxy-Authorization: Digest username=\"a;b\", realm=\"my realm\", nonce=\"N1\", response=\"R1\"; ok");
+    assert(digestQuoted.find("a;b") == std::string::npos);
+    assert(digestQuoted.find("my realm") == std::string::npos);
+    assert(digestQuoted.find("N1") == std::string::npos);
+    assert(digestQuoted.find("R1") == std::string::npos);
+    assert(digestQuoted == "Proxy-Authorization: Digest ***; ok");
+    const std::string digestBracketed = SanitizeLogText(
+        "[Authorization: Digest username=alice, response=SECRET] ok");
+    assert(digestBracketed.find("SECRET") == std::string::npos);
+    assert(digestBracketed == "[Authorization: Digest ***] ok");
+
     // URL with '@' inside password, underscore-prefixed keys, and Go-escaped JSON quotes.
     const std::string atPass = SanitizeLogText("https://user:p@ss@host.example/path");
     assert(atPass.find("p@ss") == std::string::npos);

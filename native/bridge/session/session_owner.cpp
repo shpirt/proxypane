@@ -1,4 +1,5 @@
 #include "session_owner.h"
+#include "log_ring.h"
 #include <new>
 #include <utility>
 
@@ -268,7 +269,8 @@ std::string SessionOwner::Snapshot() const
         ",\"delivered\":" + std::to_string(delivered_) + ",\"late\":" + std::to_string(late_) +
         ",\"callFailures\":" + std::to_string(callFailures_) + ",\"envExits\":" + std::to_string(envExits_) +
         ",\"envExitPhase\":\"" + (envExits_ ? PhaseName(envExitPhase_) : "") +
-        "\",\"envExitHeld\":" + std::to_string(envExitHeld_) + ",\"error\":\"" + Escape(error_) + "\"}";
+        "\",\"envExitHeld\":" + std::to_string(envExitHeld_) + ",\"error\":\"" +
+        Escape(SanitizeLogText(error_.c_str())) + "\"}";
 }
 
 namespace {

@@ -600,6 +600,94 @@ async function main() {
     assert.deepEqual(sorted.map(x => x.status), ['ok', 'unprobed', 'timeout']);
   }
 
+  // 12. R3: Single-owner SessionOperationExecutor reconnect (no self-blocking busy guard)
+  {
+    let flags = { connectBusy: false, stopBusy: false, switchingPolicy: false };
+    let stops = 0;
+    let starts = 0;
+    let settles = 0;
+    const exec = new contract.SessionOperationExecutor(
+      () => flags,
+      (b) => { flags.connectBusy = b; },
+      (b) => { flags.stopBusy = b; }
+    );
+    const ok = await exec.runReconnect(
+      async () => {
+        // Inner disconnect must NOT be blocked by connectBusy === true.
+        assert.equal(flags.connectBusy, true);
+        stops++;
+        return true;
+      },
+      async () => { settles++; },
+      async () => {
+        // Inner connect must NOT re-check connectBusy === true.
+        assert.equal(flags.connectBusy, true);
+        starts++;
+        return true;
+      }
+    );
+    assert.equal(ok, true); // rejects: reconnect skips connect when connectBusy is true
+    assert.equal(stops, 1);
+    assert.equal(starts, 1);
+    assert.equal(settles, 1);
+    assert.equal(flags.connectBusy, false);
+
+    // Failed disconnect aborts start and clears connectBusy.
+    const aborted = await exec.runReconnect(
+      async () => { stops++; return false; },
+      async () => { settles++; },
+      async () => { starts++; return true; }
+    );
+    assert.equal(aborted, false);
+    assert.equal(stops, 2);
+    assert.equal(starts, 1);
+    assert.equal(settles, 1);
+    assert.equal(flags.connectBusy, false);
+
+    // Concurrent reconnect while connectBusy is true is rejected.
+    flags.connectBusy = true;
+    const reentrant = await exec.runReconnect(
+      async () => { stops++; return true; },
+      async () => { settles++; },
+      async () => { starts++; return true; }
+    );
+    assert.equal(reentrant, false);
+    assert.equal(stops, 2);
+    assert.equal(starts, 1);
+    flags.connectBusy = false;
+  }
+
+  // 13. R4: Online node selection persists to running profile identity & skips if identity changes mid-flight
+  {
+    const persisted = [];
+    let currentIdentity = { profileId: 'prof-A', operationId: 'op-1' };
+    // Even if selectedProfileId is prof-B, online selection persists to running profile prof-A.
+    const applied = await contract.executeOnlineNodeSelection({
+      groupId: 'proxy',
+      nodeId: 'hk-01',
+      captured: { profileId: contract.resolveOnlineProfileId('prof-A'), operationId: 'op-1' },
+      getCurrent: () => currentIdentity,
+      selectNode: async () => {},
+      persist: async (pId, gId, nId) => { persisted.push({ pId, gId, nId }); }
+    });
+    assert.equal(applied, true);
+    assert.deepEqual(persisted, [{ pId: 'prof-A', gId: 'proxy', nId: 'hk-01' }]);
+
+    // If session operationId or runningProfileId changes during async selectNode, persistence is skipped.
+    const staleResult = await contract.executeOnlineNodeSelection({
+      groupId: 'proxy',
+      nodeId: 'jp-01',
+      captured: { profileId: 'prof-A', operationId: 'op-1' },
+      getCurrent: () => currentIdentity,
+      selectNode: async () => {
+        currentIdentity = { profileId: 'prof-B', operationId: 'op-2' };
+      },
+      persist: async (pId, gId, nId) => { persisted.push({ pId, gId, nId }); }
+    });
+    assert.equal(staleResult, false); // rejects: online node selection ignores identity change
+    assert.equal(persisted.length, 1);
+  }
+
   console.log('PASS: ui contract, capability gating, formatting, policy switch, notification, diagnostic and preferences tests');
 }
 

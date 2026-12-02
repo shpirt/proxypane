@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"io"
+	"net"
 	"sync"
 	"time"
 )
@@ -156,4 +159,99 @@ func (s *sessionOwner) close() error {
 	s.box, s.cancel, s.opCtx, s.opCancel, s.uncertain = nil, nil, nil, nil, false
 	s.mu.Unlock()
 	return nil
+}
+
+// exchangeDnsWithTcpFallback sends a DNS query over UDP and, when TC=1 is set, requires a full,
+// non-truncated TCP response with matching query ID; TCP failures return an error so callers can
+// try the next upstream server instead of returning a truncated UDP payload.
+func exchangeDnsWithTcpFallback(
+	ctx context.Context,
+	dialUDP func(context.Context) (net.Conn, error),
+	dialTCP func(context.Context) (net.Conn, error),
+	payload []byte,
+	queryID uint16,
+) ([]byte, error) {
+	conn, err := dialUDP(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	if _, err = conn.Write(payload); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 4096)
+	n, err := conn.Read(buf)
+	if err != nil {
+		return nil, err
+	}
+	if n < 12 {
+		return nil, errors.New("local dns: short udp response")
+	}
+	if binary.BigEndian.Uint16(buf[:2]) != queryID {
+		return nil, errors.New("local dns: mismatched response id")
+	}
+	truncated := (buf[2] & 0x02) != 0
+	if !truncated {
+		out := make([]byte, n)
+		copy(out, buf[:n])
+		return out, nil
+	}
+
+	tcpConn, err := dialTCP(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tcpConn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = tcpConn.SetDeadline(deadline)
+	}
+	frame := make([]byte, 2+len(payload))
+	binary.BigEndian.PutUint16(frame[:2], uint16(len(payload)))
+	copy(frame[2:], payload)
+	if _, err = tcpConn.Write(frame); err != nil {
+		return nil, err
+	}
+	var lenBuf [2]byte
+	if _, err = io.ReadFull(tcpConn, lenBuf[:]); err != nil {
+		return nil, err
+	}
+	respLen := int(binary.BigEndian.Uint16(lenBuf[:]))
+	if respLen < 12 || respLen > 65535 {
+		return nil, errors.New("local dns: invalid tcp response length")
+	}
+	tcpBuf := make([]byte, respLen)
+	if _, err = io.ReadFull(tcpConn, tcpBuf); err != nil {
+		return nil, err
+	}
+	if binary.BigEndian.Uint16(tcpBuf[:2]) != queryID {
+		return nil, errors.New("local dns: mismatched tcp response id")
+	}
+	if (tcpBuf[2] & 0x02) != 0 {
+		return nil, errors.New("local dns: tcp response still truncated")
+	}
+	return tcpBuf, nil
+}
+
+func exchangeDnsServers(ctx context.Context, count int, exchangeOne func(int) ([]byte, error)) ([]byte, error) {
+	if count <= 0 {
+		return nil, errors.New("local dns: no physical network dns servers available")
+	}
+	var lastErr error
+	for i := 0; i < count; i++ {
+		resp, err := exchangeOne(i)
+		if err == nil {
+			return resp, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("local dns: exchange failed")
+	}
+	return nil, lastErr
 }
