@@ -30,6 +30,7 @@ export struct NodesTab {
   @State private searchQuery: string = '';
 
   onOpenAddProfile: () => void = (): void => {};
+  onImportLocal: () => void = (): void => {};
   onOpenSortSheet: () => void = (): void => {};
   onToggleGroup: (groupId: string) => void = (): void => {};
   onToggleAllGroups: () => void = (): void => {};
@@ -368,18 +369,35 @@ export struct NodesTab {
               .lineHeight(20)
               .margin({ bottom: 8 })
 
-            Button('添加配置')
-              .id('nodes-empty-add-btn')
-              .width(180)
-              .height(ThemeSpacing.touchMinHeight)
-              .borderRadius(ThemeRadius.pill)
-              .fontSize(ThemeFont.button)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(ThemeColors.onAccent)
-              .backgroundColor(ThemeColors.accentFill)
-              .onClick((): void => {
-                this.onOpenAddProfile();
-              })
+            Column({ space: 10 }) {
+              Button('添加订阅链接')
+                .id('nodes-empty-add-btn')
+                .width('100%')
+                .height(ThemeSpacing.touchMinHeight)
+                .borderRadius(ThemeRadius.pill)
+                .fontSize(ThemeFont.button)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeColors.onAccent)
+                .backgroundColor(ThemeColors.accentFill)
+                .onClick((): void => {
+                  this.onOpenAddProfile();
+                })
+
+              Button('从本地文件导入')
+                .id('nodes-empty-import-btn')
+                .width('100%')
+                .height(ThemeSpacing.touchMinHeight)
+                .borderRadius(ThemeRadius.pill)
+                .fontSize(ThemeFont.button)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeColors.accentText)
+                .backgroundColor(ThemeColors.bgSub)
+                .onClick((): void => {
+                  this.onImportLocal();
+                })
+            }
+            .width('100%')
+            .constraintSize({ maxWidth: 240 })
           }
           .width('100%')
           .padding({ top: 36, bottom: 36, left: 22, right: 22 })

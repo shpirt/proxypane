@@ -11,7 +11,6 @@ export struct AddProfileSheet {
   onNameChange: (value: string) => void = (): void => {};
   onUrlChange: (value: string) => void = (): void => {};
   onSubmitSubscription: () => void = (): void => {};
-  onImportLocal: () => void = (): void => {};
   onError: (message: string) => void = (): void => {};
 
   build() {
@@ -131,39 +130,9 @@ export struct AddProfileSheet {
           this.onSubmitSubscription();
         })
 
-      Row({ space: 10 }) {
-        SymbolGlyph($r('sys.symbol.doc_text'))
-          .fontSize(18)
-          .fontColor([ThemeColors.accentText])
-
-        Text('从本地文件导入')
-          .fontSize(ThemeFont.rowLabel)
-          .fontColor(ThemeColors.textPrimary)
-          .layoutWeight(1)
-
-        Text('.json')
-          .fontSize(ThemeFont.caption)
-          .fontColor(ThemeColors.textMuted)
-
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(16)
-          .fontColor([ThemeColors.textMuted])
-      }
-      .id('sheet-import-local-btn')
-      .width('100%')
-      .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-      .padding({ left: 16, right: 16 })
-      .backgroundColor(ThemeColors.bgCard)
-      .borderRadius(ThemeRadius.card)
-      .alignItems(VerticalAlign.Center)
-      .enabled(!this.profileBusy)
-      .onClick((): void => {
-        this.onImportLocal();
-      })
-
       Text(this.sessionActive ?
         '连接状态下添加订阅将先断开当前连接' :
-        '支持 sing-box JSON 格式')
+        '支持 sing-box JSON 订阅链接')
         .fontSize(ThemeFont.caption)
         .fontColor(ThemeColors.textMuted)
         .textAlign(TextAlign.Center)

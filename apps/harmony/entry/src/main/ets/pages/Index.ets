@@ -2019,10 +2019,6 @@ struct Index {
       onSubmitSubscription: (): void => {
         this.submitAddSubscriptionFromSheet().catch(() => {});
       },
-      onImportLocal: (): void => {
-        this.showAddProfileSheet = false;
-        this.runProfile(() => this.importProfile());
-      },
       onError: (msg: string): void => {
         this.addSheetError = msg;
       }
@@ -2372,6 +2368,9 @@ struct Index {
               this.addSheetError = '';
               this.showAddProfileSheet = true;
             },
+            onImportLocal: (): void => {
+              this.runProfile(() => this.importProfile());
+            },
             onOpenSortSheet: (): void => {
               this.showNodeSortSheet = true;
             },
@@ -2406,6 +2405,9 @@ struct Index {
             onOpenAddProfile: (): void => {
               this.addSheetError = '';
               this.showAddProfileSheet = true;
+            },
+            onImportLocal: (): void => {
+              this.runProfile(() => this.importProfile());
             },
             onRefreshAll: (): void => {
               this.refreshAllSubscriptions();
@@ -2475,7 +2477,7 @@ struct Index {
       Column()
         .height(0)
         .bindSheet($$this.showAddProfileSheet, this.buildAddProfileSheet(), {
-          title: { title: '添加配置' },
+          title: { title: '添加订阅' },
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
