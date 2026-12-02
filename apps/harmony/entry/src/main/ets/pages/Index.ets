@@ -37,6 +37,10 @@ import { SwitchProfileSheet } from '../components/SwitchProfileSheet';
 import { GlobalExitSheet } from '../components/GlobalExitSheet';
 import { NodesTab } from '../components/NodesTab';
 import { NodeSortSheet } from '../components/NodeSortSheet';
+import { ProfilesTab } from '../components/ProfilesTab';
+import { ProfileMoreSheet } from '../components/ProfileMoreSheet';
+import { EditProfileSheet } from '../components/EditProfileSheet';
+import { ProfileInfoSheet } from '../components/ProfileInfoSheet';
 
 const STATUS_TAG = 'PPStatus';
 const CONNECT_DEADLINE_MS = 10000;
@@ -164,6 +168,15 @@ struct Index {
   @State showSwitchProfileSheet: boolean = false;
   @State showGlobalExitSheet: boolean = false;
   @State addSheetError: string = '';
+  @State activeProfileSheetId: string = '';
+  @State showProfileMoreSheet: boolean = false;
+  @State showEditProfileSheet: boolean = false;
+  @State showProfileInfoSheet: boolean = false;
+  @State editDraftName: string = '';
+  @State editDraftUrl: string = '';
+  @State editSheetError: string = '';
+  @State refreshingProfileId: string = '';
+  @State profileStatusMessage: string = '';
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
   private manager: ProfileManager | undefined = undefined;
@@ -1711,36 +1724,273 @@ struct Index {
     await this.connectVpn();
   }
 
+  private activeSheetProfile(): ProfileMeta | undefined {
+    if (this.activeProfileSheetId.length === 0) {
+      return undefined;
+    }
+    return this.profiles.find((p: ProfileMeta): boolean => p.id === this.activeProfileSheetId);
+  }
+
+  private confirmDisconnectAndRun(title: string, message: string, confirmLabel: string,
+    action: () => Promise<void>, onDisconnectFailed?: (msg: string) => void): void {
+    if (!this.isVpnSessionActive()) {
+      this.runProfile(action);
+      return;
+    }
+    this.getUIContext().showAlertDialog({
+      title: title,
+      message: message,
+      primaryButton: {
+        value: '取消',
+        action: (): void => {}
+      },
+      secondaryButton: {
+        value: confirmLabel,
+        fontColor: ThemeColors.statusError,
+        action: (): void => {
+          this.runProfile(async (): Promise<void> => {
+            const stopped = await this.disconnectVpn();
+            if (!stopped) {
+              const errMsg = '请先断开当前 VPN 连接后再试';
+              if (onDisconnectFailed !== undefined) {
+                onDisconnectFailed(errMsg);
+              } else {
+                this.userErrorText = errMsg;
+              }
+              return;
+            }
+            await action();
+          });
+        }
+      }
+    });
+  }
+
+  private openEditProfileSheet(id: string): void {
+    const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
+    if (target === undefined) {
+      return;
+    }
+    this.activeProfileSheetId = id;
+    this.editDraftName = target.name;
+    this.editDraftUrl = '';
+    this.editSheetError = '';
+    if (this.showProfileMoreSheet) {
+      this.showProfileMoreSheet = false;
+      setTimeout((): void => {
+        this.showEditProfileSheet = true;
+      }, 150);
+    } else {
+      this.showEditProfileSheet = true;
+    }
+  }
+
+  private openProfileInfoSheet(id: string): void {
+    this.activeProfileSheetId = id;
+    if (this.showProfileMoreSheet) {
+      this.showProfileMoreSheet = false;
+      setTimeout((): void => {
+        this.showProfileInfoSheet = true;
+      }, 150);
+    } else {
+      this.showProfileInfoSheet = true;
+    }
+  }
+
+  private refreshSingleProfile(id: string): void {
+    if (this.profileBusy) {
+      return;
+    }
+    const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
+    if (target !== undefined && target.status === 'url_unreadable') {
+      this.openEditProfileSheet(id);
+      return;
+    }
+    this.confirmDisconnectAndRun(
+      '断开连接并更新？',
+      '更新订阅需要先断开当前 VPN 连接，是否继续？',
+      '断开并更新',
+      async (): Promise<void> => {
+        this.refreshingProfileId = id;
+        try {
+          await this.refreshSubscription(id);
+          if (this.userErrorText.length === 0) {
+            this.profileStatusMessage = '订阅已更新';
+          }
+        } finally {
+          this.refreshingProfileId = '';
+        }
+      }
+    );
+  }
+
+  private refreshAllSubscriptions(): void {
+    if (this.profileBusy) {
+      return;
+    }
+    const subIds: string[] = [];
+    for (let i = 0; i < this.profiles.length; i++) {
+      const p = this.profiles[i];
+      if (p.source === 'subscription' && p.status !== 'url_unreadable') {
+        subIds.push(p.id);
+      }
+    }
+    if (subIds.length === 0) {
+      this.profileStatusMessage = '暂无可直接更新的订阅（请先修复链接）';
+      return;
+    }
+    this.confirmDisconnectAndRun(
+      '断开连接并全部更新？',
+      '更新订阅需要先断开当前 VPN 连接，是否继续？',
+      '断开并更新',
+      async (): Promise<void> => {
+        let okCount = 0;
+        for (let i = 0; i < subIds.length; i++) {
+          this.refreshingProfileId = subIds[i];
+          await this.refreshSubscription(subIds[i]);
+          if (this.userErrorText.length === 0) {
+            okCount++;
+          }
+        }
+        this.refreshingProfileId = '';
+        this.profileStatusMessage = `已更新 ${okCount}/${subIds.length} 个订阅`;
+      }
+    );
+  }
+
+  private replaceLocalProfileAction(id: string): void {
+    this.showProfileMoreSheet = false;
+    this.confirmDisconnectAndRun(
+      '断开连接并重新导入？',
+      '覆盖重导本地配置需要先断开当前 VPN 连接，是否继续？',
+      '断开并重导',
+      async (): Promise<void> => {
+        const manager = this.manager;
+        const context = this.context;
+        if (manager === undefined || context === undefined) {
+          return;
+        }
+        const options = new picker.DocumentSelectOptions();
+        options.maxSelectNumber = 1;
+        options.fileSuffixFilters = ['.json'];
+        const uris = await new picker.DocumentViewPicker(context).select(options);
+        if (uris.length === 0) {
+          return;
+        }
+        try {
+          const outcome = await manager.replaceLocalProfile(id, readFile(uris[0]));
+          this.userErrorText = '';
+          this.profileStatusMessage = `已重新导入 ${outcome.meta.name}`;
+          await this.refreshProfile();
+        } catch (error) {
+          this.show('message', this.formatActionError('Reimport refused', error as Object));
+        }
+      }
+    );
+  }
+
+  private rollbackProfileAction(id: string): void {
+    this.showProfileMoreSheet = false;
+    this.confirmDisconnectAndRun(
+      '断开连接并恢复历史版本？',
+      '恢复上次可用配置需要先断开当前 VPN 连接，是否继续？',
+      '断开并恢复',
+      async (): Promise<void> => {
+        await this.rollbackProfile(id);
+        if (this.userErrorText.length === 0) {
+          this.profileStatusMessage = '已恢复上一可用配置';
+        }
+      }
+    );
+  }
+
+  private askDeleteProfile(id: string): void {
+    const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
+    if (target === undefined) {
+      return;
+    }
+    this.showProfileMoreSheet = false;
+    const active = this.isVpnSessionActive();
+    this.getUIContext().showAlertDialog({
+      title: `删除「${target.name}」？`,
+      message: active ?
+        '删除配置将先断开当前 VPN 连接，且不可撤销。' :
+        '删除后该配置及历史备份将从本机移除，且不可撤销。',
+      primaryButton: {
+        value: '取消',
+        action: (): void => {}
+      },
+      secondaryButton: {
+        value: active ? '断开并删除' : '删除',
+        fontColor: ThemeColors.statusError,
+        action: (): void => {
+          this.runProfile(async (): Promise<void> => {
+            if (this.isVpnSessionActive()) {
+              const stopped = await this.disconnectVpn();
+              if (!stopped) {
+                this.userErrorText = '请先断开当前 VPN 连接后再试';
+                return;
+              }
+            }
+            await this.deleteProfile(id);
+            if (this.userErrorText.length === 0) {
+              this.profileStatusMessage = '配置已删除';
+            }
+          });
+        }
+      }
+    });
+  }
+
+  private async saveEditProfile(): Promise<void> {
+    const manager = this.manager;
+    const target = this.activeSheetProfile();
+    if (manager === undefined || target === undefined) {
+      return;
+    }
+    const nextName = this.editDraftName.trim();
+    const nextUrl = this.editDraftUrl.trim();
+    // Clear plaintext URL from UI state immediately (ADR 0009).
+    this.editDraftUrl = '';
+    if (nextName.length === 0) {
+      this.editSheetError = '配置名称不能为空';
+      return;
+    }
+    if (target.source === 'subscription' && target.status === 'url_unreadable' && nextUrl.length === 0) {
+      this.editSheetError = '原链接已不可读，请输入新的 https:// 订阅链接';
+      return;
+    }
+    try {
+      if (nextName !== target.name) {
+        await manager.renameProfile(target.id, nextName);
+      }
+      if (target.source === 'subscription' && nextUrl.length > 0) {
+        await manager.updateSubscriptionUrl(target.id, nextUrl);
+      }
+      this.userErrorText = '';
+      this.editSheetError = '';
+      this.showEditProfileSheet = false;
+      this.profileStatusMessage = '配置已更新';
+      await this.refreshProfile();
+    } catch (error) {
+      this.show('message', this.formatActionError('Edit failed', error as Object));
+      this.editSheetError = this.userErrorText.length > 0 ? this.userErrorText : '保存失败';
+    }
+  }
+
   private async submitAddSubscriptionFromSheet(): Promise<void> {
     if (this.profileBusy) {
       return;
     }
-    if (this.isVpnSessionActive()) {
-      this.getUIContext().showAlertDialog({
-        title: '断开连接并添加？',
-        message: '添加新订阅需要先断开当前 VPN 连接，是否继续？',
-        primaryButton: {
-          value: '取消',
-          action: (): void => {}
-        },
-        secondaryButton: {
-          value: '断开并添加',
-          fontColor: ThemeColors.statusError,
-          action: (): void => {
-            this.runProfile(async (): Promise<void> => {
-              const stopped = await this.disconnectVpn();
-              if (!stopped) {
-                this.addSheetError = '请先断开当前 VPN 连接后再试';
-                return;
-              }
-              await this.executeAddSubscriptionFromSheet();
-            });
-          }
-        }
-      });
-      return;
-    }
-    this.runProfile(() => this.executeAddSubscriptionFromSheet());
+    this.confirmDisconnectAndRun(
+      '断开连接并添加？',
+      '添加新订阅需要先断开当前 VPN 连接，是否继续？',
+      '断开并添加',
+      (): Promise<void> => this.executeAddSubscriptionFromSheet(),
+      (errMsg: string): void => {
+        this.addSheetError = errMsg;
+      }
+    );
   }
 
   private async executeAddSubscriptionFromSheet(): Promise<void> {
@@ -1833,6 +2083,69 @@ struct Index {
         this.prefs?.updateNodeSortMode(mode).catch(() => {});
         this.showNodeSortSheet = false;
       }
+    })
+  }
+
+  @Builder
+  private buildProfileMoreSheet() {
+    ProfileMoreSheet({
+      profile: this.activeSheetProfile(),
+      busy: this.profileBusy,
+      onEdit: (): void => {
+        if (this.activeProfileSheetId.length > 0) {
+          this.openEditProfileSheet(this.activeProfileSheetId);
+        }
+      },
+      onReimportLocal: (): void => {
+        if (this.activeProfileSheetId.length > 0) {
+          this.replaceLocalProfileAction(this.activeProfileSheetId);
+        }
+      },
+      onShowInfo: (): void => {
+        if (this.activeProfileSheetId.length > 0) {
+          this.openProfileInfoSheet(this.activeProfileSheetId);
+        }
+      },
+      onRollback: (): void => {
+        if (this.activeProfileSheetId.length > 0) {
+          this.rollbackProfileAction(this.activeProfileSheetId);
+        }
+      },
+      onAskDelete: (): void => {
+        if (this.activeProfileSheetId.length > 0) {
+          this.askDeleteProfile(this.activeProfileSheetId);
+        }
+      }
+    })
+  }
+
+  @Builder
+  private buildEditProfileSheet() {
+    EditProfileSheet({
+      profile: this.activeSheetProfile(),
+      draftName: this.editDraftName,
+      draftUrl: this.editDraftUrl,
+      busy: this.profileBusy,
+      errorText: this.editSheetError,
+      onNameChange: (v: string): void => {
+        this.editDraftName = v;
+      },
+      onUrlChange: (v: string): void => {
+        this.editDraftUrl = v;
+      },
+      onSave: (): void => {
+        this.runProfile(() => this.saveEditProfile());
+      },
+      onError: (msg: string): void => {
+        this.editSheetError = msg;
+      }
+    })
+  }
+
+  @Builder
+  private buildProfileInfoSheet() {
+    ProfileInfoSheet({
+      profile: this.activeSheetProfile()
     })
   }
 
@@ -1974,134 +2287,35 @@ struct Index {
         .tabBar(this.buildTabBarItem(1, '节点', $r('sys.symbol.worldclock'), $r('sys.symbol.worldclock_fill')))
 
         TabContent() {
-          Scroll() {
-            Column({ space: 12 }) {
-              Text('配置与订阅')
-                .fontSize(20)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.text_primary'))
-                .width('100%')
-
-              Column({ space: 10 }) {
-                Button('导入本地配置')
-                  .id('import-btn')
-                  .width('100%')
-                  .enabled(!this.profileBusy)
-                  .accessibilityText('导入本地配置文件')
-                  .onClick(() => this.runProfile(() => this.importProfile()))
-
-                Row({ space: 8 }) {
-                  TextInput({ placeholder: '订阅名称', text: this.subName })
-                    .id('sub-name')
-                    .width('30%')
-                    .onChange((value: string): void => {
-                      this.subName = value;
-                    })
-                  TextInput({ placeholder: 'https://...', text: this.subUrl })
-                    .id('sub-url')
-                    .width('44%')
-                    .onChange((value: string): void => {
-                      this.subUrl = value;
-                    })
-                  Button('添加订阅')
-                    .id('sub-add-btn')
-                    .layoutWeight(1)
-                    .enabled(!this.profileBusy)
-                    .accessibilityText('添加 HTTPS 订阅')
-                    .onClick(() => this.runProfile(() => this.addSubscription()))
-                }
-                .width('100%')
+          ProfilesTab({
+            profiles: this.profiles,
+            selectedProfileId: this.selectedProfileId,
+            runningProfileId: this.runningProfileId,
+            sessionActive: this.isVpnSessionActive(),
+            profileBusy: this.profileBusy,
+            refreshingProfileId: this.refreshingProfileId,
+            userErrorText: this.userErrorText,
+            statusMessage: this.profileStatusMessage,
+            onOpenAddProfile: (): void => {
+              this.addSheetError = '';
+              this.showAddProfileSheet = true;
+            },
+            onRefreshAll: (): void => {
+              this.refreshAllSubscriptions();
+            },
+            onSelectProfile: (id: string): void => {
+              if (id !== this.selectedProfileId) {
+                this.runProfile(() => this.selectProfile(id));
               }
-              .width('100%')
-              .padding(14)
-              .backgroundColor($r('app.color.card_bg'))
-              .borderRadius(16)
-
-              if (this.userErrorText.length > 0) {
-                Text(this.userErrorText)
-                  .fontSize(13)
-                  .fontColor($r('app.color.banner_error_text'))
-                  .backgroundColor($r('app.color.banner_error_bg'))
-                  .padding(12)
-                  .borderRadius(12)
-                  .width('100%')
-              }
-
-              if (this.messageText.length > 0) {
-                Text(this.messageText)
-                  .fontSize(12)
-                  .fontColor($r('app.color.text_secondary'))
-                  .width('100%')
-                  .padding({ left: 4, right: 4 })
-              }
-
-              ForEach(this.profiles, (item: ProfileMeta): void => {
-                Column({ space: 8 }) {
-                  Column({ space: 2 }) {
-                    Text(`${item.id === this.selectedProfileId ? '* ' : ''}${item.name}`)
-                      .fontSize(14)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor($r('app.color.text_primary'))
-                    Text(`${item.source}${item.host.length > 0 ? ' ' + item.host : ''} · r${item.current?.rev ?? 0} · ${item.status}`)
-                      .fontSize(11)
-                      .fontColor($r('app.color.text_subtle'))
-                  }
-                  .width('100%')
-                  .alignItems(HorizontalAlign.Start)
-
-                  Flex({ wrap: FlexWrap.Wrap }) {
-                    Button('选用')
-                      .fontSize(11)
-                      .margin({ right: 6, bottom: 4 })
-                      .enabled(!this.profileBusy)
-                      .accessibilityText(`选用配置 ${item.name}`)
-                      .onClick(() => this.runProfile(() => this.selectProfile(item.id)))
-                    if (item.source === 'subscription') {
-                      Button('刷新')
-                        .fontSize(11)
-                        .margin({ right: 6, bottom: 4 })
-                        .enabled(!this.profileBusy)
-                        .accessibilityText(`刷新订阅 ${item.name}`)
-                        .onClick(() => this.runProfile(() => this.refreshSubscription(item.id)))
-                      if (item.status === 'url_unreadable') {
-                        Button('修复地址')
-                          .fontSize(11)
-                          .margin({ right: 6, bottom: 4 })
-                          .enabled(!this.profileBusy)
-                          .accessibilityText(`修复订阅地址 ${item.name}`)
-                          .onClick(() => this.runProfile(() => this.updateSubscriptionUrl(item.id)))
-                      }
-                    }
-                    if (item.previous !== null) {
-                      Button('回滚')
-                        .fontSize(11)
-                        .margin({ right: 6, bottom: 4 })
-                        .enabled(!this.profileBusy)
-                        .accessibilityText(`回滚配置 ${item.name}`)
-                        .onClick(() => this.runProfile(() => this.rollbackProfile(item.id)))
-                    }
-                    Button('删除')
-                      .fontSize(11)
-                      .margin({ bottom: 4 })
-                      .enabled(!this.profileBusy)
-                      .backgroundColor($r('app.color.btn_danger'))
-                      .accessibilityText(`删除配置 ${item.name}`)
-                      .onClick(() => this.runProfile(() => this.deleteProfile(item.id)))
-                  }
-                  .width('100%')
-                }
-                .width('100%')
-                .padding(12)
-                .backgroundColor($r('app.color.card_bg'))
-                .borderRadius(12)
-              }, (item: ProfileMeta): string =>
-                `${item.id}:${item.current?.rev ?? 0}:${item.previous?.rev ?? 0}:${item.status}:${item.host}`)
+            },
+            onRefreshProfile: (id: string): void => {
+              this.refreshSingleProfile(id);
+            },
+            onMoreProfile: (id: string): void => {
+              this.activeProfileSheetId = id;
+              this.showProfileMoreSheet = true;
             }
-            .width('100%')
-            .padding(16)
-          }
-          .height('100%')
-          .width('100%')
+          })
         }
         .tabBar(this.buildTabBarItem(2, '配置', $r('sys.symbol.doc_text'), $r('sys.symbol.doc_text_fill')))
 
@@ -2453,6 +2667,40 @@ struct Index {
         .height(0)
         .bindSheet($$this.showNodeSortSheet, this.buildNodeSortSheet(), {
           title: { title: '排序与视图' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showProfileMoreSheet, this.buildProfileMoreSheet(), {
+          title: { title: this.activeSheetProfile()?.name ?? '更多操作' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showEditProfileSheet, this.buildEditProfileSheet(), {
+          title: { title: this.activeSheetProfile()?.source === 'subscription' ? '编辑名称与链接' : '重命名' },
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas,
+          onDisappear: (): void => {
+            this.editDraftUrl = '';
+            this.editSheetError = '';
+          }
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showProfileInfoSheet, this.buildProfileInfoSheet(), {
+          title: { title: '配置信息' },
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,

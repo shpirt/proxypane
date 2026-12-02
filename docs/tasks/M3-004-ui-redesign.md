@@ -36,11 +36,14 @@
 | 第 2 阶段真机视觉、热切换与交互实测 | 首页布局、授权、零重启热切换与断连 | `PASS` | `:vpn` PID `65464` 在规则↔全局↔直连与全局切节点全程不变；0 崩溃 |
 | 第 3 阶段 HarmonyOS HAP 编译检查 | `devecocli build --modules entry --build-mode debug` | `PASS` | `BUILD SUCCESSFUL in 2 s 650 ms`（0 ArkTS 错误） |
 | 第 3 阶段宿主机严格 CI | `PP_CI_STRICT=1 python3 scripts/ci.py` | `PASS` | 10/10 宿主机检查通过，0 NOT RUN |
-| 第 3 ~ 5 阶段真机视觉与交互实测 | 逐阶段真机截屏与操作验证 | `NOT RUN` | 待第 3 阶段真机签包安装后实测 |
+| 第 3 阶段真机视觉与交互实测 | 双列/单列切换、搜索、串行测速与离线预选 | `PASS` | 全部核心功能实测通过；`urltest` 自动标签在后续含 `urltest` 配置下补测，0 崩溃 |
+| 第 4 阶段 HarmonyOS HAP 编译检查 | `devecocli build --modules entry --build-mode debug` | `PASS` | `BUILD SUCCESSFUL in 2 s 863 ms`（0 ArkTS 错误） |
+| 第 4 阶段宿主机严格 CI | `PP_CI_STRICT=1 python3 scripts/ci.py` | `PASS` | 10/10 宿主机检查通过，0 NOT RUN |
+| 第 4 ~ 5 阶段真机视觉与交互实测 | 逐阶段真机截屏与操作验证 | `NOT RUN` | 待第 4 阶段真机签包安装后实测 |
 
 审查：设计定稿与改版计划已经独立技术与 UX 复核（P1/P2/P3 全量修复）；后续公共接口与生命周期改动按开发流程执行独立复核。
 
 ## 阻塞与下一步
 
 - 阻塞：无。
-- 下一步第一项动作：对第 3 阶段 `NodesTab` 进行真机视觉与交互实测（双列/单列切换、搜索、串行分批测速、离线预选）。
+- 下一步第一项动作：对第 4 阶段 `ProfilesTab` 与配置半模态进行真机视觉与交互实测（列表/配额条、`AddProfileSheet`/`EditProfileSheet` `PasteButton`、运行态断开确认）。

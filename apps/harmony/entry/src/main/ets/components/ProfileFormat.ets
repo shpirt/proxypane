@@ -1,0 +1,61 @@
+import { formatByteCount } from '@proxypane/contract';
+import { ProfileMeta } from '@proxypane/profile-store';
+
+export function formatProfileTime(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) {
+    return '刚刚';
+  }
+  const date = new Date(ms);
+  const now = new Date();
+  const h = date.getHours() < 10 ? `0${date.getHours()}` : `${date.getHours()}`;
+  const m = date.getMinutes() < 10 ? `0${date.getMinutes()}` : `${date.getMinutes()}`;
+  if (date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()) {
+    return `今天 ${h}:${m}`;
+  }
+  const mon = date.getMonth() + 1;
+  const day = date.getDate();
+  return `${mon}/${day} ${h}:${m}`;
+}
+
+export function formatProfileSummaryLine(item: ProfileMeta): string {
+  const parts: string[] = [];
+  if (item.source === 'file') {
+    parts.push('本地文件');
+  }
+  if (item.nodeCount > 0) {
+    parts.push(`${item.nodeCount} 个节点`);
+  }
+  const timeStr = formatProfileTime(item.updatedAt);
+  parts.push(`${timeStr}${item.source === 'file' ? '导入' : '更新'}`);
+  return parts.join(' · ');
+}
+
+export function formatQuotaBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return '0 B';
+  }
+  return formatByteCount(String(Math.floor(bytes)));
+}
+
+export function formatExpireDate(expireSec: number): string {
+  if (!Number.isFinite(expireSec) || expireSec <= 0) {
+    return '';
+  }
+  const d = new Date(expireSec * 1000);
+  const year = d.getFullYear();
+  const mon = d.getMonth() + 1 < 10 ? `0${d.getMonth() + 1}` : `${d.getMonth() + 1}`;
+  const day = d.getDate() < 10 ? `0${d.getDate()}` : `${d.getDate()}`;
+  return `${year}-${mon}-${day}`;
+}
+
+export function formatAppScopeLabel(item: ProfileMeta): string {
+  if (item.appScope === 'only') {
+    return item.appCount > 0 ? `仅代理 ${item.appCount} 个应用` : '仅代理指定应用';
+  }
+  if (item.appScope === 'except') {
+    return item.appCount > 0 ? `已绕过 ${item.appCount} 个应用` : '已绕过指定应用';
+  }
+  return '全部应用';
+}
