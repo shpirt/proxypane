@@ -96,7 +96,7 @@ export struct LogsPage {
                 .fontColor(ThemeColors.textPrimary)
                 .lineHeight(18)
                 .width('100%')
-            } else if (!this.canPullLogs && !this.serviceEnded) {
+            } else if (!this.canPullLogs) {
               Text('连接开启后将在此显示运行日志')
                 .id('logs-text')
                 .fontSize(ThemeFont.alert)

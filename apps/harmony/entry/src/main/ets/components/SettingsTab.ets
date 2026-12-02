@@ -41,6 +41,52 @@ function formatNotifyLabel(permission: NotificationPermission): string {
 }
 
 @Component
+struct SettingRow {
+  @Prop rowId: string = '';
+  @Prop label: string = '';
+  @Prop value: string = '';
+  onTap: () => void = (): void => {};
+
+  build() {
+    Row({ space: 10 }) {
+      Text(this.label)
+        .fontSize(ThemeFont.rowLabel)
+        .fontWeight(FontWeight.Regular)
+        .fontColor(ThemeColors.textPrimary)
+
+      Row({ space: 6 }) {
+        if (this.value.length > 0) {
+          Text(this.value)
+            .fontSize(ThemeFont.rowValue)
+            .fontColor(ThemeColors.textMuted)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .textAlign(TextAlign.End)
+            .layoutWeight(1)
+        } else {
+          Blank()
+            .layoutWeight(1)
+        }
+
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(16)
+          .fontColor([ThemeColors.textMuted])
+      }
+      .layoutWeight(1)
+      .alignItems(VerticalAlign.Center)
+    }
+    .id(this.rowId)
+    .width('100%')
+    .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
+    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+    .alignItems(VerticalAlign.Center)
+    .onClick((): void => {
+      this.onTap();
+    })
+  }
+}
+
+@Component
 export struct SettingsTab {
   @Prop dnsStrategy: DnsStrategy = 'profile';
   @Prop nodeProbeUrl: string = '';
@@ -66,45 +112,6 @@ export struct SettingsTab {
       .width('100%')
   }
 
-  @Builder
-  private buildSettingRow(rowId: string, label: string, value: string, onTap: () => void) {
-    Row({ space: 10 }) {
-      Text(label)
-        .fontSize(ThemeFont.rowLabel)
-        .fontWeight(FontWeight.Regular)
-        .fontColor(ThemeColors.textPrimary)
-
-      Row({ space: 6 }) {
-        if (value.length > 0) {
-          Text(value)
-            .fontSize(ThemeFont.rowValue)
-            .fontColor(ThemeColors.textMuted)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .textAlign(TextAlign.End)
-            .layoutWeight(1)
-        } else {
-          Blank()
-            .layoutWeight(1)
-        }
-
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(16)
-          .fontColor([ThemeColors.textMuted])
-      }
-      .layoutWeight(1)
-      .alignItems(VerticalAlign.Center)
-    }
-    .id(rowId)
-    .width('100%')
-    .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-    .alignItems(VerticalAlign.Center)
-    .onClick((): void => {
-      onTap();
-    })
-  }
-
   build() {
     Column() {
       Row() {
@@ -123,10 +130,14 @@ export struct SettingsTab {
             this.buildSectionHeader('网络')
             Column() {
               if (this.dnsPolicyEnabled) {
-                this.buildSettingRow('settings-dns-row', 'DNS 解析',
-                  formatDnsStrategyLabel(this.dnsStrategy), (): void => {
+                SettingRow({
+                  rowId: 'settings-dns-row',
+                  label: 'DNS 解析',
+                  value: formatDnsStrategyLabel(this.dnsStrategy),
+                  onTap: (): void => {
                     this.onOpenDnsSheet();
-                  })
+                  }
+                })
               }
               if (this.dnsPolicyEnabled && this.probeEnabled) {
                 Divider()
@@ -135,10 +146,14 @@ export struct SettingsTab {
                   .margin({ left: 16 })
               }
               if (this.probeEnabled) {
-                this.buildSettingRow('settings-probe-url-row', '延迟测速地址',
-                  shortProbeLabel(this.nodeProbeUrl), (): void => {
+                SettingRow({
+                  rowId: 'settings-probe-url-row',
+                  label: '延迟测速地址',
+                  value: shortProbeLabel(this.nodeProbeUrl),
+                  onTap: (): void => {
                     this.onOpenProbeUrlSheet();
-                  })
+                  }
+                })
               }
             }
             .width('100%')
@@ -148,18 +163,26 @@ export struct SettingsTab {
 
           this.buildSectionHeader('通用')
           Column() {
-            this.buildSettingRow('settings-theme-row', '深色模式',
-              formatThemeLabel(this.themeMode), (): void => {
+            SettingRow({
+              rowId: 'settings-theme-row',
+              label: '深色模式',
+              value: formatThemeLabel(this.themeMode),
+              onTap: (): void => {
                 this.onOpenThemeSheet();
-              })
+              }
+            })
             Divider()
               .strokeWidth('1px')
               .color(ThemeColors.divider)
               .margin({ left: 16 })
-            this.buildSettingRow('settings-notify-row', '状态栏与通知',
-              formatNotifyLabel(this.notificationPermission), (): void => {
+            SettingRow({
+              rowId: 'settings-notify-row',
+              label: '状态栏与通知',
+              value: formatNotifyLabel(this.notificationPermission),
+              onTap: (): void => {
                 this.onOpenNotifySheet();
-              })
+              }
+            })
           }
           .width('100%')
           .backgroundColor(ThemeColors.bgCard)
@@ -167,15 +190,25 @@ export struct SettingsTab {
 
           this.buildSectionHeader('支持与关于')
           Column() {
-            this.buildSettingRow('settings-logs-row', '运行日志', '', (): void => {
-              this.onOpenLogs();
+            SettingRow({
+              rowId: 'settings-logs-row',
+              label: '运行日志',
+              value: '',
+              onTap: (): void => {
+                this.onOpenLogs();
+              }
             })
             Divider()
               .strokeWidth('1px')
               .color(ThemeColors.divider)
               .margin({ left: 16 })
-            this.buildSettingRow('settings-about-row', '关于', `v${this.versionName}`, (): void => {
-              this.onOpenAbout();
+            SettingRow({
+              rowId: 'settings-about-row',
+              label: '关于',
+              value: `v${this.versionName}`,
+              onTap: (): void => {
+                this.onOpenAbout();
+              }
             })
           }
           .width('100%')
