@@ -1,0 +1,484 @@
+/* ==================== EXTERNAL WORKBENCH SHELL ==================== */
+.workbench-bar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  background: var(--wb-surface);
+  border-bottom: 1px solid var(--wb-border);
+  padding: 10px 20px;
+}
+
+.wb-inner {
+  max-width: 1720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wb-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.wb-brand {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--wb-text);
+  letter-spacing: -0.01em;
+  margin-right: 4px;
+}
+
+.wb-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  background: var(--wb-track);
+  padding: 3px;
+  border-radius: 999px;
+}
+
+.wb-row-scenarios .wb-group {
+  border-radius: 14px;
+}
+
+.wb-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wb-muted);
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.wb-btn {
+  border: none;
+  background: transparent;
+  color: var(--wb-muted);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 11px;
+  border-radius: 999px;
+  transition: background 0.15s ease, color 0.15s ease;
+  white-space: nowrap;
+}
+
+.wb-row-scenarios .wb-btn {
+  border-radius: 9px;
+  padding: 5px 9px;
+}
+
+.wb-btn:hover {
+  color: var(--wb-text);
+}
+
+.wb-btn.active {
+  background: var(--bg-card);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.wb-sim-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.wb-sim-btn {
+  border: 1px solid var(--wb-border);
+  background: var(--bg-card);
+  color: var(--wb-text);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 11px;
+  border-radius: 999px;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.wb-sim-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.wb-sim-btn.highlight {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.wb-divider-v {
+  width: 1px;
+  height: 16px;
+  background: var(--wb-border);
+  margin: 0 2px;
+}
+
+.wb-pill {
+  border: none;
+  background: var(--wb-track);
+  color: var(--wb-muted);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 11px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.wb-pill:hover {
+  color: var(--accent);
+}
+
+/* ==================== STAGE & PHONE HARDWARE FRAME ==================== */
+.stage {
+  padding: 28px 20px 48px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.overview-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 24px;
+  max-width: 1720px;
+}
+
+.phone-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.overview-caption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--wb-muted);
+}
+
+.overview-focus-btn {
+  border: none;
+  background: var(--wb-track);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+
+.phone-frame {
+  width: 390px;
+  height: 824px;
+  background: var(--phone-bezel);
+  border-radius: 48px;
+  padding: 10px;
+  box-shadow: var(--phone-shadow), inset 0 0 0 1px var(--phone-ring);
+  position: relative;
+  flex-shrink: 0;
+}
+
+.phone-screen {
+  width: 100%;
+  height: 100%;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  border-radius: 39px;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ==================== HARMONYOS STATUS BAR (44px) ==================== */
+.status-bar {
+  height: 44px;
+  padding: 0 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-primary);
+  flex-shrink: 0;
+  position: relative;
+  user-select: none;
+}
+
+.sb-time {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.sb-camera-hole {
+  position: absolute;
+  left: 50%;
+  top: 13px;
+  transform: translateX(-50%);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #0D0E10;
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.10);
+}
+
+.sb-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sb-vpn {
+  border: 1.2px solid currentColor;
+  border-radius: 4px;
+  font-size: 9px;
+  line-height: 1.2;
+  padding: 0 3px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.sb-net {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* ==================== HARMONYOS LARGE TITLE BAR ==================== */
+.app-bar {
+  min-height: 52px;
+  padding: 6px 12px 8px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.app-title {
+  margin: 0;
+  font-size: calc(26px * var(--fs-scale));
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.app-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* 44x44px hit wrapper around 36x36 subtle circular button */
+.circle-btn-hit {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.circle-btn-inner {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--circle-btn-bg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.15s ease;
+}
+
+.circle-btn-hit.is-active .circle-btn-inner {
+  color: var(--accent);
+}
+
+.add-capsule-hit {
+  min-height: 44px;
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.add-capsule-inner {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--accent-fill);
+  color: #FFFFFF;
+  font-size: calc(13.5px * var(--fs-scale));
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ==================== PAGE SCROLL & CARDS ==================== */
+.page-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  scrollbar-width: none;
+}
+
+.page-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* HarmonyOS 7.0 ArkUI Grouped Card: pure surface contrast, zero shadow, zero border */
+.hm-card {
+  background: var(--bg-card);
+  border-radius: 16px;
+  border: none;
+  box-shadow: none;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.hm-divider {
+  height: 1px;
+  background: var(--divider);
+  transform: scaleY(0.5);
+  transform-origin: center;
+}
+
+.hm-divider-inset {
+  height: 1px;
+  margin-left: 16px;
+  background: var(--divider);
+  transform: scaleY(0.5);
+  transform-origin: center;
+}
+
+.hm-divider-node {
+  height: 1px;
+  margin-left: 48px;
+  background: var(--divider);
+  transform: scaleY(0.5);
+  transform-origin: center;
+}
+
+.section-header {
+  font-size: calc(13px * var(--fs-scale));
+  font-weight: 500;
+  color: var(--text-muted);
+  padding: 4px 12px 0;
+  margin-bottom: -4px;
+}
+
+/* ==================== HARMONYOS CAPSULE BUTTONS ==================== */
+.btn-capsule {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: none;
+  box-shadow: none;
+  font-size: calc(15px * var(--fs-scale));
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  transition: opacity 0.15s ease;
+}
+
+.btn-capsule:active:not(:disabled) {
+  opacity: 0.82;
+}
+
+.btn-primary {
+  background: var(--accent-fill);
+  color: #FFFFFF;
+}
+
+.btn-secondary {
+  background: var(--bg-sub);
+  color: var(--accent);
+}
+
+.btn-neutral {
+  background: var(--bg-sub);
+  color: var(--text-primary);
+}
+
+.btn-danger-soft {
+  background: var(--bg-sub);
+  color: var(--red);
+}
+
+/* ==================== BOTTOM TAB BAR & GESTURE INDICATOR ==================== */
+.bottom-nav-wrap {
+  background: var(--tabbar-bg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-top: 0.5px solid var(--divider);
+  padding: 4px 8px 6px;
+  flex-shrink: 0;
+}
+
+.tab-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.tab-btn {
+  min-height: 48px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 2px 0;
+}
+
+.tab-btn svg {
+  width: 22px;
+  height: 22px;
+}
+
+.tab-btn span {
+  font-size: calc(11px * var(--fs-scale));
+  font-weight: 500;
+}
+
+.tab-btn.active {
+  color: var(--accent);
+}
+
+.tab-btn.active span {
+  font-weight: 600;
+}
+
+.gesture-pill {
+  width: 108px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--text-primary);
+  opacity: 0.22;
+  margin: 4px auto 2px;
+}

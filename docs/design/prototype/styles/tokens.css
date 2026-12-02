@@ -1,0 +1,130 @@
+:root {
+  /* Workbench shell tokens (external preview frame only) */
+  --wb-bg: #E4E7EC;
+  --wb-surface: rgba(255, 255, 255, 0.88);
+  --wb-border: rgba(24, 36, 49, 0.08);
+  --wb-text: #182431;
+  --wb-muted: #525D6B;
+  --wb-track: rgba(24, 36, 49, 0.06);
+
+  /* HarmonyOS 7.0 (API 26) Official Light Surface & Semantic Tokens */
+  --bg-canvas: #F1F3F5;
+  --bg-card: #FFFFFF;
+  --bg-sub: #F1F3F5;
+  --text-primary: #182431;
+  --text-secondary: #4E5865;
+  --text-muted: #646E7A;
+  --accent: #0A59F7;
+  --accent-fill: #0A59F7;
+  --green: #067A46;
+  --amber: #AD5700;
+  --red: #C92A2A;
+
+  --divider: rgba(0, 0, 0, 0.06);
+  --circle-btn-bg: rgba(0, 0, 0, 0.05);
+  --press-overlay: rgba(0, 0, 0, 0.04);
+  --tabbar-bg: rgba(241, 243, 245, 0.94);
+  --toast-bg: rgba(24, 36, 49, 0.92);
+  --toast-text: #FFFFFF;
+  --seg-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --alert-amber-bg: #FFF8EB;
+  --alert-red-bg: #FFF2F2;
+  --tile-selected-bg: #EDF3FF;
+  --tile-selected-ring: rgba(10, 89, 247, 0.28);
+
+  --phone-bezel: #1F2227;
+  --phone-ring: rgba(255, 255, 255, 0.14);
+  --phone-shadow: 0 22px 56px rgba(15, 23, 42, 0.16), 0 4px 14px rgba(15, 23, 42, 0.06);
+
+  --font-sans: "HarmonyOS Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --fs-scale: 1;
+}
+
+html[data-theme="dark"] {
+  /* Workbench shell tokens */
+  --wb-bg: #0E1013;
+  --wb-surface: rgba(24, 26, 29, 0.92);
+  --wb-border: rgba(255, 255, 255, 0.09);
+  --wb-text: #F1F3F5;
+  --wb-muted: #969FA9;
+  --wb-track: rgba(255, 255, 255, 0.08);
+
+  /* HarmonyOS 7.0 True-Black Dark Surface & Semantic Tokens */
+  --bg-canvas: #000000;
+  --bg-card: #1C1D1F;
+  --bg-sub: #2A2B2E;
+  --text-primary: #F1F3F5;
+  --text-secondary: #B6BDC6;
+  --text-muted: #969FA9;
+  --accent: #5291FF;
+  --accent-fill: #1F5FE0;
+  --green: #3DD68C;
+  --amber: #F5B14C;
+  --red: #FF6B6B;
+
+  --divider: rgba(255, 255, 255, 0.08);
+  --circle-btn-bg: rgba(255, 255, 255, 0.10);
+  --press-overlay: rgba(255, 255, 255, 0.06);
+  --tabbar-bg: rgba(0, 0, 0, 0.92);
+  --toast-bg: rgba(44, 46, 50, 0.96);
+  --toast-text: #F1F3F5;
+  --seg-shadow: 0 1px 3px rgba(0, 0, 0, 0.36);
+  --alert-amber-bg: #261E12;
+  --alert-red-bg: #281618;
+  --tile-selected-bg: #152238;
+  --tile-selected-ring: rgba(82, 145, 255, 0.42);
+
+  --phone-bezel: #16171A;
+  --phone-ring: rgba(255, 255, 255, 0.14);
+  --phone-shadow: 0 26px 64px rgba(0, 0, 0, 0.65);
+}
+
+html.large-font {
+  --fs-scale: 1.2;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  font-family: var(--font-sans);
+  background: var(--wb-bg);
+  color: var(--wb-text);
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+button, input {
+  font-family: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.88); }
+}
