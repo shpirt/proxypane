@@ -597,7 +597,11 @@ export class ProfileStore extends ProfileReader {
   }
 
   private save(index: StoreIndex): Promise<void> {
-    return this.files.writeAtomic(INDEX, this.text.encode(JSON.stringify(index)));
+    const encoded = this.text.encode(JSON.stringify(index));
+    if (encoded.length > MAX_INDEX_BYTES) {
+      throw new StoreError('too_large', 'profile index exceeds the size limit');
+    }
+    return this.files.writeAtomic(INDEX, encoded);
   }
 
   private exclusive<T>(work: () => Promise<T>): Promise<T> {

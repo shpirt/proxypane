@@ -417,6 +417,30 @@ async function main() {
     assert.equal(await s.sweep([]), 1);
     assert.deepEqual(files.paths(), ['index.json']);
   }
+  { // R26: save enforces MAX_INDEX_BYTES before atomic write and preserves prior index.json
+    const { store: s, files } = setup();
+    const id = '33333333-3333-4333-8333-333333333333';
+    const largeHost = 'a'.repeat(4 * 1024 * 1024 - 500);
+    const nearLimitIndex = {
+      format: 1,
+      selected: id,
+      profiles: [{
+        id, name: 'NearLimit', source: 'file', family: 'sing-box', dialect: 'sing-box-json',
+        host: largeHost, current: { rev: 1, savedAt: 100, bytes: 10 }, previous: null,
+        nextRev: 2, status: 'ok', updatedAt: 100, quota: null, nodeCount: 0,
+        appScope: 'all', appCount: 0, skippedNotesCount: 0, lastRefreshErrorCode: '',
+        lastRefreshFailedAt: 0, urlRev: 0
+      }]
+    };
+    const initialRaw = text.encode(JSON.stringify(nearLimitIndex));
+    await files.writeAtomic('index.json', initialRaw);
+    await code(s.create(profile('Overflow', { name: 'Second' }), accept), 'too_large');
+    const list = await s.list();
+    assert.equal(list.length, 1);
+    assert.equal(list[0].id, id);
+    assert.equal(list[0].name, 'NearLimit');
+    assert.deepEqual(files.paths(), ['index.json']);
+  }
   await require('./crash-store.cjs').verify(setupDisk);
   console.log('PASS: profile store tests (including process death before/after index rename)');
 }
