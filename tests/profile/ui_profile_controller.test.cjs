@@ -79,13 +79,15 @@ function setup(options = {}) {
   let clockNow = 1000;
   const store = new ProfileStore(files, box, textCodec, () => ++clockNow, aead.random);
   let vpnActive = false;
+  let runningProfileId = '';
   let disconnectOk = true;
-  let confirmCalls = [];
+  let disconnectCount = 0;
   let deleteCalls = [];
   let needsUrlFixIds = [];
   let deletedIds = [];
   let pickedFile = undefined;
   let selectedMetaHistory = [];
+  let contentChangedMetas = [];
   const toasts = [];
   const shows = [];
 
@@ -106,19 +108,19 @@ function setup(options = {}) {
         body: Uint8Array.from(Buffer.from('{"outbounds":[{"type":"direct","tag":"d"}]}', 'utf8'))
       }))
     }),
-    isVpnActive: () => vpnActive
+    isVpnActive: () => vpnActive,
+    getRunningProfileId: () => runningProfileId
   });
 
   const controller = new UiProfileController({
     manager,
     describeError: (code) => `err:${code}`,
     isVpnActive: () => vpnActive,
+    getRunningProfileId: () => runningProfileId,
     disconnectVpn: async () => {
+      disconnectCount += 1;
       if (disconnectOk) vpnActive = false;
       return disconnectOk;
-    },
-    confirmDisconnect: (title, _msg, _label, onConfirm) => {
-      confirmCalls.push({ title, onConfirm });
     },
     confirmDelete: (name, active, onConfirm) => {
       deleteCalls.push({ name, active, onConfirm });
@@ -128,6 +130,7 @@ function setup(options = {}) {
     onStateChange: () => {},
     onSelectedLoaded: async (meta) => { selectedMetaHistory.push(meta ? meta.id : ''); },
     onProfileSelectedByUser: options.onProfileSelectedByUser,
+    onProfileContentChanged: (meta) => { contentChangedMetas.push(meta); },
     onProfileDeleted: (id) => { deletedIds.push(id); },
     onShow: (kind, text) => { shows.push(`${kind}:${text}`); },
     onToast: (msg) => { toasts.push(msg); }
@@ -138,13 +141,15 @@ function setup(options = {}) {
     store,
     keys,
     setVpnActive: (v) => { vpnActive = v; },
+    setRunningProfileId: (id) => { runningProfileId = id; },
     setDisconnectOk: (v) => { disconnectOk = v; },
+    getDisconnectCount: () => disconnectCount,
     setPickedFile: (f) => { pickedFile = f; },
-    confirmCalls,
     deleteCalls,
     needsUrlFixIds,
     deletedIds,
     selectedMetaHistory,
+    contentChangedMetas,
     toasts,
     shows
   };
@@ -169,32 +174,24 @@ async function main() {
     assert.equal(h.controller.snapshot().profileErrorText, '');
   }
 
-  // 2. Import local JSON, then addSubscription while VPN active: disconnect failure stays in addSheetError, success closes sheet
+  // 2. Import local JSON, then addSubscription while VPN active succeeds directly without disconnecting or hijacking selectedProfileId
   {
     const h = setup();
     h.setPickedFile({ name: 'local.json', content: '{"outbounds":[{"type":"direct","tag":"d"}]}' });
     h.controller.runImportLocal();
     await waitIdle(h.controller);
     assert.equal(h.controller.snapshot().profiles.length, 1);
+    const localId = h.controller.snapshot().selectedProfileId;
 
     h.setVpnActive(true);
-    h.setDisconnectOk(false);
+    h.setRunningProfileId(localId);
     let closed = false;
     h.controller.submitAddSubscription('MySub', 'https://sub.example/path', () => { closed = true; });
-    assert.equal(h.confirmCalls.length, 1);
-    h.confirmCalls[0].onConfirm();
-    await waitIdle(h.controller);
-    assert.equal(closed, false);
-    assert.equal(h.controller.snapshot().addSheetError, '请先断开当前 VPN 连接后再试');
-    assert.equal(h.controller.snapshot().profileErrorText, '');
-
-    h.setDisconnectOk(true);
-    h.controller.submitAddSubscription('MySub', 'https://sub.example/path', () => { closed = true; });
-    assert.equal(h.confirmCalls.length, 2);
-    h.confirmCalls[1].onConfirm();
     await waitIdle(h.controller);
     assert.equal(closed, true);
+    assert.equal(h.getDisconnectCount(), 0);
     assert.equal(h.controller.snapshot().profiles.length, 2);
+    assert.equal(h.controller.snapshot().selectedProfileId, localId);
     assert.ok(h.toasts.includes('订阅已添加'));
   }
 
@@ -365,6 +362,82 @@ async function main() {
     assert.ok(!joined.includes('user:secret'));
     assert.ok(!joined.includes('token=xyz'));
     assert.ok(h.shows.some((s) => s.startsWith('message:Subscription failed:')));
+  }
+
+  // 10. Online refresh & delete rules: unchanged body skips reload; changed running body fires onProfileContentChanged; only running profile delete disconnects
+  {
+    let nextBody = '{"outbounds":[{"type":"direct","tag":"d1"}]}';
+    const h = setup({
+      fetch: async () => ({
+        statusCode: 200,
+        location: '',
+        body: Uint8Array.from(Buffer.from(nextBody, 'utf8'))
+      })
+    });
+    h.controller.submitAddSubscription('SubA', 'https://sub.example/a', () => {});
+    await waitIdle(h.controller);
+    const idA = h.controller.snapshot().profiles[0].id;
+    h.controller.submitAddSubscription('SubB', 'https://sub.example/b', () => {});
+    await waitIdle(h.controller);
+    const idB = h.controller.snapshot().profiles[1].id;
+
+    h.setVpnActive(true);
+    h.setRunningProfileId(idA);
+
+    // 10a. Unchanged body on running profile A -> no disconnect, no onProfileContentChanged
+    h.controller.refreshSingle(idA);
+    await waitIdle(h.controller);
+    assert.equal(h.getDisconnectCount(), 0);
+    assert.equal(h.contentChangedMetas.length, 0);
+    assert.equal(h.controller.snapshot().profileStatusMessage, '订阅已是最新，配置无变化');
+
+    // 10b. Changed body on running profile A -> no pre-disconnect, fires onProfileContentChanged(A)
+    nextBody = '{"outbounds":[{"type":"direct","tag":"d2"}]}';
+    h.controller.refreshSingle(idA);
+    await waitIdle(h.controller);
+    assert.equal(h.getDisconnectCount(), 0);
+    assert.equal(h.contentChangedMetas.length, 1);
+    assert.equal(h.contentChangedMetas[0].id, idA);
+
+    // 10c. refreshAll when B changed and A unchanged -> no onProfileContentChanged for running A
+    h.contentChangedMetas.length = 0;
+    let callIdx = 0;
+    const hAll = setup({
+      fetch: async (url) => {
+        callIdx += 1;
+        const body = url.endsWith('/b') && callIdx > 2
+          ? '{"outbounds":[{"type":"direct","tag":"d-b2"}]}'
+          : '{"outbounds":[{"type":"direct","tag":"d-init"}]}';
+        return { statusCode: 200, location: '', body: Uint8Array.from(Buffer.from(body, 'utf8')) };
+      }
+    });
+    hAll.controller.submitAddSubscription('SubA', 'https://sub.example/a', () => {});
+    await waitIdle(hAll.controller);
+    const aId = hAll.controller.snapshot().profiles[0].id;
+    hAll.controller.submitAddSubscription('SubB', 'https://sub.example/b', () => {});
+    await waitIdle(hAll.controller);
+    const bId = hAll.controller.snapshot().profiles[1].id;
+    hAll.setVpnActive(true);
+    hAll.setRunningProfileId(aId);
+    hAll.controller.refreshAll();
+    await waitIdle(hAll.controller);
+    assert.equal(hAll.contentChangedMetas.length, 0);
+    assert.ok(hAll.controller.snapshot().profileStatusMessage.includes('1 个有变化'));
+
+    // 10d. askDelete on non-running B deletes without disconnecting; askDelete on running A disconnects first
+    hAll.controller.askDelete(bId);
+    assert.equal(hAll.deleteCalls[0].active, false);
+    hAll.deleteCalls[0].onConfirm();
+    await waitIdle(hAll.controller);
+    assert.equal(hAll.getDisconnectCount(), 0);
+    assert.equal(hAll.controller.snapshot().profiles.length, 1);
+
+    hAll.controller.askDelete(aId);
+    assert.equal(hAll.deleteCalls[1].active, true);
+    hAll.deleteCalls[1].onConfirm();
+    await waitIdle(hAll.controller);
+    assert.equal(hAll.getDisconnectCount(), 1);
+    assert.equal(hAll.controller.snapshot().profiles.length, 0);
   }
 
   console.log('PASS: ui_profile_controller host tests');

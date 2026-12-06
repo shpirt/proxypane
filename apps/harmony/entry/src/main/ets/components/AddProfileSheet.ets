@@ -6,7 +6,6 @@ export struct AddProfileSheet {
   @Prop subName: string = '';
   @Prop subUrl: string = '';
   @Prop profileBusy: boolean = false;
-  @Prop sessionActive: boolean = false;
   @Prop errorText: string = '';
   @Prop sheetGen: number = 0;
   private alive: boolean = true;
@@ -150,9 +149,7 @@ export struct AddProfileSheet {
           this.onSubmitSubscription();
         })
 
-      Text(this.sessionActive ?
-        '连接状态下添加订阅将先断开当前连接' :
-        '支持 sing-box JSON 订阅链接')
+      Text('支持 sing-box JSON 订阅链接')
         .fontSize(ThemeFont.caption)
         .fontColor(ThemeColors.textMuted)
         .textAlign(TextAlign.Center)

@@ -94,6 +94,7 @@ function setup(handler, vpnActiveFn) {
     }
   };
   let active = false;
+  let runningId = '';
   const downloader = new SubscriptionDownloader(transport);
   const manager = new ProfileManager({
     store,
@@ -103,9 +104,19 @@ function setup(handler, vpnActiveFn) {
     maxConfigBytes: 1024 * 1024,
     check: makeCheck(),
     downloader,
-    isVpnActive: vpnActiveFn || (() => active)
+    isVpnActive: vpnActiveFn || (() => active),
+    getRunningProfileId: () => runningId
   });
-  return { files, keys, store, reader, calls, manager, setActive: v => { active = v; } };
+  return {
+    files,
+    keys,
+    store,
+    reader,
+    calls,
+    manager,
+    setActive: v => { active = v; },
+    setRunningId: id => { runningId = id; }
+  };
 }
 
 async function expectActionError(promise, expectedCode, forbiddenText) {
@@ -272,17 +283,37 @@ async function main() {
     await expectActionError(ctx.manager.select(''), 'invalid_argument');
     assert.equal(await ctx.manager.selectedId(), added.meta.id);
 
-    // VPN-active guard blocks subscription fetch, refresh, rollback, delete with ZERO network or store-read calls
-    const callsBefore = ctx.calls.length;
-    const readsBefore = ctx.files.readCount;
+    // VPN-active guard blocks deleting the running profile & sweep(), while allowing online add/refresh/rollback & non-running delete
     ctx.setActive(true);
-    await expectActionError(ctx.manager.addSubscription('Blocked', subUrl, true), 'vpn_active_disconnect_required');
-    await expectActionError(ctx.manager.refreshSubscription(added.meta.id), 'vpn_active_disconnect_required');
-    await expectActionError(ctx.manager.rollback(added.meta.id), 'vpn_active_disconnect_required');
+    ctx.setRunningId(added.meta.id);
     await expectActionError(ctx.manager.deleteProfile(added.meta.id), 'vpn_active_disconnect_required'); // rejects: deleteProfile skips VPN active guard
     await expectActionError(ctx.manager.sweep(), 'vpn_active_disconnect_required');
-    assert.equal(ctx.calls.length, callsBefore, 'no network calls allowed while VPN is active'); // rejects: addSubscription skips VPN active guard
-    assert.equal(ctx.files.readCount, readsBefore, 'no store reads allowed while VPN is active'); // rejects: refreshSubscription skips VPN active guard
+
+    // Online addSubscription succeeds while VPN is active, and non-running profile can be deleted without disconnecting
+    const onlineIdle = await ctx.manager.addSubscription('OnlineIdle', subUrl, false);
+    assert.equal(onlineIdle.changed, true);
+    await ctx.manager.deleteProfile(onlineIdle.meta.id);
+
+    // Online refreshSubscription with unchanged body returns changed:false without bumping rev
+    nextBody = r3Body;
+    const unchangedRefresh = await ctx.manager.refreshSubscription(added.meta.id);
+    assert.equal(unchangedRefresh.changed, false); // rejects: refreshSubscription ignores unchanged body
+    assert.equal(unchangedRefresh.meta.current.rev, 3);
+    assert.equal(unchangedRefresh.meta.previous.rev, 1);
+
+    // Online refreshSubscription with changed body bumps rev and returns changed:true
+    const r4Body = JSON.stringify({ ok: true, rev: 4 });
+    nextBody = r4Body;
+    const changedRefresh = await ctx.manager.refreshSubscription(added.meta.id);
+    assert.equal(changedRefresh.changed, true);
+    assert.equal(changedRefresh.meta.current.rev, 4);
+    assert.equal(changedRefresh.meta.previous.rev, 3);
+
+    // Online rollback succeeds while VPN is active
+    const rolledOnline = await ctx.manager.rollback(added.meta.id);
+    assert.equal(rolledOnline.changed, true);
+    assert.equal(rolledOnline.meta.current.rev, 3);
+    ctx.setRunningId('');
     ctx.setActive(false);
 
     // Delete removes profile + url + core workDir
@@ -335,7 +366,7 @@ async function main() {
     await expectActionError(manager.importFile('StoreFail', 'good', false), 'store_error', 'should_not_mask');
   }
 
-  // 7. Mid-download VPN activation aborts addSubscription and refreshSubscription before committing
+  // 7. Mid-download VPN activation succeeds cleanly for addSubscription and refreshSubscription
   {
     const subUrl = 'https://sub.example.com/midflight';
     const r1Body = JSON.stringify({ ok: true, rev: 1 });
@@ -355,20 +386,22 @@ async function main() {
 
     // 7a. addSubscription: VPN becomes active while download is in flight
     flipActiveInFlight = true;
-    await expectActionError(ctxRef.manager.addSubscription('MidAdd', subUrl, true), 'vpn_active_disconnect_required');
+    const midAdded = await ctxRef.manager.addSubscription('MidAdd', subUrl, false);
+    assert.equal(midAdded.changed, true);
     flipActiveInFlight = false;
     ctxRef.setActive(false);
-    assert.equal((await ctxRef.manager.list()).length, 1);
+    assert.equal((await ctxRef.manager.list()).length, 2);
     assert.equal(await ctxRef.manager.selectedId(), initial.meta.id);
 
     // 7b. refreshSubscription: VPN becomes active while download is in flight
     nextBody = r2Body;
     flipActiveInFlight = true;
-    await expectActionError(ctxRef.manager.refreshSubscription(initial.meta.id), 'vpn_active_disconnect_required');
+    const midRefreshed = await ctxRef.manager.refreshSubscription(initial.meta.id);
+    assert.equal(midRefreshed.changed, true);
     flipActiveInFlight = false;
     ctxRef.setActive(false);
     const listAfter = await ctxRef.manager.list();
-    assert.equal(listAfter[0].current.rev, 1);
+    assert.equal(listAfter[0].current.rev, 2);
     assert.equal(await ctxRef.manager.selectedId(), initial.meta.id);
   }
 
@@ -451,12 +484,16 @@ async function main() {
     await expectActionError(ctx.manager.replaceLocalProfile(sub.meta.id, JSON.stringify({ ok: true })), 'invalid_argument');
 
     ctx.setActive(true);
-    await expectActionError(ctx.manager.replaceLocalProfile(local.meta.id, JSON.stringify({ ok: true, v: 2 })),
-      'vpn_active_disconnect_required');
-    ctx.setActive(false);
+    ctx.setRunningId(local.meta.id);
+    const unchangedLocal = await ctx.manager.replaceLocalProfile(local.meta.id, JSON.stringify({ ok: true, v: 1 }));
+    assert.equal(unchangedLocal.changed, false);
+    assert.equal(unchangedLocal.meta.current.rev, 1);
     const replaced = await ctx.manager.replaceLocalProfile(local.meta.id, JSON.stringify({ ok: true, v: 2 }));
+    assert.equal(replaced.changed, true);
     assert.equal(replaced.meta.current.rev, 2);
     assert.equal(replaced.meta.previous.rev, 1);
+    ctx.setRunningId('');
+    ctx.setActive(false);
   }
 
   // 10. R27: create+select and editProfile commit atomically
@@ -519,27 +556,32 @@ async function main() {
     assert.equal(await ctx.store.readSubscriptionUrl(sub.meta.id), 'https://atomic.example/2');
   }
 
-  // 11. R07: VPN becomes active during hop 1 -> hop 2 redirect is blocked before issuing 2nd HTTP request
+  // 11. R07: SubscriptionDownloader.setBeforeHop aborts redirect before issuing 2nd HTTP request
   {
     let hopCount = 0;
-    let ctxRef = null;
-    ctxRef = setup(async (url) => {
-      hopCount += 1;
-      if (hopCount === 1) {
-        ctxRef.setActive(true);
-        return {
-          statusCode: 302,
-          location: 'https://hop2.example.com/sub',
-          body: new Uint8Array(0)
-        };
+    let blocked = false;
+    const dl = new SubscriptionDownloader({
+      async get(url) {
+        hopCount += 1;
+        if (hopCount === 1) {
+          blocked = true;
+          return {
+            statusCode: 302,
+            location: 'https://hop2.example.com/sub',
+            body: new Uint8Array(0)
+          };
+        }
+        throw new Error(`unexpected 2nd HTTP request to ${url}`);
       }
-      throw new Error(`unexpected 2nd HTTP request to ${url}`);
+    });
+    dl.setBeforeHop(() => {
+      if (blocked) {
+        throw new ProfileActionError('vpn_active_disconnect_required', 'aborted_mid_redirect');
+      }
     });
 
-    await expectActionError(ctxRef.manager.addSubscription('RedirectDuringVpn', 'https://hop1.example.com/sub', true), 'vpn_active_disconnect_required'); // rejects: downloader skips beforeHop guard on redirect
+    await expectActionError(dl.downloadWithMeta('https://hop1.example.com/sub', { maxBytes: 1024 * 1024 }), 'vpn_active_disconnect_required'); // rejects: downloader skips beforeHop guard on redirect
     assert.equal(hopCount, 1);
-    assert.equal(ctxRef.calls.length, 1);
-    assert.equal((await ctxRef.manager.list()).length, 0);
   }
 
   console.log('PASS: profile manager, subscription downloader and rollback fault tests');
