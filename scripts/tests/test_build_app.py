@@ -416,6 +416,26 @@ class Main(unittest.TestCase):
         self.assertIn("HAP libraries", output)
         self.assertFalse(self.hap.exists())
 
+    def test_corrupt_hap_archive_fails_and_removes_outputs(self):
+        def write_corrupt_hap(command, **_):
+            if "--modules" in command:
+                self.hap.parent.mkdir(parents=True, exist_ok=True)
+                self.hap.write_bytes(b"not a zip archive")
+                self.sbom_path().write_text("{}")
+            return subprocess.CompletedProcess(command, 0)
+
+        with mock.patch.object(build_app.subprocess, "run", side_effect=write_corrupt_hap):
+            code, output = self.run_main()
+        self.assertEqual(code, 1, output)
+        self.assertIn("corrupt HAP archive", output)
+        self.assertFalse(self.hap.exists() or self.sbom_path().exists())
+
+    def test_interrupt_during_check_removes_outputs(self):
+        with mock.patch.object(build_app, "check_package", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_main()
+        self.assertFalse(self.hap.exists() or self.sbom_path().exists())
+
     def test_build_requires_module_cache_and_adapter(self):
         code, output = self.run_main(cache=False)
         self.assertEqual((code, self.builds), (1, 0), output)

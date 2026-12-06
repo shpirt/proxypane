@@ -22,6 +22,7 @@ import struct
 import subprocess
 import sys
 import zipfile
+import zlib
 
 APP = Path(__file__).resolve().parent
 ROOT = APP.parent.parent
@@ -260,14 +261,17 @@ def check_package(hap, registry, core_id, build, input_library):
     """Check the HAP's native library inventory, the bridge's dependencies, and that the packaged
     (stripped) core is the input build: the same mapped contents, which include .dynsym, so the
     exports validated on the input are the packaged exports."""
-    with zipfile.ZipFile(hap) as package:
-        check_module_config(package.read("module.json"))
-        libraries = sorted(name for name in package.namelist() if name.endswith(".so"))
-        expected = sorted(LIBS + name for name in (BRIDGE, build["library"], RUNTIME))
-        if libraries != expected:
-            raise BuildError(f"HAP libraries {libraries} are not {expected}")
-        bridge = package.read(LIBS + BRIDGE)
-        packaged = package.read(LIBS + build["library"])
+    try:
+        with zipfile.ZipFile(hap) as package:
+            check_module_config(package.read("module.json"))
+            libraries = sorted(name for name in package.namelist() if name.endswith(".so"))
+            expected = sorted(LIBS + name for name in (BRIDGE, build["library"], RUNTIME))
+            if libraries != expected:
+                raise BuildError(f"HAP libraries {libraries} are not {expected}")
+            bridge = package.read(LIBS + BRIDGE)
+            packaged = package.read(LIBS + build["library"])
+    except (zipfile.BadZipFile, zlib.error) as error:
+        raise BuildError(f"corrupt HAP archive ({error})") from error
     _, needed = elf_dynamic(bridge)
     if sbom.MAGIC in bridge:
         raise BuildError(f"{BRIDGE} embeds a Go runtime; a core may only be linked dynamically")
@@ -306,6 +310,8 @@ def main(argv=None):
     if args.check_only and args.dev_incremental:
         parser.error("--dev-incremental requires a build, not --check-only")
     built = False
+    succeeded = False
+    sbom_path = None
     try:
         registry = validate_registry(json.loads(REGISTRY.read_text(encoding="utf-8")))
         core, build = select_core(registry, args.core)
@@ -343,20 +349,26 @@ def main(argv=None):
             subprocess.run([cli, "build", "clean"], cwd=APP, check=True)
         subprocess.run([cli, "build", "--modules", "entry", "--build-mode", "debug"], cwd=APP, check=True)
         libraries, needed = check_package(HAP, registry, args.core, build, payloads[build["library"]])
-        with zipfile.ZipFile(HAP) as package:
-            packaged_core = package.read(LIBS + build["library"])
+        try:
+            with zipfile.ZipFile(HAP) as package:
+                packaged_core = package.read(LIBS + build["library"])
+        except (zipfile.BadZipFile, zlib.error) as error:
+            raise BuildError(f"corrupt HAP archive ({error})") from error
         reviews = sbom.load_reviews(ROOT / "config" / "license-review.json")
         document, problems = sbom.build_document(args.core, core, packaged_core, args.module_cache, reviews)
         sbom_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         if problems:
             raise BuildError(f"SBOM: {len(problems)} dependency license problem(s): {'; '.join(problems)}")
+        succeeded = True
     except (BuildError, sbom.SbomError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
-        if built:
-            # Nothing a later signing step could pick up may survive a failed check.
-            for output in (HAP, HAP.with_name(f"proxypane-{args.core}.spdx.json")):
-                output.unlink(missing_ok=True)
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
+    finally:
+        if built and not succeeded:
+            # Nothing a later signing step could pick up may survive a failed or interrupted check.
+            for output in (HAP, sbom_path):
+                if output is not None:
+                    output.unlink(missing_ok=True)
     pinned = digest == build["artifactSha256"]
     label = "PASS package" if pinned else "PASS package (UNPINNED development build, not releasable)"
     if args.dev_incremental:
