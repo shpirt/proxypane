@@ -128,6 +128,13 @@ export class ExtensionHost {
   private networkResetTimer: number | undefined;
   private networkResetInFlight: boolean = false;
   private networkResetPending: boolean = false;
+  private desiredPaused: boolean | undefined = undefined;
+  private appliedPaused: boolean | undefined = undefined;
+  private screenOpInFlight: boolean = false;
+  private desiredDnsServers: string[] | undefined = undefined;
+  private appliedDnsKey: string | undefined = undefined;
+  private dnsOpInFlight: boolean = false;
+  private dnsFlushPromise: Promise<void> | undefined = undefined;
 
   private eventSeq: number = 1;
   private lastBroadcastKey: string = '';
@@ -546,12 +553,89 @@ export class ExtensionHost {
     }
   }
 
+  private requestScreenState(paused: boolean): void {
+    if (this.isEnding() || this.session === undefined || this.session.snapshot().state !== 'Connected') {
+      return;
+    }
+    this.desiredPaused = paused;
+    void this.flushScreenState();
+  }
+
+  private async flushScreenState(): Promise<void> {
+    if (this.screenOpInFlight) {
+      return;
+    }
+    this.screenOpInFlight = true;
+    try {
+      while (!this.isEnding() && this.session?.snapshot().state === 'Connected' &&
+        this.desiredPaused !== undefined && this.desiredPaused !== this.appliedPaused) {
+        const target = this.desiredPaused;
+        const fn = target ? this.ports.pauseCore : this.ports.wakeCore;
+        if (fn === undefined) {
+          this.appliedPaused = target;
+          continue;
+        }
+        try {
+          await fn();
+          this.appliedPaused = target;
+        } catch (_error) {
+          break;
+        }
+      }
+    } finally {
+      this.screenOpInFlight = false;
+    }
+  }
+
+  private requestLocalDns(servers: string[]): Promise<void> {
+    if (this.ports.setLocalDns === undefined || this.isEnding()) {
+      return Promise.resolve();
+    }
+    this.desiredDnsServers = servers.slice();
+    if (this.dnsFlushPromise === undefined) {
+      this.dnsFlushPromise = this.flushLocalDns().finally(() => {
+        this.dnsFlushPromise = undefined;
+      });
+    }
+    return this.dnsFlushPromise;
+  }
+
+  private async flushLocalDns(): Promise<void> {
+    if (this.dnsOpInFlight) {
+      return;
+    }
+    this.dnsOpInFlight = true;
+    try {
+      while (!this.isEnding() && this.ports.setLocalDns !== undefined && this.desiredDnsServers !== undefined) {
+        const target = this.desiredDnsServers.slice();
+        const key = target.join(',');
+        if (key === this.appliedDnsKey) {
+          break;
+        }
+        try {
+          await this.ports.setLocalDns(target);
+          this.appliedDnsKey = key;
+          this.log(`local dns updated count=${target.length}`);
+        } catch (_error) {
+          this.log('local dns update failed');
+          break;
+        }
+      }
+    } finally {
+      this.dnsOpInFlight = false;
+    }
+  }
+
   private stopNetworkMonitor(): void {
     if (this.networkResetTimer !== undefined) {
       clearTimeout(this.networkResetTimer);
       this.networkResetTimer = undefined;
     }
     this.networkResetPending = false;
+    this.desiredPaused = undefined;
+    this.appliedPaused = undefined;
+    this.desiredDnsServers = undefined;
+    this.appliedDnsKey = undefined;
     this.ports.network?.stop();
     this.ports.screen?.stop();
   }
@@ -577,7 +661,7 @@ export class ExtensionHost {
       }
       if (this.ports.setLocalDns !== undefined && this.ports.network?.snapshotDns !== undefined) {
         const initialDns = this.ports.network.snapshotDns();
-        this.ports.setLocalDns(initialDns).catch(() => {});
+        void this.requestLocalDns(initialDns);
       }
       this.session.start(op, profileRef, policy);
       response = this.reply(id, true);
@@ -613,7 +697,7 @@ export class ExtensionHost {
     }
     if (this.ports.setLocalDns !== undefined && this.ports.network?.snapshotDns !== undefined) {
       const currentDns = this.ports.network.snapshotDns();
-      await this.ports.setLocalDns(currentDns).catch(() => {});
+      await this.requestLocalDns(currentDns);
     }
     this.reloading = true;
     try {
@@ -675,15 +759,7 @@ export class ExtensionHost {
               this.scheduleNetworkReset();
             },
             (servers: string[]): void => {
-              if (this.ports.setLocalDns !== undefined) {
-                this.ports.setLocalDns(servers)
-                  .then((): void => {
-                    this.log(`local dns updated count=${servers.length}`);
-                  })
-                  .catch((): void => {
-                    this.log('local dns update failed');
-                  });
-              }
+              void this.requestLocalDns(servers);
               this.scheduleNetworkReset();
             }
           );
@@ -691,16 +767,10 @@ export class ExtensionHost {
         if (this.ports.screen !== undefined) {
           this.ports.screen.start(
             (): void => {
-              if (!this.isEnding() && this.session?.snapshot().state === 'Connected' &&
-                this.ports.pauseCore !== undefined) {
-                this.ports.pauseCore().catch(() => {});
-              }
+              this.requestScreenState(true);
             },
             (): void => {
-              if (!this.isEnding() && this.session?.snapshot().state === 'Connected' &&
-                this.ports.wakeCore !== undefined) {
-                this.ports.wakeCore().catch(() => {});
-              }
+              this.requestScreenState(false);
             }
           );
         }

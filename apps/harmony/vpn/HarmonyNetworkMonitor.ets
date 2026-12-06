@@ -74,20 +74,13 @@ export class HarmonyNetworkMonitor implements NetworkMonitor {
   private activeNetId: number | undefined = undefined;
   private callback: (() => void) | undefined = undefined;
   private dnsCallback: ((servers: string[]) => void) | undefined = undefined;
-  private lastDnsKey: string = '';
 
   snapshotDns(): string[] {
     return collectPhysicalDnsServers();
   }
 
-  private refreshDnsIfChanged(): void {
-    const servers = collectPhysicalDnsServers();
-    const key = servers.join(',');
-    if (key === this.lastDnsKey) {
-      return;
-    }
-    this.lastDnsKey = key;
-    this.dnsCallback?.(servers);
+  private notifyDns(): void {
+    this.dnsCallback?.(collectPhysicalDnsServers());
   }
 
   start(onNetworkChange: () => void, onDnsChange?: (servers: string[]) => void): void {
@@ -95,9 +88,7 @@ export class HarmonyNetworkMonitor implements NetworkMonitor {
     this.callback = onNetworkChange;
     this.dnsCallback = onDnsChange;
     this.activeNetId = undefined;
-    const initialDns = collectPhysicalDnsServers();
-    this.lastDnsKey = initialDns.join(',');
-    this.dnsCallback?.(initialDns);
+    this.notifyDns();
     try {
       const conn = connection.createNetConnection({
         netCapabilities: {
@@ -110,7 +101,7 @@ export class HarmonyNetworkMonitor implements NetworkMonitor {
       });
       conn.on('netAvailable', (handle: connection.NetHandle): void => {
         const netId = handle.netId;
-        this.refreshDnsIfChanged();
+        this.notifyDns();
         if (this.activeNetId === undefined) {
           this.activeNetId = netId;
           return;
@@ -121,13 +112,13 @@ export class HarmonyNetworkMonitor implements NetworkMonitor {
         }
       });
       conn.on('netConnectionPropertiesChange', (): void => {
-        this.refreshDnsIfChanged();
+        this.notifyDns();
         if (this.activeNetId !== undefined) {
           this.callback?.();
         }
       });
       conn.on('netLost', (handle: connection.NetHandle): void => {
-        this.refreshDnsIfChanged();
+        this.notifyDns();
         if (this.activeNetId === handle.netId) {
           this.activeNetId = undefined;
           this.callback?.();
@@ -151,7 +142,6 @@ export class HarmonyNetworkMonitor implements NetworkMonitor {
     this.activeNetId = undefined;
     this.callback = undefined;
     this.dnsCallback = undefined;
-    this.lastDnsKey = '';
     if (conn !== undefined) {
       try {
         conn.unregister(() => {});
