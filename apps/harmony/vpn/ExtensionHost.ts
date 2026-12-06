@@ -183,11 +183,23 @@ export class ExtensionHost {
     // A released session has requested the exit already (ExtensionSession); the reply that carries
     // this snapshot is the last one, so it says 'ending' rather than leaving the client to guess.
     const ending = this.session !== undefined && this.session.extensionExit() !== 'running';
-    return {
-      phase: ending ? 'ending' : this.phase,
+    const phase: ServicePhase = ending ? 'ending' : this.phase;
+    const snap: ServiceSnapshot = {
+      phase,
       session: this.session === undefined ? idleSession() : this.session.snapshot(),
       reason: this.factory.failureReason()
     };
+    if (phase !== 'waiting' && this.session !== undefined) {
+      const ref = this.session.profileRef?.() ?? '';
+      if (ref.length > 0) {
+        snap.profileRef = ref;
+      }
+      const policy = this.session.policy?.();
+      if (policy !== undefined) {
+        snap.policy = policy;
+      }
+    }
+    return snap;
   }
 
   private onEvent(kind: string, client: number, data: string): void {
@@ -386,9 +398,15 @@ export class ExtensionHost {
     }
     try {
       await nodes.selectNode(args.groupId, args.nodeId);
+      const globalTag = this.ports.globalSelectorTag?.() ?? '';
+      if (globalTag.length > 0 && args.groupId === globalTag && this.session !== undefined) {
+        const prev = this.session.policy?.() ?? { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
+        this.session.setPolicy?.({ ...prev, globalOutbound: args.nodeId });
+      }
       const response = this.reply(id, true);
       response.snapshot = this.snapshot();
       this.send(client, response);
+      this.scheduleStateEvent();
     } catch (error) {
       this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'core_error')));
     }
@@ -464,7 +482,13 @@ export class ExtensionHost {
     }
     try {
       await modeCtrl.setMode(args.mode);
+      if (this.session !== undefined &&
+        (args.mode === 'rule' || args.mode === 'global' || args.mode === 'direct')) {
+        const prev = this.session.policy?.() ?? { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
+        this.session.setPolicy?.({ ...prev, routingMode: args.mode });
+      }
       this.send(client, this.reply(id, true));
+      this.scheduleStateEvent();
     } catch (error) {
       this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'mode_not_found')));
     }
@@ -689,7 +713,9 @@ export class ExtensionHost {
 
   private flushStateEvent(): void {
     const snap = this.snapshot();
-    const key = `${snap.phase}|${snap.session.operationId}|${snap.session.state}|${snap.session.error}|${snap.reason}`;
+    const policyKey = snap.policy !== undefined ?
+      `${snap.policy.routingMode},${snap.policy.dnsStrategy},${snap.policy.globalOutbound}` : '';
+    const key = `${snap.phase}|${snap.session.operationId}|${snap.session.state}|${snap.session.error}|${snap.reason}|${snap.profileRef ?? ''}|${policyKey}`;
     if (key === this.lastBroadcastKey) {
       return;
     }

@@ -3,7 +3,7 @@
 // and ProfilePreparation with a fake platform tunnel and native binding.
 const assert = require('node:assert/strict');
 const { load } = require('./resolve.cjs');
-const { CONTROL_PROTOCOL, parseLogPageJson, parseResponse, parseServerMessage } = require('@proxypane/contract');
+const { CONTROL_PROTOCOL, parseEvent, parseLogPageJson, parseResponse, parseServerMessage } = require('@proxypane/contract');
 const { ExtensionHost } = load('ExtensionHost.js');
 const { ExtensionSession } = load('ExtensionSession.js');
 const { ResourceSessionDriver } = load('ResourceSessionDriver.js');
@@ -773,6 +773,93 @@ async function main() {
     assert.equal(postReleaseStart.response.error, 'ending');
     await sleep(40);
     assert.ok(screenStopped >= 1);
+  }
+  {
+    // ServiceSnapshot carries authoritative profileRef and effective policy (omitted in waiting),
+    // updates atomically on reload/set_mode/global select, and triggers coalesced state events.
+    assert.throws(() => parseResponse(JSON.stringify({
+      v: 2, id: 1, ok: true, epoch: EPOCH,
+      snapshot: { phase: 'session', session: { operationId: OP, state: 'Connected', error: 'none' }, reason: '', profileRef: '../bad' }
+    })), /invalid_response/);
+    assert.throws(() => parseResponse(JSON.stringify({
+      v: 2, id: 1, ok: true, epoch: EPOCH,
+      snapshot: {
+        phase: 'session', session: { operationId: OP, state: 'Connected', error: 'none' }, reason: '',
+        policy: { routingMode: 'invalid', dnsStrategy: 'profile', globalOutbound: '' }
+      }
+    })), /invalid_response/);
+
+    const endpoint = new FakeEndpoint();
+    let reloadErr = null;
+    const baseDriver = driverFixture();
+    const driver = {
+      ...baseDriver,
+      async reload() { if (reloadErr) throw reloadErr; }
+    };
+    const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
+    const exit = { calls: 0, async end() { this.calls++; } };
+    const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
+      nodes: {
+        listGroups: async () => ({ groups: [], total: 0 }),
+        selectNode: async () => {},
+        probe: async () => ({ results: [] })
+      },
+      mode: {
+        getMode: async () => ({ current: 'rule', modes: ['rule', 'global', 'direct'] }),
+        setMode: async () => {}
+      },
+      globalSelectorTag: () => '__pp_global__'
+    });
+    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    const waitingSnap = endpoint.sent.find(item => item.response && item.response.id === 1).response.snapshot;
+    assert.equal(waitingSnap.phase, 'waiting');
+    assert.equal(waitingSnap.profileRef, undefined);
+    assert.equal(waitingSnap.policy, undefined);
+
+    endpoint.frame(1, request(2, 'subscribe', { subscribe: { state: true, traffic: false } }));
+    const initPolicy = { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: 'n1' };
+    endpoint.frame(1, request(3, 'start', { start: { op: OP, profileRef: 'prof-1:r1', policy: initPolicy } }));
+    await sleep(20);
+    const startSnap = endpoint.sent.find(item => item.response && item.response.id === 3).response.snapshot;
+    assert.equal(startSnap.profileRef, 'prof-1:r1');
+    assert.deepEqual(startSnap.policy, initPolicy);
+
+    // Failed reload keeps authoritative profileRef and policy unchanged.
+    const OP2 = '22222222-2222-4222-8222-222222222222';
+    reloadErr = new Error('invalid_config');
+    endpoint.frame(1, request(4, 'reload', { reload: { op: OP2, profileRef: 'prof-2:r1', policy: { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: 'n2' } } }));
+    await sleep(15);
+    const failedSnap = endpoint.sent.find(item => item.response && item.response.id === 4).response.snapshot;
+    assert.equal(failedSnap.profileRef, 'prof-1:r1');
+    assert.deepEqual(failedSnap.policy, initPolicy);
+
+    // Successful reload updates profileRef and policy and emits a state event.
+    reloadErr = null;
+    const nextPolicy = { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: 'n2' };
+    endpoint.frame(1, request(5, 'reload', { reload: { op: OP2, profileRef: 'prof-2:r1', policy: nextPolicy } }));
+    await sleep(15);
+    const okSnap = endpoint.sent.find(item => item.response && item.response.id === 5).response.snapshot;
+    assert.equal(okSnap.profileRef, 'prof-2:r1');
+    assert.deepEqual(okSnap.policy, nextPolicy);
+
+    // Confirmed set_mode and global select update effective policy and emit state events.
+    endpoint.frame(1, request(6, 'set_mode', { mode: { mode: 'direct' } }));
+    await sleep(15);
+    assert.deepEqual(host.snapshot().policy, { routingMode: 'direct', dnsStrategy: 'ipv4_only', globalOutbound: 'n2' });
+    endpoint.frame(1, request(7, 'select', { select: { groupId: '__pp_global__', nodeId: 'n3' } }));
+    await sleep(15);
+    const selectSnap = endpoint.sent.find(item => item.response && item.response.id === 7).response.snapshot;
+    assert.deepEqual(selectSnap.policy, { routingMode: 'direct', dnsStrategy: 'ipv4_only', globalOutbound: 'n3' });
+
+    const stateEvents = endpoint.pushed.filter(item => item.event && item.event.ev === 'state').map(item => parseEvent(JSON.stringify(item.event)));
+    assert.ok(stateEvents.some(e => e.snapshot.profileRef === 'prof-2:r1' && e.snapshot.policy.globalOutbound === 'n2'));
+    assert.ok(stateEvents.some(e => e.snapshot.policy && e.snapshot.policy.routingMode === 'direct'));
+    assert.ok(stateEvents.some(e => e.snapshot.policy && e.snapshot.policy.globalOutbound === 'n3'));
+
+    endpoint.autoClose = false;
+    endpoint.frame(1, request(8, 'stop'));
+    driver.released.resolve();
+    await sleep(40);
   }
   console.log('PASS: Extension host protocol, idle stop, one session and exit order with fakes; device NOT RUN here');
 }

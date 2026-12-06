@@ -45,6 +45,8 @@ function isNonDestructiveReloadError(error: unknown): boolean {
 export class SessionCoordinator {
   private operation: Operation | undefined;
   private currentOperationId: string = '';
+  private currentProfileRef: string = '';
+  private currentPolicy: SessionPolicy | undefined;
   private appliedReloadOps: Set<string> = new Set<string>();
   private state: SessionState = 'Idle';
   private error: SessionError = 'none';
@@ -101,6 +103,18 @@ export class SessionCoordinator {
     };
   }
 
+  profileRef(): string {
+    return this.currentProfileRef;
+  }
+
+  policy(): SessionPolicy | undefined {
+    return this.currentPolicy !== undefined ? { ...this.currentPolicy } : undefined;
+  }
+
+  setPolicy(policy: SessionPolicy): void {
+    this.currentPolicy = { ...policy };
+  }
+
   /** Returns acceptance immediately; snapshot becomes Connected only after driver readiness.
    * The most recent op remains a tombstone in Idle so a late retry cannot reconnect it.
    * profileRef is an opaque private-storage key (the store's `<id>:r<rev>`), never a path or
@@ -120,6 +134,8 @@ export class SessionCoordinator {
     const operation = new Operation(operationId);
     this.operation = operation;
     this.currentOperationId = operationId;
+    this.currentProfileRef = profileRef;
+    this.currentPolicy = policy !== undefined ? { ...policy } : undefined;
     this.appliedReloadOps.clear();
     this.state = 'Starting';
     this.error = 'none';
@@ -189,6 +205,8 @@ export class SessionCoordinator {
       }
       this.appliedReloadOps.add(operationId);
       this.currentOperationId = operationId;
+      this.currentProfileRef = profileRef;
+      this.currentPolicy = policy !== undefined ? { ...policy } : undefined;
       this.notify();
       return this.snapshot();
     } catch (error) {

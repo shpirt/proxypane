@@ -72,6 +72,18 @@ export class ExtensionSession {
     return this.coordinator.snapshot();
   }
 
+  profileRef(): string {
+    return this.coordinator.profileRef();
+  }
+
+  policy(): SessionPolicy | undefined {
+    return this.coordinator.policy();
+  }
+
+  setPolicy(policy: SessionPolicy): void {
+    this.coordinator.setPolicy(policy);
+  }
+
   extensionExit(): ExtensionExitState {
     return this.exitState;
   }
