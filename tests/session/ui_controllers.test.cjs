@@ -383,6 +383,40 @@ async function main() {
     assert.equal(h.session.canStartUi(true, true), true);
   }
 
+  // 8. R15: dispose() guards in-flight connectVpn (never sends stop) and blocks post-dispose observers/actions.
+  {
+    let resolveExt;
+    const h = setupHarness({
+      startVpnExtension: async () => new Promise((r) => { resolveExt = r; })
+    });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    const connecting = h.session.connectVpn();
+    await new Promise((r) => setTimeout(r, 5));
+
+    // Page disposes while startVpnExtension is in flight (even if handleAuthResult or disconnect is attempted).
+    h.session.dispose();
+    resolveExt();
+    assert.equal(await connecting, false);
+    assert.equal(h.calls.filter((c) => c[0] === 'stop').length, 0);
+    assert.equal(h.calls.filter((c) => c[0] === 'connectWithRetry').length, 0);
+
+    const logsBefore = h.logs.length;
+    const callsBefore = h.calls.length;
+    h.session.observeStatus('connected');
+    h.session.observeSnapshot(makeSnapshot('session', 'Connected', 'op-x'));
+    h.session.observeTraffic({ rxBytes: '1', txBytes: '2', rxRateBps: '1', txRateBps: '2', uptimeMs: 1000, available: true });
+    h.session.observeServiceEnded(true, undefined);
+    h.session.handleAuthResult(1, true);
+    h.session.syncOnForeground();
+    h.session.runAttach();
+    h.session.runConnect();
+    h.session.runReconnect();
+    h.session.runDisconnect();
+    await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'hk-01' });
+    assert.equal(h.logs.length, logsBefore);
+    assert.equal(h.calls.length, callsBefore);
+  }
+
   console.log('PASS: ui_controllers full-chain tests (session + nodes)');
 }
 

@@ -280,6 +280,7 @@ export class UiSessionCoordinator {
   private lastAuthDeniedAttempt: number = 0;
   private lastFailedStartAttempt: number = 0;
   private needsSubscribeOnConnect: boolean = false;
+  private disposed: boolean = false;
 
   constructor(ports: UiSessionPorts) {
     this.ports = ports;
@@ -334,10 +335,16 @@ export class UiSessionCoordinator {
   }
 
   private emit(): void {
+    if (this.disposed) {
+      return;
+    }
     this.ports.onStateChange(this.snapshot());
   }
 
   private setServiceShow(text: string): void {
+    if (this.disposed) {
+      return;
+    }
     this.serviceText = text;
     this.ports.onShow('service', text);
     this.emit();
@@ -489,6 +496,9 @@ export class UiSessionCoordinator {
   }
 
   handleAuthResult(attempt: number, granted: boolean): void {
+    if (this.disposed) {
+      return;
+    }
     if (!granted) {
       this.lastAuthDeniedAttempt = attempt;
       if (!this.stopRequestedByUser &&
@@ -511,6 +521,9 @@ export class UiSessionCoordinator {
   }
 
   observeStatus(status: ConnectionStatus, detail?: string): void {
+    if (this.disposed) {
+      return;
+    }
     this.connectionStatus = status;
     if (status === 'syncing' || status === 'disconnected' || status === 'service_ended') {
       this.policySwitch.interrupt();
@@ -544,6 +557,9 @@ export class UiSessionCoordinator {
   }
 
   observeSnapshot(snapshot: ServiceSnapshot): void {
+    if (this.disposed) {
+      return;
+    }
     this.policySwitch.observe(snapshot);
     const prev = describeServiceSnapshot(this.lastSnapshot);
     this.lastSnapshot = snapshot;
@@ -590,6 +606,9 @@ export class UiSessionCoordinator {
   }
 
   observeTraffic(traffic: TrafficSnapshot): void {
+    if (this.disposed) {
+      return;
+    }
     this.armSilentTimer();
     this.uptimeText = formatDuration(traffic.uptimeMs);
     this.trafficAvailable = traffic.available;
@@ -608,6 +627,9 @@ export class UiSessionCoordinator {
   }
 
   observeServiceEnded(abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void {
+    if (this.disposed) {
+      return;
+    }
     this.clearSilentTimer();
     this.ports.onAutoLogSync(false);
     this.ports.onNodesClear();
@@ -649,34 +671,52 @@ export class UiSessionCoordinator {
   }
 
   runAttach(): void {
-    if (this.connectBusy || this.stopBusy) {
+    if (this.disposed || this.connectBusy || this.stopBusy) {
       return;
     }
     this.connectBusy = true;
     this.emit();
     this.attachExisting().catch((error: Error): void => {
+      if (this.disposed) {
+        return;
+      }
       this.ports.onShow('message', `Attach failed: ${error?.message ?? 'unknown'}`);
     }).finally((): void => {
       this.connectBusy = false;
+      if (this.disposed) {
+        return;
+      }
       this.emit();
       this.ports.onNotificationReconcileStartup();
     });
   }
 
   async attachExisting(): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
     const rev = this.ports.getRevision();
     if (rev.length === 0) {
       return;
     }
     try {
       const existing = await this.ports.client.attach(this.ports.getEndpoint(), rev);
+      if (this.disposed) {
+        return;
+      }
       if (existing !== undefined && existing.phase !== 'ending') {
         this.needsSubscribeOnConnect = false;
         await this.ports.client.subscribe({ state: true, traffic: true });
+        if (this.disposed) {
+          return;
+        }
       } else {
         this.needsSubscribeOnConnect = false;
       }
     } catch (error) {
+      if (this.disposed) {
+        return;
+      }
       if (this.ports.client.getConnectionStatus() === 'syncing') {
         this.needsSubscribeOnConnect = true;
       }
@@ -709,7 +749,7 @@ export class UiSessionCoordinator {
   }
 
   private probeActiveConnection(): void {
-    if (this.connectBusy || this.stopBusy || this.switchingPolicy || this.launchingService) {
+    if (this.disposed || this.connectBusy || this.stopBusy || this.switchingPolicy || this.launchingService) {
       return;
     }
     if (!this.ports.client.isConnected() && this.connectionStatus !== 'syncing' && !this.hasExistingVpnSession()) {
@@ -729,6 +769,9 @@ export class UiSessionCoordinator {
 
   /** Re-verifies an active or syncing session when returning to foreground and arms silent-disconnect detection. */
   syncOnForeground(): void {
+    if (this.disposed) {
+      return;
+    }
     this.foregroundVisible = true;
     this.probeActiveConnection();
     this.armSilentTimer();
@@ -741,11 +784,19 @@ export class UiSessionCoordinator {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.pauseForegroundSync();
+    this.policySwitch.interrupt();
   }
 
   runConnect(policy: SessionPolicy = this.currentPolicy()): void {
+    if (this.disposed) {
+      return;
+    }
     this.executor.runConnect((): Promise<boolean> => this.connectVpn(policy)).catch((error: Error): void => {
+      if (this.disposed) {
+        return;
+      }
       if (this.stopRequestedByUser) {
         this.ports.onShow('message', 'Connection cancelled');
         return;
@@ -757,6 +808,9 @@ export class UiSessionCoordinator {
   }
 
   runReconnect(): void {
+    if (this.disposed) {
+      return;
+    }
     if (this.isSessionConnected() && this.ports.client.isConnected() &&
       typeof this.ports.client.reload === 'function') {
       this.runReloadSelectedProfile();
@@ -767,6 +821,9 @@ export class UiSessionCoordinator {
       (): Promise<void> => this.ports.delay(this.reconnectSettleMs),
       (): Promise<boolean> => this.connectVpn()
     ).catch((error: Error): void => {
+      if (this.disposed) {
+        return;
+      }
       if (this.stopRequestedByUser) {
         this.ports.onShow('message', 'Connection cancelled');
         return;
@@ -778,7 +835,13 @@ export class UiSessionCoordinator {
   }
 
   runReloadSelectedProfile(): void {
+    if (this.disposed) {
+      return;
+    }
     this.executor.runConnect((): Promise<boolean> => this.reloadSelectedProfile()).catch((error: Error): void => {
+      if (this.disposed) {
+        return;
+      }
       if (this.stopRequestedByUser) {
         this.ports.onShow('message', 'Connection cancelled');
         return;
@@ -790,6 +853,9 @@ export class UiSessionCoordinator {
   }
 
   async reloadSelectedProfile(): Promise<boolean> {
+    if (this.disposed) {
+      return false;
+    }
     const profileRef = this.ports.getSelectedProfileRef();
     if (profileRef.length === 0 || !this.isSessionConnected() || !this.ports.client.isConnected()) {
       return false;
@@ -799,10 +865,13 @@ export class UiSessionCoordinator {
     const nextPolicy = resolvePolicyForRouting(this.currentPolicy(), targetRouting);
     if (typeof this.ports.client.reload !== 'function') {
       const stopped = await this.disconnectVpn();
-      if (!stopped) {
+      if (this.disposed || !stopped) {
         return false;
       }
       await this.ports.delay(this.reconnectSettleMs);
+      if (this.disposed) {
+        return false;
+      }
       return await this.connectVpn(nextPolicy);
     }
     const op = this.ports.generateOperationId();
@@ -811,6 +880,9 @@ export class UiSessionCoordinator {
     this.emit();
     try {
       const snapshot = await this.ports.client.reload(op, profileRef, nextPolicy);
+      if (this.disposed) {
+        return false;
+      }
       const ok = snapshot.phase === 'session' && snapshot.session.operationId === op &&
         snapshot.session.state === 'Connected' && snapshot.session.error === 'none';
       if (!ok) {
@@ -829,14 +901,20 @@ export class UiSessionCoordinator {
       this.ports.onShow('message', '已热重载配置（未断开 VPN）');
       return true;
     } catch (error) {
+      if (this.disposed) {
+        return false;
+      }
       const code = (error as Error)?.message ?? 'reload_failed';
       if (code === 'tunnel_plan_changed' || code === 'reload_unsupported') {
         this.ports.onShow('message', `reload fallback (${code})`);
         const stopped = await this.disconnectVpn();
-        if (!stopped) {
+        if (this.disposed || !stopped) {
           return false;
         }
         await this.ports.delay(this.reconnectSettleMs);
+        if (this.disposed) {
+          return false;
+        }
         return await this.connectVpn(nextPolicy);
       }
       this.userErrorText = describeUserError(code);
@@ -847,12 +925,21 @@ export class UiSessionCoordinator {
   }
 
   runDisconnect(): void {
+    if (this.disposed) {
+      return;
+    }
     this.executor.runDisconnect((): Promise<boolean> => this.disconnectVpn()).catch((error: Error): void => {
+      if (this.disposed) {
+        return;
+      }
       this.ports.onShow('message', `Failed: ${error?.message ?? 'unknown'}`);
     });
   }
 
   async connectVpn(policy: SessionPolicy = this.currentPolicy()): Promise<boolean> {
+    if (this.disposed) {
+      return false;
+    }
     const profileRef = this.ports.getSelectedProfileRef();
     const rev = this.ports.getRevision();
     if (profileRef.length === 0 || rev.length === 0) {
@@ -878,12 +965,21 @@ export class UiSessionCoordinator {
         let existing: ServiceSnapshot | undefined;
         try {
           existing = await this.ports.client.attach(endpoint, rev);
+          if (this.disposed) {
+            return false;
+          }
           this.needsSubscribeOnConnect = false;
         } catch (_error) {
+          if (this.disposed) {
+            return false;
+          }
           if (this.ports.client.getConnectionStatus() === 'syncing') {
             this.needsSubscribeOnConnect = true;
           }
           this.setServiceShow('Service: previous session status unknown; use Disconnect to stop');
+          return false;
+        }
+        if (this.disposed) {
           return false;
         }
         if (this.isConnectCancelled(attempt)) {
@@ -893,6 +989,9 @@ export class UiSessionCoordinator {
         if (existing !== undefined) {
           if (existing.phase === 'session') {
             await this.ports.client.subscribe({ state: true, traffic: true });
+            if (this.disposed) {
+              return false;
+            }
             this.ports.onShow('message', 'Attached to running session');
             return false;
           }
@@ -902,6 +1001,9 @@ export class UiSessionCoordinator {
           }
           this.ports.onResetLogs();
           await this.ports.client.subscribe({ state: true, traffic: true });
+          if (this.disposed) {
+            return false;
+          }
           if (this.isConnectCancelled(attempt)) {
             this.ports.onShow('message', 'Connection cancelled');
             return false;
@@ -920,6 +1022,9 @@ export class UiSessionCoordinator {
         }
         this.ports.onResetLogs();
         await this.ports.client.subscribe({ state: true, traffic: true });
+        if (this.disposed) {
+          return false;
+        }
         if (this.isConnectCancelled(attempt)) {
           this.ports.onShow('message', 'Connection cancelled');
           return false;
@@ -932,6 +1037,9 @@ export class UiSessionCoordinator {
       try {
         await this.ports.startVpnExtension(attempt);
       } catch (startErr) {
+        if (this.disposed) {
+          return false;
+        }
         const errObj = startErr as UiSessionStartError;
         if (errObj?.code === 2203002) {
           this.homeErrorKind = 'vpn_conflict';
@@ -948,12 +1056,18 @@ export class UiSessionCoordinator {
         }
         throw startErr as Error;
       }
+      if (this.disposed) {
+        return false;
+      }
       if (this.isConnectCancelled(attempt)) {
         this.ports.client.stop(endpoint, rev).catch((): void => {});
         this.ports.onShow('message', 'Connection cancelled');
         return false;
       }
       await this.ports.client.connectWithRetry(endpoint, rev, this.connectDeadlineMs);
+      if (this.disposed) {
+        return false;
+      }
       if (this.isConnectCancelled(attempt)) {
         this.ports.client.stop(endpoint, rev).catch((): void => {});
         this.ports.onShow('message', 'Connection cancelled');
@@ -961,6 +1075,9 @@ export class UiSessionCoordinator {
       }
       this.needsSubscribeOnConnect = false;
       await this.ports.client.subscribe({ state: true, traffic: true });
+      if (this.disposed) {
+        return false;
+      }
       if (this.isConnectCancelled(attempt)) {
         this.ports.client.stop(endpoint, rev).catch((): void => {});
         this.ports.onShow('message', 'Connection cancelled');
@@ -970,8 +1087,10 @@ export class UiSessionCoordinator {
         targetProfileId, targetRouting);
     } finally {
       this.launchingService = false;
-      this.emit();
-      this.ports.onNotificationSync();
+      if (!this.disposed) {
+        this.emit();
+        this.ports.onNotificationSync();
+      }
     }
   }
 
@@ -982,9 +1101,15 @@ export class UiSessionCoordinator {
     targetProfileId: string,
     targetRouting: ProfileRoutingCapabilities | undefined
   ): Promise<boolean> {
+    if (this.disposed) {
+      return false;
+    }
     if (this.switchingPolicy) {
       const ok = await this.policySwitch.confirmStart(op,
         (): Promise<ServiceSnapshot> => this.ports.client.start(op, ref, policy), this.connectDeadlineMs);
+      if (this.disposed) {
+        return false;
+      }
       if (ok) {
         this.activeSessionPolicy = policy;
         this.runningProfileId = targetProfileId;
@@ -994,6 +1119,9 @@ export class UiSessionCoordinator {
       return ok;
     }
     const snapshot = await this.ports.client.start(op, ref, policy);
+    if (this.disposed) {
+      return false;
+    }
     const ok = snapshot.phase === 'session' && snapshot.session.operationId === op &&
       (snapshot.session.state === 'Starting' || snapshot.session.state === 'Connected');
     if (ok) {
@@ -1006,6 +1134,9 @@ export class UiSessionCoordinator {
   }
 
   async disconnectVpn(): Promise<boolean> {
+    if (this.disposed) {
+      return false;
+    }
     const rev = this.ports.getRevision();
     if (rev.length === 0) {
       return false;
@@ -1022,19 +1153,28 @@ export class UiSessionCoordinator {
       try {
         result = await this.ports.client.stop(endpoint, rev);
       } catch (firstErr) {
+        if (this.disposed) {
+          return false;
+        }
         const msg = (firstErr as Error)?.message ?? '';
         if (!msg.includes('server closed')) {
           throw firstErr as Error;
         }
         await this.ports.delay(this.stopRetryDelayMs);
+        if (this.disposed) {
+          return false;
+        }
         result = await this.ports.client.stop(endpoint, rev);
+      }
+      if (this.disposed) {
+        return false;
       }
       if (result.ended) {
         this.lastSnapshot = undefined;
         this.snapshotView = result.snapshot !== undefined && result.snapshot.session.error === 'cleanup_failed' ?
           result.snapshot : undefined;
         this.connectionStatus = 'service_ended';
-    this.needsSubscribeOnConnect = false;
+        this.needsSubscribeOnConnect = false;
         this.activeSessionPolicy = undefined;
         this.runningProfileId = '';
         this.runningProfileRouting = undefined;
@@ -1047,9 +1187,14 @@ export class UiSessionCoordinator {
         this.setServiceShow(`Service: ${describeServiceSnapshot(result.snapshot)}`);
       }
     } catch (error) {
+      if (this.disposed) {
+        return false;
+      }
       this.setServiceShow(`Service: stop state unknown (${(error as Error)?.message ?? 'error'})`);
     }
-    this.ports.onNotificationSync();
+    if (!this.disposed) {
+      this.ports.onNotificationSync();
+    }
     return false;
   }
 
@@ -1065,7 +1210,7 @@ export class UiSessionCoordinator {
   }
 
   async applyPolicyChange(nextPolicy: SessionPolicy): Promise<void> {
-    if (this.connectBusy || this.stopBusy || this.switchingPolicy || this.policyOpInFlight) {
+    if (this.disposed || this.connectBusy || this.stopBusy || this.switchingPolicy || this.policyOpInFlight) {
       return;
     }
     this.policyOpInFlight = true;
@@ -1098,7 +1243,7 @@ export class UiSessionCoordinator {
         (routingModeChanged || globalTargetChanged) &&
         (!globalTargetChanged || globalTag.length > 0);
       if (canHotSwitch) {
-        if (!await this.validatePolicyChange(resolvedPolicy)) {
+        if (!await this.validatePolicyChange(resolvedPolicy) || this.disposed) {
           return;
         }
         const captured: OnlineSelectionIdentity = {
@@ -1109,9 +1254,15 @@ export class UiSessionCoordinator {
         try {
           if (globalTargetChanged) {
             await this.ports.client.selectNode(globalTag, resolvedPolicy.globalOutbound);
+            if (this.disposed) {
+              return;
+            }
           }
           if (routingModeChanged) {
             await this.ports.client.setMode(resolvedPolicy.routingMode);
+            if (this.disposed) {
+              return;
+            }
           }
           this.routingMode = resolvedPolicy.routingMode;
           this.globalOutbound = resolvedPolicy.globalOutbound;
@@ -1154,12 +1305,15 @@ export class UiSessionCoordinator {
         typeof this.ports.client.reload === 'function') {
         const selectedRef = this.ports.getSelectedProfileRef();
         if (selectedRef.length > 0) {
-          if (!await this.validatePolicyChange(resolvedPolicy)) {
+          if (!await this.validatePolicyChange(resolvedPolicy) || this.disposed) {
             return;
           }
           const reloadOp = this.ports.generateOperationId();
           try {
             const snapshot = await this.ports.client.reload(reloadOp, selectedRef, resolvedPolicy);
+            if (this.disposed) {
+              return;
+            }
             if (snapshot.phase === 'session' && snapshot.session.operationId === reloadOp &&
               snapshot.session.state === 'Connected' && snapshot.session.error === 'none') {
               this.routingMode = resolvedPolicy.routingMode;
@@ -1218,6 +1372,9 @@ export class UiSessionCoordinator {
       };
       try {
         const result: PolicySwitchResult = await this.policySwitch.apply(resolvedPolicy, ports);
+        if (this.disposed) {
+          return;
+        }
         if (result === 'updated') {
           this.userErrorText = '';
           this.emit();
@@ -1232,6 +1389,9 @@ export class UiSessionCoordinator {
           this.ports.onShow('message', '新策略启动未确认，保留原选择；请先核对服务状态');
         }
       } catch (error) {
+        if (this.disposed) {
+          return;
+        }
         const msg = (error as Error)?.message ?? 'start_failed';
         this.userErrorText = describeUserError(msg);
         this.emit();

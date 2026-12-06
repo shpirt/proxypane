@@ -1070,6 +1070,36 @@ async function main() {
     await client2.close();
   }
 
+  // 23. R15: client.close() is irreversible; attach/connectWithRetry/stop/request reject with 'client closed'.
+  {
+    let factoryCalls = 0;
+    const client = new ControlSessionClient(() => {
+      factoryCalls++;
+      return new FakeTransport({
+        onSend(tr, data) {
+          const req = JSON.parse(data.trim());
+          if (req.m === 'hello') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, rev: REV, epoch: EPOCH1,
+              snapshot: snap('waiting', 'Idle')
+            })), 1);
+          }
+        }
+      });
+    }, {}, { requestTimeoutMs: 40, reconnectMinMs: 20, reconnectMaxMs: 60 });
+
+    await client.attach('/tmp/sock', REV);
+    assert.equal(factoryCalls, 1);
+    await client.close();
+
+    await assert.rejects(client.attach('/tmp/sock', REV), /client closed/);
+    await assert.rejects(client.connectWithRetry('/tmp/sock', REV, 50), /client closed/);
+    await assert.rejects(client.stop('/tmp/sock', REV), /client closed/);
+    await assert.rejects(client.start(OP, REF), /client closed/);
+    assert.equal(await client.verifyConnection(), undefined);
+    assert.equal(factoryCalls, 1);
+  }
+
   console.log('PASS: ControlSessionClient framing, events, recovery, stop priority and limits');
 }
 

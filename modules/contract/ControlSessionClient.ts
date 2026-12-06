@@ -278,9 +278,11 @@ export class ControlSessionClient {
   /** Attaches to an already-running Extension without starting one. Returns undefined if no
    * endpoint exists (service_ended). */
   async attach(path: string, revision: string): Promise<ServiceSnapshot | undefined> {
+    if (this.closed) {
+      throw new Error('client closed');
+    }
     const token = ++this.opToken;
     const wasSyncing = this.status === 'syncing';
-    this.closed = false;
     this.stopIntent = false;
     this.endpointPath = path;
     this.revision = revision;
@@ -330,8 +332,10 @@ export class ControlSessionClient {
 
   /** Connects to a starting Extension, retrying until deadlineMs at >= reconnectMinMs. */
   async connectWithRetry(path: string, revision: string, deadlineMs: number): Promise<ServiceSnapshot> {
+    if (this.closed) {
+      throw new Error('client closed');
+    }
     const token = ++this.opToken;
-    this.closed = false;
     this.stopIntent = false;
     this.endpointPath = path;
     this.revision = revision;
@@ -520,6 +524,9 @@ export class ControlSessionClient {
   /** Sends stop; if disconnected, reconnects only to an existing endpoint (never starts Extension).
    * If endpoint is gone, confirms service_ended. If stop times out, leaves state unknown ('syncing'). */
   async stop(path?: string, revision?: string): Promise<StopResult> {
+    if (this.closed) {
+      throw new Error('client closed');
+    }
     if (path !== undefined && path.length > 0) {
       this.endpointPath = path;
     }
@@ -671,6 +678,9 @@ export class ControlSessionClient {
   private request(method: ControlMethod, revision?: string, start?: StartArgs,
     subscribe?: SubscribeArgs, logs?: LogsArgs, groups?: GroupsArgs,
     select?: SelectNodeArgs, probe?: ProbeArgs, mode?: SetModeArgs, reload?: StartArgs): Promise<ControlResponse> {
+    if (this.closed) {
+      return Promise.reject(new Error('client closed'));
+    }
     const transport = this.transport;
     if (transport === undefined) {
       return Promise.reject(new Error('not connected'));
