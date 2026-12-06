@@ -173,12 +173,14 @@ struct Index {
   @State nodeLayout: NodeLayoutMode = 'grid';
   @State nodeSortMode: NodeSortMode = 'default';
   @State showAddProfileSheet: boolean = false;
+  @State addSheetGen: number = 0;
   @State showSwitchProfileSheet: boolean = false;
   @State showGlobalExitSheet: boolean = false;
   @State addSheetError: string = '';
   @State activeProfileSheetId: string = '';
   @State showProfileMoreSheet: boolean = false;
   @State showEditProfileSheet: boolean = false;
+  @State editSheetGen: number = 0;
   @State showProfileInfoSheet: boolean = false;
   @State editDraftName: string = '';
   @State editDraftUrl: string = '';
@@ -914,6 +916,13 @@ struct Index {
     return this.profiles.find((p: ProfileMeta): boolean => p.id === this.activeProfileSheetId);
   }
 
+  private openAddProfileSheet(): void {
+    this.addSheetError = '';
+    this.subUrl = '';
+    this.addSheetGen += 1;
+    this.showAddProfileSheet = true;
+  }
+
   private openEditProfileSheet(id: string): void {
     const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
     if (target === undefined) {
@@ -923,6 +932,7 @@ struct Index {
     this.editDraftName = target.name;
     this.editDraftUrl = '';
     this.editSheetError = '';
+    this.editSheetGen += 1;
     if (this.showProfileMoreSheet) {
       this.showProfileMoreSheet = false;
       setTimeout((): void => {
@@ -950,6 +960,7 @@ struct Index {
     const rawUrl = this.subUrl;
     // Clear the URL input immediately so credentials/tokens do not linger in UI state (ADR 0009).
     this.subUrl = '';
+    this.addSheetGen += 1;
     this.profileCtrl?.submitAddSubscription(rawName, rawUrl, (): void => {
       this.subName = '';
       this.showAddProfileSheet = false;
@@ -965,6 +976,7 @@ struct Index {
     const nextUrl = this.editDraftUrl;
     // Clear plaintext URL from UI state immediately (ADR 0009).
     this.editDraftUrl = '';
+    this.editSheetGen += 1;
     this.profileCtrl?.runSaveEdit(target.id, nextName, nextUrl, (): void => {
       this.showEditProfileSheet = false;
     });
@@ -994,16 +1006,23 @@ struct Index {
       profileBusy: this.profileBusy,
       sessionActive: this.isVpnSessionActive(),
       errorText: this.addSheetError,
+      sheetGen: this.addSheetGen,
       onNameChange: (v: string): void => {
         this.subName = v;
       },
       onUrlChange: (v: string): void => {
+        if (!this.showAddProfileSheet) {
+          return;
+        }
         this.subUrl = v;
       },
       onSubmitSubscription: (): void => {
         this.submitAddSubscriptionFromSheet();
       },
       onError: (msg: string): void => {
+        if (!this.showAddProfileSheet) {
+          return;
+        }
         this.addSheetError = msg;
       }
     })
@@ -1092,16 +1111,23 @@ struct Index {
       draftUrl: this.editDraftUrl,
       busy: this.profileBusy,
       errorText: this.editSheetError,
+      sheetGen: this.editSheetGen,
       onNameChange: (v: string): void => {
         this.editDraftName = v;
       },
       onUrlChange: (v: string): void => {
+        if (!this.showEditProfileSheet) {
+          return;
+        }
         this.editDraftUrl = v;
       },
       onSave: (): void => {
         this.saveEditProfile();
       },
       onError: (msg: string): void => {
+        if (!this.showEditProfileSheet) {
+          return;
+        }
         this.editSheetError = msg;
       }
     })
@@ -1321,8 +1347,7 @@ struct Index {
               this.switchTab(2);
             },
             onOpenAddProfile: (): void => {
-              this.addSheetError = '';
-              this.showAddProfileSheet = true;
+              this.openAddProfileSheet();
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
@@ -1361,8 +1386,7 @@ struct Index {
             nodeLatencyMap: this.nodeLatencyMap,
             expandedGroupIds: this.expandedGroupIds,
             onOpenAddProfile: (): void => {
-              this.addSheetError = '';
-              this.showAddProfileSheet = true;
+              this.openAddProfileSheet();
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
@@ -1399,8 +1423,7 @@ struct Index {
             userErrorText: this.profileErrorText,
             statusMessage: this.profileStatusMessage,
             onOpenAddProfile: (): void => {
-              this.addSheetError = '';
-              this.showAddProfileSheet = true;
+              this.openAddProfileSheet();
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
@@ -1488,6 +1511,7 @@ struct Index {
           showClose: true,
           backgroundColor: ThemeColors.bgCanvas,
           onDisappear: (): void => {
+            this.addSheetGen += 1;
             this.subUrl = '';
             this.addSheetError = '';
           }
@@ -1542,6 +1566,7 @@ struct Index {
           showClose: true,
           backgroundColor: ThemeColors.bgCanvas,
           onDisappear: (): void => {
+            this.editSheetGen += 1;
             this.editDraftUrl = '';
             this.editSheetError = '';
           }
