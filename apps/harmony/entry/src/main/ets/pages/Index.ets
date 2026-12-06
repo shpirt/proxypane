@@ -32,7 +32,13 @@ import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
 import { HarmonyPreferencesStorage } from '../control/HarmonyPreferencesStorage';
 import { VpnAuthObserver } from '../control/VpnAuthObserver';
 import { HarmonyNotificationPort } from '../notification/HarmonyNotificationPort';
-import { applyApplicationColorMode, isLargeBreakpoint, ThemeColors, ThemeFont } from '../theme/ThemeTokens';
+import {
+  applyApplicationColorMode,
+  isLargeBreakpoint,
+  isMediumOrLarger,
+  ThemeColors,
+  ThemeFont
+} from '../theme/ThemeTokens';
 import { HomeTab } from '../components/HomeTab';
 import { AddProfileSheet } from '../components/AddProfileSheet';
 import { SwitchProfileSheet } from '../components/SwitchProfileSheet';
@@ -967,6 +973,10 @@ struct Index {
     return isLargeBreakpoint(this.currentWidthBp());
   }
 
+  private sheetPreferType(): SheetType {
+    return isMediumOrLarger(this.currentWidthBp()) ? SheetType.CENTER : SheetType.BOTTOM;
+  }
+
   private buildBottomTabStyle(label: string, icon: Resource, activeIcon: Resource): BottomTabBarStyle {
     const symbol: TabBarSymbol = {
       normal: new SymbolGlyphModifier(icon)
@@ -1501,6 +1511,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showAddProfileSheet, this.buildAddProfileSheet(), {
           title: { title: '添加订阅' },
+          preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
@@ -1516,6 +1527,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showSwitchProfileSheet, this.buildSwitchProfileSheet(), {
           title: { title: '切换配置' },
+          preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
@@ -1526,6 +1538,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
           title: { title: '选择全局节点' },
+          preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
@@ -1536,6 +1549,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showNodeSortSheet, this.buildNodeSortSheet(), {
           title: { title: '排序与视图' },
+          preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
@@ -1546,6 +1560,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showProfileMoreSheet, this.buildProfileMoreSheet(), {
           title: { title: this.activeSheetProfile()?.name ?? '更多操作' },
+          preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
@@ -1556,6 +1571,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showEditProfileSheet, this.buildEditProfileSheet(), {
           title: { title: this.activeSheetProfile()?.source === 'subscription' ? '编辑名称与链接' : '重命名' },
+          preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
@@ -1571,6 +1587,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showProfileInfoSheet, this.buildProfileInfoSheet(), {
           title: { title: '配置信息' },
+          preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
@@ -1581,6 +1598,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showDnsSheet, this.buildDnsStrategySheet(), {
           title: { title: 'DNS 解析' },
+          preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
@@ -1591,6 +1609,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showProbeUrlSheet, this.buildProbeUrlSheet(), {
           title: { title: '延迟测速地址' },
+          preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
@@ -1604,6 +1623,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showThemeSheet, this.buildThemeModeSheet(), {
           title: { title: '深色模式' },
+          preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
@@ -1614,6 +1634,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showNotifySheet, this.buildNotifySheet(), {
           title: { title: '状态栏与通知' },
+          preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,

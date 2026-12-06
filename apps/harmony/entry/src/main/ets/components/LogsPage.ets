@@ -1,7 +1,6 @@
 import { CoreCapabilityEntry, CoreDescriptor, unavailableCoreDescriptor } from '@proxypane/contract';
 import {
-  isLargeBreakpoint,
-  isMediumOrLarger,
+  standardContentMaxWidth,
   ThemeColors,
   ThemeFont,
   ThemeRadius,
@@ -43,16 +42,6 @@ export struct LogsPage {
       return '内核：未链接';
     }
     return `${this.coreDescriptor.coreId} ${this.coreDescriptor.coreVersion} · ABI ${this.coreDescriptor.bridgeAbiVersion} · ${this.coreDescriptor.configDialect}`;
-  }
-
-  private contentMaxWidth(): Length {
-    if (isLargeBreakpoint(this.widthBp)) {
-      return 960;
-    }
-    if (isMediumOrLarger(this.widthBp)) {
-      return 720;
-    }
-    return '100%';
   }
 
   build() {
@@ -347,7 +336,7 @@ export struct LogsPage {
         .borderRadius(ThemeRadius.card)
       }
       .width('100%')
-      .constraintSize({ maxWidth: this.contentMaxWidth() })
+      .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 8, bottom: 24 })

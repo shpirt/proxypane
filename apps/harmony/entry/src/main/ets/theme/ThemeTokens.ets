@@ -98,5 +98,19 @@ export function nodeGridColumns(widthBp: WidthBreakpoint): number {
 }
 
 export function standardContentMaxWidth(widthBp: WidthBreakpoint): Length {
-  return isMediumOrLarger(widthBp) ? 720 : '100%';
+  if (isLargeBreakpoint(widthBp)) {
+    return 880;
+  }
+  if (isMediumOrLarger(widthBp)) {
+    return 680;
+  }
+  return '100%';
+}
+
+export function headerTopPadding(widthBp: WidthBreakpoint): number {
+  return isMediumOrLarger(widthBp) ? 20 : 6;
+}
+
+export function headerBottomPadding(widthBp: WidthBreakpoint): number {
+  return isMediumOrLarger(widthBp) ? 12 : 8;
 }

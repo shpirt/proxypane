@@ -2,9 +2,10 @@ import {
   compareLatencyAsc, GroupMember, NodeGroup, NodeLayoutMode, NodeSortMode, StructuredLatency
 } from '@proxypane/contract';
 import {
-  isLargeBreakpoint,
-  isMediumOrLarger,
+  headerBottomPadding,
+  headerTopPadding,
   nodeGridColumns,
+  standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
   ThemeFont,
@@ -150,19 +151,6 @@ export struct NodesTab {
         compareLatencyAsc(this.memberLatency(a), this.memberLatency(b)));
     }
     return filtered;
-  }
-
-  private contentMaxWidth(): Length {
-    if (this.nodeLayout === 'grid') {
-      if (isLargeBreakpoint(this.widthBp)) {
-        return 1120;
-      }
-      if (isMediumOrLarger(this.widthBp)) {
-        return 760;
-      }
-      return '100%';
-    }
-    return isMediumOrLarger(this.widthBp) ? 760 : '100%';
   }
 
   private chunkMembers(group: NodeGroup, members: GroupMember[], columns: number): MemberChunkRow[] {
@@ -373,10 +361,16 @@ export struct NodesTab {
           }
         }
         .width('100%')
-        .constraintSize({ minHeight: 52, maxWidth: this.contentMaxWidth() })
-        .padding({ left: 18, right: 12, top: 6, bottom: 8 })
+        .constraintSize({ minHeight: 52, maxWidth: standardContentMaxWidth(this.widthBp) })
+        .padding({
+          left: 2,
+          right: 0,
+          top: headerTopPadding(this.widthBp),
+          bottom: headerBottomPadding(this.widthBp)
+        })
       }
       .width('100%')
+      .padding({ left: 16, right: 16 })
       .justifyContent(FlexAlign.Center)
 
       if (!this.groupsEnabled) {
@@ -627,7 +621,7 @@ export struct NodesTab {
               }
             }
             .width('100%')
-            .constraintSize({ maxWidth: this.contentMaxWidth() })
+            .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
             .height(ThemeSpacing.touchMinHeight)
             .padding({ left: 14, right: 6 })
             .backgroundColor(ThemeColors.bgCard)
@@ -808,7 +802,7 @@ export struct NodesTab {
                 }
               }
               .width('100%')
-              .constraintSize({ maxWidth: this.contentMaxWidth() })
+              .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
               .backgroundColor(ThemeColors.bgCard)
               .borderRadius(ThemeRadius.card)
               }

@@ -2,6 +2,8 @@ import {
   DnsStrategy, formatDnsStrategyLabel, NotificationPermission, ThemeMode
 } from '@proxypane/contract';
 import {
+  headerBottomPadding,
+  headerTopPadding,
   standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
@@ -117,7 +119,7 @@ export struct SettingsTab {
       .fontSize(ThemeFont.caption)
       .fontWeight(FontWeight.Medium)
       .fontColor(ThemeColors.textMuted)
-      .padding({ left: 4, top: 4 })
+      .padding({ left: 2, top: 4 })
       .width('100%')
   }
 
@@ -132,10 +134,16 @@ export struct SettingsTab {
             .layoutWeight(1)
         }
         .width('100%')
-        .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
-        .padding({ left: 16, right: 16, top: 12, bottom: 8 })
+        .constraintSize({ minHeight: 52, maxWidth: standardContentMaxWidth(this.widthBp) })
+        .padding({
+          left: 2,
+          right: 0,
+          top: headerTopPadding(this.widthBp),
+          bottom: headerBottomPadding(this.widthBp)
+        })
       }
       .width('100%')
+      .padding({ left: 16, right: 16 })
       .justifyContent(FlexAlign.Center)
 
       Scroll() {

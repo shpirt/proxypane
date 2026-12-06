@@ -1,5 +1,7 @@
 import { ProfileMeta } from '@proxypane/profile-store';
 import {
+  headerBottomPadding,
+  headerTopPadding,
   standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
@@ -151,9 +153,15 @@ export struct ProfilesTab {
         }
         .width('100%')
         .constraintSize({ minHeight: 52, maxWidth: standardContentMaxWidth(this.widthBp) })
-        .padding({ left: 18, right: 12, top: 6, bottom: 8 })
+        .padding({
+          left: 2,
+          right: 0,
+          top: headerTopPadding(this.widthBp),
+          bottom: headerBottomPadding(this.widthBp)
+        })
       }
       .width('100%')
+      .padding({ left: 16, right: 16 })
       .justifyContent(FlexAlign.Center)
 
       if (this.userErrorText.length > 0) {
@@ -250,11 +258,12 @@ export struct ProfilesTab {
               .id('profiles-status-text')
               .fontSize(ThemeFont.caption)
               .fontColor(ThemeColors.textMuted)
+              .padding({ left: 2 })
               .width('100%')
               .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
           }
           .width('100%')
-          .padding({ left: 20, right: 20, bottom: 6 })
+          .padding({ left: 16, right: 16, bottom: 6 })
           .justifyContent(FlexAlign.Center)
         }
 

@@ -3,8 +3,10 @@ import {
 } from '@proxypane/contract';
 import { ProfileMeta } from '@proxypane/profile-store';
 import {
+  headerBottomPadding,
+  headerTopPadding,
   isLargeBreakpoint,
-  isMediumOrLarger,
+  standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
   ThemeFont,
@@ -338,16 +340,6 @@ export struct HomeTab {
     }
   }
 
-  private contentMaxWidth(): Length {
-    if (isLargeBreakpoint(this.widthBp)) {
-      return 960;
-    }
-    if (isMediumOrLarger(this.widthBp)) {
-      return 640;
-    }
-    return '100%';
-  }
-
   @Builder
   private buildModeSegment(label: string, mode: RoutingMode, idStr: string, disabled: boolean) {
     Button(label)
@@ -484,7 +476,12 @@ export struct HomeTab {
         this.buildHeroActionButton()
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 18, bottom: 16 })
+      .padding({
+        left: 16,
+        right: 16,
+        top: isLargeBreakpoint(this.widthBp) ? 22 : 18,
+        bottom: isLargeBreakpoint(this.widthBp) ? 20 : 16
+      })
       .alignItems(VerticalAlign.Center)
 
       Divider()
@@ -534,10 +531,16 @@ export struct HomeTab {
         .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 12, bottom: 14 })
+      .padding({
+        left: 16,
+        right: 16,
+        top: isLargeBreakpoint(this.widthBp) ? 16 : 12,
+        bottom: isLargeBreakpoint(this.widthBp) ? 18 : 14
+      })
       .alignItems(VerticalAlign.Center)
     }
     .width('100%')
+    .constraintSize({ minHeight: isLargeBreakpoint(this.widthBp) ? 179 : 0 })
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
   }
@@ -729,10 +732,16 @@ export struct HomeTab {
             .fontColor(ThemeColors.textPrimary)
         }
         .width('100%')
-        .constraintSize({ minHeight: 52, maxWidth: this.contentMaxWidth() })
-        .padding({ left: 18, right: 16, top: 6, bottom: 8 })
+        .constraintSize({ minHeight: 52, maxWidth: standardContentMaxWidth(this.widthBp) })
+        .padding({
+          left: 2,
+          right: 0,
+          top: headerTopPadding(this.widthBp),
+          bottom: headerBottomPadding(this.widthBp)
+        })
       }
       .width('100%')
+      .padding({ left: 16, right: 16 })
       .justifyContent(FlexAlign.Center)
 
       if (this.profiles.length === 0 && !this.hasObservableSession()) {
@@ -942,7 +951,7 @@ export struct HomeTab {
             }
             }
             .width('100%')
-            .constraintSize({ maxWidth: this.contentMaxWidth() })
+            .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
           }
           .width('100%')
           .padding({ left: 16, right: 16, top: 4, bottom: tabBottomPadding(this.widthBp) })
