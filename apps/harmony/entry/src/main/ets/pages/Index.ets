@@ -370,11 +370,11 @@ struct Index {
         }
         return '';
       },
-      persistPolicy: async (policy: SessionPolicy): Promise<void> => {
-        await this.prefs?.updatePolicy(policy);
+      persistPolicy: async (policy: SessionPolicy): Promise<boolean> => {
+        return this.prefs !== undefined ? await this.prefs.updatePolicy(policy) : false;
       },
-      persistNodeSelection: async (profileId: string, groupId: string, nodeId: string): Promise<void> => {
-        await this.prefs?.setNodeSelection(profileId, groupId, nodeId);
+      persistNodeSelection: async (profileId: string, groupId: string, nodeId: string): Promise<boolean> => {
+        return this.prefs !== undefined ? await this.prefs.setNodeSelection(profileId, groupId, nodeId) : false;
       },
       generateOperationId: (): string => util.generateRandomUUID(true).toLowerCase(),
       delay: (ms: number): Promise<void> => new Promise<void>((resolve: () => void): void => {
@@ -425,8 +425,8 @@ struct Index {
       getActiveRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.activeProfileRouting(),
       getSavedNodeSelections: (profileId: string): Record<string, string> =>
         this.prefs !== undefined ? this.prefs.nodeSelectionsFor(profileId) : {},
-      persistNodeSelection: async (profileId: string, groupId: string, nodeId: string): Promise<void> => {
-        await this.prefs?.setNodeSelection(profileId, groupId, nodeId);
+      persistNodeSelection: async (profileId: string, groupId: string, nodeId: string): Promise<boolean> => {
+        return this.prefs !== undefined ? await this.prefs.setNodeSelection(profileId, groupId, nodeId) : false;
       },
       onGlobalOutboundSelected: (nodeId: string, online: boolean): void => {
         this.sessionCtrl?.onGlobalOutboundSelected(nodeId, online);

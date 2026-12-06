@@ -27,8 +27,8 @@ export interface OnlineNodeSelectionOptions {
   captured: OnlineSelectionIdentity;
   getCurrent: () => OnlineSelectionIdentity;
   selectNode: (groupId: string, nodeId: string) => Promise<void>;
-  persist: (profileId: string, groupId: string, nodeId: string) => Promise<void>;
-  onApplied?: (captured: OnlineSelectionIdentity) => Promise<void>;
+  persist: (profileId: string, groupId: string, nodeId: string) => Promise<boolean | void>;
+  onApplied?: (captured: OnlineSelectionIdentity, persistedOk: boolean) => Promise<void>;
 }
 
 export class SessionOperationExecutor {
@@ -115,9 +115,17 @@ export async function executeOnlineNodeSelection(options: OnlineNodeSelectionOpt
   if (!canPersistOnlineSelection(options.captured, options.getCurrent())) {
     return false;
   }
-  await options.persist(options.captured.profileId, options.groupId, options.nodeId);
+  let persistedOk = true;
+  try {
+    const res = await options.persist(options.captured.profileId, options.groupId, options.nodeId);
+    if (res === false) {
+      persistedOk = false;
+    }
+  } catch (_error) {
+    persistedOk = false;
+  }
   if (options.onApplied !== undefined) {
-    await options.onApplied(options.captured);
+    await options.onApplied(options.captured, persistedOk);
   }
   return true;
 }
@@ -207,8 +215,8 @@ export interface UiSessionPorts {
   getSelectedProfileRef: () => string;
   startVpnExtension: (attempt: number) => Promise<void>;
   validateProfilePolicy: (policy: SessionPolicy) => Promise<string>;
-  persistPolicy: (policy: SessionPolicy) => Promise<void>;
-  persistNodeSelection: (profileId: string, groupId: string, nodeId: string) => Promise<void>;
+  persistPolicy: (policy: SessionPolicy) => Promise<boolean | void>;
+  persistNodeSelection: (profileId: string, groupId: string, nodeId: string) => Promise<boolean | void>;
   generateOperationId: () => string;
   delay: (ms: number) => Promise<void>;
   onStateChange: (state: UiSessionState) => void;

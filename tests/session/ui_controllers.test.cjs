@@ -417,6 +417,50 @@ async function main() {
     assert.equal(h.calls.length, callsBefore);
   }
 
+  // 9. R28: UiNodesController distinguishes saved vs temporary persistence failure in offline and online toasts.
+  {
+    let persistResult = false;
+    let shouldReject = false;
+    const h = setupHarness();
+    const failNodes = new contract.UiNodesController({
+      coreDescriptor: makeDescriptor(),
+      client: h.client,
+      isSessionConnected: () => h.session.isSessionConnected(),
+      getSelectedProfileId: () => h.session.getSelectedProfileId(),
+      getRunningProfileId: () => h.session.getRunningProfileId(),
+      getOperationId: () => h.session.getOperationId(),
+      getSelectedRouting: () => h.session.getSelectedRouting(),
+      getActiveRouting: () => h.session.activeProfileRouting(),
+      getSavedNodeSelections: () => ({}),
+      persistNodeSelection: async () => {
+        if (shouldReject) {
+          throw new Error('io_error');
+        }
+        return persistResult;
+      },
+      onGlobalOutboundSelected: (nodeId, online) => { h.session.onGlobalOutboundSelected(nodeId, online); },
+      onStateChange: () => {},
+      onToast: (msg) => { h.toasts.push(msg); },
+      onLog: (msg) => { h.logs.push(msg); }
+    });
+
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    failNodes.projectOfflineGroups(h.client.groupsPages[0].groups, makeRouting(), {});
+    await failNodes.selectNode('Proxy', 'jp-01');
+    assert.ok(h.toasts[h.toasts.length - 1].includes('偏好保存失败，下次不保留'));
+
+    await h.session.connectVpn();
+    await failNodes.loadGroups();
+    shouldReject = true;
+    await failNodes.selectNode('Proxy', 'jp-01');
+    assert.ok(h.toasts[h.toasts.length - 1].includes('保存失败，重启后不保留'));
+
+    shouldReject = false;
+    persistResult = undefined;
+    await failNodes.selectNode('Proxy', 'hk-01');
+    assert.equal(h.toasts[h.toasts.length - 1], '已切换节点');
+  }
+
   console.log('PASS: ui_controllers full-chain tests (session + nodes)');
 }
 

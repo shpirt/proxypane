@@ -33,7 +33,7 @@ export interface UiNodesPorts {
   getSelectedRouting: () => ProfileRoutingCapabilities | undefined;
   getActiveRouting: () => ProfileRoutingCapabilities | undefined;
   getSavedNodeSelections: (profileId: string) => Record<string, string>;
-  persistNodeSelection: (profileId: string, groupId: string, nodeId: string) => Promise<void>;
+  persistNodeSelection: (profileId: string, groupId: string, nodeId: string) => Promise<boolean | void>;
   onGlobalOutboundSelected: (nodeId: string, online: boolean) => void;
   onStateChange: (state: UiNodesState) => void;
   onToast: (message: string) => void;
@@ -341,16 +341,24 @@ export class UiNodesController {
         return;
       }
       this.offlineNodeGroups = updated;
+      let persistedOk = true;
       const selectedProfileId = this.ports.getSelectedProfileId();
       if (selectedProfileId.length > 0) {
-        await this.ports.persistNodeSelection(selectedProfileId, groupId, nodeId).catch((): void => {});
+        try {
+          const res = await this.ports.persistNodeSelection(selectedProfileId, groupId, nodeId);
+          if (res === false) {
+            persistedOk = false;
+          }
+        } catch (_error) {
+          persistedOk = false;
+        }
       }
       const selectedRouting = this.ports.getSelectedRouting();
       if (!selectedRouting?.globalSelectorInternal && groupId === (selectedRouting?.globalSelectorTag ?? '')) {
         this.ports.onGlobalOutboundSelected(nodeId, false);
       }
       this.emit();
-      this.ports.onToast('已预选节点，连接后生效');
+      this.ports.onToast(persistedOk ? '已预选节点，连接后生效' : '已预选节点，但偏好保存失败，下次不保留');
       return;
     }
     const captured: OnlineSelectionIdentity = {
@@ -367,14 +375,14 @@ export class UiNodesController {
         operationId: this.ports.getOperationId()
       }),
       selectNode: (gId: string, nId: string): Promise<void> => this.ports.client.selectNode(gId, nId),
-      persist: (pId: string, gId: string, nId: string): Promise<void> =>
-        this.ports.persistNodeSelection(pId, gId, nId).catch((): void => {}),
-      onApplied: async (): Promise<void> => {
+      persist: (pId: string, gId: string, nId: string): Promise<boolean | void> =>
+        this.ports.persistNodeSelection(pId, gId, nId),
+      onApplied: async (_captured: OnlineSelectionIdentity, persistedOk: boolean): Promise<void> => {
         if (!capturedRouting?.globalSelectorInternal && groupId === (capturedRouting?.globalSelectorTag ?? '')) {
           this.ports.onGlobalOutboundSelected(nodeId, true);
         }
         await this.loadGroups();
-        this.ports.onToast('已切换节点');
+        this.ports.onToast(persistedOk ? '已切换节点' : '已切换节点，但保存失败，重启后不保留');
       }
     });
     if (!persisted && this.ports.isSessionConnected()) {
