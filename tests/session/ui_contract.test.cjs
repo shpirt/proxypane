@@ -818,6 +818,28 @@ async function main() {
     ctrl.dispose();
   }
 
+  assert.equal(contract.describeUserError('policy_direct_unsupported'), '当前配置不支持直连模式');
+  assert.equal(contract.describeUserError('unsupported:policy.direct_unsupported'), '当前配置不支持直连模式');
+
+  const sessionCtrlMod = require(path.join(path.dirname(require.resolve('@proxypane/contract')), 'UiSessionController.js'));
+  const resolvedDirectUnsupported = sessionCtrlMod.resolvePolicyForRouting(
+    { routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: '' },
+    {
+      ruleSupported: true,
+      globalSupported: true,
+      globalReason: '',
+      globalCandidates: ['hk-01'],
+      defaultGlobalOutbound: 'hk-01',
+      globalSelectorTag: 'Proxy',
+      globalSelectorInternal: false,
+      directSupported: false,
+      directReason: 'policy.direct_unsupported',
+      dnsStrategySupported: true,
+      dnsReason: ''
+    }
+  );
+  assert.equal(resolvedDirectUnsupported.routingMode, 'rule');
+
   console.log('PASS: ui contract, capability gating, formatting, policy switch, notification, diagnostic and preferences tests');
 }
 

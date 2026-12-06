@@ -28,6 +28,7 @@ export struct HomeTab {
   @Prop txTotalText: string = '—';
   @Prop routingMode: RoutingMode = 'rule';
   @Prop globalSupported: boolean = false;
+  @Prop directSupported: boolean = true;
   @Prop globalOutbound: string = '';
   @Prop globalCandidatesCount: number = 0;
   @Prop activeRuleNodeName: string = '';
@@ -626,7 +627,8 @@ export struct HomeTab {
                     this.buildModeSegment('规则', 'rule', 'mode-rule-btn', this.isTransitionBusy())
                     this.buildModeSegment('全局', 'global', 'mode-global-btn',
                       this.isTransitionBusy() || !this.globalSupported)
-                    this.buildModeSegment('直连', 'direct', 'mode-direct-btn', this.isTransitionBusy())
+                    this.buildModeSegment('直连', 'direct', 'mode-direct-btn',
+                      this.isTransitionBusy() || !this.directSupported)
                   }
                   .width('100%')
                   .padding(3)
@@ -639,6 +641,14 @@ export struct HomeTab {
                 if (!this.globalSupported) {
                   Text('当前配置无明确代理出站，不支持全局模式')
                     .id('global-unsupported-hint')
+                    .fontSize(ThemeFont.caption)
+                    .fontColor(ThemeColors.statusWarn)
+                    .padding({ left: 16, right: 16, bottom: 10 })
+                    .width('100%')
+                }
+                if (!this.directSupported) {
+                  Text('当前配置不支持直连模式')
+                    .id('direct-unsupported-hint')
                     .fontSize(ThemeFont.caption)
                     .fontColor(ThemeColors.statusWarn)
                     .padding({ left: 16, right: 16, bottom: 10 })

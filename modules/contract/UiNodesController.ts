@@ -29,7 +29,9 @@ export interface UiNodesPorts {
   isSessionConnected: () => boolean;
   getSelectedProfileId: () => string;
   getRunningProfileId: () => string;
+  getRunningProfileRef: () => string;
   getOperationId: () => string;
+  getEpoch: () => string;
   getSelectedRouting: () => ProfileRoutingCapabilities | undefined;
   getActiveRouting: () => ProfileRoutingCapabilities | undefined;
   getSavedNodeSelections: (profileId: string) => Record<string, string>;
@@ -261,15 +263,22 @@ export class UiNodesController {
     this.ports.onLog(`nodes: loaded ${collected.length} group(s)`);
   }
 
-  async replaySavedSelections(opId: string): Promise<void> {
-    const runningId = this.ports.getRunningProfileId();
-    const targetProfileId = runningId.length > 0 ? runningId : this.ports.getSelectedProfileId();
-    if (targetProfileId.length === 0 ||
+  private matchesReplayIdentity(opId: string, profileRef: string, epoch: string): boolean {
+    return this.ports.isSessionConnected() &&
+      this.ports.getEpoch() === epoch &&
+      this.ports.getOperationId() === opId &&
+      this.ports.getRunningProfileRef() === profileRef;
+  }
+
+  async replaySavedSelections(opId: string, profileId: string, profileRef: string, epoch: string): Promise<void> {
+    if (opId.length === 0 ||
+      profileId.length === 0 ||
+      profileRef.length === 0 ||
       !isControlEnabled(this.ports.coreDescriptor, 'nodeSelection') ||
       !isControlEnabled(this.ports.coreDescriptor, 'groups')) {
       return;
     }
-    const saved = this.ports.getSavedNodeSelections(targetProfileId);
+    const saved = this.ports.getSavedNodeSelections(profileId);
     const savedGroupIds = Object.keys(saved);
     if (savedGroupIds.length === 0) {
       return;
@@ -280,10 +289,13 @@ export class UiNodesController {
     let offset = 0;
     let replayed = false;
     for (let pageIdx = 0; pageIdx < 4; pageIdx++) {
-      if (!this.ports.isSessionConnected() || this.ports.getOperationId() !== opId) {
+      if (!this.matchesReplayIdentity(opId, profileRef, epoch)) {
         return;
       }
       const page = await this.ports.client.listGroups(offset, 16);
+      if (!this.matchesReplayIdentity(opId, profileRef, epoch)) {
+        return;
+      }
       for (let i = 0; i < page.groups.length; i++) {
         const group = page.groups[i];
         if (internalGlobalTag.length > 0 && group.id === internalGlobalTag) {
@@ -294,8 +306,11 @@ export class UiNodesController {
           continue;
         }
         const exists = group.members.some((m: GroupMember): boolean => m.id === targetNode);
-        if (!exists || !this.ports.isSessionConnected() || this.ports.getOperationId() !== opId) {
+        if (!exists) {
           continue;
+        }
+        if (!this.matchesReplayIdentity(opId, profileRef, epoch)) {
+          return;
         }
         try {
           await this.ports.client.selectNode(group.id, targetNode);
@@ -309,7 +324,7 @@ export class UiNodesController {
       }
       offset = page.nextOffset;
     }
-    if (replayed && this.ports.isSessionConnected()) {
+    if (replayed && this.matchesReplayIdentity(opId, profileRef, epoch)) {
       this.runLoadGroups();
     }
   }

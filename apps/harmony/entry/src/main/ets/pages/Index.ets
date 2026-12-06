@@ -203,6 +203,8 @@ struct Index {
   private authObserver: VpnAuthObserver | undefined = undefined;
   private sessionCtrl: UiSessionCoordinator | undefined = undefined;
   private nodesCtrl: UiNodesController | undefined = undefined;
+  private readonly profileRoutingCache: Map<string, ProfileRoutingCapabilities> =
+    new Map<string, ProfileRoutingCapabilities>();
   private profileCtrl: UiProfileController | undefined = undefined;
   private client: ControlSessionClient = new ControlSessionClient(
     (): LocalSocketTransport => new LocalSocketTransport((): string | undefined => this.context?.filesDir),
@@ -297,6 +299,7 @@ struct Index {
     const sessionClientAdapter: UiSessionClientLike = {
       isConnected: (): boolean => this.client.connected,
       getConnectionStatus: (): ConnectionStatus => this.client.connectionStatus,
+      getCurrentEpoch: (): string => this.client.currentEpoch,
       attach: (endpoint: string, revision: string): Promise<ServiceSnapshot | undefined> =>
         this.client.attach(endpoint, revision),
       verifyConnection: async (): Promise<ServiceSnapshot | undefined> => {
@@ -405,10 +408,12 @@ struct Index {
         }
       },
       onNodesClear: (): void => { this.nodesCtrl?.clearRuntime(); },
-      onReplaySavedNodes: (opId: string): void => {
-        this.nodesCtrl?.replaySavedSelections(opId).catch(() => {});
+      onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string): void => {
+        this.nodesCtrl?.replaySavedSelections(opId, profileId, profileRef, epoch).catch(() => {});
       },
       onRequestGlobalExitSheet: (): void => { this.showGlobalExitSheet = true; },
+      resolveProfileRouting: (_profileId: string, profileRef: string): ProfileRoutingCapabilities | undefined =>
+        this.profileRoutingCache.get(profileRef),
       connectDeadlineMs: CONNECT_DEADLINE_MS,
       reconnectSettleMs: 400,
       stopRetryDelayMs: 150
@@ -420,7 +425,9 @@ struct Index {
       isSessionConnected: (): boolean => this.isSessionConnected(),
       getSelectedProfileId: (): string => this.selectedProfileId,
       getRunningProfileId: (): string => this.runningProfileId,
+      getRunningProfileRef: (): string => this.sessionCtrl?.getRunningProfileRef() ?? '',
       getOperationId: (): string => this.sessionCtrl?.getOperationId() ?? '',
+      getEpoch: (): string => this.sessionCtrl?.getEpoch() ?? '',
       getSelectedRouting: (): ProfileRoutingCapabilities | undefined => this.selectedProfileRouting,
       getActiveRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.activeProfileRouting(),
       getSavedNodeSelections: (profileId: string): Record<string, string> =>
@@ -648,8 +655,10 @@ struct Index {
   private async projectSelectedProfile(meta: ProfileMeta | undefined): Promise<void> {
     if (meta !== undefined && meta.current !== null && this.store !== undefined) {
       try {
-        const body = await this.store.readBody(formatProfileRef(meta.id, meta.current.rev));
+        const ref = formatProfileRef(meta.id, meta.current.rev);
+        const body = await this.store.readBody(ref);
         const caps = analyzeProfileRouting(body);
+        this.profileRoutingCache.set(ref, caps);
         this.sessionCtrl?.setSelectedProfile(meta.id, caps);
         const parsedGroups = analyzeProfileGroups(body);
         const savedSel: Record<string, string> =
@@ -1320,6 +1329,7 @@ struct Index {
             txTotalText: this.txTotalText,
             routingMode: this.routingMode,
             globalSupported: this.activeProfileRouting()?.globalSupported ?? true,
+            directSupported: this.activeProfileRouting()?.directSupported ?? true,
             globalOutbound: this.globalOutbound,
             globalCandidatesCount: this.activeProfileRouting()?.globalCandidates.length ?? 0,
             activeRuleNodeName: this.activeRuleNodeName(),
