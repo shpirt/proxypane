@@ -357,9 +357,15 @@ export function suggestProfileName(rawName: string, fallbackSource: string): str
 
 export class SubscriptionDownloader {
   private readonly transport: HttpTransport;
+  private beforeHop?: () => void;
 
-  constructor(transport: HttpTransport) {
+  constructor(transport: HttpTransport, beforeHop?: () => void) {
     this.transport = transport;
+    this.beforeHop = beforeHop;
+  }
+
+  setBeforeHop(beforeHop?: () => void): void {
+    this.beforeHop = beforeHop;
   }
 
   async download(url: string, options?: DownloadOptions): Promise<string> {
@@ -384,6 +390,9 @@ export class SubscriptionDownloader {
 
     let currentUrl = url;
     for (let hop = 0; hop <= MAX_ALLOWED_REDIRECTS + 1; hop++) {
+      if (hop > 0 && this.beforeHop !== undefined) {
+        this.beforeHop();
+      }
       let response: FetchResponse;
       try {
         response = await this.transport.get(currentUrl, timeoutMs, maxBytes + 1);
@@ -461,6 +470,9 @@ export class ProfileManager {
     this.check = options.check;
     this.downloader = options.downloader;
     this.isVpnActive = options.isVpnActive;
+    this.downloader.setBeforeHop((): void => {
+      this.requireDisconnected();
+    });
   }
 
   list(): Promise<ProfileMeta[]> {

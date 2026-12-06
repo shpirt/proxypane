@@ -519,6 +519,29 @@ async function main() {
     assert.equal(await ctx.store.readSubscriptionUrl(sub.meta.id), 'https://atomic.example/2');
   }
 
+  // 11. R07: VPN becomes active during hop 1 -> hop 2 redirect is blocked before issuing 2nd HTTP request
+  {
+    let hopCount = 0;
+    let ctxRef = null;
+    ctxRef = setup(async (url) => {
+      hopCount += 1;
+      if (hopCount === 1) {
+        ctxRef.setActive(true);
+        return {
+          statusCode: 302,
+          location: 'https://hop2.example.com/sub',
+          body: new Uint8Array(0)
+        };
+      }
+      throw new Error(`unexpected 2nd HTTP request to ${url}`);
+    });
+
+    await expectActionError(ctxRef.manager.addSubscription('RedirectDuringVpn', 'https://hop1.example.com/sub', true), 'vpn_active_disconnect_required'); // rejects: downloader skips beforeHop guard on redirect
+    assert.equal(hopCount, 1);
+    assert.equal(ctxRef.calls.length, 1);
+    assert.equal((await ctxRef.manager.list()).length, 0);
+  }
+
   console.log('PASS: profile manager, subscription downloader and rollback fault tests');
 }
 
