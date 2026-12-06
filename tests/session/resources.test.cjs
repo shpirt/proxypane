@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { SessionCoordinator } = require(process.argv[2]);
-const { ResourceSessionDriver } = require(path.join(path.dirname(process.argv[2]), 'ResourceSessionDriver.js'));
+const { ResourceSessionDriver, ReloadError } = require(path.join(path.dirname(process.argv[2]), 'ResourceSessionDriver.js'));
+const { ProfilePreparation } = require(path.join(path.dirname(process.argv[2]), 'ProfilePreparation.js'));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function deferred() {
   let resolve, reject;
@@ -108,6 +109,139 @@ async function main() {
     const driver = new ResourceSessionDriver({ async prepare() { throw new Error('invalid profile'); } });
     const c = new SessionCoordinator(driver); c.start('op', 'profile'); await tick();
     assert.equal(c.snapshot().state, 'Idle'); assert.equal(c.snapshot().error, 'start_failed');
+  }
+  {
+    // ProfilePreparation.prepareReload classifies derivation/store errors as non-destructive ReloadError.
+    const prep = new ProfilePreparation(
+      { async readBody(ref) { if (ref === 'missing') throw Object.assign(new Error('nope'), { code: 'not_found' }); return 'not-json'; } },
+      { async workDir() { return '/tmp/work'; } },
+      () => ({ async open() { return 1; }, async protect() {}, async close() {} }),
+      { async sessionStart() {}, sessionCancel() {}, async sessionStop() {}, async sessionDrain() {}, sessionSettle() { return true; } }
+    );
+    const token = { cancelled: false, whenCancelled: new Promise(() => {}) };
+    await assert.rejects(prep.prepareReload('missing', token),
+      err => err instanceof ReloadError && err.nonDestructive === true && err.code === 'store_not_found');
+    await assert.rejects(prep.prepareReload('bad-json', token),
+      err => err instanceof ReloadError && err.nonDestructive === true && err.code.startsWith('profile_'));
+  }
+  {
+    // ResourceSessionDriver.reload classifies pre-close errors as nonDestructive and core swap failures as destructive.
+    const planA = {
+      ipv4: { address: '172.19.0.1', prefixLength: 30 },
+      ipv6: { address: 'fdfe:dcba:9876::1', prefixLength: 126 },
+      routes: [{ address: '0.0.0.0', prefixLength: 0 }, { address: '::', prefixLength: 0 }],
+      dnsServers: ['172.19.0.2'],
+      mtu: 1500,
+      apps: { mode: 'all', bundles: [] }
+    };
+    const planB = { ...planA, mtu: 1400 };
+    const events = [];
+    let reloadErr = null;
+    let nextPlan = planA;
+    let prepErr = null;
+    const resources = {
+      plan: planA,
+      tunnel: { async open() { return 11; }, async protect() {}, async close() { events.push('close'); } },
+      core: {
+        async start() { events.push('start'); },
+        async stop() { events.push('stop'); },
+        async drainCallbacks() { events.push('drain'); },
+        async reload() { if (reloadErr) throw reloadErr; }
+      }
+    };
+    const driver = new ResourceSessionDriver({
+      async prepare() { return resources; },
+      async prepareReload() {
+        if (prepErr) throw prepErr;
+        return { plan: nextPlan, config: '{}', workDir: '/w' };
+      }
+    });
+    const c = new SessionCoordinator(driver);
+    c.start('op-1', 'p1');
+    await tick();
+    assert.equal(c.snapshot().state, 'Connected');
+
+    prepErr = new ReloadError('store_not_found', true);
+    await assert.rejects(c.reload('op-r1', 'p2'), err => err instanceof ReloadError && err.nonDestructive === true && err.code === 'store_not_found');
+    assert.equal(c.snapshot().state, 'Connected');
+    prepErr = null;
+
+    nextPlan = planB;
+    await assert.rejects(c.reload('op-r2', 'p2'), err => err instanceof ReloadError && err.nonDestructive === true && err.code === 'tunnel_plan_changed');
+    assert.equal(c.snapshot().state, 'Connected');
+    nextPlan = planA;
+
+    for (const code of ['invalid_config', 'not_running', 'invalid_argument', 'allocation_failed', 'work_unavailable', 'reload_unsupported']) {
+      reloadErr = Object.assign(new Error('native error'), { code });
+      await assert.rejects(c.reload(`op-${code}`, 'p2'), err => err instanceof ReloadError && err.nonDestructive === true && err.code === code);
+      assert.equal(c.snapshot().state, 'Connected');
+    }
+
+    reloadErr = Object.assign(new Error('swap failed'), { code: 'core_start_failed' });
+    await assert.rejects(c.reload('op-fatal', 'p2'), err => err instanceof ReloadError && err.nonDestructive === false && err.code === 'core_start_failed');
+    await tick();
+    assert.equal(c.snapshot().state, 'Idle');
+    assert.equal(c.snapshot().error, 'start_failed');
+    assert.deepEqual(events, ['start', 'stop', 'drain', 'close']);
+  }
+  {
+    // applyPolicy failure during start runs reverse cleanup and never publishes Connected;
+    // applyPolicy failure after core.reload() is destructive.
+    const states = [];
+    const events = [];
+    let failApply = true;
+    const planA = {
+      ipv4: { address: '172.19.0.1', prefixLength: 30 },
+      ipv6: { address: 'fdfe:dcba:9876::1', prefixLength: 126 },
+      routes: [{ address: '0.0.0.0', prefixLength: 0 }, { address: '::', prefixLength: 0 }],
+      dnsServers: ['172.19.0.2'],
+      mtu: 1500,
+      apps: { mode: 'all', bundles: [] }
+    };
+    const policy = { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'node-1' };
+    const resources = {
+      plan: planA,
+      globalSelectorTag: '__pp_global__',
+      tunnel: { async open() { events.push('open'); return 12; }, async protect() {}, async close() { events.push('close'); } },
+      core: {
+        async start() { events.push('start'); },
+        async stop() { events.push('stop'); },
+        async drainCallbacks() { events.push('drain'); },
+        async reload() { events.push('core_reload'); },
+        async applyPolicy(p, tag) {
+          events.push(`apply:${p.routingMode}:${tag}:${p.globalOutbound}`);
+          if (failApply) throw new Error('mode_not_found');
+        }
+      }
+    };
+    const driver = new ResourceSessionDriver({
+      async prepare() { return resources; },
+      async prepareReload() { return { plan: planA, config: '{}', workDir: '/w', globalSelectorTag: '__pp_global__' }; }
+    });
+    const c = new SessionCoordinator(driver);
+    c.setObserver(s => states.push(s.state));
+    c.start('op-fail-policy', 'p1', policy);
+    await tick();
+    assert(!states.includes('Connected'));
+    assert.equal(c.snapshot().state, 'Idle');
+    assert.equal(c.snapshot().error, 'start_failed');
+    assert.deepEqual(events, ['open', 'start', 'apply:global:__pp_global__:node-1', 'stop', 'drain', 'close']);
+
+    events.length = 0;
+    failApply = false;
+    c.start('op-ok-policy', 'p1', policy);
+    await tick();
+    assert.equal(c.snapshot().state, 'Connected');
+    assert.deepEqual(events, ['open', 'start', 'apply:global:__pp_global__:node-1']);
+
+    events.length = 0;
+    failApply = true;
+    await assert.rejects(c.reload('op-reload-policy-fail', 'p2', policy),
+      err => err instanceof ReloadError && err.nonDestructive === false && err.code === 'mode_not_found');
+    await tick();
+    assert.equal(c.snapshot().state, 'Idle');
+    assert.equal(c.snapshot().error, 'start_failed');
+    assert.deepEqual(events, ['core_reload', 'apply:global:__pp_global__:node-1', 'stop', 'drain', 'close']);
   }
   console.log('PASS: resource acquisition, protection admission/drain, stale callbacks, ordered cleanup/retry');
 }

@@ -59,6 +59,10 @@ export interface ServiceSnapshot {
   session: SessionSnapshot;
   /** Diagnostic code of the last refused or failed start ('' when none); never secret content. */
   reason: string;
+  /** Authoritative active or starting profile reference (omitted while waiting). */
+  profileRef?: string;
+  /** Authoritative effective routing and DNS policy (omitted while waiting or unspecified). */
+  policy?: SessionPolicy;
 }
 
 export interface StartArgs {
@@ -492,7 +496,11 @@ function validSnapshot(value: unknown): boolean {
   return PHASES.indexOf(snapshot.phase) >= 0 && typeof snapshot.reason === 'string' &&
     snapshot.reason.length <= MAX_REASON_LENGTH && CODE.test(snapshot.reason) && isPlainObject(session) &&
     (session.operationId === '' || isUuid(session.operationId)) && STATES.indexOf(session.state) >= 0 &&
-    ERRORS.indexOf(session.error) >= 0;
+    ERRORS.indexOf(session.error) >= 0 &&
+    (snapshot.profileRef === undefined ||
+      (typeof snapshot.profileRef === 'string' && snapshot.profileRef.length > 0 &&
+        snapshot.profileRef.length <= MAX_REF_LENGTH && REF.test(snapshot.profileRef))) &&
+    (snapshot.policy === undefined || validSessionPolicy(snapshot.policy));
 }
 
 function validateResponseObject(value: ControlResponse): ControlResponse {

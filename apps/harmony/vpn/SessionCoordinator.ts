@@ -1,4 +1,5 @@
 import { Cancellation, SessionDriver, SessionError, SessionPolicy, SessionSnapshot, SessionState } from '@proxypane/contract';
+import { ReloadError } from './ResourceSessionDriver';
 
 class Operation implements Cancellation {
   cancelled: boolean = false;
@@ -20,17 +21,33 @@ class Operation implements Cancellation {
   }
 }
 
+const NON_DESTRUCTIVE_RELOAD_CODES = new Set<string>([
+  'tunnel_plan_changed',
+  'invalid_config',
+  'reload_unsupported',
+  'not_running',
+  'prepare_failed',
+  'invalid_argument',
+  'allocation_failed',
+  'work_unavailable'
+]);
+
 function isNonDestructiveReloadError(error: unknown): boolean {
-  const msg = (error as Error)?.message ?? '';
-  return msg === 'tunnel_plan_changed' || msg === 'invalid_config' || msg === 'reload_unsupported' ||
-    msg === 'not_running' || msg === 'prepare_failed' ||
-    msg.startsWith('profile_') || msg.startsWith('store_');
+  if (error instanceof ReloadError) {
+    return error.nonDestructive;
+  }
+  const code = (error as { code?: unknown } | undefined)?.code;
+  const tag = typeof code === 'string' && code.length > 0 ? code : ((error as Error | undefined)?.message ?? '');
+  return NON_DESTRUCTIVE_RELOAD_CODES.has(tag) || tag.startsWith('profile_') || tag.startsWith('store_');
 }
 
 /** Called on the Extension's single event loop. Only this object may invoke its driver. */
 export class SessionCoordinator {
   private operation: Operation | undefined;
   private currentOperationId: string = '';
+  private currentProfileRef: string = '';
+  private currentPolicy: SessionPolicy | undefined;
+  private appliedReloadOps: Set<string> = new Set<string>();
   private state: SessionState = 'Idle';
   private error: SessionError = 'none';
   private starting: Promise<void> = Promise.resolve();
@@ -86,6 +103,18 @@ export class SessionCoordinator {
     };
   }
 
+  profileRef(): string {
+    return this.currentProfileRef;
+  }
+
+  policy(): SessionPolicy | undefined {
+    return this.currentPolicy !== undefined ? { ...this.currentPolicy } : undefined;
+  }
+
+  setPolicy(policy: SessionPolicy): void {
+    this.currentPolicy = { ...policy };
+  }
+
   /** Returns acceptance immediately; snapshot becomes Connected only after driver readiness.
    * The most recent op remains a tombstone in Idle so a late retry cannot reconnect it.
    * profileRef is an opaque private-storage key (the store's `<id>:r<rev>`), never a path or
@@ -105,6 +134,9 @@ export class SessionCoordinator {
     const operation = new Operation(operationId);
     this.operation = operation;
     this.currentOperationId = operationId;
+    this.currentProfileRef = profileRef;
+    this.currentPolicy = policy !== undefined ? { ...policy } : undefined;
+    this.appliedReloadOps.clear();
     this.state = 'Starting';
     this.error = 'none';
     this.notify();
@@ -152,6 +184,12 @@ export class SessionCoordinator {
     if (this.reloading) {
       throw new Error('busy');
     }
+    if (operationId === this.currentOperationId) {
+      return this.snapshot();
+    }
+    if (operationId === this.operation.id || this.appliedReloadOps.has(operationId)) {
+      throw new Error('busy');
+    }
     if (typeof this.driver.reload !== 'function') {
       throw new Error('reload_unsupported');
     }
@@ -165,7 +203,10 @@ export class SessionCoordinator {
       if (op.cancelled) {
         throw new Error('cancelled');
       }
+      this.appliedReloadOps.add(operationId);
       this.currentOperationId = operationId;
+      this.currentProfileRef = profileRef;
+      this.currentPolicy = policy !== undefined ? { ...policy } : undefined;
       this.notify();
       return this.snapshot();
     } catch (error) {

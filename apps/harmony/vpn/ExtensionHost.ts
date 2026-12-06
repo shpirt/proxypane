@@ -118,8 +118,8 @@ export class ExtensionHost {
   private settledWaiters: (() => void)[] = [];
   private ending: Promise<void> | undefined;
   private stopRequested: boolean = false;
+  private reloading: boolean = false;
   private probeInFlight: boolean = false;
-  private startPolicy: SessionPolicy | undefined;
   private connectedHooksArmed: boolean = false;
   private networkResetTimer: number | undefined;
   private networkResetInFlight: boolean = false;
@@ -183,11 +183,23 @@ export class ExtensionHost {
     // A released session has requested the exit already (ExtensionSession); the reply that carries
     // this snapshot is the last one, so it says 'ending' rather than leaving the client to guess.
     const ending = this.session !== undefined && this.session.extensionExit() !== 'running';
-    return {
-      phase: ending ? 'ending' : this.phase,
+    const phase: ServicePhase = ending ? 'ending' : this.phase;
+    const snap: ServiceSnapshot = {
+      phase,
       session: this.session === undefined ? idleSession() : this.session.snapshot(),
       reason: this.factory.failureReason()
     };
+    if (phase !== 'waiting' && this.session !== undefined) {
+      const ref = this.session.profileRef?.() ?? '';
+      if (ref.length > 0) {
+        snap.profileRef = ref;
+      }
+      const policy = this.session.policy?.();
+      if (policy !== undefined) {
+        snap.policy = policy;
+      }
+    }
+    return snap;
   }
 
   private onEvent(kind: string, client: number, data: string): void {
@@ -380,11 +392,21 @@ export class ExtensionHost {
     if (nodes === undefined) {
       return;
     }
+    if (this.reloading) {
+      this.send(client, this.reply(id, false, 'busy'));
+      return;
+    }
     try {
       await nodes.selectNode(args.groupId, args.nodeId);
+      const globalTag = this.ports.globalSelectorTag?.() ?? '';
+      if (globalTag.length > 0 && args.groupId === globalTag && this.session !== undefined) {
+        const prev = this.session.policy?.() ?? { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
+        this.session.setPolicy?.({ ...prev, globalOutbound: args.nodeId });
+      }
       const response = this.reply(id, true);
       response.snapshot = this.snapshot();
       this.send(client, response);
+      this.scheduleStateEvent();
     } catch (error) {
       this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'core_error')));
     }
@@ -454,9 +476,19 @@ export class ExtensionHost {
     if (modeCtrl === undefined) {
       return;
     }
+    if (this.reloading) {
+      this.send(client, this.reply(id, false, 'busy'));
+      return;
+    }
     try {
       await modeCtrl.setMode(args.mode);
+      if (this.session !== undefined &&
+        (args.mode === 'rule' || args.mode === 'global' || args.mode === 'direct')) {
+        const prev = this.session.policy?.() ?? { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
+        this.session.setPolicy?.({ ...prev, routingMode: args.mode });
+      }
       this.send(client, this.reply(id, true));
+      this.scheduleStateEvent();
     } catch (error) {
       this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'mode_not_found')));
     }
@@ -513,7 +545,7 @@ export class ExtensionHost {
   }
 
   private start(id: number, op: string, profileRef: string, policy?: SessionPolicy): ControlResponse {
-    if (this.phase === 'ending' && this.session === undefined) {
+    if (this.isEnding()) {
       const ending = this.reply(id, false, 'ending');
       ending.snapshot = this.snapshot();
       return ending;
@@ -536,9 +568,6 @@ export class ExtensionHost {
         this.ports.setLocalDns(initialDns).catch(() => {});
       }
       this.session.start(op, profileRef, policy);
-      if (this.startPolicy === undefined) {
-        this.startPolicy = policy;
-      }
       response = this.reply(id, true);
     } catch (error) {
       // One session per process: another op is refused, including after a clean stop.
@@ -574,21 +603,9 @@ export class ExtensionHost {
       const currentDns = this.ports.network.snapshotDns();
       await this.ports.setLocalDns(currentDns).catch(() => {});
     }
+    this.reloading = true;
     try {
-      const sessionSnap = await this.session.reload(op, profileRef, policy);
-      this.startPolicy = policy;
-      if (sessionSnap.state === 'Connected') {
-        if (this.ports.mode !== undefined && policy !== undefined) {
-          this.ports.mode.setMode(policy.routingMode).catch(() => {});
-        }
-        if (this.ports.nodes !== undefined && this.ports.globalSelectorTag !== undefined &&
-          policy !== undefined && policy.globalOutbound.length > 0) {
-          const globalTag = this.ports.globalSelectorTag();
-          if (globalTag.length > 0) {
-            this.ports.nodes.selectNode(globalTag, policy.globalOutbound).catch(() => {});
-          }
-        }
-      }
+      await this.session.reload(op, profileRef, policy);
       const response = this.reply(id, true);
       response.snapshot = this.snapshot();
       this.send(client, response);
@@ -596,6 +613,8 @@ export class ExtensionHost {
       const response = this.reply(id, false, this.errorCodeFrom(error, 'reload_failed'));
       response.snapshot = this.snapshot();
       this.send(client, response);
+    } finally {
+      this.reloading = false;
     }
     this.scheduleStateEvent();
   }
@@ -638,16 +657,6 @@ export class ExtensionHost {
       }
       if (!this.connectedHooksArmed) {
         this.connectedHooksArmed = true;
-        if (this.ports.mode !== undefined && this.startPolicy !== undefined) {
-          this.ports.mode.setMode(this.startPolicy.routingMode).catch(() => {});
-        }
-        if (this.ports.nodes !== undefined && this.ports.globalSelectorTag !== undefined &&
-          this.startPolicy !== undefined && this.startPolicy.globalOutbound.length > 0) {
-          const globalTag = this.ports.globalSelectorTag();
-          if (globalTag.length > 0) {
-            this.ports.nodes.selectNode(globalTag, this.startPolicy.globalOutbound).catch(() => {});
-          }
-        }
         if (this.ports.network !== undefined) {
           this.ports.network.start(
             (): void => {
@@ -704,7 +713,9 @@ export class ExtensionHost {
 
   private flushStateEvent(): void {
     const snap = this.snapshot();
-    const key = `${snap.phase}|${snap.session.operationId}|${snap.session.state}|${snap.session.error}|${snap.reason}`;
+    const policyKey = snap.policy !== undefined ?
+      `${snap.policy.routingMode},${snap.policy.dnsStrategy},${snap.policy.globalOutbound}` : '';
+    const key = `${snap.phase}|${snap.session.operationId}|${snap.session.state}|${snap.session.error}|${snap.reason}|${snap.profileRef ?? ''}|${policyKey}`;
     if (key === this.lastBroadcastKey) {
       return;
     }

@@ -3,7 +3,7 @@
 // and ProfilePreparation with a fake platform tunnel and native binding.
 const assert = require('node:assert/strict');
 const { load } = require('./resolve.cjs');
-const { CONTROL_PROTOCOL, parseLogPageJson, parseResponse, parseServerMessage } = require('@proxypane/contract');
+const { CONTROL_PROTOCOL, parseEvent, parseLogPageJson, parseResponse, parseServerMessage } = require('@proxypane/contract');
 const { ExtensionHost } = load('ExtensionHost.js');
 const { ExtensionSession } = load('ExtensionSession.js');
 const { ResourceSessionDriver } = load('ResourceSessionDriver.js');
@@ -600,17 +600,21 @@ async function main() {
     endpoint.frame(2, request(2, 'set_mode', { mode: { mode: 'bad mode!' } }));
     assert.equal(endpoint.last(2).error, 'invalid_request');
 
-    // Start with policy routingMode='global' -> startup sync overrides stale mode once Connected.
+    // Start forwards policy to driver.start instead of fire-and-forget setMode on Connected.
+    let startedPolicy;
+    const origStart = driver.start.bind(driver);
+    driver.start = async (ref, token, policy) => { startedPolicy = policy; return origStart(ref, token, policy); };
     endpoint.frame(1, request(4, 'start', { start: { op: OP, profileRef: REF, policy: { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' } } }));
     await sleep(15);
-    assert.deepEqual(setModeCalls, ['global']);
+    assert.deepEqual(setModeCalls, []);
+    assert.deepEqual(startedPolicy, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
     assert.equal(typeof netCallback, 'function');
 
     endpoint.frame(1, request(5, 'get_mode'));
     await sleep(15);
     const getModeReply = endpoint.sent.find(item => item.response.id === 5);
     assert.ok(getModeReply && getModeReply.response.ok);
-    assert.equal(getModeReply.response.modeState.current, 'global');
+    assert.equal(getModeReply.response.modeState.current, 'rule');
 
     endpoint.frame(1, request(6, 'set_mode', { mode: { mode: 'direct' } }));
     await sleep(15);
@@ -635,17 +639,29 @@ async function main() {
     assert.ok(netStopped >= 1); // rejects: network monitor not stopped on session end
   }
   {
-    // Connected hooks sync globalSelectorTag selection to override stale cache.db.
+    // Start forwards globalOutbound policy to driver.start and blocks concurrent set_mode/select while reloading.
     const endpoint = new FakeEndpoint();
-    const driver = driverFixture();
+    let reloadGate = null;
+    const startedPolicies = [];
+    const baseDriver = driverFixture();
+    const driver = {
+      ...baseDriver,
+      async start(ref, token, policy) { startedPolicies.push(policy); return baseDriver.start(ref, token, policy); },
+      async reload() { if (reloadGate) await reloadGate.promise; }
+    };
     const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
     const exit = { calls: 0, async end() { this.calls++; } };
     const selectCalls = [];
+    const modeCalls = [];
     const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
         nodes: {
           listGroups: async () => ({ groups: [], total: 0 }),
           selectNode: async (g, n) => { selectCalls.push([g, n]); },
           probe: async () => ({ results: [] })
+        },
+        mode: {
+          getMode: async () => ({ current: 'rule', modes: ['rule', 'global', 'direct'] }),
+          setMode: async mode => { modeCalls.push(mode); }
         },
         globalSelectorTag: () => '__pp_global__'
       });
@@ -654,9 +670,26 @@ async function main() {
       start: { op: OP, profileRef: REF, policy: { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' } }
     }));
     await sleep(20);
-    assert.deepEqual(selectCalls, [['__pp_global__', 'backup']]);
+    assert.deepEqual(selectCalls, []);
+    assert.deepEqual(startedPolicies, [{ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' }]);
+
+    reloadGate = deferred();
+    const OP_RELOAD = '33333333-3333-4333-8333-333333333333';
+    endpoint.frame(1, request(3, 'reload', { reload: { op: OP_RELOAD, profileRef: 'prof-2:r1' } }));
+    await tick();
+    endpoint.frame(1, request(4, 'set_mode', { mode: { mode: 'direct' } }));
+    endpoint.frame(1, request(5, 'select', { select: { groupId: '__pp_global__', nodeId: 'backup' } }));
+    await tick();
+    assert.equal(endpoint.sent.find(item => item.response.id === 4).response.error, 'busy');
+    assert.equal(endpoint.sent.find(item => item.response.id === 5).response.error, 'busy');
+    assert.deepEqual(modeCalls, []);
+    assert.deepEqual(selectCalls, []);
+    reloadGate.resolve();
+    await sleep(15);
+    assert.equal(endpoint.sent.find(item => item.response.id === 3).response.ok, true);
+
     endpoint.autoClose = false;
-    endpoint.frame(1, request(3, 'stop'));
+    endpoint.frame(1, request(6, 'stop'));
     driver.released.resolve();
     await sleep(40);
   }
@@ -717,11 +750,116 @@ async function main() {
     assert.equal(okReloadReply.response.snapshot.session.operationId, OP2);
     assert.equal(exit.calls, 0);
 
+    // Repeating current reload op is idempotent; start op or stale reload op is rejected; start cannot use reload op.
+    const countBefore = reloadCalls.length;
+    endpoint.frame(1, request(5, 'reload', { reload: { op: OP2, profileRef: 'prof-2:r1' } }));
+    await sleep(10);
+    assert.equal(endpoint.sent.find(item => item.response.id === 5).response.ok, true);
+    assert.equal(reloadCalls.length, countBefore);
+    endpoint.frame(1, request(6, 'reload', { reload: { op: OP, profileRef: REF } }));
+    await sleep(10);
+    assert.equal(endpoint.sent.find(item => item.response.id === 6).response.error, 'busy');
+    endpoint.frame(1, request(7, 'start', { start: { op: OP2, profileRef: REF } }));
+    assert.equal(endpoint.sent.find(item => item.response.id === 7).response.error, 'busy');
+
     endpoint.autoClose = false;
-    endpoint.frame(1, request(5, 'stop'));
+    endpoint.frame(1, request(8, 'stop'));
     driver.released.resolve();
+    await sleep(1);
+    // Post-release microtask/timer window refuses start with ending.
+    endpoint.frame(1, request(9, 'start', { start: { op: OP, profileRef: REF } }));
+    const postReleaseStart = endpoint.sent.find(item => item.response.id === 9);
+    assert.ok(postReleaseStart && !postReleaseStart.response.ok);
+    assert.equal(postReleaseStart.response.error, 'ending');
     await sleep(40);
     assert.ok(screenStopped >= 1);
+  }
+  {
+    // ServiceSnapshot carries authoritative profileRef and effective policy (omitted in waiting),
+    // updates atomically on reload/set_mode/global select, and triggers coalesced state events.
+    assert.throws(() => parseResponse(JSON.stringify({
+      v: 2, id: 1, ok: true, epoch: EPOCH,
+      snapshot: { phase: 'session', session: { operationId: OP, state: 'Connected', error: 'none' }, reason: '', profileRef: '../bad' }
+    })), /invalid_response/);
+    assert.throws(() => parseResponse(JSON.stringify({
+      v: 2, id: 1, ok: true, epoch: EPOCH,
+      snapshot: {
+        phase: 'session', session: { operationId: OP, state: 'Connected', error: 'none' }, reason: '',
+        policy: { routingMode: 'invalid', dnsStrategy: 'profile', globalOutbound: '' }
+      }
+    })), /invalid_response/);
+
+    const endpoint = new FakeEndpoint();
+    let reloadErr = null;
+    const baseDriver = driverFixture();
+    const driver = {
+      ...baseDriver,
+      async reload() { if (reloadErr) throw reloadErr; }
+    };
+    const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
+    const exit = { calls: 0, async end() { this.calls++; } };
+    const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
+      nodes: {
+        listGroups: async () => ({ groups: [], total: 0 }),
+        selectNode: async () => {},
+        probe: async () => ({ results: [] })
+      },
+      mode: {
+        getMode: async () => ({ current: 'rule', modes: ['rule', 'global', 'direct'] }),
+        setMode: async () => {}
+      },
+      globalSelectorTag: () => '__pp_global__'
+    });
+    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    const waitingSnap = endpoint.sent.find(item => item.response && item.response.id === 1).response.snapshot;
+    assert.equal(waitingSnap.phase, 'waiting');
+    assert.equal(waitingSnap.profileRef, undefined);
+    assert.equal(waitingSnap.policy, undefined);
+
+    endpoint.frame(1, request(2, 'subscribe', { subscribe: { state: true, traffic: false } }));
+    const initPolicy = { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: 'n1' };
+    endpoint.frame(1, request(3, 'start', { start: { op: OP, profileRef: 'prof-1:r1', policy: initPolicy } }));
+    await sleep(20);
+    const startSnap = endpoint.sent.find(item => item.response && item.response.id === 3).response.snapshot;
+    assert.equal(startSnap.profileRef, 'prof-1:r1');
+    assert.deepEqual(startSnap.policy, initPolicy);
+
+    // Failed reload keeps authoritative profileRef and policy unchanged.
+    const OP2 = '22222222-2222-4222-8222-222222222222';
+    reloadErr = new Error('invalid_config');
+    endpoint.frame(1, request(4, 'reload', { reload: { op: OP2, profileRef: 'prof-2:r1', policy: { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: 'n2' } } }));
+    await sleep(15);
+    const failedSnap = endpoint.sent.find(item => item.response && item.response.id === 4).response.snapshot;
+    assert.equal(failedSnap.profileRef, 'prof-1:r1');
+    assert.deepEqual(failedSnap.policy, initPolicy);
+
+    // Successful reload updates profileRef and policy and emits a state event.
+    reloadErr = null;
+    const nextPolicy = { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: 'n2' };
+    endpoint.frame(1, request(5, 'reload', { reload: { op: OP2, profileRef: 'prof-2:r1', policy: nextPolicy } }));
+    await sleep(15);
+    const okSnap = endpoint.sent.find(item => item.response && item.response.id === 5).response.snapshot;
+    assert.equal(okSnap.profileRef, 'prof-2:r1');
+    assert.deepEqual(okSnap.policy, nextPolicy);
+
+    // Confirmed set_mode and global select update effective policy and emit state events.
+    endpoint.frame(1, request(6, 'set_mode', { mode: { mode: 'direct' } }));
+    await sleep(15);
+    assert.deepEqual(host.snapshot().policy, { routingMode: 'direct', dnsStrategy: 'ipv4_only', globalOutbound: 'n2' });
+    endpoint.frame(1, request(7, 'select', { select: { groupId: '__pp_global__', nodeId: 'n3' } }));
+    await sleep(15);
+    const selectSnap = endpoint.sent.find(item => item.response && item.response.id === 7).response.snapshot;
+    assert.deepEqual(selectSnap.policy, { routingMode: 'direct', dnsStrategy: 'ipv4_only', globalOutbound: 'n3' });
+
+    const stateEvents = endpoint.pushed.filter(item => item.event && item.event.ev === 'state').map(item => parseEvent(JSON.stringify(item.event)));
+    assert.ok(stateEvents.some(e => e.snapshot.profileRef === 'prof-2:r1' && e.snapshot.policy.globalOutbound === 'n2'));
+    assert.ok(stateEvents.some(e => e.snapshot.policy && e.snapshot.policy.routingMode === 'direct'));
+    assert.ok(stateEvents.some(e => e.snapshot.policy && e.snapshot.policy.globalOutbound === 'n3'));
+
+    endpoint.autoClose = false;
+    endpoint.frame(1, request(8, 'stop'));
+    driver.released.resolve();
+    await sleep(40);
   }
   console.log('PASS: Extension host protocol, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
