@@ -308,6 +308,25 @@ int main() {
     server->Stop();
   }
   Check(OpenDescriptors() == before, "no descriptors leak after rejection");
+  {
+    // Concurrent Stats() + Stop() must not race on the stopped flag.
+    Events events;
+    auto server = Server::Start(path, static_cast<int64_t>(getuid()), [&](Event &&e) { return events.Push(std::move(e)); });
+    std::atomic<bool> done{false};
+    std::thread reader([&]() {
+      while (!done.load()) {
+        const std::string s = server->Stats();
+        Check(Has(s, "\"stopped\":"), "stats includes stopped field");
+      }
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    server->Stop();
+    done.store(true);
+    reader.join();
+    Check(Has(server->Stats(), "\"stopped\":true"), "stopped reported after concurrent stop");
+  }
+  Check(OpenDescriptors() == before, "no descriptors leak after concurrent stats/stop");
+  std::cout << "PASS: concurrent Stats() and Stop() do not race\n";
   rmdir(templ);
   std::cout << "PASS: wrong-uid peer rejected before any frame\n";
   std::cout << "Host AF_UNIX only; no HarmonyOS sandbox, SO_PEERCRED or ArkTS scheduling claim.\n";

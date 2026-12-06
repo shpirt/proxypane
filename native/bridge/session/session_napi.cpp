@@ -1,6 +1,7 @@
 // Node-API surface of the process's single core session (SessionOwner). Protection requests reach
 // the ArkTS thread through one thread-safe function; start, stop and drain block on worker threads.
 #include "session_napi.h"
+#include "protection_queue.h"
 #include "session_owner.h"
 #include <cmath>
 #include <cstdint>
@@ -265,8 +266,8 @@ napi_value Start(napi_env env, napi_callback_info info)
     napi_value name = nullptr;
     napi_threadsafe_function function = nullptr;
     if (!dispatcher || napi_create_string_utf8(env, "ProxyPaneProtect", NAPI_AUTO_LENGTH, &name) != napi_ok ||
-        napi_create_threadsafe_function(env, args[3], nullptr, name, 0, 1, dispatcher.get(), FinalizeDispatcher,
-                                        nullptr, CallProtect, &function) != napi_ok) {
+        napi_create_threadsafe_function(env, args[3], nullptr, name, proxypane::ProtectionQueue::kDefaultCapacity, 1,
+                                        dispatcher.get(), FinalizeDispatcher, nullptr, CallProtect, &function) != napi_ok) {
         owner.AbortStart("dispatcher_unavailable");
         return Throw(env, "dispatcher_unavailable", "Cannot create the protection dispatcher");
     }

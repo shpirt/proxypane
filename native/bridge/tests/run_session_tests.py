@@ -24,7 +24,8 @@ SCENARIOS = ("single-session", "invalid-input", "start-failure-latches", "uncert
              "env-exit-keeps-delivered", "env-exit-latches-unused-process",
              "runtime-groups-select-probe", "stop-cancels-inflight-probe",
              "reload-happy-and-non-destructive-reject", "reload-suspend-wakes-dials-and-resumes",
-             "reload-close-failure-latches", "reload-start-failure-latches", "reload-cancel-during-reload")
+             "reload-close-failure-latches", "reload-start-failure-latches", "reload-cancel-during-reload",
+             "protect-tsfn-queue-bounded")
 RESOURCE_SCENARIOS = ("extension-lifecycle", "uncertain-core-ends-extension", "cancel-during-start")
 
 

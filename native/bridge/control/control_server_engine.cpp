@@ -83,7 +83,7 @@ struct Server::Impl {
   uint32_t nextClient = 0;
   std::atomic<bool> stopping{false};
   std::mutex stopMutex;
-  bool stopped = false;
+  std::atomic<bool> stopped{false};
   uint64_t accepted = 0, rejectedUid = 0, rejectedLimit = 0, frames = 0, oversize = 0, peerClosed = 0,
            serverClosed = 0, sendOverflow = 0, eventsDropped = 0, ioErrors = 0, readPauses = 0;
 
@@ -336,7 +336,7 @@ void Server::Delivered(uint32_t client) {
 void Server::Stop() {
   auto &s = *impl_;
   std::lock_guard<std::mutex> stop(s.stopMutex);
-  if (s.stopped) return;
+  if (s.stopped.load()) return;
   s.stopping = true;
   {
     std::lock_guard<std::mutex> lock(s.mutex);
@@ -351,7 +351,7 @@ void Server::Stop() {
     }
   }
   if (!s.path.empty()) unlink(s.path.c_str());
-  s.stopped = true;
+  s.stopped.store(true);
 }
 
 std::string Server::Stats() const {
@@ -363,7 +363,7 @@ std::string Server::Stats() const {
       << ",\"frames\":" << s.frames << ",\"oversize\":" << s.oversize << ",\"peerClosed\":" << s.peerClosed
       << ",\"serverClosed\":" << s.serverClosed << ",\"sendOverflow\":" << s.sendOverflow
       << ",\"eventsDropped\":" << s.eventsDropped << ",\"ioErrors\":" << s.ioErrors
-      << ",\"readPauses\":" << s.readPauses << ",\"stopped\":" << (s.stopped ? "true" : "false") << "}";
+      << ",\"readPauses\":" << s.readPauses << ",\"stopped\":" << (s.stopped.load() ? "true" : "false") << "}";
   return out.str();
 }
 
