@@ -688,6 +688,120 @@ async function main() {
     assert.equal(persisted.length, 1);
   }
 
+  // 14. UiSessionCoordinator.syncOnForeground() verifies active/syncing sessions and skips idle ones.
+  {
+    let verifyCalls = 0;
+    let isConnected = false;
+    let connStatus = 'disconnected';
+    const ctrl = new contract.UiSessionCoordinator({
+      coreDescriptor: contract.unavailableCoreDescriptor('sing-box'),
+      client: {
+        isConnected: () => isConnected,
+        getConnectionStatus: () => connStatus,
+        attach: async () => undefined,
+        verifyConnection: async () => { verifyCalls += 1; return undefined; },
+        connectWithRetry: async () => {},
+        subscribe: async () => {},
+        start: async () => { throw new Error('unused'); },
+        stop: async () => ({ ended: true }),
+        selectNode: async () => { throw new Error('unused'); },
+        setMode: async () => {}
+      },
+      getEndpoint: () => '/tmp/sock',
+      getRevision: () => 'rev-1',
+      getSelectedProfileRef: () => 'p1:r1',
+      startVpnExtension: async () => {},
+      validateProfilePolicy: async () => '',
+      persistPolicy: async () => {},
+      persistNodeSelection: async () => {},
+      generateOperationId: () => 'op-1',
+      delay: async () => {},
+      onStateChange: () => {},
+      onShow: () => {},
+      onNotificationSync: () => {},
+      onNotificationReconcileStartup: () => {},
+      onResetLogs: () => {},
+      onAppendUnexpectedEndLog: () => {},
+      onAutoLogSync: () => {},
+      onNodesRefresh: () => {},
+      onNodesClear: () => {},
+      onReplaySavedNodes: () => {},
+      onRequestGlobalExitSheet: () => {}
+    });
+
+    ctrl.syncOnForeground();
+    assert.equal(verifyCalls, 0);
+
+    isConnected = true;
+    connStatus = 'connected';
+    ctrl.observeStatus('connected');
+    ctrl.syncOnForeground();
+    assert.equal(verifyCalls, 1);
+    ctrl.dispose();
+  }
+
+  // 15. Foreground silent-traffic watchdog probes once when traffic stops, and pauses on background.
+  {
+    let verifyCalls = 0;
+    const ctrl = new contract.UiSessionCoordinator({
+      coreDescriptor: contract.unavailableCoreDescriptor('sing-box'),
+      foregroundSilentMs: 25,
+      client: {
+        isConnected: () => true,
+        getConnectionStatus: () => 'connected',
+        attach: async () => undefined,
+        verifyConnection: async () => { verifyCalls += 1; return undefined; },
+        connectWithRetry: async () => {},
+        subscribe: async () => {},
+        start: async () => { throw new Error('unused'); },
+        stop: async () => ({ ended: true }),
+        selectNode: async () => { throw new Error('unused'); },
+        setMode: async () => {}
+      },
+      getEndpoint: () => '/tmp/sock',
+      getRevision: () => 'rev-1',
+      getSelectedProfileRef: () => 'p1:r1',
+      startVpnExtension: async () => {},
+      validateProfilePolicy: async () => '',
+      persistPolicy: async () => {},
+      persistNodeSelection: async () => {},
+      generateOperationId: () => 'op-1',
+      delay: async () => {},
+      onStateChange: () => {},
+      onShow: () => {},
+      onNotificationSync: () => {},
+      onNotificationReconcileStartup: () => {},
+      onResetLogs: () => {},
+      onAppendUnexpectedEndLog: () => {},
+      onAutoLogSync: () => {},
+      onNodesRefresh: () => {},
+      onNodesClear: () => {},
+      onReplaySavedNodes: () => {},
+      onRequestGlobalExitSheet: () => {}
+    });
+
+    ctrl.observeSnapshot({ phase: 'session', session: { operationId: 'op-1', state: 'Connected', error: 'none' }, reason: '' });
+    ctrl.observeStatus('connected');
+    ctrl.syncOnForeground(); // 1st call from immediate foreground sync
+    assert.equal(verifyCalls, 1);
+
+    // Traffic resets the silent timer; while traffic keeps arriving, no extra probe runs.
+    await new Promise(r => setTimeout(r, 15));
+    ctrl.observeTraffic({ available: true, rxBytes: 10, txBytes: 10, rxRateBps: 10, txRateBps: 10, uptimeMs: 1000 });
+    assert.equal(verifyCalls, 1);
+
+    // Silence past foregroundSilentMs (25ms) triggers one probe.
+    await new Promise(r => setTimeout(r, 40));
+    assert.equal(verifyCalls, 2);
+
+    // Backgrounding cancels the timer so silence in background triggers zero probes.
+    ctrl.observeTraffic({ available: true, rxBytes: 20, txBytes: 20, rxRateBps: 10, txRateBps: 10, uptimeMs: 2000 });
+    ctrl.pauseForegroundSync();
+    await new Promise(r => setTimeout(r, 40));
+    assert.equal(verifyCalls, 2);
+    ctrl.dispose();
+  }
+
   console.log('PASS: ui contract, capability gating, formatting, policy switch, notification, diagnostic and preferences tests');
 }
 

@@ -153,6 +153,7 @@ export class ControlSessionClient {
   private reconnectTimer: number | undefined = undefined;
   private retryTimer: number | undefined = undefined;
   private retryWake: (() => void) | undefined = undefined;
+  private verifyInFlight: Promise<ServiceSnapshot | undefined> | undefined = undefined;
   private backoffMs: number;
 
   constructor(private readonly factory: ControlTransportFactory,
@@ -336,6 +337,53 @@ export class ControlSessionClient {
       this.setStatus('disconnected', lastError);
     }
     throw new Error(`no service: ${lastError}`.slice(0, 120));
+  }
+
+  /** Probes an existing connection or stalled reconnect on foreground resume so a killed service
+   * does not leave the UI stuck in Connected or syncing. Deduplicates concurrent calls (e.g.
+   * onPageShow + onForeground firing back-to-back). */
+  verifyConnection(): Promise<ServiceSnapshot | undefined> {
+    if (this.closed || this.stopIntent) {
+      return Promise.resolve(undefined);
+    }
+    if (this.verifyInFlight !== undefined) {
+      return this.verifyInFlight;
+    }
+    const run = this.runVerifyConnection().finally(() => {
+      if (this.verifyInFlight === run) {
+        this.verifyInFlight = undefined;
+      }
+    });
+    this.verifyInFlight = run;
+    return run;
+  }
+
+  private async runVerifyConnection(): Promise<ServiceSnapshot | undefined> {
+    if (this.closed || this.stopIntent) {
+      return undefined;
+    }
+    if (this.connected) {
+      try {
+        const response = await this.request('snapshot');
+        if (!response.ok || response.snapshot === undefined) {
+          throw new Error(response.error ?? 'snapshot_failed');
+        }
+        this.adoptSnapshot(response.snapshot);
+        return this.lastSnapshot;
+      } catch (_error) {
+        if (!this.closed && !this.stopIntent && this.endpointPath !== '' && this.revision !== '') {
+          this.clearReconnectTimer();
+          await this.tryReconnect();
+        }
+        return this.lastSnapshot;
+      }
+    }
+    if (this.status === 'syncing' && !this.handshaking && this.endpointPath !== '' && this.revision !== '') {
+      this.clearReconnectTimer();
+      await this.tryReconnect();
+      return this.lastSnapshot;
+    }
+    return undefined;
   }
 
   async start(op: string, profileRef: string, policy?: SessionPolicy): Promise<ServiceSnapshot> {

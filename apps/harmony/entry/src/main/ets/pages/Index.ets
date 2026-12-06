@@ -26,6 +26,7 @@ import {
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
 import { LocalSocketTransport } from '../control/LocalSocketTransport';
+import { appendLifecycleLog, clearLifecycleLog, readLifecycleLog } from '../control/LifecycleLog';
 import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
 import { HarmonyPreferencesStorage } from '../control/HarmonyPreferencesStorage';
 import { VpnAuthObserver } from '../control/VpnAuthObserver';
@@ -125,6 +126,7 @@ struct Index {
   @State serviceEndedAbnormal: boolean = false;
   @State logsText: string = '';
   @State logCount: number = 0;
+  @State lifecycleLogsText: string = '';
   @State logsPageVisible: boolean = false;
   @State diagStatusText: string = '';
   @State autoPullLogs: boolean = false;
@@ -194,9 +196,11 @@ struct Index {
   private nodesCtrl: UiNodesController | undefined = undefined;
   private profileCtrl: UiProfileController | undefined = undefined;
   private client: ControlSessionClient = new ControlSessionClient(
-    (): LocalSocketTransport => new LocalSocketTransport(),
+    (): LocalSocketTransport => new LocalSocketTransport((): string | undefined => this.context?.filesDir),
     {
       onStatus: (status: ConnectionStatus, detail?: string): void => {
+        hilog.info(0x0000, 'ProxyPaneUI', 'onStatus=%{public}s detail=%{public}s', status, detail ?? '');
+        this.recordLifecycle(`onStatus=${status} detail=${detail ?? ''}`);
         this.sessionCtrl?.observeStatus(status, detail);
       },
       onSnapshot: (snapshot: ServiceSnapshot): void => {
@@ -206,6 +210,9 @@ struct Index {
         this.sessionCtrl?.observeTraffic(traffic);
       },
       onServiceEnded: (abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void => {
+        hilog.info(0x0000, 'ProxyPaneUI', 'onServiceEnded abnormal=%{public}s last=%{public}s',
+          String(abnormal), describe(lastSnapshot));
+        this.recordLifecycle(`onServiceEnded abnormal=${String(abnormal)} last=${describe(lastSnapshot)}`);
         this.sessionCtrl?.observeServiceEnded(abnormal, lastSnapshot);
       }
     }
@@ -213,6 +220,16 @@ struct Index {
   private logCursor: number = 0;
   private logLines: string[] = [];
   private autoLogTimer: number = -1;
+  private readonly onAbilityForeground = (): void => {
+    const info = `eventHub.foreground status=${this.connectionStatus} connected=${String(this.client.connected)} snap=${describe(this.snapshotView)}`;
+    hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', info);
+    this.recordLifecycle(info);
+    this.notifications?.refreshPermission().catch(() => {});
+    this.sessionCtrl?.syncOnForeground();
+  };
+  private readonly onAbilityBackground = (): void => {
+    this.sessionCtrl?.pauseForegroundSync();
+  };
 
   private syncSessionState(s: UiSessionState): void {
     this.connectionStatus = s.connectionStatus;
@@ -273,6 +290,23 @@ struct Index {
       getConnectionStatus: (): ConnectionStatus => this.client.connectionStatus,
       attach: (endpoint: string, revision: string): Promise<ServiceSnapshot | undefined> =>
         this.client.attach(endpoint, revision),
+      verifyConnection: async (): Promise<ServiceSnapshot | undefined> => {
+        const startInfo = `verifyConnection start connected=${String(this.client.connected)} status=${this.client.connectionStatus}`;
+        hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', startInfo);
+        this.recordLifecycle(startInfo);
+        try {
+          const snap = await this.client.verifyConnection();
+          const doneInfo = `verifyConnection done status=${this.client.connectionStatus} snap=${describe(snap)}`;
+          hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', doneInfo);
+          this.recordLifecycle(doneInfo);
+          return snap;
+        } catch (err) {
+          const errMsg = (err as Error)?.message ?? 'unknown';
+          hilog.error(0x0000, 'ProxyPaneUI', 'verifyConnection error=%{public}s', errMsg);
+          this.recordLifecycle(`verifyConnection error=${errMsg}`);
+          throw err as Error;
+        }
+      },
       connectWithRetry: async (endpoint: string, revision: string, deadlineMs: number): Promise<void> => {
         await this.client.connectWithRetry(endpoint, revision, deadlineMs);
       },
@@ -345,12 +379,7 @@ struct Index {
       },
       onResetLogs: (): void => { this.resetLogs(); },
       onAppendUnexpectedEndLog: (reasonCode: string): void => {
-        this.logLines.push(`[service] 后台连接已中断 (${reasonCode})`);
-        if (this.logLines.length > MAX_DISPLAY_LOGS) {
-          this.logLines = this.logLines.slice(this.logLines.length - MAX_DISPLAY_LOGS);
-        }
-        this.logCount = this.logLines.length;
-        this.logsText = this.logLines.join('\n');
+        this.recordLifecycle(`unexpected_end reason=${reasonCode}`);
       },
       onAutoLogSync: (shouldRun: boolean): void => {
         if (shouldRun) {
@@ -465,6 +494,8 @@ struct Index {
   aboutToAppear(): void {
     try {
       this.context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      this.context.eventHub.on('pp:foreground', this.onAbilityForeground);
+      this.context.eventHub.on('pp:background', this.onAbilityBackground);
       this.self = selfInfo();
       this.store = openProfileStore(this.context);
       this.manager = new ProfileManager({
@@ -518,7 +549,14 @@ struct Index {
   }
 
   onPageShow(): void {
+    const info = `onPageShow status=${this.connectionStatus} connected=${String(this.client.connected)} snap=${describe(this.snapshotView)}`;
+    hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', info);
+    this.recordLifecycle(info);
     this.notifications?.refreshPermission().catch(() => {});
+    this.sessionCtrl?.syncOnForeground();
+    if (this.logsPageVisible) {
+      this.refreshLifecycleLogs();
+    }
     if (this.autoPullLogs && this.logsPageVisible) {
       this.startAutoLogTimer();
     }
@@ -526,13 +564,33 @@ struct Index {
 
   onPageHide(): void {
     this.stopAutoLogTimer();
+    this.sessionCtrl?.pauseForegroundSync();
   }
 
   aboutToDisappear(): void {
     this.stopAutoLogTimer();
+    this.context?.eventHub.off('pp:foreground', this.onAbilityForeground);
+    this.context?.eventHub.off('pp:background', this.onAbilityBackground);
+    this.sessionCtrl?.dispose();
     this.authObserver?.dispose();
     this.notifications?.dispose();
     this.client.close().catch(() => {});
+  }
+
+  private recordLifecycle(event: string): void {
+    appendLifecycleLog(this.context?.filesDir, 'ui', event);
+    if (this.logsPageVisible) {
+      this.lifecycleLogsText = readLifecycleLog(this.context?.filesDir);
+    }
+  }
+
+  private refreshLifecycleLogs(): void {
+    this.lifecycleLogsText = readLifecycleLog(this.context?.filesDir);
+  }
+
+  private clearLifecycleLogs(): void {
+    clearLifecycleLog(this.context?.filesDir);
+    this.lifecycleLogsText = '';
   }
 
   /** logText replaces text in hilog when the UI line holds data the log must not (addresses). */
@@ -1140,6 +1198,7 @@ struct Index {
         LogsPage({
           logsText: this.logsText,
           hasLogLines: this.logCount > 0,
+          lifecycleLogsText: this.lifecycleLogsText,
           autoPullLogs: this.autoPullLogs,
           logBusy: this.logBusy,
           canPullLogs: this.isSessionConnected(),
@@ -1160,6 +1219,12 @@ struct Index {
           onClearLogs: (): void => {
             this.clearLogs();
           },
+          onRefreshLifecycleLogs: (): void => {
+            this.refreshLifecycleLogs();
+          },
+          onClearLifecycleLogs: (): void => {
+            this.clearLifecycleLogs();
+          },
           onCopyDiagnostic: (): void => {
             this.copyDiagnosticReport().catch(() => {});
           }
@@ -1169,6 +1234,7 @@ struct Index {
       .backgroundColor(ThemeColors.bgCanvas)
       .onShown((): void => {
         this.logsPageVisible = true;
+        this.refreshLifecycleLogs();
         if (this.autoPullLogs) {
           this.startAutoLogTimer();
         }

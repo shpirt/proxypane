@@ -18,6 +18,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { parseSessionPreferences, ThemeMode } from '@proxypane/contract';
 import { HarmonyPreferencesStorage } from '../control/HarmonyPreferencesStorage';
+import { appendLifecycleLog } from '../control/LifecycleLog';
 
 const DOMAIN = 0x0000;
 
@@ -48,10 +49,12 @@ export default class EntryAbility extends UIAbility {
       hilog.error(DOMAIN, 'testTag', 'Failed to set colorMode. Cause: %{public}s', JSON.stringify(err));
     }
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
+    appendLifecycleLog(this.context.filesDir, 'ui', 'EntryAbility.onCreate');
   }
 
   onDestroy(): void {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
+    appendLifecycleLog(this.context.filesDir, 'ui', 'EntryAbility.onDestroy');
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
@@ -74,11 +77,15 @@ export default class EntryAbility extends UIAbility {
 
   onForeground(): void {
     // Ability has brought to foreground
-    hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
+    hilog.info(DOMAIN, 'ProxyPaneUI', '%{public}s', 'Ability onForeground');
+    appendLifecycleLog(this.context.filesDir, 'ui', 'EntryAbility.onForeground');
+    this.context.eventHub.emit('pp:foreground');
   }
 
   onBackground(): void {
     // Ability has back to background
-    hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
+    hilog.info(DOMAIN, 'ProxyPaneUI', '%{public}s', 'Ability onBackground');
+    appendLifecycleLog(this.context.filesDir, 'ui', 'EntryAbility.onBackground');
+    this.context.eventHub.emit('pp:background');
   }
 }
