@@ -1,11 +1,13 @@
 import { validProbeUrl } from './ControlProtocol';
-import { DEFAULT_SESSION_POLICY, normalizeSessionPolicy, SessionPolicy } from './RoutingPolicy';
+import {
+  DEFAULT_SESSION_POLICY, normalizeSessionPolicy, sanitizeAppProxyBundles, SessionPolicy
+} from './RoutingPolicy';
 
 export const SESSION_PREFS_VERSION = 1;
 export const MAX_PREF_PROFILES = 32;
 export const MAX_PREF_GROUPS_PER_PROFILE = 32;
 export const MAX_PREF_TAG_LENGTH = 256;
-export const MAX_PREF_BYTES = 65536;
+export const MAX_PREF_BYTES = 131072;
 export const DEFAULT_NODE_PROBE_URL = 'https://www.gstatic.com/generate_204';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -20,6 +22,8 @@ export interface SessionPreferences {
   nodeProbeUrl: string;
   nodeLayout: NodeLayoutMode;
   nodeSortMode: NodeSortMode;
+  appProxyBypassBundles: string[];
+  appProxyOnlyBundles: string[];
 }
 
 const THEME_MODES: string[] = ['system', 'light', 'dark'];
@@ -76,7 +80,9 @@ function copyPolicy(policy: SessionPolicy): SessionPolicy {
   return {
     routingMode: normalized.routingMode,
     dnsStrategy: normalized.dnsStrategy,
-    globalOutbound: globalOutbound
+    globalOutbound: globalOutbound,
+    appProxyMode: normalized.appProxyMode ?? 'profile',
+    appProxyBundles: (normalized.appProxyBundles ?? []).slice()
   };
 }
 
@@ -119,13 +125,17 @@ export function defaultSessionPreferences(): SessionPreferences {
     policy: {
       routingMode: DEFAULT_SESSION_POLICY.routingMode,
       dnsStrategy: DEFAULT_SESSION_POLICY.dnsStrategy,
-      globalOutbound: DEFAULT_SESSION_POLICY.globalOutbound
+      globalOutbound: DEFAULT_SESSION_POLICY.globalOutbound,
+      appProxyMode: 'profile',
+      appProxyBundles: []
     },
     nodeSelections: {},
     themeMode: 'system',
     nodeProbeUrl: DEFAULT_NODE_PROBE_URL,
     nodeLayout: 'grid',
-    nodeSortMode: 'default'
+    nodeSortMode: 'default',
+    appProxyBypassBundles: [],
+    appProxyOnlyBundles: []
   };
 }
 
@@ -165,7 +175,9 @@ export function parseSessionPreferences(raw: string): SessionPreferences {
     themeMode: normalizeThemeMode(obj['themeMode']),
     nodeProbeUrl: normalizeNodeProbeUrl(obj['nodeProbeUrl']),
     nodeLayout: normalizeNodeLayout(obj['nodeLayout']),
-    nodeSortMode: normalizeNodeSortMode(obj['nodeSortMode'])
+    nodeSortMode: normalizeNodeSortMode(obj['nodeSortMode']),
+    appProxyBypassBundles: sanitizeAppProxyBundles(obj['appProxyBypassBundles']),
+    appProxyOnlyBundles: sanitizeAppProxyBundles(obj['appProxyOnlyBundles'])
   };
 }
 
@@ -177,7 +189,9 @@ export function serializeSessionPreferences(prefs: SessionPreferences): string {
     themeMode: normalizeThemeMode(prefs.themeMode),
     nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
     nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
-    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode),
+    appProxyBypassBundles: sanitizeAppProxyBundles(prefs.appProxyBypassBundles),
+    appProxyOnlyBundles: sanitizeAppProxyBundles(prefs.appProxyOnlyBundles)
   };
   return JSON.stringify(clean);
 }
@@ -190,7 +204,28 @@ export function setPolicyPreference(prefs: SessionPreferences, policy: SessionPo
     themeMode: normalizeThemeMode(prefs.themeMode),
     nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
     nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
-    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode),
+    appProxyBypassBundles: sanitizeAppProxyBundles(prefs.appProxyBypassBundles),
+    appProxyOnlyBundles: sanitizeAppProxyBundles(prefs.appProxyOnlyBundles)
+  };
+}
+
+export function setAppProxyPreference(
+  prefs: SessionPreferences,
+  policy: SessionPolicy,
+  bypassBundles: string[],
+  onlyBundles: string[]
+): SessionPreferences {
+  return {
+    version: SESSION_PREFS_VERSION,
+    policy: copyPolicy(policy),
+    nodeSelections: copySelectionsMap(prefs.nodeSelections),
+    themeMode: normalizeThemeMode(prefs.themeMode),
+    nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
+    nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode),
+    appProxyBypassBundles: sanitizeAppProxyBundles(bypassBundles),
+    appProxyOnlyBundles: sanitizeAppProxyBundles(onlyBundles)
   };
 }
 
@@ -202,7 +237,9 @@ export function setThemeModePreference(prefs: SessionPreferences, themeMode: The
     themeMode: normalizeThemeMode(themeMode),
     nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
     nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
-    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode),
+    appProxyBypassBundles: sanitizeAppProxyBundles(prefs.appProxyBypassBundles),
+    appProxyOnlyBundles: sanitizeAppProxyBundles(prefs.appProxyOnlyBundles)
   };
 }
 
@@ -214,7 +251,9 @@ export function setNodeProbeUrlPreference(prefs: SessionPreferences, url: string
     themeMode: normalizeThemeMode(prefs.themeMode),
     nodeProbeUrl: normalizeNodeProbeUrl(url),
     nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
-    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode),
+    appProxyBypassBundles: sanitizeAppProxyBundles(prefs.appProxyBypassBundles),
+    appProxyOnlyBundles: sanitizeAppProxyBundles(prefs.appProxyOnlyBundles)
   };
 }
 
@@ -226,7 +265,9 @@ export function setNodeLayoutPreference(prefs: SessionPreferences, layout: NodeL
     themeMode: normalizeThemeMode(prefs.themeMode),
     nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
     nodeLayout: normalizeNodeLayout(layout),
-    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode),
+    appProxyBypassBundles: sanitizeAppProxyBundles(prefs.appProxyBypassBundles),
+    appProxyOnlyBundles: sanitizeAppProxyBundles(prefs.appProxyOnlyBundles)
   };
 }
 
@@ -238,7 +279,9 @@ export function setNodeSortModePreference(prefs: SessionPreferences, sortMode: N
     themeMode: normalizeThemeMode(prefs.themeMode),
     nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
     nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
-    nodeSortMode: normalizeNodeSortMode(sortMode)
+    nodeSortMode: normalizeNodeSortMode(sortMode),
+    appProxyBypassBundles: sanitizeAppProxyBundles(prefs.appProxyBypassBundles),
+    appProxyOnlyBundles: sanitizeAppProxyBundles(prefs.appProxyOnlyBundles)
   };
 }
 
@@ -257,7 +300,9 @@ export function setProfileNodeSelection(
       themeMode: normalizeThemeMode(prefs.themeMode),
       nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
       nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
-      nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
+      nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode),
+      appProxyBypassBundles: sanitizeAppProxyBundles(prefs.appProxyBypassBundles),
+      appProxyOnlyBundles: sanitizeAppProxyBundles(prefs.appProxyOnlyBundles)
     };
   }
   const existing = nextSelections[profileId];
@@ -276,7 +321,9 @@ export function setProfileNodeSelection(
       themeMode: normalizeThemeMode(prefs.themeMode),
       nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
       nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
-      nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
+      nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode),
+      appProxyBypassBundles: sanitizeAppProxyBundles(prefs.appProxyBypassBundles),
+      appProxyOnlyBundles: sanitizeAppProxyBundles(prefs.appProxyOnlyBundles)
     };
   }
   if (nextGroups[groupId] === undefined && Object.keys(nextGroups).length >= MAX_PREF_GROUPS_PER_PROFILE) {
@@ -287,7 +334,9 @@ export function setProfileNodeSelection(
       themeMode: normalizeThemeMode(prefs.themeMode),
       nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
       nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
-      nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
+      nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode),
+      appProxyBypassBundles: sanitizeAppProxyBundles(prefs.appProxyBypassBundles),
+      appProxyOnlyBundles: sanitizeAppProxyBundles(prefs.appProxyOnlyBundles)
     };
   }
   nextGroups[groupId] = nodeId;
@@ -299,7 +348,9 @@ export function setProfileNodeSelection(
     themeMode: normalizeThemeMode(prefs.themeMode),
     nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
     nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
-    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode),
+    appProxyBypassBundles: sanitizeAppProxyBundles(prefs.appProxyBypassBundles),
+    appProxyOnlyBundles: sanitizeAppProxyBundles(prefs.appProxyOnlyBundles)
   };
 }
 
@@ -344,7 +395,9 @@ export function removeProfilePreferences(prefs: SessionPreferences, profileId: s
     themeMode: normalizeThemeMode(prefs.themeMode),
     nodeProbeUrl: normalizeNodeProbeUrl(prefs.nodeProbeUrl),
     nodeLayout: normalizeNodeLayout(prefs.nodeLayout),
-    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode)
+    nodeSortMode: normalizeNodeSortMode(prefs.nodeSortMode),
+    appProxyBypassBundles: sanitizeAppProxyBundles(prefs.appProxyBypassBundles),
+    appProxyOnlyBundles: sanitizeAppProxyBundles(prefs.appProxyOnlyBundles)
   };
 }
 
@@ -378,12 +431,19 @@ export class SessionPreferencesStore {
       themeMode: normalizeThemeMode(this.state.themeMode),
       nodeProbeUrl: normalizeNodeProbeUrl(this.state.nodeProbeUrl),
       nodeLayout: normalizeNodeLayout(this.state.nodeLayout),
-      nodeSortMode: normalizeNodeSortMode(this.state.nodeSortMode)
+      nodeSortMode: normalizeNodeSortMode(this.state.nodeSortMode),
+      appProxyBypassBundles: sanitizeAppProxyBundles(this.state.appProxyBypassBundles),
+      appProxyOnlyBundles: sanitizeAppProxyBundles(this.state.appProxyOnlyBundles)
     };
   }
 
   async updatePolicy(policy: SessionPolicy): Promise<boolean> {
     this.state = setPolicyPreference(this.state, policy);
+    return await this.flush();
+  }
+
+  async updateAppProxy(policy: SessionPolicy, bypassBundles: string[], onlyBundles: string[]): Promise<boolean> {
+    this.state = setAppProxyPreference(this.state, policy, bypassBundles, onlyBundles);
     return await this.flush();
   }
 

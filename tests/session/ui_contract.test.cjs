@@ -471,7 +471,9 @@ async function main() {
     assert.deepEqual(roundTrip.policy, {
       routingMode: 'global',
       dnsStrategy: 'prefer_ipv6',
-      globalOutbound: 'proxy-group'
+      globalOutbound: 'proxy-group',
+      appProxyMode: 'profile',
+      appProxyBundles: []
     });
     assert.deepEqual(contract.getProfileNodeSelections(roundTrip, 'prof_1'), { 'proxy-group': 'node-a' });
     assert.deepEqual(contract.getProfileNodeSelections(roundTrip, 'prof_2'), { 'proxy-group': 'node-b' });
@@ -531,7 +533,9 @@ async function main() {
     assert.deepEqual(contract.parseSessionPreferences(savedRaw).policy, {
       routingMode: 'global',
       dnsStrategy: 'ipv6_only',
-      globalOutbound: 'proxy-group'
+      globalOutbound: 'proxy-group',
+      appProxyMode: 'profile',
+      appProxyBundles: []
     });
 
     // Backward compatibility: legacy v1 preferences without UI fields preserve policy & nodeSelections.
@@ -871,6 +875,55 @@ async function main() {
     }
   );
   assert.equal(resolvedDirectUnsupported.routingMode, 'rule');
+
+  // Per-app proxy policy validation, summary formatting, and separate bypass/only persistence.
+  assert.equal(contract.validSessionPolicy({
+    routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '',
+    appProxyMode: 'except', appProxyBundles: ['com.tencent.wechat', 'com.alipay.mobile.client']
+  }), true);
+  assert.equal(contract.validSessionPolicy({
+    routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '',
+    appProxyMode: 'only', appProxyBundles: ['bad']
+  }), false);
+  assert.equal(contract.validSessionPolicy({
+    routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '',
+    appProxyMode: 'only', appProxyBundles: ['com.example.dup', 'com.example.dup']
+  }), false);
+  assert.equal(contract.validSessionPolicy({
+    routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '',
+    appProxyMode: 'all', appProxyBundles: ['com.example.app']
+  }), false);
+  assert.equal(contract.formatAppProxySummary('profile', 0), '跟随配置');
+  assert.equal(contract.formatAppProxySummary('all', 0), '全部应用');
+  assert.equal(contract.formatAppProxySummary('except', 3), '已绕过 3 个应用');
+  assert.equal(contract.formatAppProxySummary('only', 2), '仅代理 2 个应用');
+  assert.equal(contract.sameAppProxyPolicy(
+    { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '', appProxyMode: 'except', appProxyBundles: ['com.example.b', 'com.example.a'] },
+    { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '', appProxyMode: 'except', appProxyBundles: ['com.example.a', 'com.example.b'] }
+  ), true);
+  assert.equal(contract.sameAppProxyPolicy(
+    { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '', appProxyMode: 'except', appProxyBundles: ['com.example.a'] },
+    { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '', appProxyMode: 'except', appProxyBundles: ['com.example.b'] }
+  ), false);
+
+  let prefs = contract.defaultSessionPreferences();
+  prefs = contract.setAppProxyPreference(
+    prefs,
+    { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '', appProxyMode: 'except', appProxyBundles: ['com.tencent.wechat'] },
+    ['com.tencent.wechat', 'invalid_pkg', 'com.tencent.wechat'],
+    ['com.example.onlyone']
+  );
+  const reparsedPrefs = contract.parseSessionPreferences(contract.serializeSessionPreferences(prefs));
+  assert.deepEqual(reparsedPrefs.appProxyBypassBundles, ['com.tencent.wechat']);
+  assert.deepEqual(reparsedPrefs.appProxyOnlyBundles, ['com.example.onlyone']);
+  assert.equal(reparsedPrefs.policy.appProxyMode, 'except');
+  assert.deepEqual(reparsedPrefs.policy.appProxyBundles, ['com.tencent.wechat']);
+  // Switching to 'profile' via setPolicyPreference must preserve both saved bypass & only lists.
+  const afterModeSwitch = contract.setPolicyPreference(reparsedPrefs, {
+    routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '', appProxyMode: 'profile', appProxyBundles: []
+  });
+  assert.deepEqual(afterModeSwitch.appProxyBypassBundles, ['com.tencent.wechat']);
+  assert.deepEqual(afterModeSwitch.appProxyOnlyBundles, ['com.example.onlyone']);
 
   console.log('PASS: ui contract, capability gating, formatting, policy switch, notification, diagnostic and preferences tests');
 }

@@ -54,6 +54,8 @@ struct SettingRow {
   @Prop rowId: string = '';
   @Prop label: string = '';
   @Prop value: string = '';
+  @Prop disabled: boolean = false;
+  @Prop loading: boolean = false;
   onTap: () => void = (): void => {};
 
   build() {
@@ -77,9 +79,16 @@ struct SettingRow {
             .layoutWeight(1)
         }
 
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(16)
-          .fontColor([ThemeColors.textMuted])
+        if (this.loading) {
+          LoadingProgress()
+            .width(16)
+            .height(16)
+            .color(ThemeColors.accentText)
+        } else {
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(16)
+            .fontColor([ThemeColors.textMuted])
+        }
       }
       .layoutWeight(1)
       .alignItems(VerticalAlign.Center)
@@ -89,9 +98,13 @@ struct SettingRow {
     .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
     .padding({ left: 16, right: 16, top: 12, bottom: 12 })
     .alignItems(VerticalAlign.Center)
-    .hoverEffect(HoverEffect.Highlight)
+    .opacity(this.disabled ? 0.6 : 1)
+    .enabled(!this.disabled)
+    .hoverEffect(this.disabled ? HoverEffect.None : HoverEffect.Highlight)
     .onClick((): void => {
-      this.onTap();
+      if (!this.disabled) {
+        this.onTap();
+      }
     })
   }
 }
@@ -100,6 +113,9 @@ struct SettingRow {
 export struct SettingsTab {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop dnsStrategy: DnsStrategy = 'profile';
+  @Prop appProxySummary: string = '跟随配置';
+  @Prop appProxyBusy: boolean = false;
+  @Prop appProxyReconnecting: boolean = false;
   @Prop nodeProbeUrl: string = '';
   @Prop themeMode: ThemeMode = 'system';
   @Prop notificationPermission: NotificationPermission = 'unknown';
@@ -107,6 +123,7 @@ export struct SettingsTab {
   @Prop dnsPolicyEnabled: boolean = true;
   @Prop probeEnabled: boolean = true;
   onOpenDnsSheet: () => void = (): void => {};
+  onOpenAppProxy: () => void = (): void => {};
   onOpenProbeUrlSheet: () => void = (): void => {};
   onOpenThemeSheet: () => void = (): void => {};
   onOpenNotifySheet: () => void = (): void => {};
@@ -149,40 +166,50 @@ export struct SettingsTab {
       Scroll() {
         Column() {
         Column({ space: 12 }) {
-          if (this.dnsPolicyEnabled || this.probeEnabled) {
-            this.buildSectionHeader('网络')
-            Column() {
-              if (this.dnsPolicyEnabled) {
-                SettingRow({
-                  rowId: 'settings-dns-row',
-                  label: 'DNS 解析',
-                  value: formatDnsStrategyLabel(this.dnsStrategy),
-                  onTap: (): void => {
-                    this.onOpenDnsSheet();
-                  }
-                })
-              }
-              if (this.dnsPolicyEnabled && this.probeEnabled) {
-                Divider()
-                  .strokeWidth('1px')
-                  .color(ThemeColors.divider)
-                  .margin({ left: 16 })
-              }
-              if (this.probeEnabled) {
-                SettingRow({
-                  rowId: 'settings-probe-url-row',
-                  label: '延迟测速地址',
-                  value: shortProbeLabel(this.nodeProbeUrl),
-                  onTap: (): void => {
-                    this.onOpenProbeUrlSheet();
-                  }
-                })
-              }
+          this.buildSectionHeader('网络')
+          Column() {
+            if (this.dnsPolicyEnabled) {
+              SettingRow({
+                rowId: 'settings-dns-row',
+                label: 'DNS 解析',
+                value: formatDnsStrategyLabel(this.dnsStrategy),
+                onTap: (): void => {
+                  this.onOpenDnsSheet();
+                }
+              })
+              Divider()
+                .strokeWidth('1px')
+                .color(ThemeColors.divider)
+                .margin({ left: 16 })
             }
-            .width('100%')
-            .backgroundColor(ThemeColors.bgCard)
-            .borderRadius(ThemeRadius.card)
+            SettingRow({
+              rowId: 'settings-app-proxy-row',
+              label: '分应用代理',
+              value: this.appProxySummary,
+              disabled: this.appProxyBusy,
+              loading: this.appProxyReconnecting,
+              onTap: (): void => {
+                this.onOpenAppProxy();
+              }
+            })
+            if (this.probeEnabled) {
+              Divider()
+                .strokeWidth('1px')
+                .color(ThemeColors.divider)
+                .margin({ left: 16 })
+              SettingRow({
+                rowId: 'settings-probe-url-row',
+                label: '延迟测速地址',
+                value: shortProbeLabel(this.nodeProbeUrl),
+                onTap: (): void => {
+                  this.onOpenProbeUrlSheet();
+                }
+              })
+            }
           }
+          .width('100%')
+          .backgroundColor(ThemeColors.bgCard)
+          .borderRadius(ThemeRadius.card)
 
           this.buildSectionHeader('通用')
           Column() {

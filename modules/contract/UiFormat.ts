@@ -1,6 +1,6 @@
 import { ServiceSnapshot } from './ControlProtocol';
 import { ConnectionStatus } from './ControlSessionClient';
-import { DnsStrategy, RoutingMode } from './RoutingPolicy';
+import { AppProxyMode, DnsStrategy, RoutingMode } from './RoutingPolicy';
 
 const UINT64_DECIMAL = /^(0|[1-9][0-9]{0,19})$/;
 const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -305,4 +305,17 @@ export function formatProbeDelay(delayMs: number | null, errorCode?: string): st
     return '失败';
   }
   return '未测速';
+}
+
+export function formatAppProxySummary(mode: AppProxyMode, bundlesCount: number): string {
+  if (mode === 'all') {
+    return '全部应用';
+  }
+  if (mode === 'except') {
+    return `已绕过 ${bundlesCount} 个应用`;
+  }
+  if (mode === 'only') {
+    return `仅代理 ${bundlesCount} 个应用`;
+  }
+  return '跟随配置';
 }

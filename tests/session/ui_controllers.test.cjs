@@ -659,6 +659,27 @@ async function main() {
     assert.ok(!afterStop.includes('raw_secret_socket_error'));
   }
 
+  // 11. Per-app proxy policy change while connected skips hot-switch & reload, and triggers controlled restart
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    const stopsBefore = h.calls.filter((c) => c[0] === 'stop').length;
+    const reloadsBefore = h.calls.filter((c) => c[0] === 'reload').length;
+
+    await h.session.applyPolicyChange({
+      routingMode: 'rule',
+      dnsStrategy: 'profile',
+      globalOutbound: '',
+      appProxyMode: 'except',
+      appProxyBundles: ['com.tencent.wechat']
+    });
+    assert.equal(h.calls.filter((c) => c[0] === 'stop').length, stopsBefore + 1);
+    assert.equal(h.calls.filter((c) => c[0] === 'reload').length, reloadsBefore);
+    assert.equal(h.session.snapshot().appProxyMode, 'except');
+    assert.deepEqual(h.session.snapshot().appProxyBundles, ['com.tencent.wechat']);
+  }
+
   console.log('PASS: ui_controllers full-chain tests (session + nodes)');
 }
 

@@ -4,7 +4,9 @@ import { ServiceSnapshot, SubscribeArgs, TrafficSnapshot } from './ControlProtoc
 import { ConnectionStatus, StopResult } from './ControlSessionClient';
 import { CoreDescriptor } from './CoreDescriptor';
 import { PolicySwitch, PolicySwitchPorts, PolicySwitchResult, PolicySwitchState } from './PolicySwitch';
-import { DnsStrategy, ProfileRoutingCapabilities, RoutingMode, SessionPolicy } from './RoutingPolicy';
+import {
+  AppProxyMode, DnsStrategy, ProfileRoutingCapabilities, RoutingMode, sameAppProxyPolicy, SessionPolicy
+} from './RoutingPolicy';
 import {
   canCancelConnection, canStartConnection, canStopConnection, describeUserError, formatByteCount, formatByteRate,
   formatDuration
@@ -145,6 +147,8 @@ export interface UiSessionState {
   routingMode: RoutingMode;
   dnsStrategy: DnsStrategy;
   globalOutbound: string;
+  appProxyMode: AppProxyMode;
+  appProxyBundles: string[];
   userErrorText: string;
   homeErrorKind: string;
   serviceEndedAbnormal: boolean;
@@ -190,7 +194,9 @@ export function resolvePolicyForRouting(
   return {
     routingMode: routingMode,
     dnsStrategy: base.dnsStrategy,
-    globalOutbound: globalOutbound
+    globalOutbound: globalOutbound,
+    appProxyMode: base.appProxyMode ?? 'profile',
+    appProxyBundles: (base.appProxyBundles ?? []).slice()
   };
 }
 
@@ -280,6 +286,8 @@ export class UiSessionCoordinator {
   private routingMode: RoutingMode = 'rule';
   private dnsStrategy: DnsStrategy = 'profile';
   private globalOutbound: string = '';
+  private appProxyMode: AppProxyMode = 'profile';
+  private appProxyBundles: string[] = [];
   private activeSessionPolicy: SessionPolicy | undefined = undefined;
   private userErrorText: string = '';
   private homeErrorKind: string = '';
@@ -339,6 +347,8 @@ export class UiSessionCoordinator {
       routingMode: this.routingMode,
       dnsStrategy: this.dnsStrategy,
       globalOutbound: this.globalOutbound,
+      appProxyMode: this.appProxyMode,
+      appProxyBundles: this.appProxyBundles.slice(),
       userErrorText: this.userErrorText,
       homeErrorKind: this.homeErrorKind,
       serviceEndedAbnormal: this.serviceEndedAbnormal,
@@ -455,7 +465,9 @@ export class UiSessionCoordinator {
     return {
       routingMode: this.routingMode,
       dnsStrategy: this.dnsStrategy,
-      globalOutbound: this.routingMode === 'global' ? this.globalOutbound : ''
+      globalOutbound: this.routingMode === 'global' ? this.globalOutbound : '',
+      appProxyMode: this.appProxyMode,
+      appProxyBundles: this.appProxyBundles.slice()
     };
   }
 
@@ -482,6 +494,8 @@ export class UiSessionCoordinator {
       this.routingMode = policy.routingMode;
       this.dnsStrategy = policy.dnsStrategy;
       this.globalOutbound = policy.globalOutbound;
+      this.appProxyMode = policy.appProxyMode ?? 'profile';
+      this.appProxyBundles = (policy.appProxyBundles ?? []).slice();
       this.emit();
     }
   }
@@ -519,7 +533,9 @@ export class UiSessionCoordinator {
       this.activeSessionPolicy = {
         routingMode: this.activeSessionPolicy.routingMode,
         dnsStrategy: this.activeSessionPolicy.dnsStrategy,
-        globalOutbound: nodeId
+        globalOutbound: nodeId,
+        appProxyMode: this.activeSessionPolicy.appProxyMode ?? 'profile',
+        appProxyBundles: (this.activeSessionPolicy.appProxyBundles ?? []).slice()
       };
     }
     this.emit();
@@ -621,11 +637,15 @@ export class UiSessionCoordinator {
         this.activeSessionPolicy = {
           routingMode: snapshot.policy.routingMode,
           dnsStrategy: snapshot.policy.dnsStrategy,
-          globalOutbound: snapshot.policy.globalOutbound
+          globalOutbound: snapshot.policy.globalOutbound,
+          appProxyMode: snapshot.policy.appProxyMode ?? 'profile',
+          appProxyBundles: (snapshot.policy.appProxyBundles ?? []).slice()
         };
         this.routingMode = snapshot.policy.routingMode;
         this.dnsStrategy = snapshot.policy.dnsStrategy;
         this.globalOutbound = snapshot.policy.globalOutbound;
+        this.appProxyMode = snapshot.policy.appProxyMode ?? 'profile';
+        this.appProxyBundles = (snapshot.policy.appProxyBundles ?? []).slice();
       }
     } else if (snapshot.reason === 'vpn_conflict') {
       this.homeErrorKind = 'vpn_conflict';
@@ -1293,7 +1313,9 @@ export class UiSessionCoordinator {
           resolvedPolicy = {
             routingMode: resolvedPolicy.routingMode,
             dnsStrategy: resolvedPolicy.dnsStrategy,
-            globalOutbound: fallbackGlobal
+            globalOutbound: fallbackGlobal,
+            appProxyMode: resolvedPolicy.appProxyMode ?? 'profile',
+            appProxyBundles: (resolvedPolicy.appProxyBundles ?? []).slice()
           };
         } else if ((activeRouting?.globalCandidates.length ?? 0) > 0) {
           this.ports.onRequestGlobalExitSheet();
@@ -1308,7 +1330,9 @@ export class UiSessionCoordinator {
       const globalTargetChanged = resolvedPolicy.routingMode === 'global' &&
         resolvedPolicy.globalOutbound.length > 0 &&
         resolvedPolicy.globalOutbound !== effectiveActiveGlobal;
+      const appProxyChanged = !sameAppProxyPolicy(resolvedPolicy, this.currentPolicy());
       const canHotSwitch = this.isSessionConnected() && this.ports.client.isConnected() &&
+        !appProxyChanged &&
         resolvedPolicy.dnsStrategy === this.dnsStrategy &&
         (routingModeChanged || globalTargetChanged) &&
         (!globalTargetChanged || globalTag.length > 0);
@@ -1371,7 +1395,7 @@ export class UiSessionCoordinator {
         }
       }
       const willRestartVpn = this.hasExistingVpnSession();
-      if (willRestartVpn && this.isSessionConnected() && this.ports.client.isConnected() &&
+      if (willRestartVpn && !appProxyChanged && this.isSessionConnected() && this.ports.client.isConnected() &&
         typeof this.ports.client.reload === 'function') {
         const selectedRef = this.ports.getSelectedProfileRef();
         if (selectedRef.length > 0) {
@@ -1389,6 +1413,8 @@ export class UiSessionCoordinator {
               this.routingMode = resolvedPolicy.routingMode;
               this.dnsStrategy = resolvedPolicy.dnsStrategy;
               this.globalOutbound = resolvedPolicy.globalOutbound;
+              this.appProxyMode = resolvedPolicy.appProxyMode ?? 'profile';
+              this.appProxyBundles = (resolvedPolicy.appProxyBundles ?? []).slice();
               this.runningProfileId = this.selectedProfileId;
               this.runningProfileRef = selectedRef;
               this.runningProfileRouting = this.selectedProfileRouting;
@@ -1436,6 +1462,8 @@ export class UiSessionCoordinator {
           this.routingMode = policy.routingMode;
           this.dnsStrategy = policy.dnsStrategy;
           this.globalOutbound = policy.globalOutbound;
+          this.appProxyMode = policy.appProxyMode ?? 'profile';
+          this.appProxyBundles = (policy.appProxyBundles ?? []).slice();
           this.emit();
           this.ports.persistPolicy(policy).catch((): void => {});
           this.ports.onNotificationSync();

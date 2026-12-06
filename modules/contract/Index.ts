@@ -26,12 +26,14 @@ export {
   isControlEnabled, unavailableCoreDescriptor
 } from './CoreDescriptor';
 export {
-  canCancelConnection, canStartConnection, canStopConnection, describeUserError, formatByteCount, formatByteRate,
-  formatDnsStrategyLabel, formatDuration, formatProbeDelay, formatRoutingModeLabel, formatServiceStateLabel
+  canCancelConnection, canStartConnection, canStopConnection, describeUserError, formatAppProxySummary, formatByteCount,
+  formatByteRate, formatDnsStrategyLabel, formatDuration, formatProbeDelay, formatRoutingModeLabel,
+  formatServiceStateLabel
 } from './UiFormat';
 export {
-  DEFAULT_SESSION_POLICY, DnsStrategy, normalizeSessionPolicy, ProfileRoutingCapabilities, RoutingMode, SessionPolicy,
-  validDnsStrategy, validRoutingMode, validSessionPolicy
+  AppProxyMode, DEFAULT_SESSION_POLICY, DnsStrategy, normalizeSessionPolicy, ProfileRoutingCapabilities, RoutingMode,
+  sameAppProxyPolicy, sanitizeAppProxyBundles, SessionPolicy, validAppProxyMode, validDnsStrategy, validRoutingMode,
+  validSessionPolicy
 } from './RoutingPolicy';
 export { PolicySwitch, PolicySwitchPorts, PolicySwitchResult, PolicySwitchState } from './PolicySwitch';
 export {
@@ -47,9 +49,9 @@ export {
   MAX_PREF_GROUPS_PER_PROFILE, MAX_PREF_PROFILES, MAX_PREF_TAG_LENGTH, NodeLayoutMode, NodeSortMode,
   parseSessionPreferences, PreferencesStorage, removeProfilePreferences, sanitizeNodeSelections,
   serializeSessionPreferences, SESSION_PREFS_VERSION, SessionPreferences, SessionPreferencesStore,
-  setNodeLayoutPreference, setNodeProbeUrlPreference, setNodeSortModePreference, setPolicyPreference,
-  setProfileNodeSelection, setThemeModePreference, ThemeMode, validNodeLayoutMode, validNodeSortMode,
-  validPrefProfileId, validPrefTag, validThemeMode
+  setAppProxyPreference, setNodeLayoutPreference, setNodeProbeUrlPreference, setNodeSortModePreference,
+  setPolicyPreference, setProfileNodeSelection, setThemeModePreference, ThemeMode, validNodeLayoutMode,
+  validNodeSortMode, validPrefProfileId, validPrefTag, validThemeMode
 } from './SessionPreferences';
 export {
   BatchProbeOptions, BatchProbeSummary, compareLatencyAsc, LatencyStatus, runBatchedProbe,

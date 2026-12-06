@@ -8,12 +8,13 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ExtendBarMode, HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import bridge from 'libproxypane.so';
 import {
-  buildDiagnosticReport, ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, describeUserError,
-  DnsStrategy, isControlEnabled, LogEntry, NodeGroup, NodeLayoutMode, NodeSortMode, NotificationPermission,
-  ProbeArgs, ProbePage, ProfileRoutingCapabilities, projectVpnNotification, RoutingMode, ServiceSnapshot,
-  SessionPolicy, SessionPreferencesStore, StopResult, StructuredLatency, ThemeMode, TrafficSnapshot,
-  UiNodesClient, UiNodesController, UiNodesState, UiSessionClientLike, UiSessionCoordinator, UiSessionState,
-  unavailableCoreDescriptor, validProbeUrl, VpnNotificationController, VpnNotificationSpec, VpnNotificationState
+  AppProxyMode, buildDiagnosticReport, ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor,
+  describeUserError, DnsStrategy, formatAppProxySummary, isControlEnabled, LogEntry, MAX_APP_BUNDLES, NodeGroup,
+  NodeLayoutMode, NodeSortMode, NotificationPermission, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
+  projectVpnNotification, RoutingMode, sameAppProxyPolicy, ServiceSnapshot, SessionPolicy, SessionPreferencesStore, StopResult,
+  StructuredLatency, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState, UiSessionClientLike,
+  UiSessionCoordinator, UiSessionState, unavailableCoreDescriptor, validProbeUrl, VpnNotificationController,
+  VpnNotificationSpec, VpnNotificationState
 } from '@proxypane/contract';
 import {
   analyzeProfileGroups, analyzeProfileRouting, buildCoreDescriptor, CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile,
@@ -52,6 +53,10 @@ import { ProfileInfoSheet } from '../components/ProfileInfoSheet';
 import { SettingsTab } from '../components/SettingsTab';
 import { LogsPage } from '../components/LogsPage';
 import { AboutPage } from '../components/AboutPage';
+import { AppProxyPage } from '../components/AppProxyPage';
+import { AppCatalogPickerPage } from '../components/AppCatalogPickerPage';
+import { ManualBundleSheet } from '../components/ManualBundleSheet';
+import { parseBundleNameBatch } from '../components/HarmonyAppCatalog';
 import { DnsStrategySheet } from '../components/DnsStrategySheet';
 import { ProbeUrlSheet } from '../components/ProbeUrlSheet';
 import { ThemeModeSheet } from '../components/ThemeModeSheet';
@@ -168,6 +173,17 @@ struct Index {
   @State routingMode: RoutingMode = 'rule';
   @State dnsStrategy: DnsStrategy = 'profile';
   @State globalOutbound: string = '';
+  @State appProxyMode: AppProxyMode = 'profile';
+  @State appProxyBundles: string[] = [];
+  @State appProxyBypassBundles: string[] = [];
+  @State appProxyOnlyBundles: string[] = [];
+  @State appProxyReconnecting: boolean = false;
+  private appProxyEditing: boolean = false;
+  private appProxyApplying: boolean = false;
+  @State showManualBundleSheet: boolean = false;
+  @State manualSheetGen: number = 0;
+  @State manualBundleDraft: string = '';
+  @State manualBundleError: string = '';
   @State selectedProfileRouting: ProfileRoutingCapabilities | undefined = undefined;
   @State runningProfileRouting: ProfileRoutingCapabilities | undefined = undefined;
   @State switchingPolicy: boolean = false;
@@ -260,6 +276,10 @@ struct Index {
     this.routingMode = s.routingMode;
     this.dnsStrategy = s.dnsStrategy;
     this.globalOutbound = s.globalOutbound;
+    if (!this.appProxyEditing && !this.appProxyApplying) {
+      this.appProxyMode = s.appProxyMode;
+      this.appProxyBundles = s.appProxyBundles.slice();
+    }
     this.userErrorText = s.userErrorText;
     this.homeErrorKind = s.homeErrorKind;
     this.serviceEndedAbnormal = s.serviceEndedAbnormal;
@@ -642,6 +662,8 @@ struct Index {
       this.nodeProbeUrl = loaded.nodeProbeUrl;
       this.nodeLayout = loaded.nodeLayout;
       this.nodeSortMode = loaded.nodeSortMode;
+      this.appProxyBypassBundles = loaded.appProxyBypassBundles.slice();
+      this.appProxyOnlyBundles = loaded.appProxyOnlyBundles.slice();
       this.sessionCtrl?.applyLoadedPolicy(loaded.policy);
     }
     await this.profileCtrl?.refresh();
@@ -809,8 +831,167 @@ struct Index {
   private openSubPage(name: string): void {
     if (name === 'logs') {
       this.diagStatusText = '';
+    } else if (name === 'app_proxy') {
+      if (this.appProxyReconnecting || this.appProxyApplying ||
+        this.switchingPolicy || this.connectBusy || this.stopBusy) {
+        return;
+      }
+      this.appProxyEditing = true;
     }
     this.navPathStack.pushPath({ name: name });
+  }
+
+  private buildPolicyWithOverrides(
+    routingMode: RoutingMode,
+    dnsStrategy: DnsStrategy,
+    globalOutbound: string
+  ): SessionPolicy {
+    return {
+      routingMode: routingMode,
+      dnsStrategy: dnsStrategy,
+      globalOutbound: globalOutbound,
+      appProxyMode: this.appProxyMode,
+      appProxyBundles: this.appProxyBundles.slice()
+    };
+  }
+
+  private activeAppProxyBundlesFor(mode: AppProxyMode): string[] {
+    if (mode === 'only') {
+      return this.appProxyOnlyBundles;
+    }
+    if (mode === 'except') {
+      return this.appProxyBypassBundles;
+    }
+    return [];
+  }
+
+  private commitAppProxyEdit(nextMode: AppProxyMode, nextBypass: string[], nextOnly: string[]): void {
+    const activeBundles = nextMode === 'only' ? nextOnly.slice() :
+      (nextMode === 'except' ? nextBypass.slice() : []);
+    this.appProxyMode = nextMode;
+    this.appProxyBypassBundles = nextBypass.slice();
+    this.appProxyOnlyBundles = nextOnly.slice();
+    this.appProxyBundles = activeBundles;
+    const nextPolicy: SessionPolicy = {
+      routingMode: this.routingMode,
+      dnsStrategy: this.dnsStrategy,
+      globalOutbound: this.globalOutbound,
+      appProxyMode: nextMode,
+      appProxyBundles: activeBundles
+    };
+    this.prefs?.updateAppProxy(nextPolicy, this.appProxyBypassBundles, this.appProxyOnlyBundles).catch(() => {});
+  }
+
+  private selectAppProxyMode(mode: AppProxyMode): void {
+    this.commitAppProxyEdit(mode, this.appProxyBypassBundles, this.appProxyOnlyBundles);
+  }
+
+  private setActiveAppProxyList(next: string[]): void {
+    if (this.appProxyMode === 'only') {
+      this.commitAppProxyEdit(this.appProxyMode, this.appProxyBypassBundles, next);
+    } else {
+      this.commitAppProxyEdit(this.appProxyMode, next, this.appProxyOnlyBundles);
+    }
+  }
+
+  private toggleAppProxyBundle(bundleName: string): void {
+    const current = this.activeAppProxyBundlesFor(this.appProxyMode).slice();
+    const idx = current.indexOf(bundleName);
+    if (idx >= 0) {
+      current.splice(idx, 1);
+      this.setActiveAppProxyList(current);
+      return;
+    }
+    if (current.length >= MAX_APP_BUNDLES) {
+      this.showToast(`最多选择 ${MAX_APP_BUNDLES} 个应用包名`);
+      return;
+    }
+    current.push(bundleName);
+    this.setActiveAppProxyList(current);
+  }
+
+  private toggleAppProxyFilteredAll(filteredBundles: string[], allSelected: boolean): void {
+    const current = this.activeAppProxyBundlesFor(this.appProxyMode).slice();
+    if (allSelected) {
+      const next: string[] = [];
+      for (let i = 0; i < current.length; i++) {
+        if (filteredBundles.indexOf(current[i]) < 0) {
+          next.push(current[i]);
+        }
+      }
+      this.setActiveAppProxyList(next);
+      return;
+    }
+    for (let i = 0; i < filteredBundles.length; i++) {
+      if (current.length >= MAX_APP_BUNDLES) {
+        this.showToast(`已达到 ${MAX_APP_BUNDLES} 个上限`);
+        break;
+      }
+      if (current.indexOf(filteredBundles[i]) < 0) {
+        current.push(filteredBundles[i]);
+      }
+    }
+    this.setActiveAppProxyList(current);
+  }
+
+  private submitManualBundles(): void {
+    const parsed = parseBundleNameBatch(this.manualBundleDraft);
+    if (parsed.valid.length === 0 && parsed.invalid.length === 0) {
+      this.manualBundleError = '请输入至少一个 HarmonyOS 应用包名';
+      return;
+    }
+    if (parsed.invalid.length > 0) {
+      const preview = parsed.invalid.slice(0, 2).join(', ');
+      this.manualBundleError = `包名格式无效：${preview}${parsed.invalid.length > 2 ? ' 等' : ''}`;
+      return;
+    }
+    const current = this.activeAppProxyBundlesFor(this.appProxyMode).slice();
+    let added = 0;
+    for (let i = 0; i < parsed.valid.length; i++) {
+      if (current.length >= MAX_APP_BUNDLES) {
+        this.showToast(`已达到 ${MAX_APP_BUNDLES} 个上限`);
+        break;
+      }
+      if (current.indexOf(parsed.valid[i]) < 0) {
+        current.push(parsed.valid[i]);
+        added++;
+      }
+    }
+    this.manualBundleError = '';
+    this.manualBundleDraft = '';
+    this.showManualBundleSheet = false;
+    this.setActiveAppProxyList(current);
+    this.showToast(added > 0 ? `已添加 ${added} 个包名` : '包名已在列表中');
+  }
+
+  private appProxyRowSummary(): string {
+    const base = formatAppProxySummary(this.appProxyMode, this.appProxyBundles.length);
+    return this.appProxyReconnecting ? `${base} · 切换中` : base;
+  }
+
+  private flushAppProxyOnExit(): void {
+    if (!this.appProxyEditing) {
+      return;
+    }
+    this.appProxyEditing = false;
+    const nextPolicy = this.buildPolicyWithOverrides(this.routingMode, this.dnsStrategy, this.globalOutbound);
+    if (this.sessionCtrl !== undefined && !sameAppProxyPolicy(nextPolicy, this.sessionCtrl.currentPolicy())) {
+      const willReconnect = this.isVpnSessionActive();
+      this.appProxyApplying = true;
+      this.appProxyReconnecting = willReconnect;
+      if (willReconnect) {
+        this.showToast('正在重连以应用分应用规则');
+      }
+      this.sessionCtrl.applyPolicyChange(nextPolicy).catch(() => {}).finally((): void => {
+        this.appProxyApplying = false;
+        this.appProxyReconnecting = false;
+        if (!this.appProxyEditing && this.sessionCtrl !== undefined) {
+          const committed = this.sessionCtrl.currentPolicy();
+          this.appProxyMode = committed.appProxyMode ?? 'profile';
+          this.appProxyBundles = (committed.appProxyBundles ?? []).slice();
+        }
+      });
+    }
   }
 
   private applyThemeMode(mode: ThemeMode): void {
@@ -1145,11 +1326,9 @@ struct Index {
       busy: this.switchingPolicy || this.connectBusy || this.stopBusy,
       onPick: (tag: string): void => {
         this.showGlobalExitSheet = false;
-        this.sessionCtrl?.applyPolicyChange({
-          routingMode: 'global',
-          dnsStrategy: this.dnsStrategy,
-          globalOutbound: tag
-        }).catch(() => {});
+        this.sessionCtrl?.applyPolicyChange(
+          this.buildPolicyWithOverrides('global', this.dnsStrategy, tag)
+        ).catch(() => {});
       }
     })
   }
@@ -1163,11 +1342,9 @@ struct Index {
       onSelect: (strategy: DnsStrategy): void => {
         this.showDnsSheet = false;
         if (strategy !== this.dnsStrategy) {
-          this.sessionCtrl?.applyPolicyChange({
-            routingMode: this.routingMode,
-            dnsStrategy: strategy,
-            globalOutbound: this.globalOutbound
-          }).catch(() => {});
+          this.sessionCtrl?.applyPolicyChange(
+            this.buildPolicyWithOverrides(this.routingMode, strategy, this.globalOutbound)
+          ).catch(() => {});
         }
       }
     })
@@ -1215,6 +1392,24 @@ struct Index {
       },
       onOpenSettings: (): void => {
         this.openNotificationSettings();
+      }
+    })
+  }
+
+  @Builder
+  private buildManualBundleSheet() {
+    ManualBundleSheet({
+      draftText: this.manualBundleDraft,
+      errorText: this.manualBundleError,
+      sheetGen: this.manualSheetGen,
+      onDraftChange: (v: string): void => {
+        this.manualBundleDraft = v;
+        if (this.manualBundleError.length > 0) {
+          this.manualBundleError = '';
+        }
+      },
+      onSubmit: (): void => {
+        this.submitManualBundles();
       }
     })
   }
@@ -1285,6 +1480,60 @@ struct Index {
         })
       }
       .title('关于')
+      .backgroundColor(ThemeColors.bgCanvas)
+    } else if (name === 'app_proxy') {
+      NavDestination() {
+        AppProxyPage({
+          widthBp: this.currentWidthBp(),
+          mode: this.appProxyMode,
+          bundles: this.activeAppProxyBundlesFor(this.appProxyMode),
+          isConnected: this.isSessionConnected(),
+          busy: this.connectBusy || this.stopBusy || this.switchingPolicy,
+          onSelectMode: (m: AppProxyMode): void => {
+            this.selectAppProxyMode(m);
+          },
+          onOpenCatalog: (): void => {
+            this.navPathStack.pushPath({ name: 'app_catalog' });
+          },
+          onOpenManualSheet: (): void => {
+            this.manualBundleDraft = '';
+            this.manualBundleError = '';
+            this.manualSheetGen += 1;
+            this.showManualBundleSheet = true;
+          },
+          onRemoveBundle: (pkg: string): void => {
+            const next = this.activeAppProxyBundlesFor(this.appProxyMode).filter((p: string): boolean => p !== pkg);
+            this.setActiveAppProxyList(next);
+          },
+          onClearBundles: (): void => {
+            this.setActiveAppProxyList([]);
+          }
+        })
+      }
+      .title('分应用代理')
+      .backgroundColor(ThemeColors.bgCanvas)
+      .onHidden((): void => {
+        if (this.navPathStack.getAllPathName().indexOf('app_proxy') < 0) {
+          this.flushAppProxyOnExit();
+        }
+      })
+      .onDisAppear((): void => {
+        this.flushAppProxyOnExit();
+      })
+    } else if (name === 'app_catalog') {
+      NavDestination() {
+        AppCatalogPickerPage({
+          widthBp: this.currentWidthBp(),
+          selectedBundles: this.activeAppProxyBundlesFor(this.appProxyMode),
+          onToggleBundle: (pkg: string): void => {
+            this.toggleAppProxyBundle(pkg);
+          },
+          onToggleFilteredAll: (filtered: string[], allSelected: boolean): void => {
+            this.toggleAppProxyFilteredAll(filtered, allSelected);
+          }
+        })
+      }
+      .title('选择常见应用')
       .backgroundColor(ThemeColors.bgCanvas)
     }
   }
@@ -1357,11 +1606,9 @@ struct Index {
               this.showGlobalExitSheet = true;
             },
             onSetRoutingMode: (mode: RoutingMode): void => {
-              this.sessionCtrl?.applyPolicyChange({
-                routingMode: mode,
-                dnsStrategy: this.dnsStrategy,
-                globalOutbound: this.globalOutbound
-              }).catch(() => {});
+              this.sessionCtrl?.applyPolicyChange(
+                this.buildPolicyWithOverrides(mode, this.dnsStrategy, this.globalOutbound)
+              ).catch(() => {});
             }
           })
         }
@@ -1453,6 +1700,10 @@ struct Index {
           SettingsTab({
             widthBp: this.currentWidthBp(),
             dnsStrategy: this.dnsStrategy,
+            appProxySummary: this.appProxyRowSummary(),
+            appProxyBusy: this.appProxyReconnecting || this.appProxyApplying ||
+              this.switchingPolicy || this.connectBusy || this.stopBusy,
+            appProxyReconnecting: this.appProxyReconnecting,
             nodeProbeUrl: this.nodeProbeUrl,
             themeMode: this.themeMode,
             notificationPermission: this.notificationPermission,
@@ -1461,6 +1712,9 @@ struct Index {
             probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
             onOpenDnsSheet: (): void => {
               this.showDnsSheet = true;
+            },
+            onOpenAppProxy: (): void => {
+              this.openSubPage('app_proxy');
             },
             onOpenProbeUrlSheet: (): void => {
               const isPreset = this.nodeProbeUrl === 'https://www.gstatic.com/generate_204' ||
@@ -1639,6 +1893,22 @@ struct Index {
           dragBar: true,
           showClose: true,
           backgroundColor: ThemeColors.bgCanvas
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showManualBundleSheet, this.buildManualBundleSheet(), {
+          title: { title: '手动添加包名' },
+          preferType: this.sheetPreferType(),
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas,
+          onDisappear: (): void => {
+            this.manualSheetGen += 1;
+            this.manualBundleDraft = '';
+            this.manualBundleError = '';
+          }
         })
       }
       .height('100%')
