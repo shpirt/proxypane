@@ -417,6 +417,69 @@ async function main() {
     assert.equal(await s.sweep([]), 1);
     assert.deepEqual(files.paths(), ['index.json']);
   }
+  { // R26: save enforces MAX_INDEX_BYTES before atomic write and preserves prior index.json
+    const { store: s, files } = setup();
+    const id = '33333333-3333-4333-8333-333333333333';
+    const largeHost = 'a'.repeat(4 * 1024 * 1024 - 500);
+    const nearLimitIndex = {
+      format: 1,
+      selected: id,
+      profiles: [{
+        id, name: 'NearLimit', source: 'file', family: 'sing-box', dialect: 'sing-box-json',
+        host: largeHost, current: { rev: 1, savedAt: 100, bytes: 10 }, previous: null,
+        nextRev: 2, status: 'ok', updatedAt: 100, quota: null, nodeCount: 0,
+        appScope: 'all', appCount: 0, skippedNotesCount: 0, lastRefreshErrorCode: '',
+        lastRefreshFailedAt: 0, urlRev: 0
+      }]
+    };
+    const initialRaw = text.encode(JSON.stringify(nearLimitIndex));
+    await files.writeAtomic('index.json', initialRaw);
+    await code(s.create(profile('Overflow', { name: 'Second' }), accept), 'too_large');
+    const list = await s.list();
+    assert.equal(list.length, 1);
+    assert.equal(list[0].id, id);
+    assert.equal(list[0].name, 'NearLimit');
+    assert.deepEqual(files.paths(), ['index.json']);
+  }
+  { // R27: create(..., true) selects atomically; edit commits name+url atomically and rolls back on failure
+    const { store: s, files } = setup();
+    const first = await s.create(profile('v1', { name: 'First', source: 'subscription', subscriptionUrl: 'https://a.example/1' }), accept, true);
+    assert.equal(await s.selected(), first.id);
+
+    files.failWrites = /^index\.json$/;
+    await assert.rejects(s.create(profile('v2', { name: 'Second' }), accept, true), /injected crash/);
+    files.failWrites = null;
+    assert.equal(await s.selected(), first.id);
+    assert.equal((await s.list()).length, 1);
+
+    // Invalid name or URL or URL on file profile rejects before writing any new u<rev>.url
+    const local = await s.create(profile('local', { name: 'Local' }), accept, false);
+    await code(s.edit(local.id, { name: 'Local2', subscriptionUrl: 'https://evil.example/sub' }), 'invalid_argument');
+    assert.equal((await s.list()).find(p => p.id === local.id).name, 'Local');
+    await code(s.edit(first.id, { name: 'Bad\u202eName', subscriptionUrl: 'https://b.example/2' }), 'invalid_argument');
+    await code(s.edit(first.id, { name: 'RenamedFirst', subscriptionUrl: 'http://insecure.example/2' }), 'invalid_argument');
+    assert.equal((await s.list()).find(p => p.id === first.id).name, 'First');
+    assert.equal(await s.readSubscriptionUrl(first.id), 'https://a.example/1');
+    assert.ok(!files.paths().includes(`profiles/${first.id}/u2.url`));
+
+    // index.json write failure during edit rolls back u2.url and keeps both old name and old URL
+    files.failWrites = /^index\.json$/;
+    await assert.rejects(s.edit(first.id, { name: 'HalfRenamed', subscriptionUrl: 'https://b.example/2' }), /injected crash/);
+    files.failWrites = null;
+    const afterFail = (await s.list()).find(p => p.id === first.id);
+    assert.equal(afterFail.name, 'First');
+    assert.equal(afterFail.urlRev, 1);
+    assert.equal(await s.readSubscriptionUrl(first.id), 'https://a.example/1');
+    assert.ok(!files.paths().includes(`profiles/${first.id}/u2.url`));
+
+    // Successful atomic edit updates both name and URL and removes old u1.url
+    const edited = await s.edit(first.id, { name: 'EditedFirst', subscriptionUrl: 'https://b.example/2' });
+    assert.equal(edited.name, 'EditedFirst');
+    assert.equal(edited.urlRev, 2);
+    assert.equal(edited.host, 'b.example');
+    assert.equal(await s.readSubscriptionUrl(first.id), 'https://b.example/2');
+    assert.ok(!files.paths().includes(`profiles/${first.id}/u1.url`));
+  }
   await require('./crash-store.cjs').verify(setupDisk);
   console.log('PASS: profile store tests (including process death before/after index rename)');
 }

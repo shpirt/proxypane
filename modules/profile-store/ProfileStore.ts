@@ -42,6 +42,11 @@ export interface ProfileSummaryPatch {
   skippedNotesCount?: number;
 }
 
+export interface ProfileEditChanges {
+  name?: string;
+  subscriptionUrl?: string;
+}
+
 export class RevisionInfo {
   rev: number = 0;
   savedAt: number = 0;
@@ -264,7 +269,7 @@ export class ProfileStore extends ProfileReader {
   }
 
   // Seals and validates the first revision; nothing becomes visible unless validation passes.
-  create(input: NewProfile, validate: Validator): Promise<ProfileMeta> {
+  create(input: NewProfile, validate: Validator, selectAfter: boolean = false): Promise<ProfileMeta> {
     return this.exclusive(async (): Promise<ProfileMeta> => {
       const name = checkName(input.name);
       if (input.source !== 'file' && input.source !== 'subscription') {
@@ -305,6 +310,9 @@ export class ProfileStore extends ProfileReader {
           skippedNotesCount: input.skippedNotesCount
         });
         index.profiles.push(meta);
+        if (selectAfter) {
+          index.selected = id;
+        }
         await this.save(index);
         return copyMeta(meta);
       } catch (error) {
@@ -427,6 +435,53 @@ export class ProfileStore extends ProfileReader {
         throw error as Error;
       }
       await this.bestEffortRemove(urlPath(id, oldUrlRev));
+      return copyMeta(meta);
+    });
+  }
+
+  // Atomically updates profile name and/or subscription URL in a single index commit.
+  edit(id: string, changes: ProfileEditChanges): Promise<ProfileMeta> {
+    return this.exclusive(async (): Promise<ProfileMeta> => {
+      const cleanName = changes.name !== undefined ? checkName(changes.name) : undefined;
+      const index = await this.load();
+      const meta = find(index, id);
+      const nextUrl = changes.subscriptionUrl;
+      let host = '';
+      if (nextUrl !== undefined) {
+        if (meta.source !== 'subscription') {
+          throw new StoreError('invalid_argument', 'profile has no subscription URL');
+        }
+        host = subscriptionHost(nextUrl);
+      }
+      const oldUrlRev = meta.urlRev;
+      let nextPath: string | undefined = undefined;
+      if (nextUrl !== undefined) {
+        const nextUrlRev = oldUrlRev + 1;
+        nextPath = urlPath(id, nextUrlRev);
+        await this.files.writeAtomic(nextPath, await this.box.seal('url', id, nextUrlRev, this.text.encode(nextUrl)));
+        meta.urlRev = nextUrlRev;
+        meta.host = host;
+        if (meta.status === 'url_unreadable') {
+          meta.status = 'ok';
+        }
+      }
+      if (cleanName !== undefined) {
+        meta.name = cleanName;
+      }
+      if (cleanName !== undefined || nextUrl !== undefined) {
+        meta.updatedAt = this.clock();
+      }
+      try {
+        await this.save(index);
+      } catch (error) {
+        if (nextPath !== undefined) {
+          await this.bestEffortRemove(nextPath);
+        }
+        throw error as Error;
+      }
+      if (nextPath !== undefined) {
+        await this.bestEffortRemove(urlPath(id, oldUrlRev));
+      }
       return copyMeta(meta);
     });
   }
@@ -597,7 +652,11 @@ export class ProfileStore extends ProfileReader {
   }
 
   private save(index: StoreIndex): Promise<void> {
-    return this.files.writeAtomic(INDEX, this.text.encode(JSON.stringify(index)));
+    const encoded = this.text.encode(JSON.stringify(index));
+    if (encoded.length > MAX_INDEX_BYTES) {
+      throw new StoreError('too_large', 'profile index exceeds the size limit');
+    }
+    return this.files.writeAtomic(INDEX, encoded);
   }
 
   private exclusive<T>(work: () => Promise<T>): Promise<T> {

@@ -459,6 +459,89 @@ async function main() {
     assert.equal(replaced.meta.previous.rev, 1);
   }
 
+  // 10. R27: create+select and editProfile commit atomically
+  {
+    const ctx = setup(async () => ({
+      statusCode: 200,
+      location: '',
+      body: Uint8Array.from(Buffer.from(JSON.stringify({ ok: true, v: 1 }), 'utf8'))
+    }));
+    const origWriteAtomic = ctx.files.writeAtomic.bind(ctx.files);
+    let indexWrites = 0;
+    ctx.files.writeAtomic = async (path, data) => {
+      if (path === 'index.json') {
+        indexWrites += 1;
+      }
+      return origWriteAtomic(path, data);
+    };
+
+    const imported = await ctx.manager.importFile('SingleCommit', JSON.stringify({ ok: true, v: 1 }), true);
+    assert.equal(indexWrites, 1);
+    assert.equal(await ctx.manager.selectedId(), imported.meta.id);
+
+    const sub = await ctx.manager.addSubscription('SubAtomic', 'https://atomic.example/1', true);
+    assert.equal(indexWrites, 2);
+    assert.equal(await ctx.manager.selectedId(), sub.meta.id);
+
+    // Invalid URL leaves name unchanged; invalid name leaves URL unchanged
+    await expectActionError(
+      ctx.manager.editProfile(sub.meta.id, { name: 'ShouldNotRename', subscriptionUrl: 'http://bad.example/2' }),
+      'invalid_url'
+    );
+    await expectActionError(
+      ctx.manager.editProfile(sub.meta.id, { name: '   ', subscriptionUrl: 'https://atomic.example/2' }),
+      'invalid_argument'
+    );
+    const untouched = (await ctx.manager.list()).find(p => p.id === sub.meta.id);
+    assert.equal(untouched.name, 'SubAtomic');
+    assert.equal(await ctx.store.readSubscriptionUrl(sub.meta.id), 'https://atomic.example/1');
+
+    // index.json write failure leaves both name and URL unchanged
+    ctx.files.failWrites = /^index\.json$/;
+    await expectActionError(
+      ctx.manager.editProfile(sub.meta.id, { name: 'FailCommit', subscriptionUrl: 'https://atomic.example/2' }),
+      'store_error'
+    );
+    ctx.files.failWrites = null;
+    const afterFail = (await ctx.manager.list()).find(p => p.id === sub.meta.id);
+    assert.equal(afterFail.name, 'SubAtomic');
+    assert.equal(await ctx.store.readSubscriptionUrl(sub.meta.id), 'https://atomic.example/1');
+
+    // Successful editProfile commits both in one index.json write
+    indexWrites = 0;
+    const edited = await ctx.manager.editProfile(sub.meta.id, {
+      name: 'SubAtomicRenamed',
+      subscriptionUrl: 'https://atomic.example/2'
+    });
+    assert.equal(indexWrites, 1);
+    assert.equal(edited.name, 'SubAtomicRenamed');
+    assert.equal(edited.host, 'atomic.example');
+    assert.equal(await ctx.store.readSubscriptionUrl(sub.meta.id), 'https://atomic.example/2');
+  }
+
+  // 11. R07: VPN becomes active during hop 1 -> hop 2 redirect is blocked before issuing 2nd HTTP request
+  {
+    let hopCount = 0;
+    let ctxRef = null;
+    ctxRef = setup(async (url) => {
+      hopCount += 1;
+      if (hopCount === 1) {
+        ctxRef.setActive(true);
+        return {
+          statusCode: 302,
+          location: 'https://hop2.example.com/sub',
+          body: new Uint8Array(0)
+        };
+      }
+      throw new Error(`unexpected 2nd HTTP request to ${url}`);
+    });
+
+    await expectActionError(ctxRef.manager.addSubscription('RedirectDuringVpn', 'https://hop1.example.com/sub', true), 'vpn_active_disconnect_required'); // rejects: downloader skips beforeHop guard on redirect
+    assert.equal(hopCount, 1);
+    assert.equal(ctxRef.calls.length, 1);
+    assert.equal((await ctxRef.manager.list()).length, 0);
+  }
+
   console.log('PASS: profile manager, subscription downloader and rollback fault tests');
 }
 

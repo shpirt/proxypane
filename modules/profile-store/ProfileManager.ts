@@ -1,7 +1,8 @@
 import { StoreError } from './Ports';
 import {
-  formatProfileRef, MAX_BODY_BYTES, MAX_NAME_LENGTH, MAX_URL_LENGTH, NewProfile, ProfileAppScope, ProfileMeta,
-  ProfileStore, ProfileSummaryPatch, subscriptionHost, SubscriptionQuota, ValidationResult
+  formatProfileRef, MAX_BODY_BYTES, MAX_NAME_LENGTH, MAX_URL_LENGTH, NewProfile, ProfileAppScope,
+  ProfileEditChanges, ProfileMeta, ProfileStore, ProfileSummaryPatch, subscriptionHost, SubscriptionQuota,
+  ValidationResult
 } from './ProfileStore';
 
 const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
@@ -356,9 +357,15 @@ export function suggestProfileName(rawName: string, fallbackSource: string): str
 
 export class SubscriptionDownloader {
   private readonly transport: HttpTransport;
+  private beforeHop?: () => void;
 
-  constructor(transport: HttpTransport) {
+  constructor(transport: HttpTransport, beforeHop?: () => void) {
     this.transport = transport;
+    this.beforeHop = beforeHop;
+  }
+
+  setBeforeHop(beforeHop?: () => void): void {
+    this.beforeHop = beforeHop;
   }
 
   async download(url: string, options?: DownloadOptions): Promise<string> {
@@ -383,6 +390,9 @@ export class SubscriptionDownloader {
 
     let currentUrl = url;
     for (let hop = 0; hop <= MAX_ALLOWED_REDIRECTS + 1; hop++) {
+      if (hop > 0 && this.beforeHop !== undefined) {
+        this.beforeHop();
+      }
       let response: FetchResponse;
       try {
         response = await this.transport.get(currentUrl, timeoutMs, maxBytes + 1);
@@ -460,6 +470,9 @@ export class ProfileManager {
     this.check = options.check;
     this.downloader = options.downloader;
     this.isVpnActive = options.isVpnActive;
+    this.downloader.setBeforeHop((): void => {
+      this.requireDisconnected();
+    });
   }
 
   list(): Promise<ProfileMeta[]> {
@@ -641,6 +654,22 @@ export class ProfileManager {
     }
   }
 
+  async editProfile(id: string, changes: ProfileEditChanges): Promise<ProfileMeta> {
+    const cleanChanges: ProfileEditChanges = {};
+    if (changes.name !== undefined) {
+      cleanChanges.name = validateProfileName(changes.name);
+    }
+    if (changes.subscriptionUrl !== undefined) {
+      validateSubscriptionUrl(changes.subscriptionUrl);
+      cleanChanges.subscriptionUrl = changes.subscriptionUrl;
+    }
+    try {
+      return await this.store.edit(id, cleanChanges);
+    } catch (error) {
+      throw mapStoreError(error as Object);
+    }
+  }
+
   async rollback(id: string): Promise<ProfileOperationResult> {
     this.requireDisconnected();
     let notes: string[] = [];
@@ -711,10 +740,7 @@ export class ProfileManager {
         result.ok = checked.ok;
         result.code = checked.ok ? '' : checkCode;
         return result;
-      });
-      if (selectAfter) {
-        await this.store.select(meta.id);
-      }
+      }, selectAfter);
       return { meta: meta, notes: notes };
     } catch (error) {
       if (checkFailed) {
