@@ -22,6 +22,7 @@ import struct
 import subprocess
 import sys
 import zipfile
+import zlib
 
 APP = Path(__file__).resolve().parent
 ROOT = APP.parent.parent
@@ -206,7 +207,15 @@ def select_core(registry, core_id):
     return cores[core_id], build
 
 
-def validate_artifacts(build, directory, allow_unpinned):
+def _check_abi_header(header_text, build, label):
+    """Verify a C header declares every ABI line from config/cores.json outside comments."""
+    stripped = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", header_text, flags=re.DOTALL))
+    missing = [line for line in build["abiDeclarations"] if line not in stripped]
+    if missing:
+        raise BuildError(f"{label} lacks the {build['abi']} ABI: {missing[0]}")
+
+
+def validate_artifacts(build, directory, allow_unpinned, core_id=None):
     """Read and validate the core library and header; return {name: bytes} and the library SHA-256."""
     payloads = {}
     for name in (build["library"], build["header"]):
@@ -217,11 +226,12 @@ def validate_artifacts(build, directory, allow_unpinned):
     soname, _ = elf_dynamic(payloads[build["library"]])
     if soname != build["library"]:
         raise BuildError(f"core library SONAME {soname!r} is not {build['library']!r}")
-    header = payloads[build["header"]].decode("utf-8", "replace")
-    header = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", header, flags=re.DOTALL))
-    missing = [line for line in build["abiDeclarations"] if line not in header]
-    if missing:
-        raise BuildError(f"core header lacks the {build['abi']} ABI: {missing[0]}")
+    _check_abi_header(payloads[build["header"]].decode("utf-8", "replace"), build, "core header")
+    if core_id is not None:
+        repo_header = ROOT / "native" / "cores" / core_id / "pp_box_abi.h"
+        if repo_header.is_file():
+            _check_abi_header(repo_header.read_text(encoding="utf-8", errors="replace"),
+                              build, f"native/cores/{core_id}/pp_box_abi.h")
     unexported = sorted(set(declared_functions(build["abiDeclarations"])) - elf_exports(payloads[build["library"]]))
     if unexported:
         raise BuildError(f"core library does not export the {build['abi']} ABI: {', '.join(unexported)}")
@@ -251,14 +261,17 @@ def check_package(hap, registry, core_id, build, input_library):
     """Check the HAP's native library inventory, the bridge's dependencies, and that the packaged
     (stripped) core is the input build: the same mapped contents, which include .dynsym, so the
     exports validated on the input are the packaged exports."""
-    with zipfile.ZipFile(hap) as package:
-        check_module_config(package.read("module.json"))
-        libraries = sorted(name for name in package.namelist() if name.endswith(".so"))
-        expected = sorted(LIBS + name for name in (BRIDGE, build["library"], RUNTIME))
-        if libraries != expected:
-            raise BuildError(f"HAP libraries {libraries} are not {expected}")
-        bridge = package.read(LIBS + BRIDGE)
-        packaged = package.read(LIBS + build["library"])
+    try:
+        with zipfile.ZipFile(hap) as package:
+            check_module_config(package.read("module.json"))
+            libraries = sorted(name for name in package.namelist() if name.endswith(".so"))
+            expected = sorted(LIBS + name for name in (BRIDGE, build["library"], RUNTIME))
+            if libraries != expected:
+                raise BuildError(f"HAP libraries {libraries} are not {expected}")
+            bridge = package.read(LIBS + BRIDGE)
+            packaged = package.read(LIBS + build["library"])
+    except (zipfile.BadZipFile, zlib.error) as error:
+        raise BuildError(f"corrupt HAP archive ({error})") from error
     _, needed = elf_dynamic(bridge)
     if sbom.MAGIC in bridge:
         raise BuildError(f"{BRIDGE} embeds a Go runtime; a core may only be linked dynamically")
@@ -297,10 +310,13 @@ def main(argv=None):
     if args.check_only and args.dev_incremental:
         parser.error("--dev-incremental requires a build, not --check-only")
     built = False
+    succeeded = False
+    sbom_path = None
     try:
         registry = validate_registry(json.loads(REGISTRY.read_text(encoding="utf-8")))
         core, build = select_core(registry, args.core)
-        payloads, digest = validate_artifacts(build, args.core_artifacts.expanduser().resolve(), args.allow_unpinned)
+        payloads, digest = validate_artifacts(build, args.core_artifacts.expanduser().resolve(), args.allow_unpinned,
+                                             core_id=args.core)
         if args.check_only:
             print(f"PASS inputs: {args.core} {digest[:12]}… ({'pinned' if digest == build['artifactSha256'] else 'UNPINNED'})")
             return 0
@@ -309,7 +325,7 @@ def main(argv=None):
         cli = shutil.which("devecocli")
         if cli is None:
             raise BuildError("devecocli is required")
-        inputs = dict(payloads)
+        inputs = {build["library"]: payloads[build["library"]]}
         inputs['core.cmake'] = (
             f'set(PP_CORE_ID "{args.core}")\nset(PP_CORE_LIBRARY "{build["library"]}")\n').encode()
         inputs['inputs.json'] = (json.dumps({
@@ -333,21 +349,28 @@ def main(argv=None):
             subprocess.run([cli, "build", "clean"], cwd=APP, check=True)
         subprocess.run([cli, "build", "--modules", "entry", "--build-mode", "debug"], cwd=APP, check=True)
         libraries, needed = check_package(HAP, registry, args.core, build, payloads[build["library"]])
-        with zipfile.ZipFile(HAP) as package:
-            packaged_core = package.read(LIBS + build["library"])
+        try:
+            with zipfile.ZipFile(HAP) as package:
+                packaged_core = package.read(LIBS + build["library"])
+        except (zipfile.BadZipFile, zlib.error) as error:
+            raise BuildError(f"corrupt HAP archive ({error})") from error
+        pinned = digest == build["artifactSha256"]
         reviews = sbom.load_reviews(ROOT / "config" / "license-review.json")
-        document, problems = sbom.build_document(args.core, core, packaged_core, args.module_cache, reviews)
+        document, problems = sbom.build_document(args.core, core, packaged_core, args.module_cache, reviews,
+                                                 pinned=pinned)
         sbom_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         if problems:
             raise BuildError(f"SBOM: {len(problems)} dependency license problem(s): {'; '.join(problems)}")
+        succeeded = True
     except (BuildError, sbom.SbomError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
-        if built:
-            # Nothing a later signing step could pick up may survive a failed check.
-            for output in (HAP, HAP.with_name(f"proxypane-{args.core}.spdx.json")):
-                output.unlink(missing_ok=True)
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
-    pinned = digest == build["artifactSha256"]
+    finally:
+        if built and not succeeded:
+            # Nothing a later signing step could pick up may survive a failed or interrupted check.
+            for output in (HAP, sbom_path):
+                if output is not None:
+                    output.unlink(missing_ok=True)
     label = "PASS package" if pinned else "PASS package (UNPINNED development build, not releasable)"
     if args.dev_incremental:
         label += f" (development only, {'incremental' if reuse else 'clean fallback'}, not releasable)"

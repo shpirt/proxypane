@@ -5,11 +5,7 @@
 #include <atomic>
 #include <cstdint>
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wunused-function"
-#pragma clang diagnostic ignored "-Wunused-variable"
-#include "libppsingbox.h"
-#pragma clang diagnostic pop
+#include "pp_box_abi.h"
 
 const char *PpCoreId() { return "sing-box"; }
 const char *PpCoreFamilyId() { return "sing-box"; }

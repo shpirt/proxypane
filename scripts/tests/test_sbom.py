@@ -49,7 +49,7 @@ def binary(lines, go="go1.26.7"):
 
 
 CORE = {"id": "sing-box", "version": "v1", "upstream": "https://example.invalid/core", "license": "GPL-3.0-or-later",
-        "build": {"goModule": "example.com/core"}}
+        "build": {"goModule": "example.com/core", "toolchain": {"ohosGoCommit": "deadbeef1234"}}}
 
 
 class BuildInfo(unittest.TestCase):
@@ -137,7 +137,7 @@ class Licenses(unittest.TestCase):
             with self.assertRaisesRegex(sbom.SbomError, "go.sum hash"):
                 sbom.module_license(Path(directory), "example.com/m", "v1.0.0", checksum)
 
-    def document(self, licenses, extra_lines=(), review=None, edit_after_review=None):
+    def document(self, licenses, extra_lines=(), review=None, edit_after_review=None, pinned=True):
         """Modules m0.. with the given license texts, all reviewed as classified unless `review`
         (index -> fields) overrides an entry or None removes it."""
         with tempfile.TemporaryDirectory() as directory:
@@ -157,7 +157,8 @@ class Licenses(unittest.TestCase):
                 override = (review or {}).get(index, {})
                 if override is not None:
                     reviews[(entry["module"], "v1.0.0")] = {**entry, **override}
-            return sbom.build_document("sing-box", CORE, binary(lines + list(extra_lines)), cache, reviews)
+            return sbom.build_document("sing-box", CORE, binary(lines + list(extra_lines)), cache, reviews,
+                                       pinned=pinned)
 
     def test_compatible_licenses_pass(self):
         document, problems = self.document([MIT, GPL_NOTICE, MPL])
@@ -220,6 +221,21 @@ class Licenses(unittest.TestCase):
     def test_repository_review_list_is_valid(self):
         reviews = sbom.load_reviews(ROOT / "config" / "license-review.json")
         self.assertTrue(all(sbom.compatible(entry["license"]) for entry in reviews.values()))
+
+    def test_unpinned_build_marks_core_and_go_runtime(self):
+        document, problems = self.document([MIT], pinned=False)
+        self.assertEqual(problems, [])
+        by_id = {pkg["SPDXID"]: pkg for pkg in document["packages"]}
+        core_pkg = by_id["SPDXRef-core"]
+        self.assertEqual(core_pkg["versionInfo"], "UNPINNED")
+        self.assertEqual(core_pkg["downloadLocation"], "NOASSERTION")
+        self.assertEqual(core_pkg["licenseDeclared"], "NOASSERTION")
+        self.assertIn("UNPINNED development build (not releasable); built with go1.26.7", core_pkg["comment"])
+        go_pkg = by_id["SPDXRef-go-runtime"]
+        self.assertEqual(go_pkg["versionInfo"], "go1.26.7")
+        self.assertNotIn("deadbeef1234", go_pkg["comment"])
+        self.assertIn("UNPINNED", go_pkg["comment"])
+        self.assertIn("go1.26.7", go_pkg["comment"])
 
 
 if __name__ == "__main__":

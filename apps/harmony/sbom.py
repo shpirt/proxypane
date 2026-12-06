@@ -244,7 +244,7 @@ def load_reviews(path):
     return reviews
 
 
-def build_document(core_id, core_entry, library, cache, reviews):
+def build_document(core_id, core_entry, library, cache, reviews, pinned: bool = True):
     """Build the SPDX document for the app, its core and every Go module the core embeds.
 
     A module passes only when the reviewed list holds an entry with the same version, go.sum hash
@@ -252,21 +252,32 @@ def build_document(core_id, core_entry, library, cache, reviews):
     GPL-compatible. GPL-3.0-only and LGPL-*-only parts are accepted: combined with this
     GPL-3.0-or-later app they are distributed under GPL-3.0."""
     go_version, main, deps = go_buildinfo(library)
+    toolchain = core_entry.get("build", {}).get("toolchain", {})
+    if pinned:
+        core_pkg = {
+            "SPDXID": "SPDXRef-core", "name": main[0], "versionInfo": core_entry.get("version") or main[1],
+            "downloadLocation": core_entry.get("upstream", "NOASSERTION"),
+            "licenseDeclared": core_entry.get("license", "NOASSERTION"),
+            "checksums": [{"algorithm": "SHA256", "checksumValue": hashlib.sha256(library).hexdigest()}],
+            "comment": f"{core_id} core library; revision {core_entry.get('revision')}; built with {go_version}",
+        }
+        go_runtime_comment = (f"OHOS Go port at {toolchain.get('ohosGoCommit', 'unknown commit')} "
+                              f"(ADR 0005, temporary upstream)")
+    else:
+        core_pkg = {
+            "SPDXID": "SPDXRef-core", "name": main[0], "versionInfo": "UNPINNED",
+            "downloadLocation": "NOASSERTION", "licenseDeclared": "NOASSERTION",
+            "checksums": [{"algorithm": "SHA256", "checksumValue": hashlib.sha256(library).hexdigest()}],
+            "comment": f"UNPINNED development build (not releasable); built with {go_version}",
+        }
+        go_runtime_comment = f"UNPINNED development build (not releasable); observed Go runtime {go_version}"
     packages = [{
         "SPDXID": "SPDXRef-proxypane", "name": "ProxyPane native bridge", "versionInfo": "development",
         "downloadLocation": "NOASSERTION", "licenseDeclared": "GPL-3.0-or-later",
-    }, {
-        "SPDXID": "SPDXRef-core", "name": main[0], "versionInfo": core_entry.get("version") or main[1],
-        "downloadLocation": core_entry.get("upstream", "NOASSERTION"),
-        "licenseDeclared": core_entry.get("license", "NOASSERTION"),
-        "checksums": [{"algorithm": "SHA256", "checksumValue": hashlib.sha256(library).hexdigest()}],
-        "comment": f"{core_id} core library; revision {core_entry.get('revision')}; built with {go_version}",
-    }]
-    toolchain = core_entry.get("build", {}).get("toolchain", {})
-    packages += [{
+    }, core_pkg, {
         "SPDXID": "SPDXRef-go-runtime", "name": "Go runtime and standard library", "versionInfo": go_version,
         "downloadLocation": "NOASSERTION", "licenseDeclared": "BSD-3-Clause",
-        "comment": f"OHOS Go port at {toolchain.get('ohosGoCommit', 'unknown commit')} (ADR 0005, temporary upstream)",
+        "comment": go_runtime_comment,
     }, {
         "SPDXID": "SPDXRef-libcxx", "name": "LLVM libc++ (libc++_shared.so)", "versionInfo": "HarmonyOS Native SDK",
         "downloadLocation": "NOASSERTION", "licenseDeclared": "Apache-2.0 WITH LLVM-exception",
@@ -327,7 +338,9 @@ def main(argv=None):
         if entry is None:
             raise SbomError(f"unknown core {args.core!r}")
         reviews = load_reviews(Path(__file__).resolve().parents[2] / "config/license-review.json")
-        document, problems = build_document(args.core, entry, args.library.read_bytes(), args.module_cache, reviews)
+        raw = args.library.read_bytes()
+        pinned = (hashlib.sha256(raw).hexdigest() == entry.get("build", {}).get("artifactSha256"))
+        document, problems = build_document(args.core, entry, raw, args.module_cache, reviews, pinned=pinned)
     except (SbomError, OSError, UnicodeDecodeError, ValueError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
