@@ -704,6 +704,24 @@ async function main() {
     assert.equal(sameTunnelPlan(p1, p2), true);
     assert.equal(sameTunnelPlan(p1, p3), false);
     assert.equal(sameTunnelPlan(p1, p4), false);
+
+    // R34: route.rules and logical sub-rules validation before derivation.
+    refused(profile({ route: { rules: ['not-an-object'] } }), 'invalid:route.rules[0]');
+    refused(profile({ route: { rules: [{ type: 'logical', mode: 'and', rules: 'not-an-array' }] } }),
+      'invalid:route.rules[0].rules');
+    refused(profile({ route: { rules: [{ type: 'logical', mode: 123, rules: [{ domain: ['a.test'], outbound: 'proxy' }] }] } }),
+      'invalid:route.rules[0].mode');
+    refused(profile({ route: { rules: [{ type: 'logical', mode: 'or', rules: [null] }] } }),
+      'invalid:route.rules[0].rules[0]');
+    refused(profile({ route: { rules: [{ type: 'logical', mode: 'or', rules: [{ type: 'logical', mode: 'and', rules: [42] }] }] } }),
+      'invalid:route.rules[0].rules[0].rules[0]');
+    const validLogical = deriveSingBox(body(profile({
+      route: { rules: [{ type: 'logical', mode: 'or', rules: [{ domain: ['a.test'] }], action: 'route', outbound: 'proxy' }] }
+    })));
+    const validLogicalRules = JSON.parse(validLogical.config).route.rules;
+    assert.equal(validLogicalRules[1].type, 'logical');
+    assert.equal(validLogicalRules[1].mode, 'and');
+    assert.equal(validLogicalRules[1].rules[1].mode, 'or');
   }
   console.log('PASS: profile derivation, platform mapping and preparation with fakes; core start NOT RUN here');
 }

@@ -598,6 +598,27 @@ function rewriteExplicitGlobalRule(rules: Json[], newOutbound: string): Json[] {
   });
 }
 
+function validateRouteRules(rules: Json[], pathPrefix: string): void {
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i];
+    const itemPath = `${pathPrefix}[${i}]`;
+    if (!isObject(rule)) {
+      throw new DerivationError(`invalid:${itemPath}`);
+    }
+    if (rule['type'] === 'logical') {
+      if (rule['mode'] !== undefined && typeof rule['mode'] !== 'string') {
+        throw new DerivationError(`invalid:${itemPath}.mode`);
+      }
+      if (rule['rules'] !== undefined) {
+        if (!Array.isArray(rule['rules'])) {
+          throw new DerivationError(`invalid:${itemPath}.rules`);
+        }
+        validateRouteRules(rule['rules'] as Json[], `${itemPath}.rules`);
+      }
+    }
+  }
+}
+
 function scopeRuleToClashMode(rule: JsonObject, mode: string): JsonObject {
   if (rule['invert'] === true) {
     const inner = copyObject(rule);
@@ -618,13 +639,13 @@ function scopeRuleToClashMode(rule: JsonObject, mode: string): JsonObject {
   }
   if (rule['type'] === 'logical') {
     const copy = copyObject(rule);
-    const existingRules = Array.isArray(rule['rules']) ? rule['rules'] as Json[] : [];
+    const existingRules = rule['rules'] !== undefined ? rule['rules'] as Json[] : [];
     if (rule['mode'] === 'and') {
       copy['rules'] = [{ clash_mode: mode } as Json].concat(existingRules);
     } else {
       const wrapped: JsonObject = {
         type: 'logical',
-        mode: typeof rule['mode'] === 'string' ? rule['mode'] : 'or',
+        mode: rule['mode'] !== undefined ? rule['mode'] : 'or',
         rules: existingRules
       };
       copy['mode'] = 'and';
@@ -676,6 +697,7 @@ function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: 
   }
   route['auto_detect_interface'] = true;
   let rules = arrayAt(route, 'rules', 'route.rules');
+  validateRouteRules(rules, 'route.rules');
   const userRulesEmpty = rules.length === 0;
   let hotGlobalTarget = '';
   if (policy.routingMode === 'global') {
