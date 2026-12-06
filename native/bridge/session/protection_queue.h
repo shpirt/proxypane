@@ -15,8 +15,9 @@ public:
     using Dispatch = std::function<bool(uint32_t)>; // Enqueue only; must not block.
     static constexpr int32_t kClosed = -1, kDispatchFailed = -2, kTimedOut = -3,
         kDuplicateFailed = -4, kCapacity = -5;
+    static constexpr size_t kDefaultCapacity = 256;
     explicit ProtectionQueue(std::chrono::milliseconds timeout = std::chrono::seconds(5),
-                             size_t capacity = 256);
+                             size_t capacity = kDefaultCapacity);
     ProtectionQueue(const ProtectionQueue &) = delete;
     ProtectionQueue &operator=(const ProtectionQueue &) = delete;
     // Called on a core worker: borrows the original fd and waits for actual settlement.

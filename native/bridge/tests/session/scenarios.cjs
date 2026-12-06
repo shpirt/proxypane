@@ -8,7 +8,7 @@ const { Worker } = require('node:worker_threads');
 const bridge = require(process.env.PP_BRIDGE_ADDON);
 const fake = require(process.env.PP_FAKE_ADDON);
 const CONFIG = '{"log":{"level":"warn"}}', WORK_DIR = '/data/storage/el2/base/session';
-const CLOSED = -1, DISPATCH_FAILED = -2, TIMED_OUT = -3;
+const CLOSED = -1, DISPATCH_FAILED = -2, TIMED_OUT = -3, CAPACITY = -5;
 
 const START = { ok: 0, decodeFails: 1, failsUncertain: 2 }, CLOSE = { ok: 0, fails: 1, joinsDials: 2 };
 function configure({ start = 'ok', close = 'ok', dialsDuringStart = 0, dialFd = -1, gate = false } = {}) {
@@ -465,6 +465,48 @@ const scenarios = {
     await bridge.sessionStop();
     await bridge.sessionDrain();
     assert.equal(snapshot().phase, 'released');
+  },
+
+  async 'protect-tsfn-queue-bounded'() {
+    configure();
+    const delivered = [];
+    await start((id, fd) => {
+      delivered.push(fd);
+      settleNow(id);
+    });
+    const file = socketStandIn();
+    const totalDials = 300;
+    const handles = [];
+    const burstStart = Date.now();
+    for (let i = 0; i < totalDials; i++) {
+      handles.push(fake.dial(file));
+    }
+    // Keep the JS event loop synchronously busy briefly so TSFN callbacks cannot drain during the burst.
+    const deadline = Date.now() + 500;
+    let fastFailed = 0;
+    while (Date.now() < deadline) {
+      fastFailed = handles.filter(h => {
+        const res = fake.dialResult(h);
+        return res === DISPATCH_FAILED || res === CAPACITY;
+      }).length;
+      if (fastFailed >= totalDials - 256) break;
+    }
+    assert(fastFailed > 0, `expected excess dials to fail fast, got ${fastFailed}`);
+    assert(Date.now() - burstStart < 2000, 'excess dials must fail fast without waiting for timeout');
+    const results = await Promise.all(handles.map(h => dialResult(h)));
+    const succeeded = results.filter(r => r === 0).length;
+    const rejected = results.filter(r => r === DISPATCH_FAILED || r === CAPACITY).length;
+    assert.equal(succeeded + rejected, totalDials, `unexpected dial results: ${JSON.stringify(results)}`);
+    assert(rejected > 0, 'expected excess dials to be rejected');
+    for (const fd of delivered) {
+      assert(!holds(fd, file), 'settled duplicate was not released');
+    }
+    assert.equal(snapshot().heldDuplicates, 0);
+    await bridge.sessionStop();
+    await bridge.sessionDrain();
+    const done = snapshot();
+    assert.equal(done.phase, 'released');
+    assert.equal(done.dispatcher, 'finalized');
   },
 };
 
