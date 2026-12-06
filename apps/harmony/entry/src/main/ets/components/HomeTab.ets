@@ -2,11 +2,22 @@ import {
   ConnectionStatus, formatServiceStateLabel, RoutingMode, ServiceSnapshot
 } from '@proxypane/contract';
 import { ProfileMeta } from '@proxypane/profile-store';
-import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+import {
+  headerBottomPadding,
+  headerTopPadding,
+  isLargeBreakpoint,
+  standardContentMaxWidth,
+  tabBottomPadding,
+  ThemeColors,
+  ThemeFont,
+  ThemeRadius,
+  ThemeSpacing
+} from '../theme/ThemeTokens';
 import { formatExpireDate, quotaExceeded, quotaPercent, quotaUsageText } from './ProfileFormat';
 
 @Component
 export struct HomeTab {
+  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop profiles: ProfileMeta[] = [];
   @Prop selectedProfile: ProfileMeta | undefined = undefined;
   @Prop runningProfile: ProfileMeta | undefined = undefined;
@@ -322,6 +333,7 @@ export struct HomeTab {
       .backgroundColor(this.powerButtonBg())
       .enabled(this.powerButtonEnabled())
       .accessibilityText(this.powerButtonAccessibility())
+      .hoverEffect(HoverEffect.Highlight)
       .onClick((): void => {
         this.handlePowerButtonClick();
       })
@@ -375,6 +387,7 @@ export struct HomeTab {
       .padding({ left: 16, right: 14 })
       .alignItems(VerticalAlign.Center)
       .enabled(!this.isTransitionBusy())
+      .hoverEffect(HoverEffect.Highlight)
       .onClick((): void => {
         this.onOpenSwitchProfile();
       })
@@ -421,17 +434,315 @@ export struct HomeTab {
     .width('100%')
   }
 
+  @Builder
+  private buildStatusCard() {
+    Column() {
+      Row({ space: 12 }) {
+        Column({ space: 4 }) {
+          Row({ space: 9 }) {
+            Circle({ width: 9, height: 9 })
+              .fill(this.dotColor())
+            Text(this.heroTitle())
+              .fontSize(ThemeFont.heroTitle)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(ThemeColors.textPrimary)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          if (this.isSessionConnected()) {
+            Row({ space: 4 }) {
+              Text('已持续连接')
+                .fontSize(ThemeFont.body)
+                .fontColor(ThemeColors.textSecondary)
+              Text(this.uptimeText)
+                .id('uptime-text')
+                .fontSize(ThemeFont.body)
+                .fontColor(ThemeColors.textSecondary)
+                .fontFeature("'tnum' 1")
+            }
+            .width('100%')
+          } else {
+            Text(this.heroSubtitle())
+              .fontSize(ThemeFont.body)
+              .fontColor(ThemeColors.textSecondary)
+              .maxLines(2)
+              .width('100%')
+          }
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        this.buildHeroActionButton()
+      }
+      .width('100%')
+      .padding({
+        left: 16,
+        right: 16,
+        top: isLargeBreakpoint(this.widthBp) ? 22 : 18,
+        bottom: isLargeBreakpoint(this.widthBp) ? 20 : 16
+      })
+      .alignItems(VerticalAlign.Center)
+
+      Divider()
+        .strokeWidth('1px')
+        .color(ThemeColors.divider)
+
+      Row() {
+        Column({ space: 3 }) {
+          Text('下行')
+            .fontSize(ThemeFont.caption)
+            .fontColor(ThemeColors.textMuted)
+          Text(this.isLiveTraffic() ? this.rxRateText : '—')
+            .fontSize(ThemeFont.trafficRate)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.isLiveTraffic() ? ThemeColors.textPrimary : ThemeColors.textMuted)
+            .fontFeature("'tnum' 1")
+          Text(`本次 ${this.isLiveTraffic() ? this.rxTotalText : '—'}`)
+            .fontSize(ThemeFont.caption)
+            .fontColor(this.isLiveTraffic() ? ThemeColors.textSecondary : ThemeColors.textMuted)
+            .fontFeature("'tnum' 1")
+        }
+        .layoutWeight(1)
+        .padding({ right: 16 })
+        .alignItems(HorizontalAlign.Start)
+
+        Column()
+          .width('1px')
+          .height(44)
+          .backgroundColor(ThemeColors.divider)
+
+        Column({ space: 3 }) {
+          Text('上行')
+            .fontSize(ThemeFont.caption)
+            .fontColor(ThemeColors.textMuted)
+          Text(this.isLiveTraffic() ? this.txRateText : '—')
+            .fontSize(ThemeFont.trafficRate)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.isLiveTraffic() ? ThemeColors.textPrimary : ThemeColors.textMuted)
+            .fontFeature("'tnum' 1")
+          Text(`本次 ${this.isLiveTraffic() ? this.txTotalText : '—'}`)
+            .fontSize(ThemeFont.caption)
+            .fontColor(this.isLiveTraffic() ? ThemeColors.textSecondary : ThemeColors.textMuted)
+            .fontFeature("'tnum' 1")
+        }
+        .layoutWeight(1)
+        .padding({ left: 16 })
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .padding({
+        left: 16,
+        right: 16,
+        top: isLargeBreakpoint(this.widthBp) ? 16 : 12,
+        bottom: isLargeBreakpoint(this.widthBp) ? 18 : 14
+      })
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .constraintSize({ minHeight: isLargeBreakpoint(this.widthBp) ? 179 : 0 })
+    .backgroundColor(ThemeColors.bgCard)
+    .borderRadius(ThemeRadius.card)
+  }
+
+  @Builder
+  private buildEmptySessionNotice() {
+    Column({ space: 8 }) {
+      Text(this.profileErrorText.length > 0 ? this.profileErrorText : '当前没有可用配置，可先断开连接后前往配置页添加或重新导入')
+        .id('home-empty-session-notice')
+        .fontSize(ThemeFont.alert)
+        .fontColor(ThemeColors.statusWarn)
+        .width('100%')
+      Button('前往配置页')
+        .id('home-empty-goto-profiles-btn')
+        .height(36)
+        .padding({ left: 14, right: 14 })
+        .borderRadius(ThemeRadius.pill)
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(ThemeColors.accentText)
+        .backgroundColor(ThemeColors.bgSub)
+        .onClick((): void => {
+          this.onOpenProfiles();
+        })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+    .backgroundColor(ThemeColors.alertAmberBg)
+    .borderRadius(ThemeRadius.card)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  private buildControlCard() {
+    Column() {
+      if (this.routingModesEnabled) {
+        Column() {
+          Row({ space: 2 }) {
+            this.buildModeSegment('规则', 'rule', 'mode-rule-btn', this.isTransitionBusy())
+            this.buildModeSegment('全局', 'global', 'mode-global-btn',
+              this.isTransitionBusy() || !this.globalSupported)
+            this.buildModeSegment('直连', 'direct', 'mode-direct-btn',
+              this.isTransitionBusy() || !this.directSupported)
+          }
+          .width('100%')
+          .padding(3)
+          .backgroundColor(ThemeColors.bgSub)
+          .borderRadius(ThemeRadius.pill)
+        }
+        .width('100%')
+        .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+
+        if (!this.globalSupported) {
+          Text('当前配置无明确代理出站，不支持全局模式')
+            .id('global-unsupported-hint')
+            .fontSize(ThemeFont.caption)
+            .fontColor(ThemeColors.statusWarn)
+            .padding({ left: 16, right: 16, bottom: 10 })
+            .width('100%')
+        }
+        if (!this.directSupported) {
+          Text('当前配置不支持直连模式')
+            .id('direct-unsupported-hint')
+            .fontSize(ThemeFont.caption)
+            .fontColor(ThemeColors.statusWarn)
+            .padding({ left: 16, right: 16, bottom: 10 })
+            .width('100%')
+        }
+
+        Divider()
+          .strokeWidth('1px')
+          .color(ThemeColors.divider)
+
+        if (this.routingMode === 'rule') {
+          Row({ space: 6 }) {
+            Text('策略分流')
+              .fontSize(ThemeFont.rowLabel)
+              .fontColor(ThemeColors.textPrimary)
+            Blank()
+            Text(this.policyGroupsCount > 0 ? `${this.policyGroupsCount} 个分组` : '默认分流')
+              .fontSize(ThemeFont.rowValue)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.policyGroupsCount > 0 ? ThemeColors.textPrimary : ThemeColors.textMuted)
+              .maxLines(1)
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(14)
+              .fontColor([ThemeColors.textMuted])
+          }
+          .id('home-policy-groups-row')
+          .width('100%')
+          .height(ThemeSpacing.rowMinHeight)
+          .padding({ left: 16, right: 14 })
+          .alignItems(VerticalAlign.Center)
+          .enabled(!this.isTransitionBusy())
+          .hoverEffect(HoverEffect.Highlight)
+          .onClick((): void => {
+            this.onOpenNodes();
+          })
+        } else if (this.routingMode === 'global') {
+          if (this.globalSupported && this.globalCandidatesCount > 0) {
+            Row({ space: 6 }) {
+              Text('全局出口')
+                .fontSize(ThemeFont.rowLabel)
+                .fontColor(ThemeColors.textPrimary)
+              Blank()
+              Text(this.globalOutbound.length > 0 ? this.globalOutbound : '请选择全局节点')
+                .fontSize(ThemeFont.rowValue)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.globalOutbound.length > 0 ?
+                  ThemeColors.textPrimary : ThemeColors.accentText)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .constraintSize({ maxWidth: '50%' })
+              if (this.isSessionConnected() && this.globalExitDelay.length > 0) {
+                Text(this.globalExitDelay)
+                  .fontSize(ThemeFont.rowValue)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.delayColor(this.globalExitDelay))
+                  .fontFeature("'tnum' 1")
+              }
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(14)
+                .fontColor([ThemeColors.textMuted])
+            }
+            .id('home-global-exit-row')
+            .width('100%')
+            .height(ThemeSpacing.rowMinHeight)
+            .padding({ left: 16, right: 14 })
+            .alignItems(VerticalAlign.Center)
+            .enabled(!this.isTransitionBusy())
+            .hoverEffect(HoverEffect.Highlight)
+            .onClick((): void => {
+              this.onOpenGlobalExit();
+            })
+          } else {
+            Row({ space: 6 }) {
+              Text('全局出口')
+                .fontSize(ThemeFont.rowLabel)
+                .fontColor(ThemeColors.textPrimary)
+              Blank()
+              Text('无可用全局节点')
+                .fontSize(ThemeFont.rowValue)
+                .fontColor(ThemeColors.textMuted)
+                .maxLines(1)
+            }
+            .width('100%')
+            .height(ThemeSpacing.rowMinHeight)
+            .padding({ left: 16, right: 16 })
+            .alignItems(VerticalAlign.Center)
+          }
+        } else {
+          Row({ space: 6 }) {
+            Text('当前出站')
+              .fontSize(ThemeFont.rowLabel)
+              .fontColor(ThemeColors.textPrimary)
+            Blank()
+            Text('所有流量直连')
+              .fontSize(ThemeFont.rowValue)
+              .fontWeight(FontWeight.Regular)
+              .fontColor(ThemeColors.textMuted)
+              .maxLines(1)
+          }
+          .id('home-direct-row')
+          .width('100%')
+          .height(ThemeSpacing.rowMinHeight)
+          .padding({ left: 16, right: 16 })
+          .alignItems(VerticalAlign.Center)
+        }
+
+        Divider()
+          .strokeWidth('1px')
+          .color(ThemeColors.divider)
+      }
+
+      this.buildProfileSection(this.displayProfile()!)
+    }
+    .width('100%')
+    .backgroundColor(ThemeColors.bgCard)
+    .borderRadius(ThemeRadius.card)
+  }
+
   build() {
     Column() {
       Row() {
-        Text('ProxyPane')
-          .fontSize(ThemeFont.appTitle)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(ThemeColors.textPrimary)
+        Row() {
+          Text('ProxyPane')
+            .fontSize(ThemeFont.appTitle)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(ThemeColors.textPrimary)
+        }
+        .width('100%')
+        .constraintSize({ minHeight: 52, maxWidth: standardContentMaxWidth(this.widthBp) })
+        .padding({
+          left: 2,
+          right: 0,
+          top: headerTopPadding(this.widthBp),
+          bottom: headerBottomPadding(this.widthBp)
+        })
       }
       .width('100%')
-      .constraintSize({ minHeight: 52 })
-      .padding({ left: 18, right: 16, top: 6, bottom: 8 })
+      .padding({ left: 16, right: 16 })
+      .justifyContent(FlexAlign.Center)
 
       if (this.profiles.length === 0 && !this.hasObservableSession()) {
         Scroll() {
@@ -501,6 +812,7 @@ export struct HomeTab {
                 })
             }
             .width('100%')
+            .constraintSize({ maxWidth: 480 })
             .padding({ top: 32, bottom: 24, left: 20, right: 20 })
             .backgroundColor(ThemeColors.bgCard)
             .borderRadius(ThemeRadius.card)
@@ -508,8 +820,9 @@ export struct HomeTab {
           }
           .width('100%')
           .constraintSize({ minHeight: '100%' })
-          .padding({ left: 16, right: 16, top: 4, bottom: 76 })
+          .padding({ left: 16, right: 16, top: 4, bottom: tabBottomPadding(this.widthBp) })
           .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
         }
         .layoutWeight(1)
         .width('100%')
@@ -517,7 +830,8 @@ export struct HomeTab {
         .scrollBar(BarState.Off)
       } else {
         Scroll() {
-          Column({ space: ThemeSpacing.cardGap }) {
+          Column() {
+            Column({ space: ThemeSpacing.cardGap }) {
             if (this.hasProfileMismatch()) {
               Row({ space: 10 }) {
                 Text(`已选择「${this.selectedProfile?.name ?? ''}」，重连后生效`)
@@ -607,278 +921,41 @@ export struct HomeTab {
               .alignItems(VerticalAlign.Center)
             }
 
-            Column() {
-              Row({ space: 12 }) {
-                Column({ space: 4 }) {
-                  Row({ space: 9 }) {
-                    Circle({ width: 9, height: 9 })
-                      .fill(this.dotColor())
-                    Text(this.heroTitle())
-                      .fontSize(ThemeFont.heroTitle)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(ThemeColors.textPrimary)
-                  }
-                  .width('100%')
-                  .alignItems(VerticalAlign.Center)
-
-                  if (this.isSessionConnected()) {
-                    Row({ space: 4 }) {
-                      Text('已持续连接')
-                        .fontSize(ThemeFont.body)
-                        .fontColor(ThemeColors.textSecondary)
-                      Text(this.uptimeText)
-                        .id('uptime-text')
-                        .fontSize(ThemeFont.body)
-                        .fontColor(ThemeColors.textSecondary)
-                        .fontFeature("'tnum' 1")
-                    }
-                    .width('100%')
-                  } else {
-                    Text(this.heroSubtitle())
-                      .fontSize(ThemeFont.body)
-                      .fontColor(ThemeColors.textSecondary)
-                      .maxLines(2)
-                      .width('100%')
+            if (isLargeBreakpoint(this.widthBp) && this.displayProfile() !== undefined) {
+              Row({ space: ThemeSpacing.cardGap }) {
+                Column({ space: ThemeSpacing.cardGap }) {
+                  this.buildStatusCard()
+                  if (this.profiles.length === 0) {
+                    this.buildEmptySessionNotice()
                   }
                 }
                 .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
 
-                this.buildHeroActionButton()
-              }
-              .width('100%')
-              .padding({ left: 16, right: 16, top: 18, bottom: 16 })
-              .alignItems(VerticalAlign.Center)
-
-              Divider()
-                .strokeWidth('1px')
-                .color(ThemeColors.divider)
-
-              Row() {
-                Column({ space: 3 }) {
-                  Text('下行')
-                    .fontSize(ThemeFont.caption)
-                    .fontColor(ThemeColors.textMuted)
-                  Text(this.isLiveTraffic() ? this.rxRateText : '—')
-                    .fontSize(ThemeFont.trafficRate)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.isLiveTraffic() ? ThemeColors.textPrimary : ThemeColors.textMuted)
-                    .fontFeature("'tnum' 1")
-                  Text(`本次 ${this.isLiveTraffic() ? this.rxTotalText : '—'}`)
-                    .fontSize(ThemeFont.caption)
-                    .fontColor(this.isLiveTraffic() ? ThemeColors.textSecondary : ThemeColors.textMuted)
-                    .fontFeature("'tnum' 1")
+                Column() {
+                  this.buildControlCard()
                 }
                 .layoutWeight(1)
-                .padding({ right: 16 })
-                .alignItems(HorizontalAlign.Start)
-
-                Column()
-                  .width('1px')
-                  .height(44)
-                  .backgroundColor(ThemeColors.divider)
-
-                Column({ space: 3 }) {
-                  Text('上行')
-                    .fontSize(ThemeFont.caption)
-                    .fontColor(ThemeColors.textMuted)
-                  Text(this.isLiveTraffic() ? this.txRateText : '—')
-                    .fontSize(ThemeFont.trafficRate)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.isLiveTraffic() ? ThemeColors.textPrimary : ThemeColors.textMuted)
-                    .fontFeature("'tnum' 1")
-                  Text(`本次 ${this.isLiveTraffic() ? this.txTotalText : '—'}`)
-                    .fontSize(ThemeFont.caption)
-                    .fontColor(this.isLiveTraffic() ? ThemeColors.textSecondary : ThemeColors.textMuted)
-                    .fontFeature("'tnum' 1")
-                }
-                .layoutWeight(1)
-                .padding({ left: 16 })
-                .alignItems(HorizontalAlign.Start)
               }
               .width('100%')
-              .padding({ left: 16, right: 16, top: 12, bottom: 14 })
-              .alignItems(VerticalAlign.Center)
+              .alignItems(VerticalAlign.Top)
+            } else {
+              this.buildStatusCard()
+
+              if (this.profiles.length === 0) {
+                this.buildEmptySessionNotice()
+              }
+
+              if (this.displayProfile() !== undefined) {
+                this.buildControlCard()
+              }
+            }
             }
             .width('100%')
-            .backgroundColor(ThemeColors.bgCard)
-            .borderRadius(ThemeRadius.card)
-
-            if (this.profiles.length === 0) {
-              Column({ space: 8 }) {
-                Text(this.profileErrorText.length > 0 ? this.profileErrorText : '当前没有可用配置，可先断开连接后前往配置页添加或重新导入')
-                  .id('home-empty-session-notice')
-                  .fontSize(ThemeFont.alert)
-                  .fontColor(ThemeColors.statusWarn)
-                  .width('100%')
-                Button('前往配置页')
-                  .id('home-empty-goto-profiles-btn')
-                  .height(36)
-                  .padding({ left: 14, right: 14 })
-                  .borderRadius(ThemeRadius.pill)
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(ThemeColors.accentText)
-                  .backgroundColor(ThemeColors.bgSub)
-                  .onClick((): void => {
-                    this.onOpenProfiles();
-                  })
-              }
-              .width('100%')
-              .padding({ left: 16, right: 16, top: 14, bottom: 14 })
-              .backgroundColor(ThemeColors.alertAmberBg)
-              .borderRadius(ThemeRadius.card)
-              .alignItems(HorizontalAlign.Start)
-            }
-
-            if (this.displayProfile() !== undefined) {
-              Column() {
-                if (this.routingModesEnabled) {
-                  Column() {
-                    Row({ space: 2 }) {
-                      this.buildModeSegment('规则', 'rule', 'mode-rule-btn', this.isTransitionBusy())
-                      this.buildModeSegment('全局', 'global', 'mode-global-btn',
-                        this.isTransitionBusy() || !this.globalSupported)
-                      this.buildModeSegment('直连', 'direct', 'mode-direct-btn',
-                        this.isTransitionBusy() || !this.directSupported)
-                    }
-                    .width('100%')
-                    .padding(3)
-                    .backgroundColor(ThemeColors.bgSub)
-                    .borderRadius(ThemeRadius.pill)
-                  }
-                  .width('100%')
-                  .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-
-                  if (!this.globalSupported) {
-                    Text('当前配置无明确代理出站，不支持全局模式')
-                      .id('global-unsupported-hint')
-                      .fontSize(ThemeFont.caption)
-                      .fontColor(ThemeColors.statusWarn)
-                      .padding({ left: 16, right: 16, bottom: 10 })
-                      .width('100%')
-                  }
-                  if (!this.directSupported) {
-                    Text('当前配置不支持直连模式')
-                      .id('direct-unsupported-hint')
-                      .fontSize(ThemeFont.caption)
-                      .fontColor(ThemeColors.statusWarn)
-                      .padding({ left: 16, right: 16, bottom: 10 })
-                      .width('100%')
-                  }
-
-                  Divider()
-                    .strokeWidth('1px')
-                    .color(ThemeColors.divider)
-
-                  if (this.routingMode === 'rule') {
-                    Row({ space: 6 }) {
-                      Text('策略分流')
-                        .fontSize(ThemeFont.rowLabel)
-                        .fontColor(ThemeColors.textPrimary)
-                      Blank()
-                      Text(this.policyGroupsCount > 0 ? `${this.policyGroupsCount} 个分组` : '默认分流')
-                        .fontSize(ThemeFont.rowValue)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(this.policyGroupsCount > 0 ? ThemeColors.textPrimary : ThemeColors.textMuted)
-                        .maxLines(1)
-                      SymbolGlyph($r('sys.symbol.chevron_right'))
-                        .fontSize(14)
-                        .fontColor([ThemeColors.textMuted])
-                    }
-                    .id('home-policy-groups-row')
-                    .width('100%')
-                    .height(ThemeSpacing.rowMinHeight)
-                    .padding({ left: 16, right: 14 })
-                    .alignItems(VerticalAlign.Center)
-                    .enabled(!this.isTransitionBusy())
-                    .onClick((): void => {
-                      this.onOpenNodes();
-                    })
-                  } else if (this.routingMode === 'global') {
-                    if (this.globalSupported && this.globalCandidatesCount > 0) {
-                      Row({ space: 6 }) {
-                        Text('全局出口')
-                          .fontSize(ThemeFont.rowLabel)
-                          .fontColor(ThemeColors.textPrimary)
-                        Blank()
-                        Text(this.globalOutbound.length > 0 ? this.globalOutbound : '请选择全局节点')
-                          .fontSize(ThemeFont.rowValue)
-                          .fontWeight(FontWeight.Medium)
-                          .fontColor(this.globalOutbound.length > 0 ?
-                            ThemeColors.textPrimary : ThemeColors.accentText)
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .constraintSize({ maxWidth: '50%' })
-                        if (this.isSessionConnected() && this.globalExitDelay.length > 0) {
-                          Text(this.globalExitDelay)
-                            .fontSize(ThemeFont.rowValue)
-                            .fontWeight(FontWeight.Medium)
-                            .fontColor(this.delayColor(this.globalExitDelay))
-                            .fontFeature("'tnum' 1")
-                        }
-                        SymbolGlyph($r('sys.symbol.chevron_right'))
-                          .fontSize(14)
-                          .fontColor([ThemeColors.textMuted])
-                      }
-                      .id('home-global-exit-row')
-                      .width('100%')
-                      .height(ThemeSpacing.rowMinHeight)
-                      .padding({ left: 16, right: 14 })
-                      .alignItems(VerticalAlign.Center)
-                      .enabled(!this.isTransitionBusy())
-                      .onClick((): void => {
-                        this.onOpenGlobalExit();
-                      })
-                    } else {
-                      Row({ space: 6 }) {
-                        Text('全局出口')
-                          .fontSize(ThemeFont.rowLabel)
-                          .fontColor(ThemeColors.textPrimary)
-                        Blank()
-                        Text('无可用全局节点')
-                          .fontSize(ThemeFont.rowValue)
-                          .fontColor(ThemeColors.textMuted)
-                          .maxLines(1)
-                      }
-                      .width('100%')
-                      .height(ThemeSpacing.rowMinHeight)
-                      .padding({ left: 16, right: 16 })
-                      .alignItems(VerticalAlign.Center)
-                    }
-                  } else {
-                    Row({ space: 6 }) {
-                      Text('当前出站')
-                        .fontSize(ThemeFont.rowLabel)
-                        .fontColor(ThemeColors.textPrimary)
-                      Blank()
-                      Text('所有流量直连')
-                        .fontSize(ThemeFont.rowValue)
-                        .fontWeight(FontWeight.Regular)
-                        .fontColor(ThemeColors.textMuted)
-                        .maxLines(1)
-                    }
-                    .id('home-direct-row')
-                    .width('100%')
-                    .height(ThemeSpacing.rowMinHeight)
-                    .padding({ left: 16, right: 16 })
-                    .alignItems(VerticalAlign.Center)
-                  }
-
-                  Divider()
-                    .strokeWidth('1px')
-                    .color(ThemeColors.divider)
-                }
-
-                this.buildProfileSection(this.displayProfile()!)
-              }
-              .width('100%')
-              .backgroundColor(ThemeColors.bgCard)
-              .borderRadius(ThemeRadius.card)
-            }
+            .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 4, bottom: 76 })
+          .padding({ left: 16, right: 16, top: 4, bottom: tabBottomPadding(this.widthBp) })
+          .alignItems(HorizontalAlign.Center)
         }
         .layoutWeight(1)
         .width('100%')

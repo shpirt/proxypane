@@ -1,8 +1,15 @@
 import { CoreCapabilityEntry, CoreDescriptor, unavailableCoreDescriptor } from '@proxypane/contract';
-import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+import {
+  standardContentMaxWidth,
+  ThemeColors,
+  ThemeFont,
+  ThemeRadius,
+  ThemeSpacing
+} from '../theme/ThemeTokens';
 
 @Component
 export struct LogsPage {
+  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop logsText: string = '';
   @Prop hasLogLines: boolean = false;
   @Prop lifecycleLogsText: string = '';
@@ -39,6 +46,7 @@ export struct LogsPage {
 
   build() {
     Scroll() {
+      Column() {
       Column({ space: 12 }) {
         Column({ space: 10 }) {
           Row({ space: 6 }) {
@@ -328,7 +336,11 @@ export struct LogsPage {
         .borderRadius(ThemeRadius.card)
       }
       .width('100%')
+      .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+      }
+      .width('100%')
       .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+      .alignItems(HorizontalAlign.Center)
     }
     .align(Alignment.Top)
     .width('100%')

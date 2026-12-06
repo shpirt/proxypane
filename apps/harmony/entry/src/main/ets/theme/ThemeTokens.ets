@@ -74,3 +74,43 @@ export function applyApplicationColorMode(context: common.Context, mode: ThemeMo
     return false;
   }
 }
+
+export function isLargeBreakpoint(widthBp: WidthBreakpoint): boolean {
+  return widthBp >= WidthBreakpoint.WIDTH_LG;
+}
+
+export function isMediumOrLarger(widthBp: WidthBreakpoint): boolean {
+  return widthBp >= WidthBreakpoint.WIDTH_MD;
+}
+
+export function tabBottomPadding(widthBp: WidthBreakpoint): number {
+  return isLargeBreakpoint(widthBp) ? 24 : 76;
+}
+
+export function nodeGridColumns(widthBp: WidthBreakpoint): number {
+  if (widthBp >= WidthBreakpoint.WIDTH_LG) {
+    return 4;
+  }
+  if (widthBp >= WidthBreakpoint.WIDTH_MD) {
+    return 3;
+  }
+  return 2;
+}
+
+export function standardContentMaxWidth(widthBp: WidthBreakpoint): Length {
+  if (isLargeBreakpoint(widthBp)) {
+    return 880;
+  }
+  if (isMediumOrLarger(widthBp)) {
+    return 680;
+  }
+  return '100%';
+}
+
+export function headerTopPadding(widthBp: WidthBreakpoint): number {
+  return isMediumOrLarger(widthBp) ? 20 : 6;
+}
+
+export function headerBottomPadding(widthBp: WidthBreakpoint): number {
+  return isMediumOrLarger(widthBp) ? 12 : 8;
+}

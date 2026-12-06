@@ -3,7 +3,8 @@
     "name": "contract",
     "type": "har",
     "deviceTypes": [
-      "phone"
+      "phone",
+      "tablet"
     ]
   }
 }

@@ -1,5 +1,14 @@
 import { ProfileMeta } from '@proxypane/profile-store';
-import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+import {
+  headerBottomPadding,
+  headerTopPadding,
+  standardContentMaxWidth,
+  tabBottomPadding,
+  ThemeColors,
+  ThemeFont,
+  ThemeRadius,
+  ThemeSpacing
+} from '../theme/ThemeTokens';
 import {
   formatExpireDate,
   formatProfileSummaryLine,
@@ -10,6 +19,7 @@ import {
 
 @Component
 export struct ProfilesTab {
+  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop profiles: ProfileMeta[] = [];
   @Prop selectedProfileId: string = '';
   @Prop runningProfileId: string = '';
@@ -84,76 +94,91 @@ export struct ProfilesTab {
   build() {
     Column() {
       Row() {
-        Text('配置')
-          .fontSize(ThemeFont.appTitle)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(ThemeColors.textPrimary)
-          .layoutWeight(1)
+        Row() {
+          Text('配置')
+            .fontSize(ThemeFont.appTitle)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(ThemeColors.textPrimary)
+            .layoutWeight(1)
 
-        Row({ space: 4 }) {
-          if (this.hasSubscriptions()) {
-            Row() {
+          Row({ space: 4 }) {
+            if (this.hasSubscriptions()) {
               Row() {
-                SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-                  .fontSize(18)
-                  .fontColor([this.profileBusy ? ThemeColors.textMuted : ThemeColors.textPrimary])
+                Row() {
+                  SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                    .fontSize(18)
+                    .fontColor([this.profileBusy ? ThemeColors.textMuted : ThemeColors.textPrimary])
+                }
+                .width(36)
+                .height(36)
+                .borderRadius(ThemeRadius.pill)
+                .backgroundColor(ThemeColors.circleBtnBg)
+                .justifyContent(FlexAlign.Center)
               }
-              .width(36)
-              .height(36)
-              .borderRadius(ThemeRadius.pill)
-              .backgroundColor(ThemeColors.circleBtnBg)
+              .id('profiles-refresh-all-btn')
+              .width(ThemeSpacing.touchMinHeight)
+              .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
+              .enabled(!this.profileBusy)
+              .accessibilityText('全部更新订阅')
+              .onClick((): void => {
+                this.onRefreshAll();
+              })
             }
-            .id('profiles-refresh-all-btn')
-            .width(ThemeSpacing.touchMinHeight)
+
+            Row() {
+              Row({ space: 4 }) {
+                SymbolGlyph($r('sys.symbol.plus'))
+                  .fontSize(15)
+                  .fontColor([ThemeColors.onAccent])
+                Text('添加')
+                  .fontSize(ThemeFont.body)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(ThemeColors.onAccent)
+              }
+              .height(36)
+              .padding({ left: 14, right: 14 })
+              .borderRadius(ThemeRadius.pill)
+              .backgroundColor(ThemeColors.accentFill)
+              .alignItems(VerticalAlign.Center)
+            }
+            .id('profiles-add-btn')
             .height(ThemeSpacing.touchMinHeight)
+            .padding({ left: 2, right: 2 })
             .justifyContent(FlexAlign.Center)
             .enabled(!this.profileBusy)
-            .accessibilityText('全部更新订阅')
-            .onClick((): void => {
-              this.onRefreshAll();
-            })
+            .accessibilityText('添加配置')
+            .bindMenu(this.buildAddMenu())
           }
-
-          Row() {
-            Row({ space: 4 }) {
-              SymbolGlyph($r('sys.symbol.plus'))
-                .fontSize(15)
-                .fontColor([ThemeColors.onAccent])
-              Text('添加')
-                .fontSize(ThemeFont.body)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeColors.onAccent)
-            }
-            .height(36)
-            .padding({ left: 14, right: 14 })
-            .borderRadius(ThemeRadius.pill)
-            .backgroundColor(ThemeColors.accentFill)
-            .alignItems(VerticalAlign.Center)
-          }
-          .id('profiles-add-btn')
-          .height(ThemeSpacing.touchMinHeight)
-          .padding({ left: 2, right: 2 })
-          .justifyContent(FlexAlign.Center)
-          .enabled(!this.profileBusy)
-          .accessibilityText('添加配置')
-          .bindMenu(this.buildAddMenu())
         }
+        .width('100%')
+        .constraintSize({ minHeight: 52, maxWidth: standardContentMaxWidth(this.widthBp) })
+        .padding({
+          left: 2,
+          right: 0,
+          top: headerTopPadding(this.widthBp),
+          bottom: headerBottomPadding(this.widthBp)
+        })
       }
       .width('100%')
-      .constraintSize({ minHeight: 52 })
-      .padding({ left: 18, right: 12, top: 6, bottom: 8 })
+      .padding({ left: 16, right: 16 })
+      .justifyContent(FlexAlign.Center)
 
       if (this.userErrorText.length > 0) {
-        Text(this.userErrorText)
-          .id('profiles-error-banner')
-          .fontSize(ThemeFont.alert)
-          .fontColor(ThemeColors.statusError)
-          .backgroundColor(ThemeColors.alertRedBg)
-          .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-          .borderRadius(ThemeRadius.card)
-          .margin({ left: 16, right: 16, bottom: 8 })
-          .width('auto')
+        Row() {
+          Text(this.userErrorText)
+            .id('profiles-error-banner')
+            .fontSize(ThemeFont.alert)
+            .fontColor(ThemeColors.statusError)
+            .backgroundColor(ThemeColors.alertRedBg)
+            .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+            .borderRadius(ThemeRadius.card)
+            .width('100%')
+            .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 8 })
+        .justifyContent(FlexAlign.Center)
       }
 
       if (this.profiles.length === 0) {
@@ -215,6 +240,7 @@ export struct ProfilesTab {
             .constraintSize({ maxWidth: 240 })
           }
           .width('100%')
+          .constraintSize({ maxWidth: 480 })
           .padding({ top: 36, bottom: 36, left: 22, right: 22 })
           .backgroundColor(ThemeColors.bgCard)
           .borderRadius(ThemeRadius.card)
@@ -222,21 +248,29 @@ export struct ProfilesTab {
         }
         .layoutWeight(1)
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 24 })
+        .padding({ left: 16, right: 16, bottom: tabBottomPadding(this.widthBp) })
         .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
       } else {
         if (this.userErrorText.length === 0 && this.statusMessage.length > 0) {
-          Text(this.statusMessage)
-            .id('profiles-status-text')
-            .fontSize(ThemeFont.caption)
-            .fontColor(ThemeColors.textMuted)
-            .padding({ left: 20, right: 20, bottom: 6 })
-            .width('100%')
+          Row() {
+            Text(this.statusMessage)
+              .id('profiles-status-text')
+              .fontSize(ThemeFont.caption)
+              .fontColor(ThemeColors.textMuted)
+              .padding({ left: 2 })
+              .width('100%')
+              .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 6 })
+          .justifyContent(FlexAlign.Center)
         }
 
         List({ space: ThemeSpacing.cardGap }) {
           ForEach(this.profiles, (item: ProfileMeta, index: number): void => {
             ListItem() {
+              Column() {
               Row() {
                 Row({ space: 12 }) {
                   Column() {
@@ -378,22 +412,27 @@ export struct ProfilesTab {
                 .alignItems(VerticalAlign.Center)
               }
               .width('100%')
+              .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
               .padding({ top: 4, bottom: 4, right: 6 })
               .backgroundColor(ThemeColors.bgCard)
               .borderRadius(ThemeRadius.card)
               .alignItems(VerticalAlign.Center)
+              .hoverEffect(HoverEffect.Highlight)
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Center)
             }
           }, (item: ProfileMeta): string => {
             const qKey = item.quota !== null ?
               `${item.quota.upload}:${item.quota.download}:${item.quota.total}:${item.quota.expire}` : 'noq';
-            return `${item.id}:${item.name}:${item.current?.rev ?? 0}:${item.previous?.rev ?? 0}:${item.status}:${item.updatedAt}:${item.nodeCount}:${qKey}:${this.selectedProfileId === item.id}:${this.runningProfileId === item.id}:${this.sessionActive}:${this.refreshingProfileId === item.id}:${this.profileBusy}`;
+            return `${this.widthBp}:${item.id}:${item.name}:${item.current?.rev ?? 0}:${item.previous?.rev ?? 0}:${item.status}:${item.updatedAt}:${item.nodeCount}:${qKey}:${this.selectedProfileId === item.id}:${this.runningProfileId === item.id}:${this.sessionActive}:${this.refreshingProfileId === item.id}:${this.profileBusy}`;
           })
         }
         .layoutWeight(1)
         .width('100%')
         .padding({ left: 16, right: 16 })
         .contentStartOffset(4)
-        .contentEndOffset(76)
+        .contentEndOffset(tabBottomPadding(this.widthBp))
         .scrollBar(BarState.Off)
       }
     }

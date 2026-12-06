@@ -1,7 +1,16 @@
 import {
   DnsStrategy, formatDnsStrategyLabel, NotificationPermission, ThemeMode
 } from '@proxypane/contract';
-import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+import {
+  headerBottomPadding,
+  headerTopPadding,
+  standardContentMaxWidth,
+  tabBottomPadding,
+  ThemeColors,
+  ThemeFont,
+  ThemeRadius,
+  ThemeSpacing
+} from '../theme/ThemeTokens';
 
 function shortProbeLabel(url: string): string {
   const trimmed = url.trim();
@@ -80,6 +89,7 @@ struct SettingRow {
     .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
     .padding({ left: 16, right: 16, top: 12, bottom: 12 })
     .alignItems(VerticalAlign.Center)
+    .hoverEffect(HoverEffect.Highlight)
     .onClick((): void => {
       this.onTap();
     })
@@ -88,6 +98,7 @@ struct SettingRow {
 
 @Component
 export struct SettingsTab {
+  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop dnsStrategy: DnsStrategy = 'profile';
   @Prop nodeProbeUrl: string = '';
   @Prop themeMode: ThemeMode = 'system';
@@ -108,23 +119,35 @@ export struct SettingsTab {
       .fontSize(ThemeFont.caption)
       .fontWeight(FontWeight.Medium)
       .fontColor(ThemeColors.textMuted)
-      .padding({ left: 4, top: 4 })
+      .padding({ left: 2, top: 4 })
       .width('100%')
   }
 
   build() {
     Column() {
       Row() {
-        Text('设置')
-          .fontSize(ThemeFont.appTitle)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(ThemeColors.textPrimary)
-          .layoutWeight(1)
+        Row() {
+          Text('设置')
+            .fontSize(ThemeFont.appTitle)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(ThemeColors.textPrimary)
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .constraintSize({ minHeight: 52, maxWidth: standardContentMaxWidth(this.widthBp) })
+        .padding({
+          left: 2,
+          right: 0,
+          top: headerTopPadding(this.widthBp),
+          bottom: headerBottomPadding(this.widthBp)
+        })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 12, bottom: 8 })
+      .padding({ left: 16, right: 16 })
+      .justifyContent(FlexAlign.Center)
 
       Scroll() {
+        Column() {
         Column({ space: 12 }) {
           if (this.dnsPolicyEnabled || this.probeEnabled) {
             this.buildSectionHeader('网络')
@@ -216,7 +239,11 @@ export struct SettingsTab {
           .borderRadius(ThemeRadius.card)
         }
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 76 })
+        .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: tabBottomPadding(this.widthBp) })
+        .alignItems(HorizontalAlign.Center)
       }
       .align(Alignment.Top)
       .layoutWeight(1)
