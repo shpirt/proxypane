@@ -1,6 +1,6 @@
 # 项目状态
 
-更新日期：2026-12-06。当前阶段：**M3 sing-box 应用完成与开源发布准备（迈向 M5）**。M1 结论为 **Go（附条件）**，已经独立复核定稿（[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)），进入 M2 的条件 C1–C12 列有责任与期限。
+更新日期：2026-12-07。当前阶段：**M3 sing-box 应用完善与 GitHub 公开版本维护（迈向 M5）**。M1 结论为 **Go（附条件）**，已经独立复核定稿（[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)），进入 M2 的条件 C1–C12 列有责任与期限。
 
 验收基线：[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)依据提交 `4da913b` 的证据；各证据记录其实际源码与产物摘要，后续代码修改不继承其结论。
 
@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | [M1-001](tasks/M1-001-vpn-spike.md) | done（2026-10-11） | IPv6 须按 [ADR 0008](decisions/0008-ipv6-bypass.md) 由 VPN 接管；移出项见任务完成结论 |
 | [M1-002](tasks/M1-002-native-core-spike.md) | done（2026-10-11） | 剩余项已移入 M2 或转交 M1-001，见任务完成结论 |
-| [M1-003](tasks/M1-003-distribution-feasibility.md) | in_progress | 个人主体与 GPL-3.0-or-later 已定；当前正推进 `v0.1.0` GitHub 源码公开发布准备，外区华为应用市场上架待后续再评估（[ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)） |
+| [M1-003](tasks/M1-003-distribution-feasibility.md) | in_progress | 个人主体与 GPL-3.0-or-later 已定；GitHub 源码、未签名 HAP、固定内核与 SBOM 已公开发布（[Releases](https://github.com/shpirt/proxypane/releases)），外区华为应用市场上架待后续再评估（[ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)） |
 | [M1-004](tasks/M1-004-ipc-spike.md) | done（2026-10-11） | 剩余项已移入 M2，见任务完成结论 |
 | [M2-001](tasks/M2-001-project-baseline.md) | in_progress | 工程骨架、单内核打包检查、审阅制许可证清单与 SBOM、本地与托管 CI（含 PR #8 修正 `NOT RUN` 汇总）、性能预算已建立，独立复核 `PASS`；剩余耗电基线（`NOT RUN`，需功耗计量设备） |
 | [M2-002](tasks/M2-002-session-coordinator.md) | in_progress | 会话协调、资源驱动、平台封装、Native 会话所有者、配置派生与正式 VpnExtensionAbility 组装（[首次端到端](evidence/2026-10-12-extension-e2e.md)）、平台应用名单切片（PR #10，复核 `PASS`）、两轮接口绑定实验（PR #13，[证据](evidence/2026-10-13-bind-escape.md)）、控制协议 v2 订阅/状态事件/1 Hz 流量/脱敏日志环与客户端恢复（PR #16，复核 `PASS`）、平板端回归与故障注入（[证据](evidence/2026-11-26-m2-device-regression.md)）、手机蜂窝 IPv6 端到端流量实测（[手机端证据](evidence/2026-11-30-phone-m3-ipv6.md)）、IPv6 `protect` 失败注入/Wi-Fi↔蜂窝 20 轮切网（[手机端深度验证证据](evidence/2026-12-01-phone-ipv6-deep-verify.md)），以及 PR #33 `clash_mode` 热切换与 `HarmonyNetworkMonitor` 防抖 `sessionResetNetwork()` 真机验证（[热切换证据](evidence/2026-12-01-phone-hot-mode-reset-network.md)）均已完成。C2 客户端结论：保留 ArkTS `LocalSocket` + 超时丢弃重连。长稳与边界真机回归（飞行模式/无网恢复、100 次启停、长期 RSS 等）按 2026-12-01 产品负责人决定暂缓 |
@@ -29,4 +29,4 @@
 - **配置持久化与敏感数据边界**：见 M2-003；已接入正式应用。
 - **公开发布（M5）与可选 Clash 扩展（M4）**：按 [ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)，首版优先完整接入 `sing-box` 并完成全部应用功能与真机验收后直接推进 `M5`（候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料）；Clash 家族（`M4`）调整为可选后置扩展，不阻塞 `M5`。
 
-下一步第一项动作：完成 `v0.1.0` GitHub 公开源码发布准备（应用版本同步、构建文档、社区安全与贡献规范），按需推进 `M3-004` 剩余 `NOT RUN` 补测及 `M5` 发布门禁演练。
+下一步第一项动作：跟进 GitHub 公开版本反馈并发布修复，按需推进 `M3-004` 剩余 `NOT RUN` 补测及 `M5` 发布门禁演练；公开附件的版本与校验值以 [Releases](https://github.com/shpirt/proxypane/releases) 为准。
