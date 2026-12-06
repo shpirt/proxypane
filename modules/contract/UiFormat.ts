@@ -251,6 +251,10 @@ export function describeUserError(code: string): string {
     trimmed === 'profile_unsupported:policy.global_outbound') {
     return '所选全局出站不可用或不属于代理出站';
   }
+  if (trimmed === 'policy_direct_unsupported' || trimmed === 'unsupported:policy.direct_unsupported' ||
+    trimmed === 'profile_unsupported:policy.direct_unsupported') {
+    return '当前配置不支持直连模式';
+  }
   if (trimmed === 'invalid_policy' || trimmed === 'invalid:policy' ||
     trimmed === 'profile_invalid:policy') {
     return '路由或 DNS 策略参数无效';

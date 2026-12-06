@@ -152,6 +152,7 @@ struct Index {
   @State logBusy: boolean = false;
   @State nodeGroups: NodeGroup[] = [];
   @State offlineNodeGroups: NodeGroup[] = [];
+  @State runtimeGroupsState: 'idle' | 'loading' | 'loaded' | 'error' = 'idle';
   @State memberTypeMap: Record<string, string> = {};
   @State nodesBusy: boolean = false;
   @State nodesProbeBusy: boolean = false;
@@ -203,6 +204,8 @@ struct Index {
   private authObserver: VpnAuthObserver | undefined = undefined;
   private sessionCtrl: UiSessionCoordinator | undefined = undefined;
   private nodesCtrl: UiNodesController | undefined = undefined;
+  private readonly profileRoutingCache: Map<string, ProfileRoutingCapabilities> =
+    new Map<string, ProfileRoutingCapabilities>();
   private profileCtrl: UiProfileController | undefined = undefined;
   private client: ControlSessionClient = new ControlSessionClient(
     (): LocalSocketTransport => new LocalSocketTransport((): string | undefined => this.context?.filesDir),
@@ -270,6 +273,7 @@ struct Index {
   private syncNodesState(s: UiNodesState): void {
     this.nodeGroups = s.nodeGroups;
     this.offlineNodeGroups = s.offlineNodeGroups;
+    this.runtimeGroupsState = s.runtimeGroupsState;
     this.memberTypeMap = s.memberTypeMap;
     this.nodeDelayMap = s.nodeDelayMap;
     this.nodeLatencyMap = s.nodeLatencyMap;
@@ -297,6 +301,7 @@ struct Index {
     const sessionClientAdapter: UiSessionClientLike = {
       isConnected: (): boolean => this.client.connected,
       getConnectionStatus: (): ConnectionStatus => this.client.connectionStatus,
+      getCurrentEpoch: (): string => this.client.currentEpoch,
       attach: (endpoint: string, revision: string): Promise<ServiceSnapshot | undefined> =>
         this.client.attach(endpoint, revision),
       verifyConnection: async (): Promise<ServiceSnapshot | undefined> => {
@@ -370,11 +375,11 @@ struct Index {
         }
         return '';
       },
-      persistPolicy: async (policy: SessionPolicy): Promise<void> => {
-        await this.prefs?.updatePolicy(policy);
+      persistPolicy: async (policy: SessionPolicy): Promise<boolean> => {
+        return this.prefs !== undefined ? await this.prefs.updatePolicy(policy) : false;
       },
-      persistNodeSelection: async (profileId: string, groupId: string, nodeId: string): Promise<void> => {
-        await this.prefs?.setNodeSelection(profileId, groupId, nodeId);
+      persistNodeSelection: async (profileId: string, groupId: string, nodeId: string): Promise<boolean> => {
+        return this.prefs !== undefined ? await this.prefs.setNodeSelection(profileId, groupId, nodeId) : false;
       },
       generateOperationId: (): string => util.generateRandomUUID(true).toLowerCase(),
       delay: (ms: number): Promise<void> => new Promise<void>((resolve: () => void): void => {
@@ -405,10 +410,13 @@ struct Index {
         }
       },
       onNodesClear: (): void => { this.nodesCtrl?.clearRuntime(); },
-      onReplaySavedNodes: (opId: string): void => {
-        this.nodesCtrl?.replaySavedSelections(opId).catch(() => {});
+      onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string): void => {
+        this.nodesCtrl?.replaySavedSelections(opId, profileId, profileRef, epoch).catch(() => {});
       },
       onRequestGlobalExitSheet: (): void => { this.showGlobalExitSheet = true; },
+      resolveProfileRouting: (_profileId: string, profileRef: string): ProfileRoutingCapabilities | undefined =>
+        this.profileRoutingCache.get(profileRef),
+      isProfileOperationBusy: (): boolean => this.profileBusy,
       connectDeadlineMs: CONNECT_DEADLINE_MS,
       reconnectSettleMs: 400,
       stopRetryDelayMs: 150
@@ -420,13 +428,15 @@ struct Index {
       isSessionConnected: (): boolean => this.isSessionConnected(),
       getSelectedProfileId: (): string => this.selectedProfileId,
       getRunningProfileId: (): string => this.runningProfileId,
+      getRunningProfileRef: (): string => this.sessionCtrl?.getRunningProfileRef() ?? '',
       getOperationId: (): string => this.sessionCtrl?.getOperationId() ?? '',
+      getEpoch: (): string => this.sessionCtrl?.getEpoch() ?? '',
       getSelectedRouting: (): ProfileRoutingCapabilities | undefined => this.selectedProfileRouting,
       getActiveRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.activeProfileRouting(),
       getSavedNodeSelections: (profileId: string): Record<string, string> =>
         this.prefs !== undefined ? this.prefs.nodeSelectionsFor(profileId) : {},
-      persistNodeSelection: async (profileId: string, groupId: string, nodeId: string): Promise<void> => {
-        await this.prefs?.setNodeSelection(profileId, groupId, nodeId);
+      persistNodeSelection: async (profileId: string, groupId: string, nodeId: string): Promise<boolean> => {
+        return this.prefs !== undefined ? await this.prefs.setNodeSelection(profileId, groupId, nodeId) : false;
       },
       onGlobalOutboundSelected: (nodeId: string, online: boolean): void => {
         this.sessionCtrl?.onGlobalOutboundSelected(nodeId, online);
@@ -588,6 +598,7 @@ struct Index {
     this.context?.eventHub.off('pp:foreground', this.onAbilityForeground);
     this.context?.eventHub.off('pp:background', this.onAbilityBackground);
     this.sessionCtrl?.dispose();
+    this.nodesCtrl?.cancelProbe();
     this.authObserver?.dispose();
     this.notifications?.dispose();
     this.client.close().catch(() => {});
@@ -648,8 +659,10 @@ struct Index {
   private async projectSelectedProfile(meta: ProfileMeta | undefined): Promise<void> {
     if (meta !== undefined && meta.current !== null && this.store !== undefined) {
       try {
-        const body = await this.store.readBody(formatProfileRef(meta.id, meta.current.rev));
+        const ref = formatProfileRef(meta.id, meta.current.rev);
+        const body = await this.store.readBody(ref);
         const caps = analyzeProfileRouting(body);
+        this.profileRoutingCache.set(ref, caps);
         this.sessionCtrl?.setSelectedProfile(meta.id, caps);
         const parsedGroups = analyzeProfileGroups(body);
         const savedSel: Record<string, string> =
@@ -882,8 +895,7 @@ struct Index {
   }
 
   private activeRuleNodeName(): string {
-    const groups = this.isSessionConnected() && this.nodeGroups.length > 0 ?
-      this.nodeGroups : this.offlineNodeGroups;
+    const groups = this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups;
     if (groups.length === 0) {
       return '';
     }
@@ -1320,6 +1332,7 @@ struct Index {
             txTotalText: this.txTotalText,
             routingMode: this.routingMode,
             globalSupported: this.activeProfileRouting()?.globalSupported ?? true,
+            directSupported: this.activeProfileRouting()?.directSupported ?? true,
             globalOutbound: this.globalOutbound,
             globalCandidatesCount: this.activeProfileRouting()?.globalCandidates.length ?? 0,
             activeRuleNodeName: this.activeRuleNodeName(),
@@ -1372,9 +1385,9 @@ struct Index {
         TabContent() {
           NodesTab({
             profilesCount: this.profiles.length,
-            groups: this.isSessionConnected() && this.nodeGroups.length > 0 ?
-              this.nodeGroups : this.offlineNodeGroups,
+            groups: this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups,
             isConnected: this.isSessionConnected(),
+            runtimeGroupsState: this.runtimeGroupsState,
             groupsEnabled: isControlEnabled(this.coreDescriptor, 'groups'),
             nodeSelectionEnabled: isControlEnabled(this.coreDescriptor, 'nodeSelection'),
             probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
@@ -1398,9 +1411,11 @@ struct Index {
               this.nodesCtrl?.toggleGroupExpanded(groupId);
             },
             onToggleAllGroups: (): void => {
-              const currentGroups = this.isSessionConnected() && this.nodeGroups.length > 0 ?
-                this.nodeGroups : this.offlineNodeGroups;
+              const currentGroups = this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups;
               this.nodesCtrl?.toggleAllGroupsExpanded(currentGroups);
+            },
+            onReloadGroups: (): void => {
+              this.nodesCtrl?.runLoadGroups();
             },
             onSelectNode: (groupId: string, nodeId: string): void => {
               this.nodesCtrl?.runSelectNode(groupId, nodeId);

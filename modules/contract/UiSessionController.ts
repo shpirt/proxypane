@@ -27,8 +27,8 @@ export interface OnlineNodeSelectionOptions {
   captured: OnlineSelectionIdentity;
   getCurrent: () => OnlineSelectionIdentity;
   selectNode: (groupId: string, nodeId: string) => Promise<void>;
-  persist: (profileId: string, groupId: string, nodeId: string) => Promise<void>;
-  onApplied?: (captured: OnlineSelectionIdentity) => Promise<void>;
+  persist: (profileId: string, groupId: string, nodeId: string) => Promise<boolean | void>;
+  onApplied?: (captured: OnlineSelectionIdentity, persistedOk: boolean) => Promise<void>;
 }
 
 export class SessionOperationExecutor {
@@ -115,9 +115,17 @@ export async function executeOnlineNodeSelection(options: OnlineNodeSelectionOpt
   if (!canPersistOnlineSelection(options.captured, options.getCurrent())) {
     return false;
   }
-  await options.persist(options.captured.profileId, options.groupId, options.nodeId);
+  let persistedOk = true;
+  try {
+    const res = await options.persist(options.captured.profileId, options.groupId, options.nodeId);
+    if (res === false) {
+      persistedOk = false;
+    }
+  } catch (_error) {
+    persistedOk = false;
+  }
   if (options.onApplied !== undefined) {
-    await options.onApplied(options.captured);
+    await options.onApplied(options.captured, persistedOk);
   }
   return true;
 }
@@ -130,6 +138,7 @@ export interface UiSessionState {
   launchingService: boolean;
   switchingPolicy: boolean;
   runningProfileId: string;
+  runningProfileRef: string;
   runningProfileRouting: ProfileRoutingCapabilities | undefined;
   selectedProfileId: string;
   selectedProfileRouting: ProfileRoutingCapabilities | undefined;
@@ -170,6 +179,11 @@ export function resolvePolicyForRouting(
         globalOutbound = '';
       }
     }
+  } else if (routingMode === 'direct') {
+    globalOutbound = '';
+    if (!routing.directSupported) {
+      routingMode = 'rule';
+    }
   } else {
     globalOutbound = '';
   }
@@ -183,6 +197,7 @@ export function resolvePolicyForRouting(
 export interface UiSessionClientLike {
   isConnected(): boolean;
   getConnectionStatus(): ConnectionStatus;
+  getCurrentEpoch?(): string;
   attach(endpoint: string, revision: string): Promise<ServiceSnapshot | undefined>;
   verifyConnection?(): Promise<ServiceSnapshot | undefined>;
   connectWithRetry(endpoint: string, revision: string, deadlineMs: number): Promise<void>;
@@ -207,8 +222,8 @@ export interface UiSessionPorts {
   getSelectedProfileRef: () => string;
   startVpnExtension: (attempt: number) => Promise<void>;
   validateProfilePolicy: (policy: SessionPolicy) => Promise<string>;
-  persistPolicy: (policy: SessionPolicy) => Promise<void>;
-  persistNodeSelection: (profileId: string, groupId: string, nodeId: string) => Promise<void>;
+  persistPolicy: (policy: SessionPolicy) => Promise<boolean | void>;
+  persistNodeSelection: (profileId: string, groupId: string, nodeId: string) => Promise<boolean | void>;
   generateOperationId: () => string;
   delay: (ms: number) => Promise<void>;
   onStateChange: (state: UiSessionState) => void;
@@ -220,8 +235,10 @@ export interface UiSessionPorts {
   onAutoLogSync: (shouldRun: boolean) => void;
   onNodesRefresh: (ifEmptyOnly: boolean) => void;
   onNodesClear: () => void;
-  onReplaySavedNodes: (opId: string) => void;
+  onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string) => void;
   onRequestGlobalExitSheet: () => void;
+  resolveProfileRouting?: (profileId: string, profileRef: string) => ProfileRoutingCapabilities | undefined;
+  isProfileOperationBusy?: () => boolean;
   connectDeadlineMs?: number;
   reconnectSettleMs?: number;
   stopRetryDelayMs?: number;
@@ -256,6 +273,7 @@ export class UiSessionCoordinator {
   private switchingPolicy: boolean = false;
   private policyOpInFlight: boolean = false;
   private runningProfileId: string = '';
+  private runningProfileRef: string = '';
   private runningProfileRouting: ProfileRoutingCapabilities | undefined = undefined;
   private selectedProfileId: string = '';
   private selectedProfileRouting: ProfileRoutingCapabilities | undefined = undefined;
@@ -314,6 +332,7 @@ export class UiSessionCoordinator {
       launchingService: this.launchingService,
       switchingPolicy: this.switchingPolicy,
       runningProfileId: this.runningProfileId,
+      runningProfileRef: this.runningProfileRef,
       runningProfileRouting: this.runningProfileRouting,
       selectedProfileId: this.selectedProfileId,
       selectedProfileRouting: this.selectedProfileRouting,
@@ -377,6 +396,14 @@ export class UiSessionCoordinator {
     return this.runningProfileId;
   }
 
+  getRunningProfileRef(): string {
+    return this.runningProfileRef;
+  }
+
+  getEpoch(): string {
+    return this.ports.client.getCurrentEpoch !== undefined ? this.ports.client.getCurrentEpoch() : '';
+  }
+
   getSelectedRouting(): ProfileRoutingCapabilities | undefined {
     return this.selectedProfileRouting;
   }
@@ -432,8 +459,12 @@ export class UiSessionCoordinator {
     };
   }
 
+  private isProfileBusy(): boolean {
+    return this.ports.isProfileOperationBusy !== undefined && this.ports.isProfileOperationBusy();
+  }
+
   canStartUi(hasSelectedProfile: boolean, coreLinked: boolean): boolean {
-    return !this.connectBusy && !this.stopBusy && !this.switchingPolicy &&
+    return !this.connectBusy && !this.stopBusy && !this.switchingPolicy && !this.isProfileBusy() &&
       canStartConnection(this.effectiveStatus(), this.snapshotView, hasSelectedProfile, coreLinked);
   }
 
@@ -467,6 +498,9 @@ export class UiSessionCoordinator {
           this.globalOutbound = routing.defaultGlobalOutbound;
         }
         if (this.routingMode === 'global' && (!routing.globalSupported || this.globalOutbound.length === 0)) {
+          this.routingMode = 'rule';
+        }
+        if (this.routingMode === 'direct' && !routing.directSupported) {
           this.routingMode = 'rule';
         }
       }
@@ -568,9 +602,30 @@ export class UiSessionCoordinator {
       this.userErrorText = '';
       this.homeErrorKind = '';
       this.serviceEndedAbnormal = false;
-      if (this.runningProfileId.length === 0) {
-        this.runningProfileId = this.selectedProfileId;
-        this.runningProfileRouting = this.selectedProfileRouting;
+      if (snapshot.profileRef !== undefined && snapshot.profileRef.length > 0) {
+        const nextRef = snapshot.profileRef;
+        const colonIdx = nextRef.indexOf(':');
+        const nextProfileId = colonIdx > 0 ? nextRef.slice(0, colonIdx) : nextRef;
+        const profileChanged = nextProfileId !== this.runningProfileId || nextRef !== this.runningProfileRef;
+        this.runningProfileRef = nextRef;
+        this.runningProfileId = nextProfileId;
+        if (nextProfileId === this.selectedProfileId && this.selectedProfileRouting !== undefined) {
+          this.runningProfileRouting = this.selectedProfileRouting;
+        } else if (this.ports.resolveProfileRouting !== undefined) {
+          this.runningProfileRouting = this.ports.resolveProfileRouting(nextProfileId, nextRef);
+        } else if (profileChanged) {
+          this.runningProfileRouting = undefined;
+        }
+      }
+      if (snapshot.policy !== undefined) {
+        this.activeSessionPolicy = {
+          routingMode: snapshot.policy.routingMode,
+          dnsStrategy: snapshot.policy.dnsStrategy,
+          globalOutbound: snapshot.policy.globalOutbound
+        };
+        this.routingMode = snapshot.policy.routingMode;
+        this.dnsStrategy = snapshot.policy.dnsStrategy;
+        this.globalOutbound = snapshot.policy.globalOutbound;
       }
     } else if (snapshot.reason === 'vpn_conflict') {
       this.homeErrorKind = 'vpn_conflict';
@@ -593,7 +648,12 @@ export class UiSessionCoordinator {
       }
       if (snapshot.session.operationId.length > 0 && snapshot.session.operationId !== this.appliedNodeReplayOp) {
         this.appliedNodeReplayOp = snapshot.session.operationId;
-        this.ports.onReplaySavedNodes(snapshot.session.operationId);
+        this.ports.onReplaySavedNodes(
+          snapshot.session.operationId,
+          this.runningProfileId,
+          this.runningProfileRef,
+          this.getEpoch()
+        );
       }
     }
     const next = describeServiceSnapshot(snapshot);
@@ -640,6 +700,7 @@ export class UiSessionCoordinator {
     this.needsSubscribeOnConnect = false;
     this.activeSessionPolicy = undefined;
     this.runningProfileId = '';
+    this.runningProfileRef = '';
     this.runningProfileRouting = undefined;
     this.clearTrafficCounters('Traffic: idle');
     this.uptimeText = '00:00:00';
@@ -890,6 +951,7 @@ export class UiSessionCoordinator {
       }
       this.activeSessionPolicy = nextPolicy;
       this.runningProfileId = targetProfileId;
+      this.runningProfileRef = profileRef;
       this.runningProfileRouting = targetRouting;
       this.routingMode = nextPolicy.routingMode;
       this.dnsStrategy = nextPolicy.dnsStrategy;
@@ -937,7 +999,7 @@ export class UiSessionCoordinator {
   }
 
   async connectVpn(policy: SessionPolicy = this.currentPolicy()): Promise<boolean> {
-    if (this.disposed) {
+    if (this.disposed || this.isProfileBusy()) {
       return false;
     }
     const profileRef = this.ports.getSelectedProfileRef();
@@ -1113,6 +1175,7 @@ export class UiSessionCoordinator {
       if (ok) {
         this.activeSessionPolicy = policy;
         this.runningProfileId = targetProfileId;
+        this.runningProfileRef = ref;
         this.runningProfileRouting = targetRouting;
         this.emit();
       }
@@ -1127,6 +1190,7 @@ export class UiSessionCoordinator {
     if (ok) {
       this.activeSessionPolicy = policy;
       this.runningProfileId = targetProfileId;
+      this.runningProfileRef = ref;
       this.runningProfileRouting = targetRouting;
       this.emit();
     }
@@ -1217,6 +1281,12 @@ export class UiSessionCoordinator {
     try {
       const activeRouting = this.activeProfileRouting();
       let resolvedPolicy = nextPolicy;
+      if (resolvedPolicy.routingMode === 'direct' && activeRouting !== undefined && !activeRouting.directSupported) {
+        this.userErrorText = describeUserError('policy_direct_unsupported');
+        this.emit();
+        this.ports.onShow('message', this.userErrorText);
+        return;
+      }
       if (resolvedPolicy.routingMode === 'global' && resolvedPolicy.globalOutbound.length === 0) {
         const fallbackGlobal = activeRouting?.defaultGlobalOutbound ?? '';
         if (fallbackGlobal.length > 0) {
@@ -1320,6 +1390,7 @@ export class UiSessionCoordinator {
               this.dnsStrategy = resolvedPolicy.dnsStrategy;
               this.globalOutbound = resolvedPolicy.globalOutbound;
               this.runningProfileId = this.selectedProfileId;
+              this.runningProfileRef = selectedRef;
               this.runningProfileRouting = this.selectedProfileRouting;
               this.activeSessionPolicy = resolvedPolicy;
               this.userErrorText = '';

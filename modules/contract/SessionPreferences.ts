@@ -354,7 +354,7 @@ export class SessionPreferencesStore {
   private state: SessionPreferences = defaultSessionPreferences();
   private saving: boolean = false;
   private dirty: boolean = false;
-  private waiters: Array<() => void> = [];
+  private waiters: Array<(ok: boolean) => void> = [];
 
   constructor(storage: PreferencesStorage) {
     this.storage = storage;
@@ -382,48 +382,48 @@ export class SessionPreferencesStore {
     };
   }
 
-  async updatePolicy(policy: SessionPolicy): Promise<void> {
+  async updatePolicy(policy: SessionPolicy): Promise<boolean> {
     this.state = setPolicyPreference(this.state, policy);
-    await this.flush();
+    return await this.flush();
   }
 
-  async updateThemeMode(themeMode: ThemeMode): Promise<void> {
+  async updateThemeMode(themeMode: ThemeMode): Promise<boolean> {
     this.state = setThemeModePreference(this.state, themeMode);
-    await this.flush();
+    return await this.flush();
   }
 
-  async updateNodeProbeUrl(url: string): Promise<void> {
+  async updateNodeProbeUrl(url: string): Promise<boolean> {
     this.state = setNodeProbeUrlPreference(this.state, url);
-    await this.flush();
+    return await this.flush();
   }
 
-  async updateNodeLayout(layout: NodeLayoutMode): Promise<void> {
+  async updateNodeLayout(layout: NodeLayoutMode): Promise<boolean> {
     this.state = setNodeLayoutPreference(this.state, layout);
-    await this.flush();
+    return await this.flush();
   }
 
-  async updateNodeSortMode(sortMode: NodeSortMode): Promise<void> {
+  async updateNodeSortMode(sortMode: NodeSortMode): Promise<boolean> {
     this.state = setNodeSortModePreference(this.state, sortMode);
-    await this.flush();
+    return await this.flush();
   }
 
-  async setNodeSelection(profileId: string, groupId: string, nodeId: string): Promise<void> {
+  async setNodeSelection(profileId: string, groupId: string, nodeId: string): Promise<boolean> {
     this.state = setProfileNodeSelection(this.state, profileId, groupId, nodeId);
-    await this.flush();
+    return await this.flush();
   }
 
-  async removeProfile(profileId: string): Promise<void> {
+  async removeProfile(profileId: string): Promise<boolean> {
     this.state = removeProfilePreferences(this.state, profileId);
-    await this.flush();
+    return await this.flush();
   }
 
   nodeSelectionsFor(profileId: string): Record<string, string> {
     return getProfileNodeSelections(this.state, profileId);
   }
 
-  private flush(): Promise<void> {
+  private flush(): Promise<boolean> {
     this.dirty = true;
-    const settled = new Promise<void>((resolve: () => void): void => {
+    const settled = new Promise<boolean>((resolve: (ok: boolean) => void): void => {
       this.waiters.push(resolve);
     });
     if (!this.saving) {
@@ -434,14 +434,17 @@ export class SessionPreferencesStore {
 
   private async drain(): Promise<void> {
     this.saving = true;
+    let lastWriteOk = true;
     try {
       while (this.dirty) {
         this.dirty = false;
         const payload = serializeSessionPreferences(this.state);
         try {
           await this.storage.write(payload);
+          lastWriteOk = true;
         } catch (_error) {
           // Keep in-memory state; callers do not fail VPN operations on preference write errors.
+          lastWriteOk = false;
         }
       }
     } finally {
@@ -449,7 +452,7 @@ export class SessionPreferencesStore {
       const pending = this.waiters;
       this.waiters = [];
       for (let i = 0; i < pending.length; i++) {
-        pending[i]();
+        pending[i](lastWriteOk);
       }
     }
   }

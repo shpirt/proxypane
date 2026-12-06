@@ -532,16 +532,32 @@ async function main() {
     assert.equal(invalidUiFields.nodeLayout, 'grid');
     assert.equal(invalidUiFields.nodeSortMode, 'default');
 
-    // UI preference updates round-trip through SessionPreferencesStore.
-    await store.updateThemeMode('dark');
-    await store.updateNodeProbeUrl('https://cp.cloudflare.com/generate_204');
-    await store.updateNodeLayout('list');
-    await store.updateNodeSortMode('latency_asc');
+    // UI preference updates round-trip through SessionPreferencesStore and return true on success.
+    assert.equal(await store.updateThemeMode('dark'), true);
+    assert.equal(await store.updateNodeProbeUrl('https://cp.cloudflare.com/generate_204'), true);
+    assert.equal(await store.updateNodeLayout('list'), true);
+    assert.equal(await store.updateNodeSortMode('latency_asc'), true);
+    assert.equal(await store.setNodeSelection('prof_1', 'Proxy', 'hk-01'), true);
     const reloadedUi = contract.parseSessionPreferences(savedRaw);
     assert.equal(reloadedUi.themeMode, 'dark');
     assert.equal(reloadedUi.nodeProbeUrl, 'https://cp.cloudflare.com/generate_204');
     assert.equal(reloadedUi.nodeLayout, 'list');
     assert.equal(reloadedUi.nodeSortMode, 'latency_asc');
+
+    // Write failures resolve to false (never reject) and track the final write outcome.
+    let failWrites = true;
+    const failingStore = new contract.SessionPreferencesStore({
+      read: async () => undefined,
+      write: async () => {
+        if (failWrites) {
+          throw new Error('disk_full');
+        }
+      }
+    });
+    assert.equal(await failingStore.updatePolicy({ routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' }), false);
+    assert.equal(await failingStore.setNodeSelection('prof_1', 'Proxy', 'jp-01'), false);
+    failWrites = false;
+    assert.equal(await failingStore.setNodeSelection('prof_1', 'Proxy', 'hk-01'), true);
   }
 
   // 11. Serial batched probe & structured latency ordering
@@ -801,6 +817,28 @@ async function main() {
     assert.equal(verifyCalls, 2);
     ctrl.dispose();
   }
+
+  assert.equal(contract.describeUserError('policy_direct_unsupported'), '当前配置不支持直连模式');
+  assert.equal(contract.describeUserError('unsupported:policy.direct_unsupported'), '当前配置不支持直连模式');
+
+  const sessionCtrlMod = require(path.join(path.dirname(require.resolve('@proxypane/contract')), 'UiSessionController.js'));
+  const resolvedDirectUnsupported = sessionCtrlMod.resolvePolicyForRouting(
+    { routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: '' },
+    {
+      ruleSupported: true,
+      globalSupported: true,
+      globalReason: '',
+      globalCandidates: ['hk-01'],
+      defaultGlobalOutbound: 'hk-01',
+      globalSelectorTag: 'Proxy',
+      globalSelectorInternal: false,
+      directSupported: false,
+      directReason: 'policy.direct_unsupported',
+      dnsStrategySupported: true,
+      dnsReason: ''
+    }
+  );
+  assert.equal(resolvedDirectUnsupported.routingMode, 'rule');
 
   console.log('PASS: ui contract, capability gating, formatting, policy switch, notification, diagnostic and preferences tests');
 }

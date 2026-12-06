@@ -25,13 +25,19 @@ function makeSnapshot(phase, state, opId, error = 'none', reason = '') {
   };
 }
 
-function makeRouting(tag = 'Proxy', internal = false) {
+function makeRouting(tag = 'Proxy', internal = false, directSupported = true) {
   return {
+    ruleSupported: true,
     globalSupported: true,
+    globalReason: '',
     globalSelectorTag: tag,
     globalSelectorInternal: internal,
     globalCandidates: ['hk-01', 'jp-01'],
-    defaultGlobalOutbound: 'hk-01'
+    defaultGlobalOutbound: 'hk-01',
+    directSupported,
+    directReason: directSupported ? '' : 'policy.direct_unsupported',
+    dnsStrategySupported: true,
+    dnsReason: ''
   };
 }
 
@@ -49,8 +55,10 @@ function setupHarness(overrides = {}) {
   const client = {
     connected: false,
     connectionStatus: 'disconnected',
+    epoch: 'epoch-1',
     isConnected() { return client.connected; },
     getConnectionStatus() { return client.connectionStatus; },
+    getCurrentEpoch() { return client.epoch; },
     attachResult: undefined,
     stopErrors: [],
     stopResult: { ended: true, snapshot: makeSnapshot('ending', 'Idle', 'op-1') },
@@ -174,8 +182,12 @@ function setupHarness(overrides = {}) {
       }
     },
     onNodesClear: () => { nodesCtrl?.clearRuntime(); },
-    onReplaySavedNodes: (opId) => { nodesCtrl?.replaySavedSelections(opId); },
+    onReplaySavedNodes: (opId, profileId, profileRef, epoch) => {
+      nodesCtrl?.replaySavedSelections(opId, profileId, profileRef, epoch);
+    },
     onRequestGlobalExitSheet: () => { globalExitRequested = true; },
+    resolveProfileRouting: overrides.resolveProfileRouting,
+    isProfileOperationBusy: overrides.isProfileOperationBusy,
     connectDeadlineMs: 1000,
     reconnectSettleMs: 0,
     stopRetryDelayMs: 0
@@ -188,7 +200,9 @@ function setupHarness(overrides = {}) {
     isSessionConnected: () => session.isSessionConnected(),
     getSelectedProfileId: () => session.getSelectedProfileId(),
     getRunningProfileId: () => session.getRunningProfileId(),
+    getRunningProfileRef: () => session.getRunningProfileRef(),
     getOperationId: () => session.getOperationId(),
+    getEpoch: () => session.getEpoch(),
     getSelectedRouting: () => session.getSelectedRouting(),
     getActiveRouting: () => session.activeProfileRouting(),
     getSavedNodeSelections: (pId) => savedSelections[pId] ?? {},
@@ -415,6 +429,217 @@ async function main() {
     await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'hk-01' });
     assert.equal(h.logs.length, logsBefore);
     assert.equal(h.calls.length, callsBefore);
+  }
+
+  // 9. R28: UiNodesController distinguishes saved vs temporary persistence failure in offline and online toasts.
+  {
+    let persistResult = false;
+    let shouldReject = false;
+    const h = setupHarness();
+    const failNodes = new contract.UiNodesController({
+      coreDescriptor: makeDescriptor(),
+      client: h.client,
+      isSessionConnected: () => h.session.isSessionConnected(),
+      getSelectedProfileId: () => h.session.getSelectedProfileId(),
+      getRunningProfileId: () => h.session.getRunningProfileId(),
+      getRunningProfileRef: () => h.session.getRunningProfileRef(),
+      getOperationId: () => h.session.getOperationId(),
+      getEpoch: () => h.session.getEpoch(),
+      getSelectedRouting: () => h.session.getSelectedRouting(),
+      getActiveRouting: () => h.session.activeProfileRouting(),
+      getSavedNodeSelections: () => ({}),
+      persistNodeSelection: async () => {
+        if (shouldReject) {
+          throw new Error('io_error');
+        }
+        return persistResult;
+      },
+      onGlobalOutboundSelected: (nodeId, online) => { h.session.onGlobalOutboundSelected(nodeId, online); },
+      onStateChange: () => {},
+      onToast: (msg) => { h.toasts.push(msg); },
+      onLog: (msg) => { h.logs.push(msg); }
+    });
+
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    failNodes.projectOfflineGroups(h.client.groupsPages[0].groups, makeRouting(), {});
+    await failNodes.selectNode('Proxy', 'jp-01');
+    assert.ok(h.toasts[h.toasts.length - 1].includes('偏好保存失败，下次不保留'));
+
+    await h.session.connectVpn();
+    await failNodes.loadGroups();
+    shouldReject = true;
+    await failNodes.selectNode('Proxy', 'jp-01');
+    assert.ok(h.toasts[h.toasts.length - 1].includes('保存失败，重启后不保留'));
+
+    shouldReject = false;
+    persistResult = undefined;
+    await failNodes.selectNode('Proxy', 'hk-01');
+    assert.equal(h.toasts[h.toasts.length - 1], '已切换节点');
+  }
+
+  // 10. R05/R03: observeSnapshot consumes authoritative profileRef/policy before replay, never guesses selectedProfileId,
+  //     replaySavedSelections verifies identity/epoch before selectNode, and directSupported=false is enforced.
+  {
+    const directBlockedRouting = makeRouting('Proxy', false, false);
+    const profBRouting = makeRouting('Proxy', false, true);
+    const replayCalls = [];
+    const h = setupHarness({
+      savedSelections: { 'prof-b': { Proxy: 'jp-01' } },
+      resolveProfileRouting: (pId) => pId === 'prof-b' ? profBRouting : undefined
+    });
+
+    // Selected profile is prof-a (directSupported=false), so direct mode is refused / falls back to rule.
+    h.session.setSelectedProfile('prof-a', directBlockedRouting);
+    await h.session.applyPolicyChange({ routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: '' });
+    assert.equal(h.session.snapshot().routingMode, 'rule');
+    assert.ok(h.session.snapshot().userErrorText.includes('直连'));
+
+    // Snapshot without profileRef must NOT guess selectedProfileId.
+    h.client.connected = true;
+    h.client.connectionStatus = 'connected';
+    h.session.observeStatus('connected');
+    h.session.observeSnapshot(makeSnapshot('session', 'Connected', 'op-attach-1'));
+    assert.equal(h.session.getRunningProfileId(), '');
+    assert.equal(h.session.getRunningProfileRef(), '');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(h.calls.filter((c) => c[0] === 'selectNode').length, 0);
+
+    // Snapshot WITH authoritative profileRef + policy updates runningProfileId/Ref/Routing and policy BEFORE replay.
+    const authSnap = {
+      ...makeSnapshot('session', 'Connected', 'op-attach-2'),
+      profileRef: 'prof-b:r3',
+      policy: { routingMode: 'global', dnsStrategy: 'prefer_ipv4', globalOutbound: 'hk-01' }
+    };
+    h.session.observeSnapshot(authSnap);
+    assert.equal(h.session.getRunningProfileId(), 'prof-b');
+    assert.equal(h.session.getRunningProfileRef(), 'prof-b:r3');
+    assert.equal(h.session.snapshot().routingMode, 'global');
+    assert.equal(h.session.snapshot().dnsStrategy, 'prefer_ipv4');
+    assert.equal(h.session.snapshot().globalOutbound, 'hk-01');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(
+      h.calls.filter((c) => c[0] === 'selectNode'),
+      [['selectNode', 'Proxy', 'jp-01']]
+    );
+
+    // Mid-replay epoch or profileRef mismatch aborts before selectNode.
+    const callsBeforeMismatch = h.calls.filter((c) => c[0] === 'selectNode').length;
+    const origListGroups = h.client.listGroups.bind(h.client);
+    h.client.listGroups = async (offset, limit) => {
+      const page = await origListGroups(offset, limit);
+      h.client.epoch = 'epoch-2'; // epoch rotates while listGroups is in flight
+      return page;
+    };
+    await h.nodesCtrl.replaySavedSelections('op-attach-2', 'prof-b', 'prof-b:r3', 'epoch-1');
+    assert.equal(h.calls.filter((c) => c[0] === 'selectNode').length, callsBeforeMismatch);
+    h.client.listGroups = async (offset, limit) => {
+      const page = await origListGroups(offset, limit);
+      // runningProfileRef changes while listGroups is in flight
+      h.session.observeSnapshot({
+        ...makeSnapshot('session', 'Connected', 'op-attach-3'),
+        profileRef: 'prof-c:r1'
+      });
+      return page;
+    };
+    await h.nodesCtrl.replaySavedSelections('op-attach-2', 'prof-b', 'prof-b:r3', 'epoch-2');
+    assert.equal(h.calls.filter((c) => c[0] === 'selectNode').length, callsBeforeMismatch);
+    void replayCalls;
+  }
+
+  // 11. R07/R15: isProfileOperationBusy blocks canStartUi/connectVpn, and cancelProbe aborts in-flight probeGroup.
+  {
+    let profileBusy = true;
+    const h = setupHarness({
+      isProfileOperationBusy: () => profileBusy
+    });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    assert.equal(h.session.canStartUi(true, true), false);
+    assert.equal(await h.session.connectVpn(), false);
+    assert.equal(h.calls.filter((c) => c[0] === 'startVpnExtension').length, 0);
+
+    profileBusy = false;
+    assert.equal(h.session.canStartUi(true, true), true);
+    assert.equal(await h.session.connectVpn(), true);
+    assert.equal(h.calls.filter((c) => c[0] === 'startVpnExtension').length, 1);
+
+    // cancelProbe() aborts an in-flight probeGroup and discards late results.
+    let resolveProbe;
+    h.client.probeNodes = async (args) => {
+      h.calls.push(['probeNodes', args]);
+      return new Promise((r) => { resolveProbe = r; });
+    };
+    const probing = h.nodesCtrl.probeGroup(h.client.groupsPages[0].groups[0], 'https://www.gstatic.com/generate_204');
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(h.nodesCtrl.snapshot().probingGroupId, 'Proxy');
+    h.nodesCtrl.cancelProbe();
+    assert.equal(h.nodesCtrl.snapshot().probingGroupId, '');
+    resolveProbe({ results: [{ id: 'hk-01', ok: true, delayMs: 12, errorCode: '' }], busy: false });
+    await probing;
+    assert.equal(h.nodesCtrl.snapshot().nodeDelayMap['hk-01'], '42 ms');
+  }
+
+  // 12. R29: runtimeGroupsState tracks idle/loading/loaded/error and online selectNode/probeGroup ignore non-runtime groups.
+  {
+    const h = setupHarness();
+    const states = [];
+    const origNodes = new contract.UiNodesController({
+      coreDescriptor: makeDescriptor(),
+      client: h.client,
+      isSessionConnected: () => h.session.isSessionConnected(),
+      getSelectedProfileId: () => h.session.getSelectedProfileId(),
+      getRunningProfileId: () => h.session.getRunningProfileId(),
+      getRunningProfileRef: () => h.session.getRunningProfileRef(),
+      getOperationId: () => h.session.getOperationId(),
+      getEpoch: () => h.session.getEpoch(),
+      getSelectedRouting: () => h.session.getSelectedRouting(),
+      getActiveRouting: () => h.session.activeProfileRouting(),
+      getSavedNodeSelections: () => ({}),
+      persistNodeSelection: async () => true,
+      onGlobalOutboundSelected: () => {},
+      onStateChange: (s) => { states.push(s.runtimeGroupsState); },
+      onToast: (msg) => { h.toasts.push(msg); },
+      onLog: (msg) => { h.logs.push(msg); }
+    });
+
+    assert.equal(origNodes.snapshot().runtimeGroupsState, 'idle');
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    const offlineOnlyGroup = {
+      id: 'OfflineGroup',
+      type: 'selector',
+      selectable: true,
+      selected: 'off-1',
+      members: [{ id: 'off-1', type: 'vless', delayMs: null }]
+    };
+    origNodes.projectOfflineGroups([offlineOnlyGroup], makeRouting(), {});
+
+    // Connect VPN, but keep runtime nodeGroups empty (or different from offlineOnlyGroup).
+    await h.session.connectVpn();
+    h.client.listGroups = async () => { throw new Error('rpc_failed'); };
+    await assert.rejects(origNodes.loadGroups(), /rpc_failed/);
+    assert.ok(states.includes('loading'));
+    assert.equal(origNodes.snapshot().runtimeGroupsState, 'error');
+    assert.equal(origNodes.snapshot().nodeGroups.length, 0);
+
+    // Online selectNode / probeGroup against offlineOnlyGroup must be ignored when not in runtime nodeGroups.
+    const selectCallsBefore = h.calls.filter((c) => c[0] === 'selectNode').length;
+    const probeCallsBefore = h.calls.filter((c) => c[0] === 'probeNodes').length;
+    await origNodes.selectNode('OfflineGroup', 'off-1');
+    await origNodes.probeGroup(offlineOnlyGroup, 'https://www.gstatic.com/generate_204');
+    assert.equal(h.calls.filter((c) => c[0] === 'selectNode').length, selectCallsBefore);
+    assert.equal(h.calls.filter((c) => c[0] === 'probeNodes').length, probeCallsBefore);
+
+    // Successful loadGroups sets 'loading' -> 'loaded', and clearRuntime sets 'idle'.
+    h.client.listGroups = async () => h.client.groupsPages[0];
+    await origNodes.loadGroups();
+    assert.equal(origNodes.snapshot().runtimeGroupsState, 'loaded');
+    assert.equal(origNodes.snapshot().nodeGroups.length, 1);
+
+    // Online selectNode for a member not in runtime nodeGroups is also ignored.
+    await origNodes.selectNode('Proxy', 'missing-node');
+    assert.equal(h.calls.filter((c) => c[0] === 'selectNode').length, selectCallsBefore);
+
+    origNodes.clearRuntime();
+    assert.equal(origNodes.snapshot().runtimeGroupsState, 'idle');
   }
 
   console.log('PASS: ui_controllers full-chain tests (session + nodes)');
