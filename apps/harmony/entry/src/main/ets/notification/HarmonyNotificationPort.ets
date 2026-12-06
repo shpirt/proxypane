@@ -47,8 +47,9 @@ export class HarmonyNotificationPort implements NotificationPort {
     const request: notificationManager.NotificationRequest = {
       id: id,
       label: label,
-      notificationSlotType: notificationManager.SlotType.SERVICE_INFORMATION,
+      notificationSlotType: notificationManager.SlotType.CONTENT_INFORMATION,
       tapDismissed: false,
+      isAlertOnce: true,
       wantAgent: agent,
       content: {
         notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
