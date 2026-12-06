@@ -717,9 +717,27 @@ async function main() {
     assert.equal(okReloadReply.response.snapshot.session.operationId, OP2);
     assert.equal(exit.calls, 0);
 
+    // Repeating current reload op is idempotent; start op or stale reload op is rejected; start cannot use reload op.
+    const countBefore = reloadCalls.length;
+    endpoint.frame(1, request(5, 'reload', { reload: { op: OP2, profileRef: 'prof-2:r1' } }));
+    await sleep(10);
+    assert.equal(endpoint.sent.find(item => item.response.id === 5).response.ok, true);
+    assert.equal(reloadCalls.length, countBefore);
+    endpoint.frame(1, request(6, 'reload', { reload: { op: OP, profileRef: REF } }));
+    await sleep(10);
+    assert.equal(endpoint.sent.find(item => item.response.id === 6).response.error, 'busy');
+    endpoint.frame(1, request(7, 'start', { start: { op: OP2, profileRef: REF } }));
+    assert.equal(endpoint.sent.find(item => item.response.id === 7).response.error, 'busy');
+
     endpoint.autoClose = false;
-    endpoint.frame(1, request(5, 'stop'));
+    endpoint.frame(1, request(8, 'stop'));
     driver.released.resolve();
+    await sleep(1);
+    // Post-release microtask/timer window refuses start with ending.
+    endpoint.frame(1, request(9, 'start', { start: { op: OP, profileRef: REF } }));
+    const postReleaseStart = endpoint.sent.find(item => item.response.id === 9);
+    assert.ok(postReleaseStart && !postReleaseStart.response.ok);
+    assert.equal(postReleaseStart.response.error, 'ending');
     await sleep(40);
     assert.ok(screenStopped >= 1);
   }

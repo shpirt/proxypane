@@ -45,6 +45,7 @@ function isNonDestructiveReloadError(error: unknown): boolean {
 export class SessionCoordinator {
   private operation: Operation | undefined;
   private currentOperationId: string = '';
+  private appliedReloadOps: Set<string> = new Set<string>();
   private state: SessionState = 'Idle';
   private error: SessionError = 'none';
   private starting: Promise<void> = Promise.resolve();
@@ -119,6 +120,7 @@ export class SessionCoordinator {
     const operation = new Operation(operationId);
     this.operation = operation;
     this.currentOperationId = operationId;
+    this.appliedReloadOps.clear();
     this.state = 'Starting';
     this.error = 'none';
     this.notify();
@@ -166,6 +168,12 @@ export class SessionCoordinator {
     if (this.reloading) {
       throw new Error('busy');
     }
+    if (operationId === this.currentOperationId) {
+      return this.snapshot();
+    }
+    if (operationId === this.operation.id || this.appliedReloadOps.has(operationId)) {
+      throw new Error('busy');
+    }
     if (typeof this.driver.reload !== 'function') {
       throw new Error('reload_unsupported');
     }
@@ -179,6 +187,7 @@ export class SessionCoordinator {
       if (op.cancelled) {
         throw new Error('cancelled');
       }
+      this.appliedReloadOps.add(operationId);
       this.currentOperationId = operationId;
       this.notify();
       return this.snapshot();

@@ -159,6 +159,28 @@ async function main() {
     assert.deepEqual(f.calls, []); // A cancelled start never claims the process.
   }
   {
+    // startOperationId stays pinned to the initial start op across reloads.
+    const release = deferred();
+    const driver = {
+      starts: 0, reloads: 0,
+      async start() { this.starts++; },
+      async reload() { this.reloads++; },
+      release() { return release.promise; }
+    };
+    const session = new ExtensionSession(driver, { end: async () => {} });
+    session.start('op-start', 'profile');
+    await tick();
+    const reloaded = await session.reload('op-r1', 'profile-2');
+    assert.equal(reloaded.operationId, 'op-r1');
+    assert.equal(session.start('op-start', 'profile').operationId, 'op-r1');
+    assert.equal(driver.starts, 1);
+    assert.throws(() => session.start('op-r1', 'profile'), /process_session_used/);
+    assert.throws(() => session.start('op-other', 'profile'), /process_session_used/);
+    const stopped = session.stop();
+    release.resolve();
+    await stopped;
+  }
+  {
     const wants = [];
     const load = Module._load;
     Module._load = function (request, ...rest) {

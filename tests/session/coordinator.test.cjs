@@ -225,6 +225,41 @@ async function main() {
     assert.equal(c.snapshot().state, 'Idle');
     assert.equal(c.snapshot().error, 'start_failed');
   }
+  {
+    // Reload operation idempotency and stale-op rejection (R20).
+    let reloads = 0;
+    let inFlight = null;
+    const c = new SessionCoordinator({
+      async start() {},
+      async reload() {
+        reloads++;
+        if (inFlight) return inFlight.promise;
+      },
+      async release() {}
+    });
+    c.start('op-start', 'p1');
+    await tick();
+    assert.equal((await c.reload('op-r1', 'p2')).operationId, 'op-r1');
+    assert.equal(reloads, 1);
+    // Repeating current reload op is idempotent without invoking driver.reload again.
+    assert.equal((await c.reload('op-r1', 'p2')).operationId, 'op-r1');
+    assert.equal(reloads, 1);
+    // Start op cannot be reused as a reload op.
+    await assert.rejects(c.reload('op-start', 'p1'), /busy/);
+    assert.equal((await c.reload('op-r2', 'p3')).operationId, 'op-r2');
+    assert.equal(reloads, 2);
+    // Previously applied reload op cannot be replayed (prevents rollback).
+    await assert.rejects(c.reload('op-r1', 'p2'), /busy/);
+    assert.equal(reloads, 2);
+    // Overlapping reload is rejected with busy.
+    inFlight = deferred();
+    const pending = c.reload('op-r3', 'p4');
+    await assert.rejects(c.reload('op-r3', 'p4'), /busy/);
+    await assert.rejects(c.reload('op-r4', 'p5'), /busy/);
+    inFlight.resolve();
+    assert.equal((await pending).operationId, 'op-r3');
+    await c.stop();
+  }
   console.log('PASS: session admission, cancellation, late completion, cleanup failure/retry, input validation');
 }
 // Keep Node alive until all assertions settle; a hung lifecycle must fail, not exit with 0.

@@ -40,7 +40,7 @@ class ReleaseObserver implements SessionDriver {
  */
 export class ExtensionSession {
   private readonly coordinator: SessionCoordinator;
-  private operationId: string | undefined;
+  private startOperationId: string | undefined;
   private exitState: ExtensionExitState = 'running';
 
   constructor(driver: SessionDriver, private readonly exit: ExtensionExit, startTimeoutMs: number = 10000,
@@ -50,18 +50,18 @@ export class ExtensionSession {
   }
 
   start(operationId: string, profileRef: string, policy?: SessionPolicy): SessionSnapshot {
-    if (this.operationId !== undefined && this.operationId !== operationId) {
+    if (this.startOperationId !== undefined && this.startOperationId !== operationId) {
       throw new Error('process_session_used');
     }
     const snapshot = this.coordinator.start(operationId, profileRef, policy);
-    this.operationId = operationId;
+    if (this.startOperationId === undefined) {
+      this.startOperationId = operationId;
+    }
     return snapshot;
   }
 
   async reload(operationId: string, profileRef: string, policy?: SessionPolicy): Promise<SessionSnapshot> {
-    const snapshot = await this.coordinator.reload(operationId, profileRef, policy);
-    this.operationId = operationId;
-    return snapshot;
+    return await this.coordinator.reload(operationId, profileRef, policy);
   }
 
   stop(): Promise<SessionSnapshot> {

@@ -513,7 +513,7 @@ export class ExtensionHost {
   }
 
   private start(id: number, op: string, profileRef: string, policy?: SessionPolicy): ControlResponse {
-    if (this.phase === 'ending' && this.session === undefined) {
+    if (this.isEnding()) {
       const ending = this.reply(id, false, 'ending');
       ending.snapshot = this.snapshot();
       return ending;
