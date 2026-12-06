@@ -427,9 +427,10 @@ export struct ProfilesTab {
         List({ space: ThemeSpacing.cardGap }) {
           ForEach(this.profiles, (item: ProfileMeta, index: number): void => {
             ListItem() {
+              // Read the state array so a reused row receives replacement metadata.
               ProfileListCard({
                 widthBp: this.widthBp,
-                item: item,
+                item: this.profiles[index],
                 index: index,
                 isSelected: item.id === this.selectedProfileId,
                 isRunning: item.id === this.runningProfileId,
@@ -447,7 +448,7 @@ export struct ProfilesTab {
                 }
               })
             }
-          }, (item: ProfileMeta): string => item.id)
+          }, (item: ProfileMeta, index: number): string => `${index}:${item.id}`)
         }
         .layoutWeight(1)
         .width('100%')
