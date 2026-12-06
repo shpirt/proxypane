@@ -114,10 +114,44 @@ MUTATIONS = [
      '  if (!canPersistOnlineSelection(options.captured, options.getCurrent())) {\n    return false;\n  }',
      '  if (false) {\n    return false;\n  }', 'ui_contract.test.cjs'),
     ('diagnostic report leaks URL query or credentials', 'modules/contract/DiagnosticReport.ts',
-     "  clean = clean.replace(/([a-z][a-z0-9+.-]*:\\/\\/)[^\\s/@]+@/gi, '$1<redacted>@');\n  clean = clean.replace(/([a-z][a-z0-9+.-]*:\\/\\/[^\\s?#]+)[?#][^\\s]*/gi, '$1?<redacted>');",
+     "  clean = clean.replace(\n"
+     "    /([a-z][a-z0-9+.-]*:\\/\\/)([^\\s\"'<>)\\]}]+)/gi,\n"
+     "    (_m: string, schemePrefix: string, rest: string) => {\n"
+     "      const scheme = schemePrefix.slice(0, -3).toLowerCase();\n"
+     "      if (SHARE_URI_SCHEMES.has(scheme)) {\n"
+     "        return `${schemePrefix}<redacted>`;\n"
+     "      }\n"
+     "      const pathIdx = rest.search(/[/?#]/);\n"
+     "      const authority = pathIdx === -1 ? rest : rest.slice(0, pathIdx);\n"
+     "      const suffix = pathIdx === -1 ? '' : rest.slice(pathIdx);\n"
+     "      const atIdx = authority.lastIndexOf('@');\n"
+     "      const redactedAuthority = atIdx > 0 ? `<redacted>@${authority.slice(atIdx + 1)}` : authority;\n"
+     "      if (suffix.length === 0) {\n"
+     "        return `${schemePrefix}${redactedAuthority}`;\n"
+     "      }\n"
+     "      if (suffix.startsWith('/')) {\n"
+     "        const hasNonEmptyPath = suffix.length > 1 && suffix[1] !== '?' && suffix[1] !== '#';\n"
+     "        if (hasNonEmptyPath) {\n"
+     "          return `${schemePrefix}${redactedAuthority}/<redacted>`;\n"
+     "        }\n"
+     "        const qIdx = suffix.search(/[?#]/);\n"
+     "        return qIdx === -1\n"
+     "          ? `${schemePrefix}${redactedAuthority}/`\n"
+     "          : `${schemePrefix}${redactedAuthority}/${suffix[qIdx]}<redacted>`;\n"
+     "      }\n"
+     "      return `${schemePrefix}${redactedAuthority}${suffix[0]}<redacted>`;\n"
+     "    }\n"
+     "  );",
      '', 'ui_contract.test.cjs'),
     ('diagnostic report leaks key-value secrets', 'modules/contract/DiagnosticReport.ts',
-     "  clean = clean.replace(\n    /(\\b(?:token|password|passwd|secret|apikey|api_key|authorization|auth|uuid|key)\\s*[:=]\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s,;\\]})]+)/gi,\n    '$1<redacted>'\n  );",
+     "  clean = clean.replace(\n"
+     "    /((?:^|[^A-Za-z0-9])authorization\\s*[:=]\\s*(?:bearer|basic|digest)\\s+)(?:[^;\\]})]|\"(?:\\\\.|[^\"])*\"|'(?:\\\\.|[^'])*')+/gi,\n"
+     "    '$1<redacted>'\n"
+     "  );\n"
+     "  clean = clean.replace(\n"
+     "    /((?:^|[^A-Za-z0-9])(?:token|password|passwd|secret|apikey|api_key|authorization|auth|uuid|key)(?:\\\\?[\"'])?\\s*[:=]\\s*)(?!(?:bearer|basic|digest)\\s+<redacted>)(?:\"[^\"]*\"|'[^']*'|[^\\s,;\\]})]+)/gi,\n"
+     "    '$1<redacted>'\n"
+     "  );",
      '', 'ui_contract.test.cjs'),
 ]
 

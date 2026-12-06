@@ -422,6 +422,38 @@ async function main() {
     assert.ok(!report.includes('s3cr3t') && !report.includes('abc123')); // rejects: diagnostic report leaks key-value secrets
     assert.ok(!report.includes('line-1\n') && !report.includes('#15 [info]') && report.includes('#55 [info]'));
     assert.ok(report.length <= contract.MAX_DIAGNOSTIC_REPORT_CHARS);
+
+    const passWithAt = contract.sanitizeDiagnosticText('https://user:p@ss@host.example/secret/path?k=v#frag');
+    assert.ok(!passWithAt.includes('p@ss') && !passWithAt.includes('secret/path') && !passWithAt.includes('k=v') && !passWithAt.includes('#frag'));
+    assert.equal(passWithAt, 'https://<redacted>@host.example/<redacted>');
+
+    const fragOnly = contract.sanitizeDiagnosticText('https://sub.example#secret-frag');
+    assert.ok(!fragOnly.includes('secret-frag'));
+    assert.equal(fragOnly, 'https://sub.example#<redacted>');
+
+    for (const share of [
+      'vmess://eyJhZGQiOiIxLjIuMy40In0=#NodeA',
+      'vless://uuid-1234@1.2.3.4:443?security=tls#NodeB',
+      'ss://YWVzLTI1Ni1nY206cGFzcw==@1.2.3.4:8388#NodeC',
+      'trojan://pass123@1.2.3.4:443?sni=a.com#NodeD',
+      'hysteria2://auth@1.2.3.4:443/?obfs=salamander#NodeE'
+    ]) {
+      const sanitizedShare = contract.sanitizeDiagnosticText(`import ${share} done`);
+      assert.ok(!sanitizedShare.includes('1.2.3.4') && !sanitizedShare.includes('Node'));
+      assert.ok(sanitizedShare.includes('://<redacted> done'));
+    }
+
+    const prefixedKeys = contract.sanitizeDiagnosticText('pre_shared_key=psk_123 access_token=tok_456 keyboard=ok');
+    assert.ok(!prefixedKeys.includes('psk_123') && !prefixedKeys.includes('tok_456'));
+    assert.ok(prefixedKeys.includes('keyboard=ok'));
+
+    const bearer = contract.sanitizeDiagnosticText('Authorization: Bearer top_secret_jwt');
+    assert.ok(!bearer.includes('top_secret_jwt'));
+    assert.equal(bearer, 'Authorization: Bearer <redacted>');
+
+    const digest = contract.sanitizeDiagnosticText('Authorization: Digest username=alice, nonce=SUPERSECRET, response=SECRETRESPONSE');
+    assert.ok(!digest.includes('alice') && !digest.includes('SUPERSECRET') && !digest.includes('SECRETRESPONSE'));
+    assert.equal(digest, 'Authorization: Digest <redacted>');
   }
 
   // 10. SessionPreferences parsing, bounds, profile cleanup & serialized store writes

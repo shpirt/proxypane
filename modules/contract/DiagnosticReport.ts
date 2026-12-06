@@ -22,6 +22,10 @@ export interface DiagnosticInput {
 }
 
 const SAFE_TOKEN = /^[A-Za-z0-9._:/-]{1,64}$/;
+const SHARE_URI_SCHEMES = new Set<string>([
+  'vmess', 'vless', 'trojan', 'ss', 'ssr', 'hysteria', 'hysteria2', 'hy2',
+  'tuic', 'wireguard', 'wg', 'anytls', 'naive', 'socks', 'socks4', 'socks5'
+]);
 
 function sanitizeToken(value: string, fallback: string): string {
   const trimmed = value.trim();
@@ -30,10 +34,40 @@ function sanitizeToken(value: string, fallback: string): string {
 
 export function sanitizeDiagnosticText(line: string): string {
   let clean = line.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
-  clean = clean.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1<redacted>@');
-  clean = clean.replace(/([a-z][a-z0-9+.-]*:\/\/[^\s?#]+)[?#][^\s]*/gi, '$1?<redacted>');
   clean = clean.replace(
-    /(\b(?:token|password|passwd|secret|apikey|api_key|authorization|auth|uuid|key)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;\]})]+)/gi,
+    /([a-z][a-z0-9+.-]*:\/\/)([^\s"'<>)\]}]+)/gi,
+    (_m: string, schemePrefix: string, rest: string) => {
+      const scheme = schemePrefix.slice(0, -3).toLowerCase();
+      if (SHARE_URI_SCHEMES.has(scheme)) {
+        return `${schemePrefix}<redacted>`;
+      }
+      const pathIdx = rest.search(/[/?#]/);
+      const authority = pathIdx === -1 ? rest : rest.slice(0, pathIdx);
+      const suffix = pathIdx === -1 ? '' : rest.slice(pathIdx);
+      const atIdx = authority.lastIndexOf('@');
+      const redactedAuthority = atIdx > 0 ? `<redacted>@${authority.slice(atIdx + 1)}` : authority;
+      if (suffix.length === 0) {
+        return `${schemePrefix}${redactedAuthority}`;
+      }
+      if (suffix.startsWith('/')) {
+        const hasNonEmptyPath = suffix.length > 1 && suffix[1] !== '?' && suffix[1] !== '#';
+        if (hasNonEmptyPath) {
+          return `${schemePrefix}${redactedAuthority}/<redacted>`;
+        }
+        const qIdx = suffix.search(/[?#]/);
+        return qIdx === -1
+          ? `${schemePrefix}${redactedAuthority}/`
+          : `${schemePrefix}${redactedAuthority}/${suffix[qIdx]}<redacted>`;
+      }
+      return `${schemePrefix}${redactedAuthority}${suffix[0]}<redacted>`;
+    }
+  );
+  clean = clean.replace(
+    /((?:^|[^A-Za-z0-9])authorization\s*[:=]\s*(?:bearer|basic|digest)\s+)(?:[^;\]})]|"(?:\\.|[^"])*"|'(?:\\.|[^'])*')+/gi,
+    '$1<redacted>'
+  );
+  clean = clean.replace(
+    /((?:^|[^A-Za-z0-9])(?:token|password|passwd|secret|apikey|api_key|authorization|auth|uuid|key)(?:\\?["'])?\s*[:=]\s*)(?!(?:bearer|basic|digest)\s+<redacted>)(?:"[^"]*"|'[^']*'|[^\s,;\]})]+)/gi,
     '$1<redacted>'
   );
   if (clean.length > MAX_DIAGNOSTIC_LINE_CHARS) {
