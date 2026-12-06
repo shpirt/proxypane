@@ -208,6 +208,21 @@ export class ControlSessionClient {
     if (snapshot === undefined) {
       return;
     }
+    const current = this.lastSnapshot;
+    if (current !== undefined && epochForSnapshot !== '' && this.lastSnapshotEpoch === epochForSnapshot &&
+      current.session.operationId !== '' && current.session.operationId === snapshot.session.operationId) {
+      const currentTerminal = current.phase === 'ending' ||
+        current.session.state === 'Idle' || current.session.state === 'Failed';
+      const nextTerminal = snapshot.phase === 'ending' ||
+        snapshot.session.state === 'Idle' || snapshot.session.state === 'Failed';
+      if (currentTerminal && !nextTerminal) {
+        return;
+      }
+      if ((current.session.state === 'Stopping' || current.session.state === 'Failed') &&
+        (snapshot.session.state === 'Starting' || snapshot.session.state === 'Connected')) {
+        return;
+      }
+    }
     this.lastSnapshot = snapshot;
     this.lastSnapshotEpoch = epochForSnapshot;
     if (this.observer.onSnapshot) {
@@ -262,7 +277,6 @@ export class ControlSessionClient {
       if (!response.ok || response.snapshot === undefined) {
         throw new Error(response.error ?? 'snapshot_failed');
       }
-      this.adoptSnapshot(response.snapshot);
       return this.lastSnapshot;
     }
     this.setStatus('connecting');
@@ -368,7 +382,6 @@ export class ControlSessionClient {
         if (!response.ok || response.snapshot === undefined) {
           throw new Error(response.error ?? 'snapshot_failed');
         }
-        this.adoptSnapshot(response.snapshot);
         return this.lastSnapshot;
       } catch (_error) {
         if (!this.closed && !this.stopIntent && this.endpointPath !== '' && this.revision !== '') {
@@ -687,7 +700,7 @@ export class ControlSessionClient {
               (current.session.state === 'Connected' && ack.session.state === 'Starting'));
           if (!staleAdmission) { this.adoptSnapshot(ack); }
         } else if (method === 'subscribe' || method === 'unsubscribe' || method === 'select' || method === 'stop' ||
-          method === 'reload') {
+          method === 'reload' || method === 'snapshot') {
           this.adoptSnapshot(response.snapshot);
         }
       };

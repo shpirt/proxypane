@@ -827,6 +827,79 @@ async function main() {
     await client.close();
   }
 
+  // 20. R08: snapshot reply adopts synchronously and same-op terminal/Stopping states cannot regress.
+  {
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend: (t, frame) => {
+        const req = JSON.parse(frame.trim());
+        if (req.m === 'hello') {
+          setTimeout(() => t.emitText(encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, rev: REV, epoch: EPOCH1,
+            snapshot: snap('session', 'Connected')
+          })), 1);
+        } else if (req.m === 'snapshot') {
+          const reply = encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
+            snapshot: snap('session', 'Connected')
+          });
+          const ev = encodeFrame({
+            v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 1,
+            snapshot: snap('ending', 'Idle')
+          });
+          // Even when event arrives before snapshot reply in same batch, terminal state is preserved.
+          setTimeout(() => t.emitText(ev + reply), 1);
+        }
+      }
+    }), {}, { requestTimeoutMs: 50, reconnectMinMs: 20, reconnectMaxMs: 60 });
+
+    await client.attach('/tmp/sock', REV);
+    const verified = await client.verifyConnection();
+    assert.equal(verified && verified.phase, 'ending');
+    assert.equal(verified && verified.session.state, 'Idle');
+    assert.equal(client.snapshot && client.snapshot.phase, 'ending');
+    await client.close();
+  }
+
+  // 20b. R08: same-op Stopping/Failed never regresses to Starting/Connected via subscribe/snapshot/event.
+  {
+    let step = 0;
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend: (t, frame) => {
+        const req = JSON.parse(frame.trim());
+        if (req.m === 'hello') {
+          setTimeout(() => t.emitText(encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, rev: REV, epoch: EPOCH1,
+            snapshot: snap('session', 'Stopping')
+          })), 1);
+        } else if (req.m === 'snapshot') {
+          step++;
+          const state = step === 1 ? 'Connected' : 'Failed';
+          setTimeout(() => t.emitText(encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
+            snapshot: snap('session', state)
+          })), 1);
+        } else if (req.m === 'subscribe') {
+          setTimeout(() => t.emitText(encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
+            subscribed: req.subscribe, snapshot: snap('session', 'Starting')
+          })), 1);
+        }
+      }
+    }), {}, { requestTimeoutMs: 50, reconnectMinMs: 20, reconnectMaxMs: 60 });
+
+    await client.attach('/tmp/sock', REV);
+    assert.equal(client.snapshot.session.state, 'Stopping');
+    // Stopping must not regress to Connected or Starting.
+    const s1 = await client.verifyConnection();
+    assert.equal(s1 && s1.session.state, 'Stopping');
+    await client.subscribe({ state: true, traffic: false });
+    assert.equal(client.snapshot.session.state, 'Stopping');
+    // Stopping can advance to Failed, and Failed must not regress to Connected via event.
+    const s2 = await client.verifyConnection();
+    assert.equal(s2 && s2.session.state, 'Failed');
+    await client.close();
+  }
+
   console.log('PASS: ControlSessionClient framing, events, recovery, stop priority and limits');
 }
 
