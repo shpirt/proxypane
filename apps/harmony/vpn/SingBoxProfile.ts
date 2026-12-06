@@ -325,16 +325,25 @@ function checkDns(root: JsonObject): void {
 
 const NON_PROXY_TYPES = ['direct', 'block', 'dns'];
 
-function collectOutboundClasses(root: JsonObject): {
+interface OutboundClasses {
   blockTags: Set<string>;
   directTags: string[];
   globalCandidates: string[];
   allTags: Set<string>;
-} {
+  reachesProxy: Set<string>;
+  defaultReachesProxy: (tag: string) => boolean;
+}
+
+function collectOutboundClasses(root: JsonObject): OutboundClasses {
   const blockTags = new Set<string>();
   const directTags: string[] = [];
-  const globalCandidates: string[] = [];
   const allTags = new Set<string>();
+  const reachesProxy = new Set<string>();
+  const outboundByTag: Record<string, JsonObject> = {};
+  const orderedCandidateTags: string[] = [];
+  const outbounds = arrayAt(root, 'outbounds', 'outbounds');
+  const endpoints = arrayAt(root, 'endpoints', 'endpoints');
+
   const inspect = (items: Json[]): void => {
     items.forEach((item: Json) => {
       if (!isObject(item)) {
@@ -346,6 +355,9 @@ function collectOutboundClasses(root: JsonObject): {
         return;
       }
       allTags.add(tag);
+      if (outboundByTag[tag] === undefined) {
+        outboundByTag[tag] = item;
+      }
       if (type === 'block') {
         blockTags.add(tag);
       } else if (type === 'direct') {
@@ -353,15 +365,92 @@ function collectOutboundClasses(root: JsonObject): {
           directTags.push(tag);
         }
       } else if (typeof type === 'string' && type.length > 0 && NON_PROXY_TYPES.indexOf(type) < 0) {
-        if (globalCandidates.indexOf(tag) < 0) {
-          globalCandidates.push(tag);
+        if (orderedCandidateTags.indexOf(tag) < 0) {
+          orderedCandidateTags.push(tag);
+        }
+        if (type !== 'selector' && type !== 'urltest') {
+          reachesProxy.add(tag);
         }
       }
     });
   };
-  inspect(arrayAt(root, 'outbounds', 'outbounds'));
-  inspect(arrayAt(root, 'endpoints', 'endpoints'));
-  return { blockTags: blockTags, directTags: directTags, globalCandidates: globalCandidates, allTags: allTags };
+  inspect(outbounds);
+  inspect(endpoints);
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < outbounds.length; i++) {
+      const item = outbounds[i];
+      if (!isObject(item)) {
+        continue;
+      }
+      const tag = item['tag'];
+      const type = item['type'];
+      if (typeof tag !== 'string' || tag.length === 0 || reachesProxy.has(tag)) {
+        continue;
+      }
+      if (type !== 'selector' && type !== 'urltest') {
+        continue;
+      }
+      const members = item['outbounds'];
+      if (!Array.isArray(members)) {
+        continue;
+      }
+      for (let j = 0; j < members.length; j++) {
+        const m = members[j];
+        if (typeof m === 'string' && reachesProxy.has(m)) {
+          reachesProxy.add(tag);
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+
+  const globalCandidates = orderedCandidateTags.filter((tag: string) => reachesProxy.has(tag));
+
+  const defaultReachesProxy = (startTag: string): boolean => {
+    const visited = new Set<string>();
+    let current = startTag;
+    while (current.length > 0 && !visited.has(current)) {
+      visited.add(current);
+      const item = outboundByTag[current];
+      if (item === undefined) {
+        return false;
+      }
+      if (item['type'] === 'selector') {
+        const rawMembers = item['outbounds'];
+        if (!Array.isArray(rawMembers)) {
+          return false;
+        }
+        const members: string[] = [];
+        for (let j = 0; j < rawMembers.length; j++) {
+          const m = rawMembers[j];
+          if (typeof m === 'string' && m.length > 0) {
+            members.push(m);
+          }
+        }
+        if (members.length === 0) {
+          return false;
+        }
+        const def = item['default'];
+        current = typeof def === 'string' && members.indexOf(def) >= 0 ? def : members[0];
+        continue;
+      }
+      return reachesProxy.has(current);
+    }
+    return false;
+  };
+
+  return {
+    blockTags: blockTags,
+    directTags: directTags,
+    globalCandidates: globalCandidates,
+    allTags: allTags,
+    reachesProxy: reachesProxy,
+    defaultReachesProxy: defaultReachesProxy
+  };
 }
 
 function isPreservedRule(rule: Json, blockTags: Set<string>): boolean {
@@ -385,26 +474,6 @@ function isPreservedRule(rule: Json, blockTags: Set<string>): boolean {
     return true;
   }
   return false;
-}
-
-function resolveGlobalOutbound(route: JsonObject, globalCandidates: string[], requested: string): string {
-  if (requested.length > 0) {
-    if (globalCandidates.indexOf(requested) < 0) {
-      throw new DerivationError('unsupported:policy.global_outbound');
-    }
-    return requested;
-  }
-  const routeFinal = route['final'];
-  if (typeof routeFinal === 'string' && globalCandidates.indexOf(routeFinal) >= 0) {
-    return routeFinal;
-  }
-  if (globalCandidates.length === 1) {
-    return globalCandidates[0];
-  }
-  if (globalCandidates.length === 0) {
-    throw new DerivationError('unsupported:policy.global_no_proxy');
-  }
-  throw new DerivationError('unsupported:policy.global_ambiguous');
 }
 
 function resolveGlobalSelectorTag(allTags: Set<string>): string {
@@ -504,26 +573,52 @@ function findExplicitModeName(rules: Json[], target: string): string {
   return '';
 }
 
-function findExplicitGlobalRuleOutbound(rules: Json[]): string {
+function isPureExplicitGlobalFallbackRule(rule: JsonObject): boolean {
+  const mode = rule['clash_mode'];
+  if (typeof mode !== 'string' || mode.toLowerCase() !== 'global') {
+    return false;
+  }
+  if (rule['invert'] !== undefined && rule['invert'] !== false) {
+    return false;
+  }
+  const action = rule['action'];
+  if (action !== undefined && action !== 'route') {
+    return false;
+  }
+  const outbound = rule['outbound'];
+  if (typeof outbound !== 'string' || outbound.length === 0) {
+    return false;
+  }
+  const keys = Object.keys(rule);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k === 'clash_mode' || k === 'action' || k === 'outbound' || k === 'invert') {
+      continue;
+    }
+    if (k === 'type' && rule['type'] === 'default') {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function countExplicitGlobalRules(rules: Json[]): number {
+  let count = 0;
   for (let i = 0; i < rules.length; i++) {
     const rule = rules[i];
     if (!isObject(rule)) {
       continue;
     }
     const mode = rule['clash_mode'];
-    if (typeof mode !== 'string' || mode.toLowerCase() !== 'global') {
-      continue;
+    if (typeof mode === 'string' && mode.toLowerCase() === 'global') {
+      count++;
     }
-    const action = rule['action'];
-    if (action !== undefined && action !== 'route') {
-      continue;
-    }
-    const outbound = rule['outbound'];
-    if (typeof outbound === 'string' && outbound.length > 0) {
-      return outbound;
+    if (rule['type'] === 'logical' && Array.isArray(rule['rules'])) {
+      count += countExplicitGlobalRules(rule['rules'] as Json[]);
     }
   }
-  return '';
+  return count;
 }
 
 interface SelectorOutboundInfo {
@@ -532,22 +627,11 @@ interface SelectorOutboundInfo {
   defaultTag: string;
 }
 
-function findSelectorOutbound(root: JsonObject, tag: string): SelectorOutboundInfo | undefined {
+function findSelectorOutbound(root: JsonObject, tag: string, reachesProxy: Set<string>,
+  defaultReachesProxy: (tag: string) => boolean): SelectorOutboundInfo | undefined {
   const outbounds = root['outbounds'];
   if (!Array.isArray(outbounds) || tag.length === 0) {
     return undefined;
-  }
-  const nonProxyByTag = new Set<string>();
-  for (let i = 0; i < outbounds.length; i++) {
-    const item = outbounds[i];
-    if (!isObject(item)) {
-      continue;
-    }
-    const t = item['tag'];
-    const type = item['type'];
-    if (typeof t === 'string' && typeof type === 'string' && NON_PROXY_TYPES.indexOf(type) >= 0) {
-      nonProxyByTag.add(t);
-    }
   }
   for (let i = 0; i < outbounds.length; i++) {
     const item = outbounds[i];
@@ -558,24 +642,22 @@ function findSelectorOutbound(root: JsonObject, tag: string): SelectorOutboundIn
     if (!Array.isArray(rawMembers)) {
       return undefined;
     }
-    const allMembers: string[] = [];
-    const proxyMembers: string[] = [];
+    const members: string[] = [];
     for (let j = 0; j < rawMembers.length; j++) {
       const m = rawMembers[j];
-      if (typeof m !== 'string' || m.length === 0) {
-        continue;
-      }
-      allMembers.push(m);
-      if (!nonProxyByTag.has(m)) {
-        proxyMembers.push(m);
+      if (typeof m === 'string' && m.length > 0 && reachesProxy.has(m)) {
+        members.push(m);
       }
     }
-    const members = proxyMembers.length > 0 ? proxyMembers : allMembers;
     if (members.length === 0) {
       return undefined;
     }
-    const def = item['default'];
-    const defaultTag = typeof def === 'string' && members.indexOf(def) >= 0 ? def : members[0];
+    const rawDefault = typeof item['default'] === 'string' && rawMembers.indexOf(item['default']) >= 0
+      ? item['default']
+      : (typeof rawMembers[0] === 'string' ? rawMembers[0] : '');
+    const defaultTag = rawDefault.length > 0 && members.indexOf(rawDefault) >= 0 && defaultReachesProxy(rawDefault)
+      ? rawDefault
+      : '';
     return { index: i, members: members, defaultTag: defaultTag };
   }
   return undefined;
@@ -593,21 +675,14 @@ function setSelectorDefaultOutbound(root: JsonObject, index: number, target: str
   root['outbounds'] = outbounds;
 }
 
-function rewriteExplicitGlobalRule(rules: Json[], newOutbound: string): Json[] {
-  return rules.map((rule: Json): Json => {
-    if (!isObject(rule)) {
+function rewriteExplicitGlobalRuleAt(rules: Json[], index: number, newOutbound: string): Json[] {
+  return rules.map((rule: Json, i: number): Json => {
+    if (i !== index || !isObject(rule)) {
       return rule;
     }
-    const mode = rule['clash_mode'];
-    const action = rule['action'];
-    if (typeof mode === 'string' && mode.toLowerCase() === 'global' &&
-      (action === undefined || action === 'route') &&
-      typeof rule['outbound'] === 'string' && rule['outbound'].length > 0) {
-      const copy = copyObject(rule);
-      copy['outbound'] = newOutbound;
-      return copy as Json;
-    }
-    return rule;
+    const copy = copyObject(rule);
+    copy['outbound'] = newOutbound;
+    return copy as Json;
   });
 }
 
@@ -695,9 +770,174 @@ function deriveDns(root: JsonObject, notes: string[], policy: SessionPolicy): vo
   notes.push(`policy:dns_strategy=${policy.dnsStrategy}`);
 }
 
+interface RoutingPlan {
+  explicitClash: boolean;
+  classes: OutboundClasses;
+  globalSupported: boolean;
+  globalReason: string;
+  globalCandidates: string[];
+  defaultGlobalOutbound: string;
+  globalSelectorTag: string;
+  globalSelectorInternal: boolean;
+  existingSelectorIndex: number;
+  rewriteGlobalRuleIndex: number;
+  directSupported: boolean;
+  directReason: string;
+}
+
+function planSingBoxRouting(root: JsonObject): RoutingPlan {
+  const classes = collectOutboundClasses(root);
+  const route = objectAt(root, 'route', 'route') ?? {};
+  const rules = arrayAt(route, 'rules', 'route.rules');
+  validateRouteRules(rules, 'route.rules');
+  const dns = isObject(root['dns']) ? (root['dns'] as JsonObject) : undefined;
+  const dnsRules = dns !== undefined && Array.isArray(dns['rules']) ? (dns['rules'] as Json[]) : [];
+  const explicitClash = hasExplicitClashMode(rules) || hasExplicitClashMode(dnsRules);
+
+  if (!explicitClash) {
+    const routeFinal = route['final'];
+    let defaultGlobal = '';
+    if (typeof routeFinal === 'string' && classes.globalCandidates.indexOf(routeFinal) >= 0 &&
+      classes.defaultReachesProxy(routeFinal)) {
+      defaultGlobal = routeFinal;
+    } else if (classes.globalCandidates.length === 1 && classes.defaultReachesProxy(classes.globalCandidates[0])) {
+      defaultGlobal = classes.globalCandidates[0];
+    }
+    const globalSupported = classes.globalCandidates.length > 0;
+    const globalSelectorInternal = globalSupported && classes.globalCandidates.length > 1;
+    const globalSelectorTag = globalSelectorInternal ? resolveGlobalSelectorTag(classes.allTags) : '';
+    const globalReason = !globalSupported ? 'policy_global_no_proxy' :
+      defaultGlobal.length > 0 ? 'ok' : 'policy_global_ambiguous_select_required';
+    return {
+      explicitClash: false,
+      classes: classes,
+      globalSupported: globalSupported,
+      globalReason: globalReason,
+      globalCandidates: classes.globalCandidates,
+      defaultGlobalOutbound: defaultGlobal,
+      globalSelectorTag: globalSelectorTag,
+      globalSelectorInternal: globalSelectorInternal,
+      existingSelectorIndex: -1,
+      rewriteGlobalRuleIndex: -1,
+      directSupported: true,
+      directReason: 'ok'
+    };
+  }
+
+  const directSupported = findExplicitModeName(rules, 'direct').length > 0;
+  const directReason = directSupported ? 'ok' : 'policy_direct_unsupported';
+  const totalGlobalRules = countExplicitGlobalRules(rules);
+  if (totalGlobalRules === 0) {
+    return {
+      explicitClash: true,
+      classes: classes,
+      globalSupported: false,
+      globalReason: 'policy_global_unsupported',
+      globalCandidates: [],
+      defaultGlobalOutbound: '',
+      globalSelectorTag: '',
+      globalSelectorInternal: false,
+      existingSelectorIndex: -1,
+      rewriteGlobalRuleIndex: -1,
+      directSupported: directSupported,
+      directReason: directReason
+    };
+  }
+
+  const pureGlobalRules: Array<{ index: number; outbound: string }> = [];
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i];
+    if (isObject(rule) && isPureExplicitGlobalFallbackRule(rule)) {
+      pureGlobalRules.push({ index: i, outbound: rule['outbound'] as string });
+    }
+  }
+
+  // Case 1: unconditional explicit Global rule points to a selector with reachesProxy members.
+  for (let i = 0; i < pureGlobalRules.length; i++) {
+    const candidate = pureGlobalRules[i];
+    const existingSel = findSelectorOutbound(root, candidate.outbound, classes.reachesProxy, classes.defaultReachesProxy);
+    if (existingSel !== undefined) {
+      const globalReason = existingSel.defaultTag.length > 0 ? 'ok' : 'policy_global_ambiguous_select_required';
+      return {
+        explicitClash: true,
+        classes: classes,
+        globalSupported: true,
+        globalReason: globalReason,
+        globalCandidates: existingSel.members,
+        defaultGlobalOutbound: existingSel.defaultTag,
+        globalSelectorTag: candidate.outbound,
+        globalSelectorInternal: false,
+        existingSelectorIndex: existingSel.index,
+        rewriteGlobalRuleIndex: -1,
+        directSupported: directSupported,
+        directReason: directReason
+      };
+    }
+  }
+
+  // Case 2: exactly ONE explicit Global rule total, pure unconditional pointing to static reachesProxy outbound B.
+  if (totalGlobalRules === 1 && pureGlobalRules.length === 1 && classes.reachesProxy.has(pureGlobalRules[0].outbound)) {
+    const fallbackTag = pureGlobalRules[0].outbound;
+    const defaultGlobal = classes.defaultReachesProxy(fallbackTag) ? fallbackTag : '';
+    const multi = classes.globalCandidates.length > 1;
+    const globalSelectorTag = multi ? resolveGlobalSelectorTag(classes.allTags) : '';
+    return {
+      explicitClash: true,
+      classes: classes,
+      globalSupported: true,
+      globalReason: defaultGlobal.length > 0 ? 'ok' : 'policy_global_ambiguous_select_required',
+      globalCandidates: classes.globalCandidates,
+      defaultGlobalOutbound: defaultGlobal,
+      globalSelectorTag: globalSelectorTag,
+      globalSelectorInternal: multi,
+      existingSelectorIndex: -1,
+      rewriteGlobalRuleIndex: multi ? pureGlobalRules[0].index : -1,
+      directSupported: directSupported,
+      directReason: directReason
+    };
+  }
+
+  // Case 3: conditional/multiple/logical Global rules: never rewrite any route rule.
+  for (let i = 0; i < pureGlobalRules.length; i++) {
+    const fallbackTag = pureGlobalRules[i].outbound;
+    if (classes.reachesProxy.has(fallbackTag)) {
+      return {
+        explicitClash: true,
+        classes: classes,
+        globalSupported: true,
+        globalReason: 'ok',
+        globalCandidates: [fallbackTag],
+        defaultGlobalOutbound: fallbackTag,
+        globalSelectorTag: '',
+        globalSelectorInternal: false,
+        existingSelectorIndex: -1,
+        rewriteGlobalRuleIndex: -1,
+        directSupported: directSupported,
+        directReason: directReason
+      };
+    }
+  }
+
+  return {
+    explicitClash: true,
+    classes: classes,
+    globalSupported: false,
+    globalReason: 'policy_global_no_proxy',
+    globalCandidates: [],
+    defaultGlobalOutbound: '',
+    globalSelectorTag: '',
+    globalSelectorInternal: false,
+    existingSelectorIndex: -1,
+    rewriteGlobalRuleIndex: -1,
+    directSupported: directSupported,
+    directReason: directReason
+  };
+}
+
 function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: SessionPolicy,
-  classes: { blockTags: Set<string>; directTags: string[]; globalCandidates: string[]; allTags: Set<string> }): string {
-  let globalSelectorTag = '';
+  plan: RoutingPlan): string {
+  const classes = plan.classes;
+  let globalSelectorTag = plan.globalSelectorTag;
   const route = objectAt(root, 'route', 'route') ?? {};
   ROUTE_REFUSED.forEach((key: string) => {
     if (route[key] !== undefined) {
@@ -710,21 +950,29 @@ function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: 
   }
   route['auto_detect_interface'] = true;
   let rules = arrayAt(route, 'rules', 'route.rules');
-  validateRouteRules(rules, 'route.rules');
   const userRulesEmpty = rules.length === 0;
-  let hotGlobalTarget = '';
-  if (policy.routingMode === 'global') {
-    hotGlobalTarget = resolveGlobalOutbound(route, classes.globalCandidates, policy.globalOutbound);
-  } else {
-    try {
-      hotGlobalTarget = resolveGlobalOutbound(route, classes.globalCandidates, policy.globalOutbound);
-    } catch (_error) {
-      hotGlobalTarget = classes.globalCandidates.length > 0 ? classes.globalCandidates[0] : '';
+  if (!plan.explicitClash) {
+    let hotGlobalTarget = '';
+    if (policy.globalOutbound.length > 0) {
+      if (plan.globalCandidates.indexOf(policy.globalOutbound) < 0) {
+        if (policy.routingMode === 'global') {
+          throw new DerivationError('unsupported:policy.global_outbound');
+        }
+        hotGlobalTarget = plan.defaultGlobalOutbound.length > 0 ? plan.defaultGlobalOutbound :
+          (plan.globalCandidates.length > 0 ? plan.globalCandidates[0] : '');
+      } else {
+        hotGlobalTarget = policy.globalOutbound;
+      }
+    } else if (plan.defaultGlobalOutbound.length > 0) {
+      hotGlobalTarget = plan.defaultGlobalOutbound;
+    } else if (policy.routingMode === 'global') {
+      throw new DerivationError(plan.globalSupported ? 'unsupported:policy.global_ambiguous' : 'unsupported:policy.global_no_proxy');
+    } else if (plan.globalCandidates.length > 0) {
+      hotGlobalTarget = plan.globalCandidates[0];
     }
-  }
-  const directTarget = resolveDirectOutbound(root, classes.directTags, classes.allTags, notes,
-    policy.routingMode === 'direct');
-  if (!hasExplicitClashMode(rules)) {
+
+    const directTarget = resolveDirectOutbound(root, classes.directTags, classes.allTags, notes,
+      policy.routingMode === 'direct');
     let hasRuleMode = false;
     const mapped: Json[] = [];
     rules.forEach((rule: Json) => {
@@ -736,19 +984,23 @@ function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: 
       }
     });
     if (!hasRuleMode) {
-      const ruleFallback = typeof route['final'] === 'string' && route['final'].length > 0 ? route['final'] :
-        (classes.globalCandidates.length > 0 ? classes.globalCandidates[0] : directTarget);
+      const outbounds = arrayAt(root, 'outbounds', 'outbounds');
+      const firstOutbound = outbounds.length > 0 && isObject(outbounds[0]) ? outbounds[0] : undefined;
+      const firstTag = firstOutbound !== undefined && typeof firstOutbound['tag'] === 'string' &&
+        firstOutbound['tag'].length > 0 ? firstOutbound['tag'] : '';
+      const ruleFallback = typeof route['final'] === 'string' && route['final'].length > 0
+        ? route['final']
+        : (firstTag.length > 0 ? firstTag : directTarget);
       mapped.push({ clash_mode: 'rule', action: 'route', outbound: ruleFallback });
     }
     mapped.push({ clash_mode: 'direct', action: 'route', outbound: directTarget });
     if (hotGlobalTarget.length > 0) {
-      if (classes.globalCandidates.length > 1) {
-        globalSelectorTag = resolveGlobalSelectorTag(classes.allTags);
+      if (plan.globalSelectorInternal) {
         const outbounds = arrayAt(root, 'outbounds', 'outbounds').slice();
         outbounds.push({
           type: 'selector',
           tag: globalSelectorTag,
-          outbounds: classes.globalCandidates.slice(),
+          outbounds: plan.globalCandidates.slice(),
           default: hotGlobalTarget
         });
         root['outbounds'] = outbounds;
@@ -765,6 +1017,43 @@ function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: 
     }
     setExperimentalDefaultMode(root, policy.routingMode);
   } else {
+    if (policy.routingMode === 'direct' && !plan.directSupported) {
+      throw new DerivationError('unsupported:policy.direct_mode');
+    }
+    if (policy.routingMode === 'global' && !plan.globalSupported) {
+      throw new DerivationError(plan.globalReason === 'policy_global_unsupported'
+        ? 'unsupported:policy.global_mode'
+        : 'unsupported:policy.global_no_proxy');
+    }
+
+    if (plan.existingSelectorIndex >= 0) {
+      if (policy.globalOutbound.length > 0) {
+        if (plan.globalCandidates.indexOf(policy.globalOutbound) < 0) {
+          throw new DerivationError('unsupported:policy.global_outbound');
+        }
+        setSelectorDefaultOutbound(root, plan.existingSelectorIndex, policy.globalOutbound);
+      } else if (policy.routingMode === 'global' && plan.defaultGlobalOutbound.length === 0) {
+        throw new DerivationError('unsupported:policy.global_ambiguous');
+      }
+    } else if (plan.rewriteGlobalRuleIndex >= 0) {
+      if (policy.globalOutbound.length > 0 && plan.globalCandidates.indexOf(policy.globalOutbound) < 0) {
+        throw new DerivationError('unsupported:policy.global_outbound');
+      }
+      const defaultTarget = policy.globalOutbound.length > 0 ? policy.globalOutbound : plan.defaultGlobalOutbound;
+      const outbounds = arrayAt(root, 'outbounds', 'outbounds').slice();
+      outbounds.push({
+        type: 'selector',
+        tag: globalSelectorTag,
+        outbounds: plan.globalCandidates.slice(),
+        default: defaultTarget
+      });
+      root['outbounds'] = outbounds;
+      rules = rewriteExplicitGlobalRuleAt(rules, plan.rewriteGlobalRuleIndex, globalSelectorTag);
+    } else if (plan.globalSupported && policy.globalOutbound.length > 0 &&
+      plan.globalCandidates.indexOf(policy.globalOutbound) < 0) {
+      throw new DerivationError('unsupported:policy.global_outbound');
+    }
+
     const explicitRuleMode = findExplicitModeName(rules, 'rule');
     if (explicitRuleMode.length > 0) {
       const matchedMode = findExplicitModeName(rules, policy.routingMode);
@@ -778,29 +1067,6 @@ function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: 
         clashApi['default_mode'] : '';
       const preservedRuleDefault = existingDefault.toLowerCase() === 'rule' ? existingDefault : 'Rule';
       setExperimentalDefaultMode(root, preservedRuleDefault);
-    }
-
-    const explicitGlobalTag = findExplicitGlobalRuleOutbound(rules);
-    const existingSel = explicitGlobalTag.length > 0 ? findSelectorOutbound(root, explicitGlobalTag) : undefined;
-    if (existingSel !== undefined) {
-      if (policy.globalOutbound.length > 0) {
-        if (existingSel.members.indexOf(policy.globalOutbound) < 0) {
-          throw new DerivationError('unsupported:policy.global_outbound');
-        }
-        setSelectorDefaultOutbound(root, existingSel.index, policy.globalOutbound);
-      }
-      globalSelectorTag = explicitGlobalTag;
-    } else if (explicitGlobalTag.length > 0 && classes.globalCandidates.length > 1 && hotGlobalTarget.length > 0) {
-      globalSelectorTag = resolveGlobalSelectorTag(classes.allTags);
-      const outbounds = arrayAt(root, 'outbounds', 'outbounds').slice();
-      outbounds.push({
-        type: 'selector',
-        tag: globalSelectorTag,
-        outbounds: classes.globalCandidates.slice(),
-        default: hotGlobalTarget
-      });
-      root['outbounds'] = outbounds;
-      rules = rewriteExplicitGlobalRule(rules, globalSelectorTag);
     }
   }
   // The VPN DNS address is answered by the core; this rule precedes every profile rule.
@@ -905,50 +1171,17 @@ export function analyzeSingBoxRouting(body: string): ProfileRoutingCapabilities 
   try {
     deriveSingBox(body);
     const root = JSON.parse(body) as JsonObject;
-    const classes = collectOutboundClasses(root);
-    const route = isObject(root['route']) ? (root['route'] as JsonObject) : {};
-    const rules = Array.isArray(route['rules']) ? (route['rules'] as Json[]) : [];
-    const routeFinal = route['final'];
-    let defaultGlobal = '';
-    if (typeof routeFinal === 'string' && classes.globalCandidates.indexOf(routeFinal) >= 0) {
-      defaultGlobal = routeFinal;
-    } else if (classes.globalCandidates.length === 1) {
-      defaultGlobal = classes.globalCandidates[0];
-    }
-    const explicitClash = hasExplicitClashMode(rules);
-    let globalSupported = classes.globalCandidates.length > 0;
-    let globalCandidates = classes.globalCandidates;
-    let globalSelectorTag = '';
-    let globalSelectorInternal = false;
-    if (explicitClash) {
-      const explicitGlobalTag = findExplicitGlobalRuleOutbound(rules);
-      const existingSel = explicitGlobalTag.length > 0 ? findSelectorOutbound(root, explicitGlobalTag) : undefined;
-      if (existingSel !== undefined) {
-        globalSupported = true;
-        globalCandidates = existingSel.members;
-        defaultGlobal = existingSel.defaultTag;
-        globalSelectorTag = explicitGlobalTag;
-        globalSelectorInternal = false;
-      } else if (explicitGlobalTag.length > 0 && classes.globalCandidates.length > 1) {
-        globalSelectorTag = resolveGlobalSelectorTag(classes.allTags);
-        globalSelectorInternal = true;
-      }
-    } else if (classes.globalCandidates.length > 1) {
-      globalSelectorTag = resolveGlobalSelectorTag(classes.allTags);
-      globalSelectorInternal = true;
-    }
-    const globalReason = !globalSupported ? 'policy_global_no_proxy' :
-      defaultGlobal.length > 0 ? 'ok' : 'policy_global_ambiguous_select_required';
+    const plan = planSingBoxRouting(root);
     return {
       ruleSupported: true,
-      globalSupported: globalSupported,
-      globalReason: globalReason,
-      globalCandidates: globalCandidates,
-      defaultGlobalOutbound: defaultGlobal,
-      globalSelectorTag: globalSelectorTag,
-      globalSelectorInternal: globalSelectorInternal,
-      directSupported: true,
-      directReason: 'ok',
+      globalSupported: plan.globalSupported,
+      globalReason: plan.globalReason,
+      globalCandidates: plan.globalCandidates,
+      defaultGlobalOutbound: plan.defaultGlobalOutbound,
+      globalSelectorTag: plan.globalSelectorTag,
+      globalSelectorInternal: plan.globalSelectorInternal,
+      directSupported: plan.directSupported,
+      directReason: plan.directReason,
       dnsStrategySupported: true,
       dnsReason: 'ok'
     };
@@ -1083,8 +1316,8 @@ export function deriveSingBox(body: string, policy?: SessionPolicy): SingBoxDeri
   checkDial(root, '');
   deriveDns(root, notes, effectivePolicy);
   const nodeCount = countProxyNodes(root);
-  const classes = collectOutboundClasses(root);
-  const globalSelectorTag = deriveRoute(root, inbound.tag, notes, effectivePolicy, classes);
+  const routingPlan = planSingBoxRouting(root);
+  const globalSelectorTag = deriveRoute(root, inbound.tag, notes, effectivePolicy, routingPlan);
   const config = JSON.stringify(root);
   if (utf8Length(config) > MAX_CONFIG_BYTES) {
     throw new DerivationError('too_large:config');

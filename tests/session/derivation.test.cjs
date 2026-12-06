@@ -635,7 +635,7 @@ async function main() {
     const expSelCaps = analyzeSingBoxRouting(explicitSelectorProfile);
     assert.equal(expSelCaps.globalSelectorTag, 'GLOBAL');
     assert.equal(expSelCaps.globalSelectorInternal, false);
-    assert.deepEqual(expSelCaps.globalCandidates, ['proxy', 'backup']);
+    assert.deepEqual(expSelCaps.globalCandidates, ['proxy', 'backup']); // rejects: selector filters out non-proxy members via reachesProxy
     assert.equal(expSelCaps.defaultGlobalOutbound, 'proxy');
     const expSelDerived = deriveSingBox(explicitSelectorProfile, {
       routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup'
@@ -759,6 +759,170 @@ async function main() {
       routes: reorderedPlanA.routes.slice().reverse()
     };
     assert.equal(sameTunnelPlan(reorderedPlanA, diffRoutesOrder), false);
+
+    // R01: fixed-point reachesProxy & defaultReachesProxy (nested direct, cycles, mixed selector).
+    const nestedDirectAndCycle = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [
+        { type: 'selector', tag: 'SelDirect', outbounds: ['AutoDirect'] },
+        { type: 'urltest', tag: 'AutoDirect', outbounds: ['direct'] },
+        { type: 'selector', tag: 'CycA', outbounds: ['CycB'] },
+        { type: 'selector', tag: 'CycB', outbounds: ['CycA'] },
+        { type: 'direct', tag: 'direct' }
+      ]
+    });
+    const ndcCaps = analyzeSingBoxRouting(nestedDirectAndCycle);
+    assert.equal(ndcCaps.globalSupported, false);
+    assert.equal(ndcCaps.globalReason, 'policy_global_no_proxy');
+    assert.deepEqual(ndcCaps.globalCandidates, []);
+
+    const mixedDefaultDirect = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [
+        { type: 'selector', tag: 'Mixed', outbounds: ['direct', 'proxy'], default: 'direct' },
+        outbound,
+        { type: 'direct', tag: 'direct' }
+      ],
+      route: { final: 'Mixed' }
+    });
+    const mixedCaps = analyzeSingBoxRouting(mixedDefaultDirect);
+    assert.equal(mixedCaps.globalSupported, true);
+    assert.equal(mixedCaps.defaultGlobalOutbound, '');
+    assert.equal(mixedCaps.globalReason, 'policy_global_ambiguous_select_required');
+    assert.throws(() => deriveSingBox(mixedDefaultDirect, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' }),
+      e => e instanceof DerivationError && e.code === 'unsupported:policy.global_ambiguous');
+
+    const explicitMixedSel = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [
+        { type: 'selector', tag: 'GLOBAL', outbounds: ['direct', 'proxy'] },
+        outbound,
+        { type: 'direct', tag: 'direct' }
+      ],
+      route: {
+        rules: [
+          { clash_mode: 'Global', action: 'route', outbound: 'GLOBAL' },
+          { clash_mode: 'Direct', action: 'route', outbound: 'direct' }
+        ]
+      }
+    });
+    const expMixedCaps = analyzeSingBoxRouting(explicitMixedSel);
+    assert.equal(expMixedCaps.globalSelectorTag, 'GLOBAL');
+    assert.deepEqual(expMixedCaps.globalCandidates, ['proxy']);
+    assert.equal(expMixedCaps.defaultGlobalOutbound, '');
+    assert.equal(expMixedCaps.globalReason, 'policy_global_ambiguous_select_required');
+    assert.throws(() => deriveSingBox(explicitMixedSel, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' }),
+      e => e instanceof DerivationError && e.code === 'unsupported:policy.global_ambiguous');
+    const expMixedOk = deriveSingBox(explicitMixedSel, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'proxy' });
+    assert.equal(JSON.parse(expMixedOk.config).outbounds.find(o => o.tag === 'GLOBAL').default, 'proxy');
+
+    // R02: non-explicit ruleFallback follows sing-box route.final -> outbounds[0].tag -> directTarget.
+    const directFirstProfile = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [
+        { type: 'direct', tag: 'direct' },
+        outbound
+      ]
+    });
+    const directFirstCfg = JSON.parse(deriveSingBox(directFirstProfile).config);
+    const ruleFallbackDirect = directFirstCfg.route.rules.find(r => r.clash_mode === 'rule');
+    assert.equal(ruleFallbackDirect.outbound, 'direct');
+
+    const blockFirstProfile = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [
+        { type: 'block', tag: 'block' },
+        outbound
+      ]
+    });
+    const blockFirstCfg = JSON.parse(deriveSingBox(blockFirstProfile).config);
+    const ruleFallbackBlock = blockFirstCfg.route.rules.find(r => r.clash_mode === 'rule');
+    assert.equal(ruleFallbackBlock.outbound, 'block');
+
+    // R03: explicit clash_mode across dns.rules, missing direct/global mode, Case 2 & Case 3.
+    const dnsClashOnly = body({
+      dns: {
+        servers: [{ type: 'udp', server: '223.5.5.5', tag: 'dns-main' }],
+        rules: [{ clash_mode: 'Direct', server: 'dns-main' }]
+      },
+      outbounds: [outbound, { type: 'direct', tag: 'direct' }],
+      route: { rules: [{ domain: ['example.com'], action: 'route', outbound: 'proxy' }] }
+    });
+    const dnsClashCaps = analyzeSingBoxRouting(dnsClashOnly);
+    assert.equal(dnsClashCaps.directSupported, false);
+    assert.equal(dnsClashCaps.directReason, 'policy_direct_unsupported');
+    assert.equal(dnsClashCaps.globalSupported, false);
+    assert.equal(dnsClashCaps.globalReason, 'policy_global_unsupported');
+    assert.throws(() => deriveSingBox(dnsClashOnly, { routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: '' }),
+      e => e instanceof DerivationError && e.code === 'unsupported:policy.direct_mode');
+    assert.throws(() => deriveSingBox(dnsClashOnly, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' }),
+      e => e instanceof DerivationError && e.code === 'unsupported:policy.global_mode');
+
+    // Case 2: single pure Global rule overrides route.final for defaultGlobalOutbound.
+    const explicitCase2 = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [
+        outbound,
+        { type: 'vless', tag: 'backup', server: '192.0.2.11', server_port: 443, uuid: 'placeholder-2' },
+        { type: 'direct', tag: 'direct' }
+      ],
+      route: {
+        rules: [
+          { clash_mode: 'Global', action: 'route', outbound: 'proxy' },
+          { clash_mode: 'Direct', action: 'route', outbound: 'direct' }
+        ],
+        final: 'backup'
+      }
+    });
+    const case2Caps = analyzeSingBoxRouting(explicitCase2);
+    assert.equal(case2Caps.defaultGlobalOutbound, 'proxy');
+    assert.equal(case2Caps.globalSelectorTag, '__pp_global__');
+
+    // Case 3a: conditional + static fallback Global rules never rewrite route.rules.
+    const explicitCase3Static = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [
+        outbound,
+        { type: 'vless', tag: 'backup', server: '192.0.2.11', server_port: 443, uuid: 'placeholder-2' },
+        { type: 'direct', tag: 'direct' }
+      ],
+      route: {
+        rules: [
+          { clash_mode: 'Global', domain: ['cn.test'], action: 'route', outbound: 'direct' },
+          { clash_mode: 'Global', action: 'route', outbound: 'proxy' },
+          { clash_mode: 'Direct', action: 'route', outbound: 'direct' }
+        ]
+      }
+    });
+    const case3Caps = analyzeSingBoxRouting(explicitCase3Static);
+    assert.equal(case3Caps.globalSupported, true);
+    assert.equal(case3Caps.globalSelectorTag, '');
+    assert.deepEqual(case3Caps.globalCandidates, ['proxy']);
+    assert.equal(case3Caps.defaultGlobalOutbound, 'proxy');
+    const case3Derived = deriveSingBox(explicitCase3Static, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
+    assert.equal(case3Derived.globalSelectorTag, '');
+    const case3Cfg = JSON.parse(case3Derived.config);
+    assert.equal(case3Cfg.outbounds.some(o => o.tag === '__pp_global__'), false);
+    assert.equal(case3Cfg.route.rules[2].outbound, 'proxy');
+    assert.throws(() => deriveSingBox(explicitCase3Static, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' }),
+      e => e instanceof DerivationError && e.code === 'unsupported:policy.global_outbound');
+
+    // Case 3b: conditional-only Global rule has no unconditional proxy fallback.
+    const explicitCase3NoFallback = body({
+      dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+      outbounds: [outbound, { type: 'direct', tag: 'direct' }],
+      route: {
+        rules: [
+          { clash_mode: 'Global', domain: ['example.com'], action: 'route', outbound: 'proxy' },
+          { clash_mode: 'Direct', action: 'route', outbound: 'direct' }
+        ]
+      }
+    });
+    const case3NoFallbackCaps = analyzeSingBoxRouting(explicitCase3NoFallback);
+    assert.equal(case3NoFallbackCaps.globalSupported, false);
+    assert.equal(case3NoFallbackCaps.globalReason, 'policy_global_no_proxy');
+    assert.throws(() => deriveSingBox(explicitCase3NoFallback, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' }),
+      e => e instanceof DerivationError && e.code === 'unsupported:policy.global_no_proxy');
   }
   console.log('PASS: profile derivation, platform mapping and preparation with fakes; core start NOT RUN here');
 }
