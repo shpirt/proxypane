@@ -159,6 +159,23 @@ async function main() {
     assert.deepEqual(f.calls, []); // A cancelled start never claims the process.
   }
   {
+    // NativeCoreResource.applyPolicy runs sessionSetMode then sessionSelectNode sequentially.
+    const f = bindingFixture();
+    f.binding.sessionSetMode = async mode => { f.calls.push(`mode:${mode}`); };
+    f.binding.sessionSelectNode = async (tag, node) => { f.calls.push(`select:${tag}:${node}`); };
+    const core = new NativeCoreResource(f.binding, '{}', '/session');
+    const c = cancellation();
+    await assert.rejects(core.applyPolicy({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'n1' }, '__pp_global__', c.token), /not_running/);
+    const starting = core.start(9, c.token, { protect: async () => {} });
+    f.start.resolve();
+    await starting;
+    await core.applyPolicy({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'n1' }, '__pp_global__', c.token);
+    await core.applyPolicy({ routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' }, '__pp_global__', c.token);
+    assert.deepEqual(f.calls, ['start:9:{}:/session', 'mode:global', 'select:__pp_global__:n1', 'mode:rule']);
+    c.fire();
+    await assert.rejects(core.applyPolicy({ routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: 'n1' }, '__pp_global__', c.token), /cancelled/);
+  }
+  {
     // startOperationId stays pinned to the initial start op across reloads.
     const release = deferred();
     const driver = {

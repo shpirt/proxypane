@@ -59,12 +59,12 @@ function fixture({ start = 0, close = 0, dialsDuringStart = 0, dialFd = -1, stop
   const preparation = {
     async prepare() {
       events.push('prepare');
-      return { tunnel, core: new NativeCoreResource(bridge, CONFIG, WORK_DIR), plan };
+      return { tunnel, core: new NativeCoreResource(bridge, CONFIG, WORK_DIR), plan, globalSelectorTag: 'proxy' };
     },
     async prepareReload(profileRef) {
       events.push(`prepareReload:${profileRef}`);
       const config = profileRef === 'bad-config' ? '{"__fake_bad_config__":true}' : CONFIG;
-      return { plan, config, workDir: WORK_DIR };
+      return { plan, config, workDir: WORK_DIR, globalSelectorTag: 'proxy' };
     }
   };
   const exit = { async end() { exits.push(session.snapshot()); } };
@@ -75,9 +75,12 @@ function fixture({ start = 0, close = 0, dialsDuringStart = 0, dialFd = -1, stop
 const scenarios = {
   async 'extension-lifecycle'() {
     const { session, events, platform, exits } = fixture();
-    session.start('op-1', 'profile');
+    session.start('op-1', 'profile', { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'direct-b' });
     await until(() => session.snapshot().state === 'Connected');
     assert.equal(fakeState().lastTunFd, 7);
+    assert.equal(JSON.parse(await bridge.sessionGetMode()).current, 'Global');
+    const groups = JSON.parse(await bridge.sessionGroups(0, 10));
+    assert.equal(groups.groups.find(g => g.id === 'proxy').selected, 'direct-b');
     const file = socketStandIn();
     const allowed = fake.dial(file);
     await until(() => platform.length === 1);

@@ -600,17 +600,21 @@ async function main() {
     endpoint.frame(2, request(2, 'set_mode', { mode: { mode: 'bad mode!' } }));
     assert.equal(endpoint.last(2).error, 'invalid_request');
 
-    // Start with policy routingMode='global' -> startup sync overrides stale mode once Connected.
+    // Start forwards policy to driver.start instead of fire-and-forget setMode on Connected.
+    let startedPolicy;
+    const origStart = driver.start.bind(driver);
+    driver.start = async (ref, token, policy) => { startedPolicy = policy; return origStart(ref, token, policy); };
     endpoint.frame(1, request(4, 'start', { start: { op: OP, profileRef: REF, policy: { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' } } }));
     await sleep(15);
-    assert.deepEqual(setModeCalls, ['global']);
+    assert.deepEqual(setModeCalls, []);
+    assert.deepEqual(startedPolicy, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
     assert.equal(typeof netCallback, 'function');
 
     endpoint.frame(1, request(5, 'get_mode'));
     await sleep(15);
     const getModeReply = endpoint.sent.find(item => item.response.id === 5);
     assert.ok(getModeReply && getModeReply.response.ok);
-    assert.equal(getModeReply.response.modeState.current, 'global');
+    assert.equal(getModeReply.response.modeState.current, 'rule');
 
     endpoint.frame(1, request(6, 'set_mode', { mode: { mode: 'direct' } }));
     await sleep(15);
@@ -635,17 +639,29 @@ async function main() {
     assert.ok(netStopped >= 1); // rejects: network monitor not stopped on session end
   }
   {
-    // Connected hooks sync globalSelectorTag selection to override stale cache.db.
+    // Start forwards globalOutbound policy to driver.start and blocks concurrent set_mode/select while reloading.
     const endpoint = new FakeEndpoint();
-    const driver = driverFixture();
+    let reloadGate = null;
+    const startedPolicies = [];
+    const baseDriver = driverFixture();
+    const driver = {
+      ...baseDriver,
+      async start(ref, token, policy) { startedPolicies.push(policy); return baseDriver.start(ref, token, policy); },
+      async reload() { if (reloadGate) await reloadGate.promise; }
+    };
     const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
     const exit = { calls: 0, async end() { this.calls++; } };
     const selectCalls = [];
+    const modeCalls = [];
     const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
         nodes: {
           listGroups: async () => ({ groups: [], total: 0 }),
           selectNode: async (g, n) => { selectCalls.push([g, n]); },
           probe: async () => ({ results: [] })
+        },
+        mode: {
+          getMode: async () => ({ current: 'rule', modes: ['rule', 'global', 'direct'] }),
+          setMode: async mode => { modeCalls.push(mode); }
         },
         globalSelectorTag: () => '__pp_global__'
       });
@@ -654,9 +670,26 @@ async function main() {
       start: { op: OP, profileRef: REF, policy: { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' } }
     }));
     await sleep(20);
-    assert.deepEqual(selectCalls, [['__pp_global__', 'backup']]);
+    assert.deepEqual(selectCalls, []);
+    assert.deepEqual(startedPolicies, [{ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' }]);
+
+    reloadGate = deferred();
+    const OP_RELOAD = '33333333-3333-4333-8333-333333333333';
+    endpoint.frame(1, request(3, 'reload', { reload: { op: OP_RELOAD, profileRef: 'prof-2:r1' } }));
+    await tick();
+    endpoint.frame(1, request(4, 'set_mode', { mode: { mode: 'direct' } }));
+    endpoint.frame(1, request(5, 'select', { select: { groupId: '__pp_global__', nodeId: 'backup' } }));
+    await tick();
+    assert.equal(endpoint.sent.find(item => item.response.id === 4).response.error, 'busy');
+    assert.equal(endpoint.sent.find(item => item.response.id === 5).response.error, 'busy');
+    assert.deepEqual(modeCalls, []);
+    assert.deepEqual(selectCalls, []);
+    reloadGate.resolve();
+    await sleep(15);
+    assert.equal(endpoint.sent.find(item => item.response.id === 3).response.ok, true);
+
     endpoint.autoClose = false;
-    endpoint.frame(1, request(3, 'stop'));
+    endpoint.frame(1, request(6, 'stop'));
     driver.released.resolve();
     await sleep(40);
   }

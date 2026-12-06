@@ -184,6 +184,65 @@ async function main() {
     assert.equal(c.snapshot().error, 'start_failed');
     assert.deepEqual(events, ['start', 'stop', 'drain', 'close']);
   }
+  {
+    // applyPolicy failure during start runs reverse cleanup and never publishes Connected;
+    // applyPolicy failure after core.reload() is destructive.
+    const states = [];
+    const events = [];
+    let failApply = true;
+    const planA = {
+      ipv4: { address: '172.19.0.1', prefixLength: 30 },
+      ipv6: { address: 'fdfe:dcba:9876::1', prefixLength: 126 },
+      routes: [{ address: '0.0.0.0', prefixLength: 0 }, { address: '::', prefixLength: 0 }],
+      dnsServers: ['172.19.0.2'],
+      mtu: 1500,
+      apps: { mode: 'all', bundles: [] }
+    };
+    const policy = { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'node-1' };
+    const resources = {
+      plan: planA,
+      globalSelectorTag: '__pp_global__',
+      tunnel: { async open() { events.push('open'); return 12; }, async protect() {}, async close() { events.push('close'); } },
+      core: {
+        async start() { events.push('start'); },
+        async stop() { events.push('stop'); },
+        async drainCallbacks() { events.push('drain'); },
+        async reload() { events.push('core_reload'); },
+        async applyPolicy(p, tag) {
+          events.push(`apply:${p.routingMode}:${tag}:${p.globalOutbound}`);
+          if (failApply) throw new Error('mode_not_found');
+        }
+      }
+    };
+    const driver = new ResourceSessionDriver({
+      async prepare() { return resources; },
+      async prepareReload() { return { plan: planA, config: '{}', workDir: '/w', globalSelectorTag: '__pp_global__' }; }
+    });
+    const c = new SessionCoordinator(driver);
+    c.setObserver(s => states.push(s.state));
+    c.start('op-fail-policy', 'p1', policy);
+    await tick();
+    assert(!states.includes('Connected'));
+    assert.equal(c.snapshot().state, 'Idle');
+    assert.equal(c.snapshot().error, 'start_failed');
+    assert.deepEqual(events, ['open', 'start', 'apply:global:__pp_global__:node-1', 'stop', 'drain', 'close']);
+
+    events.length = 0;
+    failApply = false;
+    c.start('op-ok-policy', 'p1', policy);
+    await tick();
+    assert.equal(c.snapshot().state, 'Connected');
+    assert.deepEqual(events, ['open', 'start', 'apply:global:__pp_global__:node-1']);
+
+    events.length = 0;
+    failApply = true;
+    await assert.rejects(c.reload('op-reload-policy-fail', 'p2', policy),
+      err => err instanceof ReloadError && err.nonDestructive === false && err.code === 'mode_not_found');
+    await tick();
+    assert.equal(c.snapshot().state, 'Idle');
+    assert.equal(c.snapshot().error, 'start_failed');
+    assert.deepEqual(events, ['core_reload', 'apply:global:__pp_global__:node-1', 'stop', 'drain', 'close']);
+  }
   console.log('PASS: resource acquisition, protection admission/drain, stale callbacks, ordered cleanup/retry');
 }
 const watchdog = setTimeout(() => { console.error('FAIL: resource tests did not settle'); process.exit(1); }, 5000);

@@ -80,6 +80,13 @@ class StageCore implements CoreResource {
     }
     return this.inner.reload(tunFd, config, workDir, cancellation);
   }
+
+  applyPolicy(policy: SessionPolicy, globalSelectorTag: string, cancellation?: Cancellation): Promise<void> {
+    if (typeof this.inner.applyPolicy !== 'function') {
+      return Promise.resolve();
+    }
+    return this.inner.applyPolicy(policy, globalSelectorTag, cancellation);
+  }
 }
 
 /** The production SessionPreparation: read the referenced revision, derive the plan and core
@@ -125,7 +132,8 @@ export class ProfilePreparation implements SessionPreparation {
       return {
         tunnel: new StageTunnel(this.tunnels(derived.plan), record),
         core: new StageCore(new NativeCoreResource(this.binding, derived.config, workDir), record),
-        plan: derived.plan
+        plan: derived.plan,
+        globalSelectorTag: derived.globalSelectorTag
       };
     } catch (error) {
       if (!cancellation.cancelled) {

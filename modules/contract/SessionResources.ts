@@ -31,12 +31,15 @@ export interface CoreResource {
   drainCallbacks(): Promise<void>;
   /** Optional in-session atomic core reload on the same borrowed TUN fd. */
   reload?(tunFd: number, config: string, workDir: string, cancellation: Cancellation): Promise<void>;
+  /** Optional policy application (mode + global selector) before Connected or reload completion. */
+  applyPolicy?(policy: SessionPolicy, globalSelectorTag: string, cancellation?: Cancellation): Promise<void>;
 }
 
 export interface PreparedSession {
   tunnel: TunnelResource;
   core: CoreResource;
   plan?: TunnelPlan;
+  globalSelectorTag?: string;
 }
 
 export interface PreparedReload {

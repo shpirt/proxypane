@@ -118,8 +118,8 @@ export class ExtensionHost {
   private settledWaiters: (() => void)[] = [];
   private ending: Promise<void> | undefined;
   private stopRequested: boolean = false;
+  private reloading: boolean = false;
   private probeInFlight: boolean = false;
-  private startPolicy: SessionPolicy | undefined;
   private connectedHooksArmed: boolean = false;
   private networkResetTimer: number | undefined;
   private networkResetInFlight: boolean = false;
@@ -380,6 +380,10 @@ export class ExtensionHost {
     if (nodes === undefined) {
       return;
     }
+    if (this.reloading) {
+      this.send(client, this.reply(id, false, 'busy'));
+      return;
+    }
     try {
       await nodes.selectNode(args.groupId, args.nodeId);
       const response = this.reply(id, true);
@@ -452,6 +456,10 @@ export class ExtensionHost {
   private async handleSetMode(client: number, id: number, args: SetModeArgs): Promise<void> {
     const modeCtrl = this.checkModeControlReady(client, id);
     if (modeCtrl === undefined) {
+      return;
+    }
+    if (this.reloading) {
+      this.send(client, this.reply(id, false, 'busy'));
       return;
     }
     try {
@@ -536,9 +544,6 @@ export class ExtensionHost {
         this.ports.setLocalDns(initialDns).catch(() => {});
       }
       this.session.start(op, profileRef, policy);
-      if (this.startPolicy === undefined) {
-        this.startPolicy = policy;
-      }
       response = this.reply(id, true);
     } catch (error) {
       // One session per process: another op is refused, including after a clean stop.
@@ -574,21 +579,9 @@ export class ExtensionHost {
       const currentDns = this.ports.network.snapshotDns();
       await this.ports.setLocalDns(currentDns).catch(() => {});
     }
+    this.reloading = true;
     try {
-      const sessionSnap = await this.session.reload(op, profileRef, policy);
-      this.startPolicy = policy;
-      if (sessionSnap.state === 'Connected') {
-        if (this.ports.mode !== undefined && policy !== undefined) {
-          this.ports.mode.setMode(policy.routingMode).catch(() => {});
-        }
-        if (this.ports.nodes !== undefined && this.ports.globalSelectorTag !== undefined &&
-          policy !== undefined && policy.globalOutbound.length > 0) {
-          const globalTag = this.ports.globalSelectorTag();
-          if (globalTag.length > 0) {
-            this.ports.nodes.selectNode(globalTag, policy.globalOutbound).catch(() => {});
-          }
-        }
-      }
+      await this.session.reload(op, profileRef, policy);
       const response = this.reply(id, true);
       response.snapshot = this.snapshot();
       this.send(client, response);
@@ -596,6 +589,8 @@ export class ExtensionHost {
       const response = this.reply(id, false, this.errorCodeFrom(error, 'reload_failed'));
       response.snapshot = this.snapshot();
       this.send(client, response);
+    } finally {
+      this.reloading = false;
     }
     this.scheduleStateEvent();
   }
@@ -638,16 +633,6 @@ export class ExtensionHost {
       }
       if (!this.connectedHooksArmed) {
         this.connectedHooksArmed = true;
-        if (this.ports.mode !== undefined && this.startPolicy !== undefined) {
-          this.ports.mode.setMode(this.startPolicy.routingMode).catch(() => {});
-        }
-        if (this.ports.nodes !== undefined && this.ports.globalSelectorTag !== undefined &&
-          this.startPolicy !== undefined && this.startPolicy.globalOutbound.length > 0) {
-          const globalTag = this.ports.globalSelectorTag();
-          if (globalTag.length > 0) {
-            this.ports.nodes.selectNode(globalTag, this.startPolicy.globalOutbound).catch(() => {});
-          }
-        }
         if (this.ports.network !== undefined) {
           this.ports.network.start(
             (): void => {

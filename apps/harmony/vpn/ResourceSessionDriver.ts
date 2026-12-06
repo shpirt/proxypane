@@ -82,6 +82,10 @@ export class ResourceSessionDriver implements SessionDriver {
       this.checkCancellation(cancellation);
       await resources.core.start(fd, cancellation, new AttemptProtector(this, attempt));
       this.checkCancellation(cancellation);
+      if (policy !== undefined && typeof resources.core.applyPolicy === 'function') {
+        await resources.core.applyPolicy(policy, resources.globalSelectorTag ?? '', cancellation);
+        this.checkCancellation(cancellation);
+      }
     } finally {
       this.acquiring = false;
     }
@@ -136,6 +140,21 @@ export class ResourceSessionDriver implements SessionDriver {
           NON_DESTRUCTIVE_CORE_RELOAD_CODES.has(code));
       }
       this.checkCancellation(cancellation);
+      if (policy !== undefined && typeof attempt.resources.core.applyPolicy === 'function') {
+        try {
+          await attempt.resources.core.applyPolicy(policy, prepared.globalSelectorTag ?? '', cancellation);
+        } catch (error) {
+          if (cancellation.cancelled || (error instanceof Error && error.message === 'cancelled')) {
+            throw error as Error;
+          }
+          if (error instanceof ReloadError) {
+            throw error;
+          }
+          const code = extractErrorCode(error);
+          throw new ReloadError(code.length > 0 ? code : 'policy_apply_failed', false);
+        }
+        this.checkCancellation(cancellation);
+      }
       const prepAny = this.preparation as { commitGlobalSelectorTag?: (tag: string) => void };
       if (typeof prepAny.commitGlobalSelectorTag === 'function' && prepared.globalSelectorTag !== undefined) {
         prepAny.commitGlobalSelectorTag(prepared.globalSelectorTag);
