@@ -5,9 +5,12 @@ import { ProfileRoutingCapabilities } from './RoutingPolicy';
 import { describeUserError, formatProbeDelay } from './UiFormat';
 import { executeOnlineNodeSelection, OnlineSelectionIdentity } from './UiSessionController';
 
+export type RuntimeGroupsState = 'idle' | 'loading' | 'loaded' | 'error';
+
 export interface UiNodesState {
   nodeGroups: NodeGroup[];
   offlineNodeGroups: NodeGroup[];
+  runtimeGroupsState: RuntimeGroupsState;
   memberTypeMap: Record<string, string>;
   nodeDelayMap: Record<string, string>;
   nodeLatencyMap: Record<string, StructuredLatency>;
@@ -62,6 +65,7 @@ export class UiNodesController {
   private readonly ports: UiNodesPorts;
   private nodeGroups: NodeGroup[] = [];
   private offlineNodeGroups: NodeGroup[] = [];
+  private runtimeGroupsState: RuntimeGroupsState = 'idle';
   private memberTypeMap: Record<string, string> = {};
   private nodeDelayMap: Record<string, string> = {};
   private nodeLatencyMap: Record<string, StructuredLatency> = {};
@@ -79,6 +83,7 @@ export class UiNodesController {
     return {
       nodeGroups: this.nodeGroups,
       offlineNodeGroups: this.offlineNodeGroups,
+      runtimeGroupsState: this.runtimeGroupsState,
       memberTypeMap: this.memberTypeMap,
       nodeDelayMap: this.nodeDelayMap,
       nodeLatencyMap: this.nodeLatencyMap,
@@ -152,6 +157,7 @@ export class UiNodesController {
   clearRuntime(): void {
     this.nodesOpGen++;
     this.nodeGroups = [];
+    this.runtimeGroupsState = 'idle';
     this.nodeDelayMap = {};
     this.nodeLatencyMap = {};
     this.probingGroupId = '';
@@ -225,25 +231,35 @@ export class UiNodesController {
       return;
     }
     const gen = ++this.nodesOpGen;
+    this.runtimeGroupsState = 'loading';
+    this.emit();
     const collected: NodeGroup[] = [];
     const activeRouting = this.ports.getActiveRouting();
     const internalGlobalTag = activeRouting?.globalSelectorInternal ?
       (activeRouting?.globalSelectorTag ?? '') : '';
-    let offset = 0;
-    for (let pageIdx = 0; pageIdx < 16; pageIdx++) {
-      const page = await this.ports.client.listGroups(offset, 16);
-      if (gen !== this.nodesOpGen || !this.ports.isSessionConnected()) {
-        return;
-      }
-      page.groups.forEach((group: NodeGroup): void => {
-        if (internalGlobalTag.length === 0 || group.id !== internalGlobalTag) {
-          collected.push(group);
+    try {
+      let offset = 0;
+      for (let pageIdx = 0; pageIdx < 16; pageIdx++) {
+        const page = await this.ports.client.listGroups(offset, 16);
+        if (gen !== this.nodesOpGen || !this.ports.isSessionConnected()) {
+          return;
         }
-      });
-      if (!page.hasMore || page.nextOffset <= offset) {
-        break;
+        page.groups.forEach((group: NodeGroup): void => {
+          if (internalGlobalTag.length === 0 || group.id !== internalGlobalTag) {
+            collected.push(group);
+          }
+        });
+        if (!page.hasMore || page.nextOffset <= offset) {
+          break;
+        }
+        offset = page.nextOffset;
       }
-      offset = page.nextOffset;
+    } catch (error) {
+      if (gen === this.nodesOpGen && this.ports.isSessionConnected()) {
+        this.runtimeGroupsState = 'error';
+        this.emit();
+      }
+      throw error as Error;
     }
     const nextMap = copyDelayMap(this.nodeDelayMap);
     const nextLatMap = copyLatencyMap(this.nodeLatencyMap);
@@ -258,6 +274,7 @@ export class UiNodesController {
     this.nodeDelayMap = nextMap;
     this.nodeLatencyMap = nextLatMap;
     this.nodeGroups = collected;
+    this.runtimeGroupsState = 'loaded';
     this.syncDefaultExpandedGroups(collected);
     this.emit();
     this.ports.onLog(`nodes: loaded ${collected.length} group(s)`);
@@ -376,6 +393,11 @@ export class UiNodesController {
       this.ports.onToast(persistedOk ? '已预选节点，连接后生效' : '已预选节点，但偏好保存失败，下次不保留');
       return;
     }
+    const runtimeGroup = this.nodeGroups.find((g: NodeGroup): boolean => g.id === groupId);
+    if (runtimeGroup === undefined || !runtimeGroup.selectable ||
+      !runtimeGroup.members.some((m: GroupMember): boolean => m.id === nodeId)) {
+      return;
+    }
     const captured: OnlineSelectionIdentity = {
       profileId: this.ports.getRunningProfileId(),
       operationId: this.ports.getOperationId()
@@ -409,6 +431,10 @@ export class UiNodesController {
     if (!isControlEnabled(this.ports.coreDescriptor, 'probe') || !this.ports.isSessionConnected()) {
       return;
     }
+    const runtimeGroup = this.nodeGroups.find((g: NodeGroup): boolean => g.id === group.id);
+    if (runtimeGroup === undefined) {
+      return;
+    }
     const url = probeUrl.trim();
     if (!validProbeUrl(url)) {
       this.ports.onToast('测速 URL 必须为有效的 https:// 地址（不含凭据）');
@@ -416,8 +442,8 @@ export class UiNodesController {
     }
     const nodeIds: string[] = [];
     const preLatMap = copyLatencyMap(this.nodeLatencyMap);
-    for (let i = 0; i < group.members.length; i++) {
-      const m = group.members[i];
+    for (let i = 0; i < runtimeGroup.members.length; i++) {
+      const m = runtimeGroup.members[i];
       if (m.type === 'block' || m.type === 'dns') {
         preLatMap[m.id] = { status: 'unsupported', delayMs: null, errorCode: 'unsupported_outbound' };
       } else {
@@ -431,7 +457,7 @@ export class UiNodesController {
       return;
     }
     const gen = ++this.nodesOpGen;
-    this.probingGroupId = group.id;
+    this.probingGroupId = runtimeGroup.id;
     this.emit();
     try {
       const summary: BatchProbeSummary = await runBatchedProbe({

@@ -578,6 +578,70 @@ async function main() {
     assert.equal(h.nodesCtrl.snapshot().nodeDelayMap['hk-01'], '42 ms');
   }
 
+  // 12. R29: runtimeGroupsState tracks idle/loading/loaded/error and online selectNode/probeGroup ignore non-runtime groups.
+  {
+    const h = setupHarness();
+    const states = [];
+    const origNodes = new contract.UiNodesController({
+      coreDescriptor: makeDescriptor(),
+      client: h.client,
+      isSessionConnected: () => h.session.isSessionConnected(),
+      getSelectedProfileId: () => h.session.getSelectedProfileId(),
+      getRunningProfileId: () => h.session.getRunningProfileId(),
+      getRunningProfileRef: () => h.session.getRunningProfileRef(),
+      getOperationId: () => h.session.getOperationId(),
+      getEpoch: () => h.session.getEpoch(),
+      getSelectedRouting: () => h.session.getSelectedRouting(),
+      getActiveRouting: () => h.session.activeProfileRouting(),
+      getSavedNodeSelections: () => ({}),
+      persistNodeSelection: async () => true,
+      onGlobalOutboundSelected: () => {},
+      onStateChange: (s) => { states.push(s.runtimeGroupsState); },
+      onToast: (msg) => { h.toasts.push(msg); },
+      onLog: (msg) => { h.logs.push(msg); }
+    });
+
+    assert.equal(origNodes.snapshot().runtimeGroupsState, 'idle');
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    const offlineOnlyGroup = {
+      id: 'OfflineGroup',
+      type: 'selector',
+      selectable: true,
+      selected: 'off-1',
+      members: [{ id: 'off-1', type: 'vless', delayMs: null }]
+    };
+    origNodes.projectOfflineGroups([offlineOnlyGroup], makeRouting(), {});
+
+    // Connect VPN, but keep runtime nodeGroups empty (or different from offlineOnlyGroup).
+    await h.session.connectVpn();
+    h.client.listGroups = async () => { throw new Error('rpc_failed'); };
+    await assert.rejects(origNodes.loadGroups(), /rpc_failed/);
+    assert.ok(states.includes('loading'));
+    assert.equal(origNodes.snapshot().runtimeGroupsState, 'error');
+    assert.equal(origNodes.snapshot().nodeGroups.length, 0);
+
+    // Online selectNode / probeGroup against offlineOnlyGroup must be ignored when not in runtime nodeGroups.
+    const selectCallsBefore = h.calls.filter((c) => c[0] === 'selectNode').length;
+    const probeCallsBefore = h.calls.filter((c) => c[0] === 'probeNodes').length;
+    await origNodes.selectNode('OfflineGroup', 'off-1');
+    await origNodes.probeGroup(offlineOnlyGroup, 'https://www.gstatic.com/generate_204');
+    assert.equal(h.calls.filter((c) => c[0] === 'selectNode').length, selectCallsBefore);
+    assert.equal(h.calls.filter((c) => c[0] === 'probeNodes').length, probeCallsBefore);
+
+    // Successful loadGroups sets 'loading' -> 'loaded', and clearRuntime sets 'idle'.
+    h.client.listGroups = async () => h.client.groupsPages[0];
+    await origNodes.loadGroups();
+    assert.equal(origNodes.snapshot().runtimeGroupsState, 'loaded');
+    assert.equal(origNodes.snapshot().nodeGroups.length, 1);
+
+    // Online selectNode for a member not in runtime nodeGroups is also ignored.
+    await origNodes.selectNode('Proxy', 'missing-node');
+    assert.equal(h.calls.filter((c) => c[0] === 'selectNode').length, selectCallsBefore);
+
+    origNodes.clearRuntime();
+    assert.equal(origNodes.snapshot().runtimeGroupsState, 'idle');
+  }
+
   console.log('PASS: ui_controllers full-chain tests (session + nodes)');
 }
 

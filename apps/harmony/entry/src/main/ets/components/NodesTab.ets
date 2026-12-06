@@ -15,6 +15,7 @@ export struct NodesTab {
   @Prop profilesCount: number = 0;
   @Prop groups: NodeGroup[] = [];
   @Prop isConnected: boolean = false;
+  @Prop runtimeGroupsState: 'idle' | 'loading' | 'loaded' | 'error' = 'idle';
   @Prop groupsEnabled: boolean = true;
   @Prop nodeSelectionEnabled: boolean = true;
   @Prop probeEnabled: boolean = true;
@@ -36,6 +37,16 @@ export struct NodesTab {
   onToggleAllGroups: () => void = (): void => {};
   onSelectNode: (groupId: string, nodeId: string) => void = (): void => {};
   onProbeGroup: (group: NodeGroup) => void = (): void => {};
+  onReloadGroups: () => void = (): void => {};
+
+  private groupMembersFingerprint(group: NodeGroup): string {
+    const parts: string[] = [group.selectable ? '1' : '0'];
+    for (let i = 0; i < group.members.length; i++) {
+      const m = group.members[i];
+      parts.push(`${m.id}:${m.type}`);
+    }
+    return parts.join(',');
+  }
 
   private isGroupExpanded(groupId: string): boolean {
     return this.expandedGroupIds.indexOf(groupId) >= 0;
@@ -410,42 +421,127 @@ export struct NodesTab {
         .padding({ left: 16, right: 16, bottom: 24 })
         .justifyContent(FlexAlign.Center)
       } else if (this.groups.length === 0) {
-        Column() {
-          Column({ space: 10 }) {
-            Column() {
-              SymbolGlyph($r('sys.symbol.worldclock'))
-                .fontSize(24)
-                .fontColor([ThemeColors.textMuted])
+        if (this.isConnected && this.runtimeGroupsState === 'loading') {
+          Column() {
+            Column({ space: 12 }) {
+              LoadingProgress()
+                .width(32)
+                .height(32)
+                .color(ThemeColors.accentText)
+
+              Text('正在加载节点列表…')
+                .fontSize(17)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(ThemeColors.textPrimary)
+
+              Text('正在从运行中的 VPN 服务同步当前策略组与节点状态')
+                .fontSize(ThemeFont.body)
+                .fontColor(ThemeColors.textSecondary)
+                .textAlign(TextAlign.Center)
+                .lineHeight(20)
             }
-            .width(48)
-            .height(48)
-            .borderRadius(ThemeRadius.pill)
-            .backgroundColor(ThemeColors.bgSub)
-            .justifyContent(FlexAlign.Center)
+            .id('nodes-loading-card')
+            .width('100%')
+            .padding({ top: 36, bottom: 36, left: 22, right: 22 })
+            .backgroundColor(ThemeColors.bgCard)
+            .borderRadius(ThemeRadius.card)
             .alignItems(HorizontalAlign.Center)
-            .margin({ bottom: 4 })
-
-            Text('当前配置未定义策略组')
-              .fontSize(17)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(ThemeColors.textPrimary)
-
-            Text('该配置将直接按内置出口运行，无需手动切换节点')
-              .fontSize(ThemeFont.body)
-              .fontColor(ThemeColors.textSecondary)
-              .textAlign(TextAlign.Center)
-              .lineHeight(20)
           }
+          .layoutWeight(1)
           .width('100%')
-          .padding({ top: 36, bottom: 36, left: 22, right: 22 })
-          .backgroundColor(ThemeColors.bgCard)
-          .borderRadius(ThemeRadius.card)
-          .alignItems(HorizontalAlign.Center)
+          .padding({ left: 16, right: 16, bottom: 24 })
+          .justifyContent(FlexAlign.Center)
+        } else if (this.isConnected && this.runtimeGroupsState === 'error') {
+          Column() {
+            Column({ space: 10 }) {
+              Column() {
+                SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                  .fontSize(24)
+                  .fontColor([ThemeColors.statusError])
+              }
+              .width(48)
+              .height(48)
+              .borderRadius(ThemeRadius.pill)
+              .backgroundColor(ThemeColors.alertRedBg)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+              .margin({ bottom: 4 })
+
+              Text('节点列表加载失败')
+                .fontSize(17)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(ThemeColors.textPrimary)
+
+              Text('无法从运行中的 VPN 服务读取策略组，请点击下方按钮重试')
+                .fontSize(ThemeFont.body)
+                .fontColor(ThemeColors.textSecondary)
+                .textAlign(TextAlign.Center)
+                .lineHeight(20)
+                .margin({ bottom: 8 })
+
+              Button('重新加载')
+                .id('nodes-reload-btn')
+                .height(ThemeSpacing.touchMinHeight)
+                .padding({ left: 24, right: 24 })
+                .borderRadius(ThemeRadius.pill)
+                .fontSize(ThemeFont.button)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeColors.onAccent)
+                .backgroundColor(ThemeColors.accentFill)
+                .enabled(!this.nodesBusy)
+                .onClick((): void => {
+                  this.onReloadGroups();
+                })
+            }
+            .id('nodes-error-card')
+            .width('100%')
+            .padding({ top: 36, bottom: 36, left: 22, right: 22 })
+            .backgroundColor(ThemeColors.bgCard)
+            .borderRadius(ThemeRadius.card)
+            .alignItems(HorizontalAlign.Center)
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 24 })
+          .justifyContent(FlexAlign.Center)
+        } else {
+          Column() {
+            Column({ space: 10 }) {
+              Column() {
+                SymbolGlyph($r('sys.symbol.worldclock'))
+                  .fontSize(24)
+                  .fontColor([ThemeColors.textMuted])
+              }
+              .width(48)
+              .height(48)
+              .borderRadius(ThemeRadius.pill)
+              .backgroundColor(ThemeColors.bgSub)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+              .margin({ bottom: 4 })
+
+              Text('当前配置未定义策略组')
+                .fontSize(17)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(ThemeColors.textPrimary)
+
+              Text('该配置将直接按内置出口运行，无需手动切换节点')
+                .fontSize(ThemeFont.body)
+                .fontColor(ThemeColors.textSecondary)
+                .textAlign(TextAlign.Center)
+                .lineHeight(20)
+            }
+            .width('100%')
+            .padding({ top: 36, bottom: 36, left: 22, right: 22 })
+            .backgroundColor(ThemeColors.bgCard)
+            .borderRadius(ThemeRadius.card)
+            .alignItems(HorizontalAlign.Center)
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 24 })
+          .justifyContent(FlexAlign.Center)
         }
-        .layoutWeight(1)
-        .width('100%')
-        .padding({ left: 16, right: 16, bottom: 24 })
-        .justifyContent(FlexAlign.Center)
       } else {
         if (this.searchOpen) {
           Row({ space: 8 }) {
@@ -633,9 +729,10 @@ export struct NodesTab {
                         (pair: MemberPair): string => {
                           const lLat = this.latencyLabel(this.memberLatency(pair.left));
                           const rId = pair.right !== undefined ? pair.right.id : '';
+                          const rType = pair.right !== undefined ? pair.right.type : '';
                           const rLat = pair.right !== undefined ?
                             this.latencyLabel(this.memberLatency(pair.right)) : '';
-                          return `${pair.left.id}:${group.selected === pair.left.id}:${lLat}|${rId}:${group.selected === rId}:${rLat}`;
+                          return `${pair.left.id}:${pair.left.type}:${group.selected === pair.left.id}:${lLat}|${rId}:${rType}:${group.selected === rId}:${rLat}`;
                         })
                     }
                     .width('100%')
@@ -656,7 +753,7 @@ export struct NodesTab {
                           this.buildNodeRow(group, gIdx, member, mIdx)
                         },
                         (member: GroupMember): string =>
-                          `${group.id}:${member.id}:${group.selected === member.id}:${this.latencyLabel(this.memberLatency(member))}`)
+                          `${group.id}:${member.id}:${member.type}:${group.selected === member.id}:${this.latencyLabel(this.memberLatency(member))}`)
                     }
                     .width('100%')
                   }
@@ -667,7 +764,7 @@ export struct NodesTab {
               .borderRadius(ThemeRadius.card)
             }
           }, (group: NodeGroup): string =>
-            `${group.id}:${group.selected}:${group.members.length}:${this.isGroupExpanded(group.id)}:${this.nodeLayout}:${this.nodeSortMode}:${this.searchQuery}:${this.probingGroupId}:${this.isConnected}:${this.nodesBusy}`)
+            `${group.id}:${group.selected}:${this.groupMembersFingerprint(group)}:${this.isGroupExpanded(group.id)}:${this.nodeLayout}:${this.nodeSortMode}:${this.searchQuery}:${this.probingGroupId}:${this.isConnected}:${this.nodesBusy}`)
         }
         .layoutWeight(1)
         .width('100%')

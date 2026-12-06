@@ -152,6 +152,7 @@ struct Index {
   @State logBusy: boolean = false;
   @State nodeGroups: NodeGroup[] = [];
   @State offlineNodeGroups: NodeGroup[] = [];
+  @State runtimeGroupsState: 'idle' | 'loading' | 'loaded' | 'error' = 'idle';
   @State memberTypeMap: Record<string, string> = {};
   @State nodesBusy: boolean = false;
   @State nodesProbeBusy: boolean = false;
@@ -272,6 +273,7 @@ struct Index {
   private syncNodesState(s: UiNodesState): void {
     this.nodeGroups = s.nodeGroups;
     this.offlineNodeGroups = s.offlineNodeGroups;
+    this.runtimeGroupsState = s.runtimeGroupsState;
     this.memberTypeMap = s.memberTypeMap;
     this.nodeDelayMap = s.nodeDelayMap;
     this.nodeLatencyMap = s.nodeLatencyMap;
@@ -893,8 +895,7 @@ struct Index {
   }
 
   private activeRuleNodeName(): string {
-    const groups = this.isSessionConnected() && this.nodeGroups.length > 0 ?
-      this.nodeGroups : this.offlineNodeGroups;
+    const groups = this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups;
     if (groups.length === 0) {
       return '';
     }
@@ -1384,9 +1385,9 @@ struct Index {
         TabContent() {
           NodesTab({
             profilesCount: this.profiles.length,
-            groups: this.isSessionConnected() && this.nodeGroups.length > 0 ?
-              this.nodeGroups : this.offlineNodeGroups,
+            groups: this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups,
             isConnected: this.isSessionConnected(),
+            runtimeGroupsState: this.runtimeGroupsState,
             groupsEnabled: isControlEnabled(this.coreDescriptor, 'groups'),
             nodeSelectionEnabled: isControlEnabled(this.coreDescriptor, 'nodeSelection'),
             probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
@@ -1410,9 +1411,11 @@ struct Index {
               this.nodesCtrl?.toggleGroupExpanded(groupId);
             },
             onToggleAllGroups: (): void => {
-              const currentGroups = this.isSessionConnected() && this.nodeGroups.length > 0 ?
-                this.nodeGroups : this.offlineNodeGroups;
+              const currentGroups = this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups;
               this.nodesCtrl?.toggleAllGroupsExpanded(currentGroups);
+            },
+            onReloadGroups: (): void => {
+              this.nodesCtrl?.runLoadGroups();
             },
             onSelectNode: (groupId: string, nodeId: string): void => {
               this.nodesCtrl?.runSelectNode(groupId, nodeId);
