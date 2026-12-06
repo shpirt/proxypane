@@ -93,6 +93,8 @@ export interface HostPorts {
 export type HostLog = (message: string) => void;
 
 const MAX_CLIENTS_TRACKED = 16;
+const MAX_CLIENT_ASYNC_IN_FLIGHT = 4;
+const MAX_ASYNC_IN_FLIGHT = 8;
 const DEFAULT_TRAFFIC_INTERVAL_MS = 1000;
 
 function emptyLogs(): LogPage {
@@ -115,6 +117,8 @@ export class ExtensionHost {
   private subscribers: Map<number, SubscribeArgs> = new Map<number, SubscribeArgs>();
   private idleTimer: number | undefined;
   private inFlight: number = 0;
+  private clientInFlight: Map<number, number> = new Map<number, number>();
+  private asyncInFlight: number = 0;
   private settledWaiters: (() => void)[] = [];
   private ending: Promise<void> | undefined;
   private stopRequested: boolean = false;
@@ -124,6 +128,13 @@ export class ExtensionHost {
   private networkResetTimer: number | undefined;
   private networkResetInFlight: boolean = false;
   private networkResetPending: boolean = false;
+  private desiredPaused: boolean | undefined = undefined;
+  private appliedPaused: boolean | undefined = undefined;
+  private screenOpInFlight: boolean = false;
+  private desiredDnsServers: string[] | undefined = undefined;
+  private appliedDnsKey: string | undefined = undefined;
+  private dnsOpInFlight: boolean = false;
+  private dnsFlushPromise: Promise<void> | undefined = undefined;
 
   private eventSeq: number = 1;
   private lastBroadcastKey: string = '';
@@ -214,6 +225,7 @@ export class ExtensionHost {
     } else if (kind === 'closed') {
       this.clients.delete(client);
       this.subscribers.delete(client);
+      this.clientInFlight.delete(client);
       this.syncTrafficTimer();
       this.notifySettled();
     } else {
@@ -233,6 +245,7 @@ export class ExtensionHost {
     if (!this.endpoint.send(client, JSON.stringify(payload))) {
       this.clients.delete(client);
       this.subscribers.delete(client);
+      this.clientInFlight.delete(client);
       this.syncTrafficTimer();
       this.notifySettled();
     }
@@ -279,7 +292,9 @@ export class ExtensionHost {
     } else if (request.m === 'start' && request.start !== undefined) {
       this.send(client, this.start(request.id, request.start.op, request.start.profileRef, request.start.policy));
     } else if (request.m === 'reload' && request.reload !== undefined) {
-      this.track(this.handleReload(client, request.id, request.reload.op, request.reload.profileRef, request.reload.policy));
+      const reload = request.reload;
+      this.trackAsync(client, request.id, () =>
+        this.handleReload(client, request.id, reload.op, reload.profileRef, reload.policy));
     } else if (request.m === 'stop') {
       this.track(this.stop(client, request.id));
     } else if (request.m === 'subscribe' && request.subscribe !== undefined) {
@@ -289,15 +304,19 @@ export class ExtensionHost {
     } else if (request.m === 'logs' && request.logs !== undefined) {
       this.pullLogs(client, request.id, request.logs.afterSeq, request.logs.limit);
     } else if (request.m === 'groups' && request.groups !== undefined) {
-      this.track(this.handleGroups(client, request.id, request.groups));
+      const groups = request.groups;
+      this.trackAsync(client, request.id, () => this.handleGroups(client, request.id, groups));
     } else if (request.m === 'select' && request.select !== undefined) {
-      this.track(this.handleSelectNode(client, request.id, request.select));
+      const select = request.select;
+      this.trackAsync(client, request.id, () => this.handleSelectNode(client, request.id, select));
     } else if (request.m === 'probe' && request.probe !== undefined) {
-      this.track(this.handleProbe(client, request.id, request.probe));
+      const probe = request.probe;
+      this.trackAsync(client, request.id, () => this.handleProbe(client, request.id, probe));
     } else if (request.m === 'get_mode') {
-      this.track(this.handleGetMode(client, request.id));
+      this.trackAsync(client, request.id, () => this.handleGetMode(client, request.id));
     } else if (request.m === 'set_mode' && request.mode !== undefined) {
-      this.track(this.handleSetMode(client, request.id, request.mode));
+      const mode = request.mode;
+      this.trackAsync(client, request.id, () => this.handleSetMode(client, request.id, mode));
     }
   }
 
@@ -534,12 +553,89 @@ export class ExtensionHost {
     }
   }
 
+  private requestScreenState(paused: boolean): void {
+    if (this.isEnding() || this.session === undefined || this.session.snapshot().state !== 'Connected') {
+      return;
+    }
+    this.desiredPaused = paused;
+    void this.flushScreenState();
+  }
+
+  private async flushScreenState(): Promise<void> {
+    if (this.screenOpInFlight) {
+      return;
+    }
+    this.screenOpInFlight = true;
+    try {
+      while (!this.isEnding() && this.session?.snapshot().state === 'Connected' &&
+        this.desiredPaused !== undefined && this.desiredPaused !== this.appliedPaused) {
+        const target = this.desiredPaused;
+        const fn = target ? this.ports.pauseCore : this.ports.wakeCore;
+        if (fn === undefined) {
+          this.appliedPaused = target;
+          continue;
+        }
+        try {
+          await fn();
+          this.appliedPaused = target;
+        } catch (_error) {
+          break;
+        }
+      }
+    } finally {
+      this.screenOpInFlight = false;
+    }
+  }
+
+  private requestLocalDns(servers: string[]): Promise<void> {
+    if (this.ports.setLocalDns === undefined || this.isEnding()) {
+      return Promise.resolve();
+    }
+    this.desiredDnsServers = servers.slice();
+    if (this.dnsFlushPromise === undefined) {
+      this.dnsFlushPromise = this.flushLocalDns().finally(() => {
+        this.dnsFlushPromise = undefined;
+      });
+    }
+    return this.dnsFlushPromise;
+  }
+
+  private async flushLocalDns(): Promise<void> {
+    if (this.dnsOpInFlight) {
+      return;
+    }
+    this.dnsOpInFlight = true;
+    try {
+      while (!this.isEnding() && this.ports.setLocalDns !== undefined && this.desiredDnsServers !== undefined) {
+        const target = this.desiredDnsServers.slice();
+        const key = target.join(',');
+        if (key === this.appliedDnsKey) {
+          break;
+        }
+        try {
+          await this.ports.setLocalDns(target);
+          this.appliedDnsKey = key;
+          this.log(`local dns updated count=${target.length}`);
+        } catch (_error) {
+          this.log('local dns update failed');
+          break;
+        }
+      }
+    } finally {
+      this.dnsOpInFlight = false;
+    }
+  }
+
   private stopNetworkMonitor(): void {
     if (this.networkResetTimer !== undefined) {
       clearTimeout(this.networkResetTimer);
       this.networkResetTimer = undefined;
     }
     this.networkResetPending = false;
+    this.desiredPaused = undefined;
+    this.appliedPaused = undefined;
+    this.desiredDnsServers = undefined;
+    this.appliedDnsKey = undefined;
     this.ports.network?.stop();
     this.ports.screen?.stop();
   }
@@ -565,7 +661,7 @@ export class ExtensionHost {
       }
       if (this.ports.setLocalDns !== undefined && this.ports.network?.snapshotDns !== undefined) {
         const initialDns = this.ports.network.snapshotDns();
-        this.ports.setLocalDns(initialDns).catch(() => {});
+        void this.requestLocalDns(initialDns);
       }
       this.session.start(op, profileRef, policy);
       response = this.reply(id, true);
@@ -601,7 +697,7 @@ export class ExtensionHost {
     }
     if (this.ports.setLocalDns !== undefined && this.ports.network?.snapshotDns !== undefined) {
       const currentDns = this.ports.network.snapshotDns();
-      await this.ports.setLocalDns(currentDns).catch(() => {});
+      await this.requestLocalDns(currentDns);
     }
     this.reloading = true;
     try {
@@ -663,15 +759,7 @@ export class ExtensionHost {
               this.scheduleNetworkReset();
             },
             (servers: string[]): void => {
-              if (this.ports.setLocalDns !== undefined) {
-                this.ports.setLocalDns(servers)
-                  .then((): void => {
-                    this.log(`local dns updated count=${servers.length}`);
-                  })
-                  .catch((): void => {
-                    this.log('local dns update failed');
-                  });
-              }
+              void this.requestLocalDns(servers);
               this.scheduleNetworkReset();
             }
           );
@@ -679,16 +767,10 @@ export class ExtensionHost {
         if (this.ports.screen !== undefined) {
           this.ports.screen.start(
             (): void => {
-              if (!this.isEnding() && this.session?.snapshot().state === 'Connected' &&
-                this.ports.pauseCore !== undefined) {
-                this.ports.pauseCore().catch(() => {});
-              }
+              this.requestScreenState(true);
             },
             (): void => {
-              if (!this.isEnding() && this.session?.snapshot().state === 'Connected' &&
-                this.ports.wakeCore !== undefined) {
-                this.ports.wakeCore().catch(() => {});
-              }
+              this.requestScreenState(false);
             }
           );
         }
@@ -856,6 +938,27 @@ export class ExtensionHost {
       targets.forEach((client: number) => this.send(client, event));
     }
     this.scheduleNextTrafficTick();
+  }
+
+  private trackAsync(client: number, id: number, work: () => Promise<void>): void {
+    const perClient = this.clientInFlight.get(client) ?? 0;
+    if (perClient >= MAX_CLIENT_ASYNC_IN_FLIGHT || this.asyncInFlight >= MAX_ASYNC_IN_FLIGHT) {
+      this.send(client, this.reply(id, false, 'busy'));
+      return;
+    }
+    this.clientInFlight.set(client, perClient + 1);
+    this.asyncInFlight++;
+    this.track(work().finally(() => {
+      this.asyncInFlight--;
+      const current = this.clientInFlight.get(client);
+      if (current !== undefined) {
+        if (current <= 1) {
+          this.clientInFlight.delete(client);
+        } else {
+          this.clientInFlight.set(client, current - 1);
+        }
+      }
+    }));
   }
 
   private track(work: Promise<void>): void {

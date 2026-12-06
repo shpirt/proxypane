@@ -861,6 +861,138 @@ async function main() {
     driver.released.resolve();
     await sleep(40);
   }
+  {
+    // Per-client async cap returns 'busy' when saturated while 'stop' still succeeds immediately.
+    const endpoint = new FakeEndpoint();
+    const driver = driverFixture();
+    const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
+    const exit = { calls: 0, async end() { this.calls++; } };
+    const pendingGroups = [];
+    const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
+      nodes: {
+        listGroups: () => new Promise(resolve => { pendingGroups.push(() => resolve({ groups: [], total: 0 })); }),
+        selectNode: async () => {},
+        probe: async () => ({ results: [] })
+      }
+    });
+    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: 'prof-1:r1' } }));
+    await sleep(10);
+
+    for (let id = 10; id < 14; id++) {
+      endpoint.frame(1, request(id, 'groups', { groups: { offset: 0, limit: 10 } }));
+    }
+    assert.equal(pendingGroups.length, 4);
+
+    endpoint.frame(1, request(14, 'groups', { groups: { offset: 0, limit: 10 } }));
+    assert.equal(pendingGroups.length, 4);
+    const busyResp = endpoint.sent.find(item => item.response && item.response.id === 14).response;
+    assert.equal(busyResp.ok, false);
+    assert.equal(busyResp.error, 'busy');
+
+    endpoint.frame(1, request(15, 'stop'));
+    driver.released.resolve();
+    await sleep(10);
+    const stopResp = endpoint.sent.find(item => item.response && item.response.id === 15).response;
+    assert.equal(stopResp.ok, true);
+
+    while (pendingGroups.length > 0) pendingGroups.shift()();
+    await sleep(40);
+    assert.equal(exit.calls, 1);
+  }
+  {
+    // Serialized screen pause/wake and local DNS latest-wins + retry-on-failure.
+    const endpoint = new FakeEndpoint();
+    const driver = driverFixture();
+    const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
+    const exit = { calls: 0, async end() { this.calls++; } };
+
+    let screenOffCb = null;
+    let screenOnCb = null;
+    let dnsCb = null;
+    const screenEvents = [];
+    let pauseDeferred = null;
+    const dnsCalls = [];
+    let dnsBehavior = 'resolve'; // 'deferred' | 'reject' | 'resolve'
+    let dnsDeferred = null;
+
+    const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
+      network: {
+        start: (_onNet, onDns) => { dnsCb = onDns; },
+        stop: () => {},
+        snapshotDns: () => ['1.1.1.1']
+      },
+      screen: {
+        start: (onOff, onOn) => { screenOffCb = onOff; screenOnCb = onOn; },
+        stop: () => {}
+      },
+      pauseCore: () => {
+        screenEvents.push('pause:start');
+        return new Promise(resolve => {
+          pauseDeferred = () => { screenEvents.push('pause:end'); resolve(); };
+        });
+      },
+      wakeCore: async () => {
+        screenEvents.push('wake');
+      },
+      setLocalDns: (servers) => {
+        dnsCalls.push(servers.slice());
+        if (dnsBehavior === 'deferred') {
+          return new Promise(resolve => { dnsDeferred = resolve; });
+        }
+        if (dnsBehavior === 'reject') {
+          return Promise.reject(new Error('dns_failed'));
+        }
+        return Promise.resolve();
+      }
+    });
+
+    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    dnsBehavior = 'deferred';
+    endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: 'prof-1:r1' } }));
+    await sleep(10);
+
+    // 1. Slow old setLocalDns does not overwrite newer list; newer list runs after old settles.
+    assert.deepEqual(dnsCalls, [['1.1.1.1']]);
+    dnsCb(['8.8.8.8']);
+    dnsCb(['9.9.9.9']);
+    await sleep(5);
+    assert.equal(dnsCalls.length, 1);
+    dnsBehavior = 'resolve';
+    dnsDeferred();
+    await sleep(10);
+    assert.deepEqual(dnsCalls, [['1.1.1.1'], ['9.9.9.9']]);
+
+    // 2. Failed setLocalDns retries the same list on the next notification.
+    dnsBehavior = 'reject';
+    dnsCb(['4.2.2.1']);
+    await sleep(10);
+    assert.deepEqual(dnsCalls[2], ['4.2.2.1']);
+    dnsBehavior = 'resolve';
+    dnsCb(['4.2.2.1']);
+    await sleep(10);
+    assert.deepEqual(dnsCalls[3], ['4.2.2.1']);
+    // Already-applied list is deduplicated on repeat notification.
+    dnsCb(['4.2.2.1']);
+    await sleep(10);
+    assert.equal(dnsCalls.length, 4);
+
+    // 3. Slow pause followed by wake settles in order leaving wake final.
+    screenOffCb();
+    await sleep(5);
+    assert.deepEqual(screenEvents, ['pause:start']);
+    screenOnCb();
+    await sleep(5);
+    assert.deepEqual(screenEvents, ['pause:start']);
+    pauseDeferred();
+    await sleep(10);
+    assert.deepEqual(screenEvents, ['pause:start', 'pause:end', 'wake']);
+
+    endpoint.frame(1, request(3, 'stop'));
+    driver.released.resolve();
+    await sleep(40);
+    assert.equal(exit.calls, 1);
+  }
   console.log('PASS: Extension host protocol, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
 main().catch(require('../mutation_failure.cjs'));

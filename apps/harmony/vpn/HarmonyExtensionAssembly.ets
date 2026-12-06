@@ -197,10 +197,6 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
   const epoch = util.generateRandomUUID(true).toLowerCase();
   const endpoint = new NativeEndpoint(`${input.context.filesDir}/${CONTROL_SOCKET}`, input.control);
   const monitor = input.mode !== undefined ? new HarmonyNetworkMonitor() : undefined;
-  if (input.mode !== undefined && monitor !== undefined) {
-    const initialDns = monitor.snapshotDns();
-    input.mode.sessionSetLocalDns(JSON.stringify(initialDns)).catch(() => {});
-  }
   const sessions = new ProductionSessions(input);
   const host = new ExtensionHost(endpoint, sessions,
     new HarmonyExtensionExit(input.bundleName, input.abilityName),
