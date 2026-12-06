@@ -878,26 +878,6 @@ struct Index {
     return this.profiles.find((p: ProfileMeta): boolean => p.id === this.runningProfileId);
   }
 
-  private activeRuleNodeName(): string {
-    const groups = this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups;
-    if (groups.length === 0) {
-      return '';
-    }
-    const primary = groups.find((g: NodeGroup): boolean => g.selectable) ?? groups[0];
-    if (primary === undefined) {
-      return '';
-    }
-    return primary.selected.length > 0 ? primary.selected : (primary.members[0]?.id ?? '');
-  }
-
-  private activeRuleNodeDelay(): string {
-    const name = this.activeRuleNodeName();
-    if (name.length === 0) {
-      return '';
-    }
-    return this.nodeDelayMap[name] ?? '';
-  }
-
   private globalExitDelay(): string {
     if (this.globalOutbound.length === 0) {
       return '';
@@ -1319,8 +1299,7 @@ struct Index {
             directSupported: this.activeProfileRouting()?.directSupported ?? true,
             globalOutbound: this.globalOutbound,
             globalCandidatesCount: this.activeProfileRouting()?.globalCandidates.length ?? 0,
-            activeRuleNodeName: this.activeRuleNodeName(),
-            activeRuleNodeDelay: this.activeRuleNodeDelay(),
+            policyGroupsCount: (this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups).length,
             globalExitDelay: this.globalExitDelay(),
             canStart: this.canStartUi(),
             canCancel: this.canCancelUi(),
