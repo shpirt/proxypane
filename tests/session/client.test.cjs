@@ -261,6 +261,9 @@ async function main() {
   {
     let mode = 'timeout';
     let attempts = 0;
+    const statusesAfterStop = [];
+    let subscribeCallsAfterStop = 0;
+    let stopIssued = false;
     const client = new ControlSessionClient(() => new FakeTransport({
       onConnect() {
         attempts++;
@@ -268,6 +271,16 @@ async function main() {
       },
       onSend(tr, data) {
         const req = JSON.parse(data.trim());
+        if (req.m === 'subscribe') {
+          if (stopIssued) {
+            subscribeCallsAfterStop++;
+          } else {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
+              subscribed: req.subscribe, snapshot: snap('session', 'Connected')
+            })), 1);
+          }
+        }
         if (req.m === 'hello') {
           setTimeout(() => tr.emitText(encodeFrame({
             v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV, snapshot: snap('session', 'Connected')
@@ -275,15 +288,24 @@ async function main() {
         }
         // stop times out when mode === 'timeout'.
       }
-    }), {}, { requestTimeoutMs: 35, stopTimeoutMs: 45, reconnectMinMs: 20, reconnectMaxMs: 60 });
+    }), {
+      onStatus: (s) => { if (stopIssued) statusesAfterStop.push(s); }
+    }, { requestTimeoutMs: 35, stopTimeoutMs: 45, reconnectMinMs: 20, reconnectMaxMs: 60 });
 
     await client.attach('/tmp/sock', REV);
+    await client.subscribe({ state: true, traffic: false }).catch(() => {});
+    stopIssued = true;
     await assert.rejects(client.stop(), /stop timed out; state unknown/);
-    // The endpoint is still reachable. Once stop times out, it must not be probed by
-    // automatic recovery. Any reconnect timer from that timeout precedes this barrier.
-    await sleep(61); // beyond reconnectMaxMs (60)
-    assert.equal(attempts, 1, 'stop timeout must not reconnect without a new user action'); // rejects: client connectWithRetry ignores stopIntent
+    // Bounded stop-verification probes (max 4) run, never restore 'connected', never send 'subscribe',
+    // and stop probing once exhausted.
+    await sleep(220); // 20 + 40 + 60 + 60 = 180 ms for 4 bounded probes
+    const attemptsAfterCap = attempts;
+    assert.equal(attemptsAfterCap <= 5, true, 'stop-verify probes must stay within bounded cap');
+    assert.equal(statusesAfterStop.includes('connected'), false, 'stop timeout must never restore connected'); // rejects: client connectWithRetry ignores stopIntent
+    assert.equal(subscribeCallsAfterStop, 0, 'stop timeout must never send subscribe');
     assert.equal(client.connectionStatus, 'syncing');
+    await sleep(80);
+    assert.equal(attempts, attemptsAfterCap, 'stop-verify must not leak unbounded timers');
 
     // Now endpoint is gone -> an explicit stop can still probe and confirm service_ended.
     mode = 'gone';
@@ -439,12 +461,16 @@ async function main() {
     await client.stop();
     assert.equal(ended.length, 1);
 
-    // attach() hitting onClose during hello must not fire stale service_ended or leak a background reconnectTimer.
+    // attach() hitting onClose during hello enters syncing with bounded retries (max 3) and stops without leaking timers.
     await assert.rejects(client.attach('/tmp/sock', REV), /service_ending; state unknown/);
     assert.equal(ended.length, 1);
+    assert.equal(client.connectionStatus, 'syncing');
     const connectsAfterAttach = connects;
-    await sleep(60);
-    assert.equal(connects, connectsAfterAttach);
+    await sleep(180); // 25 + 50 + 60 = 135 ms for 3 bounded retries
+    assert.equal(connects, connectsAfterAttach + 3);
+    assert.equal(client.connectionStatus, 'syncing');
+    await sleep(100);
+    assert.equal(connects, connectsAfterAttach + 3);
 
     // connectWithRetry() hitting onClose during hello must not leak reconnectTimer after deadline.
     await assert.rejects(client.connectWithRetry('/tmp/sock', REV, 60), /no service:/);
@@ -825,6 +851,253 @@ async function main() {
     await client.verifyConnection();
     assert.equal(snapshotCount, 2);
     await client.close();
+  }
+
+  // 20. R08: snapshot reply adopts synchronously and same-op terminal/Stopping states cannot regress.
+  {
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend: (t, frame) => {
+        const req = JSON.parse(frame.trim());
+        if (req.m === 'hello') {
+          setTimeout(() => t.emitText(encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, rev: REV, epoch: EPOCH1,
+            snapshot: snap('session', 'Connected')
+          })), 1);
+        } else if (req.m === 'snapshot') {
+          const reply = encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
+            snapshot: snap('session', 'Connected')
+          });
+          const ev = encodeFrame({
+            v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 1,
+            snapshot: snap('ending', 'Idle')
+          });
+          // Even when event arrives before snapshot reply in same batch, terminal state is preserved.
+          setTimeout(() => t.emitText(ev + reply), 1);
+        }
+      }
+    }), {}, { requestTimeoutMs: 50, reconnectMinMs: 20, reconnectMaxMs: 60 });
+
+    await client.attach('/tmp/sock', REV);
+    const verified = await client.verifyConnection();
+    assert.equal(verified && verified.phase, 'ending');
+    assert.equal(verified && verified.session.state, 'Idle');
+    assert.equal(client.snapshot && client.snapshot.phase, 'ending');
+    await client.close();
+  }
+
+  // 20b. R08: same-op Stopping/Failed never regresses to Starting/Connected via subscribe/snapshot/event.
+  {
+    let step = 0;
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend: (t, frame) => {
+        const req = JSON.parse(frame.trim());
+        if (req.m === 'hello') {
+          setTimeout(() => t.emitText(encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, rev: REV, epoch: EPOCH1,
+            snapshot: snap('session', 'Stopping')
+          })), 1);
+        } else if (req.m === 'snapshot') {
+          step++;
+          const state = step === 1 ? 'Connected' : 'Failed';
+          setTimeout(() => t.emitText(encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
+            snapshot: snap('session', state)
+          })), 1);
+        } else if (req.m === 'subscribe') {
+          setTimeout(() => t.emitText(encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
+            subscribed: req.subscribe, snapshot: snap('session', 'Starting')
+          })), 1);
+        }
+      }
+    }), {}, { requestTimeoutMs: 50, reconnectMinMs: 20, reconnectMaxMs: 60 });
+
+    await client.attach('/tmp/sock', REV);
+    assert.equal(client.snapshot.session.state, 'Stopping');
+    // Stopping must not regress to Connected or Starting.
+    const s1 = await client.verifyConnection();
+    assert.equal(s1 && s1.session.state, 'Stopping');
+    await client.subscribe({ state: true, traffic: false });
+    assert.equal(client.snapshot.session.state, 'Stopping');
+    // Stopping can advance to Failed, and Failed must not regress to Connected via event.
+    const s2 = await client.verifyConnection();
+    assert.equal(s2 && s2.session.state, 'Failed');
+    await client.close();
+  }
+
+  // 21. R06: initial attach timeout enters syncing with bounded retries; verifyConnection() recovers or converges to service_ended.
+  {
+    let attempt = 0;
+    let mode = 'timeout';
+    const transports = [];
+    const client = new ControlSessionClient(() => {
+      attempt++;
+      const t = new FakeTransport({
+        onConnect() {
+          if (mode === 'gone') {
+            throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+          }
+        },
+        onSend(tr, data) {
+          const req = JSON.parse(data.trim());
+          if (req.m === 'hello' && mode === 'alive') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, rev: REV, epoch: EPOCH1,
+              snapshot: snap('session', 'Connected')
+            })), 1);
+          }
+        }
+      });
+      transports.push(t);
+      return t;
+    }, {}, { requestTimeoutMs: 25, reconnectMinMs: 15, reconnectMaxMs: 40 });
+
+    await assert.rejects(client.attach('/tmp/sock', REV), /hello timed out/);
+    assert.equal(client.connectionStatus, 'syncing');
+    const afterAttach = attempt;
+    await sleep(220); // 3 bounded retries: 15+25 + 30+25 + 40+25 = 160 ms
+    assert.equal(attempt, afterAttach + 3);
+    assert.equal(client.connectionStatus, 'syncing');
+    await sleep(70);
+    assert.equal(attempt, afterAttach + 3);
+
+    // Foreground verifyConnection() recovers when service responds again.
+    mode = 'alive';
+    const recovered = await client.verifyConnection();
+    assert.equal(client.connectionStatus, 'connected');
+    assert.equal(recovered && recovered.session.state, 'Connected');
+    await client.close();
+
+    // Second client: initial attach timeout -> exhausted syncing -> verifyConnection() converges to service_ended on ENOENT.
+    let mode2 = 'timeout';
+    const ended2 = [];
+    const client2 = new ControlSessionClient(() => new FakeTransport({
+      onConnect() {
+        if (mode2 === 'gone') {
+          throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        }
+      }
+    }), { onServiceEnded: (abnormal) => ended2.push(abnormal) }, { requestTimeoutMs: 20, reconnectMinMs: 15, reconnectMaxMs: 30 });
+    await assert.rejects(client2.attach('/tmp/sock', REV), /hello timed out/);
+    assert.equal(client2.connectionStatus, 'syncing');
+    mode2 = 'gone';
+    await client2.verifyConnection();
+    assert.equal(client2.connectionStatus, 'service_ended');
+    assert.equal(ended2.length, 1);
+    assert.equal(ended2[0], true);
+    await client2.close();
+  }
+
+  // 22. R09: bounded stop-verification converges automatically on terminal hello, and verifyConnection() probes under stopIntent.
+  {
+    // 22a. Automatic convergence when stop-verify sees ending/Idle.
+    let attempt = 0;
+    const ended = [];
+    const statuses = [];
+    let stopIssued = false;
+    let subscribesAfterStop = 0;
+    const client = new ControlSessionClient(() => {
+      const idx = attempt++;
+      return new FakeTransport({
+        onSend(tr, data) {
+          const req = JSON.parse(data.trim());
+          if (req.m === 'subscribe' && stopIssued) {
+            subscribesAfterStop++;
+          }
+          if (req.m === 'hello') {
+            const s = idx === 0 ? snap('session', 'Connected') :
+              idx === 1 ? snap('session', 'Stopping') : snap('ending', 'Idle');
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, rev: REV, epoch: EPOCH1, snapshot: s
+            })), 1);
+          }
+        }
+      });
+    }, {
+      onStatus: (s) => { if (stopIssued) statuses.push(s); },
+      onServiceEnded: (abnormal) => ended.push(abnormal)
+    }, { requestTimeoutMs: 30, stopTimeoutMs: 35, reconnectMinMs: 15, reconnectMaxMs: 40 });
+
+    await client.attach('/tmp/sock', REV);
+    stopIssued = true;
+    await assert.rejects(client.stop(), /stop timed out/);
+    await sleep(90);
+    assert.equal(client.connectionStatus, 'service_ended');
+    assert.deepEqual(ended, [false]);
+    assert.equal(statuses.includes('connected'), false);
+    assert.equal(subscribesAfterStop, 0);
+    await client.close();
+
+    // 22b. Exhausted stop-verify probes remain syncing; foreground verifyConnection() probes once and converges.
+    let mode = 'stopping';
+    const ended2 = [];
+    const statuses2 = [];
+    let stopIssued2 = false;
+    const client2 = new ControlSessionClient(() => new FakeTransport({
+      onConnect() {
+        if (mode === 'gone') {
+          throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        }
+      },
+      onSend(tr, data) {
+        const req = JSON.parse(data.trim());
+        if (req.m === 'hello') {
+          const s = !stopIssued2 ? snap('session', 'Connected') : snap('session', 'Stopping');
+          setTimeout(() => tr.emitText(encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, rev: REV, epoch: EPOCH1, snapshot: s
+          })), 1);
+        }
+      }
+    }), {
+      onStatus: (s) => { if (stopIssued2) statuses2.push(s); },
+      onServiceEnded: (abnormal) => ended2.push(abnormal)
+    }, { requestTimeoutMs: 25, stopTimeoutMs: 30, reconnectMinMs: 15, reconnectMaxMs: 30 });
+
+    await client2.attach('/tmp/sock', REV);
+    stopIssued2 = true;
+    await assert.rejects(client2.stop(), /stop timed out/);
+    await sleep(160); // exhaust 4 probes: 15 + 30 + 30 + 30 = 105 ms
+    assert.equal(client2.connectionStatus, 'syncing');
+    assert.equal(statuses2.includes('connected'), false);
+    assert.equal(ended2.length, 0);
+
+    // Foreground verifyConnection() under stopIntent probes once and converges when endpoint is gone.
+    mode = 'gone';
+    await client2.verifyConnection();
+    assert.equal(client2.connectionStatus, 'service_ended');
+    assert.deepEqual(ended2, [false]);
+    await client2.close();
+  }
+
+  // 23. R15: client.close() is irreversible; attach/connectWithRetry/stop/request reject with 'client closed'.
+  {
+    let factoryCalls = 0;
+    const client = new ControlSessionClient(() => {
+      factoryCalls++;
+      return new FakeTransport({
+        onSend(tr, data) {
+          const req = JSON.parse(data.trim());
+          if (req.m === 'hello') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, rev: REV, epoch: EPOCH1,
+              snapshot: snap('waiting', 'Idle')
+            })), 1);
+          }
+        }
+      });
+    }, {}, { requestTimeoutMs: 40, reconnectMinMs: 20, reconnectMaxMs: 60 });
+
+    await client.attach('/tmp/sock', REV);
+    assert.equal(factoryCalls, 1);
+    await client.close();
+
+    await assert.rejects(client.attach('/tmp/sock', REV), /client closed/);
+    await assert.rejects(client.connectWithRetry('/tmp/sock', REV, 50), /client closed/);
+    await assert.rejects(client.stop('/tmp/sock', REV), /client closed/);
+    await assert.rejects(client.start(OP, REF), /client closed/);
+    assert.equal(await client.verifyConnection(), undefined);
+    assert.equal(factoryCalls, 1);
   }
 
   console.log('PASS: ControlSessionClient framing, events, recovery, stop priority and limits');

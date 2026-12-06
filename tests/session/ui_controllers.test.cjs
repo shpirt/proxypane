@@ -350,6 +350,73 @@ async function main() {
     assert.equal(h.session.snapshot().runningProfileId, 'prof-c');
   }
 
+  // 7. R06: initial attach timeout keeps syncing with offline guard active, subscribes on delayed connect, and clears on service_ended.
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    h.client.attach = async (ep, rev) => {
+      h.calls.push(['attach', ep, rev]);
+      h.client.connectionStatus = 'syncing';
+      h.session.observeStatus('syncing', 'hello timed out');
+      throw new Error('hello timed out');
+    };
+    await assert.rejects(h.session.attachExisting(), /hello timed out/);
+    assert.equal(h.session.snapshot().connectionStatus, 'syncing');
+    assert.equal(h.session.hasExistingVpnSession(), true);
+    assert.equal(h.session.canStartUi(true, true), false);
+    assert.equal(h.session.canStopUi(), true);
+
+    // Delayed attach-retry transitions to connected -> coordinator automatically sends subscribe({ state: true, traffic: true }).
+    h.client.connected = true;
+    h.client.connectionStatus = 'connected';
+    h.session.observeStatus('connected');
+    await new Promise((r) => setTimeout(r, 10));
+    const subCalls = h.calls.filter((c) => c[0] === 'subscribe');
+    assert.equal(subCalls.length, 1);
+    assert.deepEqual(subCalls[0][1], { state: true, traffic: true });
+
+    // service_ended convergence clears offline guard.
+    h.client.connected = false;
+    h.client.connectionStatus = 'service_ended';
+    h.session.observeServiceEnded(true, undefined);
+    assert.equal(h.session.hasExistingVpnSession(), false);
+    assert.equal(h.session.canStartUi(true, true), true);
+  }
+
+  // 8. R15: dispose() guards in-flight connectVpn (never sends stop) and blocks post-dispose observers/actions.
+  {
+    let resolveExt;
+    const h = setupHarness({
+      startVpnExtension: async () => new Promise((r) => { resolveExt = r; })
+    });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    const connecting = h.session.connectVpn();
+    await new Promise((r) => setTimeout(r, 5));
+
+    // Page disposes while startVpnExtension is in flight (even if handleAuthResult or disconnect is attempted).
+    h.session.dispose();
+    resolveExt();
+    assert.equal(await connecting, false);
+    assert.equal(h.calls.filter((c) => c[0] === 'stop').length, 0);
+    assert.equal(h.calls.filter((c) => c[0] === 'connectWithRetry').length, 0);
+
+    const logsBefore = h.logs.length;
+    const callsBefore = h.calls.length;
+    h.session.observeStatus('connected');
+    h.session.observeSnapshot(makeSnapshot('session', 'Connected', 'op-x'));
+    h.session.observeTraffic({ rxBytes: '1', txBytes: '2', rxRateBps: '1', txRateBps: '2', uptimeMs: 1000, available: true });
+    h.session.observeServiceEnded(true, undefined);
+    h.session.handleAuthResult(1, true);
+    h.session.syncOnForeground();
+    h.session.runAttach();
+    h.session.runConnect();
+    h.session.runReconnect();
+    h.session.runDisconnect();
+    await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'hk-01' });
+    assert.equal(h.logs.length, logsBefore);
+    assert.equal(h.calls.length, callsBefore);
+  }
+
   console.log('PASS: ui_controllers full-chain tests (session + nodes)');
 }
 

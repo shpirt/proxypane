@@ -126,6 +126,9 @@ function isTerminalSnapshot(snapshot: ServiceSnapshot | undefined): boolean {
  * transport instance and backoff before re-subscribing.
  */
 export class ControlSessionClient {
+  private static readonly MAX_INITIAL_ATTACH_RETRIES = 3;
+  private static readonly MAX_STOP_VERIFY_RETRIES = 4;
+
   private readonly requestTimeoutMs: number;
   private readonly stopTimeoutMs: number;
   private readonly connectTimeoutMs: number;
@@ -151,9 +154,13 @@ export class ControlSessionClient {
   private stopIntent: boolean = false;
   private closed: boolean = false;
   private reconnectTimer: number | undefined = undefined;
+  private stopVerifyTimer: number | undefined = undefined;
+  private stopVerifyRemaining: number = 0;
+  private stopVerifyBackoffMs: number = 0;
   private retryTimer: number | undefined = undefined;
   private retryWake: (() => void) | undefined = undefined;
   private verifyInFlight: Promise<ServiceSnapshot | undefined> | undefined = undefined;
+  private remainingReconnectAttempts: number | undefined = undefined;
   private backoffMs: number;
 
   constructor(private readonly factory: ControlTransportFactory,
@@ -208,6 +215,21 @@ export class ControlSessionClient {
     if (snapshot === undefined) {
       return;
     }
+    const current = this.lastSnapshot;
+    if (current !== undefined && epochForSnapshot !== '' && this.lastSnapshotEpoch === epochForSnapshot &&
+      current.session.operationId !== '' && current.session.operationId === snapshot.session.operationId) {
+      const currentTerminal = current.phase === 'ending' ||
+        current.session.state === 'Idle' || current.session.state === 'Failed';
+      const nextTerminal = snapshot.phase === 'ending' ||
+        snapshot.session.state === 'Idle' || snapshot.session.state === 'Failed';
+      if (currentTerminal && !nextTerminal) {
+        return;
+      }
+      if ((current.session.state === 'Stopping' || current.session.state === 'Failed') &&
+        (snapshot.session.state === 'Starting' || snapshot.session.state === 'Connected')) {
+        return;
+      }
+    }
     this.lastSnapshot = snapshot;
     this.lastSnapshotEpoch = epochForSnapshot;
     if (this.observer.onSnapshot) {
@@ -219,6 +241,13 @@ export class ControlSessionClient {
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;
+    }
+  }
+
+  private clearStopVerifyTimer(): void {
+    if (this.stopVerifyTimer !== undefined) {
+      clearTimeout(this.stopVerifyTimer);
+      this.stopVerifyTimer = undefined;
     }
   }
 
@@ -249,20 +278,22 @@ export class ControlSessionClient {
   /** Attaches to an already-running Extension without starting one. Returns undefined if no
    * endpoint exists (service_ended). */
   async attach(path: string, revision: string): Promise<ServiceSnapshot | undefined> {
+    if (this.closed) {
+      throw new Error('client closed');
+    }
     const token = ++this.opToken;
     const wasSyncing = this.status === 'syncing';
-    this.closed = false;
     this.stopIntent = false;
     this.endpointPath = path;
     this.revision = revision;
     this.cancelRetrySleep();
     this.clearReconnectTimer();
+    this.clearStopVerifyTimer();
     if (this.connected) {
       const response = await this.request('snapshot');
       if (!response.ok || response.snapshot === undefined) {
         throw new Error(response.error ?? 'snapshot_failed');
       }
-      this.adoptSnapshot(response.snapshot);
       return this.lastSnapshot;
     }
     this.setStatus('connecting');
@@ -276,6 +307,7 @@ export class ControlSessionClient {
         throw new Error('attach aborted');
       }
       this.backoffMs = this.reconnectMinMs;
+      this.remainingReconnectAttempts = undefined;
       this.setStatus('connected');
       return hello.snapshot;
     } catch (error) {
@@ -283,25 +315,27 @@ export class ControlSessionClient {
         throw error as Error;
       }
       if (isEndpointGoneError(error as Object)) {
+        this.remainingReconnectAttempts = undefined;
         this.clearSessionIdentity();
         this.setStatus('service_ended', 'endpoint gone');
         return undefined;
       }
       const message = (error as Error)?.message ?? 'attach failed';
-      if (wasSyncing) {
-        this.setStatus('syncing', message);
-        this.scheduleReconnect();
-      } else {
-        this.setStatus('disconnected', message);
+      if (!wasSyncing) {
+        this.remainingReconnectAttempts = ControlSessionClient.MAX_INITIAL_ATTACH_RETRIES;
       }
+      this.setStatus('syncing', message);
+      this.scheduleReconnect();
       throw error as Error;
     }
   }
 
   /** Connects to a starting Extension, retrying until deadlineMs at >= reconnectMinMs. */
   async connectWithRetry(path: string, revision: string, deadlineMs: number): Promise<ServiceSnapshot> {
+    if (this.closed) {
+      throw new Error('client closed');
+    }
     const token = ++this.opToken;
-    this.closed = false;
     this.stopIntent = false;
     this.endpointPath = path;
     this.revision = revision;
@@ -309,6 +343,8 @@ export class ControlSessionClient {
     this.clearSessionIdentity();
     this.cancelRetrySleep();
     this.clearReconnectTimer();
+    this.clearStopVerifyTimer();
+    this.remainingReconnectAttempts = undefined;
     this.setStatus('connecting');
     const until = Date.now() + deadlineMs;
     let lastError = '';
@@ -343,7 +379,7 @@ export class ControlSessionClient {
    * does not leave the UI stuck in Connected or syncing. Deduplicates concurrent calls (e.g.
    * onPageShow + onForeground firing back-to-back). */
   verifyConnection(): Promise<ServiceSnapshot | undefined> {
-    if (this.closed || this.stopIntent) {
+    if (this.closed || (this.stopIntent && this.status !== 'syncing')) {
       return Promise.resolve(undefined);
     }
     if (this.verifyInFlight !== undefined) {
@@ -359,8 +395,15 @@ export class ControlSessionClient {
   }
 
   private async runVerifyConnection(): Promise<ServiceSnapshot | undefined> {
-    if (this.closed || this.stopIntent) {
+    if (this.closed || (this.stopIntent && this.status !== 'syncing')) {
       return undefined;
+    }
+    if (this.stopIntent && this.status === 'syncing') {
+      if (!this.handshaking && this.endpointPath !== '' && this.revision !== '') {
+        this.clearStopVerifyTimer();
+        return await this.probeStopTermination();
+      }
+      return this.lastSnapshot;
     }
     if (this.connected) {
       try {
@@ -368,7 +411,6 @@ export class ControlSessionClient {
         if (!response.ok || response.snapshot === undefined) {
           throw new Error(response.error ?? 'snapshot_failed');
         }
-        this.adoptSnapshot(response.snapshot);
         return this.lastSnapshot;
       } catch (_error) {
         if (!this.closed && !this.stopIntent && this.endpointPath !== '' && this.revision !== '') {
@@ -482,6 +524,9 @@ export class ControlSessionClient {
   /** Sends stop; if disconnected, reconnects only to an existing endpoint (never starts Extension).
    * If endpoint is gone, confirms service_ended. If stop times out, leaves state unknown ('syncing'). */
   async stop(path?: string, revision?: string): Promise<StopResult> {
+    if (this.closed) {
+      throw new Error('client closed');
+    }
     if (path !== undefined && path.length > 0) {
       this.endpointPath = path;
     }
@@ -493,8 +538,11 @@ export class ControlSessionClient {
     this.desiredSubscription = undefined;
     this.cancelRetrySleep();
     this.clearReconnectTimer();
+    this.clearStopVerifyTimer();
+    this.remainingReconnectAttempts = undefined;
     if (!this.connected) {
       if (this.endpointPath === '' || this.revision === '') {
+        this.stopIntent = false;
         this.clearSessionIdentity();
         this.setStatus('service_ended', 'no endpoint');
         return { ended: true, snapshot: this.lastSnapshot };
@@ -511,6 +559,7 @@ export class ControlSessionClient {
           throw error as Error;
         }
         if (isEndpointGoneError(error as Object)) {
+          this.stopIntent = false;
           this.clearSessionIdentity();
           this.setStatus('service_ended', 'endpoint gone');
           if (this.observer.onServiceEnded) {
@@ -519,6 +568,7 @@ export class ControlSessionClient {
           return { ended: true, snapshot: this.lastSnapshot };
         }
         this.setStatus('syncing', 'stop reconnect failed');
+        this.startStopVerify();
         throw error as Error;
       }
     }
@@ -527,6 +577,8 @@ export class ControlSessionClient {
       throw new Error(response.error ?? 'stop_refused');
     }
     if (response.snapshot !== undefined && isTerminalSnapshot(response.snapshot)) {
+      this.stopIntent = false;
+      this.clearStopVerifyTimer();
       await this.dropTransport('stop terminal');
       this.clearSessionIdentity();
       this.setStatus('service_ended', 'stopped');
@@ -542,8 +594,10 @@ export class ControlSessionClient {
     this.opToken++;
     this.closed = true;
     this.desiredSubscription = undefined;
+    this.remainingReconnectAttempts = undefined;
     this.cancelRetrySleep();
     this.clearReconnectTimer();
+    this.clearStopVerifyTimer();
     await this.dropTransport('closed by client');
     this.setStatus('disconnected', 'closed');
   }
@@ -624,6 +678,9 @@ export class ControlSessionClient {
   private request(method: ControlMethod, revision?: string, start?: StartArgs,
     subscribe?: SubscribeArgs, logs?: LogsArgs, groups?: GroupsArgs,
     select?: SelectNodeArgs, probe?: ProbeArgs, mode?: SetModeArgs, reload?: StartArgs): Promise<ControlResponse> {
+    if (this.closed) {
+      return Promise.reject(new Error('client closed'));
+    }
     const transport = this.transport;
     if (transport === undefined) {
       return Promise.reject(new Error('not connected'));
@@ -687,7 +744,7 @@ export class ControlSessionClient {
               (current.session.state === 'Connected' && ack.session.state === 'Starting'));
           if (!staleAdmission) { this.adoptSnapshot(ack); }
         } else if (method === 'subscribe' || method === 'unsubscribe' || method === 'select' || method === 'stop' ||
-          method === 'reload') {
+          method === 'reload' || method === 'snapshot') {
           this.adoptSnapshot(response.snapshot);
         }
       };
@@ -758,6 +815,8 @@ export class ControlSessionClient {
       return;
     }
     if (this.isCurrentSessionTerminal()) {
+      this.stopIntent = false;
+      this.clearStopVerifyTimer();
       this.clearSessionIdentity();
       this.setStatus('service_ended', reason);
       if (this.observer.onServiceEnded) {
@@ -766,14 +825,97 @@ export class ControlSessionClient {
       return;
     }
     this.setStatus('syncing', reason);
-    if (!this.closed && !this.stopIntent && this.endpointPath !== '' && this.revision !== '') {
-      this.scheduleReconnect();
+    if (!this.closed && this.endpointPath !== '' && this.revision !== '') {
+      if (this.stopIntent) {
+        this.startStopVerify();
+      } else {
+        this.scheduleReconnect();
+      }
+    }
+  }
+
+  private startStopVerify(): void {
+    if (this.closed || !this.stopIntent || this.endpointPath === '' || this.revision === '') {
+      return;
+    }
+    this.stopVerifyRemaining = ControlSessionClient.MAX_STOP_VERIFY_RETRIES;
+    this.stopVerifyBackoffMs = this.reconnectMinMs;
+    this.scheduleStopVerify();
+  }
+
+  private scheduleStopVerify(): void {
+    if (this.stopVerifyTimer !== undefined || this.closed || !this.stopIntent || this.stopVerifyRemaining <= 0) {
+      return;
+    }
+    this.stopVerifyRemaining -= 1;
+    const delay = this.stopVerifyBackoffMs;
+    this.stopVerifyBackoffMs = Math.min(this.reconnectMaxMs, this.stopVerifyBackoffMs * 2);
+    this.stopVerifyTimer = setTimeout(() => {
+      this.stopVerifyTimer = undefined;
+      this.probeStopTermination().catch(() => {});
+    }, delay);
+  }
+
+  private async probeStopTermination(): Promise<ServiceSnapshot | undefined> {
+    if (this.closed || !this.stopIntent || this.transport !== undefined || this.handshaking ||
+      this.endpointPath === '' || this.revision === '') {
+      return this.lastSnapshot;
+    }
+    const token = this.opToken;
+    try {
+      const hello = await this.connectOnce(this.endpointPath, this.revision);
+      if (token !== this.opToken || this.closed || !this.stopIntent) {
+        if (this.closed || !this.stopIntent) {
+          await this.dropTransport('stop verify aborted');
+        }
+        return this.lastSnapshot;
+      }
+      await this.dropTransport('stop verify probe');
+      const snap = hello.snapshot;
+      if (snap !== undefined && (snap.phase === 'ending' || snap.session.state === 'Idle' ||
+        snap.session.state === 'Failed')) {
+        this.stopIntent = false;
+        this.clearStopVerifyTimer();
+        this.clearSessionIdentity();
+        this.setStatus('service_ended', 'stopped');
+        if (this.observer.onServiceEnded) {
+          this.observer.onServiceEnded(false, this.lastSnapshot);
+        }
+        return this.lastSnapshot;
+      }
+      this.setStatus('syncing', 'stop still pending');
+      this.scheduleStopVerify();
+      return this.lastSnapshot;
+    } catch (error) {
+      if (this.closed || !this.stopIntent || token !== this.opToken) {
+        return this.lastSnapshot;
+      }
+      await this.dropTransport('stop verify failed');
+      if (isEndpointGoneError(error as Object)) {
+        this.stopIntent = false;
+        this.clearStopVerifyTimer();
+        this.clearSessionIdentity();
+        this.setStatus('service_ended', 'endpoint gone');
+        if (this.observer.onServiceEnded) {
+          this.observer.onServiceEnded(false, this.lastSnapshot);
+        }
+        return this.lastSnapshot;
+      }
+      this.setStatus('syncing', (error as Error)?.message ?? 'stop verify failed');
+      this.scheduleStopVerify();
+      return this.lastSnapshot;
     }
   }
 
   private scheduleReconnect(): void {
     if (this.reconnectTimer !== undefined || this.closed || this.stopIntent) {
       return;
+    }
+    if (this.remainingReconnectAttempts !== undefined) {
+      if (this.remainingReconnectAttempts <= 0) {
+        return;
+      }
+      this.remainingReconnectAttempts -= 1;
     }
     const delay = this.backoffMs;
     this.backoffMs = Math.min(this.reconnectMaxMs, this.backoffMs * 2);
@@ -799,6 +941,7 @@ export class ControlSessionClient {
       }
       if (isTerminalSnapshot(this.lastSnapshot)) {
         await this.dropTransport('service terminal');
+        this.remainingReconnectAttempts = undefined;
         this.clearSessionIdentity();
         this.setStatus('service_ended', 'service ended');
         if (this.observer.onServiceEnded) {
@@ -817,6 +960,7 @@ export class ControlSessionClient {
         return;
       }
       this.backoffMs = this.reconnectMinMs;
+      this.remainingReconnectAttempts = undefined;
       this.setStatus('connected');
     } catch (error) {
       if (this.closed || this.stopIntent || token !== this.opToken) {
@@ -824,6 +968,7 @@ export class ControlSessionClient {
       }
       if (this.isCurrentSessionTerminal()) {
         await this.dropTransport('service terminal');
+        this.remainingReconnectAttempts = undefined;
         this.clearSessionIdentity();
         this.setStatus('service_ended', 'service ended');
         if (this.observer.onServiceEnded) {
@@ -832,6 +977,7 @@ export class ControlSessionClient {
         return;
       }
       if (isEndpointGoneError(error as Object)) {
+        this.remainingReconnectAttempts = undefined;
         this.clearSessionIdentity();
         this.setStatus('service_ended', 'endpoint gone');
         if (this.observer.onServiceEnded) {
