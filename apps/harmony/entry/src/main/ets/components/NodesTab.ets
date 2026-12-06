@@ -265,18 +265,17 @@ struct NodeGroupCard {
     const rows: MemberChunkRow[] = [];
     for (let i = 0; i < members.length; i += columns) {
       const cells: MemberCell[] = [];
-      const keyParts: string[] = [];
       for (let c = 0; c < columns && i + c < members.length; c++) {
         const m = members[i + c];
         cells.push({ member: m, idx: i + c });
-        keyParts.push(`${m.id}:${i + c}`);
       }
       const padIndexes: number[] = [];
       for (let p = cells.length; p < columns; p++) {
         padIndexes.push(p);
       }
       rows.push({
-        key: `${columns}:${keyParts.join('|')}:${padIndexes.length}`,
+        // The nested ForEach captures cells, so refresh rows when member metadata changes.
+        key: `${columns}:${JSON.stringify(cells)}:${padIndexes.length}`,
         cells: cells,
         padIndexes: padIndexes
       });
@@ -465,7 +464,7 @@ struct NodeGroupCard {
                       }
                     })
                   },
-                  (member: GroupMember): string => member.id)
+                  (member: GroupMember): string => JSON.stringify(member))
               }
               .width('100%')
             }
@@ -894,8 +893,9 @@ export struct NodesTab {
         List({ space: ThemeSpacing.cardGap }) {
           ForEach(this.groups, (group: NodeGroup, gIdx: number): void => {
             ListItem() {
+              // Read the state array so a reused card receives the latest selection.
               NodeGroupCard({
-                group: group,
+                group: this.groups[gIdx],
                 groupIndex: gIdx,
                 expanded: this.isGroupExpanded(group.id),
                 widthBp: this.widthBp,
@@ -919,7 +919,7 @@ export struct NodesTab {
                 }
               })
             }
-          }, (group: NodeGroup): string => group.id)
+          }, (group: NodeGroup, gIdx: number): string => `${gIdx}:${group.id}`)
         }
         .layoutWeight(1)
         .width('100%')
