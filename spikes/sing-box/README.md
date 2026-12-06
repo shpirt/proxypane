@@ -85,14 +85,14 @@ devecocli run --device '<TEST_DEVICE>' --skip-build --module entry
 
 ## 会话包装（受控数据路径）
 
-[`box_session.go.fixture`](box_session.go.fixture) 导出 `PpBoxSetCallbacks`、`PpBoxStart`、`PpBoxClose`、`PpBoxMetric`、`PpBoxListGroups`、`PpBoxSelectNode`、`PpBoxProbe`，直接以 `box.New → Start → Close` 运行并实现内部 `adapter.PlatformInterface`（TUN 副本、connect 前的平台保护回调、hilog 日志），并在 `pp-box-2` 中通过 `box.Outbound()` 与 `common/urltest` 提供运行时策略组列表、选节点与受保护 socket 测速（不开放监听端口）。它是实验包装，不是正式 CoreAdapter。 其资源归属逻辑由 `native/cores/sing-box/session_owner.go.fixture` 提供；`pp-box-2` 在干净空闲时幂等关闭，New/Start/Close 清理结果不明或关闭前在途操作未响应取消时持续拒绝关闭成功与进程内重启，具体限制和证据见 [M2-002](../../docs/tasks/M2-002-session-coordinator.md)。当前产物由 [`build_box.py`](build_box.py) 从固定提交重建 OHOS Go 工具链并构建，tags 为 `with_clash_api,with_gvisor,with_utls`（`with_clash_api` 为 `PlatformLogWriter` 所必需；`with_utls` 为 REALITY/uTLS 出站所必需；`with_gvisor` 当前仅保留作对照，gVisor 默认端点在平台 TUN 上不可用）。依赖由 `go.sum` 与公共校验库校验。ldflags 含 `-buildid=`，使产物不随工作目录变化。
+[`box_session.go.fixture`](box_session.go.fixture) 导出 `PpBoxSetCallbacks`、`PpBoxStart`、`PpBoxClose`、`PpBoxMetric`、`PpBoxListGroups`、`PpBoxSelectNode`、`PpBoxProbe` 等符号，直接以 `box.New → Start → Close` 运行并实现内部 `adapter.PlatformInterface`（TUN 副本、connect 前的平台保护回调、hilog 日志）。它是实验与内核适配包装，当前正式激活的 ABI（`pp-box-5`）与固定产物 SHA-256 以 [config/cores.json](../../config/cores.json) 为单一事实来源。其资源归属逻辑由 `native/cores/sing-box/session_owner.go.fixture` 提供；具体限制和证据见 [M2-002](../../docs/tasks/M2-002-session-coordinator.md)。当前产物由 [`build_box.py`](build_box.py) 从固定提交重建 OHOS Go 工具链并构建，tags 为 `with_clash_api,with_gvisor,with_utls`（`with_clash_api` 为 `PlatformLogWriter` 所必需；`with_utls` 为 REALITY/uTLS 出站所必需；`with_gvisor` 当前仅保留作对照，gVisor 默认端点在平台 TUN 上不可用）。依赖由 `go.sum` 与公共校验库校验。ldflags 含 `-buildid=`，使产物不随工作目录变化。
 
 ```sh
 python3 spikes/sing-box/build_box.py \
   --go-source <OHOS_GO_CLONE> --box-source <SING_BOX_CLONE> \
   --native-sdk <NATIVE_SDK_ROOT> --bootstrap-root <HOST_GO_GOROOT> \
   --work-dir <NEW_BUILD_DIRECTORY> \
-  --expect-sha256 d128cca5ea5e857085bb165fa169cae1f67cb9362f64a37502fbec7421e8c66b
+  --expect-sha256 <PINNED_ARTIFACT_SHA256>
 ```
 
 工作目录须为不存在的新目录且不在输入树内；脚本只读取两个 clone 的固定 Git 对象，需联网下载 `go.sum` 锁定的模块。结果与一致性范围见[可复现构建证据](../../docs/evidence/2026-10-08-repro-build.md)。产物由 [Native 探针](../harmony-vpn/README.md) 的 `singbox` 模式打包；结果见 [direct 数据路径证据](../../docs/evidence/2026-09-29-singbox-direct.md)。

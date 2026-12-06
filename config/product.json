@@ -2,13 +2,13 @@
   "schemaVersion": 1,
   "projectId": "proxypane",
   "displayName": "ProxyPane",
-  "stage": "m2-baseline",
+  "stage": "m3-open-source-prep",
   "audience": "public",
   "platform": "HarmonyOS",
   "minimumOsVersion": "7.0",
   "minimumVersionPolicy": "capability-driven",
   "platformBaselineStatus": "m1-go-conditional",
-  "initialDeviceTypes": ["phone"],
+  "initialDeviceTypes": ["phone", "tablet"],
   "preferredArchitecture": "arm64-v8a",
   "coreSelection": "build-time",
   "supportedCoreFamilies": ["sing-box"],
@@ -25,5 +25,5 @@
   "minimumApiVersion": 26,
   "compileSdkVersion": "26.0.0",
   "observedLocalEtsSdkVersion": "26.0.0.105",
-  "toolchainStatus": "reproducible-temporary-upstream"
+  "toolchainStatus": "reproducible-official-ohos-go"
 }

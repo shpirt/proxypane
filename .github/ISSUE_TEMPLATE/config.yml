@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞私密报告 (Security Advisory)
+    url: https://github.com/shpirt/proxypane/security/advisories/new
+    about: 如发现安全漏洞或隐私泄露风险，请通过 GitHub Security Advisory 私密报告，切勿公开提交 Issue。

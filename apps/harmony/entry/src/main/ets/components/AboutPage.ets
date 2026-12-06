@@ -27,7 +27,7 @@ const ABOUT_ITEMS: AboutItem[] = [
 @Component
 export struct AboutPage {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop versionName: string = '1.0.0';
+  @Prop versionName: string = '';
 
   build() {
     Scroll() {
@@ -45,7 +45,7 @@ export struct AboutPage {
             .fontWeight(FontWeight.Bold)
             .fontColor(ThemeColors.textPrimary)
 
-          Text(`版本 ${this.versionName}`)
+          Text(this.versionName ? `版本 ${this.versionName}` : '版本未知')
             .fontSize(ThemeFont.body)
             .fontColor(ThemeColors.textMuted)
         }

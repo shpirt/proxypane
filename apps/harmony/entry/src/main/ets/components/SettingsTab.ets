@@ -119,7 +119,7 @@ export struct SettingsTab {
   @Prop nodeProbeUrl: string = '';
   @Prop themeMode: ThemeMode = 'system';
   @Prop notificationPermission: NotificationPermission = 'unknown';
-  @Prop versionName: string = '1.0.0';
+  @Prop versionName: string = '';
   @Prop dnsPolicyEnabled: boolean = true;
   @Prop probeEnabled: boolean = true;
   onOpenDnsSheet: () => void = (): void => {};
@@ -255,7 +255,7 @@ export struct SettingsTab {
             SettingRow({
               rowId: 'settings-about-row',
               label: '关于',
-              value: `v${this.versionName}`,
+              value: this.versionName ? `v${this.versionName}` : '—',
               onTap: (): void => {
                 this.onOpenAbout();
               }
