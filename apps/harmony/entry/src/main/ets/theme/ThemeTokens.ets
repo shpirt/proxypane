@@ -1,4 +1,5 @@
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
+import { curves } from '@kit.ArkUI';
 import { ThemeMode } from '@proxypane/contract';
 
 /** HarmonyOS 7.0 (API 26) surface, semantic color, radius, spacing, and typography tokens. */
@@ -53,6 +54,36 @@ export class ThemeFont {
   static readonly alert: number = 13;
   static readonly caption: number = 12;
   static readonly tabLabel: number = 11;
+}
+
+export class ThemeMotion {
+  static springSnappy(): ICurve {
+    return curves.springMotion(0.30, 0.88);
+  }
+
+  static springStandard(): ICurve {
+    return curves.springMotion(0.36, 0.90);
+  }
+
+  static colorFast(): AnimateParam {
+    return { duration: 160, curve: Curve.FastOutSlowIn };
+  }
+
+  static fadeFast(): AnimateParam {
+    return { duration: 160, curve: Curve.EaseOut };
+  }
+
+  static scaleFade(): TransitionEffect {
+    return TransitionEffect.OPACITY
+      .combine(TransitionEffect.scale({ x: 0.82, y: 0.82 }))
+      .animation({ duration: 160, curve: Curve.EaseOut });
+  }
+
+  static slideFade(offsetY: number): TransitionEffect {
+    return TransitionEffect.OPACITY
+      .combine(TransitionEffect.translate({ y: offsetY }))
+      .animation({ duration: 180, curve: Curve.EaseOut });
+  }
 }
 
 export function toApplicationColorMode(themeMode: ThemeMode): ConfigurationConstant.ColorMode {

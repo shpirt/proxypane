@@ -6,6 +6,7 @@ import {
   tabBottomPadding,
   ThemeColors,
   ThemeFont,
+  ThemeMotion,
   ThemeRadius,
   ThemeSpacing
 } from '../theme/ThemeTokens';
@@ -16,6 +17,207 @@ import {
   quotaPercent,
   quotaUsageText
 } from './ProfileFormat';
+
+@Component
+struct ProfileListCard {
+  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Prop item: ProfileMeta = new ProfileMeta();
+  @Prop index: number = 0;
+  @Prop isSelected: boolean = false;
+  @Prop isRunning: boolean = false;
+  @Prop sessionActive: boolean = false;
+  @Prop profileBusy: boolean = false;
+  @Prop refreshing: boolean = false;
+
+  onSelectProfile: (id: string) => void = (): void => {};
+  onRefreshProfile: (id: string) => void = (): void => {};
+  onMoreProfile: (id: string) => void = (): void => {};
+
+  private statusLabel(): string {
+    if (this.item.status === 'unreadable') {
+      return '需重新导入';
+    }
+    if (this.item.status === 'url_unreadable') {
+      return '需修复链接';
+    }
+    if (this.sessionActive && this.isRunning) {
+      return '使用中';
+    }
+    if (this.sessionActive && this.isSelected && !this.isRunning) {
+      return '待重连';
+    }
+    return '';
+  }
+
+  private statusColor(): Resource {
+    if (this.item.status === 'unreadable') {
+      return ThemeColors.statusError;
+    }
+    if (this.item.status === 'url_unreadable') {
+      return ThemeColors.statusWarn;
+    }
+    if (this.sessionActive && this.isRunning) {
+      return ThemeColors.statusOk;
+    }
+    return ThemeColors.statusWarn;
+  }
+
+  build() {
+    Column() {
+      Row() {
+        Row({ space: 12 }) {
+          Column() {
+            if (this.isSelected) {
+              Circle({ width: 10, height: 10 })
+                .fill(ThemeColors.accentText)
+                .transition(ThemeMotion.scaleFade())
+            }
+          }
+          .width(20)
+          .height(20)
+          .margin({ top: 2 })
+          .borderRadius(ThemeRadius.pill)
+          .border({
+            width: this.isSelected ? 2 : 1.5,
+            color: this.isSelected ? ThemeColors.accentText : ThemeColors.textMuted
+          })
+          .animation(ThemeMotion.colorFast())
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+
+          Column({ space: 4 }) {
+            Row({ space: 8 }) {
+              Text(this.item.name)
+                .fontSize(ThemeFont.rowLabel)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeColors.textPrimary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .constraintSize({ maxWidth: this.statusLabel().length > 0 ? '70%' : '100%' })
+
+              if (this.statusLabel().length > 0) {
+                Text(this.statusLabel())
+                  .fontSize(ThemeFont.caption)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.statusColor())
+              }
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            Text(formatProfileSummaryLine(this.item))
+              .fontSize(12.5)
+              .fontColor(ThemeColors.textMuted)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+
+            if (this.item.quota !== null) {
+              Column({ space: 5 }) {
+                Row({ space: 8 }) {
+                  Text(quotaUsageText(this.item.quota))
+                    .fontSize(ThemeFont.caption)
+                    .fontWeight(quotaExceeded(this.item.quota) ? FontWeight.Medium : FontWeight.Regular)
+                    .fontColor(quotaExceeded(this.item.quota) ?
+                      ThemeColors.statusError : ThemeColors.textSecondary)
+                    .fontFeature("'tnum' 1")
+                    .layoutWeight(1)
+
+                  if (formatExpireDate(this.item.quota.expire).length > 0) {
+                    Text(`${formatExpireDate(this.item.quota.expire)} 到期`)
+                      .fontSize(ThemeFont.caption)
+                      .fontColor(ThemeColors.textMuted)
+                      .fontFeature("'tnum' 1")
+                  }
+                }
+                .width('100%')
+
+                if (this.item.quota.total > 0) {
+                  Row() {
+                    Row()
+                      .width(`${quotaPercent(this.item.quota)}%`)
+                      .height(3)
+                      .borderRadius(ThemeRadius.pill)
+                      .backgroundColor(quotaExceeded(this.item.quota) ?
+                        ThemeColors.statusError : ThemeColors.accentText)
+                  }
+                  .width('100%')
+                  .height(3)
+                  .borderRadius(ThemeRadius.pill)
+                  .backgroundColor(ThemeColors.bgSub)
+                }
+              }
+              .width('100%')
+              .margin({ top: 3 })
+            }
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+        }
+        .id(`profile-select-${this.index}`)
+        .layoutWeight(1)
+        .constraintSize({ minHeight: 64 })
+        .padding({ left: 14, right: 6, top: 10, bottom: 10 })
+        .alignItems(VerticalAlign.Top)
+        .enabled(!this.profileBusy)
+        .onClick((): void => {
+          this.onSelectProfile(this.item.id);
+        })
+
+        Row() {
+          if (this.item.source === 'subscription') {
+            Row() {
+              if (this.refreshing) {
+                LoadingProgress()
+                  .width(18)
+                  .height(18)
+                  .color(ThemeColors.accentText)
+              } else {
+                SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                  .fontSize(18)
+                  .fontColor([this.profileBusy ? ThemeColors.textMuted : ThemeColors.textSecondary])
+              }
+            }
+            .id(`profile-refresh-${this.index}`)
+            .width(ThemeSpacing.touchMinHeight)
+            .height(ThemeSpacing.touchMinHeight)
+            .justifyContent(FlexAlign.Center)
+            .enabled(!this.profileBusy)
+            .accessibilityText(`更新订阅 ${this.item.name}`)
+            .onClick((): void => {
+              this.onRefreshProfile(this.item.id);
+            })
+          }
+
+          Row() {
+            SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
+              .fontSize(18)
+              .fontColor([this.profileBusy ? ThemeColors.textMuted : ThemeColors.textSecondary])
+          }
+          .id(`profile-more-${this.index}`)
+          .width(ThemeSpacing.touchMinHeight)
+          .height(ThemeSpacing.touchMinHeight)
+          .justifyContent(FlexAlign.Center)
+          .enabled(!this.profileBusy)
+          .accessibilityText(`${this.item.name} 更多操作`)
+          .onClick((): void => {
+            this.onMoreProfile(this.item.id);
+          })
+        }
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+      .padding({ top: 4, bottom: 4, right: 6 })
+      .backgroundColor(ThemeColors.bgCard)
+      .borderRadius(ThemeRadius.card)
+      .alignItems(VerticalAlign.Center)
+      .hoverEffect(HoverEffect.Highlight)
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Center)
+  }
+}
 
 @Component
 export struct ProfilesTab {
@@ -42,35 +244,6 @@ export struct ProfilesTab {
       }
     }
     return false;
-  }
-
-  private statusLabel(item: ProfileMeta): string {
-    if (item.status === 'unreadable') {
-      return '需重新导入';
-    }
-    if (item.status === 'url_unreadable') {
-      return '需修复链接';
-    }
-    if (this.sessionActive && item.id === this.runningProfileId) {
-      return '使用中';
-    }
-    if (this.sessionActive && item.id === this.selectedProfileId && item.id !== this.runningProfileId) {
-      return '待重连';
-    }
-    return '';
-  }
-
-  private statusColor(item: ProfileMeta): Resource {
-    if (item.status === 'unreadable') {
-      return ThemeColors.statusError;
-    }
-    if (item.status === 'url_unreadable') {
-      return ThemeColors.statusWarn;
-    }
-    if (this.sessionActive && item.id === this.runningProfileId) {
-      return ThemeColors.statusOk;
-    }
-    return ThemeColors.statusWarn;
   }
 
   @Builder
@@ -254,163 +427,27 @@ export struct ProfilesTab {
         List({ space: ThemeSpacing.cardGap }) {
           ForEach(this.profiles, (item: ProfileMeta, index: number): void => {
             ListItem() {
-              Column() {
-              Row() {
-                Row({ space: 12 }) {
-                  Column() {
-                    if (item.id === this.selectedProfileId) {
-                      Circle({ width: 10, height: 10 })
-                        .fill(ThemeColors.accentText)
-                    }
-                  }
-                  .width(20)
-                  .height(20)
-                  .margin({ top: 2 })
-                  .borderRadius(ThemeRadius.pill)
-                  .border({
-                    width: item.id === this.selectedProfileId ? 2 : 1.5,
-                    color: item.id === this.selectedProfileId ? ThemeColors.accentText : ThemeColors.textMuted
-                  })
-                  .justifyContent(FlexAlign.Center)
-                  .alignItems(HorizontalAlign.Center)
-
-                  Column({ space: 4 }) {
-                    Row({ space: 8 }) {
-                      Text(item.name)
-                        .fontSize(ThemeFont.rowLabel)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(ThemeColors.textPrimary)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .constraintSize({ maxWidth: this.statusLabel(item).length > 0 ? '70%' : '100%' })
-
-                      if (this.statusLabel(item).length > 0) {
-                        Text(this.statusLabel(item))
-                          .fontSize(ThemeFont.caption)
-                          .fontWeight(FontWeight.Medium)
-                          .fontColor(this.statusColor(item))
-                      }
-                    }
-                    .width('100%')
-                    .alignItems(VerticalAlign.Center)
-
-                    Text(formatProfileSummaryLine(item))
-                      .fontSize(12.5)
-                      .fontColor(ThemeColors.textMuted)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .width('100%')
-
-                    if (item.quota !== null) {
-                      Column({ space: 5 }) {
-                        Row({ space: 8 }) {
-                          Text(quotaUsageText(item.quota))
-                            .fontSize(ThemeFont.caption)
-                            .fontWeight(quotaExceeded(item.quota) ? FontWeight.Medium : FontWeight.Regular)
-                            .fontColor(quotaExceeded(item.quota) ?
-                              ThemeColors.statusError : ThemeColors.textSecondary)
-                            .fontFeature("'tnum' 1")
-                            .layoutWeight(1)
-
-                          if (formatExpireDate(item.quota.expire).length > 0) {
-                            Text(`${formatExpireDate(item.quota.expire)} 到期`)
-                              .fontSize(ThemeFont.caption)
-                              .fontColor(ThemeColors.textMuted)
-                              .fontFeature("'tnum' 1")
-                          }
-                        }
-                        .width('100%')
-
-                        if (item.quota.total > 0) {
-                          Row() {
-                            Row()
-                              .width(`${quotaPercent(item.quota)}%`)
-                              .height(3)
-                              .borderRadius(ThemeRadius.pill)
-                              .backgroundColor(quotaExceeded(item.quota) ?
-                                ThemeColors.statusError : ThemeColors.accentText)
-                          }
-                          .width('100%')
-                          .height(3)
-                          .borderRadius(ThemeRadius.pill)
-                          .backgroundColor(ThemeColors.bgSub)
-                        }
-                      }
-                      .width('100%')
-                      .margin({ top: 3 })
-                    }
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
+              ProfileListCard({
+                widthBp: this.widthBp,
+                item: item,
+                index: index,
+                isSelected: item.id === this.selectedProfileId,
+                isRunning: item.id === this.runningProfileId,
+                sessionActive: this.sessionActive,
+                profileBusy: this.profileBusy,
+                refreshing: this.refreshingProfileId === item.id,
+                onSelectProfile: (id: string): void => {
+                  this.onSelectProfile(id);
+                },
+                onRefreshProfile: (id: string): void => {
+                  this.onRefreshProfile(id);
+                },
+                onMoreProfile: (id: string): void => {
+                  this.onMoreProfile(id);
                 }
-                .id(`profile-select-${index}`)
-                .layoutWeight(1)
-                .constraintSize({ minHeight: 64 })
-                .padding({ left: 14, right: 6, top: 10, bottom: 10 })
-                .alignItems(VerticalAlign.Top)
-                .enabled(!this.profileBusy)
-                .onClick((): void => {
-                  this.onSelectProfile(item.id);
-                })
-
-                Row() {
-                  if (item.source === 'subscription') {
-                    Row() {
-                      if (this.refreshingProfileId === item.id) {
-                        LoadingProgress()
-                          .width(18)
-                          .height(18)
-                          .color(ThemeColors.accentText)
-                      } else {
-                        SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-                          .fontSize(18)
-                          .fontColor([this.profileBusy ? ThemeColors.textMuted : ThemeColors.textSecondary])
-                      }
-                    }
-                    .id(`profile-refresh-${index}`)
-                    .width(ThemeSpacing.touchMinHeight)
-                    .height(ThemeSpacing.touchMinHeight)
-                    .justifyContent(FlexAlign.Center)
-                    .enabled(!this.profileBusy)
-                    .accessibilityText(`更新订阅 ${item.name}`)
-                    .onClick((): void => {
-                      this.onRefreshProfile(item.id);
-                    })
-                  }
-
-                  Row() {
-                    SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
-                      .fontSize(18)
-                      .fontColor([this.profileBusy ? ThemeColors.textMuted : ThemeColors.textSecondary])
-                  }
-                  .id(`profile-more-${index}`)
-                  .width(ThemeSpacing.touchMinHeight)
-                  .height(ThemeSpacing.touchMinHeight)
-                  .justifyContent(FlexAlign.Center)
-                  .enabled(!this.profileBusy)
-                  .accessibilityText(`${item.name} 更多操作`)
-                  .onClick((): void => {
-                    this.onMoreProfile(item.id);
-                  })
-                }
-                .alignItems(VerticalAlign.Center)
-              }
-              .width('100%')
-              .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
-              .padding({ top: 4, bottom: 4, right: 6 })
-              .backgroundColor(ThemeColors.bgCard)
-              .borderRadius(ThemeRadius.card)
-              .alignItems(VerticalAlign.Center)
-              .hoverEffect(HoverEffect.Highlight)
-              }
-              .width('100%')
-              .alignItems(HorizontalAlign.Center)
+              })
             }
-          }, (item: ProfileMeta): string => {
-            const qKey = item.quota !== null ?
-              `${item.quota.upload}:${item.quota.download}:${item.quota.total}:${item.quota.expire}` : 'noq';
-            return `${this.widthBp}:${item.id}:${item.name}:${item.current?.rev ?? 0}:${item.previous?.rev ?? 0}:${item.status}:${item.updatedAt}:${item.nodeCount}:${qKey}:${this.selectedProfileId === item.id}:${this.runningProfileId === item.id}:${this.sessionActive}:${this.refreshingProfileId === item.id}:${this.profileBusy}`;
-          })
+          }, (item: ProfileMeta): string => item.id)
         }
         .layoutWeight(1)
         .width('100%')

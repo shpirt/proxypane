@@ -1,5 +1,7 @@
 import { AppProxyMode, MAX_APP_BUNDLES } from '@proxypane/contract';
-import { standardContentMaxWidth, ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+import {
+  standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
+} from '../theme/ThemeTokens';
 import { findCatalogAppName, HARMONY_APP_CATALOG } from './HarmonyAppCatalog';
 
 interface ModeOption {
@@ -69,6 +71,7 @@ export struct AppProxyPage {
           SymbolGlyph($r('sys.symbol.checkmark'))
             .fontSize(18)
             .fontColor([ThemeColors.accentText])
+            .transition(ThemeMotion.scaleFade())
         }
       }
       .width(22)
@@ -120,6 +123,7 @@ export struct AppProxyPage {
             }
 
             if (this.needsList()) {
+              Column({ space: 12 }) {
               this.buildSectionLabel('添加应用')
               Column() {
                 Row({ space: 10 }) {
@@ -270,6 +274,10 @@ export struct AppProxyPage {
               .width('100%')
               .backgroundColor(ThemeColors.bgCard)
               .borderRadius(ThemeRadius.card)
+              }
+              .width('100%')
+              .clip(true)
+              .transition(ThemeMotion.slideFade(10))
             }
           }
           .width('100%')
