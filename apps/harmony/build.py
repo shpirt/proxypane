@@ -354,8 +354,10 @@ def main(argv=None):
                 packaged_core = package.read(LIBS + build["library"])
         except (zipfile.BadZipFile, zlib.error) as error:
             raise BuildError(f"corrupt HAP archive ({error})") from error
+        pinned = digest == build["artifactSha256"]
         reviews = sbom.load_reviews(ROOT / "config" / "license-review.json")
-        document, problems = sbom.build_document(args.core, core, packaged_core, args.module_cache, reviews)
+        document, problems = sbom.build_document(args.core, core, packaged_core, args.module_cache, reviews,
+                                                 pinned=pinned)
         sbom_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         if problems:
             raise BuildError(f"SBOM: {len(problems)} dependency license problem(s): {'; '.join(problems)}")
@@ -369,7 +371,6 @@ def main(argv=None):
             for output in (HAP, sbom_path):
                 if output is not None:
                     output.unlink(missing_ok=True)
-    pinned = digest == build["artifactSha256"]
     label = "PASS package" if pinned else "PASS package (UNPINNED development build, not releasable)"
     if args.dev_incremental:
         label += f" (development only, {'incremental' if reuse else 'clean fallback'}, not releasable)"

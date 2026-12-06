@@ -383,8 +383,16 @@ class Main(unittest.TestCase):
         self.assertEqual((code, self.builds), (1, 0), output)
         self.assertIn("not the pinned", output)
         code, output = self.run_main("--allow-unpinned")
+        self.assertEqual(code, 0, output)
         self.assertIn("UNPINNED development build, not releasable", output)
         self.assertNotRegex(output, r"^PASS package: ")
+        doc = json.loads(self.sbom_path().read_text())
+        by_id = {pkg["SPDXID"]: pkg for pkg in doc["packages"]}
+        self.assertEqual(by_id["SPDXRef-core"]["versionInfo"], "UNPINNED")
+        self.assertEqual(by_id["SPDXRef-core"]["downloadLocation"], "NOASSERTION")
+        self.assertEqual(by_id["SPDXRef-core"]["licenseDeclared"], "NOASSERTION")
+        self.assertIn("UNPINNED development build (not releasable)", by_id["SPDXRef-core"]["comment"])
+        self.assertIn("UNPINNED", by_id["SPDXRef-go-runtime"]["comment"])
 
     def test_license_problem_fails_and_removes_outputs(self):
         (self.cache / "example.com/m@v1.0.0/LICENSE").write_text(GPL2_ONLY)
