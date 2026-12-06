@@ -19,6 +19,7 @@ export struct HomeTab {
   @Prop serviceEndedAbnormal: boolean = false;
   @Prop homeErrorKind: string = '';
   @Prop userErrorText: string = '';
+  @Prop profileErrorText: string = '';
   @Prop uptimeText: string = '00:00:00';
   @Prop trafficAvailable: boolean = false;
   @Prop rxRateText: string = '—';
@@ -314,6 +315,17 @@ export struct HomeTab {
         Scroll() {
           Column() {
             Column({ space: 10 }) {
+              if (this.profileErrorText.length > 0) {
+                Text(this.profileErrorText)
+                  .id('home-profile-error-banner')
+                  .fontSize(ThemeFont.alert)
+                  .fontColor(ThemeColors.statusError)
+                  .backgroundColor(ThemeColors.alertRedBg)
+                  .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+                  .borderRadius(ThemeRadius.card)
+                  .width('100%')
+              }
+
               Column() {
                 SymbolGlyph($r('sys.symbol.checkmark_shield_fill'))
                   .fontSize(28)

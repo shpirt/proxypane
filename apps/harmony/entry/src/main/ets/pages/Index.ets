@@ -20,8 +20,8 @@ import {
   deriveProfileCheck, MAX_CONFIG_BYTES
 } from '@proxypane/vpn';
 import {
-  formatProfileRef, PickedJsonFile, ProfileManager, ProfileMeta, ProfileStore, ProfileValidation,
-  SubscriptionDownloader, UiProfileController, UiProfileState
+  ChunkedReadError, formatProfileRef, PickedJsonFile, ProfileActionError, ProfileManager, ProfileMeta, ProfileStore,
+  ProfileValidation, SubscriptionDownloader, UiProfileController, UiProfileState
 } from '@proxypane/profile-store';
 import { readAllBytesAsync } from '@proxypane/profile-store/harmony/HarmonyFileIo';
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
@@ -74,11 +74,28 @@ function describe(snapshot: ServiceSnapshot | undefined): string {
 }
 
 async function readFile(uri: string): Promise<string> {
-  const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+  let file: fileIo.File;
+  try {
+    file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+  } catch (_openErr) {
+    throw new ProfileActionError('store_error');
+  }
   try {
     // Do not trust picker stat.size; read sequentially up to MAX_CONFIG_BYTES.
-    const bytes = await readAllBytesAsync(file.fd, MAX_CONFIG_BYTES);
-    return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);
+    let bytes: Uint8Array;
+    try {
+      bytes = await readAllBytesAsync(file.fd, MAX_CONFIG_BYTES);
+    } catch (readErr) {
+      if (readErr instanceof ChunkedReadError && readErr.code === 'too_large') {
+        throw new ProfileActionError('too_large');
+      }
+      throw new ProfileActionError('store_error');
+    }
+    try {
+      return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);
+    } catch (_decodeErr) {
+      throw new ProfileActionError('invalid_utf8');
+    }
   } finally {
     fileIo.closeSync(file);
   }
@@ -456,11 +473,18 @@ struct Index {
           const options = new picker.DocumentSelectOptions();
           options.maxSelectNumber = 1;
           options.fileSuffixFilters = ['.json'];
-          const uris = await new picker.DocumentViewPicker(context).select(options);
-          if (uris.length === 0) {
-            return undefined;
+          try {
+            const uris = await new picker.DocumentViewPicker(context).select(options);
+            if (uris.length === 0) {
+              return undefined;
+            }
+            return { name: profileName(uris[0]), content: await readFile(uris[0]) };
+          } catch (error) {
+            if (error instanceof ProfileActionError) {
+              throw error;
+            }
+            throw new ProfileActionError('store_error');
           }
-          return { name: profileName(uris[0]), content: await readFile(uris[0]) };
         },
         onNeedsUrlFix: (id: string): void => { this.openEditProfileSheet(id); },
         onStateChange: (state: UiProfileState): void => { this.syncProfileState(state); },
@@ -1268,6 +1292,7 @@ struct Index {
             serviceEndedAbnormal: this.serviceEndedAbnormal,
             homeErrorKind: this.homeErrorKind,
             userErrorText: this.userErrorText,
+            profileErrorText: this.profileErrorText,
             uptimeText: this.uptimeText,
             trafficAvailable: this.trafficAvailable,
             rxRateText: this.rxRateText,

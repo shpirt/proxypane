@@ -161,6 +161,18 @@ export struct ProfilesTab {
       .constraintSize({ minHeight: 52 })
       .padding({ left: 18, right: 12, top: 6, bottom: 8 })
 
+      if (this.userErrorText.length > 0) {
+        Text(this.userErrorText)
+          .id('profiles-error-banner')
+          .fontSize(ThemeFont.alert)
+          .fontColor(ThemeColors.statusError)
+          .backgroundColor(ThemeColors.alertRedBg)
+          .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+          .borderRadius(ThemeRadius.card)
+          .margin({ left: 16, right: 16, bottom: 8 })
+          .width('auto')
+      }
+
       if (this.profiles.length === 0) {
         Column() {
           Column({ space: 10 }) {
@@ -230,17 +242,7 @@ export struct ProfilesTab {
         .padding({ left: 16, right: 16, bottom: 24 })
         .justifyContent(FlexAlign.Center)
       } else {
-        if (this.userErrorText.length > 0) {
-          Text(this.userErrorText)
-            .id('profiles-error-banner')
-            .fontSize(ThemeFont.alert)
-            .fontColor(ThemeColors.statusError)
-            .backgroundColor(ThemeColors.alertRedBg)
-            .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-            .borderRadius(ThemeRadius.card)
-            .margin({ left: 16, right: 16, bottom: 8 })
-            .width('auto')
-        } else if (this.statusMessage.length > 0) {
+        if (this.userErrorText.length === 0 && this.statusMessage.length > 0) {
           Text(this.statusMessage)
             .id('profiles-status-text')
             .fontSize(ThemeFont.caption)
