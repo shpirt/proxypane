@@ -1,6 +1,12 @@
-import { ProfileMeta, SubscriptionQuota } from '@proxypane/profile-store';
+import { ProfileMeta } from '@proxypane/profile-store';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
-import { formatExpireDate, formatProfileSummaryLine, formatQuotaBytes } from './ProfileFormat';
+import {
+  formatExpireDate,
+  formatProfileSummaryLine,
+  quotaExceeded,
+  quotaPercent,
+  quotaUsageText
+} from './ProfileFormat';
 
 @Component
 export struct ProfilesTab {
@@ -27,29 +33,6 @@ export struct ProfilesTab {
       }
     }
     return false;
-  }
-
-  private quotaUsedBytes(q: SubscriptionQuota): number {
-    return Math.max(0, q.upload + q.download);
-  }
-
-  private quotaExceeded(q: SubscriptionQuota): boolean {
-    return q.total > 0 && this.quotaUsedBytes(q) >= q.total;
-  }
-
-  private quotaPercent(q: SubscriptionQuota): number {
-    if (q.total <= 0) {
-      return 0;
-    }
-    return Math.min(100, Math.max(2, Math.round((this.quotaUsedBytes(q) / q.total) * 100)));
-  }
-
-  private quotaUsageText(q: SubscriptionQuota): string {
-    const usedStr = formatQuotaBytes(this.quotaUsedBytes(q));
-    if (q.total > 0) {
-      return `已用 ${usedStr} / ${formatQuotaBytes(q.total)}`;
-    }
-    return `已用 ${usedStr}`;
   }
 
   private statusLabel(item: ProfileMeta): string {
@@ -303,10 +286,10 @@ export struct ProfilesTab {
                     if (item.quota !== null) {
                       Column({ space: 5 }) {
                         Row({ space: 8 }) {
-                          Text(this.quotaUsageText(item.quota))
+                          Text(quotaUsageText(item.quota))
                             .fontSize(ThemeFont.caption)
-                            .fontWeight(this.quotaExceeded(item.quota) ? FontWeight.Medium : FontWeight.Regular)
-                            .fontColor(this.quotaExceeded(item.quota) ?
+                            .fontWeight(quotaExceeded(item.quota) ? FontWeight.Medium : FontWeight.Regular)
+                            .fontColor(quotaExceeded(item.quota) ?
                               ThemeColors.statusError : ThemeColors.textSecondary)
                             .fontFeature("'tnum' 1")
                             .layoutWeight(1)
@@ -323,10 +306,10 @@ export struct ProfilesTab {
                         if (item.quota.total > 0) {
                           Row() {
                             Row()
-                              .width(`${this.quotaPercent(item.quota)}%`)
+                              .width(`${quotaPercent(item.quota)}%`)
                               .height(3)
                               .borderRadius(ThemeRadius.pill)
-                              .backgroundColor(this.quotaExceeded(item.quota) ?
+                              .backgroundColor(quotaExceeded(item.quota) ?
                                 ThemeColors.statusError : ThemeColors.accentText)
                           }
                           .width('100%')

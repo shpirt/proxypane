@@ -1,5 +1,5 @@
 import { formatByteCount } from '@proxypane/contract';
-import { ProfileMeta } from '@proxypane/profile-store';
+import { ProfileMeta, SubscriptionQuota } from '@proxypane/profile-store';
 
 export function formatProfileTime(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) {
@@ -37,6 +37,29 @@ export function formatQuotaBytes(bytes: number): string {
     return '0 B';
   }
   return formatByteCount(String(Math.floor(bytes)));
+}
+
+export function quotaUsedBytes(q: SubscriptionQuota): number {
+  return Math.max(0, q.upload + q.download);
+}
+
+export function quotaExceeded(q: SubscriptionQuota): boolean {
+  return q.total > 0 && quotaUsedBytes(q) >= q.total;
+}
+
+export function quotaPercent(q: SubscriptionQuota): number {
+  if (q.total <= 0) {
+    return 0;
+  }
+  return Math.min(100, Math.max(2, Math.round((quotaUsedBytes(q) / q.total) * 100)));
+}
+
+export function quotaUsageText(q: SubscriptionQuota): string {
+  const usedStr = formatQuotaBytes(quotaUsedBytes(q));
+  if (q.total > 0) {
+    return `已用 ${usedStr} / ${formatQuotaBytes(q.total)}`;
+  }
+  return `已用 ${usedStr}`;
 }
 
 export function formatExpireDate(expireSec: number): string {
