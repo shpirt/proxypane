@@ -726,6 +726,107 @@ async function main() {
     await client.close();
   }
 
+  // 17. verifyConnection() detects silent peer death on foreground resume and fires onServiceEnded(true).
+  {
+    const statuses = [];
+    const ended = [];
+    let attempt = 0;
+    const client = new ControlSessionClient(() => {
+      attempt += 1;
+      if (attempt === 1) {
+        return new FakeTransport({
+          onSend: (t, frame) => {
+            const req = JSON.parse(frame.trim());
+            if (req.m === 'hello') {
+              setTimeout(() => t.emitText(JSON.stringify({
+                v: 2, id: req.id, ok: true, rev: REV, epoch: EPOCH1,
+                snapshot: snap('session', 'Connected')
+              }) + '\n'), 1);
+            } else if (req.m === 'snapshot') {
+              throw new Error('EPIPE: broken pipe');
+            }
+          }
+        });
+      }
+      return new FakeTransport({
+        onConnect: () => {
+          throw Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' });
+        }
+      });
+    }, {
+      onStatus: (s, detail) => statuses.push([s, detail]),
+      onServiceEnded: (abnormal, s) => ended.push({ abnormal, state: s && s.session.state })
+    }, { requestTimeoutMs: 50, reconnectMinMs: 20, reconnectMaxMs: 60 });
+
+    await client.attach('/tmp/sock', REV);
+    assert.equal(client.connected, true);
+    await client.verifyConnection();
+    assert.equal(client.connectionStatus, 'service_ended');
+    assert.equal(ended.length, 1);
+    assert.equal(ended[0].abnormal, true);
+    assert.equal(ended[0].state, 'Connected');
+    assert.ok(statuses.some(([s]) => s === 'service_ended'));
+    await client.close();
+  }
+
+  // 18. verifyConnection() updates snapshot when peer is still alive.
+  {
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend: (t, frame) => {
+        const req = JSON.parse(frame.trim());
+        if (req.m === 'hello') {
+          setTimeout(() => t.emitText(JSON.stringify({
+            v: 2, id: req.id, ok: true, rev: REV, epoch: EPOCH2,
+            snapshot: snap('session', 'Connected')
+          }) + '\n'), 1);
+        } else if (req.m === 'snapshot') {
+          setTimeout(() => t.emitText(JSON.stringify({
+            v: 2, id: req.id, ok: true, epoch: EPOCH2,
+            snapshot: snap('session', 'Stopping')
+          }) + '\n'), 1);
+        }
+      }
+    }), {}, { requestTimeoutMs: 50, reconnectMinMs: 20, reconnectMaxMs: 60 });
+
+    await client.attach('/tmp/sock', REV);
+    const s = await client.verifyConnection();
+    assert.equal(s && s.session.state, 'Stopping');
+    assert.equal(client.connected, true);
+    await client.close();
+  }
+
+  // 19. Concurrent verifyConnection() calls share a single in-flight snapshot probe.
+  {
+    let snapshotCount = 0;
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend: (t, frame) => {
+        const req = JSON.parse(frame.trim());
+        if (req.m === 'hello') {
+          setTimeout(() => t.emitText(JSON.stringify({
+            v: 2, id: req.id, ok: true, rev: REV, epoch: EPOCH1,
+            snapshot: snap('session', 'Connected')
+          }) + '\n'), 1);
+        } else if (req.m === 'snapshot') {
+          snapshotCount += 1;
+          setTimeout(() => t.emitText(JSON.stringify({
+            v: 2, id: req.id, ok: true, epoch: EPOCH1,
+            snapshot: snap('session', 'Connected')
+          }) + '\n'), 10);
+        }
+      }
+    }), {}, { requestTimeoutMs: 50, reconnectMinMs: 20, reconnectMaxMs: 60 });
+
+    await client.attach('/tmp/sock', REV);
+    const [s1, s2] = await Promise.all([client.verifyConnection(), client.verifyConnection()]);
+    assert.equal(snapshotCount, 1);
+    assert.equal(s1 && s1.session.state, 'Connected');
+    assert.equal(s2 && s2.session.state, 'Connected');
+    // After completion, a subsequent verifyConnection() issues a fresh probe.
+    await client.verifyConnection();
+    assert.equal(snapshotCount, 2);
+    await client.close();
+  }
+
   console.log('PASS: ControlSessionClient framing, events, recovery, stop priority and limits');
 }
 

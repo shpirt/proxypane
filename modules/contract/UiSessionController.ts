@@ -184,6 +184,7 @@ export interface UiSessionClientLike {
   isConnected(): boolean;
   getConnectionStatus(): ConnectionStatus;
   attach(endpoint: string, revision: string): Promise<ServiceSnapshot | undefined>;
+  verifyConnection?(): Promise<ServiceSnapshot | undefined>;
   connectWithRetry(endpoint: string, revision: string, deadlineMs: number): Promise<void>;
   subscribe(args: SubscribeArgs): Promise<void>;
   start(operationId: string, profileRef: string, policy: SessionPolicy): Promise<ServiceSnapshot>;
@@ -224,6 +225,7 @@ export interface UiSessionPorts {
   connectDeadlineMs?: number;
   reconnectSettleMs?: number;
   stopRetryDelayMs?: number;
+  foregroundSilentMs?: number;
 }
 
 export function describeServiceSnapshot(snapshot: ServiceSnapshot | undefined): string {
@@ -241,8 +243,11 @@ export class UiSessionCoordinator {
   private readonly connectDeadlineMs: number;
   private readonly reconnectSettleMs: number;
   private readonly stopRetryDelayMs: number;
+  private readonly foregroundSilentMs: number;
 
   private connectionStatus: ConnectionStatus = 'disconnected';
+  private foregroundVisible: boolean = false;
+  private silentTimer: number | undefined = undefined;
   private snapshotView: ServiceSnapshot | undefined = undefined;
   private lastSnapshot: ServiceSnapshot | undefined = undefined;
   private connectBusy: boolean = false;
@@ -280,6 +285,7 @@ export class UiSessionCoordinator {
     this.connectDeadlineMs = ports.connectDeadlineMs ?? 15000;
     this.reconnectSettleMs = ports.reconnectSettleMs ?? 400;
     this.stopRetryDelayMs = ports.stopRetryDelayMs ?? 150;
+    this.foregroundSilentMs = ports.foregroundSilentMs ?? 4000;
     this.executor = new SessionOperationExecutor(
       (): SessionBusyFlags => ({
         connectBusy: this.connectBusy,
@@ -512,8 +518,10 @@ export class UiSessionCoordinator {
       if (this.snapshotView?.session.state === 'Connected') {
         this.ports.onAutoLogSync(true);
         this.ports.onNodesRefresh(false);
+        this.armSilentTimer();
       }
     } else {
+      this.clearSilentTimer();
       this.ports.onAutoLogSync(false);
       this.clearTrafficCounters();
       if (status !== 'syncing') {
@@ -552,6 +560,7 @@ export class UiSessionCoordinator {
       this.userErrorText = describeUserError(snapshot.session.error);
     }
     if (snapshot.session.state !== 'Connected') {
+      this.clearSilentTimer();
       this.ports.onAutoLogSync(false);
       this.clearTrafficCounters();
       this.ports.onNodesClear();
@@ -559,6 +568,7 @@ export class UiSessionCoordinator {
       this.ports.onAutoLogSync(true);
       if (this.connectionStatus === 'connected') {
         this.ports.onNodesRefresh(true);
+        this.armSilentTimer();
       }
       if (snapshot.session.operationId.length > 0 && snapshot.session.operationId !== this.appliedNodeReplayOp) {
         this.appliedNodeReplayOp = snapshot.session.operationId;
@@ -575,6 +585,7 @@ export class UiSessionCoordinator {
   }
 
   observeTraffic(traffic: TrafficSnapshot): void {
+    this.armSilentTimer();
     this.uptimeText = formatDuration(traffic.uptimeMs);
     this.trafficAvailable = traffic.available;
     if (!traffic.available) {
@@ -592,6 +603,7 @@ export class UiSessionCoordinator {
   }
 
   observeServiceEnded(abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void {
+    this.clearSilentTimer();
     this.ports.onAutoLogSync(false);
     this.ports.onNodesClear();
     this.lastSnapshot = undefined;
@@ -654,6 +666,66 @@ export class UiSessionCoordinator {
     if (existing !== undefined && existing.phase !== 'ending') {
       await this.ports.client.subscribe({ state: true, traffic: true });
     }
+  }
+
+  private clearSilentTimer(): void {
+    if (this.silentTimer !== undefined) {
+      clearTimeout(this.silentTimer);
+      this.silentTimer = undefined;
+    }
+  }
+
+  private armSilentTimer(): void {
+    this.clearSilentTimer();
+    if (!this.foregroundVisible || this.foregroundSilentMs <= 0 ||
+      this.connectionStatus !== 'connected' ||
+      this.snapshotView?.phase !== 'session' || this.snapshotView?.session.state !== 'Connected' ||
+      this.connectBusy || this.stopBusy || this.switchingPolicy || this.launchingService) {
+      return;
+    }
+    this.silentTimer = setTimeout((): void => {
+      this.silentTimer = undefined;
+      if (this.foregroundVisible && this.connectionStatus === 'connected' &&
+        this.snapshotView?.phase === 'session' && this.snapshotView?.session.state === 'Connected') {
+        this.probeActiveConnection();
+      }
+    }, this.foregroundSilentMs);
+  }
+
+  private probeActiveConnection(): void {
+    if (this.connectBusy || this.stopBusy || this.switchingPolicy || this.launchingService) {
+      return;
+    }
+    if (!this.ports.client.isConnected() && this.connectionStatus !== 'syncing' && !this.hasExistingVpnSession()) {
+      return;
+    }
+    const rev = this.ports.getRevision();
+    if (rev.length === 0) {
+      return;
+    }
+    if (typeof this.ports.client.verifyConnection === 'function' &&
+      (this.ports.client.isConnected() || this.connectionStatus === 'syncing')) {
+      this.ports.client.verifyConnection().catch((): void => {});
+      return;
+    }
+    this.attachExisting().catch((): void => {});
+  }
+
+  /** Re-verifies an active or syncing session when returning to foreground and arms silent-disconnect detection. */
+  syncOnForeground(): void {
+    this.foregroundVisible = true;
+    this.probeActiveConnection();
+    this.armSilentTimer();
+  }
+
+  /** Pauses foreground silent-disconnect detection when leaving foreground so background incurs zero wakeups. */
+  pauseForegroundSync(): void {
+    this.foregroundVisible = false;
+    this.clearSilentTimer();
+  }
+
+  dispose(): void {
+    this.pauseForegroundSync();
   }
 
   runConnect(policy: SessionPolicy = this.currentPolicy()): void {
