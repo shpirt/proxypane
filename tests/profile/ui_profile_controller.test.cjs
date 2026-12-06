@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const storeMod = require(process.argv[2]);
 const {
-  ProfileManager, ProfileStore, SecretBox, StoreError, SubscriptionDownloader, UiProfileController
+  ProfileActionError, ProfileManager, ProfileStore, SecretBox, StoreError, SubscriptionDownloader, UiProfileController
 } = storeMod;
 
 class MemoryFiles {
@@ -123,7 +123,7 @@ function setup(options = {}) {
     confirmDelete: (name, active, onConfirm) => {
       deleteCalls.push({ name, active, onConfirm });
     },
-    pickJsonFile: async () => pickedFile,
+    pickJsonFile: options.pickJsonFile ?? (async () => pickedFile),
     onNeedsUrlFix: (id) => { needsUrlFixIds.push(id); },
     onStateChange: () => {},
     onSelectedLoaded: async (meta) => { selectedMetaHistory.push(meta ? meta.id : ''); },
@@ -135,6 +135,7 @@ function setup(options = {}) {
 
   return {
     controller,
+    store,
     keys,
     setVpnActive: (v) => { vpnActive = v; },
     setDisconnectOk: (v) => { disconnectOk = v; },
@@ -290,6 +291,65 @@ async function main() {
     const afterValid = h.controller.snapshot().profiles.find(p => p.id === id);
     assert.equal(afterValid.name, 'AtomicName');
     assert.equal(afterValid.host, 'next.example');
+  }
+
+  // 7. R30: pickJsonFile errors in importLocal and replaceLocal are caught, recorded, emitted, and toasted
+  {
+    let mode = 'too_large';
+    let emitCount = 0;
+    const h = setup({
+      pickJsonFile: async () => {
+        if (mode === 'too_large') throw new ProfileActionError('too_large');
+        if (mode === 'invalid_utf8') throw new ProfileActionError('invalid_utf8');
+        throw new Error('picker io failure');
+      }
+    });
+    h.controller.importLocal();
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().profileErrorText, 'err:too_large');
+    assert.equal(h.toasts[h.toasts.length - 1], 'err:too_large');
+
+    mode = 'invalid_utf8';
+    await h.controller.importLocal();
+    assert.equal(h.controller.snapshot().profileErrorText, 'err:invalid_utf8');
+    assert.equal(h.toasts[h.toasts.length - 1], 'err:invalid_utf8');
+
+    // Also verify replaceLocal catches pickJsonFile errors
+    const h2 = setup({
+      pickJsonFile: async () => {
+        throw new ProfileActionError('invalid_utf8');
+      }
+    });
+    h2.controller.submitAddSubscription('Sub', 'https://sub.example/1', () => {});
+    await waitIdle(h2.controller);
+    const id = h2.controller.snapshot().profiles[0].id;
+    h2.controller.replaceLocal(id);
+    await waitIdle(h2.controller);
+    assert.equal(h2.controller.snapshot().profileErrorText, 'err:invalid_utf8');
+    assert.equal(h2.toasts[h2.toasts.length - 1], 'err:invalid_utf8');
+  }
+
+  // 8. R16: hasSelectedProfile stays true for url_unreadable and becomes false for unreadable
+  {
+    const h = setup();
+    h.controller.submitAddSubscription('Sub', 'https://sub.example/1', () => {});
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().hasSelectedProfile, true);
+    assert.equal(h.controller.snapshot().selectedMeta.status, 'ok');
+
+    // Lose key + refreshSingle -> status becomes url_unreadable, hasSelectedProfile stays true
+    const id = h.controller.snapshot().profiles[0].id;
+    h.keys.key = null;
+    h.controller.refreshSingle(id);
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().selectedMeta.status, 'url_unreadable');
+    assert.equal(h.controller.snapshot().hasSelectedProfile, true);
+
+    // Mark body unreadable -> status becomes unreadable, hasSelectedProfile becomes false
+    await h.store.markUnreadable(id);
+    await h.controller.refresh();
+    assert.equal(h.controller.snapshot().selectedMeta.status, 'unreadable');
+    assert.equal(h.controller.snapshot().hasSelectedProfile, false);
   }
 
   console.log('PASS: ui_profile_controller host tests');

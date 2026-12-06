@@ -1,3 +1,6 @@
+import { common, ConfigurationConstant } from '@kit.AbilityKit';
+import { ThemeMode } from '@proxypane/contract';
+
 /** HarmonyOS 7.0 (API 26) surface, semantic color, radius, spacing, and typography tokens. */
 export class ThemeColors {
   static readonly bgCanvas: Resource = $r('app.color.bg_canvas');
@@ -50,4 +53,24 @@ export class ThemeFont {
   static readonly alert: number = 13;
   static readonly caption: number = 12;
   static readonly tabLabel: number = 11;
+}
+
+export function toApplicationColorMode(themeMode: ThemeMode): ConfigurationConstant.ColorMode {
+  if (themeMode === 'dark') {
+    return ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+  }
+  if (themeMode === 'light') {
+    return ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
+  }
+  return ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
+}
+
+/** Applies ThemeMode to the application context; returns false if ApplicationContext rejects it. */
+export function applyApplicationColorMode(context: common.Context, mode: ThemeMode): boolean {
+  try {
+    context.getApplicationContext().setColorMode(toApplicationColorMode(mode));
+    return true;
+  } catch (_error) {
+    return false;
+  }
 }

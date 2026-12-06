@@ -1,4 +1,4 @@
-import { common, ConfigurationConstant, Want } from '@kit.AbilityKit';
+import { common, Want } from '@kit.AbilityKit';
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
@@ -20,9 +20,10 @@ import {
   deriveProfileCheck, MAX_CONFIG_BYTES
 } from '@proxypane/vpn';
 import {
-  formatProfileRef, PickedJsonFile, ProfileManager, ProfileMeta, ProfileStore, ProfileValidation,
-  SubscriptionDownloader, UiProfileController, UiProfileState
+  ChunkedReadError, formatProfileRef, PickedJsonFile, ProfileActionError, ProfileManager, ProfileMeta, ProfileStore,
+  ProfileValidation, SubscriptionDownloader, UiProfileController, UiProfileState
 } from '@proxypane/profile-store';
+import { readAllBytesAsync } from '@proxypane/profile-store/harmony/HarmonyFileIo';
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
 import { LocalSocketTransport } from '../control/LocalSocketTransport';
@@ -31,7 +32,7 @@ import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
 import { HarmonyPreferencesStorage } from '../control/HarmonyPreferencesStorage';
 import { VpnAuthObserver } from '../control/VpnAuthObserver';
 import { HarmonyNotificationPort } from '../notification/HarmonyNotificationPort';
-import { ThemeColors, ThemeFont } from '../theme/ThemeTokens';
+import { applyApplicationColorMode, ThemeColors, ThemeFont } from '../theme/ThemeTokens';
 import { HomeTab } from '../components/HomeTab';
 import { AddProfileSheet } from '../components/AddProfileSheet';
 import { SwitchProfileSheet } from '../components/SwitchProfileSheet';
@@ -72,23 +73,29 @@ function describe(snapshot: ServiceSnapshot | undefined): string {
   return `${snapshot.phase} ${snapshot.session.state} error=${snapshot.session.error}${reason}`;
 }
 
-function readFile(uri: string): string {
-  const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+async function readFile(uri: string): Promise<string> {
+  let file: fileIo.File;
   try {
-    const size = fileIo.statSync(file.fd).size;
-    if (size > MAX_CONFIG_BYTES) {
-      throw new Error('profile file is larger than 1 MiB');
-    }
-    const buffer = new ArrayBuffer(size);
-    let offset = 0;
-    while (offset < size) {
-      const read = fileIo.readSync(file.fd, buffer, { offset: offset, length: size - offset });
-      if (read <= 0) {
-        break;
+    file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+  } catch (_openErr) {
+    throw new ProfileActionError('store_error');
+  }
+  try {
+    // Do not trust picker stat.size; read sequentially up to MAX_CONFIG_BYTES.
+    let bytes: Uint8Array;
+    try {
+      bytes = await readAllBytesAsync(file.fd, MAX_CONFIG_BYTES);
+    } catch (readErr) {
+      if (readErr instanceof ChunkedReadError && readErr.code === 'too_large') {
+        throw new ProfileActionError('too_large');
       }
-      offset += read;
+      throw new ProfileActionError('store_error');
     }
-    return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(new Uint8Array(buffer, 0, offset));
+    try {
+      return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);
+    } catch (_decodeErr) {
+      throw new ProfileActionError('invalid_utf8');
+    }
   } finally {
     fileIo.closeSync(file);
   }
@@ -166,12 +173,14 @@ struct Index {
   @State nodeLayout: NodeLayoutMode = 'grid';
   @State nodeSortMode: NodeSortMode = 'default';
   @State showAddProfileSheet: boolean = false;
+  @State addSheetGen: number = 0;
   @State showSwitchProfileSheet: boolean = false;
   @State showGlobalExitSheet: boolean = false;
   @State addSheetError: string = '';
   @State activeProfileSheetId: string = '';
   @State showProfileMoreSheet: boolean = false;
   @State showEditProfileSheet: boolean = false;
+  @State editSheetGen: number = 0;
   @State showProfileInfoSheet: boolean = false;
   @State editDraftName: string = '';
   @State editDraftUrl: string = '';
@@ -466,11 +475,18 @@ struct Index {
           const options = new picker.DocumentSelectOptions();
           options.maxSelectNumber = 1;
           options.fileSuffixFilters = ['.json'];
-          const uris = await new picker.DocumentViewPicker(context).select(options);
-          if (uris.length === 0) {
-            return undefined;
+          try {
+            const uris = await new picker.DocumentViewPicker(context).select(options);
+            if (uris.length === 0) {
+              return undefined;
+            }
+            return { name: profileName(uris[0]), content: await readFile(uris[0]) };
+          } catch (error) {
+            if (error instanceof ProfileActionError) {
+              throw error;
+            }
+            throw new ProfileActionError('store_error');
           }
-          return { name: profileName(uris[0]), content: readFile(uris[0]) };
         },
         onNeedsUrlFix: (id: string): void => { this.openEditProfileSheet(id); },
         onStateChange: (state: UiProfileState): void => { this.syncProfileState(state); },
@@ -796,16 +812,9 @@ struct Index {
   private applyThemeMode(mode: ThemeMode): void {
     this.themeMode = mode;
     this.prefs?.updateThemeMode(mode).catch(() => {});
-    try {
-      let colorMode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
-      if (mode === 'dark') {
-        colorMode = ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
-      } else if (mode === 'light') {
-        colorMode = ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
-      }
-      this.context?.getApplicationContext().setColorMode(colorMode);
-    } catch (_error) {
-      // Preference is already persisted; next cold start applies colorMode.
+    if (this.context === undefined || !applyApplicationColorMode(this.context, mode)) {
+      hilog.warn(0x0000, STATUS_TAG, 'Failed to apply theme mode %{public}s', mode);
+      this.showToast('主题切换未能立即生效，将在下次启动时应用');
     }
   }
 
@@ -907,6 +916,13 @@ struct Index {
     return this.profiles.find((p: ProfileMeta): boolean => p.id === this.activeProfileSheetId);
   }
 
+  private openAddProfileSheet(): void {
+    this.addSheetError = '';
+    this.subUrl = '';
+    this.addSheetGen += 1;
+    this.showAddProfileSheet = true;
+  }
+
   private openEditProfileSheet(id: string): void {
     const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
     if (target === undefined) {
@@ -916,6 +932,7 @@ struct Index {
     this.editDraftName = target.name;
     this.editDraftUrl = '';
     this.editSheetError = '';
+    this.editSheetGen += 1;
     if (this.showProfileMoreSheet) {
       this.showProfileMoreSheet = false;
       setTimeout((): void => {
@@ -943,6 +960,7 @@ struct Index {
     const rawUrl = this.subUrl;
     // Clear the URL input immediately so credentials/tokens do not linger in UI state (ADR 0009).
     this.subUrl = '';
+    this.addSheetGen += 1;
     this.profileCtrl?.submitAddSubscription(rawName, rawUrl, (): void => {
       this.subName = '';
       this.showAddProfileSheet = false;
@@ -958,6 +976,7 @@ struct Index {
     const nextUrl = this.editDraftUrl;
     // Clear plaintext URL from UI state immediately (ADR 0009).
     this.editDraftUrl = '';
+    this.editSheetGen += 1;
     this.profileCtrl?.runSaveEdit(target.id, nextName, nextUrl, (): void => {
       this.showEditProfileSheet = false;
     });
@@ -987,16 +1006,23 @@ struct Index {
       profileBusy: this.profileBusy,
       sessionActive: this.isVpnSessionActive(),
       errorText: this.addSheetError,
+      sheetGen: this.addSheetGen,
       onNameChange: (v: string): void => {
         this.subName = v;
       },
       onUrlChange: (v: string): void => {
+        if (!this.showAddProfileSheet) {
+          return;
+        }
         this.subUrl = v;
       },
       onSubmitSubscription: (): void => {
         this.submitAddSubscriptionFromSheet();
       },
       onError: (msg: string): void => {
+        if (!this.showAddProfileSheet) {
+          return;
+        }
         this.addSheetError = msg;
       }
     })
@@ -1085,16 +1111,23 @@ struct Index {
       draftUrl: this.editDraftUrl,
       busy: this.profileBusy,
       errorText: this.editSheetError,
+      sheetGen: this.editSheetGen,
       onNameChange: (v: string): void => {
         this.editDraftName = v;
       },
       onUrlChange: (v: string): void => {
+        if (!this.showEditProfileSheet) {
+          return;
+        }
         this.editDraftUrl = v;
       },
       onSave: (): void => {
         this.saveEditProfile();
       },
       onError: (msg: string): void => {
+        if (!this.showEditProfileSheet) {
+          return;
+        }
         this.editSheetError = msg;
       }
     })
@@ -1278,6 +1311,7 @@ struct Index {
             serviceEndedAbnormal: this.serviceEndedAbnormal,
             homeErrorKind: this.homeErrorKind,
             userErrorText: this.userErrorText,
+            profileErrorText: this.profileErrorText,
             uptimeText: this.uptimeText,
             trafficAvailable: this.trafficAvailable,
             rxRateText: this.rxRateText,
@@ -1313,8 +1347,7 @@ struct Index {
               this.switchTab(2);
             },
             onOpenAddProfile: (): void => {
-              this.addSheetError = '';
-              this.showAddProfileSheet = true;
+              this.openAddProfileSheet();
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
@@ -1353,8 +1386,7 @@ struct Index {
             nodeLatencyMap: this.nodeLatencyMap,
             expandedGroupIds: this.expandedGroupIds,
             onOpenAddProfile: (): void => {
-              this.addSheetError = '';
-              this.showAddProfileSheet = true;
+              this.openAddProfileSheet();
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
@@ -1391,8 +1423,7 @@ struct Index {
             userErrorText: this.profileErrorText,
             statusMessage: this.profileStatusMessage,
             onOpenAddProfile: (): void => {
-              this.addSheetError = '';
-              this.showAddProfileSheet = true;
+              this.openAddProfileSheet();
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
@@ -1480,6 +1511,7 @@ struct Index {
           showClose: true,
           backgroundColor: ThemeColors.bgCanvas,
           onDisappear: (): void => {
+            this.addSheetGen += 1;
             this.subUrl = '';
             this.addSheetError = '';
           }
@@ -1534,6 +1566,7 @@ struct Index {
           showClose: true,
           backgroundColor: ThemeColors.bgCanvas,
           onDisappear: (): void => {
+            this.editSheetGen += 1;
             this.editDraftUrl = '';
             this.editSheetError = '';
           }

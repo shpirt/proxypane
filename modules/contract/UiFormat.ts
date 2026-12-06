@@ -171,7 +171,7 @@ export function describeUserError(code: string): string {
     return '配置或响应体超出大小限制';
   }
   if (trimmed === 'invalid_utf8') {
-    return '订阅响应不是有效的 UTF-8 文本';
+    return '配置文件或订阅响应不是有效的 UTF-8 文本';
   }
   if (trimmed === 'invalid_config') {
     return '配置内核校验未通过，请检查节点与规则格式';

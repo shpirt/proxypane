@@ -178,7 +178,9 @@ export class UiProfileController {
       this.selectedProfileId = selected;
       this.profiles = list;
       this.selectedMeta = list.find((meta: ProfileMeta): boolean => meta.id === selected);
-      this.hasSelectedProfile = this.selectedMeta !== undefined && this.selectedMeta.current !== null;
+      this.hasSelectedProfile = this.selectedMeta !== undefined &&
+        this.selectedMeta.current !== null &&
+        this.selectedMeta.status !== 'unreadable';
       await this.ports.onSelectedLoaded(this.selectedMeta);
       const meta = this.selectedMeta;
       this.profileText = meta === undefined || meta.current === null ? '当前配置：未导入' :
@@ -218,12 +220,12 @@ export class UiProfileController {
   }
 
   async importLocal(): Promise<void> {
-    const picked = await this.ports.pickJsonFile();
-    if (picked === undefined) {
-      this.ports.onShow('message', 'Import cancelled');
-      return;
-    }
     try {
+      const picked = await this.ports.pickJsonFile();
+      if (picked === undefined) {
+        this.ports.onShow('message', 'Import cancelled');
+        return;
+      }
       const outcome: ProfileOperationResult = await this.ports.manager.importFile(picked.name, picked.content, true);
       this.profileErrorText = '';
       const notes = formatImportNotes(outcome.notes);
@@ -233,6 +235,7 @@ export class UiProfileController {
       this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
       this.ports.onShow('message', formatProfileActionLog('Import refused', error as Object));
       this.emit();
+      this.ports.onToast(this.profileErrorText);
     }
   }
 
@@ -373,11 +376,11 @@ export class UiProfileController {
       '覆盖重导本地配置需要先断开当前 VPN 连接，是否继续？',
       '断开并重导',
       async (): Promise<void> => {
-        const picked = await this.ports.pickJsonFile();
-        if (picked === undefined) {
-          return;
-        }
         try {
+          const picked = await this.ports.pickJsonFile();
+          if (picked === undefined) {
+            return;
+          }
           const outcome = await this.ports.manager.replaceLocalProfile(id, picked.content);
           this.profileErrorText = '';
           this.profileStatusMessage = `已重新导入 ${outcome.meta.name}`;
@@ -386,6 +389,7 @@ export class UiProfileController {
           this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
           this.ports.onShow('message', formatProfileActionLog('Reimport refused', error as Object));
           this.emit();
+          this.ports.onToast(this.profileErrorText);
         }
       }
     );

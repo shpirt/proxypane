@@ -9,10 +9,22 @@ export struct EditProfileSheet {
   @Prop draftUrl: string = '';
   @Prop busy: boolean = false;
   @Prop errorText: string = '';
+  @Prop sheetGen: number = 0;
+  private alive: boolean = true;
+  private pasteSeq: number = 0;
   onNameChange: (value: string) => void = (): void => {};
   onUrlChange: (value: string) => void = (): void => {};
   onSave: () => void = (): void => {};
   onError: (message: string) => void = (): void => {};
+
+  aboutToAppear(): void {
+    this.alive = true;
+  }
+
+  aboutToDisappear(): void {
+    this.alive = false;
+    this.pasteSeq += 1;
+  }
 
   private urlPlaceholder(): string {
     if (this.profile?.status === 'url_unreadable') {
@@ -100,7 +112,14 @@ export struct EditProfileSheet {
                 .enabled(!this.busy)
                 .onClick((_event: ClickEvent, result: PasteButtonOnClickResult): void => {
                   if (result === PasteButtonOnClickResult.SUCCESS) {
+                    const seq = ++this.pasteSeq;
+                    const gen = this.sheetGen;
+                    const targetProfileId = this.profile?.id ?? '';
                     pasteboard.getSystemPasteboard().getData().then((data: pasteboard.PasteData): void => {
+                      if (!this.alive || seq !== this.pasteSeq || gen !== this.sheetGen ||
+                        (this.profile?.id ?? '') !== targetProfileId) {
+                        return;
+                      }
                       const text = data.getPrimaryText().trim();
                       if (text.length > 0) {
                         this.onUrlChange(text);
@@ -109,6 +128,10 @@ export struct EditProfileSheet {
                         this.onError('剪贴板中没有文本内容');
                       }
                     }).catch((): void => {
+                      if (!this.alive || seq !== this.pasteSeq || gen !== this.sheetGen ||
+                        (this.profile?.id ?? '') !== targetProfileId) {
+                        return;
+                      }
                       this.onError('未能读取剪贴板，请长按输入框手动粘贴');
                     });
                   } else {
