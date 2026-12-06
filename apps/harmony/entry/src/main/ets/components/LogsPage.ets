@@ -1,8 +1,16 @@
 import { CoreCapabilityEntry, CoreDescriptor, unavailableCoreDescriptor } from '@proxypane/contract';
-import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+import {
+  isLargeBreakpoint,
+  isMediumOrLarger,
+  ThemeColors,
+  ThemeFont,
+  ThemeRadius,
+  ThemeSpacing
+} from '../theme/ThemeTokens';
 
 @Component
 export struct LogsPage {
+  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop logsText: string = '';
   @Prop hasLogLines: boolean = false;
   @Prop lifecycleLogsText: string = '';
@@ -37,8 +45,19 @@ export struct LogsPage {
     return `${this.coreDescriptor.coreId} ${this.coreDescriptor.coreVersion} · ABI ${this.coreDescriptor.bridgeAbiVersion} · ${this.coreDescriptor.configDialect}`;
   }
 
+  private contentMaxWidth(): Length {
+    if (isLargeBreakpoint(this.widthBp)) {
+      return 960;
+    }
+    if (isMediumOrLarger(this.widthBp)) {
+      return 720;
+    }
+    return '100%';
+  }
+
   build() {
     Scroll() {
+      Column() {
       Column({ space: 12 }) {
         Column({ space: 10 }) {
           Row({ space: 6 }) {
@@ -328,7 +347,11 @@ export struct LogsPage {
         .borderRadius(ThemeRadius.card)
       }
       .width('100%')
+      .constraintSize({ maxWidth: this.contentMaxWidth() })
+      }
+      .width('100%')
       .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+      .alignItems(HorizontalAlign.Center)
     }
     .align(Alignment.Top)
     .width('100%')

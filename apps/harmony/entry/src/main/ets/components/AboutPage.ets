@@ -1,4 +1,4 @@
-import { ThemeColors, ThemeFont, ThemeRadius } from '../theme/ThemeTokens';
+import { standardContentMaxWidth, ThemeColors, ThemeFont, ThemeRadius } from '../theme/ThemeTokens';
 
 interface AboutItem {
   title: string;
@@ -26,10 +26,12 @@ const ABOUT_ITEMS: AboutItem[] = [
 
 @Component
 export struct AboutPage {
+  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop versionName: string = '1.0.0';
 
   build() {
     Scroll() {
+      Column() {
       Column() {
         Column({ space: 10 }) {
           Image($r('app.media.app_icon'))
@@ -80,7 +82,11 @@ export struct AboutPage {
         .borderRadius(ThemeRadius.card)
       }
       .width('100%')
+      .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+      }
+      .width('100%')
       .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+      .alignItems(HorizontalAlign.Center)
     }
     .align(Alignment.Top)
     .width('100%')

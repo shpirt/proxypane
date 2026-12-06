@@ -3,7 +3,8 @@
     "name": "profile_store",
     "type": "har",
     "deviceTypes": [
-      "phone"
+      "phone",
+      "tablet"
     ]
   }
 }

@@ -3,7 +3,8 @@
     "name": "vpn",
     "type": "har",
     "deviceTypes": [
-      "phone"
+      "phone",
+      "tablet"
     ]
   }
 }
