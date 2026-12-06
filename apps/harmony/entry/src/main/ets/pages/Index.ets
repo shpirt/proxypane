@@ -1,4 +1,4 @@
-import { common, ConfigurationConstant, Want } from '@kit.AbilityKit';
+import { common, Want } from '@kit.AbilityKit';
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
@@ -32,7 +32,7 @@ import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
 import { HarmonyPreferencesStorage } from '../control/HarmonyPreferencesStorage';
 import { VpnAuthObserver } from '../control/VpnAuthObserver';
 import { HarmonyNotificationPort } from '../notification/HarmonyNotificationPort';
-import { ThemeColors, ThemeFont } from '../theme/ThemeTokens';
+import { applyApplicationColorMode, ThemeColors, ThemeFont } from '../theme/ThemeTokens';
 import { HomeTab } from '../components/HomeTab';
 import { AddProfileSheet } from '../components/AddProfileSheet';
 import { SwitchProfileSheet } from '../components/SwitchProfileSheet';
@@ -810,16 +810,9 @@ struct Index {
   private applyThemeMode(mode: ThemeMode): void {
     this.themeMode = mode;
     this.prefs?.updateThemeMode(mode).catch(() => {});
-    try {
-      let colorMode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
-      if (mode === 'dark') {
-        colorMode = ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
-      } else if (mode === 'light') {
-        colorMode = ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
-      }
-      this.context?.getApplicationContext().setColorMode(colorMode);
-    } catch (_error) {
-      // Preference is already persisted; next cold start applies colorMode.
+    if (this.context === undefined || !applyApplicationColorMode(this.context, mode)) {
+      hilog.warn(0x0000, STATUS_TAG, 'Failed to apply theme mode %{public}s', mode);
+      this.showToast('主题切换未能立即生效，将在下次启动时应用');
     }
   }
 

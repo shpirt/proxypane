@@ -35,7 +35,7 @@
    - **目标位置**：`modules/contract/SessionPreferences.ts`、`apps/harmony/entry/src/main/ets/control/HarmonyPreferencesStorage.ets`、`apps/harmony/entry/src/main/ets/entryability/EntryAbility.ets`、`apps/harmony/entry/src/main/resources/{base,dark}/element/color.json`。
    - **改造要求**：
      - 保持 `SESSION_PREFS_VERSION = 1` 向后兼容，新增可选字段 `themeMode`（`'system' | 'light' | 'dark'`）、`nodeProbeUrl`（复用 `validProbeUrl` 校验）、`nodeLayout`（`'grid' | 'list'`）、`nodeSortMode`（`'default' | 'latency_asc' | 'hide_timeout'`），缺省或非法值回退默认值，绝不破坏既有用户的 `policy` 与 `nodeSelections`。
-     - `EntryAbility.onCreate` 在 `loadContent` 前同步读取 `themeMode` 并调用 `ApplicationContext.setColorMode(ConfigurationConstant.ColorMode.*)`（替换硬编码 `COLOR_MODE_NOT_SET`）；设置页切换即时生效，并同步更新深浅色资源文件。
+     - `EntryAbility.onWindowStageCreate` 在 `windowStage.loadContent('pages/Index', ...)` 成功回调中同步读取 `themeMode` 并通过共享辅助函数 `applyApplicationColorMode` 调用 `ApplicationContext.setColorMode(ConfigurationConstant.ColorMode.*)`（替换硬编码 `COLOR_MODE_NOT_SET`）；设置页切换复用同一辅助函数即时生效，并同步更新深浅色资源文件。
 
 3. **剪贴板安全粘贴控件（HarmonyOS `PasteButton`）与 ADR 0009 链接脱敏编辑**
    - **现状缺口**：HarmonyOS 7.0 下普通按钮读取 `pasteboard.getSystemPasteboard().getData()` 会受权限拦截；同时依据 [ADR 0009](../decisions/0009-profile-storage-and-secrets.md)，`ProfileMeta` 不保存完整订阅 URL（仅存 `host`），编辑弹窗不得预填明文订阅链接。
