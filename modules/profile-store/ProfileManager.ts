@@ -1,7 +1,8 @@
 import { StoreError } from './Ports';
 import {
-  formatProfileRef, MAX_BODY_BYTES, MAX_NAME_LENGTH, MAX_URL_LENGTH, NewProfile, ProfileAppScope, ProfileMeta,
-  ProfileStore, ProfileSummaryPatch, subscriptionHost, SubscriptionQuota, ValidationResult
+  formatProfileRef, MAX_BODY_BYTES, MAX_NAME_LENGTH, MAX_URL_LENGTH, NewProfile, ProfileAppScope,
+  ProfileEditChanges, ProfileMeta, ProfileStore, ProfileSummaryPatch, subscriptionHost, SubscriptionQuota,
+  ValidationResult
 } from './ProfileStore';
 
 const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
@@ -641,6 +642,22 @@ export class ProfileManager {
     }
   }
 
+  async editProfile(id: string, changes: ProfileEditChanges): Promise<ProfileMeta> {
+    const cleanChanges: ProfileEditChanges = {};
+    if (changes.name !== undefined) {
+      cleanChanges.name = validateProfileName(changes.name);
+    }
+    if (changes.subscriptionUrl !== undefined) {
+      validateSubscriptionUrl(changes.subscriptionUrl);
+      cleanChanges.subscriptionUrl = changes.subscriptionUrl;
+    }
+    try {
+      return await this.store.edit(id, cleanChanges);
+    } catch (error) {
+      throw mapStoreError(error as Object);
+    }
+  }
+
   async rollback(id: string): Promise<ProfileOperationResult> {
     this.requireDisconnected();
     let notes: string[] = [];
@@ -711,10 +728,7 @@ export class ProfileManager {
         result.ok = checked.ok;
         result.code = checked.ok ? '' : checkCode;
         return result;
-      });
-      if (selectAfter) {
-        await this.store.select(meta.id);
-      }
+      }, selectAfter);
       return { meta: meta, notes: notes };
     } catch (error) {
       if (checkFailed) {

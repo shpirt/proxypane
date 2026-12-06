@@ -459,6 +459,66 @@ async function main() {
     assert.equal(replaced.meta.previous.rev, 1);
   }
 
+  // 10. R27: create+select and editProfile commit atomically
+  {
+    const ctx = setup(async () => ({
+      statusCode: 200,
+      location: '',
+      body: Uint8Array.from(Buffer.from(JSON.stringify({ ok: true, v: 1 }), 'utf8'))
+    }));
+    const origWriteAtomic = ctx.files.writeAtomic.bind(ctx.files);
+    let indexWrites = 0;
+    ctx.files.writeAtomic = async (path, data) => {
+      if (path === 'index.json') {
+        indexWrites += 1;
+      }
+      return origWriteAtomic(path, data);
+    };
+
+    const imported = await ctx.manager.importFile('SingleCommit', JSON.stringify({ ok: true, v: 1 }), true);
+    assert.equal(indexWrites, 1);
+    assert.equal(await ctx.manager.selectedId(), imported.meta.id);
+
+    const sub = await ctx.manager.addSubscription('SubAtomic', 'https://atomic.example/1', true);
+    assert.equal(indexWrites, 2);
+    assert.equal(await ctx.manager.selectedId(), sub.meta.id);
+
+    // Invalid URL leaves name unchanged; invalid name leaves URL unchanged
+    await expectActionError(
+      ctx.manager.editProfile(sub.meta.id, { name: 'ShouldNotRename', subscriptionUrl: 'http://bad.example/2' }),
+      'invalid_url'
+    );
+    await expectActionError(
+      ctx.manager.editProfile(sub.meta.id, { name: '   ', subscriptionUrl: 'https://atomic.example/2' }),
+      'invalid_argument'
+    );
+    const untouched = (await ctx.manager.list()).find(p => p.id === sub.meta.id);
+    assert.equal(untouched.name, 'SubAtomic');
+    assert.equal(await ctx.store.readSubscriptionUrl(sub.meta.id), 'https://atomic.example/1');
+
+    // index.json write failure leaves both name and URL unchanged
+    ctx.files.failWrites = /^index\.json$/;
+    await expectActionError(
+      ctx.manager.editProfile(sub.meta.id, { name: 'FailCommit', subscriptionUrl: 'https://atomic.example/2' }),
+      'store_error'
+    );
+    ctx.files.failWrites = null;
+    const afterFail = (await ctx.manager.list()).find(p => p.id === sub.meta.id);
+    assert.equal(afterFail.name, 'SubAtomic');
+    assert.equal(await ctx.store.readSubscriptionUrl(sub.meta.id), 'https://atomic.example/1');
+
+    // Successful editProfile commits both in one index.json write
+    indexWrites = 0;
+    const edited = await ctx.manager.editProfile(sub.meta.id, {
+      name: 'SubAtomicRenamed',
+      subscriptionUrl: 'https://atomic.example/2'
+    });
+    assert.equal(indexWrites, 1);
+    assert.equal(edited.name, 'SubAtomicRenamed');
+    assert.equal(edited.host, 'atomic.example');
+    assert.equal(await ctx.store.readSubscriptionUrl(sub.meta.id), 'https://atomic.example/2');
+  }
+
   console.log('PASS: profile manager, subscription downloader and rollback fault tests');
 }
 

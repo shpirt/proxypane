@@ -268,6 +268,30 @@ async function main() {
     assert.ok(pickedMeta && pickedMeta.id === firstId);
   }
 
+  // 6. R27: saveEdit commits name and URL atomically; invalid URL does not partially rename
+  {
+    const h = setup();
+    h.controller.submitAddSubscription('OrigName', 'https://orig.example/1', () => {});
+    await waitIdle(h.controller);
+    const id = h.controller.snapshot().profiles[0].id;
+
+    let closed = false;
+    await h.controller.saveEdit(id, 'PartialName', 'http://insecure.example/2', () => { closed = true; });
+    assert.equal(closed, false);
+    assert.ok(h.controller.snapshot().editSheetError.length > 0);
+    await h.controller.refresh();
+    const afterInvalid = h.controller.snapshot().profiles.find(p => p.id === id);
+    assert.equal(afterInvalid.name, 'OrigName');
+    assert.equal(afterInvalid.host, 'orig.example');
+
+    await h.controller.saveEdit(id, 'AtomicName', 'https://next.example/2', () => { closed = true; });
+    assert.equal(closed, true);
+    assert.equal(h.controller.snapshot().editSheetError, '');
+    const afterValid = h.controller.snapshot().profiles.find(p => p.id === id);
+    assert.equal(afterValid.name, 'AtomicName');
+    assert.equal(afterValid.host, 'next.example');
+  }
+
   console.log('PASS: ui_profile_controller host tests');
 }
 

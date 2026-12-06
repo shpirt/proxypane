@@ -1,6 +1,6 @@
 import { StoreError } from './Ports';
 import { ProfileActionError, ProfileManager, ProfileOperationResult, suggestProfileName } from './ProfileManager';
-import { ProfileMeta, subscriptionHost } from './ProfileStore';
+import { ProfileEditChanges, ProfileMeta, subscriptionHost } from './ProfileStore';
 
 export interface UiProfileState {
   profiles: ProfileMeta[];
@@ -468,11 +468,15 @@ export class UiProfileController {
       return;
     }
     try {
+      const changes: ProfileEditChanges = {};
       if (nextName !== target.name) {
-        await this.ports.manager.renameProfile(target.id, nextName);
+        changes.name = nextName;
       }
       if (target.source === 'subscription' && nextUrl.length > 0) {
-        await this.ports.manager.updateSubscriptionUrl(target.id, nextUrl);
+        changes.subscriptionUrl = nextUrl;
+      }
+      if (changes.name !== undefined || changes.subscriptionUrl !== undefined) {
+        await this.ports.manager.editProfile(target.id, changes);
       }
       this.profileErrorText = '';
       this.editSheetError = '';
