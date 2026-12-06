@@ -133,8 +133,13 @@ export function sameTunnelPlan(a: TunnelPlan, b: TunnelPlan): boolean {
       return false;
     }
   }
-  for (let i = 0; i < a.apps.bundles.length; i++) {
-    if (a.apps.bundles[i] !== b.apps.bundles[i]) {
+  const aBundles = new Set<string>(a.apps.bundles);
+  const bBundles = new Set<string>(b.apps.bundles);
+  if (aBundles.size !== bBundles.size) {
+    return false;
+  }
+  for (const bundle of aBundles) {
+    if (!bBundles.has(bundle)) {
       return false;
     }
   }
