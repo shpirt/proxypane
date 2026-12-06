@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstring>
+#include <deque>
 #include <fcntl.h>
 #include <map>
 #include <mutex>
@@ -69,6 +70,7 @@ struct Server::Impl {
     int fd = -1;
     std::string input, output, closeReason;
     bool closing = false;
+    bool acceptedDelivered = false;
     size_t queued = 0; // Frames given to the sink and not yet Delivered().
     Clock::time_point closeDeadline{};
   };
@@ -80,6 +82,7 @@ struct Server::Impl {
   std::thread worker;
   mutable std::mutex mutex; // Guards clients, counters and the wake descriptors.
   std::map<uint32_t, Client> clients;
+  std::deque<Event> pendingClosed;
   uint32_t nextClient = 0;
   std::atomic<bool> stopping{false};
   std::mutex stopMutex;
@@ -104,15 +107,28 @@ struct Server::Impl {
     if (!ok) ++eventsDropped;
     return ok;
   }
-  // Worker only. Closes and forgets the client; emits Closed after unlocking.
+  // Worker only. Closes and forgets the client; emits Closed after unlocking
+  // if Accepted was delivered, queueing it on backpressure.
   // The reason is taken by value: callers may pass a string owned by the entry being erased.
   void Drop(std::unique_lock<std::mutex> &lock, uint32_t id, std::string reason, bool byServer) {
     auto found = clients.find(id);
     if (found == clients.end()) return;
+    const bool notifyClosed = found->second.acceptedDelivered;
     close(found->second.fd);
     clients.erase(found);
     if (byServer) ++serverClosed; else ++peerClosed;
-    Deliver(lock, Event{Event::Kind::Closed, id, -1, -1, std::move(reason)});
+    if (!notifyClosed) return;
+    const std::string savedReason = reason;
+    if (!Deliver(lock, Event{Event::Kind::Closed, id, -1, -1, std::move(reason)})) {
+      pendingClosed.push_back(Event{Event::Kind::Closed, id, -1, -1, savedReason});
+    }
+  }
+  void FlushPendingClosed(std::unique_lock<std::mutex> &lock) {
+    while (!pendingClosed.empty() && !stopping) {
+      Event ev = pendingClosed.front();
+      if (!Deliver(lock, Event{ev.kind, ev.client, ev.peerPid, ev.peerUid, ev.data})) break;
+      pendingClosed.pop_front();
+    }
   }
   void RejectOversize(Client &client) {
     ++oversize;
@@ -146,7 +162,12 @@ struct Server::Impl {
       clients[id].fd = fd;
       ++accepted;
       // A client the protocol layer never heard of would have every frame ignored.
-      if (!Deliver(lock, Event{Event::Kind::Accepted, id, pid, uid, ""})) Drop(lock, id, "event queue full", true);
+      if (Deliver(lock, Event{Event::Kind::Accepted, id, pid, uid, ""})) {
+        auto it = clients.find(id);
+        if (it != clients.end()) it->second.acceptedDelivered = true;
+      } else {
+        Drop(lock, id, "event queue full", true);
+      }
     }
   }
   // Worker only. Emits complete lines while the client is below the queue cap.
@@ -210,7 +231,10 @@ struct Server::Impl {
   void Run() {
     std::unique_lock<std::mutex> lock(mutex);
     while (!stopping) {
-      std::vector<pollfd> fds{{listener, POLLIN, 0}, {wakeRead, POLLIN, 0}};
+      FlushPendingClosed(lock);
+      if (stopping) break;
+      const short listenerEvents = pendingClosed.empty() ? POLLIN : 0;
+      std::vector<pollfd> fds{{listener, listenerEvents, 0}, {wakeRead, POLLIN, 0}};
       std::vector<uint32_t> ids;
       for (auto &[id, client] : clients) {
         short events = Readable(client) ? POLLIN : 0;
@@ -218,8 +242,9 @@ struct Server::Impl {
         fds.push_back({client.fd, events, 0});
         ids.push_back(id);
       }
+      const int timeoutMs = pendingClosed.empty() ? kPollMs : 20;
       lock.unlock();
-      const int ready = poll(fds.data(), fds.size(), kPollMs);
+      const int ready = poll(fds.data(), fds.size(), timeoutMs);
       lock.lock();
       if (stopping) break;
       if (ready < 0) {
@@ -230,7 +255,7 @@ struct Server::Impl {
         char drain[64];
         while (read(wakeRead, drain, sizeof(drain)) > 0) {}
       }
-      if (fds[0].revents & POLLIN) Accept(lock);
+      if (pendingClosed.empty() && (fds[0].revents & POLLIN)) Accept(lock);
       for (size_t i = 0; i < ids.size(); ++i) {
         const short revents = fds[i + 2].revents;
         if (revents & POLLNVAL) { Drop(lock, ids[i], "invalid descriptor", false); continue; }

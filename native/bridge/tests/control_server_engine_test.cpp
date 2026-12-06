@@ -41,8 +41,10 @@ struct Events {
   std::deque<Event> items;
   std::atomic<bool> refuse{false};
   std::atomic<bool> refuseFrames{false};
+  std::atomic<bool> refuseClosed{false};
   bool Push(Event &&event) {
-    if (refuse || (refuseFrames && event.kind == Event::Kind::Frame)) return false;
+    if (refuse || (refuseFrames && event.kind == Event::Kind::Frame) ||
+        (refuseClosed && event.kind == Event::Kind::Closed)) return false;
     std::lock_guard<std::mutex> lock(mutex);
     items.push_back(std::move(event));
     changed.notify_all();
@@ -266,6 +268,24 @@ int main() {
     const auto lostClosed = events.Next(Event::Kind::Closed, "queue-full closed");
     Check(lostClosed.client == lostAccepted.client && lostClosed.data == "event queue full", "queue-full reason");
     close(lost);
+
+    // Undelivered Closed events are queued and pause accept until flushed.
+    const int c1 = Connect(path);
+    const auto a1 = events.Next(Event::Kind::Accepted, "accept c1");
+    events.refuseClosed = true;
+    close(c1);
+    Pause(60);
+    Check(events.Count(Event::Kind::Closed) == 0, "closed event queued while sink refuses");
+    const int c2 = Connect(path);
+    Pause(60);
+    Check(events.Count(Event::Kind::Accepted) == 0, "accept paused while closed event pending");
+    events.refuseClosed = false;
+    const auto c1Closed = events.Next(Event::Kind::Closed, "queued closed delivered");
+    Check(c1Closed.client == a1.client && c1Closed.data == "peer closed", "queued closed matches");
+    const auto a2 = events.Next(Event::Kind::Accepted, "accept resumed after closed flushed");
+    close(c2);
+    Check(events.Next(Event::Kind::Closed, "c2 closed").client == a2.client, "c2 closed");
+    std::cout << "PASS: undelivered Closed queued and accept paused until flushed\n";
 
     // Size limits: a request of exactly the cap passes; a large reply is delivered intact.
     const int sized = Connect(path);
