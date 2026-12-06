@@ -10,6 +10,7 @@ import {
   tabBottomPadding,
   ThemeColors,
   ThemeFont,
+  ThemeMotion,
   ThemeRadius,
   ThemeSpacing
 } from '../theme/ThemeTokens';
@@ -321,23 +322,37 @@ export struct HomeTab {
             .width(22)
             .height(22)
             .color(ThemeColors.accentText)
+            .transition(ThemeMotion.scaleFade())
         } else {
           SymbolGlyph($r('sys.symbol.power'))
             .fontSize(21)
             .fontColor([this.powerIconColor()])
+            .transition(ThemeMotion.scaleFade())
         }
       }
       .id(this.powerButtonId())
       .width(44)
       .height(44)
       .backgroundColor(this.powerButtonBg())
+      .animation(ThemeMotion.colorFast())
       .enabled(this.powerButtonEnabled())
       .accessibilityText(this.powerButtonAccessibility())
       .hoverEffect(HoverEffect.Highlight)
+      .clickEffect({ level: ClickEffectLevel.MIDDLE, scale: 0.92 })
       .onClick((): void => {
         this.handlePowerButtonClick();
       })
     }
+  }
+
+  private modeIndex(): number {
+    if (this.routingMode === 'global') {
+      return 1;
+    }
+    if (this.routingMode === 'direct') {
+      return 2;
+    }
+    return 0;
   }
 
   @Builder
@@ -350,10 +365,8 @@ export struct HomeTab {
       .fontSize(ThemeFont.rowValue)
       .fontWeight(this.routingMode === mode ? FontWeight.Medium : FontWeight.Regular)
       .fontColor(this.routingMode === mode ? ThemeColors.accentText : ThemeColors.textSecondary)
-      .backgroundColor(this.routingMode === mode ? ThemeColors.bgCard : Color.Transparent)
-      .shadow(this.routingMode === mode ?
-        { radius: 4, color: '#14000000', offsetX: 0, offsetY: 1 } :
-        { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+      .animation(ThemeMotion.colorFast())
+      .backgroundColor(Color.Transparent)
       .enabled(!disabled)
       .onClick((): void => {
         if (this.routingMode !== mode) {
@@ -442,6 +455,7 @@ export struct HomeTab {
           Row({ space: 9 }) {
             Circle({ width: 9, height: 9 })
               .fill(this.dotColor())
+              .animation(ThemeMotion.colorFast())
             Text(this.heroTitle())
               .fontSize(ThemeFont.heroTitle)
               .fontWeight(FontWeight.Bold)
@@ -578,12 +592,24 @@ export struct HomeTab {
     Column() {
       if (this.routingModesEnabled) {
         Column() {
-          Row({ space: 2 }) {
-            this.buildModeSegment('规则', 'rule', 'mode-rule-btn', this.isTransitionBusy())
-            this.buildModeSegment('全局', 'global', 'mode-global-btn',
-              this.isTransitionBusy() || !this.globalSupported)
-            this.buildModeSegment('直连', 'direct', 'mode-direct-btn',
-              this.isTransitionBusy() || !this.directSupported)
+          Stack({ alignContent: Alignment.Start }) {
+            Row()
+              .width('33.3333%')
+              .height(ThemeSpacing.touchMinHeight)
+              .borderRadius(ThemeRadius.pill)
+              .backgroundColor(ThemeColors.bgCard)
+              .shadow({ radius: 4, color: '#14000000', offsetX: 0, offsetY: 1 })
+              .translate({ x: `${this.modeIndex() * 100}%` })
+              .animation({ curve: ThemeMotion.springSnappy() })
+
+            Row() {
+              this.buildModeSegment('规则', 'rule', 'mode-rule-btn', this.isTransitionBusy())
+              this.buildModeSegment('全局', 'global', 'mode-global-btn',
+                this.isTransitionBusy() || !this.globalSupported)
+              this.buildModeSegment('直连', 'direct', 'mode-direct-btn',
+                this.isTransitionBusy() || !this.directSupported)
+            }
+            .width('100%')
           }
           .width('100%')
           .padding(3)

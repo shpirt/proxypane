@@ -1,6 +1,97 @@
 import { MAX_APP_BUNDLES } from '@proxypane/contract';
-import { standardContentMaxWidth, ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+import {
+  standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
+} from '../theme/ThemeTokens';
 import { APP_CATALOG_CATEGORIES, CatalogAppItem, HARMONY_APP_CATALOG } from './HarmonyAppCatalog';
+
+@Component
+struct CatalogCategoryChip {
+  @Prop label: string = '';
+  @Prop selected: boolean = false;
+  @Prop chipId: string = '';
+  onPick: () => void = (): void => {};
+
+  build() {
+    Button(this.label)
+      .id(this.chipId)
+      .height(32)
+      .padding({ left: 14, right: 14 })
+      .borderRadius(ThemeRadius.pill)
+      .fontSize(13)
+      .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
+      .fontColor(this.selected ? ThemeColors.onAccent : ThemeColors.textSecondary)
+      .backgroundColor(this.selected ? ThemeColors.accentFill : ThemeColors.bgCard)
+      .animation(ThemeMotion.colorFast())
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+      .onClick((): void => {
+        this.onPick();
+      })
+  }
+}
+
+@Component
+struct CatalogAppRow {
+  @Prop name: string = '';
+  @Prop bundleName: string = '';
+  @Prop selected: boolean = false;
+  @Prop rowId: string = '';
+  @Prop showDivider: boolean = false;
+  onToggle: () => void = (): void => {};
+
+  build() {
+    Column() {
+      if (this.showDivider) {
+        Divider()
+          .strokeWidth('1px')
+          .color(ThemeColors.divider)
+          .margin({ left: 16 })
+      }
+      Row({ space: 12 }) {
+        Column({ space: 2 }) {
+          Text(this.name)
+            .fontSize(ThemeFont.rowLabel)
+            .fontColor(ThemeColors.textPrimary)
+          Text(this.bundleName)
+            .fontSize(ThemeFont.caption)
+            .fontColor(ThemeColors.textMuted)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        Row() {
+          if (this.selected) {
+            SymbolGlyph($r('sys.symbol.checkmark'))
+              .fontSize(13)
+              .fontColor([ThemeColors.onAccent])
+              .transition(ThemeMotion.scaleFade())
+          }
+        }
+        .width(22)
+        .height(22)
+        .borderRadius(ThemeRadius.pill)
+        .backgroundColor(this.selected ? ThemeColors.accentFill : Color.Transparent)
+        .border({
+          width: this.selected ? 0 : 1.5,
+          color: ThemeColors.textMuted
+        })
+        .animation(ThemeMotion.colorFast())
+        .justifyContent(FlexAlign.Center)
+      }
+      .id(this.rowId)
+      .width('100%')
+      .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
+      .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+      .alignItems(VerticalAlign.Center)
+      .hoverEffect(HoverEffect.Highlight)
+      .onClick((): void => {
+        this.onToggle();
+      })
+    }
+    .width('100%')
+  }
+}
 
 @Component
 export struct AppCatalogPickerPage {
@@ -88,19 +179,15 @@ export struct AppCatalogPickerPage {
           Scroll() {
             Row({ space: 6 }) {
               ForEach(APP_CATALOG_CATEGORIES, (cat: string): void => {
-                Button(cat)
-                  .id(`catalog-cat-${cat}`)
-                  .height(32)
-                  .padding({ left: 14, right: 14 })
-                  .borderRadius(ThemeRadius.pill)
-                  .fontSize(13)
-                  .fontWeight(this.selectedCategory === cat ? FontWeight.Medium : FontWeight.Regular)
-                  .fontColor(this.selectedCategory === cat ? ThemeColors.onAccent : ThemeColors.textSecondary)
-                  .backgroundColor(this.selectedCategory === cat ? ThemeColors.accentFill : ThemeColors.bgCard)
-                  .onClick((): void => {
+                CatalogCategoryChip({
+                  label: cat,
+                  selected: this.selectedCategory === cat,
+                  chipId: `catalog-cat-${cat}`,
+                  onPick: (): void => {
                     this.selectedCategory = cat;
-                  })
-              }, (cat: string): string => `${cat}:${this.selectedCategory === cat}`)
+                  }
+                })
+              }, (cat: string): string => cat)
             }
           }
           .scrollable(ScrollDirection.Horizontal)
@@ -156,55 +243,17 @@ export struct AppCatalogPickerPage {
                 .width('100%')
             } else {
               ForEach(this.filteredApps(), (item: CatalogAppItem, index: number): void => {
-                if (index > 0) {
-                  Divider()
-                    .strokeWidth('1px')
-                    .color(ThemeColors.divider)
-                    .margin({ left: 16 })
-                }
-                Row({ space: 12 }) {
-                  Column({ space: 2 }) {
-                    Text(item.name)
-                      .fontSize(ThemeFont.rowLabel)
-                      .fontColor(ThemeColors.textPrimary)
-                    Text(item.bundleName)
-                      .fontSize(ThemeFont.caption)
-                      .fontColor(ThemeColors.textMuted)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                CatalogAppRow({
+                  name: item.name,
+                  bundleName: item.bundleName,
+                  selected: this.selectedBundles.indexOf(item.bundleName) >= 0,
+                  rowId: `catalog-app-${index}`,
+                  showDivider: index > 0,
+                  onToggle: (): void => {
+                    this.onToggleBundle(item.bundleName);
                   }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
-
-                  Row() {
-                    if (this.selectedBundles.indexOf(item.bundleName) >= 0) {
-                      SymbolGlyph($r('sys.symbol.checkmark'))
-                        .fontSize(13)
-                        .fontColor([ThemeColors.onAccent])
-                    }
-                  }
-                  .width(22)
-                  .height(22)
-                  .borderRadius(ThemeRadius.pill)
-                  .backgroundColor(this.selectedBundles.indexOf(item.bundleName) >= 0 ?
-                    ThemeColors.accentFill : Color.Transparent)
-                  .border({
-                    width: this.selectedBundles.indexOf(item.bundleName) >= 0 ? 0 : 1.5,
-                    color: ThemeColors.textMuted
-                  })
-                  .justifyContent(FlexAlign.Center)
-                }
-                .id(`catalog-app-${index}`)
-                .width('100%')
-                .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-                .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-                .alignItems(VerticalAlign.Center)
-                .hoverEffect(HoverEffect.Highlight)
-                .onClick((): void => {
-                  this.onToggleBundle(item.bundleName);
                 })
-              }, (item: CatalogAppItem): string =>
-                `${item.bundleName}:${this.selectedBundles.indexOf(item.bundleName) >= 0}`)
+              }, (item: CatalogAppItem): string => item.bundleName)
             }
           }
           .width('100%')

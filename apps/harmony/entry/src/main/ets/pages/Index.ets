@@ -38,7 +38,8 @@ import {
   isLargeBreakpoint,
   isMediumOrLarger,
   ThemeColors,
-  ThemeFont
+  ThemeFont,
+  ThemeMotion
 } from '../theme/ThemeTokens';
 import { HomeTab } from '../components/HomeTab';
 import { AddProfileSheet } from '../components/AddProfileSheet';
@@ -882,7 +883,9 @@ struct Index {
   }
 
   private selectAppProxyMode(mode: AppProxyMode): void {
-    this.commitAppProxyEdit(mode, this.appProxyBypassBundles, this.appProxyOnlyBundles);
+    this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
+      this.commitAppProxyEdit(mode, this.appProxyBypassBundles, this.appProxyOnlyBundles);
+    });
   }
 
   private setActiveAppProxyList(next: string[]): void {
@@ -1639,11 +1642,15 @@ struct Index {
               this.showNodeSortSheet = true;
             },
             onToggleGroup: (groupId: string): void => {
-              this.nodesCtrl?.toggleGroupExpanded(groupId);
+              this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
+                this.nodesCtrl?.toggleGroupExpanded(groupId);
+              });
             },
             onToggleAllGroups: (): void => {
               const currentGroups = this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups;
-              this.nodesCtrl?.toggleAllGroupsExpanded(currentGroups);
+              this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
+                this.nodesCtrl?.toggleAllGroupsExpanded(currentGroups);
+              });
             },
             onReloadGroups: (): void => {
               this.nodesCtrl?.runLoadGroups();
