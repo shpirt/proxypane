@@ -344,15 +344,26 @@ class Main(unittest.TestCase):
 
     def test_developer_incremental_falls_back_on_input_drift_or_missing_output(self):
         self.assertEqual(self.run_main()[0], 0)
-        header = self.artifacts / 'libppsingbox.h'
-        header.write_text(header.read_text() + '// changed ABI header contents\n')
-        self.assertIn('clean fallback', self.run_main('--dev-incremental')[1])
+        checksum = sbom.module_hash(self.cache / "example.com/m@v1.0.0", "example.com/m@v1.0.0")
+        (self.artifacts / "libppsingbox.so").write_bytes(make_elf("libppsingbox.so", exports=EXPORTS, payload=buildinfo(
+            ["path\tcommand-line-arguments", f"dep\texample.com/m\tv1.0.0\t{checksum}", "build\tdrift=1"])))
+        self.assertIn('clean fallback', self.run_main('--allow-unpinned', '--dev-incremental')[1])
         (build_app.INPUTS / 'other-core.so').write_bytes(b'stale')
-        self.assertIn('clean fallback', self.run_main('--dev-incremental')[1])
+        self.assertIn('clean fallback', self.run_main('--allow-unpinned', '--dev-incremental')[1])
         self.assertFalse((build_app.INPUTS / 'other-core.so').exists())
         self.sbom_path().unlink()
-        self.assertIn('clean fallback', self.run_main('--dev-incremental')[1])
+        self.assertIn('clean fallback', self.run_main('--allow-unpinned', '--dev-incremental')[1])
         self.assertEqual((self.cleans, self.builds), (4, 4))
+
+    def test_external_header_not_staged_and_stale_header_removed(self):
+        code, output = self.run_main()
+        self.assertEqual(code, 0, output)
+        self.assertFalse((build_app.INPUTS / "libppsingbox.h").exists())
+        (build_app.INPUTS / "libppsingbox.h").write_text("// stale external header\n")
+        code, output = self.run_main("--dev-incremental")
+        self.assertEqual(code, 0, output)
+        self.assertIn("clean fallback", output)
+        self.assertFalse((build_app.INPUTS / "libppsingbox.h").exists())
 
     def test_developer_incremental_does_not_accept_stale_or_broken_outputs(self):
         self.assertEqual(self.run_main()[0], 0)
@@ -438,6 +449,24 @@ class CoreBuildScriptConsistencyTests(unittest.TestCase):
         self.assertEqual(f"v{build_box.BOX_VERSION}", core["version"])
         self.assertEqual(build_box.TAGS.split(","), build["tags"])
         self.assertEqual(list(build_box.ABI), [d for d in build["abiDeclarations"] if d.startswith("extern ")])
+
+    def test_repo_pp_box_abi_h_matches_cores_json(self):
+        registry = json.loads((ROOT / "config" / "cores.json").read_text(encoding="utf-8"))
+        build = next(c for c in registry["cores"] if c["id"] == "sing-box")["build"]
+        abi_header = ROOT / "native" / "cores" / "sing-box" / "pp_box_abi.h"
+        self.assertTrue(abi_header.is_file())
+        build_app._check_abi_header(abi_header.read_text(encoding="utf-8"), build, "native/cores/sing-box/pp_box_abi.h")
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "native/cores/sing-box").mkdir(parents=True)
+            (base / "native/cores/sing-box/pp_box_abi.h").write_text("// missing ABI\n")
+            artifacts = base / "artifacts"
+            artifacts.mkdir()
+            (artifacts / "libppsingbox.h").write_text("\n".join(ABI) + "\n")
+            (artifacts / "libppsingbox.so").write_bytes(make_elf("libppsingbox.so", exports=EXPORTS))
+            with mock.patch.object(build_app, "ROOT", base):
+                with self.assertRaisesRegex(BuildError, "pp_box_abi.h lacks"):
+                    build_app.validate_artifacts(SINGBOX, artifacts, allow_unpinned=True, core_id="sing-box")
 
 
 if __name__ == "__main__":

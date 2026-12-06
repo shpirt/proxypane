@@ -206,7 +206,15 @@ def select_core(registry, core_id):
     return cores[core_id], build
 
 
-def validate_artifacts(build, directory, allow_unpinned):
+def _check_abi_header(header_text, build, label):
+    """Verify a C header declares every ABI line from config/cores.json outside comments."""
+    stripped = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", header_text, flags=re.DOTALL))
+    missing = [line for line in build["abiDeclarations"] if line not in stripped]
+    if missing:
+        raise BuildError(f"{label} lacks the {build['abi']} ABI: {missing[0]}")
+
+
+def validate_artifacts(build, directory, allow_unpinned, core_id=None):
     """Read and validate the core library and header; return {name: bytes} and the library SHA-256."""
     payloads = {}
     for name in (build["library"], build["header"]):
@@ -217,11 +225,12 @@ def validate_artifacts(build, directory, allow_unpinned):
     soname, _ = elf_dynamic(payloads[build["library"]])
     if soname != build["library"]:
         raise BuildError(f"core library SONAME {soname!r} is not {build['library']!r}")
-    header = payloads[build["header"]].decode("utf-8", "replace")
-    header = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", header, flags=re.DOTALL))
-    missing = [line for line in build["abiDeclarations"] if line not in header]
-    if missing:
-        raise BuildError(f"core header lacks the {build['abi']} ABI: {missing[0]}")
+    _check_abi_header(payloads[build["header"]].decode("utf-8", "replace"), build, "core header")
+    if core_id is not None:
+        repo_header = ROOT / "native" / "cores" / core_id / "pp_box_abi.h"
+        if repo_header.is_file():
+            _check_abi_header(repo_header.read_text(encoding="utf-8", errors="replace"),
+                              build, f"native/cores/{core_id}/pp_box_abi.h")
     unexported = sorted(set(declared_functions(build["abiDeclarations"])) - elf_exports(payloads[build["library"]]))
     if unexported:
         raise BuildError(f"core library does not export the {build['abi']} ABI: {', '.join(unexported)}")
@@ -300,7 +309,8 @@ def main(argv=None):
     try:
         registry = validate_registry(json.loads(REGISTRY.read_text(encoding="utf-8")))
         core, build = select_core(registry, args.core)
-        payloads, digest = validate_artifacts(build, args.core_artifacts.expanduser().resolve(), args.allow_unpinned)
+        payloads, digest = validate_artifacts(build, args.core_artifacts.expanduser().resolve(), args.allow_unpinned,
+                                             core_id=args.core)
         if args.check_only:
             print(f"PASS inputs: {args.core} {digest[:12]}… ({'pinned' if digest == build['artifactSha256'] else 'UNPINNED'})")
             return 0
@@ -309,7 +319,7 @@ def main(argv=None):
         cli = shutil.which("devecocli")
         if cli is None:
             raise BuildError("devecocli is required")
-        inputs = dict(payloads)
+        inputs = {build["library"]: payloads[build["library"]]}
         inputs['core.cmake'] = (
             f'set(PP_CORE_ID "{args.core}")\nset(PP_CORE_LIBRARY "{build["library"]}")\n').encode()
         inputs['inputs.json'] = (json.dumps({

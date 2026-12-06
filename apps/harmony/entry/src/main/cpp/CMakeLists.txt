@@ -36,7 +36,7 @@ add_library(proxypane SHARED
 set_target_properties(proxypane PROPERTIES SKIP_BUILD_RPATH TRUE)
 target_compile_features(proxypane PRIVATE cxx_std_17)
 target_compile_options(proxypane PRIVATE -Wall -Wextra)
-target_include_directories(proxypane PRIVATE ${BRIDGE} ${BRIDGE}/control ${CORE_INPUTS})
+target_include_directories(proxypane PRIVATE ${BRIDGE} ${BRIDGE}/control)
 
 add_library(ppcore SHARED IMPORTED)
 # The library's SONAME was checked against the registry before configuration.
