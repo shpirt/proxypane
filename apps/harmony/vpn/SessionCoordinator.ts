@@ -1,4 +1,5 @@
 import { Cancellation, SessionDriver, SessionError, SessionPolicy, SessionSnapshot, SessionState } from '@proxypane/contract';
+import { ReloadError } from './ResourceSessionDriver';
 
 class Operation implements Cancellation {
   cancelled: boolean = false;
@@ -20,11 +21,24 @@ class Operation implements Cancellation {
   }
 }
 
+const NON_DESTRUCTIVE_RELOAD_CODES = new Set<string>([
+  'tunnel_plan_changed',
+  'invalid_config',
+  'reload_unsupported',
+  'not_running',
+  'prepare_failed',
+  'invalid_argument',
+  'allocation_failed',
+  'work_unavailable'
+]);
+
 function isNonDestructiveReloadError(error: unknown): boolean {
-  const msg = (error as Error)?.message ?? '';
-  return msg === 'tunnel_plan_changed' || msg === 'invalid_config' || msg === 'reload_unsupported' ||
-    msg === 'not_running' || msg === 'prepare_failed' ||
-    msg.startsWith('profile_') || msg.startsWith('store_');
+  if (error instanceof ReloadError) {
+    return error.nonDestructive;
+  }
+  const code = (error as { code?: unknown } | undefined)?.code;
+  const tag = typeof code === 'string' && code.length > 0 ? code : ((error as Error | undefined)?.message ?? '');
+  return NON_DESTRUCTIVE_RELOAD_CODES.has(tag) || tag.startsWith('profile_') || tag.startsWith('store_');
 }
 
 /** Called on the Extension's single event loop. Only this object may invoke its driver. */

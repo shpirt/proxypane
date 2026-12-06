@@ -48,10 +48,23 @@ function fixture({ start = 0, close = 0, dialsDuringStart = 0, dialFd = -1, stop
     },
     async close() { events.push('close'); }
   };
+  const plan = {
+    ipv4: { address: '172.19.0.1', prefixLength: 30 },
+    ipv6: { address: 'fdfe:dcba:9876::1', prefixLength: 126 },
+    routes: [{ address: '0.0.0.0', prefixLength: 0 }, { address: '::', prefixLength: 0 }],
+    dnsServers: ['172.19.0.2'],
+    mtu: 1500,
+    apps: { mode: 'all', bundles: [] }
+  };
   const preparation = {
     async prepare() {
       events.push('prepare');
-      return { tunnel, core: new NativeCoreResource(bridge, CONFIG, WORK_DIR) };
+      return { tunnel, core: new NativeCoreResource(bridge, CONFIG, WORK_DIR), plan };
+    },
+    async prepareReload(profileRef) {
+      events.push(`prepareReload:${profileRef}`);
+      const config = profileRef === 'bad-config' ? '{"__fake_bad_config__":true}' : CONFIG;
+      return { plan, config, workDir: WORK_DIR };
     }
   };
   const exit = { async end() { exits.push(session.snapshot()); } };
@@ -79,10 +92,16 @@ const scenarios = {
     assert.equal(await dialResult(denied), PLATFORM_REJECTED);
     assert.throws(() => session.start('op-2', 'profile'), /process_session_used/);
     assert.equal(session.start('op-1', 'profile').state, 'Connected');
+    await assert.rejects(session.reload('op-reload-bad', 'bad-config'),
+      err => err.code === 'invalid_config' && err.nonDestructive === true);
+    assert.equal(session.snapshot().state, 'Connected');
+    assert.equal(session.snapshot().operationId, 'op-1');
+    assert.equal(fakeState().closes, 0);
+    assert.equal(fakeState().starts, 1);
     assert.equal(exits.length, 0);
     const stopped = await session.stop();
     assert.equal(stopped.state, 'Idle');
-    assert.deepEqual(events, ['prepare', 'open', 'protect', 'protect', 'close']);
+    assert.deepEqual(events, ['prepare', 'open', 'protect', 'protect', 'prepareReload:bad-config', 'close']);
     assert.equal(snapshot().phase, 'released');
     assert.equal(snapshot().dispatcher, 'finalized');
     await until(() => exits.length === 1);

@@ -3,6 +3,7 @@ import {
   SocketProtector, TunnelPlan, TunnelResource
 } from '@proxypane/contract';
 import { NativeCoreResource, NativeSessionBinding } from './NativeCoreResource';
+import { ReloadError } from './ResourceSessionDriver';
 import { DerivationError, deriveSingBox } from './SingBoxProfile';
 
 /** Reads one immutable profile revision (ProfileReader.readBody of modules/profile-store). */
@@ -137,21 +138,31 @@ export class ProfilePreparation implements SessionPreparation {
   /** Non-destructive preparation for in-session core reload; never mutates failure/notes/tag until committed. */
   async prepareReload(profileRef: string, cancellation: Cancellation,
     policy?: SessionPolicy): Promise<PreparedReload> {
-    const body = await this.source.readBody(profileRef);
-    if (cancellation.cancelled) {
-      throw new Error('cancelled');
+    try {
+      const body = await this.source.readBody(profileRef);
+      if (cancellation.cancelled) {
+        throw new Error('cancelled');
+      }
+      const derived = deriveSingBox(body, policy);
+      const workDir = await this.directories.workDir(profileRef);
+      if (cancellation.cancelled) {
+        throw new Error('cancelled');
+      }
+      return {
+        plan: derived.plan,
+        config: derived.config,
+        workDir: workDir,
+        globalSelectorTag: derived.globalSelectorTag
+      };
+    } catch (error) {
+      if (cancellation.cancelled || (error instanceof Error && error.message === 'cancelled')) {
+        throw error as Error;
+      }
+      if (error instanceof ReloadError) {
+        throw error;
+      }
+      throw new ReloadError(failureCode(error as Object), true);
     }
-    const derived = deriveSingBox(body, policy);
-    const workDir = await this.directories.workDir(profileRef);
-    if (cancellation.cancelled) {
-      throw new Error('cancelled');
-    }
-    return {
-      plan: derived.plan,
-      config: derived.config,
-      workDir: workDir,
-      globalSelectorTag: derived.globalSelectorTag
-    };
   }
 
   commitGlobalSelectorTag(tag: string): void {
