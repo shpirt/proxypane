@@ -117,16 +117,12 @@ struct Index {
   private readonly navPathStack: NavPathStack = new NavPathStack();
   private readonly tabsController: HdsTabsController = new HdsTabsController();
   @State currentTab: number = 0;
-  @State profileText: string = '当前配置：正在加载';
-  @State serviceText: string = '服务状态：未连接';
-  @State trafficText: string = '流量统计：空闲';
   @State uptimeText: string = '00:00:00';
   @State trafficAvailable: boolean = false;
   @State rxTotalText: string = '—';
   @State txTotalText: string = '—';
   @State rxRateText: string = '—';
   @State txRateText: string = '—';
-  @State messageText: string = '';
   @State userErrorText: string = '';
   @State profileErrorText: string = '';
   @State homeErrorKind: string = '';
@@ -266,8 +262,6 @@ struct Index {
     this.txTotalText = s.txTotalText;
     this.rxRateText = s.rxRateText;
     this.txRateText = s.txRateText;
-    this.trafficText = s.trafficText;
-    this.serviceText = s.serviceText;
   }
 
   private syncNodesState(s: UiNodesState): void {
@@ -294,7 +288,6 @@ struct Index {
     this.profileStatusMessage = s.profileStatusMessage;
     this.addSheetError = s.addSheetError;
     this.editSheetError = s.editSheetError;
-    this.profileText = s.profileText;
   }
 
   private initControllers(): void {
@@ -315,9 +308,10 @@ struct Index {
           this.recordLifecycle(doneInfo);
           return snap;
         } catch (err) {
-          const errMsg = (err as Error)?.message ?? 'unknown';
-          hilog.error(0x0000, 'ProxyPaneUI', 'verifyConnection error=%{public}s', errMsg);
-          this.recordLifecycle(`verifyConnection error=${errMsg}`);
+          const rec = err as Record<string, Object>;
+          const errCode = typeof rec['code'] === 'string' && rec['code'].length > 0 ? rec['code'] : 'verify_failed';
+          hilog.error(0x0000, 'ProxyPaneUI', 'verifyConnection error code=%{public}s', errCode);
+          this.recordLifecycle(`verifyConnection error code=${errCode}`);
           throw err as Error;
         }
       },
@@ -620,20 +614,10 @@ struct Index {
     this.lifecycleLogsText = '';
   }
 
-  /** logText replaces text in hilog when the UI line holds data the log must not (addresses). */
-  private show(kind: string, text: string, logText?: string): void {
-    if (kind === 'profile') {
-      this.profileText = text;
-    } else if (kind === 'service') {
-      this.serviceText = text;
-    } else if (kind === 'traffic') {
-      this.trafficText = text;
-    } else if (kind === 'logs') {
+  private show(kind: string, text: string): void {
+    if (kind === 'logs') {
       this.logsText = text;
-    } else {
-      this.messageText = text;
     }
-    hilog.info(0x0000, STATUS_TAG, '%{public}s: %{public}s', kind, logText ?? text);
   }
 
   private isVpnSessionActive(): boolean {

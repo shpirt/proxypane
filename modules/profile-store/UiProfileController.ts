@@ -64,9 +64,12 @@ export function describeProfileActionError(error: Object, describeError: (code: 
 
 export function formatProfileActionLog(prefix: string, error: Object): string {
   if (error instanceof ProfileActionError) {
-    return `${prefix}: ${(error as ProfileActionError).message}`;
+    const actionErr = error as ProfileActionError;
+    return actionErr.detailCode.length > 0
+      ? `${prefix}: ${actionErr.code} (${actionErr.detailCode})`
+      : `${prefix}: ${actionErr.code}`;
   }
-  return `${prefix}: ${(error as Error)?.message ?? 'store error'}`;
+  return `${prefix}: store_error`;
 }
 
 export class UiProfileController {
@@ -135,7 +138,7 @@ export class UiProfileController {
     this.profileBusy = true;
     this.emit();
     action().catch((error: Error): void => {
-      this.ports.onShow('message', `Failed: ${error?.message ?? 'unknown'}`);
+      this.ports.onShow('message', formatProfileActionLog('Profile action failed', error as Object));
     }).finally((): void => {
       this.profileBusy = false;
       this.emit();
@@ -205,7 +208,7 @@ export class UiProfileController {
     try {
       const meta = await this.ports.manager.select(id);
       this.profileErrorText = '';
-      this.ports.onShow('message', `Selected ${meta.name}`);
+      this.ports.onShow('message', 'profile.selected');
       await this.refresh();
       this.ports.onProfileSelectedByUser?.(meta);
     } catch (error) {
@@ -268,8 +271,7 @@ export class UiProfileController {
           const outcome = await this.ports.manager.addSubscription(finalName, trimmedUrl, true);
           this.profileErrorText = '';
           this.addSheetError = '';
-          const notes = formatImportNotes(outcome.notes);
-          this.ports.onShow('message', `Subscription added (${outcome.meta.host})${notes}`);
+          this.ports.onShow('message', `profile.subscription_added notes=${outcome.notes.length}`);
           await this.refresh();
           onSuccess();
           this.ports.onToast('订阅已添加');
@@ -290,8 +292,7 @@ export class UiProfileController {
     try {
       const outcome = await this.ports.manager.refreshSubscription(id);
       this.profileErrorText = '';
-      const notes = formatImportNotes(outcome.notes);
-      this.ports.onShow('message', `Updated ${outcome.meta.name} (r${outcome.meta.current?.rev ?? 0})${notes}`);
+      this.ports.onShow('message', `profile.updated rev=${outcome.meta.current?.rev ?? 0}`);
       await this.refresh();
     } catch (error) {
       this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
@@ -404,7 +405,7 @@ export class UiProfileController {
         try {
           const outcome = await this.ports.manager.rollback(id);
           this.profileErrorText = '';
-          this.ports.onShow('message', `Rolled back ${outcome.meta.name} to r${outcome.meta.current?.rev ?? 0}`);
+          this.ports.onShow('message', `profile.rolled_back rev=${outcome.meta.current?.rev ?? 0}`);
           await this.refresh();
           this.profileStatusMessage = '已恢复上一可用配置';
           this.emit();

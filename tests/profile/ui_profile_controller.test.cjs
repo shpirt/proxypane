@@ -352,6 +352,21 @@ async function main() {
     assert.equal(h.controller.snapshot().hasSelectedProfile, false);
   }
 
+  // 9. R11: onShow emits stable event codes without profile names, subscription hosts, or raw error messages
+  {
+    const h = setup({
+      fetch: async () => { throw new Error('https://user:secret@sub.secret.example/path?token=xyz'); }
+    });
+    h.controller.submitAddSubscription('SecretProfileName', 'https://sub.secret.example/1', () => {});
+    await waitIdle(h.controller);
+    const joined = h.shows.join('\n');
+    assert.ok(!joined.includes('SecretProfileName'));
+    assert.ok(!joined.includes('sub.secret.example'));
+    assert.ok(!joined.includes('user:secret'));
+    assert.ok(!joined.includes('token=xyz'));
+    assert.ok(h.shows.some((s) => s.startsWith('message:Subscription failed:')));
+  }
+
   console.log('PASS: ui_profile_controller host tests');
 }
 

@@ -642,6 +642,23 @@ async function main() {
     assert.equal(origNodes.snapshot().runtimeGroupsState, 'idle');
   }
 
+  // 10. R11: onShow emits stable event codes without globalOutbound names or raw error.message
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    const logsBefore = h.logs.length;
+    await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'jp-01' });
+    const recent = h.logs.slice(logsBefore).join('\n');
+    assert.ok(!recent.includes('jp-01'));
+    assert.ok(recent.includes('policy.hot_switched'));
+
+    h.client.stopErrors.push(new Error('raw_secret_socket_error'));
+    await h.session.disconnectVpn();
+    const afterStop = h.logs.slice(logsBefore).join('\n');
+    assert.ok(!afterStop.includes('raw_secret_socket_error'));
+  }
+
   console.log('PASS: ui_controllers full-chain tests (session + nodes)');
 }
 
