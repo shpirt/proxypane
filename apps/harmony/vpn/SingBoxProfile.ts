@@ -1322,7 +1322,20 @@ export function deriveSingBox(body: string, policy?: SessionPolicy): SingBoxDeri
   if (utf8Length(config) > MAX_CONFIG_BYTES) {
     throw new DerivationError('too_large:config');
   }
-  const plan = singBoxTunnelPlan(inbound.apps);
+  const appMode = effectivePolicy.appProxyMode ?? 'profile';
+  let effectiveApps: AppPolicy = inbound.apps;
+  if (appMode === 'all') {
+    if (inbound.apps.mode !== 'all') {
+      notes.push('overridden:apps.policy_all');
+    }
+    effectiveApps = { mode: 'all', bundles: [] };
+  } else if (appMode === 'except' || appMode === 'only') {
+    const policyBundles = effectivePolicy.appProxyBundles ?? [];
+    effectiveApps = policyBundles.length > 0 ?
+      { mode: appMode, bundles: policyBundles.slice().sort() } :
+      { mode: 'all', bundles: [] };
+  }
+  const plan = singBoxTunnelPlan(effectiveApps);
   checkTunnelPlan(plan);
   return { plan: plan, config: config, notes: notes, globalSelectorTag: globalSelectorTag, nodeCount: nodeCount };
 }

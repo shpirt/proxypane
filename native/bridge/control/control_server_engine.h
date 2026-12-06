@@ -26,7 +26,7 @@ struct Event {
 // a connection whose requests cannot reach the protocol layer is never kept.
 using EventSink = std::function<bool(Event &&)>;
 
-constexpr size_t kMaxRequestFrame = 16 * 1024;   // Inbound (client to server) line.
+constexpr size_t kMaxRequestFrame = 48 * 1024;   // Inbound (client to server) line.
 constexpr size_t kMaxResponseFrame = 256 * 1024; // Outbound (server to client) line.
 constexpr size_t kMaxPendingOutput = 1024 * 1024;
 constexpr size_t kMaxClients = 4;

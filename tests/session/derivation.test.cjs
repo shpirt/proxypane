@@ -923,6 +923,32 @@ async function main() {
     assert.equal(case3NoFallbackCaps.globalReason, 'policy_global_no_proxy');
     assert.throws(() => deriveSingBox(explicitCase3NoFallback, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' }),
       e => e instanceof DerivationError && e.code === 'unsupported:policy.global_no_proxy');
+
+    // Per-app proxy policy overrides (profile / all / except / only).
+    const profileWithAppScope = body(profile({ inbounds: [{ type: 'tun', exclude_package: ['com.profile.bypass'] }] }));
+    assert.deepEqual(
+      deriveSingBox(profileWithAppScope, { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '', appProxyMode: 'profile', appProxyBundles: [] }).plan.apps,
+      { mode: 'except', bundles: ['com.profile.bypass'] }
+    );
+    const overrideAll = deriveSingBox(profileWithAppScope, {
+      routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '', appProxyMode: 'all', appProxyBundles: []
+    });
+    assert.deepEqual(overrideAll.plan.apps, { mode: 'all', bundles: [] });
+    assert.ok(overrideAll.notes.includes('overridden:apps.policy_all'));
+    assert.deepEqual(
+      deriveSingBox(profileWithAppScope, {
+        routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '',
+        appProxyMode: 'only', appProxyBundles: ['com.example.z', 'com.example.a']
+      }).plan.apps,
+      { mode: 'only', bundles: ['com.example.a', 'com.example.z'] }
+    );
+    assert.deepEqual(
+      deriveSingBox(profileWithAppScope, {
+        routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '',
+        appProxyMode: 'except', appProxyBundles: []
+      }).plan.apps,
+      { mode: 'all', bundles: [] }
+    );
   }
   console.log('PASS: profile derivation, platform mapping and preparation with fakes; core start NOT RUN here');
 }
