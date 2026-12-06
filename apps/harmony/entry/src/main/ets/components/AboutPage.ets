@@ -27,7 +27,7 @@ const ABOUT_ITEMS: AboutItem[] = [
 @Component
 export struct AboutPage {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop versionName: string = '1.0.0';
+  @Prop versionName: string = '0.1.0';
 
   build() {
     Scroll() {

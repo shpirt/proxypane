@@ -1,0 +1,55 @@
+name: 问题反馈 (Bug Report)
+description: 报告 ProxyPane 的崩溃、连接异常、界面问题或构建错误
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请确认已隐藏所有订阅链接、服务器地址、节点凭据和本机个人路径。
+        如涉及安全漏洞，请勿在此公开提交，请改用 Security Advisories 私密报告。
+  - type: input
+    id: app_version
+    attributes:
+      label: ProxyPane 版本 / Commit
+      placeholder: "例如：0.1.0 或 main@299dd7e"
+    validations:
+      required: true
+  - type: input
+    id: device_os
+    attributes:
+      label: 设备型号与 HarmonyOS 版本
+      placeholder: "例如：手机 / 平板，HarmonyOS 7.0 (API 26)"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请尽量给出清晰、可重复的操作步骤
+      placeholder: |
+        1. 导入仅含占位出站的测试配置...
+        2. 切换到...
+        3. 点击连接后...
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: 预期行为与实际表现
+      description: 说明你预期发生什么，以及实际观察到了什么
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏诊断报告 / 相关日志（可选）
+      description: 建议使用应用内「复制脱敏诊断报告」功能，提交前请再次检查无隐私信息
+      render: text
+  - type: checkboxes
+    id: privacy_check
+    attributes:
+      label: 隐私与脱敏确认
+      options:
+        - label: 我已确认以上内容不包含任何订阅链接、真实节点/服务器地址、凭据、私钥或未脱敏日志
+          required: true

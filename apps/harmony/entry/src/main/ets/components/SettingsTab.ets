@@ -119,7 +119,7 @@ export struct SettingsTab {
   @Prop nodeProbeUrl: string = '';
   @Prop themeMode: ThemeMode = 'system';
   @Prop notificationPermission: NotificationPermission = 'unknown';
-  @Prop versionName: string = '1.0.0';
+  @Prop versionName: string = '0.1.0';
   @Prop dnsPolicyEnabled: boolean = true;
   @Prop probeEnabled: boolean = true;
   onOpenDnsSheet: () => void = (): void => {};

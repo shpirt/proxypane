@@ -1,10 +1,10 @@
 # 项目状态
 
-更新日期：2026-12-02。当前阶段：**M2 工程基线**。M1 结论为 **Go（附条件）**，已经独立复核定稿（[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)），进入 M2 的条件 C1–C12 列有责任与期限。
+更新日期：2026-12-06。当前阶段：**M3 sing-box 应用完成与开源发布准备（迈向 M5）**。M1 结论为 **Go（附条件）**，已经独立复核定稿（[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)），进入 M2 的条件 C1–C12 列有责任与期限。
 
 验收基线：[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)依据提交 `4da913b` 的证据；各证据记录其实际源码与产物摘要，后续代码修改不继承其结论。
 
-已证实事实：平台与控制 IPC 见[平台事实索引](research/platform-feasibility.md#已证实事实索引m1)，sing-box 与工具链见[内核事实索引](research/core-feasibility.md#已证实事实索引m1)。已接受的限制：后台时系统可单独终止 Extension（平台缺陷，不做保活）；OHOS Go 工具链已切换至官方 `openharmony-sig/ohos_golang_go` `release-branch.go1.26`（`d7907da0`，`go1.26.7`，[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)、[工具链证据](evidence/2026-11-28-ohos-go-126-upgrade.md)），`sing-box` 已升级至 `v1.14.7`（`36c518d8`，`pp-box-4` ABI，[内核升级证据](evidence/2026-12-01-sing-box-1147-pp-box-3.md)、[local DNS 证据](evidence/2026-12-01-phone-local-dns-pp-box-4.md)）。
+已证实事实：平台与控制 IPC 见[平台事实索引](research/platform-feasibility.md#已证实事实索引m1)，sing-box 与工具链见[内核事实索引](research/core-feasibility.md#已证实事实索引m1)。已接受的限制：后台时系统可单独终止 Extension（平台缺陷，不做保活）；OHOS Go 工具链已切换至官方 `openharmony-sig/ohos_golang_go` `release-branch.go1.26`（`d7907da0`，`go1.26.7`，[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)、[工具链证据](evidence/2026-11-28-ohos-go-126-upgrade.md)），`sing-box` 已升级至 `v1.14.7`（`36c518d8`，当前以 [config/cores.json](../config/cores.json) 固定为 `pp-box-5` ABI，[内核升级证据](evidence/2026-12-01-sing-box-1147-pp-box-3.md)、[local DNS 证据](evidence/2026-12-01-phone-local-dns-pp-box-4.md)）。
 
 ## 当前任务
 
@@ -12,15 +12,15 @@
 | --- | --- | --- |
 | [M1-001](tasks/M1-001-vpn-spike.md) | done（2026-10-11） | IPv6 须按 [ADR 0008](decisions/0008-ipv6-bypass.md) 由 VPN 接管；移出项见任务完成结论 |
 | [M1-002](tasks/M1-002-native-core-spike.md) | done（2026-10-11） | 剩余项已移入 M2 或转交 M1-001，见任务完成结论 |
-| [M1-003](tasks/M1-003-distribution-feasibility.md) | in_progress | 个人主体与 GPL-3.0-or-later 已定；2026-12-01 产品负责人明确优先源码发布至 GitHub，外区华为应用市场上架待自用稳定且社区评价良好后再评估（[ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)） |
+| [M1-003](tasks/M1-003-distribution-feasibility.md) | in_progress | 个人主体与 GPL-3.0-or-later 已定；当前正推进 `v0.1.0` GitHub 源码公开发布准备，外区华为应用市场上架待后续再评估（[ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)） |
 | [M1-004](tasks/M1-004-ipc-spike.md) | done（2026-10-11） | 剩余项已移入 M2，见任务完成结论 |
 | [M2-001](tasks/M2-001-project-baseline.md) | in_progress | 工程骨架、单内核打包检查、审阅制许可证清单与 SBOM、本地与托管 CI（含 PR #8 修正 `NOT RUN` 汇总）、性能预算已建立，独立复核 `PASS`；剩余耗电基线（`NOT RUN`，需功耗计量设备） |
 | [M2-002](tasks/M2-002-session-coordinator.md) | in_progress | 会话协调、资源驱动、平台封装、Native 会话所有者、配置派生与正式 VpnExtensionAbility 组装（[首次端到端](evidence/2026-10-12-extension-e2e.md)）、平台应用名单切片（PR #10，复核 `PASS`）、两轮接口绑定实验（PR #13，[证据](evidence/2026-10-13-bind-escape.md)）、控制协议 v2 订阅/状态事件/1 Hz 流量/脱敏日志环与客户端恢复（PR #16，复核 `PASS`）、平板端回归与故障注入（[证据](evidence/2026-11-26-m2-device-regression.md)）、手机蜂窝 IPv6 端到端流量实测（[手机端证据](evidence/2026-11-30-phone-m3-ipv6.md)）、IPv6 `protect` 失败注入/Wi-Fi↔蜂窝 20 轮切网（[手机端深度验证证据](evidence/2026-12-01-phone-ipv6-deep-verify.md)），以及 PR #33 `clash_mode` 热切换与 `HarmonyNetworkMonitor` 防抖 `sessionResetNetwork()` 真机验证（[热切换证据](evidence/2026-12-01-phone-hot-mode-reset-network.md)）均已完成。C2 客户端结论：保留 ArkTS `LocalSocket` + 超时丢弃重连。长稳与边界真机回归（飞行模式/无网恢复、100 次启停、长期 RSS 等）按 2026-12-01 产品负责人决定暂缓 |
 | [M2-003](tasks/M2-003-config-storage.md) | done（2026-11-26） | 存储逻辑、HarmonyOS 适配、正式应用接入、锁屏与去备份检查均已验证；全范围独立复核 `PASS`，6 项应修及密钥 ID 平板复验（[证据](evidence/2026-10-13-store-key-id.md)）已通过 PR #12 合并 |
-| [M3-001](tasks/M3-001-profile-subscription.md) | in_progress | 已完成配置与订阅管理领域层（`ProfileManager` / `SubscriptionDownloader` / `ProfileStore.rollback`）、HarmonyOS HTTPS 下载适配、VPN 活动期间守卫、未知键诊断脱敏（N2）、基础管理界面、PR #32 白名单拾取与离线 `PpBoxCheckConfig` 内核校验（[真机验证](evidence/2026-12-01-phone-allowlist-checkconfig.md)），以及 `pp-box-4` `harmonyLocalTransport` 放开 `type: "local"` DNS（[local DNS 证据](evidence/2026-12-01-phone-local-dns-pp-box-4.md)）；`dhcp`/`mdns` 仍拒绝 |
+| [M3-001](tasks/M3-001-profile-subscription.md) | in_progress | 已完成配置与订阅管理领域层（`ProfileManager` / `SubscriptionDownloader` / `ProfileStore.rollback`）、HarmonyOS HTTPS 下载适配、未知键诊断脱敏（N2）、基础管理界面、PR #32 白名单拾取与离线 `PpBoxCheckConfig` 内核校验（[真机验证](evidence/2026-12-01-phone-allowlist-checkconfig.md)）、`pp-box-4` `harmonyLocalTransport` 放开 `type: "local"` DNS（[local DNS 证据](evidence/2026-12-01-phone-local-dns-pp-box-4.md)；`dhcp`/`mdns` 仍拒绝），以及 PR #61 在线订阅/配置无感更新（仅当前运行配置内容变化时触发重载/重连） |
 | [M3-002](tasks/M3-002-mobile-ui.md) | done（2026-12-01） | 已完成 Slice 1–4（`CoreDescriptor` 12/12 能力、`UiFormat`、`pp-box-2` 运行时节点/测速、`VpnNotification`、`DiagnosticReport` 脱敏诊断复制、关于/隐私/许可卡片、以及 `SessionPreferences` 策略与节点选择持久化，主机 12/12 严格 CI 含 86+17 突变与正式构建 `1b4ab0ee…` 67 包 SBOM `PASS`）；[手机端基础实测](evidence/2026-11-30-phone-m3-ipv6.md)与[策略持久化/通知清理复验](evidence/2026-12-01-phone-policy-persist-notify.md)及产品负责人手工深色模式核验均已 `PASS`，0 崩溃 |
 | [M3-003](tasks/M3-003-routing-dns.md) | done（2026-12-01） | 已完成 `RoutingPolicy`、`StartArgs.policy` 契约、`deriveSingBox`（`rule`/`global`/`direct` 与 `dns.strategy`，保留 `hijack-dns`/`reject`/`block` 安全规则，不猜测歧义 `global` 出站）、UI 受控重连切换、主机 9/9 严格 CI、74+15 项突变对照、正式构建（`6201bab1…` 67 包 SBOM）、[平板真机实测](evidence/2026-11-28-m3-003-routing-dns.md)（Wi-Fi IPv4）、[手机蜂窝 IPv6 实测](evidence/2026-11-30-phone-m3-ipv6.md)及[手机端深度验证](evidence/2026-12-01-phone-ipv6-deep-verify.md)（真实 VLESS+Reality 节点 IPv6 转发 `rule`/`global` + `ipv6_only`、节点测速、IPv6 `protect` 失败注入与 Wi-Fi↔蜂窝 20 轮连续切网 20/20 通过，0 崩溃） |
-| [M3-004](tasks/M3-004-ui-redesign.md) | in_progress | 已完成 Slices 1–5 全部模块化拆分与底层契约补齐（`Index.ets` 拆分、`ThemeTokens`、零重启 `clash_mode`/全局出口热切换、`PasteButton`、深/浅色即时切换与冷启动、严格 CI 10/10 与逐切片真机实测 `PASS`，0 崩溃）；剩余 `1.2x` 大字号/`urltest` 补测（`NOT RUN`）及合入 `main` |
+| [M3-004](tasks/M3-004-ui-redesign.md) | in_progress | Slices 1–5 模块化拆分与后续体验优化已合入 `main`（PR #56/#57 隐私脱敏收紧、PR #58 `HomeTab` 极简双卡重构、PR #59 平板与多窗口自适应布局、PR #60 分应用代理与选择器、PR #62 HarmonyOS 原生弹簧动效；手机与平板真机已同步安装验证）；`1.2x` 大字号与 `urltest` 自动标签专项补测仍为 `NOT RUN` |
 
 ## 受影响的里程碑
 
@@ -29,4 +29,4 @@
 - **配置持久化与敏感数据边界**：见 M2-003；已接入正式应用。
 - **公开发布（M5）与可选 Clash 扩展（M4）**：按 [ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)，首版优先完整接入 `sing-box` 并完成全部应用功能与真机验收后直接推进 `M5`（候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料）；Clash 家族（`M4`）调整为可选后置扩展，不阻塞 `M5`。
 
-下一步第一项动作：推进 `M3-002` / `M3-001` / `M2-002` 剩余 `NOT RUN` 项与 `M1-003` 首发市场核验，备齐 GPL 对应源码与发布材料后进入 `M5` 公开发布准备。
+下一步第一项动作：完成 `v0.1.0` GitHub 公开源码发布准备（应用版本同步、构建文档、社区安全与贡献规范），按需推进 `M3-004` 剩余 `NOT RUN` 补测及 `M5` 发布门禁演练。

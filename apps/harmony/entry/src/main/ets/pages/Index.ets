@@ -731,7 +731,7 @@ struct Index {
 
   private async copyDiagnosticReport(): Promise<void> {
     const report = buildDiagnosticReport({
-      appVersion: this.self?.versionName ?? '1.0.0',
+      appVersion: this.self?.versionName ?? '0.1.0',
       core: this.coreDescriptor,
       status: this.effectiveStatus(),
       snapshot: this.snapshotView,
@@ -1477,7 +1477,7 @@ struct Index {
       NavDestination() {
         AboutPage({
           widthBp: this.currentWidthBp(),
-          versionName: this.self?.versionName ?? '1.0.0'
+          versionName: this.self?.versionName ?? '0.1.0'
         })
       }
       .title('关于')
@@ -1711,7 +1711,7 @@ struct Index {
             nodeProbeUrl: this.nodeProbeUrl,
             themeMode: this.themeMode,
             notificationPermission: this.notificationPermission,
-            versionName: this.self?.versionName ?? '1.0.0',
+            versionName: this.self?.versionName ?? '0.1.0',
             dnsPolicyEnabled: isControlEnabled(this.coreDescriptor, 'dnsPolicy'),
             probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
             onOpenDnsSheet: (): void => {

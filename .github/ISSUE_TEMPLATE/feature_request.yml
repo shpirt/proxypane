@@ -1,0 +1,28 @@
+name: 功能建议 (Feature Request)
+description: 提出新功能建议或现有体验改进想法
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先确认该建议符合 ProxyPane 的定位（通用网络代理客户端，不内置节点或订阅服务）。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      description: 描述你想解决的问题或当前流程的不便之处
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      description: 描述你希望的交互方式、配置行为或能力设计
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选方案或补充说明（可选）
+      description: 是否有其它替代方式、参考设计或边界限制需要注意
