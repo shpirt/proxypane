@@ -242,7 +242,7 @@ function appList(value: Json, path: string): string[] {
       throw new DerivationError(`invalid:${path}[${index}]`);
     }
   });
-  return Array.from(new Set<string>(list as string[]));
+  return Array.from(new Set<string>(list as string[])).sort();
 }
 
 interface InboundResult {

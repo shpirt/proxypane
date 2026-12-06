@@ -739,6 +739,26 @@ async function main() {
     // experimental.cache_file is an object and must not trigger false-positive path refusal.
     const cacheFileOk = deriveSingBox(body(profile({ experimental: { cache_file: { enabled: true } } })));
     assert.equal(JSON.parse(cacheFileOk.config).experimental.cache_file.enabled, true);
+
+    // R21: app bundles are sorted on derivation and compared as sets in sameTunnelPlan.
+    const unsortedBundlesPlan = deriveSingBox(body(profile({
+      inbounds: [{ type: 'tun', include_package: ['com.example.z', 'com.example.a', 'com.example.z'] }]
+    }))).plan;
+    assert.deepEqual(unsortedBundlesPlan.apps.bundles, ['com.example.a', 'com.example.z']);
+    const reorderedPlanA = {
+      ...unsortedBundlesPlan,
+      apps: { mode: 'only', bundles: ['com.example.z', 'com.example.a'] }
+    };
+    const reorderedPlanB = {
+      ...unsortedBundlesPlan,
+      apps: { mode: 'only', bundles: ['com.example.a', 'com.example.z'] }
+    };
+    assert.equal(sameTunnelPlan(reorderedPlanA, reorderedPlanB), true);
+    const diffRoutesOrder = {
+      ...reorderedPlanA,
+      routes: reorderedPlanA.routes.slice().reverse()
+    };
+    assert.equal(sameTunnelPlan(reorderedPlanA, diffRoutesOrder), false);
   }
   console.log('PASS: profile derivation, platform mapping and preparation with fakes; core start NOT RUN here');
 }
