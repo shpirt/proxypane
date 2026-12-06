@@ -5,6 +5,7 @@ import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/Them
 export struct LogsPage {
   @Prop logsText: string = '';
   @Prop hasLogLines: boolean = false;
+  @Prop lifecycleLogsText: string = '';
   @Prop autoPullLogs: boolean = false;
   @Prop logBusy: boolean = false;
   @Prop canPullLogs: boolean = false;
@@ -15,6 +16,8 @@ export struct LogsPage {
   onToggleAutoPull: (isOn: boolean) => void = (): void => {};
   onPullLogs: () => void = (): void => {};
   onClearLogs: () => void = (): void => {};
+  onRefreshLifecycleLogs: () => void = (): void => {};
+  onClearLifecycleLogs: () => void = (): void => {};
   onCopyDiagnostic: () => void = (): void => {};
 
   private capabilityColor(support: string): Resource {
@@ -117,6 +120,82 @@ export struct LogsPage {
             } else {
               Text('日志已清空')
                 .id('logs-text')
+                .fontSize(ThemeFont.alert)
+                .fontColor(ThemeColors.textMuted)
+                .textAlign(TextAlign.Center)
+                .width('100%')
+                .padding({ top: 18, bottom: 18 })
+            }
+          }
+          .width('100%')
+          .padding(12)
+          .backgroundColor(ThemeColors.bgSub)
+          .borderRadius(ThemeRadius.control)
+        }
+        .width('100%')
+        .padding(ThemeSpacing.cardPadding)
+        .backgroundColor(ThemeColors.bgCard)
+        .borderRadius(ThemeRadius.card)
+
+        Column({ space: 10 }) {
+          Row({ space: 6 }) {
+            Text('进程监控日志')
+              .fontSize(ThemeFont.rowLabel)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeColors.textPrimary)
+              .layoutWeight(1)
+
+            Button('刷新')
+              .id('refresh-lifecycle-logs-btn')
+              .type(ButtonType.Normal)
+              .backgroundColor(Color.Transparent)
+              .fontColor(ThemeColors.accentText)
+              .fontSize(ThemeFont.body)
+              .fontWeight(FontWeight.Medium)
+              .padding({ left: 8, right: 8 })
+              .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
+              .accessibilityText('刷新进程监控日志')
+              .onClick((): void => {
+                this.onRefreshLifecycleLogs();
+              })
+
+            Button('清空')
+              .id('clear-lifecycle-logs-btn')
+              .type(ButtonType.Normal)
+              .backgroundColor(Color.Transparent)
+              .fontColor(ThemeColors.accentText)
+              .fontSize(ThemeFont.body)
+              .fontWeight(FontWeight.Medium)
+              .padding({ left: 8, right: 4 })
+              .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
+              .accessibilityText('清空进程监控日志')
+              .onClick((): void => {
+                this.onClearLifecycleLogs();
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Column() {
+            if (this.lifecycleLogsText.length > 0) {
+              Scroll() {
+                Text(this.lifecycleLogsText)
+                  .id('lifecycle-logs-text')
+                  .fontSize(ThemeFont.caption)
+                  .fontColor(ThemeColors.textPrimary)
+                  .lineHeight(18)
+                  .width('100%')
+              }
+              .align(Alignment.TopStart)
+              .width('100%')
+              .constraintSize({ minHeight: 100, maxHeight: 240 })
+              .scrollBar(BarState.Auto)
+              .nestedScroll({
+                scrollForward: NestedScrollMode.SELF_FIRST,
+                scrollBackward: NestedScrollMode.SELF_FIRST
+              })
+            } else {
+              Text('暂无进程监控记录（持久化保存在本地，进程被系统回收后仍会保留）')
                 .fontSize(ThemeFont.alert)
                 .fontColor(ThemeColors.textMuted)
                 .textAlign(TextAlign.Center)

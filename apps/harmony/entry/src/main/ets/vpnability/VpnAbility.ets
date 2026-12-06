@@ -7,6 +7,7 @@ import { openExtensionHost, ProfileAccess } from '@proxypane/vpn/HarmonyExtensio
 import { ProfileReader } from '@proxypane/profile-store';
 import { coreWorkDirectory, openProfileReader } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { selfInfo, VPN_ABILITY } from '../control/ControlRevision';
+import { appendLifecycleLog } from '../control/LifecycleLog';
 import { BridgeControl, BridgeSession } from './NativeBindings';
 
 class StoreProfiles implements ProfileAccess {
@@ -35,6 +36,8 @@ export default class VpnAbility extends VpnExtensionAbility {
   private host: ExtensionHost | undefined = undefined;
 
   onCreate(want: Want): void {
+    hilog.info(0x0000, 'ProxyPaneVpn', 'onCreate pid=%{public}d', process.pid);
+    appendLifecycleLog(this.context.filesDir, 'vpn', 'VpnAbility.onCreate');
     const self = selfInfo();
     const session = new BridgeSession();
     this.host = openExtensionHost({
@@ -54,5 +57,6 @@ export default class VpnAbility extends VpnExtensionAbility {
   onDestroy(): void {
     // The process ends after this; cleanup never depends on it (docs/architecture.md).
     hilog.info(0x0000, 'ProxyPaneVpn', 'onDestroy pid=%{public}d', process.pid);
+    appendLifecycleLog(this.context.filesDir, 'vpn', 'VpnAbility.onDestroy');
   }
 }
