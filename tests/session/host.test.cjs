@@ -861,6 +861,45 @@ async function main() {
     driver.released.resolve();
     await sleep(40);
   }
+  {
+    // Per-client async cap returns 'busy' when saturated while 'stop' still succeeds immediately.
+    const endpoint = new FakeEndpoint();
+    const driver = driverFixture();
+    const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
+    const exit = { calls: 0, async end() { this.calls++; } };
+    const pendingGroups = [];
+    const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
+      nodes: {
+        listGroups: () => new Promise(resolve => { pendingGroups.push(() => resolve({ groups: [], total: 0 })); }),
+        selectNode: async () => {},
+        probe: async () => ({ results: [] })
+      }
+    });
+    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: 'prof-1:r1' } }));
+    await sleep(10);
+
+    for (let id = 10; id < 14; id++) {
+      endpoint.frame(1, request(id, 'groups', { groups: { offset: 0, limit: 10 } }));
+    }
+    assert.equal(pendingGroups.length, 4);
+
+    endpoint.frame(1, request(14, 'groups', { groups: { offset: 0, limit: 10 } }));
+    assert.equal(pendingGroups.length, 4);
+    const busyResp = endpoint.sent.find(item => item.response && item.response.id === 14).response;
+    assert.equal(busyResp.ok, false);
+    assert.equal(busyResp.error, 'busy');
+
+    endpoint.frame(1, request(15, 'stop'));
+    driver.released.resolve();
+    await sleep(10);
+    const stopResp = endpoint.sent.find(item => item.response && item.response.id === 15).response;
+    assert.equal(stopResp.ok, true);
+
+    while (pendingGroups.length > 0) pendingGroups.shift()();
+    await sleep(40);
+    assert.equal(exit.calls, 1);
+  }
   console.log('PASS: Extension host protocol, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
 main().catch(require('../mutation_failure.cjs'));

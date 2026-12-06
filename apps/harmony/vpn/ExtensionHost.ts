@@ -93,6 +93,8 @@ export interface HostPorts {
 export type HostLog = (message: string) => void;
 
 const MAX_CLIENTS_TRACKED = 16;
+const MAX_CLIENT_ASYNC_IN_FLIGHT = 4;
+const MAX_ASYNC_IN_FLIGHT = 8;
 const DEFAULT_TRAFFIC_INTERVAL_MS = 1000;
 
 function emptyLogs(): LogPage {
@@ -115,6 +117,8 @@ export class ExtensionHost {
   private subscribers: Map<number, SubscribeArgs> = new Map<number, SubscribeArgs>();
   private idleTimer: number | undefined;
   private inFlight: number = 0;
+  private clientInFlight: Map<number, number> = new Map<number, number>();
+  private asyncInFlight: number = 0;
   private settledWaiters: (() => void)[] = [];
   private ending: Promise<void> | undefined;
   private stopRequested: boolean = false;
@@ -214,6 +218,7 @@ export class ExtensionHost {
     } else if (kind === 'closed') {
       this.clients.delete(client);
       this.subscribers.delete(client);
+      this.clientInFlight.delete(client);
       this.syncTrafficTimer();
       this.notifySettled();
     } else {
@@ -233,6 +238,7 @@ export class ExtensionHost {
     if (!this.endpoint.send(client, JSON.stringify(payload))) {
       this.clients.delete(client);
       this.subscribers.delete(client);
+      this.clientInFlight.delete(client);
       this.syncTrafficTimer();
       this.notifySettled();
     }
@@ -279,7 +285,9 @@ export class ExtensionHost {
     } else if (request.m === 'start' && request.start !== undefined) {
       this.send(client, this.start(request.id, request.start.op, request.start.profileRef, request.start.policy));
     } else if (request.m === 'reload' && request.reload !== undefined) {
-      this.track(this.handleReload(client, request.id, request.reload.op, request.reload.profileRef, request.reload.policy));
+      const reload = request.reload;
+      this.trackAsync(client, request.id, () =>
+        this.handleReload(client, request.id, reload.op, reload.profileRef, reload.policy));
     } else if (request.m === 'stop') {
       this.track(this.stop(client, request.id));
     } else if (request.m === 'subscribe' && request.subscribe !== undefined) {
@@ -289,15 +297,19 @@ export class ExtensionHost {
     } else if (request.m === 'logs' && request.logs !== undefined) {
       this.pullLogs(client, request.id, request.logs.afterSeq, request.logs.limit);
     } else if (request.m === 'groups' && request.groups !== undefined) {
-      this.track(this.handleGroups(client, request.id, request.groups));
+      const groups = request.groups;
+      this.trackAsync(client, request.id, () => this.handleGroups(client, request.id, groups));
     } else if (request.m === 'select' && request.select !== undefined) {
-      this.track(this.handleSelectNode(client, request.id, request.select));
+      const select = request.select;
+      this.trackAsync(client, request.id, () => this.handleSelectNode(client, request.id, select));
     } else if (request.m === 'probe' && request.probe !== undefined) {
-      this.track(this.handleProbe(client, request.id, request.probe));
+      const probe = request.probe;
+      this.trackAsync(client, request.id, () => this.handleProbe(client, request.id, probe));
     } else if (request.m === 'get_mode') {
-      this.track(this.handleGetMode(client, request.id));
+      this.trackAsync(client, request.id, () => this.handleGetMode(client, request.id));
     } else if (request.m === 'set_mode' && request.mode !== undefined) {
-      this.track(this.handleSetMode(client, request.id, request.mode));
+      const mode = request.mode;
+      this.trackAsync(client, request.id, () => this.handleSetMode(client, request.id, mode));
     }
   }
 
@@ -856,6 +868,27 @@ export class ExtensionHost {
       targets.forEach((client: number) => this.send(client, event));
     }
     this.scheduleNextTrafficTick();
+  }
+
+  private trackAsync(client: number, id: number, work: () => Promise<void>): void {
+    const perClient = this.clientInFlight.get(client) ?? 0;
+    if (perClient >= MAX_CLIENT_ASYNC_IN_FLIGHT || this.asyncInFlight >= MAX_ASYNC_IN_FLIGHT) {
+      this.send(client, this.reply(id, false, 'busy'));
+      return;
+    }
+    this.clientInFlight.set(client, perClient + 1);
+    this.asyncInFlight++;
+    this.track(work().finally(() => {
+      this.asyncInFlight--;
+      const current = this.clientInFlight.get(client);
+      if (current !== undefined) {
+        if (current <= 1) {
+          this.clientInFlight.delete(client);
+        } else {
+          this.clientInFlight.set(client, current - 1);
+        }
+      }
+    }));
   }
 
   private track(work: Promise<void>): void {
