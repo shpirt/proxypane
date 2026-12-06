@@ -187,6 +187,7 @@ function setupHarness(overrides = {}) {
     },
     onRequestGlobalExitSheet: () => { globalExitRequested = true; },
     resolveProfileRouting: overrides.resolveProfileRouting,
+    isProfileOperationBusy: overrides.isProfileOperationBusy,
     connectDeadlineMs: 1000,
     reconnectSettleMs: 0,
     stopRetryDelayMs: 0
@@ -543,6 +544,38 @@ async function main() {
     await h.nodesCtrl.replaySavedSelections('op-attach-2', 'prof-b', 'prof-b:r3', 'epoch-2');
     assert.equal(h.calls.filter((c) => c[0] === 'selectNode').length, callsBeforeMismatch);
     void replayCalls;
+  }
+
+  // 11. R07/R15: isProfileOperationBusy blocks canStartUi/connectVpn, and cancelProbe aborts in-flight probeGroup.
+  {
+    let profileBusy = true;
+    const h = setupHarness({
+      isProfileOperationBusy: () => profileBusy
+    });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    assert.equal(h.session.canStartUi(true, true), false);
+    assert.equal(await h.session.connectVpn(), false);
+    assert.equal(h.calls.filter((c) => c[0] === 'startVpnExtension').length, 0);
+
+    profileBusy = false;
+    assert.equal(h.session.canStartUi(true, true), true);
+    assert.equal(await h.session.connectVpn(), true);
+    assert.equal(h.calls.filter((c) => c[0] === 'startVpnExtension').length, 1);
+
+    // cancelProbe() aborts an in-flight probeGroup and discards late results.
+    let resolveProbe;
+    h.client.probeNodes = async (args) => {
+      h.calls.push(['probeNodes', args]);
+      return new Promise((r) => { resolveProbe = r; });
+    };
+    const probing = h.nodesCtrl.probeGroup(h.client.groupsPages[0].groups[0], 'https://www.gstatic.com/generate_204');
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(h.nodesCtrl.snapshot().probingGroupId, 'Proxy');
+    h.nodesCtrl.cancelProbe();
+    assert.equal(h.nodesCtrl.snapshot().probingGroupId, '');
+    resolveProbe({ results: [{ id: 'hk-01', ok: true, delayMs: 12, errorCode: '' }], busy: false });
+    await probing;
+    assert.equal(h.nodesCtrl.snapshot().nodeDelayMap['hk-01'], '42 ms');
   }
 
   console.log('PASS: ui_controllers full-chain tests (session + nodes)');

@@ -238,6 +238,7 @@ export interface UiSessionPorts {
   onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string) => void;
   onRequestGlobalExitSheet: () => void;
   resolveProfileRouting?: (profileId: string, profileRef: string) => ProfileRoutingCapabilities | undefined;
+  isProfileOperationBusy?: () => boolean;
   connectDeadlineMs?: number;
   reconnectSettleMs?: number;
   stopRetryDelayMs?: number;
@@ -458,8 +459,12 @@ export class UiSessionCoordinator {
     };
   }
 
+  private isProfileBusy(): boolean {
+    return this.ports.isProfileOperationBusy !== undefined && this.ports.isProfileOperationBusy();
+  }
+
   canStartUi(hasSelectedProfile: boolean, coreLinked: boolean): boolean {
-    return !this.connectBusy && !this.stopBusy && !this.switchingPolicy &&
+    return !this.connectBusy && !this.stopBusy && !this.switchingPolicy && !this.isProfileBusy() &&
       canStartConnection(this.effectiveStatus(), this.snapshotView, hasSelectedProfile, coreLinked);
   }
 
@@ -994,7 +999,7 @@ export class UiSessionCoordinator {
   }
 
   async connectVpn(policy: SessionPolicy = this.currentPolicy()): Promise<boolean> {
-    if (this.disposed) {
+    if (this.disposed || this.isProfileBusy()) {
       return false;
     }
     const profileRef = this.ports.getSelectedProfileRef();

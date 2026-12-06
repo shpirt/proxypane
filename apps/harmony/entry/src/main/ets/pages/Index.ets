@@ -414,6 +414,7 @@ struct Index {
       onRequestGlobalExitSheet: (): void => { this.showGlobalExitSheet = true; },
       resolveProfileRouting: (_profileId: string, profileRef: string): ProfileRoutingCapabilities | undefined =>
         this.profileRoutingCache.get(profileRef),
+      isProfileOperationBusy: (): boolean => this.profileBusy,
       connectDeadlineMs: CONNECT_DEADLINE_MS,
       reconnectSettleMs: 400,
       stopRetryDelayMs: 150
@@ -595,6 +596,7 @@ struct Index {
     this.context?.eventHub.off('pp:foreground', this.onAbilityForeground);
     this.context?.eventHub.off('pp:background', this.onAbilityBackground);
     this.sessionCtrl?.dispose();
+    this.nodesCtrl?.cancelProbe();
     this.authObserver?.dispose();
     this.notifications?.dispose();
     this.client.close().catch(() => {});
