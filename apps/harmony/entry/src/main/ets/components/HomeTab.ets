@@ -71,10 +71,23 @@ export struct HomeTab {
       this.snapshotView?.session.state === 'Stopping';
   }
 
-  private hasConfigError(): boolean {
+  private hasObservableSession(): boolean {
+    return this.isSessionConnected() ||
+      this.stopBusy ||
+      this.canCancel ||
+      this.canStop ||
+      this.effectiveStatus === 'syncing' ||
+      this.effectiveStatus === 'connecting';
+  }
+
+  private hasBodyError(): boolean {
     return this.selectedProfile === undefined ||
       this.selectedProfile.current === null ||
-      this.selectedProfile.status !== 'ok';
+      this.selectedProfile.status === 'unreadable';
+  }
+
+  private hasUrlWarning(): boolean {
+    return this.selectedProfile?.status === 'url_unreadable';
   }
 
   private displayProfile(): ProfileMeta | undefined {
@@ -101,10 +114,10 @@ export struct HomeTab {
     if (this.canStop && !this.canStart) {
       return ThemeColors.statusWarn;
     }
-    if (this.hasConfigError() || (this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal)) {
+    if (this.hasBodyError() || (this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal)) {
       return ThemeColors.statusError;
     }
-    if (this.homeErrorKind === 'auth_denied' || this.homeErrorKind === 'vpn_conflict') {
+    if (this.homeErrorKind === 'auth_denied' || this.homeErrorKind === 'vpn_conflict' || this.hasUrlWarning()) {
       return ThemeColors.statusWarn;
     }
     return ThemeColors.textMuted;
@@ -126,7 +139,7 @@ export struct HomeTab {
     if (this.canStop && !this.canStart) {
       return formatServiceStateLabel(this.effectiveStatus, this.snapshotView);
     }
-    if (this.hasConfigError()) {
+    if (this.hasBodyError()) {
       return '当前配置无法使用';
     }
     if (this.homeErrorKind === 'auth_denied') {
@@ -154,10 +167,7 @@ export struct HomeTab {
     if (this.canStop && !this.canStart) {
       return this.userErrorText.length > 0 ? this.userErrorText : '当前状态未确认，可点击停止以回收资源';
     }
-    if (this.hasConfigError()) {
-      if (this.selectedProfile?.status === 'url_unreadable') {
-        return '订阅链接无法读取，请前往配置页修复';
-      }
+    if (this.hasBodyError()) {
       return '配置无效或不可读取，请前往配置页检查或更换';
     }
     if (this.homeErrorKind === 'auth_denied') {
@@ -247,7 +257,7 @@ export struct HomeTab {
         .onClick((): void => {
           this.onDisconnect();
         })
-    } else if (this.hasConfigError()) {
+    } else if (this.hasBodyError()) {
       Button('前往配置查看')
         .id('home-goto-profiles-btn')
         .width('100%')
@@ -311,7 +321,7 @@ export struct HomeTab {
       .constraintSize({ minHeight: 52 })
       .padding({ left: 18, right: 16, top: 6, bottom: 8 })
 
-      if (this.profiles.length === 0) {
+      if (this.profiles.length === 0 && !this.hasObservableSession()) {
         Scroll() {
           Column() {
             Column({ space: 10 }) {
@@ -447,7 +457,7 @@ export struct HomeTab {
               .backgroundColor(ThemeColors.alertRedBg)
               .borderRadius(ThemeRadius.card)
               .alignItems(VerticalAlign.Center)
-            } else if (this.userErrorText.length > 0 && this.homeErrorKind.length === 0 && !this.hasConfigError()) {
+            } else if (this.userErrorText.length > 0 && this.homeErrorKind.length === 0 && !this.hasBodyError()) {
               Text(this.userErrorText)
                 .id('error-banner')
                 .fontSize(ThemeFont.alert)
@@ -456,6 +466,33 @@ export struct HomeTab {
                 .padding({ left: 16, right: 16, top: 12, bottom: 12 })
                 .borderRadius(ThemeRadius.card)
                 .width('100%')
+            }
+
+            if (this.hasUrlWarning() && !this.hasBodyError()) {
+              Row({ space: 10 }) {
+                Text('订阅链接无法解密，当前仍可使用已保存的配置连接；请前往配置页修复链接')
+                  .id('home-url-warning-banner')
+                  .fontSize(ThemeFont.alert)
+                  .fontColor(ThemeColors.statusWarn)
+                  .layoutWeight(1)
+                Button('前往配置')
+                  .id('home-url-warning-btn')
+                  .height(34)
+                  .padding({ left: 12, right: 12 })
+                  .borderRadius(ThemeRadius.pill)
+                  .fontSize(12.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(ThemeColors.statusWarn)
+                  .backgroundColor(ThemeColors.bgCard)
+                  .onClick((): void => {
+                    this.onOpenProfiles();
+                  })
+              }
+              .width('100%')
+              .padding({ left: 16, right: 12, top: 8, bottom: 8 })
+              .backgroundColor(ThemeColors.alertAmberBg)
+              .borderRadius(ThemeRadius.card)
+              .alignItems(VerticalAlign.Center)
             }
 
             Column() {
@@ -554,6 +591,33 @@ export struct HomeTab {
             .width('100%')
             .backgroundColor(ThemeColors.bgCard)
             .borderRadius(ThemeRadius.card)
+
+            if (this.profiles.length === 0) {
+              Column({ space: 8 }) {
+                Text(this.profileErrorText.length > 0 ? this.profileErrorText : '当前没有可用配置，可先断开连接后前往配置页添加或重新导入')
+                  .id('home-empty-session-notice')
+                  .fontSize(ThemeFont.alert)
+                  .fontColor(ThemeColors.statusWarn)
+                  .width('100%')
+                Button('前往配置页')
+                  .id('home-empty-goto-profiles-btn')
+                  .height(36)
+                  .padding({ left: 14, right: 14 })
+                  .borderRadius(ThemeRadius.pill)
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(ThemeColors.accentText)
+                  .backgroundColor(ThemeColors.bgSub)
+                  .onClick((): void => {
+                    this.onOpenProfiles();
+                  })
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+              .backgroundColor(ThemeColors.alertAmberBg)
+              .borderRadius(ThemeRadius.card)
+              .alignItems(HorizontalAlign.Start)
+            }
 
             if (this.displayProfile() !== undefined && this.routingModesEnabled) {
               Column() {

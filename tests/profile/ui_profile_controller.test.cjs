@@ -135,6 +135,7 @@ function setup(options = {}) {
 
   return {
     controller,
+    store,
     keys,
     setVpnActive: (v) => { vpnActive = v; },
     setDisconnectOk: (v) => { disconnectOk = v; },
@@ -326,6 +327,29 @@ async function main() {
     await waitIdle(h2.controller);
     assert.equal(h2.controller.snapshot().profileErrorText, 'err:invalid_utf8');
     assert.equal(h2.toasts[h2.toasts.length - 1], 'err:invalid_utf8');
+  }
+
+  // 8. R16: hasSelectedProfile stays true for url_unreadable and becomes false for unreadable
+  {
+    const h = setup();
+    h.controller.submitAddSubscription('Sub', 'https://sub.example/1', () => {});
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().hasSelectedProfile, true);
+    assert.equal(h.controller.snapshot().selectedMeta.status, 'ok');
+
+    // Lose key + refreshSingle -> status becomes url_unreadable, hasSelectedProfile stays true
+    const id = h.controller.snapshot().profiles[0].id;
+    h.keys.key = null;
+    h.controller.refreshSingle(id);
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().selectedMeta.status, 'url_unreadable');
+    assert.equal(h.controller.snapshot().hasSelectedProfile, true);
+
+    // Mark body unreadable -> status becomes unreadable, hasSelectedProfile becomes false
+    await h.store.markUnreadable(id);
+    await h.controller.refresh();
+    assert.equal(h.controller.snapshot().selectedMeta.status, 'unreadable');
+    assert.equal(h.controller.snapshot().hasSelectedProfile, false);
   }
 
   console.log('PASS: ui_profile_controller host tests');

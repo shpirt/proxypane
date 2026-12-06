@@ -178,7 +178,9 @@ export class UiProfileController {
       this.selectedProfileId = selected;
       this.profiles = list;
       this.selectedMeta = list.find((meta: ProfileMeta): boolean => meta.id === selected);
-      this.hasSelectedProfile = this.selectedMeta !== undefined && this.selectedMeta.current !== null;
+      this.hasSelectedProfile = this.selectedMeta !== undefined &&
+        this.selectedMeta.current !== null &&
+        this.selectedMeta.status !== 'unreadable';
       await this.ports.onSelectedLoaded(this.selectedMeta);
       const meta = this.selectedMeta;
       this.profileText = meta === undefined || meta.current === null ? '当前配置：未导入' :
