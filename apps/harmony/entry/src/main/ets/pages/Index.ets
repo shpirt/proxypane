@@ -206,7 +206,6 @@ struct Index {
   @State editDraftUrl: string = '';
   @State editSheetError: string = '';
   @State refreshingProfileId: string = '';
-  @State profileStatusMessage: string = '';
   @State showDnsSheet: boolean = false;
   @State showProbeUrlSheet: boolean = false;
   @State showThemeSheet: boolean = false;
@@ -312,7 +311,6 @@ struct Index {
     this.profileBusy = s.profileBusy;
     this.refreshingProfileId = s.refreshingProfileId;
     this.profileErrorText = s.profileErrorText;
-    this.profileStatusMessage = s.profileStatusMessage;
     this.addSheetError = s.addSheetError;
     this.editSheetError = s.editSheetError;
   }
@@ -473,16 +471,9 @@ struct Index {
         manager: manager,
         describeError: (code: string): string => describeUserError(code),
         isVpnActive: (): boolean => this.isVpnSessionActive(),
+        getRunningProfileId: (): string => this.runningProfileId,
         disconnectVpn: async (): Promise<boolean> => {
           return this.sessionCtrl !== undefined ? await this.sessionCtrl.disconnectVpn() : false;
-        },
-        confirmDisconnect: (title: string, message: string, confirmLabel: string, onConfirm: () => void): void => {
-          this.getUIContext().showAlertDialog({
-            title: title,
-            message: message,
-            primaryButton: { value: '取消', action: (): void => {} },
-            secondaryButton: { value: confirmLabel, fontColor: ThemeColors.statusError, action: onConfirm }
-          });
         },
         confirmDelete: (targetName: string, active: boolean, onConfirm: () => void): void => {
           this.getUIContext().showAlertDialog({
@@ -526,6 +517,13 @@ struct Index {
         },
         onProfileSelectedByUser: (meta: ProfileMeta): void => {
           if (this.sessionCtrl?.isSessionConnected() && meta.id !== this.runningProfileId) {
+            this.sessionCtrl.runReloadSelectedProfile();
+          }
+        },
+        onProfileContentChanged: (meta: ProfileMeta): void => {
+          if (this.sessionCtrl?.isSessionConnected() &&
+            meta.id === this.runningProfileId &&
+            meta.id === this.selectedProfileId) {
             this.sessionCtrl.runReloadSelectedProfile();
           }
         },
@@ -574,7 +572,8 @@ struct Index {
           }
         },
         downloader: new SubscriptionDownloader(new HarmonySubscriptionTransport()),
-        isVpnActive: (): boolean => this.isVpnSessionActive()
+        isVpnActive: (): boolean => this.isVpnSessionActive(),
+        getRunningProfileId: (): string => this.runningProfileId
       });
       this.prefs = new SessionPreferencesStore(new HarmonyPreferencesStorage(this.context));
       this.notifications = new VpnNotificationController(
@@ -1180,7 +1179,6 @@ struct Index {
       subName: this.subName,
       subUrl: this.subUrl,
       profileBusy: this.profileBusy,
-      sessionActive: this.isVpnSessionActive(),
       errorText: this.addSheetError,
       sheetGen: this.addSheetGen,
       onNameChange: (v: string): void => {
@@ -1670,7 +1668,6 @@ struct Index {
             profileBusy: this.profileBusy,
             refreshingProfileId: this.refreshingProfileId,
             userErrorText: this.profileErrorText,
-            statusMessage: this.profileStatusMessage,
             onOpenAddProfile: (): void => {
               this.openAddProfileSheet();
             },

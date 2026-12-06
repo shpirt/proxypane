@@ -351,6 +351,21 @@ export class ProfileStore extends ProfileReader {
     });
   }
 
+  // Updates metadata (e.g. quota, nodeCount, updatedAt) when candidate body matches the current revision.
+  touchMetadata(id: string, summary?: ProfileSummaryPatch): Promise<ProfileMeta> {
+    return this.exclusive(async (): Promise<ProfileMeta> => {
+      const index = await this.load();
+      const meta = find(index, id);
+      meta.status = meta.source === 'subscription' && !(await this.urlReadable(id, meta.urlRev)) ? 'url_unreadable' : 'ok';
+      meta.updatedAt = this.clock();
+      meta.lastRefreshErrorCode = '';
+      meta.lastRefreshFailedAt = 0;
+      applySummaryPatch(meta, summary);
+      await this.save(index);
+      return copyMeta(meta);
+    });
+  }
+
   // Restores the previous revision after re-opening and re-validating it, then removes the replaced one.
   rollback(id: string, validate: Validator, summary?: ProfileSummaryPatch): Promise<ProfileMeta> {
     return this.exclusive(async (): Promise<ProfileMeta> => {

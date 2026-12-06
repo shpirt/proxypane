@@ -27,7 +27,6 @@ export struct ProfilesTab {
   @Prop profileBusy: boolean = false;
   @Prop refreshingProfileId: string = '';
   @Prop userErrorText: string = '';
-  @Prop statusMessage: string = '';
 
   onOpenAddProfile: () => void = (): void => {};
   onImportLocal: () => void = (): void => {};
@@ -252,21 +251,6 @@ export struct ProfilesTab {
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
       } else {
-        if (this.userErrorText.length === 0 && this.statusMessage.length > 0) {
-          Row() {
-            Text(this.statusMessage)
-              .id('profiles-status-text')
-              .fontSize(ThemeFont.caption)
-              .fontColor(ThemeColors.textMuted)
-              .padding({ left: 2 })
-              .width('100%')
-              .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, bottom: 6 })
-          .justifyContent(FlexAlign.Center)
-        }
-
         List({ space: ThemeSpacing.cardGap }) {
           ForEach(this.profiles, (item: ProfileMeta, index: number): void => {
             ListItem() {

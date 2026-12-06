@@ -73,6 +73,7 @@ export type ProfileChecker = (body: string) => ProfileValidation | Promise<Profi
 export interface ProfileOperationResult {
   meta: ProfileMeta;
   notes: string[];
+  changed?: boolean;
 }
 
 export interface ProfileManagerOptions {
@@ -84,6 +85,7 @@ export interface ProfileManagerOptions {
   check: ProfileChecker;
   downloader: SubscriptionDownloader;
   isVpnActive: () => boolean;
+  getRunningProfileId?: () => string;
 }
 
 /** Strict RFC 3629 UTF-8 decoder: rejects invalid leads, overlongs, surrogates, >0x10FFFF and truncation. */
@@ -460,6 +462,7 @@ export class ProfileManager {
   private readonly check: ProfileChecker;
   private readonly downloader: SubscriptionDownloader;
   private readonly isVpnActive: () => boolean;
+  private readonly getRunningProfileId?: () => string;
 
   constructor(options: ProfileManagerOptions) {
     this.store = options.store;
@@ -470,9 +473,7 @@ export class ProfileManager {
     this.check = options.check;
     this.downloader = options.downloader;
     this.isVpnActive = options.isVpnActive;
-    this.downloader.setBeforeHop((): void => {
-      this.requireDisconnected();
-    });
+    this.getRunningProfileId = options.getRunningProfileId;
   }
 
   list(): Promise<ProfileMeta[]> {
@@ -514,10 +515,8 @@ export class ProfileManager {
   async addSubscription(name: string, url: string, selectAfter: boolean): Promise<ProfileOperationResult> {
     const cleanName = validateProfileName(name);
     validateSubscriptionUrl(url);
-    this.requireDisconnected();
     const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes };
     const downloaded = await this.downloader.downloadWithMeta(url, downloadOpts);
-    this.requireDisconnected();
     const input = new NewProfile();
     input.name = cleanName;
     input.source = 'subscription';
@@ -529,8 +528,18 @@ export class ProfileManager {
     return this.createValidated(input, selectAfter);
   }
 
+  private async readExistingBody(existing: ProfileMeta): Promise<string | undefined> {
+    if (existing.current === null) {
+      return undefined;
+    }
+    try {
+      return await this.store.readBody(formatProfileRef(existing.id, existing.current.rev));
+    } catch (_error) {
+      return undefined;
+    }
+  }
+
   async refreshSubscription(id: string): Promise<ProfileOperationResult> {
-    this.requireDisconnected();
     const list = await this.store.list();
     const existing = list.find((item: ProfileMeta) => item.id === id);
     if (existing === undefined) {
@@ -552,7 +561,6 @@ export class ProfileManager {
       }
       throw mapStoreError(error as Object);
     }
-    this.requireDisconnected();
     const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes };
     let downloaded: SubscriptionDownloadResult;
     try {
@@ -562,7 +570,30 @@ export class ProfileManager {
       await this.store.recordRefreshFailure(id, code).catch(() => {});
       throw error as Error;
     }
-    this.requireDisconnected();
+    const previousBody = await this.readExistingBody(existing);
+    if (previousBody !== undefined && previousBody === downloaded.body) {
+      const checked = await this.check(downloaded.body);
+      if (!checked.ok) {
+        const checkCode = sanitizeDiagnosticCode(checked.code);
+        await this.store.recordRefreshFailure(id, checkCode).catch(() => {});
+        throw new ProfileActionError('invalid_profile', checkCode);
+      }
+      const summary: ProfileSummaryPatch = {
+        quota: downloaded.quota,
+        nodeCount: checked.nodeCount,
+        appScope: checked.appScope,
+        appCount: checked.appCount,
+        skippedNotesCount: checked.notes.length
+      };
+      try {
+        const meta = await this.store.touchMetadata(id, summary);
+        return { meta: meta, notes: checked.notes, changed: false };
+      } catch (error) {
+        const errCode = error instanceof ProfileActionError ? error.code : 'store_error';
+        await this.store.recordRefreshFailure(id, errCode).catch(() => {});
+        throw mapStoreError(error as Object);
+      }
+    }
     let notes: string[] = [];
     let checkFailed = false;
     let checkCode = '';
@@ -584,7 +615,7 @@ export class ProfileManager {
         result.code = checked.ok ? '' : checkCode;
         return result;
       }, summary);
-      return { meta: meta, notes: notes };
+      return { meta: meta, notes: notes, changed: true };
     } catch (error) {
       if (checkFailed) {
         await this.store.recordRefreshFailure(id, checkCode).catch(() => {});
@@ -606,7 +637,6 @@ export class ProfileManager {
   }
 
   async replaceLocalProfile(id: string, body: string): Promise<ProfileOperationResult> {
-    this.requireDisconnected();
     const list = await this.store.list();
     const existing = list.find((item: ProfileMeta) => item.id === id);
     if (existing === undefined) {
@@ -614,6 +644,25 @@ export class ProfileManager {
     }
     if (existing.source !== 'file') {
       throw new ProfileActionError('invalid_argument', 'profile_not_local_file');
+    }
+    const previousBody = await this.readExistingBody(existing);
+    if (previousBody !== undefined && previousBody === body) {
+      const checked = await this.check(body);
+      if (!checked.ok) {
+        throw new ProfileActionError('invalid_profile', sanitizeDiagnosticCode(checked.code));
+      }
+      const summary: ProfileSummaryPatch = {
+        nodeCount: checked.nodeCount,
+        appScope: checked.appScope,
+        appCount: checked.appCount,
+        skippedNotesCount: checked.notes.length
+      };
+      try {
+        const meta = await this.store.touchMetadata(id, summary);
+        return { meta: meta, notes: checked.notes, changed: false };
+      } catch (error) {
+        throw mapStoreError(error as Object);
+      }
     }
     let notes: string[] = [];
     let checkFailed = false;
@@ -636,7 +685,7 @@ export class ProfileManager {
         result.code = checked.ok ? '' : checkCode;
         return result;
       }, summary);
-      return { meta: meta, notes: notes };
+      return { meta: meta, notes: notes, changed: true };
     } catch (error) {
       if (checkFailed) {
         throw new ProfileActionError('invalid_profile', checkCode);
@@ -671,7 +720,6 @@ export class ProfileManager {
   }
 
   async rollback(id: string): Promise<ProfileOperationResult> {
-    this.requireDisconnected();
     let notes: string[] = [];
     let checkFailed = false;
     let checkCode = '';
@@ -693,7 +741,7 @@ export class ProfileManager {
         result.code = checked.ok ? '' : checkCode;
         return result;
       }, summary);
-      return { meta: meta, notes: notes };
+      return { meta: meta, notes: notes, changed: true };
     } catch (error) {
       if (checkFailed) {
         throw new ProfileActionError('invalid_profile', checkCode);
@@ -703,7 +751,7 @@ export class ProfileManager {
   }
 
   async deleteProfile(id: string): Promise<void> {
-    this.requireDisconnected();
+    this.requireProfileNotRunning(id);
     try {
       await this.store.remove(id, this.coreIds);
     } catch (error) {
@@ -741,12 +789,22 @@ export class ProfileManager {
         result.code = checked.ok ? '' : checkCode;
         return result;
       }, selectAfter);
-      return { meta: meta, notes: notes };
+      return { meta: meta, notes: notes, changed: true };
     } catch (error) {
       if (checkFailed) {
         throw new ProfileActionError('invalid_profile', checkCode);
       }
       throw mapStoreError(error as Object);
+    }
+  }
+
+  private requireProfileNotRunning(id: string): void {
+    if (!this.isVpnActive()) {
+      return;
+    }
+    const runningId = this.getRunningProfileId !== undefined ? this.getRunningProfileId() : '';
+    if (runningId.length === 0 || runningId === id) {
+      throw new ProfileActionError('vpn_active_disconnect_required', 'disconnect_before_profile_change');
     }
   }
 
