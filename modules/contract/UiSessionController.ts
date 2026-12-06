@@ -7,7 +7,7 @@ import { PolicySwitch, PolicySwitchPorts, PolicySwitchResult, PolicySwitchState 
 import { DnsStrategy, ProfileRoutingCapabilities, RoutingMode, SessionPolicy } from './RoutingPolicy';
 import {
   canCancelConnection, canStartConnection, canStopConnection, describeUserError, formatByteCount, formatByteRate,
-  formatDuration, formatRoutingModeLabel
+  formatDuration
 } from './UiFormat';
 
 export interface SessionBusyFlags {
@@ -741,7 +741,7 @@ export class UiSessionCoordinator {
       if (this.disposed) {
         return;
       }
-      this.ports.onShow('message', `Attach failed: ${error?.message ?? 'unknown'}`);
+      this.ports.onShow('message', 'session.attach_failed');
     }).finally((): void => {
       this.connectBusy = false;
       if (this.disposed) {
@@ -864,7 +864,7 @@ export class UiSessionCoordinator {
       }
       this.userErrorText = describeUserError(error?.message ?? 'start_failed');
       this.emit();
-      this.ports.onShow('message', `Failed: ${error?.message ?? 'unknown'}`);
+      this.ports.onShow('message', 'session.connect_failed');
     });
   }
 
@@ -891,7 +891,7 @@ export class UiSessionCoordinator {
       }
       this.userErrorText = describeUserError(error?.message ?? 'start_failed');
       this.emit();
-      this.ports.onShow('message', `Failed: ${error?.message ?? 'unknown'}`);
+      this.ports.onShow('message', 'session.reconnect_failed');
     });
   }
 
@@ -909,7 +909,7 @@ export class UiSessionCoordinator {
       }
       this.userErrorText = describeUserError(error?.message ?? 'reload_failed');
       this.emit();
-      this.ports.onShow('message', `Failed: ${error?.message ?? 'unknown'}`);
+      this.ports.onShow('message', 'session.reload_failed');
     });
   }
 
@@ -990,11 +990,11 @@ export class UiSessionCoordinator {
     if (this.disposed) {
       return;
     }
-    this.executor.runDisconnect((): Promise<boolean> => this.disconnectVpn()).catch((error: Error): void => {
+    this.executor.runDisconnect((): Promise<boolean> => this.disconnectVpn()).catch((_error: Error): void => {
       if (this.disposed) {
         return;
       }
-      this.ports.onShow('message', `Failed: ${error?.message ?? 'unknown'}`);
+      this.ports.onShow('message', 'session.disconnect_failed');
     });
   }
 
@@ -1254,7 +1254,7 @@ export class UiSessionCoordinator {
       if (this.disposed) {
         return false;
       }
-      this.setServiceShow(`Service: stop state unknown (${(error as Error)?.message ?? 'error'})`);
+      this.setServiceShow('Service: stop state unknown');
     }
     if (!this.disposed) {
       this.ports.onNotificationSync();
@@ -1351,8 +1351,8 @@ export class UiSessionCoordinator {
           this.emit();
           this.ports.onNotificationSync();
           this.ports.onShow('message', routingModeChanged ?
-            `已热切换路由模式：${formatRoutingModeLabel(resolvedPolicy.routingMode)}（未重启 VPN）` :
-            `已热切换全局节点：${resolvedPolicy.globalOutbound}（未重启 VPN）`);
+            `policy.hot_switched mode=${resolvedPolicy.routingMode}` :
+            'policy.hot_switched_outbound');
           return;
         } catch (error) {
           const code = (error as Error)?.message ?? 'mode_set_failed';
@@ -1399,7 +1399,7 @@ export class UiSessionCoordinator {
               this.ports.onNodesRefresh(false);
               this.ports.onNotificationSync();
               this.ports.onShow('message',
-                `已热重载策略 (${resolvedPolicy.routingMode}, ${resolvedPolicy.dnsStrategy}，未断开 VPN)`);
+                `policy.reloaded mode=${resolvedPolicy.routingMode} dns=${resolvedPolicy.dnsStrategy}`);
               return;
             }
           } catch (reloadErr) {
@@ -1427,7 +1427,7 @@ export class UiSessionCoordinator {
           this.userErrorText = '';
           this.emit();
           this.ports.onShow('message',
-            `正在切换策略并重启 VPN (${resolvedPolicy.routingMode}, ${resolvedPolicy.dnsStrategy})`);
+            `policy.restarting mode=${resolvedPolicy.routingMode} dns=${resolvedPolicy.dnsStrategy}`);
           return this.disconnectVpn();
         },
         settle: (): Promise<void> => this.ports.delay(this.reconnectSettleMs),
@@ -1449,7 +1449,7 @@ export class UiSessionCoordinator {
         if (result === 'updated') {
           this.userErrorText = '';
           this.emit();
-          this.ports.onShow('message', `策略已更新 (${resolvedPolicy.routingMode}, ${resolvedPolicy.dnsStrategy})`);
+          this.ports.onShow('message', `policy.updated mode=${resolvedPolicy.routingMode} dns=${resolvedPolicy.dnsStrategy}`);
         } else if (result === 'unstable') {
           this.ports.onShow('message', '请等待当前连接状态稳定后再切换策略');
         } else if (result === 'stop_unconfirmed') {
@@ -1466,7 +1466,7 @@ export class UiSessionCoordinator {
         const msg = (error as Error)?.message ?? 'start_failed';
         this.userErrorText = describeUserError(msg);
         this.emit();
-        this.ports.onShow('message', `Failed: ${msg}`);
+        this.ports.onShow('message', 'policy.apply_failed');
       }
     } finally {
       this.policyOpInFlight = false;

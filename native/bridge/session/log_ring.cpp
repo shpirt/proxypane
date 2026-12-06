@@ -46,6 +46,28 @@ bool StartsWithCaseInsensitive(const std::string &text, size_t pos, const char *
     return true;
 }
 
+bool IsSchemeChar(unsigned char c)
+{
+    return std::isalnum(c) != 0 || c == '+' || c == '-' || c == '.';
+}
+
+bool IsUrlTerminator(char c)
+{
+    return c == ' ' || c == '"' || c == '\'' || c == '>' || c == ')' || c == ']' || c == '}';
+}
+
+bool IsShareUriScheme(const std::string &schemeLower)
+{
+    static const char *const kShareSchemes[] = {
+        "vmess", "vless", "trojan", "ss", "ssr", "hysteria", "hysteria2", "hy2",
+        "tuic", "wireguard", "wg", "anytls", "naive", "socks", "socks4", "socks5",
+    };
+    for (const char *s : kShareSchemes) {
+        if (schemeLower == s) return true;
+    }
+    return false;
+}
+
 std::string RedactUrls(const std::string &input)
 {
     std::string out;
@@ -53,14 +75,33 @@ std::string RedactUrls(const std::string &input)
     size_t i = 0;
     while (i < input.size()) {
         if (i + 2 < input.size() && input[i] == ':' && input[i + 1] == '/' && input[i + 2] == '/') {
+            size_t schemeStart = i;
+            while (schemeStart > 0 && IsSchemeChar(static_cast<unsigned char>(input[schemeStart - 1]))) {
+                --schemeStart;
+            }
+            std::string schemeLower;
+            schemeLower.reserve(i - schemeStart);
+            for (size_t k = schemeStart; k < i; ++k) {
+                schemeLower.push_back(LowerAscii(static_cast<unsigned char>(input[k])));
+            }
+
             out.append("://");
             i += 3;
+
+            if (IsShareUriScheme(schemeLower)) {
+                out.append("***");
+                while (i < input.size() && !IsUrlTerminator(input[i])) {
+                    ++i;
+                }
+                continue;
+            }
+
             const size_t authorityStart = i;
             size_t atPos = std::string::npos;
             size_t scan = i;
             while (scan < input.size()) {
                 const char c = input[scan];
-                if (c == ' ' || c == '/' || c == '?' || c == '#' || c == '"' || c == '\'') break;
+                if (IsUrlTerminator(c) || c == '/' || c == '?' || c == '#') break;
                 if (c == '@') {
                     atPos = scan;
                 }
@@ -69,6 +110,40 @@ std::string RedactUrls(const std::string &input)
             if (atPos != std::string::npos && atPos > authorityStart) {
                 out.append("***@");
                 i = atPos + 1;
+            }
+            if (scan > i) {
+                out.append(input, i, scan - i);
+                i = scan;
+            }
+            if (i < input.size() && input[i] == '/') {
+                const bool hasNonEmptyPath = i + 1 < input.size() &&
+                    !IsUrlTerminator(input[i + 1]) && input[i + 1] != '?' && input[i + 1] != '#';
+                if (hasNonEmptyPath) {
+                    out.append("/...");
+                    ++i;
+                    while (i < input.size() && !IsUrlTerminator(input[i])) {
+                        ++i;
+                    }
+                    continue;
+                }
+                out.push_back('/');
+                ++i;
+            }
+            if (i < input.size() && input[i] == '?') {
+                out.append("?...");
+                ++i;
+                while (i < input.size() && !IsUrlTerminator(input[i])) {
+                    ++i;
+                }
+                continue;
+            }
+            if (i < input.size() && input[i] == '#') {
+                out.append("#...");
+                ++i;
+                while (i < input.size() && !IsUrlTerminator(input[i])) {
+                    ++i;
+                }
+                continue;
             }
             continue;
         }
@@ -79,7 +154,7 @@ std::string RedactUrls(const std::string &input)
                 ++i;
                 while (i < input.size()) {
                     const char c = input[i];
-                    if (c == ' ' || c == '"' || c == '\'' || c == '>' || c == ')' || c == ']' || c == '#') break;
+                    if (IsUrlTerminator(c) || c == '#') break;
                     ++i;
                 }
                 continue;

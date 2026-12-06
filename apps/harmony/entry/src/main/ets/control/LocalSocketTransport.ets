@@ -59,9 +59,8 @@ export class LocalSocketTransport implements ControlTransport {
     } catch (error) {
       const rec = error as Record<string, Object>;
       const code = String(rec['code'] ?? '');
-      const msg = String(rec['message'] ?? 'unknown');
-      hilog.warn(0x0000, 'ProxyPaneUI', 'LocalSocket connect failed code=%{public}s msg=%{public}s', code, msg);
-      appendLifecycleLog(this.getFilesDir(), 'ui', `LocalSocket.connect failed code=${code} msg=${msg}`);
+      hilog.warn(0x0000, 'ProxyPaneUI', 'LocalSocket connect failed code=%{public}s', code.length > 0 ? code : 'unknown');
+      appendLifecycleLog(this.getFilesDir(), 'ui', `LocalSocket.connect failed code=${code.length > 0 ? code : 'unknown'}`);
       await this.close();
       throw error as Error;
     }

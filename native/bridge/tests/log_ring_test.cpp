@@ -21,7 +21,7 @@ int main()
     assert(urlOut.find("alice") == std::string::npos);
     assert(urlOut.find("s3cr3t") == std::string::npos);
     assert(urlOut.find("xyz") == std::string::npos);
-    assert(urlOut.find("https://***@example.com:443/sub?...") != std::string::npos);
+    assert(urlOut.find("https://***@example.com:443/...") != std::string::npos);
 
     // Case-insensitive secret key/value redaction (including quoted and unquoted).
     const std::string kvOut = SanitizeLogText("dial Password=my_pass Token: \"tok_val\" uuid=1234-5678 keyboard=ok");
@@ -64,7 +64,28 @@ int main()
     // URL with '@' inside password, underscore-prefixed keys, and Go-escaped JSON quotes.
     const std::string atPass = SanitizeLogText("https://user:p@ss@host.example/path");
     assert(atPass.find("p@ss") == std::string::npos);
-    assert(atPass == "https://***@host.example/path");
+    assert(atPass == "https://***@host.example/...");
+
+    // URL path credentials, #fragment, and proxy share URI redaction.
+    const std::string pathCreds = SanitizeLogText("fetch https://sub.example:8443/api/v1/secret-token#MyNode ok");
+    assert(pathCreds.find("secret-token") == std::string::npos);
+    assert(pathCreds.find("MyNode") == std::string::npos);
+    assert(pathCreds == "fetch https://sub.example:8443/... ok");
+    const std::string fragOnly = SanitizeLogText("https://sub.example#secret-fragment");
+    assert(fragOnly.find("secret-fragment") == std::string::npos);
+    assert(fragOnly == "https://sub.example#...");
+    for (const char *uri : {
+             "vmess://eyJhZGQiOiIxLjIuMy40In0=#NodeA",
+             "vless://uuid-1234@1.2.3.4:443?security=tls#NodeB",
+             "ss://YWVzLTI1Ni1nY206cGFzcw==@1.2.3.4:8388#NodeC",
+             "trojan://pass123@1.2.3.4:443?sni=a.com#NodeD",
+             "hysteria2://auth@1.2.3.4:443/?obfs=salamander#NodeE",
+         }) {
+        const std::string redactedUri = SanitizeLogText((std::string("import ") + uri + " done").c_str());
+        assert(redactedUri.find("1.2.3.4") == std::string::npos);
+        assert(redactedUri.find("Node") == std::string::npos);
+        assert(redactedUri.find("://*** done") != std::string::npos);
+    }
     const std::string underKeys = SanitizeLogText("pre_shared_key=psk_123 access_token=tok_456");
     assert(underKeys.find("psk_123") == std::string::npos);
     assert(underKeys.find("tok_456") == std::string::npos);
