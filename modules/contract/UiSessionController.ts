@@ -279,6 +279,7 @@ export class UiSessionCoordinator {
   private connectAttemptGen: number = 0;
   private lastAuthDeniedAttempt: number = 0;
   private lastFailedStartAttempt: number = 0;
+  private needsSubscribeOnConnect: boolean = false;
 
   constructor(ports: UiSessionPorts) {
     this.ports = ports;
@@ -515,6 +516,10 @@ export class UiSessionCoordinator {
       this.policySwitch.interrupt();
     }
     if (status === 'connected') {
+      if (this.needsSubscribeOnConnect && !this.stopRequestedByUser) {
+        this.needsSubscribeOnConnect = false;
+        this.ports.client.subscribe({ state: true, traffic: true }).catch((): void => {});
+      }
       if (this.snapshotView?.session.state === 'Connected') {
         this.ports.onAutoLogSync(true);
         this.ports.onNodesRefresh(false);
@@ -610,6 +615,7 @@ export class UiSessionCoordinator {
     this.snapshotView = lastSnapshot !== undefined && lastSnapshot.session.error === 'cleanup_failed' ?
       lastSnapshot : undefined;
     this.connectionStatus = 'service_ended';
+    this.needsSubscribeOnConnect = false;
     this.activeSessionPolicy = undefined;
     this.runningProfileId = '';
     this.runningProfileRouting = undefined;
@@ -662,9 +668,19 @@ export class UiSessionCoordinator {
     if (rev.length === 0) {
       return;
     }
-    const existing = await this.ports.client.attach(this.ports.getEndpoint(), rev);
-    if (existing !== undefined && existing.phase !== 'ending') {
-      await this.ports.client.subscribe({ state: true, traffic: true });
+    try {
+      const existing = await this.ports.client.attach(this.ports.getEndpoint(), rev);
+      if (existing !== undefined && existing.phase !== 'ending') {
+        this.needsSubscribeOnConnect = false;
+        await this.ports.client.subscribe({ state: true, traffic: true });
+      } else {
+        this.needsSubscribeOnConnect = false;
+      }
+    } catch (error) {
+      if (this.ports.client.getConnectionStatus() === 'syncing') {
+        this.needsSubscribeOnConnect = true;
+      }
+      throw error as Error;
     }
   }
 
@@ -862,7 +878,11 @@ export class UiSessionCoordinator {
         let existing: ServiceSnapshot | undefined;
         try {
           existing = await this.ports.client.attach(endpoint, rev);
+          this.needsSubscribeOnConnect = false;
         } catch (_error) {
+          if (this.ports.client.getConnectionStatus() === 'syncing') {
+            this.needsSubscribeOnConnect = true;
+          }
           this.setServiceShow('Service: previous session status unknown; use Disconnect to stop');
           return false;
         }
@@ -939,6 +959,7 @@ export class UiSessionCoordinator {
         this.ports.onShow('message', 'Connection cancelled');
         return false;
       }
+      this.needsSubscribeOnConnect = false;
       await this.ports.client.subscribe({ state: true, traffic: true });
       if (this.isConnectCancelled(attempt)) {
         this.ports.client.stop(endpoint, rev).catch((): void => {});
@@ -991,6 +1012,7 @@ export class UiSessionCoordinator {
     }
     const endpoint = this.ports.getEndpoint();
     this.stopRequestedByUser = true;
+    this.needsSubscribeOnConnect = false;
     this.connectAttemptGen++;
     this.ports.onAutoLogSync(false);
     this.ports.onNodesClear();
@@ -1012,6 +1034,7 @@ export class UiSessionCoordinator {
         this.snapshotView = result.snapshot !== undefined && result.snapshot.session.error === 'cleanup_failed' ?
           result.snapshot : undefined;
         this.connectionStatus = 'service_ended';
+    this.needsSubscribeOnConnect = false;
         this.activeSessionPolicy = undefined;
         this.runningProfileId = '';
         this.runningProfileRouting = undefined;

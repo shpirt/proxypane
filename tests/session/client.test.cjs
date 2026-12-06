@@ -439,12 +439,16 @@ async function main() {
     await client.stop();
     assert.equal(ended.length, 1);
 
-    // attach() hitting onClose during hello must not fire stale service_ended or leak a background reconnectTimer.
+    // attach() hitting onClose during hello enters syncing with bounded retries (max 3) and stops without leaking timers.
     await assert.rejects(client.attach('/tmp/sock', REV), /service_ending; state unknown/);
     assert.equal(ended.length, 1);
+    assert.equal(client.connectionStatus, 'syncing');
     const connectsAfterAttach = connects;
-    await sleep(60);
-    assert.equal(connects, connectsAfterAttach);
+    await sleep(180); // 25 + 50 + 60 = 135 ms for 3 bounded retries
+    assert.equal(connects, connectsAfterAttach + 3);
+    assert.equal(client.connectionStatus, 'syncing');
+    await sleep(100);
+    assert.equal(connects, connectsAfterAttach + 3);
 
     // connectWithRetry() hitting onClose during hello must not leak reconnectTimer after deadline.
     await assert.rejects(client.connectWithRetry('/tmp/sock', REV, 60), /no service:/);
@@ -898,6 +902,69 @@ async function main() {
     const s2 = await client.verifyConnection();
     assert.equal(s2 && s2.session.state, 'Failed');
     await client.close();
+  }
+
+  // 21. R06: initial attach timeout enters syncing with bounded retries; verifyConnection() recovers or converges to service_ended.
+  {
+    let attempt = 0;
+    let mode = 'timeout';
+    const transports = [];
+    const client = new ControlSessionClient(() => {
+      attempt++;
+      const t = new FakeTransport({
+        onConnect() {
+          if (mode === 'gone') {
+            throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+          }
+        },
+        onSend(tr, data) {
+          const req = JSON.parse(data.trim());
+          if (req.m === 'hello' && mode === 'alive') {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, rev: REV, epoch: EPOCH1,
+              snapshot: snap('session', 'Connected')
+            })), 1);
+          }
+        }
+      });
+      transports.push(t);
+      return t;
+    }, {}, { requestTimeoutMs: 25, reconnectMinMs: 15, reconnectMaxMs: 40 });
+
+    await assert.rejects(client.attach('/tmp/sock', REV), /hello timed out/);
+    assert.equal(client.connectionStatus, 'syncing');
+    const afterAttach = attempt;
+    await sleep(220); // 3 bounded retries: 15+25 + 30+25 + 40+25 = 160 ms
+    assert.equal(attempt, afterAttach + 3);
+    assert.equal(client.connectionStatus, 'syncing');
+    await sleep(70);
+    assert.equal(attempt, afterAttach + 3);
+
+    // Foreground verifyConnection() recovers when service responds again.
+    mode = 'alive';
+    const recovered = await client.verifyConnection();
+    assert.equal(client.connectionStatus, 'connected');
+    assert.equal(recovered && recovered.session.state, 'Connected');
+    await client.close();
+
+    // Second client: initial attach timeout -> exhausted syncing -> verifyConnection() converges to service_ended on ENOENT.
+    let mode2 = 'timeout';
+    const ended2 = [];
+    const client2 = new ControlSessionClient(() => new FakeTransport({
+      onConnect() {
+        if (mode2 === 'gone') {
+          throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        }
+      }
+    }), { onServiceEnded: (abnormal) => ended2.push(abnormal) }, { requestTimeoutMs: 20, reconnectMinMs: 15, reconnectMaxMs: 30 });
+    await assert.rejects(client2.attach('/tmp/sock', REV), /hello timed out/);
+    assert.equal(client2.connectionStatus, 'syncing');
+    mode2 = 'gone';
+    await client2.verifyConnection();
+    assert.equal(client2.connectionStatus, 'service_ended');
+    assert.equal(ended2.length, 1);
+    assert.equal(ended2[0], true);
+    await client2.close();
   }
 
   console.log('PASS: ControlSessionClient framing, events, recovery, stop priority and limits');

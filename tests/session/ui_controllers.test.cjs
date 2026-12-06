@@ -350,6 +350,39 @@ async function main() {
     assert.equal(h.session.snapshot().runningProfileId, 'prof-c');
   }
 
+  // 7. R06: initial attach timeout keeps syncing with offline guard active, subscribes on delayed connect, and clears on service_ended.
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    h.client.attach = async (ep, rev) => {
+      h.calls.push(['attach', ep, rev]);
+      h.client.connectionStatus = 'syncing';
+      h.session.observeStatus('syncing', 'hello timed out');
+      throw new Error('hello timed out');
+    };
+    await assert.rejects(h.session.attachExisting(), /hello timed out/);
+    assert.equal(h.session.snapshot().connectionStatus, 'syncing');
+    assert.equal(h.session.hasExistingVpnSession(), true);
+    assert.equal(h.session.canStartUi(true, true), false);
+    assert.equal(h.session.canStopUi(), true);
+
+    // Delayed attach-retry transitions to connected -> coordinator automatically sends subscribe({ state: true, traffic: true }).
+    h.client.connected = true;
+    h.client.connectionStatus = 'connected';
+    h.session.observeStatus('connected');
+    await new Promise((r) => setTimeout(r, 10));
+    const subCalls = h.calls.filter((c) => c[0] === 'subscribe');
+    assert.equal(subCalls.length, 1);
+    assert.deepEqual(subCalls[0][1], { state: true, traffic: true });
+
+    // service_ended convergence clears offline guard.
+    h.client.connected = false;
+    h.client.connectionStatus = 'service_ended';
+    h.session.observeServiceEnded(true, undefined);
+    assert.equal(h.session.hasExistingVpnSession(), false);
+    assert.equal(h.session.canStartUi(true, true), true);
+  }
+
   console.log('PASS: ui_controllers full-chain tests (session + nodes)');
 }
 

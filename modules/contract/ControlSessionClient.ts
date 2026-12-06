@@ -126,6 +126,8 @@ function isTerminalSnapshot(snapshot: ServiceSnapshot | undefined): boolean {
  * transport instance and backoff before re-subscribing.
  */
 export class ControlSessionClient {
+  private static readonly MAX_INITIAL_ATTACH_RETRIES = 3;
+
   private readonly requestTimeoutMs: number;
   private readonly stopTimeoutMs: number;
   private readonly connectTimeoutMs: number;
@@ -154,6 +156,7 @@ export class ControlSessionClient {
   private retryTimer: number | undefined = undefined;
   private retryWake: (() => void) | undefined = undefined;
   private verifyInFlight: Promise<ServiceSnapshot | undefined> | undefined = undefined;
+  private remainingReconnectAttempts: number | undefined = undefined;
   private backoffMs: number;
 
   constructor(private readonly factory: ControlTransportFactory,
@@ -290,6 +293,7 @@ export class ControlSessionClient {
         throw new Error('attach aborted');
       }
       this.backoffMs = this.reconnectMinMs;
+      this.remainingReconnectAttempts = undefined;
       this.setStatus('connected');
       return hello.snapshot;
     } catch (error) {
@@ -297,17 +301,17 @@ export class ControlSessionClient {
         throw error as Error;
       }
       if (isEndpointGoneError(error as Object)) {
+        this.remainingReconnectAttempts = undefined;
         this.clearSessionIdentity();
         this.setStatus('service_ended', 'endpoint gone');
         return undefined;
       }
       const message = (error as Error)?.message ?? 'attach failed';
-      if (wasSyncing) {
-        this.setStatus('syncing', message);
-        this.scheduleReconnect();
-      } else {
-        this.setStatus('disconnected', message);
+      if (!wasSyncing) {
+        this.remainingReconnectAttempts = ControlSessionClient.MAX_INITIAL_ATTACH_RETRIES;
       }
+      this.setStatus('syncing', message);
+      this.scheduleReconnect();
       throw error as Error;
     }
   }
@@ -323,6 +327,7 @@ export class ControlSessionClient {
     this.clearSessionIdentity();
     this.cancelRetrySleep();
     this.clearReconnectTimer();
+    this.remainingReconnectAttempts = undefined;
     this.setStatus('connecting');
     const until = Date.now() + deadlineMs;
     let lastError = '';
@@ -506,6 +511,7 @@ export class ControlSessionClient {
     this.desiredSubscription = undefined;
     this.cancelRetrySleep();
     this.clearReconnectTimer();
+    this.remainingReconnectAttempts = undefined;
     if (!this.connected) {
       if (this.endpointPath === '' || this.revision === '') {
         this.clearSessionIdentity();
@@ -555,6 +561,7 @@ export class ControlSessionClient {
     this.opToken++;
     this.closed = true;
     this.desiredSubscription = undefined;
+    this.remainingReconnectAttempts = undefined;
     this.cancelRetrySleep();
     this.clearReconnectTimer();
     await this.dropTransport('closed by client');
@@ -788,6 +795,12 @@ export class ControlSessionClient {
     if (this.reconnectTimer !== undefined || this.closed || this.stopIntent) {
       return;
     }
+    if (this.remainingReconnectAttempts !== undefined) {
+      if (this.remainingReconnectAttempts <= 0) {
+        return;
+      }
+      this.remainingReconnectAttempts -= 1;
+    }
     const delay = this.backoffMs;
     this.backoffMs = Math.min(this.reconnectMaxMs, this.backoffMs * 2);
     this.reconnectTimer = setTimeout(() => {
@@ -812,6 +825,7 @@ export class ControlSessionClient {
       }
       if (isTerminalSnapshot(this.lastSnapshot)) {
         await this.dropTransport('service terminal');
+        this.remainingReconnectAttempts = undefined;
         this.clearSessionIdentity();
         this.setStatus('service_ended', 'service ended');
         if (this.observer.onServiceEnded) {
@@ -830,6 +844,7 @@ export class ControlSessionClient {
         return;
       }
       this.backoffMs = this.reconnectMinMs;
+      this.remainingReconnectAttempts = undefined;
       this.setStatus('connected');
     } catch (error) {
       if (this.closed || this.stopIntent || token !== this.opToken) {
@@ -837,6 +852,7 @@ export class ControlSessionClient {
       }
       if (this.isCurrentSessionTerminal()) {
         await this.dropTransport('service terminal');
+        this.remainingReconnectAttempts = undefined;
         this.clearSessionIdentity();
         this.setStatus('service_ended', 'service ended');
         if (this.observer.onServiceEnded) {
@@ -845,6 +861,7 @@ export class ControlSessionClient {
         return;
       }
       if (isEndpointGoneError(error as Object)) {
+        this.remainingReconnectAttempts = undefined;
         this.clearSessionIdentity();
         this.setStatus('service_ended', 'endpoint gone');
         if (this.observer.onServiceEnded) {
