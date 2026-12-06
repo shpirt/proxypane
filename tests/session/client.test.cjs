@@ -261,6 +261,9 @@ async function main() {
   {
     let mode = 'timeout';
     let attempts = 0;
+    const statusesAfterStop = [];
+    let subscribeCallsAfterStop = 0;
+    let stopIssued = false;
     const client = new ControlSessionClient(() => new FakeTransport({
       onConnect() {
         attempts++;
@@ -268,6 +271,16 @@ async function main() {
       },
       onSend(tr, data) {
         const req = JSON.parse(data.trim());
+        if (req.m === 'subscribe') {
+          if (stopIssued) {
+            subscribeCallsAfterStop++;
+          } else {
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
+              subscribed: req.subscribe, snapshot: snap('session', 'Connected')
+            })), 1);
+          }
+        }
         if (req.m === 'hello') {
           setTimeout(() => tr.emitText(encodeFrame({
             v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV, snapshot: snap('session', 'Connected')
@@ -275,15 +288,24 @@ async function main() {
         }
         // stop times out when mode === 'timeout'.
       }
-    }), {}, { requestTimeoutMs: 35, stopTimeoutMs: 45, reconnectMinMs: 20, reconnectMaxMs: 60 });
+    }), {
+      onStatus: (s) => { if (stopIssued) statusesAfterStop.push(s); }
+    }, { requestTimeoutMs: 35, stopTimeoutMs: 45, reconnectMinMs: 20, reconnectMaxMs: 60 });
 
     await client.attach('/tmp/sock', REV);
+    await client.subscribe({ state: true, traffic: false }).catch(() => {});
+    stopIssued = true;
     await assert.rejects(client.stop(), /stop timed out; state unknown/);
-    // The endpoint is still reachable. Once stop times out, it must not be probed by
-    // automatic recovery. Any reconnect timer from that timeout precedes this barrier.
-    await sleep(61); // beyond reconnectMaxMs (60)
-    assert.equal(attempts, 1, 'stop timeout must not reconnect without a new user action'); // rejects: client connectWithRetry ignores stopIntent
+    // Bounded stop-verification probes (max 4) run, never restore 'connected', never send 'subscribe',
+    // and stop probing once exhausted.
+    await sleep(220); // 20 + 40 + 60 + 60 = 180 ms for 4 bounded probes
+    const attemptsAfterCap = attempts;
+    assert.equal(attemptsAfterCap <= 5, true, 'stop-verify probes must stay within bounded cap');
+    assert.equal(statusesAfterStop.includes('connected'), false, 'stop timeout must never restore connected'); // rejects: client connectWithRetry ignores stopIntent
+    assert.equal(subscribeCallsAfterStop, 0, 'stop timeout must never send subscribe');
     assert.equal(client.connectionStatus, 'syncing');
+    await sleep(80);
+    assert.equal(attempts, attemptsAfterCap, 'stop-verify must not leak unbounded timers');
 
     // Now endpoint is gone -> an explicit stop can still probe and confirm service_ended.
     mode = 'gone';
@@ -964,6 +986,87 @@ async function main() {
     assert.equal(client2.connectionStatus, 'service_ended');
     assert.equal(ended2.length, 1);
     assert.equal(ended2[0], true);
+    await client2.close();
+  }
+
+  // 22. R09: bounded stop-verification converges automatically on terminal hello, and verifyConnection() probes under stopIntent.
+  {
+    // 22a. Automatic convergence when stop-verify sees ending/Idle.
+    let attempt = 0;
+    const ended = [];
+    const statuses = [];
+    let stopIssued = false;
+    let subscribesAfterStop = 0;
+    const client = new ControlSessionClient(() => {
+      const idx = attempt++;
+      return new FakeTransport({
+        onSend(tr, data) {
+          const req = JSON.parse(data.trim());
+          if (req.m === 'subscribe' && stopIssued) {
+            subscribesAfterStop++;
+          }
+          if (req.m === 'hello') {
+            const s = idx === 0 ? snap('session', 'Connected') :
+              idx === 1 ? snap('session', 'Stopping') : snap('ending', 'Idle');
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, rev: REV, epoch: EPOCH1, snapshot: s
+            })), 1);
+          }
+        }
+      });
+    }, {
+      onStatus: (s) => { if (stopIssued) statuses.push(s); },
+      onServiceEnded: (abnormal) => ended.push(abnormal)
+    }, { requestTimeoutMs: 30, stopTimeoutMs: 35, reconnectMinMs: 15, reconnectMaxMs: 40 });
+
+    await client.attach('/tmp/sock', REV);
+    stopIssued = true;
+    await assert.rejects(client.stop(), /stop timed out/);
+    await sleep(90);
+    assert.equal(client.connectionStatus, 'service_ended');
+    assert.deepEqual(ended, [false]);
+    assert.equal(statuses.includes('connected'), false);
+    assert.equal(subscribesAfterStop, 0);
+    await client.close();
+
+    // 22b. Exhausted stop-verify probes remain syncing; foreground verifyConnection() probes once and converges.
+    let mode = 'stopping';
+    const ended2 = [];
+    const statuses2 = [];
+    let stopIssued2 = false;
+    const client2 = new ControlSessionClient(() => new FakeTransport({
+      onConnect() {
+        if (mode === 'gone') {
+          throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        }
+      },
+      onSend(tr, data) {
+        const req = JSON.parse(data.trim());
+        if (req.m === 'hello') {
+          const s = !stopIssued2 ? snap('session', 'Connected') : snap('session', 'Stopping');
+          setTimeout(() => tr.emitText(encodeFrame({
+            v: CONTROL_PROTOCOL, id: req.id, ok: true, rev: REV, epoch: EPOCH1, snapshot: s
+          })), 1);
+        }
+      }
+    }), {
+      onStatus: (s) => { if (stopIssued2) statuses2.push(s); },
+      onServiceEnded: (abnormal) => ended2.push(abnormal)
+    }, { requestTimeoutMs: 25, stopTimeoutMs: 30, reconnectMinMs: 15, reconnectMaxMs: 30 });
+
+    await client2.attach('/tmp/sock', REV);
+    stopIssued2 = true;
+    await assert.rejects(client2.stop(), /stop timed out/);
+    await sleep(160); // exhaust 4 probes: 15 + 30 + 30 + 30 = 105 ms
+    assert.equal(client2.connectionStatus, 'syncing');
+    assert.equal(statuses2.includes('connected'), false);
+    assert.equal(ended2.length, 0);
+
+    // Foreground verifyConnection() under stopIntent probes once and converges when endpoint is gone.
+    mode = 'gone';
+    await client2.verifyConnection();
+    assert.equal(client2.connectionStatus, 'service_ended');
+    assert.deepEqual(ended2, [false]);
     await client2.close();
   }
 
