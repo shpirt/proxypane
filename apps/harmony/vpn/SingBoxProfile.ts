@@ -34,7 +34,7 @@ const TUN_OVERRIDDEN = ['address', 'mtu', 'auto_route', 'strict_route', 'stack',
 const DIAL_REFUSED = ['bind_interface', 'inet4_bind_address', 'inet6_bind_address', 'routing_mark', 'netns',
   'protect_path'];
 // Route options owned by the platform.
-const ROUTE_REFUSED = ['default_interface', 'default_mark', 'override_android_vpn'];
+const ROUTE_REFUSED = ['default_interface', 'default_mark', 'override_android_vpn', 'dhcp_lease_files'];
 // DNS server types not supported: dhcp and mdns query through a named interface without
 // per-socket protection. type="local" is supported via harmonyLocalTransport (pp-box-4) over
 // protected sockets using physical network DNS servers injected by HarmonyNetworkMonitor.
@@ -68,7 +68,8 @@ const KNOWN_PATH_LEAF_KEYS = [
   'output', 'certificate_path', 'key_path', 'client_certificate_path', 'client_key_path',
   'config_path', 'cache_path', 'binary_path', 'data_directory_path', 'store_path',
   'public_key_path', 'private_key_path', 'credentials_path', 'ech_config_path',
-  'ca_path', 'root_ca_path'
+  'ca_path', 'root_ca_path',
+  'data_directory', 'state_directory', 'taildrop_directory', 'mesh_psk_file'
 ];
 
 function safeSegment(key: string): string {
@@ -132,7 +133,8 @@ function arrayAt(parent: JsonObject, key: string, path: string): Json[] {
 
 function escapes(item: Json): boolean {
   return typeof item === 'string' &&
-    (item.startsWith('/') || item.startsWith('~') || item.split(/[\\/]/).indexOf('..') >= 0);
+    (item.startsWith('/') || item.startsWith('~') || item.indexOf('$') >= 0 ||
+      item.split(/[\\/]/).indexOf('..') >= 0);
 }
 
 /** A file path value (string or list of strings) must stay inside the session directory. */
@@ -161,7 +163,8 @@ function checkPaths(value: Json, path: string): void {
   }
   Object.keys(value).forEach((key: string) => {
     const child = value[key];
-    if (key.endsWith('_path') || key === 'output') {
+    if (key.endsWith('_path') || key.endsWith('_directory') || key.endsWith('_file') ||
+      key.endsWith('_files') || key === 'output') {
       checkFile(child, `${path}.${safePathLeaf(key)}`);
     }
     const childPath = `${path}.${safeSegment(key)}`;
@@ -178,6 +181,16 @@ function checkFilePaths(root: JsonObject): void {
       ruleSets.forEach((ruleSet: Json, index: number) => {
         if (isObject(ruleSet)) {
           checkFile(ruleSet['path'], `$.route.rule_set[${index}].path`);
+          checkFile(ruleSet['initial_path'], `$.route.rule_set[${index}].initial_path`);
+          const tag = ruleSet['tag'];
+          if (typeof tag === 'string') {
+            ['path', 'initial_path'].forEach((field: string) => {
+              const raw = ruleSet[field];
+              if (typeof raw === 'string' && raw.indexOf('{tag}') >= 0) {
+                checkFile(raw.split('{tag}').join(tag), `$.route.rule_set[${index}].${field}`);
+              }
+            });
+          }
         }
       });
     }

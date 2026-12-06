@@ -722,6 +722,23 @@ async function main() {
     assert.equal(validLogicalRules[1].type, 'logical');
     assert.equal(validLogicalRules[1].mode, 'and');
     assert.equal(validLogicalRules[1].rules[1].mode, 'or');
+
+    // R12: dhcp_lease_files refusal, *_directory/*_file/*_files, $, and rule_set {tag} expansion.
+    refused(profile({ route: { dhcp_lease_files: 'dhcp.leases' } }), 'unsupported:route.dhcp_lease_files');
+    refused(profile({ route: { dhcp_lease_files: ['dhcp.leases'] } }), 'unsupported:route.dhcp_lease_files');
+    refused(profile({ outbounds: [{ type: 'tor', tag: 'tor', data_directory: '/var/lib/tor' }] }),
+      'unsupported_path:$.outbounds[0].data_directory');
+    refused(profile({ outbounds: [{ type: 'wireguard', tag: 'wg', mesh_psk_file: '$HOME/psk' }] }),
+      'unsupported_path:$.outbounds[0].mesh_psk_file');
+    refused(profile({ route: { rule_set: [{ type: 'local', tag: '../secret', path: 'rules/{tag}.srs' }] } }),
+      'unsupported_path:$.route.rule_set[0].path');
+    refused(profile({ route: { rule_set: [{ type: 'remote', tag: '../../escape', url: 'https://example.com/a.srs', initial_path: 'rules/{tag}.srs' }] } }),
+      'unsupported_path:$.route.rule_set[0].initial_path');
+    refused(profile({ route: { rule_set: [{ type: 'remote', tag: 'safe', url: 'https://example.com/a.srs', initial_path: '/tmp/a.srs' }] } }),
+      'unsupported_path:$.route.rule_set[0].unknown_path');
+    // experimental.cache_file is an object and must not trigger false-positive path refusal.
+    const cacheFileOk = deriveSingBox(body(profile({ experimental: { cache_file: { enabled: true } } })));
+    assert.equal(JSON.parse(cacheFileOk.config).experimental.cache_file.enabled, true);
   }
   console.log('PASS: profile derivation, platform mapping and preparation with fakes; core start NOT RUN here');
 }
