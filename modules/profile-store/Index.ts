@@ -1,3 +1,6 @@
+export {
+  ChunkedReadError, ChunkedReadErrorCode, readAllChunksAsync, readAllChunksSync, ReadChunkAsync, ReadChunkSync
+} from './ChunkedRead';
 export { Aead, KeyWrapper, StoreError, StoreErrorCode, StoreFiles, TextCodec } from './Ports';
 export { SecretBox, SecretKind, secretAad } from './SecretBox';
 export {

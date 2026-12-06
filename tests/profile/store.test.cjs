@@ -3,7 +3,10 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const store = require(process.argv[2]);
-const { ProfileStore, ProfileReader, SecretBox, StoreError, NewProfile, ValidationResult } = store;
+const {
+  ProfileStore, ProfileReader, SecretBox, StoreError, NewProfile, ValidationResult,
+  readAllChunksAsync, readAllChunksSync
+} = store;
 
 class MemoryFiles {
   constructor() { this.data = new Map(); this.failWrites = null; this.corruptWrites = null; this.failRemoves = null; }
@@ -479,6 +482,39 @@ async function main() {
     assert.equal(edited.host, 'b.example');
     assert.equal(await s.readSubscriptionUrl(first.id), 'https://b.example/2');
     assert.ok(!files.paths().includes(`profiles/${first.id}/u1.url`));
+  }
+  { // R14: ChunkedRead handles multi-chunk short reads without overwriting, premature EOF, and > maxBytes
+    const payload = new Uint8Array(70000);
+    for (let i = 0; i < payload.length; i += 1) {
+      payload[i] = i % 251;
+    }
+    const makeSyncReader = (src, step) => {
+      let pos = 0;
+      return (buf) => {
+        const end = Math.min(src.length, pos + step, pos + buf.byteLength);
+        const n = end - pos;
+        if (n <= 0) return 0;
+        new Uint8Array(buf, 0, n).set(src.subarray(pos, end));
+        pos = end;
+        return n;
+      };
+    };
+    const makeAsyncReader = (src, step) => {
+      const sync = makeSyncReader(src, step);
+      return async (buf) => sync(buf);
+    };
+
+    const syncOut = readAllChunksSync(makeSyncReader(payload, 7), 100000, payload.length);
+    assert.deepEqual(syncOut, payload);
+    const asyncOut = await readAllChunksAsync(makeAsyncReader(payload, 7), 100000);
+    assert.deepEqual(asyncOut, payload);
+
+    assert.throws(() => readAllChunksSync(makeSyncReader(payload.subarray(0, 42), 7), 100, 100), (e) => e.code === 'short_read');
+    await assert.rejects(readAllChunksAsync(makeAsyncReader(payload.subarray(0, 42), 7), 100, 100), (e) => e.code === 'short_read');
+
+    assert.throws(() => readAllChunksSync(makeSyncReader(payload.subarray(0, 51), 30), 50), (e) => e.code === 'too_large');
+    await assert.rejects(readAllChunksAsync(makeAsyncReader(payload.subarray(0, 51), 30), 50), (e) => e.code === 'too_large');
+    await assert.rejects(readAllChunksAsync(makeAsyncReader(payload.subarray(0, 10), 10), 50, 51), (e) => e.code === 'too_large');
   }
   await require('./crash-store.cjs').verify(setupDisk);
   console.log('PASS: profile store tests (including process death before/after index rename)');

@@ -7,7 +7,9 @@ import { fileIo } from '@kit.CoreFileKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { util } from '@kit.ArkTS';
 import { huks } from '@kit.UniversalKeystoreKit';
+import { ChunkedReadError } from '../ChunkedRead';
 import { Aead, KeyWrapper, StoreError, StoreFiles, TextCodec } from '../Ports';
+import { readAllBytesAsync } from './HarmonyFileIo';
 import { SecretBox } from '../SecretBox';
 import { coreDirectory, parseProfileRef, ProfileReader, ProfileStore } from '../ProfileStore';
 
@@ -244,16 +246,15 @@ export class SandboxFiles implements StoreFiles {
       if (size > maxBytes) {
         throw new StoreError('too_large', 'stored file exceeds its size limit');
       }
-      const buffer = new ArrayBuffer(size);
-      let offset = 0;
-      while (offset < size) {
-        const read = fileIo.readSync(file.fd, buffer, { offset: offset, length: size - offset });
-        if (read <= 0) {
-          break;
+      return await readAllBytesAsync(file.fd, maxBytes, size);
+    } catch (error) {
+      if (error instanceof ChunkedReadError) {
+        if (error.code === 'too_large') {
+          throw new StoreError('too_large', 'stored file exceeds its size limit');
         }
-        offset += read;
+        throw new StoreError('integrity', 'stored file read was truncated');
       }
-      return new Uint8Array(buffer, 0, offset);
+      throw error as Error;
     } finally {
       fileIo.closeSync(file);
     }

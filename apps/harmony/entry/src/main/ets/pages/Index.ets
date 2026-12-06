@@ -23,6 +23,7 @@ import {
   formatProfileRef, PickedJsonFile, ProfileManager, ProfileMeta, ProfileStore, ProfileValidation,
   SubscriptionDownloader, UiProfileController, UiProfileState
 } from '@proxypane/profile-store';
+import { readAllBytesAsync } from '@proxypane/profile-store/harmony/HarmonyFileIo';
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
 import { LocalSocketTransport } from '../control/LocalSocketTransport';
@@ -72,23 +73,12 @@ function describe(snapshot: ServiceSnapshot | undefined): string {
   return `${snapshot.phase} ${snapshot.session.state} error=${snapshot.session.error}${reason}`;
 }
 
-function readFile(uri: string): string {
+async function readFile(uri: string): Promise<string> {
   const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
   try {
-    const size = fileIo.statSync(file.fd).size;
-    if (size > MAX_CONFIG_BYTES) {
-      throw new Error('profile file is larger than 1 MiB');
-    }
-    const buffer = new ArrayBuffer(size);
-    let offset = 0;
-    while (offset < size) {
-      const read = fileIo.readSync(file.fd, buffer, { offset: offset, length: size - offset });
-      if (read <= 0) {
-        break;
-      }
-      offset += read;
-    }
-    return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(new Uint8Array(buffer, 0, offset));
+    // Do not trust picker stat.size; read sequentially up to MAX_CONFIG_BYTES.
+    const bytes = await readAllBytesAsync(file.fd, MAX_CONFIG_BYTES);
+    return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);
   } finally {
     fileIo.closeSync(file);
   }
@@ -470,7 +460,7 @@ struct Index {
           if (uris.length === 0) {
             return undefined;
           }
-          return { name: profileName(uris[0]), content: readFile(uris[0]) };
+          return { name: profileName(uris[0]), content: await readFile(uris[0]) };
         },
         onNeedsUrlFix: (id: string): void => { this.openEditProfileSheet(id); },
         onStateChange: (state: UiProfileState): void => { this.syncProfileState(state); },
