@@ -258,12 +258,14 @@ async function main() {
     h.controller.runImportLocal();
     await waitIdle(h.controller);
     const firstId = h.controller.snapshot().profiles[0].id;
+    const secondId = h.controller.snapshot().profiles[1].id;
+    assert.equal(h.controller.snapshot().selectedProfileId, firstId);
     userPicked = '';
     pickedMeta = null;
-    h.controller.runSelect(firstId);
+    h.controller.runSelect(secondId);
     await waitIdle(h.controller);
-    assert.equal(userPicked, firstId);
-    assert.ok(pickedMeta && pickedMeta.id === firstId);
+    assert.equal(userPicked, secondId);
+    assert.ok(pickedMeta && pickedMeta.id === secondId);
   }
 
   // 6. R27: saveEdit commits name and URL atomically; invalid URL does not partially rename
@@ -438,6 +440,57 @@ async function main() {
     await waitIdle(hAll.controller);
     assert.equal(hAll.getDisconnectCount(), 1);
     assert.equal(hAll.controller.snapshot().profiles.length, 0);
+  }
+
+  // 11. Importing local file or adding subscription only auto-selects when no profile is currently selected
+  {
+    const h = setup();
+
+    // 11a. First local import on empty store auto-selects
+    h.setPickedFile({ name: 'first.json', content: '{"outbounds":[{"type":"direct","tag":"d"}]}' });
+    h.controller.runImportLocal();
+    await waitIdle(h.controller);
+    const firstId = h.controller.snapshot().profiles[0].id;
+    assert.equal(h.controller.snapshot().selectedProfileId, firstId);
+
+    // 11b. Second local import while disconnected keeps existing selection
+    h.setPickedFile({ name: 'second.json', content: '{"outbounds":[{"type":"direct","tag":"d"}]}' });
+    h.controller.runImportLocal();
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().profiles.length, 2);
+    assert.equal(h.controller.snapshot().selectedProfileId, firstId);
+
+    // 11c. addSubscription while disconnected keeps existing selection
+    h.controller.submitAddSubscription('ThirdSub', 'https://sub.example/3', () => {});
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().profiles.length, 3);
+    assert.equal(h.controller.snapshot().selectedProfileId, firstId);
+
+    // 11d. Local import while VPN is active succeeds without disconnecting and keeps existing selection
+    h.setVpnActive(true);
+    h.setRunningProfileId(firstId);
+    h.setPickedFile({ name: 'fourth.json', content: '{"outbounds":[{"type":"direct","tag":"d"}]}' });
+    h.controller.runImportLocal();
+    await waitIdle(h.controller);
+    assert.equal(h.getDisconnectCount(), 0);
+    assert.equal(h.controller.snapshot().profiles.length, 4);
+    assert.equal(h.controller.snapshot().selectedProfileId, firstId);
+
+    // 11e. Delete all profiles until none is selected, then addSubscription auto-selects the new one
+    h.setVpnActive(false);
+    h.setRunningProfileId('');
+    for (const p of [...h.controller.snapshot().profiles]) {
+      h.controller.askDelete(p.id);
+      h.deleteCalls[h.deleteCalls.length - 1].onConfirm();
+      await waitIdle(h.controller);
+    }
+    assert.equal(h.controller.snapshot().profiles.length, 0);
+    assert.equal(h.controller.snapshot().selectedProfileId, '');
+
+    h.controller.submitAddSubscription('FreshSub', 'https://sub.example/fresh', () => {});
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().profiles.length, 1);
+    assert.equal(h.controller.snapshot().selectedProfileId, h.controller.snapshot().profiles[0].id);
   }
 
   console.log('PASS: ui_profile_controller host tests');
