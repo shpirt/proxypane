@@ -2271,6 +2271,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showAddProfileSheet, this.buildAddProfileSheet(), {
           title: { title: '添加订阅' },
+          height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
@@ -2287,6 +2288,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showSwitchProfileSheet, this.buildSwitchProfileSheet(), {
           title: { title: '切换配置' },
+          height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
@@ -2298,6 +2300,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
           title: { title: '选择全局节点' },
+          height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
@@ -2309,6 +2312,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showNodeSortSheet, this.buildNodeSortSheet(), {
           title: { title: '排序与视图' },
+          height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
@@ -2320,6 +2324,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showProfileMoreSheet, this.buildProfileMoreSheet(), {
           title: { title: this.activeSheetProfile()?.name ?? '更多操作' },
+          height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
@@ -2331,6 +2336,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showEditProfileSheet, this.buildEditProfileSheet(), {
           title: { title: this.activeSheetProfile()?.source === 'subscription' ? '编辑名称与链接' : '重命名' },
+          height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
@@ -2347,6 +2353,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showProfileInfoSheet, this.buildProfileInfoSheet(), {
           title: { title: '配置信息' },
+          height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
@@ -2358,6 +2365,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showDnsSheet, this.buildDnsStrategySheet(), {
           title: { title: 'DNS 解析' },
+          height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
@@ -2369,6 +2377,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showProbeUrlSheet, this.buildProbeUrlSheet(), {
           title: { title: '延迟测速地址' },
+          height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
@@ -2383,6 +2392,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showThemeSheet, this.buildThemeModeSheet(), {
           title: { title: '深色模式' },
+          height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
@@ -2394,6 +2404,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showNotifySheet, this.buildNotifySheet(), {
           title: { title: '状态栏与通知' },
+          height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
@@ -2405,6 +2416,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showManualBundleSheet, this.buildManualBundleSheet(), {
           title: { title: '手动添加包名' },
+          height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
