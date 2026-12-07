@@ -216,18 +216,17 @@ export struct ConnectionsPage {
   @Prop connections: ConnectionRecord[] = [];
   @Prop nowMs: number = 0;
   @Prop loading: boolean = false;
-  @Prop loadError: string = '';
+  @Prop refreshFailed: boolean = false;
+  @Prop hasSnapshot: boolean = false;
   @Prop busy: boolean = false;
   @Prop tab: ConnectionStateFilter = 'active';
   @Prop sortMode: ConnectionSortMode = 'date';
   @Prop searchOpen: boolean = false;
   @Prop searchQuery: string = '';
-  @Prop paused: boolean = false;
 
   onChangeTab: (tab: ConnectionStateFilter) => void = (): void => {};
   onSearchQueryChange: (q: string) => void = (): void => {};
   onClearSearch: () => void = (): void => {};
-  onResumeRefresh: () => void = (): void => {};
   onReload: () => void = (): void => {};
   onOpenDetail: (id: string) => void = (): void => {};
   onCloseConnection: (id: string) => void = (): void => {};
@@ -355,23 +354,6 @@ export struct ConnectionsPage {
           .width('100%')
           .justifyContent(FlexAlign.Start)
 
-          if (this.paused) {
-            Row({ space: 6 }) {
-              Text('已暂停刷新 · 点击恢复')
-                .fontSize(ThemeFont.caption)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeColors.statusWarn)
-            }
-            .id('conn-paused-pill')
-            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-            .borderRadius(ThemeRadius.pill)
-            .backgroundColor(ThemeColors.alertAmberBg)
-            .alignSelf(ItemAlign.Start)
-            .onClick((): void => {
-              this.onResumeRefresh();
-            })
-          }
-
           if (this.searchOpen) {
             Row({ space: 8 }) {
               SymbolGlyph($r('sys.symbol.magnifyingglass'))
@@ -443,15 +425,15 @@ export struct ConnectionsPage {
           .padding({ left: 16, right: 16, bottom: 24 })
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
-        } else if (this.loadError.length > 0 && this.connections.length === 0) {
+        } else if (this.refreshFailed && !this.hasSnapshot) {
           ConnectionsEmptyCard({
             idStr: 'conn-error-card',
             symbol: $r('sys.symbol.exclamationmark_triangle'),
             iconColor: ThemeColors.statusError,
             iconBg: ThemeColors.alertRedBg,
-            title: '连接列表读取失败',
-            desc: this.loadError,
-            btnLabel: '重新加载',
+            title: '暂时无法加载连接',
+            desc: '请稍后再试',
+            btnLabel: '重试',
             primaryBtn: true,
             onAction: (): void => {
               this.onReload();
@@ -475,22 +457,22 @@ export struct ConnectionsPage {
         } else {
           Column() {
             List({ space: 10 }) {
-              ForEach(this.filtered(), (item: ConnectionRecord, idx: number): void => {
+              Repeat<ConnectionRecord>(this.filtered()).each((row: RepeatItem<ConnectionRecord>) => {
                 ListItem() {
                   ConnectionRowCard({
-                    record: item,
+                    record: row.item,
                     nowMs: this.nowMs,
-                    rowIndex: idx,
+                    rowIndex: row.index,
                     onTap: (id: string): void => {
                       this.onOpenDetail(id);
                     }
                   })
                 }
                 .swipeAction(
-                  isConnectionActive(item) && !this.busy ?
-                    { end: this.buildSwipeDisconnect(item.id) } : undefined
+                  isConnectionActive(row.item) && !this.busy ?
+                    { end: this.buildSwipeDisconnect(row.item.id) } : undefined
                 )
-              }, (item: ConnectionRecord, idx: number): string => `${idx}:${JSON.stringify(item)}:${this.busy}`)
+              }).key((item: ConnectionRecord): string => item.id)
             }
             .width('100%')
             .layoutWeight(1)
@@ -503,6 +485,25 @@ export struct ConnectionsPage {
           .width('100%')
           .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
           .padding({ left: 16, right: 16 })
+        }
+        if (this.refreshFailed && this.hasSnapshot) {
+          Row({ space: 8 }) {
+            Text('暂时无法更新，显示上次的连接记录')
+              .fontSize(ThemeFont.caption)
+              .fontColor(ThemeColors.textSecondary)
+              .layoutWeight(1)
+            Button('重试', { buttonStyle: ButtonStyleMode.TEXTUAL })
+              .id('conn-refresh-retry')
+              .height(ThemeSpacing.touchMinHeight)
+              .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
+              .fontColor(ThemeColors.accentText)
+              .accessibilityText('重新加载连接列表')
+              .onClick((): void => { this.onReload(); })
+          }
+          .id('conn-refresh-status')
+          .width('100%')
+          .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+          .padding({ left: 20, right: 16 })
         }
       }
     }

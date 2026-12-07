@@ -1,4 +1,4 @@
-import { ConnectionRecord } from './Connections';
+import { ConnectionCounts, ConnectionRecord } from './Connections';
 import {
   ControlRequestFields, ConnectionArgs, CONTROL_PROTOCOL, ControlEvent, ControlMethod, ControlRequest, ControlResponse, encodeFrame, GroupsArgs, GroupsPage,
   LogPage, LogsArgs, MAX_RESPONSE_BYTES, ModeState, parseServerMessage, ProbeArgs, ProbePage, SelectNodeArgs,
@@ -494,6 +494,12 @@ export class ControlSessionClient {
       throw new Error(response.error ?? 'select_failed');
     }
     return (response.snapshot ?? this.lastSnapshot) as ServiceSnapshot;
+  }
+
+  async connectionCounts(): Promise<ConnectionCounts> {
+    const response = await this.request('connections', { connections: { action: 'counts' } });
+    if (!response.ok || !response.connectionCounts) throw new Error(response.error ?? 'connections_failed');
+    return response.connectionCounts;
   }
 
   async listConnections(): Promise<ConnectionRecord[]> {

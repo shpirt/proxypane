@@ -1,4 +1,4 @@
-import { ConnectionRecord } from './Connections';
+import { ConnectionCounts, ConnectionRecord } from './Connections';
 import { SessionError, SessionSnapshot, SessionState } from './Session';
 import { SessionPolicy, validSessionPolicy } from './RoutingPolicy';
 import { utf8Length } from './Text';
@@ -223,6 +223,7 @@ export interface ControlResponse {
   groups?: GroupsPage;
   probe?: ProbePage;
   connections?: ConnectionPage;
+  connectionCounts?: ConnectionCounts;
   modeState?: ModeState;
 }
 
@@ -524,6 +525,7 @@ function validateResponseObject(value: ControlResponse): ControlResponse {
     (value.subscribed !== undefined && !validSubscribe(value.subscribed)) ||
     (value.logs !== undefined && !validLogPage(value.logs)) ||
     (value.groups !== undefined && !validGroupsPage(value.groups)) ||
+    (value.connectionCounts !== undefined && !validConnectionCounts(value.connectionCounts)) ||
     (value.connections !== undefined && !validConnectionPage(value.connections)) ||
     (value.probe !== undefined && !validProbePage(value.probe)) ||
     (value.modeState !== undefined && !validModeState(value.modeState))) {
@@ -696,7 +698,7 @@ export function idleSession(): SessionSnapshot {
 }
 
 export interface ConnectionArgs {
-  action: 'list' | 'close' | 'close_all' | 'clear_closed';
+  action: 'counts' | 'list' | 'close' | 'close_all' | 'clear_closed';
   id?: string;
   page?: number;
   cursor?: string;
@@ -715,7 +717,7 @@ function validConnectionArgs(args?: ConnectionArgs): boolean {
     return keys === 1 || (keys === 3 && validId(args.page, 1) && isUuid(args.cursor));
   }
   if (args.action === 'close') return keys === 2 && isUuid(args.id);
-  return keys === 1 && (args.action === 'close_all' || args.action === 'clear_closed');
+  return keys === 1 && (args.action === 'counts' || args.action === 'close_all' || args.action === 'clear_closed');
 }
 
 function validRecord(r: ConnectionRecord): boolean {
@@ -741,4 +743,16 @@ export function parseConnectionPageJson(text: string): ConnectionPage {
   const page = JSON.parse(text) as ConnectionPage;
   if (!validConnectionPage(page)) throw new Error('invalid_connection_page');
   return page;
+}
+
+function validConnectionCounts(counts: ConnectionCounts): boolean {
+  return isPlainObject(counts) && Object.keys(counts).length === 3 && validId(counts.active, 0) &&
+    validId(counts.closed, 0) && validId(counts.all, 0) && counts.active + counts.closed === counts.all;
+}
+
+export function parseConnectionCountsJson(text: string): ConnectionCounts {
+  if (text.length > 128) throw new Error('invalid_connection_counts');
+  const counts = JSON.parse(text) as ConnectionCounts;
+  if (!validConnectionCounts(counts)) throw new Error('invalid_connection_counts');
+  return counts;
 }

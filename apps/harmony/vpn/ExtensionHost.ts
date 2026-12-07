@@ -1,5 +1,5 @@
 import {
-  ConnectionArgs, ConnectionPage, CONTROL_PROTOCOL, ControlEvent, ControlRequest, ControlResponse, diagnosticCode, GroupsArgs, GroupsPage,
+  ConnectionCounts, ConnectionArgs, ConnectionPage, CONTROL_PROTOCOL, ControlEvent, ControlRequest, ControlResponse, diagnosticCode, GroupsArgs, GroupsPage,
   idleSession, LogPage, MAX_RESPONSE_BYTES, ModeState, parseRequest, ProbeArgs, ProbePage, SelectNodeArgs,
   ServicePhase, ServiceSnapshot, SessionPolicy, SetModeArgs, SubscribeArgs, TrafficSnapshot, utf8Length
 } from '@proxypane/contract';
@@ -54,6 +54,7 @@ export interface LogSource {
 export interface RuntimeNodeControl {
   listGroups(offset: number, limit: number): Promise<GroupsPage>;
   selectNode(groupId: string, nodeId: string): Promise<void>;
+  connectionCounts(): Promise<ConnectionCounts>;
   connections(args: ConnectionArgs): Promise<ConnectionPage | undefined>;
   probe(args: ProbeArgs): Promise<ProbePage>;
 }
@@ -400,7 +401,11 @@ export class ExtensionHost {
     }
     try {
       const response = this.reply(id, true);
-      response.connections = await nodes.connections(args);
+      if (args.action === 'counts') {
+        response.connectionCounts = await nodes.connectionCounts();
+      } else {
+        response.connections = await nodes.connections(args);
+      }
       this.send(client, response);
     } catch (error) {
       this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'core_error')));

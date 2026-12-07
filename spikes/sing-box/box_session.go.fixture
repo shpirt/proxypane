@@ -364,6 +364,22 @@ func (rb *runtimeBox) connections(req connectionRequest) ([]byte, error) {
 		return nil, E.New("unsupported")
 	}
 	switch req.Action {
+	case "counts":
+		active := rb.traffic.Connections()
+		closed := rb.traffic.ClosedConnections()
+		seen := make(map[uuid.UUID]struct{}, len(closed))
+		for _, m := range closed {
+			if m.OutboundType != constant.TypeDNS {
+				seen[m.ID] = struct{}{}
+			}
+		}
+		live := 0
+		for _, m := range active {
+			if _, ended := seen[m.ID]; !ended && m.OutboundType != constant.TypeDNS {
+				live++
+			}
+		}
+		return stdjson.Marshal(map[string]int{"active": live, "closed": len(seen), "all": live + len(seen)})
 	case "list":
 		if req.Page == 0 && req.Cursor == "" {
 			token, err := uuid.NewV4()

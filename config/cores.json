@@ -47,7 +47,7 @@
           "extern int32_t PpBoxPause(char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxWake(char* errBuf, int32_t errLen);"
         ],
-        "artifactSha256": "a938d8c37e2bf75aa0a0028205707209a341708f53f5273006fa11ca7cada8d8",
+        "artifactSha256": "c40cb9d683a6829e7cd5d84830946d87c70966f03fde4bca317df73849e53331",
         "goModule": "github.com/sagernet/sing-box"
       },
       "license": "GPL-3.0-or-later"

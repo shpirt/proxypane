@@ -2,7 +2,7 @@ import { statistics, VpnExtensionContext, vpnExtension } from '@kit.NetworkKit';
 import { process, util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  ConnectionArgs, ConnectionPage, parseConnectionPageJson, CONTROL_SOCKET, GroupsPage, LogPage, ModeState, parseGroupsPageJson, parseLogPageJson, parseModeStateJson,
+  ConnectionCounts, parseConnectionCountsJson, ConnectionArgs, ConnectionPage, parseConnectionPageJson, CONTROL_SOCKET, GroupsPage, LogPage, ModeState, parseGroupsPageJson, parseLogPageJson, parseModeStateJson,
   parseProbePageJson, ProbeArgs, ProbePage, TunnelPlan, TunnelResource
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
@@ -115,6 +115,10 @@ class NativeRuntimeNodeControl implements RuntimeNodeControl {
 
   selectNode(groupId: string, nodeId: string): Promise<void> {
     return this.binding.sessionSelectNode(groupId, nodeId);
+  }
+
+  async connectionCounts(): Promise<ConnectionCounts> {
+    return parseConnectionCountsJson(await this.binding.sessionConnections('{"action":"counts"}'));
   }
 
   async connections(args: ConnectionArgs): Promise<ConnectionPage | undefined> {

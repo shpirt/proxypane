@@ -223,7 +223,7 @@ struct Index {
   @State connectionsNowMs: number = 0;
   @State connectionsLoading: boolean = false;
   @State connectionsBusy: boolean = false;
-  @State connectionsError: string = '';
+  @State connectionReadFailures: number = 0;
   @StorageLink('connectionStateFilter') connectionsTab: ConnectionStateFilter = 'active';
   @State connectionsSortMode: ConnectionSortMode = 'date';
   @State connectionsSearchOpen: boolean = false;
@@ -236,6 +236,8 @@ struct Index {
   private connectionsForeground: boolean = true;
   private connectionsLoadedEpoch: string | undefined = undefined;
   private refreshAfterRead: boolean = false;
+  private readingConnectionCounts: boolean = false;
+  @State summaryCounts: ConnectionCounts | undefined = undefined;
   private readingConnections: boolean = false;
   private connectionsTimer: number = -1;
   private context: common.UIAbilityContext | undefined = undefined;
@@ -323,8 +325,9 @@ struct Index {
     this.txRateText = s.txRateText;
     if (!this.isSessionConnected()) {
       this.stopConnectionsTimer();
+      this.summaryCounts = undefined;
       this.connections = [];
-      this.connectionsError = '';
+      this.connectionReadFailures = 0;
       this.connectionsLoading = false;
       this.showConnectionDetailSheet = false;
       this.activeConnectionDetailId = '';
@@ -837,7 +840,7 @@ struct Index {
     if (!this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
       return '';
     }
-    return `${this.connectionsCounts().active} 条活跃`;
+    return this.summaryCounts ? `${this.summaryCounts.active} 条活跃` : '';
   }
 
   private activeDetailConnection(): ConnectionRecord | undefined {
@@ -859,13 +862,36 @@ struct Index {
     if (!this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
       return;
     }
-    this.refreshConnections().catch(() => {});
-    this.connectionsTimer = setInterval((): void => {
-      if ((this.connectionsPageVisible ? !this.connectionsPaused : this.currentTab === 0) &&
-        this.isSessionConnected() && this.connectionsFeatureEnabled()) {
-        this.refreshConnections().catch(() => {});
+    this.pollVisibleConnections();
+    this.connectionsTimer = setInterval((): void => this.pollVisibleConnections(), CONNECTIONS_POLL_INTERVAL_MS);
+  }
+
+  private pollVisibleConnections(): void {
+    if (!this.connectionsForeground || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) return;
+    if (this.connectionsPageVisible) {
+      if (!this.connectionsPaused) this.refreshConnections().catch(() => {});
+    } else if (this.currentTab === 0 || this.currentTab === 3) {
+      this.refreshConnectionCounts().catch(() => {});
+    }
+  }
+
+  private async refreshConnectionCounts(): Promise<void> {
+    if (this.readingConnectionCounts) return;
+    const epoch = this.client.currentEpoch;
+    const generation = this.connectionsGeneration;
+    this.readingConnectionCounts = true;
+    try {
+      const counts = await this.client.connectionCounts();
+      if (epoch === this.client.currentEpoch && generation === this.connectionsGeneration && !this.connectionsPageVisible) {
+        this.summaryCounts = counts;
       }
-    }, CONNECTIONS_POLL_INTERVAL_MS);
+    } catch (error) {
+      if (epoch === this.client.currentEpoch && generation === this.connectionsGeneration && !this.connectionsPageVisible) {
+        this.summaryCounts = undefined;
+      }
+    } finally {
+      this.readingConnectionCounts = false;
+    }
   }
 
   private stopConnectionsTimer(): void {
@@ -876,28 +902,29 @@ struct Index {
   }
 
   private async refreshConnections(): Promise<void> {
-    this.connectionsNowMs = Date.now();
-    if (!this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
+    if (!this.connectionsPageVisible || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
       return;
     }
     if (this.readingConnections || this.connectionsBusy) return;
     const generation = this.connectionsGeneration;
     const epoch = this.client.currentEpoch;
     this.readingConnections = true;
-    this.connectionsLoading = this.connectionsLoadedEpoch !== epoch && this.connectionsError.length === 0;
+    this.connectionsLoading = this.connectionsLoadedEpoch !== epoch && this.connectionReadFailures === 0;
     try {
       const records = await this.client.listConnections();
       if (generation !== this.connectionsGeneration || epoch !== this.client.currentEpoch) return;
+      this.connectionsNowMs = Date.now();
       this.connectionsLoadedEpoch = epoch;
       this.connections = records;
-      this.connectionsError = '';
+      this.summaryCounts = countConnections(records);
+      this.connectionReadFailures = 0;
       if (this.showConnectionDetailSheet && !this.activeDetailConnection()) {
         this.showConnectionDetailSheet = false;
         this.activeConnectionDetailId = '';
       }
     } catch (error) {
       if (generation === this.connectionsGeneration && epoch === this.client.currentEpoch) {
-        this.connectionsError = '连接列表读取失败，请重试';
+        this.connectionReadFailures = Math.min(2, this.connectionReadFailures + 1);
       }
     } finally {
       this.readingConnections = false;
@@ -950,6 +977,10 @@ struct Index {
   }
 
   private async closeAllConnections(): Promise<void> {
+    if (this.connectionReadFailures > 0) {
+      this.showToast('请刷新列表后再断开全部连接');
+      return;
+    }
     if (this.connectionsBusy || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
       return;
     }
@@ -969,7 +1000,8 @@ struct Index {
     try {
       await this.client.changeConnections(args);
     } catch (error) {
-      this.showToast('连接操作失败，请刷新后重试');
+      const ended = args.action === 'close' && (error as Error)?.message === 'connection_not_found';
+      this.showToast(ended ? '这条连接已结束' : '操作未完成，请重试');
     } finally {
       this.connectionsBusy = false;
       if (this.readingConnections) {
@@ -1658,7 +1690,7 @@ struct Index {
           MenuItem({ content: '断开全部连接' })
             .id('conn-menu-close-all')
             .contentFontColor(this.connectionsCounts().active > 0 ? ThemeColors.statusError : ThemeColors.textMuted)
-            .enabled(this.connectionsCounts().active > 0 && !this.connectionsBusy)
+            .enabled(this.connectionsCounts().active > 0 && !this.connectionsBusy && this.connectionReadFailures === 0)
             .onClick((): void => {
               this.confirmCloseAllConnections();
             })
@@ -1719,13 +1751,14 @@ struct Index {
             .fontSize(16)
             .fontColor([
               !this.isSessionConnected() || !this.connectionsFeatureEnabled() ? ThemeColors.textMuted :
-                (this.connectionsPaused ? ThemeColors.accentText : ThemeColors.textPrimary)
+                (this.connectionsPaused ? ThemeColors.statusWarn : ThemeColors.textPrimary)
             ])
+            .animation(ThemeMotion.colorFast())
         }
         .width(36)
         .height(36)
         .borderRadius(999)
-        .backgroundColor(this.connectionsPaused ? ThemeColors.tileSelectedBg : ThemeColors.circleBtnBg)
+        .backgroundColor(ThemeColors.circleBtnBg)
         .justifyContent(FlexAlign.Center)
       }
       .id('conn-pause-toggle-btn')
@@ -1734,6 +1767,7 @@ struct Index {
       .justifyContent(FlexAlign.Center)
       .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
       .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
       .accessibilityText(this.connectionsPaused ? '恢复刷新' : '暂停刷新')
       .onClick((): void => {
         this.connectionsPaused = !this.connectionsPaused;
@@ -1754,11 +1788,12 @@ struct Index {
               !this.isSessionConnected() || !this.connectionsFeatureEnabled() ? ThemeColors.textMuted :
                 (this.connectionsSortMode !== 'date' ? ThemeColors.accentText : ThemeColors.textPrimary)
             ])
+            .animation(ThemeMotion.colorFast())
         }
         .width(36)
         .height(36)
         .borderRadius(999)
-        .backgroundColor(this.connectionsSortMode !== 'date' ? ThemeColors.tileSelectedBg : ThemeColors.circleBtnBg)
+        .backgroundColor(ThemeColors.circleBtnBg)
         .justifyContent(FlexAlign.Center)
       }
       .id('conn-more-menu-btn')
@@ -1767,6 +1802,7 @@ struct Index {
       .justifyContent(FlexAlign.Center)
       .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
       .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
       .accessibilityText('更多操作')
       .bindMenu(
         this.isSessionConnected() && this.connectionsFeatureEnabled() ?
@@ -1926,13 +1962,14 @@ struct Index {
           connections: this.connections,
           nowMs: this.connectionsNowMs,
           loading: this.connectionsLoading,
-          loadError: this.connectionsError,
+          refreshFailed: this.connectionReadFailures > 0 && (this.connectionReadFailures >= 2 ||
+            this.connectionsLoadedEpoch !== this.client.currentEpoch || this.connectionsPaused),
+          hasSnapshot: this.connectionsLoadedEpoch === this.client.currentEpoch,
           busy: this.connectionsBusy,
           tab: this.connectionsTab,
           sortMode: this.connectionsSortMode,
           searchOpen: this.connectionsSearchOpen,
           searchQuery: this.connectionsSearchQuery,
-          paused: this.connectionsPaused,
           onChangeTab: (tab: ConnectionStateFilter): void => {
             this.connectionsTab = tab;
           },
@@ -1942,11 +1979,6 @@ struct Index {
           onClearSearch: (): void => {
             this.connectionsSearchQuery = '';
             this.connectionsSearchOpen = false;
-          },
-          onResumeRefresh: (): void => {
-            this.connectionsPaused = false;
-            this.startConnectionsTimer();
-            this.showToast('已恢复实时刷新');
           },
           onReload: (): void => {
             this.refreshConnections().catch(() => {});
@@ -1970,6 +2002,7 @@ struct Index {
       .backgroundColor(ThemeColors.bgCanvas)
       .onShown((): void => {
         this.connectionsPageVisible = true;
+        if (this.connectionsTimer >= 0) this.pollVisibleConnections();
         this.connectionsNowMs = Date.now();
         this.startConnectionsTimer();
       })
@@ -2022,9 +2055,9 @@ struct Index {
             canStart: this.canStartUi(),
             canCancel: this.canCancelUi(),
             canStop: this.canStopUi(),
-            connectionsEnabled: this.connectionsFeatureEnabled(),
-            activeConnectionsCount: this.connectionsCounts().active,
-            closedConnectionsCount: this.connectionsCounts().closed,
+            connectionsEnabled: this.connectionsFeatureEnabled() && this.summaryCounts !== undefined,
+            activeConnectionsCount: this.summaryCounts?.active ?? 0,
+            closedConnectionsCount: this.summaryCounts?.closed ?? 0,
             appProxyMode: this.appProxyMode,
             appProxyBundlesCount: this.appProxyBundles.length,
             appProxyBusy: this.appProxyReconnecting || this.appProxyApplying ||
