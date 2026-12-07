@@ -22,6 +22,7 @@
         "tags": [
           "with_clash_api",
           "with_gvisor",
+          "with_quic",
           "with_utls"
         ],
         "library": "libppsingbox.so",
@@ -45,7 +46,7 @@
           "extern int32_t PpBoxPause(char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxWake(char* errBuf, int32_t errLen);"
         ],
-        "artifactSha256": "182a2265213748707af4627ead1f38fbb2a9fa83bdcecdfc63fc33751c5f57bf",
+        "artifactSha256": "5ebfb38ff870d28c1e70208df3cc441259ab1e0959a3d674e93457c103667acb",
         "goModule": "github.com/sagernet/sing-box"
       },
       "license": "GPL-3.0-or-later"

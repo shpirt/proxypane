@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "basis": "Each license file was read in full against its license template: the first independent M2-001 review (633b4a0) and the integration owner's re-check on 2026-10-12 found only standard template text; klauspost/compress and sagernet/gvisor concatenate Apache-2.0, BSD-3-Clause and MIT texts, and zeebo/blake3 is the CC0 1.0 legal code. A new or changed module fails the build until its license is read and an entry is added here. Entries cover each module's root license file; license files in subdirectories (klauspost/compress s2 and snappy, utls dicttls, sing freelru: Apache-2.0, BSD-3-Clause or MIT) and PATENTS/NOTICE files are pinned only through the module h1 hash and were read in the second re-review. Re-review an entry whenever its version changes.",
-  "reviewed": "2026-12-01",
+  "reviewed": "2026-12-07",
   "modules": [
     {
       "module": "github.com/ajg/form",
@@ -148,12 +148,36 @@
       "license": "Apache-2.0"
     },
     {
+      "module": "github.com/google/gopacket",
+      "version": "v1.1.19",
+      "goSum": "h1:ves8RnFZPGiFnTS0uPQStjwru6uO6h+nlr9j6fL7kF8=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "8025b28cd71e0a486b173d4a29a05478c003d197a907f99b61a05e181e90b92d",
+      "license": "BSD-3-Clause"
+    },
+    {
       "module": "github.com/hashicorp/yamux",
       "version": "v0.1.2",
       "goSum": "h1:XtB8kyFOyHXYVFnwT5C3+Bdo8gArse7j2AQ0DA0Uey8=",
       "licenseFile": "LICENSE",
       "licenseSha256": "ba36895caa0717b51eacc64ad50ef0b399482e1b82b93cfcdd065307409b3d9d",
       "license": "MPL-2.0"
+    },
+    {
+      "module": "github.com/huin/goupnp",
+      "version": "v1.3.0",
+      "goSum": "h1:UvLUlWDNpoUdYzb2TCn+MuTWtcjXKSza2n6CBdQ0xXc=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "440688406aeb546bad566031c8a01531a01a683166f7010380fcc0f68d830311",
+      "license": "BSD-2-Clause"
+    },
+    {
+      "module": "github.com/jackpal/go-nat-pmp",
+      "version": "v1.0.2",
+      "goSum": "h1:KzKSgb7qkJvOUTqYl9/Hg/me3pWgBmERKrTGD7BdWus=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "1596ea320a3d9e5180576b2c6dd28aa34b9edcef27693fcd0474e24bda3fdcab",
+      "license": "Apache-2.0"
     },
     {
       "module": "github.com/jsimonetti/rtnetlink",
@@ -180,12 +204,36 @@
       "license": "MIT"
     },
     {
+      "module": "github.com/koron/go-ssdp",
+      "version": "v0.0.4",
+      "goSum": "h1:1IDwrghSKYM7yLf7XCzbByg2sJ/JcNOZRXS2jczTwz0=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "19bf6375dd79e92e109f5f2603f824a14056d051a5f9ef77ea02c573668fd0d1",
+      "license": "MIT"
+    },
+    {
       "module": "github.com/libdns/libdns",
       "version": "v1.1.1",
       "goSum": "h1:wPrHrXILoSHKWJKGd0EiAVmiJbFShguILTg9leS/P/U=",
       "licenseFile": "LICENSE",
       "licenseSha256": "e75b5c81dc881b74f84c306c2d0b7db1affbe78d9c0feb5722eb432fd534bea5",
       "license": "MIT"
+    },
+    {
+      "module": "github.com/libp2p/go-nat",
+      "version": "v1.0.1-0.20250821073202-01afc089f138",
+      "goSum": "h1:YohuNPT/1k3VcThCQlBZ43PCPWPfMRS1zcxWBF2SLK8=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "73ba74dfaa520b49a401b5d21459a8523a146f3b7518a833eea5efa85130bf68",
+      "license": "Apache-2.0"
+    },
+    {
+      "module": "github.com/libp2p/go-netroute",
+      "version": "v0.2.1",
+      "goSum": "h1:V8kVrpD8GK0Riv15/7VN6RbUQ3URNZVosw7H2v9tksU=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "84a049e0389f2118af2538e74523a7f76967f94bbfc93e43688cd4dfd4b89e95",
+      "license": "BSD-3-Clause"
     },
     {
       "module": "github.com/logrusorgru/aurora",
@@ -236,6 +284,14 @@
       "license": "BSD-3-Clause"
     },
     {
+      "module": "github.com/quic-go/qpack",
+      "version": "v0.6.0",
+      "goSum": "h1:g7W+BMYynC1LbYLSqRt8PBg5Tgwxn214ZZR34VIOjz8=",
+      "licenseFile": "LICENSE.md",
+      "licenseSha256": "1b6a897efd39b20b3cdce8cd306160d115dbded39d855ceeffe21dc11e4d53df",
+      "license": "MIT"
+    },
+    {
       "module": "github.com/sagernet/bbolt",
       "version": "v0.0.0-20261124060517-2ab7bd6d2bff",
       "goSum": "h1:A3yzdwayzHZ9VW0HxDGar0T0XRzNZT6GZFxVFmcOXPs=",
@@ -284,6 +340,14 @@
       "license": "Apache-2.0"
     },
     {
+      "module": "github.com/sagernet/quic-go",
+      "version": "v0.61.0-sing-box-mod.16",
+      "goSum": "h1:lbYSW7JcDaNnBKIc6x4c8FHGrQXQ9i5DuYXQrzbe5QA=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "77d0b7b53e8abb84cf4dd3f9945a7fdf27044240d2e8023966a721a9a46fe96e",
+      "license": "MIT"
+    },
+    {
       "module": "github.com/sagernet/sing",
       "version": "v0.9.7-0.20261130041537-fdbcdfd4788f",
       "goSum": "h1:RulJqs59FFyEs2pPprr1++pseyFbg/FEasLPAmq6ap4=",
@@ -295,6 +359,14 @@
       "module": "github.com/sagernet/sing-mux",
       "version": "v0.3.10-0.20261130041420-bc4e03cf6f04",
       "goSum": "h1:xlWv0DynYUx/8YSRTEmwMndKzwB/42TbACyPNKuFFYw=",
+      "licenseFile": "LICENSE",
+      "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
+      "license": "GPL-3.0-or-later"
+    },
+    {
+      "module": "github.com/sagernet/sing-quic",
+      "version": "v0.7.2-0.20261130061349-ffca1ff8aeb0",
+      "goSum": "h1:Oc4PALE0jEbB+OBO2gNiku7msKj/Ia/Jnkap0xNFixs=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
       "license": "GPL-3.0-or-later"
