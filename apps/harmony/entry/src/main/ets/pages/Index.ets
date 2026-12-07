@@ -238,7 +238,7 @@ struct Index {
   private refreshAfterRead: boolean = false;
   private readingConnectionCounts: boolean = false;
   @State summaryCounts: ConnectionCounts | undefined = undefined;
-  private readingConnections: boolean = false;
+  private connectionReadKind: 'auto' | 'manual' | undefined = undefined;
   private connectionsTimer: number = -1;
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
@@ -869,7 +869,7 @@ struct Index {
   private pollVisibleConnections(): void {
     if (!this.connectionsForeground || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) return;
     if (this.connectionsPageVisible) {
-      if (!this.connectionsPaused) this.refreshConnections().catch(() => {});
+      if (!this.connectionsPaused) this.refreshConnections('auto').catch(() => {});
     } else if (this.currentTab === 0 || this.currentTab === 3) {
       this.refreshConnectionCounts().catch(() => {});
     }
@@ -901,14 +901,18 @@ struct Index {
     }
   }
 
-  private async refreshConnections(): Promise<void> {
+  private async refreshConnections(kind: 'auto' | 'manual' = 'manual'): Promise<void> {
     if (!this.connectionsPageVisible || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
       return;
     }
-    if (this.readingConnections || this.connectionsBusy) return;
+    if (this.connectionsBusy) return;
+    if (this.connectionReadKind !== undefined) {
+      if (kind === 'manual') this.refreshAfterRead = true;
+      return;
+    }
     const generation = this.connectionsGeneration;
     const epoch = this.client.currentEpoch;
-    this.readingConnections = true;
+    this.connectionReadKind = kind;
     this.connectionsLoading = this.connectionsLoadedEpoch !== epoch && this.connectionReadFailures === 0;
     try {
       const records = await this.client.listConnections();
@@ -927,7 +931,7 @@ struct Index {
         this.connectionReadFailures = Math.min(2, this.connectionReadFailures + 1);
       }
     } finally {
-      this.readingConnections = false;
+      this.connectionReadKind = undefined;
       this.connectionsLoading = false;
       if (this.refreshAfterRead) {
         this.refreshAfterRead = false;
@@ -956,8 +960,7 @@ struct Index {
       return;
     }
     this.getUIContext().showAlertDialog({
-      title: '断开全部活跃连接？',
-      message: `将立即关闭当前 ${activeCount} 条活跃连接，适合在切换分流规则后强制刷新长连接。`,
+      message: '断开全部活跃连接？',
       primaryButton: { value: '取消', action: (): void => {} },
       secondaryButton: {
         value: '全部断开',
@@ -1004,11 +1007,7 @@ struct Index {
       this.showToast(ended ? '这条连接已结束' : '操作未完成，请重试');
     } finally {
       this.connectionsBusy = false;
-      if (this.readingConnections) {
-        this.refreshAfterRead = true;
-      } else {
-        await this.refreshConnections();
-      }
+      await this.refreshConnections();
     }
   }
 
@@ -1772,6 +1771,10 @@ struct Index {
       .onClick((): void => {
         this.connectionsPaused = !this.connectionsPaused;
         if (this.connectionsPaused) {
+          if (this.connectionReadKind === 'auto') {
+            this.connectionsGeneration++;
+            this.connectionsLoading = false;
+          }
           this.stopConnectionsTimer();
           this.showToast('已暂停刷新');
         } else {
