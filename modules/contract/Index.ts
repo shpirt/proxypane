@@ -63,3 +63,10 @@ export {
   UiSessionCoordinator, UiSessionPorts, UiSessionStartError, UiSessionState
 } from './UiSessionController';
 export { UiNodesClient, UiNodesController, UiNodesPorts, UiNodesState } from './UiNodesController';
+export {
+  AppProxyBentoSummary, ConnectionCounts, ConnectionRecord, ConnectionRowPresentation, ConnectionsSnapshot,
+  ConnectionSortMode, ConnectionStateFilter, countConnections, displayConnectionTitle, filterAndSortConnections,
+  formatAppProxyBento, formatClockTime, formatCompactBytes, formatConnectionChain, formatConnectionDuration,
+  formatInboundLabel, formatTransportLabel, hasDistinctDomain, isConnectionActive, matchesConnectionSearch,
+  parseUint64Safe, presentConnectionRow, stripDestinationPort
+} from './Connections';

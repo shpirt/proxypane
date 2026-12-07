@@ -1,5 +1,5 @@
 import {
-  ConnectionStatus, formatServiceStateLabel, RoutingMode, ServiceSnapshot
+  AppProxyMode, ConnectionStatus, formatAppProxyBento, formatServiceStateLabel, RoutingMode, ServiceSnapshot
 } from '@proxypane/contract';
 import { ProfileMeta } from '@proxypane/profile-store';
 import {
@@ -15,6 +15,32 @@ import {
   ThemeSpacing
 } from '../theme/ThemeTokens';
 import { formatExpireDate, quotaExceeded, quotaPercent, quotaUsageText } from './ProfileFormat';
+
+@Component
+struct HomeBentoKvRow {
+  @Prop label: string = '';
+  @Prop value: string = '';
+  @Prop muted: boolean = false;
+
+  build() {
+    Row({ space: 6 }) {
+      Text(this.label)
+        .fontSize(12.5)
+        .fontColor(ThemeColors.textMuted)
+      Text(this.value)
+        .fontSize(13.5)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.muted ? ThemeColors.textMuted : ThemeColors.textPrimary)
+        .fontFeature("'tnum' 1")
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .textAlign(TextAlign.End)
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+  }
+}
 
 @Component
 export struct HomeTab {
@@ -49,6 +75,13 @@ export struct HomeTab {
   @Prop canStart: boolean = false;
   @Prop canCancel: boolean = false;
   @Prop canStop: boolean = false;
+  @Prop connectionsEnabled: boolean = false;
+  @Prop activeConnectionsCount: number = 0;
+  @Prop closedConnectionsCount: number = 0;
+  @Prop appProxyMode: AppProxyMode = 'profile';
+  @Prop appProxyBundlesCount: number = 0;
+  @Prop appProxyBusy: boolean = false;
+  @Prop appProxyReconnecting: boolean = false;
 
   onConnect: () => void = (): void => {};
   onDisconnect: () => void = (): void => {};
@@ -61,6 +94,8 @@ export struct HomeTab {
   onOpenSwitchProfile: () => void = (): void => {};
   onOpenGlobalExit: () => void = (): void => {};
   onSetRoutingMode: (mode: RoutingMode) => void = (): void => {};
+  onOpenConnections: () => void = (): void => {};
+  onOpenAppProxy: () => void = (): void => {};
 
   private isSessionConnected(): boolean {
     return this.effectiveStatus === 'connected' &&
@@ -748,6 +783,151 @@ export struct HomeTab {
     .borderRadius(ThemeRadius.card)
   }
 
+  private hasLiveConnections(): boolean {
+    return this.isSessionConnected() && this.connectionsEnabled;
+  }
+
+  private appProxyBentoModeLabel(): string {
+    return formatAppProxyBento(this.appProxyMode, this.appProxyBundlesCount).modeLabel;
+  }
+
+  private appProxyBentoListLabel(): string {
+    return formatAppProxyBento(this.appProxyMode, this.appProxyBundlesCount).listLabel;
+  }
+
+  @Builder
+  private buildConnectionsBentoCard() {
+    Column({ space: 10 }) {
+      Row({ space: 7 }) {
+        Row() {
+          SymbolGlyph($r('sys.symbol.link'))
+            .fontSize(12)
+            .fontColor([ThemeColors.accentText])
+        }
+        .width(24)
+        .height(24)
+        .borderRadius(ThemeRadius.pill)
+        .backgroundColor(ThemeColors.tileSelectedBg)
+        .justifyContent(FlexAlign.Center)
+
+        Text('连接')
+          .fontSize(ThemeFont.rowLabel)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(ThemeColors.textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(14)
+          .fontColor([ThemeColors.textMuted])
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Column({ space: 6 }) {
+        HomeBentoKvRow({
+          label: '活跃',
+          value: this.hasLiveConnections() ? `${this.activeConnectionsCount}` : '—',
+          muted: !this.hasLiveConnections()
+        })
+        HomeBentoKvRow({
+          label: '已关闭',
+          value: this.hasLiveConnections() ? `${this.closedConnectionsCount}` : '—',
+          muted: true
+        })
+      }
+      .width('100%')
+    }
+    .id('home-connections-card')
+    .layoutWeight(1)
+    .padding({ left: 14, right: 14, top: 14, bottom: 13 })
+    .backgroundColor(ThemeColors.bgCard)
+    .borderRadius(ThemeRadius.card)
+    .hoverEffect(HoverEffect.Highlight)
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+    .onClick((): void => {
+      this.onOpenConnections();
+    })
+  }
+
+  @Builder
+  private buildAppProxyBentoCard() {
+    Column({ space: 10 }) {
+      Row({ space: 7 }) {
+        Row() {
+          SymbolGlyph($r('sys.symbol.square_grid_2x2'))
+            .fontSize(12)
+            .fontColor([ThemeColors.accentText])
+        }
+        .width(24)
+        .height(24)
+        .borderRadius(ThemeRadius.pill)
+        .backgroundColor(ThemeColors.tileSelectedBg)
+        .justifyContent(FlexAlign.Center)
+
+        Text('分应用')
+          .fontSize(ThemeFont.rowLabel)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(ThemeColors.textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+
+        if (this.appProxyReconnecting) {
+          LoadingProgress()
+            .width(14)
+            .height(14)
+            .color(ThemeColors.accentText)
+        } else {
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(14)
+            .fontColor([ThemeColors.textMuted])
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Column({ space: 6 }) {
+        HomeBentoKvRow({
+          label: '模式',
+          value: this.appProxyBentoModeLabel(),
+          muted: false
+        })
+        HomeBentoKvRow({
+          label: '名单',
+          value: this.appProxyBentoListLabel(),
+          muted: true
+        })
+      }
+      .width('100%')
+    }
+    .id('home-app-proxy-card')
+    .layoutWeight(1)
+    .padding({ left: 14, right: 14, top: 14, bottom: 13 })
+    .backgroundColor(ThemeColors.bgCard)
+    .borderRadius(ThemeRadius.card)
+    .opacity(this.appProxyBusy ? 0.6 : 1)
+    .enabled(!this.appProxyBusy)
+    .hoverEffect(this.appProxyBusy ? HoverEffect.None : HoverEffect.Highlight)
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+    .onClick((): void => {
+      if (!this.appProxyBusy) {
+        this.onOpenAppProxy();
+      }
+    })
+  }
+
+  @Builder
+  private buildQuickBentoRow() {
+    Row({ space: ThemeSpacing.cardGap }) {
+      this.buildConnectionsBentoCard()
+      this.buildAppProxyBentoCard()
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Top)
+  }
+
   build() {
     Column() {
       Row() {
@@ -974,7 +1154,9 @@ export struct HomeTab {
               if (this.displayProfile() !== undefined) {
                 this.buildControlCard()
               }
+
             }
+            this.buildQuickBentoRow()
             }
             .width('100%')
             .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })

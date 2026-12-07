@@ -62,7 +62,8 @@ export function buildCoreDescriptor(bridgeJson: string): CoreDescriptor {
     { key: 'nodeSelection', support: 'supported', reason: 'core_abi_pp_box_2_select_node' },
     { key: 'probe', support: 'supported', reason: 'core_abi_pp_box_2_urltest_probe' },
     { key: 'traffic', support: 'supported', reason: 'vpn_tun_1hz_counter' },
-    { key: 'networkChange', support: 'supported', reason: 'verified_device_20_round_switch' }
+    { key: 'networkChange', support: 'supported', reason: 'verified_device_20_round_switch' },
+    { key: 'connections', support: 'unsupported', reason: 'requires_core_abi_pp_box_6' }
   ];
   return {
     familyId: CORE_FAMILY,
