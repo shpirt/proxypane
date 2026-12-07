@@ -190,6 +190,12 @@ int32_t PpBoxSelectNode(char *groupId, char *nodeId, char *errBuf, int32_t errLe
     return 0;
 }
 
+int32_t PpBoxConnections(char *, char *outBuf, int32_t outLen, char *, int32_t)
+{
+    snprintf(outBuf, outLen, R"({"cursor":"00000000-0000-0000-0000-000000000001","next":-1,"records":[]})");
+    return 0;
+}
+
 int32_t PpBoxProbe(char *reqJson, char *outBuf, int32_t outLen, char *errBuf, int32_t errLen)
 {
     if (!reqJson || !outBuf || outLen < 128) return Fail(errBuf, errLen, "invalid_argument");

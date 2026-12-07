@@ -2,7 +2,7 @@ import { statistics, VpnExtensionContext, vpnExtension } from '@kit.NetworkKit';
 import { process, util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  CONTROL_SOCKET, GroupsPage, LogPage, ModeState, parseGroupsPageJson, parseLogPageJson, parseModeStateJson,
+  ConnectionCounts, parseConnectionCountsJson, ConnectionArgs, ConnectionPage, parseConnectionPageJson, CONTROL_SOCKET, GroupsPage, LogPage, ModeState, parseGroupsPageJson, parseLogPageJson, parseModeStateJson,
   parseProbePageJson, ProbeArgs, ProbePage, TunnelPlan, TunnelResource
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
@@ -43,6 +43,7 @@ export interface NativeNodeBinding {
   sessionGroups(offset: number, limit: number): Promise<string>;
   sessionSelectNode(groupId: string, nodeId: string): Promise<void>;
   sessionProbe(requestJson: string): Promise<string>;
+  sessionConnections(requestJson: string): Promise<string>;
 }
 
 export interface NativeModeBinding {
@@ -114,6 +115,17 @@ class NativeRuntimeNodeControl implements RuntimeNodeControl {
 
   selectNode(groupId: string, nodeId: string): Promise<void> {
     return this.binding.sessionSelectNode(groupId, nodeId);
+  }
+
+  async connectionCounts(): Promise<ConnectionCounts> {
+    return parseConnectionCountsJson(await this.binding.sessionConnections('{"action":"counts"}'));
+  }
+
+  async connections(args: ConnectionArgs): Promise<ConnectionPage | undefined> {
+    const json = await this.binding.sessionConnections(JSON.stringify(args));
+    if (args.action === 'list') return parseConnectionPageJson(json);
+    if (json !== '{}') throw new Error('invalid_connection_response');
+    return undefined;
   }
 
   async probe(args: ProbeArgs): Promise<ProbePage> {

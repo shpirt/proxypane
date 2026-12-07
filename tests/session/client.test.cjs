@@ -685,6 +685,11 @@ async function main() {
             setTimeout(() => tr.emitText(encodeFrame({
               v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV, snapshot: snap('session', 'Connected')
             })), 1);
+          } else if (req.m === 'connections') {
+            assert.deepEqual(req.connections, { action: 'counts' });
+            setTimeout(() => tr.emitText(encodeFrame({
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, connectionCounts: { active: 2, closed: 1000, all: 1002 }
+            })), 1);
           } else if (req.m === 'groups') {
             setTimeout(() => tr.emitText(encodeFrame({
               v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
@@ -732,6 +737,7 @@ async function main() {
     }, {}, { requestTimeoutMs: 30, reconnectMinMs: 20, reconnectMaxMs: 60 });
 
     await client.attach('/tmp/sock', REV);
+    assert.deepEqual(await client.connectionCounts(), { active: 2, closed: 1000, all: 1002 });
     const groupsPage = await client.listGroups(0, 16);
     assert.equal(groupsPage.groups[0].id, 'proxy');
     const selectedSnap = await client.selectNode('proxy', 'direct-a');

@@ -1,3 +1,4 @@
+import { ConnectionCounts, ConnectionRecord } from './Connections';
 import { SessionError, SessionSnapshot, SessionState } from './Session';
 import { SessionPolicy, validSessionPolicy } from './RoutingPolicy';
 import { utf8Length } from './Text';
@@ -38,11 +39,12 @@ export type ControlMethod =
   | 'logs'
   | 'groups'
   | 'select'
+  | 'connections'
   | 'probe'
   | 'get_mode'
   | 'set_mode';
 const METHODS: string[] = [
-  'hello', 'snapshot', 'start', 'reload', 'stop', 'subscribe', 'unsubscribe', 'logs', 'groups', 'select', 'probe',
+  'hello', 'snapshot', 'start', 'reload', 'stop', 'subscribe', 'unsubscribe', 'logs', 'groups', 'select', 'probe', 'connections',
   'get_mode', 'set_mode'
 ];
 const STATES: string[] = ['Idle', 'Starting', 'Connected', 'Stopping', 'Failed'];
@@ -178,12 +180,15 @@ export interface ControlEvent {
   traffic?: TrafficSnapshot;
 }
 
-export interface ControlRequest {
+export interface ControlRequest extends ControlRequestFields {
   v: number;
   id: number;
   m: ControlMethod;
   /** Every method except hello: the epoch from hello. */
   epoch?: string;
+}
+
+export interface ControlRequestFields {
   /** hello only. */
   rev?: string;
   /** start only. */
@@ -200,6 +205,7 @@ export interface ControlRequest {
   select?: SelectNodeArgs;
   /** probe only. */
   probe?: ProbeArgs;
+  connections?: ConnectionArgs;
   /** set_mode only. */
   mode?: SetModeArgs;
 }
@@ -216,6 +222,8 @@ export interface ControlResponse {
   logs?: LogPage;
   groups?: GroupsPage;
   probe?: ProbePage;
+  connections?: ConnectionPage;
+  connectionCounts?: ConnectionCounts;
   modeState?: ModeState;
 }
 
@@ -448,6 +456,9 @@ export function parseRequest(line: string): ControlRequest {
     allowed.push('groups');
   } else if (value.m === 'select') {
     allowed.push('select');
+  } else if (value.m === 'connections') {
+    allowed.push('connections');
+    if (!validConnectionArgs(value.connections)) throw new Error('invalid_request');
   } else if (value.m === 'probe') {
     allowed.push('probe');
   } else if (value.m === 'set_mode') {
@@ -514,6 +525,8 @@ function validateResponseObject(value: ControlResponse): ControlResponse {
     (value.subscribed !== undefined && !validSubscribe(value.subscribed)) ||
     (value.logs !== undefined && !validLogPage(value.logs)) ||
     (value.groups !== undefined && !validGroupsPage(value.groups)) ||
+    (value.connectionCounts !== undefined && !validConnectionCounts(value.connectionCounts)) ||
+    (value.connections !== undefined && !validConnectionPage(value.connections)) ||
     (value.probe !== undefined && !validProbePage(value.probe)) ||
     (value.modeState !== undefined && !validModeState(value.modeState))) {
     throw new Error('invalid_response');
@@ -682,4 +695,64 @@ export function idleSession(): SessionSnapshot {
   const state: SessionState = 'Idle';
   const error: SessionError = 'none';
   return { operationId: '', state: state, error: error };
+}
+
+export interface ConnectionArgs {
+  action: 'counts' | 'list' | 'close' | 'close_all' | 'clear_closed';
+  id?: string;
+  page?: number;
+  cursor?: string;
+}
+
+export interface ConnectionPage {
+  records: ConnectionRecord[];
+  cursor: string;
+  next: number;
+}
+
+function validConnectionArgs(args?: ConnectionArgs): boolean {
+  if (!args || !isPlainObject(args)) return false;
+  const keys = Object.keys(args).length;
+  if (args.action === 'list') {
+    return keys === 1 || (keys === 3 && validId(args.page, 1) && isUuid(args.cursor));
+  }
+  if (args.action === 'close') return keys === 2 && isUuid(args.id);
+  return keys === 1 && (args.action === 'counts' || args.action === 'close_all' || args.action === 'clear_closed');
+}
+
+function validRecord(r: ConnectionRecord): boolean {
+  if (!isPlainObject(r) || !isUuid(r.id)) return false;
+  const strings = [r.domain, r.destination, r.source, r.network, r.protocol, r.inbound,
+    r.inboundType, r.rule, r.outbound, r.outboundType];
+  const counters = [r.uploadBytes, r.downloadBytes, r.uploadRate, r.downloadRate];
+  return strings.every((s: string) => typeof s === 'string') &&
+    counters.every((s: string) => typeof s === 'string' && UINT64_DECIMAL.test(s) &&
+      (s.length < 20 || s <= '18446744073709551615')) &&
+    (r.ipVersion === 0 || r.ipVersion === 4 || r.ipVersion === 6) &&
+    validId(r.createdAtMs, 0) && (r.closedAtMs === null || validId(r.closedAtMs, 0)) &&
+    Array.isArray(r.chain) && r.chain.every((s: string) => typeof s === 'string');
+}
+
+function validConnectionPage(p: ConnectionPage): boolean {
+  return isPlainObject(p) && isUuid(p.cursor) && (p.next === -1 || validId(p.next, 1)) &&
+    Array.isArray(p.records) && p.records.length <= 128 && p.records.every(validRecord);
+}
+
+export function parseConnectionPageJson(text: string): ConnectionPage {
+  if (utf8Length(text) > MAX_RESPONSE_BYTES) throw new Error('response_too_large');
+  const page = JSON.parse(text) as ConnectionPage;
+  if (!validConnectionPage(page)) throw new Error('invalid_connection_page');
+  return page;
+}
+
+function validConnectionCounts(counts: ConnectionCounts): boolean {
+  return isPlainObject(counts) && Object.keys(counts).length === 3 && validId(counts.active, 0) &&
+    validId(counts.closed, 0) && validId(counts.all, 0) && counts.active + counts.closed === counts.all;
+}
+
+export function parseConnectionCountsJson(text: string): ConnectionCounts {
+  if (text.length > 128) throw new Error('invalid_connection_counts');
+  const counts = JSON.parse(text) as ConnectionCounts;
+  if (!validConnectionCounts(counts)) throw new Error('invalid_connection_counts');
+  return counts;
 }

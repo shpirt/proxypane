@@ -12,7 +12,8 @@ export type CapabilityKey =
   | 'nodeSelection'
   | 'probe'
   | 'traffic'
-  | 'networkChange';
+  | 'networkChange'
+  | 'connections';
 
 export const ALL_CAPABILITY_KEYS: CapabilityKey[] = [
   'tunFd',
@@ -26,7 +27,8 @@ export const ALL_CAPABILITY_KEYS: CapabilityKey[] = [
   'nodeSelection',
   'probe',
   'traffic',
-  'networkChange'
+  'networkChange',
+  'connections'
 ];
 
 export interface CoreCapabilityEntry {

@@ -122,9 +122,11 @@ export struct SettingsTab {
   @Prop versionName: string = '';
   @Prop dnsPolicyEnabled: boolean = true;
   @Prop probeEnabled: boolean = true;
+  @Prop connectionsSummary: string = '';
   onOpenDnsSheet: () => void = (): void => {};
   onOpenAppProxy: () => void = (): void => {};
   onOpenProbeUrlSheet: () => void = (): void => {};
+  onOpenConnections: () => void = (): void => {};
   onOpenThemeSheet: () => void = (): void => {};
   onOpenNotifySheet: () => void = (): void => {};
   onOpenLogs: () => void = (): void => {};
@@ -206,6 +208,18 @@ export struct SettingsTab {
                 }
               })
             }
+            Divider()
+              .strokeWidth('1px')
+              .color(ThemeColors.divider)
+              .margin({ left: 16 })
+            SettingRow({
+              rowId: 'settings-connections-row',
+              label: '连接管理',
+              value: this.connectionsSummary,
+              onTap: (): void => {
+                this.onOpenConnections();
+              }
+            })
           }
           .width('100%')
           .backgroundColor(ThemeColors.bgCard)

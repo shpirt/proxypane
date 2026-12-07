@@ -4,7 +4,7 @@
 
 验收基线：[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)依据提交 `4da913b` 的证据；各证据记录其实际源码与产物摘要，后续代码修改不继承其结论。
 
-已证实事实：平台与控制 IPC 见[平台事实索引](research/platform-feasibility.md#已证实事实索引m1)，sing-box 与工具链见[内核事实索引](research/core-feasibility.md#已证实事实索引m1)。已接受的限制：后台时系统可单独终止 Extension（平台缺陷，不做保活）；OHOS Go 工具链已切换至官方 `openharmony-sig/ohos_golang_go` `release-branch.go1.26`（`d7907da0`，`go1.26.7`，[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)、[工具链证据](evidence/2026-11-28-ohos-go-126-upgrade.md)），`sing-box` 已升级至 `v1.14.7`（`36c518d8`，当前以 [config/cores.json](../config/cores.json) 固定为 `pp-box-5` ABI，[内核升级证据](evidence/2026-12-01-sing-box-1147-pp-box-3.md)、[local DNS 证据](evidence/2026-12-01-phone-local-dns-pp-box-4.md)）。
+已证实事实：平台与控制 IPC 见[平台事实索引](research/platform-feasibility.md#已证实事实索引m1)，sing-box 与工具链见[内核事实索引](research/core-feasibility.md#已证实事实索引m1)。已接受的限制：后台时系统可单独终止 Extension（平台缺陷，不做保活）；OHOS Go 工具链已切换至官方 `openharmony-sig/ohos_golang_go` `release-branch.go1.26`（`d7907da0`，`go1.26.7`，[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)、[工具链证据](evidence/2026-11-28-ohos-go-126-upgrade.md)），`sing-box` 已升级至 `v1.14.7`（`36c518d8`，当前 ABI 见 [config/cores.json](../config/cores.json)，[内核升级证据](evidence/2026-12-01-sing-box-1147-pp-box-3.md)、[local DNS 证据](evidence/2026-12-01-phone-local-dns-pp-box-4.md)）。
 
 ## 当前任务
 

@@ -35,6 +35,7 @@ export const sessionGroups: (offset: number, limit: number) => Promise<string>;
 export const sessionSelectNode: (groupId: string, nodeId: string) => Promise<void>;
 /** Probes one or more outbounds over protected sockets as JSON v1. */
 export const sessionProbe: (requestJson: string) => Promise<string>;
+export const sessionConnections: (requestJson: string) => Promise<string>;
 /** Validates a derived core config offline without starting TUN or network sockets. */
 export const checkConfig: (config: string, workDir: string) => Promise<void>;
 /** Reads current in-memory clash_mode and available modes as JSON v1. */

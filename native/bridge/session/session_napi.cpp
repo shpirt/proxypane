@@ -130,7 +130,7 @@ bool HasControlChars(const std::string &text)
 
 // One blocking owner call on a worker thread, settled as a promise on the ArkTS thread.
 struct Work {
-    enum class Kind { Start, Reload, Stop, Drain, Groups, SelectNode, Probe, CheckConfig, GetMode, SetMode,
+    enum class Kind { Start, Reload, Stop, Drain, Groups, SelectNode, Probe, Connections, CheckConfig, GetMode, SetMode,
                       ResetNetwork, SetLocalDns, Pause, Wake };
     explicit Work(Kind value) : kind(value) {}
     const Kind kind;
@@ -168,6 +168,13 @@ void Execute(napi_env, void *data)
         case Work::Kind::Probe: {
             work->returnsPayload = true;
             auto res = owner.Probe(work->requestJson);
+            work->result = {res.ok, res.code, res.code};
+            work->payload = std::move(res.payload);
+            break;
+        }
+        case Work::Kind::Connections: {
+            work->returnsPayload = true;
+            auto res = owner.Connections(work->requestJson);
             work->result = {res.ok, res.code, res.code};
             work->payload = std::move(res.payload);
             break;
@@ -392,6 +399,19 @@ napi_value Probe(napi_env env, napi_callback_info info)
     if (promise) work.release();
     return promise;
 }
+napi_value Connections(napi_env env, napi_callback_info info)
+{
+    size_t argc = 2;
+    napi_value args[2];
+    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::Connections));
+    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 1 ||
+        !ReadString(env, args[0], work->requestJson, 256) || work->requestJson.size() < 2)
+        return Throw(env, "invalid_argument", "Expected connections request JSON");
+    napi_value promise = Queue(env, work.get(), "ProxyPaneSessionConnections");
+    if (promise) work.release();
+    return promise;
+}
 
 napi_value CheckConfig(napi_env env, napi_callback_info info)
 {
@@ -532,6 +552,7 @@ bool RegisterSession(napi_env env, napi_value exports)
         {"sessionGroups", nullptr, Groups, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionSelectNode", nullptr, SelectNode, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionProbe", nullptr, Probe, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionConnections", nullptr, Connections, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"checkConfig", nullptr, CheckConfig, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionGetMode", nullptr, GetMode, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionSetMode", nullptr, SetMode, nullptr, nullptr, nullptr, napi_default, nullptr},

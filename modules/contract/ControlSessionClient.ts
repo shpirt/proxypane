@@ -1,5 +1,6 @@
+import { ConnectionCounts, ConnectionRecord } from './Connections';
 import {
-  CONTROL_PROTOCOL, ControlEvent, ControlMethod, ControlRequest, ControlResponse, encodeFrame, GroupsArgs, GroupsPage,
+  ControlRequestFields, ConnectionArgs, CONTROL_PROTOCOL, ControlEvent, ControlMethod, ControlRequest, ControlResponse, encodeFrame, GroupsArgs, GroupsPage,
   LogPage, LogsArgs, MAX_RESPONSE_BYTES, ModeState, parseServerMessage, ProbeArgs, ProbePage, SelectNodeArgs,
   ServerMessage, ServiceSnapshot, SetModeArgs, StartArgs, SubscribeArgs, TrafficSnapshot
 } from './ControlProtocol';
@@ -433,7 +434,7 @@ export class ControlSessionClient {
     const args: StartArgs = policy !== undefined ?
       { op: op, profileRef: profileRef, policy: policy } :
       { op: op, profileRef: profileRef };
-    const response = await this.request('start', undefined, args);
+    const response = await this.request('start', { start: args });
     if (!response.ok || response.snapshot === undefined) {
       throw new Error(response.error ?? 'start_refused');
     }
@@ -444,8 +445,7 @@ export class ControlSessionClient {
     const args: StartArgs = policy !== undefined ?
       { op: op, profileRef: profileRef, policy: policy } :
       { op: op, profileRef: profileRef };
-    const response = await this.request('reload', undefined, undefined, undefined, undefined, undefined, undefined,
-      undefined, undefined, args);
+    const response = await this.request('reload', { reload: args });
     if (!response.ok || response.snapshot === undefined) {
       throw new Error(response.error ?? 'reload_failed');
     }
@@ -454,7 +454,7 @@ export class ControlSessionClient {
 
   async subscribe(args: SubscribeArgs): Promise<ServiceSnapshot> {
     this.desiredSubscription = { state: args.state, traffic: args.traffic };
-    const response = await this.request('subscribe', undefined, undefined, args);
+    const response = await this.request('subscribe', { subscribe: args });
     if (!response.ok || response.snapshot === undefined) {
       throw new Error(response.error ?? 'subscribe_refused');
     }
@@ -471,7 +471,7 @@ export class ControlSessionClient {
 
   async pullLogs(afterSeq: number, limit: number): Promise<LogPage> {
     const args: LogsArgs = { afterSeq: afterSeq, limit: limit };
-    const response = await this.request('logs', undefined, undefined, undefined, args);
+    const response = await this.request('logs', { logs: args });
     if (!response.ok || response.logs === undefined) {
       throw new Error(response.error ?? 'logs_failed');
     }
@@ -480,7 +480,7 @@ export class ControlSessionClient {
 
   async listGroups(offset: number = 0, limit: number = 16): Promise<GroupsPage> {
     const args: GroupsArgs = { offset: offset, limit: limit };
-    const response = await this.request('groups', undefined, undefined, undefined, undefined, args);
+    const response = await this.request('groups', { groups: args });
     if (!response.ok || response.groups === undefined) {
       throw new Error(response.error ?? 'groups_failed');
     }
@@ -489,15 +489,41 @@ export class ControlSessionClient {
 
   async selectNode(groupId: string, nodeId: string): Promise<ServiceSnapshot> {
     const args: SelectNodeArgs = { groupId: groupId, nodeId: nodeId };
-    const response = await this.request('select', undefined, undefined, undefined, undefined, undefined, args);
+    const response = await this.request('select', { select: args });
     if (!response.ok) {
       throw new Error(response.error ?? 'select_failed');
     }
     return (response.snapshot ?? this.lastSnapshot) as ServiceSnapshot;
   }
 
+  async connectionCounts(): Promise<ConnectionCounts> {
+    const response = await this.request('connections', { connections: { action: 'counts' } });
+    if (!response.ok || !response.connectionCounts) throw new Error(response.error ?? 'connections_failed');
+    return response.connectionCounts;
+  }
+
+  async listConnections(): Promise<ConnectionRecord[]> {
+    let args: ConnectionArgs = { action: 'list' };
+    const records: ConnectionRecord[] = [];
+    while (true) {
+      const response = await this.request('connections', { connections: args });
+      const page = response.connections;
+      if (!response.ok || !page) throw new Error(response.error ?? 'connections_failed');
+      if ((args.cursor !== undefined && page.cursor !== args.cursor) ||
+        (page.next !== -1 && page.next !== (args.page ?? 0) + 1)) throw new Error('invalid_cursor');
+      records.push(...page.records);
+      if (page.next === -1) return records;
+      args = { action: 'list', cursor: page.cursor, page: page.next };
+    }
+  }
+
+  async changeConnections(args: ConnectionArgs): Promise<void> {
+    const response = await this.request('connections', { connections: args });
+    if (!response.ok) throw new Error(response.error ?? 'connections_failed');
+  }
+
   async probeNodes(args: ProbeArgs): Promise<ProbePage> {
-    const response = await this.request('probe', undefined, undefined, undefined, undefined, undefined, undefined, args);
+    const response = await this.request('probe', { probe: args });
     if (!response.ok || response.probe === undefined) {
       throw new Error(response.error ?? 'probe_failed');
     }
@@ -514,8 +540,7 @@ export class ControlSessionClient {
 
   async setMode(mode: string): Promise<void> {
     const args: SetModeArgs = { mode: mode };
-    const response = await this.request('set_mode', undefined, undefined, undefined, undefined, undefined, undefined,
-      undefined, args);
+    const response = await this.request('set_mode', { mode: args });
     if (!response.ok) {
       throw new Error(response.error ?? 'mode_set_failed');
     }
@@ -649,7 +674,7 @@ export class ControlSessionClient {
       this.transport = transport;
       let hello: ControlResponse;
       try {
-        hello = await this.request('hello', revision);
+        hello = await this.request('hello', { rev: revision });
       } catch (error) {
         if (this.generation === gen) {
           await this.dropTransport('hello failed');
@@ -675,9 +700,7 @@ export class ControlSessionClient {
     }
   }
 
-  private request(method: ControlMethod, revision?: string, start?: StartArgs,
-    subscribe?: SubscribeArgs, logs?: LogsArgs, groups?: GroupsArgs,
-    select?: SelectNodeArgs, probe?: ProbeArgs, mode?: SetModeArgs, reload?: StartArgs): Promise<ControlResponse> {
+  private request(method: ControlMethod, fields: ControlRequestFields = {}): Promise<ControlResponse> {
     if (this.closed) {
       return Promise.reject(new Error('client closed'));
     }
@@ -688,34 +711,20 @@ export class ControlSessionClient {
     const id = this.nextId++;
     const req: ControlRequest = { v: CONTROL_PROTOCOL, id: id, m: method };
     if (method === 'hello') {
-      req.rev = revision ?? '';
+      req.rev = fields.rev ?? '';
     } else {
       req.epoch = this.epoch;
     }
-    if (start !== undefined) {
-      req.start = start;
-    }
-    if (subscribe !== undefined) {
-      req.subscribe = subscribe;
-    }
-    if (logs !== undefined) {
-      req.logs = logs;
-    }
-    if (groups !== undefined) {
-      req.groups = groups;
-    }
-    if (select !== undefined) {
-      req.select = select;
-    }
-    if (probe !== undefined) {
-      req.probe = probe;
-    }
-    if (mode !== undefined) {
-      req.mode = mode;
-    }
-    if (reload !== undefined) {
-      req.reload = reload;
-    }
+    req.connections = fields.connections;
+    req.start = fields.start;
+    req.subscribe = fields.subscribe;
+    req.logs = fields.logs;
+    req.groups = fields.groups;
+    req.select = fields.select;
+    req.probe = fields.probe;
+    req.mode = fields.mode;
+    req.reload = fields.reload;
+    const probe = fields.probe;
     const timeoutMs = (method === 'stop' || method === 'reload') ? this.stopTimeoutMs :
       method === 'probe' && probe !== undefined ?
         Math.max(this.requestTimeoutMs, Math.min(20000, probe.timeoutMs * 3 + 3000)) :

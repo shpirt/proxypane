@@ -448,6 +448,7 @@ async function main() {
       failureReason: () => ''
     }, { end: async () => {} }, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
       nodes: {
+        async connectionCounts() { return { active: 2, closed: 1000, all: 1002 }; },
         async listGroups(offset, limit) {
           assert.equal(offset, 0);
           assert.equal(limit, 16);
@@ -512,6 +513,10 @@ async function main() {
     // Start session -> groups, select, and probe succeed.
     endpoint.frame(1, request(3, 'start', { start: { op: OP, profileRef: REF } }));
     await tick();
+    endpoint.frame(1, request(40, 'connections', { connections: { action: 'counts' } }));
+    await tick();
+    assert.deepEqual(endpoint.last(1).connectionCounts, { active: 2, closed: 1000, all: 1002 });
+    assert.equal(endpoint.last(1).connections, undefined);
     endpoint.frame(1, request(4, 'groups', { groups: { offset: 0, limit: 16 } }));
     await tick();
     assert.equal(endpoint.last(1).ok, true);

@@ -82,6 +82,7 @@ public:
     JsonResult ListGroups(int32_t offset, int32_t limit);
     Result SelectNode(const std::string &groupId, const std::string &nodeId);
     JsonResult Probe(const std::string &requestJson);
+    JsonResult Connections(const std::string &requestJson);
     Result CheckConfig(const std::string &config, const std::string &workDir);
     JsonResult GetMode();
     Result SetMode(const std::string &mode);

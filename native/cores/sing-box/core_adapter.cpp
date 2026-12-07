@@ -9,7 +9,7 @@
 
 const char *PpCoreId() { return "sing-box"; }
 const char *PpCoreFamilyId() { return "sing-box"; }
-const char *PpCoreAbi() { return "pp-box-5"; }
+const char *PpCoreAbi() { return "pp-box-6"; }
 
 bool PpCoreLinked()
 {
@@ -81,6 +81,17 @@ bool PpCoreProbe(const std::string &requestJson, std::string &jsonOut, std::stri
     std::string out(256 * 1024, '\0');
     char buffer[512] = {0};
     const int32_t code = PpBoxProbe(req.data(), out.data(), static_cast<int32_t>(out.size()),
+                                    buffer, sizeof(buffer));
+    if (!Result(code, buffer, error)) return false;
+    jsonOut.assign(out.c_str());
+    return true;
+}
+bool PpCoreConnections(const std::string &requestJson, std::string &jsonOut, std::string &error)
+{
+    std::string req = requestJson;
+    std::string out(256 * 1024, '\0');
+    char buffer[512] = {0};
+    const int32_t code = PpBoxConnections(req.data(), out.data(), static_cast<int32_t>(out.size()),
                                     buffer, sizeof(buffer));
     if (!Result(code, buffer, error)) return false;
     jsonOut.assign(out.c_str());

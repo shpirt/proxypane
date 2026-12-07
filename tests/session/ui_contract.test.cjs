@@ -96,7 +96,7 @@ async function main() {
       version: 1,
       coreId: 'sing-box',
       familyId: 'sing-box',
-      abi: 'pp-box-5',
+      abi: 'pp-box-6',
       linked: true
     });
     const desc = vpn.buildCoreDescriptor(raw);
@@ -138,7 +138,7 @@ async function main() {
     coreId: 'sing-box',
     coreVersion: '1',
     coreRevision: 'abc',
-    bridgeAbiVersion: 'pp-box-5',
+    bridgeAbiVersion: 'pp-box-6',
     configDialect: 'sing-box-json',
     linked: false,
     capabilities: [{ key: 'traffic', support: 'supported', reason: 'ok' }]
@@ -392,7 +392,7 @@ async function main() {
   // 9. DiagnosticReport sanitization & bounds
   {
     const desc = vpn.buildCoreDescriptor(JSON.stringify({
-      version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-5', linked: true
+      version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-6', linked: true
     }));
     const manyLogs = [];
     for (let i = 1; i <= 55; i++) {
@@ -417,7 +417,7 @@ async function main() {
     assert.ok(report.includes('ProxyPane 脱敏诊断报告'));
     assert.ok(report.includes('应用版本: 1.0.0'));
     assert.ok(report.includes('配置概况: count=2 selected=yes'));
-    assert.ok(report.includes('能力统计: supported=12 unverified=0 unsupported=0'));
+    assert.ok(report.includes('能力统计: supported=13 unverified=0 unsupported=0'));
     assert.ok(!report.includes('user:pass') && !report.includes('token=xyz') && !report.includes('#frag')); // rejects: diagnostic report leaks URL query or credentials
     assert.ok(!report.includes('s3cr3t') && !report.includes('abc123')); // rejects: diagnostic report leaks key-value secrets
     assert.ok(!report.includes('line-1\n') && !report.includes('#15 [info]') && report.includes('#55 [info]'));
@@ -924,6 +924,179 @@ async function main() {
   });
   assert.deepEqual(afterModeSwitch.appProxyBypassBundles, ['com.tencent.wechat']);
   assert.deepEqual(afterModeSwitch.appProxyOnlyBundles, ['com.example.onlyone']);
+
+  // Connections contract helpers (Stage 1)
+  assert.equal(contract.formatCompactBytes('0'), '0 B');
+  assert.equal(contract.formatCompactBytes('bad'), '0 B');
+  assert.equal(contract.formatCompactBytes('512'), '512 B');
+  assert.equal(contract.formatCompactBytes('1023'), '1023 B');
+  assert.equal(contract.formatCompactBytes('1024'), '1.0 KB');
+  assert.equal(contract.formatCompactBytes('1536'), '1.5 KB');
+  assert.equal(contract.formatCompactBytes('102400'), '100 KB');
+  assert.equal(contract.formatCompactBytes('9007199254740993'), '8192 TB');
+
+  assert.equal(contract.formatConnectionDuration(-10), '0s');
+  assert.equal(contract.formatConnectionDuration(45000), '45s');
+  assert.equal(contract.formatConnectionDuration(125000), '2m 5s');
+  assert.equal(contract.formatConnectionDuration(3720000), '1h 2m');
+
+  assert.equal(contract.formatClockTime(0, true), '—');
+  assert.equal(contract.formatClockTime(NaN, false), '—');
+  const sampleEpoch = new Date(2026, 11, 7, 9, 5, 7).getTime();
+  assert.equal(contract.formatClockTime(sampleEpoch, false), '09:05');
+  assert.equal(contract.formatClockTime(sampleEpoch, true), '09:05:07');
+
+  assert.equal(contract.formatConnectionChain(['🇭🇰 香港 01', '⚡ 自动选择', '🚀 节点选择'], 'fallback'),
+    '🚀 节点选择 → ⚡ 自动选择 → 🇭🇰 香港 01');
+  assert.equal(contract.formatConnectionChain([], 'direct'), 'direct');
+  assert.equal(contract.formatConnectionChain([], ''), '—');
+
+  const connActiveDown = {
+    id: 'c1',
+    domain: 'api.github.com',
+    destination: '140.82.114.6:443',
+    source: '172.19.0.1:51420',
+    network: 'tcp',
+    ipVersion: 4,
+    protocol: 'tls',
+    inbound: 'tun-in',
+    inboundType: 'tun',
+    rule: 'domain_suffix=github.com',
+    outbound: '🇭🇰 香港 01',
+    outboundType: 'vless',
+    chain: ['🇭🇰 香港 01', '🚀 节点选择'],
+    uploadBytes: '412000',
+    downloadBytes: '2540000',
+    uploadRate: '18400',
+    downloadRate: '132000',
+    createdAtMs: sampleEpoch,
+    closedAtMs: null
+  };
+  const connActiveUpOnly = {
+    ...connActiveDown,
+    id: 'c2',
+    domain: 'upload.example.com',
+    uploadBytes: '50000',
+    downloadBytes: '100000',
+    uploadRate: '20480',
+    downloadRate: '0',
+    createdAtMs: sampleEpoch + 1000
+  };
+  const connActiveIdle = {
+    ...connActiveDown,
+    id: 'c3',
+    domain: '',
+    destination: '1.1.1.1:443',
+    network: 'udp',
+    protocol: 'quic',
+    outbound: 'direct',
+    outboundType: 'direct',
+    chain: ['direct'],
+    rule: 'final',
+    uploadBytes: '1024',
+    downloadBytes: '2048',
+    uploadRate: '0',
+    downloadRate: '0',
+    createdAtMs: sampleEpoch + 2000
+  };
+  const connClosedIpSame = {
+    ...connActiveDown,
+    id: 'c4',
+    domain: '1.1.1.1',
+    destination: '1.1.1.1:443',
+    outbound: 'reject',
+    outboundType: 'block',
+    chain: ['reject'],
+    rule: 'domain_suffix=metrics.example.com',
+    uploadBytes: '0',
+    downloadBytes: '0',
+    uploadRate: '0',
+    downloadRate: '0',
+    createdAtMs: sampleEpoch - 10000,
+    closedAtMs: sampleEpoch + 17000
+  };
+  const connIpv6Same = {
+    ...connActiveDown,
+    id: 'c5',
+    domain: '2606:4700::1',
+    destination: '[2606:4700::1]:443',
+    ipVersion: 6,
+    createdAtMs: sampleEpoch - 5000,
+    closedAtMs: null
+  };
+
+  assert.equal(contract.hasDistinctDomain(connActiveDown), true);
+  assert.equal(contract.displayConnectionTitle(connActiveDown), 'api.github.com');
+  assert.equal(contract.hasDistinctDomain(connActiveIdle), false);
+  assert.equal(contract.displayConnectionTitle(connActiveIdle), '1.1.1.1:443');
+  assert.equal(contract.hasDistinctDomain(connClosedIpSame), false);
+  assert.equal(contract.displayConnectionTitle(connClosedIpSame), '1.1.1.1:443');
+  assert.equal(contract.hasDistinctDomain(connIpv6Same), false);
+  assert.equal(contract.displayConnectionTitle(connIpv6Same), '[2606:4700::1]:443');
+
+  assert.equal(contract.formatTransportLabel(connActiveDown), 'TCP · IPv4 · TLS');
+  assert.equal(contract.formatTransportLabel(connIpv6Same), 'TCP · IPv6 · TLS');
+  assert.equal(contract.formatInboundLabel(connActiveDown), 'tun/tun-in');
+
+  const cursor = '00000000-0000-4000-8000-000000000001';
+  const frame = args => JSON.stringify({ v: 2, id: 1, epoch: cursor, m: 'connections', connections: args });
+  for (const args of [{ action: 'list' }, { action: 'list', cursor, page: 1 }, { action: 'close', id: cursor },
+    { action: 'clear_closed' }, { action: 'close_all' }]) {
+    assert.deepEqual(contract.parseRequest(frame(args)).connections, args);
+  }
+  for (const args of [{ action: 'close' }, { action: 'close_all', id: cursor }, { action: 'list', page: 1 }]) {
+    assert.throws(() => contract.parseRequest(frame(args)), /invalid_request/);
+  }
+  const record = { ...connActiveDown, id: cursor };
+  const page = { records: [record], cursor, next: -1 };
+  assert.deepEqual(contract.parseConnectionPageJson(JSON.stringify(page)), page);
+  assert.throws(() => contract.parseConnectionPageJson(JSON.stringify({
+    ...page, records: [{ ...record, downloadBytes: '18446744073709551616' }]
+  })), /invalid_connection_page/);
+
+  const pDown = contract.presentConnectionRow(connActiveDown, sampleEpoch + 65000);
+  assert.equal(pDown.rightTopText, '↑ 18.0 KB/s · ↓ 129 KB/s');
+  assert.equal(pDown.rightTopMuted, false);
+  assert.equal(pDown.metaTail, '1m 5s');
+  assert.equal(pDown.isRejected, false);
+
+  const pUpOnly = contract.presentConnectionRow(connActiveUpOnly, sampleEpoch + 10000);
+  assert.equal(pUpOnly.rightTopText, '↑ 20.0 KB/s');
+  assert.equal(pUpOnly.rightTopMuted, false);
+
+  const pIdle = contract.presentConnectionRow(connActiveIdle, sampleEpoch + 12000);
+  assert.equal(pIdle.rightTopText, '空闲');
+  assert.equal(pIdle.rightTopMuted, true);
+  assert.equal(pIdle.totalsText, '↑ 1.0 KB · ↓ 2.0 KB');
+
+  const pClosed = contract.presentConnectionRow(connClosedIpSame, sampleEpoch + 99000);
+  assert.equal(pClosed.rightTopText, '09:04:57');
+  assert.equal(pClosed.rightTopMuted, true);
+  assert.equal(pClosed.metaTail, '27s');
+  assert.equal(pClosed.isRejected, true);
+
+  const allConns = [connActiveDown, connActiveUpOnly, connActiveIdle, connClosedIpSame];
+  assert.deepEqual(contract.countConnections(allConns), { active: 3, closed: 1, all: 4 });
+  assert.equal(contract.matchesConnectionSearch(connActiveIdle, 'network:udp quic'), true);
+  assert.equal(contract.matchesConnectionSearch(connActiveDown, 'outbound:节点选择'), true);
+  assert.equal(contract.matchesConnectionSearch(connActiveDown, 'rule:github'), true);
+  assert.equal(contract.matchesConnectionSearch(connActiveDown, 'network:'), true);
+  assert.equal(contract.matchesConnectionSearch(connActiveDown, 'network:udp'), false);
+
+  const sortedRate = contract.filterAndSortConnections(allConns, 'active', '', 'rate');
+  assert.deepEqual(sortedRate.map((c) => c.id), ['c1', 'c2', 'c3']);
+  const sortedTotal = contract.filterAndSortConnections(allConns, 'all', '', 'total');
+  assert.deepEqual(sortedTotal.map((c) => c.id), ['c1', 'c2', 'c3', 'c4']);
+  const sortedDate = contract.filterAndSortConnections(allConns, 'all', '', 'date');
+  assert.deepEqual(sortedDate.map((c) => c.id), ['c3', 'c2', 'c1', 'c4']);
+  // Does not mutate input array
+  assert.deepEqual(allConns.map((c) => c.id), ['c1', 'c2', 'c3', 'c4']);
+
+  assert.deepEqual(contract.formatAppProxyBento('profile', 0), { modeLabel: '跟随配置', listLabel: '配置默认' });
+  assert.deepEqual(contract.formatAppProxyBento('all', 0), { modeLabel: '全部应用', listLabel: '不限' });
+  assert.deepEqual(contract.formatAppProxyBento('except', 0), { modeLabel: '绕过指定', listLabel: '未添加' });
+  assert.deepEqual(contract.formatAppProxyBento('except', 3), { modeLabel: '绕过指定', listLabel: '3 个' });
+  assert.deepEqual(contract.formatAppProxyBento('only', 2), { modeLabel: '仅代理指定', listLabel: '2 个' });
 
   console.log('PASS: ui contract, capability gating, formatting, policy switch, notification, diagnostic and preferences tests');
 }

@@ -30,6 +30,7 @@ bool PpCoreClose(std::string &error);
 bool PpCoreListGroups(int32_t offset, int32_t limit, std::string &jsonOut, std::string &error);
 bool PpCoreSelectNode(const std::string &groupId, const std::string &nodeId, std::string &error);
 bool PpCoreProbe(const std::string &requestJson, std::string &jsonOut, std::string &error);
+bool PpCoreConnections(const std::string &requestJson, std::string &jsonOut, std::string &error);
 
 // Offline config validation (stateless) and runtime mode / network reset / local DNS controls (pp-box-4+).
 bool PpCoreCheckConfig(const std::string &config, const std::string &workDir, std::string &error);

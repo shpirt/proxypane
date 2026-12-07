@@ -8,13 +8,14 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ExtendBarMode, HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import bridge from 'libproxypane.so';
 import {
-  AppProxyMode, buildDiagnosticReport, ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor,
-  describeUserError, DnsStrategy, formatAppProxySummary, isControlEnabled, LogEntry, MAX_APP_BUNDLES, NodeGroup,
+  AppProxyMode, buildDiagnosticReport, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
+  ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, countConnections, describeUserError,
+  DnsStrategy, formatAppProxySummary, isConnectionActive, isControlEnabled, LogEntry, MAX_APP_BUNDLES, NodeGroup,
   NodeLayoutMode, NodeSortMode, NotificationPermission, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
-  projectVpnNotification, RoutingMode, sameAppProxyPolicy, ServiceSnapshot, SessionPolicy, SessionPreferencesStore, StopResult,
-  StructuredLatency, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState, UiSessionClientLike,
-  UiSessionCoordinator, UiSessionState, unavailableCoreDescriptor, validProbeUrl, VpnNotificationController,
-  VpnNotificationSpec, VpnNotificationState
+  projectVpnNotification, RoutingMode, sameAppProxyPolicy, ServiceSnapshot, SessionPolicy, SessionPreferencesStore,
+  StopResult, StructuredLatency, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState,
+  UiSessionClientLike, UiSessionCoordinator, UiSessionState, unavailableCoreDescriptor, validProbeUrl,
+  VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from '@proxypane/contract';
 import {
   analyzeProfileGroups, analyzeProfileRouting, buildCoreDescriptor, CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile,
@@ -62,12 +63,17 @@ import { DnsStrategySheet } from '../components/DnsStrategySheet';
 import { ProbeUrlSheet } from '../components/ProbeUrlSheet';
 import { ThemeModeSheet } from '../components/ThemeModeSheet';
 import { NotifySheet } from '../components/NotifySheet';
+import { ConnectionsPage } from '../components/ConnectionsPage';
+import { ConnectionDetailSheet } from '../components/ConnectionDetailSheet';
 
 const STATUS_TAG = 'PPStatus';
 const CONNECT_DEADLINE_MS = 10000;
 const LOG_PULL_LIMIT = 20;
 const MAX_DISPLAY_LOGS = 40;
 const AUTO_LOG_INTERVAL_MS = 2000;
+PersistentStorage.persistProp('connectionStateFilter', 'active');
+
+const CONNECTIONS_POLL_INTERVAL_MS = 1500;
 
 function loadCoreDescriptor(): CoreDescriptor {
   try {
@@ -213,6 +219,27 @@ struct Index {
   @State showNotifySheet: boolean = false;
   @State probeDraftUrl: string = '';
   @State probeSheetError: string = '';
+  @State connections: ConnectionRecord[] = [];
+  @State connectionsNowMs: number = 0;
+  @State connectionsLoading: boolean = false;
+  @State connectionsBusy: boolean = false;
+  @State connectionReadFailures: number = 0;
+  @StorageLink('connectionStateFilter') connectionsTab: ConnectionStateFilter = 'active';
+  @State connectionsSortMode: ConnectionSortMode = 'date';
+  @State connectionsSearchOpen: boolean = false;
+  @State connectionsSearchQuery: string = '';
+  @State connectionsPaused: boolean = false;
+  @State connectionsPageVisible: boolean = false;
+  @State showConnectionDetailSheet: boolean = false;
+  @State activeConnectionDetailId: string = '';
+  private connectionsGeneration: number = 0;
+  private connectionsForeground: boolean = true;
+  private connectionsLoadedEpoch: string | undefined = undefined;
+  private refreshAfterRead: boolean = false;
+  private readingConnectionCounts: boolean = false;
+  @State summaryCounts: ConnectionCounts | undefined = undefined;
+  private connectionReadKind: 'auto' | 'manual' | undefined = undefined;
+  private connectionsTimer: number = -1;
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
   private manager: ProfileManager | undefined = undefined;
@@ -255,10 +282,17 @@ struct Index {
     const info = `eventHub.foreground status=${this.connectionStatus} connected=${String(this.client.connected)} snap=${describe(this.snapshotView)}`;
     hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', info);
     this.recordLifecycle(info);
+    this.connectionsForeground = true;
+    this.startConnectionsTimer();
     this.notifications?.refreshPermission().catch(() => {});
     this.sessionCtrl?.syncOnForeground();
+    if (this.connectionsPageVisible && !this.connectionsPaused) {
+      this.startConnectionsTimer();
+    }
   };
   private readonly onAbilityBackground = (): void => {
+    this.connectionsForeground = false;
+    this.stopConnectionsTimer();
     this.sessionCtrl?.pauseForegroundSync();
   };
 
@@ -289,6 +323,20 @@ struct Index {
     this.txTotalText = s.txTotalText;
     this.rxRateText = s.rxRateText;
     this.txRateText = s.txRateText;
+    if (!this.isSessionConnected()) {
+      this.stopConnectionsTimer();
+      this.summaryCounts = undefined;
+      this.connections = [];
+      this.connectionReadFailures = 0;
+      this.connectionsLoading = false;
+      this.showConnectionDetailSheet = false;
+      this.activeConnectionDetailId = '';
+      this.connectionsLoadedEpoch = undefined;
+      this.refreshAfterRead = false;
+      this.connectionsGeneration++;
+    } else {
+      this.startConnectionsTimer();
+    }
   }
 
   private syncNodesState(s: UiNodesState): void {
@@ -599,6 +647,8 @@ struct Index {
     const info = `onPageShow status=${this.connectionStatus} connected=${String(this.client.connected)} snap=${describe(this.snapshotView)}`;
     hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', info);
     this.recordLifecycle(info);
+    this.connectionsForeground = true;
+    this.startConnectionsTimer();
     this.notifications?.refreshPermission().catch(() => {});
     this.sessionCtrl?.syncOnForeground();
     if (this.logsPageVisible) {
@@ -611,11 +661,15 @@ struct Index {
 
   onPageHide(): void {
     this.stopAutoLogTimer();
+    this.connectionsForeground = false;
+    this.stopConnectionsTimer();
     this.sessionCtrl?.pauseForegroundSync();
   }
 
   aboutToDisappear(): void {
+    this.connectionsForeground = false;
     this.stopAutoLogTimer();
+    this.stopConnectionsTimer();
     this.context?.eventHub.off('pp:foreground', this.onAbilityForeground);
     this.context?.eventHub.off('pp:background', this.onAbilityBackground);
     this.sessionCtrl?.dispose();
@@ -771,6 +825,189 @@ struct Index {
     if (this.autoLogTimer >= 0) {
       clearInterval(this.autoLogTimer);
       this.autoLogTimer = -1;
+    }
+  }
+
+  private connectionsFeatureEnabled(): boolean {
+    return isControlEnabled(this.coreDescriptor, 'connections');
+  }
+
+  private connectionsCounts(): ConnectionCounts {
+    return countConnections(this.connections);
+  }
+
+  private connectionsSettingsSummary(): string {
+    if (!this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
+      return '';
+    }
+    return this.summaryCounts ? `${this.summaryCounts.active} 条活跃` : '';
+  }
+
+  private activeDetailConnection(): ConnectionRecord | undefined {
+    if (this.activeConnectionDetailId.length === 0) {
+      return undefined;
+    }
+    for (let i = 0; i < this.connections.length; i++) {
+      if (this.connections[i].id === this.activeConnectionDetailId) {
+        return this.connections[i];
+      }
+    }
+    return undefined;
+  }
+
+  private startConnectionsTimer(): void {
+    if (this.connectionsTimer >= 0 || !this.connectionsForeground || (this.connectionsPageVisible && this.connectionsPaused)) {
+      return;
+    }
+    if (!this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
+      return;
+    }
+    this.pollVisibleConnections();
+    this.connectionsTimer = setInterval((): void => this.pollVisibleConnections(), CONNECTIONS_POLL_INTERVAL_MS);
+  }
+
+  private pollVisibleConnections(): void {
+    if (!this.connectionsForeground || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) return;
+    if (this.connectionsPageVisible) {
+      if (!this.connectionsPaused) this.refreshConnections('auto').catch(() => {});
+    } else if (this.currentTab === 0 || this.currentTab === 3) {
+      this.refreshConnectionCounts().catch(() => {});
+    }
+  }
+
+  private async refreshConnectionCounts(): Promise<void> {
+    if (this.readingConnectionCounts) return;
+    const epoch = this.client.currentEpoch;
+    const generation = this.connectionsGeneration;
+    this.readingConnectionCounts = true;
+    try {
+      const counts = await this.client.connectionCounts();
+      if (epoch === this.client.currentEpoch && generation === this.connectionsGeneration && !this.connectionsPageVisible) {
+        this.summaryCounts = counts;
+      }
+    } catch (error) {
+      if (epoch === this.client.currentEpoch && generation === this.connectionsGeneration && !this.connectionsPageVisible) {
+        this.summaryCounts = undefined;
+      }
+    } finally {
+      this.readingConnectionCounts = false;
+    }
+  }
+
+  private stopConnectionsTimer(): void {
+    if (this.connectionsTimer >= 0) {
+      clearInterval(this.connectionsTimer);
+      this.connectionsTimer = -1;
+    }
+  }
+
+  private async refreshConnections(kind: 'auto' | 'manual' = 'manual'): Promise<void> {
+    if (!this.connectionsPageVisible || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
+      return;
+    }
+    if (this.connectionsBusy) return;
+    if (this.connectionReadKind !== undefined) {
+      if (kind === 'manual') this.refreshAfterRead = true;
+      return;
+    }
+    const generation = this.connectionsGeneration;
+    const epoch = this.client.currentEpoch;
+    this.connectionReadKind = kind;
+    this.connectionsLoading = this.connectionsLoadedEpoch !== epoch && this.connectionReadFailures === 0;
+    try {
+      const records = await this.client.listConnections();
+      if (generation !== this.connectionsGeneration || epoch !== this.client.currentEpoch) return;
+      this.connectionsNowMs = Date.now();
+      this.connectionsLoadedEpoch = epoch;
+      this.connections = records;
+      this.summaryCounts = countConnections(records);
+      this.connectionReadFailures = 0;
+      if (this.showConnectionDetailSheet && !this.activeDetailConnection()) {
+        this.showConnectionDetailSheet = false;
+        this.activeConnectionDetailId = '';
+      }
+    } catch (error) {
+      if (generation === this.connectionsGeneration && epoch === this.client.currentEpoch) {
+        this.connectionReadFailures = Math.min(2, this.connectionReadFailures + 1);
+      }
+    } finally {
+      this.connectionReadKind = undefined;
+      this.connectionsLoading = false;
+      if (this.refreshAfterRead) {
+        this.refreshAfterRead = false;
+        await this.refreshConnections();
+      }
+    }
+  }
+
+  private async copyPlainText(label: string, value: string): Promise<void> {
+    const trimmed = value.trim();
+    if (trimmed.length === 0 || trimmed === '—') {
+      return;
+    }
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, trimmed);
+      await pasteboard.getSystemPasteboard().setData(data);
+      this.showToast(`已复制${label}`);
+    } catch (_error) {
+      this.showToast(`复制${label}失败`);
+    }
+  }
+
+  private confirmCloseAllConnections(): void {
+    const activeCount = this.connectionsCounts().active;
+    if (activeCount <= 0 || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
+      return;
+    }
+    this.getUIContext().showAlertDialog({
+      message: '断开全部活跃连接？',
+      primaryButton: { value: '取消', action: (): void => {} },
+      secondaryButton: {
+        value: '全部断开',
+        fontColor: ThemeColors.statusError,
+        action: (): void => {
+          this.closeAllConnections().catch(() => {});
+        }
+      }
+    });
+  }
+
+  private async closeSingleConnection(id: string): Promise<void> {
+    if (id.length === 0 || this.connectionsBusy || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
+      return;
+    }
+    await this.changeConnections({ action: 'close', id: id });
+  }
+
+  private async closeAllConnections(): Promise<void> {
+    if (this.connectionReadFailures > 0) {
+      this.showToast('请刷新列表后再断开全部连接');
+      return;
+    }
+    if (this.connectionsBusy || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
+      return;
+    }
+    await this.changeConnections({ action: 'close_all' });
+  }
+
+  private async clearClosedConnections(): Promise<void> {
+    if (this.connectionsBusy || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
+      return;
+    }
+    await this.changeConnections({ action: 'clear_closed' });
+  }
+
+  private async changeConnections(args: ConnectionArgs): Promise<void> {
+    this.connectionsBusy = true;
+    this.connectionsGeneration++;
+    try {
+      await this.client.changeConnections(args);
+    } catch (error) {
+      const ended = args.action === 'close' && (error as Error)?.message === 'connection_not_found';
+      this.showToast(ended ? '这条连接已结束' : '操作未完成，请重试');
+    } finally {
+      this.connectionsBusy = false;
+      await this.refreshConnections();
     }
   }
 
@@ -1398,6 +1635,189 @@ struct Index {
   }
 
   @Builder
+  private buildConnectionDetailSheet() {
+    ConnectionDetailSheet({
+      connection: this.activeDetailConnection(),
+      nowMs: this.connectionsNowMs,
+      busy: this.connectionsBusy,
+      onCopy: (label: string, value: string): void => {
+        this.copyPlainText(label, value).catch(() => {});
+      },
+      onCloseConnection: (id: string): void => {
+        this.closeSingleConnection(id).catch(() => {});
+      }
+    })
+  }
+
+  @Builder
+  private buildConnectionsMoreMenu() {
+    Menu() {
+      MenuItemGroup({ header: '排序方式' }) {
+        MenuItem({
+          content: '最新建立',
+          symbolEndIcon: this.connectionsSortMode === 'date' ?
+            new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([ThemeColors.accentText]) : undefined
+        })
+          .id('conn-sort-date')
+          .onClick((): void => {
+            this.connectionsSortMode = 'date';
+          })
+
+        MenuItem({
+          content: '实时速率',
+          symbolEndIcon: this.connectionsSortMode === 'rate' ?
+            new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([ThemeColors.accentText]) : undefined
+        })
+          .id('conn-sort-rate')
+          .onClick((): void => {
+            this.connectionsSortMode = 'rate';
+          })
+
+        MenuItem({
+          content: '总流量',
+          symbolEndIcon: this.connectionsSortMode === 'total' ?
+            new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([ThemeColors.accentText]) : undefined
+        })
+          .id('conn-sort-total')
+          .onClick((): void => {
+            this.connectionsSortMode = 'total';
+          })
+      }
+
+      MenuItemGroup() {
+        if (this.connectionsTab === 'active' || this.connectionsTab === 'all') {
+          MenuItem({ content: '断开全部连接' })
+            .id('conn-menu-close-all')
+            .contentFontColor(this.connectionsCounts().active > 0 ? ThemeColors.statusError : ThemeColors.textMuted)
+            .enabled(this.connectionsCounts().active > 0 && !this.connectionsBusy && this.connectionReadFailures === 0)
+            .onClick((): void => {
+              this.confirmCloseAllConnections();
+            })
+        }
+        if (this.connectionsTab === 'closed' || this.connectionsTab === 'all') {
+          MenuItem({ content: '清空已关闭记录' })
+            .id('conn-menu-clear-closed')
+            .contentFontColor(this.connectionsCounts().closed > 0 ? ThemeColors.statusError : ThemeColors.textMuted)
+            .enabled(this.connectionsCounts().closed > 0 && !this.connectionsBusy)
+            .onClick((): void => {
+              this.clearClosedConnections().catch(() => {});
+            })
+        }
+      }
+    }
+  }
+
+  @Builder
+  private buildConnectionsNavMenus() {
+    Row({ space: 2 }) {
+      Row() {
+        Row() {
+          SymbolGlyph($r('sys.symbol.magnifyingglass'))
+            .fontSize(18)
+            .fontColor([
+              !this.isSessionConnected() || !this.connectionsFeatureEnabled() ? ThemeColors.textMuted :
+                (this.connectionsSearchOpen ?
+                  ThemeColors.accentText : ThemeColors.textPrimary)
+            ])
+            .animation(ThemeMotion.colorFast())
+        }
+        .width(36)
+        .height(36)
+        .borderRadius(999)
+        .backgroundColor(ThemeColors.circleBtnBg)
+        .justifyContent(FlexAlign.Center)
+      }
+      .id('conn-search-toggle-btn')
+      .width(44)
+      .height(44)
+      .justifyContent(FlexAlign.Center)
+      .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
+      .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
+      .accessibilityText('搜索连接')
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
+      .onClick((): void => {
+        this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
+          this.connectionsSearchOpen = !this.connectionsSearchOpen;
+          if (!this.connectionsSearchOpen) {
+            this.connectionsSearchQuery = '';
+          }
+        });
+      })
+
+      Row() {
+        Row() {
+          SymbolGlyph(this.connectionsPaused ? $r('sys.symbol.play') : $r('sys.symbol.pause'))
+            .fontSize(16)
+            .fontColor([
+              !this.isSessionConnected() || !this.connectionsFeatureEnabled() ? ThemeColors.textMuted :
+                (this.connectionsPaused ? ThemeColors.statusWarn : ThemeColors.textPrimary)
+            ])
+            .animation(ThemeMotion.colorFast())
+        }
+        .width(36)
+        .height(36)
+        .borderRadius(999)
+        .backgroundColor(ThemeColors.circleBtnBg)
+        .justifyContent(FlexAlign.Center)
+      }
+      .id('conn-pause-toggle-btn')
+      .width(44)
+      .height(44)
+      .justifyContent(FlexAlign.Center)
+      .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
+      .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
+      .accessibilityText(this.connectionsPaused ? '恢复刷新' : '暂停刷新')
+      .onClick((): void => {
+        this.connectionsPaused = !this.connectionsPaused;
+        if (this.connectionsPaused) {
+          if (this.connectionReadKind === 'auto') {
+            this.connectionsGeneration++;
+            this.connectionsLoading = false;
+          }
+          this.stopConnectionsTimer();
+          this.showToast('已暂停刷新');
+        } else {
+          this.startConnectionsTimer();
+          this.showToast('已恢复实时刷新');
+        }
+      })
+
+      Row() {
+        Row() {
+          SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
+            .fontSize(17)
+            .fontColor([
+              !this.isSessionConnected() || !this.connectionsFeatureEnabled() ? ThemeColors.textMuted :
+                (this.connectionsSortMode !== 'date' ? ThemeColors.accentText : ThemeColors.textPrimary)
+            ])
+            .animation(ThemeMotion.colorFast())
+        }
+        .width(36)
+        .height(36)
+        .borderRadius(999)
+        .backgroundColor(ThemeColors.circleBtnBg)
+        .justifyContent(FlexAlign.Center)
+      }
+      .id('conn-more-menu-btn')
+      .width(44)
+      .height(44)
+      .justifyContent(FlexAlign.Center)
+      .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
+      .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
+      .accessibilityText('更多操作')
+      .bindMenu(
+        this.isSessionConnected() && this.connectionsFeatureEnabled() ?
+          this.buildConnectionsMoreMenu() : undefined
+      )
+    }
+    .height('100%')
+    .alignItems(VerticalAlign.Center)
+    .padding({ right: 8 })
+  }
+
+  @Builder
   private buildManualBundleSheet() {
     ManualBundleSheet({
       draftText: this.manualBundleDraft,
@@ -1536,6 +1956,68 @@ struct Index {
       }
       .title('选择常见应用')
       .backgroundColor(ThemeColors.bgCanvas)
+    } else if (name === 'connections') {
+      NavDestination() {
+        ConnectionsPage({
+          widthBp: this.currentWidthBp(),
+          isConnected: this.isSessionConnected(),
+          connectionsEnabled: this.connectionsFeatureEnabled(),
+          connections: this.connections,
+          nowMs: this.connectionsNowMs,
+          loading: this.connectionsLoading,
+          refreshFailed: this.connectionReadFailures > 0 && (this.connectionReadFailures >= 2 ||
+            this.connectionsLoadedEpoch !== this.client.currentEpoch || this.connectionsPaused),
+          hasSnapshot: this.connectionsLoadedEpoch === this.client.currentEpoch,
+          busy: this.connectionsBusy,
+          tab: this.connectionsTab,
+          sortMode: this.connectionsSortMode,
+          searchOpen: this.connectionsSearchOpen,
+          searchQuery: this.connectionsSearchQuery,
+          onChangeTab: (tab: ConnectionStateFilter): void => {
+            this.connectionsTab = tab;
+          },
+          onSearchQueryChange: (q: string): void => {
+            this.connectionsSearchQuery = q;
+          },
+          onClearSearch: (): void => {
+            this.connectionsSearchQuery = '';
+            this.connectionsSearchOpen = false;
+          },
+          onReload: (): void => {
+            this.refreshConnections().catch(() => {});
+          },
+          onOpenDetail: (id: string): void => {
+            this.activeConnectionDetailId = id;
+            this.connectionsNowMs = Date.now();
+            this.showConnectionDetailSheet = true;
+          },
+          onCloseConnection: (id: string): void => {
+            this.closeSingleConnection(id).catch(() => {});
+          },
+          onReturnHome: (): void => {
+            this.navPathStack.pop();
+            this.switchTab(0);
+          }
+        })
+      }
+      .title('连接')
+      .menus(this.buildConnectionsNavMenus())
+      .backgroundColor(ThemeColors.bgCanvas)
+      .onShown((): void => {
+        this.connectionsPageVisible = true;
+        if (this.connectionsTimer >= 0) this.pollVisibleConnections();
+        this.connectionsNowMs = Date.now();
+        this.startConnectionsTimer();
+      })
+      .onHidden((): void => {
+        this.connectionsPageVisible = false;
+        this.startConnectionsTimer();
+      })
+      .onBackPressed((): boolean => {
+        this.connectionsPageVisible = false;
+        this.startConnectionsTimer();
+        return false;
+      })
     }
   }
 
@@ -1576,6 +2058,14 @@ struct Index {
             canStart: this.canStartUi(),
             canCancel: this.canCancelUi(),
             canStop: this.canStopUi(),
+            connectionsEnabled: this.connectionsFeatureEnabled() && this.summaryCounts !== undefined,
+            activeConnectionsCount: this.summaryCounts?.active ?? 0,
+            closedConnectionsCount: this.summaryCounts?.closed ?? 0,
+            appProxyMode: this.appProxyMode,
+            appProxyBundlesCount: this.appProxyBundles.length,
+            appProxyBusy: this.appProxyReconnecting || this.appProxyApplying ||
+              this.switchingPolicy || this.connectBusy || this.stopBusy,
+            appProxyReconnecting: this.appProxyReconnecting,
             onConnect: (): void => {
               this.sessionCtrl?.runConnect();
             },
@@ -1610,6 +2100,12 @@ struct Index {
               this.sessionCtrl?.applyPolicyChange(
                 this.buildPolicyWithOverrides(mode, this.dnsStrategy, this.globalOutbound)
               ).catch(() => {});
+            },
+            onOpenConnections: (): void => {
+              this.openSubPage('connections');
+            },
+            onOpenAppProxy: (): void => {
+              this.openSubPage('app_proxy');
             }
           })
         }
@@ -1714,6 +2210,7 @@ struct Index {
             versionName: this.self?.versionName ?? '',
             dnsPolicyEnabled: isControlEnabled(this.coreDescriptor, 'dnsPolicy'),
             probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
+            connectionsSummary: this.connectionsSettingsSummary(),
             onOpenDnsSheet: (): void => {
               this.showDnsSheet = true;
             },
@@ -1727,11 +2224,16 @@ struct Index {
               this.probeSheetError = '';
               this.showProbeUrlSheet = true;
             },
+            onOpenConnections: (): void => {
+              this.openSubPage('connections');
+            },
             onOpenThemeSheet: (): void => {
               this.showThemeSheet = true;
             },
             onOpenNotifySheet: (): void => {
-              this.notifications?.refreshPermission().catch(() => {});
+              this.connectionsForeground = true;
+    this.startConnectionsTimer();
+    this.notifications?.refreshPermission().catch(() => {});
               this.showNotifySheet = true;
             },
             onOpenLogs: (): void => {
@@ -1912,6 +2414,21 @@ struct Index {
             this.manualSheetGen += 1;
             this.manualBundleDraft = '';
             this.manualBundleError = '';
+          }
+        })
+
+      Column()
+        .height(0)
+        .bindSheet($$this.showConnectionDetailSheet, this.buildConnectionDetailSheet(), {
+          title: { title: '连接详情' },
+          height: SheetSize.FIT_CONTENT,
+          preferType: this.sheetPreferType(),
+          detents: [SheetSize.FIT_CONTENT],
+          dragBar: true,
+          showClose: true,
+          backgroundColor: ThemeColors.bgCanvas,
+          onDisappear: (): void => {
+            this.activeConnectionDetailId = '';
           }
         })
       }
