@@ -1682,20 +1682,18 @@ struct Index {
       Row() {
         Row() {
           SymbolGlyph($r('sys.symbol.magnifyingglass'))
-            .fontSize(17)
+            .fontSize(18)
             .fontColor([
               !this.isSessionConnected() || !this.connectionsFeatureEnabled() ? ThemeColors.textMuted :
-                (this.connectionsSearchOpen || this.connectionsSearchQuery.length > 0 ?
+                (this.connectionsSearchOpen ?
                   ThemeColors.accentText : ThemeColors.textPrimary)
             ])
+            .animation(ThemeMotion.colorFast())
         }
         .width(36)
         .height(36)
         .borderRadius(999)
-        .backgroundColor(
-          this.connectionsSearchOpen || this.connectionsSearchQuery.length > 0 ?
-            ThemeColors.tileSelectedBg : ThemeColors.circleBtnBg
-        )
+        .backgroundColor(ThemeColors.circleBtnBg)
         .justifyContent(FlexAlign.Center)
       }
       .id('conn-search-toggle-btn')
@@ -1705,8 +1703,9 @@ struct Index {
       .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
       .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
       .accessibilityText('搜索连接')
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
       .onClick((): void => {
-        this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
+        this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
           this.connectionsSearchOpen = !this.connectionsSearchOpen;
           if (!this.connectionsSearchOpen) {
             this.connectionsSearchQuery = '';
