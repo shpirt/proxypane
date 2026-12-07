@@ -2,7 +2,7 @@
 
 面向 HarmonyOS 7.0（API 26+ / `arm64-v8a`）的原生 `sing-box` 代理客户端，基于 ArkTS 声明式 UI 构建，适配手机与平板双端布局。
 
-架构上采用「编译时固定单一内核 + 统一抽象接口」的隔离方案：现阶段聚焦完整交付 `sing-box`（`v1.14.7`，`pp-box-5` ABI），Clash 家族（如 `mihomo`、`clash-rs`）作为后续可选扩展（见 [ADR 0006](docs/decisions/0006-baseline-and-m1-scope.md)、[ADR 0010](docs/decisions/0010-sing-box-first-and-optional-clash.md)、[ADR 0003](docs/decisions/0003-clash-family-compatibility.md)）。
+架构上采用「编译时固定单一内核 + 统一抽象接口」的隔离方案：现阶段聚焦完整交付 `sing-box`（[当前版本与 ABI](config/cores.json)），Clash 家族（如 `mihomo`、`clash-rs`）作为后续可选扩展（见 [ADR 0006](docs/decisions/0006-baseline-and-m1-scope.md)、[ADR 0010](docs/decisions/0010-sing-box-first-and-optional-clash.md)、[ADR 0003](docs/decisions/0003-clash-family-compatibility.md)）。
 
 > [!NOTE]
 > ProxyPane 仅提供客户端本身，**不内置任何节点、服务器或订阅服务**；本项目为独立开源实现，与 `SagerNet/sing-box` 上游无官方隶属或背书关系。在公开 Issue、PR 或日志中请勿贴出订阅链接、真实节点信息或个人路径。

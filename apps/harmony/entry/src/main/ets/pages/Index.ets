@@ -8,7 +8,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ExtendBarMode, HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import bridge from 'libproxypane.so';
 import {
-  AppProxyMode, buildDiagnosticReport, ConnectionCounts, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
+  AppProxyMode, buildDiagnosticReport, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
   ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, countConnections, describeUserError,
   DnsStrategy, formatAppProxySummary, isConnectionActive, isControlEnabled, LogEntry, MAX_APP_BUNDLES, NodeGroup,
   NodeLayoutMode, NodeSortMode, NotificationPermission, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
@@ -71,6 +71,8 @@ const CONNECT_DEADLINE_MS = 10000;
 const LOG_PULL_LIMIT = 20;
 const MAX_DISPLAY_LOGS = 40;
 const AUTO_LOG_INTERVAL_MS = 2000;
+PersistentStorage.persistProp('connectionStateFilter', 'active');
+
 const CONNECTIONS_POLL_INTERVAL_MS = 1500;
 
 function loadCoreDescriptor(): CoreDescriptor {
@@ -222,7 +224,7 @@ struct Index {
   @State connectionsLoading: boolean = false;
   @State connectionsBusy: boolean = false;
   @State connectionsError: string = '';
-  @State connectionsTab: ConnectionStateFilter = 'active';
+  @StorageLink('connectionStateFilter') connectionsTab: ConnectionStateFilter = 'active';
   @State connectionsSortMode: ConnectionSortMode = 'date';
   @State connectionsSearchOpen: boolean = false;
   @State connectionsSearchQuery: string = '';
@@ -230,6 +232,11 @@ struct Index {
   @State connectionsPageVisible: boolean = false;
   @State showConnectionDetailSheet: boolean = false;
   @State activeConnectionDetailId: string = '';
+  private connectionsGeneration: number = 0;
+  private connectionsForeground: boolean = true;
+  private connectionsLoadedEpoch: string | undefined = undefined;
+  private refreshAfterRead: boolean = false;
+  private readingConnections: boolean = false;
   private connectionsTimer: number = -1;
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
@@ -273,6 +280,8 @@ struct Index {
     const info = `eventHub.foreground status=${this.connectionStatus} connected=${String(this.client.connected)} snap=${describe(this.snapshotView)}`;
     hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', info);
     this.recordLifecycle(info);
+    this.connectionsForeground = true;
+    this.startConnectionsTimer();
     this.notifications?.refreshPermission().catch(() => {});
     this.sessionCtrl?.syncOnForeground();
     if (this.connectionsPageVisible && !this.connectionsPaused) {
@@ -280,6 +289,7 @@ struct Index {
     }
   };
   private readonly onAbilityBackground = (): void => {
+    this.connectionsForeground = false;
     this.stopConnectionsTimer();
     this.sessionCtrl?.pauseForegroundSync();
   };
@@ -318,6 +328,11 @@ struct Index {
       this.connectionsLoading = false;
       this.showConnectionDetailSheet = false;
       this.activeConnectionDetailId = '';
+      this.connectionsLoadedEpoch = undefined;
+      this.refreshAfterRead = false;
+      this.connectionsGeneration++;
+    } else {
+      this.startConnectionsTimer();
     }
   }
 
@@ -629,6 +644,8 @@ struct Index {
     const info = `onPageShow status=${this.connectionStatus} connected=${String(this.client.connected)} snap=${describe(this.snapshotView)}`;
     hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', info);
     this.recordLifecycle(info);
+    this.connectionsForeground = true;
+    this.startConnectionsTimer();
     this.notifications?.refreshPermission().catch(() => {});
     this.sessionCtrl?.syncOnForeground();
     if (this.logsPageVisible) {
@@ -641,11 +658,13 @@ struct Index {
 
   onPageHide(): void {
     this.stopAutoLogTimer();
+    this.connectionsForeground = false;
     this.stopConnectionsTimer();
     this.sessionCtrl?.pauseForegroundSync();
   }
 
   aboutToDisappear(): void {
+    this.connectionsForeground = false;
     this.stopAutoLogTimer();
     this.stopConnectionsTimer();
     this.context?.eventHub.off('pp:foreground', this.onAbilityForeground);
@@ -834,7 +853,7 @@ struct Index {
   }
 
   private startConnectionsTimer(): void {
-    if (this.connectionsTimer >= 0 || !this.connectionsPageVisible || this.connectionsPaused) {
+    if (this.connectionsTimer >= 0 || !this.connectionsForeground || (this.connectionsPageVisible && this.connectionsPaused)) {
       return;
     }
     if (!this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
@@ -842,7 +861,7 @@ struct Index {
     }
     this.refreshConnections().catch(() => {});
     this.connectionsTimer = setInterval((): void => {
-      if (this.connectionsPageVisible && !this.connectionsPaused &&
+      if ((this.connectionsPageVisible ? !this.connectionsPaused : this.currentTab === 0) &&
         this.isSessionConnected() && this.connectionsFeatureEnabled()) {
         this.refreshConnections().catch(() => {});
       }
@@ -861,7 +880,33 @@ struct Index {
     if (!this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
       return;
     }
-    // Stage 2 will query ControlSessionClient connections RPC once pp-box-6 lands.
+    if (this.readingConnections || this.connectionsBusy) return;
+    const generation = this.connectionsGeneration;
+    const epoch = this.client.currentEpoch;
+    this.readingConnections = true;
+    this.connectionsLoading = this.connectionsLoadedEpoch !== epoch && this.connectionsError.length === 0;
+    try {
+      const records = await this.client.listConnections();
+      if (generation !== this.connectionsGeneration || epoch !== this.client.currentEpoch) return;
+      this.connectionsLoadedEpoch = epoch;
+      this.connections = records;
+      this.connectionsError = '';
+      if (this.showConnectionDetailSheet && !this.activeDetailConnection()) {
+        this.showConnectionDetailSheet = false;
+        this.activeConnectionDetailId = '';
+      }
+    } catch (error) {
+      if (generation === this.connectionsGeneration && epoch === this.client.currentEpoch) {
+        this.connectionsError = '连接列表读取失败，请重试';
+      }
+    } finally {
+      this.readingConnections = false;
+      this.connectionsLoading = false;
+      if (this.refreshAfterRead) {
+        this.refreshAfterRead = false;
+        await this.refreshConnections();
+      }
+    }
   }
 
   private async copyPlainText(label: string, value: string): Promise<void> {
@@ -901,21 +946,38 @@ struct Index {
     if (id.length === 0 || this.connectionsBusy || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
       return;
     }
-    // Stage 2 will invoke ControlSessionClient closeConnection(id) once pp-box-6 lands.
+    await this.changeConnections({ action: 'close', id: id });
   }
 
   private async closeAllConnections(): Promise<void> {
     if (this.connectionsBusy || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
       return;
     }
-    // Stage 2 will invoke ControlSessionClient closeAllConnections() once pp-box-6 lands.
+    await this.changeConnections({ action: 'close_all' });
   }
 
   private async clearClosedConnections(): Promise<void> {
     if (this.connectionsBusy || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
       return;
     }
-    // Stage 2 will invoke ControlSessionClient clearClosedConnections() once pp-box-6 lands.
+    await this.changeConnections({ action: 'clear_closed' });
+  }
+
+  private async changeConnections(args: ConnectionArgs): Promise<void> {
+    this.connectionsBusy = true;
+    this.connectionsGeneration++;
+    try {
+      await this.client.changeConnections(args);
+    } catch (error) {
+      this.showToast('连接操作失败，请刷新后重试');
+    } finally {
+      this.connectionsBusy = false;
+      if (this.readingConnections) {
+        this.refreshAfterRead = true;
+      } else {
+        await this.refreshConnections();
+      }
+    }
   }
 
   private switchTab(index: number): void {
@@ -1914,11 +1976,11 @@ struct Index {
       })
       .onHidden((): void => {
         this.connectionsPageVisible = false;
-        this.stopConnectionsTimer();
+        this.startConnectionsTimer();
       })
       .onBackPressed((): boolean => {
         this.connectionsPageVisible = false;
-        this.stopConnectionsTimer();
+        this.startConnectionsTimer();
         return false;
       })
     }
@@ -2134,7 +2196,9 @@ struct Index {
               this.showThemeSheet = true;
             },
             onOpenNotifySheet: (): void => {
-              this.notifications?.refreshPermission().catch(() => {});
+              this.connectionsForeground = true;
+    this.startConnectionsTimer();
+    this.notifications?.refreshPermission().catch(() => {});
               this.showNotifySheet = true;
             },
             onOpenLogs: (): void => {
@@ -2322,6 +2386,7 @@ struct Index {
         .height(0)
         .bindSheet($$this.showConnectionDetailSheet, this.buildConnectionDetailSheet(), {
           title: { title: '连接详情' },
+          height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,

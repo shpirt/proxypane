@@ -1,5 +1,5 @@
 import {
-  CONTROL_PROTOCOL, ControlEvent, ControlRequest, ControlResponse, diagnosticCode, GroupsArgs, GroupsPage,
+  ConnectionArgs, ConnectionPage, CONTROL_PROTOCOL, ControlEvent, ControlRequest, ControlResponse, diagnosticCode, GroupsArgs, GroupsPage,
   idleSession, LogPage, MAX_RESPONSE_BYTES, ModeState, parseRequest, ProbeArgs, ProbePage, SelectNodeArgs,
   ServicePhase, ServiceSnapshot, SessionPolicy, SetModeArgs, SubscribeArgs, TrafficSnapshot, utf8Length
 } from '@proxypane/contract';
@@ -54,6 +54,7 @@ export interface LogSource {
 export interface RuntimeNodeControl {
   listGroups(offset: number, limit: number): Promise<GroupsPage>;
   selectNode(groupId: string, nodeId: string): Promise<void>;
+  connections(args: ConnectionArgs): Promise<ConnectionPage | undefined>;
   probe(args: ProbeArgs): Promise<ProbePage>;
 }
 
@@ -309,6 +310,9 @@ export class ExtensionHost {
     } else if (request.m === 'select' && request.select !== undefined) {
       const select = request.select;
       this.trackAsync(client, request.id, () => this.handleSelectNode(client, request.id, select));
+    } else if (request.m === 'connections' && request.connections !== undefined) {
+      const args = request.connections;
+      this.trackAsync(client, request.id, () => this.handleConnections(client, request.id, args));
     } else if (request.m === 'probe' && request.probe !== undefined) {
       const probe = request.probe;
       this.trackAsync(client, request.id, () => this.handleProbe(client, request.id, probe));
@@ -385,6 +389,22 @@ export class ExtensionHost {
       return undefined;
     }
     return this.ports.nodes;
+  }
+
+  private async handleConnections(client: number, id: number, args: ConnectionArgs): Promise<void> {
+    const nodes = this.checkNodeControlReady(client, id);
+    if (!nodes) return;
+    if (this.reloading) {
+      this.send(client, this.reply(id, false, 'busy'));
+      return;
+    }
+    try {
+      const response = this.reply(id, true);
+      response.connections = await nodes.connections(args);
+      this.send(client, response);
+    } catch (error) {
+      this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'core_error')));
+    }
   }
 
   private async handleGroups(client: number, id: number, args: GroupsArgs): Promise<void> {

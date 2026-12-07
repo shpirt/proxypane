@@ -258,7 +258,8 @@ export function presentConnectionRow(record: ConnectionRecord, nowMs: number): C
       if (downRate === 0n) {
         rightTopText = `↑ ${formatCompactBytes(upRate.toString())}/s`;
       } else {
-        rightTopText = `${formatCompactBytes(rateSum.toString())}/s`;
+        rightTopText = upRate === 0n ? `↓ ${formatCompactBytes(downRate.toString())}/s` :
+          `↑ ${formatCompactBytes(upRate.toString())}/s · ↓ ${formatCompactBytes(downRate.toString())}/s`;
       }
       rightTopMuted = false;
     }
@@ -266,7 +267,7 @@ export function presentConnectionRow(record: ConnectionRecord, nowMs: number): C
     metaTail = formatConnectionDuration(elapsedMs);
   } else {
     const closedAt = record.closedAtMs !== null ? record.closedAtMs : 0;
-    rightTopText = formatClockTime(closedAt, false);
+    rightTopText = formatClockTime(record.createdAtMs, true);
     rightTopMuted = true;
     const durMs = closedAt > record.createdAtMs ? closedAt - record.createdAtMs : 0;
     metaTail = formatConnectionDuration(durMs);
@@ -274,7 +275,7 @@ export function presentConnectionRow(record: ConnectionRecord, nowMs: number): C
 
   const net = record.network.trim();
   const protocolLabel = (net.length > 0 ? net : 'tcp').toUpperCase();
-  const outbound = record.outbound.trim();
+  const outbound = (record.chain[0] || record.outbound).trim();
   const outboundLabel = outbound.length > 0 ? outbound : '—';
   const isRejected = record.outboundType === 'block' || record.outboundType === 'reject';
   const totalsText = `↑ ${formatCompactBytes(record.uploadBytes)} · ↓ ${formatCompactBytes(record.downloadBytes)}`;

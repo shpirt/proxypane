@@ -365,6 +365,9 @@ const char *MapCoreErrorCode(const std::string &error)
     if (error.find("mode_unavailable") != std::string::npos) return "mode_unavailable";
     if (error.find("mode_not_found") != std::string::npos) return "mode_not_found";
     if (error.find("cancelled") != std::string::npos) return "cancelled";
+    if (error == "invalid_cursor") return "invalid_cursor";
+    if (error == "connection_not_found") return "connection_not_found";
+    if (error == "unsupported") return "unsupported";
     return "core_error";
 }
 } // namespace
@@ -377,6 +380,18 @@ SessionOwner::JsonResult SessionOwner::ListGroups(int32_t offset, int32_t limit)
     }
     std::string out, error;
     if (!PpCoreListGroups(offset, limit, out, error)) {
+        return {false, MapCoreErrorCode(error), ""};
+    }
+    return {true, "", std::move(out)};
+}
+SessionOwner::JsonResult SessionOwner::Connections(const std::string &requestJson)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (phase_ != Phase::Running || cancelled_) return {false, "not_running", ""};
+    }
+    std::string out, error;
+    if (!PpCoreConnections(requestJson, out, error)) {
         return {false, MapCoreErrorCode(error), ""};
     }
     return {true, "", std::move(out)};

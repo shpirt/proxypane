@@ -42,6 +42,9 @@ export class BridgeSession implements NativeSessionBinding, NativeLogBinding, Na
   sessionProbe(requestJson: string): Promise<string> {
     return bridge.sessionProbe(requestJson);
   }
+  sessionConnections(requestJson: string): Promise<string> {
+    return bridge.sessionConnections(requestJson);
+  }
 
   sessionGetMode(): Promise<string> {
     return bridge.sessionGetMode();

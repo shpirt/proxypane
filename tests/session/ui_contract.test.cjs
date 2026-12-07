@@ -96,7 +96,7 @@ async function main() {
       version: 1,
       coreId: 'sing-box',
       familyId: 'sing-box',
-      abi: 'pp-box-5',
+      abi: 'pp-box-6',
       linked: true
     });
     const desc = vpn.buildCoreDescriptor(raw);
@@ -108,12 +108,7 @@ async function main() {
     assert.equal(desc.linked, true);
     assert.equal(desc.capabilities.length, contract.ALL_CAPABILITY_KEYS.length);
     for (const key of contract.ALL_CAPABILITY_KEYS) {
-      if (key === 'connections') {
-        assert.equal(contract.capabilityOf(desc, key).support, 'unsupported');
-        assert.equal(contract.isControlEnabled(desc, key), false);
-      } else {
-        assert.equal(contract.isControlEnabled(desc, key), true, key);
-      }
+      assert.equal(contract.isControlEnabled(desc, key), true, key);
     }
     assert.equal(contract.capabilityOf(desc, 'ipv6').support, 'supported');
     assert.equal(contract.capabilityOf(desc, 'networkChange').support, 'supported');
@@ -143,7 +138,7 @@ async function main() {
     coreId: 'sing-box',
     coreVersion: '1',
     coreRevision: 'abc',
-    bridgeAbiVersion: 'pp-box-5',
+    bridgeAbiVersion: 'pp-box-6',
     configDialect: 'sing-box-json',
     linked: false,
     capabilities: [{ key: 'traffic', support: 'supported', reason: 'ok' }]
@@ -397,7 +392,7 @@ async function main() {
   // 9. DiagnosticReport sanitization & bounds
   {
     const desc = vpn.buildCoreDescriptor(JSON.stringify({
-      version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-5', linked: true
+      version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-6', linked: true
     }));
     const manyLogs = [];
     for (let i = 1; i <= 55; i++) {
@@ -422,7 +417,7 @@ async function main() {
     assert.ok(report.includes('ProxyPane 脱敏诊断报告'));
     assert.ok(report.includes('应用版本: 1.0.0'));
     assert.ok(report.includes('配置概况: count=2 selected=yes'));
-    assert.ok(report.includes('能力统计: supported=12 unverified=0 unsupported=1'));
+    assert.ok(report.includes('能力统计: supported=13 unverified=0 unsupported=0'));
     assert.ok(!report.includes('user:pass') && !report.includes('token=xyz') && !report.includes('#frag')); // rejects: diagnostic report leaks URL query or credentials
     assert.ok(!report.includes('s3cr3t') && !report.includes('abc123')); // rejects: diagnostic report leaks key-value secrets
     assert.ok(!report.includes('line-1\n') && !report.includes('#15 [info]') && report.includes('#55 [info]'));
@@ -1043,8 +1038,24 @@ async function main() {
   assert.equal(contract.formatTransportLabel(connIpv6Same), 'TCP · IPv6 · TLS');
   assert.equal(contract.formatInboundLabel(connActiveDown), 'tun/tun-in');
 
+  const cursor = '00000000-0000-4000-8000-000000000001';
+  const frame = args => JSON.stringify({ v: 2, id: 1, epoch: cursor, m: 'connections', connections: args });
+  for (const args of [{ action: 'list' }, { action: 'list', cursor, page: 1 }, { action: 'close', id: cursor },
+    { action: 'clear_closed' }, { action: 'close_all' }]) {
+    assert.deepEqual(contract.parseRequest(frame(args)).connections, args);
+  }
+  for (const args of [{ action: 'close' }, { action: 'close_all', id: cursor }, { action: 'list', page: 1 }]) {
+    assert.throws(() => contract.parseRequest(frame(args)), /invalid_request/);
+  }
+  const record = { ...connActiveDown, id: cursor };
+  const page = { records: [record], cursor, next: -1 };
+  assert.deepEqual(contract.parseConnectionPageJson(JSON.stringify(page)), page);
+  assert.throws(() => contract.parseConnectionPageJson(JSON.stringify({
+    ...page, records: [{ ...record, downloadBytes: '18446744073709551616' }]
+  })), /invalid_connection_page/);
+
   const pDown = contract.presentConnectionRow(connActiveDown, sampleEpoch + 65000);
-  assert.equal(pDown.rightTopText, '147 KB/s');
+  assert.equal(pDown.rightTopText, '↑ 18.0 KB/s · ↓ 129 KB/s');
   assert.equal(pDown.rightTopMuted, false);
   assert.equal(pDown.metaTail, '1m 5s');
   assert.equal(pDown.isRejected, false);
@@ -1059,7 +1070,7 @@ async function main() {
   assert.equal(pIdle.totalsText, '↑ 1.0 KB · ↓ 2.0 KB');
 
   const pClosed = contract.presentConnectionRow(connClosedIpSame, sampleEpoch + 99000);
-  assert.equal(pClosed.rightTopText, '09:05');
+  assert.equal(pClosed.rightTopText, '09:04:57');
   assert.equal(pClosed.rightTopMuted, true);
   assert.equal(pClosed.metaTail, '27s');
   assert.equal(pClosed.isRejected, true);

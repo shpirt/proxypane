@@ -53,6 +53,8 @@ struct ConnectionRowCard {
   build() {
     Column({ space: 5 }) {
       Row({ space: 10 }) {
+        Circle({ width: 7, height: 7 })
+          .fill(isConnectionActive(this.record) ? ThemeColors.statusOk : ThemeColors.textMuted)
         Text(this.presentation().title)
           .fontSize(15)
           .fontWeight(FontWeight.Medium)

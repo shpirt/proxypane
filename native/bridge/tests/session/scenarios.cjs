@@ -277,7 +277,7 @@ const scenarios = {
 
   async 'runtime-groups-select-probe'() {
     const info = JSON.parse(bridge.coreInfo());
-    assert.equal(info.abi, 'pp-box-5');
+    assert.equal(info.abi, 'pp-box-6');
     // Offline checkConfig works before start and never latches the process on failure.
     await bridge.checkConfig('{"ok":true}', WORK_DIR);
     await assert.rejects(bridge.checkConfig('{"__fake_bad_config__":true}', WORK_DIR), refused('invalid_config'));
@@ -289,6 +289,7 @@ const scenarios = {
     // Before start: runtime controls fail with not_running without latching the process.
     await assert.rejects(bridge.sessionGroups(0, 16), refused('not_running'));
     await assert.rejects(bridge.sessionSelectNode('proxy', 'direct-b'), refused('not_running'));
+    await assert.rejects(bridge.sessionConnections('{"action":"list"}'), refused('not_running'));
     await assert.rejects(bridge.sessionProbe('{"nodeIds":["direct-a"],"timeoutMs":5000}'), refused('not_running'));
     await assert.rejects(bridge.sessionGetMode(), refused('not_running'));
     await assert.rejects(bridge.sessionSetMode('global'), refused('not_running'));
@@ -342,6 +343,7 @@ const scenarios = {
     await assert.rejects(bridge.sessionSelectNode('missing', 'direct-a'), refused('group_not_found'));
     await assert.rejects(bridge.sessionSelectNode('proxy', 'missing'), refused('node_not_found'));
 
+    assert.deepEqual(JSON.parse(await bridge.sessionConnections('{"action":"list"}')).records, []);
     const probed = JSON.parse(await bridge.sessionProbe('{"nodeIds":["direct-a","block-out"],"timeoutMs":5000}'));
     assert.equal(probed.version, 1);
     assert.equal(probed.results[0].ok, true);

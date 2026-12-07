@@ -29,12 +29,15 @@ import (
 	"context"
 	stdjson "encoding/json"
 	"errors"
+	"github.com/gofrs/uuid/v5"
+	"github.com/sagernet/sing-box/common/trafficcontrol"
 	"io"
 	"net"
 	"net/netip"
 	"net/url"
 	"os"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -67,7 +70,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// pp-box-5 ABI: one sing-box instance per process, started and closed from
+// pp-box-6 ABI: one sing-box instance per process, started and closed from
 // a Native worker thread, plus offline config validation, runtime group
 // listing, selection, probing, clash_mode switching, network reset,
 // protected HarmonyOS physical local DNS transport, and device pause/wake.
@@ -93,10 +96,15 @@ const (
 )
 
 type runtimeBox struct {
-	box          *box.Box
-	history      *urltest.HistoryStorage
-	clashMode    *clashmode.Manager
-	pauseManager pause.Manager
+	box             *box.Box
+	connectionMu    sync.Mutex
+	connectionPages [][]byte
+	snapshotID      string
+	samples         map[uuid.UUID]trafficSample
+	traffic         *trafficcontrol.Manager
+	history         *urltest.HistoryStorage
+	clashMode       *clashmode.Manager
+	pauseManager    pause.Manager
 }
 
 func (r *runtimeBox) Start() error { return r.box.Start() }
@@ -252,6 +260,7 @@ func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char
 		}
 		return &runtimeBox{
 			box:          created,
+			traffic:      service.PtrFromContext[trafficcontrol.Manager](boxCtx),
 			history:      history,
 			clashMode:    service.PtrFromContext[clashmode.Manager](boxCtx),
 			pauseManager: service.FromContext[pause.Manager](boxCtx),
@@ -267,6 +276,7 @@ func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char
 
 // PpBoxClose is idempotent only after confirmed cleanup. An uncertain owner
 // remains failed until process teardown; repeated calls never claim success.
+//
 //export PpBoxClose
 func PpBoxClose(errBuf *C.char, errLen C.int32_t) C.int32_t {
 	if err := owner.close(); err != nil {
@@ -298,6 +308,192 @@ type groupsPageDTO struct {
 	HasMore    bool           `json:"hasMore"`
 	NextOffset int            `json:"nextOffset"`
 	Groups     []nodeGroupDTO `json:"groups"`
+}
+
+// Each first page captures one immutable sample. A newer reader supersedes the old
+// cursor, so a client can never combine records from different samples.
+type connectionRequest struct {
+	Action string `json:"action"`
+	ID     string `json:"id"`
+	Cursor string `json:"cursor"`
+	Page   int    `json:"page"`
+}
+
+type connectionPage struct {
+	Cursor  string               `json:"cursor"`
+	Next    int                  `json:"next"`
+	Records []stdjson.RawMessage `json:"records"`
+}
+
+type trafficSample struct {
+	at               time.Time
+	upload, download int64
+}
+
+func encodeConnection(m *trafficcontrol.TrackerMetadata, closed bool, current, previous trafficSample) ([]byte, error) {
+	var ended *int64
+	if closed {
+		ms := m.ClosedAt.UnixMilli()
+		ended = &ms
+	}
+	var upRate, downRate int64
+	if elapsed := current.at.Sub(previous.at).Seconds(); !previous.at.IsZero() && elapsed > 0 {
+		upRate = int64(float64(current.upload-previous.upload) / elapsed)
+		downRate = int64(float64(current.download-previous.download) / elapsed)
+	}
+	info := &m.Metadata
+	rule := ""
+	if m.Rule != nil {
+		rule = m.Rule.String()
+	}
+	return stdjson.Marshal(map[string]any{
+		"id": m.ID.String(), "domain": info.Domain, "destination": info.Destination.String(),
+		"source": info.Source.String(), "network": info.Network, "ipVersion": info.IPVersion,
+		"protocol": info.Protocol, "inbound": info.Inbound, "inboundType": info.InboundType,
+		"rule": rule, "outbound": m.Outbound, "outboundType": m.OutboundType,
+		"chain": append([]string{}, m.Chain...), "uploadBytes": strconv.FormatInt(current.upload, 10),
+		"downloadBytes": strconv.FormatInt(current.download, 10), "uploadRate": strconv.FormatInt(upRate, 10), "downloadRate": strconv.FormatInt(downRate, 10),
+		"createdAtMs": m.CreatedAt.UnixMilli(), "closedAtMs": ended,
+	})
+}
+
+func (rb *runtimeBox) connections(req connectionRequest) ([]byte, error) {
+	rb.connectionMu.Lock()
+	defer rb.connectionMu.Unlock()
+	if rb.traffic == nil {
+		return nil, E.New("unsupported")
+	}
+	switch req.Action {
+	case "list":
+		if req.Page == 0 && req.Cursor == "" {
+			token, err := uuid.NewV4()
+			if err != nil {
+				return nil, err
+			}
+			cursor := token.String()
+			pages := [][]byte{}
+			records := []stdjson.RawMessage{}
+			size := 0
+			flush := func(next int) error {
+				data, err := stdjson.Marshal(connectionPage{cursor, next, records})
+				if err != nil {
+					return err
+				}
+				pages = append(pages, data)
+				records = []stdjson.RawMessage{}
+				size = 0
+				return nil
+			}
+			active := rb.traffic.Connections()
+			closed := rb.traffic.ClosedConnections()
+			seen := make(map[uuid.UUID]bool, len(closed))
+			now := time.Now()
+			samples := make(map[uuid.UUID]trafficSample, len(active))
+			add := func(m *trafficcontrol.TrackerMetadata, ended bool) error {
+				if m.OutboundType == constant.TypeDNS {
+					return nil
+				}
+				current := trafficSample{now, m.Upload.Load(), m.Download.Load()}
+				var previous trafficSample
+				if !ended {
+					previous = rb.samples[m.ID]
+					samples[m.ID] = current
+				}
+				data, err := encodeConnection(m, ended, current, previous)
+				if err != nil {
+					return err
+				}
+				if len(data) > maxOutJsonBytes-256 {
+					return E.New("output_too_large")
+				}
+				if size+len(data)+1 > maxOutJsonBytes-256 || len(records) >= 128 {
+					if err := flush(len(pages) + 1); err != nil {
+						return err
+					}
+				}
+				records = append(records, data)
+				size += len(data) + 1
+				return nil
+			}
+			for _, m := range closed {
+				seen[m.ID] = true
+				if err := add(m, true); err != nil {
+					return nil, err
+				}
+			}
+			for _, m := range active {
+				if !seen[m.ID] {
+					if err := add(m, false); err != nil {
+						return nil, err
+					}
+				}
+			}
+			if err := flush(-1); err != nil {
+				return nil, err
+			}
+			rb.samples = samples
+			rb.connectionPages = pages
+			rb.snapshotID = cursor
+		} else if req.Cursor != rb.snapshotID || req.Page <= 0 {
+			return nil, E.New("invalid_cursor")
+		}
+		if req.Page < 0 || req.Page >= len(rb.connectionPages) {
+			return nil, E.New("invalid_cursor")
+		}
+		page := rb.connectionPages[req.Page]
+		if req.Page == len(rb.connectionPages)-1 {
+			rb.connectionPages = nil
+		}
+		return page, nil
+	case "close":
+		id, err := uuid.FromString(req.ID)
+		if err != nil {
+			return nil, E.New("invalid_argument")
+		}
+		t := rb.traffic.Connection(id)
+		if t == nil {
+			return nil, E.New("connection_not_found")
+		}
+		if err := t.Close(); err != nil {
+			return nil, err
+		}
+	case "close_all":
+		rb.traffic.CloseAllConnections()
+	case "clear_closed":
+		rb.traffic.Clear()
+	default:
+		return nil, E.New("invalid_argument")
+	}
+	rb.connectionPages = nil
+	return []byte("{}"), nil
+}
+
+//export PpBoxConnections
+func PpBoxConnections(reqJson *C.char, outBuf *C.char, outLen C.int32_t, errBuf *C.char, errLen C.int32_t) C.int32_t {
+	var req connectionRequest
+	if reqJson == nil || outBuf == nil || stdjson.Unmarshal([]byte(C.GoString(reqJson)), &req) != nil {
+		writeError(errBuf, errLen, E.New("invalid_argument"))
+		return -1
+	}
+	err := owner.withRunning(func(b ownedBox, _ context.Context) error {
+		rb, ok := b.(*runtimeBox)
+		if !ok {
+			return ErrNotRunning
+		}
+		data, err := rb.connections(req)
+		if err != nil {
+			return err
+		}
+		if !writeString(outBuf, outLen, string(data)) {
+			return E.New("output_too_large")
+		}
+		return nil
+	})
+	if err != nil {
+		writeError(errBuf, errLen, err)
+		return -1
+	}
+	return 0
 }
 
 //export PpBoxListGroups
@@ -1079,29 +1275,35 @@ func (p *platformInterface) UnderNetworkExtension() bool              { return f
 func (p *platformInterface) NetworkExtensionIncludeAllNetworks() bool { return false }
 func (p *platformInterface) ClearDNSCache()                           {}
 func (p *platformInterface) RequestPermissionForWIFIState() error     { return nil }
-func (p *platformInterface) ReadWIFIState(context.Context) adapter.WIFIState { return adapter.WIFIState{} }
-func (p *platformInterface) UsePlatformConnectionOwnerFinder() bool   { return false }
+func (p *platformInterface) ReadWIFIState(context.Context) adapter.WIFIState {
+	return adapter.WIFIState{}
+}
+func (p *platformInterface) UsePlatformConnectionOwnerFinder() bool { return false }
 func (p *platformInterface) FindConnectionOwner(*adapter.FindConnectionOwnerRequest) (*adapter.ConnectionOwner, error) {
 	return nil, os.ErrInvalid
 }
-func (p *platformInterface) UsePlatformWIFIMonitor() bool                         { return false }
-func (p *platformInterface) UsePlatformNotification() bool                        { return false }
-func (p *platformInterface) SendNotification(*adapter.Notification) error         { return os.ErrInvalid }
-func (p *platformInterface) CancelNotification(string, int32) error               { return os.ErrInvalid }
-func (p *platformInterface) MyInterfaceAddress() []netip.Addr                     { return p.myAddress }
-func (p *platformInterface) UsePlatformNeighborResolver() bool                    { return false }
-func (p *platformInterface) StartNeighborMonitor(adapter.NeighborUpdateListener) error { return os.ErrInvalid }
+func (p *platformInterface) UsePlatformWIFIMonitor() bool                 { return false }
+func (p *platformInterface) UsePlatformNotification() bool                { return false }
+func (p *platformInterface) SendNotification(*adapter.Notification) error { return os.ErrInvalid }
+func (p *platformInterface) CancelNotification(string, int32) error       { return os.ErrInvalid }
+func (p *platformInterface) MyInterfaceAddress() []netip.Addr             { return p.myAddress }
+func (p *platformInterface) UsePlatformNeighborResolver() bool            { return false }
+func (p *platformInterface) StartNeighborMonitor(adapter.NeighborUpdateListener) error {
+	return os.ErrInvalid
+}
 func (p *platformInterface) CloseNeighborMonitor(adapter.NeighborUpdateListener) error { return nil }
-func (p *platformInterface) UsePlatformShell() bool                               { return false }
-func (p *platformInterface) CheckPlatformShell() error                            { return os.ErrInvalid }
+func (p *platformInterface) UsePlatformShell() bool                                    { return false }
+func (p *platformInterface) CheckPlatformShell() error                                 { return os.ErrInvalid }
 func (p *platformInterface) OpenShellSession(*adapter.PlatformUser, string, []string, string, int32, int32) (adapter.ShellSession, error) {
 	return nil, os.ErrInvalid
 }
-func (p *platformInterface) LookupUser(string) (*adapter.PlatformUser, error) { return nil, os.ErrInvalid }
-func (p *platformInterface) LookupSFTPServer() (string, error)                { return "", os.ErrInvalid }
-func (p *platformInterface) ReadSystemSSHHostKey() ([]byte, error)            { return nil, os.ErrInvalid }
-func (p *platformInterface) TailscaleHostname() string                        { return "" }
-func (p *platformInterface) UsePlatformBridge() bool                          { return false }
+func (p *platformInterface) LookupUser(string) (*adapter.PlatformUser, error) {
+	return nil, os.ErrInvalid
+}
+func (p *platformInterface) LookupSFTPServer() (string, error)     { return "", os.ErrInvalid }
+func (p *platformInterface) ReadSystemSSHHostKey() ([]byte, error) { return nil, os.ErrInvalid }
+func (p *platformInterface) TailscaleHostname() string             { return "" }
+func (p *platformInterface) UsePlatformBridge() bool               { return false }
 func (p *platformInterface) CreateBridge(adapter.BridgeOptions) (adapter.BridgeSession, error) {
 	return nil, os.ErrInvalid
 }
@@ -1113,11 +1315,11 @@ type staticMonitor struct {
 	mine   []string
 }
 
-func (m *staticMonitor) Start() error                        { return nil }
-func (m *staticMonitor) Close() error                        { return nil }
+func (m *staticMonitor) Start() error                         { return nil }
+func (m *staticMonitor) Close() error                         { return nil }
 func (m *staticMonitor) DefaultInterface() *control.Interface { return nil }
-func (m *staticMonitor) OverrideAndroidVPN() bool            { return false }
-func (m *staticMonitor) AndroidVPNEnabled() bool             { return false }
+func (m *staticMonitor) OverrideAndroidVPN() bool             { return false }
+func (m *staticMonitor) AndroidVPNEnabled() bool              { return false }
 func (m *staticMonitor) RegisterCallback(tun.DefaultInterfaceUpdateCallback) *list.Element[tun.DefaultInterfaceUpdateCallback] {
 	return nil
 }
