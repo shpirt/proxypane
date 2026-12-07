@@ -391,7 +391,7 @@ export struct HomeTab {
   }
 
   @Builder
-  private buildModeSegment(label: string, mode: RoutingMode, idStr: string, disabled: boolean) {
+  private buildModeSegment(label: string, mode: RoutingMode, idStr: string) {
     Button(label)
       .id(idStr)
       .layoutWeight(1)
@@ -402,7 +402,8 @@ export struct HomeTab {
       .fontColor(this.routingMode === mode ? ThemeColors.accentText : ThemeColors.textSecondary)
       .animation(ThemeMotion.colorFast())
       .backgroundColor(Color.Transparent)
-      .enabled(!disabled)
+      .enabled(!this.isTransitionBusy() && (mode !== 'global' || this.globalSupported) &&
+        (mode !== 'direct' || this.directSupported))
       .onClick((): void => {
         if (this.routingMode !== mode) {
           this.onSetRoutingMode(mode);
@@ -638,11 +639,9 @@ export struct HomeTab {
               .animation({ curve: ThemeMotion.springSnappy() })
 
             Row() {
-              this.buildModeSegment('规则', 'rule', 'mode-rule-btn', this.isTransitionBusy())
-              this.buildModeSegment('全局', 'global', 'mode-global-btn',
-                this.isTransitionBusy() || !this.globalSupported)
-              this.buildModeSegment('直连', 'direct', 'mode-direct-btn',
-                this.isTransitionBusy() || !this.directSupported)
+              this.buildModeSegment('规则', 'rule', 'mode-rule-btn')
+              this.buildModeSegment('全局', 'global', 'mode-global-btn')
+              this.buildModeSegment('直连', 'direct', 'mode-direct-btn')
             }
             .width('100%')
           }
