@@ -206,6 +206,14 @@ export class UiProfileController {
     }
   }
 
+  private async shouldSelectAfterImport(): Promise<boolean> {
+    if (this.selectedProfileId.length > 0) {
+      return false;
+    }
+    const currentSelected = await this.ports.manager.selectedId();
+    return currentSelected.length === 0;
+  }
+
   runImportLocal(): void {
     this.runProfile((): Promise<void> => this.importLocal());
   }
@@ -217,7 +225,8 @@ export class UiProfileController {
         this.ports.onShow('message', 'Import cancelled');
         return;
       }
-      const outcome: ProfileOperationResult = await this.ports.manager.importFile(picked.name, picked.content, true);
+      const selectAfter = await this.shouldSelectAfterImport();
+      const outcome: ProfileOperationResult = await this.ports.manager.importFile(picked.name, picked.content, selectAfter);
       this.profileErrorText = '';
       const notes = formatImportNotes(outcome.notes);
       this.ports.onShow('message', `Imported${notes}`);
@@ -252,7 +261,7 @@ export class UiProfileController {
     this.runProfile(async (): Promise<void> => {
       const finalName = suggestProfileName(rawName, trimmedUrl);
       try {
-        const selectAfter = !this.ports.isVpnActive();
+        const selectAfter = await this.shouldSelectAfterImport();
         const outcome = await this.ports.manager.addSubscription(finalName, trimmedUrl, selectAfter);
         this.profileErrorText = '';
         this.addSheetError = '';
