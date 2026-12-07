@@ -86,7 +86,6 @@ python3 apps/harmony/build.py \
 
 - 仅支持 HarmonyOS 7.0（API 26+）`arm64-v8a` 设备。
 - 应用退居后台时，系统可能独立终止 `VpnExtensionAbility`（平台机制限制，不做绕过系统的保活）。
-- 当前 `sing-box` 编译标签为 `with_clash_api,with_gvisor,with_utls`，暂未包含 `with_quic`（因此 Hysteria2 / TUIC 等 QUIC 协议暂不可用）。
 - 内核在编译时固定为 `sing-box`，不支持运行时切换其它代理内核。
 
 ## 主机侧检查

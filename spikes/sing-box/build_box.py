@@ -14,7 +14,7 @@ GO_COMMIT = "d7907da022af654c5ddc24b49ecf639ed79b44a1"
 GO_VERSION = "go1.26.7"
 BOX_COMMIT = "36c518d82febfc36a2ce65ab5557ab14948e9afa"
 BOX_VERSION = "1.14.7"
-TAGS = "with_clash_api,with_gvisor,with_utls"
+TAGS = "with_clash_api,with_gvisor,with_quic,with_utls"
 # An empty Go build ID keeps the output independent of the work directory: the default ID hashes
 # build inputs including the CC wrapper path, and the linker derives the GNU build-id from it.
 LDFLAGS = (f"-checklinkname=0 -buildid= -X github.com/sagernet/sing-box/constant.Version={BOX_VERSION} "
