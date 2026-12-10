@@ -1,4 +1,7 @@
+import { common } from '@kit.AbilityKit';
 import { standardContentMaxWidth, ThemeColors, ThemeFont, ThemeRadius } from '../theme/ThemeTokens';
+
+const SOURCE_URL = 'https://github.com/shpirt/proxypane';
 
 interface AboutItem {
   title: string;
@@ -15,10 +18,6 @@ const ABOUT_ITEMS: AboutItem[] = [
     desc: '订阅链接与配置文件仅加密保存在本机，导出诊断默认脱敏。'
   },
   {
-    title: '运行说明',
-    desc: '仅在连接开启期间接管网络；若后台被系统回收，重开应用不会自动连接。'
-  },
-  {
     title: '开源许可',
     desc: 'GNU GPL-3.0-or-later，随发布包提供第三方组件清单（SPDX SBOM）与对应源码。'
   }
@@ -28,6 +27,7 @@ const ABOUT_ITEMS: AboutItem[] = [
 export struct AboutPage {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop versionName: string = '';
+  @Prop coreLabel: string = '';
 
   build() {
     Scroll() {
@@ -75,6 +75,51 @@ export struct AboutPage {
             .padding({ left: 16, right: 16, top: 14, bottom: 14 })
             .alignItems(HorizontalAlign.Start)
           }, (item: AboutItem): string => item.title)
+          Divider()
+            .strokeWidth('1px')
+            .color(ThemeColors.divider)
+            .margin({ left: 16 })
+          Column({ space: 4 }) {
+            Text('代理内核')
+              .fontSize(14.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeColors.textPrimary)
+            Text(this.coreLabel || '内核信息不可用')
+              .fontSize(ThemeFont.alert)
+              .fontColor(ThemeColors.textMuted)
+              .lineHeight(19)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+          .width('100%')
+          Divider()
+            .strokeWidth('1px')
+            .color(ThemeColors.divider)
+            .margin({ left: 16 })
+          Column({ space: 4 }) {
+            Text('项目源码')
+              .fontSize(14.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeColors.textPrimary)
+            Text(SOURCE_URL)
+              .fontSize(ThemeFont.alert)
+              .fontColor(ThemeColors.textMuted)
+              .lineHeight(19)
+              .focusable(true)
+              .accessibilityRole(AccessibilityRoleType.HYPERLINK)
+              .accessibilityText('在 GitHub 查看项目源码')
+              .onClick(async () => {
+                try {
+                  const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+                  await context.openLink(SOURCE_URL);
+                } catch (_) {
+                  this.getUIContext().getPromptAction().showToast({ message: '无法打开项目源码链接' });
+                }
+              })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+          .width('100%')
         }
         .id('about-card')
         .width('100%')
