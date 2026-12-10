@@ -4,6 +4,7 @@ import {
 import {
   headerBottomPadding,
   headerTopPadding,
+  tabHeaderMinHeight,
   nodeGridColumns,
   standardContentMaxWidth,
   tabBottomPadding,
@@ -618,7 +619,7 @@ export struct NodesTab {
           }
         }
         .width('100%')
-        .constraintSize({ minHeight: 52, maxWidth: standardContentMaxWidth(this.widthBp) })
+        .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp), maxWidth: standardContentMaxWidth(this.widthBp) })
         .padding({
           left: 2,
           right: 0,

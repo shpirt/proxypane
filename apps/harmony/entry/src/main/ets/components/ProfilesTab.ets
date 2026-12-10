@@ -2,6 +2,7 @@ import { ProfileMeta } from '@proxypane/profile-store';
 import {
   headerBottomPadding,
   headerTopPadding,
+  tabHeaderMinHeight,
   standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
@@ -324,7 +325,7 @@ export struct ProfilesTab {
           }
         }
         .width('100%')
-        .constraintSize({ minHeight: 52, maxWidth: standardContentMaxWidth(this.widthBp) })
+        .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp), maxWidth: standardContentMaxWidth(this.widthBp) })
         .padding({
           left: 2,
           right: 0,

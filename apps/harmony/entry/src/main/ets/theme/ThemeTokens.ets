@@ -145,3 +145,7 @@ export function headerTopPadding(widthBp: WidthBreakpoint): number {
 export function headerBottomPadding(widthBp: WidthBreakpoint): number {
   return isMediumOrLarger(widthBp) ? 12 : 8;
 }
+
+export function tabHeaderMinHeight(widthBp: WidthBreakpoint): number {
+  return ThemeSpacing.touchMinHeight + headerTopPadding(widthBp) + headerBottomPadding(widthBp);
+}

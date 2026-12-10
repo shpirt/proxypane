@@ -1,3 +1,4 @@
+import { NavigationRow } from './NavigationRow';
 import {
   AppProxyMode, ConnectionStatus, formatAppProxyBento, formatServiceStateLabel, RoutingMode, ServiceSnapshot
 } from '@proxypane/contract';
@@ -5,6 +6,7 @@ import { ProfileMeta } from '@proxypane/profile-store';
 import {
   headerBottomPadding,
   headerTopPadding,
+  tabHeaderMinHeight,
   isLargeBreakpoint,
   standardContentMaxWidth,
   tabBottomPadding,
@@ -414,31 +416,12 @@ export struct HomeTab {
   @Builder
   private buildProfileSection(profile: ProfileMeta) {
     Column() {
-      Row({ space: 6 }) {
-        Text('当前配置')
-          .fontSize(ThemeFont.rowLabel)
-          .fontColor(ThemeColors.textPrimary)
-        Blank()
-        Text(profile.name)
-          .fontSize(ThemeFont.rowValue)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(ThemeColors.textPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: '60%' })
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(14)
-          .fontColor([ThemeColors.textMuted])
-      }
-      .id('home-profile-row')
-      .width('100%')
-      .height(ThemeSpacing.rowMinHeight)
-      .padding({ left: 16, right: 14 })
-      .alignItems(VerticalAlign.Center)
-      .enabled(!this.isTransitionBusy())
-      .hoverEffect(HoverEffect.Highlight)
-      .onClick((): void => {
-        this.onOpenSwitchProfile();
+      NavigationRow({
+        rowId: 'home-profile-row',
+        label: '当前配置',
+        value: profile.name,
+        disabled: this.isTransitionBusy(),
+        onTap: (): void => { this.onOpenSwitchProfile(); }
       })
 
       if (profile.quota !== null) {
@@ -675,29 +658,12 @@ export struct HomeTab {
           .color(ThemeColors.divider)
 
         if (this.routingMode === 'rule') {
-          Row({ space: 6 }) {
-            Text('策略分流')
-              .fontSize(ThemeFont.rowLabel)
-              .fontColor(ThemeColors.textPrimary)
-            Blank()
-            Text(this.policyGroupsCount > 0 ? `${this.policyGroupsCount} 个分组` : '默认分流')
-              .fontSize(ThemeFont.rowValue)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.policyGroupsCount > 0 ? ThemeColors.textPrimary : ThemeColors.textMuted)
-              .maxLines(1)
-            SymbolGlyph($r('sys.symbol.chevron_right'))
-              .fontSize(14)
-              .fontColor([ThemeColors.textMuted])
-          }
-          .id('home-policy-groups-row')
-          .width('100%')
-          .height(ThemeSpacing.rowMinHeight)
-          .padding({ left: 16, right: 14 })
-          .alignItems(VerticalAlign.Center)
-          .enabled(!this.isTransitionBusy())
-          .hoverEffect(HoverEffect.Highlight)
-          .onClick((): void => {
-            this.onOpenNodes();
+          NavigationRow({
+            rowId: 'home-policy-groups-row',
+            label: '策略分流',
+            value: this.policyGroupsCount > 0 ? `${this.policyGroupsCount} 个分组` : '默认分流',
+            disabled: this.isTransitionBusy(),
+            onTap: (): void => { this.onOpenNodes(); }
           })
         } else if (this.routingMode === 'global') {
           if (this.globalSupported && this.globalCandidatesCount > 0) {
@@ -931,13 +897,13 @@ export struct HomeTab {
     Column() {
       Row() {
         Row() {
-          Text('ProxyPane')
+          Text('首页')
             .fontSize(ThemeFont.appTitle)
             .fontWeight(FontWeight.Bold)
             .fontColor(ThemeColors.textPrimary)
         }
         .width('100%')
-        .constraintSize({ minHeight: 52, maxWidth: standardContentMaxWidth(this.widthBp) })
+        .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp), maxWidth: standardContentMaxWidth(this.widthBp) })
         .padding({
           left: 2,
           right: 0,

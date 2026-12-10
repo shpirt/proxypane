@@ -1,9 +1,11 @@
+import { NavigationRow } from './NavigationRow';
 import {
   DnsStrategy, formatDnsStrategyLabel, NotificationPermission, ThemeMode
 } from '@proxypane/contract';
 import {
   headerBottomPadding,
   headerTopPadding,
+  tabHeaderMinHeight,
   standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
@@ -49,65 +51,6 @@ function formatNotifyLabel(permission: NotificationPermission): string {
   return '待检查';
 }
 
-@Component
-struct SettingRow {
-  @Prop rowId: string = '';
-  @Prop label: string = '';
-  @Prop value: string = '';
-  @Prop disabled: boolean = false;
-  @Prop loading: boolean = false;
-  onTap: () => void = (): void => {};
-
-  build() {
-    Row({ space: 10 }) {
-      Text(this.label)
-        .fontSize(ThemeFont.rowLabel)
-        .fontWeight(FontWeight.Regular)
-        .fontColor(ThemeColors.textPrimary)
-
-      Row({ space: 6 }) {
-        if (this.value.length > 0) {
-          Text(this.value)
-            .fontSize(ThemeFont.rowValue)
-            .fontColor(ThemeColors.textMuted)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .textAlign(TextAlign.End)
-            .layoutWeight(1)
-        } else {
-          Blank()
-            .layoutWeight(1)
-        }
-
-        if (this.loading) {
-          LoadingProgress()
-            .width(16)
-            .height(16)
-            .color(ThemeColors.accentText)
-        } else {
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(16)
-            .fontColor([ThemeColors.textMuted])
-        }
-      }
-      .layoutWeight(1)
-      .alignItems(VerticalAlign.Center)
-    }
-    .id(this.rowId)
-    .width('100%')
-    .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-    .alignItems(VerticalAlign.Center)
-    .opacity(this.disabled ? 0.6 : 1)
-    .enabled(!this.disabled)
-    .hoverEffect(this.disabled ? HoverEffect.None : HoverEffect.Highlight)
-    .onClick((): void => {
-      if (!this.disabled) {
-        this.onTap();
-      }
-    })
-  }
-}
 
 @Component
 export struct SettingsTab {
@@ -153,7 +96,7 @@ export struct SettingsTab {
             .layoutWeight(1)
         }
         .width('100%')
-        .constraintSize({ minHeight: 52, maxWidth: standardContentMaxWidth(this.widthBp) })
+        .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp), maxWidth: standardContentMaxWidth(this.widthBp) })
         .padding({
           left: 2,
           right: 0,
@@ -171,7 +114,7 @@ export struct SettingsTab {
           this.buildSectionHeader('网络')
           Column() {
             if (this.dnsPolicyEnabled) {
-              SettingRow({
+              NavigationRow({
                 rowId: 'settings-dns-row',
                 label: 'DNS 解析',
                 value: formatDnsStrategyLabel(this.dnsStrategy),
@@ -184,7 +127,7 @@ export struct SettingsTab {
                 .color(ThemeColors.divider)
                 .margin({ left: 16 })
             }
-            SettingRow({
+            NavigationRow({
               rowId: 'settings-app-proxy-row',
               label: '分应用代理',
               value: this.appProxySummary,
@@ -199,7 +142,7 @@ export struct SettingsTab {
                 .strokeWidth('1px')
                 .color(ThemeColors.divider)
                 .margin({ left: 16 })
-              SettingRow({
+              NavigationRow({
                 rowId: 'settings-probe-url-row',
                 label: '延迟测速地址',
                 value: shortProbeLabel(this.nodeProbeUrl),
@@ -212,7 +155,7 @@ export struct SettingsTab {
               .strokeWidth('1px')
               .color(ThemeColors.divider)
               .margin({ left: 16 })
-            SettingRow({
+            NavigationRow({
               rowId: 'settings-connections-row',
               label: '连接管理',
               value: this.connectionsSummary,
@@ -227,7 +170,7 @@ export struct SettingsTab {
 
           this.buildSectionHeader('通用')
           Column() {
-            SettingRow({
+            NavigationRow({
               rowId: 'settings-theme-row',
               label: '深色模式',
               value: formatThemeLabel(this.themeMode),
@@ -239,7 +182,7 @@ export struct SettingsTab {
               .strokeWidth('1px')
               .color(ThemeColors.divider)
               .margin({ left: 16 })
-            SettingRow({
+            NavigationRow({
               rowId: 'settings-notify-row',
               label: '状态栏与通知',
               value: formatNotifyLabel(this.notificationPermission),
@@ -254,7 +197,7 @@ export struct SettingsTab {
 
           this.buildSectionHeader('支持与关于')
           Column() {
-            SettingRow({
+            NavigationRow({
               rowId: 'settings-logs-row',
               label: '运行日志',
               value: '',
@@ -266,7 +209,7 @@ export struct SettingsTab {
               .strokeWidth('1px')
               .color(ThemeColors.divider)
               .margin({ left: 16 })
-            SettingRow({
+            NavigationRow({
               rowId: 'settings-about-row',
               label: '关于',
               value: this.versionName ? `v${this.versionName}` : '—',
