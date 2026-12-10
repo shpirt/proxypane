@@ -180,6 +180,12 @@ python3 native/bridge/tests/run_tests.py
 - 任何加载 `libproxypane.so` 的 Worker 或 TaskPool 环境退出都会锁定进程；Extension 不得在其它环境中加载桥接。
 - Extension 自行调用 `stopVpnExtensionAbility` 后进程约 0.1 s 内结束（[结束途径实验](../evidence/2026-10-12-stop-paths.md)，探针 3/3）；正式 Extension 接入后在设备回归中复验。
 
+### Native 启动入队与保护分配失败（2026-12-10）
+
+在基线 `15059f4` 上使用 Node 24.14.1、TypeScript 4.9.5、Apple Clang 21，运行本节的 `run_session_tests.py` 命令。两项新增故障对照在修复前分别得到 `FAIL`：同步入队失败后回调未完成终结，保护请求分配异常越过 C 回调。
+
+修复后主机会话套件 `PASS`。同步入队失败时未启动或关闭内核，进程仍拒绝再次启动，且无需 ArkTS 的 stop/drain 就能终结回调。保护请求分配失败时返回负值，原 fd 有效，副本已关闭；测试经过 fake core 注册的实际保护回调。HarmonyOS 构建与真机行为 `NOT RUN`。
+
 ## 配置派生与 Extension 组装切片
 
 基线 `origin/m2-003-config-storage`（`b06015b`）。约定只在[架构](../architecture.md#配置派生与-extension-组装)维护，此处只记录实现与验证。

@@ -294,6 +294,9 @@ int32_t PpBoxWake(char *errBuf, int32_t errLen)
     return 0;
 }
 
+// Synchronously invokes the callback on the allocation-fault test thread.
+int32_t FakeBoxProtect(int32_t fd) { return CallProtect(fd); }
+
 // Test controls (fake_box_napi.cpp).
 void FakeBoxConfigureProbe(bool gate)
 {

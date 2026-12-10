@@ -5,7 +5,15 @@
 
 namespace proxypane {
 namespace {
-int32_t ProtectFromCore(int32_t fd) { return SessionOwner::Process().Protect(fd); }
+int32_t ProtectFromCore(int32_t fd) noexcept
+{
+    try {
+        return SessionOwner::Process().Protect(fd);
+    } catch (...) {
+        // The C core accepts a status code and must never proceed with an unprotected socket.
+        return ProtectionQueue::kDispatchFailed;
+    }
+}
 
 const char *PhaseName(SessionOwner::Phase phase)
 {
@@ -67,9 +75,19 @@ void SessionOwner::Attach(std::shared_ptr<Dispatcher> dispatcher, const void *en
 
 void SessionOwner::AbortStart(const char *code)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (phase_ == Phase::Starting) phase_ = Phase::StartFailed;
-    error_ = code;
+    std::shared_ptr<Dispatcher> dispatcher;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (phase_ != Phase::Starting) return;
+        // No core worker ran. The JS caller may never have received a Promise to own.
+        queue_->Close();
+        phase_ = Phase::CoreStopped;
+        dispatcher = dispatcher_;
+        dispatcherReleased_ = dispatcher != nullptr;
+        error_ = code;
+    }
+    // Finalization happens on the JS thread. Keep dispatcher_ alive and never wait here.
+    if (dispatcher) dispatcher->Release();
 }
 
 SessionOwner::Result SessionOwner::RunStart(int32_t tunFd, std::string config, std::string workDir, PpCoreLogFn log)

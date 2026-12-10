@@ -46,7 +46,8 @@ public:
     Result Claim();
     // JS thread, after Claim. environment identifies the env whose exit closes the dispatcher.
     void Attach(std::shared_ptr<Dispatcher> dispatcher, const void *environment);
-    // After Claim, when the start never reached the core.
+    // After Claim, when the start never reached the core. Closes the queue and releases any
+    // attached dispatcher without waiting for its JS finalizer. The process stays claimed.
     void AbortStart(const char *code);
     // Worker thread. Installs the core callbacks and runs the blocking core start.
     Result RunStart(int32_t tunFd, std::string config, std::string workDir, PpCoreLogFn log);

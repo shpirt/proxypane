@@ -122,6 +122,22 @@ const scenarios = {
     assert.equal(fakeState().starts, 1);
   },
 
+  async 'start-queue-failure'() {
+    process.env.PP_TEST_FAIL_QUEUE_WORK = '1';
+    try {
+      assert.throws(() => start(settleNow), refused('work_unavailable'));
+    } finally {
+      delete process.env.PP_TEST_FAIL_QUEUE_WORK;
+    }
+    assert.equal(snapshot().error, 'work_unavailable');
+    assert.throws(() => start(settleNow), refused('process_session_used'));
+    // sessionStart threw before the ArkTS resource took ownership. No stop/drain comes from it.
+    await until(() => snapshot().dispatcher === 'finalized');
+    assert.equal(snapshot().pending, 0);
+    assert.equal(fakeState().starts, 0);
+    assert.equal(fakeState().closes, 0);
+  },
+
   async 'uncertain-start'() {
     configure({ start: 'failsUncertain' });
     await assert.rejects(start(settleNow), refused('core_start_failed'));

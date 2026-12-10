@@ -19,7 +19,7 @@ TESTS = Path(__file__).resolve().parent / "session"
 BRIDGE = ROOT / "native/bridge"
 sys.path.insert(0, str(ROOT / "tests/session"))
 from packages import link_packages  # noqa: E402  (shared with tests/session/run_tests.py)
-SCENARIOS = ("single-session", "invalid-input", "start-failure-latches", "uncertain-start", "uncertain-close",
+SCENARIOS = ("single-session", "invalid-input", "start-failure-latches", "start-queue-failure", "uncertain-start", "uncertain-close",
              "stop-waits-for-drain-and-finalize", "drain-timeout-retry", "cancel-wakes-start",
              "env-exit-keeps-delivered", "env-exit-latches-unused-process",
              "runtime-groups-select-probe", "stop-cancels-inflight-probe",
@@ -35,7 +35,7 @@ def build(cxx, node, output):
         sys.exit(f"FAIL: no Node-API headers at {include}")
     shim = output / "shim/napi"
     shim.mkdir(parents=True)
-    (shim / "native_api.h").write_text("#pragma once\n#include <node_api.h>\n")
+    (shim / "native_api.h").write_bytes((TESTS / "host_napi.h").read_bytes())
     registry = json.loads((ROOT / "config/cores.json").read_text())
     declarations = next(core for core in registry["cores"] if core["id"] == "sing-box")["build"]["abiDeclarations"]
     (output / "libppsingbox.h").write_text("#pragma once\n#include <stdint.h>\n#ifdef __cplusplus\nextern \"C\" {\n"
@@ -56,6 +56,11 @@ def build(cxx, node, output):
     subprocess.run(flags + addon + [str(BRIDGE / name) for name in sources] +
                    [str(ROOT / "native/cores/sing-box/core_adapter.cpp"), "-o", str(output / "proxypane.node")] + link,
                    check=True, timeout=300)
+    fault_test = output / "protect-allocation-test"
+    subprocess.run(flags + [str(TESTS / "protect_allocation_test.cpp"),
+                            str(BRIDGE / "session/session_owner.cpp"), str(BRIDGE / "session/protection_queue.cpp"),
+                            str(BRIDGE / "session/log_ring.cpp"), str(ROOT / "native/cores/sing-box/core_adapter.cpp"),
+                            "-o", str(fault_test)] + link, check=True, timeout=120)
     subprocess.run(flags + addon + [str(TESTS / "fake_box_napi.cpp"), "-o", str(output / "fakebox.node")] + link,
                    check=True, timeout=120)
 
@@ -71,6 +76,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="proxypane-session-native-") as temporary:
         output = Path(temporary)
         build(args.cxx, args.node, output)
+        subprocess.run([str(output / "protect-allocation-test")], check=True, timeout=15)
         if args.compiled_ts:
             ts_root = args.compiled_ts.resolve()
         else:

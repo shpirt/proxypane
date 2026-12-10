@@ -1,6 +1,7 @@
 #include "protection_queue.h"
 #include <fcntl.h>
 #include <limits>
+#include <new>
 #include <stdexcept>
 #include <unistd.h>
 
@@ -36,6 +37,9 @@ int32_t ProtectionQueue::Protect(int fd, const Dispatch &dispatch)
         id = ++nextId_;
         try {
             requests_.emplace(id, Request{duplicate});
+        } catch (const std::bad_alloc &) {
+            close(duplicate);
+            return kCapacity;
         } catch (...) {
             close(duplicate);
             throw;

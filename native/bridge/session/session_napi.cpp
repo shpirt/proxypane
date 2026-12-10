@@ -210,7 +210,7 @@ void Execute(napi_env, void *data)
 void Complete(napi_env env, napi_status, void *data)
 {
     std::unique_ptr<Work> work(static_cast<Work *>(data));
-    // A start that never ran leaves the claimed session failed, never Starting.
+    // A start that never ran still needs to release its protection dispatcher.
     if (!work->executed && work->kind == Work::Kind::Start) SessionOwner::Process().AbortStart("start_not_run");
     if (env == nullptr) return;
     napi_delete_async_work(env, work->work);
@@ -243,7 +243,13 @@ napi_value Queue(napi_env env, Work *work, const char *name)
     if (napi_create_string_utf8(env, name, NAPI_AUTO_LENGTH, &resource) != napi_ok ||
         napi_create_async_work(env, nullptr, resource, Execute, Complete, work, &work->work) != napi_ok)
         return Throw(env, "work_unavailable", "Cannot create session work");
-    if (napi_create_promise(env, &work->deferred, &promise) != napi_ok || napi_queue_async_work(env, work->work) != napi_ok) {
+    if (napi_create_promise(env, &work->deferred, &promise) != napi_ok) {
+        napi_delete_async_work(env, work->work);
+        return Throw(env, "work_unavailable", "Cannot create session promise");
+    }
+    if (napi_queue_async_work(env, work->work) != napi_ok) {
+        // This Promise will never escape the bridge. Settle it to release the deferred handle.
+        napi_resolve_deferred(env, work->deferred, Undefined(env));
         napi_delete_async_work(env, work->work);
         return Throw(env, "work_unavailable", "Cannot queue session work");
     }
