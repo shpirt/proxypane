@@ -1,5 +1,6 @@
 /** Single-owner session operation guards and online/selected profile identity separation. */
 
+import { SESSION_START_TIMEOUT_MS } from './Session';
 import { ServiceSnapshot, SubscribeArgs, TrafficSnapshot } from './ControlProtocol';
 import { ConnectionStatus, StopResult } from './ControlSessionClient';
 import { CoreDescriptor } from './CoreDescriptor';
@@ -1188,7 +1189,7 @@ export class UiSessionCoordinator {
     }
     if (this.switchingPolicy) {
       const ok = await this.policySwitch.confirmStart(op,
-        (): Promise<ServiceSnapshot> => this.ports.client.start(op, ref, policy), this.connectDeadlineMs);
+        (): Promise<ServiceSnapshot> => this.ports.client.start(op, ref, policy), SESSION_START_TIMEOUT_MS + 5000);
       if (this.disposed) {
         return false;
       }

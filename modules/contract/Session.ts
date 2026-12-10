@@ -1,5 +1,7 @@
 import { SessionPolicy } from './RoutingPolicy';
 
+export const SESSION_START_TIMEOUT_MS = 30000;
+
 /** Extension-side lifecycle only. Authorization and IPC synchronization belong to the client. */
 export type SessionState = 'Idle' | 'Starting' | 'Connected' | 'Stopping' | 'Failed';
 export type SessionError = 'none' | 'start_failed' | 'start_timeout' | 'stop_timeout' | 'cleanup_failed';

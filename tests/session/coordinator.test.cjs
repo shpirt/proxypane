@@ -18,6 +18,33 @@ function fixture() {
   return { acquisition, cleanup, driver, coordinator: new SessionCoordinator(driver) };
 }
 async function main() {
+  // Exercise the production deadline without waiting in real time.
+  const { mock } = require('node:test');
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    for (const slowSuccess of [true, false]) {
+      const { coordinator, driver, acquisition, cleanup } = fixture();
+      coordinator.start('coldStart', 'profile1');
+      await tick();
+      mock.timers.tick(29999);
+      assert.equal(coordinator.snapshot().state, 'Starting');
+      if (slowSuccess) {
+        acquisition.resolve();
+        await tick();
+        mock.timers.tick(1);
+        assert.equal(coordinator.snapshot().state, 'Connected');
+      } else {
+        mock.timers.tick(1);
+        assert.equal(driver.token.cancelled, true);
+        assert.equal(coordinator.snapshot().error, 'start_timeout');
+        acquisition.resolve();
+      }
+      cleanup.resolve();
+      await coordinator.stop();
+    }
+  } finally {
+    mock.timers.reset();
+  }
   {
     const { coordinator: c, driver: d, acquisition: a, cleanup: r } = fixture();
     assert.equal(c.start('op1', 'profile1').state, 'Starting');

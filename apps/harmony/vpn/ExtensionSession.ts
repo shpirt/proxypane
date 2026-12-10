@@ -1,4 +1,4 @@
-import { Cancellation, SessionDriver, SessionPolicy, SessionSnapshot } from '@proxypane/contract';
+import { SESSION_START_TIMEOUT_MS, Cancellation, SessionDriver, SessionPolicy, SessionSnapshot } from '@proxypane/contract';
 import { SessionCoordinator } from './SessionCoordinator';
 
 /** Ends the VPN Extension that hosts the session; see HarmonyExtensionExit.ets. */
@@ -43,7 +43,7 @@ export class ExtensionSession {
   private startOperationId: string | undefined;
   private exitState: ExtensionExitState = 'running';
 
-  constructor(driver: SessionDriver, private readonly exit: ExtensionExit, startTimeoutMs: number = 10000,
+  constructor(driver: SessionDriver, private readonly exit: ExtensionExit, startTimeoutMs: number = SESSION_START_TIMEOUT_MS,
     stopTimeoutMs: number = 10000) {
     this.coordinator = new SessionCoordinator(new ReleaseObserver(driver, () => this.released()),
       startTimeoutMs, stopTimeoutMs);
