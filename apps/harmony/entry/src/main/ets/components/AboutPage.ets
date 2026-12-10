@@ -28,6 +28,7 @@ const ABOUT_ITEMS: AboutItem[] = [
 export struct AboutPage {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop versionName: string = '';
+  @Prop coreLabel: string = '';
 
   build() {
     Scroll() {
@@ -46,6 +47,9 @@ export struct AboutPage {
             .fontColor(ThemeColors.textPrimary)
 
           Text(this.versionName ? `版本 ${this.versionName}` : '版本未知')
+            .fontSize(ThemeFont.body)
+            .fontColor(ThemeColors.textMuted)
+          Text(this.coreLabel ? `内核 · ${this.coreLabel}` : '内核信息不可用')
             .fontSize(ThemeFont.body)
             .fontColor(ThemeColors.textMuted)
         }
@@ -75,6 +79,22 @@ export struct AboutPage {
             .padding({ left: 16, right: 16, top: 14, bottom: 14 })
             .alignItems(HorizontalAlign.Start)
           }, (item: AboutItem): string => item.title)
+          Divider()
+            .strokeWidth('1px')
+            .color(ThemeColors.divider)
+            .margin({ left: 16 })
+          Column({ space: 4 }) {
+            Text('项目源码')
+              .fontSize(14.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeColors.textPrimary)
+            Hyperlink('https://github.com/shpirt/proxypane')
+              .color(ThemeColors.textMuted)
+              .accessibilityText('在 GitHub 查看项目源码')
+          }
+          .alignItems(HorizontalAlign.Start)
+          .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+          .width('100%')
         }
         .id('about-card')
         .width('100%')
