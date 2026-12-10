@@ -1,4 +1,4 @@
-export { Cancellation, SessionDriver, SessionError, SessionSnapshot, SessionState } from './Session';
+export { SESSION_START_TIMEOUT_MS, Cancellation, SessionDriver, SessionError, SessionSnapshot, SessionState } from './Session';
 export {
   CoreResource, PreparedReload, PreparedSession, SessionPreparation, SocketProtector, TunnelResource
 } from './SessionResources';

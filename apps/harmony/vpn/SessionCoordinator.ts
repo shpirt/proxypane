@@ -1,4 +1,4 @@
-import { Cancellation, SessionDriver, SessionError, SessionPolicy, SessionSnapshot, SessionState } from '@proxypane/contract';
+import { SESSION_START_TIMEOUT_MS, Cancellation, SessionDriver, SessionError, SessionPolicy, SessionSnapshot, SessionState } from '@proxypane/contract';
 import { ReloadError } from './ResourceSessionDriver';
 
 class Operation implements Cancellation {
@@ -58,7 +58,7 @@ export class SessionCoordinator {
   private observer: ((snapshot: SessionSnapshot) => void) | undefined;
   private lastNotifiedKey: string = '';
 
-  constructor(private readonly driver: SessionDriver, private readonly startTimeoutMs: number = 10000,
+  constructor(private readonly driver: SessionDriver, private readonly startTimeoutMs: number = SESSION_START_TIMEOUT_MS,
     private readonly stopTimeoutMs: number = 10000) {
     if (!Number.isInteger(startTimeoutMs) || startTimeoutMs < 1 || startTimeoutMs > 2147483647) {
       throw new Error('invalid_start_timeout');
