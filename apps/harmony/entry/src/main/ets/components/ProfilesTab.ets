@@ -280,18 +280,18 @@ export struct ProfilesTab {
               if (this.hasSubscriptions()) {
                 Row() {
                   Row() {
-                    SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-                      .fontSize(18)
-                      .fontColor([this.profileBusy ? ThemeColors.textMuted : ThemeColors.textPrimary])
+                    Text('全部更新')
+                      .fontSize(ThemeFont.body)
+                      .fontColor(this.profileBusy ? ThemeColors.textMuted : ThemeColors.textPrimary)
                   }
-                  .width(36)
+                  .padding({ left: 10, right: 10 })
                   .height(36)
                   .borderRadius(ThemeRadius.pill)
                   .backgroundColor(ThemeColors.circleBtnBg)
                   .justifyContent(FlexAlign.Center)
                 }
                 .id('profiles-refresh-all-btn')
-                .width(ThemeSpacing.touchMinHeight)
+                .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
                 .height(ThemeSpacing.touchMinHeight)
                 .justifyContent(FlexAlign.Center)
                 .enabled(!this.profileBusy)

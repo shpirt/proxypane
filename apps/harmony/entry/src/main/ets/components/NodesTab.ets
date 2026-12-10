@@ -83,13 +83,21 @@ struct NodeGridTile {
 
   build() {
     Column({ space: 6 }) {
-      Text(this.memberId)
-        .fontSize(ThemeFont.rowValue)
-        .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
-        .fontColor(ThemeColors.textPrimary)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
+      Row({ space: 4 }) {
+        Text(this.memberId)
+          .fontSize(ThemeFont.rowValue)
+          .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(ThemeColors.textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (this.selected) {
+          SymbolGlyph($r('sys.symbol.checkmark'))
+            .fontSize(14)
+            .fontColor([ThemeColors.accentText])
+        }
+      }
+      .width('100%')
 
       Row({ space: 6 }) {
         Text(this.memberType.length > 0 ? this.memberType : 'outbound')
@@ -595,20 +603,18 @@ export struct NodesTab {
 
               Row() {
                 Row() {
-                  SymbolGlyph($r('sys.symbol.chevron_down'))
-                    .fontSize(18)
-                    .fontColor([ThemeColors.textPrimary])
-                    .rotate({ angle: this.anyGroupExpanded() ? 180 : 0 })
-                    .animation({ curve: ThemeMotion.springStandard() })
+                  Text(this.anyGroupExpanded() ? '全部收起' : '全部展开')
+                    .fontSize(ThemeFont.body)
+                    .fontColor(ThemeColors.textPrimary)
                 }
-                .width(36)
+                .padding({ left: 10, right: 10 })
                 .height(36)
                 .borderRadius(ThemeRadius.pill)
                 .backgroundColor(ThemeColors.circleBtnBg)
                 .justifyContent(FlexAlign.Center)
               }
               .id('nodes-toggle-all-btn')
-              .width(ThemeSpacing.touchMinHeight)
+              .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
               .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
               .accessibilityText(this.anyGroupExpanded() ? '全部收起' : '全部展开')
