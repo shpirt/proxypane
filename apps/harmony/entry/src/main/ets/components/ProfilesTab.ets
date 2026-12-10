@@ -1,3 +1,4 @@
+import { ProfileEmptyState } from './ProfileEmptyState';
 import { ProfileMeta } from '@proxypane/profile-store';
 import {
   headerBottomPadding,
@@ -274,54 +275,56 @@ export struct ProfilesTab {
             .fontColor(ThemeColors.textPrimary)
             .layoutWeight(1)
 
-          Row({ space: 4 }) {
-            if (this.hasSubscriptions()) {
-              Row() {
+          if (this.profiles.length > 0) {
+            Row({ space: 4 }) {
+              if (this.hasSubscriptions()) {
                 Row() {
-                  SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-                    .fontSize(18)
-                    .fontColor([this.profileBusy ? ThemeColors.textMuted : ThemeColors.textPrimary])
+                  Row() {
+                    SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                      .fontSize(18)
+                      .fontColor([this.profileBusy ? ThemeColors.textMuted : ThemeColors.textPrimary])
+                  }
+                  .width(36)
+                  .height(36)
+                  .borderRadius(ThemeRadius.pill)
+                  .backgroundColor(ThemeColors.circleBtnBg)
+                  .justifyContent(FlexAlign.Center)
                 }
-                .width(36)
-                .height(36)
-                .borderRadius(ThemeRadius.pill)
-                .backgroundColor(ThemeColors.circleBtnBg)
+                .id('profiles-refresh-all-btn')
+                .width(ThemeSpacing.touchMinHeight)
+                .height(ThemeSpacing.touchMinHeight)
                 .justifyContent(FlexAlign.Center)
+                .enabled(!this.profileBusy)
+                .accessibilityText('全部更新订阅')
+                .onClick((): void => {
+                  this.onRefreshAll();
+                })
               }
-              .id('profiles-refresh-all-btn')
-              .width(ThemeSpacing.touchMinHeight)
+
+              Row() {
+                Row({ space: 4 }) {
+                  SymbolGlyph($r('sys.symbol.plus'))
+                    .fontSize(15)
+                    .fontColor([ThemeColors.onAccent])
+                  Text('添加')
+                    .fontSize(ThemeFont.body)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(ThemeColors.onAccent)
+                }
+                .height(36)
+                .padding({ left: 14, right: 14 })
+                .borderRadius(ThemeRadius.pill)
+                .backgroundColor(ThemeColors.accentFill)
+                .alignItems(VerticalAlign.Center)
+              }
+              .id('profiles-add-btn')
               .height(ThemeSpacing.touchMinHeight)
+              .padding({ left: 2, right: 2 })
               .justifyContent(FlexAlign.Center)
               .enabled(!this.profileBusy)
-              .accessibilityText('全部更新订阅')
-              .onClick((): void => {
-                this.onRefreshAll();
-              })
+              .accessibilityText('添加配置')
+              .bindMenu(this.buildAddMenu())
             }
-
-            Row() {
-              Row({ space: 4 }) {
-                SymbolGlyph($r('sys.symbol.plus'))
-                  .fontSize(15)
-                  .fontColor([ThemeColors.onAccent])
-                Text('添加')
-                  .fontSize(ThemeFont.body)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(ThemeColors.onAccent)
-              }
-              .height(36)
-              .padding({ left: 14, right: 14 })
-              .borderRadius(ThemeRadius.pill)
-              .backgroundColor(ThemeColors.accentFill)
-              .alignItems(VerticalAlign.Center)
-            }
-            .id('profiles-add-btn')
-            .height(ThemeSpacing.touchMinHeight)
-            .padding({ left: 2, right: 2 })
-            .justifyContent(FlexAlign.Center)
-            .enabled(!this.profileBusy)
-            .accessibilityText('添加配置')
-            .bindMenu(this.buildAddMenu())
           }
         }
         .width('100%')
@@ -355,75 +358,16 @@ export struct ProfilesTab {
       }
 
       if (this.profiles.length === 0) {
-        Column() {
-          Column({ space: 10 }) {
-            Column() {
-              SymbolGlyph($r('sys.symbol.doc_text'))
-                .fontSize(24)
-                .fontColor([ThemeColors.textMuted])
-            }
-            .width(48)
-            .height(48)
-            .borderRadius(ThemeRadius.pill)
-            .backgroundColor(ThemeColors.bgSub)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
-            .margin({ bottom: 4 })
-
-            Text('暂无配置')
-              .fontSize(17)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(ThemeColors.textPrimary)
-
-            Text('添加订阅链接或导入本地配置文件后即可连接')
-              .fontSize(ThemeFont.body)
-              .fontColor(ThemeColors.textSecondary)
-              .textAlign(TextAlign.Center)
-              .lineHeight(20)
-              .margin({ bottom: 8 })
-
-            Column({ space: 10 }) {
-              Button('添加订阅链接')
-                .id('profiles-empty-add-btn')
-                .width('100%')
-                .height(ThemeSpacing.touchMinHeight)
-                .borderRadius(ThemeRadius.pill)
-                .fontSize(ThemeFont.button)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeColors.onAccent)
-                .backgroundColor(ThemeColors.accentFill)
-                .onClick((): void => {
-                  this.onOpenAddProfile();
-                })
-
-              Button('从本地文件导入')
-                .id('profiles-empty-import-btn')
-                .width('100%')
-                .height(ThemeSpacing.touchMinHeight)
-                .borderRadius(ThemeRadius.pill)
-                .fontSize(ThemeFont.button)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeColors.accentText)
-                .backgroundColor(ThemeColors.bgSub)
-                .onClick((): void => {
-                  this.onImportLocal();
-                })
-            }
-            .width('100%')
-            .constraintSize({ maxWidth: 240 })
-          }
-          .width('100%')
-          .constraintSize({ maxWidth: 480 })
-          .padding({ top: 36, bottom: 36, left: 22, right: 22 })
-          .backgroundColor(ThemeColors.bgCard)
-          .borderRadius(ThemeRadius.card)
-          .alignItems(HorizontalAlign.Center)
-        }
-        .layoutWeight(1)
-        .width('100%')
-        .padding({ left: 16, right: 16, bottom: tabBottomPadding(this.widthBp) })
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
+        ProfileEmptyState({
+          widthBp: this.widthBp,
+          icon: $r('sys.symbol.doc_text'),
+          title: '尚未添加配置',
+          description: '添加订阅或导入本地配置文件，即可在这里管理配置。',
+          addId: 'profiles-empty-add-btn',
+          importId: 'profiles-empty-import-btn',
+          onOpenAddProfile: this.onOpenAddProfile,
+          onImportLocal: this.onImportLocal
+        })
       } else {
         List({ space: ThemeSpacing.cardGap }) {
           ForEach(this.profiles, (item: ProfileMeta, index: number): void => {

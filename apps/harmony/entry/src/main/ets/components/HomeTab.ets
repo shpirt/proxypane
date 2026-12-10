@@ -1,3 +1,4 @@
+import { ProfileEmptyState } from './ProfileEmptyState';
 import { NavigationRow } from './NavigationRow';
 import {
   AppProxyMode, ConnectionStatus, formatAppProxyBento, formatServiceStateLabel, RoutingMode, ServiceSnapshot
@@ -916,89 +917,17 @@ export struct HomeTab {
       .justifyContent(FlexAlign.Center)
 
       if (this.profiles.length === 0 && !this.hasObservableSession()) {
-        Scroll() {
-          Column() {
-            Column({ space: 10 }) {
-              if (this.profileErrorText.length > 0) {
-                Text(this.profileErrorText)
-                  .id('home-profile-error-banner')
-                  .fontSize(ThemeFont.alert)
-                  .fontColor(ThemeColors.statusError)
-                  .backgroundColor(ThemeColors.alertRedBg)
-                  .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-                  .borderRadius(ThemeRadius.card)
-                  .width('100%')
-              }
-
-              Column() {
-                SymbolGlyph($r('sys.symbol.checkmark_shield_fill'))
-                  .fontSize(28)
-                  .fontColor([ThemeColors.accentText])
-              }
-              .width(56)
-              .height(56)
-              .borderRadius(ThemeRadius.mark)
-              .backgroundColor(ThemeColors.tileSelectedBg)
-              .justifyContent(FlexAlign.Center)
-              .alignItems(HorizontalAlign.Center)
-              .margin({ bottom: 6 })
-
-              Text('尚未添加配置')
-                .fontSize(ThemeFont.emptyTitle)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(ThemeColors.textPrimary)
-
-              Text('添加 sing-box JSON 订阅链接或导入本地文件后即可连接。本应用不内置节点，配置仅加密保存在本机。')
-                .fontSize(ThemeFont.body)
-                .fontColor(ThemeColors.textSecondary)
-                .textAlign(TextAlign.Center)
-                .lineHeight(21)
-                .constraintSize({ maxWidth: 280 })
-                .margin({ bottom: 10 })
-
-              Button('添加订阅链接')
-                .id('home-add-sub-btn')
-                .width('100%')
-                .height(ThemeSpacing.touchMinHeight)
-                .borderRadius(ThemeRadius.pill)
-                .fontSize(ThemeFont.button)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeColors.onAccent)
-                .backgroundColor(ThemeColors.accentFill)
-                .onClick((): void => {
-                  this.onOpenAddProfile();
-                })
-
-              Button('从本地文件导入 (.json)')
-                .id('home-import-local-btn')
-                .width('100%')
-                .height(ThemeSpacing.touchMinHeight)
-                .borderRadius(ThemeRadius.pill)
-                .fontSize(ThemeFont.button)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeColors.accentText)
-                .backgroundColor(ThemeColors.bgSub)
-                .onClick((): void => {
-                  this.onImportLocal();
-                })
-            }
-            .width('100%')
-            .constraintSize({ maxWidth: 480 })
-            .padding({ top: 32, bottom: 24, left: 20, right: 20 })
-            .backgroundColor(ThemeColors.bgCard)
-            .borderRadius(ThemeRadius.card)
-            .alignItems(HorizontalAlign.Center)
-          }
-          .width('100%')
-          .constraintSize({ minHeight: '100%' })
-          .padding({ left: 16, right: 16, top: 4, bottom: tabBottomPadding(this.widthBp) })
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-        }
-        .layoutWeight(1)
-        .width('100%')
-        .align(Alignment.Top)
-        .scrollBar(BarState.Off)
+        ProfileEmptyState({
+          widthBp: this.widthBp,
+          icon: $r('sys.symbol.house'),
+          title: '尚未添加配置',
+          description: '添加 sing-box JSON 订阅或导入本地配置文件后即可连接。本应用不内置节点，配置仅加密保存在本机。',
+          errorText: this.profileErrorText,
+          addId: 'home-add-sub-btn',
+          importId: 'home-import-local-btn',
+          onOpenAddProfile: this.onOpenAddProfile,
+          onImportLocal: this.onImportLocal
+        })
       } else {
         Scroll() {
           Column() {

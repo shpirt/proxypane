@@ -1,3 +1,4 @@
+import { ProfileEmptyState } from './ProfileEmptyState';
 import {
   compareLatencyAsc, GroupMember, NodeGroup, NodeLayoutMode, NodeSortMode, StructuredLatency
 } from '@proxypane/contract';
@@ -648,73 +649,16 @@ export struct NodesTab {
         .borderRadius(ThemeRadius.card)
         .alignItems(HorizontalAlign.Start)
       } else if (this.profilesCount === 0) {
-        Column() {
-          Column({ space: 10 }) {
-            Column() {
-              SymbolGlyph($r('sys.symbol.worldclock'))
-                .fontSize(24)
-                .fontColor([ThemeColors.textMuted])
-            }
-            .width(48)
-            .height(48)
-            .borderRadius(ThemeRadius.pill)
-            .backgroundColor(ThemeColors.bgSub)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
-            .margin({ bottom: 4 })
-
-            Text('暂无可用节点')
-              .fontSize(17)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(ThemeColors.textPrimary)
-
-            Text('添加订阅链接或导入本地配置文件后，即可在此选择节点')
-              .fontSize(ThemeFont.body)
-              .fontColor(ThemeColors.textSecondary)
-              .textAlign(TextAlign.Center)
-              .lineHeight(20)
-              .margin({ bottom: 8 })
-
-            Column({ space: 10 }) {
-              Button('添加订阅链接')
-                .id('nodes-empty-add-btn')
-                .width('100%')
-                .height(ThemeSpacing.touchMinHeight)
-                .borderRadius(ThemeRadius.pill)
-                .fontSize(ThemeFont.button)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeColors.onAccent)
-                .backgroundColor(ThemeColors.accentFill)
-                .onClick((): void => {
-                  this.onOpenAddProfile();
-                })
-
-              Button('从本地文件导入')
-                .id('nodes-empty-import-btn')
-                .width('100%')
-                .height(ThemeSpacing.touchMinHeight)
-                .borderRadius(ThemeRadius.pill)
-                .fontSize(ThemeFont.button)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeColors.accentText)
-                .backgroundColor(ThemeColors.bgSub)
-                .onClick((): void => {
-                  this.onImportLocal();
-                })
-            }
-            .width('100%')
-            .constraintSize({ maxWidth: 240 })
-          }
-          .width('100%')
-          .padding({ top: 36, bottom: 36, left: 22, right: 22 })
-          .backgroundColor(ThemeColors.bgCard)
-          .borderRadius(ThemeRadius.card)
-          .alignItems(HorizontalAlign.Center)
-        }
-        .layoutWeight(1)
-        .width('100%')
-        .padding({ left: 16, right: 16, bottom: 24 })
-        .justifyContent(FlexAlign.Center)
+        ProfileEmptyState({
+          widthBp: this.widthBp,
+          icon: $r('sys.symbol.worldclock'),
+          title: '添加配置后可查看节点',
+          description: '添加订阅或导入本地配置文件，即可查看其中的节点。',
+          addId: 'nodes-empty-add-btn',
+          importId: 'nodes-empty-import-btn',
+          onOpenAddProfile: this.onOpenAddProfile,
+          onImportLocal: this.onImportLocal
+        })
       } else if (this.groups.length === 0) {
         if (this.isConnected && this.runtimeGroupsState === 'loading') {
           Column() {
