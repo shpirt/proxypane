@@ -18,10 +18,6 @@ const ABOUT_ITEMS: AboutItem[] = [
     desc: '订阅链接与配置文件仅加密保存在本机，导出诊断默认脱敏。'
   },
   {
-    title: '运行说明',
-    desc: '仅在连接开启期间接管网络；若后台被系统回收，重开应用不会自动连接。'
-  },
-  {
     title: '开源许可',
     desc: 'GNU GPL-3.0-or-later，随发布包提供第三方组件清单（SPDX SBOM）与对应源码。'
   }
