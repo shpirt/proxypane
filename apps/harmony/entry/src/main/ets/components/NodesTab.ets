@@ -603,18 +603,19 @@ export struct NodesTab {
 
               Row() {
                 Row() {
-                  Text(this.anyGroupExpanded() ? '全部收起' : '全部展开')
-                    .fontSize(ThemeFont.body)
-                    .fontColor(ThemeColors.textPrimary)
+                  SymbolGlyph($r('sys.symbol.chevron_up_2'))
+                    .fontSize(18)
+                    .fontColor([ThemeColors.textPrimary])
+                    .rotate({ angle: this.anyGroupExpanded() ? 0 : 180 })
                 }
-                .padding({ left: 10, right: 10 })
+                .width(36)
                 .height(36)
                 .borderRadius(ThemeRadius.pill)
                 .backgroundColor(ThemeColors.circleBtnBg)
                 .justifyContent(FlexAlign.Center)
               }
               .id('nodes-toggle-all-btn')
-              .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
+              .width(ThemeSpacing.touchMinHeight)
               .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
               .accessibilityText(this.anyGroupExpanded() ? '全部收起' : '全部展开')
