@@ -1,4 +1,7 @@
+import { common } from '@kit.AbilityKit';
 import { standardContentMaxWidth, ThemeColors, ThemeFont, ThemeRadius } from '../theme/ThemeTokens';
+
+const SOURCE_URL = 'https://github.com/shpirt/proxypane';
 
 interface AboutItem {
   title: string;
@@ -49,9 +52,6 @@ export struct AboutPage {
           Text(this.versionName ? `版本 ${this.versionName}` : '版本未知')
             .fontSize(ThemeFont.body)
             .fontColor(ThemeColors.textMuted)
-          Text(this.coreLabel ? `内核 · ${this.coreLabel}` : '内核信息不可用')
-            .fontSize(ThemeFont.body)
-            .fontColor(ThemeColors.textMuted)
         }
         .width('100%')
         .padding({ top: 20, bottom: 24 })
@@ -84,13 +84,42 @@ export struct AboutPage {
             .color(ThemeColors.divider)
             .margin({ left: 16 })
           Column({ space: 4 }) {
+            Text('代理内核')
+              .fontSize(14.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeColors.textPrimary)
+            Text(this.coreLabel || '内核信息不可用')
+              .fontSize(ThemeFont.alert)
+              .fontColor(ThemeColors.textMuted)
+              .lineHeight(19)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+          .width('100%')
+          Divider()
+            .strokeWidth('1px')
+            .color(ThemeColors.divider)
+            .margin({ left: 16 })
+          Column({ space: 4 }) {
             Text('项目源码')
               .fontSize(14.5)
               .fontWeight(FontWeight.Medium)
               .fontColor(ThemeColors.textPrimary)
-            Hyperlink('https://github.com/shpirt/proxypane')
-              .color(ThemeColors.textMuted)
+            Text(SOURCE_URL)
+              .fontSize(ThemeFont.alert)
+              .fontColor(ThemeColors.textMuted)
+              .lineHeight(19)
+              .focusable(true)
+              .accessibilityRole(AccessibilityRoleType.HYPERLINK)
               .accessibilityText('在 GitHub 查看项目源码')
+              .onClick(async () => {
+                try {
+                  const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+                  await context.openLink(SOURCE_URL);
+                } catch (_) {
+                  this.getUIContext().getPromptAction().showToast({ message: '无法打开项目源码链接' });
+                }
+              })
           }
           .alignItems(HorizontalAlign.Start)
           .padding({ left: 16, right: 16, top: 14, bottom: 14 })
