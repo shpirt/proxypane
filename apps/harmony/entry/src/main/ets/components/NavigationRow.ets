@@ -1,0 +1,61 @@
+import { ThemeColors, ThemeFont, ThemeSpacing } from '../theme/ThemeTokens';
+
+@Component
+export struct NavigationRow {
+  @Prop rowId: string = '';
+  @Prop label: string = '';
+  @Prop value: string = '';
+  @Prop disabled: boolean = false;
+  @Prop loading: boolean = false;
+  onTap: () => void = (): void => {};
+
+  build() {
+    Row({ space: 10 }) {
+      Text(this.label)
+        .fontSize(ThemeFont.rowLabel)
+        .fontWeight(FontWeight.Regular)
+        .fontColor(ThemeColors.textPrimary)
+
+      Row({ space: 6 }) {
+        if (this.value.length > 0) {
+          Text(this.value)
+            .fontSize(ThemeFont.rowValue)
+            .fontColor(ThemeColors.textMuted)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .textAlign(TextAlign.End)
+            .layoutWeight(1)
+        } else {
+          Blank()
+            .layoutWeight(1)
+        }
+
+        if (this.loading) {
+          LoadingProgress()
+            .width(16)
+            .height(16)
+            .color(ThemeColors.accentText)
+        } else {
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(16)
+            .fontColor([ThemeColors.textMuted])
+        }
+      }
+      .layoutWeight(1)
+      .alignItems(VerticalAlign.Center)
+    }
+    .id(this.rowId)
+    .width('100%')
+    .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
+    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+    .alignItems(VerticalAlign.Center)
+    .opacity(this.disabled ? 0.6 : 1)
+    .enabled(!this.disabled)
+    .hoverEffect(this.disabled ? HoverEffect.None : HoverEffect.Highlight)
+    .onClick((): void => {
+      if (!this.disabled) {
+        this.onTap();
+      }
+    })
+  }
+}

@@ -1,9 +1,11 @@
+import { ProfileEmptyState } from './ProfileEmptyState';
 import {
   compareLatencyAsc, GroupMember, NodeGroup, NodeLayoutMode, NodeSortMode, StructuredLatency
 } from '@proxypane/contract';
 import {
   headerBottomPadding,
   headerTopPadding,
+  tabHeaderMinHeight,
   nodeGridColumns,
   standardContentMaxWidth,
   tabBottomPadding,
@@ -81,13 +83,21 @@ struct NodeGridTile {
 
   build() {
     Column({ space: 6 }) {
-      Text(this.memberId)
-        .fontSize(ThemeFont.rowValue)
-        .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
-        .fontColor(ThemeColors.textPrimary)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
+      Row({ space: 4 }) {
+        Text(this.memberId)
+          .fontSize(ThemeFont.rowValue)
+          .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(ThemeColors.textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (this.selected) {
+          SymbolGlyph($r('sys.symbol.checkmark'))
+            .fontSize(14)
+            .fontColor([ThemeColors.accentText])
+        }
+      }
+      .width('100%')
 
       Row({ space: 6 }) {
         Text(this.memberType.length > 0 ? this.memberType : 'outbound')
@@ -593,11 +603,10 @@ export struct NodesTab {
 
               Row() {
                 Row() {
-                  SymbolGlyph($r('sys.symbol.chevron_down'))
+                  SymbolGlyph($r('sys.symbol.chevron_up_2'))
                     .fontSize(18)
                     .fontColor([ThemeColors.textPrimary])
-                    .rotate({ angle: this.anyGroupExpanded() ? 180 : 0 })
-                    .animation({ curve: ThemeMotion.springStandard() })
+                    .rotate({ angle: this.anyGroupExpanded() ? 0 : 180 })
                 }
                 .width(36)
                 .height(36)
@@ -618,7 +627,7 @@ export struct NodesTab {
           }
         }
         .width('100%')
-        .constraintSize({ minHeight: 52, maxWidth: standardContentMaxWidth(this.widthBp) })
+        .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp), maxWidth: standardContentMaxWidth(this.widthBp) })
         .padding({
           left: 2,
           right: 0,
@@ -647,73 +656,14 @@ export struct NodesTab {
         .borderRadius(ThemeRadius.card)
         .alignItems(HorizontalAlign.Start)
       } else if (this.profilesCount === 0) {
-        Column() {
-          Column({ space: 10 }) {
-            Column() {
-              SymbolGlyph($r('sys.symbol.worldclock'))
-                .fontSize(24)
-                .fontColor([ThemeColors.textMuted])
-            }
-            .width(48)
-            .height(48)
-            .borderRadius(ThemeRadius.pill)
-            .backgroundColor(ThemeColors.bgSub)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
-            .margin({ bottom: 4 })
-
-            Text('暂无可用节点')
-              .fontSize(17)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(ThemeColors.textPrimary)
-
-            Text('添加订阅链接或导入本地配置文件后，即可在此选择节点')
-              .fontSize(ThemeFont.body)
-              .fontColor(ThemeColors.textSecondary)
-              .textAlign(TextAlign.Center)
-              .lineHeight(20)
-              .margin({ bottom: 8 })
-
-            Column({ space: 10 }) {
-              Button('添加订阅链接')
-                .id('nodes-empty-add-btn')
-                .width('100%')
-                .height(ThemeSpacing.touchMinHeight)
-                .borderRadius(ThemeRadius.pill)
-                .fontSize(ThemeFont.button)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeColors.onAccent)
-                .backgroundColor(ThemeColors.accentFill)
-                .onClick((): void => {
-                  this.onOpenAddProfile();
-                })
-
-              Button('从本地文件导入')
-                .id('nodes-empty-import-btn')
-                .width('100%')
-                .height(ThemeSpacing.touchMinHeight)
-                .borderRadius(ThemeRadius.pill)
-                .fontSize(ThemeFont.button)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeColors.accentText)
-                .backgroundColor(ThemeColors.bgSub)
-                .onClick((): void => {
-                  this.onImportLocal();
-                })
-            }
-            .width('100%')
-            .constraintSize({ maxWidth: 240 })
-          }
-          .width('100%')
-          .padding({ top: 36, bottom: 36, left: 22, right: 22 })
-          .backgroundColor(ThemeColors.bgCard)
-          .borderRadius(ThemeRadius.card)
-          .alignItems(HorizontalAlign.Center)
-        }
-        .layoutWeight(1)
-        .width('100%')
-        .padding({ left: 16, right: 16, bottom: 24 })
-        .justifyContent(FlexAlign.Center)
+        ProfileEmptyState({
+          widthBp: this.widthBp,
+          icon: $r('sys.symbol.worldclock'),
+          addId: 'nodes-empty-add-btn',
+          importId: 'nodes-empty-import-btn',
+          onOpenAddProfile: this.onOpenAddProfile,
+          onImportLocal: this.onImportLocal
+        })
       } else if (this.groups.length === 0) {
         if (this.isConnected && this.runtimeGroupsState === 'loading') {
           Column() {

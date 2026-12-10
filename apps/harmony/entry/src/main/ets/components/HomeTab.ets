@@ -1,3 +1,5 @@
+import { ProfileEmptyState } from './ProfileEmptyState';
+import { NavigationRow } from './NavigationRow';
 import {
   AppProxyMode, ConnectionStatus, formatAppProxyBento, formatServiceStateLabel, RoutingMode, ServiceSnapshot
 } from '@proxypane/contract';
@@ -5,6 +7,7 @@ import { ProfileMeta } from '@proxypane/profile-store';
 import {
   headerBottomPadding,
   headerTopPadding,
+  tabHeaderMinHeight,
   isLargeBreakpoint,
   standardContentMaxWidth,
   tabBottomPadding,
@@ -414,31 +417,12 @@ export struct HomeTab {
   @Builder
   private buildProfileSection(profile: ProfileMeta) {
     Column() {
-      Row({ space: 6 }) {
-        Text('当前配置')
-          .fontSize(ThemeFont.rowLabel)
-          .fontColor(ThemeColors.textPrimary)
-        Blank()
-        Text(profile.name)
-          .fontSize(ThemeFont.rowValue)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(ThemeColors.textPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: '60%' })
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(14)
-          .fontColor([ThemeColors.textMuted])
-      }
-      .id('home-profile-row')
-      .width('100%')
-      .height(ThemeSpacing.rowMinHeight)
-      .padding({ left: 16, right: 14 })
-      .alignItems(VerticalAlign.Center)
-      .enabled(!this.isTransitionBusy())
-      .hoverEffect(HoverEffect.Highlight)
-      .onClick((): void => {
-        this.onOpenSwitchProfile();
+      NavigationRow({
+        rowId: 'home-profile-row',
+        label: '当前配置',
+        value: profile.name,
+        disabled: this.isTransitionBusy(),
+        onTap: (): void => { this.onOpenSwitchProfile(); }
       })
 
       if (profile.quota !== null) {
@@ -675,29 +659,12 @@ export struct HomeTab {
           .color(ThemeColors.divider)
 
         if (this.routingMode === 'rule') {
-          Row({ space: 6 }) {
-            Text('策略分流')
-              .fontSize(ThemeFont.rowLabel)
-              .fontColor(ThemeColors.textPrimary)
-            Blank()
-            Text(this.policyGroupsCount > 0 ? `${this.policyGroupsCount} 个分组` : '默认分流')
-              .fontSize(ThemeFont.rowValue)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.policyGroupsCount > 0 ? ThemeColors.textPrimary : ThemeColors.textMuted)
-              .maxLines(1)
-            SymbolGlyph($r('sys.symbol.chevron_right'))
-              .fontSize(14)
-              .fontColor([ThemeColors.textMuted])
-          }
-          .id('home-policy-groups-row')
-          .width('100%')
-          .height(ThemeSpacing.rowMinHeight)
-          .padding({ left: 16, right: 14 })
-          .alignItems(VerticalAlign.Center)
-          .enabled(!this.isTransitionBusy())
-          .hoverEffect(HoverEffect.Highlight)
-          .onClick((): void => {
-            this.onOpenNodes();
+          NavigationRow({
+            rowId: 'home-policy-groups-row',
+            label: '策略分流',
+            value: this.policyGroupsCount > 0 ? `${this.policyGroupsCount} 个分组` : '默认分流',
+            disabled: this.isTransitionBusy(),
+            onTap: (): void => { this.onOpenNodes(); }
           })
         } else if (this.routingMode === 'global') {
           if (this.globalSupported && this.globalCandidatesCount > 0) {
@@ -931,13 +898,13 @@ export struct HomeTab {
     Column() {
       Row() {
         Row() {
-          Text('ProxyPane')
+          Text('首页')
             .fontSize(ThemeFont.appTitle)
             .fontWeight(FontWeight.Bold)
             .fontColor(ThemeColors.textPrimary)
         }
         .width('100%')
-        .constraintSize({ minHeight: 52, maxWidth: standardContentMaxWidth(this.widthBp) })
+        .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp), maxWidth: standardContentMaxWidth(this.widthBp) })
         .padding({
           left: 2,
           right: 0,
@@ -950,89 +917,15 @@ export struct HomeTab {
       .justifyContent(FlexAlign.Center)
 
       if (this.profiles.length === 0 && !this.hasObservableSession()) {
-        Scroll() {
-          Column() {
-            Column({ space: 10 }) {
-              if (this.profileErrorText.length > 0) {
-                Text(this.profileErrorText)
-                  .id('home-profile-error-banner')
-                  .fontSize(ThemeFont.alert)
-                  .fontColor(ThemeColors.statusError)
-                  .backgroundColor(ThemeColors.alertRedBg)
-                  .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-                  .borderRadius(ThemeRadius.card)
-                  .width('100%')
-              }
-
-              Column() {
-                SymbolGlyph($r('sys.symbol.checkmark_shield_fill'))
-                  .fontSize(28)
-                  .fontColor([ThemeColors.accentText])
-              }
-              .width(56)
-              .height(56)
-              .borderRadius(ThemeRadius.mark)
-              .backgroundColor(ThemeColors.tileSelectedBg)
-              .justifyContent(FlexAlign.Center)
-              .alignItems(HorizontalAlign.Center)
-              .margin({ bottom: 6 })
-
-              Text('尚未添加配置')
-                .fontSize(ThemeFont.emptyTitle)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(ThemeColors.textPrimary)
-
-              Text('添加 sing-box JSON 订阅链接或导入本地文件后即可连接。本应用不内置节点，配置仅加密保存在本机。')
-                .fontSize(ThemeFont.body)
-                .fontColor(ThemeColors.textSecondary)
-                .textAlign(TextAlign.Center)
-                .lineHeight(21)
-                .constraintSize({ maxWidth: 280 })
-                .margin({ bottom: 10 })
-
-              Button('添加订阅链接')
-                .id('home-add-sub-btn')
-                .width('100%')
-                .height(ThemeSpacing.touchMinHeight)
-                .borderRadius(ThemeRadius.pill)
-                .fontSize(ThemeFont.button)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeColors.onAccent)
-                .backgroundColor(ThemeColors.accentFill)
-                .onClick((): void => {
-                  this.onOpenAddProfile();
-                })
-
-              Button('从本地文件导入 (.json)')
-                .id('home-import-local-btn')
-                .width('100%')
-                .height(ThemeSpacing.touchMinHeight)
-                .borderRadius(ThemeRadius.pill)
-                .fontSize(ThemeFont.button)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeColors.accentText)
-                .backgroundColor(ThemeColors.bgSub)
-                .onClick((): void => {
-                  this.onImportLocal();
-                })
-            }
-            .width('100%')
-            .constraintSize({ maxWidth: 480 })
-            .padding({ top: 32, bottom: 24, left: 20, right: 20 })
-            .backgroundColor(ThemeColors.bgCard)
-            .borderRadius(ThemeRadius.card)
-            .alignItems(HorizontalAlign.Center)
-          }
-          .width('100%')
-          .constraintSize({ minHeight: '100%' })
-          .padding({ left: 16, right: 16, top: 4, bottom: tabBottomPadding(this.widthBp) })
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-        }
-        .layoutWeight(1)
-        .width('100%')
-        .align(Alignment.Top)
-        .scrollBar(BarState.Off)
+        ProfileEmptyState({
+          widthBp: this.widthBp,
+          icon: $r('sys.symbol.house'),
+          errorText: this.profileErrorText,
+          addId: 'home-add-sub-btn',
+          importId: 'home-import-local-btn',
+          onOpenAddProfile: this.onOpenAddProfile,
+          onImportLocal: this.onImportLocal
+        })
       } else {
         Scroll() {
           Column() {
