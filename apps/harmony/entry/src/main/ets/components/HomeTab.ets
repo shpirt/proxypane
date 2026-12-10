@@ -392,7 +392,7 @@ export struct HomeTab {
 
   @Builder
   private buildModeSegment(label: string, mode: RoutingMode, idStr: string) {
-    Button(label)
+    Button(label, { stateEffect: false })
       .id(idStr)
       .layoutWeight(1)
       .height(ThemeSpacing.touchMinHeight)
