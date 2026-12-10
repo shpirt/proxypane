@@ -1897,7 +1897,9 @@ struct Index {
       NavDestination() {
         AboutPage({
           widthBp: this.currentWidthBp(),
-          versionName: this.self?.versionName ?? ''
+          versionName: this.self?.versionName ?? '',
+          coreLabel: this.coreDescriptor.linked ?
+            `${this.coreDescriptor.coreId} ${this.coreDescriptor.coreVersion}` : ''
         })
       }
       .title('关于')
