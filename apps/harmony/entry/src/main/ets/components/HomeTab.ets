@@ -20,6 +20,65 @@ import {
 import { formatExpireDate, quotaExceeded, quotaPercent, quotaUsageText } from './ProfileFormat';
 
 @Component
+struct HomeProfileSection {
+  @Require @Prop profile: ProfileMeta;
+  @Prop disabled: boolean = false;
+  onOpen: () => void = (): void => {};
+
+  build() {
+    Column() {
+      NavigationRow({
+        rowId: 'home-profile-row',
+        label: '当前配置',
+        value: this.profile.name,
+        disabled: this.disabled,
+        onTap: (): void => { this.onOpen(); }
+      })
+
+      if (this.profile.quota !== null) {
+        Column({ space: 6 }) {
+          if (this.profile.quota.total > 0) {
+            Row() {
+              Row()
+                .width(`${quotaPercent(this.profile.quota)}%`)
+                .height(3)
+                .borderRadius(ThemeRadius.pill)
+                .backgroundColor(quotaExceeded(this.profile.quota) ?
+                  ThemeColors.statusError : ThemeColors.accentFill)
+            }
+            .width('100%')
+            .height(3)
+            .borderRadius(ThemeRadius.pill)
+            .backgroundColor(ThemeColors.bgSub)
+          }
+
+          Row({ space: 8 }) {
+            Text(quotaUsageText(this.profile.quota))
+              .fontSize(ThemeFont.caption)
+              .fontWeight(quotaExceeded(this.profile.quota) ? FontWeight.Medium : FontWeight.Regular)
+              .fontColor(quotaExceeded(this.profile.quota) ?
+                ThemeColors.statusError : ThemeColors.textSecondary)
+              .fontFeature("'tnum' 1")
+              .layoutWeight(1)
+
+            if (formatExpireDate(this.profile.quota.expire).length > 0) {
+              Text(`${formatExpireDate(this.profile.quota.expire)} 到期`)
+                .fontSize(ThemeFont.caption)
+                .fontColor(ThemeColors.textMuted)
+                .fontFeature("'tnum' 1")
+            }
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 0, bottom: 14 })
+      }
+    }
+    .width('100%')
+  }
+}
+
+@Component
 struct HomeBentoKvRow {
   @Prop label: string = '';
   @Prop value: string = '';
@@ -415,59 +474,6 @@ export struct HomeTab {
   }
 
   @Builder
-  private buildProfileSection(profile: ProfileMeta) {
-    Column() {
-      NavigationRow({
-        rowId: 'home-profile-row',
-        label: '当前配置',
-        value: profile.name,
-        disabled: this.isTransitionBusy(),
-        onTap: (): void => { this.onOpenSwitchProfile(); }
-      })
-
-      if (profile.quota !== null) {
-        Column({ space: 6 }) {
-          if (profile.quota.total > 0) {
-            Row() {
-              Row()
-                .width(`${quotaPercent(profile.quota)}%`)
-                .height(3)
-                .borderRadius(ThemeRadius.pill)
-                .backgroundColor(quotaExceeded(profile.quota) ?
-                  ThemeColors.statusError : ThemeColors.accentFill)
-            }
-            .width('100%')
-            .height(3)
-            .borderRadius(ThemeRadius.pill)
-            .backgroundColor(ThemeColors.bgSub)
-          }
-
-          Row({ space: 8 }) {
-            Text(quotaUsageText(profile.quota))
-              .fontSize(ThemeFont.caption)
-              .fontWeight(quotaExceeded(profile.quota) ? FontWeight.Medium : FontWeight.Regular)
-              .fontColor(quotaExceeded(profile.quota) ?
-                ThemeColors.statusError : ThemeColors.textSecondary)
-              .fontFeature("'tnum' 1")
-              .layoutWeight(1)
-
-            if (formatExpireDate(profile.quota.expire).length > 0) {
-              Text(`${formatExpireDate(profile.quota.expire)} 到期`)
-                .fontSize(ThemeFont.caption)
-                .fontColor(ThemeColors.textMuted)
-                .fontFeature("'tnum' 1")
-            }
-          }
-          .width('100%')
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 0, bottom: 14 })
-      }
-    }
-    .width('100%')
-  }
-
-  @Builder
   private buildStatusCard() {
     Column() {
       Row({ space: 12 }) {
@@ -742,7 +748,13 @@ export struct HomeTab {
           .color(ThemeColors.divider)
       }
 
-      this.buildProfileSection(this.displayProfile()!)
+      if (this.displayProfile() !== undefined) {
+        HomeProfileSection({
+          profile: this.displayProfile()!,
+          disabled: this.isTransitionBusy(),
+          onOpen: this.onOpenSwitchProfile
+        })
+      }
     }
     .width('100%')
     .backgroundColor(ThemeColors.bgCard)
