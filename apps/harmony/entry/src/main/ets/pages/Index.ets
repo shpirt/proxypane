@@ -2250,6 +2250,7 @@ struct Index {
       }
       .barPosition(this.isSidebarMode() ? BarPosition.Start : BarPosition.End)
       .vertical(this.isSidebarMode())
+      .scrollable(!this.isSidebarMode())
       .barOverlap(!this.isSidebarMode())
       .barMode(this.isSidebarMode() ? ExtendBarMode.HALF_SCREEN_FIXED : BarMode.Fixed)
       .barBackgroundColor(this.isSidebarMode() ? ThemeColors.bgCanvas : Color.Transparent)
