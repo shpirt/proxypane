@@ -361,8 +361,6 @@ export struct ProfilesTab {
         ProfileEmptyState({
           widthBp: this.widthBp,
           icon: $r('sys.symbol.doc_text'),
-          title: '尚未添加配置',
-          description: '添加订阅或导入本地配置文件，即可在这里管理配置。',
           addId: 'profiles-empty-add-btn',
           importId: 'profiles-empty-import-btn',
           onOpenAddProfile: this.onOpenAddProfile,

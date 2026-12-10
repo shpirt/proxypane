@@ -658,8 +658,6 @@ export struct NodesTab {
         ProfileEmptyState({
           widthBp: this.widthBp,
           icon: $r('sys.symbol.worldclock'),
-          title: '添加配置后可查看节点',
-          description: '添加订阅或导入本地配置文件，即可查看其中的节点。',
           addId: 'nodes-empty-add-btn',
           importId: 'nodes-empty-import-btn',
           onOpenAddProfile: this.onOpenAddProfile,

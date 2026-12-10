@@ -920,8 +920,6 @@ export struct HomeTab {
         ProfileEmptyState({
           widthBp: this.widthBp,
           icon: $r('sys.symbol.house'),
-          title: '尚未添加配置',
-          description: '添加 sing-box JSON 订阅或导入本地配置文件后即可连接。本应用不内置节点，配置仅加密保存在本机。',
           errorText: this.profileErrorText,
           addId: 'home-add-sub-btn',
           importId: 'home-import-local-btn',

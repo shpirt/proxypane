@@ -4,8 +4,6 @@ import { tabBottomPadding, ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } f
 export struct ProfileEmptyState {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop icon: Resource = $r('sys.symbol.doc_text');
-  @Prop title: string = '尚未添加配置';
-  @Prop description: string = '';
   @Prop errorText: string = '';
   @Prop addId: string = '';
   @Prop importId: string = '';
@@ -40,17 +38,10 @@ export struct ProfileEmptyState {
           .alignItems(HorizontalAlign.Center)
           .margin({ bottom: 6 })
 
-          Text(this.title)
+          Text('尚未添加配置')
             .fontSize(ThemeFont.emptyTitle)
             .fontWeight(FontWeight.Bold)
             .fontColor(ThemeColors.textPrimary)
-
-          Text(this.description)
-            .fontSize(ThemeFont.body)
-            .fontColor(ThemeColors.textSecondary)
-            .textAlign(TextAlign.Center)
-            .lineHeight(21)
-            .constraintSize({ maxWidth: 280 })
             .margin({ bottom: 10 })
 
           Button('添加订阅链接')
