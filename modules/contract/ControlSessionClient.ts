@@ -708,6 +708,7 @@ export class ControlSessionClient {
     if (transport === undefined) {
       return Promise.reject(new Error('not connected'));
     }
+    const token = this.opToken;
     const id = this.nextId++;
     const req: ControlRequest = { v: CONTROL_PROTOCOL, id: id, m: method };
     if (method === 'hello') {
@@ -743,7 +744,7 @@ export class ControlSessionClient {
         resolve(response);
         // Adopt replies in frame order, not in a later continuation. If an event for this
         // op already advanced the session, do not replay a stale Starting acknowledgement.
-        if (method === 'start') {
+        if (method === 'start' && token === this.opToken) {
           const ack = response.snapshot;
           const current = this.lastSnapshot;
           const staleAdmission = ack !== undefined && current !== undefined &&

@@ -1090,7 +1090,7 @@ export class UiSessionCoordinator {
             this.ports.onShow('message', 'Connection cancelled');
             return false;
           }
-          return await this.startPolicy(this.ports.generateOperationId(), profileRef, policy,
+          return await this.startPolicy(attempt, this.ports.generateOperationId(), profileRef, policy,
             targetProfileId, targetRouting);
         }
       } else if (this.lastSnapshot !== undefined) {
@@ -1111,7 +1111,7 @@ export class UiSessionCoordinator {
           this.ports.onShow('message', 'Connection cancelled');
           return false;
         }
-        return await this.startPolicy(this.ports.generateOperationId(), profileRef, policy,
+        return await this.startPolicy(attempt, this.ports.generateOperationId(), profileRef, policy,
           targetProfileId, targetRouting);
       }
       this.ports.onResetLogs();
@@ -1165,7 +1165,7 @@ export class UiSessionCoordinator {
         this.ports.onShow('message', 'Connection cancelled');
         return false;
       }
-      return await this.startPolicy(this.ports.generateOperationId(), profileRef, policy,
+      return await this.startPolicy(attempt, this.ports.generateOperationId(), profileRef, policy,
         targetProfileId, targetRouting);
     } finally {
       this.launchingService = false;
@@ -1177,6 +1177,7 @@ export class UiSessionCoordinator {
   }
 
   private async startPolicy(
+    attempt: number,
     op: string,
     ref: string,
     policy: SessionPolicy,
@@ -1186,27 +1187,18 @@ export class UiSessionCoordinator {
     if (this.disposed) {
       return false;
     }
+    let ok: boolean;
     if (this.switchingPolicy) {
-      const ok = await this.policySwitch.confirmStart(op,
+      ok = await this.policySwitch.confirmStart(op,
         (): Promise<ServiceSnapshot> => this.ports.client.start(op, ref, policy), this.connectDeadlineMs);
-      if (this.disposed) {
-        return false;
-      }
-      if (ok) {
-        this.activeSessionPolicy = policy;
-        this.runningProfileId = targetProfileId;
-        this.runningProfileRef = ref;
-        this.runningProfileRouting = targetRouting;
-        this.emit();
-      }
-      return ok;
+    } else {
+      const snapshot = await this.ports.client.start(op, ref, policy);
+      ok = snapshot.phase === 'session' && snapshot.session.operationId === op &&
+        (snapshot.session.state === 'Starting' || snapshot.session.state === 'Connected');
     }
-    const snapshot = await this.ports.client.start(op, ref, policy);
-    if (this.disposed) {
+    if (this.disposed || this.isConnectCancelled(attempt)) {
       return false;
     }
-    const ok = snapshot.phase === 'session' && snapshot.session.operationId === op &&
-      (snapshot.session.state === 'Starting' || snapshot.session.state === 'Connected');
     if (ok) {
       this.activeSessionPolicy = policy;
       this.runningProfileId = targetProfileId;

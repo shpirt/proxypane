@@ -348,6 +348,12 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 | 平板真机与故障回归 | `PASS`（限证据范围） | [设备回归证据](../evidence/2026-11-26-m2-device-regression.md)：v2 事件/流量/游标、C1 `7.0.0.111` 路由、C2 SIGKILL 恢复、C3 其它应用默认路由与 VPN DNS、C4 UDP/UDP DNS 平台保护失败、C6 35 秒后台与故障构建约 20 小时跨夜存活、10 秒空闲自停、0 崩溃；阻塞保护重叠断开、IPv6 流量与蜂窝/切网为 `NOT RUN` |
 | 独立复核 | `PASS` | 独立技术审查固定于 `323099e`（只读静态审查、`scripts/check.py` 与 `git_guard`）：`log_ring.cpp` ANSI CSI 剥离边界安全、`Index.ets` 先订阅后启动在各错误/清理/重连路径正确、证据无敏感信息与越界结论，无阻断项；N1–N5 文档表述已修正，N6/N7（边界补测与 M3 UI 清理，负责人：会话与平台集成负责人）记入后续；未重跑编译与真机 |
 
+## 取消后的启动应答（2026-12-10）
+
+- 主机定向测试：`PASS`。使用 DevEco Node 和 TypeScript 4.9.5 运行 `tests/session/run_tests.py --node <node> --tsc <tsc.js> --only <suite>`，分别选择 `client.test.cjs` 和 `ui_controllers.test.cjs`。
+- 失败对照：在基线 `15059f4` 上仅添加用例，客户端会发布已取消的 Connected 应答，控制器会返回成功。修复后，停止请求发出后收到的启动应答不再投递给观察者；停止完成后原启动即使收到 Starting 或 Connected 也返回 false，运行配置保持清空，下一次连接成功。
+- 真机取消操作与系统 VPN 状态：`NOT RUN`（主机定向测试范围）。
+
 ## 限制与下一步
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。

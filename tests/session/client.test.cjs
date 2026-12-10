@@ -141,6 +141,34 @@ async function main() {
     } finally { await client.close(); }
   }
 
+  // A start reply received after stop was requested cannot publish an admission to observers.
+  {
+    let pendingStart;
+    const observed = [];
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend(tr, data) {
+        const req = JSON.parse(data.trim());
+        const reply = (id, snapshot) => tr.emitText(encodeFrame({
+          v: CONTROL_PROTOCOL, id, ok: true, epoch: EPOCH1, rev: REV, snapshot
+        }));
+        if (req.m === 'hello') reply(req.id, snap('waiting', 'Idle'));
+        if (req.m === 'start') pendingStart = req.id;
+        if (req.m === 'stop') {
+          reply(pendingStart, { ...snap('session', 'Connected'), profileRef: REF });
+          reply(req.id, snap('ending', 'Idle'));
+        }
+      }
+    }), { onSnapshot: s => observed.push(s.session.state) });
+    try {
+      await client.attach('/tmp/sock', REV);
+      const starting = client.start(OP, REF);
+      const stopping = client.stop();
+      assert.equal((await starting).session.state, 'Connected');
+      assert.equal((await stopping).ended, true);
+      assert.ok(!observed.includes('Connected'), 'cancelled admission must not reach observers');
+    } finally { await client.close(); }
+  }
+
   // Coalesced subscribe reply + newer state event in the same batch must preserve the newer event.
   {
     const client = new ControlSessionClient(() => new FakeTransport({

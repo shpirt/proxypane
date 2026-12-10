@@ -257,6 +257,34 @@ async function main() {
     assert.equal(h.session.snapshot().connectBusy, false);
   }
 
+  // Cancellation during start invalidates the admission reply, even when stop has already ended.
+  for (const ackState of ['Starting', 'Connected']) {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    const normalStart = h.client.start;
+    let reply;
+    h.client.start = op => new Promise(resolve => {
+      reply = () => resolve(makeSnapshot('session', ackState, op));
+    });
+
+    const connecting = h.session.connectVpn();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof reply, 'function', 'start must already be in flight');
+    assert.equal(await h.session.disconnectVpn(), true);
+    reply();
+    assert.equal(await connecting, false, 'cancelled admission must not report success');
+    assert.equal(h.session.getRunningProfileId(), '');
+    assert.equal(h.session.getRunningProfileRef(), '');
+    assert.equal(h.session.snapshot().runningProfileRouting, undefined);
+
+    h.client.start = normalStart;
+    h.session.setSelectedProfile('prof-b', makeRouting());
+    h.setSelectedRef('prof-b:r1');
+    assert.equal(await h.session.connectVpn(), true);
+    assert.equal(h.session.getRunningProfileId(), 'prof-b');
+    h.session.dispose();
+  }
+
   // 2. R4 mid-flight identity change skips persistence
   {
     let h;
