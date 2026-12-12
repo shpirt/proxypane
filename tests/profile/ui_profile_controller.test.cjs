@@ -793,6 +793,28 @@ async function main() {
     assert.ok(!h.toasts.some(msg => /正在重新应用|已更新/.test(msg)), action);
   }
 
+  // A successful catalog read clears only the error from the previous read.
+  for (const all of [false, true]) {
+    const h = setup({ pickJsonFile: async () => { throw new ProfileActionError('invalid_utf8'); } });
+    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+    await waitIdle(h.controller);
+    const id = h.controller.snapshot().selectedProfileId;
+    const list = h.manager.list.bind(h.manager);
+    const refresh = async () => {
+      if (all) h.controller.refreshAll();
+      else h.controller.refreshSingle(id);
+      await waitIdle(h.controller);
+      return h.controller.snapshot().profileErrorText;
+    };
+    for (const imported of [false, true]) {
+      if (imported) await h.controller.importLocal();
+      h.manager.list = async () => { throw new StoreError('corrupt_index', 'test read'); };
+      assert.equal(await refresh(), 'err:corrupt_index');
+      h.manager.list = list;
+      assert.equal(await refresh(), imported ? 'err:invalid_utf8' : '');
+    }
+  }
+
   // Refresh feedback is per row. It must not reset errors from a separate page operation.
   {
     let fail = false;

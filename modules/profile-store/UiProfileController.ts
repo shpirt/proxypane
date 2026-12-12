@@ -90,7 +90,8 @@ export class UiProfileController {
   // Reading a URL or persisting failure metadata can itself fail. Keep these attempts
   // scoped to the affected subscription until the store has the result or the URL changes.
   private readonly pendingRefreshErrors: Map<string, string> = new Map<string, string>();
-  private profileErrorText: string = '';
+  private catalogError: string = '';
+  private actionError: string = '';
   private profileStatusMessage: string = '';
   // Drafts can change while the accepted operation still owns the storage write.
   private addDraftRevision: number = 0;
@@ -111,7 +112,7 @@ export class UiProfileController {
       hasSelectedProfile: this.hasSelectedProfile,
       profileBusy: this.profileBusy,
       refreshingProfileId: this.refreshingProfileId,
-      profileErrorText: this.profileErrorText,
+      profileErrorText: this.catalogError || this.actionError,
       profileStatusMessage: this.profileStatusMessage,
       addSheetError: this.addSheetError,
       editSheetError: this.editSheetError,
@@ -217,6 +218,7 @@ export class UiProfileController {
         this.selectedMeta.status !== 'unreadable';
       await this.ports.onSelectedLoaded(this.selectedMeta, current);
       if (!current()) return false;
+      this.catalogError = '';
       const meta = this.selectedMeta;
       this.profileText = meta === undefined || meta.current === null ? '当前配置：未导入' :
         `当前配置：${meta.name} (r${meta.current.rev}, ${meta.current.bytes} B, ${meta.status})`;
@@ -226,7 +228,7 @@ export class UiProfileController {
     } catch (error) {
       if (!current()) return false;
       const code = error instanceof StoreError ? (error as StoreError).code : 'store_error';
-      this.profileErrorText = this.ports.describeError(code);
+      this.catalogError = this.ports.describeError(code);
       this.profileText = `Profile: unreadable (${code})`;
       this.ports.onShow('profile', this.profileText);
       this.emit();
@@ -251,13 +253,13 @@ export class UiProfileController {
   async select(id: string): Promise<void> {
     try {
       const meta = await this.ports.manager.select(id);
-      this.profileErrorText = '';
+      this.actionError = '';
       this.ports.onShow('message', 'profile.selected');
       if (await this.refresh() && this.selectedProfileId === meta.id && this.matchesRevision(meta)) {
         this.ports.onProfileSelectedByUser?.(meta);
       }
     } catch (error) {
-      this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+      this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
       this.ports.onShow('message', formatProfileActionLog('Select failed', error as Object));
       this.emit();
     }
@@ -284,15 +286,15 @@ export class UiProfileController {
       }
       const selectAfter = await this.shouldSelectAfterImport();
       const outcome: ProfileOperationResult = await this.ports.manager.importFile(picked.name, picked.content, selectAfter);
-      this.profileErrorText = '';
+      this.actionError = '';
       const notes = formatImportNotes(outcome.notes);
       this.ports.onShow('message', `Imported${notes}`);
       await this.refresh();
     } catch (error) {
-      this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+      this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
       this.ports.onShow('message', formatProfileActionLog('Import refused', error as Object));
       this.emit();
-      this.ports.onToast(this.profileErrorText);
+      this.ports.onToast(this.actionError);
     }
   }
 
@@ -322,7 +324,7 @@ export class UiProfileController {
       try {
         const selectAfter = await this.shouldSelectAfterImport();
         const outcome = await this.ports.manager.addSubscription(finalName, trimmedUrl, selectAfter);
-        this.profileErrorText = '';
+        this.actionError = '';
         this.ports.onShow('message', `profile.subscription_added notes=${outcome.notes.length}`);
         await this.refresh();
         if (revision === this.addDraftRevision) onSuccess();
@@ -447,7 +449,7 @@ export class UiProfileController {
           return;
         }
         const outcome = await this.ports.manager.replaceLocalProfile(id, picked.content);
-        this.profileErrorText = '';
+        this.actionError = '';
         if (!await this.refresh() || !this.matchesRevision(outcome.meta)) return;
         if (outcome.changed !== false) {
           this.notifyStatus(this.isRunningSelection(id) ?
@@ -458,10 +460,10 @@ export class UiProfileController {
           this.notifyStatus(`${outcome.meta.name} 内容无变化`);
         }
       } catch (error) {
-        this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+        this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
         this.ports.onShow('message', formatProfileActionLog('Reimport refused', error as Object));
         this.emit();
-        this.ports.onToast(this.profileErrorText);
+        this.ports.onToast(this.actionError);
       }
     });
   }
@@ -471,7 +473,7 @@ export class UiProfileController {
       try {
         const outcome = await this.ports.manager.rollback(id);
         this.pendingRefreshErrors.delete(id);
-        this.profileErrorText = '';
+        this.actionError = '';
         this.ports.onShow('message', `profile.rolled_back rev=${outcome.meta.current?.rev ?? 0}`);
         if (!await this.refresh() || !this.matchesRevision(outcome.meta)) return;
         this.notifyStatus(this.isRunningSelection(id) ?
@@ -480,7 +482,7 @@ export class UiProfileController {
         this.ports.onProfileContentChanged?.(outcome.meta);
         this.emit();
       } catch (error) {
-        this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+        this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
         this.ports.onShow('message', formatProfileActionLog('Rollback failed', error as Object));
         this.emit();
       }
@@ -498,7 +500,7 @@ export class UiProfileController {
         if (this.isRunningProfile(id)) {
           const stopped = await this.ports.disconnectVpn();
           if (!stopped) {
-            this.profileErrorText = '请先断开当前 VPN 连接后再试';
+            this.actionError = '请先断开当前 VPN 连接后再试';
             this.emit();
             return;
           }
@@ -507,13 +509,13 @@ export class UiProfileController {
           await this.ports.manager.deleteProfile(id);
           this.pendingRefreshErrors.delete(id);
           this.ports.onProfileDeleted(id);
-          this.profileErrorText = '';
+          this.actionError = '';
           this.ports.onShow('message', 'Profile deleted');
           await this.refresh();
           this.notifyStatus('配置已删除');
           this.emit();
         } catch (error) {
-          this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+          this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
           this.ports.onShow('message', formatProfileActionLog('Delete failed', error as Object));
           this.emit();
         }
@@ -565,7 +567,7 @@ export class UiProfileController {
         await this.ports.manager.editProfile(target.id, changes);
         if (changes.subscriptionUrl !== undefined) this.pendingRefreshErrors.delete(target.id);
       }
-      this.profileErrorText = '';
+      this.actionError = '';
       this.notifyStatus('配置已更新');
       await this.refresh();
       if (revision === this.editDraftRevision) onSuccess();
