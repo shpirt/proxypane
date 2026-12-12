@@ -2,33 +2,23 @@ import { common, Want } from '@kit.AbilityKit';
 import { SymbolGlyphModifier, uiObserver, window } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { fileIo, picker } from '@kit.CoreFileKit';
 import { vpnExtension } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
-import bridge from 'libproxypane.so';
 import {
-  AppProxyMode, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord,
-  ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, describeUserError,
-  DEFAULT_NODE_PROBE_URL, DnsStrategy, formatAppProxySummary, isControlEnabled,
-  LogPage, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
-  ProcessEventKind, ProcessGroup, projectVpnNotification, RoutingMode, ServiceSnapshot, SessionPolicy, SessionPreferencesStore,
-  StopResult, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState,
-  UiAppProxyEditor, UiConnectionsController, UiConnectionsState, UiSessionClientLike, UiSessionCoordinator, UiSessionState, unavailableCoreDescriptor,
-  VpnNotificationController, VpnNotificationSpec, VpnNotificationState
+  AppProxyMode, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionStatus,
+  CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, describeUserError, DEFAULT_NODE_PROBE_URL,
+  DnsStrategy, formatAppProxySummary, isControlEnabled, LogPage, ProfileRoutingCapabilities, ProcessEventKind,
+  ProcessGroup, projectVpnNotification, RoutingMode, SessionPolicy, SessionPreferencesStore, ThemeMode,
+  UiNodesController, UiNodesState, UiAppProxyEditor, UiConnectionsController, UiConnectionsState,
+  UiSessionCoordinator, UiSessionState, VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from '@proxypane/contract';
+import { analyzeProfileGroups, analyzeProfileRouting, checkProfile } from '@proxypane/vpn';
 import {
-  analyzeProfileGroups, analyzeProfileRouting, buildCoreDescriptor, CORE_DIALECT, CORE_FAMILY, CORE_ID, checkProfile,
-  deriveProfileCheck, MAX_CONFIG_BYTES
-} from '@proxypane/vpn';
-import {
-  ChunkedReadError, formatProfileRef, PickedJsonFile, ProfileActionError, ProfileManager, ProfileMeta, ProfileStore,
-  ProfileValidation, SubscriptionDownloader, UiProfileController, UiProfileState
+  formatProfileRef, PickedJsonFile, ProfileManager, ProfileMeta, ProfileStore, UiProfileController,
+  UiProfileState
 } from '@proxypane/profile-store';
-import { readAllBytesAsync } from '@proxypane/profile-store/harmony/HarmonyFileIo';
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
-import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
-import { LocalSocketTransport } from '../control/LocalSocketTransport';
 import { EntryLifecycle } from '../control/EntryLifecycle';
 import { DiagnosticExporter } from '../control/DiagnosticExport';
 import { appendLifecycleLog, clearLifecycleLog, readLifecycleLog } from '../control/LifecycleLog';
@@ -36,12 +26,7 @@ import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
 import { HarmonyPreferencesStorage } from '../control/HarmonyPreferencesStorage';
 import { VpnAuthObserver } from '../control/VpnAuthObserver';
 import { HarmonyNotificationPort } from '../notification/HarmonyNotificationPort';
-import {
-  applyApplicationColorMode,
-  isMediumOrLarger,
-  ThemeColors,
-  ThemeMotion
-} from '../theme/ThemeTokens';
+import { applyApplicationColorMode, isMediumOrLarger, ThemeColors, ThemeMotion } from '../theme/ThemeTokens';
 import { HomeTab } from '../components/HomeTab';
 import { GlobalExitSheet } from '../components/GlobalExitSheet';
 import { NodesPresentation, NodesTab } from '../components/NodesTab';
@@ -57,61 +42,12 @@ import { AppProxyPage } from '../components/AppProxyPage';
 import { AppCatalogPickerPage } from '../components/AppCatalogPickerPage';
 import { ManualBundleSheet } from '../components/ManualBundleSheet';
 import { ConnectionsDestination, ConnectionsPresentation } from '../components/ConnectionsDestination';
+import { createControlClient, loadCoreDescriptor, nodeCommands, sessionCommands } from '../control/HarmonyControlAdapters';
+import { createProfileManager, pickProfile } from '../control/HarmonyProfileAccess';
 
 const STATUS_TAG = 'PPStatus';
 const CONNECT_DEADLINE_MS = 10000;
 PersistentStorage.persistProp('connectionStateFilter', 'active');
-
-
-function loadCoreDescriptor(): CoreDescriptor {
-  try {
-    return buildCoreDescriptor(bridge.coreInfo());
-  } catch (_error) {
-    return unavailableCoreDescriptor('bridge_error');
-  }
-}
-
-function describe(snapshot: ServiceSnapshot | undefined): string {
-  if (snapshot === undefined) {
-    return 'no snapshot';
-  }
-  const reason = snapshot.reason.length > 0 ? ` reason=${snapshot.reason}` : '';
-  return `${snapshot.phase} ${snapshot.session.state} error=${snapshot.session.error}${reason}`;
-}
-
-async function readFile(uri: string): Promise<string> {
-  let file: fileIo.File;
-  try {
-    file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
-  } catch (_openErr) {
-    throw new ProfileActionError('store_error');
-  }
-  try {
-    // Do not trust picker stat.size; read sequentially up to MAX_CONFIG_BYTES.
-    let bytes: Uint8Array;
-    try {
-      bytes = await readAllBytesAsync(file.fd, MAX_CONFIG_BYTES);
-    } catch (readErr) {
-      if (readErr instanceof ChunkedReadError && readErr.code === 'too_large') {
-        throw new ProfileActionError('too_large');
-      }
-      throw new ProfileActionError('store_error');
-    }
-    try {
-      return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);
-    } catch (_decodeErr) {
-      throw new ProfileActionError('invalid_utf8');
-    }
-  } finally {
-    fileIo.closeSync(file);
-  }
-}
-
-function profileName(uri: string): string {
-  const name = decodeURIComponent(uri.substring(uri.lastIndexOf('/') + 1)).replace(/\.json$/i, '');
-  const clean = name.replace(/[\u0000-\u001f\u007f]/g, '').trim();
-  return (clean.length > 0 ? clean : 'Imported profile').slice(0, 64);
-}
 
 /** Mobile-first 4-tab ProxyPane UI (首页 / 节点 / 配置 / 设置) with Navigation subpages.
  * All session state comes from ControlSessionClient; controls stay gated by CoreDescriptor capabilities.
@@ -158,25 +94,10 @@ struct Index {
   private readonly profileRoutingCache: Map<string, ProfileRoutingCapabilities> =
     new Map<string, ProfileRoutingCapabilities>();
   private profileCtrl: UiProfileController | undefined = undefined;
-  private client: ControlSessionClient = new ControlSessionClient(
-    (): LocalSocketTransport => new LocalSocketTransport(),
-    {
-      onStatus: (status: ConnectionStatus, detail?: string): void => {
-        hilog.info(0x0000, 'ProxyPaneUI', 'onStatus=%{public}s detail=%{public}s', status, detail ?? '');
-        this.sessionCtrl?.observeStatus(status, detail);
-      },
-      onSnapshot: (snapshot: ServiceSnapshot): void => {
-        this.logs.reader.observeEpoch(this.client.currentEpoch);
-        this.sessionCtrl?.observeSnapshot(snapshot);
-      },
-      onTraffic: (traffic: TrafficSnapshot): void => {
-        this.sessionCtrl?.observeTraffic(traffic);
-      },
-      onServiceEnded: (abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void => {
-        hilog.info(0x0000, 'ProxyPaneUI', 'onServiceEnded abnormal=%{public}s last=%{public}s',
-          String(abnormal), describe(lastSnapshot));
-        this.sessionCtrl?.observeServiceEnded(abnormal, lastSnapshot);
-      }
+  private readonly client: ControlSessionClient = createControlClient(
+    (): UiSessionCoordinator | undefined => this.lifecycle.disposed ? undefined : this.sessionCtrl,
+    (): void => {
+      if (!this.lifecycle.disposed) this.logs.reader.observeEpoch(this.client.currentEpoch);
     }
   );
   private readonly connectionsCtrl: UiConnectionsController = new UiConnectionsController({
@@ -240,55 +161,9 @@ struct Index {
   }
 
   private initControllers(): void {
-    const sessionClientAdapter: UiSessionClientLike = {
-      isConnected: (): boolean => this.client.connected,
-      getConnectionStatus: (): ConnectionStatus => this.client.connectionStatus,
-      getCurrentEpoch: (): string => this.client.currentEpoch,
-      attach: (endpoint: string, revision: string): Promise<ServiceSnapshot | undefined> =>
-        this.client.attach(endpoint, revision),
-      verifyConnection: async (): Promise<ServiceSnapshot | undefined> => {
-        const startInfo = `verifyConnection start connected=${String(this.client.connected)} status=${this.client.connectionStatus}`;
-        hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', startInfo);
-        try {
-          const snap = await this.client.verifyConnection();
-          const doneInfo = `verifyConnection done status=${this.client.connectionStatus} snap=${describe(snap)}`;
-          hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', doneInfo);
-          return snap;
-        } catch (err) {
-          const rec = err as Record<string, Object>;
-          const errCode = typeof rec['code'] === 'string' && rec['code'].length > 0 ? rec['code'] : 'verify_failed';
-          hilog.error(0x0000, 'ProxyPaneUI', 'verifyConnection error code=%{public}s', errCode);
-          throw err as Error;
-        }
-      },
-      connectWithRetry: async (endpoint: string, revision: string, deadlineMs: number): Promise<void> => {
-        await this.client.connectWithRetry(endpoint, revision, deadlineMs);
-      },
-      subscribe: async (args): Promise<void> => {
-        await this.client.subscribe(args);
-      },
-      start: (op: string, ref: string, policy: SessionPolicy): Promise<ServiceSnapshot> =>
-        this.client.start(op, ref, policy),
-      reload: (op: string, ref: string, policy: SessionPolicy): Promise<ServiceSnapshot> =>
-        this.client.reload(op, ref, policy),
-      stop: (endpoint: string, revision: string): Promise<StopResult> =>
-        this.client.stop(endpoint, revision),
-      selectNode: (groupId: string, nodeId: string): Promise<ServiceSnapshot> =>
-        this.client.selectNode(groupId, nodeId),
-      setMode: (mode: RoutingMode): Promise<void> => this.client.setMode(mode)
-    };
-
-    const nodesClientAdapter: UiNodesClient = {
-      listGroups: (offset: number, limit: number) => this.client.listGroups(offset, limit),
-      selectNode: async (groupId: string, nodeId: string): Promise<void> => {
-        await this.client.selectNode(groupId, nodeId);
-      },
-      probeNodes: (args: ProbeArgs): Promise<ProbePage> => this.client.probeNodes(args)
-    };
-
     this.sessionCtrl = new UiSessionCoordinator({
       coreDescriptor: this.coreDescriptor,
-      client: sessionClientAdapter,
+      client: sessionCommands(this.client),
       getEndpoint: (): string => this.endpoint(),
       getRevision: (): string => this.self?.revision ?? '',
       getSelectedProfileRef: (): string => this.catalog.selected !== undefined && this.catalog.selected.current !== null ?
@@ -365,7 +240,7 @@ struct Index {
 
     this.nodesCtrl = new UiNodesController({
       coreDescriptor: this.coreDescriptor,
-      client: nodesClientAdapter,
+      client: nodeCommands(this.client),
       isSessionConnected: (): boolean => this.isSessionConnected(),
       getSelectedProfileId: (): string => this.catalog.selectedProfileId,
       getRunningProfileId: (): string => this.session.runningProfileId,
@@ -411,27 +286,7 @@ struct Index {
             }
           });
         },
-        pickJsonFile: async (): Promise<PickedJsonFile | undefined> => {
-          const context = this.context;
-          if (context === undefined) {
-            return undefined;
-          }
-          const options = new picker.DocumentSelectOptions();
-          options.maxSelectNumber = 1;
-          options.fileSuffixFilters = ['.json'];
-          try {
-            const uris = await new picker.DocumentViewPicker(context).select(options);
-            if (uris.length === 0) {
-              return undefined;
-            }
-            return { name: profileName(uris[0]), content: await readFile(uris[0]) };
-          } catch (error) {
-            if (error instanceof ProfileActionError) {
-              throw error;
-            }
-            throw new ProfileActionError('store_error');
-          }
-        },
+        pickJsonFile: (): Promise<PickedJsonFile | undefined> => pickProfile(this.context),
         onNeedsUrlFix: (id: string): void => {
           if (!this.lifecycle.disposed) this.forms.open('edit', id);
         },
@@ -469,38 +324,8 @@ struct Index {
       this.context.eventHub.on('pp:background', this.lifecycle.hide);
       this.self = selfInfo();
       this.store = openProfileStore(this.context);
-      this.manager = new ProfileManager({
-        store: this.store,
-        coreIds: [CORE_ID],
-        family: CORE_FAMILY,
-        dialect: CORE_DIALECT,
-        maxConfigBytes: MAX_CONFIG_BYTES,
-        check: async (body: string): Promise<ProfileValidation> => {
-          const checked = deriveProfileCheck(body);
-          if (!checked.ok) {
-            return { ok: false, code: checked.code, notes: checked.notes };
-          }
-          try {
-            await bridge.checkConfig(checked.config, this.context?.filesDir ?? '');
-            return {
-              ok: true,
-              code: '',
-              notes: checked.notes,
-              nodeCount: checked.nodeCount,
-              appScope: checked.appScope,
-              appCount: checked.appCount
-            };
-          } catch (error) {
-            const msg = (error as Error)?.message ?? '';
-            const cleaned = msg.replace(/[^a-z0-9_:.\[\]$+-]/gi, '_').slice(0, 72);
-            const code = cleaned.length > 0 ? `core_check:${cleaned}` : 'invalid_config';
-            return { ok: false, code: code, notes: [] };
-          }
-        },
-        downloader: new SubscriptionDownloader(new HarmonySubscriptionTransport()),
-        isVpnActive: (): boolean => this.isVpnSessionActive(),
-        getRunningProfileId: (): string => this.session.runningProfileId
-      });
+      this.manager = createProfileManager(this.store, this.context.filesDir,
+        (): UiSessionCoordinator | undefined => this.sessionCtrl);
       this.prefs = new SessionPreferencesStore(new HarmonyPreferencesStorage(this.context), (): void => {
         if (this.lifecycle.foreground) this.showToast('设置保存失败，重启应用后可能丢失');
       }, (): void => {
