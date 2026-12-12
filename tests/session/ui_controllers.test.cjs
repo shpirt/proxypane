@@ -422,6 +422,25 @@ async function main() {
     h.session.dispose();
   }
 
+  // On reattach only the running revision can supply routing, even for the same profile id.
+  {
+    const revisions = new Map([['prof-a:r1', makeRouting('running')]]);
+    const h = setupHarness({ resolveProfileRouting: (_id, ref) => revisions.get(ref) });
+    h.setSelectedRef('prof-a:r3');
+    h.session.setSelectedProfile('prof-a', makeRouting('latest'));
+    h.client.connected = true;
+    h.client.connectionStatus = 'connected';
+    h.session.observeStatus('connected');
+    const attached = makeSnapshot('session', 'Connected', 'op-attach');
+    h.session.observeSnapshot({ ...attached, profileRef: 'prof-a:r1' });
+    assert.equal(h.session.activeProfileRouting().globalSelectorTag, 'running');
+    h.session.observeSnapshot({ ...attached, profileRef: 'prof-a:r2' });
+    assert.equal(h.session.activeProfileRouting(), undefined);
+    h.session.observeSnapshot({ ...attached, profileRef: 'prof-a:r3' });
+    assert.equal(h.session.activeProfileRouting().globalSelectorTag, 'latest');
+    h.session.dispose();
+  }
+
   // Don't issue a reload for a target replaced while validation was outstanding.
   {
     const h = setupHarness({ validate: async () => {

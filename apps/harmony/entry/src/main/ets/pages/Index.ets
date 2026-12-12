@@ -574,6 +574,7 @@ struct Index {
         onStateChange: (state: UiProfileState): void => { this.syncProfileState(state); },
         onSelectedLoaded: async (meta: ProfileMeta | undefined): Promise<void> => {
           await this.projectSelectedProfile(meta);
+          this.profileCtrl?.pruneRevisionCache(this.profileRoutingCache, this.sessionCtrl?.getRunningProfileRef() ?? '');
         },
         onProfileSelectedByUser: (meta: ProfileMeta): void => {
           if (this.sessionCtrl?.isSessionConnected() && meta.id !== this.runningProfileId) {

@@ -1,6 +1,6 @@
 import { StoreError } from './Ports';
 import { ProfileActionError, ProfileManager, ProfileOperationResult, suggestProfileName } from './ProfileManager';
-import { ProfileEditChanges, ProfileMeta, subscriptionHost } from './ProfileStore';
+import { formatProfileRef, ProfileEditChanges, ProfileMeta, subscriptionHost } from './ProfileStore';
 
 export interface UiProfileState {
   profiles: ProfileMeta[];
@@ -109,6 +109,19 @@ export class UiProfileController {
 
   private emit(): void {
     this.ports.onStateChange(this.snapshot());
+  }
+
+  // A live tunnel may still use a revision already dropped from the store's two-version history.
+  pruneRevisionCache<T>(cache: Map<string, T>, runningRef: string): void {
+    if (cache.size === 0) return;
+    const keep = new Set<string>();
+    for (const meta of this.profiles) {
+      if (meta.current !== null) keep.add(formatProfileRef(meta.id, meta.current.rev));
+      if (meta.previous !== null) keep.add(formatProfileRef(meta.id, meta.previous.rev));
+    }
+    cache.forEach((_value: T, ref: string): void => {
+      if (ref !== runningRef && !keep.has(ref)) cache.delete(ref);
+    });
   }
 
   private notifyStatus(message: string): void {

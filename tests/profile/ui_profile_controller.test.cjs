@@ -164,6 +164,42 @@ async function waitIdle(controller) {
 }
 
 async function main() {
+  // Only stored revisions and the exact revision still used by the VPN survive a refresh.
+  {
+    const { store, controller } = setup();
+    const validate = async () => ({ ok: true, code: '', notes: [] });
+    const create = name => store.create({
+      source: 'file', name, family: 'sing-box', dialect: 'sing-box-json', subscriptionUrl: '', body: '{}'
+    }, validate, true);
+    const other = await create('Other');
+    const current = await create('Current');
+    const ref = rev => storeMod.formatProfileRef(current.id, rev);
+    const otherRef = storeMod.formatProfileRef(other.id, other.current.rev);
+    const cache = new Map([[otherRef, 'other'], [ref(1), 'running']]);
+    const refresh = async running => {
+      await controller.refresh();
+      assert.equal(controller.snapshot().profileErrorText, '');
+      controller.pruneRevisionCache(cache, running);
+    };
+    for (let i = 2; i <= 12; ++i) {
+      const next = await store.update(current.id, JSON.stringify({ revision: i }), validate);
+      cache.set(ref(next.current.rev), i);
+      await refresh(ref(1));
+      assert.deepEqual(new Set(cache.keys()), new Set([otherRef, ref(1), ref(i - 1), ref(i)]));
+    }
+    await store.rollback(current.id, validate);
+    await refresh(ref(1));
+    assert.deepEqual([...cache.values()], ['other', 'running', 11]);
+    await refresh('');
+    assert.deepEqual([...cache.values()], ['other', 11]);
+    await store.remove(current.id, ['sing-box']);
+    await refresh('');
+    assert.deepEqual([...cache.keys()], [otherRef]);
+    await store.remove(other.id, ['sing-box']);
+    await refresh('');
+    assert.equal(cache.size, 0);
+  }
+
   // 1. Invalid URL in addSubscription isolates error to addSheetError (never pollutes profileErrorText)
   {
     const h = setup();
