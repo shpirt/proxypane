@@ -1,3 +1,4 @@
+import { ToolbarAction } from '../components/ToolbarAction';
 import { common, Want } from '@kit.AbilityKit';
 import { SymbolGlyphModifier, uiObserver } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
@@ -1733,30 +1734,21 @@ struct Index {
   private buildConnectionsNavMenus() {
     Row({ space: isMediumOrLarger(this.currentWidthBp()) ? 8 : 3 }) {
       Row() {
-        Row() {
-          SymbolGlyph($r('sys.symbol.magnifyingglass'))
-            .fontSize(18)
-            .fontColor([
-              !this.isSessionConnected() || !this.connectionsFeatureEnabled() ? ThemeColors.textMuted :
-                (this.connectionsSearchOpen ?
-                  ThemeColors.accentText : ThemeColors.textPrimary)
-            ])
-            .animation(ThemeMotion.colorFast())
-        }
-        .width(38)
-        .height(38)
-        .borderRadius(999)
-        .backgroundColor(ThemeColors.circleBtnBg)
-        .justifyContent(FlexAlign.Center)
+        ToolbarAction({
+          icon: $r('sys.symbol.magnifyingglass'),
+          iconSize: 18,
+          selected: this.connectionsSearchOpen
+        })
       }
       .id('conn-search-toggle-btn')
+      .focusable(true)
+      .accessibilitySelected(this.connectionsSearchOpen)
       .width(44)
       .height(44)
       .justifyContent(FlexAlign.Center)
       .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
       .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
-      .accessibilityText('搜索连接')
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
+      .accessibilityText(this.connectionsSearchOpen ? '关闭搜索' : '搜索连接')
       .onClick((): void => {
         this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
           this.connectionsSearchOpen = !this.connectionsSearchOpen;
@@ -1767,28 +1759,20 @@ struct Index {
       })
 
       Row() {
-        Row() {
-          SymbolGlyph(this.connectionsPaused ? $r('sys.symbol.play') : $r('sys.symbol.pause'))
-            .fontSize(16)
-            .fontColor([
-              !this.isSessionConnected() || !this.connectionsFeatureEnabled() ? ThemeColors.textMuted :
-                (this.connectionsPaused ? ThemeColors.statusWarn : ThemeColors.textPrimary)
-            ])
-            .animation(ThemeMotion.colorFast())
-        }
-        .width(38)
-        .height(38)
-        .borderRadius(999)
-        .backgroundColor(ThemeColors.circleBtnBg)
-        .justifyContent(FlexAlign.Center)
+        ToolbarAction({
+          icon: this.connectionsPaused ? $r('sys.symbol.play') : $r('sys.symbol.pause'),
+          iconSize: 16,
+          selected: this.connectionsPaused
+        })
       }
       .id('conn-pause-toggle-btn')
+      .focusable(true)
+      .accessibilitySelected(this.connectionsPaused)
       .width(44)
       .height(44)
       .justifyContent(FlexAlign.Center)
       .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
       .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
       .accessibilityText(this.connectionsPaused ? '恢复刷新' : '暂停刷新')
       .onClick((): void => {
         this.connectionsPaused = !this.connectionsPaused;
@@ -1806,28 +1790,20 @@ struct Index {
       })
 
       Row() {
-        Row() {
-          SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
-            .fontSize(17)
-            .fontColor([
-              !this.isSessionConnected() || !this.connectionsFeatureEnabled() ? ThemeColors.textMuted :
-                (this.connectionsSortMode !== 'date' ? ThemeColors.accentText : ThemeColors.textPrimary)
-            ])
-            .animation(ThemeMotion.colorFast())
-        }
-        .width(38)
-        .height(38)
-        .borderRadius(999)
-        .backgroundColor(ThemeColors.circleBtnBg)
-        .justifyContent(FlexAlign.Center)
+        ToolbarAction({
+          icon: $r('sys.symbol.dot_grid_1x2'),
+          iconSize: 18,
+          selected: this.connectionsSortMode !== 'date'
+        })
       }
       .id('conn-more-menu-btn')
+      .focusable(true)
+      .accessibilitySelected(this.connectionsSortMode !== 'date')
       .width(44)
       .height(44)
       .justifyContent(FlexAlign.Center)
       .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
       .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
       .accessibilityText('更多操作')
       .bindMenu(
         this.isSessionConnected() && this.connectionsFeatureEnabled() ?
@@ -1870,16 +1846,6 @@ struct Index {
     }
   }
 
-  @Builder
-  private utilityIcon(icon: Resource) {
-    Stack({ alignContent: Alignment.Center }) {
-      SymbolGlyph(icon).fontSize(18).fontColor([ThemeColors.textPrimary])
-    }
-    .width(38).height(38)
-    .borderRadius(19)
-    .backgroundColor(ThemeColors.circleBtnBg)
-  }
-
   private processPanelSelected(): boolean {
     return this.processOpen && isMediumOrLarger(this.currentWidthBp());
   }
@@ -1888,32 +1854,20 @@ struct Index {
   private buildLogActions() {
     Row({ space: isMediumOrLarger(this.currentWidthBp()) ? 8 : 3 }) {
       Row() {
-        Row({ space: 7 }) {
-          if (isMediumOrLarger(this.currentWidthBp())) {
-            SymbolGlyph($r('sys.symbol.doc_text'))
-              .fontSize(17)
-              .fontColor([this.processOpen ? ThemeColors.accentText : ThemeColors.textPrimary])
-          }
-          Text('进程日志')
-            .fontSize(isMediumOrLarger(this.currentWidthBp()) ? 14 : 13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.processPanelSelected() ?
-              ThemeColors.accentText : ThemeColors.textPrimary)
-        }
-        .height(40)
-        .padding({ left: isMediumOrLarger(this.currentWidthBp()) ? 13 : 7,
-          right: isMediumOrLarger(this.currentWidthBp()) ? 13 : 7 })
-        .borderRadius(20)
-        .borderWidth(1)
-        .borderColor(this.processPanelSelected() ? ThemeColors.accentText : Color.Transparent)
-        .backgroundColor(this.processPanelSelected() ?
-          ThemeColors.tileSelectedBg : ThemeColors.circleBtnBg)
-        .animation(ThemeMotion.colorFast())
+        ToolbarAction({
+          icon: $r('sys.symbol.diagnostic_analytics'),
+          iconSize: isMediumOrLarger(this.currentWidthBp()) ? 18 : 20,
+          label: isMediumOrLarger(this.currentWidthBp()) ? '进程日志' : '',
+          selected: this.processPanelSelected()
+        })
       }
       .id('process-logs-btn')
-      .focusable(true)
       .height(44)
+      .focusable(true)
+      .accessibilitySelected(this.processPanelSelected())
       .accessibilityText(this.processPanelSelected() ? '收起进程日志' : '查看进程日志')
+      .bindTips('进程日志')
+      .gesture(LongPressGesture({ repeat: false }).onAction((): void => { this.showToast('进程日志'); }))
       .onClick((): void => {
         if (isMediumOrLarger(this.currentWidthBp())) {
           if (!this.processOpen) {
@@ -1926,9 +1880,10 @@ struct Index {
         }
       })
       Row() {
-        this.utilityIcon(this.logSearchOpen ? $r('sys.symbol.xmark') : $r('sys.symbol.magnifyingglass'))
+        ToolbarAction({ icon: $r('sys.symbol.magnifyingglass'), selected: this.logSearchOpen })
       }
       .id('logs-search-btn')
+      .accessibilitySelected(this.logSearchOpen)
       .focusable(true)
       .width(44).height(44).justifyContent(FlexAlign.Center)
       .accessibilityText(this.logSearchOpen ? '关闭搜索' : '搜索日志')
@@ -1941,7 +1896,7 @@ struct Index {
         });
       })
       Row() {
-        this.utilityIcon($r('sys.symbol.dot_grid_1x2'))
+        ToolbarAction({ icon: $r('sys.symbol.dot_grid_1x2') })
       }
       .id('logs-more-btn')
       .focusable(true)
@@ -1956,7 +1911,7 @@ struct Index {
   private buildUtilityHeader(page: string) {
     Row({ space: isMediumOrLarger(this.currentWidthBp()) ? 8 : 3 }) {
       Row() {
-        this.utilityIcon($r('sys.symbol.chevron_left'))
+        ToolbarAction({ icon: $r('sys.symbol.chevron_left') })
       }
       .width(44).height(44).justifyContent(FlexAlign.Center)
       .id(page === 'connections' ? 'conn-back-btn' : 'logs-back-btn')

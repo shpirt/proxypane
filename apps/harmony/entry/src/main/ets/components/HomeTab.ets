@@ -143,6 +143,8 @@ struct HomeBentoKvRow {
 
 @Component
 export struct HomeTab {
+  @State private powerHovered: boolean = false;
+  @State private powerPressed: boolean = false;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop profiles: ProfileMeta[] = [];
   @Prop selectedProfile: ProfileMeta | undefined = undefined;
@@ -454,7 +456,7 @@ export struct HomeTab {
           this.onOpenProfiles();
         })
     } else {
-      Button({ type: ButtonType.Normal }) {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
         Column({ space: 5 }) {
           Stack({ alignContent: Alignment.Center }) {
             if (this.isPowerBusy()) {
@@ -472,6 +474,7 @@ export struct HomeTab {
           .aspectRatio(1)
           .borderRadius(ThemeRadius.pill)
           .backgroundColor(this.powerButtonBg())
+          .colorBlend(this.powerHovered || this.powerPressed ? ThemeColors.pressOverlay : Color.Transparent)
           .animation(ThemeMotion.colorFast())
 
           Text(this.powerLabel())
@@ -487,8 +490,13 @@ export struct HomeTab {
       .borderRadius(ThemeRadius.control)
       .enabled(this.powerButtonEnabled())
       .accessibilityText(this.powerButtonAccessibility())
-      .hoverEffect(HoverEffect.Highlight)
-      .clickEffect({ level: ClickEffectLevel.MIDDLE, scale: 0.92 })
+      .hoverEffect(HoverEffect.None)
+      .onHover((over: boolean): void => { this.powerHovered = over; })
+      .onTouch((event: TouchEvent): void => {
+        if (event.type !== TouchType.Move) {
+          this.powerPressed = event.type === TouchType.Down;
+        }
+      })
       .onClick((): void => {
         this.handlePowerButtonClick();
       })
