@@ -63,6 +63,9 @@ export {
   OnlineSelectionIdentity, resolveOnlineProfileId, SessionBusyFlags, SessionOperationExecutor, UiSessionClientLike,
   UiSessionCoordinator, UiSessionPorts, UiSessionStartError, UiSessionState
 } from './UiSessionController';
+export {
+  ConnectionView, emptyConnectionsState, UiConnectionsController, UiConnectionsPorts, UiConnectionsState
+} from './UiConnectionsController';
 export { UiLogPorts, UiLogReader, UiLogState } from './UiLogReader';
 export { UiNodesClient, UiNodesController, UiNodesPorts, UiNodesState } from './UiNodesController';
 export {

@@ -502,7 +502,7 @@ export class ControlSessionClient {
     return response.connectionCounts;
   }
 
-  async listConnections(): Promise<ConnectionRecord[]> {
+  async listConnections(current?: () => boolean): Promise<ConnectionRecord[]> {
     let args: ConnectionArgs = { action: 'list' };
     const records: ConnectionRecord[] = [];
     while (true) {
@@ -513,6 +513,7 @@ export class ControlSessionClient {
         (page.next !== -1 && page.next !== (args.page ?? 0) + 1)) throw new Error('invalid_cursor');
       records.push(...page.records);
       if (page.next === -1) return records;
+      if (current !== undefined && !current()) throw new Error('connections_cancelled');
       args = { action: 'list', cursor: page.cursor, page: page.next };
     }
   }

@@ -674,6 +674,29 @@ async function main() {
     await client.close();
   }
 
+  // A stale list must not send the next cursor into a replacement session.
+  {
+    const pages = [];
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend(tr, data) {
+        const req = JSON.parse(data.trim());
+        const ack = { v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, rev: REV };
+        if (req.m === 'hello') ack.snapshot = snap();
+        else {
+          pages.push(req.connections.page ?? 0);
+          ack.connections = { cursor: OP, records: [], next: req.connections.page === 1 ? -1 : 1 };
+        }
+        setTimeout(() => tr.emitText(encodeFrame(ack)), 1);
+      }
+    }), {}, { requestTimeoutMs: 100 });
+    await client.attach('/tmp/sock', REV);
+    await assert.rejects(client.listConnections(() => false), /connections_cancelled/);
+    assert.deepEqual(pages, [0]);
+    assert.deepEqual(await client.listConnections(() => true), []);
+    assert.deepEqual(pages, [0, 0, 1]);
+    await client.close();
+  }
+
   // 16. listGroups, selectNode, and probeNodes (probe uses extended timeout > requestTimeoutMs).
   {
     const transports = [];
