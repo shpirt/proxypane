@@ -330,15 +330,15 @@ export class ProfileStore extends ProfileReader {
       const next = Math.max(meta.nextRev, (meta.current?.rev ?? 0) + 1, (meta.previous?.rev ?? 0) + 1);
       const revision = await this.sealCandidate(id, next, body, validate);
       const dropped = meta.previous;
-      meta.previous = meta.current;
-      meta.current = revision;
-      meta.nextRev = next + 1;
-      meta.status = meta.source === 'subscription' && !(await this.urlReadable(id, meta.urlRev)) ? 'url_unreadable' : 'ok';
-      meta.updatedAt = revision.savedAt;
-      meta.lastRefreshErrorCode = '';
-      meta.lastRefreshFailedAt = 0;
-      applySummaryPatch(meta, summary);
       try {
+        meta.previous = meta.current;
+        meta.current = revision;
+        meta.nextRev = next + 1;
+        meta.status = meta.source === 'subscription' && !(await this.urlReadable(id, meta.urlRev)) ? 'url_unreadable' : 'ok';
+        meta.updatedAt = revision.savedAt;
+        meta.lastRefreshErrorCode = '';
+        meta.lastRefreshFailedAt = 0;
+        applySummaryPatch(meta, summary);
         await this.save(index);
       } catch (error) {
         await this.bestEffortRemove(bodyPath(id, next));
