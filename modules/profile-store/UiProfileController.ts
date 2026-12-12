@@ -1,6 +1,6 @@
 import { StoreError } from './Ports';
 import { ProfileActionError, ProfileManager, ProfileOperationResult, suggestProfileName } from './ProfileManager';
-import { ProfileEditChanges, ProfileMeta, subscriptionHost } from './ProfileStore';
+import { formatProfileRef, ProfileEditChanges, ProfileMeta, subscriptionHost } from './ProfileStore';
 
 export interface UiProfileState {
   profiles: ProfileMeta[];
@@ -83,6 +83,9 @@ export class UiProfileController {
   private refreshingProfileId: string = '';
   private profileErrorText: string = '';
   private profileStatusMessage: string = '';
+  // Drafts can change while the accepted operation still owns the storage write.
+  private addDraftRevision: number = 0;
+  private editDraftRevision: number = 0;
   private addSheetError: string = '';
   private editSheetError: string = '';
   private profileText: string = '当前配置：正在加载';
@@ -111,21 +114,36 @@ export class UiProfileController {
     this.ports.onStateChange(this.snapshot());
   }
 
+  // A live tunnel may still use a revision already dropped from the store's two-version history.
+  pruneRevisionCache<T>(cache: Map<string, T>, runningRef: string): void {
+    if (cache.size === 0) return;
+    const keep = new Set<string>();
+    for (const meta of this.profiles) {
+      if (meta.current !== null) keep.add(formatProfileRef(meta.id, meta.current.rev));
+      if (meta.previous !== null) keep.add(formatProfileRef(meta.id, meta.previous.rev));
+    }
+    cache.forEach((_value: T, ref: string): void => {
+      if (ref !== runningRef && !keep.has(ref)) cache.delete(ref);
+    });
+  }
+
   private notifyStatus(message: string): void {
     this.profileStatusMessage = message;
     this.ports.onToast(message);
   }
 
-  clearAddSheetError(): void {
-    if (this.addSheetError.length > 0) {
-      this.addSheetError = '';
+  updateAddDraft(error: string = ''): void {
+    this.addDraftRevision += 1;
+    if (this.addSheetError !== error) {
+      this.addSheetError = error;
       this.emit();
     }
   }
 
-  clearEditSheetError(): void {
-    if (this.editSheetError.length > 0) {
-      this.editSheetError = '';
+  updateEditDraft(error: string = ''): void {
+    this.editDraftRevision += 1;
+    if (this.editSheetError !== error) {
+      this.editSheetError = error;
       this.emit();
     }
   }
@@ -258,6 +276,7 @@ export class UiProfileController {
       this.emit();
       return;
     }
+    const revision = this.addDraftRevision;
     onAccepted?.();
     this.runProfile(async (): Promise<void> => {
       const finalName = rawName.trim() ? suggestProfileName(rawName, trimmedUrl) : '';
@@ -265,13 +284,16 @@ export class UiProfileController {
         const selectAfter = await this.shouldSelectAfterImport();
         const outcome = await this.ports.manager.addSubscription(finalName, trimmedUrl, selectAfter);
         this.profileErrorText = '';
-        this.addSheetError = '';
         this.ports.onShow('message', `profile.subscription_added notes=${outcome.notes.length}`);
         await this.refresh();
-        onSuccess();
+        if (revision === this.addDraftRevision) onSuccess();
         this.ports.onToast('订阅已添加');
       } catch (error) {
         this.ports.onShow('message', formatProfileActionLog('Subscription failed', error as Object));
+        if (revision !== this.addDraftRevision) {
+          this.ports.onToast('添加订阅失败');
+          return;
+        }
         this.addSheetError = describeProfileActionError(error as Object, this.ports.describeError);
         this.emit();
       }
@@ -489,6 +511,8 @@ export class UiProfileController {
         return;
       }
     }
+    const revision = this.editDraftRevision;
+    this.editSheetError = '';
     onAccepted?.();
     try {
       const changes: ProfileEditChanges = {};
@@ -502,12 +526,15 @@ export class UiProfileController {
         await this.ports.manager.editProfile(target.id, changes);
       }
       this.profileErrorText = '';
-      this.editSheetError = '';
       this.notifyStatus('配置已更新');
       await this.refresh();
-      onSuccess();
+      if (revision === this.editDraftRevision) onSuccess();
     } catch (error) {
       this.ports.onShow('message', formatProfileActionLog('Edit failed', error as Object));
+      if (revision !== this.editDraftRevision) {
+        this.ports.onToast('保存配置失败');
+        return;
+      }
       this.editSheetError = describeProfileActionError(error as Object, this.ports.describeError);
       this.emit();
     }

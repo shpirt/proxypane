@@ -1,7 +1,10 @@
 // Host Node tests for UiProfileController (error isolation, VPN-active confirmation, busy guard).
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const path = require('node:path');
 const storeMod = require(process.argv[2]);
+const { ProfileSheet } = require(path.resolve(path.dirname(process.argv[2]),
+  '../../apps/harmony/entry/src/main/ets/control/ProfileSheet.js'));
 const {
   ProfileActionError, ProfileManager, ProfileStore, SecretBox, StoreError, SubscriptionDownloader, UiProfileController
 } = storeMod;
@@ -164,6 +167,68 @@ async function waitIdle(controller) {
 }
 
 async function main() {
+  // A follow-up can only open once the matching "more" sheet has actually gone away.
+  const idle = new ProfileSheet();
+  for (const kind of ['edit', 'info']) {
+    const more = idle.open('more', 'first');
+    assert.equal(more.visible('more'), true);
+    const outgoing = more.close(kind);
+    assert.equal(outgoing.visible('more'), false);
+    assert.equal(outgoing.visible(kind), false);
+    assert.equal(outgoing.open('more', 'second'), outgoing);
+    assert.equal(outgoing.close(kind === 'info' ? 'edit' : 'info'), outgoing);
+    assert.equal(outgoing.dismissed('add', true), outgoing);
+    assert.equal(outgoing.dismissed('more', false).kind, 'none');
+    const shown = outgoing.dismissed('more', true);
+    assert.equal(shown.visible(kind), true);
+    assert.equal(shown.profileId, 'first');
+    assert.equal(shown.dismissed('more', true), shown);
+    assert.equal(shown.dismissed(kind, true).profileId, '');
+  }
+  for (const kind of ['add', 'switch']) {
+    const sheet = idle.open(kind);
+    assert.equal(sheet.visible(kind), true);
+    assert.equal(sheet.dismissed(kind, false).kind, 'none');
+    assert.equal(sheet.close().dismissed(kind, false).kind, 'none');
+  }
+  assert.equal(idle.open('edit', 'repair').visible('edit'), true);
+  assert.equal(idle.open('more', '').kind, 'none');
+  // Only stored revisions and the exact revision still used by the VPN survive a refresh.
+  {
+    const { store, controller } = setup();
+    const validate = async () => ({ ok: true, code: '', notes: [] });
+    const create = name => store.create({
+      source: 'file', name, family: 'sing-box', dialect: 'sing-box-json', subscriptionUrl: '', body: '{}'
+    }, validate, true);
+    const other = await create('Other');
+    const current = await create('Current');
+    const ref = rev => storeMod.formatProfileRef(current.id, rev);
+    const otherRef = storeMod.formatProfileRef(other.id, other.current.rev);
+    const cache = new Map([[otherRef, 'other'], [ref(1), 'running']]);
+    const refresh = async running => {
+      await controller.refresh();
+      assert.equal(controller.snapshot().profileErrorText, '');
+      controller.pruneRevisionCache(cache, running);
+    };
+    for (let i = 2; i <= 12; ++i) {
+      const next = await store.update(current.id, JSON.stringify({ revision: i }), validate);
+      cache.set(ref(next.current.rev), i);
+      await refresh(ref(1));
+      assert.deepEqual(new Set(cache.keys()), new Set([otherRef, ref(1), ref(i - 1), ref(i)]));
+    }
+    await store.rollback(current.id, validate);
+    await refresh(ref(1));
+    assert.deepEqual([...cache.values()], ['other', 'running', 11]);
+    await refresh('');
+    assert.deepEqual([...cache.values()], ['other', 11]);
+    await store.remove(current.id, ['sing-box']);
+    await refresh('');
+    assert.deepEqual([...cache.keys()], [otherRef]);
+    await store.remove(other.id, ['sing-box']);
+    await refresh('');
+    assert.equal(cache.size, 0);
+  }
+
   // 1. Invalid URL in addSubscription isolates error to addSheetError (never pollutes profileErrorText)
   {
     const h = setup();
@@ -187,7 +252,7 @@ async function main() {
       assert.equal(draft, value);
       assert.ok(h.controller.snapshot().addSheetError);
       assert.equal(h.controller.snapshot().profileBusy, false);
-      h.controller.clearAddSheetError();
+      h.controller.updateAddDraft();
       await h.controller.refresh();
       assert.equal(h.controller.snapshot().addSheetError, '');
     }
@@ -201,6 +266,54 @@ async function main() {
     await waitIdle(h.controller);
     assert.equal(requests, 1);
     assert.ok(h.controller.snapshot().addSheetError);
+  }
+
+  // A submitted write may finish after dismissal or a new draft. Only its own sheet can close.
+  for (const fails of [false, true]) {
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    const h = setup({ fetch: async () => {
+      await pending;
+      if (fails) throw Error('unavailable');
+      return { statusCode: 200, location: '', body: Buffer.from('{}') };
+    } });
+    let closed = false;
+    let accepted = false;
+    h.controller.submitAddSubscription('First', 'https://feed.example/file',
+      () => { closed = true; }, () => { accepted = true; });
+    assert.equal(accepted, true);
+    h.controller.updateAddDraft();
+    h.controller.updateAddDraft('new draft warning');
+    finish();
+    await waitIdle(h.controller);
+    assert.equal(closed, false, 'late add must not close the replacement draft');
+    assert.equal(h.controller.snapshot().addSheetError, 'new draft warning');
+    assert.equal(h.controller.snapshot().profiles.length, fails ? 0 : 1);
+    assert.equal(h.toasts.length, 1);
+    if (fails) assert.equal(h.toasts[0], '添加订阅失败');
+  }
+  for (const fails of [false, true]) {
+    const h = setup();
+    h.setPickedFile({ name: 'first.json', content: '{}' });
+    await h.controller.importLocal();
+    const id = h.controller.snapshot().selectedProfileId;
+    const edit = h.store.edit.bind(h.store);
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    h.store.edit = async (...args) => {
+      await pending;
+      if (fails) throw new StoreError('store_error', 'write failed');
+      return edit(...args);
+    };
+    let closed = false;
+    h.controller.runSaveEdit(id, 'Edited', '', () => { closed = true; });
+    h.controller.updateEditDraft();
+    finish();
+    await waitIdle(h.controller);
+    assert.equal(closed, false, 'late edit must not close the replacement draft');
+    assert.equal(h.controller.snapshot().editSheetError, '');
+    if (fails) assert.equal(h.toasts.at(-1), '保存配置失败');
+    else assert.equal(h.controller.snapshot().selectedMeta.name, 'Edited');
   }
 
   // A server name is a one-time suggestion. Never derive it from URL paths or rename on refresh.

@@ -46,6 +46,7 @@ export struct AddProfileSheet {
               .borderRadius(ThemeRadius.control)
               .padding({ left: 14, right: 14 })
               .onChange((value: string): void => {
+                this.pasteSeq += 1;
                 this.onUrlChange(value);
               })
 

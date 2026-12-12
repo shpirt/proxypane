@@ -942,13 +942,15 @@ async function main() {
       }).plan.apps,
       { mode: 'only', bundles: ['com.example.a', 'com.example.z'] }
     );
-    assert.deepEqual(
-      deriveSingBox(profileWithAppScope, {
-        routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '',
-        appProxyMode: 'except', appProxyBundles: []
-      }).plan.apps,
-      { mode: 'all', bundles: [] }
-    );
+    for (const appProxyMode of ['except', 'only']) {
+      assert.deepEqual(
+        deriveSingBox(profileWithAppScope, {
+          routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '',
+          appProxyMode, appProxyBundles: []
+        }).plan.apps,
+        { mode: 'all', bundles: [] }
+      );
+    }
   }
   console.log('PASS: profile derivation, platform mapping and preparation with fakes; core start NOT RUN here');
 }

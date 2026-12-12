@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { load } = require('./resolve.cjs');
-const { MAX_APP_BUNDLES } = require('@proxypane/contract');
-const { searchCatalog, toggleCatalogBundles } = load('HarmonyAppCatalog');
+const { MAX_APP_BUNDLES, toggleCatalogBundles } = require('@proxypane/contract');
+const { searchCatalog } = load('HarmonyAppCatalog');
 
 // A match in another category must not send the user to manual entry.
 const query = ' UnionPay ';
