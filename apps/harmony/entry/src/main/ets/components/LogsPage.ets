@@ -1,6 +1,6 @@
 import { ToolbarAction } from './ToolbarAction';
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
-import { formatClockTime, formatLogLevel, LogEntry, LogLevel } from '@proxypane/contract';
+import { formatClockTime, formatLogLevel, formatLogMessage, LogEntry, LogLevel } from '@proxypane/contract';
 import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius } from '../theme/ThemeTokens';
 
 type FilterLevel = LogLevel | 'all';
@@ -215,7 +215,7 @@ export struct LogsPage {
         .fontSize(ThemeFont.caption)
         .fontWeight(FontWeight.Medium)
         .fontColor(levelColor(entry.level))
-      Text(entry.text)
+      Text(formatLogMessage(entry))
         .fontSize(ThemeFont.body)
         .fontColor(ThemeColors.textPrimary)
         .wordBreak(WordBreak.BREAK_ALL)

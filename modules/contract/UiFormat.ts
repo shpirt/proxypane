@@ -332,6 +332,17 @@ export function formatLogLevel(level: LogLevel): string {
   }
 }
 
+// Elide just the recognized display prefix. Keep context, source tags and the stored message intact.
+const LOG_PREFIX = /^([A-Z]+)\[(?:[0-9]{4}|[1-9][0-9]{4,9})\] (?=\S)/;
+
+export function formatLogMessage(entry: LogEntry): string {
+  const prefix = LOG_PREFIX.exec(entry.text);
+  if (prefix === null || prefix[1] !== entry.level.toUpperCase()) {
+    return entry.text;
+  }
+  return entry.text.slice(prefix[0].length);
+}
+
 export function visibleLogs(entries: LogEntry[], level: LogLevel | 'all', query: string): LogEntry[] {
   const term = query.trim().toLowerCase();
   if (level === 'all' && !term) {

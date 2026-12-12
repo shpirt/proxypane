@@ -28,6 +28,23 @@ const vpn = require('@proxypane/vpn');
   assert.throws(() => page([{ ...entries[0], level: 'mystery' }]), /invalid_log_page/);
 }
 
+// Only the list presentation elides a matching level and elapsed-time prefix.
+{
+  const data = (text, level = 'debug') => Object.freeze({ seq: 1, tsMs: 1000, level, text });
+  for (const level of ['info', 'debug', 'trace', 'warn', 'error', 'fatal', 'panic']) {
+    const entry = data(level.toUpperCase() + '[0000] reference: ready', level);
+    assert.equal(contract.formatLogMessage(entry), 'reference: ready');
+    assert.deepEqual(contract.visibleLogs([entry], 'all', '[0000]'), [entry]);
+  }
+  const body = '[123 5ms] router: example: INFO[0000] inner\nline 2';
+  assert.equal(contract.formatLogMessage(data('INFO[53646] ' + body, 'info')), body);
+  for (const raw of ['DEBUG[0000]', 'DEBUG[0000]  ', 'DEBUG[123] short', 'DEBUG[1234]missing space',
+    'DEBUG[12x4] malformed', 'INFO[0010] different severity', 'DEBUG plain', 'prefix DEBUG[0010] body',
+    '2026-01-01 12:00:00 DEBUG body', 'DEBUG[00000] noncanonical', 'debug[0000] lower', '']) {
+    assert.equal(contract.formatLogMessage(data(raw)), raw);
+  }
+}
+
 async function testPolicySwitch() {
   const old = { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
   const next = { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: 'group' };
