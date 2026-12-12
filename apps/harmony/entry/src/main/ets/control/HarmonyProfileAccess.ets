@@ -22,7 +22,8 @@ async function readFile(uri: string): Promise<string> {
     // Do not trust picker stat.size; read sequentially up to MAX_CONFIG_BYTES.
     let bytes: Uint8Array;
     try {
-      bytes = await readAllBytesAsync(file.fd, MAX_CONFIG_BYTES);
+      const read: Promise<Uint8Array> = readAllBytesAsync(file.fd, MAX_CONFIG_BYTES);
+      bytes = await read;
     } catch (readErr) {
       if (readErr instanceof ChunkedReadError && readErr.code === 'too_large') {
         throw new ProfileActionError('too_large');
@@ -83,7 +84,8 @@ export function createProfileManager(
         return { ok: false, code: checked.code, notes: checked.notes };
       }
       try {
-        await bridge.checkConfig(checked.config, filesDir);
+        const validation: Promise<void> = bridge.checkConfig(checked.config, filesDir);
+        await validation;
         return {
           ok: true,
           code: '',
