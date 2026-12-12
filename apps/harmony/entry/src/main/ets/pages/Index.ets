@@ -45,8 +45,7 @@ import {
 import { HomeTab } from '../components/HomeTab';
 import { GlobalExitSheet } from '../components/GlobalExitSheet';
 import { NodesPresentation, NodesTab } from '../components/NodesTab';
-import { ProfileSheet } from '../control/ProfileSheet';
-import { ProfileSheets } from '../components/ProfileSheets';
+import { ProfileForms, ProfileSheets } from '../components/ProfileSheets';
 import { ProfilesTab } from '../components/ProfilesTab';
 import { SettingsTab } from '../components/SettingsTab';
 import { LogSession } from '../control/LogSession';
@@ -164,9 +163,7 @@ struct Index {
   };
   @State themeMode: ThemeMode = 'system';
   @State showGlobalExitSheet: boolean = false;
-  @State private profileSheet: ProfileSheet = new ProfileSheet();
-  @State addSheetError: string = '';
-  @State editSheetError: string = '';
+  @State private forms: ProfileForms = new ProfileForms();
   @State refreshingProfileId: string = '';
   @State private connectionCounts: ConnectionCounts | undefined = undefined;
   @State private connections: ConnectionsPresentation = new ConnectionsPresentation();
@@ -283,8 +280,7 @@ struct Index {
     this.profileBusy = s.profileBusy;
     this.refreshingProfileId = s.refreshingProfileId;
     this.profileErrorText = s.profileErrorText;
-    this.addSheetError = s.addSheetError;
-    this.editSheetError = s.editSheetError;
+    this.forms.updateErrors(s.addSheetError, s.editSheetError);
   }
 
   private initControllers(): void {
@@ -481,7 +477,7 @@ struct Index {
           }
         },
         onNeedsUrlFix: (id: string): void => {
-          if (!this.lifecycle.disposed) this.profileSheet = this.profileSheet.open('edit', id);
+          if (!this.lifecycle.disposed) this.forms.open('edit', id);
         },
         onStateChange: (state: UiProfileState): void => { this.syncProfileState(state); },
         onSelectedLoaded: async (meta: ProfileMeta | undefined): Promise<void> => {
@@ -1069,13 +1065,13 @@ struct Index {
               this.switchTab(2);
             },
             onOpenAddProfile: (): void => {
-              this.profileSheet = this.profileSheet.open('add');
+              this.forms.open('add');
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
             },
             onOpenSwitchProfile: (): void => {
-              this.profileSheet = this.profileSheet.open('switch');
+              this.forms.open('switch');
             },
             onOpenGlobalExit: (): void => {
               this.showGlobalExitSheet = true;
@@ -1108,7 +1104,7 @@ struct Index {
             probeUrl: this.nodeProbeUrl,
             onSaveError: (): void => { this.showToast('无法保存节点显示设置'); },
             onOpenAddProfile: (): void => {
-              this.profileSheet = this.profileSheet.open('add');
+              this.forms.open('add');
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
@@ -1128,7 +1124,7 @@ struct Index {
             refreshingProfileId: this.refreshingProfileId,
             userErrorText: this.profileErrorText,
             onOpenAddProfile: (): void => {
-              this.profileSheet = this.profileSheet.open('add');
+              this.forms.open('add');
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
@@ -1145,7 +1141,7 @@ struct Index {
               this.profileCtrl?.refreshSingle(id);
             },
             onMoreProfile: (id: string): void => {
-              this.profileSheet = this.profileSheet.open('more', id);
+              this.forms.open('more', id);
             }
           })
         }
@@ -1216,15 +1212,13 @@ struct Index {
       .width('100%')
 
       ProfileSheets({
-        sheet: $profileSheet,
+        forms: this.forms,
         preferType: this.sheetPreferType(),
         profiles: this.profiles,
         selectedProfileId: this.selectedProfileId,
         runningProfileId: this.runningProfileId,
         sessionActive: this.isVpnSessionActive(),
         busy: this.profileBusy,
-        addError: this.addSheetError,
-        editError: this.editSheetError,
         controller: this.profileCtrl,
         onManage: (): void => { this.switchTab(2); }
       })
