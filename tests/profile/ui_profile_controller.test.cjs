@@ -581,7 +581,7 @@ async function main() {
     const failures = new Set();
     let changed = false;
     const h = setup({ fetch: async url => {
-      if (failures.has(url.slice(-1))) throw new ProfileActionError('network_error');
+      if (failures.has(url.slice(-1))) throw new ProfileActionError(url.endsWith('/b') ? 'http_status' : 'network_error');
       const body = changed && url.endsWith('/b') ? '{"outbounds":[]}' : '{}';
       return { statusCode: 200, location: '', body: Buffer.from(body) };
     } });
@@ -598,7 +598,7 @@ async function main() {
     assert.ok(failed.lastRefreshFailedAt > 0);
     assert.equal(failed.current.rev, a.current.rev);
     assert.equal(h.controller.snapshot().selectedMeta.lastRefreshErrorCode, 'network_error');
-    assert.equal(h.controller.snapshot().profileErrorText, 'err:network_error');
+    assert.equal(h.controller.snapshot().profileErrorText, '');
 
     const checkAll = async () => {
       h.controller.refreshAll();
@@ -608,9 +608,15 @@ async function main() {
     };
     failures.add('b');
     assert.match(await checkAll(), /2 个订阅全部更新失败/);
+    const errors = () => h.controller.snapshot().profiles.map(p => p.lastRefreshErrorCode);
+    assert.deepEqual(errors(), ['network_error', 'http_status']);
+    assert.equal(h.controller.snapshot().profileErrorText, '');
     failures.delete('b');
+    h.controller.refreshSingle(b.id);
+    await waitIdle(h.controller);
+    assert.deepEqual(errors(), ['network_error', '']);
     assert.match(await checkAll(), /1 个无变化，1 个失败/);
-    assert.equal(h.controller.snapshot().profileErrorText, 'err:network_error');
+    assert.equal(h.controller.snapshot().profileErrorText, '');
     assert.equal(h.contentChangedMetas.length, 0);
     h.setVpnActive(true);
     h.setRunningProfileId(b.id);
@@ -635,9 +641,33 @@ async function main() {
     await waitIdle(h.controller);
     const failed = h.controller.snapshot();
     assert.equal(failed.selectedMeta.lastRefreshErrorCode, 'invalid:json');
-    assert.equal(failed.profileErrorText, 'err:' + failed.selectedMeta.lastRefreshErrorCode);
+    assert.equal(failed.profileErrorText, '');
     assert.equal(failed.selectedMeta.current.rev, before.current.rev);
     assert.equal(h.contentChangedMetas.length, 0);
+  }
+
+  // A metadata write failure must not swallow the download error or attach it to another row.
+  {
+    let fail = false;
+    const h = setup({ fetch: async () => {
+      if (fail) throw new ProfileActionError('network_error');
+      return { statusCode: 200, location: '', body: Buffer.from('{}') };
+    } });
+    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+    await waitIdle(h.controller);
+    const id = h.controller.snapshot().selectedProfileId;
+    h.store.recordRefreshFailure = async () => { throw new Error('cannot write'); };
+    fail = true;
+    h.controller.refreshSingle(id);
+    await waitIdle(h.controller);
+    await h.controller.refresh();
+    assert.equal(h.controller.snapshot().profiles[0].lastRefreshErrorCode, 'network_error');
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+    assert.equal((await h.store.list())[0].lastRefreshErrorCode, '');
+    fail = false;
+    h.controller.refreshSingle(id);
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().profiles[0].lastRefreshErrorCode, '');
   }
 
   // 10. Online refresh & delete rules: unchanged body skips reload; changed running body fires onProfileContentChanged; only running profile delete disconnects

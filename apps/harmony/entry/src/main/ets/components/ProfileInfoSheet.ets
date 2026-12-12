@@ -1,7 +1,6 @@
-import { describeUserError } from '@proxypane/contract';
 import { ProfileMeta } from '@proxypane/profile-store';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
-import { formatAppScopeLabel, formatProfileTime } from './ProfileFormat';
+import { formatAppScopeLabel, formatProfileTime, profileRefreshFailure } from './ProfileFormat';
 
 interface ProfileInfoRow {
   label: string;
@@ -13,14 +12,10 @@ interface ProfileInfoRow {
 export struct ProfileInfoSheet {
   @Prop profile: ProfileMeta | undefined = undefined;
 
-  private hasRecentRefreshFailure(p: ProfileMeta): boolean {
-    return p.lastRefreshFailedAt > 0 && p.lastRefreshFailedAt >= p.updatedAt && p.lastRefreshErrorCode.length > 0;
-  }
-
   private recentUpdateText(p: ProfileMeta): string {
     const timeStr = formatProfileTime(p.updatedAt);
-    if (this.hasRecentRefreshFailure(p)) {
-      const reason = describeUserError(p.lastRefreshErrorCode);
+    const reason = profileRefreshFailure(p);
+    if (reason.length > 0) {
       return `上次更新失败（${reason}），已保留原配置（${timeStr}）`;
     }
     return `${timeStr}${p.source === 'file' ? '导入' : '更新'}`;
@@ -66,7 +61,7 @@ export struct ProfileInfoSheet {
           this.buildKvRow({
             label: '最近更新',
             value: this.recentUpdateText(this.profile),
-            valueColor: this.hasRecentRefreshFailure(this.profile) ? ThemeColors.statusWarn : ThemeColors.textSecondary
+            valueColor: profileRefreshFailure(this.profile).length > 0 ? ThemeColors.statusWarn : ThemeColors.textSecondary
           })
           Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
           this.buildKvRow({
