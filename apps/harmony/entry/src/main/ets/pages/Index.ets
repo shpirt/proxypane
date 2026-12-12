@@ -5,7 +5,7 @@ import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { vpnExtension } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { ExtendBarMode, HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
+import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import bridge from 'libproxypane.so';
 import {
   AppProxyMode, buildDiagnosticReport, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
@@ -36,7 +36,6 @@ import { VpnAuthObserver } from '../control/VpnAuthObserver';
 import { HarmonyNotificationPort } from '../notification/HarmonyNotificationPort';
 import {
   applyApplicationColorMode,
-  isLargeBreakpoint,
   isMediumOrLarger,
   ThemeColors,
   ThemeFont,
@@ -1389,10 +1388,6 @@ struct Index {
     return this.breakpoint !== undefined ? this.breakpoint.widthBreakpoint : WidthBreakpoint.WIDTH_SM;
   }
 
-  private isSidebarMode(): boolean {
-    return isLargeBreakpoint(this.currentWidthBp());
-  }
-
   private sheetPreferType(): SheetType {
     return isMediumOrLarger(this.currentWidthBp()) ? SheetType.CENTER : SheetType.BOTTOM;
   }
@@ -2252,14 +2247,14 @@ struct Index {
         }
         .tabBar(this.buildBottomTabStyle('设置', $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill')))
       }
-      .barPosition(this.isSidebarMode() ? BarPosition.Start : BarPosition.End)
-      .vertical(this.isSidebarMode())
-      .scrollable(!this.isSidebarMode())
-      .barOverlap(!this.isSidebarMode())
-      .barMode(this.isSidebarMode() ? ExtendBarMode.HALF_SCREEN_FIXED : BarMode.Fixed)
-      .barBackgroundColor(this.isSidebarMode() ? ThemeColors.bgCanvas : Color.Transparent)
-      .animationDuration(0)
-      .barFloatingStyle(this.isSidebarMode() ? undefined : {
+      .barPosition(BarPosition.End)
+      .vertical(false)
+      .barOverlap(true)
+      .barMode(BarMode.Fixed)
+      .barBackgroundColor(Color.Transparent)
+      .animationDuration(220)
+      .barFloatingStyle({
+        barWidth: { mediumWidth: 350, largeWidth: 392 },
         systemMaterialEffect: {
           materialType: hdsMaterial.MaterialType.IMMERSIVE,
           materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
