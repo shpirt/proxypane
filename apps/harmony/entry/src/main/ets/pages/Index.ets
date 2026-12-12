@@ -45,6 +45,7 @@ import {
 import { HomeTab } from '../components/HomeTab';
 import { GlobalExitSheet } from '../components/GlobalExitSheet';
 import { NodesPresentation, NodesTab } from '../components/NodesTab';
+import { HomeTraffic, SessionPresentation } from '../control/SessionPresentation';
 import { ProfileCatalog } from '../control/ProfileCatalog';
 import { ProfileForms, ProfileSheets } from '../components/ProfileSheets';
 import { ProfilesTab } from '../components/ProfilesTab';
@@ -124,37 +125,19 @@ struct Index {
   private readonly navPathStack: NavPathStack = new NavPathStack();
   private readonly tabsController: HdsTabsController = new HdsTabsController();
   @State currentTab: number = 0;
-  @State uptimeText: string = '00:00:00';
-  @State trafficAvailable: boolean = false;
-  @State rxTotalText: string = '—';
-  @State txTotalText: string = '—';
-  @State rxRateText: string = '—';
-  @State txRateText: string = '—';
-  @State userErrorText: string = '';
-  @State homeErrorKind: string = '';
-  @State serviceEndedAbnormal: boolean = false;
+  @State private session: SessionPresentation = new SessionPresentation();
+  @State private traffic: HomeTraffic = new HomeTraffic();
   @State exportingDiagnostics: boolean = false;
   private readonly diagnosticExporter: DiagnosticExporter = new DiagnosticExporter({
     setBusy: (busy: boolean): void => { this.exportingDiagnostics = busy; },
     notify: (message: string): void => { this.showToast(message); }
   });
   @State private catalog: ProfileCatalog = new ProfileCatalog();
-  @State runningProfileId: string = '';
-  @State connectionStatus: ConnectionStatus = 'disconnected';
-  @State snapshotView: ServiceSnapshot | undefined = undefined;
-  @State connectBusy: boolean = false;
-  @State displayStatus: ConnectionStatus = 'disconnected';
-  @State stopBusy: boolean = false;
   @State private nodes: NodesPresentation = new NodesPresentation();
   @State nodeProbeUrl: string = DEFAULT_NODE_PROBE_URL;
-  @State routingMode: RoutingMode = 'rule';
-  @State dnsStrategy: DnsStrategy = 'profile';
-  @State globalOutbound: string = '';
   @State private appProxy: AppProxyView = { mode: 'profile', bundles: [], applying: false, reconnecting: false };
   private appProxyEditor: UiAppProxyEditor | undefined = undefined;
   @State showManualBundleSheet: boolean = false;
-  @State activeRouting: ProfileRoutingCapabilities | undefined = undefined;
-  @State switchingPolicy: boolean = false;
   @State notification: VpnNotificationState = {
     permission: 'unknown', permissionBusy: false, published: false, lastErrorCode: ''
   };
@@ -234,31 +217,15 @@ struct Index {
   });
 
   private syncSessionState(s: UiSessionState): void {
-    this.connectionStatus = s.connectionStatus;
-    this.snapshotView = s.snapshotView;
-    this.connectBusy = s.connectBusy;
-    this.stopBusy = s.stopBusy;
-    this.displayStatus = this.sessionCtrl?.effectiveStatus() ?? s.connectionStatus;
-    this.switchingPolicy = s.switchingPolicy;
-    this.runningProfileId = s.runningProfileId;
-    this.activeRouting = this.sessionCtrl?.activeProfileRouting();
-    this.routingMode = s.routingMode;
-    this.dnsStrategy = s.dnsStrategy;
-    this.globalOutbound = s.globalOutbound;
+    if (this.lifecycle.disposed || !this.sessionCtrl) return;
+    this.session.update(s, this.sessionCtrl);
+    this.traffic.update(s);
+    this.session.canStart = this.sessionCtrl.canStartUi(this.catalog.hasSelectedProfile, this.coreDescriptor.linked);
     if (!this.appProxyEditor?.isEditing() && (s.appProxyMode !== this.appProxy.mode ||
       s.appProxyBundles.length !== this.appProxy.bundles.length ||
       s.appProxyBundles.some((pkg: string, i: number): boolean => pkg !== this.appProxy.bundles[i]))) {
       this.appProxy = { mode: s.appProxyMode, bundles: s.appProxyBundles.slice(), applying: false, reconnecting: false };
     }
-    this.userErrorText = s.userErrorText;
-    this.homeErrorKind = s.homeErrorKind;
-    this.serviceEndedAbnormal = s.serviceEndedAbnormal;
-    this.uptimeText = s.uptimeText;
-    this.trafficAvailable = s.trafficAvailable;
-    this.rxTotalText = s.rxTotalText;
-    this.txTotalText = s.txTotalText;
-    this.rxRateText = s.rxRateText;
-    this.txRateText = s.txRateText;
     if (!this.isSessionConnected()) {
       this.nodes.initialSync = false;
     }
@@ -268,6 +235,7 @@ struct Index {
   private syncProfileState(s: UiProfileState): void {
     if (this.lifecycle.disposed) return;
     this.catalog.update(s);
+    this.session.canStart = this.sessionCtrl?.canStartUi(s.hasSelectedProfile, this.coreDescriptor.linked) ?? false;
     this.forms.updateErrors(s.addSheetError, s.editSheetError);
   }
 
@@ -400,7 +368,7 @@ struct Index {
       client: nodesClientAdapter,
       isSessionConnected: (): boolean => this.isSessionConnected(),
       getSelectedProfileId: (): string => this.catalog.selectedProfileId,
-      getRunningProfileId: (): string => this.runningProfileId,
+      getRunningProfileId: (): string => this.session.runningProfileId,
       getRunningProfileRef: (): string => this.sessionCtrl?.getRunningProfileRef() ?? '',
       getOperationId: (): string => this.sessionCtrl?.getOperationId() ?? '',
       getEpoch: (): string => this.sessionCtrl?.getEpoch() ?? '',
@@ -425,7 +393,7 @@ struct Index {
         manager: manager,
         describeError: (code: string): string => describeUserError(code),
         isVpnActive: (): boolean => this.isVpnSessionActive(),
-        getRunningProfileId: (): string => this.runningProfileId,
+        getRunningProfileId: (): string => this.session.runningProfileId,
         disconnectVpn: async (): Promise<boolean> => {
           return this.sessionCtrl !== undefined ? await this.sessionCtrl.disconnectVpn() : false;
         },
@@ -474,13 +442,13 @@ struct Index {
           this.profileCtrl?.pruneRevisionCache(this.profileRoutingCache, this.sessionCtrl?.getRunningProfileRef() ?? '');
         },
         onProfileSelectedByUser: (meta: ProfileMeta): void => {
-          if (this.sessionCtrl?.isSessionConnected() && meta.id !== this.runningProfileId) {
+          if (this.sessionCtrl?.isSessionConnected() && meta.id !== this.session.runningProfileId) {
             this.sessionCtrl.runReloadSelectedProfile();
           }
         },
         onProfileContentChanged: (meta: ProfileMeta): void => {
           if (this.sessionCtrl?.isSessionConnected() &&
-            meta.id === this.runningProfileId &&
+            meta.id === this.session.runningProfileId &&
             meta.id === this.catalog.selectedProfileId) {
             this.sessionCtrl.runReloadSelectedProfile();
           }
@@ -531,7 +499,7 @@ struct Index {
         },
         downloader: new SubscriptionDownloader(new HarmonySubscriptionTransport()),
         isVpnActive: (): boolean => this.isVpnSessionActive(),
-        getRunningProfileId: (): string => this.runningProfileId
+        getRunningProfileId: (): string => this.session.runningProfileId
       });
       this.prefs = new SessionPreferencesStore(new HarmonyPreferencesStorage(this.context), (): void => {
         if (this.lifecycle.foreground) this.showToast('设置保存失败，重启应用后可能丢失');
@@ -646,19 +614,13 @@ struct Index {
       appVersion: this.self?.versionName || 'unknown',
       core: this.coreDescriptor,
       status: this.effectiveStatus(),
-      snapshot: this.snapshotView,
-      routingMode: this.routingMode,
-      dnsStrategy: this.dnsStrategy,
+      snapshot: this.session.snapshotView,
+      routingMode: this.session.routingMode,
+      dnsStrategy: this.session.dnsStrategy,
       notificationPermission: this.notification.permission,
       profileCount: this.catalog.profiles.length,
       hasSelectedProfile: this.catalog.hasSelectedProfile
     }, this.logs.snapshot);
-  }
-
-  // Keep destination props reactive even when the coordinator object stays the same.
-  private online(): boolean {
-    return this.connectionStatus === 'connected' && this.snapshotView?.phase === 'session' &&
-      this.snapshotView.session.state === 'Connected';
   }
 
   private connectionsFeatureEnabled(): boolean {
@@ -729,11 +691,11 @@ struct Index {
   }
 
   private effectiveStatus(): ConnectionStatus {
-    return this.sessionCtrl !== undefined ? this.sessionCtrl.effectiveStatus() : this.connectionStatus;
+    return this.sessionCtrl !== undefined ? this.sessionCtrl.effectiveStatus() : this.session.connectionStatus;
   }
 
   private currentNotificationSpec(): VpnNotificationSpec {
-    return projectVpnNotification(this.effectiveStatus(), this.snapshotView, this.coreDescriptor.coreId, this.routingMode);
+    return projectVpnNotification(this.effectiveStatus(), this.session.snapshotView, this.coreDescriptor.coreId, this.session.routingMode);
   }
 
   private syncNotification(): void {
@@ -742,7 +704,7 @@ struct Index {
 
   private openSubPage(name: string): void {
     if (name === 'app_proxy') {
-      if (this.switchingPolicy || this.connectBusy || this.stopBusy || !this.appProxyEditor?.begin()) return;
+      if (this.session.busy() || !this.appProxyEditor?.begin()) return;
     }
     this.navPathStack.pushPath({ name: name });
   }
@@ -782,24 +744,11 @@ struct Index {
     }
   }
 
-  private canStartUi(): boolean {
-    return this.sessionCtrl !== undefined &&
-      this.sessionCtrl.canStartUi(this.catalog.hasSelectedProfile, this.coreDescriptor.linked);
-  }
-
-  private canCancelUi(): boolean {
-    return this.sessionCtrl !== undefined && this.sessionCtrl.canCancelUi();
-  }
-
-  private canStopUi(): boolean {
-    return this.sessionCtrl !== undefined && this.sessionCtrl.canStopUi();
-  }
-
   private globalExitDelay(): string {
-    if (this.globalOutbound.length === 0) {
+    if (this.session.globalOutbound.length === 0) {
       return '';
     }
-    return this.nodes.snapshot.nodeDelayMap[this.globalOutbound] ?? '';
+    return this.nodes.snapshot.nodeDelayMap[this.session.globalOutbound] ?? '';
   }
 
   private currentWidthBp(): WidthBreakpoint {
@@ -837,15 +786,15 @@ struct Index {
   @Builder
   private buildGlobalExitSheet() {
     GlobalExitSheet({
-      candidates: this.activeRouting?.globalCandidates ?? [],
-      selectedTag: this.globalOutbound,
+      candidates: this.session.activeRouting?.globalCandidates ?? [],
+      selectedTag: this.session.globalOutbound,
       nodeDelayMap: this.nodes.snapshot.nodeDelayMap,
       memberTypeMap: this.nodes.snapshot.memberTypeMap,
-      busy: this.switchingPolicy || this.connectBusy || this.stopBusy,
+      busy: this.session.busy(),
       onPick: (tag: string): void => {
         this.showGlobalExitSheet = false;
         this.sessionCtrl?.applyPolicyChange(
-          this.buildPolicyWithOverrides('global', this.dnsStrategy, tag)
+          this.buildPolicyWithOverrides('global', this.session.dnsStrategy, tag)
         ).catch(() => {});
       }
     })
@@ -870,8 +819,8 @@ struct Index {
           page: name,
           widthBp: this.currentWidthBp(),
           bottomInset: this.scrollInset(),
-          connected: this.online(),
-          ended: this.connectionStatus === 'service_ended',
+          connected: this.session.online(),
+          ended: this.session.connectionStatus === 'service_ended',
           coreDescriptor: this.coreDescriptor,
           session: this.logs,
           exporting: this.exportingDiagnostics,
@@ -908,7 +857,7 @@ struct Index {
           mode: this.appProxy.mode,
           bundles: this.appProxy.bundles,
           isConnected: this.isSessionConnected(),
-          busy: this.connectBusy || this.stopBusy || this.switchingPolicy,
+          busy: this.session.busy(),
           onSelectMode: (m: AppProxyMode): void => {
             this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
               this.appProxyEditor?.selectMode(m);
@@ -952,7 +901,7 @@ struct Index {
       NavDestination() {
         ConnectionsDestination({
           widthBp: this.currentWidthBp(),
-          connected: this.online(),
+          connected: this.session.online(),
           featureEnabled: this.connectionsFeatureEnabled(),
           model: this.connections,
           controller: this.connectionsCtrl,
@@ -985,53 +934,15 @@ struct Index {
         TabContent() {
           HomeTab({
             widthBp: this.currentWidthBp(),
-            profiles: this.catalog.profiles,
-            selectedProfile: this.catalog.selected,
-            runningProfile: this.catalog.find(this.runningProfileId),
-            effectiveStatus: this.displayStatus,
-            snapshotView: this.snapshotView,
-            coreLinked: this.coreDescriptor.linked,
-            routingModesEnabled: isControlEnabled(this.coreDescriptor, 'routingModes'),
-            connectBusy: this.connectBusy,
-            stopBusy: this.stopBusy,
-            switchingPolicy: this.switchingPolicy,
-            serviceEndedAbnormal: this.serviceEndedAbnormal,
-            homeErrorKind: this.homeErrorKind,
-            userErrorText: this.userErrorText,
-            profileErrorText: this.catalog.error,
-            uptimeText: this.uptimeText,
-            trafficAvailable: this.trafficAvailable,
-            rxRateText: this.rxRateText,
-            rxTotalText: this.rxTotalText,
-            txRateText: this.txRateText,
-            txTotalText: this.txTotalText,
-            routingMode: this.routingMode,
-            globalSupported: this.activeRouting?.globalSupported ?? true,
-            directSupported: this.activeRouting?.directSupported ?? true,
-            globalOutbound: this.globalOutbound,
-            globalCandidatesCount: this.activeRouting?.globalCandidates.length ?? 0,
-            policyGroupsCount: this.nodes.visible(this.online(), this.snapshotView?.profileRef ?? '').length,
+            session: this.session,
+            traffic: this.traffic,
+            catalog: this.catalog,
+            core: this.coreDescriptor,
+            policyGroupsCount: this.nodes.visible(this.session.online(), this.session.snapshotView?.profileRef ?? '').length,
             globalExitDelay: this.globalExitDelay(),
-            canStart: this.canStartUi(),
-            canCancel: this.canCancelUi(),
-            canStop: this.canStopUi(),
-            connectionsEnabled: this.connectionsFeatureEnabled() && this.connectionCounts !== undefined,
-            activeConnectionsCount: this.connectionCounts?.active ?? 0,
-            closedConnectionsCount: this.connectionCounts?.closed ?? 0,
-            appProxyMode: this.appProxy.mode,
-            appProxyBundlesCount: this.appProxy.bundles.length,
-            appProxyBusy: this.appProxy.applying ||
-              this.switchingPolicy || this.connectBusy || this.stopBusy,
-            appProxyReconnecting: this.appProxy.reconnecting,
-            onConnect: (): void => {
-              this.sessionCtrl?.runConnect();
-            },
-            onDisconnect: (): void => {
-              this.sessionCtrl?.runDisconnect();
-            },
-            onReconnectSelected: (): void => {
-              this.sessionCtrl?.runReconnect();
-            },
+            counts: this.connectionCounts,
+            appProxy: this.appProxy,
+            controller: this.sessionCtrl,
             onOpenLogs: (): void => {
               this.openSubPage('logs');
             },
@@ -1055,7 +966,7 @@ struct Index {
             },
             onSetRoutingMode: (mode: RoutingMode): void => {
               this.sessionCtrl?.applyPolicyChange(
-                this.buildPolicyWithOverrides(mode, this.dnsStrategy, this.globalOutbound)
+                this.buildPolicyWithOverrides(mode, this.session.dnsStrategy, this.session.globalOutbound)
               ).catch(() => {});
             },
             onOpenConnections: (): void => {
@@ -1073,8 +984,8 @@ struct Index {
             widthBp: this.currentWidthBp(),
             profilesCount: this.catalog.profiles.length,
             model: this.nodes,
-            isConnected: this.online(),
-            profileRef: this.snapshotView?.profileRef ?? '',
+            isConnected: this.session.online(),
+            profileRef: this.session.snapshotView?.profileRef ?? '',
             core: this.coreDescriptor,
             controller: this.nodesCtrl,
             prefs: this.prefs,
@@ -1094,8 +1005,8 @@ struct Index {
           ProfilesTab({
             widthBp: this.currentWidthBp(),
             catalog: this.catalog,
-            runningProfileId: this.runningProfileId,
-            sessionActive: this.isVpnSessionActive(),
+            runningProfileId: this.session.runningProfileId,
+            sessionActive: this.session.active,
             onOpenAddProfile: (): void => {
               this.forms.open('add');
             },
@@ -1123,24 +1034,24 @@ struct Index {
         TabContent() {
           SettingsTab({
             widthBp: this.currentWidthBp(),
-            dnsStrategy: this.dnsStrategy,
+            dnsStrategy: this.session.dnsStrategy,
             appProxySummary: this.appProxyRowSummary(),
             appProxyBusy: this.appProxy.applying ||
-              this.switchingPolicy || this.connectBusy || this.stopBusy,
+              this.session.busy(),
             appProxyReconnecting: this.appProxy.reconnecting,
             nodeProbeUrl: this.nodeProbeUrl,
             themeMode: this.themeMode,
             notification: this.notification,
             notifications: this.notifications,
-            connected: this.online(),
-            policyBusy: this.switchingPolicy || this.connectBusy || this.stopBusy,
+            connected: this.session.online(),
+            policyBusy: this.session.busy(),
             versionName: this.self?.versionName ?? '',
             dnsPolicyEnabled: isControlEnabled(this.coreDescriptor, 'dnsPolicy'),
             probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
             connectionsSummary: this.connectionsSettingsSummary(),
             onDnsChange: (strategy: DnsStrategy): void => {
               this.sessionCtrl?.applyPolicyChange(
-                this.buildPolicyWithOverrides(this.routingMode, strategy, this.globalOutbound)
+                this.buildPolicyWithOverrides(this.session.routingMode, strategy, this.session.globalOutbound)
               ).catch(() => { this.showToast('无法应用 DNS 策略'); });
             },
             onProbeUrlChange: (url: string): void => {
@@ -1188,8 +1099,8 @@ struct Index {
         forms: this.forms,
         preferType: this.sheetPreferType(),
         catalog: this.catalog,
-        runningProfileId: this.runningProfileId,
-        sessionActive: this.isVpnSessionActive(),
+        runningProfileId: this.session.runningProfileId,
+        sessionActive: this.session.active,
         controller: this.profileCtrl,
         onManage: (): void => { this.switchTab(2); }
       })
