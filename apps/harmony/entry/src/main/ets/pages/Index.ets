@@ -474,8 +474,9 @@ struct Index {
         }
       },
       onNodesClear: (): void => { this.nodesCtrl?.clearRuntime(); },
-      onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string): void => {
-        this.nodesCtrl?.replaySavedSelections(opId, profileId, profileRef, epoch).catch(() => {});
+      onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string,
+        policySelector: string): void => {
+        this.nodesCtrl?.replaySavedSelections(opId, profileId, profileRef, epoch, policySelector).catch(() => {});
       },
       onRequestGlobalExitSheet: (): void => { this.showGlobalExitSheet = true; },
       resolveProfileRouting: (_profileId: string, profileRef: string): ProfileRoutingCapabilities | undefined =>

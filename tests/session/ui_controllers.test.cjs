@@ -185,8 +185,8 @@ function setupHarness(overrides = {}) {
       }
     },
     onNodesClear: () => { nodesCtrl?.clearRuntime(); },
-    onReplaySavedNodes: (opId, profileId, profileRef, epoch) => {
-      nodesCtrl?.replaySavedSelections(opId, profileId, profileRef, epoch);
+    onReplaySavedNodes: (opId, profileId, profileRef, epoch, policySelector) => {
+      nodesCtrl?.replaySavedSelections(opId, profileId, profileRef, epoch, policySelector);
     },
     onRequestGlobalExitSheet: () => { globalExitRequested = true; },
     resolveProfileRouting: overrides.resolveProfileRouting,
@@ -878,11 +878,11 @@ async function main() {
   {
     const directBlockedRouting = makeRouting('Proxy', false, false);
     const profBRouting = makeRouting('Proxy', false, true);
-    const replayCalls = [];
     const h = setupHarness({
-      savedSelections: { 'prof-b': { Proxy: 'jp-01' } },
+      savedSelections: { 'prof-b': { Proxy: 'jp-01', Media: 'jp-01' } },
       resolveProfileRouting: (pId) => pId === 'prof-b' ? profBRouting : undefined
     });
+    h.client.groupsPages[0].groups.push({ ...h.client.groupsPages[0].groups[0], id: 'Media' });
 
     // Selected profile is prof-a (directSupported=false), so direct mode is refused / falls back to rule.
     h.session.setSelectedProfile('prof-a', directBlockedRouting);
@@ -913,9 +913,11 @@ async function main() {
     assert.equal(h.session.snapshot().dnsStrategy, 'prefer_ipv4');
     assert.equal(h.session.snapshot().globalOutbound, 'hk-01');
     await new Promise((r) => setTimeout(r, 10));
+    // The core already applied the global selection. Replaying an older per-group
+    // choice would switch it back after connect. Independent groups still replay.
     assert.deepEqual(
       h.calls.filter((c) => c[0] === 'selectNode'),
-      [['selectNode', 'Proxy', 'jp-01']]
+      [['selectNode', 'Media', 'jp-01']]
     );
 
     // Mid-replay epoch or profileRef mismatch aborts before selectNode.
@@ -926,7 +928,7 @@ async function main() {
       h.client.epoch = 'epoch-2'; // epoch rotates while listGroups is in flight
       return page;
     };
-    await h.nodesCtrl.replaySavedSelections('op-attach-2', 'prof-b', 'prof-b:r3', 'epoch-1');
+    await h.nodesCtrl.replaySavedSelections('op-attach-2', 'prof-b', 'prof-b:r3', 'epoch-1', 'Proxy');
     assert.equal(h.calls.filter((c) => c[0] === 'selectNode').length, callsBeforeMismatch);
     h.client.listGroups = async (offset, limit) => {
       const page = await origListGroups(offset, limit);
@@ -937,9 +939,24 @@ async function main() {
       });
       return page;
     };
-    await h.nodesCtrl.replaySavedSelections('op-attach-2', 'prof-b', 'prof-b:r3', 'epoch-2');
+    await h.nodesCtrl.replaySavedSelections('op-attach-2', 'prof-b', 'prof-b:r3', 'epoch-2', 'Proxy');
     assert.equal(h.calls.filter((c) => c[0] === 'selectNode').length, callsBeforeMismatch);
-    void replayCalls;
+  }
+
+  // In rule mode the real selector still follows its own saved choice.
+  {
+    const h = setupHarness({ savedSelections: { 'prof-a': { Proxy: 'jp-01' } } });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    h.client.connected = true;
+    h.client.connectionStatus = 'connected';
+    h.session.observeStatus('connected');
+    h.session.observeSnapshot({
+      ...makeSnapshot('session', 'Connected', 'op-rule'),
+      profileRef: 'prof-a:r1',
+      policy: { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' }
+    });
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(h.calls.filter((c) => c[0] === 'selectNode'), [['selectNode', 'Proxy', 'jp-01']]);
   }
 
   // 11. R07/R15: isProfileOperationBusy blocks canStartUi/connectVpn, and cancelProbe aborts in-flight probeGroup.
