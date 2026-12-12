@@ -2,6 +2,7 @@ import { ThemeColors, ThemeFont, ThemeSpacing } from '../theme/ThemeTokens';
 
 @Component
 export struct NavigationRow {
+  @Prop minHeight: number = ThemeSpacing.rowMinHeight;
   @Prop rowId: string = '';
   @Prop label: string = '';
   @Prop value: string = '';
@@ -46,7 +47,7 @@ export struct NavigationRow {
     }
     .id(this.rowId)
     .width('100%')
-    .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
+    .constraintSize({ minHeight: this.minHeight })
     .padding({ left: 16, right: 16, top: 12, bottom: 12 })
     .alignItems(VerticalAlign.Center)
     .opacity(this.disabled ? 0.6 : 1)
