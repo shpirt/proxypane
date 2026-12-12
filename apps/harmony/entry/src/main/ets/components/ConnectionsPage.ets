@@ -51,15 +51,15 @@ struct ConnectionRowCard {
   }
 
   build() {
-    Column({ space: 5 }) {
+    Column({ space: 8 }) {
       Row({ space: 10 }) {
         Circle({ width: 7, height: 7 })
           .fill(isConnectionActive(this.record) ? ThemeColors.statusOk : ThemeColors.textMuted)
         Text(this.presentation().title)
-          .fontSize(15)
+          .fontSize(15.5)
           .fontWeight(FontWeight.Medium)
           .fontColor(ThemeColors.textPrimary)
-          .maxLines(1)
+          .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
 
@@ -68,6 +68,10 @@ struct ConnectionRowCard {
           .fontWeight(this.presentation().rightTopMuted ? FontWeight.Regular : FontWeight.Medium)
           .fontColor(this.presentation().rightTopMuted ? ThemeColors.textMuted : ThemeColors.textPrimary)
           .fontFeature("'tnum' 1")
+          .maxLines(2)
+          .constraintSize({ maxWidth: '60%' })
+          .textAlign(TextAlign.End)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -81,7 +85,7 @@ struct ConnectionRowCard {
         }
         .fontSize(12.5)
         .fontColor(ThemeColors.textMuted)
-        .maxLines(1)
+        .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
 
@@ -89,13 +93,19 @@ struct ConnectionRowCard {
           .fontSize(12.5)
           .fontColor(ThemeColors.textMuted)
           .fontFeature("'tnum' 1")
+          .maxLines(2)
+          .constraintSize({ maxWidth: '60%' })
+          .textAlign(TextAlign.End)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
     }
     .id(`conn-row-${this.rowIndex}`)
     .width('100%')
-    .padding({ left: 16, right: 16, top: 13, bottom: 13 })
+    .constraintSize({ minHeight: 78 })
+    .justifyContent(FlexAlign.Center)
+    .padding({ left: 16, right: 16, top: 14, bottom: 14 })
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
     .hoverEffect(HoverEffect.Highlight)
@@ -280,7 +290,7 @@ export struct ConnectionsPage {
           iconColor: ThemeColors.textMuted,
           iconBg: ThemeColors.bgSub,
           title: '暂无活跃连接',
-          desc: '连接 VPN 后，实时请求与出站记录将显示在这里',
+          desc: '连接 VPN 后可查看实时请求和出站记录',
           btnLabel: '返回首页',
           primaryBtn: true,
           onAction: (): void => {
@@ -294,7 +304,7 @@ export struct ConnectionsPage {
           iconColor: ThemeColors.textMuted,
           iconBg: ThemeColors.bgSub,
           title: '当前内核版本暂不支持连接管理',
-          desc: '连接列表与单条断开能力将在内核升级支持连接追踪后启用',
+          desc: '当前无法追踪和断开单条连接',
           btnLabel: '返回首页',
           primaryBtn: true,
           onAction: (): void => {
@@ -397,118 +407,134 @@ export struct ConnectionsPage {
         }
         .width('100%')
         .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
-        .padding({ left: 16, right: 16, top: 4, bottom: 10 })
+        .padding({ top: 4, bottom: 12 })
 
-        if (this.loading && this.connections.length === 0) {
+        Stack({ alignContent: Alignment.Bottom }) {
           Column() {
-            Column({ space: 12 }) {
-              LoadingProgress()
-                .width(32)
-                .height(32)
-                .color(ThemeColors.accentText)
+            if (this.loading && this.connections.length === 0) {
+              Column() {
+                Column({ space: 12 }) {
+                  LoadingProgress()
+                    .width(32)
+                    .height(32)
+                    .color(ThemeColors.accentText)
 
-              Text('正在同步连接列表…')
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(ThemeColors.textPrimary)
+                  Text('正在同步连接列表…')
+                    .fontSize(17)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(ThemeColors.textPrimary)
+                }
+                .id('conn-loading-card')
+                .width('100%')
+                .constraintSize({ maxWidth: 480 })
+                .padding({ top: 36, bottom: 36, left: 22, right: 22 })
+                .backgroundColor(ThemeColors.bgCard)
+                .borderRadius(ThemeRadius.card)
+                .alignItems(HorizontalAlign.Center)
+              }
+              .layoutWeight(1)
+              .width('100%')
+              .padding({ left: 16, right: 16, bottom: 24 })
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+            } else if (this.refreshFailed && !this.hasSnapshot) {
+              ConnectionsEmptyCard({
+                idStr: 'conn-error-card',
+                symbol: $r('sys.symbol.exclamationmark_triangle'),
+                iconColor: ThemeColors.statusError,
+                iconBg: ThemeColors.alertRedBg,
+                title: '暂时无法加载连接',
+                desc: '请稍后再试',
+                btnLabel: '重试',
+                primaryBtn: true,
+                onAction: (): void => {
+                  this.onReload();
+                }
+              })
+            } else if (this.filtered().length === 0) {
+              ConnectionsEmptyCard({
+                idStr: 'conn-empty-filtered',
+                symbol: $r('sys.symbol.magnifyingglass'),
+                iconColor: ThemeColors.textMuted,
+                iconBg: ThemeColors.bgSub,
+                title: this.searchQuery.trim().length > 0 ? '没有匹配的连接' : '当前分类暂无记录',
+                desc: this.searchQuery.trim().length > 0 ?
+                  '可尝试其它域名、节点或清空搜索' : '新的网络请求建立后会自动出现在此列表中',
+                btnLabel: this.searchQuery.trim().length > 0 ? '清空搜索' : '',
+                primaryBtn: false,
+                onAction: (): void => {
+                  this.onClearSearch();
+                }
+              })
+            } else {
+              Column() {
+                List({ space: 10 }) {
+                  Repeat<ConnectionRecord>(this.filtered()).each((row: RepeatItem<ConnectionRecord>) => {
+                    ListItem() {
+                      ConnectionRowCard({
+                        record: row.item,
+                        nowMs: this.nowMs,
+                        rowIndex: row.index,
+                        onTap: (id: string): void => {
+                          this.onOpenDetail(id);
+                        }
+                      })
+                    }
+                    .swipeAction(
+                      isConnectionActive(row.item) && !this.busy ?
+                        { end: this.buildSwipeDisconnect(row.item.id) } : undefined
+                    )
+                  }).key((item: ConnectionRecord): string => item.id)
+                }
+                .width('100%')
+                .layoutWeight(1)
+                .lanes(isMediumOrLarger(this.widthBp) ? 2 : 1, 14)
+                .contentStartOffset(2)
+                .contentEndOffset(this.refreshFailed && this.hasSnapshot ? 84 : 24)
+                .scrollBar(BarState.Off)
+              }
+              .layoutWeight(1)
+              .width('100%')
+              .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
             }
-            .id('conn-loading-card')
+          }
+          .width('100%')
+          .height('100%')
+          if (this.refreshFailed && this.hasSnapshot) {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                .fontSize(16)
+                .fontColor([ThemeColors.statusWarn])
+              Text('刷新失败，显示上次记录')
+                .fontSize(ThemeFont.caption)
+                .fontColor(ThemeColors.textSecondary)
+                .layoutWeight(1)
+              Button('重试', { buttonStyle: ButtonStyleMode.TEXTUAL })
+                .id('conn-refresh-retry')
+                .height(ThemeSpacing.touchMinHeight)
+                .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
+                .fontColor(ThemeColors.accentText)
+                .accessibilityText('重新加载连接列表')
+                .onClick((): void => { this.onReload(); })
+            }
+            .id('conn-refresh-status')
             .width('100%')
             .constraintSize({ maxWidth: 480 })
-            .padding({ top: 36, bottom: 36, left: 22, right: 22 })
+            .padding({ left: 16, right: 8, top: 4, bottom: 4 })
             .backgroundColor(ThemeColors.bgCard)
             .borderRadius(ThemeRadius.card)
-            .alignItems(HorizontalAlign.Center)
+            .shadow({ radius: 14, color: '#1A000000', offsetY: 3 })
+            .margin({ bottom: 14 })
           }
-          .layoutWeight(1)
-          .width('100%')
-          .padding({ left: 16, right: 16, bottom: 24 })
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-        } else if (this.refreshFailed && !this.hasSnapshot) {
-          ConnectionsEmptyCard({
-            idStr: 'conn-error-card',
-            symbol: $r('sys.symbol.exclamationmark_triangle'),
-            iconColor: ThemeColors.statusError,
-            iconBg: ThemeColors.alertRedBg,
-            title: '暂时无法加载连接',
-            desc: '请稍后再试',
-            btnLabel: '重试',
-            primaryBtn: true,
-            onAction: (): void => {
-              this.onReload();
-            }
-          })
-        } else if (this.filtered().length === 0) {
-          ConnectionsEmptyCard({
-            idStr: 'conn-empty-filtered',
-            symbol: $r('sys.symbol.magnifyingglass'),
-            iconColor: ThemeColors.textMuted,
-            iconBg: ThemeColors.bgSub,
-            title: this.searchQuery.trim().length > 0 ? '没有匹配的连接' : '当前分类暂无记录',
-            desc: this.searchQuery.trim().length > 0 ?
-              '可尝试其它域名、节点或清空搜索' : '新的网络请求建立后会自动出现在此列表中',
-            btnLabel: this.searchQuery.trim().length > 0 ? '清空搜索' : '',
-            primaryBtn: false,
-            onAction: (): void => {
-              this.onClearSearch();
-            }
-          })
-        } else {
-          Column() {
-            List({ space: 10 }) {
-              Repeat<ConnectionRecord>(this.filtered()).each((row: RepeatItem<ConnectionRecord>) => {
-                ListItem() {
-                  ConnectionRowCard({
-                    record: row.item,
-                    nowMs: this.nowMs,
-                    rowIndex: row.index,
-                    onTap: (id: string): void => {
-                      this.onOpenDetail(id);
-                    }
-                  })
-                }
-                .swipeAction(
-                  isConnectionActive(row.item) && !this.busy ?
-                    { end: this.buildSwipeDisconnect(row.item.id) } : undefined
-                )
-              }).key((item: ConnectionRecord): string => item.id)
-            }
-            .width('100%')
-            .layoutWeight(1)
-            .lanes(isMediumOrLarger(this.widthBp) ? 2 : 1, 10)
-            .contentStartOffset(2)
-            .contentEndOffset(24)
-            .scrollBar(BarState.Off)
-          }
-          .layoutWeight(1)
-          .width('100%')
-          .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
-          .padding({ left: 16, right: 16 })
         }
-        if (this.refreshFailed && this.hasSnapshot) {
-          Row({ space: 8 }) {
-            Text('暂时无法更新，显示上次的连接记录')
-              .fontSize(ThemeFont.caption)
-              .fontColor(ThemeColors.textSecondary)
-              .layoutWeight(1)
-            Button('重试', { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .id('conn-refresh-retry')
-              .height(ThemeSpacing.touchMinHeight)
-              .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
-              .fontColor(ThemeColors.accentText)
-              .accessibilityText('重新加载连接列表')
-              .onClick((): void => { this.onReload(); })
-          }
-          .id('conn-refresh-status')
-          .width('100%')
-          .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
-          .padding({ left: 20, right: 16 })
-        }
+        .width('100%')
+        .layoutWeight(1)
       }
     }
     .width('100%')
     .height('100%')
+    .padding({ left: this.isConnected && this.connectionsEnabled ? 16 : 0,
+      right: this.isConnected && this.connectionsEnabled ? 16 : 0 })
     .backgroundColor(ThemeColors.bgCanvas)
     .alignItems(HorizontalAlign.Center)
   }
