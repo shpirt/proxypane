@@ -115,7 +115,7 @@ export function isMediumOrLarger(widthBp: WidthBreakpoint): boolean {
 }
 
 export function tabBottomPadding(widthBp: WidthBreakpoint): number {
-  return isLargeBreakpoint(widthBp) ? 24 : 76;
+  return isMediumOrLarger(widthBp) ? 100 : 84;
 }
 
 export function nodeGridColumns(widthBp: WidthBreakpoint): number {
@@ -129,13 +129,7 @@ export function nodeGridColumns(widthBp: WidthBreakpoint): number {
 }
 
 export function standardContentMaxWidth(widthBp: WidthBreakpoint): Length {
-  if (isLargeBreakpoint(widthBp)) {
-    return 880;
-  }
-  if (isMediumOrLarger(widthBp)) {
-    return 680;
-  }
-  return '100%';
+  return isMediumOrLarger(widthBp) ? 1060 : '100%';
 }
 
 export function headerTopPadding(widthBp: WidthBreakpoint): number {

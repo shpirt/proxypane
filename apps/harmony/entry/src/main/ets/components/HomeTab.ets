@@ -9,6 +9,7 @@ import {
   headerTopPadding,
   tabHeaderMinHeight,
   isLargeBreakpoint,
+  isMediumOrLarger,
   standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
@@ -17,12 +18,13 @@ import {
   ThemeRadius,
   ThemeSpacing
 } from '../theme/ThemeTokens';
-import { formatExpireDate, quotaExceeded, quotaPercent, quotaUsageText } from './ProfileFormat';
+import { formatExpireDate, formatProfileSummaryLine, quotaExceeded, quotaPercent, quotaUsageText } from './ProfileFormat';
 
 @Component
 struct HomeProfileSection {
   @Require @Prop profile: ProfileMeta;
   @Prop disabled: boolean = false;
+  @Prop wide: boolean = false;
   onOpen: () => void = (): void => {};
 
   build() {
@@ -34,6 +36,16 @@ struct HomeProfileSection {
         disabled: this.disabled,
         onTap: (): void => { this.onOpen(); }
       })
+
+      if (this.wide) {
+        Text(formatProfileSummaryLine(this.profile))
+          .fontSize(ThemeFont.body)
+          .fontColor(ThemeColors.textMuted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 12 })
+      }
 
       if (this.profile.quota !== null) {
         Column({ space: 6 }) {
@@ -75,6 +87,10 @@ struct HomeProfileSection {
       }
     }
     .width('100%')
+    .constraintSize({ minHeight: this.wide ? 150 : 0 })
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor(ThemeColors.bgCard)
+    .borderRadius(ThemeRadius.card)
   }
 }
 
@@ -264,14 +280,24 @@ export struct HomeTab {
     return '未连接';
   }
 
-  private routingModeLabel(): string {
-    if (this.routingMode === 'global') {
-      return '全局模式';
+  private isRetry(): boolean {
+    return this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal && !this.canStop;
+  }
+
+  private powerLabel(): string {
+    if (this.stopBusy) {
+      return '断开中';
     }
-    if (this.routingMode === 'direct') {
-      return '直连模式';
+    if (this.canCancel) {
+      return '取消';
     }
-    return '规则模式';
+    if (this.isSessionConnected()) {
+      return '断开';
+    }
+    if (this.canStop && !this.canStart) {
+      return '停止';
+    }
+    return this.isRetry() ? '重试' : '连接';
   }
 
   private isPowerBusy(): boolean {
@@ -299,7 +325,7 @@ export struct HomeTab {
     if (this.isPowerBusy() || (this.canStop && !this.canStart)) {
       return ThemeColors.tileSelectedBg;
     }
-    return ThemeColors.bgSub;
+    return this.isRetry() ? ThemeColors.alertAmberBg : ThemeColors.bgSub;
   }
 
   private powerIconColor(): Resource {
@@ -309,7 +335,10 @@ export struct HomeTab {
     if (this.canStop && !this.canStart) {
       return ThemeColors.accentText;
     }
-    return (this.canStart && this.coreLinked) ? ThemeColors.textSecondary : ThemeColors.textMuted;
+    if (this.isRetry()) {
+      return ThemeColors.statusWarn;
+    }
+    return (this.canStart && this.coreLinked) ? ThemeColors.textPrimary : ThemeColors.textMuted;
   }
 
   private powerButtonEnabled(): boolean {
@@ -341,7 +370,7 @@ export struct HomeTab {
     if (this.canStop && !this.canStart) {
       return '停止 VPN 连接';
     }
-    return '连接 VPN';
+    return this.isRetry() ? '重试连接 VPN' : '连接 VPN';
   }
 
   private handlePowerButtonClick(): void {
@@ -375,7 +404,7 @@ export struct HomeTab {
       return '请先断开其他应用的 VPN 后再试';
     }
     if (this.selectedProfile !== undefined) {
-      return this.routingModeLabel();
+      return '点按电源按钮连接';
     }
     return '请选择一个配置后开始连接';
   }
@@ -396,7 +425,7 @@ export struct HomeTab {
 
   @Builder
   private buildHeroActionButton() {
-    if (this.hasBodyError()) {
+    if (this.hasBodyError() && !this.hasObservableSession()) {
       Button('前往配置')
         .id('home-goto-profiles-btn')
         .height(36)
@@ -410,25 +439,37 @@ export struct HomeTab {
           this.onOpenProfiles();
         })
     } else {
-      Button({ type: ButtonType.Circle }) {
-        if (this.isPowerBusy()) {
-          LoadingProgress()
-            .width(22)
-            .height(22)
-            .color(ThemeColors.accentText)
-            .transition(ThemeMotion.scaleFade())
-        } else {
-          SymbolGlyph($r('sys.symbol.power'))
-            .fontSize(21)
-            .fontColor([this.powerIconColor()])
-            .transition(ThemeMotion.scaleFade())
+      Button({ type: ButtonType.Normal }) {
+        Column({ space: 5 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            if (this.isPowerBusy()) {
+              LoadingProgress()
+                .width(24)
+                .height(24)
+                .color(ThemeColors.accentText)
+            } else {
+              SymbolGlyph($r('sys.symbol.power'))
+                .fontSize(isMediumOrLarger(this.widthBp) ? 28 : 23)
+                .fontColor([this.powerIconColor()])
+            }
+          }
+          .width(isLargeBreakpoint(this.widthBp) ? 58 : (isMediumOrLarger(this.widthBp) ? 52 : 46))
+          .aspectRatio(1)
+          .borderRadius(ThemeRadius.pill)
+          .backgroundColor(this.powerButtonBg())
+          .animation(ThemeMotion.colorFast())
+
+          Text(this.powerLabel())
+            .fontSize(13)
+            .fontColor(this.isRetry() ? ThemeColors.statusWarn : ThemeColors.textSecondary)
         }
       }
+      .backgroundColor(Color.Transparent)
+      .padding(0)
+      .height(isLargeBreakpoint(this.widthBp) ? 88 : 80)
       .id(this.powerButtonId())
-      .width(44)
-      .height(44)
-      .backgroundColor(this.powerButtonBg())
-      .animation(ThemeMotion.colorFast())
+      .width(64)
+      .borderRadius(ThemeRadius.control)
       .enabled(this.powerButtonEnabled())
       .accessibilityText(this.powerButtonAccessibility())
       .hoverEffect(HoverEffect.Highlight)
@@ -554,98 +595,99 @@ export struct HomeTab {
   }
 
   @Builder
-  private buildStatusCard() {
-    Column() {
-      Row({ space: 12 }) {
-        Column({ space: 4 }) {
-          Row({ space: 9 }) {
-            Circle({ width: 9, height: 9 })
-              .fill(this.dotColor())
-              .animation(ThemeMotion.colorFast())
-            Text(this.heroTitle())
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-              .fontSize(ThemeFont.heroTitle)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(ThemeColors.textPrimary)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-
-          this.buildStatusDetail()
+  private buildState() {
+    Row({ space: 12 }) {
+      Column({ space: 4 }) {
+        Row({ space: 9 }) {
+          Circle({ width: 9, height: 9 })
+            .fill(this.dotColor())
+            .animation(ThemeMotion.colorFast())
+          Text(this.heroTitle())
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+            .fontSize(ThemeFont.heroTitle)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(ThemeColors.textPrimary)
         }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
 
-        this.buildHeroActionButton()
+        this.buildStatusDetail()
       }
-      .width('100%')
-      .padding({
-        left: 16,
-        right: 16,
-        top: isLargeBreakpoint(this.widthBp) ? 22 : 18,
-        bottom: isLargeBreakpoint(this.widthBp) ? 20 : 16
-      })
-      .alignItems(VerticalAlign.Center)
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
 
-      Divider()
-        .strokeWidth('1px')
-        .color(ThemeColors.divider)
-
-      Row() {
-        Column({ space: 3 }) {
-          Text('下行')
-            .fontSize(ThemeFont.caption)
-            .fontColor(ThemeColors.textMuted)
-          Text(this.isLiveTraffic() ? this.rxRateText : '—')
-            .fontSize(ThemeFont.trafficRate)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.isLiveTraffic() ? ThemeColors.textPrimary : ThemeColors.textMuted)
-            .fontFeature("'tnum' 1")
-          Text(`本次 ${this.isLiveTraffic() ? this.rxTotalText : '—'}`)
-            .fontSize(ThemeFont.caption)
-            .fontColor(this.isLiveTraffic() ? ThemeColors.textSecondary : ThemeColors.textMuted)
-            .fontFeature("'tnum' 1")
-        }
-        .layoutWeight(1)
-        .padding({ right: 16 })
-        .alignItems(HorizontalAlign.Start)
-
-        Column()
-          .width('1px')
-          .height(44)
-          .backgroundColor(ThemeColors.divider)
-
-        Column({ space: 3 }) {
-          Text('上行')
-            .fontSize(ThemeFont.caption)
-            .fontColor(ThemeColors.textMuted)
-          Text(this.isLiveTraffic() ? this.txRateText : '—')
-            .fontSize(ThemeFont.trafficRate)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.isLiveTraffic() ? ThemeColors.textPrimary : ThemeColors.textMuted)
-            .fontFeature("'tnum' 1")
-          Text(`本次 ${this.isLiveTraffic() ? this.txTotalText : '—'}`)
-            .fontSize(ThemeFont.caption)
-            .fontColor(this.isLiveTraffic() ? ThemeColors.textSecondary : ThemeColors.textMuted)
-            .fontFeature("'tnum' 1")
-        }
-        .layoutWeight(1)
-        .padding({ left: 16 })
-        .alignItems(HorizontalAlign.Start)
-      }
-      .width('100%')
-      .padding({
-        left: 16,
-        right: 16,
-        top: isLargeBreakpoint(this.widthBp) ? 16 : 12,
-        bottom: isLargeBreakpoint(this.widthBp) ? 18 : 14
-      })
-      .alignItems(VerticalAlign.Center)
+      this.buildHeroActionButton()
     }
     .width('100%')
-    .constraintSize({ minHeight: isLargeBreakpoint(this.widthBp) ? 179 : 0 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  private buildRate(label: string, rate: string, total: string) {
+    Column({ space: 4 }) {
+      Text(label)
+        .fontSize(ThemeFont.caption)
+        .fontColor(ThemeColors.textMuted)
+      Text(this.isLiveTraffic() ? rate : '—')
+        .fontSize(isMediumOrLarger(this.widthBp) ? 19 : ThemeFont.trafficRate)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.isLiveTraffic() ? ThemeColors.textPrimary : ThemeColors.textMuted)
+        .fontFeature("'tnum' 1")
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(`本次 ${this.isLiveTraffic() ? total : '—'}`)
+        .fontSize(ThemeFont.caption)
+        .fontColor(this.isLiveTraffic() ? ThemeColors.textSecondary : ThemeColors.textMuted)
+        .fontFeature("'tnum' 1")
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .layoutWeight(1)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  private buildRates() {
+    Row({ space: isLargeBreakpoint(this.widthBp) ? 24 : 12 }) {
+      this.buildRate('下行', this.rxRateText, this.rxTotalText)
+      Divider().vertical(true).height(isMediumOrLarger(this.widthBp) ? 72 : 48).strokeWidth('1px').color(ThemeColors.divider)
+      this.buildRate('上行', this.txRateText, this.txTotalText)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  private buildStatusCard() {
+    Column() {
+      if (isMediumOrLarger(this.widthBp)) {
+        Row({ space: isLargeBreakpoint(this.widthBp) ? 28 : 12 }) {
+          Column() {
+            this.buildState()
+          }
+          .layoutWeight(1)
+          Divider().vertical(true).height(72).strokeWidth('1px').color(ThemeColors.divider)
+          Column() {
+            this.buildRates()
+          }
+          .layoutWeight(1)
+        }
+        .width('100%')
+        .padding(isLargeBreakpoint(this.widthBp) ? 28 : 20)
+        .constraintSize({ minHeight: isLargeBreakpoint(this.widthBp) ? 180 : 160 })
+      } else {
+        Column({ space: 13 }) {
+          this.buildState()
+          Divider().strokeWidth('1px').color(ThemeColors.divider)
+          this.buildRates()
+        }
+        .width('100%')
+        .padding(16)
+      }
+    }
+    .width('100%')
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
   }
@@ -733,7 +775,7 @@ export struct HomeTab {
           NavigationRow({
             rowId: 'home-policy-groups-row',
             label: '策略分流',
-            value: this.policyGroupsCount > 0 ? `${this.policyGroupsCount} 个分组` : '默认分流',
+            value: `共 ${this.policyGroupsCount} 组`,
             disabled: this.isTransitionBusy(),
             onTap: (): void => { this.onOpenNodes(); }
           })
@@ -746,7 +788,7 @@ export struct HomeTab {
               Blank()
               Text(this.globalOutbound.length > 0 ? this.globalOutbound : '请选择全局节点')
                 .fontSize(ThemeFont.rowValue)
-                .fontWeight(FontWeight.Medium)
+                .fontWeight(FontWeight.Regular)
                 .fontColor(this.globalOutbound.length > 0 ?
                   ThemeColors.textPrimary : ThemeColors.accentText)
                 .maxLines(1)
@@ -755,7 +797,7 @@ export struct HomeTab {
               if (this.isSessionConnected() && this.globalExitDelay.length > 0) {
                 Text(this.globalExitDelay)
                   .fontSize(ThemeFont.rowValue)
-                  .fontWeight(FontWeight.Medium)
+                  .fontWeight(FontWeight.Regular)
                   .fontColor(this.delayColor(this.globalExitDelay))
                   .fontFeature("'tnum' 1")
               }
@@ -765,7 +807,7 @@ export struct HomeTab {
             }
             .id('home-global-exit-row')
             .width('100%')
-            .height(ThemeSpacing.rowMinHeight)
+            .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
             .padding({ left: 16, right: 14 })
             .alignItems(VerticalAlign.Center)
             .enabled(!this.isTransitionBusy())
@@ -785,17 +827,17 @@ export struct HomeTab {
                 .maxLines(1)
             }
             .width('100%')
-            .height(ThemeSpacing.rowMinHeight)
+            .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
             .padding({ left: 16, right: 16 })
             .alignItems(VerticalAlign.Center)
           }
         } else {
           Row({ space: 6 }) {
-            Text('当前出站')
+            Text('直连模式')
               .fontSize(ThemeFont.rowLabel)
               .fontColor(ThemeColors.textPrimary)
             Blank()
-            Text('所有流量直连')
+            Text('不使用代理')
               .fontSize(ThemeFont.rowValue)
               .fontWeight(FontWeight.Regular)
               .fontColor(ThemeColors.textMuted)
@@ -803,27 +845,28 @@ export struct HomeTab {
           }
           .id('home-direct-row')
           .width('100%')
-          .height(ThemeSpacing.rowMinHeight)
+          .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
           .padding({ left: 16, right: 16 })
           .alignItems(VerticalAlign.Center)
         }
 
-        Divider()
-          .strokeWidth('1px')
-          .color(ThemeColors.divider)
-      }
-
-      if (this.displayProfile() !== undefined) {
-        HomeProfileSection({
-          profile: this.displayProfile()!,
-          disabled: this.isTransitionBusy(),
-          onOpen: this.onOpenSwitchProfile
-        })
       }
     }
     .width('100%')
+    .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 150 : 0 })
+    .justifyContent(FlexAlign.Center)
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
+  }
+
+  @Builder
+  private buildProfileCard() {
+    HomeProfileSection({
+      profile: this.displayProfile()!,
+      wide: isMediumOrLarger(this.widthBp),
+      disabled: this.isTransitionBusy(),
+      onOpen: this.onOpenSwitchProfile
+    })
   }
 
   private hasLiveConnections(): boolean {
@@ -884,7 +927,7 @@ export struct HomeTab {
     }
     .id('home-connections-card')
     .layoutWeight(1)
-    .padding({ left: 14, right: 14, top: 14, bottom: 13 })
+    .padding(isMediumOrLarger(this.widthBp) ? 21 : 14)
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
     .hoverEffect(HoverEffect.Highlight)
@@ -947,7 +990,7 @@ export struct HomeTab {
     }
     .id('home-app-proxy-card')
     .layoutWeight(1)
-    .padding({ left: 14, right: 14, top: 14, bottom: 13 })
+    .padding(isMediumOrLarger(this.widthBp) ? 21 : 14)
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
     .opacity(this.appProxyBusy ? 0.6 : 1)
@@ -1007,36 +1050,32 @@ export struct HomeTab {
         Scroll() {
           Column() {
             Column({ space: ThemeSpacing.cardGap }) {
-            if (isLargeBreakpoint(this.widthBp) && this.displayProfile() !== undefined) {
-              Row({ space: ThemeSpacing.cardGap }) {
-                Column({ space: ThemeSpacing.cardGap }) {
-                  this.buildStatusCard()
-                  if (this.profiles.length === 0) {
-                    this.buildEmptySessionNotice()
-                  }
-                }
-                .layoutWeight(1)
-
-                Column() {
-                  this.buildControlCard()
-                }
-                .layoutWeight(1)
-              }
-              .width('100%')
-              .alignItems(VerticalAlign.Top)
-            } else {
               this.buildStatusCard()
-
               if (this.profiles.length === 0) {
                 this.buildEmptySessionNotice()
               }
-
               if (this.displayProfile() !== undefined) {
-                this.buildControlCard()
+                if (isMediumOrLarger(this.widthBp) && this.routingModesEnabled) {
+                  Row({ space: ThemeSpacing.cardGap }) {
+                    Column() {
+                      this.buildControlCard()
+                    }
+                    .layoutWeight(1)
+                    Column() {
+                      this.buildProfileCard()
+                    }
+                    .layoutWeight(1)
+                  }
+                  .alignItems(VerticalAlign.Top)
+                  .width('100%')
+                } else {
+                  if (this.routingModesEnabled) {
+                    this.buildControlCard()
+                  }
+                  this.buildProfileCard()
+                }
               }
-
-            }
-            this.buildQuickBentoRow()
+              this.buildQuickBentoRow()
             }
             .width('100%')
             .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
