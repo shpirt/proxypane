@@ -1,8 +1,11 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { MAX_APP_BUNDLES } from '@proxypane/contract';
 import {
-  standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
+  isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
 import { APP_CATALOG_CATEGORIES, CatalogAppItem, HARMONY_APP_CATALOG } from './HarmonyAppCatalog';
+
+const CATEGORY_HEIGHT = 32;
 
 @Component
 struct CatalogCategoryChip {
@@ -14,8 +17,8 @@ struct CatalogCategoryChip {
   build() {
     Button(this.label)
       .id(this.chipId)
-      .height(32)
-      .padding({ left: 14, right: 14 })
+      .height(CATEGORY_HEIGHT)
+      .padding({ left: 12, right: 12 })
       .borderRadius(ThemeRadius.pill)
       .fontSize(13)
       .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
@@ -100,9 +103,14 @@ export struct AppCatalogPickerPage {
 
   @State private searchQuery: string = '';
   @State private selectedCategory: string = '全部';
+  private readonly categories: Scroller = new Scroller();
 
   onToggleBundle: (bundleName: string) => void = (): void => {};
   onToggleFilteredAll: (filteredBundles: string[], allSelected: boolean) => void = (): void => {};
+
+  private headerInset(): number {
+    return isMediumOrLarger(this.widthBp) ? 0 : ThemeSpacing.pageHorizontal;
+  }
 
   private filteredApps(): CatalogAppItem[] {
     const q = this.searchQuery.trim().toLowerCase();
@@ -170,30 +178,35 @@ export struct AppCatalogPickerPage {
               })
             }
           }
-          .width('100%')
+          .width(LayoutPolicy.matchParent)
+          .margin({ left: this.headerInset(), right: this.headerInset() })
           .height(ThemeSpacing.touchMinHeight)
           .padding({ left: 14, right: 8 })
           .backgroundColor(ThemeColors.bgCard)
           .borderRadius(ThemeRadius.pill)
 
-          Scroll() {
-            Row({ space: 6 }) {
-              ForEach(APP_CATALOG_CATEGORIES, (cat: string): void => {
+          List({ space: 6, scroller: this.categories }) {
+            ForEach(APP_CATALOG_CATEGORIES, (cat: string, index: number): void => {
+              ListItem() {
                 CatalogCategoryChip({
                   label: cat,
                   selected: this.selectedCategory === cat,
                   chipId: `catalog-cat-${cat}`,
                   onPick: (): void => {
                     this.selectedCategory = cat;
+                    this.categories.scrollToIndex(index, true, ScrollAlign.AUTO);
                   }
                 })
-              }, (cat: string): string => cat)
-            }
+              }
+            }, (cat: string): string => cat)
           }
-          .scrollable(ScrollDirection.Horizontal)
+          .listDirection(Axis.Horizontal)
+          .contentStartOffset(this.headerInset())
+          .contentEndOffset(this.headerInset())
+          .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(16) })
           .scrollBar(BarState.Off)
-          .align(Alignment.Start)
           .width('100%')
+          .height(CATEGORY_HEIGHT)
 
           Row() {
             Text(`已选 ${this.selectedBundles.length} / ${MAX_APP_BUNDLES}`)
@@ -221,14 +234,15 @@ export struct AppCatalogPickerPage {
             }
           }
           .width('100%')
-          .padding({ left: 2, top: 4 })
+          .padding({ left: this.headerInset() + 2, right: this.headerInset(), top: 4 })
           .alignItems(VerticalAlign.Center)
         }
         .width('100%')
         .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 8, bottom: 10 })
+      .padding({ left: isMediumOrLarger(this.widthBp) ? 16 : 0,
+        right: isMediumOrLarger(this.widthBp) ? 16 : 0, top: 8, bottom: 10 })
       .alignItems(HorizontalAlign.Center)
 
       Column() {
