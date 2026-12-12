@@ -174,7 +174,10 @@ function setupHarness(overrides = {}) {
     onNotificationSync: () => {},
     onNotificationReconcileStartup: () => { calls.push(['reconcileStartup']); },
     onResetLogs: () => { calls.push(['resetLogs']); },
-    onAppendUnexpectedEndLog: (reason) => { unexpectedLogs.push(reason); },
+    onProcessEvent: (attempt, kind) => {
+      if (kind === 'interrupted') unexpectedLogs.push(kind);
+      overrides.onProcessEvent?.(attempt, kind);
+    },
     onAutoLogSync: () => {},
     onNodesRefresh: (ifEmptyOnly) => {
       if (!ifEmptyOnly || nodesCtrl?.snapshot().nodeGroups.length === 0) {
@@ -229,6 +232,72 @@ function setupHarness(overrides = {}) {
 }
 
 async function main() {
+  {
+    const events = [];
+    const h = setupHarness({
+      onProcessEvent: (a, kind) => events.push([a, kind]),
+      startVpnExtension: async (a, session) => {
+        session.handleAuthResult(a, a !== 1);
+        if (a === 1) throw new Error('synthetic');
+      }
+    });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    assert.equal(await h.session.connectVpn(), false);
+    assert.equal(await h.session.connectVpn(), true);
+    const retry = events.at(-1)[0];
+    assert.notEqual(retry, 1);
+    assert.deepEqual(events.filter(([a]) => a === 1).map(e => e[1]), ['requested', 'extension_requested', 'denied']);
+    h.session.handleAuthResult(1, false);
+    h.session.handleAuthResult(1, true);
+    assert.equal(h.calls.some(([name]) => name === 'stop'), false);
+    assert.equal(h.session.snapshot().homeErrorKind, '');
+    h.session.observeStatus('syncing');
+    h.session.observeStatus('connected');
+    assert.equal(await h.session.reloadSelectedProfile(), true);
+    h.session.observeServiceEnded(true, makeSnapshot('session', 'Connected', 'obsolete'));
+    assert.deepEqual(events.at(-1), [0, 'interrupted']);
+    h.session.observeServiceEnded(true, makeSnapshot('session', 'Connected', 'op-2'));
+    assert.deepEqual(events.filter(([a]) => a === retry).map(e => e[1]), ['requested', 'extension_requested',
+      'granted', 'channel', 'starting', 'connected', 'lost', 'restored', 'reload', 'reloaded', 'interrupted']);
+    h.session.dispose();
+  }
+  {
+    const events = [];
+    const h = setupHarness({ onProcessEvent: (a, kind) => events.push([a, kind]) });
+    h.client.start = async op => makeSnapshot('session', 'Starting', op);
+    assert.equal(await h.session.connectVpn(), true);
+    h.session.observeSnapshot(makeSnapshot('session', 'Connected', 'wrong'));
+    assert.deepEqual(events.at(-1), [1, 'starting']);
+    h.session.observeSnapshot(makeSnapshot('session', 'Connected', 'op-1'));
+    h.client.stopResult = { ended: false };
+    assert.equal(await h.session.disconnectVpn(), false);
+    h.client.stopResult = { ended: true };
+    assert.equal(await h.session.disconnectVpn(), true);
+    assert.deepEqual(events.slice(-5).map(e => e[1]), ['connected', 'stop', 'unconfirmed', 'stop', 'stopped']);
+    h.session.dispose();
+  }
+  {
+    const events = [];
+    const h = setupHarness({
+      onProcessEvent: (a, kind) => events.push([a, kind]),
+      startVpnExtension: async (a, session) => { await session.disconnectVpn(); }
+    });
+    assert.equal(await h.session.connectVpn(), false);
+    h.session.handleAuthResult(1, false);
+    assert.deepEqual(events.slice(-2), [[1, 'cancel'], [1, 'cancelled']]);
+    h.session.dispose();
+  }
+  {
+    const h = setupHarness({
+      startVpnExtension: async (a, session) => { await session.disconnectVpn(); }
+    });
+    await h.session.connectVpn();
+    const before = h.calls.filter(([name]) => name === 'stop').length;
+    h.session.handleAuthResult(1, true);
+    assert.equal(h.calls.filter(([name]) => name === 'stop').length, before + 1);
+    h.session.dispose();
+  }
+
   // 1. R3 + R4 full chain: connect A -> select B -> online node selection persists to A only -> reconnect switches to B
   {
     const h = setupHarness();

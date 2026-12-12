@@ -26,12 +26,12 @@ const DOMAIN = 0x0000;
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
-    appendLifecycleLog(this.context.filesDir, 'ui', 'EntryAbility.onCreate');
+    appendLifecycleLog(this.context.filesDir, 'ui', 'created');
   }
 
   onDestroy(): void {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
-    appendLifecycleLog(this.context.filesDir, 'ui', 'EntryAbility.onDestroy');
+    appendLifecycleLog(this.context.filesDir, 'ui', 'destroyed');
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
@@ -67,14 +67,14 @@ export default class EntryAbility extends UIAbility {
   onForeground(): void {
     // Ability has brought to foreground
     hilog.info(DOMAIN, 'ProxyPaneUI', '%{public}s', 'Ability onForeground');
-    appendLifecycleLog(this.context.filesDir, 'ui', 'EntryAbility.onForeground');
+    appendLifecycleLog(this.context.filesDir, 'ui', 'foreground');
     this.context.eventHub.emit('pp:foreground');
   }
 
   onBackground(): void {
     // Ability has back to background
     hilog.info(DOMAIN, 'ProxyPaneUI', '%{public}s', 'Ability onBackground');
-    appendLifecycleLog(this.context.filesDir, 'ui', 'EntryAbility.onBackground');
+    appendLifecycleLog(this.context.filesDir, 'ui', 'background');
     this.context.eventHub.emit('pp:background');
   }
 }
