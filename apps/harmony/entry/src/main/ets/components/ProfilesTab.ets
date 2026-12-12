@@ -3,7 +3,8 @@ import { ToolbarAction } from './ToolbarAction';
 import { ProfileSelectionMark } from './ProfileSelectionMark';
 import { FeedbackLine } from './FeedbackLine';
 import { ProfileEmptyState } from './ProfileEmptyState';
-import { ProfileMeta } from '@proxypane/profile-store';
+import { ProfileForms } from './ProfileSheets';
+import { ProfileMeta, UiProfileController } from '@proxypane/profile-store';
 import {
   headerBottomPadding,
   headerTopPadding,
@@ -275,12 +276,8 @@ export struct ProfilesTab {
   @Prop runningProfileId: string = '';
   @Prop sessionActive: boolean = false;
 
-  onOpenAddProfile: () => void = (): void => {};
-  onImportLocal: () => void = (): void => {};
-  onRefreshAll: () => void = (): void => {};
-  onSelectProfile: (id: string) => void = (): void => {};
-  onRefreshProfile: (id: string) => void = (): void => {};
-  onMoreProfile: (id: string) => void = (): void => {};
+  @ObjectLink forms: ProfileForms;
+  controller: UiProfileController | undefined = undefined;
 
   private hasSubscriptions(): boolean {
     for (let i = 0; i < this.catalog.profiles.length; i++) {
@@ -297,13 +294,13 @@ export struct ProfilesTab {
       MenuItem({ content: '添加订阅链接' })
         .id('add-menu-subscription')
         .onClick((): void => {
-          this.onOpenAddProfile();
+          this.forms.open('add');
         })
 
       MenuItem({ content: '从本地文件导入 (.json)' })
         .id('add-menu-local')
         .onClick((): void => {
-          this.onImportLocal();
+          this.controller?.runImportLocal();
         })
     }
   }
@@ -339,7 +336,7 @@ export struct ProfilesTab {
                 .opacity(this.catalog.refreshingProfileId.length > 0 ? 0.45 : 1)
                 .accessibilityText('全部更新订阅')
                 .onClick((): void => {
-                  this.onRefreshAll();
+                  this.controller?.refreshAll();
                 })
               }
 
@@ -378,8 +375,8 @@ export struct ProfilesTab {
           errorId: 'profiles-error-banner',
           addId: 'profiles-empty-add-btn',
           importId: 'profiles-empty-import-btn',
-          onOpenAddProfile: this.onOpenAddProfile,
-          onImportLocal: this.onImportLocal
+          onOpenAddProfile: (): void => { this.forms.open('add'); },
+          onImportLocal: (): void => { this.controller?.runImportLocal(); }
         })
       } else {
         Stack({ alignContent: Alignment.Bottom }) {
@@ -397,13 +394,13 @@ export struct ProfilesTab {
                   profileBusy: this.catalog.busy,
                   refreshingProfileId: this.catalog.refreshingProfileId,
                   onSelectProfile: (id: string): void => {
-                    this.onSelectProfile(id);
+                    if (id !== this.catalog.selectedProfileId) this.controller?.runSelect(id);
                   },
                   onRefreshProfile: (id: string): void => {
-                    this.onRefreshProfile(id);
+                    this.controller?.refreshSingle(id);
                   },
                   onMoreProfile: (id: string): void => {
-                    this.onMoreProfile(id);
+                    this.forms.open('more', id);
                   }
                 })
               }

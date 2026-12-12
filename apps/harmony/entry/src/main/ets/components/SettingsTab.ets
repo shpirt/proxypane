@@ -1,12 +1,16 @@
+import { SessionPresentation } from '../control/SessionPresentation';
 import { DnsStrategySheet } from './DnsStrategySheet';
 import { ThemeModeSheet } from './ThemeModeSheet';
 import { NotifySheet } from './NotifySheet';
 import { ProbeUrlSheet } from './ProbeUrlSheet';
 import { NavigationRow } from './NavigationRow';
 import {
-  DnsStrategy, formatDnsStrategyLabel, NotificationPermission, ThemeMode, VpnNotificationController, VpnNotificationState
+  AppProxyView, CoreDescriptor, DEFAULT_NODE_PROBE_URL, DnsStrategy, formatAppProxySummary, formatDnsStrategyLabel,
+  isControlEnabled, NotificationPermission, SessionPreferencesStore, ThemeMode, VpnNotificationController,
+  VpnNotificationState
 } from '@proxypane/contract';
 import {
+  applyApplicationColorMode,
   headerBottomPadding,
   headerTopPadding,
   tabHeaderMinHeight,
@@ -56,6 +60,11 @@ function formatNotifyLabel(permission: NotificationPermission): string {
   return '待检查';
 }
 
+@Observed
+export class SettingsPresentation {
+  themeMode: ThemeMode = 'system';
+  nodeProbeUrl: string = DEFAULT_NODE_PROBE_URL;
+}
 
 enum SettingsSheet {
   Dns = 'DNS 解析',
@@ -68,29 +77,36 @@ enum SettingsSheet {
 export struct SettingsTab {
   @State private activeSheet: SettingsSheet = SettingsSheet.Dns;
   @State private showSheet: boolean = false;
-  @Prop connected: boolean = false;
-  @Prop policyBusy: boolean = false;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop dnsStrategy: DnsStrategy = 'profile';
-  @Prop appProxySummary: string = '跟随配置';
-  @Prop appProxyBusy: boolean = false;
-  @Prop appProxyReconnecting: boolean = false;
-  @Prop nodeProbeUrl: string = '';
-  @Prop themeMode: ThemeMode = 'system';
+  @ObjectLink session: SessionPresentation;
+  @ObjectLink settings: SettingsPresentation;
+  @Require @Prop appProxy: AppProxyView;
   @Require @Prop notification: VpnNotificationState;
+  @Require @Prop core: CoreDescriptor;
+  prefs: SessionPreferencesStore | undefined = undefined;
   notifications: VpnNotificationController | undefined = undefined;
   @Prop versionName: string = '';
-  @Prop dnsPolicyEnabled: boolean = true;
-  @Prop probeEnabled: boolean = true;
   @Prop connectionsSummary: string = '';
   onDnsChange: (strategy: DnsStrategy) => void = (): void => {};
-  onProbeUrlChange: (url: string) => void = (): void => {};
-  onThemeChange: (mode: ThemeMode) => void = (): void => {};
   notify: (message: string) => void = (): void => {};
   onOpenAppProxy: () => void = (): void => {};
   onOpenConnections: () => void = (): void => {};
   onOpenLogs: () => void = (): void => {};
   onOpenAbout: () => void = (): void => {};
+
+  private appProxyRowSummary(): string {
+    const base = formatAppProxySummary(this.appProxy.mode, this.appProxy.bundles.length);
+    return this.appProxy.reconnecting ? `${base} · 切换中` : base;
+  }
+
+  private applyThemeMode(mode: ThemeMode): void {
+    this.settings.themeMode = mode;
+    this.prefs?.updateThemeMode(mode).catch(() => { this.notify('无法保存主题设置'); });
+    const context = this.getUIContext().getHostContext();
+    if (!context || !applyApplicationColorMode(context, mode)) {
+      this.notify('主题切换未能立即生效，将在下次启动时应用');
+    }
+  }
 
   private openSheet(kind: SettingsSheet): void {
     if (this.showSheet) return;
@@ -105,28 +121,29 @@ export struct SettingsTab {
   private sheetContent() {
     if (this.activeSheet === SettingsSheet.Dns) {
       DnsStrategySheet({
-        dnsStrategy: this.dnsStrategy,
-        isConnected: this.connected,
-        busy: this.policyBusy,
+        dnsStrategy: this.session.dnsStrategy,
+        isConnected: this.session.online(),
+        busy: this.session.busy(),
         onSelect: (strategy: DnsStrategy): void => {
           this.showSheet = false;
-          if (strategy !== this.dnsStrategy) this.onDnsChange(strategy);
+          if (strategy !== this.session.dnsStrategy) this.onDnsChange(strategy);
         }
       })
     } else if (this.activeSheet === SettingsSheet.Probe) {
       ProbeUrlSheet({
-        currentUrl: this.nodeProbeUrl,
+        currentUrl: this.settings.nodeProbeUrl,
         onSave: (url: string): void => {
           this.showSheet = false;
-          this.onProbeUrlChange(url);
+          this.settings.nodeProbeUrl = url;
+          this.prefs?.updateNodeProbeUrl(url).catch(() => { this.notify('无法保存测速地址'); });
         }
       })
     } else if (this.activeSheet === SettingsSheet.Theme) {
       ThemeModeSheet({
-        themeMode: this.themeMode,
+        themeMode: this.settings.themeMode,
         onSelect: (mode: ThemeMode): void => {
           this.showSheet = false;
-          this.onThemeChange(mode);
+          this.applyThemeMode(mode);
         }
       })
     } else {
@@ -157,12 +174,12 @@ export struct SettingsTab {
   private buildNetwork() {
     this.buildSectionHeader('网络')
     Column() {
-      if (this.dnsPolicyEnabled) {
+      if (isControlEnabled(this.core, 'dnsPolicy')) {
         NavigationRow({
           minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
           rowId: 'settings-dns-row',
           label: 'DNS 解析',
-          value: formatDnsStrategyLabel(this.dnsStrategy),
+          value: formatDnsStrategyLabel(this.session.dnsStrategy),
           onTap: (): void => {
             this.openSheet(SettingsSheet.Dns);
           }
@@ -176,14 +193,14 @@ export struct SettingsTab {
         minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
         rowId: 'settings-app-proxy-row',
         label: '分应用代理',
-        value: this.appProxySummary,
-        disabled: this.appProxyBusy,
-        loading: this.appProxyReconnecting,
+        value: this.appProxyRowSummary(),
+        disabled: this.appProxy.applying || this.session.busy(),
+        loading: this.appProxy.reconnecting,
         onTap: (): void => {
           this.onOpenAppProxy();
         }
       })
-      if (this.probeEnabled) {
+      if (isControlEnabled(this.core, 'probe')) {
         Divider()
           .strokeWidth('1px')
           .color(ThemeColors.divider)
@@ -192,7 +209,7 @@ export struct SettingsTab {
           minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
           rowId: 'settings-probe-url-row',
           label: '延迟测速地址',
-          value: shortProbeLabel(this.nodeProbeUrl),
+          value: shortProbeLabel(this.settings.nodeProbeUrl),
           onTap: (): void => {
             this.openSheet(SettingsSheet.Probe);
           }
@@ -225,7 +242,7 @@ export struct SettingsTab {
         minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
         rowId: 'settings-theme-row',
         label: '深色模式',
-        value: formatThemeLabel(this.themeMode),
+        value: formatThemeLabel(this.settings.themeMode),
         onTap: (): void => {
           this.openSheet(SettingsSheet.Theme);
         }

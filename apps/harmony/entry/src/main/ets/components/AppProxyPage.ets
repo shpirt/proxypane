@@ -1,7 +1,8 @@
-import { AppProxyMode, MAX_APP_BUNDLES } from '@proxypane/contract';
+import { AppProxyMode, MAX_APP_BUNDLES, UiAppProxyEditor } from '@proxypane/contract';
 import {
   isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
+import { ManualBundleSheet } from './ManualBundleSheet';
 import { findCatalogAppName, HARMONY_APP_CATALOG } from './HarmonyAppCatalog';
 
 interface ModeOption {
@@ -26,11 +27,20 @@ export struct AppProxyPage {
   @Prop isConnected: boolean = false;
   @Prop busy: boolean = false;
 
-  onSelectMode: (mode: AppProxyMode) => void = (): void => {};
+  @State private showManualBundleSheet: boolean = false;
+  editor: UiAppProxyEditor | undefined = undefined;
   onOpenCatalog: () => void = (): void => {};
-  onOpenManualSheet: () => void = (): void => {};
-  onRemoveBundle: (bundleName: string) => void = (): void => {};
-  onClearBundles: () => void = (): void => {};
+
+  @Builder
+  private buildManualBundleSheet() {
+    ManualBundleSheet({
+      onSubmit: (draft: string): string => {
+        const error = this.editor?.addManual(draft) ?? '无法添加应用';
+        if (error.length === 0) this.showManualBundleSheet = false;
+        return error;
+      }
+    })
+  }
 
   private needsList(): boolean {
     return this.mode === 'except' || this.mode === 'only';
@@ -88,7 +98,9 @@ export struct AppProxyPage {
     .hoverEffect(HoverEffect.Highlight)
     .enabled(!this.busy)
     .onClick((): void => {
-      this.onSelectMode(opt.id);
+      this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
+        this.editor?.selectMode(opt.id);
+      });
     })
   }
 
@@ -183,7 +195,7 @@ export struct AppProxyPage {
                 .hoverEffect(HoverEffect.Highlight)
                 .enabled(!this.busy)
                 .onClick((): void => {
-                  this.onOpenManualSheet();
+                  this.showManualBundleSheet = true;
                 })
               }
               .width('100%')
@@ -207,7 +219,7 @@ export struct AppProxyPage {
                     .padding({ left: 8, right: 2, top: 4, bottom: 4 })
                     .onClick((): void => {
                       if (!this.busy) {
-                        this.onClearBundles();
+                        this.editor?.clear();
                       }
                     })
                 }
@@ -261,7 +273,7 @@ export struct AppProxyPage {
                       .accessibilityText(`移除 ${pkg}`)
                       .onClick((): void => {
                         if (!this.busy) {
-                          this.onRemoveBundle(pkg);
+                          this.editor?.remove(pkg);
                         }
                       })
                     }
@@ -299,5 +311,14 @@ export struct AppProxyPage {
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.bottomInset > 0 ? [LayoutSafeAreaEdge.BOTTOM] : [])
     .padding({ left: 16, right: 16, bottom: isMediumOrLarger(this.widthBp) ? 16 : 0 })
     .backgroundColor(ThemeColors.bgCanvas)
+    .bindSheet($$this.showManualBundleSheet, this.buildManualBundleSheet(), {
+      title: { title: '手动添加包名' },
+      height: SheetSize.FIT_CONTENT,
+      preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
+      detents: [SheetSize.FIT_CONTENT],
+      dragBar: true,
+      showClose: true,
+      backgroundColor: ThemeColors.bgCanvas
+    })
   }
 }

@@ -1,16 +1,14 @@
 import { common } from '@kit.AbilityKit';
 import { SymbolGlyphModifier, uiObserver, window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import {
-  AppProxyMode, AppProxyView, ConnectionCounts, DEFAULT_NODE_PROBE_URL,
-  DnsStrategy, formatAppProxySummary, isControlEnabled, RoutingMode, SessionPreferences, ThemeMode,
+  AppProxyView, ConnectionCounts, DnsStrategy, isControlEnabled, RoutingMode, SessionPreferences,
   UiNodesState, UiConnectionsState, UiSessionState, VpnNotificationState
 } from '@proxypane/contract';
 import { UiProfileState } from '@proxypane/profile-store';
 import { DiagnosticExporter } from '../control/DiagnosticExport';
-import { applyApplicationColorMode, isMediumOrLarger, ThemeColors, ThemeMotion } from '../theme/ThemeTokens';
+import { isMediumOrLarger, ThemeColors } from '../theme/ThemeTokens';
 import { HomeTab } from '../components/HomeTab';
 import { GlobalExitSheet } from '../components/GlobalExitSheet';
 import { NodesPresentation, NodesTab } from '../components/NodesTab';
@@ -18,16 +16,14 @@ import { HomeTraffic, SessionPresentation } from '../control/SessionPresentation
 import { ProfileCatalog } from '../control/ProfileCatalog';
 import { ProfileForms, ProfileSheets } from '../components/ProfileSheets';
 import { ProfilesTab } from '../components/ProfilesTab';
-import { SettingsTab } from '../components/SettingsTab';
+import { SettingsPresentation, SettingsTab } from '../components/SettingsTab';
 import { LogDestination } from '../components/LogDestination';
 import { AboutPage } from '../components/AboutPage';
 import { AppProxyPage } from '../components/AppProxyPage';
 import { AppCatalogPickerPage } from '../components/AppCatalogPickerPage';
-import { ManualBundleSheet } from '../components/ManualBundleSheet';
 import { ConnectionsDestination, ConnectionsPresentation } from '../components/ConnectionsDestination';
 import { EntryRuntime } from '../control/EntryRuntime';
 
-const STATUS_TAG = 'PPStatus';
 PersistentStorage.persistProp('connectionStateFilter', 'active');
 
 /** Mobile-first 4-tab ProxyPane UI (首页 / 节点 / 配置 / 设置) with Navigation subpages.
@@ -50,13 +46,11 @@ struct Index {
   });
   @State private catalog: ProfileCatalog = new ProfileCatalog();
   @State private nodes: NodesPresentation = new NodesPresentation();
-  @State nodeProbeUrl: string = DEFAULT_NODE_PROBE_URL;
+  @State private settings: SettingsPresentation = new SettingsPresentation();
   @State private appProxy: AppProxyView = { mode: 'profile', bundles: [], applying: false, reconnecting: false };
-  @State showManualBundleSheet: boolean = false;
   @State notification: VpnNotificationState = {
     permission: 'unknown', permissionBusy: false, published: false, lastErrorCode: ''
   };
-  @State themeMode: ThemeMode = 'system';
   @State showGlobalExitSheet: boolean = false;
   @State private forms: ProfileForms = new ProfileForms();
   @State private connectionCounts: ConnectionCounts | undefined = undefined;
@@ -95,8 +89,8 @@ struct Index {
     onNotification: (state: VpnNotificationState): void => { this.notification = state; },
     onAppProxy: (view: AppProxyView): void => { this.appProxy = view; },
     onPreferences: (loaded: SessionPreferences): void => {
-      this.themeMode = loaded.themeMode;
-      this.nodeProbeUrl = loaded.nodeProbeUrl;
+      this.settings.themeMode = loaded.themeMode;
+      this.settings.nodeProbeUrl = loaded.nodeProbeUrl;
       this.nodes.layout = loaded.nodeLayout;
       this.nodes.sort = loaded.nodeSortMode;
     }
@@ -214,23 +208,9 @@ struct Index {
     this.navPathStack.pushPath({ name: name });
   }
 
-  private appProxyRowSummary(): string {
-    const base = formatAppProxySummary(this.appProxy.mode, this.appProxy.bundles.length);
-    return this.appProxy.reconnecting ? `${base} · 切换中` : base;
-  }
-
   private exitAppProxyPage(): void {
     if (this.navPathStack.getAllPathName().indexOf('app_proxy') < 0) {
       this.runtime.appProxyEditor?.exit();
-    }
-  }
-
-  private applyThemeMode(mode: ThemeMode): void {
-    this.themeMode = mode;
-    this.runtime.prefs?.updateThemeMode(mode).catch(() => { this.showToast('无法保存主题设置'); });
-    if (this.runtime.context === undefined || !applyApplicationColorMode(this.runtime.context, mode)) {
-      hilog.warn(0x0000, STATUS_TAG, 'Failed to apply theme mode %{public}s', mode);
-      this.showToast('主题切换未能立即生效，将在下次启动时应用');
     }
   }
 
@@ -291,17 +271,6 @@ struct Index {
   }
 
   @Builder
-  private buildManualBundleSheet() {
-    ManualBundleSheet({
-      onSubmit: (draft: string): string => {
-        const error = this.runtime.appProxyEditor?.addManual(draft) ?? '无法添加应用';
-        if (error.length === 0) this.showManualBundleSheet = false;
-        return error;
-      }
-    })
-  }
-
-  @Builder
   private buildNavDestination(name: string) {
     if (name === 'logs' || name === 'process_logs') {
       NavDestination() {
@@ -348,23 +317,8 @@ struct Index {
           bundles: this.appProxy.bundles,
           isConnected: this.session.online(),
           busy: this.session.busy(),
-          onSelectMode: (m: AppProxyMode): void => {
-            this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
-              this.runtime.appProxyEditor?.selectMode(m);
-            });
-          },
-          onOpenCatalog: (): void => {
-            this.navPathStack.pushPath({ name: 'app_catalog' });
-          },
-          onOpenManualSheet: (): void => {
-            this.showManualBundleSheet = true;
-          },
-          onRemoveBundle: (pkg: string): void => {
-            this.runtime.appProxyEditor?.remove(pkg);
-          },
-          onClearBundles: (): void => {
-            this.runtime.appProxyEditor?.clear();
-          }
+          editor: this.runtime.appProxyEditor,
+          onOpenCatalog: (): void => { this.openSubPage('app_catalog'); }
         })
       }
       .title('分应用代理')
@@ -377,12 +331,8 @@ struct Index {
           widthBp: this.currentWidthBp(),
           bottomInset: this.scrollInset(),
           selectedBundles: this.appProxy.bundles,
-          onToggleBundle: (pkg: string): void => {
-            this.runtime.appProxyEditor?.toggle([pkg]);
-          },
-          onToggleFilteredAll: (filtered: string[]): void => {
-            this.runtime.appProxyEditor?.toggle(filtered);
-          }
+          onToggleBundle: (pkg: string): void => { this.runtime.appProxyEditor?.toggle([pkg]); },
+          onToggleFilteredAll: (filtered: string[]): void => { this.runtime.appProxyEditor?.toggle(filtered); }
         })
       }
       .title('选择常见应用')
@@ -421,204 +371,136 @@ struct Index {
     Navigation(this.navPathStack) {
       Column() {
         HdsTabs({ controller: this.tabsController }) {
-        TabContent() {
-          HomeTab({
-            widthBp: this.currentWidthBp(),
-            session: this.session,
-            traffic: this.traffic,
-            catalog: this.catalog,
-            core: this.runtime.coreDescriptor,
-            policyGroupsCount: this.nodes.visible(this.session.online(), this.session.snapshotView?.profileRef ?? '').length,
-            globalExitDelay: this.globalExitDelay(),
-            counts: this.connectionCounts,
-            appProxy: this.appProxy,
-            controller: this.runtime.sessionCtrl,
-            onOpenLogs: (): void => {
-              this.openSubPage('logs');
-            },
-            onOpenNodes: (): void => {
-              this.switchTab(1);
-            },
-            onOpenProfiles: (): void => {
-              this.switchTab(2);
-            },
-            onOpenAddProfile: (): void => {
-              this.forms.open('add');
-            },
-            onImportLocal: (): void => {
-              this.runtime.profileCtrl?.runImportLocal();
-            },
-            onOpenSwitchProfile: (): void => {
-              this.forms.open('switch');
-            },
-            onOpenGlobalExit: (): void => {
-              this.showGlobalExitSheet = true;
-            },
-            onSetRoutingMode: (mode: RoutingMode): void => {
-              this.runtime.sessionCtrl?.applyPolicyChange(
-                this.runtime.buildPolicyWithOverrides(mode, this.session.dnsStrategy, this.session.globalOutbound)
-              ).catch(() => { this.showToast('无法应用路由策略'); });
-            },
-            onOpenConnections: (): void => {
-              this.openSubPage('connections');
-            },
-            onOpenAppProxy: (): void => {
-              this.openSubPage('app_proxy');
-            }
-          })
-        }
-        .tabBar(this.buildBottomTabStyle('首页', $r('sys.symbol.house'), $r('sys.symbol.house_fill')))
+          TabContent() {
+            HomeTab({
+              widthBp: this.currentWidthBp(),
+              session: this.session,
+              traffic: this.traffic,
+              catalog: this.catalog,
+              core: this.runtime.coreDescriptor,
+              policyGroupsCount: this.nodes.visible(this.session.online(), this.session.snapshotView?.profileRef ?? '').length,
+              globalExitDelay: this.globalExitDelay(),
+              counts: this.connectionCounts,
+              appProxy: this.appProxy,
+              controller: this.runtime.sessionCtrl,
+              onOpenLogs: (): void => { this.openSubPage('logs'); },
+              onOpenNodes: (): void => { this.switchTab(1); },
+              onOpenProfiles: (): void => { this.switchTab(2); },
+              onOpenAddProfile: (): void => { this.forms.open('add'); },
+              onImportLocal: (): void => { this.runtime.profileCtrl?.runImportLocal(); },
+              onOpenSwitchProfile: (): void => { this.forms.open('switch'); },
+              onOpenGlobalExit: (): void => { this.showGlobalExitSheet = true; },
+              onSetRoutingMode: (mode: RoutingMode): void => {
+                this.runtime.sessionCtrl?.applyPolicyChange(
+                  this.runtime.buildPolicyWithOverrides(mode, this.session.dnsStrategy, this.session.globalOutbound)
+                ).catch(() => { this.showToast('无法应用路由策略'); });
+              },
+              onOpenConnections: (): void => { this.openSubPage('connections'); },
+              onOpenAppProxy: (): void => { this.openSubPage('app_proxy'); }
+            })
+          }
+          .tabBar(this.buildBottomTabStyle('首页', $r('sys.symbol.house'), $r('sys.symbol.house_fill')))
 
-        TabContent() {
-          NodesTab({
-            widthBp: this.currentWidthBp(),
-            profilesCount: this.catalog.profiles.length,
-            model: this.nodes,
-            isConnected: this.session.online(),
-            profileRef: this.session.snapshotView?.profileRef ?? '',
-            core: this.runtime.coreDescriptor,
-            controller: this.runtime.nodesCtrl,
-            prefs: this.runtime.prefs,
-            probeUrl: this.nodeProbeUrl,
-            onSaveError: (): void => { this.showToast('无法保存节点显示设置'); },
-            onOpenAddProfile: (): void => {
-              this.forms.open('add');
-            },
-            onImportLocal: (): void => {
-              this.runtime.profileCtrl?.runImportLocal();
-            }
-          })
-        }
-        .tabBar(this.buildBottomTabStyle('节点', $r('sys.symbol.worldclock'), $r('sys.symbol.worldclock_fill')))
+          TabContent() {
+            NodesTab({
+              widthBp: this.currentWidthBp(),
+              profilesCount: this.catalog.profiles.length,
+              model: this.nodes,
+              isConnected: this.session.online(),
+              profileRef: this.session.snapshotView?.profileRef ?? '',
+              core: this.runtime.coreDescriptor,
+              controller: this.runtime.nodesCtrl,
+              prefs: this.runtime.prefs,
+              probeUrl: this.settings.nodeProbeUrl,
+              onSaveError: (): void => { this.showToast('无法保存节点显示设置'); },
+              onOpenAddProfile: (): void => { this.forms.open('add'); },
+              onImportLocal: (): void => { this.runtime.profileCtrl?.runImportLocal(); }
+            })
+          }
+          .tabBar(this.buildBottomTabStyle('节点', $r('sys.symbol.worldclock'), $r('sys.symbol.worldclock_fill')))
 
-        TabContent() {
-          ProfilesTab({
-            widthBp: this.currentWidthBp(),
-            catalog: this.catalog,
-            runningProfileId: this.session.runningProfileId,
-            sessionActive: this.session.active,
-            onOpenAddProfile: (): void => {
-              this.forms.open('add');
-            },
-            onImportLocal: (): void => {
-              this.runtime.profileCtrl?.runImportLocal();
-            },
-            onRefreshAll: (): void => {
-              this.runtime.profileCtrl?.refreshAll();
-            },
-            onSelectProfile: (id: string): void => {
-              if (id !== this.catalog.selectedProfileId) {
-                this.runtime.profileCtrl?.runSelect(id);
-              }
-            },
-            onRefreshProfile: (id: string): void => {
-              this.runtime.profileCtrl?.refreshSingle(id);
-            },
-            onMoreProfile: (id: string): void => {
-              this.forms.open('more', id);
-            }
-          })
-        }
-        .tabBar(this.buildBottomTabStyle('配置', $r('sys.symbol.doc_text'), $r('sys.symbol.doc_text_fill')))
+          TabContent() {
+            ProfilesTab({
+              widthBp: this.currentWidthBp(),
+              catalog: this.catalog,
+              runningProfileId: this.session.runningProfileId,
+              sessionActive: this.session.active,
+              forms: this.forms,
+              controller: this.runtime.profileCtrl
+            })
+          }
+          .tabBar(this.buildBottomTabStyle('配置', $r('sys.symbol.doc_text'), $r('sys.symbol.doc_text_fill')))
 
-        TabContent() {
-          SettingsTab({
-            widthBp: this.currentWidthBp(),
-            dnsStrategy: this.session.dnsStrategy,
-            appProxySummary: this.appProxyRowSummary(),
-            appProxyBusy: this.appProxy.applying ||
-              this.session.busy(),
-            appProxyReconnecting: this.appProxy.reconnecting,
-            nodeProbeUrl: this.nodeProbeUrl,
-            themeMode: this.themeMode,
-            notification: this.notification,
-            notifications: this.runtime.notifications,
-            connected: this.session.online(),
-            policyBusy: this.session.busy(),
-            versionName: this.runtime.self?.versionName ?? '',
-            dnsPolicyEnabled: isControlEnabled(this.runtime.coreDescriptor, 'dnsPolicy'),
-            probeEnabled: isControlEnabled(this.runtime.coreDescriptor, 'probe'),
-            connectionsSummary: this.connectionsSettingsSummary(),
-            onDnsChange: (strategy: DnsStrategy): void => {
-              this.runtime.sessionCtrl?.applyPolicyChange(
-                this.runtime.buildPolicyWithOverrides(this.session.routingMode, strategy, this.session.globalOutbound)
-              ).catch(() => { this.showToast('无法应用 DNS 策略'); });
-            },
-            onProbeUrlChange: (url: string): void => {
-              this.nodeProbeUrl = url;
-              this.runtime.prefs?.updateNodeProbeUrl(url).catch(() => { this.showToast('无法保存测速地址'); });
-            },
-            onThemeChange: (mode: ThemeMode): void => { this.applyThemeMode(mode); },
-            notify: (message: string): void => { this.showToast(message); },
-            onOpenAppProxy: (): void => { this.openSubPage('app_proxy'); },
-            onOpenConnections: (): void => { this.openSubPage('connections'); },
-            onOpenLogs: (): void => {
-              this.openSubPage('logs');
-            },
-            onOpenAbout: (): void => {
-              this.openSubPage('about');
-            }
-          })
+          TabContent() {
+            SettingsTab({
+              widthBp: this.currentWidthBp(),
+              session: this.session,
+              settings: this.settings,
+              core: this.runtime.coreDescriptor,
+              appProxy: this.appProxy,
+              prefs: this.runtime.prefs,
+              notification: this.notification,
+              notifications: this.runtime.notifications,
+              versionName: this.runtime.self?.versionName ?? '',
+              connectionsSummary: this.connectionsSettingsSummary(),
+              onDnsChange: (strategy: DnsStrategy): void => {
+                this.runtime.sessionCtrl?.applyPolicyChange(
+                  this.runtime.buildPolicyWithOverrides(this.session.routingMode, strategy, this.session.globalOutbound)
+                ).catch(() => { this.showToast('无法应用 DNS 策略'); });
+              },
+              notify: (message: string): void => { this.showToast(message); },
+              onOpenAppProxy: (): void => { this.openSubPage('app_proxy'); },
+              onOpenConnections: (): void => { this.openSubPage('connections'); },
+              onOpenLogs: (): void => { this.openSubPage('logs'); },
+              onOpenAbout: (): void => { this.openSubPage('about'); }
+            })
+          }
+          .tabBar(this.buildBottomTabStyle('设置', $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill')))
         }
-        .tabBar(this.buildBottomTabStyle('设置', $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill')))
-      }
-      .barPosition(BarPosition.End)
-      .vertical(false)
-      .barOverlap(true)
-      .barMode(BarMode.Fixed)
-      .barBackgroundColor(Color.Transparent)
-      .animationDuration(220)
-      .barFloatingStyle({
-        barWidth: { mediumWidth: 350, largeWidth: 392 },
-        systemMaterialEffect: {
-          materialType: hdsMaterial.MaterialType.IMMERSIVE,
-          materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
-        }
-      })
-      .onSelected((index: number): void => {
-        this.currentTab = index;
-        this.runtime.syncConnections();
-      })
-      .onChange((index: number): void => {
-        this.onTabChanged(index);
-      })
-      .layoutWeight(1)
-      .width('100%')
+        .barPosition(BarPosition.End)
+        .vertical(false)
+        .barOverlap(true)
+        .barMode(BarMode.Fixed)
+        .barBackgroundColor(Color.Transparent)
+        .animationDuration(220)
+        .barFloatingStyle({
+          barWidth: { mediumWidth: 350, largeWidth: 392 },
+          systemMaterialEffect: {
+            materialType: hdsMaterial.MaterialType.IMMERSIVE,
+            materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
+          }
+        })
+        .onSelected((index: number): void => {
+          this.currentTab = index;
+          this.runtime.syncConnections();
+        })
+        .onChange((index: number): void => {
+          this.onTabChanged(index);
+        })
+        .layoutWeight(1)
+        .width('100%')
 
-      ProfileSheets({
-        forms: this.forms,
-        preferType: this.sheetPreferType(),
-        catalog: this.catalog,
-        runningProfileId: this.session.runningProfileId,
-        sessionActive: this.session.active,
-        controller: this.runtime.profileCtrl,
-        onManage: (): void => { this.switchTab(2); }
-      })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
-          title: { title: '选择全局节点' },
-          height: SheetSize.FIT_CONTENT,
+        ProfileSheets({
+          forms: this.forms,
           preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
+          catalog: this.catalog,
+          runningProfileId: this.session.runningProfileId,
+          sessionActive: this.session.active,
+          controller: this.runtime.profileCtrl,
+          onManage: (): void => { this.switchTab(2); }
         })
 
-      Column()
-        .height(0)
-        .bindSheet($$this.showManualBundleSheet, this.buildManualBundleSheet(), {
-          title: { title: '手动添加包名' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
-        })
-
+        Column()
+          .height(0)
+          .bindSheet($$this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
+            title: { title: '选择全局节点' },
+            height: SheetSize.FIT_CONTENT,
+            preferType: this.sheetPreferType(),
+            detents: [SheetSize.FIT_CONTENT],
+            dragBar: true,
+            showClose: true,
+            backgroundColor: ThemeColors.bgCanvas
+          })
       }
       .height('100%')
       .width('100%')
