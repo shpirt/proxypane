@@ -15,7 +15,8 @@ import tempfile
 import traceback
 
 ROOT = Path(__file__).resolve().parents[2]
-TESTS = ('store.test.cjs', 'manager.test.cjs', 'ui_profile_controller.test.cjs', 'harmony_files.test.cjs')
+TESTS = ('store.test.cjs', 'manager.test.cjs', 'ui_profile_controller.test.cjs', 'harmony_files.test.cjs',
+         'harmony_keystore.test.cjs')
 
 
 def compile_succeeded(result):
@@ -40,7 +41,8 @@ def compile_ts(node, tsc, output):
     return compile_succeeded(subprocess.run([
         node, str(ROOT / 'tests/session/transpile_platform.cjs'),
         str(Path(tsc).resolve().with_name('typescript.js')),
-        str(ROOT / 'modules/profile-store/harmony/HarmonyFileIo.ets'), str(target)
+        str(ROOT / 'modules/profile-store/harmony/HarmonyFileIo.ets'), str(target),
+        str(ROOT / 'modules/profile-store/harmony/HarmonyStore.ets'), str(target.with_name('HarmonyStore.js'))
     ], cwd=ROOT, timeout=15))
 
 

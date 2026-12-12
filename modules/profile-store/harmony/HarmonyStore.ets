@@ -6,6 +6,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { util } from '@kit.ArkTS';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { huks } from '@kit.UniversalKeystoreKit';
 import { ChunkedReadError } from '../ChunkedRead';
 import { Aead, KeyWrapper, StoreError, StoreFiles, TextCodec } from '../Ports';
@@ -143,14 +144,26 @@ export class HuksKeyWrapper implements KeyWrapper {
       return result.outData;
     } catch (error) {
       if (handle !== -1) {
-        await huks.abortSession(handle, options).catch((): void => undefined);
+        try {
+          await huks.abortSession(handle, options);
+        } catch (_cleanupError) {
+          hilog.warn(0x0000, 'ProxyPane', 'Failed to abort keystore session');
+        }
       }
       if (error instanceof StoreError) {
         throw error;
       }
       const code = (error as BusinessError).code;
-      const exists = await huks.hasKeyItem(KEK_ALIAS, levelOnly()).catch((): boolean => true);
-      if (code === HUKS_ITEM_NOT_EXIST || !exists) {
+      // A missing handle during finish does not establish that the key was lost.
+      let missing = handle === -1 && code === HUKS_ITEM_NOT_EXIST;
+      if (!missing) {
+        try {
+          missing = !(await this.hasKey());
+        } catch (_queryError) {
+          hilog.warn(0x0000, 'ProxyPane', 'Could not verify key availability after keystore failure');
+        }
+      }
+      if (missing) {
         throw new StoreError('key_unavailable', `keystore key is unavailable for ${operation} (${code})`);
       }
       // HUKS documents no distinct code for a GCM tag mismatch, so any other failure may be transient
@@ -162,7 +175,14 @@ export class HuksKeyWrapper implements KeyWrapper {
 
 export class FrameworkAead implements Aead {
   random(length: number): Uint8Array {
-    return cryptoFramework.createRandom().generateRandomSync(length).data;
+    try {
+      const data = cryptoFramework.createRandom().generateRandomSync(length).data;
+      if (data.length === length) return data;
+      data.fill(0);
+    } catch (_error) {
+      throw new StoreError('keystore_error', 'random generator failed');
+    }
+    throw new StoreError('keystore_error', 'invalid random output length');
   }
 
   async seal(key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, plaintext: Uint8Array): Promise<Uint8Array> {
@@ -182,17 +202,21 @@ export class FrameworkAead implements Aead {
     if (sealed.length < TAG_LENGTH) {
       throw new StoreError('integrity', 'sealed data is too short');
     }
+    let unverified: Uint8Array | undefined = undefined;
     try {
       const cipher = cryptoFramework.createCipher('AES256|GCM');
       await cipher.init(cryptoFramework.CryptoMode.DECRYPT_MODE, await this.symKey(key),
         this.spec(nonce, aad, sealed.slice(sealed.length - TAG_LENGTH)));
       const body = await cipher.update({ data: sealed.subarray(0, sealed.length - TAG_LENGTH) });
-      await cipher.doFinal(null); // Verifies the tag; throws on mismatch.
-      return body.data;
+      unverified = body.data;
+      await cipher.doFinal(null);
+      return unverified;
     } catch (error) {
       const code = (error as BusinessError).code;
-      // 17630001 is the documented failure of an AES-GCM decryption (tag mismatch); anything else may be transient.
-      throw new StoreError(code === CRYPTO_GCM_FAILED ? 'integrity' : 'keystore_error', `body decryption failed (${code})`);
+      // init and update can report the same generic error before GCM verifies the tag.
+      const tagFailed = unverified !== undefined && code === CRYPTO_GCM_FAILED;
+      unverified?.fill(0);
+      throw new StoreError(tagFailed ? 'integrity' : 'keystore_error', `body decryption failed (${code})`);
     }
   }
 
