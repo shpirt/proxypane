@@ -27,7 +27,7 @@ function levelColor(level: LogLevel): Resource {
 @Component
 export struct LogsPage {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop bottomInset: number = 0;
+  @Prop @Watch('alignTail') bottomInset: number = 0;
   @Prop @Watch('updateTail') entries: LogRow[] = [];
   @Prop hasEntries: boolean = false;
   @Prop @Watch('revealFilter') filter: FilterLevel = 'all';
@@ -43,7 +43,7 @@ export struct LogsPage {
   @Prop cleared: boolean = false;
   @State private following: boolean = true;
   private streamReady: boolean = false;
-  private scrolling: boolean = false;
+  private userScrolling: boolean = false;
   private readonly filterSwiper: SwiperController = new SwiperController();
   private readonly stream: Scroller = new Scroller();
   private readonly source: LogListSource = new LogListSource();
@@ -68,8 +68,14 @@ export struct LogsPage {
     if (!this.source.update(this.entries)) return;
     if (this.entries.length === 0) {
       this.following = true;
-    } else if (this.following && this.streamReady && !this.scrolling) {
-      this.stream.scrollToIndex(this.entries.length - 1, false, ScrollAlign.END);
+    } else {
+      this.alignTail();
+    }
+  }
+
+  private alignTail(): void {
+    if (this.streamReady && this.following && !this.userScrolling && this.source.totalCount() > 0) {
+      this.stream.scrollToIndex(this.source.totalCount() - 1, false, ScrollAlign.END);
     }
   }
 
@@ -185,7 +191,11 @@ export struct LogsPage {
       Search({ value: this.query, placeholder: '搜索域名、规则或错误' })
         .id('logs-search-input')
         .cancelButton({ style: CancelButtonStyle.INPUT })
-        .height(44)
+        .height(ThemeSpacing.touchMinHeight)
+        .margin({ top: 0, bottom: 0 })
+        .searchIcon({ size: 17, color: ThemeColors.textMuted })
+        .placeholderColor(ThemeColors.textMuted)
+        .fontColor(ThemeColors.textPrimary)
         .backgroundColor(ThemeColors.bgCard)
         .onChange((value: string): void => { this.onSearch(value); })
         .transition(ThemeMotion.slideFade(-8))
@@ -283,14 +293,23 @@ export struct LogsPage {
       .scrollBar(isMediumOrLarger(this.widthBp) ? BarState.Auto : BarState.Off)
       .maintainVisibleContentPosition(!this.following)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: false })
-      .onScrollStart((): void => { this.scrolling = true; })
+      .onSizeChange((): void => { this.alignTail(); })
+      // Only a user scroll can opt out of following. Resizing the search area also moves the list.
+      .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource): void => {
+        if (offset !== 0 && (source === ScrollSource.DRAG || source === ScrollSource.FLING ||
+          source === ScrollSource.OTHER_USER_INPUT || source === ScrollSource.SCROLL_BAR ||
+          source === ScrollSource.SCROLL_BAR_FLING)) {
+          this.userScrolling = true;
+        }
+      })
       .onScrollStop((): void => {
-        this.scrolling = false;
+        if (!this.userScrolling) return;
+        this.userScrolling = false;
         this.following = this.entries.length === 0 || this.stream.isAtEnd();
       })
       .onReachEnd((): void => { this.following = true; })
       .onDisAppear((): void => {
-        this.scrolling = false;
+        this.userScrolling = false;
         this.streamReady = false;
       })
       .onAppear((): void => { this.streamReady = true; })
