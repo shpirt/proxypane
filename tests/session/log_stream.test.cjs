@@ -291,6 +291,7 @@ async function testNavigation() {
   assert.deepEqual(second.map(s => s.entries.length), [0]);
   pending(page(0, 5));
   await tick();
+  assert.deepEqual(first.map(s => s.entries.length), [0], 'a removed observer must not receive the next window');
   assert.deepEqual(second.map(s => s.entries.length), [0, 5]);
   const rows = visibleLogRows(logs.snapshot.entries, 'info', 'router');
   assert.deepEqual(rows.map(r => r.entry.seq), [1, 5]);
