@@ -64,6 +64,29 @@ export const HARMONY_APP_CATALOG: CatalogAppItem[] = [
   { category: '系统工具', name: '花瓣地图', bundleName: 'com.huawei.hmos.maps.app' }
 ];
 
+export interface CatalogResults {
+  items: CatalogAppItem[];
+  otherCategoriesOnly: boolean;
+}
+
+export function searchCatalog(query: string, category: string): CatalogResults {
+  const term = query.trim().toLowerCase();
+  const matches = HARMONY_APP_CATALOG.filter((item: CatalogAppItem): boolean =>
+    item.name.toLowerCase().includes(term) || item.bundleName.toLowerCase().includes(term));
+  const items = category === APP_CATALOG_CATEGORIES[0] ? matches :
+    matches.filter((item: CatalogAppItem): boolean => item.category === category);
+  return { items, otherCategoriesOnly: items.length === 0 && matches.length > 0 };
+}
+
+// A bulk action must never silently select just the first entries that fit.
+export function toggleCatalogBundles(current: string[], visible: string[]): string[] | undefined {
+  const missing = visible.filter((bundle: string): boolean => !current.includes(bundle));
+  if (missing.length === 0) {
+    return current.filter((bundle: string): boolean => !visible.includes(bundle));
+  }
+  return current.length + missing.length > MAX_APP_BUNDLES ? undefined : current.concat(missing);
+}
+
 export function findCatalogAppName(bundleName: string): string {
   for (let i = 0; i < HARMONY_APP_CATALOG.length; i++) {
     if (HARMONY_APP_CATALOG[i].bundleName === bundleName) {

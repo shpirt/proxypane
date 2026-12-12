@@ -5,7 +5,7 @@ import {
   ThemeMotion, ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
 import { ListSearchField } from './ListSearchField';
-import { APP_CATALOG_CATEGORIES, CatalogAppItem, HARMONY_APP_CATALOG } from './HarmonyAppCatalog';
+import { APP_CATALOG_CATEGORIES, CatalogAppItem, CatalogResults, HARMONY_APP_CATALOG, searchCatalog } from './HarmonyAppCatalog';
 
 const CATEGORY_HEIGHT = 32;
 
@@ -90,50 +90,71 @@ export struct AppCatalogPickerPage {
   @Prop selectedBundles: string[] = [];
 
   @State private searchQuery: string = '';
-  @State private selectedCategory: string = '全部';
+  @State private selectedCategory: string = APP_CATALOG_CATEGORIES[0];
+  @State private results: CatalogResults = searchCatalog('', APP_CATALOG_CATEGORIES[0]);
   private readonly categories: Scroller = new Scroller();
   private readonly apps: Scroller = new Scroller();
 
   onToggleBundle: (bundleName: string) => void = (): void => {};
-  onToggleFilteredAll: (filteredBundles: string[], allSelected: boolean) => void = (): void => {};
+  onToggleFilteredAll: (filteredBundles: string[]) => void = (): void => {};
 
   private headerInset(): number {
     return isMediumOrLarger(this.widthBp) ? 0 : ThemeSpacing.pageHorizontal;
   }
 
-  private updateSearch(value: string): void {
-    this.searchQuery = value;
+  private updateResults(query: string, category: string): void {
+    this.searchQuery = query;
+    this.selectedCategory = category;
+    this.results = searchCatalog(query, category);
     this.apps.scrollToIndex(0);
   }
 
-  private filteredApps(): CatalogAppItem[] {
-    const q = this.searchQuery.trim().toLowerCase();
-    const out: CatalogAppItem[] = [];
-    for (let i = 0; i < HARMONY_APP_CATALOG.length; i++) {
-      const item = HARMONY_APP_CATALOG[i];
-      if (this.selectedCategory !== '全部' && item.category !== this.selectedCategory) {
-        continue;
-      }
-      if (q.length > 0 &&
-        item.name.toLowerCase().indexOf(q) < 0 &&
-        item.bundleName.toLowerCase().indexOf(q) < 0) {
-        continue;
-      }
-      out.push(item);
+  private selectCategory(index: number): void {
+    const category = APP_CATALOG_CATEGORIES[index];
+    if (this.selectedCategory !== category) {
+      this.updateResults(this.searchQuery, category);
     }
-    return out;
+    this.categories.scrollToIndex(index, true, index === 0 ? ScrollAlign.START : ScrollAlign.AUTO);
   }
 
-  private allFilteredSelected(items: CatalogAppItem[]): boolean {
-    if (items.length === 0) {
-      return false;
-    }
-    for (let i = 0; i < items.length; i++) {
-      if (this.selectedBundles.indexOf(items[i].bundleName) < 0) {
-        return false;
+  private selectionSummary(): string {
+    const count = this.selectedBundles.length;
+    const remaining = MAX_APP_BUNDLES - count;
+    if (remaining === 0) return `已选 ${count} 项 · 已达上限`;
+    if (remaining < this.results.items.length) return `已选 ${count} 项 · 还可选 ${remaining} 项`;
+    return `已选 ${count} 项`;
+  }
+
+  private selectionAction(): string {
+    const items = this.results.items;
+    const allSelected = items.every((item: CatalogAppItem): boolean => this.selectedBundles.includes(item.bundleName));
+    return allSelected ? `取消选择这 ${items.length} 项` : `全选这 ${items.length} 项`;
+  }
+
+  @Builder
+  private emptyResults() {
+    Column({ space: 6 }) {
+      Text(this.results.otherCategoriesOnly ? `「${this.selectedCategory}」中没有匹配项` : '未找到匹配的应用')
+        .fontSize(ThemeFont.rowValue)
+        .fontColor(ThemeColors.textSecondary)
+        .textAlign(TextAlign.Center)
+      if (this.results.otherCategoriesOnly) {
+        Button('在全部分类中搜索')
+          .id('catalog-search-all-btn')
+          .height(ThemeSpacing.touchMinHeight)
+          .fontSize(ThemeFont.rowValue)
+          .fontColor(ThemeColors.accentText)
+          .backgroundColor(Color.Transparent)
+          .onClick((): void => { this.selectCategory(0); })
+      } else {
+        Text('可返回上一页手动添加包名')
+          .fontSize(ThemeFont.body)
+          .fontColor(ThemeColors.textMuted)
+          .textAlign(TextAlign.Center)
       }
     }
-    return true;
+    .padding({ left: 16, right: 16, top: 24, bottom: 24 })
+    .width('100%')
   }
 
   build() {
@@ -145,8 +166,8 @@ export struct AppCatalogPickerPage {
             placeholder: isMediumOrLarger(this.widthBp) ?
               `搜索应用名称或包名（内置 ${HARMONY_APP_CATALOG.length} 项）` : '搜索应用名称或包名',
             query: this.searchQuery,
-            onChangeQuery: (value: string): void => { this.updateSearch(value); },
-            onClear: (): void => { this.updateSearch(''); }
+            onChangeQuery: (value: string): void => { this.updateResults(value, this.selectedCategory); },
+            onClear: (): void => { this.updateResults('', this.selectedCategory); }
           })
           .width(LayoutPolicy.matchParent)
           .margin({ left: this.headerInset(), right: this.headerInset() })
@@ -159,13 +180,7 @@ export struct AppCatalogPickerPage {
                   label: cat,
                   selected: this.selectedCategory === cat,
                   chipId: `catalog-cat-${cat}`,
-                  onPick: (): void => {
-                    if (this.selectedCategory !== cat) {
-                      this.selectedCategory = cat;
-                      this.apps.scrollToIndex(0);
-                    }
-                    this.categories.scrollToIndex(index, true, ScrollAlign.AUTO);
-                  }
+                  onPick: (): void => { this.selectCategory(index); }
                 })
               }
             }, (cat: string): string => cat)
@@ -182,15 +197,15 @@ export struct AppCatalogPickerPage {
           .margin({ top: isMediumOrLarger(this.widthBp) ? 0 : 4 })
 
           Row() {
-            Text(`已选 ${this.selectedBundles.length} / ${MAX_APP_BUNDLES}`)
+            Text(this.selectionSummary())
               .fontSize(ThemeFont.caption)
               .fontWeight(FontWeight.Medium)
               .fontColor(ThemeColors.textMuted)
               .fontFeature("'tnum' 1")
               .layoutWeight(1)
 
-            if (this.filteredApps().length > 0) {
-              Text(this.allFilteredSelected(this.filteredApps()) ? '取消当前组' : '全选当前')
+            if (this.results.items.length > 1) {
+              Text(this.selectionAction())
                 .id('catalog-toggle-all-btn')
                 .fontSize(ThemeFont.caption)
                 .fontWeight(FontWeight.Medium)
@@ -198,12 +213,7 @@ export struct AppCatalogPickerPage {
                 .padding({ left: 10, right: isMediumOrLarger(this.widthBp) ? 2 : 0, top: 4, bottom: 4 })
                 .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 0 : ThemeSpacing.touchMinHeight })
                 .onClick((): void => {
-                  const items = this.filteredApps();
-                  const bundles: string[] = [];
-                  for (let i = 0; i < items.length; i++) {
-                    bundles.push(items[i].bundleName);
-                  }
-                  this.onToggleFilteredAll(bundles, this.allFilteredSelected(items));
+                  this.onToggleFilteredAll(this.results.items.map((item: CatalogAppItem): string => item.bundleName));
                 })
             }
           }
@@ -228,17 +238,12 @@ export struct AppCatalogPickerPage {
       Column() {
         List({ scroller: this.apps }) {
           ListItemGroup() {
-            if (this.filteredApps().length === 0) {
+            if (this.results.items.length === 0) {
               ListItem() {
-                Text('未找到匹配应用，可返回上一页「手动添加包名」')
-                  .fontSize(ThemeFont.body)
-                  .fontColor(ThemeColors.textMuted)
-                  .textAlign(TextAlign.Center)
-                  .padding({ left: 16, right: 16, top: 24, bottom: 24 })
-                  .width('100%')
+                this.emptyResults()
               }
             } else {
-              ForEach(this.filteredApps(), (item: CatalogAppItem, index: number): void => {
+              ForEach(this.results.items, (item: CatalogAppItem, index: number): void => {
                 ListItem() {
                   CatalogAppRow({
                     name: item.name,

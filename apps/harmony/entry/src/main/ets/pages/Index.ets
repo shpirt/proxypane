@@ -63,7 +63,7 @@ import { AboutPage } from '../components/AboutPage';
 import { AppProxyPage } from '../components/AppProxyPage';
 import { AppCatalogPickerPage } from '../components/AppCatalogPickerPage';
 import { ManualBundleSheet } from '../components/ManualBundleSheet';
-import { parseBundleNameBatch } from '../components/HarmonyAppCatalog';
+import { parseBundleNameBatch, toggleCatalogBundles } from '../components/HarmonyAppCatalog';
 import { DnsStrategySheet } from '../components/DnsStrategySheet';
 import { ProbeUrlSheet } from '../components/ProbeUrlSheet';
 import { ThemeModeSheet } from '../components/ThemeModeSheet';
@@ -1118,28 +1118,15 @@ struct Index {
     this.setActiveAppProxyList(current);
   }
 
-  private toggleAppProxyFilteredAll(filteredBundles: string[], allSelected: boolean): void {
-    const current = this.activeAppProxyBundlesFor(this.appProxyMode).slice();
-    if (allSelected) {
-      const next: string[] = [];
-      for (let i = 0; i < current.length; i++) {
-        if (filteredBundles.indexOf(current[i]) < 0) {
-          next.push(current[i]);
-        }
-      }
-      this.setActiveAppProxyList(next);
+  private toggleAppProxyFilteredAll(filteredBundles: string[]): void {
+    const current = this.activeAppProxyBundlesFor(this.appProxyMode);
+    const next = toggleCatalogBundles(current, filteredBundles);
+    if (next === undefined) {
+      const remaining = MAX_APP_BUNDLES - current.length;
+      this.showToast(remaining > 0 ? `还可选 ${remaining} 项，无法全选` : `已达到 ${MAX_APP_BUNDLES} 项上限`);
       return;
     }
-    for (let i = 0; i < filteredBundles.length; i++) {
-      if (current.length >= MAX_APP_BUNDLES) {
-        this.showToast(`已达到 ${MAX_APP_BUNDLES} 个上限`);
-        break;
-      }
-      if (current.indexOf(filteredBundles[i]) < 0) {
-        current.push(filteredBundles[i]);
-      }
-    }
-    this.setActiveAppProxyList(current);
+    this.setActiveAppProxyList(next);
   }
 
   private submitManualBundles(): void {
@@ -2057,8 +2044,8 @@ struct Index {
           onToggleBundle: (pkg: string): void => {
             this.toggleAppProxyBundle(pkg);
           },
-          onToggleFilteredAll: (filtered: string[], allSelected: boolean): void => {
-            this.toggleAppProxyFilteredAll(filtered, allSelected);
+          onToggleFilteredAll: (filtered: string[]): void => {
+            this.toggleAppProxyFilteredAll(filtered);
           }
         })
       }

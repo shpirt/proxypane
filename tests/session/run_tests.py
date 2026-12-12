@@ -21,7 +21,7 @@ ADAPTERS = ('HarmonyTunnel', 'HarmonyExtensionExit', 'HarmonyVpnConfig')
 TESTS = (
     'coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs',
     'derivation.test.cjs', 'host.test.cjs', 'client.test.cjs', 'ui_contract.test.cjs', 'ui_controllers.test.cjs',
-    'subscription_fixture.test.cjs', 'process_history.test.cjs', 'log_stream.test.cjs', 'diagnostic_export.test.cjs',
+    'app_catalog.test.cjs', 'subscription_fixture.test.cjs', 'process_history.test.cjs', 'log_stream.test.cjs', 'diagnostic_export.test.cjs',
 )
 
 
@@ -52,6 +52,8 @@ def compile_ts(node, tsc, output):
     for adapter in ('LifecycleLog', 'VpnAuthObserver', 'LogListSource', 'DiagnosticExport'):
         cmd.extend([str(ROOT / f'apps/harmony/entry/src/main/ets/control/{adapter}.ets'),
                     str(output / f'apps/harmony/vpn/{adapter}.js')])
+    cmd.extend([str(ROOT / 'apps/harmony/entry/src/main/ets/components/HarmonyAppCatalog.ets'),
+                str(output / 'apps/harmony/vpn/HarmonyAppCatalog.js')])
     return compile_succeeded(subprocess.run(cmd, timeout=15 * len(ADAPTERS)))
 
 
