@@ -1,6 +1,6 @@
 import { AppProxyMode, MAX_APP_BUNDLES } from '@proxypane/contract';
 import {
-  standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
+  isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
 import { findCatalogAppName, HARMONY_APP_CATALOG } from './HarmonyAppCatalog';
 
@@ -19,6 +19,7 @@ const APP_PROXY_MODES: ModeOption[] = [
 
 @Component
 export struct AppProxyPage {
+  @Prop bottomInset: number = 0;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop mode: AppProxyMode = 'profile';
   @Prop bundles: string[] = [];
@@ -286,6 +287,7 @@ export struct AppProxyPage {
         .padding({ top: 8, bottom: 8 })
       }
       .align(Alignment.Top)
+      .contentEndOffset(this.bottomInset)
       .layoutWeight(1)
       .width('100%')
       .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
@@ -293,8 +295,9 @@ export struct AppProxyPage {
       .clip(true)
     }
     .width('100%')
-    .height('100%')
-    .padding({ left: 16, right: 16, bottom: 16 })
+    .height(LayoutPolicy.matchParent)
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.bottomInset > 0 ? [LayoutSafeAreaEdge.BOTTOM] : [])
+    .padding({ left: 16, right: 16, bottom: isMediumOrLarger(this.widthBp) ? 16 : 0 })
     .backgroundColor(ThemeColors.bgCanvas)
   }
 }

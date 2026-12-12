@@ -3,7 +3,7 @@ import {
   CoreCapabilityEntry, CoreDescriptor, formatClockTime, ProcessEvent, ProcessGroup, processMessage,
   unavailableCoreDescriptor
 } from '@proxypane/contract';
-import { ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+import { panelCorners, ThemeColors, ThemeFont, ThemeMotion, ThemeSpacing } from '../theme/ThemeTokens';
 
 const RECENT_ATTEMPTS = 3;
 
@@ -37,6 +37,8 @@ function capabilityLabel(key: string): string {
 
 @Component
 export struct ProcessLogPanel {
+  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Prop bottomInset: number = 0;
   @Prop groups: ProcessGroup[] = [];
   @Prop liveKey: string = '';
   @Prop readFailed: boolean = false;
@@ -339,13 +341,14 @@ export struct ProcessLogPanel {
         .padding({ left: 16, right: 16, bottom: 8 })
       }
       .align(Alignment.Top)
+      .contentEndOffset(this.bottomInset)
       .width('100%')
       .layoutWeight(1)
     }
     .width('100%')
     .height('100%')
     .backgroundColor(ThemeColors.bgCard)
-    .borderRadius(ThemeRadius.card)
+    .borderRadius(panelCorners(this.widthBp))
     .clip(true)
     .bindSheet($$this.showTechnicalInfo, this.technicalInfo(), {
       title: { title: '技术信息' },

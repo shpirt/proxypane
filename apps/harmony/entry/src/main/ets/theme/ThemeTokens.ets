@@ -117,6 +117,17 @@ export function isMediumOrLarger(widthBp: WidthBreakpoint): boolean {
   return widthBp >= WidthBreakpoint.WIDTH_MD;
 }
 
+// Narrow secondary pages share a full-width surface. Wide panels float inside the canvas.
+export function panelPadding(widthBp: WidthBreakpoint): Padding {
+  const gap = isMediumOrLarger(widthBp) ? ThemeSpacing.pageHorizontal : 0;
+  return { left: gap, right: gap, bottom: gap };
+}
+
+export function panelCorners(widthBp: WidthBreakpoint): BorderRadiuses {
+  const bottom = isMediumOrLarger(widthBp) ? ThemeRadius.card : 0;
+  return { topLeft: ThemeRadius.card, topRight: ThemeRadius.card, bottomLeft: bottom, bottomRight: bottom };
+}
+
 export function tabBottomPadding(widthBp: WidthBreakpoint): number {
   return isMediumOrLarger(widthBp) ? 100 : 84;
 }

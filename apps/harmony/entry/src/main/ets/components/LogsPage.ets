@@ -2,7 +2,9 @@ import { ToolbarAction } from './ToolbarAction';
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
 import { formatClockTime, formatLogLevel, formatLogMessage, LogEntry, LogLevel, LogRow } from '@proxypane/contract';
 import { LogListSource, logRowKey } from '../control/LogListSource';
-import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius } from '../theme/ThemeTokens';
+import {
+  isMediumOrLarger, panelCorners, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius
+} from '../theme/ThemeTokens';
 
 type FilterLevel = LogLevel | 'all';
 const LEVELS: FilterLevel[] = ['all', 'info', 'warn', 'error', 'debug', 'trace', 'fatal', 'panic'];
@@ -24,6 +26,7 @@ function levelColor(level: LogLevel): Resource {
 @Component
 export struct LogsPage {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Prop bottomInset: number = 0;
   @Prop @Watch('updateTail') entries: LogRow[] = [];
   @Prop hasEntries: boolean = false;
   @Prop @Watch('revealFilter') filter: FilterLevel = 'all';
@@ -271,6 +274,7 @@ export struct LogsPage {
       }
       .id(this.entries.length > 0 ? 'logs-text' : 'logs-stream')
       .width('100%').height('100%')
+      .contentEndOffset(this.bottomInset)
       .maintainVisibleContentPosition(!this.following)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: false })
       .onScrollStart((): void => { this.scrolling = true; })
@@ -287,7 +291,7 @@ export struct LogsPage {
       if (!this.following && this.entries.length > 0) {
         Button('回到最新')
           .id('logs-latest-btn')
-          .height(42).margin({ bottom: 12 })
+          .height(42).margin({ bottom: this.bottomInset + 12 })
           .backgroundColor(ThemeColors.accentFill).fontColor(ThemeColors.onAccent)
           .onClick((): void => {
             this.following = true;
@@ -300,19 +304,27 @@ export struct LogsPage {
         Button('读取失败，点按刷新')
           .id('logs-retry-btn')
           .fontColor(ThemeColors.statusError).backgroundColor(ThemeColors.alertRedBg)
-          .margin({ bottom: 12 })
+          .margin({ bottom: this.bottomInset + 12 })
           .onClick((): void => { this.onPullLogs(); })
       }
     }
     .width('100%')
     .layoutWeight(1)
-    .padding({ left: 12, right: 12 })
+    .padding(isMediumOrLarger(this.widthBp) ? { left: 12, right: 12 } : { left: 16, right: 16 })
   }
 
   build() {
     Column() {
       Column({ space: 12 }) {
-        this.filters()
+        if (isMediumOrLarger(this.widthBp)) {
+          this.filters()
+        } else {
+          Column({ space: 12 }) {
+            this.filters()
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16 })
+        }
         Row({ space: this.widthBp >= WidthBreakpoint.WIDTH_LG ? 16 : 12 }) {
           Column() {
             this.kernelHeader()
@@ -320,7 +332,7 @@ export struct LogsPage {
           }
           .layoutWeight(this.split && isMediumOrLarger(this.widthBp) ? 61 : 1)
           .height('100%')
-          .borderRadius(ThemeRadius.card)
+          .borderRadius(panelCorners(this.widthBp))
           .backgroundColor(ThemeColors.bgCard)
           .clip(true)
 
@@ -343,6 +355,6 @@ export struct LogsPage {
       .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
     }
     .width('100%').height('100%')
-    .padding({ bottom: 16 })
+    .padding({ bottom: isMediumOrLarger(this.widthBp) ? 16 : 0 })
   }
 }

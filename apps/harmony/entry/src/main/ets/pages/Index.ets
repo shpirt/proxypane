@@ -1,6 +1,6 @@
 import { ToolbarAction } from '../components/ToolbarAction';
 import { common, Want } from '@kit.AbilityKit';
-import { SymbolGlyphModifier, uiObserver } from '@kit.ArkUI';
+import { SymbolGlyphModifier, uiObserver, window } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
@@ -39,6 +39,7 @@ import { VpnAuthObserver } from '../control/VpnAuthObserver';
 import { HarmonyNotificationPort } from '../notification/HarmonyNotificationPort';
 import {
   applyApplicationColorMode,
+  panelPadding,
   isMediumOrLarger,
   standardContentMaxWidth,
   ThemeColors,
@@ -133,6 +134,7 @@ function profileName(uri: string): string {
 @Component
 struct Index {
   @Env(SystemProperties.BREAK_POINT) breakpoint: uiObserver.WindowSizeLayoutBreakpointInfo;
+  @Env(SystemProperties.WINDOW_AVOID_AREA) avoidArea: window.UIEnvWindowAvoidAreaInfoVP;
   private readonly coreDescriptor: CoreDescriptor = loadCoreDescriptor();
   private readonly navPathStack: NavPathStack = new NavPathStack();
   private readonly tabsController: HdsTabsController = new HdsTabsController();
@@ -1356,6 +1358,14 @@ struct Index {
     return this.breakpoint !== undefined ? this.breakpoint.widthBreakpoint : WidthBreakpoint.WIDTH_SM;
   }
 
+  // Only the scrolling surface can extend under the gesture indicator.
+  private scrollInset(): number {
+    if (isMediumOrLarger(this.currentWidthBp()) || !this.avoidArea || this.avoidArea.keyboard.bottomRect.height > 0) {
+      return 0;
+    }
+    return this.avoidArea.navigationIndicator.bottomRect.height;
+  }
+
   private sheetPreferType(): SheetType {
     return isMediumOrLarger(this.currentWidthBp()) ? SheetType.CENTER : SheetType.BOTTOM;
   }
@@ -1883,12 +1893,18 @@ struct Index {
     }
     .width('100%')
     .constraintSize({ maxWidth: standardContentMaxWidth(this.currentWidthBp()) })
-    .padding({ top: isMediumOrLarger(this.currentWidthBp()) ? 16 : 6, bottom: 12 })
+    .padding({
+      left: page !== 'connections' && !isMediumOrLarger(this.currentWidthBp()) ? 16 : 0,
+      right: page !== 'connections' && !isMediumOrLarger(this.currentWidthBp()) ? 16 : 0,
+      top: isMediumOrLarger(this.currentWidthBp()) ? 16 : 6, bottom: 12
+    })
   }
 
   @Builder
   private buildProcessPanel() {
     ProcessLogPanel({
+      widthBp: this.currentWidthBp(),
+      bottomInset: this.scrollInset(),
       groups: this.processGroups,
       liveKey: this.connectionStatus === 'connected' && this.snapshotView?.session.state === 'Connected' ?
         this.liveProcessKey : '',
@@ -1909,6 +1925,7 @@ struct Index {
           this.buildUtilityHeader('logs')
           Column() {
             LogsPage({
+              bottomInset: this.scrollInset(),
               widthBp: this.currentWidthBp(),
               entries: visibleLogRows(this.logView.entries, this.logFilter, this.logSearch),
               hasEntries: this.logView.entries.length > 0,
@@ -1939,9 +1956,13 @@ struct Index {
           .width('100%')
           .layoutWeight(1)
         }
-        .width('100%').height('100%').padding({ left: 16, right: 16 })
+        .width('100%').height('100%')
+        .padding(isMediumOrLarger(this.currentWidthBp()) ? { left: 16, right: 16 } : 0)
       }
       .hideTitleBar(true)
+      .hideToolBar(true)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
+      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.scrollInset() > 0 ? [LayoutSafeAreaEdge.BOTTOM] : [])
       .backgroundColor(ThemeColors.bgCanvas)
       .onShown((): void => {
         this.logsPageVisible = true;
@@ -1966,9 +1987,13 @@ struct Index {
           .constraintSize({ maxWidth: standardContentMaxWidth(this.currentWidthBp()) })
           .layoutWeight(1)
         }
-        .width('100%').height('100%').padding({ left: 16, right: 16, bottom: 16 })
+        .width('100%').height('100%')
+        .padding(panelPadding(this.currentWidthBp()))
       }
       .hideTitleBar(true)
+      .hideToolBar(true)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
+      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.scrollInset() > 0 ? [LayoutSafeAreaEdge.BOTTOM] : [])
       .backgroundColor(ThemeColors.bgCanvas)
       .onShown((): void => { this.processPageVisible = true; })
       .onHidden((): void => { this.processPageVisible = false; })
@@ -1987,6 +2012,7 @@ struct Index {
       NavDestination() {
         AppProxyPage({
           widthBp: this.currentWidthBp(),
+          bottomInset: this.scrollInset(),
           mode: this.appProxyMode,
           bundles: this.activeAppProxyBundlesFor(this.appProxyMode),
           isConnected: this.isSessionConnected(),
@@ -2026,6 +2052,7 @@ struct Index {
       NavDestination() {
         AppCatalogPickerPage({
           widthBp: this.currentWidthBp(),
+          bottomInset: this.scrollInset(),
           selectedBundles: this.activeAppProxyBundlesFor(this.appProxyMode),
           onToggleBundle: (pkg: string): void => {
             this.toggleAppProxyBundle(pkg);

@@ -1,7 +1,8 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { MAX_APP_BUNDLES } from '@proxypane/contract';
 import {
-  isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
+  isMediumOrLarger, panelCorners, panelPadding, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius,
+  ThemeSpacing
 } from '../theme/ThemeTokens';
 import { APP_CATALOG_CATEGORIES, CatalogAppItem, HARMONY_APP_CATALOG } from './HarmonyAppCatalog';
 
@@ -99,6 +100,7 @@ struct CatalogAppRow {
 @Component
 export struct AppCatalogPickerPage {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Prop bottomInset: number = 0;
   @Prop selectedBundles: string[] = [];
 
   @State private searchQuery: string = '';
@@ -275,18 +277,21 @@ export struct AppCatalogPickerPage {
           .borderRadius(ThemeRadius.card)
         }
         .align(Alignment.Top)
+        .contentEndOffset(this.bottomInset)
         .width('100%').height('100%')
         .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
-        .borderRadius(ThemeRadius.card)
+        .backgroundColor(isMediumOrLarger(this.widthBp) ? Color.Transparent : ThemeColors.bgCard)
+        .borderRadius(panelCorners(this.widthBp))
         .clip(true)
       }
       .width('100%')
-      .padding({ left: 16, right: 16, bottom: 24 })
+      .padding(panelPadding(this.widthBp))
       .alignItems(HorizontalAlign.Center)
       .layoutWeight(1)
     }
     .width('100%')
-    .height('100%')
+    .height(LayoutPolicy.matchParent)
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.bottomInset > 0 ? [LayoutSafeAreaEdge.BOTTOM] : [])
     .backgroundColor(ThemeColors.bgCanvas)
   }
 }
