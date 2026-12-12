@@ -16,7 +16,10 @@ bool PpCoreLinked();
 // native/bridge/session calls these. Callbacks may run on any core thread and stay installed.
 // protect returns 0 only after the platform protect call for fd has actually succeeded.
 using PpCoreProtectFn = int32_t (*)(int32_t fd);
-enum PpCoreLogLevel : int32_t { kPpLogError = 0, kPpLogWarn = 1, kPpLogInfo = 2 };
+enum PpCoreLogLevel : int32_t {
+    kPpLogError = 0, kPpLogWarn = 1, kPpLogInfo = 2, kPpLogDebug = 3,
+    kPpLogTrace = 4, kPpLogFatal = 5, kPpLogPanic = 6
+};
 using PpCoreLogFn = void (*)(int32_t level, const char *message); // level: PpCoreLogLevel
 void PpCoreSetCallbacks(PpCoreProtectFn protect, PpCoreLogFn log);
 // Blocking. Borrows tunFd (the platform keeps the original). On failure the core may retain cleanup

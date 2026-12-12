@@ -25,7 +25,15 @@ std::atomic<PpCoreLogFn> g_log{nullptr};
 void ForwardLog(int32_t level, const char *message)
 {
     const PpCoreLogFn log = g_log.load();
-    if (log) log(level <= 2 ? kPpLogError : level == 3 ? kPpLogWarn : kPpLogInfo, message ? message : "");
+    if (!log) return;
+    static constexpr int32_t levels[] = {
+        kPpLogPanic, kPpLogFatal, kPpLogError, kPpLogWarn, kPpLogInfo, kPpLogDebug, kPpLogTrace
+    };
+    if (level < 0 || level >= static_cast<int32_t>(sizeof(levels) / sizeof(levels[0]))) {
+        log(kPpLogError, "Unsupported sing-box log level");
+        return;
+    }
+    log(levels[level], message ? message : "");
 }
 
 bool Result(int32_t code, const char *buffer, std::string &error)

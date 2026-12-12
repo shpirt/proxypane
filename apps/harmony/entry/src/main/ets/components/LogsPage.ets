@@ -1,21 +1,20 @@
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
-import { formatClockTime, LogEntry } from '@proxypane/contract';
+import { formatClockTime, formatLogLevel, LogEntry, LogLevel } from '@proxypane/contract';
 import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius } from '../theme/ThemeTokens';
 
-const LEVELS: string[] = ['全部', '信息', '警告', '错误'];
-const FILTER_OPTIONS: SegmentOption[] = LEVELS.map((label: string, index: number): SegmentOption => {
-  return { id: 'logs-filter-' + index, label: label };
+type FilterLevel = LogLevel | 'all';
+const LEVELS: FilterLevel[] = ['all', 'info', 'warn', 'error', 'debug', 'trace', 'fatal', 'panic'];
+const FILTER_OPTIONS: SegmentOption[] = LEVELS.map((level: FilterLevel, index: number): SegmentOption => {
+  return { id: 'logs-filter-' + index, label: level === 'all' ? '全部' : formatLogLevel(level) };
 });
-const KEYS: string[] = ['', 'info', 'warn', 'error'];
+const OPTION_WIDTH = 64;
+const TRACK_WIDTH = OPTION_WIDTH * LEVELS.length + 6;
 
-export function visibleLogs(entries: LogEntry[], filter: number, query: string): LogEntry[] {
-  const term = query.trim().toLowerCase();
-  return entries.filter((entry: LogEntry): boolean =>
-    (!filter || entry.level === KEYS[filter]) && entry.text.toLowerCase().includes(term));
-}
-
-export function logLevelLabel(entry: LogEntry): string {
-  return LEVELS[KEYS.indexOf(entry.level)];
+function levelColor(level: LogLevel): Resource {
+  if (level === 'info') return ThemeColors.accentText;
+  if (level === 'warn') return ThemeColors.statusWarn;
+  if (level === 'debug' || level === 'trace') return ThemeColors.textSecondary;
+  return ThemeColors.statusError;
 }
 
 @Component
@@ -23,7 +22,9 @@ export struct LogsPage {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop @Watch('updateTail') entries: LogEntry[] = [];
   @Prop hasEntries: boolean = false;
-  @Prop filter: number = 0;
+  @Prop @Watch('revealFilter') filter: FilterLevel = 'all';
+  private readonly filterScroll: Scroller = new Scroller();
+  private filterWidth: number = 0;
   @Prop query: string = '';
   @Prop searching: boolean = false;
   @Prop split: boolean = false;
@@ -38,10 +39,24 @@ export struct LogsPage {
   private readonly stream: Scroller = new Scroller();
   onToggleAutoPull: (isOn: boolean) => void = (): void => {};
   onPullLogs: () => void = (): void => {};
-  onFilter: (level: number) => void = (): void => {};
+  onFilter: (level: FilterLevel) => void = (): void => {};
   onSearch: (query: string) => void = (): void => {};
   @BuilderParam actions: () => void;
   @BuilderParam processPanel: () => void;
+
+  private revealFilter(): void {
+    if (this.filterWidth <= 0 || this.filterWidth >= TRACK_WIDTH) return;
+    const offset = this.filterScroll.currentOffset().xOffset;
+    const left = LEVELS.indexOf(this.filter) * OPTION_WIDTH;
+    const right = left + OPTION_WIDTH + 6;
+    if (left < offset || right > offset + this.filterWidth) {
+      this.filterScroll.scrollTo({
+        xOffset: left < offset ? left : right - this.filterWidth,
+        yOffset: 0,
+        animation: { duration: 160, curve: Curve.EaseOut }
+      });
+    }
+  }
 
   private updateTail(): void {
     if (this.entries.length === 0) {
@@ -62,13 +77,29 @@ export struct LogsPage {
   private filters() {
     Row({ space: 12 }) {
       Row() {
-        SegmentedControl({
-          selected: this.filter,
-          options: FILTER_OPTIONS,
-          onSelect: (index: number): void => { this.onFilter(index); }
-        })
+        Scroll(this.filterScroll) {
+          SegmentedControl({
+            selected: LEVELS.indexOf(this.filter),
+            options: FILTER_OPTIONS,
+            onSelect: (index: number): void => { this.onFilter(LEVELS[index]); }
+          })
+          .width(TRACK_WIDTH)
+        }
+        .id('logs-levels')
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.None)
         .width('100%')
-        .constraintSize({ maxWidth: isMediumOrLarger(this.widthBp) ? 500 : '100%' })
+        .constraintSize({ maxWidth: TRACK_WIDTH })
+        .height(44)
+        .borderRadius(ThemeRadius.pill)
+        .clip(true)
+        .onAreaChange((_old: Area, area: Area): void => {
+          if (this.filterWidth !== Number(area.width)) {
+            this.filterWidth = Number(area.width);
+            this.revealFilter();
+          }
+        })
       }
       .layoutWeight(1)
       if (isMediumOrLarger(this.widthBp)) {
@@ -119,11 +150,10 @@ export struct LogsPage {
         .fontSize(ThemeFont.caption)
         .fontFeature('tnum')
         .fontColor(ThemeColors.textMuted)
-      Text(logLevelLabel(entry))
+      Text(formatLogLevel(entry.level))
         .fontSize(ThemeFont.caption)
         .fontWeight(FontWeight.Medium)
-        .fontColor(entry.level === 'info' ? ThemeColors.accentText :
-          (entry.level === 'error' ? ThemeColors.statusError : ThemeColors.statusWarn))
+        .fontColor(levelColor(entry.level))
       Text(entry.text)
         .fontSize(ThemeFont.body)
         .fontColor(ThemeColors.textPrimary)
@@ -181,7 +211,7 @@ export struct LogsPage {
             Button('清除筛选')
               .fontColor(ThemeColors.accentText).backgroundColor(Color.Transparent)
               .onClick((): void => {
-                this.onFilter(0);
+                this.onFilter('all');
                 this.onSearch('');
               })
           }

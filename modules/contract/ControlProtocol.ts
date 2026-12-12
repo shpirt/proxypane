@@ -49,7 +49,7 @@ const METHODS: string[] = [
 ];
 const STATES: string[] = ['Idle', 'Starting', 'Connected', 'Stopping', 'Failed'];
 const ERRORS: string[] = ['none', 'start_failed', 'start_timeout', 'stop_timeout', 'cleanup_failed'];
-const LOG_LEVELS: string[] = ['error', 'warn', 'info'];
+const LOG_LEVELS: LogLevel[] = ['error', 'warn', 'info', 'debug', 'trace', 'fatal', 'panic'];
 
 /** waiting: the endpoint is open and no start arrived; session: the process's one session exists;
  * ending: the Extension is ending itself (after release settled, idle expiry or stop while waiting). */
@@ -144,7 +144,7 @@ export interface ProbePage {
   results: ProbeNodeResult[];
 }
 
-export type LogLevel = 'error' | 'warn' | 'info';
+export type LogLevel = 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'fatal' | 'panic';
 
 export interface LogEntry {
   seq: number;

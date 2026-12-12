@@ -10,7 +10,8 @@ import bridge from 'libproxypane.so';
 import {
   AppProxyMode, buildDiagnosticReport, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
   ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, countConnections, describeUserError,
-  DnsStrategy, formatAppProxySummary, isConnectionActive, isControlEnabled, LogEntry, MAX_APP_BUNDLES, NodeGroup,
+  DnsStrategy, formatAppProxySummary, formatLogLevel, isConnectionActive, isControlEnabled, LogEntry, LogLevel,
+  MAX_APP_BUNDLES, NodeGroup, visibleLogs,
   NodeLayoutMode, NodeSortMode, NotificationPermission, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
   formatClockTime, ProcessEventKind, ProcessGroup, projectVpnNotification, RoutingMode, sameAppProxyPolicy, ServiceSnapshot, SessionPolicy, SessionPreferencesStore,
   StopResult, StructuredLatency, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState,
@@ -54,7 +55,7 @@ import { EditProfileSheet } from '../components/EditProfileSheet';
 import { ProfileInfoSheet } from '../components/ProfileInfoSheet';
 import { SettingsTab } from '../components/SettingsTab';
 import { ProcessLogPanel } from '../components/ProcessLogPanel';
-import { logLevelLabel, LogsPage, visibleLogs } from '../components/LogsPage';
+import { LogsPage } from '../components/LogsPage';
 import { AboutPage } from '../components/AboutPage';
 import { AppProxyPage } from '../components/AppProxyPage';
 import { AppCatalogPickerPage } from '../components/AppCatalogPickerPage';
@@ -148,7 +149,7 @@ struct Index {
   @State homeErrorKind: string = '';
   @State serviceEndedAbnormal: boolean = false;
   @State logEntries: LogEntry[] = [];
-  @State logFilter: number = 0;
+  @State logFilter: LogLevel | 'all' = 'all';
   @State logSearch: string = '';
   @State logSearchOpen: boolean = false;
   @State logPullFailed: boolean = false;
@@ -812,7 +813,7 @@ struct Index {
 
   private copyVisibleLogs(): void {
     const text = this.filteredLogs().map((entry: LogEntry): string =>
-      formatClockTime(entry.tsMs, true) + ' ' + logLevelLabel(entry) + ' ' + entry.text).join('\n');
+      formatClockTime(entry.tsMs, true) + ' ' + formatLogLevel(entry.level) + ' ' + entry.text).join('\n');
     this.copyPlainText('可见日志', text);
   }
 
@@ -1085,7 +1086,7 @@ struct Index {
 
   private openSubPage(name: string): void {
     if (name === 'logs') {
-      this.logFilter = 0;
+      this.logFilter = 'all';
       this.logSearch = '';
       this.logSearchOpen = false;
       this.processOpen = false;
@@ -2027,7 +2028,7 @@ struct Index {
                 }
               },
               onSearch: (value: string): void => { this.logSearch = value; },
-              onFilter: (level: number): void => { this.logFilter = level; },
+              onFilter: (level: LogLevel | 'all'): void => { this.logFilter = level; },
               onPullLogs: (): void => { this.pullLogs(); },
               actions: () => { this.buildLogActions(); },
               processPanel: () => { this.buildProcessPanel(); }
