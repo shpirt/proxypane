@@ -33,6 +33,10 @@ int main()
     assert(kvOut.find("uuid=***") != std::string::npos);
     assert(kvOut.find("keyboard=ok") != std::string::npos);
 
+    assert(SanitizeLogText("apiKey=placeholder").find("placeholder") == std::string::npos);
+    assert(SanitizeLogText("{\"APIKEY\":\"placeholder\"}").find("placeholder") == std::string::npos);
+    assert(SanitizeLogText("monkey=visible apikeyboard=visible") == "monkey=visible apikeyboard=visible");
+
     // JSON-quoted keys and Authorization Bearer/Basic headers.
     const std::string jsonSecret = SanitizeLogText("{\"password\":\"json_secret\",\"uuid\":\"u-1234\"}");
     assert(jsonSecret.find("json_secret") == std::string::npos);

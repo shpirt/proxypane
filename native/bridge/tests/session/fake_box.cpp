@@ -96,7 +96,7 @@ int32_t PpBoxStart(int32_t tunFd, char *config, char *workDir, char *errBuf, int
     std::unique_lock<std::mutex> lock(s.mutex);
     s.startDialResults = results;
     s.gateOpened.wait(lock, [&] { return !s.gate; });
-    if (mode == kStartFailsUncertain) return Fail(errBuf, errLen, "start: injected failure");
+    if (mode == kStartFailsUncertain) return Fail(errBuf, errLen, "start: injected failure password=test_value");
     pp_box_log_fn logFn = s.log;
     s.running = true;
     s.uncertain = false;
@@ -126,7 +126,7 @@ int32_t PpBoxClose(char *errBuf, int32_t errLen)
     s.uncertain = true;
     s.probeGate = false;
     s.gateOpened.notify_all();
-    if (s.closeMode == kCloseFails) return Fail(errBuf, errLen, "close: injected failure");
+    if (s.closeMode == kCloseFails) return Fail(errBuf, errLen, "close: injected failure password=test_value");
     if (s.closeMode == kCloseJoinsDials) {
         // Like the real core: close joins its dialers, and a dialer returns only when protection
         // settles or the bridge rejects it. Closing the core before the queue would hang here.

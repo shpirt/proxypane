@@ -14,7 +14,11 @@ const START = { ok: 0, decodeFails: 1, failsUncertain: 2 }, CLOSE = { ok: 0, fai
 function configure({ start = 'ok', close = 'ok', dialsDuringStart = 0, dialFd = -1, gate = false } = {}) {
   fake.configure(START[start], CLOSE[close], dialsDuringStart, dialFd, gate);
 }
-const snapshot = () => JSON.parse(bridge.sessionSnapshot());
+const snapshot = () => {
+  const state = JSON.parse(bridge.sessionSnapshot());
+  assert.doesNotMatch(state.error, /test_value/);
+  return state;
+};
 const fakeState = () => JSON.parse(fake.state());
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(predicate, ms = 2000) {
@@ -41,7 +45,10 @@ function holds(fd, original) {
     return false;
   }
 }
-const refused = code => error => error.code === code;
+const refused = code => error => {
+  assert.doesNotMatch(error.message, /test_value/);
+  return error.code === code;
+};
 const start = onProtect => bridge.sessionStart(7, CONFIG, WORK_DIR, onProtect);
 const settleNow = (id) => { bridge.sessionSettle(id, true); };
 

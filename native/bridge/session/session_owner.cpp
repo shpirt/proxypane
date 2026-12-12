@@ -72,6 +72,13 @@ void SessionOwner::AbortStart(const char *code)
     error_ = code;
 }
 
+SessionOwner::Result SessionOwner::CoreFailureLocked(const char *code, const std::string &detail)
+{
+    // The same detail reaches both the snapshot and the rejected JS promise.
+    error_ = SanitizeLogText(detail.c_str());
+    return {false, code, error_};
+}
+
 SessionOwner::Result SessionOwner::RunStart(int32_t tunFd, std::string config, std::string workDir, PpCoreLogFn log)
 {
     {
@@ -88,8 +95,7 @@ SessionOwner::Result SessionOwner::RunStart(int32_t tunFd, std::string config, s
     std::lock_guard<std::mutex> lock(mutex_);
     phase_ = started ? Phase::Running : Phase::StartFailed;
     if (started) return {true, "", ""};
-    error_ = error;
-    return {false, "core_start_failed", error};
+    return CoreFailureLocked("core_start_failed", error);
 }
 
 SessionOwner::Result SessionOwner::Reload(int32_t tunFd, std::string config, std::string workDir, PpCoreLogFn log)
@@ -130,8 +136,7 @@ SessionOwner::Result SessionOwner::Reload(int32_t tunFd, std::string config, std
         if (queue) queue->Close();
         std::lock_guard<std::mutex> lock(mutex_);
         phase_ = Phase::CoreFailed;
-        error_ = closeError;
-        return {false, "core_cleanup_failed", closeError};
+        return CoreFailureLocked("core_cleanup_failed", closeError);
     }
 
     {
@@ -164,8 +169,7 @@ SessionOwner::Result SessionOwner::Reload(int32_t tunFd, std::string config, std
         return {true, "", ""};
     }
     phase_ = Phase::StartFailed;
-    error_ = startError;
-    return {false, "core_start_failed", startError};
+    return CoreFailureLocked("core_start_failed", startError);
 }
 
 void SessionOwner::Cancel()
@@ -201,8 +205,7 @@ SessionOwner::Result SessionOwner::Stop()
     std::lock_guard<std::mutex> lock(mutex_);
     phase_ = closed ? Phase::CoreStopped : Phase::CoreFailed;
     if (closed) return {true, "", ""};
-    error_ = error;
-    return {false, "core_cleanup_failed", error};
+    return CoreFailureLocked("core_cleanup_failed", error);
 }
 
 SessionOwner::Result SessionOwner::Drain(std::chrono::milliseconds bound)

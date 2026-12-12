@@ -176,7 +176,7 @@ std::string RedactUrls(const std::string &input)
 std::string RedactSecrets(const std::string &input)
 {
     static const char *const kKeys[] = {
-        "authorization", "private_key", "password", "passwd", "secret", "token", "uuid", "auth", "key",
+        "authorization", "private_key", "password", "passwd", "secret", "token", "uuid", "auth", "apikey", "key",
     };
     std::string out;
     out.reserve(input.size());
