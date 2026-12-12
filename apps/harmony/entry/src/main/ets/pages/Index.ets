@@ -55,10 +55,6 @@ import { AboutPage } from '../components/AboutPage';
 import { AppProxyPage } from '../components/AppProxyPage';
 import { AppCatalogPickerPage } from '../components/AppCatalogPickerPage';
 import { ManualBundleSheet } from '../components/ManualBundleSheet';
-import { DnsStrategySheet } from '../components/DnsStrategySheet';
-import { ProbeUrlSheet } from '../components/ProbeUrlSheet';
-import { ThemeModeSheet } from '../components/ThemeModeSheet';
-import { NotifySheet } from '../components/NotifySheet';
 import { ConnectionsDestination, ConnectionsPresentation } from '../components/ConnectionsDestination';
 
 const STATUS_TAG = 'PPStatus';
@@ -172,10 +168,6 @@ struct Index {
   @State addSheetError: string = '';
   @State editSheetError: string = '';
   @State refreshingProfileId: string = '';
-  @State showDnsSheet: boolean = false;
-  @State showProbeUrlSheet: boolean = false;
-  @State showThemeSheet: boolean = false;
-  @State showNotifySheet: boolean = false;
   @State private connectionCounts: ConnectionCounts | undefined = undefined;
   @State private connections: ConnectionsPresentation = new ConnectionsPresentation();
   private context: common.UIAbilityContext | undefined = undefined;
@@ -887,60 +879,6 @@ struct Index {
   }
 
   @Builder
-  private buildDnsStrategySheet() {
-    DnsStrategySheet({
-      dnsStrategy: this.dnsStrategy,
-      isConnected: this.isSessionConnected(),
-      busy: this.connectBusy || this.stopBusy || this.switchingPolicy,
-      onSelect: (strategy: DnsStrategy): void => {
-        this.showDnsSheet = false;
-        if (strategy !== this.dnsStrategy) {
-          this.sessionCtrl?.applyPolicyChange(
-            this.buildPolicyWithOverrides(this.routingMode, strategy, this.globalOutbound)
-          ).catch(() => {});
-        }
-      }
-    })
-  }
-
-  @Builder
-  private buildProbeUrlSheet() {
-    ProbeUrlSheet({
-      currentUrl: this.nodeProbeUrl,
-      onSave: (url: string): void => {
-        this.nodeProbeUrl = url;
-        this.prefs?.updateNodeProbeUrl(url).catch(() => {});
-        this.showProbeUrlSheet = false;
-      }
-    })
-  }
-
-  @Builder
-  private buildThemeModeSheet() {
-    ThemeModeSheet({
-      themeMode: this.themeMode,
-      onSelect: (mode: ThemeMode): void => {
-        this.showThemeSheet = false;
-        this.applyThemeMode(mode);
-      }
-    })
-  }
-
-  @Builder
-  private buildNotifySheet() {
-    NotifySheet({
-      permission: this.notification.permission,
-      busy: this.notification.permissionBusy,
-      onRequestEnable: (): void => {
-        this.notifications?.requestEnable().catch(() => this.show('message', 'Notification permission update failed'));
-      },
-      onOpenSettings: (): void => {
-        this.notifications?.openSettings().catch(() => this.show('message', 'Notification settings open failed'));
-      }
-    })
-  }
-
-  @Builder
   private buildManualBundleSheet() {
     ManualBundleSheet({
       onSubmit: (draft: string): string => {
@@ -1223,30 +1161,27 @@ struct Index {
             appProxyReconnecting: this.appProxy.reconnecting,
             nodeProbeUrl: this.nodeProbeUrl,
             themeMode: this.themeMode,
-            notificationPermission: this.notification.permission,
+            notification: this.notification,
+            notifications: this.notifications,
+            connected: this.online(),
+            policyBusy: this.switchingPolicy || this.connectBusy || this.stopBusy,
             versionName: this.self?.versionName ?? '',
             dnsPolicyEnabled: isControlEnabled(this.coreDescriptor, 'dnsPolicy'),
             probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
             connectionsSummary: this.connectionsSettingsSummary(),
-            onOpenDnsSheet: (): void => {
-              this.showDnsSheet = true;
+            onDnsChange: (strategy: DnsStrategy): void => {
+              this.sessionCtrl?.applyPolicyChange(
+                this.buildPolicyWithOverrides(this.routingMode, strategy, this.globalOutbound)
+              ).catch(() => { this.showToast('无法应用 DNS 策略'); });
             },
-            onOpenAppProxy: (): void => {
-              this.openSubPage('app_proxy');
+            onProbeUrlChange: (url: string): void => {
+              this.nodeProbeUrl = url;
+              this.prefs?.updateNodeProbeUrl(url).catch(() => { this.showToast('无法保存测速地址'); });
             },
-            onOpenProbeUrlSheet: (): void => {
-              this.showProbeUrlSheet = true;
-            },
-            onOpenConnections: (): void => {
-              this.openSubPage('connections');
-            },
-            onOpenThemeSheet: (): void => {
-              this.showThemeSheet = true;
-            },
-            onOpenNotifySheet: (): void => {
-              this.notifications?.refreshPermission().catch(() => {});
-              this.showNotifySheet = true;
-            },
+            onThemeChange: (mode: ThemeMode): void => { this.applyThemeMode(mode); },
+            notify: (message: string): void => { this.showToast(message); },
+            onOpenAppProxy: (): void => { this.openSubPage('app_proxy'); },
+            onOpenConnections: (): void => { this.openSubPage('connections'); },
             onOpenLogs: (): void => {
               this.openSubPage('logs');
             },
@@ -1298,54 +1233,6 @@ struct Index {
         .height(0)
         .bindSheet($$this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
           title: { title: '选择全局节点' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
-        })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showDnsSheet, this.buildDnsStrategySheet(), {
-          title: { title: 'DNS 解析' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
-        })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showProbeUrlSheet, this.buildProbeUrlSheet(), {
-          title: { title: '延迟测速地址' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
-        })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showThemeSheet, this.buildThemeModeSheet(), {
-          title: { title: '深色模式' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
-        })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showNotifySheet, this.buildNotifySheet(), {
-          title: { title: '状态栏与通知' },
           height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
