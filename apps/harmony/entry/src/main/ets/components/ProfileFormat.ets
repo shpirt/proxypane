@@ -19,17 +19,23 @@ export function formatProfileTime(ms: number): string {
   return `${mon}/${day} ${h}:${m}`;
 }
 
-export function formatProfileSummaryLine(item: ProfileMeta): string {
+export function formatProfileSource(item: ProfileMeta): string {
   const parts: string[] = [];
-  if (item.source === 'file') {
-    parts.push('本地文件');
-  }
+  parts.push(item.source === 'file' ? '本地文件' : '订阅');
   if (item.nodeCount > 0) {
     parts.push(`${item.nodeCount} 个节点`);
   }
-  const timeStr = formatProfileTime(item.updatedAt);
-  parts.push(`${timeStr}${item.source === 'file' ? '导入' : '更新'}`);
   return parts.join(' · ');
+}
+
+export function formatProfileUpdate(item: ProfileMeta, compact: boolean): string {
+  const time = formatProfileTime(item.updatedAt);
+  const label = compact ? (time.startsWith('今天 ') ? time.slice(3) : time.split(' ')[0]) : time;
+  return `${label} ${item.source === 'file' ? '导入' : '更新'}`;
+}
+
+export function formatProfileSummaryLine(item: ProfileMeta): string {
+  return `${formatProfileSource(item)} · ${formatProfileUpdate(item, false)}`;
 }
 
 export function formatQuotaBytes(bytes: number): string {

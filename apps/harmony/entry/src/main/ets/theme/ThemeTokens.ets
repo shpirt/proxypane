@@ -18,6 +18,9 @@ export class ThemeColors {
   static readonly statusError: Resource = $r('app.color.status_error');
   static readonly divider: Resource = $r('app.color.divider');
   static readonly circleBtnBg: Resource = $r('app.color.circle_btn_bg');
+  static readonly hoverCard: Resource = $r('app.color.hover_card');
+  static readonly hoverEdge: Resource = $r('app.color.hover_edge');
+  static readonly hoverAction: Resource = $r('app.color.hover_action');
   static readonly pressOverlay: Resource = $r('app.color.press_overlay');
   static readonly tabbarBg: Resource = $r('app.color.tabbar_bg');
   static readonly alertAmberBg: Resource = $r('app.color.alert_amber_bg');
