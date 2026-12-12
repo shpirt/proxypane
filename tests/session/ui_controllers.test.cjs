@@ -163,7 +163,7 @@ function setupHarness(overrides = {}) {
     },
     validateProfilePolicy: async (policy) => {
       calls.push(['validateProfilePolicy', policy]);
-      return overrides.validateError ?? '';
+      return overrides.validate ? overrides.validate() : (overrides.validateError ?? '');
     },
     persistPolicy: async (policy) => { persistedPolicies.push(policy); },
     persistNodeSelection: async (pId, gId, nId) => { persistedNodes.push({ pId, gId, nId }); },
@@ -247,6 +247,83 @@ async function main() {
     assert.deepEqual(events.slice(-3), [[1, 'reload'], [1, fails ? 'reload_failed' : 'reloaded'], [1, 'interrupted']]);
     h.session.dispose();
   }
+  // The same profile id can have a different selector in a newer revision.
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting('old'));
+    await h.session.connectVpn();
+    h.setSelectedRef('prof-a:r2');
+    h.session.setSelectedProfile('prof-a', makeRouting('new'));
+    h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'op-1'), profileRef: 'prof-a:r1' });
+    assert.equal(h.session.activeProfileRouting().globalSelectorTag, 'old');
+    h.session.dispose();
+  }
+
+  // Don't issue a reload for a target replaced while validation was outstanding.
+  {
+    const h = setupHarness({ validate: async () => {
+      h.setSelectedRef('prof-a:r2');
+      return '';
+    } });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await h.session.applyPolicyChange({ routingMode: 'rule', dnsStrategy: 'prefer_ipv4', globalOutbound: '' });
+    assert.ok(!h.calls.some(call => call[0] === 'reload'));
+    assert.equal(h.session.snapshot().dnsStrategy, 'profile');
+    h.session.dispose();
+  }
+
+  // An in-flight policy reload applies the requested revision even if selection changes.
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting('A'));
+    await h.session.connectVpn();
+    h.client.reload = async (op, ref) => {
+      h.setSelectedRef('prof-b:r1');
+      h.session.setSelectedProfile('prof-b', makeRouting('B'));
+      const snapshot = { ...makeSnapshot('session', 'Connected', op), profileRef: ref };
+      h.session.observeSnapshot(snapshot);
+      return snapshot;
+    };
+    await h.session.applyPolicyChange({ routingMode: 'rule', dnsStrategy: 'prefer_ipv4', globalOutbound: '' });
+    assert.equal(h.session.getSelectedProfileId(), 'prof-b');
+    assert.equal(h.session.getRunningProfileRef(), 'prof-a:r1');
+    assert.equal(h.session.getRunningProfileId(), 'prof-a');
+    assert.equal(h.session.activeProfileRouting().globalSelectorTag, 'A');
+    h.session.dispose();
+  }
+
+  // Even successful replies belong to the session in which the switch began.
+  for (const stage of ['validation', 'selectNode', 'setMode', 'fallback', 'newSession']) {
+    const h = setupHarness({ validate: async () => {
+      if (stage === 'validation') await h.session.disconnectVpn();
+      return '';
+    } });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    const before = h.persistedPolicies.length;
+    let modes = 0;
+    let selections = 0;
+    h.client.selectNode = async () => {
+      selections++;
+      if (stage === 'selectNode') await h.session.disconnectVpn();
+    };
+    h.client.setMode = async () => {
+      modes++;
+      await h.session.disconnectVpn();
+      if (stage === 'fallback') throw new Error('mode_unavailable');
+      if (stage === 'newSession') await h.session.connectVpn();
+    };
+    await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'jp-01' });
+    assert.equal(selections, stage === 'validation' ? 0 : 1, stage);
+    assert.equal(modes, ['validation', 'selectNode'].includes(stage) ? 0 : 1, stage);
+    assert.equal(h.session.snapshot().routingMode, 'rule', stage);
+    assert.equal(h.persistedPolicies.length, before, stage);
+    assert.equal(h.persistedNodes.length, 0, stage);
+    assert.ok(!h.logs.some(l => l.includes('policy.hot_switched')), stage);
+    h.session.dispose();
+  }
+
   // A late reply cannot turn a stopped attempt back into a connected one.
   for (const source of ['policy', 'profile']) {
     const events = [];

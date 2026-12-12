@@ -424,7 +424,7 @@ export class UiSessionCoordinator {
   }
 
   activeProfileRouting(): ProfileRoutingCapabilities | undefined {
-    if (this.isVpnSessionActive() && this.runningProfileRouting !== undefined) {
+    if (this.isVpnSessionActive() && this.runningProfileRef.length > 0) {
       return this.runningProfileRouting;
     }
     return this.selectedProfileRouting;
@@ -509,7 +509,8 @@ export class UiSessionCoordinator {
     this.selectedProfileId = profileId;
     this.selectedProfileRouting = routing;
     if (routing !== undefined) {
-      if (this.isVpnSessionActive() && this.runningProfileId === profileId && this.runningProfileRouting === undefined) {
+      if (this.isVpnSessionActive() && this.runningProfileId === profileId &&
+        this.runningProfileRef === this.ports.getSelectedProfileRef() && this.runningProfileRouting === undefined) {
         this.runningProfileRouting = routing;
       }
       if (!this.isVpnSessionActive()) {
@@ -659,12 +660,11 @@ export class UiSessionCoordinator {
         const profileChanged = nextProfileId !== this.runningProfileId || nextRef !== this.runningProfileRef;
         this.runningProfileRef = nextRef;
         this.runningProfileId = nextProfileId;
-        if (nextProfileId === this.selectedProfileId && this.selectedProfileRouting !== undefined) {
+        if (nextProfileId === this.selectedProfileId && nextRef === this.ports.getSelectedProfileRef() &&
+          this.selectedProfileRouting !== undefined) {
           this.runningProfileRouting = this.selectedProfileRouting;
-        } else if (this.ports.resolveProfileRouting !== undefined) {
-          this.runningProfileRouting = this.ports.resolveProfileRouting(nextProfileId, nextRef);
-        } else if (profileChanged) {
-          this.runningProfileRouting = undefined;
+        } else if (profileChanged || this.runningProfileRouting === undefined) {
+          this.runningProfileRouting = this.ports.resolveProfileRouting?.(nextProfileId, nextRef);
         }
       }
       if (snapshot.policy !== undefined) {
@@ -1379,8 +1379,11 @@ export class UiSessionCoordinator {
     return false;
   }
 
-  private async validatePolicyChange(next: SessionPolicy): Promise<boolean> {
+  private async validatePolicyChange(next: SessionPolicy, isCurrent?: () => boolean): Promise<boolean> {
     const refusedCode = await this.ports.validateProfilePolicy(next);
+    if (this.disposed || (isCurrent !== undefined && !isCurrent())) {
+      return false;
+    }
     if (refusedCode.length === 0) {
       return true;
     }
@@ -1433,25 +1436,30 @@ export class UiSessionCoordinator {
         resolvedPolicy.dnsStrategy === this.dnsStrategy &&
         (routingModeChanged || globalTargetChanged) &&
         (!globalTargetChanged || globalTag.length > 0);
+      const attempt = this.historyAttempt;
+      const epoch = this.getEpoch();
+      const captured: OnlineSelectionIdentity = {
+        profileId: this.runningProfileId,
+        operationId: this.getOperationId()
+      };
+      const sameSession = (): boolean => this.isReloadCurrent(attempt) && this.getEpoch() === epoch &&
+        this.isSessionConnected() && this.ports.client.isConnected() &&
+        this.runningProfileId === captured.profileId && this.getOperationId() === captured.operationId;
       if (canHotSwitch) {
-        if (!await this.validatePolicyChange(resolvedPolicy) || this.disposed) {
+        if (!await this.validatePolicyChange(resolvedPolicy, sameSession) || !sameSession()) {
           return;
         }
-        const captured: OnlineSelectionIdentity = {
-          profileId: this.runningProfileId,
-          operationId: this.getOperationId()
-        };
         let fallbackToRestart = false;
         try {
           if (globalTargetChanged) {
             await this.ports.client.selectNode(globalTag, resolvedPolicy.globalOutbound);
-            if (this.disposed) {
+            if (!sameSession()) {
               return;
             }
           }
           if (routingModeChanged) {
             await this.ports.client.setMode(resolvedPolicy.routingMode);
-            if (this.disposed) {
+            if (!sameSession()) {
               return;
             }
           }
@@ -1476,6 +1484,9 @@ export class UiSessionCoordinator {
             'policy.hot_switched_outbound');
           return;
         } catch (error) {
+          if (!sameSession()) {
+            return;
+          }
           const code = (error as Error)?.message ?? 'mode_set_failed';
           if (code === 'mode_unavailable' || code === 'mode_not_found' || code === 'group_not_found') {
             this.ports.onShow('message', `policy: hot-switch fallback (${code})`);
@@ -1496,15 +1507,18 @@ export class UiSessionCoordinator {
         typeof this.ports.client.reload === 'function') {
         const selectedRef = this.ports.getSelectedProfileRef();
         if (selectedRef.length > 0) {
-          const attempt = this.historyAttempt;
-          if (!await this.validatePolicyChange(resolvedPolicy) || !this.isReloadCurrent(attempt)) {
+          const targetId = this.selectedProfileId;
+          const targetRouting = this.selectedProfileRouting;
+          const canReload = (): boolean => sameSession() && this.selectedProfileId === targetId &&
+            this.ports.getSelectedProfileRef() === selectedRef;
+          if (!await this.validatePolicyChange(resolvedPolicy, canReload) || !canReload()) {
             return;
           }
           const reloadOp = this.ports.generateOperationId();
           this.ports.onProcessEvent(attempt, 'reload');
           try {
             const snapshot = await this.ports.client.reload(reloadOp, selectedRef, resolvedPolicy);
-            if (!this.isReloadCurrent(attempt)) {
+            if (!this.isReloadCurrent(attempt) || this.getEpoch() !== epoch) {
               return;
             }
             if (this.confirmReload(attempt, reloadOp, snapshot)) {
@@ -1513,9 +1527,9 @@ export class UiSessionCoordinator {
               this.globalOutbound = resolvedPolicy.globalOutbound;
               this.appProxyMode = resolvedPolicy.appProxyMode ?? 'profile';
               this.appProxyBundles = (resolvedPolicy.appProxyBundles ?? []).slice();
-              this.runningProfileId = this.selectedProfileId;
+              this.runningProfileId = targetId;
               this.runningProfileRef = selectedRef;
-              this.runningProfileRouting = this.selectedProfileRouting;
+              this.runningProfileRouting = targetRouting;
               this.activeSessionPolicy = resolvedPolicy;
               this.userErrorText = '';
               this.emit();
@@ -1527,7 +1541,7 @@ export class UiSessionCoordinator {
               return;
             }
           } catch (reloadErr) {
-            if (!this.isReloadCurrent(attempt)) {
+            if (!this.isReloadCurrent(attempt) || this.getEpoch() !== epoch) {
               return;
             }
             const reloadCode = (reloadErr as Error)?.message ?? 'reload_failed';
@@ -1538,6 +1552,9 @@ export class UiSessionCoordinator {
               this.ports.onShow('message', this.userErrorText);
               return;
             }
+          }
+          if (!canReload()) {
+            return;
           }
           this.ports.onProcessEvent(attempt, 'reconnect');
         }
