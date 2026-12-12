@@ -31,4 +31,4 @@
 - **配置持久化与敏感数据边界**：见 M2-003；已接入正式应用。
 - **公开发布（M5）与可选 Clash 扩展（M4）**：按 [ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)，首版优先完整接入 `sing-box` 并完成全部应用功能与真机验收后直接推进 `M5`（候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料）；Clash 家族（`M4`）调整为可选后置扩展，不阻塞 `M5`。
 
-下一步第一项动作：按 [M3-006](tasks/M3-006-quality-audit.md) 补测平板分应用编辑和隔离场景。配置修订缓存复核可并行推进，见[审计记录](reviews/2026-12-12-m3-006-audit.md#落地与后续顺序)。另需补测 [M3-005](tasks/M3-005-adaptive-ui.md) 双端剩余交互与失败路径。继续跟进 GitHub 公开版本反馈并发布修复，按需推进 `M3-004` 剩余 `NOT RUN` 补测及 `M5` 发布门禁演练；公开附件的版本与校验值以 [Releases](https://github.com/shpirt/proxypane/releases) 为准。
+下一步第一项动作：按 [M3-006](tasks/M3-006-quality-audit.md) 补测平板分应用编辑和隔离场景。订阅表单状态复核可并行推进，见[审计记录](reviews/2026-12-12-m3-006-audit.md#落地与后续顺序)。另需补测 [M3-005](tasks/M3-005-adaptive-ui.md) 双端剩余交互与失败路径。继续跟进 GitHub 公开版本反馈并发布修复，按需推进 `M3-004` 剩余 `NOT RUN` 补测及 `M5` 发布门禁演练；公开附件的版本与校验值以 [Releases](https://github.com/shpirt/proxypane/releases) 为准。
