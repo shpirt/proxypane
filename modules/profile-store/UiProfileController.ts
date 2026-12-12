@@ -281,18 +281,11 @@ export class UiProfileController {
   private async refreshSubscriptionInternal(id: string): Promise<ProfileOperationResult | undefined> {
     try {
       const outcome = await this.ports.manager.refreshSubscription(id);
-      this.profileErrorText = '';
       this.ports.onShow('message', `profile.updated rev=${outcome.meta.current?.rev ?? 0}`);
-      await this.refresh();
       return outcome;
     } catch (error) {
       this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
       this.ports.onShow('message', formatProfileActionLog('Refresh failed', error as Object));
-      if (error instanceof ProfileActionError && (error as ProfileActionError).code === 'url_unreadable') {
-        await this.refresh();
-      } else {
-        this.emit();
-      }
       return undefined;
     }
   }
@@ -307,10 +300,13 @@ export class UiProfileController {
       return;
     }
     this.runProfile(async (): Promise<void> => {
+      this.profileErrorText = '';
       this.refreshingProfileId = id;
       this.emit();
       try {
         const outcome = await this.refreshSubscriptionInternal(id);
+        // Failure timestamps and error codes are stored even when the revision is unchanged.
+        await this.refresh();
         if (outcome !== undefined) {
           if (outcome.changed !== false) {
             this.notifyStatus(this.isRunningProfile(id) ?
@@ -345,6 +341,7 @@ export class UiProfileController {
       return;
     }
     this.runProfile(async (): Promise<void> => {
+      this.profileErrorText = '';
       let okCount = 0;
       let changedCount = 0;
       let changedRunningMeta: ProfileMeta | undefined = undefined;
@@ -363,12 +360,22 @@ export class UiProfileController {
         }
       }
       this.refreshingProfileId = '';
+      await this.refresh();
       if (changedRunningMeta !== undefined) {
         this.ports.onProfileContentChanged?.(changedRunningMeta);
       }
-      this.notifyStatus(changedCount > 0 ?
-        `已更新 ${okCount}/${subIds.length} 个订阅（${changedCount} 个有变化）` :
-        `已检查 ${okCount}/${subIds.length} 个订阅，配置均无变化`);
+      const failed = subIds.length - okCount;
+      if (okCount === 0) {
+        this.notifyStatus(`${failed} 个订阅全部更新失败`);
+      } else if (failed > 0) {
+        const changed = changedCount > 0 ? `${changedCount} 个有变化，` : '';
+        const unchanged = okCount > changedCount ? `${okCount - changedCount} 个无变化，` : '';
+        this.notifyStatus(`${changed}${unchanged}${failed} 个失败`);
+      } else {
+        this.notifyStatus(changedCount > 0 ?
+          `已更新 ${okCount}/${subIds.length} 个订阅（${changedCount} 个有变化）` :
+          `已检查 ${okCount}/${subIds.length} 个订阅，配置均无变化`);
+      }
       this.emit();
     });
   }

@@ -427,6 +427,53 @@ async function main() {
     assert.ok(h.shows.some((s) => s.startsWith('message:Subscription failed:')));
   }
 
+  // A failed refresh is not evidence that the remote content is unchanged.
+  {
+    const failures = new Set();
+    let changed = false;
+    const h = setup({ fetch: async url => {
+      if (failures.has(url.slice(-1))) throw new ProfileActionError('network_error');
+      const body = changed && url.endsWith('/b') ? '{"outbounds":[]}' : '{}';
+      return { statusCode: 200, location: '', body: Buffer.from(body) };
+    } });
+    for (const suffix of ['a', 'b']) {
+      h.controller.submitAddSubscription(suffix, 'https://sub.example/' + suffix, () => {});
+      await waitIdle(h.controller);
+    }
+    const [a, b] = h.controller.snapshot().profiles;
+    failures.add('a');
+    h.controller.refreshSingle(a.id);
+    await waitIdle(h.controller);
+    const failed = h.controller.snapshot().profiles.find(p => p.id === a.id);
+    assert.equal(failed.lastRefreshErrorCode, 'network_error');
+    assert.ok(failed.lastRefreshFailedAt > 0);
+    assert.equal(failed.current.rev, a.current.rev);
+    assert.equal(h.controller.snapshot().selectedMeta.lastRefreshErrorCode, 'network_error');
+    assert.equal(h.controller.snapshot().profileErrorText, 'err:network_error');
+
+    const checkAll = async () => {
+      h.controller.refreshAll();
+      await waitIdle(h.controller);
+      assert.equal(h.controller.snapshot().refreshingProfileId, '');
+      return h.toasts.at(-1);
+    };
+    failures.add('b');
+    assert.match(await checkAll(), /2 个订阅全部更新失败/);
+    failures.delete('b');
+    assert.match(await checkAll(), /1 个无变化，1 个失败/);
+    assert.equal(h.controller.snapshot().profileErrorText, 'err:network_error');
+    assert.equal(h.contentChangedMetas.length, 0);
+    h.setVpnActive(true);
+    h.setRunningProfileId(b.id);
+    changed = true;
+    assert.match(await checkAll(), /1 个有变化，1 个失败/);
+    assert.deepEqual(h.contentChangedMetas.map(m => m.id), [b.id]);
+    failures.clear();
+    assert.match(await checkAll(), /配置均无变化/);
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+    assert.equal(h.controller.snapshot().selectedMeta.lastRefreshErrorCode, '');
+  }
+
   // 10. Online refresh & delete rules: unchanged body skips reload; changed running body fires onProfileContentChanged; only running profile delete disconnects
   {
     let nextBody = '{"outbounds":[{"type":"direct","tag":"d1"}]}';
