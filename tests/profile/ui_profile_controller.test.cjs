@@ -174,6 +174,35 @@ async function main() {
     assert.equal(h.controller.snapshot().profileErrorText, '');
   }
 
+  // Only hand a validated URL off to the downloader. A rejected draft stays editable.
+  {
+    let requests = 0;
+    const h = setup({ fetch: async () => { requests++; throw new ProfileActionError('network_error'); } });
+    let draft = '';
+    const submit = () => h.controller.submitAddSubscription('', draft, () => assert.fail('unexpected close'),
+      () => { draft = ''; });
+    for (const value of ['   ', '哈哈哈', 'http://insecure.example']) {
+      draft = value;
+      submit();
+      assert.equal(draft, value);
+      assert.ok(h.controller.snapshot().addSheetError);
+      assert.equal(h.controller.snapshot().profileBusy, false);
+      h.controller.clearAddSheetError();
+      await h.controller.refresh();
+      assert.equal(h.controller.snapshot().addSheetError, '');
+    }
+    assert.equal(requests, 0);
+    draft = 'https://feed.example/file';
+    submit();
+    assert.equal(draft, '');
+    draft = 'https://other.example/file';
+    submit();
+    assert.equal(draft, 'https://other.example/file');
+    await waitIdle(h.controller);
+    assert.equal(requests, 1);
+    assert.ok(h.controller.snapshot().addSheetError);
+  }
+
   // 2. Import local JSON, then addSubscription while VPN active succeeds directly without disconnecting or hijacking selectedProfileId
   {
     const h = setup();
@@ -276,7 +305,11 @@ async function main() {
     const id = h.controller.snapshot().profiles[0].id;
 
     let closed = false;
-    await h.controller.saveEdit(id, 'PartialName', 'http://insecure.example/2', () => { closed = true; });
+    let accepted = 0;
+    h.controller.runSaveEdit(id, 'PartialName', 'http://insecure.example/2', () => { closed = true; },
+      () => { accepted++; });
+    await waitIdle(h.controller);
+    assert.equal(accepted, 0);
     assert.equal(closed, false);
     assert.ok(h.controller.snapshot().editSheetError.length > 0);
     await h.controller.refresh();
@@ -284,7 +317,10 @@ async function main() {
     assert.equal(afterInvalid.name, 'OrigName');
     assert.equal(afterInvalid.host, 'orig.example');
 
-    await h.controller.saveEdit(id, 'AtomicName', 'https://next.example/2', () => { closed = true; });
+    h.controller.runSaveEdit(id, 'AtomicName', 'https://next.example/2', () => { closed = true; },
+      () => { accepted++; });
+    assert.equal(accepted, 1);
+    await waitIdle(h.controller);
     assert.equal(closed, true);
     assert.equal(h.controller.snapshot().editSheetError, '');
     const afterValid = h.controller.snapshot().profiles.find(p => p.id === id);

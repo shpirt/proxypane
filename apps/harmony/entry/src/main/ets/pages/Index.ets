@@ -1344,14 +1344,14 @@ struct Index {
   }
 
   private submitAddSubscriptionFromSheet(): void {
-    const rawName = this.subName;
-    const rawUrl = this.subUrl;
-    // Clear the URL input immediately so credentials/tokens do not linger in UI state (ADR 0009).
-    this.subUrl = '';
+    // Invalidate pending paste even when local validation leaves the draft open.
     this.addSheetGen += 1;
-    this.profileCtrl?.submitAddSubscription(rawName, rawUrl, (): void => {
+    this.profileCtrl?.submitAddSubscription(this.subName, this.subUrl, (): void => {
       this.subName = '';
       this.showAddProfileSheet = false;
+    }, (): void => {
+      // Drop accepted credentials before the download starts (ADR 0009).
+      this.subUrl = '';
     });
   }
 
@@ -1360,13 +1360,11 @@ struct Index {
     if (target === undefined) {
       return;
     }
-    const nextName = this.editDraftName;
-    const nextUrl = this.editDraftUrl;
-    // Clear plaintext URL from UI state immediately (ADR 0009).
-    this.editDraftUrl = '';
     this.editSheetGen += 1;
-    this.profileCtrl?.runSaveEdit(target.id, nextName, nextUrl, (): void => {
+    this.profileCtrl?.runSaveEdit(target.id, this.editDraftName, this.editDraftUrl, (): void => {
       this.showEditProfileSheet = false;
+    }, (): void => {
+      this.editDraftUrl = '';
     });
   }
 
@@ -1412,13 +1410,13 @@ struct Index {
       sheetGen: this.addSheetGen,
       onNameChange: (v: string): void => {
         this.subName = v;
-        this.addSheetError = '';
       },
       onUrlChange: (v: string): void => {
-        if (!this.showAddProfileSheet) {
+        if (!this.showAddProfileSheet || v === this.subUrl) {
           return;
         }
         this.subUrl = v;
+        this.profileCtrl?.clearAddSheetError();
         this.addSheetError = '';
       },
       onSubmitSubscription: (): void => {
@@ -1519,13 +1517,15 @@ struct Index {
       sheetGen: this.editSheetGen,
       onNameChange: (v: string): void => {
         this.editDraftName = v;
+        this.profileCtrl?.clearEditSheetError();
         this.editSheetError = '';
       },
       onUrlChange: (v: string): void => {
-        if (!this.showEditProfileSheet) {
+        if (!this.showEditProfileSheet || v === this.editDraftUrl) {
           return;
         }
         this.editDraftUrl = v;
+        this.profileCtrl?.clearEditSheetError();
         this.editSheetError = '';
       },
       onSave: (): void => {
@@ -2417,6 +2417,7 @@ struct Index {
           onDisappear: (): void => {
             this.addSheetGen += 1;
             this.subUrl = '';
+            this.profileCtrl?.clearAddSheetError();
             this.addSheetError = '';
           }
         })
@@ -2482,6 +2483,7 @@ struct Index {
           onDisappear: (): void => {
             this.editSheetGen += 1;
             this.editDraftUrl = '';
+            this.profileCtrl?.clearEditSheetError();
             this.editSheetError = '';
           }
         })
