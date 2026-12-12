@@ -41,6 +41,28 @@ function entry(seq) {
   assert.deepEqual(events, []);
 }
 
+// Two sessions can reuse sequence numbers. A retained row must match the rendered data as well.
+{
+  const source = new LogListSource();
+  const events = [];
+  source.registerDataChangeListener({ onDatasetChange: changes => events.push(changes) });
+  const one = entry(1);
+  const following = entry(2);
+  const show = entries => source.update(visibleLogRows(entries, 'all', ''));
+  show([one, following]);
+  assert.equal(show([{ ...one }, { ...following }]), false);
+  assert.equal(show([{ ...one, text: 'changed' }, following]), true);
+  assert.equal(source.getData(0).entry.text, 'changed');
+  assert.deepEqual(events.pop(), [{ type: 'reload' }]);
+  const key = source.key(source.getData(0));
+  assert.ok(!key.includes('changed'));
+  assert.equal(show([{ ...one, text: 'changed', level: 'error' }, following]), true);
+  assert.notEqual(source.key(source.getData(0)), key);
+  const retained = source.key(source.getData(1));
+  assert.equal(show([following, entry(3)]), true);
+  assert.equal(source.key(source.getData(0)), retained);
+}
+
 const { UiLogReader, MAX_LOG_LIMIT } = require('@proxypane/contract');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 

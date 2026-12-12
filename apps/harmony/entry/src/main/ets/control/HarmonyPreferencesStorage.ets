@@ -1,8 +1,11 @@
 import { common, contextConstant } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
 import { fileIo } from '@kit.CoreFileKit';
 import { MAX_PREF_BYTES, PreferencesStorage } from '@proxypane/contract';
 import { readAllBytesAsync, readAllBytesSync, writeAtomicBytesSync } from '@proxypane/profile-store/harmony/HarmonyFileIo';
+
+const FILE_NOT_FOUND = 13900002;
 
 /** Atomic EL2-sandboxed preference file storage for SessionPreferencesStore. */
 export class HarmonyPreferencesStorage implements PreferencesStorage {
@@ -16,16 +19,26 @@ export class HarmonyPreferencesStorage implements PreferencesStorage {
     this.path = `${context.filesDir}/session-prefs.json`;
   }
 
-  readSync(): string | undefined {
-    if (!fileIo.accessSync(this.path)) {
-      return undefined;
-    }
-    const file = fileIo.openSync(this.path, fileIo.OpenMode.READ_ONLY);
+  private openExisting(): fileIo.File | undefined {
     try {
-      const size = fileIo.statSync(file.fd).size;
-      if (size <= 0 || size > MAX_PREF_BYTES) {
-        return undefined;
-      }
+      return fileIo.openSync(this.path, fileIo.OpenMode.READ_ONLY);
+    } catch (error) {
+      if ((error as BusinessError)?.code === FILE_NOT_FOUND) return undefined;
+      throw error as Error;
+    }
+  }
+
+  private checkedSize(fd: number): number {
+    const size = fileIo.statSync(fd).size;
+    if (size <= 0 || size > MAX_PREF_BYTES) throw new Error('invalid_preferences_size');
+    return size;
+  }
+
+  readSync(): string | undefined {
+    const file = this.openExisting();
+    if (file === undefined) return undefined;
+    try {
+      const size = this.checkedSize(file.fd);
       const bytes = readAllBytesSync(file.fd, MAX_PREF_BYTES, size);
       return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);
     } finally {
@@ -34,15 +47,10 @@ export class HarmonyPreferencesStorage implements PreferencesStorage {
   }
 
   async read(): Promise<string | undefined> {
-    if (!fileIo.accessSync(this.path)) {
-      return undefined;
-    }
-    const file = fileIo.openSync(this.path, fileIo.OpenMode.READ_ONLY);
+    const file = this.openExisting();
+    if (file === undefined) return undefined;
     try {
-      const size = fileIo.statSync(file.fd).size;
-      if (size <= 0 || size > MAX_PREF_BYTES) {
-        return undefined;
-      }
+      const size = this.checkedSize(file.fd);
       const read: Promise<Uint8Array> = readAllBytesAsync(file.fd, MAX_PREF_BYTES, size);
       const bytes = await read;
       return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);

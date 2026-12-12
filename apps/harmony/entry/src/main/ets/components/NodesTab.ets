@@ -1,7 +1,8 @@
 import { ToolbarAction } from './ToolbarAction';
+import { filteredNodeMembers, resolveMemberLatency, sortedNodeMembers, visibleNodeIndexes } from '../control/NodeList';
 import { ProfileEmptyState } from './ProfileEmptyState';
 import {
-  compareLatencyAsc, GroupMember, NodeGroup, NodeLayoutMode, NodeSortMode, StructuredLatency
+  GroupMember, NodeGroup, NodeLayoutMode, NodeSortMode, StructuredLatency
 } from '@proxypane/contract';
 import {
   headerBottomPadding,
@@ -27,17 +28,6 @@ interface MemberChunkRow {
   key: string;
   cells: MemberCell[];
   padIndexes: number[];
-}
-
-function resolveMemberLatency(member: GroupMember, nodeLatencyMap: Record<string, StructuredLatency>): StructuredLatency {
-  const mapped = nodeLatencyMap[member.id];
-  if (mapped !== undefined) {
-    return mapped;
-  }
-  if (member.delayMs !== null && Number.isFinite(member.delayMs) && member.delayMs >= 0) {
-    return { status: 'ok', delayMs: Math.floor(member.delayMs), errorCode: '' };
-  }
-  return { status: 'unprobed', delayMs: null, errorCode: '' };
 }
 
 function formatLatencyText(lat: StructuredLatency): string {
@@ -70,23 +60,6 @@ function pickLatencyColor(lat: StructuredLatency): Resource {
     return ThemeColors.statusError;
   }
   return ThemeColors.textMuted;
-}
-
-function matchesMember(member: GroupMember, query: string, mode: NodeSortMode,
-  latencyMap: Record<string, StructuredLatency>): boolean {
-  if (mode === 'hide_timeout') {
-    const status = resolveMemberLatency(member, latencyMap).status;
-    if (status === 'timeout' || status === 'error') {
-      return false;
-    }
-  }
-  return query.length === 0 || member.id.toLowerCase().includes(query) || member.type.toLowerCase().includes(query);
-}
-
-// A matching group title includes the whole group, subject to the latency filter.
-function memberQuery(group: NodeGroup, search: string): string {
-  const query = search.trim().toLowerCase();
-  return group.id.toLowerCase().includes(query) ? '' : query;
 }
 
 @Component
@@ -255,32 +228,17 @@ struct NodeGroupCard {
   onSelectNode: (groupId: string, nodeId: string) => void = (): void => {};
   onProbeGroup: (group: NodeGroup) => void = (): void => {};
 
-  private filteredMembers(): GroupMember[] {
-    const query = memberQuery(this.group, this.searchQuery);
-    if (query.length === 0 && this.nodeSortMode !== 'hide_timeout') {
-      return this.group.members;
-    }
-    return this.group.members.filter((m: GroupMember): boolean =>
-      matchesMember(m, query, this.nodeSortMode, this.nodeLatencyMap));
-  }
-
   private groupCount(): string {
-    const count = this.filteredMembers().length;
+    const count = filteredNodeMembers(this.group, this.searchQuery, this.nodeSortMode,
+      this.nodeSortMode === 'hide_timeout' ? this.nodeLatencyMap : {}).length;
     const total = this.group.members.length;
     return (count === total ? `${total}` : `${count} / ${total}`) +
       (isMediumOrLarger(this.widthBp) ? ' 个节点' : '');
   }
 
   private filteredSortedMembers(): GroupMember[] {
-    const filtered = this.filteredMembers();
-    if (this.nodeSortMode === 'latency_asc') {
-      return filtered.slice().sort((a: GroupMember, b: GroupMember): number =>
-        compareLatencyAsc(
-          resolveMemberLatency(a, this.nodeLatencyMap),
-          resolveMemberLatency(b, this.nodeLatencyMap)
-        ));
-    }
-    return filtered;
+    return sortedNodeMembers(this.group, this.searchQuery, this.nodeSortMode,
+      this.nodeSortMode === 'default' ? {} : this.nodeLatencyMap);
   }
 
   private chunkMembers(members: GroupMember[], columns: number): MemberChunkRow[] {
@@ -393,7 +351,7 @@ struct NodeGroupCard {
 
         if (this.expanded) {
           Column() {
-            if (this.filteredMembers().length === 0) {
+            if (this.group.members.length === 0) {
               Divider()
                 .strokeWidth('1px')
                 .color(ThemeColors.divider)
@@ -507,16 +465,8 @@ export struct NodesTab {
   onReloadGroups: () => void = (): void => {};
 
   private visibleIndexes(): number[] {
-    const indexes: number[] = [];
-    for (let i = 0; i < this.groups.length; i++) {
-      const group = this.groups[i];
-      const query = memberQuery(group, this.searchQuery);
-      if ((query.length === 0 && this.nodeSortMode !== 'hide_timeout') ||
-        group.members.some((m: GroupMember): boolean => matchesMember(m, query, this.nodeSortMode, this.nodeLatencyMap))) {
-        indexes.push(i);
-      }
-    }
-    return indexes;
+    return visibleNodeIndexes(this.groups, this.searchQuery, this.nodeSortMode,
+      this.nodeSortMode === 'hide_timeout' ? this.nodeLatencyMap : {});
   }
 
   private isGroupExpanded(groupId: string): boolean {

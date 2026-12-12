@@ -35,7 +35,7 @@ struct ProfileListCard {
   @Prop isRunning: boolean = false;
   @Prop sessionActive: boolean = false;
   @Prop profileBusy: boolean = false;
-  @Prop refreshing: boolean = false;
+  @Prop refreshingProfileId: string = '';
   @State private hovered: boolean = false;
   @State private hoveredAction: string = '';
 
@@ -189,7 +189,7 @@ struct ProfileListCard {
         Row() {
           if (this.item.source === 'subscription') {
             Row() {
-              if (this.refreshing) {
+              if (this.refreshingProfileId === this.item.id) {
                 LoadingProgress()
                   .width(18)
                   .height(18)
@@ -197,7 +197,7 @@ struct ProfileListCard {
               } else {
                 SymbolGlyph($r('sys.symbol.arrow_clockwise'))
                   .fontSize(18)
-                  .fontColor([this.profileBusy ? ThemeColors.textMuted : ThemeColors.textSecondary])
+                  .fontColor([this.refreshingProfileId.length > 0 ? ThemeColors.textMuted : ThemeColors.textSecondary])
               }
             }
             .id(`profile-refresh-${this.index}`)
@@ -220,7 +220,7 @@ struct ProfileListCard {
           Row() {
             SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
               .fontSize(18)
-              .fontColor([this.profileBusy ? ThemeColors.textMuted : ThemeColors.textSecondary])
+              .fontColor([this.refreshingProfileId.length > 0 ? ThemeColors.textMuted : ThemeColors.textSecondary])
           }
           .id(`profile-more-${this.index}`)
           .width(ThemeSpacing.touchMinHeight)
@@ -328,7 +328,8 @@ export struct ProfilesTab {
                 .height(ThemeSpacing.touchMinHeight)
                 .justifyContent(FlexAlign.Center)
                 .enabled(!this.profileBusy)
-                .opacity(this.profileBusy ? 0.45 : 1)
+                // Selection also locks actions briefly. Dim the toolbar only for subscription refreshes.
+                .opacity(this.refreshingProfileId.length > 0 ? 0.45 : 1)
                 .accessibilityText('全部更新订阅')
                 .onClick((): void => {
                   this.onRefreshAll();
@@ -387,7 +388,7 @@ export struct ProfilesTab {
                   isRunning: item.id === this.runningProfileId,
                   sessionActive: this.sessionActive,
                   profileBusy: this.profileBusy,
-                  refreshing: this.refreshingProfileId === item.id,
+                  refreshingProfileId: this.refreshingProfileId,
                   onSelectProfile: (id: string): void => {
                     this.onSelectProfile(id);
                   },

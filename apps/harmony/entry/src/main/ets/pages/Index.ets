@@ -10,10 +10,10 @@ import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import bridge from 'libproxypane.so';
 import {
   AppProxyMode, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
-  ConnectionStatus, ConnectionView, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, countConnections, describeUserError,
+  ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, countConnections, describeUserError,
   DnsStrategy, formatAppProxySummary, formatLogLevel, emptyConnectionsState, isControlEnabled, LogEntry, LogLevel, LogPage,
   NodeGroup, visibleLogRows, visibleLogs,
-  NodeLayoutMode, NodeSortMode, NotificationPermission, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
+  NodeLayoutMode, NodeSortMode, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
   formatClockTime, ProcessEventKind, ProcessGroup, projectVpnNotification, RoutingMode, ServiceSnapshot, SessionPolicy, SessionPreferencesStore,
   StopResult, StructuredLatency, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState,
   UiAppProxyEditor, UiConnectionsController, UiConnectionsState, UiLogReader, UiLogState, UiSessionClientLike, UiSessionCoordinator, UiSessionState, unavailableCoreDescriptor, validProbeUrl,
@@ -31,6 +31,7 @@ import { readAllBytesAsync } from '@proxypane/profile-store/harmony/HarmonyFileI
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
 import { LocalSocketTransport } from '../control/LocalSocketTransport';
+import { EntryLifecycle } from '../control/EntryLifecycle';
 import { DiagnosticExporter } from '../control/DiagnosticExport';
 import { appendLifecycleLog, clearLifecycleLog, readLifecycleLog } from '../control/LifecycleLog';
 import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
@@ -157,7 +158,6 @@ struct Index {
     notify: (message: string): void => { this.showToast(message); }
   });
   @State autoPullLogs: boolean = false;
-  private logsPageVisible: boolean = false;
   @State profiles: ProfileMeta[] = [];
   @State selectedProfileId: string = '';
   @State runningProfileId: string = '';
@@ -192,8 +192,9 @@ struct Index {
   @State manualBundleError: string = '';
   @State activeRouting: ProfileRoutingCapabilities | undefined = undefined;
   @State switchingPolicy: boolean = false;
-  @State notificationPermission: NotificationPermission = 'unknown';
-  @State notificationBusy: boolean = false;
+  @State notification: VpnNotificationState = {
+    permission: 'unknown', permissionBusy: false, published: false, lastErrorCode: ''
+  };
   @State themeMode: ThemeMode = 'system';
   @State nodeLayout: NodeLayoutMode = 'grid';
   @State nodeSortMode: NodeSortMode = 'default';
@@ -214,11 +215,8 @@ struct Index {
   @State connectionsSearchOpen: boolean = false;
   @State connectionsSearchQuery: string = '';
   @State connectionsPaused: boolean = false;
-  private connectionsPageVisible: boolean = false;
   @State showConnectionDetailSheet: boolean = false;
   @State activeConnectionDetailId: string = '';
-  private pageForeground: boolean = true;
-  private rootVisible: boolean = true;
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
   private manager: ProfileManager | undefined = undefined;
@@ -270,28 +268,28 @@ struct Index {
   });
   private readonly processRun: string = util.generateRandomUUID(true).toLowerCase();
   private readonly logReader: UiLogReader = new UiLogReader({
-    activeEpoch: (): string => this.pageForeground && this.logsPageVisible &&
+    activeEpoch: (): string => this.lifecycle.logsActive &&
       this.client.connected && this.isSessionConnected() ? this.client.currentEpoch : '',
     pull: (cursor: number, limit: number): Promise<LogPage> => this.client.pullLogs(cursor, limit),
     publish: (state: UiLogState): void => { this.logView = state; }
   });
-  private readonly onAbilityForeground = (): void => {
-    const info = `eventHub.foreground status=${this.connectionStatus} connected=${String(this.client.connected)} snap=${describe(this.snapshotView)}`;
-    hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', info);
-    this.pageForeground = true;
-    this.syncConnections();
-    // EntryAbility records the foreground event before emitting this signal. onPageShow can run earlier.
-    this.refreshVisibleLifecycleLogs();
-    this.logReader.resume(this.autoPullLogs);
-    this.notifications?.refreshPermission().catch(() => {});
-    this.sessionCtrl?.syncOnForeground();
-  };
-  private readonly onAbilityBackground = (): void => {
-    this.pageForeground = false;
-    this.logReader.stop();
-    this.syncConnections();
-    this.sessionCtrl?.pauseForegroundSync();
-  };
+  private readonly lifecycle: EntryLifecycle = new EntryLifecycle({
+    syncConnections: (): void => { this.syncConnections(); },
+    resumeSession: (): void => { this.sessionCtrl?.syncOnForeground(); },
+    pauseSession: (): void => { this.sessionCtrl?.pauseForegroundSync(); },
+    refreshPermission: (): void => {
+      this.notifications?.refreshPermission().catch(() => this.show('message', 'Notification query failed'));
+    },
+    refreshProcessHistory: (): void => { this.refreshVisibleLifecycleLogs(); },
+    resumeLogs: (): void => {
+      if (!this.autoPullLogs && !this.logView.cleared && this.logView.entries.length === 0) {
+        this.logReader.refresh();
+      } else {
+        this.logReader.resume(this.autoPullLogs);
+      }
+    },
+    stopLogs: (): void => { this.logReader.stop(); }
+  });
 
   private syncSessionState(s: UiSessionState): void {
     this.connectionStatus = s.connectionStatus;
@@ -327,6 +325,7 @@ struct Index {
   }
 
   private syncNodesState(s: UiNodesState): void {
+    if (this.lifecycle.disposed) return;
     if (!s.nodesBusy || s.runtimeGroupsState !== 'loading') {
       this.initialNodeSync = false;
     } else if (this.runtimeGroupsState === 'idle') {
@@ -354,6 +353,7 @@ struct Index {
   }
 
   private syncProfileState(s: UiProfileState): void {
+    if (this.lifecycle.disposed) return;
     this.profiles = s.profiles;
     this.selectedProfileId = s.selectedProfileId;
     this.profile = s.selectedMeta;
@@ -560,9 +560,12 @@ struct Index {
             throw new ProfileActionError('store_error');
           }
         },
-        onNeedsUrlFix: (id: string): void => { this.profileSheet = this.profileSheet.open('edit', id); },
+        onNeedsUrlFix: (id: string): void => {
+          if (!this.lifecycle.disposed) this.profileSheet = this.profileSheet.open('edit', id);
+        },
         onStateChange: (state: UiProfileState): void => { this.syncProfileState(state); },
         onSelectedLoaded: async (meta: ProfileMeta | undefined): Promise<void> => {
+          if (this.lifecycle.disposed) return;
           await this.projectSelectedProfile(meta);
           this.profileCtrl?.pruneRevisionCache(this.profileRoutingCache, this.sessionCtrl?.getRunningProfileRef() ?? '');
         },
@@ -590,8 +593,8 @@ struct Index {
   aboutToAppear(): void {
     try {
       this.context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      this.context.eventHub.on('pp:foreground', this.onAbilityForeground);
-      this.context.eventHub.on('pp:background', this.onAbilityBackground);
+      this.context.eventHub.on('pp:foreground', this.lifecycle.onAbilityForeground);
+      this.context.eventHub.on('pp:background', this.lifecycle.hide);
       this.self = selfInfo();
       this.store = openProfileStore(this.context);
       this.manager = new ProfileManager({
@@ -627,12 +630,14 @@ struct Index {
         getRunningProfileId: (): string => this.runningProfileId
       });
       this.prefs = new SessionPreferencesStore(new HarmonyPreferencesStorage(this.context), (): void => {
-        if (this.pageForeground) this.showToast('设置保存失败，重启应用后可能丢失');
+        if (this.lifecycle.foreground) this.showToast('设置保存失败，重启应用后可能丢失');
+      }, (): void => {
+        if (this.lifecycle.foreground) this.showToast('设置读取失败，本次更改仅在应用运行期间生效');
       });
       this.notifications = new VpnNotificationController(
         new HarmonyNotificationPort(this.context, this.self.bundleName),
         (state: VpnNotificationState): void => {
-          this.notificationPermission = state.permission;
+          this.notification = state;
         }
       );
       this.authObserver = new VpnAuthObserver((attempt: number, granted: boolean): void => {
@@ -648,30 +653,20 @@ struct Index {
   }
 
   onPageShow(): void {
-    const info = `onPageShow status=${this.connectionStatus} connected=${String(this.client.connected)} snap=${describe(this.snapshotView)}`;
-    hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', info);
-    this.pageForeground = true;
-    this.syncConnections();
-    this.notifications?.refreshPermission().catch(() => {});
-    this.sessionCtrl?.syncOnForeground();
-    this.logReader.resume(this.autoPullLogs);
+    this.lifecycle.show();
   }
 
   onPageHide(): void {
-    this.logReader.stop();
-    this.pageForeground = false;
-    this.syncConnections();
-    this.sessionCtrl?.pauseForegroundSync();
+    this.lifecycle.hide();
   }
 
   aboutToDisappear(): void {
-    this.pageForeground = false;
-    this.logReader.stop();
+    this.lifecycle.dispose();
     this.diagnosticExporter.dispose();
     this.connectionsCtrl.dispose();
     this.appProxyEditor?.dispose();
-    this.context?.eventHub.off('pp:foreground', this.onAbilityForeground);
-    this.context?.eventHub.off('pp:background', this.onAbilityBackground);
+    this.context?.eventHub.off('pp:foreground', this.lifecycle.onAbilityForeground);
+    this.context?.eventHub.off('pp:background', this.lifecycle.hide);
     this.sessionCtrl?.dispose();
     this.nodesCtrl?.cancelProbe();
     this.authObserver?.dispose();
@@ -680,7 +675,7 @@ struct Index {
   }
 
   private refreshVisibleLifecycleLogs(): void {
-    if (!this.pageForeground) {
+    if (!this.lifecycle.foreground) {
       return;
     }
     // The destination may not have received onShown yet when the app resumes.
@@ -721,6 +716,7 @@ struct Index {
   private async loadInitialState(): Promise<void> {
     if (this.prefs !== undefined) {
       const loaded = await this.prefs.load();
+      if (this.lifecycle.disposed) return;
       this.themeMode = loaded.themeMode;
       this.nodeProbeUrl = loaded.nodeProbeUrl;
       this.nodeLayout = loaded.nodeLayout;
@@ -740,6 +736,7 @@ struct Index {
       try {
         const ref = formatProfileRef(meta.id, meta.current.rev);
         const body = await this.store.readBody(ref);
+        if (this.lifecycle.disposed) return;
         const caps = analyzeProfileRouting(body);
         this.profileRoutingCache.set(ref, caps);
         this.sessionCtrl?.setSelectedProfile(meta.id, caps);
@@ -749,6 +746,7 @@ struct Index {
         this.offlineGroupsRef = ref;
         this.nodesCtrl?.projectOfflineGroups(parsedGroups, caps, savedSel);
       } catch (_readError) {
+        if (this.lifecycle.disposed) return;
         this.sessionCtrl?.setSelectedProfile(meta.id, undefined);
         this.offlineGroupsRef = '';
         this.nodesCtrl?.clearOfflineGroups();
@@ -787,7 +785,7 @@ struct Index {
       snapshot: this.snapshotView,
       routingMode: this.routingMode,
       dnsStrategy: this.dnsStrategy,
-      notificationPermission: this.notificationPermission,
+      notificationPermission: this.notification.permission,
       profileCount: this.profiles.length,
       hasSelectedProfile: this.hasSelectedProfile
     }, this.logView);
@@ -826,15 +824,8 @@ struct Index {
   }
 
   private syncConnections(): void {
-    let view: ConnectionView = 'hidden';
-    if (this.pageForeground) {
-      if (this.connectionsPageVisible) {
-        view = this.connectionsPaused ? 'paused' : 'list';
-      } else if (this.rootVisible && (this.currentTab === 0 || this.currentTab === 3)) {
-        view = 'summary';
-      }
-    }
-    this.connectionsCtrl.sync(this.connectionSession(), view);
+    this.connectionsCtrl.sync(this.connectionSession(),
+      this.lifecycle.connectionView(this.currentTab, this.connectionsPaused));
   }
 
   private async copyPlainText(label: string, value: string): Promise<void> {
@@ -917,7 +908,7 @@ struct Index {
   }
 
   private showToast(message: string): void {
-    if (message.length === 0) {
+    if (this.lifecycle.disposed || message.length === 0) {
       return;
     }
     try {
@@ -997,32 +988,6 @@ struct Index {
     this.probeDraftUrl = trimmed;
     this.prefs?.updateNodeProbeUrl(trimmed).catch(() => {});
     this.showProbeUrlSheet = false;
-  }
-
-  private requestNotificationEnable(): void {
-    const controller = this.notifications;
-    if (controller === undefined || this.notificationBusy) {
-      return;
-    }
-    this.notificationBusy = true;
-    controller.requestEnable().catch(() => {
-      this.show('message', 'Notification permission update failed');
-    }).finally(() => {
-      this.notificationBusy = false;
-    });
-  }
-
-  private openNotificationSettings(): void {
-    const controller = this.notifications;
-    if (controller === undefined || this.notificationBusy) {
-      return;
-    }
-    this.notificationBusy = true;
-    controller.openSettings().catch(() => {
-      this.show('message', 'Notification settings open failed');
-    }).finally(() => {
-      this.notificationBusy = false;
-    });
   }
 
   private canStartUi(): boolean {
@@ -1175,13 +1140,13 @@ struct Index {
   @Builder
   private buildNotifySheet() {
     NotifySheet({
-      permission: this.notificationPermission,
-      busy: this.notificationBusy,
+      permission: this.notification.permission,
+      busy: this.notification.permissionBusy,
       onRequestEnable: (): void => {
-        this.requestNotificationEnable();
+        this.notifications?.requestEnable().catch(() => this.show('message', 'Notification permission update failed'));
       },
       onOpenSettings: (): void => {
-        this.openNotificationSettings();
+        this.notifications?.openSettings().catch(() => this.show('message', 'Notification settings open failed'));
       }
     })
   }
@@ -1535,18 +1500,8 @@ struct Index {
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.scrollInset() > 0 ? [LayoutSafeAreaEdge.BOTTOM] : [])
       .backgroundColor(ThemeColors.bgCanvas)
-      .onShown((): void => {
-        this.logsPageVisible = true;
-        if (!this.autoPullLogs && !this.logView.cleared && this.logView.entries.length === 0) {
-          this.logReader.refresh();
-        } else {
-          this.logReader.resume(this.autoPullLogs);
-        }
-      })
-      .onHidden((): void => {
-        this.logsPageVisible = false;
-        this.logReader.stop();
-      })
+      .onShown((): void => { this.lifecycle.setLogsVisible(true); })
+      .onHidden((): void => { this.lifecycle.setLogsVisible(false); })
     } else if (name === 'process_logs') {
       NavDestination() {
         Column() {
@@ -1688,17 +1643,10 @@ struct Index {
       }
       .hideTitleBar(true)
       .backgroundColor(ThemeColors.bgCanvas)
-      .onShown((): void => {
-        this.connectionsPageVisible = true;
-        this.syncConnections();
-      })
-      .onHidden((): void => {
-        this.connectionsPageVisible = false;
-        this.syncConnections();
-      })
+      .onShown((): void => { this.lifecycle.setConnectionsVisible(true); })
+      .onHidden((): void => { this.lifecycle.setConnectionsVisible(false); })
       .onBackPressed((): boolean => {
-        this.connectionsPageVisible = false;
-        this.syncConnections();
+        this.lifecycle.setConnectionsVisible(false);
         return false;
       })
     }
@@ -1888,7 +1836,7 @@ struct Index {
             appProxyReconnecting: this.appProxy.reconnecting,
             nodeProbeUrl: this.nodeProbeUrl,
             themeMode: this.themeMode,
-            notificationPermission: this.notificationPermission,
+            notificationPermission: this.notification.permission,
             versionName: this.self?.versionName ?? '',
             dnsPolicyEnabled: isControlEnabled(this.coreDescriptor, 'dnsPolicy'),
             probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
@@ -2079,8 +2027,7 @@ struct Index {
     .hideTitleBar(true)
     .hideToolBar(true)
     .onNavBarStateChange((visible: boolean): void => {
-      this.rootVisible = visible;
-      this.syncConnections();
+      this.lifecycle.setRootVisible(visible);
     })
     .navDestination(this.buildNavDestination)
     .width('100%')

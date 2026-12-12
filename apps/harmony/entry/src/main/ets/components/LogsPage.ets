@@ -1,7 +1,7 @@
 import { ToolbarAction } from './ToolbarAction';
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
 import { formatClockTime, formatLogLevel, formatLogMessage, LogEntry, LogLevel, LogRow } from '@proxypane/contract';
-import { LogListSource, logRowKey } from '../control/LogListSource';
+import { LogListSource } from '../control/LogListSource';
 import {
   isMediumOrLarger, panelBackground, panelRadius, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion,
   ThemeRadius, ThemeSpacing
@@ -131,7 +131,6 @@ export struct LogsPage {
             onSelect: (index: number): void => { this.onFilter(LEVELS[index + PAGE_SIZE]); }
           })
         }
-        .id('logs-levels')
         .layoutWeight(1)
         .height(44)
         .index(this.filterPage)
@@ -163,7 +162,6 @@ export struct LogsPage {
         options: FILTER_OPTIONS,
         onSelect: (index: number): void => { this.onFilter(LEVELS[index]); }
       })
-      .id('logs-levels')
       .width(TRACK_WIDTH)
     }
   }
@@ -174,6 +172,7 @@ export struct LogsPage {
       Row() {
         this.levelTrack()
       }
+      .id('logs-levels')
       .layoutWeight(1)
       .onAreaChange((_old: Area, area: Area): void => {
         const compact = Number(area.width) < TRACK_WIDTH;
@@ -285,7 +284,7 @@ export struct LogsPage {
             .padding(isMediumOrLarger(this.widthBp) ? 0 :
               { left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal })
           }
-        }, (row: LogRow): string => logRowKey(row))
+        }, (row: LogRow): string => this.source.key(row))
       }
       .id(this.entries.length > 0 ? 'logs-text' : 'logs-stream')
       .width('100%').height('100%')
@@ -313,7 +312,15 @@ export struct LogsPage {
         this.streamReady = false;
       })
       .onAppear((): void => { this.streamReady = true; })
-      if (!this.following && this.entries.length > 0) {
+      if (this.entries.length === 0) {
+        this.emptyStream()
+      } else if (this.failed && this.canPullLogs) {
+        Button('读取失败，点按刷新')
+          .id('logs-refresh-btn')
+          .fontColor(ThemeColors.statusError).backgroundColor(ThemeColors.alertRedBg)
+          .margin({ bottom: this.bottomInset + 12 })
+          .onClick((): void => { this.onPullLogs(); })
+      } else if (!this.following) {
         Button('回到最新')
           .id('logs-latest-btn')
           .height(42).margin({ bottom: this.bottomInset + 12 })
@@ -322,15 +329,6 @@ export struct LogsPage {
             this.following = true;
             this.stream.scrollEdge(Edge.Bottom);
           })
-      }
-      if (this.entries.length === 0) {
-        this.emptyStream()
-      } else if (this.failed && this.canPullLogs) {
-        Button('读取失败，点按刷新')
-          .id('logs-retry-btn')
-          .fontColor(ThemeColors.statusError).backgroundColor(ThemeColors.alertRedBg)
-          .margin({ bottom: this.bottomInset + 12 })
-          .onClick((): void => { this.onPullLogs(); })
       }
     }
     .width('100%')

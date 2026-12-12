@@ -21,6 +21,8 @@ ADAPTERS = ('HarmonyTunnel', 'HarmonyExtensionExit', 'HarmonyVpnConfig')
 TESTS = (
     'coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs',
     'derivation.test.cjs', 'host.test.cjs', 'client.test.cjs', 'connections.test.cjs', 'ui_contract.test.cjs', 'ui_controllers.test.cjs',
+    'entry_lifecycle.test.cjs', 'notification.test.cjs',
+    'local_socket.test.cjs', 'node_list.test.cjs', 'preferences.test.cjs', 'subscription_paste.test.cjs',
     'app_catalog.test.cjs', 'subscription_fixture.test.cjs', 'process_history.test.cjs', 'log_stream.test.cjs', 'diagnostic_export.test.cjs',
 )
 
@@ -49,7 +51,8 @@ def compile_ts(node, tsc, output):
     for adapter in ADAPTERS:
         cmd.extend([str(ROOT / f'apps/harmony/vpn/{adapter}.ets'),
                     str(output / f'apps/harmony/vpn/{adapter}.js')])
-    for adapter in ('LifecycleLog', 'VpnAuthObserver', 'LogListSource', 'DiagnosticExport'):
+    for adapter in ('LifecycleLog', 'VpnAuthObserver', 'LogListSource', 'DiagnosticExport', 'SubscriptionPaste',
+                    'HarmonyPreferencesStorage', 'LocalSocketTransport'):
         cmd.extend([str(ROOT / f'apps/harmony/entry/src/main/ets/control/{adapter}.ets'),
                     str(output / f'apps/harmony/vpn/{adapter}.js')])
     cmd.extend([str(ROOT / 'apps/harmony/entry/src/main/ets/components/HarmonyAppCatalog.ets'),

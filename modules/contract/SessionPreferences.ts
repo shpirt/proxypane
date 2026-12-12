@@ -147,21 +147,26 @@ export function sanitizeNodeSelections(raw: unknown): Record<string, Record<stri
 }
 
 export function parseSessionPreferences(raw: string): SessionPreferences {
+  return decodeSessionPreferences(raw) ?? defaultSessionPreferences();
+}
+
+// A reader may project defaults, but the writer must distinguish an unreadable file from a new install.
+function decodeSessionPreferences(raw: string): SessionPreferences | undefined {
   if (raw.length === 0 || raw.length > MAX_PREF_BYTES) {
-    return defaultSessionPreferences();
+    return undefined;
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw) as unknown;
   } catch (_error) {
-    return defaultSessionPreferences();
+    return undefined;
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return defaultSessionPreferences();
+    return undefined;
   }
   const obj = parsed as Record<string, unknown>;
   if (obj['version'] !== SESSION_PREFS_VERSION) {
-    return defaultSessionPreferences();
+    return undefined;
   }
   const rawPolicy = obj['policy'];
   const policy = rawPolicy !== null && typeof rawPolicy === 'object' && !Array.isArray(rawPolicy) ?
@@ -401,28 +406,51 @@ export function removeProfilePreferences(prefs: SessionPreferences, profileId: s
   };
 }
 
-/** Serializes preference writes so concurrent policy/node updates never overwrite newer state. */
+type PreferenceEdit = (state: SessionPreferences) => SessionPreferences;
+
+/** Apply edits in call order, including those received during the initial EL2 read. */
 export class SessionPreferencesStore {
   private readonly storage: PreferencesStorage;
   private readonly onWriteFailure?: () => void;
+  private readonly onReadFailure?: () => void;
+  private loading?: Promise<void>;
+  private pendingEdits: PreferenceEdit[] = [];
+  private readFailed: boolean = false;
   private state: SessionPreferences = defaultSessionPreferences();
   private saving: boolean = false;
   private dirty: boolean = false;
   private waiters: Array<(ok: boolean) => void> = [];
 
-  constructor(storage: PreferencesStorage, onWriteFailure?: () => void) {
+  constructor(storage: PreferencesStorage, onWriteFailure?: () => void, onReadFailure?: () => void) {
     this.storage = storage;
     this.onWriteFailure = onWriteFailure;
+    this.onReadFailure = onReadFailure;
   }
 
   async load(): Promise<SessionPreferences> {
+    if (this.saving) return this.current();
+    if (this.loading === undefined) {
+      this.loading = this.readSnapshot().then((snapshot: SessionPreferences | undefined): void => {
+        this.loading = undefined;
+        this.readFailed = snapshot === undefined;
+        if (snapshot !== undefined) this.state = snapshot;
+        for (const edit of this.pendingEdits) this.state = edit(this.state);
+        this.pendingEdits = [];
+        if (this.dirty) this.drain();
+        if (this.readFailed) this.onReadFailure?.();
+      });
+    }
+    await this.loading;
+    return this.current();
+  }
+
+  private async readSnapshot(): Promise<SessionPreferences | undefined> {
     try {
       const raw = await this.storage.read();
-      this.state = raw !== undefined ? parseSessionPreferences(raw) : defaultSessionPreferences();
+      return raw === undefined ? defaultSessionPreferences() : decodeSessionPreferences(raw);
     } catch (_error) {
-      this.state = defaultSessionPreferences();
+      return undefined;
     }
-    return this.current();
   }
 
   current(): SessionPreferences {
@@ -439,57 +467,58 @@ export class SessionPreferencesStore {
     };
   }
 
-  async updatePolicy(policy: SessionPolicy): Promise<boolean> {
-    this.state = setPolicyPreference(this.state, policy);
-    return await this.flush();
+  updatePolicy(policy: SessionPolicy): Promise<boolean> {
+    const copy = copyPolicy(policy);
+    return this.change((state: SessionPreferences): SessionPreferences => setPolicyPreference(state, copy));
   }
 
   updateAppProxyLists(bypassBundles: string[], onlyBundles: string[]): void {
-    this.state = setAppProxyPreference(this.state, this.state.policy, bypassBundles, onlyBundles);
-    this.flush();
+    const bypass = bypassBundles.slice();
+    const only = onlyBundles.slice();
+    this.change((state: SessionPreferences): SessionPreferences => setAppProxyPreference(state, state.policy, bypass, only));
   }
 
-  async updateThemeMode(themeMode: ThemeMode): Promise<boolean> {
-    this.state = setThemeModePreference(this.state, themeMode);
-    return await this.flush();
+  updateThemeMode(themeMode: ThemeMode): Promise<boolean> {
+    return this.change((state: SessionPreferences): SessionPreferences => setThemeModePreference(state, themeMode));
   }
 
-  async updateNodeProbeUrl(url: string): Promise<boolean> {
-    this.state = setNodeProbeUrlPreference(this.state, url);
-    return await this.flush();
+  updateNodeProbeUrl(url: string): Promise<boolean> {
+    return this.change((state: SessionPreferences): SessionPreferences => setNodeProbeUrlPreference(state, url));
   }
 
-  async updateNodeLayout(layout: NodeLayoutMode): Promise<boolean> {
-    this.state = setNodeLayoutPreference(this.state, layout);
-    return await this.flush();
+  updateNodeLayout(layout: NodeLayoutMode): Promise<boolean> {
+    return this.change((state: SessionPreferences): SessionPreferences => setNodeLayoutPreference(state, layout));
   }
 
-  async updateNodeSortMode(sortMode: NodeSortMode): Promise<boolean> {
-    this.state = setNodeSortModePreference(this.state, sortMode);
-    return await this.flush();
+  updateNodeSortMode(sortMode: NodeSortMode): Promise<boolean> {
+    return this.change((state: SessionPreferences): SessionPreferences => setNodeSortModePreference(state, sortMode));
   }
 
-  async setNodeSelection(profileId: string, groupId: string, nodeId: string): Promise<boolean> {
-    this.state = setProfileNodeSelection(this.state, profileId, groupId, nodeId);
-    return await this.flush();
+  setNodeSelection(profileId: string, groupId: string, nodeId: string): Promise<boolean> {
+    return this.change((state: SessionPreferences): SessionPreferences => setProfileNodeSelection(state, profileId, groupId, nodeId));
   }
 
-  async removeProfile(profileId: string): Promise<boolean> {
-    this.state = removeProfilePreferences(this.state, profileId);
-    return await this.flush();
+  removeProfile(profileId: string): Promise<boolean> {
+    return this.change((state: SessionPreferences): SessionPreferences => removeProfilePreferences(state, profileId));
   }
 
   nodeSelectionsFor(profileId: string): Record<string, string> {
     return getProfileNodeSelections(this.state, profileId);
   }
 
-  private flush(): Promise<boolean> {
+  private change(edit: PreferenceEdit): Promise<boolean> {
+    if (this.loading !== undefined) {
+      this.pendingEdits.push(edit);
+    } else {
+      this.state = edit(this.state);
+      if (this.readFailed) return Promise.resolve(false);
+    }
     this.dirty = true;
     const settled = new Promise<boolean>((resolve: (ok: boolean) => void): void => {
       this.waiters.push(resolve);
     });
-    if (!this.saving) {
-      this.drain().catch(() => {});
+    if (!this.saving && this.loading === undefined) {
+      this.drain();
     }
     return settled;
   }
@@ -500,6 +529,10 @@ export class SessionPreferencesStore {
     try {
       while (this.dirty) {
         this.dirty = false;
+        if (this.readFailed) {
+          lastWriteOk = false;
+          break;
+        }
         try {
           const payload = serializeSessionPreferences(this.state);
           await this.storage.write(payload);
@@ -516,7 +549,7 @@ export class SessionPreferencesStore {
       for (let i = 0; i < pending.length; i++) {
         pending[i](lastWriteOk);
       }
-      if (!lastWriteOk) this.onWriteFailure?.();
+      if (!lastWriteOk && !this.readFailed) this.onWriteFailure?.();
     }
   }
 }

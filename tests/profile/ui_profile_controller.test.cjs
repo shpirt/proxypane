@@ -130,7 +130,7 @@ function setup(options = {}) {
     },
     pickJsonFile: options.pickJsonFile ?? (async () => pickedFile),
     onNeedsUrlFix: (id) => { needsUrlFixIds.push(id); },
-    onStateChange: () => {},
+    onStateChange: options.onStateChange ?? (() => {}),
     onSelectedLoaded: async (meta) => { selectedMetaHistory.push(meta ? meta.id : ''); },
     onProfileSelectedByUser: options.onProfileSelectedByUser,
     onProfileContentChanged: (meta) => { contentChangedMetas.push(meta); },
@@ -433,6 +433,41 @@ async function main() {
     await waitIdle(h.controller);
     assert.equal(userPicked, secondId);
     assert.ok(pickedMeta && pickedMeta.id === secondId);
+  }
+
+  // The interaction lock also covers selection. Only actual downloads drive refresh visuals.
+  {
+    let downloads = 0;
+    const states = [];
+    const h = setup({
+      onStateChange: s => states.push([s.profileBusy, s.refreshingProfileId]),
+      fetch: async () => {
+        downloads++;
+        return { statusCode: 200, location: '', body: Buffer.from('{"outbounds":[{"type":"direct","tag":"d"}]}') };
+      }
+    });
+    for (const name of ['first', 'second']) {
+      h.controller.submitAddSubscription(name, 'https://subscriptions.example/' + name, () => {});
+      await waitIdle(h.controller);
+    }
+    const [first, second] = h.controller.snapshot().profiles;
+    assert.equal(downloads, 2);
+    states.length = 0;
+    h.controller.runSelect(second.id);
+    h.controller.refreshAll();
+    h.controller.runSelect(first.id);
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().selectedProfileId, second.id);
+    assert.equal(downloads, 2);
+    assert.ok(states.some(([busy]) => busy));
+    assert.ok(states.every(([, id]) => id === ''));
+    states.length = 0;
+    h.controller.refreshAll();
+    h.controller.refreshAll();
+    await waitIdle(h.controller);
+    assert.equal(downloads, 4);
+    assert.deepEqual(states.filter(([, id]) => id), [[true, first.id], [true, second.id]]);
+    assert.deepEqual(states.at(-1), [false, '']);
   }
 
   // 6. R27: saveEdit commits name and URL atomically; invalid URL does not partially rename
