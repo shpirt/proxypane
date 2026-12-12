@@ -70,10 +70,62 @@ export struct LogsPage {
   }
 
   private emptyText(): string {
-    if (this.hasEntries) return '没有匹配的日志';
+    if (this.failed && this.canPullLogs) return '读取日志失败';
+    if (this.hasEntries) {
+      if (this.query.trim().length > 0) return '没有匹配的日志';
+      if (this.filter === 'panic') return '暂无 Panic 日志';
+      if (this.filter !== 'all') return '暂无' + formatLogLevel(this.filter) + '日志';
+    }
     if (this.cleared) return '已清空当前显示';
     if (this.serviceEnded) return '本次连接没有可显示的日志';
     return this.canPullLogs ? '暂无内核日志' : '连接后可查看运行日志';
+  }
+
+  private resetLabel(): string {
+    if (this.query.trim().length === 0) return '查看全部';
+    return this.filter === 'all' ? '清除搜索' : '清除筛选';
+  }
+
+  @Builder
+  private emptyStream() {
+    Scroll() {
+      Column({ space: 12 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph(this.hasEntries ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.doc_text'))
+            .fontSize(22)
+            .fontColor([ThemeColors.textSecondary])
+        }
+        .width(48).height(48)
+        .borderRadius(24)
+        .backgroundColor(ThemeColors.bgSub)
+        Text(this.emptyText())
+          .fontSize(16).fontWeight(FontWeight.Medium)
+          .fontColor(ThemeColors.textPrimary).textAlign(TextAlign.Center)
+        if (this.failed && this.canPullLogs) {
+          Button('重新读取')
+            .id('logs-retry-btn')
+            .height(44).fontSize(ThemeFont.rowValue)
+            .fontColor(ThemeColors.accentText).backgroundColor(ThemeColors.bgSub)
+            .onClick((): void => { this.onPullLogs(); })
+        } else if (this.hasEntries) {
+          Button(this.resetLabel())
+            .id('logs-reset-filter-btn')
+            .height(44).padding({ left: 22, right: 22 })
+            .fontSize(ThemeFont.rowValue).fontWeight(FontWeight.Medium)
+            .fontColor(ThemeColors.accentText).backgroundColor(ThemeColors.bgSub)
+            .onClick((): void => {
+              this.onFilter('all');
+              this.onSearch('');
+            })
+        }
+      }
+      .id('logs-empty')
+      .width('100%')
+      .padding({ top: 12, bottom: 12, left: 16, right: 16 })
+    }
+    .width('100%').height('100%')
+    .align(Alignment.Center)
+    .edgeEffect(EdgeEffect.None)
   }
 
   @Builder
@@ -207,23 +259,8 @@ export struct LogsPage {
           })
       }
       if (this.entries.length === 0) {
-        Column({ space: 12 }) {
-          Text(this.emptyText())
-            .fontSize(ThemeFont.body).fontColor(ThemeColors.textMuted)
-          if (this.hasEntries) {
-            Button('清除筛选')
-              .fontColor(ThemeColors.accentText).backgroundColor(Color.Transparent)
-              .onClick((): void => {
-                this.onFilter('all');
-                this.onSearch('');
-              })
-          }
-        }
-        .id('logs-empty')
-        .width('100%').height('100%')
-        .padding({ top: 44 })
-      }
-      if (this.failed && this.canPullLogs) {
+        this.emptyStream()
+      } else if (this.failed && this.canPullLogs) {
         Button('读取失败，点按刷新')
           .id('logs-retry-btn')
           .fontColor(ThemeColors.statusError).backgroundColor(ThemeColors.alertRedBg)
