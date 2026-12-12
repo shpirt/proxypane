@@ -522,6 +522,12 @@ function mapStoreError(error: Object, fallback: ProfileActionErrorCode = 'store_
   return new ProfileActionError(fallback, 'store_error');
 }
 
+// If recording a failure also fails, the controller can still display the original failure
+// for this revision. A superseded operation must never report an error against its replacement.
+function throwIfStaleRefresh(error: Object): void {
+  if (error instanceof StoreError && error.code === 'stale_refresh') throw mapStoreError(error);
+}
+
 export class ProfileManager {
   private readonly store: ProfileStore;
   private readonly coreIds: string[];
@@ -558,9 +564,7 @@ export class ProfileManager {
       throw new ProfileActionError('invalid_argument', 'empty_profile_id');
     }
     try {
-      await this.store.select(id);
-      const profiles = await this.store.list();
-      const found = profiles.find((item: ProfileMeta) => item.id === id);
+      const found = await this.store.select(id);
       if (found === undefined) {
         throw new ProfileActionError('not_found', 'profile_not_found');
       }
@@ -608,9 +612,8 @@ export class ProfileManager {
     }
   }
 
-  async refreshSubscription(id: string): Promise<ProfileOperationResult> {
-    const list = await this.store.list();
-    const existing = list.find((item: ProfileMeta) => item.id === id);
+  async refreshSubscription(id: string, target?: ProfileMeta): Promise<ProfileOperationResult> {
+    const existing = target ?? (await this.store.list()).find((item: ProfileMeta) => item.id === id);
     if (existing === undefined) {
       throw new ProfileActionError('not_found', 'profile_not_found');
     }
@@ -619,12 +622,12 @@ export class ProfileManager {
     }
     let url = '';
     try {
-      url = await this.store.readSubscriptionUrl(id);
+      url = await this.store.readSubscriptionUrl(id, existing);
     } catch (error) {
       if (error instanceof StoreError) {
         const code = (error as StoreError).code;
         if (code === 'key_unavailable' || code === 'integrity' || code === 'not_found') {
-          await this.store.markUrlUnreadable(id).catch(() => {});
+          await this.store.markUrlUnreadable(id, existing).catch(throwIfStaleRefresh);
           throw new ProfileActionError('url_unreadable', code);
         }
       }
@@ -636,7 +639,7 @@ export class ProfileManager {
       downloaded = await this.downloader.downloadWithMeta(url, downloadOpts);
     } catch (error) {
       const code = error instanceof ProfileActionError ? error.code : 'network_error';
-      await this.store.recordRefreshFailure(id, code).catch(() => {});
+      await this.store.recordRefreshFailure(id, code, existing).catch(throwIfStaleRefresh);
       throw error as Error;
     }
     const previousBody = await this.readExistingBody(existing);
@@ -644,7 +647,7 @@ export class ProfileManager {
       const checked = await this.check(downloaded.body);
       if (!checked.ok) {
         const checkCode = sanitizeDiagnosticCode(checked.code);
-        await this.store.recordRefreshFailure(id, checkCode).catch(() => {});
+        await this.store.recordRefreshFailure(id, checkCode, existing).catch(throwIfStaleRefresh);
         throw new ProfileActionError('invalid_profile', checkCode);
       }
       const summary: ProfileSummaryPatch = {
@@ -655,11 +658,12 @@ export class ProfileManager {
         skippedNotesCount: checked.notes.length
       };
       try {
-        const meta = await this.store.touchMetadata(id, summary);
+        const meta = await this.store.touchMetadata(id, summary, existing);
         return { meta: meta, notes: checked.notes, changed: false };
       } catch (error) {
+        throwIfStaleRefresh(error as Object);
         const errCode = error instanceof ProfileActionError ? error.code : 'store_error';
-        await this.store.recordRefreshFailure(id, errCode).catch(() => {});
+        await this.store.recordRefreshFailure(id, errCode, existing).catch(throwIfStaleRefresh);
         throw mapStoreError(error as Object);
       }
     }
@@ -683,15 +687,16 @@ export class ProfileManager {
         result.ok = checked.ok;
         result.code = checked.ok ? '' : checkCode;
         return result;
-      }, summary);
+      }, summary, existing);
       return { meta: meta, notes: notes, changed: true };
     } catch (error) {
+      throwIfStaleRefresh(error as Object);
       if (checkFailed) {
-        await this.store.recordRefreshFailure(id, checkCode).catch(() => {});
+        await this.store.recordRefreshFailure(id, checkCode, existing).catch(throwIfStaleRefresh);
         throw new ProfileActionError('invalid_profile', checkCode);
       }
       const errCode = error instanceof ProfileActionError ? error.code : 'store_error';
-      await this.store.recordRefreshFailure(id, errCode).catch(() => {});
+      await this.store.recordRefreshFailure(id, errCode, existing).catch(throwIfStaleRefresh);
       throw mapStoreError(error as Object);
     }
   }

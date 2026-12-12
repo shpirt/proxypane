@@ -49,8 +49,11 @@ export struct ProfileSheets {
     return this.catalog.find(this.forms.sheet.profileId);
   }
 
-  private dismissed(kind: ProfileSheetKind): void {
-    if (this.disposed || this.forms.sheet.kind !== kind) return;
+  private dismissed(): void {
+    const sheet = this.forms.sheet;
+    const cleared = sheet.dismissed();
+    if (this.disposed || cleared === sheet) return;
+    const kind = sheet.kind;
     if (kind === 'add' || kind === 'edit') {
       this.generation += 1;
       this.url = '';
@@ -61,19 +64,35 @@ export struct ProfileSheets {
         this.controller?.updateEditDraft();
       }
     }
-    this.forms.sheet = this.forms.sheet.dismissed(kind, this.target() !== undefined);
+    this.forms.sheet = cleared;
   }
 
-  private options(kind: ProfileSheetKind, title: string): SheetOptions {
+  private title(): string {
+    switch (this.forms.sheet.kind) {
+      case 'add': return '添加订阅';
+      case 'switch': return '切换配置';
+      case 'more': return this.target()?.name ?? '更多操作';
+      case 'edit': return this.target()?.source === 'subscription' ? '编辑名称与链接' : '重命名';
+      case 'info': return '配置信息';
+      default: return '';
+    }
+  }
+
+  private options(): SheetOptions {
     return {
-      title: { title: title },
+      title: { title: this.title() },
       height: SheetSize.FIT_CONTENT,
       preferType: this.preferType,
       detents: [SheetSize.FIT_CONTENT],
       dragBar: true,
       showClose: true,
-      backgroundColor: kind === 'switch' ? ThemeColors.bgCard : ThemeColors.bgCanvas,
-      onDisappear: (): void => { this.dismissed(kind); }
+      backgroundColor: this.forms.sheet.kind === 'switch' ? ThemeColors.bgCard : ThemeColors.bgCanvas,
+      onWillDismiss: (action: DismissSheetAction): void => {
+        // A catalog update can re-evaluate bindSheet before the exit animation ends.
+        this.forms.sheet = this.forms.sheet.close();
+        action.dismiss();
+      },
+      onDisappear: (): void => { this.dismissed(); }
     };
   }
 
@@ -181,8 +200,8 @@ export struct ProfileSheets {
     ProfileMoreSheet({
       profile: this.target(),
       busy: this.catalog.busy,
-      onEdit: (): void => { this.forms.sheet = this.forms.sheet.close('edit'); },
-      onShowInfo: (): void => { this.forms.sheet = this.forms.sheet.close('info'); },
+      onEdit: (): void => { this.forms.sheet = this.forms.sheet.followUp('edit', this.target() !== undefined); },
+      onShowInfo: (): void => { this.forms.sheet = this.forms.sheet.followUp('info', this.target() !== undefined); },
       onReimportLocal: (): void => { this.moreAction((id: string): void => this.controller?.replaceLocal(id)); },
       onRollback: (): void => { this.moreAction((id: string): void => this.controller?.rollback(id)); },
       onAskDelete: (): void => { this.moreAction((id: string): void => this.controller?.askDelete(id)); }
@@ -190,25 +209,26 @@ export struct ProfileSheets {
   }
 
   @Builder
-  private infoContent() {
-    ProfileInfoSheet({ profile: this.target() })
+  private sheetContent() {
+    Column() {
+      if (this.forms.sheet.kind === 'more') {
+        this.moreContent()
+      } else if (this.forms.sheet.kind === 'edit') {
+        this.editContent()
+      } else if (this.forms.sheet.kind === 'info') {
+        ProfileInfoSheet({ profile: this.target() })
+      } else if (this.forms.sheet.kind === 'add') {
+        this.addContent()
+      } else if (this.forms.sheet.kind === 'switch') {
+        this.switchContent()
+      }
+    }
+    .width('100%')
   }
 
   build() {
-    Column() {
-      Column()
-        .bindSheet(this.forms.sheet.visible('add'), this.addContent(), this.options('add', '添加订阅'))
-      Column()
-        .bindSheet(this.forms.sheet.visible('switch'), this.switchContent(), this.options('switch', '切换配置'))
-      Column()
-        .bindSheet(this.forms.sheet.visible('more'), this.moreContent(),
-          this.options('more', this.target()?.name ?? '更多操作'))
-      Column()
-        .bindSheet(this.forms.sheet.visible('edit'), this.editContent(),
-          this.options('edit', this.target()?.source === 'subscription' ? '编辑名称与链接' : '重命名'))
-      Column()
-        .bindSheet(this.forms.sheet.visible('info'), this.infoContent(), this.options('info', '配置信息'))
-    }
-    .height(0)
+    Column()
+      .height(0)
+      .bindSheet(this.forms.sheet.presented(), this.sheetContent(), this.options())
   }
 }

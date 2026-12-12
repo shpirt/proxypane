@@ -1,6 +1,6 @@
 import { StoreError } from './Ports';
 import { ProfileActionError, ProfileManager, ProfileOperationResult, suggestProfileName } from './ProfileManager';
-import { formatProfileRef, ProfileEditChanges, ProfileMeta, subscriptionHost } from './ProfileStore';
+import { formatProfileRef, ProfileEditChanges, ProfileMeta, sameProfileRevision, subscriptionHost } from './ProfileStore';
 
 export interface UiProfileState {
   profiles: ProfileMeta[];
@@ -78,6 +78,11 @@ export function formatProfileActionLog(prefix: string, error: Object): string {
   return `${prefix}: store_error`;
 }
 
+interface PendingRefreshError {
+  target: ProfileMeta;
+  code: string;
+}
+
 export class UiProfileController {
   private readonly ports: UiProfilePorts;
   private refreshGeneration: number = 0;
@@ -89,8 +94,9 @@ export class UiProfileController {
   private refreshingProfileId: string = '';
   // Reading a URL or persisting failure metadata can itself fail. Keep these attempts
   // scoped to the affected subscription until the store has the result or the URL changes.
-  private readonly pendingRefreshErrors: Map<string, string> = new Map<string, string>();
-  private profileErrorText: string = '';
+  private readonly pendingRefreshErrors = new Map<string, PendingRefreshError>();
+  private catalogError: string = '';
+  private actionError: string = '';
   private profileStatusMessage: string = '';
   // Drafts can change while the accepted operation still owns the storage write.
   private addDraftRevision: number = 0;
@@ -111,7 +117,7 @@ export class UiProfileController {
       hasSelectedProfile: this.hasSelectedProfile,
       profileBusy: this.profileBusy,
       refreshingProfileId: this.refreshingProfileId,
-      profileErrorText: this.profileErrorText,
+      profileErrorText: this.catalogError || this.actionError,
       profileStatusMessage: this.profileStatusMessage,
       addSheetError: this.addSheetError,
       editSheetError: this.editSheetError,
@@ -190,22 +196,28 @@ export class UiProfileController {
   }
 
   async refresh(): Promise<void> {
-    // Startup and a user action may overlap. Carry the same guard through the body read.
+    await this.readCatalog();
+  }
+
+  // Returning a boolean would miss a newer read queued by a subscriber during emit().
+  // Actions compare the completed generation after their own await, before notifying the session.
+  private async readCatalog(): Promise<number | undefined> {
     const generation = ++this.refreshGeneration;
     const current = (): boolean => generation === this.refreshGeneration;
     try {
       const selected = await this.ports.manager.selectedId();
-      if (!current()) return;
+      if (!current()) return undefined;
       const list = await this.ports.manager.list();
-      if (!current()) return;
+      if (!current()) return undefined;
       for (const item of list) {
-        const code = this.pendingRefreshErrors.get(item.id);
-        if (code === undefined) continue;
-        if (item.lastRefreshErrorCode === code && item.lastRefreshFailedAt >= item.updatedAt) {
+        const pending = this.pendingRefreshErrors.get(item.id);
+        if (pending === undefined) continue;
+        if (!sameProfileRevision(item, pending.target) ||
+          (item.lastRefreshErrorCode === pending.code && item.lastRefreshFailedAt >= item.updatedAt)) {
           this.pendingRefreshErrors.delete(item.id);
         } else {
           // list() returns detached UI metadata. Never persist a synthetic failure timestamp.
-          item.lastRefreshErrorCode = code;
+          item.lastRefreshErrorCode = pending.code;
           item.lastRefreshFailedAt = 0;
         }
       }
@@ -216,21 +228,29 @@ export class UiProfileController {
         this.selectedMeta.current !== null &&
         this.selectedMeta.status !== 'unreadable';
       await this.ports.onSelectedLoaded(this.selectedMeta, current);
-      if (!current()) return;
+      if (!current()) return undefined;
+      this.catalogError = '';
       const meta = this.selectedMeta;
       this.profileText = meta === undefined || meta.current === null ? '当前配置：未导入' :
         `当前配置：${meta.name} (r${meta.current.rev}, ${meta.current.bytes} B, ${meta.status})`;
       this.ports.onShow('profile', this.profileText);
       this.emit();
+      return generation;
     } catch (error) {
-      if (!current()) return;
+      if (!current()) return undefined;
       const code = error instanceof StoreError ? (error as StoreError).code : 'store_error';
-      const msg = (error as Error)?.message ?? 'unknown';
-      this.profileErrorText = this.ports.describeError(code);
-      this.profileText = `Profile: unreadable (${msg})`;
+      this.catalogError = this.ports.describeError(code);
+      this.profileText = `Profile: unreadable (${code})`;
       this.ports.onShow('profile', this.profileText);
       this.emit();
+      return undefined;
     }
+  }
+
+  private matchesRevision(target: ProfileMeta): boolean {
+    const item = this.profiles.find((meta: ProfileMeta): boolean => meta.id === target.id);
+    return item !== undefined && item.status !== 'unreadable' && item.current !== null &&
+      sameProfileRevision(item, target);
   }
 
   runSelect(id: string): void {
@@ -240,12 +260,14 @@ export class UiProfileController {
   async select(id: string): Promise<void> {
     try {
       const meta = await this.ports.manager.select(id);
-      this.profileErrorText = '';
+      this.actionError = '';
       this.ports.onShow('message', 'profile.selected');
-      await this.refresh();
-      this.ports.onProfileSelectedByUser?.(meta);
+      if (await this.readCatalog() === this.refreshGeneration &&
+        this.selectedProfileId === meta.id && this.matchesRevision(meta)) {
+        this.ports.onProfileSelectedByUser?.(meta);
+      }
     } catch (error) {
-      this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+      this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
       this.ports.onShow('message', formatProfileActionLog('Select failed', error as Object));
       this.emit();
     }
@@ -272,15 +294,15 @@ export class UiProfileController {
       }
       const selectAfter = await this.shouldSelectAfterImport();
       const outcome: ProfileOperationResult = await this.ports.manager.importFile(picked.name, picked.content, selectAfter);
-      this.profileErrorText = '';
+      this.actionError = '';
       const notes = formatImportNotes(outcome.notes);
       this.ports.onShow('message', `Imported${notes}`);
       await this.refresh();
     } catch (error) {
-      this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+      this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
       this.ports.onShow('message', formatProfileActionLog('Import refused', error as Object));
       this.emit();
-      this.ports.onToast(this.profileErrorText);
+      this.ports.onToast(this.actionError);
     }
   }
 
@@ -310,7 +332,7 @@ export class UiProfileController {
       try {
         const selectAfter = await this.shouldSelectAfterImport();
         const outcome = await this.ports.manager.addSubscription(finalName, trimmedUrl, selectAfter);
-        this.profileErrorText = '';
+        this.actionError = '';
         this.ports.onShow('message', `profile.subscription_added notes=${outcome.notes.length}`);
         await this.refresh();
         if (revision === this.addDraftRevision) onSuccess();
@@ -327,14 +349,20 @@ export class UiProfileController {
     });
   }
 
-  private async refreshSubscriptionInternal(id: string): Promise<ProfileOperationResult | undefined> {
+  private async refreshSubscriptionInternal(target: ProfileMeta): Promise<ProfileOperationResult | undefined> {
+    const id = target.id;
     try {
-      const outcome = await this.ports.manager.refreshSubscription(id);
+      const outcome = await this.ports.manager.refreshSubscription(id, target);
       this.pendingRefreshErrors.delete(id);
       this.ports.onShow('message', `profile.updated rev=${outcome.meta.current?.rev ?? 0}`);
       return outcome;
     } catch (error) {
-      this.pendingRefreshErrors.set(id, profileActionCode(error as Object));
+      const code = profileActionCode(error as Object);
+      if (code === 'stale_refresh') {
+        this.pendingRefreshErrors.delete(id);
+        return undefined;
+      }
+      this.pendingRefreshErrors.set(id, { target: target, code: code });
       this.ports.onShow('message', formatProfileActionLog('Refresh failed', error as Object));
       return undefined;
     }
@@ -345,7 +373,8 @@ export class UiProfileController {
       return;
     }
     const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
-    if (target !== undefined && target.status === 'url_unreadable') {
+    if (target === undefined) return;
+    if (target.status === 'url_unreadable') {
       this.ports.onNeedsUrlFix(id);
       return;
     }
@@ -353,15 +382,13 @@ export class UiProfileController {
       this.refreshingProfileId = id;
       this.emit();
       try {
-        const outcome = await this.refreshSubscriptionInternal(id);
+        const outcome = await this.refreshSubscriptionInternal(target);
         // Failure timestamps and error codes are stored even when the revision is unchanged.
-        await this.refresh();
-        if (outcome !== undefined) {
+        if (await this.readCatalog() === this.refreshGeneration &&
+          outcome !== undefined && this.matchesRevision(outcome.meta)) {
           if (outcome.changed !== false) {
-            this.notifyStatus(this.isRunningProfile(id) ?
-              '订阅已更新，正在重新应用配置' :
-              '订阅已更新');
             this.ports.onProfileContentChanged?.(outcome.meta);
+            this.notifyStatus('订阅已更新');
           } else {
             this.notifyStatus('订阅已是最新，配置无变化');
           }
@@ -377,42 +404,46 @@ export class UiProfileController {
     if (this.profileBusy) {
       return;
     }
-    const subIds: string[] = [];
-    for (let i = 0; i < this.profiles.length; i++) {
-      const p = this.profiles[i];
-      if (p.source === 'subscription' && p.status !== 'url_unreadable') {
-        subIds.push(p.id);
-      }
-    }
-    if (subIds.length === 0) {
+    const targets = this.profiles.filter((p: ProfileMeta): boolean =>
+      p.source === 'subscription' && p.status !== 'url_unreadable');
+    if (targets.length === 0) {
       this.notifyStatus('暂无可直接更新的订阅（请先修复链接）');
       this.emit();
       return;
     }
     this.runProfile(async (): Promise<void> => {
-      let okCount = 0;
-      let changedCount = 0;
-      let changedRunningMeta: ProfileMeta | undefined = undefined;
-      for (let i = 0; i < subIds.length; i++) {
-        this.refreshingProfileId = subIds[i];
+      const results = new Map<string, ProfileOperationResult>();
+      const failures = new Map<string, ProfileMeta>();
+      for (const target of targets) {
+        this.refreshingProfileId = target.id;
         this.emit();
-        const outcome = await this.refreshSubscriptionInternal(subIds[i]);
-        if (outcome !== undefined) {
-          okCount++;
-          if (outcome.changed !== false) {
-            changedCount++;
-            if (this.isRunningProfile(subIds[i])) {
-              changedRunningMeta = outcome.meta;
-            }
-          }
-        }
+        const outcome = await this.refreshSubscriptionInternal(target);
+        if (outcome !== undefined) results.set(target.id, outcome);
+        else failures.set(target.id, target);
       }
       this.refreshingProfileId = '';
-      await this.refresh();
+      if (await this.readCatalog() !== this.refreshGeneration) return;
+      // A removed or replaced subscription belongs to neither the success nor the failure count.
+      let okCount = 0;
+      let changedCount = 0;
+      let failed = 0;
+      let changedRunningMeta: ProfileMeta | undefined = undefined;
+      for (const item of this.profiles) {
+        const failure = failures.get(item.id);
+        if (failure !== undefined && sameProfileRevision(item, failure)) failed++;
+        const outcome = results.get(item.id);
+        if (outcome === undefined || !sameProfileRevision(item, outcome.meta)) continue;
+        okCount++;
+        if (outcome.changed !== false) {
+          changedCount++;
+          if (item.status !== 'unreadable' && this.isRunningProfile(item.id)) changedRunningMeta = outcome.meta;
+        }
+      }
       if (changedRunningMeta !== undefined) {
         this.ports.onProfileContentChanged?.(changedRunningMeta);
       }
-      const failed = subIds.length - okCount;
+      const total = okCount + failed;
+      if (total === 0) return;
       if (okCount === 0) {
         this.notifyStatus(`${failed} 个订阅全部更新失败`);
       } else if (failed > 0) {
@@ -421,8 +452,8 @@ export class UiProfileController {
         this.notifyStatus(`${changed}${unchanged}${failed} 个失败`);
       } else {
         this.notifyStatus(changedCount > 0 ?
-          `已更新 ${okCount}/${subIds.length} 个订阅（${changedCount} 个有变化）` :
-          `已检查 ${okCount}/${subIds.length} 个订阅，配置均无变化`);
+          `已更新 ${okCount}/${total} 个订阅（${changedCount} 个有变化）` :
+          `已检查 ${okCount}/${total} 个订阅，配置均无变化`);
       }
       this.emit();
     });
@@ -436,21 +467,19 @@ export class UiProfileController {
           return;
         }
         const outcome = await this.ports.manager.replaceLocalProfile(id, picked.content);
-        this.profileErrorText = '';
-        await this.refresh();
+        this.actionError = '';
+        if (await this.readCatalog() !== this.refreshGeneration || !this.matchesRevision(outcome.meta)) return;
         if (outcome.changed !== false) {
-          this.notifyStatus(this.isRunningProfile(id) ?
-            `已重新导入 ${outcome.meta.name}，正在重新应用` :
-            `已重新导入 ${outcome.meta.name}`);
           this.ports.onProfileContentChanged?.(outcome.meta);
+          this.notifyStatus(`已重新导入 ${outcome.meta.name}`);
         } else {
           this.notifyStatus(`${outcome.meta.name} 内容无变化`);
         }
       } catch (error) {
-        this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+        this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
         this.ports.onShow('message', formatProfileActionLog('Reimport refused', error as Object));
         this.emit();
-        this.ports.onToast(this.profileErrorText);
+        this.ports.onToast(this.actionError);
       }
     });
   }
@@ -460,16 +489,14 @@ export class UiProfileController {
       try {
         const outcome = await this.ports.manager.rollback(id);
         this.pendingRefreshErrors.delete(id);
-        this.profileErrorText = '';
+        this.actionError = '';
         this.ports.onShow('message', `profile.rolled_back rev=${outcome.meta.current?.rev ?? 0}`);
-        await this.refresh();
-        this.notifyStatus(this.isRunningProfile(id) ?
-          '已恢复上一可用配置，正在重新应用' :
-          '已恢复上一可用配置');
+        if (await this.readCatalog() !== this.refreshGeneration || !this.matchesRevision(outcome.meta)) return;
         this.ports.onProfileContentChanged?.(outcome.meta);
+        this.notifyStatus('已恢复上一可用配置');
         this.emit();
       } catch (error) {
-        this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+        this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
         this.ports.onShow('message', formatProfileActionLog('Rollback failed', error as Object));
         this.emit();
       }
@@ -487,7 +514,7 @@ export class UiProfileController {
         if (this.isRunningProfile(id)) {
           const stopped = await this.ports.disconnectVpn();
           if (!stopped) {
-            this.profileErrorText = '请先断开当前 VPN 连接后再试';
+            this.actionError = '请先断开当前 VPN 连接后再试';
             this.emit();
             return;
           }
@@ -496,13 +523,13 @@ export class UiProfileController {
           await this.ports.manager.deleteProfile(id);
           this.pendingRefreshErrors.delete(id);
           this.ports.onProfileDeleted(id);
-          this.profileErrorText = '';
+          this.actionError = '';
           this.ports.onShow('message', 'Profile deleted');
           await this.refresh();
           this.notifyStatus('配置已删除');
           this.emit();
         } catch (error) {
-          this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+          this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
           this.ports.onShow('message', formatProfileActionLog('Delete failed', error as Object));
           this.emit();
         }
@@ -554,7 +581,7 @@ export class UiProfileController {
         await this.ports.manager.editProfile(target.id, changes);
         if (changes.subscriptionUrl !== undefined) this.pendingRefreshErrors.delete(target.id);
       }
-      this.profileErrorText = '';
+      this.actionError = '';
       this.notifyStatus('配置已更新');
       await this.refresh();
       if (revision === this.editDraftRevision) onSuccess();

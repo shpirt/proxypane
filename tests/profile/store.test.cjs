@@ -388,7 +388,11 @@ async function main() {
     };
     await files.writeAtomic('index.json', new Uint8Array(Buffer.from(JSON.stringify(legacyIndex))));
     assert.equal(await s.readSubscriptionUrl(id), 'https://legacy.example/sub');
+    const before = (await s.list())[0];
     const updated = await s.setSubscriptionUrl(id, 'https://migrated.example/sub');
+    await code(s.readSubscriptionUrl(id, before), 'stale_refresh');
+    await code(s.markUrlUnreadable(id, before), 'stale_refresh');
+    assert.equal((await s.list())[0].status, 'ok');
     assert.equal(updated.urlRev, 1);
     assert.equal(updated.host, 'migrated.example');
     assert.equal(await s.readSubscriptionUrl(id), 'https://migrated.example/sub');

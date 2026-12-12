@@ -80,7 +80,7 @@ function setup(options = {}) {
   const keys = new FakeKeys();
   const box = new SecretBox(keys, aead, textCodec);
   let clockNow = 1000;
-  const store = new ProfileStore(files, box, textCodec, () => ++clockNow, aead.random);
+  const store = options.store ?? new ProfileStore(files, box, textCodec, () => ++clockNow, aead.random);
   let vpnActive = false;
   let runningProfileId = '';
   let disconnectOk = true;
@@ -169,29 +169,41 @@ async function waitIdle(controller) {
 }
 
 async function main() {
-  // A follow-up can only open once the matching "more" sheet has actually gone away.
+  // Changing the content of one sheet must not dismiss it or change its target.
   const idle = new ProfileSheet();
+  assert.equal(idle.presented(), false);
   for (const kind of ['edit', 'info']) {
     const more = idle.open('more', 'first');
     assert.equal(more.visible('more'), true);
-    const outgoing = more.close(kind);
-    assert.equal(outgoing.visible('more'), false);
-    assert.equal(outgoing.visible(kind), false);
-    assert.equal(outgoing.open('more', 'second'), outgoing);
-    assert.equal(outgoing.close(kind === 'info' ? 'edit' : 'info'), outgoing);
-    assert.equal(outgoing.dismissed('add', true), outgoing);
-    assert.equal(outgoing.dismissed('more', false).kind, 'none');
-    const shown = outgoing.dismissed('more', true);
+    assert.equal(more.presented(), true);
+    assert.equal(more.followUp(kind, false).presented(), false);
+    const shown = more.followUp(kind, true);
+    assert.equal(shown.presented(), true);
+    assert.equal(shown.visible('more'), false);
     assert.equal(shown.visible(kind), true);
     assert.equal(shown.profileId, 'first');
-    assert.equal(shown.dismissed('more', true), shown);
-    assert.equal(shown.dismissed(kind, true).profileId, '');
+    assert.equal(shown.followUp(kind === 'info' ? 'edit' : 'info', true), shown);
+    assert.equal(shown.dismissed(), shown);
   }
-  for (const kind of ['add', 'switch']) {
-    const sheet = idle.open(kind);
+  // Dismissing via the mask or an action hides the binding before a catalog refresh.
+  for (const kind of ['add', 'switch', 'more', 'edit', 'info']) {
+    const id = kind === 'add' || kind === 'switch' ? '' : 'first';
+    const sheet = idle.open(kind, id);
     assert.equal(sheet.visible(kind), true);
-    assert.equal(sheet.dismissed(kind, false).kind, 'none');
-    assert.equal(sheet.close().dismissed(kind, false).kind, 'none');
+    const outgoing = sheet.close();
+    assert.equal(outgoing.presented(), false);
+    assert.equal(outgoing.visible(kind), false);
+    assert.equal(outgoing.kind, kind);
+    assert.equal(outgoing.profileId, id);
+    assert.equal(outgoing.close(), outgoing);
+    assert.equal(outgoing.followUp('edit', true), outgoing);
+    assert.equal(outgoing.open('more', 'second'), outgoing);
+    const cleared = outgoing.dismissed();
+    assert.equal(cleared.kind, 'none');
+    assert.equal(cleared.profileId, '');
+    const reopened = cleared.open('more', 'second');
+    assert.equal(reopened.dismissed(), reopened);
+    assert.equal(reopened.profileId, 'second');
   }
   assert.equal(idle.open('edit', 'repair').visible('edit'), true);
   assert.equal(idle.open('more', '').kind, 'none');
@@ -462,6 +474,75 @@ async function main() {
     assert.equal(h.controller.snapshot().profileErrorText, '');
   }
 
+  // A committed selection must not reload the session through an old or superseded snapshot.
+  for (const phase of ['selectedId', 'list', 'projection', 'superseded', 'revision', 'published']) {
+    const selections = [];
+    let fault = '';
+    const h = setup({
+      onProfileSelectedByUser: meta => selections.push(meta.id),
+      onStateChange: () => {
+        if (fault !== 'published') return;
+        fault = 'selectedId';
+        queueMicrotask(() => h.controller.refresh());
+      },
+      onSelectedLoaded: async () => {
+        if (fault === 'projection') throw new StoreError('integrity', 'test read');
+        if (fault === 'superseded') {
+          fault = '';
+          await h.controller.refresh();
+        }
+      }
+    });
+    for (const name of ['a', 'b']) {
+      h.setPickedFile({ name, content: '{}' });
+      await h.controller.importLocal();
+    }
+    const [a, b] = h.controller.snapshot().profiles;
+    h.setVpnActive(true);
+    h.setRunningProfileId(a.id);
+    const selectedId = h.manager.selectedId.bind(h.manager);
+    const list = h.manager.list.bind(h.manager);
+    h.manager.selectedId = async () => {
+      if (fault === 'selectedId') throw new StoreError('corrupt_index', 'test read');
+      return selectedId();
+    };
+    h.manager.list = async () => {
+      if (fault === 'list') throw new StoreError('corrupt_index', 'test read');
+      const result = await list();
+      if (fault === 'revision') result.find(p => p.id === b.id).current.rev++;
+      return result;
+    };
+    fault = phase;
+    await h.controller.select(b.id);
+    assert.equal(await selectedId(), b.id);
+    assert.deepEqual(selections, [], phase);
+    fault = '';
+    await h.controller.select(b.id);
+    assert.deepEqual(selections, [b.id]);
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+  }
+
+  // The first list read after committing a selection is catalog work, even when the store fails.
+  {
+    const h = setup();
+    for (const name of ['a', 'b']) {
+      h.setPickedFile({ name, content: '{}' });
+      await h.controller.importLocal();
+    }
+    const id = h.controller.snapshot().profiles[1].id;
+    const list = h.store.list.bind(h.store);
+    h.store.list = async () => {
+      h.store.list = list;
+      throw new StoreError('corrupt_index', 'test read');
+    };
+    await h.controller.select(id);
+    assert.equal(await h.store.selected(), id);
+    assert.equal(h.controller.snapshot().profileErrorText, 'err:corrupt_index');
+    await h.controller.refresh();
+    assert.equal(h.controller.snapshot().selectedProfileId, id);
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+  }
+
   // 5. select(id) invokes onProfileSelectedByUser after refresh()
   {
     let userPicked = '';
@@ -708,6 +789,84 @@ async function main() {
     assert.equal(h.contentChangedMetas.length, 0);
   }
 
+  // A failed read after a successful write cannot publish an apply event or a success message.
+  for (const phase of ['list', 'published']) {
+    for (const action of ['single', 'all', 'replace', 'rollback']) {
+      let body = '{}';
+      let supersede = false;
+      let ready = false;
+      const h = setup({
+        fetch: async () => ({ statusCode: 200, location: '', body: Buffer.from(body) }),
+        onSelectedLoaded: async () => { ready = supersede; },
+        onStateChange: () => {
+          if (!supersede || !ready) return;
+          supersede = false;
+          h.manager.selectedId = async () => { throw new StoreError('corrupt_index', 'test read'); };
+          queueMicrotask(() => h.controller.refresh());
+        }
+      });
+      if (action === 'replace' || action === 'rollback') {
+        h.setPickedFile({ name: 'local', content: body });
+        await h.controller.importLocal();
+      } else {
+        h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+        await waitIdle(h.controller);
+      }
+      const id = h.controller.snapshot().selectedProfileId;
+      h.setVpnActive(true);
+      h.setRunningProfileId(id);
+      body = '{"outbounds":[]}';
+      h.setPickedFile({ name: 'local', content: body });
+      if (action === 'rollback') await h.manager.replaceLocalProfile(id, body);
+      supersede = phase === 'published';
+      if (!supersede) h.manager.list = async () => { throw new StoreError('corrupt_index', 'test read'); };
+      h.toasts.length = 0;
+      if (action === 'single') h.controller.refreshSingle(id);
+      if (action === 'all') h.controller.refreshAll();
+      if (action === 'replace') h.controller.replaceLocal(id);
+      if (action === 'rollback') h.controller.rollback(id);
+      await waitIdle(h.controller);
+      assert.equal(h.controller.snapshot().profileErrorText, 'err:corrupt_index', action);
+      assert.deepEqual(h.contentChangedMetas, [], action);
+      assert.equal(h.controller.snapshot().refreshingProfileId, '');
+      assert.ok(!h.toasts.some(msg => /正在重新应用|已更新/.test(msg)), action);
+    }
+  }
+
+  // An active VPN without a confirmed running profile is not proof that reload started.
+  {
+    const h = setup();
+    h.setPickedFile({ name: 'local', content: '{}' });
+    await h.controller.importLocal();
+    h.setVpnActive(true);
+    h.setPickedFile({ name: 'local', content: '{"outbounds":[]}' });
+    h.controller.replaceLocal(h.controller.snapshot().selectedProfileId);
+    await waitIdle(h.controller);
+    assert.equal(h.toasts.at(-1), '已重新导入 local');
+  }
+
+  // A successful catalog read clears only the error from the previous read.
+  for (const all of [false, true]) {
+    const h = setup({ pickJsonFile: async () => { throw new ProfileActionError('invalid_utf8'); } });
+    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+    await waitIdle(h.controller);
+    const id = h.controller.snapshot().selectedProfileId;
+    const list = h.manager.list.bind(h.manager);
+    const refresh = async () => {
+      if (all) h.controller.refreshAll();
+      else h.controller.refreshSingle(id);
+      await waitIdle(h.controller);
+      return h.controller.snapshot().profileErrorText;
+    };
+    for (const imported of [false, true]) {
+      if (imported) await h.controller.importLocal();
+      h.manager.list = async () => { throw new StoreError('corrupt_index', 'test read'); };
+      assert.equal(await refresh(), 'err:corrupt_index');
+      h.manager.list = list;
+      assert.equal(await refresh(), imported ? 'err:invalid_utf8' : '');
+    }
+  }
+
   // Refresh feedback is per row. It must not reset errors from a separate page operation.
   {
     let fail = false;
@@ -731,6 +890,77 @@ async function main() {
         assert.equal(h.controller.snapshot().selectedMeta.lastRefreshErrorCode, fail ? 'http_status' : '');
       }
     }
+  }
+
+  // An old entry may still have a response in flight while its replacement edits the same row.
+  for (const result of ['changed', 'quota', 'network', 'invalid', 'newerBody', 'metadataFailure']) {
+    let release;
+    let started = false;
+    const pending = new Promise(resolve => { release = resolve; });
+    const response = body => ({ statusCode: 200, location: '', body: Buffer.from(body) });
+    const editor = setup({ fetch: async () => response('{"new":true}') });
+    editor.controller.submitAddSubscription('Example', 'https://sub.example/old', () => {});
+    await waitIdle(editor.controller);
+    const id = editor.controller.snapshot().selectedProfileId;
+    const old = setup({ store: editor.store, fetch: async () => {
+      started = true;
+      await pending;
+      if (result === 'network' || result === 'metadataFailure') throw new ProfileActionError('network_error');
+      const body = result === 'quota' ? '{"new":true}' : result === 'invalid' ? 'bad' : '{"old":true}';
+      return { ...response(body), userInfoHeader: 'upload=10; download=15; total=99' };
+    } });
+    await old.controller.refresh();
+    old.setVpnActive(true);
+    old.setRunningProfileId(id);
+    if (result === 'quota' || result === 'network') old.controller.refreshAll();
+    else old.controller.refreshSingle(id);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(started, result);
+    if (result === 'newerBody') {
+      // A newer write to the same URL must also win.
+      await editor.store.update(id, '{"newer":true}', async () => ({ ok: true, code: '' }));
+    } else {
+      await editor.controller.saveEdit(id, 'Edited', 'https://sub.example/new', () => {});
+      assert.equal(await editor.store.readSubscriptionUrl(id), 'https://sub.example/new');
+    }
+    if (result === 'metadataFailure') {
+      editor.store.recordRefreshFailure = async () => { throw new Error('cannot write'); };
+    }
+    const saved = await editor.store.list();
+    release();
+    await waitIdle(old.controller);
+    assert.deepEqual(await editor.store.list(), saved, result);
+    assert.deepEqual(old.controller.snapshot().profiles, saved, result);
+    assert.deepEqual(old.contentChangedMetas, [], result);
+    assert.deepEqual(old.toasts, [], result);
+    assert.equal(old.controller.snapshot().refreshingProfileId, '');
+    await editor.controller.refresh();
+    editor.controller.refreshSingle(id);
+    await waitIdle(editor.controller);
+    assert.match(editor.toasts.at(-1), /订阅已更新|订阅已是最新/);
+  }
+
+  // A batch snapshot cannot start a download for a URL replaced by a second entry.
+  {
+    const editor = setup();
+    for (const suffix of ['a', 'b']) {
+      editor.controller.submitAddSubscription(suffix, 'https://sub.example/' + suffix, () => {});
+      await waitIdle(editor.controller);
+    }
+    const calls = [];
+    const old = setup({ store: editor.store, fetch: async url => {
+      calls.push(url);
+      return { statusCode: 200, location: '', body: Buffer.from('{}') };
+    } });
+    await old.controller.refresh();
+    const [a, b] = editor.controller.snapshot().profiles;
+    await editor.controller.saveEdit(a.id, 'Edited', 'https://sub.example/new', () => {});
+    await editor.controller.saveEdit(b.id, 'Renamed', '', () => {});
+    old.controller.refreshAll();
+    await waitIdle(old.controller);
+    assert.deepEqual(calls, ['https://sub.example/b']);
+    assert.match(old.toasts.at(-1), /1\/1 个订阅/);
+    assert.equal(old.controller.snapshot().profiles[1].name, 'Renamed');
   }
 
   // A metadata write failure must not swallow the download error or attach it to another row.

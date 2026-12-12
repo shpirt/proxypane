@@ -43,7 +43,7 @@ export interface TextCodec {
 // 'key_unavailable' and 'integrity' are definite: the secret cannot be read again (re-import).
 // 'keystore_error' is any other keystore or crypto failure and may be transient: retry, never mark unreadable.
 export type StoreErrorCode = 'invalid_argument' | 'not_found' | 'key_unavailable' | 'integrity' | 'keystore_error' |
-  'too_large' | 'corrupt_index' | 'invalid_profile';
+  'too_large' | 'corrupt_index' | 'invalid_profile' | 'stale_refresh';
 
 // Messages never contain secret content; callers may show `code` and log `message`.
 export class StoreError extends Error {

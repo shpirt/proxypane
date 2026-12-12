@@ -322,9 +322,18 @@ function storeRoot(context: common.Context): string {
   return `${context.filesDir}/profile-store`;
 }
 
-// UI process: the only writer.
+// Recreated UI entries must serialize index changes with any work left by their predecessor.
+// The writer holds only sandbox paths and storage ports, never the entry or its context.
+const writers = new Map<string, ProfileStore>();
+
 export function openProfileStore(context: common.Context): ProfileStore {
-  return openProfileStoreAt(storeRoot(context));
+  const root = storeRoot(context);
+  let writer = writers.get(root);
+  if (writer === undefined) {
+    writer = openProfileStoreAt(root);
+    writers.set(root, writer);
+  }
+  return writer;
 }
 
 // VPN Extension: reads one revision; never creates keys or writes.

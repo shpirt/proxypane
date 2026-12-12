@@ -1,16 +1,15 @@
 export type ProfileSheetKind = 'add' | 'switch' | 'more' | 'edit' | 'info';
-type NextSheet = 'edit' | 'info';
 
-// Keep the outgoing content and its target until ArkUI finishes dismissing the sheet.
+// Keep the content and target during dismissal, but never present a closing sheet again.
 export class ProfileSheet {
   readonly kind: ProfileSheetKind | 'none';
   readonly profileId: string;
-  private readonly next: NextSheet | 'none' | undefined;
+  private readonly closing: boolean;
 
-  constructor(kind: ProfileSheetKind | 'none' = 'none', profileId: string = '', next?: NextSheet | 'none') {
+  constructor(kind: ProfileSheetKind | 'none' = 'none', profileId: string = '', closing: boolean = false) {
     this.kind = kind;
     this.profileId = profileId;
-    this.next = next;
+    this.closing = closing;
   }
 
   open(kind: ProfileSheetKind, id: string = ''): ProfileSheet {
@@ -20,21 +19,24 @@ export class ProfileSheet {
     return new ProfileSheet(kind, id);
   }
 
+  presented(): boolean {
+    return this.kind !== 'none' && !this.closing;
+  }
+
   visible(kind: ProfileSheetKind): boolean {
-    return this.kind === kind && this.next === undefined;
+    return this.kind === kind && !this.closing;
   }
 
-  close(next: NextSheet | 'none' = 'none'): ProfileSheet {
-    if (this.kind === 'none' || this.next !== undefined) return this;
-    if (next !== 'none' && this.kind !== 'more') return this;
-    return new ProfileSheet(this.kind, this.profileId, next);
+  followUp(kind: 'edit' | 'info', targetExists: boolean): ProfileSheet {
+    if (!this.visible('more')) return this;
+    return targetExists ? new ProfileSheet(kind, this.profileId) : this.close();
   }
 
-  dismissed(kind: ProfileSheetKind, targetExists: boolean): ProfileSheet {
-    if (kind !== this.kind) return this;
-    if (this.next !== undefined && this.next !== 'none' && targetExists) {
-      return new ProfileSheet(this.next, this.profileId);
-    }
-    return new ProfileSheet();
+  close(): ProfileSheet {
+    return this.presented() ? new ProfileSheet(this.kind, this.profileId, true) : this;
+  }
+
+  dismissed(): ProfileSheet {
+    return this.closing ? new ProfileSheet() : this;
   }
 }

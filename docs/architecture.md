@@ -93,7 +93,7 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 添加或编辑订阅时，本地格式错误保留在当前表单中，校验通过或关闭表单即清除链接草稿。首次添加时采用手填名称。留空时仅从最终 HTTPS 响应的 `Content-Disposition` 读取文件名建议，优先解析 UTF-8 的 `filename*`，其次解析 `filename`，去掉末尾的 `.json`。忽略缺失、格式异常、超长、含路径、疑似令牌或回显请求秘密的建议，回退到原订阅主机名。不会根据 URL 路径或查询串生成名称，不额外请求文件，不保存原始响应头。刷新时保留原名。参数规则见 [RFC 6266 §4.3](https://www.rfc-editor.org/rfc/rfc6266.html#section-4.3) 和 [RFC 8187 §3.2](https://www.rfc-editor.org/rfc/rfc8187.html#section-3.2)。
 
-[配置弹层](../apps/harmony/entry/src/main/ets/components/ProfileSheets.ets)持有输入草稿，入口只指定要打开的弹层和配置标识。[弹层状态](../apps/harmony/entry/src/main/ets/control/ProfileSheet.ts)保留正在退出的目标，收到对应的消失回调后才切到编辑或详情。目标已删除时取消切换。已提交的操作仍可完成存储和配置列表刷新。表单关闭或输入改变后，旧操作不得关闭新草稿或改写它的错误提示。粘贴只作用于发起读取时的表单和编辑目标，期间手动修改链接、关闭弹层或再次点击粘贴（含授权失败）会使未完成的粘贴失效。
+[配置弹层](../apps/harmony/entry/src/main/ets/components/ProfileSheets.ets)持有输入草稿，入口只指定要打开的弹层和配置标识。[弹层状态](../apps/harmony/entry/src/main/ets/control/ProfileSheet.ts)在同一个弹层中从更多操作切换到编辑或详情，沿用原配置标识。目标已删除时取消切换。点击遮罩或主动关闭时立即撤销可见状态，退场期间保留内容和目标，消失后再清理草稿并允许打开下一项。已提交的操作仍可完成存储和配置列表刷新。表单关闭或输入改变后，旧操作不得关闭新草稿或改写它的错误提示。粘贴只作用于发起读取时的表单和编辑目标，期间手动修改链接、关闭弹层或再次点击粘贴（含授权失败）会使未完成的粘贴失效。
 
 [会话偏好](../modules/contract/SessionPreferences.ts)由应用入口持有。初次读取期间按顺序保存编辑请求，读取结束后合并并串行写入。仅文件缺失按首次使用处理。读取失败、文件大小非法或版本不兼容时，保留内存状态并提示用户，成功重读前禁止覆盖原文件。
 
@@ -129,7 +129,9 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 **入口与状态。** [Index](../apps/harmony/entry/src/main/ets/pages/Index.ets) 保留导航、窗口环境、跨页交互与页面生命周期。每个入口创建一个 [EntryRuntime](../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets)，负责装配客户端、控制器、通知和授权监听，并向页面发布状态。入口退出时先标记已销毁，停止日志和连接读取，释放分流编辑器，解绑前后台事件，停止会话同步与测速，释放观察者并关闭控制通道。初始化中途失败沿用同一释放路径。隧道依然由扩展进程持有，页面销毁不会主动断开 VPN。
 
-**配置与会话。** [UiProfileController](../modules/profile-store/UiProfileController.ts) 发布选中配置和逐项更新错误。[ProfileBinding](../apps/harmony/entry/src/main/ets/control/ProfileBinding.ets) 负责存储、校验和离线节点投影。列表和正文读取共享同一刷新序号，更新的读取开始后，旧结果与旧错误都失效。运行配置由会话协调器发布，允许与选中配置不同。[首页流量与会话展示](../apps/harmony/entry/src/main/ets/control/SessionPresentation.ets) 分开更新，计时和上下行读数仅供首页使用。配置表单共用一套弹层状态，草稿留在表单组件。节点页与设置页分别管理自己的弹层，分流页管理手动输入包名的弹层。
+**配置与会话。** [UiProfileController](../modules/profile-store/UiProfileController.ts) 发布选中配置和逐项更新错误。[ProfileBinding](../apps/harmony/entry/src/main/ets/control/ProfileBinding.ets) 负责存储、校验和离线节点投影。列表和正文读取共享同一刷新序号，更新的读取开始后，旧结果与旧错误都失效。选择或更新配置后，只有最新一次读取及节点投影成功，且选中项的标识、正文和链接修订与操作结果一致，才会请求在线重载。运行配置由会话协调器发布，允许与选中配置不同。[首页流量与会话展示](../apps/harmony/entry/src/main/ets/control/SessionPresentation.ets) 分开更新，计时和上下行读数仅供首页使用。配置表单共用一套弹层状态，草稿留在表单组件。节点页与设置页分别管理自己的弹层，分流页管理手动输入包名的弹层。
+
+**订阅更新。** 同一进程下的入口按 EL2 存储目录共用一个 [ProfileStore](../modules/profile-store/ProfileStore.ts) 写入队列。下载在队列外执行。读取链接和提交正文、额度或错误时，队列内核对发起更新时的配置标识、链接与正文修订。删除、换链接、更新正文或回退后，过期响应不写入存储，也不计入列表的更新结果。仅改名不影响下载。
 
 **入口可见性。** [EntryLifecycle](../apps/harmony/entry/src/main/ets/control/EntryLifecycle.ts) 合并页面与 Ability 的前后台信号，按实际可见的导航目的地决定读取范围。Ability 先写进程事件再发信号，页面已显示时也要重读可见的进程记录。入口销毁时先停止接收可见性变化，再解绑相同回调并释放各控制器。销毁后返回的初始偏好和配置正文不再投影到界面。
 
