@@ -22,7 +22,7 @@
 | [M3-003](tasks/M3-003-routing-dns.md) | done（2026-12-01） | 已完成 `RoutingPolicy`、`StartArgs.policy` 契约、`deriveSingBox`（`rule`/`global`/`direct` 与 `dns.strategy`，保留 `hijack-dns`/`reject`/`block` 安全规则，不猜测歧义 `global` 出站）、UI 受控重连切换、主机 9/9 严格 CI、74+15 项突变对照、正式构建（`6201bab1…` 67 包 SBOM）、[平板真机实测](evidence/2026-11-28-m3-003-routing-dns.md)（Wi-Fi IPv4）、[手机蜂窝 IPv6 实测](evidence/2026-11-30-phone-m3-ipv6.md)及[手机端深度验证](evidence/2026-12-01-phone-ipv6-deep-verify.md)（真实 VLESS+Reality 节点 IPv6 转发 `rule`/`global` + `ipv6_only`、节点测速、IPv6 `protect` 失败注入与 Wi-Fi↔蜂窝 20 轮连续切网 20/20 通过，0 崩溃） |
 | [M3-004](tasks/M3-004-ui-redesign.md) | in_progress | Slices 1–5 模块化拆分与后续体验优化已合入 `main`（PR #56/#57 隐私脱敏收紧、PR #58 `HomeTab` 极简双卡重构、PR #59 平板与多窗口自适应布局、PR #60 分应用代理与选择器、PR #62 HarmonyOS 原生弹簧动效；手机与平板真机已同步安装验证）；`1.2x` 大字号与 `urltest` 自动标签专项补测仍为 `NOT RUN` |
 | [M3-005](tasks/M3-005-adaptive-ui.md) | in_progress | 双端主界面、连接记录、运行日志和订阅表单已分批复核，补测剩余失败路径 |
-| [M3-006](tasks/M3-006-quality-audit.md) | in_progress | 入口可见性与通知同步已复测，继续核对存储异常路径，待补测异步输入及在线隔离场景 |
+| [M3-006](tasks/M3-006-quality-audit.md) | in_progress | 入口可见性与通知同步已复测，存储异常主机回归已完成，待补测异步输入及在线隔离场景 |
 
 ## 受影响的里程碑
 
