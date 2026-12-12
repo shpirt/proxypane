@@ -23,7 +23,7 @@ export class ConnectionsPresentation {
 export struct ConnectionsDestination {
   @Require @Prop widthBp: WidthBreakpoint;
   @Require @Prop connected: boolean;
-  @Require @Prop enabled: boolean;
+  @Require @Prop featureEnabled: boolean;
   @ObjectLink @Watch('closeMissingDetail') model: ConnectionsPresentation;
   @StorageLink('connectionStateFilter') private tab: ConnectionStateFilter = 'active';
   @State private showDetail: boolean = false;
@@ -168,8 +168,8 @@ export struct ConnectionsDestination {
       .width(44)
       .height(44)
       .justifyContent(FlexAlign.Center)
-      .enabled(this.connected && this.enabled)
-      .opacity(this.connected && this.enabled ? 1 : 0.45)
+      .enabled(this.connected && this.featureEnabled)
+      .opacity(this.connected && this.featureEnabled ? 1 : 0.45)
       .accessibilityText(this.model.searchOpen ? '关闭搜索' : '搜索连接')
       .onClick((): void => {
         this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
@@ -193,8 +193,8 @@ export struct ConnectionsDestination {
       .width(44)
       .height(44)
       .justifyContent(FlexAlign.Center)
-      .enabled(this.connected && this.enabled)
-      .opacity(this.connected && this.enabled ? 1 : 0.45)
+      .enabled(this.connected && this.featureEnabled)
+      .opacity(this.connected && this.featureEnabled ? 1 : 0.45)
       .accessibilityText(this.model.paused ? '恢复刷新' : '暂停刷新')
       .onClick((): void => {
         this.model.paused = !this.model.paused;
@@ -219,11 +219,11 @@ export struct ConnectionsDestination {
       .width(44)
       .height(44)
       .justifyContent(FlexAlign.Center)
-      .enabled(this.connected && this.enabled)
-      .opacity(this.connected && this.enabled ? 1 : 0.45)
+      .enabled(this.connected && this.featureEnabled)
+      .opacity(this.connected && this.featureEnabled ? 1 : 0.45)
       .accessibilityText('更多操作')
       .bindMenu(
-        this.connected && this.enabled ?
+        this.connected && this.featureEnabled ?
           this.buildConnectionsMoreMenu() : undefined
       )
     }
@@ -246,7 +246,7 @@ export struct ConnectionsDestination {
         ConnectionsPage({
           widthBp: this.widthBp,
           isConnected: this.connected,
-          connectionsEnabled: this.enabled,
+          connectionsEnabled: this.featureEnabled,
           connections: this.model.view.records,
           nowMs: this.model.view.nowMs,
           loading: this.model.view.loading,

@@ -192,7 +192,7 @@ struct Index {
   @State showThemeSheet: boolean = false;
   @State showNotifySheet: boolean = false;
   @State private connectionCounts: ConnectionCounts | undefined = undefined;
-  private readonly connections: ConnectionsPresentation = new ConnectionsPresentation();
+  @State private connections: ConnectionsPresentation = new ConnectionsPresentation();
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
   private manager: ProfileManager | undefined = undefined;
@@ -1103,7 +1103,7 @@ struct Index {
         ConnectionsDestination({
           widthBp: this.currentWidthBp(),
           connected: this.online(),
-          enabled: this.connectionsFeatureEnabled(),
+          featureEnabled: this.connectionsFeatureEnabled(),
           model: this.connections,
           controller: this.connectionsCtrl,
           currentSession: (): string => this.connectionSession(),
