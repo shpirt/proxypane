@@ -1,0 +1,129 @@
+import { common } from '@kit.AbilityKit';
+import {
+  describeUserError, NodeGroup, ProfileRoutingCapabilities, SessionPolicy, SessionPreferencesStore, UiNodesController,
+  UiSessionCoordinator
+} from '@proxypane/contract';
+import { analyzeProfileGroups, analyzeProfileRouting, checkProfile } from '@proxypane/vpn';
+import {
+  formatProfileRef, PickedJsonFile, ProfileMeta, ProfileStore, UiProfileController, UiProfileState
+} from '@proxypane/profile-store';
+import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
+import { createProfileManager, pickProfile } from './HarmonyProfileAccess';
+
+interface ProfileBindingPorts {
+  context: common.UIAbilityContext;
+  session: UiSessionCoordinator;
+  nodes: UiNodesController;
+  preferences: SessionPreferencesStore;
+  disposed: () => boolean;
+  confirmDelete: (name: string, active: boolean, onConfirm: () => void) => void;
+  onEdit: (id: string) => void;
+  onProfile: (state: UiProfileState) => void;
+  onOfflineRevision: (ref: string) => void;
+  notify: (message: string) => void;
+  onShow: (kind: string, message: string) => void;
+}
+
+// One profile store per entry. Running revisions may outlive the selected revision.
+export class ProfileBinding {
+  readonly controller: UiProfileController;
+  private readonly store: ProfileStore;
+  private readonly ports: ProfileBindingPorts;
+  private readonly routing = new Map<string, ProfileRoutingCapabilities>();
+
+  constructor(ports: ProfileBindingPorts) {
+    this.ports = ports;
+    this.store = openProfileStore(ports.context);
+    const manager = createProfileManager(this.store, ports.context.filesDir, (): UiSessionCoordinator => ports.session);
+    this.controller = new UiProfileController({
+      manager: manager,
+      describeError: (code: string): string => describeUserError(code),
+      isVpnActive: (): boolean => ports.session.isVpnSessionActive(),
+      getRunningProfileId: (): string => ports.session.getRunningProfileId(),
+      disconnectVpn: (): Promise<boolean> => ports.session.disconnectVpn(),
+      confirmDelete: ports.confirmDelete,
+      pickJsonFile: (): Promise<PickedJsonFile | undefined> => pickProfile(ports.context),
+      onNeedsUrlFix: (id: string): void => {
+        if (!ports.disposed()) ports.onEdit(id);
+      },
+      onStateChange: (state: UiProfileState): void => {
+        if (!ports.disposed()) ports.onProfile(state);
+      },
+      onSelectedLoaded: async (meta: ProfileMeta | undefined, current: () => boolean): Promise<void> => {
+        if (ports.disposed()) return;
+        await this.projectSelectedProfile(meta, current);
+        if (!ports.disposed() && current()) {
+          this.controller.pruneRevisionCache(this.routing, ports.session.getRunningProfileRef());
+        }
+      },
+      onProfileSelectedByUser: (meta: ProfileMeta): void => {
+        if (!ports.disposed() && ports.session.isSessionConnected() && meta.id !== ports.session.getRunningProfileId()) {
+          ports.session.runReloadSelectedProfile();
+        }
+      },
+      onProfileContentChanged: (meta: ProfileMeta): void => {
+        if (!ports.disposed() && ports.session.isSessionConnected() &&
+          meta.id === ports.session.getRunningProfileId() && meta.id === this.controller.snapshot().selectedProfileId) {
+          ports.session.runReloadSelectedProfile();
+        }
+      },
+      onProfileDeleted: (id: string): void => {
+        ports.preferences.removeProfile(id).catch(() => { ports.notify('无法清除已删除配置的节点偏好'); });
+      },
+      onShow: ports.onShow,
+      onToast: ports.notify
+    });
+  }
+
+  selectedRef(): string {
+    const meta = this.controller.snapshot().selectedMeta;
+    return meta?.current ? formatProfileRef(meta.id, meta.current.rev) : '';
+  }
+
+  capabilities(ref: string): ProfileRoutingCapabilities | undefined {
+    return this.routing.get(ref);
+  }
+
+  async validate(policy: SessionPolicy): Promise<string> {
+    const ref = this.selectedRef();
+    if (!ref) return '';
+    try {
+      const checked = checkProfile(await this.store.readBody(ref), policy);
+      return checked.ok ? '' : checked.code;
+    } catch (_error) {
+      return 'store_error';
+    }
+  }
+
+  private async projectSelectedProfile(meta: ProfileMeta | undefined, current: () => boolean): Promise<void> {
+    const ports = this.ports;
+    if (meta?.current) {
+      const ref = formatProfileRef(meta.id, meta.current.rev);
+      let caps: ProfileRoutingCapabilities;
+      let groups: NodeGroup[];
+      try {
+        const body = await this.store.readBody(ref);
+        if (ports.disposed() || !current()) return;
+        caps = analyzeProfileRouting(body);
+        groups = analyzeProfileGroups(body);
+      } catch (_error) {
+        if (ports.disposed() || !current()) return;
+        ports.onShow('profile', 'Profile projection failed');
+        this.clearProjection(meta.id);
+        return;
+      }
+      this.routing.set(ref, caps);
+      ports.session.setSelectedProfile(meta.id, caps);
+      ports.onOfflineRevision(ref);
+      ports.nodes.projectOfflineGroups(groups, caps, ports.preferences.nodeSelectionsFor(meta.id));
+    } else {
+      this.clearProjection(meta?.id ?? '');
+    }
+  }
+
+  private clearProjection(id: string): void {
+    this.ports.session.setSelectedProfile(id, undefined);
+    this.ports.onOfflineRevision('');
+    this.ports.nodes.clearOfflineGroups();
+  }
+}

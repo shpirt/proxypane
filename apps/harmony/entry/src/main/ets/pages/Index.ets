@@ -7,18 +7,13 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import {
   AppProxyMode, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionStatus,
-  CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, describeUserError, DEFAULT_NODE_PROBE_URL,
-  DnsStrategy, formatAppProxySummary, isControlEnabled, LogPage, ProfileRoutingCapabilities, ProcessEventKind,
+  CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, DEFAULT_NODE_PROBE_URL, DnsStrategy,
+  formatAppProxySummary, isControlEnabled, LogPage, ProfileRoutingCapabilities, ProcessEventKind,
   ProcessGroup, projectVpnNotification, RoutingMode, SessionPolicy, SessionPreferencesStore, ThemeMode,
   UiNodesController, UiNodesState, UiAppProxyEditor, UiConnectionsController, UiConnectionsState,
   UiSessionCoordinator, UiSessionState, VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from '@proxypane/contract';
-import { analyzeProfileGroups, analyzeProfileRouting, checkProfile } from '@proxypane/vpn';
-import {
-  formatProfileRef, PickedJsonFile, ProfileManager, ProfileMeta, ProfileStore, UiProfileController,
-  UiProfileState
-} from '@proxypane/profile-store';
-import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
+import { UiProfileController, UiProfileState } from '@proxypane/profile-store';
 import { EntryLifecycle } from '../control/EntryLifecycle';
 import { DiagnosticExporter } from '../control/DiagnosticExport';
 import { appendLifecycleLog, clearLifecycleLog, readLifecycleLog } from '../control/LifecycleLog';
@@ -42,8 +37,10 @@ import { AppProxyPage } from '../components/AppProxyPage';
 import { AppCatalogPickerPage } from '../components/AppCatalogPickerPage';
 import { ManualBundleSheet } from '../components/ManualBundleSheet';
 import { ConnectionsDestination, ConnectionsPresentation } from '../components/ConnectionsDestination';
-import { createControlClient, loadCoreDescriptor, nodeCommands, sessionCommands } from '../control/HarmonyControlAdapters';
-import { createProfileManager, pickProfile } from '../control/HarmonyProfileAccess';
+import {
+  createControlClient, loadCoreDescriptor, nodeCommands, sessionCommands
+} from '../control/HarmonyControlAdapters';
+import { ProfileBinding } from '../control/ProfileBinding';
 
 const STATUS_TAG = 'PPStatus';
 const CONNECT_DEADLINE_MS = 10000;
@@ -83,17 +80,17 @@ struct Index {
   @State private connectionCounts: ConnectionCounts | undefined = undefined;
   @State private connections: ConnectionsPresentation = new ConnectionsPresentation();
   private context: common.UIAbilityContext | undefined = undefined;
-  private store: ProfileStore | undefined = undefined;
-  private manager: ProfileManager | undefined = undefined;
+  private profiles: ProfileBinding | undefined = undefined;
   private self: SelfInfo | undefined = undefined;
   private prefs: SessionPreferencesStore | undefined = undefined;
   private notifications: VpnNotificationController | undefined = undefined;
   private authObserver: VpnAuthObserver | undefined = undefined;
   private sessionCtrl: UiSessionCoordinator | undefined = undefined;
   private nodesCtrl: UiNodesController | undefined = undefined;
-  private readonly profileRoutingCache: Map<string, ProfileRoutingCapabilities> =
-    new Map<string, ProfileRoutingCapabilities>();
-  private profileCtrl: UiProfileController | undefined = undefined;
+  private get profileCtrl(): UiProfileController | undefined {
+    return this.profiles?.controller;
+  }
+
   private readonly client: ControlSessionClient = createControlClient(
     (): UiSessionCoordinator | undefined => this.lifecycle.disposed ? undefined : this.sessionCtrl,
     (): void => {
@@ -166,8 +163,7 @@ struct Index {
       client: sessionCommands(this.client),
       getEndpoint: (): string => this.endpoint(),
       getRevision: (): string => this.self?.revision ?? '',
-      getSelectedProfileRef: (): string => this.catalog.selected !== undefined && this.catalog.selected.current !== null ?
-        formatProfileRef(this.catalog.selected.id, this.catalog.selected.current.rev) : '',
+      getSelectedProfileRef: (): string => this.profiles?.selectedRef() ?? '',
       startVpnExtension: async (attempt: number): Promise<void> => {
         const self = this.self;
         if (self === undefined) {
@@ -177,19 +173,8 @@ struct Index {
         this.authObserver?.arm(attempt);
         await vpnExtension.startVpnExtensionAbility(want);
       },
-      validateProfilePolicy: async (policy: SessionPolicy): Promise<string> => {
-        const meta = this.catalog.selected;
-        if (meta !== undefined && meta.current !== null && this.store !== undefined) {
-          try {
-            const body = await this.store.readBody(formatProfileRef(meta.id, meta.current.rev));
-            const checked = checkProfile(body, policy);
-            return checked.ok ? '' : checked.code;
-          } catch (_error) {
-            return 'store_error';
-          }
-        }
-        return '';
-      },
+      validateProfilePolicy: async (policy: SessionPolicy): Promise<string> =>
+        this.profiles ? this.profiles.validate(policy) : 'store_error',
       persistPolicy: async (policy: SessionPolicy): Promise<boolean> => {
         return this.prefs !== undefined ? await this.prefs.updatePolicy(policy) : false;
       },
@@ -231,7 +216,7 @@ struct Index {
       },
       onRequestGlobalExitSheet: (): void => { this.showGlobalExitSheet = true; },
       resolveProfileRouting: (_profileId: string, profileRef: string): ProfileRoutingCapabilities | undefined =>
-        this.profileRoutingCache.get(profileRef),
+        this.profiles?.capabilities(profileRef),
       isProfileOperationBusy: (): boolean => this.catalog.busy,
       connectDeadlineMs: CONNECT_DEADLINE_MS,
       reconnectSettleMs: 400,
@@ -262,59 +247,30 @@ struct Index {
       onLog: (msg: string): void => { hilog.info(0x0000, STATUS_TAG, '%{public}s', msg); }
     });
 
-    const manager = this.manager;
-    if (manager !== undefined) {
-      this.profileCtrl = new UiProfileController({
-        manager: manager,
-        describeError: (code: string): string => describeUserError(code),
-        isVpnActive: (): boolean => this.isVpnSessionActive(),
-        getRunningProfileId: (): string => this.session.runningProfileId,
-        disconnectVpn: async (): Promise<boolean> => {
-          return this.sessionCtrl !== undefined ? await this.sessionCtrl.disconnectVpn() : false;
-        },
-        confirmDelete: (targetName: string, active: boolean, onConfirm: () => void): void => {
-          this.getUIContext().showAlertDialog({
-            title: `删除「${targetName}」？`,
-            message: active ?
-              '删除配置将先断开当前 VPN 连接，且不可撤销。' :
-              '删除后该配置及历史备份将从本机移除，且不可撤销。',
-            primaryButton: { value: '取消', action: (): void => {} },
-            secondaryButton: {
-              value: active ? '断开并删除' : '删除',
-              fontColor: ThemeColors.statusError,
-              action: onConfirm
-            }
-          });
-        },
-        pickJsonFile: (): Promise<PickedJsonFile | undefined> => pickProfile(this.context),
-        onNeedsUrlFix: (id: string): void => {
-          if (!this.lifecycle.disposed) this.forms.open('edit', id);
-        },
-        onStateChange: (state: UiProfileState): void => { this.syncProfileState(state); },
-        onSelectedLoaded: async (meta: ProfileMeta | undefined): Promise<void> => {
-          if (this.lifecycle.disposed) return;
-          await this.projectSelectedProfile(meta);
-          this.profileCtrl?.pruneRevisionCache(this.profileRoutingCache, this.sessionCtrl?.getRunningProfileRef() ?? '');
-        },
-        onProfileSelectedByUser: (meta: ProfileMeta): void => {
-          if (this.sessionCtrl?.isSessionConnected() && meta.id !== this.session.runningProfileId) {
-            this.sessionCtrl.runReloadSelectedProfile();
+    if (!this.context || !this.prefs) throw new Error('profile_dependencies_unavailable');
+    this.profiles = new ProfileBinding({
+      context: this.context, session: this.sessionCtrl, nodes: this.nodesCtrl, preferences: this.prefs,
+      disposed: (): boolean => this.lifecycle.disposed,
+      confirmDelete: (targetName: string, active: boolean, onConfirm: () => void): void => {
+        this.getUIContext().showAlertDialog({
+          title: `删除「${targetName}」？`,
+          message: active ?
+            '删除配置将先断开当前 VPN 连接，且不可撤销。' :
+            '删除后该配置及历史备份将从本机移除，且不可撤销。',
+          primaryButton: { value: '取消', action: (): void => {} },
+          secondaryButton: {
+            value: active ? '断开并删除' : '删除',
+            fontColor: ThemeColors.statusError,
+            action: onConfirm
           }
-        },
-        onProfileContentChanged: (meta: ProfileMeta): void => {
-          if (this.sessionCtrl?.isSessionConnected() &&
-            meta.id === this.session.runningProfileId &&
-            meta.id === this.catalog.selectedProfileId) {
-            this.sessionCtrl.runReloadSelectedProfile();
-          }
-        },
-        onProfileDeleted: (id: string): void => {
-          this.prefs?.removeProfile(id).catch(() => {});
-        },
-        onShow: (kind: string, text: string): void => { this.show(kind, text); },
-        onToast: (msg: string): void => { this.showToast(msg); }
-      });
-    }
+        });
+      },
+      onProfile: (state: UiProfileState): void => { this.syncProfileState(state); },
+      onEdit: (id: string): void => { this.forms.open('edit', id); },
+      onOfflineRevision: (ref: string): void => { this.nodes.offlineRef = ref; },
+      notify: (message: string): void => { this.showToast(message); },
+      onShow: (kind: string, text: string): void => { this.show(kind, text); }
+    });
   }
 
   aboutToAppear(): void {
@@ -323,9 +279,6 @@ struct Index {
       this.context.eventHub.on('pp:foreground', this.lifecycle.onAbilityForeground);
       this.context.eventHub.on('pp:background', this.lifecycle.hide);
       this.self = selfInfo();
-      this.store = openProfileStore(this.context);
-      this.manager = createProfileManager(this.store, this.context.filesDir,
-        (): UiSessionCoordinator | undefined => this.sessionCtrl);
       this.prefs = new SessionPreferencesStore(new HarmonyPreferencesStorage(this.context), (): void => {
         if (this.lifecycle.foreground) this.showToast('设置保存失败，重启应用后可能丢失');
       }, (): void => {
@@ -376,10 +329,6 @@ struct Index {
     hilog.debug(0x0000, STATUS_TAG, 'Controller event %{public}s', kind);
   }
 
-  private isVpnSessionActive(): boolean {
-    return this.sessionCtrl !== undefined ? this.sessionCtrl.isVpnSessionActive() : false;
-  }
-
   private async loadInitialState(): Promise<void> {
     if (this.prefs !== undefined) {
       const loaded = await this.prefs.load();
@@ -396,33 +345,6 @@ struct Index {
       }
     }
     await this.profileCtrl?.refresh();
-  }
-
-  private async projectSelectedProfile(meta: ProfileMeta | undefined): Promise<void> {
-    if (meta !== undefined && meta.current !== null && this.store !== undefined) {
-      try {
-        const ref = formatProfileRef(meta.id, meta.current.rev);
-        const body = await this.store.readBody(ref);
-        if (this.lifecycle.disposed) return;
-        const caps = analyzeProfileRouting(body);
-        this.profileRoutingCache.set(ref, caps);
-        this.sessionCtrl?.setSelectedProfile(meta.id, caps);
-        const parsedGroups = analyzeProfileGroups(body);
-        const savedSel: Record<string, string> =
-          this.prefs !== undefined ? this.prefs.nodeSelectionsFor(meta.id) : {};
-        this.nodes.offlineRef = ref;
-        this.nodesCtrl?.projectOfflineGroups(parsedGroups, caps, savedSel);
-      } catch (_readError) {
-        if (this.lifecycle.disposed) return;
-        this.sessionCtrl?.setSelectedProfile(meta.id, undefined);
-        this.nodes.offlineRef = '';
-        this.nodesCtrl?.clearOfflineGroups();
-      }
-      return;
-    }
-    this.sessionCtrl?.setSelectedProfile(meta?.id ?? '', undefined);
-    this.nodes.offlineRef = '';
-    this.nodesCtrl?.clearOfflineGroups();
   }
 
   private endpoint(): string {
