@@ -203,6 +203,31 @@ async function main() {
     assert.ok(h.controller.snapshot().addSheetError);
   }
 
+  // A server name is a one-time suggestion. Never derive it from URL paths or rename on refresh.
+  {
+    let requests = 0;
+    let disposition = "attachment; filename=backup.json; FILENAME*=UTF-8'zh'%E6%97%A5%E5%B8%B8+HK.json";
+    const h = setup({ fetch: async () => {
+      requests++;
+      return { statusCode: 200, location: '', body: Buffer.from('{}'), contentDisposition: disposition };
+    } });
+    h.controller.submitAddSubscription(' ', 'https://sub.example/private?key=secret', () => {});
+    await waitIdle(h.controller);
+    assert.equal(requests, 1);
+    const saved = h.controller.snapshot().profiles[0];
+    assert.equal(saved.name, '日常+HK');
+    assert.equal(saved.host, 'sub.example');
+    disposition = 'attachment; filename="New Name.json"';
+    h.controller.refreshAll();
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().profiles[0].name, saved.name);
+    h.controller.submitAddSubscription(' Manual ', 'https://another.example/url', () => {});
+    await waitIdle(h.controller);
+    assert.ok(h.controller.snapshot().profiles.some(p => p.name === 'Manual'));
+    assert.equal(requests, 3);
+    assert.doesNotMatch(JSON.stringify([h.shows, h.toasts, h.controller.snapshot()]), /private|secret|attachment;/);
+  }
+
   // 2. Import local JSON, then addSubscription while VPN active succeeds directly without disconnecting or hijacking selectedProfileId
   {
     const h = setup();

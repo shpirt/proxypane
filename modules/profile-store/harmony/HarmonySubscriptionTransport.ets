@@ -21,6 +21,9 @@ function extractHeader(header: Object | null | undefined, targetName: string): s
         return value;
       }
       if (Array.isArray(value) && value.length > 0 && typeof value[0] === 'string') {
+        if (targetName === 'content-disposition' && value.length !== 1) {
+          return '';
+        }
         return value[0] as string;
       }
     }
@@ -55,7 +58,8 @@ export class HarmonySubscriptionTransport implements HttpTransport {
         statusCode: response.responseCode,
         location: extractHeader(response.header, 'location'),
         body: body,
-        userInfoHeader: extractUserInfoHeader(response.header)
+        userInfoHeader: extractUserInfoHeader(response.header),
+        contentDisposition: extractHeader(response.header, 'content-disposition')
       };
     } catch (error) {
       const code = (error as BusinessError)?.code;

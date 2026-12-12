@@ -260,7 +260,7 @@ export class UiProfileController {
     }
     onAccepted?.();
     this.runProfile(async (): Promise<void> => {
-      const finalName = suggestProfileName(rawName, trimmedUrl);
+      const finalName = rawName.trim() ? suggestProfileName(rawName, trimmedUrl) : '';
       try {
         const selectAfter = await this.shouldSelectAfterImport();
         const outcome = await this.ports.manager.addSubscription(finalName, trimmedUrl, selectAfter);
