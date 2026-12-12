@@ -9,6 +9,11 @@ import {
 
 const RECENT_ATTEMPTS = 3;
 
+interface ProcessRow {
+  group: ProcessGroup;
+  index: number;
+}
+
 function revealContent(): TransitionEffect {
   return TransitionEffect.asymmetric(
     TransitionEffect.opacity(0).animation(ThemeMotion.fadeFast()), TransitionEffect.IDENTITY);
@@ -108,46 +113,47 @@ export struct ProcessLogPanel {
     Divider().color(ThemeColors.divider).strokeWidth('1px')
   }
 
+  // Pass one object literal so the persistent app/service row follows refreshed groups.
   @Builder
-  private groupRow(group: ProcessGroup, index: number) {
+  private groupRow(row: ProcessRow) {
     Column() {
-      if (group.key.length > 0 && (index === 0 ||
-        dateLabel(group.events[0]) !== dateLabel(this.groups[index - 1].events[0]))) {
-        Text(dateLabel(group.events[0]))
+      if (row.group.key.length > 0 && (row.index === 0 ||
+        dateLabel(row.group.events[0]) !== dateLabel(this.groups[row.index - 1].events[0]))) {
+        Text(dateLabel(row.group.events[0]))
           .fontSize(ThemeFont.caption)
           .fontColor(ThemeColors.textMuted)
           .width('100%')
           .padding({ top: 4, bottom: 8 })
         this.separator()
-      } else if (group.key.length > 0 && index !== RECENT_ATTEMPTS) {
+      } else if (row.group.key.length > 0 && row.index !== RECENT_ATTEMPTS) {
         this.separator()
       }
       Row({ space: 7 }) {
-        Circle().width(6).height(6).fill(this.indicator(this.outcome(group)))
-        Text(this.outcome(group))
+        Circle().width(6).height(6).fill(this.indicator(this.outcome(row.group)))
+        Text(this.outcome(row.group))
           .fontSize(ThemeFont.body)
           .fontWeight(FontWeight.Medium)
           .fontColor(ThemeColors.textPrimary)
           .layoutWeight(1)
-        Text(group.range).fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
+        Text(row.group.range).fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
         SymbolGlyph($r('sys.symbol.chevron_down'))
           .fontSize(14)
           .fontColor([ThemeColors.textMuted])
-          .rotate({ angle: this.expanded.includes(group.key) ? 180 : 0 })
+          .rotate({ angle: this.expanded.includes(row.group.key) ? 180 : 0 })
           .animation(ThemeMotion.colorFast())
       }
-      .id('process-group-' + index)
+      .id('process-group-' + row.index)
       .width('100%')
       .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
       .accessibilityGroup(true)
-      .accessibilityDescription(this.expanded.includes(group.key) ? '收起' : '展开')
-      .onClick((): void => { this.toggleGroup(group.key); })
+      .accessibilityDescription(this.expanded.includes(row.group.key) ? '收起' : '展开')
+      .onClick((): void => { this.toggleGroup(row.group.key); })
 
-      if (this.expanded.includes(group.key)) {
+      if (this.expanded.includes(row.group.key)) {
         Column({ space: 12 }) {
-          ForEach(group.events, (event: ProcessEvent, i: number) => {
-            if ((group.key === '' && i === 0) ||
-              (i > 0 && dateLabel(event) !== dateLabel(group.events[i - 1]))) {
+          ForEach(row.group.events, (event: ProcessEvent, i: number) => {
+            if ((row.group.key === '' && i === 0) ||
+              (i > 0 && dateLabel(event) !== dateLabel(row.group.events[i - 1]))) {
               Text(dateLabel(event))
                 .fontColor(ThemeColors.textMuted)
                 .fontSize(ThemeFont.caption)
@@ -310,7 +316,7 @@ export struct ProcessLogPanel {
             Column() {
               ForEach(this.groups.slice(0, RECENT_ATTEMPTS), (group: ProcessGroup, index: number) => {
                 if (group.key) {
-                  this.groupRow(group, index)
+                  this.groupRow({ group: group, index: index })
                 }
               })
               if (this.attemptCount() > RECENT_ATTEMPTS) {
@@ -321,7 +327,7 @@ export struct ProcessLogPanel {
                   this.separator()
                   Column() {
                     ForEach(this.groups.slice(RECENT_ATTEMPTS, this.attemptCount()), (group: ProcessGroup, i: number) => {
-                      this.groupRow(group, i + RECENT_ATTEMPTS)
+                      this.groupRow({ group: group, index: i + RECENT_ATTEMPTS })
                     })
                   }
                   .width('100%')
@@ -332,7 +338,7 @@ export struct ProcessLogPanel {
                 if (this.attemptCount() > 0) {
                   this.separator()
                 }
-                this.groupRow(this.groups[this.attemptCount()], this.attemptCount())
+                this.groupRow({ group: this.groups[this.attemptCount()], index: this.attemptCount() })
               }
             }
             .id('lifecycle-logs-text')
