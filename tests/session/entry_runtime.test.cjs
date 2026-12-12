@@ -1,0 +1,113 @@
+// Exercise the entry's real lifecycle and controllers with delayed platform operations.
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { test } = require('node:test');
+const path = require('node:path');
+const { fake, load, output } = require('./resolve.cjs');
+const control = path.join(output, 'apps/harmony/entry/src/main/ets/control');
+const { unavailableCoreDescriptor } = require('@proxypane/contract');
+fake('./EntryLifecycle', require(path.join(control, 'EntryLifecycle.js')));
+fake('./LogSession', require(path.join(control, 'LogSession.js')));
+fake('@kit.ArkTS', { util: { generateRandomUUID: () => 'run' } });
+fake('@kit.NetworkKit', { vpnExtension: {} });
+fake('@kit.PerformanceAnalysisKit', { hilog: { debug() {}, error() {}, warn() {} } });
+fake('./ControlRevision', { selfInfo: () => ({ revision: 'test', bundleName: 'test' }) });
+fake('./LifecycleLog', { readLifecycleLog: () => [] });
+fake('../notification/HarmonyNotificationPort', { HarmonyNotificationPort: class {} });
+
+const clients = [];
+fake('./HarmonyControlAdapters', {
+  loadCoreDescriptor: () => unavailableCoreDescriptor('test'),
+  createControlClient(coordinator) {
+    const client = {
+      coordinator, attaches: 0, closes: 0, subscriptions: 0,
+      isConnected: () => false,
+      attach() {
+        this.attaches++;
+        return new Promise(resolve => { this.finish = resolve; });
+      },
+      async subscribe() { this.subscriptions++; },
+      async close() { this.closes++; }
+    };
+    clients.push(client);
+    return client;
+  },
+  sessionCommands: client => client,
+  nodeCommands: () => ({})
+});
+fake('./HarmonyPreferencesStorage', {
+  HarmonyPreferencesStorage: class {
+    constructor(context) { this.context = context; }
+    read() { return new Promise(resolve => { this.context.finishRead = resolve; }); }
+  }
+});
+fake('./ProfileBinding', {
+  ProfileBinding: class {
+    constructor({ context }) {
+      if (context.failStore) throw new Error('store');
+      this.controller = { refresh: async () => { context.refreshes++; } };
+    }
+  }
+});
+const { EntryRuntime } = load('EntryRuntime');
+
+function createEntry(context) {
+  const updates = [];
+  const runtime = new EntryRuntime({
+    currentTab: () => 0, paused: () => false,
+    notify: message => updates.push(message),
+    onSession: () => updates.push('session'),
+    onPreferences: () => updates.push('preferences')
+  });
+  const client = clients.at(-1);
+  runtime.start(context);
+  return { runtime, client, updates };
+}
+
+test('a failed setup releases listeners and closes the client only once', () => {
+  const context = { eventHub: new EventEmitter(), failStore: true };
+  const { runtime, client, updates } = createEntry(context);
+  assert.equal(updates.length, 1);
+  assert.equal(runtime.lifecycle.disposed, true);
+  assert.deepEqual(context.eventHub.eventNames(), []);
+  runtime.dispose();
+  runtime.start(context);
+  assert.equal(client.attaches, 0);
+  assert.equal(client.closes, 1);
+});
+
+test('a late attach and preference read cannot take ownership from the next entry', async () => {
+  const eventHub = new EventEmitter();
+  const context = { eventHub, refreshes: 0 };
+  const first = createEntry(context);
+  first.runtime.start(context);
+  assert.equal(first.client.attaches, 1);
+  const oldRead = context.finishRead;
+  const [foreground] = eventHub.listeners('pp:foreground');
+  assert.equal(first.client.coordinator(), first.runtime.sessionCtrl);
+  first.runtime.dispose();
+  first.runtime.dispose();
+  const before = first.updates.slice();
+  const next = createEntry(context);
+  assert.equal(eventHub.listenerCount('pp:foreground'), 1);
+  assert.equal(eventHub.listenerCount('pp:background'), 1);
+  foreground();
+  first.client.finish({ phase: 'session' });
+  oldRead();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(first.client.coordinator(), undefined);
+  assert.equal(first.client.subscriptions, 0);
+  assert.equal(first.client.closes, 1);
+  assert.deepEqual(first.updates, before);
+  assert.equal(first.runtime.appProxyEditor, undefined);
+  assert.equal(context.refreshes, 0);
+  context.finishRead();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(context.refreshes, 1);
+  assert.ok(next.runtime.appProxyEditor);
+  assert.equal(next.client.closes, 0);
+  next.runtime.dispose();
+  next.client.finish(undefined);
+  assert.deepEqual(eventHub.eventNames(), []);
+  assert.equal(next.client.closes, 1);
+});

@@ -1,8 +1,11 @@
+import { ProfileCatalog } from '../control/ProfileCatalog';
+import { HomeTraffic, SessionPresentation } from '../control/SessionPresentation';
 import { SegmentedControl } from './SegmentedControl';
 import { ProfileEmptyState } from './ProfileEmptyState';
 import { NavigationRow } from './NavigationRow';
 import {
-  AppProxyMode, ConnectionStatus, formatAppProxyBento, formatServiceStateLabel, RoutingMode, ServiceSnapshot
+  AppProxyView, ConnectionCounts, CoreDescriptor, formatAppProxyBento, formatServiceStateLabel, isControlEnabled,
+  RoutingMode, UiSessionCoordinator
 } from '@proxypane/contract';
 import { ProfileMeta } from '@proxypane/profile-store';
 import {
@@ -146,47 +149,16 @@ export struct HomeTab {
   @State private powerHovered: boolean = false;
   @State private powerPressed: boolean = false;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop profiles: ProfileMeta[] = [];
-  @Prop selectedProfile: ProfileMeta | undefined = undefined;
-  @Prop runningProfile: ProfileMeta | undefined = undefined;
-  @Prop effectiveStatus: ConnectionStatus = 'disconnected';
-  @Prop snapshotView: ServiceSnapshot | undefined = undefined;
-  @Prop coreLinked: boolean = false;
-  @Prop routingModesEnabled: boolean = true;
-  @Prop connectBusy: boolean = false;
-  @Prop stopBusy: boolean = false;
-  @Prop switchingPolicy: boolean = false;
-  @Prop serviceEndedAbnormal: boolean = false;
-  @Prop homeErrorKind: string = '';
-  @Prop userErrorText: string = '';
-  @Prop profileErrorText: string = '';
-  @Prop uptimeText: string = '00:00:00';
-  @Prop trafficAvailable: boolean = false;
-  @Prop rxRateText: string = '—';
-  @Prop rxTotalText: string = '—';
-  @Prop txRateText: string = '—';
-  @Prop txTotalText: string = '—';
-  @Prop routingMode: RoutingMode = 'rule';
-  @Prop globalSupported: boolean = false;
-  @Prop directSupported: boolean = true;
-  @Prop globalOutbound: string = '';
-  @Prop globalCandidatesCount: number = 0;
+  @ObjectLink session: SessionPresentation;
+  @ObjectLink traffic: HomeTraffic;
+  @ObjectLink catalog: ProfileCatalog;
+  @Require @Prop core: CoreDescriptor;
+  @Require @Prop appProxy: AppProxyView;
+  @Prop counts: ConnectionCounts | undefined = undefined;
   @Prop policyGroupsCount: number = 0;
   @Prop globalExitDelay: string = '';
-  @Prop canStart: boolean = false;
-  @Prop canCancel: boolean = false;
-  @Prop canStop: boolean = false;
-  @Prop connectionsEnabled: boolean = false;
-  @Prop activeConnectionsCount: number = 0;
-  @Prop closedConnectionsCount: number = 0;
-  @Prop appProxyMode: AppProxyMode = 'profile';
-  @Prop appProxyBundlesCount: number = 0;
-  @Prop appProxyBusy: boolean = false;
-  @Prop appProxyReconnecting: boolean = false;
+  controller: UiSessionCoordinator | undefined = undefined;
 
-  onConnect: () => void = (): void => {};
-  onDisconnect: () => void = (): void => {};
-  onReconnectSelected: () => void = (): void => {};
   onOpenLogs: () => void = (): void => {};
   onOpenNodes: () => void = (): void => {};
   onOpenProfiles: () => void = (): void => {};
@@ -199,75 +171,77 @@ export struct HomeTab {
   onOpenAppProxy: () => void = (): void => {};
 
   private isSessionConnected(): boolean {
-    return this.effectiveStatus === 'connected' &&
-      this.snapshotView?.phase === 'session' &&
-      this.snapshotView?.session.state === 'Connected';
+    return this.session.displayStatus === 'connected' &&
+      this.session.snapshotView?.phase === 'session' &&
+      this.session.snapshotView?.session.state === 'Connected';
   }
 
   private isSessionActive(): boolean {
-    return this.effectiveStatus === 'connected' ||
-      this.effectiveStatus === 'connecting' ||
-      this.effectiveStatus === 'syncing';
+    return this.session.displayStatus === 'connected' ||
+      this.session.displayStatus === 'connecting' ||
+      this.session.displayStatus === 'syncing';
   }
 
   private isTransitionBusy(): boolean {
-    return this.connectBusy ||
-      this.stopBusy ||
-      this.switchingPolicy ||
-      this.effectiveStatus === 'connecting' ||
-      this.effectiveStatus === 'syncing' ||
-      this.snapshotView?.session.state === 'Starting' ||
-      this.snapshotView?.session.state === 'Stopping';
+    return this.session.connectBusy ||
+      this.session.stopBusy ||
+      this.session.switchingPolicy ||
+      this.session.displayStatus === 'connecting' ||
+      this.session.displayStatus === 'syncing' ||
+      this.session.snapshotView?.session.state === 'Starting' ||
+      this.session.snapshotView?.session.state === 'Stopping';
   }
 
   private hasObservableSession(): boolean {
     return this.isSessionConnected() ||
-      this.stopBusy ||
-      this.canCancel ||
-      this.canStop ||
-      this.effectiveStatus === 'syncing' ||
-      this.effectiveStatus === 'connecting';
+      this.session.stopBusy ||
+      this.session.canCancel ||
+      this.session.canStop ||
+      this.session.displayStatus === 'syncing' ||
+      this.session.displayStatus === 'connecting';
   }
 
   private hasBodyError(): boolean {
-    return this.selectedProfile === undefined ||
-      this.selectedProfile.current === null ||
-      this.selectedProfile.status === 'unreadable';
+    return this.catalog.selected === undefined ||
+      this.catalog.selected.current === null ||
+      this.catalog.selected.status === 'unreadable';
   }
 
   private hasUrlWarning(): boolean {
-    return this.selectedProfile?.status === 'url_unreadable';
+    return this.catalog.selected?.status === 'url_unreadable';
   }
 
   private displayProfile(): ProfileMeta | undefined {
-    if (this.isSessionActive() && this.runningProfile !== undefined) {
-      return this.runningProfile;
+    if (this.isSessionActive()) {
+      const running = this.catalog.find(this.session.runningProfileId);
+      if (running) return running;
     }
-    return this.selectedProfile ?? this.profiles[0];
+    return this.catalog.selected ?? this.catalog.profiles[0];
   }
 
   private hasProfileMismatch(): boolean {
+    const running = this.catalog.find(this.session.runningProfileId);
     return this.isSessionActive() &&
-      this.selectedProfile !== undefined &&
-      this.runningProfile !== undefined &&
-      this.selectedProfile.id !== this.runningProfile.id;
+      this.catalog.selected !== undefined &&
+      running !== undefined &&
+      this.catalog.selected.id !== running.id;
   }
 
   private dotColor(): Resource {
     if (this.isSessionConnected()) {
       return ThemeColors.statusOk;
     }
-    if (this.stopBusy || this.canCancel || this.effectiveStatus === 'syncing') {
+    if (this.session.stopBusy || this.session.canCancel || this.session.displayStatus === 'syncing') {
       return ThemeColors.accentText;
     }
-    if (this.canStop && !this.canStart) {
+    if (this.session.canStop && !this.session.canStart) {
       return ThemeColors.statusWarn;
     }
     if (this.hasBodyError()) {
       return ThemeColors.statusError;
     }
-    if ((this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal) ||
-      this.homeErrorKind === 'auth_denied' || this.homeErrorKind === 'vpn_conflict' || this.hasUrlWarning()) {
+    if ((this.session.displayStatus === 'service_ended' && this.session.serviceEndedAbnormal) ||
+      this.session.homeErrorKind === 'auth_denied' || this.session.homeErrorKind === 'vpn_conflict' || this.hasUrlWarning()) {
       return ThemeColors.statusWarn;
     }
     return ThemeColors.textMuted;
@@ -277,62 +251,62 @@ export struct HomeTab {
     if (this.isSessionConnected()) {
       return '已连接';
     }
-    if (this.stopBusy) {
+    if (this.session.stopBusy) {
       return '正在断开…';
     }
-    if (this.canCancel) {
+    if (this.session.canCancel) {
       return '正在连接…';
     }
-    if (this.effectiveStatus === 'syncing') {
+    if (this.session.displayStatus === 'syncing') {
       return '正在恢复状态…';
     }
-    if (this.canStop && !this.canStart) {
-      return formatServiceStateLabel(this.effectiveStatus, this.snapshotView);
+    if (this.session.canStop && !this.session.canStart) {
+      return formatServiceStateLabel(this.session.displayStatus, this.session.snapshotView);
     }
     if (this.hasBodyError()) {
       return '当前配置无法使用';
     }
-    if (this.homeErrorKind === 'auth_denied') {
+    if (this.session.homeErrorKind === 'auth_denied') {
       return '未开启 VPN 权限';
     }
-    if (this.homeErrorKind === 'vpn_conflict') {
+    if (this.session.homeErrorKind === 'vpn_conflict') {
       return '已有其他 VPN 运行';
     }
-    if (this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal) {
+    if (this.session.displayStatus === 'service_ended' && this.session.serviceEndedAbnormal) {
       return '连接已中断';
     }
     return '未连接';
   }
 
   private powerLabel(): string {
-    if (this.stopBusy) {
+    if (this.session.stopBusy) {
       return '断开中';
     }
-    if (this.canCancel) {
+    if (this.session.canCancel) {
       return '取消';
     }
     if (this.isSessionConnected()) {
       return '断开';
     }
-    if (this.canStop && !this.canStart) {
+    if (this.session.canStop && !this.session.canStart) {
       return '停止';
     }
     return '连接';
   }
 
   private isPowerBusy(): boolean {
-    return this.stopBusy || this.canCancel || this.effectiveStatus === 'syncing';
+    return this.session.stopBusy || this.session.canCancel || this.session.displayStatus === 'syncing';
   }
 
   private isLiveTraffic(): boolean {
-    return this.isSessionConnected() && this.trafficAvailable;
+    return this.isSessionConnected() && this.traffic.available;
   }
 
   private powerButtonId(): string {
-    if (this.canCancel) {
+    if (this.session.canCancel) {
       return 'cancel-btn';
     }
-    if (this.isSessionConnected() || this.stopBusy || (this.canStop && !this.canStart)) {
+    if (this.isSessionConnected() || this.session.stopBusy || (this.session.canStop && !this.session.canStart)) {
       return 'disconnect-btn';
     }
     return 'connect-btn';
@@ -342,7 +316,7 @@ export struct HomeTab {
     if (this.isSessionConnected()) {
       return ThemeColors.accentFill;
     }
-    if (this.isPowerBusy() || (this.canStop && !this.canStart)) {
+    if (this.isPowerBusy() || (this.session.canStop && !this.session.canStart)) {
       return ThemeColors.tileSelectedBg;
     }
     return ThemeColors.bgSub;
@@ -352,75 +326,75 @@ export struct HomeTab {
     if (this.isSessionConnected()) {
       return ThemeColors.onAccent;
     }
-    if (this.canStop && !this.canStart) {
+    if (this.session.canStop && !this.session.canStart) {
       return ThemeColors.accentText;
     }
-    return (this.canStart && this.coreLinked) ? ThemeColors.textPrimary : ThemeColors.textMuted;
+    return (this.session.canStart && this.core.linked) ? ThemeColors.textPrimary : ThemeColors.textMuted;
   }
 
   private powerButtonEnabled(): boolean {
     if (this.isSessionConnected()) {
-      return this.canStop;
+      return this.session.canStop;
     }
-    if (this.stopBusy) {
+    if (this.session.stopBusy) {
       return false;
     }
-    if (this.canCancel) {
-      return !this.stopBusy;
+    if (this.session.canCancel) {
+      return !this.session.stopBusy;
     }
-    if (this.canStop && !this.canStart) {
-      return this.canStop;
+    if (this.session.canStop && !this.session.canStart) {
+      return this.session.canStop;
     }
-    return this.canStart && this.coreLinked;
+    return this.session.canStart && this.core.linked;
   }
 
   private powerButtonAccessibility(): string {
     if (this.isSessionConnected()) {
       return '断开 VPN';
     }
-    if (this.stopBusy) {
+    if (this.session.stopBusy) {
       return '正在断开';
     }
-    if (this.canCancel) {
+    if (this.session.canCancel) {
       return '取消连接';
     }
-    if (this.canStop && !this.canStart) {
+    if (this.session.canStop && !this.session.canStart) {
       return '停止 VPN 连接';
     }
     return '连接 VPN';
   }
 
   private handlePowerButtonClick(): void {
-    if (this.isSessionConnected() || this.canCancel || (this.canStop && !this.canStart)) {
-      this.onDisconnect();
+    if (this.isSessionConnected() || this.session.canCancel || (this.session.canStop && !this.session.canStart)) {
+      this.controller?.runDisconnect();
       return;
     }
-    this.onConnect();
+    this.controller?.runConnect();
   }
 
   private heroSubtitle(): string {
-    if (this.stopBusy) {
+    if (this.session.stopBusy) {
       return '正在恢复系统默认网络…';
     }
-    if (this.canCancel) {
+    if (this.session.canCancel) {
       return '正在建立连接，点击右侧可取消';
     }
-    if (this.effectiveStatus === 'syncing') {
+    if (this.session.displayStatus === 'syncing') {
       return '正在同步状态，点击右侧可停止';
     }
-    if (this.canStop && !this.canStart) {
-      return this.userErrorText.length > 0 ? this.userErrorText : '当前状态未确认，点击右侧可停止';
+    if (this.session.canStop && !this.session.canStart) {
+      return this.session.userErrorText.length > 0 ? this.session.userErrorText : '当前状态未确认，点击右侧可停止';
     }
     if (this.hasBodyError()) {
       return '配置无效或不可读取，请前往配置页检查或更换';
     }
-    if (this.homeErrorKind === 'auth_denied') {
+    if (this.session.homeErrorKind === 'auth_denied') {
       return '系统授权已被拒绝，请重新连接并在弹窗中点击允许';
     }
-    if (this.homeErrorKind === 'vpn_conflict') {
+    if (this.session.homeErrorKind === 'vpn_conflict') {
       return '请先断开其他应用的 VPN 后再试';
     }
-    if (this.selectedProfile !== undefined) {
+    if (this.catalog.selected !== undefined) {
       return '点按电源按钮连接';
     }
     return '请选择一个配置后开始连接';
@@ -506,14 +480,14 @@ export struct HomeTab {
   private statusNotice(): string {
     const messages: string[] = [];
     if (this.hasProfileMismatch()) {
-      messages.push(`已选择「${this.selectedProfile?.name ?? ''}」，重连后生效`);
-    } else if (this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal &&
-      this.userErrorText.length === 0) {
+      messages.push(`已选择「${this.catalog.selected?.name ?? ''}」，重连后生效`);
+    } else if (this.session.displayStatus === 'service_ended' && this.session.serviceEndedAbnormal &&
+      this.session.userErrorText.length === 0) {
       messages.push('原因未确认');
     }
-    if (this.userErrorText.length > 0 && (this.homeErrorKind.length === 0 || this.serviceEndedAbnormal) &&
+    if (this.session.userErrorText.length > 0 && (this.session.homeErrorKind.length === 0 || this.session.serviceEndedAbnormal) &&
       !this.hasBodyError()) {
-      messages.push(this.userErrorText);
+      messages.push(this.session.userErrorText);
     }
     if (this.hasUrlWarning() && !this.hasBodyError()) {
       messages.push('订阅链接无法解密，已保存的配置仍可用。请前往配置页修复链接');
@@ -528,11 +502,11 @@ export struct HomeTab {
         Text(this.statusNotice())
           .id(this.hasUrlWarning() ? 'home-url-warning-banner' : 'error-banner')
           .fontSize(ThemeFont.alert)
-          .fontColor(this.serviceEndedAbnormal ? ThemeColors.textSecondary :
+          .fontColor(this.session.serviceEndedAbnormal ? ThemeColors.textSecondary :
             (this.hasProfileMismatch() || this.hasUrlWarning() ? ThemeColors.statusWarn : ThemeColors.statusError))
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: this.serviceEndedAbnormal || this.hasUrlWarning() || this.hasProfileMismatch() ?
+          .constraintSize({ maxWidth: this.session.serviceEndedAbnormal || this.hasUrlWarning() || this.hasProfileMismatch() ?
             'calc(100% - 86vp)' : '100%' })
           .height('100%')
           .accessibilityDescription('点击查看完整信息')
@@ -546,12 +520,12 @@ export struct HomeTab {
           Button('立即重连')
             .id('home-reconnect-btn')
             .enabled(!this.isTransitionBusy())
-            .onClick((): void => { this.onReconnectSelected(); })
+            .onClick((): void => { this.controller?.runReconnect(); })
             .fontSize(ThemeFont.caption)
             .height(40)
             .fontColor(ThemeColors.accentText)
             .backgroundColor(ThemeColors.bgSub)
-        } else if (this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal) {
+        } else if (this.session.displayStatus === 'service_ended' && this.session.serviceEndedAbnormal) {
           Button('查看日志', { type: ButtonType.Normal })
             .id('home-view-logs-btn')
             .padding({ left: 3, right: 3 })
@@ -574,7 +548,7 @@ export struct HomeTab {
         Text('已持续连接')
           .fontSize(ThemeFont.body)
           .fontColor(ThemeColors.textSecondary)
-        Text(this.uptimeText)
+        Text(this.traffic.uptimeText)
           .id('uptime-text')
           .fontSize(ThemeFont.body)
           .fontColor(ThemeColors.textSecondary)
@@ -629,14 +603,14 @@ export struct HomeTab {
         .fontSize(ThemeFont.caption)
         .fontColor(ThemeColors.textMuted)
       // Read live values here so each Text observes its own traffic updates.
-      Text(this.isLiveTraffic() ? (direction === 'rx' ? this.rxRateText : this.txRateText) : '—')
+      Text(this.isLiveTraffic() ? (direction === 'rx' ? this.traffic.rxRateText : this.traffic.txRateText) : '—')
         .fontSize(isMediumOrLarger(this.widthBp) ? 19 : ThemeFont.trafficRate)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.isLiveTraffic() ? ThemeColors.textPrimary : ThemeColors.textMuted)
         .fontFeature("'tnum' 1")
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(`本次 ${this.isLiveTraffic() ? (direction === 'rx' ? this.rxTotalText : this.txTotalText) : '—'}`)
+      Text(`本次 ${this.isLiveTraffic() ? (direction === 'rx' ? this.traffic.rxTotalText : this.traffic.txTotalText) : '—'}`)
         .fontSize(ThemeFont.caption)
         .fontColor(this.isLiveTraffic() ? ThemeColors.textSecondary : ThemeColors.textMuted)
         .fontFeature("'tnum' 1")
@@ -694,7 +668,7 @@ export struct HomeTab {
   @Builder
   private buildEmptySessionNotice() {
     Column({ space: 8 }) {
-      Text(this.profileErrorText.length > 0 ? this.profileErrorText : '当前没有可用配置，可先断开连接后前往配置页添加或重新导入')
+      Text(this.catalog.error.length > 0 ? this.catalog.error : '当前没有可用配置，可先断开连接后前往配置页添加或重新导入')
         .id('home-empty-session-notice')
         .fontSize(ThemeFont.alert)
         .fontColor(ThemeColors.statusWarn)
@@ -722,15 +696,15 @@ export struct HomeTab {
   @Builder
   private buildControlCard() {
     Column() {
-      if (this.routingModesEnabled) {
+      if (isControlEnabled(this.core, 'routingModes')) {
         Column() {
           SegmentedControl({
             onCard: true,
-            selected: ROUTING_MODES.indexOf(this.routingMode),
+            selected: ROUTING_MODES.indexOf(this.session.routingMode),
             options: [
               { id: 'mode-rule-btn', label: '规则', disabled: this.isTransitionBusy() },
-              { id: 'mode-global-btn', label: '全局', disabled: this.isTransitionBusy() || !this.globalSupported },
-              { id: 'mode-direct-btn', label: '直连', disabled: this.isTransitionBusy() || !this.directSupported }
+              { id: 'mode-global-btn', label: '全局', disabled: this.isTransitionBusy() || !this.session.globalSupported() },
+              { id: 'mode-direct-btn', label: '直连', disabled: this.isTransitionBusy() || !this.session.directSupported() }
             ],
             onSelect: (index: number): void => { this.onSetRoutingMode(ROUTING_MODES[index]); }
           })
@@ -738,7 +712,7 @@ export struct HomeTab {
         .width('100%')
         .padding({ left: 14, right: 14, top: 12, bottom: 12 })
 
-        if (!this.globalSupported) {
+        if (!this.session.globalSupported()) {
           Text('当前配置无明确代理出站，不支持全局模式')
             .id('global-unsupported-hint')
             .fontSize(ThemeFont.caption)
@@ -746,7 +720,7 @@ export struct HomeTab {
             .padding({ left: 16, right: 16, bottom: 10 })
             .width('100%')
         }
-        if (!this.directSupported) {
+        if (!this.session.directSupported()) {
           Text('当前配置不支持直连模式')
             .id('direct-unsupported-hint')
             .fontSize(ThemeFont.caption)
@@ -759,7 +733,7 @@ export struct HomeTab {
           .strokeWidth('1px')
           .color(ThemeColors.divider)
 
-        if (this.routingMode === 'rule') {
+        if (this.session.routingMode === 'rule') {
           NavigationRow({
             rowId: 'home-policy-groups-row',
             label: '策略分流',
@@ -767,17 +741,17 @@ export struct HomeTab {
             disabled: this.isTransitionBusy(),
             onTap: (): void => { this.onOpenNodes(); }
           })
-        } else if (this.routingMode === 'global') {
-          if (this.globalSupported && this.globalCandidatesCount > 0) {
+        } else if (this.session.routingMode === 'global') {
+          if (this.session.globalSupported() && (this.session.activeRouting?.globalCandidates.length ?? 0) > 0) {
             Row({ space: 6 }) {
               Text('全局出口')
                 .fontSize(ThemeFont.rowLabel)
                 .fontColor(ThemeColors.textPrimary)
               Blank()
-              Text(this.globalOutbound.length > 0 ? this.globalOutbound : '请选择全局节点')
+              Text(this.session.globalOutbound.length > 0 ? this.session.globalOutbound : '请选择全局节点')
                 .fontSize(ThemeFont.rowValue)
                 .fontWeight(FontWeight.Regular)
-                .fontColor(this.globalOutbound.length > 0 ?
+                .fontColor(this.session.globalOutbound.length > 0 ?
                   ThemeColors.textPrimary : ThemeColors.accentText)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -858,15 +832,19 @@ export struct HomeTab {
   }
 
   private hasLiveConnections(): boolean {
-    return this.isSessionConnected() && this.connectionsEnabled;
+    return this.isSessionConnected() && isControlEnabled(this.core, 'connections') && this.counts !== undefined;
+  }
+
+  private appProxyBusy(): boolean {
+    return this.appProxy.applying || this.session.busy();
   }
 
   private appProxyBentoModeLabel(): string {
-    return formatAppProxyBento(this.appProxyMode, this.appProxyBundlesCount).modeLabel;
+    return formatAppProxyBento(this.appProxy.mode, this.appProxy.bundles.length).modeLabel;
   }
 
   private appProxyBentoListLabel(): string {
-    return formatAppProxyBento(this.appProxyMode, this.appProxyBundlesCount).listLabel;
+    return formatAppProxyBento(this.appProxy.mode, this.appProxy.bundles.length).listLabel;
   }
 
   @Builder
@@ -902,12 +880,12 @@ export struct HomeTab {
       Column({ space: 6 }) {
         HomeBentoKvRow({
           label: '活跃',
-          value: this.hasLiveConnections() ? `${this.activeConnectionsCount}` : '—',
+          value: this.hasLiveConnections() ? `${this.counts?.active ?? 0}` : '—',
           muted: !this.hasLiveConnections()
         })
         HomeBentoKvRow({
           label: '已关闭',
-          value: this.hasLiveConnections() ? `${this.closedConnectionsCount}` : '—',
+          value: this.hasLiveConnections() ? `${this.counts?.closed ?? 0}` : '—',
           muted: true
         })
       }
@@ -948,7 +926,7 @@ export struct HomeTab {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
 
-        if (this.appProxyReconnecting) {
+        if (this.appProxy.reconnecting) {
           LoadingProgress()
             .width(14)
             .height(14)
@@ -981,12 +959,12 @@ export struct HomeTab {
     .padding(isMediumOrLarger(this.widthBp) ? 21 : 14)
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
-    .opacity(this.appProxyBusy ? 0.6 : 1)
-    .enabled(!this.appProxyBusy)
-    .hoverEffect(this.appProxyBusy ? HoverEffect.None : HoverEffect.Highlight)
+    .opacity(this.appProxyBusy() ? 0.6 : 1)
+    .enabled(!this.appProxyBusy())
+    .hoverEffect(this.appProxyBusy() ? HoverEffect.None : HoverEffect.Highlight)
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
     .onClick((): void => {
-      if (!this.appProxyBusy) {
+      if (!this.appProxyBusy()) {
         this.onOpenAppProxy();
       }
     })
@@ -1024,11 +1002,11 @@ export struct HomeTab {
       .padding({ left: 16, right: 16 })
       .justifyContent(FlexAlign.Center)
 
-      if (this.profiles.length === 0 && !this.hasObservableSession()) {
+      if (this.catalog.profiles.length === 0 && !this.hasObservableSession()) {
         ProfileEmptyState({
           widthBp: this.widthBp,
           icon: $r('sys.symbol.house'),
-          errorText: this.profileErrorText,
+          errorText: this.catalog.error,
           addId: 'home-add-sub-btn',
           importId: 'home-import-local-btn',
           onOpenAddProfile: this.onOpenAddProfile,
@@ -1039,11 +1017,11 @@ export struct HomeTab {
           Column() {
             Column({ space: ThemeSpacing.cardGap }) {
               this.buildStatusCard()
-              if (this.profiles.length === 0) {
+              if (this.catalog.profiles.length === 0) {
                 this.buildEmptySessionNotice()
               }
               if (this.displayProfile() !== undefined) {
-                if (isMediumOrLarger(this.widthBp) && this.routingModesEnabled) {
+                if (isMediumOrLarger(this.widthBp) && isControlEnabled(this.core, 'routingModes')) {
                   Row({ space: ThemeSpacing.cardGap }) {
                     Column() {
                       this.buildControlCard()
@@ -1057,7 +1035,7 @@ export struct HomeTab {
                   .alignItems(VerticalAlign.Top)
                   .width('100%')
                 } else {
-                  if (this.routingModesEnabled) {
+                  if (isControlEnabled(this.core, 'routingModes')) {
                     this.buildControlCard()
                   }
                   this.buildProfileCard()

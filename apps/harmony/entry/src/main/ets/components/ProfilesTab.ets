@@ -1,8 +1,10 @@
+import { ProfileCatalog } from '../control/ProfileCatalog';
 import { ToolbarAction } from './ToolbarAction';
 import { ProfileSelectionMark } from './ProfileSelectionMark';
 import { FeedbackLine } from './FeedbackLine';
 import { ProfileEmptyState } from './ProfileEmptyState';
-import { ProfileMeta } from '@proxypane/profile-store';
+import { ProfileForms } from './ProfileSheets';
+import { ProfileMeta, UiProfileController } from '@proxypane/profile-store';
 import {
   headerBottomPadding,
   headerTopPadding,
@@ -270,24 +272,16 @@ struct ProfileListCard {
 @Component
 export struct ProfilesTab {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop profiles: ProfileMeta[] = [];
-  @Prop selectedProfileId: string = '';
+  @ObjectLink catalog: ProfileCatalog;
   @Prop runningProfileId: string = '';
   @Prop sessionActive: boolean = false;
-  @Prop profileBusy: boolean = false;
-  @Prop refreshingProfileId: string = '';
-  @Prop userErrorText: string = '';
 
-  onOpenAddProfile: () => void = (): void => {};
-  onImportLocal: () => void = (): void => {};
-  onRefreshAll: () => void = (): void => {};
-  onSelectProfile: (id: string) => void = (): void => {};
-  onRefreshProfile: (id: string) => void = (): void => {};
-  onMoreProfile: (id: string) => void = (): void => {};
+  @ObjectLink forms: ProfileForms;
+  controller: UiProfileController | undefined = undefined;
 
   private hasSubscriptions(): boolean {
-    for (let i = 0; i < this.profiles.length; i++) {
-      if (this.profiles[i].source === 'subscription') {
+    for (let i = 0; i < this.catalog.profiles.length; i++) {
+      if (this.catalog.profiles[i].source === 'subscription') {
         return true;
       }
     }
@@ -300,13 +294,13 @@ export struct ProfilesTab {
       MenuItem({ content: '添加订阅链接' })
         .id('add-menu-subscription')
         .onClick((): void => {
-          this.onOpenAddProfile();
+          this.forms.open('add');
         })
 
       MenuItem({ content: '从本地文件导入 (.json)' })
         .id('add-menu-local')
         .onClick((): void => {
-          this.onImportLocal();
+          this.controller?.runImportLocal();
         })
     }
   }
@@ -321,7 +315,7 @@ export struct ProfilesTab {
             .fontColor(ThemeColors.textPrimary)
             .layoutWeight(1)
 
-          if (this.profiles.length > 0) {
+          if (this.catalog.profiles.length > 0) {
             Row({ space: 4 }) {
               if (this.hasSubscriptions()) {
                 Row() {
@@ -337,12 +331,12 @@ export struct ProfilesTab {
                 .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
                 .height(ThemeSpacing.touchMinHeight)
                 .justifyContent(FlexAlign.Center)
-                .enabled(!this.profileBusy)
+                .enabled(!this.catalog.busy)
                 // Selection also locks actions briefly. Dim the toolbar only for subscription refreshes.
-                .opacity(this.refreshingProfileId.length > 0 ? 0.45 : 1)
+                .opacity(this.catalog.refreshingProfileId.length > 0 ? 0.45 : 1)
                 .accessibilityText('全部更新订阅')
                 .onClick((): void => {
-                  this.onRefreshAll();
+                  this.controller?.refreshAll();
                 })
               }
 
@@ -354,7 +348,7 @@ export struct ProfilesTab {
               .height(ThemeSpacing.touchMinHeight)
               .padding({ left: 2, right: 2 })
               .justifyContent(FlexAlign.Center)
-              .enabled(!this.profileBusy)
+              .enabled(!this.catalog.busy)
               .accessibilityText('添加配置')
               .bindMenu(this.buildAddMenu())
             }
@@ -373,40 +367,40 @@ export struct ProfilesTab {
       .padding({ left: 16, right: 16 })
       .justifyContent(FlexAlign.Center)
 
-      if (this.profiles.length === 0) {
+      if (this.catalog.profiles.length === 0) {
         ProfileEmptyState({
           widthBp: this.widthBp,
           icon: $r('sys.symbol.doc_text'),
-          errorText: this.userErrorText,
+          errorText: this.catalog.error,
           errorId: 'profiles-error-banner',
           addId: 'profiles-empty-add-btn',
           importId: 'profiles-empty-import-btn',
-          onOpenAddProfile: this.onOpenAddProfile,
-          onImportLocal: this.onImportLocal
+          onOpenAddProfile: (): void => { this.forms.open('add'); },
+          onImportLocal: (): void => { this.controller?.runImportLocal(); }
         })
       } else {
         Stack({ alignContent: Alignment.Bottom }) {
           List({ space: ThemeSpacing.cardGap }) {
-            ForEach(this.profiles, (item: ProfileMeta, index: number): void => {
+            ForEach(this.catalog.profiles, (item: ProfileMeta, index: number): void => {
               ListItem() {
                 // Read the state array so a reused row receives replacement metadata.
                 ProfileListCard({
                   widthBp: this.widthBp,
-                  item: this.profiles[index],
+                  item: this.catalog.profiles[index],
                   index: index,
-                  isSelected: item.id === this.selectedProfileId,
+                  isSelected: item.id === this.catalog.selectedProfileId,
                   isRunning: item.id === this.runningProfileId,
                   sessionActive: this.sessionActive,
-                  profileBusy: this.profileBusy,
-                  refreshingProfileId: this.refreshingProfileId,
+                  profileBusy: this.catalog.busy,
+                  refreshingProfileId: this.catalog.refreshingProfileId,
                   onSelectProfile: (id: string): void => {
-                    this.onSelectProfile(id);
+                    if (id !== this.catalog.selectedProfileId) this.controller?.runSelect(id);
                   },
                   onRefreshProfile: (id: string): void => {
-                    this.onRefreshProfile(id);
+                    this.controller?.refreshSingle(id);
                   },
                   onMoreProfile: (id: string): void => {
-                    this.onMoreProfile(id);
+                    this.forms.open('more', id);
                   }
                 })
               }
@@ -416,11 +410,11 @@ export struct ProfilesTab {
           .width('100%')
           .padding({ left: 16, right: 16 })
           .contentStartOffset(4)
-          .contentEndOffset(tabBottomPadding(this.widthBp) + (this.userErrorText.length > 0 ? 56 : 0))
+          .contentEndOffset(tabBottomPadding(this.widthBp) + (this.catalog.error.length > 0 ? 56 : 0))
           .scrollBar(BarState.Off)
-          if (this.userErrorText.length > 0) {
+          if (this.catalog.error.length > 0) {
             Row() {
-              FeedbackLine({ errorId: 'profiles-error-banner', message: this.userErrorText })
+              FeedbackLine({ errorId: 'profiles-error-banner', message: this.catalog.error })
             }
             .width('100%')
             .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })

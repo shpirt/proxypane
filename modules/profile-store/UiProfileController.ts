@@ -31,7 +31,7 @@ export interface UiProfilePorts {
   pickJsonFile: () => Promise<PickedJsonFile | undefined>;
   onNeedsUrlFix: (id: string) => void;
   onStateChange: (state: UiProfileState) => void;
-  onSelectedLoaded: (meta: ProfileMeta | undefined) => Promise<void>;
+  onSelectedLoaded: (meta: ProfileMeta | undefined, current: () => boolean) => Promise<void>;
   onProfileSelectedByUser?: (meta: ProfileMeta) => void;
   onProfileContentChanged?: (meta: ProfileMeta) => void;
   onProfileDeleted: (id: string) => void;
@@ -80,6 +80,7 @@ export function formatProfileActionLog(prefix: string, error: Object): string {
 
 export class UiProfileController {
   private readonly ports: UiProfilePorts;
+  private refreshGeneration: number = 0;
   private profiles: ProfileMeta[] = [];
   private selectedProfileId: string = '';
   private selectedMeta: ProfileMeta | undefined = undefined;
@@ -189,9 +190,14 @@ export class UiProfileController {
   }
 
   async refresh(): Promise<void> {
+    // Startup and a user action may overlap. Carry the same guard through the body read.
+    const generation = ++this.refreshGeneration;
+    const current = (): boolean => generation === this.refreshGeneration;
     try {
       const selected = await this.ports.manager.selectedId();
+      if (!current()) return;
       const list = await this.ports.manager.list();
+      if (!current()) return;
       for (const item of list) {
         const code = this.pendingRefreshErrors.get(item.id);
         if (code === undefined) continue;
@@ -209,13 +215,15 @@ export class UiProfileController {
       this.hasSelectedProfile = this.selectedMeta !== undefined &&
         this.selectedMeta.current !== null &&
         this.selectedMeta.status !== 'unreadable';
-      await this.ports.onSelectedLoaded(this.selectedMeta);
+      await this.ports.onSelectedLoaded(this.selectedMeta, current);
+      if (!current()) return;
       const meta = this.selectedMeta;
       this.profileText = meta === undefined || meta.current === null ? '当前配置：未导入' :
         `当前配置：${meta.name} (r${meta.current.rev}, ${meta.current.bytes} B, ${meta.status})`;
       this.ports.onShow('profile', this.profileText);
       this.emit();
     } catch (error) {
+      if (!current()) return;
       const code = error instanceof StoreError ? (error as StoreError).code : 'store_error';
       const msg = (error as Error)?.message ?? 'unknown';
       this.profileErrorText = this.ports.describeError(code);

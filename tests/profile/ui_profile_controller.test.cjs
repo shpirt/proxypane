@@ -132,7 +132,7 @@ function setup(options = {}) {
     pickJsonFile: options.pickJsonFile ?? (async () => pickedFile),
     onNeedsUrlFix: (id) => { needsUrlFixIds.push(id); },
     onStateChange: options.onStateChange ?? (() => {}),
-    onSelectedLoaded: async (meta) => { selectedMetaHistory.push(meta ? meta.id : ''); },
+    onSelectedLoaded: options.onSelectedLoaded ?? (async (meta) => { selectedMetaHistory.push(meta ? meta.id : ''); }),
     onProfileSelectedByUser: options.onProfileSelectedByUser,
     onProfileContentChanged: (meta) => { contentChangedMetas.push(meta); },
     onProfileDeleted: (id) => { deletedIds.push(id); },
@@ -142,6 +142,7 @@ function setup(options = {}) {
 
   return {
     controller,
+    manager,
     store,
     keys,
     setVpnActive: (v) => { vpnActive = v; },
@@ -407,6 +408,58 @@ async function main() {
     await waitIdle(h.controller);
     assert.deepEqual(h.deletedIds, [id]);
     assert.equal(h.controller.snapshot().profiles.length, 0);
+  }
+
+  // A slow initial read cannot publish over a newer user selection, even if the read fails.
+  for (const phase of ['metadata', 'failed', 'body']) {
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    let entered;
+    const reading = new Promise(resolve => { entered = resolve; });
+    const seen = [];
+    const published = [];
+    let delay = false;
+    const h = setup({
+      onStateChange: state => published.push(state.selectedProfileId),
+      onSelectedLoaded: async (meta, current) => {
+        if (delay && phase === 'body') {
+          delay = false;
+          entered();
+          await pending;
+          if (!current()) return;
+        }
+        seen.push(meta.id);
+      }
+    });
+    for (const name of ['a', 'b']) {
+      h.setPickedFile({ name, content: '{"outbounds":[{"type":"direct","tag":"d"}]}' });
+      h.controller.runImportLocal();
+      await waitIdle(h.controller);
+    }
+    const next = h.controller.snapshot().profiles.find(p => p.id !== h.controller.snapshot().selectedProfileId);
+    const list = h.manager.list.bind(h.manager);
+    h.manager.list = async () => {
+      const items = await list();
+      if (delay && phase !== 'body') {
+        delay = false;
+        entered();
+        await pending;
+        if (phase === 'failed') throw new StoreError('store_error', 'stale read');
+      }
+      return items;
+    };
+    seen.length = 0;
+    published.length = 0;
+    delay = true;
+    const initial = h.controller.refresh();
+    await reading;
+    await h.controller.select(next.id);
+    release();
+    await initial;
+    assert.deepEqual(seen, [next.id], phase);
+    assert.deepEqual(published, [next.id], phase);
+    assert.equal(h.controller.snapshot().selectedProfileId, next.id);
+    assert.equal(h.controller.snapshot().profileErrorText, '');
   }
 
   // 5. select(id) invokes onProfileSelectedByUser after refresh()
