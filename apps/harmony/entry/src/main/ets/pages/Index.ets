@@ -1089,7 +1089,7 @@ struct Index {
   }
 
   private openAddProfileSheet(): void {
-    this.addSheetError = '';
+    this.profileCtrl?.updateAddDraft();
     this.subUrl = '';
     this.addSheetGen += 1;
     this.showAddProfileSheet = true;
@@ -1103,7 +1103,7 @@ struct Index {
     this.activeProfileSheetId = id;
     this.editDraftName = target.name;
     this.editDraftUrl = '';
-    this.editSheetError = '';
+    this.profileCtrl?.updateEditDraft();
     this.editSheetGen += 1;
     if (this.showProfileMoreSheet) {
       this.showProfileMoreSheet = false;
@@ -1193,15 +1193,16 @@ struct Index {
       errorText: this.addSheetError,
       sheetGen: this.addSheetGen,
       onNameChange: (v: string): void => {
+        if (!this.showAddProfileSheet || v === this.subName) return;
         this.subName = v;
+        this.profileCtrl?.updateAddDraft(this.addSheetError);
       },
       onUrlChange: (v: string): void => {
         if (!this.showAddProfileSheet || v === this.subUrl) {
           return;
         }
         this.subUrl = v;
-        this.profileCtrl?.clearAddSheetError();
-        this.addSheetError = '';
+        this.profileCtrl?.updateAddDraft();
       },
       onSubmitSubscription: (): void => {
         this.submitAddSubscriptionFromSheet();
@@ -1210,7 +1211,7 @@ struct Index {
         if (!this.showAddProfileSheet) {
           return;
         }
-        this.addSheetError = msg;
+        this.profileCtrl?.updateAddDraft(msg);
       }
     })
   }
@@ -1300,17 +1301,16 @@ struct Index {
       errorText: this.editSheetError,
       sheetGen: this.editSheetGen,
       onNameChange: (v: string): void => {
+        if (!this.showEditProfileSheet || v === this.editDraftName) return;
         this.editDraftName = v;
-        this.profileCtrl?.clearEditSheetError();
-        this.editSheetError = '';
+        this.profileCtrl?.updateEditDraft();
       },
       onUrlChange: (v: string): void => {
         if (!this.showEditProfileSheet || v === this.editDraftUrl) {
           return;
         }
         this.editDraftUrl = v;
-        this.profileCtrl?.clearEditSheetError();
-        this.editSheetError = '';
+        this.profileCtrl?.updateEditDraft();
       },
       onSave: (): void => {
         this.saveEditProfile();
@@ -1319,7 +1319,7 @@ struct Index {
         if (!this.showEditProfileSheet) {
           return;
         }
-        this.editSheetError = msg;
+        this.profileCtrl?.updateEditDraft(msg);
       }
     })
   }
@@ -2188,8 +2188,7 @@ struct Index {
           onDisappear: (): void => {
             this.addSheetGen += 1;
             this.subUrl = '';
-            this.profileCtrl?.clearAddSheetError();
-            this.addSheetError = '';
+            this.profileCtrl?.updateAddDraft();
           }
         })
 
@@ -2254,8 +2253,7 @@ struct Index {
           onDisappear: (): void => {
             this.editSheetGen += 1;
             this.editDraftUrl = '';
-            this.profileCtrl?.clearEditSheetError();
-            this.editSheetError = '';
+            this.profileCtrl?.updateEditDraft();
           }
         })
 

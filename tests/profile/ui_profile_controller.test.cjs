@@ -223,7 +223,7 @@ async function main() {
       assert.equal(draft, value);
       assert.ok(h.controller.snapshot().addSheetError);
       assert.equal(h.controller.snapshot().profileBusy, false);
-      h.controller.clearAddSheetError();
+      h.controller.updateAddDraft();
       await h.controller.refresh();
       assert.equal(h.controller.snapshot().addSheetError, '');
     }
@@ -237,6 +237,54 @@ async function main() {
     await waitIdle(h.controller);
     assert.equal(requests, 1);
     assert.ok(h.controller.snapshot().addSheetError);
+  }
+
+  // A submitted write may finish after dismissal or a new draft. Only its own sheet can close.
+  for (const fails of [false, true]) {
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    const h = setup({ fetch: async () => {
+      await pending;
+      if (fails) throw Error('unavailable');
+      return { statusCode: 200, location: '', body: Buffer.from('{}') };
+    } });
+    let closed = false;
+    let accepted = false;
+    h.controller.submitAddSubscription('First', 'https://feed.example/file',
+      () => { closed = true; }, () => { accepted = true; });
+    assert.equal(accepted, true);
+    h.controller.updateAddDraft();
+    h.controller.updateAddDraft('new draft warning');
+    finish();
+    await waitIdle(h.controller);
+    assert.equal(closed, false, 'late add must not close the replacement draft');
+    assert.equal(h.controller.snapshot().addSheetError, 'new draft warning');
+    assert.equal(h.controller.snapshot().profiles.length, fails ? 0 : 1);
+    assert.equal(h.toasts.length, 1);
+    if (fails) assert.equal(h.toasts[0], '添加订阅失败');
+  }
+  for (const fails of [false, true]) {
+    const h = setup();
+    h.setPickedFile({ name: 'first.json', content: '{}' });
+    await h.controller.importLocal();
+    const id = h.controller.snapshot().selectedProfileId;
+    const edit = h.store.edit.bind(h.store);
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    h.store.edit = async (...args) => {
+      await pending;
+      if (fails) throw new StoreError('store_error', 'write failed');
+      return edit(...args);
+    };
+    let closed = false;
+    h.controller.runSaveEdit(id, 'Edited', '', () => { closed = true; });
+    h.controller.updateEditDraft();
+    finish();
+    await waitIdle(h.controller);
+    assert.equal(closed, false, 'late edit must not close the replacement draft');
+    assert.equal(h.controller.snapshot().editSheetError, '');
+    if (fails) assert.equal(h.toasts.at(-1), '保存配置失败');
+    else assert.equal(h.controller.snapshot().selectedMeta.name, 'Edited');
   }
 
   // A server name is a one-time suggestion. Never derive it from URL paths or rename on refresh.
