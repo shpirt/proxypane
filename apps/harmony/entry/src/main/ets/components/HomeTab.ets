@@ -623,19 +623,20 @@ export struct HomeTab {
   }
 
   @Builder
-  private buildRate(label: string, rate: string, total: string) {
+  private buildRate(direction: 'rx' | 'tx') {
     Column({ space: 4 }) {
-      Text(label)
+      Text(direction === 'rx' ? '下行' : '上行')
         .fontSize(ThemeFont.caption)
         .fontColor(ThemeColors.textMuted)
-      Text(this.isLiveTraffic() ? rate : '—')
+      // Read live values here so each Text observes its own traffic updates.
+      Text(this.isLiveTraffic() ? (direction === 'rx' ? this.rxRateText : this.txRateText) : '—')
         .fontSize(isMediumOrLarger(this.widthBp) ? 19 : ThemeFont.trafficRate)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.isLiveTraffic() ? ThemeColors.textPrimary : ThemeColors.textMuted)
         .fontFeature("'tnum' 1")
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(`本次 ${this.isLiveTraffic() ? total : '—'}`)
+      Text(`本次 ${this.isLiveTraffic() ? (direction === 'rx' ? this.rxTotalText : this.txTotalText) : '—'}`)
         .fontSize(ThemeFont.caption)
         .fontColor(this.isLiveTraffic() ? ThemeColors.textSecondary : ThemeColors.textMuted)
         .fontFeature("'tnum' 1")
@@ -649,9 +650,9 @@ export struct HomeTab {
   @Builder
   private buildRates() {
     Row({ space: isLargeBreakpoint(this.widthBp) ? 24 : 12 }) {
-      this.buildRate('下行', this.rxRateText, this.rxTotalText)
+      this.buildRate('rx')
       Divider().vertical(true).height(isMediumOrLarger(this.widthBp) ? 72 : 48).strokeWidth('1px').color(ThemeColors.divider)
-      this.buildRate('上行', this.txRateText, this.txTotalText)
+      this.buildRate('tx')
     }
     .width('100%')
     .alignItems(VerticalAlign.Center)
