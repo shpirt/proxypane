@@ -404,13 +404,15 @@ export function removeProfilePreferences(prefs: SessionPreferences, profileId: s
 /** Serializes preference writes so concurrent policy/node updates never overwrite newer state. */
 export class SessionPreferencesStore {
   private readonly storage: PreferencesStorage;
+  private readonly onWriteFailure?: () => void;
   private state: SessionPreferences = defaultSessionPreferences();
   private saving: boolean = false;
   private dirty: boolean = false;
   private waiters: Array<(ok: boolean) => void> = [];
 
-  constructor(storage: PreferencesStorage) {
+  constructor(storage: PreferencesStorage, onWriteFailure?: () => void) {
     this.storage = storage;
+    this.onWriteFailure = onWriteFailure;
   }
 
   async load(): Promise<SessionPreferences> {
@@ -442,9 +444,9 @@ export class SessionPreferencesStore {
     return await this.flush();
   }
 
-  async updateAppProxy(policy: SessionPolicy, bypassBundles: string[], onlyBundles: string[]): Promise<boolean> {
-    this.state = setAppProxyPreference(this.state, policy, bypassBundles, onlyBundles);
-    return await this.flush();
+  updateAppProxyLists(bypassBundles: string[], onlyBundles: string[]): void {
+    this.state = setAppProxyPreference(this.state, this.state.policy, bypassBundles, onlyBundles);
+    this.flush();
   }
 
   async updateThemeMode(themeMode: ThemeMode): Promise<boolean> {
@@ -498,8 +500,8 @@ export class SessionPreferencesStore {
     try {
       while (this.dirty) {
         this.dirty = false;
-        const payload = serializeSessionPreferences(this.state);
         try {
+          const payload = serializeSessionPreferences(this.state);
           await this.storage.write(payload);
           lastWriteOk = true;
         } catch (_error) {
@@ -514,6 +516,7 @@ export class SessionPreferencesStore {
       for (let i = 0; i < pending.length; i++) {
         pending[i](lastWriteOk);
       }
+      if (!lastWriteOk) this.onWriteFailure?.();
     }
   }
 }

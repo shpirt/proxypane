@@ -109,14 +109,14 @@ export struct AppProxyPage {
             .borderRadius(ThemeRadius.card)
 
             if (this.needsList() && this.bundles.length === 0) {
-              Text(this.isConnected ? '列表为空时暂按全部应用生效；返回后将短暂重连 VPN 生效。' : '列表为空时暂按全部应用生效。')
+              Text(this.isConnected ? '名单为空时代理全部应用。返回时若规则有变更，VPN 将短暂重连。' : '列表为空时暂按全部应用生效。')
                 .id('app-proxy-empty-warn')
                 .fontSize(ThemeFont.caption)
                 .fontColor(ThemeColors.textMuted)
                 .padding({ left: 2 })
                 .width('100%')
             } else if (this.isConnected) {
-              Text('修改即时保存，返回后将短暂重连 VPN 生效。')
+              Text('名单自动保存，返回时若规则有变更，VPN 将短暂重连。')
                 .fontSize(ThemeFont.caption)
                 .fontColor(ThemeColors.textMuted)
                 .padding({ left: 2 })

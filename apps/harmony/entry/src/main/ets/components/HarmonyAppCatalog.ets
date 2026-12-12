@@ -1,14 +1,7 @@
-import { isBundleName, MAX_APP_BUNDLES } from '@proxypane/contract';
-
 export interface CatalogAppItem {
   category: string;
   name: string;
   bundleName: string;
-}
-
-export interface BundleBatchParseResult {
-  valid: string[];
-  invalid: string[];
 }
 
 export const APP_CATALOG_CATEGORIES: string[] = [
@@ -78,15 +71,6 @@ export function searchCatalog(query: string, category: string): CatalogResults {
   return { items, otherCategoriesOnly: items.length === 0 && matches.length > 0 };
 }
 
-// A bulk action must never silently select just the first entries that fit.
-export function toggleCatalogBundles(current: string[], visible: string[]): string[] | undefined {
-  const missing = visible.filter((bundle: string): boolean => !current.includes(bundle));
-  if (missing.length === 0) {
-    return current.filter((bundle: string): boolean => !visible.includes(bundle));
-  }
-  return current.length + missing.length > MAX_APP_BUNDLES ? undefined : current.concat(missing);
-}
-
 export function findCatalogAppName(bundleName: string): string {
   for (let i = 0; i < HARMONY_APP_CATALOG.length; i++) {
     if (HARMONY_APP_CATALOG[i].bundleName === bundleName) {
@@ -94,24 +78,4 @@ export function findCatalogAppName(bundleName: string): string {
     }
   }
   return '';
-}
-
-export function parseBundleNameBatch(raw: string): BundleBatchParseResult {
-  const parts = raw.split(/[\s,;]+/);
-  const valid: string[] = [];
-  const invalid: string[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    const token = parts[i].trim();
-    if (token.length === 0) {
-      continue;
-    }
-    if (!isBundleName(token)) {
-      invalid.push(token);
-      continue;
-    }
-    if (valid.indexOf(token) < 0 && valid.length < MAX_APP_BUNDLES) {
-      valid.push(token);
-    }
-  }
-  return { valid: valid, invalid: invalid };
 }

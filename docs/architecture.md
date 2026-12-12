@@ -121,6 +121,8 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 `modules/contract`、`modules/profile-store` 与 `apps/harmony/vpn` 已注册为本地源码 HAR，通过包名入口（`.ets` 文件经子路径，如 `@proxypane/vpn/HarmonyTunnel`）引用，保留 `useNormalizedOHMUrl`。
 
+**分应用代理。** [UiAppProxyEditor](../modules/contract/UiAppProxyEditor.ts) 维护两份独立名单和本次编辑的模式。名单变更通过偏好存储串行保存，保留上次确认的策略。进入应用选择器时保留草稿。退出分流页时只提交一次变更，由会话协调器负责校验、按需重连和确认策略。失败时界面回到会话当前策略，写入失败另行提示。
+
 **连接读取。** 入口页把前后台、导航可见性、会话标识和暂停意图传给 [UiConnectionsController](../modules/contract/UiConnectionsController.ts)。控制器拥有单个定时器和一个在途读取。首页与设置页只取计数，连接管理读取分页列表，其他页面和后台停止轮询。暂停允许手动刷新，执行断开或清理后只补读一次。切换视图时旧请求由控制客户端收尾，控制器丢弃迟到结果并停止翻页。切换会话清空旧快照，销毁后不再发布状态。控制通道仍由入口页统一关闭。
 
 **日志读取。** 入口页持有 [UiLogReader](../modules/contract/UiLogReader.ts)，由其管理当前服务的游标、有限历史和一个定时器。日志页在前台可见且会话可用时才读取。按序补读满页，每轮限制页数，批次结束后统一更新视图并按负载安排下一次请求。暂停、离页、退到后台或控制通道中断时取消定时器并使未完成的读取失效。已发送的请求由控制客户端负责结算。新服务的首个快照会清除旧记录和游标，同一服务恢复时可继续读取。清空当前显示保留游标。级别与关键词仅筛选已读取的历史，不改变游标或累计未读取量。

@@ -165,7 +165,7 @@ function setupHarness(overrides = {}) {
       calls.push(['validateProfilePolicy', policy]);
       return overrides.validate ? overrides.validate() : (overrides.validateError ?? '');
     },
-    persistPolicy: async (policy) => { persistedPolicies.push(policy); },
+    persistPolicy: overrides.persistPolicy ?? (async policy => { persistedPolicies.push(policy); }),
     persistNodeSelection: async (pId, gId, nId) => { persistedNodes.push({ pId, gId, nId }); },
     generateOperationId: () => `op-${++currentOpSeq}`,
     delay: overrides.delay ?? (async () => {}),
@@ -231,7 +231,170 @@ function setupHarness(overrides = {}) {
   };
 }
 
+function appProxyHarness(overrides = {}) {
+  let disk;
+  let failures = 0;
+  const views = [];
+  const alerts = [];
+  const store = new contract.SessionPreferencesStore({
+    read: async () => disk,
+    write: async data => {
+      if (overrides.write) await overrides.write();
+      disk = data;
+    }
+  }, () => failures++);
+  const h = setupHarness({ ...overrides, persistPolicy: policy => store.updatePolicy(policy) });
+  h.session.setSelectedProfile('prof-a', makeRouting());
+  const editor = new contract.UiAppProxyEditor(h.session, store, v => views.push(v), msg => alerts.push(msg));
+  return { ...h, store, editor, views, alerts, failures: () => failures,
+    onDisk: () => disk === undefined ? undefined : contract.parseSessionPreferences(disk) };
+}
+
+async function testAppProxyEditor() {
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const first = 'org.example.first';
+  const second = 'org.example.second';
+  // Draft lists survive editing and a return to the initial mode without a restart.
+  {
+    const h = appProxyHarness();
+    await h.session.connectVpn();
+    assert.equal(h.editor.begin(), true);
+    assert.equal(h.editor.begin(), false);
+    h.editor.selectMode('except');
+    h.editor.toggle([first]);
+    h.editor.selectMode('only');
+    assert.equal(h.editor.addManual(second + ' ' + second), '');
+    await tick();
+    assert.deepEqual(h.onDisk().appProxyBypassBundles, [first]);
+    assert.deepEqual(h.onDisk().appProxyOnlyBundles, [second]);
+    assert.equal(h.onDisk().policy.appProxyMode, 'profile');
+    h.editor.selectMode('profile');
+    await h.editor.exit();
+    assert.equal(h.calls.some(c => c[0] === 'stop'), false);
+    assert.equal(h.editor.begin(), true);
+    h.editor.selectMode('only');
+    assert.deepEqual(h.views.at(-1).bundles, [second]);
+    const applied = h.editor.exit();
+    assert.equal(h.views.at(-1).reconnecting, true);
+    assert.equal(h.editor.begin(), false);
+    await h.editor.exit();
+    await applied;
+    await tick();
+    assert.equal(h.calls.filter(c => c[0] === 'stop').length, 1);
+    assert.equal(h.calls.filter(c => c[0] === 'start').length, 2);
+    assert.equal(h.session.isSessionConnected(), true);
+    assert.equal(h.onDisk().policy.appProxyMode, 'only');
+    assert.deepEqual(h.onDisk().policy.appProxyBundles, [second]);
+    assert.equal(h.views.at(-1).applying, false);
+    h.session.dispose();
+  }
+  for (const fault of ['invalid', 'stop', 'start']) {
+    const h = appProxyHarness({ validateError: fault === 'invalid' ? 'invalid_config' : '' });
+    await h.session.connectVpn();
+    if (fault === 'stop') h.client.stopResult = { ended: false };
+    if (fault === 'start') h.client.start = async op => makeSnapshot('session', 'Failed', op, 'start_failed');
+    h.editor.begin();
+    h.editor.selectMode('only');
+    h.editor.toggle([first]);
+    await h.editor.exit();
+    await tick();
+    assert.equal(h.views.at(-1).mode, 'profile', fault);
+    assert.equal(h.views.at(-1).reconnecting, false);
+    assert.ok(h.alerts.at(-1).includes('未生效'));
+    assert.equal(h.onDisk().policy.appProxyMode, 'profile', fault);
+    assert.deepEqual(h.onDisk().appProxyOnlyBundles, [first]);
+    assert.equal(h.calls.filter(c => c[0] === 'stop').length, fault === 'invalid' ? 0 : 1);
+    assert.equal(h.calls.filter(c => c[0] === 'startVpnExtension').length, fault === 'start' ? 2 : 1);
+    assert.equal(h.editor.begin(), true);
+    assert.equal(h.views.at(-1).mode, 'profile');
+    h.editor.selectMode('only');
+    assert.deepEqual(h.views.at(-1).bundles, [first]);
+    h.session.dispose();
+  }
+  // A delayed first write cannot roll back subsequent edits or the policy committed on exit.
+  {
+    let unblock;
+    let writes = 0;
+    const h = appProxyHarness({ write: async () => {
+      if (++writes === 1) await new Promise(resolve => { unblock = resolve; });
+    } });
+    h.editor.begin();
+    h.editor.selectMode('only');
+    h.editor.toggle([first]);
+    h.editor.clear();
+    h.editor.toggle([second]);
+    await h.editor.exit();
+    assert.equal(h.onDisk(), undefined);
+    assert.deepEqual(h.session.currentPolicy().appProxyBundles, [second]);
+    unblock();
+    await tick();
+    assert.deepEqual(h.onDisk().appProxyOnlyBundles, [second]);
+    assert.deepEqual(h.onDisk().policy.appProxyBundles, [second]);
+    assert.equal(h.failures(), 0);
+    h.session.dispose();
+  }
+  {
+    const h = appProxyHarness();
+    h.session.applyPolicyChange = async () => { throw Error('unexpected_failure'); };
+    h.editor.begin();
+    h.editor.selectMode('all');
+    await h.editor.exit();
+    assert.equal(h.editor.isEditing(), false);
+    assert.equal(h.alerts.length, 1);
+    assert.match(h.alerts[0], /未生效/);
+    assert.equal(h.views.at(-1).mode, 'profile');
+    h.session.dispose();
+  }
+  // Storage failure is reported independently of session admission. No partial batch at the limit.
+  {
+    let fail = true;
+    const h = appProxyHarness({ write: async () => { if (fail) throw Error('disk_full'); } });
+    h.editor.begin();
+    h.editor.selectMode('except');
+    const full = Array.from({length: contract.MAX_APP_BUNDLES}, (_, i) => 'org.example.item' + i);
+    assert.match(h.editor.addManual([...full, first].join(' ')), /256/);
+    assert.match(h.editor.addManual(first + ',invalid!'), /无效/);
+    assert.deepEqual(h.views.at(-1).bundles, []);
+    assert.equal(h.editor.addManual(full.join('\n')), '');
+    assert.match(h.editor.addManual(first), /256/);
+    assert.equal(h.editor.addManual(full[0]), '');
+    assert.deepEqual(h.views.at(-1).bundles, full);
+    await tick();
+    assert.equal(h.failures(), 1);
+    assert.equal(h.onDisk(), undefined);
+    await h.editor.exit();
+    await tick();
+    assert.equal(h.session.currentPolicy().appProxyMode, 'except');
+    assert.equal(h.failures(), 2);
+    assert.equal(h.onDisk(), undefined);
+    fail = false;
+    h.editor.begin();
+    h.editor.remove(full[0]);
+    await h.editor.exit();
+    await tick();
+    assert.deepEqual(h.onDisk().policy.appProxyBundles, full.slice(1));
+    assert.deepEqual(h.onDisk().appProxyBypassBundles, full.slice(1));
+    h.session.dispose();
+  }
+  {
+    let finish;
+    const h = appProxyHarness({ validate: () => new Promise(resolve => { finish = resolve; }) });
+    h.editor.begin();
+    h.editor.selectMode('all');
+    const pending = h.editor.exit();
+    h.editor.dispose();
+    h.session.dispose();
+    const published = h.views.length;
+    finish('');
+    await pending;
+    assert.equal(h.views.length, published);
+    assert.equal(h.onDisk(), undefined);
+    assert.equal(h.editor.begin(), false);
+  }
+}
+
 async function main() {
+  await testAppProxyEditor();
   // A policy reload replaces the service operation, but still belongs to the same connection attempt.
   for (const fails of [false, true]) {
     const events = [];
