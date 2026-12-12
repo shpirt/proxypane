@@ -239,27 +239,28 @@ export class UiProfileController {
     }
   }
 
-  submitAddSubscription(rawName: string, rawUrl: string, onSuccess: () => void): void {
+  private subscriptionUrlError(url: string): string {
+    try {
+      subscriptionHost(url);
+      return '';
+    } catch (_error) {
+      return this.ports.describeError('invalid_url');
+    }
+  }
+
+  submitAddSubscription(rawName: string, rawUrl: string, onSuccess: () => void, onAccepted?: () => void): void {
     if (this.profileBusy) {
       return;
     }
     const trimmedUrl = rawUrl.trim();
-    if (trimmedUrl.length === 0) {
-      this.addSheetError = '请输入 https:// 订阅链接';
+    this.addSheetError = trimmedUrl.length === 0 ? '请输入 https:// 订阅链接' : this.subscriptionUrlError(trimmedUrl);
+    if (this.addSheetError.length > 0) {
       this.emit();
       return;
     }
-    try {
-      subscriptionHost(trimmedUrl);
-    } catch (_error) {
-      this.addSheetError = this.ports.describeError('invalid_url');
-      this.emit();
-      return;
-    }
-    this.addSheetError = '';
-    this.emit();
+    onAccepted?.();
     this.runProfile(async (): Promise<void> => {
-      const finalName = suggestProfileName(rawName, trimmedUrl);
+      const finalName = rawName.trim() ? suggestProfileName(rawName, trimmedUrl) : '';
       try {
         const selectAfter = await this.shouldSelectAfterImport();
         const outcome = await this.ports.manager.addSubscription(finalName, trimmedUrl, selectAfter);
@@ -452,11 +453,12 @@ export class UiProfileController {
     });
   }
 
-  runSaveEdit(id: string, rawName: string, rawUrl: string, onSuccess: () => void): void {
-    this.runProfile((): Promise<void> => this.saveEdit(id, rawName, rawUrl, onSuccess));
+  runSaveEdit(id: string, rawName: string, rawUrl: string, onSuccess: () => void, onAccepted?: () => void): void {
+    this.runProfile((): Promise<void> => this.saveEdit(id, rawName, rawUrl, onSuccess, onAccepted));
   }
 
-  async saveEdit(id: string, rawName: string, rawUrl: string, onSuccess: () => void): Promise<void> {
+  async saveEdit(id: string, rawName: string, rawUrl: string, onSuccess: () => void,
+    onAccepted?: () => void): Promise<void> {
     const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
     if (target === undefined) {
       return;
@@ -473,6 +475,14 @@ export class UiProfileController {
       this.emit();
       return;
     }
+    if (target.source === 'subscription' && nextUrl.length > 0) {
+      this.editSheetError = this.subscriptionUrlError(nextUrl);
+      if (this.editSheetError.length > 0) {
+        this.emit();
+        return;
+      }
+    }
+    onAccepted?.();
     try {
       const changes: ProfileEditChanges = {};
       if (nextName !== target.name) {

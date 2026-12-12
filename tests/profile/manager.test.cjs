@@ -433,6 +433,40 @@ async function main() {
     assert.equal(asyncBad.detailCode, 'core_check:invalid_config');
   }
 
+  // Use advisory filenames from the final HTTPS response only. Bad metadata must not reject the body.
+  {
+    const cases = [
+      ['attachment; filename="My; Daily.json"', 'My; Daily'],
+      ['inline; FILENAME=Daily.JSON', 'Daily'],
+      ["attachment; filename*=utf-8''%FF; filename=Good.json", 'Good'],
+      ['attachment; filename=One; filename=Two'],
+      ['attachment; filename="broken'],
+      ['attachment; filename="Bad\r\nHeader.json"'],
+      ['attachment; filename="../../outside.json"'],
+      ["attachment; filename*=UTF-8''%E2%80%AEhidden.json"],
+      ['attachment; filename="https://sub.example/x?t=secret"'],
+      ['attachment; filename="token=secret.json"'],
+      ['attachment; filename="secret.json"'],
+      ['attachment; filename="private.json"'],
+      ['attachment; filename="redirectKey.json"'],
+      ['attachment; filename="0123456789abcdef0123456789abcdef.json"'],
+      ['attachment; filename="12345678-abcd-abcd-abcd-123456789abc.json"'],
+      ['attachment; filename="' + 'x'.repeat(2048) + '"'],
+      ['attachment; filename=".json"'],
+      [undefined]
+    ];
+    for (const [header, expected = 'sub.example'] of cases) {
+      let requests = 0;
+      const ctx = setup(async () => ++requests === 1 ?
+        { statusCode: 302, location: 'https://cdn.example/file?key=redirectKey',
+          contentDisposition: 'attachment; filename=Redirect.json', body: Buffer.alloc(0) } :
+        { statusCode: 200, location: '', contentDisposition: header, body: Buffer.from('{"ok":true}') });
+      const result = await ctx.manager.addSubscription('', 'https://sub.example/private?key=secret', true);
+      assert.equal(result.meta.name, expected);
+      assert.equal(requests, 2);
+    }
+  }
+
   // 9. subscription-userinfo parsing, suggestProfileName, renameProfile, replaceLocalProfile & refresh failure record
   {
     assert.equal(storeMod.parseSubscriptionUserInfo(undefined), null);

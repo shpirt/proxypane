@@ -42,11 +42,13 @@ export interface FetchResponse {
   location: string;
   body: Uint8Array;
   userInfoHeader?: string;
+  contentDisposition?: string;
 }
 
 export interface SubscriptionDownloadResult {
   body: string;
   quota: SubscriptionQuota | null;
+  suggestedName?: string;
 }
 
 export interface HttpTransport {
@@ -357,6 +359,70 @@ export function suggestProfileName(rawName: string, fallbackSource: string): str
   return sanitized.length > 0 ? sanitized : '未命名配置';
 }
 
+// RFC 6266 / 8187. A malformed suggestion never invalidates a usable subscription.
+function dispositionName(header: string | undefined): string {
+  if (typeof header !== 'string' || header.length > 1024 || CONTROL.test(header)) {
+    return '';
+  }
+  const separator = header.indexOf(';');
+  if (separator < 0 || !/^(attachment|inline)$/i.test(header.slice(0, separator).trim())) {
+    return '';
+  }
+  const seen = new Set<string>();
+  let plain = '';
+  let extended = '';
+  let rest = header.slice(separator);
+  while (rest.length > 0) {
+    const match = /^;\s*([\w*-]+)\s*=\s*(?:"([^"\\]*)"|([^,;"\s]+))\s*/.exec(rest);
+    if (match === null) {
+      return '';
+    }
+    rest = rest.slice(match[0].length);
+    const key = match[1].toLowerCase();
+    if (seen.has(key)) {
+      return '';
+    }
+    seen.add(key);
+    if (key === 'filename') {
+      plain = match[2] ?? match[3] ?? '';
+    } else if (key === 'filename*' && match[3]) {
+      const encoded = /^utf-8'[a-z0-9-]*'([^']+)$/i.exec(match[3]);
+      if (encoded !== null) {
+        try {
+          extended = decodeURIComponent(encoded[1]);
+        } catch (_error) {
+          // Malformed UTF-8 or percent escapes. The ordinary filename may still be usable.
+          extended = '';
+        }
+      }
+    }
+  }
+  const filename = extended || plain;
+  return CONTROL.test(filename) ? '' : filename.trim().replace(/\.json$/i, '').trim();
+}
+
+function safeSubscriptionName(header: string | undefined, urls: string[]): string {
+  const name = dispositionName(header);
+  if (!name || name.length > MAX_NAME_LENGTH || BIDI.test(name) ||
+    /[\/\\:@?#%=&\u007f-\u009f\u200b-\u200d\u2028\u2029\ufeff]|^\.+$/.test(name) ||
+    /[a-z0-9_-]{24,}|\d{12,}/i.test(name)) {
+    return '';
+  }
+  // A service can echo a short secret from a path or query in an otherwise ordinary filename.
+  const folded = name.toLowerCase();
+  for (const url of urls) {
+    try {
+      const parts = decodeURIComponent(url).toLowerCase().split(/[\/?&#=:@]/);
+      if (parts.some((part: string): boolean => part === folded || (part.length >= 4 && folded.includes(part)))) {
+        return '';
+      }
+    } catch (_error) {
+      return '';
+    }
+  }
+  return name;
+}
+
 export class SubscriptionDownloader {
   private readonly transport: HttpTransport;
   private beforeHop?: () => void;
@@ -391,6 +457,7 @@ export class SubscriptionDownloader {
     }
 
     let currentUrl = url;
+    const requestUrls = [url];
     for (let hop = 0; hop <= MAX_ALLOWED_REDIRECTS + 1; hop++) {
       if (hop > 0 && this.beforeHop !== undefined) {
         this.beforeHop();
@@ -413,6 +480,7 @@ export class SubscriptionDownloader {
           throw new ProfileActionError('redirect_refused', 'redirect_limit');
         }
         currentUrl = resolveHttpsRedirect(currentUrl, response.location);
+        requestUrls.push(currentUrl);
         continue;
       }
       if (status < 200 || status >= 300) {
@@ -423,7 +491,8 @@ export class SubscriptionDownloader {
       }
       return {
         body: decodeStrictUtf8(response.body),
-        quota: parseSubscriptionUserInfo(response.userInfoHeader)
+        quota: parseSubscriptionUserInfo(response.userInfoHeader),
+        suggestedName: safeSubscriptionName(response.contentDisposition, requestUrls)
       };
     }
     throw new ProfileActionError('redirect_refused', 'redirect_limit');
@@ -513,12 +582,12 @@ export class ProfileManager {
   }
 
   async addSubscription(name: string, url: string, selectAfter: boolean): Promise<ProfileOperationResult> {
-    const cleanName = validateProfileName(name);
+    const cleanName = name.trim() ? validateProfileName(name) : '';
     validateSubscriptionUrl(url);
     const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes };
     const downloaded = await this.downloader.downloadWithMeta(url, downloadOpts);
     const input = new NewProfile();
-    input.name = cleanName;
+    input.name = cleanName || downloaded.suggestedName || suggestProfileName('', url);
     input.source = 'subscription';
     input.family = this.family;
     input.dialect = this.dialect;
