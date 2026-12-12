@@ -14,14 +14,14 @@ interface SortOption {
 }
 
 const LAYOUT_OPTIONS: LayoutOption[] = [
-  { id: 'grid', label: '双列卡片', viewId: 'node-layout-grid-btn' },
+  { id: 'grid', label: '自适应网格', viewId: 'node-layout-grid-btn' },
   { id: 'list', label: '单列列表', viewId: 'node-layout-list-btn' }
 ];
 
 const SORT_OPTIONS: SortOption[] = [
   { id: 'default', label: '默认顺序', viewId: 'node-sort-default-btn' },
   { id: 'latency_asc', label: '按延迟从低到高', viewId: 'node-sort-latency-btn' },
-  { id: 'hide_timeout', label: '隐藏超时', viewId: 'node-sort-hide-timeout-btn' }
+  { id: 'hide_timeout', label: '隐藏超时和失败节点', viewId: 'node-sort-hide-timeout-btn' }
 ];
 
 @Component
