@@ -45,6 +45,7 @@ export struct ProcessLogPanel {
   @State private showTechnicalInfo: boolean = false;
   @State private showHistory: boolean = false;
   @State private expanded: string[] = [];
+  @State private refreshAngle: number = 0;
   onRefresh: () => void = (): void => {};
   onClear: () => void = (): void => {};
   onExport: () => void = (): void => {};
@@ -229,12 +230,17 @@ export struct ProcessLogPanel {
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.arrow_clockwise'))
           .fontSize(18).fontColor([ThemeColors.textSecondary])
+          .rotate({ angle: this.refreshAngle })
+          .animation({ duration: 360, curve: Curve.EaseOut })
       }
       .id('refresh-lifecycle-logs-btn')
       .width(44).height(44)
       .backgroundColor(Color.Transparent)
       .accessibilityText('刷新进程日志')
-      .onClick((): void => { this.onRefresh(); })
+      .onClick((): void => {
+        this.refreshAngle += 360;
+        this.onRefresh();
+      })
       Button() {
         Row({ space: 5 }) {
           SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
