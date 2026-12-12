@@ -16,7 +16,7 @@ export struct SegmentedControl {
 
   build() {
     Stack({ alignContent: Alignment.Start }) {
-      if (this.options.length > 0) {
+      if (this.selected >= 0 && this.selected < this.options.length) {
         Row()
           .width((100 / this.options.length) + '%')
           .height(this.onCard ? ThemeSpacing.touchMinHeight : 38)

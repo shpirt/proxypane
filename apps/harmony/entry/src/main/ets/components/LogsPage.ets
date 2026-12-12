@@ -1,4 +1,4 @@
-import { LengthMetrics } from '@kit.ArkUI';
+import { ToolbarAction } from './ToolbarAction';
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
 import { formatClockTime, formatLogLevel, LogEntry, LogLevel } from '@proxypane/contract';
 import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius } from '../theme/ThemeTokens';
@@ -8,8 +8,10 @@ const LEVELS: FilterLevel[] = ['all', 'info', 'warn', 'error', 'debug', 'trace',
 const FILTER_OPTIONS: SegmentOption[] = LEVELS.map((level: FilterLevel, index: number): SegmentOption => {
   return { id: 'logs-filter-' + index, label: level === 'all' ? '全部' : formatLogLevel(level) };
 });
-const OPTION_WIDTH = 60;
-const TRACK_WIDTH = OPTION_WIDTH * LEVELS.length + 6;
+const TRACK_WIDTH = 486;
+const PAGE_SIZE = 4;
+const COMMON_LEVELS = FILTER_OPTIONS.slice(0, PAGE_SIZE);
+const OTHER_LEVELS = FILTER_OPTIONS.slice(PAGE_SIZE);
 
 function levelColor(level: LogLevel): Resource {
   if (level === 'info') return ThemeColors.accentText;
@@ -24,8 +26,8 @@ export struct LogsPage {
   @Prop @Watch('updateTail') entries: LogEntry[] = [];
   @Prop hasEntries: boolean = false;
   @Prop @Watch('revealFilter') filter: FilterLevel = 'all';
-  private readonly filterScroll: Scroller = new Scroller();
-  private filterWidth: number = 0;
+  @State private filterPage: number = 0;
+  @State private compactFilters: boolean = true;
   @Prop query: string = '';
   @Prop searching: boolean = false;
   @Prop split: boolean = false;
@@ -46,19 +48,13 @@ export struct LogsPage {
   @BuilderParam actions: () => void;
   @BuilderParam processPanel: () => void;
 
+  aboutToAppear(): void {
+    this.compactFilters = !isMediumOrLarger(this.widthBp);
+    this.revealFilter();
+  }
+
   private revealFilter(): void {
-    if (this.filterWidth <= 0 || this.filterWidth >= TRACK_WIDTH) return;
-    const offset = this.filterScroll.currentOffset().xOffset;
-    const left = LEVELS.indexOf(this.filter) * OPTION_WIDTH;
-    const right = left + OPTION_WIDTH + 6;
-    const inset = 16;
-    if (left < offset + inset || right > offset + this.filterWidth - inset) {
-      this.filterScroll.scrollTo({
-        xOffset: Math.min(TRACK_WIDTH - this.filterWidth, Math.max(0, (left + right - this.filterWidth) / 2)),
-        yOffset: 0,
-        animation: { duration: 160, curve: Curve.EaseOut }
-      });
-    }
+    this.filterPage = Math.floor(LEVELS.indexOf(this.filter) / PAGE_SIZE);
   }
 
   private updateTail(): void {
@@ -81,83 +77,91 @@ export struct LogsPage {
     return this.canPullLogs ? '暂无内核日志' : '连接后可查看运行日志';
   }
 
-  private resetLabel(): string {
-    if (this.query.trim().length === 0) return '查看全部';
-    return this.filter === 'all' ? '清除搜索' : '清除筛选';
+  @Builder
+  private emptyStream() {
+    Column({ space: 12 }) {
+      Text(this.emptyText())
+        .fontSize(ThemeFont.rowValue)
+        .fontColor(ThemeColors.textSecondary)
+        .textAlign(TextAlign.Center)
+      if (this.failed && this.canPullLogs) {
+        Button('重新读取')
+          .id('logs-retry-btn')
+          .height(44).fontSize(ThemeFont.rowValue)
+          .fontColor(ThemeColors.accentText).backgroundColor(ThemeColors.bgSub)
+          .onClick((): void => { this.onPullLogs(); })
+      }
+    }
+    .id('logs-empty')
+    .width('100%').height('100%')
+    .padding({ left: 16, right: 16, top: this.query.trim().length > 0 ? 24 : 0 })
+    .justifyContent(this.query.trim().length > 0 ? FlexAlign.Start : FlexAlign.Center)
   }
 
   @Builder
-  private emptyStream() {
-    Scroll() {
-      Column({ space: 12 }) {
-        Stack({ alignContent: Alignment.Center }) {
-          SymbolGlyph(this.hasEntries ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.doc_text'))
-            .fontSize(22)
-            .fontColor([ThemeColors.textSecondary])
+  private levelTrack() {
+    if (this.compactFilters) {
+      Row({ space: 6 }) {
+        Swiper() {
+          SegmentedControl({
+            selected: LEVELS.indexOf(this.filter),
+            options: COMMON_LEVELS,
+            onSelect: (index: number): void => { this.onFilter(LEVELS[index]); }
+          })
+          SegmentedControl({
+            selected: LEVELS.indexOf(this.filter) - PAGE_SIZE,
+            options: OTHER_LEVELS,
+            onSelect: (index: number): void => { this.onFilter(LEVELS[index + PAGE_SIZE]); }
+          })
         }
-        .width(48).height(48)
-        .borderRadius(24)
-        .backgroundColor(ThemeColors.bgSub)
-        Text(this.emptyText())
-          .fontSize(16).fontWeight(FontWeight.Medium)
-          .fontColor(ThemeColors.textPrimary).textAlign(TextAlign.Center)
-        if (this.failed && this.canPullLogs) {
-          Button('重新读取')
-            .id('logs-retry-btn')
-            .height(44).fontSize(ThemeFont.rowValue)
-            .fontColor(ThemeColors.accentText).backgroundColor(ThemeColors.bgSub)
-            .onClick((): void => { this.onPullLogs(); })
-        } else if (this.hasEntries) {
-          Button(this.resetLabel())
-            .id('logs-reset-filter-btn')
-            .height(44).padding({ left: 22, right: 22 })
-            .fontSize(ThemeFont.rowValue).fontWeight(FontWeight.Medium)
-            .fontColor(ThemeColors.accentText).backgroundColor(ThemeColors.bgSub)
-            .onClick((): void => {
-              this.onFilter('all');
-              this.onSearch('');
-            })
+        .id('logs-levels')
+        .layoutWeight(1)
+        .height(44)
+        .index(this.filterPage)
+        .loop(false)
+        .indicator(false)
+        .duration(220)
+        .borderRadius(ThemeRadius.pill)
+        .clip(true)
+        .onChange((index: number): void => { this.filterPage = index; })
+        Row() {
+          ToolbarAction({
+            icon: this.filterPage === 0 ? $r('sys.symbol.chevron_right') : $r('sys.symbol.chevron_left'),
+            iconSize: 16
+          })
         }
+        .id('logs-levels-page-btn')
+        .width(44).height(44)
+        .focusable(true)
+        .accessibilityText(this.filterPage === 0 ? '更多日志级别' : '常用日志级别')
+        .onClick((): void => { this.filterPage = this.filterPage === 0 ? 1 : 0; })
       }
-      .id('logs-empty')
       .width('100%')
-      .padding({ top: 12, bottom: 12, left: 16, right: 16 })
+    } else {
+      SegmentedControl({
+        selected: LEVELS.indexOf(this.filter),
+        options: FILTER_OPTIONS,
+        onSelect: (index: number): void => { this.onFilter(LEVELS[index]); }
+      })
+      .id('logs-levels')
+      .width(TRACK_WIDTH)
     }
-    .width('100%').height('100%')
-    .align(Alignment.Center)
-    .edgeEffect(EdgeEffect.None)
   }
 
   @Builder
   private filters() {
     Row({ space: 12 }) {
       Row() {
-        Scroll(this.filterScroll) {
-          SegmentedControl({
-            selected: LEVELS.indexOf(this.filter),
-            options: FILTER_OPTIONS,
-            onSelect: (index: number): void => { this.onFilter(LEVELS[index]); }
-          })
-          .width(TRACK_WIDTH)
-        }
-        .id('logs-levels')
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.None)
-        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(16) })
-        .width('100%')
-        .constraintSize({ maxWidth: TRACK_WIDTH })
-        .height(44)
-        .borderRadius(ThemeRadius.pill)
-        .clip(true)
-        .onAreaChange((_old: Area, area: Area): void => {
-          if (this.filterWidth !== Number(area.width)) {
-            this.filterWidth = Number(area.width);
-            this.revealFilter();
-          }
-        })
+        this.levelTrack()
       }
       .layoutWeight(1)
+      .onAreaChange((_old: Area, area: Area): void => {
+        const compact = Number(area.width) < TRACK_WIDTH;
+        if (this.compactFilters !== compact) {
+          this.compactFilters = compact;
+          this.revealFilter();
+        }
+      })
       if (isMediumOrLarger(this.widthBp)) {
         this.actions()
       }
@@ -166,6 +170,7 @@ export struct LogsPage {
     if (this.searching) {
       Search({ value: this.query, placeholder: '搜索域名、规则或错误' })
         .id('logs-search-input')
+        .cancelButton({ style: CancelButtonStyle.INPUT })
         .height(44)
         .backgroundColor(ThemeColors.bgCard)
         .onChange((value: string): void => { this.onSearch(value); })
