@@ -258,10 +258,12 @@ export struct ProcessLogPanel {
           .fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
       }
       .width('100%')
-      .padding({ bottom: 20 })
+      .padding({ bottom: 4 })
     }
     .align(Alignment.Top)
     .width('100%')
     .height('100%')
+    .borderRadius(ThemeRadius.card)
+    .clip(true)
   }
 }
