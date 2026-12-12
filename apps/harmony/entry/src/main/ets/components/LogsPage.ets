@@ -1,6 +1,7 @@
 import { ToolbarAction } from './ToolbarAction';
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
 import { formatClockTime, formatLogLevel, formatLogMessage, LogEntry, LogLevel, LogRow } from '@proxypane/contract';
+import { LogListSource, logRowKey } from '../control/LogListSource';
 import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius } from '../theme/ThemeTokens';
 
 type FilterLevel = LogLevel | 'all';
@@ -40,6 +41,7 @@ export struct LogsPage {
   private streamReady: boolean = false;
   private scrolling: boolean = false;
   private readonly stream: Scroller = new Scroller();
+  private readonly source: LogListSource = new LogListSource();
   onToggleAutoPull: (isOn: boolean) => void = (): void => {};
   onPullLogs: () => void = (): void => {};
   onFilter: (level: FilterLevel) => void = (): void => {};
@@ -48,6 +50,7 @@ export struct LogsPage {
   @BuilderParam processPanel: () => void;
 
   aboutToAppear(): void {
+    this.source.update(this.entries);
     this.compactFilters = !isMediumOrLarger(this.widthBp);
     this.revealFilter();
   }
@@ -57,6 +60,7 @@ export struct LogsPage {
   }
 
   private updateTail(): void {
+    if (!this.source.update(this.entries)) return;
     if (this.entries.length === 0) {
       this.following = true;
     } else if (this.following && this.streamReady && !this.scrolling) {
@@ -246,7 +250,7 @@ export struct LogsPage {
     Stack({ alignContent: Alignment.Bottom }) {
       // Keep one list and scroller alive while a filter has no matches.
       List({ scroller: this.stream, initialIndex: Math.max(0, this.entries.length - 1) }) {
-        ForEach(this.entries, (row: LogRow) => {
+        LazyForEach(this.source, (row: LogRow) => {
           ListItem() {
             Column() {
               if (row.missedBefore > 0) {
@@ -255,7 +259,7 @@ export struct LogsPage {
               this.line(row.entry)
             }
           }
-        }, (row: LogRow): string => row.entry.seq + '-' + row.entry.tsMs + '-' + row.missedBefore)
+        }, (row: LogRow): string => logRowKey(row))
       }
       .id(this.entries.length > 0 ? 'logs-text' : 'logs-stream')
       .width('100%').height('100%')
