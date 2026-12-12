@@ -160,7 +160,6 @@ struct Index {
   @State exportingDiagnostics: boolean = false;
   @State autoPullLogs: boolean = false;
   private logsPageVisible: boolean = false;
-  private processPageVisible: boolean = false;
   @State subName: string = '';
   @State subUrl: string = '';
   @State profiles: ProfileMeta[] = [];
@@ -296,6 +295,8 @@ struct Index {
     hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', info);
     this.pageForeground = true;
     this.startConnectionsTimer();
+    // EntryAbility records the foreground event before emitting this signal. onPageShow can run earlier.
+    this.refreshVisibleLifecycleLogs();
     this.logReader.resume(this.autoPullLogs);
     this.notifications?.refreshPermission().catch(() => {});
     this.sessionCtrl?.syncOnForeground();
@@ -493,9 +494,7 @@ struct Index {
           this.liveProcessKey = key;
         }
         appendLifecycleLog(this.context?.filesDir, 'ui', kind, key);
-        if (this.processPageVisible || (this.logsPageVisible && this.processOpen)) {
-          this.refreshLifecycleLogs();
-        }
+        this.refreshVisibleLifecycleLogs();
       },
       onAutoLogSync: (shouldRun: boolean): void => {
         if (shouldRun) {
@@ -682,9 +681,6 @@ struct Index {
     this.startConnectionsTimer();
     this.notifications?.refreshPermission().catch(() => {});
     this.sessionCtrl?.syncOnForeground();
-    if (this.processPageVisible || (this.logsPageVisible && this.processOpen)) {
-      this.refreshLifecycleLogs();
-    }
     this.logReader.resume(this.autoPullLogs);
   }
 
@@ -706,6 +702,18 @@ struct Index {
     this.authObserver?.dispose();
     this.notifications?.dispose();
     this.client.close().catch(() => {});
+  }
+
+  private refreshVisibleLifecycleLogs(): void {
+    if (!this.pageForeground) {
+      return;
+    }
+    // The destination may not have received onShown yet when the app resumes.
+    const path = this.navPathStack.getAllPathName();
+    const current = path[path.length - 1];
+    if (current === 'process_logs' || (current === 'logs' && this.processOpen)) {
+      this.refreshLifecycleLogs();
+    }
   }
 
   private refreshLifecycleLogs(): void {
@@ -2003,8 +2011,6 @@ struct Index {
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.scrollInset() > 0 ? [LayoutSafeAreaEdge.BOTTOM] : [])
       .backgroundColor(ThemeColors.bgCanvas)
-      .onShown((): void => { this.processPageVisible = true; })
-      .onHidden((): void => { this.processPageVisible = false; })
     } else if (name === 'about') {
       NavDestination() {
         AboutPage({
