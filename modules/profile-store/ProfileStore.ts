@@ -406,7 +406,7 @@ export class ProfileStore extends ProfileReader {
       const index = await this.load();
       const meta = find(index, id);
       meta.name = cleanName;
-      meta.updatedAt = this.clock();
+      // updatedAt is the last successful import or refresh, not a label edit.
       await this.save(index);
       return copyMeta(meta);
     });
@@ -439,10 +439,11 @@ export class ProfileStore extends ProfileReader {
       await this.files.writeAtomic(nextPath, await this.box.seal('url', id, nextUrlRev, this.text.encode(url)));
       meta.urlRev = nextUrlRev;
       meta.host = host;
+      meta.lastRefreshErrorCode = '';
+      meta.lastRefreshFailedAt = 0;
       if (meta.status === 'url_unreadable') {
         meta.status = 'ok';
       }
-      meta.updatedAt = this.clock();
       try {
         await this.save(index);
       } catch (error) {
@@ -476,15 +477,14 @@ export class ProfileStore extends ProfileReader {
         await this.files.writeAtomic(nextPath, await this.box.seal('url', id, nextUrlRev, this.text.encode(nextUrl)));
         meta.urlRev = nextUrlRev;
         meta.host = host;
+        meta.lastRefreshErrorCode = '';
+        meta.lastRefreshFailedAt = 0;
         if (meta.status === 'url_unreadable') {
           meta.status = 'ok';
         }
       }
       if (cleanName !== undefined) {
         meta.name = cleanName;
-      }
-      if (cleanName !== undefined || nextUrl !== undefined) {
-        meta.updatedAt = this.clock();
       }
       try {
         await this.save(index);

@@ -643,6 +643,15 @@ async function main() {
     assert.equal(failed.selectedMeta.lastRefreshErrorCode, 'invalid:json');
     assert.equal(failed.profileErrorText, '');
     assert.equal(failed.selectedMeta.current.rev, before.current.rev);
+    await h.controller.saveEdit(before.id, 'Renamed', '', () => {});
+    const renamed = h.controller.snapshot().selectedMeta;
+    assert.equal(renamed.updatedAt, before.updatedAt);
+    assert.equal(renamed.lastRefreshErrorCode, 'invalid:json');
+    await h.controller.saveEdit(before.id, 'Renamed', 'https://other.example/b', () => {});
+    const replaced = h.controller.snapshot().selectedMeta;
+    assert.equal(replaced.lastRefreshErrorCode, '');
+    assert.equal(replaced.lastRefreshFailedAt, 0);
+    assert.equal(replaced.updatedAt, before.updatedAt);
     assert.equal(h.contentChangedMetas.length, 0);
   }
 
