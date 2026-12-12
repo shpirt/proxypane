@@ -232,6 +232,41 @@ function setupHarness(overrides = {}) {
 }
 
 async function main() {
+  // A policy reload replaces the service operation, but still belongs to the same connection attempt.
+  for (const fails of [false, true]) {
+    const events = [];
+    const h = setupHarness({ onProcessEvent: (a, kind) => events.push([a, kind]) });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    assert.equal(await h.session.connectVpn(), true);
+    if (fails) h.client.reloadError = new Error('reload_failed');
+    await h.session.applyPolicyChange({ routingMode: 'rule', dnsStrategy: 'prefer_ipv4', globalOutbound: '' });
+    const op = h.calls.find(([name]) => name === 'reload')[1];
+    assert.equal(op, 'op-2');
+    h.session.observeServiceEnded(true, makeSnapshot('session', 'Connected', fails ? 'op-1' : op));
+    assert.deepEqual(events.at(-1), [1, 'interrupted']);
+    assert.deepEqual(events.slice(-3), [[1, 'reload'], [1, fails ? 'reload_failed' : 'reloaded'], [1, 'interrupted']]);
+    h.session.dispose();
+  }
+  // A late reply cannot turn a stopped attempt back into a connected one.
+  for (const source of ['policy', 'profile']) {
+    const events = [];
+    const h = setupHarness({ onProcessEvent: (a, kind) => events.push([a, kind]) });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    h.client.reload = async op => {
+      assert.equal(await h.session.disconnectVpn(), true);
+      return makeSnapshot('session', 'Connected', op);
+    };
+    if (source === 'profile') {
+      assert.equal(await h.session.reloadSelectedProfile(), false);
+    } else {
+      await h.session.applyPolicyChange({ routingMode: 'rule', dnsStrategy: 'prefer_ipv4', globalOutbound: '' });
+    }
+    assert.deepEqual(events.slice(-3), [[1, 'reload'], [1, 'stop'], [1, 'stopped']]);
+    assert.equal(h.session.snapshot().runningProfileId, '');
+    assert.equal(h.session.snapshot().dnsStrategy, 'profile');
+    h.session.dispose();
+  }
   {
     const events = [];
     const h = setupHarness({
