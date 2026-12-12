@@ -1,7 +1,10 @@
 import { LogRow } from '@proxypane/contract';
 
-export function logRowKey(row: LogRow): string {
-  return row.entry.seq + '-' + row.entry.tsMs + '-' + row.missedBefore;
+function sameRow(a: LogRow, b: LogRow): boolean {
+  const left = a.entry;
+  const right = b.entry;
+  return a.missedBefore === b.missedBefore && (left === right ||
+    (left.seq === right.seq && left.tsMs === right.tsMs && left.level === right.level && left.text === right.text));
 }
 
 // Batch indices refer to the original list. Preserve retained rows when the window moves.
@@ -13,7 +16,7 @@ function rowChanges(previous: LogRow[], next: LogRow[]): DataOperation[] {
     return [{ type: DataOperationType.RELOAD }];
   }
   for (let i = 0; i < retained; i++) {
-    if (logRowKey(previous[removed + i]) !== logRowKey(next[i])) {
+    if (!sameRow(previous[removed + i], next[i])) {
       return [{ type: DataOperationType.RELOAD }];
     }
   }
@@ -29,7 +32,13 @@ function rowChanges(previous: LogRow[], next: LogRow[]): DataOperation[] {
 
 export class LogListSource implements IDataSource {
   private rows: LogRow[] = [];
+  private revision: number = 0;
   private readonly listeners: Set<DataChangeListener> = new Set<DataChangeListener>();
+
+  // A reload may replace content under the same sequence and timestamp. Never put log text in a key.
+  key(row: LogRow): string {
+    return this.revision + '-' + row.entry.seq + '-' + row.entry.tsMs + '-' + row.missedBefore;
+  }
 
   totalCount(): number {
     return this.rows.length;
@@ -50,6 +59,7 @@ export class LogListSource implements IDataSource {
   update(rows: LogRow[]): boolean {
     const changes = rowChanges(this.rows, rows);
     if (changes.length === 0) return false;
+    if (changes[0].type === DataOperationType.RELOAD) this.revision++;
     this.rows = rows;
     this.listeners.forEach((listener: DataChangeListener): void => listener.onDatasetChange(changes));
     return true;
