@@ -1,4 +1,3 @@
-import { ToolbarAction } from '../components/ToolbarAction';
 import { common, Want } from '@kit.AbilityKit';
 import { SymbolGlyphModifier, uiObserver, window } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
@@ -9,9 +8,9 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import bridge from 'libproxypane.so';
 import {
-  AppProxyMode, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
-  ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, countConnections, describeUserError,
-  DEFAULT_NODE_PROBE_URL, DnsStrategy, formatAppProxySummary, emptyConnectionsState, isControlEnabled,
+  AppProxyMode, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord,
+  ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, describeUserError,
+  DEFAULT_NODE_PROBE_URL, DnsStrategy, formatAppProxySummary, isControlEnabled,
   LogPage, NodeGroup,
   NodeLayoutMode, NodeSortMode, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
   ProcessEventKind, ProcessGroup, projectVpnNotification, RoutingMode, ServiceSnapshot, SessionPolicy, SessionPreferencesStore,
@@ -54,7 +53,6 @@ import { ProfilesTab } from '../components/ProfilesTab';
 import { SettingsTab } from '../components/SettingsTab';
 import { LogSession } from '../control/LogSession';
 import { LogDestination } from '../components/LogDestination';
-import { UtilityHeader } from '../components/UtilityHeader';
 import { AboutPage } from '../components/AboutPage';
 import { AppProxyPage } from '../components/AppProxyPage';
 import { AppCatalogPickerPage } from '../components/AppCatalogPickerPage';
@@ -63,8 +61,7 @@ import { DnsStrategySheet } from '../components/DnsStrategySheet';
 import { ProbeUrlSheet } from '../components/ProbeUrlSheet';
 import { ThemeModeSheet } from '../components/ThemeModeSheet';
 import { NotifySheet } from '../components/NotifySheet';
-import { ConnectionsPage } from '../components/ConnectionsPage';
-import { ConnectionDetailSheet } from '../components/ConnectionDetailSheet';
+import { ConnectionsDestination, ConnectionsPresentation } from '../components/ConnectionsDestination';
 
 const STATUS_TAG = 'PPStatus';
 const CONNECT_DEADLINE_MS = 10000;
@@ -194,14 +191,8 @@ struct Index {
   @State showProbeUrlSheet: boolean = false;
   @State showThemeSheet: boolean = false;
   @State showNotifySheet: boolean = false;
-  @State connectionView: UiConnectionsState = emptyConnectionsState();
-  @StorageLink('connectionStateFilter') connectionsTab: ConnectionStateFilter = 'active';
-  @State connectionsSortMode: ConnectionSortMode = 'date';
-  @State connectionsSearchOpen: boolean = false;
-  @State connectionsSearchQuery: string = '';
-  @State connectionsPaused: boolean = false;
-  @State showConnectionDetailSheet: boolean = false;
-  @State activeConnectionDetailId: string = '';
+  @State private connectionCounts: ConnectionCounts | undefined = undefined;
+  private readonly connections: ConnectionsPresentation = new ConnectionsPresentation();
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
   private manager: ProfileManager | undefined = undefined;
@@ -241,10 +232,10 @@ struct Index {
     list: (current: () => boolean): Promise<ConnectionRecord[]> => this.client.listConnections(current),
     change: (args: ConnectionArgs): Promise<void> => this.client.changeConnections(args),
     publish: (state: UiConnectionsState): void => {
-      this.connectionView = state;
-      if (this.showConnectionDetailSheet && !this.activeDetailConnection()) {
-        this.showConnectionDetailSheet = false;
-        this.activeConnectionDetailId = '';
+      this.connections.view = state;
+      const previous = this.connectionCounts;
+      if (previous?.active !== state.counts?.active || previous?.closed !== state.counts?.closed) {
+        this.connectionCounts = state.counts;
       }
     },
     onChangeError: (ended: boolean): void => {
@@ -731,31 +722,21 @@ struct Index {
     }, this.logs.snapshot);
   }
 
-  private connectionsFeatureEnabled(): boolean {
-    return isControlEnabled(this.coreDescriptor, 'connections');
+  // Keep destination props reactive even when the coordinator object stays the same.
+  private online(): boolean {
+    return this.connectionStatus === 'connected' && this.snapshotView?.phase === 'session' &&
+      this.snapshotView.session.state === 'Connected';
   }
 
-  private connectionsCounts(): ConnectionCounts {
-    return countConnections(this.connectionView.records);
+  private connectionsFeatureEnabled(): boolean {
+    return isControlEnabled(this.coreDescriptor, 'connections');
   }
 
   private connectionsSettingsSummary(): string {
     if (!this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
       return '';
     }
-    return this.connectionView.counts ? `${this.connectionView.counts.active} 条活跃` : '';
-  }
-
-  private activeDetailConnection(): ConnectionRecord | undefined {
-    if (this.activeConnectionDetailId.length === 0) {
-      return undefined;
-    }
-    for (let i = 0; i < this.connectionView.records.length; i++) {
-      if (this.connectionView.records[i].id === this.activeConnectionDetailId) {
-        return this.connectionView.records[i];
-      }
-    }
-    return undefined;
+    return this.connectionCounts ? `${this.connectionCounts.active} 条活跃` : '';
   }
 
   private connectionSession(): string {
@@ -765,7 +746,7 @@ struct Index {
 
   private syncConnections(): void {
     this.connectionsCtrl.sync(this.connectionSession(),
-      this.lifecycle.connectionView(this.currentTab, this.connectionsPaused));
+      this.lifecycle.connectionView(this.currentTab, this.connections.paused));
   }
 
   private async copyPlainText(label: string, value: string): Promise<void> {
@@ -780,50 +761,6 @@ struct Index {
     } catch (_error) {
       this.showToast(`复制${label}失败`);
     }
-  }
-
-  private confirmCloseAllConnections(): void {
-    const session = this.connectionSession();
-    const activeCount = this.connectionsCounts().active;
-    if (activeCount <= 0 || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
-      return;
-    }
-    this.getUIContext().showAlertDialog({
-      message: '断开全部活跃连接？',
-      primaryButton: { value: '取消', action: (): void => {} },
-      secondaryButton: {
-        value: '全部断开',
-        fontColor: ThemeColors.statusError,
-        action: (): void => {
-          if (this.connectionSession() === session) this.closeAllConnections().catch(() => {});
-        }
-      }
-    });
-  }
-
-  private async closeSingleConnection(id: string): Promise<void> {
-    if (id.length === 0 || this.connectionView.busy || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
-      return;
-    }
-    await this.connectionsCtrl.change({ action: 'close', id: id });
-  }
-
-  private async closeAllConnections(): Promise<void> {
-    if (this.connectionView.failures > 0) {
-      this.showToast('请刷新列表后再断开全部连接');
-      return;
-    }
-    if (this.connectionView.busy || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
-      return;
-    }
-    await this.connectionsCtrl.change({ action: 'close_all' });
-  }
-
-  private async clearClosedConnections(): Promise<void> {
-    if (this.connectionView.busy || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
-      return;
-    }
-    await this.connectionsCtrl.change({ action: 'clear_closed' });
   }
 
   private switchTab(index: number): void {
@@ -1065,158 +1002,6 @@ struct Index {
   }
 
   @Builder
-  private buildConnectionDetailSheet() {
-    ConnectionDetailSheet({
-      connection: this.activeDetailConnection(),
-      nowMs: this.connectionView.nowMs,
-      busy: this.connectionView.busy,
-      onCopy: (label: string, value: string): void => {
-        this.copyPlainText(label, value).catch(() => {});
-      },
-      onCloseConnection: (id: string): void => {
-        this.closeSingleConnection(id).catch(() => {});
-      }
-    })
-  }
-
-  @Builder
-  private buildConnectionsMoreMenu() {
-    Menu() {
-      MenuItemGroup({ header: '排序方式' }) {
-        MenuItem({
-          content: '最新建立',
-          symbolEndIcon: this.connectionsSortMode === 'date' ?
-            new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([ThemeColors.accentText]) : undefined
-        })
-          .id('conn-sort-date')
-          .onClick((): void => {
-            this.connectionsSortMode = 'date';
-          })
-
-        MenuItem({
-          content: '实时速率',
-          symbolEndIcon: this.connectionsSortMode === 'rate' ?
-            new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([ThemeColors.accentText]) : undefined
-        })
-          .id('conn-sort-rate')
-          .onClick((): void => {
-            this.connectionsSortMode = 'rate';
-          })
-
-        MenuItem({
-          content: '总流量',
-          symbolEndIcon: this.connectionsSortMode === 'total' ?
-            new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([ThemeColors.accentText]) : undefined
-        })
-          .id('conn-sort-total')
-          .onClick((): void => {
-            this.connectionsSortMode = 'total';
-          })
-      }
-
-      MenuItemGroup() {
-        if (this.connectionsTab === 'active' || this.connectionsTab === 'all') {
-          MenuItem({ content: '断开全部连接' })
-            .id('conn-menu-close-all')
-            .contentFontColor(this.connectionsCounts().active > 0 ? ThemeColors.statusError : ThemeColors.textMuted)
-            .enabled(this.connectionsCounts().active > 0 && !this.connectionView.busy && this.connectionView.failures === 0)
-            .onClick((): void => {
-              this.confirmCloseAllConnections();
-            })
-        }
-        if (this.connectionsTab === 'closed' || this.connectionsTab === 'all') {
-          MenuItem({ content: '清空已关闭记录' })
-            .id('conn-menu-clear-closed')
-            .contentFontColor(this.connectionsCounts().closed > 0 ? ThemeColors.statusError : ThemeColors.textMuted)
-            .enabled(this.connectionsCounts().closed > 0 && !this.connectionView.busy)
-            .onClick((): void => {
-              this.clearClosedConnections().catch(() => {});
-            })
-        }
-      }
-    }
-  }
-
-  @Builder
-  private buildConnectionsNavMenus() {
-    Row({ space: isMediumOrLarger(this.currentWidthBp()) ? 8 : 3 }) {
-      Row() {
-        ToolbarAction({
-          icon: $r('sys.symbol.magnifyingglass'),
-          iconSize: 18,
-          selected: this.connectionsSearchOpen
-        })
-      }
-      .id('conn-search-toggle-btn')
-      .focusable(true)
-      .accessibilitySelected(this.connectionsSearchOpen)
-      .width(44)
-      .height(44)
-      .justifyContent(FlexAlign.Center)
-      .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
-      .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
-      .accessibilityText(this.connectionsSearchOpen ? '关闭搜索' : '搜索连接')
-      .onClick((): void => {
-        this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
-          this.connectionsSearchOpen = !this.connectionsSearchOpen;
-          if (!this.connectionsSearchOpen) {
-            this.connectionsSearchQuery = '';
-          }
-        });
-      })
-
-      Row() {
-        ToolbarAction({
-          icon: this.connectionsPaused ? $r('sys.symbol.play') : $r('sys.symbol.pause'),
-          iconSize: 16,
-          selected: this.connectionsPaused
-        })
-      }
-      .id('conn-pause-toggle-btn')
-      .focusable(true)
-      .accessibilitySelected(this.connectionsPaused)
-      .width(44)
-      .height(44)
-      .justifyContent(FlexAlign.Center)
-      .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
-      .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
-      .accessibilityText(this.connectionsPaused ? '恢复刷新' : '暂停刷新')
-      .onClick((): void => {
-        this.connectionsPaused = !this.connectionsPaused;
-        this.syncConnections();
-        if (this.connectionsPaused) {
-          this.showToast('已暂停刷新');
-        } else {
-          this.showToast('已恢复实时刷新');
-        }
-      })
-
-      Row() {
-        ToolbarAction({
-          icon: $r('sys.symbol.dot_grid_1x2'),
-          iconSize: 18,
-          selected: this.connectionsSortMode !== 'date'
-        })
-      }
-      .id('conn-more-menu-btn')
-      .focusable(true)
-      .accessibilitySelected(this.connectionsSortMode !== 'date')
-      .width(44)
-      .height(44)
-      .justifyContent(FlexAlign.Center)
-      .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
-      .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
-      .accessibilityText('更多操作')
-      .bindMenu(
-        this.isSessionConnected() && this.connectionsFeatureEnabled() ?
-          this.buildConnectionsMoreMenu() : undefined
-      )
-    }
-    .height(44)
-    .alignItems(VerticalAlign.Center)
-  }
-
-  @Builder
   private buildManualBundleSheet() {
     ManualBundleSheet({
       onSubmit: (draft: string): string => {
@@ -1235,7 +1020,7 @@ struct Index {
           page: name,
           widthBp: this.currentWidthBp(),
           bottomInset: this.scrollInset(),
-          connected: this.connectionStatus === 'connected' && this.snapshotView?.session.state === 'Connected',
+          connected: this.online(),
           ended: this.connectionStatus === 'service_ended',
           coreDescriptor: this.coreDescriptor,
           session: this.logs,
@@ -1315,65 +1100,22 @@ struct Index {
       .backgroundColor(ThemeColors.bgCanvas)
     } else if (name === 'connections') {
       NavDestination() {
-        Column() {
-          Column() {
-            UtilityHeader({
-              widthBp: this.currentWidthBp(), page: 'connections', onBack: (): void => { this.navPathStack.pop(); }
-            }) {
-              this.buildConnectionsNavMenus()
-            }
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16 })
-          Column() {
-            ConnectionsPage({
-              widthBp: this.currentWidthBp(),
-              isConnected: this.isSessionConnected(),
-              connectionsEnabled: this.connectionsFeatureEnabled(),
-              connections: this.connectionView.records,
-              nowMs: this.connectionView.nowMs,
-              loading: this.connectionView.loading,
-              refreshFailed: this.connectionView.failures > 0 && (this.connectionView.failures >= 2 ||
-                !this.connectionView.hasSnapshot || this.connectionsPaused),
-              hasSnapshot: this.connectionView.hasSnapshot,
-              busy: this.connectionView.busy,
-              tab: this.connectionsTab,
-              sortMode: this.connectionsSortMode,
-              searchOpen: this.connectionsSearchOpen,
-              searchQuery: this.connectionsSearchQuery,
-              onChangeTab: (tab: ConnectionStateFilter): void => {
-                this.connectionsTab = tab;
-              },
-              onSearchQueryChange: (q: string): void => {
-                this.connectionsSearchQuery = q;
-              },
-              onClearSearch: (): void => {
-                this.connectionsSearchQuery = '';
-                this.connectionsSearchOpen = false;
-              },
-              onReload: (): void => {
-                this.connectionsCtrl.refresh();
-              },
-              onOpenDetail: (id: string): void => {
-                this.activeConnectionDetailId = id;
-                this.showConnectionDetailSheet = true;
-              },
-              onCloseConnection: (id: string): void => {
-                this.closeSingleConnection(id).catch(() => {});
-              },
-              onReturnHome: (): void => {
-                this.navPathStack.pop();
-                this.switchTab(0);
-              }
-            }) {
-              this.buildConnectionsNavMenus()
-            }
-          }
-          .width('100%')
-          .layoutWeight(1)
-        }
-        .width('100%')
-        .height('100%')
+        ConnectionsDestination({
+          widthBp: this.currentWidthBp(),
+          connected: this.online(),
+          enabled: this.connectionsFeatureEnabled(),
+          model: this.connections,
+          controller: this.connectionsCtrl,
+          currentSession: (): string => this.connectionSession(),
+          onPauseChange: (): void => { this.syncConnections(); },
+          onBack: (): void => { this.navPathStack.pop(); },
+          onReturnHome: (): void => {
+            this.navPathStack.pop();
+            this.switchTab(0);
+          },
+          notify: (message: string): void => { this.showToast(message); },
+          onCopy: (label: string, text: string): void => { this.copyPlainText(label, text); }
+        })
       }
       .hideTitleBar(true)
       .backgroundColor(ThemeColors.bgCanvas)
@@ -1423,9 +1165,9 @@ struct Index {
             canStart: this.canStartUi(),
             canCancel: this.canCancelUi(),
             canStop: this.canStopUi(),
-            connectionsEnabled: this.connectionsFeatureEnabled() && this.connectionView.counts !== undefined,
-            activeConnectionsCount: this.connectionView.counts?.active ?? 0,
-            closedConnectionsCount: this.connectionView.counts?.closed ?? 0,
+            connectionsEnabled: this.connectionsFeatureEnabled() && this.connectionCounts !== undefined,
+            activeConnectionsCount: this.connectionCounts?.active ?? 0,
+            closedConnectionsCount: this.connectionCounts?.closed ?? 0,
             appProxyMode: this.appProxy.mode,
             appProxyBundlesCount: this.appProxy.bundles.length,
             appProxyBusy: this.appProxy.applying ||
@@ -1725,20 +1467,6 @@ struct Index {
           backgroundColor: ThemeColors.bgCanvas
         })
 
-      Column()
-        .height(0)
-        .bindSheet($$this.showConnectionDetailSheet, this.buildConnectionDetailSheet(), {
-          title: { title: '连接详情' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas,
-          onDisappear: (): void => {
-            this.activeConnectionDetailId = '';
-          }
-        })
       }
       .height('100%')
       .width('100%')

@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
-require('./resolve.cjs');
+const { output } = require('./resolve.cjs');
+const { EntryLifecycle } = require(require('node:path').join(output,
+  'apps/harmony/entry/src/main/ets/control/EntryLifecycle.js'));
 const { UiConnectionsController } = require('@proxypane/contract');
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -26,7 +28,53 @@ function harness() {
   return { controller, reads, changes, states, errors, last: () => states.at(-1) };
 }
 
+async function testNavigation() {
+  const { controller, reads, last } = harness();
+  let paused = false;
+  const noop = () => {};
+  const sync = () => controller.sync('A', entry.connectionView(3, paused));
+  const entry = new EntryLifecycle({
+    syncConnections: sync, resumeSession: noop, pauseSession: noop, refreshPermission: noop,
+    refreshProcessHistory: noop, resumeLogs: noop, stopLogs: noop, disposeLogs: noop
+  });
+  entry.show();
+  assert.equal(reads[0].detail, 'counts');
+  entry.setRootVisible(false);
+  entry.setConnectionsVisible(true);
+  reads.shift().resolve({ active: 12, closed: 1, all: 13 });
+  await flush();
+  assert.equal(last().counts, undefined);
+  reads.shift().resolve([record('visible')]);
+  await flush();
+  paused = true;
+  sync();
+  entry.hide();
+  entry.onAbilityForeground();
+  assert.equal(reads.length, 0);
+  assert.equal(timers.size, 0);
+  entry.setConnectionsVisible(false);
+  entry.setRootVisible(true);
+  assert.equal(reads[0].detail, 'counts');
+  reads.shift().resolve({ active: 2, closed: 1, all: 3 });
+  await flush();
+  assert.equal(last().counts.active, 2);
+  entry.setRootVisible(false);
+  entry.setConnectionsVisible(true);
+  assert.equal(last().records[0].id, 'visible');
+  assert.equal(reads.length, 0);
+  paused = false;
+  sync();
+  assert.equal(reads.length, 1);
+  entry.dispose();
+  controller.dispose();
+  reads.shift().resolve([]);
+  await flush();
+  assert.equal(last().records[0].id, 'visible');
+  assert.equal(timers.size, 0);
+}
+
 async function main() {
+  await testNavigation();
   const { controller: c, reads, changes, errors, last, states } = harness();
   c.sync('', 'list');
   c.sync('A', 'hidden');
