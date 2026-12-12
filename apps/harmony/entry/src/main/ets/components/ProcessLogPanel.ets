@@ -1,8 +1,11 @@
+import { SymbolGlyphModifier } from '@kit.ArkUI';
 import {
   CoreCapabilityEntry, CoreDescriptor, formatClockTime, ProcessEvent, ProcessGroup, processMessage,
   unavailableCoreDescriptor
 } from '@proxypane/contract';
-import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+import { ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+
+const RECENT_ATTEMPTS = 3;
 
 function dateLabel(event: ProcessEvent): string {
   const date = new Date(event.time);
@@ -33,16 +36,23 @@ export struct ProcessLogPanel {
   @Prop liveKey: string = '';
   @Prop readFailed: boolean = false;
   @Prop coreDescriptor: CoreDescriptor = unavailableCoreDescriptor('not_ready');
-  @State private techExpanded: boolean = false;
+  @Prop exporting: boolean = false;
+  @State private showTechnicalInfo: boolean = false;
+  @State private showHistory: boolean = false;
   @State private expanded: string[] = [];
   onRefresh: () => void = (): void => {};
   onClear: () => void = (): void => {};
-  onCopyDiagnostic: () => void = (): void => {};
+  onExport: () => void = (): void => {};
 
   aboutToAppear(): void {
-    if (this.groups.length > 0) {
+    if (this.groups.length > 0 && this.groups[0].key) {
       this.expanded = [this.groups[0].key];
     }
+  }
+
+  private attemptCount(): number {
+    const last = this.groups.length - 1;
+    return last >= 0 && !this.groups[last].key ? last : this.groups.length;
   }
 
   private toggleGroup(key: string): void {
@@ -70,7 +80,7 @@ export struct ProcessLogPanel {
 
   private confirmClear(): void {
     this.getUIContext().showAlertDialog({
-      title: '清空进程监控日志？',
+      title: '清空进程日志？',
       message: '本地进程记录将被删除，内核日志不受影响。',
       primaryButton: { value: '取消', action: (): void => {} },
       secondaryButton: {
@@ -94,7 +104,9 @@ export struct ProcessLogPanel {
           .width('100%')
           .padding({ top: 4, bottom: 8 })
       }
-      Divider().color(ThemeColors.divider).strokeWidth('1px')
+      if (group.key.length > 0) {
+        Divider().color(ThemeColors.divider).strokeWidth('1px')
+      }
       Row({ space: 7 }) {
         Circle().width(6).height(6).fill(this.indicator(this.outcome(group)))
         Text(this.outcome(group))
@@ -150,120 +162,175 @@ export struct ProcessLogPanel {
 
   @Builder
   private technicalInfo() {
-    Column() {
-      Row() {
-        Text('技术信息')
-          .fontSize(ThemeFont.rowLabel)
-          .fontColor(ThemeColors.textPrimary)
-          .fontWeight(FontWeight.Medium)
-          .layoutWeight(1)
-        SymbolGlyph(this.techExpanded ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
-          .fontSize(15).fontColor([ThemeColors.textMuted])
+    Column({ space: 14 }) {
+      Text(this.coreDescriptor.linked ?
+        this.coreDescriptor.coreId + ' ' + this.coreDescriptor.coreVersion + ' · ' +
+        this.coreDescriptor.bridgeAbiVersion + ' · ' + this.coreDescriptor.configDialect : '内核未链接')
+        .id('core-info').fontSize(ThemeFont.body).fontColor(ThemeColors.textPrimary)
+      if (this.coreDescriptor.coreRevision.length > 0) {
+        Text('提交 ' + this.coreDescriptor.coreRevision.slice(0, 12))
+          .fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
       }
-      .id('logs-tech-toggle')
-      .width('100%')
-      .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-      .onClick((): void => { this.techExpanded = !this.techExpanded; })
-
-      if (this.techExpanded) {
-        Divider().strokeWidth('1px').color(ThemeColors.divider)
-        Column({ space: 14 }) {
-          Text(this.coreDescriptor.linked ?
-            this.coreDescriptor.coreId + ' ' + this.coreDescriptor.coreVersion + ' · ' +
-            this.coreDescriptor.bridgeAbiVersion + ' · ' + this.coreDescriptor.configDialect : '内核未链接')
-            .id('core-info').fontSize(ThemeFont.body).fontColor(ThemeColors.textPrimary)
-          if (this.coreDescriptor.coreRevision.length > 0) {
-            Text('提交 ' + this.coreDescriptor.coreRevision.slice(0, 12))
-              .fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
-          }
-          ForEach(this.coreDescriptor.capabilities, (cap: CoreCapabilityEntry) => {
-            Row({ space: 12 }) {
-              Column({ space: 3 }) {
-                Text(capabilityLabel(cap.key)).fontSize(ThemeFont.body).fontColor(ThemeColors.textPrimary)
-                if (cap.reason.length > 0) {
-                  Text(cap.reason).fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
-                }
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-              Text(cap.support === 'supported' ? '支持' : (cap.support === 'unverified' ? '未验证' : '不支持'))
-                .fontColor(ThemeColors.textSecondary).fontSize(ThemeFont.body)
+      ForEach(this.coreDescriptor.capabilities, (cap: CoreCapabilityEntry) => {
+        Row({ space: 12 }) {
+          Column({ space: 3 }) {
+            Text(capabilityLabel(cap.key)).fontSize(ThemeFont.body).fontColor(ThemeColors.textPrimary)
+            if (cap.reason.length > 0) {
+              Text(cap.reason).fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
             }
-            .width('100%')
-          }, (cap: CoreCapabilityEntry): string => cap.key)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          Text(cap.support === 'supported' ? '支持' : (cap.support === 'unverified' ? '未验证' : '不支持'))
+            .fontColor(ThemeColors.textSecondary).fontSize(ThemeFont.body)
         }
         .width('100%')
-        .alignItems(HorizontalAlign.Start)
-        .padding({ top: 14, bottom: 16 })
-      }
+      }, (cap: CoreCapabilityEntry): string => cap.key)
     }
     .width('100%')
-    .padding({ left: 16, right: 16 })
-    .backgroundColor(ThemeColors.bgCard)
-    .borderRadius(ThemeRadius.card)
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: 20, right: 20, top: 8, bottom: 20 })
+  }
+
+  @Builder
+  private processMenu() {
+    Menu() {
+      MenuItem({ content: '技术信息', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.info_circle')) })
+        .id('logs-tech-toggle')
+        .onClick((): void => { this.showTechnicalInfo = true; })
+      MenuItem({ content: '清空进程日志', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash')) })
+        .id('clear-lifecycle-logs-btn')
+        .enabled(this.groups.length > 0 || this.readFailed)
+        .onClick((): void => { this.confirmClear(); })
+    }
+  }
+
+  @Builder
+  private header() {
+    Row() {
+      Text('进程日志')
+        .fontSize(ThemeFont.rowLabel)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(ThemeColors.textPrimary)
+        .layoutWeight(1)
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+          .fontSize(18).fontColor([ThemeColors.textSecondary])
+      }
+      .id('refresh-lifecycle-logs-btn')
+      .width(44).height(44)
+      .backgroundColor(Color.Transparent)
+      .accessibilityText('刷新进程日志')
+      .onClick((): void => { this.onRefresh(); })
+      Button() {
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
+            .fontSize(17).fontColor([ThemeColors.accentText])
+          Text('导出').fontSize(ThemeFont.body).fontColor(ThemeColors.accentText)
+        }
+      }
+      .id('process-export-btn')
+      .height(ThemeSpacing.touchMinHeight)
+      .padding({ left: 8, right: 8 })
+      .backgroundColor(Color.Transparent)
+      .accessibilityText('导出诊断包，包含进程与内核日志')
+      .enabled(!this.exporting)
+      .onClick((): void => { this.onExport(); })
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
+          .fontSize(18).fontColor([ThemeColors.textSecondary])
+      }
+      .id('process-more-btn')
+      .width(44).height(44)
+      .backgroundColor(Color.Transparent)
+      .accessibilityText('进程日志更多操作')
+      .bindMenu(this.processMenu())
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 56 })
+    .padding({ left: 16, right: 4 })
+  }
+
+  @Builder
+  private historyToggle() {
+    Row({ space: 8 }) {
+      Text('较早的连接')
+        .fontSize(ThemeFont.body).fontColor(ThemeColors.textSecondary).layoutWeight(1)
+      Text((this.attemptCount() - RECENT_ATTEMPTS) + ' 次')
+        .fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
+      SymbolGlyph(this.showHistory ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+        .fontSize(14).fontColor([ThemeColors.textMuted])
+    }
+    .id('process-history-toggle')
+    .width('100%')
+    .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
+    .accessibilityGroup(true)
+    .accessibilityDescription(this.showHistory ? '收起' : '展开')
+    .onClick((): void => {
+      this.getUIContext().animateTo(ThemeMotion.colorFast(), (): void => {
+        this.showHistory = !this.showHistory;
+      });
+    })
   }
 
   build() {
-    Scroll() {
-      Column({ space: 12 }) {
+    Column() {
+      this.header()
+      Divider().color(ThemeColors.divider).strokeWidth('1px')
+      Scroll() {
         Column() {
-          Row() {
-            Text('进程监控日志')
-              .fontSize(ThemeFont.rowLabel)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(ThemeColors.textPrimary)
-              .layoutWeight(1)
-            Button('刷新')
-              .id('refresh-lifecycle-logs-btn')
-              .fontSize(ThemeFont.body).fontColor(ThemeColors.accentText)
-              .backgroundColor(Color.Transparent).height(44).padding({ left: 8, right: 8 })
-              .onClick((): void => { this.onRefresh(); })
-            Button('清空')
-              .id('clear-lifecycle-logs-btn')
-              .fontSize(ThemeFont.body).fontColor(ThemeColors.accentText)
-              .backgroundColor(Color.Transparent).height(44).padding({ left: 8, right: 8 })
-              .enabled(this.groups.length > 0 || this.readFailed)
-              .onClick((): void => { this.confirmClear(); })
-          }
-          .width('100%')
-          .constraintSize({ minHeight: 54 })
           if (this.readFailed || this.groups.length === 0) {
             Text(this.readFailed ? '读取进程记录失败' : '暂无进程记录')
               .fontSize(ThemeFont.body)
               .fontColor(this.readFailed ? ThemeColors.statusError : ThemeColors.textMuted)
-              .padding({ top: 18, bottom: 32 })
+              .padding({ top: 24, bottom: 24 })
           } else {
             Column() {
-              ForEach(this.groups, (group: ProcessGroup, index: number) => {
-                this.groupRow(group, index)
+              ForEach(this.groups.slice(0, RECENT_ATTEMPTS), (group: ProcessGroup, index: number) => {
+                if (group.key) {
+                  this.groupRow(group, index)
+                }
               })
+              if (this.attemptCount() > RECENT_ATTEMPTS) {
+                Divider().color(ThemeColors.divider).strokeWidth('1px')
+                this.historyToggle()
+                if (this.showHistory) {
+                  ForEach(this.groups.slice(RECENT_ATTEMPTS, this.attemptCount()), (group: ProcessGroup, i: number) => {
+                    this.groupRow(group, i + RECENT_ATTEMPTS)
+                  })
+                }
+              }
+              if (this.attemptCount() < this.groups.length) {
+                if (this.attemptCount() > 0) {
+                  Divider().color(ThemeColors.divider).strokeWidth('1px')
+                }
+                this.groupRow(this.groups[this.attemptCount()], this.attemptCount())
+              }
             }
             .id('lifecycle-logs-text')
             .width('100%')
+            .padding({ top: 8 })
           }
         }
         .width('100%')
-        .padding({ left: 16, right: 12, bottom: 4 })
-        .backgroundColor(ThemeColors.bgCard)
-        .borderRadius(ThemeRadius.card)
-        this.technicalInfo()
-        Button('复制脱敏诊断报告')
-          .id('copy-diag-btn')
-          .fontSize(ThemeFont.button)
-          .fontColor(ThemeColors.accentText)
-          .backgroundColor(ThemeColors.bgCard)
-          .width('100%').height(44)
-          .onClick((): void => { this.onCopyDiagnostic(); })
-        Text('报告不包含进程监控日志')
-          .fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
+        .padding({ left: 16, right: 16, bottom: 8 })
       }
+      .align(Alignment.Top)
       .width('100%')
-      .padding({ bottom: 4 })
+      .layoutWeight(1)
     }
-    .align(Alignment.Top)
     .width('100%')
     .height('100%')
+    .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
     .clip(true)
+    .bindSheet($$this.showTechnicalInfo, this.technicalInfo(), {
+      title: { title: '技术信息' },
+      height: SheetSize.FIT_CONTENT,
+      preferType: SheetType.CENTER,
+      dragBar: true,
+      showClose: true,
+      backgroundColor: ThemeColors.bgCard
+    })
   }
 }

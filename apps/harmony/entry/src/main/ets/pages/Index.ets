@@ -9,7 +9,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import bridge from 'libproxypane.so';
 import {
-  AppProxyMode, buildDiagnosticReport, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
+  AppProxyMode, buildDiagnosticFiles, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
   ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, countConnections, describeUserError,
   DnsStrategy, formatAppProxySummary, formatLogLevel, isConnectionActive, isControlEnabled, LogEntry, LogLevel, LogPage,
   MAX_APP_BUNDLES, NodeGroup, visibleLogRows, visibleLogs,
@@ -31,6 +31,7 @@ import { readAllBytesAsync } from '@proxypane/profile-store/harmony/HarmonyFileI
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
 import { LocalSocketTransport } from '../control/LocalSocketTransport';
+import { saveDiagnosticArchive } from '../control/DiagnosticExport';
 import { appendLifecycleLog, clearLifecycleLog, readLifecycleLog } from '../control/LifecycleLog';
 import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
 import { HarmonyPreferencesStorage } from '../control/HarmonyPreferencesStorage';
@@ -154,6 +155,7 @@ struct Index {
   @State liveProcessKey: string = '';
   @State processReadFailed: boolean = false;
   @State processOpen: boolean = false;
+  @State exportingDiagnostics: boolean = false;
   @State autoPullLogs: boolean = false;
   private logsPageVisible: boolean = false;
   private processPageVisible: boolean = false;
@@ -772,26 +774,33 @@ struct Index {
     this.copyPlainText('可见日志', text);
   }
 
-  private async copyDiagnosticReport(): Promise<void> {
-    const report = buildDiagnosticReport({
-      appVersion: this.self?.versionName || 'unknown',
-      core: this.coreDescriptor,
-      status: this.effectiveStatus(),
-      snapshot: this.snapshotView,
-      routingMode: this.routingMode,
-      dnsStrategy: this.dnsStrategy,
-      notificationPermission: this.notificationPermission,
-      profileCount: this.profiles.length,
-      hasSelectedProfile: this.hasSelectedProfile,
-      missedLogs: this.logView.missed,
-      logs: this.logView.entries.map((entry: LogEntry): string => '#' + entry.seq + ' [' + entry.level + '] ' + entry.text)
-    });
+  private async exportDiagnostics(): Promise<void> {
+    if (this.exportingDiagnostics) return;
+    const context = this.context;
+    if (!context) {
+      this.showToast('无法打开文件选择器');
+      return;
+    }
+    this.exportingDiagnostics = true;
     try {
-      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, report);
-      await pasteboard.getSystemPasteboard().setData(data);
-      this.showToast('已复制脱敏诊断报告');
+      const files = buildDiagnosticFiles({
+        appVersion: this.self?.versionName || 'unknown',
+        core: this.coreDescriptor,
+        status: this.effectiveStatus(),
+        snapshot: this.snapshotView,
+        routingMode: this.routingMode,
+        dnsStrategy: this.dnsStrategy,
+        notificationPermission: this.notificationPermission,
+        profileCount: this.profiles.length,
+        hasSelectedProfile: this.hasSelectedProfile
+      }, this.logView, readLifecycleLog(context.filesDir));
+      if (await saveDiagnosticArchive(context, files)) {
+        this.showToast('已保存诊断包');
+      }
     } catch (_error) {
-      this.showToast('复制诊断报告失败');
+      this.showToast('导出诊断包失败');
+    } finally {
+      this.exportingDiagnostics = false;
     }
   }
 
@@ -1774,6 +1783,10 @@ struct Index {
         .id('copy-visible-logs-btn')
         .enabled(this.filteredLogs().length > 0)
         .onClick((): void => { this.copyVisibleLogs(); })
+      MenuItem({ content: '导出诊断包', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_arrow_down')) })
+        .id('logs-export-btn')
+        .enabled(!this.exportingDiagnostics)
+        .onClick((): void => { this.exportDiagnostics(); })
       MenuItem({ content: '清空当前显示', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash')) })
         .id('clear-logs-btn')
         .enabled(this.logView.entries.length > 0)
@@ -1883,7 +1896,8 @@ struct Index {
       coreDescriptor: this.coreDescriptor,
       onRefresh: (): void => { this.refreshLifecycleLogs(); },
       onClear: (): void => { this.clearLifecycleLogs(); },
-      onCopyDiagnostic: (): void => { this.copyDiagnosticReport(); }
+      exporting: this.exportingDiagnostics,
+      onExport: (): void => { this.exportDiagnostics(); }
     })
   }
 
