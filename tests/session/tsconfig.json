@@ -12,6 +12,7 @@
   },
   "files": [
     "../../modules/contract/Index.ts",
-    "../../apps/harmony/vpn/Index.ts"
+    "../../apps/harmony/vpn/Index.ts",
+    "../../apps/harmony/entry/src/main/ets/control/NodeList.ts"
   ]
 }
