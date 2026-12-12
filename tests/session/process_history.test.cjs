@@ -100,9 +100,17 @@ failRegistration = true;
 next.arm(4);
 failRegistration = false;
 next.arm(5);
-callbacks.at(-1)(false);
-next.dispose();
-assert.deepEqual(results, [[2, true], [5, false]]);
-assert.equal(created, 1);
-assert.equal(removed.at(-1), callbacks.at(-1));
-console.log('PASS process history, storage failures and authorization callbacks');
+const last = callbacks.at(-1);
+last(false);
+assert.equal(removed.includes(last), false);
+Promise.resolve().then(() => {
+  assert.deepEqual(results, [[2, true], [5, false]]);
+  assert.equal(created, 1);
+  assert.equal(removed.at(-1), last);
+  next.dispose();
+  assert.equal(removed.filter(cb => cb === last).length, 1);
+  console.log('PASS process history, storage failures and authorization callbacks');
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
