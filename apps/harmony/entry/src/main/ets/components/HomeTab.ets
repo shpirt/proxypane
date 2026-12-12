@@ -374,9 +374,6 @@ export struct HomeTab {
     if (this.homeErrorKind === 'vpn_conflict') {
       return '请先断开其他应用的 VPN 后再试';
     }
-    if (this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal) {
-      return '后台运行被系统停止，点击右侧按钮可重连';
-    }
     if (this.selectedProfile !== undefined) {
       return this.routingModeLabel();
     }
@@ -473,6 +470,89 @@ export struct HomeTab {
       })
   }
 
+  private statusNotice(): string {
+    const messages: string[] = [];
+    if (this.hasProfileMismatch()) {
+      messages.push(`已选择「${this.selectedProfile?.name ?? ''}」，重连后生效`);
+    } else if (this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal) {
+      messages.push('后台连接意外结束');
+    }
+    if (this.userErrorText.length > 0 && this.homeErrorKind.length === 0 && !this.hasBodyError()) {
+      messages.push(this.userErrorText);
+    }
+    if (this.hasUrlWarning() && !this.hasBodyError()) {
+      messages.push('订阅链接无法解密，已保存的配置仍可用。请前往配置页修复链接');
+    }
+    return messages.join('\n');
+  }
+
+  @Builder
+  private buildStatusDetail() {
+    Row({ space: 6 }) {
+      if (this.statusNotice().length > 0) {
+        Text(this.statusNotice())
+          .id(this.hasUrlWarning() ? 'home-url-warning-banner' : 'error-banner')
+          .fontSize(ThemeFont.alert)
+          .fontColor(this.hasProfileMismatch() || this.hasUrlWarning() ? ThemeColors.statusWarn : ThemeColors.statusError)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+          .height('100%')
+          .accessibilityDescription('点击查看完整信息')
+          .onClick((): void => {
+            this.getUIContext().showAlertDialog({
+              message: this.statusNotice(),
+              confirm: { value: '知道了', action: (): void => {} }
+            });
+          })
+        if (this.hasProfileMismatch()) {
+          Button('立即重连')
+            .id('home-reconnect-btn')
+            .enabled(!this.isTransitionBusy())
+            .onClick((): void => { this.onReconnectSelected(); })
+            .fontSize(ThemeFont.caption)
+            .height(40)
+            .fontColor(ThemeColors.accentText)
+            .backgroundColor(ThemeColors.bgSub)
+        } else if (this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal) {
+          Button('查看日志')
+            .id('home-view-logs-btn')
+            .fontSize(ThemeFont.caption)
+            .height(40)
+            .fontColor(ThemeColors.accentText)
+            .backgroundColor(ThemeColors.bgSub)
+            .onClick((): void => { this.onOpenLogs(); })
+        } else if (this.hasUrlWarning()) {
+          Button('前往配置')
+            .id('home-url-warning-btn')
+            .fontSize(ThemeFont.caption)
+            .height(40)
+            .fontColor(ThemeColors.accentText)
+            .backgroundColor(ThemeColors.bgSub)
+            .onClick((): void => { this.onOpenProfiles(); })
+        }
+      } else if (this.isSessionConnected()) {
+        Text('已持续连接')
+          .fontSize(ThemeFont.body)
+          .fontColor(ThemeColors.textSecondary)
+        Text(this.uptimeText)
+          .id('uptime-text')
+          .fontSize(ThemeFont.body)
+          .fontColor(ThemeColors.textSecondary)
+          .fontFeature("'tnum' 1")
+      } else {
+        Text(this.heroSubtitle())
+          .fontSize(ThemeFont.body)
+          .fontColor(ThemeColors.textSecondary)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+    }
+    .width('100%')
+    .height(44)
+  }
+
   @Builder
   private buildStatusCard() {
     Column() {
@@ -483,6 +563,9 @@ export struct HomeTab {
               .fill(this.dotColor())
               .animation(ThemeMotion.colorFast())
             Text(this.heroTitle())
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
               .fontSize(ThemeFont.heroTitle)
               .fontWeight(FontWeight.Bold)
               .fontColor(ThemeColors.textPrimary)
@@ -490,25 +573,7 @@ export struct HomeTab {
           .width('100%')
           .alignItems(VerticalAlign.Center)
 
-          if (this.isSessionConnected()) {
-            Row({ space: 4 }) {
-              Text('已持续连接')
-                .fontSize(ThemeFont.body)
-                .fontColor(ThemeColors.textSecondary)
-              Text(this.uptimeText)
-                .id('uptime-text')
-                .fontSize(ThemeFont.body)
-                .fontColor(ThemeColors.textSecondary)
-                .fontFeature("'tnum' 1")
-            }
-            .width('100%')
-          } else {
-            Text(this.heroSubtitle())
-              .fontSize(ThemeFont.body)
-              .fontColor(ThemeColors.textSecondary)
-              .maxLines(2)
-              .width('100%')
-          }
+          this.buildStatusDetail()
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
@@ -942,95 +1007,6 @@ export struct HomeTab {
         Scroll() {
           Column() {
             Column({ space: ThemeSpacing.cardGap }) {
-            if (this.hasProfileMismatch()) {
-              Row({ space: 10 }) {
-                Text(`已选择「${this.selectedProfile?.name ?? ''}」，重连后生效`)
-                  .fontSize(ThemeFont.alert)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(ThemeColors.statusWarn)
-                  .layoutWeight(1)
-                Button('立即重连')
-                  .id('home-reconnect-btn')
-                  .height(34)
-                  .padding({ left: 12, right: 12 })
-                  .borderRadius(ThemeRadius.pill)
-                  .fontSize(12.5)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(ThemeColors.statusWarn)
-                  .backgroundColor(ThemeColors.bgCard)
-                  .enabled(!this.isTransitionBusy())
-                  .onClick((): void => {
-                    this.onReconnectSelected();
-                  })
-              }
-              .width('100%')
-              .padding({ left: 16, right: 12, top: 8, bottom: 8 })
-              .backgroundColor(ThemeColors.alertAmberBg)
-              .borderRadius(ThemeRadius.card)
-              .alignItems(VerticalAlign.Center)
-            } else if (this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal) {
-              Row({ space: 10 }) {
-                Text('后台连接已被系统停止')
-                  .fontSize(ThemeFont.alert)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(ThemeColors.statusError)
-                  .layoutWeight(1)
-                Button('查看日志')
-                  .id('home-view-logs-btn')
-                  .height(34)
-                  .padding({ left: 12, right: 12 })
-                  .borderRadius(ThemeRadius.pill)
-                  .fontSize(12.5)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(ThemeColors.statusError)
-                  .backgroundColor(ThemeColors.bgCard)
-                  .onClick((): void => {
-                    this.onOpenLogs();
-                  })
-              }
-              .width('100%')
-              .padding({ left: 16, right: 12, top: 8, bottom: 8 })
-              .backgroundColor(ThemeColors.alertRedBg)
-              .borderRadius(ThemeRadius.card)
-              .alignItems(VerticalAlign.Center)
-            } else if (this.userErrorText.length > 0 && this.homeErrorKind.length === 0 && !this.hasBodyError()) {
-              Text(this.userErrorText)
-                .id('error-banner')
-                .fontSize(ThemeFont.alert)
-                .fontColor(ThemeColors.statusError)
-                .backgroundColor(ThemeColors.alertRedBg)
-                .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-                .borderRadius(ThemeRadius.card)
-                .width('100%')
-            }
-
-            if (this.hasUrlWarning() && !this.hasBodyError()) {
-              Row({ space: 10 }) {
-                Text('订阅链接无法解密，当前仍可使用已保存的配置连接；请前往配置页修复链接')
-                  .id('home-url-warning-banner')
-                  .fontSize(ThemeFont.alert)
-                  .fontColor(ThemeColors.statusWarn)
-                  .layoutWeight(1)
-                Button('前往配置')
-                  .id('home-url-warning-btn')
-                  .height(34)
-                  .padding({ left: 12, right: 12 })
-                  .borderRadius(ThemeRadius.pill)
-                  .fontSize(12.5)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(ThemeColors.statusWarn)
-                  .backgroundColor(ThemeColors.bgCard)
-                  .onClick((): void => {
-                    this.onOpenProfiles();
-                  })
-              }
-              .width('100%')
-              .padding({ left: 16, right: 12, top: 8, bottom: 8 })
-              .backgroundColor(ThemeColors.alertAmberBg)
-              .borderRadius(ThemeRadius.card)
-              .alignItems(VerticalAlign.Center)
-            }
-
             if (isLargeBreakpoint(this.widthBp) && this.displayProfile() !== undefined) {
               Row({ space: ThemeSpacing.cardGap }) {
                 Column({ space: ThemeSpacing.cardGap }) {

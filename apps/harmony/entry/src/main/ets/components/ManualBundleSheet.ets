@@ -1,3 +1,4 @@
+import { FeedbackLine } from './FeedbackLine';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
 @Component
@@ -12,7 +13,7 @@ export struct ManualBundleSheet {
   build() {
     Column({ space: 12 }) {
       TextArea({
-        placeholder: '输入 HarmonyOS 应用包名，支持换行或空格批量粘贴\n例如：\ncom.tencent.wechat\ncom.example.customapp',
+        placeholder: '输入 HarmonyOS 应用包名\n例如：\ncom.tencent.wechat\ncom.example.customapp',
         text: this.draftText
       })
         .id(`manual-bundle-input-${this.sheetGen}`)
@@ -28,13 +29,7 @@ export struct ManualBundleSheet {
           this.onDraftChange(value);
         })
 
-      if (this.errorText.length > 0) {
-        Text(this.errorText)
-          .id('manual-bundle-error')
-          .fontSize(ThemeFont.caption)
-          .fontColor(ThemeColors.statusError)
-          .width('100%')
-      }
+      FeedbackLine({ errorId: 'manual-bundle-error', message: this.errorText, hint: '多个包名用换行或空格分隔' })
 
       Button('添加至列表')
         .id('manual-bundle-submit-btn')

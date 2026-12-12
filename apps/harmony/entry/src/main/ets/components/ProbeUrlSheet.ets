@@ -1,3 +1,4 @@
+import { FeedbackLine } from './FeedbackLine';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
 interface ProbePreset {
@@ -42,17 +43,6 @@ export struct ProbeUrlSheet {
 
   build() {
     Column({ space: 14 }) {
-      if (this.errorText.length > 0) {
-        Text(this.errorText)
-          .id('probe-sheet-error')
-          .fontSize(ThemeFont.alert)
-          .fontColor(ThemeColors.statusError)
-          .backgroundColor(ThemeColors.alertRedBg)
-          .padding(12)
-          .borderRadius(ThemeRadius.control)
-          .width('100%')
-      }
-
       Column() {
         ForEach(PROBE_PRESETS, (preset: ProbePreset, index: number): void => {
           if (index > 0) {
@@ -151,6 +141,8 @@ export struct ProbeUrlSheet {
               this.onDraftChange(value);
             })
 
+          FeedbackLine({ errorId: 'probe-sheet-error', message: this.errorText, hint: '使用不含账号和密码的 HTTPS 地址' })
+
           Button('保存')
             .id('probe-url-save-btn')
             .width('100%')
@@ -165,6 +157,8 @@ export struct ProbeUrlSheet {
             })
         }
         .width('100%')
+      } else if (this.errorText.length > 0) {
+        FeedbackLine({ errorId: 'probe-sheet-error', message: this.errorText })
       }
     }
     .width('100%')

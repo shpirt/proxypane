@@ -1423,12 +1423,14 @@ struct Index {
       sheetGen: this.addSheetGen,
       onNameChange: (v: string): void => {
         this.subName = v;
+        this.addSheetError = '';
       },
       onUrlChange: (v: string): void => {
         if (!this.showAddProfileSheet) {
           return;
         }
         this.subUrl = v;
+        this.addSheetError = '';
       },
       onSubmitSubscription: (): void => {
         this.submitAddSubscriptionFromSheet();
@@ -1528,12 +1530,14 @@ struct Index {
       sheetGen: this.editSheetGen,
       onNameChange: (v: string): void => {
         this.editDraftName = v;
+        this.editSheetError = '';
       },
       onUrlChange: (v: string): void => {
         if (!this.showEditProfileSheet) {
           return;
         }
         this.editDraftUrl = v;
+        this.editSheetError = '';
       },
       onSave: (): void => {
         this.saveEditProfile();
