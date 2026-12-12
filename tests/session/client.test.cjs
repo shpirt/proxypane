@@ -1076,6 +1076,35 @@ async function main() {
     await client2.close();
   }
 
+  // A pending stop reply may be the last frame on an otherwise silent transport.
+  for (const repeated of [false, true]) {
+    const calls = [];
+    const ended = [];
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend(tr, data) {
+        const req = JSON.parse(data.trim());
+        calls.push(req.m);
+        const snapshot = req.m === 'stop' ? snap('session', 'Stopping') :
+          calls.length === 1 ? snap() : snap('ending', 'Idle');
+        const ack = { v: CONTROL_PROTOCOL, id: req.id, ok: true, rev: REV, epoch: EPOCH1, snapshot };
+        if (repeated && req.m === 'stop') {
+          ack.ok = false;
+          ack.error = 'already_stopping';
+        }
+        setTimeout(() => tr.emitText(encodeFrame(ack)), 1);
+      }
+    }), { onServiceEnded: abnormal => ended.push(abnormal) },
+    { requestTimeoutMs: 100, reconnectMinMs: 1000, reconnectMaxMs: 1000 });
+    await client.attach('/tmp/sock', REV);
+    assert.equal((await client.stop()).ended, false);
+    assert.equal(client.connectionStatus, 'syncing');
+    await client.verifyConnection();
+    assert.equal(client.connectionStatus, 'service_ended');
+    assert.deepEqual(calls, ['hello', 'stop', 'hello']);
+    assert.deepEqual(ended, [false]);
+    await client.close();
+  }
+
   // 23. R15: client.close() is irreversible; attach/connectWithRetry/stop/request reject with 'client closed'.
   {
     let factoryCalls = 0;

@@ -598,6 +598,9 @@ export class ControlSessionClient {
       }
     }
     const response = await this.request('stop');
+    if (this.closed || token !== this.opToken) {
+      throw new Error('stop aborted');
+    }
     if (!response.ok && response.error !== 'already_stopping') {
       throw new Error(response.error ?? 'stop_refused');
     }
@@ -611,6 +614,11 @@ export class ControlSessionClient {
         this.observer.onServiceEnded(false, this.lastSnapshot);
       }
       return { ended: true, snapshot: response.snapshot };
+    }
+    // Stopping (including already_stopping) may be the last frame we receive.
+    // Retire this transport and use the same bounded hello probes as a stop timeout.
+    if (this.stopIntent && this.status === 'connected') {
+      this.handleConnectionLoss('stop pending');
     }
     return { ended: false, snapshot: response.snapshot };
   }
