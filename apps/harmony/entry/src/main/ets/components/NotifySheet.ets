@@ -62,47 +62,23 @@ export struct NotifySheet {
         .width('100%')
         .padding({ left: 4, right: 4 })
 
-      if (this.permission === 'enabled') {
-        Button('前往系统通知设置')
+      if (this.permission !== 'unavailable') {
+        Button(this.permission === 'unknown' ? '开启通知权限' : '前往系统通知设置')
           .id('notification-action-btn')
           .width('100%')
           .height(ThemeSpacing.touchMinHeight)
           .borderRadius(ThemeRadius.pill)
           .fontSize(ThemeFont.button)
           .fontWeight(FontWeight.Medium)
-          .fontColor(ThemeColors.accentText)
-          .backgroundColor(ThemeColors.bgSub)
+          .fontColor(this.permission === 'enabled' ? ThemeColors.accentText : ThemeColors.onAccent)
+          .backgroundColor(this.permission === 'enabled' ? ThemeColors.bgSub : ThemeColors.accentFill)
           .enabled(!this.busy)
           .onClick((): void => {
-            this.onOpenSettings();
-          })
-      } else if (this.permission === 'denied') {
-        Button('前往系统通知设置')
-          .id('notification-action-btn')
-          .width('100%')
-          .height(ThemeSpacing.touchMinHeight)
-          .borderRadius(ThemeRadius.pill)
-          .fontSize(ThemeFont.button)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(ThemeColors.onAccent)
-          .backgroundColor(ThemeColors.accentFill)
-          .enabled(!this.busy)
-          .onClick((): void => {
-            this.onOpenSettings();
-          })
-      } else if (this.permission === 'unknown') {
-        Button('开启通知权限')
-          .id('notification-action-btn')
-          .width('100%')
-          .height(ThemeSpacing.touchMinHeight)
-          .borderRadius(ThemeRadius.pill)
-          .fontSize(ThemeFont.button)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(ThemeColors.onAccent)
-          .backgroundColor(ThemeColors.accentFill)
-          .enabled(!this.busy)
-          .onClick((): void => {
-            this.onRequestEnable();
+            if (this.permission === 'unknown') {
+              this.onRequestEnable();
+            } else {
+              this.onOpenSettings();
+            }
           })
       }
     }
