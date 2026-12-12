@@ -22,7 +22,7 @@
 | [M3-003](tasks/M3-003-routing-dns.md) | done（2026-12-01） | 已完成 `RoutingPolicy`、`StartArgs.policy` 契约、`deriveSingBox`（`rule`/`global`/`direct` 与 `dns.strategy`，保留 `hijack-dns`/`reject`/`block` 安全规则，不猜测歧义 `global` 出站）、UI 受控重连切换、主机 9/9 严格 CI、74+15 项突变对照、正式构建（`6201bab1…` 67 包 SBOM）、[平板真机实测](evidence/2026-11-28-m3-003-routing-dns.md)（Wi-Fi IPv4）、[手机蜂窝 IPv6 实测](evidence/2026-11-30-phone-m3-ipv6.md)及[手机端深度验证](evidence/2026-12-01-phone-ipv6-deep-verify.md)（真实 VLESS+Reality 节点 IPv6 转发 `rule`/`global` + `ipv6_only`、节点测速、IPv6 `protect` 失败注入与 Wi-Fi↔蜂窝 20 轮连续切网 20/20 通过，0 崩溃） |
 | [M3-004](tasks/M3-004-ui-redesign.md) | in_progress | Slices 1–5 模块化拆分与后续体验优化已合入 `main`（PR #56/#57 隐私脱敏收紧、PR #58 `HomeTab` 极简双卡重构、PR #59 平板与多窗口自适应布局、PR #60 分应用代理与选择器、PR #62 HarmonyOS 原生弹簧动效；手机与平板真机已同步安装验证）；`1.2x` 大字号与 `urltest` 自动标签专项补测仍为 `NOT RUN` |
 | [M3-005](tasks/M3-005-adaptive-ui.md) | in_progress | 双端主界面、连接记录、运行日志和订阅表单已分批复核，补测剩余失败路径 |
-| [M3-006](tasks/M3-006-quality-audit.md) | in_progress | 主机回归和签名构建已复核，平板待补测分应用、表单及在线隔离场景 |
+| [M3-006](tasks/M3-006-quality-audit.md) | in_progress | 平板名单持久化、订阅校验和恢复连接已复核，待补测异步输入及在线隔离场景 |
 
 ## 受影响的里程碑
 
@@ -31,4 +31,4 @@
 - **配置持久化与敏感数据边界**：见 M2-003；已接入正式应用。
 - **公开发布（M5）与可选 Clash 扩展（M4）**：按 [ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)，首版优先完整接入 `sing-box` 并完成全部应用功能与真机验收后直接推进 `M5`（候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料）；Clash 家族（`M4`）调整为可选后置扩展，不阻塞 `M5`。
 
-下一步第一项动作：按 [M3-006](tasks/M3-006-quality-audit.md) 在平板复测分应用和订阅表单，再补测隔离场景。后续拆分顺序见[审计记录](reviews/2026-12-12-m3-006-audit.md#落地与后续顺序)。另需补测 [M3-005](tasks/M3-005-adaptive-ui.md) 双端剩余交互与失败路径。继续跟进 GitHub 公开版本反馈并发布修复，按需推进 `M3-004` 剩余 `NOT RUN` 补测及 `M5` 发布门禁演练；公开附件的版本与校验值以 [Releases](https://github.com/shpirt/proxypane/releases) 为准。
+下一步按 [M3-006](tasks/M3-006-quality-audit.md) 准备可控粘贴输入、隔离订阅端点和联网测试配置。后续拆分顺序见[审计记录](reviews/2026-12-12-m3-006-audit.md#落地与后续顺序)。另需补测 [M3-005](tasks/M3-005-adaptive-ui.md) 双端剩余交互与失败路径。继续跟进 GitHub 公开版本反馈并发布修复，按需推进 `M3-004` 剩余 `NOT RUN` 补测及 `M5` 发布门禁演练。公开附件的版本与校验值以 [Releases](https://github.com/shpirt/proxypane/releases) 为准。
