@@ -169,29 +169,41 @@ async function waitIdle(controller) {
 }
 
 async function main() {
-  // A follow-up can only open once the matching "more" sheet has actually gone away.
+  // Changing the content of one sheet must not dismiss it or change its target.
   const idle = new ProfileSheet();
+  assert.equal(idle.presented(), false);
   for (const kind of ['edit', 'info']) {
     const more = idle.open('more', 'first');
     assert.equal(more.visible('more'), true);
-    const outgoing = more.close(kind);
-    assert.equal(outgoing.visible('more'), false);
-    assert.equal(outgoing.visible(kind), false);
-    assert.equal(outgoing.open('more', 'second'), outgoing);
-    assert.equal(outgoing.close(kind === 'info' ? 'edit' : 'info'), outgoing);
-    assert.equal(outgoing.dismissed('add', true), outgoing);
-    assert.equal(outgoing.dismissed('more', false).kind, 'none');
-    const shown = outgoing.dismissed('more', true);
+    assert.equal(more.presented(), true);
+    assert.equal(more.followUp(kind, false).presented(), false);
+    const shown = more.followUp(kind, true);
+    assert.equal(shown.presented(), true);
+    assert.equal(shown.visible('more'), false);
     assert.equal(shown.visible(kind), true);
     assert.equal(shown.profileId, 'first');
-    assert.equal(shown.dismissed('more', true), shown);
-    assert.equal(shown.dismissed(kind, true).profileId, '');
+    assert.equal(shown.followUp(kind === 'info' ? 'edit' : 'info', true), shown);
+    assert.equal(shown.dismissed(), shown);
   }
-  for (const kind of ['add', 'switch']) {
-    const sheet = idle.open(kind);
+  // Dismissing via the mask or an action hides the binding before a catalog refresh.
+  for (const kind of ['add', 'switch', 'more', 'edit', 'info']) {
+    const id = kind === 'add' || kind === 'switch' ? '' : 'first';
+    const sheet = idle.open(kind, id);
     assert.equal(sheet.visible(kind), true);
-    assert.equal(sheet.dismissed(kind, false).kind, 'none');
-    assert.equal(sheet.close().dismissed(kind, false).kind, 'none');
+    const outgoing = sheet.close();
+    assert.equal(outgoing.presented(), false);
+    assert.equal(outgoing.visible(kind), false);
+    assert.equal(outgoing.kind, kind);
+    assert.equal(outgoing.profileId, id);
+    assert.equal(outgoing.close(), outgoing);
+    assert.equal(outgoing.followUp('edit', true), outgoing);
+    assert.equal(outgoing.open('more', 'second'), outgoing);
+    const cleared = outgoing.dismissed();
+    assert.equal(cleared.kind, 'none');
+    assert.equal(cleared.profileId, '');
+    const reopened = cleared.open('more', 'second');
+    assert.equal(reopened.dismissed(), reopened);
+    assert.equal(reopened.profileId, 'second');
   }
   assert.equal(idle.open('edit', 'repair').visible('edit'), true);
   assert.equal(idle.open('more', '').kind, 'none');

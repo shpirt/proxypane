@@ -93,7 +93,7 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 添加或编辑订阅时，本地格式错误保留在当前表单中，校验通过或关闭表单即清除链接草稿。首次添加时采用手填名称。留空时仅从最终 HTTPS 响应的 `Content-Disposition` 读取文件名建议，优先解析 UTF-8 的 `filename*`，其次解析 `filename`，去掉末尾的 `.json`。忽略缺失、格式异常、超长、含路径、疑似令牌或回显请求秘密的建议，回退到原订阅主机名。不会根据 URL 路径或查询串生成名称，不额外请求文件，不保存原始响应头。刷新时保留原名。参数规则见 [RFC 6266 §4.3](https://www.rfc-editor.org/rfc/rfc6266.html#section-4.3) 和 [RFC 8187 §3.2](https://www.rfc-editor.org/rfc/rfc8187.html#section-3.2)。
 
-[配置弹层](../apps/harmony/entry/src/main/ets/components/ProfileSheets.ets)持有输入草稿，入口只指定要打开的弹层和配置标识。[弹层状态](../apps/harmony/entry/src/main/ets/control/ProfileSheet.ts)保留正在退出的目标，收到对应的消失回调后才切到编辑或详情。目标已删除时取消切换。已提交的操作仍可完成存储和配置列表刷新。表单关闭或输入改变后，旧操作不得关闭新草稿或改写它的错误提示。粘贴只作用于发起读取时的表单和编辑目标，期间手动修改链接、关闭弹层或再次点击粘贴（含授权失败）会使未完成的粘贴失效。
+[配置弹层](../apps/harmony/entry/src/main/ets/components/ProfileSheets.ets)持有输入草稿，入口只指定要打开的弹层和配置标识。[弹层状态](../apps/harmony/entry/src/main/ets/control/ProfileSheet.ts)在同一个弹层中从更多操作切换到编辑或详情，沿用原配置标识。目标已删除时取消切换。点击遮罩或主动关闭时立即撤销可见状态，退场期间保留内容和目标，消失后再清理草稿并允许打开下一项。已提交的操作仍可完成存储和配置列表刷新。表单关闭或输入改变后，旧操作不得关闭新草稿或改写它的错误提示。粘贴只作用于发起读取时的表单和编辑目标，期间手动修改链接、关闭弹层或再次点击粘贴（含授权失败）会使未完成的粘贴失效。
 
 [会话偏好](../modules/contract/SessionPreferences.ts)由应用入口持有。初次读取期间按顺序保存编辑请求，读取结束后合并并串行写入。仅文件缺失按首次使用处理。读取失败、文件大小非法或版本不兼容时，保留内存状态并提示用户，成功重读前禁止覆盖原文件。
 
