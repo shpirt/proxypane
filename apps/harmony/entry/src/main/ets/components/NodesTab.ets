@@ -1,8 +1,10 @@
+import { NodeSortSheet } from './NodeSortSheet';
 import { ToolbarAction } from './ToolbarAction';
 import { filteredNodeMembers, resolveMemberLatency, sortedNodeMembers, visibleNodeIndexes } from '../control/NodeList';
 import { ProfileEmptyState } from './ProfileEmptyState';
 import {
-  GroupMember, NodeGroup, NodeLayoutMode, NodeSortMode, StructuredLatency
+  CoreDescriptor, GroupMember, isControlEnabled, NodeGroup, NodeLayoutMode, NodeSortMode, SessionPreferencesStore,
+  StructuredLatency, UiNodesController, UiNodesState
 } from '@proxypane/contract';
 import {
   headerBottomPadding,
@@ -433,54 +435,96 @@ struct NodeGroupCard {
   }
 }
 
+// The controller owns the groups and operations. The view keeps the last projection
+// and the offline revision that may be shown during the first online read.
+@Observed
+export class NodesPresentation {
+  snapshot: UiNodesState = {
+    nodeGroups: [], offlineNodeGroups: [], runtimeGroupsState: 'idle', memberTypeMap: {},
+    nodeDelayMap: {}, nodeLatencyMap: {}, expandedGroupIds: [], nodesBusy: false,
+    nodesProbeBusy: false, probingGroupId: ''
+  };
+  offlineRef: string = '';
+  initialSync: boolean = false;
+  layout: NodeLayoutMode = 'grid';
+  sort: NodeSortMode = 'default';
+
+  update(next: UiNodesState): void {
+    if (!next.nodesBusy || next.runtimeGroupsState !== 'loading') {
+      this.initialSync = false;
+    } else if (this.snapshot.runtimeGroupsState === 'idle') {
+      this.initialSync = true;
+    }
+    this.snapshot = next;
+  }
+
+  visible(online: boolean, profileRef: string): NodeGroup[] {
+    const sameRevision = this.initialSync && this.offlineRef.length > 0 && this.offlineRef === profileRef;
+    return online && !sameRevision ? this.snapshot.nodeGroups : this.snapshot.offlineNodeGroups;
+  }
+}
+
 @Component
 export struct NodesTab {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop profilesCount: number = 0;
-  @Prop groups: NodeGroup[] = [];
   @Prop isConnected: boolean = false;
-  @Prop runtimeGroupsState: 'idle' | 'loading' | 'loaded' | 'error' = 'idle';
-  @Prop groupsEnabled: boolean = true;
-  @Prop nodeSelectionEnabled: boolean = true;
-  @Prop probeEnabled: boolean = true;
-  @Prop bridgeAbiVersion: string = '';
-  @Prop nodesBusy: boolean = false;
-  @Prop probingGroupId: string = '';
-  @Prop nodeLayout: NodeLayoutMode = 'grid';
-  @Prop nodeSortMode: NodeSortMode = 'default';
-  @Prop nodeLatencyMap: Record<string, StructuredLatency> = {};
-  @Prop expandedGroupIds: string[] = [];
-
+  @Prop profileRef: string = '';
+  @Require @Prop core: CoreDescriptor;
+  @ObjectLink model: NodesPresentation;
+  controller: UiNodesController | undefined = undefined;
+  prefs: SessionPreferencesStore | undefined = undefined;
+  @Prop probeUrl: string = '';
+  @State private showNodeSortSheet: boolean = false;
   @State private searchOpen: boolean = false;
   @State private searchQuery: string = '';
   @State private collapsedMatches: string[] = [];
 
   onOpenAddProfile: () => void = (): void => {};
   onImportLocal: () => void = (): void => {};
-  onOpenSortSheet: () => void = (): void => {};
-  onToggleGroup: (groupId: string) => void = (): void => {};
-  onToggleAllGroups: () => void = (): void => {};
-  onSelectNode: (groupId: string, nodeId: string) => void = (): void => {};
-  onProbeGroup: (group: NodeGroup) => void = (): void => {};
-  onReloadGroups: () => void = (): void => {};
+  onSaveError: () => void = (): void => {};
+
+  private groups(): NodeGroup[] {
+    return this.model.visible(this.isConnected, this.profileRef);
+  }
+
+  @Builder
+  private buildNodeSortSheet() {
+    NodeSortSheet({
+      nodeLayout: this.model.layout,
+      nodeSortMode: this.model.sort,
+      onSetLayout: (mode: NodeLayoutMode): void => {
+        this.model.layout = mode;
+        this.prefs?.updateNodeLayout(mode).catch(() => { this.onSaveError(); });
+        this.showNodeSortSheet = false;
+      },
+      onSetSort: (mode: NodeSortMode): void => {
+        this.model.sort = mode;
+        this.prefs?.updateNodeSortMode(mode).catch(() => { this.onSaveError(); });
+        this.showNodeSortSheet = false;
+      }
+    })
+  }
 
   private visibleIndexes(): number[] {
-    return visibleNodeIndexes(this.groups, this.searchQuery, this.nodeSortMode,
-      this.nodeSortMode === 'hide_timeout' ? this.nodeLatencyMap : {});
+    return visibleNodeIndexes(this.groups(), this.searchQuery, this.model.sort,
+      this.model.sort === 'hide_timeout' ? this.model.snapshot.nodeLatencyMap : {});
   }
 
   private isGroupExpanded(groupId: string): boolean {
     return this.searchQuery.trim().length > 0 ? !this.collapsedMatches.includes(groupId) :
-      this.expandedGroupIds.includes(groupId);
+      this.model.snapshot.expandedGroupIds.includes(groupId);
   }
 
   private anyGroupExpanded(): boolean {
-    return this.visibleIndexes().some((i: number): boolean => this.isGroupExpanded(this.groups[i].id));
+    return this.visibleIndexes().some((i: number): boolean => this.isGroupExpanded(this.groups()[i].id));
   }
 
   private toggleGroup(id: string): void {
     if (this.searchQuery.trim().length === 0) {
-      this.onToggleGroup(id);
+      this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
+        this.controller?.toggleGroupExpanded(id);
+      });
       return;
     }
     this.collapsedMatches = this.isGroupExpanded(id) ? this.collapsedMatches.concat([id]) :
@@ -502,7 +546,7 @@ export struct NodesTab {
             .fontColor(ThemeColors.textPrimary)
             .layoutWeight(1)
 
-          if (this.groupsEnabled && this.profilesCount > 0 && this.groups.length > 0) {
+          if (isControlEnabled(this.core, 'groups') && this.profilesCount > 0 && this.groups().length > 0) {
             Row({ space: 2 }) {
               Row() {
                 ToolbarAction({ icon: $r('sys.symbol.magnifyingglass'), selected: this.searchOpen })
@@ -526,18 +570,18 @@ export struct NodesTab {
               Row() {
                 ToolbarAction({
                   icon: $r('sys.symbol.slider_horizontal_2'),
-                  selected: this.nodeLayout !== 'grid' || this.nodeSortMode !== 'default'
+                  selected: this.model.layout !== 'grid' || this.model.sort !== 'default'
                 })
               }
               .id('nodes-sort-btn')
               .focusable(true)
-              .accessibilitySelected(this.nodeLayout !== 'grid' || this.nodeSortMode !== 'default')
+              .accessibilitySelected(this.model.layout !== 'grid' || this.model.sort !== 'default')
               .width(ThemeSpacing.touchMinHeight)
               .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
               .accessibilityText('排序与视图')
               .onClick((): void => {
-                this.onOpenSortSheet();
+                this.showNodeSortSheet = true;
               })
 
               Row() {
@@ -555,9 +599,12 @@ export struct NodesTab {
               .onClick((): void => {
                 if (this.searchQuery.trim().length > 0) {
                   this.collapsedMatches = this.anyGroupExpanded() ?
-                    this.visibleIndexes().map((i: number): string => this.groups[i].id) : [];
+                    this.visibleIndexes().map((i: number): string => this.groups()[i].id) : [];
                 } else {
-                  this.onToggleAllGroups();
+                  const groups = this.groups();
+                  this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
+                    this.controller?.toggleAllGroupsExpanded(groups);
+                  });
                 }
               })
             }
@@ -576,13 +623,13 @@ export struct NodesTab {
       .padding({ left: 16, right: 16 })
       .justifyContent(FlexAlign.Center)
 
-      if (!this.groupsEnabled) {
+      if (!isControlEnabled(this.core, 'groups')) {
         Column({ space: 6 }) {
           Text('节点组与延迟探测不可用')
             .fontSize(ThemeFont.rowLabel)
             .fontWeight(FontWeight.Medium)
             .fontColor(ThemeColors.statusWarn)
-          Text(`当前内核 ABI（${this.bridgeAbiVersion.length > 0 ? this.bridgeAbiVersion : 'unavailable'}）未提供运行时策略组、选节点与探测接口。`)
+          Text(`当前内核 ABI（${this.core.bridgeAbiVersion.length > 0 ? this.core.bridgeAbiVersion : 'unavailable'}）未提供运行时策略组、选节点与探测接口。`)
             .fontSize(ThemeFont.caption)
             .fontColor(ThemeColors.textSecondary)
         }
@@ -601,8 +648,8 @@ export struct NodesTab {
           onOpenAddProfile: this.onOpenAddProfile,
           onImportLocal: this.onImportLocal
         })
-      } else if (this.groups.length === 0) {
-        if (this.isConnected && this.runtimeGroupsState === 'loading') {
+      } else if (this.groups().length === 0) {
+        if (this.isConnected && this.model.snapshot.runtimeGroupsState === 'loading') {
           Column() {
             Column({ space: 12 }) {
               LoadingProgress()
@@ -634,7 +681,7 @@ export struct NodesTab {
           .padding({ left: 16, right: 16, bottom: tabBottomPadding(this.widthBp) })
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
-        } else if (this.isConnected && this.runtimeGroupsState === 'error') {
+        } else if (this.isConnected && this.model.snapshot.runtimeGroupsState === 'error') {
           Column() {
             Column({ space: 10 }) {
               Column() {
@@ -671,9 +718,9 @@ export struct NodesTab {
                 .fontWeight(FontWeight.Medium)
                 .fontColor(ThemeColors.onAccent)
                 .backgroundColor(ThemeColors.accentFill)
-                .enabled(!this.nodesBusy)
+                .enabled(!this.model.snapshot.nodesBusy)
                 .onClick((): void => {
-                  this.onReloadGroups();
+                  this.controller?.runLoadGroups();
                 })
             }
             .id('nodes-error-card')
@@ -793,7 +840,7 @@ export struct NodesTab {
                   Button('调整筛选')
                     .fontColor(ThemeColors.accentText)
                     .backgroundColor(ThemeColors.bgCard)
-                    .onClick((): void => { this.onOpenSortSheet(); })
+                    .onClick((): void => { this.showNodeSortSheet = true; })
                 }
               }
               .width('100%')
@@ -804,31 +851,32 @@ export struct NodesTab {
             ListItem() {
               // Read the state array so a reused card receives the latest selection.
               NodeGroupCard({
-                group: this.groups[gIdx],
+                group: this.groups()[gIdx],
                 groupIndex: gIdx,
-                expanded: this.isGroupExpanded(this.groups[gIdx].id),
+                expanded: this.isGroupExpanded(this.groups()[gIdx].id),
                 widthBp: this.widthBp,
-                nodeLayout: this.nodeLayout,
-                nodeSortMode: this.nodeSortMode,
+                nodeLayout: this.model.layout,
+                nodeSortMode: this.model.sort,
                 searchQuery: this.searchQuery,
-                probing: this.probingGroupId === this.groups[gIdx].id,
+                probing: this.model.snapshot.probingGroupId === this.groups()[gIdx].id,
                 isConnected: this.isConnected,
-                nodesBusy: this.nodesBusy || (this.probingGroupId.length > 0 && this.probingGroupId !== this.groups[gIdx].id),
-                probeEnabled: this.probeEnabled,
-                nodeSelectionEnabled: this.nodeSelectionEnabled,
-                nodeLatencyMap: this.nodeLatencyMap,
+                nodesBusy: this.model.snapshot.nodesBusy || (this.model.snapshot.probingGroupId.length > 0 &&
+                  this.model.snapshot.probingGroupId !== this.groups()[gIdx].id),
+                probeEnabled: isControlEnabled(this.core, 'probe'),
+                nodeSelectionEnabled: isControlEnabled(this.core, 'nodeSelection'),
+                nodeLatencyMap: this.model.snapshot.nodeLatencyMap,
                 onToggleGroup: (groupId: string): void => {
                   this.toggleGroup(groupId);
                 },
                 onSelectNode: (groupId: string, nodeId: string): void => {
-                  this.onSelectNode(groupId, nodeId);
+                  this.controller?.runSelectNode(groupId, nodeId);
                 },
                 onProbeGroup: (target: NodeGroup): void => {
-                  this.onProbeGroup(target);
+                  this.controller?.runProbeGroup(target, this.probeUrl);
                 }
               })
             }
-          }, (gIdx: number): string => `${gIdx}:${this.groups[gIdx].id}`)
+          }, (gIdx: number): string => `${gIdx}:${this.groups()[gIdx].id}`)
         }
         .layoutWeight(1)
         .width('100%')
@@ -840,5 +888,14 @@ export struct NodesTab {
     }
     .width('100%')
     .height('100%')
+    .bindSheet($$this.showNodeSortSheet, this.buildNodeSortSheet(), {
+      title: { title: '排序与视图' },
+      height: SheetSize.FIT_CONTENT,
+      preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
+      detents: [SheetSize.FIT_CONTENT],
+      dragBar: true,
+      showClose: true,
+      backgroundColor: ThemeColors.bgCanvas
+    })
   }
 }

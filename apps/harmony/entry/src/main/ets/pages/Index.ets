@@ -11,10 +11,9 @@ import {
   AppProxyMode, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord,
   ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, describeUserError,
   DEFAULT_NODE_PROBE_URL, DnsStrategy, formatAppProxySummary, isControlEnabled,
-  LogPage, NodeGroup,
-  NodeLayoutMode, NodeSortMode, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
+  LogPage, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
   ProcessEventKind, ProcessGroup, projectVpnNotification, RoutingMode, ServiceSnapshot, SessionPolicy, SessionPreferencesStore,
-  StopResult, StructuredLatency, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState,
+  StopResult, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState,
   UiAppProxyEditor, UiConnectionsController, UiConnectionsState, UiSessionClientLike, UiSessionCoordinator, UiSessionState, unavailableCoreDescriptor,
   VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from '@proxypane/contract';
@@ -45,8 +44,7 @@ import {
 } from '../theme/ThemeTokens';
 import { HomeTab } from '../components/HomeTab';
 import { GlobalExitSheet } from '../components/GlobalExitSheet';
-import { NodesTab } from '../components/NodesTab';
-import { NodeSortSheet } from '../components/NodeSortSheet';
+import { NodesPresentation, NodesTab } from '../components/NodesTab';
 import { ProfileSheet } from '../control/ProfileSheet';
 import { ProfileSheets } from '../components/ProfileSheets';
 import { ProfilesTab } from '../components/ProfilesTab';
@@ -155,19 +153,8 @@ struct Index {
   @State displayStatus: ConnectionStatus = 'disconnected';
   @State stopBusy: boolean = false;
   @State profileBusy: boolean = false;
-  @State nodeGroups: NodeGroup[] = [];
-  @State offlineNodeGroups: NodeGroup[] = [];
-  @State private offlineGroupsRef: string = '';
-  @State private initialNodeSync: boolean = false;
-  @State runtimeGroupsState: 'idle' | 'loading' | 'loaded' | 'error' = 'idle';
-  @State memberTypeMap: Record<string, string> = {};
-  @State nodesBusy: boolean = false;
+  @State private nodes: NodesPresentation = new NodesPresentation();
   @State nodeProbeUrl: string = DEFAULT_NODE_PROBE_URL;
-  @State nodeDelayMap: Record<string, string> = {};
-  @State nodeLatencyMap: Record<string, StructuredLatency> = {};
-  @State probingGroupId: string = '';
-  @State expandedGroupIds: string[] = [];
-  @State showNodeSortSheet: boolean = false;
   @State routingMode: RoutingMode = 'rule';
   @State dnsStrategy: DnsStrategy = 'profile';
   @State globalOutbound: string = '';
@@ -180,8 +167,6 @@ struct Index {
     permission: 'unknown', permissionBusy: false, published: false, lastErrorCode: ''
   };
   @State themeMode: ThemeMode = 'system';
-  @State nodeLayout: NodeLayoutMode = 'grid';
-  @State nodeSortMode: NodeSortMode = 'default';
   @State showGlobalExitSheet: boolean = false;
   @State private profileSheet: ProfileSheet = new ProfileSheet();
   @State addSheetError: string = '';
@@ -292,37 +277,9 @@ struct Index {
     this.rxRateText = s.rxRateText;
     this.txRateText = s.txRateText;
     if (!this.isSessionConnected()) {
-      this.initialNodeSync = false;
+      this.nodes.initialSync = false;
     }
     this.syncConnections();
-  }
-
-  private syncNodesState(s: UiNodesState): void {
-    if (this.lifecycle.disposed) return;
-    if (!s.nodesBusy || s.runtimeGroupsState !== 'loading') {
-      this.initialNodeSync = false;
-    } else if (this.runtimeGroupsState === 'idle') {
-      this.initialNodeSync = true;
-    }
-    this.nodeGroups = s.nodeGroups;
-    this.offlineNodeGroups = s.offlineNodeGroups;
-    this.runtimeGroupsState = s.runtimeGroupsState;
-    this.memberTypeMap = s.memberTypeMap;
-    this.nodeDelayMap = s.nodeDelayMap;
-    this.nodeLatencyMap = s.nodeLatencyMap;
-    this.expandedGroupIds = s.expandedGroupIds;
-    this.nodesBusy = s.nodesBusy;
-    this.probingGroupId = s.probingGroupId;
-  }
-
-  private visibleNodeGroups(): NodeGroup[] {
-    // Keep the same revision on screen only until the first runtime read settles.
-    // An empty result, a failure or a retry must never revive the offline list.
-    if (this.initialNodeSync && this.offlineGroupsRef.length > 0 &&
-      this.offlineGroupsRef === this.snapshotView?.profileRef) {
-      return this.offlineNodeGroups;
-    }
-    return this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups;
   }
 
   private syncProfileState(s: UiProfileState): void {
@@ -444,7 +401,7 @@ struct Index {
         }
       },
       onNodesRefresh: (ifEmptyOnly: boolean): void => {
-        if (isControlEnabled(this.coreDescriptor, 'groups') && (!ifEmptyOnly || this.nodeGroups.length === 0)) {
+        if (isControlEnabled(this.coreDescriptor, 'groups') && (!ifEmptyOnly || this.nodes.snapshot.nodeGroups.length === 0)) {
           this.nodesCtrl?.runLoadGroups();
         }
       },
@@ -481,7 +438,7 @@ struct Index {
       onGlobalOutboundSelected: (nodeId: string, online: boolean): void => {
         this.sessionCtrl?.onGlobalOutboundSelected(nodeId, online);
       },
-      onStateChange: (state: UiNodesState): void => { this.syncNodesState(state); },
+      onStateChange: (state: UiNodesState): void => { if (!this.lifecycle.disposed) this.nodes.update(state); },
       onToast: (msg: string): void => { this.showToast(msg); },
       onLog: (msg: string): void => { hilog.info(0x0000, STATUS_TAG, '%{public}s', msg); }
     });
@@ -660,8 +617,8 @@ struct Index {
       if (this.lifecycle.disposed) return;
       this.themeMode = loaded.themeMode;
       this.nodeProbeUrl = loaded.nodeProbeUrl;
-      this.nodeLayout = loaded.nodeLayout;
-      this.nodeSortMode = loaded.nodeSortMode;
+      this.nodes.layout = loaded.nodeLayout;
+      this.nodes.sort = loaded.nodeSortMode;
       if (this.sessionCtrl !== undefined) {
         this.sessionCtrl.applyLoadedPolicy(loaded.policy);
         this.appProxyEditor = new UiAppProxyEditor(this.sessionCtrl, this.prefs,
@@ -684,18 +641,18 @@ struct Index {
         const parsedGroups = analyzeProfileGroups(body);
         const savedSel: Record<string, string> =
           this.prefs !== undefined ? this.prefs.nodeSelectionsFor(meta.id) : {};
-        this.offlineGroupsRef = ref;
+        this.nodes.offlineRef = ref;
         this.nodesCtrl?.projectOfflineGroups(parsedGroups, caps, savedSel);
       } catch (_readError) {
         if (this.lifecycle.disposed) return;
         this.sessionCtrl?.setSelectedProfile(meta.id, undefined);
-        this.offlineGroupsRef = '';
+        this.nodes.offlineRef = '';
         this.nodesCtrl?.clearOfflineGroups();
       }
       return;
     }
     this.sessionCtrl?.setSelectedProfile(meta?.id ?? '', undefined);
-    this.offlineGroupsRef = '';
+    this.nodes.offlineRef = '';
     this.nodesCtrl?.clearOfflineGroups();
   }
 
@@ -877,7 +834,7 @@ struct Index {
     if (this.globalOutbound.length === 0) {
       return '';
     }
-    return this.nodeDelayMap[this.globalOutbound] ?? '';
+    return this.nodes.snapshot.nodeDelayMap[this.globalOutbound] ?? '';
   }
 
   private currentWidthBp(): WidthBreakpoint {
@@ -913,30 +870,12 @@ struct Index {
   }
 
   @Builder
-  private buildNodeSortSheet() {
-    NodeSortSheet({
-      nodeLayout: this.nodeLayout,
-      nodeSortMode: this.nodeSortMode,
-      onSetLayout: (mode: NodeLayoutMode): void => {
-        this.nodeLayout = mode;
-        this.prefs?.updateNodeLayout(mode).catch(() => {});
-        this.showNodeSortSheet = false;
-      },
-      onSetSort: (mode: NodeSortMode): void => {
-        this.nodeSortMode = mode;
-        this.prefs?.updateNodeSortMode(mode).catch(() => {});
-        this.showNodeSortSheet = false;
-      }
-    })
-  }
-
-  @Builder
   private buildGlobalExitSheet() {
     GlobalExitSheet({
       candidates: this.activeRouting?.globalCandidates ?? [],
       selectedTag: this.globalOutbound,
-      nodeDelayMap: this.nodeDelayMap,
-      memberTypeMap: this.memberTypeMap,
+      nodeDelayMap: this.nodes.snapshot.nodeDelayMap,
+      memberTypeMap: this.nodes.snapshot.memberTypeMap,
       busy: this.switchingPolicy || this.connectBusy || this.stopBusy,
       onPick: (tag: string): void => {
         this.showGlobalExitSheet = false;
@@ -1160,7 +1099,7 @@ struct Index {
             directSupported: this.activeRouting?.directSupported ?? true,
             globalOutbound: this.globalOutbound,
             globalCandidatesCount: this.activeRouting?.globalCandidates.length ?? 0,
-            policyGroupsCount: this.visibleNodeGroups().length,
+            policyGroupsCount: this.nodes.visible(this.online(), this.snapshotView?.profileRef ?? '').length,
             globalExitDelay: this.globalExitDelay(),
             canStart: this.canStartUi(),
             canCancel: this.canCancelUi(),
@@ -1222,47 +1161,19 @@ struct Index {
           NodesTab({
             widthBp: this.currentWidthBp(),
             profilesCount: this.profiles.length,
-            groups: this.visibleNodeGroups(),
-            isConnected: this.isSessionConnected(),
-            runtimeGroupsState: this.runtimeGroupsState,
-            groupsEnabled: isControlEnabled(this.coreDescriptor, 'groups'),
-            nodeSelectionEnabled: isControlEnabled(this.coreDescriptor, 'nodeSelection'),
-            probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
-            bridgeAbiVersion: this.coreDescriptor.bridgeAbiVersion,
-            nodesBusy: this.nodesBusy,
-            probingGroupId: this.probingGroupId,
-            nodeLayout: this.nodeLayout,
-            nodeSortMode: this.nodeSortMode,
-            nodeLatencyMap: this.nodeLatencyMap,
-            expandedGroupIds: this.expandedGroupIds,
+            model: this.nodes,
+            isConnected: this.online(),
+            profileRef: this.snapshotView?.profileRef ?? '',
+            core: this.coreDescriptor,
+            controller: this.nodesCtrl,
+            prefs: this.prefs,
+            probeUrl: this.nodeProbeUrl,
+            onSaveError: (): void => { this.showToast('无法保存节点显示设置'); },
             onOpenAddProfile: (): void => {
               this.profileSheet = this.profileSheet.open('add');
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
-            },
-            onOpenSortSheet: (): void => {
-              this.showNodeSortSheet = true;
-            },
-            onToggleGroup: (groupId: string): void => {
-              this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
-                this.nodesCtrl?.toggleGroupExpanded(groupId);
-              });
-            },
-            onToggleAllGroups: (): void => {
-              const currentGroups = this.visibleNodeGroups();
-              this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
-                this.nodesCtrl?.toggleAllGroupsExpanded(currentGroups);
-              });
-            },
-            onReloadGroups: (): void => {
-              this.nodesCtrl?.runLoadGroups();
-            },
-            onSelectNode: (groupId: string, nodeId: string): void => {
-              this.nodesCtrl?.runSelectNode(groupId, nodeId);
-            },
-            onProbeGroup: (group: NodeGroup): void => {
-              this.nodesCtrl?.runProbeGroup(group, this.nodeProbeUrl);
             }
           })
         }
@@ -1387,18 +1298,6 @@ struct Index {
         .height(0)
         .bindSheet($$this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
           title: { title: '选择全局节点' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
-        })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showNodeSortSheet, this.buildNodeSortSheet(), {
-          title: { title: '排序与视图' },
           height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
