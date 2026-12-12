@@ -1,3 +1,4 @@
+import { FeedbackLine } from './FeedbackLine';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
@@ -26,17 +27,6 @@ export struct AddProfileSheet {
 
   build() {
     Column({ space: 14 }) {
-      if (this.errorText.length > 0) {
-        Text(this.errorText)
-          .id('add-sheet-error')
-          .fontSize(ThemeFont.alert)
-          .fontColor(ThemeColors.statusError)
-          .backgroundColor(ThemeColors.alertRedBg)
-          .padding(12)
-          .borderRadius(ThemeRadius.control)
-          .width('100%')
-      }
-
       Column() {
         Column({ space: 8 }) {
           Text('订阅链接')
@@ -98,9 +88,11 @@ export struct AddProfileSheet {
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
+
+          FeedbackLine({ errorId: 'add-sheet-error', message: this.errorText, hint: '支持 sing-box JSON 订阅链接' })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+        .padding({ left: 16, right: 16, top: 14, bottom: 6 })
 
         Divider()
           .strokeWidth('1px')
@@ -148,12 +140,6 @@ export struct AddProfileSheet {
         .onClick((): void => {
           this.onSubmitSubscription();
         })
-
-      Text('支持 sing-box JSON 订阅链接')
-        .fontSize(ThemeFont.caption)
-        .fontColor(ThemeColors.textMuted)
-        .textAlign(TextAlign.Center)
-        .width('100%')
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 4, bottom: 20 })

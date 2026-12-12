@@ -1,3 +1,4 @@
+import { FeedbackLine } from './FeedbackLine';
 import { ProfileEmptyState } from './ProfileEmptyState';
 import { ProfileMeta } from '@proxypane/profile-store';
 import {
@@ -8,7 +9,6 @@ import {
   tabBottomPadding,
   ThemeColors,
   ThemeFont,
-  ThemeMotion,
   ThemeRadius,
   ThemeSpacing
 } from '../theme/ThemeTokens';
@@ -69,11 +69,9 @@ struct ProfileListCard {
       Row() {
         Row({ space: 12 }) {
           Column() {
-            if (this.isSelected) {
-              Circle({ width: 10, height: 10 })
-                .fill(ThemeColors.accentText)
-                .transition(ThemeMotion.scaleFade())
-            }
+            Circle({ width: 10, height: 10 })
+              .fill(ThemeColors.accentText)
+              .opacity(this.isSelected ? 1 : 0)
           }
           .width(20)
           .height(20)
@@ -83,7 +81,6 @@ struct ProfileListCard {
             width: this.isSelected ? 2 : 1.5,
             color: this.isSelected ? ThemeColors.accentText : ThemeColors.textMuted
           })
-          .animation(ThemeMotion.colorFast())
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
 
@@ -340,65 +337,65 @@ export struct ProfilesTab {
       .padding({ left: 16, right: 16 })
       .justifyContent(FlexAlign.Center)
 
-      if (this.userErrorText.length > 0) {
-        Row() {
-          Text(this.userErrorText)
-            .id('profiles-error-banner')
-            .fontSize(ThemeFont.alert)
-            .fontColor(ThemeColors.statusError)
-            .backgroundColor(ThemeColors.alertRedBg)
-            .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-            .borderRadius(ThemeRadius.card)
-            .width('100%')
-            .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, bottom: 8 })
-        .justifyContent(FlexAlign.Center)
-      }
-
       if (this.profiles.length === 0) {
         ProfileEmptyState({
           widthBp: this.widthBp,
           icon: $r('sys.symbol.doc_text'),
+          errorText: this.userErrorText,
+          errorId: 'profiles-error-banner',
           addId: 'profiles-empty-add-btn',
           importId: 'profiles-empty-import-btn',
           onOpenAddProfile: this.onOpenAddProfile,
           onImportLocal: this.onImportLocal
         })
       } else {
-        List({ space: ThemeSpacing.cardGap }) {
-          ForEach(this.profiles, (item: ProfileMeta, index: number): void => {
-            ListItem() {
-              // Read the state array so a reused row receives replacement metadata.
-              ProfileListCard({
-                widthBp: this.widthBp,
-                item: this.profiles[index],
-                index: index,
-                isSelected: item.id === this.selectedProfileId,
-                isRunning: item.id === this.runningProfileId,
-                sessionActive: this.sessionActive,
-                profileBusy: this.profileBusy,
-                refreshing: this.refreshingProfileId === item.id,
-                onSelectProfile: (id: string): void => {
-                  this.onSelectProfile(id);
-                },
-                onRefreshProfile: (id: string): void => {
-                  this.onRefreshProfile(id);
-                },
-                onMoreProfile: (id: string): void => {
-                  this.onMoreProfile(id);
-                }
-              })
+        Stack({ alignContent: Alignment.Bottom }) {
+          List({ space: ThemeSpacing.cardGap }) {
+            ForEach(this.profiles, (item: ProfileMeta, index: number): void => {
+              ListItem() {
+                // Read the state array so a reused row receives replacement metadata.
+                ProfileListCard({
+                  widthBp: this.widthBp,
+                  item: this.profiles[index],
+                  index: index,
+                  isSelected: item.id === this.selectedProfileId,
+                  isRunning: item.id === this.runningProfileId,
+                  sessionActive: this.sessionActive,
+                  profileBusy: this.profileBusy,
+                  refreshing: this.refreshingProfileId === item.id,
+                  onSelectProfile: (id: string): void => {
+                    this.onSelectProfile(id);
+                  },
+                  onRefreshProfile: (id: string): void => {
+                    this.onRefreshProfile(id);
+                  },
+                  onMoreProfile: (id: string): void => {
+                    this.onMoreProfile(id);
+                  }
+                })
+              }
+            }, (item: ProfileMeta, index: number): string => `${index}:${item.id}`)
+          }
+          .height('100%')
+          .width('100%')
+          .padding({ left: 16, right: 16 })
+          .contentStartOffset(4)
+          .contentEndOffset(tabBottomPadding(this.widthBp) + (this.userErrorText.length > 0 ? 56 : 0))
+          .scrollBar(BarState.Off)
+          if (this.userErrorText.length > 0) {
+            Row() {
+              FeedbackLine({ errorId: 'profiles-error-banner', message: this.userErrorText })
             }
-          }, (item: ProfileMeta, index: number): string => `${index}:${item.id}`)
+            .width('100%')
+            .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+            .padding({ left: 16, right: 16, top: 4, bottom: 4 })
+            .margin({ bottom: tabBottomPadding(this.widthBp) })
+            .backgroundColor(ThemeColors.alertRedBg)
+            .borderRadius(ThemeRadius.card)
+          }
         }
-        .layoutWeight(1)
         .width('100%')
-        .padding({ left: 16, right: 16 })
-        .contentStartOffset(4)
-        .contentEndOffset(tabBottomPadding(this.widthBp))
-        .scrollBar(BarState.Off)
+        .layoutWeight(1)
       }
     }
     .width('100%')

@@ -1,9 +1,11 @@
+import { FeedbackLine } from './FeedbackLine';
 import { tabBottomPadding, ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
 @Component
 export struct ProfileEmptyState {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop icon: Resource = $r('sys.symbol.doc_text');
+  @Prop errorId: string = 'home-profile-error-banner';
   @Prop errorText: string = '';
   @Prop addId: string = '';
   @Prop importId: string = '';
@@ -14,28 +16,24 @@ export struct ProfileEmptyState {
     Scroll() {
       Column() {
         Column({ space: 10 }) {
-          if (this.errorText.length > 0) {
-            Text(this.errorText)
-              .id('home-profile-error-banner')
-              .fontSize(ThemeFont.alert)
-              .fontColor(ThemeColors.statusError)
-              .backgroundColor(ThemeColors.alertRedBg)
-              .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-              .borderRadius(ThemeRadius.card)
-              .width('100%')
+          Row() {
+            if (this.errorText.length > 0) {
+              FeedbackLine({ errorId: this.errorId, message: this.errorText })
+            } else {
+              Stack({ alignContent: Alignment.Center }) {
+                SymbolGlyph(this.icon)
+                  .fontSize(24)
+                  .fontColor([ThemeColors.textMuted])
+              }
+              .width(48)
+              .height(48)
+              .borderRadius(ThemeRadius.pill)
+              .backgroundColor(ThemeColors.bgSub)
+            }
           }
-
-          Column() {
-            SymbolGlyph(this.icon)
-              .fontSize(24)
-              .fontColor([ThemeColors.textMuted])
-          }
-          .width(48)
+          .width('100%')
           .height(48)
-          .borderRadius(ThemeRadius.pill)
-          .backgroundColor(ThemeColors.bgSub)
           .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
           .margin({ bottom: 6 })
 
           Text('尚未添加配置')

@@ -1,3 +1,4 @@
+import { FeedbackLine } from './FeedbackLine';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { ProfileMeta } from '@proxypane/profile-store';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
@@ -36,17 +37,6 @@ export struct EditProfileSheet {
 
   build() {
     Column({ space: 14 }) {
-      if (this.errorText.length > 0) {
-        Text(this.errorText)
-          .id('edit-sheet-error')
-          .fontSize(ThemeFont.alert)
-          .fontColor(ThemeColors.statusError)
-          .backgroundColor(ThemeColors.alertRedBg)
-          .padding(12)
-          .borderRadius(ThemeRadius.control)
-          .width('100%')
-      }
-
       Column() {
         Column({ space: 8 }) {
           Text('配置名称')
@@ -149,6 +139,9 @@ export struct EditProfileSheet {
       .width('100%')
       .backgroundColor(ThemeColors.bgCard)
       .borderRadius(ThemeRadius.card)
+
+      FeedbackLine({ errorId: 'edit-sheet-error', message: this.errorText,
+        hint: this.profile?.source === 'subscription' ? '更新链接时请填写完整的订阅地址' : '修改名称不会更改本地文件' })
 
       Button(this.busy ? '正在保存…' : '保存')
         .id('edit-prof-save-btn')
