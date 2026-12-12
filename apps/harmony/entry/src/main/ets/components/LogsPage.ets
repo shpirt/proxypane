@@ -250,11 +250,13 @@ export struct LogsPage {
     Stack({ alignContent: Alignment.Bottom }) {
       // Keep one list and scroller alive while a filter has no matches.
       List({ scroller: this.stream, initialIndex: Math.max(0, this.entries.length - 1) }) {
-        LazyForEach(this.source, (row: LogRow) => {
+        LazyForEach(this.source, (row: LogRow, index: number) => {
           ListItem() {
             Column() {
               if (row.missedBefore > 0) {
                 this.gap(row.missedBefore)
+              } else if (index > 0) {
+                Divider().color(ThemeColors.divider).strokeWidth('1px')
               }
               this.line(row.entry)
             }
@@ -263,7 +265,6 @@ export struct LogsPage {
       }
       .id(this.entries.length > 0 ? 'logs-text' : 'logs-stream')
       .width('100%').height('100%')
-      .divider({ strokeWidth: '1px', color: ThemeColors.divider })
       .maintainVisibleContentPosition(!this.following)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: false })
       .onScrollStart((): void => { this.scrolling = true; })
