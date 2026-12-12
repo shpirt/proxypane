@@ -564,9 +564,7 @@ export class ProfileManager {
       throw new ProfileActionError('invalid_argument', 'empty_profile_id');
     }
     try {
-      await this.store.select(id);
-      const profiles = await this.store.list();
-      const found = profiles.find((item: ProfileMeta) => item.id === id);
+      const found = await this.store.select(id);
       if (found === undefined) {
         throw new ProfileActionError('not_found', 'profile_not_found');
       }

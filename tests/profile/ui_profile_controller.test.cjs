@@ -475,11 +475,16 @@ async function main() {
   }
 
   // A committed selection must not reload the session through an old or superseded snapshot.
-  for (const phase of ['selectedId', 'list', 'projection', 'superseded', 'revision']) {
+  for (const phase of ['selectedId', 'list', 'projection', 'superseded', 'revision', 'published']) {
     const selections = [];
     let fault = '';
     const h = setup({
       onProfileSelectedByUser: meta => selections.push(meta.id),
+      onStateChange: () => {
+        if (fault !== 'published') return;
+        fault = 'selectedId';
+        queueMicrotask(() => h.controller.refresh());
+      },
       onSelectedLoaded: async () => {
         if (fault === 'projection') throw new StoreError('integrity', 'test read');
         if (fault === 'superseded') {
@@ -514,6 +519,27 @@ async function main() {
     fault = '';
     await h.controller.select(b.id);
     assert.deepEqual(selections, [b.id]);
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+  }
+
+  // The first list read after committing a selection is catalog work, even when the store fails.
+  {
+    const h = setup();
+    for (const name of ['a', 'b']) {
+      h.setPickedFile({ name, content: '{}' });
+      await h.controller.importLocal();
+    }
+    const id = h.controller.snapshot().profiles[1].id;
+    const list = h.store.list.bind(h.store);
+    h.store.list = async () => {
+      h.store.list = list;
+      throw new StoreError('corrupt_index', 'test read');
+    };
+    await h.controller.select(id);
+    assert.equal(await h.store.selected(), id);
+    assert.equal(h.controller.snapshot().profileErrorText, 'err:corrupt_index');
+    await h.controller.refresh();
+    assert.equal(h.controller.snapshot().selectedProfileId, id);
     assert.equal(h.controller.snapshot().profileErrorText, '');
   }
 
@@ -764,33 +790,59 @@ async function main() {
   }
 
   // A failed read after a successful write cannot publish an apply event or a success message.
-  for (const action of ['single', 'all', 'replace', 'rollback']) {
-    let body = '{}';
-    const h = setup({ fetch: async () => ({ statusCode: 200, location: '', body: Buffer.from(body) }) });
-    if (action === 'replace' || action === 'rollback') {
+  for (const phase of ['list', 'published']) {
+    for (const action of ['single', 'all', 'replace', 'rollback']) {
+      let body = '{}';
+      let supersede = false;
+      let ready = false;
+      const h = setup({
+        fetch: async () => ({ statusCode: 200, location: '', body: Buffer.from(body) }),
+        onSelectedLoaded: async () => { ready = supersede; },
+        onStateChange: () => {
+          if (!supersede || !ready) return;
+          supersede = false;
+          h.manager.selectedId = async () => { throw new StoreError('corrupt_index', 'test read'); };
+          queueMicrotask(() => h.controller.refresh());
+        }
+      });
+      if (action === 'replace' || action === 'rollback') {
+        h.setPickedFile({ name: 'local', content: body });
+        await h.controller.importLocal();
+      } else {
+        h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+        await waitIdle(h.controller);
+      }
+      const id = h.controller.snapshot().selectedProfileId;
+      h.setVpnActive(true);
+      h.setRunningProfileId(id);
+      body = '{"outbounds":[]}';
       h.setPickedFile({ name: 'local', content: body });
-      await h.controller.importLocal();
-    } else {
-      h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+      if (action === 'rollback') await h.manager.replaceLocalProfile(id, body);
+      supersede = phase === 'published';
+      if (!supersede) h.manager.list = async () => { throw new StoreError('corrupt_index', 'test read'); };
+      h.toasts.length = 0;
+      if (action === 'single') h.controller.refreshSingle(id);
+      if (action === 'all') h.controller.refreshAll();
+      if (action === 'replace') h.controller.replaceLocal(id);
+      if (action === 'rollback') h.controller.rollback(id);
       await waitIdle(h.controller);
+      assert.equal(h.controller.snapshot().profileErrorText, 'err:corrupt_index', action);
+      assert.deepEqual(h.contentChangedMetas, [], action);
+      assert.equal(h.controller.snapshot().refreshingProfileId, '');
+      assert.ok(!h.toasts.some(msg => /正在重新应用|已更新/.test(msg)), action);
     }
-    const id = h.controller.snapshot().selectedProfileId;
+  }
+
+  // An active VPN without a confirmed running profile is not proof that reload started.
+  {
+    const h = setup();
+    h.setPickedFile({ name: 'local', content: '{}' });
+    await h.controller.importLocal();
     h.setVpnActive(true);
-    h.setRunningProfileId(id);
-    body = '{"outbounds":[]}';
-    h.setPickedFile({ name: 'local', content: body });
-    if (action === 'rollback') await h.manager.replaceLocalProfile(id, body);
-    h.manager.list = async () => { throw new StoreError('corrupt_index', 'test read'); };
-    h.toasts.length = 0;
-    if (action === 'single') h.controller.refreshSingle(id);
-    if (action === 'all') h.controller.refreshAll();
-    if (action === 'replace') h.controller.replaceLocal(id);
-    if (action === 'rollback') h.controller.rollback(id);
+    h.setPickedFile({ name: 'local', content: '{"outbounds":[]}' });
+    h.controller.replaceLocal(h.controller.snapshot().selectedProfileId);
     await waitIdle(h.controller);
-    assert.equal(h.controller.snapshot().profileErrorText, 'err:corrupt_index', action);
-    assert.deepEqual(h.contentChangedMetas, [], action);
-    assert.equal(h.controller.snapshot().refreshingProfileId, '');
-    assert.ok(!h.toasts.some(msg => /正在重新应用|已更新/.test(msg)), action);
+    assert.equal(h.toasts.at(-1), '已重新导入 local');
   }
 
   // A successful catalog read clears only the error from the previous read.

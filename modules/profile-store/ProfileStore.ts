@@ -523,14 +523,13 @@ export class ProfileStore extends ProfileReader {
     return this.text.decode(await this.box.open('url', id, urlRev, data));
   }
 
-  select(id: string): Promise<void> {
-    return this.exclusive(async (): Promise<void> => {
+  select(id: string): Promise<ProfileMeta | undefined> {
+    return this.exclusive(async (): Promise<ProfileMeta | undefined> => {
       const index = await this.load();
-      if (id.length > 0) {
-        find(index, id);
-      }
+      const meta = id.length > 0 ? find(index, id) : undefined;
       index.selected = id;
       await this.save(index);
+      return meta === undefined ? undefined : copyMeta(meta);
     });
   }
 
