@@ -283,7 +283,18 @@ async function main() {
       startVpnExtension: async (a, session) => { await session.disconnectVpn(); }
     });
     assert.equal(await h.session.connectVpn(), false);
+    h.session.handleAuthResult(1, false);
     assert.deepEqual(events.slice(-2), [[1, 'cancel'], [1, 'cancelled']]);
+    h.session.dispose();
+  }
+  {
+    const h = setupHarness({
+      startVpnExtension: async (a, session) => { await session.disconnectVpn(); }
+    });
+    await h.session.connectVpn();
+    const before = h.calls.filter(([name]) => name === 'stop').length;
+    h.session.handleAuthResult(1, true);
+    assert.equal(h.calls.filter(([name]) => name === 'stop').length, before + 1);
     h.session.dispose();
   }
 

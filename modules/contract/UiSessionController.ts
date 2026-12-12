@@ -572,7 +572,10 @@ export class UiSessionCoordinator {
       this.lastAuthDeniedAttempt === attempt) {
       return;
     }
-    this.ports.onProcessEvent(attempt, granted ? 'granted' : 'denied');
+    // A late grant still requires cleanup, but neither callback can supersede the stop outcome.
+    if (!this.stopRequestedByUser) {
+      this.ports.onProcessEvent(attempt, granted ? 'granted' : 'denied');
+    }
     if (!granted) {
       this.lastAuthDeniedAttempt = attempt;
       if (!this.stopRequestedByUser && attempt === this.connectAttemptGen) {
