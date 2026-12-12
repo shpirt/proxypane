@@ -152,6 +152,9 @@ export function describeUserError(code: string): string {
   if (trimmed === 'cleanup_failed') {
     return '内核清理未确认，服务正在退出以回收资源';
   }
+  if (trimmed === 'store_keystore_error' || trimmed === 'keystore_error') {
+    return '配置加解密暂时不可用，请稍后重试';
+  }
   if (trimmed === 'store_key_unavailable' || trimmed === 'key_unavailable') {
     return '配置密钥不可用，请重新导入配置或更新订阅地址';
   }

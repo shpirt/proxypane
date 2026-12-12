@@ -269,7 +269,13 @@ async function main() {
   assert.equal(contract.describeUserError('store_not_found'), contract.describeUserError('not_found'));
   assert.equal(contract.describeUserError('store_too_large'), contract.describeUserError('too_large'));
   assert.equal(contract.describeUserError('store_invalid_argument'), contract.describeUserError('invalid_argument'));
+  const retry = contract.describeUserError('keystore_error');
+  assert.equal(contract.describeUserError('store_keystore_error'), retry);
+  assert.match(retry, /重试/);
+  assert.doesNotMatch(retry, /重新导入|更新订阅/);
+  assert.notEqual(retry, contract.describeUserError('key_unavailable'));
   const unknown = contract.describeUserError('secret-token-xyz-123');
+  assert.notEqual(retry, unknown);
   assert.ok(unknown.length > 0 && !unknown.includes('secret-token-xyz-123')); // rejects: user error echoes raw unknown code
   for (const code of [
     'vpn_conflict', 'auth_denied',
