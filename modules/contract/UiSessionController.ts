@@ -973,6 +973,25 @@ export class UiSessionCoordinator {
     });
   }
 
+  private isReloadCurrent(attempt: number): boolean {
+    return !this.disposed && !this.stopRequestedByUser && attempt === this.historyAttempt &&
+      this.connectionStatus !== 'service_ended';
+  }
+
+  private confirmReload(attempt: number, op: string, snapshot: ServiceSnapshot): boolean {
+    if (snapshot.phase !== 'session' || snapshot.session.operationId !== op ||
+      snapshot.session.state !== 'Connected' || snapshot.session.error !== 'none') {
+      return false;
+    }
+    // The service changes operation ID on a successful reload, but keeps the same VPN session.
+    if (attempt > 0) {
+      this.historyOperation = op;
+      this.historyConnected = true;
+    }
+    this.ports.onProcessEvent(attempt, 'reloaded');
+    return true;
+  }
+
   async reloadSelectedProfile(): Promise<boolean> {
     if (this.disposed) {
       return false;
@@ -1003,19 +1022,13 @@ export class UiSessionCoordinator {
     this.emit();
     try {
       const snapshot = await this.ports.client.reload(op, profileRef, nextPolicy);
-      if (this.disposed) {
+      if (!this.isReloadCurrent(attempt)) {
         return false;
       }
-      const ok = snapshot.phase === 'session' && snapshot.session.operationId === op &&
-        snapshot.session.state === 'Connected' && snapshot.session.error === 'none';
-      if (!ok) {
+      if (!this.confirmReload(attempt, op, snapshot)) {
         this.ports.onProcessEvent(attempt, 'reload_failed');
         return false;
       }
-      if (attempt > 0 && attempt === this.historyAttempt && !this.stopRequestedByUser) {
-        this.historyOperation = op;
-      }
-      this.ports.onProcessEvent(attempt, 'reloaded');
       this.activeSessionPolicy = nextPolicy;
       this.runningProfileId = targetProfileId;
       this.runningProfileRef = profileRef;
@@ -1030,7 +1043,7 @@ export class UiSessionCoordinator {
       this.ports.onShow('message', '已热重载配置（未断开 VPN）');
       return true;
     } catch (error) {
-      if (this.disposed) {
+      if (!this.isReloadCurrent(attempt)) {
         return false;
       }
       const code = (error as Error)?.message ?? 'reload_failed';
@@ -1483,17 +1496,18 @@ export class UiSessionCoordinator {
         typeof this.ports.client.reload === 'function') {
         const selectedRef = this.ports.getSelectedProfileRef();
         if (selectedRef.length > 0) {
-          if (!await this.validatePolicyChange(resolvedPolicy) || this.disposed) {
+          const attempt = this.historyAttempt;
+          if (!await this.validatePolicyChange(resolvedPolicy) || !this.isReloadCurrent(attempt)) {
             return;
           }
           const reloadOp = this.ports.generateOperationId();
+          this.ports.onProcessEvent(attempt, 'reload');
           try {
             const snapshot = await this.ports.client.reload(reloadOp, selectedRef, resolvedPolicy);
-            if (this.disposed) {
+            if (!this.isReloadCurrent(attempt)) {
               return;
             }
-            if (snapshot.phase === 'session' && snapshot.session.operationId === reloadOp &&
-              snapshot.session.state === 'Connected' && snapshot.session.error === 'none') {
+            if (this.confirmReload(attempt, reloadOp, snapshot)) {
               this.routingMode = resolvedPolicy.routingMode;
               this.dnsStrategy = resolvedPolicy.dnsStrategy;
               this.globalOutbound = resolvedPolicy.globalOutbound;
@@ -1513,14 +1527,19 @@ export class UiSessionCoordinator {
               return;
             }
           } catch (reloadErr) {
+            if (!this.isReloadCurrent(attempt)) {
+              return;
+            }
             const reloadCode = (reloadErr as Error)?.message ?? 'reload_failed';
             if (reloadCode !== 'tunnel_plan_changed' && reloadCode !== 'reload_unsupported') {
+              this.ports.onProcessEvent(attempt, 'reload_failed');
               this.userErrorText = describeUserError(reloadCode);
               this.emit();
               this.ports.onShow('message', this.userErrorText);
               return;
             }
           }
+          this.ports.onProcessEvent(attempt, 'reconnect');
         }
       }
       const ports: PolicySwitchPorts = {

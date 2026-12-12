@@ -106,8 +106,8 @@ struct NodeGridTile {
       Row({ space: 4 }) {
         Text(this.memberId)
           .fontSize(this.wide ? 15.5 : 14)
-          .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
-          .fontColor(this.selected ? ThemeColors.accentText : ThemeColors.textPrimary)
+          .fontWeight(FontWeight.Regular)
+          .fontColor(ThemeColors.textPrimary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
@@ -122,7 +122,7 @@ struct NodeGridTile {
       Row({ space: 6 }) {
         Text(this.memberType)
           .fontSize(11.5)
-          .fontColor(ThemeColors.textSecondary)
+          .fontColor(ThemeColors.textMuted)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .constraintSize({ maxWidth: '60%' })
@@ -142,12 +142,14 @@ struct NodeGridTile {
     .id(this.tileId)
     .layoutWeight(1)
     .constraintSize({ minHeight: this.wide ? 61 : 58 })
-    .padding({ left: this.wide ? 12 : 10, right: 10, top: 8, bottom: 9 })
+    .padding({ left: this.wide ? 11 : 9, right: 9, top: 7, bottom: 8 })
     .borderRadius(ThemeRadius.tile)
     .backgroundColor(this.selected ? ThemeColors.tileSelectedBg : Color.Transparent)
+    .border({ width: 1, color: this.selected ? ThemeColors.tileSelectedRing : Color.Transparent })
     .alignItems(HorizontalAlign.Start)
     .justifyContent(FlexAlign.Center)
     .enabled(this.canSelect)
+    .accessibilitySelected(this.selected)
     .hoverEffect(this.canSelect ? HoverEffect.Highlight : HoverEffect.None)
     .accessibilityText(`${this.memberId} ${this.memberType} ${this.latencyText}${this.selected ? '，当前节点' : ''}`)
     .onClick((): void => {
@@ -176,44 +178,51 @@ struct NodeListRow {
         Divider()
           .strokeWidth('1px')
           .color(ThemeColors.divider)
-          .margin({ left: 16 })
+          .margin({ left: 48 })
       }
-      Row({ space: 8 }) {
-        Text(this.memberId)
-          .fontSize(ThemeFont.button)
-          .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
-          .fontColor(this.selected ? ThemeColors.accentText : ThemeColors.textPrimary)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-        if (this.selected) {
-          SymbolGlyph($r('sys.symbol.checkmark'))
-            .fontSize(16)
-            .fontColor([ThemeColors.accentText])
-        }
-        Row({ space: 6 }) {
-          Text(this.memberType)
-            .fontSize(ThemeFont.caption)
-            .fontColor(ThemeColors.textMuted)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          if (this.latencyText.length > 0) {
-            Text(this.latencyText)
-              .fontSize(ThemeFont.body)
-              .fontColor(this.latencyColor)
-              .fontFeature("'tnum' 1")
+      Row({ space: 12 }) {
+        Row() {
+          if (this.selected) {
+            SymbolGlyph($r('sys.symbol.checkmark'))
+              .fontSize(18)
+              .fontColor([ThemeColors.accentText])
+              .transition(ThemeMotion.scaleFade())
           }
         }
-        .width('36%')
-        .constraintSize({ minWidth: 112 })
+        .width(20)
+        .justifyContent(FlexAlign.Center)
+
+        Column({ space: 2 }) {
+          Text(this.memberId)
+            .fontSize(ThemeFont.button)
+            .fontWeight(FontWeight.Regular)
+            .fontColor(ThemeColors.textPrimary)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.memberType.length > 0) {
+            Text(this.memberType)
+              .fontSize(ThemeFont.caption)
+              .fontColor(ThemeColors.textMuted)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        if (this.latencyText.length > 0) {
+          Text(this.latencyText)
+            .fontSize(ThemeFont.body)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.latencyColor)
+            .fontFeature("'tnum' 1")
+        }
       }
       .id(this.rowId)
       .width('100%')
-      .constraintSize({ minHeight: 48 })
-      .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-      .backgroundColor(this.selected ? ThemeColors.tileSelectedBg : Color.Transparent)
-      .borderRadius(ThemeRadius.tile)
+      .constraintSize({ minHeight: 50 })
+      .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+      .accessibilitySelected(this.selected)
       .enabled(this.canSelect)
       .hoverEffect(this.canSelect ? HoverEffect.Highlight : HoverEffect.None)
       .onClick((): void => {

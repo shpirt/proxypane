@@ -160,7 +160,6 @@ struct Index {
   @State exportingDiagnostics: boolean = false;
   @State autoPullLogs: boolean = false;
   private logsPageVisible: boolean = false;
-  private processPageVisible: boolean = false;
   @State subName: string = '';
   @State subUrl: string = '';
   @State profiles: ProfileMeta[] = [];
@@ -175,6 +174,8 @@ struct Index {
   @State profileBusy: boolean = false;
   @State nodeGroups: NodeGroup[] = [];
   @State offlineNodeGroups: NodeGroup[] = [];
+  @State private offlineGroupsRef: string = '';
+  @State private initialNodeSync: boolean = false;
   @State runtimeGroupsState: 'idle' | 'loading' | 'loaded' | 'error' = 'idle';
   @State memberTypeMap: Record<string, string> = {};
   @State nodesBusy: boolean = false;
@@ -294,6 +295,8 @@ struct Index {
     hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', info);
     this.pageForeground = true;
     this.startConnectionsTimer();
+    // EntryAbility records the foreground event before emitting this signal. onPageShow can run earlier.
+    this.refreshVisibleLifecycleLogs();
     this.logReader.resume(this.autoPullLogs);
     this.notifications?.refreshPermission().catch(() => {});
     this.sessionCtrl?.syncOnForeground();
@@ -336,6 +339,7 @@ struct Index {
     this.rxRateText = s.rxRateText;
     this.txRateText = s.txRateText;
     if (!this.isSessionConnected()) {
+      this.initialNodeSync = false;
       this.stopConnectionsTimer();
       this.summaryCounts = undefined;
       this.connections = [];
@@ -352,6 +356,11 @@ struct Index {
   }
 
   private syncNodesState(s: UiNodesState): void {
+    if (!s.nodesBusy || s.runtimeGroupsState !== 'loading') {
+      this.initialNodeSync = false;
+    } else if (this.runtimeGroupsState === 'idle') {
+      this.initialNodeSync = true;
+    }
     this.nodeGroups = s.nodeGroups;
     this.offlineNodeGroups = s.offlineNodeGroups;
     this.runtimeGroupsState = s.runtimeGroupsState;
@@ -362,6 +371,16 @@ struct Index {
     this.nodesBusy = s.nodesBusy;
     this.nodesProbeBusy = s.nodesProbeBusy;
     this.probingGroupId = s.probingGroupId;
+  }
+
+  private visibleNodeGroups(): NodeGroup[] {
+    // Keep the same revision on screen only until the first runtime read settles.
+    // An empty result, a failure or a retry must never revive the offline list.
+    if (this.initialNodeSync && this.offlineGroupsRef.length > 0 &&
+      this.offlineGroupsRef === this.snapshotView?.profileRef) {
+      return this.offlineNodeGroups;
+    }
+    return this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups;
   }
 
   private syncProfileState(s: UiProfileState): void {
@@ -475,9 +494,7 @@ struct Index {
           this.liveProcessKey = key;
         }
         appendLifecycleLog(this.context?.filesDir, 'ui', kind, key);
-        if (this.processPageVisible || (this.logsPageVisible && this.processOpen)) {
-          this.refreshLifecycleLogs();
-        }
+        this.refreshVisibleLifecycleLogs();
       },
       onAutoLogSync: (shouldRun: boolean): void => {
         if (shouldRun) {
@@ -664,9 +681,6 @@ struct Index {
     this.startConnectionsTimer();
     this.notifications?.refreshPermission().catch(() => {});
     this.sessionCtrl?.syncOnForeground();
-    if (this.processPageVisible || (this.logsPageVisible && this.processOpen)) {
-      this.refreshLifecycleLogs();
-    }
     this.logReader.resume(this.autoPullLogs);
   }
 
@@ -688,6 +702,18 @@ struct Index {
     this.authObserver?.dispose();
     this.notifications?.dispose();
     this.client.close().catch(() => {});
+  }
+
+  private refreshVisibleLifecycleLogs(): void {
+    if (!this.pageForeground) {
+      return;
+    }
+    // The destination may not have received onShown yet when the app resumes.
+    const path = this.navPathStack.getAllPathName();
+    const current = path[path.length - 1];
+    if (current === 'process_logs' || (current === 'logs' && this.processOpen)) {
+      this.refreshLifecycleLogs();
+    }
   }
 
   private refreshLifecycleLogs(): void {
@@ -746,14 +772,17 @@ struct Index {
         const parsedGroups = analyzeProfileGroups(body);
         const savedSel: Record<string, string> =
           this.prefs !== undefined ? this.prefs.nodeSelectionsFor(meta.id) : {};
+        this.offlineGroupsRef = ref;
         this.nodesCtrl?.projectOfflineGroups(parsedGroups, caps, savedSel);
       } catch (_readError) {
         this.sessionCtrl?.setSelectedProfile(meta.id, undefined);
+        this.offlineGroupsRef = '';
         this.nodesCtrl?.clearOfflineGroups();
       }
       return;
     }
     this.sessionCtrl?.setSelectedProfile(meta?.id ?? '', undefined);
+    this.offlineGroupsRef = '';
     this.nodesCtrl?.clearOfflineGroups();
   }
 
@@ -1982,8 +2011,6 @@ struct Index {
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.scrollInset() > 0 ? [LayoutSafeAreaEdge.BOTTOM] : [])
       .backgroundColor(ThemeColors.bgCanvas)
-      .onShown((): void => { this.processPageVisible = true; })
-      .onHidden((): void => { this.processPageVisible = false; })
     } else if (name === 'about') {
       NavDestination() {
         AboutPage({
@@ -2162,7 +2189,7 @@ struct Index {
             directSupported: this.activeProfileRouting()?.directSupported ?? true,
             globalOutbound: this.globalOutbound,
             globalCandidatesCount: this.activeProfileRouting()?.globalCandidates.length ?? 0,
-            policyGroupsCount: (this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups).length,
+            policyGroupsCount: this.visibleNodeGroups().length,
             globalExitDelay: this.globalExitDelay(),
             canStart: this.canStartUi(),
             canCancel: this.canCancelUi(),
@@ -2224,7 +2251,7 @@ struct Index {
           NodesTab({
             widthBp: this.currentWidthBp(),
             profilesCount: this.profiles.length,
-            groups: this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups,
+            groups: this.visibleNodeGroups(),
             isConnected: this.isSessionConnected(),
             runtimeGroupsState: this.runtimeGroupsState,
             groupsEnabled: isControlEnabled(this.coreDescriptor, 'groups'),
@@ -2252,7 +2279,7 @@ struct Index {
               });
             },
             onToggleAllGroups: (): void => {
-              const currentGroups = this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups;
+              const currentGroups = this.visibleNodeGroups();
               this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
                 this.nodesCtrl?.toggleAllGroupsExpanded(currentGroups);
               });
