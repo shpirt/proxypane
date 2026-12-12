@@ -24,6 +24,8 @@
 | [M3-005](tasks/M3-005-adaptive-ui.md) | in_progress | 双端主界面、连接记录、运行日志和订阅表单已分批复核，补测剩余失败路径 |
 | [M3-006](tasks/M3-006-quality-audit.md) | in_progress | 入口可见性与通知同步已复测，存储异常主机回归已完成，待补测异步输入及在线隔离场景 |
 
+后续已排期的[配置管理收尾](roadmap.md#配置管理收尾)尚未实施，当前版本仍支持手动恢复并加密写入。
+
 ## 受影响的里程碑
 
 - **正式工程与编译隔离**（[路线图](roadmap.md#首批任务)）：已开始（M2-001）；当前构建标签以 [config/cores.json](../config/cores.json) 为准，QUIC 构建验证见[证据](evidence/2026-12-07-sing-box-with-quic.md)；性能预算在采样基线后固定。
