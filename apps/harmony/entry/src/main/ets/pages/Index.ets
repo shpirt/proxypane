@@ -1,4 +1,3 @@
-import { ToolbarAction } from '../components/ToolbarAction';
 import { common, Want } from '@kit.AbilityKit';
 import { SymbolGlyphModifier, uiObserver, window } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
@@ -9,14 +8,13 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import bridge from 'libproxypane.so';
 import {
-  AppProxyMode, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
-  ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, countConnections, describeUserError,
-  DEFAULT_NODE_PROBE_URL, DnsStrategy, formatAppProxySummary, formatLogLevel, emptyConnectionsState, isControlEnabled,
-  LogEntry, LogLevel, LogPage, NodeGroup, visibleLogRows, visibleLogs,
-  NodeLayoutMode, NodeSortMode, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
-  formatClockTime, ProcessEventKind, ProcessGroup, projectVpnNotification, RoutingMode, ServiceSnapshot, SessionPolicy, SessionPreferencesStore,
-  StopResult, StructuredLatency, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState,
-  UiAppProxyEditor, UiConnectionsController, UiConnectionsState, UiLogReader, UiLogState, UiSessionClientLike, UiSessionCoordinator, UiSessionState, unavailableCoreDescriptor,
+  AppProxyMode, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord,
+  ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, describeUserError,
+  DEFAULT_NODE_PROBE_URL, DnsStrategy, formatAppProxySummary, isControlEnabled,
+  LogPage, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
+  ProcessEventKind, ProcessGroup, projectVpnNotification, RoutingMode, ServiceSnapshot, SessionPolicy, SessionPreferencesStore,
+  StopResult, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState,
+  UiAppProxyEditor, UiConnectionsController, UiConnectionsState, UiSessionClientLike, UiSessionCoordinator, UiSessionState, unavailableCoreDescriptor,
   VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from '@proxypane/contract';
 import {
@@ -40,32 +38,23 @@ import { VpnAuthObserver } from '../control/VpnAuthObserver';
 import { HarmonyNotificationPort } from '../notification/HarmonyNotificationPort';
 import {
   applyApplicationColorMode,
-  panelPadding,
   isMediumOrLarger,
-  standardContentMaxWidth,
   ThemeColors,
   ThemeMotion
 } from '../theme/ThemeTokens';
 import { HomeTab } from '../components/HomeTab';
 import { GlobalExitSheet } from '../components/GlobalExitSheet';
-import { NodesTab } from '../components/NodesTab';
-import { NodeSortSheet } from '../components/NodeSortSheet';
-import { ProfileSheet } from '../control/ProfileSheet';
-import { ProfileSheets } from '../components/ProfileSheets';
+import { NodesPresentation, NodesTab } from '../components/NodesTab';
+import { ProfileForms, ProfileSheets } from '../components/ProfileSheets';
 import { ProfilesTab } from '../components/ProfilesTab';
 import { SettingsTab } from '../components/SettingsTab';
-import { ProcessLogPanel } from '../components/ProcessLogPanel';
-import { LogsPage } from '../components/LogsPage';
+import { LogSession } from '../control/LogSession';
+import { LogDestination } from '../components/LogDestination';
 import { AboutPage } from '../components/AboutPage';
 import { AppProxyPage } from '../components/AppProxyPage';
 import { AppCatalogPickerPage } from '../components/AppCatalogPickerPage';
 import { ManualBundleSheet } from '../components/ManualBundleSheet';
-import { DnsStrategySheet } from '../components/DnsStrategySheet';
-import { ProbeUrlSheet } from '../components/ProbeUrlSheet';
-import { ThemeModeSheet } from '../components/ThemeModeSheet';
-import { NotifySheet } from '../components/NotifySheet';
-import { ConnectionsPage } from '../components/ConnectionsPage';
-import { ConnectionDetailSheet } from '../components/ConnectionDetailSheet';
+import { ConnectionsDestination, ConnectionsPresentation } from '../components/ConnectionsDestination';
 
 const STATUS_TAG = 'PPStatus';
 const CONNECT_DEADLINE_MS = 10000;
@@ -144,20 +133,11 @@ struct Index {
   @State profileErrorText: string = '';
   @State homeErrorKind: string = '';
   @State serviceEndedAbnormal: boolean = false;
-  @State logView: UiLogState = { entries: [], missed: 0, failed: false, cleared: false };
-  @State logFilter: LogLevel | 'all' = 'all';
-  @State logSearch: string = '';
-  @State logSearchOpen: boolean = false;
-  @State processGroups: ProcessGroup[] = [];
-  @State liveProcessKey: string = '';
-  @State processReadFailed: boolean = false;
-  @State processOpen: boolean = false;
   @State exportingDiagnostics: boolean = false;
   private readonly diagnosticExporter: DiagnosticExporter = new DiagnosticExporter({
     setBusy: (busy: boolean): void => { this.exportingDiagnostics = busy; },
     notify: (message: string): void => { this.showToast(message); }
   });
-  @State autoPullLogs: boolean = false;
   @State profiles: ProfileMeta[] = [];
   @State selectedProfileId: string = '';
   @State runningProfileId: string = '';
@@ -168,19 +148,8 @@ struct Index {
   @State displayStatus: ConnectionStatus = 'disconnected';
   @State stopBusy: boolean = false;
   @State profileBusy: boolean = false;
-  @State nodeGroups: NodeGroup[] = [];
-  @State offlineNodeGroups: NodeGroup[] = [];
-  @State private offlineGroupsRef: string = '';
-  @State private initialNodeSync: boolean = false;
-  @State runtimeGroupsState: 'idle' | 'loading' | 'loaded' | 'error' = 'idle';
-  @State memberTypeMap: Record<string, string> = {};
-  @State nodesBusy: boolean = false;
+  @State private nodes: NodesPresentation = new NodesPresentation();
   @State nodeProbeUrl: string = DEFAULT_NODE_PROBE_URL;
-  @State nodeDelayMap: Record<string, string> = {};
-  @State nodeLatencyMap: Record<string, StructuredLatency> = {};
-  @State probingGroupId: string = '';
-  @State expandedGroupIds: string[] = [];
-  @State showNodeSortSheet: boolean = false;
   @State routingMode: RoutingMode = 'rule';
   @State dnsStrategy: DnsStrategy = 'profile';
   @State globalOutbound: string = '';
@@ -193,25 +162,11 @@ struct Index {
     permission: 'unknown', permissionBusy: false, published: false, lastErrorCode: ''
   };
   @State themeMode: ThemeMode = 'system';
-  @State nodeLayout: NodeLayoutMode = 'grid';
-  @State nodeSortMode: NodeSortMode = 'default';
   @State showGlobalExitSheet: boolean = false;
-  @State private profileSheet: ProfileSheet = new ProfileSheet();
-  @State addSheetError: string = '';
-  @State editSheetError: string = '';
+  @State private forms: ProfileForms = new ProfileForms();
   @State refreshingProfileId: string = '';
-  @State showDnsSheet: boolean = false;
-  @State showProbeUrlSheet: boolean = false;
-  @State showThemeSheet: boolean = false;
-  @State showNotifySheet: boolean = false;
-  @State connectionView: UiConnectionsState = emptyConnectionsState();
-  @StorageLink('connectionStateFilter') connectionsTab: ConnectionStateFilter = 'active';
-  @State connectionsSortMode: ConnectionSortMode = 'date';
-  @State connectionsSearchOpen: boolean = false;
-  @State connectionsSearchQuery: string = '';
-  @State connectionsPaused: boolean = false;
-  @State showConnectionDetailSheet: boolean = false;
-  @State activeConnectionDetailId: string = '';
+  @State private connectionCounts: ConnectionCounts | undefined = undefined;
+  @State private connections: ConnectionsPresentation = new ConnectionsPresentation();
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
   private manager: ProfileManager | undefined = undefined;
@@ -233,7 +188,7 @@ struct Index {
         this.sessionCtrl?.observeStatus(status, detail);
       },
       onSnapshot: (snapshot: ServiceSnapshot): void => {
-        this.logReader.observeEpoch(this.client.currentEpoch);
+        this.logs.reader.observeEpoch(this.client.currentEpoch);
         this.sessionCtrl?.observeSnapshot(snapshot);
       },
       onTraffic: (traffic: TrafficSnapshot): void => {
@@ -251,10 +206,10 @@ struct Index {
     list: (current: () => boolean): Promise<ConnectionRecord[]> => this.client.listConnections(current),
     change: (args: ConnectionArgs): Promise<void> => this.client.changeConnections(args),
     publish: (state: UiConnectionsState): void => {
-      this.connectionView = state;
-      if (this.showConnectionDetailSheet && !this.activeDetailConnection()) {
-        this.showConnectionDetailSheet = false;
-        this.activeConnectionDetailId = '';
+      this.connections.view = state;
+      const previous = this.connectionCounts;
+      if (previous?.active !== state.counts?.active || previous?.closed !== state.counts?.closed) {
+        this.connectionCounts = state.counts;
       }
     },
     onChangeError: (ended: boolean): void => {
@@ -262,11 +217,13 @@ struct Index {
     }
   });
   private readonly processRun: string = util.generateRandomUUID(true).toLowerCase();
-  private readonly logReader: UiLogReader = new UiLogReader({
+  private readonly logs: LogSession = new LogSession({
     activeEpoch: (): string => this.lifecycle.logsActive &&
       this.client.connected && this.isSessionConnected() ? this.client.currentEpoch : '',
     pull: (cursor: number, limit: number): Promise<LogPage> => this.client.pullLogs(cursor, limit),
-    publish: (state: UiLogState): void => { this.logView = state; }
+    foreground: (): boolean => this.lifecycle.foreground,
+    readHistory: (): ProcessGroup[] => readLifecycleLog(this.context?.filesDir),
+    clearHistory: (): void => { clearLifecycleLog(this.context?.filesDir); }
   });
   private readonly lifecycle: EntryLifecycle = new EntryLifecycle({
     syncConnections: (): void => { this.syncConnections(); },
@@ -275,15 +232,10 @@ struct Index {
     refreshPermission: (): void => {
       this.notifications?.refreshPermission().catch(() => this.show('message', 'Notification query failed'));
     },
-    refreshProcessHistory: (): void => { this.refreshVisibleLifecycleLogs(); },
-    resumeLogs: (): void => {
-      if (!this.autoPullLogs && !this.logView.cleared && this.logView.entries.length === 0) {
-        this.logReader.refresh();
-      } else {
-        this.logReader.resume(this.autoPullLogs);
-      }
-    },
-    stopLogs: (): void => { this.logReader.stop(); }
+    refreshProcessHistory: (): void => { this.logs.refreshHistory(); },
+    resumeLogs: (): void => { this.logs.resume(); },
+    stopLogs: (): void => { this.logs.reader.stop(); },
+    disposeLogs: (): void => { this.logs.dispose(); }
   });
 
   private syncSessionState(s: UiSessionState): void {
@@ -314,37 +266,9 @@ struct Index {
     this.rxRateText = s.rxRateText;
     this.txRateText = s.txRateText;
     if (!this.isSessionConnected()) {
-      this.initialNodeSync = false;
+      this.nodes.initialSync = false;
     }
     this.syncConnections();
-  }
-
-  private syncNodesState(s: UiNodesState): void {
-    if (this.lifecycle.disposed) return;
-    if (!s.nodesBusy || s.runtimeGroupsState !== 'loading') {
-      this.initialNodeSync = false;
-    } else if (this.runtimeGroupsState === 'idle') {
-      this.initialNodeSync = true;
-    }
-    this.nodeGroups = s.nodeGroups;
-    this.offlineNodeGroups = s.offlineNodeGroups;
-    this.runtimeGroupsState = s.runtimeGroupsState;
-    this.memberTypeMap = s.memberTypeMap;
-    this.nodeDelayMap = s.nodeDelayMap;
-    this.nodeLatencyMap = s.nodeLatencyMap;
-    this.expandedGroupIds = s.expandedGroupIds;
-    this.nodesBusy = s.nodesBusy;
-    this.probingGroupId = s.probingGroupId;
-  }
-
-  private visibleNodeGroups(): NodeGroup[] {
-    // Keep the same revision on screen only until the first runtime read settles.
-    // An empty result, a failure or a retry must never revive the offline list.
-    if (this.initialNodeSync && this.offlineGroupsRef.length > 0 &&
-      this.offlineGroupsRef === this.snapshotView?.profileRef) {
-      return this.offlineNodeGroups;
-    }
-    return this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups;
   }
 
   private syncProfileState(s: UiProfileState): void {
@@ -356,8 +280,7 @@ struct Index {
     this.profileBusy = s.profileBusy;
     this.refreshingProfileId = s.refreshingProfileId;
     this.profileErrorText = s.profileErrorText;
-    this.addSheetError = s.addSheetError;
-    this.editSheetError = s.editSheetError;
+    this.forms.updateErrors(s.addSheetError, s.editSheetError);
   }
 
   private initControllers(): void {
@@ -455,21 +378,18 @@ struct Index {
       onResetLogs: (): void => { this.resetLogs(); },
       onProcessEvent: (attempt: number, kind: ProcessEventKind): void => {
         const key = attempt > 0 ? this.processRun + '-' + attempt : '';
-        if (kind === 'requested' || kind === 'connected') {
-          this.liveProcessKey = key;
-        }
         appendLifecycleLog(this.context?.filesDir, 'ui', kind, key);
-        this.refreshVisibleLifecycleLogs();
+        this.logs.refreshHistory(kind === 'requested' || kind === 'connected' ? key : undefined);
       },
       onAutoLogSync: (shouldRun: boolean): void => {
         if (shouldRun) {
-          this.logReader.resume(this.autoPullLogs);
+          this.logs.reader.resume(this.logs.automatic);
         } else {
-          this.logReader.stop();
+          this.logs.reader.stop();
         }
       },
       onNodesRefresh: (ifEmptyOnly: boolean): void => {
-        if (isControlEnabled(this.coreDescriptor, 'groups') && (!ifEmptyOnly || this.nodeGroups.length === 0)) {
+        if (isControlEnabled(this.coreDescriptor, 'groups') && (!ifEmptyOnly || this.nodes.snapshot.nodeGroups.length === 0)) {
           this.nodesCtrl?.runLoadGroups();
         }
       },
@@ -506,7 +426,7 @@ struct Index {
       onGlobalOutboundSelected: (nodeId: string, online: boolean): void => {
         this.sessionCtrl?.onGlobalOutboundSelected(nodeId, online);
       },
-      onStateChange: (state: UiNodesState): void => { this.syncNodesState(state); },
+      onStateChange: (state: UiNodesState): void => { if (!this.lifecycle.disposed) this.nodes.update(state); },
       onToast: (msg: string): void => { this.showToast(msg); },
       onLog: (msg: string): void => { hilog.info(0x0000, STATUS_TAG, '%{public}s', msg); }
     });
@@ -557,7 +477,7 @@ struct Index {
           }
         },
         onNeedsUrlFix: (id: string): void => {
-          if (!this.lifecycle.disposed) this.profileSheet = this.profileSheet.open('edit', id);
+          if (!this.lifecycle.disposed) this.forms.open('edit', id);
         },
         onStateChange: (state: UiProfileState): void => { this.syncProfileState(state); },
         onSelectedLoaded: async (meta: ProfileMeta | undefined): Promise<void> => {
@@ -670,36 +590,6 @@ struct Index {
     this.client.close().catch(() => {});
   }
 
-  private refreshVisibleLifecycleLogs(): void {
-    if (!this.lifecycle.foreground) {
-      return;
-    }
-    // The destination may not have received onShown yet when the app resumes.
-    const path = this.navPathStack.getAllPathName();
-    const current = path[path.length - 1];
-    if (current === 'process_logs' || (current === 'logs' && this.processOpen)) {
-      this.refreshLifecycleLogs();
-    }
-  }
-
-  private refreshLifecycleLogs(): void {
-    try {
-      this.processGroups = readLifecycleLog(this.context?.filesDir);
-      this.processReadFailed = false;
-    } catch (_error) {
-      this.processReadFailed = true;
-    }
-  }
-
-  private clearLifecycleLogs(): void {
-    try {
-      clearLifecycleLog(this.context?.filesDir);
-    } catch (_error) {
-      this.showToast('清空进程记录失败');
-    }
-    this.refreshLifecycleLogs();
-  }
-
   private show(kind: string, _text: string): void {
     // Controller diagnostics do not belong in the kernel stream.
     hilog.debug(0x0000, STATUS_TAG, 'Controller event %{public}s', kind);
@@ -715,8 +605,8 @@ struct Index {
       if (this.lifecycle.disposed) return;
       this.themeMode = loaded.themeMode;
       this.nodeProbeUrl = loaded.nodeProbeUrl;
-      this.nodeLayout = loaded.nodeLayout;
-      this.nodeSortMode = loaded.nodeSortMode;
+      this.nodes.layout = loaded.nodeLayout;
+      this.nodes.sort = loaded.nodeSortMode;
       if (this.sessionCtrl !== undefined) {
         this.sessionCtrl.applyLoadedPolicy(loaded.policy);
         this.appProxyEditor = new UiAppProxyEditor(this.sessionCtrl, this.prefs,
@@ -739,18 +629,18 @@ struct Index {
         const parsedGroups = analyzeProfileGroups(body);
         const savedSel: Record<string, string> =
           this.prefs !== undefined ? this.prefs.nodeSelectionsFor(meta.id) : {};
-        this.offlineGroupsRef = ref;
+        this.nodes.offlineRef = ref;
         this.nodesCtrl?.projectOfflineGroups(parsedGroups, caps, savedSel);
       } catch (_readError) {
         if (this.lifecycle.disposed) return;
         this.sessionCtrl?.setSelectedProfile(meta.id, undefined);
-        this.offlineGroupsRef = '';
+        this.nodes.offlineRef = '';
         this.nodesCtrl?.clearOfflineGroups();
       }
       return;
     }
     this.sessionCtrl?.setSelectedProfile(meta?.id ?? '', undefined);
-    this.offlineGroupsRef = '';
+    this.nodes.offlineRef = '';
     this.nodesCtrl?.clearOfflineGroups();
   }
 
@@ -759,18 +649,8 @@ struct Index {
   }
 
   private resetLogs(): void {
-    this.logReader.reset();
+    this.logs.reader.reset();
     this.sessionCtrl?.resetReplayOp();
-  }
-
-  private filteredLogs(): LogEntry[] {
-    return visibleLogs(this.logView.entries, this.logFilter, this.logSearch);
-  }
-
-  private copyVisibleLogs(): void {
-    const text = this.filteredLogs().map((entry: LogEntry): string =>
-      formatClockTime(entry.tsMs, true) + ' ' + formatLogLevel(entry.level) + ' ' + entry.text).join('\n');
-    this.copyPlainText('可见日志', text);
   }
 
   private exportDiagnostics(): void {
@@ -784,34 +664,24 @@ struct Index {
       notificationPermission: this.notification.permission,
       profileCount: this.profiles.length,
       hasSelectedProfile: this.hasSelectedProfile
-    }, this.logView);
+    }, this.logs.snapshot);
+  }
+
+  // Keep destination props reactive even when the coordinator object stays the same.
+  private online(): boolean {
+    return this.connectionStatus === 'connected' && this.snapshotView?.phase === 'session' &&
+      this.snapshotView.session.state === 'Connected';
   }
 
   private connectionsFeatureEnabled(): boolean {
     return isControlEnabled(this.coreDescriptor, 'connections');
   }
 
-  private connectionsCounts(): ConnectionCounts {
-    return countConnections(this.connectionView.records);
-  }
-
   private connectionsSettingsSummary(): string {
     if (!this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
       return '';
     }
-    return this.connectionView.counts ? `${this.connectionView.counts.active} 条活跃` : '';
-  }
-
-  private activeDetailConnection(): ConnectionRecord | undefined {
-    if (this.activeConnectionDetailId.length === 0) {
-      return undefined;
-    }
-    for (let i = 0; i < this.connectionView.records.length; i++) {
-      if (this.connectionView.records[i].id === this.activeConnectionDetailId) {
-        return this.connectionView.records[i];
-      }
-    }
-    return undefined;
+    return this.connectionCounts ? `${this.connectionCounts.active} 条活跃` : '';
   }
 
   private connectionSession(): string {
@@ -821,7 +691,7 @@ struct Index {
 
   private syncConnections(): void {
     this.connectionsCtrl.sync(this.connectionSession(),
-      this.lifecycle.connectionView(this.currentTab, this.connectionsPaused));
+      this.lifecycle.connectionView(this.currentTab, this.connections.paused));
   }
 
   private async copyPlainText(label: string, value: string): Promise<void> {
@@ -836,50 +706,6 @@ struct Index {
     } catch (_error) {
       this.showToast(`复制${label}失败`);
     }
-  }
-
-  private confirmCloseAllConnections(): void {
-    const session = this.connectionSession();
-    const activeCount = this.connectionsCounts().active;
-    if (activeCount <= 0 || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
-      return;
-    }
-    this.getUIContext().showAlertDialog({
-      message: '断开全部活跃连接？',
-      primaryButton: { value: '取消', action: (): void => {} },
-      secondaryButton: {
-        value: '全部断开',
-        fontColor: ThemeColors.statusError,
-        action: (): void => {
-          if (this.connectionSession() === session) this.closeAllConnections().catch(() => {});
-        }
-      }
-    });
-  }
-
-  private async closeSingleConnection(id: string): Promise<void> {
-    if (id.length === 0 || this.connectionView.busy || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
-      return;
-    }
-    await this.connectionsCtrl.change({ action: 'close', id: id });
-  }
-
-  private async closeAllConnections(): Promise<void> {
-    if (this.connectionView.failures > 0) {
-      this.showToast('请刷新列表后再断开全部连接');
-      return;
-    }
-    if (this.connectionView.busy || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
-      return;
-    }
-    await this.connectionsCtrl.change({ action: 'close_all' });
-  }
-
-  private async clearClosedConnections(): Promise<void> {
-    if (this.connectionView.busy || !this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
-      return;
-    }
-    await this.connectionsCtrl.change({ action: 'clear_closed' });
   }
 
   private switchTab(index: number): void {
@@ -927,12 +753,7 @@ struct Index {
   }
 
   private openSubPage(name: string): void {
-    if (name === 'logs') {
-      this.logFilter = 'all';
-      this.logSearch = '';
-      this.logSearchOpen = false;
-      this.processOpen = false;
-    } else if (name === 'app_proxy') {
+    if (name === 'app_proxy') {
       if (this.switchingPolicy || this.connectBusy || this.stopBusy || !this.appProxyEditor?.begin()) return;
     }
     this.navPathStack.pushPath({ name: name });
@@ -1001,7 +822,7 @@ struct Index {
     if (this.globalOutbound.length === 0) {
       return '';
     }
-    return this.nodeDelayMap[this.globalOutbound] ?? '';
+    return this.nodes.snapshot.nodeDelayMap[this.globalOutbound] ?? '';
   }
 
   private currentWidthBp(): WidthBreakpoint {
@@ -1037,30 +858,12 @@ struct Index {
   }
 
   @Builder
-  private buildNodeSortSheet() {
-    NodeSortSheet({
-      nodeLayout: this.nodeLayout,
-      nodeSortMode: this.nodeSortMode,
-      onSetLayout: (mode: NodeLayoutMode): void => {
-        this.nodeLayout = mode;
-        this.prefs?.updateNodeLayout(mode).catch(() => {});
-        this.showNodeSortSheet = false;
-      },
-      onSetSort: (mode: NodeSortMode): void => {
-        this.nodeSortMode = mode;
-        this.prefs?.updateNodeSortMode(mode).catch(() => {});
-        this.showNodeSortSheet = false;
-      }
-    })
-  }
-
-  @Builder
   private buildGlobalExitSheet() {
     GlobalExitSheet({
       candidates: this.activeRouting?.globalCandidates ?? [],
       selectedTag: this.globalOutbound,
-      nodeDelayMap: this.nodeDelayMap,
-      memberTypeMap: this.memberTypeMap,
+      nodeDelayMap: this.nodes.snapshot.nodeDelayMap,
+      memberTypeMap: this.nodes.snapshot.memberTypeMap,
       busy: this.switchingPolicy || this.connectBusy || this.stopBusy,
       onPick: (tag: string): void => {
         this.showGlobalExitSheet = false;
@@ -1069,212 +872,6 @@ struct Index {
         ).catch(() => {});
       }
     })
-  }
-
-  @Builder
-  private buildDnsStrategySheet() {
-    DnsStrategySheet({
-      dnsStrategy: this.dnsStrategy,
-      isConnected: this.isSessionConnected(),
-      busy: this.connectBusy || this.stopBusy || this.switchingPolicy,
-      onSelect: (strategy: DnsStrategy): void => {
-        this.showDnsSheet = false;
-        if (strategy !== this.dnsStrategy) {
-          this.sessionCtrl?.applyPolicyChange(
-            this.buildPolicyWithOverrides(this.routingMode, strategy, this.globalOutbound)
-          ).catch(() => {});
-        }
-      }
-    })
-  }
-
-  @Builder
-  private buildProbeUrlSheet() {
-    ProbeUrlSheet({
-      currentUrl: this.nodeProbeUrl,
-      onSave: (url: string): void => {
-        this.nodeProbeUrl = url;
-        this.prefs?.updateNodeProbeUrl(url).catch(() => {});
-        this.showProbeUrlSheet = false;
-      }
-    })
-  }
-
-  @Builder
-  private buildThemeModeSheet() {
-    ThemeModeSheet({
-      themeMode: this.themeMode,
-      onSelect: (mode: ThemeMode): void => {
-        this.showThemeSheet = false;
-        this.applyThemeMode(mode);
-      }
-    })
-  }
-
-  @Builder
-  private buildNotifySheet() {
-    NotifySheet({
-      permission: this.notification.permission,
-      busy: this.notification.permissionBusy,
-      onRequestEnable: (): void => {
-        this.notifications?.requestEnable().catch(() => this.show('message', 'Notification permission update failed'));
-      },
-      onOpenSettings: (): void => {
-        this.notifications?.openSettings().catch(() => this.show('message', 'Notification settings open failed'));
-      }
-    })
-  }
-
-  @Builder
-  private buildConnectionDetailSheet() {
-    ConnectionDetailSheet({
-      connection: this.activeDetailConnection(),
-      nowMs: this.connectionView.nowMs,
-      busy: this.connectionView.busy,
-      onCopy: (label: string, value: string): void => {
-        this.copyPlainText(label, value).catch(() => {});
-      },
-      onCloseConnection: (id: string): void => {
-        this.closeSingleConnection(id).catch(() => {});
-      }
-    })
-  }
-
-  @Builder
-  private buildConnectionsMoreMenu() {
-    Menu() {
-      MenuItemGroup({ header: '排序方式' }) {
-        MenuItem({
-          content: '最新建立',
-          symbolEndIcon: this.connectionsSortMode === 'date' ?
-            new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([ThemeColors.accentText]) : undefined
-        })
-          .id('conn-sort-date')
-          .onClick((): void => {
-            this.connectionsSortMode = 'date';
-          })
-
-        MenuItem({
-          content: '实时速率',
-          symbolEndIcon: this.connectionsSortMode === 'rate' ?
-            new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([ThemeColors.accentText]) : undefined
-        })
-          .id('conn-sort-rate')
-          .onClick((): void => {
-            this.connectionsSortMode = 'rate';
-          })
-
-        MenuItem({
-          content: '总流量',
-          symbolEndIcon: this.connectionsSortMode === 'total' ?
-            new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([ThemeColors.accentText]) : undefined
-        })
-          .id('conn-sort-total')
-          .onClick((): void => {
-            this.connectionsSortMode = 'total';
-          })
-      }
-
-      MenuItemGroup() {
-        if (this.connectionsTab === 'active' || this.connectionsTab === 'all') {
-          MenuItem({ content: '断开全部连接' })
-            .id('conn-menu-close-all')
-            .contentFontColor(this.connectionsCounts().active > 0 ? ThemeColors.statusError : ThemeColors.textMuted)
-            .enabled(this.connectionsCounts().active > 0 && !this.connectionView.busy && this.connectionView.failures === 0)
-            .onClick((): void => {
-              this.confirmCloseAllConnections();
-            })
-        }
-        if (this.connectionsTab === 'closed' || this.connectionsTab === 'all') {
-          MenuItem({ content: '清空已关闭记录' })
-            .id('conn-menu-clear-closed')
-            .contentFontColor(this.connectionsCounts().closed > 0 ? ThemeColors.statusError : ThemeColors.textMuted)
-            .enabled(this.connectionsCounts().closed > 0 && !this.connectionView.busy)
-            .onClick((): void => {
-              this.clearClosedConnections().catch(() => {});
-            })
-        }
-      }
-    }
-  }
-
-  @Builder
-  private buildConnectionsNavMenus() {
-    Row({ space: isMediumOrLarger(this.currentWidthBp()) ? 8 : 3 }) {
-      Row() {
-        ToolbarAction({
-          icon: $r('sys.symbol.magnifyingglass'),
-          iconSize: 18,
-          selected: this.connectionsSearchOpen
-        })
-      }
-      .id('conn-search-toggle-btn')
-      .focusable(true)
-      .accessibilitySelected(this.connectionsSearchOpen)
-      .width(44)
-      .height(44)
-      .justifyContent(FlexAlign.Center)
-      .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
-      .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
-      .accessibilityText(this.connectionsSearchOpen ? '关闭搜索' : '搜索连接')
-      .onClick((): void => {
-        this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
-          this.connectionsSearchOpen = !this.connectionsSearchOpen;
-          if (!this.connectionsSearchOpen) {
-            this.connectionsSearchQuery = '';
-          }
-        });
-      })
-
-      Row() {
-        ToolbarAction({
-          icon: this.connectionsPaused ? $r('sys.symbol.play') : $r('sys.symbol.pause'),
-          iconSize: 16,
-          selected: this.connectionsPaused
-        })
-      }
-      .id('conn-pause-toggle-btn')
-      .focusable(true)
-      .accessibilitySelected(this.connectionsPaused)
-      .width(44)
-      .height(44)
-      .justifyContent(FlexAlign.Center)
-      .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
-      .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
-      .accessibilityText(this.connectionsPaused ? '恢复刷新' : '暂停刷新')
-      .onClick((): void => {
-        this.connectionsPaused = !this.connectionsPaused;
-        this.syncConnections();
-        if (this.connectionsPaused) {
-          this.showToast('已暂停刷新');
-        } else {
-          this.showToast('已恢复实时刷新');
-        }
-      })
-
-      Row() {
-        ToolbarAction({
-          icon: $r('sys.symbol.dot_grid_1x2'),
-          iconSize: 18,
-          selected: this.connectionsSortMode !== 'date'
-        })
-      }
-      .id('conn-more-menu-btn')
-      .focusable(true)
-      .accessibilitySelected(this.connectionsSortMode !== 'date')
-      .width(44)
-      .height(44)
-      .justifyContent(FlexAlign.Center)
-      .enabled(this.isSessionConnected() && this.connectionsFeatureEnabled())
-      .opacity(this.isSessionConnected() && this.connectionsFeatureEnabled() ? 1 : 0.45)
-      .accessibilityText('更多操作')
-      .bindMenu(
-        this.isSessionConnected() && this.connectionsFeatureEnabled() ?
-          this.buildConnectionsMoreMenu() : undefined
-      )
-    }
-    .height(44)
-    .alignItems(VerticalAlign.Center)
   }
 
   @Builder
@@ -1289,204 +886,32 @@ struct Index {
   }
 
   @Builder
-  private buildLogMenu() {
-    Menu() {
-      MenuItem({ content: '复制可见日志', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_square')) })
-        .id('copy-visible-logs-btn')
-        .enabled(this.filteredLogs().length > 0)
-        .onClick((): void => { this.copyVisibleLogs(); })
-      MenuItem({ content: '导出诊断包', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_arrow_down')) })
-        .id('logs-export-btn')
-        .enabled(!this.exportingDiagnostics)
-        .onClick((): void => { this.exportDiagnostics(); })
-      MenuItem({ content: '清空当前显示', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash')) })
-        .id('clear-logs-btn')
-        .enabled(this.logView.entries.length > 0)
-        .onClick((): void => { this.logReader.clear(); })
-    }
-  }
-
-  private processPanelSelected(): boolean {
-    return this.processOpen && isMediumOrLarger(this.currentWidthBp());
-  }
-
-  @Builder
-  private buildLogActions() {
-    Row({ space: isMediumOrLarger(this.currentWidthBp()) ? 8 : 3 }) {
-      Row() {
-        ToolbarAction({
-          icon: $r('sys.symbol.diagnostic_analytics'),
-          iconSize: isMediumOrLarger(this.currentWidthBp()) ? 18 : 20,
-          label: isMediumOrLarger(this.currentWidthBp()) ? '进程日志' : '',
-          selected: this.processPanelSelected()
+  private buildNavDestination(name: string) {
+    if (name === 'logs' || name === 'process_logs') {
+      NavDestination() {
+        LogDestination({
+          page: name,
+          widthBp: this.currentWidthBp(),
+          bottomInset: this.scrollInset(),
+          connected: this.online(),
+          ended: this.connectionStatus === 'service_ended',
+          coreDescriptor: this.coreDescriptor,
+          session: this.logs,
+          exporting: this.exportingDiagnostics,
+          notify: (message: string): void => { this.showToast(message); },
+          onBack: (): void => { this.navPathStack.pop(); },
+          onOpenHistory: (): void => { this.openSubPage('process_logs'); },
+          onCopy: (text: string): void => { this.copyPlainText('可见日志', text); },
+          onExport: (): void => { this.exportDiagnostics(); }
         })
       }
-      .id('process-logs-btn')
-      .height(44)
-      .focusable(true)
-      .accessibilitySelected(this.processPanelSelected())
-      .accessibilityText(this.processPanelSelected() ? '收起进程日志' : '查看进程日志')
-      .bindTips('进程日志')
-      .gesture(LongPressGesture({ repeat: false }).onAction((): void => { this.showToast('进程日志'); }))
-      .onClick((): void => {
-        if (isMediumOrLarger(this.currentWidthBp())) {
-          if (!this.processOpen) {
-            this.refreshLifecycleLogs();
-          }
-          this.processOpen = !this.processOpen;
-        } else {
-          this.refreshLifecycleLogs();
-          this.openSubPage('process_logs');
-        }
-      })
-      Row() {
-        ToolbarAction({ icon: $r('sys.symbol.magnifyingglass'), selected: this.logSearchOpen })
-      }
-      .id('logs-search-btn')
-      .accessibilitySelected(this.logSearchOpen)
-      .focusable(true)
-      .width(44).height(44).justifyContent(FlexAlign.Center)
-      .accessibilityText(this.logSearchOpen ? '关闭搜索' : '搜索日志')
-      .onClick((): void => {
-        this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
-          this.logSearchOpen = !this.logSearchOpen;
-          if (!this.logSearchOpen) {
-            this.logSearch = '';
-          }
-        });
-      })
-      Row() {
-        ToolbarAction({ icon: $r('sys.symbol.dot_grid_1x2') })
-      }
-      .id('logs-more-btn')
-      .focusable(true)
-      .width(44).height(44).justifyContent(FlexAlign.Center)
-      .accessibilityText('更多操作')
-      .bindMenu(this.buildLogMenu())
-    }
-    .height(44)
-  }
-
-  @Builder
-  private buildUtilityHeader(page: string) {
-    Row({ space: isMediumOrLarger(this.currentWidthBp()) ? 8 : 3 }) {
-      Row() {
-        ToolbarAction({ icon: $r('sys.symbol.chevron_left') })
-      }
-      .width(44).height(44).justifyContent(FlexAlign.Center)
-      .id(page === 'connections' ? 'conn-back-btn' : 'logs-back-btn')
-      .focusable(true)
-      .accessibilityText('返回')
-      .onClick((): void => { this.navPathStack.pop(); })
-      Text(page === 'connections' ? '连接' : (page === 'logs' ? '运行日志' : '诊断'))
-        .fontSize(isMediumOrLarger(this.currentWidthBp()) ? 23 : 19)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(ThemeColors.textPrimary)
-        .maxLines(1)
-        .minFontSize(15)
-        .layoutWeight(1)
-      if (!isMediumOrLarger(this.currentWidthBp())) {
-        if (page === 'logs') {
-          this.buildLogActions()
-        } else if (page === 'connections') {
-          this.buildConnectionsNavMenus()
-        }
-      }
-    }
-    .width('100%')
-    .constraintSize({ maxWidth: standardContentMaxWidth(this.currentWidthBp()) })
-    .padding({
-      left: page !== 'connections' && !isMediumOrLarger(this.currentWidthBp()) ? 16 : 0,
-      right: page !== 'connections' && !isMediumOrLarger(this.currentWidthBp()) ? 16 : 0,
-      top: isMediumOrLarger(this.currentWidthBp()) ? 16 : 6, bottom: 12
-    })
-  }
-
-  @Builder
-  private buildProcessPanel() {
-    ProcessLogPanel({
-      widthBp: this.currentWidthBp(),
-      bottomInset: this.scrollInset(),
-      groups: this.processGroups,
-      liveKey: this.connectionStatus === 'connected' && this.snapshotView?.session.state === 'Connected' ?
-        this.liveProcessKey : '',
-      readFailed: this.processReadFailed,
-      coreDescriptor: this.coreDescriptor,
-      onRefresh: (): void => { this.refreshLifecycleLogs(); },
-      onClear: (): void => { this.clearLifecycleLogs(); },
-      exporting: this.exportingDiagnostics,
-      onExport: (): void => { this.exportDiagnostics(); }
-    })
-  }
-
-  @Builder
-  private buildNavDestination(name: string) {
-    if (name === 'logs') {
-      NavDestination() {
-        Column() {
-          this.buildUtilityHeader('logs')
-          Column() {
-            LogsPage({
-              bottomInset: this.scrollInset(),
-              widthBp: this.currentWidthBp(),
-              entries: visibleLogRows(this.logView.entries, this.logFilter, this.logSearch),
-              hasEntries: this.logView.entries.length > 0,
-              filter: this.logFilter,
-              query: this.logSearch,
-              searching: this.logSearchOpen,
-              split: this.processOpen,
-              autoPullLogs: this.autoPullLogs,
-              canPullLogs: this.connectionStatus === 'connected' && this.snapshotView?.session.state === 'Connected',
-              serviceEnded: this.connectionStatus === 'service_ended',
-              failed: this.logView.failed,
-              cleared: this.logView.cleared,
-              onToggleAutoPull: (isOn: boolean): void => {
-                this.autoPullLogs = isOn;
-                if (isOn) {
-                  this.logReader.resume(true);
-                } else {
-                  this.logReader.stop();
-                }
-              },
-              onSearch: (value: string): void => { this.logSearch = value; },
-              onFilter: (level: LogLevel | 'all'): void => { this.logFilter = level; },
-              onPullLogs: (): void => { this.logReader.refresh(); },
-              actions: () => { this.buildLogActions(); },
-              processPanel: () => { this.buildProcessPanel(); }
-            })
-          }
-          .width('100%')
-          .layoutWeight(1)
-        }
-        .width('100%').height('100%')
-        .padding(isMediumOrLarger(this.currentWidthBp()) ? { left: 16, right: 16 } : 0)
-      }
       .hideTitleBar(true)
       .hideToolBar(true)
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.scrollInset() > 0 ? [LayoutSafeAreaEdge.BOTTOM] : [])
       .backgroundColor(ThemeColors.bgCanvas)
-      .onShown((): void => { this.lifecycle.setLogsVisible(true); })
-      .onHidden((): void => { this.lifecycle.setLogsVisible(false); })
-    } else if (name === 'process_logs') {
-      NavDestination() {
-        Column() {
-          this.buildUtilityHeader('process_logs')
-          Column() {
-            this.buildProcessPanel()
-          }
-          .width('100%')
-          .constraintSize({ maxWidth: standardContentMaxWidth(this.currentWidthBp()) })
-          .layoutWeight(1)
-        }
-        .width('100%').height('100%')
-        .padding(panelPadding(this.currentWidthBp()))
-      }
-      .hideTitleBar(true)
-      .hideToolBar(true)
-      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
-      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.scrollInset() > 0 ? [LayoutSafeAreaEdge.BOTTOM] : [])
-      .backgroundColor(ThemeColors.bgCanvas)
+      .onShown((): void => { if (name === 'logs') this.lifecycle.setLogsVisible(true); })
+      .onHidden((): void => { if (name === 'logs') this.lifecycle.setLogsVisible(false); })
     } else if (name === 'about') {
       NavDestination() {
         AboutPage({
@@ -1548,61 +973,22 @@ struct Index {
       .backgroundColor(ThemeColors.bgCanvas)
     } else if (name === 'connections') {
       NavDestination() {
-        Column() {
-          Column() {
-            this.buildUtilityHeader('connections')
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16 })
-          Column() {
-            ConnectionsPage({
-              widthBp: this.currentWidthBp(),
-              isConnected: this.isSessionConnected(),
-              connectionsEnabled: this.connectionsFeatureEnabled(),
-              connections: this.connectionView.records,
-              nowMs: this.connectionView.nowMs,
-              loading: this.connectionView.loading,
-              refreshFailed: this.connectionView.failures > 0 && (this.connectionView.failures >= 2 ||
-                !this.connectionView.hasSnapshot || this.connectionsPaused),
-              hasSnapshot: this.connectionView.hasSnapshot,
-              busy: this.connectionView.busy,
-              tab: this.connectionsTab,
-              sortMode: this.connectionsSortMode,
-              searchOpen: this.connectionsSearchOpen,
-              searchQuery: this.connectionsSearchQuery,
-              onChangeTab: (tab: ConnectionStateFilter): void => {
-                this.connectionsTab = tab;
-              },
-              onSearchQueryChange: (q: string): void => {
-                this.connectionsSearchQuery = q;
-              },
-              onClearSearch: (): void => {
-                this.connectionsSearchQuery = '';
-                this.connectionsSearchOpen = false;
-              },
-              onReload: (): void => {
-                this.connectionsCtrl.refresh();
-              },
-              onOpenDetail: (id: string): void => {
-                this.activeConnectionDetailId = id;
-                this.showConnectionDetailSheet = true;
-              },
-              onCloseConnection: (id: string): void => {
-                this.closeSingleConnection(id).catch(() => {});
-              },
-              onReturnHome: (): void => {
-                this.navPathStack.pop();
-                this.switchTab(0);
-              }
-            }) {
-              this.buildConnectionsNavMenus()
-            }
-          }
-          .width('100%')
-          .layoutWeight(1)
-        }
-        .width('100%')
-        .height('100%')
+        ConnectionsDestination({
+          widthBp: this.currentWidthBp(),
+          connected: this.online(),
+          featureEnabled: this.connectionsFeatureEnabled(),
+          model: this.connections,
+          controller: this.connectionsCtrl,
+          currentSession: (): string => this.connectionSession(),
+          onPauseChange: (): void => { this.syncConnections(); },
+          onBack: (): void => { this.navPathStack.pop(); },
+          onReturnHome: (): void => {
+            this.navPathStack.pop();
+            this.switchTab(0);
+          },
+          notify: (message: string): void => { this.showToast(message); },
+          onCopy: (label: string, text: string): void => { this.copyPlainText(label, text); }
+        })
       }
       .hideTitleBar(true)
       .backgroundColor(ThemeColors.bgCanvas)
@@ -1647,14 +1033,14 @@ struct Index {
             directSupported: this.activeRouting?.directSupported ?? true,
             globalOutbound: this.globalOutbound,
             globalCandidatesCount: this.activeRouting?.globalCandidates.length ?? 0,
-            policyGroupsCount: this.visibleNodeGroups().length,
+            policyGroupsCount: this.nodes.visible(this.online(), this.snapshotView?.profileRef ?? '').length,
             globalExitDelay: this.globalExitDelay(),
             canStart: this.canStartUi(),
             canCancel: this.canCancelUi(),
             canStop: this.canStopUi(),
-            connectionsEnabled: this.connectionsFeatureEnabled() && this.connectionView.counts !== undefined,
-            activeConnectionsCount: this.connectionView.counts?.active ?? 0,
-            closedConnectionsCount: this.connectionView.counts?.closed ?? 0,
+            connectionsEnabled: this.connectionsFeatureEnabled() && this.connectionCounts !== undefined,
+            activeConnectionsCount: this.connectionCounts?.active ?? 0,
+            closedConnectionsCount: this.connectionCounts?.closed ?? 0,
             appProxyMode: this.appProxy.mode,
             appProxyBundlesCount: this.appProxy.bundles.length,
             appProxyBusy: this.appProxy.applying ||
@@ -1679,13 +1065,13 @@ struct Index {
               this.switchTab(2);
             },
             onOpenAddProfile: (): void => {
-              this.profileSheet = this.profileSheet.open('add');
+              this.forms.open('add');
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
             },
             onOpenSwitchProfile: (): void => {
-              this.profileSheet = this.profileSheet.open('switch');
+              this.forms.open('switch');
             },
             onOpenGlobalExit: (): void => {
               this.showGlobalExitSheet = true;
@@ -1709,47 +1095,19 @@ struct Index {
           NodesTab({
             widthBp: this.currentWidthBp(),
             profilesCount: this.profiles.length,
-            groups: this.visibleNodeGroups(),
-            isConnected: this.isSessionConnected(),
-            runtimeGroupsState: this.runtimeGroupsState,
-            groupsEnabled: isControlEnabled(this.coreDescriptor, 'groups'),
-            nodeSelectionEnabled: isControlEnabled(this.coreDescriptor, 'nodeSelection'),
-            probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
-            bridgeAbiVersion: this.coreDescriptor.bridgeAbiVersion,
-            nodesBusy: this.nodesBusy,
-            probingGroupId: this.probingGroupId,
-            nodeLayout: this.nodeLayout,
-            nodeSortMode: this.nodeSortMode,
-            nodeLatencyMap: this.nodeLatencyMap,
-            expandedGroupIds: this.expandedGroupIds,
+            model: this.nodes,
+            isConnected: this.online(),
+            profileRef: this.snapshotView?.profileRef ?? '',
+            core: this.coreDescriptor,
+            controller: this.nodesCtrl,
+            prefs: this.prefs,
+            probeUrl: this.nodeProbeUrl,
+            onSaveError: (): void => { this.showToast('无法保存节点显示设置'); },
             onOpenAddProfile: (): void => {
-              this.profileSheet = this.profileSheet.open('add');
+              this.forms.open('add');
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
-            },
-            onOpenSortSheet: (): void => {
-              this.showNodeSortSheet = true;
-            },
-            onToggleGroup: (groupId: string): void => {
-              this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
-                this.nodesCtrl?.toggleGroupExpanded(groupId);
-              });
-            },
-            onToggleAllGroups: (): void => {
-              const currentGroups = this.visibleNodeGroups();
-              this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
-                this.nodesCtrl?.toggleAllGroupsExpanded(currentGroups);
-              });
-            },
-            onReloadGroups: (): void => {
-              this.nodesCtrl?.runLoadGroups();
-            },
-            onSelectNode: (groupId: string, nodeId: string): void => {
-              this.nodesCtrl?.runSelectNode(groupId, nodeId);
-            },
-            onProbeGroup: (group: NodeGroup): void => {
-              this.nodesCtrl?.runProbeGroup(group, this.nodeProbeUrl);
             }
           })
         }
@@ -1766,7 +1124,7 @@ struct Index {
             refreshingProfileId: this.refreshingProfileId,
             userErrorText: this.profileErrorText,
             onOpenAddProfile: (): void => {
-              this.profileSheet = this.profileSheet.open('add');
+              this.forms.open('add');
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
@@ -1783,7 +1141,7 @@ struct Index {
               this.profileCtrl?.refreshSingle(id);
             },
             onMoreProfile: (id: string): void => {
-              this.profileSheet = this.profileSheet.open('more', id);
+              this.forms.open('more', id);
             }
           })
         }
@@ -1799,30 +1157,27 @@ struct Index {
             appProxyReconnecting: this.appProxy.reconnecting,
             nodeProbeUrl: this.nodeProbeUrl,
             themeMode: this.themeMode,
-            notificationPermission: this.notification.permission,
+            notification: this.notification,
+            notifications: this.notifications,
+            connected: this.online(),
+            policyBusy: this.switchingPolicy || this.connectBusy || this.stopBusy,
             versionName: this.self?.versionName ?? '',
             dnsPolicyEnabled: isControlEnabled(this.coreDescriptor, 'dnsPolicy'),
             probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
             connectionsSummary: this.connectionsSettingsSummary(),
-            onOpenDnsSheet: (): void => {
-              this.showDnsSheet = true;
+            onDnsChange: (strategy: DnsStrategy): void => {
+              this.sessionCtrl?.applyPolicyChange(
+                this.buildPolicyWithOverrides(this.routingMode, strategy, this.globalOutbound)
+              ).catch(() => { this.showToast('无法应用 DNS 策略'); });
             },
-            onOpenAppProxy: (): void => {
-              this.openSubPage('app_proxy');
+            onProbeUrlChange: (url: string): void => {
+              this.nodeProbeUrl = url;
+              this.prefs?.updateNodeProbeUrl(url).catch(() => { this.showToast('无法保存测速地址'); });
             },
-            onOpenProbeUrlSheet: (): void => {
-              this.showProbeUrlSheet = true;
-            },
-            onOpenConnections: (): void => {
-              this.openSubPage('connections');
-            },
-            onOpenThemeSheet: (): void => {
-              this.showThemeSheet = true;
-            },
-            onOpenNotifySheet: (): void => {
-              this.notifications?.refreshPermission().catch(() => {});
-              this.showNotifySheet = true;
-            },
+            onThemeChange: (mode: ThemeMode): void => { this.applyThemeMode(mode); },
+            notify: (message: string): void => { this.showToast(message); },
+            onOpenAppProxy: (): void => { this.openSubPage('app_proxy'); },
+            onOpenConnections: (): void => { this.openSubPage('connections'); },
             onOpenLogs: (): void => {
               this.openSubPage('logs');
             },
@@ -1857,15 +1212,13 @@ struct Index {
       .width('100%')
 
       ProfileSheets({
-        sheet: $profileSheet,
+        forms: this.forms,
         preferType: this.sheetPreferType(),
         profiles: this.profiles,
         selectedProfileId: this.selectedProfileId,
         runningProfileId: this.runningProfileId,
         sessionActive: this.isVpnSessionActive(),
         busy: this.profileBusy,
-        addError: this.addSheetError,
-        editError: this.editSheetError,
         controller: this.profileCtrl,
         onManage: (): void => { this.switchTab(2); }
       })
@@ -1874,66 +1227,6 @@ struct Index {
         .height(0)
         .bindSheet($$this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
           title: { title: '选择全局节点' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
-        })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showNodeSortSheet, this.buildNodeSortSheet(), {
-          title: { title: '排序与视图' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
-        })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showDnsSheet, this.buildDnsStrategySheet(), {
-          title: { title: 'DNS 解析' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
-        })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showProbeUrlSheet, this.buildProbeUrlSheet(), {
-          title: { title: '延迟测速地址' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
-        })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showThemeSheet, this.buildThemeModeSheet(), {
-          title: { title: '深色模式' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
-        })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showNotifySheet, this.buildNotifySheet(), {
-          title: { title: '状态栏与通知' },
           height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],
@@ -1954,20 +1247,6 @@ struct Index {
           backgroundColor: ThemeColors.bgCanvas
         })
 
-      Column()
-        .height(0)
-        .bindSheet($$this.showConnectionDetailSheet, this.buildConnectionDetailSheet(), {
-          title: { title: '连接详情' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas,
-          onDisappear: (): void => {
-            this.activeConnectionDetailId = '';
-          }
-        })
       }
       .height('100%')
       .width('100%')

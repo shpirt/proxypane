@@ -263,7 +263,69 @@ async function testRefresh() {
   }
 }
 
-testRefresh().then(() => console.log('PASS: bounded log refresh, filtering and lazy rows')).catch(error => {
+async function testNavigation() {
+  const { LogSession, copyLogRows } = require(require('node:path').join(
+    require('./resolve.cjs').output, 'apps/harmony/entry/src/main/ets/control/LogSession.js'));
+  let foreground = true, reads = 0, fail = false, pending;
+  const logs = new LogSession({
+    activeEpoch: () => foreground ? 'A' : '',
+    pull: () => new Promise(resolve => { pending = resolve; }),
+    foreground: () => foreground,
+    readHistory() {
+      reads++;
+      if (fail) throw new Error('read');
+      return [{ id: 'group' }];
+    },
+    clearHistory() { throw new Error('clear'); }
+  });
+  const first = [], second = [], history = [];
+  const close = logs.watchWindow(snapshot => first.push(snapshot));
+  logs.resume();
+  close();
+  logs.reader.stop();
+  const reopen = logs.watchWindow(snapshot => second.push(snapshot));
+  logs.resume();
+  pending(page(0, 1));
+  await tick();
+  assert.deepEqual(first.map(s => s.entries.length), [0]);
+  assert.deepEqual(second.map(s => s.entries.length), [0]);
+  pending(page(0, 5));
+  await tick();
+  assert.deepEqual(first.map(s => s.entries.length), [0], 'a removed observer must not receive the next window');
+  assert.deepEqual(second.map(s => s.entries.length), [0, 5]);
+  const rows = visibleLogRows(logs.snapshot.entries, 'info', 'router');
+  assert.deepEqual(rows.map(r => r.entry.seq), [1, 5]);
+  assert.deepEqual(copyLogRows(rows).split('\n').map(s => s.split(' ').at(-1)), ['router', 'router']);
+  logs.refreshHistory('attempt-1');
+  assert.equal(reads, 0);
+  const hide = logs.watchHistory(v => history.push(v));
+  assert.equal(history.at(-1).liveKey, 'attempt-1');
+  foreground = false;
+  logs.refreshHistory('attempt-2');
+  assert.equal(reads, 1);
+  foreground = true;
+  fail = true;
+  logs.refreshHistory();
+  assert.equal(history.at(-1).liveKey, 'attempt-2');
+  assert.equal(history.at(-1).failed, true);
+  assert.equal(history.at(-1).groups.length, 1);
+  fail = false;
+  assert.throws(() => logs.clearHistory(), /clear/);
+  assert.equal(history.at(-1).failed, false);
+  hide();
+  logs.refreshHistory();
+  assert.equal(reads, 3);
+  logs.setAutomatic(true);
+  logs.dispose();
+  pending(page(5, 1));
+  await tick();
+  logs.watchHistory(() => assert.fail('late subscription'));
+  logs.watchWindow(() => assert.fail('late subscription'));
+  assert.equal(second.length, 2);
+  reopen();
+}
+
+testRefresh().then(testNavigation).then(() => console.log('PASS: bounded log refresh, filtering and lazy rows')).catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

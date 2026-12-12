@@ -49,19 +49,23 @@ export function formatImportNotes(notes: string[]): string {
   return `; notes (${notes.length}): ${notes.slice(0, 4).join(', ')}...`;
 }
 
-export function describeProfileActionError(error: Object, describeError: (code: string) => string): string {
+function profileActionCode(error: Object): string {
   if (error instanceof ProfileActionError) {
     const actionErr = error as ProfileActionError;
     const detail = actionErr.detailCode;
-    if (actionErr.code === 'store_error' && detail.length > 0) return describeError(detail);
+    if (actionErr.code === 'store_error' && detail.length > 0) return detail;
     // The details sheet reads the stored validation code directly. Keep the same reason here.
     if (actionErr.code === 'invalid_profile' && (detail === 'invalid_config' || detail.startsWith('core_check:') ||
       detail.startsWith('invalid:') || detail.startsWith('missing:') || detail.startsWith('unsupported:'))) {
-      return describeError(detail);
+      return detail;
     }
-    return describeError(actionErr.code);
+    return actionErr.code;
   }
-  return describeError('store_error');
+  return 'store_error';
+}
+
+export function describeProfileActionError(error: Object, describeError: (code: string) => string): string {
+  return describeError(profileActionCode(error));
 }
 
 export function formatProfileActionLog(prefix: string, error: Object): string {
@@ -82,6 +86,9 @@ export class UiProfileController {
   private hasSelectedProfile: boolean = false;
   private profileBusy: boolean = false;
   private refreshingProfileId: string = '';
+  // Reading a URL or persisting failure metadata can itself fail. Keep these attempts
+  // scoped to the affected subscription until the store has the result or the URL changes.
+  private readonly pendingRefreshErrors: Map<string, string> = new Map<string, string>();
   private profileErrorText: string = '';
   private profileStatusMessage: string = '';
   // Drafts can change while the accepted operation still owns the storage write.
@@ -185,6 +192,17 @@ export class UiProfileController {
     try {
       const selected = await this.ports.manager.selectedId();
       const list = await this.ports.manager.list();
+      for (const item of list) {
+        const code = this.pendingRefreshErrors.get(item.id);
+        if (code === undefined) continue;
+        if (item.lastRefreshErrorCode === code && item.lastRefreshFailedAt >= item.updatedAt) {
+          this.pendingRefreshErrors.delete(item.id);
+        } else {
+          // list() returns detached UI metadata. Never persist a synthetic failure timestamp.
+          item.lastRefreshErrorCode = code;
+          item.lastRefreshFailedAt = 0;
+        }
+      }
       this.selectedProfileId = selected;
       this.profiles = list;
       this.selectedMeta = list.find((meta: ProfileMeta): boolean => meta.id === selected);
@@ -304,10 +322,11 @@ export class UiProfileController {
   private async refreshSubscriptionInternal(id: string): Promise<ProfileOperationResult | undefined> {
     try {
       const outcome = await this.ports.manager.refreshSubscription(id);
+      this.pendingRefreshErrors.delete(id);
       this.ports.onShow('message', `profile.updated rev=${outcome.meta.current?.rev ?? 0}`);
       return outcome;
     } catch (error) {
-      this.profileErrorText = describeProfileActionError(error as Object, this.ports.describeError);
+      this.pendingRefreshErrors.set(id, profileActionCode(error as Object));
       this.ports.onShow('message', formatProfileActionLog('Refresh failed', error as Object));
       return undefined;
     }
@@ -323,7 +342,6 @@ export class UiProfileController {
       return;
     }
     this.runProfile(async (): Promise<void> => {
-      this.profileErrorText = '';
       this.refreshingProfileId = id;
       this.emit();
       try {
@@ -364,7 +382,6 @@ export class UiProfileController {
       return;
     }
     this.runProfile(async (): Promise<void> => {
-      this.profileErrorText = '';
       let okCount = 0;
       let changedCount = 0;
       let changedRunningMeta: ProfileMeta | undefined = undefined;
@@ -434,6 +451,7 @@ export class UiProfileController {
     this.runProfile(async (): Promise<void> => {
       try {
         const outcome = await this.ports.manager.rollback(id);
+        this.pendingRefreshErrors.delete(id);
         this.profileErrorText = '';
         this.ports.onShow('message', `profile.rolled_back rev=${outcome.meta.current?.rev ?? 0}`);
         await this.refresh();
@@ -468,6 +486,7 @@ export class UiProfileController {
         }
         try {
           await this.ports.manager.deleteProfile(id);
+          this.pendingRefreshErrors.delete(id);
           this.ports.onProfileDeleted(id);
           this.profileErrorText = '';
           this.ports.onShow('message', 'Profile deleted');
@@ -525,6 +544,7 @@ export class UiProfileController {
       }
       if (changes.name !== undefined || changes.subscriptionUrl !== undefined) {
         await this.ports.manager.editProfile(target.id, changes);
+        if (changes.subscriptionUrl !== undefined) this.pendingRefreshErrors.delete(target.id);
       }
       this.profileErrorText = '';
       this.notifyStatus('配置已更新');

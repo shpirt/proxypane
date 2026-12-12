@@ -1,6 +1,10 @@
+import { DnsStrategySheet } from './DnsStrategySheet';
+import { ThemeModeSheet } from './ThemeModeSheet';
+import { NotifySheet } from './NotifySheet';
+import { ProbeUrlSheet } from './ProbeUrlSheet';
 import { NavigationRow } from './NavigationRow';
 import {
-  DnsStrategy, formatDnsStrategyLabel, NotificationPermission, ThemeMode
+  DnsStrategy, formatDnsStrategyLabel, NotificationPermission, ThemeMode, VpnNotificationController, VpnNotificationState
 } from '@proxypane/contract';
 import {
   headerBottomPadding,
@@ -53,8 +57,19 @@ function formatNotifyLabel(permission: NotificationPermission): string {
 }
 
 
+enum SettingsSheet {
+  Dns = 'DNS 解析',
+  Probe = '延迟测速地址',
+  Theme = '深色模式',
+  Notify = '状态栏与通知'
+}
+
 @Component
 export struct SettingsTab {
+  @State private activeSheet: SettingsSheet = SettingsSheet.Dns;
+  @State private showSheet: boolean = false;
+  @Prop connected: boolean = false;
+  @Prop policyBusy: boolean = false;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop dnsStrategy: DnsStrategy = 'profile';
   @Prop appProxySummary: string = '跟随配置';
@@ -62,19 +77,71 @@ export struct SettingsTab {
   @Prop appProxyReconnecting: boolean = false;
   @Prop nodeProbeUrl: string = '';
   @Prop themeMode: ThemeMode = 'system';
-  @Prop notificationPermission: NotificationPermission = 'unknown';
+  @Require @Prop notification: VpnNotificationState;
+  notifications: VpnNotificationController | undefined = undefined;
   @Prop versionName: string = '';
   @Prop dnsPolicyEnabled: boolean = true;
   @Prop probeEnabled: boolean = true;
   @Prop connectionsSummary: string = '';
-  onOpenDnsSheet: () => void = (): void => {};
+  onDnsChange: (strategy: DnsStrategy) => void = (): void => {};
+  onProbeUrlChange: (url: string) => void = (): void => {};
+  onThemeChange: (mode: ThemeMode) => void = (): void => {};
+  notify: (message: string) => void = (): void => {};
   onOpenAppProxy: () => void = (): void => {};
-  onOpenProbeUrlSheet: () => void = (): void => {};
   onOpenConnections: () => void = (): void => {};
-  onOpenThemeSheet: () => void = (): void => {};
-  onOpenNotifySheet: () => void = (): void => {};
   onOpenLogs: () => void = (): void => {};
   onOpenAbout: () => void = (): void => {};
+
+  private openSheet(kind: SettingsSheet): void {
+    if (this.showSheet) return;
+    if (kind === SettingsSheet.Notify) {
+      this.notifications?.refreshPermission().catch(() => { this.notify('读取通知权限失败'); });
+    }
+    this.activeSheet = kind;
+    this.showSheet = true;
+  }
+
+  @Builder
+  private sheetContent() {
+    if (this.activeSheet === SettingsSheet.Dns) {
+      DnsStrategySheet({
+        dnsStrategy: this.dnsStrategy,
+        isConnected: this.connected,
+        busy: this.policyBusy,
+        onSelect: (strategy: DnsStrategy): void => {
+          this.showSheet = false;
+          if (strategy !== this.dnsStrategy) this.onDnsChange(strategy);
+        }
+      })
+    } else if (this.activeSheet === SettingsSheet.Probe) {
+      ProbeUrlSheet({
+        currentUrl: this.nodeProbeUrl,
+        onSave: (url: string): void => {
+          this.showSheet = false;
+          this.onProbeUrlChange(url);
+        }
+      })
+    } else if (this.activeSheet === SettingsSheet.Theme) {
+      ThemeModeSheet({
+        themeMode: this.themeMode,
+        onSelect: (mode: ThemeMode): void => {
+          this.showSheet = false;
+          this.onThemeChange(mode);
+        }
+      })
+    } else {
+      NotifySheet({
+        permission: this.notification.permission,
+        busy: this.notification.permissionBusy,
+        onRequestEnable: (): void => {
+          this.notifications?.requestEnable().catch(() => { this.notify('更新通知权限失败'); });
+        },
+        onOpenSettings: (): void => {
+          this.notifications?.openSettings().catch(() => { this.notify('无法打开通知设置'); });
+        }
+      })
+    }
+  }
 
   @Builder
   private buildSectionHeader(title: string) {
@@ -97,7 +164,7 @@ export struct SettingsTab {
           label: 'DNS 解析',
           value: formatDnsStrategyLabel(this.dnsStrategy),
           onTap: (): void => {
-            this.onOpenDnsSheet();
+            this.openSheet(SettingsSheet.Dns);
           }
         })
         Divider()
@@ -127,7 +194,7 @@ export struct SettingsTab {
           label: '延迟测速地址',
           value: shortProbeLabel(this.nodeProbeUrl),
           onTap: (): void => {
-            this.onOpenProbeUrlSheet();
+            this.openSheet(SettingsSheet.Probe);
           }
         })
       }
@@ -160,7 +227,7 @@ export struct SettingsTab {
         label: '深色模式',
         value: formatThemeLabel(this.themeMode),
         onTap: (): void => {
-          this.onOpenThemeSheet();
+          this.openSheet(SettingsSheet.Theme);
         }
       })
       Divider()
@@ -171,9 +238,9 @@ export struct SettingsTab {
         minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
         rowId: 'settings-notify-row',
         label: '状态栏与通知',
-        value: formatNotifyLabel(this.notificationPermission),
+        value: formatNotifyLabel(this.notification.permission),
         onTap: (): void => {
-          this.onOpenNotifySheet();
+          this.openSheet(SettingsSheet.Notify);
         }
       })
     }
@@ -269,5 +336,14 @@ export struct SettingsTab {
     .width('100%')
     .height('100%')
     .backgroundColor(ThemeColors.bgCanvas)
+    .bindSheet($$this.showSheet, this.sheetContent(), {
+      title: { title: this.activeSheet },
+      height: SheetSize.FIT_CONTENT,
+      preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
+      detents: [SheetSize.FIT_CONTENT],
+      dragBar: true,
+      showClose: true,
+      backgroundColor: ThemeColors.bgCanvas
+    })
   }
 }

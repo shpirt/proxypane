@@ -7,17 +7,32 @@ import { ProfileInfoSheet } from './ProfileInfoSheet';
 import { ProfileMoreSheet } from './ProfileMoreSheet';
 import { SwitchProfileSheet } from './SwitchProfileSheet';
 
+// All entry points share one sheet transition. Each draft stays inside ProfileSheets.
+@Observed
+export class ProfileForms {
+  sheet: ProfileSheet = new ProfileSheet();
+  addError: string = '';
+  editError: string = '';
+
+  open(kind: ProfileSheetKind, id: string = ''): void {
+    this.sheet = this.sheet.open(kind, id);
+  }
+
+  updateErrors(add: string, edit: string): void {
+    if (this.addError !== add) this.addError = add;
+    if (this.editError !== edit) this.editError = edit;
+  }
+}
+
 @Component
 export struct ProfileSheets {
-  @Link sheet: ProfileSheet;
+  @ObjectLink forms: ProfileForms;
   @Prop preferType: SheetType = SheetType.BOTTOM;
   @Prop profiles: ProfileMeta[] = [];
   @Prop selectedProfileId: string = '';
   @Prop runningProfileId: string = '';
   @Prop sessionActive: boolean = false;
   @Prop busy: boolean = false;
-  @Prop addError: string = '';
-  @Prop editError: string = '';
   controller: UiProfileController | undefined = undefined;
   onManage: () => void = (): void => {};
 
@@ -32,11 +47,11 @@ export struct ProfileSheets {
   }
 
   private target(): ProfileMeta | undefined {
-    return this.profiles.find((p: ProfileMeta): boolean => p.id === this.sheet.profileId);
+    return this.profiles.find((p: ProfileMeta): boolean => p.id === this.forms.sheet.profileId);
   }
 
   private dismissed(kind: ProfileSheetKind): void {
-    if (this.disposed || this.sheet.kind !== kind) return;
+    if (this.disposed || this.forms.sheet.kind !== kind) return;
     if (kind === 'add' || kind === 'edit') {
       this.generation += 1;
       this.url = '';
@@ -47,7 +62,7 @@ export struct ProfileSheets {
         this.controller?.updateEditDraft();
       }
     }
-    this.sheet = this.sheet.dismissed(kind, this.target() !== undefined);
+    this.forms.sheet = this.forms.sheet.dismissed(kind, this.target() !== undefined);
   }
 
   private options(kind: ProfileSheetKind, title: string): SheetOptions {
@@ -64,22 +79,22 @@ export struct ProfileSheets {
   }
 
   private submitAdd(): void {
-    if (!this.sheet.visible('add') || this.busy) return;
+    if (!this.forms.sheet.visible('add') || this.busy) return;
     this.generation += 1;
     this.controller?.submitAddSubscription(this.addName, this.url, (): void => {
-      if (this.disposed || !this.sheet.visible('add')) return;
+      if (this.disposed || !this.forms.sheet.visible('add')) return;
       this.addName = '';
-      this.sheet = this.sheet.close();
+      this.forms.sheet = this.forms.sheet.close();
     }, (): void => { this.url = ''; });
   }
 
   private submitEdit(): void {
     const target = this.target();
-    if (!this.sheet.visible('edit') || !target || this.busy) return;
+    if (!this.forms.sheet.visible('edit') || !target || this.busy) return;
     this.generation += 1;
     this.controller?.runSaveEdit(target.id, this.editName ?? target.name, this.url, (): void => {
-      if (this.disposed || !this.sheet.visible('edit') || this.sheet.profileId !== target.id) return;
-      this.sheet = this.sheet.close();
+      if (this.disposed || !this.forms.sheet.visible('edit') || this.forms.sheet.profileId !== target.id) return;
+      this.forms.sheet = this.forms.sheet.close();
     }, (): void => { this.url = ''; });
   }
 
@@ -89,21 +104,21 @@ export struct ProfileSheets {
       subName: this.addName,
       subUrl: this.url,
       profileBusy: this.busy,
-      errorText: this.addError,
+      errorText: this.forms.addError,
       sheetGen: this.generation,
       onNameChange: (value: string): void => {
-        if (!this.sheet.visible('add') || value === this.addName) return;
+        if (!this.forms.sheet.visible('add') || value === this.addName) return;
         this.addName = value;
-        this.controller?.updateAddDraft(this.addError);
+        this.controller?.updateAddDraft(this.forms.addError);
       },
       onUrlChange: (value: string): void => {
-        if (!this.sheet.visible('add') || value === this.url) return;
+        if (!this.forms.sheet.visible('add') || value === this.url) return;
         this.url = value;
         this.controller?.updateAddDraft();
       },
       onSubmitSubscription: (): void => { this.submitAdd(); },
       onError: (message: string): void => {
-        if (this.sheet.visible('add')) this.controller?.updateAddDraft(message);
+        if (this.forms.sheet.visible('add')) this.controller?.updateAddDraft(message);
       }
     })
   }
@@ -115,21 +130,21 @@ export struct ProfileSheets {
       draftName: this.editName ?? this.target()?.name ?? '',
       draftUrl: this.url,
       busy: this.busy,
-      errorText: this.editError,
+      errorText: this.forms.editError,
       sheetGen: this.generation,
       onNameChange: (value: string): void => {
-        if (!this.sheet.visible('edit') || value === (this.editName ?? this.target()?.name)) return;
+        if (!this.forms.sheet.visible('edit') || value === (this.editName ?? this.target()?.name)) return;
         this.editName = value;
         this.controller?.updateEditDraft();
       },
       onUrlChange: (value: string): void => {
-        if (!this.sheet.visible('edit') || value === this.url) return;
+        if (!this.forms.sheet.visible('edit') || value === this.url) return;
         this.url = value;
         this.controller?.updateEditDraft();
       },
       onSave: (): void => { this.submitEdit(); },
       onError: (message: string): void => {
-        if (this.sheet.visible('edit')) this.controller?.updateEditDraft(message);
+        if (this.forms.sheet.visible('edit')) this.controller?.updateEditDraft(message);
       }
     })
   }
@@ -143,22 +158,22 @@ export struct ProfileSheets {
       sessionActive: this.sessionActive,
       busy: this.busy,
       onSelectProfile: (id: string): void => {
-        if (!this.sheet.visible('switch')) return;
-        this.sheet = this.sheet.close();
+        if (!this.forms.sheet.visible('switch')) return;
+        this.forms.sheet = this.forms.sheet.close();
         if (id !== this.selectedProfileId) this.controller?.runSelect(id);
       },
       onManageProfiles: (): void => {
-        if (!this.sheet.visible('switch')) return;
-        this.sheet = this.sheet.close();
+        if (!this.forms.sheet.visible('switch')) return;
+        this.forms.sheet = this.forms.sheet.close();
         this.onManage();
       }
     })
   }
 
   private moreAction(action: (id: string) => void): void {
-    if (!this.sheet.visible('more')) return;
+    if (!this.forms.sheet.visible('more')) return;
     const target = this.target();
-    this.sheet = this.sheet.close();
+    this.forms.sheet = this.forms.sheet.close();
     if (target) action(target.id);
   }
 
@@ -167,8 +182,8 @@ export struct ProfileSheets {
     ProfileMoreSheet({
       profile: this.target(),
       busy: this.busy,
-      onEdit: (): void => { this.sheet = this.sheet.close('edit'); },
-      onShowInfo: (): void => { this.sheet = this.sheet.close('info'); },
+      onEdit: (): void => { this.forms.sheet = this.forms.sheet.close('edit'); },
+      onShowInfo: (): void => { this.forms.sheet = this.forms.sheet.close('info'); },
       onReimportLocal: (): void => { this.moreAction((id: string): void => this.controller?.replaceLocal(id)); },
       onRollback: (): void => { this.moreAction((id: string): void => this.controller?.rollback(id)); },
       onAskDelete: (): void => { this.moreAction((id: string): void => this.controller?.askDelete(id)); }
@@ -183,17 +198,17 @@ export struct ProfileSheets {
   build() {
     Column() {
       Column()
-        .bindSheet(this.sheet.visible('add'), this.addContent(), this.options('add', '添加订阅'))
+        .bindSheet(this.forms.sheet.visible('add'), this.addContent(), this.options('add', '添加订阅'))
       Column()
-        .bindSheet(this.sheet.visible('switch'), this.switchContent(), this.options('switch', '切换配置'))
+        .bindSheet(this.forms.sheet.visible('switch'), this.switchContent(), this.options('switch', '切换配置'))
       Column()
-        .bindSheet(this.sheet.visible('more'), this.moreContent(),
+        .bindSheet(this.forms.sheet.visible('more'), this.moreContent(),
           this.options('more', this.target()?.name ?? '更多操作'))
       Column()
-        .bindSheet(this.sheet.visible('edit'), this.editContent(),
+        .bindSheet(this.forms.sheet.visible('edit'), this.editContent(),
           this.options('edit', this.target()?.source === 'subscription' ? '编辑名称与链接' : '重命名'))
       Column()
-        .bindSheet(this.sheet.visible('info'), this.infoContent(), this.options('info', '配置信息'))
+        .bindSheet(this.forms.sheet.visible('info'), this.infoContent(), this.options('info', '配置信息'))
     }
     .height(0)
   }

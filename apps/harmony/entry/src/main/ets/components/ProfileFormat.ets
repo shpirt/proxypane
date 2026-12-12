@@ -1,5 +1,11 @@
-import { formatByteCount } from '@proxypane/contract';
+import { describeUserError, formatByteCount } from '@proxypane/contract';
 import { ProfileMeta, SubscriptionQuota } from '@proxypane/profile-store';
+
+export function profileRefreshFailure(item: ProfileMeta): string {
+  if (item.source !== 'subscription' || !item.lastRefreshErrorCode ||
+    (item.lastRefreshFailedAt > 0 && item.lastRefreshFailedAt < item.updatedAt)) return '';
+  return describeUserError(item.lastRefreshErrorCode);
+}
 
 export function formatProfileTime(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) {

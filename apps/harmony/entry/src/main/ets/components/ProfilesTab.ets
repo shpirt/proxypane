@@ -21,6 +21,7 @@ import {
   formatProfileSummaryLine,
   formatProfileSource,
   formatProfileUpdate,
+  profileRefreshFailure,
   quotaExceeded,
   quotaPercent,
   quotaUsageText
@@ -160,6 +161,14 @@ struct ProfileListCard {
               .width('100%')
             }
 
+            if (profileRefreshFailure(this.item).length > 0) {
+              Text(`更新失败 · ${profileRefreshFailure(this.item)}`)
+                .id(`profile-refresh-error-${this.index}`)
+                .fontSize(ThemeFont.caption)
+                .fontColor(ThemeColors.statusWarn)
+                .width('100%')
+            }
+
             if (!isMediumOrLarger(this.widthBp)) {
               this.buildUsage()
             }
@@ -179,7 +188,8 @@ struct ProfileListCard {
         .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 94 : 84 })
         .padding({ left: isMediumOrLarger(this.widthBp) ? 22 : 14, right: 12, top: 15, bottom: 15 })
         .alignItems(isMediumOrLarger(this.widthBp) || this.item.quota === null ? VerticalAlign.Center : VerticalAlign.Top)
-        .accessibilityText(`${this.item.name}，${this.isSelected ? '已选中' : '未选中'}，${this.statusLabel()}`)
+        .accessibilityText(`${this.item.name}，${this.isSelected ? '已选中' : '未选中'}，${this.statusLabel()}` +
+          (profileRefreshFailure(this.item).length > 0 ? `，更新失败，${profileRefreshFailure(this.item)}` : ''))
         .hoverEffect(HoverEffect.None)
         .enabled(!this.profileBusy)
         .onClick((): void => {
