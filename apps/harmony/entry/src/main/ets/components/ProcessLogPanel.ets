@@ -7,6 +7,11 @@ import { ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing } from '
 
 const RECENT_ATTEMPTS = 3;
 
+function revealContent(): TransitionEffect {
+  return TransitionEffect.asymmetric(
+    TransitionEffect.opacity(0).animation(ThemeMotion.fadeFast()), TransitionEffect.IDENTITY);
+}
+
 function dateLabel(event: ProcessEvent): string {
   const date = new Date(event.time);
   const year = date.getFullYear() === new Date().getFullYear() ? '' : date.getFullYear() + ' 年 ';
@@ -94,6 +99,11 @@ export struct ProcessLogPanel {
   }
 
   @Builder
+  private separator() {
+    Divider().color(ThemeColors.divider).strokeWidth('1px')
+  }
+
+  @Builder
   private groupRow(group: ProcessGroup, index: number) {
     Column() {
       if (group.key.length > 0 && (index === 0 ||
@@ -103,9 +113,9 @@ export struct ProcessLogPanel {
           .fontColor(ThemeColors.textMuted)
           .width('100%')
           .padding({ top: 4, bottom: 8 })
-      }
-      if (group.key.length > 0) {
-        Divider().color(ThemeColors.divider).strokeWidth('1px')
+        this.separator()
+      } else if (group.key.length > 0 && index !== RECENT_ATTEMPTS) {
+        this.separator()
       }
       Row({ space: 7 }) {
         Circle().width(6).height(6).fill(this.indicator(this.outcome(group)))
@@ -115,9 +125,11 @@ export struct ProcessLogPanel {
           .fontColor(ThemeColors.textPrimary)
           .layoutWeight(1)
         Text(group.range).fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
-        SymbolGlyph(this.expanded.includes(group.key) ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+        SymbolGlyph($r('sys.symbol.chevron_down'))
           .fontSize(14)
           .fontColor([ThemeColors.textMuted])
+          .rotate({ angle: this.expanded.includes(group.key) ? 180 : 0 })
+          .animation(ThemeMotion.colorFast())
       }
       .id('process-group-' + index)
       .width('100%')
@@ -155,6 +167,7 @@ export struct ProcessLogPanel {
           })
         }
         .padding({ top: 2, bottom: 16 })
+        .transition(revealContent())
       }
     }
     .width('100%')
@@ -254,29 +267,27 @@ export struct ProcessLogPanel {
   @Builder
   private historyToggle() {
     Row({ space: 8 }) {
-      Text('较早的连接')
+      Text('历史连接记录')
         .fontSize(ThemeFont.body).fontColor(ThemeColors.textSecondary).layoutWeight(1)
       Text((this.attemptCount() - RECENT_ATTEMPTS) + ' 次')
         .fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
-      SymbolGlyph(this.showHistory ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+      SymbolGlyph($r('sys.symbol.chevron_down'))
         .fontSize(14).fontColor([ThemeColors.textMuted])
+        .rotate({ angle: this.showHistory ? 180 : 0 })
+        .animation(ThemeMotion.colorFast())
     }
     .id('process-history-toggle')
     .width('100%')
     .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
     .accessibilityGroup(true)
     .accessibilityDescription(this.showHistory ? '收起' : '展开')
-    .onClick((): void => {
-      this.getUIContext().animateTo(ThemeMotion.colorFast(), (): void => {
-        this.showHistory = !this.showHistory;
-      });
-    })
+    .onClick((): void => { this.showHistory = !this.showHistory; })
   }
 
   build() {
     Column() {
       this.header()
-      Divider().color(ThemeColors.divider).strokeWidth('1px')
+      this.separator()
       Scroll() {
         Column() {
           if (this.readFailed || this.groups.length === 0) {
@@ -292,17 +303,23 @@ export struct ProcessLogPanel {
                 }
               })
               if (this.attemptCount() > RECENT_ATTEMPTS) {
-                Divider().color(ThemeColors.divider).strokeWidth('1px')
+                this.separator()
                 this.historyToggle()
                 if (this.showHistory) {
-                  ForEach(this.groups.slice(RECENT_ATTEMPTS, this.attemptCount()), (group: ProcessGroup, i: number) => {
-                    this.groupRow(group, i + RECENT_ATTEMPTS)
-                  })
+                  // Keep the first separator outside the fading history rows.
+                  this.separator()
+                  Column() {
+                    ForEach(this.groups.slice(RECENT_ATTEMPTS, this.attemptCount()), (group: ProcessGroup, i: number) => {
+                      this.groupRow(group, i + RECENT_ATTEMPTS)
+                    })
+                  }
+                  .width('100%')
+                  .transition(revealContent())
                 }
               }
               if (this.attemptCount() < this.groups.length) {
                 if (this.attemptCount() > 0) {
-                  Divider().color(ThemeColors.divider).strokeWidth('1px')
+                  this.separator()
                 }
                 this.groupRow(this.groups[this.attemptCount()], this.attemptCount())
               }
