@@ -7,6 +7,27 @@ require('./resolve.cjs');
 const contract = require('@proxypane/contract');
 const vpn = require('@proxypane/vpn');
 
+// The core's numeric callback determines the level. A word in the message must not override it.
+{
+  const levels = ['info', 'warn', 'error', 'debug', 'trace', 'fatal', 'panic'];
+  const entries = levels.map((level, index) => ({
+    seq: index + 1, tsMs: 1000, level, text: 'WARN Payload ' + index
+  }));
+  const page = items => contract.parseLogPageJson(JSON.stringify({
+    version: 1, nextSeq: 7, dropped: 0, entries: items
+  }));
+  const logs = page(entries).entries;
+  assert.deepEqual(logs, entries);
+  assert.deepEqual(levels.map(contract.formatLogLevel), ['信息', '警告', '错误', '调试', '追踪', '致命', 'Panic']);
+  for (const entry of logs) {
+    assert.deepEqual(contract.visibleLogs(logs, entry.level, ' PAYLOAD '), [entry]);
+  }
+  assert.deepEqual(contract.visibleLogs(logs, 'warn', 'missing'), []);
+  assert.deepEqual(contract.visibleLogs(logs, 'all', ''), logs);
+  assert.deepEqual(contract.visibleLogs(logs, 'all', 'payload 3'), [entries[3]]);
+  assert.throws(() => page([{ ...entries[0], level: 'mystery' }]), /invalid_log_page/);
+}
+
 async function testPolicySwitch() {
   const old = { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
   const next = { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: 'group' };

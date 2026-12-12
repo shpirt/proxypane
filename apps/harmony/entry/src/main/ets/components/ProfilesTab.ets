@@ -1,3 +1,4 @@
+import { ToolbarAction } from './ToolbarAction';
 import { ProfileSelectionMark } from './ProfileSelectionMark';
 import { FeedbackLine } from './FeedbackLine';
 import { ProfileEmptyState } from './ProfileEmptyState';
@@ -314,22 +315,20 @@ export struct ProfilesTab {
             Row({ space: 4 }) {
               if (this.hasSubscriptions()) {
                 Row() {
-                  Row() {
-                    Text('全部更新')
-                      .fontSize(ThemeFont.body)
-                      .fontColor(this.profileBusy ? ThemeColors.textMuted : ThemeColors.textPrimary)
-                  }
-                  .padding({ left: 10, right: 10 })
-                  .height(36)
-                  .borderRadius(ThemeRadius.pill)
-                  .backgroundColor(ThemeColors.circleBtnBg)
-                  .justifyContent(FlexAlign.Center)
+                  ToolbarAction({
+                    icon: $r('sys.symbol.arrow_clockwise'),
+                    iconSize: 16,
+                    label: '全部更新',
+                    compact: !isMediumOrLarger(this.widthBp)
+                  })
                 }
                 .id('profiles-refresh-all-btn')
+                .focusable(true)
                 .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
                 .height(ThemeSpacing.touchMinHeight)
                 .justifyContent(FlexAlign.Center)
                 .enabled(!this.profileBusy)
+                .opacity(this.profileBusy ? 0.45 : 1)
                 .accessibilityText('全部更新订阅')
                 .onClick((): void => {
                   this.onRefreshAll();
@@ -337,22 +336,10 @@ export struct ProfilesTab {
               }
 
               Row() {
-                Row({ space: 4 }) {
-                  SymbolGlyph($r('sys.symbol.plus'))
-                    .fontSize(15)
-                    .fontColor([ThemeColors.onAccent])
-                  Text('添加')
-                    .fontSize(ThemeFont.body)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(ThemeColors.onAccent)
-                }
-                .height(36)
-                .padding({ left: 14, right: 14 })
-                .borderRadius(ThemeRadius.pill)
-                .backgroundColor(ThemeColors.accentFill)
-                .alignItems(VerticalAlign.Center)
+                ToolbarAction({ icon: $r('sys.symbol.plus'), label: '添加', primary: true, iconSize: 15 })
               }
               .id('profiles-add-btn')
+              .focusable(true)
               .height(ThemeSpacing.touchMinHeight)
               .padding({ left: 2, right: 2 })
               .justifyContent(FlexAlign.Center)

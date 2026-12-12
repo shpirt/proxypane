@@ -104,6 +104,13 @@ int32_t PpBoxStart(int32_t tunFd, char *config, char *workDir, char *errBuf, int
     if (logFn) {
         logFn(4, "fake-box started password=secret123");
         logFn(3, "connect https://u:p@example.com/path?token=abc");
+        logFn(5, "WARN is part of a debug message");
+        logFn(6, "trace detail");
+        logFn(2, "failed");
+        logFn(1, "fatal event");
+        logFn(0, "panic event");
+        logFn(-1, "unsupported input");
+        logFn(7, "unsupported input");
     }
     return 0;
 }

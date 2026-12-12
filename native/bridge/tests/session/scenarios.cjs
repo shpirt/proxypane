@@ -54,7 +54,9 @@ const scenarios = {
     assert.throws(() => start(settleNow), refused('process_session_used'));
     const logs1 = JSON.parse(bridge.sessionLogs(0, 10));
     assert.equal(logs1.version, 1);
-    assert.equal(logs1.entries.length, 2);
+    assert.deepEqual(logs1.entries.map(entry => entry.level),
+      ['info', 'warn', 'debug', 'trace', 'error', 'fatal', 'panic', 'error', 'error']);
+    assert(logs1.entries.slice(-2).every(entry => entry.text === 'Unsupported sing-box log level'));
     assert(!logs1.entries[0].text.includes('secret123'));
     assert(logs1.entries[0].text.includes('password=***'));
     assert(!logs1.entries[1].text.includes('u:p@'));

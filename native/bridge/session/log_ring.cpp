@@ -21,9 +21,16 @@ int64_t NowMs()
 
 const char *LevelName(int32_t level)
 {
-    if (level == kPpLogError) return "error";
-    if (level == kPpLogWarn) return "warn";
-    return "info";
+    switch (level) {
+        case kPpLogInfo: return "info";
+        case kPpLogWarn: return "warn";
+        case kPpLogError: return "error";
+        case kPpLogDebug: return "debug";
+        case kPpLogTrace: return "trace";
+        case kPpLogFatal: return "fatal";
+        case kPpLogPanic: return "panic";
+        default: return "unknown"; // Rejected at the control protocol boundary.
+    }
 }
 
 bool IsWordChar(unsigned char c)

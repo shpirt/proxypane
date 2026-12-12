@@ -1,3 +1,4 @@
+import { ToolbarAction } from './ToolbarAction';
 import { ProfileEmptyState } from './ProfileEmptyState';
 import {
   compareLatencyAsc, GroupMember, NodeGroup, NodeLayoutMode, NodeSortMode, StructuredLatency
@@ -545,24 +546,15 @@ export struct NodesTab {
           if (this.groupsEnabled && this.profilesCount > 0 && this.groups.length > 0) {
             Row({ space: 2 }) {
               Row() {
-                Row() {
-                  SymbolGlyph($r('sys.symbol.magnifyingglass'))
-                    .fontSize(18)
-                    .fontColor([this.searchOpen ? ThemeColors.accentText : ThemeColors.textPrimary])
-                    .animation(ThemeMotion.colorFast())
-                }
-                .width(36)
-                .height(36)
-                .borderRadius(ThemeRadius.pill)
-                .backgroundColor(ThemeColors.circleBtnBg)
-                .justifyContent(FlexAlign.Center)
+                ToolbarAction({ icon: $r('sys.symbol.magnifyingglass'), selected: this.searchOpen })
               }
               .id('nodes-search-toggle-btn')
+              .focusable(true)
+              .accessibilitySelected(this.searchOpen)
               .width(ThemeSpacing.touchMinHeight)
               .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
-              .accessibilityText('搜索节点')
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
+              .accessibilityText(this.searchOpen ? '关闭搜索' : '搜索节点')
               .onClick((): void => {
                 this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
                   this.searchOpen = !this.searchOpen;
@@ -573,48 +565,34 @@ export struct NodesTab {
               })
 
               Row() {
-                Row() {
-                  SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
-                    .fontSize(18)
-                    .fontColor([(this.nodeLayout !== 'grid' || this.nodeSortMode !== 'default') ?
-                      ThemeColors.accentText : ThemeColors.textPrimary])
-                    .animation(ThemeMotion.colorFast())
-                }
-                .width(36)
-                .height(36)
-                .borderRadius(ThemeRadius.pill)
-                .backgroundColor(ThemeColors.circleBtnBg)
-                .justifyContent(FlexAlign.Center)
+                ToolbarAction({
+                  icon: $r('sys.symbol.slider_horizontal_2'),
+                  selected: this.nodeLayout !== 'grid' || this.nodeSortMode !== 'default'
+                })
               }
               .id('nodes-sort-btn')
+              .focusable(true)
+              .accessibilitySelected(this.nodeLayout !== 'grid' || this.nodeSortMode !== 'default')
               .width(ThemeSpacing.touchMinHeight)
               .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
               .accessibilityText('排序与视图')
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
               .onClick((): void => {
                 this.onOpenSortSheet();
               })
 
               Row() {
-                Row() {
-                  SymbolGlyph($r('sys.symbol.chevron_up_2'))
-                    .fontSize(18)
-                    .fontColor([ThemeColors.textPrimary])
-                    .rotate({ angle: this.anyGroupExpanded() ? 0 : 180 })
-                }
-                .width(36)
-                .height(36)
-                .borderRadius(ThemeRadius.pill)
-                .backgroundColor(ThemeColors.circleBtnBg)
-                .justifyContent(FlexAlign.Center)
+                ToolbarAction({
+                  icon: $r('sys.symbol.chevron_up_2'),
+                  angle: this.anyGroupExpanded() ? 0 : 180
+                })
               }
               .id('nodes-toggle-all-btn')
+              .focusable(true)
               .width(ThemeSpacing.touchMinHeight)
               .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
               .accessibilityText(this.anyGroupExpanded() ? '全部收起' : '全部展开')
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
               .onClick((): void => {
                 if (this.searchQuery.trim().length > 0) {
                   this.collapsedMatches = this.anyGroupExpanded() ?

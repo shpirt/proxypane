@@ -24,7 +24,15 @@ void LogFromCore(int32_t level, const char *message)
 {
     SessionOwner::Process().RecordLog(level, message);
 #if defined(__OHOS__)
-    const LogLevel mapped = level == kPpLogError ? LOG_ERROR : level == kPpLogWarn ? LOG_WARN : LOG_INFO;
+    // HiLog has fewer levels than the in-app ring. Collapse only the system log copy.
+    LogLevel mapped = LOG_ERROR;
+    switch (level) {
+        case kPpLogDebug:
+        case kPpLogTrace: mapped = LOG_DEBUG; break;
+        case kPpLogInfo: mapped = LOG_INFO; break;
+        case kPpLogWarn: mapped = LOG_WARN; break;
+        default: break;
+    }
     OH_LOG_Print(LOG_APP, mapped, 0x0D01, "ProxyPaneCore", "%{private}s", message);
 #endif
 }

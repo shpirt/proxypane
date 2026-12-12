@@ -1,4 +1,4 @@
-import { ServiceSnapshot } from './ControlProtocol';
+import { LogEntry, LogLevel, ServiceSnapshot } from './ControlProtocol';
 import { ConnectionStatus } from './ControlSessionClient';
 import { AppProxyMode, DnsStrategy, RoutingMode } from './RoutingPolicy';
 
@@ -318,4 +318,25 @@ export function formatAppProxySummary(mode: AppProxyMode, bundlesCount: number):
     return `仅代理 ${bundlesCount} 个应用`;
   }
   return '跟随配置';
+}
+
+export function formatLogLevel(level: LogLevel): string {
+  switch (level) {
+    case 'info': return '信息';
+    case 'warn': return '警告';
+    case 'error': return '错误';
+    case 'debug': return '调试';
+    case 'trace': return '追踪';
+    case 'fatal': return '致命';
+    case 'panic': return 'Panic';
+  }
+}
+
+export function visibleLogs(entries: LogEntry[], level: LogLevel | 'all', query: string): LogEntry[] {
+  const term = query.trim().toLowerCase();
+  if (level === 'all' && !term) {
+    return entries;
+  }
+  return entries.filter((entry: LogEntry): boolean =>
+    (level === 'all' || entry.level === level) && (!term || entry.text.toLowerCase().includes(term)));
 }
