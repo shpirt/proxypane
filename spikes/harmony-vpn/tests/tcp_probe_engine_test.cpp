@@ -95,8 +95,11 @@ int main() {
     Server server;
     auto probe = Probe::Prepare("127.0.0.1", server.port, marker);
     const int fd = probe->Descriptor();
-    Check(fd >= 0 && (fcntl(fd, F_GETFL) & O_NONBLOCK) && (fcntl(fd, F_GETFD) & FD_CLOEXEC),
-          "prepared socket is owned, nonblocking and close-on-exec");
+    Check(fd >= 0, "prepared socket has a descriptor");
+    const int statusFlags = fcntl(fd, F_GETFL);
+    const int descriptorFlags = fcntl(fd, F_GETFD);
+    Check(statusFlags >= 0 && (statusFlags & O_NONBLOCK), "prepared socket is nonblocking");
+    Check(descriptorFlags >= 0 && (descriptorFlags & FD_CLOEXEC), "prepared socket is close-on-exec");
     Check(!probe->Settle(Probe::Outcome::Pending), "pending is not a settlement");
     Check(probe->Settle(Probe::Outcome::Unprotected), "first settlement accepted");
     Check(!probe->Settle(Probe::Outcome::Protected), "second settlement rejected");
@@ -163,15 +166,17 @@ int main() {
     std::vector<std::thread> servers;
     const auto serve = [&servers](const std::string &body) {
       const int listener = socket(AF_INET, SOCK_STREAM, 0);
+      Check(listener >= 0, "create trace listener");
       sockaddr_in address{};
       address.sin_family = AF_INET;
       address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
       Check(bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0 &&
             listen(listener, 1) == 0, "trace listen");
       socklen_t size = sizeof(address);
-      getsockname(listener, reinterpret_cast<sockaddr *>(&address), &size);
+      Check(getsockname(listener, reinterpret_cast<sockaddr *>(&address), &size) == 0, "trace listener port");
       servers.emplace_back([listener, body] {
         const int client = accept(listener, nullptr, nullptr);
+        Check(client >= 0, "trace accept");
         char request[512];
         const ssize_t got = recv(client, request, sizeof(request), 0);
         const std::string text(request, got > 0 ? static_cast<size_t>(got) : 0);
@@ -204,12 +209,13 @@ int main() {
     std::vector<std::thread> servers;
     const auto serve = [&servers](bool wrongId) {
       const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+      Check(fd >= 0, "create dns socket");
       sockaddr_in address{};
       address.sin_family = AF_INET;
       address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
       Check(bind(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0, "dns bind");
       socklen_t size = sizeof(address);
-      getsockname(fd, reinterpret_cast<sockaddr *>(&address), &size);
+      Check(getsockname(fd, reinterpret_cast<sockaddr *>(&address), &size) == 0, "dns port");
       servers.emplace_back([fd, wrongId] {
         unsigned char query[512];
         sockaddr_in peer{};
