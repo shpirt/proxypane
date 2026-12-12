@@ -2,7 +2,7 @@ import { common, contextConstant } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { fileIo } from '@kit.CoreFileKit';
 import { MAX_PREF_BYTES, PreferencesStorage } from '@proxypane/contract';
-import { readAllBytesAsync, readAllBytesSync } from '@proxypane/profile-store/harmony/HarmonyFileIo';
+import { readAllBytesAsync, readAllBytesSync, writeAtomicBytesSync } from '@proxypane/profile-store/harmony/HarmonyFileIo';
 
 /** Atomic EL2-sandboxed preference file storage for SessionPreferencesStore. */
 export class HarmonyPreferencesStorage implements PreferencesStorage {
@@ -43,7 +43,8 @@ export class HarmonyPreferencesStorage implements PreferencesStorage {
       if (size <= 0 || size > MAX_PREF_BYTES) {
         return undefined;
       }
-      const bytes = await readAllBytesAsync(file.fd, MAX_PREF_BYTES, size);
+      const read: Promise<Uint8Array> = readAllBytesAsync(file.fd, MAX_PREF_BYTES, size);
+      const bytes = await read;
       return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);
     } finally {
       fileIo.closeSync(file);
@@ -56,22 +57,6 @@ export class HarmonyPreferencesStorage implements PreferencesStorage {
       throw new Error('preferences_too_large');
     }
     const temporary = `${this.path}.tmp-${++this.serial}`;
-    const file = fileIo.openSync(temporary, fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.WRITE_ONLY);
-    try {
-      let offset = 0;
-      while (offset < encoded.length) {
-        const chunk = encoded.slice(offset, Math.min(encoded.length, offset + 65536));
-        offset += fileIo.writeSync(file.fd, chunk.buffer);
-      }
-      fileIo.fsyncSync(file.fd);
-    } catch (error) {
-      fileIo.closeSync(file);
-      if (fileIo.accessSync(temporary)) {
-        fileIo.unlinkSync(temporary);
-      }
-      throw error as Error;
-    }
-    fileIo.closeSync(file);
-    fileIo.renameSync(temporary, this.path);
+    writeAtomicBytesSync(this.path, temporary, encoded);
   }
 }

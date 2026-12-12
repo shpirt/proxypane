@@ -93,6 +93,7 @@ public:
 
 private:
     SessionOwner() = default;
+    Result CoreFailureLocked(const char *code, const std::string &detail);
     mutable std::mutex mutex_;
     std::condition_variable finalized_;
     LogRing logs_;

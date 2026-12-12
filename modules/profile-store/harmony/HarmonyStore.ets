@@ -9,7 +9,7 @@ import { util } from '@kit.ArkTS';
 import { huks } from '@kit.UniversalKeystoreKit';
 import { ChunkedReadError } from '../ChunkedRead';
 import { Aead, KeyWrapper, StoreError, StoreFiles, TextCodec } from '../Ports';
-import { readAllBytesAsync } from './HarmonyFileIo';
+import { readAllBytesAsync, writeAtomicBytesSync } from './HarmonyFileIo';
 import { SecretBox } from '../SecretBox';
 import { coreDirectory, parseProfileRef, ProfileReader, ProfileStore } from '../ProfileStore';
 
@@ -105,14 +105,7 @@ export class HuksKeyWrapper implements KeyWrapper {
       fileIo.mkdirSync(directory, true);
     }
     const temporary = `${this.idPath}.tmp`;
-    const file = fileIo.openSync(temporary, fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.WRITE_ONLY);
-    try {
-      fileIo.writeSync(file.fd, id);
-      fileIo.fsyncSync(file.fd);
-    } finally {
-      fileIo.closeSync(file);
-    }
-    fileIo.renameSync(temporary, this.idPath);
+    writeAtomicBytesSync(this.idPath, temporary, new util.TextEncoder().encodeInto(id));
     return id;
   }
 
@@ -267,21 +260,7 @@ export class SandboxFiles implements StoreFiles {
       fileIo.mkdirSync(directory, true);
     }
     const temporary = `${full}.tmp-${++this.serial}`;
-    const file = fileIo.openSync(temporary, fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.WRITE_ONLY);
-    try {
-      let offset = 0;
-      while (offset < data.length) {
-        const chunk = data.slice(offset, Math.min(data.length, offset + 65536));
-        offset += fileIo.writeSync(file.fd, chunk.buffer);
-      }
-      fileIo.fsyncSync(file.fd);
-    } catch (error) {
-      fileIo.closeSync(file);
-      fileIo.unlinkSync(temporary);
-      throw error as Error;
-    }
-    fileIo.closeSync(file);
-    fileIo.renameSync(temporary, full);
+    writeAtomicBytesSync(full, temporary, data);
   }
 
   async remove(path: string): Promise<void> {

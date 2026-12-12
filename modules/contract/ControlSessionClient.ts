@@ -502,7 +502,7 @@ export class ControlSessionClient {
     return response.connectionCounts;
   }
 
-  async listConnections(): Promise<ConnectionRecord[]> {
+  async listConnections(current?: () => boolean): Promise<ConnectionRecord[]> {
     let args: ConnectionArgs = { action: 'list' };
     const records: ConnectionRecord[] = [];
     while (true) {
@@ -513,6 +513,7 @@ export class ControlSessionClient {
         (page.next !== -1 && page.next !== (args.page ?? 0) + 1)) throw new Error('invalid_cursor');
       records.push(...page.records);
       if (page.next === -1) return records;
+      if (current !== undefined && !current()) throw new Error('connections_cancelled');
       args = { action: 'list', cursor: page.cursor, page: page.next };
     }
   }
@@ -598,6 +599,9 @@ export class ControlSessionClient {
       }
     }
     const response = await this.request('stop');
+    if (this.closed || token !== this.opToken) {
+      throw new Error('stop aborted');
+    }
     if (!response.ok && response.error !== 'already_stopping') {
       throw new Error(response.error ?? 'stop_refused');
     }
@@ -611,6 +615,11 @@ export class ControlSessionClient {
         this.observer.onServiceEnded(false, this.lastSnapshot);
       }
       return { ended: true, snapshot: response.snapshot };
+    }
+    // Stopping (including already_stopping) may be the last frame we receive.
+    // Retire this transport and use the same bounded hello probes as a stop timeout.
+    if (this.stopIntent && this.status === 'connected') {
+      this.handleConnectionLoss('stop pending');
     }
     return { ended: false, snapshot: response.snapshot };
   }

@@ -15,7 +15,7 @@ import tempfile
 import traceback
 
 ROOT = Path(__file__).resolve().parents[2]
-TESTS = ('store.test.cjs', 'manager.test.cjs', 'ui_profile_controller.test.cjs')
+TESTS = ('store.test.cjs', 'manager.test.cjs', 'ui_profile_controller.test.cjs', 'harmony_files.test.cjs')
 
 
 def compile_succeeded(result):
@@ -33,7 +33,15 @@ def compile_ts(node, tsc, output):
         [node, tsc, '--project', 'tests/profile/tsconfig.json', '--outDir', str(output)],
         cwd=ROOT, timeout=60,
     )
-    return compile_succeeded(res)
+    if not compile_succeeded(res):
+        return False
+    target = output / 'modules/profile-store/harmony/HarmonyFileIo.js'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return compile_succeeded(subprocess.run([
+        node, str(ROOT / 'tests/session/transpile_platform.cjs'),
+        str(Path(tsc).resolve().with_name('typescript.js')),
+        str(ROOT / 'modules/profile-store/harmony/HarmonyFileIo.ets'), str(target)
+    ], cwd=ROOT, timeout=15))
 
 
 def run_selected_tests(node, output, selected):

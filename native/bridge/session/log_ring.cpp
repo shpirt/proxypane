@@ -176,7 +176,7 @@ std::string RedactUrls(const std::string &input)
 std::string RedactSecrets(const std::string &input)
 {
     static const char *const kKeys[] = {
-        "authorization", "private_key", "password", "passwd", "secret", "token", "uuid", "auth", "key",
+        "authorization", "private_key", "password", "passwd", "secret", "token", "uuid", "auth", "apikey", "key",
     };
     std::string out;
     out.reserve(input.size());
@@ -204,51 +204,32 @@ std::string RedactSecrets(const std::string &input)
                 while (valStart < input.size() && input[valStart] == ' ') ++valStart;
                 const bool escapedQuote = valStart + 1 < input.size() && input[valStart] == '\\' &&
                     (input[valStart + 1] == '"' || input[valStart + 1] == '\'');
-                if (escapedQuote) {
-                    const char quote = input[valStart + 1];
-                    out.append(input, i, valStart - i);
-                    out.push_back('\\');
-                    out.push_back(quote);
+                const size_t open = valStart + (escapedQuote ? 1 : 0);
+                if (open < input.size() && (input[open] == '"' || input[open] == '\'')) {
+                    const char quote = input[open];
+                    out.append(input, i, open + 1 - i);
                     out.append("***");
-                    size_t valEnd = valStart + 2;
-                    while (valEnd < input.size()) {
-                        if (input[valEnd] == '\\' && valEnd + 1 < input.size() && input[valEnd + 1] == quote) {
-                            out.push_back('\\');
-                            out.push_back(quote);
-                            valEnd += 2;
-                            break;
-                        }
-                        if (input[valEnd] == quote) {
-                            out.push_back(quote);
-                            ++valEnd;
-                            break;
-                        }
-                        ++valEnd;
-                    }
-                    i = valEnd;
-                } else if (valStart < input.size() && (input[valStart] == '"' || input[valStart] == '\'')) {
-                    out.append(input, i, valStart - i);
-                    const char quote = input[valStart];
-                    out.push_back(quote);
-                    out.append("***");
-                    size_t valEnd = valStart + 1;
-                    while (valEnd < input.size()) {
-                        if (input[valEnd] == '\\' && valEnd + 1 < input.size()) {
-                            valEnd += 2;
+                    i = open + 1;
+                    size_t slashes = 0;
+                    while (i < input.size()) {
+                        const char c = input[i++];
+                        if (c == '\\') {
+                            ++slashes;
                             continue;
                         }
-                        if (input[valEnd] == quote) {
+                        // Escaping JSON again doubles each backslash and adds one before each quote.
+                        if (c == quote && (escapedQuote ? slashes % 4 == 1 : slashes % 2 == 0)) {
+                            if (escapedQuote) out.push_back('\\');
                             out.push_back(quote);
-                            ++valEnd;
                             break;
                         }
-                        ++valEnd;
+                        slashes = 0;
                     }
-                    i = valEnd;
                 } else {
-                    const bool isAuthHeader = std::strcmp(kw, "authorization") == 0;
+                    bool isAuthHeader = std::strcmp(kw, "authorization") == 0;
                     for (const char *scheme : {"bearer ", "basic ", "digest "}) {
                         if (StartsWithCaseInsensitive(input, valStart, scheme)) {
+                            isAuthHeader = true;
                             valStart += std::strlen(scheme);
                             while (valStart < input.size() && input[valStart] == ' ') ++valStart;
                             break;
@@ -285,7 +266,7 @@ std::string RedactSecrets(const std::string &input)
                     } else {
                         while (valEnd < input.size()) {
                             const char c = input[valEnd];
-                            if (c == ' ' || c == ',' || c == ';' || c == '&' || c == '"' || c == '\'' ||
+                            if (c == ' ' || c == ',' || c == ';' ||
                                 c == ')' || c == ']' || c == '}') {
                                 break;
                             }

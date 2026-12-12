@@ -1,0 +1,177 @@
+import { ConnectionArgs } from './ControlProtocol';
+import { ConnectionCounts, ConnectionRecord, countConnections } from './Connections';
+
+export type ConnectionView = 'hidden' | 'summary' | 'list' | 'paused';
+
+export interface UiConnectionsState {
+  records: ConnectionRecord[];
+  counts: ConnectionCounts | undefined;
+  nowMs: number;
+  hasSnapshot: boolean;
+  loading: boolean;
+  busy: boolean;
+  failures: number;
+}
+
+export function emptyConnectionsState(): UiConnectionsState {
+  return { records: [], counts: undefined, nowMs: 0, hasSnapshot: false, loading: false, busy: false, failures: 0 };
+}
+
+export interface UiConnectionsPorts {
+  counts: () => Promise<ConnectionCounts>;
+  list: (current: () => boolean) => Promise<ConnectionRecord[]>;
+  change: (args: ConnectionArgs) => Promise<void>;
+  publish: (state: UiConnectionsState) => void;
+  onChangeError: (ended: boolean) => void;
+}
+
+// One reader per entry page. A view change invalidates replies, but an in-flight
+// request still owns its slot until the control client settles it.
+export class UiConnectionsController {
+  private session: string = '';
+  private view: ConnectionView = 'hidden';
+  private generation: number = 0;
+  private changeToken: number = 0;
+  private disposed: boolean = false;
+  private timer: number | undefined = undefined;
+  private reading: boolean = false;
+  private pending: boolean = false;
+  private state: UiConnectionsState = emptyConnectionsState();
+
+  constructor(private readonly ports: UiConnectionsPorts) {}
+
+  sync(session: string, view: ConnectionView): void {
+    if (this.disposed) return;
+    const next = session.length === 0 ? 'hidden' : view;
+    if (session === this.session && next === this.view) return;
+    this.invalidate();
+    if (this.session !== session) {
+      this.session = session;
+      this.changeToken++;
+      this.state = emptyConnectionsState();
+    }
+    this.view = next;
+    if (this.automatic()) {
+      this.request(true);
+    } else {
+      this.publish();
+    }
+  }
+
+  refresh(): void {
+    if (this.listVisible()) this.request();
+  }
+
+  async change(args: ConnectionArgs): Promise<void> {
+    if (!this.listVisible() || this.state.busy) return;
+    this.invalidate();
+    const token = ++this.changeToken;
+    const generation = this.generation;
+    this.state.busy = true;
+    this.publish();
+    try {
+      await this.ports.change(args);
+    } catch (error) {
+      if (generation === this.generation) {
+        this.ports.onChangeError(args.action === 'close' && (error as Error)?.message === 'connection_not_found');
+      }
+    } finally {
+      if (token === this.changeToken) {
+        this.state.busy = false;
+        // An explicit change refreshes a paused list once. Never resume its timer.
+        if (this.view === 'hidden') this.publish();
+        else this.request(true);
+      }
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.view = 'hidden';
+    this.changeToken++;
+    this.invalidate();
+  }
+
+  private listVisible(): boolean {
+    return this.view === 'list' || this.view === 'paused';
+  }
+
+  private automatic(): boolean {
+    return this.view === 'summary' || this.view === 'list';
+  }
+
+  private invalidate(): void {
+    this.generation++;
+    this.cancelTimer();
+    this.pending = false;
+    this.state.loading = false;
+  }
+
+  private cancelTimer(): void {
+    if (this.timer !== undefined) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+  }
+
+  private request(publishStart: boolean = false): void {
+    this.cancelTimer();
+    const loading = this.view === 'list' && !this.state.hasSnapshot && this.state.failures === 0;
+    if (publishStart || loading !== this.state.loading) {
+      this.state.loading = loading;
+      this.publish();
+    }
+    if (this.reading || this.state.busy) {
+      this.pending = true;
+      return;
+    }
+    this.pending = false;
+    this.reading = true;
+    this.read(this.generation);
+  }
+
+  private async read(generation: number): Promise<void> {
+    const current = (): boolean => generation === this.generation;
+    const summary = this.view === 'summary';
+    try {
+      if (summary) {
+        const counts = await this.ports.counts();
+        if (current()) this.state.counts = counts;
+      } else {
+        const records = await this.ports.list(current);
+        if (!current()) return;
+        this.state.records = records;
+        this.state.counts = countConnections(records);
+        this.state.nowMs = Date.now();
+        this.state.hasSnapshot = true;
+        this.state.failures = 0;
+      }
+    } catch (error) {
+      if (!current()) return;
+      if (summary) this.state.counts = undefined;
+      else this.state.failures = Math.min(2, this.state.failures + 1);
+    } finally {
+      this.reading = false;
+      if (current()) {
+        this.state.loading = false;
+        this.publish();
+      }
+      if (this.pending && !this.state.busy) {
+        this.request();
+      } else if (current() && this.automatic()) {
+        this.timer = setTimeout((): void => {
+          this.timer = undefined;
+          this.request();
+        }, 1500);
+      }
+    }
+  }
+
+  private publish(): void {
+    const s = this.state;
+    this.ports.publish({
+      records: s.records, counts: s.counts, nowMs: s.nowMs, hasSnapshot: s.hasSnapshot,
+      loading: s.loading, busy: s.busy, failures: s.failures
+    });
+  }
+}
