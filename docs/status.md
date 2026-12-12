@@ -1,6 +1,6 @@
 # 项目状态
 
-更新日期：2026-12-12。当前阶段：**M3 sing-box 应用完善与 GitHub 公开版本维护（迈向 M5）**。M1 结论为 **Go（附条件）**，已经独立复核定稿（[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)），进入 M2 的条件 C1–C12 列有责任与期限。
+更新日期：2026-12-13。当前阶段：**M3 sing-box 应用完善与 GitHub 公开版本维护（迈向 M5）**。M1 结论为 **Go（附条件）**，已经独立复核定稿（[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)），进入 M2 的条件 C1–C12 列有责任与期限。
 
 验收基线：[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)依据提交 `4da913b` 的证据；各证据记录其实际源码与产物摘要，后续代码修改不继承其结论。
 
@@ -22,7 +22,7 @@
 | [M3-003](tasks/M3-003-routing-dns.md) | done（2026-12-01） | 已完成 `RoutingPolicy`、`StartArgs.policy` 契约、`deriveSingBox`（`rule`/`global`/`direct` 与 `dns.strategy`，保留 `hijack-dns`/`reject`/`block` 安全规则，不猜测歧义 `global` 出站）、UI 受控重连切换、主机 9/9 严格 CI、74+15 项突变对照、正式构建（`6201bab1…` 67 包 SBOM）、[平板真机实测](evidence/2026-11-28-m3-003-routing-dns.md)（Wi-Fi IPv4）、[手机蜂窝 IPv6 实测](evidence/2026-11-30-phone-m3-ipv6.md)及[手机端深度验证](evidence/2026-12-01-phone-ipv6-deep-verify.md)（真实 VLESS+Reality 节点 IPv6 转发 `rule`/`global` + `ipv6_only`、节点测速、IPv6 `protect` 失败注入与 Wi-Fi↔蜂窝 20 轮连续切网 20/20 通过，0 崩溃） |
 | [M3-004](tasks/M3-004-ui-redesign.md) | in_progress | Slices 1–5 模块化拆分与后续体验优化已合入 `main`（PR #56/#57 隐私脱敏收紧、PR #58 `HomeTab` 极简双卡重构、PR #59 平板与多窗口自适应布局、PR #60 分应用代理与选择器、PR #62 HarmonyOS 原生弹簧动效；手机与平板真机已同步安装验证）；`1.2x` 大字号与 `urltest` 自动标签专项补测仍为 `NOT RUN` |
 | [M3-005](tasks/M3-005-adaptive-ui.md) | in_progress | 双端主界面、连接记录、运行日志和订阅表单已分批复核，补测剩余失败路径 |
-| [M3-006](tasks/M3-006-quality-audit.md) | in_progress | 修复单项订阅报错后推进 [Index.ets 独立子任务](tasks/M3-006/entry-state.md)。平板名单内浏览器未取得代理响应 |
+| [M3-006](tasks/M3-006-quality-audit.md) | in_progress | 订阅错误已定位到配置项。[Index.ets 五批拆分](tasks/M3-006/entry-state.md)已完成平板主路径复测，待补边界与开销检查。名单内浏览器未取得代理响应 |
 
 后续已排期的[配置管理收尾](roadmap.md#配置管理收尾)尚未实施，当前版本仍支持手动恢复并加密写入。
 
