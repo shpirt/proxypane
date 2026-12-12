@@ -117,6 +117,20 @@ export function isMediumOrLarger(widthBp: WidthBreakpoint): boolean {
   return widthBp >= WidthBreakpoint.WIDTH_MD;
 }
 
+// Continuous lists share the page background on phones and sit in rounded panels on wider screens.
+export function panelBackground(widthBp: WidthBreakpoint): Resource {
+  return isMediumOrLarger(widthBp) ? ThemeColors.bgCard : ThemeColors.bgCanvas;
+}
+
+export function panelRadius(widthBp: WidthBreakpoint): number {
+  return isMediumOrLarger(widthBp) ? ThemeRadius.card : 0;
+}
+
+export function panelPadding(widthBp: WidthBreakpoint): Padding {
+  const gap = isMediumOrLarger(widthBp) ? ThemeSpacing.pageHorizontal : 0;
+  return { left: gap, right: gap, bottom: gap };
+}
+
 export function tabBottomPadding(widthBp: WidthBreakpoint): number {
   return isMediumOrLarger(widthBp) ? 100 : 84;
 }

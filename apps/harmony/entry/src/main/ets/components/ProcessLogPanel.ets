@@ -3,7 +3,9 @@ import {
   CoreCapabilityEntry, CoreDescriptor, formatClockTime, ProcessEvent, ProcessGroup, processMessage,
   unavailableCoreDescriptor
 } from '@proxypane/contract';
-import { ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+import {
+  isMediumOrLarger, panelBackground, panelRadius, ThemeColors, ThemeFont, ThemeMotion, ThemeSpacing
+} from '../theme/ThemeTokens';
 
 const RECENT_ATTEMPTS = 3;
 
@@ -37,6 +39,8 @@ function capabilityLabel(key: string): string {
 
 @Component
 export struct ProcessLogPanel {
+  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Prop bottomInset: number = 0;
   @Prop groups: ProcessGroup[] = [];
   @Prop liveKey: string = '';
   @Prop readFailed: boolean = false;
@@ -293,7 +297,8 @@ export struct ProcessLogPanel {
   build() {
     Column() {
       this.header()
-      this.separator()
+      Divider().color(ThemeColors.divider).strokeWidth('1px')
+        .margin(isMediumOrLarger(this.widthBp) ? 0 : { left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal })
       Scroll() {
         Column() {
           if (this.readFailed || this.groups.length === 0) {
@@ -339,13 +344,15 @@ export struct ProcessLogPanel {
         .padding({ left: 16, right: 16, bottom: 8 })
       }
       .align(Alignment.Top)
+      .contentEndOffset(this.bottomInset)
+      .scrollBar(isMediumOrLarger(this.widthBp) ? BarState.Auto : BarState.Off)
       .width('100%')
       .layoutWeight(1)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(ThemeColors.bgCard)
-    .borderRadius(ThemeRadius.card)
+    .backgroundColor(panelBackground(this.widthBp))
+    .borderRadius(panelRadius(this.widthBp))
     .clip(true)
     .bindSheet($$this.showTechnicalInfo, this.technicalInfo(), {
       title: { title: '技术信息' },

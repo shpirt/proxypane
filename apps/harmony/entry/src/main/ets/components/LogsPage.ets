@@ -2,7 +2,10 @@ import { ToolbarAction } from './ToolbarAction';
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
 import { formatClockTime, formatLogLevel, formatLogMessage, LogEntry, LogLevel, LogRow } from '@proxypane/contract';
 import { LogListSource, logRowKey } from '../control/LogListSource';
-import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius } from '../theme/ThemeTokens';
+import {
+  isMediumOrLarger, panelBackground, panelRadius, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion,
+  ThemeRadius, ThemeSpacing
+} from '../theme/ThemeTokens';
 
 type FilterLevel = LogLevel | 'all';
 const LEVELS: FilterLevel[] = ['all', 'info', 'warn', 'error', 'debug', 'trace', 'fatal', 'panic'];
@@ -24,6 +27,7 @@ function levelColor(level: LogLevel): Resource {
 @Component
 export struct LogsPage {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Prop @Watch('alignTail') bottomInset: number = 0;
   @Prop @Watch('updateTail') entries: LogRow[] = [];
   @Prop hasEntries: boolean = false;
   @Prop @Watch('revealFilter') filter: FilterLevel = 'all';
@@ -39,7 +43,7 @@ export struct LogsPage {
   @Prop cleared: boolean = false;
   @State private following: boolean = true;
   private streamReady: boolean = false;
-  private scrolling: boolean = false;
+  private userScrolling: boolean = false;
   private readonly filterSwiper: SwiperController = new SwiperController();
   private readonly stream: Scroller = new Scroller();
   private readonly source: LogListSource = new LogListSource();
@@ -64,8 +68,14 @@ export struct LogsPage {
     if (!this.source.update(this.entries)) return;
     if (this.entries.length === 0) {
       this.following = true;
-    } else if (this.following && this.streamReady && !this.scrolling) {
-      this.stream.scrollToIndex(this.entries.length - 1, false, ScrollAlign.END);
+    } else {
+      this.alignTail();
+    }
+  }
+
+  private alignTail(): void {
+    if (this.streamReady && this.following && !this.userScrolling && this.source.totalCount() > 0) {
+      this.stream.scrollToIndex(this.source.totalCount() - 1, false, ScrollAlign.END);
     }
   }
 
@@ -92,7 +102,8 @@ export struct LogsPage {
         Button('重新读取')
           .id('logs-retry-btn')
           .height(44).fontSize(ThemeFont.rowValue)
-          .fontColor(ThemeColors.accentText).backgroundColor(ThemeColors.bgSub)
+          .fontColor(ThemeColors.accentText)
+          .backgroundColor(isMediumOrLarger(this.widthBp) ? ThemeColors.bgSub : ThemeColors.bgCard)
           .onClick((): void => { this.onPullLogs(); })
       }
     }
@@ -180,7 +191,11 @@ export struct LogsPage {
       Search({ value: this.query, placeholder: '搜索域名、规则或错误' })
         .id('logs-search-input')
         .cancelButton({ style: CancelButtonStyle.INPUT })
-        .height(44)
+        .height(ThemeSpacing.touchMinHeight)
+        .margin({ top: 0, bottom: 0 })
+        .searchIcon({ size: 17, color: ThemeColors.textMuted })
+        .placeholderColor(ThemeColors.textMuted)
+        .fontColor(ThemeColors.textPrimary)
         .backgroundColor(ThemeColors.bgCard)
         .onChange((value: string): void => { this.onSearch(value); })
         .transition(ThemeMotion.slideFade(-8))
@@ -211,6 +226,7 @@ export struct LogsPage {
     .constraintSize({ minHeight: 56 })
     .padding({ left: 16, right: 12 })
     Divider().color(ThemeColors.divider).strokeWidth('1px')
+      .margin(isMediumOrLarger(this.widthBp) ? 0 : { left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal })
   }
 
   @Builder
@@ -266,28 +282,41 @@ export struct LogsPage {
               }
               this.line(row.entry)
             }
+            .padding(isMediumOrLarger(this.widthBp) ? 0 :
+              { left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal })
           }
         }, (row: LogRow): string => logRowKey(row))
       }
       .id(this.entries.length > 0 ? 'logs-text' : 'logs-stream')
       .width('100%').height('100%')
+      .contentEndOffset(this.bottomInset)
+      .scrollBar(isMediumOrLarger(this.widthBp) ? BarState.Auto : BarState.Off)
       .maintainVisibleContentPosition(!this.following)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: false })
-      .onScrollStart((): void => { this.scrolling = true; })
+      .onSizeChange((): void => { this.alignTail(); })
+      // Only a user scroll can opt out of following. Resizing the search area also moves the list.
+      .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource): void => {
+        if (offset !== 0 && (source === ScrollSource.DRAG || source === ScrollSource.FLING ||
+          source === ScrollSource.OTHER_USER_INPUT || source === ScrollSource.SCROLL_BAR ||
+          source === ScrollSource.SCROLL_BAR_FLING)) {
+          this.userScrolling = true;
+        }
+      })
       .onScrollStop((): void => {
-        this.scrolling = false;
+        if (!this.userScrolling) return;
+        this.userScrolling = false;
         this.following = this.entries.length === 0 || this.stream.isAtEnd();
       })
       .onReachEnd((): void => { this.following = true; })
       .onDisAppear((): void => {
-        this.scrolling = false;
+        this.userScrolling = false;
         this.streamReady = false;
       })
       .onAppear((): void => { this.streamReady = true; })
       if (!this.following && this.entries.length > 0) {
         Button('回到最新')
           .id('logs-latest-btn')
-          .height(42).margin({ bottom: 12 })
+          .height(42).margin({ bottom: this.bottomInset + 12 })
           .backgroundColor(ThemeColors.accentFill).fontColor(ThemeColors.onAccent)
           .onClick((): void => {
             this.following = true;
@@ -300,19 +329,27 @@ export struct LogsPage {
         Button('读取失败，点按刷新')
           .id('logs-retry-btn')
           .fontColor(ThemeColors.statusError).backgroundColor(ThemeColors.alertRedBg)
-          .margin({ bottom: 12 })
+          .margin({ bottom: this.bottomInset + 12 })
           .onClick((): void => { this.onPullLogs(); })
       }
     }
     .width('100%')
     .layoutWeight(1)
-    .padding({ left: 12, right: 12 })
+    .padding(isMediumOrLarger(this.widthBp) ? { left: 12, right: 12 } : 0)
   }
 
   build() {
     Column() {
-      Column({ space: 12 }) {
-        this.filters()
+      Column({ space: isMediumOrLarger(this.widthBp) ? 12 : 4 }) {
+        if (isMediumOrLarger(this.widthBp)) {
+          this.filters()
+        } else {
+          Column({ space: 10 }) {
+            this.filters()
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16 })
+        }
         Row({ space: this.widthBp >= WidthBreakpoint.WIDTH_LG ? 16 : 12 }) {
           Column() {
             this.kernelHeader()
@@ -320,8 +357,8 @@ export struct LogsPage {
           }
           .layoutWeight(this.split && isMediumOrLarger(this.widthBp) ? 61 : 1)
           .height('100%')
-          .borderRadius(ThemeRadius.card)
-          .backgroundColor(ThemeColors.bgCard)
+          .borderRadius(panelRadius(this.widthBp))
+          .backgroundColor(panelBackground(this.widthBp))
           .clip(true)
 
           if (this.split && isMediumOrLarger(this.widthBp)) {
@@ -343,6 +380,6 @@ export struct LogsPage {
       .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
     }
     .width('100%').height('100%')
-    .padding({ bottom: 16 })
+    .padding({ bottom: isMediumOrLarger(this.widthBp) ? 16 : 0 })
   }
 }

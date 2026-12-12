@@ -1,3 +1,4 @@
+import { ListSearchField } from './ListSearchField';
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
 import {
   ConnectionCounts,
@@ -300,43 +301,14 @@ export struct ConnectionsPage {
           .justifyContent(FlexAlign.Start)
 
           if (this.searchOpen) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.magnifyingglass'))
-                .fontSize(17)
-                .fontColor([ThemeColors.textMuted])
-
-              TextInput({ placeholder: '搜索域名、节点或规则', text: this.searchQuery })
-                .id('conn-search-input')
-                .layoutWeight(1)
-                .height(ThemeSpacing.touchMinHeight)
-                .backgroundColor(Color.Transparent)
-                .fontColor(ThemeColors.textPrimary)
-                .placeholderColor(ThemeColors.textMuted)
-                .padding(0)
-                .onChange((value: string): void => {
-                  this.onSearchQueryChange(value);
-                })
-
-              if (this.searchQuery.length > 0) {
-                Row() {
-                  SymbolGlyph($r('sys.symbol.xmark'))
-                    .fontSize(16)
-                    .fontColor([ThemeColors.textMuted])
-                }
-                .id('conn-search-clear-btn')
-                .width(ThemeSpacing.touchMinHeight)
-                .height(ThemeSpacing.touchMinHeight)
-                .justifyContent(FlexAlign.Center)
-                .onClick((): void => {
-                  this.onClearSearch();
-                })
-              }
-            }
+            ListSearchField({
+              idPrefix: 'conn',
+              placeholder: '搜索域名、节点或规则',
+              query: this.searchQuery,
+              onChangeQuery: (value: string): void => { this.onSearchQueryChange(value); },
+              onClear: (): void => { this.onClearSearch(); }
+            })
             .width('100%')
-            .height(ThemeSpacing.touchMinHeight)
-            .padding({ left: 14, right: 6 })
-            .backgroundColor(ThemeColors.bgCard)
-            .borderRadius(ThemeRadius.pill)
             .transition(ThemeMotion.slideFade(-8))
           }
         }
