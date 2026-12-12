@@ -646,6 +646,31 @@ async function main() {
     assert.equal(h.contentChangedMetas.length, 0);
   }
 
+  // Refresh feedback is per row. It must not reset errors from a separate page operation.
+  {
+    let fail = false;
+    const h = setup({
+      pickJsonFile: async () => { throw new ProfileActionError('invalid_utf8'); },
+      fetch: async () => {
+        if (fail) throw new ProfileActionError('http_status');
+        return { statusCode: 200, location: '', body: Buffer.from('{}') };
+      }
+    });
+    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+    await waitIdle(h.controller);
+    await h.controller.importLocal();
+    const id = h.controller.snapshot().selectedProfileId;
+    for (const all of [false, true]) {
+      for (fail of [true, false]) {
+        if (all) h.controller.refreshAll();
+        else h.controller.refreshSingle(id);
+        await waitIdle(h.controller);
+        assert.equal(h.controller.snapshot().profileErrorText, 'err:invalid_utf8');
+        assert.equal(h.controller.snapshot().selectedMeta.lastRefreshErrorCode, fail ? 'http_status' : '');
+      }
+    }
+  }
+
   // A metadata write failure must not swallow the download error or attach it to another row.
   {
     let fail = false;

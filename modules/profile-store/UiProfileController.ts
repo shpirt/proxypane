@@ -342,7 +342,6 @@ export class UiProfileController {
       return;
     }
     this.runProfile(async (): Promise<void> => {
-      this.profileErrorText = '';
       this.refreshingProfileId = id;
       this.emit();
       try {
@@ -383,7 +382,6 @@ export class UiProfileController {
       return;
     }
     this.runProfile(async (): Promise<void> => {
-      this.profileErrorText = '';
       let okCount = 0;
       let changedCount = 0;
       let changedRunningMeta: ProfileMeta | undefined = undefined;
