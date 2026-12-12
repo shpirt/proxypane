@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'">
+<title>ProxyPane · 手机与平板整版交互预览</title>
+<link rel="stylesheet" href="preview.css">
+<header>
+  <div class="brand">ProxyPane <small>交互预览</small></div>
+  <div class="toolrow">
+    <label>设备<select id="size"><option value="wide">平板横屏</option><option value="mid">平板竖屏</option><option value="small">手机</option></select></label>
+    <label>策略组<select id="amount"><option value="0">无分组</option><option value="1">1 组</option><option value="6">6 组</option><option value="20" selected>20 组</option><option value="50">50 组</option></select></label>
+    <label>页面<select id="route"><option value="home">首页</option><option value="nodes">节点</option><option value="profiles">配置</option><option value="add">添加订阅</option><option value="settings">设置</option><option value="connections">连接</option><option value="apps">分应用代理</option><option value="catalog">选择常见应用</option><option value="about">关于</option><option value="logs">运行日志</option><option value="life">进程日志</option></select></label>
+    <label>状态<select id="state"><option value="on">已连接</option><option value="error">意外中断</option><option value="off">未连接</option><option data-conn value="stale">刷新失败</option><option data-conn value="failed">加载失败</option><option data-conn value="unavailable">暂不支持</option></select></label>
+  </div>
+  <div class="toolrow"><label id="compare" hidden>连接页<select id="design"><option value="new">调整后</option><option value="old">原版</option></select></label><button id="night" aria-pressed="false">深色</button><button id="bigger" aria-pressed="false">1.2 倍字号</button><button id="reset">还原</button></div>
+</header>
+<main><div id="viewport"><section id="device" aria-label="ProxyPane 应用界面">
+  <div id="status"></div><div id="surface"></div><nav aria-label="一级导航" id="tabs"></nav>
+  <div id="veil" hidden></div><div id="toast" role="status" hidden></div><div id="gesture"></div>
+</section></div></main>
+<footer><span id="note"></span><span id="scale"></span><span>本地样例 · 不联网、不读取剪贴板 · 系统材质与触控效果待真机验证</span></footer>
+<script src="preview.js"></script></html>
