@@ -9,14 +9,14 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import bridge from 'libproxypane.so';
 import {
-  AppProxyMode, buildDiagnosticReport, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
+  AppProxyMode, buildDiagnosticFiles, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
   ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, countConnections, describeUserError,
-  DnsStrategy, formatAppProxySummary, formatLogLevel, isConnectionActive, isControlEnabled, LogEntry, LogLevel,
-  MAX_APP_BUNDLES, NodeGroup, visibleLogs,
+  DnsStrategy, formatAppProxySummary, formatLogLevel, isConnectionActive, isControlEnabled, LogEntry, LogLevel, LogPage,
+  MAX_APP_BUNDLES, NodeGroup, visibleLogRows, visibleLogs,
   NodeLayoutMode, NodeSortMode, NotificationPermission, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
   formatClockTime, ProcessEventKind, ProcessGroup, projectVpnNotification, RoutingMode, sameAppProxyPolicy, ServiceSnapshot, SessionPolicy, SessionPreferencesStore,
   StopResult, StructuredLatency, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState,
-  UiSessionClientLike, UiSessionCoordinator, UiSessionState, unavailableCoreDescriptor, validProbeUrl,
+  UiLogReader, UiLogState, UiSessionClientLike, UiSessionCoordinator, UiSessionState, unavailableCoreDescriptor, validProbeUrl,
   VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from '@proxypane/contract';
 import {
@@ -31,6 +31,7 @@ import { readAllBytesAsync } from '@proxypane/profile-store/harmony/HarmonyFileI
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
 import { LocalSocketTransport } from '../control/LocalSocketTransport';
+import { saveDiagnosticArchive } from '../control/DiagnosticExport';
 import { appendLifecycleLog, clearLifecycleLog, readLifecycleLog } from '../control/LifecycleLog';
 import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
 import { HarmonyPreferencesStorage } from '../control/HarmonyPreferencesStorage';
@@ -71,9 +72,6 @@ import { ConnectionDetailSheet } from '../components/ConnectionDetailSheet';
 
 const STATUS_TAG = 'PPStatus';
 const CONNECT_DEADLINE_MS = 10000;
-const LOG_PULL_LIMIT = 20;
-const MAX_DISPLAY_LOGS = 40;
-const AUTO_LOG_INTERVAL_MS = 2000;
 PersistentStorage.persistProp('connectionStateFilter', 'active');
 
 const CONNECTIONS_POLL_INTERVAL_MS = 1500;
@@ -149,17 +147,15 @@ struct Index {
   @State profileErrorText: string = '';
   @State homeErrorKind: string = '';
   @State serviceEndedAbnormal: boolean = false;
-  @State logEntries: LogEntry[] = [];
+  @State logView: UiLogState = { entries: [], missed: 0, failed: false, cleared: false };
   @State logFilter: LogLevel | 'all' = 'all';
   @State logSearch: string = '';
   @State logSearchOpen: boolean = false;
-  @State logPullFailed: boolean = false;
-  @State logCleared: boolean = false;
-  @State logDropped: number = 0;
   @State processGroups: ProcessGroup[] = [];
   @State liveProcessKey: string = '';
   @State processReadFailed: boolean = false;
   @State processOpen: boolean = false;
+  @State exportingDiagnostics: boolean = false;
   @State autoPullLogs: boolean = false;
   private logsPageVisible: boolean = false;
   private processPageVisible: boolean = false;
@@ -271,6 +267,7 @@ struct Index {
         this.sessionCtrl?.observeStatus(status, detail);
       },
       onSnapshot: (snapshot: ServiceSnapshot): void => {
+        this.logReader.observeEpoch(this.client.currentEpoch);
         this.sessionCtrl?.observeSnapshot(snapshot);
       },
       onTraffic: (traffic: TrafficSnapshot): void => {
@@ -284,16 +281,18 @@ struct Index {
     }
   );
   private readonly processRun: string = util.generateRandomUUID(true).toLowerCase();
-  private logCursor: number = 0;
-  private logGeneration: number = 0;
-  private logBusy: boolean = false;
-  private autoLogTimer: number = -1;
+  private readonly logReader: UiLogReader = new UiLogReader({
+    activeEpoch: (): string => this.pageForeground && this.logsPageVisible &&
+      this.client.connected && this.isSessionConnected() ? this.client.currentEpoch : '',
+    pull: (cursor: number, limit: number): Promise<LogPage> => this.client.pullLogs(cursor, limit),
+    publish: (state: UiLogState): void => { this.logView = state; }
+  });
   private readonly onAbilityForeground = (): void => {
     const info = `eventHub.foreground status=${this.connectionStatus} connected=${String(this.client.connected)} snap=${describe(this.snapshotView)}`;
     hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', info);
     this.pageForeground = true;
     this.startConnectionsTimer();
-    this.startAutoLogTimer();
+    this.logReader.resume(this.autoPullLogs);
     this.notifications?.refreshPermission().catch(() => {});
     this.sessionCtrl?.syncOnForeground();
     if (this.connectionsPageVisible && !this.connectionsPaused) {
@@ -302,7 +301,7 @@ struct Index {
   };
   private readonly onAbilityBackground = (): void => {
     this.pageForeground = false;
-    this.stopAutoLogTimer();
+    this.logReader.stop();
     this.stopConnectionsTimer();
     this.sessionCtrl?.pauseForegroundSync();
   };
@@ -480,11 +479,9 @@ struct Index {
       },
       onAutoLogSync: (shouldRun: boolean): void => {
         if (shouldRun) {
-          if (this.autoPullLogs && this.logsPageVisible && this.snapshotView?.session.state === 'Connected') {
-            this.startAutoLogTimer();
-          }
+          this.logReader.resume(this.autoPullLogs);
         } else {
-          this.stopAutoLogTimer();
+          this.logReader.stop();
         }
       },
       onNodesRefresh: (ifEmptyOnly: boolean): void => {
@@ -668,13 +665,11 @@ struct Index {
     if (this.processPageVisible || (this.logsPageVisible && this.processOpen)) {
       this.refreshLifecycleLogs();
     }
-    if (this.autoPullLogs && this.logsPageVisible) {
-      this.startAutoLogTimer();
-    }
+    this.logReader.resume(this.autoPullLogs);
   }
 
   onPageHide(): void {
-    this.stopAutoLogTimer();
+    this.logReader.stop();
     this.pageForeground = false;
     this.stopConnectionsTimer();
     this.sessionCtrl?.pauseForegroundSync();
@@ -682,7 +677,7 @@ struct Index {
 
   aboutToDisappear(): void {
     this.pageForeground = false;
-    this.stopAutoLogTimer();
+    this.logReader.stop();
     this.stopConnectionsTimer();
     this.context?.eventHub.off('pp:foreground', this.onAbilityForeground);
     this.context?.eventHub.off('pp:background', this.onAbilityBackground);
@@ -765,51 +760,12 @@ struct Index {
   }
 
   private resetLogs(): void {
-    this.clearLogs();
-    this.logCursor = 0;
-    this.logCleared = false;
+    this.logReader.reset();
     this.sessionCtrl?.resetReplayOp();
   }
 
-  private async pullLogs(): Promise<void> {
-    if (!this.pageForeground || !this.logsPageVisible || this.logBusy || !this.client.connected ||
-      !this.isSessionConnected()) {
-      return;
-    }
-    this.logBusy = true;
-    const generation = this.logGeneration;
-    const epoch = this.client.currentEpoch;
-    try {
-      const page = await this.client.pullLogs(this.logCursor, LOG_PULL_LIMIT);
-      if (generation !== this.logGeneration || epoch !== this.client.currentEpoch) {
-        return;
-      }
-      this.logPullFailed = false;
-      this.logCursor = page.nextSeq;
-      this.logDropped += page.dropped;
-      if (page.entries.length > 0) {
-        this.logCleared = false;
-        this.logEntries = this.logEntries.concat(page.entries).slice(-MAX_DISPLAY_LOGS);
-      }
-    } catch (_error) {
-      if (generation === this.logGeneration && epoch === this.client.currentEpoch) {
-        this.logPullFailed = true;
-      }
-    } finally {
-      this.logBusy = false;
-    }
-  }
-
-  private clearLogs(): void {
-    this.logGeneration++;
-    this.logEntries = [];
-    this.logCleared = true;
-    this.logPullFailed = false;
-    this.logDropped = 0;
-  }
-
   private filteredLogs(): LogEntry[] {
-    return visibleLogs(this.logEntries, this.logFilter, this.logSearch);
+    return visibleLogs(this.logView.entries, this.logFilter, this.logSearch);
   }
 
   private copyVisibleLogs(): void {
@@ -818,45 +774,33 @@ struct Index {
     this.copyPlainText('可见日志', text);
   }
 
-  private async copyDiagnosticReport(): Promise<void> {
-    const report = buildDiagnosticReport({
-      appVersion: this.self?.versionName || 'unknown',
-      core: this.coreDescriptor,
-      status: this.effectiveStatus(),
-      snapshot: this.snapshotView,
-      routingMode: this.routingMode,
-      dnsStrategy: this.dnsStrategy,
-      notificationPermission: this.notificationPermission,
-      profileCount: this.profiles.length,
-      hasSelectedProfile: this.hasSelectedProfile,
-      logs: this.logEntries.map((entry: LogEntry): string => '#' + entry.seq + ' [' + entry.level + '] ' + entry.text)
-    });
+  private async exportDiagnostics(): Promise<void> {
+    if (this.exportingDiagnostics) return;
+    const context = this.context;
+    if (!context) {
+      this.showToast('无法打开文件选择器');
+      return;
+    }
+    this.exportingDiagnostics = true;
     try {
-      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, report);
-      await pasteboard.getSystemPasteboard().setData(data);
-      this.showToast('已复制脱敏诊断报告');
+      const files = buildDiagnosticFiles({
+        appVersion: this.self?.versionName || 'unknown',
+        core: this.coreDescriptor,
+        status: this.effectiveStatus(),
+        snapshot: this.snapshotView,
+        routingMode: this.routingMode,
+        dnsStrategy: this.dnsStrategy,
+        notificationPermission: this.notificationPermission,
+        profileCount: this.profiles.length,
+        hasSelectedProfile: this.hasSelectedProfile
+      }, this.logView, readLifecycleLog(context.filesDir));
+      if (await saveDiagnosticArchive(context, files)) {
+        this.showToast('已保存诊断包');
+      }
     } catch (_error) {
-      this.showToast('复制诊断报告失败');
-    }
-  }
-
-  private startAutoLogTimer(): void {
-    if (!this.pageForeground || this.autoLogTimer >= 0 || !this.autoPullLogs || !this.logsPageVisible) {
-      return;
-    }
-    if (!this.client.connected || this.snapshotView?.session.state !== 'Connected') {
-      return;
-    }
-    this.autoLogTimer = setInterval((): void => {
-      this.pullLogs();
-    }, AUTO_LOG_INTERVAL_MS);
-  }
-
-  private stopAutoLogTimer(): void {
-    this.logGeneration++;
-    if (this.autoLogTimer >= 0) {
-      clearInterval(this.autoLogTimer);
-      this.autoLogTimer = -1;
+      this.showToast('导出诊断包失败');
+    } finally {
+      this.exportingDiagnostics = false;
     }
   }
 
@@ -1839,10 +1783,14 @@ struct Index {
         .id('copy-visible-logs-btn')
         .enabled(this.filteredLogs().length > 0)
         .onClick((): void => { this.copyVisibleLogs(); })
+      MenuItem({ content: '导出诊断包', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_arrow_down')) })
+        .id('logs-export-btn')
+        .enabled(!this.exportingDiagnostics)
+        .onClick((): void => { this.exportDiagnostics(); })
       MenuItem({ content: '清空当前显示', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash')) })
         .id('clear-logs-btn')
-        .enabled(this.logEntries.length > 0)
-        .onClick((): void => { this.clearLogs(); })
+        .enabled(this.logView.entries.length > 0)
+        .onClick((): void => { this.logReader.clear(); })
     }
   }
 
@@ -1948,7 +1896,8 @@ struct Index {
       coreDescriptor: this.coreDescriptor,
       onRefresh: (): void => { this.refreshLifecycleLogs(); },
       onClear: (): void => { this.clearLifecycleLogs(); },
-      onCopyDiagnostic: (): void => { this.copyDiagnosticReport(); }
+      exporting: this.exportingDiagnostics,
+      onExport: (): void => { this.exportDiagnostics(); }
     })
   }
 
@@ -1961,8 +1910,8 @@ struct Index {
           Column() {
             LogsPage({
               widthBp: this.currentWidthBp(),
-              entries: this.filteredLogs(),
-              hasEntries: this.logEntries.length > 0,
+              entries: visibleLogRows(this.logView.entries, this.logFilter, this.logSearch),
+              hasEntries: this.logView.entries.length > 0,
               filter: this.logFilter,
               query: this.logSearch,
               searching: this.logSearchOpen,
@@ -1970,21 +1919,19 @@ struct Index {
               autoPullLogs: this.autoPullLogs,
               canPullLogs: this.connectionStatus === 'connected' && this.snapshotView?.session.state === 'Connected',
               serviceEnded: this.connectionStatus === 'service_ended',
-              failed: this.logPullFailed,
-              cleared: this.logCleared,
-              dropped: this.logDropped,
+              failed: this.logView.failed,
+              cleared: this.logView.cleared,
               onToggleAutoPull: (isOn: boolean): void => {
                 this.autoPullLogs = isOn;
                 if (isOn) {
-                  this.pullLogs();
-                  this.startAutoLogTimer();
+                  this.logReader.resume(true);
                 } else {
-                  this.stopAutoLogTimer();
+                  this.logReader.stop();
                 }
               },
               onSearch: (value: string): void => { this.logSearch = value; },
               onFilter: (level: LogLevel | 'all'): void => { this.logFilter = level; },
-              onPullLogs: (): void => { this.pullLogs(); },
+              onPullLogs: (): void => { this.logReader.refresh(); },
               actions: () => { this.buildLogActions(); },
               processPanel: () => { this.buildProcessPanel(); }
             })
@@ -1998,14 +1945,15 @@ struct Index {
       .backgroundColor(ThemeColors.bgCanvas)
       .onShown((): void => {
         this.logsPageVisible = true;
-        if (this.autoPullLogs || (!this.logCleared && this.logEntries.length === 0)) {
-          this.pullLogs();
+        if (!this.autoPullLogs && !this.logView.cleared && this.logView.entries.length === 0) {
+          this.logReader.refresh();
+        } else {
+          this.logReader.resume(this.autoPullLogs);
         }
-        this.startAutoLogTimer();
       })
       .onHidden((): void => {
         this.logsPageVisible = false;
-        this.stopAutoLogTimer();
+        this.logReader.stop();
       })
     } else if (name === 'process_logs') {
       NavDestination() {
@@ -2018,7 +1966,7 @@ struct Index {
           .constraintSize({ maxWidth: standardContentMaxWidth(this.currentWidthBp()) })
           .layoutWeight(1)
         }
-        .width('100%').height('100%').padding({ left: 16, right: 16 })
+        .width('100%').height('100%').padding({ left: 16, right: 16, bottom: 16 })
       }
       .hideTitleBar(true)
       .backgroundColor(ThemeColors.bgCanvas)

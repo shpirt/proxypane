@@ -28,7 +28,7 @@ export {
 export {
   canCancelConnection, canStartConnection, canStopConnection, describeUserError, formatAppProxySummary, formatByteCount,
   formatByteRate, formatDnsStrategyLabel, formatDuration, formatProbeDelay, formatRoutingModeLabel,
-  formatLogLevel, formatServiceStateLabel, visibleLogs
+  formatLogLevel, formatLogMessage, formatServiceStateLabel, LogRow, visibleLogRows, visibleLogs
 } from './UiFormat';
 export {
   AppProxyMode, DEFAULT_SESSION_POLICY, DnsStrategy, normalizeSessionPolicy, ProfileRoutingCapabilities, RoutingMode,
@@ -41,7 +41,8 @@ export {
   VpnNotificationContent, VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from './VpnNotification';
 export {
-  buildDiagnosticReport, DiagnosticInput, MAX_DIAGNOSTIC_LINE_CHARS, MAX_DIAGNOSTIC_LOG_LINES,
+  buildDiagnosticFiles, buildDiagnosticReport, DiagnosticContext, DiagnosticFiles, DiagnosticInput,
+  MAX_DIAGNOSTIC_LINE_CHARS, MAX_DIAGNOSTIC_LOG_LINES,
   MAX_DIAGNOSTIC_REPORT_CHARS, sanitizeDiagnosticText
 } from './DiagnosticReport';
 export {
@@ -62,6 +63,7 @@ export {
   OnlineSelectionIdentity, resolveOnlineProfileId, SessionBusyFlags, SessionOperationExecutor, UiSessionClientLike,
   UiSessionCoordinator, UiSessionPorts, UiSessionStartError, UiSessionState
 } from './UiSessionController';
+export { UiLogPorts, UiLogReader, UiLogState } from './UiLogReader';
 export { UiNodesClient, UiNodesController, UiNodesPorts, UiNodesState } from './UiNodesController';
 export {
   AppProxyBentoSummary, ConnectionCounts, ConnectionRecord, ConnectionRowPresentation, ConnectionsSnapshot,

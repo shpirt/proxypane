@@ -231,8 +231,8 @@ export struct AppCatalogPickerPage {
       .padding({ left: 16, right: 16, top: 8, bottom: 10 })
       .alignItems(HorizontalAlign.Center)
 
-      Scroll() {
-        Column() {
+      Column() {
+        Scroll() {
           Column() {
             if (this.filteredApps().length === 0) {
               Text('未找到匹配应用，可返回上一页「手动添加包名」')
@@ -257,17 +257,19 @@ export struct AppCatalogPickerPage {
             }
           }
           .width('100%')
-          .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
           .backgroundColor(ThemeColors.bgCard)
           .borderRadius(ThemeRadius.card)
         }
-        .width('100%')
-        .padding({ left: 16, right: 16, bottom: 24 })
-        .alignItems(HorizontalAlign.Center)
+        .align(Alignment.Top)
+        .width('100%').height('100%')
+        .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+        .borderRadius(ThemeRadius.card)
+        .clip(true)
       }
-      .align(Alignment.Top)
-      .layoutWeight(1)
       .width('100%')
+      .padding({ left: 16, right: 16, bottom: 24 })
+      .alignItems(HorizontalAlign.Center)
+      .layoutWeight(1)
     }
     .width('100%')
     .height('100%')

@@ -28,6 +28,41 @@ const vpn = require('@proxypane/vpn');
   assert.throws(() => page([{ ...entries[0], level: 'mystery' }]), /invalid_log_page/);
 }
 
+// Only the list presentation elides a matching level and elapsed-time prefix.
+{
+  const data = (text, level = 'debug') => Object.freeze({ seq: 1, tsMs: 1000, level, text });
+  for (const level of ['info', 'debug', 'trace', 'warn', 'error', 'fatal', 'panic']) {
+    const entry = data(level.toUpperCase() + '[0000] reference: ready', level);
+    assert.equal(contract.formatLogMessage(entry), 'reference: ready');
+    assert.deepEqual(contract.visibleLogs([entry], 'all', '[0000]'), [entry]);
+  }
+  const body = '[123 5ms] router: example: INFO[0000] inner\nline 2';
+  assert.equal(contract.formatLogMessage(data('INFO[53646] ' + body, 'info')), body);
+  for (const raw of ['DEBUG[0000]', 'DEBUG[0000]  ', 'DEBUG[123] short', 'DEBUG[1234]missing space',
+    'DEBUG[12x4] malformed', 'INFO[0010] different severity', 'DEBUG plain', 'prefix DEBUG[0010] body',
+    '2026-01-01 12:00:00 DEBUG body', 'DEBUG[00000] noncanonical', 'debug[0000] lower', '']) {
+    assert.equal(contract.formatLogMessage(data(raw)), raw);
+  }
+}
+
+// A marker belongs between retained records. A filter may hide records, but cannot create a gap.
+{
+  const entries = [41, 42, 45, 49, 50].map(seq => Object.freeze({
+    seq, tsMs: 1000, level: seq === 42 || seq === 49 ? 'warn' : 'info', text: 'entry ' + seq
+  }));
+  const rows = (logs, level = 'all', query = '') => contract.visibleLogRows(logs, level, query)
+    .map(row => [row.entry.seq, row.missedBefore]);
+  assert.deepEqual(rows(entries), [[41, 0], [42, 0], [45, 2], [49, 3], [50, 0]]);
+  assert.deepEqual(rows(entries, 'warn'), [[42, 0], [49, 5]]);
+  assert.deepEqual(rows(entries, 'info', ' ENTRY 4'), [[41, 0], [45, 2]]);
+  assert.deepEqual(rows(entries.slice(2)), [[45, 0], [49, 3], [50, 0]]);
+  assert.deepEqual(rows(entries, 'warn', '49'), [[49, 0]]);
+  assert.deepEqual(rows(entries, 'error'), []);
+  assert.deepEqual(rows([]), []);
+  assert.deepEqual(rows([entries[0], entries[1], { ...entries[2], seq: 43 }], 'info'), [[41, 0], [43, 0]]);
+  assert.deepEqual(contract.visibleLogs(entries, 'warn', ''), [entries[1], entries[3]]);
+}
+
 async function testPolicySwitch() {
   const old = { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
   const next = { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: 'group' };
@@ -419,7 +454,7 @@ async function main() {
     for (let i = 1; i <= 55; i++) {
       manyLogs.push(`#${i} [info] line-${i} https://user:pass@sub.example/path?token=xyz#frag password=s3cr3t token=abc123`);
     }
-    const report = contract.buildDiagnosticReport({
+    const input = {
       appVersion: '1.0.0',
       core: desc,
       status: 'connected',
@@ -433,8 +468,13 @@ async function main() {
       notificationPermission: 'enabled',
       profileCount: 2,
       hasSelectedProfile: true,
-      logs: manyLogs
-    });
+      logs: manyLogs,
+      missedLogs: 961
+    };
+    const report = contract.buildDiagnosticReport(input);
+    assert.ok(report.includes('累计未读取日志: 961 条'));
+    assert.ok(!contract.buildDiagnosticReport({ ...input, missedLogs: 0 }).includes('累计未读取日志'));
+    assert.ok(!contract.buildDiagnosticReport({ ...input, missedLogs: 'secret' }).includes('secret'));
     assert.ok(report.includes('ProxyPane 脱敏诊断报告'));
     assert.ok(report.includes('应用版本: 1.0.0'));
     assert.ok(report.includes('配置概况: count=2 selected=yes'));

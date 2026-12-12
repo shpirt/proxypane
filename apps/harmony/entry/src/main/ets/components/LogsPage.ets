@@ -1,6 +1,7 @@
 import { ToolbarAction } from './ToolbarAction';
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
-import { formatClockTime, formatLogLevel, LogEntry, LogLevel } from '@proxypane/contract';
+import { formatClockTime, formatLogLevel, formatLogMessage, LogEntry, LogLevel, LogRow } from '@proxypane/contract';
+import { LogListSource, logRowKey } from '../control/LogListSource';
 import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius } from '../theme/ThemeTokens';
 
 type FilterLevel = LogLevel | 'all';
@@ -23,7 +24,7 @@ function levelColor(level: LogLevel): Resource {
 @Component
 export struct LogsPage {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop @Watch('updateTail') entries: LogEntry[] = [];
+  @Prop @Watch('updateTail') entries: LogRow[] = [];
   @Prop hasEntries: boolean = false;
   @Prop @Watch('revealFilter') filter: FilterLevel = 'all';
   @State private filterPage: number = 0;
@@ -36,11 +37,12 @@ export struct LogsPage {
   @Prop serviceEnded: boolean = false;
   @Prop failed: boolean = false;
   @Prop cleared: boolean = false;
-  @Prop dropped: number = 0;
   @State private following: boolean = true;
   private streamReady: boolean = false;
   private scrolling: boolean = false;
+  private readonly filterSwiper: SwiperController = new SwiperController();
   private readonly stream: Scroller = new Scroller();
+  private readonly source: LogListSource = new LogListSource();
   onToggleAutoPull: (isOn: boolean) => void = (): void => {};
   onPullLogs: () => void = (): void => {};
   onFilter: (level: FilterLevel) => void = (): void => {};
@@ -49,6 +51,7 @@ export struct LogsPage {
   @BuilderParam processPanel: () => void;
 
   aboutToAppear(): void {
+    this.source.update(this.entries);
     this.compactFilters = !isMediumOrLarger(this.widthBp);
     this.revealFilter();
   }
@@ -58,6 +61,7 @@ export struct LogsPage {
   }
 
   private updateTail(): void {
+    if (!this.source.update(this.entries)) return;
     if (this.entries.length === 0) {
       this.following = true;
     } else if (this.following && this.streamReady && !this.scrolling) {
@@ -102,15 +106,17 @@ export struct LogsPage {
   private levelTrack() {
     if (this.compactFilters) {
       Row({ space: 6 }) {
-        Swiper() {
+        Swiper(this.filterSwiper) {
           SegmentedControl({
             selected: LEVELS.indexOf(this.filter),
             options: COMMON_LEVELS,
+            showTrack: false,
             onSelect: (index: number): void => { this.onFilter(LEVELS[index]); }
           })
           SegmentedControl({
             selected: LEVELS.indexOf(this.filter) - PAGE_SIZE,
             options: OTHER_LEVELS,
+            showTrack: false,
             onSelect: (index: number): void => { this.onFilter(LEVELS[index + PAGE_SIZE]); }
           })
         }
@@ -121,6 +127,7 @@ export struct LogsPage {
         .loop(false)
         .indicator(false)
         .duration(220)
+        .backgroundColor(ThemeColors.circleBtnBg)
         .borderRadius(ThemeRadius.pill)
         .clip(true)
         .onChange((index: number): void => { this.filterPage = index; })
@@ -134,7 +141,9 @@ export struct LogsPage {
         .width(44).height(44)
         .focusable(true)
         .accessibilityText(this.filterPage === 0 ? '更多日志级别' : '常用日志级别')
-        .onClick((): void => { this.filterPage = this.filterPage === 0 ? 1 : 0; })
+        .onClick((): void => {
+          this.filterSwiper.changeIndex(this.filterPage === 0 ? 1 : 0, true);
+        })
       }
       .width('100%')
     } else {
@@ -215,7 +224,7 @@ export struct LogsPage {
         .fontSize(ThemeFont.caption)
         .fontWeight(FontWeight.Medium)
         .fontColor(levelColor(entry.level))
-      Text(entry.text)
+      Text(formatLogMessage(entry))
         .fontSize(ThemeFont.body)
         .fontColor(ThemeColors.textPrimary)
         .wordBreak(WordBreak.BREAK_ALL)
@@ -227,19 +236,41 @@ export struct LogsPage {
   }
 
   @Builder
+  private gap(count: number) {
+    Row({ space: 10 }) {
+      Divider().layoutWeight(1).color(ThemeColors.divider).strokeWidth('1px')
+      Text('中间有 ' + count + ' 条日志未能读取')
+        .fontSize(ThemeFont.caption)
+        .fontColor(ThemeColors.textMuted)
+        .textAlign(TextAlign.Center)
+        .flexShrink(1)
+      Divider().layoutWeight(1).color(ThemeColors.divider).strokeWidth('1px')
+    }
+    .id('logs-gap')
+    .width('100%')
+    .padding({ top: 6, bottom: 6 })
+  }
+
+  @Builder
   private streamContent() {
     Stack({ alignContent: Alignment.Bottom }) {
       // Keep one list and scroller alive while a filter has no matches.
       List({ scroller: this.stream, initialIndex: Math.max(0, this.entries.length - 1) }) {
-        ForEach(this.entries, (entry: LogEntry) => {
+        LazyForEach(this.source, (row: LogRow, index: number) => {
           ListItem() {
-            this.line(entry)
+            Column() {
+              if (row.missedBefore > 0) {
+                this.gap(row.missedBefore)
+              } else if (index > 0) {
+                Divider().color(ThemeColors.divider).strokeWidth('1px')
+              }
+              this.line(row.entry)
+            }
           }
-        }, (entry: LogEntry): string => entry.seq + '-' + entry.tsMs)
+        }, (row: LogRow): string => logRowKey(row))
       }
       .id(this.entries.length > 0 ? 'logs-text' : 'logs-stream')
       .width('100%').height('100%')
-      .divider({ strokeWidth: '1px', color: ThemeColors.divider })
       .maintainVisibleContentPosition(!this.following)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: false })
       .onScrollStart((): void => { this.scrolling = true; })
@@ -285,10 +316,6 @@ export struct LogsPage {
         Row({ space: this.widthBp >= WidthBreakpoint.WIDTH_LG ? 16 : 12 }) {
           Column() {
             this.kernelHeader()
-            if (this.dropped > 0) {
-              Text('内核已丢弃 ' + this.dropped + ' 条较早日志')
-                .fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted).padding(6)
-            }
             this.streamContent()
           }
           .layoutWeight(this.split && isMediumOrLarger(this.widthBp) ? 61 : 1)

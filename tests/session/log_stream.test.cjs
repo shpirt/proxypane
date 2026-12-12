@@ -1,0 +1,247 @@
+const assert = require('node:assert/strict');
+const { load } = require('./resolve.cjs');
+const { visibleLogRows } = require('@proxypane/contract');
+global.DataOperationType = { ADD: 'add', DELETE: 'delete', RELOAD: 'reload' };
+const { LogListSource } = load('LogListSource.js');
+
+function entry(seq) {
+  return { seq, tsMs: seq, level: seq % 2 ? 'info' : 'debug', text: seq % 3 ? 'router' : 'dns' };
+}
+
+// Only publish a list update when the filtered window actually changes.
+{
+  const source = new LogListSource();
+  const events = [];
+  const listener = { onDatasetChange: ops => events.push(ops) };
+  source.registerDataChangeListener(listener);
+  const show = (seqs, level = 'all', query = '') =>
+    source.update(visibleLogRows(seqs.map(entry), level, query));
+  show([1, 2, 3], 'info', 'Router');
+  assert.equal(source.totalCount(), 1);
+  events.length = 0;
+  assert.equal(show([1, 2, 3, 4], 'info', 'Router'), false);
+  assert.deepEqual(events, []);
+  show([1, 2, 3, 4, 5], 'info', 'Router');
+  assert.deepEqual(events.pop(), [{ type: 'add', index: 1, count: 1 }]);
+  show([3, 4, 5, 6, 7], 'info', 'Router');
+  assert.deepEqual(events.pop(), [{ type: 'delete', index: 0, count: 1 }, { type: 'add', index: 2, count: 1 }]);
+  assert.equal(source.getData(0).entry.seq, 5);
+  assert.equal(source.getData(1).entry.seq, 7);
+  show([3, 4, 5, 6, 7]);
+  assert.deepEqual(events.pop(), [{ type: 'reload' }]);
+  show([3, 4, 5, 6, 7, 50]);
+  assert.equal(source.getData(5).missedBefore, 42);
+  show([50, 51]);
+  assert.equal(source.getData(0).missedBefore, 0);
+  assert.deepEqual(events.pop(), [{ type: 'reload' }]);
+  source.unregisterDataChangeListener(listener);
+  events.length = 0;
+  show([]);
+  assert.equal(source.totalCount(), 0);
+  assert.deepEqual(events, []);
+}
+
+const { UiLogReader, MAX_LOG_LIMIT } = require('@proxypane/contract');
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+function page(after, count, dropped = 0) {
+  return {
+    entries: Array.from({ length: count }, (_, i) => entry(after + dropped + i + 1)),
+    nextSeq: after + dropped + count,
+    dropped
+  };
+}
+
+async function testRefresh() {
+  const timers = new Map();
+  const originalSet = global.setTimeout;
+  const originalClear = global.clearTimeout;
+  global.setTimeout = (cb, ms) => { timers.set(cb, ms); return cb; };
+  global.clearTimeout = handle => timers.delete(handle);
+  try {
+    const requests = [], updates = [];
+    let epoch = 'one';
+    let fetch = (after, limit) => page(after, limit);
+    const reader = new UiLogReader({
+      activeEpoch: () => epoch,
+      pull: async (after, limit) => {
+        requests.push(after);
+        assert.equal(limit, MAX_LOG_LIMIT);
+        return fetch(after, limit);
+      },
+      publish: state => updates.push(state)
+    });
+    const latest = () => updates.at(-1);
+    const advance = async ms => {
+      assert.deepEqual([...timers.values()], [ms]);
+      const callback = timers.keys().next().value;
+      timers.delete(callback);
+      callback();
+      await tick();
+    };
+
+    reader.resume(true);
+    reader.resume(true);
+    await tick();
+    assert.deepEqual(requests, [0, 64, 128, 192]);
+    assert.equal(updates.length, 1);
+    assert.equal(latest().entries.length, 256);
+    fetch = after => page(after, 2, 7);
+    await advance(250);
+    assert.equal(latest().missed, 7);
+    assert.equal(visibleLogRows(latest().entries, 'all', '')[256].missedBefore, 7);
+    const filtered = visibleLogRows(latest().entries, 'info', 'router');
+    assert.ok(filtered.every(row => row.entry.text === 'router' && row.entry.level === 'info'));
+    assert.equal(filtered.at(-1).missedBefore, 7);
+    fetch = after => page(after, 0);
+    await advance(1000);
+    assert.equal(updates.length, 2);
+    fetch = after => page(after, 64);
+    await advance(2000);
+    await advance(250);
+    assert.equal(latest().entries.length, 512);
+    assert.equal(latest().entries[0].seq, 266);
+    assert.equal(latest().missed, 7);
+    assert.ok(visibleLogRows(latest().entries, 'all', '').every(row => !row.missedBefore));
+
+    // Pause cancels scheduling. A new read waits for the obsolete request to settle.
+    let resolve;
+    fetch = () => new Promise(done => { resolve = done; });
+    await advance(250);
+    reader.stop();
+    reader.resume(true);
+    const n = requests.length;
+    assert.equal(timers.size, 0);
+    fetch = after => page(after, 1, 3);
+    resolve(page(777, 64, 90));
+    await tick();
+    assert.equal(requests.length, n + 1);
+    assert.equal(requests.at(-1), 777);
+    assert.equal(latest().missed, 10);
+    assert.equal(latest().entries.at(-1).seq, 781);
+
+    // Keep the successful page on a later error. Retrying continues from the committed cursor.
+    fetch = after => {
+      if (after === 781) return page(after, 64);
+      throw new Error('transport');
+    };
+    await advance(1000);
+    assert.equal(latest().failed, true);
+    assert.equal(latest().entries.at(-1).seq, 845);
+    fetch = after => page(after, 1);
+    reader.refresh();
+    await tick();
+    assert.equal(requests.at(-1), 845);
+    assert.equal(latest().failed, false);
+    fetch = after => page(after - 1, 2);
+    await advance(1000);
+    assert.equal(latest().failed, true);
+    assert.equal(latest().entries.at(-1).seq, 846);
+
+    fetch = () => new Promise(done => { resolve = done; });
+    await advance(2000);
+    reader.clear();
+    resolve(page(846, 64, 5));
+    await tick();
+    assert.deepEqual(latest(), { entries: [], failed: false, missed: 0, cleared: true });
+    fetch = after => page(after, 1);
+    await advance(2000);
+    assert.equal(requests.at(-1), 846);
+    assert.equal(latest().cleared, false);
+
+    fetch = () => new Promise(done => { resolve = done; });
+    await advance(1000);
+    epoch = 'two';
+    reader.resume(true);
+    fetch = after => page(after, 3, 1234);
+    resolve(page(847, 64));
+    await tick();
+    assert.equal(requests.at(-1), 0);
+    assert.equal(latest().entries.length, 3);
+    assert.equal(latest().missed, 1234);
+    assert.equal(visibleLogRows(latest().entries, 'all', '')[0].missedBefore, 0);
+    reader.stop();
+    assert.equal(timers.size, 0);
+
+    // Reset and single-shot reads must not restart polling or publish after the page is hidden.
+    reader.reset();
+    fetch = () => new Promise(done => { resolve = done; });
+    reader.refresh();
+    const beforeHide = updates.length;
+    epoch = '';
+    reader.stop();
+    resolve(page(0, 64));
+    await tick();
+    assert.equal(updates.length, beforeHide);
+    assert.equal(timers.size, 0);
+    epoch = 'three';
+    fetch = after => page(after, 1);
+    reader.refresh();
+    await tick();
+    assert.equal(latest().entries[0].seq, 1);
+    assert.equal(timers.size, 0);
+
+    // A service change invalidates even a paused, off-screen window before the next pull.
+    epoch = '';
+    reader.observeEpoch('');
+    assert.equal(latest().entries.length, 1);
+    reader.observeEpoch('four');
+    assert.deepEqual(latest(), { entries: [], failed: false, missed: 0, cleared: false });
+    reader.clear();
+    reader.observeEpoch('four');
+    assert.equal(latest().cleared, true);
+    reader.observeEpoch('five');
+    assert.equal(latest().cleared, false);
+
+    // The transport reports syncing synchronously before rejecting a timed-out second page.
+    epoch = 'five';
+    fetch = after => {
+      if (after === 0) return page(after, 64);
+      epoch = '';
+      reader.stop();
+      throw new Error('syncing');
+    };
+    reader.resume(false);
+    await tick();
+    assert.deepEqual(requests.slice(-2), [0, 64]);
+    epoch = 'five';
+    fetch = after => page(after, after === 0 ? 64 : 1);
+    reader.resume(false);
+    reader.resume(false);
+    await tick();
+    assert.deepEqual(requests.slice(-2), [0, 64]);
+    assert.equal(latest().entries.length, 65);
+    const requestCount = requests.length;
+    reader.resume(false);
+    await tick();
+    assert.equal(requests.length, requestCount);
+    assert.equal(timers.size, 0);
+
+    // A previous, successful empty snapshot must not suppress recovery of a later explicit read.
+    epoch = 'six';
+    fetch = after => page(after, 0);
+    reader.resume(false);
+    await tick();
+    reader.stop();
+    fetch = after => {
+      if (after === 0) return page(0, 64);
+      reader.stop();
+      throw new Error('transport changed');
+    };
+    reader.refresh();
+    await tick();
+    fetch = after => page(after, 4);
+    reader.resume(false);
+    await tick();
+    assert.equal(latest().entries.length, 4);
+    assert.equal(timers.size, 0);
+  } finally {
+    global.setTimeout = originalSet;
+    global.clearTimeout = originalClear;
+  }
+}
+
+testRefresh().then(() => console.log('PASS: bounded log refresh, filtering and lazy rows')).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

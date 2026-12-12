@@ -12,6 +12,7 @@ export struct SegmentedControl {
   @Require @Prop options: SegmentOption[];
   @Require @Prop selected: number;
   @Prop onCard: boolean = false;
+  @Prop showTrack: boolean = true;
   onSelect: (index: number) => void = (): void => {};
 
   build() {
@@ -56,7 +57,7 @@ export struct SegmentedControl {
     }
     .width('100%')
     .padding({ left: 3, right: 3, top: this.onCard ? 3 : 0, bottom: this.onCard ? 3 : 0 })
-    .backgroundColor(this.onCard ? ThemeColors.bgSub : ThemeColors.circleBtnBg)
+    .backgroundColor(this.showTrack ? (this.onCard ? ThemeColors.bgSub : ThemeColors.circleBtnBg) : Color.Transparent)
     .borderRadius(ThemeRadius.pill)
   }
 }
