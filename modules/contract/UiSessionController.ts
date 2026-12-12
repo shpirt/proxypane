@@ -1431,6 +1431,11 @@ export class UiSessionCoordinator {
         resolvedPolicy.globalOutbound.length > 0 &&
         resolvedPolicy.globalOutbound !== effectiveActiveGlobal;
       const appProxyChanged = !sameAppProxyPolicy(resolvedPolicy, this.currentPolicy());
+      const selectedRef = this.ports.getSelectedProfileRef();
+      const selectedId = this.selectedProfileId;
+      const generation = this.connectAttemptGen;
+      const sameTarget = (): boolean => !this.disposed && this.selectedProfileId === selectedId &&
+        this.ports.getSelectedProfileRef() === selectedRef;
       const canHotSwitch = this.isSessionConnected() && this.ports.client.isConnected() &&
         !appProxyChanged &&
         resolvedPolicy.dnsStrategy === this.dnsStrategy &&
@@ -1505,12 +1510,9 @@ export class UiSessionCoordinator {
       const willRestartVpn = this.hasExistingVpnSession();
       if (willRestartVpn && !appProxyChanged && this.isSessionConnected() && this.ports.client.isConnected() &&
         typeof this.ports.client.reload === 'function') {
-        const selectedRef = this.ports.getSelectedProfileRef();
         if (selectedRef.length > 0) {
-          const targetId = this.selectedProfileId;
           const targetRouting = this.selectedProfileRouting;
-          const canReload = (): boolean => sameSession() && this.selectedProfileId === targetId &&
-            this.ports.getSelectedProfileRef() === selectedRef;
+          const canReload = (): boolean => sameSession() && sameTarget();
           if (!await this.validatePolicyChange(resolvedPolicy, canReload) || !canReload()) {
             return;
           }
@@ -1527,7 +1529,7 @@ export class UiSessionCoordinator {
               this.globalOutbound = resolvedPolicy.globalOutbound;
               this.appProxyMode = resolvedPolicy.appProxyMode ?? 'profile';
               this.appProxyBundles = (resolvedPolicy.appProxyBundles ?? []).slice();
-              this.runningProfileId = targetId;
+              this.runningProfileId = selectedId;
               this.runningProfileRef = selectedRef;
               this.runningProfileRouting = targetRouting;
               this.activeSessionPolicy = resolvedPolicy;
@@ -1559,6 +1561,11 @@ export class UiSessionCoordinator {
           this.ports.onProcessEvent(attempt, 'reconnect');
         }
       }
+      // The restart path also crosses asynchronous validation. A newer session is never
+      // the target of a previous edit, even when both sessions use the same profile.
+      const canSwitch = (): boolean => sameTarget() && generation === this.connectAttemptGen &&
+        (willRestartVpn ? sameSession() : !this.hasExistingVpnSession());
+      let stopGeneration = generation;
       const ports: PolicySwitchPorts = {
         setBusy: (busy: boolean): void => {
           if (willRestartVpn || !busy) {
@@ -1566,18 +1573,24 @@ export class UiSessionCoordinator {
             this.emit();
           }
         },
-        validate: (): Promise<boolean> => this.validatePolicyChange(resolvedPolicy),
-        state: (): PolicySwitchState => !this.hasExistingVpnSession() ? 'idle' :
-          this.isSessionConnected() ? 'connected' : 'unstable',
+        validate: (): Promise<boolean> => this.validatePolicyChange(resolvedPolicy, canSwitch),
+        state: (): PolicySwitchState => !canSwitch() ? 'unstable' : willRestartVpn ? 'connected' : 'idle',
         stop: (): Promise<boolean> => {
           this.userErrorText = '';
           this.emit();
           this.ports.onShow('message',
             `policy.restarting mode=${resolvedPolicy.routingMode} dns=${resolvedPolicy.dnsStrategy}`);
-          return this.disconnectVpn();
+          const stopped = this.disconnectVpn();
+          stopGeneration = this.connectAttemptGen;
+          return stopped;
         },
         settle: (): Promise<void> => this.ports.delay(this.reconnectSettleMs),
-        start: (policy: SessionPolicy): Promise<boolean> => this.connectVpn(policy),
+        start: (policy: SessionPolicy): Promise<boolean> => {
+          if (!sameTarget() || this.connectAttemptGen !== stopGeneration || this.hasExistingVpnSession()) {
+            return Promise.resolve(false);
+          }
+          return this.connectVpn(policy);
+        },
         select: (policy: SessionPolicy): void => {
           this.routingMode = policy.routingMode;
           this.dnsStrategy = policy.dnsStrategy;

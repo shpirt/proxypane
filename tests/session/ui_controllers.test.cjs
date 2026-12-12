@@ -168,7 +168,7 @@ function setupHarness(overrides = {}) {
     persistPolicy: async (policy) => { persistedPolicies.push(policy); },
     persistNodeSelection: async (pId, gId, nId) => { persistedNodes.push({ pId, gId, nId }); },
     generateOperationId: () => `op-${++currentOpSeq}`,
-    delay: async () => {},
+    delay: overrides.delay ?? (async () => {}),
     onStateChange: () => {},
     onShow: (kind, text) => { logs.push(`${kind}:${text}`); },
     onNotificationSync: () => {},
@@ -871,6 +871,31 @@ async function main() {
     await h.session.disconnectVpn();
     const afterStop = h.logs.slice(logsBefore).join('\n');
     assert.ok(!afterStop.includes('raw_secret_socket_error'));
+  }
+
+  // A delayed check must not stop a different session or restart a different profile revision.
+  for (const changed of ['profile', 'session', 'offline', 'settling', 'stopped']) {
+    const h = setupHarness({
+      validate: async () => {
+        if (changed === 'profile') h.setSelectedRef('prof-a:r2');
+        if (changed === 'session') h.client.epoch = 'epoch-2';
+        if (changed === 'offline') await h.session.connectVpn();
+        return '';
+      },
+      delay: async () => {
+        if (changed === 'settling') h.setSelectedRef('prof-a:r2');
+        if (changed === 'stopped') await h.session.disconnectVpn();
+      }
+    });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    if (changed !== 'offline') await h.session.connectVpn();
+    await h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' });
+    const count = name => h.calls.filter(c => c[0] === name).length;
+    assert.equal(count('stop'), changed === 'settling' ? 1 : changed === 'stopped' ? 2 : 0, changed);
+    assert.equal(count('start'), 1, changed);
+    assert.equal(h.session.currentPolicy().appProxyMode, 'profile', changed);
+    assert.deepEqual(h.persistedPolicies, [], changed);
+    h.session.dispose();
   }
 
   // 11. Per-app proxy policy change while connected skips hot-switch & reload, and triggers controlled restart
