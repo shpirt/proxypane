@@ -5,6 +5,8 @@ import {
   headerBottomPadding,
   headerTopPadding,
   tabHeaderMinHeight,
+  isMediumOrLarger,
+  isLargeBreakpoint,
   standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
@@ -15,6 +17,8 @@ import {
 import {
   formatExpireDate,
   formatProfileSummaryLine,
+  formatProfileSource,
+  formatProfileUpdate,
   quotaExceeded,
   quotaPercent,
   quotaUsageText
@@ -30,6 +34,8 @@ struct ProfileListCard {
   @Prop sessionActive: boolean = false;
   @Prop profileBusy: boolean = false;
   @Prop refreshing: boolean = false;
+  @State private hovered: boolean = false;
+  @State private hoveredAction: string = '';
 
   onSelectProfile: (id: string) => void = (): void => {};
   onRefreshProfile: (id: string) => void = (): void => {};
@@ -64,6 +70,48 @@ struct ProfileListCard {
     return ThemeColors.statusWarn;
   }
 
+  @Builder
+  private buildUsage() {
+    if (this.item.quota !== null) {
+      Column({ space: 5 }) {
+        Row({ space: 8 }) {
+          Text(quotaUsageText(this.item.quota))
+            .fontSize(ThemeFont.caption)
+            .fontWeight(quotaExceeded(this.item.quota) ? FontWeight.Medium : FontWeight.Regular)
+            .fontColor(quotaExceeded(this.item.quota) ?
+              ThemeColors.statusError : ThemeColors.textSecondary)
+            .fontFeature("'tnum' 1")
+            .layoutWeight(1)
+
+          if (formatExpireDate(this.item.quota.expire).length > 0) {
+            Text(`${formatExpireDate(this.item.quota.expire)} 到期`)
+              .fontSize(ThemeFont.caption)
+              .fontColor(ThemeColors.textMuted)
+              .fontFeature("'tnum' 1")
+          }
+        }
+        .width('100%')
+
+        if (this.item.quota.total > 0) {
+          Row() {
+            Row()
+              .width(`${quotaPercent(this.item.quota)}%`)
+              .height(3)
+              .borderRadius(ThemeRadius.pill)
+              .backgroundColor(quotaExceeded(this.item.quota) ?
+                ThemeColors.statusError : ThemeColors.accentText)
+          }
+          .width('100%')
+          .height(3)
+          .borderRadius(ThemeRadius.pill)
+          .backgroundColor(ThemeColors.bgSub)
+        }
+      }
+      .width('100%')
+      .margin({ top: 3 })
+    }
+  }
+
   build() {
     Column() {
       Row() {
@@ -75,7 +123,7 @@ struct ProfileListCard {
           }
           .width(20)
           .height(20)
-          .margin({ top: 2 })
+          .margin({ top: isMediumOrLarger(this.widthBp) ? 0 : 2 })
           .borderRadius(ThemeRadius.pill)
           .border({
             width: this.isSelected ? 2 : 1.5,
@@ -87,7 +135,7 @@ struct ProfileListCard {
           Column({ space: 4 }) {
             Row({ space: 8 }) {
               Text(this.item.name)
-                .fontSize(ThemeFont.rowLabel)
+                .fontSize(isMediumOrLarger(this.widthBp) ? 17 : 16)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(ThemeColors.textPrimary)
                 .maxLines(1)
@@ -104,60 +152,47 @@ struct ProfileListCard {
             .width('100%')
             .alignItems(VerticalAlign.Center)
 
-            Text(formatProfileSummaryLine(this.item))
-              .fontSize(12.5)
-              .fontColor(ThemeColors.textMuted)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
-
-            if (this.item.quota !== null) {
-              Column({ space: 5 }) {
-                Row({ space: 8 }) {
-                  Text(quotaUsageText(this.item.quota))
-                    .fontSize(ThemeFont.caption)
-                    .fontWeight(quotaExceeded(this.item.quota) ? FontWeight.Medium : FontWeight.Regular)
-                    .fontColor(quotaExceeded(this.item.quota) ?
-                      ThemeColors.statusError : ThemeColors.textSecondary)
-                    .fontFeature("'tnum' 1")
-                    .layoutWeight(1)
-
-                  if (formatExpireDate(this.item.quota.expire).length > 0) {
-                    Text(`${formatExpireDate(this.item.quota.expire)} 到期`)
-                      .fontSize(ThemeFont.caption)
-                      .fontColor(ThemeColors.textMuted)
-                      .fontFeature("'tnum' 1")
-                  }
-                }
+            if (isMediumOrLarger(this.widthBp)) {
+              Text(formatProfileSummaryLine(this.item))
+                .fontSize(13)
+                .fontColor(ThemeColors.textMuted)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
-
-                if (this.item.quota.total > 0) {
-                  Row() {
-                    Row()
-                      .width(`${quotaPercent(this.item.quota)}%`)
-                      .height(3)
-                      .borderRadius(ThemeRadius.pill)
-                      .backgroundColor(quotaExceeded(this.item.quota) ?
-                        ThemeColors.statusError : ThemeColors.accentText)
-                  }
-                  .width('100%')
-                  .height(3)
-                  .borderRadius(ThemeRadius.pill)
-                  .backgroundColor(ThemeColors.bgSub)
-                }
+            } else {
+              Flex({ wrap: FlexWrap.Wrap }) {
+                Text(formatProfileSource(this.item))
+                  .fontSize(12)
+                  .fontColor(ThemeColors.textMuted)
+                  .margin({ right: 10 })
+                Text(formatProfileUpdate(this.item, true))
+                  .fontSize(12)
+                  .fontColor(ThemeColors.textMuted)
               }
               .width('100%')
-              .margin({ top: 3 })
+            }
+
+            if (!isMediumOrLarger(this.widthBp)) {
+              this.buildUsage()
             }
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
+          if (isMediumOrLarger(this.widthBp) && this.item.quota !== null) {
+            Column() {
+              this.buildUsage()
+            }
+            .width('30%')
+            .constraintSize({ minWidth: isLargeBreakpoint(this.widthBp) ? 235 : 180, maxWidth: 275 })
+          }
         }
         .id(`profile-select-${this.index}`)
         .layoutWeight(1)
-        .constraintSize({ minHeight: 64 })
-        .padding({ left: 14, right: 6, top: 10, bottom: 10 })
-        .alignItems(VerticalAlign.Top)
+        .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 94 : 84 })
+        .padding({ left: isMediumOrLarger(this.widthBp) ? 22 : 14, right: 12, top: 15, bottom: 15 })
+        .alignItems(isMediumOrLarger(this.widthBp) || this.item.quota === null ? VerticalAlign.Center : VerticalAlign.Top)
+        .accessibilityText(`${this.item.name}，${this.isSelected ? '已选中' : '未选中'}，${this.statusLabel()}`)
+        .hoverEffect(HoverEffect.None)
         .enabled(!this.profileBusy)
         .onClick((): void => {
           this.onSelectProfile(this.item.id);
@@ -182,6 +217,12 @@ struct ProfileListCard {
             .height(ThemeSpacing.touchMinHeight)
             .justifyContent(FlexAlign.Center)
             .enabled(!this.profileBusy)
+            .borderRadius(ThemeRadius.pill)
+            .backgroundColor(this.hoveredAction === 'refresh' ? ThemeColors.hoverAction : Color.Transparent)
+            .hoverEffect(HoverEffect.None)
+            .onHover((over: boolean): void => {
+              this.hoveredAction = over ? 'refresh' : '';
+            })
             .accessibilityText(`更新订阅 ${this.item.name}`)
             .onClick((): void => {
               this.onRefreshProfile(this.item.id);
@@ -198,6 +239,12 @@ struct ProfileListCard {
           .height(ThemeSpacing.touchMinHeight)
           .justifyContent(FlexAlign.Center)
           .enabled(!this.profileBusy)
+          .borderRadius(ThemeRadius.pill)
+          .backgroundColor(this.hoveredAction === 'more' ? ThemeColors.hoverAction : Color.Transparent)
+          .hoverEffect(HoverEffect.None)
+          .onHover((over: boolean): void => {
+            this.hoveredAction = over ? 'more' : '';
+          })
           .accessibilityText(`${this.item.name} 更多操作`)
           .onClick((): void => {
             this.onMoreProfile(this.item.id);
@@ -207,11 +254,15 @@ struct ProfileListCard {
       }
       .width('100%')
       .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
-      .padding({ top: 4, bottom: 4, right: 6 })
-      .backgroundColor(ThemeColors.bgCard)
+      .padding({ right: isMediumOrLarger(this.widthBp) ? 11 : 4 })
+      .backgroundColor(this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.bgCard)
       .borderRadius(ThemeRadius.card)
+      .border({ width: '1px', color: this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge : Color.Transparent })
       .alignItems(VerticalAlign.Center)
-      .hoverEffect(HoverEffect.Highlight)
+      .hoverEffect(HoverEffect.None)
+      .onHover((over: boolean): void => {
+        this.hovered = over;
+      })
     }
     .width('100%')
     .alignItems(HorizontalAlign.Center)

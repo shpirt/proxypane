@@ -18,7 +18,7 @@ import {
   ThemeRadius,
   ThemeSpacing
 } from '../theme/ThemeTokens';
-import { formatExpireDate, formatProfileSummaryLine, formatProfileTime, quotaExceeded, quotaPercent, quotaUsageText } from './ProfileFormat';
+import { formatExpireDate, formatProfileSummaryLine, formatProfileSource, formatProfileUpdate, quotaExceeded, quotaPercent, quotaUsageText } from './ProfileFormat';
 
 @Component
 struct HomeProfileSection {
@@ -41,14 +41,13 @@ struct HomeProfileSection {
       if (this.wide && this.profile.quota === null) {
         Divider().strokeWidth('1px').color(ThemeColors.divider)
         Row({ space: 8 }) {
-          Text((this.profile.source === 'file' ? '本地文件' : '订阅') +
-            (this.profile.nodeCount > 0 ? ` · ${this.profile.nodeCount} 个节点` : ''))
+          Text(formatProfileSource(this.profile))
             .fontSize(ThemeFont.body)
             .fontColor(ThemeColors.textSecondary)
             .layoutWeight(1)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(`${formatProfileTime(this.profile.updatedAt)} ${this.profile.source === 'file' ? '导入' : '更新'}`)
+          Text(formatProfileUpdate(this.profile, false))
             .fontSize(ThemeFont.body)
             .fontColor(ThemeColors.textMuted)
             .maxLines(1)
