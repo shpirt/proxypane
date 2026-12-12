@@ -101,6 +101,7 @@ function setup(options = {}) {
     dialect: 'sing-box-json',
     maxConfigBytes: 1024 * 1024,
     check: async (body) => {
+      if (body === '{"outbounds":') return { ok: false, code: 'invalid:json', notes: [] };
       if (body.includes('bad')) return { ok: false, code: 'invalid_config', notes: [] };
       return { ok: true, code: '', notes: ['trimmed'], nodeCount: 2, appScope: 'all', appCount: 0 };
     },
@@ -620,6 +621,23 @@ async function main() {
     assert.match(await checkAll(), /配置均无变化/);
     assert.equal(h.controller.snapshot().profileErrorText, '');
     assert.equal(h.controller.snapshot().selectedMeta.lastRefreshErrorCode, '');
+  }
+
+  // The list and the saved failure in profile details must identify the same rejected response.
+  {
+    let body = '{"outbounds":[]}';
+    const h = setup({ fetch: async () => ({ statusCode: 200, location: '', body: Buffer.from(body) }) });
+    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+    await waitIdle(h.controller);
+    const before = h.controller.snapshot().selectedMeta;
+    body = '{"outbounds":';
+    h.controller.refreshSingle(before.id);
+    await waitIdle(h.controller);
+    const failed = h.controller.snapshot();
+    assert.equal(failed.selectedMeta.lastRefreshErrorCode, 'invalid:json');
+    assert.equal(failed.profileErrorText, 'err:' + failed.selectedMeta.lastRefreshErrorCode);
+    assert.equal(failed.selectedMeta.current.rev, before.current.rev);
+    assert.equal(h.contentChangedMetas.length, 0);
   }
 
   // 10. Online refresh & delete rules: unchanged body skips reload; changed running body fires onProfileContentChanged; only running profile delete disconnects

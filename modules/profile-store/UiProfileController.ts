@@ -52,13 +52,14 @@ export function formatImportNotes(notes: string[]): string {
 export function describeProfileActionError(error: Object, describeError: (code: string) => string): string {
   if (error instanceof ProfileActionError) {
     const actionErr = error as ProfileActionError;
-    const useDetail = actionErr.detailCode.length > 0 && (
-      actionErr.code === 'store_error' ||
-      (actionErr.code === 'invalid_profile' &&
-        (actionErr.detailCode === 'invalid_config' || actionErr.detailCode.startsWith('core_check:')))
-    );
-    const errCode = useDetail ? actionErr.detailCode : actionErr.code;
-    return describeError(errCode);
+    const detail = actionErr.detailCode;
+    if (actionErr.code === 'store_error' && detail.length > 0) return describeError(detail);
+    // The details sheet reads the stored validation code directly. Keep the same reason here.
+    if (actionErr.code === 'invalid_profile' && (detail === 'invalid_config' || detail.startsWith('core_check:') ||
+      detail.startsWith('invalid:') || detail.startsWith('missing:') || detail.startsWith('unsupported:'))) {
+      return describeError(detail);
+    }
+    return describeError(actionErr.code);
   }
   return describeError('store_error');
 }
