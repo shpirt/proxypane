@@ -70,10 +70,16 @@ append(dir, 'ui', 'requested', id + '7');
 assert.deepEqual(read(dir).map(g => g.key), [id + '7']);
 const callbacks = [];
 const removed = [];
-fake('@kit.NetworkKit', { vpnExtension: { createVpnObserver: () => ({
-  onAuthorizationResult(cb) { callbacks.push(cb); },
+let created = 0;
+let failRegistration = false;
+const platform = {
+  onAuthorizationResult(cb) {
+    if (failRegistration) throw new Error('registration failed');
+    callbacks.push(cb);
+  },
   offAuthorizationResult(cb) { removed.push(cb); }
-}) } });
+};
+fake('@kit.NetworkKit', { vpnExtension: { createVpnObserver() { created++; return platform; } } });
 const { VpnAuthObserver } = load('VpnAuthObserver.js');
 const results = [];
 const observer = new VpnAuthObserver((...args) => results.push(args));
@@ -87,4 +93,16 @@ observer.dispose();
 callbacks[2](true);
 assert.deepEqual(results, [[2, true]]);
 assert.deepEqual(removed, callbacks);
+// Releasing and recreating the native observer between attempts can block its finalizer during idle GC.
+assert.equal(created, 1);
+const next = new VpnAuthObserver((...args) => results.push(args));
+failRegistration = true;
+next.arm(4);
+failRegistration = false;
+next.arm(5);
+callbacks.at(-1)(false);
+next.dispose();
+assert.deepEqual(results, [[2, true], [5, false]]);
+assert.equal(created, 1);
+assert.equal(removed.at(-1), callbacks.at(-1));
 console.log('PASS process history, storage failures and authorization callbacks');
