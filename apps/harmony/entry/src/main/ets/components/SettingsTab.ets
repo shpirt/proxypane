@@ -7,6 +7,7 @@ import {
   headerTopPadding,
   tabHeaderMinHeight,
   standardContentMaxWidth,
+  isMediumOrLarger,
   tabBottomPadding,
   ThemeColors,
   ThemeFont,
@@ -85,6 +86,131 @@ export struct SettingsTab {
       .width('100%')
   }
 
+  @Builder
+  private buildNetwork() {
+    this.buildSectionHeader('网络')
+    Column() {
+      if (this.dnsPolicyEnabled) {
+        NavigationRow({
+          minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
+          rowId: 'settings-dns-row',
+          label: 'DNS 解析',
+          value: formatDnsStrategyLabel(this.dnsStrategy),
+          onTap: (): void => {
+            this.onOpenDnsSheet();
+          }
+        })
+        Divider()
+          .strokeWidth('1px')
+          .color(ThemeColors.divider)
+          .margin({ left: 16 })
+      }
+      NavigationRow({
+        minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
+        rowId: 'settings-app-proxy-row',
+        label: '分应用代理',
+        value: this.appProxySummary,
+        disabled: this.appProxyBusy,
+        loading: this.appProxyReconnecting,
+        onTap: (): void => {
+          this.onOpenAppProxy();
+        }
+      })
+      if (this.probeEnabled) {
+        Divider()
+          .strokeWidth('1px')
+          .color(ThemeColors.divider)
+          .margin({ left: 16 })
+        NavigationRow({
+          minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
+          rowId: 'settings-probe-url-row',
+          label: '延迟测速地址',
+          value: shortProbeLabel(this.nodeProbeUrl),
+          onTap: (): void => {
+            this.onOpenProbeUrlSheet();
+          }
+        })
+      }
+      Divider()
+        .strokeWidth('1px')
+        .color(ThemeColors.divider)
+        .margin({ left: 16 })
+      NavigationRow({
+        minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
+        rowId: 'settings-connections-row',
+        label: '连接管理',
+        value: this.connectionsSummary,
+        onTap: (): void => {
+          this.onOpenConnections();
+        }
+      })
+    }
+    .width('100%')
+    .backgroundColor(ThemeColors.bgCard)
+    .borderRadius(ThemeRadius.card)
+  }
+
+  @Builder
+  private buildPreferences() {
+    this.buildSectionHeader('通用')
+    Column() {
+      NavigationRow({
+        minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
+        rowId: 'settings-theme-row',
+        label: '深色模式',
+        value: formatThemeLabel(this.themeMode),
+        onTap: (): void => {
+          this.onOpenThemeSheet();
+        }
+      })
+      Divider()
+        .strokeWidth('1px')
+        .color(ThemeColors.divider)
+        .margin({ left: 16 })
+      NavigationRow({
+        minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
+        rowId: 'settings-notify-row',
+        label: '状态栏与通知',
+        value: formatNotifyLabel(this.notificationPermission),
+        onTap: (): void => {
+          this.onOpenNotifySheet();
+        }
+      })
+    }
+    .width('100%')
+    .backgroundColor(ThemeColors.bgCard)
+    .borderRadius(ThemeRadius.card)
+
+    this.buildSectionHeader('支持与关于')
+    Column() {
+      NavigationRow({
+        minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
+        rowId: 'settings-logs-row',
+        label: '运行日志',
+        value: '',
+        onTap: (): void => {
+          this.onOpenLogs();
+        }
+      })
+      Divider()
+        .strokeWidth('1px')
+        .color(ThemeColors.divider)
+        .margin({ left: 16 })
+      NavigationRow({
+        minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
+        rowId: 'settings-about-row',
+        label: '关于',
+        value: this.versionName ? `v${this.versionName}` : '—',
+        onTap: (): void => {
+          this.onOpenAbout();
+        }
+      })
+    }
+    .width('100%')
+    .backgroundColor(ThemeColors.bgCard)
+    .borderRadius(ThemeRadius.card)
+  }
+
   build() {
     Column() {
       Row() {
@@ -110,120 +236,27 @@ export struct SettingsTab {
 
       Scroll() {
         Column() {
-        Column({ space: 12 }) {
-          this.buildSectionHeader('网络')
-          Column() {
-            if (this.dnsPolicyEnabled) {
-              NavigationRow({
-                rowId: 'settings-dns-row',
-                label: 'DNS 解析',
-                value: formatDnsStrategyLabel(this.dnsStrategy),
-                onTap: (): void => {
-                  this.onOpenDnsSheet();
+          Column({ space: 12 }) {
+            if (isMediumOrLarger(this.widthBp)) {
+              Row({ space: 20 }) {
+                Column({ space: 10 }) {
+                  this.buildNetwork()
                 }
-              })
-              Divider()
-                .strokeWidth('1px')
-                .color(ThemeColors.divider)
-                .margin({ left: 16 })
-            }
-            NavigationRow({
-              rowId: 'settings-app-proxy-row',
-              label: '分应用代理',
-              value: this.appProxySummary,
-              disabled: this.appProxyBusy,
-              loading: this.appProxyReconnecting,
-              onTap: (): void => {
-                this.onOpenAppProxy();
-              }
-            })
-            if (this.probeEnabled) {
-              Divider()
-                .strokeWidth('1px')
-                .color(ThemeColors.divider)
-                .margin({ left: 16 })
-              NavigationRow({
-                rowId: 'settings-probe-url-row',
-                label: '延迟测速地址',
-                value: shortProbeLabel(this.nodeProbeUrl),
-                onTap: (): void => {
-                  this.onOpenProbeUrlSheet();
+                .layoutWeight(1)
+                Column({ space: 10 }) {
+                  this.buildPreferences()
                 }
-              })
+                .layoutWeight(1)
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Top)
+            } else {
+              this.buildNetwork()
+              this.buildPreferences()
             }
-            Divider()
-              .strokeWidth('1px')
-              .color(ThemeColors.divider)
-              .margin({ left: 16 })
-            NavigationRow({
-              rowId: 'settings-connections-row',
-              label: '连接管理',
-              value: this.connectionsSummary,
-              onTap: (): void => {
-                this.onOpenConnections();
-              }
-            })
           }
           .width('100%')
-          .backgroundColor(ThemeColors.bgCard)
-          .borderRadius(ThemeRadius.card)
-
-          this.buildSectionHeader('通用')
-          Column() {
-            NavigationRow({
-              rowId: 'settings-theme-row',
-              label: '深色模式',
-              value: formatThemeLabel(this.themeMode),
-              onTap: (): void => {
-                this.onOpenThemeSheet();
-              }
-            })
-            Divider()
-              .strokeWidth('1px')
-              .color(ThemeColors.divider)
-              .margin({ left: 16 })
-            NavigationRow({
-              rowId: 'settings-notify-row',
-              label: '状态栏与通知',
-              value: formatNotifyLabel(this.notificationPermission),
-              onTap: (): void => {
-                this.onOpenNotifySheet();
-              }
-            })
-          }
-          .width('100%')
-          .backgroundColor(ThemeColors.bgCard)
-          .borderRadius(ThemeRadius.card)
-
-          this.buildSectionHeader('支持与关于')
-          Column() {
-            NavigationRow({
-              rowId: 'settings-logs-row',
-              label: '运行日志',
-              value: '',
-              onTap: (): void => {
-                this.onOpenLogs();
-              }
-            })
-            Divider()
-              .strokeWidth('1px')
-              .color(ThemeColors.divider)
-              .margin({ left: 16 })
-            NavigationRow({
-              rowId: 'settings-about-row',
-              label: '关于',
-              value: this.versionName ? `v${this.versionName}` : '—',
-              onTap: (): void => {
-                this.onOpenAbout();
-              }
-            })
-          }
-          .width('100%')
-          .backgroundColor(ThemeColors.bgCard)
-          .borderRadius(ThemeRadius.card)
-        }
-        .width('100%')
-        .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+          .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
         }
         .width('100%')
         .padding({ left: 16, right: 16, bottom: tabBottomPadding(this.widthBp) })

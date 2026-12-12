@@ -2295,7 +2295,7 @@ struct Index {
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
+          backgroundColor: ThemeColors.bgCard
         })
 
       Column()
