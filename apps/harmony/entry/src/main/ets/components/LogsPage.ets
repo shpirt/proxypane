@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
 import { formatClockTime, formatLogLevel, LogEntry, LogLevel } from '@proxypane/contract';
 import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius } from '../theme/ThemeTokens';
@@ -7,7 +8,7 @@ const LEVELS: FilterLevel[] = ['all', 'info', 'warn', 'error', 'debug', 'trace',
 const FILTER_OPTIONS: SegmentOption[] = LEVELS.map((level: FilterLevel, index: number): SegmentOption => {
   return { id: 'logs-filter-' + index, label: level === 'all' ? '全部' : formatLogLevel(level) };
 });
-const OPTION_WIDTH = 64;
+const OPTION_WIDTH = 60;
 const TRACK_WIDTH = OPTION_WIDTH * LEVELS.length + 6;
 
 function levelColor(level: LogLevel): Resource {
@@ -36,6 +37,7 @@ export struct LogsPage {
   @Prop dropped: number = 0;
   @State private following: boolean = true;
   private streamReady: boolean = false;
+  private scrolling: boolean = false;
   private readonly stream: Scroller = new Scroller();
   onToggleAutoPull: (isOn: boolean) => void = (): void => {};
   onPullLogs: () => void = (): void => {};
@@ -49,9 +51,10 @@ export struct LogsPage {
     const offset = this.filterScroll.currentOffset().xOffset;
     const left = LEVELS.indexOf(this.filter) * OPTION_WIDTH;
     const right = left + OPTION_WIDTH + 6;
-    if (left < offset || right > offset + this.filterWidth) {
+    const inset = 16;
+    if (left < offset + inset || right > offset + this.filterWidth - inset) {
       this.filterScroll.scrollTo({
-        xOffset: left < offset ? left : right - this.filterWidth,
+        xOffset: Math.min(TRACK_WIDTH - this.filterWidth, Math.max(0, (left + right - this.filterWidth) / 2)),
         yOffset: 0,
         animation: { duration: 160, curve: Curve.EaseOut }
       });
@@ -61,7 +64,7 @@ export struct LogsPage {
   private updateTail(): void {
     if (this.entries.length === 0) {
       this.following = true;
-    } else if (this.following && this.streamReady) {
+    } else if (this.following && this.streamReady && !this.scrolling) {
       this.stream.scrollToIndex(this.entries.length - 1, false, ScrollAlign.END);
     }
   }
@@ -89,6 +92,7 @@ export struct LogsPage {
         .scrollable(ScrollDirection.Horizontal)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.None)
+        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(16) })
         .width('100%')
         .constraintSize({ maxWidth: TRACK_WIDTH })
         .height(44)
@@ -132,7 +136,7 @@ export struct LogsPage {
           .accessibilityText('自动刷新内核日志')
           .onChange((isOn: boolean): void => { this.onToggleAutoPull(isOn); })
       } else {
-        Text(this.serviceEnded ? '已结束 · 只读' : '未连接')
+        Text(this.serviceEnded ? '连接已结束 · 只读' : '未连接')
           .fontSize(ThemeFont.caption)
           .fontColor(ThemeColors.textMuted)
       }
@@ -168,42 +172,41 @@ export struct LogsPage {
   @Builder
   private streamContent() {
     Stack({ alignContent: Alignment.Bottom }) {
-      if (this.entries.length > 0) {
-        List({ scroller: this.stream }) {
-          ForEach(this.entries, (entry: LogEntry) => {
-            ListItem() {
-              this.line(entry)
-            }
-          }, (entry: LogEntry): string => entry.seq + '-' + entry.tsMs)
-        }
-        .id('logs-text')
-        .width('100%').height('100%')
-        .divider({ strokeWidth: '1px', color: ThemeColors.divider })
-        .maintainVisibleContentPosition(true)
-        .onDidScroll((offset: number, state: ScrollState): void => {
-          if (offset < 0 && state !== ScrollState.Idle) {
-            this.following = false;
+      // Keep one list and scroller alive while a filter has no matches.
+      List({ scroller: this.stream, initialIndex: Math.max(0, this.entries.length - 1) }) {
+        ForEach(this.entries, (entry: LogEntry) => {
+          ListItem() {
+            this.line(entry)
           }
-        })
-        .onReachEnd((): void => { this.following = true; })
-        .onDisAppear((): void => { this.streamReady = false; })
-        .onAppear((): void => {
-          this.streamReady = true;
-          if (this.following) {
-            this.stream.scrollToIndex(this.entries.length - 1, false, ScrollAlign.END);
-          }
-        })
-        if (!this.following) {
-          Button('回到最新')
-            .id('logs-latest-btn')
-            .height(42).margin({ bottom: 12 })
-            .backgroundColor(ThemeColors.accentFill).fontColor(ThemeColors.onAccent)
-            .onClick((): void => {
-              this.following = true;
-              this.stream.scrollEdge(Edge.Bottom);
-            })
-        }
-      } else {
+        }, (entry: LogEntry): string => entry.seq + '-' + entry.tsMs)
+      }
+      .id(this.entries.length > 0 ? 'logs-text' : 'logs-stream')
+      .width('100%').height('100%')
+      .divider({ strokeWidth: '1px', color: ThemeColors.divider })
+      .maintainVisibleContentPosition(!this.following)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: false })
+      .onScrollStart((): void => { this.scrolling = true; })
+      .onScrollStop((): void => {
+        this.scrolling = false;
+        this.following = this.entries.length === 0 || this.stream.isAtEnd();
+      })
+      .onReachEnd((): void => { this.following = true; })
+      .onDisAppear((): void => {
+        this.scrolling = false;
+        this.streamReady = false;
+      })
+      .onAppear((): void => { this.streamReady = true; })
+      if (!this.following && this.entries.length > 0) {
+        Button('回到最新')
+          .id('logs-latest-btn')
+          .height(42).margin({ bottom: 12 })
+          .backgroundColor(ThemeColors.accentFill).fontColor(ThemeColors.onAccent)
+          .onClick((): void => {
+            this.following = true;
+            this.stream.scrollEdge(Edge.Bottom);
+          })
+      }
+      if (this.entries.length === 0) {
         Column({ space: 12 }) {
           Text(this.emptyText())
             .fontSize(ThemeFont.body).fontColor(ThemeColors.textMuted)

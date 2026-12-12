@@ -2014,7 +2014,7 @@ struct Index {
               split: this.processOpen,
               autoPullLogs: this.autoPullLogs,
               canPullLogs: this.connectionStatus === 'connected' && this.snapshotView?.session.state === 'Connected',
-              serviceEnded: this.connectionStatus === 'service_ended' && this.logEntries.length > 0,
+              serviceEnded: this.connectionStatus === 'service_ended',
               failed: this.logPullFailed,
               cleared: this.logCleared,
               dropped: this.logDropped,
