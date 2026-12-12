@@ -45,6 +45,7 @@ import {
 import { HomeTab } from '../components/HomeTab';
 import { GlobalExitSheet } from '../components/GlobalExitSheet';
 import { NodesPresentation, NodesTab } from '../components/NodesTab';
+import { ProfileCatalog } from '../control/ProfileCatalog';
 import { ProfileForms, ProfileSheets } from '../components/ProfileSheets';
 import { ProfilesTab } from '../components/ProfilesTab';
 import { SettingsTab } from '../components/SettingsTab';
@@ -130,7 +131,6 @@ struct Index {
   @State rxRateText: string = '—';
   @State txRateText: string = '—';
   @State userErrorText: string = '';
-  @State profileErrorText: string = '';
   @State homeErrorKind: string = '';
   @State serviceEndedAbnormal: boolean = false;
   @State exportingDiagnostics: boolean = false;
@@ -138,16 +138,13 @@ struct Index {
     setBusy: (busy: boolean): void => { this.exportingDiagnostics = busy; },
     notify: (message: string): void => { this.showToast(message); }
   });
-  @State profiles: ProfileMeta[] = [];
-  @State selectedProfileId: string = '';
+  @State private catalog: ProfileCatalog = new ProfileCatalog();
   @State runningProfileId: string = '';
-  @State hasSelectedProfile: boolean = false;
   @State connectionStatus: ConnectionStatus = 'disconnected';
   @State snapshotView: ServiceSnapshot | undefined = undefined;
   @State connectBusy: boolean = false;
   @State displayStatus: ConnectionStatus = 'disconnected';
   @State stopBusy: boolean = false;
-  @State profileBusy: boolean = false;
   @State private nodes: NodesPresentation = new NodesPresentation();
   @State nodeProbeUrl: string = DEFAULT_NODE_PROBE_URL;
   @State routingMode: RoutingMode = 'rule';
@@ -164,13 +161,11 @@ struct Index {
   @State themeMode: ThemeMode = 'system';
   @State showGlobalExitSheet: boolean = false;
   @State private forms: ProfileForms = new ProfileForms();
-  @State refreshingProfileId: string = '';
   @State private connectionCounts: ConnectionCounts | undefined = undefined;
   @State private connections: ConnectionsPresentation = new ConnectionsPresentation();
   private context: common.UIAbilityContext | undefined = undefined;
   private store: ProfileStore | undefined = undefined;
   private manager: ProfileManager | undefined = undefined;
-  private profile: ProfileMeta | undefined = undefined;
   private self: SelfInfo | undefined = undefined;
   private prefs: SessionPreferencesStore | undefined = undefined;
   private notifications: VpnNotificationController | undefined = undefined;
@@ -247,7 +242,6 @@ struct Index {
     this.switchingPolicy = s.switchingPolicy;
     this.runningProfileId = s.runningProfileId;
     this.activeRouting = this.sessionCtrl?.activeProfileRouting();
-    this.selectedProfileId = s.selectedProfileId;
     this.routingMode = s.routingMode;
     this.dnsStrategy = s.dnsStrategy;
     this.globalOutbound = s.globalOutbound;
@@ -273,13 +267,7 @@ struct Index {
 
   private syncProfileState(s: UiProfileState): void {
     if (this.lifecycle.disposed) return;
-    this.profiles = s.profiles;
-    this.selectedProfileId = s.selectedProfileId;
-    this.profile = s.selectedMeta;
-    this.hasSelectedProfile = s.hasSelectedProfile;
-    this.profileBusy = s.profileBusy;
-    this.refreshingProfileId = s.refreshingProfileId;
-    this.profileErrorText = s.profileErrorText;
+    this.catalog.update(s);
     this.forms.updateErrors(s.addSheetError, s.editSheetError);
   }
 
@@ -335,8 +323,8 @@ struct Index {
       client: sessionClientAdapter,
       getEndpoint: (): string => this.endpoint(),
       getRevision: (): string => this.self?.revision ?? '',
-      getSelectedProfileRef: (): string => this.profile !== undefined && this.profile.current !== null ?
-        formatProfileRef(this.profile.id, this.profile.current.rev) : '',
+      getSelectedProfileRef: (): string => this.catalog.selected !== undefined && this.catalog.selected.current !== null ?
+        formatProfileRef(this.catalog.selected.id, this.catalog.selected.current.rev) : '',
       startVpnExtension: async (attempt: number): Promise<void> => {
         const self = this.self;
         if (self === undefined) {
@@ -347,7 +335,7 @@ struct Index {
         await vpnExtension.startVpnExtensionAbility(want);
       },
       validateProfilePolicy: async (policy: SessionPolicy): Promise<string> => {
-        const meta = this.profile;
+        const meta = this.catalog.selected;
         if (meta !== undefined && meta.current !== null && this.store !== undefined) {
           try {
             const body = await this.store.readBody(formatProfileRef(meta.id, meta.current.rev));
@@ -401,7 +389,7 @@ struct Index {
       onRequestGlobalExitSheet: (): void => { this.showGlobalExitSheet = true; },
       resolveProfileRouting: (_profileId: string, profileRef: string): ProfileRoutingCapabilities | undefined =>
         this.profileRoutingCache.get(profileRef),
-      isProfileOperationBusy: (): boolean => this.profileBusy,
+      isProfileOperationBusy: (): boolean => this.catalog.busy,
       connectDeadlineMs: CONNECT_DEADLINE_MS,
       reconnectSettleMs: 400,
       stopRetryDelayMs: 150
@@ -411,7 +399,7 @@ struct Index {
       coreDescriptor: this.coreDescriptor,
       client: nodesClientAdapter,
       isSessionConnected: (): boolean => this.isSessionConnected(),
-      getSelectedProfileId: (): string => this.selectedProfileId,
+      getSelectedProfileId: (): string => this.catalog.selectedProfileId,
       getRunningProfileId: (): string => this.runningProfileId,
       getRunningProfileRef: (): string => this.sessionCtrl?.getRunningProfileRef() ?? '',
       getOperationId: (): string => this.sessionCtrl?.getOperationId() ?? '',
@@ -493,7 +481,7 @@ struct Index {
         onProfileContentChanged: (meta: ProfileMeta): void => {
           if (this.sessionCtrl?.isSessionConnected() &&
             meta.id === this.runningProfileId &&
-            meta.id === this.selectedProfileId) {
+            meta.id === this.catalog.selectedProfileId) {
             this.sessionCtrl.runReloadSelectedProfile();
           }
         },
@@ -662,8 +650,8 @@ struct Index {
       routingMode: this.routingMode,
       dnsStrategy: this.dnsStrategy,
       notificationPermission: this.notification.permission,
-      profileCount: this.profiles.length,
-      hasSelectedProfile: this.hasSelectedProfile
+      profileCount: this.catalog.profiles.length,
+      hasSelectedProfile: this.catalog.hasSelectedProfile
     }, this.logs.snapshot);
   }
 
@@ -796,7 +784,7 @@ struct Index {
 
   private canStartUi(): boolean {
     return this.sessionCtrl !== undefined &&
-      this.sessionCtrl.canStartUi(this.hasSelectedProfile, this.coreDescriptor.linked);
+      this.sessionCtrl.canStartUi(this.catalog.hasSelectedProfile, this.coreDescriptor.linked);
   }
 
   private canCancelUi(): boolean {
@@ -805,17 +793,6 @@ struct Index {
 
   private canStopUi(): boolean {
     return this.sessionCtrl !== undefined && this.sessionCtrl.canStopUi();
-  }
-
-  private selectedProfileMeta(): ProfileMeta | undefined {
-    return this.profiles.find((p: ProfileMeta): boolean => p.id === this.selectedProfileId);
-  }
-
-  private runningProfileMeta(): ProfileMeta | undefined {
-    if (this.runningProfileId.length === 0) {
-      return undefined;
-    }
-    return this.profiles.find((p: ProfileMeta): boolean => p.id === this.runningProfileId);
   }
 
   private globalExitDelay(): string {
@@ -1008,9 +985,9 @@ struct Index {
         TabContent() {
           HomeTab({
             widthBp: this.currentWidthBp(),
-            profiles: this.profiles,
-            selectedProfile: this.selectedProfileMeta(),
-            runningProfile: this.runningProfileMeta(),
+            profiles: this.catalog.profiles,
+            selectedProfile: this.catalog.selected,
+            runningProfile: this.catalog.find(this.runningProfileId),
             effectiveStatus: this.displayStatus,
             snapshotView: this.snapshotView,
             coreLinked: this.coreDescriptor.linked,
@@ -1021,7 +998,7 @@ struct Index {
             serviceEndedAbnormal: this.serviceEndedAbnormal,
             homeErrorKind: this.homeErrorKind,
             userErrorText: this.userErrorText,
-            profileErrorText: this.profileErrorText,
+            profileErrorText: this.catalog.error,
             uptimeText: this.uptimeText,
             trafficAvailable: this.trafficAvailable,
             rxRateText: this.rxRateText,
@@ -1094,7 +1071,7 @@ struct Index {
         TabContent() {
           NodesTab({
             widthBp: this.currentWidthBp(),
-            profilesCount: this.profiles.length,
+            profilesCount: this.catalog.profiles.length,
             model: this.nodes,
             isConnected: this.online(),
             profileRef: this.snapshotView?.profileRef ?? '',
@@ -1116,13 +1093,9 @@ struct Index {
         TabContent() {
           ProfilesTab({
             widthBp: this.currentWidthBp(),
-            profiles: this.profiles,
-            selectedProfileId: this.selectedProfileId,
+            catalog: this.catalog,
             runningProfileId: this.runningProfileId,
             sessionActive: this.isVpnSessionActive(),
-            profileBusy: this.profileBusy,
-            refreshingProfileId: this.refreshingProfileId,
-            userErrorText: this.profileErrorText,
             onOpenAddProfile: (): void => {
               this.forms.open('add');
             },
@@ -1133,7 +1106,7 @@ struct Index {
               this.profileCtrl?.refreshAll();
             },
             onSelectProfile: (id: string): void => {
-              if (id !== this.selectedProfileId) {
+              if (id !== this.catalog.selectedProfileId) {
                 this.profileCtrl?.runSelect(id);
               }
             },
@@ -1214,11 +1187,9 @@ struct Index {
       ProfileSheets({
         forms: this.forms,
         preferType: this.sheetPreferType(),
-        profiles: this.profiles,
-        selectedProfileId: this.selectedProfileId,
+        catalog: this.catalog,
         runningProfileId: this.runningProfileId,
         sessionActive: this.isVpnSessionActive(),
-        busy: this.profileBusy,
         controller: this.profileCtrl,
         onManage: (): void => { this.switchTab(2); }
       })

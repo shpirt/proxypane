@@ -1,3 +1,4 @@
+import { ProfileCatalog } from '../control/ProfileCatalog';
 import { ProfileMeta, UiProfileController } from '@proxypane/profile-store';
 import { ProfileSheet, ProfileSheetKind } from '../control/ProfileSheet';
 import { ThemeColors } from '../theme/ThemeTokens';
@@ -28,11 +29,9 @@ export class ProfileForms {
 export struct ProfileSheets {
   @ObjectLink forms: ProfileForms;
   @Prop preferType: SheetType = SheetType.BOTTOM;
-  @Prop profiles: ProfileMeta[] = [];
-  @Prop selectedProfileId: string = '';
+  @ObjectLink catalog: ProfileCatalog;
   @Prop runningProfileId: string = '';
   @Prop sessionActive: boolean = false;
-  @Prop busy: boolean = false;
   controller: UiProfileController | undefined = undefined;
   onManage: () => void = (): void => {};
 
@@ -47,7 +46,7 @@ export struct ProfileSheets {
   }
 
   private target(): ProfileMeta | undefined {
-    return this.profiles.find((p: ProfileMeta): boolean => p.id === this.forms.sheet.profileId);
+    return this.catalog.find(this.forms.sheet.profileId);
   }
 
   private dismissed(kind: ProfileSheetKind): void {
@@ -79,7 +78,7 @@ export struct ProfileSheets {
   }
 
   private submitAdd(): void {
-    if (!this.forms.sheet.visible('add') || this.busy) return;
+    if (!this.forms.sheet.visible('add') || this.catalog.busy) return;
     this.generation += 1;
     this.controller?.submitAddSubscription(this.addName, this.url, (): void => {
       if (this.disposed || !this.forms.sheet.visible('add')) return;
@@ -90,7 +89,7 @@ export struct ProfileSheets {
 
   private submitEdit(): void {
     const target = this.target();
-    if (!this.forms.sheet.visible('edit') || !target || this.busy) return;
+    if (!this.forms.sheet.visible('edit') || !target || this.catalog.busy) return;
     this.generation += 1;
     this.controller?.runSaveEdit(target.id, this.editName ?? target.name, this.url, (): void => {
       if (this.disposed || !this.forms.sheet.visible('edit') || this.forms.sheet.profileId !== target.id) return;
@@ -103,7 +102,7 @@ export struct ProfileSheets {
     AddProfileSheet({
       subName: this.addName,
       subUrl: this.url,
-      profileBusy: this.busy,
+      profileBusy: this.catalog.busy,
       errorText: this.forms.addError,
       sheetGen: this.generation,
       onNameChange: (value: string): void => {
@@ -129,7 +128,7 @@ export struct ProfileSheets {
       profile: this.target(),
       draftName: this.editName ?? this.target()?.name ?? '',
       draftUrl: this.url,
-      busy: this.busy,
+      busy: this.catalog.busy,
       errorText: this.forms.editError,
       sheetGen: this.generation,
       onNameChange: (value: string): void => {
@@ -152,15 +151,15 @@ export struct ProfileSheets {
   @Builder
   private switchContent() {
     SwitchProfileSheet({
-      profiles: this.profiles,
-      selectedProfileId: this.selectedProfileId,
+      profiles: this.catalog.profiles,
+      selectedProfileId: this.catalog.selectedProfileId,
       runningProfileId: this.runningProfileId,
       sessionActive: this.sessionActive,
-      busy: this.busy,
+      busy: this.catalog.busy,
       onSelectProfile: (id: string): void => {
         if (!this.forms.sheet.visible('switch')) return;
         this.forms.sheet = this.forms.sheet.close();
-        if (id !== this.selectedProfileId) this.controller?.runSelect(id);
+        if (id !== this.catalog.selectedProfileId) this.controller?.runSelect(id);
       },
       onManageProfiles: (): void => {
         if (!this.forms.sheet.visible('switch')) return;
@@ -181,7 +180,7 @@ export struct ProfileSheets {
   private moreContent() {
     ProfileMoreSheet({
       profile: this.target(),
-      busy: this.busy,
+      busy: this.catalog.busy,
       onEdit: (): void => { this.forms.sheet = this.forms.sheet.close('edit'); },
       onShowInfo: (): void => { this.forms.sheet = this.forms.sheet.close('info'); },
       onReimportLocal: (): void => { this.moreAction((id: string): void => this.controller?.replaceLocal(id)); },
