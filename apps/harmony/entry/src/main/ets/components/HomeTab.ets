@@ -18,7 +18,7 @@ import {
   ThemeRadius,
   ThemeSpacing
 } from '../theme/ThemeTokens';
-import { formatExpireDate, formatProfileSummaryLine, quotaExceeded, quotaPercent, quotaUsageText } from './ProfileFormat';
+import { formatExpireDate, formatProfileSummaryLine, formatProfileTime, quotaExceeded, quotaPercent, quotaUsageText } from './ProfileFormat';
 
 @Component
 struct HomeProfileSection {
@@ -30,6 +30,7 @@ struct HomeProfileSection {
   build() {
     Column() {
       NavigationRow({
+        minHeight: this.wide && this.profile.quota === null ? 74 : ThemeSpacing.rowMinHeight,
         rowId: 'home-profile-row',
         label: '当前配置',
         value: this.profile.name,
@@ -37,7 +38,25 @@ struct HomeProfileSection {
         onTap: (): void => { this.onOpen(); }
       })
 
-      if (this.wide) {
+      if (this.wide && this.profile.quota === null) {
+        Divider().strokeWidth('1px').color(ThemeColors.divider)
+        Row({ space: 8 }) {
+          Text((this.profile.source === 'file' ? '本地文件' : '订阅') +
+            (this.profile.nodeCount > 0 ? ` · ${this.profile.nodeCount} 个节点` : ''))
+            .fontSize(ThemeFont.body)
+            .fontColor(ThemeColors.textSecondary)
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(`${formatProfileTime(this.profile.updatedAt)} ${this.profile.source === 'file' ? '导入' : '更新'}`)
+            .fontSize(ThemeFont.body)
+            .fontColor(ThemeColors.textMuted)
+            .maxLines(1)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+        .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
+      } else if (this.wide) {
         Text(formatProfileSummaryLine(this.profile))
           .fontSize(ThemeFont.body)
           .fontColor(ThemeColors.textMuted)
@@ -87,7 +106,7 @@ struct HomeProfileSection {
       }
     }
     .width('100%')
-    .constraintSize({ minHeight: this.wide ? 150 : 0 })
+    .constraintSize({ minHeight: this.wide && this.profile.quota !== null ? 150 : 0 })
     .justifyContent(FlexAlign.Center)
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
@@ -240,10 +259,11 @@ export struct HomeTab {
     if (this.canStop && !this.canStart) {
       return ThemeColors.statusWarn;
     }
-    if (this.hasBodyError() || (this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal)) {
+    if (this.hasBodyError()) {
       return ThemeColors.statusError;
     }
-    if (this.homeErrorKind === 'auth_denied' || this.homeErrorKind === 'vpn_conflict' || this.hasUrlWarning()) {
+    if ((this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal) ||
+      this.homeErrorKind === 'auth_denied' || this.homeErrorKind === 'vpn_conflict' || this.hasUrlWarning()) {
       return ThemeColors.statusWarn;
     }
     return ThemeColors.textMuted;
@@ -280,10 +300,6 @@ export struct HomeTab {
     return '未连接';
   }
 
-  private isRetry(): boolean {
-    return this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal && !this.canStop;
-  }
-
   private powerLabel(): string {
     if (this.stopBusy) {
       return '断开中';
@@ -297,7 +313,7 @@ export struct HomeTab {
     if (this.canStop && !this.canStart) {
       return '停止';
     }
-    return this.isRetry() ? '重试' : '连接';
+    return '连接';
   }
 
   private isPowerBusy(): boolean {
@@ -325,7 +341,7 @@ export struct HomeTab {
     if (this.isPowerBusy() || (this.canStop && !this.canStart)) {
       return ThemeColors.tileSelectedBg;
     }
-    return this.isRetry() ? ThemeColors.alertAmberBg : ThemeColors.bgSub;
+    return ThemeColors.bgSub;
   }
 
   private powerIconColor(): Resource {
@@ -334,9 +350,6 @@ export struct HomeTab {
     }
     if (this.canStop && !this.canStart) {
       return ThemeColors.accentText;
-    }
-    if (this.isRetry()) {
-      return ThemeColors.statusWarn;
     }
     return (this.canStart && this.coreLinked) ? ThemeColors.textPrimary : ThemeColors.textMuted;
   }
@@ -370,7 +383,7 @@ export struct HomeTab {
     if (this.canStop && !this.canStart) {
       return '停止 VPN 连接';
     }
-    return this.isRetry() ? '重试连接 VPN' : '连接 VPN';
+    return '连接 VPN';
   }
 
   private handlePowerButtonClick(): void {
@@ -461,7 +474,7 @@ export struct HomeTab {
 
           Text(this.powerLabel())
             .fontSize(13)
-            .fontColor(this.isRetry() ? ThemeColors.statusWarn : ThemeColors.textSecondary)
+            .fontColor(ThemeColors.textSecondary)
         }
       }
       .backgroundColor(Color.Transparent)
@@ -515,10 +528,12 @@ export struct HomeTab {
     const messages: string[] = [];
     if (this.hasProfileMismatch()) {
       messages.push(`已选择「${this.selectedProfile?.name ?? ''}」，重连后生效`);
-    } else if (this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal) {
-      messages.push('后台连接意外结束');
+    } else if (this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal &&
+      this.userErrorText.length === 0) {
+      messages.push('原因未确认');
     }
-    if (this.userErrorText.length > 0 && this.homeErrorKind.length === 0 && !this.hasBodyError()) {
+    if (this.userErrorText.length > 0 && (this.homeErrorKind.length === 0 || this.serviceEndedAbnormal) &&
+      !this.hasBodyError()) {
       messages.push(this.userErrorText);
     }
     if (this.hasUrlWarning() && !this.hasBodyError()) {
@@ -534,10 +549,12 @@ export struct HomeTab {
         Text(this.statusNotice())
           .id(this.hasUrlWarning() ? 'home-url-warning-banner' : 'error-banner')
           .fontSize(ThemeFont.alert)
-          .fontColor(this.hasProfileMismatch() || this.hasUrlWarning() ? ThemeColors.statusWarn : ThemeColors.statusError)
+          .fontColor(this.serviceEndedAbnormal ? ThemeColors.textSecondary :
+            (this.hasProfileMismatch() || this.hasUrlWarning() ? ThemeColors.statusWarn : ThemeColors.statusError))
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
+          .constraintSize({ maxWidth: this.serviceEndedAbnormal || this.hasUrlWarning() || this.hasProfileMismatch() ?
+            'calc(100% - 86vp)' : '100%' })
           .height('100%')
           .accessibilityDescription('点击查看完整信息')
           .onClick((): void => {
@@ -556,12 +573,14 @@ export struct HomeTab {
             .fontColor(ThemeColors.accentText)
             .backgroundColor(ThemeColors.bgSub)
         } else if (this.effectiveStatus === 'service_ended' && this.serviceEndedAbnormal) {
-          Button('查看日志')
+          Button('查看日志', { type: ButtonType.Normal })
             .id('home-view-logs-btn')
-            .fontSize(ThemeFont.caption)
-            .height(40)
+            .padding({ left: 3, right: 3 })
+            .fontSize(ThemeFont.body)
+            .fontWeight(FontWeight.Regular)
+            .height(44)
             .fontColor(ThemeColors.accentText)
-            .backgroundColor(ThemeColors.bgSub)
+            .backgroundColor(Color.Transparent)
             .onClick((): void => { this.onOpenLogs(); })
         } else if (this.hasUrlWarning()) {
           Button('前往配置')
@@ -853,7 +872,7 @@ export struct HomeTab {
       }
     }
     .width('100%')
-    .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 150 : 0 })
+    .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) && this.displayProfile()?.quota !== null ? 150 : 0 })
     .justifyContent(FlexAlign.Center)
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
