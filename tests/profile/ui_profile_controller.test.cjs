@@ -474,6 +474,49 @@ async function main() {
     assert.equal(h.controller.snapshot().profileErrorText, '');
   }
 
+  // A committed selection must not reload the session through an old or superseded snapshot.
+  for (const phase of ['selectedId', 'list', 'projection', 'superseded', 'revision']) {
+    const selections = [];
+    let fault = '';
+    const h = setup({
+      onProfileSelectedByUser: meta => selections.push(meta.id),
+      onSelectedLoaded: async () => {
+        if (fault === 'projection') throw new StoreError('integrity', 'test read');
+        if (fault === 'superseded') {
+          fault = '';
+          await h.controller.refresh();
+        }
+      }
+    });
+    for (const name of ['a', 'b']) {
+      h.setPickedFile({ name, content: '{}' });
+      await h.controller.importLocal();
+    }
+    const [a, b] = h.controller.snapshot().profiles;
+    h.setVpnActive(true);
+    h.setRunningProfileId(a.id);
+    const selectedId = h.manager.selectedId.bind(h.manager);
+    const list = h.manager.list.bind(h.manager);
+    h.manager.selectedId = async () => {
+      if (fault === 'selectedId') throw new StoreError('corrupt_index', 'test read');
+      return selectedId();
+    };
+    h.manager.list = async () => {
+      if (fault === 'list') throw new StoreError('corrupt_index', 'test read');
+      const result = await list();
+      if (fault === 'revision') result.find(p => p.id === b.id).current.rev++;
+      return result;
+    };
+    fault = phase;
+    await h.controller.select(b.id);
+    assert.equal(await selectedId(), b.id);
+    assert.deepEqual(selections, [], phase);
+    fault = '';
+    await h.controller.select(b.id);
+    assert.deepEqual(selections, [b.id]);
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+  }
+
   // 5. select(id) invokes onProfileSelectedByUser after refresh()
   {
     let userPicked = '';
@@ -718,6 +761,36 @@ async function main() {
     assert.equal(replaced.lastRefreshFailedAt, 0);
     assert.equal(replaced.updatedAt, before.updatedAt);
     assert.equal(h.contentChangedMetas.length, 0);
+  }
+
+  // A failed read after a successful write cannot publish an apply event or a success message.
+  for (const action of ['single', 'all', 'replace', 'rollback']) {
+    let body = '{}';
+    const h = setup({ fetch: async () => ({ statusCode: 200, location: '', body: Buffer.from(body) }) });
+    if (action === 'replace' || action === 'rollback') {
+      h.setPickedFile({ name: 'local', content: body });
+      await h.controller.importLocal();
+    } else {
+      h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+      await waitIdle(h.controller);
+    }
+    const id = h.controller.snapshot().selectedProfileId;
+    h.setVpnActive(true);
+    h.setRunningProfileId(id);
+    body = '{"outbounds":[]}';
+    h.setPickedFile({ name: 'local', content: body });
+    if (action === 'rollback') await h.manager.replaceLocalProfile(id, body);
+    h.manager.list = async () => { throw new StoreError('corrupt_index', 'test read'); };
+    h.toasts.length = 0;
+    if (action === 'single') h.controller.refreshSingle(id);
+    if (action === 'all') h.controller.refreshAll();
+    if (action === 'replace') h.controller.replaceLocal(id);
+    if (action === 'rollback') h.controller.rollback(id);
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().profileErrorText, 'err:corrupt_index', action);
+    assert.deepEqual(h.contentChangedMetas, [], action);
+    assert.equal(h.controller.snapshot().refreshingProfileId, '');
+    assert.ok(!h.toasts.some(msg => /正在重新应用|已更新/.test(msg)), action);
   }
 
   // Refresh feedback is per row. It must not reset errors from a separate page operation.

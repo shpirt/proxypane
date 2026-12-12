@@ -51,9 +51,12 @@ export class ProfileBinding {
       },
       onSelectedLoaded: async (meta: ProfileMeta | undefined, current: () => boolean): Promise<void> => {
         if (ports.disposed()) return;
-        await this.projectSelectedProfile(meta, current);
-        if (!ports.disposed() && current()) {
-          this.controller.pruneRevisionCache(this.routing, ports.session.getRunningProfileRef());
+        try {
+          await this.projectSelectedProfile(meta, current);
+        } finally {
+          if (!ports.disposed() && current()) {
+            this.controller.pruneRevisionCache(this.routing, ports.session.getRunningProfileRef());
+          }
         }
       },
       onProfileSelectedByUser: (meta: ProfileMeta): void => {
@@ -106,11 +109,10 @@ export class ProfileBinding {
         if (ports.disposed() || !current()) return;
         caps = analyzeProfileRouting(body);
         groups = analyzeProfileGroups(body);
-      } catch (_error) {
+      } catch (error) {
         if (ports.disposed() || !current()) return;
-        ports.onShow('profile', 'Profile projection failed');
         this.clearProjection(meta.id);
-        return;
+        throw error as Error;
       }
       this.routing.set(ref, caps);
       ports.session.setSelectedProfile(meta.id, caps);

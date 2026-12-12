@@ -1,0 +1,42 @@
+// Run the actual selection, projection and reload boundary with injected store reads.
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const path = require('node:path');
+const { fake, load, output } = require('./resolve.cjs');
+const profiles = require(path.join(output, 'modules/profile-store/Index.js'));
+fake('@proxypane/profile-store', profiles);
+fake('@proxypane/profile-store/harmony/HarmonyStore', { openProfileStore: context => context.store });
+fake('./HarmonyProfileAccess', { createProfileManager: store => store.manager });
+const { ProfileBinding } = load('ProfileBinding');
+
+test('a failed body read clears offline nodes without applying the selection, then a retry uses the new ref', async () => {
+  const meta = { ...new profiles.ProfileMeta(), id: 'b', current: { rev: 2 } };
+  const events = [];
+  let readable = false;
+  const store = {
+    manager: { select: async () => meta, selectedId: async () => meta.id, list: async () => [meta] },
+    async readBody(ref) {
+      assert.equal(ref, 'b:r2');
+      if (!readable) throw new profiles.StoreError('integrity', 'fault');
+      return '{"outbounds":[{"type":"direct","tag":"direct"}]}';
+    }
+  };
+  const binding = new ProfileBinding({
+    context: { store }, disposed: () => false, onShow() {}, onProfile() {},
+    session: {
+      setSelectedProfile() {}, isSessionConnected: () => true,
+      getRunningProfileId: () => 'a', getRunningProfileRef: () => 'a:r1',
+      runReloadSelectedProfile: () => events.push('reload ' + binding.selectedRef())
+    },
+    nodes: { clearOfflineGroups: () => events.push('clear'), projectOfflineGroups: () => events.push('nodes') },
+    preferences: { nodeSelectionsFor: () => [] },
+    onOfflineRevision: ref => events.push(ref)
+  });
+  await binding.controller.select(meta.id);
+  assert.deepEqual(events, ['', 'clear']);
+  assert.ok(binding.controller.snapshot().profileErrorText);
+  readable = true;
+  await binding.controller.select(meta.id);
+  assert.deepEqual(events, ['', 'clear', 'b:r2', 'nodes', 'reload b:r2']);
+  assert.equal(binding.controller.snapshot().profileErrorText, '');
+});
