@@ -8,6 +8,7 @@ interface EntryPorts {
   refreshProcessHistory: () => void;
   resumeLogs: () => void;
   stopLogs: () => void;
+  disposeLogs: () => void;
 }
 
 // The entry page and EntryAbility can report the same transition in either order.
@@ -85,6 +86,6 @@ export class EntryLifecycle {
   dispose(): void {
     if (this.disposed) return;
     this.phase = 'disposed';
-    this.ports.stopLogs();
+    this.ports.disposeLogs();
   }
 }

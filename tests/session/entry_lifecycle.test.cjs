@@ -13,7 +13,8 @@ function fixture() {
     refreshPermission: () => calls.push('permission'),
     refreshProcessHistory: () => calls.push('history'),
     resumeLogs: () => calls.push('resume'),
-    stopLogs: () => calls.push('stop')
+    stopLogs: () => calls.push('stop'),
+    disposeLogs: () => calls.push('dispose')
   });
   return { calls, entry };
 }
@@ -82,7 +83,7 @@ test('disposal is terminal even for captured callbacks and late destination even
   entry.setRootVisible(false);
   entry.setConnectionsVisible(true);
   entry.setLogsVisible(false);
-  assert.deepEqual(calls, ['stop']);
+  assert.deepEqual(calls, ['dispose']);
   assert.equal(entry.logsActive, false);
   assert.equal(entry.disposed, true);
   assert.equal(entry.connectionView(0, false), 'hidden');

@@ -1,0 +1,40 @@
+import { ToolbarAction } from './ToolbarAction';
+import { isMediumOrLarger, standardContentMaxWidth, ThemeColors } from '../theme/ThemeTokens';
+
+@Component
+export struct UtilityHeader {
+  @Require @Prop page: string;
+  @Require @Prop widthBp: WidthBreakpoint;
+  onBack: () => void = (): void => {};
+  @BuilderParam actions: () => void;
+
+  build() {
+    Row({ space: isMediumOrLarger(this.widthBp) ? 8 : 3 }) {
+      Row() {
+        ToolbarAction({ icon: $r('sys.symbol.chevron_left') })
+      }
+      .width(44).height(44).justifyContent(FlexAlign.Center)
+      .id(this.page === 'connections' ? 'conn-back-btn' : 'logs-back-btn')
+      .focusable(true)
+      .accessibilityText('返回')
+      .onClick((): void => { this.onBack(); })
+      Text(this.page === 'connections' ? '连接' : (this.page === 'logs' ? '运行日志' : '诊断'))
+        .fontSize(isMediumOrLarger(this.widthBp) ? 23 : 19)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(ThemeColors.textPrimary)
+        .maxLines(1)
+        .minFontSize(15)
+        .layoutWeight(1)
+      if (!isMediumOrLarger(this.widthBp) && this.page !== 'process_logs') {
+        this.actions()
+      }
+    }
+    .width('100%')
+    .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+    .padding({
+      left: this.page !== 'connections' && !isMediumOrLarger(this.widthBp) ? 16 : 0,
+      right: this.page !== 'connections' && !isMediumOrLarger(this.widthBp) ? 16 : 0,
+      top: isMediumOrLarger(this.widthBp) ? 16 : 6, bottom: 12
+    })
+  }
+}
