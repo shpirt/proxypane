@@ -1,36 +1,7 @@
 import { ProfileMeta } from '@proxypane/profile-store';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
-
-function formatProfileUpdatedTime(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) {
-    return '刚刚';
-  }
-  const date = new Date(ms);
-  const now = new Date();
-  const h = date.getHours() < 10 ? `0${date.getHours()}` : `${date.getHours()}`;
-  const m = date.getMinutes() < 10 ? `0${date.getMinutes()}` : `${date.getMinutes()}`;
-  if (date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate()) {
-    return `今天 ${h}:${m}`;
-  }
-  const mon = date.getMonth() + 1;
-  const day = date.getDate();
-  return `${mon}/${day} ${h}:${m}`;
-}
-
-function formatProfileMetaLine(item: ProfileMeta): string {
-  const parts: string[] = [];
-  if (item.source === 'file') {
-    parts.push('本地文件');
-  }
-  if (item.nodeCount > 0) {
-    parts.push(`${item.nodeCount} 个节点`);
-  }
-  const timeStr = formatProfileUpdatedTime(item.updatedAt);
-  parts.push(`${timeStr}${item.source === 'file' ? '导入' : '更新'}`);
-  return parts.join(' · ');
-}
+import { formatProfileSource } from './ProfileFormat';
+import { ProfileSelectionMark } from './ProfileSelectionMark';
 
 @Component
 export struct SwitchProfileSheet {
@@ -43,42 +14,27 @@ export struct SwitchProfileSheet {
   onManageProfiles: () => void = (): void => {};
 
   build() {
-    Column({ space: 14 }) {
+    Column({ space: 23 }) {
       Column() {
         ForEach(this.profiles, (item: ProfileMeta, index: number): void => {
           if (index > 0) {
             Divider()
               .strokeWidth('1px')
               .color(ThemeColors.divider)
-              .margin({ left: 16 })
+              .margin({ left: 6 })
           }
           Row({ space: 10 }) {
-            Column({ space: 3 }) {
-              Row({ space: 6 }) {
-                Text(item.name)
-                  .fontSize(ThemeFont.rowLabel)
-                  .fontWeight(item.id === this.selectedProfileId ? FontWeight.Medium : FontWeight.Regular)
-                  .fontColor(ThemeColors.textPrimary)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
+            ProfileSelectionMark({ selected: item.id === this.selectedProfileId })
+            Column({ space: 5 }) {
+              Text(item.name)
+                .fontSize(ThemeFont.rowLabel)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeColors.textPrimary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
 
-                if (this.sessionActive && item.id === this.runningProfileId) {
-                  Text('使用中')
-                    .fontSize(ThemeFont.caption)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(ThemeColors.statusOk)
-                } else if (this.sessionActive && item.id === this.selectedProfileId &&
-                  item.id !== this.runningProfileId) {
-                  Text('待重连')
-                    .fontSize(ThemeFont.caption)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(ThemeColors.statusWarn)
-                }
-              }
-              .width('100%')
-
-              Text(formatProfileMetaLine(item))
+              Text(formatProfileSource(item))
                 .fontSize(ThemeFont.caption)
                 .fontColor(ThemeColors.textMuted)
                 .maxLines(1)
@@ -88,20 +44,20 @@ export struct SwitchProfileSheet {
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)
 
-            Row() {
-              if (item.id === this.selectedProfileId) {
-                SymbolGlyph($r('sys.symbol.checkmark'))
-                  .fontSize(18)
-                  .fontColor([ThemeColors.accentText])
-              }
+            if (this.sessionActive && item.id === this.runningProfileId) {
+              Text('使用中')
+                .fontSize(ThemeFont.caption)
+                .fontColor(ThemeColors.statusOk)
+            } else if (this.sessionActive && item.id === this.selectedProfileId) {
+              Text('待重连')
+                .fontSize(ThemeFont.caption)
+                .fontColor(ThemeColors.statusWarn)
             }
-            .width(24)
-            .justifyContent(FlexAlign.End)
           }
           .id(`switch-profile-item-${index}`)
           .width('100%')
-          .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-          .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+          .constraintSize({ minHeight: 64 })
+          .padding({ left: 6, right: 6, top: 11, bottom: 11 })
           .enabled(!this.busy)
           .onClick((): void => {
             this.onSelectProfile(item.id);
@@ -120,13 +76,13 @@ export struct SwitchProfileSheet {
         .borderRadius(ThemeRadius.pill)
         .fontSize(ThemeFont.button)
         .fontWeight(FontWeight.Medium)
-        .fontColor(ThemeColors.accentText)
-        .backgroundColor(ThemeColors.bgSub)
+        .fontColor(ThemeColors.textPrimary)
+        .backgroundColor(ThemeColors.circleBtnBg)
         .onClick((): void => {
           this.onManageProfiles();
         })
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 4, bottom: 20 })
+    .padding({ left: 18, right: 18, top: 4, bottom: 24 })
   }
 }

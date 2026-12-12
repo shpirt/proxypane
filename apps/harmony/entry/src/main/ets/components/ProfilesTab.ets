@@ -1,3 +1,4 @@
+import { ProfileSelectionMark } from './ProfileSelectionMark';
 import { FeedbackLine } from './FeedbackLine';
 import { ProfileEmptyState } from './ProfileEmptyState';
 import { ProfileMeta } from '@proxypane/profile-store';
@@ -116,21 +117,7 @@ struct ProfileListCard {
     Column() {
       Row() {
         Row({ space: 12 }) {
-          Column() {
-            Circle({ width: 10, height: 10 })
-              .fill(ThemeColors.accentText)
-              .opacity(this.isSelected ? 1 : 0)
-          }
-          .width(20)
-          .height(20)
-          .margin({ top: isMediumOrLarger(this.widthBp) ? 0 : 2 })
-          .borderRadius(ThemeRadius.pill)
-          .border({
-            width: this.isSelected ? 2 : 1.5,
-            color: this.isSelected ? ThemeColors.accentText : ThemeColors.textMuted
-          })
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
+          ProfileSelectionMark({ selected: this.isSelected })
 
           Column({ space: 4 }) {
             Row({ space: 8 }) {
