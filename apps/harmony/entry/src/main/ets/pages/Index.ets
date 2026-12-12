@@ -13,7 +13,7 @@ import {
   ConnectionStatus, ConnectionView, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, countConnections, describeUserError,
   DnsStrategy, formatAppProxySummary, formatLogLevel, emptyConnectionsState, isControlEnabled, LogEntry, LogLevel, LogPage,
   NodeGroup, visibleLogRows, visibleLogs,
-  NodeLayoutMode, NodeSortMode, NotificationPermission, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
+  NodeLayoutMode, NodeSortMode, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
   formatClockTime, ProcessEventKind, ProcessGroup, projectVpnNotification, RoutingMode, ServiceSnapshot, SessionPolicy, SessionPreferencesStore,
   StopResult, StructuredLatency, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState,
   UiAppProxyEditor, UiConnectionsController, UiConnectionsState, UiLogReader, UiLogState, UiSessionClientLike, UiSessionCoordinator, UiSessionState, unavailableCoreDescriptor, validProbeUrl,
@@ -192,8 +192,9 @@ struct Index {
   @State manualBundleError: string = '';
   @State activeRouting: ProfileRoutingCapabilities | undefined = undefined;
   @State switchingPolicy: boolean = false;
-  @State notificationPermission: NotificationPermission = 'unknown';
-  @State notificationBusy: boolean = false;
+  @State notification: VpnNotificationState = {
+    permission: 'unknown', permissionBusy: false, published: false, lastErrorCode: ''
+  };
   @State themeMode: ThemeMode = 'system';
   @State nodeLayout: NodeLayoutMode = 'grid';
   @State nodeSortMode: NodeSortMode = 'default';
@@ -634,7 +635,7 @@ struct Index {
       this.notifications = new VpnNotificationController(
         new HarmonyNotificationPort(this.context, this.self.bundleName),
         (state: VpnNotificationState): void => {
-          this.notificationPermission = state.permission;
+          this.notification = state;
         }
       );
       this.authObserver = new VpnAuthObserver((attempt: number, granted: boolean): void => {
@@ -789,7 +790,7 @@ struct Index {
       snapshot: this.snapshotView,
       routingMode: this.routingMode,
       dnsStrategy: this.dnsStrategy,
-      notificationPermission: this.notificationPermission,
+      notificationPermission: this.notification.permission,
       profileCount: this.profiles.length,
       hasSelectedProfile: this.hasSelectedProfile
     }, this.logView);
@@ -1001,32 +1002,6 @@ struct Index {
     this.showProbeUrlSheet = false;
   }
 
-  private requestNotificationEnable(): void {
-    const controller = this.notifications;
-    if (controller === undefined || this.notificationBusy) {
-      return;
-    }
-    this.notificationBusy = true;
-    controller.requestEnable().catch(() => {
-      this.show('message', 'Notification permission update failed');
-    }).finally(() => {
-      this.notificationBusy = false;
-    });
-  }
-
-  private openNotificationSettings(): void {
-    const controller = this.notifications;
-    if (controller === undefined || this.notificationBusy) {
-      return;
-    }
-    this.notificationBusy = true;
-    controller.openSettings().catch(() => {
-      this.show('message', 'Notification settings open failed');
-    }).finally(() => {
-      this.notificationBusy = false;
-    });
-  }
-
   private canStartUi(): boolean {
     return this.sessionCtrl !== undefined &&
       this.sessionCtrl.canStartUi(this.hasSelectedProfile, this.coreDescriptor.linked);
@@ -1177,13 +1152,13 @@ struct Index {
   @Builder
   private buildNotifySheet() {
     NotifySheet({
-      permission: this.notificationPermission,
-      busy: this.notificationBusy,
+      permission: this.notification.permission,
+      busy: this.notification.permissionBusy,
       onRequestEnable: (): void => {
-        this.requestNotificationEnable();
+        this.notifications?.requestEnable().catch(() => this.show('message', 'Notification permission update failed'));
       },
       onOpenSettings: (): void => {
-        this.openNotificationSettings();
+        this.notifications?.openSettings().catch(() => this.show('message', 'Notification settings open failed'));
       }
     })
   }
@@ -1890,7 +1865,7 @@ struct Index {
             appProxyReconnecting: this.appProxy.reconnecting,
             nodeProbeUrl: this.nodeProbeUrl,
             themeMode: this.themeMode,
-            notificationPermission: this.notificationPermission,
+            notificationPermission: this.notification.permission,
             versionName: this.self?.versionName ?? '',
             dnsPolicyEnabled: isControlEnabled(this.coreDescriptor, 'dnsPolicy'),
             probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),

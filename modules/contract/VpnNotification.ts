@@ -29,6 +29,7 @@ export interface NotificationPort {
 
 export interface VpnNotificationState {
   permission: NotificationPermission;
+  permissionBusy: boolean;
   published: boolean;
   lastErrorCode: string;
 }
@@ -130,12 +131,14 @@ export class VpnNotificationController {
   private disposed: boolean = false;
   private permission: NotificationPermission = 'unknown';
   private lastPublishedKey: string = '';
-  private hasReconciledCancel: boolean = false;
+  private needsCancel: boolean = true;
   private desired: VpnNotificationSpec = { active: false };
   private lastErrorCode: string = '';
   private dirty: boolean = false;
   private pendingDrain: Promise<void> | undefined = undefined;
   private permissionBusy: boolean = false;
+  private pendingRead: Promise<NotificationPermission> | undefined = undefined;
+  private permissionRevision: number = 0;
 
   constructor(port: NotificationPort, onStateChange?: (state: VpnNotificationState) => void) {
     this.port = port;
@@ -145,105 +148,59 @@ export class VpnNotificationController {
   snapshot(): VpnNotificationState {
     return {
       permission: this.permission,
+      permissionBusy: this.permissionBusy,
       published: this.lastPublishedKey.length > 0,
       lastErrorCode: this.lastErrorCode
     };
   }
 
-  sync(spec: VpnNotificationSpec): Promise<void> {
+  async sync(spec: VpnNotificationSpec): Promise<void> {
     if (this.disposed) {
-      return Promise.resolve();
+      return;
     }
     this.desired = cloneSpec(spec);
-    this.dirty = true;
-    return this.ensureDrain();
-  }
-
-  async refreshPermission(): Promise<NotificationPermission> {
-    if (this.disposed) {
-      return this.permission;
+    if (this.desired.active && this.permission === 'unknown') {
+      await this.refreshPermission();
+      return;
     }
-    await this.queryPermissionInternal();
-    this.emitState();
-    if (!this.disposed && this.permission === 'enabled' && this.desired.active) {
-      this.dirty = true;
-      await this.ensureDrain();
-    }
-    return this.permission;
+    await this.scheduleDrain();
   }
 
   async reconcileStartup(spec: VpnNotificationSpec): Promise<void> {
     if (this.disposed) {
       return;
     }
-    await this.queryPermissionInternal();
-    this.emitState();
-    await this.sync(spec);
-  }
-
-  async requestEnable(): Promise<NotificationPermission> {
-    if (this.disposed || this.permissionBusy) {
-      return this.permission;
-    }
-    this.permissionBusy = true;
-    try {
-      let enabled = false;
-      try {
-        enabled = await this.port.isEnabled();
-      } catch (_error) {
-        enabled = false;
-      }
-      if (!enabled) {
-        try {
-          enabled = await this.port.requestEnable();
-          this.permission = enabled ? 'enabled' : 'denied';
-          this.lastErrorCode = '';
-        } catch (_error) {
-          this.permission = 'unavailable';
-          this.lastErrorCode = 'notification_request_failed';
-        }
-      } else {
-        this.permission = 'enabled';
-        this.lastErrorCode = '';
-      }
-      this.emitState();
-      if (!this.disposed && this.permission === 'enabled' && this.desired.active) {
-        this.dirty = true;
-        await this.ensureDrain();
-      }
-      return this.permission;
-    } finally {
-      this.permissionBusy = false;
+    // Record the target before any await. A stop must not wait for a permission read.
+    this.desired = cloneSpec(spec);
+    if (this.desired.active) {
+      await this.refreshPermission();
+    } else {
+      await Promise.all([this.scheduleDrain(), this.refreshPermission()]);
     }
   }
 
-  async openSettings(): Promise<NotificationPermission> {
+  refreshPermission(): Promise<NotificationPermission> {
     if (this.disposed || this.permissionBusy) {
-      return this.permission;
+      return Promise.resolve(this.permission);
     }
-    this.permissionBusy = true;
-    try {
-      try {
-        const enabled = await this.port.openSettings();
-        this.permission = enabled ? 'enabled' : 'denied';
-        this.lastErrorCode = '';
-      } catch (_error) {
-        this.lastErrorCode = 'notification_settings_failed';
-      }
-      this.emitState();
-      if (!this.disposed && this.permission === 'enabled' && this.desired.active) {
-        this.dirty = true;
-        await this.ensureDrain();
-      }
-      return this.permission;
-    } finally {
-      this.permissionBusy = false;
+    if (this.pendingRead === undefined) {
+      this.pendingRead = this.readPermission(this.permissionRevision);
     }
+    return this.pendingRead;
+  }
+
+  requestEnable(): Promise<NotificationPermission> {
+    return this.changePermission(false);
+  }
+
+  openSettings(): Promise<NotificationPermission> {
+    return this.changePermission(true);
   }
 
   dispose(): void {
     this.disposed = true;
     this.dirty = false;
+    this.pendingRead = undefined;
   }
 
   private emitState(): void {
@@ -252,26 +209,95 @@ export class VpnNotificationController {
     }
   }
 
-  private async queryPermissionInternal(): Promise<void> {
-    try {
-      const enabled = await this.port.isEnabled();
-      this.permission = enabled ? 'enabled' : 'denied';
-      if (this.lastErrorCode === 'notification_query_failed') {
-        this.lastErrorCode = '';
-      }
-    } catch (_error) {
-      this.permission = 'unavailable';
-      this.lastErrorCode = 'notification_query_failed';
+  private setPermission(enabled: boolean): void {
+    this.permission = enabled ? 'enabled' : 'denied';
+    if (!enabled) {
+      // A later grant must republish unchanged content, even without a session event.
+      this.lastPublishedKey = '';
     }
   }
 
-  private ensureDrain(): Promise<void> {
-    if (this.pendingDrain !== undefined) {
-      return this.pendingDrain;
+  private async checkEnabled(): Promise<boolean | undefined> {
+    try {
+      return await this.port.isEnabled();
+    } catch (_error) {
+      return undefined;
     }
-    this.pendingDrain = this.drainLoop().finally(() => {
-      this.pendingDrain = undefined;
-    });
+  }
+
+  private async readPermission(revision: number): Promise<NotificationPermission> {
+    const enabled = await this.checkEnabled();
+    if (this.disposed || revision !== this.permissionRevision) {
+      return this.permission;
+    }
+    this.pendingRead = undefined;
+    if (enabled === undefined) {
+      this.permission = 'unavailable';
+      this.lastErrorCode = 'notification_query_failed';
+    } else {
+      this.setPermission(enabled);
+      if (this.lastErrorCode === 'notification_query_failed') {
+        this.lastErrorCode = '';
+      }
+    }
+    this.emitState();
+    await this.publishIfEnabled();
+    return this.permission;
+  }
+
+  private async changePermission(settings: boolean): Promise<NotificationPermission> {
+    if (this.disposed || this.permissionBusy) {
+      return this.permission;
+    }
+    this.permissionBusy = true;
+    this.permissionRevision++;
+    this.pendingRead = undefined;
+    this.emitState();
+    try {
+      // An explicit request may still prompt when the preliminary check failed.
+      let enabled = !settings && await this.checkEnabled() === true;
+      if (this.disposed) {
+        return this.permission;
+      }
+      if (!enabled) {
+        enabled = settings ? await this.port.openSettings() : await this.port.requestEnable();
+      }
+      if (!this.disposed) {
+        this.setPermission(enabled);
+        this.lastErrorCode = '';
+      }
+    } catch (_error) {
+      if (!this.disposed) {
+        if (!settings) {
+          this.permission = 'unavailable';
+        }
+        this.lastErrorCode = settings ? 'notification_settings_failed' : 'notification_request_failed';
+      }
+    } finally {
+      this.permissionBusy = false;
+      this.emitState();
+    }
+    await this.publishIfEnabled();
+    return this.permission;
+  }
+
+  private async publishIfEnabled(): Promise<void> {
+    if (!this.disposed && this.permission === 'enabled' && this.desired.active) {
+      await this.scheduleDrain();
+    }
+  }
+
+  private scheduleDrain(): Promise<void> {
+    this.dirty = true;
+    if (this.pendingDrain === undefined) {
+      // Install the owner before calling the port, and include changes queued as the loop exits.
+      this.pendingDrain = Promise.resolve().then(() => this.drainLoop()).finally(async (): Promise<void> => {
+        this.pendingDrain = undefined;
+        if (this.dirty && !this.disposed) {
+          await this.scheduleDrain();
+        }
+      });
+    }
     return this.pendingDrain;
   }
 
@@ -280,11 +306,11 @@ export class VpnNotificationController {
       const target = cloneSpec(this.desired);
       this.dirty = false;
       if (!target.active || target.content === undefined) {
-        if (this.lastPublishedKey.length > 0 || !this.hasReconciledCancel) {
+        if (this.needsCancel) {
           try {
             await this.port.cancel(VPN_NOTIFICATION_ID, VPN_NOTIFICATION_LABEL);
             this.lastPublishedKey = '';
-            this.hasReconciledCancel = true;
+            this.needsCancel = false;
             this.lastErrorCode = '';
           } catch (_error) {
             this.lastErrorCode = 'notification_cancel_failed';
@@ -294,23 +320,17 @@ export class VpnNotificationController {
         continue;
       }
 
-      if (this.permission === 'unknown') {
-        await this.queryPermissionInternal();
-      }
-      if (this.disposed || this.dirty) {
-        continue;
-      }
       if (this.permission !== 'enabled') {
-        this.emitState();
         continue;
       }
 
       const key = contentKey(target.content);
       if (key !== this.lastPublishedKey) {
         try {
+          const revision = this.permissionRevision;
           await this.port.publish(VPN_NOTIFICATION_ID, VPN_NOTIFICATION_LABEL, target.content);
-          this.lastPublishedKey = key;
-          this.hasReconciledCancel = true;
+          this.lastPublishedKey = revision === this.permissionRevision && this.permission === 'enabled' ? key : '';
+          this.needsCancel = true;
           this.lastErrorCode = '';
         } catch (_error) {
           this.lastErrorCode = 'notification_publish_failed';
