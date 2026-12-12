@@ -1,5 +1,4 @@
-# Pull request branch names follow docs/workflow.md#分支与提交. Branch protection is unavailable
-# for this private repository, so a FAIL here does not block merging; fix it before merging.
+# Pull request branch names and required checks are documented in docs/workflow.md#分支与提交.
 name: branch-rules
 on:
   pull_request:
