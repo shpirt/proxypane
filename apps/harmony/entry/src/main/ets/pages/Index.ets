@@ -628,6 +628,8 @@ struct Index {
       });
       this.prefs = new SessionPreferencesStore(new HarmonyPreferencesStorage(this.context), (): void => {
         if (this.pageForeground) this.showToast('设置保存失败，重启应用后可能丢失');
+      }, (): void => {
+        if (this.pageForeground) this.showToast('设置读取失败，本次更改仅在应用运行期间生效');
       });
       this.notifications = new VpnNotificationController(
         new HarmonyNotificationPort(this.context, this.self.bundleName),
