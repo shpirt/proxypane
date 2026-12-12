@@ -797,7 +797,7 @@ export class UiSessionCoordinator {
     }
     this.connectBusy = true;
     this.emit();
-    this.attachExisting().catch((error: Error): void => {
+    this.attachExisting().catch((): void => {
       if (this.disposed) {
         return;
       }

@@ -2,7 +2,7 @@ import { ToolbarAction } from '../components/ToolbarAction';
 import { common, Want } from '@kit.AbilityKit';
 import { SymbolGlyphModifier, uiObserver, window } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
-import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { vpnExtension } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -43,7 +43,6 @@ import {
   isMediumOrLarger,
   standardContentMaxWidth,
   ThemeColors,
-  ThemeFont,
   ThemeMotion
 } from '../theme/ThemeTokens';
 import { HomeTab } from '../components/HomeTab';
@@ -168,7 +167,7 @@ struct Index {
   @State connectionStatus: ConnectionStatus = 'disconnected';
   @State snapshotView: ServiceSnapshot | undefined = undefined;
   @State connectBusy: boolean = false;
-  @State launchingService: boolean = false;
+  @State displayStatus: ConnectionStatus = 'disconnected';
   @State stopBusy: boolean = false;
   @State profileBusy: boolean = false;
   @State nodeGroups: NodeGroup[] = [];
@@ -178,7 +177,6 @@ struct Index {
   @State runtimeGroupsState: 'idle' | 'loading' | 'loaded' | 'error' = 'idle';
   @State memberTypeMap: Record<string, string> = {};
   @State nodesBusy: boolean = false;
-  @State nodesProbeBusy: boolean = false;
   @State nodeProbeUrl: string = 'https://www.gstatic.com/generate_204';
   @State nodeDelayMap: Record<string, string> = {};
   @State nodeLatencyMap: Record<string, StructuredLatency> = {};
@@ -199,8 +197,7 @@ struct Index {
   @State manualSheetGen: number = 0;
   @State manualBundleDraft: string = '';
   @State manualBundleError: string = '';
-  @State selectedProfileRouting: ProfileRoutingCapabilities | undefined = undefined;
-  @State runningProfileRouting: ProfileRoutingCapabilities | undefined = undefined;
+  @State activeRouting: ProfileRoutingCapabilities | undefined = undefined;
   @State switchingPolicy: boolean = false;
   @State notificationPermission: NotificationPermission = 'unknown';
   @State notificationBusy: boolean = false;
@@ -317,12 +314,11 @@ struct Index {
     this.snapshotView = s.snapshotView;
     this.connectBusy = s.connectBusy;
     this.stopBusy = s.stopBusy;
-    this.launchingService = s.launchingService;
+    this.displayStatus = this.sessionCtrl?.effectiveStatus() ?? s.connectionStatus;
     this.switchingPolicy = s.switchingPolicy;
     this.runningProfileId = s.runningProfileId;
-    this.runningProfileRouting = s.runningProfileRouting;
+    this.activeRouting = this.sessionCtrl?.activeProfileRouting();
     this.selectedProfileId = s.selectedProfileId;
-    this.selectedProfileRouting = s.selectedProfileRouting;
     this.routingMode = s.routingMode;
     this.dnsStrategy = s.dnsStrategy;
     this.globalOutbound = s.globalOutbound;
@@ -359,7 +355,6 @@ struct Index {
     this.nodeLatencyMap = s.nodeLatencyMap;
     this.expandedGroupIds = s.expandedGroupIds;
     this.nodesBusy = s.nodesBusy;
-    this.nodesProbeBusy = s.nodesProbeBusy;
     this.probingGroupId = s.probingGroupId;
   }
 
@@ -520,7 +515,7 @@ struct Index {
       getRunningProfileRef: (): string => this.sessionCtrl?.getRunningProfileRef() ?? '',
       getOperationId: (): string => this.sessionCtrl?.getOperationId() ?? '',
       getEpoch: (): string => this.sessionCtrl?.getEpoch() ?? '',
-      getSelectedRouting: (): ProfileRoutingCapabilities | undefined => this.selectedProfileRouting,
+      getSelectedRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.getSelectedRouting(),
       getActiveRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.activeProfileRouting(),
       getSavedNodeSelections: (profileId: string): Record<string, string> =>
         this.prefs !== undefined ? this.prefs.nodeSelectionsFor(profileId) : {},
@@ -731,10 +726,6 @@ struct Index {
 
   private isVpnSessionActive(): boolean {
     return this.sessionCtrl !== undefined ? this.sessionCtrl.isVpnSessionActive() : false;
-  }
-
-  private activeProfileRouting(): ProfileRoutingCapabilities | undefined {
-    return this.sessionCtrl !== undefined ? this.sessionCtrl.activeProfileRouting() : this.selectedProfileRouting;
   }
 
   private async loadInitialState(): Promise<void> {
@@ -1461,7 +1452,7 @@ struct Index {
   @Builder
   private buildGlobalExitSheet() {
     GlobalExitSheet({
-      candidates: this.activeProfileRouting()?.globalCandidates ?? [],
+      candidates: this.activeRouting?.globalCandidates ?? [],
       selectedTag: this.globalOutbound,
       nodeDelayMap: this.nodeDelayMap,
       memberTypeMap: this.memberTypeMap,
@@ -2070,7 +2061,7 @@ struct Index {
             profiles: this.profiles,
             selectedProfile: this.selectedProfileMeta(),
             runningProfile: this.runningProfileMeta(),
-            effectiveStatus: this.effectiveStatus(),
+            effectiveStatus: this.displayStatus,
             snapshotView: this.snapshotView,
             coreLinked: this.coreDescriptor.linked,
             routingModesEnabled: isControlEnabled(this.coreDescriptor, 'routingModes'),
@@ -2088,10 +2079,10 @@ struct Index {
             txRateText: this.txRateText,
             txTotalText: this.txTotalText,
             routingMode: this.routingMode,
-            globalSupported: this.activeProfileRouting()?.globalSupported ?? true,
-            directSupported: this.activeProfileRouting()?.directSupported ?? true,
+            globalSupported: this.activeRouting?.globalSupported ?? true,
+            directSupported: this.activeRouting?.directSupported ?? true,
             globalOutbound: this.globalOutbound,
-            globalCandidatesCount: this.activeProfileRouting()?.globalCandidates.length ?? 0,
+            globalCandidatesCount: this.activeRouting?.globalCandidates.length ?? 0,
             policyGroupsCount: this.visibleNodeGroups().length,
             globalExitDelay: this.globalExitDelay(),
             canStart: this.canStartUi(),
