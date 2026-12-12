@@ -1,0 +1,118 @@
+const assert = require('node:assert/strict');
+const { fake, load } = require('./resolve.cjs');
+const { buildDiagnosticFiles, groupProcessEvents, unavailableCoreDescriptor } = require('@proxypane/contract');
+
+const context = {
+  appVersion: '1.0.0', core: unavailableCoreDescriptor('not_ready'), status: 'idle',
+  routingMode: 'rule', dnsStrategy: 'profile', notificationPermission: 'unknown',
+  profileCount: 1, hasSelectedProfile: true
+};
+const when = Date.UTC(2026, 1, 3, 5, 6, 7);
+const group = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa-1';
+const events = groupProcessEvents([
+  { attempt: group, time: when, sequence: 0, role: 'ui', kind: 'requested' },
+  { attempt: group, time: when + 1, sequence: 1, role: 'vpn', kind: 'connected' },
+  { attempt: '', time: when + 2, sequence: 2, role: 'ui', kind: 'foreground' }
+]);
+events[0].outcome = 'private-label';
+const entries = Array.from({ length: 512 }, (_, i) => ({
+  tsMs: when + i, seq: i + 10, level: i === 0 ? 'warn' : 'info',
+  text: 'https://user:p@domain.example/private/path?token=secret\npassword=hidden ' + 'a'.repeat(250) + ' 末尾'
+}));
+const files = buildDiagnosticFiles(context, { entries, missed: 9, failed: true }, events);
+assert.match(files.summary, /累计未读取日志: 9/);
+assert.match(files.summary, /内核日志: 512 条/);
+assert.match(files.summary, /进程日志: 3 条/);
+assert.match(files.summary, /读取失败/);
+assert.equal(files.kernel.trimEnd().split('\n').length, 512);
+assert.match(files.kernel, /^2026-02-03T05:06:07\.000Z #10 \[warn\]/);
+assert.match(files.kernel, /#521 \[info\].+末尾\n$/);
+assert.doesNotMatch(files.kernel, /private|user:p|secret|hidden/);
+assert.doesNotMatch(files.process, /aaaaaaaa|private-label/);
+assert.match(files.process, /\[连接 1\]\n.*\[应用\] 发起连接\n.*\[VPN\] 已确认连接\n\[应用与服务\]\n.*进入前台/);
+const empty = buildDiagnosticFiles(context, { entries: [], missed: 0, failed: false }, []);
+assert.match(empty.kernel, /暂无内核日志/);
+assert.match(empty.process, /暂无进程记录/);
+
+let fault, cleaned, copied, warnings, saves;
+const handles = new Set();
+const written = new Map();
+const dir = '/temp/unique';
+const uri = 'file://docs/selected.zip';
+fake('@kit.CoreFileKit', {
+  fileIo: {
+    OpenMode: { CREATE: 1, WRITE_ONLY: 2 },
+    async mkdtemp(prefix) {
+      assert.ok(prefix.startsWith('/temp/diagnostic-'));
+      return dir;
+    },
+    async open(path) {
+      assert.ok(path.startsWith(dir + '/') || path === uri);
+      if (fault === 'open' && path === uri) throw new Error('open');
+      handles.add(path);
+      return { fd: path };
+    },
+    async write(fd, text) {
+      written.set(fd, text);
+      return Buffer.byteLength(text) - (fault === 'short' ? 1 : 0);
+    },
+    async close(file) { assert.ok(handles.delete(file.fd)); },
+    async copyFile(path, fd) {
+      assert.equal(path, dir + '/diagnostic.zip');
+      assert.equal(fd, uri);
+      if (fault === 'copy' || fault === 'both') throw new Error('copy');
+      copied++;
+    },
+    async rmdir(path) {
+      assert.equal(path, dir);
+      assert.equal(handles.size, 0);
+      if (fault === 'both') throw new Error('cleanup');
+      cleaned++;
+    }
+  },
+  picker: {
+    DocumentSaveOptions: class {},
+    DocumentViewPicker: class {
+      async save(options) {
+        saves++;
+        assert.match(options.newFileNames[0], /^ProxyPane-.*\.zip$/);
+        if (fault === 'picker') throw new Error('picker');
+        if (fault === 'bad') return ['/private/path'];
+        return fault === 'cancel' ? [] : [uri];
+      }
+    }
+  }
+});
+fake('@kit.BasicServicesKit', {
+  zlib: {
+    async compressFiles(inputs, path) {
+      assert.equal(handles.size, 0);
+      assert.deepEqual(inputs, ['summary.txt', 'kernel.log', 'process.log'].map(x => dir + '/' + x));
+      assert.deepEqual(inputs.map(p => written.get(p)), [files.summary, files.kernel, files.process]);
+      assert.equal(path, dir + '/diagnostic.zip');
+      if (fault === 'zip') throw new Error('zip');
+    }
+  }
+});
+fake('@kit.PerformanceAnalysisKit', { hilog: { warn() { warnings++; } } });
+const { saveDiagnosticArchive } = load('DiagnosticExport');
+
+(async () => {
+  for (fault of ['short', 'zip', 'cancel', 'picker', 'bad', 'open', 'copy', 'both', 'ok']) {
+    cleaned = copied = warnings = saves = 0;
+    written.clear();
+    const saving = saveDiagnosticArchive({ tempDir: '/temp' }, files);
+    if (fault === 'ok' || fault === 'cancel') {
+      assert.equal(await saving, fault === 'ok');
+    } else {
+      const errors = { short: 'incomplete_diagnostic_write', bad: 'invalid_diagnostic_destination', both: 'copy' };
+      await assert.rejects(saving, { message: errors[fault] || fault });
+    }
+    assert.equal(copied, fault === 'ok' ? 1 : 0);
+    assert.equal(saves, ['short', 'zip'].includes(fault) ? 0 : 1);
+    assert.equal(cleaned, fault === 'both' ? 0 : 1);
+    assert.equal(warnings, fault === 'both' ? 1 : 0);
+    assert.equal(handles.size, 0);
+  }
+  console.log('PASS: diagnostic contents, archive allowlist, picker cancellation and resource cleanup');
+})().catch(error => { console.error(error); process.exitCode = 1; });

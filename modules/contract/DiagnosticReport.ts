@@ -1,14 +1,16 @@
 import { ServiceSnapshot } from './ControlProtocol';
 import { ConnectionStatus } from './ControlSessionClient';
 import { CoreDescriptor } from './CoreDescriptor';
+import { ProcessGroup, processMessage } from './ProcessHistory';
 import { DnsStrategy, RoutingMode } from './RoutingPolicy';
+import { UiLogState } from './UiLogReader';
 import { NotificationPermission } from './VpnNotification';
 
 export const MAX_DIAGNOSTIC_LOG_LINES = 40;
 export const MAX_DIAGNOSTIC_LINE_CHARS = 200;
 export const MAX_DIAGNOSTIC_REPORT_CHARS = 8192;
 
-export interface DiagnosticInput {
+export interface DiagnosticContext {
   appVersion: string;
   core: CoreDescriptor;
   status: ConnectionStatus;
@@ -18,8 +20,17 @@ export interface DiagnosticInput {
   notificationPermission: NotificationPermission;
   profileCount: number;
   hasSelectedProfile: boolean;
+}
+
+export interface DiagnosticInput extends DiagnosticContext {
   missedLogs: number;
   logs: string[];
+}
+
+export interface DiagnosticFiles {
+  summary: string;
+  kernel: string;
+  process: string;
 }
 
 const SAFE_TOKEN = /^[A-Za-z0-9._:/-]{1,64}$/;
@@ -33,7 +44,7 @@ function sanitizeToken(value: string, fallback: string): string {
   return SAFE_TOKEN.test(trimmed) ? trimmed : fallback;
 }
 
-export function sanitizeDiagnosticText(line: string): string {
+function redactLine(line: string): string {
   let clean = line.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
   clean = clean.replace(
     /([a-z][a-z0-9+.-]*:\/\/)([^\s"'<>)\]}]+)/gi,
@@ -71,13 +82,15 @@ export function sanitizeDiagnosticText(line: string): string {
     /((?:^|[^A-Za-z0-9])(?:token|password|passwd|secret|apikey|api_key|authorization|auth|uuid|key)(?:\\?["'])?\s*[:=]\s*)(?!(?:bearer|basic|digest)\s+<redacted>)(?:"[^"]*"|'[^']*'|[^\s,;\]})]+)/gi,
     '$1<redacted>'
   );
-  if (clean.length > MAX_DIAGNOSTIC_LINE_CHARS) {
-    clean = clean.slice(0, MAX_DIAGNOSTIC_LINE_CHARS) + '...';
-  }
   return clean;
 }
 
-export function buildDiagnosticReport(input: DiagnosticInput): string {
+export function sanitizeDiagnosticText(line: string): string {
+  const clean = redactLine(line);
+  return clean.length > MAX_DIAGNOSTIC_LINE_CHARS ? clean.slice(0, MAX_DIAGNOSTIC_LINE_CHARS) + '...' : clean;
+}
+
+function summaryLines(input: DiagnosticContext, missed: number): string[] {
   const core = input.core;
   const appVer = sanitizeToken(input.appVersion, 'unknown');
   const coreId = sanitizeToken(core.coreId, 'unknown');
@@ -117,9 +130,14 @@ export function buildDiagnosticReport(input: DiagnosticInput): string {
     `配置概况: count=${safeCount} selected=${input.hasSelectedProfile ? 'yes' : 'no'}`,
     `能力统计: supported=${supported} unverified=${unverified} unsupported=${unsupported}`
   ];
-  if (Number.isSafeInteger(input.missedLogs) && input.missedLogs > 0) {
-    lines.push(`累计未读取日志: ${input.missedLogs} 条（缓存已覆盖）`);
+  if (Number.isSafeInteger(missed) && missed > 0) {
+    lines.push(`累计未读取日志: ${missed} 条（缓存已覆盖）`);
   }
+  return lines;
+}
+
+export function buildDiagnosticReport(input: DiagnosticInput): string {
+  const lines = summaryLines(input, input.missedLogs);
   lines.push(`最近日志 (最多 ${MAX_DIAGNOSTIC_LOG_LINES} 条):`);
 
   const tail = input.logs.slice(-MAX_DIAGNOSTIC_LOG_LINES);
@@ -136,4 +154,35 @@ export function buildDiagnosticReport(input: DiagnosticInput): string {
     return report.slice(0, MAX_DIAGNOSTIC_REPORT_CHARS);
   }
   return report;
+}
+
+function timestamp(ms: number): string {
+  return ms > 0 && ms <= 8640000000000000 ? new Date(ms).toISOString() : '-';
+}
+
+// Use the bounded, decoded histories. Never serialize process keys, storage lines or UI labels.
+export function buildDiagnosticFiles(input: DiagnosticContext, view: UiLogState,
+  groups: ProcessGroup[]): DiagnosticFiles {
+  const summary = summaryLines(input, view.missed);
+  const kernel: string[] = [];
+  for (const entry of view.entries) {
+    kernel.push(`${timestamp(entry.tsMs)} #${entry.seq} [${entry.level}] ${redactLine(entry.text)}`);
+  }
+  const process: string[] = [];
+  let attempts = 0;
+  let events = 0;
+  for (const group of groups) {
+    process.push(group.key ? `[连接 ${++attempts}]` : '[应用与服务]');
+    for (const event of group.events) {
+      process.push(`${timestamp(event.time)} [${event.role === 'vpn' ? 'VPN' : '应用'}] ${processMessage(event.kind)}`);
+      events++;
+    }
+  }
+  summary.push(`内核日志: ${kernel.length} 条（当前缓存，未按搜索或级别筛选）`, `进程日志: ${events} 条`);
+  if (view.failed) summary.push('最近一次内核日志读取失败，仅保留已读取的记录');
+  return {
+    summary: summary.join('\n') + '\n',
+    kernel: (kernel.length ? kernel.join('\n') : '暂无内核日志') + '\n',
+    process: (process.length ? process.join('\n') : '暂无进程记录') + '\n'
+  };
 }

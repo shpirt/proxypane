@@ -41,7 +41,8 @@ export {
   VpnNotificationContent, VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from './VpnNotification';
 export {
-  buildDiagnosticReport, DiagnosticInput, MAX_DIAGNOSTIC_LINE_CHARS, MAX_DIAGNOSTIC_LOG_LINES,
+  buildDiagnosticFiles, buildDiagnosticReport, DiagnosticContext, DiagnosticFiles, DiagnosticInput,
+  MAX_DIAGNOSTIC_LINE_CHARS, MAX_DIAGNOSTIC_LOG_LINES,
   MAX_DIAGNOSTIC_REPORT_CHARS, sanitizeDiagnosticText
 } from './DiagnosticReport';
 export {
