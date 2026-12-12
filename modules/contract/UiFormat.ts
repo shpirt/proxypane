@@ -152,6 +152,9 @@ export function describeUserError(code: string): string {
   if (trimmed === 'cleanup_failed') {
     return '内核清理未确认，服务正在退出以回收资源';
   }
+  if (trimmed === 'store_keystore_error' || trimmed === 'keystore_error') {
+    return '配置加解密暂时不可用，请稍后重试';
+  }
   if (trimmed === 'store_key_unavailable' || trimmed === 'key_unavailable') {
     return '配置密钥不可用，请重新导入配置或更新订阅地址';
   }
@@ -173,14 +176,14 @@ export function describeUserError(code: string): string {
   if (trimmed === 'invalid_utf8') {
     return '配置文件或订阅响应不是有效的 UTF-8 文本';
   }
-  if (trimmed === 'invalid_config') {
+  if (trimmed === 'invalid_config' || trimmed.startsWith('core_check:')) {
     return '配置内核校验未通过，请检查节点与规则格式';
   }
-  if (trimmed.startsWith('core_check:')) {
-    return `配置内核校验未通过（${trimmed.slice('core_check:'.length)}）`;
+  if (trimmed === 'invalid:json' || trimmed === 'profile_invalid:json') {
+    return '配置内容不是有效的 JSON';
   }
-  if (trimmed === 'invalid_profile' || trimmed.startsWith('profile_')) {
-    return '配置字段不兼容或含受限项，原有效配置已保留';
+  if (trimmed === 'missing:dns.servers' || trimmed === 'profile_missing:dns.servers') {
+    return '配置缺少 DNS 服务器';
   }
   if (trimmed === 'url_unreadable') {
     return '订阅地址已无法解密，请点击「修复地址」重新输入';
@@ -258,6 +261,10 @@ export function describeUserError(code: string): string {
   if (trimmed === 'invalid_policy' || trimmed === 'invalid:policy' ||
     trimmed === 'profile_invalid:policy') {
     return '路由或 DNS 策略参数无效';
+  }
+  if (trimmed === 'invalid_profile' || trimmed.startsWith('profile_') || trimmed.startsWith('invalid:') ||
+    trimmed.startsWith('missing:') || trimmed.startsWith('unsupported:') || trimmed.startsWith('unsupported_path:')) {
+    return '配置字段不兼容或含受限项';
   }
   return '操作未能完成，请查看脱敏诊断日志';
 }

@@ -11,12 +11,12 @@ import bridge from 'libproxypane.so';
 import {
   AppProxyMode, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
   ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, countConnections, describeUserError,
-  DnsStrategy, formatAppProxySummary, formatLogLevel, emptyConnectionsState, isControlEnabled, LogEntry, LogLevel, LogPage,
-  NodeGroup, visibleLogRows, visibleLogs,
+  DEFAULT_NODE_PROBE_URL, DnsStrategy, formatAppProxySummary, formatLogLevel, emptyConnectionsState, isControlEnabled,
+  LogEntry, LogLevel, LogPage, NodeGroup, visibleLogRows, visibleLogs,
   NodeLayoutMode, NodeSortMode, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
   formatClockTime, ProcessEventKind, ProcessGroup, projectVpnNotification, RoutingMode, ServiceSnapshot, SessionPolicy, SessionPreferencesStore,
   StopResult, StructuredLatency, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState,
-  UiAppProxyEditor, UiConnectionsController, UiConnectionsState, UiLogReader, UiLogState, UiSessionClientLike, UiSessionCoordinator, UiSessionState, unavailableCoreDescriptor, validProbeUrl,
+  UiAppProxyEditor, UiConnectionsController, UiConnectionsState, UiLogReader, UiLogState, UiSessionClientLike, UiSessionCoordinator, UiSessionState, unavailableCoreDescriptor,
   VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from '@proxypane/contract';
 import {
@@ -175,7 +175,7 @@ struct Index {
   @State runtimeGroupsState: 'idle' | 'loading' | 'loaded' | 'error' = 'idle';
   @State memberTypeMap: Record<string, string> = {};
   @State nodesBusy: boolean = false;
-  @State nodeProbeUrl: string = 'https://www.gstatic.com/generate_204';
+  @State nodeProbeUrl: string = DEFAULT_NODE_PROBE_URL;
   @State nodeDelayMap: Record<string, string> = {};
   @State nodeLatencyMap: Record<string, StructuredLatency> = {};
   @State probingGroupId: string = '';
@@ -187,9 +187,6 @@ struct Index {
   @State private appProxy: AppProxyView = { mode: 'profile', bundles: [], applying: false, reconnecting: false };
   private appProxyEditor: UiAppProxyEditor | undefined = undefined;
   @State showManualBundleSheet: boolean = false;
-  @State manualSheetGen: number = 0;
-  @State manualBundleDraft: string = '';
-  @State manualBundleError: string = '';
   @State activeRouting: ProfileRoutingCapabilities | undefined = undefined;
   @State switchingPolicy: boolean = false;
   @State notification: VpnNotificationState = {
@@ -207,8 +204,6 @@ struct Index {
   @State showProbeUrlSheet: boolean = false;
   @State showThemeSheet: boolean = false;
   @State showNotifySheet: boolean = false;
-  @State probeDraftUrl: string = '';
-  @State probeSheetError: string = '';
   @State connectionView: UiConnectionsState = emptyConnectionsState();
   @StorageLink('connectionStateFilter') connectionsTab: ConnectionStateFilter = 'active';
   @State connectionsSortMode: ConnectionSortMode = 'date';
@@ -479,8 +474,9 @@ struct Index {
         }
       },
       onNodesClear: (): void => { this.nodesCtrl?.clearRuntime(); },
-      onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string): void => {
-        this.nodesCtrl?.replaySavedSelections(opId, profileId, profileRef, epoch).catch(() => {});
+      onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string,
+        policySelector: string): void => {
+        this.nodesCtrl?.replaySavedSelections(opId, profileId, profileRef, epoch, policySelector).catch(() => {});
       },
       onRequestGlobalExitSheet: (): void => { this.showGlobalExitSheet = true; },
       resolveProfileRouting: (_profileId: string, profileRef: string): ProfileRoutingCapabilities | undefined =>
@@ -977,19 +973,6 @@ struct Index {
     }
   }
 
-  private saveProbeUrl(rawUrl: string): void {
-    const trimmed = rawUrl.trim();
-    if (!validProbeUrl(trimmed)) {
-      this.probeSheetError = '请输入有效的 https:// 测速地址（不含凭据）';
-      return;
-    }
-    this.probeSheetError = '';
-    this.nodeProbeUrl = trimmed;
-    this.probeDraftUrl = trimmed;
-    this.prefs?.updateNodeProbeUrl(trimmed).catch(() => {});
-    this.showProbeUrlSheet = false;
-  }
-
   private canStartUi(): boolean {
     return this.sessionCtrl !== undefined &&
       this.sessionCtrl.canStartUi(this.hasSelectedProfile, this.coreDescriptor.linked);
@@ -1109,19 +1092,10 @@ struct Index {
   private buildProbeUrlSheet() {
     ProbeUrlSheet({
       currentUrl: this.nodeProbeUrl,
-      draftUrl: this.probeDraftUrl,
-      errorText: this.probeSheetError,
-      onDraftChange: (v: string): void => {
-        this.probeDraftUrl = v;
-        if (this.probeSheetError.length > 0) {
-          this.probeSheetError = '';
-        }
-      },
-      onPickPreset: (url: string): void => {
-        this.saveProbeUrl(url);
-      },
-      onSave: (): void => {
-        this.saveProbeUrl(this.probeDraftUrl);
+      onSave: (url: string): void => {
+        this.nodeProbeUrl = url;
+        this.prefs?.updateNodeProbeUrl(url).catch(() => {});
+        this.showProbeUrlSheet = false;
       }
     })
   }
@@ -1306,18 +1280,10 @@ struct Index {
   @Builder
   private buildManualBundleSheet() {
     ManualBundleSheet({
-      draftText: this.manualBundleDraft,
-      errorText: this.manualBundleError,
-      sheetGen: this.manualSheetGen,
-      onDraftChange: (v: string): void => {
-        this.manualBundleDraft = v;
-        if (this.manualBundleError.length > 0) {
-          this.manualBundleError = '';
-        }
-      },
-      onSubmit: (): void => {
-        this.manualBundleError = this.appProxyEditor?.addManual(this.manualBundleDraft) ?? '无法添加应用';
-        if (this.manualBundleError.length === 0) this.showManualBundleSheet = false;
+      onSubmit: (draft: string): string => {
+        const error = this.appProxyEditor?.addManual(draft) ?? '无法添加应用';
+        if (error.length === 0) this.showManualBundleSheet = false;
+        return error;
       }
     })
   }
@@ -1550,9 +1516,6 @@ struct Index {
             this.navPathStack.pushPath({ name: 'app_catalog' });
           },
           onOpenManualSheet: (): void => {
-            this.manualBundleDraft = '';
-            this.manualBundleError = '';
-            this.manualSheetGen += 1;
             this.showManualBundleSheet = true;
           },
           onRemoveBundle: (pkg: string): void => {
@@ -1848,10 +1811,6 @@ struct Index {
               this.openSubPage('app_proxy');
             },
             onOpenProbeUrlSheet: (): void => {
-              const isPreset = this.nodeProbeUrl === 'https://www.gstatic.com/generate_204' ||
-                this.nodeProbeUrl === 'https://cp.cloudflare.com/generate_204';
-              this.probeDraftUrl = isPreset ? '' : this.nodeProbeUrl;
-              this.probeSheetError = '';
               this.showProbeUrlSheet = true;
             },
             onOpenConnections: (): void => {
@@ -1956,10 +1915,7 @@ struct Index {
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
-          backgroundColor: ThemeColors.bgCanvas,
-          onDisappear: (): void => {
-            this.probeSheetError = '';
-          }
+          backgroundColor: ThemeColors.bgCanvas
         })
 
       Column()
@@ -1995,12 +1951,7 @@ struct Index {
           detents: [SheetSize.FIT_CONTENT],
           dragBar: true,
           showClose: true,
-          backgroundColor: ThemeColors.bgCanvas,
-          onDisappear: (): void => {
-            this.manualSheetGen += 1;
-            this.manualBundleDraft = '';
-            this.manualBundleError = '';
-          }
+          backgroundColor: ThemeColors.bgCanvas
         })
 
       Column()

@@ -45,8 +45,8 @@ export class SecretBox {
     const keyId = await this.keys.ensureKey();
     const aad = this.text.encode(secretAad(kind, id, revision));
     const dataKey = this.aead.random(KEY_LENGTH);
-    const nonce = this.aead.random(NONCE_LENGTH);
     try {
+      const nonce = this.aead.random(NONCE_LENGTH);
       const sealed = await this.aead.seal(dataKey, nonce, aad, plaintext);
       const header = new Header();
       header.kind = kind;

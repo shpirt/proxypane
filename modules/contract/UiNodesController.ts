@@ -292,7 +292,8 @@ export class UiNodesController {
       this.ports.getRunningProfileRef() === profileRef;
   }
 
-  async replaySavedSelections(opId: string, profileId: string, profileRef: string, epoch: string): Promise<void> {
+  async replaySavedSelections(opId: string, profileId: string, profileRef: string, epoch: string,
+    policySelector: string): Promise<void> {
     if (opId.length === 0 ||
       profileId.length === 0 ||
       profileRef.length === 0 ||
@@ -320,7 +321,7 @@ export class UiNodesController {
       }
       for (let i = 0; i < page.groups.length; i++) {
         const group = page.groups[i];
-        if (internalGlobalTag.length > 0 && group.id === internalGlobalTag) {
+        if (group.id === policySelector || group.id === internalGlobalTag) {
           continue;
         }
         const targetNode = saved[group.id];

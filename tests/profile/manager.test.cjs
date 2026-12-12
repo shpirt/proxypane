@@ -330,6 +330,16 @@ async function main() {
     const ctx = setup(async () => ({ statusCode: 200, location: '', body: Uint8Array.from(Buffer.from(r1Body, 'utf8')) }));
     await expectActionError(ctx.manager.refreshSubscription('00000000-0000-4000-8000-000000000000'), 'not_found');
     const added = await ctx.manager.addSubscription('Sub2', subUrl, false);
+    const unwrap = ctx.keys.unwrap;
+    ctx.keys.unwrap = async () => { throw new StoreError('keystore_error', 'transient'); };
+    const failing = await expectActionError(ctx.manager.refreshSubscription(added.meta.id), 'store_error', 'transient');
+    assert.equal(failing.detailCode, 'keystore_error');
+    assert.equal((await ctx.manager.list())[0].status, 'ok');
+    assert.equal(ctx.calls.length, 1);
+    ctx.keys.unwrap = unwrap;
+    const retry = await ctx.manager.refreshSubscription(added.meta.id);
+    assert.equal(retry.meta.current.rev, 1);
+    assert.equal(ctx.calls.length, 2);
     ctx.keys.key = null;
     ctx.keys.id = '';
     await expectActionError(ctx.manager.refreshSubscription(added.meta.id), 'url_unreadable');

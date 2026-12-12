@@ -1,3 +1,4 @@
+import { DEFAULT_NODE_PROBE_URL, validProbeUrl } from '@proxypane/contract';
 import { FeedbackLine } from './FeedbackLine';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
@@ -10,7 +11,7 @@ interface ProbePreset {
 const PROBE_PRESETS: ProbePreset[] = [
   {
     label: '默认测速地址 (gstatic)',
-    url: 'https://www.gstatic.com/generate_204',
+    url: DEFAULT_NODE_PROBE_URL,
     viewId: 'probe-preset-gstatic-btn'
   },
   {
@@ -23,12 +24,10 @@ const PROBE_PRESETS: ProbePreset[] = [
 @Component
 export struct ProbeUrlSheet {
   @Prop currentUrl: string = '';
-  @Prop draftUrl: string = '';
-  @Prop errorText: string = '';
+  @State private draftUrl: string = '';
+  @State private errorText: string = '';
   @State private customExpanded: boolean = false;
-  onDraftChange: (value: string) => void = (): void => {};
-  onPickPreset: (url: string) => void = (): void => {};
-  onSave: () => void = (): void => {};
+  onSave: (url: string) => void = (): void => {};
 
   private isCustomCurrent(): boolean {
     if (this.currentUrl.length === 0) {
@@ -39,6 +38,7 @@ export struct ProbeUrlSheet {
 
   aboutToAppear(): void {
     this.customExpanded = this.isCustomCurrent();
+    this.draftUrl = this.customExpanded ? this.currentUrl : '';
   }
 
   build() {
@@ -78,8 +78,7 @@ export struct ProbeUrlSheet {
           .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
           .padding({ left: 16, right: 16, top: 10, bottom: 10 })
           .onClick((): void => {
-            this.customExpanded = false;
-            this.onPickPreset(preset.url);
+            this.onSave(preset.url);
           })
         }, (preset: ProbePreset): string => `${preset.url}:${!this.customExpanded && this.currentUrl === preset.url}`)
 
@@ -116,10 +115,6 @@ export struct ProbeUrlSheet {
         .padding({ left: 16, right: 16, top: 10, bottom: 10 })
         .onClick((): void => {
           this.customExpanded = true;
-          const isPresetDraft = PROBE_PRESETS.some((p: ProbePreset): boolean => p.url === this.draftUrl);
-          if (isPresetDraft) {
-            this.onDraftChange('');
-          }
         })
       }
       .width('100%')
@@ -138,7 +133,8 @@ export struct ProbeUrlSheet {
             .borderRadius(ThemeRadius.control)
             .padding({ left: 16, right: 16 })
             .onChange((value: string): void => {
-              this.onDraftChange(value);
+              this.draftUrl = value;
+              this.errorText = '';
             })
 
           FeedbackLine({ errorId: 'probe-sheet-error', message: this.errorText, hint: '使用不含账号和密码的 HTTPS 地址' })
@@ -153,12 +149,15 @@ export struct ProbeUrlSheet {
             .fontColor(ThemeColors.onAccent)
             .backgroundColor(ThemeColors.accentFill)
             .onClick((): void => {
-              this.onSave();
+              const url = this.draftUrl.trim();
+              if (!validProbeUrl(url)) {
+                this.errorText = '请输入有效的 https:// 测速地址（不含凭据）';
+                return;
+              }
+              this.onSave(url);
             })
         }
         .width('100%')
-      } else if (this.errorText.length > 0) {
-        FeedbackLine({ errorId: 'probe-sheet-error', message: this.errorText })
       }
     }
     .width('100%')

@@ -3,12 +3,9 @@ import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/Them
 
 @Component
 export struct ManualBundleSheet {
-  @Prop draftText: string = '';
-  @Prop errorText: string = '';
-  @Prop sheetGen: number = 0;
-
-  onDraftChange: (value: string) => void = (): void => {};
-  onSubmit: () => void = (): void => {};
+  @State private draftText: string = '';
+  @State private errorText: string = '';
+  onSubmit: (draft: string) => string = (): string => '无法添加应用';
 
   build() {
     Column({ space: 12 }) {
@@ -16,7 +13,7 @@ export struct ManualBundleSheet {
         placeholder: '输入 HarmonyOS 应用包名\n例如：\ncom.tencent.wechat\ncom.example.customapp',
         text: this.draftText
       })
-        .id(`manual-bundle-input-${this.sheetGen}`)
+        .id('manual-bundle-input')
         .width('100%')
         .height(120)
         .fontSize(ThemeFont.body)
@@ -26,7 +23,8 @@ export struct ManualBundleSheet {
         .borderRadius(ThemeRadius.card)
         .padding(12)
         .onChange((value: string): void => {
-          this.onDraftChange(value);
+          this.draftText = value;
+          this.errorText = '';
         })
 
       FeedbackLine({ errorId: 'manual-bundle-error', message: this.errorText, hint: '多个包名用换行或空格分隔' })
@@ -41,7 +39,7 @@ export struct ManualBundleSheet {
         .fontColor(ThemeColors.onAccent)
         .backgroundColor(ThemeColors.accentFill)
         .onClick((): void => {
-          this.onSubmit();
+          this.errorText = this.onSubmit(this.draftText);
         })
     }
     .width('100%')

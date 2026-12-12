@@ -5,6 +5,8 @@
 - 依据：HarmonyOS 本地官方文档（2026-10-11 核验）：`asset-store-kit-overview`、`faqs-data-prevention-11`、`js-apis-huks`、`huks-encryption-decryption-overview`、`js-apis-app-ability-contextconstant`、`faqs-local-file-manager-14`、`js-apis-data-preferences`、`app-file-backup-extension`、`app-file-clone`。可用 `devecocli docs search <末级 ID>` 定位
 - 关联：[章程](../project-charter.md) P01；[测试策略](../testing.md)“敏感数据持久化”；[架构](../architecture.md#平台回调与资源所有权)的 Extension 启动输入与 `paths`；[M2-003](../tasks/M2-003-config-storage.md)
 
+后续变更见 [ADR 0011](0011-profile-storage-transition.md)。在新写入策略落地前，本记录仍描述当前版本的存储格式。
+
 ## 问题
 
 配置正文（sing-box JSON，日后 Clash YAML）和订阅 URL 都带凭据：节点 UUID、密码、订阅 token。凭据在正文中的位置由各内核方言决定，无法可靠地把它们从正文中剥离。UI 与 VPN Extension 是同一应用的两个进程，共享 `filesDir`（[控制 IPC 证据](../evidence/2026-09-30-control-ipc.md)）。Extension 无界面，须在 UI 发起启动时读取所选配置。sing-box 还会在工作目录写入 `cache.db` 与规则集缓存（[保护覆盖证据](../evidence/2026-10-08-protect-coverage.md)）。测试策略要求：凭据与公开元数据分离，并给出删除、备份、迁移行为以及密钥不可用时的失败证据。

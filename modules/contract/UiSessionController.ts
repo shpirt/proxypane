@@ -243,7 +243,8 @@ export interface UiSessionPorts {
   onAutoLogSync: (shouldRun: boolean) => void;
   onNodesRefresh: (ifEmptyOnly: boolean) => void;
   onNodesClear: () => void;
-  onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string) => void;
+  onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string,
+    policySelector: string) => void;
   onRequestGlobalExitSheet: () => void;
   resolveProfileRouting?: (profileId: string, profileRef: string) => ProfileRoutingCapabilities | undefined;
   isProfileOperationBusy?: () => boolean;
@@ -702,11 +703,16 @@ export class UiSessionCoordinator {
       }
       if (snapshot.session.operationId.length > 0 && snapshot.session.operationId !== this.appliedNodeReplayOp) {
         this.appliedNodeReplayOp = snapshot.session.operationId;
+        // The service applied this selector before publishing Connected. A stored
+        // group choice may predate an offline change to the global outbound.
+        const policySelector = snapshot.policy?.routingMode === 'global' && snapshot.policy.globalOutbound.length > 0 ?
+          (this.runningProfileRouting?.globalSelectorTag ?? '') : '';
         this.ports.onReplaySavedNodes(
           snapshot.session.operationId,
           this.runningProfileId,
           this.runningProfileRef,
-          this.getEpoch()
+          this.getEpoch(),
+          policySelector
         );
       }
     }

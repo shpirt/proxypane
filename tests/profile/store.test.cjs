@@ -260,6 +260,24 @@ async function main() {
     await code(s.create(profile('again'), accept), 'integrity');
     assert.equal((await s.list()).length, 1);
   }
+  { // A transient URL read failure after validating a new body must retire only the candidate.
+    const { store: s, files, box, reader } = setup();
+    const meta = await s.create(profile('v1', { source: 'subscription', subscriptionUrl: URL }), accept);
+    await s.update(meta.id, 'v2', accept);
+    const before = files.paths();
+    const open = box.open.bind(box);
+    box.open = async (kind, ...args) => {
+      if (kind === 'url') throw new StoreError('keystore_error', 'temporarily unavailable');
+      return open(kind, ...args);
+    };
+    await code(s.update(meta.id, 'v3', accept), 'keystore_error');
+    assert.deepEqual(files.paths(), before, 'failed update left an uncommitted revision on disk');
+    assert.equal((await s.list())[0].status, 'ok');
+    assert.equal(await reader.readBody(`${meta.id}:r1`), 'v1');
+    assert.equal(await reader.readBody(`${meta.id}:r2`), 'v2');
+    box.open = open;
+    assert.equal((await s.update(meta.id, 'v3', accept)).current.rev, 3);
+  }
   { // Key loss also loses the URL: the profile says so, and re-entering the URL fixes it (should-fix 5)
     const { store: s, keys } = setup();
     const meta = await s.create(profile('old', { source: 'subscription', subscriptionUrl: URL }), accept);
