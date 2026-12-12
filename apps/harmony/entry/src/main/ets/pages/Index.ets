@@ -1,26 +1,15 @@
-import { common, Want } from '@kit.AbilityKit';
+import { common } from '@kit.AbilityKit';
 import { SymbolGlyphModifier, uiObserver, window } from '@kit.ArkUI';
-import { util } from '@kit.ArkTS';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { vpnExtension } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import {
-  AppProxyMode, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionStatus,
-  CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, DEFAULT_NODE_PROBE_URL, DnsStrategy,
-  formatAppProxySummary, isControlEnabled, LogPage, ProfileRoutingCapabilities, ProcessEventKind,
-  ProcessGroup, projectVpnNotification, RoutingMode, SessionPolicy, SessionPreferencesStore, ThemeMode,
-  UiNodesController, UiNodesState, UiAppProxyEditor, UiConnectionsController, UiConnectionsState,
-  UiSessionCoordinator, UiSessionState, VpnNotificationController, VpnNotificationSpec, VpnNotificationState
+  AppProxyMode, AppProxyView, ConnectionCounts, DEFAULT_NODE_PROBE_URL,
+  DnsStrategy, formatAppProxySummary, isControlEnabled, RoutingMode, SessionPreferences, ThemeMode,
+  UiNodesState, UiConnectionsState, UiSessionState, VpnNotificationState
 } from '@proxypane/contract';
-import { UiProfileController, UiProfileState } from '@proxypane/profile-store';
-import { EntryLifecycle } from '../control/EntryLifecycle';
+import { UiProfileState } from '@proxypane/profile-store';
 import { DiagnosticExporter } from '../control/DiagnosticExport';
-import { appendLifecycleLog, clearLifecycleLog, readLifecycleLog } from '../control/LifecycleLog';
-import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
-import { HarmonyPreferencesStorage } from '../control/HarmonyPreferencesStorage';
-import { VpnAuthObserver } from '../control/VpnAuthObserver';
-import { HarmonyNotificationPort } from '../notification/HarmonyNotificationPort';
 import { applyApplicationColorMode, isMediumOrLarger, ThemeColors, ThemeMotion } from '../theme/ThemeTokens';
 import { HomeTab } from '../components/HomeTab';
 import { GlobalExitSheet } from '../components/GlobalExitSheet';
@@ -30,20 +19,15 @@ import { ProfileCatalog } from '../control/ProfileCatalog';
 import { ProfileForms, ProfileSheets } from '../components/ProfileSheets';
 import { ProfilesTab } from '../components/ProfilesTab';
 import { SettingsTab } from '../components/SettingsTab';
-import { LogSession } from '../control/LogSession';
 import { LogDestination } from '../components/LogDestination';
 import { AboutPage } from '../components/AboutPage';
 import { AppProxyPage } from '../components/AppProxyPage';
 import { AppCatalogPickerPage } from '../components/AppCatalogPickerPage';
 import { ManualBundleSheet } from '../components/ManualBundleSheet';
 import { ConnectionsDestination, ConnectionsPresentation } from '../components/ConnectionsDestination';
-import {
-  createControlClient, loadCoreDescriptor, nodeCommands, sessionCommands
-} from '../control/HarmonyControlAdapters';
-import { ProfileBinding } from '../control/ProfileBinding';
+import { EntryRuntime } from '../control/EntryRuntime';
 
 const STATUS_TAG = 'PPStatus';
-const CONNECT_DEADLINE_MS = 10000;
 PersistentStorage.persistProp('connectionStateFilter', 'active');
 
 /** Mobile-first 4-tab ProxyPane UI (首页 / 节点 / 配置 / 设置) with Navigation subpages.
@@ -54,7 +38,6 @@ PersistentStorage.persistProp('connectionStateFilter', 'active');
 struct Index {
   @Env(SystemProperties.BREAK_POINT) breakpoint: uiObserver.WindowSizeLayoutBreakpointInfo;
   @Env(SystemProperties.WINDOW_AVOID_AREA) avoidArea: window.UIEnvWindowAvoidAreaInfoVP;
-  private readonly coreDescriptor: CoreDescriptor = loadCoreDescriptor();
   private readonly navPathStack: NavPathStack = new NavPathStack();
   private readonly tabsController: HdsTabsController = new HdsTabsController();
   @State currentTab: number = 0;
@@ -69,7 +52,6 @@ struct Index {
   @State private nodes: NodesPresentation = new NodesPresentation();
   @State nodeProbeUrl: string = DEFAULT_NODE_PROBE_URL;
   @State private appProxy: AppProxyView = { mode: 'profile', bundles: [], applying: false, reconnecting: false };
-  private appProxyEditor: UiAppProxyEditor | undefined = undefined;
   @State showManualBundleSheet: boolean = false;
   @State notification: VpnNotificationState = {
     permission: 'unknown', permissionBusy: false, published: false, lastErrorCode: ''
@@ -79,316 +61,108 @@ struct Index {
   @State private forms: ProfileForms = new ProfileForms();
   @State private connectionCounts: ConnectionCounts | undefined = undefined;
   @State private connections: ConnectionsPresentation = new ConnectionsPresentation();
-  private context: common.UIAbilityContext | undefined = undefined;
-  private profiles: ProfileBinding | undefined = undefined;
-  private self: SelfInfo | undefined = undefined;
-  private prefs: SessionPreferencesStore | undefined = undefined;
-  private notifications: VpnNotificationController | undefined = undefined;
-  private authObserver: VpnAuthObserver | undefined = undefined;
-  private sessionCtrl: UiSessionCoordinator | undefined = undefined;
-  private nodesCtrl: UiNodesController | undefined = undefined;
-  private get profileCtrl(): UiProfileController | undefined {
-    return this.profiles?.controller;
-  }
-
-  private readonly client: ControlSessionClient = createControlClient(
-    (): UiSessionCoordinator | undefined => this.lifecycle.disposed ? undefined : this.sessionCtrl,
-    (): void => {
-      if (!this.lifecycle.disposed) this.logs.reader.observeEpoch(this.client.currentEpoch);
-    }
-  );
-  private readonly connectionsCtrl: UiConnectionsController = new UiConnectionsController({
-    counts: (): Promise<ConnectionCounts> => this.client.connectionCounts(),
-    list: (current: () => boolean): Promise<ConnectionRecord[]> => this.client.listConnections(current),
-    change: (args: ConnectionArgs): Promise<void> => this.client.changeConnections(args),
-    publish: (state: UiConnectionsState): void => {
+  private readonly runtime: EntryRuntime = new EntryRuntime({
+    notify: (message: string): void => { this.showToast(message); },
+    currentTab: (): number => this.currentTab,
+    paused: (): boolean => this.connections.paused,
+    onConnections: (state: UiConnectionsState): void => {
       this.connections.view = state;
       const previous = this.connectionCounts;
       if (previous?.active !== state.counts?.active || previous?.closed !== state.counts?.closed) {
         this.connectionCounts = state.counts;
       }
     },
-    onChangeError: (ended: boolean): void => {
-      this.showToast(ended ? '这条连接已结束' : '操作未完成，请重试');
-    }
-  });
-  private readonly processRun: string = util.generateRandomUUID(true).toLowerCase();
-  private readonly logs: LogSession = new LogSession({
-    activeEpoch: (): string => this.lifecycle.logsActive &&
-      this.client.connected && this.isSessionConnected() ? this.client.currentEpoch : '',
-    pull: (cursor: number, limit: number): Promise<LogPage> => this.client.pullLogs(cursor, limit),
-    foreground: (): boolean => this.lifecycle.foreground,
-    readHistory: (): ProcessGroup[] => readLifecycleLog(this.context?.filesDir),
-    clearHistory: (): void => { clearLifecycleLog(this.context?.filesDir); }
-  });
-  private readonly lifecycle: EntryLifecycle = new EntryLifecycle({
-    syncConnections: (): void => { this.syncConnections(); },
-    resumeSession: (): void => { this.sessionCtrl?.syncOnForeground(); },
-    pauseSession: (): void => { this.sessionCtrl?.pauseForegroundSync(); },
-    refreshPermission: (): void => {
-      this.notifications?.refreshPermission().catch(() => this.show('message', 'Notification query failed'));
+    onSession: (state: UiSessionState): void => { this.syncSessionState(state); },
+    onProfile: (state: UiProfileState): void => { this.syncProfileState(state); },
+    onNodes: (state: UiNodesState): void => { this.nodes.update(state); },
+    onOfflineRevision: (ref: string): void => { this.nodes.offlineRef = ref; },
+    onEdit: (id: string): void => { this.forms.open('edit', id); },
+    onRequestExit: (): void => { this.showGlobalExitSheet = true; },
+    confirmDelete: (targetName: string, active: boolean, onConfirm: () => void): void => {
+      this.getUIContext().showAlertDialog({
+        title: `删除「${targetName}」？`,
+        message: active ?
+          '删除配置将先断开当前 VPN 连接，且不可撤销。' :
+          '删除后该配置及历史备份将从本机移除，且不可撤销。',
+        primaryButton: { value: '取消', action: (): void => {} },
+        secondaryButton: {
+          value: active ? '断开并删除' : '删除',
+          fontColor: ThemeColors.statusError,
+          action: (): void => { if (!this.runtime.lifecycle.disposed) onConfirm(); }
+        }
+      });
     },
-    refreshProcessHistory: (): void => { this.logs.refreshHistory(); },
-    resumeLogs: (): void => { this.logs.resume(); },
-    stopLogs: (): void => { this.logs.reader.stop(); },
-    disposeLogs: (): void => { this.logs.dispose(); }
-  });
-
-  private syncSessionState(s: UiSessionState): void {
-    if (this.lifecycle.disposed || !this.sessionCtrl) return;
-    this.session.update(s, this.sessionCtrl);
-    this.traffic.update(s);
-    this.session.canStart = this.sessionCtrl.canStartUi(this.catalog.hasSelectedProfile, this.coreDescriptor.linked);
-    if (!this.appProxyEditor?.isEditing() && (s.appProxyMode !== this.appProxy.mode ||
-      s.appProxyBundles.length !== this.appProxy.bundles.length ||
-      s.appProxyBundles.some((pkg: string, i: number): boolean => pkg !== this.appProxy.bundles[i]))) {
-      this.appProxy = { mode: s.appProxyMode, bundles: s.appProxyBundles.slice(), applying: false, reconnecting: false };
-    }
-    if (!this.isSessionConnected()) {
-      this.nodes.initialSync = false;
-    }
-    this.syncConnections();
-  }
-
-  private syncProfileState(s: UiProfileState): void {
-    if (this.lifecycle.disposed) return;
-    this.catalog.update(s);
-    this.session.canStart = this.sessionCtrl?.canStartUi(s.hasSelectedProfile, this.coreDescriptor.linked) ?? false;
-    this.forms.updateErrors(s.addSheetError, s.editSheetError);
-  }
-
-  private initControllers(): void {
-    this.sessionCtrl = new UiSessionCoordinator({
-      coreDescriptor: this.coreDescriptor,
-      client: sessionCommands(this.client),
-      getEndpoint: (): string => this.endpoint(),
-      getRevision: (): string => this.self?.revision ?? '',
-      getSelectedProfileRef: (): string => this.profiles?.selectedRef() ?? '',
-      startVpnExtension: async (attempt: number): Promise<void> => {
-        const self = this.self;
-        if (self === undefined) {
-          throw new Error('self_unavailable');
-        }
-        const want: Want = { bundleName: self.bundleName, abilityName: VPN_ABILITY };
-        this.authObserver?.arm(attempt);
-        await vpnExtension.startVpnExtensionAbility(want);
-      },
-      validateProfilePolicy: async (policy: SessionPolicy): Promise<string> =>
-        this.profiles ? this.profiles.validate(policy) : 'store_error',
-      persistPolicy: async (policy: SessionPolicy): Promise<boolean> => {
-        return this.prefs !== undefined ? await this.prefs.updatePolicy(policy) : false;
-      },
-      persistNodeSelection: async (profileId: string, groupId: string, nodeId: string): Promise<boolean> => {
-        return this.prefs !== undefined ? await this.prefs.setNodeSelection(profileId, groupId, nodeId) : false;
-      },
-      generateOperationId: (): string => util.generateRandomUUID(true).toLowerCase(),
-      delay: (ms: number): Promise<void> => new Promise<void>((resolve: () => void): void => {
-        setTimeout((): void => { resolve(); }, ms);
-      }),
-      onStateChange: (state: UiSessionState): void => { this.syncSessionState(state); },
-      onShow: (kind: string, text: string): void => { this.show(kind, text); },
-      onNotificationSync: (): void => { this.syncNotification(); },
-      onNotificationReconcileStartup: (): void => {
-        this.notifications?.reconcileStartup(this.currentNotificationSpec()).catch(() => {});
-      },
-      onResetLogs: (): void => { this.resetLogs(); },
-      onProcessEvent: (attempt: number, kind: ProcessEventKind): void => {
-        const key = attempt > 0 ? this.processRun + '-' + attempt : '';
-        appendLifecycleLog(this.context?.filesDir, 'ui', kind, key);
-        this.logs.refreshHistory(kind === 'requested' || kind === 'connected' ? key : undefined);
-      },
-      onAutoLogSync: (shouldRun: boolean): void => {
-        if (shouldRun) {
-          this.logs.reader.resume(this.logs.automatic);
-        } else {
-          this.logs.reader.stop();
-        }
-      },
-      onNodesRefresh: (ifEmptyOnly: boolean): void => {
-        if (isControlEnabled(this.coreDescriptor, 'groups') && (!ifEmptyOnly || this.nodes.snapshot.nodeGroups.length === 0)) {
-          this.nodesCtrl?.runLoadGroups();
-        }
-      },
-      onNodesClear: (): void => { this.nodesCtrl?.clearRuntime(); },
-      onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string,
-        policySelector: string): void => {
-        this.nodesCtrl?.replaySavedSelections(opId, profileId, profileRef, epoch, policySelector).catch(() => {});
-      },
-      onRequestGlobalExitSheet: (): void => { this.showGlobalExitSheet = true; },
-      resolveProfileRouting: (_profileId: string, profileRef: string): ProfileRoutingCapabilities | undefined =>
-        this.profiles?.capabilities(profileRef),
-      isProfileOperationBusy: (): boolean => this.catalog.busy,
-      connectDeadlineMs: CONNECT_DEADLINE_MS,
-      reconnectSettleMs: 400,
-      stopRetryDelayMs: 150
-    });
-
-    this.nodesCtrl = new UiNodesController({
-      coreDescriptor: this.coreDescriptor,
-      client: nodeCommands(this.client),
-      isSessionConnected: (): boolean => this.isSessionConnected(),
-      getSelectedProfileId: (): string => this.catalog.selectedProfileId,
-      getRunningProfileId: (): string => this.session.runningProfileId,
-      getRunningProfileRef: (): string => this.sessionCtrl?.getRunningProfileRef() ?? '',
-      getOperationId: (): string => this.sessionCtrl?.getOperationId() ?? '',
-      getEpoch: (): string => this.sessionCtrl?.getEpoch() ?? '',
-      getSelectedRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.getSelectedRouting(),
-      getActiveRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.activeProfileRouting(),
-      getSavedNodeSelections: (profileId: string): Record<string, string> =>
-        this.prefs !== undefined ? this.prefs.nodeSelectionsFor(profileId) : {},
-      persistNodeSelection: async (profileId: string, groupId: string, nodeId: string): Promise<boolean> => {
-        return this.prefs !== undefined ? await this.prefs.setNodeSelection(profileId, groupId, nodeId) : false;
-      },
-      onGlobalOutboundSelected: (nodeId: string, online: boolean): void => {
-        this.sessionCtrl?.onGlobalOutboundSelected(nodeId, online);
-      },
-      onStateChange: (state: UiNodesState): void => { if (!this.lifecycle.disposed) this.nodes.update(state); },
-      onToast: (msg: string): void => { this.showToast(msg); },
-      onLog: (msg: string): void => { hilog.info(0x0000, STATUS_TAG, '%{public}s', msg); }
-    });
-
-    if (!this.context || !this.prefs) throw new Error('profile_dependencies_unavailable');
-    this.profiles = new ProfileBinding({
-      context: this.context, session: this.sessionCtrl, nodes: this.nodesCtrl, preferences: this.prefs,
-      disposed: (): boolean => this.lifecycle.disposed,
-      confirmDelete: (targetName: string, active: boolean, onConfirm: () => void): void => {
-        this.getUIContext().showAlertDialog({
-          title: `删除「${targetName}」？`,
-          message: active ?
-            '删除配置将先断开当前 VPN 连接，且不可撤销。' :
-            '删除后该配置及历史备份将从本机移除，且不可撤销。',
-          primaryButton: { value: '取消', action: (): void => {} },
-          secondaryButton: {
-            value: active ? '断开并删除' : '删除',
-            fontColor: ThemeColors.statusError,
-            action: onConfirm
-          }
-        });
-      },
-      onProfile: (state: UiProfileState): void => { this.syncProfileState(state); },
-      onEdit: (id: string): void => { this.forms.open('edit', id); },
-      onOfflineRevision: (ref: string): void => { this.nodes.offlineRef = ref; },
-      notify: (message: string): void => { this.showToast(message); },
-      onShow: (kind: string, text: string): void => { this.show(kind, text); }
-    });
-  }
-
-  aboutToAppear(): void {
-    try {
-      this.context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      this.context.eventHub.on('pp:foreground', this.lifecycle.onAbilityForeground);
-      this.context.eventHub.on('pp:background', this.lifecycle.hide);
-      this.self = selfInfo();
-      this.prefs = new SessionPreferencesStore(new HarmonyPreferencesStorage(this.context), (): void => {
-        if (this.lifecycle.foreground) this.showToast('设置保存失败，重启应用后可能丢失');
-      }, (): void => {
-        if (this.lifecycle.foreground) this.showToast('设置读取失败，本次更改仅在应用运行期间生效');
-      });
-      this.notifications = new VpnNotificationController(
-        new HarmonyNotificationPort(this.context, this.self.bundleName),
-        (state: VpnNotificationState): void => {
-          this.notification = state;
-        }
-      );
-      this.authObserver = new VpnAuthObserver((attempt: number, granted: boolean): void => {
-        this.sessionCtrl?.handleAuthResult(attempt, granted);
-      });
-      this.initControllers();
-    } catch (error) {
-      this.show('message', `Setup failed: ${(error as Error)?.message ?? 'unknown'}`);
-      return;
-    }
-    this.loadInitialState();
-    this.sessionCtrl?.runAttach();
-  }
-
-  onPageShow(): void {
-    this.lifecycle.show();
-  }
-
-  onPageHide(): void {
-    this.lifecycle.hide();
-  }
-
-  aboutToDisappear(): void {
-    this.lifecycle.dispose();
-    this.diagnosticExporter.dispose();
-    this.connectionsCtrl.dispose();
-    this.appProxyEditor?.dispose();
-    this.context?.eventHub.off('pp:foreground', this.lifecycle.onAbilityForeground);
-    this.context?.eventHub.off('pp:background', this.lifecycle.hide);
-    this.sessionCtrl?.dispose();
-    this.nodesCtrl?.cancelProbe();
-    this.authObserver?.dispose();
-    this.notifications?.dispose();
-    this.client.close().catch(() => {});
-  }
-
-  private show(kind: string, _text: string): void {
-    // Controller diagnostics do not belong in the kernel stream.
-    hilog.debug(0x0000, STATUS_TAG, 'Controller event %{public}s', kind);
-  }
-
-  private async loadInitialState(): Promise<void> {
-    if (this.prefs !== undefined) {
-      const loaded = await this.prefs.load();
-      if (this.lifecycle.disposed) return;
+    onNotification: (state: VpnNotificationState): void => { this.notification = state; },
+    onAppProxy: (view: AppProxyView): void => { this.appProxy = view; },
+    onPreferences: (loaded: SessionPreferences): void => {
       this.themeMode = loaded.themeMode;
       this.nodeProbeUrl = loaded.nodeProbeUrl;
       this.nodes.layout = loaded.nodeLayout;
       this.nodes.sort = loaded.nodeSortMode;
-      if (this.sessionCtrl !== undefined) {
-        this.sessionCtrl.applyLoadedPolicy(loaded.policy);
-        this.appProxyEditor = new UiAppProxyEditor(this.sessionCtrl, this.prefs,
-          (view: AppProxyView): void => { this.appProxy = view; },
-          (message: string): void => { this.showToast(message); });
-      }
     }
-    await this.profileCtrl?.refresh();
+  });
+
+  private syncSessionState(s: UiSessionState): void {
+    if (!this.runtime.sessionCtrl) return;
+    this.session.update(s, this.runtime.sessionCtrl);
+    this.traffic.update(s);
+    this.session.canStart = this.runtime.sessionCtrl.canStartUi(this.catalog.hasSelectedProfile, this.runtime.coreDescriptor.linked);
+    if (!this.runtime.appProxyEditor?.isEditing() && (s.appProxyMode !== this.appProxy.mode ||
+      s.appProxyBundles.length !== this.appProxy.bundles.length ||
+      s.appProxyBundles.some((pkg: string, i: number): boolean => pkg !== this.appProxy.bundles[i]))) {
+      this.appProxy = { mode: s.appProxyMode, bundles: s.appProxyBundles.slice(), applying: false, reconnecting: false };
+    }
+    if (!this.session.online()) {
+      this.nodes.initialSync = false;
+    }
   }
 
-  private endpoint(): string {
-    return `${this.context?.filesDir ?? ''}/${CONTROL_SOCKET}`;
+  private syncProfileState(s: UiProfileState): void {
+    this.catalog.update(s);
+    this.session.canStart = this.runtime.sessionCtrl?.canStartUi(s.hasSelectedProfile, this.runtime.coreDescriptor.linked) ?? false;
+    this.forms.updateErrors(s.addSheetError, s.editSheetError);
   }
 
-  private resetLogs(): void {
-    this.logs.reader.reset();
-    this.sessionCtrl?.resetReplayOp();
+  aboutToAppear(): void {
+    this.runtime.start(this.getUIContext().getHostContext() as common.UIAbilityContext);
+  }
+
+  onPageShow(): void {
+    this.runtime.lifecycle.show();
+  }
+
+  onPageHide(): void {
+    this.runtime.lifecycle.hide();
+  }
+
+  aboutToDisappear(): void {
+    this.runtime.dispose();
+    this.diagnosticExporter.dispose();
   }
 
   private exportDiagnostics(): void {
-    this.diagnosticExporter.run(this.context, {
-      appVersion: this.self?.versionName || 'unknown',
-      core: this.coreDescriptor,
-      status: this.effectiveStatus(),
+    this.diagnosticExporter.run(this.runtime.context, {
+      appVersion: this.runtime.self?.versionName || 'unknown',
+      core: this.runtime.coreDescriptor,
+      status: this.session.displayStatus,
       snapshot: this.session.snapshotView,
       routingMode: this.session.routingMode,
       dnsStrategy: this.session.dnsStrategy,
       notificationPermission: this.notification.permission,
       profileCount: this.catalog.profiles.length,
       hasSelectedProfile: this.catalog.hasSelectedProfile
-    }, this.logs.snapshot);
+    }, this.runtime.logs.snapshot);
   }
 
   private connectionsFeatureEnabled(): boolean {
-    return isControlEnabled(this.coreDescriptor, 'connections');
+    return isControlEnabled(this.runtime.coreDescriptor, 'connections');
   }
 
   private connectionsSettingsSummary(): string {
-    if (!this.isSessionConnected() || !this.connectionsFeatureEnabled()) {
+    if (!this.session.online() || !this.connectionsFeatureEnabled()) {
       return '';
     }
     return this.connectionCounts ? `${this.connectionCounts.active} 条活跃` : '';
-  }
-
-  private connectionSession(): string {
-    if (!this.isSessionConnected() || !this.connectionsFeatureEnabled() || !this.client.currentEpoch) return '';
-    return `${this.client.currentEpoch}/${this.sessionCtrl?.getOperationId() ?? ''}`;
-  }
-
-  private syncConnections(): void {
-    this.connectionsCtrl.sync(this.connectionSession(),
-      this.lifecycle.connectionView(this.currentTab, this.connections.paused));
   }
 
   private async copyPlainText(label: string, value: string): Promise<void> {
@@ -407,27 +181,23 @@ struct Index {
 
   private switchTab(index: number): void {
     this.currentTab = index;
-    this.syncConnections();
+    this.runtime.syncConnections();
     this.tabsController.changeIndex(index);
   }
 
   private onTabChanged(index: number): void {
     this.currentTab = index;
-    this.syncConnections();
+    this.runtime.syncConnections();
     if (index !== 1) {
-      this.nodesCtrl?.cancelProbe();
+      this.runtime.nodesCtrl?.cancelProbe();
     }
-    if (index === 1 && this.isSessionConnected() && isControlEnabled(this.coreDescriptor, 'groups')) {
-      this.nodesCtrl?.runLoadGroups();
+    if (index === 1 && this.session.online() && isControlEnabled(this.runtime.coreDescriptor, 'groups')) {
+      this.runtime.nodesCtrl?.runLoadGroups();
     }
-  }
-
-  private isSessionConnected(): boolean {
-    return this.sessionCtrl !== undefined ? this.sessionCtrl.isSessionConnected() : false;
   }
 
   private showToast(message: string): void {
-    if (this.lifecycle.disposed || message.length === 0) {
+    if (this.runtime.lifecycle.disposed || message.length === 0) {
       return;
     }
     try {
@@ -437,38 +207,11 @@ struct Index {
     }
   }
 
-  private effectiveStatus(): ConnectionStatus {
-    return this.sessionCtrl !== undefined ? this.sessionCtrl.effectiveStatus() : this.session.connectionStatus;
-  }
-
-  private currentNotificationSpec(): VpnNotificationSpec {
-    return projectVpnNotification(this.effectiveStatus(), this.session.snapshotView, this.coreDescriptor.coreId, this.session.routingMode);
-  }
-
-  private syncNotification(): void {
-    this.notifications?.sync(this.currentNotificationSpec()).catch(() => {});
-  }
-
   private openSubPage(name: string): void {
     if (name === 'app_proxy') {
-      if (this.session.busy() || !this.appProxyEditor?.begin()) return;
+      if (this.session.busy() || !this.runtime.appProxyEditor?.begin()) return;
     }
     this.navPathStack.pushPath({ name: name });
-  }
-
-  private buildPolicyWithOverrides(
-    routingMode: RoutingMode,
-    dnsStrategy: DnsStrategy,
-    globalOutbound: string
-  ): SessionPolicy {
-    const committed = this.sessionCtrl?.currentPolicy();
-    return {
-      routingMode: routingMode,
-      dnsStrategy: dnsStrategy,
-      globalOutbound: globalOutbound,
-      appProxyMode: committed?.appProxyMode ?? 'profile',
-      appProxyBundles: committed?.appProxyBundles ?? []
-    };
   }
 
   private appProxyRowSummary(): string {
@@ -478,14 +221,14 @@ struct Index {
 
   private exitAppProxyPage(): void {
     if (this.navPathStack.getAllPathName().indexOf('app_proxy') < 0) {
-      this.appProxyEditor?.exit();
+      this.runtime.appProxyEditor?.exit();
     }
   }
 
   private applyThemeMode(mode: ThemeMode): void {
     this.themeMode = mode;
-    this.prefs?.updateThemeMode(mode).catch(() => {});
-    if (this.context === undefined || !applyApplicationColorMode(this.context, mode)) {
+    this.runtime.prefs?.updateThemeMode(mode).catch(() => { this.showToast('无法保存主题设置'); });
+    if (this.runtime.context === undefined || !applyApplicationColorMode(this.runtime.context, mode)) {
       hilog.warn(0x0000, STATUS_TAG, 'Failed to apply theme mode %{public}s', mode);
       this.showToast('主题切换未能立即生效，将在下次启动时应用');
     }
@@ -540,9 +283,9 @@ struct Index {
       busy: this.session.busy(),
       onPick: (tag: string): void => {
         this.showGlobalExitSheet = false;
-        this.sessionCtrl?.applyPolicyChange(
-          this.buildPolicyWithOverrides('global', this.session.dnsStrategy, tag)
-        ).catch(() => {});
+        this.runtime.sessionCtrl?.applyPolicyChange(
+          this.runtime.buildPolicyWithOverrides('global', this.session.dnsStrategy, tag)
+        ).catch(() => { this.showToast('无法应用路由策略'); });
       }
     })
   }
@@ -551,7 +294,7 @@ struct Index {
   private buildManualBundleSheet() {
     ManualBundleSheet({
       onSubmit: (draft: string): string => {
-        const error = this.appProxyEditor?.addManual(draft) ?? '无法添加应用';
+        const error = this.runtime.appProxyEditor?.addManual(draft) ?? '无法添加应用';
         if (error.length === 0) this.showManualBundleSheet = false;
         return error;
       }
@@ -568,8 +311,8 @@ struct Index {
           bottomInset: this.scrollInset(),
           connected: this.session.online(),
           ended: this.session.connectionStatus === 'service_ended',
-          coreDescriptor: this.coreDescriptor,
-          session: this.logs,
+          coreDescriptor: this.runtime.coreDescriptor,
+          session: this.runtime.logs,
           exporting: this.exportingDiagnostics,
           notify: (message: string): void => { this.showToast(message); },
           onBack: (): void => { this.navPathStack.pop(); },
@@ -583,15 +326,15 @@ struct Index {
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.scrollInset() > 0 ? [LayoutSafeAreaEdge.BOTTOM] : [])
       .backgroundColor(ThemeColors.bgCanvas)
-      .onShown((): void => { if (name === 'logs') this.lifecycle.setLogsVisible(true); })
-      .onHidden((): void => { if (name === 'logs') this.lifecycle.setLogsVisible(false); })
+      .onShown((): void => { if (name === 'logs') this.runtime.lifecycle.setLogsVisible(true); })
+      .onHidden((): void => { if (name === 'logs') this.runtime.lifecycle.setLogsVisible(false); })
     } else if (name === 'about') {
       NavDestination() {
         AboutPage({
           widthBp: this.currentWidthBp(),
-          versionName: this.self?.versionName ?? '',
-          coreLabel: this.coreDescriptor.linked ?
-            `${this.coreDescriptor.coreId} ${this.coreDescriptor.coreVersion}` : ''
+          versionName: this.runtime.self?.versionName ?? '',
+          coreLabel: this.runtime.coreDescriptor.linked ?
+            `${this.runtime.coreDescriptor.coreId} ${this.runtime.coreDescriptor.coreVersion}` : ''
         })
       }
       .title('关于')
@@ -603,11 +346,11 @@ struct Index {
           bottomInset: this.scrollInset(),
           mode: this.appProxy.mode,
           bundles: this.appProxy.bundles,
-          isConnected: this.isSessionConnected(),
+          isConnected: this.session.online(),
           busy: this.session.busy(),
           onSelectMode: (m: AppProxyMode): void => {
             this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
-              this.appProxyEditor?.selectMode(m);
+              this.runtime.appProxyEditor?.selectMode(m);
             });
           },
           onOpenCatalog: (): void => {
@@ -617,10 +360,10 @@ struct Index {
             this.showManualBundleSheet = true;
           },
           onRemoveBundle: (pkg: string): void => {
-            this.appProxyEditor?.remove(pkg);
+            this.runtime.appProxyEditor?.remove(pkg);
           },
           onClearBundles: (): void => {
-            this.appProxyEditor?.clear();
+            this.runtime.appProxyEditor?.clear();
           }
         })
       }
@@ -635,10 +378,10 @@ struct Index {
           bottomInset: this.scrollInset(),
           selectedBundles: this.appProxy.bundles,
           onToggleBundle: (pkg: string): void => {
-            this.appProxyEditor?.toggle([pkg]);
+            this.runtime.appProxyEditor?.toggle([pkg]);
           },
           onToggleFilteredAll: (filtered: string[]): void => {
-            this.appProxyEditor?.toggle(filtered);
+            this.runtime.appProxyEditor?.toggle(filtered);
           }
         })
       }
@@ -651,9 +394,9 @@ struct Index {
           connected: this.session.online(),
           featureEnabled: this.connectionsFeatureEnabled(),
           model: this.connections,
-          controller: this.connectionsCtrl,
-          currentSession: (): string => this.connectionSession(),
-          onPauseChange: (): void => { this.syncConnections(); },
+          controller: this.runtime.connectionsCtrl,
+          currentSession: (): string => this.runtime.connectionSession(),
+          onPauseChange: (): void => { this.runtime.syncConnections(); },
           onBack: (): void => { this.navPathStack.pop(); },
           onReturnHome: (): void => {
             this.navPathStack.pop();
@@ -665,10 +408,10 @@ struct Index {
       }
       .hideTitleBar(true)
       .backgroundColor(ThemeColors.bgCanvas)
-      .onShown((): void => { this.lifecycle.setConnectionsVisible(true); })
-      .onHidden((): void => { this.lifecycle.setConnectionsVisible(false); })
+      .onShown((): void => { this.runtime.lifecycle.setConnectionsVisible(true); })
+      .onHidden((): void => { this.runtime.lifecycle.setConnectionsVisible(false); })
       .onBackPressed((): boolean => {
-        this.lifecycle.setConnectionsVisible(false);
+        this.runtime.lifecycle.setConnectionsVisible(false);
         return false;
       })
     }
@@ -684,12 +427,12 @@ struct Index {
             session: this.session,
             traffic: this.traffic,
             catalog: this.catalog,
-            core: this.coreDescriptor,
+            core: this.runtime.coreDescriptor,
             policyGroupsCount: this.nodes.visible(this.session.online(), this.session.snapshotView?.profileRef ?? '').length,
             globalExitDelay: this.globalExitDelay(),
             counts: this.connectionCounts,
             appProxy: this.appProxy,
-            controller: this.sessionCtrl,
+            controller: this.runtime.sessionCtrl,
             onOpenLogs: (): void => {
               this.openSubPage('logs');
             },
@@ -703,7 +446,7 @@ struct Index {
               this.forms.open('add');
             },
             onImportLocal: (): void => {
-              this.profileCtrl?.runImportLocal();
+              this.runtime.profileCtrl?.runImportLocal();
             },
             onOpenSwitchProfile: (): void => {
               this.forms.open('switch');
@@ -712,9 +455,9 @@ struct Index {
               this.showGlobalExitSheet = true;
             },
             onSetRoutingMode: (mode: RoutingMode): void => {
-              this.sessionCtrl?.applyPolicyChange(
-                this.buildPolicyWithOverrides(mode, this.session.dnsStrategy, this.session.globalOutbound)
-              ).catch(() => {});
+              this.runtime.sessionCtrl?.applyPolicyChange(
+                this.runtime.buildPolicyWithOverrides(mode, this.session.dnsStrategy, this.session.globalOutbound)
+              ).catch(() => { this.showToast('无法应用路由策略'); });
             },
             onOpenConnections: (): void => {
               this.openSubPage('connections');
@@ -733,16 +476,16 @@ struct Index {
             model: this.nodes,
             isConnected: this.session.online(),
             profileRef: this.session.snapshotView?.profileRef ?? '',
-            core: this.coreDescriptor,
-            controller: this.nodesCtrl,
-            prefs: this.prefs,
+            core: this.runtime.coreDescriptor,
+            controller: this.runtime.nodesCtrl,
+            prefs: this.runtime.prefs,
             probeUrl: this.nodeProbeUrl,
             onSaveError: (): void => { this.showToast('无法保存节点显示设置'); },
             onOpenAddProfile: (): void => {
               this.forms.open('add');
             },
             onImportLocal: (): void => {
-              this.profileCtrl?.runImportLocal();
+              this.runtime.profileCtrl?.runImportLocal();
             }
           })
         }
@@ -758,18 +501,18 @@ struct Index {
               this.forms.open('add');
             },
             onImportLocal: (): void => {
-              this.profileCtrl?.runImportLocal();
+              this.runtime.profileCtrl?.runImportLocal();
             },
             onRefreshAll: (): void => {
-              this.profileCtrl?.refreshAll();
+              this.runtime.profileCtrl?.refreshAll();
             },
             onSelectProfile: (id: string): void => {
               if (id !== this.catalog.selectedProfileId) {
-                this.profileCtrl?.runSelect(id);
+                this.runtime.profileCtrl?.runSelect(id);
               }
             },
             onRefreshProfile: (id: string): void => {
-              this.profileCtrl?.refreshSingle(id);
+              this.runtime.profileCtrl?.refreshSingle(id);
             },
             onMoreProfile: (id: string): void => {
               this.forms.open('more', id);
@@ -789,21 +532,21 @@ struct Index {
             nodeProbeUrl: this.nodeProbeUrl,
             themeMode: this.themeMode,
             notification: this.notification,
-            notifications: this.notifications,
+            notifications: this.runtime.notifications,
             connected: this.session.online(),
             policyBusy: this.session.busy(),
-            versionName: this.self?.versionName ?? '',
-            dnsPolicyEnabled: isControlEnabled(this.coreDescriptor, 'dnsPolicy'),
-            probeEnabled: isControlEnabled(this.coreDescriptor, 'probe'),
+            versionName: this.runtime.self?.versionName ?? '',
+            dnsPolicyEnabled: isControlEnabled(this.runtime.coreDescriptor, 'dnsPolicy'),
+            probeEnabled: isControlEnabled(this.runtime.coreDescriptor, 'probe'),
             connectionsSummary: this.connectionsSettingsSummary(),
             onDnsChange: (strategy: DnsStrategy): void => {
-              this.sessionCtrl?.applyPolicyChange(
-                this.buildPolicyWithOverrides(this.session.routingMode, strategy, this.session.globalOutbound)
+              this.runtime.sessionCtrl?.applyPolicyChange(
+                this.runtime.buildPolicyWithOverrides(this.session.routingMode, strategy, this.session.globalOutbound)
               ).catch(() => { this.showToast('无法应用 DNS 策略'); });
             },
             onProbeUrlChange: (url: string): void => {
               this.nodeProbeUrl = url;
-              this.prefs?.updateNodeProbeUrl(url).catch(() => { this.showToast('无法保存测速地址'); });
+              this.runtime.prefs?.updateNodeProbeUrl(url).catch(() => { this.showToast('无法保存测速地址'); });
             },
             onThemeChange: (mode: ThemeMode): void => { this.applyThemeMode(mode); },
             notify: (message: string): void => { this.showToast(message); },
@@ -834,7 +577,7 @@ struct Index {
       })
       .onSelected((index: number): void => {
         this.currentTab = index;
-        this.syncConnections();
+        this.runtime.syncConnections();
       })
       .onChange((index: number): void => {
         this.onTabChanged(index);
@@ -848,7 +591,7 @@ struct Index {
         catalog: this.catalog,
         runningProfileId: this.session.runningProfileId,
         sessionActive: this.session.active,
-        controller: this.profileCtrl,
+        controller: this.runtime.profileCtrl,
         onManage: (): void => { this.switchTab(2); }
       })
 
@@ -886,7 +629,7 @@ struct Index {
     .hideTitleBar(true)
     .hideToolBar(true)
     .onNavBarStateChange((visible: boolean): void => {
-      this.lifecycle.setRootVisible(visible);
+      this.runtime.lifecycle.setRootVisible(visible);
     })
     .navDestination(this.buildNavDestination)
     .width('100%')
