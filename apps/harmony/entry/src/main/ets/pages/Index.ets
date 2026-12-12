@@ -175,6 +175,8 @@ struct Index {
   @State profileBusy: boolean = false;
   @State nodeGroups: NodeGroup[] = [];
   @State offlineNodeGroups: NodeGroup[] = [];
+  @State private offlineGroupsRef: string = '';
+  @State private initialNodeSync: boolean = false;
   @State runtimeGroupsState: 'idle' | 'loading' | 'loaded' | 'error' = 'idle';
   @State memberTypeMap: Record<string, string> = {};
   @State nodesBusy: boolean = false;
@@ -336,6 +338,7 @@ struct Index {
     this.rxRateText = s.rxRateText;
     this.txRateText = s.txRateText;
     if (!this.isSessionConnected()) {
+      this.initialNodeSync = false;
       this.stopConnectionsTimer();
       this.summaryCounts = undefined;
       this.connections = [];
@@ -352,6 +355,11 @@ struct Index {
   }
 
   private syncNodesState(s: UiNodesState): void {
+    if (!s.nodesBusy || s.runtimeGroupsState !== 'loading') {
+      this.initialNodeSync = false;
+    } else if (this.runtimeGroupsState === 'idle') {
+      this.initialNodeSync = true;
+    }
     this.nodeGroups = s.nodeGroups;
     this.offlineNodeGroups = s.offlineNodeGroups;
     this.runtimeGroupsState = s.runtimeGroupsState;
@@ -362,6 +370,16 @@ struct Index {
     this.nodesBusy = s.nodesBusy;
     this.nodesProbeBusy = s.nodesProbeBusy;
     this.probingGroupId = s.probingGroupId;
+  }
+
+  private visibleNodeGroups(): NodeGroup[] {
+    // Keep the same revision on screen only until the first runtime read settles.
+    // An empty result, a failure or a retry must never revive the offline list.
+    if (this.initialNodeSync && this.offlineGroupsRef.length > 0 &&
+      this.offlineGroupsRef === this.snapshotView?.profileRef) {
+      return this.offlineNodeGroups;
+    }
+    return this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups;
   }
 
   private syncProfileState(s: UiProfileState): void {
@@ -746,14 +764,17 @@ struct Index {
         const parsedGroups = analyzeProfileGroups(body);
         const savedSel: Record<string, string> =
           this.prefs !== undefined ? this.prefs.nodeSelectionsFor(meta.id) : {};
+        this.offlineGroupsRef = ref;
         this.nodesCtrl?.projectOfflineGroups(parsedGroups, caps, savedSel);
       } catch (_readError) {
         this.sessionCtrl?.setSelectedProfile(meta.id, undefined);
+        this.offlineGroupsRef = '';
         this.nodesCtrl?.clearOfflineGroups();
       }
       return;
     }
     this.sessionCtrl?.setSelectedProfile(meta?.id ?? '', undefined);
+    this.offlineGroupsRef = '';
     this.nodesCtrl?.clearOfflineGroups();
   }
 
@@ -2162,7 +2183,7 @@ struct Index {
             directSupported: this.activeProfileRouting()?.directSupported ?? true,
             globalOutbound: this.globalOutbound,
             globalCandidatesCount: this.activeProfileRouting()?.globalCandidates.length ?? 0,
-            policyGroupsCount: (this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups).length,
+            policyGroupsCount: this.visibleNodeGroups().length,
             globalExitDelay: this.globalExitDelay(),
             canStart: this.canStartUi(),
             canCancel: this.canCancelUi(),
@@ -2224,7 +2245,7 @@ struct Index {
           NodesTab({
             widthBp: this.currentWidthBp(),
             profilesCount: this.profiles.length,
-            groups: this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups,
+            groups: this.visibleNodeGroups(),
             isConnected: this.isSessionConnected(),
             runtimeGroupsState: this.runtimeGroupsState,
             groupsEnabled: isControlEnabled(this.coreDescriptor, 'groups'),
@@ -2252,7 +2273,7 @@ struct Index {
               });
             },
             onToggleAllGroups: (): void => {
-              const currentGroups = this.isSessionConnected() ? this.nodeGroups : this.offlineNodeGroups;
+              const currentGroups = this.visibleNodeGroups();
               this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
                 this.nodesCtrl?.toggleAllGroupsExpanded(currentGroups);
               });

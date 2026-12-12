@@ -98,12 +98,16 @@ export class UiNodesController {
     this.ports.onStateChange(this.snapshot());
   }
 
-  private syncDefaultExpandedGroups(groups: NodeGroup[]): void {
+  private syncDefaultExpandedGroups(groups: NodeGroup[], previous: NodeGroup[]): void {
     if (groups.length === 0) {
       this.expandedGroupIds = [];
       return;
     }
     const validIds = new Set<string>(groups.map((g: NodeGroup): string => g.id));
+    // Preserve an explicit collapse while at least one group is still present.
+    if (this.expandedGroupIds.length === 0 && previous.some((g: NodeGroup): boolean => validIds.has(g.id))) {
+      return;
+    }
     const kept = this.expandedGroupIds.filter((id: string): boolean => validIds.has(id));
     this.expandedGroupIds = kept.length > 0 ? kept : [groups[0].id];
   }
@@ -141,10 +145,10 @@ export class UiNodesController {
       });
     }
     this.memberTypeMap = nextTypeMap;
-    this.offlineNodeGroups = visibleOffline;
     if (!this.ports.isSessionConnected()) {
-      this.syncDefaultExpandedGroups(visibleOffline);
+      this.syncDefaultExpandedGroups(visibleOffline, this.offlineNodeGroups);
     }
+    this.offlineNodeGroups = visibleOffline;
     this.emit();
   }
 
@@ -231,6 +235,7 @@ export class UiNodesController {
       return;
     }
     const gen = ++this.nodesOpGen;
+    const previousGroups = this.runtimeGroupsState === 'idle' ? this.offlineNodeGroups : this.nodeGroups;
     this.runtimeGroupsState = 'loading';
     this.emit();
     const collected: NodeGroup[] = [];
@@ -273,9 +278,9 @@ export class UiNodesController {
     });
     this.nodeDelayMap = nextMap;
     this.nodeLatencyMap = nextLatMap;
+    this.syncDefaultExpandedGroups(collected, previousGroups);
     this.nodeGroups = collected;
     this.runtimeGroupsState = 'loaded';
-    this.syncDefaultExpandedGroups(collected);
     this.emit();
     this.ports.onLog(`nodes: loaded ${collected.length} group(s)`);
   }

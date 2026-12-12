@@ -405,6 +405,39 @@ async function main() {
     assert.ok(h.toasts.some((t) => t.startsWith('测速完成：')));
   }
 
+  // The first runtime read and later refreshes must respect an explicitly collapsed list.
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    const groups = h.client.groupsPages[0].groups;
+    groups.push({ ...groups[0], id: 'Media' });
+    h.nodesCtrl.projectOfflineGroups(groups, makeRouting(), {});
+    const expanded = () => h.nodesCtrl.snapshot().expandedGroupIds;
+    assert.deepEqual(expanded(), ['Proxy']);
+    h.nodesCtrl.toggleAllGroupsExpanded(groups);
+    assert.deepEqual(expanded(), []);
+
+    await h.session.connectVpn();
+    assert.equal(h.nodesCtrl.snapshot().runtimeGroupsState, 'loaded');
+    assert.deepEqual(expanded(), []);
+    h.nodesCtrl.toggleGroupExpanded('Media');
+    await h.nodesCtrl.loadGroups();
+    assert.deepEqual(expanded(), ['Media']);
+    h.nodesCtrl.toggleGroupExpanded('Media');
+    await h.nodesCtrl.loadGroups();
+    assert.deepEqual(expanded(), []);
+
+    h.client.groupsPages[0].groups = [{ ...groups[0], id: 'Other' }];
+    await h.nodesCtrl.loadGroups();
+    assert.deepEqual(expanded(), ['Other']);
+    h.client.groupsPages[0].groups = [];
+    await h.nodesCtrl.loadGroups();
+    assert.deepEqual(expanded(), []);
+    h.client.groupsPages[0].groups = groups;
+    await h.nodesCtrl.loadGroups();
+    assert.deepEqual(expanded(), ['Proxy']);
+  }
+
   // 6. In-session reloadSelectedProfile, fallback on tunnel_plan_changed, and DNS strategy reload
   {
     const h = setupHarness();
