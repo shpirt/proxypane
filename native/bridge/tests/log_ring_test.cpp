@@ -47,6 +47,14 @@ int main()
     assert(bearerOut.find("Authorization: Bearer ***") != std::string::npos);
 
     // R1: Multi-field Digest Authorization headers, quoted params with spaces/semicolons, and container bounds.
+    assert(SanitizeLogText("password=before&remains safe=ok") == "password=*** safe=ok");
+    assert(SanitizeLogText("token=before'quoted'remains safe=ok") == "token=*** safe=ok");
+    const std::string nested = SanitizeLogText(R"({\"password\":\"before\\\" remains\",\"safe\":\"ok\"})");
+    assert(nested.find("remains") == std::string::npos);
+    assert(nested.find("safe") != std::string::npos);
+    const std::string auth = SanitizeLogText("auth: Digest username=sample, nonce=placeholder; safe=ok");
+    assert(auth.find("placeholder") == std::string::npos);
+    assert(auth.find("safe=ok") != std::string::npos);
     const std::string digestOut = SanitizeLogText(
         "Authorization: Digest username=alice, nonce=SUPERSECRET, response=SECRETRESPONSE");
     assert(digestOut.find("alice") == std::string::npos);

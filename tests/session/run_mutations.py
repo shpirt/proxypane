@@ -144,15 +144,7 @@ MUTATIONS = [
      "  );",
      '', 'ui_contract.test.cjs'),
     ('diagnostic report leaks key-value secrets', 'modules/contract/DiagnosticReport.ts',
-     "  clean = clean.replace(\n"
-     "    /((?:^|[^A-Za-z0-9])authorization\\s*[:=]\\s*(?:bearer|basic|digest)\\s+)(?:[^;\\]})]|\"(?:\\\\.|[^\"])*\"|'(?:\\\\.|[^'])*')+/gi,\n"
-     "    '$1<redacted>'\n"
-     "  );\n"
-     "  clean = clean.replace(\n"
-     "    /((?:^|[^A-Za-z0-9])(?:token|password|passwd|secret|apikey|api_key|authorization|auth|uuid|key)(?:\\\\?[\"'])?\\s*[:=]\\s*)(?!(?:bearer|basic|digest)\\s+<redacted>)(?:\"[^\"]*\"|'[^']*'|[^\\s,;\\]})]+)/gi,\n"
-     "    '$1<redacted>'\n"
-     "  );",
-     '', 'ui_contract.test.cjs'),
+     '  return redactFields(clean);', '  return clean;', 'ui_contract.test.cjs'),
 ]
 
 

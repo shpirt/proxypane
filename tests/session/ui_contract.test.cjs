@@ -512,6 +512,23 @@ async function main() {
     assert.ok(!bearer.includes('top_secret_jwt'));
     assert.equal(bearer, 'Authorization: Bearer <redacted>');
 
+    // Embedded quotes and escaped JSON may contain spaces or field separators.
+    for (const line of [
+      String.raw`{\"password\":\"before\\\" remains\",\"safe\":\"ok\"}`,
+      "password=before&remains safe=ok",
+      "token=before'quoted'remains safe=ok",
+      String.raw`{"password":"before\" remains","safe":"ok"}`,
+      String.raw`token='before\' remains' safe=ok`,
+      String.raw`{\"apiKey\":\"two remains\"} safe=ok`,
+      'auth: Bearer remains; safe=ok',
+      'Authorization: Digest username="a;b", nonce=remains; safe=ok'
+    ]) {
+      const result = contract.sanitizeDiagnosticText(line);
+      assert.doesNotMatch(result, /before|remains/);
+      assert.match(result, /safe/);
+    }
+    assert.doesNotMatch(contract.sanitizeDiagnosticText('token="unterminated remains'), /remains/);
+
     const digest = contract.sanitizeDiagnosticText('Authorization: Digest username=alice, nonce=SUPERSECRET, response=SECRETRESPONSE');
     assert.ok(!digest.includes('alice') && !digest.includes('SUPERSECRET') && !digest.includes('SECRETRESPONSE'));
     assert.equal(digest, 'Authorization: Digest <redacted>');

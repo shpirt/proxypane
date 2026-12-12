@@ -74,15 +74,57 @@ function redactLine(line: string): string {
       return `${schemePrefix}${redactedAuthority}${suffix[0]}<redacted>`;
     }
   );
-  clean = clean.replace(
-    /((?:^|[^A-Za-z0-9])authorization\s*[:=]\s*(?:bearer|basic|digest)\s+)(?:[^;\]})]|"(?:\\.|[^"])*"|'(?:\\.|[^'])*')+/gi,
-    '$1<redacted>'
-  );
-  clean = clean.replace(
-    /((?:^|[^A-Za-z0-9])(?:token|password|passwd|secret|apikey|api_key|authorization|auth|uuid|key)(?:\\?["'])?\s*[:=]\s*)(?!(?:bearer|basic|digest)\s+<redacted>)(?:"[^"]*"|'[^']*'|[^\s,;\]})]+)/gi,
-    '$1<redacted>'
-  );
-  return clean;
+  return redactFields(clean);
+}
+
+// Stop only at a matching delimiter. Truncated quoted values are sensitive to end of line.
+function quotedEnd(line: string, start: number): number {
+  const escaped = line[start] === '\\';
+  const open = escaped ? start + 1 : start;
+  const quote = line[open];
+  let slashes = 0;
+  for (let i = open + 1; i < line.length; i++) {
+    if (line[i] === '\\') {
+      slashes++;
+      continue;
+    }
+    // Double-escaped JSON has one extra slash before each quote.
+    if (line[i] === quote && (escaped ? slashes % 4 === 1 : slashes % 2 === 0)) return i + 1;
+    slashes = 0;
+  }
+  return line.length;
+}
+
+function fieldEnd(line: string, start: number, header: boolean): number {
+  let i = start;
+  while (i < line.length) {
+    const c = line[i];
+    const quoted = c === '"' || c === "'" || (c === '\\' && (line[i + 1] === '"' || line[i + 1] === "'"));
+    if (quoted && (header || i === start)) {
+      i = quotedEnd(line, i);
+      if (!header) return i;
+    } else if (';]})'.includes(c) || (!header && ' ,'.includes(c))) {
+      break;
+    } else {
+      i++;
+    }
+  }
+  return i;
+}
+
+function redactFields(line: string): string {
+  const key = /(?:^|[^A-Za-z0-9])(?:token|password|passwd|secret|apikey|api_key|authorization|auth|uuid|key)(?:\\?["'])?\s*[:=]\s*((?:bearer|basic|digest)\s+)?/gi;
+  let from = 0;
+  let result = '';
+  let match = key.exec(line);
+  while (match !== null) {
+    result += line.slice(from, key.lastIndex) + '<redacted>';
+    // Digest parameters can contain spaces, commas and quoted semicolons.
+    from = fieldEnd(line, key.lastIndex, match[1] !== undefined);
+    key.lastIndex = from;
+    match = key.exec(line);
+  }
+  return result + line.slice(from);
 }
 
 export function sanitizeDiagnosticText(line: string): string {
