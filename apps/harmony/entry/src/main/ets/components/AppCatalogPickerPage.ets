@@ -160,7 +160,7 @@ export struct AppCatalogPickerPage {
   build() {
     Column() {
       Column() {
-        Column({ space: isMediumOrLarger(this.widthBp) ? 8 : 0 }) {
+        Column() {
           ListSearchField({
             idPrefix: 'catalog',
             placeholder: isMediumOrLarger(this.widthBp) ?
@@ -194,7 +194,7 @@ export struct AppCatalogPickerPage {
           .scrollBar(BarState.Off)
           .width('100%')
           .height(isMediumOrLarger(this.widthBp) ? CATEGORY_HEIGHT : ThemeSpacing.touchMinHeight)
-          .margin({ top: isMediumOrLarger(this.widthBp) ? 0 : 4 })
+          .margin({ top: isMediumOrLarger(this.widthBp) ? 8 : 4 })
 
           Row() {
             Text(this.selectionSummary())
@@ -211,16 +211,15 @@ export struct AppCatalogPickerPage {
                 .fontWeight(FontWeight.Medium)
                 .fontColor(ThemeColors.accentText)
                 .padding({ left: 10, right: isMediumOrLarger(this.widthBp) ? 2 : 0, top: 4, bottom: 4 })
-                .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 0 : ThemeSpacing.touchMinHeight })
+                .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
                 .onClick((): void => {
                   this.onToggleFilteredAll(this.results.items.map((item: CatalogAppItem): string => item.bundleName));
                 })
             }
           }
           .width('100%')
-          .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 0 : ThemeSpacing.touchMinHeight })
-          .padding(isMediumOrLarger(this.widthBp) ? { left: 2, top: 4 } :
-            { left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal })
+          .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
+          .padding({ left: this.headerInset(), right: this.headerInset() })
           .alignItems(VerticalAlign.Center)
         }
         .width('100%')
@@ -228,7 +227,7 @@ export struct AppCatalogPickerPage {
       }
       .width('100%')
       .padding({ left: isMediumOrLarger(this.widthBp) ? 16 : 0,
-        right: isMediumOrLarger(this.widthBp) ? 16 : 0, top: 8, bottom: isMediumOrLarger(this.widthBp) ? 10 : 0 })
+        right: isMediumOrLarger(this.widthBp) ? 16 : 0, top: 8 })
       .alignItems(HorizontalAlign.Center)
 
       if (!isMediumOrLarger(this.widthBp)) {
