@@ -18,6 +18,7 @@ export interface DiagnosticInput {
   notificationPermission: NotificationPermission;
   profileCount: number;
   hasSelectedProfile: boolean;
+  missedLogs: number;
   logs: string[];
 }
 
@@ -114,9 +115,12 @@ export function buildDiagnosticReport(input: DiagnosticInput): string {
     `连接状态: status=${input.status} phase=${phase} state=${state} error=${err} reason=${reason}`,
     `策略: routing=${input.routingMode} dns=${input.dnsStrategy} notification=${input.notificationPermission}`,
     `配置概况: count=${safeCount} selected=${input.hasSelectedProfile ? 'yes' : 'no'}`,
-    `能力统计: supported=${supported} unverified=${unverified} unsupported=${unsupported}`,
-    `最近日志 (最多 ${MAX_DIAGNOSTIC_LOG_LINES} 条):`
+    `能力统计: supported=${supported} unverified=${unverified} unsupported=${unsupported}`
   ];
+  if (Number.isSafeInteger(input.missedLogs) && input.missedLogs > 0) {
+    lines.push(`累计未读取日志: ${input.missedLogs} 条（缓存已覆盖）`);
+  }
+  lines.push(`最近日志 (最多 ${MAX_DIAGNOSTIC_LOG_LINES} 条):`);
 
   const tail = input.logs.slice(-MAX_DIAGNOSTIC_LOG_LINES);
   if (tail.length === 0) {

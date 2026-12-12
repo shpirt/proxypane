@@ -12,7 +12,7 @@ import {
   AppProxyMode, buildDiagnosticReport, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
   ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, countConnections, describeUserError,
   DnsStrategy, formatAppProxySummary, formatLogLevel, isConnectionActive, isControlEnabled, LogEntry, LogLevel,
-  MAX_APP_BUNDLES, NodeGroup, visibleLogs,
+  MAX_APP_BUNDLES, NodeGroup, visibleLogRows, visibleLogs,
   NodeLayoutMode, NodeSortMode, NotificationPermission, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
   formatClockTime, ProcessEventKind, ProcessGroup, projectVpnNotification, RoutingMode, sameAppProxyPolicy, ServiceSnapshot, SessionPolicy, SessionPreferencesStore,
   StopResult, StructuredLatency, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState,
@@ -155,7 +155,7 @@ struct Index {
   @State logSearchOpen: boolean = false;
   @State logPullFailed: boolean = false;
   @State logCleared: boolean = false;
-  @State logDropped: number = 0;
+  private logDropped: number = 0;
   @State processGroups: ProcessGroup[] = [];
   @State liveProcessKey: string = '';
   @State processReadFailed: boolean = false;
@@ -829,6 +829,7 @@ struct Index {
       notificationPermission: this.notificationPermission,
       profileCount: this.profiles.length,
       hasSelectedProfile: this.hasSelectedProfile,
+      missedLogs: this.logDropped,
       logs: this.logEntries.map((entry: LogEntry): string => '#' + entry.seq + ' [' + entry.level + '] ' + entry.text)
     });
     try {
@@ -1961,7 +1962,7 @@ struct Index {
           Column() {
             LogsPage({
               widthBp: this.currentWidthBp(),
-              entries: this.filteredLogs(),
+              entries: visibleLogRows(this.logEntries, this.logFilter, this.logSearch),
               hasEntries: this.logEntries.length > 0,
               filter: this.logFilter,
               query: this.logSearch,
@@ -1972,7 +1973,6 @@ struct Index {
               serviceEnded: this.connectionStatus === 'service_ended',
               failed: this.logPullFailed,
               cleared: this.logCleared,
-              dropped: this.logDropped,
               onToggleAutoPull: (isOn: boolean): void => {
                 this.autoPullLogs = isOn;
                 if (isOn) {

@@ -1,6 +1,6 @@
 import { ToolbarAction } from './ToolbarAction';
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
-import { formatClockTime, formatLogLevel, formatLogMessage, LogEntry, LogLevel } from '@proxypane/contract';
+import { formatClockTime, formatLogLevel, formatLogMessage, LogEntry, LogLevel, LogRow } from '@proxypane/contract';
 import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius } from '../theme/ThemeTokens';
 
 type FilterLevel = LogLevel | 'all';
@@ -23,7 +23,7 @@ function levelColor(level: LogLevel): Resource {
 @Component
 export struct LogsPage {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop @Watch('updateTail') entries: LogEntry[] = [];
+  @Prop @Watch('updateTail') entries: LogRow[] = [];
   @Prop hasEntries: boolean = false;
   @Prop @Watch('revealFilter') filter: FilterLevel = 'all';
   @State private filterPage: number = 0;
@@ -36,7 +36,6 @@ export struct LogsPage {
   @Prop serviceEnded: boolean = false;
   @Prop failed: boolean = false;
   @Prop cleared: boolean = false;
-  @Prop dropped: number = 0;
   @State private following: boolean = true;
   private streamReady: boolean = false;
   private scrolling: boolean = false;
@@ -227,15 +226,36 @@ export struct LogsPage {
   }
 
   @Builder
+  private gap(count: number) {
+    Row({ space: 10 }) {
+      Divider().layoutWeight(1).color(ThemeColors.divider).strokeWidth('1px')
+      Text('中间有 ' + count + ' 条日志未能读取')
+        .fontSize(ThemeFont.caption)
+        .fontColor(ThemeColors.textMuted)
+        .textAlign(TextAlign.Center)
+        .flexShrink(1)
+      Divider().layoutWeight(1).color(ThemeColors.divider).strokeWidth('1px')
+    }
+    .id('logs-gap')
+    .width('100%')
+    .padding({ top: 6, bottom: 6 })
+  }
+
+  @Builder
   private streamContent() {
     Stack({ alignContent: Alignment.Bottom }) {
       // Keep one list and scroller alive while a filter has no matches.
       List({ scroller: this.stream, initialIndex: Math.max(0, this.entries.length - 1) }) {
-        ForEach(this.entries, (entry: LogEntry) => {
+        ForEach(this.entries, (row: LogRow) => {
           ListItem() {
-            this.line(entry)
+            Column() {
+              if (row.missedBefore > 0) {
+                this.gap(row.missedBefore)
+              }
+              this.line(row.entry)
+            }
           }
-        }, (entry: LogEntry): string => entry.seq + '-' + entry.tsMs)
+        }, (row: LogRow): string => row.entry.seq + '-' + row.entry.tsMs + '-' + row.missedBefore)
       }
       .id(this.entries.length > 0 ? 'logs-text' : 'logs-stream')
       .width('100%').height('100%')
@@ -285,10 +305,6 @@ export struct LogsPage {
         Row({ space: this.widthBp >= WidthBreakpoint.WIDTH_LG ? 16 : 12 }) {
           Column() {
             this.kernelHeader()
-            if (this.dropped > 0) {
-              Text('内核已丢弃 ' + this.dropped + ' 条较早日志')
-                .fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted).padding(6)
-            }
             this.streamContent()
           }
           .layoutWeight(this.split && isMediumOrLarger(this.widthBp) ? 61 : 1)

@@ -343,11 +343,37 @@ export function formatLogMessage(entry: LogEntry): string {
   return entry.text.slice(prefix[0].length);
 }
 
+export interface LogRow {
+  entry: LogEntry;
+  missedBefore: number;
+}
+
+function matchesLog(entry: LogEntry, level: LogLevel | 'all', term: string): boolean {
+  return (level === 'all' || entry.level === level) && (!term || entry.text.toLowerCase().includes(term));
+}
+
 export function visibleLogs(entries: LogEntry[], level: LogLevel | 'all', query: string): LogEntry[] {
   const term = query.trim().toLowerCase();
   if (level === 'all' && !term) {
     return entries;
   }
-  return entries.filter((entry: LogEntry): boolean =>
-    (level === 'all' || entry.level === level) && (!term || entry.text.toLowerCase().includes(term)));
+  return entries.filter((entry: LogEntry): boolean => matchesLog(entry, level, term));
+}
+
+export function visibleLogRows(entries: LogEntry[], level: LogLevel | 'all', query: string): LogRow[] {
+  const term = query.trim().toLowerCase();
+  const rows: LogRow[] = [];
+  let missed = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    // Only the unfiltered stream has consecutive sequence numbers. Require a visible row on both sides.
+    if (rows.length > 0) {
+      missed += Math.max(0, entry.seq - entries[i - 1].seq - 1);
+    }
+    if (matchesLog(entry, level, term)) {
+      rows.push({ entry, missedBefore: missed });
+      missed = 0;
+    }
+  }
+  return rows;
 }
