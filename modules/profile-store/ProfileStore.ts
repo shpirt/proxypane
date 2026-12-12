@@ -323,10 +323,11 @@ export class ProfileStore extends ProfileReader {
   }
 
   // A failed candidate is removed and the current revision stays (P01).
-  update(id: string, body: string, validate: Validator, summary?: ProfileSummaryPatch): Promise<ProfileMeta> {
+  update(id: string, body: string, validate: Validator, summary?: ProfileSummaryPatch,
+    expected?: ProfileMeta): Promise<ProfileMeta> {
     return this.exclusive(async (): Promise<ProfileMeta> => {
       const index = await this.load();
-      const meta = find(index, id);
+      const meta = find(index, id, expected);
       const next = Math.max(meta.nextRev, (meta.current?.rev ?? 0) + 1, (meta.previous?.rev ?? 0) + 1);
       const revision = await this.sealCandidate(id, next, body, validate);
       const dropped = meta.previous;
@@ -352,10 +353,10 @@ export class ProfileStore extends ProfileReader {
   }
 
   // Updates metadata (e.g. quota, nodeCount, updatedAt) when candidate body matches the current revision.
-  touchMetadata(id: string, summary?: ProfileSummaryPatch): Promise<ProfileMeta> {
+  touchMetadata(id: string, summary?: ProfileSummaryPatch, expected?: ProfileMeta): Promise<ProfileMeta> {
     return this.exclusive(async (): Promise<ProfileMeta> => {
       const index = await this.load();
-      const meta = find(index, id);
+      const meta = find(index, id, expected);
       meta.status = meta.source === 'subscription' && !(await this.urlReadable(id, meta.urlRev)) ? 'url_unreadable' : 'ok';
       meta.updatedAt = this.clock();
       meta.lastRefreshErrorCode = '';
@@ -412,10 +413,10 @@ export class ProfileStore extends ProfileReader {
     });
   }
 
-  recordRefreshFailure(id: string, errorCode: string): Promise<ProfileMeta> {
+  recordRefreshFailure(id: string, errorCode: string, expected?: ProfileMeta): Promise<ProfileMeta> {
     return this.exclusive(async (): Promise<ProfileMeta> => {
       const index = await this.load();
-      const meta = find(index, id);
+      const meta = find(index, id, expected);
       const safeCode = errorCode.trim().replace(/[^a-z0-9_:.-]/gi, '_').slice(0, 64) || 'refresh_failed';
       meta.lastRefreshErrorCode = safeCode;
       meta.lastRefreshFailedAt = this.clock();
@@ -533,9 +534,9 @@ export class ProfileStore extends ProfileReader {
     });
   }
 
-  readSubscriptionUrl(id: string): Promise<string> {
+  readSubscriptionUrl(id: string, expected?: ProfileMeta): Promise<string> {
     return this.exclusive(async (): Promise<string> => {
-      const meta = find(await this.load(), id);
+      const meta = find(await this.load(), id, expected);
       if (meta.source !== 'subscription') {
         throw new StoreError('invalid_argument', 'profile has no subscription URL');
       }
@@ -552,10 +553,10 @@ export class ProfileStore extends ProfileReader {
     });
   }
 
-  markUrlUnreadable(id: string): Promise<void> {
+  markUrlUnreadable(id: string, expected?: ProfileMeta): Promise<void> {
     return this.exclusive(async (): Promise<void> => {
       const index = await this.load();
-      const meta = find(index, id);
+      const meta = find(index, id, expected);
       if (meta.source === 'subscription') {
         meta.status = 'url_unreadable';
         await this.save(index);
@@ -681,8 +682,17 @@ export class ProfileStore extends ProfileReader {
   }
 }
 
-function find(index: StoreIndex, id: string): ProfileMeta {
+// A rename is harmless. A URL edit, replacement or rollback invalidates an outstanding download.
+export function sameProfileRevision(a: ProfileMeta, b: ProfileMeta): boolean {
+  return a.id === b.id && a.source === b.source && a.urlRev === b.urlRev &&
+    a.current?.rev === b.current?.rev && a.nextRev === b.nextRev;
+}
+
+function find(index: StoreIndex, id: string, expected?: ProfileMeta): ProfileMeta {
   const meta = index.profiles.find((profile: ProfileMeta) => profile.id === id);
+  if (expected !== undefined && (meta === undefined || !sameProfileRevision(meta, expected))) {
+    throw new StoreError('stale_refresh', 'profile changed during refresh');
+  }
   if (meta === undefined) {
     throw new StoreError('not_found', 'profile does not exist');
   }

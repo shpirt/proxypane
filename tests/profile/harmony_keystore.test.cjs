@@ -14,10 +14,10 @@ const cryptoFramework = { CryptoMode: {} };
 fake('@kit.UniversalKeystoreKit', { huks });
 fake('@kit.CryptoArchitectureKit', { cryptoFramework });
 fake('@kit.PerformanceAnalysisKit', { hilog: { warn: (...values) => warnings.push(values) } });
-fake('@kit.ArkTS', { util: {} });
+fake('@kit.ArkTS', { util: { TextEncoder, TextDecoder: { create: () => new TextDecoder() } } });
 fake('@kit.CoreFileKit', { fileIo: {} });
-fake('@kit.AbilityKit', {});
-const { HuksKeyWrapper, FrameworkAead } = require(path.join(path.dirname(process.argv[2]), 'harmony/HarmonyStore.js'));
+fake('@kit.AbilityKit', { contextConstant: { AreaMode: { EL2: 2 } } });
+const { HuksKeyWrapper, FrameworkAead, openProfileStore } = require(path.join(path.dirname(process.argv[2]), 'harmony/HarmonyStore.js'));
 const providerError = code => Object.assign(new Error('private provider detail'), { code });
 function storeError(expected) {
   return error => {
@@ -27,6 +27,14 @@ function storeError(expected) {
     return true;
   };
 }
+
+test('recreated UI entries share one serialized writer only within their own EL2 store', () => {
+  const context = { area: 2, filesDir: '/sandbox/a' };
+  const writer = openProfileStore(context);
+  assert.equal(openProfileStore({ ...context }), writer);
+  assert.notEqual(openProfileStore({ ...context, filesDir: '/sandbox/b' }), writer);
+  assert.throws(() => openProfileStore({ ...context, area: 1 }), storeError('invalid_argument'));
+});
 
 test('nonce failure clears the allocated data key and reports a retryable error', async () => {
   const dataKey = new Uint8Array(32).fill(7);

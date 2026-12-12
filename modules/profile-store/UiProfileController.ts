@@ -1,6 +1,6 @@
 import { StoreError } from './Ports';
 import { ProfileActionError, ProfileManager, ProfileOperationResult, suggestProfileName } from './ProfileManager';
-import { formatProfileRef, ProfileEditChanges, ProfileMeta, subscriptionHost } from './ProfileStore';
+import { formatProfileRef, ProfileEditChanges, ProfileMeta, sameProfileRevision, subscriptionHost } from './ProfileStore';
 
 export interface UiProfileState {
   profiles: ProfileMeta[];
@@ -78,6 +78,11 @@ export function formatProfileActionLog(prefix: string, error: Object): string {
   return `${prefix}: store_error`;
 }
 
+interface PendingRefreshError {
+  target: ProfileMeta;
+  code: string;
+}
+
 export class UiProfileController {
   private readonly ports: UiProfilePorts;
   private refreshGeneration: number = 0;
@@ -89,7 +94,7 @@ export class UiProfileController {
   private refreshingProfileId: string = '';
   // Reading a URL or persisting failure metadata can itself fail. Keep these attempts
   // scoped to the affected subscription until the store has the result or the URL changes.
-  private readonly pendingRefreshErrors: Map<string, string> = new Map<string, string>();
+  private readonly pendingRefreshErrors = new Map<string, PendingRefreshError>();
   private catalogError: string = '';
   private actionError: string = '';
   private profileStatusMessage: string = '';
@@ -200,13 +205,14 @@ export class UiProfileController {
       const list = await this.ports.manager.list();
       if (!current()) return false;
       for (const item of list) {
-        const code = this.pendingRefreshErrors.get(item.id);
-        if (code === undefined) continue;
-        if (item.lastRefreshErrorCode === code && item.lastRefreshFailedAt >= item.updatedAt) {
+        const pending = this.pendingRefreshErrors.get(item.id);
+        if (pending === undefined) continue;
+        if (!sameProfileRevision(item, pending.target) ||
+          (item.lastRefreshErrorCode === pending.code && item.lastRefreshFailedAt >= item.updatedAt)) {
           this.pendingRefreshErrors.delete(item.id);
         } else {
           // list() returns detached UI metadata. Never persist a synthetic failure timestamp.
-          item.lastRefreshErrorCode = code;
+          item.lastRefreshErrorCode = pending.code;
           item.lastRefreshFailedAt = 0;
         }
       }
@@ -239,7 +245,7 @@ export class UiProfileController {
   private matchesRevision(target: ProfileMeta): boolean {
     const item = this.profiles.find((meta: ProfileMeta): boolean => meta.id === target.id);
     return item !== undefined && item.status !== 'unreadable' && item.current !== null &&
-      item.current.rev === target.current?.rev && item.urlRev === target.urlRev;
+      sameProfileRevision(item, target);
   }
 
   private isRunningSelection(id: string): boolean {
@@ -341,14 +347,20 @@ export class UiProfileController {
     });
   }
 
-  private async refreshSubscriptionInternal(id: string): Promise<ProfileOperationResult | undefined> {
+  private async refreshSubscriptionInternal(target: ProfileMeta): Promise<ProfileOperationResult | undefined> {
+    const id = target.id;
     try {
-      const outcome = await this.ports.manager.refreshSubscription(id);
+      const outcome = await this.ports.manager.refreshSubscription(id, target);
       this.pendingRefreshErrors.delete(id);
       this.ports.onShow('message', `profile.updated rev=${outcome.meta.current?.rev ?? 0}`);
       return outcome;
     } catch (error) {
-      this.pendingRefreshErrors.set(id, profileActionCode(error as Object));
+      const code = profileActionCode(error as Object);
+      if (code === 'stale_refresh') {
+        this.pendingRefreshErrors.delete(id);
+        return undefined;
+      }
+      this.pendingRefreshErrors.set(id, { target: target, code: code });
       this.ports.onShow('message', formatProfileActionLog('Refresh failed', error as Object));
       return undefined;
     }
@@ -359,7 +371,8 @@ export class UiProfileController {
       return;
     }
     const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
-    if (target !== undefined && target.status === 'url_unreadable') {
+    if (target === undefined) return;
+    if (target.status === 'url_unreadable') {
       this.ports.onNeedsUrlFix(id);
       return;
     }
@@ -367,7 +380,7 @@ export class UiProfileController {
       this.refreshingProfileId = id;
       this.emit();
       try {
-        const outcome = await this.refreshSubscriptionInternal(id);
+        const outcome = await this.refreshSubscriptionInternal(target);
         // Failure timestamps and error codes are stored even when the revision is unchanged.
         if (await this.refresh() && outcome !== undefined && this.matchesRevision(outcome.meta)) {
           if (outcome.changed !== false) {
@@ -390,42 +403,46 @@ export class UiProfileController {
     if (this.profileBusy) {
       return;
     }
-    const subIds: string[] = [];
-    for (let i = 0; i < this.profiles.length; i++) {
-      const p = this.profiles[i];
-      if (p.source === 'subscription' && p.status !== 'url_unreadable') {
-        subIds.push(p.id);
-      }
-    }
-    if (subIds.length === 0) {
+    const targets = this.profiles.filter((p: ProfileMeta): boolean =>
+      p.source === 'subscription' && p.status !== 'url_unreadable');
+    if (targets.length === 0) {
       this.notifyStatus('暂无可直接更新的订阅（请先修复链接）');
       this.emit();
       return;
     }
     this.runProfile(async (): Promise<void> => {
-      let okCount = 0;
-      let changedCount = 0;
-      let changedRunningMeta: ProfileMeta | undefined = undefined;
-      for (let i = 0; i < subIds.length; i++) {
-        this.refreshingProfileId = subIds[i];
+      const results = new Map<string, ProfileOperationResult>();
+      const failures = new Map<string, ProfileMeta>();
+      for (const target of targets) {
+        this.refreshingProfileId = target.id;
         this.emit();
-        const outcome = await this.refreshSubscriptionInternal(subIds[i]);
-        if (outcome !== undefined) {
-          okCount++;
-          if (outcome.changed !== false) {
-            changedCount++;
-            if (this.isRunningProfile(subIds[i])) {
-              changedRunningMeta = outcome.meta;
-            }
-          }
-        }
+        const outcome = await this.refreshSubscriptionInternal(target);
+        if (outcome !== undefined) results.set(target.id, outcome);
+        else failures.set(target.id, target);
       }
       this.refreshingProfileId = '';
       if (!await this.refresh()) return;
-      if (changedRunningMeta !== undefined && this.matchesRevision(changedRunningMeta)) {
+      // A removed or replaced subscription belongs to neither the success nor the failure count.
+      let okCount = 0;
+      let changedCount = 0;
+      let failed = 0;
+      let changedRunningMeta: ProfileMeta | undefined = undefined;
+      for (const item of this.profiles) {
+        const failure = failures.get(item.id);
+        if (failure !== undefined && sameProfileRevision(item, failure)) failed++;
+        const outcome = results.get(item.id);
+        if (outcome === undefined || !sameProfileRevision(item, outcome.meta)) continue;
+        okCount++;
+        if (outcome.changed !== false) {
+          changedCount++;
+          if (item.status !== 'unreadable' && this.isRunningProfile(item.id)) changedRunningMeta = outcome.meta;
+        }
+      }
+      if (changedRunningMeta !== undefined) {
         this.ports.onProfileContentChanged?.(changedRunningMeta);
       }
-      const failed = subIds.length - okCount;
+      const total = okCount + failed;
+      if (total === 0) return;
       if (okCount === 0) {
         this.notifyStatus(`${failed} 个订阅全部更新失败`);
       } else if (failed > 0) {
@@ -434,8 +451,8 @@ export class UiProfileController {
         this.notifyStatus(`${changed}${unchanged}${failed} 个失败`);
       } else {
         this.notifyStatus(changedCount > 0 ?
-          `已更新 ${okCount}/${subIds.length} 个订阅（${changedCount} 个有变化）` :
-          `已检查 ${okCount}/${subIds.length} 个订阅，配置均无变化`);
+          `已更新 ${okCount}/${total} 个订阅（${changedCount} 个有变化）` :
+          `已检查 ${okCount}/${total} 个订阅，配置均无变化`);
       }
       this.emit();
     });

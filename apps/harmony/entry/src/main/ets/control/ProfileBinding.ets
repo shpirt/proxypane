@@ -24,7 +24,7 @@ interface ProfileBindingPorts {
   onShow: (kind: string, message: string) => void;
 }
 
-// One profile store per entry. Running revisions may outlive the selected revision.
+// Each entry owns its projection cache and shares the sandbox writer. Running revisions may outlive the selected revision.
 export class ProfileBinding {
   readonly controller: UiProfileController;
   private readonly store: ProfileStore;

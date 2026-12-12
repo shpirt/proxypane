@@ -80,7 +80,7 @@ function setup(options = {}) {
   const keys = new FakeKeys();
   const box = new SecretBox(keys, aead, textCodec);
   let clockNow = 1000;
-  const store = new ProfileStore(files, box, textCodec, () => ++clockNow, aead.random);
+  const store = options.store ?? new ProfileStore(files, box, textCodec, () => ++clockNow, aead.random);
   let vpnActive = false;
   let runningProfileId = '';
   let disconnectOk = true;
@@ -838,6 +838,77 @@ async function main() {
         assert.equal(h.controller.snapshot().selectedMeta.lastRefreshErrorCode, fail ? 'http_status' : '');
       }
     }
+  }
+
+  // An old entry may still have a response in flight while its replacement edits the same row.
+  for (const result of ['changed', 'quota', 'network', 'invalid', 'newerBody', 'metadataFailure']) {
+    let release;
+    let started = false;
+    const pending = new Promise(resolve => { release = resolve; });
+    const response = body => ({ statusCode: 200, location: '', body: Buffer.from(body) });
+    const editor = setup({ fetch: async () => response('{"new":true}') });
+    editor.controller.submitAddSubscription('Example', 'https://sub.example/old', () => {});
+    await waitIdle(editor.controller);
+    const id = editor.controller.snapshot().selectedProfileId;
+    const old = setup({ store: editor.store, fetch: async () => {
+      started = true;
+      await pending;
+      if (result === 'network' || result === 'metadataFailure') throw new ProfileActionError('network_error');
+      const body = result === 'quota' ? '{"new":true}' : result === 'invalid' ? 'bad' : '{"old":true}';
+      return { ...response(body), userInfoHeader: 'upload=10; download=15; total=99' };
+    } });
+    await old.controller.refresh();
+    old.setVpnActive(true);
+    old.setRunningProfileId(id);
+    if (result === 'quota' || result === 'network') old.controller.refreshAll();
+    else old.controller.refreshSingle(id);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(started, result);
+    if (result === 'newerBody') {
+      // A newer write to the same URL must also win.
+      await editor.store.update(id, '{"newer":true}', async () => ({ ok: true, code: '' }));
+    } else {
+      await editor.controller.saveEdit(id, 'Edited', 'https://sub.example/new', () => {});
+      assert.equal(await editor.store.readSubscriptionUrl(id), 'https://sub.example/new');
+    }
+    if (result === 'metadataFailure') {
+      editor.store.recordRefreshFailure = async () => { throw new Error('cannot write'); };
+    }
+    const saved = await editor.store.list();
+    release();
+    await waitIdle(old.controller);
+    assert.deepEqual(await editor.store.list(), saved, result);
+    assert.deepEqual(old.controller.snapshot().profiles, saved, result);
+    assert.deepEqual(old.contentChangedMetas, [], result);
+    assert.deepEqual(old.toasts, [], result);
+    assert.equal(old.controller.snapshot().refreshingProfileId, '');
+    await editor.controller.refresh();
+    editor.controller.refreshSingle(id);
+    await waitIdle(editor.controller);
+    assert.match(editor.toasts.at(-1), /订阅已更新|订阅已是最新/);
+  }
+
+  // A batch snapshot cannot start a download for a URL replaced by a second entry.
+  {
+    const editor = setup();
+    for (const suffix of ['a', 'b']) {
+      editor.controller.submitAddSubscription(suffix, 'https://sub.example/' + suffix, () => {});
+      await waitIdle(editor.controller);
+    }
+    const calls = [];
+    const old = setup({ store: editor.store, fetch: async url => {
+      calls.push(url);
+      return { statusCode: 200, location: '', body: Buffer.from('{}') };
+    } });
+    await old.controller.refresh();
+    const [a, b] = editor.controller.snapshot().profiles;
+    await editor.controller.saveEdit(a.id, 'Edited', 'https://sub.example/new', () => {});
+    await editor.controller.saveEdit(b.id, 'Renamed', '', () => {});
+    old.controller.refreshAll();
+    await waitIdle(old.controller);
+    assert.deepEqual(calls, ['https://sub.example/b']);
+    assert.match(old.toasts.at(-1), /1\/1 个订阅/);
+    assert.equal(old.controller.snapshot().profiles[1].name, 'Renamed');
   }
 
   // A metadata write failure must not swallow the download error or attach it to another row.
