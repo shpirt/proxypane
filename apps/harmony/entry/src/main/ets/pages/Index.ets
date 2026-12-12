@@ -9,7 +9,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import bridge from 'libproxypane.so';
 import {
-  AppProxyMode, AppProxyView, buildDiagnosticFiles, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
+  AppProxyMode, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter,
   ConnectionStatus, ConnectionView, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, countConnections, describeUserError,
   DnsStrategy, formatAppProxySummary, formatLogLevel, emptyConnectionsState, isControlEnabled, LogEntry, LogLevel, LogPage,
   NodeGroup, visibleLogRows, visibleLogs,
@@ -31,7 +31,7 @@ import { readAllBytesAsync } from '@proxypane/profile-store/harmony/HarmonyFileI
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
 import { LocalSocketTransport } from '../control/LocalSocketTransport';
-import { saveDiagnosticArchive } from '../control/DiagnosticExport';
+import { DiagnosticExporter } from '../control/DiagnosticExport';
 import { appendLifecycleLog, clearLifecycleLog, readLifecycleLog } from '../control/LifecycleLog';
 import { SelfInfo, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
 import { HarmonyPreferencesStorage } from '../control/HarmonyPreferencesStorage';
@@ -152,6 +152,10 @@ struct Index {
   @State processReadFailed: boolean = false;
   @State processOpen: boolean = false;
   @State exportingDiagnostics: boolean = false;
+  private readonly diagnosticExporter: DiagnosticExporter = new DiagnosticExporter({
+    setBusy: (busy: boolean): void => { this.exportingDiagnostics = busy; },
+    notify: (message: string): void => { this.showToast(message); }
+  });
   @State autoPullLogs: boolean = false;
   private logsPageVisible: boolean = false;
   @State profiles: ProfileMeta[] = [];
@@ -663,6 +667,7 @@ struct Index {
   aboutToDisappear(): void {
     this.pageForeground = false;
     this.logReader.stop();
+    this.diagnosticExporter.dispose();
     this.connectionsCtrl.dispose();
     this.appProxyEditor?.dispose();
     this.context?.eventHub.off('pp:foreground', this.onAbilityForeground);
@@ -774,34 +779,18 @@ struct Index {
     this.copyPlainText('可见日志', text);
   }
 
-  private async exportDiagnostics(): Promise<void> {
-    if (this.exportingDiagnostics) return;
-    const context = this.context;
-    if (!context) {
-      this.showToast('无法打开文件选择器');
-      return;
-    }
-    this.exportingDiagnostics = true;
-    try {
-      const files = buildDiagnosticFiles({
-        appVersion: this.self?.versionName || 'unknown',
-        core: this.coreDescriptor,
-        status: this.effectiveStatus(),
-        snapshot: this.snapshotView,
-        routingMode: this.routingMode,
-        dnsStrategy: this.dnsStrategy,
-        notificationPermission: this.notificationPermission,
-        profileCount: this.profiles.length,
-        hasSelectedProfile: this.hasSelectedProfile
-      }, this.logView, readLifecycleLog(context.filesDir));
-      if (await saveDiagnosticArchive(context, files)) {
-        this.showToast('已保存诊断包');
-      }
-    } catch (_error) {
-      this.showToast('导出诊断包失败');
-    } finally {
-      this.exportingDiagnostics = false;
-    }
+  private exportDiagnostics(): void {
+    this.diagnosticExporter.run(this.context, {
+      appVersion: this.self?.versionName || 'unknown',
+      core: this.coreDescriptor,
+      status: this.effectiveStatus(),
+      snapshot: this.snapshotView,
+      routingMode: this.routingMode,
+      dnsStrategy: this.dnsStrategy,
+      notificationPermission: this.notificationPermission,
+      profileCount: this.profiles.length,
+      hasSelectedProfile: this.hasSelectedProfile
+    }, this.logView);
   }
 
   private connectionsFeatureEnabled(): boolean {

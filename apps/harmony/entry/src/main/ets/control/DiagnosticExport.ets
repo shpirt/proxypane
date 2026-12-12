@@ -2,7 +2,49 @@ import { common } from '@kit.AbilityKit';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { DiagnosticFiles, utf8Length } from '@proxypane/contract';
+import { buildDiagnosticFiles, DiagnosticContext, DiagnosticFiles, UiLogState, utf8Length } from '@proxypane/contract';
+import { readLifecycleLog } from './LifecycleLog';
+
+interface ExportFeedback {
+  setBusy: (busy: boolean) => void;
+  notify: (message: string) => void;
+}
+
+// Both export buttons share the same owner. Opening the system picker can background
+// the ability, so only destruction of the entry page detaches its callbacks.
+export class DiagnosticExporter {
+  private busy: boolean = false;
+  private feedback: ExportFeedback | undefined;
+
+  constructor(feedback: ExportFeedback) {
+    this.feedback = feedback;
+  }
+
+  dispose(): void {
+    this.feedback = undefined;
+  }
+
+  async run(context: common.UIAbilityContext | undefined, input: DiagnosticContext, logs: UiLogState): Promise<void> {
+    if (this.busy || !this.feedback) return;
+    if (!context) {
+      this.feedback.notify('无法打开文件选择器');
+      return;
+    }
+    this.busy = true;
+    try {
+      this.feedback.setBusy(true);
+      const files = buildDiagnosticFiles(input, logs, readLifecycleLog(context.filesDir));
+      if (await saveDiagnosticArchive(context, files, (): boolean => this.feedback !== undefined)) {
+        this.feedback?.notify('已保存诊断包');
+      }
+    } catch (_error) {
+      this.feedback?.notify('导出诊断包失败');
+    } finally {
+      this.busy = false;
+      this.feedback?.setBusy(false);
+    }
+  }
+}
 
 async function writeText(path: string, text: string): Promise<void> {
   const file = await fileIo.open(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY);
@@ -15,7 +57,8 @@ async function writeText(path: string, text: string): Promise<void> {
   }
 }
 
-export async function saveDiagnosticArchive(context: common.UIAbilityContext, files: DiagnosticFiles): Promise<boolean> {
+export async function saveDiagnosticArchive(context: common.UIAbilityContext, files: DiagnosticFiles,
+  isActive: () => boolean): Promise<boolean> {
   const dir = await fileIo.mkdtemp(context.tempDir + '/diagnostic-XXXXXX');
   try {
     const summary = dir + '/summary.txt';
@@ -26,12 +69,13 @@ export async function saveDiagnosticArchive(context: common.UIAbilityContext, fi
     await writeText(kernel, files.kernel);
     await writeText(process, files.process);
     await zlib.compressFiles([summary, kernel, process], archive, {});
+    if (!isActive()) return false;
 
     const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '');
     const options = new picker.DocumentSaveOptions();
     options.newFileNames = ['ProxyPane-' + stamp + 'Z.zip'];
     const uris = await new picker.DocumentViewPicker(context).save(options);
-    if (uris.length === 0) return false;
+    if (uris.length === 0 || !isActive()) return false;
     if (uris.length !== 1 || !uris[0].startsWith('file://')) {
       throw new Error('invalid_diagnostic_destination');
     }

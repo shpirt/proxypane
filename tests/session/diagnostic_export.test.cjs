@@ -35,6 +35,8 @@ assert.match(empty.kernel, /暂无内核日志/);
 assert.match(empty.process, /暂无进程记录/);
 
 let fault, cleaned, copied, warnings, saves;
+let expected = files;
+let atStep = () => {};
 const handles = new Set();
 const written = new Map();
 const dir = '/temp/unique';
@@ -42,6 +44,10 @@ const uri = 'file://docs/selected.zip';
 fake('@kit.CoreFileKit', {
   fileIo: {
     OpenMode: { CREATE: 1, WRITE_ONLY: 2 },
+    accessSync() {
+      if (fault === 'history') throw new Error('history');
+      return false;
+    },
     async mkdtemp(prefix) {
       assert.ok(prefix.startsWith('/temp/diagnostic-'));
       return dir;
@@ -58,6 +64,7 @@ fake('@kit.CoreFileKit', {
     },
     async close(file) { assert.ok(handles.delete(file.fd)); },
     async copyFile(path, fd) {
+      atStep('copy');
       assert.equal(path, dir + '/diagnostic.zip');
       assert.equal(fd, uri);
       if (fault === 'copy' || fault === 'both') throw new Error('copy');
@@ -75,6 +82,7 @@ fake('@kit.CoreFileKit', {
     DocumentViewPicker: class {
       async save(options) {
         saves++;
+        atStep('picker');
         assert.match(options.newFileNames[0], /^ProxyPane-.*\.zip$/);
         if (fault === 'picker') throw new Error('picker');
         if (fault === 'bad') return ['/private/path'];
@@ -88,20 +96,21 @@ fake('@kit.BasicServicesKit', {
     async compressFiles(inputs, path) {
       assert.equal(handles.size, 0);
       assert.deepEqual(inputs, ['summary.txt', 'kernel.log', 'process.log'].map(x => dir + '/' + x));
-      assert.deepEqual(inputs.map(p => written.get(p)), [files.summary, files.kernel, files.process]);
+      assert.deepEqual(inputs.map(p => written.get(p)), [expected.summary, expected.kernel, expected.process]);
+      atStep('zip');
       assert.equal(path, dir + '/diagnostic.zip');
       if (fault === 'zip') throw new Error('zip');
     }
   }
 });
 fake('@kit.PerformanceAnalysisKit', { hilog: { warn() { warnings++; } } });
-const { saveDiagnosticArchive } = load('DiagnosticExport');
+const { DiagnosticExporter, saveDiagnosticArchive } = load('DiagnosticExport');
 
 (async () => {
   for (fault of ['short', 'zip', 'cancel', 'picker', 'bad', 'open', 'copy', 'both', 'ok']) {
     cleaned = copied = warnings = saves = 0;
     written.clear();
-    const saving = saveDiagnosticArchive({ tempDir: '/temp' }, files);
+    const saving = saveDiagnosticArchive({ tempDir: '/temp' }, files, () => true);
     if (fault === 'ok' || fault === 'cancel') {
       assert.equal(await saving, fault === 'ok');
     } else {
@@ -112,6 +121,45 @@ const { saveDiagnosticArchive } = load('DiagnosticExport');
     assert.equal(saves, ['short', 'zip'].includes(fault) ? 0 : 1);
     assert.equal(cleaned, fault === 'both' ? 0 : 1);
     assert.equal(warnings, fault === 'both' ? 1 : 0);
+    assert.equal(handles.size, 0);
+  }
+  const ability = { tempDir: '/temp', filesDir: '/files' };
+  const feedback = [];
+  const actions = { setBusy: value => feedback.push(value), notify: text => feedback.push(text) };
+  const exporter = new DiagnosticExporter(actions);
+  const logs = { entries: [], missed: 0, failed: false };
+  expected = empty;
+  await exporter.run(undefined, context, logs);
+  assert.deepEqual(feedback.splice(0), ['无法打开文件选择器']);
+  for (fault of ['history', 'cancel', 'picker', 'ok']) {
+    cleaned = copied = warnings = saves = 0;
+    const running = exporter.run(ability, context, logs);
+    if (fault !== 'history') {
+      // The process panel and the kernel log menu can race before ArkUI disables either.
+      const second = exporter.run(ability, context, logs);
+      logs.entries = entries;
+      await second;
+    }
+    await running;
+    logs.entries = [];
+    const messages = fault === 'cancel' ? [] : [fault === 'ok' ? '已保存诊断包' : '导出诊断包失败'];
+    assert.deepEqual(feedback.splice(0), [true, ...messages, false]);
+    assert.equal(saves, fault === 'history' ? 0 : 1);
+    assert.equal(cleaned, fault === 'history' ? 0 : 1);
+    assert.equal(copied, fault === 'ok' ? 1 : 0);
+    assert.equal(handles.size, 0);
+  }
+  for (const step of ['zip', 'picker', 'copy']) {
+    cleaned = copied = warnings = saves = 0;
+    fault = 'ok';
+    const owner = new DiagnosticExporter(actions);
+    atStep = current => { if (current === step) owner.dispose(); };
+    await owner.run(ability, context, logs);
+    await owner.run(ability, context, logs);
+    assert.deepEqual(feedback.splice(0), [true]);
+    assert.equal(saves, step === 'zip' ? 0 : 1);
+    assert.equal(copied, step === 'copy' ? 1 : 0);
+    assert.equal(cleaned, 1);
     assert.equal(handles.size, 0);
   }
   console.log('PASS: diagnostic contents, archive allowlist, picker cancellation and resource cleanup');
