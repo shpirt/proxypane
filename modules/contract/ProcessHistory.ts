@@ -1,0 +1,128 @@
+import { formatClockTime } from './Connections';
+
+// Only these machine codes cross the storage boundary. Never persist an operation ID or error payload.
+const messages = {
+  created: '应用启动', destroyed: '应用退出', foreground: '进入前台', background: '进入后台',
+  service_created: '连接服务已启动', service_destroyed: '连接服务已销毁',
+  requested: '发起连接', extension_requested: '请求启动 VPN 服务', granted: '已获得 VPN 授权',
+  denied: '未获 VPN 授权', conflict: '检测到 VPN 冲突', channel: '控制通道已就绪',
+  starting: '请求建立会话', connected: '已确认连接', attached: '接入已有会话',
+  unavailable: '上次会话状态未确认', ending: '上次会话仍在结束', failed: '建立连接失败',
+  lost: '与连接服务失去联系', restored: '已恢复与连接服务的通信',
+  interrupted: '无法恢复会话，原因未确认', ended: '连接服务已结束',
+  reload: '请求重载配置', reloaded: '配置已重载', reload_failed: '配置重载失败',
+  reconnect: '配置变更需要重新连接', stop: '请求断开', cancel: '请求取消连接',
+  cancelled: '已取消连接', stopped: '已确认断开', unconfirmed: '断开结果未确认',
+  cleanup_failed: '会话清理失败'
+};
+
+export type ProcessEventKind = keyof typeof messages;
+export type ProcessRole = 'ui' | 'vpn';
+export interface ProcessEvent {
+  time: number;
+  sequence: number;
+  role: ProcessRole;
+  attempt: string;
+  kind: ProcessEventKind;
+}
+export interface ProcessGroup {
+  key: string;
+  events: ProcessEvent[];
+  outcome: string;
+  range: string;
+}
+
+export const PROCESS_EVENT_LIMIT = 200;
+const ATTEMPT = /^([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}-[1-9]\d{0,9})?$/;
+
+export function processMessage(kind: ProcessEventKind): string {
+  return messages[kind];
+}
+
+function valid(event: ProcessEvent): boolean {
+  return Number.isSafeInteger(event.time) && event.time > 0 && event.time <= 8640000000000000 &&
+    Number.isSafeInteger(event.sequence) && event.sequence >= 0 &&
+    (event.role === 'ui' || event.role === 'vpn') && typeof event.attempt === 'string' &&
+    ATTEMPT.test(event.attempt) && typeof event.kind === 'string' &&
+    Object.prototype.hasOwnProperty.call(messages, event.kind);
+}
+
+export function encodeProcessEvent(event: ProcessEvent): string {
+  if (!valid(event)) {
+    throw new Error('invalid_process_event');
+  }
+  return ['v1', event.time, event.sequence, event.role, event.attempt, event.kind].join('|') + '\n';
+}
+
+// Older files remain read-only. Discard PID, free-form detail, and any unrecognized text.
+const legacyNames: string[] = ['EntryAbility.onCreate', 'EntryAbility.onDestroy', 'EntryAbility.onForeground',
+  'EntryAbility.onBackground', 'VpnAbility.onCreate', 'VpnAbility.onDestroy'];
+const legacyKinds: ProcessEventKind[] = ['created', 'destroyed', 'foreground', 'background',
+  'service_created', 'service_destroyed'];
+
+export function decodeProcessEvent(line: string, legacy: boolean = false): ProcessEvent | undefined {
+  if (line.length > 320) {
+    return undefined;
+  }
+  if (legacy) {
+    const match = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d\.\d{3}) \[(ui|vpn) pid=\d+\] (.+)$/.exec(line);
+    if (!match) {
+      return undefined;
+    }
+    const time = Date.parse(match[1] + 'T' + match[2]);
+    const index = legacyNames.indexOf(match[4]);
+    if (index < 0 || !Number.isFinite(time) || time <= 0) {
+      return undefined;
+    }
+    return { time, sequence: 0, role: match[3] as ProcessRole, attempt: '', kind: legacyKinds[index] };
+  }
+  const fields = line.split('|');
+  if (fields.length !== 6 || fields[0] !== 'v1') {
+    return undefined;
+  }
+  const event: ProcessEvent = { time: Number(fields[1]), sequence: Number(fields[2]),
+    role: fields[3] as ProcessRole, attempt: fields[4], kind: fields[5] as ProcessEventKind };
+  return valid(event) ? event : undefined;
+}
+
+function resultOf(events: ProcessEvent[]): string {
+  // A delayed permission callback must never turn a completed disconnect into a failed start.
+  for (let i = events.length - 1; i >= 0; i--) {
+    switch (events[i].kind) {
+      case 'stopped': return '主动断开';
+      case 'cancelled': return '已取消';
+      case 'cleanup_failed': return '清理失败';
+      case 'unconfirmed': case 'stop': case 'cancel': return '断开未确认';
+      case 'interrupted': return '连接意外中断';
+      case 'ended': return '服务已结束';
+      case 'lost': return '失去联系';
+      case 'connected': case 'restored': case 'reloaded': return '已连接';
+      case 'attached': return '接入已有会话';
+      case 'denied': case 'conflict': case 'failed': case 'ending': return '连接失败';
+    }
+  }
+  return '结果未确认';
+}
+
+export function groupProcessEvents(input: ProcessEvent[]): ProcessGroup[] {
+  const events = input.slice().sort((a, b) => a.time - b.time || a.sequence - b.sequence).slice(-PROCESS_EVENT_LIMIT);
+  const grouped = new Map<string, ProcessEvent[]>();
+  for (const event of events) {
+    const list = grouped.get(event.attempt);
+    if (list !== undefined) {
+      list.push(event);
+    } else {
+      grouped.set(event.attempt, [event]);
+    }
+  }
+  const groups: ProcessGroup[] = [];
+  grouped.forEach((list, key) => {
+    const first = list[0].time;
+    const last = list[list.length - 1].time;
+    const start = formatClockTime(first, false);
+    const end = formatClockTime(last, false);
+    const range = start === end ? start : start + ' – ' + end;
+    groups.push({ key, events: list, outcome: key ? resultOf(list) : '应用与服务', range: key ? range : '其他事件' });
+  });
+  return groups.sort((a, b) => Number(!a.key) - Number(!b.key) || b.events[0].time - a.events[0].time);
+}

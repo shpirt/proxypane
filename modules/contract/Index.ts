@@ -70,3 +70,7 @@ export {
   formatInboundLabel, formatTransportLabel, hasDistinctDomain, isConnectionActive, matchesConnectionSearch,
   parseUint64Safe, presentConnectionRow, stripDestinationPort
 } from './Connections';
+export {
+  decodeProcessEvent, encodeProcessEvent, groupProcessEvents, PROCESS_EVENT_LIMIT, ProcessEvent,
+  ProcessEventKind, ProcessGroup, processMessage, ProcessRole
+} from './ProcessHistory';

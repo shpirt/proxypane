@@ -12,7 +12,7 @@ import {
   ConnectionStatus, CONTROL_SOCKET, ControlSessionClient, CoreDescriptor, countConnections, describeUserError,
   DnsStrategy, formatAppProxySummary, isConnectionActive, isControlEnabled, LogEntry, MAX_APP_BUNDLES, NodeGroup,
   NodeLayoutMode, NodeSortMode, NotificationPermission, ProbeArgs, ProbePage, ProfileRoutingCapabilities,
-  projectVpnNotification, RoutingMode, sameAppProxyPolicy, ServiceSnapshot, SessionPolicy, SessionPreferencesStore,
+  formatClockTime, ProcessEventKind, processMessage, projectVpnNotification, RoutingMode, sameAppProxyPolicy, ServiceSnapshot, SessionPolicy, SessionPreferencesStore,
   StopResult, StructuredLatency, ThemeMode, TrafficSnapshot, UiNodesClient, UiNodesController, UiNodesState,
   UiSessionClientLike, UiSessionCoordinator, UiSessionState, unavailableCoreDescriptor, validProbeUrl,
   VpnNotificationController, VpnNotificationSpec, VpnNotificationState
@@ -253,11 +253,10 @@ struct Index {
     new Map<string, ProfileRoutingCapabilities>();
   private profileCtrl: UiProfileController | undefined = undefined;
   private client: ControlSessionClient = new ControlSessionClient(
-    (): LocalSocketTransport => new LocalSocketTransport((): string | undefined => this.context?.filesDir),
+    (): LocalSocketTransport => new LocalSocketTransport(),
     {
       onStatus: (status: ConnectionStatus, detail?: string): void => {
         hilog.info(0x0000, 'ProxyPaneUI', 'onStatus=%{public}s detail=%{public}s', status, detail ?? '');
-        this.recordLifecycle(`onStatus=${status} detail=${detail ?? ''}`);
         this.sessionCtrl?.observeStatus(status, detail);
       },
       onSnapshot: (snapshot: ServiceSnapshot): void => {
@@ -269,18 +268,17 @@ struct Index {
       onServiceEnded: (abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void => {
         hilog.info(0x0000, 'ProxyPaneUI', 'onServiceEnded abnormal=%{public}s last=%{public}s',
           String(abnormal), describe(lastSnapshot));
-        this.recordLifecycle(`onServiceEnded abnormal=${String(abnormal)} last=${describe(lastSnapshot)}`);
         this.sessionCtrl?.observeServiceEnded(abnormal, lastSnapshot);
       }
     }
   );
+  private readonly processRun: string = util.generateRandomUUID(true).toLowerCase();
   private logCursor: number = 0;
   private logLines: string[] = [];
   private autoLogTimer: number = -1;
   private readonly onAbilityForeground = (): void => {
     const info = `eventHub.foreground status=${this.connectionStatus} connected=${String(this.client.connected)} snap=${describe(this.snapshotView)}`;
     hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', info);
-    this.recordLifecycle(info);
     this.connectionsForeground = true;
     this.startConnectionsTimer();
     this.notifications?.refreshPermission().catch(() => {});
@@ -373,18 +371,15 @@ struct Index {
       verifyConnection: async (): Promise<ServiceSnapshot | undefined> => {
         const startInfo = `verifyConnection start connected=${String(this.client.connected)} status=${this.client.connectionStatus}`;
         hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', startInfo);
-        this.recordLifecycle(startInfo);
         try {
           const snap = await this.client.verifyConnection();
           const doneInfo = `verifyConnection done status=${this.client.connectionStatus} snap=${describe(snap)}`;
           hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', doneInfo);
-          this.recordLifecycle(doneInfo);
           return snap;
         } catch (err) {
           const rec = err as Record<string, Object>;
           const errCode = typeof rec['code'] === 'string' && rec['code'].length > 0 ? rec['code'] : 'verify_failed';
           hilog.error(0x0000, 'ProxyPaneUI', 'verifyConnection error code=%{public}s', errCode);
-          this.recordLifecycle(`verifyConnection error code=${errCode}`);
           throw err as Error;
         }
       },
@@ -459,8 +454,11 @@ struct Index {
         this.notifications?.reconcileStartup(this.currentNotificationSpec()).catch(() => {});
       },
       onResetLogs: (): void => { this.resetLogs(); },
-      onAppendUnexpectedEndLog: (reasonCode: string): void => {
-        this.recordLifecycle(`unexpected_end reason=${reasonCode}`);
+      onProcessEvent: (attempt: number, kind: ProcessEventKind): void => {
+        appendLifecycleLog(this.context?.filesDir, 'ui', kind, attempt > 0 ? this.processRun + '-' + attempt : '');
+        if (this.logsPageVisible) {
+          this.refreshLifecycleLogs();
+        }
       },
       onAutoLogSync: (shouldRun: boolean): void => {
         if (shouldRun) {
@@ -645,7 +643,6 @@ struct Index {
   onPageShow(): void {
     const info = `onPageShow status=${this.connectionStatus} connected=${String(this.client.connected)} snap=${describe(this.snapshotView)}`;
     hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', info);
-    this.recordLifecycle(info);
     this.connectionsForeground = true;
     this.startConnectionsTimer();
     this.notifications?.refreshPermission().catch(() => {});
@@ -678,20 +675,29 @@ struct Index {
     this.client.close().catch(() => {});
   }
 
-  private recordLifecycle(event: string): void {
-    appendLifecycleLog(this.context?.filesDir, 'ui', event);
-    if (this.logsPageVisible) {
-      this.lifecycleLogsText = readLifecycleLog(this.context?.filesDir);
+  private refreshLifecycleLogs(): void {
+    try {
+      const lines: string[] = [];
+      for (const group of readLifecycleLog(this.context?.filesDir)) {
+        lines.push(group.outcome + '  ' + group.range);
+        for (const event of group.events) {
+          lines.push(formatClockTime(event.time, true) + (event.role === 'ui' ? ' 应用 ' : ' VPN ') +
+            processMessage(event.kind));
+        }
+      }
+      this.lifecycleLogsText = lines.join('\n');
+    } catch (_error) {
+      this.lifecycleLogsText = '读取进程记录失败';
     }
   }
 
-  private refreshLifecycleLogs(): void {
-    this.lifecycleLogsText = readLifecycleLog(this.context?.filesDir);
-  }
-
   private clearLifecycleLogs(): void {
-    clearLifecycleLog(this.context?.filesDir);
-    this.lifecycleLogsText = '';
+    try {
+      clearLifecycleLog(this.context?.filesDir);
+    } catch (_error) {
+      this.showToast('清空进程记录失败');
+    }
+    this.refreshLifecycleLogs();
   }
 
   private show(kind: string, text: string): void {

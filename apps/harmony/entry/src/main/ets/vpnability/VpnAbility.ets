@@ -37,7 +37,7 @@ export default class VpnAbility extends VpnExtensionAbility {
 
   onCreate(want: Want): void {
     hilog.info(0x0000, 'ProxyPaneVpn', 'onCreate pid=%{public}d', process.pid);
-    appendLifecycleLog(this.context.filesDir, 'vpn', 'VpnAbility.onCreate');
+    appendLifecycleLog(this.context.filesDir, 'vpn', 'service_created');
     const self = selfInfo();
     const session = new BridgeSession();
     this.host = openExtensionHost({
@@ -57,6 +57,6 @@ export default class VpnAbility extends VpnExtensionAbility {
   onDestroy(): void {
     // The process ends after this; cleanup never depends on it (docs/architecture.md).
     hilog.info(0x0000, 'ProxyPaneVpn', 'onDestroy pid=%{public}d', process.pid);
-    appendLifecycleLog(this.context.filesDir, 'vpn', 'VpnAbility.onDestroy');
+    appendLifecycleLog(this.context.filesDir, 'vpn', 'service_destroyed');
   }
 }

@@ -1,165 +1,84 @@
 import { fileIo } from '@kit.CoreFileKit';
-import { process } from '@kit.ArkTS';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import {
+  decodeProcessEvent, encodeProcessEvent, groupProcessEvents, ProcessEvent, ProcessEventKind, ProcessGroup, ProcessRole
+} from '@proxypane/contract';
 
-const LIFECYCLE_UI_LOG_FILE = 'lifecycle-ui.log';
-const LIFECYCLE_VPN_LOG_FILE = 'lifecycle-vpn.log';
-const LEGACY_LIFECYCLE_LOG_FILE = 'lifecycle.log';
-const MAX_LINES = 200;
-const MAX_LINE_CHARS = 180;
-const MAX_BYTES = 32768;
+const LEGACY = ['lifecycle-ui.log', 'lifecycle-vpn.log', 'lifecycle.log'];
+const SEGMENT_BYTES = 16384;
+let sequence = 0;
 
-function pad2(n: number): string {
-  return n < 10 ? `0${n}` : `${n}`;
+function logFile(filesDir: string, role: ProcessRole): string {
+  return filesDir + '/process-' + role + '.v1';
 }
 
-function pad3(n: number): string {
-  if (n < 10) {
-    return `00${n}`;
-  }
-  return n < 100 ? `0${n}` : `${n}`;
-}
-
-function pad4(n: number): string {
-  if (n < 10) {
-    return `000${n}`;
-  }
-  if (n < 100) {
-    return `00${n}`;
-  }
-  return n < 1000 ? `0${n}` : `${n}`;
-}
-
-function formatTimestamp(): string {
-  const d = new Date();
-  return `${pad4(d.getFullYear())}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ` +
-    `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}.${pad3(d.getMilliseconds())}`;
-}
-
-function sanitizeEvent(event: string): string {
-  return event.replace(/[\r\n\t]+/g, ' ').trim().slice(0, MAX_LINE_CHARS);
-}
-
-function roleLogFileName(role: 'ui' | 'vpn'): string {
-  return role === 'ui' ? LIFECYCLE_UI_LOG_FILE : LIFECYCLE_VPN_LOG_FILE;
-}
-
-function logPath(filesDir: string | undefined, role: 'ui' | 'vpn'): string {
-  if (filesDir === undefined || filesDir.length === 0) {
-    return '';
-  }
-  return `${filesDir}/${roleLogFileName(role)}`;
-}
-
-/** Appends a single sanitized lifecycle line to the process-specific log under filesDir (persisted across process kills). */
-export function appendLifecycleLog(filesDir: string | undefined, role: 'ui' | 'vpn', event: string): void {
-  const path = logPath(filesDir, role);
-  if (path.length === 0) {
-    return;
-  }
-  const clean = sanitizeEvent(event);
-  if (clean.length === 0) {
-    return;
-  }
-  const line = `${formatTimestamp()} [${role} pid=${process.pid}] ${clean}\n`;
-  let file: fileIo.File | undefined = undefined;
+// Each process owns one append-only stream. Rotate by rename, never rewrite a stale read after a clear.
+export function appendLifecycleLog(filesDir: string | undefined, role: ProcessRole, kind: ProcessEventKind,
+  attempt: string = ''): void {
   try {
-    file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.APPEND);
-    fileIo.writeSync(file.fd, line);
-  } catch (_err) {
-    return;
-  } finally {
-    if (file !== undefined) {
-      try {
-        fileIo.closeSync(file);
-      } catch (_closeErr) {
-        // ignore close error
-      }
+    if (!filesDir) {
+      throw new Error('storage_unavailable');
     }
-  }
-  trimIfNeeded(path);
-}
-
-function trimIfNeeded(path: string): void {
-  const tmpPath = `${path}.tmp.${process.pid}`;
-  try {
-    const stat = fileIo.statSync(path);
-    if (stat.size <= MAX_BYTES) {
-      return;
+    const path = logFile(filesDir, role);
+    const line = encodeProcessEvent({ time: Date.now(), sequence: ++sequence, role, attempt, kind });
+    if (fileIo.accessSync(path) && fileIo.statSync(path).size >= SEGMENT_BYTES) {
+      fileIo.renameSync(path, path + '.previous');
     }
-    const content = fileIo.readTextSync(path);
-    const lines = content.split('\n').filter((item: string): boolean => item.length > 0);
-    const kept = lines.length > MAX_LINES ? lines.slice(lines.length - MAX_LINES) : lines;
-    const text = kept.join('\n') + '\n';
-    let out: fileIo.File | undefined = undefined;
+    const file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.APPEND);
     try {
-      out = fileIo.openSync(tmpPath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
-      fileIo.writeSync(out.fd, text);
+      if (fileIo.writeSync(file.fd, line) !== line.length) {
+        throw new Error('short_write');
+      }
     } finally {
-      if (out !== undefined) {
-        try {
-          fileIo.closeSync(out);
-        } catch (_closeErr) {
-          // ignore
-        }
-      }
+      fileIo.closeSync(file);
     }
-    fileIo.renameSync(tmpPath, path);
-  } catch (_err) {
-    try {
-      if (fileIo.accessSync(tmpPath)) {
-        fileIo.unlinkSync(tmpPath);
-      }
-    } catch (_cleanupErr) {
-      // ignore cleanup failure
-    }
+  } catch (_error) {
+    // Do not let diagnostic storage failures interrupt session control or log the underlying path.
+    hilog.warn(0x0000, 'ProxyPane', 'Unable to append process event');
   }
 }
 
-function readLogLines(path: string): string[] {
-  try {
+function files(filesDir: string): string[] {
+  const ui = logFile(filesDir, 'ui');
+  const vpn = logFile(filesDir, 'vpn');
+  return [ui, ui + '.previous', vpn, vpn + '.previous', ...LEGACY.map((name: string): string => filesDir + '/' + name)];
+}
+
+export function readLifecycleLog(filesDir: string | undefined): ProcessGroup[] {
+  if (!filesDir) {
+    throw new Error('storage_unavailable');
+  }
+  const events: ProcessEvent[] = [];
+  for (const path of files(filesDir)) {
     if (!fileIo.accessSync(path)) {
-      return [];
+      continue;
     }
-    const content = fileIo.readTextSync(path);
-    return content.split('\n').filter((item: string): boolean => item.length > 0);
-  } catch (_err) {
-    return [];
-  }
-}
-
-export function readLifecycleLog(filesDir: string | undefined): string {
-  if (filesDir === undefined || filesDir.length === 0) {
-    return '';
-  }
-  const files: string[] = [LIFECYCLE_UI_LOG_FILE, LIFECYCLE_VPN_LOG_FILE, LEGACY_LIFECYCLE_LOG_FILE];
-  const allLines: string[] = [];
-  for (const name of files) {
-    const lines = readLogLines(`${filesDir}/${name}`);
-    for (const line of lines) {
-      allLines.push(line);
+    const legacy = path.endsWith('.log');
+    if (fileIo.statSync(path).size > (legacy ? 65536 : SEGMENT_BYTES + 320)) {
+      throw new Error('invalid_history_size');
+    }
+    for (const line of fileIo.readTextSync(path).split('\n')) {
+      if (!line) {
+        continue;
+      }
+      const event = decodeProcessEvent(line, legacy);
+      if (event !== undefined) {
+        events.push(event);
+      } else if (!legacy) {
+        throw new Error('invalid_history_record');
+      }
     }
   }
-  allLines.sort((a: string, b: string): number => (a < b ? -1 : (a > b ? 1 : 0)));
-  const kept = allLines.length > MAX_LINES ? allLines.slice(allLines.length - MAX_LINES) : allLines;
-  return kept.join('\n');
-}
-
-function removeFileIfExists(path: string): void {
-  try {
-    if (fileIo.accessSync(path)) {
-      fileIo.unlinkSync(path);
-    }
-  } catch (_err) {
-    // ignore
-  }
+  return groupProcessEvents(events);
 }
 
 export function clearLifecycleLog(filesDir: string | undefined): void {
-  if (filesDir === undefined || filesDir.length === 0) {
-    return;
+  if (!filesDir) {
+    throw new Error('storage_unavailable');
   }
-  const files: string[] = [LIFECYCLE_UI_LOG_FILE, LIFECYCLE_VPN_LOG_FILE, LEGACY_LIFECYCLE_LOG_FILE];
-  for (const name of files) {
-    removeFileIfExists(`${filesDir}/${name}`);
+  for (const path of files(filesDir)) {
+    if (fileIo.accessSync(path)) {
+      fileIo.unlinkSync(path);
+    }
   }
 }

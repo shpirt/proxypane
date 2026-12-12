@@ -1,48 +1,45 @@
 import { vpnExtension } from '@kit.NetworkKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 
-/** Single owner of the HarmonyOS API 26 VPN authorization observer with attempt generation guard. */
+/** The UI owns one subscription. Retired callbacks must not consume another attempt's authorization. */
 export class VpnAuthObserver {
   private readonly onResult: (attempt: number, granted: boolean) => void;
   private observer: vpnExtension.VpnObserver | undefined = undefined;
-  private registered: boolean = false;
-  private activeAttempt: number = 0;
-
-  private readonly listener: (granted: boolean) => void = (granted: boolean): void => {
-    if (this.activeAttempt > 0) {
-      this.onResult(this.activeAttempt, granted);
-    }
-  };
+  private listener: ((granted: boolean) => void) | undefined = undefined;
 
   constructor(onResult: (attempt: number, granted: boolean) => void) {
     this.onResult = onResult;
   }
 
   arm(attempt: number): void {
-    this.activeAttempt = attempt;
-    if (this.registered) {
-      return;
-    }
-    try {
-      if (this.observer === undefined) {
-        this.observer = vpnExtension.createVpnObserver();
+    this.dispose();
+    const callback = (granted: boolean): void => {
+      if (this.listener === callback) {
+        this.dispose();
+        this.onResult(attempt, granted);
       }
-      this.observer.onAuthorizationResult(this.listener);
-      this.registered = true;
+    };
+    try {
+      this.observer = vpnExtension.createVpnObserver();
+      this.listener = callback;
+      this.observer.onAuthorizationResult(callback);
     } catch (_error) {
-      this.registered = false;
+      this.dispose();
+      hilog.warn(0x0000, 'ProxyPaneUI', 'VPN authorization observer unavailable');
     }
   }
 
   dispose(): void {
-    if (this.registered && this.observer !== undefined) {
+    const listener = this.listener;
+    const observer = this.observer;
+    this.listener = undefined;
+    this.observer = undefined;
+    if (listener !== undefined && observer !== undefined) {
       try {
-        this.observer.offAuthorizationResult(this.listener);
+        observer.offAuthorizationResult(listener);
       } catch (_error) {
-        // Ignore teardown errors on already-released observer.
+        hilog.warn(0x0000, 'ProxyPaneUI', 'Unable to remove VPN authorization observer');
       }
     }
-    this.registered = false;
-    this.observer = undefined;
-    this.activeAttempt = 0;
   }
 }
