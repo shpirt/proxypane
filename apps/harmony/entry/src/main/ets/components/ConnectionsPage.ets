@@ -1,3 +1,4 @@
+import { SegmentedControl, SegmentOption } from './SegmentedControl';
 import {
   ConnectionCounts,
   ConnectionRecord,
@@ -116,36 +117,7 @@ struct ConnectionRowCard {
   }
 }
 
-@Component
-struct ConnectionSegmentButton {
-  @Prop label: string = '';
-  @Prop count: number = 0;
-  @Prop selected: boolean = false;
-  @Prop btnId: string = '';
-  onPick: () => void = (): void => {};
-
-  build() {
-    Button() {
-      Text(`${this.label} ${this.count}`)
-        .fontSize(ThemeFont.body)
-        .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
-        .fontColor(this.selected ? ThemeColors.accentText : ThemeColors.textSecondary)
-        .fontFeature("'tnum' 1")
-        .maxLines(1)
-    }
-    .id(this.btnId)
-    .layoutWeight(1)
-    .height(36)
-    .borderRadius(ThemeRadius.pill)
-    .backgroundColor(Color.Transparent)
-    .animation(ThemeMotion.colorFast())
-    .onClick((): void => {
-      if (!this.selected) {
-        this.onPick();
-      }
-    })
-  }
-}
+const CONNECTION_FILTERS: ConnectionStateFilter[] = ['active', 'closed', 'all'];
 
 @Component
 struct ConnectionsEmptyCard {
@@ -229,6 +201,7 @@ export struct ConnectionsPage {
   @Prop refreshFailed: boolean = false;
   @Prop hasSnapshot: boolean = false;
   @Prop busy: boolean = false;
+  @BuilderParam actions: () => void;
   @Prop tab: ConnectionStateFilter = 'active';
   @Prop sortMode: ConnectionSortMode = 'date';
   @Prop searchOpen: boolean = false;
@@ -242,18 +215,13 @@ export struct ConnectionsPage {
   onCloseConnection: (id: string) => void = (): void => {};
   onReturnHome: () => void = (): void => {};
 
-  private activeTabIndex(): number {
-    if (this.tab === 'closed') {
-      return 1;
-    }
-    if (this.tab === 'all') {
-      return 2;
-    }
-    return 0;
-  }
-
-  private counts(): ConnectionCounts {
-    return countConnections(this.connections);
+  private filterOptions(): SegmentOption[] {
+    const counts: ConnectionCounts = countConnections(this.connections);
+    return [
+      { id: 'conn-tab-active', label: '活跃 ' + counts.active },
+      { id: 'conn-tab-closed', label: '已关闭 ' + counts.closed },
+      { id: 'conn-tab-all', label: '全部 ' + counts.all }
+    ];
   }
 
   private filtered(): ConnectionRecord[] {
@@ -313,53 +281,20 @@ export struct ConnectionsPage {
         })
       } else {
         Column({ space: 10 }) {
-          Row() {
-            Stack({ alignContent: Alignment.Start }) {
-              Row()
-                .width('33.3333%')
-                .height(36)
-                .borderRadius(ThemeRadius.pill)
-                .backgroundColor(ThemeColors.bgCard)
-                .shadow({ radius: 4, color: '#14000000', offsetX: 0, offsetY: 1 })
-                .translate({ x: `${this.activeTabIndex() * 100}%` })
-                .animation({ curve: ThemeMotion.springSnappy() })
-
-              Row() {
-                ConnectionSegmentButton({
-                  label: '活跃',
-                  count: this.counts().active,
-                  selected: this.tab === 'active',
-                  btnId: 'conn-tab-active',
-                  onPick: (): void => {
-                    this.onChangeTab('active');
-                  }
-                })
-                ConnectionSegmentButton({
-                  label: '已关闭',
-                  count: this.counts().closed,
-                  selected: this.tab === 'closed',
-                  btnId: 'conn-tab-closed',
-                  onPick: (): void => {
-                    this.onChangeTab('closed');
-                  }
-                })
-                ConnectionSegmentButton({
-                  label: '全部',
-                  count: this.counts().all,
-                  selected: this.tab === 'all',
-                  btnId: 'conn-tab-all',
-                  onPick: (): void => {
-                    this.onChangeTab('all');
-                  }
-                })
-              }
+          Row({ space: 12 }) {
+            Row() {
+              SegmentedControl({
+                selected: CONNECTION_FILTERS.indexOf(this.tab),
+                options: this.filterOptions(),
+                onSelect: (index: number): void => { this.onChangeTab(CONNECTION_FILTERS[index]); }
+              })
               .width('100%')
+              .constraintSize({ maxWidth: isMediumOrLarger(this.widthBp) ? 340 : '100%' })
             }
-            .width('100%')
-            .constraintSize({ maxWidth: isMediumOrLarger(this.widthBp) ? 340 : '100%' })
-            .padding(3)
-            .backgroundColor(ThemeColors.circleBtnBg)
-            .borderRadius(ThemeRadius.pill)
+            .layoutWeight(1)
+            if (isMediumOrLarger(this.widthBp)) {
+              this.actions()
+            }
           }
           .width('100%')
           .justifyContent(FlexAlign.Start)
@@ -407,7 +342,7 @@ export struct ConnectionsPage {
         }
         .width('100%')
         .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
-        .padding({ top: 4, bottom: 12 })
+        .padding({ bottom: 12 })
 
         Stack({ alignContent: Alignment.Bottom }) {
           Column() {

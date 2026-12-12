@@ -1,3 +1,4 @@
+import { SegmentedControl } from './SegmentedControl';
 import { ProfileEmptyState } from './ProfileEmptyState';
 import { NavigationRow } from './NavigationRow';
 import {
@@ -19,6 +20,8 @@ import {
   ThemeSpacing
 } from '../theme/ThemeTokens';
 import { formatExpireDate, formatProfileSummaryLine, formatProfileSource, formatProfileUpdate, quotaExceeded, quotaPercent, quotaUsageText } from './ProfileFormat';
+
+const ROUTING_MODES: RoutingMode[] = ['rule', 'global', 'direct'];
 
 @Component
 struct HomeProfileSection {
@@ -492,37 +495,6 @@ export struct HomeTab {
     }
   }
 
-  private modeIndex(): number {
-    if (this.routingMode === 'global') {
-      return 1;
-    }
-    if (this.routingMode === 'direct') {
-      return 2;
-    }
-    return 0;
-  }
-
-  @Builder
-  private buildModeSegment(label: string, mode: RoutingMode, idStr: string) {
-    Button(label, { stateEffect: false })
-      .id(idStr)
-      .layoutWeight(1)
-      .height(ThemeSpacing.touchMinHeight)
-      .borderRadius(ThemeRadius.pill)
-      .fontSize(ThemeFont.rowValue)
-      .fontWeight(this.routingMode === mode ? FontWeight.Medium : FontWeight.Regular)
-      .fontColor(this.routingMode === mode ? ThemeColors.accentText : ThemeColors.textSecondary)
-      .animation(ThemeMotion.colorFast())
-      .backgroundColor(Color.Transparent)
-      .enabled(!this.isTransitionBusy() && (mode !== 'global' || this.globalSupported) &&
-        (mode !== 'direct' || this.directSupported))
-      .onClick((): void => {
-        if (this.routingMode !== mode) {
-          this.onSetRoutingMode(mode);
-        }
-      })
-  }
-
   private statusNotice(): string {
     const messages: string[] = [];
     if (this.hasProfileMismatch()) {
@@ -743,27 +715,16 @@ export struct HomeTab {
     Column() {
       if (this.routingModesEnabled) {
         Column() {
-          Stack({ alignContent: Alignment.Start }) {
-            Row()
-              .width('33.3333%')
-              .height(ThemeSpacing.touchMinHeight)
-              .borderRadius(ThemeRadius.pill)
-              .backgroundColor(ThemeColors.bgCard)
-              .shadow({ radius: 4, color: '#14000000', offsetX: 0, offsetY: 1 })
-              .translate({ x: `${this.modeIndex() * 100}%` })
-              .animation({ curve: ThemeMotion.springSnappy() })
-
-            Row() {
-              this.buildModeSegment('规则', 'rule', 'mode-rule-btn')
-              this.buildModeSegment('全局', 'global', 'mode-global-btn')
-              this.buildModeSegment('直连', 'direct', 'mode-direct-btn')
-            }
-            .width('100%')
-          }
-          .width('100%')
-          .padding(3)
-          .backgroundColor(ThemeColors.bgSub)
-          .borderRadius(ThemeRadius.pill)
+          SegmentedControl({
+            onCard: true,
+            selected: ROUTING_MODES.indexOf(this.routingMode),
+            options: [
+              { id: 'mode-rule-btn', label: '规则', disabled: this.isTransitionBusy() },
+              { id: 'mode-global-btn', label: '全局', disabled: this.isTransitionBusy() || !this.globalSupported },
+              { id: 'mode-direct-btn', label: '直连', disabled: this.isTransitionBusy() || !this.directSupported }
+            ],
+            onSelect: (index: number): void => { this.onSetRoutingMode(ROUTING_MODES[index]); }
+          })
         }
         .width('100%')
         .padding({ left: 14, right: 14, top: 12, bottom: 12 })
