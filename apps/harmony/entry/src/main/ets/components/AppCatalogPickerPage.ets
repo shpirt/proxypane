@@ -1,15 +1,17 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { MAX_APP_BUNDLES } from '@proxypane/contract';
 import {
-  isMediumOrLarger, panelCorners, panelPadding, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius,
-  ThemeSpacing
+  isMediumOrLarger, panelBackground, panelPadding, panelRadius, standardContentMaxWidth, ThemeColors, ThemeFont,
+  ThemeMotion, ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
+import { ListSearchField } from './ListSearchField';
 import { APP_CATALOG_CATEGORIES, CatalogAppItem, HARMONY_APP_CATALOG } from './HarmonyAppCatalog';
 
 const CATEGORY_HEIGHT = 32;
 
 @Component
 struct CatalogCategoryChip {
+  @Prop wide: boolean = false;
   @Prop label: string = '';
   @Prop selected: boolean = false;
   @Prop chipId: string = '';
@@ -19,17 +21,19 @@ struct CatalogCategoryChip {
     Button(this.label)
       .id(this.chipId)
       .height(CATEGORY_HEIGHT)
-      .padding({ left: 12, right: 12 })
+      .constraintSize({ minWidth: this.wide ? 0 : 72 })
+      .padding({ left: this.wide ? 12 : 16, right: this.wide ? 12 : 16 })
       .borderRadius(ThemeRadius.pill)
-      .fontSize(13)
+      .fontSize(this.wide ? 13 : ThemeFont.body)
       .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
       .fontColor(this.selected ? ThemeColors.onAccent : ThemeColors.textSecondary)
       .backgroundColor(this.selected ? ThemeColors.accentFill : ThemeColors.bgCard)
       .animation(ThemeMotion.colorFast())
       .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
-      .onClick((): void => {
-        this.onPick();
-      })
+      .accessibilitySelected(this.selected)
+      .responseRegion({ x: 0, y: this.wide ? 0 : (CATEGORY_HEIGHT - ThemeSpacing.touchMinHeight) / 2,
+        width: '100%', height: this.wide ? CATEGORY_HEIGHT : ThemeSpacing.touchMinHeight })
+      .onClick((): void => { this.onPick(); })
   }
 }
 
@@ -39,61 +43,43 @@ struct CatalogAppRow {
   @Prop bundleName: string = '';
   @Prop selected: boolean = false;
   @Prop rowId: string = '';
-  @Prop showDivider: boolean = false;
   onToggle: () => void = (): void => {};
 
   build() {
-    Column() {
-      if (this.showDivider) {
-        Divider()
-          .strokeWidth('1px')
-          .color(ThemeColors.divider)
-          .margin({ left: 16 })
+    Row({ space: 12 }) {
+      Column({ space: 2 }) {
+        Text(this.name)
+          .fontSize(ThemeFont.rowLabel)
+          .fontColor(ThemeColors.textPrimary)
+        Text(this.bundleName)
+          .fontSize(ThemeFont.caption)
+          .fontColor(ThemeColors.textMuted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
-      Row({ space: 12 }) {
-        Column({ space: 2 }) {
-          Text(this.name)
-            .fontSize(ThemeFont.rowLabel)
-            .fontColor(ThemeColors.textPrimary)
-          Text(this.bundleName)
-            .fontSize(ThemeFont.caption)
-            .fontColor(ThemeColors.textMuted)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
 
-        Row() {
-          if (this.selected) {
-            SymbolGlyph($r('sys.symbol.checkmark'))
-              .fontSize(13)
-              .fontColor([ThemeColors.onAccent])
-              .transition(ThemeMotion.scaleFade())
-          }
-        }
-        .width(22)
-        .height(22)
-        .borderRadius(ThemeRadius.pill)
-        .backgroundColor(this.selected ? ThemeColors.accentFill : Color.Transparent)
-        .border({
-          width: this.selected ? 0 : 1.5,
-          color: ThemeColors.textMuted
-        })
-        .animation(ThemeMotion.colorFast())
-        .justifyContent(FlexAlign.Center)
-      }
-      .id(this.rowId)
-      .width('100%')
-      .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-      .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-      .alignItems(VerticalAlign.Center)
-      .hoverEffect(HoverEffect.Highlight)
-      .onClick((): void => {
-        this.onToggle();
-      })
+      // The row owns selection so tapping the checkmark and tapping the label behave alike.
+      Checkbox()
+        .select(this.selected)
+        .selectedColor(ThemeColors.accentFill)
+        .width(20).height(20).margin(0)
+        .hitTestBehavior(HitTestMode.None)
+        .focusable(false)
+        .accessibilityLevel('no')
     }
+    .id(this.rowId)
     .width('100%')
+    .constraintSize({ minHeight: 56 })
+    .padding({ left: ThemeSpacing.cardPadding, right: ThemeSpacing.cardPadding, top: 10, bottom: 10 })
+    .accessibilityGroup(true)
+    .accessibilityChecked(this.selected)
+    .alignItems(VerticalAlign.Center)
+    .hoverEffect(HoverEffect.Highlight)
+    .onClick((): void => {
+      this.onToggle();
+    })
   }
 }
 
@@ -106,12 +92,18 @@ export struct AppCatalogPickerPage {
   @State private searchQuery: string = '';
   @State private selectedCategory: string = '全部';
   private readonly categories: Scroller = new Scroller();
+  private readonly apps: Scroller = new Scroller();
 
   onToggleBundle: (bundleName: string) => void = (): void => {};
   onToggleFilteredAll: (filteredBundles: string[], allSelected: boolean) => void = (): void => {};
 
   private headerInset(): number {
     return isMediumOrLarger(this.widthBp) ? 0 : ThemeSpacing.pageHorizontal;
+  }
+
+  private updateSearch(value: string): void {
+    this.searchQuery = value;
+    this.apps.scrollToIndex(0);
   }
 
   private filteredApps(): CatalogAppItem[] {
@@ -147,68 +139,47 @@ export struct AppCatalogPickerPage {
   build() {
     Column() {
       Column() {
-        Column({ space: 8 }) {
-          Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.magnifyingglass'))
-              .fontSize(17)
-              .fontColor([ThemeColors.textMuted])
-
-            TextInput({ placeholder: `搜索应用名称或包名（内置 ${HARMONY_APP_CATALOG.length} 项）`, text: this.searchQuery })
-              .id('catalog-search-input')
-              .layoutWeight(1)
-              .height(ThemeSpacing.touchMinHeight)
-              .backgroundColor(Color.Transparent)
-              .fontColor(ThemeColors.textPrimary)
-              .placeholderColor(ThemeColors.textMuted)
-              .padding(0)
-              .onChange((value: string): void => {
-                this.searchQuery = value;
-              })
-
-            if (this.searchQuery.length > 0) {
-              Row() {
-                SymbolGlyph($r('sys.symbol.xmark'))
-                  .fontSize(16)
-                  .fontColor([ThemeColors.textMuted])
-              }
-              .id('catalog-search-clear-btn')
-              .width(36)
-              .height(36)
-              .justifyContent(FlexAlign.Center)
-              .onClick((): void => {
-                this.searchQuery = '';
-              })
-            }
-          }
+        Column({ space: isMediumOrLarger(this.widthBp) ? 8 : 0 }) {
+          ListSearchField({
+            idPrefix: 'catalog',
+            placeholder: isMediumOrLarger(this.widthBp) ?
+              `搜索应用名称或包名（内置 ${HARMONY_APP_CATALOG.length} 项）` : '搜索应用名称或包名',
+            query: this.searchQuery,
+            onChangeQuery: (value: string): void => { this.updateSearch(value); },
+            onClear: (): void => { this.updateSearch(''); }
+          })
           .width(LayoutPolicy.matchParent)
           .margin({ left: this.headerInset(), right: this.headerInset() })
-          .height(ThemeSpacing.touchMinHeight)
-          .padding({ left: 14, right: 8 })
-          .backgroundColor(ThemeColors.bgCard)
-          .borderRadius(ThemeRadius.pill)
 
-          List({ space: 6, scroller: this.categories }) {
+          List({ space: isMediumOrLarger(this.widthBp) ? 6 : 8, scroller: this.categories }) {
             ForEach(APP_CATALOG_CATEGORIES, (cat: string, index: number): void => {
               ListItem() {
                 CatalogCategoryChip({
+                  wide: isMediumOrLarger(this.widthBp),
                   label: cat,
                   selected: this.selectedCategory === cat,
                   chipId: `catalog-cat-${cat}`,
                   onPick: (): void => {
-                    this.selectedCategory = cat;
+                    if (this.selectedCategory !== cat) {
+                      this.selectedCategory = cat;
+                      this.apps.scrollToIndex(0);
+                    }
                     this.categories.scrollToIndex(index, true, ScrollAlign.AUTO);
                   }
                 })
               }
             }, (cat: string): string => cat)
           }
+          .id('catalog-categories')
           .listDirection(Axis.Horizontal)
+          .alignListItem(ListItemAlign.Center)
           .contentStartOffset(this.headerInset())
           .contentEndOffset(this.headerInset())
-          .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(16) })
+          .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(10) })
           .scrollBar(BarState.Off)
           .width('100%')
-          .height(CATEGORY_HEIGHT)
+          .height(isMediumOrLarger(this.widthBp) ? CATEGORY_HEIGHT : ThemeSpacing.touchMinHeight)
+          .margin({ top: isMediumOrLarger(this.widthBp) ? 0 : 4 })
 
           Row() {
             Text(`已选 ${this.selectedBundles.length} / ${MAX_APP_BUNDLES}`)
@@ -224,7 +195,8 @@ export struct AppCatalogPickerPage {
                 .fontSize(ThemeFont.caption)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(ThemeColors.accentText)
-                .padding({ left: 10, right: 2, top: 4, bottom: 4 })
+                .padding({ left: 10, right: isMediumOrLarger(this.widthBp) ? 2 : 0, top: 4, bottom: 4 })
+                .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 0 : ThemeSpacing.touchMinHeight })
                 .onClick((): void => {
                   const items = this.filteredApps();
                   const bundles: string[] = [];
@@ -236,7 +208,9 @@ export struct AppCatalogPickerPage {
             }
           }
           .width('100%')
-          .padding({ left: this.headerInset() + 2, right: this.headerInset(), top: 4 })
+          .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 0 : ThemeSpacing.touchMinHeight })
+          .padding(isMediumOrLarger(this.widthBp) ? { left: 2, top: 4 } :
+            { left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal })
           .alignItems(VerticalAlign.Center)
         }
         .width('100%')
@@ -244,44 +218,55 @@ export struct AppCatalogPickerPage {
       }
       .width('100%')
       .padding({ left: isMediumOrLarger(this.widthBp) ? 16 : 0,
-        right: isMediumOrLarger(this.widthBp) ? 16 : 0, top: 8, bottom: 10 })
+        right: isMediumOrLarger(this.widthBp) ? 16 : 0, top: 8, bottom: isMediumOrLarger(this.widthBp) ? 10 : 0 })
       .alignItems(HorizontalAlign.Center)
 
+      if (!isMediumOrLarger(this.widthBp)) {
+        Divider().color(ThemeColors.divider).strokeWidth('1px')
+          .margin({ left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal })
+      }
       Column() {
-        Scroll() {
-          Column() {
+        List({ scroller: this.apps }) {
+          ListItemGroup() {
             if (this.filteredApps().length === 0) {
-              Text('未找到匹配应用，可返回上一页「手动添加包名」')
-                .fontSize(ThemeFont.body)
-                .fontColor(ThemeColors.textMuted)
-                .textAlign(TextAlign.Center)
-                .padding({ left: 16, right: 16, top: 24, bottom: 24 })
-                .width('100%')
+              ListItem() {
+                Text('未找到匹配应用，可返回上一页「手动添加包名」')
+                  .fontSize(ThemeFont.body)
+                  .fontColor(ThemeColors.textMuted)
+                  .textAlign(TextAlign.Center)
+                  .padding({ left: 16, right: 16, top: 24, bottom: 24 })
+                  .width('100%')
+              }
             } else {
               ForEach(this.filteredApps(), (item: CatalogAppItem, index: number): void => {
-                CatalogAppRow({
-                  name: item.name,
-                  bundleName: item.bundleName,
-                  selected: this.selectedBundles.indexOf(item.bundleName) >= 0,
-                  rowId: `catalog-app-${index}`,
-                  showDivider: index > 0,
-                  onToggle: (): void => {
-                    this.onToggleBundle(item.bundleName);
-                  }
-                })
+                ListItem() {
+                  CatalogAppRow({
+                    name: item.name,
+                    bundleName: item.bundleName,
+                    selected: this.selectedBundles.indexOf(item.bundleName) >= 0,
+                    rowId: `catalog-app-${index}`,
+                    onToggle: (): void => {
+                      this.onToggleBundle(item.bundleName);
+                    }
+                  })
+                }
               }, (item: CatalogAppItem): string => item.bundleName)
             }
           }
-          .width('100%')
-          .backgroundColor(ThemeColors.bgCard)
-          .borderRadius(ThemeRadius.card)
+          .divider({
+            strokeWidth: '1px', color: ThemeColors.divider,
+            startMargin: ThemeSpacing.cardPadding, endMargin: ThemeSpacing.cardPadding
+          })
+          .backgroundColor(panelBackground(this.widthBp))
+          .borderRadius(panelRadius(this.widthBp))
+          .clip(true)
         }
-        .align(Alignment.Top)
+        .id('catalog-app-list')
         .contentEndOffset(this.bottomInset)
         .width('100%').height('100%')
         .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
-        .backgroundColor(isMediumOrLarger(this.widthBp) ? Color.Transparent : ThemeColors.bgCard)
-        .borderRadius(panelCorners(this.widthBp))
+        .scrollBar(isMediumOrLarger(this.widthBp) ? BarState.Auto : BarState.Off)
+        .borderRadius(panelRadius(this.widthBp))
         .clip(true)
       }
       .width('100%')

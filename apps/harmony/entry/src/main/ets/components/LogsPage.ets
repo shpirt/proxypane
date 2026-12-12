@@ -3,7 +3,8 @@ import { SegmentedControl, SegmentOption } from './SegmentedControl';
 import { formatClockTime, formatLogLevel, formatLogMessage, LogEntry, LogLevel, LogRow } from '@proxypane/contract';
 import { LogListSource, logRowKey } from '../control/LogListSource';
 import {
-  isMediumOrLarger, panelCorners, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius
+  isMediumOrLarger, panelBackground, panelRadius, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion,
+  ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
 
 type FilterLevel = LogLevel | 'all';
@@ -95,7 +96,8 @@ export struct LogsPage {
         Button('重新读取')
           .id('logs-retry-btn')
           .height(44).fontSize(ThemeFont.rowValue)
-          .fontColor(ThemeColors.accentText).backgroundColor(ThemeColors.bgSub)
+          .fontColor(ThemeColors.accentText)
+          .backgroundColor(isMediumOrLarger(this.widthBp) ? ThemeColors.bgSub : ThemeColors.bgCard)
           .onClick((): void => { this.onPullLogs(); })
       }
     }
@@ -214,6 +216,7 @@ export struct LogsPage {
     .constraintSize({ minHeight: 56 })
     .padding({ left: 16, right: 12 })
     Divider().color(ThemeColors.divider).strokeWidth('1px')
+      .margin(isMediumOrLarger(this.widthBp) ? 0 : { left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal })
   }
 
   @Builder
@@ -269,12 +272,15 @@ export struct LogsPage {
               }
               this.line(row.entry)
             }
+            .padding(isMediumOrLarger(this.widthBp) ? 0 :
+              { left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal })
           }
         }, (row: LogRow): string => logRowKey(row))
       }
       .id(this.entries.length > 0 ? 'logs-text' : 'logs-stream')
       .width('100%').height('100%')
       .contentEndOffset(this.bottomInset)
+      .scrollBar(isMediumOrLarger(this.widthBp) ? BarState.Auto : BarState.Off)
       .maintainVisibleContentPosition(!this.following)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: false })
       .onScrollStart((): void => { this.scrolling = true; })
@@ -310,16 +316,16 @@ export struct LogsPage {
     }
     .width('100%')
     .layoutWeight(1)
-    .padding(isMediumOrLarger(this.widthBp) ? { left: 12, right: 12 } : { left: 16, right: 16 })
+    .padding(isMediumOrLarger(this.widthBp) ? { left: 12, right: 12 } : 0)
   }
 
   build() {
     Column() {
-      Column({ space: 12 }) {
+      Column({ space: isMediumOrLarger(this.widthBp) ? 12 : 4 }) {
         if (isMediumOrLarger(this.widthBp)) {
           this.filters()
         } else {
-          Column({ space: 12 }) {
+          Column({ space: 10 }) {
             this.filters()
           }
           .width('100%')
@@ -332,8 +338,8 @@ export struct LogsPage {
           }
           .layoutWeight(this.split && isMediumOrLarger(this.widthBp) ? 61 : 1)
           .height('100%')
-          .borderRadius(panelCorners(this.widthBp))
-          .backgroundColor(ThemeColors.bgCard)
+          .borderRadius(panelRadius(this.widthBp))
+          .backgroundColor(panelBackground(this.widthBp))
           .clip(true)
 
           if (this.split && isMediumOrLarger(this.widthBp)) {
