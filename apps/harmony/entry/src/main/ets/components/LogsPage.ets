@@ -40,6 +40,7 @@ export struct LogsPage {
   @State private following: boolean = true;
   private streamReady: boolean = false;
   private scrolling: boolean = false;
+  private readonly filterSwiper: SwiperController = new SwiperController();
   private readonly stream: Scroller = new Scroller();
   private readonly source: LogListSource = new LogListSource();
   onToggleAutoPull: (isOn: boolean) => void = (): void => {};
@@ -105,15 +106,17 @@ export struct LogsPage {
   private levelTrack() {
     if (this.compactFilters) {
       Row({ space: 6 }) {
-        Swiper() {
+        Swiper(this.filterSwiper) {
           SegmentedControl({
             selected: LEVELS.indexOf(this.filter),
             options: COMMON_LEVELS,
+            showTrack: false,
             onSelect: (index: number): void => { this.onFilter(LEVELS[index]); }
           })
           SegmentedControl({
             selected: LEVELS.indexOf(this.filter) - PAGE_SIZE,
             options: OTHER_LEVELS,
+            showTrack: false,
             onSelect: (index: number): void => { this.onFilter(LEVELS[index + PAGE_SIZE]); }
           })
         }
@@ -124,6 +127,7 @@ export struct LogsPage {
         .loop(false)
         .indicator(false)
         .duration(220)
+        .backgroundColor(ThemeColors.circleBtnBg)
         .borderRadius(ThemeRadius.pill)
         .clip(true)
         .onChange((index: number): void => { this.filterPage = index; })
@@ -137,7 +141,9 @@ export struct LogsPage {
         .width(44).height(44)
         .focusable(true)
         .accessibilityText(this.filterPage === 0 ? '更多日志级别' : '常用日志级别')
-        .onClick((): void => { this.filterPage = this.filterPage === 0 ? 1 : 0; })
+        .onClick((): void => {
+          this.filterSwiper.changeIndex(this.filterPage === 0 ? 1 : 0, true);
+        })
       }
       .width('100%')
     } else {
