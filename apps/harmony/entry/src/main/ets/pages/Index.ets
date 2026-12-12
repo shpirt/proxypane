@@ -46,15 +46,12 @@ import {
   ThemeMotion
 } from '../theme/ThemeTokens';
 import { HomeTab } from '../components/HomeTab';
-import { AddProfileSheet } from '../components/AddProfileSheet';
-import { SwitchProfileSheet } from '../components/SwitchProfileSheet';
 import { GlobalExitSheet } from '../components/GlobalExitSheet';
 import { NodesTab } from '../components/NodesTab';
 import { NodeSortSheet } from '../components/NodeSortSheet';
+import { ProfileSheet } from '../control/ProfileSheet';
+import { ProfileSheets } from '../components/ProfileSheets';
 import { ProfilesTab } from '../components/ProfilesTab';
-import { ProfileMoreSheet } from '../components/ProfileMoreSheet';
-import { EditProfileSheet } from '../components/EditProfileSheet';
-import { ProfileInfoSheet } from '../components/ProfileInfoSheet';
 import { SettingsTab } from '../components/SettingsTab';
 import { ProcessLogPanel } from '../components/ProcessLogPanel';
 import { LogsPage } from '../components/LogsPage';
@@ -157,8 +154,6 @@ struct Index {
   @State exportingDiagnostics: boolean = false;
   @State autoPullLogs: boolean = false;
   private logsPageVisible: boolean = false;
-  @State subName: string = '';
-  @State subUrl: string = '';
   @State profiles: ProfileMeta[] = [];
   @State selectedProfileId: string = '';
   @State runningProfileId: string = '';
@@ -198,18 +193,9 @@ struct Index {
   @State themeMode: ThemeMode = 'system';
   @State nodeLayout: NodeLayoutMode = 'grid';
   @State nodeSortMode: NodeSortMode = 'default';
-  @State showAddProfileSheet: boolean = false;
-  @State addSheetGen: number = 0;
-  @State showSwitchProfileSheet: boolean = false;
   @State showGlobalExitSheet: boolean = false;
+  @State private profileSheet: ProfileSheet = new ProfileSheet();
   @State addSheetError: string = '';
-  @State activeProfileSheetId: string = '';
-  @State showProfileMoreSheet: boolean = false;
-  @State showEditProfileSheet: boolean = false;
-  @State editSheetGen: number = 0;
-  @State showProfileInfoSheet: boolean = false;
-  @State editDraftName: string = '';
-  @State editDraftUrl: string = '';
   @State editSheetError: string = '';
   @State refreshingProfileId: string = '';
   @State showDnsSheet: boolean = false;
@@ -570,7 +556,7 @@ struct Index {
             throw new ProfileActionError('store_error');
           }
         },
-        onNeedsUrlFix: (id: string): void => { this.openEditProfileSheet(id); },
+        onNeedsUrlFix: (id: string): void => { this.profileSheet = this.profileSheet.open('edit', id); },
         onStateChange: (state: UiProfileState): void => { this.syncProfileState(state); },
         onSelectedLoaded: async (meta: ProfileMeta | undefined): Promise<void> => {
           await this.projectSelectedProfile(meta);
@@ -1081,77 +1067,6 @@ struct Index {
     return this.nodeDelayMap[this.globalOutbound] ?? '';
   }
 
-  private activeSheetProfile(): ProfileMeta | undefined {
-    if (this.activeProfileSheetId.length === 0) {
-      return undefined;
-    }
-    return this.profiles.find((p: ProfileMeta): boolean => p.id === this.activeProfileSheetId);
-  }
-
-  private openAddProfileSheet(): void {
-    this.profileCtrl?.updateAddDraft();
-    this.subUrl = '';
-    this.addSheetGen += 1;
-    this.showAddProfileSheet = true;
-  }
-
-  private openEditProfileSheet(id: string): void {
-    const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
-    if (target === undefined) {
-      return;
-    }
-    this.activeProfileSheetId = id;
-    this.editDraftName = target.name;
-    this.editDraftUrl = '';
-    this.profileCtrl?.updateEditDraft();
-    this.editSheetGen += 1;
-    if (this.showProfileMoreSheet) {
-      this.showProfileMoreSheet = false;
-      setTimeout((): void => {
-        this.showEditProfileSheet = true;
-      }, 150);
-    } else {
-      this.showEditProfileSheet = true;
-    }
-  }
-
-  private openProfileInfoSheet(id: string): void {
-    this.activeProfileSheetId = id;
-    if (this.showProfileMoreSheet) {
-      this.showProfileMoreSheet = false;
-      setTimeout((): void => {
-        this.showProfileInfoSheet = true;
-      }, 150);
-    } else {
-      this.showProfileInfoSheet = true;
-    }
-  }
-
-  private submitAddSubscriptionFromSheet(): void {
-    // Invalidate pending paste even when local validation leaves the draft open.
-    this.addSheetGen += 1;
-    this.profileCtrl?.submitAddSubscription(this.subName, this.subUrl, (): void => {
-      this.subName = '';
-      this.showAddProfileSheet = false;
-    }, (): void => {
-      // Drop accepted credentials before the download starts (ADR 0009).
-      this.subUrl = '';
-    });
-  }
-
-  private saveEditProfile(): void {
-    const target = this.activeSheetProfile();
-    if (target === undefined) {
-      return;
-    }
-    this.editSheetGen += 1;
-    this.profileCtrl?.runSaveEdit(target.id, this.editDraftName, this.editDraftUrl, (): void => {
-      this.showEditProfileSheet = false;
-    }, (): void => {
-      this.editDraftUrl = '';
-    });
-  }
-
   private currentWidthBp(): WidthBreakpoint {
     return this.breakpoint !== undefined ? this.breakpoint.widthBreakpoint : WidthBreakpoint.WIDTH_SM;
   }
@@ -1185,59 +1100,6 @@ struct Index {
   }
 
   @Builder
-  private buildAddProfileSheet() {
-    AddProfileSheet({
-      subName: this.subName,
-      subUrl: this.subUrl,
-      profileBusy: this.profileBusy,
-      errorText: this.addSheetError,
-      sheetGen: this.addSheetGen,
-      onNameChange: (v: string): void => {
-        if (!this.showAddProfileSheet || v === this.subName) return;
-        this.subName = v;
-        this.profileCtrl?.updateAddDraft(this.addSheetError);
-      },
-      onUrlChange: (v: string): void => {
-        if (!this.showAddProfileSheet || v === this.subUrl) {
-          return;
-        }
-        this.subUrl = v;
-        this.profileCtrl?.updateAddDraft();
-      },
-      onSubmitSubscription: (): void => {
-        this.submitAddSubscriptionFromSheet();
-      },
-      onError: (msg: string): void => {
-        if (!this.showAddProfileSheet) {
-          return;
-        }
-        this.profileCtrl?.updateAddDraft(msg);
-      }
-    })
-  }
-
-  @Builder
-  private buildSwitchProfileSheet() {
-    SwitchProfileSheet({
-      profiles: this.profiles,
-      selectedProfileId: this.selectedProfileId,
-      runningProfileId: this.runningProfileId,
-      sessionActive: this.isVpnSessionActive(),
-      busy: this.profileBusy,
-      onSelectProfile: (id: string): void => {
-        this.showSwitchProfileSheet = false;
-        if (id !== this.selectedProfileId) {
-          this.profileCtrl?.runSelect(id);
-        }
-      },
-      onManageProfiles: (): void => {
-        this.showSwitchProfileSheet = false;
-        this.switchTab(2);
-      }
-    })
-  }
-
-  @Builder
   private buildNodeSortSheet() {
     NodeSortSheet({
       nodeLayout: this.nodeLayout,
@@ -1252,82 +1114,6 @@ struct Index {
         this.prefs?.updateNodeSortMode(mode).catch(() => {});
         this.showNodeSortSheet = false;
       }
-    })
-  }
-
-  @Builder
-  private buildProfileMoreSheet() {
-    ProfileMoreSheet({
-      profile: this.activeSheetProfile(),
-      busy: this.profileBusy,
-      onEdit: (): void => {
-        if (this.activeProfileSheetId.length > 0) {
-          this.openEditProfileSheet(this.activeProfileSheetId);
-        }
-      },
-      onReimportLocal: (): void => {
-        if (this.activeProfileSheetId.length > 0) {
-          this.showProfileMoreSheet = false;
-          this.profileCtrl?.replaceLocal(this.activeProfileSheetId);
-        }
-      },
-      onShowInfo: (): void => {
-        if (this.activeProfileSheetId.length > 0) {
-          this.openProfileInfoSheet(this.activeProfileSheetId);
-        }
-      },
-      onRollback: (): void => {
-        if (this.activeProfileSheetId.length > 0) {
-          this.showProfileMoreSheet = false;
-          this.profileCtrl?.rollback(this.activeProfileSheetId);
-        }
-      },
-      onAskDelete: (): void => {
-        if (this.activeProfileSheetId.length > 0) {
-          this.showProfileMoreSheet = false;
-          this.profileCtrl?.askDelete(this.activeProfileSheetId);
-        }
-      }
-    })
-  }
-
-  @Builder
-  private buildEditProfileSheet() {
-    EditProfileSheet({
-      profile: this.activeSheetProfile(),
-      draftName: this.editDraftName,
-      draftUrl: this.editDraftUrl,
-      busy: this.profileBusy,
-      errorText: this.editSheetError,
-      sheetGen: this.editSheetGen,
-      onNameChange: (v: string): void => {
-        if (!this.showEditProfileSheet || v === this.editDraftName) return;
-        this.editDraftName = v;
-        this.profileCtrl?.updateEditDraft();
-      },
-      onUrlChange: (v: string): void => {
-        if (!this.showEditProfileSheet || v === this.editDraftUrl) {
-          return;
-        }
-        this.editDraftUrl = v;
-        this.profileCtrl?.updateEditDraft();
-      },
-      onSave: (): void => {
-        this.saveEditProfile();
-      },
-      onError: (msg: string): void => {
-        if (!this.showEditProfileSheet) {
-          return;
-        }
-        this.profileCtrl?.updateEditDraft(msg);
-      }
-    })
-  }
-
-  @Builder
-  private buildProfileInfoSheet() {
-    ProfileInfoSheet({
-      profile: this.activeSheetProfile()
     })
   }
 
@@ -1993,13 +1779,13 @@ struct Index {
               this.switchTab(2);
             },
             onOpenAddProfile: (): void => {
-              this.openAddProfileSheet();
+              this.profileSheet = this.profileSheet.open('add');
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
             },
             onOpenSwitchProfile: (): void => {
-              this.showSwitchProfileSheet = true;
+              this.profileSheet = this.profileSheet.open('switch');
             },
             onOpenGlobalExit: (): void => {
               this.showGlobalExitSheet = true;
@@ -2037,7 +1823,7 @@ struct Index {
             nodeLatencyMap: this.nodeLatencyMap,
             expandedGroupIds: this.expandedGroupIds,
             onOpenAddProfile: (): void => {
-              this.openAddProfileSheet();
+              this.profileSheet = this.profileSheet.open('add');
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
@@ -2080,7 +1866,7 @@ struct Index {
             refreshingProfileId: this.refreshingProfileId,
             userErrorText: this.profileErrorText,
             onOpenAddProfile: (): void => {
-              this.openAddProfileSheet();
+              this.profileSheet = this.profileSheet.open('add');
             },
             onImportLocal: (): void => {
               this.profileCtrl?.runImportLocal();
@@ -2097,8 +1883,7 @@ struct Index {
               this.profileCtrl?.refreshSingle(id);
             },
             onMoreProfile: (id: string): void => {
-              this.activeProfileSheetId = id;
-              this.showProfileMoreSheet = true;
+              this.profileSheet = this.profileSheet.open('more', id);
             }
           })
         }
@@ -2175,34 +1960,19 @@ struct Index {
       .layoutWeight(1)
       .width('100%')
 
-      Column()
-        .height(0)
-        .bindSheet($$this.showAddProfileSheet, this.buildAddProfileSheet(), {
-          title: { title: '添加订阅' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas,
-          onDisappear: (): void => {
-            this.addSheetGen += 1;
-            this.subUrl = '';
-            this.profileCtrl?.updateAddDraft();
-          }
-        })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showSwitchProfileSheet, this.buildSwitchProfileSheet(), {
-          title: { title: '切换配置' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCard
-        })
+      ProfileSheets({
+        sheet: $profileSheet,
+        preferType: this.sheetPreferType(),
+        profiles: this.profiles,
+        selectedProfileId: this.selectedProfileId,
+        runningProfileId: this.runningProfileId,
+        sessionActive: this.isVpnSessionActive(),
+        busy: this.profileBusy,
+        addError: this.addSheetError,
+        editError: this.editSheetError,
+        controller: this.profileCtrl,
+        onManage: (): void => { this.switchTab(2); }
+      })
 
       Column()
         .height(0)
@@ -2220,47 +1990,6 @@ struct Index {
         .height(0)
         .bindSheet($$this.showNodeSortSheet, this.buildNodeSortSheet(), {
           title: { title: '排序与视图' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
-        })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showProfileMoreSheet, this.buildProfileMoreSheet(), {
-          title: { title: this.activeSheetProfile()?.name ?? '更多操作' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas
-        })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showEditProfileSheet, this.buildEditProfileSheet(), {
-          title: { title: this.activeSheetProfile()?.source === 'subscription' ? '编辑名称与链接' : '重命名' },
-          height: SheetSize.FIT_CONTENT,
-          preferType: this.sheetPreferType(),
-          detents: [SheetSize.FIT_CONTENT],
-          dragBar: true,
-          showClose: true,
-          backgroundColor: ThemeColors.bgCanvas,
-          onDisappear: (): void => {
-            this.editSheetGen += 1;
-            this.editDraftUrl = '';
-            this.profileCtrl?.updateEditDraft();
-          }
-        })
-
-      Column()
-        .height(0)
-        .bindSheet($$this.showProfileInfoSheet, this.buildProfileInfoSheet(), {
-          title: { title: '配置信息' },
           height: SheetSize.FIT_CONTENT,
           preferType: this.sheetPreferType(),
           detents: [SheetSize.FIT_CONTENT],

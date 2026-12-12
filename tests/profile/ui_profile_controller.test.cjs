@@ -1,7 +1,10 @@
 // Host Node tests for UiProfileController (error isolation, VPN-active confirmation, busy guard).
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const path = require('node:path');
 const storeMod = require(process.argv[2]);
+const { ProfileSheet } = require(path.resolve(path.dirname(process.argv[2]),
+  '../../apps/harmony/entry/src/main/ets/control/ProfileSheet.js'));
 const {
   ProfileActionError, ProfileManager, ProfileStore, SecretBox, StoreError, SubscriptionDownloader, UiProfileController
 } = storeMod;
@@ -164,6 +167,32 @@ async function waitIdle(controller) {
 }
 
 async function main() {
+  // A follow-up can only open once the matching "more" sheet has actually gone away.
+  const idle = new ProfileSheet();
+  for (const kind of ['edit', 'info']) {
+    const more = idle.open('more', 'first');
+    assert.equal(more.visible('more'), true);
+    const outgoing = more.close(kind);
+    assert.equal(outgoing.visible('more'), false);
+    assert.equal(outgoing.visible(kind), false);
+    assert.equal(outgoing.open('more', 'second'), outgoing);
+    assert.equal(outgoing.close(kind === 'info' ? 'edit' : 'info'), outgoing);
+    assert.equal(outgoing.dismissed('add', true), outgoing);
+    assert.equal(outgoing.dismissed('more', false).kind, 'none');
+    const shown = outgoing.dismissed('more', true);
+    assert.equal(shown.visible(kind), true);
+    assert.equal(shown.profileId, 'first');
+    assert.equal(shown.dismissed('more', true), shown);
+    assert.equal(shown.dismissed(kind, true).profileId, '');
+  }
+  for (const kind of ['add', 'switch']) {
+    const sheet = idle.open(kind);
+    assert.equal(sheet.visible(kind), true);
+    assert.equal(sheet.dismissed(kind, false).kind, 'none');
+    assert.equal(sheet.close().dismissed(kind, false).kind, 'none');
+  }
+  assert.equal(idle.open('edit', 'repair').visible('edit'), true);
+  assert.equal(idle.open('more', '').kind, 'none');
   // Only stored revisions and the exact revision still used by the VPN survive a refresh.
   {
     const { store, controller } = setup();

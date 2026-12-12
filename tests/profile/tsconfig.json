@@ -7,6 +7,7 @@
     "rootDir": "../.."
   },
   "files": [
-    "../../modules/profile-store/Index.ts"
+    "../../modules/profile-store/Index.ts",
+    "../../apps/harmony/entry/src/main/ets/control/ProfileSheet.ts"
   ]
 }
