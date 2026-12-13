@@ -9,9 +9,21 @@
 
 ## 界面预览
 
+### 手机
+
 | 首页 | 节点 | 配置 | 设置 |
 | --- | --- | --- | --- |
 | ![首页](docs/assets/screenshots/home.jpg) | ![节点](docs/assets/screenshots/nodes.jpg) | ![配置](docs/assets/screenshots/profiles.jpg) | ![设置](docs/assets/screenshots/settings.jpg) |
+
+### 平板横屏
+
+| 首页 | 节点 |
+| --- | --- |
+| ![平板首页](docs/assets/screenshots/tablet-home.jpg) | ![平板节点](docs/assets/screenshots/tablet-nodes.jpg) |
+
+| 配置 | 设置 |
+| --- | --- |
+| ![平板配置](docs/assets/screenshots/tablet-profiles.jpg) | ![平板设置](docs/assets/screenshots/tablet-settings.jpg) |
 
 ## 主要功能
 
