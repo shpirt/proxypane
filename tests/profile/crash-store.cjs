@@ -63,13 +63,14 @@ async function verify(setup) {
       const { id, current, previous } = rows[0];
       const rev = cut === 'before' ? 2 : 3;
       assert.equal(await store.selected(), id);
-      assert.deepEqual([current.rev, previous.rev], [rev, rev - 1]);
+      assert.equal(current.rev, rev);
+      assert.equal(previous, undefined);
       const dir = `profiles/${id}`;
-      assert.deepEqual(await files.list(dir), ['r1.body', 'r2.body', 'r3.body'], 'test must capture an actual orphan');
+      assert.deepEqual(await files.list(dir), ['r2.body', 'r3.body'], 'test must capture an actual orphan');
       assert.equal(await store.sweep(['sing-box']), 1);
-      assert.deepEqual(await files.list(dir), [`r${rev - 1}.body`, `r${rev}.body`]);
+      assert.deepEqual(await files.list(dir), [`r${rev}.body`]);
       assert.equal(await store.sweep(['sing-box']), 0);
-      for (const n of [rev, rev - 1]) assert.equal(await reader.readBody(`${id}:r${n}`), `v${n}`);
+      assert.equal(await reader.readBody(`${id}:r${rev}`), `v${rev}`);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   }
 }

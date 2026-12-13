@@ -17,20 +17,15 @@ export interface StoreFiles {
 
 // Key-encryption key held by the platform keystore (HUKS): AES-256-GCM, not exportable.
 export interface KeyWrapper {
-  // Creates the key only when it does not exist (never replacing one) and returns its id. A new key
-  // gets a new random id, so secrets sealed under an earlier key are recognised as unreadable.
-  ensureKey(): Promise<string>;
   // Id of the current key, or '' when there is none.
   currentKeyId(): Promise<string>;
-  wrap(dataKey: Uint8Array, aad: Uint8Array): Promise<Uint8Array>;
   // Throws StoreError 'key_unavailable' when the key is missing, 'keystore_error' otherwise.
   unwrap(wrapped: Uint8Array, aad: Uint8Array): Promise<Uint8Array>;
 }
 
-// Software AES-256-GCM for bodies; the result of seal is ciphertext followed by the 16-byte tag.
+// Legacy AES-256-GCM reader. The ciphertext ends with a 16-byte tag.
 export interface Aead {
   random(length: number): Uint8Array;
-  seal(key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, plaintext: Uint8Array): Promise<Uint8Array>;
   // Throws StoreError 'integrity' when the tag does not verify.
   open(key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, sealed: Uint8Array): Promise<Uint8Array>;
 }

@@ -1,4 +1,5 @@
 // Host Node tests for UiProfileController (error isolation, VPN-active confirmation, busy guard).
+const LegacyBox = require('./legacy-box.cjs');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -6,7 +7,7 @@ const storeMod = require(process.argv[2]);
 const { ProfileSheet } = require(path.resolve(path.dirname(process.argv[2]),
   '../../apps/harmony/entry/src/main/ets/control/ProfileSheet.js'));
 const {
-  ProfileActionError, ProfileManager, ProfileStore, SecretBox, StoreError, SubscriptionDownloader, UiProfileController
+  ProfileActionError, ProfileManager, ProfileStore, StoreError, SubscriptionDownloader, UiProfileController
 } = storeMod;
 
 class MemoryFiles {
@@ -78,7 +79,7 @@ const textCodec = {
 function setup(options = {}) {
   const files = new MemoryFiles();
   const keys = new FakeKeys();
-  const box = new SecretBox(keys, aead, textCodec);
+  const box = new LegacyBox(keys, aead, textCodec);
   let clockNow = 1000;
   const store = options.store ?? new ProfileStore(files, box, textCodec, () => ++clockNow, aead.random);
   let vpnActive = false;
@@ -142,6 +143,7 @@ function setup(options = {}) {
 
   return {
     controller,
+    files, box,
     manager,
     store,
     keys,
@@ -228,13 +230,10 @@ async function main() {
       const next = await store.update(current.id, JSON.stringify({ revision: i }), validate);
       cache.set(ref(next.current.rev), i);
       await refresh(ref(1));
-      assert.deepEqual(new Set(cache.keys()), new Set([otherRef, ref(1), ref(i - 1), ref(i)]));
+      assert.deepEqual(new Set(cache.keys()), new Set([otherRef, ref(1), ref(i)]));
     }
-    await store.rollback(current.id, validate);
-    await refresh(ref(1));
-    assert.deepEqual([...cache.values()], ['other', 'running', 11]);
     await refresh('');
-    assert.deepEqual([...cache.values()], ['other', 11]);
+    assert.deepEqual([...cache.values()], ['other', 12]);
     await store.remove(current.id, ['sing-box']);
     await refresh('');
     assert.deepEqual([...cache.keys()], [otherRef]);
@@ -389,6 +388,7 @@ async function main() {
     assert.equal(h.controller.snapshot().profileErrorText, '');
 
     // Trigger url_unreadable via key loss + refreshSingle -> next refreshSingle routes to onNeedsUrlFix
+    await h.files.writeAtomic(`profiles/${id}/u1.url`, await h.box.seal('url', id, 1, textCodec.encode('https://sub.example/1')));
     h.keys.key = null;
     h.controller.refreshSingle(id);
     await waitIdle(h.controller);
@@ -682,6 +682,7 @@ async function main() {
 
     // Lose key + refreshSingle -> status becomes url_unreadable, hasSelectedProfile stays true
     const id = h.controller.snapshot().profiles[0].id;
+    await h.files.writeAtomic(`profiles/${id}/u1.url`, await h.box.seal('url', id, 1, textCodec.encode('https://sub.example/1')));
     h.keys.key = null;
     h.controller.refreshSingle(id);
     await waitIdle(h.controller);
@@ -791,7 +792,7 @@ async function main() {
 
   // A failed read after a successful write cannot publish an apply event or a success message.
   for (const phase of ['list', 'published']) {
-    for (const action of ['single', 'all', 'replace', 'rollback']) {
+    for (const action of ['single', 'all', 'replace']) {
       let body = '{}';
       let supersede = false;
       let ready = false;
@@ -805,7 +806,7 @@ async function main() {
           queueMicrotask(() => h.controller.refresh());
         }
       });
-      if (action === 'replace' || action === 'rollback') {
+      if (action === 'replace') {
         h.setPickedFile({ name: 'local', content: body });
         await h.controller.importLocal();
       } else {
@@ -817,14 +818,12 @@ async function main() {
       h.setRunningProfileId(id);
       body = '{"outbounds":[]}';
       h.setPickedFile({ name: 'local', content: body });
-      if (action === 'rollback') await h.manager.replaceLocalProfile(id, body);
       supersede = phase === 'published';
       if (!supersede) h.manager.list = async () => { throw new StoreError('corrupt_index', 'test read'); };
       h.toasts.length = 0;
       if (action === 'single') h.controller.refreshSingle(id);
       if (action === 'all') h.controller.refreshAll();
       if (action === 'replace') h.controller.replaceLocal(id);
-      if (action === 'rollback') h.controller.rollback(id);
       await waitIdle(h.controller);
       assert.equal(h.controller.snapshot().profileErrorText, 'err:corrupt_index', action);
       assert.deepEqual(h.contentChangedMetas, [], action);

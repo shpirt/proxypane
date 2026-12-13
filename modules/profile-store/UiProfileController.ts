@@ -129,13 +129,12 @@ export class UiProfileController {
     this.ports.onStateChange(this.snapshot());
   }
 
-  // A live tunnel may still use a revision already dropped from the store's two-version history.
+  // A live tunnel may still use a revision that is no longer current.
   pruneRevisionCache<T>(cache: Map<string, T>, runningRef: string): void {
     if (cache.size === 0) return;
     const keep = new Set<string>();
     for (const meta of this.profiles) {
       if (meta.current !== null) keep.add(formatProfileRef(meta.id, meta.current.rev));
-      if (meta.previous !== null) keep.add(formatProfileRef(meta.id, meta.previous.rev));
     }
     cache.forEach((_value: T, ref: string): void => {
       if (ref !== runningRef && !keep.has(ref)) cache.delete(ref);
@@ -480,25 +479,6 @@ export class UiProfileController {
         this.ports.onShow('message', formatProfileActionLog('Reimport refused', error as Object));
         this.emit();
         this.ports.onToast(this.actionError);
-      }
-    });
-  }
-
-  rollback(id: string): void {
-    this.runProfile(async (): Promise<void> => {
-      try {
-        const outcome = await this.ports.manager.rollback(id);
-        this.pendingRefreshErrors.delete(id);
-        this.actionError = '';
-        this.ports.onShow('message', `profile.rolled_back rev=${outcome.meta.current?.rev ?? 0}`);
-        if (await this.readCatalog() !== this.refreshGeneration || !this.matchesRevision(outcome.meta)) return;
-        this.ports.onProfileContentChanged?.(outcome.meta);
-        this.notifyStatus('已恢复上一可用配置');
-        this.emit();
-      } catch (error) {
-        this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
-        this.ports.onShow('message', formatProfileActionLog('Rollback failed', error as Object));
-        this.emit();
       }
     });
   }

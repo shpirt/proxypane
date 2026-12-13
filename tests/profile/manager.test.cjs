@@ -1,4 +1,5 @@
-// ProfileManager, SubscriptionDownloader and ProfileStore.rollback host tests (no network).
+// ProfileManager and SubscriptionDownloader host tests (no network).
+const LegacyBox = require('./legacy-box.cjs');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const storeMod = require(process.argv[2]);
@@ -225,7 +226,7 @@ async function main() {
     );
   }
 
-  // 4. ProfileManager lifecycle: add subscription, failed refresh preserves r1, successful refresh creates r2, rollback restores r1, delete cleans core workDir.
+  // 4. ProfileManager lifecycle: add subscription, failed refresh preserves r1, successful refresh creates r2, delete cleans core workDir.
   {
     const subUrl = 'https://sub.example.com/api?token=SUB-SECRET-123';
     const r1Body = JSON.stringify({ ok: true, rev: 1 });
@@ -238,52 +239,28 @@ async function main() {
     assert.equal(added.meta.host, 'sub.example.com');
     assert.equal(added.meta.current.rev, 1);
     assert.equal(await ctx.manager.selectedId(), added.meta.id);
-    assert.ok(!ctx.files.everything().includes('SUB-SECRET-123'));
+    assert.ok(!textCodec.decode(ctx.files.data.get('index.json')).includes('SUB-SECRET-123'));
 
     // Failed refresh keeps r1 intact
     nextBody = badBody;
     await expectActionError(ctx.manager.refreshSubscription(added.meta.id), 'invalid_profile', 'SUB-SECRET-123');
     assert.equal(await ctx.reader.readBody(`${added.meta.id}:r1`), r1Body);
 
-    // Successful refresh -> r2 (previous r1)
+    // Successful refresh -> r2
     nextBody = r2Body;
     const updated = await ctx.manager.refreshSubscription(added.meta.id);
     assert.equal(updated.meta.current.rev, 2);
-    assert.equal(updated.meta.previous.rev, 1);
     assert.equal(await ctx.reader.readBody(`${added.meta.id}:r2`), r2Body);
 
-    // Rollback whose previous revision fails validation is refused and keeps r2
-    await assert.rejects( // rejects: rollback skips validation
-      ctx.store.rollback(added.meta.id, async () => { const r = new storeMod.ValidationResult(); r.ok = false; r.code = 'bad'; return r; }),
-      err => err instanceof StoreError && err.code === 'invalid_profile'
-    );
-    assert.equal((await ctx.store.list())[0].current.rev, 2);
-
-    // Explicit rollback -> restores r1 and drops r2
-    const rolled = await ctx.manager.rollback(added.meta.id);
-    assert.equal(rolled.meta.current.rev, 1);
-    assert.equal(rolled.meta.previous, null);
-    assert.equal(await ctx.reader.readBody(`${added.meta.id}:r1`), r1Body);
-    await assert.rejects(ctx.reader.readBody(`${added.meta.id}:r2`), StoreError);
-    // Second rollback with no previous fails cleanly
-    await expectActionError(ctx.manager.rollback(added.meta.id), 'not_found');
-    // Subsequent update after rollback gets rev 3 (never reuses rolled-back rev 2)
     const r3Body = JSON.stringify({ ok: true, rev: 3 });
     nextBody = r3Body;
-    const afterRollback = await ctx.manager.refreshSubscription(added.meta.id);
-    assert.equal(afterRollback.meta.current.rev, 3);
-    assert.equal(afterRollback.meta.previous.rev, 1);
-    // Rollback index write failure preserves r3 and r1
-    ctx.files.failWrites = /^index\.json$/;
-    await expectActionError(ctx.manager.rollback(added.meta.id), 'store_error');
-    ctx.files.failWrites = null;
-    assert.equal((await ctx.manager.list())[0].current.rev, 3);
-    assert.equal(await ctx.reader.readBody(`${added.meta.id}:r1`), r1Body);
+    const third = await ctx.manager.refreshSubscription(added.meta.id);
+    assert.equal(third.meta.current.rev, 3);
     // select('') fails without clearing selectedId
     await expectActionError(ctx.manager.select(''), 'invalid_argument');
     assert.equal(await ctx.manager.selectedId(), added.meta.id);
 
-    // VPN-active guard blocks deleting the running profile & sweep(), while allowing online add/refresh/rollback & non-running delete
+    // VPN-active guard blocks deleting the running profile & sweep(), while allowing online add/refresh & non-running delete
     ctx.setActive(true);
     ctx.setRunningId(added.meta.id);
     await expectActionError(ctx.manager.deleteProfile(added.meta.id), 'vpn_active_disconnect_required'); // rejects: deleteProfile skips VPN active guard
@@ -299,7 +276,6 @@ async function main() {
     const unchangedRefresh = await ctx.manager.refreshSubscription(added.meta.id);
     assert.equal(unchangedRefresh.changed, false); // rejects: refreshSubscription ignores unchanged body
     assert.equal(unchangedRefresh.meta.current.rev, 3);
-    assert.equal(unchangedRefresh.meta.previous.rev, 1);
 
     // Online refreshSubscription with changed body bumps rev and returns changed:true
     const r4Body = JSON.stringify({ ok: true, rev: 4 });
@@ -307,14 +283,14 @@ async function main() {
     const changedRefresh = await ctx.manager.refreshSubscription(added.meta.id);
     assert.equal(changedRefresh.changed, true);
     assert.equal(changedRefresh.meta.current.rev, 4);
-    assert.equal(changedRefresh.meta.previous.rev, 3);
-
-    // Online rollback succeeds while VPN is active
-    const rolledOnline = await ctx.manager.rollback(added.meta.id);
-    assert.equal(rolledOnline.changed, true);
-    assert.equal(rolledOnline.meta.current.rev, 3);
+    assert.equal(await ctx.reader.readBody(`${added.meta.id}:r3`), r3Body);
     ctx.setRunningId('');
     ctx.setActive(false);
+    assert.equal(await ctx.store.sweep([], () => true), 0);
+    assert.equal(await ctx.reader.readBody(`${added.meta.id}:r3`), r3Body);
+    assert.equal(await ctx.store.sweep([], () => false), 1);
+    assert.equal(await ctx.manager.sweep(), 0);
+    await assert.rejects(ctx.reader.readBody(`${added.meta.id}:r3`), StoreError);
 
     // Delete removes profile + url + core workDir
     await ctx.files.writeAtomic(`cores/sing-box/${added.meta.id}/cache.db`, new Uint8Array([1, 2, 3]));
@@ -330,6 +306,10 @@ async function main() {
     const ctx = setup(async () => ({ statusCode: 200, location: '', body: Uint8Array.from(Buffer.from(r1Body, 'utf8')) }));
     await expectActionError(ctx.manager.refreshSubscription('00000000-0000-4000-8000-000000000000'), 'not_found');
     const added = await ctx.manager.addSubscription('Sub2', subUrl, false);
+    const legacy = new LegacyBox(ctx.keys, aead, textCodec);
+    const id = added.meta.id;
+    await ctx.files.writeAtomic(`profiles/${id}/u1.url`, await legacy.seal('url', id, 1, textCodec.encode(subUrl)));
+    await ctx.files.writeAtomic(`profiles/${id}/r1.body`, await legacy.seal('body', id, 1, textCodec.encode(r1Body)));
     const unwrap = ctx.keys.unwrap;
     ctx.keys.unwrap = async () => { throw new StoreError('keystore_error', 'transient'); };
     const failing = await expectActionError(ctx.manager.refreshSubscription(added.meta.id), 'store_error', 'transient');
@@ -345,6 +325,12 @@ async function main() {
     await expectActionError(ctx.manager.refreshSubscription(added.meta.id), 'url_unreadable');
     assert.equal((await ctx.manager.list())[0].status, 'url_unreadable');
     await ctx.manager.updateSubscriptionUrl(added.meta.id, 'https://new.example.com/sub');
+    const currentKeyId = ctx.keys.currentKeyId;
+    ctx.keys.currentKeyId = async () => { throw new StoreError('keystore_error', 'temporary'); };
+    const error = await expectActionError(ctx.manager.refreshSubscription(id), 'store_error');
+    assert.equal(error.detailCode, 'keystore_error');
+    assert.equal((await ctx.manager.list())[0].current.rev, 1);
+    ctx.keys.currentKeyId = currentKeyId;
     const refreshed = await ctx.manager.refreshSubscription(added.meta.id);
     assert.equal(refreshed.meta.host, 'new.example.com');
     assert.equal(refreshed.meta.current.rev, 2);
@@ -535,7 +521,6 @@ async function main() {
     const replaced = await ctx.manager.replaceLocalProfile(local.meta.id, JSON.stringify({ ok: true, v: 2 }));
     assert.equal(replaced.changed, true);
     assert.equal(replaced.meta.current.rev, 2);
-    assert.equal(replaced.meta.previous.rev, 1);
     ctx.setRunningId('');
     ctx.setActive(false);
   }
@@ -628,7 +613,7 @@ async function main() {
     assert.equal(hopCount, 1);
   }
 
-  console.log('PASS: profile manager, subscription downloader and rollback fault tests');
+  console.log('PASS: profile manager, subscription downloader and revision fault tests');
 }
 
 main().catch(require('../mutation_failure.cjs'));

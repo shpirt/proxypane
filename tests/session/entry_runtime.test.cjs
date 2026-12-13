@@ -43,6 +43,7 @@ fake('./HarmonyPreferencesStorage', {
 });
 fake('./ProfileBinding', {
   ProfileBinding: class {
+    onSessionChange() {}
     constructor({ context }) {
       if (context.failStore) throw new Error('store');
       this.controller = { refresh: async () => { context.refreshes++; } };

@@ -492,7 +492,7 @@ export struct HomeTab {
       messages.push(this.session.userErrorText);
     }
     if (this.hasUrlWarning() && !this.hasBodyError()) {
-      messages.push('订阅链接无法解密，已保存的配置仍可用。请前往配置页修复链接');
+      messages.push('订阅链接无法读取，已保存的配置仍可用。请前往配置页修复链接');
     }
     return messages.join('\n');
   }

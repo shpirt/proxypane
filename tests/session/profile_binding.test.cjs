@@ -6,7 +6,13 @@ const { fake, load, output } = require('./resolve.cjs');
 const profiles = require(path.join(output, 'modules/profile-store/Index.js'));
 fake('@proxypane/profile-store', profiles);
 fake('@proxypane/profile-store/harmony/HarmonyStore', { openProfileStore: context => context.store });
-fake('./HarmonyProfileAccess', { createProfileManager: store => store.manager });
+fake('./HarmonyProfileAccess', {
+  createProfileManager(store, _dir, inUse, runningId) {
+    store.inUse = inUse;
+    store.runningId = runningId;
+    return store.manager;
+  }
+});
 const { ProfileBinding } = load('ProfileBinding');
 
 test('a failed body read clears offline nodes without applying the selection, then a retry uses the new ref', async () => {
@@ -39,4 +45,36 @@ test('a failed body read clears offline nodes without applying the selection, th
   await binding.controller.select(meta.id);
   assert.deepEqual(events, ['', 'clear', 'b:r2', 'nodes', 'reload b:r2']);
   assert.equal(binding.controller.snapshot().profileErrorText, '');
+});
+
+test('history cleanup runs once on idle and stops if a new session starts or the page exits', () => {
+  let busy = true, ref = 'a:r1', disposed = false;
+  const guards = [];
+  const store = { async sweep(coreIds, check) {
+    assert.deepEqual(coreIds, ['sing-box']);
+    guards.push(check);
+  } };
+  const binding = new ProfileBinding({
+    context: { store },
+    disposed: () => disposed,
+    session: { isVpnSessionActive: () => busy, getRunningProfileRef: () => ref }
+  });
+  binding.onSessionChange();
+  busy = false;
+  binding.onSessionChange();
+  assert.equal(guards.length, 0);
+  ref = '';
+  binding.onSessionChange();
+  binding.onSessionChange();
+  assert.equal(guards.length, 1);
+  assert.equal(guards[0](), false);
+  busy = true;
+  binding.onSessionChange();
+  assert.equal(guards[0](), true);
+  busy = false;
+  binding.onSessionChange();
+  disposed = true;
+  assert.equal(guards[1](), true);
+  assert.equal(store.inUse(), true, 'late writes from a disposed entry cannot delete a running revision');
+  assert.equal(store.runningId(), '');
 });

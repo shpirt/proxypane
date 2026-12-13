@@ -22,9 +22,6 @@ MANAGER = 'modules/profile-store/ProfileManager.ts'
 # High-risk security and storage-atomicity invariants only (run on demand via --with-mutations).
 # (name, file, original text, mutated text, target test script)
 MUTATIONS = [
-    ('rollback skips validation', STORE,
-     '      if (!result.ok) {\n        throw new StoreError(\'invalid_profile\', `profile failed validation: ${result.code}`);\n      }',
-     '      if (false) {}', 'manager.test.cjs'),
     ('redirect allows non-https scheme', MANAGER,
      '    if (!/^https:\\/\\//i.test(trimmed)) {\n      throw new ProfileActionError(\'redirect_refused\', \'redirect_non_https\');\n    }',
      '    if (false) {}', 'manager.test.cjs'),
@@ -50,16 +47,12 @@ MUTATIONS = [
      '      await this.store.remove(id, this.coreIds);',
      '      await this.store.remove(id, []);', 'manager.test.cjs'),
     ('setSubscriptionUrl overwrites old URL before index commit', STORE,
-     '      const nextPath = urlPath(id, nextUrlRev);',
-     '      const nextPath = urlPath(id, nextUrlRev);\n'
-     '      await this.files.writeAtomic(urlPath(id, oldUrlRev), await this.box.seal(\'url\', id, oldUrlRev, this.text.encode(url)));',
-     'store.test.cjs'),
+     '        nextPath = urlPath(id, nextUrlRev);',
+     '        nextPath = urlPath(id, nextUrlRev);\n'
+     '        await this.writeUrl(id, oldUrlRev, nextUrl);', 'store.test.cjs'),
     ('update throws on post-commit old revision cleanup failure', STORE,
-     '      if (dropped !== null) {\n        await this.bestEffortRemove(bodyPath(id, dropped.rev));\n      }',
-     '      if (dropped !== null) {\n        await this.files.remove(bodyPath(id, dropped.rev));\n      }', 'store.test.cjs'),
-    ('rollback throws on post-commit old revision cleanup failure', STORE,
-     '      if (oldCurrent !== null) {\n        await this.bestEffortRemove(bodyPath(id, oldCurrent.rev));\n      }',
-     '      if (oldCurrent !== null) {\n        await this.files.remove(bodyPath(id, oldCurrent.rev));\n      }', 'store.test.cjs'),
+     '      if (dropped !== null && !inUse()) {\n        await this.bestEffortRemove(bodyPath(id, dropped.rev));\n      }',
+     '      if (dropped !== null && !inUse()) {\n        await this.files.remove(bodyPath(id, dropped.rev));\n      }', 'store.test.cjs'),
 ]
 
 

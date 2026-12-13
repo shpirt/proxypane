@@ -8,7 +8,6 @@ export struct ProfileMoreSheet {
   onEdit: () => void = (): void => {};
   onReimportLocal: () => void = (): void => {};
   onShowInfo: () => void = (): void => {};
-  onRollback: () => void = (): void => {};
   onAskDelete: () => void = (): void => {};
 
   build() {
@@ -79,34 +78,6 @@ export struct ProfileMoreSheet {
           .enabled(!this.busy)
           .onClick((): void => {
             this.onShowInfo();
-          })
-
-          Divider()
-            .strokeWidth('1px')
-            .color(ThemeColors.divider)
-            .margin({ left: 16 })
-
-          Row({ space: 10 }) {
-            Column({ space: 2 }) {
-              Text('恢复上次可用配置')
-                .fontSize(ThemeFont.rowLabel)
-                .fontColor(this.profile.previous !== null ? ThemeColors.textPrimary : ThemeColors.textMuted)
-              if (this.profile.previous === null) {
-                Text('暂无可恢复的历史版本')
-                  .fontSize(ThemeFont.caption)
-                  .fontColor(ThemeColors.textMuted)
-              }
-            }
-            .layoutWeight(1)
-            .alignItems(HorizontalAlign.Start)
-          }
-          .id('more-rollback-profile-btn')
-          .width('100%')
-          .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-          .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-          .enabled(!this.busy && this.profile.previous !== null)
-          .onClick((): void => {
-            this.onRollback();
           })
 
           Divider()

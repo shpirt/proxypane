@@ -153,7 +153,7 @@ export function describeUserError(code: string): string {
     return '内核清理未确认，服务正在退出以回收资源';
   }
   if (trimmed === 'store_keystore_error' || trimmed === 'keystore_error') {
-    return '配置加解密暂时不可用，请稍后重试';
+    return '配置密钥服务暂时不可用，请稍后重试';
   }
   if (trimmed === 'store_key_unavailable' || trimmed === 'key_unavailable') {
     return '配置密钥不可用，请重新导入配置或更新订阅地址';
@@ -186,7 +186,7 @@ export function describeUserError(code: string): string {
     return '配置缺少 DNS 服务器';
   }
   if (trimmed === 'url_unreadable') {
-    return '订阅地址已无法解密，请点击「修复地址」重新输入';
+    return '订阅链接无法读取，请编辑配置重新输入';
   }
   if (trimmed === 'http_status') {
     return '订阅服务器返回异常状态码，请稍后重试';
@@ -195,7 +195,7 @@ export function describeUserError(code: string): string {
     return '订阅网络请求失败，请检查网络后重试';
   }
   if (trimmed === 'not_found' || trimmed === 'store_not_found') {
-    return '目标配置或上一版本不存在';
+    return '目标配置不存在';
   }
   if (trimmed === 'invalid_argument' || trimmed === 'store_invalid_argument') {
     return '输入参数格式无效';

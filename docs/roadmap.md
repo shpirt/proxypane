@@ -46,7 +46,7 @@ M1 当前先交付最小真实链路所需的事实：固定 sing-box 候选的�
 
 ## 配置管理收尾
 
-M3-007 排在[本轮技术债治理](tasks/M3-006-quality-audit.md)的存储修复之后、下一次公开发布候选之前。当前仅规划。由配置存储与应用集成维护者按 [ADR 0011](decisions/0011-profile-storage-transition.md) 分批交付，进入实施时建立任务文件。
+M3-007 排在[本轮技术债治理](tasks/M3-006-quality-audit.md)的存储修复之后、下一次公开发布候选之前。由配置存储与应用集成维护者按 [ADR 0011](decisions/0011-profile-storage-transition.md) 分批交付，进度见 [M3-007](tasks/M3-007-profile-storage.md)。
 
 1. 先用旧版建立升级样本。移除「恢复上次可用配置」入口及业务调用，单独回归更新失败保留当前配置、运行中修订读取及历史文件清理。
 2. 先让 UI 和 VPN 扩展读取新旧两种格式。此阶段仍用旧格式写入。

@@ -551,8 +551,8 @@ export class ProfileManager {
     this.getRunningProfileId = options.getRunningProfileId;
   }
 
-  list(): Promise<ProfileMeta[]> {
-    return this.store.list();
+  list(urls?: Map<string, string>): Promise<ProfileMeta[]> {
+    return this.store.list(urls);
   }
 
   selectedId(): Promise<string> {
@@ -607,8 +607,12 @@ export class ProfileManager {
     }
     try {
       return await this.store.readBody(formatProfileRef(existing.id, existing.current.rev));
-    } catch (_error) {
-      return undefined;
+    } catch (error) {
+      // Allow an explicit replacement after key loss, but never discard a retryable read.
+      if (error instanceof StoreError && (error.code === 'key_unavailable' || error.code === 'not_found')) {
+        return undefined;
+      }
+      throw mapStoreError(error as Object);
     }
   }
 
@@ -687,7 +691,7 @@ export class ProfileManager {
         result.ok = checked.ok;
         result.code = checked.ok ? '' : checkCode;
         return result;
-      }, summary, existing);
+      }, summary, existing, this.isVpnActive);
       return { meta: meta, notes: notes, changed: true };
     } catch (error) {
       throwIfStaleRefresh(error as Object);
@@ -758,7 +762,7 @@ export class ProfileManager {
         result.ok = checked.ok;
         result.code = checked.ok ? '' : checkCode;
         return result;
-      }, summary);
+      }, summary, undefined, this.isVpnActive);
       return { meta: meta, notes: notes, changed: true };
     } catch (error) {
       if (checkFailed) {
@@ -793,37 +797,6 @@ export class ProfileManager {
     }
   }
 
-  async rollback(id: string): Promise<ProfileOperationResult> {
-    let notes: string[] = [];
-    let checkFailed = false;
-    let checkCode = '';
-    const summary: ProfileSummaryPatch = {};
-    try {
-      const meta = await this.store.rollback(id, async (candidate: string): Promise<ValidationResult> => {
-        const checked = await this.check(candidate);
-        notes = checked.notes;
-        summary.nodeCount = checked.nodeCount;
-        summary.appScope = checked.appScope;
-        summary.appCount = checked.appCount;
-        summary.skippedNotesCount = notes.length;
-        if (!checked.ok) {
-          checkFailed = true;
-          checkCode = sanitizeDiagnosticCode(checked.code);
-        }
-        const result = new ValidationResult();
-        result.ok = checked.ok;
-        result.code = checked.ok ? '' : checkCode;
-        return result;
-      }, summary);
-      return { meta: meta, notes: notes, changed: true };
-    } catch (error) {
-      if (checkFailed) {
-        throw new ProfileActionError('invalid_profile', checkCode);
-      }
-      throw mapStoreError(error as Object);
-    }
-  }
-
   async deleteProfile(id: string): Promise<void> {
     this.requireProfileNotRunning(id);
     try {
@@ -836,7 +809,7 @@ export class ProfileManager {
   async sweep(): Promise<number> {
     this.requireDisconnected();
     try {
-      return await this.store.sweep(this.coreIds);
+      return await this.store.sweep(this.coreIds, this.isVpnActive);
     } catch (error) {
       throw mapStoreError(error as Object);
     }

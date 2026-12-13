@@ -203,7 +203,6 @@ export struct ProfileSheets {
       onEdit: (): void => { this.forms.sheet = this.forms.sheet.followUp('edit', this.target() !== undefined); },
       onShowInfo: (): void => { this.forms.sheet = this.forms.sheet.followUp('info', this.target() !== undefined); },
       onReimportLocal: (): void => { this.moreAction((id: string): void => this.controller?.replaceLocal(id)); },
-      onRollback: (): void => { this.moreAction((id: string): void => this.controller?.rollback(id)); },
       onAskDelete: (): void => { this.moreAction((id: string): void => this.controller?.askDelete(id)); }
     })
   }

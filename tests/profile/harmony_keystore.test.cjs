@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { test } = require('node:test');
 const { fake } = require('../session/resolve.cjs');
-const { SecretBox, StoreError } = require(process.argv[2]);
+const { StoreError } = require(process.argv[2]);
 
 const warnings = [];
 const huks = {
@@ -36,20 +36,6 @@ test('recreated UI entries share one serialized writer only within their own EL2
   assert.throws(() => openProfileStore({ ...context, area: 1 }), storeError('invalid_argument'));
 });
 
-test('nonce failure clears the allocated data key and reports a retryable error', async () => {
-  const dataKey = new Uint8Array(32).fill(7);
-  cryptoFramework.createRandom = () => ({
-    generateRandomSync(length) {
-      if (length === 32) return { data: dataKey };
-      throw providerError(17630001);
-    }
-  });
-  const box = new SecretBox({ ensureKey: async () => 'test' }, new FrameworkAead(), new TextEncoder());
-  const error = await box.seal('body', 'a', 1, new Uint8Array([1])).catch(e => e);
-  assert.ok(dataKey.every(byte => byte === 0));
-  storeError('keystore_error')(error);
-});
-
 test('random provider setup and incomplete results do not yield usable key material', () => {
   const aead = new FrameworkAead();
   cryptoFramework.createRandom = () => { throw providerError(17620001); };
@@ -58,7 +44,7 @@ test('random provider setup and incomplete results do not yield usable key mater
   assert.throws(() => aead.random(32), storeError('keystore_error'));
 });
 
-const unwrap = () => new HuksKeyWrapper(new FrameworkAead(), 'unused')
+const unwrap = () => new HuksKeyWrapper('unused')
   .unwrap(new Uint8Array(60), new Uint8Array(1));
 
 for (const synchronous of [true, false]) {
@@ -104,7 +90,7 @@ test('a failed key query never triggers key generation', async () => {
   let created = 0;
   huks.hasKeyItem = async () => { throw providerError(12000005); };
   huks.generateKeyItem = async () => { created++; };
-  await assert.rejects(new HuksKeyWrapper(new FrameworkAead(), 'unused').ensureKey(), storeError('keystore_error'));
+  await assert.rejects(new HuksKeyWrapper('unused').currentKeyId(), storeError('keystore_error'));
   assert.equal(created, 0);
 });
 
