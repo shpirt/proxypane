@@ -10,6 +10,7 @@ interface ProfileInfoRow {
 
 @Component
 export struct ProfileInfoSheet {
+  @Prop subscriptionUrl: string = '';
   @Prop profile: ProfileMeta | undefined = undefined;
 
   private recentUpdateText(p: ProfileMeta): string {
@@ -28,6 +29,8 @@ export struct ProfileInfoSheet {
         .fontSize(ThemeFont.rowValue)
         .fontColor(ThemeColors.textMuted)
       Text(row.value)
+        .wordBreak(WordBreak.BREAK_ALL)
+        .copyOption(CopyOptions.InApp)
         .fontSize(ThemeFont.rowValue)
         .fontColor(row.valueColor)
         .textAlign(TextAlign.End)
@@ -46,9 +49,9 @@ export struct ProfileInfoSheet {
           this.buildKvRow({ label: '名称', value: this.profile.name, valueColor: ThemeColors.textPrimary })
           Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
           this.buildKvRow({
-            label: '来源',
+            label: this.profile.source === 'subscription' ? '订阅链接' : '来源',
             value: this.profile.source === 'subscription' ?
-              (this.profile.host.length > 0 ? `订阅链接 (${this.profile.host})` : '订阅链接') : '本地 JSON 文件',
+              (this.subscriptionUrl || '订阅链接暂时无法读取') : '本地 JSON 文件',
             valueColor: ThemeColors.textSecondary
           })
           Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })

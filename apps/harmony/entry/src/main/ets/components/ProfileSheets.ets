@@ -12,16 +12,9 @@ import { SwitchProfileSheet } from './SwitchProfileSheet';
 @Observed
 export class ProfileForms {
   sheet: ProfileSheet = new ProfileSheet();
-  addError: string = '';
-  editError: string = '';
 
   open(kind: ProfileSheetKind, id: string = ''): void {
     this.sheet = this.sheet.open(kind, id);
-  }
-
-  updateErrors(add: string, edit: string): void {
-    if (this.addError !== add) this.addError = add;
-    if (this.editError !== edit) this.editError = edit;
   }
 }
 
@@ -37,6 +30,7 @@ export struct ProfileSheets {
 
   @State private addName: string = '';
   @State private editName: string | undefined = undefined;
+  @State private editUrl: string | undefined = undefined;
   @State private url: string = '';
   @State private generation: number = 0;
   private disposed: boolean = false;
@@ -61,6 +55,7 @@ export struct ProfileSheets {
         this.controller?.updateAddDraft();
       } else {
         this.editName = undefined;
+        this.editUrl = undefined;
         this.controller?.updateEditDraft();
       }
     }
@@ -103,17 +98,17 @@ export struct ProfileSheets {
       if (this.disposed || !this.forms.sheet.visible('add')) return;
       this.addName = '';
       this.forms.sheet = this.forms.sheet.close();
-    }, (): void => { this.url = ''; });
+    });
   }
 
   private submitEdit(): void {
     const target = this.target();
     if (!this.forms.sheet.visible('edit') || !target || this.catalog.busy) return;
     this.generation += 1;
-    this.controller?.runSaveEdit(target.id, this.editName ?? target.name, this.url, (): void => {
+    this.controller?.runSaveEdit(target.id, this.editName ?? target.name, this.editUrl ?? '', (): void => {
       if (this.disposed || !this.forms.sheet.visible('edit') || this.forms.sheet.profileId !== target.id) return;
       this.forms.sheet = this.forms.sheet.close();
-    }, (): void => { this.url = ''; });
+    });
   }
 
   @Builder
@@ -122,12 +117,11 @@ export struct ProfileSheets {
       subName: this.addName,
       subUrl: this.url,
       profileBusy: this.catalog.busy,
-      errorText: this.forms.addError,
       sheetGen: this.generation,
       onNameChange: (value: string): void => {
         if (!this.forms.sheet.visible('add') || value === this.addName) return;
         this.addName = value;
-        this.controller?.updateAddDraft(this.forms.addError);
+        this.controller?.updateAddDraft();
       },
       onUrlChange: (value: string): void => {
         if (!this.forms.sheet.visible('add') || value === this.url) return;
@@ -146,9 +140,8 @@ export struct ProfileSheets {
     EditProfileSheet({
       profile: this.target(),
       draftName: this.editName ?? this.target()?.name ?? '',
-      draftUrl: this.url,
+      draftUrl: this.editUrl ?? this.controller?.subscriptionUrl(this.target()?.id ?? '') ?? '',
       busy: this.catalog.busy,
-      errorText: this.forms.editError,
       sheetGen: this.generation,
       onNameChange: (value: string): void => {
         if (!this.forms.sheet.visible('edit') || value === (this.editName ?? this.target()?.name)) return;
@@ -156,8 +149,8 @@ export struct ProfileSheets {
         this.controller?.updateEditDraft();
       },
       onUrlChange: (value: string): void => {
-        if (!this.forms.sheet.visible('edit') || value === this.url) return;
-        this.url = value;
+        if (!this.forms.sheet.visible('edit') || value === this.editUrl) return;
+        this.editUrl = value;
         this.controller?.updateEditDraft();
       },
       onSave: (): void => { this.submitEdit(); },
@@ -215,7 +208,8 @@ export struct ProfileSheets {
       } else if (this.forms.sheet.kind === 'edit') {
         this.editContent()
       } else if (this.forms.sheet.kind === 'info') {
-        ProfileInfoSheet({ profile: this.target() })
+        ProfileInfoSheet({ profile: this.target(),
+          subscriptionUrl: this.controller?.subscriptionUrl(this.target()?.id ?? '') ?? '' })
       } else if (this.forms.sheet.kind === 'add') {
         this.addContent()
       } else if (this.forms.sheet.kind === 'switch') {
