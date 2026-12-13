@@ -24,7 +24,7 @@
 | [M3-005](tasks/M3-005-adaptive-ui.md) | in_progress | 双端主界面、连接记录、运行日志和订阅表单已分批复核，补测剩余失败路径 |
 | [M3-006](tasks/M3-006-quality-audit.md) | in_progress | [配置重载与旧订阅响应修复](evidence/2026-12-13-m3-006-static-fixes.md)已通过主机回归和签名构建，未装机。[入口拆分](tasks/M3-006/entry-state.md)待验证连接记录移除时详情自动收起。名单内浏览器未取得代理响应 |
 
-[M3-007 配置管理收尾](tasks/M3-007-profile-storage.md) 正在实施。
+[M3-007 配置管理收尾](tasks/M3-007-profile-storage.md) 已完成。
 
 ## 受影响的里程碑
 
@@ -33,4 +33,4 @@
 - **配置持久化与敏感数据边界**：见 M2-003；已接入正式应用。
 - **公开发布（M5）与可选 Clash 扩展（M4）**：按 [ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)，首版优先完整接入 `sing-box` 并完成全部应用功能与真机验收后直接推进 `M5`（候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料）；Clash 家族（`M4`）调整为可选后置扩展，不阻塞 `M5`。
 
-服务端计数和分应用转发按 [M3-006](tasks/M3-006-quality-audit.md#阻塞与下一步) 单独补测。后续存储变更见[配置管理收尾](roadmap.md#配置管理收尾)。另需补测 [M3-005](tasks/M3-005-adaptive-ui.md) 双端剩余交互与失败路径。继续跟进 GitHub 公开版本反馈并发布修复，按需推进 `M3-004` 剩余 `NOT RUN` 补测及 `M5` 发布门禁演练。公开附件的版本与校验值以 [Releases](https://github.com/shpirt/proxypane/releases) 为准。
+服务端计数和分应用转发按 [M3-006](tasks/M3-006-quality-audit.md#阻塞与下一步) 单独补测。另需补测 [M3-005](tasks/M3-005-adaptive-ui.md) 双端剩余交互与失败路径。继续跟进 GitHub 公开版本反馈并发布修复，按需推进 `M3-004` 剩余 `NOT RUN` 补测及 `M5` 发布门禁演练。公开附件的版本与校验值以 [Releases](https://github.com/shpirt/proxypane/releases) 为准。
