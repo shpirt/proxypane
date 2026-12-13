@@ -1,4 +1,4 @@
-import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+import { latencyLabelColor, ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
 @Component
 export struct GlobalExitSheet {
@@ -15,20 +15,6 @@ export struct GlobalExitSheet {
 
   private protoLabel(tag: string): string {
     return this.memberTypeMap[tag] ?? '';
-  }
-
-  private delayColor(label: string): Resource {
-    if (label === '超时' || label === '不可用') {
-      return ThemeColors.statusError;
-    }
-    if (label.endsWith('ms')) {
-      const val = parseInt(label, 10);
-      if (!Number.isNaN(val) && val > 250) {
-        return ThemeColors.statusWarn;
-      }
-      return ThemeColors.statusOk;
-    }
-    return ThemeColors.textMuted;
   }
 
   build() {
@@ -73,7 +59,7 @@ export struct GlobalExitSheet {
               Text(this.delayLabel(tag))
                 .fontSize(ThemeFont.rowValue)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(this.delayColor(this.delayLabel(tag)))
+                .fontColor(latencyLabelColor(this.delayLabel(tag)))
                 .fontFeature("'tnum' 1")
             }
           }

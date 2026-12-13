@@ -14,6 +14,7 @@ import {
   tabHeaderMinHeight,
   isLargeBreakpoint,
   isMediumOrLarger,
+  latencyLabelColor,
   standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
@@ -80,7 +81,7 @@ struct HomeProfileSection {
                 .height(3)
                 .borderRadius(ThemeRadius.pill)
                 .backgroundColor(quotaExceeded(this.profile.quota) ?
-                  ThemeColors.statusError : ThemeColors.accentFill)
+                  ThemeColors.statusError : ThemeColors.accentText)
             }
             .width('100%')
             .height(3)
@@ -400,20 +401,6 @@ export struct HomeTab {
     return '请选择一个配置后开始连接';
   }
 
-  private delayColor(label: string): Resource {
-    if (label === '超时' || label === '不可用') {
-      return ThemeColors.statusError;
-    }
-    if (label.endsWith('ms')) {
-      const val = parseInt(label, 10);
-      if (!Number.isNaN(val) && val > 250) {
-        return ThemeColors.statusWarn;
-      }
-      return ThemeColors.statusOk;
-    }
-    return ThemeColors.textMuted;
-  }
-
   @Builder
   private buildHeroActionButton() {
     if (this.hasBodyError() && !this.hasObservableSession()) {
@@ -477,6 +464,22 @@ export struct HomeTab {
     }
   }
 
+  private hasUserErrorNotice(): boolean {
+    return this.session.userErrorText.length > 0 &&
+      (this.session.homeErrorKind.length === 0 || this.session.serviceEndedAbnormal) &&
+      !this.hasBodyError();
+  }
+
+  private statusNoticeColor(): Resource {
+    if (this.hasUserErrorNotice()) {
+      return ThemeColors.statusError;
+    }
+    if (this.hasProfileMismatch() || this.hasUrlWarning() || this.session.serviceEndedAbnormal) {
+      return ThemeColors.statusWarn;
+    }
+    return ThemeColors.statusError;
+  }
+
   private statusNotice(): string {
     const messages: string[] = [];
     if (this.hasProfileMismatch()) {
@@ -485,8 +488,7 @@ export struct HomeTab {
       this.session.userErrorText.length === 0) {
       messages.push('原因未确认');
     }
-    if (this.session.userErrorText.length > 0 && (this.session.homeErrorKind.length === 0 || this.session.serviceEndedAbnormal) &&
-      !this.hasBodyError()) {
+    if (this.hasUserErrorNotice()) {
       messages.push(this.session.userErrorText);
     }
     if (this.hasUrlWarning() && !this.hasBodyError()) {
@@ -500,10 +502,9 @@ export struct HomeTab {
     Row({ space: 6 }) {
       if (this.statusNotice().length > 0) {
         Text(this.statusNotice())
-          .id(this.hasUrlWarning() ? 'home-url-warning-banner' : 'error-banner')
+          .id(this.hasUserErrorNotice() ? 'error-banner' : (this.hasUrlWarning() ? 'home-url-warning-banner' : 'error-banner'))
           .fontSize(ThemeFont.alert)
-          .fontColor(this.session.serviceEndedAbnormal ? ThemeColors.textSecondary :
-            (this.hasProfileMismatch() || this.hasUrlWarning() ? ThemeColors.statusWarn : ThemeColors.statusError))
+          .fontColor(this.statusNoticeColor())
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .constraintSize({ maxWidth: this.session.serviceEndedAbnormal || this.hasUrlWarning() || this.hasProfileMismatch() ?
@@ -671,7 +672,7 @@ export struct HomeTab {
       Text(this.catalog.error.length > 0 ? this.catalog.error : '当前没有可用配置，可先断开连接后前往配置页添加或重新导入')
         .id('home-empty-session-notice')
         .fontSize(ThemeFont.alert)
-        .fontColor(ThemeColors.statusWarn)
+        .fontColor(this.catalog.error.length > 0 ? ThemeColors.statusError : ThemeColors.statusWarn)
         .width('100%')
       Button('前往配置页')
         .id('home-empty-goto-profiles-btn')
@@ -688,7 +689,7 @@ export struct HomeTab {
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 14, bottom: 14 })
-    .backgroundColor(ThemeColors.alertAmberBg)
+    .backgroundColor(this.catalog.error.length > 0 ? ThemeColors.alertRedBg : ThemeColors.alertAmberBg)
     .borderRadius(ThemeRadius.card)
     .alignItems(HorizontalAlign.Start)
   }
@@ -760,7 +761,7 @@ export struct HomeTab {
                 Text(this.globalExitDelay)
                   .fontSize(ThemeFont.rowValue)
                   .fontWeight(FontWeight.Regular)
-                  .fontColor(this.delayColor(this.globalExitDelay))
+                  .fontColor(latencyLabelColor(this.globalExitDelay))
                   .fontFeature("'tnum' 1")
               }
               SymbolGlyph($r('sys.symbol.chevron_right'))
