@@ -167,7 +167,7 @@ struct ProfileListCard {
                 Text(`更新失败 · ${profileRefreshFailure(this.item)}`)
                   .id(`profile-refresh-error-${this.index}`)
                   .fontSize(ThemeFont.caption)
-                  .fontColor(ThemeColors.statusWarn)
+                  .fontColor(ThemeColors.statusError)
                   .width('100%')
               }
             }

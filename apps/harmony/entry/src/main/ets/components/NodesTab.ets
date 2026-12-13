@@ -12,6 +12,7 @@ import {
   tabHeaderMinHeight,
   nodeGridColumns,
   isMediumOrLarger,
+  latencyColor,
   standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
@@ -46,22 +47,6 @@ function formatLatencyText(lat: StructuredLatency): string {
     return '失败';
   }
   return '';
-}
-
-function pickLatencyColor(lat: StructuredLatency): Resource {
-  if (lat.status === 'ok' && lat.delayMs !== null) {
-    if (lat.delayMs <= 150) {
-      return ThemeColors.statusOk;
-    }
-    if (lat.delayMs <= 350) {
-      return ThemeColors.statusWarn;
-    }
-    return ThemeColors.statusError;
-  }
-  if (lat.status === 'timeout' || lat.status === 'error') {
-    return ThemeColors.statusError;
-  }
-  return ThemeColors.textMuted;
 }
 
 @Component
@@ -376,7 +361,7 @@ struct NodeGroupCard {
                         memberType: cell.member.type,
                         selected: this.group.selected === cell.member.id,
                         latencyText: formatLatencyText(resolveMemberLatency(cell.member, this.nodeLatencyMap)),
-                        latencyColor: pickLatencyColor(resolveMemberLatency(cell.member, this.nodeLatencyMap)),
+                        latencyColor: latencyColor(resolveMemberLatency(cell.member, this.nodeLatencyMap)),
                         tileId: `node-${this.groupIndex}-${cell.idx}`,
                         canSelect: this.group.selectable && this.nodeSelectionEnabled && !this.nodesBusy,
                         onSelect: (): void => {
@@ -406,7 +391,7 @@ struct NodeGroupCard {
                       memberType: member.type,
                       selected: this.group.selected === member.id,
                       latencyText: formatLatencyText(resolveMemberLatency(member, this.nodeLatencyMap)),
-                      latencyColor: pickLatencyColor(resolveMemberLatency(member, this.nodeLatencyMap)),
+                      latencyColor: latencyColor(resolveMemberLatency(member, this.nodeLatencyMap)),
                       rowId: `node-${this.groupIndex}-${mIdx}`,
                       showDivider: mIdx > 0,
                       canSelect: this.group.selectable && this.nodeSelectionEnabled && !this.nodesBusy,
