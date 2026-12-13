@@ -97,6 +97,7 @@ export struct ProfileSheets {
     this.controller?.submitAddSubscription(this.addName, this.url, (): void => {
       if (this.disposed || !this.forms.sheet.visible('add')) return;
       this.addName = '';
+      this.url = '';
       this.forms.sheet = this.forms.sheet.close();
     });
   }
@@ -149,7 +150,8 @@ export struct ProfileSheets {
         this.controller?.updateEditDraft();
       },
       onUrlChange: (value: string): void => {
-        if (!this.forms.sheet.visible('edit') || value === this.editUrl) return;
+        if (!this.forms.sheet.visible('edit') ||
+          value === (this.editUrl ?? this.controller?.subscriptionUrl(this.target()?.id ?? '') ?? '')) return;
         this.editUrl = value;
         this.controller?.updateEditDraft();
       },
