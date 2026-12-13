@@ -462,7 +462,7 @@ struct Index {
         .barOverlap(true)
         .barMode(BarMode.Fixed)
         .barBackgroundColor(Color.Transparent)
-        .animationDuration(220)
+        .animationDuration(0)
         .barFloatingStyle({
           barWidth: { mediumWidth: 350, largeWidth: 392 },
           systemMaterialEffect: {
