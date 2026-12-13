@@ -61,7 +61,7 @@ export struct ProfileInfoSheet {
           this.buildKvRow({
             label: '最近更新',
             value: this.recentUpdateText(this.profile),
-            valueColor: profileRefreshFailure(this.profile).length > 0 ? ThemeColors.statusWarn : ThemeColors.textSecondary
+            valueColor: profileRefreshFailure(this.profile).length > 0 ? ThemeColors.statusError : ThemeColors.textSecondary
           })
           Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
           this.buildKvRow({

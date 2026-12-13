@@ -411,7 +411,7 @@ export struct ConnectionsPage {
             Row({ space: 8 }) {
               SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
                 .fontSize(16)
-                .fontColor([ThemeColors.statusWarn])
+                .fontColor([ThemeColors.statusError])
               Text('刷新失败，显示上次记录')
                 .fontSize(ThemeFont.caption)
                 .fontColor(ThemeColors.textSecondary)
