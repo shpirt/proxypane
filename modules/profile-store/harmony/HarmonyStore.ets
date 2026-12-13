@@ -20,13 +20,6 @@ const TAG_LENGTH = 16;
 const HUKS_ITEM_NOT_EXIST = 12000011;
 const CRYPTO_GCM_FAILED = 17630001;
 
-function concat(first: Uint8Array, second: Uint8Array): Uint8Array {
-  const out = new Uint8Array(first.length + second.length);
-  out.set(first, 0);
-  out.set(second, first.length);
-  return out;
-}
-
 function keyParams(purpose: number): huks.HuksParam[] {
   return [
     { tag: huks.HuksTag.HUKS_TAG_ALGORITHM, value: huks.HuksKeyAlg.HUKS_ALG_AES },
@@ -46,38 +39,17 @@ function levelOnly(): huks.HuksOptions {
 }
 
 // Non-exportable AES-256-GCM key in HUKS, available after the first unlock, without user
-// authentication (the Extension has no UI). Only the UI process creates it.
+// authentication (the Extension has no UI). Read existing keys only (ADR 0011).
 export class HuksKeyWrapper implements KeyWrapper {
-  private readonly aead: Aead;
   private readonly idPath: string;
 
   // idPath: a non-secret file in the store root holding the current key's random id.
-  constructor(aead: Aead, idPath: string) {
-    this.aead = aead;
+  constructor(idPath: string) {
     this.idPath = idPath;
   }
 
   async currentKeyId(): Promise<string> {
     return await this.hasKey() ? this.readId() : '';
-  }
-
-  // Check-then-create: generateKeyItem itself would replace an existing alias, so a key is created
-  // only when hasKeyItem reports none. Only the UI process (single writer) calls this.
-  async ensureKey(): Promise<string> {
-    if (await this.hasKey()) {
-      const id = this.readId();
-      // A key without an id was created just before a crash, or survived a data clear that removed
-      // every secret: nothing usable is sealed under it, so it gets a fresh id.
-      return id !== '' ? id : this.writeNewId();
-    }
-    try {
-      await huks.generateKeyItem(KEK_ALIAS, {
-        properties: keyParams(huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_ENCRYPT | huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_DECRYPT)
-      });
-    } catch (error) {
-      throw new StoreError('keystore_error', `keystore key setup failed (${(error as BusinessError).code})`);
-    }
-    return this.writeNewId();
   }
 
   private async hasKey(): Promise<boolean> {
@@ -94,29 +66,6 @@ export class HuksKeyWrapper implements KeyWrapper {
     }
     const id = fileIo.readTextSync(this.idPath).trim();
     return /^[0-9a-f]{32}$/.test(id) ? id : '';
-  }
-
-  private writeNewId(): string {
-    let id = '';
-    this.aead.random(16).forEach((value: number) => {
-      id += (value < 16 ? '0' : '') + value.toString(16);
-    });
-    const directory = this.idPath.substring(0, this.idPath.lastIndexOf('/'));
-    if (!fileIo.accessSync(directory)) {
-      fileIo.mkdirSync(directory, true);
-    }
-    const temporary = `${this.idPath}.tmp`;
-    writeAtomicBytesSync(this.idPath, temporary, new util.TextEncoder().encodeInto(id));
-    return id;
-  }
-
-  async wrap(dataKey: Uint8Array, aad: Uint8Array): Promise<Uint8Array> {
-    const nonce = this.aead.random(NONCE_LENGTH);
-    const params = keyParams(huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_ENCRYPT);
-    params.push({ tag: huks.HuksTag.HUKS_TAG_NONCE, value: nonce });
-    params.push({ tag: huks.HuksTag.HUKS_TAG_ASSOCIATED_DATA, value: aad });
-    const sealed = await this.run(params, dataKey, 'wrap');
-    return concat(nonce, sealed);
   }
 
   async unwrap(wrapped: Uint8Array, aad: Uint8Array): Promise<Uint8Array> {
@@ -183,19 +132,6 @@ export class FrameworkAead implements Aead {
       throw new StoreError('keystore_error', 'random generator failed');
     }
     throw new StoreError('keystore_error', 'invalid random output length');
-  }
-
-  async seal(key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, plaintext: Uint8Array): Promise<Uint8Array> {
-    try {
-      const cipher = cryptoFramework.createCipher('AES256|GCM');
-      await cipher.init(cryptoFramework.CryptoMode.ENCRYPT_MODE, await this.symKey(key),
-        this.spec(nonce, aad, new Uint8Array(TAG_LENGTH)));
-      const body = await cipher.update({ data: plaintext });
-      const tag = await cipher.doFinal(null);
-      return concat(body.data, tag.data);
-    } catch (error) {
-      throw new StoreError('keystore_error', `body encryption failed (${(error as BusinessError).code})`);
-    }
   }
 
   async open(key: Uint8Array, nonce: Uint8Array, aad: Uint8Array, sealed: Uint8Array): Promise<Uint8Array> {
@@ -355,14 +291,14 @@ export function coreWorkDirectory(context: common.Context, coreId: string, profi
 export function openProfileStoreAt(root: string): ProfileStore {
   const aead = new FrameworkAead();
   const text = new Utf8();
-  return new ProfileStore(new SandboxFiles(root), new SecretBox(new HuksKeyWrapper(aead, `${root}/key-id`), aead, text),
+  return new ProfileStore(new SandboxFiles(root), new SecretBox(new HuksKeyWrapper(`${root}/key-id`), aead, text),
     text, (): number => Date.now(), (length: number): Uint8Array => aead.random(length));
 }
 
 export function openProfileReaderAt(root: string): ProfileReader {
   const aead = new FrameworkAead();
   const text = new Utf8();
-  return new ProfileReader(new SandboxFiles(root), new SecretBox(new HuksKeyWrapper(aead, `${root}/key-id`), aead, text), text);
+  return new ProfileReader(new SandboxFiles(root), new SecretBox(new HuksKeyWrapper(`${root}/key-id`), aead, text), text);
 }
 
 // Test probes only: whether the key-encryption key exists.

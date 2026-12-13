@@ -3,7 +3,7 @@ import {
   describeUserError, NodeGroup, ProfileRoutingCapabilities, SessionPolicy, SessionPreferencesStore, UiNodesController,
   UiSessionCoordinator
 } from '@proxypane/contract';
-import { analyzeProfileGroups, analyzeProfileRouting, checkProfile } from '@proxypane/vpn';
+import { analyzeProfileGroups, analyzeProfileRouting, checkProfile, CORE_ID } from '@proxypane/vpn';
 import {
   formatProfileRef, PickedJsonFile, ProfileMeta, ProfileStore, UiProfileController, UiProfileState
 } from '@proxypane/profile-store';
@@ -34,12 +34,15 @@ export class ProfileBinding {
   constructor(ports: ProfileBindingPorts) {
     this.ports = ports;
     this.store = openProfileStore(ports.context);
-    const manager = createProfileManager(this.store, ports.context.filesDir, (): UiSessionCoordinator => ports.session);
+    // A late write from a disposed entry cannot establish that the replacement entry is idle.
+    const inUse = (): boolean => this.storageInUse();
+    const runningId = (): string => ports.disposed() ? '' : ports.session.getRunningProfileId();
+    const manager = createProfileManager(this.store, ports.context.filesDir, inUse, runningId);
     this.controller = new UiProfileController({
       manager: manager,
       describeError: (code: string): string => describeUserError(code),
-      isVpnActive: (): boolean => ports.session.isVpnSessionActive(),
-      getRunningProfileId: (): string => ports.session.getRunningProfileId(),
+      isVpnActive: inUse,
+      getRunningProfileId: runningId,
       disconnectVpn: (): Promise<boolean> => ports.session.disconnectVpn(),
       confirmDelete: ports.confirmDelete,
       pickJsonFile: (): Promise<PickedJsonFile | undefined> => pickProfile(ports.context),
@@ -76,6 +79,23 @@ export class ProfileBinding {
       onShow: ports.onShow,
       onToast: ports.notify
     });
+  }
+
+  private wasActive: boolean = true;
+
+  private storageInUse(): boolean {
+    const session = this.ports.session;
+    return this.ports.disposed() || session.isVpnSessionActive() || session.getRunningProfileRef() !== '';
+  }
+
+  onSessionChange(): void {
+    const active = this.storageInUse();
+    if (this.wasActive && !active) {
+      this.store.sweep([CORE_ID], (): boolean => this.storageInUse()).catch((): void => {
+        if (!this.ports.disposed()) this.ports.onShow('message', 'profile.cleanup_failed');
+      });
+    }
+    this.wasActive = active;
   }
 
   selectedRef(): string {

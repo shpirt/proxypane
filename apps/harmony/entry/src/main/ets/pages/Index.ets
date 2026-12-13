@@ -114,7 +114,6 @@ struct Index {
   private syncProfileState(s: UiProfileState): void {
     this.catalog.update(s);
     this.session.canStart = this.runtime.sessionCtrl?.canStartUi(s.hasSelectedProfile, this.runtime.coreDescriptor.linked) ?? false;
-    this.forms.updateErrors(s.addSheetError, s.editSheetError);
   }
 
   aboutToAppear(): void {

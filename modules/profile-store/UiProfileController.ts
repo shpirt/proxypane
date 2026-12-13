@@ -11,8 +11,6 @@ export interface UiProfileState {
   refreshingProfileId: string;
   profileErrorText: string;
   profileStatusMessage: string;
-  addSheetError: string;
-  editSheetError: string;
   profileText: string;
 }
 
@@ -86,6 +84,12 @@ interface PendingRefreshError {
 export class UiProfileController {
   private readonly ports: UiProfilePorts;
   private refreshGeneration: number = 0;
+  private links = new Map<string, string>();
+
+  subscriptionUrl(id: string): string {
+    return this.links.get(id) ?? '';
+  }
+
   private profiles: ProfileMeta[] = [];
   private selectedProfileId: string = '';
   private selectedMeta: ProfileMeta | undefined = undefined;
@@ -101,8 +105,6 @@ export class UiProfileController {
   // Drafts can change while the accepted operation still owns the storage write.
   private addDraftRevision: number = 0;
   private editDraftRevision: number = 0;
-  private addSheetError: string = '';
-  private editSheetError: string = '';
   private profileText: string = '当前配置：正在加载';
 
   constructor(ports: UiProfilePorts) {
@@ -119,8 +121,6 @@ export class UiProfileController {
       refreshingProfileId: this.refreshingProfileId,
       profileErrorText: this.catalogError || this.actionError,
       profileStatusMessage: this.profileStatusMessage,
-      addSheetError: this.addSheetError,
-      editSheetError: this.editSheetError,
       profileText: this.profileText
     };
   }
@@ -129,13 +129,12 @@ export class UiProfileController {
     this.ports.onStateChange(this.snapshot());
   }
 
-  // A live tunnel may still use a revision already dropped from the store's two-version history.
+  // A live tunnel may still use a revision that is no longer current.
   pruneRevisionCache<T>(cache: Map<string, T>, runningRef: string): void {
     if (cache.size === 0) return;
     const keep = new Set<string>();
     for (const meta of this.profiles) {
       if (meta.current !== null) keep.add(formatProfileRef(meta.id, meta.current.rev));
-      if (meta.previous !== null) keep.add(formatProfileRef(meta.id, meta.previous.rev));
     }
     cache.forEach((_value: T, ref: string): void => {
       if (ref !== runningRef && !keep.has(ref)) cache.delete(ref);
@@ -149,18 +148,12 @@ export class UiProfileController {
 
   updateAddDraft(error: string = ''): void {
     this.addDraftRevision += 1;
-    if (this.addSheetError !== error) {
-      this.addSheetError = error;
-      this.emit();
-    }
+    if (error.length > 0) this.ports.onToast(error);
   }
 
   updateEditDraft(error: string = ''): void {
     this.editDraftRevision += 1;
-    if (this.editSheetError !== error) {
-      this.editSheetError = error;
-      this.emit();
-    }
+    if (error.length > 0) this.ports.onToast(error);
   }
 
   clearProfileStatusMessage(): void {
@@ -207,7 +200,8 @@ export class UiProfileController {
     try {
       const selected = await this.ports.manager.selectedId();
       if (!current()) return undefined;
-      const list = await this.ports.manager.list();
+      const links = new Map<string, string>();
+      const list = await this.ports.manager.list(links);
       if (!current()) return undefined;
       for (const item of list) {
         const pending = this.pendingRefreshErrors.get(item.id);
@@ -222,6 +216,7 @@ export class UiProfileController {
         }
       }
       this.selectedProfileId = selected;
+      this.links = links;
       this.profiles = list;
       this.selectedMeta = list.find((meta: ProfileMeta): boolean => meta.id === selected);
       this.hasSelectedProfile = this.selectedMeta !== undefined &&
@@ -320,9 +315,9 @@ export class UiProfileController {
       return;
     }
     const trimmedUrl = rawUrl.trim();
-    this.addSheetError = trimmedUrl.length === 0 ? '请输入 https:// 订阅链接' : this.subscriptionUrlError(trimmedUrl);
-    if (this.addSheetError.length > 0) {
-      this.emit();
+    const urlError = trimmedUrl.length === 0 ? '请输入 https:// 订阅链接' : this.subscriptionUrlError(trimmedUrl);
+    if (urlError.length > 0) {
+      this.ports.onToast(urlError);
       return;
     }
     const revision = this.addDraftRevision;
@@ -343,8 +338,7 @@ export class UiProfileController {
           this.ports.onToast('添加订阅失败');
           return;
         }
-        this.addSheetError = describeProfileActionError(error as Object, this.ports.describeError);
-        this.emit();
+        this.ports.onToast(describeProfileActionError(error as Object, this.ports.describeError));
       }
     });
   }
@@ -484,25 +478,6 @@ export class UiProfileController {
     });
   }
 
-  rollback(id: string): void {
-    this.runProfile(async (): Promise<void> => {
-      try {
-        const outcome = await this.ports.manager.rollback(id);
-        this.pendingRefreshErrors.delete(id);
-        this.actionError = '';
-        this.ports.onShow('message', `profile.rolled_back rev=${outcome.meta.current?.rev ?? 0}`);
-        if (await this.readCatalog() !== this.refreshGeneration || !this.matchesRevision(outcome.meta)) return;
-        this.ports.onProfileContentChanged?.(outcome.meta);
-        this.notifyStatus('已恢复上一可用配置');
-        this.emit();
-      } catch (error) {
-        this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
-        this.ports.onShow('message', formatProfileActionLog('Rollback failed', error as Object));
-        this.emit();
-      }
-    });
-  }
-
   askDelete(id: string): void {
     const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
     if (target === undefined) {
@@ -550,31 +525,28 @@ export class UiProfileController {
     const nextName = rawName.trim();
     const nextUrl = rawUrl.trim();
     if (nextName.length === 0) {
-      this.editSheetError = '配置名称不能为空';
-      this.emit();
+      this.ports.onToast('配置名称不能为空');
       return;
     }
     if (target.source === 'subscription' && target.status === 'url_unreadable' && nextUrl.length === 0) {
-      this.editSheetError = '原链接已不可读，请输入新的 https:// 订阅链接';
-      this.emit();
+      this.ports.onToast('原链接已不可读，请输入新的 https:// 订阅链接');
       return;
     }
     if (target.source === 'subscription' && nextUrl.length > 0) {
-      this.editSheetError = this.subscriptionUrlError(nextUrl);
-      if (this.editSheetError.length > 0) {
-        this.emit();
+      const urlError = this.subscriptionUrlError(nextUrl);
+      if (urlError.length > 0) {
+        this.ports.onToast(urlError);
         return;
       }
     }
     const revision = this.editDraftRevision;
-    this.editSheetError = '';
     onAccepted?.();
     try {
       const changes: ProfileEditChanges = {};
       if (nextName !== target.name) {
         changes.name = nextName;
       }
-      if (target.source === 'subscription' && nextUrl.length > 0) {
+      if (target.source === 'subscription' && nextUrl.length > 0 && nextUrl !== this.subscriptionUrl(id)) {
         changes.subscriptionUrl = nextUrl;
       }
       if (changes.name !== undefined || changes.subscriptionUrl !== undefined) {
@@ -591,8 +563,7 @@ export class UiProfileController {
         this.ports.onToast('保存配置失败');
         return;
       }
-      this.editSheetError = describeProfileActionError(error as Object, this.ports.describeError);
-      this.emit();
+      this.ports.onToast(describeProfileActionError(error as Object, this.ports.describeError));
     }
   }
 }

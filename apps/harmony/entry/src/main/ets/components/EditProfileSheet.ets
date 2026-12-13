@@ -9,7 +9,6 @@ export struct EditProfileSheet {
   @Prop draftName: string = '';
   @Prop draftUrl: string = '';
   @Prop busy: boolean = false;
-  @Prop errorText: string = '';
   @Prop sheetGen: number = 0;
   private readonly paste: SubscriptionPaste = new SubscriptionPaste();
   onNameChange: (value: string) => void = (): void => {};
@@ -25,8 +24,7 @@ export struct EditProfileSheet {
     if (this.profile?.status === 'url_unreadable') {
       return '原链接不可读，请输入 https://...';
     }
-    const host = this.profile?.host ?? '';
-    return host.length > 0 ? `留空保留（${host}）` : '留空保留原链接';
+    return '留空保留原链接';
   }
 
   build() {
@@ -63,7 +61,7 @@ export struct EditProfileSheet {
             .margin({ left: 16 })
 
           Column({ space: 8 }) {
-            Text(this.profile.status === 'url_unreadable' ? '新订阅链接（必填）' : '新订阅链接（选填）')
+            Text(this.profile.status === 'url_unreadable' ? '新订阅链接（必填）' : '订阅链接')
               .fontSize(ThemeFont.caption)
               .fontWeight(FontWeight.Medium)
               .fontColor(ThemeColors.textMuted)
@@ -115,8 +113,9 @@ export struct EditProfileSheet {
       .backgroundColor(ThemeColors.bgCard)
       .borderRadius(ThemeRadius.card)
 
-      FeedbackLine({ errorId: 'edit-sheet-error', message: this.errorText,
-        hint: this.profile?.source === 'subscription' ? '更新链接时请填写完整的订阅地址' : '修改名称不会更改本地文件' })
+      if (this.profile?.source === 'file') {
+        FeedbackLine({ errorId: 'edit-sheet-error', message: '', hint: '修改名称不会更改本地文件' })
+      }
 
       Button(this.busy ? '正在保存…' : '保存')
         .id('edit-prof-save-btn')

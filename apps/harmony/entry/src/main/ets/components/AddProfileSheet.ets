@@ -1,4 +1,3 @@
-import { FeedbackLine } from './FeedbackLine';
 import { SubscriptionPaste } from '../control/SubscriptionPaste';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
@@ -7,7 +6,6 @@ export struct AddProfileSheet {
   @Prop subName: string = '';
   @Prop subUrl: string = '';
   @Prop profileBusy: boolean = false;
-  @Prop errorText: string = '';
   @Prop sheetGen: number = 0;
   private readonly paste: SubscriptionPaste = new SubscriptionPaste();
   onNameChange: (value: string) => void = (): void => {};
@@ -23,7 +21,7 @@ export struct AddProfileSheet {
     Column({ space: 14 }) {
       Column() {
         Column({ space: 8 }) {
-          Text('订阅链接')
+          Text('订阅链接（sing-box JSON）')
             .fontSize(ThemeFont.caption)
             .fontWeight(FontWeight.Medium)
             .fontColor(ThemeColors.textMuted)
@@ -65,11 +63,9 @@ export struct AddProfileSheet {
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
-
-          FeedbackLine({ errorId: 'add-sheet-error', message: this.errorText, hint: '支持 sing-box JSON 订阅链接' })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 14, bottom: 6 })
+        .padding({ left: 16, right: 16, top: 14, bottom: 14 })
 
         Divider()
           .strokeWidth('1px')

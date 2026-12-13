@@ -1,6 +1,6 @@
 import { Aead, KeyWrapper, StoreError, TextCodec } from './Ports';
 
-// Envelope encryption for one secret (ADR 0009 decision 3): a fresh 256-bit data key seals the
+// Legacy envelope encryption for one secret (ADR 0009 decision 3): a fresh 256-bit data key seals the
 // body with AES-256-GCM, and the keystore key wraps the data key. Both use the same additional
 // authenticated data, which binds format, kind, profile and revision, so files cannot be swapped.
 //
@@ -11,9 +11,8 @@ import { Aead, KeyWrapper, StoreError, TextCodec } from './Ports';
 
 export type SecretKind = 'body' | 'url';
 
+const PLAIN_MAGIC = 0x50505031; // PPP1
 const MAGIC = [0x50, 0x50, 0x53, 0x31];
-const NONCE_LENGTH = 12;
-const KEY_LENGTH = 32;
 const MAX_HEADER = 1024;
 
 class Header {
@@ -30,6 +29,16 @@ export function secretAad(kind: SecretKind, id: string, revision: number): strin
   return `proxypane-secret/v1/${kind}/${id}/${revision}`;
 }
 
+// ADR 0011. PPP1 | checksum (big endian) | UTF-8 slot and byte count | raw UTF-8.
+// FNV-1a detects accidental corruption only. It does not authenticate the file.
+function checksum(data: Uint8Array): number {
+  let hash = 0x811c9dc5;
+  for (let i = 8; i < data.length; i++) {
+    hash = Math.imul(hash ^ data[i], 0x01000193);
+  }
+  return hash >>> 0;
+}
+
 export class SecretBox {
   private readonly keys: KeyWrapper;
   private readonly aead: Aead;
@@ -41,34 +50,29 @@ export class SecretBox {
     this.text = text;
   }
 
-  async seal(kind: SecretKind, id: string, revision: number, plaintext: Uint8Array): Promise<Uint8Array> {
-    const keyId = await this.keys.ensureKey();
-    const aad = this.text.encode(secretAad(kind, id, revision));
-    const dataKey = this.aead.random(KEY_LENGTH);
-    try {
-      const nonce = this.aead.random(NONCE_LENGTH);
-      const sealed = await this.aead.seal(dataKey, nonce, aad, plaintext);
-      const header = new Header();
-      header.kind = kind;
-      header.id = id;
-      header.rev = revision;
-      header.kek = keyId;
-      header.nonce = toBase64(nonce);
-      header.key = toBase64(await this.keys.wrap(dataKey, aad));
-      const headerBytes = this.text.encode(JSON.stringify(header));
-      const out = new Uint8Array(8 + headerBytes.length + sealed.length);
-      out.set(MAGIC, 0);
-      new DataView(out.buffer).setUint32(4, headerBytes.length);
-      out.set(headerBytes, 8);
-      out.set(sealed, 8 + headerBytes.length);
-      return out;
-    } finally {
-      dataKey.fill(0);
-    }
+  plain(kind: SecretKind, id: string, revision: number, value: Uint8Array): Uint8Array {
+    const slot = this.text.encode(`${kind}/${id}/${revision}/${value.length}\n`);
+    const out = new Uint8Array(8 + slot.length + value.length);
+    new DataView(out.buffer).setUint32(0, PLAIN_MAGIC);
+    out.set(slot, 8);
+    out.set(value, 8 + slot.length);
+    new DataView(out.buffer).setUint32(4, checksum(out));
+    return out;
   }
 
   // The expected kind, profile and revision come from the caller, never from the file.
   async open(kind: SecretKind, id: string, revision: number, data: Uint8Array): Promise<Uint8Array> {
+    if (data.length >= 8 && new DataView(data.buffer, data.byteOffset).getUint32(0) === PLAIN_MAGIC) {
+      const end = data.indexOf(10, 8);
+      const length = data.length - end - 1;
+      const slot = this.text.encode(`${kind}/${id}/${revision}/${length}\n`);
+      if (length === 0 || end !== 7 + slot.length ||
+        slot.some((value: number, index: number) => data[8 + index] !== value) ||
+        new DataView(data.buffer, data.byteOffset).getUint32(4) !== checksum(data)) {
+        throw new StoreError('integrity', 'invalid plaintext profile file');
+      }
+      return data.subarray(end + 1);
+    }
     if (data.length < 8 || MAGIC.some((value: number, index: number) => data[index] !== value)) {
       throw new StoreError('integrity', 'secret file has no valid signature');
     }
@@ -76,7 +80,12 @@ export class SecretBox {
     if (headerLength === 0 || headerLength > MAX_HEADER || 8 + headerLength > data.length) {
       throw new StoreError('integrity', 'secret header length is out of range');
     }
-    const header = parseHeader(this.text.decode(data.subarray(8, 8 + headerLength)));
+    let header: Header;
+    try {
+      header = parseHeader(this.text.decode(data.subarray(8, 8 + headerLength)));
+    } catch (error) {
+      throw new StoreError('integrity', 'invalid legacy profile header');
+    }
     if (header.kind !== kind || header.id !== id || header.rev !== revision) {
       throw new StoreError('integrity', 'secret file belongs to another slot');
     }
@@ -111,18 +120,6 @@ function parseHeader(text: string): Header {
 }
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-
-export function toBase64(data: Uint8Array): string {
-  let out = '';
-  for (let i = 0; i < data.length; i += 3) {
-    const a = data[i], b = i + 1 < data.length ? data[i + 1] : 0, c = i + 2 < data.length ? data[i + 2] : 0;
-    const n = (a << 16) | (b << 8) | c;
-    out += ALPHABET[(n >> 18) & 63] + ALPHABET[(n >> 12) & 63];
-    out += i + 1 < data.length ? ALPHABET[(n >> 6) & 63] : '=';
-    out += i + 2 < data.length ? ALPHABET[n & 63] : '=';
-  }
-  return out;
-}
 
 export function fromBase64(text: string): Uint8Array {
   if (text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) {

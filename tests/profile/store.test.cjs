@@ -1,5 +1,6 @@
 // Profile store faults (ADR 0009): real AES-256-GCM through Node crypto, an in-memory file
 // system with crash injection, and a keystore stand-in whose key can disappear.
+const LegacyBox = require('./legacy-box.cjs');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const store = require(process.argv[2]);
@@ -83,7 +84,7 @@ function setupDisk(files) {
   return setup(files, keys);
 }
 function setup(files = new MemoryFiles(), keys = new Keystore()) {
-  const box = new SecretBox(keys, aead, text);
+  const box = new LegacyBox(keys, aead, text);
   return { files, keys, box, store: new ProfileStore(files, box, text, () => ++now, aead.random),
     reader: new ProfileReader(files, new SecretBox(keys, aead, text), text) };
 }
@@ -102,7 +103,7 @@ const SECRET = '{"outbounds":[{"uuid":"SECRET-UUID-1234","password":"hunter2-sec
 const URL = 'https://user:pw@Sub.Example.com:8443/api/v1/client/subscribe?token=TOKEN-abcdef';
 
 async function main() {
-  { // round trip, Extension-side reader, no plaintext at rest
+  { // round trip, Extension-side reader, plaintext payloads outside metadata
     const { files, store: s, reader } = setup();
     const seen = [];
     const meta = await s.create(profile(SECRET, { source: 'subscription', subscriptionUrl: URL }),
@@ -111,7 +112,9 @@ async function main() {
     assert.equal(meta.host, 'sub.example.com');
     assert.equal(await reader.readBody(`${meta.id}:r1`), SECRET);
     assert.equal(await s.readSubscriptionUrl(meta.id), URL);
-    const raw = files.everything();
+    assert.ok(files.everything().includes(SECRET));
+    assert.ok(files.everything().includes(URL));
+    const raw = text.decode(await files.read('index.json', 1e6));
     for (const secret of ['SECRET-UUID', 'hunter2', 'TOKEN-abcdef', 'subscribe', 'user:pw']) assert.ok(!raw.includes(secret), secret);
     assert.deepEqual(files.paths(), ['index.json', `profiles/${meta.id}/r1.body`, `profiles/${meta.id}/u1.url`]);
   }
@@ -142,17 +145,16 @@ async function main() {
     assert.deepEqual(files.paths(), ['index.json', `profiles/${meta.id}/r1.body`]);
     assert.equal(await reader.readBody(`${meta.id}:r1`), 'v1');
   }
-  { // retention: current and previous only
+  { // retention: current only
     const { store: s, files, reader } = setup();
     const meta = await s.create(profile('v1'), accept);
     await s.update(meta.id, 'v2', accept);
     const third = await s.update(meta.id, 'v3', accept);
-    assert.equal(third.current.rev, 3); assert.equal(third.previous.rev, 2);
-    assert.deepEqual(files.paths(), ['index.json', `profiles/${meta.id}/r2.body`, `profiles/${meta.id}/r3.body`]);
-    assert.equal(await reader.readBody(`${meta.id}:r2`), 'v2');
+    assert.equal(third.current.rev, 3); assert.equal(third.previous, undefined);
+    assert.deepEqual(files.paths(), ['index.json', `profiles/${meta.id}/r3.body`]);
     await code(reader.readBody(`${meta.id}:r1`), 'not_found');
   }
-  { // crash between sealing and the index swap keeps the old state
+  { // crash between writing and the index swap keeps the old state
     const { store: s, files, reader } = setup();
     const meta = await s.create(profile('v1'), accept);
     files.failWrites = /^index\.json$/;
@@ -174,25 +176,25 @@ async function main() {
     await code(reader.readBody(`${a.id}:r1`), 'integrity');
     await files.writeAtomic(pathB, original); // A's file in B's slot
     await code(reader.readBody(`${b.id}:r1`), 'integrity');
-    const forged = Buffer.from(original).toString('latin1').replace(a.id, b.id); // header claims B, AAD was A
+    const forged = Buffer.from(original).toString('latin1').replace(a.id, b.id); // slot changed without updating checksum
     await files.writeAtomic(pathB, new Uint8Array(Buffer.from(forged, 'latin1')));
     await code(reader.readBody(`${b.id}:r1`), 'integrity');
     await files.writeAtomic(pathA, new Uint8Array([1, 2, 3]));
     await code(reader.readBody(`${a.id}:r1`), 'integrity');
   }
-  { // key unavailable: no plaintext fallback, metadata kept, new data under a new key only
-    const { store: s, keys, reader } = setup();
+  { // key unavailable: no plaintext fallback, metadata kept, new data needs no key
+    const { store: s, keys, reader, files, box } = setup();
     const meta = await s.create(profile('old-secret'), accept);
+    await files.writeAtomic(`profiles/${meta.id}/r1.body`, await box.seal('body', meta.id, 1, text.encode('old-secret')));
     keys.key = null;
     await code(reader.readBody(`${meta.id}:r1`), 'key_unavailable');
     await s.markUnreadable(meta.id);
     assert.equal((await s.list())[0].status, 'unreadable');
     const updated = await s.update(meta.id, 'new-secret', accept);
-    assert.equal(keys.created, 2);
+    assert.equal(keys.created, 1);
     assert.equal(updated.status, 'ok');
     assert.equal(await reader.readBody(`${meta.id}:r2`), 'new-secret');
-    // Sealed under the lost key: definite, without asking the keystore (whose errors are ambiguous).
-    await code(reader.readBody(`${meta.id}:r1`), 'key_unavailable');
+    await code(reader.readBody(`${meta.id}:r1`), 'not_found');
   }
   { // delete and orphan sweep
     const { store: s, files } = setup();
@@ -229,18 +231,15 @@ async function main() {
     await Promise.all([s.create(profile('a'), accept), s.create(profile('b'), accept), s.create(profile('c'), accept)]);
     assert.equal((await s.list()).length, 3);
   }
-  { // P01 invariants: sweep keeps previous; a failed index save loses no revision (review should-fix 1)
+  { // P01 invariants: sweep keeps current; a failed index save loses no revision (review should-fix 1)
     const { store: s, files, reader } = setup();
     const meta = await s.create(profile('v1'), accept);
     await s.update(meta.id, 'v2', accept);
     await s.update(meta.id, 'v3', accept);
     assert.equal(await s.sweep(['sing-box']), 0);
-    assert.equal(await reader.readBody(`${meta.id}:r2`), 'v2');
     files.removed = [];
     files.failWrites = /^index\.json$/;
     await assert.rejects(s.update(meta.id, 'v4', accept), /injected crash/);
-    assert.ok(!files.removed.includes(`profiles/${meta.id}/r2.body`), 'previous revision deleted before the index save');
-    assert.equal(await reader.readBody(`${meta.id}:r2`), 'v2');
     assert.equal(await reader.readBody(`${meta.id}:r3`), 'v3');
     await assert.rejects(s.remove(meta.id, ['sing-box']), /injected crash/);
     assert.equal(await reader.readBody(`${meta.id}:r3`), 'v3'); // files stay until the index no longer names them
@@ -273,14 +272,14 @@ async function main() {
     await code(s.update(meta.id, 'v3', accept), 'keystore_error');
     assert.deepEqual(files.paths(), before, 'failed update left an uncommitted revision on disk');
     assert.equal((await s.list())[0].status, 'ok');
-    assert.equal(await reader.readBody(`${meta.id}:r1`), 'v1');
     assert.equal(await reader.readBody(`${meta.id}:r2`), 'v2');
     box.open = open;
     assert.equal((await s.update(meta.id, 'v3', accept)).current.rev, 3);
   }
   { // Key loss also loses the URL: the profile says so, and re-entering the URL fixes it (should-fix 5)
-    const { store: s, keys } = setup();
+    const { store: s, keys, files, box } = setup();
     const meta = await s.create(profile('old', { source: 'subscription', subscriptionUrl: URL }), accept);
+    await files.writeAtomic(`profiles/${meta.id}/u1.url`, await box.seal('url', meta.id, 1, text.encode(URL)));
     keys.key = null;
     const updated = await s.update(meta.id, 'new', accept);
     assert.equal(updated.status, 'url_unreadable');
@@ -325,7 +324,7 @@ async function main() {
     const meta = await s.create(profile('v1'), accept);
     await s.update(meta.id, 'v2', accept);
     const good = Buffer.from(await files.read('index.json', 1e9)).toString();
-    await files.writeAtomic('index.json', new Uint8Array(Buffer.from(good.replace('"rev":1', '"rev":5'))));
+    await files.writeAtomic('index.json', new Uint8Array(Buffer.from(good.replace('"rev":2', '"rev":5'))));
     await code(s.list(), 'corrupt_index');
   }
   { // Rename preserves current.savedAt; corrupt summary fields in index.json are rejected
@@ -388,7 +387,21 @@ async function main() {
     };
     await files.writeAtomic('index.json', new Uint8Array(Buffer.from(JSON.stringify(legacyIndex))));
     assert.equal(await s.readSubscriptionUrl(id), 'https://legacy.example/sub');
-    const before = (await s.list())[0];
+    await s.markUrlUnreadable(id);
+    const links = new Map();
+    const before = (await s.list(links))[0];
+    assert.equal(before.status, 'ok');
+    assert.equal(links.get(id), 'https://legacy.example/sub');
+    assert.equal((await s.list())[0].status, 'url_unreadable', 'preview does not rewrite the index');
+    const read = files.read.bind(files);
+    files.read = async (path, limit) => {
+      if (path.endsWith('/url')) throw new Error('temporary file I/O failure');
+      return read(path, limit);
+    };
+    assert.equal((await s.list(links)).length, 1);
+    assert.equal(links.size, 0);
+    files.read = read;
+    assert.equal((await s.list(links))[0].status, 'ok');
     const updated = await s.setSubscriptionUrl(id, 'https://migrated.example/sub');
     await code(s.readSubscriptionUrl(id, before), 'stale_refresh');
     await code(s.markUrlUnreadable(id, before), 'stale_refresh');
@@ -398,11 +411,57 @@ async function main() {
     assert.equal(await s.readSubscriptionUrl(id), 'https://migrated.example/sub');
     assert.ok(!files.paths().includes(`profiles/${id}/url`));
   }
-  { // R6: post-commit cleanup failures do not fail committed update, rollback, setSubscriptionUrl, or remove; sweep reclaims
+  { // No key service for new files, including a fresh Extension reader.
+    const { files, keys, store: s } = setup();
+    keys.ensureKey = keys.currentKeyId = async () => assert.fail('unexpected key access');
+    const { id } = await s.create(profile('v1', { source: 'subscription', subscriptionUrl: URL }), accept);
+    await s.update(id, 'v2', accept);
+    files.corruptWrites = /u2\.url$/;
+    await code(s.setSubscriptionUrl(id, 'https://other.example/sub'), 'integrity');
+    assert.equal(await s.readSubscriptionUrl(id), URL);
+    files.corruptWrites = null;
+    await s.setSubscriptionUrl(id, 'https://other.example/sub');
+    const restarted = setup(files, keys);
+    assert.equal(await restarted.reader.readBody(`${id}:r2`), 'v2');
+    assert.equal(await restarted.store.readSubscriptionUrl(id), 'https://other.example/sub');
+    const path = `profiles/${id}/r2.body`;
+    const data = files.data.get(path);
+    for (const invalid of [data.slice(0, -1), text.encode('v2'), text.encode('PPP9unknown')]) {
+      await files.writeAtomic(path, invalid);
+      await code(restarted.reader.readBody(`${id}:r2`), 'integrity');
+    }
+  }
+  for (const replace of ['body', 'url']) {
+    const { files, keys, box, store: s } = setup();
+    const { id } = await s.create(profile('old', { source: 'subscription', subscriptionUrl: URL }), accept);
+    const body = await box.seal('body', id, 1, text.encode('old'));
+    const url = await box.seal('url', id, 1, text.encode(URL));
+    const base = `profiles/${id}/`;
+    await files.writeAtomic(base + 'r1.body', body);
+    await files.writeAtomic(base + 'u1.url', url);
+    const links = new Map();
+    await s.list(links);
+    assert.equal(links.get(id), URL);
+    await s.edit(id, { name: 'renamed', subscriptionUrl: URL });
+    assert.deepEqual(files.data.get(base + 'r1.body'), body);
+    assert.deepEqual(files.data.get(base + 'u1.url'), url);
+    if (replace === 'body') await s.update(id, 'new', accept);
+    else await s.setSubscriptionUrl(id, 'https://new.example/sub');
+    const { reader, store } = setup(files, keys);
+    const meta = (await store.list())[0];
+    assert.equal(await reader.readBody(`${id}:r${meta.current.rev}`), replace === 'body' ? 'new' : 'old');
+    assert.equal(await store.readSubscriptionUrl(id), replace === 'url' ? 'https://new.example/sub' : URL);
+    const legacy = files.data.get(base + (replace === 'url' ? 'r1.body' : 'u1.url'));
+    legacy[legacy.length - 1] ^= 1;
+    await code(replace === 'url' ? reader.readBody(`${id}:r1`) : store.readSubscriptionUrl(id), 'integrity');
+    await store.remove(id, []);
+    assert.deepEqual(files.paths(), ['index.json']);
+  }
+  { // R6: post-commit cleanup failures do not fail committed update, setSubscriptionUrl, or remove; sweep reclaims
     const { store: s, files } = setup();
     const meta = await s.create(profile('v1', { source: 'subscription', subscriptionUrl: 'https://a.example/1' }), accept);
     await s.update(meta.id, 'v2', accept);
-    files.failRemoves = /r1\.body$/;
+    files.failRemoves = /r2\.body$/;
     const updateOutcome = await s.update(meta.id, 'v3', accept).then(
       value => ({ ok: true, value }),
       err => ({ ok: false, error: err.message })
@@ -411,32 +470,21 @@ async function main() {
     const afterUpdate = updateOutcome.value;
     assert.equal(afterUpdate.current.rev, 3);
     assert.equal(s.pendingCleanupCount(), 1);
-    assert.ok(files.paths().includes(`profiles/${meta.id}/r1.body`));
-
-    files.failRemoves = /r3\.body$/;
-    const rollbackOutcome = await s.rollback(meta.id, accept).then(
-      value => ({ ok: true, value }),
-      err => ({ ok: false, error: err.message })
-    );
-    assert.equal(rollbackOutcome.ok, true, rollbackOutcome.error || ''); // rejects: rollback throws on post-commit old revision cleanup failure
-    const afterRollback = rollbackOutcome.value;
-    assert.equal(afterRollback.current.rev, 2);
-    assert.equal(s.pendingCleanupCount(), 2);
-    assert.ok(files.paths().includes(`profiles/${meta.id}/r3.body`));
+    assert.ok(files.paths().includes(`profiles/${meta.id}/r2.body`));
 
     files.failRemoves = /u1\.url$/;
     const afterUrl = await s.setSubscriptionUrl(meta.id, 'https://b.example/2');
     assert.equal(afterUrl.urlRev, 2);
-    assert.equal(s.pendingCleanupCount(), 3);
+    assert.equal(s.pendingCleanupCount(), 2);
     assert.ok(files.paths().includes(`profiles/${meta.id}/u1.url`));
 
     files.failRemoves = null;
-    assert.equal(await s.sweep([]), 3);
-    assert.deepEqual(files.paths(), ['index.json', `profiles/${meta.id}/r2.body`, `profiles/${meta.id}/u2.url`]);
+    assert.equal(await s.sweep([]), 2);
+    assert.deepEqual(files.paths(), ['index.json', `profiles/${meta.id}/r3.body`, `profiles/${meta.id}/u2.url`]);
 
     files.failRemoves = new RegExp(`^profiles/${meta.id}$`);
     await s.remove(meta.id, []);
-    assert.equal(s.pendingCleanupCount(), 4);
+    assert.equal(s.pendingCleanupCount(), 3);
     assert.equal((await s.list()).length, 0);
     files.failRemoves = null;
     assert.equal(await s.sweep([]), 1);

@@ -1,4 +1,5 @@
 // Host Node tests for UiProfileController (error isolation, VPN-active confirmation, busy guard).
+const LegacyBox = require('./legacy-box.cjs');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -6,7 +7,7 @@ const storeMod = require(process.argv[2]);
 const { ProfileSheet } = require(path.resolve(path.dirname(process.argv[2]),
   '../../apps/harmony/entry/src/main/ets/control/ProfileSheet.js'));
 const {
-  ProfileActionError, ProfileManager, ProfileStore, SecretBox, StoreError, SubscriptionDownloader, UiProfileController
+  ProfileActionError, ProfileManager, ProfileStore, StoreError, SubscriptionDownloader, UiProfileController
 } = storeMod;
 
 class MemoryFiles {
@@ -78,7 +79,7 @@ const textCodec = {
 function setup(options = {}) {
   const files = new MemoryFiles();
   const keys = new FakeKeys();
-  const box = new SecretBox(keys, aead, textCodec);
+  const box = new LegacyBox(keys, aead, textCodec);
   let clockNow = 1000;
   const store = options.store ?? new ProfileStore(files, box, textCodec, () => ++clockNow, aead.random);
   let vpnActive = false;
@@ -142,6 +143,7 @@ function setup(options = {}) {
 
   return {
     controller,
+    files, box,
     manager,
     store,
     keys,
@@ -228,13 +230,10 @@ async function main() {
       const next = await store.update(current.id, JSON.stringify({ revision: i }), validate);
       cache.set(ref(next.current.rev), i);
       await refresh(ref(1));
-      assert.deepEqual(new Set(cache.keys()), new Set([otherRef, ref(1), ref(i - 1), ref(i)]));
+      assert.deepEqual(new Set(cache.keys()), new Set([otherRef, ref(1), ref(i)]));
     }
-    await store.rollback(current.id, validate);
-    await refresh(ref(1));
-    assert.deepEqual([...cache.values()], ['other', 'running', 11]);
     await refresh('');
-    assert.deepEqual([...cache.values()], ['other', 11]);
+    assert.deepEqual([...cache.values()], ['other', 12]);
     await store.remove(current.id, ['sing-box']);
     await refresh('');
     assert.deepEqual([...cache.keys()], [otherRef]);
@@ -243,13 +242,13 @@ async function main() {
     assert.equal(cache.size, 0);
   }
 
-  // 1. Invalid URL in addSubscription isolates error to addSheetError (never pollutes profileErrorText)
+  // 1. Invalid URL in addSubscription shows one toast (never pollutes profileErrorText)
   {
     const h = setup();
     let closed = false;
     h.controller.submitAddSubscription('Bad', 'http://insecure.example/sub', () => { closed = true; });
     assert.equal(closed, false);
-    assert.equal(h.controller.snapshot().addSheetError, 'err:invalid_url');
+    assert.deepEqual(h.toasts, ['err:invalid_url']);
     assert.equal(h.controller.snapshot().profileErrorText, '');
   }
 
@@ -264,11 +263,12 @@ async function main() {
       draft = value;
       submit();
       assert.equal(draft, value);
-      assert.ok(h.controller.snapshot().addSheetError);
+      assert.deepEqual(h.toasts, [value.trim() ? 'err:invalid_url' : '请输入 https:// 订阅链接']);
       assert.equal(h.controller.snapshot().profileBusy, false);
       h.controller.updateAddDraft();
       await h.controller.refresh();
-      assert.equal(h.controller.snapshot().addSheetError, '');
+      assert.equal(h.toasts.length, 1, 'refresh must not repeat a validation toast');
+      h.toasts.length = 0;
     }
     assert.equal(requests, 0);
     draft = 'https://feed.example/file';
@@ -279,7 +279,7 @@ async function main() {
     assert.equal(draft, 'https://other.example/file');
     await waitIdle(h.controller);
     assert.equal(requests, 1);
-    assert.ok(h.controller.snapshot().addSheetError);
+    assert.deepEqual(h.toasts, ['err:network_error']);
   }
 
   // A submitted write may finish after dismissal or a new draft. Only its own sheet can close.
@@ -301,7 +301,7 @@ async function main() {
     finish();
     await waitIdle(h.controller);
     assert.equal(closed, false, 'late add must not close the replacement draft');
-    assert.equal(h.controller.snapshot().addSheetError, 'new draft warning');
+    assert.equal(h.toasts.shift(), 'new draft warning');
     assert.equal(h.controller.snapshot().profiles.length, fails ? 0 : 1);
     assert.equal(h.toasts.length, 1);
     if (fails) assert.equal(h.toasts[0], '添加订阅失败');
@@ -325,7 +325,7 @@ async function main() {
     finish();
     await waitIdle(h.controller);
     assert.equal(closed, false, 'late edit must not close the replacement draft');
-    assert.equal(h.controller.snapshot().editSheetError, '');
+    assert.equal(h.toasts.length, 1);
     if (fails) assert.equal(h.toasts.at(-1), '保存配置失败');
     else assert.equal(h.controller.snapshot().selectedMeta.name, 'Edited');
   }
@@ -344,6 +344,7 @@ async function main() {
     const saved = h.controller.snapshot().profiles[0];
     assert.equal(saved.name, '日常+HK');
     assert.equal(saved.host, 'sub.example');
+    assert.equal(h.controller.subscriptionUrl(saved.id), 'https://sub.example/private?key=secret');
     disposition = 'attachment; filename="New Name.json"';
     h.controller.refreshAll();
     await waitIdle(h.controller);
@@ -376,7 +377,7 @@ async function main() {
     assert.ok(h.toasts.includes('订阅已添加'));
   }
 
-  // 3. saveEdit validates empty name / unreadable URL and isolates errors to editSheetError
+  // 3. saveEdit validates empty name / unreadable URL with toast feedback
   {
     const h = setup();
     let closed = false;
@@ -384,11 +385,15 @@ async function main() {
     await waitIdle(h.controller);
     const id = h.controller.snapshot().profiles[0].id;
 
+    assert.equal(h.controller.subscriptionUrl(id), 'https://sub.example/1');
+    await h.controller.saveEdit(id, 'Sub1', 'https://sub.example/1', () => {});
+    assert.equal((await h.store.list())[0].urlRev, 1);
     await h.controller.saveEdit(id, '   ', '', () => {});
-    assert.equal(h.controller.snapshot().editSheetError, '配置名称不能为空');
+    assert.equal(h.toasts.at(-1), '配置名称不能为空');
     assert.equal(h.controller.snapshot().profileErrorText, '');
 
     // Trigger url_unreadable via key loss + refreshSingle -> next refreshSingle routes to onNeedsUrlFix
+    await h.files.writeAtomic(`profiles/${id}/u1.url`, await h.box.seal('url', id, 1, textCodec.encode('https://sub.example/1')));
     h.keys.key = null;
     h.controller.refreshSingle(id);
     await waitIdle(h.controller);
@@ -398,9 +403,9 @@ async function main() {
 
     // url_unreadable requires a new URL in saveEdit
     await h.controller.saveEdit(id, 'Renamed', '', () => { closed = true; });
-    assert.equal(h.controller.snapshot().editSheetError, '原链接已不可读，请输入新的 https:// 订阅链接');
+    assert.equal(h.toasts.at(-1), '原链接已不可读，请输入新的 https:// 订阅链接');
 
-    // Provide new URL -> saveEdit succeeds and clears editSheetError
+    // Provide new URL -> saveEdit succeeds and reports success
     await h.controller.saveEdit(id, 'Renamed', 'https://sub.example/2', () => { closed = true; });
     assert.equal(h.controller.snapshot().profiles[0].name, 'Renamed');
     assert.equal(h.controller.snapshot().profiles[0].status, 'ok');
@@ -619,7 +624,7 @@ async function main() {
     await waitIdle(h.controller);
     assert.equal(accepted, 0);
     assert.equal(closed, false);
-    assert.ok(h.controller.snapshot().editSheetError.length > 0);
+    assert.equal(h.toasts.at(-1), 'err:invalid_url');
     await h.controller.refresh();
     const afterInvalid = h.controller.snapshot().profiles.find(p => p.id === id);
     assert.equal(afterInvalid.name, 'OrigName');
@@ -630,7 +635,7 @@ async function main() {
     assert.equal(accepted, 1);
     await waitIdle(h.controller);
     assert.equal(closed, true);
-    assert.equal(h.controller.snapshot().editSheetError, '');
+    assert.equal(h.toasts.at(-1), '配置已更新');
     const afterValid = h.controller.snapshot().profiles.find(p => p.id === id);
     assert.equal(afterValid.name, 'AtomicName');
     assert.equal(afterValid.host, 'next.example');
@@ -682,6 +687,7 @@ async function main() {
 
     // Lose key + refreshSingle -> status becomes url_unreadable, hasSelectedProfile stays true
     const id = h.controller.snapshot().profiles[0].id;
+    await h.files.writeAtomic(`profiles/${id}/u1.url`, await h.box.seal('url', id, 1, textCodec.encode('https://sub.example/1')));
     h.keys.key = null;
     h.controller.refreshSingle(id);
     await waitIdle(h.controller);
@@ -791,7 +797,7 @@ async function main() {
 
   // A failed read after a successful write cannot publish an apply event or a success message.
   for (const phase of ['list', 'published']) {
-    for (const action of ['single', 'all', 'replace', 'rollback']) {
+    for (const action of ['single', 'all', 'replace']) {
       let body = '{}';
       let supersede = false;
       let ready = false;
@@ -805,7 +811,7 @@ async function main() {
           queueMicrotask(() => h.controller.refresh());
         }
       });
-      if (action === 'replace' || action === 'rollback') {
+      if (action === 'replace') {
         h.setPickedFile({ name: 'local', content: body });
         await h.controller.importLocal();
       } else {
@@ -817,14 +823,12 @@ async function main() {
       h.setRunningProfileId(id);
       body = '{"outbounds":[]}';
       h.setPickedFile({ name: 'local', content: body });
-      if (action === 'rollback') await h.manager.replaceLocalProfile(id, body);
       supersede = phase === 'published';
       if (!supersede) h.manager.list = async () => { throw new StoreError('corrupt_index', 'test read'); };
       h.toasts.length = 0;
       if (action === 'single') h.controller.refreshSingle(id);
       if (action === 'all') h.controller.refreshAll();
       if (action === 'replace') h.controller.replaceLocal(id);
-      if (action === 'rollback') h.controller.rollback(id);
       await waitIdle(h.controller);
       assert.equal(h.controller.snapshot().profileErrorText, 'err:corrupt_index', action);
       assert.deepEqual(h.contentChangedMetas, [], action);

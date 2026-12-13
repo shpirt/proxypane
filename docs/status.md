@@ -24,7 +24,7 @@
 | [M3-005](tasks/M3-005-adaptive-ui.md) | in_progress | 双端主界面、连接记录、运行日志和订阅表单已分批复核，补测剩余失败路径 |
 | [M3-006](tasks/M3-006-quality-audit.md) | in_progress | [配置重载与旧订阅响应修复](evidence/2026-12-13-m3-006-static-fixes.md)已通过主机回归和签名构建，未装机。[入口拆分](tasks/M3-006/entry-state.md)待验证连接记录移除时详情自动收起。名单内浏览器未取得代理响应 |
 
-后续已排期的[配置管理收尾](roadmap.md#配置管理收尾)尚未实施，当前版本仍支持手动恢复并加密写入。
+[M3-007 配置管理收尾](tasks/M3-007-profile-storage.md) 正在实施。
 
 ## 受影响的里程碑
 

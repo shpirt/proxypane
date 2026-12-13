@@ -2,7 +2,6 @@ import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import bridge from 'libproxypane.so';
-import { UiSessionCoordinator } from '@proxypane/contract';
 import { CORE_DIALECT, CORE_FAMILY, CORE_ID, deriveProfileCheck, MAX_CONFIG_BYTES } from '@proxypane/vpn';
 import {
   ChunkedReadError, PickedJsonFile, ProfileActionError, ProfileManager, ProfileStore, ProfileValidation,
@@ -70,7 +69,8 @@ export async function pickProfile(context: common.UIAbilityContext | undefined):
 export function createProfileManager(
   store: ProfileStore,
   filesDir: string,
-  session: () => UiSessionCoordinator | undefined
+  isVpnActive: () => boolean,
+  getRunningProfileId: () => string
 ): ProfileManager {
   return new ProfileManager({
     store: store,
@@ -102,7 +102,7 @@ export function createProfileManager(
       }
     },
     downloader: new SubscriptionDownloader(new HarmonySubscriptionTransport()),
-    isVpnActive: (): boolean => session()?.isVpnSessionActive() ?? false,
-    getRunningProfileId: (): string => session()?.getRunningProfileId() ?? ''
+    isVpnActive: isVpnActive,
+    getRunningProfileId: getRunningProfileId
   });
 }
