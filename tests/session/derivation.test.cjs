@@ -943,14 +943,72 @@ async function main() {
       { mode: 'only', bundles: ['com.example.a', 'com.example.z'] }
     );
     for (const appProxyMode of ['except', 'only']) {
-      assert.deepEqual(
-        deriveSingBox(profileWithAppScope, {
-          routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '',
-          appProxyMode, appProxyBundles: []
-        }).plan.apps,
-        { mode: 'all', bundles: [] }
-      );
-    }
+        assert.deepEqual(
+          deriveSingBox(profileWithAppScope, {
+            routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '',
+            appProxyMode, appProxyBundles: []
+          }).plan.apps,
+          { mode: 'all', bundles: [] }
+        );
+      }
+
+    // Prototype-named outbound tags ("constructor", "toString") cannot bypass global proxy intent or corrupt group types.
+    const protoSelectorProfile = body(profile({
+      outbounds: [
+        { type: 'selector', tag: 'constructor', outbounds: ['direct', 'proxy'], default: 'direct' },
+        { type: 'selector', tag: 'toString', outbounds: ['direct', 'proxy'], default: 'direct' },
+        { type: 'socks', tag: 'proxy', server: '198.51.100.1', server_port: 1080 },
+        { type: 'direct', tag: 'direct' }
+      ],
+      route: {
+        rules: [{ domain: ['example.com'], outbound: 'constructor' }],
+        final: 'constructor'
+      }
+    }));
+    const protoRouting = analyzeSingBoxRouting(protoSelectorProfile);
+    assert.equal(protoRouting.defaultGlobalOutbound, '');
+    assert.equal(protoRouting.globalReason, 'policy_global_ambiguous_select_required');
+    assert.throws(
+      () => deriveSingBox(protoSelectorProfile, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' }),
+      e => e instanceof DerivationError && e.code === 'unsupported:policy.global_ambiguous'
+    );
+    const protoGroups = analyzeSingBoxGroups(body(profile({
+      outbounds: [{ type: 'selector', tag: 'g', outbounds: ['constructor', 'toString', 'direct'] }, { type: 'direct', tag: 'direct' }]
+    })));
+    assert.deepEqual(protoGroups[0].members.map(m => [m.id, m.type]), [['constructor', ''], ['toString', ''], ['direct', 'direct']]);
+
+    // Pure-block selectors (and nested pure-block selectors) are preserved across modes; mixed/cyclic/empty selectors are not.
+    const blockSelectorsProfile = body(profile({
+      outbounds: [
+        { type: 'socks', tag: 'proxy', server: '198.51.100.1', server_port: 1080 },
+        { type: 'direct', tag: 'direct' },
+        { type: 'block', tag: 'block' },
+        { type: 'selector', tag: 'ad-block', outbounds: ['block'] },
+        { type: 'selector', tag: 'ad-outer', outbounds: ['ad-block', 'block'] },
+        { type: 'selector', tag: 'ad-mixed', outbounds: ['block', 'direct'], default: 'block' },
+        { type: 'selector', tag: 'block-loop', outbounds: ['block-loop'] },
+        { type: 'selector', tag: 'block-empty', outbounds: [] }
+      ],
+      route: {
+        rules: [
+          { domain_suffix: ['ad1.example'], outbound: 'ad-block' },
+          { domain_suffix: ['ad2.example'], outbound: 'ad-outer' },
+          { domain_suffix: ['ad3.example'], outbound: 'ad-mixed' },
+          { domain_suffix: ['ad4.example'], outbound: 'block-loop' },
+          { domain_suffix: ['ad5.example'], outbound: 'block-empty' }
+        ],
+        final: 'proxy'
+      }
+    }));
+    const derivedBlockRules = JSON.parse(
+      deriveSingBox(blockSelectorsProfile, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'proxy' }).config
+    ).route.rules;
+    const ruleFor = suffix => derivedBlockRules.find(r => Array.isArray(r.domain_suffix) && r.domain_suffix.includes(suffix));
+    assert.equal(ruleFor('ad1.example').clash_mode, undefined);
+    assert.equal(ruleFor('ad2.example').clash_mode, undefined);
+    assert.equal(ruleFor('ad3.example').clash_mode, 'rule');
+    assert.equal(ruleFor('ad4.example').clash_mode, 'rule');
+    assert.equal(ruleFor('ad5.example').clash_mode, 'rule');
   }
   console.log('PASS: profile derivation, platform mapping and preparation with fakes; core start NOT RUN here');
 }

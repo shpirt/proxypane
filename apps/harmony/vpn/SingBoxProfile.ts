@@ -339,7 +339,7 @@ function collectOutboundClasses(root: JsonObject): OutboundClasses {
   const directTags: string[] = [];
   const allTags = new Set<string>();
   const reachesProxy = new Set<string>();
-  const outboundByTag: Record<string, JsonObject> = {};
+  const outboundByTag = new Map<string, JsonObject>();
   const orderedCandidateTags: string[] = [];
   const outbounds = arrayAt(root, 'outbounds', 'outbounds');
   const endpoints = arrayAt(root, 'endpoints', 'endpoints');
@@ -355,8 +355,8 @@ function collectOutboundClasses(root: JsonObject): OutboundClasses {
         return;
       }
       allTags.add(tag);
-      if (outboundByTag[tag] === undefined) {
-        outboundByTag[tag] = item;
+      if (!outboundByTag.has(tag)) {
+        outboundByTag.set(tag, item);
       }
       if (type === 'block') {
         blockTags.add(tag);
@@ -376,6 +376,41 @@ function collectOutboundClasses(root: JsonObject): OutboundClasses {
   };
   inspect(outbounds);
   inspect(endpoints);
+
+  let blockChanged = true;
+  while (blockChanged) {
+    blockChanged = false;
+    for (let i = 0; i < outbounds.length; i++) {
+      const item = outbounds[i];
+      if (!isObject(item)) {
+        continue;
+      }
+      const tag = item['tag'];
+      const type = item['type'];
+      if (typeof tag !== 'string' || tag.length === 0 || blockTags.has(tag)) {
+        continue;
+      }
+      if (type !== 'selector' && type !== 'urltest') {
+        continue;
+      }
+      const members = item['outbounds'];
+      if (!Array.isArray(members) || members.length === 0) {
+        continue;
+      }
+      let allBlock = true;
+      for (let j = 0; j < members.length; j++) {
+        const m = members[j];
+        if (typeof m !== 'string' || m.length === 0 || !blockTags.has(m)) {
+          allBlock = false;
+          break;
+        }
+      }
+      if (allBlock) {
+        blockTags.add(tag);
+        blockChanged = true;
+      }
+    }
+  }
 
   let changed = true;
   while (changed) {
@@ -415,7 +450,7 @@ function collectOutboundClasses(root: JsonObject): OutboundClasses {
     let current = startTag;
     while (current.length > 0 && !visited.has(current)) {
       visited.add(current);
-      const item = outboundByTag[current];
+      const item = outboundByTag.get(current);
       if (item === undefined) {
         return false;
       }
@@ -1215,7 +1250,7 @@ export function analyzeSingBoxGroups(body: string): NodeGroup[] {
     return [];
   }
   const outbounds = parsed['outbounds'] as Json[];
-  const typeByTag: Record<string, string> = {};
+  const typeByTag = new Map<string, string>();
   for (let i = 0; i < outbounds.length; i++) {
     const item = outbounds[i];
     if (!isObject(item)) {
@@ -1224,7 +1259,7 @@ export function analyzeSingBoxGroups(body: string): NodeGroup[] {
     const tag = item['tag'];
     const type = item['type'];
     if (typeof tag === 'string' && tag.length > 0 && typeof type === 'string') {
-      typeByTag[tag] = type;
+      typeByTag.set(tag, type);
     }
   }
   const groups: NodeGroup[] = [];
@@ -1248,7 +1283,7 @@ export function analyzeSingBoxGroups(body: string): NodeGroup[] {
       if (typeof mTag !== 'string' || mTag.length === 0) {
         continue;
       }
-      members.push({ id: mTag, type: typeByTag[mTag] ?? '', delayMs: null });
+      members.push({ id: mTag, type: typeByTag.get(mTag) ?? '', delayMs: null });
     }
     const defaultTag = typeof item['default'] === 'string' ? item['default'] : '';
     const hasDefault = defaultTag.length > 0 && members.some((m: GroupMember) => m.id === defaultTag);
