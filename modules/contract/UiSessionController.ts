@@ -281,6 +281,7 @@ export class UiSessionCoordinator {
   private launchingService: boolean = false;
   private switchingPolicy: boolean = false;
   private policyOpInFlight: boolean = false;
+  private profileReloadInFlight: boolean = false;
   private runningProfileId: string = '';
   private runningProfileRef: string = '';
   private runningProfileRouting: ProfileRoutingCapabilities | undefined = undefined;
@@ -322,9 +323,9 @@ export class UiSessionCoordinator {
     this.foregroundSilentMs = ports.foregroundSilentMs ?? 4000;
     this.executor = new SessionOperationExecutor(
       (): SessionBusyFlags => ({
-        connectBusy: this.connectBusy,
+        connectBusy: this.connectBusy || this.profileReloadInFlight,
         stopBusy: this.stopBusy,
-        switchingPolicy: this.switchingPolicy
+        switchingPolicy: this.switchingPolicy || this.policyOpInFlight
       }),
       (busy: boolean): void => {
         this.connectBusy = busy;
@@ -341,10 +342,10 @@ export class UiSessionCoordinator {
     return {
       connectionStatus: this.connectionStatus,
       snapshotView: this.snapshotView,
-      connectBusy: this.connectBusy,
+      connectBusy: this.connectBusy || this.profileReloadInFlight,
       stopBusy: this.stopBusy,
       launchingService: this.launchingService,
-      switchingPolicy: this.switchingPolicy,
+      switchingPolicy: this.switchingPolicy || this.policyOpInFlight,
       runningProfileId: this.runningProfileId,
       runningProfileRef: this.runningProfileRef,
       runningProfileRouting: this.runningProfileRouting,
@@ -482,20 +483,24 @@ export class UiSessionCoordinator {
   }
 
   canStartUi(hasSelectedProfile: boolean, coreLinked: boolean): boolean {
-    return !this.connectBusy && !this.stopBusy && !this.switchingPolicy && !this.isProfileBusy() &&
+    return !this.connectBusy && !this.stopBusy && !this.switchingPolicy &&
+      !this.policyOpInFlight && !this.profileReloadInFlight && !this.isProfileBusy() &&
       canStartConnection(this.effectiveStatus(), this.snapshotView, hasSelectedProfile, coreLinked);
   }
 
   canCancelUi(): boolean {
-    return !this.switchingPolicy && canCancelConnection(this.effectiveStatus(), this.snapshotView);
+    return !this.switchingPolicy && !this.policyOpInFlight &&
+      canCancelConnection(this.effectiveStatus(), this.snapshotView);
   }
 
   canStopUi(): boolean {
-    return !this.stopBusy && !this.switchingPolicy && canStopConnection(this.effectiveStatus(), this.snapshotView);
+    return !this.stopBusy && !this.switchingPolicy && !this.policyOpInFlight &&
+      canStopConnection(this.effectiveStatus(), this.snapshotView);
   }
 
   applyLoadedPolicy(policy: SessionPolicy): void {
-    if (!this.switchingPolicy && !this.launchingService && !this.ports.client.isConnected() &&
+    if (!this.switchingPolicy && !this.policyOpInFlight && !this.profileReloadInFlight &&
+      !this.launchingService && !this.ports.client.isConnected() &&
       this.lastSnapshot === undefined) {
       this.routingMode = policy.routingMode;
       this.dnsStrategy = policy.dnsStrategy;
@@ -863,7 +868,8 @@ export class UiSessionCoordinator {
     if (!this.foregroundVisible || this.foregroundSilentMs <= 0 ||
       this.connectionStatus !== 'connected' ||
       this.snapshotView?.phase !== 'session' || this.snapshotView?.session.state !== 'Connected' ||
-      this.connectBusy || this.stopBusy || this.switchingPolicy || this.launchingService) {
+      this.connectBusy || this.stopBusy || this.switchingPolicy ||
+      this.policyOpInFlight || this.profileReloadInFlight || this.launchingService) {
       return;
     }
     this.silentTimer = setTimeout((): void => {
@@ -876,7 +882,8 @@ export class UiSessionCoordinator {
   }
 
   private probeActiveConnection(): void {
-    if (this.disposed || this.connectBusy || this.stopBusy || this.switchingPolicy || this.launchingService) {
+    if (this.disposed || this.connectBusy || this.stopBusy || this.switchingPolicy ||
+      this.policyOpInFlight || this.profileReloadInFlight || this.launchingService) {
       return;
     }
     if (!this.ports.client.isConnected() && this.connectionStatus !== 'syncing' && !this.hasExistingVpnSession()) {
@@ -999,63 +1006,20 @@ export class UiSessionCoordinator {
   }
 
   async reloadSelectedProfile(): Promise<boolean> {
-    if (this.disposed) {
+    if (this.disposed || this.switchingPolicy || this.policyOpInFlight || this.profileReloadInFlight) {
       return false;
     }
     const profileRef = this.ports.getSelectedProfileRef();
     if (profileRef.length === 0 || !this.isSessionConnected() || !this.ports.client.isConnected()) {
       return false;
     }
-    const targetProfileId = this.selectedProfileId;
-    const targetRouting = this.selectedProfileRouting;
-    const nextPolicy = resolvePolicyForRouting(this.currentPolicy(), targetRouting);
-    if (typeof this.ports.client.reload !== 'function') {
-      const stopped = await this.disconnectVpn();
-      if (this.disposed || !stopped) {
-        return false;
-      }
-      await this.ports.delay(this.reconnectSettleMs);
-      if (this.disposed) {
-        return false;
-      }
-      return await this.connectVpn(nextPolicy);
-    }
-    const op = this.ports.generateOperationId();
-    const attempt = this.historyAttempt;
-    this.ports.onProcessEvent(attempt, 'reload');
-    this.userErrorText = '';
-    this.homeErrorKind = '';
+    this.profileReloadInFlight = true;
     this.emit();
     try {
-      const snapshot = await this.ports.client.reload(op, profileRef, nextPolicy);
-      if (!this.isReloadCurrent(attempt)) {
-        return false;
-      }
-      if (!this.confirmReload(attempt, op, snapshot)) {
-        this.ports.onProcessEvent(attempt, 'reload_failed');
-        return false;
-      }
-      this.activeSessionPolicy = nextPolicy;
-      this.runningProfileId = targetProfileId;
-      this.runningProfileRef = profileRef;
-      this.runningProfileRouting = targetRouting;
-      this.routingMode = nextPolicy.routingMode;
-      this.dnsStrategy = nextPolicy.dnsStrategy;
-      this.globalOutbound = nextPolicy.globalOutbound;
-      this.ports.persistPolicy(nextPolicy).catch((): void => {});
-      this.ports.onNodesRefresh(false);
-      this.emit();
-      this.ports.onNotificationSync();
-      this.ports.onShow('message', '已热重载配置（未断开 VPN）');
-      return true;
-    } catch (error) {
-      if (!this.isReloadCurrent(attempt)) {
-        return false;
-      }
-      const code = (error as Error)?.message ?? 'reload_failed';
-      if (code === 'tunnel_plan_changed' || code === 'reload_unsupported') {
-        this.ports.onProcessEvent(attempt, 'reconnect');
-        this.ports.onShow('message', `reload fallback (${code})`);
+      const targetProfileId = this.selectedProfileId;
+      const targetRouting = this.selectedProfileRouting;
+      const nextPolicy = resolvePolicyForRouting(this.currentPolicy(), targetRouting);
+      if (typeof this.ports.client.reload !== 'function') {
         const stopped = await this.disconnectVpn();
         if (this.disposed || !stopped) {
           return false;
@@ -1066,11 +1030,63 @@ export class UiSessionCoordinator {
         }
         return await this.connectVpn(nextPolicy);
       }
-      this.ports.onProcessEvent(attempt, 'reload_failed');
-      this.userErrorText = describeUserError(code);
+      const op = this.ports.generateOperationId();
+      const attempt = this.historyAttempt;
+      this.ports.onProcessEvent(attempt, 'reload');
+      this.userErrorText = '';
+      this.homeErrorKind = '';
       this.emit();
-      this.ports.onShow('message', this.userErrorText);
-      return false;
+      try {
+        const snapshot = await this.ports.client.reload(op, profileRef, nextPolicy);
+        if (!this.isReloadCurrent(attempt)) {
+          return false;
+        }
+        if (!this.confirmReload(attempt, op, snapshot)) {
+          this.ports.onProcessEvent(attempt, 'reload_failed');
+          return false;
+        }
+        this.activeSessionPolicy = nextPolicy;
+        this.runningProfileId = targetProfileId;
+        this.runningProfileRef = profileRef;
+        this.runningProfileRouting = targetRouting;
+        this.routingMode = nextPolicy.routingMode;
+        this.dnsStrategy = nextPolicy.dnsStrategy;
+        this.globalOutbound = nextPolicy.globalOutbound;
+        this.ports.persistPolicy(nextPolicy).catch((): void => {});
+        this.ports.onNodesRefresh(false);
+        this.emit();
+        this.ports.onNotificationSync();
+        this.ports.onShow('message', '已热重载配置（未断开 VPN）');
+        return true;
+      } catch (error) {
+        if (!this.isReloadCurrent(attempt)) {
+          return false;
+        }
+        const code = (error as Error)?.message ?? 'reload_failed';
+        if (code === 'tunnel_plan_changed' || code === 'reload_unsupported') {
+          this.ports.onProcessEvent(attempt, 'reconnect');
+          this.ports.onShow('message', `reload fallback (${code})`);
+          const stopped = await this.disconnectVpn();
+          if (this.disposed || !stopped) {
+            return false;
+          }
+          await this.ports.delay(this.reconnectSettleMs);
+          if (this.disposed) {
+            return false;
+          }
+          return await this.connectVpn(nextPolicy);
+        }
+        this.ports.onProcessEvent(attempt, 'reload_failed');
+        this.userErrorText = describeUserError(code);
+        this.emit();
+        this.ports.onShow('message', this.userErrorText);
+        return false;
+      }
+    } finally {
+      this.profileReloadInFlight = false;
+      if (!this.disposed) {
+        this.emit();
+      }
     }
   }
 
@@ -1400,10 +1416,12 @@ export class UiSessionCoordinator {
   }
 
   async applyPolicyChange(nextPolicy: SessionPolicy): Promise<void> {
-    if (this.disposed || this.connectBusy || this.stopBusy || this.switchingPolicy || this.policyOpInFlight) {
+    if (this.disposed || this.connectBusy || this.stopBusy || this.switchingPolicy ||
+      this.policyOpInFlight || this.profileReloadInFlight) {
       return;
     }
     this.policyOpInFlight = true;
+    this.emit();
     try {
       const activeRouting = this.activeProfileRouting();
       let resolvedPolicy = nextPolicy;
@@ -1637,6 +1655,9 @@ export class UiSessionCoordinator {
       }
     } finally {
       this.policyOpInFlight = false;
+      if (!this.disposed) {
+        this.emit();
+      }
     }
   }
 }
