@@ -1118,6 +1118,50 @@ async function main() {
     assert.deepEqual(h.session.snapshot().appProxyBundles, ['com.tencent.wechat']);
   }
 
+  // 12. In-flight policy reload exposes switchingPolicy=true and blocks concurrent profile reload
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    let releaseReload = null;
+    h.client.reload = (op) => {
+      h.calls.push(['reload', op]);
+      return new Promise((resolve) => {
+        releaseReload = () => resolve(makeSnapshot('session', 'Connected', op));
+      });
+    };
+    const reloadsBefore = h.calls.filter((c) => c[0] === 'reload').length;
+
+    const policyPromise = h.session.applyPolicyChange({
+      routingMode: 'rule',
+      dnsStrategy: 'prefer_ipv4',
+      globalOutbound: ''
+    });
+    for (let i = 0; i < 20 && releaseReload === null; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    assert.ok(releaseReload !== null, 'policy reload must be in flight');
+    assert.equal(h.session.snapshot().switchingPolicy, true);
+    assert.equal(h.session.canStartUi(true, true), false);
+
+    // Concurrent profile reload (via both runReloadSelectedProfile and reloadSelectedProfile) is blocked.
+    h.session.runReloadSelectedProfile();
+    assert.equal(await h.session.reloadSelectedProfile(), false);
+    assert.equal(h.calls.filter((c) => c[0] === 'reload').length, reloadsBefore + 1);
+
+    releaseReload();
+    await policyPromise;
+    assert.equal(h.session.snapshot().switchingPolicy, false);
+
+    // After policy reload finishes, a subsequent reload succeeds.
+    h.client.reload = async (op) => {
+      h.calls.push(['reload', op]);
+      return makeSnapshot('session', 'Connected', op);
+    };
+    assert.equal(await h.session.reloadSelectedProfile(), true);
+    assert.equal(h.calls.filter((c) => c[0] === 'reload').length, reloadsBefore + 2);
+  }
+
   console.log('PASS: ui_controllers full-chain tests (session + nodes)');
 }
 

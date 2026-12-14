@@ -720,12 +720,30 @@ export class ExtensionHost {
       this.send(client, notRunning);
       return;
     }
-    if (this.ports.setLocalDns !== undefined && this.ports.network?.snapshotDns !== undefined) {
-      const currentDns = this.ports.network.snapshotDns();
-      await this.requestLocalDns(currentDns);
+    if (this.reloading) {
+      const busy = this.reply(id, false, 'busy');
+      busy.snapshot = this.snapshot();
+      this.send(client, busy);
+      return;
     }
     this.reloading = true;
     try {
+      if (this.ports.setLocalDns !== undefined && this.ports.network?.snapshotDns !== undefined) {
+        const currentDns = this.ports.network.snapshotDns();
+        await this.requestLocalDns(currentDns);
+      }
+      if (this.isEnding()) {
+        const ending = this.reply(id, false, 'ending');
+        ending.snapshot = this.snapshot();
+        this.send(client, ending);
+        return;
+      }
+      if (this.session === undefined || this.session.snapshot().state !== 'Connected') {
+        const notRunning = this.reply(id, false, 'not_running');
+        notRunning.snapshot = this.snapshot();
+        this.send(client, notRunning);
+        return;
+      }
       await this.session.reload(op, profileRef, policy);
       const response = this.reply(id, true);
       response.snapshot = this.snapshot();

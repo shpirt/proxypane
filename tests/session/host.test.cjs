@@ -998,6 +998,98 @@ async function main() {
     await sleep(40);
     assert.equal(exit.calls, 1);
   }
+  {
+    // Concurrent reload is rejected with busy without clearing the active reload lock (including during DNS flush).
+    const endpoint = new FakeEndpoint();
+    let reloadGate = null;
+    let dnsGate = null;
+    let reloadCount = 0;
+    const selectCalls = [];
+    const modeCalls = [];
+    const baseDriver = driverFixture();
+    const driver = {
+      ...baseDriver,
+      async reload() {
+        reloadCount++;
+        if (reloadGate) await reloadGate.promise;
+      }
+    };
+    const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
+    const exit = { calls: 0, async end() { this.calls++; } };
+    const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
+      nodes: {
+        listGroups: async () => ({ groups: [], total: 0 }),
+        selectNode: async (g, n) => { selectCalls.push([g, n]); },
+        probe: async () => ({ results: [], cursor: 0, total: 0 }),
+        connectionCounts: async () => ({ active: 0, closed: 0, total: 0, uploadBytes: 0, downloadBytes: 0 }),
+        connections: async () => ({ rows: [], counts: { active: 0, closed: 0, total: 0, uploadBytes: 0, downloadBytes: 0 }, total: 0 })
+      },
+      mode: {
+        getMode: async () => ({ current: 'rule', modes: ['rule', 'global', 'direct'] }),
+        setMode: async (m) => { modeCalls.push(m); }
+      },
+      network: {
+        start: () => {},
+        stop: () => {},
+        snapshotDns: () => ['1.1.1.1']
+      },
+      setLocalDns: async () => { if (dnsGate) await dnsGate.promise; }
+    });
+    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: 'prof-1:r1' } }));
+    await sleep(10);
+
+    // Case A: Concurrent reload while Reload #1 is awaiting setLocalDns.
+    const replyOf = reqId => endpoint.sent.find(item => item.client === 1 && item.response.id === reqId)?.response;
+    const OP_R1 = '33333333-3333-4333-8333-333333333331';
+    const OP_R2 = '33333333-3333-4333-8333-333333333332';
+    const OP_R3 = '33333333-3333-4333-8333-333333333333';
+    dnsGate = deferred();
+    reloadGate = deferred();
+    endpoint.frame(1, request(3, 'reload', { reload: { op: OP_R1, profileRef: REF } }));
+    await sleep(5);
+    endpoint.frame(1, request(4, 'reload', { reload: { op: OP_R2, profileRef: REF } }));
+    await sleep(5);
+    const r4 = replyOf(4);
+    assert.equal(r4.ok, false);
+    assert.equal(r4.error, 'busy');
+
+    // Case B: Release DNS gate so Reload #1 enters session.reload, then send Reload #3 + select + set_mode + connections.
+    dnsGate.resolve();
+    await sleep(10);
+    assert.equal(reloadCount, 1);
+    endpoint.frame(1, request(5, 'reload', { reload: { op: OP_R3, profileRef: REF } }));
+    await sleep(5);
+    endpoint.frame(1, request(6, 'select', { select: { groupId: 'Proxy', nodeId: 'HK' } }));
+    endpoint.frame(1, request(7, 'set_mode', { mode: { mode: 'global' } }));
+    endpoint.frame(1, request(8, 'connections', { connections: { action: 'counts' } }));
+    await sleep(10);
+    for (const reqId of [5, 6, 7, 8]) {
+      const msg = replyOf(reqId);
+      assert.equal(msg.ok, false, `req ${reqId} must fail with busy`);
+      assert.equal(msg.error, 'busy', `req ${reqId} must fail with busy`);
+    }
+    assert.equal(reloadCount, 1);
+    assert.deepEqual(selectCalls, []);
+    assert.deepEqual(modeCalls, []);
+
+    // Release Reload #1 -> succeeds, and subsequent select / set_mode succeed.
+    reloadGate.resolve();
+    await sleep(15);
+    assert.equal(replyOf(3).ok, true);
+    endpoint.frame(1, request(9, 'select', { select: { groupId: 'Proxy', nodeId: 'HK' } }));
+    endpoint.frame(1, request(10, 'set_mode', { mode: { mode: 'global' } }));
+    await sleep(10);
+    assert.equal(replyOf(9).ok, true);
+    assert.equal(replyOf(10).ok, true);
+    assert.deepEqual(selectCalls, [['Proxy', 'HK']]);
+    assert.deepEqual(modeCalls, ['global']);
+
+    endpoint.frame(1, request(11, 'stop'));
+    driver.released.resolve();
+    await sleep(40);
+    assert.equal(exit.calls, 1);
+  }
   console.log('PASS: Extension host protocol, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
 main().catch(require('../mutation_failure.cjs'));
