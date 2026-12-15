@@ -126,6 +126,19 @@ async function main() {
   const fallback = deriveSingBox(anonymous).config;
   assert.equal(JSON.parse(fallback).route.rules.find(r => r.clash_mode === 'rule').outbound, '0');
   checkCore(fallback);
+  // Destination ports and ranges form one OR predicate in sing-box.
+  for (const port of [53, [53]]) {
+    for (const port_range of ['8000:9000', ['8000:9000']]) {
+      const rule = { port, port_range, outbound: 'direct' };
+      const cfg = JSON.parse(deriveSingBox(profile([], 'proxy', [rule]), policy('global')).config);
+      assert.equal(cfg.route.rules[1].clash_mode, 'rule'); // rejects: mixed port range treated as DNS
+    }
+    for (const extra of [{}, { port_range: [] }, { source_port_range: '8000:9000' }]) {
+      const rule = { port, ...extra, outbound: 'direct' };
+      const cfg = JSON.parse(deriveSingBox(profile([], 'proxy', [rule]), policy('global')).config);
+      assert.deepEqual(cfg.route.rules[1], rule);
+    }
+  }
   const scoped = deriveSingBox(profile([], 'proxy', [
     { protocol: ['dns', 'http'], outbound: 'direct' },
     { port: [53], invert: true, override_port: 8080, outbound: 'direct' },

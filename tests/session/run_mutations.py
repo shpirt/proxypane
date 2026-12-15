@@ -27,6 +27,8 @@ BUILD = 'apps/harmony/build.py'
 # High-risk security and state invariants only (run on demand via --with-mutations).
 # (name, file, original text, mutated text, target test or 'build')
 MUTATIONS = [
+    ('mixed port range treated as DNS', SINGBOX + 'RouteDerivation.ts',
+     'return noRanges && (port === 53', 'return (port === 53', 'profile_variants.test.cjs'),
     ('mixed group accepted after first proxy', SINGBOX + 'OutboundGraph.ts',
      '      if (remaining === 0) {', '      if (remaining >= 0 && !classified.has(parent)) {', 'profile_variants.test.cjs'),
     ('accept a listening inbound', SINGBOX + 'InboundDerivation.ts',

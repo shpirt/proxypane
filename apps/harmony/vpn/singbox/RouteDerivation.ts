@@ -29,10 +29,10 @@ function isPreservedRule(rule: Json, blockTags: Set<string>): boolean {
     return true;
   }
   const port = rule['port'];
-  if (port === 53 || (Array.isArray(port) && port.length === 1 && port[0] === 53)) {
-    return true;
-  }
-  return false;
+  // sing-box ORs destination ports with port ranges. A range can admit non-DNS traffic.
+  const ranges = rule['port_range'];
+  const noRanges = ranges === undefined || (Array.isArray(ranges) && ranges.length === 0);
+  return noRanges && (port === 53 || (Array.isArray(port) && port.length === 1 && port[0] === 53));
 }
 
 function resolveDirectOutbound(root: JsonObject, directTags: string[], allTags: Set<string>,

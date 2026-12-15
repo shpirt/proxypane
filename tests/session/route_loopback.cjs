@@ -119,6 +119,8 @@ async function verifyLoopback(cli) {
     for (const mode of ['rule', 'global', 'direct']) {
       await run(cli, body, target, blocked, mode);
     }
+    body.route.rules[1] = { port: 53, port_range: [target + ':' + target], outbound: 'direct' };
+    await run(cli, body, target, blocked, 'rule');
     body.outbounds.push({ type: 'selector', tag: 'choice', outbounds: ['proxy', 'direct'], default: 'proxy' });
     body.route.rules = [body.route.rules[0], { clash_mode: 'rule', outbound: 'choice' },
       { clash_mode: 'global', outbound: 'choice' }, { clash_mode: 'direct', outbound: 'direct' }];
