@@ -1,6 +1,6 @@
+import { tr } from '@proxypane/contract';
 import { pasteboard } from '@kit.BasicServicesKit';
 
-const READ_FAILED = '未能读取剪贴板，请长按输入框手动粘贴';
 
 /** One per sheet. Typing, leaving, or a newer click (including denial) supersedes a pending read. */
 export class SubscriptionPaste {
@@ -14,7 +14,7 @@ export class SubscriptionPaste {
     onError: (message: string) => void): Promise<void> {
     const sequence = ++this.sequence;
     if (!authorized) {
-      onError(READ_FAILED);
+      onError(tr('clipboard_read_failed'));
       return;
     }
     let text: string;
@@ -24,11 +24,11 @@ export class SubscriptionPaste {
       if (sequence !== this.sequence || !isCurrent()) return;
       text = data.getPrimaryText().trim();
     } catch (_error) {
-      if (sequence === this.sequence && isCurrent()) onError(READ_FAILED);
+      if (sequence === this.sequence && isCurrent()) onError(tr('clipboard_read_failed'));
       return;
     }
     if (text.length === 0) {
-      onError('剪贴板中没有文本内容');
+      onError(tr('no_text_on_clipboard'));
       return;
     }
     onUrl(text);

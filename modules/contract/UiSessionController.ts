@@ -1,3 +1,4 @@
+import { tr } from './Localization';
 /** Single-owner session operation guards and online/selected profile identity separation. */
 
 import { ProcessEventKind } from './ProcessHistory';
@@ -293,7 +294,11 @@ export class UiSessionCoordinator {
   private appProxyMode: AppProxyMode = 'profile';
   private appProxyBundles: string[] = [];
   private activeSessionPolicy: SessionPolicy | undefined = undefined;
-  private userErrorText: string = '';
+  private userErrorCode: string = '';
+
+  private get userErrorText(): string {
+    return describeUserError(this.userErrorCode);
+  }
   private homeErrorKind: string = '';
   private serviceEndedAbnormal: boolean = false;
   private uptimeText: string = '00:00:00';
@@ -302,8 +307,8 @@ export class UiSessionCoordinator {
   private txTotalText: string = '—';
   private rxRateText: string = '—';
   private txRateText: string = '—';
-  private trafficText: string = '流量统计：空闲';
-  private serviceText: string = '服务状态：未连接';
+  private trafficText: string = tr('traffic_idle');
+  private serviceText: string = tr('service_disconnected');
   private appliedNodeReplayOp: string = '';
   private stopRequestedByUser: boolean = false;
   private connectAttemptGen: number = 0;
@@ -587,7 +592,7 @@ export class UiSessionCoordinator {
       this.lastAuthDeniedAttempt = attempt;
       if (!this.stopRequestedByUser && attempt === this.connectAttemptGen) {
         this.homeErrorKind = 'auth_denied';
-        this.userErrorText = describeUserError('auth_denied');
+        this.userErrorCode = 'auth_denied';
         this.connectAttemptGen++;
         this.launchingService = false;
         this.setServiceShow('Service: authorization denied');
@@ -656,7 +661,7 @@ export class UiSessionCoordinator {
     this.lastSnapshot = snapshot;
     this.snapshotView = snapshot;
     if (snapshot.session.state === 'Connected' && snapshot.session.error === 'none') {
-      this.userErrorText = '';
+      this.userErrorCode = '';
       this.homeErrorKind = '';
       this.serviceEndedAbnormal = false;
       if (snapshot.profileRef !== undefined && snapshot.profileRef.length > 0) {
@@ -689,11 +694,11 @@ export class UiSessionCoordinator {
       }
     } else if (snapshot.reason === 'vpn_conflict') {
       this.homeErrorKind = 'vpn_conflict';
-      this.userErrorText = describeUserError('vpn_conflict');
+      this.userErrorCode = 'vpn_conflict';
     } else if (snapshot.reason.length > 0) {
-      this.userErrorText = describeUserError(snapshot.reason);
+      this.userErrorCode = snapshot.reason;
     } else if (snapshot.session.error !== 'none') {
-      this.userErrorText = describeUserError(snapshot.session.error);
+      this.userErrorCode = snapshot.session.error;
     }
     if (snapshot.session.state !== 'Connected') {
       this.clearSilentTimer();
@@ -784,11 +789,11 @@ export class UiSessionCoordinator {
     }
     if (lastSnapshot !== undefined && lastSnapshot.reason === 'vpn_conflict') {
       this.homeErrorKind = 'vpn_conflict';
-      this.userErrorText = describeUserError('vpn_conflict');
+      this.userErrorCode = 'vpn_conflict';
     } else if (lastSnapshot !== undefined && lastSnapshot.reason.length > 0) {
-      this.userErrorText = describeUserError(lastSnapshot.reason);
+      this.userErrorCode = lastSnapshot.reason;
     } else if (lastSnapshot !== undefined && lastSnapshot.session.error !== 'none') {
-      this.userErrorText = describeUserError(lastSnapshot.session.error);
+      this.userErrorCode = lastSnapshot.session.error;
     }
     if (abnormal) {
       this.setServiceShow(`Service: ended unexpectedly (last ${describeServiceSnapshot(lastSnapshot)})`);
@@ -935,7 +940,7 @@ export class UiSessionCoordinator {
         this.ports.onShow('message', 'Connection cancelled');
         return;
       }
-      this.userErrorText = describeUserError(error?.message ?? 'start_failed');
+      this.userErrorCode = error?.message ?? 'start_failed';
       this.emit();
       this.ports.onShow('message', 'session.connect_failed');
     });
@@ -962,7 +967,7 @@ export class UiSessionCoordinator {
         this.ports.onShow('message', 'Connection cancelled');
         return;
       }
-      this.userErrorText = describeUserError(error?.message ?? 'start_failed');
+      this.userErrorCode = error?.message ?? 'start_failed';
       this.emit();
       this.ports.onShow('message', 'session.reconnect_failed');
     });
@@ -980,7 +985,7 @@ export class UiSessionCoordinator {
         this.ports.onShow('message', 'Connection cancelled');
         return;
       }
-      this.userErrorText = describeUserError(error?.message ?? 'reload_failed');
+      this.userErrorCode = error?.message ?? 'reload_failed';
       this.emit();
       this.ports.onShow('message', 'session.reload_failed');
     });
@@ -1033,7 +1038,7 @@ export class UiSessionCoordinator {
       const op = this.ports.generateOperationId();
       const attempt = this.historyAttempt;
       this.ports.onProcessEvent(attempt, 'reload');
-      this.userErrorText = '';
+      this.userErrorCode = '';
       this.homeErrorKind = '';
       this.emit();
       try {
@@ -1056,7 +1061,7 @@ export class UiSessionCoordinator {
         this.ports.onNodesRefresh(false);
         this.emit();
         this.ports.onNotificationSync();
-        this.ports.onShow('message', '已热重载配置（未断开 VPN）');
+        this.ports.onShow('message', tr('profile_reloaded'));
         return true;
       } catch (error) {
         if (!this.isReloadCurrent(attempt)) {
@@ -1077,7 +1082,7 @@ export class UiSessionCoordinator {
           return await this.connectVpn(nextPolicy);
         }
         this.ports.onProcessEvent(attempt, 'reload_failed');
-        this.userErrorText = describeUserError(code);
+        this.userErrorCode = code;
         this.emit();
         this.ports.onShow('message', this.userErrorText);
         return false;
@@ -1120,7 +1125,7 @@ export class UiSessionCoordinator {
     this.historyConnected = false;
     this.ports.onProcessEvent(attempt, 'requested');
     this.stopRequestedByUser = false;
-    this.userErrorText = '';
+    this.userErrorCode = '';
     this.homeErrorKind = '';
     this.serviceEndedAbnormal = false;
     if (this.connectionStatus === 'service_ended') {
@@ -1220,13 +1225,13 @@ export class UiSessionCoordinator {
         if (errObj?.code === 2203002) {
           this.ports.onProcessEvent(attempt, 'conflict');
           this.homeErrorKind = 'vpn_conflict';
-          this.userErrorText = describeUserError('vpn_conflict');
+          this.userErrorCode = 'vpn_conflict';
           this.emit();
           return false;
         }
         if (this.lastAuthDeniedAttempt === attempt) {
           this.homeErrorKind = 'auth_denied';
-          this.userErrorText = describeUserError('auth_denied');
+          this.userErrorCode = 'auth_denied';
           this.emit();
           return false;
         }
@@ -1409,7 +1414,7 @@ export class UiSessionCoordinator {
     if (refusedCode.length === 0) {
       return true;
     }
-    this.userErrorText = describeUserError(refusedCode);
+    this.userErrorCode = refusedCode;
     this.emit();
     this.ports.onShow('message', `Policy refused: ${refusedCode}`);
     return false;
@@ -1426,7 +1431,7 @@ export class UiSessionCoordinator {
       const activeRouting = this.activeProfileRouting();
       let resolvedPolicy = nextPolicy;
       if (resolvedPolicy.routingMode === 'direct' && activeRouting !== undefined && !activeRouting.directSupported) {
-        this.userErrorText = describeUserError('policy_direct_unsupported');
+        this.userErrorCode = 'policy_direct_unsupported';
         this.emit();
         this.ports.onShow('message', this.userErrorText);
         return;
@@ -1505,7 +1510,7 @@ export class UiSessionCoordinator {
               .catch((): void => {});
             this.ports.onNodesRefresh(false);
           }
-          this.userErrorText = '';
+          this.userErrorCode = '';
           this.emit();
           this.ports.onNotificationSync();
           this.ports.onShow('message', routingModeChanged ?
@@ -1521,7 +1526,7 @@ export class UiSessionCoordinator {
             this.ports.onShow('message', `policy: hot-switch fallback (${code})`);
             fallbackToRestart = true;
           } else {
-            this.userErrorText = describeUserError(code);
+            this.userErrorCode = code;
             this.emit();
             this.ports.onShow('message', this.userErrorText);
             return;
@@ -1557,7 +1562,7 @@ export class UiSessionCoordinator {
               this.runningProfileRef = selectedRef;
               this.runningProfileRouting = targetRouting;
               this.activeSessionPolicy = resolvedPolicy;
-              this.userErrorText = '';
+              this.userErrorCode = '';
               this.emit();
               this.ports.persistPolicy(resolvedPolicy).catch((): void => {});
               this.ports.onNodesRefresh(false);
@@ -1573,7 +1578,7 @@ export class UiSessionCoordinator {
             const reloadCode = (reloadErr as Error)?.message ?? 'reload_failed';
             if (reloadCode !== 'tunnel_plan_changed' && reloadCode !== 'reload_unsupported') {
               this.ports.onProcessEvent(attempt, 'reload_failed');
-              this.userErrorText = describeUserError(reloadCode);
+              this.userErrorCode = reloadCode;
               this.emit();
               this.ports.onShow('message', this.userErrorText);
               return;
@@ -1600,7 +1605,7 @@ export class UiSessionCoordinator {
         validate: (): Promise<boolean> => this.validatePolicyChange(resolvedPolicy, canSwitch),
         state: (): PolicySwitchState => !canSwitch() ? 'unstable' : willRestartVpn ? 'connected' : 'idle',
         stop: (): Promise<boolean> => {
-          this.userErrorText = '';
+          this.userErrorCode = '';
           this.emit();
           this.ports.onShow('message',
             `policy.restarting mode=${resolvedPolicy.routingMode} dns=${resolvedPolicy.dnsStrategy}`);
@@ -1632,24 +1637,24 @@ export class UiSessionCoordinator {
           return;
         }
         if (result === 'updated') {
-          this.userErrorText = '';
+          this.userErrorCode = '';
           this.emit();
           this.ports.onShow('message', `policy.updated mode=${resolvedPolicy.routingMode} dns=${resolvedPolicy.dnsStrategy}`);
         } else if (result === 'unstable') {
-          this.ports.onShow('message', '请等待当前连接状态稳定后再切换策略');
+          this.ports.onShow('message', tr('policy_wait'));
         } else if (result === 'stop_unconfirmed') {
-          this.userErrorText = describeUserError('stop_timeout');
+          this.userErrorCode = 'stop_timeout';
           this.emit();
-          this.ports.onShow('message', '已发送停止请求，正在等待服务确认停止');
+          this.ports.onShow('message', tr('policy_stopping'));
         } else if (result === 'start_unconfirmed') {
-          this.ports.onShow('message', '新策略启动未确认，保留原选择；请先核对服务状态');
+          this.ports.onShow('message', tr('policy_unconfirmed'));
         }
       } catch (error) {
         if (this.disposed) {
           return;
         }
         const msg = (error as Error)?.message ?? 'start_failed';
-        this.userErrorText = describeUserError(msg);
+        this.userErrorCode = msg;
         this.emit();
         this.ports.onShow('message', 'policy.apply_failed');
       }

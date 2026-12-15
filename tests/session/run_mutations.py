@@ -78,7 +78,7 @@ MUTATIONS = [
      '    const token = ++this.opToken;\n    this.stopIntent = true;\n    this.desiredSubscription = undefined;\n    this.cancelRetrySleep();',
      '    const token = ++this.opToken;\n    this.desiredSubscription = undefined;\n    this.cancelRetrySleep();', 'client.test.cjs'),
     ('user error echoes raw unknown code', 'modules/contract/UiFormat.ts',
-     "  return '操作未能完成，请查看运行日志';",
+     "  return tr('operation_failed');",
      '  return trimmed;', 'ui_contract.test.cjs'),
     ('probe URL accepts http or userinfo', PROTOCOL,
      "  if (/[\\u0000-\\u0020\\u007f]/.test(value) || !value.startsWith('https://') || value.indexOf('#') >= 0) {\n    return false;\n  }",

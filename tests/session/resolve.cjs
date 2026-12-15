@@ -25,3 +25,6 @@ function fake(name, exports) {
   require.cache[name] = { id: name, filename: name, loaded: true, exports };
 }
 module.exports = { vpn, output, fake, load: name => require(path.join(vpn, name)) };
+if (path.basename(process.argv[2]) === 'SessionCoordinator.js') {
+  require('@proxypane/contract').setStringLookup(require('../strings.cjs')());
+}

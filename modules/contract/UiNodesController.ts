@@ -1,3 +1,4 @@
+import { tr } from './Localization';
 import { BatchProbeSummary, runBatchedProbe, StructuredLatency, toStructuredLatency } from './BatchProbe';
 import { GroupMember, GroupsPage, NodeGroup, ProbeArgs, ProbeNodeResult, ProbePage, validProbeUrl } from './ControlProtocol';
 import { CoreDescriptor, isControlEnabled } from './CoreDescriptor';
@@ -381,7 +382,7 @@ export class UiNodesController {
         this.ports.onGlobalOutboundSelected(nodeId, false);
       }
       this.emit();
-      this.ports.onToast(persistedOk ? '已预选节点，连接后生效' : '已预选节点，但偏好保存失败，下次不保留');
+      this.ports.onToast(persistedOk ? tr('node_preselected') : tr('preselection_not_saved'));
       return;
     }
     const runtimeGroup = this.nodeGroups.find((g: NodeGroup): boolean => g.id === groupId);
@@ -410,7 +411,7 @@ export class UiNodesController {
           this.ports.onGlobalOutboundSelected(nodeId, true);
         }
         await this.loadGroups();
-        this.ports.onToast(persistedOk ? '已切换节点' : '已切换节点，但保存失败，重启后不保留');
+        this.ports.onToast(persistedOk ? tr('node_switched') : tr('node_not_saved'));
       }
     });
     if (!persisted && this.ports.isSessionConnected()) {
@@ -428,7 +429,7 @@ export class UiNodesController {
     }
     const url = probeUrl.trim();
     if (!validProbeUrl(url)) {
-      this.ports.onToast('测速 URL 必须为有效的 https:// 地址（不含凭据）');
+      this.ports.onToast(tr('invalid_probe_url'));
       return;
     }
     const nodeIds: string[] = [];
@@ -444,7 +445,7 @@ export class UiNodesController {
     this.nodeLatencyMap = preLatMap;
     if (nodeIds.length === 0) {
       this.emit();
-      this.ports.onToast('该策略组暂无可测节点');
+      this.ports.onToast(tr('no_testable_nodes'));
       return;
     }
     const gen = ++this.nodesOpGen;
@@ -485,7 +486,7 @@ export class UiNodesController {
         }
       }
       await this.loadGroups();
-      this.ports.onToast(`测速完成：${okCount}/${summary.results.length} 可达`);
+      this.ports.onToast(tr('probe_result', [String(okCount), String(summary.results.length)]));
       this.ports.onLog(`nodes: probe ${okCount}/${summary.results.length} ok`);
     } finally {
       if (this.probingGroupId === group.id) {

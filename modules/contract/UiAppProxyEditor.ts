@@ -1,3 +1,4 @@
+import { tr } from './Localization';
 import { AppProxyMode, sameAppProxyPolicy, SessionPolicy } from './RoutingPolicy';
 import { SessionPreferencesStore } from './SessionPreferences';
 import { isBundleName, MAX_APP_BUNDLES } from './TunnelPlan';
@@ -101,7 +102,7 @@ export class UiAppProxyEditor {
     const next = toggleCatalogBundles(current, bundles);
     if (next === undefined) {
       const remaining = MAX_APP_BUNDLES - current.length;
-      this.toast(remaining > 0 ? `还可选 ${remaining} 项，无法全选` : `已达到 ${MAX_APP_BUNDLES} 项上限`);
+      this.toast(remaining > 0 ? tr('selection_remaining', [String(remaining)]) : tr('selection_limit', [String(MAX_APP_BUNDLES)]));
       return;
     }
     this.replace(next);
@@ -109,20 +110,20 @@ export class UiAppProxyEditor {
 
   addManual(raw: string): string {
     const draft = this.draft;
-    if (draft === undefined || (draft.mode !== 'only' && draft.mode !== 'except')) return '请先选择名单模式';
+    if (draft === undefined || (draft.mode !== 'only' && draft.mode !== 'except')) return tr('choose_list_mode');
     const items = raw.split(/[\s,;]+/).filter((item: string): boolean => item.length > 0);
-    if (items.length === 0) return '请输入至少一个 HarmonyOS 应用包名';
+    if (items.length === 0) return tr('bundle_required');
     const current = activeList(draft);
     const next = current.slice();
     for (const item of items) {
-      if (!isBundleName(item)) return `包名格式无效：${item}`;
+      if (!isBundleName(item)) return tr('invalid_bundle', [String(item)]);
       if (next.includes(item)) continue;
-      if (next.length >= MAX_APP_BUNDLES) return `最多选择 ${MAX_APP_BUNDLES} 个应用包名`;
+      if (next.length >= MAX_APP_BUNDLES) return tr('bundle_limit', [String(MAX_APP_BUNDLES)]);
       next.push(item);
     }
     const added = next.length - current.length;
     if (added > 0) this.replace(next);
-    this.toast(added > 0 ? `已添加 ${added} 个包名` : '包名已在列表中');
+    this.toast(added > 0 ? tr('bundles_added', [String(added)]) : tr('bundle_exists'));
     return '';
   }
 
@@ -144,7 +145,7 @@ export class UiAppProxyEditor {
     if (changed) {
       const reconnecting = this.session.isVpnSessionActive();
       this.publish({ mode: draft.mode, bundles: activeList(draft).slice(), applying: true, reconnecting: reconnecting });
-      if (reconnecting) this.toast('正在重连以应用分应用规则');
+      if (reconnecting) this.toast(tr('app_rules_reconnecting'));
       try {
         await this.session.applyPolicyChange(next);
       } catch (_error) {
@@ -156,7 +157,7 @@ export class UiAppProxyEditor {
     const policy = this.session.currentPolicy();
     this.publish({ mode: policy.appProxyMode ?? 'profile', bundles: policy.appProxyBundles ?? [],
       applying: false, reconnecting: false });
-    if (failed || (changed && !sameAppProxyPolicy(next, policy))) this.toast('分应用规则未生效，请检查连接状态');
+    if (failed || (changed && !sameAppProxyPolicy(next, policy))) this.toast(tr('app_rules_failed'));
   }
 
   isEditing(): boolean {

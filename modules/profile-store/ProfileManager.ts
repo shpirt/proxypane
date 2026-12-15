@@ -356,7 +356,7 @@ export function suggestProfileName(rawName: string, fallbackSource: string): str
     candidate = candidate.replace(/\.json$/i, '');
   }
   const sanitized = candidate.replace(CONTROL, '').replace(BIDI, '').trim().slice(0, MAX_NAME_LENGTH);
-  return sanitized.length > 0 ? sanitized : '未命名配置';
+  return sanitized.length > 0 ? sanitized : 'profile.json';
 }
 
 // RFC 6266 / 8187. A malformed suggestion never invalidates a usable subscription.

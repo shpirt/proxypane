@@ -3,6 +3,7 @@ const LegacyBox = require('./legacy-box.cjs');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const path = require('node:path');
+const lookup = require('../strings.cjs')();
 const storeMod = require(process.argv[2]);
 const { ProfileSheet } = require(path.resolve(path.dirname(process.argv[2]),
   '../../apps/harmony/entry/src/main/ets/control/ProfileSheet.js'));
@@ -119,6 +120,7 @@ function setup(options = {}) {
 
   const controller = new UiProfileController({
     manager,
+    translate: (key, args = []) => lookup(key).replace(/\{(\d+)\}/g, (_, i) => args[i]),
     describeError: (code) => `err:${code}`,
     isVpnActive: () => vpnActive,
     getRunningProfileId: () => runningProfileId,

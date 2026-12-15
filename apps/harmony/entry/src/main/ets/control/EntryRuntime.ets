@@ -3,7 +3,7 @@ import { util } from '@kit.ArkTS';
 import { vpnExtension } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord, CONTROL_SOCKET, ControlSessionClient,
+  tr, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord, CONTROL_SOCKET, ControlSessionClient,
   CoreDescriptor, DnsStrategy, isControlEnabled, LogPage, ProfileRoutingCapabilities, ProcessEventKind,
   ProcessGroup, projectVpnNotification, RoutingMode, SessionPolicy, SessionPreferences,
   SessionPreferencesStore, UiNodesController, UiNodesState, UiAppProxyEditor, UiConnectionsController,
@@ -73,7 +73,7 @@ export class EntryRuntime {
       if (!this.lifecycle.disposed) this.ports.onConnections(state);
     },
     onChangeError: (ended: boolean): void => {
-      this.ports.notify(ended ? '这条连接已结束' : '操作未完成，请重试');
+      this.ports.notify(ended ? tr('this_connection_has_ended') : tr('operation_failed_try_again'));
     }
   });
   private readonly processRun: string = util.generateRandomUUID(true).toLowerCase();
@@ -225,9 +225,9 @@ export class EntryRuntime {
       this.context.eventHub.on('pp:background', this.lifecycle.hide);
       this.self = selfInfo();
       this.prefs = new SessionPreferencesStore(new HarmonyPreferencesStorage(this.context), (): void => {
-        if (this.lifecycle.foreground) this.ports.notify('设置保存失败，重启应用后可能丢失');
+        if (this.lifecycle.foreground) this.ports.notify(tr('settings_save_failed'));
       }, (): void => {
-        if (this.lifecycle.foreground) this.ports.notify('设置读取失败，本次更改仅在应用运行期间生效');
+        if (this.lifecycle.foreground) this.ports.notify(tr('settings_read_failed'));
       });
       this.notifications = new VpnNotificationController(
         new HarmonyNotificationPort(this.context, this.self.bundleName),
@@ -241,12 +241,12 @@ export class EntryRuntime {
       this.initControllers();
     } catch (_error) {
       hilog.error(0x0000, STATUS_TAG, 'Entry setup failed');
-      this.ports.notify('初始化失败，请重新打开应用');
+      this.ports.notify(tr('initialization_failed'));
       this.dispose();
       return;
     }
     this.loadInitialState().catch((): void => {
-      if (!this.lifecycle.disposed) this.ports.notify('无法加载初始设置和配置');
+      if (!this.lifecycle.disposed) this.ports.notify(tr('initial_load_failed'));
     });
     this.sessionCtrl?.runAttach();
   }

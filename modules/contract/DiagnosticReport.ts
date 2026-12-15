@@ -63,16 +63,16 @@ function summaryLines(input: DiagnosticContext, missed: number): string[] {
   }
 
   const lines: string[] = [
-    'ProxyPane 诊断报告',
-    `应用版本: ${appVer}`,
-    `内核: ${coreId} (${familyId}) 版本=${coreVer} ABI=${abi} 提交=${rev12} 链接=${core.linked ? 'true' : 'false'}`,
-    `连接状态: status=${input.status} phase=${phase} state=${state} error=${err} reason=${reason}`,
-    `策略: routing=${input.routingMode} dns=${input.dnsStrategy} notification=${input.notificationPermission}`,
-    `配置概况: count=${safeCount} selected=${input.hasSelectedProfile ? 'yes' : 'no'}`,
-    `能力统计: supported=${supported} unverified=${unverified} unsupported=${unsupported}`
+    'ProxyPane diagnostic report',
+    `App version: ${appVer}`,
+    `Core: ${coreId} (${familyId}) version=${coreVer} ABI=${abi} revision=${rev12} linked=${core.linked ? 'true' : 'false'}`,
+    `Connection: status=${input.status} phase=${phase} state=${state} error=${err} reason=${reason}`,
+    `Policy: routing=${input.routingMode} dns=${input.dnsStrategy} notification=${input.notificationPermission}`,
+    `Profiles: count=${safeCount} selected=${input.hasSelectedProfile ? 'yes' : 'no'}`,
+    `Capabilities: supported=${supported} unverified=${unverified} unsupported=${unsupported}`
   ];
   if (Number.isSafeInteger(missed) && missed > 0) {
-    lines.push(`累计未读取日志: ${missed} 条（缓存已覆盖）`);
+    lines.push(`Unread entries: ${missed} (overwritten)`);
   }
   return lines;
 }
@@ -94,18 +94,18 @@ export function buildDiagnosticFiles(input: DiagnosticContext, view: UiLogState,
   let attempts = 0;
   let events = 0;
   for (const group of groups) {
-    process.push(group.key ? `[连接 ${++attempts}]` : '[应用与服务]');
-    if (group.partial) process.push('缺少连接起始记录');
+    process.push(group.key ? `[Connection ${++attempts}]` : '[App and service]');
+    if (group.partial) process.push('Missing connection start');
     for (const event of group.events) {
-      process.push(`${timestamp(event.time)} [${event.role === 'vpn' ? 'VPN' : '应用'}] ${processMessage(event.kind)}`);
+      process.push(`${timestamp(event.time)} [${event.role === 'vpn' ? 'VPN' : 'App'}] ${processMessage(event.kind)}`);
       events++;
     }
   }
-  summary.push(`内核日志: ${kernel.length} 条（当前缓存，未按搜索或级别筛选，未经脱敏）`, `进程日志: ${events} 条`);
-  if (view.failed) summary.push('最近一次内核日志读取失败，仅保留已读取的记录');
+  summary.push(`Kernel logs: ${kernel.length} (all cached entries, unfiltered, unredacted)`, `Process logs: ${events}`);
+  if (view.failed) summary.push('Latest kernel log read failed. Only previously read entries are included.');
   return {
     summary: summary.join('\n') + '\n',
-    kernel: (kernel.length ? kernel.join('\n') : '暂无内核日志') + '\n',
-    process: (process.length ? process.join('\n') : '暂无进程记录') + '\n'
+    kernel: (kernel.length ? kernel.join('\n') : 'No kernel logs') + '\n',
+    process: (process.length ? process.join('\n') : 'No process events') + '\n'
   };
 }

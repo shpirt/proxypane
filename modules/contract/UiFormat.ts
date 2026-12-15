@@ -1,3 +1,4 @@
+import { tr } from './Localization';
 import { LogEntry, LogLevel, ServiceSnapshot } from './ControlProtocol';
 import { ConnectionStatus } from './ControlSessionClient';
 import { AppProxyMode, DnsStrategy, RoutingMode } from './RoutingPolicy';
@@ -50,43 +51,43 @@ export function formatDuration(uptimeMs: number): string {
 
 export function formatServiceStateLabel(status: ConnectionStatus, snapshot: ServiceSnapshot | undefined): string {
   if (status === 'syncing') {
-    return '状态待同步（正在重连）';
+    return tr('sync_reconnecting');
   }
   if (status === 'connecting') {
-    return '正在连接服务';
+    return tr('connecting_to_service');
   }
   if (status === 'service_ended') {
-    return snapshot !== undefined && snapshot.session.error === 'cleanup_failed' ? '清理未确认' : '未连接';
+    return snapshot !== undefined && snapshot.session.error === 'cleanup_failed' ? tr('cleanup_unconfirmed') : tr('disconnected');
   }
   if (status === 'disconnected') {
     if (snapshot !== undefined && snapshot.phase !== 'ending' && snapshot.session.state !== 'Idle') {
-      return '状态未确认';
+      return tr('status_unknown');
     }
-    return snapshot !== undefined && snapshot.session.error === 'cleanup_failed' ? '清理未确认' : '未连接';
+    return snapshot !== undefined && snapshot.session.error === 'cleanup_failed' ? tr('cleanup_unconfirmed') : tr('disconnected');
   }
   if (snapshot === undefined) {
-    return '未连接';
+    return tr('disconnected');
   }
   if (snapshot.phase === 'ending') {
     if (snapshot.session.error === 'cleanup_failed') {
-      return '清理未确认';
+      return tr('cleanup_unconfirmed');
     }
-    return snapshot.session.state === 'Failed' ? '已停止（异常）' : '正在结束';
+    return snapshot.session.state === 'Failed' ? tr('stopped_unexpectedly') : tr('stopping');
   }
   const state = snapshot.session.state;
   if (state === 'Starting') {
-    return '正在启动 VPN';
+    return tr('starting_vpn');
   }
   if (state === 'Connected') {
-    return '已连接';
+    return tr('connected');
   }
   if (state === 'Stopping') {
-    return '正在断开';
+    return tr('disconnecting');
   }
   if (state === 'Failed') {
-    return '清理未确认';
+    return tr('cleanup_unconfirmed');
   }
-  return '未连接';
+  return tr('disconnected');
 }
 
 export function canStartConnection(status: ConnectionStatus, snapshot: ServiceSnapshot | undefined,
@@ -132,167 +133,167 @@ export function describeUserError(code: string): string {
     return '';
   }
   if (trimmed === 'start_failed' || trimmed === 'core_start_failed') {
-    return '内核启动失败，请检查配置兼容性和网络权限';
+    return tr('error_core_start');
   }
   if (trimmed === 'tunnel_open_failed') {
-    return 'VPN 隧道创建失败，请确认系统 VPN 授权后重试';
+    return tr('error_tunnel_open');
   }
   if (trimmed === 'vpn_conflict') {
-    return '已有其他应用的 VPN 正在运行，请先断开后再试';
+    return tr('error_vpn_conflict');
   }
   if (trimmed === 'auth_denied') {
-    return '未开启系统 VPN 权限，请重新连接并在系统弹窗中点击允许';
+    return tr('error_auth_denied');
   }
   if (trimmed === 'start_timeout') {
-    return '启动超时并已触发回收，请重试';
+    return tr('error_start_timeout');
   }
   if (trimmed === 'stop_timeout') {
-    return '断开等待超时，后台仍在清理资源';
+    return tr('error_stop_timeout');
   }
   if (trimmed === 'cleanup_failed') {
-    return '内核清理未确认，服务正在退出以回收资源';
+    return tr('error_cleanup_failed');
   }
   if (trimmed === 'store_keystore_error' || trimmed === 'keystore_error') {
-    return '配置密钥服务暂时不可用，请稍后重试';
+    return tr('error_keystore');
   }
   if (trimmed === 'store_key_unavailable' || trimmed === 'key_unavailable') {
-    return '配置密钥不可用，请重新导入配置或更新订阅地址';
+    return tr('error_key_unavailable');
   }
   if (trimmed === 'store_integrity' || trimmed === 'integrity') {
-    return '配置完整性校验未通过，请重新导入或更新订阅';
+    return tr('error_integrity');
   }
   if (trimmed === 'vpn_active_disconnect_required') {
-    return 'VPN 活动期间禁止修改配置，请先断开连接';
+    return tr('error_vpn_active');
   }
   if (trimmed === 'invalid_url') {
-    return '仅支持有效的 https:// 订阅地址';
+    return tr('error_invalid_url');
   }
   if (trimmed === 'redirect_refused') {
-    return '订阅重定向被拒绝（不支持降级或超出跳转限制）';
+    return tr('error_redirect');
   }
   if (trimmed === 'too_large' || trimmed === 'store_too_large') {
-    return '配置或响应体超出大小限制';
+    return tr('error_too_large');
   }
   if (trimmed === 'invalid_utf8') {
-    return '配置文件或订阅响应不是有效的 UTF-8 文本';
+    return tr('error_invalid_utf8');
   }
   if (trimmed === 'invalid_config' || trimmed.startsWith('core_check:')) {
-    return '配置内核校验未通过，请检查节点与规则格式';
+    return tr('error_core_validation');
   }
   if (trimmed === 'invalid:json' || trimmed === 'profile_invalid:json') {
-    return '配置内容不是有效的 JSON';
+    return tr('error_invalid_json');
   }
   if (trimmed === 'missing:dns.servers' || trimmed === 'profile_missing:dns.servers') {
-    return '配置缺少 DNS 服务器';
+    return tr('error_missing_dns');
   }
   if (trimmed === 'url_unreadable') {
-    return '订阅链接无法读取，请编辑配置重新输入';
+    return tr('error_unreadable_url');
   }
   if (trimmed === 'http_status') {
-    return '订阅服务器返回异常状态码，请稍后重试';
+    return tr('error_http_status');
   }
   if (trimmed === 'network_error') {
-    return '订阅网络请求失败，请检查网络后重试';
+    return tr('error_network');
   }
   if (trimmed === 'not_found' || trimmed === 'store_not_found') {
-    return '目标配置不存在';
+    return tr('error_profile_missing');
   }
   if (trimmed === 'invalid_argument' || trimmed === 'store_invalid_argument') {
-    return '输入参数格式无效';
+    return tr('error_invalid_input');
   }
   if (trimmed === 'busy') {
-    return '当前服务进程已承载过会话，请稍后重试';
+    return tr('error_process_used');
   }
   if (trimmed === 'ending') {
-    return 'VPN 服务正在结束，请稍后重试';
+    return tr('error_service_ending');
   }
   if (trimmed === 'not_running') {
-    return 'VPN 未处于已连接状态，无法操作节点';
+    return tr('error_vpn_inactive');
   }
   if (trimmed === 'group_not_found') {
-    return '目标策略组不存在';
+    return tr('error_group_missing');
   }
   if (trimmed === 'group_not_selectable') {
-    return '该策略组不支持手动切换节点';
+    return tr('error_manual_selection');
   }
   if (trimmed === 'node_not_found') {
-    return '目标节点不在该策略组中';
+    return tr('error_node_missing');
   }
   if (trimmed === 'mode_unavailable') {
-    return '当前配置不支持热切换路由模式';
+    return tr('error_routing_change');
   }
   if (trimmed === 'mode_not_found') {
-    return '当前配置不包含目标路由模式';
+    return tr('error_mode_missing');
   }
   if (trimmed === 'probe_busy') {
-    return '已有延迟测速正在进行，请稍后重试';
+    return tr('error_probe_busy');
   }
   if (trimmed === 'cancelled') {
-    return '操作已取消';
+    return tr('error_cancelled');
   }
   if (trimmed === 'unsupported') {
-    return '当前内核不支持该能力';
+    return tr('error_unsupported');
   }
   if (trimmed === 'tunnel_plan_changed') {
-    return '新配置的隧道或分应用规则不同，需要重建 VPN';
+    return tr('error_reconnect_required');
   }
   if (trimmed === 'reload_unsupported') {
-    return '当前服务版本不支持热重载，将重新建立连接';
+    return tr('error_reload_unsupported');
   }
   if (trimmed === 'reload_failed') {
-    return '配置热重载失败，请检查日志或重试';
+    return tr('error_reload_failed');
   }
   if (trimmed === 'policy_global_no_proxy' || trimmed === 'unsupported:policy.global_no_proxy' ||
     trimmed === 'profile_unsupported:policy.global_no_proxy') {
-    return '当前配置未定义代理出站，无法使用全局模式';
+    return tr('error_no_proxy_outbound');
   }
   if (trimmed === 'policy_global_ambiguous' || trimmed === 'unsupported:policy.global_ambiguous' ||
     trimmed === 'profile_unsupported:policy.global_ambiguous') {
-    return '当前配置存在多个代理出站且未指定默认出口，请先明确选择全局出站';
+    return tr('error_multiple_outbounds');
   }
   if (trimmed === 'policy_global_outbound' || trimmed === 'unsupported:policy.global_outbound' ||
     trimmed === 'profile_unsupported:policy.global_outbound') {
-    return '所选全局出站不可用或不属于代理出站';
+    return tr('error_invalid_outbound');
   }
   if (trimmed === 'policy_direct_unsupported' || trimmed === 'unsupported:policy.direct_unsupported' ||
     trimmed === 'profile_unsupported:policy.direct_unsupported') {
-    return '当前配置不支持直连模式';
+    return tr('error_direct_unsupported');
   }
   if (trimmed === 'invalid_policy' || trimmed === 'invalid:policy' ||
     trimmed === 'profile_invalid:policy') {
-    return '路由或 DNS 策略参数无效';
+    return tr('error_invalid_policy');
   }
   if (trimmed === 'invalid_profile' || trimmed.startsWith('profile_') || trimmed.startsWith('invalid:') ||
     trimmed.startsWith('missing:') || trimmed.startsWith('unsupported:') || trimmed.startsWith('unsupported_path:')) {
-    return '配置字段不兼容或含受限项';
+    return tr('error_incompatible_profile');
   }
-  return '操作未能完成，请查看运行日志';
+  return tr('operation_failed');
 }
 
 export function formatRoutingModeLabel(mode: RoutingMode): string {
   if (mode === 'global') {
-    return '全局';
+    return tr('global');
   }
   if (mode === 'direct') {
-    return '直连';
+    return tr('direct');
   }
-  return '规则';
+  return tr('rules');
 }
 
 export function formatDnsStrategyLabel(strategy: DnsStrategy): string {
   if (strategy === 'ipv4_only') {
-    return '仅 IPv4';
+    return tr('ipv4_only');
   }
   if (strategy === 'prefer_ipv4') {
-    return '优先 IPv4';
+    return tr('prefer_ipv4');
   }
   if (strategy === 'prefer_ipv6') {
-    return '优先 IPv6';
+    return tr('prefer_ipv6');
   }
   if (strategy === 'ipv6_only') {
-    return '仅 IPv6';
+    return tr('ipv6_only');
   }
-  return '跟随配置';
+  return tr('use_profile');
 }
 
 export function formatProbeDelay(delayMs: number | null, errorCode?: string): string {
@@ -300,41 +301,41 @@ export function formatProbeDelay(delayMs: number | null, errorCode?: string): st
     return `${Math.floor(delayMs)} ms`;
   }
   if (errorCode === 'timeout') {
-    return '超时';
+    return tr('timeout');
   }
   if (errorCode === 'unsupported_outbound') {
-    return '不可测';
+    return tr('untestable');
   }
   if (errorCode === 'cancelled') {
-    return '已取消';
+    return tr('cancelled');
   }
   if (errorCode !== undefined && errorCode.length > 0) {
-    return '失败';
+    return tr('failed');
   }
-  return '未测速';
+  return tr('untested');
 }
 
 export function formatAppProxySummary(mode: AppProxyMode, bundlesCount: number): string {
   if (mode === 'all') {
-    return '全部应用';
+    return tr('all_apps');
   }
   if (mode === 'except') {
-    return `已绕过 ${bundlesCount} 个应用`;
+    return tr('bypassed_count', [String(bundlesCount)]);
   }
   if (mode === 'only') {
-    return `仅代理 ${bundlesCount} 个应用`;
+    return tr('proxied_count', [String(bundlesCount)]);
   }
-  return '跟随配置';
+  return tr('use_profile');
 }
 
 export function formatLogLevel(level: LogLevel): string {
   switch (level) {
-    case 'info': return '信息';
-    case 'warn': return '警告';
-    case 'error': return '错误';
-    case 'debug': return '调试';
-    case 'trace': return '追踪';
-    case 'fatal': return '致命';
+    case 'info': return tr('info');
+    case 'warn': return tr('warn');
+    case 'error': return tr('error');
+    case 'debug': return tr('debug');
+    case 'trace': return tr('trace');
+    case 'fatal': return tr('fatal');
     case 'panic': return 'Panic';
   }
 }
