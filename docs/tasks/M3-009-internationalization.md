@@ -14,10 +14,12 @@
 - [x] 构建 HarmonyOS 应用。
 - [x] [手机和平板验证](../evidence/2026-12-15-m3-009.md)覆盖应用语言切换、手机通知和连接状态、双端按钮布局。
 - [ ] 复核前后台及表单编辑期间系统语言变化、平板连接中切换和冷启动矩阵。
+- [ ] 在运行日志和连接管理页分别切到系统设置修改语言，返回后确认自动刷新和连接轮询仍继续。
 - [ ] 独立复核接口及消费者。
 
 ## 证据
 
 - `python3 scripts/ci.py --with-mutations` 严格主机检查 12/12，配置与会话突变 10/10、34/34 被拒绝，`PASS`。另在隔离副本把繁中通知占位符从第一个参数改为第三个，资源测试按预期拒绝。
 - [资源与语言选择](../../tests/session/localization.test.cjs)、[错误刷新](../../tests/session/ui_controllers.test.cjs)、[通知去重](../../tests/session/notification.test.cjs)、[英文诊断包](../../tests/session/diagnostic_export.test.cjs)均纳入会话套件。
-- 按[构建流程](../workflow.md#检查与证据)构建 sing-box HAP 并检查内核与 SPDX 清单，`PASS`。源码 `9359779` 的未签名 HAP SHA-256 为 `90e754d79c83caa103786947d1a51e3f635f94b3dbdc1430af5be1d61e2de852`。
+- 按[构建流程](../workflow.md#检查与证据)构建 sing-box HAP 并检查内核与 SPDX 清单，`PASS`。源码 `4b63b5c` 的未签名 HAP SHA-256 为 `602dba36a936925a7cfc14ca07078b000568ebaa97839c3367913e529ab15f14`。
+- 模拟系统语言读取、资源覆盖失败及重复关闭表单，`PASS`。隔离副本中删除确认框漏传参数时，本地化检查按预期拒绝。
