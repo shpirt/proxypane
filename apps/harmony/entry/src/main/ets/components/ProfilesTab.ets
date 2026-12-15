@@ -1,4 +1,5 @@
 import { tr } from '@proxypane/contract';
+import { ProfileQuotaLabels } from './ProfileQuotaLabels';
 import { ProfileCatalog } from '../control/ProfileCatalog';
 import { ToolbarAction } from './ToolbarAction';
 import { ProfileSelectionMark } from './ProfileSelectionMark';
@@ -20,14 +21,12 @@ import {
   ThemeSpacing
 } from '../theme/ThemeTokens';
 import {
-  formatExpireDate,
   formatProfileSummaryLine,
   formatProfileSource,
   formatProfileUpdate,
   profileRefreshFailure,
   quotaExceeded,
-  quotaPercent,
-  quotaUsageText
+  quotaPercent
 } from './ProfileFormat';
 
 @Component
@@ -80,23 +79,7 @@ struct ProfileListCard {
   private buildUsage() {
     if (this.item.quota !== null) {
       Column({ space: 5 }) {
-        Row({ space: 8 }) {
-          Text(quotaUsageText(this.item.quota))
-            .fontSize(ThemeFont.caption)
-            .fontWeight(quotaExceeded(this.item.quota) ? FontWeight.Medium : FontWeight.Regular)
-            .fontColor(quotaExceeded(this.item.quota) ?
-              ThemeColors.statusError : ThemeColors.textSecondary)
-            .fontFeature("'tnum' 1")
-            .layoutWeight(1)
-
-          if (formatExpireDate(this.item.quota.expire).length > 0) {
-            Text(tr('expiry', [String(formatExpireDate(this.item.quota.expire))]))
-              .fontSize(ThemeFont.caption)
-              .fontColor(ThemeColors.textMuted)
-              .fontFeature("'tnum' 1")
-          }
-        }
-        .width('100%')
+        ProfileQuotaLabels({ quota: this.item.quota })
 
         if (this.item.quota.total > 0) {
           Row() {
@@ -178,8 +161,8 @@ struct ProfileListCard {
               Column() {
                 this.buildUsage()
               }
-              .width('30%')
-              .constraintSize({ minWidth: isLargeBreakpoint(this.widthBp) ? 235 : 180, maxWidth: 275 })
+              .width('40%')
+              .constraintSize({ minWidth: isLargeBreakpoint(this.widthBp) ? 280 : 196, maxWidth: 360 })
             }
           }
           .id(`profile-select-${this.index}`)
@@ -189,7 +172,7 @@ struct ProfileListCard {
             left: isMediumOrLarger(this.widthBp) ? 22 : 16,
             right: isMediumOrLarger(this.widthBp) ? 12 : 4,
             top: isMediumOrLarger(this.widthBp) ? 15 : 14,
-            bottom: isMediumOrLarger(this.widthBp) ? 15 : (this.item.quota !== null ? 10 : 14)
+            bottom: isMediumOrLarger(this.widthBp) ? 15 : 14
           })
           .alignItems(VerticalAlign.Center)
           .accessibilityText(tr('profile_accessibility', [this.item.name,
@@ -333,40 +316,37 @@ export struct ProfilesTab {
             .layoutWeight(1)
 
           if (this.catalog.profiles.length > 0) {
-            Row({ space: 4 }) {
+            Row({ space: 2 }) {
               if (this.hasSubscriptions()) {
                 Row() {
-                  ToolbarAction({
-                    icon: $r('sys.symbol.arrow_clockwise'),
-                    iconSize: 16,
-                    label: tr('update_all'),
-                    compact: !isMediumOrLarger(this.widthBp)
-                  })
+                  ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise') })
                 }
                 .id('profiles-refresh-all-btn')
                 .focusable(true)
-                .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
+                .width(ThemeSpacing.touchMinHeight)
                 .height(ThemeSpacing.touchMinHeight)
                 .justifyContent(FlexAlign.Center)
                 .enabled(!this.catalog.busy)
                 // Selection also locks actions briefly. Dim the toolbar only for subscription refreshes.
                 .opacity(this.catalog.refreshingProfileId.length > 0 ? 0.45 : 1)
                 .accessibilityText(tr('update_all_subscriptions'))
+                .bindTips(tr('update_all_subscriptions'))
                 .onClick((): void => {
                   this.controller?.refreshAll();
                 })
               }
 
               Row() {
-                ToolbarAction({ icon: $r('sys.symbol.plus'), label: tr('add'), primary: true, iconSize: 15 })
+                ToolbarAction({ icon: $r('sys.symbol.plus'), primary: true })
               }
               .id('profiles-add-btn')
               .focusable(true)
               .height(ThemeSpacing.touchMinHeight)
-              .padding({ left: 2, right: 2 })
+              .width(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
               .enabled(!this.catalog.busy)
               .accessibilityText(tr('add_profile'))
+              .bindTips(tr('add_profile'))
               .bindMenu(this.buildAddMenu())
             }
           }

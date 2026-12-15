@@ -69,12 +69,15 @@ export function quotaPercent(q: SubscriptionQuota): number {
 export function quotaUsageText(q: SubscriptionQuota): string {
   const usedStr = formatQuotaBytes(quotaUsedBytes(q));
   if (q.total > 0) {
-    return tr('quota_used_total', [String(usedStr), String(formatQuotaBytes(q.total))]);
+    const total = formatQuotaBytes(q.total);
+    const unit = total.slice(total.lastIndexOf(' '));
+    const used = usedStr.endsWith(unit) ? usedStr.slice(0, -unit.length) : usedStr;
+    return tr('quota_used_total', [used, total]);
   }
   return tr('quota_used', [String(usedStr)]);
 }
 
-export function formatExpireDate(expireSec: number): string {
+export function formatExpiry(expireSec: number): string {
   if (!Number.isFinite(expireSec) || expireSec <= 0) {
     return '';
   }
@@ -82,7 +85,7 @@ export function formatExpireDate(expireSec: number): string {
   const year = d.getFullYear();
   const mon = d.getMonth() + 1 < 10 ? `0${d.getMonth() + 1}` : `${d.getMonth() + 1}`;
   const day = d.getDate() < 10 ? `0${d.getDate()}` : `${d.getDate()}`;
-  return tr('year_month_day', [String(year), mon, day]);
+  return tr('expiry', [String(year), mon, day]);
 }
 
 export function formatAppScopeLabel(item: ProfileMeta): string {

@@ -55,8 +55,9 @@ def compile_ts(node, tsc, output):
                     'HarmonyPreferencesStorage', 'LocalSocketTransport', 'EntryRuntime', 'ProfileBinding', 'HarmonyProfileAccess'):
         cmd.extend([str(ROOT / f'apps/harmony/entry/src/main/ets/control/{adapter}.ets'),
                     str(output / f'apps/harmony/vpn/{adapter}.js')])
-    cmd.extend([str(ROOT / 'apps/harmony/entry/src/main/ets/components/HarmonyAppCatalog.ets'),
-                str(output / 'apps/harmony/vpn/HarmonyAppCatalog.js')])
+    for component in ('HarmonyAppCatalog', 'ProfileFormat'):
+        cmd.extend([str(ROOT / f'apps/harmony/entry/src/main/ets/components/{component}.ets'),
+                    str(output / f'apps/harmony/vpn/{component}.js')])
     return compile_succeeded(subprocess.run(cmd, timeout=15 * len(ADAPTERS)))
 
 
