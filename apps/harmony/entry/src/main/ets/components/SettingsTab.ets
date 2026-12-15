@@ -1,3 +1,5 @@
+import { LanguagePreference, tr } from '@proxypane/contract';
+import { LanguageSheet, languageLabel } from './LanguageSheet';
 import { SessionPresentation } from '../control/SessionPresentation';
 import { DnsStrategySheet } from './DnsStrategySheet';
 import { ThemeModeSheet } from './ThemeModeSheet';
@@ -67,6 +69,7 @@ export class SettingsPresentation {
 }
 
 enum SettingsSheet {
+  Language = 'language',
   Dns = 'DNS 解析',
   Probe = '延迟测速地址',
   Theme = '深色模式',
@@ -75,6 +78,8 @@ enum SettingsSheet {
 
 @Component
 export struct SettingsTab {
+  @Prop preference: LanguagePreference = 'system';
+  onLanguage: (value: LanguagePreference) => void = (): void => {};
   @State private activeSheet: SettingsSheet = SettingsSheet.Dns;
   @State private showSheet: boolean = false;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
@@ -136,6 +141,14 @@ export struct SettingsTab {
           this.showSheet = false;
           this.settings.nodeProbeUrl = url;
           this.prefs?.updateNodeProbeUrl(url).catch(() => { this.notify('无法保存测速地址'); });
+        }
+      })
+    } else if (this.activeSheet === SettingsSheet.Language) {
+      LanguageSheet({
+        preference: this.preference,
+        onSelect: (value: LanguagePreference): void => {
+          this.showSheet = false;
+          this.onLanguage(value);
         }
       })
     } else if (this.activeSheet === SettingsSheet.Theme) {
@@ -253,6 +266,19 @@ export struct SettingsTab {
         .margin({ left: 16 })
       NavigationRow({
         minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
+        rowId: 'settings-language-row',
+        label: tr('language'),
+        value: languageLabel(this.preference),
+        onTap: (): void => {
+          this.openSheet(SettingsSheet.Language);
+        }
+      })
+      Divider()
+        .strokeWidth('1px')
+        .color(ThemeColors.divider)
+        .margin({ left: 16 })
+      NavigationRow({
+        minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
         rowId: 'settings-notify-row',
         label: '状态栏与通知',
         value: formatNotifyLabel(this.notification.permission),
@@ -354,7 +380,7 @@ export struct SettingsTab {
     .height('100%')
     .backgroundColor(ThemeColors.bgCanvas)
     .bindSheet($$this.showSheet, this.sheetContent(), {
-      title: { title: this.activeSheet },
+      title: { title: this.activeSheet === SettingsSheet.Language ? tr('language') : this.activeSheet },
       height: SheetSize.FIT_CONTENT,
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
       detents: [SheetSize.FIT_CONTENT],

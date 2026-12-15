@@ -1,3 +1,5 @@
+import { LanguagePreference, languagePreference } from '@proxypane/contract';
+import { applyLanguage } from '../control/Language';
 import { common } from '@kit.AbilityKit';
 import { SymbolGlyphModifier, uiObserver, window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
@@ -24,6 +26,7 @@ import { AppCatalogPickerPage } from '../components/AppCatalogPickerPage';
 import { ConnectionsDestination, ConnectionsPresentation } from '../components/ConnectionsDestination';
 import { EntryRuntime } from '../control/EntryRuntime';
 
+PersistentStorage.persistProp('appLanguage', 'system');
 PersistentStorage.persistProp('connectionStateFilter', 'active');
 
 /** Mobile-first 4-tab ProxyPane UI (首页 / 节点 / 配置 / 设置) with Navigation subpages.
@@ -116,8 +119,24 @@ struct Index {
     this.session.canStart = this.runtime.sessionCtrl?.canStartUi(s.hasSelectedProfile, this.runtime.coreDescriptor.linked) ?? false;
   }
 
+  @State private language: string = '';
+  @State private preference: LanguagePreference = languagePreference(AppStorage.get<string>('appLanguage') ?? 'system');
+
+  private readonly updateLanguage = (): void => {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const next = applyLanguage(context, this.preference);
+    if (next !== this.language) {
+      this.language = next;
+      this.runtime.refreshLanguage();
+    }
+  };
+
   aboutToAppear(): void {
-    this.runtime.start(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.language = applyLanguage(context, this.preference);
+    context.eventHub.on('pp:configuration', this.updateLanguage);
+    context.eventHub.on('pp:foreground', this.updateLanguage);
+    this.runtime.start(context);
   }
 
   onPageShow(): void {
@@ -129,6 +148,9 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    context.eventHub.off('pp:configuration', this.updateLanguage);
+    context.eventHub.off('pp:foreground', this.updateLanguage);
     this.runtime.dispose();
     this.diagnosticExporter.dispose();
   }
@@ -360,9 +382,21 @@ struct Index {
   }
 
   build() {
+    Stack() {
+      // Recreate translated controls while keeping the runtime and navigation state on Index.
+      ForEach([this.language], (language: string): void => {
+        this.content()
+      }, (language: string): string => language)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  private content() {
     Navigation(this.navPathStack) {
       Column() {
-        HdsTabs({ controller: this.tabsController }) {
+        HdsTabs({ controller: this.tabsController, index: this.currentTab }) {
           TabContent() {
             HomeTab({
               widthBp: this.currentWidthBp(),
@@ -425,6 +459,12 @@ struct Index {
 
           TabContent() {
             SettingsTab({
+              preference: this.preference,
+              onLanguage: (value: LanguagePreference): void => {
+                this.preference = value;
+                AppStorage.set('appLanguage', value);
+                this.updateLanguage();
+              },
               widthBp: this.currentWidthBp(),
               session: this.session,
               settings: this.settings,

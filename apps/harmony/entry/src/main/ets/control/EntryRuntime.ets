@@ -325,6 +325,13 @@ export class EntryRuntime {
       state?.snapshotView, this.coreDescriptor.coreId, state?.routingMode ?? 'rule');
   }
 
+  refreshLanguage(): void {
+    if (this.lifecycle.disposed) return;
+    if (this.sessionCtrl) this.ports.onSession(this.sessionCtrl.snapshot());
+    if (this.profileCtrl) this.ports.onProfile(this.profileCtrl.snapshot());
+    this.syncNotification();
+  }
+
   private syncNotification(): void {
     this.notifications?.sync(this.currentNotificationSpec()).catch((): void => {
       hilog.warn(0x0000, STATUS_TAG, 'Notification sync failed');
