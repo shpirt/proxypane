@@ -133,11 +133,21 @@ def tracked_tree(destination):
             shutil.copy2(source, target)
 
 
-def run_step(root, cmd, timeout):
+def run_step(root, cmd, timeout, *, baseline=None):
     try:
-        return subprocess.run(cmd, cwd=root, capture_output=True, timeout=timeout).returncode
-    except subprocess.TimeoutExpired:
-        return 124
+        result = subprocess.run(cmd, cwd=root, capture_output=True, timeout=timeout)
+        code, stdout, stderr = result.returncode, result.stdout, result.stderr
+        reason = f'exit {code}'
+    except subprocess.TimeoutExpired as exc:
+        code, stdout, stderr = 124, exc.stdout, exc.stderr
+        reason = f'timeout after {timeout}s'
+    if code and baseline:
+        lines = [f'{baseline} baseline: {reason}']
+        for label, data in (('stdout', stdout), ('stderr', stderr)):
+            if data:
+                lines.append(f'{label} tail: {data[-800:].decode("utf-8", errors="replace")}')
+        print('\n'.join(lines), file=sys.stderr)
+    return code
 
 
 def run_single_mutation(worker_queue, node, tsc, item):
@@ -200,10 +210,12 @@ def main():
         with ThreadPoolExecutor(max_workers=2) as baseline_pool:
             baseline_futures = {
                 'session': baseline_pool.submit(
-                    run_step, base, [sys.executable, 'tests/session/run_tests.py', '--node', args.node, '--tsc', args.tsc], 180
+                    run_step, base, [sys.executable, 'tests/session/run_tests.py', '--node', args.node, '--tsc', args.tsc],
+                    180, baseline='session'
                 ),
                 'build': baseline_pool.submit(
-                    run_step, base, [sys.executable, '-B', '-m', 'unittest', 'scripts.tests.test_build_app'], 180
+                    run_step, base, [sys.executable, '-B', '-m', 'unittest', 'scripts.tests.test_build_app'],
+                    180, baseline='build'
                 ),
             }
             for kind, future in baseline_futures.items():

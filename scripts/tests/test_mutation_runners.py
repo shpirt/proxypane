@@ -1,6 +1,10 @@
 """Mutation runners must only accept targeted test failures; compile errors, timeouts, and survivors must fail."""
 
+from contextlib import redirect_stderr
+import io
 import importlib.util
+import subprocess
+from unittest.mock import patch
 from pathlib import Path
 import os
 import shutil
@@ -20,6 +24,28 @@ def load_module(name, rel_path):
 
 session_mut = load_module("session_run_mutations", "tests/session/run_mutations.py")
 profile_mut = load_module("profile_run_mutations", "tests/profile/run_mutations.py")
+
+
+class BaselineDiagnosticsTests(unittest.TestCase):
+    def test_only_failed_baselines_emit_bounded_tails(self):
+        command = [sys.executable, '-c', "import sys; print('prefix' + 'x'*1000 + 'end'); sys.exit('problem')"]
+        output = io.StringIO()
+        with redirect_stderr(output):
+            self.assertEqual(session_mut.run_step(ROOT, command, 10), 1)
+            self.assertEqual(session_mut.run_step(ROOT, command[:2] + ['print(1)'], 10, baseline='build'), 0)
+            self.assertEqual(output.getvalue(), '')
+            self.assertEqual(session_mut.run_step(ROOT, command, 10, baseline='session'), 1)
+        self.assertNotIn('prefix', output.getvalue())
+        for part in ['session baseline: exit 1', 'end', 'stderr tail: problem']:
+            self.assertIn(part, output.getvalue())
+
+    def test_timeout_retains_partial_output(self):
+        output = io.StringIO()
+        error = subprocess.TimeoutExpired(['test'], 5, output=b'partial', stderr=None)
+        with patch.object(session_mut.subprocess, 'run', side_effect=error), redirect_stderr(output):
+            self.assertEqual(session_mut.run_step(ROOT, ['test'], 5, baseline='build'), 124)
+        self.assertIn('timeout after 5s', output.getvalue())
+        self.assertIn('partial', output.getvalue())
 
 
 class ClassifyOutcomeTests(unittest.TestCase):
