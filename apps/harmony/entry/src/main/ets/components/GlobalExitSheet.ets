@@ -26,19 +26,9 @@ export struct GlobalExitSheet {
             Divider()
               .strokeWidth('1px')
               .color(ThemeColors.divider)
-              .margin({ left: 48 })
+              .margin({ left: 16 })
           }
           Row({ space: 10 }) {
-            Row() {
-              if (tag === this.selectedTag) {
-                SymbolGlyph($r('sys.symbol.checkmark'))
-                  .fontSize(18)
-                  .fontColor([ThemeColors.accentText])
-              }
-            }
-            .width(22)
-            .justifyContent(FlexAlign.Center)
-
             Column({ space: 2 }) {
               Text(tag)
                 .fontSize(ThemeFont.rowLabel)
@@ -63,6 +53,16 @@ export struct GlobalExitSheet {
                 .fontColor(latencyColor(this.nodeLatencyMap[tag]))
                 .fontFeature("'tnum' 1")
             }
+
+            Row() {
+              if (tag === this.selectedTag) {
+                SymbolGlyph($r('sys.symbol.checkmark'))
+                  .fontSize(18)
+                  .fontColor([ThemeColors.accentText])
+              }
+            }
+            .width(22)
+            .justifyContent(FlexAlign.Center)
           }
           .id(`global-exit-item-${index}`)
           .width('100%')
