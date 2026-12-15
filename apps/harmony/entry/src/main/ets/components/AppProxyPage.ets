@@ -1,3 +1,4 @@
+import { SettingsDraft } from '../control/Language';
 import { tr, AppProxyMode, MAX_APP_BUNDLES, UiAppProxyEditor } from '@proxypane/contract';
 import {
   isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
@@ -22,7 +23,13 @@ function appProxyModes(): ModeOption[] {
 
 @Component
 export struct AppProxyPage {
-  onEditingChange: (editing: boolean) => void = (): void => {};
+  onEditingChange: (draft: SettingsDraft, editing: boolean) => void = (): void => {};
+  private readonly draft: SettingsDraft = new SettingsDraft();
+
+  aboutToDisappear(): void {
+    this.draft.close();
+  }
+
   @Prop bottomInset: number = 0;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop mode: AppProxyMode = 'profile';
@@ -198,6 +205,8 @@ export struct AppProxyPage {
                 .hoverEffect(HoverEffect.Highlight)
                 .enabled(!this.busy)
                 .onClick((): void => {
+                  if (this.draft.active) return;
+                  this.draft.open(this.onEditingChange);
                   this.showManualBundleSheet = true;
                 })
               }
@@ -315,8 +324,7 @@ export struct AppProxyPage {
     .padding({ left: 16, right: 16, bottom: isMediumOrLarger(this.widthBp) ? 16 : 0 })
     .backgroundColor(ThemeColors.bgCanvas)
     .bindSheet($$this.showManualBundleSheet, this.buildManualBundleSheet(), {
-      onWillAppear: (): void => { this.onEditingChange(true); },
-      onDisappear: (): void => { this.onEditingChange(false); },
+      onDisappear: (): void => { this.draft.close(); },
       title: { title: tr('enter_bundle_names') },
       height: SheetSize.FIT_CONTENT,
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,

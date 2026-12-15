@@ -1,5 +1,5 @@
 import { tr, LanguagePreference, languagePreference } from '@proxypane/contract';
-import { applyLanguage } from '../control/Language';
+import { applyLanguage, SettingsDraft } from '../control/Language';
 import { common } from '@kit.AbilityKit';
 import { SymbolGlyphModifier, uiObserver, window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
@@ -122,25 +122,30 @@ struct Index {
   @State private language: string = '';
   @State private preference: LanguagePreference = languagePreference(AppStorage.get<string>('appLanguage') ?? 'system');
 
-  private editingSettings: boolean = false;
+  private readonly activeDrafts: Set<SettingsDraft> = new Set<SettingsDraft>();
   private languagePending: boolean = false;
 
   private readonly resumeLanguage = (): void => {
     if (this.languagePending) this.updateLanguage();
   };
 
-  private readonly onEditingChange = (editing: boolean): void => {
-    this.editingSettings = editing;
+  private readonly onEditingChange = (draft: SettingsDraft, editing: boolean): void => {
+    if (editing) this.activeDrafts.add(draft);
+    else this.activeDrafts.delete(draft);
     if (!editing) this.resumeLanguage();
   };
 
   private readonly updateLanguage = (): void => {
     if (this.runtime.lifecycle.disposed) return;
     // Rebuilding the language-keyed subtree would discard drafts held by the sheets.
-    if (this.editingSettings || this.forms.sheet.kind !== 'none') {
+    if (this.activeDrafts.size > 0 || this.forms.sheet.kind !== 'none') {
       this.languagePending = true;
       return;
     }
+    this.refreshLanguage();
+  };
+
+  private refreshLanguage(): void {
     this.languagePending = false;
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const next = applyLanguage(context, this.preference);
@@ -148,7 +153,7 @@ struct Index {
       this.language = next;
       this.runtime.refreshLanguage();
     }
-  };
+  }
 
   aboutToAppear(): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -484,7 +489,7 @@ struct Index {
               onLanguage: (value: LanguagePreference): void => {
                 this.preference = value;
                 AppStorage.set('appLanguage', value);
-                this.updateLanguage();
+                this.refreshLanguage();
               },
               widthBp: this.currentWidthBp(),
               session: this.session,

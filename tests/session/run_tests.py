@@ -51,7 +51,7 @@ def compile_ts(node, tsc, output):
     for adapter in ADAPTERS:
         cmd.extend([str(ROOT / f'apps/harmony/vpn/{adapter}.ets'),
                     str(output / f'apps/harmony/vpn/{adapter}.js')])
-    for adapter in ('LifecycleLog', 'VpnAuthObserver', 'LogListSource', 'DiagnosticExport', 'SubscriptionPaste',
+    for adapter in ('Language', 'LifecycleLog', 'VpnAuthObserver', 'LogListSource', 'DiagnosticExport', 'SubscriptionPaste',
                     'HarmonyPreferencesStorage', 'LocalSocketTransport', 'EntryRuntime', 'ProfileBinding', 'HarmonyProfileAccess'):
         cmd.extend([str(ROOT / f'apps/harmony/entry/src/main/ets/control/{adapter}.ets'),
                     str(output / f'apps/harmony/vpn/{adapter}.js')])
@@ -60,10 +60,11 @@ def compile_ts(node, tsc, output):
     return compile_succeeded(subprocess.run(cmd, timeout=15 * len(ADAPTERS)))
 
 
-def run_selected_tests(node, output, selected):
+def run_selected_tests(node, output, selected, tsc):
     coord = str(Path(output) / 'apps/harmony/vpn/SessionCoordinator.js')
+    ts_api = str(Path(tsc).resolve().with_name('typescript.js'))
     for test in selected:
-        res = subprocess.run([node, str(ROOT / 'tests/session' / test), coord], timeout=15)
+        res = subprocess.run([node, str(ROOT / 'tests/session' / test), coord, ts_api], timeout=15)
         if res.returncode == 1:
             return 1
         if res.returncode != 0:
@@ -88,12 +89,12 @@ def main():
 
     selected = (args.only,) if args.only else TESTS
     if args.compiled_ts:
-        return run_selected_tests(args.node, args.compiled_ts, selected)
+        return run_selected_tests(args.node, args.compiled_ts, selected, args.tsc)
 
     with tempfile.TemporaryDirectory(prefix='proxypane-session-') as output:
         if not compile_ts(args.node, args.tsc, output):
             return 3
-        return run_selected_tests(args.node, output, selected)
+        return run_selected_tests(args.node, output, selected, args.tsc)
 
 
 if __name__ == '__main__':

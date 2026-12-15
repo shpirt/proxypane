@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { output } = require('./resolve.cjs');
+const ts = require(process.argv[3]);
+const { output, fake, load } = require('./resolve.cjs');
 const { userErrorKey } = require(path.join(output, 'modules/contract/UiFormat.js'));
 assert.equal(userErrorKey('bad:private-input'), 'operation_failed');
 assert.equal(userErrorKey('auth_denied'), 'error_auth_denied');
@@ -49,9 +50,22 @@ for (const folder of [path.join(root, 'ets'), path.resolve(__dirname, '../../mod
         assert.ok(base.has(key), file + ': ' + key);
       }
     }
-    for (const [, key] of code.matchAll(/\b(?:tr|translate)\('([a-z0-9_]+)'(?=[,)])/g)) {
-      assert.ok(base.has(key), file + ': ' + key);
+    const source = ts.createSourceFile(file, code.replace(/\bstruct (\w+) \{/g, 'class $1 {'),
+      ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    function checkCall(node) {
+      if (ts.isCallExpression(node) && /(?:^|\.)(tr|translate)$/.test(node.expression.getText(source)) &&
+          node.arguments.length && ts.isStringLiteral(node.arguments[0])) {
+        const key = node.arguments[0].text;
+        const placeholders = base.get(key);
+        assert.ok(placeholders, file + ': ' + key);
+        const args = node.arguments[1];
+        assert.ok(!args || ts.isArrayLiteralExpression(args), file + ': ' + key);
+        const expected = Math.max(-1, ...placeholders.map(token => Number(token.slice(1, -1)))) + 1;
+        assert.equal(args?.elements.length ?? 0, expected, file + ': ' + key);
+      }
+      ts.forEachChild(node, checkCall);
     }
+    checkCall(source);
   }
 }
 for (const [locale, connected] of [['base', 'Connected'], ['zh_Hans', '已连接'], ['zh_Hant', '已連線']]) {
@@ -63,4 +77,43 @@ for (const [locale, connected] of [['base', 'Connected'], ['zh_Hans', '已连接
   assert.equal(describeUserError('auth_denied'), tr('error_auth_denied'));
   assert.ok(tr('delete_profile_prompt', ['{1} $&']).includes('{1} $&'));
 }
+setStringLookup(() => '{0} / {1}');
+assert.equal(tr('missing_argument', ['one']), 'one / {1}');
+
+const fail = () => { throw new Error('platform unavailable'); };
+const System = { getPreferredLanguageList: fail, getSystemLanguage: () => 'zh-TW' };
+fake('@kit.LocalizationKit', { i18n: { System } });
+fake('@kit.PerformanceAnalysisKit', { hilog: { warn() {} } });
+const { applyLanguage, SettingsDraft } = load('Language.js');
+const manager = {
+  getConfigurationSync: () => ({}),
+  getOverrideResourceManager: config => ({ getStringByNameSync: () => config.locale }),
+  getStringByNameSync: () => 'system resource'
+};
+const context = { resourceManager: manager };
+assert.equal(applyLanguage(context, 'system'), 'zh-Hant');
+System.getSystemLanguage = fail;
+assert.equal(applyLanguage(context, 'system'), 'en');
+assert.equal(applyLanguage(context, 'zh-Hans'), 'zh-Hans');
+assert.equal(tr('test'), 'zh-Hans');
+for (const method of ['getConfigurationSync', 'getOverrideResourceManager']) {
+  applyLanguage({ resourceManager: { ...manager, [method]: fail } }, 'zh-Hant');
+  assert.equal(tr('test'), 'system resource');
+  assert.equal(applyLanguage(context, 'zh-Hant'), 'zh-Hant');
+  assert.equal(tr('test'), 'zh-Hant');
+}
+
+const probe = new SettingsDraft();
+const bundle = new SettingsDraft();
+const active = new Set();
+const change = (draft, open) => open ? active.add(draft) : assert.ok(active.delete(draft));
+probe.open(change);
+probe.open(fail);
+bundle.open(change);
+probe.close();
+probe.close();
+assert.deepEqual([...active], [bundle]);
+bundle.close();
+assert.equal(active.size, 0);
+
 console.log('PASS: language preference, resources, placeholders, notification and error projection');

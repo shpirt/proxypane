@@ -29,7 +29,7 @@ export function setStringLookup(reader: StringLookup): void {
 export function tr(key: string, args: string[] = []): string {
   if (!lookup) throw new Error('missing_string_lookup');
   const template = lookup(key);
-  if (args.length === 0) return template;
+  if (!template.includes('{')) return template;
   // Substitute once. User data can itself contain braces, dollar signs or another placeholder.
-  return template.replace(/\{(\d+)\}/g, (_match: string, index: string): string => args[Number(index)]);
+  return template.replace(/\{(\d+)\}/g, (match: string, index: string): string => args[Number(index)] ?? match);
 }

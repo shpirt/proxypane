@@ -1,3 +1,4 @@
+import { SettingsDraft } from '../control/Language';
 import { LanguagePreference, tr } from '@proxypane/contract';
 import { LanguageSheet, languageLabel } from './LanguageSheet';
 import { SessionPresentation } from '../control/SessionPresentation';
@@ -78,11 +79,19 @@ enum SettingsSheet {
 
 @Component
 export struct SettingsTab {
-  onEditingChange: (editing: boolean) => void = (): void => {};
+  onEditingChange: (draft: SettingsDraft, editing: boolean) => void = (): void => {};
+  private readonly draft: SettingsDraft = new SettingsDraft();
+
+  aboutToDisappear(): void {
+    this.draft.close();
+  }
+
   @Prop preference: LanguagePreference = 'system';
   onLanguage: (value: LanguagePreference) => void = (): void => {};
   @State private activeSheet: SettingsSheet = SettingsSheet.Dns;
   @State private showSheet: boolean = false;
+  // showSheet resets before the exit animation and onDisappear finish.
+  private sheetActive: boolean = false;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @ObjectLink session: SessionPresentation;
   @ObjectLink settings: SettingsPresentation;
@@ -115,10 +124,12 @@ export struct SettingsTab {
   }
 
   private openSheet(kind: SettingsSheet): void {
-    if (this.showSheet) return;
+    if (this.sheetActive) return;
+    this.sheetActive = true;
     if (kind === SettingsSheet.Notify) {
       this.notifications?.refreshPermission().catch(() => { this.notify(tr('could_not_check_notification_permission')); });
     }
+    if (kind === SettingsSheet.Probe) this.draft.open(this.onEditingChange);
     this.activeSheet = kind;
     this.showSheet = true;
   }
@@ -381,8 +392,10 @@ export struct SettingsTab {
     .height('100%')
     .backgroundColor(ThemeColors.bgCanvas)
     .bindSheet($$this.showSheet, this.sheetContent(), {
-      onWillAppear: (): void => { if (this.activeSheet === SettingsSheet.Probe) this.onEditingChange(true); },
-      onDisappear: (): void => { if (this.activeSheet === SettingsSheet.Probe) this.onEditingChange(false); },
+      onDisappear: (): void => {
+        this.sheetActive = false;
+        this.draft.close();
+      },
       title: { title: tr(this.activeSheet) },
       height: SheetSize.FIT_CONTENT,
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
