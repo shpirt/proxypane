@@ -307,8 +307,8 @@ export class UiSessionCoordinator {
   private txTotalText: string = '—';
   private rxRateText: string = '—';
   private txRateText: string = '—';
-  private trafficText: string = tr('traffic_idle');
-  private serviceText: string = tr('service_disconnected');
+  private trafficText: string = 'Traffic: idle';
+  private serviceText: string = 'Service: disconnected';
   private appliedNodeReplayOp: string = '';
   private stopRequestedByUser: boolean = false;
   private connectAttemptGen: number = 0;

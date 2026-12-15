@@ -436,9 +436,13 @@ export class UiProfileController {
       if (okCount === 0) {
         this.notifyStatus(this.ports.translate('updates_failed', [String(failed)]));
       } else if (failed > 0) {
-        const changed = changedCount > 0 ? this.ports.translate('subscription_changed_count', [String(changedCount)]) : '';
-        const unchanged = okCount > changedCount ? this.ports.translate('subscription_unchanged_count', [String(okCount - changedCount)]) : '';
-        this.notifyStatus(this.ports.translate('subscription_failed_count', [String(changed), String(unchanged), String(failed)]));
+        const unchanged = okCount - changedCount;
+        const message = changedCount === 0 ?
+          this.ports.translate('subscription_unchanged_failed', [String(unchanged), String(failed)]) :
+          unchanged === 0 ?
+            this.ports.translate('subscription_changed_failed', [String(changedCount), String(failed)]) :
+            this.ports.translate('subscription_mixed_failed', [String(changedCount), String(unchanged), String(failed)]);
+        this.notifyStatus(message);
       } else {
         this.notifyStatus(changedCount > 0 ?
           this.ports.translate('subscriptions_updated', [String(okCount), String(total), String(changedCount)]) :
