@@ -458,6 +458,7 @@ struct Index {
           TabContent() {
             NodesTab({
               widthBp: this.currentWidthBp(),
+              fontScale: this.fontScale,
               profilesCount: this.catalog.profiles.length,
               model: this.nodes,
               isConnected: this.session.online(),

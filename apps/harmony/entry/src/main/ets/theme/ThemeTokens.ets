@@ -145,7 +145,7 @@ export function tabBottomPadding(widthBp: WidthBreakpoint): number {
   return isMediumOrLarger(widthBp) ? 100 : 84;
 }
 
-export function nodeGridColumns(widthBp: WidthBreakpoint): number {
+export function nodeGridColumnLimit(widthBp: WidthBreakpoint): number {
   if (widthBp >= WidthBreakpoint.WIDTH_LG) {
     return 4;
   }
@@ -169,6 +169,15 @@ export function headerBottomPadding(widthBp: WidthBreakpoint): number {
 
 export function tabHeaderMinHeight(widthBp: WidthBreakpoint): number {
   return ThemeSpacing.touchMinHeight + headerTopPadding(widthBp) + headerBottomPadding(widthBp);
+}
+
+export function tabHeaderPadding(widthBp: WidthBreakpoint): Padding {
+  return {
+    left: pageSidePadding(widthBp) + 2,
+    right: pageSidePadding(widthBp),
+    top: headerTopPadding(widthBp),
+    bottom: headerBottomPadding(widthBp)
+  };
 }
 
 export function latencyColor(lat: StructuredLatency | undefined): Resource {

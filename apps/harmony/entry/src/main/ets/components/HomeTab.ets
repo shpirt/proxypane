@@ -12,8 +12,7 @@ import {
 } from '@proxypane/contract';
 import { ProfileMeta } from '@proxypane/profile-store';
 import {
-  headerBottomPadding,
-  headerTopPadding,
+  tabHeaderPadding,
   tabHeaderMinHeight,
   isLargeBreakpoint,
   isMediumOrLarger,
@@ -1044,12 +1043,7 @@ export struct HomeTab {
       }
       .width('100%')
       .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp) })
-      .padding({
-        left: pageSidePadding(this.widthBp) + 2,
-        right: pageSidePadding(this.widthBp),
-        top: headerTopPadding(this.widthBp),
-        bottom: headerBottomPadding(this.widthBp)
-      })
+      .padding(tabHeaderPadding(this.widthBp))
 
       if (this.catalog.profiles.length === 0 && !this.hasObservableSession()) {
         ProfileEmptyState({
