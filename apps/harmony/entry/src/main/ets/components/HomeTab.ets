@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { tr, StructuredLatency } from '@proxypane/contract';
 import { ProfileQuotaLabels } from './ProfileQuotaLabels';
 import { ProfileCatalog } from '../control/ProfileCatalog';
@@ -17,7 +18,8 @@ import {
   isLargeBreakpoint,
   isMediumOrLarger,
   formatLatencyText, latencyColor,
-  standardContentMaxWidth,
+  pageCardGap,
+  pageSidePadding,
   tabBottomPadding,
   ThemeColors,
   ThemeFont,
@@ -28,18 +30,25 @@ import {
 import { formatProfileSummaryLine, formatProfileSource, formatProfileUpdate, quotaExceeded, quotaPercent } from './ProfileFormat';
 
 const ROUTING_MODES: RoutingMode[] = ['rule', 'global', 'direct'];
+const LARGE_CARD_INSET: number = 24;
+
+function controlCardPadding(widthBp: WidthBreakpoint): Padding {
+  // Rows already include the standard card inset.
+  const extra = isLargeBreakpoint(widthBp) ? LARGE_CARD_INSET - ThemeSpacing.cardPadding : 0;
+  return { left: extra, right: extra };
+}
 
 @Component
 struct HomeProfileSection {
   @Require @Prop profile: ProfileMeta;
   @Prop disabled: boolean = false;
-  @Prop wide: boolean = false;
+  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   onOpen: () => void = (): void => {};
 
   build() {
     Column() {
       NavigationRow({
-        minHeight: this.wide && this.profile.quota === null ? 74 : ThemeSpacing.rowMinHeight,
+        minHeight: isMediumOrLarger(this.widthBp) && this.profile.quota === null ? 74 : ThemeSpacing.rowMinHeight,
         rowId: 'home-profile-row',
         label: tr('current_profile'),
         value: this.profile.name,
@@ -47,7 +56,7 @@ struct HomeProfileSection {
         onTap: (): void => { this.onOpen(); }
       })
 
-      if (this.wide && this.profile.quota === null) {
+      if (isMediumOrLarger(this.widthBp) && this.profile.quota === null) {
         Divider().strokeWidth('1px').color(ThemeColors.divider)
         Row({ space: 8 }) {
           Text(formatProfileSource(this.profile))
@@ -64,18 +73,20 @@ struct HomeProfileSection {
         .width('100%')
         .padding({ left: 16, right: 16 })
         .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-      } else if (this.wide) {
+      } else if (isMediumOrLarger(this.widthBp)) {
         Text(formatProfileSummaryLine(this.profile))
           .fontSize(ThemeFont.body)
           .fontColor(ThemeColors.textMuted)
-          .maxLines(1)
+          .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
           .padding({ left: 16, right: 16, bottom: 12 })
       }
 
       if (this.profile.quota !== null) {
-        Column({ space: 6 }) {
+        Column({ space: isLargeBreakpoint(this.widthBp) ? 10 : 6 }) {
+          ProfileQuotaLabels({ quota: this.profile.quota })
+
           if (this.profile.quota.total > 0) {
             Row() {
               Row()
@@ -90,15 +101,17 @@ struct HomeProfileSection {
             .borderRadius(ThemeRadius.pill)
             .backgroundColor(ThemeColors.bgSub)
           }
-
-          ProfileQuotaLabels({ quota: this.profile.quota })
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 0, bottom: 14 })
       }
     }
     .width('100%')
-    .constraintSize({ minHeight: this.wide && this.profile.quota !== null ? 150 : 0 })
+    .padding(controlCardPadding(this.widthBp))
+    .constraintSize({
+      minHeight: isLargeBreakpoint(this.widthBp) ? 168 :
+        (isMediumOrLarger(this.widthBp) && this.profile.quota !== null ? 150 : 0)
+    })
     .justifyContent(FlexAlign.Center)
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
@@ -106,33 +119,38 @@ struct HomeProfileSection {
 }
 
 @Component
-struct HomeBentoKvRow {
+struct HomeBentoFact {
   @Prop label: string = '';
   @Prop value: string = '';
   @Prop muted: boolean = false;
+  @Prop wide: boolean = false;
 
   build() {
-    Row({ space: 6 }) {
+    Flex({
+      direction: this.wide ? FlexDirection.Column : FlexDirection.Row,
+      alignItems: this.wide ? ItemAlign.Start : ItemAlign.Center,
+      space: { main: LengthMetrics.vp(6) }
+    }) {
       Text(this.label)
-        .fontSize(12.5)
+        .fontSize(this.wide ? ThemeFont.body : 12.5)
         .fontColor(ThemeColors.textMuted)
       Text(this.value)
-        .fontSize(13.5)
+        .fontSize(this.wide ? ThemeFont.rowLabel : ThemeFont.body)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.muted ? ThemeColors.textMuted : ThemeColors.textPrimary)
         .fontFeature("'tnum' 1")
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .textAlign(TextAlign.End)
-        .layoutWeight(1)
+        .textAlign(this.wide ? TextAlign.Start : TextAlign.End)
+        .layoutWeight(this.wide ? 0 : 1)
     }
-    .width('100%')
-    .alignItems(VerticalAlign.Center)
+    .layoutWeight(this.wide ? 1 : 0)
   }
 }
 
 @Component
 export struct HomeTab {
+  @Prop fontScale: number = 1;
   @State private powerHovered: boolean = false;
   @State private powerPressed: boolean = false;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
@@ -316,7 +334,8 @@ export struct HomeTab {
     if (this.session.canStop && !this.session.canStart) {
       return ThemeColors.accentText;
     }
-    return (this.session.canStart && this.core.linked) ? ThemeColors.textPrimary : ThemeColors.textMuted;
+    if (!this.session.canStart || !this.core.linked) return ThemeColors.textMuted;
+    return isLargeBreakpoint(this.widthBp) ? ThemeColors.accentText : ThemeColors.textPrimary;
   }
 
   private powerButtonEnabled(): boolean {
@@ -392,7 +411,7 @@ export struct HomeTab {
     if (this.hasBodyError() && !this.hasObservableSession()) {
       Button(tr('go_to_profiles'))
         .id('home-goto-profiles-btn')
-        .height(36)
+        .height(ThemeSpacing.touchMinHeight)
         .padding({ left: 14, right: 14 })
         .borderRadius(ThemeRadius.pill)
         .fontSize(13)
@@ -413,11 +432,11 @@ export struct HomeTab {
                 .color(ThemeColors.accentText)
             } else {
               SymbolGlyph($r('sys.symbol.power'))
-                .fontSize(isMediumOrLarger(this.widthBp) ? 28 : 23)
+                .fontSize(isLargeBreakpoint(this.widthBp) ? 36 : (isMediumOrLarger(this.widthBp) ? 28 : 23))
                 .fontColor([this.powerIconColor()])
             }
           }
-          .width(isLargeBreakpoint(this.widthBp) ? 58 : (isMediumOrLarger(this.widthBp) ? 52 : 46))
+          .width(isLargeBreakpoint(this.widthBp) ? 76 : (isMediumOrLarger(this.widthBp) ? 52 : 46))
           .aspectRatio(1)
           .borderRadius(ThemeRadius.pill)
           .backgroundColor(this.powerButtonBg())
@@ -433,9 +452,8 @@ export struct HomeTab {
       }
       .backgroundColor(Color.Transparent)
       .padding(0)
-      .height(isLargeBreakpoint(this.widthBp) ? 88 : 80)
+      .constraintSize({ minHeight: isLargeBreakpoint(this.widthBp) ? 104 : 80, minWidth: 64, maxWidth: 88 })
       .id(this.powerButtonId())
-      .constraintSize({ minWidth: 64, maxWidth: 88 })
       .borderRadius(ThemeRadius.control)
       .enabled(this.powerButtonEnabled())
       .accessibilityText(this.powerButtonAccessibility())
@@ -495,9 +513,8 @@ export struct HomeTab {
           .fontColor(this.statusNoticeColor())
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: this.session.serviceEndedAbnormal || this.hasUrlWarning() || this.hasProfileMismatch() ?
-            'calc(100% - 86vp)' : '100%' })
-          .height('100%')
+          .layoutWeight(1)
+          .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
           .accessibilityDescription(tr('tap_for_details'))
           .onClick((): void => {
             this.getUIContext().showAlertDialog({
@@ -511,7 +528,7 @@ export struct HomeTab {
             .enabled(!this.isTransitionBusy())
             .onClick((): void => { this.controller?.runReconnect(); })
             .fontSize(ThemeFont.caption)
-            .height(40)
+            .height(ThemeSpacing.touchMinHeight)
             .fontColor(ThemeColors.accentText)
             .backgroundColor(ThemeColors.bgSub)
         } else if (this.session.displayStatus === 'service_ended' && this.session.serviceEndedAbnormal) {
@@ -528,7 +545,7 @@ export struct HomeTab {
           Button(tr('go_to_profiles'))
             .id('home-url-warning-btn')
             .fontSize(ThemeFont.caption)
-            .height(40)
+            .height(ThemeSpacing.touchMinHeight)
             .fontColor(ThemeColors.accentText)
             .backgroundColor(ThemeColors.bgSub)
             .onClick((): void => { this.onOpenProfiles(); })
@@ -552,7 +569,7 @@ export struct HomeTab {
       }
     }
     .width('100%')
-    .height(44)
+    .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
   }
 
   @Builder
@@ -564,10 +581,10 @@ export struct HomeTab {
             .fill(this.dotColor())
             .animation(ThemeMotion.colorFast())
           Text(this.heroTitle())
-            .maxLines(1)
+            .maxLines(isMediumOrLarger(this.widthBp) ? 2 : 1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
-            .fontSize(ThemeFont.heroTitle)
+            .fontSize(isLargeBreakpoint(this.widthBp) ? ThemeFont.appTitle : ThemeFont.heroTitle)
             .fontWeight(FontWeight.Bold)
             .fontColor(ThemeColors.textPrimary)
         }
@@ -593,7 +610,8 @@ export struct HomeTab {
         .fontColor(ThemeColors.textMuted)
       // Read live values here so each Text observes its own traffic updates.
       Text(this.isLiveTraffic() ? (direction === 'rx' ? this.traffic.rxRateText : this.traffic.txRateText) : '—')
-        .fontSize(isMediumOrLarger(this.widthBp) ? 19 : ThemeFont.trafficRate)
+        .fontSize(isLargeBreakpoint(this.widthBp) ? 24 : (isMediumOrLarger(this.widthBp) ? 19 : ThemeFont.trafficRate))
+        .minFontSize(ThemeFont.trafficRate)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.isLiveTraffic() ? ThemeColors.textPrimary : ThemeColors.textMuted)
         .fontFeature("'tnum' 1")
@@ -612,7 +630,7 @@ export struct HomeTab {
 
   @Builder
   private buildRates() {
-    Row({ space: isLargeBreakpoint(this.widthBp) ? 24 : 12 }) {
+    Row({ space: isLargeBreakpoint(this.widthBp) ? LARGE_CARD_INSET : 12 }) {
       this.buildRate('rx')
       Divider().vertical(true).height(isMediumOrLarger(this.widthBp) ? 72 : 48).strokeWidth('1px').color(ThemeColors.divider)
       this.buildRate('tx')
@@ -621,11 +639,15 @@ export struct HomeTab {
     .alignItems(VerticalAlign.Center)
   }
 
+  private useMediumRow(): boolean {
+    return this.widthBp === WidthBreakpoint.WIDTH_MD && this.fontScale < 1.2;
+  }
+
   @Builder
   private buildStatusCard() {
-    Column() {
-      if (isMediumOrLarger(this.widthBp)) {
-        Row({ space: isLargeBreakpoint(this.widthBp) ? 28 : 12 }) {
+    Column({ space: isLargeBreakpoint(this.widthBp) ? 20 : 13 }) {
+      if (this.useMediumRow()) {
+        Row({ space: ThemeSpacing.cardGap }) {
           Column() {
             this.buildState()
           }
@@ -637,19 +659,18 @@ export struct HomeTab {
           .layoutWeight(1)
         }
         .width('100%')
-        .padding(isLargeBreakpoint(this.widthBp) ? 28 : 20)
-        .constraintSize({ minHeight: isLargeBreakpoint(this.widthBp) ? 180 : 160 })
       } else {
-        Column({ space: 13 }) {
-          this.buildState()
-          Divider().strokeWidth('1px').color(ThemeColors.divider)
-          this.buildRates()
-        }
-        .width('100%')
-        .padding(16)
+        this.buildState()
+        Divider().strokeWidth('1px').color(ThemeColors.divider)
+        this.buildRates()
       }
     }
+    .id('home-status-card')
     .width('100%')
+    .layoutWeight(isLargeBreakpoint(this.widthBp) ? 1 : 0)
+    .padding(isLargeBreakpoint(this.widthBp) ? LARGE_CARD_INSET : (isMediumOrLarger(this.widthBp) ? 20 : 16))
+    .constraintSize({ minHeight: this.useMediumRow() ? 160 : 0 })
+    .justifyContent(isLargeBreakpoint(this.widthBp) ? FlexAlign.SpaceEvenly : FlexAlign.Center)
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
   }
@@ -664,7 +685,7 @@ export struct HomeTab {
         .width('100%')
       Button(tr('open_profiles'))
         .id('home-empty-goto-profiles-btn')
-        .height(36)
+        .height(ThemeSpacing.touchMinHeight)
         .padding({ left: 14, right: 14 })
         .borderRadius(ThemeRadius.pill)
         .fontSize(13)
@@ -736,7 +757,6 @@ export struct HomeTab {
               Text(tr('global_outbound'))
                 .fontSize(ThemeFont.rowLabel)
                 .fontColor(ThemeColors.textPrimary)
-              Blank()
               Text(this.session.globalOutbound.length > 0 ? this.session.globalOutbound : tr('choose_a_global_node'))
                 .fontSize(ThemeFont.rowValue)
                 .fontWeight(FontWeight.Regular)
@@ -744,7 +764,8 @@ export struct HomeTab {
                   ThemeColors.textPrimary : ThemeColors.accentText)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: '50%' })
+                .layoutWeight(1)
+                .textAlign(TextAlign.End)
               if (this.isSessionConnected() && formatLatencyText(this.globalExitDelay).length > 0) {
                 Text(formatLatencyText(this.globalExitDelay))
                   .fontSize(ThemeFont.rowValue)
@@ -771,11 +792,11 @@ export struct HomeTab {
               Text(tr('global_outbound'))
                 .fontSize(ThemeFont.rowLabel)
                 .fontColor(ThemeColors.textPrimary)
-              Blank()
               Text(tr('no_global_nodes_available'))
                 .fontSize(ThemeFont.rowValue)
                 .fontColor(ThemeColors.textMuted)
-                .maxLines(1)
+                .layoutWeight(1)
+                .textAlign(TextAlign.End)
             }
             .width('100%')
             .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
@@ -804,7 +825,11 @@ export struct HomeTab {
       }
     }
     .width('100%')
-    .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) && this.displayProfile()?.quota !== null ? 150 : 0 })
+    .padding(controlCardPadding(this.widthBp))
+    .constraintSize({
+      minHeight: isLargeBreakpoint(this.widthBp) ? 156 :
+        (isMediumOrLarger(this.widthBp) && this.displayProfile()?.quota !== null ? 150 : 0)
+    })
     .justifyContent(FlexAlign.Center)
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
@@ -814,7 +839,7 @@ export struct HomeTab {
   private buildProfileCard() {
     HomeProfileSection({
       profile: this.displayProfile()!,
-      wide: isMediumOrLarger(this.widthBp),
+      widthBp: this.widthBp,
       disabled: this.isTransitionBusy(),
       onOpen: this.onOpenSwitchProfile
     })
@@ -836,22 +861,35 @@ export struct HomeTab {
     return formatAppProxyBento(this.appProxy.mode, this.appProxy.bundles.length).listLabel;
   }
 
+  private bentoLayout(): FlexOptions {
+    const wide = isMediumOrLarger(this.widthBp);
+    // Start the second value at the same inset as the upload rate above it.
+    return {
+      direction: wide ? FlexDirection.Row : FlexDirection.Column,
+      space: { main: LengthMetrics.vp(isLargeBreakpoint(this.widthBp) ? 2 * LARGE_CARD_INSET : (wide ? 12 : 6)) }
+    };
+  }
+
+  private bentoPadding(): number {
+    return isLargeBreakpoint(this.widthBp) ? LARGE_CARD_INSET : (isMediumOrLarger(this.widthBp) ? 20 : 14);
+  }
+
   @Builder
   private buildBentoHeader(icon: Resource, title: string, loading: boolean) {
     Row({ space: isMediumOrLarger(this.widthBp) ? 7 : 4 }) {
       Row() {
         SymbolGlyph(icon)
-          .fontSize(12)
+          .fontSize(isLargeBreakpoint(this.widthBp) ? 16 : 12)
           .fontColor([ThemeColors.accentText])
       }
-      .width(24)
-      .height(24)
+      .width(isLargeBreakpoint(this.widthBp) ? 30 : 24)
+      .aspectRatio(1)
       .borderRadius(ThemeRadius.pill)
       .backgroundColor(ThemeColors.tileSelectedBg)
       .justifyContent(FlexAlign.Center)
 
       Text(title)
-        .maxFontSize(ThemeFont.rowLabel)
+        .maxFontSize(isLargeBreakpoint(this.widthBp) ? 17 : ThemeFont.rowLabel)
         .minFontSize(12)
         .fontWeight(FontWeight.Medium)
         .fontColor(ThemeColors.textPrimary)
@@ -876,16 +914,18 @@ export struct HomeTab {
 
   @Builder
   private buildConnectionsBentoCard() {
-    Column({ space: 10 }) {
+    Column({ space: isLargeBreakpoint(this.widthBp) ? 18 : 10 }) {
       this.buildBentoHeader($r('sys.symbol.link'), tr('connection_title'), false)
 
-      Column({ space: 6 }) {
-        HomeBentoKvRow({
+      Flex(this.bentoLayout()) {
+        HomeBentoFact({
+          wide: isMediumOrLarger(this.widthBp),
           label: tr('active'),
           value: this.hasLiveConnections() ? `${this.counts?.active ?? 0}` : '—',
           muted: !this.hasLiveConnections()
         })
-        HomeBentoKvRow({
+        HomeBentoFact({
+          wide: isMediumOrLarger(this.widthBp),
           label: tr('closed'),
           value: this.hasLiveConnections() ? `${this.counts?.closed ?? 0}` : '—',
           muted: true
@@ -895,7 +935,7 @@ export struct HomeTab {
     }
     .id('home-connections-card')
     .layoutWeight(1)
-    .padding(isMediumOrLarger(this.widthBp) ? 21 : 14)
+    .padding(this.bentoPadding())
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
     .hoverEffect(HoverEffect.Highlight)
@@ -907,16 +947,18 @@ export struct HomeTab {
 
   @Builder
   private buildAppProxyBentoCard() {
-    Column({ space: 10 }) {
+    Column({ space: isLargeBreakpoint(this.widthBp) ? 18 : 10 }) {
       this.buildBentoHeader($r('sys.symbol.square_grid_2x2'), tr('app_routing'), this.appProxy.reconnecting)
 
-      Column({ space: 6 }) {
-        HomeBentoKvRow({
+      Flex(this.bentoLayout()) {
+        HomeBentoFact({
+          wide: isMediumOrLarger(this.widthBp),
           label: tr('mode'),
           value: this.appProxyBentoModeLabel(),
           muted: false
         })
-        HomeBentoKvRow({
+        HomeBentoFact({
+          wide: isMediumOrLarger(this.widthBp),
           label: tr('list'),
           value: this.appProxyBentoListLabel(),
           muted: true
@@ -926,7 +968,7 @@ export struct HomeTab {
     }
     .id('home-app-proxy-card')
     .layoutWeight(1)
-    .padding(isMediumOrLarger(this.widthBp) ? 21 : 14)
+    .padding(this.bentoPadding())
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
     .opacity(this.appProxyBusy() ? 0.6 : 1)
@@ -942,7 +984,7 @@ export struct HomeTab {
 
   @Builder
   private buildQuickBentoRow() {
-    Row({ space: ThemeSpacing.cardGap }) {
+    Row({ space: pageCardGap(this.widthBp) }) {
       this.buildConnectionsBentoCard()
       this.buildAppProxyBentoCard()
     }
@@ -950,27 +992,64 @@ export struct HomeTab {
     .alignItems(VerticalAlign.Top)
   }
 
+  @Builder
+  private buildControls() {
+    if (this.catalog.profiles.length === 0) {
+      this.buildEmptySessionNotice()
+    } else if (this.useMediumRow() && isControlEnabled(this.core, 'routingModes')) {
+      Row({ space: ThemeSpacing.cardGap }) {
+        Column() {
+          this.buildControlCard()
+        }
+        .layoutWeight(1)
+        Column() {
+          this.buildProfileCard()
+        }
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
+    } else {
+      if (isControlEnabled(this.core, 'routingModes')) {
+        this.buildControlCard()
+      }
+      this.buildProfileCard()
+    }
+  }
+
+  @Builder
+  private buildOverview() {
+    if (isLargeBreakpoint(this.widthBp)) {
+      Flex({ alignItems: ItemAlign.Stretch, space: { main: LengthMetrics.vp(pageCardGap(this.widthBp)) } }) {
+        this.buildStatusCard()
+        Column({ space: pageCardGap(this.widthBp) }) {
+          this.buildControls()
+        }
+        .layoutWeight(1)
+      }
+      .width('100%')
+    } else {
+      this.buildStatusCard()
+      this.buildControls()
+    }
+  }
+
   build() {
     Column() {
       Row() {
-        Row() {
-          Text(tr('home'))
-            .fontSize(ThemeFont.appTitle)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(ThemeColors.textPrimary)
-        }
-        .width('100%')
-        .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp), maxWidth: standardContentMaxWidth(this.widthBp) })
-        .padding({
-          left: 2,
-          right: 0,
-          top: headerTopPadding(this.widthBp),
-          bottom: headerBottomPadding(this.widthBp)
-        })
+        Text(tr('home'))
+          .fontSize(ThemeFont.appTitle)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(ThemeColors.textPrimary)
       }
       .width('100%')
-      .padding({ left: 16, right: 16 })
-      .justifyContent(FlexAlign.Center)
+      .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp) })
+      .padding({
+        left: pageSidePadding(this.widthBp) + 2,
+        right: pageSidePadding(this.widthBp),
+        top: headerTopPadding(this.widthBp),
+        bottom: headerBottomPadding(this.widthBp)
+      })
 
       if (this.catalog.profiles.length === 0 && !this.hasObservableSession()) {
         ProfileEmptyState({
@@ -984,41 +1063,17 @@ export struct HomeTab {
         })
       } else {
         Scroll() {
-          Column() {
-            Column({ space: ThemeSpacing.cardGap }) {
-              this.buildStatusCard()
-              if (this.catalog.profiles.length === 0) {
-                this.buildEmptySessionNotice()
-              }
-              if (this.displayProfile() !== undefined) {
-                if (isMediumOrLarger(this.widthBp) && isControlEnabled(this.core, 'routingModes')) {
-                  Row({ space: ThemeSpacing.cardGap }) {
-                    Column() {
-                      this.buildControlCard()
-                    }
-                    .layoutWeight(1)
-                    Column() {
-                      this.buildProfileCard()
-                    }
-                    .layoutWeight(1)
-                  }
-                  .alignItems(VerticalAlign.Top)
-                  .width('100%')
-                } else {
-                  if (isControlEnabled(this.core, 'routingModes')) {
-                    this.buildControlCard()
-                  }
-                  this.buildProfileCard()
-                }
-              }
-              this.buildQuickBentoRow()
-            }
-            .width('100%')
-            .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+          Column({ space: pageCardGap(this.widthBp) }) {
+            this.buildOverview()
+            this.buildQuickBentoRow()
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 4, bottom: tabBottomPadding(this.widthBp) })
-          .alignItems(HorizontalAlign.Center)
+          .padding({
+            left: pageSidePadding(this.widthBp),
+            right: pageSidePadding(this.widthBp),
+            top: 4,
+            bottom: tabBottomPadding(this.widthBp)
+          })
         }
         .layoutWeight(1)
         .width('100%')

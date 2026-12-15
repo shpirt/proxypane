@@ -120,6 +120,7 @@ struct Index {
   }
 
   @State private language: string = '';
+  @State private fontScale: number = 1;
   @State private preference: LanguagePreference = languagePreference(AppStorage.get<string>('appLanguage') ?? 'system');
 
   private readonly activeDrafts: Set<SettingsDraft> = new Set<SettingsDraft>();
@@ -148,6 +149,7 @@ struct Index {
   private refreshLanguage(): void {
     this.languagePending = false;
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.fontScale = context.config.fontSizeScale ?? 1;
     const next = applyLanguage(context, this.preference);
     if (next !== this.language) {
       this.language = next;
@@ -157,6 +159,7 @@ struct Index {
 
   aboutToAppear(): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.fontScale = context.config.fontSizeScale ?? 1;
     this.language = applyLanguage(context, this.preference);
     context.eventHub.on('pp:configuration', this.updateLanguage);
     context.eventHub.on('pp:foreground', this.updateLanguage);
@@ -423,6 +426,7 @@ struct Index {
           TabContent() {
             HomeTab({
               widthBp: this.currentWidthBp(),
+              fontScale: this.fontScale,
               session: this.session,
               traffic: this.traffic,
               catalog: this.catalog,

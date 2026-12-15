@@ -117,6 +117,16 @@ export function isMediumOrLarger(widthBp: WidthBreakpoint): boolean {
   return widthBp >= WidthBreakpoint.WIDTH_MD;
 }
 
+// Full-width page content. Reading surfaces and sheets keep their own width limits.
+export function pageSidePadding(widthBp: WidthBreakpoint): number {
+  if (isLargeBreakpoint(widthBp)) return 32;
+  return isMediumOrLarger(widthBp) ? 24 : ThemeSpacing.pageHorizontal;
+}
+
+export function pageCardGap(widthBp: WidthBreakpoint): number {
+  return isLargeBreakpoint(widthBp) ? 20 : ThemeSpacing.cardGap;
+}
+
 // Continuous lists share the page background on phones and sit in rounded panels on wider screens.
 export function panelBackground(widthBp: WidthBreakpoint): Resource {
   return isMediumOrLarger(widthBp) ? ThemeColors.bgCard : ThemeColors.bgCanvas;
