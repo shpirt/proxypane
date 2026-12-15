@@ -21,6 +21,7 @@ export class ProfileForms {
 
 @Component
 export struct ProfileSheets {
+  onDismissed: () => void = (): void => {};
   @ObjectLink forms: ProfileForms;
   @Prop preferType: SheetType = SheetType.BOTTOM;
   @ObjectLink catalog: ProfileCatalog;
@@ -61,6 +62,7 @@ export struct ProfileSheets {
       }
     }
     this.forms.sheet = cleared;
+    this.onDismissed();
   }
 
   private title(): string {

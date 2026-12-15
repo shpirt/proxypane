@@ -122,7 +122,26 @@ struct Index {
   @State private language: string = '';
   @State private preference: LanguagePreference = languagePreference(AppStorage.get<string>('appLanguage') ?? 'system');
 
+  private editingSettings: boolean = false;
+  private languagePending: boolean = false;
+
+  private readonly resumeLanguage = (): void => {
+    if (this.languagePending) this.updateLanguage();
+  };
+
+  private readonly onEditingChange = (editing: boolean): void => {
+    this.editingSettings = editing;
+    if (!editing) this.resumeLanguage();
+  };
+
   private readonly updateLanguage = (): void => {
+    if (this.runtime.lifecycle.disposed) return;
+    // Rebuilding the language-keyed subtree would discard drafts held by the sheets.
+    if (this.editingSettings || this.forms.sheet.kind !== 'none') {
+      this.languagePending = true;
+      return;
+    }
+    this.languagePending = false;
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const next = applyLanguage(context, this.preference);
     if (next !== this.language) {
@@ -325,6 +344,7 @@ struct Index {
     } else if (name === 'app_proxy') {
       NavDestination() {
         AppProxyPage({
+          onEditingChange: this.onEditingChange,
           widthBp: this.currentWidthBp(),
           bottomInset: this.scrollInset(),
           mode: this.appProxy.mode,
@@ -459,6 +479,7 @@ struct Index {
 
           TabContent() {
             SettingsTab({
+              onEditingChange: this.onEditingChange,
               preference: this.preference,
               onLanguage: (value: LanguagePreference): void => {
                 this.preference = value;
@@ -513,6 +534,7 @@ struct Index {
         .width('100%')
 
         ProfileSheets({
+          onDismissed: this.resumeLanguage,
           forms: this.forms,
           preferType: this.sheetPreferType(),
           catalog: this.catalog,

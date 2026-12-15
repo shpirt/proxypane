@@ -22,6 +22,7 @@ function appProxyModes(): ModeOption[] {
 
 @Component
 export struct AppProxyPage {
+  onEditingChange: (editing: boolean) => void = (): void => {};
   @Prop bottomInset: number = 0;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop mode: AppProxyMode = 'profile';
@@ -314,6 +315,8 @@ export struct AppProxyPage {
     .padding({ left: 16, right: 16, bottom: isMediumOrLarger(this.widthBp) ? 16 : 0 })
     .backgroundColor(ThemeColors.bgCanvas)
     .bindSheet($$this.showManualBundleSheet, this.buildManualBundleSheet(), {
+      onWillAppear: (): void => { this.onEditingChange(true); },
+      onDisappear: (): void => { this.onEditingChange(false); },
       title: { title: tr('enter_bundle_names') },
       height: SheetSize.FIT_CONTENT,
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,

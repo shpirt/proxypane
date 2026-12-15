@@ -78,6 +78,7 @@ enum SettingsSheet {
 
 @Component
 export struct SettingsTab {
+  onEditingChange: (editing: boolean) => void = (): void => {};
   @Prop preference: LanguagePreference = 'system';
   onLanguage: (value: LanguagePreference) => void = (): void => {};
   @State private activeSheet: SettingsSheet = SettingsSheet.Dns;
@@ -380,6 +381,8 @@ export struct SettingsTab {
     .height('100%')
     .backgroundColor(ThemeColors.bgCanvas)
     .bindSheet($$this.showSheet, this.sheetContent(), {
+      onWillAppear: (): void => { if (this.activeSheet === SettingsSheet.Probe) this.onEditingChange(true); },
+      onDisappear: (): void => { if (this.activeSheet === SettingsSheet.Probe) this.onEditingChange(false); },
       title: { title: tr(this.activeSheet) },
       height: SheetSize.FIT_CONTENT,
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
