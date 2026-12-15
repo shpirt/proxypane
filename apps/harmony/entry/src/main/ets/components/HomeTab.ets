@@ -1,6 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { tr, StructuredLatency } from '@proxypane/contract';
-import { ProfileQuotaLabels } from './ProfileQuotaLabels';
+import { ProfileQuotaSummary } from './ProfileQuotaLabels';
 import { ProfileCatalog } from '../control/ProfileCatalog';
 import { HomeTraffic, SessionPresentation } from '../control/SessionPresentation';
 import { SegmentedControl } from './SegmentedControl';
@@ -26,7 +26,7 @@ import {
   ThemeRadius,
   ThemeSpacing
 } from '../theme/ThemeTokens';
-import { formatProfileSummaryLine, formatProfileSource, formatProfileUpdate, quotaExceeded, quotaPercent } from './ProfileFormat';
+import { formatProfileSummaryLine, formatProfileSource, formatProfileUpdate } from './ProfileFormat';
 
 const ROUTING_MODES: RoutingMode[] = ['rule', 'global', 'direct'];
 const LARGE_CARD_INSET: number = 24;
@@ -83,23 +83,8 @@ struct HomeProfileSection {
       }
 
       if (this.profile.quota !== null) {
-        Column({ space: isLargeBreakpoint(this.widthBp) ? 10 : 6 }) {
-          ProfileQuotaLabels({ quota: this.profile.quota })
-
-          if (this.profile.quota.total > 0) {
-            Row() {
-              Row()
-                .width(`${quotaPercent(this.profile.quota)}%`)
-                .height(3)
-                .borderRadius(ThemeRadius.pill)
-                .backgroundColor(quotaExceeded(this.profile.quota) ?
-                  ThemeColors.statusError : ThemeColors.accentText)
-            }
-            .width('100%')
-            .height(3)
-            .borderRadius(ThemeRadius.pill)
-            .backgroundColor(ThemeColors.bgSub)
-          }
+        Column() {
+          ProfileQuotaSummary({ quota: this.profile.quota, widthBp: this.widthBp })
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 0, bottom: 14 })

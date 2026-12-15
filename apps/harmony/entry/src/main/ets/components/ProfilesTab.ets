@@ -1,5 +1,5 @@
 import { tr } from '@proxypane/contract';
-import { ProfileQuotaLabels } from './ProfileQuotaLabels';
+import { ProfileQuotaSummary } from './ProfileQuotaLabels';
 import { ProfileCatalog } from '../control/ProfileCatalog';
 import { ToolbarAction } from './ToolbarAction';
 import { ProfileSelectionMark } from './ProfileSelectionMark';
@@ -8,12 +8,12 @@ import { ProfileEmptyState } from './ProfileEmptyState';
 import { ProfileForms } from './ProfileSheets';
 import { ProfileMeta, UiProfileController } from '@proxypane/profile-store';
 import {
-  headerBottomPadding,
-  headerTopPadding,
+  tabHeaderPadding,
   tabHeaderMinHeight,
   isMediumOrLarger,
   isLargeBreakpoint,
-  standardContentMaxWidth,
+  pageCardGap,
+  pageSidePadding,
   tabBottomPadding,
   ThemeColors,
   ThemeFont,
@@ -24,9 +24,7 @@ import {
   formatProfileSummaryLine,
   formatProfileSource,
   formatProfileUpdate,
-  profileRefreshFailure,
-  quotaExceeded,
-  quotaPercent
+  profileRefreshFailure
 } from './ProfileFormat';
 
 @Component
@@ -75,197 +73,171 @@ struct ProfileListCard {
     return ThemeColors.statusWarn;
   }
 
-  @Builder
-  private buildUsage() {
-    if (this.item.quota !== null) {
-      Column({ space: 5 }) {
-        ProfileQuotaLabels({ quota: this.item.quota })
-
-        if (this.item.quota.total > 0) {
-          Row() {
-            Row()
-              .width(`${quotaPercent(this.item.quota)}%`)
-              .height(3)
-              .borderRadius(ThemeRadius.pill)
-              .backgroundColor(quotaExceeded(this.item.quota) ?
-                ThemeColors.statusError : ThemeColors.accentText)
-          }
-          .width('100%')
-          .height(3)
-          .borderRadius(ThemeRadius.pill)
-          .backgroundColor(ThemeColors.bgSub)
-        }
-      }
-      .width('100%')
-    }
-  }
-
   build() {
     Column() {
-      Column() {
-        Row() {
-          Row({ space: 12 }) {
-            ProfileSelectionMark({ selected: this.isSelected })
+      Row() {
+        Row({ space: isLargeBreakpoint(this.widthBp) ? 16 : 12 }) {
+          ProfileSelectionMark({ selected: this.isSelected })
 
-            Column({ space: 4 }) {
-              Row({ space: 8 }) {
-                Text(this.item.name)
-                  .fontSize(isMediumOrLarger(this.widthBp) ? 17 : 16)
+          Column({ space: 4 }) {
+            Flex({ alignItems: ItemAlign.Center }) {
+              Text(this.item.name)
+                .fontSize(isMediumOrLarger(this.widthBp) ? 17 : 16)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(ThemeColors.textPrimary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .flexShrink(1)
+                .margin({ right: this.statusLabel().length > 0 ? 8 : 0 })
+
+              if (this.statusLabel().length > 0) {
+                Text(this.statusLabel())
+                  .fontSize(ThemeFont.caption)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(ThemeColors.textPrimary)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .constraintSize({ maxWidth: this.statusLabel().length > 0 ? '70%' : '100%' })
+                  .fontColor(this.statusColor())
+                  .constraintSize({ maxWidth: '60%' })
+                  .flexShrink(0)
+              }
+            }
+            .width('100%')
 
-                if (this.statusLabel().length > 0) {
-                  Text(this.statusLabel())
-                    .fontSize(ThemeFont.caption)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.statusColor())
-                }
+            if (isLargeBreakpoint(this.widthBp)) {
+              Text(formatProfileSummaryLine(this.item))
+                .fontSize(ThemeFont.body)
+                .fontColor(ThemeColors.textMuted)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+            } else {
+              Flex({ wrap: FlexWrap.Wrap }) {
+                Text(formatProfileSource(this.item))
+                  .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+                  .fontColor(ThemeColors.textMuted)
+                  .margin({ right: 10 })
+                Text(formatProfileUpdate(this.item, !isMediumOrLarger(this.widthBp)))
+                  .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+                  .fontColor(ThemeColors.textMuted)
               }
               .width('100%')
-              .alignItems(VerticalAlign.Center)
-
-              if (isMediumOrLarger(this.widthBp)) {
-                Text(formatProfileSummaryLine(this.item))
-                  .fontSize(13)
-                  .fontColor(ThemeColors.textMuted)
-                  .maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width('100%')
-              } else {
-                Flex({ wrap: FlexWrap.Wrap }) {
-                  Text(formatProfileSource(this.item))
-                    .fontSize(12)
-                    .fontColor(ThemeColors.textMuted)
-                    .margin({ right: 10 })
-                  Text(formatProfileUpdate(this.item, true))
-                    .fontSize(12)
-                    .fontColor(ThemeColors.textMuted)
-                }
-                .width('100%')
-              }
-
-              if (profileRefreshFailure(this.item).length > 0) {
-                Text(tr('update_failed_reason', [String(profileRefreshFailure(this.item))]))
-                  .id(`profile-refresh-error-${this.index}`)
-                  .fontSize(ThemeFont.caption)
-                  .fontColor(ThemeColors.statusError)
-                  .width('100%')
-              }
             }
-            .layoutWeight(1)
-            .alignItems(HorizontalAlign.Start)
-            if (isMediumOrLarger(this.widthBp) && this.item.quota !== null) {
-              Column() {
-                this.buildUsage()
-              }
-              .width('40%')
-              .constraintSize({ minWidth: isLargeBreakpoint(this.widthBp) ? 280 : 196, maxWidth: 360 })
+
+            if (profileRefreshFailure(this.item).length > 0) {
+              Text(tr('update_failed_reason', [String(profileRefreshFailure(this.item))]))
+                .id(`profile-refresh-error-${this.index}`)
+                .fontSize(ThemeFont.caption)
+                .fontColor(ThemeColors.statusError)
+                .width('100%')
             }
           }
-          .id(`profile-select-${this.index}`)
           .layoutWeight(1)
-          .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 94 : (this.item.quota !== null ? 64 : 76) })
-          .padding({
-            left: isMediumOrLarger(this.widthBp) ? 22 : 16,
-            right: isMediumOrLarger(this.widthBp) ? 12 : 4,
-            top: isMediumOrLarger(this.widthBp) ? 15 : 14,
-            bottom: isMediumOrLarger(this.widthBp) ? 15 : 14
-          })
-          .alignItems(VerticalAlign.Center)
-          .accessibilityText(tr('profile_accessibility', [this.item.name,
-            this.isSelected ? tr('selected') : tr('not_selected'), this.statusLabel()]) +
-            (profileRefreshFailure(this.item).length > 0 ? tr('update_failed_suffix', [String(profileRefreshFailure(this.item))]) : ''))
-          .hoverEffect(HoverEffect.None)
-          .enabled(!this.profileBusy)
-          .onClick((): void => {
-            this.onSelectProfile(this.item.id);
-          })
-
-          Row() {
-            if (this.item.source === 'subscription') {
-              Row() {
-                if (this.refreshingProfileId === this.item.id) {
-                  LoadingProgress()
-                    .width(18)
-                    .height(18)
-                    .color(ThemeColors.accentText)
-                } else {
-                  SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-                    .fontSize(18)
-                    .fontColor([this.refreshingProfileId.length > 0 ? ThemeColors.textMuted : ThemeColors.textSecondary])
-                }
-              }
-              .id(`profile-refresh-${this.index}`)
-              .width(ThemeSpacing.touchMinHeight)
-              .height(ThemeSpacing.touchMinHeight)
-              .justifyContent(FlexAlign.Center)
-              .enabled(!this.profileBusy)
-              .borderRadius(ThemeRadius.pill)
-              .backgroundColor(this.hoveredAction === 'refresh' ? ThemeColors.hoverAction : Color.Transparent)
-              .hoverEffect(HoverEffect.None)
-              .onHover((over: boolean): void => {
-                this.hoveredAction = over ? 'refresh' : '';
-              })
-              .accessibilityText(tr('refresh_subscription', [String(this.item.name)]))
-              .onClick((): void => {
-                this.onRefreshProfile(this.item.id);
-              })
+          .alignItems(HorizontalAlign.Start)
+          if (isMediumOrLarger(this.widthBp) && this.item.quota !== null) {
+            Column() {
+              ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp })
             }
+            .width('40%')
+            .constraintSize({ minWidth: isLargeBreakpoint(this.widthBp) ? 280 : 196, maxWidth: 360 })
+          }
+        }
+        .id(`profile-select-${this.index}`)
+        .layoutWeight(1)
+        .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 94 : (this.item.quota !== null ? 64 : 76) })
+        .padding({
+          left: isLargeBreakpoint(this.widthBp) ? 24 : ThemeSpacing.cardPadding,
+          right: isLargeBreakpoint(this.widthBp) ? 20 : (isMediumOrLarger(this.widthBp) ? 12 : 4),
+          top: isMediumOrLarger(this.widthBp) ? 15 : 14,
+          bottom: isMediumOrLarger(this.widthBp) ? 15 : 14
+        })
+        .alignItems(VerticalAlign.Center)
+        .accessibilitySelected(this.isSelected)
+        .accessibilityText(tr('profile_accessibility', [this.item.name,
+          this.isSelected ? tr('selected') : tr('not_selected'), this.statusLabel()]) +
+          (profileRefreshFailure(this.item).length > 0 ? tr('update_failed_suffix', [String(profileRefreshFailure(this.item))]) : ''))
+        .hoverEffect(HoverEffect.None)
+        .enabled(!this.profileBusy)
+        .onClick((): void => {
+          this.onSelectProfile(this.item.id);
+        })
 
+        Row() {
+          if (this.item.source === 'subscription') {
             Row() {
-              SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
-                .fontSize(18)
-                .fontColor([this.refreshingProfileId.length > 0 ? ThemeColors.textMuted : ThemeColors.textSecondary])
+              if (this.refreshingProfileId === this.item.id) {
+                LoadingProgress()
+                  .width(18)
+                  .height(18)
+                  .color(ThemeColors.accentText)
+              } else {
+                SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                  .fontSize(18)
+                  .fontColor([this.refreshingProfileId.length > 0 ? ThemeColors.textMuted : ThemeColors.textSecondary])
+              }
             }
-            .id(`profile-more-${this.index}`)
+            .id(`profile-refresh-${this.index}`)
             .width(ThemeSpacing.touchMinHeight)
             .height(ThemeSpacing.touchMinHeight)
             .justifyContent(FlexAlign.Center)
             .enabled(!this.profileBusy)
             .borderRadius(ThemeRadius.pill)
-            .backgroundColor(this.hoveredAction === 'more' ? ThemeColors.hoverAction : Color.Transparent)
+            .backgroundColor(this.hoveredAction === 'refresh' ? ThemeColors.hoverAction : Color.Transparent)
             .hoverEffect(HoverEffect.None)
             .onHover((over: boolean): void => {
-              this.hoveredAction = over ? 'more' : '';
+              this.hoveredAction = over ? 'refresh' : '';
             })
-            .accessibilityText(tr('item_more_actions', [String(this.item.name)]))
+            .accessibilityText(tr('refresh_subscription', [String(this.item.name)]))
             .onClick((): void => {
-              this.onMoreProfile(this.item.id);
+              this.onRefreshProfile(this.item.id);
             })
           }
-          .alignItems(VerticalAlign.Center)
-        }
-        .width('100%')
-        .padding({ right: isMediumOrLarger(this.widthBp) ? 11 : 6 })
-        .alignItems(VerticalAlign.Center)
 
-        if (!isMediumOrLarger(this.widthBp) && this.item.quota !== null) {
-          Column() {
-            this.buildUsage()
+          Row() {
+            SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
+              .fontSize(18)
+              .fontColor([this.refreshingProfileId.length > 0 ? ThemeColors.textMuted : ThemeColors.textSecondary])
           }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 0, bottom: 14 })
+          .id(`profile-more-${this.index}`)
+          .width(ThemeSpacing.touchMinHeight)
+          .height(ThemeSpacing.touchMinHeight)
+          .justifyContent(FlexAlign.Center)
           .enabled(!this.profileBusy)
+          .borderRadius(ThemeRadius.pill)
+          .backgroundColor(this.hoveredAction === 'more' ? ThemeColors.hoverAction : Color.Transparent)
+          .hoverEffect(HoverEffect.None)
+          .onHover((over: boolean): void => {
+            this.hoveredAction = over ? 'more' : '';
+          })
+          .accessibilityText(tr('item_more_actions', [String(this.item.name)]))
           .onClick((): void => {
-            this.onSelectProfile(this.item.id);
+            this.onMoreProfile(this.item.id);
           })
         }
+        .alignItems(VerticalAlign.Center)
       }
       .width('100%')
-      .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
-      .backgroundColor(this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.bgCard)
-      .borderRadius(ThemeRadius.card)
-      .border({ width: '1px', color: this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge : Color.Transparent })
-      .hoverEffect(HoverEffect.None)
-      .onHover((over: boolean): void => {
-        this.hovered = over;
-      })
+      .padding({ right: isLargeBreakpoint(this.widthBp) ? 10 : 6 })
+      .alignItems(VerticalAlign.Center)
+
+      if (!isMediumOrLarger(this.widthBp) && this.item.quota !== null) {
+        Column() {
+          ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 0, bottom: 14 })
+        .enabled(!this.profileBusy)
+        .onClick((): void => {
+          this.onSelectProfile(this.item.id);
+        })
+      }
     }
     .width('100%')
-    .alignItems(HorizontalAlign.Center)
+    .id(`profile-card-${this.index}`)
+    .backgroundColor(this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.bgCard)
+    .borderRadius(ThemeRadius.card)
+    .border({ width: '1px', color: this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge : Color.Transparent })
+    .hoverEffect(HoverEffect.None)
+    .onHover((over: boolean): void => {
+      this.hovered = over;
+    })
   }
 }
 
@@ -308,61 +280,51 @@ export struct ProfilesTab {
   build() {
     Column() {
       Row() {
-        Row() {
-          Text(tr('profiles'))
-            .fontSize(ThemeFont.appTitle)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(ThemeColors.textPrimary)
-            .layoutWeight(1)
+        Text(tr('profiles'))
+          .fontSize(ThemeFont.appTitle)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(ThemeColors.textPrimary)
+          .layoutWeight(1)
 
-          if (this.catalog.profiles.length > 0) {
-            Row({ space: 2 }) {
-              if (this.hasSubscriptions()) {
-                Row() {
-                  ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise') })
-                }
-                .id('profiles-refresh-all-btn')
-                .focusable(true)
-                .width(ThemeSpacing.touchMinHeight)
-                .height(ThemeSpacing.touchMinHeight)
-                .justifyContent(FlexAlign.Center)
-                .enabled(!this.catalog.busy)
-                // Selection also locks actions briefly. Dim the toolbar only for subscription refreshes.
-                .opacity(this.catalog.refreshingProfileId.length > 0 ? 0.45 : 1)
-                .accessibilityText(tr('update_all_subscriptions'))
-                .bindTips(tr('update_all_subscriptions'))
-                .onClick((): void => {
-                  this.controller?.refreshAll();
-                })
-              }
-
+        if (this.catalog.profiles.length > 0) {
+          Row({ space: 2 }) {
+            if (this.hasSubscriptions()) {
               Row() {
-                ToolbarAction({ icon: $r('sys.symbol.plus'), primary: true })
+                ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise') })
               }
-              .id('profiles-add-btn')
+              .id('profiles-refresh-all-btn')
               .focusable(true)
-              .height(ThemeSpacing.touchMinHeight)
               .width(ThemeSpacing.touchMinHeight)
+              .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
               .enabled(!this.catalog.busy)
-              .accessibilityText(tr('add_profile'))
-              .bindTips(tr('add_profile'))
-              .bindMenu(this.buildAddMenu())
+              // Selection also locks actions briefly. Dim the toolbar only for subscription refreshes.
+              .opacity(this.catalog.refreshingProfileId.length > 0 ? 0.45 : 1)
+              .accessibilityText(tr('update_all_subscriptions'))
+              .bindTips(tr('update_all_subscriptions'))
+              .onClick((): void => {
+                this.controller?.refreshAll();
+              })
             }
+
+            Row() {
+              ToolbarAction({ icon: $r('sys.symbol.plus'), primary: true })
+            }
+            .id('profiles-add-btn')
+            .focusable(true)
+            .height(ThemeSpacing.touchMinHeight)
+            .width(ThemeSpacing.touchMinHeight)
+            .justifyContent(FlexAlign.Center)
+            .enabled(!this.catalog.busy)
+            .accessibilityText(tr('add_profile'))
+            .bindTips(tr('add_profile'))
+            .bindMenu(this.buildAddMenu())
           }
         }
-        .width('100%')
-        .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp), maxWidth: standardContentMaxWidth(this.widthBp) })
-        .padding({
-          left: 2,
-          right: 0,
-          top: headerTopPadding(this.widthBp),
-          bottom: headerBottomPadding(this.widthBp)
-        })
       }
       .width('100%')
-      .padding({ left: 16, right: 16 })
-      .justifyContent(FlexAlign.Center)
+      .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp) })
+      .padding(tabHeaderPadding(this.widthBp))
 
       if (this.catalog.profiles.length === 0) {
         ProfileEmptyState({
@@ -377,7 +339,7 @@ export struct ProfilesTab {
         })
       } else {
         Stack({ alignContent: Alignment.Bottom }) {
-          List({ space: ThemeSpacing.cardGap }) {
+          List({ space: pageCardGap(this.widthBp) }) {
             ForEach(this.catalog.profiles, (item: ProfileMeta, index: number): void => {
               ListItem() {
                 // Read the state array so a reused row receives replacement metadata.
@@ -405,7 +367,6 @@ export struct ProfilesTab {
           }
           .height('100%')
           .width('100%')
-          .padding({ left: 16, right: 16 })
           .contentStartOffset(4)
           .contentEndOffset(tabBottomPadding(this.widthBp) + (this.catalog.error.length > 0 ? 56 : 0))
           .scrollBar(BarState.Off)
@@ -414,7 +375,6 @@ export struct ProfilesTab {
               FeedbackLine({ errorId: 'profiles-error-banner', message: this.catalog.error })
             }
             .width('100%')
-            .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
             .padding({ left: 16, right: 16, top: 4, bottom: 4 })
             .margin({ bottom: tabBottomPadding(this.widthBp) })
             .backgroundColor(ThemeColors.alertRedBg)
@@ -422,6 +382,7 @@ export struct ProfilesTab {
           }
         }
         .width('100%')
+        .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp) })
         .layoutWeight(1)
       }
     }

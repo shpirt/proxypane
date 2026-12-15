@@ -610,6 +610,19 @@ async function main() {
     assert.equal(downloads, 4);
     assert.deepEqual(states.filter(([, id]) => id), [[true, first.id], [true, second.id]]);
     assert.deepEqual(states.at(-1), [false, '']);
+
+    // A row refresh owns the same lock as the toolbar, without selecting the row.
+    states.length = 0;
+    h.controller.refreshSingle(first.id);
+    h.controller.refreshSingle(first.id);
+    h.controller.refreshAll();
+    h.controller.runSelect(first.id);
+    await waitIdle(h.controller);
+    assert.equal(downloads, 5);
+    assert.equal(h.controller.snapshot().selectedProfileId, second.id);
+    assert.ok(states.some(([busy, id]) => busy && id === first.id));
+    assert.ok(states.every(([, id]) => !id || id === first.id));
+    assert.deepEqual(states.at(-1), [false, '']);
   }
 
   // 6. R27: saveEdit commits name and URL atomically; invalid URL does not partially rename

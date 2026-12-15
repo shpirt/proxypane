@@ -1,6 +1,6 @@
 import { tr } from '@proxypane/contract';
 import { FeedbackLine } from './FeedbackLine';
-import { tabBottomPadding, ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+import { pageSidePadding, tabBottomPadding, ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
 @Component
 export struct ProfileEmptyState {
@@ -78,7 +78,8 @@ export struct ProfileEmptyState {
       }
       .width('100%')
       .constraintSize({ minHeight: '100%' })
-      .padding({ left: 16, right: 16, top: 4, bottom: tabBottomPadding(this.widthBp) })
+      .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp),
+        top: 4, bottom: tabBottomPadding(this.widthBp) })
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Center)
     }

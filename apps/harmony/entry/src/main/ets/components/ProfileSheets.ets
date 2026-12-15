@@ -2,7 +2,8 @@ import { tr } from '@proxypane/contract';
 import { ProfileCatalog } from '../control/ProfileCatalog';
 import { ProfileMeta, UiProfileController } from '@proxypane/profile-store';
 import { ProfileSheet, ProfileSheetKind } from '../control/ProfileSheet';
-import { ThemeColors } from '../theme/ThemeTokens';
+import { ThemeColors, ThemeSpacing } from '../theme/ThemeTokens';
+import { ToolbarAction } from './ToolbarAction';
 import { AddProfileSheet } from './AddProfileSheet';
 import { EditProfileSheet } from './EditProfileSheet';
 import { ProfileInfoSheet } from './ProfileInfoSheet';
@@ -76,14 +77,83 @@ export struct ProfileSheets {
     }
   }
 
+  private submitLabel(): string {
+    if (this.forms.sheet.kind === 'add') return this.catalog.busy ? tr('adding') : tr('add_subscription');
+    return this.catalog.busy ? tr('saving') : tr('save');
+  }
+
+  @Builder
+  private closeButton() {
+    Row() {
+      ToolbarAction({ icon: $r('sys.symbol.xmark') })
+    }
+    .id('profile-form-cancel-btn')
+    .focusable(true)
+    .accessibilityText(tr('cancel'))
+    .onClick((): void => { this.forms.sheet = this.forms.sheet.close(); })
+  }
+
+  @Builder
+  private submitButton() {
+    Row() {
+      if (this.catalog.busy) {
+        LoadingProgress().width(22).height(22).color(ThemeColors.accentText)
+      } else {
+        ToolbarAction({ icon: $r('sys.symbol.checkmark'), primary: true })
+      }
+    }
+    .id(this.forms.sheet.kind === 'add' ? 'sheet-add-sub-btn' : 'edit-prof-save-btn')
+    .width(ThemeSpacing.touchMinHeight)
+    .height(ThemeSpacing.touchMinHeight)
+    .justifyContent(FlexAlign.Center)
+    .focusable(true)
+    .enabled(!this.catalog.busy)
+    .accessibilityText(this.submitLabel())
+    .bindTips(this.submitLabel())
+    .onClick((): void => {
+      if (this.forms.sheet.kind === 'add') this.submitAdd();
+      else this.submitEdit();
+    })
+  }
+
+  private isForm(): boolean {
+    return this.forms.sheet.kind === 'add' || this.forms.sheet.kind === 'edit';
+  }
+
+  // More opens Edit or Info in the same sheet. Keep one reactive title builder across transitions.
+  @Builder
+  private sheetHeader() {
+    Row({ space: 12 }) {
+      if (this.isForm()) {
+        this.closeButton()
+      }
+      Text(this.title())
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(ThemeColors.textPrimary)
+        .textAlign(this.isForm() ? TextAlign.Center : TextAlign.Start)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+      if (this.isForm()) {
+        this.submitButton()
+      } else {
+        this.closeButton()
+      }
+    }
+    .width('100%')
+    .padding({ left: this.isForm() ? 13 : 16, right: 13, top: 10, bottom: 6 })
+  }
+
   private options(): SheetOptions {
     return {
-      title: { title: this.title() },
+      title: this.sheetHeader.bind(this),
       height: SheetSize.FIT_CONTENT,
       preferType: this.preferType,
       detents: [SheetSize.FIT_CONTENT],
       dragBar: true,
-      showClose: true,
+      showClose: false,
+      keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
       backgroundColor: this.forms.sheet.kind === 'switch' ? ThemeColors.bgCard : ThemeColors.bgCanvas,
       onWillDismiss: (action: DismissSheetAction): void => {
         // A catalog update can re-evaluate bindSheet before the exit animation ends.
@@ -132,7 +202,6 @@ export struct ProfileSheets {
         this.url = value;
         this.controller?.updateAddDraft();
       },
-      onSubmitSubscription: (): void => { this.submitAdd(); },
       onError: (message: string): void => {
         if (this.forms.sheet.visible('add')) this.controller?.updateAddDraft(message);
       }
@@ -158,7 +227,6 @@ export struct ProfileSheets {
         this.editUrl = value;
         this.controller?.updateEditDraft();
       },
-      onSave: (): void => { this.submitEdit(); },
       onError: (message: string): void => {
         if (this.forms.sheet.visible('edit')) this.controller?.updateEditDraft(message);
       }
@@ -207,21 +275,30 @@ export struct ProfileSheets {
 
   @Builder
   private sheetContent() {
-    Column() {
-      if (this.forms.sheet.kind === 'more') {
-        this.moreContent()
-      } else if (this.forms.sheet.kind === 'edit') {
-        this.editContent()
-      } else if (this.forms.sheet.kind === 'info') {
-        ProfileInfoSheet({ profile: this.target(),
-          subscriptionUrl: this.controller?.subscriptionUrl(this.target()?.id ?? '') ?? '' })
-      } else if (this.forms.sheet.kind === 'add') {
-        this.addContent()
-      } else if (this.forms.sheet.kind === 'switch') {
-        this.switchContent()
+    Scroll() {
+      Column() {
+        if (this.forms.sheet.kind === 'more') {
+          this.moreContent()
+        } else if (this.forms.sheet.kind === 'edit') {
+          this.editContent()
+        } else if (this.forms.sheet.kind === 'info') {
+          ProfileInfoSheet({ profile: this.target(),
+            subscriptionUrl: this.controller?.subscriptionUrl(this.target()?.id ?? '') ?? '' })
+        } else if (this.forms.sheet.kind === 'add') {
+          this.addContent()
+        } else if (this.forms.sheet.kind === 'switch') {
+          this.switchContent()
+        }
       }
+      .width('100%')
     }
     .width('100%')
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+    .nestedScroll({
+      scrollForward: NestedScrollMode.PARENT_FIRST,
+      scrollBackward: NestedScrollMode.SELF_FIRST
+    })
   }
 
   build() {
