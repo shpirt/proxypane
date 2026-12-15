@@ -43,8 +43,8 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: 脱敏诊断报告 / 相关日志（可选）
-      description: 建议使用应用内「复制脱敏诊断报告」功能，提交前请再次检查无隐私信息
+      label: 手动脱敏后的日志片段（可选）
+      description: 内核日志未经脱敏。请勿上传诊断包，只粘贴已移除链接、节点地址、访问域名和凭据的必要片段。
       render: text
   - type: checkboxes
     id: privacy_check

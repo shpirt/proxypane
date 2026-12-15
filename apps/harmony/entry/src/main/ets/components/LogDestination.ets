@@ -93,8 +93,22 @@ export struct LogDestination {
   private buildProcessPanel() {
     HistoryPanel({
       widthBp: this.widthBp, bottomInset: this.bottomInset, connected: this.connected, session: this.session,
-      coreDescriptor: this.coreDescriptor, exporting: this.exporting, notify: this.notify, onExport: this.onExport
+      coreDescriptor: this.coreDescriptor, exporting: this.exporting, notify: this.notify,
+      onExport: (): void => { this.confirmExport(); }
     })
+  }
+
+  private confirmExport(): void {
+    this.confirmLogSharing('导出诊断包？', '导出', (): void => { this.onExport(); });
+  }
+
+  private confirmLogSharing(title: string, action: string, onConfirm: () => void): void {
+    this.getUIContext().showAlertDialog({
+      title: title,
+      message: '日志未经脱敏，可能包含敏感信息，请谨慎分享。',
+      primaryButton: { value: '取消', action: (): void => {} },
+      secondaryButton: { value: action, action: onConfirm }
+    });
   }
 
   @Builder
@@ -103,11 +117,16 @@ export struct LogDestination {
       MenuItem({ content: '复制可见日志', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_square')) })
         .id('copy-visible-logs-btn')
         .enabled(this.rows().length > 0)
-        .onClick((): void => { this.onCopy(copyLogRows(this.rows())); })
+        .onClick((): void => {
+          const text = copyLogRows(this.rows());
+          this.confirmLogSharing('复制日志？', '复制', (): void => { this.onCopy(text); });
+        })
       MenuItem({ content: '导出诊断包', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_arrow_down')) })
         .id('logs-export-btn')
         .enabled(!this.exporting)
-        .onClick((): void => { this.onExport(); })
+        .onClick((): void => {
+          this.confirmExport();
+        })
       MenuItem({ content: '清空当前显示', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash')) })
         .id('clear-logs-btn')
         .enabled(this.logView.entries.length > 0)

@@ -321,9 +321,7 @@ void AppendJsonEscaped(std::ostringstream &out, const std::string &text)
     }
 }
 
-} // namespace
-
-std::string SanitizeLogText(const char *raw)
+std::string CleanLogText(const char *raw)
 {
     if (raw == nullptr) return "";
     std::string cleaned;
@@ -340,8 +338,14 @@ std::string SanitizeLogText(const char *raw)
         cleaned.push_back((*p < 0x20 || *p == 0x7f) ? ' ' : static_cast<char>(*p));
         ++p;
     }
-    const std::string redacted = RedactSecrets(RedactUrls(cleaned));
-    return TruncateUtf8(redacted, kMaxLogBytes);
+    return cleaned;
+}
+
+} // namespace
+
+std::string SanitizeSessionError(const char *raw)
+{
+    return TruncateUtf8(RedactSecrets(RedactUrls(CleanLogText(raw))), kMaxLogBytes);
 }
 
 uint64_t LogRing::Append(int32_t level, const char *message, int64_t tsMs)
@@ -349,7 +353,7 @@ uint64_t LogRing::Append(int32_t level, const char *message, int64_t tsMs)
     Entry entry;
     entry.tsMs = tsMs < 0 ? NowMs() : tsMs;
     entry.level = LevelName(level);
-    entry.text = SanitizeLogText(message);
+    entry.text = TruncateUtf8(CleanLogText(message), kMaxLogBytes);
     std::lock_guard<std::mutex> lock(mutex_);
     entry.seq = nextSeq_++;
     if (entries_.size() >= kCapacity) {

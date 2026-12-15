@@ -64,10 +64,8 @@ const scenarios = {
     assert.deepEqual(logs1.entries.map(entry => entry.level),
       ['info', 'warn', 'debug', 'trace', 'error', 'fatal', 'panic', 'error', 'error']);
     assert(logs1.entries.slice(-2).every(entry => entry.text === 'Unsupported sing-box log level'));
-    assert(!logs1.entries[0].text.includes('secret123'));
-    assert(logs1.entries[0].text.includes('password=***'));
-    assert(!logs1.entries[1].text.includes('u:p@'));
-    assert(!logs1.entries[1].text.includes('token=abc'));
+    assert.equal(logs1.entries[0].text, 'fake-box started password=secret123');
+    assert.equal(logs1.entries[1].text, 'connect https://u:p@example.com/path?token=abc');
     const logs2 = JSON.parse(bridge.sessionLogs(logs1.nextSeq, 10));
     assert.equal(logs2.entries.length, 0);
     assert.throws(() => bridge.sessionLogs(-1, 10), refused('invalid_argument'));

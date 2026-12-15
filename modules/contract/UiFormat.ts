@@ -266,7 +266,7 @@ export function describeUserError(code: string): string {
     trimmed.startsWith('missing:') || trimmed.startsWith('unsupported:') || trimmed.startsWith('unsupported_path:')) {
     return '配置字段不兼容或含受限项';
   }
-  return '操作未能完成，请查看脱敏诊断日志';
+  return '操作未能完成，请查看运行日志';
 }
 
 export function formatRoutingModeLabel(mode: RoutingMode): string {

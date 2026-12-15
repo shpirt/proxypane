@@ -75,7 +75,7 @@ void SessionOwner::AbortStart(const char *code)
 SessionOwner::Result SessionOwner::CoreFailureLocked(const char *code, const std::string &detail)
 {
     // The same detail reaches both the snapshot and the rejected JS promise.
-    error_ = SanitizeLogText(detail.c_str());
+    error_ = SanitizeSessionError(detail.c_str());
     return {false, code, error_};
 }
 
@@ -117,7 +117,7 @@ SessionOwner::Result SessionOwner::Reload(int32_t tunFd, std::string config, std
             std::lock_guard<std::mutex> lock(mutex_);
             if (phase_ == Phase::Reloading) phase_ = Phase::Running;
         }
-        std::string sanitized = SanitizeLogText(checkError.c_str());
+        std::string sanitized = SanitizeSessionError(checkError.c_str());
         if (sanitized.size() > 256) sanitized.resize(256);
         return {false, "invalid_config", sanitized};
     }
@@ -351,7 +351,7 @@ std::string SessionOwner::Snapshot() const
         ",\"callFailures\":" + std::to_string(callFailures_) + ",\"envExits\":" + std::to_string(envExits_) +
         ",\"envExitPhase\":\"" + (envExits_ ? PhaseName(envExitPhase_) : "") +
         "\",\"envExitHeld\":" + std::to_string(envExitHeld_) + ",\"error\":\"" +
-        Escape(SanitizeLogText(error_.c_str())) + "\"}";
+        Escape(SanitizeSessionError(error_.c_str())) + "\"}";
 }
 
 namespace {
@@ -443,7 +443,7 @@ SessionOwner::Result SessionOwner::CheckConfig(const std::string &config, const 
 {
     std::string error;
     if (!PpCoreCheckConfig(config, workDir, error)) {
-        std::string sanitized = SanitizeLogText(error.c_str());
+        std::string sanitized = SanitizeSessionError(error.c_str());
         if (sanitized.size() > 256) sanitized.resize(256);
         return {false, "invalid_config", sanitized};
     }
@@ -495,7 +495,7 @@ SessionOwner::Result SessionOwner::SetLocalDns(const std::string &serversJson)
 {
     std::string error;
     if (!PpCoreSetLocalDns(serversJson, error)) {
-        std::string sanitized = SanitizeLogText(error.c_str());
+        std::string sanitized = SanitizeSessionError(error.c_str());
         if (sanitized.size() > 256) sanitized.resize(256);
         return {false, "invalid_argument", sanitized};
     }
