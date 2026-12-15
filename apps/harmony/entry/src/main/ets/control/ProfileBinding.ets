@@ -136,9 +136,10 @@ export class ProfileBinding {
         throw error as Error;
       }
       this.routing.set(ref, caps);
-      ports.session.setSelectedProfile(meta.id, caps);
+      const saved = ports.preferences.nodeSelectionsFor(meta.id);
+      ports.session.setSelectedProfile(meta.id, caps, saved[caps.globalSelectorTag] ?? '');
       ports.onOfflineRevision(ref);
-      ports.nodes.projectOfflineGroups(groups, caps, ports.preferences.nodeSelectionsFor(meta.id));
+      ports.nodes.projectOfflineGroups(groups, caps, saved);
     } else {
       this.clearProjection(meta?.id ?? '');
     }

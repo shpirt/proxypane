@@ -227,6 +227,9 @@ export class UiNodesController {
     const previousGroups = this.runtimeGroupsState === 'idle' ? this.offlineNodeGroups : this.nodeGroups;
     this.runtimeGroupsState = 'loading';
     this.emit();
+    const op = this.ports.getOperationId();
+    const ref = this.ports.getRunningProfileRef();
+    const epoch = this.ports.getEpoch();
     const collected: NodeGroup[] = [];
     const activeRouting = this.ports.getActiveRouting();
     const internalGlobalTag = activeRouting?.globalSelectorInternal ?
@@ -235,7 +238,7 @@ export class UiNodesController {
       let offset = 0;
       for (let pageIdx = 0; pageIdx < 16; pageIdx++) {
         const page = await this.ports.client.listGroups(offset, 16);
-        if (gen !== this.nodesOpGen || !this.ports.isSessionConnected()) {
+        if (gen !== this.nodesOpGen || !this.matchesSessionIdentity(op, ref, epoch)) {
           return;
         }
         page.groups.forEach((group: NodeGroup): void => {
@@ -267,11 +270,18 @@ export class UiNodesController {
     this.syncDefaultExpandedGroups(collected, previousGroups);
     this.nodeGroups = collected;
     this.runtimeGroupsState = 'loaded';
+    const routing = this.ports.getActiveRouting();
+    if (routing && !routing.globalSelectorInternal && routing.globalSelectorTag.length > 0) {
+      const selector = collected.find((group: NodeGroup) => group.id === routing.globalSelectorTag);
+      if (selector?.type === 'selector' && routing.globalCandidates.indexOf(selector.selected) >= 0) {
+        this.ports.onGlobalOutboundSelected(selector.selected, true);
+      }
+    }
     this.emit();
     this.ports.onLog(`nodes: loaded ${collected.length} group(s)`);
   }
 
-  private matchesReplayIdentity(opId: string, profileRef: string, epoch: string): boolean {
+  private matchesSessionIdentity(opId: string, profileRef: string, epoch: string): boolean {
     return this.ports.isSessionConnected() &&
       this.ports.getEpoch() === epoch &&
       this.ports.getOperationId() === opId &&
@@ -298,11 +308,11 @@ export class UiNodesController {
     let offset = 0;
     let replayed = false;
     for (let pageIdx = 0; pageIdx < 4; pageIdx++) {
-      if (!this.matchesReplayIdentity(opId, profileRef, epoch)) {
+      if (!this.matchesSessionIdentity(opId, profileRef, epoch)) {
         return;
       }
       const page = await this.ports.client.listGroups(offset, 16);
-      if (!this.matchesReplayIdentity(opId, profileRef, epoch)) {
+      if (!this.matchesSessionIdentity(opId, profileRef, epoch)) {
         return;
       }
       for (let i = 0; i < page.groups.length; i++) {
@@ -318,7 +328,7 @@ export class UiNodesController {
         if (!exists) {
           continue;
         }
-        if (!this.matchesReplayIdentity(opId, profileRef, epoch)) {
+        if (!this.matchesSessionIdentity(opId, profileRef, epoch)) {
           return;
         }
         try {
@@ -333,7 +343,7 @@ export class UiNodesController {
       }
       offset = page.nextOffset;
     }
-    if (replayed && this.matchesReplayIdentity(opId, profileRef, epoch)) {
+    if (replayed && this.matchesSessionIdentity(opId, profileRef, epoch)) {
       this.runLoadGroups();
     }
   }

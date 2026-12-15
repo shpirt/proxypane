@@ -134,6 +134,8 @@ function setupHarness(overrides = {}) {
       if (overrides.onSelectNode) {
         await overrides.onSelectNode(gId, nId);
       }
+      const group = client.groupsPages[0].groups.find(g => g.id === gId);
+      if (group) group.selected = nId;
       return makeSnapshot('session', 'Connected', session.getOperationId());
     },
     async setMode(mode) {
@@ -634,7 +636,39 @@ async function main() {
     assert.equal(h.persistedNodes.length, 0);
   }
 
-  // Entering Global must override a cached member even when choosing the static default.
+  // A real selector owns its selection, even when the attached policy has no outbound.
+  {
+    const h = setupHarness({ savedSelections: { 'prof-a': { renamed: 'hk-01' } } });
+    const group = h.client.groupsPages[0].groups[0];
+    group.id = 'renamed';
+    group.selected = 'jp-01';
+    h.session.setSelectedProfile('prof-a', makeRouting(group.id));
+    h.client.connected = true;
+    h.session.observeStatus('connected');
+    const snap = {
+      ...makeSnapshot('session', 'Connected', 'op-native'),
+      profileRef: 'prof-a:r1',
+      policy: { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' }
+    };
+    h.session.observeSnapshot(snap);
+    await new Promise(r => setImmediate(r));
+    assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+    h.session.observeSnapshot(snap);
+    assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+    await h.session.applyPolicyChange({ ...snap.policy, routingMode: 'rule' });
+    await h.session.applyPolicyChange(snap.policy);
+    assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+    assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode'), []);
+    await h.session.applyPolicyChange({ ...snap.policy, globalOutbound: 'hk-01' });
+    assert.equal(h.session.snapshot().globalOutbound, 'hk-01');
+    assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode'), [['selectNode', 'renamed', 'hk-01']]);
+    await h.nodesCtrl.selectNode('renamed', 'jp-01');
+    assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+    h.session.observeSnapshot(snap);
+    assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+  }
+
+  // Only the app-owned selector needs its static default reasserted on mode entry.
   for (const tag of ['Proxy', '__pp_global__', '']) {
     const h = setupHarness();
     h.session.setSelectedProfile('prof-a', makeRouting(tag, tag === '__pp_global__'));
@@ -642,7 +676,7 @@ async function main() {
     const before = h.calls.length;
     await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
     const actions = h.calls.slice(before).filter(c => ['selectNode', 'setMode'].includes(c[0]));
-    assert.deepEqual(actions, tag ? [['selectNode', tag, 'hk-01'], ['setMode', 'global']] : [['setMode', 'global']]);
+    assert.deepEqual(actions, tag === '__pp_global__' ? [['selectNode', tag, 'hk-01'], ['setMode', 'global']] : [['setMode', 'global']]);
   }
 
   // 3. Hot-switch rule -> global without VPN restart, and fallback to restart on mode_unavailable
@@ -957,7 +991,7 @@ async function main() {
     assert.equal(h.calls.filter((c) => c[0] === 'selectNode').length, callsBeforeMismatch);
   }
 
-  // In rule mode the real selector still follows its own saved choice.
+  // Attaching in rule mode must not undo a live selection with a stale preference.
   {
     const h = setupHarness({ savedSelections: { 'prof-a': { Proxy: 'jp-01' } } });
     h.session.setSelectedProfile('prof-a', makeRouting());
@@ -970,7 +1004,18 @@ async function main() {
       policy: { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' }
     });
     await new Promise((r) => setImmediate(r));
-    assert.deepEqual(h.calls.filter((c) => c[0] === 'selectNode'), [['selectNode', 'Proxy', 'jp-01']]);
+    assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode'), []);
+    assert.equal(h.session.snapshot().globalOutbound, 'hk-01');
+  }
+
+  // Offline mode changes must not turn a static default into a forced selection.
+  for (const saved of ['', 'jp-01', 'invalid']) {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting(), saved);
+    await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
+    assert.equal(h.session.snapshot().globalOutbound, saved === 'jp-01' ? saved : 'hk-01');
+    await h.session.connectVpn();
+    assert.equal(h.calls.find(c => c[0] === 'start')[3].globalOutbound, saved === 'jp-01' ? saved : '');
   }
 
   // 11. R07/R15: isProfileOperationBusy blocks canStartUi/connectVpn, and cancelProbe aborts in-flight probeGroup.
