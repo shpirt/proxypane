@@ -301,10 +301,7 @@ struct Index {
       busy: this.session.busy(),
       onPick: (tag: string): void => {
         this.showGlobalExitSheet = false;
-        if (this.session.routingMode === 'global' && this.session.globalOutbound === tag) return;
-        this.runtime.sessionCtrl?.applyPolicyChange(
-          this.runtime.buildPolicyWithOverrides('global', this.session.dnsStrategy, tag)
-        ).catch(() => { this.showToast(tr('could_not_apply_routing_policy')); });
+        this.runtime.sessionCtrl?.selectGlobalOutbound(tag).catch(() => { this.showToast(tr('could_not_apply_routing_policy')); });
       }
     })
   }
@@ -504,9 +501,7 @@ struct Index {
               versionName: this.runtime.self?.versionName ?? '',
               connectionsSummary: this.connectionsSettingsSummary(),
               onDnsChange: (strategy: DnsStrategy): void => {
-                this.runtime.sessionCtrl?.applyPolicyChange(
-                  this.runtime.buildPolicyWithOverrides(this.session.routingMode, strategy, this.session.globalOutbound)
-                ).catch(() => { this.showToast(tr('could_not_apply_dns_policy')); });
+                this.runtime.sessionCtrl?.changeDnsStrategy(strategy).catch(() => { this.showToast(tr('could_not_apply_dns_policy')); });
               },
               notify: (message: string): void => { this.showToast(message); },
               onOpenAppProxy: (): void => { this.openSubPage('app_proxy'); },

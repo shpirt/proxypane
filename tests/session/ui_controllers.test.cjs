@@ -1065,6 +1065,26 @@ async function main() {
     assert.equal(h.session.snapshot().globalOutbound, 'hk-01');
   }
 
+  // Previewing an offline default does not commit it. Explicitly picking it does.
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
+    const preview = h.session.snapshot().globalOutbound;
+    assert.equal(preview, 'hk-01');
+    await h.session.changeDnsStrategy('prefer_ipv4');
+    assert.equal(h.session.currentPolicy().globalOutbound, '');
+    assert.deepEqual(h.persistedNodes, []);
+    await h.session.selectGlobalOutbound(preview);
+    assert.equal(h.session.currentPolicy().globalOutbound, preview);
+    assert.equal(h.session.currentPolicy().dnsStrategy, 'prefer_ipv4');
+    await h.session.selectGlobalOutbound(preview);
+    assert.deepEqual(h.persistedNodes, [{ pId: 'prof-a', gId: 'Proxy', nId: preview }]);
+    await h.session.connectVpn();
+    assert.equal(h.calls.find(c => c[0] === 'start')[3].globalOutbound, preview);
+    h.session.dispose();
+  }
+
   // Offline mode changes must not turn a static default into a forced selection.
   for (const saved of ['', 'jp-01', 'invalid']) {
     const h = setupHarness();

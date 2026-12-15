@@ -1473,6 +1473,21 @@ export class UiSessionCoordinator {
     return false;
   }
 
+  async selectGlobalOutbound(tag: string): Promise<void> {
+    // Compare the committed choice, not the default preview shown while offline.
+    if (this.routingMode === 'global' && this.globalOutbound === tag) return;
+    const policy = this.currentPolicy();
+    policy.routingMode = 'global';
+    policy.globalOutbound = tag;
+    await this.applyPolicyChange(policy);
+  }
+
+  async changeDnsStrategy(strategy: DnsStrategy): Promise<void> {
+    const policy = this.currentPolicy();
+    policy.dnsStrategy = strategy;
+    await this.applyPolicyChange(policy);
+  }
+
   async applyPolicyChange(nextPolicy: SessionPolicy): Promise<void> {
     if (this.disposed || this.connectBusy || this.stopBusy || this.switchingPolicy ||
       this.policyOpInFlight || this.profileReloadInFlight) {
