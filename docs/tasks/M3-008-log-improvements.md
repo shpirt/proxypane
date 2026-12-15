@@ -24,9 +24,12 @@
 | 主机回归 | `PP_CI_STRICT=1 python3 scripts/ci.py` | PASS | 10/10，覆盖日志环、会话错误、摘要与进程记录隔离、ZIP 写入及取消清理 |
 | 初次构建 | 下列命令使用默认 Go 缓存 | FAIL | SBOM 缺少 tfo-go/v2 v2.4.2 |
 | 未签名构建 | `python3 apps/harmony/build.py --core sing-box --core-artifacts "$ART" --module-cache "$GOMODCACHE"` | PASS | 按固定内核依赖补齐隔离缓存，包内内核匹配，SPDX 共 76 包 |
+| 短文案与手机安装 | 隔离副本使用本地调试包名与签名，以上构建命令追加 `--dev-incremental`，执行 `devecocli run --device <PHONE> --skip-build --module entry` | PASS | 核对签名包字节码含两个新标题及共用提示，覆盖安装并启动 0.1.4 调试版，确认进程运行 |
+| 进程日志导航 | 同上构建，手机和平板使用 `hdc -t <DEVICE> install -r <HAP>` 和 `aa start` | PASS | 历史时钟图标、手机单标题与导航栏操作，调试版覆盖安装后确认进程运行。HAP SHA-256 为 `f76c2984752bd28dcc2fcd71765352277d583cc75e0545ba9d58d038045f8afb` |
 | 界面与设备 | 按验收项检查短文案、复制和导出 | NOT RUN | 尚未实测新版导航与弹窗 |
 | 独立复核 | 固定变更后复核公共接口 | NOT RUN | 仅完成实现自查 |
 
+短文案版手机调试 HAP 的 SHA-256 为 `4577bfad3c95b77f6b3fd3feb6a9971a3c115fd6a2e276435a845e901c191def`。此前未签名构建的 SHA-256 为 HAP `f02b5c94226005f1b45a5b766034a6c7dd45fc6089f24e78f9c8b60290bb1a09`，SPDX `1b1dcad01447d5a9fa87c364427b0c208106e2da7b7a160b2b12a546b0607f6c`。
 
 ## 验证边界与下一步
 

@@ -10,7 +10,7 @@ interface ExportFeedback {
   notify: (message: string) => void;
 }
 
-// Both export buttons share the same owner. Opening the system picker can background
+// Opening the system picker can background
 // the ability, so only destruction of the entry page detaches its callbacks.
 export class DiagnosticExporter {
   private busy: boolean = false;

@@ -13,10 +13,9 @@ struct HistoryPanel {
   @Require @Prop bottomInset: number;
   @Require @Prop connected: boolean;
   @Require @Prop coreDescriptor: CoreDescriptor;
-  @Require @Prop exporting: boolean;
+  onBack?: () => void;
   session: LogSession | undefined = undefined;
   notify: (message: string) => void = (): void => {};
-  onExport: () => void = (): void => {};
   @State private history: HistoryView = { groups: [], failed: false, liveKey: '' };
   private detach?: () => void;
 
@@ -40,14 +39,13 @@ struct HistoryPanel {
     ProcessLogPanel({
       widthBp: this.widthBp,
       bottomInset: this.bottomInset,
+      onBack: this.onBack,
       groups: this.history.groups,
       liveKey: this.connected ? this.history.liveKey : '',
       readFailed: this.history.failed,
       coreDescriptor: this.coreDescriptor,
       onRefresh: (): void => { this.session?.refreshHistory(); },
-      onClear: (): void => { this.clear(); },
-      exporting: this.exporting,
-      onExport: this.onExport
+      onClear: (): void => { this.clear(); }
     })
   }
 }
@@ -93,13 +91,9 @@ export struct LogDestination {
   private buildProcessPanel() {
     HistoryPanel({
       widthBp: this.widthBp, bottomInset: this.bottomInset, connected: this.connected, session: this.session,
-      coreDescriptor: this.coreDescriptor, exporting: this.exporting, notify: this.notify,
-      onExport: (): void => { this.confirmExport(); }
+      coreDescriptor: this.coreDescriptor, notify: this.notify,
+      onBack: this.page === 'process_logs' ? this.onBack : undefined
     })
-  }
-
-  private confirmExport(): void {
-    this.confirmLogSharing('导出诊断包？', '导出', (): void => { this.onExport(); });
   }
 
   private confirmLogSharing(title: string, action: string, onConfirm: () => void): void {
@@ -125,7 +119,7 @@ export struct LogDestination {
         .id('logs-export-btn')
         .enabled(!this.exporting)
         .onClick((): void => {
-          this.confirmExport();
+          this.confirmLogSharing('导出诊断包？', '导出', (): void => { this.onExport(); });
         })
       MenuItem({ content: '清空当前显示', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash')) })
         .id('clear-logs-btn')
@@ -143,7 +137,7 @@ export struct LogDestination {
     Row({ space: isMediumOrLarger(this.widthBp) ? 8 : 3 }) {
       Row() {
         ToolbarAction({
-          icon: $r('sys.symbol.diagnostic_analytics'),
+          icon: $r('sys.symbol.arrow_counterclockwise_clock'),
           iconSize: isMediumOrLarger(this.widthBp) ? 18 : 20,
           label: isMediumOrLarger(this.widthBp) ? '进程日志' : '',
           selected: this.processPanelSelected()
@@ -230,9 +224,6 @@ export struct LogDestination {
       .padding(isMediumOrLarger(this.widthBp) ? { left: 16, right: 16 } : 0)
     } else {
       Column() {
-        UtilityHeader({ page: this.page, widthBp: this.widthBp, onBack: this.onBack }) {
-          Blank()
-        }
         Column() {
           this.buildProcessPanel()
         }

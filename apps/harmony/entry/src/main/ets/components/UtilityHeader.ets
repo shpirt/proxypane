@@ -18,14 +18,14 @@ export struct UtilityHeader {
       .focusable(true)
       .accessibilityText('返回')
       .onClick((): void => { this.onBack(); })
-      Text(this.page === 'connections' ? '连接' : (this.page === 'logs' ? '运行日志' : '诊断'))
+      Text(this.page === 'connections' ? '连接' : (this.page === 'logs' ? '运行日志' : '进程日志'))
         .fontSize(isMediumOrLarger(this.widthBp) ? 23 : 19)
         .fontWeight(FontWeight.Bold)
         .fontColor(ThemeColors.textPrimary)
         .maxLines(1)
         .minFontSize(15)
         .layoutWeight(1)
-      if (!isMediumOrLarger(this.widthBp) && this.page !== 'process_logs') {
+      if (!isMediumOrLarger(this.widthBp) || this.page === 'process_logs') {
         this.actions()
       }
     }

@@ -1,3 +1,5 @@
+import { ToolbarAction } from './ToolbarAction';
+import { UtilityHeader } from './UtilityHeader';
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import {
   CoreCapabilityEntry, CoreDescriptor, formatClockTime, ProcessEvent, ProcessGroup, processMessage,
@@ -50,14 +52,13 @@ export struct ProcessLogPanel {
   @Prop liveKey: string = '';
   @Prop readFailed: boolean = false;
   @Prop coreDescriptor: CoreDescriptor = unavailableCoreDescriptor('not_ready');
-  @Prop exporting: boolean = false;
   @State private showTechnicalInfo: boolean = false;
   @State private showHistory: boolean = false;
   @State private expanded: string[] = [];
   @State private refreshAngle: number = 0;
+  onBack?: () => void;
   onRefresh: () => void = (): void => {};
   onClear: () => void = (): void => {};
-  onExport: () => void = (): void => {};
 
   aboutToAppear(): void {
     if (this.groups.length > 0 && this.groups[0].key) {
@@ -230,7 +231,32 @@ export struct ProcessLogPanel {
   }
 
   @Builder
-  private header() {
+  private pageActions() {
+    Row({ space: 3 }) {
+      Row() {
+        ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise'), angle: this.refreshAngle })
+      }
+      .id('refresh-lifecycle-logs-btn')
+      .focusable(true)
+      .accessibilityText('刷新进程日志')
+      .onClick((): void => { this.refresh(); })
+      Row() {
+        ToolbarAction({ icon: $r('sys.symbol.dot_grid_1x2') })
+      }
+      .id('process-more-btn')
+      .focusable(true)
+      .accessibilityText('进程日志更多操作')
+      .bindMenu(this.processMenu())
+    }
+  }
+
+  private refresh(): void {
+    this.refreshAngle += 360;
+    this.onRefresh();
+  }
+
+  @Builder
+  private panelHeader() {
     Row() {
       Text('进程日志')
         .fontSize(ThemeFont.rowLabel)
@@ -247,24 +273,7 @@ export struct ProcessLogPanel {
       .width(44).height(44)
       .backgroundColor(Color.Transparent)
       .accessibilityText('刷新进程日志')
-      .onClick((): void => {
-        this.refreshAngle += 360;
-        this.onRefresh();
-      })
-      Button() {
-        Row({ space: 5 }) {
-          SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
-            .fontSize(17).fontColor([ThemeColors.accentText])
-          Text('导出').fontSize(ThemeFont.body).fontColor(ThemeColors.accentText)
-        }
-      }
-      .id('process-export-btn')
-      .height(ThemeSpacing.touchMinHeight)
-      .padding({ left: 8, right: 8 })
-      .backgroundColor(Color.Transparent)
-      .accessibilityText('导出诊断包，包含进程与内核日志')
-      .enabled(!this.exporting)
-      .onClick((): void => { this.onExport(); })
+      .onClick((): void => { this.refresh(); })
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
           .fontSize(18).fontColor([ThemeColors.textSecondary])
@@ -302,7 +311,13 @@ export struct ProcessLogPanel {
 
   build() {
     Column() {
-      this.header()
+      if (this.onBack) {
+        UtilityHeader({ page: 'process_logs', widthBp: this.widthBp, onBack: this.onBack }) {
+          this.pageActions()
+        }
+      } else {
+        this.panelHeader()
+      }
       Divider().color(ThemeColors.divider).strokeWidth('1px')
         .margin(isMediumOrLarger(this.widthBp) ? 0 : { left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal })
       Scroll() {
