@@ -1,4 +1,5 @@
 import { tr, StructuredLatency } from '@proxypane/contract';
+import { ProfileQuotaLabels } from './ProfileQuotaLabels';
 import { ProfileCatalog } from '../control/ProfileCatalog';
 import { HomeTraffic, SessionPresentation } from '../control/SessionPresentation';
 import { SegmentedControl } from './SegmentedControl';
@@ -24,7 +25,7 @@ import {
   ThemeRadius,
   ThemeSpacing
 } from '../theme/ThemeTokens';
-import { formatExpireDate, formatProfileSummaryLine, formatProfileSource, formatProfileUpdate, quotaExceeded, quotaPercent, quotaUsageText } from './ProfileFormat';
+import { formatProfileSummaryLine, formatProfileSource, formatProfileUpdate, quotaExceeded, quotaPercent } from './ProfileFormat';
 
 const ROUTING_MODES: RoutingMode[] = ['rule', 'global', 'direct'];
 
@@ -90,23 +91,7 @@ struct HomeProfileSection {
             .backgroundColor(ThemeColors.bgSub)
           }
 
-          Row({ space: 8 }) {
-            Text(quotaUsageText(this.profile.quota))
-              .fontSize(ThemeFont.caption)
-              .fontWeight(quotaExceeded(this.profile.quota) ? FontWeight.Medium : FontWeight.Regular)
-              .fontColor(quotaExceeded(this.profile.quota) ?
-                ThemeColors.statusError : ThemeColors.textSecondary)
-              .fontFeature("'tnum' 1")
-              .layoutWeight(1)
-
-            if (formatExpireDate(this.profile.quota.expire).length > 0) {
-              Text(tr('expiry', [String(formatExpireDate(this.profile.quota.expire))]))
-                .fontSize(ThemeFont.caption)
-                .fontColor(ThemeColors.textMuted)
-                .fontFeature("'tnum' 1")
-            }
-          }
-          .width('100%')
+          ProfileQuotaLabels({ quota: this.profile.quota })
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 0, bottom: 14 })

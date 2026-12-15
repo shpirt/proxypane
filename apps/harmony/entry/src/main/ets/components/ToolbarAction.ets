@@ -7,7 +7,6 @@ export struct ToolbarAction {
   @Prop label: string = '';
   @Prop selected: boolean = false;
   @Prop primary: boolean = false;
-  @Prop compact: boolean = false;
   @Prop iconSize: number = 18;
   @Prop angle: number = 0;
   @State private hovered: boolean = false;
@@ -35,7 +34,7 @@ export struct ToolbarAction {
         }
         if (this.label) {
           Text(this.label)
-            .fontSize(this.compact ? 13 : ThemeFont.rowValue)
+            .fontSize(ThemeFont.rowValue)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.ink())
             .maxLines(1)
@@ -43,7 +42,7 @@ export struct ToolbarAction {
       }
       .width(this.label ? undefined : 38)
       .height(this.label ? 40 : 38)
-      .padding({ left: this.label ? (this.compact ? 7 : 13) : 0, right: this.label ? (this.compact ? 7 : 13) : 0 })
+      .padding({ left: this.label ? 13 : 0, right: this.label ? 13 : 0 })
       .justifyContent(FlexAlign.Center)
       .borderRadius(ThemeRadius.pill)
       .borderWidth(1)

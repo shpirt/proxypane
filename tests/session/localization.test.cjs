@@ -68,8 +68,18 @@ for (const folder of [path.join(root, 'ets'), path.resolve(__dirname, '../../mod
     checkCall(source);
   }
 }
+const { quotaUsageText, formatExpiry } = load('ProfileFormat.js');
+const gib = 1024 ** 3;
+const quota = { upload: gib, download: gib / 2, total: 3 * gib };
+const expiration = new Date(2026, 0, 9).getTime() / 1000;
 for (const [locale, connected] of [['base', 'Connected'], ['zh_Hans', '已连接'], ['zh_Hant', '已連線']]) {
   setStringLookup(lookup(locale));
+  const used = locale === 'base' ? 'Used' : '已用';
+  assert.equal(quotaUsageText(quota), used + ' 1.50 / 3.00 GiB');
+  assert.equal(quotaUsageText({ ...quota, upload: 0 }), used + ' 512.00 MiB / 3.00 GiB');
+  assert.equal(quotaUsageText({ ...quota, total: 0 }), used + ' 1.50 GiB');
+  assert.equal(formatExpiry(expiration), locale === 'base' ? 'Expires 01/09/2026' : '2026-01-09 到期');
+  assert.equal(formatExpiry(0), '');
   const session = { phase: 'session', session: { state: 'Connected' } };
   const spec = projectVpnNotification('connected', session, 'sing-box', 'rule');
   assert.equal(spec.content.text, connected + ' · ' + tr('rules'));
