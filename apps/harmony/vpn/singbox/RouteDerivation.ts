@@ -20,8 +20,12 @@ function isPreservedRule(rule: Json, blockTags: Set<string>): boolean {
   if (typeof outbound === 'string' && blockTags.has(outbound)) {
     return true;
   }
+  // Negating the whole predicate also matches ordinary, non-DNS traffic.
+  if (rule['invert'] === true) {
+    return false;
+  }
   const protocol = rule['protocol'];
-  if (protocol === 'dns' || (Array.isArray(protocol) && protocol.indexOf('dns') >= 0)) {
+  if (protocol === 'dns' || (Array.isArray(protocol) && protocol.length === 1 && protocol[0] === 'dns')) {
     return true;
   }
   const port = rule['port'];
@@ -84,13 +88,14 @@ function scopeRuleToClashMode(rule: JsonObject, mode: string): JsonObject {
       mode: 'and',
       rules: [{ clash_mode: mode } as Json, inner as Json]
     };
-    if (inner['action'] !== undefined) {
-      outer['action'] = inner['action'];
-      delete inner['action'];
-    }
-    if (inner['outbound'] !== undefined) {
-      outer['outbound'] = inner['outbound'];
-      delete inner['outbound'];
+    // v1.14.7 evaluates only the outer action of a logical rule.
+    for (const key of ['action', 'outbound', 'override_address', 'override_port', 'network_strategy',
+      'fallback_delay', 'udp_disable_domain_unmapping', 'udp_connect', 'udp_timeout', 'tls_fragment',
+      'tls_fragment_fallback_delay', 'tls_record_fragment', 'tls_spoof', 'tls_spoof_method']) {
+      if (inner[key] !== undefined) {
+        outer[key] = inner[key];
+        delete inner[key];
+      }
     }
     return outer;
   }
@@ -176,10 +181,10 @@ export function deriveRoute(root: JsonObject, tunTag: string, notes: string[], p
       const outbounds = arrayAt(root, 'outbounds', 'outbounds');
       const firstOutbound = outbounds.length > 0 && isObject(outbounds[0]) ? outbounds[0] : undefined;
       const firstTag = firstOutbound !== undefined && typeof firstOutbound['tag'] === 'string' &&
-        firstOutbound['tag'].length > 0 ? firstOutbound['tag'] : '';
+        firstOutbound['tag'].length > 0 ? firstOutbound['tag'] : '0';
       const ruleFallback = typeof route['final'] === 'string' && route['final'].length > 0
         ? route['final']
-        : (firstTag.length > 0 ? firstTag : directTarget);
+        : firstTag;
       mapped.push({ clash_mode: 'rule', action: 'route', outbound: ruleFallback });
     }
     mapped.push({ clash_mode: 'direct', action: 'route', outbound: directTarget });

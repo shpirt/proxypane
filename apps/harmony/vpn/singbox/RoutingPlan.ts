@@ -48,9 +48,9 @@ export function findExplicitModeName(rules: Json[], target: string): string {
   return '';
 }
 
-function isPureExplicitGlobalFallbackRule(rule: JsonObject): boolean {
+function isModeFallbackRule(rule: JsonObject, target: string): boolean {
   const mode = rule['clash_mode'];
-  if (typeof mode !== 'string' || mode.toLowerCase() !== 'global') {
+  if (typeof mode !== 'string' || mode.toLowerCase() !== target) {
     return false;
   }
   if (rule['invert'] !== undefined && rule['invert'] !== false) {
@@ -213,7 +213,9 @@ export function planSingBoxRouting(root: JsonObject): RoutingPlan {
     };
   }
 
-  const directSupported = findExplicitModeName(rules, 'direct').length > 0;
+  const directRules = rules.filter((rule: Json) => isObject(rule) && isModeFallbackRule(rule, 'direct'));
+  const directSupported = directRules.length === 1 &&
+    classes.directTags.indexOf((directRules[0] as JsonObject)['outbound'] as string) >= 0;
   const directReason = directSupported ? 'ok' : 'policy_direct_unsupported';
   const totalGlobalRules = countExplicitGlobalRules(rules);
   if (totalGlobalRules === 0) {
@@ -236,7 +238,7 @@ export function planSingBoxRouting(root: JsonObject): RoutingPlan {
   const pureGlobalRules: Array<{ index: number; outbound: string }> = [];
   for (let i = 0; i < rules.length; i++) {
     const rule = rules[i];
-    if (isObject(rule) && isPureExplicitGlobalFallbackRule(rule)) {
+    if (isObject(rule) && isModeFallbackRule(rule, 'global')) {
       pureGlobalRules.push({ index: i, outbound: rule['outbound'] as string });
     }
   }

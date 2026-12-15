@@ -114,6 +114,30 @@ async function main() {
     body.endpoints = [{ type: 'wireguard', ...duplicate }];
     assert.throws(() => deriveSingBox(JSON.stringify(body)), { code: 'invalid:endpoints[0].tag' });
   }
+  const directRule = { clash_mode: 'Direct', outbound: 'direct' };
+  for (const rules of [[{ ...directRule, domain: 'local.example' }], [{ ...directRule, invert: true }],
+    [{ ...directRule, outbound: 'proxy' }], [directRule, directRule]]) {
+    const body = profile([], 'proxy', rules);
+    assert.equal(analyzeSingBoxRouting(body).directSupported, false);
+    assert.throws(() => deriveSingBox(body, policy('direct')), { code: 'unsupported:policy.direct_mode' });
+  }
+  checkCore(deriveSingBox(profile([], 'proxy', [directRule]), policy('direct')).config);
+  const anonymous = JSON.stringify({ dns: { servers: [dns.servers[0]] }, outbounds: [{ ...protocols[0], server: server.server, server_port: 443 }, direct] });
+  const fallback = deriveSingBox(anonymous).config;
+  assert.equal(JSON.parse(fallback).route.rules.find(r => r.clash_mode === 'rule').outbound, '0');
+  checkCore(fallback);
+  const scoped = deriveSingBox(profile([], 'proxy', [
+    { protocol: ['dns', 'http'], outbound: 'direct' },
+    { port: [53], invert: true, override_port: 8080, outbound: 'direct' },
+    { protocol: ['dns'], outbound: 'direct' }
+  ]), policy('global')).config;
+  const [, mixed, inverted, dnsOnly] = JSON.parse(scoped).route.rules;
+  assert.equal(mixed.clash_mode, 'rule');
+  assert.equal(inverted.override_port, 8080);
+  assert.equal(inverted.rules[1].override_port, undefined);
+  assert.equal(dnsOnly.clash_mode, undefined);
+  checkCore(scoped);
+  if (cli) await require('./route_loopback.cjs')(cli);
   console.log(cli ? 'PASS: sing-box check on ' + checked + ' derived profiles' : 'NOT RUN: optional sing-box CLI check');
   console.log('PASS: profile variants across transports, DNS, mixed groups and routing modes');
 }
