@@ -2,8 +2,8 @@ import { tr } from '@proxypane/contract';
 import { ProfileCatalog } from '../control/ProfileCatalog';
 import { ProfileMeta, UiProfileController } from '@proxypane/profile-store';
 import { ProfileSheet, ProfileSheetKind } from '../control/ProfileSheet';
-import { ThemeColors, ThemeSpacing } from '../theme/ThemeTokens';
-import { ToolbarAction } from './ToolbarAction';
+import { ThemeColors } from '../theme/ThemeTokens';
+import { SheetHeader } from './SheetHeader';
 import { AddProfileSheet } from './AddProfileSheet';
 import { EditProfileSheet } from './EditProfileSheet';
 import { ProfileInfoSheet } from './ProfileInfoSheet';
@@ -82,72 +82,31 @@ export struct ProfileSheets {
     return this.catalog.busy ? tr('saving') : tr('save');
   }
 
-  @Builder
-  private closeButton() {
-    Row() {
-      ToolbarAction({ icon: $r('sys.symbol.xmark') })
-    }
-    .id('profile-form-cancel-btn')
-    .focusable(true)
-    .accessibilityText(tr('cancel'))
-    .onClick((): void => { this.forms.sheet = this.forms.sheet.close(); })
-  }
-
-  @Builder
-  private submitButton() {
-    Row() {
-      if (this.catalog.busy) {
-        LoadingProgress().width(22).height(22).color(ThemeColors.accentText)
-      } else {
-        ToolbarAction({ icon: $r('sys.symbol.checkmark'), primary: true })
-      }
-    }
-    .id(this.forms.sheet.kind === 'add' ? 'sheet-add-sub-btn' : 'edit-prof-save-btn')
-    .width(ThemeSpacing.touchMinHeight)
-    .height(ThemeSpacing.touchMinHeight)
-    .justifyContent(FlexAlign.Center)
-    .focusable(true)
-    .enabled(!this.catalog.busy)
-    .accessibilityText(this.submitLabel())
-    .bindTips(this.submitLabel())
-    .onClick((): void => {
-      if (this.forms.sheet.kind === 'add') this.submitAdd();
-      else this.submitEdit();
-    })
-  }
-
-  private isForm(): boolean {
-    return this.forms.sheet.kind === 'add' || this.forms.sheet.kind === 'edit';
-  }
-
   // More opens Edit or Info in the same sheet. Keep one reactive title builder across transitions.
   @Builder
   private sheetHeader() {
-    Row({ space: 12 }) {
-      if (this.isForm()) {
-        this.closeButton()
-      }
-      Text(this.title())
-        .fontSize(18)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(ThemeColors.textPrimary)
-        .textAlign(this.isForm() ? TextAlign.Center : TextAlign.Start)
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .layoutWeight(1)
-      if (this.isForm()) {
-        this.submitButton()
-      } else {
-        this.closeButton()
-      }
+    // The native sheet title needs a layout node at its root.
+    Row() {
+      SheetHeader({
+        title: this.title(),
+        cancelId: 'profile-form-cancel-btn',
+        submitId: this.forms.sheet.kind === 'add' ? 'sheet-add-sub-btn' :
+          (this.forms.sheet.kind === 'edit' ? 'edit-prof-save-btn' : ''),
+        submitLabel: this.submitLabel(),
+        busy: this.catalog.busy,
+        onCancel: (): void => { this.forms.sheet = this.forms.sheet.close(); },
+        onSubmit: (): void => {
+          if (this.forms.sheet.kind === 'add') this.submitAdd();
+          else this.submitEdit();
+        }
+      })
     }
     .width('100%')
-    .padding({ left: this.isForm() ? 13 : 16, right: 13, top: 10, bottom: 6 })
   }
 
   private options(): SheetOptions {
     return {
-      title: this.sheetHeader.bind(this),
+      title: (): void => { this.sheetHeader(); },
       height: SheetSize.FIT_CONTENT,
       preferType: this.preferType,
       detents: [SheetSize.FIT_CONTENT],

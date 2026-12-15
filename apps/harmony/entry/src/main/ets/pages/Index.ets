@@ -339,13 +339,14 @@ struct Index {
     } else if (name === 'about') {
       NavDestination() {
         AboutPage({
+          onBack: (): void => { this.navPathStack.pop(); },
           widthBp: this.currentWidthBp(),
           versionName: this.runtime.self?.versionName ?? '',
           coreLabel: this.runtime.coreDescriptor.linked ?
             `${this.runtime.coreDescriptor.coreId} ${this.runtime.coreDescriptor.coreVersion}` : ''
         })
       }
-      .title(tr('about'))
+      .hideTitleBar(true)
       .backgroundColor(ThemeColors.bgCanvas)
     } else if (name === 'app_proxy') {
       NavDestination() {

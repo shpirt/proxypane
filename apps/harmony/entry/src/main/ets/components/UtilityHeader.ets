@@ -1,6 +1,6 @@
 import { tr } from '@proxypane/contract';
 import { ToolbarAction } from './ToolbarAction';
-import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeSpacing } from '../theme/ThemeTokens';
+import { isMediumOrLarger, pageSidePadding, standardContentMaxWidth, ThemeColors, ThemeSpacing } from '../theme/ThemeTokens';
 
 @Component
 export struct UtilityHeader {
@@ -9,7 +9,12 @@ export struct UtilityHeader {
   onBack: () => void = (): void => {};
   @BuilderParam actions: () => void;
 
+  private fullWidth(): boolean {
+    return this.page === 'connections' || this.page === 'about';
+  }
+
   private horizontalInset(): number {
+    if (this.fullWidth()) return pageSidePadding(this.widthBp);
     const inset = this.page === 'process_logs' || (this.page === 'logs' && !isMediumOrLarger(this.widthBp));
     return inset ? ThemeSpacing.pageHorizontal : 0;
   }
@@ -20,23 +25,23 @@ export struct UtilityHeader {
         ToolbarAction({ icon: $r('sys.symbol.chevron_left') })
       }
       .width(44).height(44).justifyContent(FlexAlign.Center)
-      .id(this.page === 'connections' ? 'conn-back-btn' : 'logs-back-btn')
+      .id(this.page === 'connections' ? 'conn-back-btn' : (this.page === 'about' ? 'about-back-btn' : 'logs-back-btn'))
       .focusable(true)
       .accessibilityText(tr('back'))
       .onClick((): void => { this.onBack(); })
-      Text(this.page === 'connections' ? tr('connection_title') : (this.page === 'logs' ? tr('logs') : tr('process_logs')))
+      Text(tr(this.page === 'connections' ? 'connection_title' : this.page))
         .fontSize(isMediumOrLarger(this.widthBp) ? 23 : 19)
         .fontWeight(FontWeight.Bold)
         .fontColor(ThemeColors.textPrimary)
         .maxLines(1)
         .minFontSize(15)
         .layoutWeight(1)
-      if (!isMediumOrLarger(this.widthBp) || this.page === 'process_logs') {
+      if (this.page !== 'about' && (this.page !== 'logs' || !isMediumOrLarger(this.widthBp))) {
         this.actions()
       }
     }
     .width('100%')
-    .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+    .constraintSize({ maxWidth: this.fullWidth() ? '100%' : standardContentMaxWidth(this.widthBp) })
     .padding({
       left: this.horizontalInset(),
       right: this.horizontalInset(),

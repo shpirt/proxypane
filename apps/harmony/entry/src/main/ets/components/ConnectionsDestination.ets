@@ -1,11 +1,12 @@
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import {
   tr, ConnectionArgs, ConnectionCounts, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter, countConnections,
-  emptyConnectionsState, UiConnectionsController, UiConnectionsState
+  emptyConnectionsState, filterAndSortConnections, UiConnectionsController, UiConnectionsState
 } from '@proxypane/contract';
 import { isMediumOrLarger, ThemeColors, ThemeMotion } from '../theme/ThemeTokens';
 import { ConnectionDetailSheet } from './ConnectionDetailSheet';
 import { ConnectionsPage } from './ConnectionsPage';
+import { SheetHeader } from './SheetHeader';
 import { ToolbarAction } from './ToolbarAction';
 import { UtilityHeader } from './UtilityHeader';
 
@@ -51,6 +52,19 @@ export struct ConnectionsDestination {
     }
   }
 
+  private detailDismissed(): void {
+    if (this.showDetail) return;
+    if (this.connected && this.featureEnabled) {
+      // Recompute the index only on dismissal. Rates, order and visibility can change under the sheet.
+      const rows = filterAndSortConnections(this.model.view.records, this.tab, this.model.query, this.model.sort);
+      const index = rows.findIndex((record: ConnectionRecord): boolean => record.id === this.detailId);
+      if (index < 0 || !focusControl.requestFocus(`conn-row-${index}`)) {
+        focusControl.requestFocus(`conn-tab-${this.tab}`);
+      }
+    }
+    this.detailId = '';
+  }
+
   private change(args: ConnectionArgs): void {
     if (this.model.view.busy || !this.currentSession() || (args.action === 'close' && !args.id)) return;
     if (args.action === 'close_all' && this.model.view.failures > 0) {
@@ -77,6 +91,18 @@ export struct ConnectionsDestination {
         }
       }
     });
+  }
+
+  @Builder
+  private detailHeader() {
+    Row() {
+      SheetHeader({
+        title: tr('connection_details'),
+        cancelId: 'conn-detail-cancel-btn',
+        onCancel: (): void => { this.showDetail = false; }
+      })
+    }
+    .width('100%')
   }
 
   @Builder
@@ -233,74 +259,63 @@ export struct ConnectionsDestination {
 
   build() {
     Column() {
-      Column() {
-        UtilityHeader({
-          widthBp: this.widthBp, page: 'connections', onBack: (): void => { this.onBack(); }
-        }) {
-          this.buildConnectionsNavMenus()
-        }
+      UtilityHeader({
+        widthBp: this.widthBp, page: 'connections', onBack: (): void => { this.onBack(); }
+      }) {
+        this.buildConnectionsNavMenus()
       }
-      .width('100%')
-      .padding({ left: 16, right: 16 })
-      Column() {
-        ConnectionsPage({
-          widthBp: this.widthBp,
-          isConnected: this.connected,
-          connectionsEnabled: this.featureEnabled,
-          connections: this.model.view.records,
-          nowMs: this.model.view.nowMs,
-          loading: this.model.view.loading,
-          refreshFailed: this.model.view.failures > 0 && (this.model.view.failures >= 2 ||
-            !this.model.view.hasSnapshot || this.model.paused),
-          hasSnapshot: this.model.view.hasSnapshot,
-          busy: this.model.view.busy,
-          tab: this.tab,
-          sortMode: this.model.sort,
-          searchOpen: this.model.searchOpen,
-          searchQuery: this.model.query,
-          onChangeTab: (tab: ConnectionStateFilter): void => {
-            this.tab = tab;
-          },
-          onSearchQueryChange: (q: string): void => {
-            this.model.query = q;
-          },
-          onClearSearch: (): void => {
-            this.model.query = '';
-            this.model.searchOpen = false;
-          },
-          onReload: (): void => {
-            this.controller?.refresh();
-          },
-          onOpenDetail: (id: string): void => {
-            this.detailId = id;
-            this.showDetail = true;
-          },
-          onCloseConnection: (id: string): void => {
-            this.change({ action: 'close', id: id });
-          },
-          onReturnHome: (): void => {
-            this.onReturnHome();
-          }
-        }) {
-          this.buildConnectionsNavMenus()
+      ConnectionsPage({
+        widthBp: this.widthBp,
+        isConnected: this.connected,
+        connectionsEnabled: this.featureEnabled,
+        connections: this.model.view.records,
+        nowMs: this.model.view.nowMs,
+        loading: this.model.view.loading,
+        refreshFailed: this.model.view.failures > 0 && (this.model.view.failures >= 2 ||
+          !this.model.view.hasSnapshot || this.model.paused),
+        hasSnapshot: this.model.view.hasSnapshot,
+        busy: this.model.view.busy,
+        tab: this.tab,
+        sortMode: this.model.sort,
+        searchOpen: this.model.searchOpen,
+        searchQuery: this.model.query,
+        onChangeTab: (tab: ConnectionStateFilter): void => {
+          this.tab = tab;
+        },
+        onSearchQueryChange: (q: string): void => {
+          this.model.query = q;
+        },
+        onClearSearch: (): void => {
+          this.model.query = '';
+          this.model.searchOpen = false;
+        },
+        onReload: (): void => {
+          this.controller?.refresh();
+        },
+        onOpenDetail: (id: string): void => {
+          this.detailId = id;
+          this.showDetail = true;
+        },
+        onCloseConnection: (id: string): void => {
+          this.change({ action: 'close', id: id });
+        },
+        onReturnHome: (): void => {
+          this.onReturnHome();
         }
-      }
-      .width('100%')
+      })
       .layoutWeight(1)
     }
     .width('100%')
     .height('100%')
     .bindSheet($$this.showDetail, this.buildConnectionDetailSheet(), {
-      title: { title: tr('connection_details') },
+      title: (): void => { this.detailHeader(); },
       height: SheetSize.FIT_CONTENT,
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
       detents: [SheetSize.FIT_CONTENT],
       dragBar: true,
-      showClose: true,
+      showClose: false,
       backgroundColor: ThemeColors.bgCanvas,
-      onDisappear: (): void => {
-        if (!this.showDetail) this.detailId = '';
-      }
+      onDisappear: (): void => { this.detailDismissed(); }
     })
   }
 }

@@ -5,19 +5,20 @@ import { SessionPresentation } from '../control/SessionPresentation';
 import { DnsStrategySheet } from './DnsStrategySheet';
 import { ThemeModeSheet } from './ThemeModeSheet';
 import { NotifySheet } from './NotifySheet';
-import { ProbeUrlSheet } from './ProbeUrlSheet';
+import { SheetHeader } from './SheetHeader';
+import { customProbeUrl, ProbeUrlSheet } from './ProbeUrlSheet';
 import { NavigationRow } from './NavigationRow';
 import {
   AppProxyView, CoreDescriptor, DEFAULT_NODE_PROBE_URL, DnsStrategy, formatAppProxySummary, formatDnsStrategyLabel,
-  isControlEnabled, NotificationPermission, SessionPreferencesStore, ThemeMode, VpnNotificationController,
+  isControlEnabled, NotificationPermission, SessionPreferencesStore, ThemeMode, validProbeUrl, VpnNotificationController,
   VpnNotificationState
 } from '@proxypane/contract';
 import {
   applyApplicationColorMode,
-  headerBottomPadding,
-  headerTopPadding,
+  pageCardGap,
+  pageSidePadding,
+  tabHeaderPadding,
   tabHeaderMinHeight,
-  standardContentMaxWidth,
   isMediumOrLarger,
   tabBottomPadding,
   ThemeColors,
@@ -90,8 +91,10 @@ export struct SettingsTab {
   onLanguage: (value: LanguagePreference) => void = (): void => {};
   @State private activeSheet: SettingsSheet = SettingsSheet.Dns;
   @State private showSheet: boolean = false;
+  @State private probeDraft: string | undefined = undefined;
+  @State private probeError: string = '';
   // showSheet resets before the exit animation and onDisappear finish.
-  private sheetActive: boolean = false;
+  private sheetOpener: string = '';
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @ObjectLink session: SessionPresentation;
   @ObjectLink settings: SettingsPresentation;
@@ -123,15 +126,66 @@ export struct SettingsTab {
     }
   }
 
-  private openSheet(kind: SettingsSheet): void {
-    if (this.sheetActive) return;
-    this.sheetActive = true;
+  private openSheet(kind: SettingsSheet, rowId: string): void {
+    if (this.sheetOpener) return;
+    this.sheetOpener = rowId;
     if (kind === SettingsSheet.Notify) {
       this.notifications?.refreshPermission().catch(() => { this.notify(tr('could_not_check_notification_permission')); });
     }
-    if (kind === SettingsSheet.Probe) this.draft.open(this.onEditingChange);
+    if (kind === SettingsSheet.Probe) {
+      this.probeDraft = customProbeUrl(this.settings.nodeProbeUrl);
+      this.probeError = '';
+      this.draft.open(this.onEditingChange);
+    }
     this.activeSheet = kind;
     this.showSheet = true;
+  }
+
+  private saveProbe(url: string): void {
+    if (!this.showSheet || this.activeSheet !== SettingsSheet.Probe) return;
+    if (!validProbeUrl(url)) {
+      this.probeError = tr('probe_url_error');
+      return;
+    }
+    this.showSheet = false;
+    this.settings.nodeProbeUrl = url;
+    this.prefs?.updateNodeProbeUrl(url).catch(() => { this.notify(tr('could_not_save_test_url')); });
+  }
+
+  @Builder
+  private sheetHeader() {
+    // The native sheet title needs a layout node at its root.
+    Row() {
+      SheetHeader({
+        title: tr(this.activeSheet),
+        cancelId: 'settings-sheet-cancel-btn',
+        submitId: this.activeSheet === SettingsSheet.Probe && this.probeDraft !== undefined ? 'probe-url-save-btn' : '',
+        submitLabel: tr('save'),
+        onCancel: (): void => { this.showSheet = false; },
+        onSubmit: (): void => { if (this.probeDraft !== undefined) this.saveProbe(this.probeDraft.trim()); }
+      })
+    }
+    .width('100%')
+  }
+
+  private sheetOptions(): SheetOptions {
+    return {
+      onDisappear: (): void => {
+        focusControl.requestFocus(this.sheetOpener);
+        this.sheetOpener = '';
+        this.probeDraft = undefined;
+        this.probeError = '';
+        this.draft.close();
+      },
+      title: (): void => { this.sheetHeader(); },
+      height: SheetSize.FIT_CONTENT,
+      preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
+      detents: [SheetSize.FIT_CONTENT],
+      dragBar: true,
+      showClose: false,
+      keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
+      backgroundColor: ThemeColors.bgCanvas
+    };
   }
 
   @Builder
@@ -149,11 +203,13 @@ export struct SettingsTab {
     } else if (this.activeSheet === SettingsSheet.Probe) {
       ProbeUrlSheet({
         currentUrl: this.settings.nodeProbeUrl,
-        onSave: (url: string): void => {
-          this.showSheet = false;
-          this.settings.nodeProbeUrl = url;
-          this.prefs?.updateNodeProbeUrl(url).catch(() => { this.notify(tr('could_not_save_test_url')); });
-        }
+        draftUrl: this.probeDraft,
+        errorText: this.probeError,
+        onEdit: (value: string): void => {
+          this.probeDraft = value;
+          this.probeError = '';
+        },
+        onSave: (url: string): void => { this.saveProbe(url); }
       })
     } else if (this.activeSheet === SettingsSheet.Language) {
       LanguageSheet({
@@ -188,7 +244,7 @@ export struct SettingsTab {
   @Builder
   private buildSectionHeader(title: string) {
     Text(title)
-      .fontSize(ThemeFont.caption)
+      .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.rowValue : ThemeFont.caption)
       .fontWeight(FontWeight.Medium)
       .fontColor(ThemeColors.textMuted)
       .padding({ left: 2, top: 4 })
@@ -205,9 +261,7 @@ export struct SettingsTab {
           rowId: 'settings-dns-row',
           label: tr('dns_settings'),
           value: formatDnsStrategyLabel(this.session.dnsStrategy),
-          onTap: (): void => {
-            this.openSheet(SettingsSheet.Dns);
-          }
+          onTap: (id: string): void => { this.openSheet(SettingsSheet.Dns, id); }
         })
         Divider()
           .strokeWidth('1px')
@@ -235,9 +289,7 @@ export struct SettingsTab {
           rowId: 'settings-probe-url-row',
           label: tr('probe_url'),
           value: shortProbeLabel(this.settings.nodeProbeUrl),
-          onTap: (): void => {
-            this.openSheet(SettingsSheet.Probe);
-          }
+          onTap: (id: string): void => { this.openSheet(SettingsSheet.Probe, id); }
         })
       }
       Divider()
@@ -268,9 +320,7 @@ export struct SettingsTab {
         rowId: 'settings-theme-row',
         label: tr('dark_mode'),
         value: formatThemeLabel(this.settings.themeMode),
-        onTap: (): void => {
-          this.openSheet(SettingsSheet.Theme);
-        }
+        onTap: (id: string): void => { this.openSheet(SettingsSheet.Theme, id); }
       })
       Divider()
         .strokeWidth('1px')
@@ -281,9 +331,7 @@ export struct SettingsTab {
         rowId: 'settings-language-row',
         label: tr('language'),
         value: languageLabel(this.preference),
-        onTap: (): void => {
-          this.openSheet(SettingsSheet.Language);
-        }
+        onTap: (id: string): void => { this.openSheet(SettingsSheet.Language, id); }
       })
       Divider()
         .strokeWidth('1px')
@@ -294,9 +342,7 @@ export struct SettingsTab {
         rowId: 'settings-notify-row',
         label: tr('notifications'),
         value: formatNotifyLabel(this.notification.permission),
-        onTap: (): void => {
-          this.openSheet(SettingsSheet.Notify);
-        }
+        onTap: (id: string): void => { this.openSheet(SettingsSheet.Notify, id); }
       })
     }
     .width('100%')
@@ -336,53 +382,41 @@ export struct SettingsTab {
   build() {
     Column() {
       Row() {
-        Row() {
-          Text(tr('settings'))
-            .fontSize(ThemeFont.appTitle)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(ThemeColors.textPrimary)
-            .layoutWeight(1)
-        }
-        .width('100%')
-        .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp), maxWidth: standardContentMaxWidth(this.widthBp) })
-        .padding({
-          left: 2,
-          right: 0,
-          top: headerTopPadding(this.widthBp),
-          bottom: headerBottomPadding(this.widthBp)
-        })
+        Text(tr('settings'))
+          .fontSize(ThemeFont.appTitle)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(ThemeColors.textPrimary)
       }
       .width('100%')
-      .padding({ left: 16, right: 16 })
-      .justifyContent(FlexAlign.Center)
+      .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp) })
+      .padding(tabHeaderPadding(this.widthBp))
 
       Scroll() {
-        Column() {
-          Column({ space: 12 }) {
-            if (isMediumOrLarger(this.widthBp)) {
-              Row({ space: 20 }) {
-                Column({ space: 10 }) {
-                  this.buildNetwork()
-                }
-                .layoutWeight(1)
-                Column({ space: 10 }) {
-                  this.buildPreferences()
-                }
-                .layoutWeight(1)
+        Column({ space: ThemeSpacing.cardGap }) {
+          if (isMediumOrLarger(this.widthBp)) {
+            Row({ space: pageCardGap(this.widthBp) }) {
+              Column({ space: 10 }) {
+                this.buildNetwork()
               }
-              .width('100%')
-              .alignItems(VerticalAlign.Top)
-            } else {
-              this.buildNetwork()
-              this.buildPreferences()
+              .layoutWeight(1)
+              Column({ space: 10 }) {
+                this.buildPreferences()
+              }
+              .layoutWeight(1)
             }
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
+          } else {
+            this.buildNetwork()
+            this.buildPreferences()
           }
-          .width('100%')
-          .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: tabBottomPadding(this.widthBp) })
-        .alignItems(HorizontalAlign.Center)
+        .padding({
+          left: pageSidePadding(this.widthBp),
+          right: pageSidePadding(this.widthBp),
+          bottom: tabBottomPadding(this.widthBp)
+        })
       }
       .align(Alignment.Top)
       .layoutWeight(1)
@@ -391,18 +425,6 @@ export struct SettingsTab {
     .width('100%')
     .height('100%')
     .backgroundColor(ThemeColors.bgCanvas)
-    .bindSheet($$this.showSheet, this.sheetContent(), {
-      onDisappear: (): void => {
-        this.sheetActive = false;
-        this.draft.close();
-      },
-      title: { title: tr(this.activeSheet) },
-      height: SheetSize.FIT_CONTENT,
-      preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
-      detents: [SheetSize.FIT_CONTENT],
-      dragBar: true,
-      showClose: true,
-      backgroundColor: ThemeColors.bgCanvas
-    })
+    .bindSheet($$this.showSheet, this.sheetContent(), this.sheetOptions())
   }
 }

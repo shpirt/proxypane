@@ -73,8 +73,37 @@ async function testNavigation() {
   assert.equal(timers.size, 0);
 }
 
+async function testPausedCloseAllFailure() {
+  const { controller, reads, changes, errors, last } = harness();
+  controller.sync('A', 'paused');
+  controller.refresh();
+  reads.shift().resolve([record('first'), record('second')]);
+  await flush();
+  const closing = controller.change({ action: 'close_all' });
+  await controller.change({ action: 'close_all' });
+  assert.equal(changes.length, 1);
+  assert.equal(last().busy, true);
+  changes.shift().reject(new Error('offline'));
+  await closing;
+  assert.deepEqual(errors, [false]);
+  assert.equal(last().busy, false);
+  assert.equal(reads.length, 1);
+  reads.shift().reject(new Error('timeout'));
+  await flush();
+  assert.deepEqual(last().records, [record('first'), record('second')]);
+  assert.deepEqual(last().counts, { active: 2, closed: 0, all: 2 });
+  controller.refresh();
+  reads.shift().resolve([{ id: 'first', closedAtMs: 1 }, record('second')]);
+  await flush();
+  assert.deepEqual(last().counts, { active: 1, closed: 1, all: 2 });
+  assert.equal(last().failures, 0);
+  assert.equal(timers.size, 0);
+  controller.dispose();
+}
+
 async function main() {
   await testNavigation();
+  await testPausedCloseAllFailure();
   const { controller: c, reads, changes, errors, last, states } = harness();
   c.sync('', 'list');
   c.sync('A', 'hidden');
