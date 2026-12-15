@@ -465,6 +465,24 @@ async function main() {
     h.session.dispose();
   }
 
+  // A content refresh can leave the previous revision running until a policy reload.
+  for (const trigger of ['dns', 'apps']) {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting('old'));
+    await h.session.connectVpn();
+    await h.session.selectGlobalOutbound('jp-01');
+    h.setSelectedRef('prof-a:r2');
+    const updated = makeRouting(trigger === 'dns' ? 'old' : 'new');
+    if (trigger === 'dns') updated.globalCandidates = ['hk-01'];
+    h.session.setSelectedProfile('prof-a', updated, 'hk-01');
+    if (trigger === 'dns') await h.session.changeDnsStrategy('prefer_ipv4');
+    else await h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' });
+    const call = h.calls.filter(c => ['reload', 'start'].includes(c[0])).at(-1);
+    assert.equal(call[2], 'prof-a:r2');
+    assert.equal(call[3].globalOutbound, 'hk-01', trigger);
+    h.session.dispose();
+  }
+
   // The same profile id can have a different selector in a newer revision.
   {
     const h = setupHarness();

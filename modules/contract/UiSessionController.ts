@@ -790,7 +790,8 @@ export class UiSessionCoordinator {
     // Tags are local to a profile. Keep live choices only for the same selector.
     if (this.runningProfileId !== this.selectedProfileId ||
       this.runningProfileRouting?.globalSelectorTag !== target?.globalSelectorTag ||
-      this.runningProfileRouting?.globalSelectorInternal !== target?.globalSelectorInternal) {
+      this.runningProfileRouting?.globalSelectorInternal !== target?.globalSelectorInternal ||
+      (target !== undefined && !target.globalCandidates.includes(policy.globalOutbound))) {
       policy = {
         routingMode: policy.routingMode,
         dnsStrategy: policy.dnsStrategy,
@@ -1608,7 +1609,7 @@ export class UiSessionCoordinator {
         }
       }
       const willRestartVpn = this.hasExistingVpnSession();
-      if (willRestartVpn && this.runningProfileId !== selectedId) {
+      if (willRestartVpn && (this.runningProfileId !== selectedId || this.runningProfileRef !== selectedRef)) {
         resolvedPolicy = this.selectedProfilePolicy(resolvedPolicy);
       }
       if (willRestartVpn && !appProxyChanged && this.isSessionConnected() && this.ports.client.isConnected() &&
