@@ -1,5 +1,5 @@
 import { SymbolGlyphModifier } from '@kit.ArkUI';
-import { CoreDescriptor, LogLevel, LogRow, UiLogState, visibleLogRows } from '@proxypane/contract';
+import { tr, CoreDescriptor, LogLevel, LogRow, UiLogState, visibleLogRows } from '@proxypane/contract';
 import { copyLogRows, HistoryView, LogSession } from '../control/LogSession';
 import { isMediumOrLarger, standardContentMaxWidth, ThemeMotion, ThemeSpacing } from '../theme/ThemeTokens';
 import { LogsPage } from './LogsPage';
@@ -31,7 +31,7 @@ struct HistoryPanel {
     try {
       this.session?.clearHistory();
     } catch (_error) {
-      this.notify('清空进程记录失败');
+      this.notify(tr('could_not_clear_process_history'));
     }
   }
 
@@ -99,8 +99,8 @@ export struct LogDestination {
   private confirmLogSharing(title: string, action: string, onConfirm: () => void): void {
     this.getUIContext().showAlertDialog({
       title: title,
-      message: '日志未经脱敏，可能包含敏感信息，请谨慎分享。',
-      primaryButton: { value: '取消', action: (): void => {} },
+      message: tr('log_sharing_warning'),
+      primaryButton: { value: tr('cancel'), action: (): void => {} },
       secondaryButton: { value: action, action: onConfirm }
     });
   }
@@ -108,20 +108,20 @@ export struct LogDestination {
   @Builder
   private buildLogMenu() {
     Menu() {
-      MenuItem({ content: '复制可见日志', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_square')) })
+      MenuItem({ content: tr('copy_visible_logs'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_square')) })
         .id('copy-visible-logs-btn')
         .enabled(this.rows().length > 0)
         .onClick((): void => {
           const text = copyLogRows(this.rows());
-          this.confirmLogSharing('复制日志？', '复制', (): void => { this.onCopy(text); });
+          this.confirmLogSharing(tr('confirm_copy_logs'), tr('copy'), (): void => { this.onCopy(text); });
         })
-      MenuItem({ content: '导出诊断包', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_arrow_down')) })
+      MenuItem({ content: tr('export_diagnostics'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_arrow_down')) })
         .id('logs-export-btn')
         .enabled(!this.exporting)
         .onClick((): void => {
-          this.confirmLogSharing('导出诊断包？', '导出', (): void => { this.onExport(); });
+          this.confirmLogSharing(tr('confirm_export'), tr('export'), (): void => { this.onExport(); });
         })
-      MenuItem({ content: '清空当前显示', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash')) })
+      MenuItem({ content: tr('clear_view'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash')) })
         .id('clear-logs-btn')
         .enabled(this.logView.entries.length > 0)
         .onClick((): void => { this.session?.reader.clear(); })
@@ -139,7 +139,7 @@ export struct LogDestination {
         ToolbarAction({
           icon: $r('sys.symbol.arrow_counterclockwise_clock'),
           iconSize: isMediumOrLarger(this.widthBp) ? 18 : 20,
-          label: isMediumOrLarger(this.widthBp) ? '进程日志' : '',
+          label: isMediumOrLarger(this.widthBp) ? tr('process_logs') : '',
           selected: this.processPanelSelected()
         })
       }
@@ -147,9 +147,9 @@ export struct LogDestination {
       .height(44)
       .focusable(true)
       .accessibilitySelected(this.processPanelSelected())
-      .accessibilityText(this.processPanelSelected() ? '收起进程日志' : '查看进程日志')
-      .bindTips('进程日志')
-      .gesture(LongPressGesture({ repeat: false }).onAction((): void => { this.notify('进程日志'); }))
+      .accessibilityText(this.processPanelSelected() ? tr('hide_process_logs') : tr('view_process_logs'))
+      .bindTips(tr('process_logs'))
+      .gesture(LongPressGesture({ repeat: false }).onAction((): void => { this.notify(tr('process_logs')); }))
       .onClick((): void => {
         if (isMediumOrLarger(this.widthBp)) {
           this.processOpen = !this.processOpen;
@@ -164,7 +164,7 @@ export struct LogDestination {
       .accessibilitySelected(this.logSearchOpen)
       .focusable(true)
       .width(44).height(44).justifyContent(FlexAlign.Center)
-      .accessibilityText(this.logSearchOpen ? '关闭搜索' : '搜索日志')
+      .accessibilityText(this.logSearchOpen ? tr('close_search') : tr('search_logs'))
       .onClick((): void => {
         this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
           this.logSearchOpen = !this.logSearchOpen;
@@ -179,7 +179,7 @@ export struct LogDestination {
       .id('logs-more-btn')
       .focusable(true)
       .width(44).height(44).justifyContent(FlexAlign.Center)
-      .accessibilityText('更多操作')
+      .accessibilityText(tr('more_actions'))
       .bindMenu(this.buildLogMenu())
     }
     .height(44)

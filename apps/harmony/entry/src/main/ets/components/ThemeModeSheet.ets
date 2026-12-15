@@ -1,4 +1,4 @@
-import { ThemeMode } from '@proxypane/contract';
+import { tr, ThemeMode } from '@proxypane/contract';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
 interface ThemeOption {
@@ -7,11 +7,13 @@ interface ThemeOption {
   viewId: string;
 }
 
-const THEME_OPTIONS: ThemeOption[] = [
-  { id: 'system', label: '跟随系统', viewId: 'theme-system-btn' },
-  { id: 'light', label: '浅色', viewId: 'theme-light-btn' },
-  { id: 'dark', label: '深色', viewId: 'theme-dark-btn' }
-];
+function themeOptions(): ThemeOption[] {
+  return [
+    { id: 'system', label: tr('follow_system'), viewId: 'theme-system-btn' },
+    { id: 'light', label: tr('light'), viewId: 'theme-light-btn' },
+    { id: 'dark', label: tr('dark'), viewId: 'theme-dark-btn' }
+  ];
+}
 
 @Component
 export struct ThemeModeSheet {
@@ -21,7 +23,7 @@ export struct ThemeModeSheet {
   build() {
     Column() {
       Column() {
-        ForEach(THEME_OPTIONS, (opt: ThemeOption, index: number): void => {
+        ForEach(themeOptions(), (opt: ThemeOption, index: number): void => {
           if (index > 0) {
             Divider()
               .strokeWidth('1px')

@@ -1,6 +1,6 @@
 import { ToolbarAction } from './ToolbarAction';
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
-import { formatClockTime, formatLogLevel, formatLogMessage, LogEntry, LogLevel, LogRow } from '@proxypane/contract';
+import { tr, formatClockTime, formatLogLevel, formatLogMessage, LogEntry, LogLevel, LogRow } from '@proxypane/contract';
 import { LogListSource } from '../control/LogListSource';
 import {
   isMediumOrLarger, panelBackground, panelRadius, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion,
@@ -9,13 +9,13 @@ import {
 
 type FilterLevel = LogLevel | 'all';
 const LEVELS: FilterLevel[] = ['all', 'info', 'warn', 'error', 'debug', 'trace', 'fatal', 'panic'];
-const FILTER_OPTIONS: SegmentOption[] = LEVELS.map((level: FilterLevel, index: number): SegmentOption => {
-  return { id: 'logs-filter-' + index, label: level === 'all' ? '全部' : formatLogLevel(level) };
-});
+function filterOptions(): SegmentOption[] {
+  return LEVELS.map((level: FilterLevel, index: number): SegmentOption => {
+    return { id: 'logs-filter-' + index, label: level === 'all' ? tr('all') : formatLogLevel(level) };
+  });
+}
 const TRACK_WIDTH = 486;
 const PAGE_SIZE = 4;
-const COMMON_LEVELS = FILTER_OPTIONS.slice(0, PAGE_SIZE);
-const OTHER_LEVELS = FILTER_OPTIONS.slice(PAGE_SIZE);
 
 function levelColor(level: LogLevel): Resource {
   if (level === 'info') return ThemeColors.accentText;
@@ -80,15 +80,15 @@ export struct LogsPage {
   }
 
   private emptyText(): string {
-    if (this.failed && this.canPullLogs) return '读取日志失败';
+    if (this.failed && this.canPullLogs) return tr('could_not_read_logs');
     if (this.hasEntries) {
-      if (this.query.trim().length > 0) return '没有匹配的日志';
-      if (this.filter === 'panic') return '暂无 Panic 日志';
-      if (this.filter !== 'all') return '暂无' + formatLogLevel(this.filter) + '日志';
+      if (this.query.trim().length > 0) return tr('no_matching_logs');
+      if (this.filter === 'panic') return tr('no_panic_logs');
+      if (this.filter !== 'all') return tr('no_logs_at_level', [String(formatLogLevel(this.filter))]);
     }
-    if (this.cleared) return '已清空当前显示';
-    if (this.serviceEnded) return '本次连接没有可显示的日志';
-    return this.canPullLogs ? '暂无内核日志' : '连接后可查看运行日志';
+    if (this.cleared) return tr('view_cleared');
+    if (this.serviceEnded) return tr('no_logs_for_this_connection');
+    return this.canPullLogs ? tr('no_kernel_logs') : tr('connect_to_view_logs');
   }
 
   @Builder
@@ -99,7 +99,7 @@ export struct LogsPage {
         .fontColor(ThemeColors.textSecondary)
         .textAlign(TextAlign.Center)
       if (this.failed && this.canPullLogs) {
-        Button('重新读取')
+        Button(tr('reload'))
           .id('logs-retry-btn')
           .height(44).fontSize(ThemeFont.rowValue)
           .fontColor(ThemeColors.accentText)
@@ -120,13 +120,13 @@ export struct LogsPage {
         Swiper(this.filterSwiper) {
           SegmentedControl({
             selected: LEVELS.indexOf(this.filter),
-            options: COMMON_LEVELS,
+            options: filterOptions().slice(0, PAGE_SIZE),
             showTrack: false,
             onSelect: (index: number): void => { this.onFilter(LEVELS[index]); }
           })
           SegmentedControl({
             selected: LEVELS.indexOf(this.filter) - PAGE_SIZE,
-            options: OTHER_LEVELS,
+            options: filterOptions().slice(PAGE_SIZE),
             showTrack: false,
             onSelect: (index: number): void => { this.onFilter(LEVELS[index + PAGE_SIZE]); }
           })
@@ -150,7 +150,7 @@ export struct LogsPage {
         .id('logs-levels-page-btn')
         .width(44).height(44)
         .focusable(true)
-        .accessibilityText(this.filterPage === 0 ? '更多日志级别' : '常用日志级别')
+        .accessibilityText(this.filterPage === 0 ? tr('more_log_levels') : tr('common_log_levels'))
         .onClick((): void => {
           this.filterSwiper.changeIndex(this.filterPage === 0 ? 1 : 0, true);
         })
@@ -159,7 +159,7 @@ export struct LogsPage {
     } else {
       SegmentedControl({
         selected: LEVELS.indexOf(this.filter),
-        options: FILTER_OPTIONS,
+        options: filterOptions(),
         onSelect: (index: number): void => { this.onFilter(LEVELS[index]); }
       })
       .width(TRACK_WIDTH)
@@ -187,7 +187,7 @@ export struct LogsPage {
     }
     .width('100%')
     if (this.searching) {
-      Search({ value: this.query, placeholder: '搜索域名、规则或错误' })
+      Search({ value: this.query, placeholder: tr('search_domains_rules_or_errors') })
         .id('logs-search-input')
         .cancelButton({ style: CancelButtonStyle.INPUT })
         .height(ThemeSpacing.touchMinHeight)
@@ -204,19 +204,19 @@ export struct LogsPage {
   @Builder
   private kernelHeader() {
     Row({ space: 8 }) {
-      Text('内核日志')
+      Text(tr('kernel_logs'))
         .fontSize(ThemeFont.rowLabel)
         .fontWeight(FontWeight.Medium)
         .fontColor(ThemeColors.textPrimary)
       if (this.canPullLogs) {
         Blank()
-        Text('自动刷新').fontSize(ThemeFont.caption).fontColor(ThemeColors.textSecondary)
+        Text(tr('auto_refresh')).fontSize(ThemeFont.caption).fontColor(ThemeColors.textSecondary)
         Toggle({ type: ToggleType.Switch, isOn: this.autoPullLogs })
           .id('auto-logs-toggle')
-          .accessibilityText('自动刷新内核日志')
+          .accessibilityText(tr('auto_refresh_kernel_logs'))
           .onChange((isOn: boolean): void => { this.onToggleAutoPull(isOn); })
       } else {
-        Text(this.serviceEnded ? '连接已结束 · 只读' : '未连接')
+        Text(this.serviceEnded ? tr('connection_ended_read_only') : tr('disconnected'))
           .fontSize(ThemeFont.caption)
           .fontColor(ThemeColors.textMuted)
       }
@@ -254,7 +254,7 @@ export struct LogsPage {
   private gap(count: number) {
     Row({ space: 10 }) {
       Divider().layoutWeight(1).color(ThemeColors.divider).strokeWidth('1px')
-      Text('中间有 ' + count + ' 条日志未能读取')
+      Text(tr('skipped_entries', [String(count)]))
         .fontSize(ThemeFont.caption)
         .fontColor(ThemeColors.textMuted)
         .textAlign(TextAlign.Center)
@@ -315,13 +315,13 @@ export struct LogsPage {
       if (this.entries.length === 0) {
         this.emptyStream()
       } else if (this.failed && this.canPullLogs) {
-        Button('读取失败，点按刷新')
+        Button(tr('read_failed_tap_to_refresh'))
           .id('logs-refresh-btn')
           .fontColor(ThemeColors.statusError).backgroundColor(ThemeColors.alertRedBg)
           .margin({ bottom: this.bottomInset + 12 })
           .onClick((): void => { this.onPullLogs(); })
       } else if (!this.following) {
-        Button('回到最新')
+        Button(tr('jump_to_latest'))
           .id('logs-latest-btn')
           .height(42).margin({ bottom: this.bottomInset + 12 })
           .backgroundColor(ThemeColors.accentFill).fontColor(ThemeColors.onAccent)

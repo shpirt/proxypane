@@ -1,6 +1,6 @@
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { curves } from '@kit.ArkUI';
-import { StructuredLatency, ThemeMode } from '@proxypane/contract';
+import { tr, StructuredLatency, ThemeMode } from '@proxypane/contract';
 
 /** HarmonyOS 7.0 (API 26) surface, semantic color, radius, spacing, and typography tokens. */
 export class ThemeColors {
@@ -184,13 +184,13 @@ export function formatLatencyText(lat: StructuredLatency | undefined): string {
     return `${lat.delayMs} ms`;
   }
   if (lat.status === 'timeout') {
-    return '超时';
+    return tr('timeout');
   }
   if (lat.status === 'unsupported') {
-    return '不支持';
+    return tr('unsupported');
   }
   if (lat.status === 'error') {
-    return '失败';
+    return tr('failed');
   }
   return '';
 }

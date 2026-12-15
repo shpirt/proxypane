@@ -1,3 +1,4 @@
+import { tr } from '@proxypane/contract';
 import { ProfileCatalog } from '../control/ProfileCatalog';
 import { ProfileMeta, UiProfileController } from '@proxypane/profile-store';
 import { ProfileSheet, ProfileSheetKind } from '../control/ProfileSheet';
@@ -64,11 +65,11 @@ export struct ProfileSheets {
 
   private title(): string {
     switch (this.forms.sheet.kind) {
-      case 'add': return '添加订阅';
-      case 'switch': return '切换配置';
-      case 'more': return this.target()?.name ?? '更多操作';
-      case 'edit': return this.target()?.source === 'subscription' ? '编辑名称与链接' : '重命名';
-      case 'info': return '配置信息';
+      case 'add': return tr('add_subscription');
+      case 'switch': return tr('switch_profile');
+      case 'more': return this.target()?.name ?? tr('more_actions');
+      case 'edit': return this.target()?.source === 'subscription' ? tr('edit_name_and_url') : tr('rename');
+      case 'info': return tr('profile_details');
       default: return '';
     }
   }

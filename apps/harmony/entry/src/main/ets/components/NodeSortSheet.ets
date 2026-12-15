@@ -1,4 +1,4 @@
-import { NodeLayoutMode, NodeSortMode } from '@proxypane/contract';
+import { tr, NodeLayoutMode, NodeSortMode } from '@proxypane/contract';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
 interface LayoutOption {
@@ -13,16 +13,20 @@ interface SortOption {
   viewId: string;
 }
 
-const LAYOUT_OPTIONS: LayoutOption[] = [
-  { id: 'grid', label: '自适应网格', viewId: 'node-layout-grid-btn' },
-  { id: 'list', label: '单列列表', viewId: 'node-layout-list-btn' }
-];
+function layoutOptions(): LayoutOption[] {
+  return [
+    { id: 'grid', label: tr('adaptive_grid'), viewId: 'node-layout-grid-btn' },
+    { id: 'list', label: tr('single_column'), viewId: 'node-layout-list-btn' }
+  ];
+}
 
-const SORT_OPTIONS: SortOption[] = [
-  { id: 'default', label: '默认顺序', viewId: 'node-sort-default-btn' },
-  { id: 'latency_asc', label: '按延迟从低到高', viewId: 'node-sort-latency-btn' },
-  { id: 'hide_timeout', label: '隐藏超时和失败节点', viewId: 'node-sort-hide-timeout-btn' }
-];
+function sortOptions(): SortOption[] {
+  return [
+    { id: 'default', label: tr('default_order'), viewId: 'node-sort-default-btn' },
+    { id: 'latency_asc', label: tr('lowest_latency_first'), viewId: 'node-sort-latency-btn' },
+    { id: 'hide_timeout', label: tr('hide_timeouts_and_failures'), viewId: 'node-sort-hide-timeout-btn' }
+  ];
+}
 
 @Component
 export struct NodeSortSheet {
@@ -34,7 +38,7 @@ export struct NodeSortSheet {
   build() {
     Column({ space: 14 }) {
       Column({ space: 6 }) {
-        Text('显示方式')
+        Text(tr('layout'))
           .fontSize(ThemeFont.caption)
           .fontWeight(FontWeight.Medium)
           .fontColor(ThemeColors.textMuted)
@@ -42,7 +46,7 @@ export struct NodeSortSheet {
           .width('100%')
 
         Column() {
-          ForEach(LAYOUT_OPTIONS, (opt: LayoutOption, index: number): void => {
+          ForEach(layoutOptions(), (opt: LayoutOption, index: number): void => {
             if (index > 0) {
               Divider()
                 .strokeWidth('1px')
@@ -78,7 +82,7 @@ export struct NodeSortSheet {
       .width('100%')
 
       Column({ space: 6 }) {
-        Text('排序与筛选')
+        Text(tr('sort_filter'))
           .fontSize(ThemeFont.caption)
           .fontWeight(FontWeight.Medium)
           .fontColor(ThemeColors.textMuted)
@@ -86,7 +90,7 @@ export struct NodeSortSheet {
           .width('100%')
 
         Column() {
-          ForEach(SORT_OPTIONS, (opt: SortOption, index: number): void => {
+          ForEach(sortOptions(), (opt: SortOption, index: number): void => {
             if (index > 0) {
               Divider()
                 .strokeWidth('1px')

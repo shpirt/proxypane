@@ -1,3 +1,4 @@
+import { tr } from '@proxypane/contract';
 import { FeedbackLine } from './FeedbackLine';
 import { SubscriptionPaste } from '../control/SubscriptionPaste';
 import { ProfileMeta } from '@proxypane/profile-store';
@@ -22,22 +23,22 @@ export struct EditProfileSheet {
 
   private urlPlaceholder(): string {
     if (this.profile?.status === 'url_unreadable') {
-      return '原链接不可读，请输入 https://...';
+      return tr('url_unreadable_enter_https');
     }
-    return '留空保留原链接';
+    return tr('leave_blank_to_keep_url');
   }
 
   build() {
     Column({ space: 14 }) {
       Column() {
         Column({ space: 8 }) {
-          Text('配置名称')
+          Text(tr('profile_name'))
             .fontSize(ThemeFont.caption)
             .fontWeight(FontWeight.Medium)
             .fontColor(ThemeColors.textMuted)
             .width('100%')
 
-          TextInput({ placeholder: '配置名称', text: this.draftName })
+          TextInput({ placeholder: tr('profile_name'), text: this.draftName })
             .id('edit-prof-name-input')
             .width('100%')
             .height(ThemeSpacing.touchMinHeight)
@@ -61,7 +62,7 @@ export struct EditProfileSheet {
             .margin({ left: 16 })
 
           Column({ space: 8 }) {
-            Text(this.profile.status === 'url_unreadable' ? '新订阅链接（必填）' : '订阅链接')
+            Text(this.profile.status === 'url_unreadable' ? tr('new_subscription_url_required') : tr('subscription_url'))
               .fontSize(ThemeFont.caption)
               .fontWeight(FontWeight.Medium)
               .fontColor(ThemeColors.textMuted)
@@ -114,10 +115,10 @@ export struct EditProfileSheet {
       .borderRadius(ThemeRadius.card)
 
       if (this.profile?.source === 'file') {
-        FeedbackLine({ errorId: 'edit-sheet-error', message: '', hint: '修改名称不会更改本地文件' })
+        FeedbackLine({ errorId: 'edit-sheet-error', message: '', hint: tr('renaming_leaves_the_local_file_unchanged') })
       }
 
-      Button(this.busy ? '正在保存…' : '保存')
+      Button(this.busy ? tr('saving') : tr('save'))
         .id('edit-prof-save-btn')
         .width('100%')
         .height(ThemeSpacing.touchMinHeight)

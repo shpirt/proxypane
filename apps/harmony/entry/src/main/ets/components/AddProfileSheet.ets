@@ -1,3 +1,4 @@
+import { tr } from '@proxypane/contract';
 import { SubscriptionPaste } from '../control/SubscriptionPaste';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
@@ -21,7 +22,7 @@ export struct AddProfileSheet {
     Column({ space: 14 }) {
       Column() {
         Column({ space: 8 }) {
-          Text('订阅链接（sing-box JSON）')
+          Text(tr('subscription_url_sing_box_json'))
             .fontSize(ThemeFont.caption)
             .fontWeight(FontWeight.Medium)
             .fontColor(ThemeColors.textMuted)
@@ -73,13 +74,13 @@ export struct AddProfileSheet {
           .margin({ left: 16 })
 
         Column({ space: 8 }) {
-          Text('名称（选填）')
+          Text(tr('name_optional'))
             .fontSize(ThemeFont.caption)
             .fontWeight(FontWeight.Medium)
             .fontColor(ThemeColors.textMuted)
             .width('100%')
 
-          TextInput({ placeholder: '留空则自动识别', text: this.subName })
+          TextInput({ placeholder: tr('leave_blank_to_detect_automatically'), text: this.subName })
             .id('sheet-sub-name-input')
             .width('100%')
             .height(ThemeSpacing.touchMinHeight)
@@ -100,7 +101,7 @@ export struct AddProfileSheet {
       .backgroundColor(ThemeColors.bgCard)
       .borderRadius(ThemeRadius.card)
 
-      Button(this.profileBusy ? '正在添加…' : '添加订阅')
+      Button(this.profileBusy ? tr('adding') : tr('add_subscription'))
         .id('sheet-add-sub-btn')
         .width('100%')
         .height(ThemeSpacing.touchMinHeight)

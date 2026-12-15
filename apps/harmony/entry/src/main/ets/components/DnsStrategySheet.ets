@@ -1,4 +1,4 @@
-import { DnsStrategy } from '@proxypane/contract';
+import { tr, DnsStrategy } from '@proxypane/contract';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
 interface DnsOption {
@@ -8,13 +8,15 @@ interface DnsOption {
   viewId: string;
 }
 
-const DNS_OPTIONS: DnsOption[] = [
-  { id: 'profile', label: '默认（跟随配置）', hint: '按当前配置文件中的规则解析域名', viewId: 'dns-profile-btn' },
-  { id: 'prefer_ipv4', label: '优先 IPv4', hint: '同时支持双栈时优先连接 IPv4 地址', viewId: 'dns-prefer4-btn' },
-  { id: 'ipv4_only', label: '仅 IPv4', hint: '只解析并使用 IPv4 地址', viewId: 'dns-ipv4-btn' },
-  { id: 'prefer_ipv6', label: '优先 IPv6', hint: '同时支持双栈时优先连接 IPv6 地址', viewId: 'dns-prefer6-btn' },
-  { id: 'ipv6_only', label: '仅 IPv6', hint: '只解析并使用 IPv6 地址', viewId: 'dns-ipv6-btn' }
-];
+function dnsOptions(): DnsOption[] {
+  return [
+    { id: 'profile', label: tr('default_use_profile'), hint: tr('dns_profile_hint'), viewId: 'dns-profile-btn' },
+    { id: 'prefer_ipv4', label: tr('prefer_ipv4'), hint: tr('ipv4_first_hint'), viewId: 'dns-prefer4-btn' },
+    { id: 'ipv4_only', label: tr('ipv4_only'), hint: tr('ipv4_only_hint'), viewId: 'dns-ipv4-btn' },
+    { id: 'prefer_ipv6', label: tr('prefer_ipv6'), hint: tr('ipv6_first_hint'), viewId: 'dns-prefer6-btn' },
+    { id: 'ipv6_only', label: tr('ipv6_only'), hint: tr('ipv6_only_hint'), viewId: 'dns-ipv6-btn' }
+  ];
+}
 
 @Component
 export struct DnsStrategySheet {
@@ -26,7 +28,7 @@ export struct DnsStrategySheet {
   build() {
     Column({ space: 12 }) {
       Column() {
-        ForEach(DNS_OPTIONS, (opt: DnsOption, index: number): void => {
+        ForEach(dnsOptions(), (opt: DnsOption, index: number): void => {
           if (index > 0) {
             Divider()
               .strokeWidth('1px')
@@ -67,7 +69,7 @@ export struct DnsStrategySheet {
       .borderRadius(ThemeRadius.card)
 
       if (this.isConnected) {
-        Text('修改 DNS 解析策略后将短暂重连以生效')
+        Text(tr('dns_reconnect_hint'))
           .fontSize(ThemeFont.caption)
           .fontColor(ThemeColors.textMuted)
           .width('100%')

@@ -1,7 +1,7 @@
 import { ListSearchField } from './ListSearchField';
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
 import {
-  ConnectionCounts,
+  tr, ConnectionCounts,
   ConnectionRecord,
   ConnectionRowPresentation,
   ConnectionSortMode,
@@ -219,9 +219,9 @@ export struct ConnectionsPage {
   private filterOptions(): SegmentOption[] {
     const counts: ConnectionCounts = countConnections(this.connections);
     return [
-      { id: 'conn-tab-active', label: '活跃 ' + counts.active },
-      { id: 'conn-tab-closed', label: '已关闭 ' + counts.closed },
-      { id: 'conn-tab-all', label: '全部 ' + counts.all }
+      { id: 'conn-tab-active', label: tr('active_prefix') + counts.active },
+      { id: 'conn-tab-closed', label: tr('closed_prefix') + counts.closed },
+      { id: 'conn-tab-all', label: tr('all_prefix') + counts.all }
     ];
   }
 
@@ -232,7 +232,7 @@ export struct ConnectionsPage {
   @Builder
   private buildSwipeDisconnect(id: string) {
     Row() {
-      Button('断开')
+      Button(tr('disconnect'))
         .id(`conn-swipe-close-${id}`)
         .width(72)
         .height('100%')
@@ -258,9 +258,9 @@ export struct ConnectionsPage {
           symbol: $r('sys.symbol.link'),
           iconColor: ThemeColors.textMuted,
           iconBg: ThemeColors.bgSub,
-          title: '暂无活跃连接',
-          desc: '连接 VPN 后可查看实时请求和出站记录',
-          btnLabel: '返回首页',
+          title: tr('no_active_connections'),
+          desc: tr('connect_to_view_connections'),
+          btnLabel: tr('go_home'),
           primaryBtn: true,
           onAction: (): void => {
             this.onReturnHome();
@@ -272,9 +272,9 @@ export struct ConnectionsPage {
           symbol: $r('sys.symbol.link'),
           iconColor: ThemeColors.textMuted,
           iconBg: ThemeColors.bgSub,
-          title: '当前内核版本暂不支持连接管理',
-          desc: '当前无法追踪和断开单条连接',
-          btnLabel: '返回首页',
+          title: tr('connections_unsupported'),
+          desc: tr('individual_connections_unsupported'),
+          btnLabel: tr('go_home'),
           primaryBtn: true,
           onAction: (): void => {
             this.onReturnHome();
@@ -303,7 +303,7 @@ export struct ConnectionsPage {
           if (this.searchOpen) {
             ListSearchField({
               idPrefix: 'conn',
-              placeholder: '搜索域名、节点或规则',
+              placeholder: tr('search_domains_nodes_or_rules'),
               query: this.searchQuery,
               onChangeQuery: (value: string): void => { this.onSearchQueryChange(value); },
               onClear: (): void => { this.onClearSearch(); }
@@ -326,7 +326,7 @@ export struct ConnectionsPage {
                     .height(32)
                     .color(ThemeColors.accentText)
 
-                  Text('正在同步连接列表…')
+                  Text(tr('syncing_connections'))
                     .fontSize(17)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(ThemeColors.textPrimary)
@@ -350,9 +350,9 @@ export struct ConnectionsPage {
                 symbol: $r('sys.symbol.exclamationmark_triangle'),
                 iconColor: ThemeColors.statusError,
                 iconBg: ThemeColors.alertRedBg,
-                title: '暂时无法加载连接',
-                desc: '请稍后再试',
-                btnLabel: '重试',
+                title: tr('could_not_load_connections'),
+                desc: tr('try_again_later'),
+                btnLabel: tr('retry'),
                 primaryBtn: true,
                 onAction: (): void => {
                   this.onReload();
@@ -364,10 +364,10 @@ export struct ConnectionsPage {
                 symbol: $r('sys.symbol.magnifyingglass'),
                 iconColor: ThemeColors.textMuted,
                 iconBg: ThemeColors.bgSub,
-                title: this.searchQuery.trim().length > 0 ? '没有匹配的连接' : '当前分类暂无记录',
+                title: this.searchQuery.trim().length > 0 ? tr('no_matching_connections') : tr('no_entries_in_this_category'),
                 desc: this.searchQuery.trim().length > 0 ?
-                  '可尝试其它域名、节点或清空搜索' : '新的网络请求建立后会自动出现在此列表中',
-                btnLabel: this.searchQuery.trim().length > 0 ? '清空搜索' : '',
+                  tr('connection_search_hint') : tr('new_requests_appear_here_automatically'),
+                btnLabel: this.searchQuery.trim().length > 0 ? tr('clear_search') : '',
                 primaryBtn: false,
                 onAction: (): void => {
                   this.onClearSearch();
@@ -412,16 +412,16 @@ export struct ConnectionsPage {
               SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
                 .fontSize(16)
                 .fontColor([ThemeColors.statusError])
-              Text('刷新失败，显示上次记录')
+              Text(tr('refresh_failed_showing_previous_entries'))
                 .fontSize(ThemeFont.caption)
                 .fontColor(ThemeColors.textSecondary)
                 .layoutWeight(1)
-              Button('重试', { buttonStyle: ButtonStyleMode.TEXTUAL })
+              Button(tr('retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
                 .id('conn-refresh-retry')
                 .height(ThemeSpacing.touchMinHeight)
                 .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
                 .fontColor(ThemeColors.accentText)
-                .accessibilityText('重新加载连接列表')
+                .accessibilityText(tr('reload_connections'))
                 .onClick((): void => { this.onReload(); })
             }
             .id('conn-refresh-status')

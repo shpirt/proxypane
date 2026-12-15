@@ -1,4 +1,4 @@
-import { DEFAULT_NODE_PROBE_URL, validProbeUrl } from '@proxypane/contract';
+import { tr, DEFAULT_NODE_PROBE_URL, validProbeUrl } from '@proxypane/contract';
 import { FeedbackLine } from './FeedbackLine';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
@@ -8,18 +8,20 @@ interface ProbePreset {
   viewId: string;
 }
 
-const PROBE_PRESETS: ProbePreset[] = [
-  {
-    label: '默认测速地址 (gstatic)',
-    url: DEFAULT_NODE_PROBE_URL,
-    viewId: 'probe-preset-gstatic-btn'
-  },
-  {
-    label: 'Cloudflare',
-    url: 'https://cp.cloudflare.com/generate_204',
-    viewId: 'probe-preset-cf-btn'
-  }
-];
+function probePresets(): ProbePreset[] {
+  return [
+    {
+      label: tr('default_test_url_gstatic'),
+      url: DEFAULT_NODE_PROBE_URL,
+      viewId: 'probe-preset-gstatic-btn'
+    },
+    {
+      label: 'Cloudflare',
+      url: 'https://cp.cloudflare.com/generate_204',
+      viewId: 'probe-preset-cf-btn'
+    }
+  ];
+}
 
 @Component
 export struct ProbeUrlSheet {
@@ -33,7 +35,7 @@ export struct ProbeUrlSheet {
     if (this.currentUrl.length === 0) {
       return false;
     }
-    return !PROBE_PRESETS.some((p: ProbePreset): boolean => p.url === this.currentUrl);
+    return !probePresets().some((p: ProbePreset): boolean => p.url === this.currentUrl);
   }
 
   aboutToAppear(): void {
@@ -44,7 +46,7 @@ export struct ProbeUrlSheet {
   build() {
     Column({ space: 14 }) {
       Column() {
-        ForEach(PROBE_PRESETS, (preset: ProbePreset, index: number): void => {
+        ForEach(probePresets(), (preset: ProbePreset, index: number): void => {
           if (index > 0) {
             Divider()
               .strokeWidth('1px')
@@ -89,12 +91,12 @@ export struct ProbeUrlSheet {
 
         Row({ space: 10 }) {
           Column({ space: 2 }) {
-            Text('自定义')
+            Text(tr('custom'))
               .fontSize(ThemeFont.rowLabel)
               .fontWeight(this.customExpanded || this.isCustomCurrent() ?
                 FontWeight.Medium : FontWeight.Regular)
               .fontColor(ThemeColors.textPrimary)
-            Text(this.isCustomCurrent() ? this.currentUrl : '输入自定义 HTTPS 测速地址')
+            Text(this.isCustomCurrent() ? this.currentUrl : tr('custom_https_test_url'))
               .fontSize(ThemeFont.caption)
               .fontColor(ThemeColors.textMuted)
               .maxLines(1)
@@ -137,9 +139,9 @@ export struct ProbeUrlSheet {
               this.errorText = '';
             })
 
-          FeedbackLine({ errorId: 'probe-sheet-error', message: this.errorText, hint: '使用不含账号和密码的 HTTPS 地址' })
+          FeedbackLine({ errorId: 'probe-sheet-error', message: this.errorText, hint: tr('probe_url_hint') })
 
-          Button('保存')
+          Button(tr('save'))
             .id('probe-url-save-btn')
             .width('100%')
             .height(ThemeSpacing.touchMinHeight)
@@ -151,7 +153,7 @@ export struct ProbeUrlSheet {
             .onClick((): void => {
               const url = this.draftUrl.trim();
               if (!validProbeUrl(url)) {
-                this.errorText = '请输入有效的 https:// 测速地址（不含凭据）';
+                this.errorText = tr('probe_url_error');
                 return;
               }
               this.onSave(url);

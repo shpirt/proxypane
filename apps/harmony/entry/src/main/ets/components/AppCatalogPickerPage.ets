@@ -1,5 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
-import { MAX_APP_BUNDLES } from '@proxypane/contract';
+import { tr, MAX_APP_BUNDLES } from '@proxypane/contract';
 import {
   isMediumOrLarger, panelBackground, panelPadding, panelRadius, standardContentMaxWidth, ThemeColors, ThemeFont,
   ThemeMotion, ThemeRadius, ThemeSpacing
@@ -11,13 +11,13 @@ const CATEGORY_HEIGHT = 32;
 
 function categoryLabel(category: string): string {
   switch (category) {
-    case 'social': return '社交';
-    case 'finance': return '支付银行';
-    case 'media': return '影音';
-    case 'travel': return '购物出行';
-    case 'office': return '办公网盘';
-    case 'tools': return '系统工具';
-    default: return '全部';
+    case 'social': return tr('social');
+    case 'finance': return tr('finance');
+    case 'media': return tr('media');
+    case 'travel': return tr('shopping_travel');
+    case 'office': return tr('office_cloud');
+    case 'tools': return tr('utilities');
+    default: return tr('all');
   }
 }
 
@@ -132,26 +132,26 @@ export struct AppCatalogPickerPage {
   private selectionSummary(): string {
     const count = this.selectedBundles.length;
     const remaining = MAX_APP_BUNDLES - count;
-    if (remaining === 0) return `已选 ${count} 项 · 已达上限`;
-    if (remaining < this.results.items.length) return `已选 ${count} 项 · 还可选 ${remaining} 项`;
-    return `已选 ${count} 项`;
+    if (remaining === 0) return tr('selected_limit', [String(count)]);
+    if (remaining < this.results.items.length) return tr('selected_remaining', [String(count), String(remaining)]);
+    return tr('selected_count', [String(count)]);
   }
 
   private selectionAction(): string {
     const items = this.results.items;
     const allSelected = items.every((item: CatalogAppItem): boolean => this.selectedBundles.includes(item.bundleName));
-    return allSelected ? `取消选择这 ${items.length} 项` : `全选这 ${items.length} 项`;
+    return allSelected ? tr('deselect_visible', [String(items.length)]) : tr('select_visible', [String(items.length)]);
   }
 
   @Builder
   private emptyResults() {
     Column({ space: 6 }) {
-      Text(this.results.otherCategoriesOnly ? `「${this.selectedCategory}」中没有匹配项` : '未找到匹配的应用')
+      Text(this.results.otherCategoriesOnly ? tr('category_no_matches', [categoryLabel(this.selectedCategory)]) : tr('no_matching_apps'))
         .fontSize(ThemeFont.rowValue)
         .fontColor(ThemeColors.textSecondary)
         .textAlign(TextAlign.Center)
       if (this.results.otherCategoriesOnly) {
-        Button('在全部分类中搜索')
+        Button(tr('search_all_categories'))
           .id('catalog-search-all-btn')
           .height(ThemeSpacing.touchMinHeight)
           .fontSize(ThemeFont.rowValue)
@@ -159,7 +159,7 @@ export struct AppCatalogPickerPage {
           .backgroundColor(Color.Transparent)
           .onClick((): void => { this.selectCategory(0); })
       } else {
-        Text('可返回上一页手动添加包名')
+        Text(tr('manual_entry_hint'))
           .fontSize(ThemeFont.body)
           .fontColor(ThemeColors.textMuted)
           .textAlign(TextAlign.Center)
@@ -176,7 +176,7 @@ export struct AppCatalogPickerPage {
           ListSearchField({
             idPrefix: 'catalog',
             placeholder: isMediumOrLarger(this.widthBp) ?
-              `搜索应用名称或包名（内置 ${HARMONY_APP_CATALOG.length} 项）` : '搜索应用名称或包名',
+              tr('search_catalog', [String(HARMONY_APP_CATALOG.length)]) : tr('search_app_bundle'),
             query: this.searchQuery,
             onChangeQuery: (value: string): void => { this.updateResults(value, this.selectedCategory); },
             onClear: (): void => { this.updateResults('', this.selectedCategory); }

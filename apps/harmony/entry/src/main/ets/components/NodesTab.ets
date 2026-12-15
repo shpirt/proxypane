@@ -3,7 +3,7 @@ import { ToolbarAction } from './ToolbarAction';
 import { filteredNodeMembers, resolveMemberLatency, sortedNodeMembers, visibleNodeIndexes } from '../control/NodeList';
 import { ProfileEmptyState } from './ProfileEmptyState';
 import {
-  CoreDescriptor, GroupMember, isControlEnabled, NodeGroup, NodeLayoutMode, NodeSortMode, SessionPreferencesStore,
+  tr, CoreDescriptor, GroupMember, isControlEnabled, NodeGroup, NodeLayoutMode, NodeSortMode, SessionPreferencesStore,
   StructuredLatency, UiNodesController, UiNodesState
 } from '@proxypane/contract';
 import {
@@ -95,7 +95,7 @@ struct NodeGridTile {
     .enabled(this.canSelect)
     .accessibilitySelected(this.selected)
     .hoverEffect(this.canSelect ? HoverEffect.Highlight : HoverEffect.None)
-    .accessibilityText(`${this.memberId} ${this.memberType} ${this.latencyText}${this.selected ? '，当前节点' : ''}`)
+    .accessibilityText(`${this.memberId} ${this.memberType} ${this.latencyText}${this.selected ? tr('current_node_suffix') : ''}`)
     .onClick((): void => {
       if (this.canSelect) {
         this.onSelect();
@@ -204,7 +204,7 @@ struct NodeGroupCard {
       this.nodeSortMode === 'hide_timeout' ? this.nodeLatencyMap : {}).length;
     const total = this.group.members.length;
     return (count === total ? `${total}` : `${count} / ${total}`) +
-      (isMediumOrLarger(this.widthBp) ? ' 个节点' : '');
+      (isMediumOrLarger(this.widthBp) ? tr('node_suffix') : '');
   }
 
   private filteredSortedMembers(): GroupMember[] {
@@ -251,8 +251,8 @@ struct NodeGroupCard {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .constraintSize({ maxWidth: isMediumOrLarger(this.widthBp) ? '55%' : '100%' })
             if (this.group.selected.length > 0 || !this.group.selectable) {
-              Text(this.group.selectable ? `已选 ${this.group.selected}` :
-                (this.group.selected.length > 0 ? `自动 · 当前 ${this.group.selected}` : '自动'))
+              Text(this.group.selectable ? tr('node_selected', [String(this.group.selected)]) :
+                (this.group.selected.length > 0 ? tr('node_auto_selection', [String(this.group.selected)]) : tr('auto')))
                 .fontSize(isMediumOrLarger(this.widthBp) ? 13.5 : 12.5)
                 .fontColor(ThemeColors.textMuted)
                 .maxLines(1)
@@ -293,7 +293,7 @@ struct NodeGroupCard {
               .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
               .enabled(this.isConnected && !this.nodesBusy)
-              .accessibilityText(`测试策略组 ${this.group.id} 延迟`)
+              .accessibilityText(tr('test_group_latency', [String(this.group.id)]))
               .onClick((): void => {
                 this.onProbeGroup(this.group);
               })
@@ -310,7 +310,7 @@ struct NodeGroupCard {
             .width(ThemeSpacing.touchMinHeight)
             .height(ThemeSpacing.touchMinHeight)
             .justifyContent(FlexAlign.Center)
-            .accessibilityText(this.expanded ? `收起 ${this.group.id}` : `展开 ${this.group.id}`)
+            .accessibilityText(this.expanded ? tr('collapse_group', [String(this.group.id)]) : tr('expand_group', [String(this.group.id)]))
             .onClick((): void => {
               this.onToggleGroup(this.group.id);
             })
@@ -326,7 +326,7 @@ struct NodeGroupCard {
               Divider()
                 .strokeWidth('1px')
                 .color(ThemeColors.divider)
-              Text('未找到匹配的节点')
+              Text(tr('no_matching_nodes'))
                 .fontSize(ThemeFont.alert)
                 .fontColor(ThemeColors.textMuted)
                 .textAlign(TextAlign.Center)
@@ -509,7 +509,7 @@ export struct NodesTab {
     Column() {
       Row() {
         Row() {
-          Text('节点')
+          Text(tr('nodes'))
             .fontSize(ThemeFont.appTitle)
             .fontWeight(FontWeight.Bold)
             .fontColor(ThemeColors.textPrimary)
@@ -526,7 +526,7 @@ export struct NodesTab {
               .width(ThemeSpacing.touchMinHeight)
               .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
-              .accessibilityText(this.searchOpen ? '关闭搜索' : '搜索节点')
+              .accessibilityText(this.searchOpen ? tr('close_search') : tr('search_nodes'))
               .onClick((): void => {
                 this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
                   this.searchOpen = !this.searchOpen;
@@ -548,7 +548,7 @@ export struct NodesTab {
               .width(ThemeSpacing.touchMinHeight)
               .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
-              .accessibilityText('排序与视图')
+              .accessibilityText(tr('sort_view'))
               .onClick((): void => {
                 this.showNodeSortSheet = true;
               })
@@ -564,7 +564,7 @@ export struct NodesTab {
               .width(ThemeSpacing.touchMinHeight)
               .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
-              .accessibilityText(this.anyGroupExpanded() ? '全部收起' : '全部展开')
+              .accessibilityText(this.anyGroupExpanded() ? tr('collapse_all') : tr('expand_all'))
               .onClick((): void => {
                 if (this.searchQuery.trim().length > 0) {
                   this.collapsedMatches = this.anyGroupExpanded() ?
@@ -594,11 +594,11 @@ export struct NodesTab {
 
       if (!isControlEnabled(this.core, 'groups')) {
         Column({ space: 6 }) {
-          Text('节点组与延迟探测不可用')
+          Text(tr('groups_and_latency_tests_unavailable'))
             .fontSize(ThemeFont.rowLabel)
             .fontWeight(FontWeight.Medium)
             .fontColor(ThemeColors.statusWarn)
-          Text(`当前内核 ABI（${this.core.bridgeAbiVersion.length > 0 ? this.core.bridgeAbiVersion : 'unavailable'}）未提供运行时策略组、选节点与探测接口。`)
+          Text(tr('groups_abi_unavailable', [String(this.core.bridgeAbiVersion.length > 0 ? this.core.bridgeAbiVersion : 'unavailable')]))
             .fontSize(ThemeFont.caption)
             .fontColor(ThemeColors.textSecondary)
         }
@@ -626,12 +626,12 @@ export struct NodesTab {
                 .height(32)
                 .color(ThemeColors.accentText)
 
-              Text('正在加载节点列表…')
+              Text(tr('loading_nodes'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(ThemeColors.textPrimary)
 
-              Text('正在从运行中的 VPN 服务同步当前策略组与节点状态')
+              Text(tr('syncing_nodes'))
                 .fontSize(ThemeFont.body)
                 .fontColor(ThemeColors.textSecondary)
                 .textAlign(TextAlign.Center)
@@ -666,19 +666,19 @@ export struct NodesTab {
               .alignItems(HorizontalAlign.Center)
               .margin({ bottom: 4 })
 
-              Text('节点列表加载失败')
+              Text(tr('could_not_load_nodes'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(ThemeColors.textPrimary)
 
-              Text('无法从运行中的 VPN 服务读取策略组，请点击下方按钮重试')
+              Text(tr('groups_read_failed'))
                 .fontSize(ThemeFont.body)
                 .fontColor(ThemeColors.textSecondary)
                 .textAlign(TextAlign.Center)
                 .lineHeight(20)
                 .margin({ bottom: 8 })
 
-              Button('重新加载')
+              Button(tr('reload_nodes'))
                 .id('nodes-reload-btn')
                 .height(ThemeSpacing.touchMinHeight)
                 .padding({ left: 24, right: 24 })
@@ -721,12 +721,12 @@ export struct NodesTab {
               .alignItems(HorizontalAlign.Center)
               .margin({ bottom: 4 })
 
-              Text('当前配置未定义策略组')
+              Text(tr('no_groups_in_this_profile'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(ThemeColors.textPrimary)
 
-              Text('该配置将直接按内置出口运行，无需手动切换节点')
+              Text(tr('profile_auto_outbound'))
                 .fontSize(ThemeFont.body)
                 .fontColor(ThemeColors.textSecondary)
                 .textAlign(TextAlign.Center)
@@ -753,7 +753,7 @@ export struct NodesTab {
                 .fontSize(17)
                 .fontColor([ThemeColors.textMuted])
 
-              TextInput({ placeholder: '搜索分组、节点或协议', text: this.searchQuery })
+              TextInput({ placeholder: tr('search_groups_nodes_or_protocols'), text: this.searchQuery })
                 .id('nodes-search-input')
                 .layoutWeight(1)
                 .height(ThemeSpacing.touchMinHeight)
@@ -797,16 +797,16 @@ export struct NodesTab {
           if (this.visibleIndexes().length === 0) {
             ListItem() {
               Column({ space: 10 }) {
-                Text('没有匹配的分组或节点')
+                Text(tr('no_matching_groups_or_nodes'))
                   .fontSize(ThemeFont.button)
                   .fontColor(ThemeColors.textMuted)
                 if (this.searchQuery.length > 0) {
-                  Button('清除搜索')
+                  Button(tr('clear_node_search'))
                     .fontColor(ThemeColors.accentText)
                     .backgroundColor(ThemeColors.bgCard)
                     .onClick((): void => { this.setQuery(''); })
                 } else {
-                  Button('调整筛选')
+                  Button(tr('adjust_filters'))
                     .fontColor(ThemeColors.accentText)
                     .backgroundColor(ThemeColors.bgCard)
                     .onClick((): void => { this.showNodeSortSheet = true; })
@@ -858,7 +858,7 @@ export struct NodesTab {
     .width('100%')
     .height('100%')
     .bindSheet($$this.showNodeSortSheet, this.buildNodeSortSheet(), {
-      title: { title: '排序与视图' },
+      title: { title: tr('sort_view') },
       height: SheetSize.FIT_CONTENT,
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
       detents: [SheetSize.FIT_CONTENT],

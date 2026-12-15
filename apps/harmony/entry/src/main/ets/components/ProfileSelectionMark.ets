@@ -1,3 +1,4 @@
+import { tr } from '@proxypane/contract';
 import { ThemeColors, ThemeRadius } from '../theme/ThemeTokens';
 
 @Component
@@ -17,6 +18,6 @@ export struct ProfileSelectionMark {
       width: this.selected ? 2 : 1.5,
       color: this.selected ? ThemeColors.accentText : ThemeColors.textMuted
     })
-    .accessibilityText(this.selected ? '已选中' : '未选中')
+    .accessibilityText(this.selected ? tr('selected') : tr('not_selected'))
   }
 }

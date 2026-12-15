@@ -1,5 +1,5 @@
 import {
-  ConnectionRecord,
+  tr, ConnectionRecord,
   formatClockTime,
   formatCompactBytes,
   formatConnectionChain,
@@ -76,7 +76,7 @@ struct DetailCopyKvRow {
     .padding({ left: 16, right: 16, top: 10, bottom: 10 })
     .alignItems(VerticalAlign.Top)
     .hoverEffect(HoverEffect.Highlight)
-    .accessibilityText(`复制${this.label}`)
+    .accessibilityText(tr('copy_item', [String(this.label)]))
     .onClick((): void => {
       this.onCopy(this.label, this.value);
     })
@@ -102,13 +102,13 @@ export struct ConnectionDetailSheet {
       if (this.connection !== undefined) {
         Column() {
           DetailKvRow({
-            label: '状态',
-            value: isConnectionActive(this.connection) ? '活跃' : '已关闭',
+            label: tr('status'),
+            value: isConnectionActive(this.connection) ? tr('active') : tr('closed'),
             valueColor: isConnectionActive(this.connection) ? ThemeColors.statusOk : ThemeColors.textMuted
           })
           Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
           DetailKvRow({
-            label: '建立时间',
+            label: tr('opened'),
             value: `${formatClockTime(this.connection.createdAtMs, true)} · ${formatConnectionDuration(this.durationMs(this.connection))}`,
             valueColor: ThemeColors.textSecondary,
             tnum: true
@@ -116,7 +116,7 @@ export struct ConnectionDetailSheet {
           if (this.connection.closedAtMs !== null) {
             Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
             DetailKvRow({
-              label: '关闭时间',
+              label: tr('closed_at'),
               value: formatClockTime(this.connection.closedAtMs, true),
               valueColor: ThemeColors.textSecondary,
               tnum: true
@@ -124,7 +124,7 @@ export struct ConnectionDetailSheet {
           }
           Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
           DetailKvRow({
-            label: '累计流量',
+            label: tr('total_data'),
             value: `↑ ${formatCompactBytes(this.connection.uploadBytes)} · ↓ ${formatCompactBytes(this.connection.downloadBytes)}`,
             valueColor: ThemeColors.textSecondary,
             tnum: true
@@ -132,7 +132,7 @@ export struct ConnectionDetailSheet {
           if (isConnectionActive(this.connection)) {
             Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
             DetailKvRow({
-              label: '实时速率',
+              label: tr('speed'),
               value: `↑ ${formatCompactBytes(this.connection.uploadRate)}/s · ↓ ${formatCompactBytes(this.connection.downloadRate)}/s`,
               valueColor: ThemeColors.textSecondary,
               tnum: true
@@ -147,7 +147,7 @@ export struct ConnectionDetailSheet {
           if (hasDistinctDomain(this.connection)) {
             DetailCopyKvRow({
               rowId: 'conn-detail-copy-domain',
-              label: '域名',
+              label: tr('domain'),
               value: this.connection.domain.trim(),
               valueColor: ThemeColors.textPrimary,
               onCopy: (label: string, value: string): void => {
@@ -158,7 +158,7 @@ export struct ConnectionDetailSheet {
           }
           DetailCopyKvRow({
             rowId: 'conn-detail-copy-dest',
-            label: '目标地址',
+            label: tr('destination'),
             value: this.connection.destination.trim().length > 0 ? this.connection.destination : '—',
             valueColor: ThemeColors.textSecondary,
             tnum: true,
@@ -168,26 +168,26 @@ export struct ConnectionDetailSheet {
           })
           Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
           DetailKvRow({
-            label: '来源地址',
+            label: tr('source_address'),
             value: this.connection.source.trim().length > 0 ? this.connection.source : '—',
             valueColor: ThemeColors.textSecondary,
             tnum: true
           })
           Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
           DetailKvRow({
-            label: '传输协议',
+            label: tr('transport'),
             value: formatTransportLabel(this.connection)
           })
           Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
           DetailKvRow({
-            label: '入站',
+            label: tr('inbound'),
             value: formatInboundLabel(this.connection)
           })
           Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
           if (this.connection.rule.trim().length > 0) {
             DetailCopyKvRow({
               rowId: 'conn-detail-copy-rule',
-              label: '命中规则',
+              label: tr('matched_rule'),
               value: this.connection.rule.trim(),
               valueColor: ThemeColors.textSecondary,
               wrapWord: true,
@@ -197,13 +197,13 @@ export struct ConnectionDetailSheet {
             })
           } else {
             DetailKvRow({
-              label: '命中规则',
+              label: tr('matched_rule'),
               value: '—'
             })
           }
           Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
           DetailKvRow({
-            label: '出站链',
+            label: tr('outbound_chain'),
             value: formatConnectionChain(this.connection.chain, this.connection.outbound),
             valueColor: ThemeColors.textSecondary,
             wrapWord: true
@@ -214,7 +214,7 @@ export struct ConnectionDetailSheet {
         .borderRadius(ThemeRadius.card)
 
         if (isConnectionActive(this.connection)) {
-          Button('断开此连接', {
+          Button(tr('close_connection'), {
             type: ButtonType.Capsule,
             role: ButtonRole.ERROR,
             buttonStyle: ButtonStyleMode.NORMAL

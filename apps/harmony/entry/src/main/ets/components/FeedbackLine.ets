@@ -1,3 +1,4 @@
+import { tr } from '@proxypane/contract';
 import { ThemeColors, ThemeFont } from '../theme/ThemeTokens';
 
 // Keep FIT_CONTENT sheets and their actions stationary during validation.
@@ -18,11 +19,11 @@ export struct FeedbackLine {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
           .height('100%')
-          .accessibilityDescription('点击查看完整信息')
+          .accessibilityDescription(tr('tap_for_details'))
           .onClick((): void => {
             this.getUIContext().showAlertDialog({
               message: this.message,
-              confirm: { value: '知道了', action: (): void => {} }
+              confirm: { value: tr('got_it'), action: (): void => {} }
             });
           })
       } else {

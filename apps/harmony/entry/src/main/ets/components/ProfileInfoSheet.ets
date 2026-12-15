@@ -1,3 +1,4 @@
+import { tr } from '@proxypane/contract';
 import { ProfileMeta } from '@proxypane/profile-store';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 import { formatAppScopeLabel, formatProfileTime, profileRefreshFailure } from './ProfileFormat';
@@ -18,9 +19,9 @@ export struct ProfileInfoSheet {
     const timeStr = formatProfileTime(p.updatedAt);
     const reason = profileRefreshFailure(p);
     if (reason.length > 0) {
-      return `上次更新失败（${reason}），已保留原配置（${timeStr}）`;
+      return tr('last_update_failed', [String(reason), String(timeStr)]);
     }
-    return p.source === 'file' ? `导入于 ${timeStr}` : `更新于 ${timeStr}`;
+    return p.source === 'file' ? tr('import_time', [String(timeStr)]) : tr('update_time', [String(timeStr)]);
   }
 
   @Builder
@@ -48,37 +49,37 @@ export struct ProfileInfoSheet {
       Column() {
         if (this.profile !== undefined) {
           Column() {
-            this.buildKvRow({ label: '名称', value: this.profile.name, valueColor: ThemeColors.textPrimary })
+            this.buildKvRow({ label: tr('name'), value: this.profile.name, valueColor: ThemeColors.textPrimary })
             Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
             this.buildKvRow({
-              label: this.profile.source === 'subscription' ? '订阅链接' : '来源',
+              label: this.profile.source === 'subscription' ? tr('subscription_url') : tr('source'),
               value: this.profile.source === 'subscription' ?
-                (this.subscriptionUrl || '订阅链接暂时无法读取') : '本地 JSON 文件',
+                (this.subscriptionUrl || tr('subscription_url_temporarily_unreadable')) : tr('local_json_file'),
               valueColor: ThemeColors.textSecondary,
               copyable: this.profile.source !== 'subscription' || this.subscriptionUrl.length > 0
             })
             Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
             this.buildKvRow({
-              label: '节点数量',
-              value: this.profile.nodeCount > 0 ? `${this.profile.nodeCount} 个` : '未知',
+              label: tr('node_count_label'),
+              value: this.profile.nodeCount > 0 ? tr('item_count', [String(this.profile.nodeCount)]) : tr('unknown'),
               valueColor: ThemeColors.textSecondary
             })
             Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
             this.buildKvRow({
-              label: '最近更新',
+              label: tr('last_update'),
               value: this.recentUpdateText(this.profile),
               valueColor: profileRefreshFailure(this.profile).length > 0 ? ThemeColors.statusError : ThemeColors.textSecondary
             })
             Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
             this.buildKvRow({
-              label: '应用范围',
+              label: tr('app_scope'),
               value: formatAppScopeLabel(this.profile),
               valueColor: ThemeColors.textSecondary
             })
             Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
             this.buildKvRow({
-              label: '兼容说明',
-              value: this.profile.skippedNotesCount > 0 ? '部分其他客户端专用项已自动跳过，不影响正常连接' : '配置项均正常生效',
+              label: tr('compatibility'),
+              value: this.profile.skippedNotesCount > 0 ? tr('compatibility_skipped') : tr('all_settings_applied'),
               valueColor: ThemeColors.textSecondary
             })
           }

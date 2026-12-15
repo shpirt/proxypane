@@ -1,3 +1,4 @@
+import { tr } from '@proxypane/contract';
 import { FeedbackLine } from './FeedbackLine';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
@@ -5,12 +6,12 @@ import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/Them
 export struct ManualBundleSheet {
   @State private draftText: string = '';
   @State private errorText: string = '';
-  onSubmit: (draft: string) => string = (): string => '无法添加应用';
+  onSubmit: (draft: string) => string = (): string => tr('could_not_add_app');
 
   build() {
     Column({ space: 12 }) {
       TextArea({
-        placeholder: '输入 HarmonyOS 应用包名\n例如：\ncom.tencent.wechat\ncom.example.customapp',
+        placeholder: tr('bundle_examples'),
         text: this.draftText
       })
         .id('manual-bundle-input')
@@ -27,9 +28,9 @@ export struct ManualBundleSheet {
           this.errorText = '';
         })
 
-      FeedbackLine({ errorId: 'manual-bundle-error', message: this.errorText, hint: '多个包名用换行或空格分隔' })
+      FeedbackLine({ errorId: 'manual-bundle-error', message: this.errorText, hint: tr('bundle_separator_hint') })
 
-      Button('添加至列表')
+      Button(tr('add_to_list'))
         .id('manual-bundle-submit-btn')
         .width('100%')
         .height(ThemeSpacing.touchMinHeight)

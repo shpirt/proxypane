@@ -1,3 +1,4 @@
+import { tr } from '@proxypane/contract';
 import { FeedbackLine } from './FeedbackLine';
 import { tabBottomPadding, ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
@@ -36,13 +37,13 @@ export struct ProfileEmptyState {
           .justifyContent(FlexAlign.Center)
           .margin({ bottom: 6 })
 
-          Text('尚未添加配置')
+          Text(tr('no_profiles_yet'))
             .fontSize(ThemeFont.emptyTitle)
             .fontWeight(FontWeight.Bold)
             .fontColor(ThemeColors.textPrimary)
             .margin({ bottom: 10 })
 
-          Button('添加订阅链接')
+          Button(tr('add_subscription_url'))
             .id(this.addId)
             .width('100%')
             .height(ThemeSpacing.touchMinHeight)
@@ -55,7 +56,7 @@ export struct ProfileEmptyState {
               this.onOpenAddProfile();
             })
 
-          Button('从本地文件导入')
+          Button(tr('import_local_file'))
             .id(this.importId)
             .width('100%')
             .height(ThemeSpacing.touchMinHeight)
