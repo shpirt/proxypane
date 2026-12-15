@@ -23,7 +23,7 @@
 | [M3-004](tasks/M3-004-ui-redesign.md) | in_progress | Slices 1–5 模块化拆分与后续体验优化已合入 `main`（PR #56/#57 隐私脱敏收紧、PR #58 `HomeTab` 极简双卡重构、PR #59 平板与多窗口自适应布局、PR #60 分应用代理与选择器、PR #62 HarmonyOS 原生弹簧动效；手机与平板真机已同步安装验证）；`1.2x` 大字号与 `urltest` 自动标签专项补测仍为 `NOT RUN` |
 | [M3-005](tasks/M3-005-adaptive-ui.md) | in_progress | 双端主界面、连接记录、运行日志和订阅表单已分批复核，补测剩余失败路径 |
 | [M3-006](tasks/M3-006-quality-audit.md) | in_progress | [配置重载与旧订阅响应修复](evidence/2026-12-13-m3-006-static-fixes.md)已通过主机回归和签名构建，未装机。[入口拆分](tasks/M3-006/entry-state.md)待验证连接记录移除时详情自动收起。名单内浏览器未取得代理响应 |
-| [M3-008](tasks/M3-008-log-improvements.md) | in_progress | 核对运行日志复制与诊断包导出的确认、取消及保存行为 |
+| [M3-008](tasks/M3-008-log-improvements.md) | in_progress | 真机核对进程历史分组、缺失提示、复制和导出，待独立复核 |
 
 [M3-007 配置管理收尾](tasks/M3-007-profile-storage.md) 已完成。
 

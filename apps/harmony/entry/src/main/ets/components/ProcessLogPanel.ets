@@ -152,6 +152,11 @@ export struct ProcessLogPanel {
 
       if (this.expanded.includes(row.group.key)) {
         Column({ space: 12 }) {
+          if (row.group.partial) {
+            Text('缺少连接起始记录')
+              .fontSize(ThemeFont.caption)
+              .fontColor(ThemeColors.textMuted)
+          }
           ForEach(row.group.events, (event: ProcessEvent, i: number) => {
             if ((row.group.key === '' && i === 0) ||
               (i > 0 && dateLabel(event) !== dateLabel(row.group.events[i - 1]))) {

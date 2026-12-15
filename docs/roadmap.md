@@ -31,7 +31,7 @@ M1 未通过不能把 UI 完成度当作可发布进展。允许继续独立的�
 | M3-003 | 路由模式与 DNS 策略 | M2 平台/内核契约、M3-001/002 | 规则/全局/直连及 DNS 的能力矩阵、受控重启与失败恢复；受控域名/IP 的实际出口证据；按 [ADR 0008](decisions/0008-ipv6-bypass.md) 接管 IPv6（经代理承载或拒绝的能力矩阵、`::/0` 与承载并存、AAAA、IPv6 蜂窝网络下的出口观察） |
 | [M3-006](tasks/M3-006-quality-audit.md) | 工程质量与技术债治理 | M3-005 已合入的界面与控制器 | 订阅错误按条目展示、[入口状态归属与业务协调拆分](tasks/M3-006/entry-state.md)、会话和网络验证 |
 | M3-007 | [配置管理收尾](#配置管理收尾) | M3-001、M2-003、M3-006 的存储修复 | 移除手动恢复，停止新写入加密，验证旧密文升级与混合格式 |
-| [M3-008](tasks/M3-008-log-improvements.md) | 运行日志优化 | M3-005 日志页 | [单一导出入口与隐私确认](decisions/0012-kernel-logs.md) |
+| [M3-008](tasks/M3-008-log-improvements.md) | 运行日志优化 | M3-005 日志页 | [单一导出入口与隐私确认](decisions/0012-kernel-logs.md)、[按连接保留历史](architecture.md#进程日志) |
 | M5-001 | 公开发布候选与发布交接 | M3、M1-003（sing-box 首版公开发布不依赖 M4） | [发布前门禁](testing.md) 证据与待审批产物；反馈及回退/补丁演练；授权后再记录实际分发与安装验证 |
 | M4-001（可选后置） | Clash 共同规则与控制接口 | M2 契约；M3 完成且全部应用功能就绪后按需启动 | 按实现/版本记录共同配置、扩展和 API 行为矩阵；据此设计 Clash 家族的适配接口（[ADR 0006](decisions/0006-baseline-and-m1-scope.md) 第 3 项、[ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)） |
 | M4-002（可选后置） | mihomo 具体实现适配 | M3 sing-box 基线、M4-001 | Native/runtime验证、配置/API/真机用例通过，编译产物隔离 |

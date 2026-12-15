@@ -95,6 +95,7 @@ export function buildDiagnosticFiles(input: DiagnosticContext, view: UiLogState,
   let events = 0;
   for (const group of groups) {
     process.push(group.key ? `[连接 ${++attempts}]` : '[应用与服务]');
+    if (group.partial) process.push('缺少连接起始记录');
     for (const event of group.events) {
       process.push(`${timestamp(event.time)} [${event.role === 'vpn' ? 'VPN' : '应用'}] ${processMessage(event.kind)}`);
       events++;

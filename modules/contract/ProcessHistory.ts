@@ -30,9 +30,13 @@ export interface ProcessGroup {
   events: ProcessEvent[];
   outcome: string;
   range: string;
+  partial: boolean;
 }
 
 export const PROCESS_EVENT_LIMIT = 200;
+const ATTEMPT_LIMIT = 20;
+const SERVICE_EVENT_LIMIT = 30;
+const CONNECTION_EVENT_LIMIT = PROCESS_EVENT_LIMIT - SERVICE_EVENT_LIMIT;
 const ATTEMPT = /^([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}-[1-9]\d{0,9})?$/;
 
 export function processMessage(kind: ProcessEventKind): string {
@@ -104,8 +108,20 @@ function resultOf(events: ProcessEvent[]): string {
   return '结果未确认';
 }
 
+function processGroup(events: ProcessEvent[]): ProcessGroup {
+  const key = events[0].attempt;
+  const start = formatClockTime(events[0].time, false);
+  const end = formatClockTime(events[events.length - 1].time, false);
+  const range = start === end ? start : start + ' – ' + end;
+  return {
+    key, events, outcome: key ? resultOf(events) : '应用与服务', range: key ? range : '其他事件',
+    partial: key !== '' && events[0].kind !== 'requested'
+  };
+}
+
 export function groupProcessEvents(input: ProcessEvent[]): ProcessGroup[] {
-  const events = input.slice().sort((a, b) => a.time - b.time || a.sequence - b.sequence).slice(-PROCESS_EVENT_LIMIT);
+  // Map insertion order follows the first event, even if an older attempt receives a late callback.
+  const events = input.slice().sort((a, b) => a.time - b.time || a.sequence - b.sequence);
   const grouped = new Map<string, ProcessEvent[]>();
   for (const event of events) {
     const list = grouped.get(event.attempt);
@@ -115,14 +131,22 @@ export function groupProcessEvents(input: ProcessEvent[]): ProcessGroup[] {
       grouped.set(event.attempt, [event]);
     }
   }
+
+  const service = grouped.get('');
+  grouped.delete('');
+  const attempts = Array.from(grouped.values());
   const groups: ProcessGroup[] = [];
-  grouped.forEach((list, key) => {
-    const first = list[0].time;
-    const last = list[list.length - 1].time;
-    const start = formatClockTime(first, false);
-    const end = formatClockTime(last, false);
-    const range = start === end ? start : start + ' – ' + end;
-    groups.push({ key, events: list, outcome: key ? resultOf(list) : '应用与服务', range: key ? range : '其他事件' });
-  });
-  return groups.sort((a, b) => Number(!a.key) - Number(!b.key) || b.events[0].time - a.events[0].time);
+  let remaining = CONNECTION_EVENT_LIMIT;
+  for (let i = attempts.length - 1; i >= 0 && groups.length < ATTEMPT_LIMIT; i--) {
+    const attempt = attempts[i];
+    if (attempt.length > remaining) {
+      // Only the newest attempt may be cut. Preserve its most recent state transitions.
+      if (groups.length === 0) groups.push(processGroup(attempt.slice(-remaining)));
+      break;
+    }
+    groups.push(processGroup(attempt));
+    remaining -= attempt.length;
+  }
+  if (service !== undefined) groups.push(processGroup(service.slice(-SERVICE_EVENT_LIMIT)));
+  return groups;
 }

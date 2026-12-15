@@ -47,12 +47,44 @@ const groups = groupProcessEvents([
 assert.deepEqual(groups.map(g => g.outcome), ['已连接', '连接失败', '应用与服务']);
 assert.deepEqual(groups[1].events.map(e => e.kind), ['requested', 'denied']);
 assert.equal(groupProcessEvents([event])[0].outcome, '结果未确认');
+// Background churn must not displace connection attempts in the decoded history.
+const attempts = Array.from({ length: 21 }, (_, i) => ({
+  ...event, time: 2000, sequence: i, attempt: id + (i + 1)
+}));
+const background = Array.from({ length: 300 }, (_, i) => ({
+  ...event, time: 3000 + i, attempt: '', kind: 'background'
+}));
+const retained = groupProcessEvents([...background, ...attempts].reverse());
+assert.deepEqual(retained.slice(0, -1).map(g => g.key), attempts.slice(1).reverse().map(e => e.attempt));
+assert.deepEqual(retained.at(-1).events, background.slice(-30));
+assert.deepEqual(groupProcessEvents(background)[0].events, background.slice(-30));
+
+// A late callback does not move an old attempt ahead of the newer one.
+const recent = Array.from({ length: 169 }, (_, i) => ({
+  ...event, attempt: id + '2', time: 2000 + i, kind: i === 0 ? 'requested' : 'reload'
+}));
+const late = { ...event, time: 4000, kind: 'denied' };
+assert.deepEqual(groupProcessEvents([late, ...recent, event]).map(g => g.key), [id + '2']);
+assert.deepEqual(groupProcessEvents([late, ...recent.slice(0, -1), event]).map(g => g.key), [id + '2', id + '1']);
+const long = groupProcessEvents([...recent, ...background,
+  { ...recent[0], time: 2200, kind: 'stop' }, { ...recent[0], time: 2201, kind: 'stopped' }]);
+assert.equal(long.flatMap(g => g.events).length, 200);
+assert.equal(long[0].events[0].time, 2001);
+assert.equal(long[0].outcome, '主动断开');
+assert.equal(long[0].partial, true);
+assert.equal(retained[0].partial, false);
+assert.equal(groupProcessEvents([late])[0].partial, true);
+
 files.set(dir + '/lifecycle-ui.log', '2026-12-12 08:00:00.100 [ui pid=123] EntryAbility.onCreate\n' +
   '2026-12-12 08:00:01.100 [ui pid=123] onStatus=private detail\n');
 assert.deepEqual(read(dir)[0].events.map(e => e.kind), ['created']);
 for (let i = 0; i < 650; i++) append(dir, 'ui', 'requested', id + (i + 1));
 append(dir, 'vpn', 'service_created');
-assert.equal(read(dir).flatMap(g => g.events).length, 200);
+const rotated = read(dir);
+assert.equal(rotated.filter(g => g.key).length, 20);
+assert.equal(rotated[0].key, id + '650');
+assert.equal(rotated[19].key, id + '631');
+assert.deepEqual(rotated.at(-1).events.map(e => e.kind).sort(), ['created', 'service_created']);
 assert.equal(files.size, 4);
 fault = 'write';
 append(dir, 'ui', 'requested', id + '1');
