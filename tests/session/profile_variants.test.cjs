@@ -114,6 +114,18 @@ async function main() {
     body.endpoints = [{ type: 'wireguard', ...duplicate }];
     assert.throws(() => deriveSingBox(JSON.stringify(body)), { code: 'invalid:endpoints[0].tag' });
   }
+  const choices = [group('selector', 'choice', 'proxy', 'second'), { ...server, type: 'socks', tag: 'second' }];
+  for (const rules of [[], [globalRule('choice'), { clash_mode: 'Direct', outbound: 'direct' }]]) {
+    const body = profile(choices, 'choice', rules);
+    for (const mode of ['rule', 'direct']) {
+      const baseline = deriveSingBox(body, policy(mode)).config;
+      for (const stale of ['missing', 'second']) {
+        assert.equal(deriveSingBox(body, policy(mode, stale)).config, baseline);
+      }
+    }
+    assert.throws(() => deriveSingBox(body, policy('global', 'missing')), { code: 'unsupported:policy.global_outbound' });
+  }
+
   const directRule = { clash_mode: 'Direct', outbound: 'direct' };
   for (const rules of [[{ ...directRule, domain: 'local.example' }], [{ ...directRule, invert: true }],
     [{ ...directRule, outbound: 'proxy' }], [directRule, directRule]]) {

@@ -46,7 +46,7 @@ export interface UiNodesPorts {
 }
 
 function outboundTypes(groups: NodeGroup[]): Record<string, string> {
-  const types: Record<string, string> = {};
+  const types: Record<string, string> = Object.create(null);
   for (const group of groups) {
     types[group.id] = group.type;
     for (const member of group.members) {

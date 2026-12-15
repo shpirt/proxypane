@@ -131,7 +131,8 @@ function setExperimentalDefaultMode(root: JsonObject, mode: string): void {
 export function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: SessionPolicy,
   plan: RoutingPlan): string {
   const classes = plan.classes;
-  let globalSelectorTag = plan.globalSelectorTag;
+  const globalSelectorTag = plan.globalSelectorTag;
+  const requestedTarget = policy.routingMode === 'global' ? policy.globalOutbound : '';
   const route = objectAt(root, 'route', 'route') ?? {};
   ROUTE_REFUSED.forEach((key: string) => {
     if (route[key] !== undefined) {
@@ -146,24 +147,13 @@ export function deriveRoute(root: JsonObject, tunTag: string, notes: string[], p
   let rules = arrayAt(route, 'rules', 'route.rules');
   const userRulesEmpty = rules.length === 0;
   if (!plan.explicitClash) {
-    let hotGlobalTarget = '';
-    if (policy.globalOutbound.length > 0) {
-      if (plan.globalCandidates.indexOf(policy.globalOutbound) < 0) {
-        if (policy.routingMode === 'global') {
-          throw new DerivationError('unsupported:policy.global_outbound');
-        }
-        hotGlobalTarget = plan.defaultGlobalOutbound.length > 0 ? plan.defaultGlobalOutbound :
-          (plan.globalCandidates.length > 0 ? plan.globalCandidates[0] : '');
-      } else {
-        hotGlobalTarget = policy.globalOutbound;
-      }
-    } else if (plan.defaultGlobalOutbound.length > 0) {
-      hotGlobalTarget = plan.defaultGlobalOutbound;
-    } else if (policy.routingMode === 'global') {
-      throw new DerivationError(plan.globalSupported ? 'unsupported:policy.global_ambiguous' : 'unsupported:policy.global_no_proxy');
-    } else if (plan.globalCandidates.length > 0) {
-      hotGlobalTarget = plan.globalCandidates[0];
+    if (requestedTarget && !plan.globalCandidates.includes(requestedTarget)) {
+      throw new DerivationError('unsupported:policy.global_outbound');
     }
+    if (policy.routingMode === 'global' && !requestedTarget && !plan.defaultGlobalOutbound) {
+      throw new DerivationError(plan.globalSupported ? 'unsupported:policy.global_ambiguous' : 'unsupported:policy.global_no_proxy');
+    }
+    const hotGlobalTarget = requestedTarget || plan.defaultGlobalOutbound || plan.globalCandidates[0] || '';
 
     const directTarget = resolveDirectOutbound(root, classes.directTags, classes.allTags, notes,
       policy.routingMode === 'direct');
@@ -220,21 +210,16 @@ export function deriveRoute(root: JsonObject, tunTag: string, notes: string[], p
         : 'unsupported:policy.global_no_proxy');
     }
 
-    if (policy.routingMode === 'global' && !policy.globalOutbound && !plan.defaultGlobalOutbound) {
+    if (policy.routingMode === 'global' && !requestedTarget && !plan.defaultGlobalOutbound) {
       throw new DerivationError('unsupported:policy.global_ambiguous');
     }
-    if (plan.existingSelectorIndex >= 0) {
-      if (policy.globalOutbound.length > 0) {
-        if (plan.globalCandidates.indexOf(policy.globalOutbound) < 0) {
-          throw new DerivationError('unsupported:policy.global_outbound');
-        }
-        setSelectorDefaultOutbound(root, plan.existingSelectorIndex, policy.globalOutbound);
-      }
+    if (requestedTarget && !plan.globalCandidates.includes(requestedTarget)) {
+      throw new DerivationError('unsupported:policy.global_outbound');
+    }
+    if (plan.existingSelectorIndex >= 0 && requestedTarget) {
+      setSelectorDefaultOutbound(root, plan.existingSelectorIndex, requestedTarget);
     } else if (plan.rewriteGlobalRuleIndex >= 0) {
-      if (policy.globalOutbound.length > 0 && plan.globalCandidates.indexOf(policy.globalOutbound) < 0) {
-        throw new DerivationError('unsupported:policy.global_outbound');
-      }
-      const defaultTarget = policy.globalOutbound || plan.defaultGlobalOutbound || plan.globalCandidates[0];
+      const defaultTarget = requestedTarget || plan.defaultGlobalOutbound || plan.globalCandidates[0];
       const outbounds = arrayAt(root, 'outbounds', 'outbounds').slice();
       outbounds.push({
         type: 'selector',
@@ -244,9 +229,6 @@ export function deriveRoute(root: JsonObject, tunTag: string, notes: string[], p
       });
       root['outbounds'] = outbounds;
       rules = rewriteExplicitGlobalRuleAt(rules, plan.rewriteGlobalRuleIndex, globalSelectorTag);
-    } else if (plan.globalSupported && policy.globalOutbound.length > 0 &&
-      plan.globalCandidates.indexOf(policy.globalOutbound) < 0) {
-      throw new DerivationError('unsupported:policy.global_outbound');
     }
 
     const explicitRuleMode = findExplicitModeName(rules, 'rule');

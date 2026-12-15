@@ -1103,6 +1103,19 @@ async function main() {
     h.session.dispose();
   }
 
+  {
+    const h = setupHarness();
+    const group = h.client.groupsPages[0].groups[0];
+    group.id = '__proto__';
+    group.members = ['constructor', 'toString'].map(id => ({ id, type: 'vless', delayMs: null }));
+    h.nodesCtrl.projectOfflineGroups([group], makeRouting(group.id), {});
+    const types = h.nodesCtrl.snapshot().memberTypeMap;
+    assert.equal(types.__proto__, 'selector');
+    assert.equal(types.constructor, 'vless');
+    assert.equal(types.toString, 'vless');
+    h.session.dispose();
+  }
+
   // Offline mode changes must not turn a static default into a forced selection.
   for (const saved of ['', 'jp-01', 'invalid']) {
     const h = setupHarness();

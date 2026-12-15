@@ -170,7 +170,7 @@ async function main() {
     f.start.resolve();
     await starting;
     await core.applyPolicy({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'n1' }, '__pp_global__', c.token);
-    await core.applyPolicy({ routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' }, '__pp_global__', c.token);
+    await core.applyPolicy({ routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: 'stale' }, '__pp_global__', c.token);
     assert.deepEqual(f.calls, ['start:9:{}:/session', 'select:__pp_global__:n1', 'mode:global', 'mode:rule']);
     f.binding.sessionSelectNode = async () => { throw new Error('unavailable'); };
     await assert.rejects(core.applyPolicy({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'n1' },
