@@ -1,7 +1,10 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-require('./resolve.cjs');
+const { output } = require('./resolve.cjs');
+const { userErrorKey } = require(path.join(output, 'modules/contract/UiFormat.js'));
+assert.equal(userErrorKey('bad:private-input'), 'operation_failed');
+assert.equal(userErrorKey('auth_denied'), 'error_auth_denied');
 const { languagePreference, resolveLanguage, setStringLookup, tr, describeUserError,
   processMessage, projectVpnNotification } = require('@proxypane/contract');
 const lookup = require('../strings.cjs');
@@ -41,6 +44,11 @@ for (const folder of [path.join(root, 'ets'), path.resolve(__dirname, '../../mod
   for (const file of fs.readdirSync(folder, { recursive: true })) {
     if (!/\.e?ts$/.test(file) || /^(build|oh_modules|\.hvigor)\//.test(file)) continue;
     const code = fs.readFileSync(path.join(folder, file), 'utf8');
+    if (file === 'UiFormat.ts') {
+      for (const [, key] of code.matchAll(/return '(error_\w+|operation_failed)'/g)) {
+        assert.ok(base.has(key), file + ': ' + key);
+      }
+    }
     for (const [, key] of code.matchAll(/\b(?:tr|translate)\('([a-z0-9_]+)'(?=[,)])/g)) {
       assert.ok(base.has(key), file + ': ' + key);
     }

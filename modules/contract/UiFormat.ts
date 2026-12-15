@@ -128,146 +128,151 @@ export function canStopConnection(status: ConnectionStatus, snapshot: ServiceSna
 
 /** Maps known sanitized diagnostic codes to user-facing messages; never echoes unknown raw strings. */
 export function describeUserError(code: string): string {
+  const key = userErrorKey(code);
+  return key ? tr(key) : '';
+}
+
+export function userErrorKey(code: string): string {
   const trimmed = code.trim();
   if (trimmed.length === 0 || trimmed === 'none') {
     return '';
   }
   if (trimmed === 'start_failed' || trimmed === 'core_start_failed') {
-    return tr('error_core_start');
+    return 'error_core_start';
   }
   if (trimmed === 'tunnel_open_failed') {
-    return tr('error_tunnel_open');
+    return 'error_tunnel_open';
   }
   if (trimmed === 'vpn_conflict') {
-    return tr('error_vpn_conflict');
+    return 'error_vpn_conflict';
   }
   if (trimmed === 'auth_denied') {
-    return tr('error_auth_denied');
+    return 'error_auth_denied';
   }
   if (trimmed === 'start_timeout') {
-    return tr('error_start_timeout');
+    return 'error_start_timeout';
   }
   if (trimmed === 'stop_timeout') {
-    return tr('error_stop_timeout');
+    return 'error_stop_timeout';
   }
   if (trimmed === 'cleanup_failed') {
-    return tr('error_cleanup_failed');
+    return 'error_cleanup_failed';
   }
   if (trimmed === 'store_keystore_error' || trimmed === 'keystore_error') {
-    return tr('error_keystore');
+    return 'error_keystore';
   }
   if (trimmed === 'store_key_unavailable' || trimmed === 'key_unavailable') {
-    return tr('error_key_unavailable');
+    return 'error_key_unavailable';
   }
   if (trimmed === 'store_integrity' || trimmed === 'integrity') {
-    return tr('error_integrity');
+    return 'error_integrity';
   }
   if (trimmed === 'vpn_active_disconnect_required') {
-    return tr('error_vpn_active');
+    return 'error_vpn_active';
   }
   if (trimmed === 'invalid_url') {
-    return tr('error_invalid_url');
+    return 'error_invalid_url';
   }
   if (trimmed === 'redirect_refused') {
-    return tr('error_redirect');
+    return 'error_redirect';
   }
   if (trimmed === 'too_large' || trimmed === 'store_too_large') {
-    return tr('error_too_large');
+    return 'error_too_large';
   }
   if (trimmed === 'invalid_utf8') {
-    return tr('error_invalid_utf8');
+    return 'error_invalid_utf8';
   }
   if (trimmed === 'invalid_config' || trimmed.startsWith('core_check:')) {
-    return tr('error_core_validation');
+    return 'error_core_validation';
   }
   if (trimmed === 'invalid:json' || trimmed === 'profile_invalid:json') {
-    return tr('error_invalid_json');
+    return 'error_invalid_json';
   }
   if (trimmed === 'missing:dns.servers' || trimmed === 'profile_missing:dns.servers') {
-    return tr('error_missing_dns');
+    return 'error_missing_dns';
   }
   if (trimmed === 'url_unreadable') {
-    return tr('error_unreadable_url');
+    return 'error_unreadable_url';
   }
   if (trimmed === 'http_status') {
-    return tr('error_http_status');
+    return 'error_http_status';
   }
   if (trimmed === 'network_error') {
-    return tr('error_network');
+    return 'error_network';
   }
   if (trimmed === 'not_found' || trimmed === 'store_not_found') {
-    return tr('error_profile_missing');
+    return 'error_profile_missing';
   }
   if (trimmed === 'invalid_argument' || trimmed === 'store_invalid_argument') {
-    return tr('error_invalid_input');
+    return 'error_invalid_input';
   }
   if (trimmed === 'busy') {
-    return tr('error_process_used');
+    return 'error_process_used';
   }
   if (trimmed === 'ending') {
-    return tr('error_service_ending');
+    return 'error_service_ending';
   }
   if (trimmed === 'not_running') {
-    return tr('error_vpn_inactive');
+    return 'error_vpn_inactive';
   }
   if (trimmed === 'group_not_found') {
-    return tr('error_group_missing');
+    return 'error_group_missing';
   }
   if (trimmed === 'group_not_selectable') {
-    return tr('error_manual_selection');
+    return 'error_manual_selection';
   }
   if (trimmed === 'node_not_found') {
-    return tr('error_node_missing');
+    return 'error_node_missing';
   }
   if (trimmed === 'mode_unavailable') {
-    return tr('error_routing_change');
+    return 'error_routing_change';
   }
   if (trimmed === 'mode_not_found') {
-    return tr('error_mode_missing');
+    return 'error_mode_missing';
   }
   if (trimmed === 'probe_busy') {
-    return tr('error_probe_busy');
+    return 'error_probe_busy';
   }
   if (trimmed === 'cancelled') {
-    return tr('error_cancelled');
+    return 'error_cancelled';
   }
   if (trimmed === 'unsupported') {
-    return tr('error_unsupported');
+    return 'error_unsupported';
   }
   if (trimmed === 'tunnel_plan_changed') {
-    return tr('error_reconnect_required');
+    return 'error_reconnect_required';
   }
   if (trimmed === 'reload_unsupported') {
-    return tr('error_reload_unsupported');
+    return 'error_reload_unsupported';
   }
   if (trimmed === 'reload_failed') {
-    return tr('error_reload_failed');
+    return 'error_reload_failed';
   }
   if (trimmed === 'policy_global_no_proxy' || trimmed === 'unsupported:policy.global_no_proxy' ||
     trimmed === 'profile_unsupported:policy.global_no_proxy') {
-    return tr('error_no_proxy_outbound');
+    return 'error_no_proxy_outbound';
   }
   if (trimmed === 'policy_global_ambiguous' || trimmed === 'unsupported:policy.global_ambiguous' ||
     trimmed === 'profile_unsupported:policy.global_ambiguous') {
-    return tr('error_multiple_outbounds');
+    return 'error_multiple_outbounds';
   }
   if (trimmed === 'policy_global_outbound' || trimmed === 'unsupported:policy.global_outbound' ||
     trimmed === 'profile_unsupported:policy.global_outbound') {
-    return tr('error_invalid_outbound');
+    return 'error_invalid_outbound';
   }
   if (trimmed === 'policy_direct_unsupported' || trimmed === 'unsupported:policy.direct_unsupported' ||
     trimmed === 'profile_unsupported:policy.direct_unsupported') {
-    return tr('error_direct_unsupported');
+    return 'error_direct_unsupported';
   }
   if (trimmed === 'invalid_policy' || trimmed === 'invalid:policy' ||
     trimmed === 'profile_invalid:policy') {
-    return tr('error_invalid_policy');
+    return 'error_invalid_policy';
   }
   if (trimmed === 'invalid_profile' || trimmed.startsWith('profile_') || trimmed.startsWith('invalid:') ||
     trimmed.startsWith('missing:') || trimmed.startsWith('unsupported:') || trimmed.startsWith('unsupported_path:')) {
-    return tr('error_incompatible_profile');
+    return 'error_incompatible_profile';
   }
-  return tr('operation_failed');
+  return 'operation_failed';
 }
 
 export function formatRoutingModeLabel(mode: RoutingMode): string {
