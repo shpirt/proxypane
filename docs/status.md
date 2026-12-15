@@ -25,7 +25,7 @@
 | [M3-006](tasks/M3-006-quality-audit.md) | in_progress | [配置重载与旧订阅响应修复](evidence/2026-12-13-m3-006-static-fixes.md)已通过主机回归和签名构建，未装机。[入口拆分](tasks/M3-006/entry-state.md)待验证连接记录移除时详情自动收起。名单内浏览器未取得代理响应 |
 | [M3-008](tasks/M3-008-log-improvements.md) | in_progress | 真机核对进程历史分组、缺失提示、复制和导出，待独立复核 |
 | [M3-009](tasks/M3-009-internationalization.md) | in_progress | 三语界面与英文诊断包已实现，待系统语言切换补测与独立复核 |
-| [M3-010](tasks/M3-010-singbox-profile-hardening.md) | in_progress | 复核自动测速组的全局出口能力，核对内核校验与实际转发 |
+| [M3-010](tasks/M3-010-singbox-profile-hardening.md) | in_progress | 主机与平板已验证配置和模式切换，待独立复核及局域网选路确认 |
 
 [M3-007 配置管理收尾](tasks/M3-007-profile-storage.md) 已完成。
 
