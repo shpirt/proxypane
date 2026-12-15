@@ -78,17 +78,35 @@ export struct ProcessLogPanel {
 
   private outcome(group: ProcessGroup): string {
     // Process death can leave an established session without a terminal event.
-    return group.outcome === '已连接' && group.key !== this.liveKey ? '结束未确认' : group.outcome;
+    return group.outcome === 'connected' && group.key !== this.liveKey ? 'end_pending' : group.outcome;
+  }
+
+  private outcomeLabel(code: string): string {
+    switch (code) {
+      case 'stopped': return '主动断开';
+      case 'cancelled': return '已取消';
+      case 'cleanup_failed': return '清理失败';
+      case 'stop_pending': return '断开未确认';
+      case 'interrupted': return '连接意外中断';
+      case 'ended': return '服务已结束';
+      case 'lost': return '失去联系';
+      case 'connected': return '已连接';
+      case 'attached': return '接入已有会话';
+      case 'failed': return '连接失败';
+      case 'service': return '应用与服务';
+      case 'end_pending': return '结束未确认';
+      default: return '结果未确认';
+    }
   }
 
   private indicator(outcome: string): Resource {
-    if (outcome === '已连接') {
+    if (outcome === 'connected') {
       return ThemeColors.statusOk;
     }
-    if (outcome === '连接失败' || outcome === '清理失败') {
+    if (outcome === 'failed' || outcome === 'cleanup_failed') {
       return ThemeColors.statusError;
     }
-    if (outcome === '连接意外中断' || outcome === '断开未确认' || outcome === '失去联系') {
+    if (outcome === 'interrupted' || outcome === 'stop_pending' || outcome === 'lost') {
       return ThemeColors.statusWarn;
     }
     return ThemeColors.textMuted;
@@ -131,12 +149,12 @@ export struct ProcessLogPanel {
       }
       Row({ space: 7 }) {
         Circle().width(6).height(6).fill(this.indicator(this.outcome(row.group)))
-        Text(this.outcome(row.group))
+        Text(this.outcomeLabel(this.outcome(row.group)))
           .fontSize(ThemeFont.body)
           .fontWeight(FontWeight.Medium)
           .fontColor(ThemeColors.textPrimary)
           .layoutWeight(1)
-        Text(row.group.range).fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
+        Text(row.group.key ? row.group.range : '其他事件').fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
         SymbolGlyph($r('sys.symbol.chevron_down'))
           .fontSize(14)
           .fontColor([ThemeColors.textMuted])

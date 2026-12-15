@@ -12,7 +12,7 @@ import {
   tabHeaderMinHeight,
   nodeGridColumns,
   isMediumOrLarger,
-  latencyColor,
+  formatLatencyText, latencyColor,
   standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
@@ -31,22 +31,6 @@ interface MemberChunkRow {
   key: string;
   cells: MemberCell[];
   padIndexes: number[];
-}
-
-function formatLatencyText(lat: StructuredLatency): string {
-  if (lat.status === 'ok' && lat.delayMs !== null) {
-    return `${lat.delayMs} ms`;
-  }
-  if (lat.status === 'timeout') {
-    return '超时';
-  }
-  if (lat.status === 'unsupported') {
-    return '不支持';
-  }
-  if (lat.status === 'error') {
-    return '失败';
-  }
-  return '';
 }
 
 @Component
@@ -426,7 +410,7 @@ struct NodeGroupCard {
 export class NodesPresentation {
   snapshot: UiNodesState = {
     nodeGroups: [], offlineNodeGroups: [], runtimeGroupsState: 'idle', memberTypeMap: {},
-    nodeDelayMap: {}, nodeLatencyMap: {}, expandedGroupIds: [], nodesBusy: false,
+    nodeLatencyMap: {}, expandedGroupIds: [], nodesBusy: false,
     nodesProbeBusy: false, probingGroupId: ''
   };
   offlineRef: string = '';

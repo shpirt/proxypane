@@ -213,13 +213,6 @@ struct Index {
     }
   }
 
-  private globalExitDelay(): string {
-    if (this.session.globalOutbound.length === 0) {
-      return '';
-    }
-    return this.nodes.snapshot.nodeDelayMap[this.session.globalOutbound] ?? '';
-  }
-
   private currentWidthBp(): WidthBreakpoint {
     return this.breakpoint !== undefined ? this.breakpoint.widthBreakpoint : WidthBreakpoint.WIDTH_SM;
   }
@@ -257,7 +250,7 @@ struct Index {
     GlobalExitSheet({
       candidates: this.session.activeRouting?.globalCandidates ?? [],
       selectedTag: this.session.globalOutbound,
-      nodeDelayMap: this.nodes.snapshot.nodeDelayMap,
+      nodeLatencyMap: this.nodes.snapshot.nodeLatencyMap,
       memberTypeMap: this.nodes.snapshot.memberTypeMap,
       busy: this.session.busy(),
       onPick: (tag: string): void => {
@@ -378,7 +371,7 @@ struct Index {
               catalog: this.catalog,
               core: this.runtime.coreDescriptor,
               policyGroupsCount: this.nodes.visible(this.session.online(), this.session.snapshotView?.profileRef ?? '').length,
-              globalExitDelay: this.globalExitDelay(),
+              globalExitDelay: this.nodes.snapshot.nodeLatencyMap[this.session.globalOutbound],
               counts: this.connectionCounts,
               appProxy: this.appProxy,
               controller: this.runtime.sessionCtrl,

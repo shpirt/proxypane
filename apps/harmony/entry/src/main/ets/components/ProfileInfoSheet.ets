@@ -20,7 +20,7 @@ export struct ProfileInfoSheet {
     if (reason.length > 0) {
       return `上次更新失败（${reason}），已保留原配置（${timeStr}）`;
     }
-    return `${timeStr}${p.source === 'file' ? '导入' : '更新'}`;
+    return p.source === 'file' ? `导入于 ${timeStr}` : `更新于 ${timeStr}`;
   }
 
   @Builder

@@ -7,7 +7,7 @@ export function profileRefreshFailure(item: ProfileMeta): string {
   return describeUserError(item.lastRefreshErrorCode);
 }
 
-export function formatProfileTime(ms: number): string {
+export function formatProfileTime(ms: number, compact: boolean = false): string {
   if (!Number.isFinite(ms) || ms <= 0) {
     return '刚刚';
   }
@@ -18,11 +18,11 @@ export function formatProfileTime(ms: number): string {
   if (date.getFullYear() === now.getFullYear() &&
     date.getMonth() === now.getMonth() &&
     date.getDate() === now.getDate()) {
-    return `今天 ${h}:${m}`;
+    return compact ? `${h}:${m}` : `今天 ${h}:${m}`;
   }
   const mon = date.getMonth() + 1;
   const day = date.getDate();
-  return `${mon}/${day} ${h}:${m}`;
+  return compact ? `${mon}/${day}` : `${mon}/${day} ${h}:${m}`;
 }
 
 export function formatProfileSource(item: ProfileMeta): string {
@@ -35,9 +35,8 @@ export function formatProfileSource(item: ProfileMeta): string {
 }
 
 export function formatProfileUpdate(item: ProfileMeta, compact: boolean): string {
-  const time = formatProfileTime(item.updatedAt);
-  const label = compact ? (time.startsWith('今天 ') ? time.slice(3) : time.split(' ')[0]) : time;
-  return `${label} ${item.source === 'file' ? '导入' : '更新'}`;
+  const label = formatProfileTime(item.updatedAt, compact);
+  return item.source === 'file' ? `导入于 ${label}` : `更新于 ${label}`;
 }
 
 export function formatProfileSummaryLine(item: ProfileMeta): string {

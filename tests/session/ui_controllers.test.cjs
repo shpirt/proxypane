@@ -988,7 +988,7 @@ async function main() {
     assert.equal(h.nodesCtrl.snapshot().probingGroupId, '');
     resolveProbe({ results: [{ id: 'hk-01', ok: true, delayMs: 12, errorCode: '' }], busy: false });
     await probing;
-    assert.equal(h.nodesCtrl.snapshot().nodeDelayMap['hk-01'], '42 ms');
+    assert.equal(h.nodesCtrl.snapshot().nodeLatencyMap['hk-01'].delayMs, 42);
   }
 
   // 12. R29: runtimeGroupsState tracks idle/loading/loaded/error and online selectNode/probeGroup ignore non-runtime groups.

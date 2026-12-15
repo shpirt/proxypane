@@ -1,3 +1,4 @@
+import { StructuredLatency } from '@proxypane/contract';
 import { ProfileCatalog } from '../control/ProfileCatalog';
 import { HomeTraffic, SessionPresentation } from '../control/SessionPresentation';
 import { SegmentedControl } from './SegmentedControl';
@@ -14,7 +15,7 @@ import {
   tabHeaderMinHeight,
   isLargeBreakpoint,
   isMediumOrLarger,
-  latencyLabelColor,
+  formatLatencyText, latencyColor,
   standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
@@ -157,7 +158,7 @@ export struct HomeTab {
   @Require @Prop appProxy: AppProxyView;
   @Prop counts: ConnectionCounts | undefined = undefined;
   @Prop policyGroupsCount: number = 0;
-  @Prop globalExitDelay: string = '';
+  @Prop globalExitDelay: StructuredLatency | undefined = undefined;
   controller: UiSessionCoordinator | undefined = undefined;
 
   onOpenLogs: () => void = (): void => {};
@@ -757,11 +758,11 @@ export struct HomeTab {
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .constraintSize({ maxWidth: '50%' })
-              if (this.isSessionConnected() && this.globalExitDelay.length > 0) {
-                Text(this.globalExitDelay)
+              if (this.isSessionConnected() && formatLatencyText(this.globalExitDelay).length > 0) {
+                Text(formatLatencyText(this.globalExitDelay))
                   .fontSize(ThemeFont.rowValue)
                   .fontWeight(FontWeight.Regular)
-                  .fontColor(latencyLabelColor(this.globalExitDelay))
+                  .fontColor(latencyColor(this.globalExitDelay))
                   .fontFeature("'tnum' 1")
               }
               SymbolGlyph($r('sys.symbol.chevron_right'))

@@ -9,6 +9,18 @@ import { APP_CATALOG_CATEGORIES, CatalogAppItem, CatalogResults, HARMONY_APP_CAT
 
 const CATEGORY_HEIGHT = 32;
 
+function categoryLabel(category: string): string {
+  switch (category) {
+    case 'social': return '社交';
+    case 'finance': return '支付银行';
+    case 'media': return '影音';
+    case 'travel': return '购物出行';
+    case 'office': return '办公网盘';
+    case 'tools': return '系统工具';
+    default: return '全部';
+  }
+}
+
 @Component
 struct CatalogCategoryChip {
   @Prop wide: boolean = false;
@@ -177,7 +189,7 @@ export struct AppCatalogPickerPage {
               ListItem() {
                 CatalogCategoryChip({
                   wide: isMediumOrLarger(this.widthBp),
-                  label: cat,
+                  label: categoryLabel(cat),
                   selected: this.selectedCategory === cat,
                   chipId: `catalog-cat-${cat}`,
                   onPick: (): void => { this.selectCategory(index); }
