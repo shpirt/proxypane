@@ -111,6 +111,7 @@ export class UiProfileController {
   }
 
   snapshot(): UiProfileState {
+    const errorCode = this.catalogError || this.actionError;
     return {
       profiles: this.profiles,
       selectedProfileId: this.selectedProfileId,
@@ -118,7 +119,7 @@ export class UiProfileController {
       hasSelectedProfile: this.hasSelectedProfile,
       profileBusy: this.profileBusy,
       refreshingProfileId: this.refreshingProfileId,
-      profileErrorText: this.catalogError || this.actionError ? this.ports.describeError(this.catalogError || this.actionError) : '',
+      profileErrorText: errorCode ? this.ports.describeError(errorCode) : '',
       profileStatusMessage: this.profileStatusMessage
     };
   }

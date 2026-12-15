@@ -336,7 +336,7 @@ export function formatLogLevel(level: LogLevel): string {
     case 'debug': return tr('debug');
     case 'trace': return tr('trace');
     case 'fatal': return tr('fatal');
-    case 'panic': return 'Panic';
+    case 'panic': return tr('panic_level');
   }
 }
 

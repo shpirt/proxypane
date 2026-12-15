@@ -203,8 +203,8 @@ struct NodeGroupCard {
     const count = filteredNodeMembers(this.group, this.searchQuery, this.nodeSortMode,
       this.nodeSortMode === 'hide_timeout' ? this.nodeLatencyMap : {}).length;
     const total = this.group.members.length;
-    return (count === total ? `${total}` : `${count} / ${total}`) +
-      (isMediumOrLarger(this.widthBp) ? tr('node_suffix') : '');
+    const label = count === total ? String(total) : `${count} / ${total}`;
+    return isMediumOrLarger(this.widthBp) ? tr('node_count', [label]) : label;
   }
 
   private filteredSortedMembers(): GroupMember[] {

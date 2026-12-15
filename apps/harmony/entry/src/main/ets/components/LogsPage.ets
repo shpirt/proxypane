@@ -83,7 +83,6 @@ export struct LogsPage {
     if (this.failed && this.canPullLogs) return tr('could_not_read_logs');
     if (this.hasEntries) {
       if (this.query.trim().length > 0) return tr('no_matching_logs');
-      if (this.filter === 'panic') return tr('no_panic_logs');
       if (this.filter !== 'all') return tr('no_logs_at_level', [String(formatLogLevel(this.filter))]);
     }
     if (this.cleared) return tr('view_cleared');

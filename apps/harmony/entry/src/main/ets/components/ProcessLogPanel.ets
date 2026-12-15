@@ -218,7 +218,7 @@ export struct ProcessLogPanel {
         this.coreDescriptor.bridgeAbiVersion + ' · ' + this.coreDescriptor.configDialect : tr('core_not_linked'))
         .id('core-info').fontSize(ThemeFont.body).fontColor(ThemeColors.textPrimary)
       if (this.coreDescriptor.coreRevision.length > 0) {
-        Text(tr('commit_prefix') + this.coreDescriptor.coreRevision.slice(0, 12))
+        Text(tr('core_commit', [this.coreDescriptor.coreRevision.slice(0, 12)]))
           .fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
       }
       ForEach(this.coreDescriptor.capabilities, (cap: CoreCapabilityEntry) => {

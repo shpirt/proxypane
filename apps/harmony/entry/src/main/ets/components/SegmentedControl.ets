@@ -35,6 +35,7 @@ export struct SegmentedControl {
               .fontWeight(this.selected === index ? FontWeight.Medium : FontWeight.Regular)
               .fontColor(this.selected === index ? ThemeColors.accentText : ThemeColors.textSecondary)
               .fontFeature("'tnum' 1")
+              .minFontSize(11)
               .maxLines(1)
               .animation(ThemeMotion.colorFast())
           }

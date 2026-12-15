@@ -192,7 +192,8 @@ struct ProfileListCard {
             bottom: isMediumOrLarger(this.widthBp) ? 15 : (this.item.quota !== null ? 10 : 14)
           })
           .alignItems(VerticalAlign.Center)
-          .accessibilityText(`${this.item.name}，${this.isSelected ? tr('selected') : tr('not_selected')}，${this.statusLabel()}` +
+          .accessibilityText(tr('profile_accessibility', [this.item.name,
+            this.isSelected ? tr('selected') : tr('not_selected'), this.statusLabel()]) +
             (profileRefreshFailure(this.item).length > 0 ? tr('update_failed_suffix', [String(profileRefreshFailure(this.item))]) : ''))
           .hoverEffect(HoverEffect.None)
           .enabled(!this.profileBusy)

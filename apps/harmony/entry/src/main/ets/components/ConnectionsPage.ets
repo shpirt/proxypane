@@ -219,9 +219,9 @@ export struct ConnectionsPage {
   private filterOptions(): SegmentOption[] {
     const counts: ConnectionCounts = countConnections(this.connections);
     return [
-      { id: 'conn-tab-active', label: tr('active_prefix') + counts.active },
-      { id: 'conn-tab-closed', label: tr('closed_prefix') + counts.closed },
-      { id: 'conn-tab-all', label: tr('all_prefix') + counts.all }
+      { id: 'conn-tab-active', label: tr('tab_active', [String(counts.active)]) },
+      { id: 'conn-tab-closed', label: tr('tab_closed', [String(counts.closed)]) },
+      { id: 'conn-tab-all', label: tr('tab_all', [String(counts.all)]) }
     ];
   }
 

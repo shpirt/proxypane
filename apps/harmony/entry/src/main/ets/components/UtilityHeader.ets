@@ -24,7 +24,7 @@ export struct UtilityHeader {
       .focusable(true)
       .accessibilityText(tr('back'))
       .onClick((): void => { this.onBack(); })
-      Text(this.page === 'connections' ? tr('connect') : (this.page === 'logs' ? tr('logs') : tr('process_logs')))
+      Text(this.page === 'connections' ? tr('connection_title') : (this.page === 'logs' ? tr('logs') : tr('process_logs')))
         .fontSize(isMediumOrLarger(this.widthBp) ? 23 : 19)
         .fontWeight(FontWeight.Bold)
         .fontColor(ThemeColors.textPrimary)

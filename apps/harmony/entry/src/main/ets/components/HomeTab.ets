@@ -864,7 +864,7 @@ export struct HomeTab {
         .backgroundColor(ThemeColors.tileSelectedBg)
         .justifyContent(FlexAlign.Center)
 
-        Text(tr('connect'))
+        Text(tr('connection_title'))
           .fontSize(ThemeFont.rowLabel)
           .fontWeight(FontWeight.Medium)
           .fontColor(ThemeColors.textPrimary)

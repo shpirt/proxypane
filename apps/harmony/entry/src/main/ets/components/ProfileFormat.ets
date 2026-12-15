@@ -22,7 +22,8 @@ export function formatProfileTime(ms: number, compact: boolean = false): string 
   }
   const mon = date.getMonth() + 1;
   const day = date.getDate();
-  return compact ? `${mon}/${day}` : `${mon}/${day} ${h}:${m}`;
+  const shortDate = tr('short_date', [String(mon), String(day)]);
+  return compact ? shortDate : `${shortDate} ${h}:${m}`;
 }
 
 export function formatProfileSource(item: ProfileMeta): string {
@@ -81,7 +82,7 @@ export function formatExpireDate(expireSec: number): string {
   const year = d.getFullYear();
   const mon = d.getMonth() + 1 < 10 ? `0${d.getMonth() + 1}` : `${d.getMonth() + 1}`;
   const day = d.getDate() < 10 ? `0${d.getDate()}` : `${d.getDate()}`;
-  return `${year}-${mon}-${day}`;
+  return tr('year_month_day', [String(year), mon, day]);
 }
 
 export function formatAppScopeLabel(item: ProfileMeta): string {

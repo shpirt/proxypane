@@ -9,6 +9,14 @@ export function applyLanguage(context: common.Context, preference: LanguagePrefe
   const config = context.resourceManager.getConfigurationSync();
   config.locale = language;
   const strings = context.resourceManager.getOverrideResourceManager(config);
-  setStringLookup((key: string): string => strings.getStringByNameSync(key));
+  // Log rows and timers reuse the same templates. Never cache formatted user input.
+  const templates = new Map<string, string>();
+  setStringLookup((key: string): string => {
+    const cached = templates.get(key);
+    if (cached !== undefined) return cached;
+    const template = strings.getStringByNameSync(key);
+    templates.set(key, template);
+    return template;
+  });
   return language;
 }
