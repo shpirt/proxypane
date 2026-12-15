@@ -1,3 +1,4 @@
+import { tr } from '@proxypane/contract';
 import { ProfileCatalog } from '../control/ProfileCatalog';
 import { ToolbarAction } from './ToolbarAction';
 import { ProfileSelectionMark } from './ProfileSelectionMark';
@@ -48,16 +49,16 @@ struct ProfileListCard {
 
   private statusLabel(): string {
     if (this.item.status === 'unreadable') {
-      return '需重新导入';
+      return tr('reimport_required');
     }
     if (this.item.status === 'url_unreadable') {
-      return '需修复链接';
+      return tr('fix_url');
     }
     if (this.sessionActive && this.isRunning) {
-      return '使用中';
+      return tr('in_use');
     }
     if (this.sessionActive && this.isSelected && !this.isRunning) {
-      return '待重连';
+      return tr('reconnect_to_apply');
     }
     return '';
   }
@@ -89,7 +90,7 @@ struct ProfileListCard {
             .layoutWeight(1)
 
           if (formatExpireDate(this.item.quota.expire).length > 0) {
-            Text(`${formatExpireDate(this.item.quota.expire)} 到期`)
+            Text(tr('expiry', [String(formatExpireDate(this.item.quota.expire))]))
               .fontSize(ThemeFont.caption)
               .fontColor(ThemeColors.textMuted)
               .fontFeature("'tnum' 1")
@@ -164,7 +165,7 @@ struct ProfileListCard {
               }
 
               if (profileRefreshFailure(this.item).length > 0) {
-                Text(`更新失败 · ${profileRefreshFailure(this.item)}`)
+                Text(tr('update_failed_reason', [String(profileRefreshFailure(this.item))]))
                   .id(`profile-refresh-error-${this.index}`)
                   .fontSize(ThemeFont.caption)
                   .fontColor(ThemeColors.statusError)
@@ -191,8 +192,9 @@ struct ProfileListCard {
             bottom: isMediumOrLarger(this.widthBp) ? 15 : (this.item.quota !== null ? 10 : 14)
           })
           .alignItems(VerticalAlign.Center)
-          .accessibilityText(`${this.item.name}，${this.isSelected ? '已选中' : '未选中'}，${this.statusLabel()}` +
-            (profileRefreshFailure(this.item).length > 0 ? `，更新失败，${profileRefreshFailure(this.item)}` : ''))
+          .accessibilityText(tr('profile_accessibility', [this.item.name,
+            this.isSelected ? tr('selected') : tr('not_selected'), this.statusLabel()]) +
+            (profileRefreshFailure(this.item).length > 0 ? tr('update_failed_suffix', [String(profileRefreshFailure(this.item))]) : ''))
           .hoverEffect(HoverEffect.None)
           .enabled(!this.profileBusy)
           .onClick((): void => {
@@ -224,7 +226,7 @@ struct ProfileListCard {
               .onHover((over: boolean): void => {
                 this.hoveredAction = over ? 'refresh' : '';
               })
-              .accessibilityText(`更新订阅 ${this.item.name}`)
+              .accessibilityText(tr('refresh_subscription', [String(this.item.name)]))
               .onClick((): void => {
                 this.onRefreshProfile(this.item.id);
               })
@@ -246,7 +248,7 @@ struct ProfileListCard {
             .onHover((over: boolean): void => {
               this.hoveredAction = over ? 'more' : '';
             })
-            .accessibilityText(`${this.item.name} 更多操作`)
+            .accessibilityText(tr('item_more_actions', [String(this.item.name)]))
             .onClick((): void => {
               this.onMoreProfile(this.item.id);
             })
@@ -306,13 +308,13 @@ export struct ProfilesTab {
   @Builder
   private buildAddMenu() {
     Menu() {
-      MenuItem({ content: '添加订阅链接' })
+      MenuItem({ content: tr('add_subscription_url') })
         .id('add-menu-subscription')
         .onClick((): void => {
           this.forms.open('add');
         })
 
-      MenuItem({ content: '从本地文件导入 (.json)' })
+      MenuItem({ content: tr('import_local_file_json') })
         .id('add-menu-local')
         .onClick((): void => {
           this.controller?.runImportLocal();
@@ -324,7 +326,7 @@ export struct ProfilesTab {
     Column() {
       Row() {
         Row() {
-          Text('配置')
+          Text(tr('profiles'))
             .fontSize(ThemeFont.appTitle)
             .fontWeight(FontWeight.Bold)
             .fontColor(ThemeColors.textPrimary)
@@ -337,7 +339,7 @@ export struct ProfilesTab {
                   ToolbarAction({
                     icon: $r('sys.symbol.arrow_clockwise'),
                     iconSize: 16,
-                    label: '全部更新',
+                    label: tr('update_all'),
                     compact: !isMediumOrLarger(this.widthBp)
                   })
                 }
@@ -349,14 +351,14 @@ export struct ProfilesTab {
                 .enabled(!this.catalog.busy)
                 // Selection also locks actions briefly. Dim the toolbar only for subscription refreshes.
                 .opacity(this.catalog.refreshingProfileId.length > 0 ? 0.45 : 1)
-                .accessibilityText('全部更新订阅')
+                .accessibilityText(tr('update_all_subscriptions'))
                 .onClick((): void => {
                   this.controller?.refreshAll();
                 })
               }
 
               Row() {
-                ToolbarAction({ icon: $r('sys.symbol.plus'), label: '添加', primary: true, iconSize: 15 })
+                ToolbarAction({ icon: $r('sys.symbol.plus'), label: tr('add'), primary: true, iconSize: 15 })
               }
               .id('profiles-add-btn')
               .focusable(true)
@@ -364,7 +366,7 @@ export struct ProfilesTab {
               .padding({ left: 2, right: 2 })
               .justifyContent(FlexAlign.Center)
               .enabled(!this.catalog.busy)
-              .accessibilityText('添加配置')
+              .accessibilityText(tr('add_profile'))
               .bindMenu(this.buildAddMenu())
             }
           }

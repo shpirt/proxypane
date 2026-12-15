@@ -1,6 +1,6 @@
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import {
-  ConnectionArgs, ConnectionCounts, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter, countConnections,
+  tr, ConnectionArgs, ConnectionCounts, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter, countConnections,
   emptyConnectionsState, UiConnectionsController, UiConnectionsState
 } from '@proxypane/contract';
 import { isMediumOrLarger, ThemeColors, ThemeMotion } from '../theme/ThemeTokens';
@@ -54,10 +54,10 @@ export struct ConnectionsDestination {
   private change(args: ConnectionArgs): void {
     if (this.model.view.busy || !this.currentSession() || (args.action === 'close' && !args.id)) return;
     if (args.action === 'close_all' && this.model.view.failures > 0) {
-      this.notify('请刷新列表后再断开全部连接');
+      this.notify(tr('refresh_before_close'));
       return;
     }
-    this.controller?.change(args).catch(() => { this.notify('操作未完成，请重试'); });
+    this.controller?.change(args).catch(() => { this.notify(tr('operation_failed_try_again')); });
   }
 
   private confirmCloseAllConnections(): void {
@@ -67,10 +67,10 @@ export struct ConnectionsDestination {
       return;
     }
     this.getUIContext().showAlertDialog({
-      message: '断开全部活跃连接？',
-      primaryButton: { value: '取消', action: (): void => {} },
+      message: tr('close_all_active_connections'),
+      primaryButton: { value: tr('cancel'), action: (): void => {} },
       secondaryButton: {
-        value: '全部断开',
+        value: tr('close_all'),
         fontColor: ThemeColors.statusError,
         action: (): void => {
           if (this.currentSession() === session) this.change({ action: 'close_all' });
@@ -97,9 +97,9 @@ export struct ConnectionsDestination {
   @Builder
   private buildConnectionsMoreMenu() {
     Menu() {
-      MenuItemGroup({ header: '排序方式' }) {
+      MenuItemGroup({ header: tr('sort_by') }) {
         MenuItem({
-          content: '最新建立',
+          content: tr('newest_first'),
           symbolEndIcon: this.model.sort === 'date' ?
             new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([ThemeColors.accentText]) : undefined
         })
@@ -109,7 +109,7 @@ export struct ConnectionsDestination {
           })
 
         MenuItem({
-          content: '实时速率',
+          content: tr('speed'),
           symbolEndIcon: this.model.sort === 'rate' ?
             new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([ThemeColors.accentText]) : undefined
         })
@@ -119,7 +119,7 @@ export struct ConnectionsDestination {
           })
 
         MenuItem({
-          content: '总流量',
+          content: tr('total_traffic'),
           symbolEndIcon: this.model.sort === 'total' ?
             new SymbolGlyphModifier($r('sys.symbol.checkmark')).fontColor([ThemeColors.accentText]) : undefined
         })
@@ -131,7 +131,7 @@ export struct ConnectionsDestination {
 
       MenuItemGroup() {
         if (this.tab === 'active' || this.tab === 'all') {
-          MenuItem({ content: '断开全部连接' })
+          MenuItem({ content: tr('close_all_connections') })
             .id('conn-menu-close-all')
             .contentFontColor(this.counts().active > 0 ? ThemeColors.statusError : ThemeColors.textMuted)
             .enabled(this.counts().active > 0 && !this.model.view.busy && this.model.view.failures === 0)
@@ -140,7 +140,7 @@ export struct ConnectionsDestination {
             })
         }
         if (this.tab === 'closed' || this.tab === 'all') {
-          MenuItem({ content: '清空已关闭记录' })
+          MenuItem({ content: tr('clear_closed_connections') })
             .id('conn-menu-clear-closed')
             .contentFontColor(this.counts().closed > 0 ? ThemeColors.statusError : ThemeColors.textMuted)
             .enabled(this.counts().closed > 0 && !this.model.view.busy)
@@ -170,7 +170,7 @@ export struct ConnectionsDestination {
       .justifyContent(FlexAlign.Center)
       .enabled(this.connected && this.featureEnabled)
       .opacity(this.connected && this.featureEnabled ? 1 : 0.45)
-      .accessibilityText(this.model.searchOpen ? '关闭搜索' : '搜索连接')
+      .accessibilityText(this.model.searchOpen ? tr('close_search') : tr('search_connections'))
       .onClick((): void => {
         this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
           this.model.searchOpen = !this.model.searchOpen;
@@ -195,14 +195,14 @@ export struct ConnectionsDestination {
       .justifyContent(FlexAlign.Center)
       .enabled(this.connected && this.featureEnabled)
       .opacity(this.connected && this.featureEnabled ? 1 : 0.45)
-      .accessibilityText(this.model.paused ? '恢复刷新' : '暂停刷新')
+      .accessibilityText(this.model.paused ? tr('resume_updates') : tr('pause_updates'))
       .onClick((): void => {
         this.model.paused = !this.model.paused;
         this.onPauseChange();
         if (this.model.paused) {
-          this.notify('已暂停刷新');
+          this.notify(tr('updates_paused'));
         } else {
-          this.notify('已恢复实时刷新');
+          this.notify(tr('live_updates_resumed'));
         }
       })
 
@@ -221,7 +221,7 @@ export struct ConnectionsDestination {
       .justifyContent(FlexAlign.Center)
       .enabled(this.connected && this.featureEnabled)
       .opacity(this.connected && this.featureEnabled ? 1 : 0.45)
-      .accessibilityText('更多操作')
+      .accessibilityText(tr('more_actions'))
       .bindMenu(
         this.connected && this.featureEnabled ?
           this.buildConnectionsMoreMenu() : undefined
@@ -291,7 +291,7 @@ export struct ConnectionsDestination {
     .width('100%')
     .height('100%')
     .bindSheet($$this.showDetail, this.buildConnectionDetailSheet(), {
-      title: { title: '连接详情' },
+      title: { title: tr('connection_details') },
       height: SheetSize.FIT_CONTENT,
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
       detents: [SheetSize.FIT_CONTENT],

@@ -2,18 +2,18 @@ import { formatClockTime } from './Connections';
 
 // Only these machine codes cross the storage boundary. Never persist an operation ID or error payload.
 const messages = {
-  created: '应用启动', destroyed: '应用退出', foreground: '进入前台', background: '进入后台',
-  service_created: '连接服务已启动', service_destroyed: '连接服务已销毁',
-  requested: '发起连接', extension_requested: '请求启动 VPN 服务', granted: '已获得 VPN 授权',
-  denied: '未获 VPN 授权', conflict: '检测到 VPN 冲突', channel: '控制通道已就绪',
-  starting: '请求建立会话', connected: '已确认连接', attached: '接入已有会话',
-  unavailable: '上次会话状态未确认', ending: '上次会话仍在结束', failed: '建立连接失败',
-  lost: '与连接服务失去联系', restored: '已恢复与连接服务的通信',
-  interrupted: '无法恢复会话，原因未确认', ended: '连接服务已结束',
-  reload: '请求重载配置', reloaded: '配置已重载', reload_failed: '配置重载失败',
-  reconnect: '配置变更需要重新连接', stop: '请求断开', cancel: '请求取消连接',
-  cancelled: '已取消连接', stopped: '已确认断开', unconfirmed: '断开结果未确认',
-  cleanup_failed: '会话清理失败'
+  created: 'App started', destroyed: 'App exited', foreground: 'Entered foreground', background: 'Entered background',
+  service_created: 'Connection service started', service_destroyed: 'Connection service destroyed',
+  requested: 'Connection requested', extension_requested: 'VPN service start requested', granted: 'VPN permission granted',
+  denied: 'VPN permission denied', conflict: 'VPN conflict detected', channel: 'Control channel ready',
+  starting: 'Session requested', connected: 'Connection confirmed', attached: 'Attached to existing session',
+  unavailable: 'Previous session status unknown', ending: 'Previous session still closing', failed: 'Connection failed',
+  lost: 'Lost contact with connection service', restored: 'Contact with connection service restored',
+  interrupted: 'Could not restore session for an unknown reason', ended: 'Connection service ended',
+  reload: 'Profile reload requested', reloaded: 'Profile reloaded', reload_failed: 'Profile reload failed',
+  reconnect: 'Profile change requires reconnection', stop: 'Disconnection requested', cancel: 'Cancellation requested',
+  cancelled: 'Connection cancelled', stopped: 'Disconnection confirmed', unconfirmed: 'Disconnection unconfirmed',
+  cleanup_failed: 'Session cleanup failed'
 };
 
 export type ProcessEventKind = keyof typeof messages;
@@ -93,19 +93,19 @@ function resultOf(events: ProcessEvent[]): string {
   // A delayed permission callback must never turn a completed disconnect into a failed start.
   for (let i = events.length - 1; i >= 0; i--) {
     switch (events[i].kind) {
-      case 'stopped': return '主动断开';
-      case 'cancelled': return '已取消';
-      case 'cleanup_failed': return '清理失败';
-      case 'unconfirmed': case 'stop': case 'cancel': return '断开未确认';
-      case 'interrupted': return '连接意外中断';
-      case 'ended': return '服务已结束';
-      case 'lost': return '失去联系';
-      case 'connected': case 'restored': case 'reloaded': return '已连接';
-      case 'attached': return '接入已有会话';
-      case 'denied': case 'conflict': case 'failed': case 'ending': return '连接失败';
+      case 'stopped': return 'stopped';
+      case 'cancelled': return 'cancelled';
+      case 'cleanup_failed': return 'cleanup_failed';
+      case 'unconfirmed': case 'stop': case 'cancel': return 'stop_pending';
+      case 'interrupted': return 'interrupted';
+      case 'ended': return 'ended';
+      case 'lost': return 'lost';
+      case 'connected': case 'restored': case 'reloaded': return 'connected';
+      case 'attached': return 'attached';
+      case 'denied': case 'conflict': case 'failed': case 'ending': return 'failed';
     }
   }
-  return '结果未确认';
+  return 'unknown';
 }
 
 function processGroup(events: ProcessEvent[]): ProcessGroup {
@@ -114,7 +114,7 @@ function processGroup(events: ProcessEvent[]): ProcessGroup {
   const end = formatClockTime(events[events.length - 1].time, false);
   const range = start === end ? start : start + ' – ' + end;
   return {
-    key, events, outcome: key ? resultOf(events) : '应用与服务', range: key ? range : '其他事件',
+    key, events, outcome: key ? resultOf(events) : 'service', range: key ? range : '',
     partial: key !== '' && events[0].kind !== 'requested'
   };
 }

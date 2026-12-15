@@ -5,13 +5,13 @@ const { searchCatalog } = load('HarmonyAppCatalog');
 
 // A match in another category must not send the user to manual entry.
 const query = ' UnionPay ';
-const found = searchCatalog(query, '全部');
+const found = searchCatalog(query, 'all');
 assert.deepEqual(found.items.map(item => item.name), ['云闪付']);
 assert.equal(found.otherCategoriesOnly, false);
-assert.deepEqual(searchCatalog(query, '社交'), { items: [], otherCategoriesOnly: true });
-assert.deepEqual(searchCatalog('云闪付', '支付银行'), found);
-assert.deepEqual(searchCatalog('org.example.missing', '社交'), { items: [], otherCategoriesOnly: false });
-assert.equal(searchCatalog('   ', '社交').items.some(item => item.name === '微信'), true);
+assert.deepEqual(searchCatalog(query, 'social'), { items: [], otherCategoriesOnly: true });
+assert.deepEqual(searchCatalog('云闪付', 'finance'), found);
+assert.deepEqual(searchCatalog('org.example.missing', 'social'), { items: [], otherCategoriesOnly: false });
+assert.equal(searchCatalog('   ', 'social').items.some(item => item.name === '微信'), true);
 
 const current = Object.freeze(['org.example.manual', 'org.example.b']);
 const visible = ['org.example.a', 'org.example.b'];

@@ -1,16 +1,17 @@
-import { latencyLabelColor, ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+import { StructuredLatency } from '@proxypane/contract';
+import { formatLatencyText, latencyColor, ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
 @Component
 export struct GlobalExitSheet {
   @Prop candidates: string[] = [];
   @Prop selectedTag: string = '';
-  @Prop nodeDelayMap: Record<string, string> = {};
+  @Prop nodeLatencyMap: Record<string, StructuredLatency> = {};
   @Prop memberTypeMap: Record<string, string> = {};
   @Prop busy: boolean = false;
   onPick: (tag: string) => void = (): void => {};
 
   private delayLabel(tag: string): string {
-    return this.nodeDelayMap[tag] ?? '';
+    return formatLatencyText(this.nodeLatencyMap[tag]);
   }
 
   private protoLabel(tag: string): string {
@@ -59,7 +60,7 @@ export struct GlobalExitSheet {
               Text(this.delayLabel(tag))
                 .fontSize(ThemeFont.rowValue)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(latencyLabelColor(this.delayLabel(tag)))
+                .fontColor(latencyColor(this.nodeLatencyMap[tag]))
                 .fontFeature("'tnum' 1")
             }
           }

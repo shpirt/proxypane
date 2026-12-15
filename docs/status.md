@@ -24,6 +24,7 @@
 | [M3-005](tasks/M3-005-adaptive-ui.md) | in_progress | 双端主界面、连接记录、运行日志和订阅表单已分批复核，补测剩余失败路径 |
 | [M3-006](tasks/M3-006-quality-audit.md) | in_progress | [配置重载与旧订阅响应修复](evidence/2026-12-13-m3-006-static-fixes.md)已通过主机回归和签名构建，未装机。[入口拆分](tasks/M3-006/entry-state.md)待验证连接记录移除时详情自动收起。名单内浏览器未取得代理响应 |
 | [M3-008](tasks/M3-008-log-improvements.md) | in_progress | 真机核对进程历史分组、缺失提示、复制和导出，待独立复核 |
+| [M3-009](tasks/M3-009-internationalization.md) | in_progress | 三语界面与英文诊断包已实现，待系统语言切换补测与独立复核 |
 
 [M3-007 配置管理收尾](tasks/M3-007-profile-storage.md) 已完成。
 

@@ -11,7 +11,6 @@ export interface UiProfileState {
   refreshingProfileId: string;
   profileErrorText: string;
   profileStatusMessage: string;
-  profileText: string;
 }
 
 export interface PickedJsonFile {
@@ -21,6 +20,7 @@ export interface PickedJsonFile {
 
 export interface UiProfilePorts {
   manager: ProfileManager;
+  translate: (key: string, args?: string[]) => string;
   describeError: (code: string) => string;
   isVpnActive: () => boolean;
   getRunningProfileId?: () => string;
@@ -105,13 +105,13 @@ export class UiProfileController {
   // Drafts can change while the accepted operation still owns the storage write.
   private addDraftRevision: number = 0;
   private editDraftRevision: number = 0;
-  private profileText: string = '当前配置：正在加载';
 
   constructor(ports: UiProfilePorts) {
     this.ports = ports;
   }
 
   snapshot(): UiProfileState {
+    const errorCode = this.catalogError || this.actionError;
     return {
       profiles: this.profiles,
       selectedProfileId: this.selectedProfileId,
@@ -119,9 +119,8 @@ export class UiProfileController {
       hasSelectedProfile: this.hasSelectedProfile,
       profileBusy: this.profileBusy,
       refreshingProfileId: this.refreshingProfileId,
-      profileErrorText: this.catalogError || this.actionError,
-      profileStatusMessage: this.profileStatusMessage,
-      profileText: this.profileText
+      profileErrorText: errorCode ? this.ports.describeError(errorCode) : '',
+      profileStatusMessage: this.profileStatusMessage
     };
   }
 
@@ -225,18 +224,14 @@ export class UiProfileController {
       await this.ports.onSelectedLoaded(this.selectedMeta, current);
       if (!current()) return undefined;
       this.catalogError = '';
-      const meta = this.selectedMeta;
-      this.profileText = meta === undefined || meta.current === null ? '当前配置：未导入' :
-        `当前配置：${meta.name} (r${meta.current.rev}, ${meta.current.bytes} B, ${meta.status})`;
-      this.ports.onShow('profile', this.profileText);
+      this.ports.onShow('profile', 'profile.loaded');
       this.emit();
       return generation;
     } catch (error) {
       if (!current()) return undefined;
       const code = error instanceof StoreError ? (error as StoreError).code : 'store_error';
-      this.catalogError = this.ports.describeError(code);
-      this.profileText = `Profile: unreadable (${code})`;
-      this.ports.onShow('profile', this.profileText);
+      this.catalogError = code;
+      this.ports.onShow('profile', 'profile.unreadable');
       this.emit();
       return undefined;
     }
@@ -262,7 +257,7 @@ export class UiProfileController {
         this.ports.onProfileSelectedByUser?.(meta);
       }
     } catch (error) {
-      this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
+      this.actionError = profileActionCode(error as Object);
       this.ports.onShow('message', formatProfileActionLog('Select failed', error as Object));
       this.emit();
     }
@@ -294,10 +289,10 @@ export class UiProfileController {
       this.ports.onShow('message', `Imported${notes}`);
       await this.refresh();
     } catch (error) {
-      this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
+      this.actionError = profileActionCode(error as Object);
       this.ports.onShow('message', formatProfileActionLog('Import refused', error as Object));
       this.emit();
-      this.ports.onToast(this.actionError);
+      this.ports.onToast(this.ports.describeError(this.actionError));
     }
   }
 
@@ -315,7 +310,7 @@ export class UiProfileController {
       return;
     }
     const trimmedUrl = rawUrl.trim();
-    const urlError = trimmedUrl.length === 0 ? '请输入 https:// 订阅链接' : this.subscriptionUrlError(trimmedUrl);
+    const urlError = trimmedUrl.length === 0 ? this.ports.translate('enter_an_https_subscription_url') : this.subscriptionUrlError(trimmedUrl);
     if (urlError.length > 0) {
       this.ports.onToast(urlError);
       return;
@@ -331,11 +326,11 @@ export class UiProfileController {
         this.ports.onShow('message', `profile.subscription_added notes=${outcome.notes.length}`);
         await this.refresh();
         if (revision === this.addDraftRevision) onSuccess();
-        this.ports.onToast('订阅已添加');
+        this.ports.onToast(this.ports.translate('subscription_added'));
       } catch (error) {
         this.ports.onShow('message', formatProfileActionLog('Subscription failed', error as Object));
         if (revision !== this.addDraftRevision) {
-          this.ports.onToast('添加订阅失败');
+          this.ports.onToast(this.ports.translate('could_not_add_subscription'));
           return;
         }
         this.ports.onToast(describeProfileActionError(error as Object, this.ports.describeError));
@@ -382,9 +377,9 @@ export class UiProfileController {
           outcome !== undefined && this.matchesRevision(outcome.meta)) {
           if (outcome.changed !== false) {
             this.ports.onProfileContentChanged?.(outcome.meta);
-            this.notifyStatus('订阅已更新');
+            this.notifyStatus(this.ports.translate('subscription_updated'));
           } else {
-            this.notifyStatus('订阅已是最新，配置无变化');
+            this.notifyStatus(this.ports.translate('subscription_current'));
           }
         }
       } finally {
@@ -401,7 +396,7 @@ export class UiProfileController {
     const targets = this.profiles.filter((p: ProfileMeta): boolean =>
       p.source === 'subscription' && p.status !== 'url_unreadable');
     if (targets.length === 0) {
-      this.notifyStatus('暂无可直接更新的订阅（请先修复链接）');
+      this.notifyStatus(this.ports.translate('fix_subscription_urls'));
       this.emit();
       return;
     }
@@ -439,15 +434,19 @@ export class UiProfileController {
       const total = okCount + failed;
       if (total === 0) return;
       if (okCount === 0) {
-        this.notifyStatus(`${failed} 个订阅全部更新失败`);
+        this.notifyStatus(this.ports.translate('updates_failed', [String(failed)]));
       } else if (failed > 0) {
-        const changed = changedCount > 0 ? `${changedCount} 个有变化，` : '';
-        const unchanged = okCount > changedCount ? `${okCount - changedCount} 个无变化，` : '';
-        this.notifyStatus(`${changed}${unchanged}${failed} 个失败`);
+        const unchanged = okCount - changedCount;
+        const message = changedCount === 0 ?
+          this.ports.translate('subscription_unchanged_failed', [String(unchanged), String(failed)]) :
+          unchanged === 0 ?
+            this.ports.translate('subscription_changed_failed', [String(changedCount), String(failed)]) :
+            this.ports.translate('subscription_mixed_failed', [String(changedCount), String(unchanged), String(failed)]);
+        this.notifyStatus(message);
       } else {
         this.notifyStatus(changedCount > 0 ?
-          `已更新 ${okCount}/${total} 个订阅（${changedCount} 个有变化）` :
-          `已检查 ${okCount}/${total} 个订阅，配置均无变化`);
+          this.ports.translate('subscriptions_updated', [String(okCount), String(total), String(changedCount)]) :
+          this.ports.translate('subscriptions_checked', [String(okCount), String(total)]));
       }
       this.emit();
     });
@@ -465,15 +464,15 @@ export class UiProfileController {
         if (await this.readCatalog() !== this.refreshGeneration || !this.matchesRevision(outcome.meta)) return;
         if (outcome.changed !== false) {
           this.ports.onProfileContentChanged?.(outcome.meta);
-          this.notifyStatus(`已重新导入 ${outcome.meta.name}`);
+          this.notifyStatus(this.ports.translate('reimported', [String(outcome.meta.name)]));
         } else {
-          this.notifyStatus(`${outcome.meta.name} 内容无变化`);
+          this.notifyStatus(this.ports.translate('profile_unchanged', [String(outcome.meta.name)]));
         }
       } catch (error) {
-        this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
+        this.actionError = profileActionCode(error as Object);
         this.ports.onShow('message', formatProfileActionLog('Reimport refused', error as Object));
         this.emit();
-        this.ports.onToast(this.actionError);
+        this.ports.onToast(this.ports.describeError(this.actionError));
       }
     });
   }
@@ -489,7 +488,7 @@ export class UiProfileController {
         if (this.isRunningProfile(id)) {
           const stopped = await this.ports.disconnectVpn();
           if (!stopped) {
-            this.actionError = '请先断开当前 VPN 连接后再试';
+            this.actionError = 'vpn_active_disconnect_required';
             this.emit();
             return;
           }
@@ -501,10 +500,10 @@ export class UiProfileController {
           this.actionError = '';
           this.ports.onShow('message', 'Profile deleted');
           await this.refresh();
-          this.notifyStatus('配置已删除');
+          this.notifyStatus(this.ports.translate('profile_deleted'));
           this.emit();
         } catch (error) {
-          this.actionError = describeProfileActionError(error as Object, this.ports.describeError);
+          this.actionError = profileActionCode(error as Object);
           this.ports.onShow('message', formatProfileActionLog('Delete failed', error as Object));
           this.emit();
         }
@@ -525,11 +524,11 @@ export class UiProfileController {
     const nextName = rawName.trim();
     const nextUrl = rawUrl.trim();
     if (nextName.length === 0) {
-      this.ports.onToast('配置名称不能为空');
+      this.ports.onToast(this.ports.translate('enter_a_profile_name'));
       return;
     }
     if (target.source === 'subscription' && target.status === 'url_unreadable' && nextUrl.length === 0) {
-      this.ports.onToast('原链接已不可读，请输入新的 https:// 订阅链接');
+      this.ports.onToast(this.ports.translate('replacement_url_required'));
       return;
     }
     if (target.source === 'subscription' && nextUrl.length > 0) {
@@ -554,13 +553,13 @@ export class UiProfileController {
         if (changes.subscriptionUrl !== undefined) this.pendingRefreshErrors.delete(target.id);
       }
       this.actionError = '';
-      this.notifyStatus('配置已更新');
+      this.notifyStatus(this.ports.translate('profile_updated'));
       await this.refresh();
       if (revision === this.editDraftRevision) onSuccess();
     } catch (error) {
       this.ports.onShow('message', formatProfileActionLog('Edit failed', error as Object));
       if (revision !== this.editDraftRevision) {
-        this.ports.onToast('保存配置失败');
+        this.ports.onToast(this.ports.translate('could_not_save_profile'));
         return;
       }
       this.ports.onToast(describeProfileActionError(error as Object, this.ports.describeError));

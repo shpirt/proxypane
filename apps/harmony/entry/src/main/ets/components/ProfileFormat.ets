@@ -1,4 +1,4 @@
-import { describeUserError, formatByteCount } from '@proxypane/contract';
+import { tr, describeUserError, formatByteCount } from '@proxypane/contract';
 import { ProfileMeta, SubscriptionQuota } from '@proxypane/profile-store';
 
 export function profileRefreshFailure(item: ProfileMeta): string {
@@ -7,9 +7,9 @@ export function profileRefreshFailure(item: ProfileMeta): string {
   return describeUserError(item.lastRefreshErrorCode);
 }
 
-export function formatProfileTime(ms: number): string {
+export function formatProfileTime(ms: number, compact: boolean = false): string {
   if (!Number.isFinite(ms) || ms <= 0) {
-    return '刚刚';
+    return tr('just_now');
   }
   const date = new Date(ms);
   const now = new Date();
@@ -18,26 +18,26 @@ export function formatProfileTime(ms: number): string {
   if (date.getFullYear() === now.getFullYear() &&
     date.getMonth() === now.getMonth() &&
     date.getDate() === now.getDate()) {
-    return `今天 ${h}:${m}`;
+    return compact ? `${h}:${m}` : tr('today_time', [String(h), String(m)]);
   }
   const mon = date.getMonth() + 1;
   const day = date.getDate();
-  return `${mon}/${day} ${h}:${m}`;
+  const shortDate = tr('short_date', [String(mon), String(day)]);
+  return compact ? shortDate : `${shortDate} ${h}:${m}`;
 }
 
 export function formatProfileSource(item: ProfileMeta): string {
   const parts: string[] = [];
-  parts.push(item.source === 'file' ? '本地文件' : '订阅');
+  parts.push(item.source === 'file' ? tr('local_file') : tr('subscription'));
   if (item.nodeCount > 0) {
-    parts.push(`${item.nodeCount} 个节点`);
+    parts.push(tr('node_count', [String(item.nodeCount)]));
   }
   return parts.join(' · ');
 }
 
 export function formatProfileUpdate(item: ProfileMeta, compact: boolean): string {
-  const time = formatProfileTime(item.updatedAt);
-  const label = compact ? (time.startsWith('今天 ') ? time.slice(3) : time.split(' ')[0]) : time;
-  return `${label} ${item.source === 'file' ? '导入' : '更新'}`;
+  const label = formatProfileTime(item.updatedAt, compact);
+  return item.source === 'file' ? tr('import_time', [String(label)]) : tr('update_time', [String(label)]);
 }
 
 export function formatProfileSummaryLine(item: ProfileMeta): string {
@@ -69,9 +69,9 @@ export function quotaPercent(q: SubscriptionQuota): number {
 export function quotaUsageText(q: SubscriptionQuota): string {
   const usedStr = formatQuotaBytes(quotaUsedBytes(q));
   if (q.total > 0) {
-    return `已用 ${usedStr} / ${formatQuotaBytes(q.total)}`;
+    return tr('quota_used_total', [String(usedStr), String(formatQuotaBytes(q.total))]);
   }
-  return `已用 ${usedStr}`;
+  return tr('quota_used', [String(usedStr)]);
 }
 
 export function formatExpireDate(expireSec: number): string {
@@ -82,15 +82,15 @@ export function formatExpireDate(expireSec: number): string {
   const year = d.getFullYear();
   const mon = d.getMonth() + 1 < 10 ? `0${d.getMonth() + 1}` : `${d.getMonth() + 1}`;
   const day = d.getDate() < 10 ? `0${d.getDate()}` : `${d.getDate()}`;
-  return `${year}-${mon}-${day}`;
+  return tr('year_month_day', [String(year), mon, day]);
 }
 
 export function formatAppScopeLabel(item: ProfileMeta): string {
   if (item.appScope === 'only') {
-    return item.appCount > 0 ? `仅代理 ${item.appCount} 个应用` : '仅代理指定应用';
+    return item.appCount > 0 ? tr('proxied_count', [String(item.appCount)]) : tr('proxy_selected_apps_only');
   }
   if (item.appScope === 'except') {
-    return item.appCount > 0 ? `已绕过 ${item.appCount} 个应用` : '已绕过指定应用';
+    return item.appCount > 0 ? tr('bypassed_count', [String(item.appCount)]) : tr('selected_apps_bypass_vpn');
   }
-  return '全部应用';
+  return tr('all_apps');
 }

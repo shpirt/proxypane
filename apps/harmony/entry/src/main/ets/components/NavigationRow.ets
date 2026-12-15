@@ -21,6 +21,7 @@ export struct NavigationRow {
         if (this.value.length > 0) {
           Text(this.value)
             .fontSize(ThemeFont.rowValue)
+            .minFontSize(12)
             .fontColor(ThemeColors.textMuted)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })

@@ -538,7 +538,7 @@ header .brand{font-size:16px;gap:6px}header .toolrow{gap:7px}header{gap:10px;max
   <div class="toolrow">
     <label>设备<select id="size"><option value="wide">平板横屏</option><option value="mid">平板竖屏</option><option value="small">手机</option></select></label>
     <label>策略组<select id="amount"><option value="0">无分组</option><option value="1">1 组</option><option value="6">6 组</option><option value="20" selected>20 组</option><option value="50">50 组</option></select></label>
-    <label>页面<select id="route"><option value="home">首页</option><option value="nodes">节点</option><option value="profiles">配置</option><option value="add">添加订阅</option><option value="settings">设置</option><option value="connections">连接</option><option value="apps">分应用代理</option><option value="catalog">选择常见应用</option><option value="about">关于</option><option value="logs">运行日志</option><option value="life">进程日志</option></select></label>
+    <label>页面<select id="route"><option value="home">首页</option><option value="nodes">节点</option><option value="profiles">配置</option><option value="add">添加订阅</option><option value="settings">设置</option><option value="connections">连接</option><option value="apps">应用分流</option><option value="catalog">选择常见应用</option><option value="about">关于</option><option value="logs">运行日志</option><option value="life">进程日志</option></select></label>
     <label>状态<select id="state"><option value="on">已连接</option><option value="error">意外中断</option><option value="off">未连接</option><option data-conn value="stale">刷新失败</option><option data-conn value="failed">加载失败</option><option data-conn value="unavailable">暂不支持</option></select></label>
   </div>
   <div class="toolrow"><label id="compare" hidden>连接页<select id="design"><option value="new">调整后</option><option value="old">原版</option></select></label><button id="night" aria-pressed="false">深色</button><button id="bigger" aria-pressed="false">1.2 倍字号</button><button id="reset">还原</button></div>
@@ -735,7 +735,7 @@ function appPage(){
  const add=box(pickRow('catalog','从常见应用选择','按类别浏览内置应用目录',arrow)+pickRow('manual','手动添加包名','输入或批量粘贴 HarmonyOS 应用包名',arrow))
  const heading='<div class="between splitHint"><h3>已选应用 <span class="mini">'+s.chosen.length+' / 256</span></h3>'+(s.chosen.length?btn('clearApps','清空','link'):'')+'</div>'
  const chosen=box(s.chosen.map((id,i)=>pickRow('removeApp:'+i,quote(builtIn.find(c=>c[2]===id)?.[1]||'手动添加'),quote(id),I('close'))).join(''))
- return bar('分应用代理','',true)+'<div class="body"><div class="stack">'+box(options)+'<div class="scopeNotice'+(custom&&!s.chosen.length?' warning':'')+'">'+hint+'</div>'+(custom?add+'<div>'+heading+(s.chosen.length?chosen:'<div class="empty">尚未添加应用</div>')+'</div>':'')+'</div></div>'
+ return bar('应用分流','',true)+'<div class="body"><div class="stack">'+box(options)+'<div class="scopeNotice'+(custom&&!s.chosen.length?' warning':'')+'">'+hint+'</div>'+(custom?add+'<div>'+heading+(s.chosen.length?chosen:'<div class="empty">尚未添加应用</div>')+'</div>':'')+'</div></div>'
 }
 function catalogGroup(){
  return builtIn.filter(c=>(!s.category||c[0]===cats[s.category])&&(c[1]+' '+c[2]).toLowerCase().includes(s.keyword.trim().toLowerCase()))
@@ -899,7 +899,7 @@ function home(){
  const shortcut=(a,i,t,c)=>btn(a,'<div class="between"><span class="line"><span class="headicon">'+I(i)+'</span><h3>'+t+'</h3></span>'+arrow+'</div><div class="stack" style="gap:7px">'+c+'</div>','box shortcut')
  const rules=s.mode===0?row('tab:nodes','策略分流','共 '+groups.length+' 组','grouphead'):s.mode===1?row('exit','全局出口','<span title="'+nodes[s.exitNode]+'">'+nodes[s.exitNode]+'</span>'):line('直连模式','不使用代理')
  const prof=box(row('switch',on()&&s.running!==s.selected?'切换中…':'当前配置','<span title="'+p[0]+'">'+p[0]+'</span>',on()&&s.running!==s.selected?'switching':'')+(small()?'':('<div class="subtle">'+p[1]+' · '+p[2]+' 个节点 · '+p[3]+(p[1]==='订阅'?' 更新':' 导入')+'</div>'))+(p[4]!=null?'<div><div class="between mini"><span>已用 '+p[4]+' GB / 100 GB</span><span>'+p[5]+'到期</span></div><div class="quota"><i style="width:'+p[4]+'%"></i></div></div>':''),'pad homeprofile')
- const links='<div class="shortcuts">'+shortcut('connections','chain','连接',info('活跃',on()?countActive():'—')+info('已关闭',on()?countEnded():'—'))+shortcut('apps','apps','分应用',info('模式',modes[s.apps])+info('名单',['配置默认','无',s.chosen.length+' 个应用',s.chosen.length+' 个应用'][s.apps]))+'</div>'
+ const links='<div class="shortcuts">'+shortcut('connections','chain','连接',info('活跃',on()?countActive():'—')+info('已关闭',on()?countEnded():'—'))+shortcut('apps','apps','应用分流',info('模式',modes[s.apps])+info('名单',['配置默认','无',s.chosen.length+' 个应用',s.chosen.length+' 个应用'][s.apps]))+'</div>'
  return bar('首页')+'<div class="body home">'+hero+'<div class="homegrid">'+box('<div class="mode">'+seg('mode',['规则','全局','直连'],s.mode)+'</div><div class="rulebody">'+rules+'</div>','policy')+prof+links+'</div></div>'
 }
 
@@ -990,7 +990,7 @@ function profilePage(){
  return bar('配置',btn('update:-2','全部更新','pill')+branch(btn('addmenu',I('plus')+'添加','pill primary'),'添加配置',btn('add','添加订阅链接')+btn('import','从本地文件导入 (.json)')))+'<div class="body">'+list+'</div>'
 }
 function settingsPage(){
- const network=section('网络',row('dns','DNS 解析',dns[s.dns])+row('apps','分应用代理',modes[s.apps])+row('probe','延迟测速地址',probeNames[s.probeChoice])+row('connections','连接管理'))
+ const network=section('网络',row('dns','DNS 解析',dns[s.dns])+row('apps','应用分流',modes[s.apps])+row('probe','延迟测速地址',probeNames[s.probeChoice])+row('connections','连接管理'))
  const other=section('通用',row('theme','深色模式',themeNames[s.theme])+row('notify','状态栏与通知'))+section('支持与关于',row('logs','运行日志')+row('about','关于'))
  return bar('设置')+'<div class="body"><div class="settingsgrid">'+network+'<div class="stack">'+other+'</div></div></div>'
 }
@@ -1100,7 +1100,7 @@ function layer(){
 
  return ''
 }
-const notes={connections:'点按查看详情，向左滑动断开。切换「刷新失败」试试重试。',apps:'选择名单模式可进入常见应用目录或手动添加。',catalog:'使用内置目录样例，未读取本机应用。',about:'沿用现有关于页内容，外部网站只展示入口。',home:'切换分组数量，或试试开关的三种状态。点「策略分流」查看所有组。',nodes:'展开「工作」查看长名称和测速状态。「即时通讯」为自动组。',profiles:'试试悬停在配置主体与更新按钮上。点击主体才切换配置。',settings:'试试连接管理、分应用代理、测速地址、通知和关于。',logs:'向上滚动暂停跟随。点「进程日志」查看连接过程和诊断。',life:'新增事件方案 · 点开「连接失败」查看授权过程。清空仅影响演示数据。',add:'直接点「添加订阅」查看空值校验。点「粘贴」只会填入演示地址。'}
+const notes={connections:'点按查看详情，向左滑动断开。切换「刷新失败」试试重试。',apps:'选择名单模式可进入常见应用目录或手动添加。',catalog:'使用内置目录样例，未读取本机应用。',about:'沿用现有关于页内容，外部网站只展示入口。',home:'切换分组数量，或试试开关的三种状态。点「策略分流」查看所有组。',nodes:'展开「工作」查看长名称和测速状态。「即时通讯」为自动组。',profiles:'试试悬停在配置主体与更新按钮上。点击主体才切换配置。',settings:'试试连接管理、应用分流、测速地址、通知和关于。',logs:'向上滚动暂停跟随。点「进程日志」查看连接过程和诊断。',life:'新增事件方案 · 点开「连接失败」查看授权过程。清空仅影响演示数据。',add:'直接点「添加订阅」查看空值校验。点「粘贴」只会填入演示地址。'}
 const display={connections:connectionsPage,apps:appPage,catalog:catalogPage,about:aboutPage,home,nodes:nodePage,profiles:profilePage,settings:settingsPage,logs:logsPage}
 function fit(){
  const [w,h]=widths()

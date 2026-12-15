@@ -1,3 +1,4 @@
+import { tr } from '@proxypane/contract';
 import { ProfileMeta } from '@proxypane/profile-store';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
@@ -15,7 +16,7 @@ export struct ProfileMoreSheet {
       if (this.profile !== undefined) {
         Column() {
           Row({ space: 10 }) {
-            Text(this.profile.source === 'subscription' ? '编辑名称与链接' : '重命名')
+            Text(this.profile.source === 'subscription' ? tr('edit_name_and_url') : tr('rename'))
               .fontSize(ThemeFont.rowLabel)
               .fontColor(ThemeColors.textPrimary)
               .layoutWeight(1)
@@ -39,7 +40,7 @@ export struct ProfileMoreSheet {
               .margin({ left: 16 })
 
             Row({ space: 10 }) {
-              Text('重新导入本地文件')
+              Text(tr('reimport_local_file'))
                 .fontSize(ThemeFont.rowLabel)
                 .fontColor(ThemeColors.textPrimary)
                 .layoutWeight(1)
@@ -63,7 +64,7 @@ export struct ProfileMoreSheet {
             .margin({ left: 16 })
 
           Row({ space: 10 }) {
-            Text('配置信息')
+            Text(tr('profile_details'))
               .fontSize(ThemeFont.rowLabel)
               .fontColor(ThemeColors.textPrimary)
               .layoutWeight(1)
@@ -86,7 +87,7 @@ export struct ProfileMoreSheet {
             .margin({ left: 16 })
 
           Row() {
-            Text('删除配置')
+            Text(tr('delete_profile'))
               .fontSize(ThemeFont.rowLabel)
               .fontColor(ThemeColors.statusError)
               .layoutWeight(1)

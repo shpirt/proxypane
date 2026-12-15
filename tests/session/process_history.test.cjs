@@ -44,9 +44,9 @@ const groups = groupProcessEvents([
   { ...event, time: 1010, attempt: id + '2', kind: 'connected' }, event,
   { ...event, time: 1060, attempt: '', kind: 'service_created', role: 'vpn' }
 ]);
-assert.deepEqual(groups.map(g => g.outcome), ['已连接', '连接失败', '应用与服务']);
+assert.deepEqual(groups.map(g => g.outcome), ['connected', 'failed', 'service']);
 assert.deepEqual(groups[1].events.map(e => e.kind), ['requested', 'denied']);
-assert.equal(groupProcessEvents([event])[0].outcome, '结果未确认');
+assert.equal(groupProcessEvents([event])[0].outcome, 'unknown');
 // Background churn must not displace connection attempts in the decoded history.
 const attempts = Array.from({ length: 21 }, (_, i) => ({
   ...event, time: 2000, sequence: i, attempt: id + (i + 1)
@@ -70,7 +70,7 @@ const long = groupProcessEvents([...recent, ...background,
   { ...recent[0], time: 2200, kind: 'stop' }, { ...recent[0], time: 2201, kind: 'stopped' }]);
 assert.equal(long.flatMap(g => g.events).length, 200);
 assert.equal(long[0].events[0].time, 2001);
-assert.equal(long[0].outcome, '主动断开');
+assert.equal(long[0].outcome, 'stopped');
 assert.equal(long[0].partial, true);
 assert.equal(retained[0].partial, false);
 assert.equal(groupProcessEvents([late])[0].partial, true);

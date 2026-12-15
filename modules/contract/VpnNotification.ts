@@ -1,3 +1,4 @@
+import { tr } from './Localization';
 import { ServiceSnapshot } from './ControlProtocol';
 import { ConnectionStatus } from './ControlSessionClient';
 import { RoutingMode } from './RoutingPolicy';
@@ -74,7 +75,7 @@ export function projectVpnNotification(
       active: true,
       content: {
         title: 'ProxyPane VPN',
-        text: '状态待同步（正在重连）',
+        text: tr('sync_reconnecting'),
         additionalText: safeCore
       }
     };
@@ -84,7 +85,7 @@ export function projectVpnNotification(
       active: true,
       content: {
         title: 'ProxyPane VPN',
-        text: '正在连接 VPN',
+        text: tr('connecting_to_vpn'),
         additionalText: safeCore
       }
     };
@@ -96,7 +97,7 @@ export function projectVpnNotification(
         active: true,
         content: {
           title: 'ProxyPane VPN',
-          text: `已连接 · ${formatRoutingModeLabel(routingMode)}`,
+          text: tr('connected_mode', [String(formatRoutingModeLabel(routingMode))]),
           additionalText: safeCore
         }
       };
@@ -106,7 +107,7 @@ export function projectVpnNotification(
         active: true,
         content: {
           title: 'ProxyPane VPN',
-          text: '正在启动 VPN',
+          text: tr('starting_vpn'),
           additionalText: safeCore
         }
       };
@@ -116,7 +117,7 @@ export function projectVpnNotification(
         active: true,
         content: {
           title: 'ProxyPane VPN',
-          text: '正在断开 VPN',
+          text: tr('disconnecting_vpn'),
           additionalText: safeCore
         }
       };

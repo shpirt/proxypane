@@ -1,3 +1,4 @@
+import { tr } from '@proxypane/contract';
 import { common } from '@kit.AbilityKit';
 import { standardContentMaxWidth, ThemeColors, ThemeFont, ThemeRadius } from '../theme/ThemeTokens';
 
@@ -8,20 +9,22 @@ interface AboutItem {
   desc: string;
 }
 
-const ABOUT_ITEMS: AboutItem[] = [
-  {
-    title: '应用性质',
-    desc: '独立开源客户端，与上游内核项目无官方关联或背书，不提供任何内置节点或付费代理服务。'
-  },
-  {
-    title: '数据与隐私',
-    desc: '新增或替换的配置和订阅链接以明文保存在本机应用私有目录。配置详情和编辑页显示完整链接，分享截图前请遮挡。内核日志未经脱敏，分享截图、复制内容或诊断包前请移除敏感信息。'
-  },
-  {
-    title: '开源许可',
-    desc: 'GNU GPL-3.0-or-later，随发布包提供第三方组件清单（SPDX SBOM）与对应源码。'
-  }
-];
+function aboutItems(): AboutItem[] {
+  return [
+    {
+      title: tr('about_this_app'),
+      desc: tr('about_description')
+    },
+    {
+      title: tr('data_and_privacy'),
+      desc: tr('privacy_description')
+    },
+    {
+      title: tr('open_source_license'),
+      desc: tr('license_description')
+    }
+  ];
+}
 
 @Component
 export struct AboutPage {
@@ -38,14 +41,14 @@ export struct AboutPage {
             .width(60)
             .height(60)
             .objectFit(ImageFit.Contain)
-            .accessibilityText('ProxyPane 应用图标')
+            .accessibilityText(tr('proxypane_app_icon'))
 
           Text('ProxyPane')
             .fontSize(ThemeFont.heroTitle)
             .fontWeight(FontWeight.Bold)
             .fontColor(ThemeColors.textPrimary)
 
-          Text(this.versionName ? `版本 ${this.versionName}` : '版本未知')
+          Text(this.versionName ? tr('app_version', [String(this.versionName)]) : tr('version_unknown'))
             .fontSize(ThemeFont.body)
             .fontColor(ThemeColors.textMuted)
         }
@@ -54,7 +57,7 @@ export struct AboutPage {
         .alignItems(HorizontalAlign.Center)
 
         Column() {
-          ForEach(ABOUT_ITEMS, (item: AboutItem, index: number): void => {
+          ForEach(aboutItems(), (item: AboutItem, index: number): void => {
             if (index > 0) {
               Divider()
                 .strokeWidth('1px')
@@ -80,11 +83,11 @@ export struct AboutPage {
             .color(ThemeColors.divider)
             .margin({ left: 16 })
           Column({ space: 4 }) {
-            Text('代理内核')
+            Text(tr('proxy_core'))
               .fontSize(14.5)
               .fontWeight(FontWeight.Medium)
               .fontColor(ThemeColors.textPrimary)
-            Text(this.coreLabel || '内核信息不可用')
+            Text(this.coreLabel || tr('core_information_unavailable'))
               .fontSize(ThemeFont.alert)
               .fontColor(ThemeColors.textMuted)
               .lineHeight(19)
@@ -97,7 +100,7 @@ export struct AboutPage {
             .color(ThemeColors.divider)
             .margin({ left: 16 })
           Column({ space: 4 }) {
-            Text('项目源码')
+            Text(tr('source_code'))
               .fontSize(14.5)
               .fontWeight(FontWeight.Medium)
               .fontColor(ThemeColors.textPrimary)
@@ -107,13 +110,13 @@ export struct AboutPage {
               .lineHeight(19)
               .focusable(true)
               .accessibilityRole(AccessibilityRoleType.HYPERLINK)
-              .accessibilityText('在 GitHub 查看项目源码')
+              .accessibilityText(tr('view_source_on_github'))
               .onClick(async () => {
                 try {
                   const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
                   await context.openLink(SOURCE_URL);
                 } catch (_) {
-                  this.getUIContext().getPromptAction().showToast({ message: '无法打开项目源码链接' });
+                  this.getUIContext().getPromptAction().showToast({ message: tr('source_link_failed') });
                 }
               })
           }

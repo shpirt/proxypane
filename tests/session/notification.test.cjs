@@ -136,3 +136,26 @@ test('a slow passive read does not block an explicit grant or a stop', async () 
   assert.deepEqual(events, ['settings', 'publish', 'cancel']);
   assert.equal(ctrl.snapshot().permission, 'enabled');
 });
+
+test('language changes update the same notification once without cancelling it', async () => {
+  const { setStringLookup } = require('@proxypane/contract');
+  const published = [];
+  const { ctrl, events } = fixture({
+    publish: async (id, label, content) => published.push([id, label, content.text])
+  });
+  try {
+    for (const locale of ['zh_Hans', 'base', 'base', 'zh_Hant']) {
+      setStringLookup(require('../strings.cjs')(locale));
+      await ctrl.sync(projectVpnNotification('connecting', undefined, 'sing-box', 'rule'));
+    }
+    assert.deepEqual(published, [
+      [1001, 'proxypane_vpn', '正在连接 VPN'],
+      [1001, 'proxypane_vpn', 'Connecting to VPN'],
+      [1001, 'proxypane_vpn', '正在連線 VPN']
+    ]);
+    assert.deepEqual(events, []);
+  } finally {
+    setStringLookup(require('../strings.cjs')());
+    ctrl.dispose();
+  }
+});

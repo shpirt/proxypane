@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { buildDiagnosticFiles, DiagnosticContext, DiagnosticFiles, UiLogState, utf8Length } from '@proxypane/contract';
+import { tr, buildDiagnosticFiles, DiagnosticContext, DiagnosticFiles, UiLogState, utf8Length } from '@proxypane/contract';
 import { readLifecycleLog } from './LifecycleLog';
 
 interface ExportFeedback {
@@ -27,7 +27,7 @@ export class DiagnosticExporter {
   async run(context: common.UIAbilityContext | undefined, input: DiagnosticContext, logs: UiLogState): Promise<void> {
     if (this.busy || !this.feedback) return;
     if (!context) {
-      this.feedback.notify('无法打开文件选择器');
+      this.feedback.notify(tr('could_not_open_file_picker'));
       return;
     }
     this.busy = true;
@@ -35,10 +35,10 @@ export class DiagnosticExporter {
       this.feedback.setBusy(true);
       const files = buildDiagnosticFiles(input, logs, readLifecycleLog(context.filesDir));
       if (await saveDiagnosticArchive(context, files, (): boolean => this.feedback !== undefined)) {
-        this.feedback?.notify('已保存诊断包');
+        this.feedback?.notify(tr('diagnostics_saved'));
       }
     } catch (_error) {
-      this.feedback?.notify('导出诊断包失败');
+      this.feedback?.notify(tr('could_not_export_diagnostics'));
     } finally {
       this.busy = false;
       this.feedback?.setBusy(false);

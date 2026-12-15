@@ -484,13 +484,13 @@ async function main() {
       entries: [{ seq: 1, level: 'info', tsMs: 1, text: 'private-kernel-text' }], missed, failed: false
     }, []).summary;
     const report = summary(961);
-    assert.ok(report.includes('累计未读取日志: 961 条'));
-    assert.ok(!summary(0).includes('累计未读取日志'));
+    assert.ok(report.includes('Unread entries: 961'));
+    assert.ok(!summary(0).includes('Unread entries'));
     assert.ok(!summary('secret').includes('secret'));
     assert.doesNotMatch(report, /private-kernel-text|op-1/);
-    assert.ok(report.includes('应用版本: 1.0.0'));
-    assert.ok(report.includes('配置概况: count=2 selected=yes'));
-    assert.ok(report.includes('能力统计: supported=13 unverified=0 unsupported=0'));
+    assert.ok(report.includes('App version: 1.0.0'));
+    assert.ok(report.includes('Profiles: count=2 selected=yes'));
+    assert.ok(report.includes('Capabilities: supported=13 unverified=0 unsupported=0'));
   }
 
   // 10. SessionPreferences parsing, bounds, profile cleanup & serialized store writes

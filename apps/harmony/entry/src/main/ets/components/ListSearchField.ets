@@ -1,3 +1,4 @@
+import { tr } from '@proxypane/contract';
 import { ThemeColors, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
 @Component
@@ -30,7 +31,7 @@ export struct ListSearchField {
             .fontColor([ThemeColors.textMuted])
         }
         .id(this.idPrefix + '-search-clear-btn')
-        .accessibilityText('清除搜索')
+        .accessibilityText(tr('clear_node_search'))
         .width(ThemeSpacing.touchMinHeight)
         .height(ThemeSpacing.touchMinHeight)
         .backgroundColor(Color.Transparent)

@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import {
-  describeUserError, NodeGroup, ProfileRoutingCapabilities, SessionPolicy, SessionPreferencesStore, UiNodesController,
+  tr, describeUserError, NodeGroup, ProfileRoutingCapabilities, SessionPolicy, SessionPreferencesStore, UiNodesController,
   UiSessionCoordinator
 } from '@proxypane/contract';
 import { analyzeProfileGroups, analyzeProfileRouting, checkProfile, CORE_ID } from '@proxypane/vpn';
@@ -40,6 +40,7 @@ export class ProfileBinding {
     const manager = createProfileManager(this.store, ports.context.filesDir, inUse, runningId);
     this.controller = new UiProfileController({
       manager: manager,
+      translate: tr,
       describeError: (code: string): string => describeUserError(code),
       isVpnActive: inUse,
       getRunningProfileId: runningId,
@@ -74,7 +75,7 @@ export class ProfileBinding {
         }
       },
       onProfileDeleted: (id: string): void => {
-        ports.preferences.removeProfile(id).catch(() => { ports.notify('无法清除已删除配置的节点偏好'); });
+        ports.preferences.removeProfile(id).catch(() => { ports.notify(tr('node_preferences_remove_failed')); });
       },
       onShow: ports.onShow,
       onToast: ports.notify

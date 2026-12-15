@@ -2,7 +2,7 @@ import { ToolbarAction } from './ToolbarAction';
 import { UtilityHeader } from './UtilityHeader';
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import {
-  CoreCapabilityEntry, CoreDescriptor, formatClockTime, ProcessEvent, ProcessGroup, processMessage,
+  CoreCapabilityEntry, CoreDescriptor, formatClockTime, ProcessEvent, ProcessGroup, tr,
   unavailableCoreDescriptor
 } from '@proxypane/contract';
 import {
@@ -23,22 +23,24 @@ function revealContent(): TransitionEffect {
 
 function dateLabel(event: ProcessEvent): string {
   const date = new Date(event.time);
-  const year = date.getFullYear() === new Date().getFullYear() ? '' : date.getFullYear() + ' 年 ';
-  return year + (date.getMonth() + 1) + ' 月 ' + date.getDate() + ' 日';
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  return date.getFullYear() === new Date().getFullYear() ? tr('month_day', [String(month), String(day)]) :
+    tr('year_month_day', [String(date.getFullYear()), String(month), String(day)]);
 }
 
 function capabilityLabel(key: string): string {
   switch (key) {
-    case 'groups': return '策略组';
-    case 'nodeSelection': return '节点选择';
-    case 'probe': return '节点延迟测速';
-    case 'traffic': return '流量统计';
-    case 'connections': return '活跃连接管理';
-    case 'networkChange': return '网络切换';
-    case 'tunFd': return '虚拟网卡';
-    case 'egressBypass': return '出口保护';
-    case 'dnsPolicy': return 'DNS 策略';
-    case 'routingModes': return '路由模式';
+    case 'groups': return tr('groups');
+    case 'nodeSelection': return tr('node_selection');
+    case 'probe': return tr('latency_tests');
+    case 'traffic': return tr('traffic_statistics');
+    case 'connections': return tr('active_connection_management');
+    case 'networkChange': return tr('network_switching');
+    case 'tunFd': return tr('virtual_interface');
+    case 'egressBypass': return tr('outbound_protection');
+    case 'dnsPolicy': return tr('dns_policy');
+    case 'routingModes': return tr('routing_mode');
     case 'ipv6': return 'IPv6';
     default: return key.toUpperCase();
   }
@@ -78,17 +80,35 @@ export struct ProcessLogPanel {
 
   private outcome(group: ProcessGroup): string {
     // Process death can leave an established session without a terminal event.
-    return group.outcome === '已连接' && group.key !== this.liveKey ? '结束未确认' : group.outcome;
+    return group.outcome === 'connected' && group.key !== this.liveKey ? 'end_pending' : group.outcome;
+  }
+
+  private outcomeLabel(code: string): string {
+    switch (code) {
+      case 'stopped': return tr('disconnected_by_user');
+      case 'cancelled': return tr('cancelled');
+      case 'cleanup_failed': return tr('cleanup_failed');
+      case 'stop_pending': return tr('disconnect_unconfirmed');
+      case 'interrupted': return tr('connection_interrupted_unexpectedly');
+      case 'ended': return tr('service_ended');
+      case 'lost': return tr('contact_lost');
+      case 'connected': return tr('connected');
+      case 'attached': return tr('joined_existing_session');
+      case 'failed': return tr('connection_failed');
+      case 'service': return tr('app_and_service');
+      case 'end_pending': return tr('end_unconfirmed');
+      default: return tr('outcome_unknown');
+    }
   }
 
   private indicator(outcome: string): Resource {
-    if (outcome === '已连接') {
+    if (outcome === 'connected') {
       return ThemeColors.statusOk;
     }
-    if (outcome === '连接失败' || outcome === '清理失败') {
+    if (outcome === 'failed' || outcome === 'cleanup_failed') {
       return ThemeColors.statusError;
     }
-    if (outcome === '连接意外中断' || outcome === '断开未确认' || outcome === '失去联系') {
+    if (outcome === 'interrupted' || outcome === 'stop_pending' || outcome === 'lost') {
       return ThemeColors.statusWarn;
     }
     return ThemeColors.textMuted;
@@ -96,11 +116,11 @@ export struct ProcessLogPanel {
 
   private confirmClear(): void {
     this.getUIContext().showAlertDialog({
-      title: '清空进程日志？',
-      message: '本地进程记录将被删除，内核日志不受影响。',
-      primaryButton: { value: '取消', action: (): void => {} },
+      title: tr('clear_process_prompt'),
+      message: tr('clear_process_description'),
+      primaryButton: { value: tr('cancel'), action: (): void => {} },
       secondaryButton: {
-        value: '清空',
+        value: tr('clear'),
         fontColor: ThemeColors.statusError,
         action: (): void => {
           this.onClear();
@@ -131,12 +151,12 @@ export struct ProcessLogPanel {
       }
       Row({ space: 7 }) {
         Circle().width(6).height(6).fill(this.indicator(this.outcome(row.group)))
-        Text(this.outcome(row.group))
+        Text(this.outcomeLabel(this.outcome(row.group)))
           .fontSize(ThemeFont.body)
           .fontWeight(FontWeight.Medium)
           .fontColor(ThemeColors.textPrimary)
           .layoutWeight(1)
-        Text(row.group.range).fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
+        Text(row.group.key ? row.group.range : tr('other_events')).fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
         SymbolGlyph($r('sys.symbol.chevron_down'))
           .fontSize(14)
           .fontColor([ThemeColors.textMuted])
@@ -147,13 +167,13 @@ export struct ProcessLogPanel {
       .width('100%')
       .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
       .accessibilityGroup(true)
-      .accessibilityDescription(this.expanded.includes(row.group.key) ? '收起' : '展开')
+      .accessibilityDescription(this.expanded.includes(row.group.key) ? tr('collapse') : tr('expand'))
       .onClick((): void => { this.toggleGroup(row.group.key); })
 
       if (this.expanded.includes(row.group.key)) {
         Column({ space: 12 }) {
           if (row.group.partial) {
-            Text('缺少连接起始记录')
+            Text(tr('missing_connection_start'))
               .fontSize(ThemeFont.caption)
               .fontColor(ThemeColors.textMuted)
           }
@@ -170,11 +190,11 @@ export struct ProcessLogPanel {
                 .fontSize(ThemeFont.caption)
                 .fontColor(ThemeColors.textMuted)
                 .fontFeature('tnum')
-              Text(event.role === 'vpn' ? 'VPN' : '应用')
+              Text(event.role === 'vpn' ? 'VPN' : tr('app'))
                 .fontSize(ThemeFont.caption)
                 .fontColor(event.role === 'vpn' ? ThemeColors.accentText : ThemeColors.textSecondary)
                 .width(30)
-              Text(processMessage(event.kind))
+              Text(tr('event_' + event.kind))
                 .fontSize(ThemeFont.body)
                 .fontColor(ThemeColors.textPrimary)
                 .layoutWeight(1)
@@ -195,10 +215,10 @@ export struct ProcessLogPanel {
     Column({ space: 14 }) {
       Text(this.coreDescriptor.linked ?
         this.coreDescriptor.coreId + ' ' + this.coreDescriptor.coreVersion + ' · ' +
-        this.coreDescriptor.bridgeAbiVersion + ' · ' + this.coreDescriptor.configDialect : '内核未链接')
+        this.coreDescriptor.bridgeAbiVersion + ' · ' + this.coreDescriptor.configDialect : tr('core_not_linked'))
         .id('core-info').fontSize(ThemeFont.body).fontColor(ThemeColors.textPrimary)
       if (this.coreDescriptor.coreRevision.length > 0) {
-        Text('提交 ' + this.coreDescriptor.coreRevision.slice(0, 12))
+        Text(tr('core_commit', [this.coreDescriptor.coreRevision.slice(0, 12)]))
           .fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
       }
       ForEach(this.coreDescriptor.capabilities, (cap: CoreCapabilityEntry) => {
@@ -211,7 +231,7 @@ export struct ProcessLogPanel {
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          Text(cap.support === 'supported' ? '支持' : (cap.support === 'unverified' ? '未验证' : '不支持'))
+          Text(cap.support === 'supported' ? tr('supported') : (cap.support === 'unverified' ? tr('unverified') : tr('unsupported')))
             .fontColor(ThemeColors.textSecondary).fontSize(ThemeFont.body)
         }
         .width('100%')
@@ -225,10 +245,10 @@ export struct ProcessLogPanel {
   @Builder
   private processMenu() {
     Menu() {
-      MenuItem({ content: '技术信息', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.info_circle')) })
+      MenuItem({ content: tr('technical_details'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.info_circle')) })
         .id('logs-tech-toggle')
         .onClick((): void => { this.showTechnicalInfo = true; })
-      MenuItem({ content: '清空进程日志', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash')) })
+      MenuItem({ content: tr('clear_process_logs'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash')) })
         .id('clear-lifecycle-logs-btn')
         .enabled(this.groups.length > 0 || this.readFailed)
         .onClick((): void => { this.confirmClear(); })
@@ -252,7 +272,7 @@ export struct ProcessLogPanel {
       .width(44).height(44)
       .padding(0)
       .backgroundColor(Color.Transparent)
-      .accessibilityText('刷新进程日志')
+      .accessibilityText(tr('refresh_process_logs'))
       .onClick((): void => { this.refresh(); })
       Button({ type: ButtonType.Circle }) {
         if (this.onBack) {
@@ -266,7 +286,7 @@ export struct ProcessLogPanel {
       .width(44).height(44)
       .padding(0)
       .backgroundColor(Color.Transparent)
-      .accessibilityText('进程日志更多操作')
+      .accessibilityText(tr('more_process_log_actions'))
       .bindMenu(this.processMenu())
     }
   }
@@ -279,7 +299,7 @@ export struct ProcessLogPanel {
   @Builder
   private panelHeader() {
     Row() {
-      Text('进程日志')
+      Text(tr('process_logs'))
         .fontSize(ThemeFont.rowLabel)
         .fontWeight(FontWeight.Medium)
         .fontColor(ThemeColors.textPrimary)
@@ -294,9 +314,9 @@ export struct ProcessLogPanel {
   @Builder
   private historyToggle() {
     Row({ space: 8 }) {
-      Text('历史连接记录')
+      Text(tr('connection_history'))
         .fontSize(ThemeFont.body).fontColor(ThemeColors.textSecondary).layoutWeight(1)
-      Text((this.attemptCount() - RECENT_ATTEMPTS) + ' 次')
+      Text(tr('more_attempts', [String(this.attemptCount() - RECENT_ATTEMPTS)]))
         .fontSize(ThemeFont.caption).fontColor(ThemeColors.textMuted)
       SymbolGlyph($r('sys.symbol.chevron_down'))
         .fontSize(14).fontColor([ThemeColors.textMuted])
@@ -307,7 +327,7 @@ export struct ProcessLogPanel {
     .width('100%')
     .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
     .accessibilityGroup(true)
-    .accessibilityDescription(this.showHistory ? '收起' : '展开')
+    .accessibilityDescription(this.showHistory ? tr('collapse') : tr('expand'))
     .onClick((): void => { this.showHistory = !this.showHistory; })
   }
 
@@ -325,7 +345,7 @@ export struct ProcessLogPanel {
       Scroll() {
         Column() {
           if (this.readFailed || this.groups.length === 0) {
-            Text(this.readFailed ? '读取进程记录失败' : '暂无进程记录')
+            Text(this.readFailed ? tr('could_not_read_process_history') : tr('no_process_events'))
               .fontSize(ThemeFont.body)
               .fontColor(this.readFailed ? ThemeColors.statusError : ThemeColors.textMuted)
               .padding({ top: 24, bottom: 24 })
@@ -378,7 +398,7 @@ export struct ProcessLogPanel {
     .borderRadius(panelRadius(this.widthBp))
     .clip(true)
     .bindSheet($$this.showTechnicalInfo, this.technicalInfo(), {
-      title: { title: '技术信息' },
+      title: { title: tr('technical_details') },
       height: SheetSize.FIT_CONTENT,
       preferType: SheetType.CENTER,
       dragBar: true,

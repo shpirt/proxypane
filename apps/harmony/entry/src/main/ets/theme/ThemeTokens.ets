@@ -1,6 +1,6 @@
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { curves } from '@kit.ArkUI';
-import { StructuredLatency, ThemeMode } from '@proxypane/contract';
+import { tr, StructuredLatency, ThemeMode } from '@proxypane/contract';
 
 /** HarmonyOS 7.0 (API 26) surface, semantic color, radius, spacing, and typography tokens. */
 export class ThemeColors {
@@ -161,7 +161,8 @@ export function tabHeaderMinHeight(widthBp: WidthBreakpoint): number {
   return ThemeSpacing.touchMinHeight + headerTopPadding(widthBp) + headerBottomPadding(widthBp);
 }
 
-export function latencyColor(lat: StructuredLatency): Resource {
+export function latencyColor(lat: StructuredLatency | undefined): Resource {
+  if (!lat) return ThemeColors.textMuted;
   if (lat.status === 'ok' && lat.delayMs !== null) {
     if (lat.delayMs <= 150) {
       return ThemeColors.statusOk;
@@ -177,21 +178,19 @@ export function latencyColor(lat: StructuredLatency): Resource {
   return ThemeColors.textMuted;
 }
 
-export function latencyLabelColor(label: string): Resource {
-  if (label === '超时' || label === '失败' || label === '不可用') {
-    return ThemeColors.statusError;
+export function formatLatencyText(lat: StructuredLatency | undefined): string {
+  if (!lat) return '';
+  if (lat.status === 'ok' && lat.delayMs !== null) {
+    return `${lat.delayMs} ms`;
   }
-  if (label.endsWith('ms')) {
-    const val = parseInt(label, 10);
-    if (!Number.isNaN(val)) {
-      if (val <= 150) {
-        return ThemeColors.statusOk;
-      }
-      if (val <= 350) {
-        return ThemeColors.statusWarn;
-      }
-      return ThemeColors.statusError;
-    }
+  if (lat.status === 'timeout') {
+    return tr('timeout');
   }
-  return ThemeColors.textMuted;
+  if (lat.status === 'unsupported') {
+    return tr('unsupported');
+  }
+  if (lat.status === 'error') {
+    return tr('failed');
+  }
+  return '';
 }

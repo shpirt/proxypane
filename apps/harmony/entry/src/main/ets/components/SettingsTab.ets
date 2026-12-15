@@ -1,3 +1,6 @@
+import { SettingsDraft } from '../control/Language';
+import { LanguagePreference, tr } from '@proxypane/contract';
+import { LanguageSheet, languageLabel } from './LanguageSheet';
 import { SessionPresentation } from '../control/SessionPresentation';
 import { DnsStrategySheet } from './DnsStrategySheet';
 import { ThemeModeSheet } from './ThemeModeSheet';
@@ -34,30 +37,30 @@ function shortProbeLabel(url: string): string {
   const withoutScheme = trimmed.replace(/^https?:\/\//i, '');
   const slashIdx = withoutScheme.indexOf('/');
   const host = slashIdx >= 0 ? withoutScheme.slice(0, slashIdx) : withoutScheme;
-  return host.length > 0 ? host : '自定义';
+  return host.length > 0 ? host : tr('custom');
 }
 
 function formatThemeLabel(mode: ThemeMode): string {
   if (mode === 'light') {
-    return '浅色';
+    return tr('light');
   }
   if (mode === 'dark') {
-    return '深色';
+    return tr('dark');
   }
-  return '跟随系统';
+  return tr('follow_system');
 }
 
 function formatNotifyLabel(permission: NotificationPermission): string {
   if (permission === 'enabled') {
-    return '已开启';
+    return tr('enabled');
   }
   if (permission === 'denied') {
-    return '未开启';
+    return tr('off');
   }
   if (permission === 'unavailable') {
-    return '不可用';
+    return tr('unavailable');
   }
-  return '待检查';
+  return tr('not_checked');
 }
 
 @Observed
@@ -67,16 +70,28 @@ export class SettingsPresentation {
 }
 
 enum SettingsSheet {
-  Dns = 'DNS 解析',
-  Probe = '延迟测速地址',
-  Theme = '深色模式',
-  Notify = '状态栏与通知'
+  Language = 'language',
+  Dns = 'dns_settings',
+  Probe = 'probe_url',
+  Theme = 'dark_mode',
+  Notify = 'notifications'
 }
 
 @Component
 export struct SettingsTab {
+  onEditingChange: (draft: SettingsDraft, editing: boolean) => void = (): void => {};
+  private readonly draft: SettingsDraft = new SettingsDraft();
+
+  aboutToDisappear(): void {
+    this.draft.close();
+  }
+
+  @Prop preference: LanguagePreference = 'system';
+  onLanguage: (value: LanguagePreference) => void = (): void => {};
   @State private activeSheet: SettingsSheet = SettingsSheet.Dns;
   @State private showSheet: boolean = false;
+  // showSheet resets before the exit animation and onDisappear finish.
+  private sheetActive: boolean = false;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @ObjectLink session: SessionPresentation;
   @ObjectLink settings: SettingsPresentation;
@@ -96,23 +111,25 @@ export struct SettingsTab {
 
   private appProxyRowSummary(): string {
     const base = formatAppProxySummary(this.appProxy.mode, this.appProxy.bundles.length);
-    return this.appProxy.reconnecting ? `${base} · 切换中` : base;
+    return this.appProxy.reconnecting ? tr('switching_mode', [String(base)]) : base;
   }
 
   private applyThemeMode(mode: ThemeMode): void {
     this.settings.themeMode = mode;
-    this.prefs?.updateThemeMode(mode).catch(() => { this.notify('无法保存主题设置'); });
+    this.prefs?.updateThemeMode(mode).catch(() => { this.notify(tr('could_not_save_theme')); });
     const context = this.getUIContext().getHostContext();
     if (!context || !applyApplicationColorMode(context, mode)) {
-      this.notify('主题切换未能立即生效，将在下次启动时应用');
+      this.notify(tr('theme_will_apply_on_next_launch'));
     }
   }
 
   private openSheet(kind: SettingsSheet): void {
-    if (this.showSheet) return;
+    if (this.sheetActive) return;
+    this.sheetActive = true;
     if (kind === SettingsSheet.Notify) {
-      this.notifications?.refreshPermission().catch(() => { this.notify('读取通知权限失败'); });
+      this.notifications?.refreshPermission().catch(() => { this.notify(tr('could_not_check_notification_permission')); });
     }
+    if (kind === SettingsSheet.Probe) this.draft.open(this.onEditingChange);
     this.activeSheet = kind;
     this.showSheet = true;
   }
@@ -135,7 +152,15 @@ export struct SettingsTab {
         onSave: (url: string): void => {
           this.showSheet = false;
           this.settings.nodeProbeUrl = url;
-          this.prefs?.updateNodeProbeUrl(url).catch(() => { this.notify('无法保存测速地址'); });
+          this.prefs?.updateNodeProbeUrl(url).catch(() => { this.notify(tr('could_not_save_test_url')); });
+        }
+      })
+    } else if (this.activeSheet === SettingsSheet.Language) {
+      LanguageSheet({
+        preference: this.preference,
+        onSelect: (value: LanguagePreference): void => {
+          this.showSheet = false;
+          this.onLanguage(value);
         }
       })
     } else if (this.activeSheet === SettingsSheet.Theme) {
@@ -151,10 +176,10 @@ export struct SettingsTab {
         permission: this.notification.permission,
         busy: this.notification.permissionBusy,
         onRequestEnable: (): void => {
-          this.notifications?.requestEnable().catch(() => { this.notify('更新通知权限失败'); });
+          this.notifications?.requestEnable().catch(() => { this.notify(tr('could_not_update_notification_permission')); });
         },
         onOpenSettings: (): void => {
-          this.notifications?.openSettings().catch(() => { this.notify('无法打开通知设置'); });
+          this.notifications?.openSettings().catch(() => { this.notify(tr('could_not_open_notification_settings')); });
         }
       })
     }
@@ -172,13 +197,13 @@ export struct SettingsTab {
 
   @Builder
   private buildNetwork() {
-    this.buildSectionHeader('网络')
+    this.buildSectionHeader(tr('network'))
     Column() {
       if (isControlEnabled(this.core, 'dnsPolicy')) {
         NavigationRow({
           minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
           rowId: 'settings-dns-row',
-          label: 'DNS 解析',
+          label: tr('dns_settings'),
           value: formatDnsStrategyLabel(this.session.dnsStrategy),
           onTap: (): void => {
             this.openSheet(SettingsSheet.Dns);
@@ -192,7 +217,7 @@ export struct SettingsTab {
       NavigationRow({
         minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
         rowId: 'settings-app-proxy-row',
-        label: '分应用代理',
+        label: tr('app_routing'),
         value: this.appProxyRowSummary(),
         disabled: this.appProxy.applying || this.session.busy(),
         loading: this.appProxy.reconnecting,
@@ -208,7 +233,7 @@ export struct SettingsTab {
         NavigationRow({
           minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
           rowId: 'settings-probe-url-row',
-          label: '延迟测速地址',
+          label: tr('probe_url'),
           value: shortProbeLabel(this.settings.nodeProbeUrl),
           onTap: (): void => {
             this.openSheet(SettingsSheet.Probe);
@@ -222,7 +247,7 @@ export struct SettingsTab {
       NavigationRow({
         minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
         rowId: 'settings-connections-row',
-        label: '连接管理',
+        label: tr('connections'),
         value: this.connectionsSummary,
         onTap: (): void => {
           this.onOpenConnections();
@@ -236,12 +261,12 @@ export struct SettingsTab {
 
   @Builder
   private buildPreferences() {
-    this.buildSectionHeader('通用')
+    this.buildSectionHeader(tr('general'))
     Column() {
       NavigationRow({
         minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
         rowId: 'settings-theme-row',
-        label: '深色模式',
+        label: tr('dark_mode'),
         value: formatThemeLabel(this.settings.themeMode),
         onTap: (): void => {
           this.openSheet(SettingsSheet.Theme);
@@ -253,8 +278,21 @@ export struct SettingsTab {
         .margin({ left: 16 })
       NavigationRow({
         minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
+        rowId: 'settings-language-row',
+        label: tr('language'),
+        value: languageLabel(this.preference),
+        onTap: (): void => {
+          this.openSheet(SettingsSheet.Language);
+        }
+      })
+      Divider()
+        .strokeWidth('1px')
+        .color(ThemeColors.divider)
+        .margin({ left: 16 })
+      NavigationRow({
+        minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
         rowId: 'settings-notify-row',
-        label: '状态栏与通知',
+        label: tr('notifications'),
         value: formatNotifyLabel(this.notification.permission),
         onTap: (): void => {
           this.openSheet(SettingsSheet.Notify);
@@ -265,12 +303,12 @@ export struct SettingsTab {
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
 
-    this.buildSectionHeader('支持与关于')
+    this.buildSectionHeader(tr('support_about'))
     Column() {
       NavigationRow({
         minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
         rowId: 'settings-logs-row',
-        label: '运行日志',
+        label: tr('logs'),
         value: '',
         onTap: (): void => {
           this.onOpenLogs();
@@ -283,7 +321,7 @@ export struct SettingsTab {
       NavigationRow({
         minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
         rowId: 'settings-about-row',
-        label: '关于',
+        label: tr('about'),
         value: this.versionName ? `v${this.versionName}` : '—',
         onTap: (): void => {
           this.onOpenAbout();
@@ -299,7 +337,7 @@ export struct SettingsTab {
     Column() {
       Row() {
         Row() {
-          Text('设置')
+          Text(tr('settings'))
             .fontSize(ThemeFont.appTitle)
             .fontWeight(FontWeight.Bold)
             .fontColor(ThemeColors.textPrimary)
@@ -354,7 +392,11 @@ export struct SettingsTab {
     .height('100%')
     .backgroundColor(ThemeColors.bgCanvas)
     .bindSheet($$this.showSheet, this.sheetContent(), {
-      title: { title: this.activeSheet },
+      onDisappear: (): void => {
+        this.sheetActive = false;
+        this.draft.close();
+      },
+      title: { title: tr(this.activeSheet) },
       height: SheetSize.FIT_CONTENT,
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
       detents: [SheetSize.FIT_CONTENT],

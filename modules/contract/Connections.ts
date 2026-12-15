@@ -1,3 +1,4 @@
+import { tr } from './Localization';
 import { AppProxyMode } from './RoutingPolicy';
 
 export type ConnectionStateFilter = 'active' | 'closed' | 'all';
@@ -246,7 +247,7 @@ export function formatInboundLabel(record: ConnectionRecord): string {
 
 export function presentConnectionRow(record: ConnectionRecord, nowMs: number): ConnectionRowPresentation {
   const active = isConnectionActive(record);
-  let rightTopText = '空闲';
+  let rightTopText = tr('idle');
   let rightTopMuted = true;
   let metaTail = '0s';
 
@@ -429,13 +430,13 @@ export function filterAndSortConnections(
 
 export function formatAppProxyBento(mode: AppProxyMode, bundlesCount: number): AppProxyBentoSummary {
   if (mode === 'all') {
-    return { modeLabel: '全部应用', listLabel: '不限' };
+    return { modeLabel: tr('all_apps'), listLabel: tr('unlimited') };
   }
   if (mode === 'except') {
-    return { modeLabel: '绕过指定', listLabel: bundlesCount > 0 ? `${bundlesCount} 个` : '未添加' };
+    return { modeLabel: tr('bypass_list'), listLabel: bundlesCount > 0 ? tr('item_count', [String(bundlesCount)]) : tr('none_added') };
   }
   if (mode === 'only') {
-    return { modeLabel: '仅代理指定', listLabel: bundlesCount > 0 ? `${bundlesCount} 个` : '未添加' };
+    return { modeLabel: tr('proxy_list'), listLabel: bundlesCount > 0 ? tr('item_count', [String(bundlesCount)]) : tr('none_added') };
   }
-  return { modeLabel: '跟随配置', listLabel: '配置默认' };
+  return { modeLabel: tr('use_profile'), listLabel: tr('profile_default') };
 }

@@ -1,3 +1,4 @@
+import { tr } from '@proxypane/contract';
 import { ToolbarAction } from './ToolbarAction';
 import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeSpacing } from '../theme/ThemeTokens';
 
@@ -21,9 +22,9 @@ export struct UtilityHeader {
       .width(44).height(44).justifyContent(FlexAlign.Center)
       .id(this.page === 'connections' ? 'conn-back-btn' : 'logs-back-btn')
       .focusable(true)
-      .accessibilityText('返回')
+      .accessibilityText(tr('back'))
       .onClick((): void => { this.onBack(); })
-      Text(this.page === 'connections' ? '连接' : (this.page === 'logs' ? '运行日志' : '进程日志'))
+      Text(this.page === 'connections' ? tr('connection_title') : (this.page === 'logs' ? tr('logs') : tr('process_logs')))
         .fontSize(isMediumOrLarger(this.widthBp) ? 23 : 19)
         .fontWeight(FontWeight.Bold)
         .fontColor(ThemeColors.textPrimary)

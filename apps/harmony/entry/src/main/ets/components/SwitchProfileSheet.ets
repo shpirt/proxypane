@@ -1,3 +1,4 @@
+import { tr } from '@proxypane/contract';
 import { ProfileMeta } from '@proxypane/profile-store';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 import { formatProfileSource } from './ProfileFormat';
@@ -45,11 +46,11 @@ export struct SwitchProfileSheet {
             .alignItems(HorizontalAlign.Start)
 
             if (this.sessionActive && item.id === this.runningProfileId) {
-              Text('使用中')
+              Text(tr('in_use'))
                 .fontSize(ThemeFont.caption)
                 .fontColor(ThemeColors.statusOk)
             } else if (this.sessionActive && item.id === this.selectedProfileId) {
-              Text('待重连')
+              Text(tr('reconnect_to_apply'))
                 .fontSize(ThemeFont.caption)
                 .fontColor(ThemeColors.statusWarn)
             }
@@ -69,7 +70,7 @@ export struct SwitchProfileSheet {
       .backgroundColor(ThemeColors.bgCard)
       .borderRadius(ThemeRadius.card)
 
-      Button('管理配置')
+      Button(tr('manage_profiles'))
         .id('sheet-manage-profiles-btn')
         .width('100%')
         .height(ThemeSpacing.touchMinHeight)

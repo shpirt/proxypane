@@ -64,6 +64,10 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageDestroy');
   }
 
+  onConfigurationUpdate(): void {
+    this.context.eventHub.emit('pp:configuration');
+  }
+
   onForeground(): void {
     // Ability has brought to foreground
     hilog.info(DOMAIN, 'ProxyPaneUI', '%{public}s', 'Ability onForeground');

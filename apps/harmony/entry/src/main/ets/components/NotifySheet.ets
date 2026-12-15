@@ -1,4 +1,4 @@
-import { NotificationPermission } from '@proxypane/contract';
+import { tr, NotificationPermission } from '@proxypane/contract';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
 @Component
@@ -10,15 +10,15 @@ export struct NotifySheet {
 
   private statusLabel(): string {
     if (this.permission === 'enabled') {
-      return '已开启';
+      return tr('enabled');
     }
     if (this.permission === 'denied') {
-      return '未开启（已拒绝）';
+      return tr('off_denied');
     }
     if (this.permission === 'unavailable') {
-      return '不可用';
+      return tr('unavailable');
     }
-    return '待检查';
+    return tr('not_checked');
   }
 
   private statusColor(): Resource {
@@ -35,7 +35,7 @@ export struct NotifySheet {
     Column({ space: 12 }) {
       Column() {
         Row({ space: 10 }) {
-          Text('系统通知权限')
+          Text(tr('notification_permission'))
             .fontSize(ThemeFont.rowLabel)
             .fontColor(ThemeColors.textPrimary)
           Text(this.statusLabel())
@@ -55,15 +55,15 @@ export struct NotifySheet {
       .borderRadius(ThemeRadius.card)
 
       Text(this.permission === 'unavailable' ?
-        '当前系统环境不支持应用通知服务。' :
-        '开启后，连接期间将在系统通知栏展示运行状态；若之前拒绝过授权，将前往系统通知设置。')
+        tr('notifications_are_unavailable_on_this_system') :
+        tr('notification_hint'))
         .fontSize(ThemeFont.caption)
         .fontColor(ThemeColors.textMuted)
         .width('100%')
         .padding({ left: 4, right: 4 })
 
       if (this.permission !== 'unavailable') {
-        Button(this.permission === 'unknown' ? '开启通知权限' : '前往系统通知设置')
+        Button(this.permission === 'unknown' ? tr('enable_notifications') : tr('open_notification_settings'))
           .id('notification-action-btn')
           .width('100%')
           .height(ThemeSpacing.touchMinHeight)

@@ -69,7 +69,7 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 
 `platform ready` 指授权、平台VPN对象、底层网络与选定策略的执行入口已就绪，不代表TUN或内核已启动。start内部先创建TUN，再装好逐 socket 的拨号前保护回调，然后才允许内核联网（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）；任一步失败都纳入同一操作的逆序清理。
 
-配置更新采用原子会话内热重载（`reload`）或受控停止/重启。在 `TunnelPlan`（TUN 地址/路由/分应用规则）不变时，`ExtensionHost` 经 `reload` 控制方法调用 `SessionOwner::Reload`，非破坏性通过 `PpCoreCheckConfig` 预校验后，先挂起保护队列（`ProtectionQueue::Suspend`）并关闭旧内核（`PpCoreClose` + `debug.FreeOSMemory()`），再恢复队列并在同一 `tunFd` 上启动新内核（`PpCoreStart`）；预校验失败或 `tunnel_plan_changed` 时原会话保持连通；若关闭或重启内核失败则立即触发停机并退出 Extension，不保留半死状态。若 `TunnelPlan` 变化则回退为受控停止/重建 `:vpn`。新旧配置的就绪判定、错误、profileRef、有效策略与选中状态原子更新。
+配置更新采用原子会话内热重载（`reload`）或受控停止/重启。在 `TunnelPlan`（TUN 地址/路由/应用分流规则）不变时，`ExtensionHost` 经 `reload` 控制方法调用 `SessionOwner::Reload`，非破坏性通过 `PpCoreCheckConfig` 预校验后，先挂起保护队列（`ProtectionQueue::Suspend`）并关闭旧内核（`PpCoreClose` + `debug.FreeOSMemory()`），再恢复队列并在同一 `tunFd` 上启动新内核（`PpCoreStart`）；预校验失败或 `tunnel_plan_changed` 时原会话保持连通；若关闭或重启内核失败则立即触发停机并退出 Extension，不保留半死状态。若 `TunnelPlan` 变化则回退为受控停止/重建 `:vpn`。新旧配置的就绪判定、错误、profileRef、有效策略与选中状态原子更新。
 
 ## 平台回调与资源所有权
 
@@ -125,7 +125,7 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 `modules/contract`、`modules/profile-store` 与 `apps/harmony/vpn` 已注册为本地源码 HAR，通过包名入口（`.ets` 文件经子路径，如 `@proxypane/vpn/HarmonyTunnel`）引用，保留 `useNormalizedOHMUrl`。
 
-**分应用代理。** [UiAppProxyEditor](../modules/contract/UiAppProxyEditor.ts) 维护两份独立名单和本次编辑的模式。名单变更通过偏好存储串行保存，保留上次确认的策略。进入应用选择器时保留草稿。退出分流页时只提交一次变更，由会话协调器负责校验、按需重连和确认策略。失败时界面回到会话当前策略，写入失败另行提示。
+**应用分流。** [UiAppProxyEditor](../modules/contract/UiAppProxyEditor.ts) 维护两份独立名单和本次编辑的模式。名单变更通过偏好存储串行保存，保留上次确认的策略。进入应用选择器时保留草稿。退出分流页时只提交一次变更，由会话协调器负责校验、按需重连和确认策略。失败时界面回到会话当前策略，写入失败另行提示。
 
 **入口与状态。** [Index](../apps/harmony/entry/src/main/ets/pages/Index.ets) 保留导航、窗口环境、跨页交互与页面生命周期。每个入口创建一个 [EntryRuntime](../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets)，负责装配客户端、控制器、通知和授权监听，并向页面发布状态。入口退出时先标记已销毁，停止日志和连接读取，释放分流编辑器，解绑前后台事件，停止会话同步与测速，释放观察者并关闭控制通道。初始化中途失败沿用同一释放路径。隧道依然由扩展进程持有，页面销毁不会主动断开 VPN。
 
@@ -141,6 +141,12 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 **日志读取。** [LogSession](../apps/harmony/entry/src/main/ets/control/LogSession.ts) 持有 [UiLogReader](../modules/contract/UiLogReader.ts)，由其管理当前服务的游标、有限历史和一个定时器。日志页和进程面板各自订阅并在销毁时退订，搜索、筛选和分栏开合跟随日志页。日志页在前台可见且会话可用时才读取。按序补读满页，每轮限制页数，批次结束后统一更新视图并按负载安排下一次请求。暂停、离页、退到后台或控制通道中断时取消定时器并使未完成的读取失效。已发送的请求由控制客户端负责结算。新服务的首个快照会清除旧记录和游标，同一服务恢复时可继续读取。清空当前显示保留游标。级别与关键词仅筛选已读取的历史，不改变游标或累计未读取量。
 
+### 应用语言
+
+[语言匹配](../modules/contract/Localization.ts)按系统偏好顺序选择支持的语言。中文优先使用明确的文字标记，未标记时港澳台使用繁体，其他地区使用简体。没有匹配项时使用英语。手动选择优先，入口页用 PersistentStorage 保存选择，恢复跟随系统时重新读取偏好列表。
+
+[入口页](../apps/harmony/entry/src/main/ets/pages/Index.ets)监听系统配置变化和前台事件，销毁时注销。系统语言偏好不可读时尝试系统语言，再回退到英语。无法创建指定语言的资源管理器时临时使用系统资源，保留用户选择供下次刷新重试。配置、测速地址或手动包名表单打开时，等表单关闭后再读取最新系统语言，避免重建控件丢失草稿。生效语言变化时替换[资源读取器](../apps/harmony/entry/src/main/ets/control/Language.ets)，按新语言重建控件，重新投影会话和配置错误，通过原通知队列更新同一条通知。运行时和 VPN 会话由原所有者持有。模板按语言缓存，参数只替换一次。节点名称、订阅名称和应用目录中的品牌名按原文显示。取舍见 [ADR 0013](decisions/0013-localization.md)。
+
 ### 进程日志
 
 [存储层](../apps/harmony/entry/src/main/ets/control/LifecycleLog.ets)按应用与 VPN 进程分别追加事件。每个进程在当前文件达到 16 KiB 后于下次写入前轮转，只保留一个上一段。旧版文件只读，手动清空时一并删除。
@@ -153,7 +159,7 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 [内核日志不自动脱敏](decisions/0012-kernel-logs.md)。Native 保留原文，移除 ANSI 颜色控制序列，清理控制字符，每条按 UTF-8 边界限制在 512 字节以内。运行日志的更多菜单是唯一导出入口。复制可见日志和导出诊断包均先提示隐私风险，取消不写剪贴板或文件。复制取点击时的筛选结果。
 
-导出确认后冻结当前未筛选的内核日志缓存，重新读取本机保留的进程记录。[报告模块](../modules/contract/DiagnosticReport.ts)生成摘要、未经脱敏的内核日志及按连接分组的进程日志。进程事件只写时间、角色与事件码对应的固定文案，连接用包内序号表示。归档中的时间使用 UTC。导出不会额外拉取日志，也不会恢复已清空的记录。
+导出确认后冻结当前未筛选的内核日志缓存，重新读取本机保留的进程记录。[报告模块](../modules/contract/DiagnosticReport.ts)生成摘要、未经脱敏的内核日志及按连接分组的进程日志。摘要、进程事件及空记录提示固定使用英语，内核日志不翻译。进程事件只写时间、角色与事件码对应的固定文案，连接用包内序号表示。归档中的时间使用 UTC。导出不会额外拉取日志，也不会恢复已清空的记录。
 
 入口页持有的[导出器](../apps/harmony/entry/src/main/ets/control/DiagnosticExport.ets)一次只处理一个请求。它在应用临时目录中仅压缩指定的三个文件，使用系统文件选择器返回的 URI 写入 ZIP。取消选择不写出文件。调起系统选择器进入后台时保留请求。入口页销毁后不再更新界面，不再打开选择器或接受迟到的目标。已开始打开的目标继续完成复制和关闭，保存适配器负责清理本次临时目录。
 

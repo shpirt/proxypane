@@ -1,3 +1,5 @@
+import { tr, LanguagePreference, languagePreference } from '@proxypane/contract';
+import { applyLanguage, SettingsDraft } from '../control/Language';
 import { common } from '@kit.AbilityKit';
 import { SymbolGlyphModifier, uiObserver, window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
@@ -24,6 +26,7 @@ import { AppCatalogPickerPage } from '../components/AppCatalogPickerPage';
 import { ConnectionsDestination, ConnectionsPresentation } from '../components/ConnectionsDestination';
 import { EntryRuntime } from '../control/EntryRuntime';
 
+PersistentStorage.persistProp('appLanguage', 'system');
 PersistentStorage.persistProp('connectionStateFilter', 'active');
 
 /** Mobile-first 4-tab ProxyPane UI (首页 / 节点 / 配置 / 设置) with Navigation subpages.
@@ -74,13 +77,13 @@ struct Index {
     onRequestExit: (): void => { this.showGlobalExitSheet = true; },
     confirmDelete: (targetName: string, active: boolean, onConfirm: () => void): void => {
       this.getUIContext().showAlertDialog({
-        title: `删除「${targetName}」？`,
+        title: tr('delete_profile_prompt', [String(targetName)]),
         message: active ?
-          '删除配置将先断开当前 VPN 连接，且不可撤销。' :
-          '删除后该配置及历史备份将从本机移除，且不可撤销。',
-        primaryButton: { value: '取消', action: (): void => {} },
+          tr('confirm_delete_active_profile') :
+          tr('confirm_delete_profile'),
+        primaryButton: { value: tr('cancel'), action: (): void => {} },
         secondaryButton: {
-          value: active ? '断开并删除' : '删除',
+          value: active ? tr('disconnect_and_delete') : tr('delete'),
           fontColor: ThemeColors.statusError,
           action: (): void => { if (!this.runtime.lifecycle.disposed) onConfirm(); }
         }
@@ -116,8 +119,48 @@ struct Index {
     this.session.canStart = this.runtime.sessionCtrl?.canStartUi(s.hasSelectedProfile, this.runtime.coreDescriptor.linked) ?? false;
   }
 
+  @State private language: string = '';
+  @State private preference: LanguagePreference = languagePreference(AppStorage.get<string>('appLanguage') ?? 'system');
+
+  private readonly activeDrafts: Set<SettingsDraft> = new Set<SettingsDraft>();
+  private languagePending: boolean = false;
+
+  private readonly resumeLanguage = (): void => {
+    if (this.languagePending) this.updateLanguage();
+  };
+
+  private readonly onEditingChange = (draft: SettingsDraft, editing: boolean): void => {
+    if (editing) this.activeDrafts.add(draft);
+    else this.activeDrafts.delete(draft);
+    if (!editing) this.resumeLanguage();
+  };
+
+  private readonly updateLanguage = (): void => {
+    if (this.runtime.lifecycle.disposed) return;
+    // Rebuilding the language-keyed subtree would discard drafts held by the sheets.
+    if (this.activeDrafts.size > 0 || this.forms.sheet.kind !== 'none') {
+      this.languagePending = true;
+      return;
+    }
+    this.refreshLanguage();
+  };
+
+  private refreshLanguage(): void {
+    this.languagePending = false;
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const next = applyLanguage(context, this.preference);
+    if (next !== this.language) {
+      this.language = next;
+      this.runtime.refreshLanguage();
+    }
+  }
+
   aboutToAppear(): void {
-    this.runtime.start(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.language = applyLanguage(context, this.preference);
+    context.eventHub.on('pp:configuration', this.updateLanguage);
+    context.eventHub.on('pp:foreground', this.updateLanguage);
+    this.runtime.start(context);
   }
 
   onPageShow(): void {
@@ -129,6 +172,9 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    context.eventHub.off('pp:configuration', this.updateLanguage);
+    context.eventHub.off('pp:foreground', this.updateLanguage);
     this.runtime.dispose();
     this.diagnosticExporter.dispose();
   }
@@ -155,7 +201,7 @@ struct Index {
     if (!this.session.online() || !this.connectionsFeatureEnabled()) {
       return '';
     }
-    return this.connectionCounts ? `${this.connectionCounts.active} 条活跃` : '';
+    return this.connectionCounts ? tr('active_count', [String(this.connectionCounts.active)]) : '';
   }
 
   private async copyPlainText(label: string, value: string): Promise<void> {
@@ -166,9 +212,9 @@ struct Index {
     try {
       const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, trimmed);
       await pasteboard.getSystemPasteboard().setData(data);
-      this.showToast(`已复制${label}`);
+      this.showToast(tr('copied_item', [String(label)]));
     } catch (_error) {
-      this.showToast(`复制${label}失败`);
+      this.showToast(tr('copy_failed', [String(label)]));
     }
   }
 
@@ -213,13 +259,6 @@ struct Index {
     }
   }
 
-  private globalExitDelay(): string {
-    if (this.session.globalOutbound.length === 0) {
-      return '';
-    }
-    return this.nodes.snapshot.nodeDelayMap[this.session.globalOutbound] ?? '';
-  }
-
   private currentWidthBp(): WidthBreakpoint {
     return this.breakpoint !== undefined ? this.breakpoint.widthBreakpoint : WidthBreakpoint.WIDTH_SM;
   }
@@ -257,14 +296,14 @@ struct Index {
     GlobalExitSheet({
       candidates: this.session.activeRouting?.globalCandidates ?? [],
       selectedTag: this.session.globalOutbound,
-      nodeDelayMap: this.nodes.snapshot.nodeDelayMap,
+      nodeLatencyMap: this.nodes.snapshot.nodeLatencyMap,
       memberTypeMap: this.nodes.snapshot.memberTypeMap,
       busy: this.session.busy(),
       onPick: (tag: string): void => {
         this.showGlobalExitSheet = false;
         this.runtime.sessionCtrl?.applyPolicyChange(
           this.runtime.buildPolicyWithOverrides('global', this.session.dnsStrategy, tag)
-        ).catch(() => { this.showToast('无法应用路由策略'); });
+        ).catch(() => { this.showToast(tr('could_not_apply_routing_policy')); });
       }
     })
   }
@@ -285,7 +324,7 @@ struct Index {
           notify: (message: string): void => { this.showToast(message); },
           onBack: (): void => { this.navPathStack.pop(); },
           onOpenHistory: (): void => { this.openSubPage('process_logs'); },
-          onCopy: (text: string): void => { this.copyPlainText('可见日志', text); },
+          onCopy: (text: string): void => { this.copyPlainText(tr('visible_logs'), text); },
           onExport: (): void => { this.exportDiagnostics(); }
         })
       }
@@ -305,11 +344,12 @@ struct Index {
             `${this.runtime.coreDescriptor.coreId} ${this.runtime.coreDescriptor.coreVersion}` : ''
         })
       }
-      .title('关于')
+      .title(tr('about'))
       .backgroundColor(ThemeColors.bgCanvas)
     } else if (name === 'app_proxy') {
       NavDestination() {
         AppProxyPage({
+          onEditingChange: this.onEditingChange,
           widthBp: this.currentWidthBp(),
           bottomInset: this.scrollInset(),
           mode: this.appProxy.mode,
@@ -320,7 +360,7 @@ struct Index {
           onOpenCatalog: (): void => { this.openSubPage('app_catalog'); }
         })
       }
-      .title('分应用代理')
+      .title(tr('app_routing'))
       .backgroundColor(ThemeColors.bgCanvas)
       .onHidden((): void => { this.exitAppProxyPage(); })
       .onDisAppear((): void => { this.exitAppProxyPage(); })
@@ -334,7 +374,7 @@ struct Index {
           onToggleFilteredAll: (filtered: string[]): void => { this.runtime.appProxyEditor?.toggle(filtered); }
         })
       }
-      .title('选择常见应用')
+      .title(tr('choose_apps_title'))
       .backgroundColor(ThemeColors.bgCanvas)
     } else if (name === 'connections') {
       NavDestination() {
@@ -367,9 +407,21 @@ struct Index {
   }
 
   build() {
+    Stack() {
+      // Recreate translated controls while keeping the runtime and navigation state on Index.
+      ForEach([this.language], (language: string): void => {
+        this.content()
+      }, (language: string): string => language)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  private content() {
     Navigation(this.navPathStack) {
       Column() {
-        HdsTabs({ controller: this.tabsController }) {
+        HdsTabs({ controller: this.tabsController, index: this.currentTab }) {
           TabContent() {
             HomeTab({
               widthBp: this.currentWidthBp(),
@@ -378,7 +430,7 @@ struct Index {
               catalog: this.catalog,
               core: this.runtime.coreDescriptor,
               policyGroupsCount: this.nodes.visible(this.session.online(), this.session.snapshotView?.profileRef ?? '').length,
-              globalExitDelay: this.globalExitDelay(),
+              globalExitDelay: this.nodes.snapshot.nodeLatencyMap[this.session.globalOutbound],
               counts: this.connectionCounts,
               appProxy: this.appProxy,
               controller: this.runtime.sessionCtrl,
@@ -392,13 +444,13 @@ struct Index {
               onSetRoutingMode: (mode: RoutingMode): void => {
                 this.runtime.sessionCtrl?.applyPolicyChange(
                   this.runtime.buildPolicyWithOverrides(mode, this.session.dnsStrategy, this.session.globalOutbound)
-                ).catch(() => { this.showToast('无法应用路由策略'); });
+                ).catch(() => { this.showToast(tr('could_not_apply_routing_policy')); });
               },
               onOpenConnections: (): void => { this.openSubPage('connections'); },
               onOpenAppProxy: (): void => { this.openSubPage('app_proxy'); }
             })
           }
-          .tabBar(this.buildBottomTabStyle('首页', $r('sys.symbol.house'), $r('sys.symbol.house_fill')))
+          .tabBar(this.buildBottomTabStyle(tr('home'), $r('sys.symbol.house'), $r('sys.symbol.house_fill')))
 
           TabContent() {
             NodesTab({
@@ -411,12 +463,12 @@ struct Index {
               controller: this.runtime.nodesCtrl,
               prefs: this.runtime.prefs,
               probeUrl: this.settings.nodeProbeUrl,
-              onSaveError: (): void => { this.showToast('无法保存节点显示设置'); },
+              onSaveError: (): void => { this.showToast(tr('could_not_save_node_display_settings')); },
               onOpenAddProfile: (): void => { this.forms.open('add'); },
               onImportLocal: (): void => { this.runtime.profileCtrl?.runImportLocal(); }
             })
           }
-          .tabBar(this.buildBottomTabStyle('节点', $r('sys.symbol.worldclock'), $r('sys.symbol.worldclock_fill')))
+          .tabBar(this.buildBottomTabStyle(tr('nodes'), $r('sys.symbol.worldclock'), $r('sys.symbol.worldclock_fill')))
 
           TabContent() {
             ProfilesTab({
@@ -428,10 +480,17 @@ struct Index {
               controller: this.runtime.profileCtrl
             })
           }
-          .tabBar(this.buildBottomTabStyle('配置', $r('sys.symbol.doc_text'), $r('sys.symbol.doc_text_fill')))
+          .tabBar(this.buildBottomTabStyle(tr('profiles'), $r('sys.symbol.doc_text'), $r('sys.symbol.doc_text_fill')))
 
           TabContent() {
             SettingsTab({
+              onEditingChange: this.onEditingChange,
+              preference: this.preference,
+              onLanguage: (value: LanguagePreference): void => {
+                this.preference = value;
+                AppStorage.set('appLanguage', value);
+                this.refreshLanguage();
+              },
               widthBp: this.currentWidthBp(),
               session: this.session,
               settings: this.settings,
@@ -445,7 +504,7 @@ struct Index {
               onDnsChange: (strategy: DnsStrategy): void => {
                 this.runtime.sessionCtrl?.applyPolicyChange(
                   this.runtime.buildPolicyWithOverrides(this.session.routingMode, strategy, this.session.globalOutbound)
-                ).catch(() => { this.showToast('无法应用 DNS 策略'); });
+                ).catch(() => { this.showToast(tr('could_not_apply_dns_policy')); });
               },
               notify: (message: string): void => { this.showToast(message); },
               onOpenAppProxy: (): void => { this.openSubPage('app_proxy'); },
@@ -454,7 +513,7 @@ struct Index {
               onOpenAbout: (): void => { this.openSubPage('about'); }
             })
           }
-          .tabBar(this.buildBottomTabStyle('设置', $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill')))
+          .tabBar(this.buildBottomTabStyle(tr('settings'), $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill')))
         }
         .barPosition(BarPosition.End)
         .vertical(false)
@@ -480,6 +539,7 @@ struct Index {
         .width('100%')
 
         ProfileSheets({
+          onDismissed: this.resumeLanguage,
           forms: this.forms,
           preferType: this.sheetPreferType(),
           catalog: this.catalog,
@@ -492,7 +552,7 @@ struct Index {
         Column()
           .height(0)
           .bindSheet($$this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
-            title: { title: '选择全局节点' },
+            title: { title: tr('select_global_node') },
             height: SheetSize.FIT_CONTENT,
             preferType: this.sheetPreferType(),
             detents: [SheetSize.FIT_CONTENT],

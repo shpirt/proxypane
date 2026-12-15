@@ -889,6 +889,9 @@ async function main() {
     await h.session.applyPolicyChange({ routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: '' });
     assert.equal(h.session.snapshot().routingMode, 'rule');
     assert.ok(h.session.snapshot().userErrorText.includes('直连'));
+    contract.setStringLookup(require('../strings.cjs')('base'));
+    assert.equal(h.session.snapshot().userErrorText, 'This profile does not support direct mode.');
+    contract.setStringLookup(require('../strings.cjs')());
 
     // Snapshot without profileRef must NOT guess selectedProfileId.
     h.client.connected = true;
@@ -988,7 +991,7 @@ async function main() {
     assert.equal(h.nodesCtrl.snapshot().probingGroupId, '');
     resolveProbe({ results: [{ id: 'hk-01', ok: true, delayMs: 12, errorCode: '' }], busy: false });
     await probing;
-    assert.equal(h.nodesCtrl.snapshot().nodeDelayMap['hk-01'], '42 ms');
+    assert.equal(h.nodesCtrl.snapshot().nodeLatencyMap['hk-01'].delayMs, 42);
   }
 
   // 12. R29: runtimeGroupsState tracks idle/loading/loaded/error and online selectNode/probeGroup ignore non-runtime groups.

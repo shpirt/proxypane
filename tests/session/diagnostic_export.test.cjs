@@ -20,26 +20,30 @@ const entries = Array.from({ length: 512 }, (_, i) => ({
   text: 'https://user:p@domain.example/private/path?token=secret\npassword=hidden ' + 'a'.repeat(250) + ' 末尾'
 }));
 const files = buildDiagnosticFiles(context, { entries, missed: 9, failed: true }, events);
-assert.match(files.summary, /累计未读取日志: 9/);
-assert.match(files.summary, /内核日志: 512 条/);
-assert.match(files.summary, /进程日志: 3 条/);
-assert.match(files.summary, /读取失败/);
+for (const locale of ['base', 'zh_Hant', 'zh_Hans']) {
+  require('@proxypane/contract').setStringLookup(require('../strings.cjs')(locale));
+  assert.deepEqual(buildDiagnosticFiles(context, { entries, missed: 9, failed: true }, events), files);
+}
+assert.match(files.summary, /Unread entries: 9/);
+assert.match(files.summary, /Kernel logs: 512/);
+assert.match(files.summary, /Process logs: 3/);
+assert.match(files.summary, /read failed/);
 assert.equal(files.kernel.trimEnd().split('\n').length, 512);
 assert.match(files.kernel, /^2026-02-03T05:06:07\.000Z #10 \[warn\]/);
 assert.match(files.kernel, /#521 \[info\].+末尾\n$/);
 assert.ok(files.kernel.includes('https://user:p@domain.example/private/path?token=secret password=hidden '));
-assert.match(files.summary, /未经脱敏/);
+assert.match(files.summary, /unredacted/);
 assert.doesNotMatch(files.summary + files.process, /private|user:p|secret|hidden/);
 assert.doesNotMatch(files.process, /aaaaaaaa|private-label/);
-assert.match(files.process, /\[连接 1\]\n.*\[应用\] 发起连接\n.*\[VPN\] 已确认连接\n\[应用与服务\]\n.*进入前台/);
-assert.doesNotMatch(files.process, /缺少连接起始记录/);
+assert.match(files.process, /\[Connection 1\]\n.*\[App\] Connection requested\n.*\[VPN\] Connection confirmed\n\[App and service\]\n.*Entered foreground/);
+assert.doesNotMatch(files.process, /Missing connection start/);
 const partial = groupProcessEvents([{ attempt: group, time: when, sequence: 1, role: 'ui', kind: 'stopped' }]);
 const history = buildDiagnosticFiles(context, { entries: [], missed: 0, failed: false }, partial);
-assert.match(history.process, /缺少连接起始记录\n.*已确认断开/);
-assert.match(history.summary, /进程日志: 1 条/);
+assert.match(history.process, /Missing connection start\n.*Disconnection confirmed/);
+assert.match(history.summary, /Process logs: 1/);
 const empty = buildDiagnosticFiles(context, { entries: [], missed: 0, failed: false }, []);
-assert.match(empty.kernel, /暂无内核日志/);
-assert.match(empty.process, /暂无进程记录/);
+assert.match(empty.kernel, /No kernel logs/);
+assert.match(empty.process, /No process events/);
 
 let fault, cleaned, copied, warnings, saves;
 let expected = files;

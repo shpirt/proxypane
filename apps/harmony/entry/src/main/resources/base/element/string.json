@@ -2,15 +2,23 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "ProxyPane 主模块"
+      "value": "ProxyPane main module"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "ProxyPane 主界面入口"
+      "value": "ProxyPane home"
     },
     {
       "name": "EntryAbility_label",
       "value": "ProxyPane"
+    },
+    {
+      "name": "language",
+      "value": "Language"
+    },
+    {
+      "name": "follow_system",
+      "value": "Follow system"
     }
   ]
 }
