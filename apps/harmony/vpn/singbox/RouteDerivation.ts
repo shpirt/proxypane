@@ -215,20 +215,21 @@ export function deriveRoute(root: JsonObject, tunTag: string, notes: string[], p
         : 'unsupported:policy.global_no_proxy');
     }
 
+    if (policy.routingMode === 'global' && !policy.globalOutbound && !plan.defaultGlobalOutbound) {
+      throw new DerivationError('unsupported:policy.global_ambiguous');
+    }
     if (plan.existingSelectorIndex >= 0) {
       if (policy.globalOutbound.length > 0) {
         if (plan.globalCandidates.indexOf(policy.globalOutbound) < 0) {
           throw new DerivationError('unsupported:policy.global_outbound');
         }
         setSelectorDefaultOutbound(root, plan.existingSelectorIndex, policy.globalOutbound);
-      } else if (policy.routingMode === 'global' && plan.defaultGlobalOutbound.length === 0) {
-        throw new DerivationError('unsupported:policy.global_ambiguous');
       }
     } else if (plan.rewriteGlobalRuleIndex >= 0) {
       if (policy.globalOutbound.length > 0 && plan.globalCandidates.indexOf(policy.globalOutbound) < 0) {
         throw new DerivationError('unsupported:policy.global_outbound');
       }
-      const defaultTarget = policy.globalOutbound.length > 0 ? policy.globalOutbound : plan.defaultGlobalOutbound;
+      const defaultTarget = policy.globalOutbound || plan.defaultGlobalOutbound || plan.globalCandidates[0];
       const outbounds = arrayAt(root, 'outbounds', 'outbounds').slice();
       outbounds.push({
         type: 'selector',

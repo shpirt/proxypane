@@ -27,6 +27,8 @@ BUILD = 'apps/harmony/build.py'
 # High-risk security and state invariants only (run on demand via --with-mutations).
 # (name, file, original text, mutated text, target test or 'build')
 MUTATIONS = [
+    ('mixed group accepted after first proxy', SINGBOX + 'OutboundGraph.ts',
+     '      if (remaining === 0) {', '      if (remaining >= 0 && !classified.has(parent)) {', 'profile_variants.test.cjs'),
     ('accept a listening inbound', SINGBOX + 'InboundDerivation.ts',
      "if (inbound['type'] !== 'tun') {", 'if (false) {', 'derivation.test.cjs'),
     ('clash_api external_controller leaked to core', SINGBOX + 'ProfileSchema.ts',
@@ -95,8 +97,8 @@ MUTATIONS = [
     ('direct mode drops safety deny rules', SINGBOX + 'RouteDerivation.ts',
      "  if (typeof outbound === 'string' && blockTags.has(outbound)) {",
      '  if (false) {', 'derivation.test.cjs'),
-    ('selector filters out non-proxy members via reachesProxy', SINGBOX + 'RoutingPlan.ts',
-     "if (typeof m === 'string' && m.length > 0 && reachesProxy.has(m)) {",
+    ('selector filters out non-proxy members via proxyOnly', SINGBOX + 'RoutingPlan.ts',
+     "if (typeof m === 'string' && m.length > 0 && proxyOnly.has(m)) {",
      "if (typeof m === 'string' && m.length > 0) {", 'derivation.test.cjs'),
     ('host allows mode control while not Connected', HOST,
      "    if (this.session === undefined || this.session.snapshot().state !== 'Connected') {\n      this.send(client, this.reply(id, false, 'not_running'));\n      return undefined;\n    }\n    if (this.ports.mode === undefined)",

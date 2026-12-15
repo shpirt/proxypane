@@ -102,8 +102,7 @@ interface SelectorOutboundInfo {
   defaultTag: string;
 }
 
-function findSelectorOutbound(root: JsonObject, tag: string, reachesProxy: Set<string>,
-  defaultReachesProxy: (tag: string) => boolean): SelectorOutboundInfo | undefined {
+function findSelectorOutbound(root: JsonObject, tag: string, proxyOnly: Set<string>): SelectorOutboundInfo | undefined {
   const outbounds = root['outbounds'];
   if (!Array.isArray(outbounds) || tag.length === 0) {
     return undefined;
@@ -120,7 +119,7 @@ function findSelectorOutbound(root: JsonObject, tag: string, reachesProxy: Set<s
     const members: string[] = [];
     for (let j = 0; j < rawMembers.length; j++) {
       const m = rawMembers[j];
-      if (typeof m === 'string' && m.length > 0 && reachesProxy.has(m)) {
+      if (typeof m === 'string' && m.length > 0 && proxyOnly.has(m)) {
         members.push(m);
       }
     }
@@ -130,7 +129,7 @@ function findSelectorOutbound(root: JsonObject, tag: string, reachesProxy: Set<s
     const rawDefault = typeof item['default'] === 'string' && rawMembers.indexOf(item['default']) >= 0
       ? item['default']
       : (typeof rawMembers[0] === 'string' ? rawMembers[0] : '');
-    const defaultTag = rawDefault.length > 0 && members.indexOf(rawDefault) >= 0 && defaultReachesProxy(rawDefault)
+    const defaultTag = rawDefault.length > 0 && members.indexOf(rawDefault) >= 0
       ? rawDefault
       : '';
     return { index: i, members: members, defaultTag: defaultTag };
@@ -186,10 +185,11 @@ export function planSingBoxRouting(root: JsonObject): RoutingPlan {
   if (!explicitClash) {
     const routeFinal = route['final'];
     let defaultGlobal = '';
-    if (typeof routeFinal === 'string' && classes.globalCandidates.indexOf(routeFinal) >= 0 &&
-      classes.defaultReachesProxy(routeFinal)) {
+    if (typeof routeFinal === 'string' && classes.proxyOnly.has(routeFinal)) {
       defaultGlobal = routeFinal;
-    } else if (classes.globalCandidates.length === 1 && classes.defaultReachesProxy(classes.globalCandidates[0])) {
+    } else if (classes.globalCandidates.length === 1 &&
+      !(typeof routeFinal === 'string' && classes.groupTags.has(routeFinal))) {
+      // Do not silently replace an ambiguous final group with one of its members.
       defaultGlobal = classes.globalCandidates[0];
     }
     const globalSupported = classes.globalCandidates.length > 0;
@@ -241,70 +241,48 @@ export function planSingBoxRouting(root: JsonObject): RoutingPlan {
     }
   }
 
-  // Case 1: unconditional explicit Global rule points to a selector with reachesProxy members.
-  for (let i = 0; i < pureGlobalRules.length; i++) {
-    const candidate = pureGlobalRules[i];
-    const existingSel = findSelectorOutbound(root, candidate.outbound, classes.reachesProxy, classes.defaultReachesProxy);
-    if (existingSel !== undefined) {
-      const globalReason = existingSel.defaultTag.length > 0 ? 'ok' : 'policy_global_ambiguous_select_required';
+  // A cached selection wins over default in sing-box. Never reuse a mixed
+  // selector for Global, or its cached direct member could bypass the choice.
+  const fallback = pureGlobalRules.length === 1 ? pureGlobalRules[0] : undefined;
+  if (fallback !== undefined) {
+    const existing = findSelectorOutbound(root, fallback.outbound, classes.proxyOnly);
+    const isolate = !classes.proxyOnly.has(fallback.outbound);
+    if (existing !== undefined && (!isolate || totalGlobalRules === 1)) {
       return {
         explicitClash: true,
         classes: classes,
         globalSupported: true,
-        globalReason: globalReason,
-        globalCandidates: existingSel.members,
-        defaultGlobalOutbound: existingSel.defaultTag,
-        globalSelectorTag: candidate.outbound,
-        globalSelectorInternal: false,
-        existingSelectorIndex: existingSel.index,
-        rewriteGlobalRuleIndex: -1,
+        globalReason: existing.defaultTag.length > 0 ? 'ok' : 'policy_global_ambiguous_select_required',
+        globalCandidates: existing.members,
+        defaultGlobalOutbound: existing.defaultTag,
+        globalSelectorTag: isolate ? resolveGlobalSelectorTag(classes.allTags) : fallback.outbound,
+        globalSelectorInternal: isolate,
+        existingSelectorIndex: isolate ? -1 : existing.index,
+        rewriteGlobalRuleIndex: isolate ? fallback.index : -1,
         directSupported: directSupported,
         directReason: directReason
       };
     }
   }
 
-  // Case 2: exactly ONE explicit Global rule total, pure unconditional pointing to static reachesProxy outbound B.
-  if (totalGlobalRules === 1 && pureGlobalRules.length === 1 && classes.reachesProxy.has(pureGlobalRules[0].outbound)) {
-    const fallbackTag = pureGlobalRules[0].outbound;
-    const defaultGlobal = classes.defaultReachesProxy(fallbackTag) ? fallbackTag : '';
-    const multi = classes.globalCandidates.length > 1;
-    const globalSelectorTag = multi ? resolveGlobalSelectorTag(classes.allTags) : '';
+  // Leave compound Global policies intact. Multiple unconditional targets
+  // are ambiguous; a later proxy must not mask an earlier direct fallback.
+  if (fallback !== undefined && classes.proxyOnly.has(fallback.outbound)) {
+    const multi = totalGlobalRules === 1 && classes.globalCandidates.length > 1;
     return {
       explicitClash: true,
       classes: classes,
       globalSupported: true,
-      globalReason: defaultGlobal.length > 0 ? 'ok' : 'policy_global_ambiguous_select_required',
-      globalCandidates: classes.globalCandidates,
-      defaultGlobalOutbound: defaultGlobal,
-      globalSelectorTag: globalSelectorTag,
+      globalReason: 'ok',
+      globalCandidates: multi ? classes.globalCandidates : [fallback.outbound],
+      defaultGlobalOutbound: fallback.outbound,
+      globalSelectorTag: multi ? resolveGlobalSelectorTag(classes.allTags) : '',
       globalSelectorInternal: multi,
       existingSelectorIndex: -1,
-      rewriteGlobalRuleIndex: multi ? pureGlobalRules[0].index : -1,
+      rewriteGlobalRuleIndex: multi ? fallback.index : -1,
       directSupported: directSupported,
       directReason: directReason
     };
-  }
-
-  // Case 3: conditional/multiple/logical Global rules: never rewrite any route rule.
-  for (let i = 0; i < pureGlobalRules.length; i++) {
-    const fallbackTag = pureGlobalRules[i].outbound;
-    if (classes.reachesProxy.has(fallbackTag)) {
-      return {
-        explicitClash: true,
-        classes: classes,
-        globalSupported: true,
-        globalReason: 'ok',
-        globalCandidates: [fallbackTag],
-        defaultGlobalOutbound: fallbackTag,
-        globalSelectorTag: '',
-        globalSelectorInternal: false,
-        existingSelectorIndex: -1,
-        rewriteGlobalRuleIndex: -1,
-        directSupported: directSupported,
-        directReason: directReason
-      };
-    }
   }
 
   return {
