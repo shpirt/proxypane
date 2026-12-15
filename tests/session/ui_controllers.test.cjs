@@ -412,6 +412,59 @@ async function main() {
     assert.deepEqual(events.slice(-3), [[1, 'reload'], [1, fails ? 'reload_failed' : 'reloaded'], [1, 'interrupted']]);
     h.session.dispose();
   }
+  // Equal node and selector tags do not establish identity across profiles.
+  for (const scenario of ['reload', 'fallback', 'disconnect', 'ended', 'unsaved', 'invalid',
+    'internal', 'ambiguous', 'same', 'dns']) {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'jp-01' });
+    const id = scenario === 'same' ? 'prof-a' : 'prof-b';
+    h.setSelectedRef(id + ':r2');
+    const internal = ['internal', 'ambiguous'].includes(scenario);
+    const target = makeRouting('Proxy', internal);
+    if (scenario === 'ambiguous') target.defaultGlobalOutbound = '';
+    const saved = scenario === 'unsaved' ? '' : scenario === 'invalid' ? 'missing' : 'hk-01';
+    h.session.setSelectedProfile(id, target, saved);
+    assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+    if (scenario === 'fallback') h.client.reloadError = new Error('reload_unsupported');
+    if (scenario === 'dns') {
+      await h.session.applyPolicyChange({ routingMode: 'global', globalOutbound: 'jp-01', dnsStrategy: 'prefer_ipv4' });
+    } else if (scenario === 'disconnect' || scenario === 'ended') {
+      if (scenario === 'disconnect') await h.session.disconnectVpn();
+      else {
+        h.client.connected = false;
+        h.session.observeServiceEnded(true);
+      }
+      await h.session.connectVpn();
+    } else {
+      assert.equal(await h.session.reloadSelectedProfile(), true, scenario);
+    }
+    const last = h.calls.filter(c => ['reload', 'start'].includes(c[0])).at(-1);
+    assert.equal(last[0], ['fallback', 'disconnect', 'ended'].includes(scenario) ? 'start' : 'reload', scenario);
+    assert.equal(last[2], id + ':r2', scenario);
+    assert.equal(last[3].routingMode, scenario === 'ambiguous' ? 'rule' : 'global', scenario);
+    const expected = ['unsaved', 'invalid', 'ambiguous'].includes(scenario) ? '' : scenario === 'same' ? 'jp-01' : 'hk-01';
+    assert.equal(last[3].globalOutbound, expected, scenario); // rejects: profile switch inherits previous outbound
+    h.session.dispose();
+  }
+
+  // A changed selection during the reconnect delay invalidates the prepared policy.
+  {
+    const h = setupHarness({ delay: async () => {
+      h.setSelectedRef('prof-c:r1');
+      h.session.setSelectedProfile('prof-c', makeRouting());
+    } });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    h.setSelectedRef('prof-b:r1');
+    h.session.setSelectedProfile('prof-b', makeRouting(), 'jp-01');
+    h.client.reloadError = new Error('reload_unsupported');
+    assert.equal(await h.session.reloadSelectedProfile(), false);
+    assert.equal(h.calls.filter(c => c[0] === 'start').length, 1);
+    h.session.dispose();
+  }
+
   // The same profile id can have a different selector in a newer revision.
   {
     const h = setupHarness();
@@ -1228,7 +1281,4 @@ async function main() {
   console.log('PASS: ui_controllers full-chain tests (session + nodes)');
 }
 
-Promise.resolve().then(main).catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+Promise.resolve().then(main).catch(require('../mutation_failure.cjs'));
