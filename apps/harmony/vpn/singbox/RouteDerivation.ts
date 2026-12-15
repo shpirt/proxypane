@@ -1,0 +1,257 @@
+import {
+  DerivationError, Json, JsonObject, isObject, objectAt, arrayAt, copyObject
+} from './ProfileSchema';
+import { VPN_DNS } from './InboundDerivation';
+import { findExplicitModeName, RoutingPlan } from './RoutingPlan';
+import { SessionPolicy } from '@proxypane/contract';
+
+// Route options owned by the platform.
+const ROUTE_REFUSED = ['default_interface', 'default_mark', 'override_android_vpn', 'dhcp_lease_files'];
+
+function isPreservedRule(rule: Json, blockTags: Set<string>): boolean {
+  if (!isObject(rule)) {
+    return false;
+  }
+  const action = rule['action'];
+  if (action === 'hijack-dns' || action === 'reject' || action === 'sniff' || action === 'resolve') {
+    return true;
+  }
+  const outbound = rule['outbound'];
+  if (typeof outbound === 'string' && blockTags.has(outbound)) {
+    return true;
+  }
+  // Negating the whole predicate also matches ordinary, non-DNS traffic.
+  if (rule['invert'] === true) {
+    return false;
+  }
+  const protocol = rule['protocol'];
+  if (protocol === 'dns' || (Array.isArray(protocol) && protocol.length === 1 && protocol[0] === 'dns')) {
+    return true;
+  }
+  const port = rule['port'];
+  // sing-box ORs destination ports with port ranges. A range can admit non-DNS traffic.
+  const ranges = rule['port_range'];
+  const noRanges = ranges === undefined || (Array.isArray(ranges) && ranges.length === 0);
+  return noRanges && (port === 53 || (Array.isArray(port) && port.length === 1 && port[0] === 53));
+}
+
+function resolveDirectOutbound(root: JsonObject, directTags: string[], allTags: Set<string>,
+  notes: string[], emitNote: boolean): string {
+  if (directTags.indexOf('direct') >= 0) {
+    return 'direct';
+  }
+  if (directTags.length > 0) {
+    return directTags[0];
+  }
+  let tag = '__pp_direct';
+  let suffix = 1;
+  while (allTags.has(tag)) {
+    tag = `__pp_direct_${suffix++}`;
+  }
+  const outbounds = arrayAt(root, 'outbounds', 'outbounds').slice();
+  outbounds.push({ type: 'direct', tag: tag });
+  root['outbounds'] = outbounds;
+  if (emitNote) {
+    notes.push('note:policy.direct_synthesized');
+  }
+  return tag;
+}
+
+function setSelectorDefaultOutbound(root: JsonObject, index: number, target: string): void {
+  const outbounds = arrayAt(root, 'outbounds', 'outbounds').slice();
+  const item = outbounds[index];
+  if (!isObject(item)) {
+    return;
+  }
+  const copy = copyObject(item);
+  copy['default'] = target;
+  outbounds[index] = copy as Json;
+  root['outbounds'] = outbounds;
+}
+
+function rewriteExplicitGlobalRuleAt(rules: Json[], index: number, newOutbound: string): Json[] {
+  return rules.map((rule: Json, i: number): Json => {
+    if (i !== index || !isObject(rule)) {
+      return rule;
+    }
+    const copy = copyObject(rule);
+    copy['outbound'] = newOutbound;
+    return copy as Json;
+  });
+}
+
+function scopeRuleToClashMode(rule: JsonObject, mode: string): JsonObject {
+  if (rule['invert'] === true) {
+    const inner = copyObject(rule);
+    const outer: JsonObject = {
+      type: 'logical',
+      mode: 'and',
+      rules: [{ clash_mode: mode } as Json, inner as Json]
+    };
+    // v1.14.7 evaluates only the outer action of a logical rule.
+    for (const key of ['action', 'outbound', 'override_address', 'override_port', 'network_strategy',
+      'fallback_delay', 'udp_disable_domain_unmapping', 'udp_connect', 'udp_timeout', 'tls_fragment',
+      'tls_fragment_fallback_delay', 'tls_record_fragment', 'tls_spoof', 'tls_spoof_method']) {
+      if (inner[key] !== undefined) {
+        outer[key] = inner[key];
+        delete inner[key];
+      }
+    }
+    return outer;
+  }
+  if (rule['type'] === 'logical') {
+    const copy = copyObject(rule);
+    const existingRules = rule['rules'] !== undefined ? rule['rules'] as Json[] : [];
+    if (rule['mode'] === 'and') {
+      copy['rules'] = [{ clash_mode: mode } as Json].concat(existingRules);
+    } else {
+      const wrapped: JsonObject = {
+        type: 'logical',
+        mode: rule['mode'] !== undefined ? rule['mode'] : 'or',
+        rules: existingRules
+      };
+      copy['mode'] = 'and';
+      copy['rules'] = [{ clash_mode: mode } as Json, wrapped as Json];
+    }
+    return copy;
+  }
+  const copy = copyObject(rule);
+  copy['clash_mode'] = mode;
+  return copy;
+}
+
+function setExperimentalDefaultMode(root: JsonObject, mode: string): void {
+  const existingExp = isObject(root['experimental']) ? copyObject(root['experimental'] as JsonObject) : {};
+  const existingClash = isObject(existingExp['clash_api']) ? copyObject(existingExp['clash_api'] as JsonObject) : {};
+  existingClash['default_mode'] = mode;
+  existingExp['clash_api'] = existingClash;
+  root['experimental'] = existingExp;
+}
+
+export function deriveRoute(root: JsonObject, tunTag: string, notes: string[], policy: SessionPolicy,
+  plan: RoutingPlan): string {
+  const classes = plan.classes;
+  const globalSelectorTag = plan.globalSelectorTag;
+  const requestedTarget = policy.routingMode === 'global' ? policy.globalOutbound : '';
+  const route = objectAt(root, 'route', 'route') ?? {};
+  ROUTE_REFUSED.forEach((key: string) => {
+    if (route[key] !== undefined) {
+      throw new DerivationError(`unsupported:route.${key}`);
+    }
+  });
+  if (route['auto_detect_interface'] === false) {
+    // The platform's per-socket protection is reached through interface control.
+    throw new DerivationError('unsupported:route.auto_detect_interface');
+  }
+  route['auto_detect_interface'] = true;
+  let rules = arrayAt(route, 'rules', 'route.rules');
+  const userRulesEmpty = rules.length === 0;
+  if (!plan.explicitClash) {
+    if (requestedTarget && !plan.globalCandidates.includes(requestedTarget)) {
+      throw new DerivationError('unsupported:policy.global_outbound');
+    }
+    if (policy.routingMode === 'global' && !requestedTarget && !plan.defaultGlobalOutbound) {
+      throw new DerivationError(plan.globalSupported ? 'unsupported:policy.global_ambiguous' : 'unsupported:policy.global_no_proxy');
+    }
+    const hotGlobalTarget = requestedTarget || plan.defaultGlobalOutbound || plan.globalCandidates[0] || '';
+
+    const directTarget = resolveDirectOutbound(root, classes.directTags, classes.allTags, notes,
+      policy.routingMode === 'direct');
+    let hasRuleMode = false;
+    const mapped: Json[] = [];
+    rules.forEach((rule: Json) => {
+      if (isPreservedRule(rule, classes.blockTags)) {
+        mapped.push(rule);
+      } else if (isObject(rule)) {
+        hasRuleMode = true;
+        mapped.push(scopeRuleToClashMode(rule, 'rule'));
+      }
+    });
+    if (!hasRuleMode) {
+      const outbounds = arrayAt(root, 'outbounds', 'outbounds');
+      const firstOutbound = outbounds.length > 0 && isObject(outbounds[0]) ? outbounds[0] : undefined;
+      const firstTag = firstOutbound !== undefined && typeof firstOutbound['tag'] === 'string' &&
+        firstOutbound['tag'].length > 0 ? firstOutbound['tag'] : '0';
+      const ruleFallback = typeof route['final'] === 'string' && route['final'].length > 0
+        ? route['final']
+        : firstTag;
+      mapped.push({ clash_mode: 'rule', action: 'route', outbound: ruleFallback });
+    }
+    mapped.push({ clash_mode: 'direct', action: 'route', outbound: directTarget });
+    if (hotGlobalTarget.length > 0) {
+      if (plan.globalSelectorInternal) {
+        const outbounds = arrayAt(root, 'outbounds', 'outbounds').slice();
+        outbounds.push({
+          type: 'selector',
+          tag: globalSelectorTag,
+          outbounds: plan.globalCandidates.slice(),
+          default: hotGlobalTarget
+        });
+        root['outbounds'] = outbounds;
+        mapped.push({ clash_mode: 'global', action: 'route', outbound: globalSelectorTag });
+      } else {
+        mapped.push({ clash_mode: 'global', action: 'route', outbound: hotGlobalTarget });
+      }
+    }
+    rules = mapped;
+    if (policy.routingMode === 'global') {
+      notes.push('policy:routing_mode=global');
+    } else if (policy.routingMode === 'direct') {
+      notes.push('policy:routing_mode=direct');
+    }
+    setExperimentalDefaultMode(root, policy.routingMode);
+  } else {
+    if (policy.routingMode === 'direct' && !plan.directSupported) {
+      throw new DerivationError('unsupported:policy.direct_mode');
+    }
+    if (policy.routingMode === 'global' && !plan.globalSupported) {
+      throw new DerivationError(plan.globalReason === 'policy_global_unsupported'
+        ? 'unsupported:policy.global_mode'
+        : 'unsupported:policy.global_no_proxy');
+    }
+
+    if (policy.routingMode === 'global' && !requestedTarget && !plan.defaultGlobalOutbound) {
+      throw new DerivationError('unsupported:policy.global_ambiguous');
+    }
+    if (requestedTarget && !plan.globalCandidates.includes(requestedTarget)) {
+      throw new DerivationError('unsupported:policy.global_outbound');
+    }
+    if (plan.existingSelectorIndex >= 0 && requestedTarget) {
+      setSelectorDefaultOutbound(root, plan.existingSelectorIndex, requestedTarget);
+    } else if (plan.rewriteGlobalRuleIndex >= 0) {
+      const defaultTarget = requestedTarget || plan.defaultGlobalOutbound || plan.globalCandidates[0];
+      const outbounds = arrayAt(root, 'outbounds', 'outbounds').slice();
+      outbounds.push({
+        type: 'selector',
+        tag: globalSelectorTag,
+        outbounds: plan.globalCandidates.slice(),
+        default: defaultTarget
+      });
+      root['outbounds'] = outbounds;
+      rules = rewriteExplicitGlobalRuleAt(rules, plan.rewriteGlobalRuleIndex, globalSelectorTag);
+    }
+
+    const explicitRuleMode = findExplicitModeName(rules, 'rule');
+    if (explicitRuleMode.length > 0) {
+      const matchedMode = findExplicitModeName(rules, policy.routingMode);
+      setExperimentalDefaultMode(root, matchedMode.length > 0 ? matchedMode : policy.routingMode);
+    } else {
+      // Preserve 'Rule' in sing-box clashMode.ModeList() even when user rules only list Global/Direct.
+      const exp = isObject(root['experimental']) ? (root['experimental'] as JsonObject) : undefined;
+      const clashApi = exp !== undefined && isObject(exp['clash_api']) ?
+        (exp['clash_api'] as JsonObject) : undefined;
+      const existingDefault = clashApi !== undefined && typeof clashApi['default_mode'] === 'string' ?
+        clashApi['default_mode'] : '';
+      const preservedRuleDefault = existingDefault.toLowerCase() === 'rule' ? existingDefault : 'Rule';
+      setExperimentalDefaultMode(root, preservedRuleDefault);
+    }
+  }
+  // The VPN DNS address is answered by the core; this rule precedes every profile rule.
+  const hijack: JsonObject = { inbound: [tunTag], ip_cidr: [`${VPN_DNS}/32`], port: [53], action: 'hijack-dns' };
+  route['rules'] = [hijack as Json].concat(rules);
+  root['route'] = route;
+  if (policy.routingMode === 'rule' && userRulesEmpty && route['final'] === undefined) {
+    notes.push('default:route.final');
+  }
+  return globalSelectorTag;
+}

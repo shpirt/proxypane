@@ -619,7 +619,7 @@ async function main() {
     const explicitSelectorProfile = body({
       dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
       outbounds: [
-        { type: 'selector', tag: 'GLOBAL', outbounds: ['proxy', 'backup', 'direct'], default: 'proxy' },
+        { type: 'selector', tag: 'GLOBAL', outbounds: ['proxy', 'backup'], default: 'proxy' },
         outbound,
         { type: 'vless', tag: 'backup', server: '192.0.2.11', server_port: 443, uuid: 'placeholder-2' },
         { type: 'direct', tag: 'direct' }
@@ -635,7 +635,7 @@ async function main() {
     const expSelCaps = analyzeSingBoxRouting(explicitSelectorProfile);
     assert.equal(expSelCaps.globalSelectorTag, 'GLOBAL');
     assert.equal(expSelCaps.globalSelectorInternal, false);
-    assert.deepEqual(expSelCaps.globalCandidates, ['proxy', 'backup']); // rejects: selector filters out non-proxy members via reachesProxy
+    assert.deepEqual(expSelCaps.globalCandidates, ['proxy', 'backup']);
     assert.equal(expSelCaps.defaultGlobalOutbound, 'proxy');
     const expSelDerived = deriveSingBox(explicitSelectorProfile, {
       routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup'
@@ -807,14 +807,18 @@ async function main() {
       }
     });
     const expMixedCaps = analyzeSingBoxRouting(explicitMixedSel);
-    assert.equal(expMixedCaps.globalSelectorTag, 'GLOBAL');
-    assert.deepEqual(expMixedCaps.globalCandidates, ['proxy']);
+    assert.equal(expMixedCaps.globalSelectorTag, '__pp_global__');
+    assert.equal(expMixedCaps.globalSelectorInternal, true);
+    assert.deepEqual(expMixedCaps.globalCandidates, ['proxy']); // rejects: selector filters out non-proxy members via proxyOnly
     assert.equal(expMixedCaps.defaultGlobalOutbound, '');
     assert.equal(expMixedCaps.globalReason, 'policy_global_ambiguous_select_required');
     assert.throws(() => deriveSingBox(explicitMixedSel, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' }),
       e => e instanceof DerivationError && e.code === 'unsupported:policy.global_ambiguous');
     const expMixedOk = deriveSingBox(explicitMixedSel, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'proxy' });
-    assert.equal(JSON.parse(expMixedOk.config).outbounds.find(o => o.tag === 'GLOBAL').default, 'proxy');
+    const mixedCfg = JSON.parse(expMixedOk.config);
+    assert.deepEqual(mixedCfg.outbounds[0], JSON.parse(explicitMixedSel).outbounds[0]);
+    assert.equal(mixedCfg.route.rules[1].outbound, '__pp_global__');
+    assert.deepEqual(mixedCfg.outbounds.find(o => o.tag === '__pp_global__').outbounds, ['proxy']);
 
     // R02: non-explicit ruleFallback follows sing-box route.final -> outbounds[0].tag -> directTarget.
     const directFirstProfile = body({

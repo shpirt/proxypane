@@ -45,6 +45,19 @@ export interface UiNodesPorts {
   onLog: (message: string) => void;
 }
 
+function outboundTypes(groups: NodeGroup[]): Record<string, string> {
+  const types: Record<string, string> = Object.create(null);
+  for (const group of groups) {
+    types[group.id] = group.type;
+    for (const member of group.members) {
+      if (types[member.id] === undefined && member.type.length > 0) {
+        types[member.id] = member.type;
+      }
+    }
+  }
+  return types;
+}
+
 function copyLatencyMap(src: Record<string, StructuredLatency>): Record<string, StructuredLatency> {
   const next: Record<string, StructuredLatency> = {};
   Object.keys(src).forEach((key: string): void => {
@@ -58,6 +71,7 @@ export class UiNodesController {
   private nodeGroups: NodeGroup[] = [];
   private offlineNodeGroups: NodeGroup[] = [];
   private runtimeGroupsState: RuntimeGroupsState = 'idle';
+  private runtimeTypes: Record<string, string> | undefined;
   private memberTypeMap: Record<string, string> = {};
   private nodeLatencyMap: Record<string, StructuredLatency> = {};
   private expandedGroupIds: string[] = [];
@@ -75,7 +89,7 @@ export class UiNodesController {
       nodeGroups: this.nodeGroups,
       offlineNodeGroups: this.offlineNodeGroups,
       runtimeGroupsState: this.runtimeGroupsState,
-      memberTypeMap: this.memberTypeMap,
+      memberTypeMap: this.runtimeTypes ?? this.memberTypeMap,
       nodeLatencyMap: this.nodeLatencyMap,
       expandedGroupIds: this.expandedGroupIds,
       nodesBusy: this.nodesBusy,
@@ -107,16 +121,9 @@ export class UiNodesController {
     caps: ProfileRoutingCapabilities,
     savedSelections: Record<string, string>
   ): void {
-    const nextTypeMap: Record<string, string> = {};
     const visibleOffline: NodeGroup[] = [];
     for (let i = 0; i < parsedGroups.length; i++) {
       const g = parsedGroups[i];
-      for (let j = 0; j < g.members.length; j++) {
-        const m = g.members[j];
-        if (nextTypeMap[m.id] === undefined && m.type.length > 0) {
-          nextTypeMap[m.id] = m.type;
-        }
-      }
       if (caps.globalSelectorInternal && caps.globalSelectorTag.length > 0 && g.id === caps.globalSelectorTag) {
         continue;
       }
@@ -134,7 +141,7 @@ export class UiNodesController {
         members: g.members
       });
     }
-    this.memberTypeMap = nextTypeMap;
+    this.memberTypeMap = outboundTypes(visibleOffline);
     if (!this.ports.isSessionConnected()) {
       this.syncDefaultExpandedGroups(visibleOffline, this.offlineNodeGroups);
     }
@@ -151,6 +158,7 @@ export class UiNodesController {
   clearRuntime(): void {
     this.nodesOpGen++;
     this.nodeGroups = [];
+    this.runtimeTypes = undefined;
     this.runtimeGroupsState = 'idle';
     this.nodeLatencyMap = {};
     this.probingGroupId = '';
@@ -227,6 +235,9 @@ export class UiNodesController {
     const previousGroups = this.runtimeGroupsState === 'idle' ? this.offlineNodeGroups : this.nodeGroups;
     this.runtimeGroupsState = 'loading';
     this.emit();
+    const op = this.ports.getOperationId();
+    const ref = this.ports.getRunningProfileRef();
+    const epoch = this.ports.getEpoch();
     const collected: NodeGroup[] = [];
     const activeRouting = this.ports.getActiveRouting();
     const internalGlobalTag = activeRouting?.globalSelectorInternal ?
@@ -235,7 +246,7 @@ export class UiNodesController {
       let offset = 0;
       for (let pageIdx = 0; pageIdx < 16; pageIdx++) {
         const page = await this.ports.client.listGroups(offset, 16);
-        if (gen !== this.nodesOpGen || !this.ports.isSessionConnected()) {
+        if (gen !== this.nodesOpGen || !this.matchesSessionIdentity(op, ref, epoch)) {
           return;
         }
         page.groups.forEach((group: NodeGroup): void => {
@@ -266,12 +277,20 @@ export class UiNodesController {
     this.nodeLatencyMap = nextLatMap;
     this.syncDefaultExpandedGroups(collected, previousGroups);
     this.nodeGroups = collected;
+    this.runtimeTypes = outboundTypes(collected);
     this.runtimeGroupsState = 'loaded';
+    const routing = this.ports.getActiveRouting();
+    if (routing && !routing.globalSelectorInternal && routing.globalSelectorTag.length > 0) {
+      const selector = collected.find((group: NodeGroup) => group.id === routing.globalSelectorTag);
+      if (selector?.type === 'selector' && routing.globalCandidates.indexOf(selector.selected) >= 0) {
+        this.ports.onGlobalOutboundSelected(selector.selected, true);
+      }
+    }
     this.emit();
     this.ports.onLog(`nodes: loaded ${collected.length} group(s)`);
   }
 
-  private matchesReplayIdentity(opId: string, profileRef: string, epoch: string): boolean {
+  private matchesSessionIdentity(opId: string, profileRef: string, epoch: string): boolean {
     return this.ports.isSessionConnected() &&
       this.ports.getEpoch() === epoch &&
       this.ports.getOperationId() === opId &&
@@ -298,11 +317,11 @@ export class UiNodesController {
     let offset = 0;
     let replayed = false;
     for (let pageIdx = 0; pageIdx < 4; pageIdx++) {
-      if (!this.matchesReplayIdentity(opId, profileRef, epoch)) {
+      if (!this.matchesSessionIdentity(opId, profileRef, epoch)) {
         return;
       }
       const page = await this.ports.client.listGroups(offset, 16);
-      if (!this.matchesReplayIdentity(opId, profileRef, epoch)) {
+      if (!this.matchesSessionIdentity(opId, profileRef, epoch)) {
         return;
       }
       for (let i = 0; i < page.groups.length; i++) {
@@ -318,7 +337,7 @@ export class UiNodesController {
         if (!exists) {
           continue;
         }
-        if (!this.matchesReplayIdentity(opId, profileRef, epoch)) {
+        if (!this.matchesSessionIdentity(opId, profileRef, epoch)) {
           return;
         }
         try {
@@ -333,7 +352,7 @@ export class UiNodesController {
       }
       offset = page.nextOffset;
     }
-    if (replayed && this.matchesReplayIdentity(opId, profileRef, epoch)) {
+    if (replayed && this.matchesSessionIdentity(opId, profileRef, epoch)) {
       this.runLoadGroups();
     }
   }

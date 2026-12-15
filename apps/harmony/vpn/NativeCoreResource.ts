@@ -103,15 +103,15 @@ export class NativeCoreResource implements CoreResource {
     if (cancellation?.cancelled) {
       throw new Error('cancelled');
     }
-    if (typeof this.binding.sessionSetMode === 'function') {
-      await this.binding.sessionSetMode(policy.routingMode);
+    if (policy.routingMode === 'global' && policy.globalOutbound.length > 0 && globalSelectorTag.length > 0 &&
+      typeof this.binding.sessionSelectNode === 'function') {
+      await this.binding.sessionSelectNode(globalSelectorTag, policy.globalOutbound);
       if (cancellation?.cancelled) {
         throw new Error('cancelled');
       }
     }
-    if (policy.globalOutbound.length > 0 && globalSelectorTag.length > 0 &&
-      typeof this.binding.sessionSelectNode === 'function') {
-      await this.binding.sessionSelectNode(globalSelectorTag, policy.globalOutbound);
+    if (typeof this.binding.sessionSetMode === 'function') {
+      await this.binding.sessionSetMode(policy.routingMode);
       if (cancellation?.cancelled) {
         throw new Error('cancelled');
       }
