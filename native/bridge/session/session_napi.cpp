@@ -103,9 +103,9 @@ void CallProtect(napi_env env, napi_value callback, void *, void *data)
     }
 }
 
-napi_value Throw(napi_env env, const char *code, const std::string &message)
+napi_value Throw(napi_env env, const char *code)
 {
-    napi_throw_error(env, code, message.c_str());
+    napi_throw_error(env, code, code);
     return nullptr;
 }
 napi_value Undefined(napi_env env)
@@ -147,7 +147,7 @@ struct Work {
     int32_t tunFd = -1, offset = 0, limit = 0;
     std::string config, workDir, groupId, nodeId, requestJson, mode, payload;
     bool executed = false, returnsPayload = false;
-    SessionOwner::Result result{false, "not_run", ""};
+    SessionOwner::Result result{false, "not_run"};
 };
 
 void Execute(napi_env, void *data)
@@ -166,7 +166,7 @@ void Execute(napi_env, void *data)
         case Work::Kind::Groups: {
             work->returnsPayload = true;
             auto res = owner.ListGroups(work->offset, work->limit);
-            work->result = {res.ok, res.code, res.code};
+            work->result = {res.ok, res.code};
             work->payload = std::move(res.payload);
             break;
         }
@@ -176,14 +176,14 @@ void Execute(napi_env, void *data)
         case Work::Kind::Probe: {
             work->returnsPayload = true;
             auto res = owner.Probe(work->requestJson);
-            work->result = {res.ok, res.code, res.code};
+            work->result = {res.ok, res.code};
             work->payload = std::move(res.payload);
             break;
         }
         case Work::Kind::Connections: {
             work->returnsPayload = true;
             auto res = owner.Connections(work->requestJson);
-            work->result = {res.ok, res.code, res.code};
+            work->result = {res.ok, res.code};
             work->payload = std::move(res.payload);
             break;
         }
@@ -193,7 +193,7 @@ void Execute(napi_env, void *data)
         case Work::Kind::GetMode: {
             work->returnsPayload = true;
             auto res = owner.GetMode();
-            work->result = {res.ok, res.code, res.code};
+            work->result = {res.ok, res.code};
             work->payload = std::move(res.payload);
             break;
         }
@@ -229,17 +229,16 @@ void Complete(napi_env env, napi_status, void *data)
                 napi_resolve_deferred(env, work->deferred, value);
                 return;
             }
-            work->result = {false, "result_unavailable", "Cannot create result string"};
+            work->result = {false, "result_unavailable"};
         } else {
             napi_resolve_deferred(env, work->deferred, Undefined(env));
             return;
         }
     }
-    napi_value code = nullptr, message = nullptr, error = nullptr;
-    const std::string text = work->result.detail.empty() ? work->result.code : work->result.detail;
+    // Reject with a stable code only, even for callers that read Error.message.
+    napi_value code = nullptr, error = nullptr;
     if (napi_create_string_utf8(env, work->result.code, NAPI_AUTO_LENGTH, &code) != napi_ok ||
-        napi_create_string_utf8(env, text.c_str(), text.size(), &message) != napi_ok ||
-        napi_create_error(env, code, message, &error) != napi_ok) {
+        napi_create_error(env, code, code, &error) != napi_ok) {
         error = Undefined(env);
     }
     napi_reject_deferred(env, work->deferred, error);
@@ -250,10 +249,10 @@ napi_value Queue(napi_env env, Work *work, const char *name)
     napi_value resource = nullptr, promise = nullptr;
     if (napi_create_string_utf8(env, name, NAPI_AUTO_LENGTH, &resource) != napi_ok ||
         napi_create_async_work(env, nullptr, resource, Execute, Complete, work, &work->work) != napi_ok)
-        return Throw(env, "work_unavailable", "Cannot create session work");
+        return Throw(env, "work_unavailable");
     if (napi_create_promise(env, &work->deferred, &promise) != napi_ok || napi_queue_async_work(env, work->work) != napi_ok) {
         napi_delete_async_work(env, work->work);
-        return Throw(env, "work_unavailable", "Cannot queue session work");
+        return Throw(env, "work_unavailable");
     }
     return promise;
 }
@@ -267,16 +266,16 @@ napi_value Start(napi_env env, napi_callback_info info)
     double fd = 0;
     napi_valuetype type = napi_undefined;
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::Start));
-    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (!work) return Throw(env, "allocation_failed");
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 4 ||
         !ReadInteger(env, args[0], 0, INT32_MAX, fd) || !ReadString(env, args[1], work->config, kMaxConfig) ||
         !ReadString(env, args[2], work->workDir, kMaxWorkDir) || napi_typeof(env, args[3], &type) != napi_ok ||
         type != napi_function)
-        return Throw(env, "invalid_argument", "Expected a borrowed TUN fd, config JSON, work directory and protect callback");
+        return Throw(env, "invalid_argument");
     work->tunFd = static_cast<int32_t>(fd);
     auto &owner = SessionOwner::Process();
     const SessionOwner::Result claim = owner.Claim();
-    if (!claim.ok) return Throw(env, claim.code, claim.detail);
+    if (!claim.ok) return Throw(env, claim.code);
     std::shared_ptr<TsfnDispatcher> dispatcher(new (std::nothrow) TsfnDispatcher);
     napi_value name = nullptr;
     napi_threadsafe_function function = nullptr;
@@ -284,7 +283,7 @@ napi_value Start(napi_env env, napi_callback_info info)
         napi_create_threadsafe_function(env, args[3], nullptr, name, proxypane::ProtectionQueue::kDefaultCapacity, 1,
                                         dispatcher.get(), FinalizeDispatcher, nullptr, CallProtect, &function) != napi_ok) {
         owner.AbortStart("dispatcher_unavailable");
-        return Throw(env, "dispatcher_unavailable", "Cannot create the protection dispatcher");
+        return Throw(env, "dispatcher_unavailable");
     }
     dispatcher->SetFunction(function);
     owner.Attach(dispatcher, env);
@@ -299,7 +298,7 @@ napi_value Start(napi_env env, napi_callback_info info)
 napi_value QueueOwnerCall(napi_env env, Work::Kind kind, const char *name)
 {
     std::unique_ptr<Work> work(new (std::nothrow) Work(kind));
-    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (!work) return Throw(env, "allocation_failed");
     napi_value promise = Queue(env, work.get(), name);
     if (promise) work.release();
     return promise;
@@ -331,7 +330,7 @@ napi_value Settle(napi_env env, napi_callback_info info)
     bool protectedOk = false;
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 2 ||
         !ReadInteger(env, args[0], 1, UINT32_MAX, id) || napi_get_value_bool(env, args[1], &protectedOk) != napi_ok)
-        return Throw(env, "invalid_argument", "Expected a protection request id and a boolean result");
+        return Throw(env, "invalid_argument");
     napi_value result = nullptr;
     napi_get_boolean(env, SessionOwner::Process().Settle(static_cast<uint32_t>(id), protectedOk), &result);
     return result;
@@ -341,7 +340,7 @@ napi_value GetSnapshot(napi_env env, napi_callback_info)
     const std::string text = SessionOwner::Process().Snapshot();
     napi_value value = nullptr;
     if (napi_create_string_utf8(env, text.c_str(), text.size(), &value) != napi_ok)
-        return Throw(env, "snapshot_unavailable", "Cannot create the session snapshot");
+        return Throw(env, "snapshot_unavailable");
     return value;
 }
 napi_value PullLogs(napi_env env, napi_callback_info info)
@@ -352,12 +351,12 @@ napi_value PullLogs(napi_env env, napi_callback_info info)
     double limit = 0;
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 2 ||
         !ReadInteger(env, args[0], 0, 9007199254740991.0, afterSeq) || !ReadInteger(env, args[1], 1, 64, limit))
-        return Throw(env, "invalid_argument", "Expected an afterSeq cursor and a limit (1..64)");
+        return Throw(env, "invalid_argument");
     const std::string text =
         SessionOwner::Process().PullLogs(static_cast<uint64_t>(afterSeq), static_cast<size_t>(limit));
     napi_value value = nullptr;
     if (napi_create_string_utf8(env, text.c_str(), text.size(), &value) != napi_ok)
-        return Throw(env, "logs_unavailable", "Cannot create the log page");
+        return Throw(env, "logs_unavailable");
     return value;
 }
 
@@ -367,10 +366,10 @@ napi_value Groups(napi_env env, napi_callback_info info)
     napi_value args[3];
     double offset = 0, limit = 0;
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::Groups));
-    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (!work) return Throw(env, "allocation_failed");
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 2 ||
         !ReadInteger(env, args[0], 0, 100000, offset) || !ReadInteger(env, args[1], 1, 32, limit))
-        return Throw(env, "invalid_argument", "Expected offset (0..100000) and limit (1..32)");
+        return Throw(env, "invalid_argument");
     work->offset = static_cast<int32_t>(offset);
     work->limit = static_cast<int32_t>(limit);
     napi_value promise = Queue(env, work.get(), "ProxyPaneSessionGroups");
@@ -383,12 +382,12 @@ napi_value SelectNode(napi_env env, napi_callback_info info)
     size_t argc = 3;
     napi_value args[3];
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::SelectNode));
-    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (!work) return Throw(env, "allocation_failed");
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 2 ||
         !ReadString(env, args[0], work->groupId, kMaxNodeId) ||
         !ReadString(env, args[1], work->nodeId, kMaxNodeId) ||
         HasControlChars(work->groupId) || HasControlChars(work->nodeId))
-        return Throw(env, "invalid_argument", "Expected valid groupId and nodeId");
+        return Throw(env, "invalid_argument");
     napi_value promise = Queue(env, work.get(), "ProxyPaneSessionSelectNode");
     if (promise) work.release();
     return promise;
@@ -399,10 +398,10 @@ napi_value Probe(napi_env env, napi_callback_info info)
     size_t argc = 2;
     napi_value args[2];
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::Probe));
-    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (!work) return Throw(env, "allocation_failed");
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 1 ||
         !ReadString(env, args[0], work->requestJson, kMaxProbeReq) || work->requestJson.size() < 2)
-        return Throw(env, "invalid_argument", "Expected probe request JSON");
+        return Throw(env, "invalid_argument");
     napi_value promise = Queue(env, work.get(), "ProxyPaneSessionProbe");
     if (promise) work.release();
     return promise;
@@ -412,10 +411,10 @@ napi_value Connections(napi_env env, napi_callback_info info)
     size_t argc = 2;
     napi_value args[2];
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::Connections));
-    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (!work) return Throw(env, "allocation_failed");
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 1 ||
         !ReadString(env, args[0], work->requestJson, 256) || work->requestJson.size() < 2)
-        return Throw(env, "invalid_argument", "Expected connections request JSON");
+        return Throw(env, "invalid_argument");
     napi_value promise = Queue(env, work.get(), "ProxyPaneSessionConnections");
     if (promise) work.release();
     return promise;
@@ -426,11 +425,11 @@ napi_value CheckConfig(napi_env env, napi_callback_info info)
     size_t argc = 3;
     napi_value args[3];
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::CheckConfig));
-    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (!work) return Throw(env, "allocation_failed");
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 2 ||
         !ReadString(env, args[0], work->config, kMaxConfig) ||
         !ReadString(env, args[1], work->workDir, kMaxWorkDir) || HasControlChars(work->workDir))
-        return Throw(env, "invalid_argument", "Expected config JSON and work directory");
+        return Throw(env, "invalid_argument");
     napi_value promise = Queue(env, work.get(), "ProxyPaneCheckConfig");
     if (promise) work.release();
     return promise;
@@ -441,9 +440,9 @@ napi_value GetMode(napi_env env, napi_callback_info info)
     size_t argc = 1;
     napi_value args[1];
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::GetMode));
-    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (!work) return Throw(env, "allocation_failed");
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 0)
-        return Throw(env, "invalid_argument", "sessionGetMode takes no arguments");
+        return Throw(env, "invalid_argument");
     napi_value promise = Queue(env, work.get(), "ProxyPaneSessionGetMode");
     if (promise) work.release();
     return promise;
@@ -454,10 +453,10 @@ napi_value SetMode(napi_env env, napi_callback_info info)
     size_t argc = 2;
     napi_value args[2];
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::SetMode));
-    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (!work) return Throw(env, "allocation_failed");
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 1 ||
         !ReadString(env, args[0], work->mode, kMaxNodeId) || HasControlChars(work->mode))
-        return Throw(env, "invalid_argument", "Expected a valid mode name");
+        return Throw(env, "invalid_argument");
     napi_value promise = Queue(env, work.get(), "ProxyPaneSessionSetMode");
     if (promise) work.release();
     return promise;
@@ -468,9 +467,9 @@ napi_value ResetNetwork(napi_env env, napi_callback_info info)
     size_t argc = 1;
     napi_value args[1];
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::ResetNetwork));
-    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (!work) return Throw(env, "allocation_failed");
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 0)
-        return Throw(env, "invalid_argument", "sessionResetNetwork takes no arguments");
+        return Throw(env, "invalid_argument");
     napi_value promise = Queue(env, work.get(), "ProxyPaneSessionResetNetwork");
     if (promise) work.release();
     return promise;
@@ -481,10 +480,10 @@ napi_value SetLocalDns(napi_env env, napi_callback_info info)
     size_t argc = 2;
     napi_value args[2];
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::SetLocalDns));
-    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (!work) return Throw(env, "allocation_failed");
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 1 ||
         !ReadString(env, args[0], work->requestJson, kMaxLocalDns) || HasControlChars(work->requestJson))
-        return Throw(env, "invalid_argument", "Expected local DNS server list JSON");
+        return Throw(env, "invalid_argument");
     napi_value promise = Queue(env, work.get(), "ProxyPaneSessionSetLocalDns");
     if (promise) work.release();
     return promise;
@@ -496,11 +495,11 @@ napi_value Reload(napi_env env, napi_callback_info info)
     napi_value args[4];
     double fd = 0;
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::Reload));
-    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (!work) return Throw(env, "allocation_failed");
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 3 ||
         !ReadInteger(env, args[0], 0, INT32_MAX, fd) || !ReadString(env, args[1], work->config, kMaxConfig) ||
         !ReadString(env, args[2], work->workDir, kMaxWorkDir) || HasControlChars(work->workDir))
-        return Throw(env, "invalid_argument", "Expected a borrowed TUN fd, config JSON and work directory");
+        return Throw(env, "invalid_argument");
     work->tunFd = static_cast<int32_t>(fd);
     napi_value promise = Queue(env, work.get(), "ProxyPaneSessionReload");
     if (promise) work.release();
@@ -512,9 +511,9 @@ napi_value Pause(napi_env env, napi_callback_info info)
     size_t argc = 1;
     napi_value args[1];
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::Pause));
-    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (!work) return Throw(env, "allocation_failed");
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 0)
-        return Throw(env, "invalid_argument", "sessionPause takes no arguments");
+        return Throw(env, "invalid_argument");
     napi_value promise = Queue(env, work.get(), "ProxyPaneSessionPause");
     if (promise) work.release();
     return promise;
@@ -525,9 +524,9 @@ napi_value Wake(napi_env env, napi_callback_info info)
     size_t argc = 1;
     napi_value args[1];
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::Wake));
-    if (!work) return Throw(env, "allocation_failed", "Cannot allocate session work");
+    if (!work) return Throw(env, "allocation_failed");
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 0)
-        return Throw(env, "invalid_argument", "sessionWake takes no arguments");
+        return Throw(env, "invalid_argument");
     napi_value promise = Queue(env, work.get(), "ProxyPaneSessionWake");
     if (promise) work.release();
     return promise;

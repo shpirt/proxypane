@@ -52,7 +52,7 @@ def compile_ts(node, tsc, output):
         cmd.extend([str(ROOT / f'apps/harmony/vpn/{adapter}.ets'),
                     str(output / f'apps/harmony/vpn/{adapter}.js')])
     for adapter in ('LifecycleLog', 'VpnAuthObserver', 'LogListSource', 'DiagnosticExport', 'SubscriptionPaste',
-                    'HarmonyPreferencesStorage', 'LocalSocketTransport', 'EntryRuntime', 'ProfileBinding'):
+                    'HarmonyPreferencesStorage', 'LocalSocketTransport', 'EntryRuntime', 'ProfileBinding', 'HarmonyProfileAccess'):
         cmd.extend([str(ROOT / f'apps/harmony/entry/src/main/ets/control/{adapter}.ets'),
                     str(output / f'apps/harmony/vpn/{adapter}.js')])
     cmd.extend([str(ROOT / 'apps/harmony/entry/src/main/ets/components/HarmonyAppCatalog.ets'),

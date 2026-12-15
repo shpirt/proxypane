@@ -46,7 +46,7 @@ function holds(fd, original) {
   }
 }
 const refused = code => error => {
-  assert.doesNotMatch(error.message, /test_value/);
+  assert.equal(error.message, code);
   return error.code === code;
 };
 const start = onProtect => bridge.sessionStart(7, CONFIG, WORK_DIR, onProtect);
@@ -121,6 +121,7 @@ const scenarios = {
     configure({ start: 'decodeFails' });
     await assert.rejects(start(settleNow), refused('core_start_failed'));
     assert.equal(snapshot().phase, 'start_failed');
+    assert.equal(snapshot().error, 'core_start_failed');
     assert.throws(() => start(settleNow), refused('process_session_used'));
     await bridge.sessionStop(); // The core reports nothing held.
     await bridge.sessionDrain();
@@ -153,6 +154,7 @@ const scenarios = {
     await assert.rejects(bridge.sessionStop(), refused('core_cleanup_failed'));
     await assert.rejects(bridge.sessionDrain(), refused('core_not_stopped'));
     assert.equal(snapshot().phase, 'core_failed');
+    assert.equal(snapshot().error, 'core_cleanup_failed');
     assert.equal(fakeState().closes, 2);
     assert.throws(() => start(settleNow), refused('process_session_used'));
     return 'exit';
@@ -442,6 +444,7 @@ const scenarios = {
     await start(settleNow);
     await assert.rejects(bridge.sessionReload(7, '{"reloaded":true}', WORK_DIR), refused('core_cleanup_failed'));
     assert.equal(snapshot().phase, 'core_failed');
+    assert.equal(snapshot().error, 'core_cleanup_failed');
     await assert.rejects(bridge.sessionStop(), refused('core_cleanup_failed'));
     await assert.rejects(bridge.sessionDrain(), refused('core_not_stopped'));
     return 'exit';
@@ -453,6 +456,7 @@ const scenarios = {
     configure({ start: 'failsUncertain' });
     await assert.rejects(bridge.sessionReload(7, '{"reloaded":true}', WORK_DIR), refused('core_start_failed'));
     assert.equal(snapshot().phase, 'start_failed');
+    assert.equal(snapshot().error, 'core_start_failed');
     await assert.rejects(bridge.sessionStop(), refused('core_cleanup_failed'));
     return 'exit';
   },
