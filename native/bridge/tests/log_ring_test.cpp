@@ -8,110 +8,20 @@
 #include <vector>
 
 using proxypane::LogRing;
-using proxypane::SanitizeLogText;
 
 int main()
 {
-    // Control char replacement and nullptr safety.
-    assert(SanitizeLogText(nullptr).empty());
-    assert(SanitizeLogText("a\nb\rc\td\x7f" "e") == "a b c d e");
-
-    // URL userinfo and query redaction.
-    const std::string urlOut = SanitizeLogText("connect https://alice:s3cr3t@example.com:443/sub?token=xyz&foo=1");
-    assert(urlOut.find("alice") == std::string::npos);
-    assert(urlOut.find("s3cr3t") == std::string::npos);
-    assert(urlOut.find("xyz") == std::string::npos);
-    assert(urlOut.find("https://***@example.com:443/...") != std::string::npos);
-
-    // Case-insensitive secret key/value redaction (including quoted and unquoted).
-    const std::string kvOut = SanitizeLogText("dial Password=my_pass Token: \"tok_val\" uuid=1234-5678 keyboard=ok");
-    assert(kvOut.find("my_pass") == std::string::npos);
-    assert(kvOut.find("tok_val") == std::string::npos);
-    assert(kvOut.find("1234-5678") == std::string::npos);
-    assert(kvOut.find("Password=***") != std::string::npos);
-    assert(kvOut.find("Token: \"***\"") != std::string::npos);
-    assert(kvOut.find("uuid=***") != std::string::npos);
-    assert(kvOut.find("keyboard=ok") != std::string::npos);
-
-    assert(SanitizeLogText("apiKey=placeholder").find("placeholder") == std::string::npos);
-    assert(SanitizeLogText("{\"APIKEY\":\"placeholder\"}").find("placeholder") == std::string::npos);
-    assert(SanitizeLogText("monkey=visible apikeyboard=visible") == "monkey=visible apikeyboard=visible");
-
-    // JSON-quoted keys and Authorization Bearer/Basic headers.
-    const std::string jsonSecret = SanitizeLogText("{\"password\":\"json_secret\",\"uuid\":\"u-1234\"}");
-    assert(jsonSecret.find("json_secret") == std::string::npos);
-    assert(jsonSecret.find("u-1234") == std::string::npos);
-    assert(jsonSecret.find("\"password\":\"***\"") != std::string::npos);
-    const std::string bearerOut = SanitizeLogText("Authorization: Bearer top_secret_jwt");
-    assert(bearerOut.find("top_secret_jwt") == std::string::npos);
-    assert(bearerOut.find("Authorization: Bearer ***") != std::string::npos);
-
-    // R1: Multi-field Digest Authorization headers, quoted params with spaces/semicolons, and container bounds.
-    assert(SanitizeLogText("password=before&remains safe=ok") == "password=*** safe=ok");
-    assert(SanitizeLogText("token=before'quoted'remains safe=ok") == "token=*** safe=ok");
-    const std::string nested = SanitizeLogText(R"({\"password\":\"before\\\" remains\",\"safe\":\"ok\"})");
-    assert(nested.find("remains") == std::string::npos);
-    assert(nested.find("safe") != std::string::npos);
-    const std::string auth = SanitizeLogText("auth: Digest username=sample, nonce=placeholder; safe=ok");
-    assert(auth.find("placeholder") == std::string::npos);
-    assert(auth.find("safe=ok") != std::string::npos);
-    const std::string digestOut = SanitizeLogText(
-        "Authorization: Digest username=alice, nonce=SUPERSECRET, response=SECRETRESPONSE");
-    assert(digestOut.find("alice") == std::string::npos);
-    assert(digestOut.find("SUPERSECRET") == std::string::npos);
-    assert(digestOut.find("SECRETRESPONSE") == std::string::npos);
-    assert(digestOut == "Authorization: Digest ***");
-    const std::string digestQuoted = SanitizeLogText(
-        "Proxy-Authorization: Digest username=\"a;b\", realm=\"my realm\", nonce=\"N1\", response=\"R1\"; ok");
-    assert(digestQuoted.find("a;b") == std::string::npos);
-    assert(digestQuoted.find("my realm") == std::string::npos);
-    assert(digestQuoted.find("N1") == std::string::npos);
-    assert(digestQuoted.find("R1") == std::string::npos);
-    assert(digestQuoted == "Proxy-Authorization: Digest ***; ok");
-    const std::string digestBracketed = SanitizeLogText(
-        "[Authorization: Digest username=alice, response=SECRET] ok");
-    assert(digestBracketed.find("SECRET") == std::string::npos);
-    assert(digestBracketed == "[Authorization: Digest ***] ok");
-
-    // URL with '@' inside password, underscore-prefixed keys, and Go-escaped JSON quotes.
-    const std::string atPass = SanitizeLogText("https://user:p@ss@host.example/path");
-    assert(atPass.find("p@ss") == std::string::npos);
-    assert(atPass == "https://***@host.example/...");
-
-    // URL path credentials, #fragment, and proxy share URI redaction.
-    const std::string pathCreds = SanitizeLogText("fetch https://sub.example:8443/api/v1/secret-token#MyNode ok");
-    assert(pathCreds.find("secret-token") == std::string::npos);
-    assert(pathCreds.find("MyNode") == std::string::npos);
-    assert(pathCreds == "fetch https://sub.example:8443/... ok");
-    const std::string fragOnly = SanitizeLogText("https://sub.example#secret-fragment");
-    assert(fragOnly.find("secret-fragment") == std::string::npos);
-    assert(fragOnly == "https://sub.example#...");
-    for (const char *uri : {
-             "vmess://eyJhZGQiOiIxLjIuMy40In0=#NodeA",
-             "vless://uuid-1234@1.2.3.4:443?security=tls#NodeB",
-             "ss://YWVzLTI1Ni1nY206cGFzcw==@1.2.3.4:8388#NodeC",
-             "trojan://pass123@1.2.3.4:443?sni=a.com#NodeD",
-             "hysteria2://auth@1.2.3.4:443/?obfs=salamander#NodeE",
-         }) {
-        const std::string redactedUri = SanitizeLogText((std::string("import ") + uri + " done").c_str());
-        assert(redactedUri.find("1.2.3.4") == std::string::npos);
-        assert(redactedUri.find("Node") == std::string::npos);
-        assert(redactedUri.find("://*** done") != std::string::npos);
-    }
-    const std::string underKeys = SanitizeLogText("pre_shared_key=psk_123 access_token=tok_456");
-    assert(underKeys.find("psk_123") == std::string::npos);
-    assert(underKeys.find("tok_456") == std::string::npos);
-    const std::string escJson = SanitizeLogText("\\\"password\\\":\\\"esc_secret\\\"");
-    assert(escJson.find("esc_secret") == std::string::npos);
-
     // UTF-8 safe truncation: strictly <= 512 bytes including "...".
     std::string utf8Input(508, 'a');
     utf8Input += "\xe4\xb8\xad";
     utf8Input += "tail";
-    const std::string truncated = SanitizeLogText(utf8Input.c_str());
-    assert(truncated.size() <= 512);
-    assert(truncated.size() == 508 + 3); // Cut before the 3-byte char + "..."
-    assert(truncated.substr(508) == "...");
+    // Preserve kernel payloads, but keep the single-line and UTF-8 bounds.
+    LogRing raw;
+    raw.Append(kPpLogInfo, "\x1b[31mpassword=placeholder\x1b[0m\nhttps://[2001:db8::1]/sub/placeholder", 1);
+    raw.Append(kPpLogInfo, utf8Input.c_str(), 2);
+    const auto logs = raw.Pull(0, 2);
+    assert(logs.entries.at(0).text == "password=placeholder https://[2001:db8::1]/sub/placeholder");
+    assert(logs.entries.at(1).text == std::string(508, 'a') + "...");
 
     // Empty ring pull.
     LogRing ring;
@@ -174,19 +84,17 @@ int main()
     assert(finalPull.nextSeq == 400);
     assert(finalPull.entries.size() == 1);
 
-    // ANSI CSI escape sequence stripping (real sing-box colored output + secrets + truncated ESC).
-    assert(SanitizeLogText("\x1b[36mINFO\x1b[0m[0000] [\x1b[38;5;37m123\x1b[0m 0ms] sing-box started") ==
-           "INFO[0000] [123 0ms] sing-box started");
-    assert(SanitizeLogText("password=\x1b[31mtopsecret\x1b[0m ok") == "password=*** ok");
-    {
-        const std::string ansiKey = SanitizeLogText("\x1b[31mpassword\x1b[0m=ansi_secret");
-        assert(ansiKey.find("ansi_secret") == std::string::npos);
-        assert(ansiKey == "password=***");
-        const std::string truncEsc = SanitizeLogText("prefix\x1b[38;5");
-        assert(truncEsc.find('\x1b') == std::string::npos);
-        assert(truncEsc == "prefix");
-        assert(SanitizeLogText("\x1b") == " ");
-    }
+    raw.Append(kPpLogInfo, nullptr, 3);
+    raw.Append(kPpLogInfo, "a\nb\rc\td\x7f" "e", 4);
+    raw.Append(kPpLogInfo, "\x1b[36mINFO\x1b[0m \x1b[38;5;37m123\x1b[0m", 5);
+    raw.Append(kPpLogInfo, "prefix\x1b[38;5", 6);
+    raw.Append(kPpLogInfo, "\x1b", 7);
+    const auto cleaned = raw.Pull(2, 5);
+    assert(cleaned.entries.at(0).text.empty());
+    assert(cleaned.entries.at(1).text == "a b c d e");
+    assert(cleaned.entries.at(2).text == "INFO 123");
+    assert(cleaned.entries.at(3).text == "prefix");
+    assert(cleaned.entries.at(4).text == " ");
 
     std::cout << "PASS: log_ring_test\n";
     return 0;

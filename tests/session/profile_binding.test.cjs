@@ -78,3 +78,29 @@ test('history cleanup runs once on idle and stops if a new session starts or the
   assert.equal(store.inUse(), true, 'late writes from a disposed entry cannot delete a running revision');
   assert.equal(store.runningId(), '');
 });
+
+test('offline validation uses the native code and never stores error text', async () => {
+  fake('@kit.ArkTS', {});
+  fake('@kit.CoreFileKit', {});
+  fake('@proxypane/profile-store/harmony/HarmonyFileIo', {});
+  fake('@proxypane/profile-store/harmony/HarmonySubscriptionTransport', { HarmonySubscriptionTransport: class {} });
+  let failure = Object.assign(new Error('accessToken=placeholder'), { code: 'invalid_config' });
+  fake('libproxypane.so', { default: { async checkConfig() { throw failure; } } });
+  const { createProfileManager } = load('HarmonyProfileAccess');
+  const store = {
+    async create(input, validate) {
+      const result = await validate(input.body);
+      throw new profiles.StoreError('invalid_profile', result.code);
+    }
+  };
+  const manager = createProfileManager(store, 'sandbox', () => false, () => '');
+  const body = JSON.stringify({
+    dns: { servers: [{ type: 'local', tag: 'local' }] },
+    outbounds: [{ type: 'direct', tag: 'direct' }],
+    route: { final: 'direct' }
+  });
+  const importFile = () => manager.importFile('example', body, false);
+  await assert.rejects(importFile(), { code: 'invalid_profile', detailCode: 'invalid_config' });
+  failure = Object.assign(new Error('invalid_config'), { code: 'work_unavailable' });
+  await assert.rejects(importFile(), { code: 'store_error', detailCode: 'store_error' });
+});

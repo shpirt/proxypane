@@ -11,7 +11,7 @@
 
 ## 决定
 
-1. **套接字驱动启动。** Extension 无论收到什么 Want，都先在应用私有 `AF_UNIX` 端点提供控制、不创建 VPN；UI 在 `startVpnExtensionAbility` 之后以不小于 500 ms 的间隔重连，`hello` 后发送 `start{op, profileRef}`，Extension 收到后才创建 VPN。空闲上限（默认 10 秒）内未收到 `start`，Extension 调用 `stopVpnExtensionAbility` 结束自身。配置正文以不可变引用存于应用私有存储，凭据不经 Want 或控制帧传递。首次授权后的系统启动与普通启动走同一路径。
+1. **套接字驱动启动。** Extension 无论收到什么 Want，都先在应用私有 `AF_UNIX` 端点提供控制、不创建 VPN；UI 在 `startVpnExtensionAbility` 之后以不小于 500 ms 的间隔重连，`hello` 后发送 `start{op, profileRef}`，Extension 收到后才创建 VPN。空闲上限（默认 10 秒）内未收到 `start`，Extension 调用 `stopVpnExtensionAbility` 结束自身。配置正文以不可变引用存于应用私有存储，启动凭据不经 Want 或控制帧传递。内核日志响应的隐私边界见 [ADR 0012](0012-kernel-logs.md)。首次授权后的系统启动与普通启动走同一路径。
 2. **修订号相等代替版本协商。** `hello` 携带构建修订号，两端不一致即回复错误并关闭连接。UI 与 Extension 同一 HAP 发布，不一致只会出现在旧 Extension 跨越应用更新存活时。
 3. **幂等命令代替去重缓存。** `start(op)` 对同一 `op` 返回该会话状态，其它 `op` 在会话存在时回复 `busy`；`stop` 重复时回复 `already stopping`；节点选择为设值语义。删除客户端实例标识、去重窗口与“结果未知”回复；超时后仍按 ADR 0004 先查询再决定是否重发。
 4. **帧与事件。** 请求帧上限 16 KiB、响应帧 256 KiB、每连接待发 1 MiB；节点组等大列表分页。事件分三类：`state` 合并且必达（溢出即断开，客户端重新同步）；流量约 1 Hz 采样、新值覆盖旧值；日志不推送，客户端按游标从 Native 环形缓冲区拉取。

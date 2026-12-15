@@ -46,7 +46,7 @@ function holds(fd, original) {
   }
 }
 const refused = code => error => {
-  assert.doesNotMatch(error.message, /test_value/);
+  assert.equal(error.message, code);
   return error.code === code;
 };
 const start = onProtect => bridge.sessionStart(7, CONFIG, WORK_DIR, onProtect);
@@ -64,10 +64,8 @@ const scenarios = {
     assert.deepEqual(logs1.entries.map(entry => entry.level),
       ['info', 'warn', 'debug', 'trace', 'error', 'fatal', 'panic', 'error', 'error']);
     assert(logs1.entries.slice(-2).every(entry => entry.text === 'Unsupported sing-box log level'));
-    assert(!logs1.entries[0].text.includes('secret123'));
-    assert(logs1.entries[0].text.includes('password=***'));
-    assert(!logs1.entries[1].text.includes('u:p@'));
-    assert(!logs1.entries[1].text.includes('token=abc'));
+    assert.equal(logs1.entries[0].text, 'fake-box started password=secret123');
+    assert.equal(logs1.entries[1].text, 'connect https://u:p@example.com/path?token=abc');
     const logs2 = JSON.parse(bridge.sessionLogs(logs1.nextSeq, 10));
     assert.equal(logs2.entries.length, 0);
     assert.throws(() => bridge.sessionLogs(-1, 10), refused('invalid_argument'));
@@ -123,6 +121,7 @@ const scenarios = {
     configure({ start: 'decodeFails' });
     await assert.rejects(start(settleNow), refused('core_start_failed'));
     assert.equal(snapshot().phase, 'start_failed');
+    assert.equal(snapshot().error, 'core_start_failed');
     assert.throws(() => start(settleNow), refused('process_session_used'));
     await bridge.sessionStop(); // The core reports nothing held.
     await bridge.sessionDrain();
@@ -155,6 +154,7 @@ const scenarios = {
     await assert.rejects(bridge.sessionStop(), refused('core_cleanup_failed'));
     await assert.rejects(bridge.sessionDrain(), refused('core_not_stopped'));
     assert.equal(snapshot().phase, 'core_failed');
+    assert.equal(snapshot().error, 'core_cleanup_failed');
     assert.equal(fakeState().closes, 2);
     assert.throws(() => start(settleNow), refused('process_session_used'));
     return 'exit';
@@ -444,6 +444,7 @@ const scenarios = {
     await start(settleNow);
     await assert.rejects(bridge.sessionReload(7, '{"reloaded":true}', WORK_DIR), refused('core_cleanup_failed'));
     assert.equal(snapshot().phase, 'core_failed');
+    assert.equal(snapshot().error, 'core_cleanup_failed');
     await assert.rejects(bridge.sessionStop(), refused('core_cleanup_failed'));
     await assert.rejects(bridge.sessionDrain(), refused('core_not_stopped'));
     return 'exit';
@@ -455,6 +456,7 @@ const scenarios = {
     configure({ start: 'failsUncertain' });
     await assert.rejects(bridge.sessionReload(7, '{"reloaded":true}', WORK_DIR), refused('core_start_failed'));
     assert.equal(snapshot().phase, 'start_failed');
+    assert.equal(snapshot().error, 'core_start_failed');
     await assert.rejects(bridge.sessionStop(), refused('core_cleanup_failed'));
     return 'exit';
   },

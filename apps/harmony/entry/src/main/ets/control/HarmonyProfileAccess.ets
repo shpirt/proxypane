@@ -10,6 +10,10 @@ import {
 import { readAllBytesAsync } from '@proxypane/profile-store/harmony/HarmonyFileIo';
 import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
 
+interface NativeCheckError {
+  code?: string;
+}
+
 async function readFile(uri: string): Promise<string> {
   let file: fileIo.File;
   try {
@@ -95,10 +99,10 @@ export function createProfileManager(
           appCount: checked.appCount
         };
       } catch (error) {
-        const msg = (error as Error)?.message ?? '';
-        const cleaned = msg.replace(/[^a-z0-9_:.\[\]$+-]/gi, '_').slice(0, 72);
-        const code = cleaned.length > 0 ? `core_check:${cleaned}` : 'invalid_config';
-        return { ok: false, code: code, notes: [] };
+        if ((error as NativeCheckError)?.code !== 'invalid_config') {
+          throw error as Error;
+        }
+        return { ok: false, code: 'invalid_config', notes: [] };
       }
     },
     downloader: new SubscriptionDownloader(new HarmonySubscriptionTransport()),

@@ -2,7 +2,6 @@
 #include "core_adapter.h"
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <sstream>
@@ -31,260 +30,6 @@ const char *LevelName(int32_t level)
         case kPpLogPanic: return "panic";
         default: return "unknown"; // Rejected at the control protocol boundary.
     }
-}
-
-bool IsWordChar(unsigned char c)
-{
-    return std::isalnum(c) != 0 || c == '_';
-}
-
-char LowerAscii(unsigned char c)
-{
-    return static_cast<char>(std::tolower(c));
-}
-
-bool StartsWithCaseInsensitive(const std::string &text, size_t pos, const char *keyword)
-{
-    const size_t len = std::strlen(keyword);
-    if (pos + len > text.size()) return false;
-    for (size_t i = 0; i < len; ++i) {
-        if (LowerAscii(static_cast<unsigned char>(text[pos + i])) != keyword[i]) return false;
-    }
-    return true;
-}
-
-bool IsSchemeChar(unsigned char c)
-{
-    return std::isalnum(c) != 0 || c == '+' || c == '-' || c == '.';
-}
-
-bool IsUrlTerminator(char c)
-{
-    return c == ' ' || c == '"' || c == '\'' || c == '>' || c == ')' || c == ']' || c == '}';
-}
-
-bool IsShareUriScheme(const std::string &schemeLower)
-{
-    static const char *const kShareSchemes[] = {
-        "vmess", "vless", "trojan", "ss", "ssr", "hysteria", "hysteria2", "hy2",
-        "tuic", "wireguard", "wg", "anytls", "naive", "socks", "socks4", "socks5",
-    };
-    for (const char *s : kShareSchemes) {
-        if (schemeLower == s) return true;
-    }
-    return false;
-}
-
-std::string RedactUrls(const std::string &input)
-{
-    std::string out;
-    out.reserve(input.size());
-    size_t i = 0;
-    while (i < input.size()) {
-        if (i + 2 < input.size() && input[i] == ':' && input[i + 1] == '/' && input[i + 2] == '/') {
-            size_t schemeStart = i;
-            while (schemeStart > 0 && IsSchemeChar(static_cast<unsigned char>(input[schemeStart - 1]))) {
-                --schemeStart;
-            }
-            std::string schemeLower;
-            schemeLower.reserve(i - schemeStart);
-            for (size_t k = schemeStart; k < i; ++k) {
-                schemeLower.push_back(LowerAscii(static_cast<unsigned char>(input[k])));
-            }
-
-            out.append("://");
-            i += 3;
-
-            if (IsShareUriScheme(schemeLower)) {
-                out.append("***");
-                while (i < input.size() && !IsUrlTerminator(input[i])) {
-                    ++i;
-                }
-                continue;
-            }
-
-            const size_t authorityStart = i;
-            size_t atPos = std::string::npos;
-            size_t scan = i;
-            while (scan < input.size()) {
-                const char c = input[scan];
-                if (IsUrlTerminator(c) || c == '/' || c == '?' || c == '#') break;
-                if (c == '@') {
-                    atPos = scan;
-                }
-                ++scan;
-            }
-            if (atPos != std::string::npos && atPos > authorityStart) {
-                out.append("***@");
-                i = atPos + 1;
-            }
-            if (scan > i) {
-                out.append(input, i, scan - i);
-                i = scan;
-            }
-            if (i < input.size() && input[i] == '/') {
-                const bool hasNonEmptyPath = i + 1 < input.size() &&
-                    !IsUrlTerminator(input[i + 1]) && input[i + 1] != '?' && input[i + 1] != '#';
-                if (hasNonEmptyPath) {
-                    out.append("/...");
-                    ++i;
-                    while (i < input.size() && !IsUrlTerminator(input[i])) {
-                        ++i;
-                    }
-                    continue;
-                }
-                out.push_back('/');
-                ++i;
-            }
-            if (i < input.size() && input[i] == '?') {
-                out.append("?...");
-                ++i;
-                while (i < input.size() && !IsUrlTerminator(input[i])) {
-                    ++i;
-                }
-                continue;
-            }
-            if (i < input.size() && input[i] == '#') {
-                out.append("#...");
-                ++i;
-                while (i < input.size() && !IsUrlTerminator(input[i])) {
-                    ++i;
-                }
-                continue;
-            }
-            continue;
-        }
-        if (input[i] == '?') {
-            // Check if this looks like a URL query (preceded by non-space).
-            if (i > 0 && input[i - 1] != ' ') {
-                out.append("?...");
-                ++i;
-                while (i < input.size()) {
-                    const char c = input[i];
-                    if (IsUrlTerminator(c) || c == '#') break;
-                    ++i;
-                }
-                continue;
-            }
-        }
-        out.push_back(input[i]);
-        ++i;
-    }
-    return out;
-}
-
-std::string RedactSecrets(const std::string &input)
-{
-    static const char *const kKeys[] = {
-        "authorization", "private_key", "password", "passwd", "secret", "token", "uuid", "auth", "apikey", "key",
-    };
-    std::string out;
-    out.reserve(input.size());
-    size_t i = 0;
-    while (i < input.size()) {
-        bool matched = false;
-        // Allow '_' before keyword so pre_shared_key / access_token / obfs_password match.
-        if (i == 0 || std::isalnum(static_cast<unsigned char>(input[i - 1])) == 0) {
-            for (const char *kw : kKeys) {
-                const size_t kwLen = std::strlen(kw);
-                if (!StartsWithCaseInsensitive(input, i, kw)) continue;
-                size_t after = i + kwLen;
-                if (after < input.size() && IsWordChar(static_cast<unsigned char>(input[after]))) continue;
-                if (i > 0 && (input[i - 1] == '"' || input[i - 1] == '\'')) {
-                    if (after + 1 < input.size() && input[after] == '\\' && input[after + 1] == input[i - 1]) {
-                        after += 2;
-                    } else if (after < input.size() && input[after] == input[i - 1]) {
-                        ++after;
-                    }
-                }
-                size_t ws1 = after;
-                while (ws1 < input.size() && input[ws1] == ' ') ++ws1;
-                if (ws1 >= input.size() || (input[ws1] != '=' && input[ws1] != ':')) continue;
-                size_t valStart = ws1 + 1;
-                while (valStart < input.size() && input[valStart] == ' ') ++valStart;
-                const bool escapedQuote = valStart + 1 < input.size() && input[valStart] == '\\' &&
-                    (input[valStart + 1] == '"' || input[valStart + 1] == '\'');
-                const size_t open = valStart + (escapedQuote ? 1 : 0);
-                if (open < input.size() && (input[open] == '"' || input[open] == '\'')) {
-                    const char quote = input[open];
-                    out.append(input, i, open + 1 - i);
-                    out.append("***");
-                    i = open + 1;
-                    size_t slashes = 0;
-                    while (i < input.size()) {
-                        const char c = input[i++];
-                        if (c == '\\') {
-                            ++slashes;
-                            continue;
-                        }
-                        // Escaping JSON again doubles each backslash and adds one before each quote.
-                        if (c == quote && (escapedQuote ? slashes % 4 == 1 : slashes % 2 == 0)) {
-                            if (escapedQuote) out.push_back('\\');
-                            out.push_back(quote);
-                            break;
-                        }
-                        slashes = 0;
-                    }
-                } else {
-                    bool isAuthHeader = std::strcmp(kw, "authorization") == 0;
-                    for (const char *scheme : {"bearer ", "basic ", "digest "}) {
-                        if (StartsWithCaseInsensitive(input, valStart, scheme)) {
-                            isAuthHeader = true;
-                            valStart += std::strlen(scheme);
-                            while (valStart < input.size() && input[valStart] == ' ') ++valStart;
-                            break;
-                        }
-                    }
-                    out.append(input, i, valStart - i);
-                    out.append("***");
-                    size_t valEnd = valStart;
-                    if (isAuthHeader) {
-                        char inQuote = 0;
-                        while (valEnd < input.size()) {
-                            const char c = input[valEnd];
-                            if (inQuote != 0) {
-                                if (c == '\\' && valEnd + 1 < input.size()) {
-                                    valEnd += 2;
-                                    continue;
-                                }
-                                if (c == inQuote) {
-                                    inQuote = 0;
-                                }
-                                ++valEnd;
-                                continue;
-                            }
-                            if (c == '"' || c == '\'') {
-                                inQuote = c;
-                                ++valEnd;
-                                continue;
-                            }
-                            if (c == ';' || c == '}' || c == ']' || c == ')') {
-                                break;
-                            }
-                            ++valEnd;
-                        }
-                    } else {
-                        while (valEnd < input.size()) {
-                            const char c = input[valEnd];
-                            if (c == ' ' || c == ',' || c == ';' ||
-                                c == ')' || c == ']' || c == '}') {
-                                break;
-                            }
-                            ++valEnd;
-                        }
-                    }
-                    i = valEnd;
-                }
-                matched = true;
-                break;
-            }
-        }
-        if (!matched) {
-            out.push_back(input[i]);
-            ++i;
-        }
-    }
-    return out;
 }
 
 std::string TruncateUtf8(const std::string &text, size_t maxBytes)
@@ -321,9 +66,7 @@ void AppendJsonEscaped(std::ostringstream &out, const std::string &text)
     }
 }
 
-} // namespace
-
-std::string SanitizeLogText(const char *raw)
+std::string CleanLogText(const char *raw)
 {
     if (raw == nullptr) return "";
     std::string cleaned;
@@ -340,16 +83,17 @@ std::string SanitizeLogText(const char *raw)
         cleaned.push_back((*p < 0x20 || *p == 0x7f) ? ' ' : static_cast<char>(*p));
         ++p;
     }
-    const std::string redacted = RedactSecrets(RedactUrls(cleaned));
-    return TruncateUtf8(redacted, kMaxLogBytes);
+    return cleaned;
 }
+
+} // namespace
 
 uint64_t LogRing::Append(int32_t level, const char *message, int64_t tsMs)
 {
     Entry entry;
     entry.tsMs = tsMs < 0 ? NowMs() : tsMs;
     entry.level = LevelName(level);
-    entry.text = SanitizeLogText(message);
+    entry.text = TruncateUtf8(CleanLogText(message), kMaxLogBytes);
     std::lock_guard<std::mutex> lock(mutex_);
     entry.seq = nextSeq_++;
     if (entries_.size() >= kCapacity) {

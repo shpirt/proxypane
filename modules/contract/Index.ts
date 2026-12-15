@@ -41,11 +41,7 @@ export {
   NotificationPermission, NotificationPort, projectVpnNotification, VPN_NOTIFICATION_ID, VPN_NOTIFICATION_LABEL,
   VpnNotificationContent, VpnNotificationController, VpnNotificationSpec, VpnNotificationState
 } from './VpnNotification';
-export {
-  buildDiagnosticFiles, buildDiagnosticReport, DiagnosticContext, DiagnosticFiles, DiagnosticInput,
-  MAX_DIAGNOSTIC_LINE_CHARS, MAX_DIAGNOSTIC_LOG_LINES,
-  MAX_DIAGNOSTIC_REPORT_CHARS, sanitizeDiagnosticText
-} from './DiagnosticReport';
+export { buildDiagnosticFiles, DiagnosticContext, DiagnosticFiles } from './DiagnosticReport';
 export {
   DEFAULT_NODE_PROBE_URL, defaultSessionPreferences, getProfileNodeSelections, MAX_PREF_BYTES,
   MAX_PREF_GROUPS_PER_PROFILE, MAX_PREF_PROFILES, MAX_PREF_TAG_LENGTH, NodeLayoutMode, NodeSortMode,

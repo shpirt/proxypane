@@ -9,11 +9,7 @@
 
 namespace proxypane {
 
-// Strips control characters, redacts URL userinfo/query strings and secret key/value pairs,
-// and truncates to at most 512 UTF-8 bytes without splitting multi-byte sequences.
-std::string SanitizeLogText(const char *raw);
-
-// Bounded, thread-safe in-memory ring buffer for sanitized core diagnostic logs (ADR 0007 item 4).
+// Bounded, thread-safe in-memory ring buffer for unredacted core logs (ADR 0007 item 4).
 // Clients pull pages by monotonic sequence cursor rather than receiving push streams.
 class LogRing {
 public:

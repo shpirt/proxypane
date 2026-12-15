@@ -1,5 +1,4 @@
 #include "session_owner.h"
-#include "log_ring.h"
 #include <new>
 #include <utility>
 
@@ -44,18 +43,17 @@ SessionOwner::Result SessionOwner::Claim()
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (latched_) {
-        return {false, phase_ == Phase::Unclaimed ? "process_environment_exited" : "process_session_used",
-                "this Extension process cannot host another session; end it and start a new one"};
+        return {false, phase_ == Phase::Unclaimed ? "process_environment_exited" : "process_session_used"};
     }
     latched_ = true;
     phase_ = Phase::Starting;
     queue_.reset(new (std::nothrow) ProtectionQueue());
     if (!queue_) {
         phase_ = Phase::StartFailed;
-        error_ = "allocation_failed";
-        return {false, "allocation_failed", "cannot allocate the protection queue"};
+        errorCode_ = "allocation_failed";
+        return {false, "allocation_failed"};
     }
-    return {true, "", ""};
+    return {true, ""};
 }
 
 void SessionOwner::Attach(std::shared_ptr<Dispatcher> dispatcher, const void *environment)
@@ -69,24 +67,23 @@ void SessionOwner::AbortStart(const char *code)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (phase_ == Phase::Starting) phase_ = Phase::StartFailed;
-    error_ = code;
+    errorCode_ = code;
 }
 
-SessionOwner::Result SessionOwner::CoreFailureLocked(const char *code, const std::string &detail)
+SessionOwner::Result SessionOwner::CoreFailureLocked(const char *code)
 {
-    // The same detail reaches both the snapshot and the rejected JS promise.
-    error_ = SanitizeLogText(detail.c_str());
-    return {false, code, error_};
+    errorCode_ = code;
+    return {false, code};
 }
 
 SessionOwner::Result SessionOwner::RunStart(int32_t tunFd, std::string config, std::string workDir, PpCoreLogFn log)
 {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (phase_ != Phase::Starting) return {false, "start_rejected", "session not claimed"};
+        if (phase_ != Phase::Starting) return {false, "start_rejected"};
         if (!queue_ || !dispatcher_) {
             phase_ = Phase::StartFailed;
-            return {false, "start_rejected", "session not attached"};
+            return {false, "start_rejected"};
         }
     }
     PpCoreSetCallbacks(ProtectFromCore, log);
@@ -94,8 +91,8 @@ SessionOwner::Result SessionOwner::RunStart(int32_t tunFd, std::string config, s
     const bool started = PpCoreStart(tunFd, std::move(config), std::move(workDir), error);
     std::lock_guard<std::mutex> lock(mutex_);
     phase_ = started ? Phase::Running : Phase::StartFailed;
-    if (started) return {true, "", ""};
-    return CoreFailureLocked("core_start_failed", error);
+    if (started) return {true, ""};
+    return CoreFailureLocked("core_start_failed");
 }
 
 SessionOwner::Result SessionOwner::Reload(int32_t tunFd, std::string config, std::string workDir, PpCoreLogFn log)
@@ -104,7 +101,7 @@ SessionOwner::Result SessionOwner::Reload(int32_t tunFd, std::string config, std
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (phase_ != Phase::Running || cancelled_) {
-            return {false, "not_running", "session is not running"};
+            return {false, "not_running"};
         }
         phase_ = Phase::Reloading;
         queue = queue_.get();
@@ -113,20 +110,16 @@ SessionOwner::Result SessionOwner::Reload(int32_t tunFd, std::string config, std
     // Non-destructive validation before touching the running core.
     std::string checkError;
     if (!PpCoreCheckConfig(config, workDir, checkError)) {
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (phase_ == Phase::Reloading) phase_ = Phase::Running;
-        }
-        std::string sanitized = SanitizeLogText(checkError.c_str());
-        if (sanitized.size() > 256) sanitized.resize(256);
-        return {false, "invalid_config", sanitized};
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (phase_ == Phase::Reloading) phase_ = Phase::Running;
+        return {false, "invalid_config"};
     }
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (cancelled_) {
             if (phase_ == Phase::Reloading) phase_ = Phase::Running;
-            return {false, "cancelled", "reload cancelled"};
+            return {false, "cancelled"};
         }
     }
 
@@ -136,14 +129,14 @@ SessionOwner::Result SessionOwner::Reload(int32_t tunFd, std::string config, std
         if (queue) queue->Close();
         std::lock_guard<std::mutex> lock(mutex_);
         phase_ = Phase::CoreFailed;
-        return CoreFailureLocked("core_cleanup_failed", closeError);
+        return CoreFailureLocked("core_cleanup_failed");
     }
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (cancelled_) {
             phase_ = Phase::CoreStopped;
-            error_ = "cancelled";
+            errorCode_ = "cancelled";
             // Close permanently outside the lock below.
             queue = queue_.get();
         } else {
@@ -152,7 +145,7 @@ SessionOwner::Result SessionOwner::Reload(int32_t tunFd, std::string config, std
     }
     if (queue) {
         queue->Close();
-        return {false, "cancelled", "reload cancelled"};
+        return {false, "cancelled"};
     }
 
     {
@@ -166,10 +159,10 @@ SessionOwner::Result SessionOwner::Reload(int32_t tunFd, std::string config, std
     std::lock_guard<std::mutex> lock(mutex_);
     if (started) {
         phase_ = Phase::Running;
-        return {true, "", ""};
+        return {true, ""};
     }
     phase_ = Phase::StartFailed;
-    return CoreFailureLocked("core_start_failed", startError);
+    return CoreFailureLocked("core_start_failed");
 }
 
 void SessionOwner::Cancel()
@@ -189,10 +182,10 @@ SessionOwner::Result SessionOwner::Stop()
     {
         std::lock_guard<std::mutex> lock(mutex_);
         switch (phase_) {
-            case Phase::Unclaimed: case Phase::CoreStopped: case Phase::Released: return {true, "", ""};
-            case Phase::Starting: return {false, "start_pending", "the core start has not returned"};
-            case Phase::Reloading: return {false, "reload_pending", "a reload is already running"};
-            case Phase::Stopping: return {false, "stop_pending", "a stop is already running"};
+            case Phase::Unclaimed: case Phase::CoreStopped: case Phase::Released: return {true, ""};
+            case Phase::Starting: return {false, "start_pending"};
+            case Phase::Reloading: return {false, "reload_pending"};
+            case Phase::Stopping: return {false, "stop_pending"};
             default: break;
         }
         phase_ = Phase::Stopping;
@@ -204,8 +197,8 @@ SessionOwner::Result SessionOwner::Stop()
     const bool closed = PpCoreClose(error);
     std::lock_guard<std::mutex> lock(mutex_);
     phase_ = closed ? Phase::CoreStopped : Phase::CoreFailed;
-    if (closed) return {true, "", ""};
-    return CoreFailureLocked("core_cleanup_failed", error);
+    if (closed) return {true, ""};
+    return CoreFailureLocked("core_cleanup_failed");
 }
 
 SessionOwner::Result SessionOwner::Drain(std::chrono::milliseconds bound)
@@ -214,19 +207,18 @@ SessionOwner::Result SessionOwner::Drain(std::chrono::milliseconds bound)
     std::shared_ptr<Dispatcher> dispatcher;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (phase_ == Phase::Unclaimed || phase_ == Phase::Released) return {true, "", ""};
-        if (phase_ != Phase::CoreStopped) return {false, "core_not_stopped", "stop the core before draining"};
-        if (draining_) return {false, "drain_pending", "a drain is already running"};
+        if (phase_ == Phase::Unclaimed || phase_ == Phase::Released) return {true, ""};
+        if (phase_ != Phase::CoreStopped) return {false, "core_not_stopped"};
+        if (draining_) return {false, "drain_pending"};
         draining_ = true;
         queue = queue_.get();
         dispatcher = dispatcher_;
     }
     // A delivered duplicate stays owned until the platform settles it, however long that takes.
     if (queue && !queue->WaitDrained(bound)) {
-        const size_t held = queue->HeldDuplicates();
         std::lock_guard<std::mutex> lock(mutex_);
         draining_ = false;
-        return {false, "callbacks_pending", std::to_string(held) + " delivered duplicate(s) unsettled"};
+        return {false, "callbacks_pending"};
     }
     // Drained: no worker can be inside Dispatch, and the closed queue admits no new request.
     if (dispatcher) {
@@ -237,10 +229,10 @@ SessionOwner::Result SessionOwner::Drain(std::chrono::milliseconds bound)
     std::unique_lock<std::mutex> lock(mutex_);
     draining_ = false;
     if (dispatcher && !finalized_.wait_for(lock, bound, [&] { return dispatcherFinalized_; })) {
-        return {false, "dispatcher_pending", "the protection dispatcher has not finalized"};
+        return {false, "dispatcher_pending"};
     }
     phase_ = Phase::Released;
-    return {true, "", ""};
+    return {true, ""};
 }
 
 int32_t SessionOwner::Protect(int32_t fd)
@@ -351,7 +343,7 @@ std::string SessionOwner::Snapshot() const
         ",\"callFailures\":" + std::to_string(callFailures_) + ",\"envExits\":" + std::to_string(envExits_) +
         ",\"envExitPhase\":\"" + (envExits_ ? PhaseName(envExitPhase_) : "") +
         "\",\"envExitHeld\":" + std::to_string(envExitHeld_) + ",\"error\":\"" +
-        Escape(SanitizeLogText(error_.c_str())) + "\"}";
+        Escape(errorCode_) + "\"}";
 }
 
 namespace {
@@ -404,14 +396,13 @@ SessionOwner::Result SessionOwner::SelectNode(const std::string &groupId, const 
 {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (phase_ != Phase::Running || cancelled_) return {false, "not_running", "session is not running"};
+        if (phase_ != Phase::Running || cancelled_) return {false, "not_running"};
     }
     std::string error;
     if (!PpCoreSelectNode(groupId, nodeId, error)) {
-        const char *code = MapCoreErrorCode(error);
-        return {false, code, code};
+        return {false, MapCoreErrorCode(error)};
     }
-    return {true, "", ""};
+    return {true, ""};
 }
 
 SessionOwner::JsonResult SessionOwner::Probe(const std::string &requestJson)
@@ -443,11 +434,9 @@ SessionOwner::Result SessionOwner::CheckConfig(const std::string &config, const 
 {
     std::string error;
     if (!PpCoreCheckConfig(config, workDir, error)) {
-        std::string sanitized = SanitizeLogText(error.c_str());
-        if (sanitized.size() > 256) sanitized.resize(256);
-        return {false, "invalid_config", sanitized};
+        return {false, "invalid_config"};
     }
-    return {true, "", ""};
+    return {true, ""};
 }
 
 SessionOwner::JsonResult SessionOwner::GetMode()
@@ -467,66 +456,60 @@ SessionOwner::Result SessionOwner::SetMode(const std::string &mode)
 {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (phase_ != Phase::Running || cancelled_) return {false, "not_running", "session is not running"};
+        if (phase_ != Phase::Running || cancelled_) return {false, "not_running"};
     }
     std::string error;
     if (!PpCoreSetMode(mode, error)) {
-        const char *code = MapCoreErrorCode(error);
-        return {false, code, code};
+        return {false, MapCoreErrorCode(error)};
     }
-    return {true, "", ""};
+    return {true, ""};
 }
 
 SessionOwner::Result SessionOwner::ResetNetwork()
 {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (phase_ != Phase::Running || cancelled_) return {false, "not_running", "session is not running"};
+        if (phase_ != Phase::Running || cancelled_) return {false, "not_running"};
     }
     std::string error;
     if (!PpCoreResetNetwork(error)) {
-        const char *code = MapCoreErrorCode(error);
-        return {false, code, code};
+        return {false, MapCoreErrorCode(error)};
     }
-    return {true, "", ""};
+    return {true, ""};
 }
 
 SessionOwner::Result SessionOwner::SetLocalDns(const std::string &serversJson)
 {
     std::string error;
     if (!PpCoreSetLocalDns(serversJson, error)) {
-        std::string sanitized = SanitizeLogText(error.c_str());
-        if (sanitized.size() > 256) sanitized.resize(256);
-        return {false, "invalid_argument", sanitized};
+        return {false, "invalid_argument"};
     }
-    return {true, "", ""};
+    return {true, ""};
 }
 
 SessionOwner::Result SessionOwner::Pause()
 {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (phase_ != Phase::Running || cancelled_) return {false, "not_running", "session is not running"};
+        if (phase_ != Phase::Running || cancelled_) return {false, "not_running"};
     }
     std::string error;
     if (!PpCorePause(error)) {
-        const char *code = MapCoreErrorCode(error);
-        return {false, code, code};
+        return {false, MapCoreErrorCode(error)};
     }
-    return {true, "", ""};
+    return {true, ""};
 }
 
 SessionOwner::Result SessionOwner::Wake()
 {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (phase_ != Phase::Running || cancelled_) return {false, "not_running", "session is not running"};
+        if (phase_ != Phase::Running || cancelled_) return {false, "not_running"};
     }
     std::string error;
     if (!PpCoreWake(error)) {
-        const char *code = MapCoreErrorCode(error);
-        return {false, code, code};
+        return {false, MapCoreErrorCode(error)};
     }
-    return {true, "", ""};
+    return {true, ""};
 }
 } // namespace proxypane

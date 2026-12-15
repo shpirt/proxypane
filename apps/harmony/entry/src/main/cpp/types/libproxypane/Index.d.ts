@@ -12,6 +12,7 @@ export const controlServerStop: () => Promise<string>;
 export const controlServerStats: () => string;
 
 /** The process's single core session (native/bridge/session); an Extension process hosts at most one.
+ * Native session errors use the same stable code in Error.code and Error.message.
  * sessionStart throws for invalid input or when the process is latched (code process_session_used or
  * process_environment_exited); its promise settles after the core start returned. onProtect receives a
  * bridge-owned socket duplicate that stays open until sessionSettle reports the platform outcome. */
@@ -25,9 +26,9 @@ export const sessionStop: () => Promise<void>;
 export const sessionDrain: () => Promise<void>;
 /** Reports the settled platform protect call; false if the dial had already ended. */
 export const sessionSettle: (id: number, protectedOk: boolean) => boolean;
-/** Bounded diagnostics JSON v1: phase, latch, dispatcher state, protection counters, environment exits. */
+/** Bounded diagnostics JSON v1: phase, latch, dispatcher state, protection counters, environment exits, error code. */
 export const sessionSnapshot: () => string;
-/** Pulls sanitized core log entries after `afterSeq` (up to `limit` in 1..64) as JSON v1. */
+/** Pulls unredacted core log entries after `afterSeq` (up to `limit` in 1..64) as JSON v1. */
 export const sessionLogs: (afterSeq: number, limit: number) => string;
 /** Lists runtime outbound groups with pagination as JSON v1. */
 export const sessionGroups: (offset: number, limit: number) => Promise<string>;

@@ -460,15 +460,11 @@ async function main() {
     }
   }
 
-  // 9. DiagnosticReport sanitization & bounds
+  // 9. Diagnostic summary excludes kernel text
   {
     const desc = vpn.buildCoreDescriptor(JSON.stringify({
       version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-6', linked: true
     }));
-    const manyLogs = [];
-    for (let i = 1; i <= 55; i++) {
-      manyLogs.push(`#${i} [info] line-${i} https://user:pass@sub.example/path?token=xyz#frag password=s3cr3t token=abc123`);
-    }
     const input = {
       appVersion: '1.0.0',
       core: desc,
@@ -483,70 +479,18 @@ async function main() {
       notificationPermission: 'enabled',
       profileCount: 2,
       hasSelectedProfile: true,
-      logs: manyLogs,
-      missedLogs: 961
     };
-    const report = contract.buildDiagnosticReport(input);
+    const summary = missed => contract.buildDiagnosticFiles(input, {
+      entries: [{ seq: 1, level: 'info', tsMs: 1, text: 'private-kernel-text' }], missed, failed: false
+    }, []).summary;
+    const report = summary(961);
     assert.ok(report.includes('累计未读取日志: 961 条'));
-    assert.ok(!contract.buildDiagnosticReport({ ...input, missedLogs: 0 }).includes('累计未读取日志'));
-    assert.ok(!contract.buildDiagnosticReport({ ...input, missedLogs: 'secret' }).includes('secret'));
-    assert.ok(report.includes('ProxyPane 脱敏诊断报告'));
+    assert.ok(!summary(0).includes('累计未读取日志'));
+    assert.ok(!summary('secret').includes('secret'));
+    assert.doesNotMatch(report, /private-kernel-text|op-1/);
     assert.ok(report.includes('应用版本: 1.0.0'));
     assert.ok(report.includes('配置概况: count=2 selected=yes'));
     assert.ok(report.includes('能力统计: supported=13 unverified=0 unsupported=0'));
-    assert.ok(!report.includes('user:pass') && !report.includes('token=xyz') && !report.includes('#frag')); // rejects: diagnostic report leaks URL query or credentials
-    assert.ok(!report.includes('s3cr3t') && !report.includes('abc123')); // rejects: diagnostic report leaks key-value secrets
-    assert.ok(!report.includes('line-1\n') && !report.includes('#15 [info]') && report.includes('#55 [info]'));
-    assert.ok(report.length <= contract.MAX_DIAGNOSTIC_REPORT_CHARS);
-
-    const passWithAt = contract.sanitizeDiagnosticText('https://user:p@ss@host.example/secret/path?k=v#frag');
-    assert.ok(!passWithAt.includes('p@ss') && !passWithAt.includes('secret/path') && !passWithAt.includes('k=v') && !passWithAt.includes('#frag'));
-    assert.equal(passWithAt, 'https://<redacted>@host.example/<redacted>');
-
-    const fragOnly = contract.sanitizeDiagnosticText('https://sub.example#secret-frag');
-    assert.ok(!fragOnly.includes('secret-frag'));
-    assert.equal(fragOnly, 'https://sub.example#<redacted>');
-
-    for (const share of [
-      'vmess://eyJhZGQiOiIxLjIuMy40In0=#NodeA',
-      'vless://uuid-1234@1.2.3.4:443?security=tls#NodeB',
-      'ss://YWVzLTI1Ni1nY206cGFzcw==@1.2.3.4:8388#NodeC',
-      'trojan://pass123@1.2.3.4:443?sni=a.com#NodeD',
-      'hysteria2://auth@1.2.3.4:443/?obfs=salamander#NodeE'
-    ]) {
-      const sanitizedShare = contract.sanitizeDiagnosticText(`import ${share} done`);
-      assert.ok(!sanitizedShare.includes('1.2.3.4') && !sanitizedShare.includes('Node'));
-      assert.ok(sanitizedShare.includes('://<redacted> done'));
-    }
-
-    const prefixedKeys = contract.sanitizeDiagnosticText('pre_shared_key=psk_123 access_token=tok_456 keyboard=ok');
-    assert.ok(!prefixedKeys.includes('psk_123') && !prefixedKeys.includes('tok_456'));
-    assert.ok(prefixedKeys.includes('keyboard=ok'));
-
-    const bearer = contract.sanitizeDiagnosticText('Authorization: Bearer top_secret_jwt');
-    assert.ok(!bearer.includes('top_secret_jwt'));
-    assert.equal(bearer, 'Authorization: Bearer <redacted>');
-
-    // Embedded quotes and escaped JSON may contain spaces or field separators.
-    for (const line of [
-      String.raw`{\"password\":\"before\\\" remains\",\"safe\":\"ok\"}`,
-      "password=before&remains safe=ok",
-      "token=before'quoted'remains safe=ok",
-      String.raw`{"password":"before\" remains","safe":"ok"}`,
-      String.raw`token='before\' remains' safe=ok`,
-      String.raw`{\"apiKey\":\"two remains\"} safe=ok`,
-      'auth: Bearer remains; safe=ok',
-      'Authorization: Digest username="a;b", nonce=remains; safe=ok'
-    ]) {
-      const result = contract.sanitizeDiagnosticText(line);
-      assert.doesNotMatch(result, /before|remains/);
-      assert.match(result, /safe/);
-    }
-    assert.doesNotMatch(contract.sanitizeDiagnosticText('token="unterminated remains'), /remains/);
-
-    const digest = contract.sanitizeDiagnosticText('Authorization: Digest username=alice, nonce=SUPERSECRET, response=SECRETRESPONSE');
-    assert.ok(!digest.includes('alice') && !digest.includes('SUPERSECRET') && !digest.includes('SECRETRESPONSE'));
-    assert.equal(digest, 'Authorization: Digest <redacted>');
   }
 
   // 10. SessionPreferences parsing, bounds, profile cleanup & serialized store writes

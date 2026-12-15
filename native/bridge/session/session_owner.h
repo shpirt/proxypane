@@ -33,7 +33,6 @@ public:
     struct Result {
         bool ok;
         const char *code; // Stable code for the JS error, e.g. "process_session_used".
-        std::string detail;
     };
     struct JsonResult {
         bool ok;
@@ -93,7 +92,7 @@ public:
 
 private:
     SessionOwner() = default;
-    Result CoreFailureLocked(const char *code, const std::string &detail);
+    Result CoreFailureLocked(const char *code);
     mutable std::mutex mutex_;
     std::condition_variable finalized_;
     LogRing logs_;
@@ -107,6 +106,6 @@ private:
     uint64_t envExits_ = 0;
     Phase envExitPhase_ = Phase::Unclaimed;
     size_t envExitHeld_ = 0;
-    std::string error_;
+    std::string errorCode_;
 };
 } // namespace proxypane

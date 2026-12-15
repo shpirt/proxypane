@@ -225,7 +225,7 @@ int32_t PpBoxCheckConfig(char *config, char *workDir, char *errBuf, int32_t errL
     if (!config || !config[0] || !workDir || !workDir[0]) return Fail(errBuf, errLen, "invalid_argument");
     const std::string cfg(config);
     if (cfg.find("__fake_bad_config__") != std::string::npos) {
-        return Fail(errBuf, errLen, "check config: invalid outbound");
+        return Fail(errBuf, errLen, "check config: https://[2001:db8::1]/sub/placeholder");
     }
     return 0;
 }
@@ -273,7 +273,7 @@ int32_t PpBoxResetNetwork(char *errBuf, int32_t errLen)
 int32_t PpBoxSetLocalDns(char *serversJson, char *errBuf, int32_t errLen)
 {
     if (serversJson == nullptr || serversJson[0] != '[') {
-        return Fail(errBuf, errLen, "decode local dns");
+        return Fail(errBuf, errLen, "decode local dns: accessToken=placeholder");
     }
     auto &s = State();
     std::lock_guard<std::mutex> lock(s.mutex);

@@ -1,7 +1,7 @@
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { CoreDescriptor, LogLevel, LogRow, UiLogState, visibleLogRows } from '@proxypane/contract';
 import { copyLogRows, HistoryView, LogSession } from '../control/LogSession';
-import { isMediumOrLarger, panelPadding, standardContentMaxWidth, ThemeMotion } from '../theme/ThemeTokens';
+import { isMediumOrLarger, standardContentMaxWidth, ThemeMotion, ThemeSpacing } from '../theme/ThemeTokens';
 import { LogsPage } from './LogsPage';
 import { ProcessLogPanel } from './ProcessLogPanel';
 import { ToolbarAction } from './ToolbarAction';
@@ -13,10 +13,9 @@ struct HistoryPanel {
   @Require @Prop bottomInset: number;
   @Require @Prop connected: boolean;
   @Require @Prop coreDescriptor: CoreDescriptor;
-  @Require @Prop exporting: boolean;
+  onBack?: () => void;
   session: LogSession | undefined = undefined;
   notify: (message: string) => void = (): void => {};
-  onExport: () => void = (): void => {};
   @State private history: HistoryView = { groups: [], failed: false, liveKey: '' };
   private detach?: () => void;
 
@@ -40,14 +39,13 @@ struct HistoryPanel {
     ProcessLogPanel({
       widthBp: this.widthBp,
       bottomInset: this.bottomInset,
+      onBack: this.onBack,
       groups: this.history.groups,
       liveKey: this.connected ? this.history.liveKey : '',
       readFailed: this.history.failed,
       coreDescriptor: this.coreDescriptor,
       onRefresh: (): void => { this.session?.refreshHistory(); },
-      onClear: (): void => { this.clear(); },
-      exporting: this.exporting,
-      onExport: this.onExport
+      onClear: (): void => { this.clear(); }
     })
   }
 }
@@ -93,8 +91,18 @@ export struct LogDestination {
   private buildProcessPanel() {
     HistoryPanel({
       widthBp: this.widthBp, bottomInset: this.bottomInset, connected: this.connected, session: this.session,
-      coreDescriptor: this.coreDescriptor, exporting: this.exporting, notify: this.notify, onExport: this.onExport
+      coreDescriptor: this.coreDescriptor, notify: this.notify,
+      onBack: this.page === 'process_logs' ? this.onBack : undefined
     })
+  }
+
+  private confirmLogSharing(title: string, action: string, onConfirm: () => void): void {
+    this.getUIContext().showAlertDialog({
+      title: title,
+      message: '日志未经脱敏，可能包含敏感信息，请谨慎分享。',
+      primaryButton: { value: '取消', action: (): void => {} },
+      secondaryButton: { value: action, action: onConfirm }
+    });
   }
 
   @Builder
@@ -103,11 +111,16 @@ export struct LogDestination {
       MenuItem({ content: '复制可见日志', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_square')) })
         .id('copy-visible-logs-btn')
         .enabled(this.rows().length > 0)
-        .onClick((): void => { this.onCopy(copyLogRows(this.rows())); })
+        .onClick((): void => {
+          const text = copyLogRows(this.rows());
+          this.confirmLogSharing('复制日志？', '复制', (): void => { this.onCopy(text); });
+        })
       MenuItem({ content: '导出诊断包', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_arrow_down')) })
         .id('logs-export-btn')
         .enabled(!this.exporting)
-        .onClick((): void => { this.onExport(); })
+        .onClick((): void => {
+          this.confirmLogSharing('导出诊断包？', '导出', (): void => { this.onExport(); });
+        })
       MenuItem({ content: '清空当前显示', symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash')) })
         .id('clear-logs-btn')
         .enabled(this.logView.entries.length > 0)
@@ -124,7 +137,7 @@ export struct LogDestination {
     Row({ space: isMediumOrLarger(this.widthBp) ? 8 : 3 }) {
       Row() {
         ToolbarAction({
-          icon: $r('sys.symbol.diagnostic_analytics'),
+          icon: $r('sys.symbol.arrow_counterclockwise_clock'),
           iconSize: isMediumOrLarger(this.widthBp) ? 18 : 20,
           label: isMediumOrLarger(this.widthBp) ? '进程日志' : '',
           selected: this.processPanelSelected()
@@ -211,9 +224,6 @@ export struct LogDestination {
       .padding(isMediumOrLarger(this.widthBp) ? { left: 16, right: 16 } : 0)
     } else {
       Column() {
-        UtilityHeader({ page: this.page, widthBp: this.widthBp, onBack: this.onBack }) {
-          Blank()
-        }
         Column() {
           this.buildProcessPanel()
         }
@@ -222,7 +232,7 @@ export struct LogDestination {
         .layoutWeight(1)
       }
       .width('100%').height('100%')
-      .padding(panelPadding(this.widthBp))
+      .padding(isMediumOrLarger(this.widthBp) ? ThemeSpacing.pageHorizontal : 0)
     }
   }
 }

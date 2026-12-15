@@ -27,9 +27,16 @@ assert.match(files.summary, /读取失败/);
 assert.equal(files.kernel.trimEnd().split('\n').length, 512);
 assert.match(files.kernel, /^2026-02-03T05:06:07\.000Z #10 \[warn\]/);
 assert.match(files.kernel, /#521 \[info\].+末尾\n$/);
-assert.doesNotMatch(files.kernel, /private|user:p|secret|hidden/);
+assert.ok(files.kernel.includes('https://user:p@domain.example/private/path?token=secret password=hidden '));
+assert.match(files.summary, /未经脱敏/);
+assert.doesNotMatch(files.summary + files.process, /private|user:p|secret|hidden/);
 assert.doesNotMatch(files.process, /aaaaaaaa|private-label/);
 assert.match(files.process, /\[连接 1\]\n.*\[应用\] 发起连接\n.*\[VPN\] 已确认连接\n\[应用与服务\]\n.*进入前台/);
+assert.doesNotMatch(files.process, /缺少连接起始记录/);
+const partial = groupProcessEvents([{ attempt: group, time: when, sequence: 1, role: 'ui', kind: 'stopped' }]);
+const history = buildDiagnosticFiles(context, { entries: [], missed: 0, failed: false }, partial);
+assert.match(history.process, /缺少连接起始记录\n.*已确认断开/);
+assert.match(history.summary, /进程日志: 1 条/);
 const empty = buildDiagnosticFiles(context, { entries: [], missed: 0, failed: false }, []);
 assert.match(empty.kernel, /暂无内核日志/);
 assert.match(empty.process, /暂无进程记录/);
@@ -135,7 +142,7 @@ const { DiagnosticExporter, saveDiagnosticArchive } = load('DiagnosticExport');
     cleaned = copied = warnings = saves = 0;
     const running = exporter.run(ability, context, logs);
     if (fault !== 'history') {
-      // The process panel and the kernel log menu can race before ArkUI disables either.
+      // Repeated requests can race before ArkUI disables the menu item.
       const second = exporter.run(ability, context, logs);
       logs.entries = entries;
       await second;
