@@ -45,6 +45,19 @@ export interface UiNodesPorts {
   onLog: (message: string) => void;
 }
 
+function outboundTypes(groups: NodeGroup[]): Record<string, string> {
+  const types: Record<string, string> = {};
+  for (const group of groups) {
+    types[group.id] = group.type;
+    for (const member of group.members) {
+      if (types[member.id] === undefined && member.type.length > 0) {
+        types[member.id] = member.type;
+      }
+    }
+  }
+  return types;
+}
+
 function copyLatencyMap(src: Record<string, StructuredLatency>): Record<string, StructuredLatency> {
   const next: Record<string, StructuredLatency> = {};
   Object.keys(src).forEach((key: string): void => {
@@ -58,6 +71,7 @@ export class UiNodesController {
   private nodeGroups: NodeGroup[] = [];
   private offlineNodeGroups: NodeGroup[] = [];
   private runtimeGroupsState: RuntimeGroupsState = 'idle';
+  private runtimeTypes: Record<string, string> | undefined;
   private memberTypeMap: Record<string, string> = {};
   private nodeLatencyMap: Record<string, StructuredLatency> = {};
   private expandedGroupIds: string[] = [];
@@ -75,7 +89,7 @@ export class UiNodesController {
       nodeGroups: this.nodeGroups,
       offlineNodeGroups: this.offlineNodeGroups,
       runtimeGroupsState: this.runtimeGroupsState,
-      memberTypeMap: this.memberTypeMap,
+      memberTypeMap: this.runtimeTypes ?? this.memberTypeMap,
       nodeLatencyMap: this.nodeLatencyMap,
       expandedGroupIds: this.expandedGroupIds,
       nodesBusy: this.nodesBusy,
@@ -107,16 +121,9 @@ export class UiNodesController {
     caps: ProfileRoutingCapabilities,
     savedSelections: Record<string, string>
   ): void {
-    const nextTypeMap: Record<string, string> = {};
     const visibleOffline: NodeGroup[] = [];
     for (let i = 0; i < parsedGroups.length; i++) {
       const g = parsedGroups[i];
-      for (let j = 0; j < g.members.length; j++) {
-        const m = g.members[j];
-        if (nextTypeMap[m.id] === undefined && m.type.length > 0) {
-          nextTypeMap[m.id] = m.type;
-        }
-      }
       if (caps.globalSelectorInternal && caps.globalSelectorTag.length > 0 && g.id === caps.globalSelectorTag) {
         continue;
       }
@@ -134,7 +141,7 @@ export class UiNodesController {
         members: g.members
       });
     }
-    this.memberTypeMap = nextTypeMap;
+    this.memberTypeMap = outboundTypes(visibleOffline);
     if (!this.ports.isSessionConnected()) {
       this.syncDefaultExpandedGroups(visibleOffline, this.offlineNodeGroups);
     }
@@ -151,6 +158,7 @@ export class UiNodesController {
   clearRuntime(): void {
     this.nodesOpGen++;
     this.nodeGroups = [];
+    this.runtimeTypes = undefined;
     this.runtimeGroupsState = 'idle';
     this.nodeLatencyMap = {};
     this.probingGroupId = '';
@@ -269,6 +277,7 @@ export class UiNodesController {
     this.nodeLatencyMap = nextLatMap;
     this.syncDefaultExpandedGroups(collected, previousGroups);
     this.nodeGroups = collected;
+    this.runtimeTypes = outboundTypes(collected);
     this.runtimeGroupsState = 'loaded';
     const routing = this.ports.getActiveRouting();
     if (routing && !routing.globalSelectorInternal && routing.globalSelectorTag.length > 0) {

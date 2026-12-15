@@ -608,6 +608,8 @@ async function main() {
     assert.equal(h.session.snapshot().runningProfileId, 'prof-a');
 
     // Online node selection on Proxy group persists to prof-a (running), NOT prof-b (selected).
+    assert.equal(h.nodesCtrl.snapshot().memberTypeMap.Proxy, 'selector');
+    assert.equal(h.nodesCtrl.snapshot().memberTypeMap['jp-01'], 'vless');
     await h.nodesCtrl.selectNode('Proxy', 'jp-01');
     assert.deepEqual(h.persistedNodes, [{ pId: 'prof-a', gId: 'Proxy', nId: 'jp-01' }]);
     assert.ok(h.toasts.includes('已切换节点'));
@@ -734,6 +736,8 @@ async function main() {
     const h = setupHarness();
     h.session.setSelectedProfile('prof-a', makeRouting());
     h.nodesCtrl.projectOfflineGroups(h.client.groupsPages[0].groups, makeRouting(), {});
+    assert.equal(h.nodesCtrl.snapshot().memberTypeMap.Proxy, 'selector');
+    assert.equal(h.nodesCtrl.snapshot().memberTypeMap['jp-01'], 'vless');
     await h.nodesCtrl.selectNode('Proxy', 'jp-01');
     assert.deepEqual(h.persistedNodes, [{ pId: 'prof-a', gId: 'Proxy', nId: 'jp-01' }]);
     assert.ok(h.toasts.includes('已预选节点，连接后生效'));

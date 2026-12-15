@@ -1,4 +1,4 @@
-import { StructuredLatency } from '@proxypane/contract';
+import { StructuredLatency, tr } from '@proxypane/contract';
 import { formatLatencyText, latencyColor, ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
 @Component
@@ -14,8 +14,11 @@ export struct GlobalExitSheet {
     return formatLatencyText(this.nodeLatencyMap[tag]);
   }
 
-  private protoLabel(tag: string): string {
-    return this.memberTypeMap[tag] ?? '';
+  private outboundTypeLabel(tag: string): string {
+    const type = this.memberTypeMap[tag] ?? '';
+    if (type === 'selector') return tr('manual_proxy_group');
+    if (type === 'urltest') return tr('automatic_proxy_group');
+    return type;
   }
 
   build() {
@@ -36,8 +39,8 @@ export struct GlobalExitSheet {
                 .fontColor(ThemeColors.textPrimary)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-              if (this.protoLabel(tag).length > 0) {
-                Text(this.protoLabel(tag))
+              if (this.outboundTypeLabel(tag).length > 0) {
+                Text(this.outboundTypeLabel(tag))
                   .fontSize(ThemeFont.caption)
                   .fontColor(ThemeColors.textMuted)
                   .maxLines(1)
