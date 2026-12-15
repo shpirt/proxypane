@@ -889,6 +889,9 @@ async function main() {
     await h.session.applyPolicyChange({ routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: '' });
     assert.equal(h.session.snapshot().routingMode, 'rule');
     assert.ok(h.session.snapshot().userErrorText.includes('直连'));
+    contract.setStringLookup(require('../strings.cjs')('base'));
+    assert.equal(h.session.snapshot().userErrorText, 'This profile does not support direct mode.');
+    contract.setStringLookup(require('../strings.cjs')());
 
     // Snapshot without profileRef must NOT guess selectedProfileId.
     h.client.connected = true;

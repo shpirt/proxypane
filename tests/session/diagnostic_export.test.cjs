@@ -20,6 +20,10 @@ const entries = Array.from({ length: 512 }, (_, i) => ({
   text: 'https://user:p@domain.example/private/path?token=secret\npassword=hidden ' + 'a'.repeat(250) + ' 末尾'
 }));
 const files = buildDiagnosticFiles(context, { entries, missed: 9, failed: true }, events);
+for (const locale of ['base', 'zh_Hant', 'zh_Hans']) {
+  require('@proxypane/contract').setStringLookup(require('../strings.cjs')(locale));
+  assert.deepEqual(buildDiagnosticFiles(context, { entries, missed: 9, failed: true }, events), files);
+}
 assert.match(files.summary, /Unread entries: 9/);
 assert.match(files.summary, /Kernel logs: 512/);
 assert.match(files.summary, /Process logs: 3/);
