@@ -17,7 +17,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tests'))
 from mutation_outcome import check_target, classify_outcome  # noqa: E402
-PROFILE = 'apps/harmony/vpn/SingBoxProfile.ts'
+SINGBOX = 'apps/harmony/vpn/singbox/'
 CONFIG = 'apps/harmony/vpn/HarmonyVpnConfig.ets'
 HOST = 'apps/harmony/vpn/ExtensionHost.ts'
 CLIENT = 'modules/contract/ControlSessionClient.ts'
@@ -27,32 +27,32 @@ BUILD = 'apps/harmony/build.py'
 # High-risk security and state invariants only (run on demand via --with-mutations).
 # (name, file, original text, mutated text, target test or 'build')
 MUTATIONS = [
-    ('accept a listening inbound', PROFILE,
+    ('accept a listening inbound', SINGBOX + 'InboundDerivation.ts',
      "if (inbound['type'] !== 'tun') {", 'if (false) {', 'derivation.test.cjs'),
-    ('clash_api external_controller leaked to core', PROFILE,
+    ('clash_api external_controller leaked to core', SINGBOX + 'ProfileSchema.ts',
      "if (ak === 'default_mode') {",
      "if (ak === 'default_mode' || ak === 'external_controller') {", 'derivation.test.cjs'),
-    ('top-level services leaked to core', PROFILE,
+    ('top-level services leaked to core', SINGBOX + 'ProfileSchema.ts',
      'if (TOP_LEVEL_ALLOWED.indexOf(key) >= 0) {',
      "if (TOP_LEVEL_ALLOWED.indexOf(key) >= 0 || key === 'services') {", 'derivation.test.cjs'),
-    ('accept interface-bound resolvers', PROFILE,
+    ('accept interface-bound resolvers', SINGBOX + 'DnsDerivation.ts',
      "const DNS_REFUSED = ['dhcp', 'mdns'];", 'const DNS_REFUSED: string[] = [];', 'derivation.test.cjs'),
-    ('accept socket binding options', PROFILE,
+    ('accept socket binding options', SINGBOX + 'ProfileValidation.ts',
      "const DIAL_REFUSED = ['bind_interface',", "const DIAL_REFUSED = ['not_bind_interface',", 'derivation.test.cjs'),
-    ('binding options checked only at the top level', PROFILE,
+    ('binding options checked only at the top level', SINGBOX + 'ProfileValidation.ts',
      '    checkDial(value[key], childPath);\n', '', 'derivation.test.cjs'),
-    ('file paths in rule sets not checked', PROFILE,
+    ('file paths in rule sets not checked', SINGBOX + 'ProfileValidation.ts',
      "checkFile(ruleSet['path'], `$.route.rule_set[${index}].path`);", '', 'derivation.test.cjs'),
     ('excluded apps mapped to the trusted list', CONFIG,
      '    config.blockedApplications = plan.apps.bundles.slice();', '    config.trustedApplications = plan.apps.bundles.slice();',
      'derivation.test.cjs'),
-    ('omit the VPN DNS hijack rule', PROFILE,
+    ('omit the VPN DNS hijack rule', SINGBOX + 'RouteDerivation.ts',
      "route['rules'] = [hijack as Json].concat(rules);", "route['rules'] = rules;", 'derivation.test.cjs'),
-    ('leave interface control to the profile', PROFILE,
+    ('leave interface control to the profile', SINGBOX + 'RouteDerivation.ts',
      "route['auto_detect_interface'] = true;", '', 'derivation.test.cjs'),
-    ('accept absolute paths', PROFILE,
+    ('accept absolute paths', SINGBOX + 'ProfileValidation.ts',
      "(item.startsWith('/') || item.startsWith('~') ||", '(false ||', 'derivation.test.cjs'),
-    ('plan without the IPv6 default route', PROFILE,
+    ('plan without the IPv6 default route', SINGBOX + 'InboundDerivation.ts',
      "      { address: '::', prefixLength: 0 },\n", '', 'derivation.test.cjs'),
     ('IPv6 not claimed', CONFIG, 'isIPv6Accepted: true,', 'isIPv6Accepted: false,', 'derivation.test.cjs'),
     ('second session in one process', HOST,
@@ -89,13 +89,13 @@ MUTATIONS = [
     ('host allows overlapping probes', HOST,
      '    if (this.probeInFlight) {',
      '    if (false) {', 'host.test.cjs'),
-    ('global mode drops safety deny rules', PROFILE,
+    ('global mode drops safety deny rules', SINGBOX + 'RouteDerivation.ts',
      "  if (action === 'hijack-dns' || action === 'reject' || action === 'sniff' || action === 'resolve') {",
      '  if (false) {', 'derivation.test.cjs'),
-    ('direct mode drops safety deny rules', PROFILE,
+    ('direct mode drops safety deny rules', SINGBOX + 'RouteDerivation.ts',
      "  if (typeof outbound === 'string' && blockTags.has(outbound)) {",
      '  if (false) {', 'derivation.test.cjs'),
-    ('selector filters out non-proxy members via reachesProxy', PROFILE,
+    ('selector filters out non-proxy members via reachesProxy', SINGBOX + 'RoutingPlan.ts',
      "if (typeof m === 'string' && m.length > 0 && reachesProxy.has(m)) {",
      "if (typeof m === 'string' && m.length > 0) {", 'derivation.test.cjs'),
     ('host allows mode control while not Connected', HOST,
