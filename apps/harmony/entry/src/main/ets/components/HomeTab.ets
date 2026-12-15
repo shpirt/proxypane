@@ -852,34 +852,47 @@ export struct HomeTab {
   }
 
   @Builder
-  private buildConnectionsBentoCard() {
-    Column({ space: 10 }) {
-      Row({ space: 7 }) {
-        Row() {
-          SymbolGlyph($r('sys.symbol.link'))
-            .fontSize(12)
-            .fontColor([ThemeColors.accentText])
-        }
-        .width(24)
-        .height(24)
-        .borderRadius(ThemeRadius.pill)
-        .backgroundColor(ThemeColors.tileSelectedBg)
-        .justifyContent(FlexAlign.Center)
+  private buildBentoHeader(icon: Resource, title: string, loading: boolean) {
+    Row({ space: isMediumOrLarger(this.widthBp) ? 7 : 4 }) {
+      Row() {
+        SymbolGlyph(icon)
+          .fontSize(12)
+          .fontColor([ThemeColors.accentText])
+      }
+      .width(24)
+      .height(24)
+      .borderRadius(ThemeRadius.pill)
+      .backgroundColor(ThemeColors.tileSelectedBg)
+      .justifyContent(FlexAlign.Center)
 
-        Text(tr('connection_title'))
-          .fontSize(ThemeFont.rowLabel)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(ThemeColors.textPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
+      Text(title)
+        .maxFontSize(ThemeFont.rowLabel)
+        .minFontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(ThemeColors.textPrimary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
 
+      if (loading) {
+        LoadingProgress()
+          .width(14)
+          .height(14)
+          .color(ThemeColors.accentText)
+      } else {
         SymbolGlyph($r('sys.symbol.chevron_right'))
           .fontSize(14)
           .fontColor([ThemeColors.textMuted])
       }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  private buildConnectionsBentoCard() {
+    Column({ space: 10 }) {
+      this.buildBentoHeader($r('sys.symbol.link'), tr('connection_title'), false)
 
       Column({ space: 6 }) {
         HomeBentoKvRow({
@@ -910,40 +923,7 @@ export struct HomeTab {
   @Builder
   private buildAppProxyBentoCard() {
     Column({ space: 10 }) {
-      Row({ space: 7 }) {
-        Row() {
-          SymbolGlyph($r('sys.symbol.square_grid_2x2'))
-            .fontSize(12)
-            .fontColor([ThemeColors.accentText])
-        }
-        .width(24)
-        .height(24)
-        .borderRadius(ThemeRadius.pill)
-        .backgroundColor(ThemeColors.tileSelectedBg)
-        .justifyContent(FlexAlign.Center)
-
-        Text(tr('app_routing'))
-          .fontSize(ThemeFont.rowLabel)
-          .minFontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(ThemeColors.textPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-
-        if (this.appProxy.reconnecting) {
-          LoadingProgress()
-            .width(14)
-            .height(14)
-            .color(ThemeColors.accentText)
-        } else {
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(14)
-            .fontColor([ThemeColors.textMuted])
-        }
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
+      this.buildBentoHeader($r('sys.symbol.square_grid_2x2'), tr('app_routing'), this.appProxy.reconnecting)
 
       Column({ space: 6 }) {
         HomeBentoKvRow({
