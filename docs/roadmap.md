@@ -33,6 +33,7 @@ M1 未通过不能把 UI 完成度当作可发布进展。允许继续独立的�
 | M3-007 | [配置管理收尾](#配置管理收尾) | M3-001、M2-003、M3-006 的存储修复 | 移除手动恢复，停止新写入加密，验证旧密文升级与混合格式 |
 | [M3-008](tasks/M3-008-log-improvements.md) | 运行日志优化 | M3-005 日志页 | [单一导出入口与隐私确认](decisions/0012-kernel-logs.md)、[按连接保留历史](architecture.md#进程日志) |
 | [M3-009](tasks/M3-009-internationalization.md) | 应用国际化 | M3-008 | 三语界面与英文诊断包 |
+| [M3-010](tasks/M3-010-singbox-profile-hardening.md) | 配置派生与语义回归 | M3-003 | 变体矩阵、分层派生与全局出口选择 |
 | M5-001 | 公开发布候选与发布交接 | M3、M1-003（sing-box 首版公开发布不依赖 M4） | [发布前门禁](testing.md) 证据与待审批产物；反馈及回退/补丁演练；授权后再记录实际分发与安装验证 |
 | M4-001（可选后置） | Clash 共同规则与控制接口 | M2 契约；M3 完成且全部应用功能就绪后按需启动 | 按实现/版本记录共同配置、扩展和 API 行为矩阵；据此设计 Clash 家族的适配接口（[ADR 0006](decisions/0006-baseline-and-m1-scope.md) 第 3 项、[ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)） |
 | M4-002（可选后置） | mihomo 具体实现适配 | M3 sing-box 基线、M4-001 | Native/runtime验证、配置/API/真机用例通过，编译产物隔离 |
