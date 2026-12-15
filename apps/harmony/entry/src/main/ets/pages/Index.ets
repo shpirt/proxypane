@@ -335,7 +335,7 @@ struct Index {
           onOpenCatalog: (): void => { this.openSubPage('app_catalog'); }
         })
       }
-      .title(tr('per_app_proxy'))
+      .title(tr('app_routing'))
       .backgroundColor(ThemeColors.bgCanvas)
       .onHidden((): void => { this.exitAppProxyPage(); })
       .onDisAppear((): void => { this.exitAppProxyPage(); })

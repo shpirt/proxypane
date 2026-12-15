@@ -922,8 +922,9 @@ export struct HomeTab {
         .backgroundColor(ThemeColors.tileSelectedBg)
         .justifyContent(FlexAlign.Center)
 
-        Text(tr('per_app'))
+        Text(tr('app_routing'))
           .fontSize(ThemeFont.rowLabel)
+          .minFontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor(ThemeColors.textPrimary)
           .maxLines(1)

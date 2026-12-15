@@ -205,7 +205,7 @@ export struct SettingsTab {
       NavigationRow({
         minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
         rowId: 'settings-app-proxy-row',
-        label: tr('per_app_proxy'),
+        label: tr('app_routing'),
         value: this.appProxyRowSummary(),
         disabled: this.appProxy.applying || this.session.busy(),
         loading: this.appProxy.reconnecting,

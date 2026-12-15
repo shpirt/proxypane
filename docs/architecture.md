@@ -69,7 +69,7 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 
 `platform ready` 指授权、平台VPN对象、底层网络与选定策略的执行入口已就绪，不代表TUN或内核已启动。start内部先创建TUN，再装好逐 socket 的拨号前保护回调，然后才允许内核联网（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）；任一步失败都纳入同一操作的逆序清理。
 
-配置更新采用原子会话内热重载（`reload`）或受控停止/重启。在 `TunnelPlan`（TUN 地址/路由/分应用规则）不变时，`ExtensionHost` 经 `reload` 控制方法调用 `SessionOwner::Reload`，非破坏性通过 `PpCoreCheckConfig` 预校验后，先挂起保护队列（`ProtectionQueue::Suspend`）并关闭旧内核（`PpCoreClose` + `debug.FreeOSMemory()`），再恢复队列并在同一 `tunFd` 上启动新内核（`PpCoreStart`）；预校验失败或 `tunnel_plan_changed` 时原会话保持连通；若关闭或重启内核失败则立即触发停机并退出 Extension，不保留半死状态。若 `TunnelPlan` 变化则回退为受控停止/重建 `:vpn`。新旧配置的就绪判定、错误、profileRef、有效策略与选中状态原子更新。
+配置更新采用原子会话内热重载（`reload`）或受控停止/重启。在 `TunnelPlan`（TUN 地址/路由/应用分流规则）不变时，`ExtensionHost` 经 `reload` 控制方法调用 `SessionOwner::Reload`，非破坏性通过 `PpCoreCheckConfig` 预校验后，先挂起保护队列（`ProtectionQueue::Suspend`）并关闭旧内核（`PpCoreClose` + `debug.FreeOSMemory()`），再恢复队列并在同一 `tunFd` 上启动新内核（`PpCoreStart`）；预校验失败或 `tunnel_plan_changed` 时原会话保持连通；若关闭或重启内核失败则立即触发停机并退出 Extension，不保留半死状态。若 `TunnelPlan` 变化则回退为受控停止/重建 `:vpn`。新旧配置的就绪判定、错误、profileRef、有效策略与选中状态原子更新。
 
 ## 平台回调与资源所有权
 
@@ -125,7 +125,7 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 `modules/contract`、`modules/profile-store` 与 `apps/harmony/vpn` 已注册为本地源码 HAR，通过包名入口（`.ets` 文件经子路径，如 `@proxypane/vpn/HarmonyTunnel`）引用，保留 `useNormalizedOHMUrl`。
 
-**分应用代理。** [UiAppProxyEditor](../modules/contract/UiAppProxyEditor.ts) 维护两份独立名单和本次编辑的模式。名单变更通过偏好存储串行保存，保留上次确认的策略。进入应用选择器时保留草稿。退出分流页时只提交一次变更，由会话协调器负责校验、按需重连和确认策略。失败时界面回到会话当前策略，写入失败另行提示。
+**应用分流。** [UiAppProxyEditor](../modules/contract/UiAppProxyEditor.ts) 维护两份独立名单和本次编辑的模式。名单变更通过偏好存储串行保存，保留上次确认的策略。进入应用选择器时保留草稿。退出分流页时只提交一次变更，由会话协调器负责校验、按需重连和确认策略。失败时界面回到会话当前策略，写入失败另行提示。
 
 **入口与状态。** [Index](../apps/harmony/entry/src/main/ets/pages/Index.ets) 保留导航、窗口环境、跨页交互与页面生命周期。每个入口创建一个 [EntryRuntime](../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets)，负责装配客户端、控制器、通知和授权监听，并向页面发布状态。入口退出时先标记已销毁，停止日志和连接读取，释放分流编辑器，解绑前后台事件，停止会话同步与测速，释放观察者并关闭控制通道。初始化中途失败沿用同一释放路径。隧道依然由扩展进程持有，页面销毁不会主动断开 VPN。
 
