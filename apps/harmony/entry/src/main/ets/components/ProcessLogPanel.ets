@@ -236,20 +236,36 @@ export struct ProcessLogPanel {
   }
 
   @Builder
-  private pageActions() {
-    Row({ space: 3 }) {
-      Row() {
-        ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise'), angle: this.refreshAngle })
+  private historyActions() {
+    Row({ space: this.onBack ? 3 : 0 }) {
+      Button({ type: ButtonType.Circle }) {
+        if (this.onBack) {
+          ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise'), angle: this.refreshAngle })
+        } else {
+          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+            .fontSize(18).fontColor([ThemeColors.textSecondary])
+            .rotate({ angle: this.refreshAngle })
+            .animation({ duration: 360, curve: Curve.EaseOut })
+        }
       }
       .id('refresh-lifecycle-logs-btn')
-      .focusable(true)
+      .width(44).height(44)
+      .padding(0)
+      .backgroundColor(Color.Transparent)
       .accessibilityText('刷新进程日志')
       .onClick((): void => { this.refresh(); })
-      Row() {
-        ToolbarAction({ icon: $r('sys.symbol.dot_grid_1x2') })
+      Button({ type: ButtonType.Circle }) {
+        if (this.onBack) {
+          ToolbarAction({ icon: $r('sys.symbol.dot_grid_1x2') })
+        } else {
+          SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
+            .fontSize(18).fontColor([ThemeColors.textSecondary])
+        }
       }
       .id('process-more-btn')
-      .focusable(true)
+      .width(44).height(44)
+      .padding(0)
+      .backgroundColor(Color.Transparent)
       .accessibilityText('进程日志更多操作')
       .bindMenu(this.processMenu())
     }
@@ -268,26 +284,7 @@ export struct ProcessLogPanel {
         .fontWeight(FontWeight.Medium)
         .fontColor(ThemeColors.textPrimary)
         .layoutWeight(1)
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-          .fontSize(18).fontColor([ThemeColors.textSecondary])
-          .rotate({ angle: this.refreshAngle })
-          .animation({ duration: 360, curve: Curve.EaseOut })
-      }
-      .id('refresh-lifecycle-logs-btn')
-      .width(44).height(44)
-      .backgroundColor(Color.Transparent)
-      .accessibilityText('刷新进程日志')
-      .onClick((): void => { this.refresh(); })
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
-          .fontSize(18).fontColor([ThemeColors.textSecondary])
-      }
-      .id('process-more-btn')
-      .width(44).height(44)
-      .backgroundColor(Color.Transparent)
-      .accessibilityText('进程日志更多操作')
-      .bindMenu(this.processMenu())
+      this.historyActions()
     }
     .width('100%')
     .constraintSize({ minHeight: 56 })
@@ -318,7 +315,7 @@ export struct ProcessLogPanel {
     Column() {
       if (this.onBack) {
         UtilityHeader({ page: 'process_logs', widthBp: this.widthBp, onBack: this.onBack }) {
-          this.pageActions()
+          this.historyActions()
         }
       } else {
         this.panelHeader()

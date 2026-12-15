@@ -1,5 +1,5 @@
 import { ToolbarAction } from './ToolbarAction';
-import { isMediumOrLarger, standardContentMaxWidth, ThemeColors } from '../theme/ThemeTokens';
+import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeSpacing } from '../theme/ThemeTokens';
 
 @Component
 export struct UtilityHeader {
@@ -7,6 +7,11 @@ export struct UtilityHeader {
   @Require @Prop widthBp: WidthBreakpoint;
   onBack: () => void = (): void => {};
   @BuilderParam actions: () => void;
+
+  private horizontalInset(): number {
+    const inset = this.page === 'process_logs' || (this.page === 'logs' && !isMediumOrLarger(this.widthBp));
+    return inset ? ThemeSpacing.pageHorizontal : 0;
+  }
 
   build() {
     Row({ space: isMediumOrLarger(this.widthBp) ? 8 : 3 }) {
@@ -32,8 +37,8 @@ export struct UtilityHeader {
     .width('100%')
     .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
     .padding({
-      left: this.page !== 'connections' && !isMediumOrLarger(this.widthBp) ? 16 : 0,
-      right: this.page !== 'connections' && !isMediumOrLarger(this.widthBp) ? 16 : 0,
+      left: this.horizontalInset(),
+      right: this.horizontalInset(),
       top: isMediumOrLarger(this.widthBp) ? 16 : 6, bottom: 12
     })
   }

@@ -1,7 +1,7 @@
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { CoreDescriptor, LogLevel, LogRow, UiLogState, visibleLogRows } from '@proxypane/contract';
 import { copyLogRows, HistoryView, LogSession } from '../control/LogSession';
-import { isMediumOrLarger, panelPadding, standardContentMaxWidth, ThemeMotion } from '../theme/ThemeTokens';
+import { isMediumOrLarger, standardContentMaxWidth, ThemeMotion, ThemeSpacing } from '../theme/ThemeTokens';
 import { LogsPage } from './LogsPage';
 import { ProcessLogPanel } from './ProcessLogPanel';
 import { ToolbarAction } from './ToolbarAction';
@@ -232,7 +232,7 @@ export struct LogDestination {
         .layoutWeight(1)
       }
       .width('100%').height('100%')
-      .padding(panelPadding(this.widthBp))
+      .padding(isMediumOrLarger(this.widthBp) ? ThemeSpacing.pageHorizontal : 0)
     }
   }
 }
