@@ -1458,7 +1458,8 @@ export class UiSessionCoordinator {
       const routingModeChanged = resolvedPolicy.routingMode !== this.routingMode;
       const globalTargetChanged = resolvedPolicy.routingMode === 'global' &&
         resolvedPolicy.globalOutbound.length > 0 &&
-        resolvedPolicy.globalOutbound !== effectiveActiveGlobal;
+        // The core can restore a cached selector member ahead of its configured default.
+        (resolvedPolicy.globalOutbound !== effectiveActiveGlobal || (routingModeChanged && globalTag.length > 0));
       const appProxyChanged = !sameAppProxyPolicy(resolvedPolicy, this.currentPolicy());
       const selectedRef = this.ports.getSelectedProfileRef();
       const selectedId = this.selectedProfileId;

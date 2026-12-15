@@ -634,6 +634,17 @@ async function main() {
     assert.equal(h.persistedNodes.length, 0);
   }
 
+  // Entering Global must override a cached member even when choosing the static default.
+  for (const tag of ['Proxy', '__pp_global__', '']) {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting(tag, tag === '__pp_global__'));
+    await h.session.connectVpn();
+    const before = h.calls.length;
+    await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
+    const actions = h.calls.slice(before).filter(c => ['selectNode', 'setMode'].includes(c[0]));
+    assert.deepEqual(actions, tag ? [['selectNode', tag, 'hk-01'], ['setMode', 'global']] : [['setMode', 'global']]);
+  }
+
   // 3. Hot-switch rule -> global without VPN restart, and fallback to restart on mode_unavailable
   {
     const h = setupHarness();
