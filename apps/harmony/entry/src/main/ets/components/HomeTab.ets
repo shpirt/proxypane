@@ -440,6 +440,8 @@ export struct HomeTab {
           .animation(ThemeMotion.colorFast())
 
           Text(this.powerLabel())
+            .maxLines(1)
+            .minFontSize(11)
             .fontSize(13)
             .fontColor(ThemeColors.textSecondary)
         }
@@ -448,7 +450,7 @@ export struct HomeTab {
       .padding(0)
       .height(isLargeBreakpoint(this.widthBp) ? 88 : 80)
       .id(this.powerButtonId())
-      .width(64)
+      .constraintSize({ minWidth: 64, maxWidth: 88 })
       .borderRadius(ThemeRadius.control)
       .enabled(this.powerButtonEnabled())
       .accessibilityText(this.powerButtonAccessibility())
