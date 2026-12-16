@@ -1,6 +1,6 @@
 // Full-chain Host Node tests for UiSessionCoordinator and UiNodesController (R3, R4, hot-switch, probe & lifecycle).
 const assert = require('node:assert/strict');
-require('./resolve.cjs');
+const { load } = require('./resolve.cjs');
 const contract = require('@proxypane/contract');
 
 function makeDescriptor() {
@@ -256,6 +256,26 @@ async function testAppProxyEditor() {
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const first = 'org.example.first';
   const second = 'org.example.second';
+  // Bulk actions affect only the current category and search results, including on disk.
+  {
+    const { searchCatalog } = load('HarmonyAppCatalog');
+    const outside = searchCatalog('wechat', 'all').items[0].bundleName;
+    const filtered = searchCatalog('银行', 'finance').items.map(item => item.bundleName);
+    assert.ok(filtered.length > 1);
+    const h = appProxyHarness();
+    assert.equal(h.editor.begin(), true);
+    h.editor.selectMode('except');
+    h.editor.toggle([outside]);
+    h.editor.toggle(filtered);
+    assert.deepEqual(h.views.at(-1).bundles, [outside, ...filtered]);
+    h.editor.toggle(filtered);
+    await tick();
+    assert.deepEqual(h.views.at(-1).bundles, [outside]);
+    assert.deepEqual(h.onDisk().appProxyBypassBundles, [outside]);
+    assert.equal(h.onDisk().policy.appProxyMode, 'profile');
+    h.editor.dispose();
+    h.session.dispose();
+  }
   // Draft lists survive editing and a return to the initial mode without a restart.
   {
     const h = appProxyHarness();

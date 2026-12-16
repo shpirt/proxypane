@@ -1,4 +1,4 @@
-import { isBundleName, MAX_APP_BUNDLES } from './TunnelPlan';
+import { AppPolicy, isBundleName, MAX_APP_BUNDLES } from './TunnelPlan';
 
 export type RoutingMode = 'rule' | 'global' | 'direct';
 
@@ -23,6 +23,8 @@ export const DEFAULT_SESSION_POLICY: SessionPolicy = {
 };
 
 export interface ProfileRoutingCapabilities {
+  /** Validated application scope before local overrides. Missing when analysis failed. */
+  profileApps?: AppPolicy;
   ruleSupported: boolean;
   globalSupported: boolean;
   globalReason: string;

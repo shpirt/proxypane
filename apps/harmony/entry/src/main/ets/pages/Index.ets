@@ -351,24 +351,27 @@ struct Index {
     } else if (name === 'app_proxy') {
       NavDestination() {
         AppProxyPage({
+          onBack: (): void => { this.navPathStack.pop(); },
           onEditingChange: this.onEditingChange,
           widthBp: this.currentWidthBp(),
           bottomInset: this.scrollInset(),
           mode: this.appProxy.mode,
           bundles: this.appProxy.bundles,
+          profileApps: this.session.activeRouting?.profileApps,
           isConnected: this.session.online(),
           busy: this.session.busy(),
           editor: this.runtime.appProxyEditor,
           onOpenCatalog: (): void => { this.openSubPage('app_catalog'); }
         })
       }
-      .title(tr('app_routing'))
+      .hideTitleBar(true)
       .backgroundColor(ThemeColors.bgCanvas)
       .onHidden((): void => { this.exitAppProxyPage(); })
       .onDisAppear((): void => { this.exitAppProxyPage(); })
     } else if (name === 'app_catalog') {
       NavDestination() {
         AppCatalogPickerPage({
+          onBack: (): void => { this.navPathStack.pop(); },
           widthBp: this.currentWidthBp(),
           bottomInset: this.scrollInset(),
           selectedBundles: this.appProxy.bundles,
@@ -376,7 +379,7 @@ struct Index {
           onToggleFilteredAll: (filtered: string[]): void => { this.runtime.appProxyEditor?.toggle(filtered); }
         })
       }
-      .title(tr('choose_apps_title'))
+      .hideTitleBar(true)
       .backgroundColor(ThemeColors.bgCanvas)
     } else if (name === 'connections') {
       NavDestination() {

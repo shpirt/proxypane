@@ -10,7 +10,17 @@ export struct UtilityHeader {
   @BuilderParam actions: () => void;
 
   private fullWidth(): boolean {
-    return this.page === 'connections' || this.page === 'about';
+    return this.page !== 'logs' && this.page !== 'process_logs';
+  }
+
+  private backButtonId(): string {
+    switch (this.page) {
+      case 'connections': return 'conn-back-btn';
+      case 'about': return 'about-back-btn';
+      case 'app_routing': return 'app-proxy-back-btn';
+      case 'choose_apps_title': return 'catalog-back-btn';
+      default: return 'logs-back-btn';
+    }
   }
 
   private horizontalInset(): number {
@@ -25,7 +35,7 @@ export struct UtilityHeader {
         ToolbarAction({ icon: $r('sys.symbol.chevron_left') })
       }
       .width(44).height(44).justifyContent(FlexAlign.Center)
-      .id(this.page === 'connections' ? 'conn-back-btn' : (this.page === 'about' ? 'about-back-btn' : 'logs-back-btn'))
+      .id(this.backButtonId())
       .focusable(true)
       .accessibilityText(tr('back'))
       .onClick((): void => { this.onBack(); })
@@ -36,7 +46,8 @@ export struct UtilityHeader {
         .maxLines(1)
         .minFontSize(15)
         .layoutWeight(1)
-      if (this.page !== 'about' && (this.page !== 'logs' || !isMediumOrLarger(this.widthBp))) {
+      if (this.page === 'connections' || this.page === 'process_logs' ||
+        (this.page === 'logs' && !isMediumOrLarger(this.widthBp))) {
         this.actions()
       }
     }

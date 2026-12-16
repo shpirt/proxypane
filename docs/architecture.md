@@ -125,7 +125,7 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 `modules/contract`、`modules/profile-store` 与 `apps/harmony/vpn` 已注册为本地源码 HAR，通过包名入口（`.ets` 文件经子路径，如 `@proxypane/vpn/HarmonyTunnel`）引用，保留 `useNormalizedOHMUrl`。
 
-**应用分流。** [UiAppProxyEditor](../modules/contract/UiAppProxyEditor.ts) 维护两份独立名单和本次编辑的模式。名单变更通过偏好存储串行保存，保留上次确认的策略。进入应用选择器时保留草稿。退出分流页时只提交一次变更，由会话协调器负责校验、按需重连和确认策略。失败时界面回到会话当前策略，写入失败另行提示。
+**应用分流。** [UiAppProxyEditor](../modules/contract/UiAppProxyEditor.ts) 维护两份独立名单和本次编辑的模式。跟随配置的只读名单来自当前路由能力中的 `profileApps`，使用平台覆盖前的已校验应用范围。会话运行时按运行中的配置版本读取，离线时按选中配置读取。缺少分析结果时显示不可用。内置应用目录提供名称和选择入口，更新目录不改写已保存的包名。名单变更通过偏好存储串行保存，保留上次确认的策略。进入应用选择器时保留草稿。退出分流页时只提交一次变更，由会话协调器负责校验、按需重连和确认策略。失败时界面回到会话当前策略，写入失败另行提示。
 
 **入口与状态。** [Index](../apps/harmony/entry/src/main/ets/pages/Index.ets) 保留导航、窗口环境、跨页交互与页面生命周期。每个入口创建一个 [EntryRuntime](../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets)，负责装配客户端、控制器、通知和授权监听，并向页面发布状态。入口退出时先标记已销毁，停止日志和连接读取，释放分流编辑器，解绑前后台事件，停止会话同步与测速，释放观察者并关闭控制通道。初始化中途失败沿用同一释放路径。隧道依然由扩展进程持有，页面销毁不会主动断开 VPN。
 
