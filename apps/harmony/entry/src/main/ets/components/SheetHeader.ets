@@ -9,6 +9,7 @@ export struct SheetHeader {
   @Require @Prop cancelId: string;
   @Prop submitId: string = '';
   @Prop submitLabel: string = '';
+  @Prop submitEnabled: boolean = true;
   @Prop busy: boolean = false;
   onCancel: () => void = (): void => {};
   onSubmit: () => void = (): void => {};
@@ -38,7 +39,8 @@ export struct SheetHeader {
     .height(ThemeSpacing.touchMinHeight)
     .justifyContent(FlexAlign.Center)
     .focusable(true)
-    .enabled(!this.busy)
+    .enabled(!this.busy && this.submitEnabled)
+    .opacity(this.busy || this.submitEnabled ? 1 : 0.4)
     .accessibilityText(this.submitLabel)
     .bindTips(this.submitLabel)
     .onClick((): void => {

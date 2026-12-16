@@ -36,8 +36,12 @@ export struct AppProxyPage {
   @State private manualError: string = '';
   @State private manualFocused: boolean = false;
 
+  private hasManualInput(): boolean {
+    return /[^\s,;]/.test(this.manualText);
+  }
+
   private submitManual(): void {
-    if (!this.showManualBundleSheet || this.busy || !this.needsList()) return;
+    if (!this.showManualBundleSheet || this.busy || !this.needsList() || !this.hasManualInput()) return;
     this.manualError = this.editor?.addManual(this.manualText) ?? tr('could_not_add_app');
     if (!this.manualError) this.showManualBundleSheet = false;
   }
@@ -51,11 +55,17 @@ export struct AppProxyPage {
         submitId: 'manual-bundle-submit-btn',
         submitLabel: tr('add_to_list'),
         busy: this.busy,
+        submitEnabled: this.hasManualInput(),
         onCancel: (): void => { this.showManualBundleSheet = false; },
         onSubmit: (): void => { this.submitManual(); }
       })
     }
     .width('100%')
+  }
+
+  private manualSheetHeight(): SheetSize | number {
+    // RESIZE_ONLY needs a bounded sheet so the editor can shrink with the available content area.
+    return isMediumOrLarger(this.widthBp) ? 320 : SheetSize.FIT_CONTENT;
   }
 
   @Builder
@@ -68,7 +78,8 @@ export struct AppProxyPage {
       })
         .id('manual-bundle-input')
         .width('100%')
-        .height(104)
+        .height(isMediumOrLarger(this.widthBp) ? undefined : 104)
+        .layoutWeight(isMediumOrLarger(this.widthBp) ? 1 : 0)
         .fontSize(ThemeFont.rowValue)
         .lineHeight(23)
         .accessibilityText(tr('enter_bundle_names'))
@@ -90,6 +101,7 @@ export struct AppProxyPage {
     }
     .width('100%')
     .padding({ left: 16, right: 16, bottom: 20 })
+    .height(isMediumOrLarger(this.widthBp) ? '100%' : undefined)
   }
 
   private confirmClear(): void {
@@ -480,12 +492,13 @@ export struct AppProxyPage {
         this.draft.close();
       },
       title: (): void => { this.manualHeader(); },
-      height: SheetSize.FIT_CONTENT,
+      height: this.manualSheetHeight(),
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
-      detents: [SheetSize.FIT_CONTENT],
+      detents: [this.manualSheetHeight()],
       dragBar: true,
       showClose: false,
-      keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
+      keyboardAvoidMode: isMediumOrLarger(this.widthBp) ? SheetKeyboardAvoidMode.RESIZE_ONLY :
+        SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
       backgroundColor: ThemeColors.bgCanvas
     })
   }
