@@ -792,23 +792,52 @@ export struct NodesTab {
           if (this.visibleIndexes().length === 0) {
             ListItem() {
               Column({ space: 10 }) {
+                Column() {
+                  SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                    .fontSize(22)
+                    .fontColor([ThemeColors.textMuted])
+                    .accessibilityLevel('no')
+                }
+                .width(48)
+                .height(48)
+                .borderRadius(ThemeRadius.pill)
+                .backgroundColor(ThemeColors.bgCard)
+                .justifyContent(FlexAlign.Center)
+                .alignItems(HorizontalAlign.Center)
+                .margin({ bottom: 4 })
+
                 Text(tr('no_matching_groups_or_nodes'))
-                  .fontSize(ThemeFont.button)
-                  .fontColor(ThemeColors.textMuted)
+                  .fontSize(16.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(ThemeColors.textPrimary)
+                  .textAlign(TextAlign.Center)
                 if (this.searchQuery.length > 0) {
                   Button(tr('clear_node_search'))
+                    .height(38)
+                    .padding({ left: 20, right: 20 })
+                    .borderRadius(ThemeRadius.pill)
+                    .fontSize(ThemeFont.body)
+                    .fontWeight(FontWeight.Medium)
                     .fontColor(ThemeColors.accentText)
                     .backgroundColor(ThemeColors.bgCard)
+                    .margin({ top: 4 })
                     .onClick((): void => { this.setQuery(''); })
                 } else {
                   Button(tr('adjust_filters'))
+                    .height(38)
+                    .padding({ left: 20, right: 20 })
+                    .borderRadius(ThemeRadius.pill)
+                    .fontSize(ThemeFont.body)
+                    .fontWeight(FontWeight.Medium)
                     .fontColor(ThemeColors.accentText)
                     .backgroundColor(ThemeColors.bgCard)
+                    .margin({ top: 4 })
                     .onClick((): void => { this.showNodeSortSheet = true; })
                 }
               }
               .width('100%')
-              .padding(32)
+              .padding({ top: 32, bottom: 32, left: 22, right: 22 })
+              .alignItems(HorizontalAlign.Center)
             }
           }
           ForEach(this.visibleIndexes(), (gIdx: number): void => {

@@ -162,6 +162,8 @@ struct ConnectionsEmptyCard {
   @Prop desc: string = '';
   @Prop btnLabel: string = '';
   @Prop primaryBtn: boolean = false;
+  @Prop framed: boolean = true;
+  @Prop alignTop: boolean = false;
   onAction: () => void = (): void => {};
 
   build() {
@@ -181,8 +183,8 @@ struct ConnectionsEmptyCard {
         .margin({ bottom: 4 })
 
         Text(this.title)
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
+          .fontSize(this.framed ? 17 : 16.5)
+          .fontWeight(this.framed ? FontWeight.Bold : FontWeight.Medium)
           .fontColor(ThemeColors.textPrimary)
 
         Text(this.desc)
@@ -200,7 +202,8 @@ struct ConnectionsEmptyCard {
             .fontSize(ThemeFont.body)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.primaryBtn ? ThemeColors.onAccent : ThemeColors.accentText)
-            .backgroundColor(this.primaryBtn ? ThemeColors.accentFill : ThemeColors.bgSub)
+            .backgroundColor(this.primaryBtn ? ThemeColors.accentFill :
+              (this.framed ? ThemeColors.bgSub : ThemeColors.bgCard))
             .margin({ top: 4 })
             .onClick((): void => {
               this.onAction();
@@ -210,15 +213,16 @@ struct ConnectionsEmptyCard {
       .id(this.idStr)
       .width('100%')
       .constraintSize({ maxWidth: 480 })
-      .padding({ top: 36, bottom: 32, left: 22, right: 22 })
-      .backgroundColor(ThemeColors.bgCard)
-      .borderRadius(ThemeRadius.card)
+      .padding(this.framed ? { top: 36, bottom: 32, left: 22, right: 22 } :
+        { top: this.alignTop ? 28 : 20, bottom: 24, left: 22, right: 22 })
+      .backgroundColor(this.framed ? ThemeColors.bgCard : Color.Transparent)
+      .borderRadius(this.framed ? ThemeRadius.card : 0)
       .alignItems(HorizontalAlign.Center)
     }
     .layoutWeight(1)
     .width('100%')
     .padding({ left: 16, right: 16, bottom: 24 })
-    .justifyContent(FlexAlign.Center)
+    .justifyContent(this.alignTop ? FlexAlign.Start : FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
   }
 }
@@ -382,14 +386,16 @@ export struct ConnectionsPage {
             } else if (this.filtered().length === 0) {
               ConnectionsEmptyCard({
                 idStr: 'conn-empty-filtered',
-                symbol: $r('sys.symbol.magnifyingglass'),
+                symbol: this.searchQuery.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.link'),
                 iconColor: ThemeColors.textMuted,
-                iconBg: ThemeColors.bgSub,
+                iconBg: ThemeColors.bgCard,
                 title: this.searchQuery.trim().length > 0 ? tr('no_matching_connections') : tr('no_entries_in_this_category'),
                 desc: this.searchQuery.trim().length > 0 ?
                   tr('connection_search_hint') : tr('new_requests_appear_here_automatically'),
                 btnLabel: this.searchQuery.trim().length > 0 ? tr('clear_search') : '',
                 primaryBtn: false,
+                framed: false,
+                alignTop: this.searchQuery.trim().length > 0,
                 onAction: (): void => {
                   this.onClearSearch();
                 }

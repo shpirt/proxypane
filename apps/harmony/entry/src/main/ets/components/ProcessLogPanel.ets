@@ -6,7 +6,7 @@ import {
   unavailableCoreDescriptor
 } from '@proxypane/contract';
 import {
-  isMediumOrLarger, panelBackground, panelRadius, ThemeColors, ThemeFont, ThemeMotion, ThemeSpacing
+  isMediumOrLarger, panelBackground, panelRadius, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
 
 const RECENT_ATTEMPTS = 3;
@@ -345,10 +345,31 @@ export struct ProcessLogPanel {
       Scroll() {
         Column() {
           if (this.readFailed || this.groups.length === 0) {
-            Text(this.readFailed ? tr('could_not_read_process_history') : tr('no_process_events'))
-              .fontSize(ThemeFont.body)
-              .fontColor(this.readFailed ? ThemeColors.statusError : ThemeColors.textMuted)
-              .padding({ top: 24, bottom: 24 })
+            Column({ space: 10 }) {
+              Column() {
+                SymbolGlyph(this.readFailed ? $r('sys.symbol.exclamationmark_triangle') : $r('sys.symbol.clock'))
+                  .fontSize(22)
+                  .fontColor([this.readFailed ? ThemeColors.statusError : ThemeColors.textMuted])
+                  .accessibilityLevel('no')
+              }
+              .width(48)
+              .height(48)
+              .borderRadius(ThemeRadius.pill)
+              .backgroundColor(this.readFailed ? ThemeColors.alertRedBg :
+                (isMediumOrLarger(this.widthBp) ? ThemeColors.bgSub : ThemeColors.bgCard))
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+              .margin({ bottom: 4 })
+
+              Text(this.readFailed ? tr('could_not_read_process_history') : tr('no_process_events'))
+                .fontSize(16)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.readFailed ? ThemeColors.statusError : ThemeColors.textPrimary)
+                .textAlign(TextAlign.Center)
+            }
+            .width('100%')
+            .padding({ top: 24, bottom: 24, left: 22, right: 22 })
+            .alignItems(HorizontalAlign.Center)
           } else {
             Column() {
               ForEach(this.groups.slice(0, RECENT_ATTEMPTS), (group: ProcessGroup, index: number) => {
@@ -384,6 +405,8 @@ export struct ProcessLogPanel {
           }
         }
         .width('100%')
+        .constraintSize({ minHeight: this.readFailed || this.groups.length === 0 ? '100%' : 0 })
+        .justifyContent(this.readFailed || this.groups.length === 0 ? FlexAlign.Center : FlexAlign.Start)
         .padding({ left: 16, right: 16, bottom: 8 })
       }
       .align(Alignment.Top)

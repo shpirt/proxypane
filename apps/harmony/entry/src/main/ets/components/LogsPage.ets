@@ -92,30 +92,47 @@ export struct LogsPage {
 
   @Builder
   private emptyStream() {
-    Column({ space: 12 }) {
-      if (isMediumOrLarger(this.widthBp) && !this.searching) {
-        SymbolGlyph($r('sys.symbol.doc_text'))
-          .fontSize(32)
-          .fontColor([ThemeColors.textMuted])
+    Column({ space: 10 }) {
+      Column() {
+        SymbolGlyph(this.failed && this.canPullLogs ? $r('sys.symbol.exclamationmark_triangle') :
+          (this.query.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.doc_text')))
+          .fontSize(22)
+          .fontColor([this.failed && this.canPullLogs ? ThemeColors.statusError : ThemeColors.textMuted])
           .accessibilityLevel('no')
       }
+      .width(48)
+      .height(48)
+      .borderRadius(ThemeRadius.pill)
+      .backgroundColor(this.failed && this.canPullLogs ? ThemeColors.alertRedBg :
+        (isMediumOrLarger(this.widthBp) ? ThemeColors.bgSub : ThemeColors.bgCard))
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .margin({ bottom: 4 })
+
       Text(this.emptyText())
-        .fontSize(ThemeFont.rowValue)
-        .fontColor(ThemeColors.textSecondary)
+        .fontSize(16)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(ThemeColors.textPrimary)
         .textAlign(TextAlign.Center)
       if (this.failed && this.canPullLogs) {
         Button(tr('reload'))
           .id('logs-retry-btn')
-          .height(44).fontSize(ThemeFont.rowValue)
+          .height(38)
+          .padding({ left: 20, right: 20 })
+          .borderRadius(ThemeRadius.pill)
+          .fontSize(ThemeFont.body)
+          .fontWeight(FontWeight.Medium)
           .fontColor(ThemeColors.accentText)
           .backgroundColor(isMediumOrLarger(this.widthBp) ? ThemeColors.bgSub : ThemeColors.bgCard)
+          .margin({ top: 4 })
           .onClick((): void => { this.onPullLogs(); })
       }
     }
     .id('logs-empty')
     .width('100%').height('100%')
-    .padding({ left: 16, right: 16, top: this.query.trim().length > 0 ? 24 : 0 })
+    .padding({ left: 22, right: 22, top: this.query.trim().length > 0 ? 28 : 20, bottom: 24 })
     .justifyContent(this.query.trim().length > 0 ? FlexAlign.Start : FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
   }
 
   @Builder
