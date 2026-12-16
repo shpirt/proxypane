@@ -1,7 +1,7 @@
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { tr, CoreDescriptor, LogLevel, LogRow, UiLogState, visibleLogRows } from '@proxypane/contract';
 import { copyLogRows, HistoryView, LogSession } from '../control/LogSession';
-import { isMediumOrLarger, standardContentMaxWidth, ThemeMotion, ThemeSpacing } from '../theme/ThemeTokens';
+import { isMediumOrLarger, standardContentMaxWidth, ThemeSpacing } from '../theme/ThemeTokens';
 import { LogsPage } from './LogsPage';
 import { ProcessLogPanel } from './ProcessLogPanel';
 import { ToolbarAction } from './ToolbarAction';
@@ -152,7 +152,9 @@ export struct LogDestination {
       .gesture(LongPressGesture({ repeat: false }).onAction((): void => { this.notify(tr('process_logs')); }))
       .onClick((): void => {
         if (isMediumOrLarger(this.widthBp)) {
-          this.processOpen = !this.processOpen;
+          this.getUIContext().animateTo({ duration: 280, curve: Curve.FastOutSlowIn }, (): void => {
+            this.processOpen = !this.processOpen;
+          });
         } else {
           this.onOpenHistory();
         }
@@ -166,7 +168,7 @@ export struct LogDestination {
       .width(44).height(44).justifyContent(FlexAlign.Center)
       .accessibilityText(this.logSearchOpen ? tr('close_search') : tr('search_logs'))
       .onClick((): void => {
-        this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
+        this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, (): void => {
           this.logSearchOpen = !this.logSearchOpen;
           if (!this.logSearchOpen) {
             this.logSearch = '';
@@ -213,7 +215,6 @@ export struct LogDestination {
             onSearch: (value: string): void => { this.logSearch = value; },
             onFilter: (level: LogLevel | 'all'): void => { this.logFilter = level; },
             onPullLogs: (): void => { this.session?.reader.refresh(); },
-            actions: () => { this.buildLogActions(); },
             processPanel: () => { this.buildProcessPanel(); }
           })
         }
@@ -221,7 +222,6 @@ export struct LogDestination {
         .layoutWeight(1)
       }
       .width('100%').height('100%')
-      .padding(isMediumOrLarger(this.widthBp) ? { left: 16, right: 16 } : 0)
     } else {
       Column() {
         Column() {

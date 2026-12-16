@@ -10,7 +10,7 @@ export struct UtilityHeader {
   @BuilderParam actions: () => void;
 
   private fullWidth(): boolean {
-    return this.page !== 'logs' && this.page !== 'process_logs';
+    return this.page !== 'process_logs';
   }
 
   private backButtonId(): string {
@@ -24,9 +24,7 @@ export struct UtilityHeader {
   }
 
   private horizontalInset(): number {
-    if (this.fullWidth()) return pageSidePadding(this.widthBp);
-    const inset = this.page === 'process_logs' || (this.page === 'logs' && !isMediumOrLarger(this.widthBp));
-    return inset ? ThemeSpacing.pageHorizontal : 0;
+    return this.fullWidth() ? pageSidePadding(this.widthBp) : ThemeSpacing.pageHorizontal;
   }
 
   build() {
@@ -46,8 +44,7 @@ export struct UtilityHeader {
         .maxLines(1)
         .minFontSize(15)
         .layoutWeight(1)
-      if (this.page === 'connections' || this.page === 'process_logs' ||
-        (this.page === 'logs' && !isMediumOrLarger(this.widthBp))) {
+      if (this.page === 'connections' || this.page === 'process_logs' || this.page === 'logs') {
         this.actions()
       }
     }

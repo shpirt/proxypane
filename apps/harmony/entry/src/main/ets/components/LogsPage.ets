@@ -3,7 +3,7 @@ import { SegmentedControl, SegmentOption } from './SegmentedControl';
 import { tr, formatClockTime, formatLogLevel, formatLogMessage, LogEntry, LogLevel, LogRow } from '@proxypane/contract';
 import { LogListSource } from '../control/LogListSource';
 import {
-  isMediumOrLarger, panelBackground, panelRadius, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion,
+  isMediumOrLarger, pageCardGap, pageSidePadding, panelBackground, panelRadius, ThemeColors, ThemeFont,
   ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
 
@@ -34,7 +34,8 @@ export struct LogsPage {
   @State private filterPage: number = 0;
   @State private compactFilters: boolean = true;
   @Prop query: string = '';
-  @Prop searching: boolean = false;
+  // Request the tail in the same layout pass as the search field, before the viewport shrinks.
+  @Prop @Watch('alignTail') searching: boolean = false;
   @Prop split: boolean = false;
   @Prop autoPullLogs: boolean = false;
   @Prop canPullLogs: boolean = false;
@@ -51,7 +52,6 @@ export struct LogsPage {
   onPullLogs: () => void = (): void => {};
   onFilter: (level: FilterLevel) => void = (): void => {};
   onSearch: (query: string) => void = (): void => {};
-  @BuilderParam actions: () => void;
   @BuilderParam processPanel: () => void;
 
   aboutToAppear(): void {
@@ -93,6 +93,12 @@ export struct LogsPage {
   @Builder
   private emptyStream() {
     Column({ space: 12 }) {
+      if (isMediumOrLarger(this.widthBp) && !this.searching) {
+        SymbolGlyph($r('sys.symbol.doc_text'))
+          .fontSize(32)
+          .fontColor([ThemeColors.textMuted])
+          .accessibilityLevel('no')
+      }
       Text(this.emptyText())
         .fontSize(ThemeFont.rowValue)
         .fontColor(ThemeColors.textSecondary)
@@ -167,12 +173,12 @@ export struct LogsPage {
 
   @Builder
   private filters() {
-    Row({ space: 12 }) {
+    if (this.showLevels()) {
       Row() {
         this.levelTrack()
       }
       .id('logs-levels')
-      .layoutWeight(1)
+      .width('100%')
       .onAreaChange((_old: Area, area: Area): void => {
         const compact = Number(area.width) < TRACK_WIDTH;
         if (this.compactFilters !== compact) {
@@ -180,11 +186,7 @@ export struct LogsPage {
           this.revealFilter();
         }
       })
-      if (isMediumOrLarger(this.widthBp)) {
-        this.actions()
-      }
     }
-    .width('100%')
     if (this.searching) {
       Search({ value: this.query, placeholder: tr('search_domains_rules_or_errors') })
         .id('logs-search-input')
@@ -194,9 +196,9 @@ export struct LogsPage {
         .searchIcon({ size: 17, color: ThemeColors.textMuted })
         .placeholderColor(ThemeColors.textMuted)
         .fontColor(ThemeColors.textPrimary)
-        .backgroundColor(ThemeColors.bgCard)
+        .backgroundColor(isMediumOrLarger(this.widthBp) ? ThemeColors.bgCanvas : ThemeColors.bgCard)
         .onChange((value: string): void => { this.onSearch(value); })
-        .transition(ThemeMotion.slideFade(-8))
+        .transition(TransitionEffect.OPACITY)
     }
   }
 
@@ -229,7 +231,7 @@ export struct LogsPage {
 
   @Builder
   private line(entry: LogEntry) {
-    Row({ space: 8 }) {
+    Row({ space: isMediumOrLarger(this.widthBp) ? 12 : 8 }) {
       Text(formatClockTime(entry.tsMs, true))
         .fontSize(ThemeFont.caption)
         .fontFeature('tnum')
@@ -238,10 +240,11 @@ export struct LogsPage {
         .fontSize(ThemeFont.caption)
         .fontWeight(FontWeight.Medium)
         .fontColor(levelColor(entry.level))
+        .constraintSize({ minWidth: isMediumOrLarger(this.widthBp) ? '38fp' : 0 })
       Text(formatLogMessage(entry))
         .fontSize(ThemeFont.body)
         .fontColor(ThemeColors.textPrimary)
-        .wordBreak(WordBreak.BREAK_ALL)
+        .wordBreak(WordBreak.BREAK_WORD)
         .layoutWeight(1)
     }
     .alignItems(VerticalAlign.Top)
@@ -332,51 +335,59 @@ export struct LogsPage {
     }
     .width('100%')
     .layoutWeight(1)
-    .padding(isMediumOrLarger(this.widthBp) ? { left: 12, right: 12 } : 0)
+    .padding(isMediumOrLarger(this.widthBp) ? { left: 16, right: 16 } : 0)
+  }
+
+  private showLevels(): boolean {
+    return !isMediumOrLarger(this.widthBp) || this.hasEntries || this.canPullLogs || this.filter !== 'all';
   }
 
   build() {
-    Column() {
-      Column({ space: isMediumOrLarger(this.widthBp) ? 12 : 4 }) {
-        if (isMediumOrLarger(this.widthBp)) {
+    Column({ space: 4 }) {
+      if (!isMediumOrLarger(this.widthBp)) {
+        Column({ space: 10 }) {
           this.filters()
-        } else {
-          Column({ space: 10 }) {
-            this.filters()
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16 })
-        }
-        Row({ space: this.widthBp >= WidthBreakpoint.WIDTH_LG ? 16 : 12 }) {
-          Column() {
-            this.kernelHeader()
-            this.streamContent()
-          }
-          .layoutWeight(this.split && isMediumOrLarger(this.widthBp) ? 61 : 1)
-          .height('100%')
-          .borderRadius(panelRadius(this.widthBp))
-          .backgroundColor(panelBackground(this.widthBp))
-          .clip(true)
-
-          if (this.split && isMediumOrLarger(this.widthBp)) {
-            Column() {
-              this.processPanel()
-            }
-            .layoutWeight(this.widthBp >= WidthBreakpoint.WIDTH_LG ? 39 : 54)
-            .height('100%')
-            .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: 12 }))
-              .animation({ duration: 180, curve: Curve.EaseOut }))
-          }
         }
         .width('100%')
-        .layoutWeight(1)
-        .alignItems(VerticalAlign.Top)
+        .padding({ left: 16, right: 16 })
+      }
+      Row({ space: pageCardGap(this.widthBp) }) {
+        Column() {
+          this.kernelHeader()
+          if (isMediumOrLarger(this.widthBp) && (this.showLevels() || this.searching)) {
+            Column({ space: 10 }) {
+              this.filters()
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 12, bottom: 8 })
+          }
+          this.streamContent()
+        }
+        .layoutWeight(this.split && isMediumOrLarger(this.widthBp) ? 61 : 1)
+        .height('100%')
+        .borderRadius(panelRadius(this.widthBp))
+        .backgroundColor(panelBackground(this.widthBp))
+        .clip(true)
+
+        if (this.split && isMediumOrLarger(this.widthBp)) {
+          Column() {
+            this.processPanel()
+          }
+          .layoutWeight(this.widthBp >= WidthBreakpoint.WIDTH_LG ? 39 : 54)
+          .height('100%')
+          // Travel the panel's width so its leading edge tracks the resizing kernel panel.
+          .transition(TransitionEffect.translate({ x: '100%' }).combine(TransitionEffect.OPACITY))
+        }
       }
       .width('100%')
-      .height('100%')
-      .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+      .layoutWeight(1)
+      .alignItems(VerticalAlign.Top)
+      .clip(isMediumOrLarger(this.widthBp))
     }
-    .width('100%').height('100%')
-    .padding({ bottom: isMediumOrLarger(this.widthBp) ? 16 : 0 })
+    .width('100%')
+    .height('100%')
+    .padding(isMediumOrLarger(this.widthBp) ? {
+      left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp), bottom: 16
+    } : 0)
   }
 }
