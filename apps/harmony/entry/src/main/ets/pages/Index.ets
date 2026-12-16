@@ -103,7 +103,7 @@ struct Index {
     if (!this.runtime.sessionCtrl) return;
     this.session.update(s, this.runtime.sessionCtrl);
     this.traffic.update(s);
-    this.session.canStart = this.runtime.sessionCtrl.canStartUi(this.catalog.hasSelectedProfile, this.runtime.coreDescriptor.linked);
+    this.session.canStart = this.runtime.sessionCtrl.showStartEnabled(this.catalog.hasSelectedProfile, this.runtime.coreDescriptor.linked);
     if (!this.runtime.appProxyEditor?.isEditing() && (s.appProxyMode !== this.appProxy.mode ||
       s.appProxyBundles.length !== this.appProxy.bundles.length ||
       s.appProxyBundles.some((pkg: string, i: number): boolean => pkg !== this.appProxy.bundles[i]))) {
@@ -116,7 +116,7 @@ struct Index {
 
   private syncProfileState(s: UiProfileState): void {
     this.catalog.update(s);
-    this.session.canStart = this.runtime.sessionCtrl?.canStartUi(s.hasSelectedProfile, this.runtime.coreDescriptor.linked) ?? false;
+    this.session.canStart = this.runtime.sessionCtrl?.showStartEnabled(s.hasSelectedProfile, this.runtime.coreDescriptor.linked) ?? false;
   }
 
   @State private language: string = '';

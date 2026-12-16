@@ -31,6 +31,7 @@ export class SessionPresentation {
   connectBusy: boolean = false;
   stopBusy: boolean = false;
   switchingPolicy: boolean = false;
+  policyRestarting: boolean = false;
   runningProfileId: string = '';
   routingMode: RoutingMode = 'rule';
   dnsStrategy: DnsStrategy = 'profile';
@@ -58,6 +59,10 @@ export class SessionPresentation {
     return this.activeRouting?.directSupported ?? true;
   }
 
+  showBusy(): boolean {
+    return this.connectBusy || this.stopBusy || this.policyRestarting;
+  }
+
   busy(): boolean {
     return this.connectBusy || this.stopBusy || this.switchingPolicy;
   }
@@ -68,6 +73,7 @@ export class SessionPresentation {
     this.connectBusy = state.connectBusy;
     this.stopBusy = state.stopBusy;
     this.switchingPolicy = state.switchingPolicy;
+    this.policyRestarting = state.policyRestarting;
     this.runningProfileId = state.runningProfileId;
     this.routingMode = state.routingMode;
     this.dnsStrategy = state.dnsStrategy;
@@ -79,6 +85,6 @@ export class SessionPresentation {
     this.activeRouting = coordinator.activeProfileRouting();
     this.active = coordinator.isVpnSessionActive();
     this.canCancel = coordinator.canCancelUi();
-    this.canStop = coordinator.canStopUi();
+    this.canStop = coordinator.showStopEnabled();
   }
 }

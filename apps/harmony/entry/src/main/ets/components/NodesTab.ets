@@ -854,7 +854,8 @@ export struct NodesTab {
                 searchQuery: this.searchQuery,
                 probing: this.model.snapshot.probingGroupId === this.groups()[gIdx].id,
                 isConnected: this.isConnected,
-                nodesBusy: this.model.snapshot.nodesBusy || (this.model.snapshot.probingGroupId.length > 0 &&
+                // The controller serializes node commands. Keep sibling tiles stable during selection.
+                nodesBusy: (this.model.snapshot.probingGroupId.length > 0 &&
                   this.model.snapshot.probingGroupId !== this.groups()[gIdx].id),
                 probeEnabled: isControlEnabled(this.core, 'probe'),
                 nodeSelectionEnabled: isControlEnabled(this.core, 'nodeSelection'),

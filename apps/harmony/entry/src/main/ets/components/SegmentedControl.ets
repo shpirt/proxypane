@@ -40,7 +40,7 @@ export struct SegmentedControl {
               .animation(ThemeMotion.colorFast())
           }
           .id(option.id)
-          .enabled(!option.disabled)
+          .enabled(!this.options[index].disabled)
           .accessibilityText(option.label)
           .accessibilitySelected(this.selected === index)
           .backgroundColor(Color.Transparent)
@@ -52,7 +52,7 @@ export struct SegmentedControl {
               this.onSelect(index);
             }
           })
-        }, (option: SegmentOption): string => option.id + ':' + option.label + ':' + String(option.disabled))
+        }, (option: SegmentOption): string => option.id + ':' + option.label)
       }
       .width('100%')
     }

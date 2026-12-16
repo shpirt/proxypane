@@ -142,6 +142,7 @@ export interface UiSessionState {
   stopBusy: boolean;
   launchingService: boolean;
   switchingPolicy: boolean;
+  policyRestarting: boolean;
   runningProfileId: string;
   runningProfileRef: string;
   runningProfileRouting: ProfileRoutingCapabilities | undefined;
@@ -359,6 +360,7 @@ export class UiSessionCoordinator {
       stopBusy: this.stopBusy,
       launchingService: this.launchingService,
       switchingPolicy: this.switchingPolicy || this.policyOpInFlight,
+      policyRestarting: this.switchingPolicy,
       runningProfileId: this.runningProfileId,
       runningProfileRef: this.runningProfileRef,
       runningProfileRouting: this.runningProfileRouting,
@@ -498,8 +500,13 @@ export class UiSessionCoordinator {
   }
 
   canStartUi(hasSelectedProfile: boolean, coreLinked: boolean): boolean {
+    return !this.policyOpInFlight && this.showStartEnabled(hasSelectedProfile, coreLinked);
+  }
+
+  // A short policy write blocks commands without changing the visible VPN state.
+  showStartEnabled(hasSelectedProfile: boolean, coreLinked: boolean): boolean {
     return !this.connectBusy && !this.stopBusy && !this.switchingPolicy &&
-      !this.policyOpInFlight && !this.profileReloadInFlight && !this.isProfileBusy() &&
+      !this.profileReloadInFlight && !this.isProfileBusy() &&
       canStartConnection(this.effectiveStatus(), this.snapshotView, hasSelectedProfile, coreLinked);
   }
 
@@ -509,7 +516,11 @@ export class UiSessionCoordinator {
   }
 
   canStopUi(): boolean {
-    return !this.stopBusy && !this.switchingPolicy && !this.policyOpInFlight &&
+    return !this.policyOpInFlight && this.showStopEnabled();
+  }
+
+  showStopEnabled(): boolean {
+    return !this.stopBusy && !this.switchingPolicy &&
       canStopConnection(this.effectiveStatus(), this.snapshotView);
   }
 

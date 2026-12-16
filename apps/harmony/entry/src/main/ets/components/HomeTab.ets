@@ -169,9 +169,7 @@ export struct HomeTab {
   }
 
   private isTransitionBusy(): boolean {
-    return this.session.connectBusy ||
-      this.session.stopBusy ||
-      this.session.switchingPolicy ||
+    return this.session.showBusy() ||
       this.session.displayStatus === 'connecting' ||
       this.session.displayStatus === 'syncing' ||
       this.session.snapshotView?.session.state === 'Starting' ||
@@ -352,6 +350,7 @@ export struct HomeTab {
   }
 
   private handlePowerButtonClick(): void {
+    if (this.session.switchingPolicy) return;
     if (this.isSessionConnected() || this.session.canCancel || (this.session.canStop && !this.session.canStart)) {
       this.controller?.runDisconnect();
       return;
@@ -507,7 +506,7 @@ export struct HomeTab {
           Button(tr('reconnect_now'))
             .id('home-reconnect-btn')
             .enabled(!this.isTransitionBusy())
-            .onClick((): void => { this.controller?.runReconnect(); })
+            .onClick((): void => { if (!this.session.switchingPolicy) this.controller?.runReconnect(); })
             .fontSize(ThemeFont.caption)
             .height(ThemeSpacing.touchMinHeight)
             .fontColor(ThemeColors.accentText)
@@ -700,7 +699,9 @@ export struct HomeTab {
               { id: 'mode-global-btn', label: tr('global'), disabled: this.isTransitionBusy() || !this.session.globalSupported() },
               { id: 'mode-direct-btn', label: tr('direct'), disabled: this.isTransitionBusy() || !this.session.directSupported() }
             ],
-            onSelect: (index: number): void => { this.onSetRoutingMode(ROUTING_MODES[index]); }
+            onSelect: (index: number): void => {
+              if (!this.session.switchingPolicy) this.onSetRoutingMode(ROUTING_MODES[index]);
+            }
           })
         }
         .width('100%')
@@ -733,7 +734,7 @@ export struct HomeTab {
             label: tr('routing'),
             value: tr('group_count', [String(this.policyGroupsCount)]),
             disabled: this.isTransitionBusy(),
-            onTap: (): void => { this.onOpenNodes(); }
+            onTap: (): void => { if (!this.session.switchingPolicy) this.onOpenNodes(); }
           })
         } else if (this.session.routingMode === 'global') {
           if (this.session.globalSupported() && (this.session.activeRouting?.globalCandidates.length ?? 0) > 0) {
@@ -769,7 +770,7 @@ export struct HomeTab {
             .enabled(!this.isTransitionBusy())
             .hoverEffect(HoverEffect.Highlight)
             .onClick((): void => {
-              this.onOpenGlobalExit();
+              if (!this.session.switchingPolicy) this.onOpenGlobalExit();
             })
           } else {
             Row({ space: 6 }) {
@@ -824,7 +825,7 @@ export struct HomeTab {
       profile: this.displayProfile()!,
       widthBp: this.widthBp,
       disabled: this.isTransitionBusy(),
-      onOpen: this.onOpenSwitchProfile
+      onOpen: (): void => { if (!this.session.switchingPolicy) this.onOpenSwitchProfile(); }
     })
   }
 
@@ -833,7 +834,7 @@ export struct HomeTab {
   }
 
   private appProxyBusy(): boolean {
-    return this.appProxy.applying || this.session.busy();
+    return this.appProxy.applying || this.session.showBusy();
   }
 
   private appProxyBentoModeLabel(): string {
@@ -849,7 +850,7 @@ export struct HomeTab {
   }
 
   @Builder
-  private buildBentoHeader(icon: Resource, title: string, loading: boolean) {
+  private buildBentoHeader(icon: Resource, title: string, appRouting: boolean) {
     Row({ space: isMediumOrLarger(this.widthBp) ? 7 : 4 }) {
       Row() {
         SymbolGlyph(icon)
@@ -871,7 +872,7 @@ export struct HomeTab {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
 
-      if (loading) {
+      if (appRouting && this.appProxy.reconnecting) {
         LoadingProgress()
           .width(14)
           .height(14)
@@ -922,7 +923,7 @@ export struct HomeTab {
   @Builder
   private buildAppProxyBentoCard() {
     Column({ space: isMediumOrLarger(this.widthBp) ? 12 : 10 }) {
-      this.buildBentoHeader($r('sys.symbol.square_grid_2x2'), tr('app_routing'), this.appProxy.reconnecting)
+      this.buildBentoHeader($r('sys.symbol.square_grid_2x2'), tr('app_routing'), true)
 
       Column({ space: isMediumOrLarger(this.widthBp) ? 8 : 6 }) {
         HomeBentoFact({
@@ -950,7 +951,7 @@ export struct HomeTab {
     .hoverEffect(this.appProxyBusy() ? HoverEffect.None : HoverEffect.Highlight)
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
     .onClick((): void => {
-      if (!this.appProxyBusy()) {
+      if (!this.appProxyBusy() && !this.session.switchingPolicy) {
         this.onOpenAppProxy();
       }
     })

@@ -761,6 +761,30 @@ async function main() {
     assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
   }
 
+  // Hot switches and offline edits lock commands, but must not dim unrelated controls.
+  for (const connected of [false, true]) {
+    let release;
+    const h = setupHarness({ validate: () => new Promise(resolve => { release = resolve; }) });
+    const s = h.session;
+    s.setSelectedProfile('prof-a', makeRouting('Proxy', false));
+    if (connected) await s.connectVpn();
+    const pending = s.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
+    assert.equal(s.snapshot().switchingPolicy, true);
+    assert.equal(s.snapshot().policyRestarting, false);
+    assert.equal(s.canStartUi(true, true), false);
+    assert.equal(s.canStopUi(), false);
+    assert.equal(s.showStartEnabled(true, true), !connected);
+    assert.equal(s.showStopEnabled(), connected);
+    await s.applyPolicyChange({ routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: '' });
+    release('');
+    await pending;
+    assert.equal(s.snapshot().routingMode, 'global');
+    assert.equal(s.snapshot().switchingPolicy, false);
+    assert.equal(s.canStartUi(true, true), !connected);
+    assert.equal(s.canStopUi(), connected);
+    h.session.dispose();
+  }
+
   // Only the app-owned selector needs its static default reasserted on mode entry.
   for (const tag of ['Proxy', '__pp_global__', '']) {
     const h = setupHarness();
@@ -1286,7 +1310,12 @@ async function main() {
 
   // 11. Per-app proxy policy change while connected skips hot-switch & reload, and triggers controlled restart
   {
-    const h = setupHarness();
+    let restarting;
+    const h = setupHarness({
+      delay: async () => {
+        restarting = h.session.snapshot().policyRestarting;
+      }
+    });
     h.session.setSelectedProfile('prof-a', makeRouting());
     await h.session.connectVpn();
     const stopsBefore = h.calls.filter((c) => c[0] === 'stop').length;
@@ -1299,6 +1328,8 @@ async function main() {
       appProxyMode: 'except',
       appProxyBundles: ['com.tencent.wechat']
     });
+    assert.equal(restarting, true);
+    assert.equal(h.session.snapshot().policyRestarting, false);
     assert.equal(h.calls.filter((c) => c[0] === 'stop').length, stopsBefore + 1);
     assert.equal(h.calls.filter((c) => c[0] === 'reload').length, reloadsBefore);
     assert.equal(h.session.snapshot().appProxyMode, 'except');

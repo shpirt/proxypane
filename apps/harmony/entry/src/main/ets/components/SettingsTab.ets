@@ -274,10 +274,10 @@ export struct SettingsTab {
         rowId: 'settings-app-proxy-row',
         label: tr('app_routing'),
         value: this.appProxyRowSummary(),
-        disabled: this.appProxy.applying || this.session.busy(),
+        disabled: this.appProxy.applying || this.session.showBusy(),
         loading: this.appProxy.reconnecting,
         onTap: (): void => {
-          this.onOpenAppProxy();
+          if (!this.session.busy()) this.onOpenAppProxy();
         }
       })
       if (isControlEnabled(this.core, 'probe')) {
