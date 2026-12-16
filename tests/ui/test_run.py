@@ -33,6 +33,12 @@ class ReportTest(unittest.TestCase):
         output = PASS.replace('SUM: 1', 'SUM: 0').replace('run: 1', 'run: 0').replace('Pass: 1', 'Pass: 0')
         self.assertEqual(classify(output, 'Absent'), 'undiscovered')
 
+    def test_only_target_failure_counts_as_reproduction(self):
+        output = PASS.replace('Home', 'N01').replace('Error: 0, Pass: 1', 'Error: 1, Pass: 0')
+        output = output.replace('STATUS_CODE: 0', 'STATUS_CODE: -1')
+        self.assertEqual(classify(output + 'Error in N01, No tile\n', 'N01'), 'unexpected failure')
+        self.assertEqual(classify(output + 'Error in N01, N01_STALE header=Beryl selected=Atlas\n', 'N01'), 'stale')
+
     @patch('run.subprocess.run')
     def test_changed_pair_stops_before_device_access(self, command):
         with tempfile.TemporaryDirectory() as folder:

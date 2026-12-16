@@ -1,0 +1,44 @@
+import { abilityDelegatorRegistry } from '@kit.TestKit';
+import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
+import { createProfileManager } from '../../../main/ets/control/HarmonyProfileAccess';
+
+export const members = ['Atlas', 'Beryl', 'Cedar', 'Dune', 'Ember', 'Fern', 'Glade', 'Harbor-long-name-0123456789'];
+
+export function profileBody(reverse: boolean): string {
+  const names = members.slice();
+  if (reverse) names.reverse();
+  const tags = JSON.stringify(names);
+  const groups = [
+    `{"type":"selector","tag":"Manual","outbounds":${tags},"default":"Atlas"}`,
+    `{"type":"urltest","tag":"Auto","outbounds":${tags}}`
+  ];
+  if (reverse) groups.reverse();
+  const nodes = names.map((name: string): string => {
+    const protocol = reverse && name === 'Atlas' ? 'http' : 'socks';
+    return `{"type":"${protocol}","tag":"${name}","server":"192.0.2.1","server_port":1080}`;
+  });
+  const dns = '{"servers":[{"type":"udp","tag":"bootstrap","server":"192.0.2.53"}]}';
+  return `{"dns":${dns},"outbounds":[${groups.concat(nodes).join(',')}],"route":{"final":"Manual"}}`;
+}
+
+export async function withProfile(test: () => Promise<void>): Promise<void> {
+  const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
+  const store = openProfileStore(ctx);
+  if ((await store.list()).length !== 0) throw new Error('Expected an empty isolated store');
+  const manager = createProfileManager(store, ctx.filesDir, () => false, () => '');
+  const a = await manager.importFile('UI-A', profileBody(false), true);
+  try {
+    const b = await manager.importFile('UI-B', profileBody(true), false);
+    try {
+      if (await store.selected() !== a.meta.id) throw new Error('Unexpected active profile');
+      // Recreate the ability so the UI reads persisted data through its normal startup path.
+      await ctx.terminateSelf();
+      await test();
+    } finally {
+      await store.remove(b.meta.id, ['sing-box']);
+    }
+  } finally {
+    await store.remove(a.meta.id, ['sing-box']);
+    if ((await store.list()).length !== 0 || await store.selected() !== '') throw new Error('Cleanup failed');
+  }
+}

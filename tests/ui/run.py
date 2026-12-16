@@ -34,6 +34,8 @@ def classify(output, case):
     if counts == (1, 0, 0, 1, 0) and codes == ['1', '0']:
         return 'passed'
     if counts == (1, 0, 1, 0, 0):
+        if 'Error in N01, N01_STALE header=Beryl selected=Atlas\n' in output:
+            return 'stale'
         if 'Error in Home, Missing missing-control\n' in output:
             return 'missing'
     if counts == (1, 1, 0, 0, 0) and 'Error in Home, expect false, actualValue is true' in output:
@@ -116,7 +118,16 @@ def run(args):
                                     ('Home', 'assertion', 'assert')]:
             if test(case, reason, probe) != reason:
                 return 1
-    return 0
+    actual = test('N01')
+    if actual not in ('passed', 'stale'):
+        return 1
+    for step in range(4 if actual == 'passed' else 2):
+        name = f'pp-grid-{step}.png'
+        hdc('file', 'recv', f'/data/app/el2/100/base/{BUNDLE}/cache/{name}', out / name)
+        if not (out / name).read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
+            raise RuntimeError('Missing screenshot')
+    clean = test('Home')
+    return int(actual != 'passed' or clean != 'passed')
 
 
 if __name__ == '__main__':
