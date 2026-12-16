@@ -337,9 +337,11 @@ export class UiSessionCoordinator {
     this.foregroundSilentMs = ports.foregroundSilentMs ?? 4000;
     this.executor = new SessionOperationExecutor(
       (): SessionBusyFlags => ({
-        connectBusy: this.connectBusy || this.profileReloadInFlight,
+        // A policy write excludes start/reconnect. Stop may preempt it until
+        // the controlled restart owns the session. Late replies check sameSession.
+        connectBusy: this.connectBusy || this.profileReloadInFlight || this.policyOpInFlight,
         stopBusy: this.stopBusy,
-        switchingPolicy: this.switchingPolicy || this.policyOpInFlight
+        switchingPolicy: this.switchingPolicy
       }),
       (busy: boolean): void => {
         this.connectBusy = busy;
@@ -516,10 +518,6 @@ export class UiSessionCoordinator {
   }
 
   canStopUi(): boolean {
-    return !this.policyOpInFlight && this.showStopEnabled();
-  }
-
-  showStopEnabled(): boolean {
     return !this.stopBusy && !this.switchingPolicy &&
       canStopConnection(this.effectiveStatus(), this.snapshotView);
   }

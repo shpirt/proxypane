@@ -145,6 +145,7 @@ export struct HomeTab {
   @Prop globalExitDelay: StructuredLatency | undefined = undefined;
   controller: UiSessionCoordinator | undefined = undefined;
 
+  notify: (message: string) => void = (): void => {};
   onOpenLogs: () => void = (): void => {};
   onOpenNodes: () => void = (): void => {};
   onOpenProfiles: () => void = (): void => {};
@@ -349,13 +350,18 @@ export struct HomeTab {
     return tr('connect_vpn');
   }
 
+  private policyReady(): boolean {
+    if (!this.session.switchingPolicy) return true;
+    this.notify(tr('policy_update_pending'));
+    return false;
+  }
+
   private handlePowerButtonClick(): void {
-    if (this.session.switchingPolicy) return;
     if (this.isSessionConnected() || this.session.canCancel || (this.session.canStop && !this.session.canStart)) {
       this.controller?.runDisconnect();
       return;
     }
-    this.controller?.runConnect();
+    if (this.policyReady()) this.controller?.runConnect();
   }
 
   private heroSubtitle(): string {
@@ -506,7 +512,7 @@ export struct HomeTab {
           Button(tr('reconnect_now'))
             .id('home-reconnect-btn')
             .enabled(!this.isTransitionBusy())
-            .onClick((): void => { if (!this.session.switchingPolicy) this.controller?.runReconnect(); })
+            .onClick((): void => { if (this.policyReady()) this.controller?.runReconnect(); })
             .fontSize(ThemeFont.caption)
             .height(ThemeSpacing.touchMinHeight)
             .fontColor(ThemeColors.accentText)
@@ -700,7 +706,7 @@ export struct HomeTab {
               { id: 'mode-direct-btn', label: tr('direct'), disabled: this.isTransitionBusy() || !this.session.directSupported() }
             ],
             onSelect: (index: number): void => {
-              if (!this.session.switchingPolicy) this.onSetRoutingMode(ROUTING_MODES[index]);
+              if (this.policyReady()) this.onSetRoutingMode(ROUTING_MODES[index]);
             }
           })
         }
@@ -734,7 +740,7 @@ export struct HomeTab {
             label: tr('routing'),
             value: tr('group_count', [String(this.policyGroupsCount)]),
             disabled: this.isTransitionBusy(),
-            onTap: (): void => { if (!this.session.switchingPolicy) this.onOpenNodes(); }
+            onTap: (): void => { if (this.policyReady()) this.onOpenNodes(); }
           })
         } else if (this.session.routingMode === 'global') {
           if (this.session.globalSupported() && (this.session.activeRouting?.globalCandidates.length ?? 0) > 0) {
@@ -770,7 +776,7 @@ export struct HomeTab {
             .enabled(!this.isTransitionBusy())
             .hoverEffect(HoverEffect.Highlight)
             .onClick((): void => {
-              if (!this.session.switchingPolicy) this.onOpenGlobalExit();
+              if (this.policyReady()) this.onOpenGlobalExit();
             })
           } else {
             Row({ space: 6 }) {
@@ -825,7 +831,7 @@ export struct HomeTab {
       profile: this.displayProfile()!,
       widthBp: this.widthBp,
       disabled: this.isTransitionBusy(),
-      onOpen: (): void => { if (!this.session.switchingPolicy) this.onOpenSwitchProfile(); }
+      onOpen: (): void => { if (this.policyReady()) this.onOpenSwitchProfile(); }
     })
   }
 
@@ -951,7 +957,7 @@ export struct HomeTab {
     .hoverEffect(this.appProxyBusy() ? HoverEffect.None : HoverEffect.Highlight)
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
     .onClick((): void => {
-      if (!this.appProxyBusy() && !this.session.switchingPolicy) {
+      if (!this.appProxyBusy()) {
         this.onOpenAppProxy();
       }
     })

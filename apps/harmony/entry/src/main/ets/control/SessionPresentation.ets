@@ -85,6 +85,6 @@ export class SessionPresentation {
     this.activeRouting = coordinator.activeProfileRouting();
     this.active = coordinator.isVpnSessionActive();
     this.canCancel = coordinator.canCancelUi();
-    this.canStop = coordinator.showStopEnabled();
+    this.canStop = coordinator.canStopUi();
   }
 }

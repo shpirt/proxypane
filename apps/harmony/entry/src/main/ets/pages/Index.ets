@@ -251,7 +251,11 @@ struct Index {
 
   private openSubPage(name: string): void {
     if (name === 'app_proxy') {
-      if (this.session.busy() || !this.runtime.appProxyEditor?.begin()) return;
+      if (this.session.busy()) {
+        this.showToast(tr('policy_update_pending'));
+        return;
+      }
+      if (!this.runtime.appProxyEditor?.begin()) return;
     }
     this.navPathStack.pushPath({ name: name });
   }
@@ -431,6 +435,7 @@ struct Index {
         HdsTabs({ controller: this.tabsController, index: this.currentTab }) {
           TabContent() {
             HomeTab({
+              notify: (message: string): void => { this.showToast(message); },
               widthBp: this.currentWidthBp(),
               fontScale: this.fontScale,
               session: this.session,

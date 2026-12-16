@@ -772,9 +772,8 @@ async function main() {
     assert.equal(s.snapshot().switchingPolicy, true);
     assert.equal(s.snapshot().policyRestarting, false);
     assert.equal(s.canStartUi(true, true), false);
-    assert.equal(s.canStopUi(), false);
+    assert.equal(s.canStopUi(), connected);
     assert.equal(s.showStartEnabled(true, true), !connected);
-    assert.equal(s.showStopEnabled(), connected);
     await s.applyPolicyChange({ routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: '' });
     release('');
     await pending;
@@ -782,6 +781,30 @@ async function main() {
     assert.equal(s.snapshot().switchingPolicy, false);
     assert.equal(s.canStartUi(true, true), !connected);
     assert.equal(s.canStopUi(), connected);
+    h.session.dispose();
+  }
+
+  // Stop wins even when validation or an IPC reply is outstanding.
+  for (const stage of ['validation', 'setMode']) {
+    let release;
+    const hold = () => new Promise(resolve => { release = resolve; });
+    const h = setupHarness(stage === 'validation' ? { validate: hold } : {});
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    if (stage === 'setMode') h.client.setMode = hold;
+    const pending = h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(release);
+    h.session.runDisconnect();
+    h.session.runDisconnect();
+    assert.equal(h.calls.filter(c => c[0] === 'stop').length, 1);
+    release('');
+    await pending;
+    assert.equal(h.session.snapshot().routingMode, 'rule');
+    assert.equal(h.session.snapshot().switchingPolicy, false);
+    assert.equal(h.session.isSessionConnected(), false);
+    assert.equal(h.persistedPolicies.length, 0);
+    assert.equal(h.calls.filter(c => c[0] === 'start').length, 1);
     h.session.dispose();
   }
 

@@ -277,7 +277,7 @@ export struct SettingsTab {
         disabled: this.appProxy.applying || this.session.showBusy(),
         loading: this.appProxy.reconnecting,
         onTap: (): void => {
-          if (!this.session.busy()) this.onOpenAppProxy();
+          this.onOpenAppProxy();
         }
       })
       if (isControlEnabled(this.core, 'probe')) {
