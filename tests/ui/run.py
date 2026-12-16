@@ -34,6 +34,8 @@ def classify(output, case):
     if counts == (1, 0, 0, 1, 0) and codes == ['1', '0']:
         return 'passed'
     if counts == (1, 0, 1, 0, 0):
+        if 'Error in N02, N02_STALE sorted=Beryl selected=Atlas\n' in output:
+            return 'wrong sorted selection'
         if 'Error in N01, N01_STALE header=Beryl selected=Atlas\n' in output:
             return 'stale'
         if 'Error in Home, Missing missing-control\n' in output:
@@ -47,6 +49,16 @@ def classify(output, case):
     return 'unexpected failure'
 
 
+def cases_for(fixture):
+    if fixture == 'none':
+        return ('N01',)
+    if fixture == 'latency':
+        return ('N01', 'N02', 'P01', 'H01', 'H02', 'N03')
+    if fixture == 'stale':
+        return ('N02',)
+    raise ValueError('Unknown test fixture')
+
+
 def run(args):
     manifest = json.loads((args.pair / 'manifest.json').read_text())
     paths = [args.pair / name for name in PACKAGES]
@@ -54,6 +66,10 @@ def run(args):
         raise ValueError('Mismatched artifacts')
     for path, module in zip(paths, ('entry', 'entry_test')):
         verify_hap(path, module)
+    fixture = manifest.get('fixture', 'none')
+    cases = cases_for(fixture)
+    if args.rounds < 1 or args.rounds > 5:
+        raise ValueError('Expected 1 to 5 rounds')
     if not re.fullmatch(r'127\.0\.0\.1:\d+', args.target):
         raise ValueError('Only a local emulator may be selected')
 
@@ -96,38 +112,52 @@ def run(args):
 
     def test(case, expected='passed', probe=''):
         cmd = ['shell', 'aa', 'test', '-b', BUNDLE, '-m', 'entry_test', '-s', 'unittest',
-               'OpenHarmonyTestRunner', '-s', 'class', 'ProxyPane#' + case, '-s', 'timeout', '30000', '-w', '45000']
+               'OpenHarmonyTestRunner', '-s', 'class', 'ProxyPane#' + case, '-s', 'timeout', '60000', '-w', '75000']
         if probe:
             cmd.extend(['-s', 'probe', probe])
         start = time.monotonic()
+        actual = 'test execution or session release failed'
         try:
-            actual = classify(hdc(*cmd), case)
+            try:
+                outcome = classify(hdc(*cmd), case)
+            finally:
+                release()
+            if fixture == 'stale' and case == 'N02' and outcome == 'passed':
+                outcome = 'injected stale selection escaped detection'
+            if case == 'N01' and outcome in ('passed', 'stale'):
+                actual = 'screenshot collection failed'
+                for step in range(4 if outcome == 'passed' else 2):
+                    name = f'pp-grid-{step}.png'
+                    dest = out / f'{iteration}-{name}'
+                    hdc('file', 'recv', f'/data/app/el2/100/base/{BUNDLE}/cache/{name}', dest)
+                    if not dest.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
+                        raise RuntimeError('Missing screenshot')
+            actual = outcome
         finally:
-            release()
-        result = 'PASS' if actual == expected else 'FAIL'
-        results.append(dict(case=case, probe=probe, actual=actual, expected=expected, result=result,
-                            seconds=round(time.monotonic() - start, 2)))
-        (out / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
-        print(result, case, probe or 'normal', actual, flush=True)
+            result = 'PASS' if actual == expected else 'FAIL'
+            results.append(dict(round=iteration, case=case, probe=probe, actual=actual, expected=expected, result=result,
+                                seconds=round(time.monotonic() - start, 2)))
+            (out / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
+            print(kind, iteration, result, case, probe or 'normal', actual, flush=True)
         return actual
 
-    if test('Home') != 'passed':
-        return 1
-    if args.controls:
-        for case, reason, probe in [('Home', 'missing', 'missing'), ('Absent', 'undiscovered', ''),
-                                    ('Home', 'assertion', 'assert')]:
-            if test(case, reason, probe) != reason:
+    for iteration in range(1, args.rounds + 1):
+        if test('Home') != 'passed':
+            return 1
+        if args.controls and iteration == 1:
+            for case, reason, probe in [('Home', 'missing', 'missing'), ('Absent', 'undiscovered', ''),
+                                        ('Home', 'assertion', 'assert')]:
+                if test(case, reason, probe) != reason:
+                    return 1
+        for case in cases:
+            actual = test(case)
+            if actual != 'passed':
+                if actual in ('stale', 'wrong sorted selection'):
+                    test('Home')
                 return 1
-    actual = test('N01')
-    if actual not in ('passed', 'stale'):
-        return 1
-    for step in range(4 if actual == 'passed' else 2):
-        name = f'pp-grid-{step}.png'
-        hdc('file', 'recv', f'/data/app/el2/100/base/{BUNDLE}/cache/{name}', out / name)
-        if not (out / name).read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
-            raise RuntimeError('Missing screenshot')
-    clean = test('Home')
-    return int(actual != 'passed' or clean != 'passed')
+        if test('Home') != 'passed':
+            return 1
+    return 0
 
 
 if __name__ == '__main__':
@@ -135,6 +165,7 @@ if __name__ == '__main__':
     parser.add_argument('pair', type=Path)
     parser.add_argument('--target', required=True)
     parser.add_argument('--hdc', default=HDC)
+    parser.add_argument('--rounds', type=int, default=1)
     parser.add_argument('--controls', action='store_true', help='Also verify all three negative controls')
     try:
         sys.exit(run(parser.parse_args()))

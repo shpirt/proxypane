@@ -1,3 +1,6 @@
+import { SubscriptionQuota } from '@proxypane/profile-store';
+import { defaultSessionPreferences, serializeSessionPreferences } from '@proxypane/contract';
+import { HarmonyPreferencesStorage } from '../../../main/ets/control/HarmonyPreferencesStorage';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { createProfileManager } from '../../../main/ets/control/HarmonyProfileAccess';
@@ -18,27 +21,41 @@ export function profileBody(reverse: boolean): string {
     return `{"type":"${protocol}","tag":"${name}","server":"192.0.2.1","server_port":1080}`;
   });
   const dns = '{"servers":[{"type":"udp","tag":"bootstrap","server":"192.0.2.53"}]}';
-  return `{"dns":${dns},"outbounds":[${groups.concat(nodes).join(',')}],"route":{"final":"Manual"}}`;
+  const rules = reverse ? '[{"action":"route","clash_mode":"Global","outbound":"Auto"}]' : '[]';
+  return `{"dns":${dns},"outbounds":[${groups.concat(nodes).join(',')}],"route":{"rules":${rules},"final":"Manual"}}`;
 }
 
 export async function withProfile(test: () => Promise<void>): Promise<void> {
   const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
   const store = openProfileStore(ctx);
   if ((await store.list()).length !== 0) throw new Error('Expected an empty isolated store');
+  const storage = new HarmonyPreferencesStorage(ctx);
+  const defaults = serializeSessionPreferences(defaultSessionPreferences());
+  const previous = storage.readSync() ?? defaults;
   const manager = createProfileManager(store, ctx.filesDir, () => false, () => '');
   const a = await manager.importFile('UI-A', profileBody(false), true);
   try {
     const b = await manager.importFile('UI-B', profileBody(true), false);
     try {
+      const quota = new SubscriptionQuota();
+      quota.total = 321;
+      quota.download = 123;
+      await store.touchMetadata(b.meta.id, { quota: quota });
       if (await store.selected() !== a.meta.id) throw new Error('Unexpected active profile');
       // Recreate the ability so the UI reads persisted data through its normal startup path.
       await ctx.terminateSelf();
+      await storage.write(defaults);
       await test();
     } finally {
       await store.remove(b.meta.id, ['sing-box']);
     }
   } finally {
-    await store.remove(a.meta.id, ['sing-box']);
+    try {
+      await store.remove(a.meta.id, ['sing-box']);
+    } finally {
+      await storage.write(previous);
+      if (await storage.read() !== previous) throw new Error('Preference cleanup failed');
+    }
     if ((await store.list()).length !== 0 || await store.selected() !== '') throw new Error('Cleanup failed');
   }
 }

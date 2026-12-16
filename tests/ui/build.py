@@ -31,7 +31,40 @@ def verify_hap(path, module):
             raise ValueError('Unexpected HAP identity')
 
 
-def build(ref):
+def inject_latency(app, stale=False):
+    """Only in the isolated staging copy. Keep production sorting and selection intact."""
+    root = app / 'entry/src/main/ets'
+    binding = root / 'control/ProfileBinding.ets'
+    code = binding.read_text()
+    anchor = 'groups = analyzeProfileGroups(body);'
+    if code.count(anchor) != 1:
+        raise ValueError('Unknown offline group adapter')
+    binding.write_text(code.replace(anchor, anchor + """
+        for (const group of groups) {
+          for (const member of group.members) {
+            member.delayMs = member.id === 'Beryl' ? 11 : 42;
+          }
+        }"""))
+    runtime = root / 'control/EntryRuntime.ets'
+    code = runtime.read_text()
+    check = "this.profiles ? this.profiles.validate(policy) : 'store_error',"
+    persist = 'return this.prefs !== undefined ? await this.prefs.setNodeSelection('
+    if code.count(check) != 1 or persist not in code:
+        raise ValueError('Unknown policy or node persistence adapter')
+    shutil.copyfile(Path(__file__).with_name('hold.ets'), root / 'control/UITestHold.ets')
+    code = code.replace(check, "{ await hold('ui-policy'); return " + check[:-1] + "; },")
+    code = code.replace(persist, "await hold('ui-node');\n        " + persist)
+    runtime.write_text("import { hold } from './UITestHold';\n" + code)
+    if stale:
+        view = root / 'components/NodesTab.ets'
+        code = view.read_text()
+        anchor = 'selected: this.group.selected === member.id,'
+        if code.count(anchor) != 1:
+            raise ValueError('Unknown single-column selection')
+        view.write_text(code.replace(anchor, "selected: this.nodeSortMode === 'latency_asc' ? mIdx === 1 : this.group.selected === member.id,"))
+
+
+def build(ref, fixture):
     rev = subprocess.check_output(['git', 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}'],
                                   cwd=ROOT, text=True).strip()
     local = ROOT / APP
@@ -61,6 +94,8 @@ def build(ref):
         if original.count('"com.shpirt.proxypane"') != 1:
             raise ValueError('Unknown application ID')
         scope.write_text(original.replace('"com.shpirt.proxypane"', json.dumps(BUNDLE)))
+        if fixture != 'none':
+            inject_latency(app, fixture == 'stale')
         hashes = {}
         for target, module in [('default', 'entry'), ('ohosTest', 'entry@ohosTest')]:
             subprocess.run(['devecocli', 'build', '--modules', module, '--build-mode', 'debug'], cwd=app, check=True)
@@ -70,7 +105,7 @@ def build(ref):
             verify_hap(path, 'entry' if target == 'default' else 'entry_test')
             hashes[name] = sha(path)
         suite = {str(p.relative_to(app / SUITE)): sha(p) for p in (app / SUITE).rglob('*') if p.is_file()}
-        manifest = dict(revision=rev, suite=suite, packages=hashes, core=core['librarySha256'])
+        manifest = dict(fixture=fixture, revision=rev, suite=suite, packages=hashes, core=core['librarySha256'])
         (dest / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
     print(dest)
 
@@ -78,4 +113,6 @@ def build(ref):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rev', default='HEAD')
-    build(parser.parse_args().rev)
+    parser.add_argument('--fixture', choices=('none', 'latency', 'stale'), default='none')
+    args = parser.parse_args()
+    build(args.rev, args.fixture)
