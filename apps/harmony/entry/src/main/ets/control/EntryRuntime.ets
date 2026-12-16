@@ -184,6 +184,7 @@ export class EntryRuntime {
       coreDescriptor: this.coreDescriptor,
       client: nodeCommands(this.client),
       isSessionConnected: (): boolean => this.isSessionConnected(),
+      getSelectedProfileRef: (): string => this.profiles?.selectedRef() ?? '',
       getSelectedProfileId: (): string => this.profileCtrl?.snapshot().selectedProfileId ?? '',
       getRunningProfileId: (): string => this.sessionCtrl?.getRunningProfileId() ?? '',
       getRunningProfileRef: (): string => this.sessionCtrl?.getRunningProfileRef() ?? '',
@@ -259,7 +260,7 @@ export class EntryRuntime {
     this.unbind('pp:foreground', this.lifecycle.onAbilityForeground);
     this.unbind('pp:background', this.lifecycle.hide);
     this.sessionCtrl?.dispose();
-    this.nodesCtrl?.cancelProbe();
+    this.nodesCtrl?.dispose();
     this.authObserver?.dispose();
     this.notifications?.dispose();
     this.client.close().catch((): void => {

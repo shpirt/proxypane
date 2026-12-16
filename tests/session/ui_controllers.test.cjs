@@ -203,6 +203,7 @@ function setupHarness(overrides = {}) {
     coreDescriptor: makeDescriptor(),
     client,
     isSessionConnected: () => session.isSessionConnected(),
+    getSelectedProfileRef: () => selectedRef,
     getSelectedProfileId: () => session.getSelectedProfileId(),
     getRunningProfileId: () => session.getRunningProfileId(),
     getRunningProfileRef: () => session.getRunningProfileRef(),
@@ -211,7 +212,10 @@ function setupHarness(overrides = {}) {
     getSelectedRouting: () => session.getSelectedRouting(),
     getActiveRouting: () => session.activeProfileRouting(),
     getSavedNodeSelections: (pId) => savedSelections[pId] ?? {},
-    persistNodeSelection: async (pId, gId, nId) => { persistedNodes.push({ pId, gId, nId }); },
+    persistNodeSelection: async (pId, gId, nId) => {
+      persistedNodes.push({ pId, gId, nId });
+      if (overrides.onPersistNode) await overrides.onPersistNode();
+    },
     onGlobalOutboundSelected: (nodeId, online) => { session.onGlobalOutboundSelected(nodeId, online); },
     onStateChange: () => {},
     onToast: (msg) => { toasts.push(msg); },
@@ -886,6 +890,60 @@ async function main() {
     assert.ok(h.toasts.some((t) => t.startsWith('测速完成：')));
   }
 
+  // Only the latest pending selection may run, and only for the original session.
+  for (const scenario of ['latest', 'newEpoch', 'clear', 'dispose', 'failure']) {
+    let release;
+    let first = true;
+    const h = setupHarness({ onSelectNode: async () => {
+      if (!first) return;
+      first = false;
+      await new Promise(resolve => { release = resolve; });
+      if (scenario === 'failure') throw new Error('core_error');
+    } });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    const nodes = h.nodesCtrl;
+    nodes.runSelectNode('Proxy', 'jp-01');
+    nodes.runSelectNode('Proxy', 'block-out');
+    nodes.runSelectNode('Proxy', 'hk-01');
+    nodes.runProbeGroup(h.client.groupsPages[0].groups[0], 'https://example.org/');
+    assert.equal(h.calls.some(c => c[0] === 'probeNodes'), false);
+    assert.equal(h.toasts.at(-1), '正在处理节点操作，请稍后再试');
+    if (scenario === 'newEpoch') h.client.epoch = 'epoch-2';
+    if (scenario === 'clear') nodes.clearRuntime();
+    if (scenario === 'dispose') nodes.dispose();
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+    const applied = h.calls.filter(c => c[0] === 'selectNode').map(c => c[2]);
+    assert.deepEqual(applied, ['latest', 'failure'].includes(scenario) ? ['jp-01', 'hk-01'] : ['jp-01']);
+    assert.equal(nodes.snapshot().nodesBusy, false);
+    if (applied.length === 1) assert.deepEqual(h.persistedNodes, []);
+    h.session.dispose();
+  }
+
+  // A pending offline tap cannot migrate to a new revision of the same profile.
+  for (const replace of [false, true]) {
+    let release;
+    const h = setupHarness({ onPersistNode: () => {
+      if (!release) return new Promise(resolve => { release = resolve; });
+    } });
+    const groups = h.client.groupsPages[0].groups;
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    h.nodesCtrl.projectOfflineGroups(groups, makeRouting(), {});
+    h.nodesCtrl.runSelectNode('Proxy', 'jp-01');
+    h.nodesCtrl.runSelectNode('Proxy', 'hk-01');
+    if (replace) {
+      h.setSelectedRef('prof-a:r2');
+      h.nodesCtrl.projectOfflineGroups(groups, makeRouting(), {});
+    }
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(h.persistedNodes.map(item => item.nId), replace ? ['jp-01'] : ['jp-01', 'hk-01']);
+    assert.equal(h.nodesCtrl.snapshot().offlineNodeGroups[0].selected, 'hk-01');
+    assert.equal(h.toasts.length, replace ? 0 : 1);
+    h.session.dispose();
+  }
+
   // The first runtime read and later refreshes must respect an explicitly collapsed list.
   {
     const h = setupHarness();
@@ -1023,6 +1081,7 @@ async function main() {
       coreDescriptor: makeDescriptor(),
       client: h.client,
       isSessionConnected: () => h.session.isSessionConnected(),
+      getSelectedProfileRef: () => 'prof-a:r1',
       getSelectedProfileId: () => h.session.getSelectedProfileId(),
       getRunningProfileId: () => h.session.getRunningProfileId(),
       getRunningProfileRef: () => h.session.getRunningProfileRef(),
@@ -1233,6 +1292,7 @@ async function main() {
       coreDescriptor: makeDescriptor(),
       client: h.client,
       isSessionConnected: () => h.session.isSessionConnected(),
+      getSelectedProfileRef: () => 'prof-a:r1',
       getSelectedProfileId: () => h.session.getSelectedProfileId(),
       getRunningProfileId: () => h.session.getRunningProfileId(),
       getRunningProfileRef: () => h.session.getRunningProfileRef(),

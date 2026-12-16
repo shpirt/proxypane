@@ -102,6 +102,7 @@
     {"name": "probe_result", "value": "測速完成：{0}/{1} 可達"},
     {"name": "profile_reloaded", "value": "已熱重新載入設定檔（未斷開 VPN）"},
     {"name": "policy_update_pending", "value": "正在更新設定，請稍後再試"},
+    {"name": "node_operation_pending", "value": "正在處理節點操作，請稍後再試"},
     {"name": "policy_wait", "value": "請等待目前連線狀態穩定後再切換策略"},
     {"name": "policy_stopping", "value": "已發送停止請求，正在等待服務確認停止"},
     {"name": "policy_unconfirmed", "value": "新策略啟動未確認，保留原選擇；請先核對服務狀態"},
