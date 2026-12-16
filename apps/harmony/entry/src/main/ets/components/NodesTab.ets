@@ -180,74 +180,75 @@ struct NodeGroupCard {
     return rows;
   }
 
+  private canSelectMember(): boolean {
+    return this.group.selectable && this.nodeSelectionEnabled && !this.nodesBusy;
+  }
+
+  private cellLatency(cell: MemberCell): string {
+    return formatLatencyText(resolveMemberLatency(cell.member, this.nodeLatencyMap));
+  }
+
+  // Rows retain their cells across selection and probe updates. Read reactive
+  // group and latency properties here, rather than capturing their initial values.
   @Builder
-  private buildNodeGridTile(
-    memberId: string,
-    memberType: string,
-    selected: boolean,
-    latencyText: string,
-    latColor: Resource,
-    tileId: string,
-    canSelect: boolean,
-    wide: boolean
-  ) {
+  private buildNodeGridTile(cell: MemberCell) {
     Column({ space: 6 }) {
       Row({ space: 4 }) {
-        Text(memberId)
-          .fontSize(wide ? ThemeFont.rowLabel : ThemeFont.rowValue)
+        Text(cell.member.id)
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.rowLabel : ThemeFont.rowValue)
           .fontWeight(FontWeight.Regular)
           .fontColor(ThemeColors.textPrimary)
-          .maxLines(wide ? 2 : 1)
+          .maxLines(isMediumOrLarger(this.widthBp) ? 2 : 1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
-        if (selected) {
+        if (this.group.selected === cell.member.id) {
           SymbolGlyph($r('sys.symbol.checkmark'))
-            .fontSize(wide ? 18 : 14)
+            .fontSize(isMediumOrLarger(this.widthBp) ? 18 : 14)
             .fontColor([ThemeColors.accentText])
         }
       }
       .width('100%')
 
       Row({ space: 6 }) {
-        Text(memberType)
-          .fontSize(wide ? ThemeFont.body : 11.5)
+        Text(cell.member.type)
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : 11.5)
           .fontColor(ThemeColors.textMuted)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: latencyText.length > 0 ? '60%' : '100%' })
+          .constraintSize({ maxWidth: this.cellLatency(cell).length > 0 ? '60%' : '100%' })
           .flexShrink(1)
 
-        if (latencyText.length > 0) {
+        if (this.cellLatency(cell).length > 0) {
           Divider().vertical(true).height(10).color(ThemeColors.divider)
-          Text(latencyText)
+          Text(this.cellLatency(cell))
             .fontSize(ThemeFont.caption)
             .maxLines(1)
             .flexShrink(0)
             .fontWeight(FontWeight.Medium)
-            .fontColor(latColor)
+            .fontColor(latencyColor(resolveMemberLatency(cell.member, this.nodeLatencyMap)))
             .fontFeature("'tnum' 1")
         }
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
     }
-    .id(tileId)
+    .id(`node-${this.groupIndex}-${cell.idx}`)
     .layoutWeight(1)
-    .constraintSize({ minHeight: wide ? 76 : 58 })
-    .padding(wide ? { left: 16, right: 16, top: 12, bottom: 12 } :
+    .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 76 : 58 })
+    .padding(isMediumOrLarger(this.widthBp) ? { left: 16, right: 16, top: 12, bottom: 12 } :
       { left: 9, right: 9, top: 7, bottom: 8 })
     .borderRadius(ThemeRadius.tile)
-    .backgroundColor(selected ? ThemeColors.tileSelectedBg : (wide ? ThemeColors.bgSub : Color.Transparent))
-    .border({ width: 1, color: selected ? ThemeColors.tileSelectedRing : Color.Transparent })
+    .backgroundColor(this.group.selected === cell.member.id ? ThemeColors.tileSelectedBg : (isMediumOrLarger(this.widthBp) ? ThemeColors.bgSub : Color.Transparent))
+    .border({ width: 1, color: this.group.selected === cell.member.id ? ThemeColors.tileSelectedRing : Color.Transparent })
     .alignItems(HorizontalAlign.Start)
     .justifyContent(FlexAlign.Center)
-    .enabled(canSelect)
-    .accessibilitySelected(selected)
-    .hoverEffect(canSelect ? HoverEffect.Highlight : HoverEffect.None)
-    .accessibilityText(`${memberId} ${memberType} ${latencyText}${selected ? tr('current_node_suffix') : ''}`)
+    .enabled(this.canSelectMember())
+    .accessibilitySelected(this.group.selected === cell.member.id)
+    .hoverEffect(this.canSelectMember() ? HoverEffect.Highlight : HoverEffect.None)
+    .accessibilityText(`${cell.member.id} ${cell.member.type} ${this.cellLatency(cell)}${this.group.selected === cell.member.id ? tr('current_node_suffix') : ''}`)
     .onClick((): void => {
-      if (canSelect) {
-        this.onSelectNode(this.group.id, memberId);
+      if (this.canSelectMember()) {
+        this.onSelectNode(this.group.id, cell.member.id);
       }
     })
   }
@@ -365,16 +366,7 @@ struct NodeGroupCard {
                 ForEach(this.chunkMembers(this.filteredSortedMembers(), this.columns), (row: MemberChunkRow): void => {
                   Flex({ alignItems: ItemAlign.Stretch, space: { main: LengthMetrics.vp(gridGap(this.widthBp)) } }) {
                     ForEach(row.cells, (cell: MemberCell): void => {
-                      this.buildNodeGridTile(
-                        cell.member.id,
-                        cell.member.type,
-                        this.group.selected === cell.member.id,
-                        formatLatencyText(resolveMemberLatency(cell.member, this.nodeLatencyMap)),
-                        latencyColor(resolveMemberLatency(cell.member, this.nodeLatencyMap)),
-                        `node-${this.groupIndex}-${cell.idx}`,
-                        this.group.selectable && this.nodeSelectionEnabled && !this.nodesBusy,
-                        isMediumOrLarger(this.widthBp)
-                      )
+                      this.buildNodeGridTile(cell)
                     }, (cell: MemberCell): string => cell.member.id)
 
                     ForEach(row.padIndexes, (_: number): void => {
@@ -404,13 +396,13 @@ struct NodeGroupCard {
                       latencyColor: latencyColor(resolveMemberLatency(member, this.nodeLatencyMap)),
                       rowId: `node-${this.groupIndex}-${mIdx}`,
                       showDivider: mIdx > 0,
-                      canSelect: this.group.selectable && this.nodeSelectionEnabled && !this.nodesBusy,
+                      canSelect: this.canSelectMember(),
                       onSelect: (): void => {
                         this.onSelectNode(this.group.id, member.id);
                       }
                     })
                   },
-                  (member: GroupMember): string => JSON.stringify(member))
+                  (member: GroupMember, index: number): string => `${index}:${JSON.stringify(member)}`)
               }
               .width('100%')
             }
