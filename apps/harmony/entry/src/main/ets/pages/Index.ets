@@ -355,6 +355,7 @@ struct Index {
           onEditingChange: this.onEditingChange,
           widthBp: this.currentWidthBp(),
           bottomInset: this.scrollInset(),
+          fontScale: this.fontScale,
           mode: this.appProxy.mode,
           bundles: this.appProxy.bundles,
           profileApps: this.session.activeRouting?.profileApps,
@@ -374,6 +375,7 @@ struct Index {
           onBack: (): void => { this.navPathStack.pop(); },
           widthBp: this.currentWidthBp(),
           bottomInset: this.scrollInset(),
+          fontScale: this.fontScale,
           selectedBundles: this.appProxy.bundles,
           onToggleBundle: (pkg: string): void => { this.runtime.appProxyEditor?.toggle([pkg]); },
           onToggleFilteredAll: (filtered: string[]): void => { this.runtime.appProxyEditor?.toggle(filtered); }

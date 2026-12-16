@@ -1,7 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { tr, MAX_APP_BUNDLES } from '@proxypane/contract';
 import {
-  isLargeBreakpoint, isMediumOrLarger, pageCardGap, pageSidePadding, panelRadius, ThemeColors, ThemeFont,
+  appGridThreeColumnWidth, isLargeBreakpoint, isMediumOrLarger, pageCardGap, pageSidePadding, panelRadius, ThemeColors, ThemeFont,
   ThemeMotion, ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
 import { UtilityHeader } from './UtilityHeader';
@@ -61,15 +61,16 @@ struct CatalogAppRow {
 
   build() {
     Row({ space: 12 }) {
-      Column({ space: 2 }) {
+      Column({ space: this.wide ? 4 : 2 }) {
         Text(this.name)
           .fontSize(ThemeFont.rowLabel)
           .fontColor(ThemeColors.textPrimary)
         Text(this.bundleName)
           .fontSize(ThemeFont.caption)
           .fontColor(ThemeColors.textMuted)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .maxLines(this.wide ? undefined : 1)
+          .wordBreak(WordBreak.BREAK_ALL)
+          .textOverflow({ overflow: this.wide ? TextOverflow.Clip : TextOverflow.Ellipsis })
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
@@ -87,7 +88,7 @@ struct CatalogAppRow {
     .width('100%')
     .constraintSize({ minHeight: this.wide ? 64 : 56 })
     .backgroundColor(this.wide ? ThemeColors.bgCard : ThemeColors.bgCanvas)
-    .borderRadius(this.wide ? ThemeRadius.card : 0)
+    .borderRadius(this.wide ? ThemeRadius.tile : 0)
     .focusable(true)
     .padding({ left: ThemeSpacing.cardPadding, right: ThemeSpacing.cardPadding, top: 10, bottom: 10 })
     .accessibilityGroup(true)
@@ -103,6 +104,8 @@ struct CatalogAppRow {
 @Component
 export struct AppCatalogPickerPage {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Prop fontScale: number = 1;
+  @State private listWidth: number = 0;
   @Prop bottomInset: number = 0;
   @Prop selectedBundles: string[] = [];
 
@@ -118,6 +121,11 @@ export struct AppCatalogPickerPage {
 
   private listInset(): number {
     return isMediumOrLarger(this.widthBp) ? pageSidePadding(this.widthBp) : 0;
+  }
+
+  private columns(): number {
+    if (!isMediumOrLarger(this.widthBp)) return 1;
+    return this.listWidth >= appGridThreeColumnWidth(this.widthBp, this.fontScale) ? 3 : 2;
   }
 
   private updateResults(query: string, category: string): void {
@@ -183,6 +191,7 @@ export struct AppCatalogPickerPage {
         .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.rowValue : ThemeFont.caption)
         .fontWeight(FontWeight.Medium)
         .fontColor(ThemeColors.textMuted)
+        .textAlign(isLargeBreakpoint(this.widthBp) ? TextAlign.End : TextAlign.Start)
         .fontFeature("'tnum' 1")
         .layoutWeight(1)
 
@@ -220,7 +229,8 @@ export struct AppCatalogPickerPage {
         Column() {
           this.selectionBar()
         }
-        .layoutWeight(1)
+        .width(this.listWidth > 0 ?
+          (this.listWidth + pageCardGap(this.widthBp)) / this.columns() - pageCardGap(this.widthBp) : '48%')
       }
     }
     .width('100%')
@@ -268,7 +278,7 @@ export struct AppCatalogPickerPage {
           .margin({ left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal })
       }
       Column() {
-        List({ scroller: this.apps, space: isMediumOrLarger(this.widthBp) ? 10 : 0 }) {
+        List({ scroller: this.apps, space: isMediumOrLarger(this.widthBp) ? ThemeSpacing.cardGap : 0 }) {
           if (this.results.items.length === 0) {
             ListItem() {
               this.emptyResults()
@@ -289,7 +299,11 @@ export struct AppCatalogPickerPage {
           }
         }
         .id('catalog-app-list')
-        .lanes(isMediumOrLarger(this.widthBp) && this.results.items.length > 0 ? 2 : 1, pageCardGap(this.widthBp))
+        .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
+          const width = Number(size.width);
+          if (width > 0 && width !== this.listWidth) this.listWidth = width;
+        })
+        .lanes(this.results.items.length > 0 ? this.columns() : 1, pageCardGap(this.widthBp))
         .divider(isMediumOrLarger(this.widthBp) ? undefined : {
           strokeWidth: '1px', color: ThemeColors.divider,
           startMargin: ThemeSpacing.cardPadding, endMargin: ThemeSpacing.cardPadding

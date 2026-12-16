@@ -2,7 +2,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { SettingsDraft } from '../control/Language';
 import { tr, AppPolicy, AppProxyMode, MAX_APP_BUNDLES, UiAppProxyEditor } from '@proxypane/contract';
 import {
-  isLargeBreakpoint, isMediumOrLarger, pageCardGap, pageSidePadding, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
+  appGridThreeColumnWidth, isLargeBreakpoint, isMediumOrLarger, pageCardGap, pageSidePadding, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
 import { UtilityHeader } from './UtilityHeader';
 import { SheetHeader } from './SheetHeader';
@@ -20,6 +20,7 @@ export struct AppProxyPage {
 
   @Prop bottomInset: number = 0;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Prop fontScale: number = 1;
   @Prop mode: AppProxyMode = 'profile';
   @Prop bundles: string[] = [];
   @Prop profileApps: AppPolicy | undefined = undefined;
@@ -111,6 +112,10 @@ export struct AppProxyPage {
     return this.mode === 'except' || this.mode === 'only';
   }
 
+  private labelGap(): number {
+    return isMediumOrLarger(this.widthBp) ? 4 : 2;
+  }
+
   @Builder
   private buildModeRow(mode: AppProxyMode, title: string, description: string, showDivider: boolean) {
     if (showDivider && !isMediumOrLarger(this.widthBp)) {
@@ -120,7 +125,7 @@ export struct AppProxyPage {
         .margin({ left: 16 })
     }
     Row({ space: 12 }) {
-      Column({ space: 2 }) {
+      Column({ space: this.labelGap() }) {
         Text(title)
           .fontSize(ThemeFont.rowLabel)
           .fontWeight(this.mode === mode ? FontWeight.Medium : FontWeight.Regular)
@@ -135,7 +140,7 @@ export struct AppProxyPage {
       Row() {
         if (this.mode === mode) {
           SymbolGlyph($r('sys.symbol.checkmark'))
-            .fontSize(18)
+            .fontSize(isMediumOrLarger(this.widthBp) ? 20 : 18)
             .fontColor([ThemeColors.accentText])
             .transition(ThemeMotion.scaleFade())
         }
@@ -244,7 +249,13 @@ export struct AppProxyPage {
   private addRow(manual: boolean) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Row({ space: 10 }) {
-        Column({ space: 2 }) {
+        if (isLargeBreakpoint(this.widthBp)) {
+          SymbolGlyph(manual ? $r('sys.symbol.square_and_pencil') : $r('sys.symbol.square_grid_2x2'))
+            .fontSize(20)
+            .fontColor([ThemeColors.textSecondary])
+            .accessibilityLevel('no')
+        }
+        Column({ space: this.labelGap() }) {
           Text(manual ? tr('enter_bundle_names') : tr('choose_common_apps'))
             .fontSize(ThemeFont.rowLabel)
             .fontColor(ThemeColors.textPrimary)
@@ -263,33 +274,41 @@ export struct AppProxyPage {
       .padding({ left: 16, right: 16, top: 11, bottom: 11 })
     }
     .id(manual ? 'app-proxy-open-manual-row' : 'app-proxy-open-catalog-row')
-    .width('100%')
+    .width(this.itemWidth())
     .padding(0)
-    .borderRadius(0)
-    .backgroundColor(Color.Transparent)
+    .borderRadius(isMediumOrLarger(this.widthBp) ? ThemeRadius.tile : 0)
+    .backgroundColor(ThemeColors.bgCard)
     .hoverEffect(HoverEffect.Highlight)
     .enabled(!this.busy)
     .onClick((): void => { this.openAdd(manual); })
   }
 
   @Builder
-  private addButton(manual: boolean) {
-    Button(tr(manual ? 'enter_bundle_names' : 'choose_common_apps'), { type: ButtonType.Capsule })
-      .id(manual ? 'app-proxy-open-manual-row' : 'app-proxy-open-catalog-row')
-      .fontSize(ThemeFont.rowValue)
-      .fontWeight(FontWeight.Medium)
-      .fontColor(manual ? ThemeColors.accentText : ThemeColors.onAccent)
-      .backgroundColor(manual ? ThemeColors.bgCard : ThemeColors.accentFill)
-      .height(ThemeSpacing.touchMinHeight)
-      .padding({ left: 16, right: 16 })
-      .enabled(!this.busy)
-      .onClick((): void => { this.openAdd(manual); })
+  private addActions() {
+    if (isMediumOrLarger(this.widthBp)) {
+      Flex(this.gridLayout()) {
+        this.addRow(false)
+        this.addRow(true)
+      }
+      .width('100%')
+      .margin({ top: 8 })
+    } else {
+      Column() {
+        this.addRow(false)
+        Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
+        this.addRow(true)
+      }
+      .width('100%')
+      .backgroundColor(ThemeColors.bgCard)
+      .borderRadius(ThemeRadius.card)
+      .clip(true)
+    }
   }
 
   @Builder
   private selectedApp(pkg: string, index: number, name: string) {
     Row({ space: 10 }) {
-      Column({ space: 2 }) {
+      Column({ space: this.labelGap() }) {
         Text(name || tr('unknown_app'))
           .fontSize(ThemeFont.rowLabel)
           .fontColor(ThemeColors.textPrimary)
@@ -304,7 +323,7 @@ export struct AppProxyPage {
       if (this.needsList()) {
         Button({ type: ButtonType.Circle, stateEffect: false }) {
           SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(15)
+            .fontSize(isMediumOrLarger(this.widthBp) ? 17 : 15)
             .fontColor([ThemeColors.textMuted])
         }
         .id(`app-proxy-remove-${index}`)
@@ -323,6 +342,18 @@ export struct AppProxyPage {
     .alignItems(VerticalAlign.Center)
   }
 
+  private appGridLayout(): GridRowOptions {
+    const gap = pageCardGap(this.widthBp);
+    return {
+      columns: { xs: 2, sm: 3 },
+      breakpoints: {
+        reference: BreakpointsReference.ComponentSize,
+        value: [`${appGridThreeColumnWidth(this.widthBp, this.fontScale)}vp`]
+      },
+      gutter: { x: gap, y: ThemeSpacing.cardGap }
+    };
+  }
+
   @Builder
   private selectedApps() {
     Column({ space: isMediumOrLarger(this.widthBp) ? 12 : 0 }) {
@@ -334,11 +365,7 @@ export struct AppProxyPage {
           .fontColor(ThemeColors.textMuted)
           .padding({ left: 2 })
           .layoutWeight(1)
-        if (isLargeBreakpoint(this.widthBp) && this.needsList()) {
-          this.addButton(false)
-          this.addButton(true)
-        }
-        if (this.needsList()) {
+        if (this.needsList() && this.bundles.length > 0) {
           Button(tr('clear'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .id('app-proxy-clear-btn')
             .fontSize(ThemeFont.rowValue)
@@ -346,8 +373,7 @@ export struct AppProxyPage {
             .height(ThemeSpacing.touchMinHeight)
             .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
             .padding({ left: 10, right: 10 })
-            .enabled(!this.busy && this.bundles.length > 0)
-            .opacity(this.bundles.length > 0 ? 1 : 0.4)
+            .enabled(!this.busy)
             .onClick((): void => { this.confirmClear(); })
         }
       }
@@ -373,17 +399,16 @@ export struct AppProxyPage {
         .backgroundColor(ThemeColors.bgCard)
         .borderRadius(ThemeRadius.card)
       } else if (isMediumOrLarger(this.widthBp)) {
-        Flex(this.gridLayout()) {
+        GridRow(this.appGridLayout()) {
           ForEach(this.visibleBundles(), (pkg: string, index: number): void => {
-            Column() {
+            GridCol() {
               this.selectedApp(pkg, index, findCatalogAppName(pkg))
             }
-            .width(this.itemWidth())
-            .justifyContent(FlexAlign.Center)
             .backgroundColor(ThemeColors.bgCard)
             .borderRadius(ThemeRadius.tile)
           }, (pkg: string): string => pkg)
         }
+        .alignItems(ItemAlign.Stretch)
         .width('100%')
       } else {
         Column() {
@@ -400,6 +425,7 @@ export struct AppProxyPage {
       }
     }
     .width('100%')
+    .margin({ top: isMediumOrLarger(this.widthBp) ? 6 : 0 })
   }
 
   @Builder
@@ -418,22 +444,8 @@ export struct AppProxyPage {
         .padding({ left: 2 })
         .width('100%')
     }
-    if (isMediumOrLarger(this.widthBp) && !isLargeBreakpoint(this.widthBp) && this.needsList()) {
-      Row({ space: 10 }) {
-        this.addButton(false)
-        this.addButton(true)
-      }
-      .width('100%')
-    } else if (!isMediumOrLarger(this.widthBp) && this.needsList()) {
-      Column() {
-        this.addRow(false)
-        Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
-        this.addRow(true)
-      }
-      .width('100%')
-      .backgroundColor(ThemeColors.bgCard)
-      .borderRadius(ThemeRadius.card)
-      .clip(true)
+    if (this.needsList()) {
+      this.addActions()
     }
     this.selectedApps()
   }

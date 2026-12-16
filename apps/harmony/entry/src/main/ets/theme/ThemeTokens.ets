@@ -132,6 +132,13 @@ export function panelBackground(widthBp: WidthBreakpoint): Resource {
   return isMediumOrLarger(widthBp) ? ThemeColors.bgCard : ThemeColors.bgCanvas;
 }
 
+// Both app lists reserve the remove target even when displaying a read-only profile.
+export function appGridThreeColumnWidth(widthBp: WidthBreakpoint, fontScale: number): number {
+  const controls = ThemeSpacing.cardPadding + 6 + ThemeSpacing.touchMinHeight + 10;
+  const minCard = controls + Math.ceil(244 * Math.max(1, fontScale));
+  return 3 * minCard + 2 * pageCardGap(widthBp);
+}
+
 export function panelRadius(widthBp: WidthBreakpoint): number {
   return isMediumOrLarger(widthBp) ? ThemeRadius.card : 0;
 }
