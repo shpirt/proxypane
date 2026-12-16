@@ -202,8 +202,10 @@ export class UiNodesController {
   }
 
   toggleAllGroupsExpanded(groups: NodeGroup[]): void {
-    const anyExpanded = groups.some((g: NodeGroup): boolean => this.expandedGroupIds.indexOf(g.id) >= 0);
-    this.expandedGroupIds = anyExpanded ? [] : groups.map((g: NodeGroup): string => g.id);
+    const visible = new Set<string>(groups.map((group: NodeGroup): string => group.id));
+    const hidden = this.expandedGroupIds.filter((id: string): boolean => !visible.has(id));
+    this.expandedGroupIds = hidden.length === this.expandedGroupIds.length ?
+      hidden.concat(Array.from(visible)) : hidden;
     this.emit();
   }
 

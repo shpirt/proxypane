@@ -595,7 +595,7 @@ export struct NodesTab {
                   this.collapsedMatches = this.anyGroupExpanded() ?
                     this.visibleIndexes().map((i: number): string => this.groups()[i].id) : [];
                 } else {
-                  const groups = this.groups();
+                  const groups = this.visibleIndexes().map((i: number): NodeGroup => this.groups()[i]);
                   this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
                     this.controller?.toggleAllGroupsExpanded(groups);
                   });

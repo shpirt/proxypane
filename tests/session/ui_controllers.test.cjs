@@ -944,6 +944,18 @@ async function main() {
     h.session.dispose();
   }
 
+  // Filtering out the sole expanded group must not consume the first expand tap.
+  {
+    const h = setupHarness();
+    const group = h.client.groupsPages[0].groups[0];
+    const visible = { ...group, id: 'Media' };
+    h.nodesCtrl.projectOfflineGroups([group, visible], makeRouting(), {});
+    h.nodesCtrl.toggleAllGroupsExpanded([visible]);
+    assert.deepEqual(h.nodesCtrl.snapshot().expandedGroupIds, ['Proxy', 'Media']);
+    h.nodesCtrl.toggleAllGroupsExpanded([visible]);
+    assert.deepEqual(h.nodesCtrl.snapshot().expandedGroupIds, ['Proxy']);
+  }
+
   // The first runtime read and later refreshes must respect an explicitly collapsed list.
   {
     const h = setupHarness();
