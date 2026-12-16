@@ -6,6 +6,7 @@ export struct NavigationRow {
   @Prop rowId: string = '';
   @Prop label: string = '';
   @Prop value: string = '';
+  @Prop valueColor: Resource = ThemeColors.textMuted;
   @Prop disabled: boolean = false;
   @Prop loading: boolean = false;
   onTap: (rowId: string) => void = (): void => {};
@@ -24,7 +25,7 @@ export struct NavigationRow {
             Text(this.value)
               .fontSize(ThemeFont.rowValue)
               .minFontSize(12)
-              .fontColor(ThemeColors.textMuted)
+              .fontColor(this.valueColor)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .textAlign(TextAlign.End)
