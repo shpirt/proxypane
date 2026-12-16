@@ -325,10 +325,10 @@ export function formatAppProxySummary(mode: AppProxyMode, bundlesCount: number):
     return tr('all_apps');
   }
   if (mode === 'except') {
-    return tr('bypassed_count', [String(bundlesCount)]);
+    return bundlesCount > 0 ? tr('bypassed_count', [String(bundlesCount)]) : `${tr('bypass_list')} · ${tr('none_added')}`;
   }
   if (mode === 'only') {
-    return tr('proxied_count', [String(bundlesCount)]);
+    return bundlesCount > 0 ? tr('proxied_count', [String(bundlesCount)]) : `${tr('proxy_list')} · ${tr('none_added')}`;
   }
   return tr('use_profile');
 }

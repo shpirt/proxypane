@@ -932,7 +932,9 @@ async function main() {
   }), false);
   assert.equal(contract.formatAppProxySummary('profile', 0), '跟随配置');
   assert.equal(contract.formatAppProxySummary('all', 0), '全部应用');
+  assert.equal(contract.formatAppProxySummary('except', 0), '绕过指定 · 未添加');
   assert.equal(contract.formatAppProxySummary('except', 3), '已绕过 3 个应用');
+  assert.equal(contract.formatAppProxySummary('only', 0), '仅代理指定 · 未添加');
   assert.equal(contract.formatAppProxySummary('only', 2), '仅代理 2 个应用');
   assert.equal(contract.sameAppProxyPolicy(
     { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '', appProxyMode: 'except', appProxyBundles: ['com.example.b', 'com.example.a'] },

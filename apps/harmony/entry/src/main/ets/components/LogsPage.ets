@@ -359,7 +359,8 @@ export struct LogsPage {
               this.filters()
             }
             .width('100%')
-            .padding({ left: 16, right: 16, top: 12, bottom: 8 })
+            .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+            Divider().color(ThemeColors.divider).strokeWidth('1px')
           }
           this.streamContent()
         }

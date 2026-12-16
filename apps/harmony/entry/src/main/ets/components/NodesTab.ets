@@ -49,81 +49,6 @@ interface MemberChunkRow {
 }
 
 @Component
-struct NodeGridTile {
-  @Prop memberId: string = '';
-  @Prop memberType: string = '';
-  @Prop selected: boolean = false;
-  @Prop latencyText: string = '';
-  @Prop latencyColor: Resource = ThemeColors.textMuted;
-  @Prop wide: boolean = false;
-  @Prop tileId: string = '';
-  @Prop canSelect: boolean = false;
-  onSelect: () => void = (): void => {};
-
-  build() {
-    Column({ space: 6 }) {
-      Row({ space: 4 }) {
-        Text(this.memberId)
-          .fontSize(this.wide ? ThemeFont.rowLabel : ThemeFont.rowValue)
-          .fontWeight(FontWeight.Regular)
-          .fontColor(ThemeColors.textPrimary)
-          .maxLines(this.wide ? 2 : 1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-        if (this.selected) {
-          SymbolGlyph($r('sys.symbol.checkmark'))
-            .fontSize(this.wide ? 18 : 14)
-            .fontColor([ThemeColors.accentText])
-        }
-      }
-      .width('100%')
-
-      Row({ space: 6 }) {
-        Text(this.memberType)
-          .fontSize(this.wide ? ThemeFont.body : 11.5)
-          .fontColor(ThemeColors.textMuted)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: this.latencyText.length > 0 ? '60%' : '100%' })
-          .flexShrink(1)
-
-        if (this.latencyText.length > 0) {
-          Divider().vertical(true).height(10).color(ThemeColors.divider)
-          Text(this.latencyText)
-            .fontSize(ThemeFont.caption)
-            .maxLines(1)
-            .flexShrink(0)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.latencyColor)
-            .fontFeature("'tnum' 1")
-        }
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-    }
-    .id(this.tileId)
-    .layoutWeight(1)
-    .constraintSize({ minHeight: this.wide ? 76 : 58 })
-    .padding(this.wide ? { left: 16, right: 16, top: 12, bottom: 12 } :
-      { left: 9, right: 9, top: 7, bottom: 8 })
-    .borderRadius(ThemeRadius.tile)
-    .backgroundColor(this.selected ? ThemeColors.tileSelectedBg : (this.wide ? ThemeColors.bgSub : Color.Transparent))
-    .border({ width: 1, color: this.selected ? ThemeColors.tileSelectedRing : Color.Transparent })
-    .alignItems(HorizontalAlign.Start)
-    .justifyContent(FlexAlign.Center)
-    .enabled(this.canSelect)
-    .accessibilitySelected(this.selected)
-    .hoverEffect(this.canSelect ? HoverEffect.Highlight : HoverEffect.None)
-    .accessibilityText(`${this.memberId} ${this.memberType} ${this.latencyText}${this.selected ? tr('current_node_suffix') : ''}`)
-    .onClick((): void => {
-      if (this.canSelect) {
-        this.onSelect();
-      }
-    })
-  }
-}
-
-@Component
 struct NodeListRow {
   @Prop inset: number = ThemeSpacing.cardPadding;
   @Prop memberId: string = '';
@@ -255,6 +180,78 @@ struct NodeGroupCard {
     return rows;
   }
 
+  @Builder
+  private buildNodeGridTile(
+    memberId: string,
+    memberType: string,
+    selected: boolean,
+    latencyText: string,
+    latColor: Resource,
+    tileId: string,
+    canSelect: boolean,
+    wide: boolean
+  ) {
+    Column({ space: 6 }) {
+      Row({ space: 4 }) {
+        Text(memberId)
+          .fontSize(wide ? ThemeFont.rowLabel : ThemeFont.rowValue)
+          .fontWeight(FontWeight.Regular)
+          .fontColor(ThemeColors.textPrimary)
+          .maxLines(wide ? 2 : 1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (selected) {
+          SymbolGlyph($r('sys.symbol.checkmark'))
+            .fontSize(wide ? 18 : 14)
+            .fontColor([ThemeColors.accentText])
+        }
+      }
+      .width('100%')
+
+      Row({ space: 6 }) {
+        Text(memberType)
+          .fontSize(wide ? ThemeFont.body : 11.5)
+          .fontColor(ThemeColors.textMuted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: latencyText.length > 0 ? '60%' : '100%' })
+          .flexShrink(1)
+
+        if (latencyText.length > 0) {
+          Divider().vertical(true).height(10).color(ThemeColors.divider)
+          Text(latencyText)
+            .fontSize(ThemeFont.caption)
+            .maxLines(1)
+            .flexShrink(0)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(latColor)
+            .fontFeature("'tnum' 1")
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .id(tileId)
+    .layoutWeight(1)
+    .constraintSize({ minHeight: wide ? 76 : 58 })
+    .padding(wide ? { left: 16, right: 16, top: 12, bottom: 12 } :
+      { left: 9, right: 9, top: 7, bottom: 8 })
+    .borderRadius(ThemeRadius.tile)
+    .backgroundColor(selected ? ThemeColors.tileSelectedBg : (wide ? ThemeColors.bgSub : Color.Transparent))
+    .border({ width: 1, color: selected ? ThemeColors.tileSelectedRing : Color.Transparent })
+    .alignItems(HorizontalAlign.Start)
+    .justifyContent(FlexAlign.Center)
+    .enabled(canSelect)
+    .accessibilitySelected(selected)
+    .hoverEffect(canSelect ? HoverEffect.Highlight : HoverEffect.None)
+    .accessibilityText(`${memberId} ${memberType} ${latencyText}${selected ? tr('current_node_suffix') : ''}`)
+    .onClick((): void => {
+      if (canSelect) {
+        this.onSelectNode(this.group.id, memberId);
+      }
+    })
+  }
+
   build() {
     Column() {
       Column() {
@@ -297,23 +294,32 @@ struct NodeGroupCard {
 
             if (this.probeEnabled) {
               Row() {
-                if (this.probing) {
-                  LoadingProgress()
-                    .width(18)
-                    .height(18)
-                    .color(ThemeColors.accentText)
-                } else {
-                  SymbolGlyph($r('sys.symbol.bolt'))
-                    .fontSize(18)
-                    .fontColor([this.isConnected && !this.nodesBusy ?
-                      ThemeColors.textSecondary : ThemeColors.textMuted])
+                Row() {
+                  if (this.probing) {
+                    LoadingProgress()
+                      .width(16)
+                      .height(16)
+                      .color(ThemeColors.accentText)
+                  } else {
+                    SymbolGlyph($r('sys.symbol.bolt'))
+                      .fontSize(16)
+                      .fontColor([this.isConnected && !this.nodesBusy ?
+                        ThemeColors.textSecondary : ThemeColors.textMuted])
+                  }
                 }
+                .width(32)
+                .height(32)
+                .borderRadius(ThemeRadius.pill)
+                .backgroundColor(ThemeColors.bgSub)
+                .justifyContent(FlexAlign.Center)
               }
               .id(`probe-group-${this.groupIndex}`)
               .width(ThemeSpacing.touchMinHeight)
               .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
               .enabled(this.isConnected && !this.nodesBusy)
+              .opacity(this.isConnected && !this.nodesBusy ? 1 : 0.45)
+              .hoverEffect(this.isConnected && !this.nodesBusy ? HoverEffect.Highlight : HoverEffect.None)
               .accessibilityText(tr('test_group_latency', [String(this.group.id)]))
               .onClick((): void => {
                 this.onProbeGroup(this.group);
@@ -359,19 +365,16 @@ struct NodeGroupCard {
                 ForEach(this.chunkMembers(this.filteredSortedMembers(), this.columns), (row: MemberChunkRow): void => {
                   Flex({ alignItems: ItemAlign.Stretch, space: { main: LengthMetrics.vp(gridGap(this.widthBp)) } }) {
                     ForEach(row.cells, (cell: MemberCell): void => {
-                      NodeGridTile({
-                        wide: isMediumOrLarger(this.widthBp),
-                        memberId: cell.member.id,
-                        memberType: cell.member.type,
-                        selected: this.group.selected === cell.member.id,
-                        latencyText: formatLatencyText(resolveMemberLatency(cell.member, this.nodeLatencyMap)),
-                        latencyColor: latencyColor(resolveMemberLatency(cell.member, this.nodeLatencyMap)),
-                        tileId: `node-${this.groupIndex}-${cell.idx}`,
-                        canSelect: this.group.selectable && this.nodeSelectionEnabled && !this.nodesBusy,
-                        onSelect: (): void => {
-                          this.onSelectNode(this.group.id, cell.member.id);
-                        }
-                      })
+                      this.buildNodeGridTile(
+                        cell.member.id,
+                        cell.member.type,
+                        this.group.selected === cell.member.id,
+                        formatLatencyText(resolveMemberLatency(cell.member, this.nodeLatencyMap)),
+                        latencyColor(resolveMemberLatency(cell.member, this.nodeLatencyMap)),
+                        `node-${this.groupIndex}-${cell.idx}`,
+                        this.group.selectable && this.nodeSelectionEnabled && !this.nodesBusy,
+                        isMediumOrLarger(this.widthBp)
+                      )
                     }, (cell: MemberCell): string => cell.member.id)
 
                     ForEach(row.padIndexes, (_: number): void => {
@@ -582,29 +585,31 @@ export struct NodesTab {
               this.showNodeSortSheet = true;
             })
 
-            Row() {
-              ToolbarAction({
-                icon: $r('sys.symbol.chevron_up_2'),
-                angle: this.anyGroupExpanded() ? 0 : 180
+            if (this.groups().length > 1) {
+              Row() {
+                ToolbarAction({
+                  icon: $r('sys.symbol.chevron_up_2'),
+                  angle: this.anyGroupExpanded() ? 0 : 180
+                })
+              }
+              .id('nodes-toggle-all-btn')
+              .focusable(true)
+              .width(ThemeSpacing.touchMinHeight)
+              .height(ThemeSpacing.touchMinHeight)
+              .justifyContent(FlexAlign.Center)
+              .accessibilityText(this.anyGroupExpanded() ? tr('collapse_all') : tr('expand_all'))
+              .onClick((): void => {
+                if (this.searchQuery.trim().length > 0) {
+                  this.collapsedMatches = this.anyGroupExpanded() ?
+                    this.visibleIndexes().map((i: number): string => this.groups()[i].id) : [];
+                } else {
+                  const groups = this.groups();
+                  this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
+                    this.controller?.toggleAllGroupsExpanded(groups);
+                  });
+                }
               })
             }
-            .id('nodes-toggle-all-btn')
-            .focusable(true)
-            .width(ThemeSpacing.touchMinHeight)
-            .height(ThemeSpacing.touchMinHeight)
-            .justifyContent(FlexAlign.Center)
-            .accessibilityText(this.anyGroupExpanded() ? tr('collapse_all') : tr('expand_all'))
-            .onClick((): void => {
-              if (this.searchQuery.trim().length > 0) {
-                this.collapsedMatches = this.anyGroupExpanded() ?
-                  this.visibleIndexes().map((i: number): string => this.groups()[i].id) : [];
-              } else {
-                const groups = this.groups();
-                this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
-                  this.controller?.toggleAllGroupsExpanded(groups);
-                });
-              }
-            })
           }
         }
       }

@@ -82,6 +82,22 @@ export struct ProfileSheets {
     return this.catalog.busy ? tr('saving') : tr('save');
   }
 
+  private canSubmit(): boolean {
+    if (this.forms.sheet.kind === 'add') {
+      return this.url.trim().length > 0;
+    }
+    if (this.forms.sheet.kind === 'edit') {
+      const target = this.target();
+      const name = (this.editName ?? target?.name ?? '').trim();
+      if (!target || name.length === 0) return false;
+      if (target.source === 'subscription' && target.status === 'url_unreadable') {
+        return (this.editUrl ?? '').trim().length > 0;
+      }
+      return true;
+    }
+    return true;
+  }
+
   // More opens Edit or Info in the same sheet. Keep one reactive title builder across transitions.
   @Builder
   private sheetHeader() {
@@ -93,6 +109,7 @@ export struct ProfileSheets {
         submitId: this.forms.sheet.kind === 'add' ? 'sheet-add-sub-btn' :
           (this.forms.sheet.kind === 'edit' ? 'edit-prof-save-btn' : ''),
         submitLabel: this.submitLabel(),
+        submitEnabled: this.canSubmit(),
         busy: this.catalog.busy,
         onCancel: (): void => { this.forms.sheet = this.forms.sheet.close(); },
         onSubmit: (): void => {

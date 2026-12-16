@@ -109,7 +109,7 @@ export struct AboutPage {
                 .fontColor(ThemeColors.textPrimary)
               Text(SOURCE_URL)
                 .fontSize(ThemeFont.alert)
-                .fontColor(ThemeColors.textMuted)
+                .fontColor(ThemeColors.accentText)
                 .lineHeight(19)
                 .focusable(true)
                 .accessibilityRole(AccessibilityRoleType.HYPERLINK)

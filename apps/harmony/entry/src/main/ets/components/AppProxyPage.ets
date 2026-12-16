@@ -261,12 +261,10 @@ export struct AppProxyPage {
   private addRow(manual: boolean) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Row({ space: 10 }) {
-        if (isLargeBreakpoint(this.widthBp)) {
-          SymbolGlyph(manual ? $r('sys.symbol.square_and_pencil') : $r('sys.symbol.square_grid_2x2'))
-            .fontSize(20)
-            .fontColor([ThemeColors.textSecondary])
-            .accessibilityLevel('no')
-        }
+        SymbolGlyph(manual ? $r('sys.symbol.square_and_pencil') : $r('sys.symbol.square_grid_2x2'))
+          .fontSize(isLargeBreakpoint(this.widthBp) ? 20 : 18)
+          .fontColor([ThemeColors.accentText])
+          .accessibilityLevel('no')
         Column({ space: this.labelGap() }) {
           Text(manual ? tr('enter_bundle_names') : tr('choose_common_apps'))
             .fontSize(ThemeFont.rowLabel)
@@ -303,7 +301,7 @@ export struct AppProxyPage {
         this.addRow(true)
       }
       .width('100%')
-      .margin({ top: 8 })
+      .margin({ top: 16 })
     } else {
       Column() {
         this.addRow(false)

@@ -1,4 +1,4 @@
-import { SymbolGlyphModifier } from '@kit.ArkUI';
+import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import {
   tr, ConnectionArgs, ConnectionCounts, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter, countConnections,
   emptyConnectionsState, filterAndSortConnections, UiConnectionsController, UiConnectionsState
@@ -176,6 +176,12 @@ export struct ConnectionsDestination {
         }
       }
     }
+    .menuItemGroupDivider({
+      strokeWidth: LengthMetrics.vp(1),
+      color: ThemeColors.divider,
+      startMargin: LengthMetrics.vp(12),
+      endMargin: LengthMetrics.vp(12)
+    })
   }
 
   @Builder

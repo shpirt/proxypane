@@ -159,8 +159,9 @@ export struct SettingsTab {
       SheetHeader({
         title: tr(this.activeSheet),
         cancelId: 'settings-sheet-cancel-btn',
-        submitId: this.activeSheet === SettingsSheet.Probe && this.probeDraft !== undefined ? 'probe-url-save-btn' : '',
+        submitId: this.activeSheet === SettingsSheet.Probe ? 'probe-url-save-btn' : '',
         submitLabel: tr('save'),
+        submitEnabled: this.probeDraft !== undefined && this.probeDraft.trim().length > 0,
         onCancel: (): void => { this.showSheet = false; },
         onSubmit: (): void => { if (this.probeDraft !== undefined) this.saveProbe(this.probeDraft.trim()); }
       })
