@@ -27,7 +27,7 @@
 | [M3-009](tasks/M3-009-internationalization.md) | in_progress | 三语界面与英文诊断包已实现，待系统语言切换补测与独立复核 |
 | [M3-010](tasks/M3-010-singbox-profile-hardening.md) | in_progress | 混合端口与跨配置出口已补回归，待独立复核。[同网段选路](tasks/M3-006-quality-audit.md#同网段选路专项)单独跟进 |
 | [M3-011](tasks/M3-011-ui-automation.md) | in_progress | T5 本地严格主机 CI、普通包与测试包构建、专用手机模拟器抽测 PASS，待整体复核 |
-| [M4-001](tasks/M4-001-dual-core-feasibility.md) | in_progress | 已核对 6570d15 的调用链，下一步在隔离工程验证候选构建和双库装载。双核真机实验 NOT RUN |
+| [M4-001](tasks/M4-001-dual-core-feasibility.md) | in_progress | [A 双库加载](evidence/2026-12-17-dual-core-load.md) 手机、平板 PASS。下一步 B 验证应用侧旧进程退出判据。B、C 及真实双核转发 NOT RUN |
 
 [M3-007 配置管理收尾](tasks/M3-007-profile-storage.md) 已完成。
 
