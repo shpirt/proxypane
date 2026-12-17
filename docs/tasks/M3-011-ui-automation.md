@@ -92,15 +92,15 @@
 ```sh
 python3 -m unittest discover -s tests/ui
 devecocli device list
-python3 tests/ui/build.py --rev HEAD
+python3 tests/ui/build.py
 python3 tests/ui/run.py <构建输出目录> --target <本地模拟器地址> --controls
 ```
 
-- [构建脚本](../../tests/ui/build.py)归档指定提交，覆盖为当前工作区的 [ohosTest 源集](../../apps/harmony/entry/src/ohosTest/ets/test/List.test.ets)，仅在临时副本将包名改为 `com.shpirt.proxypane.uitest`。未提交的业务代码不会被带入。先构建 `entry`，再构建 `entry@ohosTest`。使用模拟器可安装的未签名 debug 包，不复制本地签名配置。输出目录包含两份 HAP 和记录提交、套件文件、内核与包哈希的清单。
+- [构建脚本](../../tests/ui/build.py)默认读取工作区业务源码和 [ohosTest 源集](../../apps/harmony/entry/src/ohosTest/ets/test/List.test.ets)，仅在临时副本将包名改为 `com.shpirt.proxypane.uitest`。显式指定 `--rev` 才取对应提交的业务代码。先构建 `entry`，再构建 `entry@ohosTest`。使用模拟器可安装的未签名 debug 包，不复制本地签名配置。输出目录包含两份 HAP 和记录提交、套件文件、内核与包哈希的清单。
 - [运行脚本](../../tests/ui/run.py)校验配对、设备类型、API、安装身份及更新时间，按 `ProxyPane#用例名` 独立执行。测试模块为 `entry_test`，运行器为 `OpenHarmonyTestRunner`。Hypium 单例超时 60 秒，`aa test` 等待 75 秒。初始化运行器后动态加载套件，避免 UITest 在 AbilityDelegator 注册前连接。每次结束仅停止专用测试包并等待 UITest 进程退出。
-- `--controls` 额外执行缺控件、零发现和故意断言失败。三者只有命中对应的故障类型才通过反向检查。正常运行要求首页、N01 和清理后首页全部通过。结果和局部截图保存到构建目录下的独立运行目录，不提交原始文件。意外中断残留非空库时停止，确认专用包状态后再恢复。
+- `--controls` 额外执行缺控件、零发现和故意断言失败。三者只有命中对应的故障类型才通过反向检查。正常运行要求首页、N01 和清理后首页全部通过。结果和局部截图保存到 `build/ui/runs/` 下的独立运行目录，不提交原始文件。意外中断残留非空库时停止，确认专用包状态后再恢复。
 - [配置样例](../../apps/harmony/entry/src/ohosTest/ets/test/Profiles.ets)使用实际 EntryAbility 上下文和正式导入校验，导入 A、B，重建 Ability 后由应用自行读取 A。用例结束按创建的 ID 移除样例并回读空库。[网格检查](../../apps/harmony/entry/src/ohosTest/ets/test/Grid.ets)验证组名和卡片子文本，再分别校验标题、八个成员的唯一选中态与唯一勾。局部截图只覆盖目标卡片所在区域，背景和描边由人工核对。
-- 历史对照分别将 `--rev` 改为下表三个提交，核对清单中的 `suite` 完全一致。每次使用对应目录中的两个包。测试 HAP 包含共享模块，跨提交混装会引入接口不匹配。旧版必须在第一次切换后返回 `stale` 和退出码 1，其他失败不能充当复现。
+- 历史对照分别指定下表三个 `--rev` 提交。每次先运行并记录结果，再构建下一提交，同场景的对照目录会被替换。核对各次清单中的 `suite` 完全一致。测试 HAP 包含共享模块，跨提交混装会引入接口不匹配。旧版必须在第一次切换后返回 `stale` 和退出码 1，其他失败不能充当复现。
 
 ## T0、T1 证据
 
@@ -183,7 +183,7 @@ python3 tests/profile/run_tests.py --node "$PP_NODE" --tsc "$PP_TSC" --only ui_p
 
 ## T3 页面回归
 
-在 API 26 专用模拟器上串行运行。测试包仍使用独立包名。构建使用已准备好的固定内核，测试代码来自工作区，应用来自指定提交。构建目录的 manifest 分别记录应用提交、测试源集、注入脚本和两个 HAP 的摘要。
+在 API 26 专用模拟器上串行运行。测试包仍使用独立包名。构建使用已准备好的固定内核，测试代码来自工作区，应用默认来自工作区。构建目录的 manifest 分别记录应用提交、测试源集、注入脚本和两个 HAP 的摘要。
 
 ```sh
 python3 tests/ui/build.py --fixture pages
@@ -226,9 +226,10 @@ python3 tests/ui/run.py <中宽测试包目录> --target <本机模拟器地址>
 
 ```sh
 python3 tests/ui/build.py --rev 084b0de --fixture latency
-python3 tests/ui/build.py --rev HEAD --fixture latency
-# 分别使用两次输出的目录，先跑历史对照，在专用手机和平板模拟器上分别运行
-python3 tests/ui/run.py <包目录> --target <模拟器地址> --case V01
+python3 tests/ui/run.py build/ui/controls/latency --target <模拟器地址> --case V01
+# 核对历史对照失败原因后再运行当前工作区版本
+python3 tests/ui/build.py --fixture latency
+python3 tests/ui/run.py build/ui/packages/latency --target <模拟器地址> --case V01
 python3 tests/ui/build.py --fixture pages
 python3 tests/ui/run.py <页面包目录> --target <模拟器地址> --width <sm或lg> --case V01Logs --case V02
 ```
@@ -275,7 +276,7 @@ python3 tests/ui/run.py <页面包目录> --target <模拟器地址> --width <sm
 
 - **主机**。沿用 [host-checks](../../.github/workflows/ci.yml) 的 [本地入口](../../scripts/ci.py)，新增独立的 UI runner host tests。单独复现用 `python3 -m unittest discover -s tests/ui`。输入仅为合成数据，覆盖执行器解析、失败分类、异常释放、脱敏、构建输入与视觉判定，不访问 SDK、设备或网络。主机汇总中的应用构建与设备行为仍为 NOT RUN。
 - **SDK**。在受控开发机准备[固定内核与依赖](../workflow.md#构建复用与清理)，从仓库根运行以下命令。普通包取指定提交的工程，保留原包名，检查 entry 身份、内核与已知测试注入标记，输出 SHA-256 后回收，禁止安装到设备。此处仅验证未签名 debug 包，不能替代发布构建。测试包对沿用 T0 的隔离包名与本地测试源覆盖，记录 manifest。构建和执行共用同一把锁。
-- **设备**。只在专用、解锁的 API 26 本地模拟器上执行，先核对目标，以下命令每次仅选择一台。运行前后检查空库，每例退出后检查 UITest 与应用进程释放。未找到所选模拟器或必需工具返回 2 并打印 NOT RUN。执行失败或采样不足均返回非零，必须核对独立运行目录中的 results.json，不自动重试。只输出预定义的分类，原始 aa 输出不写入报告。截图与测试产物留在本地。更多回归按 T2 至 T4 的复现步骤分别运行，真机 D01 仍由人工安排。没有新增远端工作流或分支门禁。
+- **设备**。只在专用、解锁的 API 26 本地模拟器上执行，先核对目标，以下命令每次仅选择一台。运行前后检查空库，每例退出后检查 UITest 与应用进程释放。未找到所选模拟器或必需工具返回 2 并打印 NOT RUN。执行失败或采样不足均返回非零，必须核对独立运行目录中的 summary.json 和 results.json，不自动重试。只输出预定义的分类，原始 aa 输出不写入报告。截图与测试产物留在本地。更多回归按 T2 至 T4 的复现步骤分别运行，真机 D01 仍由人工安排。没有新增远端工作流或分支门禁。
 
 ```sh
 rev=$(git rev-parse HEAD)

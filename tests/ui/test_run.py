@@ -189,7 +189,10 @@ class ReportTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder, patch('run.verify_hap'), patch('run.shutil.which', side_effect=tool), \
                 patch('run.subprocess.run', side_effect=command), patch('builtins.print') as output:
-            pair = Path(folder)
+            pair = Path(folder).resolve()
+            for mocker in (patch('run.RUNS', pair), patch('run.verify_request')):
+                mocker.start()
+                self.addCleanup(mocker.stop)
             for name in PACKAGES:
                 (pair / name).write_bytes(b'test')
             manifest = dict(packages={name: sha(pair / name) for name in PACKAGES}, fixture=fixture, revision='test')

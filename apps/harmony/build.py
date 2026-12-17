@@ -344,21 +344,26 @@ def publish(kind, hap, spdx, metadata):
             files[path.name] = hashlib.sha256(dest.read_bytes()).hexdigest()
         record = dict(metadata, storage='app-v1', purpose=kind, mode='debug', files=files)
         (new / 'manifest.json').write_text(json.dumps(record, indent=2) + '\n')
-        # Leave the previous set outside the disposable staging area until committed.
-        previous = target.with_name('.' + kind + '-previous')
-        if previous.exists() or previous.is_symlink():
-            raise BuildError(f'interrupted publication: inspect {previous}')
-        if target.exists():
-            target.rename(previous)
-        try:
-            new.rename(target)
-        except BaseException:
-            if previous.exists():
-                previous.rename(target)
-            raise
-        if previous.exists():
-            shutil.rmtree(previous)
+        replace_output(new, target)
     return target / hap.name
+
+
+def replace_output(new, target):
+    """Swap a checked directory under the shared lock. Callers validate ownership first."""
+    # Leave the previous set outside the disposable staging area until committed.
+    previous = target.with_name('.' + target.name + '-previous')
+    if previous.exists() or previous.is_symlink():
+        raise BuildError(f'interrupted publication: inspect {previous}')
+    if target.exists():
+        target.rename(previous)
+    try:
+        new.rename(target)
+    except BaseException:
+        if previous.exists():
+            previous.rename(target)
+        raise
+    if previous.exists():
+        shutil.rmtree(previous)
 
 
 def export_candidate(root, revision):

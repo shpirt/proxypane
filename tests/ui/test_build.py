@@ -1,6 +1,7 @@
 """Offline checks for UI build inputs and disposable package reuse."""
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -48,7 +49,7 @@ class BuildTest(unittest.TestCase):
             build.validate_core(inputs, pin)
 
     @patch('build.toolchain', return_value=['sdk'])
-    def test_key_tracks_commit_fixture_suite_dependencies_and_toolchain(self, tools):
+    def test_key_tracks_source_fixture_suite_dependencies_and_toolchain(self, tools):
         key = build.fingerprint(self.root, 'rev', 'pages')
         self.assertIsNotNone(key)
         self.assertNotEqual(key, build.fingerprint(self.root, 'other', 'pages'))
@@ -61,7 +62,51 @@ class BuildTest(unittest.TestCase):
         tools.return_value = ['other']
         self.assertNotEqual(key, build.fingerprint(self.root, 'rev', 'pages'))
         tools.return_value = None
-        self.assertIsNone(build.fingerprint(self.root, 'rev', 'pages'))
+        unknown = build.fingerprint(self.root, 'rev', 'pages')
+        self.assertNotEqual(key, unknown)
+        self.assertNotEqual(unknown, build.fingerprint(self.root, 'other', 'pages'))
+
+    def test_saved_sources_exclude_local_profile_and_deleted_files(self):
+        root = self.root.resolve()
+        def git(*args):
+            subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
+
+        git('init', '-q')
+        profile = root / build.PROFILE
+        profile.parent.mkdir(parents=True)
+        profile.write_text('template')
+        source = profile.parent / 'Node.ets'
+        source.write_text('committed')
+        git('add', '.')
+        git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base')
+        with patch('build.ROOT', root):
+            first = build.workspace_files('HEAD')
+            profile.write_text('local signing material')
+            (root / 'README.md').touch()
+            self.assertEqual(first, build.workspace_files('HEAD'))
+            source.write_text('staged')
+            git('add', str(source))
+            source.write_text('saved')
+            new = source.with_name('Added.ets')
+            new.write_text('added')
+            snapshot = build.workspace_files('HEAD')
+            self.assertEqual(snapshot[build.PROFILE], b'template')
+            self.assertEqual(snapshot[source.relative_to(root)], b'saved')
+            self.assertEqual(snapshot[new.relative_to(root)], b'added')
+            source.unlink()
+            self.assertNotIn(source.relative_to(root), build.workspace_files('HEAD'))
+            source.symlink_to(profile)
+            with self.assertRaisesRegex(ValueError, 'Linked'):
+                build.workspace_files('HEAD')
+
+    def test_unmanaged_report_prevents_pair_replacement(self):
+        dest = self.root / 'pages'
+        dest.mkdir()
+        report = dest / 'results.json'
+        report.write_text('[]')
+        with self.assertRaisesRegex(ValueError, 'Unmanaged'):
+            build.publish_pair(self.root / 'new', dest, 'pages')
+        self.assertTrue(report.exists())
 
     def test_pair_requires_matching_key_and_both_verified_modules(self):
         pair = self.root / 'pair-example'
@@ -74,15 +119,15 @@ class BuildTest(unittest.TestCase):
                 hap.writestr('module.json', json.dumps(dict(app=dict(bundleName=build.BUNDLE),
                                                             module=dict(name=module))))
             hashes[path.name] = build.sha(path)
-        manifest = dict(storage='ui-cache-v1', packages=hashes, key='key', revision='rev', fixture='pages')
+        manifest = dict(storage='ui-cache-v2', packages=hashes, key='key', revision='rev', fixture='pages')
         (pair / 'manifest.json').write_text(json.dumps(manifest))
-        self.assertEqual(build.reusable(self.root, 'key', 'rev', 'pages'), pair)
+        self.assertTrue(build.reusable(pair, 'key', 'pages'))
         for key in ('changed', None):
-            self.assertIsNone(build.reusable(self.root, key, 'rev', 'pages'))
+            self.assertFalse(build.reusable(pair, key, 'pages'))
         hashes['extra.hap'] = 'unexpected'
         (pair / 'manifest.json').write_text(json.dumps(manifest))
-        self.assertIsNone(build.reusable(self.root, 'key', 'rev', 'pages'))
+        self.assertFalse(build.reusable(pair, 'key', 'pages'))
         del hashes['extra.hap']
         (pair / 'manifest.json').write_text(json.dumps(manifest))
         path.write_bytes(b'corrupt')
-        self.assertIsNone(build.reusable(self.root, 'key', 'rev', 'pages'))
+        self.assertFalse(build.reusable(pair, 'key', 'pages'))

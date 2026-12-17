@@ -1,4 +1,4 @@
-"""Build an isolated emulator HAP pair from one committed revision plus this test suite."""
+"""Build an isolated emulator HAP pair from saved workspace sources or an explicit historical revision."""
 from __future__ import annotations
 
 import argparse
@@ -96,7 +96,7 @@ def validate_core(inputs, pin):
         raise ValueError('Prepare pinned sing-box inputs with apps/harmony/build.py first')
 
 
-def verify_core(pair, config, pin, inputs):
+def native_builder():
     # Use the production ELF checks, including comparison after DevEco strips the library.
     previous = sys.path.copy()
     try:
@@ -104,6 +104,11 @@ def verify_core(pair, config, pin, inputs):
         from apps.harmony import build as native
     finally:
         sys.path[:] = previous
+    return native
+
+
+def verify_core(pair, config, pin, inputs):
+    native = native_builder()
     library = (inputs / pin['build']['library']).read_bytes()
     if hashlib.sha256(library).hexdigest() != pin['build']['artifactSha256']:
         raise ValueError('Core changed during build')
@@ -120,55 +125,120 @@ def toolchain():
     return [sha(p) for p in versions] + [sha(Path(cli))]
 
 
-def fingerprint(local, revision, fixture):
-    tools = toolchain()
-    if not tools:
-        return None
-    inputs = {'revision': revision, 'fixture': fixture, 'tools': tools}
+SOURCE_DIRS = (str(APP), 'modules', 'native/bridge', 'native/cores')
+PROFILE = APP / 'build-profile.json5'
+SOURCE_TYPES = {'.ets', '.ts', '.js', '.cjs', '.json', '.json5', '.cpp', '.c', '.h', '.hpp', '.txt',
+                '.cmake', '.png', '.jpg', '.webp', '.svg', '.xml', '.so'}
+
+
+def workspace_files(revision):
+    """Only saved build inputs. Git supplies names, never the contents of the index."""
+    paths = subprocess.check_output(['git', 'ls-files', '--cached', '--others', '--exclude-standard',
+                                     '-z', '--', *SOURCE_DIRS], cwd=ROOT)
+    profile = subprocess.check_output(['git', 'show', revision + ':' + str(PROFILE)], cwd=ROOT)
+    files = {PROFILE: profile}
+    for raw in sorted(set(paths.split(b'\0')) - {b''}):
+        name = Path(os.fsdecode(raw))
+        if name == PROFILE or (APP / SUITE) in name.parents:
+            continue
+        if name.name in ('BuildProfile.ets', 'local.properties', '.gitignore'):
+            continue
+        if name.suffix in ('.md', '.py', '.fixture') and 'resources' not in name.parts:
+            continue
+        if set(name.parts) & {'oh_modules', '.core-inputs', 'build', '.hvigor', '.cxx', 'node_modules'}:
+            continue
+        path = ROOT / name
+        if path.resolve() != path or path.is_symlink():
+            raise ValueError('Linked workspace source')
+        if path.is_file():
+            if name.suffix not in SOURCE_TYPES:
+                raise ValueError(f'Unsupported workspace input: {name}')
+            files[name] = path.read_bytes()
+    return files
+
+
+def source_digest(files):
+    hashes = {str(name): hashlib.sha256(content).hexdigest() for name, content in files.items()}
+    return hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+
+
+def fingerprint(local, source, fixture):
+    inputs = {'source': source, 'fixture': fixture, 'tools': toolchain()}
     for name in ('build.py', 'pages.py', 'pages.ets', 'hold.ets'):
         inputs[name] = sha(Path(__file__).with_name(name))
     for folder in (SUITE, *LOCAL_INPUTS):
         base = local / folder
         if base.is_symlink() or not base.is_dir():
-            return None
+            raise ValueError('Missing or linked build input')
         for path in sorted(base.rglob('*')):
             key = str(path.relative_to(local))
             if path.is_symlink():
                 link = os.readlink(path)
                 if folder == SUITE or os.path.isabs(link) or not path.resolve().is_relative_to(ROOT):
-                    return None
+                    raise ValueError('External build input')
                 inputs[key] = ['link', link]
             elif path.is_file():
                 inputs[key] = sha(path)
     return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
 
 
-def reusable(directory, key, revision, fixture):
-    if not key:
-        return None
-    for dest in sorted(directory.glob('pair-*'), key=lambda p: p.lstat().st_mtime, reverse=True):
-        if dest.is_symlink() or not dest.is_dir():
-            continue
-        try:
-            if (dest / 'manifest.json').is_symlink():
-                continue
-            manifest = json.loads((dest / 'manifest.json').read_bytes())
-            if (not isinstance(manifest, dict) or manifest.get('storage') != 'ui-cache-v1'
-                    or manifest.get('key') != key or manifest.get('revision') != revision
-                    or manifest.get('fixture') != fixture):
-                continue
-            if set(manifest['packages']) != {f'entry-{target}-unsigned.hap' for target, _ in TARGETS}:
-                continue
-            for target, _ in TARGETS:
-                path = dest / f'entry-{target}-unsigned.hap'
-                if path.is_symlink() or not path.is_file() or sha(path) != manifest['packages'][path.name]:
-                    raise ValueError('Changed HAP')
-                verify_hap(path, 'entry' if target == 'default' else 'entry_test')
-        except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
-            continue
-        dest.touch()
-        return dest
-    return None
+def verify_request(pair, manifest):
+    """Reject a superseded pair before installation, including changed test overlays."""
+    if manifest.get('storage') != 'ui-cache-v2':
+        raise ValueError('Rebuild the UI pair using the current builder')
+    local = ROOT / APP
+    fixture = manifest['fixture']
+    if manifest['workspace']:
+        source = source_digest(workspace_files('HEAD'))
+        config = json.loads((ROOT / 'config/cores.json').read_bytes())
+    else:
+        source = manifest['revision']
+        if not isinstance(source, str) or len(source) != 40 or any(c not in '0123456789abcdef' for c in source):
+            raise ValueError('Invalid control revision')
+        config = json.loads(subprocess.check_output(['git', 'show', source + ':config/cores.json'], cwd=ROOT))
+    if source != manifest['source'] or fingerprint(local, source, fixture) != manifest['key']:
+        raise ValueError('UI inputs changed; rebuild the pair')
+    pin = next(item for item in config['cores'] if item['id'] == 'sing-box')
+    inputs = local / '.core-inputs'
+    validate_core(inputs, pin)
+    if manifest['core'] != pin['build']['artifactSha256']:
+        raise ValueError('Core mismatch')
+    verify_core(pair, config, pin, inputs)
+
+
+def reusable(dest, key, fixture):
+    if not key or dest.is_symlink() or not dest.is_dir():
+        return False
+    try:
+        if (dest / 'manifest.json').is_symlink():
+            return False
+        manifest = json.loads((dest / 'manifest.json').read_bytes())
+        if (not isinstance(manifest, dict) or manifest.get('storage') != 'ui-cache-v2'
+                or manifest.get('key') != key or manifest.get('fixture') != fixture):
+            return False
+        if set(manifest['packages']) != {f'entry-{target}-unsigned.hap' for target, _ in TARGETS}:
+            return False
+        for target, _ in TARGETS:
+            path = dest / f'entry-{target}-unsigned.hap'
+            if path.is_symlink() or not path.is_file() or sha(path) != manifest['packages'][path.name]:
+                return False
+            verify_hap(path, 'entry' if target == 'default' else 'entry_test')
+    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
+        return False
+    return True
+
+
+def publish_pair(dest, target, fixture):
+    if target.is_symlink():
+        raise ValueError('Refusing linked output')
+    if target.exists():
+        expected = {'manifest.json', *(f'entry-{t}-unsigned.hap' for t, _ in TARGETS)}
+        if any(p.name not in expected or p.is_symlink() or not p.is_file() for p in target.iterdir()):
+            raise ValueError('Unmanaged files in package directory')
+        old = json.loads((target / 'manifest.json').read_bytes())
+        if not isinstance(old, dict) or old.get('storage') != 'ui-cache-v2' or old.get('fixture') != fixture:
+            raise ValueError('Unmanaged package directory')
+    native_builder().replace_output(dest, target)
 
 
 def build(ref, fixture, rebuild=False):
@@ -182,31 +252,51 @@ def build(ref, fixture, rebuild=False):
 
 
 def build_locked(ref, fixture, rebuild, directory):
+    workspace = ref is None and fixture is not None
+    ref = ref or 'HEAD'
     rev = subprocess.check_output(['git', 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}'],
                                   cwd=ROOT, text=True).strip()
     local = ROOT / APP
     inputs = local / '.core-inputs'
-    config = json.loads(subprocess.check_output(['git', 'show', rev + ':config/cores.json'], cwd=ROOT))
+    config = json.loads((ROOT / 'config/cores.json').read_bytes() if workspace else
+                        subprocess.check_output(['git', 'show', rev + ':config/cores.json'], cwd=ROOT))
     pin = next(item for item in config['cores'] if item['id'] == 'sing-box')
     validate_core(inputs, pin)
-    key = fingerprint(local, rev, fixture) if fixture is not None else None
-    if fixture is not None and not rebuild:
-        hit = reusable(directory, key, rev, fixture)
-        if hit:
-            verify_core(hit, config, pin, inputs)
+    files = workspace_files(rev) if workspace else None
+    source = source_digest(files) if workspace else rev
+    if fixture is not None:
+        if fixture not in ('none', 'latency', 'stale', 'pages', 'unclipped', 'medium'):
+            raise ValueError('Unknown fixture')
+        packages = directory / ('packages' if workspace else 'controls')
+        if packages.is_symlink():
+            raise ValueError('Linked packages directory')
+        packages.mkdir(exist_ok=True)
+        published = packages / fixture
+        key = fingerprint(local, source, fixture)
+        if not rebuild and toolchain() and reusable(published, key, fixture):
+            verify_request(published, json.loads((published / 'manifest.json').read_bytes()))
             print('Reused verified HAP pair')
-            return hit
+            return published
     with tempfile.TemporaryDirectory(prefix='.stage-', dir=directory) as tmp:
         dest = Path(tmp) / 'pair'
         dest.mkdir(mode=0o700)
-        with tempfile.TemporaryFile() as archive:
-            subprocess.run(['git', 'archive', rev, str(APP), 'modules', 'native/bridge', 'native/cores'],
-                           cwd=ROOT, stdout=archive, check=True)
-            archive.seek(0)
-            subprocess.run(['tar', '-xf', '-'], cwd=tmp, stdin=archive, check=True)
+        if workspace:
+            for name, content in files.items():
+                path = Path(tmp) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+        else:
+            with tempfile.TemporaryFile() as archive:
+                subprocess.run(['git', 'archive', rev, str(APP), 'modules', 'native/bridge', 'native/cores'],
+                               cwd=ROOT, stdout=archive, check=True)
+                archive.seek(0)
+                subprocess.run(['tar', '-xf', '-'], cwd=tmp, stdin=archive, check=True)
         app = Path(tmp) / APP
         for item in LOCAL_INPUTS:
             shutil.copytree(local / item, app / item, symlinks=True)
+            for child in (app / item).rglob('*'):
+                if child.is_symlink() and not child.resolve().is_relative_to(Path(tmp)):
+                    raise ValueError('Dependency escapes UI snapshot')
         if fixture is None:
             # Untouched archive, no test overlay, bundle substitution or installation.
             subprocess.run(['devecocli', 'build', '--modules', 'entry', '--build-mode', 'debug'], cwd=app, check=True)
@@ -238,22 +328,25 @@ def build_locked(ref, fixture, rebuild, directory):
             hashes[name] = sha(path)
         verify_core(dest, config, pin, inputs)
         suite = {str(p.relative_to(app / SUITE)): sha(p) for p in (app / SUITE).rglob('*') if p.is_file()}
-        if key != fingerprint(local, rev, fixture):
+        if workspace and source != source_digest(workspace_files(rev)):
+            raise ValueError('Workspace changed during build')
+        if key != fingerprint(local, source, fixture) or (workspace and config != json.loads(
+                (ROOT / 'config/cores.json').read_bytes())):
             raise ValueError('Inputs changed during build')
-        manifest = dict(storage='ui-cache-v1', key=key, fixture=fixture, revision=rev,
+        manifest = dict(storage='ui-cache-v2', key=key, fixture=fixture, revision=rev,
+                        source=source, workspace=workspace, toolchainKnown=bool(toolchain()),
                         suite=suite, packages=hashes, core=pin['build']['artifactSha256'])
         if fixture in ('pages', 'unclipped', 'medium'):
             manifest['injection'] = {name: sha(Path(__file__).with_name(name))
                                      for name in ('pages.py', 'pages.ets', 'build.py')}
         (dest / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
-        published = directory / ('pair-' + rev[:8] + '-' + Path(tmp).name.removeprefix('.stage-'))
-        dest.rename(published)
+        publish_pair(dest, published, fixture)
         return published
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--rev', default='HEAD')
+    parser.add_argument('--rev', help='Explicit committed business code; default uses saved workspace sources')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--fixture', choices=('none', 'latency', 'stale', 'pages', 'unclipped', 'medium'), default='none')
     mode.add_argument('--ordinary', action='store_true', help='Build and verify a disposable ordinary HAP only')
