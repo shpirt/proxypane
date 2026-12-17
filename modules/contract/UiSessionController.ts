@@ -695,6 +695,9 @@ export class UiSessionCoordinator {
     const previousTarget = this.lastSnapshot?.policy?.globalOutbound;
     const sameOperation = this.lastSnapshot?.session.operationId === snapshot.session.operationId &&
       this.lastSnapshot?.profileRef === snapshot.profileRef;
+    if (!sameOperation && this.lastSnapshot?.session.state === 'Connected' && snapshot.session.state === 'Connected') {
+      this.ports.onNodesClear();
+    }
     const prev = describeServiceSnapshot(this.lastSnapshot);
     this.lastSnapshot = snapshot;
     this.snapshotView = snapshot;

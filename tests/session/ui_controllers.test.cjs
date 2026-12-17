@@ -183,9 +183,7 @@ function setupHarness(overrides = {}) {
     },
     onAutoLogSync: () => {},
     onNodesRefresh: (ifEmptyOnly) => {
-      if (!ifEmptyOnly || nodesCtrl?.snapshot().nodeGroups.length === 0) {
-        nodesCtrl?.runLoadGroups();
-      }
+      nodesCtrl?.runLoadGroups(ifEmptyOnly);
     },
     reflectOfflineSelection: (group, node) => nodesCtrl.reflectOfflineSelection(group, node),
     takeOverSelection: group => nodesCtrl?.takeOverSelection(group),
@@ -476,6 +474,54 @@ async function main() {
     await flush();
     h.session.handleAuthResult(1, false);
     assert.equal(h.session.isSessionConnected(), true);
+    h.session.dispose();
+  }
+  // Busy reads must be superseded by one fresh read, including replay and hot reload.
+  for (const scenario of ['global', 'replay', 'reload', 'probe', 'disconnect']) {
+    const h = setupHarness(scenario === 'replay' ? { savedSelections: { 'prof-a': { Proxy: 'jp-01' } } } : {});
+    const nodes = h.nodesCtrl;
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await flush();
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    let reads = 0;
+    h.client.listGroups = async () => {
+      const page = structuredClone(h.client.groupsPages[0]);
+      if (++reads === 1 && scenario !== 'probe') await gate;
+      return page;
+    };
+    if (scenario === 'probe') {
+      h.client.probeNodes = async () => {
+        await gate;
+        return { results: [{ id: 'jp-01', ok: true, delayMs: 12, errorCode: '' }], busy: false };
+      };
+      nodes.runProbeGroup(h.client.groupsPages[0].groups[0], 'https://example.org/');
+    } else nodes.runLoadGroups();
+    if (scenario === 'global') {
+      await h.session.selectGlobalOutbound('jp-01');
+    } else if (scenario === 'replay') {
+      await nodes.replaySavedSelections(h.session.getOperationId(), 'prof-a', 'prof-a:r1', h.client.epoch, '');
+    } else if (scenario === 'disconnect') {
+      nodes.runLoadGroups();
+      await h.session.disconnectVpn();
+    } else {
+      h.setSelectedRef('prof-a:r2');
+      h.client.groupsPages[0].groups[0].id = 'Replacement';
+      assert.equal(await h.session.reloadSelectedProfile(), true);
+    }
+    release();
+    await flush();
+    const state = nodes.snapshot();
+    assert.equal(state.runtimeGroupsState, scenario === 'disconnect' ? 'idle' : 'loaded', scenario);
+    assert.equal(reads, ({ global: 2, replay: 3, reload: 2, probe: 1, disconnect: 1 })[scenario], scenario);
+    if (scenario === 'global' || scenario === 'replay') {
+      assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+      assert.equal(state.nodeGroups[0].selected, 'jp-01');
+    } else if (scenario !== 'disconnect') {
+      assert.equal(state.nodeGroups[0].id, 'Replacement');
+      assert.equal(state.nodeLatencyMap['jp-01'], undefined);
+    }
     h.session.dispose();
   }
   await testAppProxyEditor();

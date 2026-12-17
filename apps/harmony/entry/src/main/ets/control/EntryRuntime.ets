@@ -159,9 +159,8 @@ export class EntryRuntime {
         }
       },
       onNodesRefresh: (ifEmptyOnly: boolean): void => {
-        if (!this.lifecycle.disposed && isControlEnabled(this.coreDescriptor, 'groups') &&
-          (!ifEmptyOnly || (this.nodesCtrl?.snapshot().nodeGroups.length ?? 0) === 0)) {
-          this.nodesCtrl?.runLoadGroups();
+        if (!this.lifecycle.disposed && isControlEnabled(this.coreDescriptor, 'groups')) {
+          this.nodesCtrl?.runLoadGroups(ifEmptyOnly);
         }
       },
       reflectOfflineSelection: (groupId: string, nodeId: string): void => {
