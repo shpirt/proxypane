@@ -217,6 +217,7 @@ export interface UiSessionClientLike {
   getCurrentEpoch?(): string;
   attach(endpoint: string, revision: string): Promise<ServiceSnapshot | undefined>;
   verifyConnection?(): Promise<ServiceSnapshot | undefined>;
+  cancelConnectRetry(): void;
   connectWithRetry(endpoint: string, revision: string, deadlineMs: number): Promise<void>;
   subscribe(args: SubscribeArgs): Promise<void>;
   start(operationId: string, profileRef: string, policy: SessionPolicy): Promise<ServiceSnapshot>;
@@ -628,6 +629,7 @@ export class UiSessionCoordinator {
         this.errorKey = userErrorKey('auth_denied');
         this.connectAttemptGen++;
         this.launchingService = false;
+        this.ports.client.cancelConnectRetry();
         this.setServiceShow('Service: authorization denied');
         this.ports.onNotificationSync();
       }
@@ -1344,6 +1346,9 @@ export class UiSessionCoordinator {
       return await this.startPolicy(this.ports.generateOperationId(), profileRef, policy,
         targetProfileId, targetRouting);
     } catch (error) {
+      if (this.lastAuthDeniedAttempt === attempt) {
+        return false;
+      }
       if (!this.disposed && !this.isConnectCancelled(attempt) && !this.historyConnected) {
         this.ports.onProcessEvent(attempt, 'failed');
       }

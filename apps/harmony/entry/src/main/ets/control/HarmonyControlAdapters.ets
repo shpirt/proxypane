@@ -73,6 +73,7 @@ export function sessionCommands(client: ControlSessionClient): UiSessionClientLi
         throw err as Error;
       }
     },
+    cancelConnectRetry: (): void => client.cancelConnectRetry(),
     connectWithRetry: async (endpoint: string, revision: string, deadlineMs: number): Promise<void> => {
       await client.connectWithRetry(endpoint, revision, deadlineMs);
     },

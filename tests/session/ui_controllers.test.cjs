@@ -87,6 +87,7 @@ function setupHarness(overrides = {}) {
       calls.push(['attach', ep, rev]);
       return client.attachResult;
     },
+    cancelConnectRetry() {},
     async connectWithRetry(ep, rev, deadline) {
       calls.push(['connectWithRetry', ep, rev, deadline]);
       client.connected = true;
@@ -455,6 +456,27 @@ async function main() {
       assert.equal(h.session.snapshot().stopBusy, false);
       h.session.dispose();
     }
+  }
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    let rejectRetry;
+    h.client.connectWithRetry = () => new Promise((_, reject) => { rejectRetry = reject; });
+    h.client.cancelConnectRetry = () => rejectRetry(new Error('no service: denied'));
+    h.session.runConnect();
+    await flush();
+    assert.ok(rejectRetry);
+    h.session.handleAuthResult(1, false);
+    await flush();
+    assert.equal(h.session.snapshot().connectBusy, false);
+    assert.equal(h.session.snapshot().homeErrorKind, 'auth_denied');
+    assert.match(h.session.snapshot().userErrorText, /VPN 权限/);
+    h.client.connectWithRetry = async () => {};
+    h.session.runConnect();
+    await flush();
+    h.session.handleAuthResult(1, false);
+    assert.equal(h.session.isSessionConnected(), true);
+    h.session.dispose();
   }
   await testAppProxyEditor();
   // A policy reload replaces the service operation, but still belongs to the same connection attempt.

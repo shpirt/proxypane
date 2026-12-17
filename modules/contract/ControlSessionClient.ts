@@ -331,6 +331,17 @@ export class ControlSessionClient {
     }
   }
 
+  /** Permission denial ends the startup handshake without issuing a service stop. */
+  cancelConnectRetry(): void {
+    if (this.closed || this.stopIntent || this.status !== 'connecting') {
+      return;
+    }
+    this.opToken++;
+    this.cancelRetrySleep();
+    this.dropTransport('authorization denied').catch(() => {});
+    this.setStatus('disconnected');
+  }
+
   /** Connects to a starting Extension, retrying until deadlineMs at >= reconnectMinMs. */
   async connectWithRetry(path: string, revision: string, deadlineMs: number): Promise<ServiceSnapshot> {
     if (this.closed) {
@@ -637,7 +648,11 @@ export class ControlSessionClient {
   }
 
   private async connectOnce(path: string, revision: string): Promise<ControlResponse> {
+    const token = this.opToken;
     await this.dropTransport('replacing transport');
+    if (this.closed || token !== this.opToken) {
+      throw new Error('connect aborted');
+    }
     const transport = this.factory();
     const gen = ++this.generation;
     this.reader = new ByteFrameReader();
@@ -689,6 +704,9 @@ export class ControlSessionClient {
           await this.dropTransport('hello failed');
         }
         throw error as Error;
+      }
+      if (this.generation !== gen || this.opToken !== token) {
+        throw new Error('connect aborted');
       }
       if (!hello.ok || !hello.epoch || hello.rev !== revision || hello.snapshot === undefined) {
         if (this.generation === gen) {
