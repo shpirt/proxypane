@@ -131,3 +131,11 @@ test('a running revision can be projected independently and discarded if it ends
   assert.equal(binding.capabilities(running), caps);
   assert.equal(binding.selectedRef(), '');
 });
+
+test('local import names tolerate malformed escapes and strip directional controls', () => {
+  const { profileName } = load('HarmonyProfileAccess');
+  assert.equal(profileName('file:///100%.json'), '100%');
+  assert.equal(profileName('file:///100%25.JSON'), '100%');
+  assert.equal(profileName('file:///hello%20world%E2%80%AE.json'), 'hello world');
+  assert.equal(profileName('file:///a\u202eb%zz.json'), 'ab%zz');
+});
