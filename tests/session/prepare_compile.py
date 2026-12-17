@@ -10,8 +10,13 @@ import subprocess
 import json
 from pathlib import Path
 import shutil
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+sys.path.insert(0, str(ROOT))
+from apps.harmony import build as native  # noqa: E402
 
 
 def main():
@@ -28,8 +33,12 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             parser.error('another build or UI run is active')
-        if not (app / '.core-inputs/core.cmake').is_file():
-            parser.error('prepare the formal app core inputs first')
+        try:
+            config = native.validate_registry(json.loads(native.REGISTRY.read_bytes()))
+            pin, _ = native.select_core(config, 'sing-box')
+            native.validate_staged_core(app / '.core-inputs', pin)
+        except (native.BuildError, ValueError, OSError, KeyError) as exc:
+            parser.error(f'{exc}. Run python3 apps/harmony/build.py prepare --core sing-box')
         template = subprocess.check_output(['git', 'show', 'HEAD:apps/harmony/build-profile.json5'], cwd=ROOT)
         ignored = shutil.ignore_patterns('build', '.hvigor', '.cxx', 'oh_modules', 'node_modules',
                                          '__pycache__', 'local.properties', 'BuildProfile.ets')

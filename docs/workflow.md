@@ -80,7 +80,7 @@ python3 apps/harmony/build.py debug --core sing-box
 ### 构建复用与清理
 
 1. **准备固定内核。** 从仓库根执行 `python3 apps/harmony/build.py prepare --core sing-box --core-artifacts <库和头文件所在目录>`。来源可用已有发布资产。校验通过后写入 `build/cores/<coreId>/<版本>-<ABI>/`，并为 UI 与会话测试生成 `apps/harmony/.core-inputs`。切换分支后可用 `python3 apps/harmony/build.py prepare --core sing-box` 重新匹配标准目录。只读检查用 `python3 apps/harmony/build.py --core sing-box --check-only`。缺少或不匹配时先恢复同版库和头文件，确需重建时才显式执行[从零构建](../README.md#从零源码构建)。禁止在验收中用 `--allow-unpinned` 绕过校验。
-2. **打包应用。** `debug --core sing-box` 使用工作区和增量编译，暂存输入变化或缺少上轮输出时回退干净构建。`candidate --core sing-box` 从当前 HEAD 隔离导出源码和无密钥工程配置，工程依赖声明和锁文件须与 HEAD 一致，复用已安装的工程依赖，干净构建。两者均调用 `python3 apps/harmony/build.py`，默认从 `build/cache/go-mod/` 读取配套 Go 模块，也可用 `--module-cache <目录>`。每次检查包和 SBOM。该缓存与主机测试的 `PP_GO_TEST_CACHE` 编译缓存分开，不复用测试结果。
+2. **打包应用。** `debug --core sing-box` 使用工作区和增量编译，暂存输入变化或缺少上轮输出时回退干净构建。`candidate --core sing-box` 从当前 HEAD 隔离导出源码和无密钥工程配置，构建与 SBOM 脚本、工程依赖声明和锁文件须与 HEAD 一致。隔离副本复用本机安装的依赖，清单中的 `installedDependenciesSha256` 记录复制时的文件内容和链接目标摘要。SDK 和本机依赖仍是本地输入。两者均调用 `python3 apps/harmony/build.py`，默认从 `build/cache/go-mod/` 读取配套 Go 模块，也可用 `--module-cache <目录>`。每次检查包和 SBOM。该缓存与主机测试的 `PP_GO_TEST_CACHE` 编译缓存分开，不复用测试结果。
    - 成功后分别更新 `build/debug/` 或 `build/candidate/` 的未签名 HAP、SPDX 和 `manifest.json`。核对本次退出状态、来源、提交与摘要。失败后上一次成功包可能仍在，不得继续安装。遇到共享锁冲突时等待在途构建或测试结束。保留无子命令的旧入口和原始 DevEco 输出路径。
    - Candidate 表示待验收，两种入口当前均使用 DevEco debug 模式。签名、真机与[发布门禁](testing.md#公开发布前门禁)独立核验，按版本保留的发布资产不参与滚动替换。
 3. **模拟器 UI 测试。** 先用上述 prepare 准备内核，无需构建普通 HAP。之后按[任务复现步骤](tasks/M3-011-ui-automation.md#t0t1-复现)运行。构建器对照目标源码的内核登记检查版本、ABI、SHA-256，复核主包内核加载内容和桥接依赖。输入不匹配时停止，先恢复正确内核。切换用例、设备或重跑时复用同一对包，模拟器串行执行，每次仍独立运行测试并记录结果。

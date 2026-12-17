@@ -42,7 +42,23 @@ class BuildTest(unittest.TestCase):
                         pinned=True, librarySha256=build.sha(library))
         (inputs / 'inputs.json').write_text(json.dumps(metadata))
         build.validate_core(inputs, pin)
+        library.unlink()
+        with self.assertRaises(ValueError):
+            build.validate_core(inputs, pin)
+        original = self.root / 'original'
+        original.write_bytes(b'original')
+        library.symlink_to(original)
+        with self.assertRaises(ValueError):
+            build.validate_core(inputs, pin)
+        library.unlink()
+        library.write_bytes(b'original')
+        (inputs / 'inputs.json').write_text(json.dumps(dict(metadata, pinned=False)))
+        with self.assertRaises(ValueError):
+            build.validate_core(inputs, pin)
+        (inputs / 'inputs.json').write_text(json.dumps(metadata))
         library.write_bytes(b'changed')
+        with self.assertRaises(ValueError):
+            build.validate_core(inputs, pin)
         metadata['librarySha256'] = build.sha(library)
         (inputs / 'inputs.json').write_text(json.dumps(metadata))
         with self.assertRaisesRegex(ValueError, 'pinned'):

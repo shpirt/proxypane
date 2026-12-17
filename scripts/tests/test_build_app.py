@@ -402,9 +402,39 @@ class Main(unittest.TestCase):
             self.assertEqual(self.run_main('debug')[0], 1)
         self.assertTrue((target / '.keep').is_file())
 
-    def test_candidate_refuses_uncommitted_dependency_declarations(self):
+    def candidate_snapshot(self):
         snapshot = Path(self.directory.name) / 'snapshot'
-        snapshot.mkdir()
+        (snapshot / 'apps/harmony').mkdir(parents=True)
+        build_app.APP.mkdir(exist_ok=True)
+        for name in ('build.py', 'sbom.py'):
+            (build_app.APP / name).write_text('original')
+            (snapshot / 'apps/harmony' / name).write_text('original')
+        return snapshot
+
+    def test_candidate_rejects_modified_tools(self):
+        snapshot = self.candidate_snapshot()
+        with mock.patch.object(build_app.subprocess, 'run'):
+            for name in ('build.py', 'sbom.py'):
+                (build_app.APP / name).write_text('changed')
+                with self.assertRaisesRegex(build_app.BuildError, 'differs from HEAD'):
+                    build_app.export_candidate(snapshot, 'abc')
+                (build_app.APP / name).write_text('original')
+
+    def test_candidate_identifies_copied_dependencies(self):
+        snapshot = self.candidate_snapshot()
+        for folder in ('oh_modules', 'entry/oh_modules', 'vpn/oh_modules'):
+            (build_app.APP / folder).mkdir(parents=True)
+        with mock.patch.object(build_app.subprocess, 'run'):
+            dep = build_app.APP / 'oh_modules/module'
+            dep.write_text('first')
+            before = build_app.export_candidate(snapshot, 'abc')
+            for folder in ('oh_modules', 'entry/oh_modules', 'vpn/oh_modules'):
+                build_app.shutil.rmtree(snapshot / 'apps/harmony' / folder)
+            dep.write_text('second')
+            self.assertNotEqual(before, build_app.export_candidate(snapshot, 'abc'))
+
+    def test_candidate_refuses_uncommitted_dependency_declarations(self):
+        snapshot = self.candidate_snapshot()
         build_app.APP.mkdir(exist_ok=True)
         (build_app.APP / 'oh-package-lock.json5').write_text('{}')
         with mock.patch.object(build_app.subprocess, 'run'):
@@ -412,8 +442,7 @@ class Main(unittest.TestCase):
                 build_app.export_candidate(snapshot, 'abc')
 
     def test_candidate_export_uses_commit_and_rejects_external_dependency(self):
-        snapshot = Path(self.directory.name) / 'snapshot'
-        snapshot.mkdir()
+        snapshot = self.candidate_snapshot()
         for folder in ('oh_modules', 'entry/oh_modules', 'vpn/oh_modules'):
             (build_app.APP / folder).mkdir(parents=True)
         (build_app.APP / 'oh_modules/external').symlink_to(self.cache)

@@ -84,19 +84,7 @@ TARGETS = (('default', 'entry'), ('ohosTest', 'entry@ohosTest'))
 
 
 def validate_core(inputs, pin):
-    build = pin['build']
-    library = 'libppsingbox.so'
-    expected = dict(coreId=pin['id'], familyId=pin['familyId'], revision=pin['revision'],
-                    abi=build['abi'], librarySha256=build['artifactSha256'], pinned=True)
-    cmake = f'set(PP_CORE_ID "sing-box")\nset(PP_CORE_LIBRARY "{library}")\n'
-    if (inputs.is_symlink() or build['library'] != library
-            or {p.name for p in inputs.iterdir()} != {library, 'inputs.json', 'core.cmake'}
-            or any(p.is_symlink() or not p.is_file() for p in inputs.iterdir())):
-        raise ValueError('Unexpected core inputs')
-    metadata = json.loads((inputs / 'inputs.json').read_bytes())
-    if (metadata != expected or metadata['pinned'] is not True or (inputs / 'core.cmake').read_text() != cmake
-            or sha(inputs / library) != build['artifactSha256']):
-        raise ValueError('Prepare pinned sing-box inputs with apps/harmony/build.py first')
+    native_builder().validate_staged_core(inputs, pin)
 
 
 def native_builder():

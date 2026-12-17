@@ -290,6 +290,22 @@ def check_package(hap, registry, core_id, build, input_library):
     return libraries, needed
 
 
+def validate_staged_core(inputs, pin):
+    build = pin['build']
+    library = build['library']
+    expected = dict(coreId=pin['id'], familyId=pin['familyId'], revision=pin['revision'],
+                    abi=build['abi'], librarySha256=build['artifactSha256'], pinned=True)
+    cmake = f'set(PP_CORE_ID "{pin["id"]}")\nset(PP_CORE_LIBRARY "{library}")\n'
+    if (inputs.is_symlink() or not inputs.is_dir() or Path(library).name != library
+            or {p.name for p in inputs.iterdir()} != {library, 'inputs.json', 'core.cmake'}
+            or any(p.is_symlink() or not p.is_file() for p in inputs.iterdir())):
+        raise ValueError('Unexpected core inputs')
+    metadata = json.loads((inputs / 'inputs.json').read_bytes())
+    if (metadata != expected or metadata['pinned'] is not True or (inputs / 'core.cmake').read_text() != cmake
+            or hashlib.sha256((inputs / library).read_bytes()).hexdigest() != build['artifactSha256']):
+        raise ValueError('Prepare pinned inputs with apps/harmony/build.py first')
+
+
 def staged_inputs_match(expected, directory=None):
     """Never reuse an incomplete, extra, or symlinked set of native inputs."""
     directory = directory or INPUTS
@@ -373,6 +389,12 @@ def export_candidate(root, revision):
                         'native/cores', 'config'], cwd=ROOT, stdout=stream, check=True)
         stream.seek(0)
         subprocess.run(['tar', '-xf', '-'], cwd=root, stdin=stream, check=True)
+    for name in ('build.py', 'sbom.py'):
+        local, tracked = APP / name, root / 'apps/harmony' / name
+        if (local.is_symlink() or not local.is_file() or not tracked.is_file()
+                or local.read_bytes() != tracked.read_bytes()):
+            raise BuildError(f'candidate {name} differs from HEAD')
+    dependencies = {}
     for folder in ('oh_modules', 'entry/oh_modules', 'vpn/oh_modules'):
         dst = root / 'apps/harmony' / folder
         # Installed modules are local. Refuse to mix uncommitted dependency changes into HEAD.
@@ -385,8 +407,14 @@ def export_candidate(root, revision):
             raise BuildError('linked candidate dependency root')
         shutil.copytree(APP / folder, dst, symlinks=True)
         for item in dst.rglob('*'):
-            if item.is_symlink() and not item.resolve().is_relative_to(root):
-                raise BuildError('candidate dependency points outside snapshot')
+            key = str(item.relative_to(root))
+            if item.is_symlink():
+                if not item.resolve().is_relative_to(root):
+                    raise BuildError('candidate dependency points outside snapshot')
+                dependencies[key] = ['link', str(item.readlink())]
+            elif item.is_file():
+                dependencies[key] = hashlib.sha256(item.read_bytes()).hexdigest()
+    return hashlib.sha256(json.dumps(dependencies, sort_keys=True).encode()).hexdigest()
 
 
 def main(argv=None):
@@ -426,7 +454,7 @@ def main(argv=None):
                                                    text=True).strip()
             if args.action == 'candidate':
                 root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=work, prefix='.candidate-')))
-                export_candidate(root, revision)
+                args.installed_digest = export_candidate(root, revision)
             return execute(args, root, revision)
     except (BuildError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
@@ -517,6 +545,8 @@ def execute(args, root, revision):
             metadata = json.loads(inputs['inputs.json'])
             metadata.update(baseCommit=revision, source='commit' if isolated else 'workspace',
                             coreVersion=core['version'], incremental=reuse)
+            if isolated:
+                metadata['installedDependenciesSha256'] = args.installed_digest
             output = publish(args.action, hap, sbom_path, metadata)
             print(f'Validated unsigned {args.action} output: {output.relative_to(ROOT)}')
         succeeded = True
