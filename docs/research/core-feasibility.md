@@ -2,7 +2,7 @@
 
 核验日期：2026-09-22。本页保留早期接口研究的移动分支链接，并补充工具链研究的固定提交；均不等于发布构建锁。已读取公开源码与 Git 对象，尚未修改、编译或加载任一内核。
 
-选型按家族与具体实现分开：sing-box 为首个接入目标，Clash 兼容家族初始覆盖 mihomo、clash-rs，后续衍生品通过相同流程扩展。具体声明见 [ADR 0003](../decisions/0003-clash-family-compatibility.md)。
+选型按家族与具体实现分开：sing-box 为首个接入目标，Clash 家族优先评估 mihomo，clash-rs 作为备选。具体声明见 [ADR 0003](../decisions/0003-clash-family-compatibility.md)。
 
 ## 已证实事实索引（M1）
 
@@ -102,6 +102,6 @@ SDK 附带 CMake 3.28.2 的 `--help-property IMPORTED_NO_SONAME` 提供相应导
 
 ## 固定版本与发布材料
 
-[cores.json](../../config/cores.json) 目前只记录候选来源。M1 为 sing-box 选稳定候选并固定 commit、源码校验和、Go modules 锁、补丁及工具链；M4（[ADR 0010](../decisions/0010-sing-box-first-and-optional-clash.md) 起为可选后置扩展）仅在选择性启用时对 mihomo、clash-rs 分别固定其依赖锁和工具链，同时生成规则/控制 API 兼容矩阵。clash-rs 的完整许可与传递依赖审查仍为 pending，不能继承其他 Clash 实现的许可结论。研究过开发分支不等于选择它作为发布版本。
+[cores.json](../../config/cores.json) 已固定 sing-box 构建输入。M4 按 [ADR 0015](../decisions/0015-dual-core-process-isolation.md) 评估第二个具体实现，实验版本单独记录，完成验证前不作为发布输入。clash-rs 的完整许可与传递依赖审查仍为 pending，不能继承其他 Clash 实现的许可结论。研究过开发分支不等于选择它作为发布版本。
 
 公开发布前审查内核、桥接、修改与全部依赖的授权条件，生成第三方声明、SBOM 和与二进制一致的对应源码/构建材料，并落实应用品牌避免误示上游官方关联。链接或适配器隔离本身不构成免除许可证义务的结论。正式项目许可、源码发布地点和商店条款适配由发布负责人在 M1 决策、M5 复核。

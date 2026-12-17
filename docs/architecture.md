@@ -1,6 +1,6 @@
 # 架构
 
-本文定义目标架构；实验探针不代表该架构已实现，实施进度见 [当前状态](status.md)。当前基线为 HarmonyOS 7.0 / API 26（[ADR 0006](decisions/0006-baseline-and-m1-scope.md)），进程与控制协议见 [ADR 0004](decisions/0004-ipc-and-platform-baseline.md)。已证实的平台事实见[平台事实索引](research/platform-feasibility.md#已证实事实索引m1)，内核事实见[内核事实索引](research/core-feasibility.md#已证实事实索引m1)。本文按首个内核 sing-box 定义接口；Clash 家族的边界与可选后置安排见 [ADR 0003](decisions/0003-clash-family-compatibility.md) 与 [ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)，其接口细节仅在启用可选 M4-001 时设计。
+本文定义目标架构；实验探针不代表该架构已实现，实施进度见 [当前状态](status.md)。当前基线为 HarmonyOS 7.0 / API 26（[ADR 0006](decisions/0006-baseline-and-m1-scope.md)），进程与控制协议见 [ADR 0004](decisions/0004-ipc-and-platform-baseline.md)。已证实的平台事实见[平台事实索引](research/platform-feasibility.md#已证实事实索引m1)，内核事实见[内核事实索引](research/core-feasibility.md#已证实事实索引m1)。双内核目标与尚待验证的边界见 [ADR 0015](decisions/0015-dual-core-process-isolation.md)。
 
 ## 分层与依赖
 
@@ -12,10 +12,11 @@ flowchart TD
   HOST --> PORT[CoreAdapter 统一接口]
   HOST --> PLATFORM[HarmonyVpnPlatform]
   PORT --> BRIDGE[C++ / Node-API / C ABI 桥接]
-  BRIDGE --> SB[sing-box 适配器：编译选择]
-  BRIDGE -.-> CL[Clash 家族适配器：可选后置扩展 M4]
+  BRIDGE --> SB[sing-box 适配器]
+  BRIDGE -.-> CL[Clash 适配器：M4 计划]
   PLATFORM --> VPN[系统 VPN / TUN / socket protect]
   SB --> CALLBACK[PlatformCallbacks]
+  CL -.-> CALLBACK
   CALLBACK --> PLATFORM
 ```
 
@@ -29,7 +30,7 @@ UI 只消费统一数据和能力，不引用各内核配置结构、控制器�
 
 使用 ArkTS/ArkUI + Stage 模型、平台官方 VPN Extension，以及 C++/Node-API 桥接。统一 ABI 与内核语言无关：Go 内核经 cgo c-shared 接入已在 M1 验证；其他实现的 FFI、线程与运行时接入时单独验证。TUN 包流直接留在原生层，不逐包穿过 ArkTS。
 
-## 模块布局（实施时创建）
+## 模块布局
 
 M2 起建立以下模块，按职责划分，不要求每个目录成为独立发布包：
 
@@ -43,7 +44,7 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 | `native/cores/sing-box/` | sing-box 构建、配置校验与 libbox 集成 |
 | `tests/` | 主机单元与契约测试、真机测试脚本与夹具；fake 仅用于故障注入 |
 
-只允许组装入口与内核适配器出现内核选择分支；内核按 coreId 注册为 provider，编译与输出目录隔离。可选后置阶段 M4 接入 Clash 家族时按 [ADR 0003](decisions/0003-clash-family-compatibility.md) 与 [ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md) 增加 `native/cores/<coreId>/` 与共同配置/控制 API 兼容模块，不在公共层增加硬编码分支。
+只允许组装入口与内核适配器出现具体实现分支。内核按 coreId 注册，编译与输出目录隔离。UI 的公共控制桥不得直接或间接链接内核。Extension 从受信任的配置修订解析目标，装载前校验包内清单和进程绑定。
 
 ## CoreAdapter 行为约定 v1（提案）
 
@@ -204,8 +205,8 @@ IPC 的连接状态独立于上述 VPN 状态机：通道断开先标记状态�
 
 ## 编译选择与版本
 
-构建输入的 `core` 必须是注册表中的具体 coreId，例如 `sing-box`、`mihomo`、`clash-rs`；`clash` 仅是家族，不能作为不明确的构建实现。未知/未指定/尚无构建适配的值失败；开发顺序不构成发布时隐藏默认值。每个产物只链接选中内核，关闭非必要监听端口和动态内核加载。内核控制 API 默认不监听网络；若某内核必须经本机 HTTP 控制器，须验证回环绑定、鉴权、端口生命周期与关闭清理，不暴露给局域网。未来 Hvigor/CMake 实现须检查包内容与符号，不只检查界面显示名称。
+当前构建脚本只接受一个已适配的具体 coreId。双核目标要求显式列出两个固定实现，核对包内容、符号、传递依赖和运行时装载记录。缺失、多余、未知或未适配的实现均拒绝。内核控制 API 默认不监听网络；若必须经本机 HTTP 控制器，须验证回环绑定、鉴权、端口生命周期与关闭清理，不暴露给局域网。
 
-[内核注册表](../config/cores.json) 中 sing-box 已固定构建输入（上游提交、工具链、构建标签、ABI 声明与产物摘要），由 [`apps/harmony/build.py`](../apps/harmony/build.py) 校验；mihomo、clash-rs 仅作为可选后置候选（[ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)）、当前无构建适配，选择即失败。各实现接入时固定上游 tag + commit、源码校验和、依赖锁、补丁、相应语言/SDK/Native 工具链及编译选项；发布构建不接受 null 或浮动分支。产物记录 appVersion、familyId、coreId、coreVersion、coreRevision、bridgeAbiVersion、configSchemaVersion、兼容矩阵版本、SDK 版本和源码版本，分别命名与生成 SBOM。
+[内核注册表](../config/cores.json) 中 sing-box 已固定构建输入（上游提交、工具链、构建标签、ABI 声明与产物摘要），由 [`apps/harmony/build.py`](../apps/harmony/build.py) 校验；mihomo、clash-rs 为候选实现、当前无构建适配，选择即失败。各实现接入时固定上游 tag + commit、源码校验和、依赖锁、补丁、相应语言/SDK/Native 工具链及编译选项；发布构建不接受 null 或浮动分支。产物记录 appVersion、familyId、coreId、coreVersion、coreRevision、bridgeAbiVersion、configSchemaVersion、兼容矩阵版本、SDK 版本和源码版本，分别命名与生成 SBOM。
 
-同一产品可构建多个内核变体，每包恰含一个具体实现；独立包名并行安装、商店允许哪些变体、签名升级与数据迁移由发布渠道决策决定。跨内核升级必须按目标内核与版本重新校验原配置，规则见 [ADR 0003](decisions/0003-clash-family-compatibility.md)。
+同一 HAP 的清单和 SBOM 须覆盖所有随包内核。跨内核升级必须按目标内核与版本重新校验原配置，规则见 [ADR 0003](decisions/0003-clash-family-compatibility.md)。
