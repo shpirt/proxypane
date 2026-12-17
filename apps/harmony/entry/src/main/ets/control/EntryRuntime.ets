@@ -118,8 +118,8 @@ export class EntryRuntime {
         this.authObserver?.arm(attempt);
         await vpnExtension.startVpnExtensionAbility(want);
       },
-      validateProfilePolicy: async (policy: SessionPolicy): Promise<string> =>
-        this.profiles ? this.profiles.validate(policy) : 'store_error',
+      validateProfilePolicy: async (policy: SessionPolicy, ref: string): Promise<string> =>
+        this.profiles ? this.profiles.validate(policy, ref) : 'store_error',
       persistPolicy: async (policy: SessionPolicy): Promise<boolean> => {
         return this.prefs !== undefined ? await this.prefs.updatePolicy(policy) : false;
       },

@@ -104,3 +104,11 @@ test('offline validation uses the native code and never stores error text', asyn
   failure = Object.assign(new Error('invalid_config'), { code: 'work_unavailable' });
   await assert.rejects(importFile(), { code: 'store_error', detailCode: 'store_error' });
 });
+
+test('validation reads the supplied revision even when no selection has loaded', async () => {
+  const refs = [];
+  const store = { async readBody(ref) { refs.push(ref); throw new Error('missing'); } };
+  const binding = new ProfileBinding({ context: { store }, disposed: () => false });
+  assert.equal(await binding.validate({}, 'a:r1'), 'store_error');
+  assert.deepEqual(refs, ['a:r1']);
+});

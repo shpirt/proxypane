@@ -164,8 +164,8 @@ function setupHarness(overrides = {}) {
         await overrides.startVpnExtension(attempt, session);
       }
     },
-    validateProfilePolicy: async (policy) => {
-      calls.push(['validateProfilePolicy', policy]);
+    validateProfilePolicy: async (policy, ref) => {
+      calls.push(['validateProfilePolicy', policy, ref]);
       return overrides.validate ? overrides.validate() : (overrides.validateError ?? '');
     },
     persistPolicy: overrides.persistPolicy ?? (async policy => { persistedPolicies.push(policy); }),
@@ -538,6 +538,19 @@ async function main() {
     h.session.observeServiceEnded(true, makeSnapshot('session', 'Connected', fails ? 'op-1' : op));
     assert.deepEqual(events.at(-1), [1, 'interrupted']);
     assert.deepEqual(events.slice(-3), [[1, 'reload'], [1, fails ? 'reload_failed' : 'reloaded'], [1, 'interrupted']]);
+    h.session.dispose();
+  }
+  // An unsuccessful revision change leaves hot controls bound to the running body.
+  for (const ref of ['prof-a:r2', 'prof-b:r1']) {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    h.setSelectedRef(ref);
+    h.session.setSelectedProfile(ref.split(':')[0], makeRouting('Other'));
+    await h.session.selectGlobalOutbound('jp-01');
+    await h.session.changeDnsStrategy('prefer_ipv4');
+    assert.deepEqual(h.calls.filter(c => c[0] === 'validateProfilePolicy').map(c => c[2]), ['prof-a:r1', ref]);
+    assert.ok(h.calls.some(c => c[0] === 'reload' && c[2] === ref));
     h.session.dispose();
   }
   // Equal node and selector tags do not establish identity across profiles.

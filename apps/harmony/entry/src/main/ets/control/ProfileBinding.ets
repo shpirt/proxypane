@@ -108,8 +108,7 @@ export class ProfileBinding {
     return this.routing.get(ref);
   }
 
-  async validate(policy: SessionPolicy): Promise<string> {
-    const ref = this.selectedRef();
+  async validate(policy: SessionPolicy, ref: string): Promise<string> {
     if (!ref) return '';
     try {
       const checked = checkProfile(await this.store.readBody(ref), policy);

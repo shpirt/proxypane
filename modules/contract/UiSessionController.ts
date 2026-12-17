@@ -239,7 +239,7 @@ export interface UiSessionPorts {
   getRevision: () => string;
   getSelectedProfileRef: () => string;
   startVpnExtension: (attempt: number) => Promise<void>;
-  validateProfilePolicy: (policy: SessionPolicy) => Promise<string>;
+  validateProfilePolicy: (policy: SessionPolicy, ref: string) => Promise<string>;
   persistPolicy: (policy: SessionPolicy) => Promise<boolean | void>;
   persistNodeSelection: (profileId: string, groupId: string, nodeId: string) => Promise<boolean | void>;
   generateOperationId: () => string;
@@ -1503,9 +1503,9 @@ export class UiSessionCoordinator {
     return false;
   }
 
-  private async validatePolicyChange(next: SessionPolicy, isCurrent?: () => boolean): Promise<boolean> {
-    const refusedCode = await this.ports.validateProfilePolicy(next);
-    if (this.disposed || (isCurrent !== undefined && !isCurrent())) {
+  private async validatePolicyChange(next: SessionPolicy, ref: string, isCurrent: () => boolean): Promise<boolean> {
+    const refusedCode = await this.ports.validateProfilePolicy(next, ref);
+    if (this.disposed || !isCurrent()) {
       return false;
     }
     if (refusedCode.length === 0) {
@@ -1601,11 +1601,18 @@ export class UiSessionCoordinator {
         profileId: this.runningProfileId,
         operationId: this.getOperationId()
       };
-      const sameSession = (): boolean => this.isReloadCurrent(attempt) && this.getEpoch() === epoch &&
+      const runningRef = this.runningProfileRef;
+      const sameSession = (): boolean => this.runningProfileRef === runningRef &&
+        this.isReloadCurrent(attempt) && this.getEpoch() === epoch &&
         this.isSessionConnected() && this.ports.client.isConnected() &&
         this.runningProfileId === captured.profileId && this.getOperationId() === captured.operationId;
       if (canHotSwitch) {
-        if (!await this.validatePolicyChange(resolvedPolicy, sameSession) || !sameSession()) {
+        if (!runningRef) {
+          this.errorKey = userErrorKey('store_error');
+          this.emit();
+          return;
+        }
+        if (!await this.validatePolicyChange(resolvedPolicy, runningRef, sameSession) || !sameSession()) {
           return;
         }
         let fallbackToRestart = false;
@@ -1672,7 +1679,7 @@ export class UiSessionCoordinator {
         if (selectedRef.length > 0) {
           const targetRouting = this.selectedProfileRouting;
           const canReload = (): boolean => sameSession() && sameTarget();
-          if (!await this.validatePolicyChange(resolvedPolicy, canReload) || !canReload()) {
+          if (!await this.validatePolicyChange(resolvedPolicy, selectedRef, canReload) || !canReload()) {
             return;
           }
           const reloadOp = this.ports.generateOperationId();
@@ -1732,7 +1739,7 @@ export class UiSessionCoordinator {
             this.emit();
           }
         },
-        validate: (): Promise<boolean> => this.validatePolicyChange(resolvedPolicy, canSwitch),
+        validate: (): Promise<boolean> => this.validatePolicyChange(resolvedPolicy, selectedRef, canSwitch),
         state: (): PolicySwitchState => !canSwitch() ? 'unstable' : willRestartVpn ? 'connected' : 'idle',
         stop: (): Promise<boolean> => {
           this.errorKey = '';
@@ -1753,7 +1760,7 @@ export class UiSessionCoordinator {
         select: (policy: SessionPolicy): void => {
           this.routingMode = policy.routingMode;
           this.dnsStrategy = policy.dnsStrategy;
-          if (!profileSelector || policy.globalOutbound.length > 0) {
+          if (!usesProfileSelector(this.selectedProfileRouting) || policy.globalOutbound.length > 0) {
             this.globalOutbound = policy.globalOutbound;
           }
           if (!willRestartVpn && profileSelector && globalTargetChanged) {
