@@ -54,11 +54,14 @@ export struct SheetHeader {
         this.closeButton()
       }
       Text(this.title)
-        .fontSize(18)
+        .id('sheet-title')
+        // The native sheet title slot cannot grow to fit a second scaled line.
+        .minFontSize(12)
+        .maxFontSize(18)
         .fontWeight(FontWeight.Bold)
         .fontColor(ThemeColors.textPrimary)
         .textAlign(this.submitId.length > 0 ? TextAlign.Center : TextAlign.Start)
-        .maxLines(2)
+        .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
       if (this.submitId.length > 0) {
