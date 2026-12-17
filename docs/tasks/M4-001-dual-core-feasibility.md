@@ -63,7 +63,7 @@
 | C 同包两个 VPN Extension 进程隔离 | FAIL | [其他 Extension 的限制与手机双组件实测](../evidence/2026-12-17-dual-core-offline.md#补测一--无需-vpn-授权的-extension) |
 | D 应用重启双向换核与限频回退 | PASS | 仅限独立探针，正式会话与完整校验 NOT RUN |
 | E 基础配置与错误引用辨别 | PASS | [主机和双端对照](../evidence/2026-12-18-mihomo-offline.md) |
-| E 原版完整解析保持离线且不修改状态 | FAIL | 补测资源依赖约束与重复校验 |
+| E 原版完整解析保持离线且不修改状态 | FAIL | [资源齐备与损坏对照](../evidence/2026-12-18-mihomo-offline.md#补测固定地理数据库)，补测解析前阻断 |
 | C 完整校验不干扰运行会话 | NOT RUN | 权限、资源、校验结果与故障对照 |
 
 各实验按[模板](../templates/experiment.md)记录版本、最小复现、可观察结果和限制。首次可复现阻断即可结束该轮；保留原 sing-box 路径。真机转发与出口保护留给正式适配验收。变更生命周期、公共接口或保护路径后须独立复核。

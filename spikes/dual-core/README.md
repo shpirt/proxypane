@@ -99,3 +99,14 @@ hdc -t "$target" shell hilog -x -T PPValidate
 ```
 
 为每台设备设置 target。只读本次启动时间与 PID 对应的新记录。每个进程只运行一轮，动态库随进程退出释放。冒号表示原始解码是否成功，等号表示完整解析结果。其后依次为临时目录条目数、GeoSite 文件、GeoSite 开关、运行模式是否与本次解析前一致、运行时 mixed-port。对照[观察表](../../docs/evidence/2026-12-18-mihomo-offline.md)判读，打包检查只验产物。
+
+### E 补测 · 固定地理数据库
+
+沿用 E 工程。将 [meta-rules-dat 发布资产](https://github.com/MetaCubeX/meta-rules-dat/releases/tag/latest) 的 geoip.dat、geoip.metadb、geosite.dat 放入仓库根下的 build/cache/m4e-geo。latest 会滚动更新，须匹配 [geo.sha256](validation/geo.sha256)，不匹配时不得沿用本轮结果。将 E 构建命令中的两次 build.sh 替换为以下命令，其余打包、验证及安装步骤不变。
+
+```sh
+sh "$p/build.sh" host geo
+sh "$p/build.sh" device geo
+```
+
+探针将三份资源嵌入实验库，只对新建目录的私有副本执行替换与删除。读取本次 PID 的 geo2 行。每项按顺序记录解析结果、毫秒、Go 累计分配增量 MiB、解析结束时 Go 堆 MiB、目录仅含三份原始内容与否。changed 表示损坏样本被改写或读取不到。末尾为 GeoSite、GeoIP 启用标志及 geodata-mode。主机回环路径首段标识用例。参见[实测记录](../../docs/evidence/2026-12-18-mihomo-offline.md#补测固定地理数据库)。

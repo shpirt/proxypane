@@ -9,6 +9,13 @@ test "$(git -C go-src rev-parse HEAD)" = d7907da022af654c5ddc24b49ecf639ed79b44a
 export GOMAXPROCS=4 GOWORK=off GOENV=off GOTOOLCHAIN=local GOPROXY=off
 export GOMODCACHE="$root/build/cache/go-mod" GOROOT="$PWD/go-src" GOCACHE="$PWD/cache"
 for f in probe host device; do cp "$root/spikes/dual-core/validation/$f.go.fixture" "$f.go"; done
+if [ "${2:-}" = geo ]; then
+  src="$root/spikes/dual-core/validation"
+  mkdir -p geo
+  cp "$root/build/cache/m4e-geo/"geoip.dat "$root/build/cache/m4e-geo/"geoip.metadb "$root/build/cache/m4e-geo/"geosite.dat geo/
+  (cd geo && shasum -a 256 -c "$src/geo.sha256")
+  cp "$src/geo.go.fixture" probe.go
+fi
 cd mihomo
 "$GOROOT/bin/go" mod verify
 if [ "${1:-}" = host ]; then
