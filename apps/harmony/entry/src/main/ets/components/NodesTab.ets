@@ -172,7 +172,7 @@ struct NodeGroupCard {
       }
       rows.push({
         // The nested ForEach captures cells, so refresh rows when member metadata changes.
-        key: `${columns}:${JSON.stringify(cells)}:${padIndexes.length}`,
+        key: `${i}:${columns}:${JSON.stringify(cells)}:${padIndexes.length}`,
         cells: cells,
         padIndexes: padIndexes
       });
@@ -367,7 +367,7 @@ struct NodeGroupCard {
                   Flex({ alignItems: ItemAlign.Stretch, space: { main: LengthMetrics.vp(gridGap(this.widthBp)) } }) {
                     ForEach(row.cells, (cell: MemberCell): void => {
                       this.buildNodeGridTile(cell)
-                    }, (cell: MemberCell): string => cell.member.id)
+                    }, (cell: MemberCell, index: number): string => `${index}:${cell.member.id}`)
 
                     ForEach(row.padIndexes, (_: number): void => {
                       Blank().layoutWeight(1)

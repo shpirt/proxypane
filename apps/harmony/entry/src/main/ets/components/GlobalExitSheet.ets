@@ -81,7 +81,7 @@ export struct GlobalExitSheet {
           .onClick((): void => {
             this.onPick(tag);
           })
-        }, (tag: string): string => `${tag}:${this.selectedTag === tag}:${this.delayLabel(tag)}`)
+        }, (tag: string, index: number): string => `${index}:${tag}:${this.selectedTag === tag}:${this.delayLabel(tag)}`)
       }
       .width('100%')
       .backgroundColor(ThemeColors.bgCard)
