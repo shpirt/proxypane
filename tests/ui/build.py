@@ -27,11 +27,20 @@ def sha(path):
     return digest.hexdigest()
 
 
-def verify_hap(path, module):
+def verify_hap(path, module, bundle=BUNDLE):
     with zipfile.ZipFile(path) as hap:
         info = json.loads(hap.read('module.json'))
-        if info['app']['bundleName'] != BUNDLE or info['module']['name'] != module:
+        if info['app']['bundleName'] != bundle or info['module']['name'] != module:
             raise ValueError('Unexpected HAP identity')
+
+
+def verify_ordinary(path):
+    verify_hap(path, 'entry', 'com.shpirt.proxypane')
+    with zipfile.ZipFile(path) as hap:
+        code = hap.read('ets/modules.abc')
+        if not code or any(marker in code for marker in
+                           (b'UITestHold', b'UITestPages', b'ui-policy', b'ui-long', b'entry_test')):
+            raise ValueError('Unexpected ordinary HAP bytecode')
 
 
 def inject_latency(app, stale=False):
@@ -180,8 +189,8 @@ def build_locked(ref, fixture, rebuild, directory):
     config = json.loads(subprocess.check_output(['git', 'show', rev + ':config/cores.json'], cwd=ROOT))
     pin = next(item for item in config['cores'] if item['id'] == 'sing-box')
     validate_core(inputs, pin)
-    key = fingerprint(local, rev, fixture)
-    if not rebuild:
+    key = fingerprint(local, rev, fixture) if fixture is not None else None
+    if fixture is not None and not rebuild:
         hit = reusable(directory, key, rev, fixture)
         if hit:
             verify_core(hit, config, pin, inputs)
@@ -198,6 +207,14 @@ def build_locked(ref, fixture, rebuild, directory):
         app = Path(tmp) / APP
         for item in LOCAL_INPUTS:
             shutil.copytree(local / item, app / item, symlinks=True)
+        if fixture is None:
+            # Untouched archive, no test overlay, bundle substitution or installation.
+            subprocess.run(['devecocli', 'build', '--modules', 'entry', '--build-mode', 'debug'], cwd=app, check=True)
+            outputs = app / 'entry/build/default/outputs/default'
+            hap = outputs / 'entry-default-unsigned.hap'
+            verify_ordinary(hap)
+            verify_core(outputs, config, pin, inputs)
+            return f'PASS ordinary debug HAP {rev} sha256={sha(hap)}'
         if (app / SUITE).exists():
             shutil.rmtree(app / SUITE)  # Only the temporary archive copy.
         shutil.copytree(local / SUITE, app / SUITE)
@@ -237,7 +254,9 @@ def build_locked(ref, fixture, rebuild, directory):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rev', default='HEAD')
-    parser.add_argument('--fixture', choices=('none', 'latency', 'stale', 'pages', 'unclipped', 'medium'), default='none')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--fixture', choices=('none', 'latency', 'stale', 'pages', 'unclipped', 'medium'), default='none')
+    mode.add_argument('--ordinary', action='store_true', help='Build and verify a disposable ordinary HAP only')
     parser.add_argument('--rebuild', action='store_true', help='Ignore existing pairs and rebuild in isolation')
     args = parser.parse_args()
-    print(build(args.rev, args.fixture, args.rebuild))
+    print(build(args.rev, None if args.ordinary else args.fixture, args.rebuild))

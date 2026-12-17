@@ -10,6 +10,19 @@ import build
 
 
 class BuildTest(unittest.TestCase):
+    def test_ordinary_package_rejects_test_bundle_and_injected_code(self):
+        path = self.root / 'entry.hap'
+        for bundle, code in [('com.shpirt.proxypane', b'normal'), (build.BUNDLE, b'normal'),
+                             ('com.shpirt.proxypane', b'UITestPages'), ('com.shpirt.proxypane', b'ui-policy')]:
+            with self.subTest(bundle=bundle, code=code), zipfile.ZipFile(path, 'w') as hap:
+                hap.writestr('module.json', json.dumps(dict(app=dict(bundleName=bundle), module=dict(name='entry'))))
+                hap.writestr('ets/modules.abc', code)
+            if bundle == build.BUNDLE or code != b'normal':
+                with self.assertRaises(ValueError):
+                    build.verify_ordinary(path)
+            else:
+                build.verify_ordinary(path)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
