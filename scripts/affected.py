@@ -38,7 +38,7 @@ def select(paths):
                 continue
             else:
                 jobs.update([('pages', '*'), ('latency', '*')])
-                if name in ('Visual.ets', 'visual.py', 'Adaptive.ets', 'List.test.ets', 'run.py', 'build.py'):
+                if name in ('Visual.ets', 'Monitoring.ets', 'visual.py', 'Adaptive.ets', 'List.test.ets', 'run.py', 'build.py'):
                     manual.add('review V01, V01Logs and V02 visual captures')
         elif path in ('apps/harmony/build.py', 'apps/harmony/sbom.py'):
             checks.update((SCRIPT, UI))
@@ -60,6 +60,9 @@ def select(paths):
             manual.add('native package and real-device VPN checks')
         elif path.startswith(('apps/harmony/', 'modules/contract/')):
             checks.update((SESSION, UI))
+            if path.startswith('modules/contract/'):
+                checks.update((NATIVE, DEVICE, PROFILE))
+                manual.add('real-device network regression')
             if name in ('NodesTab.ets', 'NodeSortSheet.ets', 'UiNodesController.ts'):
                 jobs.update([('latency', case) for case in ('N01', 'N02', 'N03')])
                 jobs.add(('pages', 'N04'))
@@ -70,9 +73,6 @@ def select(paths):
                 jobs.update([('latency', 'H01'), ('latency', 'H02')])
             else:
                 jobs.update([('pages', '*'), ('latency', '*')])
-                if path.startswith('modules/contract/'):
-                    checks.update((NATIVE, DEVICE, PROFILE))
-                    manual.add('real-device network regression')
         else:
             checks.update(ALL)
             manual.add('review SDK and device coverage for unknown paths')

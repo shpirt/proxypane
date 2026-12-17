@@ -81,7 +81,12 @@ class AffectedTests(unittest.TestCase):
         grid = a.select([suite + 'Grid.ets'])
         self.assertTrue({'N01', 'N03'} <= set(grid['ui']['latency']))
         self.assertEqual(a.select([suite + 'Profiles.ets'])['ui'], {'latency': [], 'pages': []})
-        self.assertTrue(a.select(['tests/ui/visual.py'])['manual'])
+        for path in ('tests/ui/visual.py', suite + 'Monitoring.ets'):
+            self.assertTrue(a.select([path])['manual'])
+        contract = a.select(['modules/contract/PolicySwitch.ts'])
+        self.assertTrue(contract['manual'])
+        self.assertIn(a.DEVICE, contract['host'])
+        self.assertEqual(contract['ui']['latency'], ['H01', 'H02'])
         store = a.select(['modules/profile-store/ProfileManager.ts'])
         self.assertTrue({a.SESSION, a.PROFILE} <= set(store['host']))
 
