@@ -118,3 +118,16 @@ class AffectedTests(unittest.TestCase):
                 path = next(Path(tmp).glob('build/checks/*.json'))
                 self.assertEqual(json.loads(path.read_bytes())['reused'], {'host': prior.name} if finished else {})
                 path.unlink()
+
+    def test_width_change_cannot_reuse_latency_from_other_batch(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(a, 'ROOT', Path(tmp)), \
+                patch.object(a.ci, 'main', return_value=0), patch.object(a, 'host_key', return_value='same'), \
+                patch.object(a, 'usable_run', return_value=True), patch.dict(a.os.environ, {'PP_CI_STRICT': '0'}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            prior = Path(tmp) / 'prior.json'
+            prior.write_text(json.dumps(dict(host='PASS', key='same', result='PASS', finished=True,
+                                             width='sm', ui={'latency': 'run-phone'})))
+            selection = dict(host=[a.REPO, a.UI], manual=[], ui={'latency': ['N01']}, base='base')
+            for width, expected in [('sm', 0), ('lg', 2), (None, 2)]:
+                args = SimpleNamespace(reuse=prior, target=None, width=width)
+                self.assertEqual(a.execute(selection, args), expected)
