@@ -27,7 +27,7 @@
 | [M3-009](tasks/M3-009-internationalization.md) | in_progress | 三语界面与英文诊断包已实现，待系统语言切换补测与独立复核 |
 | [M3-010](tasks/M3-010-singbox-profile-hardening.md) | in_progress | 混合端口与跨配置出口已补回归，待独立复核。[同网段选路](tasks/M3-006-quality-audit.md#同网段选路专项)单独跟进 |
 | [M3-011](tasks/M3-011-ui-automation.md) | in_progress | T5 本地严格主机 CI、普通包与测试包构建、专用手机模拟器抽测 PASS，待整体复核 |
-| [M4-001](tasks/M4-001-dual-core-feasibility.md) | in_progress | [A 双库加载](evidence/2026-12-17-dual-core-load.md) 手机、平板 PASS。[B 隔离进程时序与真实会话任务移除](evidence/2026-12-17-dual-core-exit.md) PASS，结束 UIAbility 后附着原探针实例 FAIL。[C 标准子进程](evidence/2026-12-17-dual-core-offline.md) 手机 FAIL，平板 sing-box 校验 PASS。手机同包两个 VPN Extension 共用进程，暂停校验迁移。[D 应用重启换核](evidence/2026-12-18-dual-core-restart.md) 双端探针 PASS，下一步验证 mihomo 离线校验副作用。正式单核资源回收、在线交叉导入及双核转发 NOT RUN |
+| [M4-001](tasks/M4-001-dual-core-feasibility.md) | in_progress | [A 双库加载](evidence/2026-12-17-dual-core-load.md) 手机、平板 PASS。[B 隔离进程时序与真实会话任务移除](evidence/2026-12-17-dual-core-exit.md) PASS，结束 UIAbility 后附着原探针实例 FAIL。[C 标准子进程](evidence/2026-12-17-dual-core-offline.md) 手机 FAIL，平板 sing-box 校验 PASS。手机同包两个 VPN Extension 共用进程，暂停校验迁移。[D 应用重启换核](evidence/2026-12-18-dual-core-restart.md) 双端探针 PASS。[E 原版解析无副作用](evidence/2026-12-18-mihomo-offline.md) FAIL，下一步验证外部资源约束。正式单核资源回收、在线交叉导入及双核转发 NOT RUN |
 
 [M3-007 配置管理收尾](tasks/M3-007-profile-storage.md) 已完成。
 

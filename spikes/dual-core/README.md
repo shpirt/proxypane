@@ -77,3 +77,25 @@ python3 -B spikes/dual-core/offline/check_hap.py
 - Switch with TUN 在当前内核下显式启动 VPN Extension，以相同选择运行 A 的内核入口。隧道只对本探针和文档保留地址设置路由，不转发。收到 ready 后发停止命令，等 destroy 完成、旧 PID 消失且锁可获取，再切换 UI。新 UI 不自动启动 VPN。间隔至少三秒再次点击验证反向切换，并再启动一次验证返回的内核。结束后核对探针 VPN 进程与隧道消失。
 
 该实验仅覆盖主动操作的正常进程链与限频。探针的选择文件在同步异常时恢复，不能处理写完后进程意外死亡等崩溃窗口。记录的 PID 只用于同一次系统启动内的短期观察。测试前后不要复用仍有活动实例的探针工程。
+
+## E · mihomo 离线解析
+
+只运行[固定样例](validation/probe.go.fixture)。主机通过回环 HTTP 服务记录请求路径并返回空 404。设备使用回环地址的端口 0，无网络权限，无 VPN Extension。复用独立探针包名，覆盖前须确认该探针没有活动 VPN。
+
+按 A 准备 Native SDK、同版本的两个源码检出及 bootstrap，工作目录换成全新的 `w="$PWD/build/tmp/m4e"`，模板目录换成 `"$w/app"`，下载 Go 依赖时使用 `GOMODCACHE="$PWD/build/cache/go-mod"`（从仓库根取绝对路径，再进入 mihomo）。跳过 sing-box 和 A 的 overlay。在模板上配置本地调试签名。从仓库根执行：
+
+```sh
+set -eu
+p=spikes/dual-core/validation
+sh "$p/build.sh" host
+sh "$p/build.sh"
+python3 -B "$p/package.py" stage
+(cd "$w/app" && devecocli build --modules entry --build-mode debug)
+python3 -B "$p/package.py" verify
+hdc -t "$target" shell aa force-stop com.example.proxypane.vpnspike
+hdc -t "$target" install -r "$w/app/entry/build/default/outputs/default/entry-default-signed.hap"
+hdc -t "$target" shell aa start -a EntryAbility -b com.example.proxypane.vpnspike
+hdc -t "$target" shell hilog -x -T PPValidate
+```
+
+为每台设备设置 target。只读本次启动时间与 PID 对应的新记录。每个进程只运行一轮，动态库随进程退出释放。冒号表示原始解码是否成功，等号表示完整解析结果。其后依次为临时目录条目数、GeoSite 文件、GeoSite 开关、运行模式是否与本次解析前一致、运行时 mixed-port。对照[观察表](../../docs/evidence/2026-12-18-mihomo-offline.md)判读，打包检查只验产物。
