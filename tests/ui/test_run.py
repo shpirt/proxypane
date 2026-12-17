@@ -8,16 +8,45 @@ from unittest.mock import patch
 
 from run import BUNDLE, PACKAGES, cases_for, classify, run, run_locked, sha
 
+# API 26 captures, omitting blank separators and timing fields.
 PASS = """OHOS_REPORT_SUM: 1
 OHOS_REPORT_STATUS: class=ProxyPane
+OHOS_REPORT_STATUS: class=ProxyPane
+OHOS_REPORT_STATUS: current=1
+OHOS_REPORT_STATUS: id=JS
+OHOS_REPORT_STATUS: numtests=1
+OHOS_REPORT_STATUS: stream=
 OHOS_REPORT_STATUS: test=Home
 OHOS_REPORT_STATUS_CODE: 1
+OHOS_REPORT_STATUS: class=ProxyPane
+OHOS_REPORT_STATUS: current=1
+OHOS_REPORT_STATUS: id=JS
+OHOS_REPORT_STATUS: numtests=1
+OHOS_REPORT_STATUS: stream=
 OHOS_REPORT_STATUS: test=Home
 OHOS_REPORT_STATUS_CODE: 0
+OHOS_REPORT_STATUS: class=ProxyPane
 OHOS_REPORT_RESULT: stream=Tests run: 1, Failure: 0, Error: 0, Pass: 1, Ignore: 0
+OHOS_REPORT_CODE: 0
 TestFinished-ResultCode: 0
+TestFinished-ResultMsg: your test finished!!!
 user test finished.
 """
+EMPTY = """OHOS_REPORT_SUM: 0
+OHOS_REPORT_STATUS: class=ProxyPane
+OHOS_REPORT_STATUS: class=ProxyPane
+OHOS_REPORT_RESULT: stream=Tests run: 0, Failure: 0, Error: 0, Pass: 0, Ignore: 0
+OHOS_REPORT_CODE: 0
+TestFinished-ResultCode: 0
+TestFinished-ResultMsg: your test finished!!!
+user test finished.
+"""
+
+
+def error(case, reason):
+    return (PASS.replace('Home', case).replace('Error: 0, Pass: 1', 'Error: 1, Pass: 0')
+            .replace('STATUS_CODE: 0', 'STATUS_CODE: -1')
+            .replace('stream=\n', f'stream=Error in {case}, {reason}\n', 1))
 
 
 class ReportTest(unittest.TestCase):
@@ -38,14 +67,25 @@ class ReportTest(unittest.TestCase):
             self.assertNotEqual(classify(output, 'Home'), 'passed')
 
     def test_empty_selection_is_not_success(self):
-        output = PASS.replace('SUM: 1', 'SUM: 0').replace('run: 1', 'run: 0').replace('Pass: 1', 'Pass: 0')
-        self.assertEqual(classify(output, 'Absent'), 'undiscovered')
+        self.assertEqual(classify(EMPTY, 'Absent'), 'undiscovered')
+        for line in ['OHOS_REPORT_STATUS: test=Home', 'OHOS_REPORT_STATUS_CODE: 1', 'OHOS_REPORT_SUM: 1']:
+            self.assertNotEqual(classify(line + '\n' + EMPTY, 'Absent'), 'undiscovered')
+
+    def test_conflicting_receipts_never_pass(self):
+        for line in ['OHOS_REPORT_SUM: 0', 'TestFinished-ResultCode: 1', 'OHOS_REPORT_CODE: 1',
+                     'OHOS_REPORT_STATUS_CODE: -1', 'user test finished.']:
+            self.assertNotEqual(classify(line + '\n' + PASS, 'Home'), 'passed')
+
+    def test_assertion_requires_matching_report_and_event_codes(self):
+        output = (error('Home', 'expect false, actualValue is true')
+                  .replace('Failure: 0, Error: 1', 'Failure: 1, Error: 0')
+                  .replace('STATUS_CODE: -1', 'STATUS_CODE: -2'))
+        self.assertNotEqual(classify(output, 'Home'), 'assertion')
+        self.assertEqual(classify(output.replace('REPORT_CODE: 0', 'REPORT_CODE: -1'), 'Home'), 'assertion')
 
     def test_only_target_failure_counts_as_reproduction(self):
-        output = PASS.replace('Home', 'N01').replace('Error: 0, Pass: 1', 'Error: 1, Pass: 0')
-        output = output.replace('STATUS_CODE: 0', 'STATUS_CODE: -1')
-        self.assertEqual(classify(output + 'Error in N01, No tile\n', 'N01'), 'unexpected failure')
-        self.assertEqual(classify(output + 'Error in N01, N01_STALE header=Beryl selected=Atlas\n', 'N01'), 'stale')
+        self.assertEqual(classify(error('N01', 'No tile'), 'N01'), 'unexpected failure')
+        self.assertEqual(classify(error('N01', 'N01_STALE header=Beryl selected=Atlas'), 'N01'), 'stale')
 
     def test_fixture_scope(self):
         self.assertEqual(cases_for('none'), ('N01',))
@@ -55,23 +95,17 @@ class ReportTest(unittest.TestCase):
             cases_for('unknown')
 
     def test_sorted_selection_requires_the_exact_failure(self):
-        output = PASS.replace('Home', 'N02').replace('Error: 0, Pass: 1', 'Error: 1, Pass: 0')
-        output = output.replace('STATUS_CODE: 0', 'STATUS_CODE: -1')
-        self.assertEqual(classify(output + 'Error in N02, N02_STALE sorted=Beryl selected=Atlas\n', 'N02'),
+        self.assertEqual(classify(error('N02', 'N02_STALE sorted=Beryl selected=Atlas'), 'N02'),
                          'wrong sorted selection')
-        self.assertEqual(classify(output + 'Error in N02, Missing Beryl\n', 'N02'), 'unexpected failure')
+        self.assertEqual(classify(error('N02', 'Missing Beryl'), 'N02'), 'unexpected failure')
 
     def test_missing_tab_is_not_a_node_regression(self):
-        output = PASS.replace('Home', 'N01').replace('Error: 0, Pass: 1', 'Error: 1, Pass: 0')
-        self.assertEqual(classify(output + 'Error in N01, Missing tab nodes\n', 'N01'), 'nodes tab unavailable')
+        self.assertEqual(classify(error('N01', 'Missing tab nodes'), 'N01'), 'nodes tab unavailable')
 
-    def test_group_regression_distinct_from_wrong_window(self):
-        output = PASS.replace('Home', 'N04').replace('Error: 0, Pass: 1', 'Error: 1, Pass: 0')
-        output = output.replace('STATUS_CODE: 0', 'STATUS_CODE: -1')
-        self.assertEqual(classify(output + 'Error in N04, Missing Beryl in node-1-0\n', 'N04'),
-                         'visible group missing Beryl')
-        self.assertEqual(classify(output + 'Error in N04, Wrong window breakpoint\n', 'N04'),
-                         'wrong window breakpoint')
+    def test_expansion_and_search_are_distinct(self):
+        for step in ('N04_EXPAND_MISSING_BERYL', 'N04_SEARCH_MISSING_BERYL'):
+            self.assertEqual(classify(error('N04', step), 'N04'), step)
+        self.assertEqual(classify(error('N04', 'Wrong window breakpoint'), 'N04'), 'wrong window breakpoint')
 
     def test_page_scope_and_isolated_keyboard_cases(self):
         self.assertEqual(cases_for('medium'), ('C01', 'L02'))
@@ -111,6 +145,14 @@ class ReportTest(unittest.TestCase):
             if cmd[0] == 'magick':
                 return SimpleNamespace(stdout=Path(cmd[1]).read_bytes())
             args = cmd[3:]
+            if 'ps -A -o NAME' in args:
+                return SimpleNamespace(stdout='NAME\ninit\n')
+            if 'ifconfig' in args:
+                return SimpleNamespace(stdout='lo Link encap\nwlan0 Link encap')
+            if 'dumpLayout' in args:
+                return SimpleNamespace(stdout='DumpLayout saved to:' + args[-1])
+            if args[1].startswith('rm -f '):
+                return SimpleNamespace(stdout='removed')
             if 'param' in args:
                 return SimpleNamespace(stdout={'const.product.devicetype': 'phone', 'const.product.model': 'emulator',
                                                'const.ohos.apiversion': '26'}[args[-1]])
@@ -119,17 +161,22 @@ class ReportTest(unittest.TestCase):
                 if case == 'V01' and fail_visual:
                     return SimpleNamespace(stdout='incomplete ' + private)
                 return SimpleNamespace(stdout=PASS.replace('Home', case))
+            if args[0] == 'file' and 'pp-preflight-' in args[-2]:
+                Path(args[-1]).write_text(json.dumps(dict(attributes=dict(
+                    bundleName='com.ohos.sceneboard', id='GridSwiper_Stack_Swiper'))))
+                return SimpleNamespace(stdout='')
             if args[0] == 'file':
                 Path(args[-1]).write_bytes(screenshot + (b'changed' if changed and 'after' in str(args[-1]) else b''))
                 return SimpleNamespace(stdout='')
             if args[1].startswith('pidof'):
                 return SimpleNamespace(stdout='idle')
             if '-n' in args:
-                info = dict(debug=True, appProvisionType='debug', moduleName='entry_test', appId=BUNDLE + '_',
+                info = dict(applicationInfo=dict(debug=True, appProvisionType='debug'), appId=BUNDLE + '_',
+                            hapModuleInfos=[dict(moduleName='entry'), dict(moduleName='entry_test')],
                             updateTime=1)
                 return SimpleNamespace(stdout=BUNDLE + ':\n' + json.dumps(info))
             if '-a' in args:
-                return SimpleNamespace(stdout='')
+                return SimpleNamespace(stdout='ID: 100:\n\tcom.ohos.sceneboard')
             if 'force-stop' in args:
                 if fail_release:
                     return SimpleNamespace(stdout='force stop process unsuccessfully.')

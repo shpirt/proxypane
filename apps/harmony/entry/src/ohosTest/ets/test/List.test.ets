@@ -10,31 +10,50 @@ import { checkGrid } from './Grid';
 import { withProfile } from './Profiles';
 import { modes, profiles, reorder } from './Offline';
 
+async function withEvidence(scenario: () => Promise<void>): Promise<void> {
+  try {
+    await scenario();
+  } catch (error) {
+    // Preserve the original assertion even when the device cannot take a screenshot.
+    const token = abilityDelegatorRegistry.getArguments().parameters['-s evidence'];
+    if (token && /^[a-f0-9]{24}$/.test(token)) {
+      try {
+        const dir = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
+        if (!await Driver.create().screenCapture(dir + '/failure-' + token + '.png')) {
+          console.warn('UI failure capture unavailable');
+        }
+      } catch (_) {
+        console.warn('UI failure capture unavailable');
+      }
+    }
+    throw error as Error;
+  }
+}
+
 async function offline(scenario: (driver: Driver) => Promise<void>): Promise<void> {
-  const initial = await launch();
-  await required(initial, 'home-import-local-btn');
-  await withProfile(async (): Promise<void> => {
-    const driver = await launch();
-    await required(driver, 'home-status-card');
-    try {
+  await withEvidence(async (): Promise<void> => {
+    const initial = await launch();
+    await required(initial, 'home-import-local-btn');
+    await withProfile(async (): Promise<void> => {
+      const driver = await launch();
+      await required(driver, 'home-status-card');
       const width = abilityDelegatorRegistry.getArguments().parameters['-s width'];
       if (width && AppStorage.get<string>('ui-width') !== width) throw new Error('Wrong window breakpoint');
       await scenario(driver);
-    } catch (error) {
-      await driver.screenCapture(abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir + '/pp-failure.png');
-      throw error as Error;
-    }
+    });
   });
 }
 
 export default function suite(): void {
   describe('ProxyPane', () => {
     it('Home', 0, async () => {
-      const probe = abilityDelegatorRegistry.getArguments().parameters['-s probe'];
-      const driver = await launch();
-      const id = probe === 'missing' ? 'missing-control' : 'home-import-local-btn';
-      if (!await driver.waitForComponent(ON.id(id), 5000)) throw new Error('Missing ' + id);
-      expect(probe === 'assert').assertFalse();
+      await withEvidence(async (): Promise<void> => {
+        const probe = abilityDelegatorRegistry.getArguments().parameters['-s probe'];
+        const driver = await launch();
+        const id = probe === 'missing' ? 'missing-control' : 'home-import-local-btn';
+        if (!await driver.waitForComponent(ON.id(id), 5000)) throw new Error('Missing ' + id);
+        expect(probe === 'assert').assertFalse();
+      });
     });
 
     it('N01', 0, async () => {

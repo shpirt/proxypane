@@ -6,12 +6,14 @@ import fcntl
 import json
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
+from preflight import installed, preflight
 from visual import metrics, verdict
 from build import BUNDLE, sha, verify_hap
 
@@ -22,37 +24,69 @@ SUMMARY = r'OHOS_REPORT_RESULT: stream=Tests run: (\d+), Failure: (\d+), Error: 
 
 def classify(output, case):
     """aa test returns zero even for failures and empty selections."""
-    totals = re.findall(SUMMARY, output)
-    if (len(totals) != 1 or 'TestFinished-ResultCode: 0\n' not in output
-            or 'user test finished.' not in output):
+    lines = output.splitlines()
+
+    def fields(prefix):
+        return [line[len(prefix):].strip() for line in lines if line.startswith(prefix)]
+
+    totals = [line for line in lines if line.startswith('OHOS_REPORT_RESULT: stream=Tests run:')]
+    match = re.fullmatch(SUMMARY, totals[0]) if len(totals) == 1 else None
+    if (not match or fields('TestFinished-ResultCode:') != ['0']
+            or lines.count('user test finished.') != 1 or lines[-1].strip() != 'user test finished.'):
         return 'incomplete'
-    counts = tuple(map(int, totals[0]))
-    if counts == (0, 0, 0, 0, 0) and 'OHOS_REPORT_SUM: 0\n' in output:
-        return 'undiscovered'
-    if (re.findall(r'OHOS_REPORT_STATUS: test=(.*)', output) != [case, case]
-            or set(re.findall(r'OHOS_REPORT_STATUS: class=(.*)', output)) != {'ProxyPane'}
-            or 'OHOS_REPORT_SUM: 1\n' not in output):
+    counts = tuple(map(int, match.groups()))
+    # API 26 reports -1 for assertion failures but 0 for thrown errors.
+    if fields('OHOS_REPORT_CODE:') != (['-1'] if counts[1] else ['0']):
+        return 'incomplete'
+    sums = fields('OHOS_REPORT_SUM:')
+    classes = fields('OHOS_REPORT_STATUS: class=')
+    events = [line for line in lines if line.startswith(('OHOS_REPORT_STATUS: test=', 'OHOS_REPORT_STATUS_CODE:'))]
+    if counts == (0, 0, 0, 0, 0):
+        if (sums == ['0'] and classes == ['ProxyPane'] * 2 and not events
+                and not fields('OHOS_REPORT_STATUS: stream=') and not fields('OHOS_REPORT_STATUS: id=')
+                and not fields('OHOS_REPORT_STATUS: current=') and not fields('OHOS_REPORT_STATUS: numtests=')):
+            return 'undiscovered'
         return 'wrong selection'
-    codes = re.findall(r'OHOS_REPORT_STATUS_CODE: (-?\d+)', output)
-    if counts == (1, 0, 0, 1, 0) and codes == ['1', '0']:
-        return 'passed'
-    if counts == (1, 0, 1, 0, 0):
-        if f'Error in {case}, Wrong window breakpoint\n' in output:
-            return 'wrong window breakpoint'
-        if f'Error in {case}, Missing tab nodes\n' in output:
-            return 'nodes tab unavailable'
-        if case == 'Home' and 'Error in Home, Missing home-import-local-btn\n' in output:
-            return 'empty home unavailable'
-        if case == 'N04' and 'Error in N04, Missing Beryl in node-1-0\n' in output:
-            return 'visible group missing Beryl'
-        if 'Error in N02, N02_STALE sorted=Beryl selected=Atlas\n' in output:
-            return 'wrong sorted selection'
-        if 'Error in N01, N01_STALE header=Beryl selected=Atlas\n' in output:
-            return 'stale'
-        if 'Error in Home, Missing missing-control\n' in output:
-            return 'missing'
-    if counts == (1, 1, 0, 0, 0) and 'Error in Home, expect false, actualValue is true' in output:
-        return 'assertion'
+    if sums != ['1'] or classes != ['ProxyPane'] * 4 or fields('OHOS_REPORT_STATUS: id=') != ['JS', 'JS']:
+        return 'wrong selection'
+    if fields('OHOS_REPORT_STATUS: current=') != ['1', '1'] or fields('OHOS_REPORT_STATUS: numtests=') != ['1', '1']:
+        return 'wrong selection'
+    end = {(1, 0, 0, 1, 0): '0', (1, 0, 1, 0, 0): '-1', (1, 1, 0, 0, 0): '-2'}.get(counts)
+    event = 'OHOS_REPORT_STATUS: test=' + case
+    if end is None or events != [event, 'OHOS_REPORT_STATUS_CODE: 1', event, 'OHOS_REPORT_STATUS_CODE: ' + end]:
+        return 'wrong selection'
+    errors = fields('OHOS_REPORT_STATUS: stream=Error in ')
+    if end == '0':
+        return 'incomplete' if errors else 'passed'
+    prefix = case + ', '
+    if len(errors) != 1 or not errors[0].startswith(prefix):
+        return 'unexpected failure'
+    message = errors[0][len(prefix):]
+    if end == '-2':
+        if case == 'Home' and message == 'expect false, actualValue is true':
+            return 'assertion'
+        return 'unexpected failure'
+    known = {
+        'Wrong window breakpoint': 'wrong window breakpoint',
+        'Missing tab nodes': 'nodes tab unavailable',
+        'Missing home-import-local-btn': 'empty home unavailable',
+        'Entry destruction timed out': 'entry destruction timed out',
+    }
+    if message in known:
+        return known[message]
+    steps = {
+        'N04': ('N04_EXPAND_MISSING_BERYL', 'N04_SEARCH_MISSING_BERYL'),
+        'N01': ('N01_LAYOUT_UNAVAILABLE', 'N01_WIDTH_UNAVAILABLE', 'N01_GRID_REGRESSION'),
+        'A02': ('A02_NO_FOCUS', 'A02_ACTION_COVERED', 'A02_INPUT_FAILED', 'A02_CARET_COVERED', 'A02_UNSTABLE')
+    }
+    if message in steps.get(case, ()):
+        return message
+    if case == 'N02' and message == 'N02_STALE sorted=Beryl selected=Atlas':
+        return 'wrong sorted selection'
+    if case == 'N01' and message == 'N01_STALE header=Beryl selected=Atlas':
+        return 'stale'
+    if case == 'Home' and message == 'Missing missing-control':
+        return 'missing'
     if 'RET_ERR_CONNECTION_EXIST' in output:
         return 'UITest connection busy'
     if 'execute timeout' in output:
@@ -106,6 +140,8 @@ def run_locked(args):
     fixture = manifest.get('fixture', 'none')
     cases = cases_for(fixture)
     if getattr(args, 'case', None):
+        if len(set(args.case)) != len(args.case):
+            raise ValueError('Duplicate case, use --rounds')
         allowed = (*cases, 'V01') if fixture == 'latency' else cases
         if fixture == 'pages':
             allowed = (*cases, 'V01Logs', 'V02')
@@ -141,20 +177,15 @@ def run_locked(args):
     def param(name):
         return hdc('shell', 'param', 'get', name).strip()
 
-    def installed():
-        raw = hdc('shell', 'bm', 'dump', '-n', BUNDLE)
-        info = json.loads(raw.split('\n', 1)[1])
-        if ('"debug": true' not in raw or '"appProvisionType": "debug"' not in raw
-                or '"moduleName": "entry_test"' not in raw or info['appId'] != BUNDLE + '_'):
-            raise ValueError('Unexpected installation')
-        return info['updateTime']
-
     kind = param('const.product.devicetype')
     if (param('const.product.model') != 'emulator' or kind not in ('tablet', 'phone')
             or param('const.ohos.apiversion') != '26'):
         raise ValueError('Expected API 26 phone/tablet emulator')
-    before = installed() if BUNDLE in hdc('shell', 'bm', 'dump', '-a').split() else None
-    if hdc('install', '-r', *paths).count('install bundle successfully') != 2 or installed() == before:
+    before, reason = preflight(hdc)
+    if reason:
+        print('NOT RUN', reason)
+        return 2
+    if hdc('install', '-r', *paths).count('install bundle successfully') != 2 or installed(hdc) == before:
         raise RuntimeError('Installation not confirmed')
 
     out = Path(tempfile.mkdtemp(prefix=kind + '-', dir=args.pair))
@@ -186,6 +217,11 @@ def run_locked(args):
             cmd.extend(['-s', 'width', width])
         if probe:
             cmd.extend(['-s', 'probe', probe])
+        token = secrets.token_hex(12)
+        cmd.extend(['-s', 'evidence', token])
+        cleanup = 'NOT RUN'
+        evidence = 'NOT RUN'
+        outcome = 'execution failed'
         start = time.monotonic()
         actual = 'test execution or session release failed'
         try:
@@ -193,7 +229,22 @@ def run_locked(args):
                 # Device output may contain local paths, credentials or config text.
                 outcome = classify(hdc(*cmd), case)
             finally:
-                release()
+                cleanup = 'FAIL'
+                try:
+                    release()
+                    cleanup = 'PASS'
+                finally:
+                    if outcome not in ('passed', 'undiscovered') or cleanup == 'FAIL':
+                        name = f'{iteration}-{case}-{probe or "normal"}-{token}.png'
+                        dest = out / name
+                        remote = f'/data/app/el2/100/base/{BUNDLE}/cache/failure-{token}.png'
+                        evidence = 'FAIL'
+                        try:
+                            hdc('file', 'recv', remote, dest)
+                            if dest.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
+                                evidence = name
+                        except (OSError, subprocess.SubprocessError):
+                            pass  # The separate evidence field records retrieval failure.
             if fixture == 'stale' and case == 'N02' and outcome == 'passed':
                 outcome = 'injected stale selection escaped detection'
             if case == 'N01' and outcome in ('passed', 'stale'):
@@ -242,9 +293,11 @@ def run_locked(args):
             actual = outcome
         finally:
             result = 'PASS' if actual == expected else 'FAIL'
-            if actual in ('insufficient sampling', 'unstable baseline', 'ambiguous transition'):
+            if actual in ('N01_LAYOUT_UNAVAILABLE', 'N01_WIDTH_UNAVAILABLE', 'insufficient sampling',
+                          'unstable baseline', 'ambiguous transition'):
                 result = 'NOT RUN'
-            results.append(dict(round=iteration, width=width, case=case, probe=probe, actual=actual, expected=expected, result=result,
+            results.append(dict(round=iteration, width=width, case=case, probe=probe, scenario=outcome,
+                                cleanup=cleanup, failureCapture=evidence, actual=actual, expected=expected, result=result,
                                 seconds=round(time.monotonic() - start, 2)))
             if case in ('V02', 'V01Logs'):
                 # Capturing a sequence is not a visual verdict on its contents.
