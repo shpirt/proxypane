@@ -75,8 +75,14 @@ struct Index {
   private async action(tun: boolean, rapid: boolean): Promise<void> {
     if (this.busy) return;
     this.busy = true;
+    // No acknowledgement can also mean the Extension is still starting.
+    // A failed cycle ends this trial. Only a rejected restart can be retried.
+    let canRetry = !tun;
     try {
-      if (tun) await this.cycle();
+      if (tun) {
+        await this.cycle();
+        canRetry = true;
+      }
       const target = this.core === 1 ? '2' : '1';
       put(this.base + '.rapid', rapid ? '1' : '0');
       put(this.base + '.core', target);
@@ -88,7 +94,8 @@ struct Index {
       put(this.base + '.core', this.core.toString());
       this.status = 'error=' + (e as BusinessError).code + ' retained=' + read(this.base + '.core');
       log('D ' + this.status);
-      this.busy = false;
+      if (canRetry) this.busy = false;
+      else this.status = 'Blocked: verify probe exit';
     }
   }
 
