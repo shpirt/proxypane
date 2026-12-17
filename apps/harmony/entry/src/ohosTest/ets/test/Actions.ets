@@ -1,3 +1,5 @@
+import { i18n } from '@kit.LocalizationKit';
+import { languagePreference, resolveLanguage } from '@proxypane/contract';
 import { abilityDelegatorRegistry, Component, Driver, ON } from '@kit.TestKit';
 
 export async function launch(): Promise<Driver> {
@@ -21,9 +23,18 @@ export async function tap(driver: Driver, id: string): Promise<void> {
   await (await required(driver, id)).click();
 }
 
-export async function tab(driver: Driver, key: string): Promise<void> {
+// The application overrides its string reader without changing the system locale.
+export async function appLabel(key: string): Promise<string> {
   const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
-  const label = ctx.resourceManager.getStringByNameSync(key);
+  const config = ctx.resourceManager.getConfigurationSync();
+  const preference = languagePreference(AppStorage.get<string>('appLanguage') ?? 'system');
+  const languages = i18n.System.getPreferredLanguageList();
+  config.locale = resolveLanguage(preference, languages.length ? languages : [i18n.System.getSystemLanguage()]);
+  return ctx.resourceManager.getOverrideResourceManager(config).getStringByNameSync(key);
+}
+
+export async function tab(driver: Driver, key: string): Promise<void> {
+  const label = await appLabel(key);
   const item = await driver.waitForComponent(ON.text(label).within(ON.id('hdsTabs')), 3000);
   if (!item) throw new Error('Missing tab ' + key);
   await item.click();
@@ -42,9 +53,29 @@ export async function inside(driver: Driver, id: string, text: string): Promise<
   }
 }
 
+export async function terminateEntry(): Promise<void> {
+  const delegator = abilityDelegatorRegistry.getAbilityDelegator();
+  const entry = await delegator.getCurrentTopAbility();
+  let destroyed = false;
+  const monitor: abilityDelegatorRegistry.AbilityMonitor = {
+    abilityName: 'EntryAbility',
+    onAbilityDestroy: (ability): void => { if (ability === entry) destroyed = true; }
+  };
+  delegator.addAbilityMonitorSync(monitor);
+  try {
+    await entry.context.terminateSelf();
+    const deadline = Date.now() + 5000;
+    while (!destroyed) {
+      if (Date.now() > deadline) throw new Error('Entry destruction timed out');
+      await new Promise<void>((resolve) => { setTimeout(resolve, 50); });
+    }
+  } finally {
+    delegator.removeAbilityMonitorSync(monitor);
+  }
+}
+
 export async function restart(driver: Driver): Promise<void> {
-  const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
-  await ctx.terminateSelf();
+  await terminateEntry();
   await launch();
   await required(driver, 'home-status-card');
 }

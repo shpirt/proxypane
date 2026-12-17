@@ -2,6 +2,7 @@ import { SubscriptionQuota } from '@proxypane/profile-store';
 import { defaultSessionPreferences, serializeSessionPreferences } from '@proxypane/contract';
 import { HarmonyPreferencesStorage } from '../../../main/ets/control/HarmonyPreferencesStorage';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
+import { terminateEntry } from './Actions';
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { createProfileManager } from '../../../main/ets/control/HarmonyProfileAccess';
 
@@ -48,7 +49,7 @@ export async function withProfile(test: () => Promise<void>): Promise<void> {
       await store.touchMetadata(b.meta.id, { quota: quota });
       if (await store.selected() !== a.meta.id) throw new Error('Unexpected active profile');
       // Recreate the ability so the UI reads persisted data through its normal startup path.
-      await ctx.terminateSelf();
+      await terminateEntry();
       await storage.write(defaults);
       await test();
     } finally {

@@ -1,7 +1,7 @@
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { parseSessionPreferences, SessionPreferences } from '@proxypane/contract';
 import { HarmonyPreferencesStorage } from '../../../main/ets/control/HarmonyPreferencesStorage';
-import { inside, nodes, required, restart, tap } from './Actions';
+import { appLabel, inside, nodes, required, restart, tap } from './Actions';
 import { bounds, gone, keyboard, openSetting } from './Checks';
 import { option, selected } from './Offline';
 
@@ -50,8 +50,7 @@ export async function settings(driver: Driver): Promise<void> {
   const save = 'probe-url-save-btn';
   if (await (await required(driver, save)).isEnabled()) throw new Error('Empty URL accepted');
   await input.inputText('invalid', { paste: true });
-  const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
-  const label = ON.text(ctx.resourceManager.getStringByNameSync('probe_url'));
+  const label = ON.text(await appLabel('probe_url'));
   const heading = await driver.findComponent(label);
   if (!heading) throw new Error('Missing sheet title');
   const title = await heading.getBounds();
@@ -109,8 +108,7 @@ export async function apps(driver: Driver): Promise<void> {
   await required(driver, clear);
   await required(driver, 'app-proxy-remove-0');
   await gone(driver, 'app-proxy-remove-1');
-  const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
-  if (!await driver.findComponent(ON.text(ctx.resourceManager.getStringByNameSync('unknown_app')))) {
+  if (!await driver.findComponent(ON.text(await appLabel('unknown_app')))) {
     throw new Error('Missing unknown app');
   }
   if (Math.abs((await bounds(driver, title)).top - before.top) > 2) throw new Error('Title moved');
@@ -121,7 +119,6 @@ export async function apps(driver: Driver): Promise<void> {
 
 export async function capacity(driver: Driver): Promise<void> {
   const clear = 'app-proxy-clear-btn';
-  const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
   await tap(driver, 'home-app-proxy-card');
   await tap(driver, 'app-proxy-mode-only');
   await selected(driver, 'app-proxy-mode-only', true);
@@ -137,10 +134,10 @@ export async function capacity(driver: Driver): Promise<void> {
   await keyboard(driver, false);
   if (!await driver.waitForIdle(600, 4000)) throw new Error('Manual sheet still closing');
   await tap(driver, clear);
-  const title = ctx.resourceManager.getStringByNameSync('clear_app_list_title');
+  const title = await appLabel('clear_app_list_title');
   if (!await driver.waitForComponent(ON.text(title), 3000)) throw new Error('No confirmation dialog');
   if (!await driver.waitForIdle(450, 3500)) throw new Error('Dialog not settled');
-  const actions = await driver.findComponents(ON.text(ctx.resourceManager.getStringByNameSync('clear')));
+  const actions = await driver.findComponents(ON.text(await appLabel('clear')));
   let confirmed = false;
   for (const action of actions) {
     if (await action.getId() === clear) continue;

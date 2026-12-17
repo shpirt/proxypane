@@ -1,5 +1,5 @@
-import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
-import { inside, nodes, required, restart, tap } from './Actions';
+import { Driver, ON } from '@kit.TestKit';
+import { appLabel, inside, nodes, required, restart, tap } from './Actions';
 
 export async function pending(driver: Driver, operation: string, first: string, overlap: () => Promise<void>): Promise<void> {
   AppStorage.setOrCreate(operation, true);
@@ -22,8 +22,7 @@ export async function pending(driver: Driver, operation: string, first: string, 
 export async function blocked(driver: Driver): Promise<void> {
   await pending(driver, 'ui-policy', 'mode-global-btn', async (): Promise<void> => {
     await tap(driver, 'home-app-proxy-card');
-    const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
-    const message = ctx.resourceManager.getStringByNameSync('policy_update_pending');
+    const message = await appLabel('policy_update_pending');
     if (!await driver.waitForComponent(ON.text(message), 1500)) throw new Error('No busy feedback');
     if (await driver.findComponent(ON.id('app-proxy-mode-panel'))) throw new Error('Editor opened');
   });
