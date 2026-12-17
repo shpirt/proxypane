@@ -391,7 +391,7 @@
     {"name": "no_text_on_clipboard", "value": "No text on clipboard"},
     {"name": "delete_profile_prompt", "value": "Delete “{0}”?"},
     {"name": "confirm_delete_active_profile", "value": "Deleting this profile disconnects the VPN first. This cannot be undone."},
-    {"name": "confirm_delete_profile", "value": "The profile and its backups will be removed from this device. This cannot be undone."},
+    {"name": "confirm_delete_profile", "value": "This profile will be removed from this device. This cannot be undone."},
     {"name": "disconnect_and_delete", "value": "Disconnect and delete"},
     {"name": "delete", "value": "Delete"},
     {"name": "active_count", "value": "{0} active"},
