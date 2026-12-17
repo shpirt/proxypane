@@ -765,6 +765,34 @@ async function main() {
     assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
   }
 
+  // Stop wins even when validation or an IPC reply is outstanding.
+  for (const stage of ['validation', 'setMode']) {
+    let release;
+    const hold = () => new Promise(resolve => { release = resolve; });
+    const h = setupHarness(stage === 'validation' ? { validate: hold } : {});
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    if (stage === 'setMode') h.client.setMode = hold;
+    const pending = h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(release, stage);
+    assert.equal(h.session.snapshot().switchingPolicy, true, stage);
+    assert.equal(h.session.canStopUi(), true, 'H02 stop unavailable during ' + stage);
+    h.session.runDisconnect();
+    h.session.runDisconnect();
+    assert.equal(h.calls.filter(c => c[0] === 'stop').length, 1);
+    release('');
+    await pending;
+    assert.equal(h.session.snapshot().routingMode, 'rule');
+    assert.equal(h.session.snapshot().switchingPolicy, false);
+    assert.equal(h.session.isSessionConnected(), false);
+    assert.equal(h.calls.filter(c => c[0] === 'stop').length, 1, stage);
+    assert.equal(h.persistedNodes.length, 0, stage);
+    assert.equal(h.persistedPolicies.length, 0);
+    assert.equal(h.calls.filter(c => c[0] === 'start').length, 1);
+    h.session.dispose();
+  }
+
   // Hot switches and offline edits lock commands, but must not dim unrelated controls.
   for (const connected of [false, true]) {
     let release;
@@ -785,30 +813,6 @@ async function main() {
     assert.equal(s.snapshot().switchingPolicy, false);
     assert.equal(s.canStartUi(true, true), !connected);
     assert.equal(s.canStopUi(), connected);
-    h.session.dispose();
-  }
-
-  // Stop wins even when validation or an IPC reply is outstanding.
-  for (const stage of ['validation', 'setMode']) {
-    let release;
-    const hold = () => new Promise(resolve => { release = resolve; });
-    const h = setupHarness(stage === 'validation' ? { validate: hold } : {});
-    h.session.setSelectedProfile('prof-a', makeRouting());
-    await h.session.connectVpn();
-    if (stage === 'setMode') h.client.setMode = hold;
-    const pending = h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
-    await new Promise(resolve => setImmediate(resolve));
-    assert.ok(release);
-    h.session.runDisconnect();
-    h.session.runDisconnect();
-    assert.equal(h.calls.filter(c => c[0] === 'stop').length, 1);
-    release('');
-    await pending;
-    assert.equal(h.session.snapshot().routingMode, 'rule');
-    assert.equal(h.session.snapshot().switchingPolicy, false);
-    assert.equal(h.session.isSessionConnected(), false);
-    assert.equal(h.persistedPolicies.length, 0);
-    assert.equal(h.calls.filter(c => c[0] === 'start').length, 1);
     h.session.dispose();
   }
 
@@ -891,7 +895,7 @@ async function main() {
   }
 
   // Only the latest pending selection may run, and only for the original session.
-  for (const scenario of ['latest', 'newEpoch', 'clear', 'dispose', 'failure']) {
+  for (const scenario of ['latest', 'newEpoch', 'clear', 'disconnect', 'dispose', 'failure']) {
     let release;
     let first = true;
     const h = setupHarness({ onSelectNode: async () => {
@@ -904,18 +908,23 @@ async function main() {
     await h.session.connectVpn();
     const nodes = h.nodesCtrl;
     nodes.runSelectNode('Proxy', 'jp-01');
+    assert.equal(typeof release, 'function', 'N03 first write must be pending');
     nodes.runSelectNode('Proxy', 'block-out');
     nodes.runSelectNode('Proxy', 'hk-01');
     nodes.runProbeGroup(h.client.groupsPages[0].groups[0], 'https://example.org/');
     assert.equal(h.calls.some(c => c[0] === 'probeNodes'), false);
-    assert.equal(h.toasts.at(-1), '正在处理节点操作，请稍后再试');
+    const probeFeedback = h.toasts.at(-1);
+    assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode').map(c => c[2]), ['jp-01']);
+    if (scenario === 'disconnect') await h.session.disconnectVpn();
     if (scenario === 'newEpoch') h.client.epoch = 'epoch-2';
     if (scenario === 'clear') nodes.clearRuntime();
     if (scenario === 'dispose') nodes.dispose();
     release();
     await new Promise(resolve => setImmediate(resolve));
     const applied = h.calls.filter(c => c[0] === 'selectNode').map(c => c[2]);
-    assert.deepEqual(applied, ['latest', 'failure'].includes(scenario) ? ['jp-01', 'hk-01'] : ['jp-01']);
+    assert.deepEqual(applied, ['latest', 'failure'].includes(scenario) ? ['jp-01', 'hk-01'] : ['jp-01'],
+      'N03 pending selection: ' + scenario);
+    assert.equal(probeFeedback, '正在处理节点操作，请稍后再试');
     assert.equal(nodes.snapshot().nodesBusy, false);
     if (applied.length === 1) assert.deepEqual(h.persistedNodes, []);
     h.session.dispose();

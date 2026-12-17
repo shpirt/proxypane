@@ -1,3 +1,5 @@
+import { common } from '@kit.AbilityKit';
+import { LengthMetrics } from '@kit.ArkUI';
 import { tr, StructuredLatency } from '@proxypane/contract';
 import { ProfileQuotaSummary } from './ProfileQuotaLabels';
 import { ProfileCatalog } from '../control/ProfileCatalog';
@@ -28,6 +30,7 @@ import {
 import { formatProfileSummaryLine, formatProfileSource, formatProfileUpdate } from './ProfileFormat';
 
 const ROUTING_MODES: RoutingMode[] = ['rule', 'global', 'direct'];
+const QUICK_CARD_WIDTH: number = 155;
 const LARGE_CARD_INSET: number = 20;
 
 function controlCardPadding(widthBp: WidthBreakpoint): Padding {
@@ -132,6 +135,7 @@ struct HomeBentoFact {
 @Component
 export struct HomeTab {
   @Prop fontScale: number = 1;
+  @State private quickCardWidth: number = QUICK_CARD_WIDTH;
   @State private powerHovered: boolean = false;
   @State private powerPressed: boolean = false;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
@@ -915,7 +919,8 @@ export struct HomeTab {
       .width('100%')
     }
     .id('home-connections-card')
-    .layoutWeight(1)
+    .width(this.quickCardWidth)
+    .flexGrow(1)
     .padding(this.bentoPadding())
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
@@ -948,7 +953,8 @@ export struct HomeTab {
       .width('100%')
     }
     .id('home-app-proxy-card')
-    .layoutWeight(1)
+    .width(this.quickCardWidth)
+    .flexGrow(1)
     .padding(this.bentoPadding())
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
@@ -964,13 +970,20 @@ export struct HomeTab {
   }
 
   @Builder
-  private buildQuickBentoRow() {
-    Row({ space: isLargeBreakpoint(this.widthBp) ? 14 : pageCardGap(this.widthBp) }) {
+  private buildQuickCards() {
+    // Reserve a readable width in font units. Both cards share a row or grow to fill separate rows.
+    Flex({
+      wrap: FlexWrap.Wrap,
+      alignItems: ItemAlign.Stretch,
+      space: {
+        main: LengthMetrics.vp(isLargeBreakpoint(this.widthBp) ? 14 : pageCardGap(this.widthBp)),
+        cross: LengthMetrics.vp(pageCardGap(this.widthBp))
+      }
+    }) {
       this.buildConnectionsBentoCard()
       this.buildAppProxyBentoCard()
     }
     .width('100%')
-    .alignItems(VerticalAlign.Top)
   }
 
   @Builder
@@ -1004,7 +1017,7 @@ export struct HomeTab {
       Row({ space: pageCardGap(this.widthBp) }) {
         Column({ space: pageCardGap(this.widthBp) }) {
           this.buildStatusCard()
-          this.buildQuickBentoRow()
+          this.buildQuickCards()
         }
         .layoutWeight(1)
 
@@ -1026,6 +1039,11 @@ export struct HomeTab {
       Row() {
         Text(tr('home'))
           .fontSize(ThemeFont.appTitle)
+          .onAreaChange((): void => {
+            // The title also resizes on app-local font changes without a system configuration event.
+            const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+            this.quickCardWidth = QUICK_CARD_WIDTH * (context.config.fontSizeScale ?? this.fontScale);
+          })
           .fontWeight(FontWeight.Bold)
           .fontColor(ThemeColors.textPrimary)
       }
@@ -1048,7 +1066,7 @@ export struct HomeTab {
           Column({ space: pageCardGap(this.widthBp) }) {
             this.buildOverview()
             if (!isLargeBreakpoint(this.widthBp)) {
-              this.buildQuickBentoRow()
+              this.buildQuickCards()
             }
           }
           .width('100%')

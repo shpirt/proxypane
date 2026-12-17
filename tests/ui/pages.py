@@ -1,0 +1,58 @@
+"""Seed offline data ports only in a disposable T3 archive."""
+from pathlib import Path
+import shutil
+
+
+def replace(path, anchor, replacement):
+    text = path.read_text()
+    if text.count(anchor) != 1:
+        raise ValueError(f'Unexpected {path.name} fixture anchor: {anchor}')
+    path.write_text(text.replace(anchor, replacement))
+
+
+def inject_pages(app, fixture):
+    root = app / 'entry/src/main/ets'
+    if fixture == 'medium':
+        # A 2880 px landscape window lays out at 800 vp. Assert the observed breakpoint in the suite.
+        anchor = 'onWindowStageCreate(windowStage: window.WindowStage): void {'
+        replace(root / 'entryability/EntryAbility.ets', anchor, anchor + '\n    windowStage.setCustomDensity(3.6);')
+    if fixture == 'unclipped':
+        replace(root / 'components/ConnectionsPage.ets', '.clip(true)', '.clip(false)')
+    shutil.copyfile(Path(__file__).with_suffix('.ets'), root / 'control/UITestPages.ets')
+    # Read the native caret in A02 without adding a production test hook.
+    proxy = root / 'components/AppProxyPage.ets'
+    replace(proxy, 'export struct AppProxyPage {', '''export struct AppProxyPage {
+  private readonly manualController: TextAreaController = new TextAreaController();''')
+    replace(proxy, 'text: this.manualText', 'controller: this.manualController, text: this.manualText')
+    replace(proxy, ".id('manual-bundle-input')", '''.id('manual-bundle-input')
+        .onAppear(() => { AppStorage.setOrCreate('ui-manual-controller', this.manualController); })
+        .onDisAppear(() => { AppStorage.delete('ui-manual-controller'); })''')
+    contract = app.parents[1] / 'modules/contract'
+    # A minute rollover must not alter the adjacent card between captures.
+    replace(contract / 'UiConnectionsController.ts', 'this.state.nowMs = Date.now();',
+            'this.state.nowMs = 1700000120000;')
+    nodes = contract / 'UiNodesController.ts'
+    replace(nodes, 'this.offlineNodeGroups = visibleOffline;', """this.offlineNodeGroups = visibleOffline;
+    this.nodeLatencyMap = { Atlas: { status: 'timeout', delayMs: null, errorCode: '' } };""")
+    logs = root / 'components/LogDestination.ets'
+    replace(logs, 'this.logView = view;', "this.logView = AppStorage.get<boolean>('ui-long') ? logSample() : view;")
+    logs.write_text("import { logSample } from '../control/UITestPages';\n" + logs.read_text())
+    runtime = root / 'control/EntryRuntime.ets'
+    replace(runtime, "readHistory: (): ProcessGroup[] => readLifecycleLog(this.context?.filesDir)", "readHistory: (): ProcessGroup[] => historySample()")
+    replace(runtime, 'connectionSession(): string {', """connectionSession(): string {
+    if (AppStorage.get<boolean>('ui-connections')) return 'sample';""")
+    replace(runtime, 'this.client.listConnections(current)', 'connectionsSample()')
+    replace(runtime, 'this.client.changeConnections(args)', 'rejectClose(args)')
+    replace(runtime, 'this.client.connectionCounts()', 'Promise.resolve({ active: 2, closed: 1, all: 3 })')
+    runtime.write_text("import { connectionsSample, rejectClose, historySample } from './UITestPages';\n" + runtime.read_text())
+    index = root / 'pages/Index.ets'
+    # Locale changes are local to this test process, even if aa test is interrupted.
+    replace(index, "PersistentStorage.persistProp('appLanguage', 'system');",
+            "if (!AppStorage.has('appLanguage')) AppStorage.setOrCreate('appLanguage', 'system');")
+    replace(index, 'connected: this.session.online(),\n          featureEnabled:',
+            "connected: AppStorage.get<boolean>('ui-connections') ?? false,\n          featureEnabled:")
+    replace(index, 'return this.breakpoint !== undefined ? this.breakpoint.widthBreakpoint : WidthBreakpoint.WIDTH_SM;',
+            """const width = this.breakpoint !== undefined ? this.breakpoint.widthBreakpoint : WidthBreakpoint.WIDTH_SM;
+    AppStorage.setOrCreate('ui-width', width >= WidthBreakpoint.WIDTH_LG ? 'lg' :
+      (width >= WidthBreakpoint.WIDTH_MD ? 'md' : 'sm'));
+    return width;""")

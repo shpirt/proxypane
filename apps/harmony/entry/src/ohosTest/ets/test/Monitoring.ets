@@ -1,0 +1,244 @@
+import { fileIo } from '@kit.CoreFileKit';
+import { abilityDelegatorRegistry, Driver, MatchPattern, ON, Rect } from '@kit.TestKit';
+import { inside, required, tap } from './Actions';
+import { bounds, gone, keyboard, openSetting } from './Checks';
+
+async function stable(driver: Driver, id: string, before: Rect): Promise<void> {
+  const after = await bounds(driver, id);
+  if (Math.abs(before.top - after.top) > 2 || Math.abs(before.left - after.left) > 2 ||
+    Math.abs(before.right - after.right) > 2) throw new Error('Moved ' + id);
+}
+
+async function focus(driver: Driver, content: string): Promise<void> {
+  await openSetting(driver, 'logs');
+  await required(driver, content);
+  await tap(driver, 'logs-search-btn');
+  const field = 'logs-search-input';
+  const initial = await bounds(driver, field);
+  const levels = await driver.findComponent(ON.id('logs-levels'));
+  const track = levels ? await levels.getBounds() : undefined;
+  for (let i = 0; i < 2; i++) {
+    await tap(driver, field);
+    await keyboard(driver, true);
+    await stable(driver, field, initial);
+    if (track) await stable(driver, 'logs-levels', track);
+    await driver.pressBack();
+    await keyboard(driver, false);
+    await stable(driver, field, initial);
+    if (track) await stable(driver, 'logs-levels', track);
+    await required(driver, content);
+  }
+  await tap(driver, 'logs-search-btn');
+  await gone(driver, field);
+  await required(driver, content);
+}
+
+export async function keyboardEmpty(driver: Driver): Promise<void> {
+  await focus(driver, 'logs-empty');
+}
+
+export async function keyboardLong(driver: Driver): Promise<void> {
+  await focus(driver, 'logs-text');
+  await tail(driver, 'keyboard');
+}
+
+async function tail(driver: Driver, stage: string): Promise<void> {
+  if (!await driver.waitForComponent(ON.text('row-120', MatchPattern.CONTAINS), 2500)) {
+    throw new Error('Lost tail ' + stage);
+  }
+}
+
+export async function processLogs(driver: Driver): Promise<void> {
+  await openSetting(driver, 'logs');
+  await tail(driver, 'initial');
+  await tap(driver, 'logs-search-btn');
+  await (await required(driver, 'logs-search-input')).inputText('sample', { paste: true });
+  await keyboard(driver, true);
+  await driver.pressBack();
+  await keyboard(driver, false);
+  await tail(driver, 'query');
+  const full = await bounds(driver, 'logs-text');
+  await tap(driver, 'process-logs-btn');
+  await required(driver, 'process-more-btn');
+  const split = AppStorage.get<string>('ui-width') !== 'sm';
+  if (!split) await gone(driver, 'process-logs-btn');
+  if (split) {
+    const part = await bounds(driver, 'logs-text');
+    if (part.right >= full.right) throw new Error('Missing split');
+    await tail(driver, 'split');
+  }
+  await tap(driver, 'process-history-toggle');
+  await required(driver, 'process-group-3');
+  await tap(driver, 'process-history-toggle');
+  await gone(driver, 'process-group-3');
+  await tap(driver, 'process-more-btn');
+  await required(driver, 'clear-lifecycle-logs-btn');
+  await gone(driver, 'clear-logs-btn');
+  await tap(driver, 'logs-tech-toggle');
+  await required(driver, 'core-info');
+  await driver.pressBack();
+  await gone(driver, 'core-info');
+  if (split) await tap(driver, 'process-logs-btn');
+  else await driver.pressBack();
+  await gone(driver, 'process-more-btn');
+  await stable(driver, 'logs-text', full);
+  await tail(driver, 'return');
+  if (!await driver.findComponent(ON.text('sample'))) throw new Error('Lost query');
+  const x = Math.floor((full.left + full.right) / 2);
+  await driver.swipe(x, full.top + 50, x, full.bottom - 80, 1100);
+  await required(driver, 'logs-latest-btn');
+  const rows = await driver.findComponents(ON.text('sample.example row-', MatchPattern.CONTAINS));
+  if (rows.length < 3 || await driver.findComponent(ON.text('row-120', MatchPattern.ENDS_WITH))) {
+    throw new Error('Cannot read history');
+  }
+  const first = ON.text(await rows[1].getText());
+  await tap(driver, 'process-logs-btn');
+  await required(driver, 'process-more-btn');
+  if (split) {
+    if (!await driver.findComponent(first)) throw new Error('History moved on split');
+    await tap(driver, 'process-logs-btn');
+  } else {
+    await gone(driver, 'process-logs-btn');
+    await driver.pressBack();
+  }
+  await gone(driver, 'process-more-btn');
+  if (!await driver.waitForComponent(first, 3000)) throw new Error('Lost history');
+  await tap(driver, 'logs-more-btn');
+  await required(driver, 'clear-logs-btn');
+  await gone(driver, 'clear-lifecycle-logs-btn');
+  await driver.pressBack();
+}
+
+async function rejectedClose(driver: Driver, action: string): Promise<void> {
+  AppStorage.setOrCreate('ui-close', '');
+  await tap(driver, action);
+  const end = Date.now() + 3000;
+  while (!AppStorage.get<string>('ui-close')) {
+    if (Date.now() >= end) throw new Error('No close request');
+    await driver.delayMs(80);
+  }
+  if (AppStorage.get<string>('ui-close') !== 'item1') throw new Error('Wrong close request');
+}
+
+export async function connections(driver: Driver): Promise<void> {
+  const previous = AppStorage.get<string>('connectionStateFilter');
+  if (!previous) throw new Error('No persisted filter');
+  try {
+    await checkConnections(driver);
+  } finally {
+    AppStorage.setOrCreate('connectionStateFilter', previous);
+    if (AppStorage.get<string>('connectionStateFilter') !== previous) throw new Error('Filter cleanup failed');
+  }
+}
+
+async function checkConnections(driver: Driver): Promise<void> {
+  await openSetting(driver, 'connections');
+  await required(driver, 'conn-row-0');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Connection page still opening');
+  await tap(driver, 'conn-tab-active');
+  await inside(driver, 'conn-row-0', 'host0.example');
+  await inside(driver, 'conn-row-1', 'host1.example');
+  await gone(driver, 'conn-row-2');
+  const tabs = ['active', 'closed', 'all'];
+  const totals = ['2', '1', '3'];
+  for (let i = 0; i < tabs.length; i++) {
+    const tab = 'conn-tab-' + tabs[i];
+    if (!await driver.findComponent(ON.text(totals[i], MatchPattern.CONTAINS).within(ON.id(tab)))) {
+      throw new Error('Incorrect count ' + tab);
+    }
+  }
+  await tap(driver, 'conn-row-1');
+  await inside(driver, 'conn-detail-copy-domain', 'host1.example');
+  await tap(driver, 'conn-detail-cancel-btn');
+  await gone(driver, 'conn-detail-cancel-btn');
+  if (!await driver.waitForIdle(600, 4000)) throw new Error('Connection sheet still closing');
+  await tap(driver, 'conn-tab-closed');
+  await inside(driver, 'conn-row-0', 'host2.example');
+  await gone(driver, 'conn-row-1');
+  await tap(driver, 'conn-tab-all');
+  await inside(driver, 'conn-row-2', 'host2.example');
+  await tap(driver, 'conn-tab-active');
+  await gone(driver, 'conn-row-2');
+  await tap(driver, 'conn-search-toggle-btn');
+  await required(driver, 'conn-search-input');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Search still opening');
+  await (await required(driver, 'conn-search-input')).inputText('host1', { paste: true });
+  await inside(driver, 'conn-row-0', 'host1.example');
+  await gone(driver, 'conn-row-1');
+  await (await required(driver, 'conn-search-input')).inputText('absent', { paste: true });
+  await required(driver, 'conn-empty-filtered');
+  await tap(driver, 'conn-search-clear-btn');
+  await gone(driver, 'conn-search-input');
+  await keyboard(driver, false);
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Search still closing');
+  await inside(driver, 'conn-row-0', 'host0.example');
+  await gone(driver, 'conn-row-2');
+  await keyboard(driver, false);
+  const left = await bounds(driver, 'conn-row-0');
+  const right = await bounds(driver, 'conn-row-1');
+  if ((right.left >= left.right) !== (AppStorage.get<string>('ui-width') !== 'sm')) {
+    throw new Error('Wrong connection lanes');
+  }
+  const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
+  if (!await driver.screenCapture(cache + '/left-before.png', left)) throw new Error('No baseline');
+  const y = Math.floor((right.top + right.bottom) / 2);
+  await driver.swipe(right.right - 30, y, right.left + 30, y, 1200);
+  const action = 'conn-swipe-close-item1';
+  await required(driver, action);
+  await stable(driver, 'conn-row-0', left);
+  if (!await driver.screenCapture(cache + '/left-after.png', left)) throw new Error('No swipe capture');
+  await rejectedClose(driver, action);
+  await inside(driver, 'conn-row-1', 'host1.example');
+  if (!await driver.waitForIdle(450, 3500)) throw new Error('Close not settled');
+  const row = await bounds(driver, 'conn-row-1');
+  if (row.right >= right.right - 2) {
+    await driver.swipe(right.right - 30, y, right.left + 30, y, 1200);
+  }
+  await rejectedClose(driver, action);
+}
+
+// Separate from L01/L02 so recording overhead never changes their functional checks.
+export async function visualLogs(driver: Driver): Promise<void> {
+  await openSetting(driver, 'logs');
+  await tail(driver, 'initial');
+  await tap(driver, 'logs-search-btn');
+  const field = 'logs-search-input';
+  const initial = await bounds(driver, field);
+  const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
+  const times: number[] = [];
+  const record = async (count: number): Promise<void> => {
+    for (let i = 0; i < count; i++) {
+      if (!await driver.screenCapture(cache + '/motion-' + times.length + '.png')) throw new Error('Missing motion');
+      times.push(Date.now());
+    }
+  };
+  await keyboard(driver, false);
+  await record(2);
+  await tap(driver, field);
+  await record(6);
+  await keyboard(driver, true);
+  await stable(driver, field, initial);
+  await driver.pressBack();
+  await record(6);
+  await keyboard(driver, false);
+  await stable(driver, field, initial);
+  await tail(driver, 'keyboard');
+  if (AppStorage.get<string>('ui-width') !== 'sm') {
+    const full = await bounds(driver, 'logs-text');
+    await tap(driver, 'process-logs-btn');
+    await record(6);
+    await tail(driver, 'split');
+    if ((await bounds(driver, 'logs-text')).right >= full.right) throw new Error('Missing split');
+    await tap(driver, 'process-logs-btn');
+    await record(6);
+    await stable(driver, 'logs-text', full);
+    await tail(driver, 'return');
+  }
+  const file = fileIo.openSync(cache + '/motion.json',
+    fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+  try {
+    fileIo.writeSync(file.fd, JSON.stringify(times));
+  } finally {
+    fileIo.closeSync(file);
+  }
+}

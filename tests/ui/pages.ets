@@ -1,0 +1,36 @@
+import { ConnectionArgs, ConnectionRecord, ProcessGroup, UiLogState } from '@proxypane/contract';
+
+export function historySample(): ProcessGroup[] {
+  const groups: ProcessGroup[] = [];
+  for (let i = 0; i < 5; i++) {
+    const key = 'attempt' + i;
+    groups.push({ key, outcome: 'ended', range: '10:00', partial: false,
+      events: [{ time: 1700000000000 - i * 1000, sequence: 5 - i, role: 'ui', attempt: key, kind: 'requested' }] });
+  }
+  return groups;
+}
+
+export function logSample(): UiLogState {
+  const state: UiLogState = { entries: [], missed: 0, failed: false, cleared: false };
+  for (let i = 1; i <= 120; i++) {
+    state.entries.push({ seq: i, tsMs: 1700000000000 + i, level: 'info', text: 'sample.example row-' + i });
+  }
+  return state;
+}
+
+export async function connectionsSample(): Promise<ConnectionRecord[]> {
+  const rows: ConnectionRecord[] = [];
+  for (let i = 0; i < 3; i++) {
+    rows.push({ id: 'item' + i, domain: 'host' + i + '.example', destination: '192.0.2.1:443',
+      source: '192.0.2.2:1234', network: 'tcp', ipVersion: 4, protocol: 'tls', inbound: 'in',
+      inboundType: 'tun', rule: 'default', outbound: 'Atlas', outboundType: 'socks', chain: ['Atlas'],
+      uploadBytes: '100', downloadBytes: '200', uploadRate: '0', downloadRate: '0',
+      createdAtMs: 1700000000000 - i, closedAtMs: i === 2 ? 1700000000010 : null });
+  }
+  return rows;
+}
+
+export async function rejectClose(args: ConnectionArgs): Promise<void> {
+  AppStorage.setOrCreate('ui-close', args.id ?? '');
+  throw new Error('test close failed');
+}

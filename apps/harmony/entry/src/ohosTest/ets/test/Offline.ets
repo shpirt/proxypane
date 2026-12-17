@@ -1,0 +1,117 @@
+import { Driver, MatchPattern, ON } from '@kit.TestKit';
+import { inside, nodes, required, restart, tab, tap } from './Actions';
+
+export async function selected(driver: Driver, id: string, value: boolean): Promise<void> {
+  if (!await driver.waitForComponent(ON.id(id).selected(value), 3000)) throw new Error('Selection ' + id);
+}
+
+export async function option(driver: Driver, id: string): Promise<void> {
+  await tap(driver, 'nodes-sort-btn');
+  await tap(driver, id);
+  const deadline = Date.now() + 3000;
+  while (await driver.findComponent(ON.id(id))) {
+    if (Date.now() > deadline) throw new Error('Sheet still open');
+    await driver.delayMs(80);
+  }
+}
+
+async function beryl(driver: Driver, index: number): Promise<void> {
+  const row = 'node-0-' + index;
+  await inside(driver, row, 'Beryl');
+  await inside(driver, row, 'socks');
+  await inside(driver, row, '11 ms');
+  await selected(driver, row, true);
+  if (!await driver.findComponent(ON.type('SymbolGlyph').within(ON.id(row)))) throw new Error('Missing tick');
+}
+
+export async function reorder(driver: Driver): Promise<void> {
+  await nodes(driver);
+  await tap(driver, 'node-0-1');
+  await beryl(driver, 1);
+  await option(driver, 'node-layout-list-btn');
+  const first = await (await required(driver, 'node-0-0')).getBounds();
+  if ((await (await required(driver, 'node-0-1')).getBounds()).top < first.bottom) throw new Error('Still grid');
+  await beryl(driver, 1);
+  await tap(driver, 'nodes-search-toggle-btn');
+  await (await required(driver, 'nodes-search-input')).inputText('Beryl');
+  await required(driver, 'nodes-search-clear-btn');
+  await beryl(driver, 0);
+  await tap(driver, 'nodes-search-clear-btn');
+  await beryl(driver, 1);
+  await tap(driver, 'nodes-search-toggle-btn');
+  await option(driver, 'node-sort-latency-btn');
+  await inside(driver, 'node-0-0', 'Beryl');
+  if (!await (await required(driver, 'node-0-0')).isSelected() &&
+    await (await required(driver, 'node-0-1')).isSelected()) throw new Error('N02_STALE sorted=Beryl selected=Atlas');
+  await beryl(driver, 0);
+  await inside(driver, 'node-0-1', 'Atlas');
+  await inside(driver, 'node-0-1', '42 ms');
+  await selected(driver, 'node-0-1', false);
+  await option(driver, 'node-layout-grid-btn');
+  await beryl(driver, 0);
+  await restart(driver);
+  await nodes(driver);
+  await beryl(driver, 0);
+  const top = (await (await required(driver, 'node-0-0')).getBounds()).top;
+  if ((await (await required(driver, 'node-0-1')).getBounds()).top !== top) throw new Error('Grid not restored');
+  await option(driver, 'node-sort-default-btn');
+  await beryl(driver, 1);
+  await tap(driver, 'toggle-group-0');
+  await tap(driver, 'toggle-group-1');
+  if (await (await required(driver, 'node-1-0')).isEnabled()) throw new Error('Selectable automatic group');
+}
+
+async function chooseB(driver: Driver): Promise<void> {
+  await tab(driver, 'profiles');
+  await inside(driver, 'profile-select-0', 'UI-A');
+  await inside(driver, 'profile-select-1', 'UI-B');
+  await selected(driver, 'profile-select-0', true);
+  await tap(driver, 'profile-select-1');
+  await selected(driver, 'profile-select-1', true);
+  await selected(driver, 'profile-select-0', false);
+  await tab(driver, 'home');
+  await inside(driver, 'home-profile-row', 'UI-B');
+}
+
+export async function profiles(driver: Driver): Promise<void> {
+  await chooseB(driver);
+  const quota = ON.text('321 B', MatchPattern.CONTAINS);
+  if (!await driver.waitForComponent(quota, 3000)) throw new Error('No B quota');
+  await restart(driver);
+  await inside(driver, 'home-profile-row', 'UI-B');
+  await nodes(driver);
+  await inside(driver, 'node-group-0', 'Auto');
+  await inside(driver, 'node-0-7', 'Atlas');
+  await inside(driver, 'node-0-7', 'http');
+  await tab(driver, 'home');
+  await tap(driver, 'home-profile-row');
+  await inside(driver, 'switch-profile-item-0', 'UI-A');
+  await selected(driver, 'switch-profile-item-1', true);
+  await tap(driver, 'switch-profile-item-0');
+  await inside(driver, 'home-profile-row', 'UI-A');
+  if (await driver.findComponent(quota)) throw new Error('Stale B quota');
+  await restart(driver);
+  await inside(driver, 'home-profile-row', 'UI-A');
+  await nodes(driver);
+  await inside(driver, 'node-group-0', 'Manual');
+  await inside(driver, 'node-0-0', 'Atlas');
+  await inside(driver, 'node-0-0', 'socks');
+}
+
+export async function modes(driver: Driver): Promise<void> {
+  const names = ['rule', 'global', 'direct'];
+  const rows = ['home-policy-groups-row', 'home-global-exit-row', 'home-direct-row'];
+  for (const index of [0, 1, 2, 0]) {
+    await tap(driver, 'mode-' + names[index] + '-btn');
+    await required(driver, rows[index]);
+    for (let i = 0; i < names.length; ++i) {
+      await selected(driver, 'mode-' + names[i] + '-btn', i === index);
+    }
+    await inside(driver, 'home-profile-row', 'UI-A');
+    if (!await (await required(driver, 'home-app-proxy-card')).isEnabled()) throw new Error('Disabled app proxy');
+  }
+  await chooseB(driver);
+  await required(driver, 'direct-unsupported-hint');
+  if (await (await required(driver, 'mode-direct-btn')).isEnabled()) throw new Error('Direct enabled');
+  await selected(driver, 'mode-rule-btn', true);
+}

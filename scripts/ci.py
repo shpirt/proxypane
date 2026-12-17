@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CHECKS = (
     ("repository rules", [sys.executable, "scripts/check.py"], ()),
     ("script tests", [sys.executable, "-m", "unittest", "discover", "scripts/tests"], ()),
+    ("UI runner host tests", [sys.executable, "-m", "unittest", "discover", "-s", "tests/ui"], ()),
     ("native bridge host tests", [sys.executable, "native/bridge/tests/run_tests.py"], ()),
     ("probe TCP engine host tests", [sys.executable, "spikes/harmony-vpn/tests/run_tcp_probe_engine_tests.py"], ()),
     ("probe TUN engine host tests", [sys.executable, "spikes/harmony-vpn/tests/run_tun_echo_engine_tests.py"], ()),
