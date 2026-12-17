@@ -164,6 +164,11 @@ export class EntryRuntime {
           this.nodesCtrl?.runLoadGroups();
         }
       },
+      reflectOfflineSelection: (groupId: string, nodeId: string): void => {
+        this.nodesCtrl?.reflectOfflineSelection(groupId, nodeId);
+      },
+      takeOverSelection: (groupId: string): Promise<boolean> | undefined =>
+        this.nodesCtrl?.takeOverSelection(groupId),
       onNodesClear: (): void => { this.nodesCtrl?.clearRuntime(); },
       onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string,
         policySelector: string): void => {
@@ -191,6 +196,7 @@ export class EntryRuntime {
       getOperationId: (): string => this.sessionCtrl?.getOperationId() ?? '',
       getEpoch: (): string => this.sessionCtrl?.getEpoch() ?? '',
       getSelectedRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.getSelectedRouting(),
+      isGlobalSelectionBusy: (groupId: string): boolean => this.sessionCtrl?.isGlobalSelectionBusy(groupId) ?? false,
       getActiveRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.activeProfileRouting(),
       getSavedNodeSelections: (profileId: string): Record<string, string> =>
         this.prefs !== undefined ? this.prefs.nodeSelectionsFor(profileId) : {},

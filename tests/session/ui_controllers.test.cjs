@@ -186,6 +186,8 @@ function setupHarness(overrides = {}) {
         nodesCtrl?.runLoadGroups();
       }
     },
+    reflectOfflineSelection: (group, node) => nodesCtrl.reflectOfflineSelection(group, node),
+    takeOverSelection: group => nodesCtrl?.takeOverSelection(group),
     onNodesClear: () => { nodesCtrl?.clearRuntime(); },
     onReplaySavedNodes: (opId, profileId, profileRef, epoch, policySelector) => {
       nodesCtrl?.replaySavedSelections(opId, profileId, profileRef, epoch, policySelector);
@@ -210,6 +212,7 @@ function setupHarness(overrides = {}) {
     getOperationId: () => session.getOperationId(),
     getEpoch: () => session.getEpoch(),
     getSelectedRouting: () => session.getSelectedRouting(),
+    isGlobalSelectionBusy: group => session.isGlobalSelectionBusy(group),
     getActiveRouting: () => session.activeProfileRouting(),
     getSavedNodeSelections: (pId) => savedSelections[pId] ?? {},
     persistNodeSelection: async (pId, gId, nId) => {
@@ -927,6 +930,67 @@ async function main() {
     assert.equal(probeFeedback, '正在处理节点操作，请稍后再试');
     assert.equal(nodes.snapshot().nodesBusy, false);
     if (applied.length === 1) assert.deepEqual(h.persistedNodes, []);
+    h.session.dispose();
+  }
+
+  // Home and Nodes can write the same profile selector. Hold the first save
+  // after IPC so the older queued tap would otherwise overwrite Home.
+  for (const scenario of ['latest', 'reselect', 'epoch', 'clear', 'dispose', 'offline', 'revision']) {
+    let release;
+    const h = setupHarness({ onPersistNode: () => {
+      if (!release) return new Promise(resolve => { release = resolve; });
+    } });
+    const routing = makeRouting();
+    routing.globalCandidates.push('us-01');
+    const group = h.client.groupsPages[0].groups[0];
+    group.members.push({ id: 'us-01', type: 'vless', delayMs: null });
+    h.session.setSelectedProfile('prof-a', routing, 'hk-01');
+    await h.session.applyPolicyChange({ ...h.session.currentPolicy(), routingMode: 'global' });
+    const offline = ['offline', 'revision'].includes(scenario);
+    if (offline) h.nodesCtrl.projectOfflineGroups([group], routing, {});
+    else await h.session.connectVpn();
+    h.nodesCtrl.runSelectNode('Proxy', 'jp-01');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof release, 'function');
+    h.nodesCtrl.runSelectNode('Proxy', 'hk-01');
+    const target = scenario === 'reselect' ? 'hk-01' : 'us-01';
+    const home = h.session.selectGlobalOutbound(target);
+    if (scenario === 'revision') h.setSelectedRef('prof-a:r2');
+    if (scenario === 'epoch') h.client.epoch = 'epoch-2';
+    if (scenario === 'clear') h.nodesCtrl.clearRuntime();
+    if (scenario === 'dispose') h.session.dispose();
+    await new Promise(resolve => setImmediate(resolve));
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.session.isGlobalSelectionBusy('Proxy'), false, scenario);
+    await home;
+    const valid = ['latest', 'reselect', 'offline'].includes(scenario);
+    const expected = valid ? ['jp-01', target] : ['jp-01'];
+    assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode').map(c => c[2]), offline ? [] : expected, scenario);
+    assert.deepEqual(h.persistedNodes.map(n => n.nId), expected, scenario);
+    if (valid) {
+      if (!offline) assert.equal(group.selected, target);
+      assert.equal(h.session.currentPolicy().globalOutbound, target);
+      const snapshot = h.nodesCtrl.snapshot();
+      assert.equal((offline ? snapshot.offlineNodeGroups : snapshot.nodeGroups)[0].selected, target);
+    }
+    h.session.dispose();
+  }
+
+  // A reverse tap receives explicit feedback instead of racing Home validation.
+  {
+    let release;
+    const h = setupHarness({ onSelectNode: () => new Promise(resolve => { release = resolve; }) });
+    h.session.setSelectedProfile('prof-a', makeRouting(), 'hk-01');
+    await h.session.connectVpn();
+    const home = h.session.selectGlobalOutbound('jp-01');
+    await new Promise(resolve => setImmediate(resolve));
+    h.nodesCtrl.runSelectNode('Proxy', 'hk-01');
+    assert.equal(h.toasts.at(-1), '正在处理节点操作，请稍后再试');
+    release();
+    await home;
+    assert.equal(h.session.isGlobalSelectionBusy('Proxy'), false);
+    assert.deepEqual(h.persistedNodes.map(n => n.nId), ['jp-01']);
     h.session.dispose();
   }
 

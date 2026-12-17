@@ -30,6 +30,7 @@ interface SelectionInFlight {
   groupId: string;
   nodeId: string;
   next?: string;
+  handoff?: (valid: boolean) => void;
   current: () => boolean;
 }
 
@@ -44,6 +45,7 @@ export interface UiNodesPorts {
   getOperationId: () => string;
   getEpoch: () => string;
   getSelectedRouting: () => ProfileRoutingCapabilities | undefined;
+  isGlobalSelectionBusy: (groupId: string) => boolean;
   getActiveRouting: () => ProfileRoutingCapabilities | undefined;
   getSavedNodeSelections: (profileId: string) => Record<string, string>;
   persistNodeSelection: (profileId: string, groupId: string, nodeId: string) => Promise<boolean | void>;
@@ -213,8 +215,21 @@ export class UiNodesController {
     this.runNodes((): Promise<void> => this.loadGroups());
   }
 
+  // Home has reserved the same selector. Finish IPC, persistence and refresh
+  // before handing it over, discarding only the superseded pending tap.
+  takeOverSelection(groupId: string): Promise<boolean> | undefined {
+    const active = this.selection;
+    if (!active || active.groupId !== groupId || !active.current()) return undefined;
+    active.next = undefined;
+    return new Promise<boolean>((resolve): void => { active.handoff = resolve; });
+  }
+
   runSelectNode(groupId: string, nodeId: string): void {
     if (this.disposed) return;
+    if (this.ports.isGlobalSelectionBusy(groupId)) {
+      this.ports.onToast(tr('node_operation_pending'));
+      return;
+    }
     // Serialize writes. Only a newer choice for the same selector can replace
     // the pending one, and only while its original profile/session still exists.
     if (this.nodesBusy || this.nodesProbeBusy) {
@@ -274,6 +289,7 @@ export class UiNodesController {
       const valid = active !== undefined && active === this.selection && active.current();
       this.selection = undefined;
       this.nodesBusy = false;
+      active?.handoff?.(valid);
       if (this.disposed) return;
       if (valid && active && active.next !== undefined) {
         this.runSelectNode(active.groupId, active.next);
@@ -414,6 +430,33 @@ export class UiNodesController {
     }
   }
 
+  reflectOfflineSelection(groupId: string, nodeId: string): void {
+    if (!this.disposed && this.updateOfflineSelection(groupId, nodeId)) this.emit();
+  }
+
+  private updateOfflineSelection(groupId: string, nodeId: string): boolean {
+    let changed = false;
+    const updated: NodeGroup[] = this.offlineNodeGroups.map((g: NodeGroup): NodeGroup => {
+      if (g.id !== groupId || !g.selectable) {
+        return g;
+      }
+      const exists = g.members.some((m: GroupMember): boolean => m.id === nodeId);
+      if (!exists) {
+        return g;
+      }
+      changed = true;
+      return {
+        id: g.id,
+        type: g.type,
+        selectable: g.selectable,
+        selected: nodeId,
+        members: g.members
+      };
+    });
+    if (changed) this.offlineNodeGroups = updated;
+    return changed;
+  }
+
   async selectNode(groupId: string, nodeId: string): Promise<void> {
     if (!isControlEnabled(this.ports.coreDescriptor, 'nodeSelection')) {
       return;
@@ -422,28 +465,7 @@ export class UiNodesController {
     const current = active?.current ?? this.selectionGuard();
     const isCurrent = (): boolean => this.selection === active && current();
     if (!this.ports.isSessionConnected()) {
-      let changed = false;
-      const updated: NodeGroup[] = this.offlineNodeGroups.map((g: NodeGroup): NodeGroup => {
-        if (g.id !== groupId || !g.selectable) {
-          return g;
-        }
-        const exists = g.members.some((m: GroupMember): boolean => m.id === nodeId);
-        if (!exists) {
-          return g;
-        }
-        changed = true;
-        return {
-          id: g.id,
-          type: g.type,
-          selectable: g.selectable,
-          selected: nodeId,
-          members: g.members
-        };
-      });
-      if (!changed) {
-        return;
-      }
-      this.offlineNodeGroups = updated;
+      if (!this.updateOfflineSelection(groupId, nodeId)) return;
       let persistedOk = true;
       const selectedProfileId = this.ports.getSelectedProfileId();
       if (selectedProfileId.length > 0) {
