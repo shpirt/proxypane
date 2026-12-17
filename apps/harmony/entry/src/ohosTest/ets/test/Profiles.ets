@@ -39,29 +39,49 @@ export async function withProfile(test: () => Promise<void>): Promise<void> {
   const defaults = serializeSessionPreferences(initial);
   const previous = storage.readSync() ?? serializeSessionPreferences(defaultSessionPreferences());
   const manager = createProfileManager(store, ctx.filesDir, () => false, () => '');
-  const a = await manager.importFile('UI-A', profileBody(false), true);
+  const owned: string[] = [];
+  let failure: Error | undefined = undefined;
+  let cleaned = true;
   try {
+    const a = await manager.importFile('UI-A', profileBody(false), true);
+    owned.push(a.meta.id);
     const b = await manager.importFile('UI-B', profileBody(true), false);
-    try {
-      const quota = new SubscriptionQuota();
-      quota.total = 321;
-      quota.download = 123;
-      await store.touchMetadata(b.meta.id, { quota: quota });
-      if (await store.selected() !== a.meta.id) throw new Error('Unexpected active profile');
-      // Recreate the ability so the UI reads persisted data through its normal startup path.
-      await terminateEntry();
-      await storage.write(defaults);
-      await test();
-    } finally {
-      await store.remove(b.meta.id, ['sing-box']);
-    }
+    owned.push(b.meta.id);
+    const quota = new SubscriptionQuota();
+    quota.total = 321;
+    quota.download = 123;
+    await store.touchMetadata(b.meta.id, { quota: quota });
+    if (await store.selected() !== a.meta.id) throw new Error('Unexpected active profile');
+    await terminateEntry();
+    await storage.write(defaults);
+    await test();
+  } catch (error) {
+    failure = error as Error;
   } finally {
-    try {
-      await store.remove(a.meta.id, ['sing-box']);
-    } finally {
-      await storage.write(previous);
-      if (await storage.read() !== previous) throw new Error('Preference cleanup failed');
+    // Attempt every restoration independently. Never replace the original assertion.
+    for (const id of owned.reverse()) {
+      try {
+        await store.remove(id, ['sing-box']);
+      } catch (_) {
+        cleaned = false;
+      }
     }
-    if ((await store.list()).length !== 0 || await store.selected() !== '') throw new Error('Cleanup failed');
+    try {
+      await storage.write(previous);
+      if (await storage.read() !== previous) cleaned = false;
+    } catch (_) {
+      cleaned = false;
+    }
+    try {
+      if ((await store.list()).length !== 0 || await store.selected() !== '') cleaned = false;
+    } catch (_) {
+      cleaned = false;
+    }
+  }
+  // Fault control: report a failed readback only after real restoration has completed.
+  if (abilityDelegatorRegistry.getArguments().parameters['-s probe'] === 'cleanup') cleaned = false;
+  if (!cleaned || failure) {
+    const message = failure ? failure.message : 'SCENARIO_PASSED';
+    throw new Error((cleaned ? 'FIXTURE_OK|' : 'FIXTURE_FAILED|') + message);
   }
 }

@@ -34,7 +34,10 @@ async function offline(scenario: (driver: Driver) => Promise<void>): Promise<voi
   await withEvidence(async (): Promise<void> => {
     const initial = await launch();
     await required(initial, 'home-import-local-btn');
-    await withProfile(async (): Promise<void> => {
+  });
+  await withProfile(async (): Promise<void> => {
+    // Capture the failing screen before removing the profiles or restoring preferences.
+    await withEvidence(async (): Promise<void> => {
       const driver = await launch();
       await required(driver, 'home-status-card');
       const width = abilityDelegatorRegistry.getArguments().parameters['-s width'];

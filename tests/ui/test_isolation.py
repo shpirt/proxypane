@@ -110,6 +110,26 @@ class IsolationTest(unittest.TestCase):
         token = next(c[c.index('evidence')+1] for c in self.calls if 'ProxyPane#N04' in c)
         self.assertIn(token, row['failureCapture'])
 
+    def test_device_cleanup_is_independent_of_host_release(self):
+        for self.step in ['Preference cleanup failed', 'Cleanup failed',
+                          'FIXTURE_FAILED|N04_EXPAND_MISSING_BERYL', 'FIXTURE_FAILED|SCENARIO_PASSED']:
+            self.assertEqual(self.execute('N04'), 1)
+        rows = [json.loads(p.read_text())[-1] for p in self.root.glob('*/results.json')]
+        self.assertCountEqual([row['scenario'] for row in rows],
+                              ['original assertion unavailable'] * 2 + ['N04_EXPAND_MISSING_BERYL', 'passed'])
+        for row in rows:
+            self.assertEqual(row['deviceCleanup'], 'FAIL')
+            self.assertEqual(row['hostRelease'], 'PASS')
+            self.assertEqual(row['cleanup'], 'FAIL')
+            self.assertEqual(row['result'], 'FAIL')
+
+    def test_failed_assertion_can_have_successful_restoration(self):
+        self.step = 'FIXTURE_OK|N04_SEARCH_MISSING_BERYL'
+        self.assertEqual(self.execute('N04'), 1)
+        row = json.loads(next(self.root.glob('*/results.json')).read_text())[-1]
+        self.assertEqual((row['scenario'], row['cleanup'], row['result']),
+                         ('N04_SEARCH_MISSING_BERYL', 'PASS', 'FAIL'))
+
     def test_grid_conditions_distinct_from_regression(self):
         for self.step in ('N01_LAYOUT_UNAVAILABLE', 'N01_WIDTH_UNAVAILABLE', 'N01_GRID_REGRESSION'):
             self.assertNotEqual(self.execute('N01'), 0)

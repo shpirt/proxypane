@@ -94,6 +94,26 @@ def classify(output, case):
     return 'unexpected failure'
 
 
+def scenario_result(output, case):
+    """Keep the first assertion separate from fixture restoration on the device."""
+    prefix = 'OHOS_REPORT_STATUS: stream=Error in ' + case + ', '
+    messages = [line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
+    if len(messages) == 1:
+        marker, sep, message = messages[0].partition('|')
+        if sep and marker in ('FIXTURE_OK', 'FIXTURE_FAILED'):
+            normalized = output.replace(prefix + messages[0], prefix + message, 1)
+            outcome = classify(normalized, case)
+            if outcome in ('incomplete', 'wrong selection', 'passed', 'undiscovered'):
+                return 'invalid fixture receipt', 'FAIL'
+            if marker == 'FIXTURE_FAILED' and message == 'SCENARIO_PASSED':
+                return 'passed', 'FAIL'
+            return outcome, 'PASS' if marker == 'FIXTURE_OK' else 'FAIL'
+        if messages[0] in ('Preference cleanup failed', 'Cleanup failed'):
+            return 'original assertion unavailable', 'FAIL'
+    result = classify(output, case)
+    return result, 'PASS' if result == 'passed' and case != 'Home' else 'NOT RUN'
+
+
 def pixel_signature(path):
     # PNG encoders can emit different compressed bytes for identical frames.
     return subprocess.run(['magick', str(path), '-alpha', 'on', '-depth', '8',
@@ -148,6 +168,9 @@ def run_locked(args):
         if not set(args.case).issubset(allowed):
             raise ValueError('Case outside fixture')
         cases = args.case
+    cleanup_probe = getattr(args, 'probe_cleanup', False)
+    if cleanup_probe and (list(cases) != ['N04'] or args.controls):
+        raise ValueError('Cleanup fault control requires only --case N04')
     width = getattr(args, 'width', None)
     if fixture == 'medium' and width != 'md':
         raise ValueError('Medium layout requires --width md')
@@ -219,7 +242,8 @@ def run_locked(args):
             cmd.extend(['-s', 'probe', probe])
         token = secrets.token_hex(12)
         cmd.extend(['-s', 'evidence', token])
-        cleanup = 'NOT RUN'
+        device_cleanup = 'NOT RUN'
+        host_release = 'NOT RUN'
         evidence = 'NOT RUN'
         outcome = 'execution failed'
         start = time.monotonic()
@@ -227,14 +251,14 @@ def run_locked(args):
         try:
             try:
                 # Device output may contain local paths, credentials or config text.
-                outcome = classify(hdc(*cmd), case)
+                outcome, device_cleanup = scenario_result(hdc(*cmd), case)
             finally:
-                cleanup = 'FAIL'
+                host_release = 'FAIL'
                 try:
                     release()
-                    cleanup = 'PASS'
+                    host_release = 'PASS'
                 finally:
-                    if outcome not in ('passed', 'undiscovered') or cleanup == 'FAIL':
+                    if outcome not in ('passed', 'undiscovered') or 'FAIL' in (device_cleanup, host_release):
                         name = f'{iteration}-{case}-{probe or "normal"}-{token}.png'
                         dest = out / name
                         remote = f'/data/app/el2/100/base/{BUNDLE}/cache/failure-{token}.png'
@@ -245,6 +269,12 @@ def run_locked(args):
                                 evidence = name
                         except (OSError, subprocess.SubprocessError):
                             pass  # The separate evidence field records retrieval failure.
+            if device_cleanup == 'FAIL':
+                actual = 'device fixture cleanup failed'
+                return actual
+            if cleanup_probe and probe == 'cleanup':
+                actual = 'cleanup fault control escaped detection'
+                return actual
             if fixture == 'stale' and case == 'N02' and outcome == 'passed':
                 outcome = 'injected stale selection escaped detection'
             if case == 'N01' and outcome in ('passed', 'stale'):
@@ -292,11 +322,15 @@ def run_locked(args):
                     outcome = 'unclipped control escaped detection'
             actual = outcome
         finally:
-            result = 'PASS' if actual == expected else 'FAIL'
+            cleanup = host_release if case in ('Home', 'Absent') else device_cleanup
+            if 'FAIL' in (host_release, device_cleanup):
+                cleanup = 'FAIL'
+            result = 'PASS' if actual == expected and cleanup == 'PASS' else 'FAIL'
             if actual in ('N01_LAYOUT_UNAVAILABLE', 'N01_WIDTH_UNAVAILABLE', 'insufficient sampling',
                           'unstable baseline', 'ambiguous transition'):
                 result = 'NOT RUN'
             results.append(dict(round=iteration, width=width, case=case, probe=probe, scenario=outcome,
+                                deviceCleanup=device_cleanup, hostRelease=host_release,
                                 cleanup=cleanup, failureCapture=evidence, actual=actual, expected=expected, result=result,
                                 seconds=round(time.monotonic() - start, 2)))
             if case in ('V02', 'V01Logs'):
@@ -315,9 +349,9 @@ def run_locked(args):
                 if test(case, reason, probe) != reason:
                     return 1
         for case in cases:
-            actual = test(case)
+            actual = test(case, probe='cleanup' if cleanup_probe else '')
             if actual != 'passed':
-                if actual in ('stale', 'wrong sorted selection'):
+                if actual in ('stale', 'wrong sorted selection') and results[-1]['cleanup'] == 'PASS':
                     test('Home')
                 return 1
         if test('Home') != 'passed':
@@ -333,6 +367,7 @@ if __name__ == '__main__':
     parser.add_argument('--rounds', type=int, default=1)
     parser.add_argument('--width', choices=('sm', 'md', 'lg'))
     parser.add_argument('--case', action='append', help='Run only these cases, retaining Home guards')
+    parser.add_argument('--probe-cleanup', action='store_true', help='N04 only: simulate a failed fixture readback')
     parser.add_argument('--controls', action='store_true', help='Also verify all three negative controls')
     try:
         sys.exit(run(parser.parse_args()))
