@@ -24,6 +24,16 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(set(a.select(['unknown'])['host']), a.ALL)
         self.assertTrue(a.select(['unknown'])['manual'])
 
+    def test_release_audit_coverage(self):
+        home = a.select(['apps/harmony/entry/src/main/ets/components/HomeTab.ets'])
+        self.assertEqual(home['ui']['latency'], ['H01', 'H02', 'P01'])
+        for case in ['V01', 'V02']:
+            self.assertIn(case, ' '.join(home['manual']))
+        routing = a.select(['apps/harmony/vpn/singbox/RoutingPlan.ts'])
+        self.assertEqual(routing['ui'], {'latency': [], 'pages': ['N04']})
+        for suite in ['session', 'profile']:
+            self.assertIn(a.SCRIPT, a.select([f'tests/{suite}/run_mutations.py'])['host'])
+
     def test_committed_and_saved_inputs_are_distinct(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(a, 'ROOT', Path(tmp)):
             def git(*args):

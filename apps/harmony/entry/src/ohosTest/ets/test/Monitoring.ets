@@ -1,6 +1,6 @@
 import { fileIo } from '@kit.CoreFileKit';
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON, Rect } from '@kit.TestKit';
-import { inside, required, tap } from './Actions';
+import { appLabel, inside, required, tap } from './Actions';
 import { bounds, gone, keyboard, openSetting } from './Checks';
 
 async function stable(driver: Driver, id: string, before: Rect): Promise<void> {
@@ -46,6 +46,20 @@ async function tail(driver: Driver, stage: string): Promise<void> {
   if (!await driver.waitForComponent(ON.text('row-120', MatchPattern.CONTAINS), 2500)) {
     throw new Error('Lost tail ' + stage);
   }
+}
+
+async function sharing(driver: Driver, action: string, confirm: boolean): Promise<void> {
+  AppStorage.setOrCreate('ui-share', '');
+  await tap(driver, 'logs-more-btn');
+  await tap(driver, action === 'copy' ? 'copy-visible-logs-btn' : 'logs-export-btn');
+  const warning = ON.text(await appLabel('log_sharing_warning'));
+  if (!await driver.waitForComponent(warning, 3000)) throw new Error('Missing privacy warning');
+  if (AppStorage.get<string>('ui-share')) throw new Error('Shared before confirmation');
+  const button = await driver.waitForComponent(ON.text(await appLabel(confirm ? action : 'cancel')), 3000);
+  if (!button) throw new Error('Missing share action');
+  await button.click();
+  if (!await driver.waitForIdle(350, 3000) || await driver.findComponent(warning)) throw new Error('Dialog still open');
+  if (AppStorage.get<string>('ui-share') !== (confirm ? action : '')) throw new Error('Wrong share effect');
 }
 
 export async function processLogs(driver: Driver): Promise<void> {
@@ -107,15 +121,23 @@ export async function processLogs(driver: Driver): Promise<void> {
   await required(driver, 'clear-logs-btn');
   await gone(driver, 'clear-lifecycle-logs-btn');
   await driver.pressBack();
+  for (const action of ['copy', 'export']) {
+    await sharing(driver, action, false);
+    await sharing(driver, action, true);
+  }
 }
 
 async function rejectedClose(driver: Driver, action: string): Promise<void> {
   AppStorage.setOrCreate('ui-close', '');
+  AppStorage.setOrCreate('ui-toast', '');
   await tap(driver, action);
   const end = Date.now() + 3000;
-  while (!AppStorage.get<string>('ui-close')) {
+  while (!AppStorage.get<string>('ui-close') || !AppStorage.get<string>('ui-toast')) {
     if (Date.now() >= end) throw new Error('No close request');
     await driver.delayMs(80);
+  }
+  if (AppStorage.get<string>('ui-toast') !== await appLabel('operation_failed_try_again')) {
+    throw new Error('Missing failure feedback');
   }
   if (AppStorage.get<string>('ui-close') !== 'item1') throw new Error('Wrong close request');
 }
