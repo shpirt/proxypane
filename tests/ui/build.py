@@ -65,9 +65,9 @@ def inject_latency(app, stale=False):
         }"""))
     runtime = root / 'control/EntryRuntime.ets'
     code = runtime.read_text()
-    check = "this.profiles ? this.profiles.validate(policy) : 'store_error',"
+    check = "this.profiles ? this.profiles.validate(policy, ref) : 'store_error',"
     persist = 'return this.prefs !== undefined ? await this.prefs.setNodeSelection('
-    if code.count(check) != 1 or persist not in code:
+    if code.count(check) != 1 or code.count(persist) != 2:
         raise ValueError('Unknown policy or node persistence adapter')
     shutil.copyfile(Path(__file__).with_name('hold.ets'), root / 'control/UITestHold.ets')
     code = code.replace(check, "{ await hold('ui-policy'); return " + check[:-1] + "; },")

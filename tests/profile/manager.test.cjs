@@ -463,6 +463,43 @@ async function main() {
     }
   }
 
+  // A corrupt body can be replaced in place, but a failed replacement must not advance the index.
+  for (const source of ['file', 'subscription']) {
+    for (const fault of ['integrity', 'too_large', 'keystore_error']) {
+      let body = '{"ok":true}';
+      const ctx = setup(() => ({ statusCode: 200, location: '', body: Buffer.from(body) }));
+      const local = source === 'file';
+      const { meta } = local ? await ctx.manager.importFile('Original', body, true) :
+        await ctx.manager.addSubscription('Original', 'https://sub.example/profile', true);
+      const id = meta.id;
+      const path = `profiles/${id}/r1.body`;
+      const repair = () => local ? ctx.manager.replaceLocalProfile(id, body) : ctx.manager.refreshSubscription(id);
+      if (fault === 'keystore_error') {
+        ctx.store.readBody = async () => { throw new StoreError(fault, 'transient'); };
+        body = '{"ok":true,"rev":2}';
+        await expectActionError(repair(), 'store_error');
+        assert.equal(await ctx.reader.readBody(id + ':r1'), '{"ok":true}');
+        assert.equal((await ctx.store.list())[0].current.rev, 1);
+        continue;
+      }
+      if (fault === 'too_large') ctx.files.data.set(path, new Uint8Array(storeMod.MAX_BODY_BYTES * 2));
+      else ctx.files.data.get(path)[0] ^= 1;
+      await assert.rejects(ctx.reader.readBody(id + ':r1'), { code: fault });
+      body = '{"ok":false}';
+      await expectActionError(repair(), 'invalid_profile');
+      assert.equal((await ctx.store.list())[0].current.rev, 1);
+      assert.ok(ctx.files.data.has(path));
+      body = '{"ok":true,"rev":2}';
+      const repaired = await repair();
+      assert.equal(repaired.changed, true);
+      assert.equal(repaired.meta.id, id);
+      assert.equal(repaired.meta.name, 'Original');
+      assert.equal(await ctx.store.selected(), id);
+      assert.equal(await ctx.reader.readBody(id + ':r2'), body);
+      assert.equal((await repair()).changed, false);
+    }
+  }
+
   // 9. subscription-userinfo parsing, suggestProfileName, renameProfile, replaceLocalProfile & refresh failure record
   {
     assert.equal(storeMod.parseSubscriptionUserInfo(undefined), null);

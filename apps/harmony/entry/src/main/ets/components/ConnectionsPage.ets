@@ -269,7 +269,8 @@ export struct ConnectionsPage {
     Row() {
       Button(tr('disconnect'))
         .id(`conn-swipe-close-${id}`)
-        .width(72)
+        .constraintSize({ minWidth: 72 })
+        .padding({ left: 12, right: 12 })
         .height('100%')
         .borderRadius(ThemeRadius.card)
         .fontSize(ThemeFont.body)

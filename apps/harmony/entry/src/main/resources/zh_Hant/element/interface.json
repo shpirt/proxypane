@@ -391,7 +391,7 @@
     {"name": "no_text_on_clipboard", "value": "剪貼簿中沒有文字內容"},
     {"name": "delete_profile_prompt", "value": "刪除「{0}」？"},
     {"name": "confirm_delete_active_profile", "value": "刪除設定檔將先斷開目前 VPN 連線，且不可撤銷。"},
-    {"name": "confirm_delete_profile", "value": "刪除後該設定檔及歷史備份將從本機移除，且不可撤銷。"},
+    {"name": "confirm_delete_profile", "value": "刪除後該設定檔將從本機移除，且不可撤銷。"},
     {"name": "disconnect_and_delete", "value": "斷開並刪除"},
     {"name": "delete", "value": "刪除"},
     {"name": "active_count", "value": "{0} 條活躍"},

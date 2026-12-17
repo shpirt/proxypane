@@ -23,8 +23,8 @@ async function startup() {
   release(JSON.stringify(saved));
   const expected = { ...saved, nodeLayout: 'list', nodeSelections: { ...saved.nodeSelections, other: { a: 'b' } },
     policy: { ...saved.policy, routingMode: 'direct' } };
-  assert.deepEqual(await first, expected);
-  assert.deepEqual(await second, expected);
+  assert.deepEqual(structuredClone(await first), expected);
+  assert.deepEqual(structuredClone(await second), expected);
   assert.equal(reads, 1);
   assert.deepEqual(await Promise.all(changes), [true, true, true]);
   assert.deepEqual(writes, [expected]);
@@ -41,7 +41,7 @@ async function unreadable() {
     disk = invalid;
     const loading = store.load();
     const during = store.updateThemeMode('light');
-    assert.deepEqual(await loading, { ...saved, themeMode: 'light' });
+    assert.deepEqual(structuredClone(await loading), { ...saved, themeMode: 'light' });
     assert.equal(await during, false);
     assert.equal(await store.updateNodeLayout('list'), false);
     store.updateAppProxyLists(['org.example.bypass'], []);
@@ -50,7 +50,7 @@ async function unreadable() {
     assert.equal(writes, 0);
     assert.equal(disk, invalid);
     disk = JSON.stringify(saved);
-    assert.deepEqual(await store.load(), saved);
+    assert.deepEqual(structuredClone(await store.load()), saved);
     assert.equal(await store.updateThemeMode('light'), true);
     assert.deepEqual(JSON.parse(disk), { ...saved, themeMode: 'light' });
   }

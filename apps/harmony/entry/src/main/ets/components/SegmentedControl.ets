@@ -31,11 +31,12 @@ export struct SegmentedControl {
         ForEach(this.options, (option: SegmentOption, index: number) => {
           Button({ stateEffect: false }) {
             Text(option.label)
-              .fontSize(this.onCard ? ThemeFont.rowValue : ThemeFont.body)
+              .maxFontSize(this.onCard ? ThemeFont.rowValue : ThemeFont.body)
               .fontWeight(this.selected === index ? FontWeight.Medium : FontWeight.Regular)
               .fontColor(this.selected === index ? ThemeColors.accentText : ThemeColors.textSecondary)
               .fontFeature("'tnum' 1")
               .minFontSize(11)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
               .maxLines(1)
               .animation(ThemeMotion.colorFast())
           }

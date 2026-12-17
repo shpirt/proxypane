@@ -18,6 +18,9 @@ class BuildTest(unittest.TestCase):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes((build.ROOT / build.APP / ets / name).read_bytes())
         build.inject_latency(self.root)
+        runtime = (self.root / ets / 'control/EntryRuntime.ets').read_text()
+        self.assertEqual(runtime.count("await hold('ui-node')"), 2)
+        self.assertIn("await hold('ui-policy'); return this.profiles ? this.profiles.validate(policy, ref)", runtime)
         index = (self.root / ets / 'pages/Index.ets').read_text()
         self.assertIn("AppStorage.setOrCreate('ui-width', width", index)
 

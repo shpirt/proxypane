@@ -33,6 +33,9 @@ latency.North = { status: 'ok', delayMs: 1 };
 assert.deepEqual(ids(sortedNodeMembers(group, 'th', 'latency_asc', latency)), ['North', 'South']);
 assert.deepEqual(ids(group.members), ['North', 'East', 'West', 'South']);
 
+const special = { id: 'special', members: [member('constructor', 11), member('__proto__', 3), member('toString', 7)] };
+assert.deepEqual(ids(sortedNodeMembers(special, '', 'latency_asc', {})), ['__proto__', 'toString', 'constructor']);
+
 let reads = 0;
 const map = new Proxy({}, { get: () => { reads++; } });
 const many = { id: 'all', members: Array.from({ length: 512 }, (_, i) => member(String(i), i * 197 % 997)) };

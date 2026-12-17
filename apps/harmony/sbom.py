@@ -244,7 +244,7 @@ def load_reviews(path):
     return reviews
 
 
-def build_document(core_id, core_entry, library, cache, reviews, pinned: bool = True):
+def build_document(core_id, core_entry, library, cache, reviews, pinned: bool = True, app_version=None):
     """Build the SPDX document for the app, its core and every Go module the core embeds.
 
     A module passes only when the reviewed list holds an entry with the same version, go.sum hash
@@ -253,14 +253,18 @@ def build_document(core_id, core_entry, library, cache, reviews, pinned: bool = 
     GPL-3.0-or-later app they are distributed under GPL-3.0."""
     go_version, main, deps = go_buildinfo(library)
     toolchain = core_entry.get("build", {}).get("toolchain", {})
+    core_module = core_entry.get("build", {}).get("goModule")
     if pinned:
+        core_name = (core_module or core_id) if main[0] == "command-line-arguments" else main[0]
         core_pkg = {
-            "SPDXID": "SPDXRef-core", "name": main[0], "versionInfo": core_entry.get("version") or main[1],
+            "SPDXID": "SPDXRef-core", "name": core_name, "versionInfo": core_entry.get("version") or main[1],
             "downloadLocation": core_entry.get("upstream", "NOASSERTION"),
             "licenseDeclared": core_entry.get("license", "NOASSERTION"),
             "checksums": [{"algorithm": "SHA256", "checksumValue": hashlib.sha256(library).hexdigest()}],
             "comment": f"{core_id} core library; revision {core_entry.get('revision')}; built with {go_version}",
         }
+        if app_version and core_entry.get("build", {}).get("artifactSha256"):
+            core_pkg["comment"] += "; input library SHA256 before stripping: " + core_entry["build"]["artifactSha256"]
         go_runtime_comment = (f"OHOS Go port at {toolchain.get('ohosGoCommit', 'unknown commit')} "
                               f"(ADR 0005, temporary upstream)")
     else:
@@ -272,7 +276,7 @@ def build_document(core_id, core_entry, library, cache, reviews, pinned: bool = 
         }
         go_runtime_comment = f"UNPINNED development build (not releasable); observed Go runtime {go_version}"
     packages = [{
-        "SPDXID": "SPDXRef-proxypane", "name": "ProxyPane native bridge", "versionInfo": "development",
+        "SPDXID": "SPDXRef-proxypane", "name": "ProxyPane native bridge", "versionInfo": app_version or "development",
         "downloadLocation": "NOASSERTION", "licenseDeclared": "GPL-3.0-or-later",
     }, core_pkg, {
         "SPDXID": "SPDXRef-go-runtime", "name": "Go runtime and standard library", "versionInfo": go_version,
@@ -284,7 +288,6 @@ def build_document(core_id, core_entry, library, cache, reviews, pinned: bool = 
         "comment": "C++ runtime packaged from the Native SDK",
     }]
     problems = []
-    core_module = core_entry.get("build", {}).get("goModule")
     deps = [dep for dep in deps if dep[0] != core_module]  # The core itself is SPDXRef-core.
     for index, (path, version, checksum) in enumerate(deps):
         if version == "(devel)":
@@ -310,10 +313,11 @@ def build_document(core_id, core_entry, library, cache, reviews, pinned: bool = 
         if checksum:
             package["comment"] = f"go.sum {checksum}; license file {file_name} sha256 {digest}"
         packages.append(package)
+    identity = json.dumps(packages, sort_keys=True).encode()
     document = {
         "spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
         "name": f"proxypane-{core_id}", "documentNamespace": f"urn:proxypane:sbom:{core_id}:"
-        f"{hashlib.sha256(library).hexdigest()}",
+        f"{hashlib.sha256(identity).hexdigest()}",
         "creationInfo": {"created": created(), "creators": ["Tool: apps/harmony/sbom.py"]},
         "packages": packages,
         "relationships": [{"spdxElementId": "SPDXRef-proxypane", "relationshipType": "DEPENDS_ON",

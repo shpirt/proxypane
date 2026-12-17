@@ -87,7 +87,7 @@ function copyPolicy(policy: SessionPolicy): SessionPolicy {
 }
 
 function copySelectionsMap(raw: Record<string, Record<string, string>>): Record<string, Record<string, string>> {
-  const out: Record<string, Record<string, string>> = {};
+  const out: Record<string, Record<string, string>> = Object.create(null);
   const profileIds = Object.keys(raw);
   let profileCount = 0;
   for (let i = 0; i < profileIds.length && profileCount < MAX_PREF_PROFILES; i++) {
@@ -99,7 +99,7 @@ function copySelectionsMap(raw: Record<string, Record<string, string>>): Record<
     if (groupMap === null || typeof groupMap !== 'object' || Array.isArray(groupMap)) {
       continue;
     }
-    const cleanGroups: Record<string, string> = {};
+    const cleanGroups: Record<string, string> = Object.create(null);
     const groupIds = Object.keys(groupMap);
     let groupCount = 0;
     for (let j = 0; j < groupIds.length && groupCount < MAX_PREF_GROUPS_PER_PROFILE; j++) {
@@ -129,7 +129,7 @@ export function defaultSessionPreferences(): SessionPreferences {
       appProxyMode: 'profile',
       appProxyBundles: []
     },
-    nodeSelections: {},
+    nodeSelections: Object.create(null),
     themeMode: 'system',
     nodeProbeUrl: DEFAULT_NODE_PROBE_URL,
     nodeLayout: 'grid',
@@ -141,7 +141,7 @@ export function defaultSessionPreferences(): SessionPreferences {
 
 export function sanitizeNodeSelections(raw: unknown): Record<string, Record<string, string>> {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    return {};
+    return Object.create(null);
   }
   return copySelectionsMap(raw as Record<string, Record<string, string>>);
 }
@@ -311,7 +311,7 @@ export function setProfileNodeSelection(
     };
   }
   const existing = nextSelections[profileId];
-  const nextGroups: Record<string, string> = {};
+  const nextGroups: Record<string, string> = Object.create(null);
   if (existing !== undefined) {
     const keys = Object.keys(existing);
     for (let i = 0; i < keys.length; i++) {
@@ -361,13 +361,13 @@ export function setProfileNodeSelection(
 
 export function getProfileNodeSelections(prefs: SessionPreferences, profileId: string): Record<string, string> {
   if (!validPrefProfileId(profileId)) {
-    return {};
+    return Object.create(null);
   }
   const groups = prefs.nodeSelections[profileId];
   if (groups === undefined) {
-    return {};
+    return Object.create(null);
   }
-  const copy: Record<string, string> = {};
+  const copy: Record<string, string> = Object.create(null);
   const keys = Object.keys(groups);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
@@ -377,7 +377,7 @@ export function getProfileNodeSelections(prefs: SessionPreferences, profileId: s
 }
 
 export function removeProfilePreferences(prefs: SessionPreferences, profileId: string): SessionPreferences {
-  const nextSelections: Record<string, Record<string, string>> = {};
+  const nextSelections: Record<string, Record<string, string>> = Object.create(null);
   const keys = Object.keys(prefs.nodeSelections);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
@@ -385,7 +385,7 @@ export function removeProfilePreferences(prefs: SessionPreferences, profileId: s
       continue;
     }
     const groups = prefs.nodeSelections[key];
-    const cleanGroups: Record<string, string> = {};
+    const cleanGroups: Record<string, string> = Object.create(null);
     const groupKeys = Object.keys(groups);
     for (let j = 0; j < groupKeys.length; j++) {
       const gKey = groupKeys[j];

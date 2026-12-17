@@ -639,6 +639,10 @@ async function main() {
         final: 'GLOBAL'
       }
     });
+    const repeated = JSON.parse(explicitSelectorProfile);
+    repeated.outbounds[0].outbounds = ['proxy', 'proxy', 'backup', 'proxy'];
+    assert.deepEqual(analyzeSingBoxGroups(body(repeated))[0].members.map(m => m.id), ['proxy', 'backup']);
+    assert.deepEqual(analyzeSingBoxRouting(body(repeated)).globalCandidates, ['proxy', 'backup']);
     const expSelCaps = analyzeSingBoxRouting(explicitSelectorProfile);
     assert.equal(expSelCaps.globalSelectorTag, 'GLOBAL');
     assert.equal(expSelCaps.globalSelectorInternal, false);
