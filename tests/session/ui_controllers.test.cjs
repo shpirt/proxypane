@@ -1180,6 +1180,37 @@ async function main() {
     h.session.dispose();
   }
 
+  // A failed selection must remain retryable from either page, even for the same tag.
+  for (const firstPage of ['home', 'nodes']) {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting(), 'hk-01');
+    await h.session.applyPolicyChange({ ...h.session.currentPolicy(), routingMode: 'global' });
+    await h.session.connectVpn();
+    await h.nodesCtrl.loadGroups();
+    const home = () => h.session.selectGlobalOutbound('jp-01');
+    const nodes = async () => {
+      h.nodesCtrl.runSelectNode('Proxy', 'jp-01');
+      await new Promise(resolve => setImmediate(resolve));
+    };
+    h.client.selectNodeError = new Error('core_error');
+    await (firstPage === 'home' ? home() : nodes());
+    assert.equal(h.calls.filter(c => c[0] === 'selectNode').length, 1, firstPage);
+    assert.equal(h.nodesCtrl.snapshot().nodesBusy, false, firstPage);
+    assert.equal(h.session.snapshot().globalOutbound, 'hk-01', firstPage);
+    assert.equal(h.nodesCtrl.snapshot().nodeGroups[0].selected, 'hk-01', firstPage);
+    assert.deepEqual(h.persistedNodes, [], firstPage);
+    assert.equal(h.session.isGlobalSelectionBusy('Proxy'), false, firstPage);
+
+    h.client.selectNodeError = null;
+    await (firstPage === 'home' ? nodes() : home());
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.nodesCtrl.snapshot().nodeGroups[0].selected, 'jp-01', firstPage);
+    assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode').map(c => c[2]), ['jp-01', 'jp-01'], firstPage);
+    assert.equal(h.session.snapshot().globalOutbound, 'jp-01', firstPage);
+    assert.deepEqual(h.persistedNodes, [{ pId: 'prof-a', gId: 'Proxy', nId: 'jp-01' }], firstPage);
+    h.session.dispose();
+  }
+
   // A pending offline tap cannot migrate to a new revision of the same profile.
   for (const replace of [false, true]) {
     let release;

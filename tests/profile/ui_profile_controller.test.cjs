@@ -810,6 +810,34 @@ async function main() {
     assert.equal(h.contentChangedMetas.length, 0);
   }
 
+  // A syntactically valid candidate can still fail core validation while a VPN is running.
+  {
+    let body = '{"outbounds":[{"type":"direct","tag":"original"}]}';
+    const h = setup({ fetch: async () => ({ statusCode: 200, location: '', body: Buffer.from(body) }) });
+    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+    await waitIdle(h.controller);
+    const before = h.controller.snapshot().selectedMeta;
+    h.setVpnActive(true);
+    h.setRunningProfileId(before.id);
+    body = '{"outbounds":[{"type":"bad","tag":"rejected"}]}';
+    h.controller.refreshSingle(before.id);
+    await waitIdle(h.controller);
+    const rejected = h.controller.snapshot().selectedMeta;
+    assert.equal(rejected.lastRefreshErrorCode, 'invalid_config');
+    assert.deepEqual(rejected.current, before.current);
+    assert.equal(h.contentChangedMetas.length, 0);
+    assert.equal(h.getDisconnectCount(), 0);
+
+    body = '{"outbounds":[{"type":"direct","tag":"replacement"}]}';
+    h.controller.refreshSingle(before.id);
+    await waitIdle(h.controller);
+    const accepted = h.controller.snapshot().selectedMeta;
+    assert.equal(accepted.lastRefreshErrorCode, '');
+    assert.notEqual(accepted.current.rev, before.current.rev);
+    assert.deepEqual(h.contentChangedMetas.map(m => [m.id, m.current.rev]), [[before.id, accepted.current.rev]]);
+    assert.equal(h.getDisconnectCount(), 0);
+  }
+
   // A failed read after a successful write cannot publish an apply event or a success message.
   for (const phase of ['list', 'published']) {
     for (const action of ['single', 'all', 'replace']) {
