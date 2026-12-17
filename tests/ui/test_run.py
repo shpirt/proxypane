@@ -61,6 +61,10 @@ class ReportTest(unittest.TestCase):
                          'wrong sorted selection')
         self.assertEqual(classify(output + 'Error in N02, Missing Beryl\n', 'N02'), 'unexpected failure')
 
+    def test_missing_tab_is_not_a_node_regression(self):
+        output = PASS.replace('Home', 'N01').replace('Error: 0, Pass: 1', 'Error: 1, Pass: 0')
+        self.assertEqual(classify(output + 'Error in N01, Missing tab nodes\n', 'N01'), 'nodes tab unavailable')
+
     def test_group_regression_distinct_from_wrong_window(self):
         output = PASS.replace('Home', 'N04').replace('Error: 0, Pass: 1', 'Error: 1, Pass: 0')
         output = output.replace('STATUS_CODE: 0', 'STATUS_CODE: -1')
@@ -83,8 +87,27 @@ class ReportTest(unittest.TestCase):
     def test_static_neighbour_passes(self):
         self.check_report('pages', b'\x89PNG\r\n\x1a\n', 'PASS')
 
-    def check_report(self, fixture, screenshot, expected, changed=False):
+    def test_missing_device_skips_before_install(self):
+        self.check_report('latency', b'', 'NOT RUN', missing=True)
+
+    def test_missing_visual_tool_stops_before_device_access(self):
+        self.check_report('pages', b'', 'NOT RUN', no_magick=True)
+
+    def test_visual_failure_releases_session_without_recording_raw_output(self):
+        self.check_report('latency', b'', 'FAIL', fail_visual=True)
+
+    def test_cleanup_failure_overrides_pass_and_stops_suite(self):
+        self.check_report('latency', b'', 'FAIL', fail_release=True)
+
+    def check_report(self, fixture, screenshot, expected, changed=False, *, missing=False,
+                     fail_visual=False, fail_release=False, no_magick=False):
+        calls = []
+        private = 'PRIVATE_FIXTURE_VALUE'
+
         def command(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[1:] == ['list', 'targets']:
+                return SimpleNamespace(stdout=private if missing else '127.0.0.1:5555\n')
             if cmd[0] == 'magick':
                 return SimpleNamespace(stdout=Path(cmd[1]).read_bytes())
             args = cmd[3:]
@@ -93,6 +116,8 @@ class ReportTest(unittest.TestCase):
                                                'const.ohos.apiversion': '26'}[args[-1]])
             if 'test' in args:
                 case = args[args.index('class') + 1].split('#')[1]
+                if case == 'V01' and fail_visual:
+                    return SimpleNamespace(stdout='incomplete ' + private)
                 return SimpleNamespace(stdout=PASS.replace('Home', case))
             if args[0] == 'file':
                 Path(args[-1]).write_bytes(screenshot + (b'changed' if changed and 'after' in str(args[-1]) else b''))
@@ -106,12 +131,17 @@ class ReportTest(unittest.TestCase):
             if '-a' in args:
                 return SimpleNamespace(stdout='')
             if 'force-stop' in args:
+                if fail_release:
+                    return SimpleNamespace(stdout='force stop process unsuccessfully.')
                 return SimpleNamespace(stdout='force stop process successfully.')
             self.assertEqual(args[0], 'install')
             return SimpleNamespace(stdout='install bundle successfully\n' * 2)
 
-        with tempfile.TemporaryDirectory() as folder, patch('run.verify_hap'), \
-                patch('run.subprocess.run', side_effect=command), patch('builtins.print'):
+        def tool(name):
+            return None if no_magick and name == 'magick' else name
+
+        with tempfile.TemporaryDirectory() as folder, patch('run.verify_hap'), patch('run.shutil.which', side_effect=tool), \
+                patch('run.subprocess.run', side_effect=command), patch('builtins.print') as output:
             pair = Path(folder)
             for name in PACKAGES:
                 (pair / name).write_bytes(b'test')
@@ -121,6 +151,20 @@ class ReportTest(unittest.TestCase):
             if fixture in ('pages', 'unclipped'):
                 args.width = 'lg'
                 args.case = ['C01']
+            if fail_visual:
+                args.case = ['V01']
+            if missing or no_magick:
+                self.assertEqual(run_locked(args), 2)
+                self.assertEqual(calls, [] if no_magick else [['hdc', 'list', 'targets']])
+                self.assertNotIn(private, str(output.call_args_list))
+                return
+            if fail_release:
+                with self.assertRaisesRegex(RuntimeError, 'Cannot stop'):
+                    run_locked(args)
+                rows = json.loads(next(pair.glob('*/results.json')).read_text())
+                self.assertEqual([row['result'] for row in rows], ['FAIL'])
+                self.assertEqual(sum('test' in cmd for cmd in calls), 1)
+                return
             if screenshot == b'invalid':
                 with self.assertRaisesRegex(RuntimeError, 'Missing screenshot'):
                     run_locked(args)
@@ -128,6 +172,13 @@ class ReportTest(unittest.TestCase):
                 self.assertEqual(run_locked(args), int(expected == 'FAIL'))
             rows = json.loads(next(pair.glob('*/results.json')).read_text())
             self.assertEqual(rows[1]['result'], expected)
+            if fail_visual:
+                self.assertEqual(rows[1]['actual'], 'incomplete')
+                self.assertEqual(sum('force-stop' in cmd for cmd in calls), 2)
+                self.assertNotIn(private, str(output.call_args_list))
+                self.assertNotIn(folder, str(output.call_args_list))
+                for path in pair.glob('*/*'):
+                    self.assertNotIn(private.encode(), path.read_bytes())
             if fixture == 'unclipped':
                 self.assertEqual(rows[1]['actual'], 'unclipped control escaped detection')
             if changed:

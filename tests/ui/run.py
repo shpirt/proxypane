@@ -6,6 +6,7 @@ import fcntl
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,10 @@ def classify(output, case):
     if counts == (1, 0, 1, 0, 0):
         if f'Error in {case}, Wrong window breakpoint\n' in output:
             return 'wrong window breakpoint'
+        if f'Error in {case}, Missing tab nodes\n' in output:
+            return 'nodes tab unavailable'
+        if case == 'Home' and 'Error in Home, Missing home-import-local-btn\n' in output:
+            return 'empty home unavailable'
         if case == 'N04' and 'Error in N04, Missing Beryl in node-1-0\n' in output:
             return 'visible group missing Beryl'
         if 'Error in N02, N02_STALE sorted=Beryl selected=Atlas\n' in output:
@@ -120,6 +125,14 @@ def run_locked(args):
         raise ValueError('Expected 1 to 5 rounds')
     if not re.fullmatch(r'127\.0\.0\.1:\d+', args.target):
         raise ValueError('Only a local emulator may be selected')
+    if not shutil.which(args.hdc) or (set(cases) & {'C01', 'V01'} and not shutil.which('magick')):
+        print('NOT RUN missing HDC or required image tool')
+        return 2
+    targets = subprocess.run([args.hdc, 'list', 'targets'], capture_output=True, text=True,
+                             timeout=15, check=True).stdout.splitlines()
+    if args.target not in targets:
+        print('NOT RUN selected emulator unavailable')
+        return 2
 
     def hdc(*params):
         cmd = [args.hdc, '-t', args.target, *map(str, params)]
@@ -145,12 +158,13 @@ def run_locked(args):
         raise RuntimeError('Installation not confirmed')
 
     out = Path(tempfile.mkdtemp(prefix=kind + '-', dir=args.pair))
-    print(manifest['revision'][:8], out, flush=True)
+    print(kind, out.name, flush=True)
     results = []
 
     def release():
         # aa can finish before UITest releases the accessibility connection.
-        if 'successfully' not in hdc('shell', 'aa', 'force-stop', BUNDLE):
+        reply = hdc('shell', 'aa', 'force-stop', BUNDLE).strip()
+        if not re.fullmatch(r'force stop process successfully\.?', reply):
             raise RuntimeError('Cannot stop isolated test app')
         deadline = time.monotonic() + 10
         while hdc('shell', f'pidof uitest {BUNDLE} || echo idle').strip() != 'idle':
@@ -176,10 +190,8 @@ def run_locked(args):
         actual = 'test execution or session release failed'
         try:
             try:
-                raw = hdc(*cmd)
-                outcome = classify(raw, case)
-                if case.startswith('V0') and outcome != 'passed':
-                    (out / f'{iteration}-{case}-failure.log').write_text(raw)
+                # Device output may contain local paths, credentials or config text.
+                outcome = classify(hdc(*cmd), case)
             finally:
                 release()
             if fixture == 'stale' and case == 'N02' and outcome == 'passed':
