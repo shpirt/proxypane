@@ -47,6 +47,10 @@
 - `libppsingbox.so` + `libppsingbox.h`：预编译好的 `sing-box` 内核库与头文件，可直接用于下方第 4 步打包，省去拉取 Go 工具链交叉编译的时间。
 - `proxypane-sing-box.spdx.json`：随包依赖与许可证清单（SPDX 2.3）。
 
+### 日常开发
+
+已有固定内核时，先按[构建复用与清理](docs/workflow.md#构建复用与清理)准备一次内核与配套 Go 模块缓存。在仓库根运行 `python3 apps/harmony/build.py debug --core sing-box`，最新成功的未签名应用包位于 `build/debug/`。需要验证已提交版本时使用独立的 candidate 入口。日常改动无需重编 Go 内核。
+
 ### 从零源码构建
 
 #### 1. 环境要求

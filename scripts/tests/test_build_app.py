@@ -1,6 +1,7 @@
 """apps/harmony/build.py must reject every core selection and package that breaks the build rules."""
 
 import contextlib
+import fcntl
 import hashlib
 import importlib.util
 import io
@@ -322,6 +323,104 @@ class Main(unittest.TestCase):
 
     def sbom_path(self):
         return self.hap.with_name("proxypane-sing-box.spdx.json")
+
+    def test_prepare_without_cli_or_cache_and_read_only_lookup(self):
+        fixed = build_app.ROOT / 'build/cores/sing-box'
+        with mock.patch.object(build_app.shutil, 'which', return_value=None):
+            self.assertEqual(self.run_main('--check-only', cache=False)[0], 0)
+            self.assertFalse(fixed.exists() or build_app.INPUTS.exists())
+            code, output = self.run_main('prepare', cache=False)
+            self.assertEqual(code, 0, output)
+            self.assertEqual({p.name for p in build_app.INPUTS.iterdir()},
+                             {'core.cmake', 'inputs.json', 'libppsingbox.so'})
+            self.assertEqual(self.builds + self.cleans, 0)
+            self.assertEqual(build_app.main(['--core', 'sing-box', '--check-only']), 0)
+            original = next(fixed.glob('*/libppsingbox.so'))
+            self.assertEqual(original.read_bytes(), self.core)
+            (self.artifacts / original.name).write_bytes(b'broken')
+            self.assertEqual(self.run_main('prepare', cache=False)[0], 1)
+            self.assertEqual(original.read_bytes(), self.core)
+
+    def test_lock_blocks_writes_but_not_read_only_checks(self):
+        work = build_app.ROOT / 'build'
+        work.mkdir(exist_ok=True)
+        with (work / '.ui-run.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(self.run_main('prepare')[0], 1)
+            self.assertEqual(self.run_main('--check-only')[0], 0)
+        self.assertFalse(build_app.INPUTS.exists())
+
+    def test_debug_manifest_and_failed_rebuild(self):
+        with mock.patch.object(build_app.subprocess, 'check_output', return_value='a' * 40):
+            self.assertEqual(self.run_main('prepare')[0], 0)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(build_app.main(['debug', '--core', 'sing-box',
+                                                 '--module-cache', str(self.cache)]), 0)
+            output = build_app.ROOT / 'build/debug'
+            before = {p.name: p.read_bytes() for p in output.iterdir()}
+            record = json.loads(before['manifest.json'])
+            self.assertEqual(record['purpose'], 'debug')
+            self.assertEqual(record['source'], 'workspace')
+            for name in (self.hap.name, self.sbom_path().name):
+                self.assertEqual(record['files'][name], hashlib.sha256(before[name]).hexdigest())
+            self.packaged['unexpected.so'] = make_elf('unexpected.so')
+            self.assertEqual(self.run_main('debug')[0], 1)
+            self.assertEqual(before, {p.name: p.read_bytes() for p in output.iterdir()})
+
+    def test_interrupted_candidate_replacement_restores_original(self):
+        work = build_app.ROOT / 'build'
+        work.mkdir()
+        self.hap.parent.mkdir(parents=True)
+        self.hap.write_bytes(b'first')
+        self.sbom_path().write_text('{}')
+        current = build_app.publish('candidate', self.hap, self.sbom_path(), {})
+        self.hap.write_bytes(b'second')
+        rename = Path.rename
+
+        def interrupt(source, destination):
+            if source.name == 'new':
+                raise KeyboardInterrupt
+            return rename(source, destination)
+
+        with mock.patch.object(Path, 'rename', interrupt), self.assertRaises(KeyboardInterrupt):
+            build_app.publish('candidate', self.hap, self.sbom_path(), {})
+        self.assertEqual(current.read_bytes(), b'first')
+        self.assertEqual(build_app.publish('candidate', self.hap, self.sbom_path(), {}).read_bytes(), b'second')
+
+    def test_missing_fixed_input_suggests_prepare_without_building(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(build_app.main(['--core', 'sing-box', '--check-only']), 1)
+        self.assertIn('prepare --core sing-box --core-artifacts', err.getvalue())
+        self.assertEqual(self.cleans + self.builds, 0)
+
+    def test_publication_preserves_unmanaged_files(self):
+        target = build_app.ROOT / 'build/debug'
+        target.mkdir(parents=True)
+        (target / '.keep').touch()
+        with mock.patch.object(build_app.subprocess, 'check_output', return_value='a' * 40):
+            self.assertEqual(self.run_main('debug')[0], 1)
+        self.assertTrue((target / '.keep').is_file())
+
+    def test_candidate_refuses_uncommitted_dependency_declarations(self):
+        snapshot = Path(self.directory.name) / 'snapshot'
+        snapshot.mkdir()
+        build_app.APP.mkdir(exist_ok=True)
+        (build_app.APP / 'oh-package-lock.json5').write_text('{}')
+        with mock.patch.object(build_app.subprocess, 'run'):
+            with self.assertRaisesRegex(build_app.BuildError, 'differ from HEAD'):
+                build_app.export_candidate(snapshot, 'abc')
+
+    def test_candidate_export_uses_commit_and_rejects_external_dependency(self):
+        snapshot = Path(self.directory.name) / 'snapshot'
+        snapshot.mkdir()
+        for folder in ('oh_modules', 'entry/oh_modules', 'vpn/oh_modules'):
+            (build_app.APP / folder).mkdir(parents=True)
+        (build_app.APP / 'oh_modules/external').symlink_to(self.cache)
+        with mock.patch.object(build_app.subprocess, 'run') as run:
+            with self.assertRaisesRegex(build_app.BuildError, 'outside snapshot'):
+                build_app.export_candidate(snapshot, 'abc')
+            self.assertEqual(run.call_args_list[0].args[0][:3], ['git', 'archive', 'abc'])
 
     def test_pinned_build_passes_with_sbom(self):
         code, output = self.run_main()

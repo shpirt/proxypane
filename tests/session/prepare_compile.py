@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Prepare an isolated ArkTS consumer for the contract and VPN HAR packages.
 
-Run after preparing the formal app's pinned .core-inputs with apps/harmony/build.py.
+Run after apps/harmony/build.py prepare has staged the pinned .core-inputs.
 Never overwrites an existing scratch app or changes the production page/signing profile.
 """
 import argparse
+import fcntl
+import subprocess
 import json
 from pathlib import Path
 import shutil
@@ -20,11 +22,26 @@ def main():
     if output.parent != ROOT / 'build' or output.exists():
         parser.error('--output must be a new direct child of the repository build directory')
     app = ROOT / 'apps/harmony'
-    if not (app / '.core-inputs/core.cmake').is_file():
-        parser.error('prepare the formal app core inputs first')
-    shutil.copytree(app, output, ignore=shutil.ignore_patterns(
-        'build', '.hvigor', '.cxx', 'oh_modules', 'node_modules', '__pycache__',
-        'local.properties', 'BuildProfile.ets'))
+    output.parent.mkdir(exist_ok=True)
+    with (output.parent / '.ui-run.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error('another build or UI run is active')
+        if not (app / '.core-inputs/core.cmake').is_file():
+            parser.error('prepare the formal app core inputs first')
+        template = subprocess.check_output(['git', 'show', 'HEAD:apps/harmony/build-profile.json5'], cwd=ROOT)
+        ignored = shutil.ignore_patterns('build', '.hvigor', '.cxx', 'oh_modules', 'node_modules',
+                                         '__pycache__', 'local.properties', 'BuildProfile.ets')
+
+        def ignore(directory, names):
+            exclude = ignored(directory, names)
+            if Path(directory) == app:
+                exclude.add('build-profile.json5')
+            return exclude
+
+        shutil.copytree(app, output, ignore=ignore)
+        (output / 'build-profile.json5').write_bytes(template)
     # The fixture page consumes the VPN implementation directly; product pages use CoreSelection only.
     package = output / 'entry/oh-package.json5'
     data = json.loads(package.read_text())

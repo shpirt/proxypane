@@ -13,6 +13,8 @@ is unidentified or GPL-incompatible. On any failure after building, the HAP and 
 """
 
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import json
 from pathlib import Path
@@ -21,6 +23,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
 import zlib
 
@@ -194,7 +197,7 @@ def validate_registry(registry):
     return registry
 
 
-def select_core(registry, core_id):
+def select_core(registry, core_id, root=None):
     """Return (core entry, build adapter) for a registered core that can be built."""
     cores = {entry["id"]: entry for entry in registry.get("cores", [])}
     if core_id not in cores:
@@ -202,7 +205,7 @@ def select_core(registry, core_id):
     build = cores[core_id].get("build")
     if not build:
         raise BuildError(f"core {core_id!r} has no build adapter yet")
-    if not (ROOT / "native" / "cores" / core_id / "core_adapter.cpp").is_file():
+    if not ((root or ROOT) / "native" / "cores" / core_id / "core_adapter.cpp").is_file():
         raise BuildError(f"core {core_id!r} has no native adapter under native/cores/{core_id}")
     return cores[core_id], build
 
@@ -215,7 +218,7 @@ def _check_abi_header(header_text, build, label):
         raise BuildError(f"{label} lacks the {build['abi']} ABI: {missing[0]}")
 
 
-def validate_artifacts(build, directory, allow_unpinned, core_id=None):
+def validate_artifacts(build, directory, allow_unpinned, core_id=None, root=None):
     """Read and validate the core library and header; return {name: bytes} and the library SHA-256."""
     payloads = {}
     for name in (build["library"], build["header"]):
@@ -228,7 +231,7 @@ def validate_artifacts(build, directory, allow_unpinned, core_id=None):
         raise BuildError(f"core library SONAME {soname!r} is not {build['library']!r}")
     _check_abi_header(payloads[build["header"]].decode("utf-8", "replace"), build, "core header")
     if core_id is not None:
-        repo_header = ROOT / "native" / "cores" / core_id / "pp_box_abi.h"
+        repo_header = (root or ROOT) / "native" / "cores" / core_id / "pp_box_abi.h"
         if repo_header.is_file():
             _check_abi_header(repo_header.read_text(encoding="utf-8", errors="replace"),
                               build, f"native/cores/{core_id}/pp_box_abi.h")
@@ -287,18 +290,106 @@ def check_package(hap, registry, core_id, build, input_library):
     return libraries, needed
 
 
-def staged_inputs_match(expected):
+def staged_inputs_match(expected, directory=None):
     """Never reuse an incomplete, extra, or symlinked set of native inputs."""
-    if INPUTS.is_symlink() or not INPUTS.is_dir() or {p.name for p in INPUTS.iterdir()} != set(expected):
+    directory = directory or INPUTS
+    if directory.is_symlink() or not directory.is_dir() or {p.name for p in directory.iterdir()} != set(expected):
         return False
-    return all(not (INPUTS / name).is_symlink() and (INPUTS / name).is_file()
-               and (INPUTS / name).read_bytes() == data for name, data in expected.items())
+    return all(not (directory / name).is_symlink() and (directory / name).is_file()
+               and (directory / name).read_bytes() == data for name, data in expected.items())
+
+
+def core_dir(core, build):
+    for value in (core['id'], core['version'], build['abi'], build['header']):
+        if not isinstance(value, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.+-]*', value):
+            raise BuildError('unsafe registry path component')
+    return ROOT / 'build' / 'cores' / core['id'] / (core['version'] + '-' + build['abi'])
+
+
+def prepare_core(destination, payloads):
+    if destination.resolve() != ROOT.resolve() / destination.relative_to(ROOT):
+        raise BuildError('invalid core directory')
+    destination.mkdir(parents=True, exist_ok=True)
+    for name, content in payloads.items():
+        target = destination / name
+        if target.is_symlink():
+            raise BuildError('invalid core file')
+        if not target.exists() or target.read_bytes() != content:
+            with tempfile.TemporaryDirectory(dir=destination) as tmp:
+                staged = Path(tmp) / name
+                staged.write_bytes(content)
+                staged.replace(target)
+
+
+def publish(kind, hap, spdx, metadata):
+    # A failed build never replaces the last complete, validated set.
+    target = ROOT / 'build' / kind
+    if target.is_symlink():
+        raise BuildError('refusing linked output')
+    if target.exists():
+        expected = {hap.name, spdx.name, 'manifest.json'}
+        if {p.name for p in target.iterdir()} != expected or any(
+                p.is_symlink() or not p.is_file() for p in target.iterdir()):
+            raise BuildError(f'unmanaged output in {target}')
+        old = json.loads((target / 'manifest.json').read_bytes())
+        if not isinstance(old, dict) or old.get('storage') != 'app-v1' or old.get('purpose') != kind:
+            raise BuildError('unrecognized previous build')
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix='.publish-') as tmp:
+        new = Path(tmp) / 'new'
+        new.mkdir()
+        files = {}
+        for path in (hap, spdx):
+            dest = new / path.name
+            shutil.copyfile(path, dest)
+            files[path.name] = hashlib.sha256(dest.read_bytes()).hexdigest()
+        record = dict(metadata, storage='app-v1', purpose=kind, mode='debug', files=files)
+        (new / 'manifest.json').write_text(json.dumps(record, indent=2) + '\n')
+        # Leave the previous set outside the disposable staging area until committed.
+        previous = target.with_name('.' + kind + '-previous')
+        if previous.exists() or previous.is_symlink():
+            raise BuildError(f'interrupted publication: inspect {previous}')
+        if target.exists():
+            target.rename(previous)
+        try:
+            new.rename(target)
+        except BaseException:
+            if previous.exists():
+                previous.rename(target)
+            raise
+        if previous.exists():
+            shutil.rmtree(previous)
+    return target / hap.name
+
+
+def export_candidate(root, revision):
+    # Git's template excludes local signing material, including skip-worktree overrides.
+    with tempfile.TemporaryFile() as stream:
+        subprocess.run(['git', 'archive', revision, 'apps/harmony', 'modules', 'native/bridge',
+                        'native/cores', 'config'], cwd=ROOT, stdout=stream, check=True)
+        stream.seek(0)
+        subprocess.run(['tar', '-xf', '-'], cwd=root, stdin=stream, check=True)
+    for folder in ('oh_modules', 'entry/oh_modules', 'vpn/oh_modules'):
+        dst = root / 'apps/harmony' / folder
+        # Installed modules are local. Refuse to mix uncommitted dependency changes into HEAD.
+        for name in ('oh-package.json5', 'oh-package-lock.json5'):
+            tracked = dst.parent / name
+            local = (APP / folder).parent / name
+            if tracked.exists() != local.exists() or (tracked.exists() and tracked.read_bytes() != local.read_bytes()):
+                raise BuildError('candidate dependency declarations differ from HEAD')
+        if (APP / folder).is_symlink():
+            raise BuildError('linked candidate dependency root')
+        shutil.copytree(APP / folder, dst, symlinks=True)
+        for item in dst.rglob('*'):
+            if item.is_symlink() and not item.resolve().is_relative_to(root):
+                raise BuildError('candidate dependency points outside snapshot')
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("action", nargs="?", choices=("prepare", "debug", "candidate"),
+                        help="stage the pinned core, build the workspace, or build isolated HEAD")
     parser.add_argument("--core", required=True, help="registered coreId, e.g. sing-box (no default)")
-    parser.add_argument("--core-artifacts", type=Path, required=True, help="directory with the core library and header")
+    parser.add_argument("--core-artifacts", type=Path, help="directory with the core library and header")
     parser.add_argument("--allow-unpinned", action="store_true",
                         help="development only: accept a library whose hash differs from the pinned artifact")
     parser.add_argument("--module-cache", type=Path,
@@ -309,22 +400,68 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.check_only and args.dev_incremental:
         parser.error("--dev-incremental requires a build, not --check-only")
+    if args.action and (args.dev_incremental or args.check_only or args.allow_unpinned):
+        parser.error("managed commands require pinned inputs and select their own build mode")
+    args.dev_incremental = args.dev_incremental or args.action == 'debug'
+    try:
+        if args.check_only:
+            return execute(args, ROOT, None)
+        work = ROOT / 'build'
+        if work.is_symlink():
+            raise BuildError('refusing linked build directory')
+        work.mkdir(exist_ok=True)
+        with (work / '.ui-run.lock').open('a') as lock, contextlib.ExitStack() as stack:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise BuildError('another build or UI run is active') from None
+            root, revision = ROOT, None
+            if args.action in ('debug', 'candidate'):
+                revision = subprocess.check_output(['git', 'rev-parse', '--verify', 'HEAD'], cwd=ROOT,
+                                                   text=True).strip()
+            if args.action == 'candidate':
+                root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=work, prefix='.candidate-')))
+                export_candidate(root, revision)
+            return execute(args, root, revision)
+    except (BuildError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        print(f"FAIL: {error}", file=sys.stderr)
+        return 1
+
+
+def execute(args, root, revision):
+    isolated = root != ROOT
+    app = root / 'apps/harmony' if isolated else APP
+    inputs_dir = app / '.core-inputs' if isolated else INPUTS
+    hap = app / HAP.relative_to(APP) if isolated else HAP
+    registry_path = root / 'config/cores.json' if isolated else REGISTRY
     built = False
     succeeded = False
     sbom_path = None
     try:
-        registry = validate_registry(json.loads(REGISTRY.read_text(encoding="utf-8")))
-        core, build = select_core(registry, args.core)
-        payloads, digest = validate_artifacts(build, args.core_artifacts.expanduser().resolve(), args.allow_unpinned,
-                                             core_id=args.core)
+        registry = validate_registry(json.loads(registry_path.read_text(encoding="utf-8")))
+        core, build = select_core(registry, args.core, root)
+        fixed = core_dir(core, build)
+        source = args.core_artifacts.expanduser().resolve() if args.core_artifacts else fixed
+        if not args.core_artifacts and not all((source / build[k]).is_file() for k in ('library', 'header')):
+            raise BuildError(f'run python3 apps/harmony/build.py prepare --core {args.core} '
+                             '--core-artifacts <library-and-header-directory>')
+        try:
+            payloads, digest = validate_artifacts(build, source, args.allow_unpinned,
+                                                 core_id=args.core, root=root)
+        except BuildError as error:
+            if args.core_artifacts:
+                raise
+            raise BuildError(f'{error}. Run python3 apps/harmony/build.py prepare --core {args.core} '
+                             '--core-artifacts <library-and-header-directory>') from error
         if args.check_only:
             print(f"PASS inputs: {args.core} {digest[:12]}… ({'pinned' if digest == build['artifactSha256'] else 'UNPINNED'})")
             return 0
-        if args.module_cache is None or not args.module_cache.is_dir():
-            raise BuildError("--module-cache is required to build: every build writes its SBOM")
-        cli = shutil.which("devecocli")
-        if cli is None:
-            raise BuildError("devecocli is required")
+        if args.action == 'prepare':
+            prepare_core(fixed, payloads)
+        if args.action in ('debug', 'candidate') and args.module_cache is None:
+            args.module_cache = ROOT / 'build/cache/go-mod'
+        if args.action != 'prepare' and (args.module_cache is None or not args.module_cache.is_dir()):
+            raise BuildError("SBOM requires a Go module cache: supply --module-cache <directory>")
         inputs = {build["library"]: payloads[build["library"]]}
         inputs['core.cmake'] = (
             f'set(PP_CORE_ID "{args.core}")\nset(PP_CORE_LIBRARY "{build["library"]}")\n').encode()
@@ -332,35 +469,51 @@ def main(argv=None):
             "coreId": args.core, "familyId": core["familyId"], "revision": core.get("revision"),
             "abi": build["abi"], "librarySha256": digest, "pinned": digest == build["artifactSha256"],
         }, indent=2) + "\n").encode()
-        sbom_path = HAP.with_name(f"proxypane-{args.core}.spdx.json")
-        reuse = (args.dev_incremental and HAP.is_file() and sbom_path.is_file() and staged_inputs_match(inputs))
-        if not reuse:
-            if INPUTS.is_symlink():
+        sbom_path = hap.with_name(f"proxypane-{args.core}.spdx.json")
+        matches = staged_inputs_match(inputs, inputs_dir)
+        reuse = args.dev_incremental and hap.is_file() and sbom_path.is_file() and matches
+        if not matches:
+            if inputs_dir.is_symlink():
                 raise BuildError("staged input directory must not be a symlink")
-            if INPUTS.exists():
-                shutil.rmtree(INPUTS)
-            INPUTS.mkdir(parents=True)
+            # A prepare-only switch must invalidate incremental eligibility as well.
+            if args.action == "prepare":
+                sbom_path.unlink(missing_ok=True)
+            if inputs_dir.exists():
+                shutil.rmtree(inputs_dir)
+            inputs_dir.mkdir(parents=True)
             for name, data in inputs.items():
-                (INPUTS / name).write_bytes(data)
-        for stale in (HAP, sbom_path):
+                (inputs_dir / name).write_bytes(data)
+        if args.action == 'prepare':
+            print(f'PASS prepared {fixed.relative_to(ROOT)} and .core-inputs ({digest[:12]})')
+            return 0
+        cli = shutil.which("devecocli")
+        if cli is None:
+            raise BuildError("devecocli is required")
+        for stale in (hap, sbom_path):
             stale.unlink(missing_ok=True)
         built = True
         if not reuse:
-            subprocess.run([cli, "build", "clean"], cwd=APP, check=True)
-        subprocess.run([cli, "build", "--modules", "entry", "--build-mode", "debug"], cwd=APP, check=True)
-        libraries, needed = check_package(HAP, registry, args.core, build, payloads[build["library"]])
+            subprocess.run([cli, "build", "clean"], cwd=app, check=True)
+        subprocess.run([cli, "build", "--modules", "entry", "--build-mode", "debug"], cwd=app, check=True)
+        libraries, needed = check_package(hap, registry, args.core, build, payloads[build["library"]])
         try:
-            with zipfile.ZipFile(HAP) as package:
+            with zipfile.ZipFile(hap) as package:
                 packaged_core = package.read(LIBS + build["library"])
         except (zipfile.BadZipFile, zlib.error) as error:
             raise BuildError(f"corrupt HAP archive ({error})") from error
         pinned = digest == build["artifactSha256"]
-        reviews = sbom.load_reviews(ROOT / "config" / "license-review.json")
+        reviews = sbom.load_reviews(root / "config" / "license-review.json")
         document, problems = sbom.build_document(args.core, core, packaged_core, args.module_cache, reviews,
                                                  pinned=pinned)
         sbom_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         if problems:
             raise BuildError(f"SBOM: {len(problems)} dependency license problem(s): {'; '.join(problems)}")
+        if args.action:
+            metadata = json.loads(inputs['inputs.json'])
+            metadata.update(baseCommit=revision, source='commit' if isolated else 'workspace',
+                            coreVersion=core['version'], incremental=reuse)
+            output = publish(args.action, hap, sbom_path, metadata)
+            print(f'Validated unsigned {args.action} output: {output.relative_to(ROOT)}')
         succeeded = True
     except (BuildError, sbom.SbomError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
@@ -368,7 +521,7 @@ def main(argv=None):
     finally:
         if built and not succeeded:
             # Nothing a later signing step could pick up may survive a failed or interrupted check.
-            for output in (HAP, sbom_path):
+            for output in (hap, sbom_path):
                 if output is not None:
                     output.unlink(missing_ok=True)
     label = "PASS package" if pinned else "PASS package (UNPINNED development build, not releasable)"

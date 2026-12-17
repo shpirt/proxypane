@@ -8,6 +8,8 @@
 
 需要按需验收高危安全与状态不变量（凭据/错误脱敏、出站/路由/DNS 安全规则、单会话并发/取消/清理门禁、存储提交原子性与回滚、备份拒绝）的定向变异对照时，配置 `PP_NODE`、`PP_TSC`、`PP_GO` 后执行 `python3 scripts/ci.py --with-mutations`。该入口仅保留高价值不变量并按需运行（如改动上述高危门禁或版本封板前）；日常开发、重构与普通 PR 仅运行默认 `scripts/ci.py` 与对应单元测试，不为常规格式校验或普通重构新增易碎的字符串替换变异体。
 
+设备验收前按[构建复用与清理](workflow.md#构建复用与清理)核对本次构建结果与清单，另记实际签名安装包的摘要。不同签名包的设备结果不能直接合并为同一候选通过。
+
 设备窗口可使用[合法 HTTPS 订阅与坏更新](../tests/device-fixtures/README.md)、[独立 DNS/目的端标记对照](../tests/device-fixtures/route-observer.md)、[按进程代际采集资源样本](../tests/device-fixtures/perf-observation.md)与[保护回调重叠重放](../tests/device-fixtures/fault-protect.md)。这些夹具的主机通过不代替同一签名候选在设备上的观测。
 
 ## 开发证据矩阵

@@ -46,7 +46,7 @@
 ```sh
 python3 scripts/ci.py
 python3 scripts/doctor.py
-python3 apps/harmony/build.py --core sing-box --core-artifacts <固定构建产物目录> --module-cache <该构建的 Go 模块缓存>
+python3 apps/harmony/build.py debug --core sing-box
 ```
 
 - `ci.py` 是本地 CI 入口，依次运行 `check.py`、`scripts/tests`、[UI 执行器主机自测](tasks/M3-011-ui-automation.md#t5-持续运行)、Native 桥接与 M1 探针的主机测试，以及给定工具链时的会话协调器、配置存储与 Native 会话测试（`PP_NODE`、`PP_TSC`：Node 与 TypeScript 的 `tsc.js`，版本同 DevEco；Native 会话测试另用该 Node 安装自带的 Node-API 头文件和主机 `clang++`）和 sing-box 会话所有者测试（`PP_GO`）。未给工具链的套件记为 `NOT RUN`，此时总结果为 `NOT RUN` 而非 `PASS`；给出但找不到的工具计为 `FAIL`。托管 CI（GitHub Actions）以 `PP_CI_STRICT=1` 运行同一入口，`NOT RUN` 即失败；该变量只接受 0 或 1。
@@ -79,9 +79,11 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定构建产�
 
 ### 构建复用与清理
 
-1. **先找固定内核**。只改 UI、用例或业务代码时沿用与目标提交匹配的 `libppsingbox.so` 和头文件。优先检查已有产物目录（例如 `build/release-<版本>/assets`），执行 `python3 apps/harmony/build.py --core sing-box --core-artifacts <产物目录> --check-only` 验证。缺少匹配产物时先找回同版产物与对应 Go 模块缓存，确实无法取得或要验证内核改动时才重编 Go。禁止用 `--allow-unpinned` 绕过验收。
-2. **日常应用打包**。给正式工程命令加 `--dev-incremental` 复用中间编译结果，输入变化或缺少上轮产物则回退干净构建，每次都重新检查包和 SBOM；该模式不作为可发布产物。候选包仍执行上面的默认命令。本地主机 Go 行为测试可以 `PP_GO_TEST_CACHE` 指定专用编译缓存根，不复用测试结果。
-3. **模拟器 UI 测试**。首次用正式工程构建准备 `apps/harmony/.core-inputs`，之后按[任务复现步骤](tasks/M3-011-ui-automation.md#t0t1-复现)运行。构建器对照目标提交的内核登记检查版本、ABI、SHA-256，复核主包内核加载内容和桥接依赖。输入不匹配时停止，先恢复正确内核。切换用例、设备或重跑时复用同一对包，模拟器串行执行，每次仍独立运行测试并记录结果。
+1. **准备固定内核。** 从仓库根执行 `python3 apps/harmony/build.py prepare --core sing-box --core-artifacts <库和头文件所在目录>`。来源可用已有发布资产。校验通过后写入 `build/cores/<coreId>/<版本>-<ABI>/`，并为 UI 与会话测试生成 `apps/harmony/.core-inputs`。切换分支后可用 `python3 apps/harmony/build.py prepare --core sing-box` 重新匹配标准目录。只读检查用 `python3 apps/harmony/build.py --core sing-box --check-only`。缺少或不匹配时先恢复同版库和头文件，确需重建时才显式执行[从零构建](../README.md#从零源码构建)。禁止在验收中用 `--allow-unpinned` 绕过校验。
+2. **打包应用。** `debug --core sing-box` 使用工作区和增量编译，暂存输入变化或缺少上轮输出时回退干净构建。`candidate --core sing-box` 从当前 HEAD 隔离导出源码和无密钥工程配置，工程依赖声明和锁文件须与 HEAD 一致，复用已安装的工程依赖，干净构建。两者均调用 `python3 apps/harmony/build.py`，默认从 `build/cache/go-mod/` 读取配套 Go 模块，也可用 `--module-cache <目录>`。每次检查包和 SBOM。该缓存与主机测试的 `PP_GO_TEST_CACHE` 编译缓存分开，不复用测试结果。
+   - 成功后分别更新 `build/debug/` 或 `build/candidate/` 的未签名 HAP、SPDX 和 `manifest.json`。核对本次退出状态、来源、提交与摘要。失败后上一次成功包可能仍在，不得继续安装。遇到共享锁冲突时等待在途构建或测试结束。保留无子命令的旧入口和原始 DevEco 输出路径。
+   - Candidate 表示待验收，两种入口当前均使用 DevEco debug 模式。签名、真机与[发布门禁](testing.md#公开发布前门禁)独立核验，按版本保留的发布资产不参与滚动替换。
+3. **模拟器 UI 测试。** 先用上述 prepare 准备内核，无需构建普通 HAP。之后按[任务复现步骤](tasks/M3-011-ui-automation.md#t0t1-复现)运行。构建器对照目标提交的内核登记检查版本、ABI、SHA-256，复核主包内核加载内容和桥接依赖。输入不匹配时停止，先恢复正确内核。切换用例、设备或重跑时复用同一对包，模拟器串行执行，每次仍独立运行测试并记录结果。
 4. **测试包失效条件**。构建器只取已提交的业务代码。提交、fixture、本地测试源、注入脚本、依赖、内核输入或检测到的工具链标识变化时重新打包。工具链无法识别时跳过复用。命中时仍校验两份 HAP 的摘要和身份。怀疑环境变化未被识别时加 `--rebuild`，仍复用固定内核。临时工程构建结束即回收，只发布完整包对与清单。
 5. **临时包回收**。从仓库根执行 `python3 scripts/storage.py` 预览。仅选择新流程管理、摘要未变的测试包，每种 fixture 保留最近使用的两对和七天内使用的包。在包目录放 `.keep` 可固定保留。清单、测试报告和原始截图保留。需要验收的包先按下节归档。每阶段结束时预览待清理项并汇报占用，不自动删除。
 6. **历史工程**。用 `python3 scripts/storage.py --archives-before YYYY-MM-DD` 单独预览 `build/` 下历史工程中早于当地当日零点的 `entry`、`vpn` 模块 `build/default/{cache,intermediates}`。仅明确授权时追加 `--include-evidence` 纳入 `private-evidence/`。不清当前工程、内核产物、发布目录或最终输出。两种模式均先停止相关构建、核对清单，在授权范围内给原命令追加 `--apply`。不要整目录删除 `build/` 或 `private-evidence/`。
