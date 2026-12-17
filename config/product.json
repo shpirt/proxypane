@@ -20,7 +20,7 @@
   "alternativeClashImplementations": ["clash-rs"],
   "preferredFirstClashImplementation": "mihomo",
   "runtimeCoreSwitching": false,
-  "targetCoreSwitching": "new-vpn-extension-process",
+  "targetCoreSwitching": "application-restart",
   "bundleName": "com.shpirt.proxypane",
   "license": "GPL-3.0-or-later",
   "publisherType": "individual",

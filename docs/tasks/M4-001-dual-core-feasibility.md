@@ -1,6 +1,6 @@
 # M4-001 双内核可行性与解耦顺序
 
-- 状态：in_progress（A 已完成，B 已验证隔离探针，已验证真实会话任务移除，快速停启待验证，C 手机子进程受限，暂停校验迁移）
+- 状态：in_progress（A 已完成，B 已验证隔离探针，已验证真实会话任务移除，快速停启待验证，C 手机子进程受限，D 已验证应用重启，E 评估离线校验）
 - 负责人：平台与 Native 负责隔离试验，应用与配置负责单核回归，集成负责人核对跨层结论。
 - 依赖：现有 M2 会话和 M3 sing-box 基线。设计依据见 [ADR 0015](../decisions/0015-dual-core-process-isolation.md)、[配置兼容](../decisions/0003-clash-family-compatibility.md)。
 - 审计基线：`6570d15`。文件定位以此版本为准。以下是实验设计，不代表双核已可用。
@@ -43,7 +43,11 @@
 
 ## D · 应用级选择与进程重启
 
-[双端实验记录](../evidence/2026-12-18-dual-core-restart.md)验证 UI 与 Extension 固定同一实现，换核先退出 Extension 再重启应用。正式采用前需复核 UI 装载约束及离线校验副作用。
+[双端实验记录](../evidence/2026-12-18-dual-core-restart.md)验证 UI 与 Extension 固定同一实现，换核先退出 Extension 再重启应用。应用级选择见 [ADR 0015](../decisions/0015-dual-core-process-isolation.md)。
+
+## E · mihomo 离线校验
+
+在隔离环境运行固定版本解析入口，比较有效配置、无效引用、外部资源缺失和重复解析。区分解析成功、资源实际可用和会话可启动。观察文件、网络、监听与全局状态变化。见[方案评审](../research/dual-core-validation.md)。
 
 ## 验收与证据
 

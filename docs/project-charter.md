@@ -7,7 +7,7 @@
 1. 原生运行于 HarmonyOS；当前开发基线为 HarmonyOS 7.0 / API 26，最低版本按所需能力确定。HarmonyOS 6 不再是硬性兼容要求，不以 Android APK 兼容运行替代。
 2. 面向公众发布，首版支持手机；平板及其他设备后续另立范围。
 3. 在同一应用内集成 sing-box 和一个 Clash 实现，决策范围见 [ADR 0015](decisions/0015-dual-core-process-isolation.md)。
-4. 一次只运行一个 VPN 会话。跨内核切换须断开重连，保持用户配置并明确显示实际连接状态。
+4. 一次只运行一个 VPN 会话。按 [ADR 0015](decisions/0015-dual-core-process-isolation.md) 换核时须断开现有连接并重启应用，保持用户配置并明确显示实际连接状态。
 5. UI、业务、平台 VPN 接口与内核实现分层，新增内核不应改写 UI 或连接流程。
 6. 连接只在应用进程存活期间保持：产品自身不因后台、页面离开或控制 IPC 断开而停止 VPN；应用入口进程被终止时系统会停止 VPN，产品不承诺也不设法在此之后保持连接（产品负责人 2026-09-30 接受，依据[控制 IPC 证据](evidence/2026-09-30-control-ipc.md)）。UI 在后台时系统可单独终止 VPN Extension 并断开 VPN；产品负责人判定为平台缺陷并接受，不做应用内保活，UI 须如实显示断开，每次系统更新后复测（2026-10-11，依据[后台证据](evidence/2026-10-09-background.md)）。
 
