@@ -251,6 +251,7 @@ export interface UiSessionPorts {
   onResetLogs: () => void;
   onProcessEvent: (attempt: number, kind: ProcessEventKind) => void;
   onAutoLogSync: (shouldRun: boolean) => void;
+  onRoutingRead?: (state: 'loading' | 'error') => void;
   onNodesRefresh: (ifEmptyOnly: boolean) => void;
   reflectOfflineSelection: (groupId: string, nodeId: string) => void;
   takeOverSelection: (groupId: string) => Promise<boolean> | undefined;
@@ -767,6 +768,12 @@ export class UiSessionCoordinator {
     this.ports.onNotificationSync();
   }
 
+  retryRunningRouting(): void {
+    if (!this.disposed && this.ports.loadProfileRouting && this.runningProfileRef && !this.runningProfileRouting) {
+      this.syncConnectedNodes(false);
+    }
+  }
+
   private syncConnectedNodes(ifEmptyOnly: boolean): void {
     const snapshot = this.snapshotView;
     if (!snapshot || !this.isSessionConnected()) return;
@@ -776,6 +783,7 @@ export class UiSessionCoordinator {
       if (this.pendingRouting) return;
       const request = this.ports.loadProfileRouting(ref);
       this.pendingRouting = request;
+      this.ports.onRoutingRead?.('loading');
       const finish = (routing: ProfileRoutingCapabilities | undefined): void => {
         if (this.pendingRouting !== request) return;
         this.pendingRouting = undefined;
@@ -783,9 +791,11 @@ export class UiSessionCoordinator {
           !this.isSessionConnected()) return;
         if (routing) {
           this.runningProfileRouting = routing;
+          if (this.errorKey === userErrorKey('store_error')) this.errorKey = '';
           this.syncConnectedNodes(false);
         } else {
           this.errorKey = userErrorKey('store_error');
+          this.ports.onRoutingRead?.('error');
         }
         this.emit();
       };

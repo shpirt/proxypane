@@ -158,6 +158,7 @@ export class EntryRuntime {
           this.logs.reader.stop();
         }
       },
+      onRoutingRead: (state: 'loading' | 'error'): void => { this.nodesCtrl?.setRoutingReadState(state); },
       onNodesRefresh: (ifEmptyOnly: boolean): void => {
         if (!this.lifecycle.disposed && isControlEnabled(this.coreDescriptor, 'groups')) {
           this.nodesCtrl?.runLoadGroups(ifEmptyOnly);
@@ -198,6 +199,7 @@ export class EntryRuntime {
       getEpoch: (): string => this.sessionCtrl?.getEpoch() ?? '',
       getSelectedRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.getSelectedRouting(),
       isGlobalSelectionBusy: (groupId: string): boolean => this.sessionCtrl?.isGlobalSelectionBusy(groupId) ?? false,
+      retryRunningRouting: (): void => { this.sessionCtrl?.retryRunningRouting(); },
       getActiveRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.activeProfileRouting(),
       getSavedNodeSelections: (profileId: string): Record<string, string> =>
         this.prefs !== undefined ? this.prefs.nodeSelectionsFor(profileId) : {},

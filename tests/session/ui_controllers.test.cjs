@@ -182,6 +182,7 @@ function setupHarness(overrides = {}) {
       overrides.onProcessEvent?.(attempt, kind);
     },
     onAutoLogSync: () => {},
+    onRoutingRead: state => nodesCtrl?.setRoutingReadState(state),
     onNodesRefresh: (ifEmptyOnly) => {
       nodesCtrl?.runLoadGroups(ifEmptyOnly);
     },
@@ -213,6 +214,7 @@ function setupHarness(overrides = {}) {
     getEpoch: () => session.getEpoch(),
     getSelectedRouting: () => session.getSelectedRouting(),
     isGlobalSelectionBusy: group => session.isGlobalSelectionBusy(group),
+    retryRunningRouting: () => session.retryRunningRouting(),
     getActiveRouting: () => session.activeProfileRouting(),
     getSavedNodeSelections: (pId) => savedSelections[pId] ?? {},
     persistNodeSelection: async (pId, gId, nId) => {
@@ -688,6 +690,16 @@ async function main() {
     else if (mode === 'failed') {
       assert.equal(s.activeProfileRouting(), undefined);
       assert.ok(s.snapshot().userErrorText);
+      assert.equal(h.nodesCtrl.snapshot().runtimeGroupsState, 'error');
+      h.nodesCtrl.runLoadGroups();
+      h.nodesCtrl.runLoadGroups();
+      assert.deepEqual(reads, ['prof-a:r1', 'prof-a:r1']);
+      assert.equal(h.nodesCtrl.snapshot().runtimeGroupsState, 'loading');
+      release(makeRouting('Proxy', true));
+      await flush();
+      assert.equal(h.nodesCtrl.snapshot().runtimeGroupsState, 'loaded');
+      assert.equal(h.nodesCtrl.snapshot().nodeGroups.length, 0);
+      assert.equal(s.snapshot().userErrorText, '');
     } else {
       assert.equal(s.activeProfileRouting().globalSelectorTag, 'Proxy');
       assert.equal(h.nodesCtrl.snapshot().nodeGroups.length, mode === 'live' ? 1 : 0);

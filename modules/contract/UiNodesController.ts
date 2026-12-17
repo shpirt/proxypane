@@ -46,6 +46,7 @@ export interface UiNodesPorts {
   getEpoch: () => string;
   getSelectedRouting: () => ProfileRoutingCapabilities | undefined;
   isGlobalSelectionBusy: (groupId: string) => boolean;
+  retryRunningRouting?: () => void;
   getActiveRouting: () => ProfileRoutingCapabilities | undefined;
   getSavedNodeSelections: (profileId: string) => Record<string, string>;
   persistNodeSelection: (profileId: string, groupId: string, nodeId: string) => Promise<boolean | void>;
@@ -213,8 +214,18 @@ export class UiNodesController {
     this.emit();
   }
 
+  setRoutingReadState(state: 'loading' | 'error'): void {
+    if (this.disposed) return;
+    this.runtimeGroupsState = state;
+    this.emit();
+  }
+
   runLoadGroups(ifEmptyOnly: boolean = false): void {
     if (this.disposed || (ifEmptyOnly && (this.nodeGroups.length > 0 || this.runtimeGroupsState === 'loading'))) return;
+    if (this.ports.isSessionConnected() && this.ports.getRunningProfileRef() && !this.ports.getActiveRouting()) {
+      if (this.runtimeGroupsState === 'error') this.ports.retryRunningRouting?.();
+      return;
+    }
     // Coalesce reads, never supersede a selector write or its pending tap.
     if (this.nodesBusy || this.nodesProbeBusy) {
       this.refreshPending = true;
