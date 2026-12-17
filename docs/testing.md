@@ -2,6 +2,21 @@
 
 验证结果按证据层级记录：文档检查、主机测试、SDK 构建、模拟器、真机、公开发布。每层只证明本层结论，缺环境记为未运行，不得用跳过标记通过。执行模板见 [真机证据](templates/device-evidence.md)。
 
+## 按变更选择本地检查
+
+从仓库根运行，基线使用已核实的父分支或提交。预览列出每个路径的选择理由。多项变更取并集，未知范围执行完整主机检查并提示人工确认。主机工具变量见[开发流程](workflow.md#检查与证据)。
+
+```sh
+python3 scripts/affected.py --base <基线>
+python3 scripts/affected.py --base <基线> --run
+python3 scripts/affected.py --base <基线> --run --target <单台本地模拟器地址> --width sm
+python3 scripts/affected.py --base <基线> --run --reuse build/checks/<本批次>.json
+```
+
+- 不指定设备时仍执行主机项。需要设备时按[UI 测试步骤](tasks/M3-011-ui-automation.md#t0t1-复现)准备好专用模拟器，每次只运行一台。显式指定设备始终重新执行该端用例。单项回归继续使用 UI 执行器的 `--case`。
+- `--reuse` 只接收自己本次执行的本地回执。提交后核对 HEAD、工作区输入和主机工具；总是重新检查文档。UI 还要核对工作区包、运行脚本、用例计划、清理和目标宽度。条件不符时重新执行或列出未运行项。沿用仅覆盖原设备类别，不能代替另一端或同签名候选验收。严格模式不采用回执。
+- 返回 0 表示所选检查 PASS，1 表示 FAIL，2 表示存在 NOT RUN 或命令参数错误。检查 `manual` 中的 SDK、真机或人工验证要求，完成后另附证据。该命令不执行真机操作，不替代完整 CI。
+
 ## 当前可执行检查
 
 仓库检查及其范围见[开发流程](workflow.md#检查与证据)；它们不验证架构语义或原生代码。托管工作流拆分为快速文档/环境检查（[.github/workflows/check.yml](../.github/workflows/check.yml)，运行 `scripts/check.py` 与 `scripts/doctor.py`）与严格主机检查（[.github/workflows/ci.yml](../.github/workflows/ci.yml)，以 `PP_CI_STRICT=1` 运行 [`scripts/ci.py`](../scripts/ci.py) 全部主机检查）；应用打包与真机门禁在具备 SDK 与设备时执行。测试设计评审见[2026-11-28 测试设计评审](reviews/2026-11-28-test-design-review.md)。

@@ -198,6 +198,7 @@ def run_locked(args):
         raise ValueError('Linked run directory')
     RUNS.mkdir(parents=True, exist_ok=True, mode=0o700)
     out = Path(tempfile.mkdtemp(prefix='run-', dir=RUNS))
+    args.run_name = out.name
     print('UI run', out.name, flush=True)
     plan = []
     for iteration in range(1, args.rounds + 1):
