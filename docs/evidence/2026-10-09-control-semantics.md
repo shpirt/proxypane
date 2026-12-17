@@ -16,7 +16,7 @@
 | 可恢复源码 `source.tar` | 876544 / `dfe46c7fd14ecf39c098f4fbb0002d95f3f153a08e726bda2046fd7a6ec9a211` |
 | 安装 `entry-default-signed.hap` | 43490826 / `f9488742b65c8ea86e7c8b6d8ff6ea606b1dc1f0a05550d866c2c511d1528bab` |
 
-原始 hilog 与崩溃日志保存在 `private-evidence/2026-10-09-control-semantics/`。首轮因测试脚本读取到前一会话的残留日志行而结果不可判定，已重做并单独存放。
+原始 hilog 与崩溃日志的验收记录 ID 为 `2026-10-09-control-semantics`。首轮因测试脚本读取到前一会话的残留日志行而结果不可判定，已重做并单独存放。
 
 ## 实际观察
 

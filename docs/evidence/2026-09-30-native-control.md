@@ -20,7 +20,7 @@
 | 实际安装 `entry-default-signed.hap` | 2127465 / `eee3843a4db2a6311b6ee3c59d6669b9147a30d54ecf9fea7c36ac37ae10baf6` |
 | 对应 unsigned HAP | 2061534 / `95e82960e2022f4dc9f0cff602a3b035157ac76b511b75b00c499e35e899b3ed` |
 
-原始日志、状态、脚本、崩溃基线与源码/HAP 保存在 `private-evidence/2026-09-30-native-control/`。
+原始日志、状态、脚本、崩溃基线与源码/HAP 的验收记录 ID 为 `2026-09-30-native-control`。
 
 ## 主机验证
 

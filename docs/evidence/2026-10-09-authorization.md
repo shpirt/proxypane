@@ -17,7 +17,7 @@
 | 可恢复源码 `source.tar` | 877056 / `ae7e5ccce8fadbeed4b9405f0fe851b08246975e2af29cae34be70714f69bd2b` |
 | 第二次重装所用 `final-signed.hap` | 43490198 / `a2915b6562148222eb1c5719681e7ced6d345077561fd9d05b2cf537dd8b680f` |
 
-第一次重装（步骤 1–3）所用 HAP 为[控制命令语义证据](2026-10-09-control-semantics.md)中的 `f9488742…`，不含键名诊断。原始记录保存在 `private-evidence/2026-10-09-authorization/`。
+第一次重装（步骤 1–3）所用 HAP 为[控制命令语义证据](2026-10-09-control-semantics.md)中的 `f9488742…`，不含键名诊断。验收记录 ID 为 `2026-10-09-authorization`。
 
 ## 实际观察
 

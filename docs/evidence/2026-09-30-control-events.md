@@ -19,7 +19,7 @@
 | 实际安装 `entry-default-signed.hap` | 43374897 / `484c0fb285cc3d71a3e54f3a0c86757b50eb2f6c8b30fcb675b02d0aa146759b` |
 | 对应 unsigned HAP | 42962605 / `f6da3672bce68273606696813d738f664c767ecc51c400003d9e4e81c63447a6` |
 
-原始状态、hilog、脚本与源码/HAP 保存在 `private-evidence/2026-09-30-control-events/`。
+原始状态、hilog、脚本与源码/HAP 的验收记录 ID 为 `2026-09-30-control-events`。
 
 ## 实际观察
 

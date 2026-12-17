@@ -8,7 +8,7 @@
 | 环境 | 平板 WEB-W00，商业 HarmonyOS `7.0.0.109(SP6C00E105R5P4)` / API 26，无线调试；Extension 以空闲模式启动，不创建 VPN |
 | 方法 | 与[首轮设备实验](2026-10-12-profile-store.md)相同的脚本：UI 封装与回读，Extension `onCreate` 经只读入口解封并以 hilog `VpnStore` 记录；篡改正文最后 1 字节；删除密钥加密密钥；重新封装；清除应用数据；卸载后重装 |
 
-原始日志、脚本与 HAP 保存在 `private-evidence/2026-10-13-store-key-id/`。
+原始日志、脚本与 HAP 的验收记录 ID 为 `2026-10-13-store-key-id`。
 
 ## 观察
 

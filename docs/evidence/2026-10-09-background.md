@@ -11,7 +11,7 @@
 | 对照 | UI 进入后台时是否启动 `DATA_TRANSFER` 长时任务（`backgroundTaskManager.startBackgroundRunning`） |
 | 源码 | `4a070db` 加未提交的后台测试改动；差异已归档，未合入仓库（产品负责人决定不再推进该方向） |
 
-原始记录与源码差异保存在 `private-evidence/2026-10-09-background/`。
+原始记录与源码差异的验收记录 ID 为 `2026-10-09-background`。
 
 ## 实际观察
 

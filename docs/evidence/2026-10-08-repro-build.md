@@ -22,7 +22,7 @@
 | 对应 unsigned HAP | 43022914 / `cdaedc5ffdc3a2c729919f1327b022cf191fb8e246d08235bb74e8dfcf9d28cb` |
 | 可恢复源码 `source.tar` | `ee2872f16f608feaf5250d291da3a57a83ede6ff3cf26412c9c25119750a3a9a` |
 
-三次构建的 manifest 与日志、冒烟 hilog 与 HAP 保存在 `private-evidence/2026-10-08-repro-build/`。
+三次构建的 manifest 与日志、冒烟 hilog 与 HAP 的验收记录 ID 为 `2026-10-08-repro-build`。
 
 ## 实际观察
 

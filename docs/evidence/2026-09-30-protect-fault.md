@@ -20,7 +20,7 @@
 | 实际安装 `entry-default-signed.hap` | 43380658 / `2005390fbca73119246c48389331ee7f575e0e7f1adbcd1aeb6138ba0ad78fee` |
 | 对应 unsigned HAP | 42965201 / `2aafbc1103408fa08d80579c72e62e217a3aa5fa6cc7c2845e66627695e68901` |
 
-各模式 hilog、状态、服务器 pcap 与源码/HAP 保存在 `private-evidence/2026-09-30-protect-fault/`。首次尝试因手机被他人使用、探针转入后台而作废（未产生流量），随后在设备空闲时重跑。
+各模式 hilog、状态、服务器 pcap 与源码/HAP 的验收记录 ID 为 `2026-09-30-protect-fault`。首次尝试因手机被他人使用、探针转入后台而作废（未产生流量），随后在设备空闲时重跑。
 
 ## 实际观察
 

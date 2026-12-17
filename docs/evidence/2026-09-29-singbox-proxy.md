@@ -22,7 +22,7 @@
 | 实际安装 `entry-default-signed.hap` | 43141561 / `548251f068b573284681288a6aaae77ad4ceec7148c6d14576990b119815d47c` |
 | 对应 unsigned HAP | 42735507 / `fef7b5b4fd0dcc2f8cc6916a6e494c6db91b2ac4cced3017ebdfd9d82a8cbb26` |
 
-私有目录 `private-evidence/2026-09-29-singbox-proxy/` 保存原始配置、注入值、hilog、UI 状态、崩溃基线、源码与 HAP。
+实验记录 ID 为 `2026-09-29-singbox-proxy`。原始配置、注入值和设备日志不公开。
 
 ## 实际观察
 

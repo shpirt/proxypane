@@ -19,7 +19,7 @@
 | 测试输入 | 合成直连测试配置 `pp-m3-persist.json`（`223.5.5.5` UDP DNS + `direct-out` + `sniff` + `hijack-dns`） |
 | 对照与外部观察 | `uitest dumpLayout`、系统剪贴板、`:vpn` `ps -ef`、`ifconfig vpn-tun`、`hilog` |
 
-原始脱敏汇总保存在本地 `private-evidence/2026-12-01-phone-policy-persist-notify/summary.txt`（不入库）。
+原始脱敏汇总的验收记录 ID 为 `2026-12-01-phone-policy-persist-notify`（`summary.txt`）（不入库）。
 
 ## 场景与验收
 

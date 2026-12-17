@@ -20,7 +20,7 @@
 | 测试配置 | 全部使用合成无凭据配置（不入库）：`pp-m2-refused`（含 `local` DNS）、`pp-m2-badcore`（含无效 cipher 与占位密码 `placeholder-not-a-secret`）、`pp-m2-direct`（direct + `223.5.5.5` UDP DNS + `sniff` + `cache_file.enabled`）、`pp-m2-exclude-self`（同上并设 `exclude_package: ["com.shpirt.proxypane"]`） |
 | 对照与外部观察 | `devecocli ui layout`/`screenshot`、`hdc shell ps`/`ifconfig vpn-tun`、`hilog`（`PPStatus`、`ProxyPaneVpn`、`SendNetlinkMsgToKernel`）、`devecocli log --crash --bundle-name com.shpirt.proxypane`、系统浏览器（`com.huawei.hmos.browser`） |
 
-原始产物（全部签名 HAP、单文件故障注入 `diff`、hilog 转储、截图与合成配置）保存在 `private-evidence/2026-11-26-m2-device-regression/`。为经系统文件选择器导入而临时写入设备“下载”目录的合成 `.json` 已全部删除并核对为 0 残留。
+原始产物（全部签名 HAP、单文件故障注入 `diff`、hilog 转储、截图与合成配置）的验收记录 ID 为 `2026-11-26-m2-device-regression`。为经系统文件选择器导入而临时写入设备“下载”目录的合成 `.json` 已全部删除并核对为 0 残留。
 
 ## 场景与验收
 
