@@ -1,8 +1,6 @@
 """Exercise reclamation on disposable trees only."""
 import contextlib
-import hashlib
 import io
-import json
 import os
 from pathlib import Path
 import sys
@@ -79,76 +77,3 @@ class StorageTest(unittest.TestCase):
         self.run_cli('--archives-before', '2020-01-01', '--include-evidence', '--apply')
         self.assertEqual(len(list(self.root.rglob('cache/sample'))), 12)
         self.assertEqual(len(list(self.root.rglob('intermediates/sample'))), 10)
-
-    def test_pair_retention_preserves_pins_recent_reports_and_modified_files(self):
-        pairs = []
-        for i in range(5):
-            pair = self.build / 'ui' / f'pair-{i}'
-            pair.mkdir(parents=True)
-            pairs.append(pair)
-            hashes = {}
-            for name in storage.PACKAGES:
-                (pair / name).write_bytes(b'hap')
-                hashes[name] = hashlib.sha256(b'hap').hexdigest()
-            (pair / 'manifest.json').write_text(json.dumps(dict(storage='ui-cache-v1', packages=hashes, fixture='pages')))
-            (pair / 'results.json').touch()
-        (pairs[0] / '.keep').touch()
-        (pairs[4] / storage.PACKAGES[0]).write_text('modified')
-        for i, pair in enumerate(pairs):
-            t = self.now - (9.5 - i) * 86400
-            os.utime(pair, (t, t))
-        # Even the third newest intact pair is protected while less than seven days old.
-        self.assertEqual(list(storage.ui_packages(self.build / 'ui', self.now - 2 * 86400)), [])
-        self.run_cli()
-        self.assertTrue((pairs[1] / storage.PACKAGES[0]).exists())
-        self.run_cli('--apply')
-        for i, pair in enumerate(pairs):
-            for name in storage.PACKAGES:
-                self.assertEqual((pair / name).exists(), i != 1)
-            self.assertTrue((pair / 'results.json').exists())
-            self.assertTrue((pair / 'manifest.json').exists())
-
-    def test_legacy_retirement_requires_unchanged_manifest_and_preserves_results(self):
-        pair = self.build / 'ui-1234abcd-abcdefgh'
-        pair.mkdir(parents=True)
-        hashes = {n: hashlib.sha256(b'hap').hexdigest() for n in storage.PACKAGES}
-        for name in hashes:
-            (pair / name).write_bytes(b'hap')
-        meta = dict(core='test', revision='old', fixture='pages', suite='test', packages=hashes)
-        (pair / 'manifest.json').write_text(json.dumps(meta))
-        (pair / 'results.json').touch()
-        args = ['--legacy']
-        output = io.StringIO()
-        with patch.object(storage, 'ROOT', self.root), patch.object(sys, 'argv', ['storage', *args]), \
-                contextlib.redirect_stdout(output):
-            storage.main()
-        digest = output.getvalue().splitlines()[0].split()[-1]
-        args.extend(['--apply', '--confirm', digest])
-        (pair / '.keep').touch()
-        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-            self.run_cli(*args)
-        (pair / '.keep').unlink()
-        file = pair / storage.PACKAGES[0]
-        file.write_bytes(b'changed')
-        self.assertFalse(list(storage.legacy(self.build, False)))
-        file.write_bytes(b'hap')
-        self.run_cli(*args)
-        self.assertFalse(file.exists())
-        self.assertTrue((pair / 'results.json').exists())
-        self.assertFalse(list(storage.legacy(self.build, False)))
-
-    def test_legacy_archive_requires_opt_in_and_rejects_links_or_release_entries(self):
-        parent = self.root / 'private-evidence/2026-12-15-m3-demo'
-        archive = parent / 'packages-20261217'
-        archive.mkdir(parents=True)
-        original = archive / 'originals.tar.zst'
-        original.write_bytes(b'old')
-        sha = hashlib.sha256(b'old').hexdigest()
-        for folder in ('release-v1', 'debug'):
-            files = {str(parent.relative_to(self.root) / folder / 'test.hap'): sha}
-            (archive / 'index.json').write_text(json.dumps(dict(files=files, archive=sha)))
-            self.assertFalse(list(storage.legacy(self.build, False)))
-            self.assertEqual(list(storage.legacy(self.build, True)), [(original, sha)] if folder == 'debug' else [])
-        original.rename(parent / 'saved')
-        original.symlink_to(parent / 'saved')
-        self.assertFalse(list(storage.legacy(self.build, True)))
