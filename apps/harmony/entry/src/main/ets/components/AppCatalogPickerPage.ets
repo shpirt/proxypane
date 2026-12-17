@@ -1,9 +1,10 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { tr, MAX_APP_BUNDLES } from '@proxypane/contract';
 import {
-  isMediumOrLarger, panelBackground, panelPadding, panelRadius, standardContentMaxWidth, ThemeColors, ThemeFont,
+  appGridThreeColumnWidth, isLargeBreakpoint, isMediumOrLarger, pageCardGap, pageSidePadding, panelRadius, ThemeColors, ThemeFont,
   ThemeMotion, ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
+import { UtilityHeader } from './UtilityHeader';
 import { ListSearchField } from './ListSearchField';
 import { APP_CATALOG_CATEGORIES, CatalogAppItem, CatalogResults, HARMONY_APP_CATALOG, searchCatalog } from './HarmonyAppCatalog';
 
@@ -43,14 +44,15 @@ struct CatalogCategoryChip {
       .animation(ThemeMotion.colorFast())
       .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
       .accessibilitySelected(this.selected)
-      .responseRegion({ x: 0, y: this.wide ? 0 : (CATEGORY_HEIGHT - ThemeSpacing.touchMinHeight) / 2,
-        width: '100%', height: this.wide ? CATEGORY_HEIGHT : ThemeSpacing.touchMinHeight })
+      .responseRegion({ x: 0, y: (CATEGORY_HEIGHT - ThemeSpacing.touchMinHeight) / 2,
+        width: '100%', height: ThemeSpacing.touchMinHeight })
       .onClick((): void => { this.onPick(); })
   }
 }
 
 @Component
 struct CatalogAppRow {
+  @Prop wide: boolean = false;
   @Prop name: string = '';
   @Prop bundleName: string = '';
   @Prop selected: boolean = false;
@@ -59,15 +61,16 @@ struct CatalogAppRow {
 
   build() {
     Row({ space: 12 }) {
-      Column({ space: 2 }) {
+      Column({ space: this.wide ? 4 : 2 }) {
         Text(this.name)
           .fontSize(ThemeFont.rowLabel)
           .fontColor(ThemeColors.textPrimary)
         Text(this.bundleName)
           .fontSize(ThemeFont.caption)
           .fontColor(ThemeColors.textMuted)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .maxLines(this.wide ? undefined : 1)
+          .wordBreak(WordBreak.BREAK_ALL)
+          .textOverflow({ overflow: this.wide ? TextOverflow.Clip : TextOverflow.Ellipsis })
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
@@ -83,7 +86,10 @@ struct CatalogAppRow {
     }
     .id(this.rowId)
     .width('100%')
-    .constraintSize({ minHeight: 56 })
+    .constraintSize({ minHeight: this.wide ? 64 : 56 })
+    .backgroundColor(this.wide ? ThemeColors.bgCard : ThemeColors.bgCanvas)
+    .borderRadius(this.wide ? ThemeRadius.tile : 0)
+    .focusable(true)
     .padding({ left: ThemeSpacing.cardPadding, right: ThemeSpacing.cardPadding, top: 10, bottom: 10 })
     .accessibilityGroup(true)
     .accessibilityChecked(this.selected)
@@ -98,6 +104,8 @@ struct CatalogAppRow {
 @Component
 export struct AppCatalogPickerPage {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Prop fontScale: number = 1;
+  @State private listWidth: number = 0;
   @Prop bottomInset: number = 0;
   @Prop selectedBundles: string[] = [];
 
@@ -107,11 +115,17 @@ export struct AppCatalogPickerPage {
   private readonly categories: Scroller = new Scroller();
   private readonly apps: Scroller = new Scroller();
 
+  onBack: () => void = (): void => {};
   onToggleBundle: (bundleName: string) => void = (): void => {};
   onToggleFilteredAll: (filteredBundles: string[]) => void = (): void => {};
 
-  private headerInset(): number {
-    return isMediumOrLarger(this.widthBp) ? 0 : ThemeSpacing.pageHorizontal;
+  private listInset(): number {
+    return isMediumOrLarger(this.widthBp) ? pageSidePadding(this.widthBp) : 0;
+  }
+
+  private columns(): number {
+    if (!isMediumOrLarger(this.widthBp)) return 1;
+    return this.listWidth >= appGridThreeColumnWidth(this.widthBp, this.fontScale) ? 3 : 2;
   }
 
   private updateResults(query: string, category: string): void {
@@ -169,125 +183,143 @@ export struct AppCatalogPickerPage {
     .width('100%')
   }
 
-  build() {
-    Column() {
-      Column() {
-        Column() {
-          ListSearchField({
-            idPrefix: 'catalog',
-            placeholder: isMediumOrLarger(this.widthBp) ?
-              tr('search_catalog', [String(HARMONY_APP_CATALOG.length)]) : tr('search_app_bundle'),
-            query: this.searchQuery,
-            onChangeQuery: (value: string): void => { this.updateResults(value, this.selectedCategory); },
-            onClear: (): void => { this.updateResults('', this.selectedCategory); }
+  @Builder
+  private selectionBar() {
+    Row({ space: 8 }) {
+      Text(this.selectionSummary())
+        .id('catalog-selected-count')
+        .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.rowValue : ThemeFont.caption)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(ThemeColors.textMuted)
+        .textAlign(isLargeBreakpoint(this.widthBp) ? TextAlign.End : TextAlign.Start)
+        .fontFeature("'tnum' 1")
+        .layoutWeight(1)
+
+      if (this.results.items.length > 1) {
+        Button(this.selectionAction(), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          .id('catalog-toggle-all-btn')
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.rowValue : ThemeFont.caption)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(ThemeColors.accentText)
+          .height(ThemeSpacing.touchMinHeight)
+          .padding({ left: 8, right: 8 })
+          .onClick((): void => {
+            this.onToggleFilteredAll(this.results.items.map((item: CatalogAppItem): string => item.bundleName));
           })
-          .width(LayoutPolicy.matchParent)
-          .margin({ left: this.headerInset(), right: this.headerInset() })
+      }
+    }
+    .width('100%')
+    .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
+    .alignItems(VerticalAlign.Center)
+  }
 
-          List({ space: isMediumOrLarger(this.widthBp) ? 6 : 8, scroller: this.categories }) {
-            ForEach(APP_CATALOG_CATEGORIES, (cat: string, index: number): void => {
-              ListItem() {
-                CatalogCategoryChip({
-                  wide: isMediumOrLarger(this.widthBp),
-                  label: categoryLabel(cat),
-                  selected: this.selectedCategory === cat,
-                  chipId: `catalog-cat-${cat}`,
-                  onPick: (): void => { this.selectCategory(index); }
-                })
-              }
-            }, (cat: string): string => cat)
-          }
-          .id('catalog-categories')
-          .listDirection(Axis.Horizontal)
-          .alignListItem(ListItemAlign.Center)
-          .contentStartOffset(this.headerInset())
-          .contentEndOffset(this.headerInset())
-          .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(10) })
-          .scrollBar(BarState.Off)
-          .width('100%')
-          .height(isMediumOrLarger(this.widthBp) ? CATEGORY_HEIGHT : ThemeSpacing.touchMinHeight)
-          .margin({ top: isMediumOrLarger(this.widthBp) ? 8 : 4 })
-
-          Row() {
-            Text(this.selectionSummary())
-              .fontSize(ThemeFont.caption)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(ThemeColors.textMuted)
-              .fontFeature("'tnum' 1")
-              .layoutWeight(1)
-
-            if (this.results.items.length > 1) {
-              Text(this.selectionAction())
-                .id('catalog-toggle-all-btn')
-                .fontSize(ThemeFont.caption)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeColors.accentText)
-                .padding({ left: 10, right: isMediumOrLarger(this.widthBp) ? 2 : 0, top: 4, bottom: 4 })
-                .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
-                .onClick((): void => {
-                  this.onToggleFilteredAll(this.results.items.map((item: CatalogAppItem): string => item.bundleName));
-                })
-            }
-          }
-          .width('100%')
-          .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
-          .padding({ left: this.headerInset(), right: this.headerInset() })
-          .alignItems(VerticalAlign.Center)
+  @Builder
+  private controls() {
+    Row({ space: pageCardGap(this.widthBp) }) {
+      ListSearchField({
+        idPrefix: 'catalog',
+        placeholder: isMediumOrLarger(this.widthBp) ?
+          tr('search_catalog', [String(HARMONY_APP_CATALOG.length)]) : tr('search_app_bundle'),
+        query: this.searchQuery,
+        onChangeQuery: (value: string): void => { this.updateResults(value, this.selectedCategory); },
+        onClear: (): void => { this.updateResults('', this.selectedCategory); }
+      })
+      .layoutWeight(1)
+      if (isLargeBreakpoint(this.widthBp)) {
+        Column() {
+          this.selectionBar()
         }
-        .width('100%')
-        .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+        .width(this.listWidth > 0 ?
+          (this.listWidth + pageCardGap(this.widthBp)) / this.columns() - pageCardGap(this.widthBp) : '48%')
+      }
+    }
+    .width('100%')
+    .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp) })
+
+    List({ space: isMediumOrLarger(this.widthBp) ? 6 : 8, scroller: this.categories }) {
+      ForEach(APP_CATALOG_CATEGORIES, (cat: string, index: number): void => {
+        ListItem() {
+          CatalogCategoryChip({
+            wide: isMediumOrLarger(this.widthBp),
+            label: categoryLabel(cat),
+            selected: this.selectedCategory === cat,
+            chipId: `catalog-cat-${cat}`,
+            onPick: (): void => { this.selectCategory(index); }
+          })
+        }
+      }, (cat: string): string => cat)
+    }
+    .id('catalog-categories')
+    .listDirection(Axis.Horizontal)
+    .alignListItem(ListItemAlign.Center)
+    .contentStartOffset(pageSidePadding(this.widthBp))
+    .contentEndOffset(pageSidePadding(this.widthBp))
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(10) })
+    .scrollBar(BarState.Off)
+    .width('100%')
+    .height(ThemeSpacing.touchMinHeight)
+    .margin({ top: 6 })
+
+    if (!isLargeBreakpoint(this.widthBp)) {
+      Column() {
+        this.selectionBar()
       }
       .width('100%')
-      .padding({ left: isMediumOrLarger(this.widthBp) ? 16 : 0,
-        right: isMediumOrLarger(this.widthBp) ? 16 : 0, top: 8 })
-      .alignItems(HorizontalAlign.Center)
+      .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp) })
+    }
+  }
 
+  build() {
+    Column() {
+      UtilityHeader({ page: 'choose_apps_title', widthBp: this.widthBp, onBack: this.onBack }) {}
+      this.controls()
       if (!isMediumOrLarger(this.widthBp)) {
         Divider().color(ThemeColors.divider).strokeWidth('1px')
           .margin({ left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal })
       }
       Column() {
-        List({ scroller: this.apps }) {
-          ListItemGroup() {
-            if (this.results.items.length === 0) {
-              ListItem() {
-                this.emptyResults()
-              }
-            } else {
-              ForEach(this.results.items, (item: CatalogAppItem, index: number): void => {
-                ListItem() {
-                  CatalogAppRow({
-                    name: item.name,
-                    bundleName: item.bundleName,
-                    selected: this.selectedBundles.indexOf(item.bundleName) >= 0,
-                    rowId: `catalog-app-${index}`,
-                    onToggle: (): void => {
-                      this.onToggleBundle(item.bundleName);
-                    }
-                  })
-                }
-              }, (item: CatalogAppItem): string => item.bundleName)
+        List({ scroller: this.apps, space: isMediumOrLarger(this.widthBp) ? ThemeSpacing.cardGap : 0 }) {
+          if (this.results.items.length === 0) {
+            ListItem() {
+              this.emptyResults()
             }
+          } else {
+            ForEach(this.results.items, (item: CatalogAppItem, index: number): void => {
+              ListItem() {
+                CatalogAppRow({
+                  wide: isMediumOrLarger(this.widthBp),
+                  name: item.name,
+                  bundleName: item.bundleName,
+                  selected: this.selectedBundles.includes(item.bundleName),
+                  rowId: `catalog-app-${index}`,
+                  onToggle: (): void => { this.onToggleBundle(item.bundleName); }
+                })
+              }
+            }, (item: CatalogAppItem): string => item.bundleName)
           }
-          .divider({
-            strokeWidth: '1px', color: ThemeColors.divider,
-            startMargin: ThemeSpacing.cardPadding, endMargin: ThemeSpacing.cardPadding
-          })
-          .backgroundColor(panelBackground(this.widthBp))
-          .borderRadius(panelRadius(this.widthBp))
-          .clip(true)
         }
         .id('catalog-app-list')
+        .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
+          const width = Number(size.width);
+          if (width > 0 && width !== this.listWidth) this.listWidth = width;
+        })
+        .lanes(this.results.items.length > 0 ? this.columns() : 1, pageCardGap(this.widthBp))
+        .divider(isMediumOrLarger(this.widthBp) ? undefined : {
+          strokeWidth: '1px', color: ThemeColors.divider,
+          startMargin: ThemeSpacing.cardPadding, endMargin: ThemeSpacing.cardPadding
+        })
         .contentEndOffset(this.bottomInset)
         .width('100%').height('100%')
-        .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
         .scrollBar(isMediumOrLarger(this.widthBp) ? BarState.Auto : BarState.Off)
         .borderRadius(panelRadius(this.widthBp))
         .clip(true)
       }
       .width('100%')
-      .padding(panelPadding(this.widthBp))
-      .alignItems(HorizontalAlign.Center)
+      .padding({
+        left: this.listInset(), right: this.listInset(),
+        top: isLargeBreakpoint(this.widthBp) ? 10 : 0,
+        bottom: isMediumOrLarger(this.widthBp) ? ThemeSpacing.pageHorizontal : 0
+      })
       .layoutWeight(1)
     }
     .width('100%')

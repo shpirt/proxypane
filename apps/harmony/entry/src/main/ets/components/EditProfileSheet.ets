@@ -14,7 +14,6 @@ export struct EditProfileSheet {
   private readonly paste: SubscriptionPaste = new SubscriptionPaste();
   onNameChange: (value: string) => void = (): void => {};
   onUrlChange: (value: string) => void = (): void => {};
-  onSave: () => void = (): void => {};
   onError: (message: string) => void = (): void => {};
 
   aboutToDisappear(): void {
@@ -62,7 +61,7 @@ export struct EditProfileSheet {
             .margin({ left: 16 })
 
           Column({ space: 8 }) {
-            Text(this.profile.status === 'url_unreadable' ? tr('new_subscription_url_required') : tr('subscription_url'))
+            Text(this.profile.status === 'url_unreadable' ? tr('new_subscription_url_required') : tr('subscription_url_sing_box_json'))
               .fontSize(ThemeFont.caption)
               .fontWeight(FontWeight.Medium)
               .fontColor(ThemeColors.textMuted)
@@ -117,20 +116,6 @@ export struct EditProfileSheet {
       if (this.profile?.source === 'file') {
         FeedbackLine({ errorId: 'edit-sheet-error', message: '', hint: tr('renaming_leaves_the_local_file_unchanged') })
       }
-
-      Button(this.busy ? tr('saving') : tr('save'))
-        .id('edit-prof-save-btn')
-        .width('100%')
-        .height(ThemeSpacing.touchMinHeight)
-        .borderRadius(ThemeRadius.pill)
-        .fontSize(ThemeFont.button)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(ThemeColors.onAccent)
-        .backgroundColor(ThemeColors.accentFill)
-        .enabled(!this.busy)
-        .onClick((): void => {
-          this.onSave();
-        })
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 4, bottom: 20 })

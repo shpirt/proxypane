@@ -1,25 +1,13 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { SettingsDraft } from '../control/Language';
-import { tr, AppProxyMode, MAX_APP_BUNDLES, UiAppProxyEditor } from '@proxypane/contract';
+import { tr, AppPolicy, AppProxyMode, MAX_APP_BUNDLES, UiAppProxyEditor } from '@proxypane/contract';
 import {
-  isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
+  appGridThreeColumnWidth, isLargeBreakpoint, isMediumOrLarger, pageCardGap, pageSidePadding, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
-import { ManualBundleSheet } from './ManualBundleSheet';
+import { UtilityHeader } from './UtilityHeader';
+import { SheetHeader } from './SheetHeader';
+import { FeedbackLine } from './FeedbackLine';
 import { findCatalogAppName, HARMONY_APP_CATALOG } from './HarmonyAppCatalog';
-
-interface ModeOption {
-  id: AppProxyMode;
-  title: string;
-  desc: string;
-}
-
-function appProxyModes(): ModeOption[] {
-  return [
-    { id: 'profile', title: tr('use_profile'), desc: tr('inherit_app_rules') },
-    { id: 'all', title: tr('all_apps'), desc: tr('proxy_all_hint') },
-    { id: 'except', title: tr('bypass_these_apps'), desc: tr('bypass_hint') },
-    { id: 'only', title: tr('proxy_only_these_apps'), desc: tr('proxy_only_hint') }
-  ];
-}
 
 @Component
 export struct AppProxyPage {
@@ -32,55 +20,129 @@ export struct AppProxyPage {
 
   @Prop bottomInset: number = 0;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Prop fontScale: number = 1;
   @Prop mode: AppProxyMode = 'profile';
   @Prop bundles: string[] = [];
+  @Prop profileApps: AppPolicy | undefined = undefined;
   @Prop isConnected: boolean = false;
   @Prop busy: boolean = false;
 
   @State private showManualBundleSheet: boolean = false;
   editor: UiAppProxyEditor | undefined = undefined;
+  onBack: () => void = (): void => {};
   onOpenCatalog: () => void = (): void => {};
+
+  @State private manualText: string = '';
+  @State private manualError: string = '';
+  @State private manualFocused: boolean = false;
+
+  private hasManualInput(): boolean {
+    return /[^\s,;]/.test(this.manualText);
+  }
+
+  private submitManual(): void {
+    if (!this.showManualBundleSheet || this.busy || !this.needsList() || !this.hasManualInput()) return;
+    this.manualError = this.editor?.addManual(this.manualText) ?? tr('could_not_add_app');
+    if (!this.manualError) this.showManualBundleSheet = false;
+  }
+
+  @Builder
+  private manualHeader() {
+    Row() {
+      SheetHeader({
+        title: tr('enter_bundle_names'),
+        cancelId: 'manual-bundle-cancel-btn',
+        submitId: 'manual-bundle-submit-btn',
+        submitLabel: tr('add_to_list'),
+        busy: this.busy,
+        submitEnabled: this.hasManualInput(),
+        onCancel: (): void => { this.showManualBundleSheet = false; },
+        onSubmit: (): void => { this.submitManual(); }
+      })
+    }
+    .width('100%')
+  }
+
+  private manualSheetHeight(): SheetSize | number {
+    // RESIZE_ONLY needs a bounded sheet so the editor can shrink with the available content area.
+    return isMediumOrLarger(this.widthBp) ? 320 : SheetSize.FIT_CONTENT;
+  }
 
   @Builder
   private buildManualBundleSheet() {
-    ManualBundleSheet({
-      onSubmit: (draft: string): string => {
-        const error = this.editor?.addManual(draft) ?? tr('could_not_add_app');
-        if (error.length === 0) this.showManualBundleSheet = false;
-        return error;
+    Column({ space: 8 }) {
+      FeedbackLine({ errorId: 'manual-bundle-error', message: this.manualError, hint: tr('bundle_separator_hint') })
+      TextArea({
+        placeholder: tr('bundle_examples'),
+        text: this.manualText
+      })
+        .id('manual-bundle-input')
+        .width('100%')
+        .height(isMediumOrLarger(this.widthBp) ? undefined : 104)
+        .layoutWeight(isMediumOrLarger(this.widthBp) ? 1 : 0)
+        .fontSize(ThemeFont.rowValue)
+        .lineHeight(23)
+        .accessibilityText(tr('enter_bundle_names'))
+        .fontColor(ThemeColors.textPrimary)
+        .placeholderColor(ThemeColors.textMuted)
+        .backgroundColor(ThemeColors.bgCard)
+        .borderRadius(ThemeRadius.control)
+        .border({
+          width: 1.5, color: this.manualError ? ThemeColors.statusError :
+            (this.manualFocused ? ThemeColors.accentText : Color.Transparent)
+        })
+        .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+        .onFocus((): void => { this.manualFocused = true; })
+        .onBlur((): void => { this.manualFocused = false; })
+        .onChange((value: string): void => {
+          this.manualText = value;
+          this.manualError = '';
+        })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, bottom: 20 })
+    .height(isMediumOrLarger(this.widthBp) ? '100%' : undefined)
+  }
+
+  private confirmClear(): void {
+    const mode = this.mode;
+    this.getUIContext().showAlertDialog({
+      title: tr('clear_app_list_title'),
+      message: this.isConnected ? tr('empty_list_reconnect') : tr('empty_list_all'),
+      primaryButton: { value: tr('cancel'), action: (): void => {} },
+      secondaryButton: {
+        value: tr('clear'),
+        fontColor: ThemeColors.statusError,
+        action: (): void => {
+          if (!this.busy && this.mode === mode && this.needsList()) this.editor?.clear();
+        }
       }
-    })
+    });
   }
 
   private needsList(): boolean {
     return this.mode === 'except' || this.mode === 'only';
   }
 
-  @Builder
-  private buildSectionLabel(title: string) {
-    Text(title)
-      .fontSize(ThemeFont.caption)
-      .fontWeight(FontWeight.Medium)
-      .fontColor(ThemeColors.textMuted)
-      .padding({ left: 2, top: 4 })
-      .width('100%')
+  private labelGap(): number {
+    return isMediumOrLarger(this.widthBp) ? 4 : 2;
   }
 
   @Builder
-  private buildModeRow(opt: ModeOption, showDivider: boolean) {
-    if (showDivider) {
+  private buildModeRow(mode: AppProxyMode, title: string, description: string, showDivider: boolean) {
+    if (showDivider && !isMediumOrLarger(this.widthBp)) {
       Divider()
         .strokeWidth('1px')
         .color(ThemeColors.divider)
         .margin({ left: 16 })
     }
     Row({ space: 12 }) {
-      Column({ space: 2 }) {
-        Text(opt.title)
+      Column({ space: this.labelGap() }) {
+        Text(title)
           .fontSize(ThemeFont.rowLabel)
-          .fontWeight(this.mode === opt.id ? FontWeight.Medium : FontWeight.Regular)
-          .fontColor(ThemeColors.textPrimary)
-        Text(opt.desc)
+          .fontWeight(this.mode === mode ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(this.mode === mode ? ThemeColors.accentText : ThemeColors.textPrimary)
+        Text(description)
           .fontSize(ThemeFont.caption)
           .fontColor(ThemeColors.textMuted)
       }
@@ -88,9 +150,9 @@ export struct AppProxyPage {
       .alignItems(HorizontalAlign.Start)
 
       Row() {
-        if (this.mode === opt.id) {
+        if (this.mode === mode) {
           SymbolGlyph($r('sys.symbol.checkmark'))
-            .fontSize(18)
+            .fontSize(isMediumOrLarger(this.widthBp) ? 20 : 18)
             .fontColor([ThemeColors.accentText])
             .transition(ThemeMotion.scaleFade())
         }
@@ -100,237 +162,341 @@ export struct AppProxyPage {
       .justifyContent(FlexAlign.End)
       .alignItems(VerticalAlign.Center)
     }
-    .id(`app-proxy-mode-${opt.id}`)
-    .width('100%')
-    .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
+    .id(`app-proxy-mode-${mode}`)
+    .accessibilityGroup(true)
+    .accessibilitySelected(this.mode === mode)
+    .focusable(true)
+    .width(this.itemWidth())
+    .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 72 : ThemeSpacing.rowMinHeight })
     .padding({ left: 16, right: 16, top: 11, bottom: 11 })
+    .borderRadius(isMediumOrLarger(this.widthBp) ? ThemeRadius.tile : 0)
+    .border({
+      width: isMediumOrLarger(this.widthBp) ? 1 : 0,
+      color: this.mode === mode ? ThemeColors.tileSelectedRing : Color.Transparent
+    })
+    .backgroundColor(isMediumOrLarger(this.widthBp) && this.mode === mode ?
+      ThemeColors.tileSelectedBg : ThemeColors.bgCard)
     .alignItems(VerticalAlign.Center)
     .hoverEffect(HoverEffect.Highlight)
     .enabled(!this.busy)
     .onClick((): void => {
       this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
-        this.editor?.selectMode(opt.id);
+        this.editor?.selectMode(mode);
       });
     })
   }
 
-  build() {
-    Column() {
-      Scroll() {
-        Column() {
-          Column({ space: 12 }) {
-            this.buildSectionLabel(tr('proxy_mode'))
-            Column() {
-              this.buildModeRow(appProxyModes()[0], false)
-              this.buildModeRow(appProxyModes()[1], true)
-              this.buildModeRow(appProxyModes()[2], true)
-              this.buildModeRow(appProxyModes()[3], true)
-            }
-            .width('100%')
-            .backgroundColor(ThemeColors.bgCard)
-            .borderRadius(ThemeRadius.card)
+  @Builder
+  private modeOptions() {
+    this.buildModeRow('profile', tr('use_profile'), tr('inherit_app_rules'), false)
+    this.buildModeRow('all', tr('all_apps'), tr('proxy_all_hint'), true)
+    this.buildModeRow('except', tr('bypass_these_apps'), tr('bypass_hint'), true)
+    this.buildModeRow('only', tr('proxy_only_these_apps'), tr('proxy_only_hint'), true)
+  }
 
-            if (this.needsList() && this.bundles.length === 0) {
-              Text(this.isConnected ? tr('empty_list_reconnect') : tr('empty_list_all'))
-                .id('app-proxy-empty-warn')
-                .fontSize(ThemeFont.caption)
-                .fontColor(ThemeColors.textMuted)
-                .padding({ left: 2 })
-                .width('100%')
-            } else if (this.isConnected) {
-              Text(tr('auto_save_reconnect'))
-                .fontSize(ThemeFont.caption)
-                .fontColor(ThemeColors.textMuted)
-                .padding({ left: 2 })
-                .width('100%')
-            }
+  private itemWidth(): Length {
+    return isMediumOrLarger(this.widthBp) ? `calc(50% - ${pageCardGap(this.widthBp) / 2}vp)` : '100%';
+  }
 
-            if (this.needsList()) {
-              Column({ space: 12 }) {
-              this.buildSectionLabel(tr('add_apps'))
-              Column() {
-                Row({ space: 10 }) {
-                  Column({ space: 2 }) {
-                    Text(tr('choose_common_apps'))
-                      .fontSize(ThemeFont.rowLabel)
-                      .fontColor(ThemeColors.textPrimary)
-                    Text(tr('catalog_hint', [String(HARMONY_APP_CATALOG.length)]))
-                      .fontSize(ThemeFont.caption)
-                      .fontColor(ThemeColors.textMuted)
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
+  private gridLayout(): FlexOptions {
+    return {
+      wrap: FlexWrap.Wrap,
+      alignItems: ItemAlign.Stretch,
+      space: {
+        main: LengthMetrics.vp(pageCardGap(this.widthBp)),
+        cross: LengthMetrics.vp(ThemeSpacing.cardGap)
+      }
+    };
+  }
 
-                  SymbolGlyph($r('sys.symbol.chevron_right'))
-                    .fontSize(16)
-                    .fontColor([ThemeColors.textMuted])
-                }
-                .id('app-proxy-open-catalog-row')
-                .width('100%')
-                .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-                .padding({ left: 16, right: 16, top: 11, bottom: 11 })
-                .alignItems(VerticalAlign.Center)
-                .hoverEffect(HoverEffect.Highlight)
-                .enabled(!this.busy)
-                .onClick((): void => {
-                  this.onOpenCatalog();
-                })
+  @Builder
+  private modes() {
+    if (isMediumOrLarger(this.widthBp)) {
+      Flex(this.gridLayout()) {
+        this.modeOptions()
+      }
+      .id('app-proxy-mode-panel')
+      .width('100%')
+    } else {
+      Column() {
+        this.modeOptions()
+      }
+      .id('app-proxy-mode-panel')
+      .width('100%')
+      .borderRadius(ThemeRadius.card)
+      .clip(true)
+    }
+  }
 
-                Divider()
-                  .strokeWidth('1px')
-                  .color(ThemeColors.divider)
-                  .margin({ left: 16 })
+  private visibleBundles(): string[] {
+    if (this.mode === 'profile') return this.profileApps?.bundles ?? [];
+    return this.needsList() ? this.bundles : [];
+  }
 
-                Row({ space: 10 }) {
-                  Column({ space: 2 }) {
-                    Text(tr('enter_bundle_names'))
-                      .fontSize(ThemeFont.rowLabel)
-                      .fontColor(ThemeColors.textPrimary)
-                    Text(tr('bundle_names_hint'))
-                      .fontSize(ThemeFont.caption)
-                      .fontColor(ThemeColors.textMuted)
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
+  private listHeading(): string {
+    if (this.needsList()) return tr('selected_apps', [String(this.bundles.length), String(MAX_APP_BUNDLES)]);
+    if (this.mode === 'all') return tr('app_scope');
+    if (!this.profileApps || this.profileApps.mode === 'all') return tr('app_scope_profile');
+    return tr(this.profileApps.mode === 'only' ? 'app_scope_only' : 'app_scope_except',
+      [String(this.profileApps.bundles.length)]);
+  }
 
-                  SymbolGlyph($r('sys.symbol.chevron_right'))
-                    .fontSize(16)
-                    .fontColor([ThemeColors.textMuted])
-                }
-                .id('app-proxy-open-manual-row')
-                .width('100%')
-                .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-                .padding({ left: 16, right: 16, top: 11, bottom: 11 })
-                .alignItems(VerticalAlign.Center)
-                .hoverEffect(HoverEffect.Highlight)
-                .enabled(!this.busy)
-                .onClick((): void => {
-                  if (this.draft.active) return;
-                  this.draft.open(this.onEditingChange);
-                  this.showManualBundleSheet = true;
-                })
-              }
-              .width('100%')
-              .backgroundColor(ThemeColors.bgCard)
-              .borderRadius(ThemeRadius.card)
+  private emptyHint(): string {
+    if (this.mode === 'all') return tr('app_scope_override');
+    if (this.mode === 'profile') return tr(this.profileApps ? 'app_scope_no_list' : 'profile_scope_check');
+    return tr('empty_list_all');
+  }
 
-              Row() {
-                Text(tr('selected_apps', [String(this.bundles.length), String(MAX_APP_BUNDLES)]))
-                  .fontSize(ThemeFont.caption)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(ThemeColors.textMuted)
-                  .fontFeature("'tnum' 1")
-                  .layoutWeight(1)
+  private openAdd(manual: boolean): void {
+    if (this.busy || !this.needsList()) return;
+    if (!manual) {
+      this.onOpenCatalog();
+    } else if (!this.draft.active) {
+      this.draft.open(this.onEditingChange);
+      this.showManualBundleSheet = true;
+    }
+  }
 
-                if (this.bundles.length > 0) {
-                  Text(tr('clear'))
-                    .id('app-proxy-clear-btn')
-                    .fontSize(ThemeFont.caption)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(ThemeColors.statusError)
-                    .padding({ left: 8, right: 2, top: 4, bottom: 4 })
-                    .onClick((): void => {
-                      if (!this.busy) {
-                        this.editor?.clear();
-                      }
-                    })
-                }
-              }
-              .width('100%')
-              .padding({ left: 2, top: 4 })
+  @Builder
+  private addRow(manual: boolean) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Row({ space: 10 }) {
+        SymbolGlyph(manual ? $r('sys.symbol.square_and_pencil') : $r('sys.symbol.square_grid_2x2'))
+          .fontSize(isLargeBreakpoint(this.widthBp) ? 20 : 18)
+          .fontColor([ThemeColors.accentText])
+          .accessibilityLevel('no')
+        Column({ space: this.labelGap() }) {
+          Text(manual ? tr('enter_bundle_names') : tr('choose_common_apps'))
+            .fontSize(ThemeFont.rowLabel)
+            .fontColor(ThemeColors.textPrimary)
+          Text(manual ? tr('bundle_names_hint') : tr('catalog_hint', [String(HARMONY_APP_CATALOG.length)]))
+            .fontSize(ThemeFont.caption)
+            .fontColor(ThemeColors.textMuted)
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(16)
+          .fontColor([ThemeColors.textMuted])
+      }
+      .width('100%')
+      .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 64 : ThemeSpacing.rowMinHeight })
+      .padding({ left: 16, right: 16, top: 11, bottom: 11 })
+    }
+    .id(manual ? 'app-proxy-open-manual-row' : 'app-proxy-open-catalog-row')
+    .width(this.itemWidth())
+    .padding(0)
+    .borderRadius(isMediumOrLarger(this.widthBp) ? ThemeRadius.tile : 0)
+    .backgroundColor(ThemeColors.bgCard)
+    .hoverEffect(HoverEffect.Highlight)
+    .enabled(!this.busy)
+    .onClick((): void => { this.openAdd(manual); })
+  }
 
-              Column() {
-                if (this.bundles.length === 0) {
-                  Text(tr('no_apps_hint'))
-                    .fontSize(ThemeFont.body)
-                    .fontColor(ThemeColors.textMuted)
-                    .width('100%')
-                    .padding({ left: 16, right: 16, top: 16, bottom: 16 })
-                } else {
-                  ForEach(this.bundles, (pkg: string, index: number): void => {
-                    if (index > 0) {
-                      Divider()
-                        .strokeWidth('1px')
-                        .color(ThemeColors.divider)
-                        .margin({ left: 16 })
-                    }
-                    Row({ space: 10 }) {
-                      Column({ space: 2 }) {
-                        Text(findCatalogAppName(pkg).length > 0 ? findCatalogAppName(pkg) : pkg)
-                          .fontSize(ThemeFont.rowLabel)
-                          .fontColor(ThemeColors.textPrimary)
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        if (findCatalogAppName(pkg).length > 0) {
-                          Text(pkg)
-                            .fontSize(ThemeFont.caption)
-                            .fontColor(ThemeColors.textMuted)
-                            .maxLines(1)
-                            .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        }
-                      }
-                      .layoutWeight(1)
-                      .alignItems(HorizontalAlign.Start)
+  @Builder
+  private addActions() {
+    if (isMediumOrLarger(this.widthBp)) {
+      Flex(this.gridLayout()) {
+        this.addRow(false)
+        this.addRow(true)
+      }
+      .width('100%')
+      .margin({ top: 16 })
+    } else {
+      Column() {
+        this.addRow(false)
+        Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
+        this.addRow(true)
+      }
+      .width('100%')
+      .backgroundColor(ThemeColors.bgCard)
+      .borderRadius(ThemeRadius.card)
+      .clip(true)
+    }
+  }
 
-                      Row() {
-                        SymbolGlyph($r('sys.symbol.xmark'))
-                          .fontSize(15)
-                          .fontColor([ThemeColors.textMuted])
-                      }
-                      .id(`app-proxy-remove-${index}`)
-                      .width(36)
-                      .height(36)
-                      .borderRadius(ThemeRadius.pill)
-                      .justifyContent(FlexAlign.Center)
-                      .accessibilityText(tr('remove_app', [String(pkg)]))
-                      .onClick((): void => {
-                        if (!this.busy) {
-                          this.editor?.remove(pkg);
-                        }
-                      })
-                    }
-                    .width('100%')
-                    .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-                    .padding({ left: 16, right: 10, top: 10, bottom: 10 })
-                    .alignItems(VerticalAlign.Center)
-                  }, (pkg: string): string => pkg)
-                }
-              }
-              .width('100%')
-              .backgroundColor(ThemeColors.bgCard)
-              .borderRadius(ThemeRadius.card)
-              }
-              .width('100%')
-              .clip(true)
-              .transition(ThemeMotion.slideFade(10))
-            }
+  @Builder
+  private selectedApp(pkg: string, index: number, name: string) {
+    Row({ space: 10 }) {
+      Column({ space: this.labelGap() }) {
+        Text(name || tr('unknown_app'))
+          .fontSize(ThemeFont.rowLabel)
+          .fontColor(ThemeColors.textPrimary)
+        Text(pkg)
+          .fontSize(ThemeFont.caption)
+          .fontColor(ThemeColors.textMuted)
+          .wordBreak(WordBreak.BREAK_ALL)
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      if (this.needsList()) {
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(isMediumOrLarger(this.widthBp) ? 17 : 15)
+            .fontColor([ThemeColors.textMuted])
+        }
+        .id(`app-proxy-remove-${index}`)
+        .width(ThemeSpacing.touchMinHeight)
+        .height(ThemeSpacing.touchMinHeight)
+        .backgroundColor(Color.Transparent)
+        .hoverEffect(HoverEffect.Highlight)
+        .enabled(!this.busy)
+        .accessibilityText(tr('remove_app', [pkg]))
+        .onClick((): void => { this.editor?.remove(pkg); })
+      }
+    }
+    .width('100%')
+    .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 64 : 56 })
+    .padding({ left: 16, right: 6, top: 6, bottom: 6 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  private appGridLayout(): GridRowOptions {
+    const gap = pageCardGap(this.widthBp);
+    return {
+      columns: { xs: 2, sm: 3 },
+      breakpoints: {
+        reference: BreakpointsReference.ComponentSize,
+        value: [`${appGridThreeColumnWidth(this.widthBp, this.fontScale)}vp`]
+      },
+      gutter: { x: gap, y: ThemeSpacing.cardGap }
+    };
+  }
+
+  @Builder
+  private selectedApps() {
+    Column({ space: isMediumOrLarger(this.widthBp) ? 12 : 0 }) {
+      Row({ space: 10 }) {
+        Text(this.listHeading())
+          .id('app-proxy-list-title')
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.rowValue : ThemeFont.caption)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(ThemeColors.textMuted)
+          .padding({ left: 2 })
+          .layoutWeight(1)
+        if (this.needsList() && this.bundles.length > 0) {
+          Button(tr('clear'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .id('app-proxy-clear-btn')
+            .fontSize(ThemeFont.rowValue)
+            .fontColor(ThemeColors.statusError)
+            .height(ThemeSpacing.touchMinHeight)
+            .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
+            .padding({ left: 10, right: 10 })
+            .enabled(!this.busy)
+            .onClick((): void => { this.confirmClear(); })
+        }
+      }
+      .width('100%')
+      .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
+
+      if (this.visibleBundles().length === 0) {
+        Column({ space: 6 }) {
+          if (this.needsList()) {
+            Text(tr('no_apps_hint'))
+              .fontSize(ThemeFont.rowLabel)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeColors.textPrimary)
           }
-          .width('100%')
+          Text(this.emptyHint())
+            .id(this.needsList() ? 'app-proxy-empty-warn' : 'app-proxy-scope-hint')
+            .fontSize(ThemeFont.body)
+            .fontColor(ThemeColors.textSecondary)
+            .textAlign(TextAlign.Center)
         }
         .width('100%')
-        .padding({ top: 8, bottom: 8 })
+        .padding({ left: 16, right: 16, top: 24, bottom: 24 })
+        .backgroundColor(ThemeColors.bgCard)
+        .borderRadius(ThemeRadius.card)
+      } else if (isMediumOrLarger(this.widthBp)) {
+        GridRow(this.appGridLayout()) {
+          ForEach(this.visibleBundles(), (pkg: string, index: number): void => {
+            GridCol() {
+              this.selectedApp(pkg, index, findCatalogAppName(pkg))
+            }
+            .backgroundColor(ThemeColors.bgCard)
+            .borderRadius(ThemeRadius.tile)
+          }, (pkg: string): string => pkg)
+        }
+        .alignItems(ItemAlign.Stretch)
+        .width('100%')
+      } else {
+        Column() {
+          ForEach(this.visibleBundles(), (pkg: string, index: number): void => {
+            if (index > 0) {
+              Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
+            }
+            this.selectedApp(pkg, index, findCatalogAppName(pkg))
+          }, (pkg: string): string => pkg)
+        }
+        .width('100%')
+        .backgroundColor(ThemeColors.bgCard)
+        .borderRadius(ThemeRadius.card)
       }
+    }
+    .width('100%')
+    .margin({ top: isMediumOrLarger(this.widthBp) ? 6 : 0 })
+  }
+
+  @Builder
+  private routingContent() {
+    Text(tr('proxy_mode'))
+      .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.rowValue : ThemeFont.caption)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(ThemeColors.textMuted)
+      .padding({ left: 2, top: 4 })
+      .width('100%')
+    this.modes()
+    if (this.isConnected) {
+      Text(tr(this.needsList() ? 'auto_save_reconnect' : 'app_scope_reconnect'))
+        .fontSize(ThemeFont.caption)
+        .fontColor(ThemeColors.textMuted)
+        .padding({ left: 2 })
+        .width('100%')
+    }
+    if (this.needsList()) {
+      this.addActions()
+    }
+    this.selectedApps()
+  }
+
+  build() {
+    Column() {
+      UtilityHeader({ page: 'app_routing', widthBp: this.widthBp, onBack: this.onBack }) {}
+      Scroll() {
+        Column({ space: 10 }) {
+          this.routingContent()
+        }
+        .width('100%')
+        .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp), bottom: 12 })
+      }
+      .id('app-proxy-scroll')
       .align(Alignment.Top)
       .contentEndOffset(this.bottomInset)
       .layoutWeight(1)
       .width('100%')
-      .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
-      .borderRadius(ThemeRadius.card)
       .clip(true)
     }
     .width('100%')
     .height(LayoutPolicy.matchParent)
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.bottomInset > 0 ? [LayoutSafeAreaEdge.BOTTOM] : [])
-    .padding({ left: 16, right: 16, bottom: isMediumOrLarger(this.widthBp) ? 16 : 0 })
     .backgroundColor(ThemeColors.bgCanvas)
     .bindSheet($$this.showManualBundleSheet, this.buildManualBundleSheet(), {
-      onDisappear: (): void => { this.draft.close(); },
-      title: { title: tr('enter_bundle_names') },
-      height: SheetSize.FIT_CONTENT,
+      onDisappear: (): void => {
+        this.manualText = '';
+        this.manualFocused = false;
+        this.manualError = '';
+        focusControl.requestFocus('app-proxy-open-manual-row');
+        this.draft.close();
+      },
+      title: (): void => { this.manualHeader(); },
+      height: this.manualSheetHeight(),
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
-      detents: [SheetSize.FIT_CONTENT],
+      detents: [this.manualSheetHeight()],
       dragBar: true,
-      showClose: true,
+      showClose: false,
+      keyboardAvoidMode: isMediumOrLarger(this.widthBp) ? SheetKeyboardAvoidMode.RESIZE_ONLY :
+        SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
       backgroundColor: ThemeColors.bgCanvas
     })
   }

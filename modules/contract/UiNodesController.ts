@@ -26,11 +26,19 @@ export interface UiNodesClient {
   probeNodes(args: ProbeArgs): Promise<ProbePage>;
 }
 
+interface SelectionInFlight {
+  groupId: string;
+  nodeId: string;
+  next?: string;
+  current: () => boolean;
+}
+
 export interface UiNodesPorts {
   coreDescriptor: CoreDescriptor;
   client: UiNodesClient;
   isSessionConnected: () => boolean;
   getSelectedProfileId: () => string;
+  getSelectedProfileRef: () => string;
   getRunningProfileId: () => string;
   getRunningProfileRef: () => string;
   getOperationId: () => string;
@@ -76,6 +84,8 @@ export class UiNodesController {
   private nodeLatencyMap: Record<string, StructuredLatency> = {};
   private expandedGroupIds: string[] = [];
   private nodesBusy: boolean = false;
+  private selection: SelectionInFlight | undefined = undefined;
+  private disposed: boolean = false;
   private nodesProbeBusy: boolean = false;
   private probingGroupId: string = '';
   private nodesOpGen: number = 0;
@@ -99,6 +109,7 @@ export class UiNodesController {
   }
 
   private emit(): void {
+    if (this.disposed) return;
     this.ports.onStateChange(this.snapshot());
   }
 
@@ -150,12 +161,14 @@ export class UiNodesController {
   }
 
   clearOfflineGroups(): void {
+    if (!this.ports.isSessionConnected()) this.selection = undefined;
     this.offlineNodeGroups = [];
     this.memberTypeMap = {};
     this.emit();
   }
 
   clearRuntime(): void {
+    this.selection = undefined;
     this.nodesOpGen++;
     this.nodeGroups = [];
     this.runtimeTypes = undefined;
@@ -163,6 +176,12 @@ export class UiNodesController {
     this.nodeLatencyMap = {};
     this.probingGroupId = '';
     this.emit();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.selection = undefined;
+    this.cancelProbe();
   }
 
   cancelProbe(): void {
@@ -183,8 +202,10 @@ export class UiNodesController {
   }
 
   toggleAllGroupsExpanded(groups: NodeGroup[]): void {
-    const anyExpanded = groups.some((g: NodeGroup): boolean => this.expandedGroupIds.indexOf(g.id) >= 0);
-    this.expandedGroupIds = anyExpanded ? [] : groups.map((g: NodeGroup): string => g.id);
+    const visible = new Set<string>(groups.map((group: NodeGroup): string => group.id));
+    const hidden = this.expandedGroupIds.filter((id: string): boolean => !visible.has(id));
+    this.expandedGroupIds = hidden.length === this.expandedGroupIds.length ?
+      hidden.concat(Array.from(visible)) : hidden;
     this.emit();
   }
 
@@ -193,11 +214,38 @@ export class UiNodesController {
   }
 
   runSelectNode(groupId: string, nodeId: string): void {
+    if (this.disposed) return;
+    // Serialize writes. Only a newer choice for the same selector can replace
+    // the pending one, and only while its original profile/session still exists.
+    if (this.nodesBusy || this.nodesProbeBusy) {
+      const active = this.selection;
+      if (active && active.groupId === groupId && active.current()) {
+        active.next = nodeId === active.nodeId ? undefined : nodeId;
+      } else {
+        this.ports.onToast(tr('node_operation_pending'));
+      }
+      return;
+    }
+    this.selection = { groupId, nodeId, current: this.selectionGuard() };
     this.runNodes((): Promise<void> => this.selectNode(groupId, nodeId));
   }
 
+  private selectionGuard(): () => boolean {
+    if (this.ports.isSessionConnected()) {
+      const op = this.ports.getOperationId();
+      const ref = this.ports.getRunningProfileRef();
+      const epoch = this.ports.getEpoch();
+      return (): boolean => !this.disposed && this.matchesSessionIdentity(op, ref, epoch);
+    }
+    const ref = this.ports.getSelectedProfileRef();
+    return (): boolean => !this.disposed && !this.ports.isSessionConnected() && ref.length > 0 &&
+      this.ports.getSelectedProfileRef() === ref;
+  }
+
   runProbeGroup(group: NodeGroup, probeUrl: string): void {
+    if (this.disposed) return;
     if (this.nodesProbeBusy || this.nodesBusy) {
+      this.ports.onToast(tr('node_operation_pending'));
       return;
     }
     this.nodesProbeBusy = true;
@@ -212,17 +260,26 @@ export class UiNodesController {
   }
 
   private runNodes(action: () => Promise<void>): void {
-    if (this.nodesBusy || this.nodesProbeBusy) {
+    if (this.disposed || this.nodesBusy || this.nodesProbeBusy) {
       return;
     }
     this.nodesBusy = true;
     this.emit();
+    const active = this.selection;
     action().catch((error: Error): void => {
+      if (this.disposed || (active && (active !== this.selection || !active.current()))) return;
       const code = error?.message ?? 'core_error';
       this.ports.onToast(describeUserError(code));
     }).finally((): void => {
+      const valid = active !== undefined && active === this.selection && active.current();
+      this.selection = undefined;
       this.nodesBusy = false;
-      this.emit();
+      if (this.disposed) return;
+      if (valid && active && active.next !== undefined) {
+        this.runSelectNode(active.groupId, active.next);
+      } else {
+        this.emit();
+      }
     });
   }
 
@@ -361,6 +418,9 @@ export class UiNodesController {
     if (!isControlEnabled(this.ports.coreDescriptor, 'nodeSelection')) {
       return;
     }
+    const active = this.selection;
+    const current = active?.current ?? this.selectionGuard();
+    const isCurrent = (): boolean => this.selection === active && current();
     if (!this.ports.isSessionConnected()) {
       let changed = false;
       const updated: NodeGroup[] = this.offlineNodeGroups.map((g: NodeGroup): NodeGroup => {
@@ -396,12 +456,15 @@ export class UiNodesController {
           persistedOk = false;
         }
       }
+      if (!isCurrent()) return;
       const selectedRouting = this.ports.getSelectedRouting();
       if (!selectedRouting?.globalSelectorInternal && groupId === (selectedRouting?.globalSelectorTag ?? '')) {
         this.ports.onGlobalOutboundSelected(nodeId, false);
       }
       this.emit();
-      this.ports.onToast(persistedOk ? tr('node_preselected') : tr('preselection_not_saved'));
+      if (!persistedOk || active?.next === undefined) {
+        this.ports.onToast(persistedOk ? tr('node_preselected') : tr('preselection_not_saved'));
+      }
       return;
     }
     const runtimeGroup = this.nodeGroups.find((g: NodeGroup): boolean => g.id === groupId);
@@ -419,21 +482,24 @@ export class UiNodesController {
       nodeId: nodeId,
       captured: captured,
       getCurrent: (): OnlineSelectionIdentity => ({
-        profileId: this.ports.getRunningProfileId(),
+        profileId: isCurrent() ? this.ports.getRunningProfileId() : '',
         operationId: this.ports.getOperationId()
       }),
       selectNode: (gId: string, nId: string): Promise<void> => this.ports.client.selectNode(gId, nId),
       persist: (pId: string, gId: string, nId: string): Promise<boolean | void> =>
         this.ports.persistNodeSelection(pId, gId, nId),
       onApplied: async (_captured: OnlineSelectionIdentity, persistedOk: boolean): Promise<void> => {
+        if (!isCurrent()) return;
         if (!capturedRouting?.globalSelectorInternal && groupId === (capturedRouting?.globalSelectorTag ?? '')) {
           this.ports.onGlobalOutboundSelected(nodeId, true);
         }
         await this.loadGroups();
-        this.ports.onToast(persistedOk ? tr('node_switched') : tr('node_not_saved'));
+        if (isCurrent() && (!persistedOk || active?.next === undefined)) {
+          this.ports.onToast(persistedOk ? tr('node_switched') : tr('node_not_saved'));
+        }
       }
     });
-    if (!persisted && this.ports.isSessionConnected()) {
+    if (!persisted && isCurrent()) {
       await this.loadGroups();
     }
   }

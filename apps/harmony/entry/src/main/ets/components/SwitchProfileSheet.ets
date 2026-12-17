@@ -56,6 +56,7 @@ export struct SwitchProfileSheet {
             }
           }
           .id(`switch-profile-item-${index}`)
+          .accessibilitySelected(item.id === this.selectedProfileId)
           .width('100%')
           .constraintSize({ minHeight: 64 })
           .padding({ left: 6, right: 6, top: 11, bottom: 11 })

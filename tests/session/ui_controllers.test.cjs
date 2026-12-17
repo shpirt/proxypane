@@ -1,6 +1,6 @@
 // Full-chain Host Node tests for UiSessionCoordinator and UiNodesController (R3, R4, hot-switch, probe & lifecycle).
 const assert = require('node:assert/strict');
-require('./resolve.cjs');
+const { load } = require('./resolve.cjs');
 const contract = require('@proxypane/contract');
 
 function makeDescriptor() {
@@ -203,6 +203,7 @@ function setupHarness(overrides = {}) {
     coreDescriptor: makeDescriptor(),
     client,
     isSessionConnected: () => session.isSessionConnected(),
+    getSelectedProfileRef: () => selectedRef,
     getSelectedProfileId: () => session.getSelectedProfileId(),
     getRunningProfileId: () => session.getRunningProfileId(),
     getRunningProfileRef: () => session.getRunningProfileRef(),
@@ -211,7 +212,10 @@ function setupHarness(overrides = {}) {
     getSelectedRouting: () => session.getSelectedRouting(),
     getActiveRouting: () => session.activeProfileRouting(),
     getSavedNodeSelections: (pId) => savedSelections[pId] ?? {},
-    persistNodeSelection: async (pId, gId, nId) => { persistedNodes.push({ pId, gId, nId }); },
+    persistNodeSelection: async (pId, gId, nId) => {
+      persistedNodes.push({ pId, gId, nId });
+      if (overrides.onPersistNode) await overrides.onPersistNode();
+    },
     onGlobalOutboundSelected: (nodeId, online) => { session.onGlobalOutboundSelected(nodeId, online); },
     onStateChange: () => {},
     onToast: (msg) => { toasts.push(msg); },
@@ -256,6 +260,26 @@ async function testAppProxyEditor() {
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const first = 'org.example.first';
   const second = 'org.example.second';
+  // Bulk actions affect only the current category and search results, including on disk.
+  {
+    const { searchCatalog } = load('HarmonyAppCatalog');
+    const outside = searchCatalog('wechat', 'all').items[0].bundleName;
+    const filtered = searchCatalog('银行', 'finance').items.map(item => item.bundleName);
+    assert.ok(filtered.length > 1);
+    const h = appProxyHarness();
+    assert.equal(h.editor.begin(), true);
+    h.editor.selectMode('except');
+    h.editor.toggle([outside]);
+    h.editor.toggle(filtered);
+    assert.deepEqual(h.views.at(-1).bundles, [outside, ...filtered]);
+    h.editor.toggle(filtered);
+    await tick();
+    assert.deepEqual(h.views.at(-1).bundles, [outside]);
+    assert.deepEqual(h.onDisk().appProxyBypassBundles, [outside]);
+    assert.equal(h.onDisk().policy.appProxyMode, 'profile');
+    h.editor.dispose();
+    h.session.dispose();
+  }
   // Draft lists survive editing and a return to the initial mode without a restart.
   {
     const h = appProxyHarness();
@@ -741,6 +765,53 @@ async function main() {
     assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
   }
 
+  // Hot switches and offline edits lock commands, but must not dim unrelated controls.
+  for (const connected of [false, true]) {
+    let release;
+    const h = setupHarness({ validate: () => new Promise(resolve => { release = resolve; }) });
+    const s = h.session;
+    s.setSelectedProfile('prof-a', makeRouting('Proxy', false));
+    if (connected) await s.connectVpn();
+    const pending = s.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
+    assert.equal(s.snapshot().switchingPolicy, true);
+    assert.equal(s.snapshot().policyRestarting, false);
+    assert.equal(s.canStartUi(true, true), false);
+    assert.equal(s.canStopUi(), connected);
+    assert.equal(s.showStartEnabled(true, true), !connected);
+    await s.applyPolicyChange({ routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: '' });
+    release('');
+    await pending;
+    assert.equal(s.snapshot().routingMode, 'global');
+    assert.equal(s.snapshot().switchingPolicy, false);
+    assert.equal(s.canStartUi(true, true), !connected);
+    assert.equal(s.canStopUi(), connected);
+    h.session.dispose();
+  }
+
+  // Stop wins even when validation or an IPC reply is outstanding.
+  for (const stage of ['validation', 'setMode']) {
+    let release;
+    const hold = () => new Promise(resolve => { release = resolve; });
+    const h = setupHarness(stage === 'validation' ? { validate: hold } : {});
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    if (stage === 'setMode') h.client.setMode = hold;
+    const pending = h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(release);
+    h.session.runDisconnect();
+    h.session.runDisconnect();
+    assert.equal(h.calls.filter(c => c[0] === 'stop').length, 1);
+    release('');
+    await pending;
+    assert.equal(h.session.snapshot().routingMode, 'rule');
+    assert.equal(h.session.snapshot().switchingPolicy, false);
+    assert.equal(h.session.isSessionConnected(), false);
+    assert.equal(h.persistedPolicies.length, 0);
+    assert.equal(h.calls.filter(c => c[0] === 'start').length, 1);
+    h.session.dispose();
+  }
+
   // Only the app-owned selector needs its static default reasserted on mode entry.
   for (const tag of ['Proxy', '__pp_global__', '']) {
     const h = setupHarness();
@@ -817,6 +888,72 @@ async function main() {
     await h.nodesCtrl.probeGroup(h.client.groupsPages[0].groups[0], 'https://www.gstatic.com/generate_204');
     assert.equal(h.nodesCtrl.snapshot().nodeLatencyMap['block-out'].status, 'unsupported');
     assert.ok(h.toasts.some((t) => t.startsWith('测速完成：')));
+  }
+
+  // Only the latest pending selection may run, and only for the original session.
+  for (const scenario of ['latest', 'newEpoch', 'clear', 'dispose', 'failure']) {
+    let release;
+    let first = true;
+    const h = setupHarness({ onSelectNode: async () => {
+      if (!first) return;
+      first = false;
+      await new Promise(resolve => { release = resolve; });
+      if (scenario === 'failure') throw new Error('core_error');
+    } });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    const nodes = h.nodesCtrl;
+    nodes.runSelectNode('Proxy', 'jp-01');
+    nodes.runSelectNode('Proxy', 'block-out');
+    nodes.runSelectNode('Proxy', 'hk-01');
+    nodes.runProbeGroup(h.client.groupsPages[0].groups[0], 'https://example.org/');
+    assert.equal(h.calls.some(c => c[0] === 'probeNodes'), false);
+    assert.equal(h.toasts.at(-1), '正在处理节点操作，请稍后再试');
+    if (scenario === 'newEpoch') h.client.epoch = 'epoch-2';
+    if (scenario === 'clear') nodes.clearRuntime();
+    if (scenario === 'dispose') nodes.dispose();
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+    const applied = h.calls.filter(c => c[0] === 'selectNode').map(c => c[2]);
+    assert.deepEqual(applied, ['latest', 'failure'].includes(scenario) ? ['jp-01', 'hk-01'] : ['jp-01']);
+    assert.equal(nodes.snapshot().nodesBusy, false);
+    if (applied.length === 1) assert.deepEqual(h.persistedNodes, []);
+    h.session.dispose();
+  }
+
+  // A pending offline tap cannot migrate to a new revision of the same profile.
+  for (const replace of [false, true]) {
+    let release;
+    const h = setupHarness({ onPersistNode: () => {
+      if (!release) return new Promise(resolve => { release = resolve; });
+    } });
+    const groups = h.client.groupsPages[0].groups;
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    h.nodesCtrl.projectOfflineGroups(groups, makeRouting(), {});
+    h.nodesCtrl.runSelectNode('Proxy', 'jp-01');
+    h.nodesCtrl.runSelectNode('Proxy', 'hk-01');
+    if (replace) {
+      h.setSelectedRef('prof-a:r2');
+      h.nodesCtrl.projectOfflineGroups(groups, makeRouting(), {});
+    }
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(h.persistedNodes.map(item => item.nId), replace ? ['jp-01'] : ['jp-01', 'hk-01']);
+    assert.equal(h.nodesCtrl.snapshot().offlineNodeGroups[0].selected, 'hk-01');
+    assert.equal(h.toasts.length, replace ? 0 : 1);
+    h.session.dispose();
+  }
+
+  // Filtering out the sole expanded group must not consume the first expand tap.
+  {
+    const h = setupHarness();
+    const group = h.client.groupsPages[0].groups[0];
+    const visible = { ...group, id: 'Media' };
+    h.nodesCtrl.projectOfflineGroups([group, visible], makeRouting(), {});
+    h.nodesCtrl.toggleAllGroupsExpanded([visible]);
+    assert.deepEqual(h.nodesCtrl.snapshot().expandedGroupIds, ['Proxy', 'Media']);
+    h.nodesCtrl.toggleAllGroupsExpanded([visible]);
+    assert.deepEqual(h.nodesCtrl.snapshot().expandedGroupIds, ['Proxy']);
   }
 
   // The first runtime read and later refreshes must respect an explicitly collapsed list.
@@ -956,6 +1093,7 @@ async function main() {
       coreDescriptor: makeDescriptor(),
       client: h.client,
       isSessionConnected: () => h.session.isSessionConnected(),
+      getSelectedProfileRef: () => 'prof-a:r1',
       getSelectedProfileId: () => h.session.getSelectedProfileId(),
       getRunningProfileId: () => h.session.getRunningProfileId(),
       getRunningProfileRef: () => h.session.getRunningProfileRef(),
@@ -1166,6 +1304,7 @@ async function main() {
       coreDescriptor: makeDescriptor(),
       client: h.client,
       isSessionConnected: () => h.session.isSessionConnected(),
+      getSelectedProfileRef: () => 'prof-a:r1',
       getSelectedProfileId: () => h.session.getSelectedProfileId(),
       getRunningProfileId: () => h.session.getRunningProfileId(),
       getRunningProfileRef: () => h.session.getRunningProfileRef(),
@@ -1266,7 +1405,12 @@ async function main() {
 
   // 11. Per-app proxy policy change while connected skips hot-switch & reload, and triggers controlled restart
   {
-    const h = setupHarness();
+    let restarting;
+    const h = setupHarness({
+      delay: async () => {
+        restarting = h.session.snapshot().policyRestarting;
+      }
+    });
     h.session.setSelectedProfile('prof-a', makeRouting());
     await h.session.connectVpn();
     const stopsBefore = h.calls.filter((c) => c[0] === 'stop').length;
@@ -1279,6 +1423,8 @@ async function main() {
       appProxyMode: 'except',
       appProxyBundles: ['com.tencent.wechat']
     });
+    assert.equal(restarting, true);
+    assert.equal(h.session.snapshot().policyRestarting, false);
     assert.equal(h.calls.filter((c) => c[0] === 'stop').length, stopsBefore + 1);
     assert.equal(h.calls.filter((c) => c[0] === 'reload').length, reloadsBefore);
     assert.equal(h.session.snapshot().appProxyMode, 'except');

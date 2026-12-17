@@ -1,19 +1,24 @@
+import { LengthMetrics } from '@kit.ArkUI';
+import { ListSearchField } from './ListSearchField';
 import { NodeSortSheet } from './NodeSortSheet';
 import { ToolbarAction } from './ToolbarAction';
-import { filteredNodeMembers, resolveMemberLatency, sortedNodeMembers, visibleNodeIndexes } from '../control/NodeList';
+import {
+  filteredNodeMembers, nodeGridColumns, resolveMemberLatency, sortedNodeMembers, visibleNodeIndexes
+} from '../control/NodeList';
 import { ProfileEmptyState } from './ProfileEmptyState';
 import {
   tr, CoreDescriptor, GroupMember, isControlEnabled, NodeGroup, NodeLayoutMode, NodeSortMode, SessionPreferencesStore,
   StructuredLatency, UiNodesController, UiNodesState
 } from '@proxypane/contract';
 import {
-  headerBottomPadding,
-  headerTopPadding,
+  tabHeaderPadding,
   tabHeaderMinHeight,
-  nodeGridColumns,
+  nodeGridColumnLimit,
+  isLargeBreakpoint,
   isMediumOrLarger,
   formatLatencyText, latencyColor,
-  standardContentMaxWidth,
+  pageCardGap,
+  pageSidePadding,
   tabBottomPadding,
   ThemeColors,
   ThemeFont,
@@ -21,6 +26,16 @@ import {
   ThemeRadius,
   ThemeSpacing
 } from '../theme/ThemeTokens';
+
+function groupInset(widthBp: WidthBreakpoint): number {
+  if (isLargeBreakpoint(widthBp)) return 24;
+  return isMediumOrLarger(widthBp) ? ThemeSpacing.cardPadding : 12;
+}
+
+function gridGap(widthBp: WidthBreakpoint): number {
+  if (isLargeBreakpoint(widthBp)) return 16;
+  return isMediumOrLarger(widthBp) ? 12 : 8;
+}
 
 interface MemberCell {
   member: GroupMember;
@@ -34,78 +49,8 @@ interface MemberChunkRow {
 }
 
 @Component
-struct NodeGridTile {
-  @Prop memberId: string = '';
-  @Prop memberType: string = '';
-  @Prop selected: boolean = false;
-  @Prop latencyText: string = '';
-  @Prop latencyColor: Resource = ThemeColors.textMuted;
-  @Prop wide: boolean = false;
-  @Prop tileId: string = '';
-  @Prop canSelect: boolean = false;
-  onSelect: () => void = (): void => {};
-
-  build() {
-    Column({ space: 6 }) {
-      Row({ space: 4 }) {
-        Text(this.memberId)
-          .fontSize(this.wide ? 15.5 : 14)
-          .fontWeight(FontWeight.Regular)
-          .fontColor(ThemeColors.textPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-        if (this.selected) {
-          SymbolGlyph($r('sys.symbol.checkmark'))
-            .fontSize(14)
-            .fontColor([ThemeColors.accentText])
-        }
-      }
-      .width('100%')
-
-      Row({ space: 6 }) {
-        Text(this.memberType)
-          .fontSize(11.5)
-          .fontColor(ThemeColors.textMuted)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: '60%' })
-
-        if (this.latencyText.length > 0) {
-          Divider().vertical(true).height(10).color(ThemeColors.divider)
-          Text(this.latencyText)
-            .fontSize(ThemeFont.caption)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.latencyColor)
-            .fontFeature("'tnum' 1")
-        }
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-    }
-    .id(this.tileId)
-    .layoutWeight(1)
-    .constraintSize({ minHeight: this.wide ? 61 : 58 })
-    .padding({ left: this.wide ? 11 : 9, right: 9, top: 7, bottom: 8 })
-    .borderRadius(ThemeRadius.tile)
-    .backgroundColor(this.selected ? ThemeColors.tileSelectedBg : Color.Transparent)
-    .border({ width: 1, color: this.selected ? ThemeColors.tileSelectedRing : Color.Transparent })
-    .alignItems(HorizontalAlign.Start)
-    .justifyContent(FlexAlign.Center)
-    .enabled(this.canSelect)
-    .accessibilitySelected(this.selected)
-    .hoverEffect(this.canSelect ? HoverEffect.Highlight : HoverEffect.None)
-    .accessibilityText(`${this.memberId} ${this.memberType} ${this.latencyText}${this.selected ? tr('current_node_suffix') : ''}`)
-    .onClick((): void => {
-      if (this.canSelect) {
-        this.onSelect();
-      }
-    })
-  }
-}
-
-@Component
 struct NodeListRow {
+  @Prop inset: number = ThemeSpacing.cardPadding;
   @Prop memberId: string = '';
   @Prop memberType: string = '';
   @Prop selected: boolean = false;
@@ -122,7 +67,7 @@ struct NodeListRow {
         Divider()
           .strokeWidth('1px')
           .color(ThemeColors.divider)
-          .margin({ left: 48 })
+          .margin({ left: this.inset + 32, right: this.inset })
       }
       Row({ space: 12 }) {
         Row() {
@@ -164,8 +109,8 @@ struct NodeListRow {
       }
       .id(this.rowId)
       .width('100%')
-      .constraintSize({ minHeight: 50 })
-      .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+      .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
+      .padding({ left: this.inset, right: this.inset, top: 10, bottom: 10 })
       .accessibilitySelected(this.selected)
       .enabled(this.canSelect)
       .hoverEffect(this.canSelect ? HoverEffect.Highlight : HoverEffect.None)
@@ -181,6 +126,7 @@ struct NodeListRow {
 
 @Component
 struct NodeGroupCard {
+  @Require @Prop columns: number;
   @Prop group: NodeGroup = { id: '', type: 'selector', selectable: false, selected: '', members: [] };
   @Prop groupIndex: number = 0;
   @Prop expanded: boolean = false;
@@ -234,6 +180,79 @@ struct NodeGroupCard {
     return rows;
   }
 
+  private canSelectMember(): boolean {
+    return this.group.selectable && this.nodeSelectionEnabled && !this.nodesBusy;
+  }
+
+  private cellLatency(cell: MemberCell): string {
+    return formatLatencyText(resolveMemberLatency(cell.member, this.nodeLatencyMap));
+  }
+
+  // Rows retain their cells across selection and probe updates. Read reactive
+  // group and latency properties here, rather than capturing their initial values.
+  @Builder
+  private buildNodeGridTile(cell: MemberCell) {
+    Column({ space: 6 }) {
+      Row({ space: 4 }) {
+        Text(cell.member.id)
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.rowLabel : ThemeFont.rowValue)
+          .fontWeight(FontWeight.Regular)
+          .fontColor(ThemeColors.textPrimary)
+          .maxLines(isMediumOrLarger(this.widthBp) ? 2 : 1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (this.group.selected === cell.member.id) {
+          SymbolGlyph($r('sys.symbol.checkmark'))
+            .fontSize(isMediumOrLarger(this.widthBp) ? 18 : 14)
+            .fontColor([ThemeColors.accentText])
+        }
+      }
+      .width('100%')
+
+      Row({ space: 6 }) {
+        Text(cell.member.type)
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : 11.5)
+          .fontColor(ThemeColors.textMuted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: this.cellLatency(cell).length > 0 ? '60%' : '100%' })
+          .flexShrink(1)
+
+        if (this.cellLatency(cell).length > 0) {
+          Divider().vertical(true).height(10).color(ThemeColors.divider)
+          Text(this.cellLatency(cell))
+            .fontSize(ThemeFont.caption)
+            .maxLines(1)
+            .flexShrink(0)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(latencyColor(resolveMemberLatency(cell.member, this.nodeLatencyMap)))
+            .fontFeature("'tnum' 1")
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .id(`node-${this.groupIndex}-${cell.idx}`)
+    .layoutWeight(1)
+    .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 76 : 58 })
+    .padding(isMediumOrLarger(this.widthBp) ? { left: 16, right: 16, top: 12, bottom: 12 } :
+      { left: 9, right: 9, top: 7, bottom: 8 })
+    .borderRadius(ThemeRadius.tile)
+    .backgroundColor(this.group.selected === cell.member.id ? ThemeColors.tileSelectedBg : (isMediumOrLarger(this.widthBp) ? ThemeColors.bgSub : Color.Transparent))
+    .border({ width: 1, color: this.group.selected === cell.member.id ? ThemeColors.tileSelectedRing : Color.Transparent })
+    .alignItems(HorizontalAlign.Start)
+    .justifyContent(FlexAlign.Center)
+    .enabled(this.canSelectMember())
+    .accessibilitySelected(this.group.selected === cell.member.id)
+    .hoverEffect(this.canSelectMember() ? HoverEffect.Highlight : HoverEffect.None)
+    .accessibilityText(`${cell.member.id} ${cell.member.type} ${this.cellLatency(cell)}${this.group.selected === cell.member.id ? tr('current_node_suffix') : ''}`)
+    .onClick((): void => {
+      if (this.canSelectMember()) {
+        this.onSelectNode(this.group.id, cell.member.id);
+      }
+    })
+  }
+
   build() {
     Column() {
       Column() {
@@ -261,8 +280,8 @@ struct NodeGroupCard {
             }
           }
           .layoutWeight(1)
-          .height(isMediumOrLarger(this.widthBp) ? 62 : 71)
-          .padding({ left: isMediumOrLarger(this.widthBp) ? 20 : 16, right: 6 })
+          .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 68 : 71 })
+          .padding({ left: isLargeBreakpoint(this.widthBp) ? 24 : 16, right: 6, top: 10, bottom: 10 })
           .onClick((): void => {
             this.onToggleGroup(this.group.id);
           })
@@ -276,23 +295,32 @@ struct NodeGroupCard {
 
             if (this.probeEnabled) {
               Row() {
-                if (this.probing) {
-                  LoadingProgress()
-                    .width(18)
-                    .height(18)
-                    .color(ThemeColors.accentText)
-                } else {
-                  SymbolGlyph($r('sys.symbol.bolt'))
-                    .fontSize(18)
-                    .fontColor([this.isConnected && !this.nodesBusy ?
-                      ThemeColors.textSecondary : ThemeColors.textMuted])
+                Row() {
+                  if (this.probing) {
+                    LoadingProgress()
+                      .width(16)
+                      .height(16)
+                      .color(ThemeColors.accentText)
+                  } else {
+                    SymbolGlyph($r('sys.symbol.bolt'))
+                      .fontSize(16)
+                      .fontColor([this.isConnected && !this.nodesBusy ?
+                        ThemeColors.textSecondary : ThemeColors.textMuted])
+                  }
                 }
+                .width(32)
+                .height(32)
+                .borderRadius(ThemeRadius.pill)
+                .backgroundColor(ThemeColors.bgSub)
+                .justifyContent(FlexAlign.Center)
               }
               .id(`probe-group-${this.groupIndex}`)
               .width(ThemeSpacing.touchMinHeight)
               .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
               .enabled(this.isConnected && !this.nodesBusy)
+              .opacity(this.isConnected && !this.nodesBusy ? 1 : 0.45)
+              .hoverEffect(this.isConnected && !this.nodesBusy ? HoverEffect.Highlight : HoverEffect.None)
               .accessibilityText(tr('test_group_latency', [String(this.group.id)]))
               .onClick((): void => {
                 this.onProbeGroup(this.group);
@@ -315,7 +343,7 @@ struct NodeGroupCard {
               this.onToggleGroup(this.group.id);
             })
           }
-          .padding({ right: 4 })
+          .padding({ right: isLargeBreakpoint(this.widthBp) ? 10 : 4 })
           .alignItems(VerticalAlign.Center)
         }
         .width('100%')
@@ -333,25 +361,12 @@ struct NodeGroupCard {
                 .padding({ top: 18, bottom: 18, left: 16, right: 16 })
                 .width('100%')
             } else if (this.nodeLayout === 'grid') {
-              Divider().strokeWidth('1px').color(ThemeColors.divider).width('96%')
-              Column({ space: 7 }) {
-                ForEach(this.chunkMembers(this.filteredSortedMembers(),
-                  nodeGridColumns(this.widthBp)), (row: MemberChunkRow): void => {
-                  Row({ space: 8 }) {
+              Column({ space: gridGap(this.widthBp) }) {
+                Divider().strokeWidth('1px').color(ThemeColors.divider)
+                ForEach(this.chunkMembers(this.filteredSortedMembers(), this.columns), (row: MemberChunkRow): void => {
+                  Flex({ alignItems: ItemAlign.Stretch, space: { main: LengthMetrics.vp(gridGap(this.widthBp)) } }) {
                     ForEach(row.cells, (cell: MemberCell): void => {
-                      NodeGridTile({
-                        wide: isMediumOrLarger(this.widthBp),
-                        memberId: cell.member.id,
-                        memberType: cell.member.type,
-                        selected: this.group.selected === cell.member.id,
-                        latencyText: formatLatencyText(resolveMemberLatency(cell.member, this.nodeLatencyMap)),
-                        latencyColor: latencyColor(resolveMemberLatency(cell.member, this.nodeLatencyMap)),
-                        tileId: `node-${this.groupIndex}-${cell.idx}`,
-                        canSelect: this.group.selectable && this.nodeSelectionEnabled && !this.nodesBusy,
-                        onSelect: (): void => {
-                          this.onSelectNode(this.group.id, cell.member.id);
-                        }
-                      })
+                      this.buildNodeGridTile(cell)
                     }, (cell: MemberCell): string => cell.member.id)
 
                     ForEach(row.padIndexes, (_: number): void => {
@@ -362,7 +377,9 @@ struct NodeGroupCard {
                 }, (row: MemberChunkRow): string => row.key)
               }
               .width('100%')
-              .padding({ left: 12, right: 12, top: 10, bottom: 13 })
+              .padding({
+                left: groupInset(this.widthBp), right: groupInset(this.widthBp), bottom: groupInset(this.widthBp)
+              })
             } else {
               Divider()
                 .strokeWidth('1px')
@@ -371,6 +388,7 @@ struct NodeGroupCard {
                 ForEach(this.filteredSortedMembers(),
                   (member: GroupMember, mIdx: number): void => {
                     NodeListRow({
+                      inset: isLargeBreakpoint(this.widthBp) ? 24 : ThemeSpacing.cardPadding,
                       memberId: member.id,
                       memberType: member.type,
                       selected: this.group.selected === member.id,
@@ -378,13 +396,13 @@ struct NodeGroupCard {
                       latencyColor: latencyColor(resolveMemberLatency(member, this.nodeLatencyMap)),
                       rowId: `node-${this.groupIndex}-${mIdx}`,
                       showDivider: mIdx > 0,
-                      canSelect: this.group.selectable && this.nodeSelectionEnabled && !this.nodesBusy,
+                      canSelect: this.canSelectMember(),
                       onSelect: (): void => {
                         this.onSelectNode(this.group.id, member.id);
                       }
                     })
                   },
-                  (member: GroupMember): string => JSON.stringify(member))
+                  (member: GroupMember, index: number): string => `${index}:${JSON.stringify(member)}`)
               }
               .width('100%')
             }
@@ -395,7 +413,7 @@ struct NodeGroupCard {
         }
       }
       .width('100%')
-      .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+      .id(`node-group-${this.groupIndex}`)
       .backgroundColor(ThemeColors.bgCard)
       .borderRadius(ThemeRadius.card)
     }
@@ -436,6 +454,8 @@ export class NodesPresentation {
 @Component
 export struct NodesTab {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Prop fontScale: number = 1;
+  @State private listWidth: number = 0;
   @Prop profilesCount: number = 0;
   @Prop isConnected: boolean = false;
   @Prop profileRef: string = '';
@@ -455,6 +475,11 @@ export struct NodesTab {
 
   private groups(): NodeGroup[] {
     return this.model.visible(this.isConnected, this.profileRef);
+  }
+
+  private gridColumns(): number {
+    const width = this.listWidth - 2 * (pageSidePadding(this.widthBp) + groupInset(this.widthBp));
+    return nodeGridColumns(width, nodeGridColumnLimit(this.widthBp), gridGap(this.widthBp), this.fontScale);
   }
 
   @Builder
@@ -508,51 +533,51 @@ export struct NodesTab {
   build() {
     Column() {
       Row() {
-        Row() {
-          Text(tr('nodes'))
-            .fontSize(ThemeFont.appTitle)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(ThemeColors.textPrimary)
-            .layoutWeight(1)
+        Text(tr('nodes'))
+          .fontSize(ThemeFont.appTitle)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(ThemeColors.textPrimary)
+          .layoutWeight(1)
 
-          if (isControlEnabled(this.core, 'groups') && this.profilesCount > 0 && this.groups().length > 0) {
-            Row({ space: 2 }) {
-              Row() {
-                ToolbarAction({ icon: $r('sys.symbol.magnifyingglass'), selected: this.searchOpen })
-              }
-              .id('nodes-search-toggle-btn')
-              .focusable(true)
-              .accessibilitySelected(this.searchOpen)
-              .width(ThemeSpacing.touchMinHeight)
-              .height(ThemeSpacing.touchMinHeight)
-              .justifyContent(FlexAlign.Center)
-              .accessibilityText(this.searchOpen ? tr('close_search') : tr('search_nodes'))
-              .onClick((): void => {
-                this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
-                  this.searchOpen = !this.searchOpen;
-                  if (!this.searchOpen) {
-                    this.setQuery('');
-                  }
-                });
+        if (isControlEnabled(this.core, 'groups') && this.profilesCount > 0 && this.groups().length > 0) {
+          Row({ space: 2 }) {
+            Row() {
+              ToolbarAction({ icon: $r('sys.symbol.magnifyingglass'), selected: this.searchOpen })
+            }
+            .id('nodes-search-toggle-btn')
+            .focusable(true)
+            .accessibilitySelected(this.searchOpen)
+            .width(ThemeSpacing.touchMinHeight)
+            .height(ThemeSpacing.touchMinHeight)
+            .justifyContent(FlexAlign.Center)
+            .accessibilityText(this.searchOpen ? tr('close_search') : tr('search_nodes'))
+            .onClick((): void => {
+              this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
+                this.searchOpen = !this.searchOpen;
+                if (!this.searchOpen) {
+                  this.setQuery('');
+                }
+              });
+            })
+
+            Row() {
+              ToolbarAction({
+                icon: $r('sys.symbol.slider_horizontal_2'),
+                selected: this.model.layout !== 'grid' || this.model.sort !== 'default'
               })
+            }
+            .id('nodes-sort-btn')
+            .focusable(true)
+            .accessibilitySelected(this.model.layout !== 'grid' || this.model.sort !== 'default')
+            .width(ThemeSpacing.touchMinHeight)
+            .height(ThemeSpacing.touchMinHeight)
+            .justifyContent(FlexAlign.Center)
+            .accessibilityText(tr('sort_view'))
+            .onClick((): void => {
+              this.showNodeSortSheet = true;
+            })
 
-              Row() {
-                ToolbarAction({
-                  icon: $r('sys.symbol.slider_horizontal_2'),
-                  selected: this.model.layout !== 'grid' || this.model.sort !== 'default'
-                })
-              }
-              .id('nodes-sort-btn')
-              .focusable(true)
-              .accessibilitySelected(this.model.layout !== 'grid' || this.model.sort !== 'default')
-              .width(ThemeSpacing.touchMinHeight)
-              .height(ThemeSpacing.touchMinHeight)
-              .justifyContent(FlexAlign.Center)
-              .accessibilityText(tr('sort_view'))
-              .onClick((): void => {
-                this.showNodeSortSheet = true;
-              })
-
+            if (this.groups().length > 1) {
               Row() {
                 ToolbarAction({
                   icon: $r('sys.symbol.chevron_up_2'),
@@ -570,7 +595,7 @@ export struct NodesTab {
                   this.collapsedMatches = this.anyGroupExpanded() ?
                     this.visibleIndexes().map((i: number): string => this.groups()[i].id) : [];
                 } else {
-                  const groups = this.groups();
+                  const groups = this.visibleIndexes().map((i: number): NodeGroup => this.groups()[i]);
                   this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
                     this.controller?.toggleAllGroupsExpanded(groups);
                   });
@@ -579,18 +604,10 @@ export struct NodesTab {
             }
           }
         }
-        .width('100%')
-        .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp), maxWidth: standardContentMaxWidth(this.widthBp) })
-        .padding({
-          left: 2,
-          right: 0,
-          top: headerTopPadding(this.widthBp),
-          bottom: headerBottomPadding(this.widthBp)
-        })
       }
       .width('100%')
-      .padding({ left: 16, right: 16 })
-      .justifyContent(FlexAlign.Center)
+      .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp) })
+      .padding(tabHeaderPadding(this.widthBp))
 
       if (!isControlEnabled(this.core, 'groups')) {
         Column({ space: 6 }) {
@@ -602,9 +619,8 @@ export struct NodesTab {
             .fontSize(ThemeFont.caption)
             .fontColor(ThemeColors.textSecondary)
         }
-        .width('100%')
         .padding(16)
-        .margin({ left: 16, right: 16, top: 4 })
+        .margin({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp), top: 4 })
         .backgroundColor(ThemeColors.alertAmberBg)
         .borderRadius(ThemeRadius.card)
         .alignItems(HorizontalAlign.Start)
@@ -647,7 +663,8 @@ export struct NodesTab {
           }
           .layoutWeight(1)
           .width('100%')
-          .padding({ left: 16, right: 16, bottom: tabBottomPadding(this.widthBp) })
+          .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp),
+            bottom: tabBottomPadding(this.widthBp) })
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
         } else if (this.isConnected && this.model.snapshot.runtimeGroupsState === 'error') {
@@ -702,7 +719,8 @@ export struct NodesTab {
           }
           .layoutWeight(1)
           .width('100%')
-          .padding({ left: 16, right: 16, bottom: tabBottomPadding(this.widthBp) })
+          .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp),
+            bottom: tabBottomPadding(this.widthBp) })
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
         } else {
@@ -741,85 +759,84 @@ export struct NodesTab {
           }
           .layoutWeight(1)
           .width('100%')
-          .padding({ left: 16, right: 16, bottom: tabBottomPadding(this.widthBp) })
+          .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp),
+            bottom: tabBottomPadding(this.widthBp) })
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
         }
       } else {
         if (this.searchOpen) {
           Row() {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.magnifyingglass'))
-                .fontSize(17)
-                .fontColor([ThemeColors.textMuted])
-
-              TextInput({ placeholder: tr('search_groups_nodes_or_protocols'), text: this.searchQuery })
-                .id('nodes-search-input')
-                .layoutWeight(1)
-                .height(ThemeSpacing.touchMinHeight)
-                .backgroundColor(Color.Transparent)
-                .fontColor(ThemeColors.textPrimary)
-                .placeholderColor(ThemeColors.textMuted)
-                .padding(0)
-                .onChange((value: string): void => {
-                  this.setQuery(value);
-                })
-
-              if (this.searchQuery.length > 0) {
-                Row() {
-                  SymbolGlyph($r('sys.symbol.xmark'))
-                    .fontSize(16)
-                    .fontColor([ThemeColors.textMuted])
-                }
-                .id('nodes-search-clear-btn')
-                .width(ThemeSpacing.touchMinHeight)
-                .height(ThemeSpacing.touchMinHeight)
-                .justifyContent(FlexAlign.Center)
-                .onClick((): void => {
-                  this.setQuery('');
-                })
-              }
-            }
-            .width('100%')
-            .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
-            .height(ThemeSpacing.touchMinHeight)
-            .padding({ left: 14, right: 6 })
-            .backgroundColor(ThemeColors.bgCard)
-            .borderRadius(ThemeRadius.pill)
+            ListSearchField({
+              idPrefix: 'nodes',
+              placeholder: tr('search_groups_nodes_or_protocols'),
+              query: this.searchQuery,
+              onChangeQuery: (value: string): void => { this.setQuery(value); },
+              onClear: (): void => { this.setQuery(''); }
+            })
           }
           .width('100%')
-          .padding({ left: 16, right: 16, bottom: 8 })
-          .justifyContent(FlexAlign.Center)
+          .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp), bottom: 8 })
           .transition(ThemeMotion.slideFade(-8))
         }
 
-        List({ space: ThemeSpacing.cardGap }) {
+        List({ space: pageCardGap(this.widthBp) }) {
           if (this.visibleIndexes().length === 0) {
             ListItem() {
               Column({ space: 10 }) {
+                Column() {
+                  SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                    .fontSize(22)
+                    .fontColor([ThemeColors.textMuted])
+                    .accessibilityLevel('no')
+                }
+                .width(48)
+                .height(48)
+                .borderRadius(ThemeRadius.pill)
+                .backgroundColor(ThemeColors.bgCard)
+                .justifyContent(FlexAlign.Center)
+                .alignItems(HorizontalAlign.Center)
+                .margin({ bottom: 4 })
+
                 Text(tr('no_matching_groups_or_nodes'))
-                  .fontSize(ThemeFont.button)
-                  .fontColor(ThemeColors.textMuted)
+                  .fontSize(16.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(ThemeColors.textPrimary)
+                  .textAlign(TextAlign.Center)
                 if (this.searchQuery.length > 0) {
                   Button(tr('clear_node_search'))
+                    .height(38)
+                    .padding({ left: 20, right: 20 })
+                    .borderRadius(ThemeRadius.pill)
+                    .fontSize(ThemeFont.body)
+                    .fontWeight(FontWeight.Medium)
                     .fontColor(ThemeColors.accentText)
                     .backgroundColor(ThemeColors.bgCard)
+                    .margin({ top: 4 })
                     .onClick((): void => { this.setQuery(''); })
                 } else {
                   Button(tr('adjust_filters'))
+                    .height(38)
+                    .padding({ left: 20, right: 20 })
+                    .borderRadius(ThemeRadius.pill)
+                    .fontSize(ThemeFont.body)
+                    .fontWeight(FontWeight.Medium)
                     .fontColor(ThemeColors.accentText)
                     .backgroundColor(ThemeColors.bgCard)
+                    .margin({ top: 4 })
                     .onClick((): void => { this.showNodeSortSheet = true; })
                 }
               }
               .width('100%')
-              .padding(32)
+              .padding({ top: 32, bottom: 32, left: 22, right: 22 })
+              .alignItems(HorizontalAlign.Center)
             }
           }
           ForEach(this.visibleIndexes(), (gIdx: number): void => {
             ListItem() {
               // Read the state array so a reused card receives the latest selection.
               NodeGroupCard({
+                columns: this.gridColumns(),
                 group: this.groups()[gIdx],
                 groupIndex: gIdx,
                 expanded: this.isGroupExpanded(this.groups()[gIdx].id),
@@ -829,7 +846,8 @@ export struct NodesTab {
                 searchQuery: this.searchQuery,
                 probing: this.model.snapshot.probingGroupId === this.groups()[gIdx].id,
                 isConnected: this.isConnected,
-                nodesBusy: this.model.snapshot.nodesBusy || (this.model.snapshot.probingGroupId.length > 0 &&
+                // The controller serializes node commands. Keep sibling tiles stable during selection.
+                nodesBusy: (this.model.snapshot.probingGroupId.length > 0 &&
                   this.model.snapshot.probingGroupId !== this.groups()[gIdx].id),
                 probeEnabled: isControlEnabled(this.core, 'probe'),
                 nodeSelectionEnabled: isControlEnabled(this.core, 'nodeSelection'),
@@ -849,7 +867,11 @@ export struct NodesTab {
         }
         .layoutWeight(1)
         .width('100%')
-        .padding({ left: 16, right: 16 })
+        .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp) })
+        .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
+          const width = Number(size.width);
+          if (width > 0 && width !== this.listWidth) this.listWidth = width;
+        })
         .contentStartOffset(4)
         .contentEndOffset(tabBottomPadding(this.widthBp))
         .scrollBar(BarState.Off)

@@ -117,9 +117,26 @@ export function isMediumOrLarger(widthBp: WidthBreakpoint): boolean {
   return widthBp >= WidthBreakpoint.WIDTH_MD;
 }
 
+// Full-width page content. Reading surfaces and sheets keep their own width limits.
+export function pageSidePadding(widthBp: WidthBreakpoint): number {
+  if (isLargeBreakpoint(widthBp)) return 32;
+  return isMediumOrLarger(widthBp) ? 24 : ThemeSpacing.pageHorizontal;
+}
+
+export function pageCardGap(widthBp: WidthBreakpoint): number {
+  return isLargeBreakpoint(widthBp) ? 20 : ThemeSpacing.cardGap;
+}
+
 // Continuous lists share the page background on phones and sit in rounded panels on wider screens.
 export function panelBackground(widthBp: WidthBreakpoint): Resource {
   return isMediumOrLarger(widthBp) ? ThemeColors.bgCard : ThemeColors.bgCanvas;
+}
+
+// Both app lists reserve the remove target even when displaying a read-only profile.
+export function appGridThreeColumnWidth(widthBp: WidthBreakpoint, fontScale: number): number {
+  const controls = ThemeSpacing.cardPadding + 6 + ThemeSpacing.touchMinHeight + 10;
+  const minCard = controls + Math.ceil(244 * Math.max(1, fontScale));
+  return 3 * minCard + 2 * pageCardGap(widthBp);
 }
 
 export function panelRadius(widthBp: WidthBreakpoint): number {
@@ -135,7 +152,7 @@ export function tabBottomPadding(widthBp: WidthBreakpoint): number {
   return isMediumOrLarger(widthBp) ? 100 : 84;
 }
 
-export function nodeGridColumns(widthBp: WidthBreakpoint): number {
+export function nodeGridColumnLimit(widthBp: WidthBreakpoint): number {
   if (widthBp >= WidthBreakpoint.WIDTH_LG) {
     return 4;
   }
@@ -159,6 +176,15 @@ export function headerBottomPadding(widthBp: WidthBreakpoint): number {
 
 export function tabHeaderMinHeight(widthBp: WidthBreakpoint): number {
   return ThemeSpacing.touchMinHeight + headerTopPadding(widthBp) + headerBottomPadding(widthBp);
+}
+
+export function tabHeaderPadding(widthBp: WidthBreakpoint): Padding {
+  return {
+    left: pageSidePadding(widthBp) + 2,
+    right: pageSidePadding(widthBp),
+    top: headerTopPadding(widthBp),
+    bottom: headerBottomPadding(widthBp)
+  };
 }
 
 export function latencyColor(lat: StructuredLatency | undefined): Resource {

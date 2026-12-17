@@ -101,6 +101,8 @@
     {"name": "no_testable_nodes", "value": "该策略组暂无可测节点"},
     {"name": "probe_result", "value": "测速完成：{0}/{1} 可达"},
     {"name": "profile_reloaded", "value": "已热重载配置（未断开 VPN）"},
+    {"name": "policy_update_pending", "value": "正在更新设置，请稍后再试"},
+    {"name": "node_operation_pending", "value": "正在处理节点操作，请稍后再试"},
     {"name": "policy_wait", "value": "请等待当前连接状态稳定后再切换策略"},
     {"name": "policy_stopping", "value": "已发送停止请求，正在等待服务确认停止"},
     {"name": "policy_unconfirmed", "value": "新策略启动未确认，保留原选择；请先核对服务状态"},

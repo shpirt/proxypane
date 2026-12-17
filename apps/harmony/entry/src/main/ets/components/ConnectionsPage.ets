@@ -13,7 +13,8 @@ import {
 } from '@proxypane/contract';
 import {
   isMediumOrLarger,
-  standardContentMaxWidth,
+  pageCardGap,
+  pageSidePadding,
   ThemeColors,
   ThemeFont,
   ThemeMotion,
@@ -46,68 +47,99 @@ struct ConnectionRowCard {
   };
   @Prop nowMs: number = 0;
   @Prop rowIndex: number = 0;
+  @Prop compact: boolean = false;
   onTap: (id: string) => void = (): void => {};
 
   private presentation(): ConnectionRowPresentation {
     return presentConnectionRow(this.record, this.nowMs);
   }
 
+  @Builder
+  private speedOrTime() {
+    Text(this.presentation().rightTopText)
+      .fontSize(this.presentation().rightTopMuted || this.compact ? 12.5 : 13.5)
+      .fontWeight(this.presentation().rightTopMuted ? FontWeight.Regular : FontWeight.Medium)
+      .fontColor(this.presentation().rightTopMuted ? ThemeColors.textMuted : ThemeColors.textPrimary)
+      .fontFeature("'tnum' 1")
+      .minFontSize(12)
+      .maxFontSize(this.presentation().rightTopMuted || this.compact ? 12.5 : 13.5)
+      .maxLines(1)
+      .constraintSize({ maxWidth: this.compact ? '74%' : '55%' })
+      .textAlign(TextAlign.End)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+  }
+
   build() {
-    Column({ space: 8 }) {
-      Row({ space: 10 }) {
-        Circle({ width: 7, height: 7 })
-          .fill(isConnectionActive(this.record) ? ThemeColors.statusOk : ThemeColors.textMuted)
-        Text(this.presentation().title)
-          .fontSize(15.5)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(ThemeColors.textPrimary)
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Column({ space: this.compact ? 6 : 8 }) {
+        Row({ space: 8 }) {
+          Circle({ width: 7, height: 7 })
+            .fill(isConnectionActive(this.record) ? ThemeColors.statusOk : ThemeColors.textMuted)
+          Text(this.presentation().title)
+            .fontSize(ThemeFont.rowLabel)
+            .minFontSize(13)
+            .maxFontSize(ThemeFont.rowLabel)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(ThemeColors.textPrimary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .ellipsisMode(EllipsisMode.CENTER)
+            .layoutWeight(1)
+          if (!this.compact) {
+            this.speedOrTime()
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        if (this.compact) {
+          Row({ space: 8 }) {
+            Text(this.presentation().metaTail)
+              .fontSize(12.5)
+              .fontColor(ThemeColors.textMuted)
+              .layoutWeight(1)
+            this.speedOrTime()
+          }
+          .width('100%')
+        }
+
+        Row({ space: 8 }) {
+          Text() {
+            Span(`${this.presentation().protocolLabel} · `)
+            Span(this.presentation().outboundLabel)
+              .fontColor(this.presentation().isRejected ? ThemeColors.statusError : ThemeColors.textMuted)
+            if (!this.compact) {
+              Span(` · ${this.presentation().metaTail}`)
+            }
+          }
+          .fontSize(12.5)
+          .fontColor(ThemeColors.textMuted)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
 
-        Text(this.presentation().rightTopText)
-          .fontSize(this.presentation().rightTopMuted ? 12.5 : 13.5)
-          .fontWeight(this.presentation().rightTopMuted ? FontWeight.Regular : FontWeight.Medium)
-          .fontColor(this.presentation().rightTopMuted ? ThemeColors.textMuted : ThemeColors.textPrimary)
-          .fontFeature("'tnum' 1")
-          .maxLines(2)
-          .constraintSize({ maxWidth: '60%' })
-          .textAlign(TextAlign.End)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      Row({ space: 10 }) {
-        Text() {
-          Span(`${this.presentation().protocolLabel} · `)
-          Span(this.presentation().outboundLabel)
-            .fontColor(this.presentation().isRejected ? ThemeColors.statusError : ThemeColors.textMuted)
-          Span(` · ${this.presentation().metaTail}`)
+          Text(this.presentation().totalsText)
+            .fontSize(12.5)
+            .fontColor(ThemeColors.textMuted)
+            .fontFeature("'tnum' 1")
+            .minFontSize(12)
+            .maxFontSize(12.5)
+            .maxLines(1)
+            .constraintSize({ maxWidth: '60%' })
+            .textAlign(TextAlign.End)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
-        .fontSize(12.5)
-        .fontColor(ThemeColors.textMuted)
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .layoutWeight(1)
-
-        Text(this.presentation().totalsText)
-          .fontSize(12.5)
-          .fontColor(ThemeColors.textMuted)
-          .fontFeature("'tnum' 1")
-          .maxLines(2)
-          .constraintSize({ maxWidth: '60%' })
-          .textAlign(TextAlign.End)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
       }
       .width('100%')
-      .alignItems(VerticalAlign.Center)
+      .constraintSize({ minHeight: 78 })
+      .justifyContent(FlexAlign.Center)
+      .padding({ left: 16, right: 16, top: 14, bottom: 14 })
     }
     .id(`conn-row-${this.rowIndex}`)
     .width('100%')
-    .constraintSize({ minHeight: 78 })
-    .justifyContent(FlexAlign.Center)
-    .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+    .padding(0)
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
     .hoverEffect(HoverEffect.Highlight)
@@ -130,6 +162,8 @@ struct ConnectionsEmptyCard {
   @Prop desc: string = '';
   @Prop btnLabel: string = '';
   @Prop primaryBtn: boolean = false;
+  @Prop framed: boolean = true;
+  @Prop alignTop: boolean = false;
   onAction: () => void = (): void => {};
 
   build() {
@@ -149,8 +183,8 @@ struct ConnectionsEmptyCard {
         .margin({ bottom: 4 })
 
         Text(this.title)
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
+          .fontSize(this.framed ? 17 : 16.5)
+          .fontWeight(this.framed ? FontWeight.Bold : FontWeight.Medium)
           .fontColor(ThemeColors.textPrimary)
 
         Text(this.desc)
@@ -168,7 +202,8 @@ struct ConnectionsEmptyCard {
             .fontSize(ThemeFont.body)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.primaryBtn ? ThemeColors.onAccent : ThemeColors.accentText)
-            .backgroundColor(this.primaryBtn ? ThemeColors.accentFill : ThemeColors.bgSub)
+            .backgroundColor(this.primaryBtn ? ThemeColors.accentFill :
+              (this.framed ? ThemeColors.bgSub : ThemeColors.bgCard))
             .margin({ top: 4 })
             .onClick((): void => {
               this.onAction();
@@ -178,15 +213,16 @@ struct ConnectionsEmptyCard {
       .id(this.idStr)
       .width('100%')
       .constraintSize({ maxWidth: 480 })
-      .padding({ top: 36, bottom: 32, left: 22, right: 22 })
-      .backgroundColor(ThemeColors.bgCard)
-      .borderRadius(ThemeRadius.card)
+      .padding(this.framed ? { top: 36, bottom: 32, left: 22, right: 22 } :
+        { top: this.alignTop ? 28 : 20, bottom: 24, left: 22, right: 22 })
+      .backgroundColor(this.framed ? ThemeColors.bgCard : Color.Transparent)
+      .borderRadius(this.framed ? ThemeRadius.card : 0)
       .alignItems(HorizontalAlign.Center)
     }
     .layoutWeight(1)
     .width('100%')
     .padding({ left: 16, right: 16, bottom: 24 })
-    .justifyContent(FlexAlign.Center)
+    .justifyContent(this.alignTop ? FlexAlign.Start : FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
   }
 }
@@ -202,7 +238,6 @@ export struct ConnectionsPage {
   @Prop refreshFailed: boolean = false;
   @Prop hasSnapshot: boolean = false;
   @Prop busy: boolean = false;
-  @BuilderParam actions: () => void;
   @Prop tab: ConnectionStateFilter = 'active';
   @Prop sortMode: ConnectionSortMode = 'date';
   @Prop searchOpen: boolean = false;
@@ -282,23 +317,13 @@ export struct ConnectionsPage {
         })
       } else {
         Column({ space: 10 }) {
-          Row({ space: 12 }) {
-            Row() {
-              SegmentedControl({
-                selected: CONNECTION_FILTERS.indexOf(this.tab),
-                options: this.filterOptions(),
-                onSelect: (index: number): void => { this.onChangeTab(CONNECTION_FILTERS[index]); }
-              })
-              .width('100%')
-              .constraintSize({ maxWidth: isMediumOrLarger(this.widthBp) ? 340 : '100%' })
-            }
-            .layoutWeight(1)
-            if (isMediumOrLarger(this.widthBp)) {
-              this.actions()
-            }
-          }
+          SegmentedControl({
+            selected: CONNECTION_FILTERS.indexOf(this.tab),
+            options: this.filterOptions(),
+            onSelect: (index: number): void => { this.onChangeTab(CONNECTION_FILTERS[index]); }
+          })
           .width('100%')
-          .justifyContent(FlexAlign.Start)
+          .constraintSize({ maxWidth: isMediumOrLarger(this.widthBp) ? 340 : '100%' })
 
           if (this.searchOpen) {
             ListSearchField({
@@ -313,7 +338,7 @@ export struct ConnectionsPage {
           }
         }
         .width('100%')
-        .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+        .alignItems(HorizontalAlign.Start)
         .padding({ bottom: 12 })
 
         Stack({ alignContent: Alignment.Bottom }) {
@@ -361,48 +386,49 @@ export struct ConnectionsPage {
             } else if (this.filtered().length === 0) {
               ConnectionsEmptyCard({
                 idStr: 'conn-empty-filtered',
-                symbol: $r('sys.symbol.magnifyingglass'),
+                symbol: this.searchQuery.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.link'),
                 iconColor: ThemeColors.textMuted,
-                iconBg: ThemeColors.bgSub,
+                iconBg: ThemeColors.bgCard,
                 title: this.searchQuery.trim().length > 0 ? tr('no_matching_connections') : tr('no_entries_in_this_category'),
                 desc: this.searchQuery.trim().length > 0 ?
                   tr('connection_search_hint') : tr('new_requests_appear_here_automatically'),
                 btnLabel: this.searchQuery.trim().length > 0 ? tr('clear_search') : '',
                 primaryBtn: false,
+                framed: false,
+                alignTop: this.searchQuery.trim().length > 0,
                 onAction: (): void => {
                   this.onClearSearch();
                 }
               })
             } else {
-              Column() {
-                List({ space: 10 }) {
-                  Repeat<ConnectionRecord>(this.filtered()).each((row: RepeatItem<ConnectionRecord>) => {
-                    ListItem() {
-                      ConnectionRowCard({
-                        record: row.item,
-                        nowMs: this.nowMs,
-                        rowIndex: row.index,
-                        onTap: (id: string): void => {
-                          this.onOpenDetail(id);
-                        }
-                      })
-                    }
-                    .swipeAction(
-                      isConnectionActive(row.item) && !this.busy ?
-                        { end: this.buildSwipeDisconnect(row.item.id) } : undefined
-                    )
-                  }).key((item: ConnectionRecord): string => item.id)
-                }
-                .width('100%')
-                .layoutWeight(1)
-                .lanes(isMediumOrLarger(this.widthBp) ? 2 : 1, 14)
-                .contentStartOffset(2)
-                .contentEndOffset(this.refreshFailed && this.hasSnapshot ? 84 : 24)
-                .scrollBar(BarState.Off)
+              List({ space: 10 }) {
+                Repeat<ConnectionRecord>(this.filtered()).each((row: RepeatItem<ConnectionRecord>) => {
+                  ListItem() {
+                    ConnectionRowCard({
+                      record: row.item,
+                      nowMs: this.nowMs,
+                      rowIndex: row.index,
+                      compact: this.widthBp === WidthBreakpoint.WIDTH_MD,
+                      onTap: (id: string): void => {
+                        this.onOpenDetail(id);
+                      }
+                    })
+                  }
+                  // Keep the sliding card inside its lane, clear of the neighbouring connection.
+                  .borderRadius(ThemeRadius.card)
+                  .clip(true)
+                  .swipeAction(
+                    isConnectionActive(row.item) && !this.busy ?
+                      { end: this.buildSwipeDisconnect(row.item.id) } : undefined
+                  )
+                }).key((item: ConnectionRecord): string => item.id)
               }
-              .layoutWeight(1)
               .width('100%')
-              .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
+              .layoutWeight(1)
+              .lanes(isMediumOrLarger(this.widthBp) ? 2 : 1, pageCardGap(this.widthBp))
+              .contentStartOffset(2)
+              .contentEndOffset(this.refreshFailed && this.hasSnapshot ? 84 : 24)
+              .scrollBar(BarState.Off)
             }
           }
           .width('100%')
@@ -440,8 +466,8 @@ export struct ConnectionsPage {
     }
     .width('100%')
     .height('100%')
-    .padding({ left: this.isConnected && this.connectionsEnabled ? 16 : 0,
-      right: this.isConnected && this.connectionsEnabled ? 16 : 0 })
+    .padding({ left: this.isConnected && this.connectionsEnabled ? pageSidePadding(this.widthBp) : 0,
+      right: this.isConnected && this.connectionsEnabled ? pageSidePadding(this.widthBp) : 0 })
     .backgroundColor(ThemeColors.bgCanvas)
     .alignItems(HorizontalAlign.Center)
   }

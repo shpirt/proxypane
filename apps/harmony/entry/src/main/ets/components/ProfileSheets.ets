@@ -3,6 +3,7 @@ import { ProfileCatalog } from '../control/ProfileCatalog';
 import { ProfileMeta, UiProfileController } from '@proxypane/profile-store';
 import { ProfileSheet, ProfileSheetKind } from '../control/ProfileSheet';
 import { ThemeColors } from '../theme/ThemeTokens';
+import { SheetHeader } from './SheetHeader';
 import { AddProfileSheet } from './AddProfileSheet';
 import { EditProfileSheet } from './EditProfileSheet';
 import { ProfileInfoSheet } from './ProfileInfoSheet';
@@ -76,14 +77,59 @@ export struct ProfileSheets {
     }
   }
 
+  private submitLabel(): string {
+    if (this.forms.sheet.kind === 'add') return this.catalog.busy ? tr('adding') : tr('add_subscription');
+    return this.catalog.busy ? tr('saving') : tr('save');
+  }
+
+  private canSubmit(): boolean {
+    if (this.forms.sheet.kind === 'add') {
+      return this.url.trim().length > 0;
+    }
+    if (this.forms.sheet.kind === 'edit') {
+      const target = this.target();
+      const name = (this.editName ?? target?.name ?? '').trim();
+      if (!target || name.length === 0) return false;
+      if (target.source === 'subscription' && target.status === 'url_unreadable') {
+        return (this.editUrl ?? '').trim().length > 0;
+      }
+      return true;
+    }
+    return true;
+  }
+
+  // More opens Edit or Info in the same sheet. Keep one reactive title builder across transitions.
+  @Builder
+  private sheetHeader() {
+    // The native sheet title needs a layout node at its root.
+    Row() {
+      SheetHeader({
+        title: this.title(),
+        cancelId: 'profile-form-cancel-btn',
+        submitId: this.forms.sheet.kind === 'add' ? 'sheet-add-sub-btn' :
+          (this.forms.sheet.kind === 'edit' ? 'edit-prof-save-btn' : ''),
+        submitLabel: this.submitLabel(),
+        submitEnabled: this.canSubmit(),
+        busy: this.catalog.busy,
+        onCancel: (): void => { this.forms.sheet = this.forms.sheet.close(); },
+        onSubmit: (): void => {
+          if (this.forms.sheet.kind === 'add') this.submitAdd();
+          else this.submitEdit();
+        }
+      })
+    }
+    .width('100%')
+  }
+
   private options(): SheetOptions {
     return {
-      title: { title: this.title() },
+      title: (): void => { this.sheetHeader(); },
       height: SheetSize.FIT_CONTENT,
       preferType: this.preferType,
       detents: [SheetSize.FIT_CONTENT],
       dragBar: true,
-      showClose: true,
+      showClose: false,
+      keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
       backgroundColor: this.forms.sheet.kind === 'switch' ? ThemeColors.bgCard : ThemeColors.bgCanvas,
       onWillDismiss: (action: DismissSheetAction): void => {
         // A catalog update can re-evaluate bindSheet before the exit animation ends.
@@ -132,7 +178,6 @@ export struct ProfileSheets {
         this.url = value;
         this.controller?.updateAddDraft();
       },
-      onSubmitSubscription: (): void => { this.submitAdd(); },
       onError: (message: string): void => {
         if (this.forms.sheet.visible('add')) this.controller?.updateAddDraft(message);
       }
@@ -158,7 +203,6 @@ export struct ProfileSheets {
         this.editUrl = value;
         this.controller?.updateEditDraft();
       },
-      onSave: (): void => { this.submitEdit(); },
       onError: (message: string): void => {
         if (this.forms.sheet.visible('edit')) this.controller?.updateEditDraft(message);
       }
@@ -207,21 +251,30 @@ export struct ProfileSheets {
 
   @Builder
   private sheetContent() {
-    Column() {
-      if (this.forms.sheet.kind === 'more') {
-        this.moreContent()
-      } else if (this.forms.sheet.kind === 'edit') {
-        this.editContent()
-      } else if (this.forms.sheet.kind === 'info') {
-        ProfileInfoSheet({ profile: this.target(),
-          subscriptionUrl: this.controller?.subscriptionUrl(this.target()?.id ?? '') ?? '' })
-      } else if (this.forms.sheet.kind === 'add') {
-        this.addContent()
-      } else if (this.forms.sheet.kind === 'switch') {
-        this.switchContent()
+    Scroll() {
+      Column() {
+        if (this.forms.sheet.kind === 'more') {
+          this.moreContent()
+        } else if (this.forms.sheet.kind === 'edit') {
+          this.editContent()
+        } else if (this.forms.sheet.kind === 'info') {
+          ProfileInfoSheet({ profile: this.target(),
+            subscriptionUrl: this.controller?.subscriptionUrl(this.target()?.id ?? '') ?? '' })
+        } else if (this.forms.sheet.kind === 'add') {
+          this.addContent()
+        } else if (this.forms.sheet.kind === 'switch') {
+          this.switchContent()
+        }
       }
+      .width('100%')
     }
     .width('100%')
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+    .nestedScroll({
+      scrollForward: NestedScrollMode.PARENT_FIRST,
+      scrollBackward: NestedScrollMode.SELF_FIRST
+    })
   }
 
   build() {

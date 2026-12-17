@@ -78,6 +78,13 @@ async function main() {
     const twice = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', include_package: ['com.example.a', 'com.example.a'] }] })));
     assert.deepEqual(twice.plan.apps.bundles, ['com.example.a']);
     assert.deepEqual(deriveSingBox(body(profile())).plan.apps, { mode: 'all', bundles: [] });
+    // UI preview uses the same validated, normalized scope as the unmodified tunnel plan.
+    const scope = rules => analyzeSingBoxRouting(body(profile({ inbounds: [{ type: 'tun', ...rules }] }))).profileApps;
+    assert.deepEqual(scope({ exclude_package: ['com.example.b', 'com.example.a'] }), except.plan.apps);
+    assert.deepEqual(scope({ include_package: ['com.example.a', 'com.example.a'] }), only.plan.apps);
+    assert.deepEqual(scope({}), { mode: 'all', bundles: [] });
+    assert.equal(scope({ include_package: 'bad' }), undefined);
+    assert.equal(scope({ include_package: 'com.example.a', exclude_package: 'com.example.b' }), undefined);
   }
   // type="local" is served via harmonyLocalTransport (pp-box-4) over protected sockets using physical DNS servers.
   {

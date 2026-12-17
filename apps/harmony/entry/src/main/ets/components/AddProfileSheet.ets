@@ -11,7 +11,6 @@ export struct AddProfileSheet {
   private readonly paste: SubscriptionPaste = new SubscriptionPaste();
   onNameChange: (value: string) => void = (): void => {};
   onUrlChange: (value: string) => void = (): void => {};
-  onSubmitSubscription: () => void = (): void => {};
   onError: (message: string) => void = (): void => {};
 
   aboutToDisappear(): void {
@@ -19,7 +18,7 @@ export struct AddProfileSheet {
   }
 
   build() {
-    Column({ space: 14 }) {
+    Column() {
       Column() {
         Column({ space: 8 }) {
           Text(tr('subscription_url_sing_box_json'))
@@ -100,20 +99,6 @@ export struct AddProfileSheet {
       .width('100%')
       .backgroundColor(ThemeColors.bgCard)
       .borderRadius(ThemeRadius.card)
-
-      Button(this.profileBusy ? tr('adding') : tr('add_subscription'))
-        .id('sheet-add-sub-btn')
-        .width('100%')
-        .height(ThemeSpacing.touchMinHeight)
-        .borderRadius(ThemeRadius.pill)
-        .fontSize(ThemeFont.button)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(ThemeColors.onAccent)
-        .backgroundColor(ThemeColors.accentFill)
-        .enabled(!this.profileBusy)
-        .onClick((): void => {
-          this.onSubmitSubscription();
-        })
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 4, bottom: 20 })

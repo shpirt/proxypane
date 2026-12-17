@@ -34,10 +34,11 @@ export interface SingBoxDerivation {
 /** Offline capability analysis for routing modes and DNS policy on one sing-box profile. */
 export function analyzeSingBoxRouting(body: string): ProfileRoutingCapabilities {
   try {
-    deriveSingBox(body);
+    const profileApps = deriveSingBox(body).plan.apps;
     const root = JSON.parse(body) as JsonObject;
     const plan = planSingBoxRouting(root);
     return {
+      profileApps: profileApps,
       ruleSupported: true,
       globalSupported: plan.globalSupported,
       globalReason: plan.globalReason,

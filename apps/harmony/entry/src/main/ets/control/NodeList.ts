@@ -2,6 +2,14 @@ import { compareLatencyAsc, GroupMember, NodeGroup, NodeSortMode, StructuredLate
 
 type LatencyMap = Record<string, StructuredLatency>;
 
+export function nodeGridColumns(width: number, limit: number, gap: number, fontScale: number): number {
+  // Before the first measurement, use the window's normal column count.
+  if (width <= 0) return limit;
+  const minWidth = (limit === 2 ? 128 : 184) * Math.max(1, fontScale);
+  const capacity = Math.floor((width + gap) / (minWidth + gap));
+  return Math.max(1, Math.min(limit, capacity));
+}
+
 interface RankedMember {
   member: GroupMember;
   latency: StructuredLatency;

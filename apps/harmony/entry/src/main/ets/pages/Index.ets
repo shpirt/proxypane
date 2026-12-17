@@ -103,7 +103,7 @@ struct Index {
     if (!this.runtime.sessionCtrl) return;
     this.session.update(s, this.runtime.sessionCtrl);
     this.traffic.update(s);
-    this.session.canStart = this.runtime.sessionCtrl.canStartUi(this.catalog.hasSelectedProfile, this.runtime.coreDescriptor.linked);
+    this.session.canStart = this.runtime.sessionCtrl.showStartEnabled(this.catalog.hasSelectedProfile, this.runtime.coreDescriptor.linked);
     if (!this.runtime.appProxyEditor?.isEditing() && (s.appProxyMode !== this.appProxy.mode ||
       s.appProxyBundles.length !== this.appProxy.bundles.length ||
       s.appProxyBundles.some((pkg: string, i: number): boolean => pkg !== this.appProxy.bundles[i]))) {
@@ -116,10 +116,11 @@ struct Index {
 
   private syncProfileState(s: UiProfileState): void {
     this.catalog.update(s);
-    this.session.canStart = this.runtime.sessionCtrl?.canStartUi(s.hasSelectedProfile, this.runtime.coreDescriptor.linked) ?? false;
+    this.session.canStart = this.runtime.sessionCtrl?.showStartEnabled(s.hasSelectedProfile, this.runtime.coreDescriptor.linked) ?? false;
   }
 
   @State private language: string = '';
+  @State private fontScale: number = 1;
   @State private preference: LanguagePreference = languagePreference(AppStorage.get<string>('appLanguage') ?? 'system');
 
   private readonly activeDrafts: Set<SettingsDraft> = new Set<SettingsDraft>();
@@ -148,6 +149,7 @@ struct Index {
   private refreshLanguage(): void {
     this.languagePending = false;
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.fontScale = context.config.fontSizeScale ?? 1;
     const next = applyLanguage(context, this.preference);
     if (next !== this.language) {
       this.language = next;
@@ -157,6 +159,7 @@ struct Index {
 
   aboutToAppear(): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.fontScale = context.config.fontSizeScale ?? 1;
     this.language = applyLanguage(context, this.preference);
     context.eventHub.on('pp:configuration', this.updateLanguage);
     context.eventHub.on('pp:foreground', this.updateLanguage);
@@ -248,7 +251,11 @@ struct Index {
 
   private openSubPage(name: string): void {
     if (name === 'app_proxy') {
-      if (this.session.busy() || !this.runtime.appProxyEditor?.begin()) return;
+      if (this.session.busy()) {
+        this.showToast(tr('policy_update_pending'));
+        return;
+      }
+      if (!this.runtime.appProxyEditor?.begin()) return;
     }
     this.navPathStack.pushPath({ name: name });
   }
@@ -336,43 +343,49 @@ struct Index {
     } else if (name === 'about') {
       NavDestination() {
         AboutPage({
+          onBack: (): void => { this.navPathStack.pop(); },
           widthBp: this.currentWidthBp(),
           versionName: this.runtime.self?.versionName ?? '',
           coreLabel: this.runtime.coreDescriptor.linked ?
             `${this.runtime.coreDescriptor.coreId} ${this.runtime.coreDescriptor.coreVersion}` : ''
         })
       }
-      .title(tr('about'))
+      .hideTitleBar(true)
       .backgroundColor(ThemeColors.bgCanvas)
     } else if (name === 'app_proxy') {
       NavDestination() {
         AppProxyPage({
+          onBack: (): void => { this.navPathStack.pop(); },
           onEditingChange: this.onEditingChange,
           widthBp: this.currentWidthBp(),
           bottomInset: this.scrollInset(),
+          fontScale: this.fontScale,
           mode: this.appProxy.mode,
           bundles: this.appProxy.bundles,
+          profileApps: this.session.activeRouting?.profileApps,
           isConnected: this.session.online(),
           busy: this.session.busy(),
           editor: this.runtime.appProxyEditor,
           onOpenCatalog: (): void => { this.openSubPage('app_catalog'); }
         })
       }
-      .title(tr('app_routing'))
+      .hideTitleBar(true)
       .backgroundColor(ThemeColors.bgCanvas)
       .onHidden((): void => { this.exitAppProxyPage(); })
       .onDisAppear((): void => { this.exitAppProxyPage(); })
     } else if (name === 'app_catalog') {
       NavDestination() {
         AppCatalogPickerPage({
+          onBack: (): void => { this.navPathStack.pop(); },
           widthBp: this.currentWidthBp(),
           bottomInset: this.scrollInset(),
+          fontScale: this.fontScale,
           selectedBundles: this.appProxy.bundles,
           onToggleBundle: (pkg: string): void => { this.runtime.appProxyEditor?.toggle([pkg]); },
           onToggleFilteredAll: (filtered: string[]): void => { this.runtime.appProxyEditor?.toggle(filtered); }
         })
       }
-      .title(tr('choose_apps_title'))
+      .hideTitleBar(true)
       .backgroundColor(ThemeColors.bgCanvas)
     } else if (name === 'connections') {
       NavDestination() {
@@ -422,7 +435,9 @@ struct Index {
         HdsTabs({ controller: this.tabsController, index: this.currentTab }) {
           TabContent() {
             HomeTab({
+              notify: (message: string): void => { this.showToast(message); },
               widthBp: this.currentWidthBp(),
+              fontScale: this.fontScale,
               session: this.session,
               traffic: this.traffic,
               catalog: this.catalog,
@@ -454,6 +469,7 @@ struct Index {
           TabContent() {
             NodesTab({
               widthBp: this.currentWidthBp(),
+              fontScale: this.fontScale,
               profilesCount: this.catalog.profiles.length,
               model: this.nodes,
               isConnected: this.session.online(),
