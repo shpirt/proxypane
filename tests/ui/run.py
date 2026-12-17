@@ -187,8 +187,8 @@ def run_locked(args):
         raise ValueError('Unclipped control needs a dual-column window')
     if fixture == 'pages' and not width:
         raise ValueError('Select the expected window breakpoint with --width')
-    if width and fixture not in ('pages', 'unclipped', 'medium'):
-        raise ValueError('Width checks need the pages fixture')
+    if width and fixture not in ('pages', 'latency', 'unclipped', 'medium'):
+        raise ValueError('This fixture does not check window width')
     if args.rounds < 1 or args.rounds > 5:
         raise ValueError('Expected 1 to 5 rounds')
     if not re.fullmatch(r'127\.0\.0\.1:\d+', args.target):

@@ -42,13 +42,16 @@ def verify_ordinary(path):
     with zipfile.ZipFile(path) as hap:
         code = hap.read('ets/modules.abc')
         if not code or any(marker in code for marker in
-                           (b'UITestHold', b'UITestPages', b'ui-policy', b'ui-long', b'entry_test')):
+                           (b'UITestHold', b'UITestPages', b'ui-policy', b'ui-long', b'ui-width', b'entry_test')):
             raise ValueError('Unexpected ordinary HAP bytecode')
 
 
 def inject_latency(app, stale=False):
     """Only in the isolated staging copy. Keep production sorting and selection intact."""
     root = app / 'entry/src/main/ets'
+    if not stale:
+        from pages import inject_width
+        inject_width(root)
     binding = root / 'control/ProfileBinding.ets'
     code = binding.read_text()
     anchor = 'groups = analyzeProfileGroups(body);'

@@ -134,7 +134,7 @@ class ReportTest(unittest.TestCase):
         self.check_report('latency', b'', 'FAIL', fail_release=True)
 
     def check_report(self, fixture, screenshot, expected, changed=False, *, missing=False,
-                     fail_visual=False, fail_release=False, no_magick=False):
+                     fail_visual=False, fail_release=False, no_magick=False, width=None):
         calls = []
         private = 'PRIVATE_FIXTURE_VALUE'
 
@@ -158,6 +158,10 @@ class ReportTest(unittest.TestCase):
                                                'const.ohos.apiversion': '26'}[args[-1]])
             if 'test' in args:
                 case = args[args.index('class') + 1].split('#')[1]
+                if width and case != 'Home':
+                    self.assertIn(['-s', 'width', width], [args[i:i + 3] for i in range(len(args))])
+                    if width != 'sm':
+                        return SimpleNamespace(stdout=error(case, 'Wrong window breakpoint'))
                 if case == 'V01' and fail_visual:
                     return SimpleNamespace(stdout='incomplete ' + private)
                 return SimpleNamespace(stdout=PASS.replace('Home', case))
@@ -198,6 +202,9 @@ class ReportTest(unittest.TestCase):
             manifest = dict(packages={name: sha(pair / name) for name in PACKAGES}, fixture=fixture, revision='test')
             (pair / 'manifest.json').write_text(json.dumps(manifest))
             args = SimpleNamespace(pair=pair, target='127.0.0.1:5555', hdc='hdc', rounds=1, controls=False)
+            if width:
+                args.width = width
+                args.case = ['N01']
             if fixture in ('pages', 'unclipped'):
                 args.width = 'lg'
                 args.case = ['C01']
@@ -222,6 +229,10 @@ class ReportTest(unittest.TestCase):
                 self.assertEqual(run_locked(args), int(expected == 'FAIL'))
             rows = json.loads(next(pair.glob('*/results.json')).read_text())
             self.assertEqual(rows[1]['result'], expected)
+            if width:
+                self.assertEqual(rows[1]['actual'], 'passed' if width == 'sm' else 'wrong window breakpoint')
+                self.assertEqual(rows[1]['width'], width)
+                self.assertEqual(json.loads(next(pair.glob('*/summary.json')).read_text())['width'], width)
             if fail_visual:
                 self.assertEqual(rows[1]['actual'], 'incomplete')
                 self.assertEqual(sum('force-stop' in cmd for cmd in calls), 2)
@@ -239,6 +250,11 @@ class ReportTest(unittest.TestCase):
 
     def test_capture_error_fails_report(self):
         self.check_report('none', b'invalid', 'FAIL')
+
+    def test_latency_width_is_checked_and_recorded(self):
+        for width, expected in [('lg', 'FAIL'), ('sm', 'PASS')]:
+            with self.subTest(width=width):
+                self.check_report('latency', b'\x89PNG\r\n\x1a\n', expected, width=width)
 
     def test_normal_run_accepts_captured_evidence(self):
         self.check_report('latency', b'\x89PNG\r\n\x1a\n', 'PASS')

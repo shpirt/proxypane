@@ -210,9 +210,7 @@ def run_checks(selection, args, record):
     for fixture, cases in selection['ui'].items():
         if failed:
             break
-        width = args.width if fixture == 'pages' else None
-        # The latency runner has no width assertion of its own. Keep its receipt
-        # tied to the original batch, including any pages breakpoint check.
+        width = args.width
         prior = old.get('ui', {}).get(fixture) if old.get('width') == args.width else None
         # Selecting a device explicitly always requests a fresh run on that device.
         if (not args.target and isinstance(prior, str) and prior.startswith('run-')

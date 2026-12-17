@@ -11,10 +11,21 @@ import build
 
 
 class BuildTest(unittest.TestCase):
+    def test_latency_reports_the_actual_window_breakpoint(self):
+        ets = Path('entry/src/main/ets')
+        for name in ('control/ProfileBinding.ets', 'control/EntryRuntime.ets', 'pages/Index.ets'):
+            dest = self.root / ets / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes((build.ROOT / build.APP / ets / name).read_bytes())
+        build.inject_latency(self.root)
+        index = (self.root / ets / 'pages/Index.ets').read_text()
+        self.assertIn("AppStorage.setOrCreate('ui-width', width", index)
+
     def test_ordinary_package_rejects_test_bundle_and_injected_code(self):
         path = self.root / 'entry.hap'
         for bundle, code in [('com.shpirt.proxypane', b'normal'), (build.BUNDLE, b'normal'),
-                             ('com.shpirt.proxypane', b'UITestPages'), ('com.shpirt.proxypane', b'ui-policy')]:
+                             ('com.shpirt.proxypane', b'UITestPages'), ('com.shpirt.proxypane', b'ui-policy'),
+                             ('com.shpirt.proxypane', b'ui-width')]:
             with self.subTest(bundle=bundle, code=code), zipfile.ZipFile(path, 'w') as hap:
                 hap.writestr('module.json', json.dumps(dict(app=dict(bundleName=bundle), module=dict(name='entry'))))
                 hap.writestr('ets/modules.abc', code)

@@ -51,6 +51,11 @@ def inject_pages(app, fixture):
             "if (!AppStorage.has('appLanguage')) AppStorage.setOrCreate('appLanguage', 'system');")
     replace(index, 'connected: this.session.online(),\n          featureEnabled:',
             "connected: AppStorage.get<boolean>('ui-connections') ?? false,\n          featureEnabled:")
+    inject_width(root)
+
+
+def inject_width(root):
+    index = root / 'pages/Index.ets'
     replace(index, 'return this.breakpoint !== undefined ? this.breakpoint.widthBreakpoint : WidthBreakpoint.WIDTH_SM;',
             """const width = this.breakpoint !== undefined ? this.breakpoint.widthBreakpoint : WidthBreakpoint.WIDTH_SM;
     AppStorage.setOrCreate('ui-width', width >= WidthBreakpoint.WIDTH_LG ? 'lg' :
