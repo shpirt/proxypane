@@ -59,3 +59,19 @@ class AffectedTests(unittest.TestCase):
             self.assertEqual(a.execute(selection, SimpleNamespace(reuse=None)), 2)
             receipt = next(Path(tmp).glob('build/checks/*.json'))
             self.assertEqual(json.loads(receipt.read_text())['host'], 'NOT RUN')
+
+    def test_transport_timeout_records_failed_batch(self):
+        def timeout(request):
+            request.run_name = 'run-test'
+            raise subprocess.TimeoutExpired('hdc', 90)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(a, 'ROOT', Path(tmp)), \
+                patch.object(a.ci, 'main', return_value=0), patch.object(a.ui_build, 'build', return_value='pair'), \
+                patch.object(a.ui_run, 'run', side_effect=timeout), contextlib.redirect_stdout(io.StringIO()):
+            selection = dict(host=[a.REPO], manual=[], ui={'pages': ['N04']}, base='base')
+            args = SimpleNamespace(reuse=None, target='local', width='lg')
+            self.assertEqual(a.execute(selection, args), 1)
+            record = json.loads(next(Path(tmp).glob('build/checks/*.json')).read_bytes())
+            self.assertEqual(record['result'], 'FAIL')
+            self.assertEqual(record['error'], 'TimeoutExpired')
+            self.assertEqual(record['ui']['pages'], 'run-test')

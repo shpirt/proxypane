@@ -186,10 +186,15 @@ def execute(selection, args):
             print('NOT RUN', fixture, 'requires --target and pages requires --width')
             skipped = True
             continue
-        pair = ui_build.build(None, fixture)
-        request = argparse.Namespace(pair=pair, case=cases, target=args.target, width=width,
-                                     hdc=ui_run.HDC, rounds=1, controls=False)
-        code = ui_run.run(request)
+        request = argparse.Namespace(case=cases, target=args.target, width=width,
+                                     hdc=ui_run.HDC, rounds=1, controls=False, run_name=None)
+        try:
+            request.pair = ui_build.build(None, fixture)
+            code = ui_run.run(request)
+        except (RuntimeError, ValueError, OSError, KeyError, IndexError, subprocess.SubprocessError) as exc:
+            record['error'] = type(exc).__name__
+            print('FAIL', fixture, str(exc) if isinstance(exc, (RuntimeError, ValueError)) else type(exc).__name__)
+            code = 1
         record['ui'][fixture] = request.run_name
         failed = code == 1
         skipped |= code == 2
