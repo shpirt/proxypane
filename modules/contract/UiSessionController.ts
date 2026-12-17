@@ -352,10 +352,12 @@ export class UiSessionCoordinator {
       }),
       (busy: boolean): void => {
         this.connectBusy = busy;
+        if (!busy) this.armSilentTimer();
         this.emit();
       },
       (busy: boolean): void => {
         this.stopBusy = busy;
+        if (!busy) this.armSilentTimer();
         this.emit();
       }
     );
@@ -925,6 +927,7 @@ export class UiSessionCoordinator {
       if (this.disposed) {
         return;
       }
+      this.armSilentTimer();
       this.emit();
       this.ports.onNotificationReconcileStartup();
     });
@@ -972,7 +975,7 @@ export class UiSessionCoordinator {
 
   private armSilentTimer(): void {
     this.clearSilentTimer();
-    if (!this.foregroundVisible || this.foregroundSilentMs <= 0 ||
+    if (this.disposed || !this.foregroundVisible || this.foregroundSilentMs <= 0 ||
       this.connectionStatus !== 'connected' ||
       this.snapshotView?.phase !== 'session' || this.snapshotView?.session.state !== 'Connected' ||
       this.connectBusy || this.stopBusy || this.switchingPolicy ||
@@ -1200,6 +1203,7 @@ export class UiSessionCoordinator {
     } finally {
       this.profileReloadInFlight = false;
       if (!this.disposed) {
+        this.armSilentTimer();
         this.emit();
       }
     }
@@ -1837,6 +1841,7 @@ export class UiSessionCoordinator {
       this.reservedSelector = '';
       this.policyOpInFlight = false;
       if (!this.disposed) {
+        this.armSilentTimer();
         this.emit();
       }
     }

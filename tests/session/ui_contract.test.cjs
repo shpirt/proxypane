@@ -906,6 +906,14 @@ async function main() {
     ctrl.pauseForegroundSync();
     await new Promise(r => setTimeout(r, 40));
     assert.equal(verifyCalls, 2);
+
+    // A reconnect snapshot can arrive during attach, before even one traffic event.
+    ctrl.runAttach();
+    ctrl.syncOnForeground();
+    ctrl.observeStatus('connected');
+    assert.equal(verifyCalls, 2);
+    await new Promise(r => setTimeout(r, 60));
+    assert.equal(verifyCalls, 3);
     ctrl.dispose();
   }
 
