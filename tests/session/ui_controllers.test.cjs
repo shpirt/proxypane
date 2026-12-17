@@ -1452,6 +1452,28 @@ async function main() {
     assert.equal(h.session.snapshot().globalOutbound, 'hk-01');
   }
 
+  // Special tags survive a probe, copy, reload and runtime reset.
+  {
+    const h = setupHarness();
+    const group = h.client.groupsPages[0].groups[0];
+    group.members = ['__proto__', 'constructor', 'toString'].map(id => ({ id, type: 'vless', delayMs: null }));
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await flush();
+    const nodes = h.nodesCtrl;
+    assert.equal(nodes.snapshot().nodeLatencyMap.constructor, undefined);
+    h.client.probePage = { results: group.members.map(({ id }, i) =>
+      ({ id, ok: true, delayMs: i + 1, errorCode: '' })), busy: false };
+    await nodes.probeGroup(group, 'https://example.org/');
+    const delays = nodes.snapshot().nodeLatencyMap;
+    assert.equal(Object.keys(delays).length, 3);
+    group.members.forEach(({ id }, i) => assert.equal(delays[id].delayMs, i + 1));
+    nodes.clearRuntime();
+    assert.equal(nodes.snapshot().nodeLatencyMap.__proto__, undefined);
+    assert.equal(nodes.snapshot().memberTypeMap.toString, undefined);
+    h.session.dispose();
+  }
+
   // Previewing an offline default does not commit it. Explicitly picking it does.
   {
     const h = setupHarness();

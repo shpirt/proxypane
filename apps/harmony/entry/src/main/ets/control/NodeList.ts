@@ -17,7 +17,7 @@ interface RankedMember {
 
 export function resolveMemberLatency(member: GroupMember, nodeLatencyMap: LatencyMap): StructuredLatency {
   const mapped = nodeLatencyMap[member.id];
-  if (mapped !== undefined) {
+  if (typeof mapped?.status === 'string') {
     return mapped;
   }
   if (member.delayMs !== null && Number.isFinite(member.delayMs) && member.delayMs >= 0) {

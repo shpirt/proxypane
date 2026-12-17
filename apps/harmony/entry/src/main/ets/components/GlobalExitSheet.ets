@@ -10,12 +10,18 @@ export struct GlobalExitSheet {
   @Prop busy: boolean = false;
   onPick: (tag: string) => void = (): void => {};
 
+  private delay(tag: string): StructuredLatency | undefined {
+    const value = this.nodeLatencyMap[tag];
+    return typeof value?.status === 'string' ? value : undefined;
+  }
+
   private delayLabel(tag: string): string {
-    return formatLatencyText(this.nodeLatencyMap[tag]);
+    return formatLatencyText(this.delay(tag));
   }
 
   private outboundTypeLabel(tag: string): string {
-    const type = this.memberTypeMap[tag] ?? '';
+    const type = this.memberTypeMap[tag];
+    if (typeof type !== 'string') return '';
     if (type === 'selector') return tr('manual_proxy_group');
     if (type === 'urltest') return tr('automatic_proxy_group');
     return type;
@@ -53,7 +59,7 @@ export struct GlobalExitSheet {
               Text(this.delayLabel(tag))
                 .fontSize(ThemeFont.rowValue)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(latencyColor(this.nodeLatencyMap[tag]))
+                .fontColor(latencyColor(this.delay(tag)))
                 .fontFeature("'tnum' 1")
             }
 

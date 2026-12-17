@@ -69,7 +69,7 @@ function outboundTypes(groups: NodeGroup[]): Record<string, string> {
 }
 
 function copyLatencyMap(src: Record<string, StructuredLatency>): Record<string, StructuredLatency> {
-  const next: Record<string, StructuredLatency> = {};
+  const next: Record<string, StructuredLatency> = Object.create(null);
   Object.keys(src).forEach((key: string): void => {
     next[key] = src[key];
   });
@@ -82,8 +82,8 @@ export class UiNodesController {
   private offlineNodeGroups: NodeGroup[] = [];
   private runtimeGroupsState: RuntimeGroupsState = 'idle';
   private runtimeTypes: Record<string, string> | undefined;
-  private memberTypeMap: Record<string, string> = {};
-  private nodeLatencyMap: Record<string, StructuredLatency> = {};
+  private memberTypeMap: Record<string, string> = Object.create(null);
+  private nodeLatencyMap: Record<string, StructuredLatency> = Object.create(null);
   private expandedGroupIds: string[] = [];
   private refreshPending: boolean = false;
   private nodesBusy: boolean = false;
@@ -166,7 +166,7 @@ export class UiNodesController {
   clearOfflineGroups(): void {
     if (!this.ports.isSessionConnected()) this.selection = undefined;
     this.offlineNodeGroups = [];
-    this.memberTypeMap = {};
+    this.memberTypeMap = Object.create(null);
     this.emit();
   }
 
@@ -177,7 +177,7 @@ export class UiNodesController {
     this.nodeGroups = [];
     this.runtimeTypes = undefined;
     this.runtimeGroupsState = 'idle';
-    this.nodeLatencyMap = {};
+    this.nodeLatencyMap = Object.create(null);
     this.probingGroupId = '';
     this.emit();
   }
