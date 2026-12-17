@@ -75,3 +75,41 @@ class AffectedTests(unittest.TestCase):
             self.assertEqual(record['result'], 'FAIL')
             self.assertEqual(record['error'], 'TimeoutExpired')
             self.assertEqual(record['ui']['pages'], 'run-test')
+
+    def test_real_consumers_and_shared_fixtures(self):
+        suite = 'apps/harmony/entry/src/ohosTest/ets/test/'
+        grid = a.select([suite + 'Grid.ets'])
+        self.assertTrue({'N01', 'N03'} <= set(grid['ui']['latency']))
+        self.assertEqual(a.select([suite + 'Profiles.ets'])['ui'], {'latency': [], 'pages': []})
+        self.assertTrue(a.select(['tests/ui/visual.py'])['manual'])
+        store = a.select(['modules/profile-store/ProfileManager.ts'])
+        self.assertTrue({a.SESSION, a.PROFILE} <= set(store['host']))
+
+    def test_input_drift_and_native_errors_leave_failed_receipts(self):
+        for error in (None, a.ui_build.native_builder().BuildError('invalid')):
+            with tempfile.TemporaryDirectory() as tmp, patch.object(a, 'ROOT', Path(tmp)), \
+                    patch.object(a.ci, 'main', return_value=0), patch.object(a.ui_build, 'build', side_effect=error), \
+                    patch.object(a, 'host_key', side_effect=['before', 'after']), contextlib.redirect_stdout(io.StringIO()):
+                selection = dict(host=[a.REPO, a.UI], manual=[], ui={'pages': ['N04']} if error else {}, base='base')
+                args = SimpleNamespace(reuse=None, target='local', width='lg')
+                self.assertEqual(a.execute(selection, args), 1)
+                record = json.loads(next(Path(tmp).glob('build/checks/*.json')).read_bytes())
+                self.assertEqual(record['result'], 'FAIL')
+                self.assertTrue(record['finished'])
+                self.assertEqual(record['error'], 'BuildError' if error else 'ValueError')
+                self.assertEqual(record['plan'], selection)
+                self.assertTrue(record['head'])
+
+    def test_reuse_requires_finished_receipt_and_records_source(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(a, 'ROOT', Path(tmp)), \
+                patch.object(a.ci, 'main', return_value=0) as run, patch.object(a, 'host_key', return_value='same'), \
+                patch.dict(a.os.environ, {'PP_CI_STRICT': '0'}), contextlib.redirect_stdout(io.StringIO()):
+            selection = dict(host=[a.REPO, a.UI], manual=[], ui={}, base='base')
+            prior = Path(tmp) / 'prior.json'
+            for finished in (True, False):
+                prior.write_text(json.dumps(dict(host='PASS', key='same', ui={}, result='PASS', finished=finished)))
+                self.assertEqual(a.execute(selection, SimpleNamespace(reuse=prior)), 0)
+                self.assertEqual(len(run.call_args.kwargs['checks']), 1 if finished else 2)
+                path = next(Path(tmp).glob('build/checks/*.json'))
+                self.assertEqual(json.loads(path.read_bytes())['reused'], {'host': prior.name} if finished else {})
+                path.unlink()

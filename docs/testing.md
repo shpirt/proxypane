@@ -10,7 +10,7 @@
 python3 scripts/affected.py --base <基线>
 python3 scripts/affected.py --base <基线> --run
 python3 scripts/affected.py --base <基线> --run --target <单台本地模拟器地址> --width sm
-python3 scripts/affected.py --base <基线> --run --reuse build/checks/<本批次>.json
+python3 scripts/affected.py --base <基线> --run --width sm --reuse build/checks/<本批次>.json
 ```
 
 - 不指定设备时仍执行主机项。需要设备时按[UI 测试步骤](tasks/M3-011-ui-automation.md#t0t1-复现)准备好专用模拟器，每次只运行一台。显式指定设备始终重新执行该端用例。单项回归继续使用 UI 执行器的 `--case`。

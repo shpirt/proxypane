@@ -7,7 +7,7 @@ from pathlib import Path
 import platform
 import sys
 import subprocess
-import tempfile
+import uuid
 
 import change_scope
 import ci
@@ -17,7 +17,10 @@ sys.path.insert(0, str(ROOT / 'tests/ui'))
 import build as ui_build  # noqa: E402
 import run as ui_run  # noqa: E402
 
-REPO, SCRIPT, UI, BRIDGE, TCP, TUN, SESSION, PROFILE, NATIVE, OWNER, DEVICE = [c[0] for c in ci.CHECKS]
+REPO, SCRIPT, UI = 'repository rules', 'script tests', 'UI runner host tests'
+BRIDGE, TCP, TUN = 'native bridge host tests', 'probe TCP engine host tests', 'probe TUN engine host tests'
+SESSION, PROFILE = 'session coordinator tests', 'profile store tests'
+NATIVE, DEVICE = 'native session tests', 'device fixture tests'
 ALL = {c[0] for c in ci.CHECKS}
 
 
@@ -29,7 +32,14 @@ def select(paths):
             continue
         if path.startswith(('tests/ui/', 'apps/harmony/entry/src/ohosTest/')):
             checks.add(UI)
-            jobs.add(('pages', 'N04'))
+            if name == 'Grid.ets':
+                jobs.update(('latency', c) for c in ('N01', 'N02', 'N03'))
+            elif path.startswith('tests/ui/test_') and name.endswith('.py'):
+                continue
+            else:
+                jobs.update([('pages', '*'), ('latency', '*')])
+                if name in ('Visual.ets', 'visual.py', 'Adaptive.ets', 'List.test.ets', 'run.py', 'build.py'):
+                    manual.add('review V01, V01Logs and V02 visual captures')
         elif path in ('apps/harmony/build.py', 'apps/harmony/sbom.py'):
             checks.update((SCRIPT, UI))
             manual.add('SDK build and package inspection')
@@ -40,6 +50,7 @@ def select(paths):
         elif path.startswith(('modules/profile-store/', 'tests/profile/')):
             checks.add(PROFILE)
             if not path.startswith('tests/'):
+                checks.add(SESSION)
                 jobs.add(('latency', 'P01'))
         elif path.startswith(('tests/session/', 'tests/device-fixtures/')):
             checks.update((SESSION, NATIVE, DEVICE))
@@ -65,6 +76,8 @@ def select(paths):
         else:
             checks.update(ALL)
             manual.add('review SDK and device coverage for unknown paths')
+    if not checks <= ALL:
+        raise ValueError('Unknown CI checks: ' + str(checks - ALL))
     groups = {}
     for fixture, case in sorted(jobs):
         groups.setdefault(fixture, []).append(case)
@@ -155,21 +168,44 @@ def usable_run(folder, fixture, cases, width):
 
 
 def execute(selection, args):
+    root = ROOT / 'build/checks'
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / (uuid.uuid4().hex + '.json')
+    record = dict(plan=selection, base=selection['base'], width=getattr(args, 'width', None),
+                  finished=False, host='NOT RUN', ui={}, result='NOT RUN', reused={})
+    ui_run.save(path, record)
+    print('Batch', path.relative_to(ROOT), flush=True)
+    try:
+        record['head'] = change_scope.git(ci.ROOT, 'rev-parse', 'HEAD').decode().strip()
+        ui_run.save(path, record)
+        code = run_checks(selection, args, record)
+    except Exception as exc:
+        record.update(error=type(exc).__name__, result='FAIL')
+        print('FAIL', type(exc).__name__, str(exc) if isinstance(exc, (RuntimeError, ValueError)) else '')
+        code = 1
+    record['finished'] = True
+    ui_run.save(path, record)
+    print(record['result'], path.relative_to(ROOT))
+    return code
+
+
+def run_checks(selection, args, record):
     checks = [check for check in ci.CHECKS if check[0] in selection['host']]
     key = host_key(selection['host']) if len(checks) > 1 else None
     old = {}
     if args.reuse and os.getenv('PP_CI_STRICT', '0') == '0':
         old = json.loads(args.reuse.read_bytes())
-        if (not isinstance(old, dict) or not isinstance(old.get('ui'), dict) or not key
+        if (not isinstance(old, dict) or old.get('finished') is not True or old.get('result') not in ('PASS', 'NOT RUN')
+                or not isinstance(old.get('ui'), dict) or not key
                 or key != host_key(selection['host'], committed=True) or old.get('key') != key):
             old = {}
     if old.get('host') == 'PASS':
+        record['reused']['host'] = args.reuse.name
         print('Reusing verified host suites; checking repository rules again')
         checks = [check for check in checks if check[0] == REPO]
     failed = ci.main(checks=checks)
     missing = any(not os.environ.get(tool) for _, _, tools in checks for tool in tools)
-    record = dict(key=key, host='FAIL' if failed else 'NOT RUN' if missing else 'PASS',
-                  ui={}, manual=selection['manual'], base=selection['base'])
+    record.update(key=key, host='FAIL' if failed else 'NOT RUN' if missing else 'PASS')
     skipped = missing or bool(selection['manual'])
     for fixture, cases in selection['ui'].items():
         if failed:
@@ -179,6 +215,7 @@ def execute(selection, args):
         # Selecting a device explicitly always requests a fresh run on that device.
         if (not args.target and isinstance(prior, str) and prior.startswith('run-')
                 and Path(prior).name == prior and usable_run(ui_run.RUNS / prior, fixture, cases, width)):
+            record['reused'][fixture] = args.reuse.name
             print('Reusing verified UI run', prior)
             record['ui'][fixture] = prior
             continue
@@ -191,21 +228,15 @@ def execute(selection, args):
         try:
             request.pair = ui_build.build(None, fixture)
             code = ui_run.run(request)
-        except (RuntimeError, ValueError, OSError, KeyError, IndexError, subprocess.SubprocessError) as exc:
-            record['error'] = type(exc).__name__
-            print('FAIL', fixture, str(exc) if isinstance(exc, (RuntimeError, ValueError)) else type(exc).__name__)
-            code = 1
-        record['ui'][fixture] = request.run_name
+        finally:
+            record['ui'][fixture] = request.run_name
+        if code not in (0, 1, 2):
+            raise ValueError('Unexpected UI exit code')
         failed = code == 1
         skipped |= code == 2
     if key and key != host_key(selection['host']):
         raise ValueError('Inputs changed during validation')
-    root = ROOT / 'build/checks'
-    root.mkdir(parents=True, exist_ok=True)
     record['result'] = 'FAIL' if failed else 'NOT RUN' if skipped else 'PASS'
-    with tempfile.NamedTemporaryFile(dir=root, suffix='.json', mode='w', delete=False) as file:
-        json.dump(record, file, indent=2)
-        print(record['result'], Path(file.name).relative_to(ROOT))
     return 1 if failed else 2 if skipped else 0
 
 

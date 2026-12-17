@@ -28,10 +28,13 @@ def sha(path):
 
 
 def verify_hap(path, module, bundle=BUNDLE):
-    with zipfile.ZipFile(path) as hap:
-        info = json.loads(hap.read('module.json'))
-        if info['app']['bundleName'] != bundle or info['module']['name'] != module:
-            raise ValueError('Unexpected HAP identity')
+    try:
+        with zipfile.ZipFile(path) as hap:
+            info = json.loads(hap.read('module.json'))
+            if info['app']['bundleName'] != bundle or info['module']['name'] != module:
+                raise ValueError('Unexpected HAP identity')
+    except zipfile.BadZipFile as exc:
+        raise ValueError('Corrupt HAP') from exc
 
 
 def verify_ordinary(path):
@@ -112,7 +115,17 @@ def verify_core(pair, config, pin, inputs):
     library = (inputs / pin['build']['library']).read_bytes()
     if hashlib.sha256(library).hexdigest() != pin['build']['artifactSha256']:
         raise ValueError('Core changed during build')
-    native.check_package(pair / 'entry-default-unsigned.hap', config, pin['id'], pin['build'], library)
+    try:
+        native.check_package(pair / 'entry-default-unsigned.hap', config, pin['id'], pin['build'], library)
+    except (native.BuildError, zipfile.BadZipFile) as exc:
+        raise ValueError('Invalid UI package or core: ' + str(exc)) from exc
+
+
+def registered_pin(config):
+    pins = [item for item in config['cores'] if item['id'] == 'sing-box']
+    if len(pins) != 1:
+        raise ValueError('Expected one registered sing-box core')
+    return pins[0]
 
 
 def toolchain():
@@ -198,7 +211,7 @@ def verify_request(pair, manifest):
         config = json.loads(subprocess.check_output(['git', 'show', source + ':config/cores.json'], cwd=ROOT))
     if source != manifest['source'] or fingerprint(local, source, fixture) != manifest['key']:
         raise ValueError('UI inputs changed; rebuild the pair')
-    pin = next(item for item in config['cores'] if item['id'] == 'sing-box')
+    pin = registered_pin(config)
     inputs = local / '.core-inputs'
     validate_core(inputs, pin)
     if manifest['core'] != pin['build']['artifactSha256']:
@@ -260,7 +273,7 @@ def build_locked(ref, fixture, rebuild, directory):
     inputs = local / '.core-inputs'
     config = json.loads((ROOT / 'config/cores.json').read_bytes() if workspace else
                         subprocess.check_output(['git', 'show', rev + ':config/cores.json'], cwd=ROOT))
-    pin = next(item for item in config['cores'] if item['id'] == 'sing-box')
+    pin = registered_pin(config)
     validate_core(inputs, pin)
     files = workspace_files(rev) if workspace else None
     source = source_digest(files) if workspace else rev
