@@ -1,8 +1,10 @@
-# M4-001 A · 双内核装载探针
+# M4-001 双内核实验探针
+
+## A · 双内核装载
 
 只用于签名实验包。沿用 [API 26 探针](../harmony-vpn/README.md)的包名和工程模板，替换 UI、Extension 和 Native 入口。没有创建 TUN、接收外部配置或启动代理的入口。实验结论见[设备记录](../../docs/evidence/2026-12-17-dual-core-load.md)。
 
-## 复现
+### 复现
 
 从仓库根开始，准备已暂存的固定 sing-box、Native SDK 和独立空工作目录。使用已核验的上游源码，工具链仓库与 mihomo 仓库分别为 [OHOS Go](https://gitcode.com/openharmony-sig/ohos_golang_go) 和 [mihomo](https://github.com/MetaCubeX/mihomo)。具体提交由脚本检查。以下使用已有本机 Go 作为 bootstrap。
 
@@ -42,3 +44,24 @@ python3 -B spikes/dual-core/verify.py
 沿用上方隔离工程、签名和两份固定库。构建前执行 `python3 -B spikes/dual-core/exit/overlay.py`，再按 A 的命令构建与校验。仅在探针无活动实例时覆盖安装。先完成授权，双击 Run B，观察 `PPExit` 和 `PPDual`。首个按钮自动重建界面组件，第二个按钮改为结束 UIAbility，需在 detach 后 15 秒内重新打开。界面重建后的 PASS 仅表示附着与后续切换完成，整轮还需核对[实验记录](../../docs/evidence/2026-12-17-dual-core-exit.md)中的顺序和负对照。
 
 UI 和 Extension 分别写私有命令与回复文件，按启动令牌匹配。每个 Extension 只允许一次装载尝试，锁文件在试验期间不得删除或替换。正常路径由系统在进程退出时回收锁描述符。故障项会提前关闭锁描述符或让探针 Extension 自身以 73 退出。无有效停止指令时最多等待 15 秒后请求自停。遇到异常先检查探针进程与首个失败事件，不把延时、空进程列表或单独的锁释放当作放行条件。
+
+## C · 离线校验子进程
+
+从 A 的干净隔离工程和固定库开始。不要在执行过 C 的目录直接构建 A 或 B，C 会移除临时工程里的权限和 Extension 声明。
+
+```sh
+set -eu
+python3 -B spikes/dual-core/offline/overlay.py
+(cd build/tmp/m4a/host && devecocli build --modules entry --build-mode debug)
+python3 -B spikes/dual-core/offline/check_hap.py
+```
+
+只安装到独立探针包。冷启动 EntryAbility，读取本轮 UI PID 的 `PPDual` 和 `PPOffline`。界面显示 started 只说明取得 PID。成功路径还须按此 PID 核对校验返回值、映射和子进程退出，详见[实验记录](../../docs/evidence/2026-12-17-dual-core-offline.md)。为复现设备限制，即使能力查询为 false 也会尝试一次启动。无日志时不能判断能力，冷启动复核。每次复测前停止探针，结束后回收临时工程。
+
+## C · 同包两个 VPN Extension
+
+准备与 A 相同的干净隔离工程和签名。运行 `python3 -B spikes/dual-core/two-vpn/overlay.py`，按 A 的方式构建并校验。解包检查 module.json 中两个 vpn 组件均为私有。仅在已授权探针且无活动 VPN 的测试机运行，不使用应用日常包。
+
+冷启动后每轮只点一次。solo 单独启动第二组件。idle 先启动第一组件，确认就绪后再请求第二组件。tun 由第一组件建立仅限探针应用、仅路由测试地址 192.0.2.1/32 的 TUN 后再请求第二组件。第二组件从不创建连接。第一组件持有连接并调用 destroy 释放，两个组件分别请求自停。
+
+对照 `PPPair` 中两个 onCreate 的 PID、启动结果和销毁顺序，同时采样 vpn-tun。等待本轮清理结束并核实无残留进程和隧道，再重新冷启动下一轮。若出现授权提示或未清理，停止实验并记录，不能把启动请求返回成功计为进程隔离成功。见[实测](../../docs/evidence/2026-12-17-dual-core-offline.md#补测二--同包两个-vpn-extension)。

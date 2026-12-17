@@ -1,6 +1,6 @@
 # M4-001 双内核可行性与解耦顺序
 
-- 状态：in_progress（A 已完成，B 已验证隔离探针，已验证真实会话任务移除，快速停启待验证，C 待执行）
+- 状态：in_progress（A 已完成，B 已验证隔离探针，已验证真实会话任务移除，快速停启待验证，C 手机子进程受限，暂停校验迁移）
 - 负责人：平台与 Native 负责隔离试验，应用与配置负责单核回归，集成负责人核对跨层结论。
 - 依赖：现有 M2 会话和 M3 sing-box 基线。设计依据见 [ADR 0015](../decisions/0015-dual-core-process-isolation.md)、[配置兼容](../decisions/0003-clash-family-compatibility.md)。
 - 审计基线：`6570d15`。文件定位以此版本为准。以下是实验设计，不代表双核已可用。
@@ -51,6 +51,8 @@
 | B 结束 UIAbility 后附着原探针实例 | FAIL | 未建隧道的实例已销毁，见同一记录 |
 | B 真实单核会话退后台与移除任务 | PASS | [双端生命周期对照](../evidence/2026-12-17-dual-core-exit.md#补测--正式单核会话的任务移除) |
 | B 正式单核会话快速停启与资源释放 | NOT RUN | 补真实 TUN、保护副本、回调及重新附着证据 |
+| C 双端标准子进程校验 | FAIL | [手机 801、平板 sing-box 正反例](../evidence/2026-12-17-dual-core-offline.md) |
+| C 同包两个 VPN Extension 进程隔离 | FAIL | [其他 Extension 的限制与手机双组件实测](../evidence/2026-12-17-dual-core-offline.md#补测一--无需-vpn-授权的-extension) |
 | C 完整校验不干扰运行会话 | NOT RUN | 权限、资源、校验结果与故障对照 |
 
 各实验按[模板](../templates/experiment.md)记录版本、最小复现、可观察结果和限制。首次可复现阻断即可结束该轮；保留原 sing-box 路径。真机转发与出口保护留给正式适配验收。变更生命周期、公共接口或保护路径后须独立复核。
