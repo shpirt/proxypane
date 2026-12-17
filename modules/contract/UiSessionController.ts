@@ -251,6 +251,8 @@ export interface UiSessionPorts {
   onProcessEvent: (attempt: number, kind: ProcessEventKind) => void;
   onAutoLogSync: (shouldRun: boolean) => void;
   onNodesRefresh: (ifEmptyOnly: boolean) => void;
+  reflectOfflineSelection: (groupId: string, nodeId: string) => void;
+  takeOverSelection: (groupId: string) => Promise<boolean> | undefined;
   onNodesClear: () => void;
   onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string,
     policySelector: string) => void;
@@ -289,6 +291,7 @@ export class UiSessionCoordinator {
   private stopBusy: boolean = false;
   private launchingService: boolean = false;
   private switchingPolicy: boolean = false;
+  private reservedSelector: string = '';
   private policyOpInFlight: boolean = false;
   private profileReloadInFlight: boolean = false;
   private runningProfileId: string = '';
@@ -1483,13 +1486,15 @@ export class UiSessionCoordinator {
     return false;
   }
 
+  isGlobalSelectionBusy(groupId: string): boolean {
+    return this.reservedSelector.length > 0 && this.reservedSelector === groupId;
+  }
+
   async selectGlobalOutbound(tag: string): Promise<void> {
-    // Compare the committed choice, not the default preview shown while offline.
-    if (this.routingMode === 'global' && this.globalOutbound === tag) return;
     const policy = this.currentPolicy();
     policy.routingMode = 'global';
     policy.globalOutbound = tag;
-    await this.applyPolicyChange(policy);
+    await this.applyPolicyChange(policy, true);
   }
 
   async changeDnsStrategy(strategy: DnsStrategy): Promise<void> {
@@ -1498,7 +1503,7 @@ export class UiSessionCoordinator {
     await this.applyPolicyChange(policy);
   }
 
-  async applyPolicyChange(nextPolicy: SessionPolicy): Promise<void> {
+  async applyPolicyChange(nextPolicy: SessionPolicy, explicitExit: boolean = false): Promise<void> {
     if (this.disposed || this.connectBusy || this.stopBusy || this.switchingPolicy ||
       this.policyOpInFlight || this.profileReloadInFlight) {
       return;
@@ -1507,6 +1512,16 @@ export class UiSessionCoordinator {
     this.emit();
     try {
       const activeRouting = this.activeProfileRouting();
+      if (explicitExit) {
+        if (activeRouting && usesProfileSelector(activeRouting)) {
+          this.reservedSelector = activeRouting.globalSelectorTag;
+          const pending = this.ports.takeOverSelection(activeRouting.globalSelectorTag);
+          if (pending && (!await pending || this.disposed || this.stopBusy || this.connectBusy ||
+            this.activeProfileRouting() !== activeRouting)) return;
+        }
+        // Compare the committed choice after any in-flight selection, not the offline preview.
+        if (this.routingMode === 'global' && this.globalOutbound === nextPolicy.globalOutbound) return;
+      }
       let resolvedPolicy = nextPolicy;
       if (resolvedPolicy.routingMode === 'direct' && activeRouting !== undefined && !activeRouting.directSupported) {
         this.errorKey = userErrorKey('policy_direct_unsupported');
@@ -1711,6 +1726,7 @@ export class UiSessionCoordinator {
             this.globalOutbound = policy.globalOutbound;
           }
           if (!willRestartVpn && profileSelector && globalTargetChanged) {
+            this.ports.reflectOfflineSelection(globalTag, policy.globalOutbound);
             this.ports.persistNodeSelection(selectedId, globalTag, policy.globalOutbound).then((saved): void => {
               if (saved === false && sameTarget()) this.ports.onShow('message', tr('preselection_not_saved'));
             }).catch((): void => {
@@ -1752,6 +1768,7 @@ export class UiSessionCoordinator {
         this.ports.onShow('message', 'policy.apply_failed');
       }
     } finally {
+      this.reservedSelector = '';
       this.policyOpInFlight = false;
       if (!this.disposed) {
         this.emit();

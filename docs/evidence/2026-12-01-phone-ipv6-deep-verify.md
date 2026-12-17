@@ -11,7 +11,7 @@
 | 系统 | 商业 HarmonyOS `7.0.0.111(SP12C00E111R3P3)` / API 26 |
 | 开发工具 | DevEco CLI，SDK 26.0.0 |
 | 验证对象（源码） | `main` `7e7639e`（正式未签名 HAP `5d4a0aa5441d3a1e486736b293fe80183160cb1be8e889a08e180b91320e64ab`） |
-| 应用产物 | 正常隔离签名调试副本 SHA-256 `2d4e227bcbf129ac6e54eb7b3a80c6daa550b019ce40924697a0e9299741dc12`；单文件故障注入隔离签名副本 SHA-256 `ccb7da5bf170f11b82e8ab9d23c02ff45574ddcf649b63e2481ae07d062881ef`（仅改动 `apps/harmony/vpn/HarmonyTunnel.ets` 的 `protect()`，差异归档于 `private-evidence/2026-12-01-phone-ipv6-deep/fault_ipv6_protect.diff`） |
+| 应用产物 | 正常隔离签名调试副本 SHA-256 `2d4e227bcbf129ac6e54eb7b3a80c6daa550b019ce40924697a0e9299741dc12`；单文件故障注入隔离签名副本 SHA-256 `ccb7da5bf170f11b82e8ab9d23c02ff45574ddcf649b63e2481ae07d062881ef`（仅改动 `apps/harmony/vpn/HarmonyTunnel.ets` 的 `protect()`，差异记录 ID 为 `2026-12-01-phone-ipv6-deep`（`fault_ipv6_protect.diff`）） |
 | 内核构建 | sing-box / sing-box，`libppsingbox.so` SHA-256 `dc1260866895e215c68e9627bf85f458cbf539076227cd0db7739c91c6bdef42`（`v1.14.6`），ABI `pp-box-2` |
 | 安装方式 | `hdc install -r` 覆盖安装，保留应用数据与 VPN 授权；故障注入后已重装回干净的正常签名包 `2d4e227b…` |
 | 网络 | 蜂窝网络（`rmnet0` 激活，含全球 IPv6 与 `fe80::` 默认路由，已脱敏），关闭 WLAN；20 轮切网项在本地 Wi-Fi（仅 IPv4）与蜂窝网络之间交替切换 |
@@ -19,7 +19,7 @@
 | 测试输入 | 全部临时合成配置（均已脱敏且不入库）：① `pp-v6-realproxy`（`223.5.5.5` UDP DNS + VLESS+Reality 节点 `proxy-node` + `direct-out` + `proxy-group(selector)` + `sniff`/`hijack-dns` + `example.com -> reject` + `www.baidu.com -> direct-out` + `final -> proxy-group`，真实节点地址与凭据已脱敏且测后删除）；② `pp-v6-fault`（AliDNS IPv6 UDP `2400:3200::1:53` + `direct-out` + `sniff`/`hijack-dns`）；③ `pp-v6-switch`（`223.5.5.5` UDP DNS + `direct-out` + `sniff`/`hijack-dns`） |
 | 对照与外部观察 | `uitest dumpLayout`、`ifconfig`、`/proc/net/ipv6_route`、`ps -ef`、应用内 `#logs-text`、`hilog` |
 
-原始脱敏汇总与故障注入补丁保存在本地 `private-evidence/2026-12-01-phone-ipv6-deep/`（不入库）。
+原始脱敏汇总与故障注入补丁的验收记录 ID 为 `2026-12-01-phone-ipv6-deep`（不入库）。
 
 ## 场景与验收
 

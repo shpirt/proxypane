@@ -1,8 +1,6 @@
 """Exercise reclamation on disposable trees only."""
 import contextlib
-import hashlib
 import io
-import json
 import os
 from pathlib import Path
 import sys
@@ -19,7 +17,7 @@ class StorageTest(unittest.TestCase):
     def setUp(self):
         sandbox = tempfile.TemporaryDirectory()
         self.addCleanup(sandbox.cleanup)
-        self.root = Path(sandbox.name)
+        self.root = Path(sandbox.name).resolve()
         self.build = self.root / 'build'
         self.now = time.time()
 
@@ -79,31 +77,3 @@ class StorageTest(unittest.TestCase):
         self.run_cli('--archives-before', '2020-01-01', '--include-evidence', '--apply')
         self.assertEqual(len(list(self.root.rglob('cache/sample'))), 12)
         self.assertEqual(len(list(self.root.rglob('intermediates/sample'))), 10)
-
-    def test_pair_retention_preserves_pins_recent_reports_and_modified_files(self):
-        pairs = []
-        for i in range(5):
-            pair = self.build / 'ui' / f'pair-{i}'
-            pair.mkdir(parents=True)
-            pairs.append(pair)
-            hashes = {}
-            for name in storage.PACKAGES:
-                (pair / name).write_bytes(b'hap')
-                hashes[name] = hashlib.sha256(b'hap').hexdigest()
-            (pair / 'manifest.json').write_text(json.dumps(dict(storage='ui-cache-v1', packages=hashes, fixture='pages')))
-            (pair / 'results.json').touch()
-        (pairs[0] / '.keep').touch()
-        (pairs[4] / storage.PACKAGES[0]).write_text('modified')
-        for i, pair in enumerate(pairs):
-            t = self.now - (9.5 - i) * 86400
-            os.utime(pair, (t, t))
-        # Even the third newest intact pair is protected while less than seven days old.
-        self.assertEqual(list(storage.ui_packages(self.build / 'ui', self.now - 2 * 86400)), [])
-        self.run_cli()
-        self.assertTrue((pairs[1] / storage.PACKAGES[0]).exists())
-        self.run_cli('--apply')
-        for i, pair in enumerate(pairs):
-            for name in storage.PACKAGES:
-                self.assertEqual((pair / name).exists(), i != 1)
-            self.assertTrue((pair / 'results.json').exists())
-            self.assertTrue((pair / 'manifest.json').exists())

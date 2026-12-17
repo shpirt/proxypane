@@ -21,7 +21,7 @@
 | 实际安装 `entry-default-signed.hap` | 43438115 / `b21633caf480672f4c65370042feb1fa2a05851e480996d41dcee4605acbc71f` |
 | 对应 unsigned HAP | 43023274 / `348993381af43fb4e8fdefe4362520d0301a4549e613101742e3ab70b444d519` |
 
-hilog、状态、端点日志与源码/HAP 保存在 `private-evidence/2026-10-08-protect-coverage/`。
+hilog、状态、端点日志与源码/HAP 的验收记录 ID 为 `2026-10-08-protect-coverage`。
 
 ## 实际观察
 

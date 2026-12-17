@@ -8,7 +8,7 @@
 | 环境 | 手机 SGT-AL00，商业 HarmonyOS `7.0.0.109(SP6C00E105R3P3)` / API 26，Wi-Fi，USB 连接；用户的其它 VPN 应用已停止 |
 | 方法 | 自停：空闲 Extension（不创建 VPN）在 3 秒空闲上限后自行调用 `stopVpnExtensionAbility`，三轮；以 hilog 中的自停请求、`onDestroy` 与 appspawn 的进程退出记录计时。系统设置关闭与另一 VPN 接管：探针运行 sing-box 会话时由产品负责人在手机上操作 |
 
-原始日志与脚本保存在 `private-evidence/2026-10-12-stop-paths/`。
+原始日志与脚本的验收记录 ID 为 `2026-10-12-stop-paths`。
 
 ## 观察
 

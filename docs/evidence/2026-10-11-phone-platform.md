@@ -8,7 +8,7 @@
 | 环境 | 手机 SGT-AL00，商业 HarmonyOS `7.0.0.109(SP6C00E105R3P3)` / API 26，USB 连接并充电；家庭 Wi-Fi（仅 IPv4）与运营商蜂窝（IPv4 + 全局 IPv6） |
 | 方法 | 套接字驱动启动的 sing-box 会话（代理 + direct 出站），`devecocli ui` 脚本驱动探针页与控制中心的 WLAN 开关，hilog 与 `hdc shell ifconfig`/`ps` 外部观察。HTTP 探针以 `cp.cloudflare.com` 为 Host 请求 `/cdn-cgi/trace`，返回承载请求的公网地址；本文只记录地址类别，不记录具体值。运行前确认无其它 VPN 活动 |
 
-原始日志、脚本、截图与 HAP 保存在 `private-evidence/2026-10-11-switch-ipv6/`。
+原始日志、脚本、截图与 HAP 的验收记录 ID 为 `2026-10-11-switch-ipv6`。
 
 ## 观察
 

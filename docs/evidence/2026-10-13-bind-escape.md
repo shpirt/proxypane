@@ -8,7 +8,7 @@
 | 环境 | 平板 WEB-W00，商业 HarmonyOS `7.0.0.109(SP6C00E105R5P4)` / API 26，家庭 Wi-Fi（`wlan0`，仅 IPv4，无蜂窝）；运行前经产品负责人同意断开其正在使用的 ProxyPane VPN |
 | 方法 | 探针 VPN 只把端点 `223.5.5.5/32` 与 `192.0.2.1/32` 路由进 TUN，TUN 中无应答方，读线程统计发往端口 443 的 SYN 及源端口。Extension 依次执行：B（未保护，`SO_BINDTODEVICE "wlan0"`）、BI（未保护，`SO_BINDTOIFINDEX` 对应 `wlan0` 的索引）、X（未保护，到保留地址）、U（未保护，到端点）、N/T（无效与非 socket 描述符的保护对照）、P（`protect` resolve 后连接）。连上端点即离开 VPN；源端口出现在 TUN 统计中即被 VPN 捕获 |
 
-原始 hilog 与 HAP 保存在 `private-evidence/2026-10-13-bind-escape/`。
+原始 hilog 与 HAP 的验收记录 ID 为 `2026-10-13-bind-escape`。
 
 ## 观察
 
@@ -35,7 +35,7 @@
 | 环境 | 同第一轮的平板与网络；运行前无其它 VPN。重装后首次启动按已知行为以无参数 Want 进入空闲并自停（[授权证据](2026-10-09-authorization.md)），强制停止探针后重新启动 |
 | 方法 | 端点 `223.5.5.5`（TCP 443、UDP 53）与组 `224.0.0.251:5353` 均只路由进 TUN；每次查询一个 A 记录（`example.com`，组播为 `pp-probe.local`），1.5 秒等待回复。是否进入 TUN 以观察到的源端口判定，是否离开 VPN 以回复（单播）或未进入 TUN（组播）判定 |
 
-原始 hilog 与 HAP 保存在 `private-evidence/2026-10-13-bind-escape-udp/`。
+原始 hilog 与 HAP 的验收记录 ID 为 `2026-10-13-bind-escape-udp`。
 
 | 尝试 | 绑定 | 结果 | TUN 中 | 判定 |
 | --- | --- | --- | --- | --- |

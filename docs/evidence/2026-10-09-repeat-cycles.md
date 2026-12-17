@@ -17,7 +17,7 @@
 | 可恢复源码 `source.tar`（最终） | 856576 / `771cf31acc53e6acef36eb6ad85bc2445e68da04e8b893da1d1147501adc1e66` |
 | T/D 用例安装 `native-only-signed.hap` | 2206867 / `9733d02e3ff50c78110298d75c699dfabea6c05c1cc7a04e0c398af8400efd54` |
 
-原始轮次记录、hilog 与崩溃日志保存在 `private-evidence/2026-10-09-repeat-cycles/`。
+原始轮次记录、hilog 与崩溃日志的验收记录 ID 为 `2026-10-09-repeat-cycles`。
 
 ## 实际观察
 

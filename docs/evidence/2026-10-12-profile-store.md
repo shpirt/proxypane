@@ -8,7 +8,7 @@
 | 环境 | 手机 SGT-AL00，商业 HarmonyOS `7.0.0.109(SP6C00E105R3P3)` / API 26，USB 连接；Extension 以空闲模式启动，不创建 VPN |
 | 方法 | 探针按钮在 UI 进程封装与回读；`Idle probe` 启动 Extension，其 `onCreate` 经只读入口解封所请求的修订，以 hilog `VpnStore` 记录结果、长度与 FNV 摘要比对。清除数据用 `bm clean -d`，卸载后重装再查询密钥与目录 |
 
-原始日志、脚本与 HAP 保存在 `private-evidence/2026-10-11-profile-store/`。
+原始日志、脚本与 HAP 的验收记录 ID 为 `2026-10-11-profile-store`。
 
 ## 观察
 

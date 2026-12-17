@@ -20,7 +20,7 @@
 | 测试配置 | 产品负责人现有的一个 VLESS（REALITY/Vision）出站 + `direct`；DNS 为受保护的 UDP `223.5.5.5`；运行 1：`1.0.0.1/32 → direct`、其余 `proxy`；运行 2：先 `sniff`，`www.cloudflare.com → direct`、其余 `proxy`。配置仅存私有目录 |
 | 对照与外部观察 | UI 内 HTTP 探针请求 Cloudflare `/cdn-cgi/trace`，只比较返回的出口地址类别，不记录具体值；`hdc shell ifconfig`/`ps`、hilog（`ProxyPaneVpn`、`PPStatus`、netsys、appspawn）、`devecocli log --crash` |
 
-原始 hilog、截图、探针结果、HAP 与配置保存在 `private-evidence/2026-10-12-extension-e2e/`。为经系统文件选择器导入，配置文件临时放入设备“下载”目录，导入后立即删除并核对（两次均为 0 个残留）。
+原始 hilog、截图、探针结果、HAP 与配置的验收记录 ID 为 `2026-10-12-extension-e2e`。为经系统文件选择器导入，配置文件临时放入设备“下载”目录，导入后立即删除并核对（两次均为 0 个残留）。
 
 ## 场景与验收
 

@@ -1,6 +1,7 @@
 """Offline checks for UI build inputs and disposable package reuse."""
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,10 +11,21 @@ import build
 
 
 class BuildTest(unittest.TestCase):
+    def test_latency_reports_the_actual_window_breakpoint(self):
+        ets = Path('entry/src/main/ets')
+        for name in ('control/ProfileBinding.ets', 'control/EntryRuntime.ets', 'pages/Index.ets'):
+            dest = self.root / ets / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes((build.ROOT / build.APP / ets / name).read_bytes())
+        build.inject_latency(self.root)
+        index = (self.root / ets / 'pages/Index.ets').read_text()
+        self.assertIn("AppStorage.setOrCreate('ui-width', width", index)
+
     def test_ordinary_package_rejects_test_bundle_and_injected_code(self):
         path = self.root / 'entry.hap'
         for bundle, code in [('com.shpirt.proxypane', b'normal'), (build.BUNDLE, b'normal'),
-                             ('com.shpirt.proxypane', b'UITestPages'), ('com.shpirt.proxypane', b'ui-policy')]:
+                             ('com.shpirt.proxypane', b'UITestPages'), ('com.shpirt.proxypane', b'ui-policy'),
+                             ('com.shpirt.proxypane', b'ui-width')]:
             with self.subTest(bundle=bundle, code=code), zipfile.ZipFile(path, 'w') as hap:
                 hap.writestr('module.json', json.dumps(dict(app=dict(bundleName=bundle), module=dict(name='entry'))))
                 hap.writestr('ets/modules.abc', code)
@@ -34,21 +46,39 @@ class BuildTest(unittest.TestCase):
         inputs = self.root / '.core-inputs'
         library = inputs / 'libppsingbox.so'
         library.write_bytes(b'original')
-        pin = dict(id='sing-box', familyId='sing-box', revision='rev',
+        pin = dict(id='sing-box', version='v1', familyId='sing-box', revision='rev',
                    build=dict(abi='abi', library=library.name, artifactSha256=build.sha(library)))
         (inputs / 'core.cmake').write_text('set(PP_CORE_ID "sing-box")\nset(PP_CORE_LIBRARY "libppsingbox.so")\n')
-        metadata = dict(coreId='sing-box', familyId='sing-box', revision='rev', abi='abi',
+        metadata = dict(coreId='sing-box', coreVersion='v1', familyId='sing-box', revision='rev', abi='abi',
                         pinned=True, librarySha256=build.sha(library))
         (inputs / 'inputs.json').write_text(json.dumps(metadata))
         build.validate_core(inputs, pin)
+        with self.assertRaises(ValueError):
+            build.validate_core(inputs, dict(pin, version='v2'))
+        library.unlink()
+        with self.assertRaises(ValueError):
+            build.validate_core(inputs, pin)
+        original = self.root / 'original'
+        original.write_bytes(b'original')
+        library.symlink_to(original)
+        with self.assertRaises(ValueError):
+            build.validate_core(inputs, pin)
+        library.unlink()
+        library.write_bytes(b'original')
+        (inputs / 'inputs.json').write_text(json.dumps(dict(metadata, pinned=False)))
+        with self.assertRaises(ValueError):
+            build.validate_core(inputs, pin)
+        (inputs / 'inputs.json').write_text(json.dumps(metadata))
         library.write_bytes(b'changed')
+        with self.assertRaises(ValueError):
+            build.validate_core(inputs, pin)
         metadata['librarySha256'] = build.sha(library)
         (inputs / 'inputs.json').write_text(json.dumps(metadata))
         with self.assertRaisesRegex(ValueError, 'pinned'):
             build.validate_core(inputs, pin)
 
     @patch('build.toolchain', return_value=['sdk'])
-    def test_key_tracks_commit_fixture_suite_dependencies_and_toolchain(self, tools):
+    def test_key_tracks_source_fixture_suite_dependencies_and_toolchain(self, tools):
         key = build.fingerprint(self.root, 'rev', 'pages')
         self.assertIsNotNone(key)
         self.assertNotEqual(key, build.fingerprint(self.root, 'other', 'pages'))
@@ -61,7 +91,51 @@ class BuildTest(unittest.TestCase):
         tools.return_value = ['other']
         self.assertNotEqual(key, build.fingerprint(self.root, 'rev', 'pages'))
         tools.return_value = None
-        self.assertIsNone(build.fingerprint(self.root, 'rev', 'pages'))
+        unknown = build.fingerprint(self.root, 'rev', 'pages')
+        self.assertNotEqual(key, unknown)
+        self.assertNotEqual(unknown, build.fingerprint(self.root, 'other', 'pages'))
+
+    def test_saved_sources_exclude_local_profile_and_deleted_files(self):
+        root = self.root.resolve()
+        def git(*args):
+            subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
+
+        git('init', '-q')
+        profile = root / build.PROFILE
+        profile.parent.mkdir(parents=True)
+        profile.write_text('template')
+        source = profile.parent / 'Node.ets'
+        source.write_text('committed')
+        git('add', '.')
+        git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base')
+        with patch('build.ROOT', root):
+            first = build.workspace_files('HEAD')
+            profile.write_text('local signing material')
+            (root / 'README.md').touch()
+            self.assertEqual(first, build.workspace_files('HEAD'))
+            source.write_text('staged')
+            git('add', str(source))
+            source.write_text('saved')
+            new = source.with_name('Added.ets')
+            new.write_text('added')
+            snapshot = build.workspace_files('HEAD')
+            self.assertEqual(snapshot[build.PROFILE], b'template')
+            self.assertEqual(snapshot[source.relative_to(root)], b'saved')
+            self.assertEqual(snapshot[new.relative_to(root)], b'added')
+            source.unlink()
+            self.assertNotIn(source.relative_to(root), build.workspace_files('HEAD'))
+            source.symlink_to(profile)
+            with self.assertRaisesRegex(ValueError, 'Linked'):
+                build.workspace_files('HEAD')
+
+    def test_unmanaged_report_prevents_pair_replacement(self):
+        dest = self.root / 'pages'
+        dest.mkdir()
+        report = dest / 'results.json'
+        report.write_text('[]')
+        with self.assertRaisesRegex(ValueError, 'Unmanaged'):
+            build.publish_pair(self.root / 'new', dest, 'pages')
+        self.assertTrue(report.exists())
 
     def test_pair_requires_matching_key_and_both_verified_modules(self):
         pair = self.root / 'pair-example'
@@ -74,15 +148,15 @@ class BuildTest(unittest.TestCase):
                 hap.writestr('module.json', json.dumps(dict(app=dict(bundleName=build.BUNDLE),
                                                             module=dict(name=module))))
             hashes[path.name] = build.sha(path)
-        manifest = dict(storage='ui-cache-v1', packages=hashes, key='key', revision='rev', fixture='pages')
+        manifest = dict(storage='ui-cache-v2', packages=hashes, key='key', revision='rev', fixture='pages')
         (pair / 'manifest.json').write_text(json.dumps(manifest))
-        self.assertEqual(build.reusable(self.root, 'key', 'rev', 'pages'), pair)
+        self.assertTrue(build.reusable(pair, 'key', 'pages'))
         for key in ('changed', None):
-            self.assertIsNone(build.reusable(self.root, key, 'rev', 'pages'))
+            self.assertFalse(build.reusable(pair, key, 'pages'))
         hashes['extra.hap'] = 'unexpected'
         (pair / 'manifest.json').write_text(json.dumps(manifest))
-        self.assertIsNone(build.reusable(self.root, 'key', 'rev', 'pages'))
+        self.assertFalse(build.reusable(pair, 'key', 'pages'))
         del hashes['extra.hap']
         (pair / 'manifest.json').write_text(json.dumps(manifest))
         path.write_bytes(b'corrupt')
-        self.assertIsNone(build.reusable(self.root, 'key', 'rev', 'pages'))
+        self.assertFalse(build.reusable(pair, 'key', 'pages'))

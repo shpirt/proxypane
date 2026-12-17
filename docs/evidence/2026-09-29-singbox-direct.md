@@ -24,7 +24,7 @@
 | 实际安装 `entry-default-signed.hap` | 42869676 / `02075f33316ea90f4cc62a50bcc668bd31f71040e192115ec86f0f0669bf478e` |
 | 对应 unsigned HAP | 42474075 / `d1f2c899134bd40e36a04a406c0676f40832bdee8e97028217f855e2c85d2cc8` |
 
-构建日志、各轮 hilog 与 UI 状态、服务器端点日志/pcap/规则集快照、源码归档与 HAP 保存在 `private-evidence/2026-09-29-singbox-direct/`。
+构建日志、各轮 hilog 与 UI 状态、服务器端点日志/pcap/规则集快照、源码归档与 HAP 的验收记录 ID 为 `2026-09-29-singbox-direct`。
 
 ## 接入方式
 

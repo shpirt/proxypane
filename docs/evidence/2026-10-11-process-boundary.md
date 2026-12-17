@@ -8,7 +8,7 @@
 | 环境 | 手机 SGT-AL00，商业 HarmonyOS `7.0.0.109(SP6C00E105R3P3)` / API 26，Wi-Fi（IPv4），USB 连接；运行前确认无其它 VPN 接口 |
 | 方法 | 套接字驱动 sing-box 会话（代理 + direct 出站，节点本地注入）。每种模式：启动 → HTTP 追踪 → UI 停止（控制通道 `stop` 后 `stopVpnExtensionAbility`）→ 3–4 秒内再次启动 → 追踪 → 停止。保护故障 `timeout`：ArkTS 不结算保护请求，停止时留下已交出的副本；`none` 为对照。hilog 按 pid 区分进程，`ps` 外部观察，系统 `appspawn` 日志给出进程退出码 |
 
-原始日志、脚本、源码差异与 HAP 保存在 `private-evidence/2026-10-11-process-boundary/`。
+原始日志、脚本、源码差异与 HAP 的验收记录 ID 为 `2026-10-11-process-boundary`。
 
 ## 观察
 

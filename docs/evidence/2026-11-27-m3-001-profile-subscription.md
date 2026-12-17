@@ -20,7 +20,7 @@
 | 测试输入 | 合成无凭据 JSON（`pp-m3-n2-unknown` 含未知键 `my_secret_unknown_key`；`pp-m3-disposable` 为直连有效配置）；公共 HTTPS/HTTP 测试地址含占位查询参数（不记录具体测试站点之外的真实订阅凭据） |
 | 对照与外部观察 | `devecocli ui layout`/`screenshot`、`hdc shell ps`/`ifconfig vpn-tun`、`hilog`（关键 Token 泄露计数检查）、`devecocli log --crash --bundle-name com.shpirt.proxypane` |
 
-原始签名 HAP、合成配置、截图与 hilog 转储保存在 `private-evidence/2026-11-27-m3-001-profile-subscription/`。临时放入设备“下载”目录的 `.json` 文件均已删除并核对为 0 残留。
+原始签名 HAP、合成配置、截图与 hilog 转储的验收记录 ID 为 `2026-11-27-m3-001-profile-subscription`。临时放入设备“下载”目录的 `.json` 文件均已删除并核对为 0 残留。
 
 ## 场景与验收
 
@@ -59,7 +59,7 @@
 
 - 正式构建（`apps/harmony/build.py --core sing-box`）：`PASS package`，67 包 SBOM，未签名 HAP SHA-256 `dedb274ad87bfadec78f5baa60904648d9aab4c1dfa092fa00dbc8ae98934952`。
 - 隔离签名调试构建与装机（`hdc install -r`）：`PASS`，签名 HAP SHA-256 `f82b3cf3203a3668f9a0ee02292c3dc0f78c53fa1abf3138760d4e253be886e6`。
-- 平板补测原始 `hilog` 归档：`private-evidence/2026-11-27-m3-001-profile-subscription/b1b2-reverify/`。
+- 平板补测原始 `hilog` 记录 ID 为 `2026-11-27-m3-001-profile-subscription`（`b1b2-reverify`）。
 
 | 补测项 | 操作/输入 | 实际观察 | 结果 |
 | --- | --- | --- | --- |

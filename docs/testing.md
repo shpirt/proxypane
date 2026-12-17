@@ -2,11 +2,29 @@
 
 验证结果按证据层级记录：文档检查、主机测试、SDK 构建、模拟器、真机、公开发布。每层只证明本层结论，缺环境记为未运行，不得用跳过标记通过。执行模板见 [真机证据](templates/device-evidence.md)。
 
+## 按变更选择本地检查
+
+从仓库根运行，基线使用已核实的父分支或提交。预览列出每个路径的选择理由。多项变更取并集，未知范围执行完整主机检查并提示人工确认。主机工具变量见[开发流程](workflow.md#检查与证据)。
+
+```sh
+python3 scripts/affected.py --base <基线>
+python3 scripts/affected.py --base <基线> --run
+python3 scripts/affected.py --base <基线> --run --target <单台本地模拟器地址> --width sm
+python3 scripts/affected.py --base <基线> --run --width sm --reuse build/checks/<本批次>.json
+```
+
+- 批次开始时在 `build/checks/` 写入计划。结束后检查 `finished`、`result`、`head`、`plan`、`ui` 和 `reused`。计划中某个场景的用例列表为空代表运行该场景的全部常规用例。共享 UI 测试基础代码覆盖 pages 和 latency，视觉采集与人工复核另列。
+- 不指定设备时仍执行主机项。需要设备时按[UI 测试步骤](tasks/M3-011-ui-automation.md#t0t1-复现)准备好专用模拟器，每次只运行一台。显式指定设备始终重新执行该端用例。指定 `--width` 时，pages 和 latency 都在模拟器内校验窗口断点，缺少断点记录的历史结果不能用于该宽度。pages 必须指定宽度，latency 可省略，此时不验证断点。单项回归继续使用 UI 执行器的 `--case`。
+- `--reuse` 只接收自己本次执行的本地回执。提交后核对 HEAD、工作区输入和主机工具；总是重新检查文档。UI 还要核对工作区包、运行脚本、用例计划、清理和目标宽度。条件不符时重新执行或列出未运行项。沿用仅覆盖原设备类别，不能代替另一端或同签名候选验收。严格模式不采用回执。
+- 返回 0 表示所选检查 PASS，1 表示 FAIL，2 表示存在 NOT RUN 或命令参数错误。检查 `manual` 中的 SDK、真机或人工验证要求，完成后另附证据。该命令不执行真机操作，不替代完整 CI。
+
 ## 当前可执行检查
 
 仓库检查及其范围见[开发流程](workflow.md#检查与证据)；它们不验证架构语义或原生代码。托管工作流拆分为快速文档/环境检查（[.github/workflows/check.yml](../.github/workflows/check.yml)，运行 `scripts/check.py` 与 `scripts/doctor.py`）与严格主机检查（[.github/workflows/ci.yml](../.github/workflows/ci.yml)，以 `PP_CI_STRICT=1` 运行 [`scripts/ci.py`](../scripts/ci.py) 全部主机检查）；应用打包与真机门禁在具备 SDK 与设备时执行。测试设计评审见[2026-11-28 测试设计评审](reviews/2026-11-28-test-design-review.md)。
 
 需要按需验收高危安全与状态不变量（凭据/错误脱敏、出站/路由/DNS 安全规则、单会话并发/取消/清理门禁、存储提交原子性与回滚、备份拒绝）的定向变异对照时，配置 `PP_NODE`、`PP_TSC`、`PP_GO` 后执行 `python3 scripts/ci.py --with-mutations`。该入口仅保留高价值不变量并按需运行（如改动上述高危门禁或版本封板前）；日常开发、重构与普通 PR 仅运行默认 `scripts/ci.py` 与对应单元测试，不为常规格式校验或普通重构新增易碎的字符串替换变异体。
+
+设备验收前按[构建复用与清理](workflow.md#构建复用与清理)核对本次构建结果与清单，另记实际签名安装包的摘要。不同签名包的设备结果不能直接合并为同一候选通过。
 
 设备窗口可使用[合法 HTTPS 订阅与坏更新](../tests/device-fixtures/README.md)、[独立 DNS/目的端标记对照](../tests/device-fixtures/route-observer.md)、[按进程代际采集资源样本](../tests/device-fixtures/perf-observation.md)与[保护回调重叠重放](../tests/device-fixtures/fault-protect.md)。这些夹具的主机通过不代替同一签名候选在设备上的观测。
 

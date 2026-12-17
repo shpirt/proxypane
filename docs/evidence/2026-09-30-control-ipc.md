@@ -22,7 +22,7 @@
 | 实际安装 `entry-default-signed.hap` | 43167768 / `efe5bb6accdc83c5fdcfd8de51c1ebe7aae543979cf3f6c91adbc3e6a762d7fb` |
 | 对应 unsigned HAP | 42758820 / `df9ff35c90ddc33e1c4be6e678d2f48de7e99c997626ec04364d86a6da7e59d9` |
 
-场景使用三个构建：A（`ada2fccd…`）为首轮；B（`7a166b98…`）修正服务端处理器竞态；C（最终，上表）仅在 B 上增加两个 SIGKILL 注入入口。A、B 的源码未单独归档，差异见下文。原始状态、hilog、崩溃基线与源码/HAP 保存在 `private-evidence/2026-09-30-control-ipc/`。
+场景使用三个构建：A（`ada2fccd…`）为首轮；B（`7a166b98…`）修正服务端处理器竞态；C（最终，上表）仅在 B 上增加两个 SIGKILL 注入入口。A、B 的源码未单独归档，差异见下文。原始状态、hilog、崩溃基线与源码/HAP 的验收记录 ID 为 `2026-09-30-control-ipc`。
 
 ## 实际观察
 

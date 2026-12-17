@@ -25,7 +25,7 @@
 | 第2轮源码 `source-run2.tar` | `d048b7aedaadbdc22b5c050a5dc31a9539ca5959d4c0c9d0e6d95d373c706591` |
 | 第2轮安装 HAP | 1868520 / `105f119041ce60a352ea34c6d56fbff2591437b40b13055e347c2677ecd55793` |
 
-第1轮 HAP 为 `d292561e…c07bec8`，其 TUN 观察按地址加端口匹配，源码未单独归档，只作补充观察。第2、3轮的 Native 库相同，差异只在 ArkTS（端点校验、逐次标识、延迟读取观察）。原始端点日志、pcap、hilog、UI 状态、崩溃基线、服务器规则集快照、源码与 HAP 分别保存在 `private-evidence/2026-09-29-tcp-protect/`（第1、2轮）与 `private-evidence/2026-09-29-tcp-protect-run3/`。
+第1轮 HAP 为 `d292561e…c07bec8`，其 TUN 观察按地址加端口匹配，源码未单独归档，只作补充观察。第2、3轮的 Native 库相同，差异只在 ArkTS（端点校验、逐次标识、延迟读取观察）。原始端点日志、pcap、hilog、UI 状态、崩溃基线、服务器规则集快照、源码与 HAP 在验收时分别记录为 `2026-09-29-tcp-protect`（第1、2轮）与 `2026-09-29-tcp-protect-run3`。
 
 ## 实验设计
 

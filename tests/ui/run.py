@@ -15,9 +15,10 @@ import time
 
 from preflight import installed, preflight
 from visual import metrics, verdict
-from build import BUNDLE, sha, verify_hap
+from build import BUNDLE, sha, verify_hap, verify_request
 
 HDC = '/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc'
+RUNS = Path(__file__).resolve().parents[2] / 'build/ui/runs'
 PACKAGES = ('entry-default-unsigned.hap', 'entry-ohosTest-unsigned.hap')
 SUMMARY = r'OHOS_REPORT_RESULT: stream=Tests run: (\d+), Failure: (\d+), Error: (\d+), Pass: (\d+), Ignore: (\d+)'
 
@@ -150,9 +151,17 @@ def run(args):
         return run_locked(args)
 
 
+def save(path, value):
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(value, indent=2) + '\n')
+    tmp.replace(path)
+
+
 def run_locked(args):
     manifest = json.loads((args.pair / 'manifest.json').read_text())
     paths = [args.pair / name for name in PACKAGES]
+    if args.pair.is_symlink() or any(p.is_symlink() for p in [*paths, args.pair / 'manifest.json']):
+        raise ValueError('Linked UI artifacts')
     if {p.name: sha(p) for p in paths} != manifest['packages']:
         raise ValueError('Mismatched artifacts')
     for path, module in zip(paths, ('entry', 'entry_test')):
@@ -178,18 +187,65 @@ def run_locked(args):
         raise ValueError('Unclipped control needs a dual-column window')
     if fixture == 'pages' and not width:
         raise ValueError('Select the expected window breakpoint with --width')
-    if width and fixture not in ('pages', 'unclipped', 'medium'):
-        raise ValueError('Width checks need the pages fixture')
+    if width and fixture not in ('pages', 'latency', 'unclipped', 'medium'):
+        raise ValueError('This fixture does not check window width')
     if args.rounds < 1 or args.rounds > 5:
         raise ValueError('Expected 1 to 5 rounds')
     if not re.fullmatch(r'127\.0\.0\.1:\d+', args.target):
         raise ValueError('Only a local emulator may be selected')
+    verify_request(args.pair, manifest)
+    if RUNS.resolve() != RUNS:
+        raise ValueError('Linked run directory')
+    RUNS.mkdir(parents=True, exist_ok=True, mode=0o700)
+    out = Path(tempfile.mkdtemp(prefix='run-', dir=RUNS))
+    args.run_name = out.name
+    print('UI run', out.name, flush=True)
+    plan = []
+    for iteration in range(1, args.rounds + 1):
+        plan.append([iteration, 'Home', ''])
+        if args.controls and iteration == 1:
+            plan.extend([[iteration, 'Home', 'missing'], [iteration, 'Absent', ''], [iteration, 'Home', 'assert']])
+        plan.extend([iteration, case, 'cleanup' if cleanup_probe else ''] for case in cases)
+        plan.append([iteration, 'Home', ''])
+    record = dict(plan=plan, width=width, fixture=fixture, packages=manifest['packages'],
+                  buildKey=manifest.get('key'), revision=manifest.get('revision'),
+                  source=manifest.get('source'), workspace=manifest.get('workspace'),
+                  toolchainKnown=manifest.get('toolchainKnown'), core=manifest.get('core'),
+                  runner={n: sha(Path(__file__).with_name(n)) for n in ('run.py', 'preflight.py', 'visual.py')},
+                  finished=False, result='NOT RUN')
+    save(out / 'summary.json', record)
+    results = []
+    try:
+        code = execute(args, cases, width, paths, fixture, cleanup_probe, out, record, results)
+    except Exception as exc:
+        record.update(result='FAIL', error=type(exc).__name__)
+        save(out / 'summary.json', record)
+        raise
+    actual = [[row['round'], row['case'], row['probe']] for row in results]
+    if code == 0 and actual == plan and all(row['result'] == 'PASS' for row in results):
+        result = 'PASS'
+    elif code == 2 or (results and results[-1]['result'] == 'NOT RUN'):
+        result = 'NOT RUN'
+    else:
+        result = 'FAIL'
+    if any(row.get('visualReview') == 'NOT RUN' for row in results):
+        record.update(automation=result, visualReview='NOT RUN')
+        if result == 'PASS':
+            result = 'NOT RUN'
+    record.update(finished=True, result=result)
+    save(out / 'summary.json', record)
+    return {'PASS': 0, 'FAIL': 1, 'NOT RUN': 2}[result]
+
+
+def execute(args, cases, width, paths, fixture, cleanup_probe, out, record, results):
     if not shutil.which(args.hdc) or (set(cases) & {'C01', 'V01'} and not shutil.which('magick')):
+        record['reason'] = 'missing HDC or image tool'
         print('NOT RUN missing HDC or required image tool')
         return 2
     targets = subprocess.run([args.hdc, 'list', 'targets'], capture_output=True, text=True,
                              timeout=15, check=True).stdout.splitlines()
     if args.target not in targets:
+        record['reason'] = 'emulator unavailable'
         print('NOT RUN selected emulator unavailable')
         return 2
 
@@ -204,16 +260,17 @@ def run_locked(args):
     if (param('const.product.model') != 'emulator' or kind not in ('tablet', 'phone')
             or param('const.ohos.apiversion') != '26'):
         raise ValueError('Expected API 26 phone/tablet emulator')
+    record.update(device=kind, api=26)
     before, reason = preflight(hdc)
     if reason:
+        record['reason'] = reason
         print('NOT RUN', reason)
         return 2
     if hdc('install', '-r', *paths).count('install bundle successfully') != 2 or installed(hdc) == before:
         raise RuntimeError('Installation not confirmed')
 
-    out = Path(tempfile.mkdtemp(prefix=kind + '-', dir=args.pair))
-    print(kind, out.name, flush=True)
-    results = []
+    record.update(installed=True)
+    save(out / 'summary.json', record)
 
     def release():
         # aa can finish before UITest releases the accessibility connection.
@@ -336,7 +393,7 @@ def run_locked(args):
             if case in ('V02', 'V01Logs'):
                 # Capturing a sequence is not a visual verdict on its contents.
                 results[-1]['visualReview'] = 'NOT RUN'
-            (out / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
+            save(out / 'results.json', results)
             print(kind, iteration, result, case, probe or 'normal', actual, flush=True)
         return actual
 

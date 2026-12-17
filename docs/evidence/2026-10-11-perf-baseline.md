@@ -8,7 +8,7 @@
 | 环境 | 手机 SGT-AL00，商业 HarmonyOS `7.0.0.109(SP6C00E105R3P3)` / API 26，家庭 Wi-Fi（IPv4），USB 连接并充电；代理为 VLESS 节点（本地注入，不记录） |
 | 方法 | 套接字驱动的 sing-box 会话；UI 进程的 Native 探针经 VPN 下载 Cloudflare 测速端点（纯 HTTP，`speed.cloudflare.com` 的两个任播地址，一个路由到代理、一个路由到直连）各 20 MB，只计字节不保存正文；随后并发 50 个小请求经直连出站，每个请求在 sing-box 中产生一次受保护拨号；保护时延由桥接从 Go 线程排队到回执计时。内存取 Extension 进程 `/proc/self/status` 的 `VmRSS`。两轮，每轮新开会话 |
 
-原始日志、脚本与 HAP 保存在 `private-evidence/2026-10-11-perf-baseline/`。
+原始日志、脚本与 HAP 的验收记录 ID 为 `2026-10-11-perf-baseline`。
 
 ## 观察
 

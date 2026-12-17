@@ -16,7 +16,10 @@ class IsolationTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
+        for mocker in (patch('run.RUNS', self.root), patch('run.verify_request')):
+            mocker.start()
+            self.addCleanup(mocker.stop)
         for name in PACKAGES:
             (self.root / name).touch()
         self.args = SimpleNamespace(pair=self.root, target='127.0.0.1:5555', hdc='hdc', rounds=1, controls=False)
@@ -91,6 +94,42 @@ class IsolationTest(unittest.TestCase):
                 else:
                     self.assertEqual(self.execute('N01'), 2)
                 self.assertFalse(any('install' in c or 'force-stop' in c for c in self.calls))
+
+    def test_preflight_refusal_records_the_plan(self):
+        self.fault = 'vpn'
+        self.assertEqual(self.execute('N04'), 2)
+        summary = json.loads(next(self.root.glob('*/summary.json')).read_text())
+        self.assertEqual(summary['result'], 'NOT RUN')
+        self.assertEqual([x[1] for x in summary['plan']], ['Home', 'N04', 'Home'])
+        self.assertNotIn(self.args.target, str(summary))
+
+    def test_interrupt_cannot_leave_successful_summary(self):
+        with patch('run.execute', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.execute('N04')
+        summary = json.loads(next(self.root.glob('*/summary.json')).read_text())
+        self.assertFalse(summary['finished'])
+        self.assertEqual(summary['result'], 'NOT RUN')
+
+    def test_success_exit_without_cases_fails(self):
+        with patch('run.execute', return_value=0):
+            self.assertEqual(self.execute('N04'), 1)
+        summary = json.loads(next(self.root.glob('*/summary.json')).read_text())
+        self.assertEqual(summary['result'], 'FAIL')
+
+    def test_visual_capture_is_not_a_complete_verdict(self):
+        def captured(*args):
+            record, rows = args[-2:]
+            for iteration, case, probe in record['plan']:
+                rows.append(dict(round=iteration, case=case, probe=probe, result='PASS'))
+                if case == 'V02':
+                    rows[-1]['visualReview'] = 'NOT RUN'
+            return 0
+
+        with patch('run.execute', side_effect=captured):
+            self.assertEqual(self.execute('N04', 'V02'), 2)
+        summary = json.loads(next(self.root.glob('*/summary.json')).read_text())
+        self.assertEqual((summary['automation'], summary['result']), ('PASS', 'NOT RUN'))
 
     def test_duplicate_cases_rejected_before_device_access(self):
         for case in ('V01', 'N01'):
