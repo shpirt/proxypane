@@ -193,6 +193,7 @@ function setupHarness(overrides = {}) {
     },
     onRequestGlobalExitSheet: () => { globalExitRequested = true; },
     resolveProfileRouting: overrides.resolveProfileRouting,
+    loadProfileRouting: overrides.loadProfileRouting,
     isProfileOperationBusy: overrides.isProfileOperationBusy,
     connectDeadlineMs: 1000,
     reconnectSettleMs: 0,
@@ -634,6 +635,49 @@ async function main() {
     h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'op-1'), profileRef: 'prof-a:r1' });
     assert.equal(h.session.activeProfileRouting().globalSelectorTag, 'old');
     h.session.dispose();
+  }
+
+  // The socket may reconnect before profile storage loads, including an older revision.
+  for (const mode of ['selected', 'older', 'changed', 'failed', 'live']) {
+    let release;
+    const reads = [];
+    const h = setupHarness({
+      savedSelections: { 'prof-a': { Proxy: 'jp-01' } },
+      loadProfileRouting: ref => {
+        reads.push(ref);
+        return new Promise(resolve => { release = resolve; });
+      }
+    });
+    const s = h.session;
+    h.client.connected = true;
+    h.client.connectionStatus = 'connected';
+    s.observeStatus('connected');
+    const snap = { ...makeSnapshot('session', 'Connected', 'op-attach'), profileRef: 'prof-a:r1' };
+    s.observeSnapshot(snap);
+    s.observeSnapshot(snap);
+    h.nodesCtrl.runLoadGroups();
+    await flush();
+    assert.deepEqual(reads, ['prof-a:r1']);
+    assert.equal(h.nodesCtrl.snapshot().nodeGroups.length, 0);
+    assert.ok(!h.calls.some(c => c[0] === 'selectNode'));
+    if (mode === 'selected') s.setSelectedProfile('prof-a', makeRouting('Proxy', true));
+    else {
+      h.setSelectedRef('prof-a:r2');
+      s.setSelectedProfile('prof-a', makeRouting('Latest'));
+    }
+    if (mode === 'changed') s.observeSnapshot({ ...snap, profileRef: 'prof-a:r2' });
+    release(mode === 'failed' ? undefined : makeRouting('Proxy', mode !== 'live'));
+    await flush();
+    if (mode === 'changed') assert.equal(s.activeProfileRouting().globalSelectorTag, 'Latest');
+    else if (mode === 'failed') {
+      assert.equal(s.activeProfileRouting(), undefined);
+      assert.ok(s.snapshot().userErrorText);
+    } else {
+      assert.equal(s.activeProfileRouting().globalSelectorTag, 'Proxy');
+      assert.equal(h.nodesCtrl.snapshot().nodeGroups.length, mode === 'live' ? 1 : 0);
+      assert.ok(!h.calls.some(c => c[0] === 'selectNode'));
+    }
+    s.dispose();
   }
 
   // On reattach only the running revision can supply routing, even for the same profile id.

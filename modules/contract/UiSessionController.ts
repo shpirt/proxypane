@@ -258,6 +258,7 @@ export interface UiSessionPorts {
   onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string,
     policySelector: string) => void;
   onRequestGlobalExitSheet: () => void;
+  loadProfileRouting?: (ref: string) => Promise<ProfileRoutingCapabilities | undefined>;
   resolveProfileRouting?: (profileId: string, profileRef: string) => ProfileRoutingCapabilities | undefined;
   isProfileOperationBusy?: () => boolean;
   connectDeadlineMs?: number;
@@ -297,6 +298,7 @@ export class UiSessionCoordinator {
   private profileReloadInFlight: boolean = false;
   private runningProfileId: string = '';
   private runningProfileRef: string = '';
+  private pendingRouting: Promise<ProfileRoutingCapabilities | undefined> | undefined = undefined;
   private runningProfileRouting: ProfileRoutingCapabilities | undefined = undefined;
   private selectedProfileId: string = '';
   private selectedSavedMember: string = '';
@@ -550,9 +552,7 @@ export class UiSessionCoordinator {
       if (this.isVpnSessionActive() && this.runningProfileId === profileId &&
         this.runningProfileRef === this.ports.getSelectedProfileRef() && this.runningProfileRouting === undefined) {
         this.runningProfileRouting = routing;
-        if (this.isSessionConnected() && usesProfileSelector(routing)) {
-          this.ports.onNodesRefresh(false);
-        }
+        this.syncConnectedNodes(false);
       }
       if (!this.isVpnSessionActive()) {
         if (usesProfileSelector(routing)) {
@@ -665,7 +665,7 @@ export class UiSessionCoordinator {
       }
       if (this.snapshotView?.session.state === 'Connected') {
         this.ports.onAutoLogSync(true);
-        this.ports.onNodesRefresh(false);
+        this.syncConnectedNodes(false);
         this.armSilentTimer();
       }
     } else {
@@ -695,6 +695,7 @@ export class UiSessionCoordinator {
     const previousTarget = this.lastSnapshot?.policy?.globalOutbound;
     const sameOperation = this.lastSnapshot?.session.operationId === snapshot.session.operationId &&
       this.lastSnapshot?.profileRef === snapshot.profileRef;
+    if (!sameOperation) this.pendingRouting = undefined;
     if (!sameOperation && this.lastSnapshot?.session.state === 'Connected' && snapshot.session.state === 'Connected') {
       this.ports.onNodesClear();
     }
@@ -752,26 +753,8 @@ export class UiSessionCoordinator {
       this.ports.onNodesClear();
     } else {
       this.ports.onAutoLogSync(true);
-      if (this.connectionStatus === 'connected') {
-        this.ports.onNodesRefresh(sameOperation);
-        this.armSilentTimer();
-      }
-      if (snapshot.session.operationId.length > 0 && snapshot.session.operationId !== this.appliedNodeReplayOp) {
-        this.appliedNodeReplayOp = snapshot.session.operationId;
-        // An attached selector already owns its selection. Replay offline choices
-        // only for a new Rule/Direct session started by this controller.
-        const attachingSelector = usesProfileSelector(this.runningProfileRouting) &&
-          this.historyOperation !== snapshot.session.operationId;
-        const policySelector = snapshot.policy?.routingMode === 'global' || attachingSelector ?
-          (this.runningProfileRouting?.globalSelectorTag ?? '') : '';
-        this.ports.onReplaySavedNodes(
-          snapshot.session.operationId,
-          this.runningProfileId,
-          this.runningProfileRef,
-          this.getEpoch(),
-          policySelector
-        );
-      }
+      this.syncConnectedNodes(sameOperation);
+      if (this.connectionStatus === 'connected') this.armSilentTimer();
     }
     const next = describeServiceSnapshot(snapshot);
     if (next !== prev) {
@@ -780,6 +763,50 @@ export class UiSessionCoordinator {
       this.emit();
     }
     this.ports.onNotificationSync();
+  }
+
+  private syncConnectedNodes(ifEmptyOnly: boolean): void {
+    const snapshot = this.snapshotView;
+    if (!snapshot || !this.isSessionConnected()) return;
+    const ref = this.runningProfileRef;
+    if (ref && !this.runningProfileRouting && this.ports.loadProfileRouting) {
+      // The extension can still own a revision absent from the current selection cache.
+      if (this.pendingRouting) return;
+      const request = this.ports.loadProfileRouting(ref);
+      this.pendingRouting = request;
+      const finish = (routing: ProfileRoutingCapabilities | undefined): void => {
+        if (this.pendingRouting !== request) return;
+        this.pendingRouting = undefined;
+        if (this.disposed || this.runningProfileRef !== ref || this.runningProfileRouting ||
+          !this.isSessionConnected()) return;
+        if (routing) {
+          this.runningProfileRouting = routing;
+          this.syncConnectedNodes(false);
+        } else {
+          this.errorKey = userErrorKey('store_error');
+        }
+        this.emit();
+      };
+      request.then(finish, (): void => finish(undefined));
+      return;
+    }
+    this.ports.onNodesRefresh(ifEmptyOnly);
+    if (snapshot.session.operationId.length > 0 && snapshot.session.operationId !== this.appliedNodeReplayOp) {
+      this.appliedNodeReplayOp = snapshot.session.operationId;
+      // An attached selector already owns its selection. Replay offline choices
+      // only for a new Rule/Direct session started by this controller.
+      const attachingSelector = usesProfileSelector(this.runningProfileRouting) &&
+        this.historyOperation !== snapshot.session.operationId;
+      const policySelector = snapshot.policy?.routingMode === 'global' || attachingSelector ?
+        (this.runningProfileRouting?.globalSelectorTag ?? '') : '';
+      this.ports.onReplaySavedNodes(
+        snapshot.session.operationId,
+        this.runningProfileId,
+        this.runningProfileRef,
+        this.getEpoch(),
+        policySelector
+      );
+    }
   }
 
   observeTraffic(traffic: TrafficSnapshot): void {
@@ -830,6 +857,7 @@ export class UiSessionCoordinator {
     this.activeSessionPolicy = undefined;
     this.runningProfileId = '';
     this.runningProfileRef = '';
+    this.pendingRouting = undefined;
     this.runningProfileRouting = undefined;
   }
 

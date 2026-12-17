@@ -324,6 +324,8 @@ export class UiNodesController {
       this.clearRuntime();
       return;
     }
+    // A manual tab refresh can race the initial read of the running revision.
+    if (this.ports.getRunningProfileRef() && !this.ports.getActiveRouting()) return;
     const gen = ++this.nodesOpGen;
     const previousGroups = this.runtimeGroupsState === 'idle' ? this.offlineNodeGroups : this.nodeGroups;
     this.runtimeGroupsState = 'loading';

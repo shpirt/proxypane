@@ -176,6 +176,8 @@ export class EntryRuntime {
         });
       },
       onRequestGlobalExitSheet: (): void => { if (!this.lifecycle.disposed) this.ports.onRequestExit(); },
+      loadProfileRouting: async (ref: string): Promise<ProfileRoutingCapabilities | undefined> =>
+        this.profiles?.loadCapabilities(ref),
       resolveProfileRouting: (_profileId: string, profileRef: string): ProfileRoutingCapabilities | undefined =>
         this.profiles?.capabilities(profileRef),
       isProfileOperationBusy: (): boolean => this.profileCtrl?.snapshot().profileBusy ?? false,

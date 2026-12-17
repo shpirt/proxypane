@@ -108,6 +108,14 @@ export class ProfileBinding {
     return this.routing.get(ref);
   }
 
+  async loadCapabilities(ref: string): Promise<ProfileRoutingCapabilities | undefined> {
+    const body = await this.store.readBody(ref);
+    if (this.ports.disposed() || this.ports.session.getRunningProfileRef() !== ref) return undefined;
+    const caps = analyzeProfileRouting(body);
+    this.routing.set(ref, caps);
+    return caps;
+  }
+
   async validate(policy: SessionPolicy, ref: string): Promise<string> {
     if (!ref) return '';
     try {
