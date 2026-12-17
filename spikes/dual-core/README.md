@@ -65,3 +65,15 @@ python3 -B spikes/dual-core/offline/check_hap.py
 冷启动后每轮只点一次。solo 单独启动第二组件。idle 先启动第一组件，确认就绪后再请求第二组件。tun 由第一组件建立仅限探针应用、仅路由测试地址 192.0.2.1/32 的 TUN 后再请求第二组件。第二组件从不创建连接。第一组件持有连接并调用 destroy 释放，两个组件分别请求自停。
 
 对照 `PPPair` 中两个 onCreate 的 PID、启动结果和销毁顺序，同时采样 vpn-tun。等待本轮清理结束并核实无残留进程和隧道，再重新冷启动下一轮。若出现授权提示或未清理，停止实验并记录，不能把启动请求返回成功计为进程隔离成功。见[实测](../../docs/evidence/2026-12-17-dual-core-offline.md#补测二--同包两个-vpn-extension)。
+
+## D · 应用重启换核
+
+沿用 A 的干净模板、固定库、隔离签名和包检查。只需执行 `python3 -B spikes/dual-core/restart/overlay.py`（内部调用 B 的 overlay），再按 A 构建和验证。使用独立探针包，手动断开已有 VPN，保持解锁并允许探针 VPN 授权。该实验会改变系统 VPN 状态。不要将此入口移入发布包。
+
+首次启动默认 sing-box，后续按探针私有文件选择。每次启动在 PPExit 日志查 D ui，确认旧 UI PID 已不存在且独占锁可获取。PPDual 的 case=1、2 分别调用 sing-box 指标和 mihomo 固定 YAML 解析。检查 before=0、after=case、b=-2、ok=1。界面重建或旧 PID 复用造成的阻断不算通过。分别验证：
+
+- Switch UI 只更新私有选择并调用 ApplicationContext.restartApp。核对新 PID、目标库和进程锁。旧 UI 不依赖 onDestroy 清理。
+- Rapid retry 在下一次启动后约 700 ms 再请求反向重启一次。记录结果，若系统拒绝，检查 retained 与实际装载一致。计时从系统首次重启成功算起，慢启动时可能已超出三秒，须核对时间和实际返回码。
+- Switch with TUN 在当前内核下显式启动 VPN Extension，以相同选择运行 A 的内核入口。隧道只对本探针和文档保留地址设置路由，不转发。收到 ready 后发停止命令，等 destroy 完成、旧 PID 消失且锁可获取，再切换 UI。新 UI 不自动启动 VPN。间隔至少三秒再次点击验证反向切换，并再启动一次验证返回的内核。结束后核对探针 VPN 进程与隧道消失。
+
+该实验仅覆盖主动操作的正常进程链与限频。探针的选择文件在同步异常时恢复，不能处理写完后进程意外死亡等崩溃窗口。记录的 PID 只用于同一次系统启动内的短期观察。测试前后不要复用仍有活动实例的探针工程。

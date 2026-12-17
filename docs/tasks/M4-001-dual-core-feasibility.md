@@ -21,7 +21,7 @@
 | [配置校验实现](../../spikes/sing-box/box_session.go.fixture)、[配置管理](../../modules/profile-store/ProfileManager.ts)、[存储](../../modules/profile-store/ProfileStore.ts) | 原生检查包含构造与关闭。存储已有 family/dialect 和内核目录，读取修订不能单独证明当前选中版本 | 保留真实校验强度。运行目标绑定不可变内容，处理失败后修订号复用及延迟响应 |
 | [会话控制器](../../modules/contract/UiSessionController.ts)、[节点控制器](../../modules/contract/UiNodesController.ts) | 默认出口、内核缓存、内部 selector、节点重放与停止重连交织 | 先用真实样例固定语义，提取纯决策，保留原执行路径与单一取消责任方 |
 
-## 三项独立实验
+## 隔离实验
 
 ### A · 包内加载与隔离
 
@@ -41,6 +41,10 @@
 2. 用语法有效但内核拒绝的配置作负对照。不得出现 VPN 授权弹窗、联网、监听、占用运行目录或中断现有连接。校验候选通过私有引用读取，拒绝越界路径。仅回传脱敏结果，超时与死亡后回收临时数据。
 3. 校验结果绑定请求、内容摘要、目标实现与版本、派生策略。模拟候选替换、迟到响应及订阅刷新失败，原有效修订保持可用。若不可行，停止迁移；将校验延迟至首次启动需另行确认产品语义和回滚方案。
 
+## D · 应用级选择与进程重启
+
+[双端实验记录](../evidence/2026-12-18-dual-core-restart.md)验证 UI 与 Extension 固定同一实现，换核先退出 Extension 再重启应用。正式采用前需复核 UI 装载约束及离线校验副作用。
+
 ## 验收与证据
 
 | 验收项 | 当前结果 | 后续证据 |
@@ -53,6 +57,7 @@
 | B 正式单核会话快速停启与资源释放 | NOT RUN | 补真实 TUN、保护副本、回调及重新附着证据 |
 | C 双端标准子进程校验 | FAIL | [手机 801、平板 sing-box 正反例](../evidence/2026-12-17-dual-core-offline.md) |
 | C 同包两个 VPN Extension 进程隔离 | FAIL | [其他 Extension 的限制与手机双组件实测](../evidence/2026-12-17-dual-core-offline.md#补测一--无需-vpn-授权的-extension) |
+| D 应用重启双向换核与限频回退 | PASS | 仅限独立探针，正式会话与完整校验 NOT RUN |
 | C 完整校验不干扰运行会话 | NOT RUN | 权限、资源、校验结果与故障对照 |
 
 各实验按[模板](../templates/experiment.md)记录版本、最小复现、可观察结果和限制。首次可复现阻断即可结束该轮；保留原 sing-box 路径。真机转发与出口保护留给正式适配验收。变更生命周期、公共接口或保护路径后须独立复核。
