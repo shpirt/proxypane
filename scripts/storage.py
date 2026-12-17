@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import time
@@ -97,22 +98,92 @@ def ui_packages(root, now):
             yield from paths
 
 
+def unpinned(folder):
+    return (folder.is_dir() and not folder.is_symlink()
+            and not any(os.path.lexists(folder / name) for name in ('.keep', '.git')))
+
+
+def legacy(build, evidence):
+    """Only the two retired pair layouts and the known one-time package archives."""
+    if unpinned(build):
+        for parent, prefix, version in ((build, 'ui-', None), (build / 'ui', 'pair-', 'ui-cache-v1')):
+            if not unpinned(parent):
+                continue
+            for pair in parent.glob(prefix + '*'):
+                if not re.fullmatch(prefix + r'[0-9a-f]{8}-[\w-]{8}', pair.name) or not unpinned(pair):
+                    continue
+                data = metadata(pair / 'manifest.json')
+                if (data.get('storage') != version or not {'core', 'revision', 'fixture', 'suite'} <= data.keys()
+                        or not isinstance(data.get('packages'), dict) or set(data['packages']) != set(PACKAGES)):
+                    continue
+                files = [pair / name for name in PACKAGES]
+                if all(matches(p, data['packages'][p.name]) for p in files):
+                    yield from ((p, data['packages'][p.name]) for p in files)
+    parents = [build]
+    root = build.parent / 'private-evidence'
+    if evidence and unpinned(root):
+        parents.extend(p for p in root.glob('2026-12-*-m3-*') if 'release' not in p.name.lower())
+    for parent in parents:
+        archive = parent / 'packages-20261217'
+        if not unpinned(parent) or not unpinned(archive):
+            continue
+        data = metadata(archive / 'index.json')
+        files = data.get('files')
+        if not isinstance(files, dict) or not files:
+            continue
+        base = parent.relative_to(build.parent)
+        if any(not Path(name).is_relative_to(base) or '..' in Path(name).parts
+               or any(protected(part) and part != 'outputs' for part in Path(name).parts)
+               or Path(name).suffix not in ('.hap', '.so') for name in files):
+            continue
+        path = archive / 'originals.tar.zst'
+        if matches(path, data.get('archive')):
+            yield path, data['archive']
+
+
+def metadata(path):
+    if path.is_file() and not path.is_symlink():
+        try:
+            data = json.loads(path.read_bytes())
+            if isinstance(data, dict):
+                return data
+        except ValueError:
+            pass
+    return {}
+
+
+def matches(path, expected):
+    return (not path.is_symlink() and path.is_file() and path.stat().st_nlink == 1
+            and hashlib.sha256(path.read_bytes()).hexdigest() == expected)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--archives-before', type=datetime.date.fromisoformat, metavar='YYYY-MM-DD',
                         help='Select historical build copies older than local midnight')
-    parser.add_argument('--include-evidence', action='store_true', help='Include archived compiler caches only')
+    parser.add_argument('--include-evidence', action='store_true', help='Include matching private evidence')
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--legacy', action='store_true', help='Retire pre-migration pairs and 20261217 archives')
+    parser.add_argument('--confirm', help='Exact digest from --legacy preview')
     args = parser.parse_args()
-    if args.include_evidence and not args.archives_before:
-        parser.error('--include-evidence requires --archives-before')
+    if args.legacy and args.archives_before or args.confirm and not args.legacy:
+        parser.error('Use --legacy separately, with --confirm for --apply')
+    if args.include_evidence and not (args.archives_before or args.legacy):
+        parser.error('--include-evidence requires --archives-before or --legacy')
     build = ROOT / 'build'
     if build.is_symlink():
         parser.error('Refusing symlinked build directory')
     build.mkdir(exist_ok=True)
     with (build / '.ui-run.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if args.archives_before:
+        if args.legacy:
+            targets = dict(sorted(legacy(build, args.include_evidence)))
+            digest = hashlib.sha256(json.dumps([(str(p.relative_to(ROOT)), h)
+                                                for p, h in targets.items()]).encode()).hexdigest()
+            print('Legacy digest', digest)
+            if args.apply and args.confirm != digest:
+                parser.error('Missing or changed preview digest')
+        elif args.archives_before:
             before = time.mktime(args.archives_before.timetuple())
             if before > time.time():
                 parser.error('Cutoff must not be in the future')
@@ -129,7 +200,9 @@ def main():
             total += size
             print(f'{size / 2**20:8.1f} MiB  {path.relative_to(ROOT)}')
             if args.apply:
-                if path.is_dir():
+                if args.legacy and (path.resolve() != path or not matches(path, targets[path])):
+                    parser.error('Legacy file changed during cleanup')
+                if not args.legacy and path.is_dir():
                     shutil.rmtree(path)
                 else:
                     path.unlink()

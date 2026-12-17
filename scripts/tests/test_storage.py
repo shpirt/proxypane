@@ -19,7 +19,7 @@ class StorageTest(unittest.TestCase):
     def setUp(self):
         sandbox = tempfile.TemporaryDirectory()
         self.addCleanup(sandbox.cleanup)
-        self.root = Path(sandbox.name)
+        self.root = Path(sandbox.name).resolve()
         self.build = self.root / 'build'
         self.now = time.time()
 
@@ -107,3 +107,48 @@ class StorageTest(unittest.TestCase):
                 self.assertEqual((pair / name).exists(), i != 1)
             self.assertTrue((pair / 'results.json').exists())
             self.assertTrue((pair / 'manifest.json').exists())
+
+    def test_legacy_retirement_requires_unchanged_manifest_and_preserves_results(self):
+        pair = self.build / 'ui-1234abcd-abcdefgh'
+        pair.mkdir(parents=True)
+        hashes = {n: hashlib.sha256(b'hap').hexdigest() for n in storage.PACKAGES}
+        for name in hashes:
+            (pair / name).write_bytes(b'hap')
+        meta = dict(core='test', revision='old', fixture='pages', suite='test', packages=hashes)
+        (pair / 'manifest.json').write_text(json.dumps(meta))
+        (pair / 'results.json').touch()
+        args = ['--legacy']
+        output = io.StringIO()
+        with patch.object(storage, 'ROOT', self.root), patch.object(sys, 'argv', ['storage', *args]), \
+                contextlib.redirect_stdout(output):
+            storage.main()
+        digest = output.getvalue().splitlines()[0].split()[-1]
+        args.extend(['--apply', '--confirm', digest])
+        (pair / '.keep').touch()
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.run_cli(*args)
+        (pair / '.keep').unlink()
+        file = pair / storage.PACKAGES[0]
+        file.write_bytes(b'changed')
+        self.assertFalse(list(storage.legacy(self.build, False)))
+        file.write_bytes(b'hap')
+        self.run_cli(*args)
+        self.assertFalse(file.exists())
+        self.assertTrue((pair / 'results.json').exists())
+        self.assertFalse(list(storage.legacy(self.build, False)))
+
+    def test_legacy_archive_requires_opt_in_and_rejects_links_or_release_entries(self):
+        parent = self.root / 'private-evidence/2026-12-15-m3-demo'
+        archive = parent / 'packages-20261217'
+        archive.mkdir(parents=True)
+        original = archive / 'originals.tar.zst'
+        original.write_bytes(b'old')
+        sha = hashlib.sha256(b'old').hexdigest()
+        for folder in ('release-v1', 'debug'):
+            files = {str(parent.relative_to(self.root) / folder / 'test.hap'): sha}
+            (archive / 'index.json').write_text(json.dumps(dict(files=files, archive=sha)))
+            self.assertFalse(list(storage.legacy(self.build, False)))
+            self.assertEqual(list(storage.legacy(self.build, True)), [(original, sha)] if folder == 'debug' else [])
+        original.rename(parent / 'saved')
+        original.symlink_to(parent / 'saved')
+        self.assertFalse(list(storage.legacy(self.build, True)))
