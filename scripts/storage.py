@@ -16,6 +16,11 @@ PACKAGES = ('entry-default-unsigned.hap', 'entry-ohosTest-unsigned.hap')
 PROTECTED = {'.git', '.keep', 'local-evidence', 'release', 'releases', 'outputs'}
 
 
+def protected(name):
+    folded = name.casefold()
+    return folded in PROTECTED or folded.startswith('release')
+
+
 def generated(root, before):
     """Historical archive copies only. Never walk the checkout's own apps/harmony."""
     if root.is_symlink() or root.name not in ('build', 'private-evidence'):
@@ -39,7 +44,7 @@ def generated(root, before):
                     if folder.is_dir() and safe_generated(folder, before):
                         yield folder
             continue
-        children[:] = [c for c in children if c not in PROTECTED and not c.startswith('release-')]
+        children[:] = [c for c in children if not protected(c)]
 
 
 def safe_generated(folder, before):
@@ -48,7 +53,7 @@ def safe_generated(folder, before):
     for item in (folder, *folder.rglob('*')):
         info = item.lstat()
         if (not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
-                or info.st_mtime >= before or item.name in PROTECTED
+                or info.st_mtime >= before or protected(item.name)
                 or (item.suffix.lower() in {'.jpg', '.jpeg', '.png', '.webp'}
                     and 'res' not in item.relative_to(folder).parts)
                 or item.suffix.lower() in {'.hap', '.app', '.har', '.p12', '.cer', '.mp4', '.zip'}):

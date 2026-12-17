@@ -65,6 +65,21 @@ class StorageTest(unittest.TestCase):
         self.assertFalse((base / 'intermediates').exists())
         self.assertTrue((base / 'outputs/sample').exists())
 
+    def test_release_ancestors_protect_both_archive_roots_and_nested_artifacts(self):
+        for parent in [self.build, self.root / 'private-evidence']:
+            for name in ['Release', 'RELEASES', 'release_1', 'ReLeAsE-v2', 'releases.3']:
+                base = self.archive(parent / 'old' / name / 'nested')
+                for path in base.rglob('*'):
+                    os.utime(path, (1, 1))
+            mixed = self.archive(parent / 'mixed')
+            (mixed / 'cache/Release_1').mkdir()
+            for path in mixed.rglob('*'):
+                os.utime(path, (1, 1))
+            self.assertEqual(list(storage.generated(parent, self.now + 30)), [mixed / 'intermediates'])
+        self.run_cli('--archives-before', '2020-01-01', '--include-evidence', '--apply')
+        self.assertEqual(len(list(self.root.rglob('cache/sample'))), 12)
+        self.assertEqual(len(list(self.root.rglob('intermediates/sample'))), 10)
+
     def test_pair_retention_preserves_pins_recent_reports_and_modified_files(self):
         pairs = []
         for i in range(5):
