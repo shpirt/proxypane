@@ -95,7 +95,7 @@ REGISTRY = {"schemaVersion": 1, "cores": [
 SINGBOX = REGISTRY["cores"][0]["build"]
 
 
-MODULE = {"module": {"name": "entry", "extensionAbilities": [{"name": "VpnAbility", "type": "vpn", "exported": False}]}}
+MODULE = {"app": {"versionName": "0.9.7"}, "module": {"name": "entry", "extensionAbilities": [{"name": "VpnAbility", "type": "vpn", "exported": False}]}}
 
 
 def make_hap(libraries, module=None):
@@ -275,6 +275,7 @@ class Main(unittest.TestCase):
         (self.artifacts / "libppsingbox.h").write_text("\n".join(ABI) + "\n")
         registry = json.loads(json.dumps(REGISTRY))
         registry["cores"][0]["build"]["artifactSha256"] = hashlib.sha256(self.core).hexdigest()
+        registry["cores"][0]["build"]["goModule"] = "example.com/core"
         registry["cores"][0].update(version="v1", license="GPL-3.0-or-later")
         self.registry = base / "cores.json"
         self.registry.write_text(json.dumps(registry))
@@ -458,6 +459,10 @@ class Main(unittest.TestCase):
         self.assertTrue(self.hap.exists() and self.sbom_path().exists())
         inputs = json.loads((build_app.INPUTS / "inputs.json").read_text())
         self.assertTrue(inputs["pinned"])
+        packages = {p["SPDXID"]: p for p in json.loads(self.sbom_path().read_text())["packages"]}
+        self.assertEqual(packages["SPDXRef-proxypane"]["versionInfo"], "0.9.7")
+        self.assertEqual(packages["SPDXRef-core"]["name"], "example.com/core")
+        self.assertIn(inputs["librarySha256"], packages["SPDXRef-core"]["comment"])
 
     def test_developer_incremental_keeps_inputs_but_repackages(self):
         self.assertIn('clean fallback', self.run_main('--dev-incremental')[1])

@@ -532,12 +532,16 @@ def execute(args, root, revision):
         try:
             with zipfile.ZipFile(hap) as package:
                 packaged_core = package.read(LIBS + build["library"])
+                application = json.loads(package.read("module.json")).get("app")
+                version = application.get("versionName") if isinstance(application, dict) else None
+                if not isinstance(version, str) or not version.strip():
+                    raise BuildError("module.json lacks app.versionName")
         except (zipfile.BadZipFile, zlib.error) as error:
             raise BuildError(f"corrupt HAP archive ({error})") from error
         pinned = digest == build["artifactSha256"]
         reviews = sbom.load_reviews(root / "config" / "license-review.json")
         document, problems = sbom.build_document(args.core, core, packaged_core, args.module_cache, reviews,
-                                                 pinned=pinned)
+                                                 pinned=pinned, app_version=version)
         sbom_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         if problems:
             raise BuildError(f"SBOM: {len(problems)} dependency license problem(s): {'; '.join(problems)}")
