@@ -1,3 +1,5 @@
+import { filter, settings, apps, capacity, catalog } from './Settings';
+import { connections, keyboardEmpty, keyboardLong, processLogs } from './Monitoring';
 import { blocked, rapid } from './Pending';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { describe, expect, it } from '@ohos/hypium';
@@ -12,7 +14,14 @@ async function offline(scenario: (driver: Driver) => Promise<void>): Promise<voi
   await withProfile(async (): Promise<void> => {
     const driver = await launch();
     await required(driver, 'home-status-card');
-    await scenario(driver);
+    try {
+      const width = abilityDelegatorRegistry.getArguments().parameters['-s width'];
+      if (width && AppStorage.get<string>('ui-width') !== width) throw new Error('Wrong window breakpoint');
+      await scenario(driver);
+    } catch (error) {
+      await driver.screenCapture(abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir + '/pp-failure.png');
+      throw error as Error;
+    }
   });
 }
 
@@ -36,6 +45,50 @@ export default function suite(): void {
     it('P01', 0, async () => { await offline(profiles); });
     it('H02', 0, async () => { await offline(blocked); });
     it('N03', 0, async () => { await offline(rapid); });
+    it('N04', 0, async () => {
+      AppStorage.setOrCreate('ui-filter', true);
+      try {
+        await offline(filter);
+      } finally {
+        AppStorage.setOrCreate('ui-filter', false);
+      }
+    });
+    it('S01', 0, async () => { await offline(settings); });
+    it('A01', 0, async () => { await offline(apps); });
+    it('A01Capacity', 0, async () => {
+      AppStorage.setOrCreate('ui-capacity', true);
+      try {
+        await offline(capacity);
+      } finally {
+        AppStorage.setOrCreate('ui-capacity', false);
+      }
+    });
+    it('A02', 0, async () => { await offline(catalog); });
+    it('C01', 0, async () => {
+      AppStorage.setOrCreate('ui-connections', true);
+      try {
+        await offline(connections);
+      } finally {
+        AppStorage.setOrCreate('ui-connections', false);
+      }
+    });
+    it('L01Empty', 0, async () => { await offline(keyboardEmpty); });
+    it('L01Long', 0, async () => {
+      AppStorage.setOrCreate('ui-long', true);
+      try {
+        await offline(keyboardLong);
+      } finally {
+        AppStorage.setOrCreate('ui-long', false);
+      }
+    });
+    it('L02', 0, async () => {
+      AppStorage.setOrCreate('ui-long', true);
+      try {
+        await offline(processLogs);
+      } finally {
+        AppStorage.setOrCreate('ui-long', false);
+      }
+    });
     it('H01', 0, async () => { await offline(modes); });
   });
 }

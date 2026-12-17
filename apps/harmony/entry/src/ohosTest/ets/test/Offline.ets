@@ -1,11 +1,11 @@
 import { Driver, MatchPattern, ON } from '@kit.TestKit';
 import { inside, nodes, required, restart, tab, tap } from './Actions';
 
-async function selected(driver: Driver, id: string, value: boolean): Promise<void> {
+export async function selected(driver: Driver, id: string, value: boolean): Promise<void> {
   if (!await driver.waitForComponent(ON.id(id).selected(value), 3000)) throw new Error('Selection ' + id);
 }
 
-async function option(driver: Driver, id: string): Promise<void> {
+export async function option(driver: Driver, id: string): Promise<void> {
   await tap(driver, 'nodes-sort-btn');
   await tap(driver, id);
   const deadline = Date.now() + 3000;

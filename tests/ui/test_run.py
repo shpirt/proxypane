@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from run import BUNDLE, PACKAGES, cases_for, classify, run, sha
+from run import BUNDLE, PACKAGES, cases_for, classify, run, run_locked, sha
 
 PASS = """OHOS_REPORT_SUM: 1
 OHOS_REPORT_STATUS: class=ProxyPane
@@ -21,6 +21,14 @@ user test finished.
 
 
 class ReportTest(unittest.TestCase):
+    @patch('run.run_locked')
+    @patch('run.fcntl.flock', side_effect=BlockingIOError)
+    def test_busy_emulator_stops_before_install(self, lock, execute):
+        with self.assertRaisesRegex(RuntimeError, 'Another emulator'):
+            run(SimpleNamespace())
+        lock.assert_called_once()
+        execute.assert_not_called()
+
     def test_only_requested_case_counts(self):
         self.assertEqual(classify(PASS, 'Home'), 'passed')
         self.assertNotEqual(classify(PASS, 'N01'), 'passed')
@@ -53,8 +61,32 @@ class ReportTest(unittest.TestCase):
                          'wrong sorted selection')
         self.assertEqual(classify(output + 'Error in N02, Missing Beryl\n', 'N02'), 'unexpected failure')
 
-    def check_report(self, fixture, screenshot, expected):
+    def test_group_regression_distinct_from_wrong_window(self):
+        output = PASS.replace('Home', 'N04').replace('Error: 0, Pass: 1', 'Error: 1, Pass: 0')
+        output = output.replace('STATUS_CODE: 0', 'STATUS_CODE: -1')
+        self.assertEqual(classify(output + 'Error in N04, Missing Beryl in node-1-0\n', 'N04'),
+                         'visible group missing Beryl')
+        self.assertEqual(classify(output + 'Error in N04, Wrong window breakpoint\n', 'N04'),
+                         'wrong window breakpoint')
+
+    def test_page_scope_and_isolated_keyboard_cases(self):
+        self.assertEqual(cases_for('medium'), ('C01', 'L02'))
+        self.assertEqual(cases_for('unclipped'), ('C01',))
+        self.assertEqual(cases_for('pages'), ('N04', 'S01', 'A01', 'A01Capacity', 'A02', 'C01', 'L01Empty', 'L01Long', 'L02'))
+
+    def test_adjacent_card_regression_fails_report(self):
+        self.check_report('pages', b'\x89PNG\r\n\x1a\n', 'FAIL', changed=True)
+
+    def test_unclipped_control_cannot_pass_with_identical_pixels(self):
+        self.check_report('unclipped', b'\x89PNG\r\n\x1a\n', 'FAIL')
+
+    def test_static_neighbour_passes(self):
+        self.check_report('pages', b'\x89PNG\r\n\x1a\n', 'PASS')
+
+    def check_report(self, fixture, screenshot, expected, changed=False):
         def command(cmd, **kwargs):
+            if cmd[0] == 'magick':
+                return SimpleNamespace(stdout=Path(cmd[1]).read_bytes())
             args = cmd[3:]
             if 'param' in args:
                 return SimpleNamespace(stdout={'const.product.devicetype': 'phone', 'const.product.model': 'emulator',
@@ -63,7 +95,7 @@ class ReportTest(unittest.TestCase):
                 case = args[args.index('class') + 1].split('#')[1]
                 return SimpleNamespace(stdout=PASS.replace('Home', case))
             if args[0] == 'file':
-                Path(args[-1]).write_bytes(screenshot)
+                Path(args[-1]).write_bytes(screenshot + (b'changed' if changed and 'after' in str(args[-1]) else b''))
                 return SimpleNamespace(stdout='')
             if args[1].startswith('pidof'):
                 return SimpleNamespace(stdout='idle')
@@ -86,13 +118,20 @@ class ReportTest(unittest.TestCase):
             manifest = dict(packages={name: sha(pair / name) for name in PACKAGES}, fixture=fixture, revision='test')
             (pair / 'manifest.json').write_text(json.dumps(manifest))
             args = SimpleNamespace(pair=pair, target='127.0.0.1:5555', hdc='hdc', rounds=1, controls=False)
+            if fixture in ('pages', 'unclipped'):
+                args.width = 'lg'
+                args.case = ['C01']
             if screenshot == b'invalid':
                 with self.assertRaisesRegex(RuntimeError, 'Missing screenshot'):
-                    run(args)
+                    run_locked(args)
             else:
-                self.assertEqual(run(args), int(expected == 'FAIL'))
+                self.assertEqual(run_locked(args), int(expected == 'FAIL'))
             rows = json.loads(next(pair.glob('*/results.json')).read_text())
             self.assertEqual(rows[1]['result'], expected)
+            if fixture == 'unclipped':
+                self.assertEqual(rows[1]['actual'], 'unclipped control escaped detection')
+            if changed:
+                self.assertEqual(rows[1]['actual'], 'adjacent card changed during swipe')
 
     def test_undetected_mutation_fails_report(self):
         self.check_report('stale', b'', 'FAIL')
@@ -113,7 +152,7 @@ class ReportTest(unittest.TestCase):
             (pair / 'manifest.json').write_text(json.dumps({'packages': hashes}))
             (pair / PACKAGES[1]).write_bytes(b'unrelated')
             with self.assertRaisesRegex(ValueError, 'Mismatched artifacts'):
-                run(SimpleNamespace(pair=pair))
+                run_locked(SimpleNamespace(pair=pair))
             command.assert_not_called()
 
 

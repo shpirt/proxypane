@@ -94,7 +94,10 @@ def build(ref, fixture):
         if original.count('"com.shpirt.proxypane"') != 1:
             raise ValueError('Unknown application ID')
         scope.write_text(original.replace('"com.shpirt.proxypane"', json.dumps(BUNDLE)))
-        if fixture != 'none':
+        if fixture in ('pages', 'unclipped', 'medium'):
+            from pages import inject_pages
+            inject_pages(app, fixture)
+        elif fixture != 'none':
             inject_latency(app, fixture == 'stale')
         hashes = {}
         for target, module in [('default', 'entry'), ('ohosTest', 'entry@ohosTest')]:
@@ -106,6 +109,9 @@ def build(ref, fixture):
             hashes[name] = sha(path)
         suite = {str(p.relative_to(app / SUITE)): sha(p) for p in (app / SUITE).rglob('*') if p.is_file()}
         manifest = dict(fixture=fixture, revision=rev, suite=suite, packages=hashes, core=core['librarySha256'])
+        if fixture in ('pages', 'unclipped', 'medium'):
+            manifest['injection'] = {name: sha(Path(__file__).with_name(name))
+                                     for name in ('pages.py', 'pages.ets', 'build.py')}
         (dest / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
     print(dest)
 
@@ -113,6 +119,6 @@ def build(ref, fixture):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rev', default='HEAD')
-    parser.add_argument('--fixture', choices=('none', 'latency', 'stale'), default='none')
+    parser.add_argument('--fixture', choices=('none', 'latency', 'stale', 'pages', 'unclipped', 'medium'), default='none')
     args = parser.parse_args()
     build(args.rev, args.fixture)

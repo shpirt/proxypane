@@ -10,10 +10,11 @@ export const members = ['Atlas', 'Beryl', 'Cedar', 'Dune', 'Ember', 'Fern', 'Gla
 export function profileBody(reverse: boolean): string {
   const names = members.slice();
   if (reverse) names.reverse();
+  const filtered = AppStorage.get<boolean>('ui-filter');
   const tags = JSON.stringify(names);
   const groups = [
-    `{"type":"selector","tag":"Manual","outbounds":${tags},"default":"Atlas"}`,
-    `{"type":"urltest","tag":"Auto","outbounds":${tags}}`
+    `{"type":"selector","tag":"Manual","outbounds":${filtered ? '["Atlas"]' : tags},"default":"Atlas"}`,
+    `{"type":"urltest","tag":"Auto","outbounds":${filtered ? '["Beryl"]' : tags}}`
   ];
   if (reverse) groups.reverse();
   const nodes = names.map((name: string): string => {
@@ -30,8 +31,12 @@ export async function withProfile(test: () => Promise<void>): Promise<void> {
   const store = openProfileStore(ctx);
   if ((await store.list()).length !== 0) throw new Error('Expected an empty isolated store');
   const storage = new HarmonyPreferencesStorage(ctx);
-  const defaults = serializeSessionPreferences(defaultSessionPreferences());
-  const previous = storage.readSync() ?? defaults;
+  const initial = defaultSessionPreferences();
+  if (AppStorage.get<boolean>('ui-capacity')) {
+    for (let i = 0; i < 254; i++) initial.appProxyOnlyBundles.push('org.app' + i);
+  }
+  const defaults = serializeSessionPreferences(initial);
+  const previous = storage.readSync() ?? serializeSessionPreferences(defaultSessionPreferences());
   const manager = createProfileManager(store, ctx.filesDir, () => false, () => '');
   const a = await manager.importFile('UI-A', profileBody(false), true);
   try {
