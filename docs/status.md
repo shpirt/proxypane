@@ -26,7 +26,7 @@
 | [M3-008](tasks/M3-008-log-improvements.md) | in_progress | 真机核对进程历史分组、缺失提示、复制和导出，待独立复核 |
 | [M3-009](tasks/M3-009-internationalization.md) | in_progress | 三语界面与英文诊断包已实现，待系统语言切换补测与独立复核 |
 | [M3-010](tasks/M3-010-singbox-profile-hardening.md) | in_progress | 混合端口与跨配置出口已补回归，待独立复核。[同网段选路](tasks/M3-006-quality-audit.md#同网段选路专项)单独跟进 |
-| [M3-011](tasks/M3-011-ui-automation.md) | in_progress | T4 双端模拟器视觉复验、手机真机 D01 PASS，下一阶段 T5 持续运行 |
+| [M3-011](tasks/M3-011-ui-automation.md) | in_progress | T5 本地严格主机 CI、普通包与测试包构建、专用手机模拟器抽测 PASS，待整体复核 |
 
 [M3-007 配置管理收尾](tasks/M3-007-profile-storage.md) 已完成。
 
