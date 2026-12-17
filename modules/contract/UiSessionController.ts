@@ -1354,6 +1354,7 @@ export class UiSessionCoordinator {
       if (this.disposed) {
         return false;
       }
+      if (this.lastAuthDeniedAttempt === attempt) return false;
       if (this.isConnectCancelled(attempt)) {
         this.ports.client.stop(endpoint, rev).catch((): void => {});
         this.ports.onShow('message', 'Connection cancelled');
@@ -1363,6 +1364,7 @@ export class UiSessionCoordinator {
       if (this.disposed) {
         return false;
       }
+      if (this.lastAuthDeniedAttempt === attempt) return false;
       if (this.isConnectCancelled(attempt)) {
         this.ports.client.stop(endpoint, rev).catch((): void => {});
         this.ports.onShow('message', 'Connection cancelled');
@@ -1373,6 +1375,7 @@ export class UiSessionCoordinator {
       if (this.disposed) {
         return false;
       }
+      if (this.lastAuthDeniedAttempt === attempt) return false;
       if (this.isConnectCancelled(attempt)) {
         this.ports.client.stop(endpoint, rev).catch((): void => {});
         this.ports.onShow('message', 'Connection cancelled');

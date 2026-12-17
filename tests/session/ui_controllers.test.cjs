@@ -477,6 +477,22 @@ async function main() {
     assert.equal(h.session.isSessionConnected(), true);
     h.session.dispose();
   }
+  for (const phase of ['extension', 'retry', 'subscribe']) {
+    const h = setupHarness({
+      startVpnExtension: async (attempt, session) => {
+        if (phase === 'extension') session.handleAuthResult(attempt, false);
+      }
+    });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    const deny = async () => h.session.handleAuthResult(1, false);
+    if (phase === 'retry') h.client.connectWithRetry = deny;
+    if (phase === 'subscribe') h.client.subscribe = deny;
+    assert.equal(await h.session.connectVpn(), false, phase);
+    assert.equal(h.session.snapshot().homeErrorKind, 'auth_denied');
+    assert.ok(!h.calls.some(c => ['stop', 'start'].includes(c[0])), phase);
+    if (phase === 'extension') assert.ok(!h.calls.some(c => c[0] === 'connectWithRetry'));
+    h.session.dispose();
+  }
   // Busy reads must be superseded by one fresh read, including replay and hot reload.
   for (const scenario of ['global', 'replay', 'reload', 'probe', 'disconnect']) {
     const h = setupHarness(scenario === 'replay' ? { savedSelections: { 'prof-a': { Proxy: 'jp-01' } } } : {});
