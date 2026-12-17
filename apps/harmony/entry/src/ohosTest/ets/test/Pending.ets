@@ -1,5 +1,6 @@
+import { verifySelection } from './Grid';
 import { Driver, ON } from '@kit.TestKit';
-import { appLabel, inside, nodes, required, restart, tap } from './Actions';
+import { appLabel, nodes, required, restart, tap } from './Actions';
 
 export async function pending(driver: Driver, operation: string, first: string, overlap: () => Promise<void>): Promise<void> {
   AppStorage.setOrCreate(operation, true);
@@ -41,8 +42,8 @@ export async function rapid(driver: Driver): Promise<void> {
       await (await required(driver, 'node-0-3')).isSelected()) throw new Error('Early completion');
   });
   if (!await driver.waitForComponent(ON.id('node-0-3').selected(true), 4000)) throw new Error('Lost last tap');
+  await verifySelection(driver, 3);
   await restart(driver);
   await nodes(driver);
-  await inside(driver, 'node-0-3', 'Dune');
-  if (!await (await required(driver, 'node-0-3')).isSelected()) throw new Error('Lost persisted selection');
+  await verifySelection(driver, 3);
 }

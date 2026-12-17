@@ -13,7 +13,9 @@ export async function filter(driver: Driver): Promise<void> {
   await gone(driver, 'toggle-group-0');
   await required(driver, 'toggle-group-1');
   await tap(driver, 'nodes-toggle-all-btn');
-  await inside(driver, 'node-1-0', 'Beryl');
+  if (!await driver.waitForComponent(ON.text('Beryl').within(ON.id('node-1-0')), 3000)) {
+    throw new Error('N04_EXPAND_MISSING_BERYL');
+  }
   await tap(driver, 'nodes-toggle-all-btn');
   await gone(driver, 'node-1-0');
   await option(driver, 'node-sort-default-btn');
@@ -21,7 +23,9 @@ export async function filter(driver: Driver): Promise<void> {
   await gone(driver, 'node-1-0');
   await tap(driver, 'nodes-search-toggle-btn');
   await (await required(driver, 'nodes-search-input')).inputText('Auto');
-  await inside(driver, 'node-1-0', 'Beryl');
+  if (!await driver.waitForComponent(ON.text('Beryl').within(ON.id('node-1-0')), 3000)) {
+    throw new Error('N04_SEARCH_MISSING_BERYL');
+  }
   await tap(driver, 'nodes-toggle-all-btn');
   await gone(driver, 'node-1-0');
   await tap(driver, 'nodes-search-clear-btn');
@@ -175,11 +179,26 @@ export async function catalog(driver: Driver): Promise<void> {
     }
   }
   await tap(driver, 'manual-bundle-input');
+  await keyboard(driver, true);
+  const field = await required(driver, 'manual-bundle-input');
+  if (!await field.isFocused()) throw new Error('A02_NO_FOCUS');
+  const sample = 'org.example.ui';
+  await field.inputText(sample, { paste: true });
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('A02_UNSTABLE');
   const limit = await keyboard(driver, true);
-  for (const id of ['manual-bundle-input', 'manual-bundle-cancel-btn', 'manual-bundle-submit-btn']) {
+  for (const id of ['manual-bundle-cancel-btn', 'manual-bundle-submit-btn']) {
     const area = await bounds(driver, id);
-    if (area.top < 0 || area.top >= limit) throw new Error('Covered ' + id);
+    if (area.top < 0 || area.bottom <= area.top || area.bottom > limit) throw new Error('A02_ACTION_COVERED');
   }
+  const editor = await required(driver, 'manual-bundle-input');
+  const box = await editor.getBounds();
+  const controller = AppStorage.get<TextAreaController>('ui-manual-controller');
+  if (!controller || !await editor.isFocused() || await editor.getText() !== sample) {
+    throw new Error('A02_INPUT_FAILED');
+  }
+  const caret = controller.getCaretOffset();
+  if (caret.index !== sample.length || caret.x < 0 || box.left + caret.x >= box.right ||
+    caret.y < 0 || box.top + caret.y >= Math.min(box.bottom, limit)) throw new Error('A02_CARET_COVERED');
   await driver.pressBack();
   await keyboard(driver, false);
   await tap(driver, 'manual-bundle-cancel-btn');

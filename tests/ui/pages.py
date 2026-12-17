@@ -19,6 +19,14 @@ def inject_pages(app, fixture):
     if fixture == 'unclipped':
         replace(root / 'components/ConnectionsPage.ets', '.clip(true)', '.clip(false)')
     shutil.copyfile(Path(__file__).with_suffix('.ets'), root / 'control/UITestPages.ets')
+    # Read the native caret in A02 without adding a production test hook.
+    proxy = root / 'components/AppProxyPage.ets'
+    replace(proxy, 'export struct AppProxyPage {', '''export struct AppProxyPage {
+  private readonly manualController: TextAreaController = new TextAreaController();''')
+    replace(proxy, 'text: this.manualText', 'controller: this.manualController, text: this.manualText')
+    replace(proxy, ".id('manual-bundle-input')", '''.id('manual-bundle-input')
+        .onAppear(() => { AppStorage.setOrCreate('ui-manual-controller', this.manualController); })
+        .onDisAppear(() => { AppStorage.delete('ui-manual-controller'); })''')
     contract = app.parents[1] / 'modules/contract'
     # A minute rollover must not alter the adjacent card between captures.
     replace(contract / 'UiConnectionsController.ts', 'this.state.nowMs = Date.now();',
