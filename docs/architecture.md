@@ -26,7 +26,9 @@ UI 只消费统一数据和能力，不引用各内核配置结构、控制器�
 
 启动经控制通道完成，不依赖 Want：首次授权后系统以重建的 Want 启动 Extension，不含调用方参数（[授权证据](evidence/2026-10-09-authorization.md)）。Extension 启动后只开放控制端点、不创建 VPN；UI 连接并在 `hello` 后发送 `start{op, profileRef}`，Extension 才创建 VPN。空闲上限内未收到 `start`，Extension 自行调用 `stopVpnExtensionAbility` 结束（[控制通道 v2 证据](evidence/2026-10-11-control-v2.md)）。待启用配置以不可变引用存于应用私有存储；启动参数不通过 Want、日志或跨进程事件传递 fd 和凭据。授权观察器由单一 owner 注册并配对取消；拒绝原因只能从授权回调得知，已授权无弹窗的启动不能一直等待授权回调。
 
-进程生命周期覆盖两类已证实的场景：入口主进程死亡时系统停止 VPN 并结束 Extension；Extension 独立死亡（含 UI 在后台时被系统终止）时 VPN 停止且无回调，UI 存活。进程分离用于职责与部分故障隔离，不提供保活。页面销毁/前后台切换与主进程被杀是不同事件，必须分别测试。
+**VPN 服务生命周期。** 华为[《连接 VPN》服务生命周期](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/net-vpnextension)规定，调用 `startVpnExtensionAbility` 的应用进程退出，或 VPN 服务进程销毁时，系统会主动停止 VPN 连接。ProxyPane 的[调用方](../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets)位于入口主进程。该规定没有把单个 UIAbility 的 `onDestroy` 列为触发条件，也没有保证两个进程同步退出。
+
+[单独终止入口主进程](evidence/2026-09-30-control-ipc.md)后，真机先断开 VPN，随后 VPN Extension 进程退出。单独终止 Extension 时，VPN 停止，入口主进程仍可存活。[手机和平板移除最近任务](evidence/2026-12-17-dual-core-exit.md#补测--正式单核会话的任务移除)时均先收到 UIAbility 的销毁回调，再收到 VPN Extension 的销毁回调，随后检查确认原进程和隧道均已消失。仅退后台时连接保持。进程分离用于职责和故障隔离，不提供保活。
 
 使用 ArkTS/ArkUI + Stage 模型、平台官方 VPN Extension，以及 C++/Node-API 桥接。统一 ABI 与内核语言无关：Go 内核经 cgo c-shared 接入已在 M1 验证；其他实现的 FFI、线程与运行时接入时单独验证。TUN 包流直接留在原生层，不逐包穿过 ArkTS。
 

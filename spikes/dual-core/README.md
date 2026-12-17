@@ -36,3 +36,9 @@ python3 -B spikes/dual-core/verify.py
 依次点 sing-box、mihomo、sing-box、Missing symbol、Wrong ABI、Concurrent、Check UI。每步从 hilog 标签 `PPDual` 读取新结果，检查上次 Extension 进程退出再进行下一步。每个新实例的初始映射掩码应为零。位 1 表示 sing-box，位 2 表示 mihomo。校验 `before/a/b/bound/after` 与[记录](../../docs/evidence/2026-12-17-dual-core-load.md)一致，并核实 UI PID 保持不变、每次 Extension 是新进程。无结果、进程崩溃或没有清理均不能算通过。并发项任一实现均可获胜，另一请求必须为 -2。
 
 复现链接负对照时，只在临时副本中把 executor.ParseWithBytes 改回 config.Parse 并替换对应 import，保留链接器的 `-z defs`，应在链接时拒绝未解析引用。实验结束按[工作流](../../docs/workflow.md#验收记录与临时文件)回收临时工程。
+
+## B · 旧进程退出
+
+沿用上方隔离工程、签名和两份固定库。构建前执行 `python3 -B spikes/dual-core/exit/overlay.py`，再按 A 的命令构建与校验。仅在探针无活动实例时覆盖安装。先完成授权，双击 Run B，观察 `PPExit` 和 `PPDual`。首个按钮自动重建界面组件，第二个按钮改为结束 UIAbility，需在 detach 后 15 秒内重新打开。界面重建后的 PASS 仅表示附着与后续切换完成，整轮还需核对[实验记录](../../docs/evidence/2026-12-17-dual-core-exit.md)中的顺序和负对照。
+
+UI 和 Extension 分别写私有命令与回复文件，按启动令牌匹配。每个 Extension 只允许一次装载尝试，锁文件在试验期间不得删除或替换。正常路径由系统在进程退出时回收锁描述符。故障项会提前关闭锁描述符或让探针 Extension 自身以 73 退出。无有效停止指令时最多等待 15 秒后请求自停。遇到异常先检查探针进程与首个失败事件，不把延时、空进程列表或单独的锁释放当作放行条件。
