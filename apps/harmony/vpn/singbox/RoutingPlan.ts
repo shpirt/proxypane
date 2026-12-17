@@ -117,9 +117,11 @@ function findSelectorOutbound(root: JsonObject, tag: string, proxyOnly: Set<stri
       return undefined;
     }
     const members: string[] = [];
+    const seen = new Set<string>();
     for (let j = 0; j < rawMembers.length; j++) {
       const m = rawMembers[j];
-      if (typeof m === 'string' && m.length > 0 && proxyOnly.has(m)) {
+      if (typeof m === 'string' && m.length > 0 && proxyOnly.has(m) && !seen.has(m)) {
+        seen.add(m);
         members.push(m);
       }
     }

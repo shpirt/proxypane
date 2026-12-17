@@ -55,6 +55,7 @@ export struct ProfileSheets {
       this.generation += 1;
       this.url = '';
       if (kind === 'add') {
+        this.addName = '';
         this.controller?.updateAddDraft();
       } else {
         this.editName = undefined;

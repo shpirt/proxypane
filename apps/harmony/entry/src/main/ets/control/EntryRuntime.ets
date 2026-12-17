@@ -118,8 +118,8 @@ export class EntryRuntime {
         this.authObserver?.arm(attempt);
         await vpnExtension.startVpnExtensionAbility(want);
       },
-      validateProfilePolicy: async (policy: SessionPolicy): Promise<string> =>
-        this.profiles ? this.profiles.validate(policy) : 'store_error',
+      validateProfilePolicy: async (policy: SessionPolicy, ref: string): Promise<string> =>
+        this.profiles ? this.profiles.validate(policy, ref) : 'store_error',
       persistPolicy: async (policy: SessionPolicy): Promise<boolean> => {
         return this.prefs !== undefined ? await this.prefs.updatePolicy(policy) : false;
       },
@@ -158,10 +158,10 @@ export class EntryRuntime {
           this.logs.reader.stop();
         }
       },
+      onRoutingRead: (state: 'loading' | 'error'): void => { this.nodesCtrl?.setRoutingReadState(state); },
       onNodesRefresh: (ifEmptyOnly: boolean): void => {
-        if (!this.lifecycle.disposed && isControlEnabled(this.coreDescriptor, 'groups') &&
-          (!ifEmptyOnly || (this.nodesCtrl?.snapshot().nodeGroups.length ?? 0) === 0)) {
-          this.nodesCtrl?.runLoadGroups();
+        if (!this.lifecycle.disposed && isControlEnabled(this.coreDescriptor, 'groups')) {
+          this.nodesCtrl?.runLoadGroups(ifEmptyOnly);
         }
       },
       reflectOfflineSelection: (groupId: string, nodeId: string): void => {
@@ -177,6 +177,8 @@ export class EntryRuntime {
         });
       },
       onRequestGlobalExitSheet: (): void => { if (!this.lifecycle.disposed) this.ports.onRequestExit(); },
+      loadProfileRouting: async (ref: string): Promise<ProfileRoutingCapabilities | undefined> =>
+        this.profiles?.loadCapabilities(ref),
       resolveProfileRouting: (_profileId: string, profileRef: string): ProfileRoutingCapabilities | undefined =>
         this.profiles?.capabilities(profileRef),
       isProfileOperationBusy: (): boolean => this.profileCtrl?.snapshot().profileBusy ?? false,
@@ -197,6 +199,7 @@ export class EntryRuntime {
       getEpoch: (): string => this.sessionCtrl?.getEpoch() ?? '',
       getSelectedRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.getSelectedRouting(),
       isGlobalSelectionBusy: (groupId: string): boolean => this.sessionCtrl?.isGlobalSelectionBusy(groupId) ?? false,
+      retryRunningRouting: (): void => { this.sessionCtrl?.retryRunningRouting(); },
       getActiveRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.activeProfileRouting(),
       getSavedNodeSelections: (profileId: string): Record<string, string> =>
         this.prefs !== undefined ? this.prefs.nodeSelectionsFor(profileId) : {},

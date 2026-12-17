@@ -28,6 +28,10 @@ def select(paths):
     checks, jobs, manual = {REPO}, set(), set()
     for path in paths:
         name = Path(path).name
+        if path in ('tests/profile/run_mutations.py', 'tests/session/run_mutations.py'):
+            checks.add(SCRIPT)
+        if path.startswith('apps/harmony/vpn/singbox/'):
+            jobs.update([('latency', '*'), ('pages', 'N04')])
         if path.startswith('docs/') and path.endswith('.md') or path in ('README.md', 'AGENTS.md'):
             continue
         if path.startswith(('tests/ui/', 'apps/harmony/entry/src/ohosTest/')):
@@ -69,7 +73,10 @@ def select(paths):
             elif name.startswith(('Profile', 'AddProfile', 'EditProfile')):
                 checks.add(PROFILE)
                 jobs.add(('latency', 'P01'))
-            elif name.startswith(('HomeTab', 'PolicySwitch')):
+            elif name.startswith('HomeTab'):
+                jobs.update(('latency', case) for case in ('H01', 'H02', 'P01'))
+                manual.add('run V01 (latency) and V02 (pages) and review home visuals')
+            elif name.startswith('PolicySwitch'):
                 jobs.update([('latency', 'H01'), ('latency', 'H02')])
             else:
                 jobs.update([('pages', '*'), ('latency', '*')])

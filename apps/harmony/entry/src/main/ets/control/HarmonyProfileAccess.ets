@@ -5,7 +5,7 @@ import bridge from 'libproxypane.so';
 import { CORE_DIALECT, CORE_FAMILY, CORE_ID, deriveProfileCheck, MAX_CONFIG_BYTES } from '@proxypane/vpn';
 import {
   ChunkedReadError, PickedJsonFile, ProfileActionError, ProfileManager, ProfileStore, ProfileValidation,
-  SubscriptionDownloader
+  SubscriptionDownloader, suggestProfileName
 } from '@proxypane/profile-store';
 import { readAllBytesAsync } from '@proxypane/profile-store/harmony/HarmonyFileIo';
 import { HarmonySubscriptionTransport } from '@proxypane/profile-store/harmony/HarmonySubscriptionTransport';
@@ -43,10 +43,15 @@ async function readFile(uri: string): Promise<string> {
   }
 }
 
-function profileName(uri: string): string {
-  const name = decodeURIComponent(uri.substring(uri.lastIndexOf('/') + 1)).replace(/\.json$/i, '');
-  const clean = name.replace(/[\u0000-\u001f\u007f]/g, '').trim();
-  return (clean.length > 0 ? clean : 'Imported profile').slice(0, 64);
+export function profileName(uri: string): string {
+  const raw = uri.substring(uri.lastIndexOf('/') + 1);
+  let name = raw;
+  try {
+    name = decodeURIComponent(raw);
+  } catch (_error) {
+    // Some providers return a literal percent sign in the display name.
+  }
+  return suggestProfileName(name.replace(/\.json$/i, ''), 'Imported profile');
 }
 
 export async function pickProfile(context: common.UIAbilityContext | undefined): Promise<PickedJsonFile | undefined> {

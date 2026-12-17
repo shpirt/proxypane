@@ -608,9 +608,13 @@ export class ProfileManager {
     try {
       return await this.store.readBody(formatProfileRef(existing.id, existing.current.rev));
     } catch (error) {
-      // Allow an explicit replacement after key loss, but never discard a retryable read.
-      if (error instanceof StoreError && (error.code === 'key_unavailable' || error.code === 'not_found')) {
-        return undefined;
+      // Only skip the equality check for permanently unreadable bodies. The new
+      // revision still goes through validation and the store's atomic update.
+      if (error instanceof StoreError) {
+        const code = error.code;
+        if (code === 'key_unavailable' || code === 'not_found' || code === 'integrity' || code === 'too_large') {
+          return undefined;
+        }
       }
       throw mapStoreError(error as Object);
     }

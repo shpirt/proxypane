@@ -480,6 +480,43 @@ async function main() {
     await client.close();
   }
 
+  // Permission denied while waiting for the extension must wake the retry loop.
+  {
+    let attempts = 0;
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onConnect() { attempts++; throw new Error('starting'); }
+    }), {}, { reconnectMinMs: 500, reconnectMaxMs: 500 });
+    const pending = client.connectWithRetry('/tmp/sock', REV, 2000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(attempts, 1);
+    client.cancelConnectRetry();
+    await assert.rejects(pending, /no service/);
+    assert.equal(client.connectionStatus, 'disconnected');
+    assert.equal(attempts, 1);
+    await client.close();
+  }
+
+  // Cancellation before socket creation or during hello must not publish a session.
+  for (const duringHello of [false, true]) {
+    const transports = [];
+    const client = new ControlSessionClient(() => {
+      const transport = new FakeTransport({});
+      transports.push(transport);
+      return transport;
+    }, {}, { requestTimeoutMs: 1000 });
+    const pending = client.connectWithRetry('/tmp/sock', REV, 2000);
+    if (duringHello) {
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(transports[0].sent.length, 1);
+    }
+    client.cancelConnectRetry();
+    await assert.rejects(pending, /no service/);
+    assert.equal(transports.length, duringHello ? 1 : 0);
+    assert.ok(transports.every(t => t.closed));
+    assert.equal(client.connectionStatus, 'disconnected');
+    await client.close();
+  }
+
   // 11. B2: stop() during connectWithRetry() sleep aborts retry and is never clobbered.
   {
     let connects = 0;

@@ -24,6 +24,7 @@ function categoryLabel(category: string): string {
 
 @Component
 struct CatalogCategoryChip {
+  @Prop chipHeight: number = CATEGORY_HEIGHT;
   @Prop wide: boolean = false;
   @Prop label: string = '';
   @Prop selected: boolean = false;
@@ -33,7 +34,7 @@ struct CatalogCategoryChip {
   build() {
     Button(this.label)
       .id(this.chipId)
-      .height(CATEGORY_HEIGHT)
+      .height(this.chipHeight)
       .constraintSize({ minWidth: this.wide ? 0 : 72 })
       .padding({ left: this.wide ? 12 : 16, right: this.wide ? 12 : 16 })
       .borderRadius(ThemeRadius.pill)
@@ -44,8 +45,8 @@ struct CatalogCategoryChip {
       .animation(ThemeMotion.colorFast())
       .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
       .accessibilitySelected(this.selected)
-      .responseRegion({ x: 0, y: (CATEGORY_HEIGHT - ThemeSpacing.touchMinHeight) / 2,
-        width: '100%', height: ThemeSpacing.touchMinHeight })
+      .responseRegion({ x: 0, y: Math.min(0, (this.chipHeight - ThemeSpacing.touchMinHeight) / 2),
+        width: '100%', height: Math.max(this.chipHeight, ThemeSpacing.touchMinHeight) })
       .onClick((): void => { this.onPick(); })
   }
 }
@@ -240,6 +241,7 @@ export struct AppCatalogPickerPage {
       ForEach(APP_CATALOG_CATEGORIES, (cat: string, index: number): void => {
         ListItem() {
           CatalogCategoryChip({
+            chipHeight: CATEGORY_HEIGHT * Math.max(1, this.fontScale),
             wide: isMediumOrLarger(this.widthBp),
             label: categoryLabel(cat),
             selected: this.selectedCategory === cat,
@@ -257,7 +259,7 @@ export struct AppCatalogPickerPage {
     .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(10) })
     .scrollBar(BarState.Off)
     .width('100%')
-    .height(ThemeSpacing.touchMinHeight)
+    .height(Math.max(ThemeSpacing.touchMinHeight, CATEGORY_HEIGHT * this.fontScale))
     .margin({ top: 6 })
 
     if (!isLargeBreakpoint(this.widthBp)) {

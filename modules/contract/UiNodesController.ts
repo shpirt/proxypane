@@ -46,6 +46,7 @@ export interface UiNodesPorts {
   getEpoch: () => string;
   getSelectedRouting: () => ProfileRoutingCapabilities | undefined;
   isGlobalSelectionBusy: (groupId: string) => boolean;
+  retryRunningRouting?: () => void;
   getActiveRouting: () => ProfileRoutingCapabilities | undefined;
   getSavedNodeSelections: (profileId: string) => Record<string, string>;
   persistNodeSelection: (profileId: string, groupId: string, nodeId: string) => Promise<boolean | void>;
@@ -69,7 +70,7 @@ function outboundTypes(groups: NodeGroup[]): Record<string, string> {
 }
 
 function copyLatencyMap(src: Record<string, StructuredLatency>): Record<string, StructuredLatency> {
-  const next: Record<string, StructuredLatency> = {};
+  const next: Record<string, StructuredLatency> = Object.create(null);
   Object.keys(src).forEach((key: string): void => {
     next[key] = src[key];
   });
@@ -82,9 +83,10 @@ export class UiNodesController {
   private offlineNodeGroups: NodeGroup[] = [];
   private runtimeGroupsState: RuntimeGroupsState = 'idle';
   private runtimeTypes: Record<string, string> | undefined;
-  private memberTypeMap: Record<string, string> = {};
-  private nodeLatencyMap: Record<string, StructuredLatency> = {};
+  private memberTypeMap: Record<string, string> = Object.create(null);
+  private nodeLatencyMap: Record<string, StructuredLatency> = Object.create(null);
   private expandedGroupIds: string[] = [];
+  private refreshPending: boolean = false;
   private nodesBusy: boolean = false;
   private selection: SelectionInFlight | undefined = undefined;
   private disposed: boolean = false;
@@ -165,17 +167,18 @@ export class UiNodesController {
   clearOfflineGroups(): void {
     if (!this.ports.isSessionConnected()) this.selection = undefined;
     this.offlineNodeGroups = [];
-    this.memberTypeMap = {};
+    this.memberTypeMap = Object.create(null);
     this.emit();
   }
 
   clearRuntime(): void {
+    this.refreshPending = false;
     this.selection = undefined;
     this.nodesOpGen++;
     this.nodeGroups = [];
     this.runtimeTypes = undefined;
     this.runtimeGroupsState = 'idle';
-    this.nodeLatencyMap = {};
+    this.nodeLatencyMap = Object.create(null);
     this.probingGroupId = '';
     this.emit();
   }
@@ -211,7 +214,24 @@ export class UiNodesController {
     this.emit();
   }
 
-  runLoadGroups(): void {
+  setRoutingReadState(state: 'loading' | 'error'): void {
+    if (this.disposed) return;
+    this.runtimeGroupsState = state;
+    this.emit();
+  }
+
+  runLoadGroups(ifEmptyOnly: boolean = false): void {
+    if (this.disposed || (ifEmptyOnly && (this.nodeGroups.length > 0 || this.runtimeGroupsState === 'loading'))) return;
+    if (this.ports.isSessionConnected() && this.ports.getRunningProfileRef() && !this.ports.getActiveRouting()) {
+      if (this.runtimeGroupsState === 'error') this.ports.retryRunningRouting?.();
+      return;
+    }
+    // Coalesce reads, never supersede a selector write or its pending tap.
+    if (this.nodesBusy || this.nodesProbeBusy) {
+      this.refreshPending = true;
+      if (!this.nodesProbeBusy) this.nodesOpGen++;
+      return;
+    }
     this.runNodes((): Promise<void> => this.loadGroups());
   }
 
@@ -241,11 +261,11 @@ export class UiNodesController {
       }
       return;
     }
-    this.selection = { groupId, nodeId, current: this.selectionGuard() };
+    this.selection = { groupId, nodeId, current: this.sessionGuard() };
     this.runNodes((): Promise<void> => this.selectNode(groupId, nodeId));
   }
 
-  private selectionGuard(): () => boolean {
+  private sessionGuard(): () => boolean {
     if (this.ports.isSessionConnected()) {
       const op = this.ports.getOperationId();
       const ref = this.ports.getRunningProfileRef();
@@ -265,13 +285,23 @@ export class UiNodesController {
     }
     this.nodesProbeBusy = true;
     this.emit();
+    const current = this.sessionGuard();
     this.probeGroup(group, probeUrl).catch((error: Error): void => {
+      if (!current()) return;
       const code = error?.message ?? 'core_error';
       this.ports.onToast(describeUserError(code));
     }).finally((): void => {
       this.nodesProbeBusy = false;
-      this.emit();
+      this.finishOperation();
     });
+  }
+
+  private finishOperation(): void {
+    if (this.refreshPending && !this.disposed) {
+      this.runLoadGroups();
+    } else {
+      this.emit();
+    }
   }
 
   private runNodes(action: () => Promise<void>): void {
@@ -294,16 +324,19 @@ export class UiNodesController {
       if (valid && active && active.next !== undefined) {
         this.runSelectNode(active.groupId, active.next);
       } else {
-        this.emit();
+        this.finishOperation();
       }
     });
   }
 
   async loadGroups(): Promise<void> {
+    this.refreshPending = false;
     if (!isControlEnabled(this.ports.coreDescriptor, 'groups') || !this.ports.isSessionConnected()) {
       this.clearRuntime();
       return;
     }
+    // A manual tab refresh can race the initial read of the running revision.
+    if (this.ports.getRunningProfileRef() && !this.ports.getActiveRouting()) return;
     const gen = ++this.nodesOpGen;
     const previousGroups = this.runtimeGroupsState === 'idle' ? this.offlineNodeGroups : this.nodeGroups;
     this.runtimeGroupsState = 'loading';
@@ -333,10 +366,9 @@ export class UiNodesController {
         offset = page.nextOffset;
       }
     } catch (error) {
-      if (gen === this.nodesOpGen && this.ports.isSessionConnected()) {
-        this.runtimeGroupsState = 'error';
-        this.emit();
-      }
+      if (gen !== this.nodesOpGen || !this.matchesSessionIdentity(op, ref, epoch)) return;
+      this.runtimeGroupsState = 'error';
+      this.emit();
       throw error as Error;
     }
     const nextLatMap = copyLatencyMap(this.nodeLatencyMap);
@@ -364,7 +396,7 @@ export class UiNodesController {
   }
 
   private matchesSessionIdentity(opId: string, profileRef: string, epoch: string): boolean {
-    return this.ports.isSessionConnected() &&
+    return !this.disposed && this.ports.isSessionConnected() &&
       this.ports.getEpoch() === epoch &&
       this.ports.getOperationId() === opId &&
       this.ports.getRunningProfileRef() === profileRef;
@@ -462,7 +494,7 @@ export class UiNodesController {
       return;
     }
     const active = this.selection;
-    const current = active?.current ?? this.selectionGuard();
+    const current = active?.current ?? this.sessionGuard();
     const isCurrent = (): boolean => this.selection === active && current();
     if (!this.ports.isSessionConnected()) {
       if (!this.updateOfflineSelection(groupId, nodeId)) return;
@@ -556,6 +588,8 @@ export class UiNodesController {
       return;
     }
     const gen = ++this.nodesOpGen;
+    const sameSession = this.sessionGuard();
+    const cancelled = (): boolean => gen !== this.nodesOpGen || !sameSession();
     this.probingGroupId = runtimeGroup.id;
     this.emit();
     try {
@@ -565,9 +599,9 @@ export class UiNodesController {
         timeoutMs: 5000,
         probeBatch: (ids: string[], targetUrl: string, timeoutMs: number): Promise<ProbePage> =>
           this.ports.client.probeNodes({ nodeIds: ids, url: targetUrl, timeoutMs: timeoutMs }),
-        isCancelled: (): boolean => gen !== this.nodesOpGen || !this.ports.isSessionConnected(),
+        isCancelled: cancelled,
         onBatch: (batchResults: ProbeNodeResult[]): void => {
-          if (gen !== this.nodesOpGen || !this.ports.isSessionConnected()) {
+          if (cancelled()) {
             return;
           }
           const nextLat = copyLatencyMap(this.nodeLatencyMap);
@@ -579,11 +613,9 @@ export class UiNodesController {
           this.emit();
         }
       });
+      if (summary.cancelled || cancelled()) return;
       if (summary.busy) {
         this.ports.onToast(describeUserError('probe_busy'));
-        return;
-      }
-      if (summary.cancelled || gen !== this.nodesOpGen || !this.ports.isSessionConnected()) {
         return;
       }
       let okCount = 0;
@@ -593,6 +625,7 @@ export class UiNodesController {
         }
       }
       await this.loadGroups();
+      if (!sameSession()) return;
       this.ports.onToast(tr('probe_result', [String(okCount), String(summary.results.length)]));
       this.ports.onLog(`nodes: probe ${okCount}/${summary.results.length} ok`);
     } finally {

@@ -52,6 +52,7 @@ struct HistoryPanel {
 
 @Component
 export struct LogDestination {
+  @Prop fontScale: number = 1;
   @Require @Prop widthBp: WidthBreakpoint;
   @Require @Prop bottomInset: number;
   @Require @Prop connected: boolean;
@@ -195,6 +196,7 @@ export struct LogDestination {
         }
         Column() {
           LogsPage({
+            fontScale: this.fontScale,
             bottomInset: this.bottomInset,
             widthBp: this.widthBp,
             entries: this.rows(),

@@ -36,6 +36,7 @@ export struct FeedbackLine {
       }
     }
     .width('100%')
-    .height(40)
+    .height('40fp')
+    .constraintSize({ minHeight: 40 })
   }
 }

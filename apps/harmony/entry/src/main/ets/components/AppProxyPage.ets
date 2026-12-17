@@ -416,7 +416,7 @@ export struct AppProxyPage {
             }
             .backgroundColor(ThemeColors.bgCard)
             .borderRadius(ThemeRadius.tile)
-          }, (pkg: string): string => pkg)
+          }, (pkg: string, index: number): string => `${index}:${pkg}`)
         }
         .alignItems(ItemAlign.Stretch)
         .width('100%')
@@ -427,7 +427,7 @@ export struct AppProxyPage {
               Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
             }
             this.selectedApp(pkg, index, findCatalogAppName(pkg))
-          }, (pkg: string): string => pkg)
+          }, (pkg: string, index: number): string => `${index}:${pkg}`)
         }
         .width('100%')
         .backgroundColor(ThemeColors.bgCard)

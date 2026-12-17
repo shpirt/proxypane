@@ -391,7 +391,7 @@
     {"name": "no_text_on_clipboard", "value": "剪贴板中没有文本内容"},
     {"name": "delete_profile_prompt", "value": "删除「{0}」？"},
     {"name": "confirm_delete_active_profile", "value": "删除配置将先断开当前 VPN 连接，且不可撤销。"},
-    {"name": "confirm_delete_profile", "value": "删除后该配置及历史备份将从本机移除，且不可撤销。"},
+    {"name": "confirm_delete_profile", "value": "删除后该配置将从本机移除，且不可撤销。"},
     {"name": "disconnect_and_delete", "value": "断开并删除"},
     {"name": "delete", "value": "删除"},
     {"name": "active_count", "value": "{0} 条活跃"},

@@ -144,11 +144,13 @@ export function analyzeSingBoxGroups(body: string): NodeGroup[] {
       continue;
     }
     const members: GroupMember[] = [];
+    const seen = new Set<string>();
     for (let j = 0; j < rawMembers.length && members.length < MAX_GROUP_MEMBERS; j++) {
       const mTag = rawMembers[j];
-      if (typeof mTag !== 'string' || mTag.length === 0) {
+      if (typeof mTag !== 'string' || mTag.length === 0 || seen.has(mTag)) {
         continue;
       }
+      seen.add(mTag);
       members.push({ id: mTag, type: typeByTag.get(mTag) ?? '', delayMs: null });
     }
     const defaultTag = typeof item['default'] === 'string' ? item['default'] : '';
