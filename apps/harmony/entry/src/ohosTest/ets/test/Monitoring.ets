@@ -51,14 +51,24 @@ async function tail(driver: Driver, stage: string): Promise<void> {
 async function sharing(driver: Driver, action: string, confirm: boolean): Promise<void> {
   AppStorage.setOrCreate('ui-share', '');
   await tap(driver, 'logs-more-btn');
+  await required(driver, 'clear-logs-btn');
+  await gone(driver, 'clear-lifecycle-logs-btn');
+  if (!await driver.waitForIdle(450, 3500)) throw new Error('Log menu not settled');
   await tap(driver, action === 'copy' ? 'copy-visible-logs-btn' : 'logs-export-btn');
   const warning = ON.text(await appLabel('log_sharing_warning'));
   if (!await driver.waitForComponent(warning, 3000)) throw new Error('Missing privacy warning');
+  if (!await driver.waitForIdle(450, 3500)) throw new Error('Share dialog not settled');
   if (AppStorage.get<string>('ui-share')) throw new Error('Shared before confirmation');
   const button = await driver.waitForComponent(ON.text(await appLabel(confirm ? action : 'cancel')), 3000);
   if (!button) throw new Error('Missing share action');
   await button.click();
-  if (!await driver.waitForIdle(350, 3000) || await driver.findComponent(warning)) throw new Error('Dialog still open');
+  // Idle can be reported before the native dismissal animation has completed.
+  const deadline = Date.now() + 3000;
+  while (await driver.findComponent(warning)) {
+    if (Date.now() >= deadline) throw new Error('Dialog still open');
+    await driver.delayMs(80);
+  }
+  if (!await driver.waitForIdle(450, 3500)) throw new Error('Log menu still closing');
   if (AppStorage.get<string>('ui-share') !== (confirm ? action : '')) throw new Error('Wrong share effect');
 }
 
@@ -117,10 +127,6 @@ export async function processLogs(driver: Driver): Promise<void> {
   }
   await gone(driver, 'process-more-btn');
   if (!await driver.waitForComponent(first, 3000)) throw new Error('Lost history');
-  await tap(driver, 'logs-more-btn');
-  await required(driver, 'clear-logs-btn');
-  await gone(driver, 'clear-lifecycle-logs-btn');
-  await driver.pressBack();
   for (const action of ['copy', 'export']) {
     await sharing(driver, action, false);
     await sharing(driver, action, true);
