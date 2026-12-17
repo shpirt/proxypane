@@ -436,7 +436,8 @@ export struct HomeTab {
           Text(this.powerLabel())
             .maxLines(1)
             .minFontSize(11)
-            .fontSize(13)
+            .maxFontSize(13)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(ThemeColors.textSecondary)
         }
       }
@@ -571,7 +572,7 @@ export struct HomeTab {
             .fill(this.dotColor())
             .animation(ThemeMotion.colorFast())
           Text(this.heroTitle())
-            .maxLines(isMediumOrLarger(this.widthBp) ? 2 : 1)
+            .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
             .fontSize(isLargeBreakpoint(this.widthBp) ? ThemeFont.appTitle : ThemeFont.heroTitle)
@@ -600,7 +601,7 @@ export struct HomeTab {
         .fontColor(ThemeColors.textMuted)
       // Read live values here so each Text observes its own traffic updates.
       Text(this.isLiveTraffic() ? (direction === 'rx' ? this.traffic.rxRateText : this.traffic.txRateText) : '—')
-        .fontSize(isLargeBreakpoint(this.widthBp) ? 21 : (isMediumOrLarger(this.widthBp) ? 19 : ThemeFont.trafficRate))
+        .maxFontSize(isLargeBreakpoint(this.widthBp) ? 21 : (isMediumOrLarger(this.widthBp) ? 19 : ThemeFont.trafficRate))
         .minFontSize(ThemeFont.trafficRate)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.isLiveTraffic() ? ThemeColors.textPrimary : ThemeColors.textMuted)
@@ -920,6 +921,7 @@ export struct HomeTab {
     }
     .id('home-connections-card')
     .width(this.quickCardWidth)
+    .constraintSize({ maxWidth: '100%' })
     .flexGrow(1)
     .padding(this.bentoPadding())
     .backgroundColor(ThemeColors.bgCard)
@@ -954,6 +956,7 @@ export struct HomeTab {
     }
     .id('home-app-proxy-card')
     .width(this.quickCardWidth)
+    .constraintSize({ maxWidth: '100%' })
     .flexGrow(1)
     .padding(this.bentoPadding())
     .backgroundColor(ThemeColors.bgCard)

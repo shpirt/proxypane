@@ -26,13 +26,18 @@ function levelColor(level: LogLevel): Resource {
 
 @Component
 export struct LogsPage {
+  @Prop fontScale: number = 1;
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop @Watch('alignTail') bottomInset: number = 0;
   @Prop @Watch('updateTail') entries: LogRow[] = [];
   @Prop hasEntries: boolean = false;
   @Prop @Watch('revealFilter') filter: FilterLevel = 'all';
   @State private filterPage: number = 0;
-  @State private compactFilters: boolean = true;
+  @State private trackSpace: number = 0;
+
+  private trackWidth(): number {
+    return TRACK_WIDTH * Math.max(1, this.fontScale);
+  }
   @Prop query: string = '';
   // Request the tail in the same layout pass as the search field, before the viewport shrinks.
   @Prop @Watch('alignTail') searching: boolean = false;
@@ -56,7 +61,6 @@ export struct LogsPage {
 
   aboutToAppear(): void {
     this.source.update(this.entries);
-    this.compactFilters = !isMediumOrLarger(this.widthBp);
     this.revealFilter();
   }
 
@@ -137,7 +141,7 @@ export struct LogsPage {
 
   @Builder
   private levelTrack() {
-    if (this.compactFilters) {
+    if (this.trackSpace < this.trackWidth()) {
       Row({ space: 6 }) {
         Swiper(this.filterSwiper) {
           SegmentedControl({
@@ -184,7 +188,7 @@ export struct LogsPage {
         options: filterOptions(),
         onSelect: (index: number): void => { this.onFilter(LEVELS[index]); }
       })
-      .width(TRACK_WIDTH)
+      .width(this.trackWidth())
     }
   }
 
@@ -197,11 +201,7 @@ export struct LogsPage {
       .id('logs-levels')
       .width('100%')
       .onAreaChange((_old: Area, area: Area): void => {
-        const compact = Number(area.width) < TRACK_WIDTH;
-        if (this.compactFilters !== compact) {
-          this.compactFilters = compact;
-          this.revealFilter();
-        }
+        this.trackSpace = Number(area.width);
       })
     }
     if (this.searching) {
@@ -290,13 +290,11 @@ export struct LogsPage {
     Stack({ alignContent: Alignment.Bottom }) {
       // Keep one list and scroller alive while a filter has no matches.
       List({ scroller: this.stream, initialIndex: Math.max(0, this.entries.length - 1) }) {
-        LazyForEach(this.source, (row: LogRow, index: number) => {
+        LazyForEach(this.source, (row: LogRow) => {
           ListItem() {
             Column() {
               if (row.missedBefore > 0) {
                 this.gap(row.missedBefore)
-              } else if (index > 0) {
-                Divider().color(ThemeColors.divider).strokeWidth('1px')
               }
               this.line(row.entry)
             }
@@ -305,6 +303,9 @@ export struct LogsPage {
           }
         }, (row: LogRow): string => this.source.key(row))
       }
+      .divider({ strokeWidth: '1px', color: ThemeColors.divider,
+        startMargin: isMediumOrLarger(this.widthBp) ? 0 : ThemeSpacing.pageHorizontal,
+        endMargin: isMediumOrLarger(this.widthBp) ? 0 : ThemeSpacing.pageHorizontal })
       .id(this.entries.length > 0 ? 'logs-text' : 'logs-stream')
       .width('100%').height('100%')
       .contentEndOffset(this.bottomInset)

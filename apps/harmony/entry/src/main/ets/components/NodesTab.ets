@@ -615,7 +615,7 @@ export struct NodesTab {
             .fontSize(ThemeFont.rowLabel)
             .fontWeight(FontWeight.Medium)
             .fontColor(ThemeColors.statusWarn)
-          Text(tr('groups_abi_unavailable', [String(this.core.bridgeAbiVersion.length > 0 ? this.core.bridgeAbiVersion : 'unavailable')]))
+          Text(tr('groups_abi_unavailable', [String(this.core.bridgeAbiVersion.length > 0 ? this.core.bridgeAbiVersion : tr('unavailable'))]))
             .fontSize(ThemeFont.caption)
             .fontColor(ThemeColors.textSecondary)
         }

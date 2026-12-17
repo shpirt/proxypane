@@ -318,6 +318,7 @@ struct Index {
     if (name === 'logs' || name === 'process_logs') {
       NavDestination() {
         LogDestination({
+          fontScale: this.fontScale,
           page: name,
           widthBp: this.currentWidthBp(),
           bottomInset: this.scrollInset(),
