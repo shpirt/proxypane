@@ -46,6 +46,13 @@ def inject_pages(app, fixture):
     replace(runtime, 'this.client.connectionCounts()', 'Promise.resolve({ active: 2, closed: 1, all: 3 })')
     runtime.write_text("import { connectionsSample, rejectClose, historySample } from './UITestPages';\n" + runtime.read_text())
     index = root / 'pages/Index.ets'
+    # Observe presentation requests without exporting files or changing the clipboard.
+    replace(index, "this.copyPlainText(tr('visible_logs'), text);",
+            "AppStorage.setOrCreate('ui-share', text.includes('sample.example') ? 'copy' : 'empty');")
+    replace(index, 'onExport: (): void => { this.exportDiagnostics(); }',
+            "onExport: (): void => { AppStorage.setOrCreate('ui-share', 'export'); }")
+    toast = 'this.getUIContext().getPromptAction().showToast({ message: message, duration: 1800 });'
+    replace(index, toast, toast + "\n      AppStorage.setOrCreate('ui-toast', message);")
     # Locale changes are local to this test process, even if aa test is interrupted.
     replace(index, "PersistentStorage.persistProp('appLanguage', 'system');",
             "if (!AppStorage.has('appLanguage')) AppStorage.setOrCreate('appLanguage', 'system');")

@@ -38,11 +38,12 @@ export struct UtilityHeader {
       .accessibilityText(tr('back'))
       .onClick((): void => { this.onBack(); })
       Text(tr(this.page === 'connections' ? 'connection_title' : this.page))
-        .fontSize(isMediumOrLarger(this.widthBp) ? 23 : 19)
+        .maxFontSize(isMediumOrLarger(this.widthBp) ? 23 : 19)
         .fontWeight(FontWeight.Bold)
         .fontColor(ThemeColors.textPrimary)
         .maxLines(1)
         .minFontSize(15)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
       if (this.page === 'connections' || this.page === 'process_logs' || this.page === 'logs') {
         this.actions()

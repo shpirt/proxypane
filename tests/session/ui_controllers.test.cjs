@@ -87,6 +87,7 @@ function setupHarness(overrides = {}) {
       calls.push(['attach', ep, rev]);
       return client.attachResult;
     },
+    cancelConnectRetry() {},
     async connectWithRetry(ep, rev, deadline) {
       calls.push(['connectWithRetry', ep, rev, deadline]);
       client.connected = true;
@@ -163,8 +164,8 @@ function setupHarness(overrides = {}) {
         await overrides.startVpnExtension(attempt, session);
       }
     },
-    validateProfilePolicy: async (policy) => {
-      calls.push(['validateProfilePolicy', policy]);
+    validateProfilePolicy: async (policy, ref) => {
+      calls.push(['validateProfilePolicy', policy, ref]);
       return overrides.validate ? overrides.validate() : (overrides.validateError ?? '');
     },
     persistPolicy: overrides.persistPolicy ?? (async policy => { persistedPolicies.push(policy); }),
@@ -181,10 +182,9 @@ function setupHarness(overrides = {}) {
       overrides.onProcessEvent?.(attempt, kind);
     },
     onAutoLogSync: () => {},
+    onRoutingRead: state => nodesCtrl?.setRoutingReadState(state),
     onNodesRefresh: (ifEmptyOnly) => {
-      if (!ifEmptyOnly || nodesCtrl?.snapshot().nodeGroups.length === 0) {
-        nodesCtrl?.runLoadGroups();
-      }
+      nodesCtrl?.runLoadGroups(ifEmptyOnly);
     },
     reflectOfflineSelection: (group, node) => nodesCtrl.reflectOfflineSelection(group, node),
     takeOverSelection: group => nodesCtrl?.takeOverSelection(group),
@@ -194,6 +194,7 @@ function setupHarness(overrides = {}) {
     },
     onRequestGlobalExitSheet: () => { globalExitRequested = true; },
     resolveProfileRouting: overrides.resolveProfileRouting,
+    loadProfileRouting: overrides.loadProfileRouting,
     isProfileOperationBusy: overrides.isProfileOperationBusy,
     connectDeadlineMs: 1000,
     reconnectSettleMs: 0,
@@ -213,6 +214,7 @@ function setupHarness(overrides = {}) {
     getEpoch: () => session.getEpoch(),
     getSelectedRouting: () => session.getSelectedRouting(),
     isGlobalSelectionBusy: group => session.isGlobalSelectionBusy(group),
+    retryRunningRouting: () => session.retryRunningRouting(),
     getActiveRouting: () => session.activeProfileRouting(),
     getSavedNodeSelections: (pId) => savedSelections[pId] ?? {},
     persistNodeSelection: async (pId, gId, nId) => {
@@ -423,6 +425,124 @@ async function testAppProxyEditor() {
 }
 
 async function main() {
+  // A second stop supersedes the restart, even if it joins the first stop RPC.
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  for (const path of ['manual', 'no-reload', 'reload_unsupported', 'tunnel_plan_changed']) {
+    for (const phase of ['stopping', 'settling', 'uninterrupted']) {
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const h = setupHarness({ delay: () => phase === 'settling' ? gate : Promise.resolve() });
+      h.session.setSelectedProfile('prof-a', makeRouting());
+      assert.equal(await h.session.connectVpn(), true);
+      if (path === 'manual' || path === 'no-reload') h.client.reload = undefined;
+      else h.client.reloadError = new Error(path);
+      const stop = h.client.stop;
+      h.client.stop = async (...args) => {
+        const result = await stop(...args);
+        if (phase === 'stopping') await gate;
+        return result;
+      };
+      if (path === 'manual') h.session.runReconnect();
+      else h.session.runReloadSelectedProfile();
+      await flush();
+      assert.ok(h.calls.some(([name]) => name === 'stop'));
+      if (phase !== 'uninterrupted') h.session.runDisconnect();
+      await flush();
+      release();
+      await flush();
+      const count = name => h.calls.filter(([key]) => key === name).length;
+      assert.equal(count('start'), phase === 'uninterrupted' ? 2 : 1, path + ' ' + phase);
+      if (phase === 'stopping') assert.equal(count('stop'), 1);
+      assert.equal(h.session.snapshot().connectBusy, false);
+      assert.equal(h.session.snapshot().stopBusy, false);
+      h.session.dispose();
+    }
+  }
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    let rejectRetry;
+    h.client.connectWithRetry = () => new Promise((_, reject) => { rejectRetry = reject; });
+    h.client.cancelConnectRetry = () => rejectRetry(new Error('no service: denied'));
+    h.session.runConnect();
+    await flush();
+    assert.ok(rejectRetry);
+    h.session.handleAuthResult(1, false);
+    await flush();
+    assert.equal(h.session.snapshot().connectBusy, false);
+    assert.equal(h.session.snapshot().homeErrorKind, 'auth_denied');
+    assert.match(h.session.snapshot().userErrorText, /VPN 权限/);
+    h.client.connectWithRetry = async () => {};
+    h.session.runConnect();
+    await flush();
+    h.session.handleAuthResult(1, false);
+    assert.equal(h.session.isSessionConnected(), true);
+    h.session.dispose();
+  }
+  for (const phase of ['extension', 'retry', 'subscribe']) {
+    const h = setupHarness({
+      startVpnExtension: async (attempt, session) => {
+        if (phase === 'extension') session.handleAuthResult(attempt, false);
+      }
+    });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    const deny = async () => h.session.handleAuthResult(1, false);
+    if (phase === 'retry') h.client.connectWithRetry = deny;
+    if (phase === 'subscribe') h.client.subscribe = deny;
+    assert.equal(await h.session.connectVpn(), false, phase);
+    assert.equal(h.session.snapshot().homeErrorKind, 'auth_denied');
+    assert.ok(!h.calls.some(c => ['stop', 'start'].includes(c[0])), phase);
+    if (phase === 'extension') assert.ok(!h.calls.some(c => c[0] === 'connectWithRetry'));
+    h.session.dispose();
+  }
+  // Busy reads must be superseded by one fresh read, including replay and hot reload.
+  for (const scenario of ['global', 'replay', 'reload', 'probe', 'disconnect']) {
+    const h = setupHarness(scenario === 'replay' ? { savedSelections: { 'prof-a': { Proxy: 'jp-01' } } } : {});
+    const nodes = h.nodesCtrl;
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await flush();
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    let reads = 0;
+    h.client.listGroups = async () => {
+      const page = structuredClone(h.client.groupsPages[0]);
+      if (++reads === 1 && scenario !== 'probe') await gate;
+      return page;
+    };
+    if (scenario === 'probe') {
+      h.client.probeNodes = async () => {
+        await gate;
+        return { results: [{ id: 'jp-01', ok: true, delayMs: 12, errorCode: '' }], busy: false };
+      };
+      nodes.runProbeGroup(h.client.groupsPages[0].groups[0], 'https://example.org/');
+    } else nodes.runLoadGroups();
+    if (scenario === 'global') {
+      await h.session.selectGlobalOutbound('jp-01');
+    } else if (scenario === 'replay') {
+      await nodes.replaySavedSelections(h.session.getOperationId(), 'prof-a', 'prof-a:r1', h.client.epoch, '');
+    } else if (scenario === 'disconnect') {
+      nodes.runLoadGroups();
+      await h.session.disconnectVpn();
+    } else {
+      h.setSelectedRef('prof-a:r2');
+      h.client.groupsPages[0].groups[0].id = 'Replacement';
+      assert.equal(await h.session.reloadSelectedProfile(), true);
+    }
+    release();
+    await flush();
+    const state = nodes.snapshot();
+    assert.equal(state.runtimeGroupsState, scenario === 'disconnect' ? 'idle' : 'loaded', scenario);
+    assert.equal(reads, ({ global: 2, replay: 3, reload: 2, probe: 1, disconnect: 1 })[scenario], scenario);
+    if (scenario === 'global' || scenario === 'replay') {
+      assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+      assert.equal(state.nodeGroups[0].selected, 'jp-01');
+    } else if (scenario !== 'disconnect') {
+      assert.equal(state.nodeGroups[0].id, 'Replacement');
+      assert.equal(state.nodeLatencyMap['jp-01'], undefined);
+    }
+    h.session.dispose();
+  }
   await testAppProxyEditor();
   // A policy reload replaces the service operation, but still belongs to the same connection attempt.
   for (const fails of [false, true]) {
@@ -437,6 +557,19 @@ async function main() {
     h.session.observeServiceEnded(true, makeSnapshot('session', 'Connected', fails ? 'op-1' : op));
     assert.deepEqual(events.at(-1), [1, 'interrupted']);
     assert.deepEqual(events.slice(-3), [[1, 'reload'], [1, fails ? 'reload_failed' : 'reloaded'], [1, 'interrupted']]);
+    h.session.dispose();
+  }
+  // An unsuccessful revision change leaves hot controls bound to the running body.
+  for (const ref of ['prof-a:r2', 'prof-b:r1']) {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    h.setSelectedRef(ref);
+    h.session.setSelectedProfile(ref.split(':')[0], makeRouting('Other'));
+    await h.session.selectGlobalOutbound('jp-01');
+    await h.session.changeDnsStrategy('prefer_ipv4');
+    assert.deepEqual(h.calls.filter(c => c[0] === 'validateProfilePolicy').map(c => c[2]), ['prof-a:r1', ref]);
+    assert.ok(h.calls.some(c => c[0] === 'reload' && c[2] === ref));
     h.session.dispose();
   }
   // Equal node and selector tags do not establish identity across profiles.
@@ -520,6 +653,59 @@ async function main() {
     h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'op-1'), profileRef: 'prof-a:r1' });
     assert.equal(h.session.activeProfileRouting().globalSelectorTag, 'old');
     h.session.dispose();
+  }
+
+  // The socket may reconnect before profile storage loads, including an older revision.
+  for (const mode of ['selected', 'older', 'changed', 'failed', 'live']) {
+    let release;
+    const reads = [];
+    const h = setupHarness({
+      savedSelections: { 'prof-a': { Proxy: 'jp-01' } },
+      loadProfileRouting: ref => {
+        reads.push(ref);
+        return new Promise(resolve => { release = resolve; });
+      }
+    });
+    const s = h.session;
+    h.client.connected = true;
+    h.client.connectionStatus = 'connected';
+    s.observeStatus('connected');
+    const snap = { ...makeSnapshot('session', 'Connected', 'op-attach'), profileRef: 'prof-a:r1' };
+    s.observeSnapshot(snap);
+    s.observeSnapshot(snap);
+    h.nodesCtrl.runLoadGroups();
+    await flush();
+    assert.deepEqual(reads, ['prof-a:r1']);
+    assert.equal(h.nodesCtrl.snapshot().nodeGroups.length, 0);
+    assert.ok(!h.calls.some(c => c[0] === 'selectNode'));
+    if (mode === 'selected') s.setSelectedProfile('prof-a', makeRouting('Proxy', true));
+    else {
+      h.setSelectedRef('prof-a:r2');
+      s.setSelectedProfile('prof-a', makeRouting('Latest'));
+    }
+    if (mode === 'changed') s.observeSnapshot({ ...snap, profileRef: 'prof-a:r2' });
+    release(mode === 'failed' ? undefined : makeRouting('Proxy', mode !== 'live'));
+    await flush();
+    if (mode === 'changed') assert.equal(s.activeProfileRouting().globalSelectorTag, 'Latest');
+    else if (mode === 'failed') {
+      assert.equal(s.activeProfileRouting(), undefined);
+      assert.ok(s.snapshot().userErrorText);
+      assert.equal(h.nodesCtrl.snapshot().runtimeGroupsState, 'error');
+      h.nodesCtrl.runLoadGroups();
+      h.nodesCtrl.runLoadGroups();
+      assert.deepEqual(reads, ['prof-a:r1', 'prof-a:r1']);
+      assert.equal(h.nodesCtrl.snapshot().runtimeGroupsState, 'loading');
+      release(makeRouting('Proxy', true));
+      await flush();
+      assert.equal(h.nodesCtrl.snapshot().runtimeGroupsState, 'loaded');
+      assert.equal(h.nodesCtrl.snapshot().nodeGroups.length, 0);
+      assert.equal(s.snapshot().userErrorText, '');
+    } else {
+      assert.equal(s.activeProfileRouting().globalSelectorTag, 'Proxy');
+      assert.equal(h.nodesCtrl.snapshot().nodeGroups.length, mode === 'live' ? 1 : 0);
+      assert.ok(!h.calls.some(c => c[0] === 'selectNode'));
+    }
+    s.dispose();
   }
 
   // On reattach only the running revision can supply routing, even for the same profile id.
@@ -1292,6 +1478,28 @@ async function main() {
     await new Promise((r) => setImmediate(r));
     assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode'), []);
     assert.equal(h.session.snapshot().globalOutbound, 'hk-01');
+  }
+
+  // Special tags survive a probe, copy, reload and runtime reset.
+  {
+    const h = setupHarness();
+    const group = h.client.groupsPages[0].groups[0];
+    group.members = ['__proto__', 'constructor', 'toString'].map(id => ({ id, type: 'vless', delayMs: null }));
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await flush();
+    const nodes = h.nodesCtrl;
+    assert.equal(nodes.snapshot().nodeLatencyMap.constructor, undefined);
+    h.client.probePage = { results: group.members.map(({ id }, i) =>
+      ({ id, ok: true, delayMs: i + 1, errorCode: '' })), busy: false };
+    await nodes.probeGroup(group, 'https://example.org/');
+    const delays = nodes.snapshot().nodeLatencyMap;
+    assert.equal(Object.keys(delays).length, 3);
+    group.members.forEach(({ id }, i) => assert.equal(delays[id].delayMs, i + 1));
+    nodes.clearRuntime();
+    assert.equal(nodes.snapshot().nodeLatencyMap.__proto__, undefined);
+    assert.equal(nodes.snapshot().memberTypeMap.toString, undefined);
+    h.session.dispose();
   }
 
   // Previewing an offline default does not commit it. Explicitly picking it does.

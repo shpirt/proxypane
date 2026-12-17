@@ -116,6 +116,12 @@ export async function apps(driver: Driver): Promise<void> {
     throw new Error('Missing unknown app');
   }
   if (Math.abs((await bounds(driver, title)).top - before.top) > 2) throw new Error('Title moved');
+  await manual(driver, 'org.example.two');
+  await required(driver, 'app-proxy-remove-1');
+  await tap(driver, 'app-proxy-remove-0');
+  await gone(driver, 'app-proxy-remove-1');
+  await required(driver, 'app-proxy-remove-0');
+  if (!await driver.findComponent(ON.text('org.example.two'))) throw new Error('Wrong remaining app');
   await tap(driver, 'app-proxy-remove-0');
   await required(driver, 'app-proxy-empty-warn');
   await gone(driver, clear);

@@ -512,8 +512,8 @@ async function main() {
       appProxyMode: 'profile',
       appProxyBundles: []
     });
-    assert.deepEqual(contract.getProfileNodeSelections(roundTrip, 'prof_1'), { 'proxy-group': 'node-a' });
-    assert.deepEqual(contract.getProfileNodeSelections(roundTrip, 'prof_2'), { 'proxy-group': 'node-b' });
+    assert.deepEqual(structuredClone(contract.getProfileNodeSelections(roundTrip, 'prof_1')), { 'proxy-group': 'node-a' });
+    assert.deepEqual(structuredClone(contract.getProfileNodeSelections(roundTrip, 'prof_2')), { 'proxy-group': 'node-b' });
 
     // Corrupt, wrong-version, or oversized payloads fall back safely to defaults.
     assert.deepEqual(contract.parseSessionPreferences('not-json'), contract.defaultSessionPreferences());
@@ -541,10 +541,26 @@ async function main() {
     }));
     assert.equal(Object.keys(boundedGroups.nodeSelections['prof_1']).length, contract.MAX_PREF_GROUPS_PER_PROFILE);
 
+    // Profile and group names are data, including names inherited from Object.
+    let special = contract.defaultSessionPreferences();
+    for (const tag of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      special = contract.setProfileNodeSelection(special, 'constructor', tag, tag);
+    }
+    const decoded = contract.parseSessionPreferences(contract.serializeSessionPreferences(special));
+    const remaining = contract.removeProfilePreferences(decoded, 'other');
+    const names = contract.getProfileNodeSelections(remaining, 'constructor');
+    for (const tag of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      assert.equal(names[tag], tag);
+    }
+    assert.equal(contract.getProfileNodeSelections(remaining, 'absent').constructor, undefined);
+    const full = contract.setProfileNodeSelection(boundedGroups, 'prof_1', 'constructor', 'extra');
+    assert.equal(Object.keys(full.nodeSelections.prof_1).length, contract.MAX_PREF_GROUPS_PER_PROFILE);
+    assert.equal(full.nodeSelections.prof_1.constructor, undefined);
+
     // removeProfilePreferences removes only target profile.
     const cleaned = contract.removeProfilePreferences(roundTrip, 'prof_1');
-    assert.deepEqual(contract.getProfileNodeSelections(cleaned, 'prof_1'), {});
-    assert.deepEqual(contract.getProfileNodeSelections(cleaned, 'prof_2'), { 'proxy-group': 'node-b' });
+    assert.deepEqual(structuredClone(contract.getProfileNodeSelections(cleaned, 'prof_1')), {});
+    assert.deepEqual(structuredClone(contract.getProfileNodeSelections(cleaned, 'prof_2')), { 'proxy-group': 'node-b' });
 
     // Serialized store writes: a slow first write must not overwrite a newer update.
     let savedRaw = undefined;
@@ -582,7 +598,7 @@ async function main() {
       nodeSelections: { prof_1: { select: 'hk-01' } }
     }));
     assert.equal(legacyV1.policy.routingMode, 'global');
-    assert.deepEqual(legacyV1.nodeSelections, { prof_1: { select: 'hk-01' } });
+    assert.deepEqual(structuredClone(legacyV1.nodeSelections), { prof_1: { select: 'hk-01' } });
     assert.equal(legacyV1.themeMode, 'system');
     assert.equal(legacyV1.nodeProbeUrl, contract.DEFAULT_NODE_PROBE_URL);
     assert.equal(legacyV1.nodeLayout, 'grid');
@@ -599,7 +615,7 @@ async function main() {
       nodeSortMode: 'random'
     }));
     assert.equal(invalidUiFields.policy.routingMode, 'direct');
-    assert.deepEqual(invalidUiFields.nodeSelections, { prof_1: { select: 'node-a' } });
+    assert.deepEqual(structuredClone(invalidUiFields.nodeSelections), { prof_1: { select: 'node-a' } });
     assert.equal(invalidUiFields.themeMode, 'system');
     assert.equal(invalidUiFields.nodeProbeUrl, contract.DEFAULT_NODE_PROBE_URL);
     assert.equal(invalidUiFields.nodeLayout, 'grid');
@@ -789,6 +805,7 @@ async function main() {
         getConnectionStatus: () => connStatus,
         attach: async () => undefined,
         verifyConnection: async () => { verifyCalls += 1; return undefined; },
+        cancelConnectRetry: () => {},
         connectWithRetry: async () => {},
         subscribe: async () => {},
         start: async () => { throw new Error('unused'); },
@@ -840,6 +857,7 @@ async function main() {
         getConnectionStatus: () => 'connected',
         attach: async () => undefined,
         verifyConnection: async () => { verifyCalls += 1; return undefined; },
+        cancelConnectRetry: () => {},
         connectWithRetry: async () => {},
         subscribe: async () => {},
         start: async () => { throw new Error('unused'); },
@@ -888,6 +906,14 @@ async function main() {
     ctrl.pauseForegroundSync();
     await new Promise(r => setTimeout(r, 40));
     assert.equal(verifyCalls, 2);
+
+    // A reconnect snapshot can arrive during attach, before even one traffic event.
+    ctrl.runAttach();
+    ctrl.syncOnForeground();
+    ctrl.observeStatus('connected');
+    assert.equal(verifyCalls, 2);
+    await new Promise(r => setTimeout(r, 60));
+    assert.equal(verifyCalls, 3);
     ctrl.dispose();
   }
 

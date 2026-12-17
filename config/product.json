@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "projectId": "proxypane",
   "displayName": "ProxyPane",
-  "stage": "m3-open-source-prep",
+  "stage": "m3-public-maintenance",
   "audience": "public",
   "platform": "HarmonyOS",
   "minimumOsVersion": "7.0",

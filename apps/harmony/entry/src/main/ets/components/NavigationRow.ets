@@ -23,7 +23,7 @@ export struct NavigationRow {
         Row({ space: 6 }) {
           if (this.value.length > 0) {
             Text(this.value)
-              .fontSize(ThemeFont.rowValue)
+              .maxFontSize(ThemeFont.rowValue)
               .minFontSize(12)
               .fontColor(this.valueColor)
               .maxLines(1)

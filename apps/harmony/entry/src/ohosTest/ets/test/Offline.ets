@@ -1,4 +1,5 @@
 import { Driver, MatchPattern, ON } from '@kit.TestKit';
+import { gone } from './Checks';
 import { inside, nodes, required, restart, tab, tap } from './Actions';
 
 export async function selected(driver: Driver, id: string, value: boolean): Promise<void> {
@@ -74,6 +75,20 @@ async function chooseB(driver: Driver): Promise<void> {
 }
 
 export async function profiles(driver: Driver): Promise<void> {
+  await tab(driver, 'profiles');
+  for (const first of [true, false]) {
+    await tap(driver, 'profiles-add-btn');
+    await tap(driver, 'add-menu-subscription');
+    const name = await required(driver, 'sheet-sub-name-input');
+    if (first) {
+      await name.inputText('Discarded draft', { paste: true });
+      if (await name.getText() !== 'Discarded draft') throw new Error('Draft not entered');
+    } else if (await name.getText() === 'Discarded draft') {
+      throw new Error('Cancelled name restored');
+    }
+    await tap(driver, 'profile-form-cancel-btn');
+    await gone(driver, 'sheet-sub-name-input');
+  }
   await chooseB(driver);
   const quota = ON.text('321 B', MatchPattern.CONTAINS);
   if (!await driver.waitForComponent(quota, 3000)) throw new Error('No B quota');
