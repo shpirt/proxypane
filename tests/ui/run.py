@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 
+from visual import metrics, verdict
 from build import BUNDLE, sha, verify_hap
 
 HDC = '/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc'
@@ -100,7 +101,10 @@ def run_locked(args):
     fixture = manifest.get('fixture', 'none')
     cases = cases_for(fixture)
     if getattr(args, 'case', None):
-        if not set(args.case).issubset(cases):
+        allowed = (*cases, 'V01') if fixture == 'latency' else cases
+        if fixture == 'pages':
+            allowed = (*cases, 'V01Logs', 'V02')
+        if not set(args.case).issubset(allowed):
             raise ValueError('Case outside fixture')
         cases = args.case
     width = getattr(args, 'width', None)
@@ -172,7 +176,10 @@ def run_locked(args):
         actual = 'test execution or session release failed'
         try:
             try:
-                outcome = classify(hdc(*cmd), case)
+                raw = hdc(*cmd)
+                outcome = classify(raw, case)
+                if case.startswith('V0') and outcome != 'passed':
+                    (out / f'{iteration}-{case}-failure.log').write_text(raw)
             finally:
                 release()
             if fixture == 'stale' and case == 'N02' and outcome == 'passed':
@@ -181,6 +188,36 @@ def run_locked(args):
                 actual = 'screenshot collection failed'
                 for step in range(4 if outcome == 'passed' else 2):
                     capture(f'pp-grid-{step}.png')
+            if case == 'V02' and outcome == 'passed':
+                actual = 'missing layout evidence'
+                for language in ('zh-Hans', 'zh-Hant', 'en'):
+                    for stage in ('home', 'routing', 'sheet'):
+                        capture(f'{language}-{stage}.png')
+                capture('en-rotated.png')
+                if width == 'sm':
+                    capture('en-cards.png')
+            if case == 'V01Logs' and outcome == 'passed':
+                actual = 'missing motion evidence'
+                trace = out / f'{iteration}-motion.json'
+                hdc('file', 'recv', f'/data/app/el2/100/base/{BUNDLE}/cache/motion.json', trace)
+                times = json.loads(trace.read_bytes())
+                count = 14 if width == 'sm' else 26
+                if len(times) != count or any(b <= a for a, b in zip(times, times[1:])):
+                    outcome = 'insufficient sampling'
+                for index in range(min(len(times), count)):
+                    capture(f'motion-{index}.png')
+            if case == 'V01' and outcome == 'passed':
+                actual = 'visual trace collection failed'
+                trace = out / f'{iteration}-visual.json'
+                hdc('file', 'recv', f'/data/app/el2/100/base/{BUNDLE}/cache/visual.json', trace)
+                frames = [capture(f'visual-{index}.png') for index in range(12)]
+                report = metrics(trace, frames)
+                outcome = verdict(report)
+                report['outcome'] = outcome
+                (out / f'{iteration}-metrics.json').write_text(json.dumps(report, indent=2) + '\n')
+                if outcome == 'passed':
+                    for frame in frames:
+                        frame.unlink()
             if case == 'C01' and outcome == 'passed':
                 actual = 'missing left lane evidence'
                 captures = [pixel_signature(capture(f'left-{phase}.png')) for phase in ('before', 'after')]
@@ -193,8 +230,13 @@ def run_locked(args):
             actual = outcome
         finally:
             result = 'PASS' if actual == expected else 'FAIL'
+            if actual in ('insufficient sampling', 'unstable baseline', 'ambiguous transition'):
+                result = 'NOT RUN'
             results.append(dict(round=iteration, width=width, case=case, probe=probe, actual=actual, expected=expected, result=result,
                                 seconds=round(time.monotonic() - start, 2)))
+            if case in ('V02', 'V01Logs'):
+                # Capturing a sequence is not a visual verdict on its contents.
+                results[-1]['visualReview'] = 'NOT RUN'
             (out / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
             print(kind, iteration, result, case, probe or 'normal', actual, flush=True)
         return actual

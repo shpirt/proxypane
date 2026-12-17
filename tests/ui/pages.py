@@ -38,6 +38,9 @@ def inject_pages(app, fixture):
     replace(runtime, 'this.client.connectionCounts()', 'Promise.resolve({ active: 2, closed: 1, all: 3 })')
     runtime.write_text("import { connectionsSample, rejectClose, historySample } from './UITestPages';\n" + runtime.read_text())
     index = root / 'pages/Index.ets'
+    # Locale changes are local to this test process, even if aa test is interrupted.
+    replace(index, "PersistentStorage.persistProp('appLanguage', 'system');",
+            "if (!AppStorage.has('appLanguage')) AppStorage.setOrCreate('appLanguage', 'system');")
     replace(index, 'connected: this.session.online(),\n          featureEnabled:',
             "connected: AppStorage.get<boolean>('ui-connections') ?? false,\n          featureEnabled:")
     replace(index, 'return this.breakpoint !== undefined ? this.breakpoint.widthBreakpoint : WidthBreakpoint.WIDTH_SM;',

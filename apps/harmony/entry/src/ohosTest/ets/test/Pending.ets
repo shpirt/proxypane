@@ -1,7 +1,7 @@
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { inside, nodes, required, restart, tap } from './Actions';
 
-async function pending(driver: Driver, operation: string, first: string, overlap: () => Promise<void>): Promise<void> {
+export async function pending(driver: Driver, operation: string, first: string, overlap: () => Promise<void>): Promise<void> {
   AppStorage.setOrCreate(operation, true);
   AppStorage.setOrCreate(operation + '-entered', false);
   AppStorage.setOrCreate(operation + '-expired', false);

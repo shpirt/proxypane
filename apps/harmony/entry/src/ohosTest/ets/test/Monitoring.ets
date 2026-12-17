@@ -1,3 +1,4 @@
+import { fileIo } from '@kit.CoreFileKit';
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON, Rect } from '@kit.TestKit';
 import { inside, required, tap } from './Actions';
 import { bounds, gone, keyboard, openSetting } from './Checks';
@@ -194,4 +195,50 @@ async function checkConnections(driver: Driver): Promise<void> {
     await driver.swipe(right.right - 30, y, right.left + 30, y, 1200);
   }
   await rejectedClose(driver, action);
+}
+
+// Separate from L01/L02 so recording overhead never changes their functional checks.
+export async function visualLogs(driver: Driver): Promise<void> {
+  await openSetting(driver, 'logs');
+  await tail(driver, 'initial');
+  await tap(driver, 'logs-search-btn');
+  const field = 'logs-search-input';
+  const initial = await bounds(driver, field);
+  const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
+  const times: number[] = [];
+  const record = async (count: number): Promise<void> => {
+    for (let i = 0; i < count; i++) {
+      if (!await driver.screenCapture(cache + '/motion-' + times.length + '.png')) throw new Error('Missing motion');
+      times.push(Date.now());
+    }
+  };
+  await keyboard(driver, false);
+  await record(2);
+  await tap(driver, field);
+  await record(6);
+  await keyboard(driver, true);
+  await stable(driver, field, initial);
+  await driver.pressBack();
+  await record(6);
+  await keyboard(driver, false);
+  await stable(driver, field, initial);
+  await tail(driver, 'keyboard');
+  if (AppStorage.get<string>('ui-width') !== 'sm') {
+    const full = await bounds(driver, 'logs-text');
+    await tap(driver, 'process-logs-btn');
+    await record(6);
+    await tail(driver, 'split');
+    if ((await bounds(driver, 'logs-text')).right >= full.right) throw new Error('Missing split');
+    await tap(driver, 'process-logs-btn');
+    await record(6);
+    await stable(driver, 'logs-text', full);
+    await tail(driver, 'return');
+  }
+  const file = fileIo.openSync(cache + '/motion.json',
+    fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+  try {
+    fileIo.writeSync(file.fd, JSON.stringify(times));
+  } finally {
+    fileIo.closeSync(file);
+  }
 }

@@ -1,5 +1,7 @@
+import { adaptive } from './Adaptive';
+import { visualMode } from './Visual';
 import { filter, settings, apps, capacity, catalog } from './Settings';
-import { connections, keyboardEmpty, keyboardLong, processLogs } from './Monitoring';
+import { visualLogs, connections, keyboardEmpty, keyboardLong, processLogs } from './Monitoring';
 import { blocked, rapid } from './Pending';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { describe, expect, it } from '@ohos/hypium';
@@ -89,6 +91,16 @@ export default function suite(): void {
         AppStorage.setOrCreate('ui-long', false);
       }
     });
+    it('V02', 0, async () => { await offline(adaptive); });
+    it('V01Logs', 0, async () => {
+      AppStorage.setOrCreate('ui-long', true);
+      try {
+        await offline(visualLogs);
+      } finally {
+        AppStorage.setOrCreate('ui-long', false);
+      }
+    });
+    it('V01', 0, async () => { await offline(visualMode); });
     it('H01', 0, async () => { await offline(modes); });
   });
 }
