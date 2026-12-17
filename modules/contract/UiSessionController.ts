@@ -322,6 +322,7 @@ export class UiSessionCoordinator {
   private trafficText: string = 'Traffic: idle';
   private serviceText: string = 'Service: disconnected';
   private appliedNodeReplayOp: string = '';
+  private pendingStop: Promise<boolean> | undefined = undefined;
   private stopRequestedByUser: boolean = false;
   private connectAttemptGen: number = 0;
   private lastAuthDeniedAttempt: number = 0;
@@ -1023,10 +1024,16 @@ export class UiSessionCoordinator {
       this.runReloadSelectedProfile();
       return;
     }
+    const profileRef = this.ports.getSelectedProfileRef();
+    let generation = this.connectAttemptGen;
     this.executor.runReconnect(
-      (): Promise<boolean> => this.disconnectVpn(),
+      (): Promise<boolean> => {
+        const stop = this.disconnectVpn();
+        generation = this.connectAttemptGen;
+        return stop;
+      },
       (): Promise<void> => this.ports.delay(this.reconnectSettleMs),
-      (): Promise<boolean> => this.connectVpn()
+      (): Promise<boolean> => this.resumeAfterStop(generation, profileRef, this.currentPolicy())
     ).catch((error: Error): void => {
       if (this.disposed) {
         return;
@@ -1078,6 +1085,24 @@ export class UiSessionCoordinator {
     return true;
   }
 
+  private resumeAfterStop(generation: number, ref: string, policy: SessionPolicy): Promise<boolean> {
+    if (this.disposed || this.stopBusy || generation !== this.connectAttemptGen ||
+      ref !== this.ports.getSelectedProfileRef()) {
+      return Promise.resolve(false);
+    }
+    return this.connectVpn(policy);
+  }
+
+  private async restartSelectedProfile(ref: string, policy: SessionPolicy): Promise<boolean> {
+    const stop = this.disconnectVpn();
+    const generation = this.connectAttemptGen;
+    if (!await stop || this.disposed || generation !== this.connectAttemptGen) {
+      return false;
+    }
+    await this.ports.delay(this.reconnectSettleMs);
+    return this.resumeAfterStop(generation, ref, policy);
+  }
+
   async reloadSelectedProfile(): Promise<boolean> {
     if (this.disposed || this.switchingPolicy || this.policyOpInFlight || this.profileReloadInFlight) {
       return false;
@@ -1093,15 +1118,7 @@ export class UiSessionCoordinator {
       const targetRouting = this.selectedProfileRouting;
       const nextPolicy = this.selectedProfilePolicy();
       if (typeof this.ports.client.reload !== 'function') {
-        const stopped = await this.disconnectVpn();
-        if (this.disposed || !stopped) {
-          return false;
-        }
-        await this.ports.delay(this.reconnectSettleMs);
-        if (this.disposed || profileRef !== this.ports.getSelectedProfileRef()) {
-          return false;
-        }
-        return await this.connectVpn(nextPolicy);
+        return await this.restartSelectedProfile(profileRef, nextPolicy);
       }
       const op = this.ports.generateOperationId();
       const attempt = this.historyAttempt;
@@ -1139,15 +1156,7 @@ export class UiSessionCoordinator {
         if (code === 'tunnel_plan_changed' || code === 'reload_unsupported') {
           this.ports.onProcessEvent(attempt, 'reconnect');
           this.ports.onShow('message', `reload fallback (${code})`);
-          const stopped = await this.disconnectVpn();
-          if (this.disposed || !stopped) {
-            return false;
-          }
-          await this.ports.delay(this.reconnectSettleMs);
-          if (this.disposed || profileRef !== this.ports.getSelectedProfileRef()) {
-            return false;
-          }
-          return await this.connectVpn(nextPolicy);
+          return await this.restartSelectedProfile(profileRef, nextPolicy);
         }
         this.ports.onProcessEvent(attempt, 'reload_failed');
         this.errorKey = userErrorKey(code);
@@ -1403,6 +1412,20 @@ export class UiSessionCoordinator {
     if (this.disposed) {
       return false;
     }
+    // Each new stop intent invalidates pending restarts, even when sharing the same RPC.
+    this.connectAttemptGen++;
+    if (this.pendingStop !== undefined) {
+      return this.pendingStop;
+    }
+    this.pendingStop = this.performStop();
+    try {
+      return await this.pendingStop;
+    } finally {
+      this.pendingStop = undefined;
+    }
+  }
+
+  private async performStop(): Promise<boolean> {
     const rev = this.ports.getRevision();
     if (rev.length === 0) {
       return false;

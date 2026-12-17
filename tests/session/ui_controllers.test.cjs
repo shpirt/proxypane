@@ -423,6 +423,39 @@ async function testAppProxyEditor() {
 }
 
 async function main() {
+  // A second stop supersedes the restart, even if it joins the first stop RPC.
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  for (const path of ['manual', 'no-reload', 'reload_unsupported', 'tunnel_plan_changed']) {
+    for (const phase of ['stopping', 'settling', 'uninterrupted']) {
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const h = setupHarness({ delay: () => phase === 'settling' ? gate : Promise.resolve() });
+      h.session.setSelectedProfile('prof-a', makeRouting());
+      assert.equal(await h.session.connectVpn(), true);
+      if (path === 'manual' || path === 'no-reload') h.client.reload = undefined;
+      else h.client.reloadError = new Error(path);
+      const stop = h.client.stop;
+      h.client.stop = async (...args) => {
+        const result = await stop(...args);
+        if (phase === 'stopping') await gate;
+        return result;
+      };
+      if (path === 'manual') h.session.runReconnect();
+      else h.session.runReloadSelectedProfile();
+      await flush();
+      assert.ok(h.calls.some(([name]) => name === 'stop'));
+      if (phase !== 'uninterrupted') h.session.runDisconnect();
+      await flush();
+      release();
+      await flush();
+      const count = name => h.calls.filter(([key]) => key === name).length;
+      assert.equal(count('start'), phase === 'uninterrupted' ? 2 : 1, path + ' ' + phase);
+      if (phase === 'stopping') assert.equal(count('stop'), 1);
+      assert.equal(h.session.snapshot().connectBusy, false);
+      assert.equal(h.session.snapshot().stopBusy, false);
+      h.session.dispose();
+    }
+  }
   await testAppProxyEditor();
   // A policy reload replaces the service operation, but still belongs to the same connection attempt.
   for (const fails of [false, true]) {
