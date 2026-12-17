@@ -35,13 +35,15 @@ class BuildTest(unittest.TestCase):
         inputs = self.root / '.core-inputs'
         library = inputs / 'libppsingbox.so'
         library.write_bytes(b'original')
-        pin = dict(id='sing-box', familyId='sing-box', revision='rev',
+        pin = dict(id='sing-box', version='v1', familyId='sing-box', revision='rev',
                    build=dict(abi='abi', library=library.name, artifactSha256=build.sha(library)))
         (inputs / 'core.cmake').write_text('set(PP_CORE_ID "sing-box")\nset(PP_CORE_LIBRARY "libppsingbox.so")\n')
-        metadata = dict(coreId='sing-box', familyId='sing-box', revision='rev', abi='abi',
+        metadata = dict(coreId='sing-box', coreVersion='v1', familyId='sing-box', revision='rev', abi='abi',
                         pinned=True, librarySha256=build.sha(library))
         (inputs / 'inputs.json').write_text(json.dumps(metadata))
         build.validate_core(inputs, pin)
+        with self.assertRaises(ValueError):
+            build.validate_core(inputs, dict(pin, version='v2'))
         library.unlink()
         with self.assertRaises(ValueError):
             build.validate_core(inputs, pin)

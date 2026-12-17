@@ -293,7 +293,7 @@ def check_package(hap, registry, core_id, build, input_library):
 def validate_staged_core(inputs, pin):
     build = pin['build']
     library = build['library']
-    expected = dict(coreId=pin['id'], familyId=pin['familyId'], revision=pin['revision'],
+    expected = dict(coreId=pin['id'], familyId=pin['familyId'], revision=pin['revision'], coreVersion=pin['version'],
                     abi=build['abi'], librarySha256=build['artifactSha256'], pinned=True)
     cmake = f'set(PP_CORE_ID "{pin["id"]}")\nset(PP_CORE_LIBRARY "{library}")\n'
     if (inputs.is_symlink() or not inputs.is_dir() or Path(library).name != library
@@ -500,7 +500,7 @@ def execute(args, root, revision):
             f'set(PP_CORE_ID "{args.core}")\nset(PP_CORE_LIBRARY "{build["library"]}")\n').encode()
         inputs['inputs.json'] = (json.dumps({
             "coreId": args.core, "familyId": core["familyId"], "revision": core.get("revision"),
-            "abi": build["abi"], "librarySha256": digest, "pinned": digest == build["artifactSha256"],
+            "coreVersion": core["version"], "abi": build["abi"], "librarySha256": digest, "pinned": digest == build["artifactSha256"],
         }, indent=2) + "\n").encode()
         sbom_path = hap.with_name(f"proxypane-{args.core}.spdx.json")
         matches = staged_inputs_match(inputs, inputs_dir)
@@ -544,7 +544,7 @@ def execute(args, root, revision):
         if args.action:
             metadata = json.loads(inputs['inputs.json'])
             metadata.update(baseCommit=revision, source='commit' if isolated else 'workspace',
-                            coreVersion=core['version'], incremental=reuse)
+                            incremental=reuse)
             if isolated:
                 metadata['installedDependenciesSha256'] = args.installed_digest
             output = publish(args.action, hap, sbom_path, metadata)
