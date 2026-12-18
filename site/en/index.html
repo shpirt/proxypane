@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProxyPane — Open-Source sing-box VPN &amp; Proxy Client for HarmonyOS</title>
+  <meta name="description" content="ProxyPane is an open-source native sing-box (singbox) VPN and proxy client for HarmonyOS 7.0+ and HarmonyOS NEXT phones and tablets. Supports rule/global/direct routing, node latency tests, and per-app split tunneling. Available on Huawei AppGallery Hong Kong and GitHub Releases.">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111419" media="(prefers-color-scheme: dark)">
+  <!-- Google Search Console placeholder: uncomment and set your token once verified -->
+  <!-- <meta name="google-site-verification" content="REPLACE_WITH_SEARCH_CONSOLE_TOKEN"> -->
+
+  <link rel="canonical" href="https://shpirt.github.io/proxypane/en/">
+  <link rel="alternate" hreflang="zh-Hans" href="https://shpirt.github.io/proxypane/">
+  <link rel="alternate" hreflang="en" href="https://shpirt.github.io/proxypane/en/">
+  <link rel="alternate" hreflang="x-default" href="https://shpirt.github.io/proxypane/en/">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ProxyPane">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta property="og:title" content="ProxyPane — Open-Source sing-box VPN &amp; Proxy Client for HarmonyOS">
+  <meta property="og:description" content="Native ArkTS VPN &amp; proxy client powered by sing-box v1.14.7 for HarmonyOS 7.0+ / HarmonyOS NEXT phones and tablets. Per-app split tunneling, node probing, and live connection logs.">
+  <meta property="og:url" content="https://shpirt.github.io/proxypane/en/">
+  <meta property="og:image" content="https://shpirt.github.io/proxypane/assets/proxypane.png">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ProxyPane — Open-Source sing-box VPN &amp; Proxy Client for HarmonyOS">
+  <meta name="twitter:description" content="Native sing-box VPN &amp; proxy client for HarmonyOS 7.0+ phones and tablets. Available on AppGallery Hong Kong and GitHub Releases.">
+  <meta name="twitter:image" content="https://shpirt.github.io/proxypane/assets/proxypane.png">
+
+  <link rel="icon" href="../assets/icon.png" type="image/png">
+  <link rel="apple-touch-icon" href="../assets/icon.png">
+  <link rel="stylesheet" href="../styles.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "ProxyPane",
+    "operatingSystem": "HarmonyOS 7.0+",
+    "applicationCategory": "UtilitiesApplication",
+    "softwareVersion": "0.1.5",
+    "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+    "description": "Open-source native sing-box (singbox) VPN and proxy client for HarmonyOS 7.0+ / HarmonyOS NEXT phones and tablets with rule/global/direct routing, node latency testing, and per-app split tunneling.",
+    "url": "https://shpirt.github.io/proxypane/en/",
+    "downloadUrl": "https://github.com/shpirt/proxypane/releases",
+    "installUrl": "https://appgallery.huawei.com/app/detail?id=com.shpirt.proxypane",
+    "codeRepository": "https://github.com/shpirt/proxypane",
+    "screenshot": "https://shpirt.github.io/proxypane/assets/proxypane.png",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Does ProxyPane include built-in proxy servers or subscriptions?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. ProxyPane is a client-only open-source application. You must import your own valid sing-box JSON configuration or HTTPS subscription URL."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How do I install ProxyPane on HarmonyOS / HarmonyOS NEXT?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "You can install ProxyPane from Huawei AppGallery (Hong Kong region) by searching ProxyPane with a Hong Kong Huawei account, or download the unsigned arm64-v8a HAP from GitHub Releases and sign it for sideloading."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Which HarmonyOS versions and devices are supported?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ProxyPane targets HarmonyOS 7.0+ (API 26+, arm64-v8a) phones and tablets, powered by a pinned sing-box v1.14.7 core."
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <div class="hero-stage">
+    <div class="container">
+      <header class="nav">
+        <a class="brand" href="./">
+          <img src="../assets/icon.png" width="26" height="26" alt="ProxyPane">
+          <span>ProxyPane</span>
+        </a>
+        <nav class="nav-links" aria-label="Primary">
+          <a class="nav-anchor" href="#features">Features</a>
+          <a class="nav-anchor" href="#install">Install</a>
+          <a class="nav-anchor" href="#privacy">Privacy</a>
+          <a class="lang-link" href="../" hreflang="zh-Hans" lang="zh-Hans">简体中文</a>
+          <a href="https://github.com/shpirt/proxypane" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+      </header>
+
+      <section class="hero">
+        <h1>ProxyPane</h1>
+        <p class="hero-sub">
+          Open-source sing-box VPN and proxy client for HarmonyOS phones and tablets. Import your own profiles or subscriptions, switch routing modes, probe nodes, and configure per-app split tunneling.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://appgallery.huawei.com/app/detail?id=com.shpirt.proxypane" target="_blank" rel="noopener noreferrer">Huawei AppGallery (HK)</a>
+          <a class="btn btn-secondary" href="https://github.com/shpirt/proxypane/releases" target="_blank" rel="noopener noreferrer">GitHub Releases (v0.1.5)</a>
+        </div>
+        <p class="spec-line">HarmonyOS 7.0+ (API 26) · arm64-v8a · sing-box v1.14.7 · GPL-3.0-or-later · Client-only</p>
+
+        <figure class="preview">
+          <img src="../assets/proxypane.png" width="1600" height="960" alt="ProxyPane home screen preview on HarmonyOS phone and tablet">
+          <figcaption>Phone and tablet home screens (status, traffic counters, and quota shown are sample data)</figcaption>
+        </figure>
+      </section>
+    </div>
+  </div>
+
+  <main>
+    <section id="features" class="section">
+      <div class="container">
+        <h2 class="section-title">Features</h2>
+        <p class="section-desc">Native ArkTS UI backed by a pinned sing-box core, designed for clear and predictable daily control.</p>
+
+        <div class="cap-grid">
+          <div class="cap-item">
+            <div class="cap-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/></svg>
+              <h3>Routing &amp; Outbound Control</h3>
+            </div>
+            <p>Switch between Rule, Global, and Direct modes while connected, and change the global outbound or DNS strategy anytime.</p>
+          </div>
+
+          <div class="cap-item">
+            <div class="cap-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+              <h3>Policy Groups &amp; Probes</h3>
+            </div>
+            <p>Browse, search, and sort selector groups, run group-level latency probes, and toggle between grid and list layouts.</p>
+          </div>
+
+          <div class="cap-item">
+            <div class="cap-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+              <h3>Per-App Split Tunneling</h3>
+            </div>
+            <p>Use Profile, All Apps, Bypass Listed, or Proxy Listed modes, with a built-in HarmonyOS app catalog and bulk bundle-ID paste.</p>
+          </div>
+
+          <div class="cap-item">
+            <div class="cap-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <h3>Local Validation &amp; Sync</h3>
+            </div>
+            <p>Profiles are validated locally with sing-box before import; refreshing an unchanged subscription keeps active tunnels intact.</p>
+          </div>
+
+          <div class="cap-item">
+            <div class="cap-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              <h3>Connections &amp; Kernel Logs</h3>
+            </div>
+            <p>Inspect active and closed connections, close individual sockets, filter kernel logs by level, and review per-session process history.</p>
+          </div>
+
+          <div class="cap-item">
+            <div class="cap-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
+              <h3>Phone &amp; Tablet Adaptive</h3>
+            </div>
+            <p>Two-column tablet dashboard and split log panels, Light / Dark themes, and English, Simplified, and Traditional Chinese UI.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="split-grid">
+          <article id="install" class="info-card">
+            <h2>Install &amp; First Connection</h2>
+            <div class="info-block">
+              <h3>Huawei AppGallery (Hong Kong)</h3>
+              <p>Search <strong>ProxyPane</strong> in AppGallery on your HarmonyOS device using a Hong Kong Huawei account if the web link does not open directly.</p>
+            </div>
+            <div class="info-block">
+              <h3>GitHub Releases</h3>
+              <p>Provides the unsigned <code>arm64-v8a</code> HAP, prebuilt <code>libppsingbox.so</code> core, and SPDX inventory for self-signing. Keep the same channel and signature across upgrades.</p>
+            </div>
+            <div class="info-block">
+              <h3>Getting Started</h3>
+              <p>Prepare your own sing-box JSON config or HTTPS subscription URL. On Home, tap “Add Subscription URL” or “Import Local File”, check the active profile, and tap power to authorize VPN.</p>
+            </div>
+          </article>
+
+          <article id="privacy" class="info-card">
+            <h2>Privacy &amp; Known Limits</h2>
+            <div class="info-block">
+              <h3>Client-Only Software</h3>
+              <p>ProxyPane provides no proxy servers, nodes, or subscription services. All configurations are supplied by the user.</p>
+            </div>
+            <div class="info-block">
+              <h3>Local Storage &amp; Logs</h3>
+              <p>Since 0.1.4, newly added or updated profiles and subscription URLs are stored in plaintext in the app's private directory. Kernel logs and diagnostic bundles are not automatically redacted — mask sensitive data before sharing.</p>
+            </div>
+            <div class="info-block">
+              <h3>Platform Limitations</h3>
+              <p>In testing on a HarmonyOS tablet, IPv4 TCP requests to hosts on the same Wi-Fi subnet bypassed the VPN under both All Apps and Proxy Listed modes. Swiping the app away from Recents disconnects the VPN.</p>
+            </div>
+            <div class="info-links">
+              <a href="https://github.com/shpirt/proxypane/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a>
+              <a href="https://github.com/shpirt/proxypane/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>
+              <a href="https://github.com/shpirt/proxypane/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GPL-3.0-or-later</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>ProxyPane · Open-Source HarmonyOS Proxy Client · GPL-3.0-or-later</span>
+      <div class="footer-links">
+        <a href="https://github.com/shpirt/proxypane" target="_blank" rel="noopener noreferrer">Source</a>
+        <a href="https://github.com/shpirt/proxypane/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/shpirt/proxypane/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+        <a href="../" hreflang="zh-Hans" lang="zh-Hans">简体中文</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
