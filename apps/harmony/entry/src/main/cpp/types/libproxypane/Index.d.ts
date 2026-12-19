@@ -2,6 +2,7 @@
 
 /** JSON v1: { version, coreId, familyId, abi, linked } for the core compiled into this package. */
 export const coreInfo: () => string;
+export const tunnelState: () => string;
 
 /** Starts the AF_UNIX control server (ADR 0007); events: accepted | frame | closed | rejected. */
 export const controlServerStart: (path: string, ownUid: number,

@@ -59,6 +59,7 @@ export interface NativeModeBinding {
 export interface ProfileAccess extends ProfileSource, CoreDirectories {}
 
 export interface AssemblyInput {
+  tunnelState: () => string;
   context: VpnExtensionContext;
   bundleName: string;
   abilityName: string;
@@ -217,6 +218,7 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
       hilog.info(DOMAIN, TAG, '%{public}s', message);
     },
     {
+      tunnelState: input.tunnelState,
       traffic: new HarmonyTrafficSampler(),
       logs: new NativeLogSource(input.logs),
       nodes: input.nodes !== undefined ? new NativeRuntimeNodeControl(input.nodes) : undefined,

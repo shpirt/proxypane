@@ -47,6 +47,7 @@ export default class VpnAbility extends VpnExtensionAbility {
       revision: self.revision,
       control: new BridgeControl(),
       session: session,
+      tunnelState: (): string => session.tunnelState(),
       logs: session,
       nodes: session,
       mode: session,

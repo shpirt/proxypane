@@ -6,6 +6,10 @@ import {
 
 /** libproxypane.so's session functions; the compiler checks them against NativeSessionBinding. */
 export class BridgeSession implements NativeSessionBinding, NativeLogBinding, NativeNodeBinding, NativeModeBinding {
+  tunnelState(): string {
+    return bridge.tunnelState();
+  }
+
   sessionStart(tunFd: number, config: string, workDir: string,
     onProtect: (id: number, fd: number) => void): Promise<void> {
     return bridge.sessionStart(tunFd, config, workDir, onProtect);

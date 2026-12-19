@@ -76,6 +76,7 @@ export interface ScreenMonitor {
 }
 
 export interface HostPorts {
+  tunnelState?: () => string;
   traffic?: TrafficSampler;
   logs?: LogSource;
   nodes?: RuntimeNodeControl;
@@ -123,6 +124,7 @@ export class ExtensionHost {
   private asyncInFlight: number = 0;
   private settledWaiters: (() => void)[] = [];
   private ending: Promise<void> | undefined;
+  private tunnelConfirmation: number | undefined = undefined;
   private stopRequested: boolean = false;
   private reloading: boolean = false;
   private probeInFlight: boolean = false;
@@ -276,6 +278,7 @@ export class ExtensionHost {
         this.fail(client, request.id, 'revision_mismatch');
         return;
       }
+      this.checkTunnel();
       const hello = this.reply(request.id, true);
       hello.rev = this.options.revision;
       hello.snapshot = this.snapshot();
@@ -288,6 +291,7 @@ export class ExtensionHost {
       return;
     }
     if (request.m === 'snapshot') {
+      this.checkTunnel();
       const response = this.reply(request.id, true);
       response.snapshot = this.snapshot();
       this.send(client, response);
@@ -788,6 +792,41 @@ export class ExtensionHost {
     this.scheduleStateEvent();
   }
 
+  private cancelTunnelConfirmation(): void {
+    if (this.tunnelConfirmation !== undefined) {
+      clearTimeout(this.tunnelConfirmation);
+      this.tunnelConfirmation = undefined;
+    }
+  }
+
+  // Repeated requests must neither shorten nor postpone the confirmation window.
+  private checkTunnel(confirm: boolean = false): void {
+    const session = this.session;
+    if (this.ports.tunnelState === undefined || this.isEnding() || this.stopRequested ||
+      session === undefined || session.snapshot().state !== 'Connected') {
+      return;
+    }
+    let state = 'unknown';
+    try {
+      state = this.ports.tunnelState();
+    } catch (_error) {
+      // A failed probe is not evidence of a lost tunnel.
+    }
+    if (state !== 'down' && state !== 'missing') {
+      this.cancelTunnelConfirmation();
+    } else if (confirm) {
+      // The coordinator owns release, timeout handling and eventual Extension exit.
+      void session.stop();
+    } else if (this.tunnelConfirmation === undefined) {
+      this.tunnelConfirmation = setTimeout((): void => {
+        this.tunnelConfirmation = undefined;
+        if (this.session === session) {
+          this.checkTunnel(true);
+        }
+      }, 1000);
+    }
+  }
+
   private onSessionStateChange(): void {
     const snap = this.snapshot();
     if (snap.session.state === 'Connected') {
@@ -796,6 +835,7 @@ export class ExtensionHost {
       }
       if (!this.connectedHooksArmed) {
         this.connectedHooksArmed = true;
+        this.checkTunnel();
         if (this.ports.network !== undefined) {
           this.ports.network.start(
             (): void => {
@@ -819,6 +859,7 @@ export class ExtensionHost {
         }
       }
     } else {
+      this.cancelTunnelConfirmation();
       this.stopNetworkMonitor();
     }
     this.syncTrafficTimer();
@@ -918,6 +959,7 @@ export class ExtensionHost {
       this.clearTrafficTimer();
       return;
     }
+    this.checkTunnel();
     const gen = this.trafficGen;
     let counters: TrafficCounters | undefined = undefined;
     if (this.ports.traffic !== undefined) {
@@ -1042,6 +1084,7 @@ export class ExtensionHost {
       return this.ending;
     }
     this.phase = 'ending';
+    this.cancelTunnelConfirmation();
     this.clearTrafficTimer();
     this.stopNetworkMonitor();
     if (this.idleTimer !== undefined) {

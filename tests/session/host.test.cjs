@@ -75,11 +75,53 @@ function hostFixture(options = {}) {
   };
   const platformExit = { end: async () => { endpoint.events.push('platform-exit'); exits.push(Date.now()); } };
   const host = new ExtensionHost(endpoint, factory, platformExit,
-    { epoch: EPOCH, revision: REV, idleMs: options.idleMs ?? 10000, flushMs: options.flushMs ?? 200 });
+    { epoch: EPOCH, revision: REV, idleMs: options.idleMs ?? 10000, flushMs: options.flushMs ?? 200 }, undefined, options.ports);
   return { host, endpoint, exits, created, driver, factory };
 }
 
 async function main() {
+  {
+    // Probe failures and a recovered interface must cancel a pending stop, even with fast requests.
+    const cases = ['recover', 'unknown', 'throw', 'persistent', 'traffic', 'manual'];
+    await Promise.all(cases.map(async scenario => {
+      let state = 'up';
+      const f = hostFixture({ ports: {
+        trafficIntervalMs: 20,
+        tunnelState() {
+          if (state === 'throw') throw new Error('probe failed');
+          return state;
+        }
+      } });
+      f.host.open();
+      f.endpoint.connect(1);
+      f.endpoint.frame(1, request(1, 'start', { start: { op: OP, profileRef: REF } }));
+      await tick();
+      assert.equal(f.host.snapshot().session.state, 'Connected');
+      state = 'down';
+      if (scenario === 'traffic') {
+        f.endpoint.frame(1, request(2, 'subscribe', { subscribe: { state: true, traffic: true } }));
+      } else {
+        f.endpoint.connect(2);
+        f.endpoint.frame(2, request(1, 'hello'));
+        state = scenario === 'recover' ? 'up' : scenario === 'persistent' ? 'missing' : scenario;
+        if (scenario === 'manual') {
+          f.endpoint.frame(1, request(2, 'stop'));
+        } else {
+          f.endpoint.frame(2, request(2, 'snapshot'));
+        }
+      }
+      await tick();
+      assert.equal(f.driver.releases, scenario === 'manual' ? 1 : 0);
+      await sleep(1200);
+      const shouldStop = ['manual', 'persistent', 'traffic'].includes(scenario);
+      assert.equal(f.driver.releases, shouldStop ? 1 : 0, scenario);
+      if (!shouldStop) f.endpoint.frame(1, request(3, 'stop'));
+      f.driver.released.resolve();
+      await sleep(35);
+      assert.equal(f.driver.releases, 1);
+      assert.equal(f.exits.length, 1);
+    }));
+  }
   {
     // hello: revision equality, epoch and snapshot; everything else needs the epoch.
     const f = hostFixture();
