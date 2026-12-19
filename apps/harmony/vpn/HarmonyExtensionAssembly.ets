@@ -1,9 +1,9 @@
 import { statistics, VpnExtensionContext, vpnExtension } from '@kit.NetworkKit';
-import { process, util } from '@kit.ArkTS';
+import { process } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   ConnectionCounts, parseConnectionCountsJson, ConnectionArgs, ConnectionPage, parseConnectionPageJson, CONTROL_SOCKET, GroupsPage, LogPage, ModeState, parseGroupsPageJson, parseLogPageJson, parseModeStateJson,
-  parseProbePageJson, ProbeArgs, ProbePage, TunnelPlan, TunnelResource
+  parseProbePageJson, ProbeArgs, ProbePage, ProcessEventKind, TunnelPlan, TunnelResource
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
 import {
@@ -59,6 +59,10 @@ export interface NativeModeBinding {
 export interface ProfileAccess extends ProfileSource, CoreDirectories {}
 
 export interface AssemblyInput {
+  epoch: string;
+  record: (kind: ProcessEventKind) => void;
+  isCurrent: () => boolean;
+  tunnelState: () => string;
   context: VpnExtensionContext;
   bundleName: string;
   abilityName: string;
@@ -185,7 +189,8 @@ class ProductionSessions implements SessionFactory {
   constructor(input: AssemblyInput) {
     const context = input.context;
     const tunnels = (plan: TunnelPlan): TunnelResource =>
-      new HarmonyTunnel((): vpnExtension.VpnConnection => vpnExtension.createVpnConnection(context), toVpnConfig(plan));
+      new HarmonyTunnel((): vpnExtension.VpnConnection => vpnExtension.createVpnConnection(context),
+        toVpnConfig(plan), input.record);
     this.preparation = new ProfilePreparation(input.profiles, input.profiles, tunnels, input.session);
   }
 
@@ -206,17 +211,18 @@ class ProductionSessions implements SessionFactory {
  * (ADR 0007). Call once from onCreate. The returned host owns the process's single session.
  */
 export function openExtensionHost(input: AssemblyInput): ExtensionHost {
-  const epoch = util.generateRandomUUID(true).toLowerCase();
   const endpoint = new NativeEndpoint(`${input.context.filesDir}/${CONTROL_SOCKET}`, input.control);
   const monitor = input.mode !== undefined ? new HarmonyNetworkMonitor() : undefined;
   const sessions = new ProductionSessions(input);
   const host = new ExtensionHost(endpoint, sessions,
-    new HarmonyExtensionExit(input.bundleName, input.abilityName),
-    { epoch: epoch, revision: input.revision, idleMs: IDLE_MS, flushMs: FLUSH_MS },
+    new HarmonyExtensionExit(input.bundleName, input.abilityName, input.record, input.isCurrent),
+    { epoch: input.epoch, revision: input.revision, idleMs: IDLE_MS, flushMs: FLUSH_MS },
     (message: string): void => {
       hilog.info(DOMAIN, TAG, '%{public}s', message);
     },
     {
+      record: input.record,
+      tunnelState: input.tunnelState,
       traffic: new HarmonyTrafficSampler(),
       logs: new NativeLogSource(input.logs),
       nodes: input.nodes !== undefined ? new NativeRuntimeNodeControl(input.nodes) : undefined,

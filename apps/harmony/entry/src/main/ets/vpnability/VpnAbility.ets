@@ -1,7 +1,8 @@
 import { Want } from '@kit.AbilityKit';
 import { VpnExtensionAbility } from '@kit.NetworkKit';
-import { process } from '@kit.ArkTS';
+import { process, util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { ProcessEventKind } from '@proxypane/contract';
 import { CORE_ID, ExtensionHost } from '@proxypane/vpn';
 import { openExtensionHost, ProfileAccess } from '@proxypane/vpn/HarmonyExtensionAssembly';
 import { ProfileReader } from '@proxypane/profile-store';
@@ -34,19 +35,28 @@ class StoreProfiles implements ProfileAccess {
  */
 export default class VpnAbility extends VpnExtensionAbility {
   private host: ExtensionHost | undefined = undefined;
+  private record: ((kind: ProcessEventKind) => void) | undefined = undefined;
 
   onCreate(want: Want): void {
     hilog.info(0x0000, 'ProxyPaneVpn', 'onCreate pid=%{public}d', process.pid);
-    appendLifecycleLog(this.context.filesDir, 'vpn', 'service_created');
+    const epoch = util.generateRandomUUID(true).toLowerCase();
+    const filesDir = this.context.filesDir;
+    const record = (kind: ProcessEventKind): void => appendLifecycleLog(filesDir, 'vpn', kind, '', epoch);
+    this.record = record;
+    record('service_created');
     const self = selfInfo();
     const session = new BridgeSession();
     this.host = openExtensionHost({
       context: this.context,
+      epoch: epoch,
+      isCurrent: (): boolean => this.record === record,
+      record: record,
       bundleName: self.bundleName,
       abilityName: VPN_ABILITY,
       revision: self.revision,
       control: new BridgeControl(),
       session: session,
+      tunnelState: (): string => session.tunnelState(),
       logs: session,
       nodes: session,
       mode: session,
@@ -57,6 +67,8 @@ export default class VpnAbility extends VpnExtensionAbility {
   onDestroy(): void {
     // The process ends after this; cleanup never depends on it (docs/architecture.md).
     hilog.info(0x0000, 'ProxyPaneVpn', 'onDestroy pid=%{public}d', process.pid);
-    appendLifecycleLog(this.context.filesDir, 'vpn', 'service_destroyed');
+    const record = this.record;
+    this.record = undefined;
+    record?.('service_destroyed');
   }
 }

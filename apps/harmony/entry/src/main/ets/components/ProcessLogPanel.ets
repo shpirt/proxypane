@@ -186,7 +186,7 @@ export struct ProcessLogPanel {
                 .width('100%')
             }
             Row({ space: 8 }) {
-              Text(formatClockTime(event.time, true))
+              Text(formatClockTime(event.time, true) + '.' + String(event.time % 1000).padStart(3, '0'))
                 .fontSize(ThemeFont.caption)
                 .fontColor(ThemeColors.textMuted)
                 .fontFeature('tnum')

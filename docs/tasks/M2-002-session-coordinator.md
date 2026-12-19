@@ -30,6 +30,8 @@
 
 ## 证据
 
+- [手机隧道状态与扩展生命周期对照及修复范围](../evidence/2026-12-19-vpn-tunnel-liveness.md)
+
 主机验证使用已有 DevEco 工具中的 Node v24.14.1 与 TypeScript 4.9.5，不新增依赖；本轮独立运行，尚未接入统一 CI：
 
 ```sh
