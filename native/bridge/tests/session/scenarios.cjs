@@ -53,6 +53,21 @@ const start = onProtect => bridge.sessionStart(7, CONFIG, WORK_DIR, onProtect);
 const settleNow = (id) => { bridge.sessionSettle(id, true); };
 
 const scenarios = {
+  async 'tunnel-state'() {
+    // Probe the real host interface without assuming that vpn-tun exists.
+    const fd = socketStandIn();
+    try {
+      const before = fs.readdirSync('/dev/fd').length;
+      for (let i = 0; i < 64; i++) {
+        assert.ok(['up', 'down', 'missing', 'unknown'].includes(bridge.tunnelState()));
+      }
+      assert.ok(fs.fstatSync(fd).isFile());
+      assert.equal(fs.readdirSync('/dev/fd').length, before);
+    } finally {
+      fs.closeSync(fd);
+    }
+  },
+
   async 'single-session'() {
     configure();
     const delivered = [];

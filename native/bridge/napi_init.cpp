@@ -7,6 +7,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <fcntl.h>
 #include <net/if.h>
 #include <string>
 #include <sys/ioctl.h>
@@ -17,7 +18,16 @@ namespace {
 // Read only the interface used by HarmonyTrafficSampler. Never borrow or close the core's TUN fd.
 const char *ReadTunnelState()
 {
+#ifdef SOCK_CLOEXEC
     const int probe = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+#else
+    // Darwin host tests use an SDK without the atomic socket flag.
+    const int probe = socket(AF_INET, SOCK_DGRAM, 0);
+    if (probe >= 0 && fcntl(probe, F_SETFD, FD_CLOEXEC) < 0) {
+        close(probe);
+        return "unknown";
+    }
+#endif
     if (probe < 0) {
         return "unknown";
     }
