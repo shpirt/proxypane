@@ -11,7 +11,7 @@ const when = Date.UTC(2026, 1, 3, 5, 6, 7);
 const group = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa-1';
 const events = groupProcessEvents([
   { attempt: group, time: when, sequence: 0, role: 'ui', kind: 'requested' },
-  { attempt: group, time: when + 1, sequence: 1, role: 'vpn', kind: 'connected' },
+  { attempt: group, time: when + 1, sequence: 1, role: 'vpn', kind: 'connected', link: 'abcd1234abcd1234' },
   { attempt: '', time: when + 2, sequence: 2, role: 'ui', kind: 'foreground' }
 ]);
 events[0].outcome = 'private-label';
@@ -20,6 +20,7 @@ const entries = Array.from({ length: 512 }, (_, i) => ({
   text: 'https://user:p@domain.example/private/path?token=secret\npassword=hidden ' + 'a'.repeat(250) + ' 末尾'
 }));
 const files = buildDiagnosticFiles(context, { entries, missed: 9, failed: true }, events);
+assert(!files.process.includes('abcd1234abcd1234'));
 for (const locale of ['base', 'zh_Hant', 'zh_Hans']) {
   require('@proxypane/contract').setStringLookup(require('../strings.cjs')(locale));
   assert.deepEqual(buildDiagnosticFiles(context, { entries, missed: 9, failed: true }, events), files);

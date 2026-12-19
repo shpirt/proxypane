@@ -1,7 +1,7 @@
 import {
   ConnectionCounts, ConnectionArgs, ConnectionPage, CONTROL_PROTOCOL, ControlEvent, ControlRequest, ControlResponse, diagnosticCode, GroupsArgs, GroupsPage,
   idleSession, LogPage, MAX_RESPONSE_BYTES, ModeState, parseRequest, ProbeArgs, ProbePage, SelectNodeArgs,
-  ServicePhase, ServiceSnapshot, SessionPolicy, SetModeArgs, SubscribeArgs, TrafficSnapshot, utf8Length
+  ProcessEventKind, ServicePhase, ServiceSnapshot, SessionPolicy, SetModeArgs, SubscribeArgs, TrafficSnapshot, utf8Length
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
 
@@ -76,6 +76,7 @@ export interface ScreenMonitor {
 }
 
 export interface HostPorts {
+  record?: (kind: ProcessEventKind) => void;
   tunnelState?: () => string;
   traffic?: TrafficSampler;
   logs?: LogSource;
@@ -124,6 +125,8 @@ export class ExtensionHost {
   private asyncInFlight: number = 0;
   private settledWaiters: (() => void)[] = [];
   private ending: Promise<void> | undefined;
+  private lastTunnelEvent: ProcessEventKind | undefined = undefined;
+  private lastCleanupEvent: ProcessEventKind | undefined = undefined;
   private tunnelConfirmation: number | undefined = undefined;
   private stopRequested: boolean = false;
   private reloading: boolean = false;
@@ -812,10 +815,17 @@ export class ExtensionHost {
     } catch (_error) {
       // A failed probe is not evidence of a lost tunnel.
     }
+    const event: ProcessEventKind = state === 'up' ? 'tunnel_up' : state === 'down' ? 'tunnel_down' :
+      state === 'missing' ? 'tunnel_missing' : 'tunnel_unknown';
+    if (event !== this.lastTunnelEvent) {
+      this.lastTunnelEvent = event;
+      this.ports.record?.(event);
+    }
     if (state !== 'down' && state !== 'missing') {
       this.cancelTunnelConfirmation();
     } else if (confirm) {
       // The coordinator owns release, timeout handling and eventual Extension exit.
+      this.ports.record?.('tunnel_lost');
       void session.stop();
     } else if (this.tunnelConfirmation === undefined) {
       this.tunnelConfirmation = setTimeout((): void => {
@@ -860,6 +870,14 @@ export class ExtensionHost {
       }
     } else {
       this.cancelTunnelConfirmation();
+      const session = snap.session;
+      const event: ProcessEventKind | undefined = session.state === 'Stopping' ?
+        (session.error === 'stop_timeout' ? 'release_timeout' : 'release_started') :
+        session.state === 'Idle' ? 'release_done' : session.error === 'cleanup_failed' ? 'cleanup_failed' : undefined;
+      if (event && event !== this.lastCleanupEvent) {
+        this.lastCleanupEvent = event;
+        this.ports.record?.(event);
+      }
       this.stopNetworkMonitor();
     }
     this.syncTrafficTimer();
@@ -1110,6 +1128,12 @@ export class ExtensionHost {
     } catch (error) {
       this.log('control endpoint stop failed');
     }
-    await this.platformExit.end();
+    this.ports.record?.('exit_requested');
+    try {
+      await this.platformExit.end();
+    } catch (error) {
+      this.ports.record?.('exit_failed');
+      throw error as Error;
+    }
   }
 }

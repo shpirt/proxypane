@@ -249,7 +249,7 @@ export interface UiSessionPorts {
   onNotificationSync: () => void;
   onNotificationReconcileStartup: () => void;
   onResetLogs: () => void;
-  onProcessEvent: (attempt: number, kind: ProcessEventKind) => void;
+  onProcessEvent: (attempt: number, kind: ProcessEventKind, epoch?: string) => void;
   onAutoLogSync: (shouldRun: boolean) => void;
   onRoutingRead?: (state: 'loading' | 'error') => void;
   onNodesRefresh: (ifEmptyOnly: boolean) => void;
@@ -333,6 +333,7 @@ export class UiSessionCoordinator {
   // Operation identifiers stay in memory. Attempt 0 means there is no proven association.
   private historyAttempt: number = 0;
   private historyOperation: string = '';
+  private attachedEpoch: string = '';
   private historyConnected: boolean = false;
   private needsSubscribeOnConnect: boolean = false;
   private disposed: boolean = false;
@@ -600,6 +601,14 @@ export class UiSessionCoordinator {
   }
 
   private trackSnapshot(snapshot: ServiceSnapshot): void {
+    // Passive attachment must not change historyOperation, which also gates node replay.
+    if (this.historyAttempt === 0 && snapshot.phase === 'session' && snapshot.session.state === 'Connected') {
+      const epoch = this.getEpoch();
+      if (epoch && epoch !== this.attachedEpoch) {
+        this.attachedEpoch = epoch;
+        this.ports.onProcessEvent(0, 'attached', epoch);
+      }
+    }
     if (this.historyOperation.length === 0 || snapshot.session.operationId !== this.historyOperation ||
       this.stopRequestedByUser || this.historyConnected) {
       return;
@@ -650,11 +659,11 @@ export class UiSessionCoordinator {
     if (this.disposed) {
       return;
     }
-    if (this.historyConnected && !this.stopRequestedByUser) {
+    if ((this.historyConnected || this.attachedEpoch) && !this.stopRequestedByUser) {
       if (status === 'syncing' && this.connectionStatus === 'connected') {
-        this.ports.onProcessEvent(this.historyAttempt, 'lost');
+        this.ports.onProcessEvent(this.historyAttempt, 'lost', this.attachedEpoch);
       } else if (status === 'connected' && this.connectionStatus === 'syncing') {
-        this.ports.onProcessEvent(this.historyAttempt, 'restored');
+        this.ports.onProcessEvent(this.historyAttempt, 'restored', this.attachedEpoch);
       }
     }
     this.connectionStatus = status;
@@ -894,7 +903,8 @@ export class UiSessionCoordinator {
       const matched = this.historyOperation.length > 0 && this.historyOperation === lastSnapshot?.session.operationId;
       const kind: ProcessEventKind = lastSnapshot?.session.error === 'cleanup_failed' ? 'cleanup_failed' :
         (lastSnapshot?.reason === 'vpn_conflict' ? 'conflict' : (endedUnexpectedly ? 'interrupted' : 'ended'));
-      this.ports.onProcessEvent(matched ? this.historyAttempt : 0, kind);
+      this.ports.onProcessEvent(matched ? this.historyAttempt : 0, kind, this.attachedEpoch);
+      this.attachedEpoch = '';
       if (matched) {
         this.historyOperation = '';
         this.historyConnected = false;
@@ -1244,6 +1254,7 @@ export class UiSessionCoordinator {
     const targetProfileId = this.selectedProfileId;
     const targetRouting = this.selectedProfileRouting;
     const attempt = ++this.connectAttemptGen;
+    this.attachedEpoch = '';
     this.historyAttempt = attempt;
     this.historyOperation = '';
     this.historyConnected = false;
@@ -1423,7 +1434,7 @@ export class UiSessionCoordinator {
     const attempt = this.historyAttempt;
     this.historyOperation = op;
     this.ports.onProcessEvent(attempt, 'channel');
-    this.ports.onProcessEvent(attempt, 'starting');
+    this.ports.onProcessEvent(attempt, 'starting', this.getEpoch());
     if (this.switchingPolicy) {
       const ok = await this.policySwitch.confirmStart(op,
         (): Promise<ServiceSnapshot> => this.ports.client.start(op, ref, policy), SESSION_START_TIMEOUT_MS + 5000);
@@ -1486,7 +1497,8 @@ export class UiSessionCoordinator {
     const endpoint = this.ports.getEndpoint();
     const attempt = this.historyAttempt;
     const cancelling = !this.historyConnected && (this.launchingService || this.snapshotView?.session.state === 'Starting');
-    this.ports.onProcessEvent(attempt, cancelling ? 'cancel' : 'stop');
+    const attached = this.attachedEpoch;
+    this.ports.onProcessEvent(attempt, cancelling ? 'cancel' : 'stop', attached);
     this.stopRequestedByUser = true;
     this.needsSubscribeOnConnect = false;
     this.connectAttemptGen++;
@@ -1516,7 +1528,8 @@ export class UiSessionCoordinator {
       }
       if (result.ended) {
         this.ports.onProcessEvent(attempt, result.snapshot?.session.error === 'cleanup_failed' ? 'cleanup_failed' :
-          (cancelling ? 'cancelled' : 'stopped'));
+          (cancelling ? 'cancelled' : 'stopped'), attached);
+        if (this.attachedEpoch === attached) this.attachedEpoch = '';
         if (this.historyAttempt === attempt) {
           this.historyConnected = false;
           this.historyOperation = '';
@@ -1542,7 +1555,7 @@ export class UiSessionCoordinator {
       this.setServiceShow('Service: stop state unknown');
     }
     if (!this.disposed) {
-      this.ports.onProcessEvent(attempt, 'unconfirmed');
+      this.ports.onProcessEvent(attempt, 'unconfirmed', attached);
       this.ports.onNotificationSync();
     }
     return false;

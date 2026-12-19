@@ -177,9 +177,9 @@ function setupHarness(overrides = {}) {
     onNotificationSync: () => {},
     onNotificationReconcileStartup: () => { calls.push(['reconcileStartup']); },
     onResetLogs: () => { calls.push(['resetLogs']); },
-    onProcessEvent: (attempt, kind) => {
+    onProcessEvent: (attempt, kind, epoch) => {
       if (kind === 'interrupted') unexpectedLogs.push(kind);
-      overrides.onProcessEvent?.(attempt, kind);
+      overrides.onProcessEvent?.(attempt, kind, epoch);
     },
     onAutoLogSync: () => {},
     onRoutingRead: state => nodesCtrl?.setRoutingReadState(state),
@@ -1274,6 +1274,20 @@ async function main() {
     assert.equal(await h.session.reloadSelectedProfile(), true);
     assert.equal(h.calls.filter((c) => c[0] === 'stop').length, stopsBefore + 1);
     assert.equal(h.session.snapshot().runningProfileId, 'prof-c');
+  }
+
+  {
+    const events = [];
+    const h = setupHarness({ onProcessEvent: (a, kind, epoch) => events.push([a, kind, epoch]) });
+    const active = makeSnapshot('session', 'Connected', 'op-passive');
+    h.session.observeSnapshot(active);
+    h.session.observeSnapshot(active);
+    h.client.epoch = 'epoch-2';
+    h.session.observeSnapshot(active);
+    h.client.epoch = '';
+    h.session.observeServiceEnded(false, active);
+    assert.deepEqual(events, [[0, 'attached', 'epoch-1'], [0, 'attached', 'epoch-2'], [0, 'ended', 'epoch-2']]);
+    h.session.dispose();
   }
 
   // 7. R06: initial attach timeout keeps syncing with offline guard active, subscribes on delayed connect, and clears on service_ended.

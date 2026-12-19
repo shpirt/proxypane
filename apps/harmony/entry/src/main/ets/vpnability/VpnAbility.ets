@@ -1,7 +1,8 @@
 import { Want } from '@kit.AbilityKit';
 import { VpnExtensionAbility } from '@kit.NetworkKit';
-import { process } from '@kit.ArkTS';
+import { process, util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { ProcessEventKind } from '@proxypane/contract';
 import { CORE_ID, ExtensionHost } from '@proxypane/vpn';
 import { openExtensionHost, ProfileAccess } from '@proxypane/vpn/HarmonyExtensionAssembly';
 import { ProfileReader } from '@proxypane/profile-store';
@@ -34,14 +35,24 @@ class StoreProfiles implements ProfileAccess {
  */
 export default class VpnAbility extends VpnExtensionAbility {
   private host: ExtensionHost | undefined = undefined;
+  private epoch: string = '';
+
+  private record(kind: ProcessEventKind): void {
+    appendLifecycleLog(this.context.filesDir, 'vpn', kind, '', this.epoch);
+  }
 
   onCreate(want: Want): void {
     hilog.info(0x0000, 'ProxyPaneVpn', 'onCreate pid=%{public}d', process.pid);
-    appendLifecycleLog(this.context.filesDir, 'vpn', 'service_created');
+    const epoch = util.generateRandomUUID(true).toLowerCase();
+    const filesDir = this.context.filesDir;
+    this.epoch = epoch;
+    this.record('service_created');
     const self = selfInfo();
     const session = new BridgeSession();
     this.host = openExtensionHost({
       context: this.context,
+      epoch: epoch,
+      record: (kind: ProcessEventKind): void => appendLifecycleLog(filesDir, 'vpn', kind, '', epoch),
       bundleName: self.bundleName,
       abilityName: VPN_ABILITY,
       revision: self.revision,
@@ -58,6 +69,6 @@ export default class VpnAbility extends VpnExtensionAbility {
   onDestroy(): void {
     // The process ends after this; cleanup never depends on it (docs/architecture.md).
     hilog.info(0x0000, 'ProxyPaneVpn', 'onDestroy pid=%{public}d', process.pid);
-    appendLifecycleLog(this.context.filesDir, 'vpn', 'service_destroyed');
+    this.record('service_destroyed');
   }
 }

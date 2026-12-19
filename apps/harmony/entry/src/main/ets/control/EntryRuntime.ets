@@ -144,10 +144,10 @@ export class EntryRuntime {
         });
       },
       onResetLogs: (): void => { this.resetLogs(); },
-      onProcessEvent: (attempt: number, kind: ProcessEventKind): void => {
+      onProcessEvent: (attempt: number, kind: ProcessEventKind, epoch?: string): void => {
         if (this.lifecycle.disposed) return;
         const key = attempt > 0 ? this.processRun + '-' + attempt : '';
-        appendLifecycleLog(this.context?.filesDir, 'ui', kind, key);
+        appendLifecycleLog(this.context?.filesDir, 'ui', kind, key, epoch);
         this.logs.refreshHistory(kind === 'requested' || kind === 'connected' ? key : undefined);
       },
       onAutoLogSync: (shouldRun: boolean): void => {
