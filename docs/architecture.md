@@ -113,6 +113,8 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 | 环境清理钩子 | 只锁定进程、记录诊断并关闭该环境派发器的入口；不关闭队列或已交出的副本，不释放状态。它可能不运行，任何清理都不依赖它 |
 | Extension 结束 | 会话释放结算后，无论成功（Idle）还是失败（Failed），`ExtensionSession` 都通过 `stopVpnExtensionAbility` 结束 Extension，不在同一进程等待下一次启动；失败时由进程退出回收内核不确定的状态与平台 VPN。停止等待超时而释放未结算时 Extension 继续运行，直到释放结算或由 UI/系统结束 |
 
+[鸿蒙适配层](../apps/harmony/vpn/HarmonyExtensionExit.ets)只在停止扩展抛出或异步返回数值错误码 `16000050` 时等待 500 ms，再尝试一次。每次请求前检查原扩展的 epoch 是否仍有效，销毁回调使其失效。重试不重复清理资源，也不主动重连。最后一次失败仍向上抛出，不能据此确认进程已退出。进程日志仅保留停止接口已知错误码和重试事件，其他异常统一记为停止失败。见[手机对照](evidence/2026-12-19-vpn-tunnel-liveness.md#异常清理后的手机重连)。
+
 **隧道状态。** [手机对照](evidence/2026-12-19-vpn-tunnel-liveness.md)表明扩展仍能执行时接口可能已关闭。会话进入 Connected、处理有效的 hello 或 snapshot、执行已有流量采样时，ExtensionHost 通过临时套接字读取 `vpn-tun` 的 IFF_UP。探测只关闭自己的套接字。DOWN 或明确缺失（ENODEV、ENXIO）触发一次 1 秒后复查。重复请求不改变期限。恢复 UP、无法判断或退出连接态均取消复查。同一会话复查仍关闭或缺失时走原停止流程，不自动重连。没有常驻新定时器，无订阅且无控制请求时不保证即时发现。零流量不触发停止。
 
 系统界面关闭 VPN、另一 VPN 抢占、低内存回收与崩溃等其它结束途径是否同样结束进程，仍待 M2-002 设备回归确认；出现进程存活而环境退出时，进程已锁定，按[契约缺口](research/platform-feasibility.md#m2-环境退出与在途保护的契约缺口)处理。

@@ -60,7 +60,7 @@ export function compileNativeCore(config: string, workDir: string): NativeCoreRe
 // Placeholder names: this fixture is never installed.
 export function compileExtension(preparation: SessionPreparation): ExtensionSession {
   return new ExtensionSession(new ResourceSessionDriver(preparation),
-    new HarmonyExtensionExit('com.example.proxypane', 'VpnSessionAbility'));
+    new HarmonyExtensionExit('com.example.proxypane', 'VpnSessionAbility', () => {}, () => true));
 }
 
 @Entry

@@ -1129,11 +1129,6 @@ export class ExtensionHost {
       this.log('control endpoint stop failed');
     }
     this.ports.record?.('exit_requested');
-    try {
-      await this.platformExit.end();
-    } catch (error) {
-      this.ports.record?.('exit_failed');
-      throw error as Error;
-    }
+    await this.platformExit.end();
   }
 }

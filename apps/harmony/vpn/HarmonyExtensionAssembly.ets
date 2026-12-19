@@ -61,6 +61,7 @@ export interface ProfileAccess extends ProfileSource, CoreDirectories {}
 export interface AssemblyInput {
   epoch: string;
   record: (kind: ProcessEventKind) => void;
+  isCurrent: () => boolean;
   tunnelState: () => string;
   context: VpnExtensionContext;
   bundleName: string;
@@ -214,7 +215,7 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
   const monitor = input.mode !== undefined ? new HarmonyNetworkMonitor() : undefined;
   const sessions = new ProductionSessions(input);
   const host = new ExtensionHost(endpoint, sessions,
-    new HarmonyExtensionExit(input.bundleName, input.abilityName),
+    new HarmonyExtensionExit(input.bundleName, input.abilityName, input.record, input.isCurrent),
     { epoch: input.epoch, revision: input.revision, idleMs: IDLE_MS, flushMs: FLUSH_MS },
     (message: string): void => {
       hilog.info(DOMAIN, TAG, '%{public}s', message);

@@ -35,24 +35,22 @@ class StoreProfiles implements ProfileAccess {
  */
 export default class VpnAbility extends VpnExtensionAbility {
   private host: ExtensionHost | undefined = undefined;
-  private epoch: string = '';
-
-  private record(kind: ProcessEventKind): void {
-    appendLifecycleLog(this.context.filesDir, 'vpn', kind, '', this.epoch);
-  }
+  private record: ((kind: ProcessEventKind) => void) | undefined = undefined;
 
   onCreate(want: Want): void {
     hilog.info(0x0000, 'ProxyPaneVpn', 'onCreate pid=%{public}d', process.pid);
     const epoch = util.generateRandomUUID(true).toLowerCase();
     const filesDir = this.context.filesDir;
-    this.epoch = epoch;
-    this.record('service_created');
+    const record = (kind: ProcessEventKind): void => appendLifecycleLog(filesDir, 'vpn', kind, '', epoch);
+    this.record = record;
+    record('service_created');
     const self = selfInfo();
     const session = new BridgeSession();
     this.host = openExtensionHost({
       context: this.context,
       epoch: epoch,
-      record: (kind: ProcessEventKind): void => appendLifecycleLog(filesDir, 'vpn', kind, '', epoch),
+      isCurrent: (): boolean => this.record === record,
+      record: record,
       bundleName: self.bundleName,
       abilityName: VPN_ABILITY,
       revision: self.revision,
@@ -69,6 +67,8 @@ export default class VpnAbility extends VpnExtensionAbility {
   onDestroy(): void {
     // The process ends after this; cleanup never depends on it (docs/architecture.md).
     hilog.info(0x0000, 'ProxyPaneVpn', 'onDestroy pid=%{public}d', process.pid);
-    this.record('service_destroyed');
+    const record = this.record;
+    this.record = undefined;
+    record?.('service_destroyed');
   }
 }
