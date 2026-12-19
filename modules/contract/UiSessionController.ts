@@ -1127,7 +1127,7 @@ export class UiSessionCoordinator {
       this.connectionStatus !== 'service_ended';
   }
 
-  private confirmReload(attempt: number, op: string, snapshot: ServiceSnapshot): boolean {
+  private confirmReload(attempt: number, attached: string, op: string, snapshot: ServiceSnapshot): boolean {
     if (snapshot.phase !== 'session' || snapshot.session.operationId !== op ||
       snapshot.session.state !== 'Connected' || snapshot.session.error !== 'none') {
       return false;
@@ -1137,7 +1137,7 @@ export class UiSessionCoordinator {
       this.historyOperation = op;
       this.historyConnected = true;
     }
-    this.ports.onProcessEvent(attempt, 'reloaded');
+    this.ports.onProcessEvent(attempt, 'reloaded', attached);
     return true;
   }
 
@@ -1178,7 +1178,8 @@ export class UiSessionCoordinator {
       }
       const op = this.ports.generateOperationId();
       const attempt = this.historyAttempt;
-      this.ports.onProcessEvent(attempt, 'reload');
+      const attached = this.attachedEpoch;
+      this.ports.onProcessEvent(attempt, 'reload', attached);
       this.errorKey = '';
       this.homeErrorKind = '';
       this.emit();
@@ -1187,8 +1188,8 @@ export class UiSessionCoordinator {
         if (!this.isReloadCurrent(attempt)) {
           return false;
         }
-        if (!this.confirmReload(attempt, op, snapshot)) {
-          this.ports.onProcessEvent(attempt, 'reload_failed');
+        if (!this.confirmReload(attempt, attached, op, snapshot)) {
+          this.ports.onProcessEvent(attempt, 'reload_failed', attached);
           return false;
         }
         this.activeSessionPolicy = nextPolicy;
@@ -1210,11 +1211,11 @@ export class UiSessionCoordinator {
         }
         const code = (error as Error)?.message ?? 'reload_failed';
         if (code === 'tunnel_plan_changed' || code === 'reload_unsupported') {
-          this.ports.onProcessEvent(attempt, 'reconnect');
+          this.ports.onProcessEvent(attempt, 'reconnect', attached);
           this.ports.onShow('message', `reload fallback (${code})`);
           return await this.restartSelectedProfile(profileRef, nextPolicy);
         }
-        this.ports.onProcessEvent(attempt, 'reload_failed');
+        this.ports.onProcessEvent(attempt, 'reload_failed', attached);
         this.errorKey = userErrorKey(code);
         this.emit();
         this.ports.onShow('message', this.userErrorText);
@@ -1654,6 +1655,7 @@ export class UiSessionCoordinator {
         (routingModeChanged || globalTargetChanged) &&
         (!globalTargetChanged || globalTag.length > 0);
       const attempt = this.historyAttempt;
+      const attached = this.attachedEpoch;
       const epoch = this.getEpoch();
       const captured: OnlineSelectionIdentity = {
         profileId: this.runningProfileId,
@@ -1741,13 +1743,13 @@ export class UiSessionCoordinator {
             return;
           }
           const reloadOp = this.ports.generateOperationId();
-          this.ports.onProcessEvent(attempt, 'reload');
+          this.ports.onProcessEvent(attempt, 'reload', attached);
           try {
             const snapshot = await this.ports.client.reload(reloadOp, selectedRef, resolvedPolicy);
             if (!this.isReloadCurrent(attempt) || this.getEpoch() !== epoch) {
               return;
             }
-            if (this.confirmReload(attempt, reloadOp, snapshot)) {
+            if (this.confirmReload(attempt, attached, reloadOp, snapshot)) {
               this.routingMode = resolvedPolicy.routingMode;
               this.dnsStrategy = resolvedPolicy.dnsStrategy;
               this.globalOutbound = resolvedPolicy.globalOutbound;
@@ -1772,7 +1774,7 @@ export class UiSessionCoordinator {
             }
             const reloadCode = (reloadErr as Error)?.message ?? 'reload_failed';
             if (reloadCode !== 'tunnel_plan_changed' && reloadCode !== 'reload_unsupported') {
-              this.ports.onProcessEvent(attempt, 'reload_failed');
+              this.ports.onProcessEvent(attempt, 'reload_failed', attached);
               this.errorKey = userErrorKey(reloadCode);
               this.emit();
               this.ports.onShow('message', this.userErrorText);
@@ -1782,7 +1784,7 @@ export class UiSessionCoordinator {
           if (!canReload()) {
             return;
           }
-          this.ports.onProcessEvent(attempt, 'reconnect');
+          this.ports.onProcessEvent(attempt, 'reconnect', attached);
         }
       }
       // The restart path also crosses asynchronous validation. A newer session is never
