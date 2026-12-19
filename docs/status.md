@@ -6,7 +6,7 @@
 
 已证实事实：平台与控制 IPC 见[平台事实索引](research/platform-feasibility.md#已证实事实索引m1)，sing-box 与工具链见[内核事实索引](research/core-feasibility.md#已证实事实索引m1)。已接受的限制：后台时系统可单独终止 Extension（平台缺陷，不做保活）；OHOS Go 工具链已切换至官方 `openharmony-sig/ohos_golang_go` `release-branch.go1.26`（`d7907da0`，`go1.26.7`，[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)、[工具链证据](evidence/2026-11-28-ohos-go-126-upgrade.md)），`sing-box` 已升级至 `v1.14.7`（`36c518d8`，当前 ABI 见 [config/cores.json](../config/cores.json)，[内核升级证据](evidence/2026-12-01-sing-box-1147-pp-box-3.md)、[local DNS 证据](evidence/2026-12-01-phone-local-dns-pp-box-4.md)）。
 
-[手机 VPN 隧道异常与修复验证](evidence/2026-12-19-vpn-tunnel-liveness.md)已记录，修复包真机回归待做。
+[手机 VPN 隧道异常与修复验证](evidence/2026-12-19-vpn-tunnel-liveness.md)已补充手机异常清理与重连对照，停止扩展失败后的重试仅在实验包验证。
 
 ## 当前任务
 
