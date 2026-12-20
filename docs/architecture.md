@@ -68,6 +68,8 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 
 规则模式沿用原配置。全局模式为接管的业务流量选择代理兜底，直连模式使用受保护的直接出站。已有显式模式的配置保留作者定义的例外，应用不重排其优先级。模式与出口先校验再切换，无法确定映射时禁用相应能力。具体条件见 [ADR 0014](decisions/0014-routing-mode-derivation.md)。
 
+[配置分析](../apps/harmony/vpn/SingBoxProfile.ts)将内核的选择组映射为三种全局出口绑定。共享组与节点页共用选择，离线展示默认值时仍允许内核恢复缓存。专用组仅供全局模式使用。无可写组时，能否开启全局模式仍由配置能力决定。[出口决策](../modules/contract/OutboundPolicy.ts)负责预览、选择沿用与策略解析。[会话协调器](../modules/contract/UiSessionController.ts)负责区分选中与运行修订、校验异步操作归属并执行写入。
+
 `operation` 包含预先分配的 ID、取消信号和 deadline。取消完成必须意味着未交付资源已释放；如取消与启动成功竞争，由协调器负责立即 stop 晚到 handle。超时触发同一清理流程，清理未确认前禁止下一次启动。
 
 `platform ready` 指授权、平台VPN对象、底层网络与选定策略的执行入口已就绪，不代表TUN或内核已启动。start内部先创建TUN，再装好逐 socket 的拨号前保护回调，然后才允许内核联网（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）；任一步失败都纳入同一操作的逆序清理。

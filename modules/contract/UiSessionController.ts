@@ -1,3 +1,4 @@
+import { offlineChoice, outboundChange, policyForTarget, previewOutbound, savedOutbound } from './OutboundPolicy';
 import { tr } from './Localization';
 /** Single-owner session operation guards and online/selected profile identity separation. */
 
@@ -164,51 +165,6 @@ export interface UiSessionState {
   txRateText: string;
   trafficText: string;
   serviceText: string;
-}
-
-function usesProfileSelector(routing: ProfileRoutingCapabilities | undefined): boolean {
-  return routing !== undefined && !routing.globalSelectorInternal && routing.globalSelectorTag.length > 0;
-}
-
-export function resolvePolicyForRouting(
-  base: SessionPolicy,
-  routing: ProfileRoutingCapabilities | undefined
-): SessionPolicy {
-  if (routing === undefined) {
-    return base;
-  }
-  let routingMode: RoutingMode = base.routingMode;
-  let globalOutbound: string = base.globalOutbound;
-  if (routingMode === 'global') {
-    if (!routing.globalSupported) {
-      routingMode = 'rule';
-      globalOutbound = '';
-    } else if (globalOutbound.length === 0 || routing.globalCandidates.indexOf(globalOutbound) < 0) {
-      if (usesProfileSelector(routing) && routing.defaultGlobalOutbound.length > 0) {
-        // Let the native selector restore its own cache before its static default.
-        globalOutbound = '';
-      } else if (routing.defaultGlobalOutbound.length > 0) {
-        globalOutbound = routing.defaultGlobalOutbound;
-      } else {
-        routingMode = 'rule';
-        globalOutbound = '';
-      }
-    }
-  } else if (routingMode === 'direct') {
-    globalOutbound = '';
-    if (!routing.directSupported) {
-      routingMode = 'rule';
-    }
-  } else {
-    globalOutbound = '';
-  }
-  return {
-    routingMode: routingMode,
-    dnsStrategy: base.dnsStrategy,
-    globalOutbound: globalOutbound,
-    appProxyMode: base.appProxyMode ?? 'profile',
-    appProxyBundles: (base.appProxyBundles ?? []).slice()
-  };
 }
 
 export interface UiSessionClientLike {
@@ -381,9 +337,7 @@ export class UiSessionCoordinator {
       selectedProfileRouting: this.selectedProfileRouting,
       routingMode: this.routingMode,
       dnsStrategy: this.dnsStrategy,
-      // A profile default is a preview, not an instruction to overwrite the core cache.
-      globalOutbound: this.globalOutbound || (!this.isVpnSessionActive() && usesProfileSelector(this.selectedProfileRouting)
-        ? this.selectedProfileRouting?.defaultGlobalOutbound ?? '' : ''),
+      globalOutbound: previewOutbound(this.globalOutbound, this.isVpnSessionActive(), this.selectedProfileRouting),
       appProxyMode: this.appProxyMode,
       appProxyBundles: this.appProxyBundles.slice(),
       userErrorText: this.userErrorText,
@@ -548,36 +502,17 @@ export class UiSessionCoordinator {
 
   setSelectedProfile(profileId: string, routing: ProfileRoutingCapabilities | undefined, savedMember: string = ''): void {
     const changedProfile = this.selectedProfileId.length > 0 && this.selectedProfileId !== profileId;
-    this.selectedSavedMember = routing && usesProfileSelector(routing) &&
-      routing.globalCandidates.indexOf(savedMember) >= 0 ? savedMember : '';
+    this.selectedSavedMember = savedOutbound(routing, savedMember);
     this.selectedProfileId = profileId;
     this.selectedProfileRouting = routing;
-    if (routing !== undefined) {
-      if (this.isVpnSessionActive() && this.runningProfileId === profileId &&
-        this.runningProfileRef === this.ports.getSelectedProfileRef() && this.runningProfileRouting === undefined) {
-        this.runningProfileRouting = routing;
-        this.syncConnectedNodes(false);
-      }
-      if (!this.isVpnSessionActive()) {
-        if (usesProfileSelector(routing)) {
-          this.globalOutbound = this.selectedSavedMember;
-        } else if (changedProfile || this.globalOutbound.length === 0 ||
-          routing.globalCandidates.indexOf(this.globalOutbound) < 0) {
-          this.globalOutbound = routing.defaultGlobalOutbound;
-        }
-        if (this.routingMode === 'global' && (!routing.globalSupported ||
-          (!this.globalOutbound && !routing.defaultGlobalOutbound))) {
-          this.routingMode = 'rule';
-        }
-        if (this.routingMode === 'direct' && !routing.directSupported) {
-          this.routingMode = 'rule';
-        }
-      }
-    } else if (!this.isVpnSessionActive()) {
-      this.globalOutbound = '';
-      if (this.routingMode === 'global') {
-        this.routingMode = 'rule';
-      }
+    if (!this.isVpnSessionActive()) {
+      const choice = offlineChoice(this.routingMode, this.globalOutbound, routing, changedProfile, this.selectedSavedMember);
+      this.globalOutbound = choice.globalOutbound;
+      this.routingMode = choice.routingMode;
+    } else if (routing && this.runningProfileId === profileId &&
+      this.runningProfileRef === this.ports.getSelectedProfileRef() && this.runningProfileRouting === undefined) {
+      this.runningProfileRouting = routing;
+      this.syncConnectedNodes(false);
     }
     this.emit();
   }
@@ -743,7 +678,7 @@ export class UiSessionCoordinator {
         this.routingMode = snapshot.policy.routingMode;
         this.dnsStrategy = snapshot.policy.dnsStrategy;
         // A mode-only snapshot may have no outbound. The running selector still has a member.
-        if (!sameOperation || !usesProfileSelector(this.runningProfileRouting) ||
+        if (!sameOperation || this.runningProfileRouting?.globalSelection !== 'shared' ||
           (snapshot.policy.globalOutbound.length > 0 && snapshot.policy.globalOutbound !== previousTarget)) {
           this.globalOutbound = snapshot.policy.globalOutbound;
         }
@@ -816,7 +751,7 @@ export class UiSessionCoordinator {
       this.appliedNodeReplayOp = snapshot.session.operationId;
       // An attached selector already owns its selection. Replay offline choices
       // only for a new Rule/Direct session started by this controller.
-      const attachingSelector = usesProfileSelector(this.runningProfileRouting) &&
+      const attachingSelector = this.runningProfileRouting?.globalSelection === 'shared' &&
         this.historyOperation !== snapshot.session.operationId;
       const policySelector = snapshot.policy?.routingMode === 'global' || attachingSelector ?
         (this.runningProfileRouting?.globalSelectorTag ?? '') : '';
@@ -852,21 +787,8 @@ export class UiSessionCoordinator {
   }
 
   private selectedProfilePolicy(policy: SessionPolicy = this.currentPolicy()): SessionPolicy {
-    const target = this.selectedProfileRouting;
-    // Tags are local to a profile. Keep live choices only for the same selector.
-    if (this.runningProfileId !== this.selectedProfileId ||
-      this.runningProfileRouting?.globalSelectorTag !== target?.globalSelectorTag ||
-      this.runningProfileRouting?.globalSelectorInternal !== target?.globalSelectorInternal ||
-      (target !== undefined && !target.globalCandidates.includes(policy.globalOutbound))) {
-      policy = {
-        routingMode: policy.routingMode,
-        dnsStrategy: policy.dnsStrategy,
-        globalOutbound: this.selectedSavedMember,
-        appProxyMode: policy.appProxyMode,
-        appProxyBundles: policy.appProxyBundles
-      };
-    }
-    return resolvePolicyForRouting(policy, target);
+    return policyForTarget(policy, this.runningProfileId === this.selectedProfileId,
+      this.runningProfileRouting, this.selectedProfileRouting, this.selectedSavedMember);
   }
 
   private clearRunningProfile(): void {
@@ -1587,6 +1509,13 @@ export class UiSessionCoordinator {
     await this.applyPolicyChange(policy, true);
   }
 
+  async changeRoutingMode(mode: RoutingMode): Promise<void> {
+    const policy = this.currentPolicy();
+    policy.routingMode = mode;
+    policy.globalOutbound = this.activeProfileRouting()?.globalSelection === 'dedicated' ? this.globalOutbound : '';
+    await this.applyPolicyChange(policy);
+  }
+
   async changeDnsStrategy(strategy: DnsStrategy): Promise<void> {
     const policy = this.currentPolicy();
     policy.dnsStrategy = strategy;
@@ -1603,7 +1532,7 @@ export class UiSessionCoordinator {
     try {
       const activeRouting = this.activeProfileRouting();
       if (explicitExit) {
-        if (activeRouting && usesProfileSelector(activeRouting)) {
+        if (activeRouting?.globalSelection === 'shared') {
           this.reservedSelector = activeRouting.globalSelectorTag;
           const pending = this.ports.takeOverSelection(activeRouting.globalSelectorTag);
           if (pending && (!await pending || this.disposed || this.stopBusy || this.connectBusy ||
@@ -1612,37 +1541,22 @@ export class UiSessionCoordinator {
         // Compare the committed choice after any in-flight selection, not the offline preview.
         if (this.routingMode === 'global' && this.globalOutbound === nextPolicy.globalOutbound) return;
       }
-      let resolvedPolicy = nextPolicy;
-      if (resolvedPolicy.routingMode === 'direct' && activeRouting !== undefined && !activeRouting.directSupported) {
+      if (nextPolicy.routingMode === 'direct' && activeRouting !== undefined && !activeRouting.directSupported) {
         this.errorKey = userErrorKey('policy_direct_unsupported');
         this.emit();
         this.ports.onShow('message', this.userErrorText);
         return;
       }
-      const profileSelector = usesProfileSelector(activeRouting);
-      if (resolvedPolicy.routingMode === 'global' && resolvedPolicy.globalOutbound.length === 0) {
-        const fallbackGlobal = profileSelector ?
-          this.globalOutbound : (activeRouting?.defaultGlobalOutbound ?? '');
-        if (fallbackGlobal.length > 0) {
-          resolvedPolicy = {
-            routingMode: resolvedPolicy.routingMode,
-            dnsStrategy: resolvedPolicy.dnsStrategy,
-            globalOutbound: fallbackGlobal,
-            appProxyMode: resolvedPolicy.appProxyMode ?? 'profile',
-            appProxyBundles: (resolvedPolicy.appProxyBundles ?? []).slice()
-          };
-        } else if (!profileSelector && (activeRouting?.globalCandidates.length ?? 0) > 0) {
-          this.ports.onRequestGlobalExitSheet();
-          return;
-        }
+      const change = outboundChange(nextPolicy, activeRouting, this.routingMode, this.globalOutbound, this.activeSessionPolicy);
+      if (!change) {
+        this.ports.onRequestGlobalExitSheet();
+        return;
       }
+      let resolvedPolicy = change.policy;
+      const profileSelector = activeRouting?.globalSelection === 'shared';
       const globalTag = activeRouting?.globalSelectorTag ?? '';
       const routingModeChanged = resolvedPolicy.routingMode !== this.routingMode;
-      const activeTarget = profileSelector ? this.globalOutbound :
-        (this.activeSessionPolicy?.globalOutbound || activeRouting?.defaultGlobalOutbound || '');
-      const globalTargetChanged = resolvedPolicy.routingMode === 'global' &&
-        resolvedPolicy.globalOutbound.length > 0 &&
-        (resolvedPolicy.globalOutbound !== activeTarget || (routingModeChanged && activeRouting?.globalSelectorInternal === true));
+      const globalTargetChanged = change.selectMember;
       const appProxyChanged = !sameAppProxyPolicy(resolvedPolicy, this.currentPolicy());
       const selectedRef = this.ports.getSelectedProfileRef();
       const selectedId = this.selectedProfileId;
@@ -1695,7 +1609,7 @@ export class UiSessionCoordinator {
           }
           this.activeSessionPolicy = resolvedPolicy;
           this.ports.persistPolicy(resolvedPolicy).catch((): void => {});
-          if (globalTargetChanged && !activeRouting?.globalSelectorInternal &&
+          if (globalTargetChanged && profileSelector &&
             canPersistOnlineSelection(captured, {
               profileId: this.runningProfileId,
               operationId: this.getOperationId()
@@ -1820,7 +1734,7 @@ export class UiSessionCoordinator {
         select: (policy: SessionPolicy): void => {
           this.routingMode = policy.routingMode;
           this.dnsStrategy = policy.dnsStrategy;
-          if (!usesProfileSelector(this.selectedProfileRouting) || policy.globalOutbound.length > 0) {
+          if (this.selectedProfileRouting?.globalSelection !== 'shared' || policy.globalOutbound.length > 0) {
             this.globalOutbound = policy.globalOutbound;
           }
           if (!willRestartVpn && profileSelector && globalTargetChanged) {

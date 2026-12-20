@@ -621,7 +621,7 @@ async function main() {
     // Explicit clash_mode rules with 1 proxy yield empty globalSelectorTag; with user selector reuse it; with static >1 proxies inject __pp_global__.
     const explicitCaps = analyzeSingBoxRouting(explicitClashProfile);
     assert.equal(explicitCaps.globalSelectorTag, '');
-    assert.equal(explicitCaps.globalSelectorInternal, false);
+    assert.equal(explicitCaps.globalSelection, 'none');
 
     const explicitSelectorProfile = body({
       dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
@@ -645,7 +645,7 @@ async function main() {
     assert.deepEqual(analyzeSingBoxRouting(body(repeated)).globalCandidates, ['proxy', 'backup']);
     const expSelCaps = analyzeSingBoxRouting(explicitSelectorProfile);
     assert.equal(expSelCaps.globalSelectorTag, 'GLOBAL');
-    assert.equal(expSelCaps.globalSelectorInternal, false);
+    assert.equal(expSelCaps.globalSelection, 'shared');
     assert.deepEqual(expSelCaps.globalCandidates, ['proxy', 'backup']);
     assert.equal(expSelCaps.defaultGlobalOutbound, 'proxy');
     const expSelDerived = deriveSingBox(explicitSelectorProfile, {
@@ -674,7 +674,7 @@ async function main() {
     });
     const expStaticCaps = analyzeSingBoxRouting(explicitStaticMulti);
     assert.equal(expStaticCaps.globalSelectorTag, '__pp_global__');
-    assert.equal(expStaticCaps.globalSelectorInternal, true);
+    assert.equal(expStaticCaps.globalSelection, 'dedicated');
     const expStaticDerived = deriveSingBox(explicitStaticMulti, {
       routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: ''
     });
@@ -819,10 +819,26 @@ async function main() {
     });
     const expMixedCaps = analyzeSingBoxRouting(explicitMixedSel);
     assert.equal(expMixedCaps.globalSelectorTag, '__pp_global__');
-    assert.equal(expMixedCaps.globalSelectorInternal, true);
+    assert.equal(expMixedCaps.globalSelection, 'dedicated');
     assert.deepEqual(expMixedCaps.globalCandidates, ['proxy']); // rejects: selector filters out non-proxy members via proxyOnly
     assert.equal(expMixedCaps.defaultGlobalOutbound, '');
     assert.equal(expMixedCaps.globalReason, 'policy_global_ambiguous_select_required');
+    // Resolve actual adapter outputs without promoting a preview into a cache override.
+    for (const [caps, requested, mode, member] of [
+      [expSelCaps, '', 'global', ''],
+      [expSelCaps, 'removed', 'global', ''],
+      [expSelCaps, 'proxy', 'global', 'proxy'],
+      [expStaticCaps, 'removed', 'global', 'proxy'],
+      [expMixedCaps, '', 'rule', ''],
+      [expMixedCaps, 'proxy', 'global', 'proxy']
+    ]) {
+      const input = Object.freeze({ routingMode: 'global', globalOutbound: requested,
+        dnsStrategy: 'prefer_ipv6', appProxyMode: 'only', appProxyBundles: Object.freeze(['com.example.reader']) });
+      const resolved = contract.resolvePolicyForRouting(input, caps);
+      assert.deepEqual(resolved, { ...input, routingMode: mode, globalOutbound: member });
+      assert.notEqual(resolved.appProxyBundles, input.appProxyBundles);
+    }
+
     assert.throws(() => deriveSingBox(explicitMixedSel, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' }),
       e => e instanceof DerivationError && e.code === 'unsupported:policy.global_ambiguous');
     const expMixedOk = deriveSingBox(explicitMixedSel, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'proxy' });

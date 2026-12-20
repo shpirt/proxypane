@@ -139,7 +139,7 @@ export class UiNodesController {
     const visibleOffline: NodeGroup[] = [];
     for (let i = 0; i < parsedGroups.length; i++) {
       const g = parsedGroups[i];
-      if (caps.globalSelectorInternal && caps.globalSelectorTag.length > 0 && g.id === caps.globalSelectorTag) {
+      if (caps.globalSelection === 'dedicated' && g.id === caps.globalSelectorTag) {
         continue;
       }
       let selectedMember = g.selected;
@@ -346,7 +346,7 @@ export class UiNodesController {
     const epoch = this.ports.getEpoch();
     const collected: NodeGroup[] = [];
     const activeRouting = this.ports.getActiveRouting();
-    const internalGlobalTag = activeRouting?.globalSelectorInternal ?
+    const internalGlobalTag = activeRouting?.globalSelection === 'dedicated' ?
       (activeRouting?.globalSelectorTag ?? '') : '';
     try {
       let offset = 0;
@@ -385,7 +385,7 @@ export class UiNodesController {
     this.runtimeTypes = outboundTypes(collected);
     this.runtimeGroupsState = 'loaded';
     const routing = this.ports.getActiveRouting();
-    if (routing && !routing.globalSelectorInternal && routing.globalSelectorTag.length > 0) {
+    if (routing?.globalSelection === 'shared') {
       const selector = collected.find((group: NodeGroup) => group.id === routing.globalSelectorTag);
       if (selector?.type === 'selector' && routing.globalCandidates.indexOf(selector.selected) >= 0) {
         this.ports.onGlobalOutboundSelected(selector.selected, true);
@@ -417,7 +417,7 @@ export class UiNodesController {
       return;
     }
     const activeRouting = this.ports.getActiveRouting();
-    const internalGlobalTag = activeRouting?.globalSelectorInternal ?
+    const internalGlobalTag = activeRouting?.globalSelection === 'dedicated' ?
       (activeRouting?.globalSelectorTag ?? '') : '';
     let offset = 0;
     let replayed = false;
@@ -512,7 +512,7 @@ export class UiNodesController {
       }
       if (!isCurrent()) return;
       const selectedRouting = this.ports.getSelectedRouting();
-      if (!selectedRouting?.globalSelectorInternal && groupId === (selectedRouting?.globalSelectorTag ?? '')) {
+      if (selectedRouting?.globalSelection === 'shared' && groupId === selectedRouting.globalSelectorTag) {
         this.ports.onGlobalOutboundSelected(nodeId, false);
       }
       this.emit();
@@ -544,7 +544,7 @@ export class UiNodesController {
         this.ports.persistNodeSelection(pId, gId, nId),
       onApplied: async (_captured: OnlineSelectionIdentity, persistedOk: boolean): Promise<void> => {
         if (!isCurrent()) return;
-        if (!capturedRouting?.globalSelectorInternal && groupId === (capturedRouting?.globalSelectorTag ?? '')) {
+        if (capturedRouting?.globalSelection === 'shared' && groupId === capturedRouting.globalSelectorTag) {
           this.ports.onGlobalOutboundSelected(nodeId, true);
         }
         await this.loadGroups();

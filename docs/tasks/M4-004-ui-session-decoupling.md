@@ -1,6 +1,6 @@
 # M4-004 · 会话决策与执行解耦
 
-- 状态：in_progress（S0 已完成，下一步 S1，业务代码尚未改动）
+- 状态：in_progress（S1 已完成，下一步 S2）
 - 负责人：会话与节点控制器维护者。行为和并发边界由独立审查者复核。
 - 基线：`0e3451d`。[M4-001 单核验收](../evidence/2026-12-20-sing-box-baseline.md)覆盖本次起点；双核转发仍待后续工作。
 - 关联：[交付顺序第 3 步](../roadmap.md#双内核交付顺序)、[ADR 0015](../decisions/0015-dual-core-process-isolation.md)、[架构](../architecture.md)。
@@ -80,14 +80,20 @@ python3 -B tests/session/run_tests.py --node "$PP_NODE" --tsc "$PP_TSC" \
 
 ### S1 · 分离出口语义
 
-- [ ] 盘点 [UiSessionController](../../modules/contract/UiSessionController.ts) 的 resolvePolicyForRouting、setSelectedProfile、selectedProfilePolicy、snapshot、clearRunningProfile 和模式切换入口。把预览、启动策略、是否沿用运行值拆成可单测的纯决策。参数显式区分运行修订、目标修订、已保存成员和用户显式操作。
-- [ ] 由 [sing-box 路由分析](../../apps/harmony/vpn/singbox/RoutingPlan.ts) 所在适配层给出中性出口绑定信息。以最小数据表达可见组、默认值的用途、能否保留运行时选择。先复用现有能力数据，避免并存两份可变化状态。contract 不反向依赖 vpn，也不按 coreId 分支。
-- [ ] 用真实配置样例对照原生选择组、内部生成组、无可用默认、候选失效、同配置新修订、跨配置同名节点。验证静态默认不抢占缓存、显式点选默认仍生效、DNS 和分应用策略不丢失。
+- [x] 盘点 [UiSessionController](../../modules/contract/UiSessionController.ts) 的 resolvePolicyForRouting、setSelectedProfile、selectedProfilePolicy、snapshot、clearRunningProfile 和模式切换入口。把预览、启动策略、是否沿用运行值拆成可单测的纯决策。参数显式区分运行修订、目标修订、已保存成员和用户显式操作。
+- [x] 由 [sing-box 路由分析](../../apps/harmony/vpn/singbox/RoutingPlan.ts) 所在适配层给出中性出口绑定信息。以最小数据表达可见组、默认值的用途、能否保留运行时选择。先复用现有能力数据，避免并存两份可变化状态。contract 不反向依赖 vpn，也不按 coreId 分支。
+- [x] 用真实配置样例对照原生选择组、内部生成组、无可用默认、候选失效、同配置新修订、跨配置同名节点。验证静态默认不抢占缓存、显式点选默认仍生效、DNS 和分应用策略不丢失。
+
+#### S1 验证记录
+
+- 出口绑定见[架构](../architecture.md)。能力字段迁移时同步更新首页、节点页与测试替身。首页改为调用 `changeRoutingMode`，显式点选继续走 `selectGlobalOutbound`。预选与运行值的判断保留在各自对应的修订上。仅取同一配置、绑定未变、目标仍有该成员三个条件判断能否沿用，旧异步结果仍须通过原有会话检查。
+- [配置派生测试](../../tests/session/derivation.test.cjs)在提取前后用相同的 sing-box 配置样例验证策略结果。[控制器测试](../../tests/session/ui_controllers.test.cjs)覆盖组改名、成员移除、绑定变化、无默认时请求选择及保留 DNS 与应用范围。跨配置同名节点的变异已移至新决策函数。
+- Debug 增量构建及包检查 PASS，使用已固定的 sing-box 库。严格 CI、独立 CLI、回环、UI 与真机留到后续集成验收。
 
 ### S2 · 对齐节点与首页
 
 - [ ] [UiNodesController](../../modules/contract/UiNodesController.ts) 对离线投影、在线读取、重放和持久化使用同一组绑定与可选性。先对照 type 与 selectable 的现有组合，不能直接全局替换判断。将共享的选择身份与执行辅助函数移出两个控制器之间的直接依赖，保留唯一的写入队列。
-- [ ] 同步检查 [ProfileBinding](../../apps/harmony/entry/src/main/ets/control/ProfileBinding.ets) 的预选读取、[首页入口](../../apps/harmony/entry/src/main/ets/pages/Index.ets) 的模式参数和 [EntryRuntime](../../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets) 的装配。页面不再解释内部组标记。区分新建会话和附着会话的重放行为。
+- [ ] 复核 [ProfileBinding](../../apps/harmony/entry/src/main/ets/control/ProfileBinding.ets) 的预选读取、[首页入口](../../apps/harmony/entry/src/main/ets/pages/Index.ets) 的模式参数和 [EntryRuntime](../../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets) 的装配。页面不再解释内部组标记。区分新建会话和附着会话的重放行为。
 - [ ] 在真实调用链回放跨页接管、失败后重试、重排、读回迟到及切配置。核对两页一致、持久化次数和锁释放。暂不删除扩展侧仍消费的路由字段。
 
 ### S3 · 分离切换决策与执行
@@ -105,10 +111,10 @@ python3 -B tests/session/run_tests.py --node "$PP_NODE" --tsc "$PP_TSC" \
 
 | 范围 | 方法与判据 | 本分支结果 |
 | --- | --- | --- |
-| 每步主机 | 按[测试策略](../testing.md)运行 session、profile 相关套件和定向变异。旧操作无越权写入，正常操作无误拒，失败后可重试 | S0 PASS，session、profile 主机测试及 session 定向变异 43/43，含 6 个新增变异 |
-| 模型 | 对每条不变量保留正常轨迹和反例，报告枚举范围、重放步骤及排除条件 | S0 PASS，29 条轨迹共 102 步，单条重放 4 步 |
-| 集成 | 变更装配或契约后验证 ArkTS 构建，收尾运行严格主机 CI、固定 sing-box CLI 派生检查与回环路由 | NOT RUN |
+| 每步主机 | 按[测试策略](../testing.md)运行 session、profile 相关套件和定向变异。旧操作无越权写入，正常操作无误拒，失败后可重试 | S0、S1 PASS，session、profile 主机测试及 session 定向变异 43/43，含 6 个新增变异 |
+| 模型 | 对每条不变量保留正常轨迹和反例，报告枚举范围、重放步骤及排除条件 | S0、S1 PASS，29 条轨迹共 102 步，S0 单条重放 4 步 |
+| 集成 | 变更装配或契约后验证 ArkTS 构建，收尾运行严格主机 CI、固定 sing-box CLI 派生检查与回环路由 | S1 Debug 构建 PASS，其余 NOT RUN |
 | UI | 按 [M3-011](M3-011-ui-automation.md) 串行运行相关用例，覆盖 N01–N03、P01、H01、H02，核对选择、重排、首页闪烁及清理 | NOT RUN |
 | 真机 | 变更执行路径后用平板复验实际切换、切换失败恢复、断线重附着与停止竞争。分别记录 UI、控制回复和隧道状态；需要验证出口时使用可区分的受控出口 | NOT RUN |
 
-下一步进入 S1，保留 S0 作为出口决策提取前后的行为对照。
+下一步进入 S2，核对节点的可选性、预选读取和重放。

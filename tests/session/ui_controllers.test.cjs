@@ -337,15 +337,16 @@ async function main() {
   }
   // Equal node and selector tags do not establish identity across profiles.
   for (const scenario of ['reload', 'fallback', 'disconnect', 'ended', 'unsaved', 'invalid',
-    'internal', 'ambiguous', 'same', 'dns']) {
+    'internal', 'ambiguous', 'same', 'renamed', 'removed', 'rebound', 'dns']) {
     const h = setupHarness();
     h.session.setSelectedProfile('prof-a', makeRouting());
     await h.session.connectVpn();
     await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'jp-01' });
-    const id = scenario === 'same' ? 'prof-a' : 'prof-b';
+    const id = ['same', 'renamed', 'removed', 'rebound'].includes(scenario) ? 'prof-a' : 'prof-b';
     h.setSelectedRef(id + ':r2');
-    const internal = ['internal', 'ambiguous'].includes(scenario);
-    const target = makeRouting('Proxy', internal);
+    const internal = ['internal', 'ambiguous', 'rebound'].includes(scenario);
+    const target = makeRouting(scenario === 'renamed' ? 'Other' : 'Proxy', internal);
+    if (scenario === 'removed') target.globalCandidates = ['hk-01'];
     if (scenario === 'ambiguous') target.defaultGlobalOutbound = '';
     const saved = scenario === 'unsaved' ? '' : scenario === 'invalid' ? 'missing' : 'hk-01';
     h.session.setSelectedProfile(id, target, saved);
@@ -777,7 +778,7 @@ async function main() {
     h.session.setSelectedProfile('prof-a', makeRouting(tag, tag === '__pp_global__'));
     await h.session.connectVpn();
     const before = h.calls.length;
-    await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
+    await h.session.changeRoutingMode('global');
     const actions = h.calls.slice(before).filter(c => ['selectNode', 'setMode'].includes(c[0]));
     assert.deepEqual(actions, tag === '__pp_global__' ? [['selectNode', tag, 'hk-01'], ['setMode', 'global']] : [['setMode', 'global']]);
   }
@@ -1407,11 +1408,33 @@ async function main() {
     h.session.dispose();
   }
 
+  // A dedicated choice belongs to the mode, and preserves the other policy fields.
+  {
+    const h = setupHarness();
+    const policy = { routingMode: 'rule', dnsStrategy: 'prefer_ipv6', globalOutbound: 'jp-01',
+      appProxyMode: 'only', appProxyBundles: ['com.example.reader'] };
+    h.session.applyLoadedPolicy(policy);
+    h.session.setSelectedProfile('prof-a', makeRouting('Private', true), 'hk-01');
+    await h.session.changeRoutingMode('global');
+    assert.deepEqual(h.session.currentPolicy(), { ...policy, routingMode: 'global' });
+    assert.deepEqual(h.persistedNodes, []);
+    h.session.dispose();
+  }
+  {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', { ...makeRouting('Private', true), defaultGlobalOutbound: '' });
+    await h.session.changeRoutingMode('global');
+    assert.equal(h.wasGlobalExitRequested(), true);
+    assert.equal(h.session.currentPolicy().routingMode, 'rule');
+    assert.deepEqual(h.persistedPolicies, []);
+    h.session.dispose();
+  }
+
   // Previewing an offline default does not commit it. Explicitly picking it does.
   {
     const h = setupHarness();
     h.session.setSelectedProfile('prof-a', makeRouting());
-    await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
+    await h.session.changeRoutingMode('global');
     const preview = h.session.snapshot().globalOutbound;
     assert.equal(preview, 'hk-01');
     await h.session.changeDnsStrategy('prefer_ipv4');

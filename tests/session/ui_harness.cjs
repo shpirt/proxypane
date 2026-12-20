@@ -30,7 +30,7 @@ function makeRouting(tag = 'Proxy', internal = false, directSupported = true) {
     globalSupported: true,
     globalReason: '',
     globalSelectorTag: tag,
-    globalSelectorInternal: internal,
+    globalSelection: internal ? 'dedicated' : (tag ? 'shared' : 'none'),
     globalCandidates: ['hk-01', 'jp-01'],
     defaultGlobalOutbound: 'hk-01',
     directSupported,
