@@ -358,6 +358,56 @@ async function main() {
     h.nodesCtrl.dispose();
   }
 
+  // Service callbacks may also arrive inside a user stop. Only the stop owns its final event.
+  for (const path of ['external', 'stop', 'callbackDuringStop']) {
+    for (const failed of [false, true]) {
+      const h = observe();
+      const s = h.session;
+      assert.equal(await s.connectVpn(), true);
+      assert.equal(s.snapshot().runningProfileRef, 'prof-a:r1');
+      const last = makeSnapshot('ending', failed ? 'Failed' : 'Idle', s.getOperationId(),
+        failed ? 'cleanup_failed' : 'none');
+      const before = h.events.length;
+      if (path === 'external') {
+        h.client.connected = false;
+        h.client.connectionStatus = 'service_ended';
+        s.observeServiceEnded(true, last);
+      } else {
+        h.client.stopResult = { ended: true, snapshot: last };
+        if (path === 'callbackDuringStop') {
+          const stop = h.client.stop;
+          h.client.stop = async (...args) => {
+            const result = await stop(...args);
+            s.observeServiceEnded(false, last);
+            return result;
+          };
+        }
+        assert.equal(await s.disconnectVpn(), !failed);
+      }
+      const view = s.snapshot();
+      assert.equal(view.connectionStatus, 'service_ended');
+      assert.equal(view.runningProfileRef, '');
+      assert.equal(s.getLastSnapshot(), undefined);
+      assert.deepEqual(view.snapshotView, failed ? last : undefined);
+      assert.equal(view.serviceEndedAbnormal, path === 'external');
+      const terminal = failed ? 'cleanup_failed' : (path === 'external' ? 'interrupted' : 'stopped');
+      assert.deepEqual(h.events.slice(before).map(([, kind]) => kind),
+        path === 'external' ? [terminal] : ['stop', terminal]);
+      s.dispose();
+      h.nodesCtrl.dispose();
+    }
+  }
+
+  for (const ended of [false, true]) {
+    const h = observe();
+    const conflict = makeSnapshot('ending', 'Failed', 'op-1', 'start_failed', 'vpn_conflict');
+    if (ended) h.session.observeServiceEnded(true, conflict);
+    else h.session.observeSnapshot(conflict);
+    assert.equal(h.session.snapshot().homeErrorKind, 'vpn_conflict');
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
   // A confirmed user stop resets the clock but preserves the last diagnostic sample.
   {
     const h = observe();

@@ -493,13 +493,8 @@ export class UiSessionCoordinator {
         this.appProxyMode = snapshot.policy.appProxyMode ?? 'profile';
         this.appProxyBundles = (snapshot.policy.appProxyBundles ?? []).slice();
       }
-    } else if (snapshot.reason === 'vpn_conflict') {
-      this.homeErrorKind = 'vpn_conflict';
-      this.errorKey = userErrorKey('vpn_conflict');
-    } else if (snapshot.reason.length > 0) {
-      this.errorKey = userErrorKey(snapshot.reason);
-    } else if (snapshot.session.error !== 'none') {
-      this.errorKey = userErrorKey(snapshot.session.error);
+    } else {
+      this.applySnapshotError(snapshot);
     }
     if (snapshot.session.state !== 'Connected') {
       this.foreground.clear();
@@ -603,6 +598,25 @@ export class UiSessionCoordinator {
     this.runningProfileRouting = undefined;
   }
 
+  private applySnapshotError(snapshot: ServiceSnapshot): void {
+    if (snapshot.reason === 'vpn_conflict') {
+      this.homeErrorKind = 'vpn_conflict';
+      this.errorKey = userErrorKey('vpn_conflict');
+    } else if (snapshot.reason.length > 0) {
+      this.errorKey = userErrorKey(snapshot.reason);
+    } else if (snapshot.session.error !== 'none') {
+      this.errorKey = userErrorKey(snapshot.session.error);
+    }
+  }
+
+  private clearEndedSession(last: ServiceSnapshot | undefined): void {
+    this.lastSnapshot = undefined;
+    this.snapshotView = last?.session.error === 'cleanup_failed' ? last : undefined;
+    this.connectionStatus = 'service_ended';
+    this.lifecycle.clearSubscription();
+    this.clearRunningProfile();
+  }
+
   observeServiceEnded(abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void {
     if (this.disposed) {
       return;
@@ -610,12 +624,7 @@ export class UiSessionCoordinator {
     this.foreground.clear();
     this.ports.onAutoLogSync(false);
     this.ports.onNodesClear();
-    this.lastSnapshot = undefined;
-    this.snapshotView = lastSnapshot !== undefined && lastSnapshot.session.error === 'cleanup_failed' ?
-      lastSnapshot : undefined;
-    this.connectionStatus = 'service_ended';
-    this.lifecycle.clearSubscription();
-    this.clearRunningProfile();
+    this.clearEndedSession(lastSnapshot);
     this.traffic = emptyTraffic();
     const endedUnexpectedly = abnormal && !this.lifecycle.stopRequested;
     this.serviceEndedAbnormal = endedUnexpectedly;
@@ -631,14 +640,7 @@ export class UiSessionCoordinator {
         this.historyAttempt = 0;
       }
     }
-    if (lastSnapshot !== undefined && lastSnapshot.reason === 'vpn_conflict') {
-      this.homeErrorKind = 'vpn_conflict';
-      this.errorKey = userErrorKey('vpn_conflict');
-    } else if (lastSnapshot !== undefined && lastSnapshot.reason.length > 0) {
-      this.errorKey = userErrorKey(lastSnapshot.reason);
-    } else if (lastSnapshot !== undefined && lastSnapshot.session.error !== 'none') {
-      this.errorKey = userErrorKey(lastSnapshot.session.error);
-    }
+    if (lastSnapshot) this.applySnapshotError(lastSnapshot);
     if (abnormal) {
       this.setServiceShow(`Service: ended unexpectedly (last ${describeServiceSnapshot(lastSnapshot)})`);
     } else {
@@ -1044,12 +1046,7 @@ export class UiSessionCoordinator {
           this.historyConnected = false;
           this.historyOperation = '';
         }
-        this.lastSnapshot = undefined;
-        this.snapshotView = result.snapshot !== undefined && result.snapshot.session.error === 'cleanup_failed' ?
-          result.snapshot : undefined;
-        this.connectionStatus = 'service_ended';
-        this.lifecycle.clearSubscription();
-        this.clearRunningProfile();
+        this.clearEndedSession(result.snapshot);
         this.traffic = emptyTraffic(this.traffic.trafficText);
         this.setServiceShow(`Service: ended (last ${describeServiceSnapshot(result.snapshot)})`);
         this.ports.onNotificationSync();
