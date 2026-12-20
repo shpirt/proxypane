@@ -68,7 +68,7 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 
 规则模式沿用原配置。全局模式为接管的业务流量选择代理兜底，直连模式使用受保护的直接出站。已有显式模式的配置保留作者定义的例外，应用不重排其优先级。模式与出口先校验再切换，无法确定映射时禁用相应能力。具体条件见 [ADR 0014](decisions/0014-routing-mode-derivation.md)。
 
-[配置分析](../apps/harmony/vpn/SingBoxProfile.ts)将内核的选择组映射为三种全局出口绑定。共享组与节点页共用选择，离线展示默认值时仍允许内核恢复缓存。专用组仅供全局模式使用。无可写组时，能否开启全局模式仍由配置能力决定。[出口决策](../modules/contract/OutboundPolicy.ts)负责预览、选择沿用与策略解析。[会话协调器](../modules/contract/UiSessionController.ts)负责区分选中与运行修订、校验异步操作归属并执行写入。
+[配置分析](../apps/harmony/vpn/SingBoxProfile.ts)将内核的选择组映射为三种全局出口绑定。共享组与节点页共用选择，离线展示默认值时仍允许内核恢复缓存。专用组仅供全局模式使用。无可写组时，能否开启全局模式仍由配置能力决定。[出口决策](../modules/contract/OutboundPolicy.ts)负责预览、选择沿用与策略解析。[会话协调器](../modules/contract/UiSessionController.ts)负责区分选中与运行修订、校验异步操作归属并执行写入。[会话生命周期](../modules/contract/SessionLifecycle.ts)管理控制通道的附着、启动授权、订阅和停止请求复用。[前台探测](../modules/contract/ForegroundProbe.ts)根据协调器提供的实时状态管理静默计时器，退到后台或销毁时取消计时。
 
 [策略决策](../modules/contract/PolicyDecision.ts)只根据当前状态选择下一步。模式或出口可热切时，先校验运行修订。DNS 变更优先重载选中修订，应用范围变化需要重建隧道。热切失败和重载失败各有独立的回退条件。配置页手动重载与策略重载共用回复校验。成功允许本次新操作的快照先到，失败回退要求原会话与目标修订仍有效。选择节点和改变模式是两个独立调用，后者失败时重新读取已切换的共享组。
 
