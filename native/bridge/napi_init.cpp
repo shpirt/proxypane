@@ -54,10 +54,11 @@ napi_value TunnelState(napi_env env, napi_callback_info)
 
 napi_value CoreInfo(napi_env env, napi_callback_info)
 {
-    // Bounded JSON describing the compiled-in core; values come from the adapter, not from input.
+    // linked is legacy capability eligibility, not proof of a loaded runtime.
+    const std::string state = PpCoreLoadState();
     const std::string text = std::string("{\"version\":1,\"coreId\":\"") + PpCoreId() + "\",\"familyId\":\"" +
         PpCoreFamilyId() + "\",\"abi\":\"" + PpCoreAbi() + "\",\"linked\":" +
-        (PpCoreLinked() ? "true" : "false") + "}";
+        (state == "failed" ? "false" : "true") + ",\"loadState\":\"" + state + "\"}";
     napi_value value = nullptr;
     if (napi_create_string_utf8(env, text.c_str(), text.size(), &value) != napi_ok) {
         napi_throw_error(env, "CORE_INFO", "Cannot create core info");

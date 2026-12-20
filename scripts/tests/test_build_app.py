@@ -208,26 +208,46 @@ class Package(unittest.TestCase):
         return build_app.check_package(hap, REGISTRY, "sing-box", SINGBOX, CORE)
 
     def test_accepts_selected_core_only(self):
-        self.check(self.libraries(["libace_napi.z.so", "libppsingbox.so"]))
+        self.check(self.libraries(["libace_napi.z.so", build_app.RUNTIME]))
 
     def test_rejects_extra_library(self):
         with self.assertRaisesRegex(BuildError, "HAP libraries"):
             self.check(self.libraries(["libppsingbox.so"], {"libother.so": make_elf("libother.so")}))
 
-    def test_rejects_missing_core_dependency(self):
-        with self.assertRaisesRegex(BuildError, "does not depend"):
-            self.check(self.libraries(["libace_napi.z.so"]))
+    def test_rejects_eager_core_dependency(self):
+        for name in ("libppsingbox.so", "libother.so", "./libppsingbox.so"):
+            with self.subTest(name=name), self.assertRaisesRegex(BuildError, "loads cores eagerly"):
+                self.check(self.libraries([name]))
+        with self.assertRaisesRegex(BuildError, "loads cores eagerly"):
+            self.check(self.libraries([build_app.RUNTIME], {
+                build_app.RUNTIME: make_elf(build_app.RUNTIME, ["libppsingbox.so"])}))
 
-    def test_rejects_unselected_core_dependency(self):
-        with self.assertRaisesRegex(BuildError, "unselected cores"):
-            self.check(self.libraries(["libppsingbox.so", "libother.so"]))
+    def test_legacy_ui_control_requires_selected_dependency(self):
+        for needed in ([], ["libother.so"], ["libppsingbox.so", "libother.so"]):
+            with self.assertRaisesRegex(BuildError, "historical bridge"):
+                build_app.check_package(self.libraries(needed), REGISTRY, "sing-box", SINGBOX, CORE,
+                                        legacy_control=True)
+        build_app.check_package(self.libraries(["libppsingbox.so"]), REGISTRY, "sing-box", SINGBOX, CORE,
+                                legacy_control=True)
+
+    def test_library_staging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp)
+            library = "libppsingbox.so"
+            self.assertFalse(build_app.stage_library(app, library, CORE))
+            self.assertTrue(build_app.stage_library(app, library, CORE))
+            dest = app / "entry" / build_app.LIBS / library
+            dest.unlink()
+            dest.symlink_to(app / "outside")
+            with self.assertRaisesRegex(BuildError, "linked native"):
+                build_app.stage_library(app, library, CORE)
 
     def test_rejects_core_linked_into_the_bridge(self):
         with self.assertRaisesRegex(BuildError, "embeds a Go runtime"):
             self.check(self.libraries(["libppsingbox.so"], bridge_payload=buildinfo(["path\tx"])))
 
     def test_module_config(self):
-        libraries = {build_app.BRIDGE: make_elf(build_app.BRIDGE, ["libppsingbox.so"]), "libppsingbox.so": CORE,
+        libraries = {build_app.BRIDGE: make_elf(build_app.BRIDGE, []), "libppsingbox.so": CORE,
                      build_app.RUNTIME: make_elf(build_app.RUNTIME)}
         vpn = {"name": "VpnAbility", "type": "vpn", "exported": False}
         backup = {"name": "EntryBackupAbility", "type": "backup", "exported": False}
@@ -280,7 +300,7 @@ class Main(unittest.TestCase):
         self.registry = base / "cores.json"
         self.registry.write_text(json.dumps(registry))
         self.hap = base / "app/entry/build/default/outputs/default/entry-default-unsigned.hap"
-        self.packaged = {build_app.BRIDGE: make_elf(build_app.BRIDGE, ["libppsingbox.so"]),
+        self.packaged = {build_app.BRIDGE: make_elf(build_app.BRIDGE, []),
                          build_app.RUNTIME: make_elf(build_app.RUNTIME)}
         self.builds = self.cleans = 0
         patches = [mock.patch.object(build_app, "ROOT", base / "root"), mock.patch.object(build_app, "APP", base / "app"),

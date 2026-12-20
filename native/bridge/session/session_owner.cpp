@@ -86,6 +86,11 @@ SessionOwner::Result SessionOwner::RunStart(int32_t tunFd, std::string config, s
             return {false, "start_rejected"};
         }
     }
+    if (!PpCoreEnsureLoaded()) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        phase_ = Phase::StartFailed;
+        return CoreFailureLocked("core_load_failed");
+    }
     PpCoreSetCallbacks(ProtectFromCore, log);
     std::string error;
     const bool started = PpCoreStart(tunFd, std::move(config), std::move(workDir), error);
@@ -432,6 +437,7 @@ SessionOwner::JsonResult SessionOwner::Probe(const std::string &requestJson)
 
 SessionOwner::Result SessionOwner::CheckConfig(const std::string &config, const std::string &workDir)
 {
+    if (!PpCoreEnsureLoaded()) return {false, "core_load_failed"};
     std::string error;
     if (!PpCoreCheckConfig(config, workDir, error)) {
         return {false, "invalid_config"};
@@ -480,6 +486,7 @@ SessionOwner::Result SessionOwner::ResetNetwork()
 
 SessionOwner::Result SessionOwner::SetLocalDns(const std::string &serversJson)
 {
+    if (!PpCoreEnsureLoaded()) return {false, "core_load_failed"};
     std::string error;
     if (!PpCoreSetLocalDns(serversJson, error)) {
         return {false, "invalid_argument"};

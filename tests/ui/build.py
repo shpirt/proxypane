@@ -101,13 +101,20 @@ def native_builder():
     return native
 
 
-def verify_core(pair, config, pin, inputs):
+def legacy_control(revision):
+    # Historical controls retain their committed CMake packaging and dependency checks.
+    cmake = str(APP / 'entry/src/main/cpp/CMakeLists.txt')
+    source = subprocess.check_output(['git', 'show', revision + ':' + cmake], cwd=ROOT)
+    return b'target_link_libraries(proxypane PRIVATE ppcore)' in source.splitlines()
+
+
+def verify_core(pair, config, pin, inputs, legacy=False):
     native = native_builder()
     library = (inputs / pin['build']['library']).read_bytes()
     if hashlib.sha256(library).hexdigest() != pin['build']['artifactSha256']:
         raise ValueError('Core changed during build')
     try:
-        native.check_package(pair / 'entry-default-unsigned.hap', config, pin['id'], pin['build'], library)
+        native.check_package(pair / 'entry-default-unsigned.hap', config, pin['id'], pin['build'], library, legacy_control=legacy)
     except (native.BuildError, zipfile.BadZipFile) as exc:
         raise ValueError('Invalid UI package or core: ' + str(exc)) from exc
 
@@ -207,7 +214,7 @@ def verify_request(pair, manifest):
     validate_core(inputs, pin)
     if manifest['core'] != pin['build']['artifactSha256']:
         raise ValueError('Core mismatch')
-    verify_core(pair, config, pin, inputs)
+    verify_core(pair, config, pin, inputs, not manifest['workspace'] and legacy_control(source))
 
 
 def reusable(dest, key, fixture):
@@ -301,13 +308,17 @@ def build_locked(ref, fixture, rebuild, directory):
             for child in (app / item).rglob('*'):
                 if child.is_symlink() and not child.resolve().is_relative_to(Path(tmp)):
                     raise ValueError('Dependency escapes UI snapshot')
+        library = pin['build']['library']
+        legacy = not workspace and legacy_control(rev)
+        if not legacy:
+            native_builder().stage_library(app, library, (app / '.core-inputs' / library).read_bytes())
         if fixture is None:
             # Untouched archive, no test overlay, bundle substitution or installation.
             subprocess.run(['devecocli', 'build', '--modules', 'entry', '--build-mode', 'debug'], cwd=app, check=True)
             outputs = app / 'entry/build/default/outputs/default'
             hap = outputs / 'entry-default-unsigned.hap'
             verify_ordinary(hap)
-            verify_core(outputs, config, pin, inputs)
+            verify_core(outputs, config, pin, inputs, legacy)
             return f'PASS ordinary debug HAP {rev} sha256={sha(hap)}'
         if (app / SUITE).exists():
             shutil.rmtree(app / SUITE)  # Only the temporary archive copy.
@@ -330,7 +341,7 @@ def build_locked(ref, fixture, rebuild, directory):
             shutil.copyfile(app / 'entry/build/default/outputs' / target / name, path)
             verify_hap(path, 'entry' if target == 'default' else 'entry_test')
             hashes[name] = sha(path)
-        verify_core(dest, config, pin, inputs)
+        verify_core(dest, config, pin, inputs, legacy)
         suite = {str(p.relative_to(app / SUITE)): sha(p) for p in (app / SUITE).rglob('*') if p.is_file()}
         if workspace and source != source_digest(workspace_files(rev)):
             raise ValueError('Workspace changed during build')

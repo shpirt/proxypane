@@ -22,11 +22,11 @@ class BridgeJobs(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(runner.main([]), 1)
         self.assertEqual(run.call_count, 1)
-        self.assertIn('control_server_engine_test (compile)', err.getvalue())
+        self.assertIn(runner.TARGETS[0][0] + ' (compile)', err.getvalue())
 
     def test_invalid_budget_does_not_start_targets(self):
         with patch.object(runner, 'run_target') as target, contextlib.redirect_stderr(io.StringIO()):
-            for jobs in ('0', '4'):
+            for jobs in ('0', str(len(runner.TARGETS) + 1)):
                 with self.assertRaises(SystemExit) as exc:
                     runner.main(['--jobs', jobs])
                 self.assertEqual(exc.exception.code, 2)
@@ -45,7 +45,7 @@ class BridgeJobs(unittest.TestCase):
                 with lock:
                     active += 1
                     peak = max(peak, active)
-                if Path(cmd[-1]).name != 'log_ring_test':
+                if Path(cmd[-1]).name in {t[0] for t in runner.TARGETS[:2]}:
                     both.wait()
                 with lock:
                     active -= 1

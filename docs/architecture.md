@@ -209,6 +209,8 @@ stateDiagram-v2
 
 错误包含 `code`、`stage`、`retryable`、脱敏说明和诊断 ID，统一错误码包括权限拒绝、权限撤销、配置无效、能力不支持、TUN 创建失败、socket 保护失败、内核启动失败、网络丢失、清理失败。界面按错误码展示文案。
 
+**单核装载。** [公共桥](../native/bridge/core_loader.h)随进程共享装载结果。[sing-box 适配器](../native/cores/sing-box/core_adapter.cpp)只解析打包时指定的库，首次配置校验、下发本地 DNS 或启动会话可触发装载。完整解析后发布函数表，失败在本进程内保持，停止会话不卸载库。空会话清理和元数据查询不触发装载。coreInfo 的 linked 表示允许尝试使用，loadState 才是该进程的即时装载状态。UI 启动时缓存的能力描述不能用于判断扩展是否已加载。装载失败返回 core_load_failed。
+
 **原生会话错误。** [会话所有者](../native/bridge/session/session_owner.cpp)只将固定错误码写入失败结果和会话快照的 `error` 字段。[N-API](../native/bridge/session/session_napi.cpp) 同步异常和 Promise 拒绝使用相同的 `code` 与 `message`，不传递内核错误原文。离线配置校验仅将 `invalid_config` 识别为配置无效，其他异常按操作失败处理。旧版已保存的 `core_check:*` 仍可映射为通用文案。内核自行输出的日志可能包含原始错误。
 
 IPC 的连接状态独立于上述 VPN 状态机：通道断开先标记状态不可确认、停止显示有效连接，不能直接把 EOF 当成 Extension 死亡。EOF 之后对既有端点重连得到 `Connection refused` 才视为服务已终止。能够确认服务死亡时，会话已终止并附异常原因；若仍无法确认则保持待同步，不假造诊断原因。VPN 服务本身已死亡时不要求它继续走 Stopping 或发出终态事件。
