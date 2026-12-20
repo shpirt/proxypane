@@ -21,6 +21,20 @@ function observe(options = {}) {
 const traffic = { available: true, uptimeMs: 3000, rxRateBps: '1', txRateBps: '2', rxBytes: '3', txBytes: '6' };
 
 async function main() {
+  for (const action of ['complete', 'stop', 'dispose']) {
+    const h = observe();
+    const gate = Promise.withResolvers();
+    h.client.attach = () => gate.promise;
+    const pending = h.session.attachExisting();
+    if (action === 'stop') await h.session.disconnectVpn();
+    if (action === 'dispose') h.session.dispose();
+    gate.resolve({ phase: 'session' });
+    await pending;
+    assert.equal(h.count('subscribe'), action === 'complete' ? 1 : 0, action);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
   for (const change of ['none', 'stop', 'revision', 'dispose']) {
     const pause = Promise.withResolvers();
     let waiting = false;

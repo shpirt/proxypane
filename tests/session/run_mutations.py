@@ -32,11 +32,11 @@ SELECT_RPC = 'await this.ports.client.selectNode(globalTag, resolvedPolicy.globa
 LIFECYCLE = 'ui_session_lifecycle.test.cjs'
 MUTATIONS = [
     ('cancelled start publishes profile', SESSION,
-     'if (this.disposed || this.isConnectCancelled(attempt)) {\n      return false;\n    }\n    this.trackSnapshot(snapshot);',
+     'if (this.disposed || this.lifecycle.cancelled(attempt)) {\n      return false;\n    }\n    this.trackSnapshot(snapshot);',
      'if (this.disposed) {\n      return false;\n    }\n    this.trackSnapshot(snapshot);', LIFECYCLE),
     ('reconnect ignores second stop', SESSION,
-     'this.stopBusy || generation !== this.connectAttemptGen ||', 'this.stopBusy ||', LIFECYCLE),
-    ('duplicate stop RPC', SESSION,
+     'this.stopBusy || generation !== this.lifecycle.generation ||', 'this.stopBusy ||', LIFECYCLE),
+    ('duplicate stop RPC', 'modules/contract/SessionLifecycle.ts',
      'if (this.pendingStop !== undefined) {\n      return this.pendingStop;\n    }', '', LIFECYCLE),
     ('reload trusts replaced session', SESSION,
      '} else if (!original()) {', '} else if (false) {', 'ui_controllers.test.cjs'),
