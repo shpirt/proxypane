@@ -548,11 +548,37 @@ async function main() {
     };
     await h.session.applyPolicyChange({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'jp-01' });
     assert.equal(selections, stage === 'validation' ? 0 : 1, stage);
-    assert.equal(modes, ['validation', 'selectNode'].includes(stage) ? 0 : 1, stage);
+    assert.equal(modes, ['validation', 'selectNode'].includes(stage) ? 0 : 1, stage); // rejects: mode sent after stop
     assert.equal(h.session.snapshot().routingMode, 'rule', stage);
     assert.equal(h.persistedPolicies.length, before, stage);
     assert.equal(h.persistedNodes.length, 0, stage);
     assert.ok(!h.logs.some(l => l.includes('policy.hot_switched')), stage);
+    h.session.dispose();
+  }
+
+  // A rejected contender never owns the shared group or the busy flag.
+  for (const replaced of [false, true]) {
+    const gate = Promise.withResolvers();
+    const h = setupHarness({ authoritativeStart: true, onSelectNode: () => gate.promise });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await flush();
+    const group = h.session.activeProfileRouting().globalSelectorTag;
+    const owner = h.session.selectGlobalOutbound('jp-01');
+    await flush();
+    assert.equal(h.calls.filter(c => c[0] === 'selectNode').length, 1);
+    await h.session.changeRoutingMode('direct');
+    assert.equal(await h.session.reloadSelectedProfile(), false);
+    assert.equal(h.session.snapshot().switchingPolicy, true);
+    assert.equal(h.session.isGlobalSelectionBusy(group), true);
+    if (replaced) h.client.epoch = 'new-service';
+    gate.resolve();
+    await owner;
+    assert.equal(h.calls.filter(c => c[0] === 'setMode').length, Number(!replaced));
+    assert.equal(h.persistedPolicies.length, Number(!replaced));
+    assert.equal(h.session.snapshot().switchingPolicy, false);
+    assert.equal(h.session.isGlobalSelectionBusy(group), false);
+    h.nodesCtrl.dispose();
     h.session.dispose();
   }
 
@@ -606,7 +632,7 @@ async function main() {
   // Match the two entry points against the same reply and event orders.
   for (const source of ['profile', 'policy']) {
     for (const scenario of ['operationFallback', 'reply', 'event', 'picker', 'epoch', 'revision', 'operation', 'wrongOp',
-      'wrongRef', 'epochFallback', 'pickerFallback', 'lateError']) {
+      'wrongRef', 'wrongState', 'wrongError', 'wrongPhase', 'epochFallback', 'pickerFallback', 'lateError']) {
       const events = [];
       const h = setupHarness({ authoritativeStart: true, onProcessEvent: (_, kind) => events.push(kind) });
       h.session.setSelectedProfile('prof-a', makeRouting());
@@ -632,6 +658,9 @@ async function main() {
         }
         if (scenario.endsWith('Fallback')) throw new Error('reload_unsupported');
         if (scenario === 'lateError') throw new Error('core_error');
+        if (scenario === 'wrongState') reply.session.state = 'Starting';
+        if (scenario === 'wrongError') reply.session.error = 'core_error';
+        if (scenario === 'wrongPhase') reply.phase = 'ending';
         if (scenario === 'wrongOp') reply.session.operationId = 'wrong';
         if (scenario === 'wrongRef') reply.profileRef = 'prof-a:r7';
         return reply;

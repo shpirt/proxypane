@@ -15,6 +15,13 @@ import affected as a
 
 
 class AffectedTests(unittest.TestCase):
+    def test_policy_execution_includes_selection_reload_and_mode(self):
+        for name in ('PolicyExecution.ts', 'PolicyDecision.ts'):
+            plan = a.select(['modules/contract/' + name])
+            self.assertTrue({a.SESSION, a.PROFILE, a.DEVICE} <= set(plan['host']))
+            self.assertEqual(plan['ui'], {'latency': ['H01', 'H02', 'N01', 'N02', 'N03', 'P01']})
+            self.assertTrue(plan['manual'])
+
     def test_union_and_unknown(self):
         self.assertEqual(a.select(['README.md'])['host'], [a.REPO])
         plan = a.select(['modules/contract/UiNodesController.ts', 'apps/harmony/vpn/Index.ts'])

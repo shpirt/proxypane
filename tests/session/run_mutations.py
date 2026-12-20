@@ -28,19 +28,31 @@ BUILD = 'apps/harmony/build.py'
 # (name, file, original text, mutated text, target test or 'build')
 SESSION = 'modules/contract/UiSessionController.ts'
 SELECTION = 'selection_model.test.cjs'
-SELECT_RPC = 'await this.ports.client.selectNode(globalTag, resolvedPolicy.globalOutbound);'
+EXECUTION = 'modules/contract/PolicyExecution.ts'
+LIFECYCLE = 'ui_session_lifecycle.test.cjs'
 MUTATIONS = [
-    ('reload trusts replaced session', SESSION,
-     '} else if (!original()) {', '} else if (false) {', 'ui_controllers.test.cjs'),
+    ('cancelled start publishes profile', SESSION,
+     'if (this.disposed || this.lifecycle.cancelled(attempt)) {\n      return false;\n    }\n    this.trackSnapshot(snapshot);',
+     'if (this.disposed) {\n      return false;\n    }\n    this.trackSnapshot(snapshot);', LIFECYCLE),
+    ('reconnect ignores second stop', SESSION,
+     'this.stopBusy || generation !== this.lifecycle.generation ||', 'this.stopBusy ||', LIFECYCLE),
+    ('late cleanup overlaps user stop', 'modules/contract/SessionLifecycle.ts',
+     'if (this.pendingStop) await this.pendingStop;', '', LIFECYCLE),
+    ('duplicate stop RPC', 'modules/contract/SessionLifecycle.ts',
+     'if (this.pendingStop !== undefined) {\n      return this.pendingStop;\n    }', '', LIFECYCLE),
+    ('reload trusts replaced session', EXECUTION,
+     '} else if (!original) {', '} else if (false) {', 'ui_controllers.test.cjs'),
     ('late rejection triggers reconnect', SESSION,
-     'if (!original() || this.selectedProfileId !== targetId', 'if (this.selectedProfileId !== targetId', 'ui_controllers.test.cjs'),
-    ('selection ignores epoch', SESSION, 'this.getEpoch() === epoch &&', '', SELECTION),
-    ('selection ignores revision', SESSION, 'this.runningProfileRef === runningRef &&', '', SELECTION),
-    ('selection ignores operation', SESSION, ' && this.getOperationId() === captured.operationId', '', SELECTION),
+     'if (!this.sameSession(owner) || this.selectedProfileId', 'if (this.selectedProfileId', 'ui_controllers.test.cjs'),
+    ('selection ignores epoch', SESSION, 'this.getEpoch() === owner.epoch &&', '', SELECTION),
+    ('selection ignores revision', SESSION, 'this.runningProfileRef === owner.runningRef &&', '', SELECTION),
+    ('selection ignores operation', SESSION, ' && this.getOperationId() === owner.operationId', '', SELECTION),
     ('selection accepts stale reply', SESSION,
-     SELECT_RPC + '\n            if (!sameSession())', SELECT_RPC + '\n            if (false)', SELECTION),
+     'if (!hot || !sameSession()) return;', 'if (!hot) return;', SELECTION),
     ('picker invalidates running selection', SESSION,
-     'this.runningProfileRef === runningRef &&', 'sameTarget() && this.runningProfileRef === runningRef &&', SELECTION),
+     '(): boolean => this.sameSession(captured);', '(): boolean => sameTarget() && this.sameSession(captured);', SELECTION),
+    ('mode sent after stop', EXECUTION,
+     'if (!current()) return undefined;', '', 'ui_controllers.test.cjs'),
     ('stale read during replay', 'modules/contract/UiNodesController.ts',
      'if (!this.nodesProbeBusy) this.nodesOpGen++;\n    if (sharedGroup', 'if (sharedGroup', 'ui_controllers.test.cjs'),
     ('replay uses previous revision', 'modules/contract/UiSessionController.ts',
