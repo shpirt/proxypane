@@ -11,7 +11,7 @@
 ## 已核对的实现
 
 - [当前导入](../../apps/harmony/entry/src/main/ets/control/HarmonyProfileAccess.ets)先派生配置，再调用 [PpBoxCheckConfig](../../spikes/sing-box/box_session.go.fixture) 解码、构造和关闭实例。[存储](../../modules/profile-store/ProfileStore.ts)回读候选并校验后才替换索引。[单核重载](../../native/bridge/session/session_owner.cpp)在关闭旧实例前检查。将校验推迟到启用会改变导入和订阅的承诺。
-- mihomo v1.19.35 的 [测试入口](https://github.com/MetaCubeX/mihomo/blob/af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0/main.go#L175-L190)使用解析路径。[ParseRawConfig](https://github.com/MetaCubeX/mihomo/blob/af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0/config/config.go#L627-L642)为地理数据加载和下载暂时应用候选设置。[temporaryUpdateGeneral](https://github.com/MetaCubeX/mihomo/blob/af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0/hub/executor/executor.go#L386-L430)会更新模式、解析器、拨号参数和资源地址。返回时回滚无法排除并发转发读到临时值。仅串行化校验请求仍不足。实际网络、文件和会话干扰测试为 NOT RUN。
+- mihomo v1.19.35 的 [测试入口](https://github.com/MetaCubeX/mihomo/blob/af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0/main.go#L175-L190)使用解析路径。[ParseRawConfig](https://github.com/MetaCubeX/mihomo/blob/af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0/config/config.go#L627-L642)为地理数据加载和下载暂时应用候选设置。[temporaryUpdateGeneral](https://github.com/MetaCubeX/mihomo/blob/af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0/hub/executor/executor.go#L386-L430)会更新模式、解析器、拨号参数和资源地址。返回时回滚无法排除并发转发读到临时值。仅串行化校验请求仍不足。[实验 E](../evidence/2026-12-18-mihomo-offline.md)已观察到主机回环请求和手机、平板上的文件变化。设备对外联网与运行中会话干扰测试仍为 NOT RUN。
 - [华为进程模型](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/process-model-overview)和实验 C 均不支持把标准子进程当作当前手机基线。同进程 Worker 无法隔离原生全局变量。平板单独成功的 sing-box 子进程实验不能替代手机验证。
 
 ## 选项与代价

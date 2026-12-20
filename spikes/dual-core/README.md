@@ -102,7 +102,7 @@ hdc -t "$target" shell hilog -x -T PPValidate
 
 ### E 补测 · 固定地理数据库
 
-沿用 E 工程。将 [meta-rules-dat 发布资产](https://github.com/MetaCubeX/meta-rules-dat/releases/tag/latest) 的 geoip.dat、geoip.metadb、geosite.dat 放入仓库根下的 build/cache/m4e-geo。latest 会滚动更新，须匹配 [geo.sha256](validation/geo.sha256)，不匹配时不得沿用本轮结果。将 E 构建命令中的两次 build.sh 替换为以下命令，其余打包、验证及安装步骤不变。
+沿用 E 工程。优先按[实验 E 记录的三个资产 ID](../../docs/evidence/2026-12-18-mihomo-offline.md#补测固定地理数据库)定位原始输入。若原始资产不可获取，另建样本并记录新摘要，重新执行验收。也可将 [meta-rules-dat 发布资产](https://github.com/MetaCubeX/meta-rules-dat/releases/tag/latest) 的 geoip.dat、geoip.metadb、geosite.dat 放入仓库根下的 build/cache/m4e-geo。latest 会滚动更新，须匹配 [geo.sha256](validation/geo.sha256)，不匹配时不得沿用本轮结果。将 E 构建命令中的两次 build.sh 替换为以下命令，其余打包、验证及安装步骤不变。
 
 ```sh
 sh "$p/build.sh" host geo
