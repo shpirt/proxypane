@@ -17,7 +17,6 @@
 | 任务 | 下一项有价值的检查 |
 | --- | --- |
 | [M2-002 会话](tasks/M2-002-session-coordinator.md#限制与下一步) | 准备定向故障构建，验证保护调用阻塞时断开连接。 |
-| [M4-008 UI 会话状态](tasks/M4-008-ui-session-state.md) | P5 独立复核整个分支，执行 UI 自动化和平板真机回归。 |
 
 ### 等待条件
 
@@ -35,7 +34,7 @@
 - M1 [附条件 Go](reviews/2026-10-11-m1-go-review.md) 覆盖 [M1-001 平台](tasks/M1-001-vpn-spike.md)、[M1-002 数据路径](tasks/M1-002-native-core-spike.md) 和 [M1-004 控制通道](tasks/M1-004-ipc-spike.md)。[M1-003 分发](tasks/M1-003-distribution-feasibility.md#验收与证据)已有公开版本依据，逐版资格仍由 M5 核验。
 - 配置与界面基线包括 [M2-003 存储](tasks/M2-003-config-storage.md)、[M3-002 手机界面](tasks/M3-002-mobile-ui.md)、[M3-003 路由与 DNS](tasks/M3-003-routing-dns.md) 和 [M3-007 存储迁移](tasks/M3-007-profile-storage.md)。当前存储策略以[架构](architecture.md)和后续迁移记录为准。
 - [M3-004 界面](tasks/M3-004-ui-redesign.md)、[M3-005 自适应](tasks/M3-005-adaptive-ui.md)、[M3-008 日志](tasks/M3-008-log-improvements.md)、[M3-009 国际化](tasks/M3-009-internationalization.md)、[M3-010 配置派生](tasks/M3-010-singbox-profile-hardening.md)、[M3-011 UI 自动化](tasks/M3-011-ui-automation.md)已按交付范围收尾，见[复核与隔离实测](evidence/2026-12-20-q1-close.md)。
-- 单核解耦依次完成 [M4-004 会话决策](tasks/M4-004-ui-session-decoupling.md)、[M4-005 执行职责](tasks/M4-005-ui-session-ownership.md)、[M4-006 配置校验](tasks/M4-006-profile-validation.md) 和上文的 M4-007。
+- 单核解耦依次完成 [M4-004 会话决策](tasks/M4-004-ui-session-decoupling.md)、[M4-005 执行职责](tasks/M4-005-ui-session-ownership.md)、[M4-006 配置校验](tasks/M4-006-profile-validation.md) 和上文的 M4-007。[M4-008 UI 会话状态](tasks/M4-008-ui-session-state.md#p5-整体复核与验收)已完成独立复核及回归。
 
 ## 受影响的里程碑
 
