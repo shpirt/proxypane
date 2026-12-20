@@ -115,7 +115,7 @@ python3 apps/harmony/build.py debug --core sing-box
 - 检出后运行 `python3 scripts/git_guard.py install`，以 `core.hooksPath` 启用 [`.githooks/`](../.githooks/pre-commit) 的提交前与推送前检查。人与各代理共用这些检查，不得以 `--no-verify` 绕过。
 - 任务工作包的分支名为“小写任务 ID-主题”（如 `m2-002-session-coordinator`），任务文件须存在，且提交前不为 `done`。不建任务的小修用 `chore/`、`fix/`、`docs/` 加主题。分支从 `main` 或所依赖的未合并分支切出；工作包完成或范围改变时另开分支，分支名不随执行者变化。`main` 只经合并拉取请求变化。
 - 已推送的提交不改写（不强推，不变基已推送提交）。合并只用合并提交，不压缩、不变基，因为证据、复核与任务基线按提交 SHA 引用。远端分支在其提交进入 `main` 后才删除。
-- 改名、删除、合并或变更设置等远端操作，先按官方文档确认副作用再执行，并在请求批准时说明。例如在 GitHub 重命名拉取请求的源分支会关闭该请求，且无法重新打开（2026-10-11 的 PR #1）。
+- 分支改名尽量在创建 PR 前完成。2026-10-11，重命名源分支导致 [PR #1](https://github.com/shpirt/proxypane/pull/1) 被关闭，之后无法重新打开。已有 PR 时，建议保留源分支名，直接修改 PR 标题。
 - 检查范围（[`git_guard.py`](../scripts/git_guard.py)）：提交前检查分支规则与暂存区空白错误；推送前拒绝推送 `main`、改写已推送提交、删除未合并分支及不合规的新分支名。GitHub 的 `main` 分支保护要求 `branch-name`、`project-checks` 和 `host-checks` 通过（2026-12-12 核验）。以其他分支为目标的拉取请求也须检查 CI，结果为 `FAIL` 时先修正再合并。
 
 ## 会话恢复与交接
