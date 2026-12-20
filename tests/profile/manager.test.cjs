@@ -686,7 +686,46 @@ async function main() {
     }
   }
 
+  // Race at the manager boundary. The UI normally serializes local imports.
+  for (const unchanged of [true, false]) {
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    let pause = false;
+    const { manager, reader, store } = setup(undefined, undefined, async body => {
+      if (pause && unchanged && body === 'first') {
+        entered.resolve();
+        await resume.promise;
+      }
+      return { ok: true, code: '', notes: [], nodeCount: body === 'second' ? 2 : 1 };
+    });
+    const { meta } = await manager.importFile('file', 'first', true);
+    pause = true;
+    if (!unchanged) {
+      // Changed bodies are validated under the write lock. Pause before acquiring it.
+      const read = store.readBody.bind(store);
+      store.readBody = async ref => {
+        store.readBody = read;
+        const body = await read(ref);
+        entered.resolve();
+        await resume.promise;
+        return body;
+      };
+    }
+    const pending = manager.replaceLocalProfile(meta.id, unchanged ? 'first' : 'late');
+    await entered.promise;
+    await manager.replaceLocalProfile(meta.id, 'second');
+    resume.resolve();
+    const error = await pending.then(() => undefined, e => e);
+    const [current] = await manager.list();
+    assert.equal(current.nodeCount, 2);
+    assert.equal(current.current.rev, 2);
+    assert.equal(await reader.readBody(meta.id + ':r2'), 'second');
+    assert.ok(error instanceof ProfileActionError);
+    assert.equal(error.detailCode, 'stale_refresh');
+  }
+
   console.log('PASS: profile manager, subscription downloader and revision fault tests');
 }
 
-main().catch(require('../mutation_failure.cjs'));
+process.exitCode = 1;
+main().then(() => { process.exitCode = 0; }).catch(require('../mutation_failure.cjs'));

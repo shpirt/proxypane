@@ -754,7 +754,7 @@ export class ProfileManager {
         skippedNotesCount: checked.notes.length
       };
       try {
-        const meta = await this.store.touchMetadata(id, summary);
+        const meta = await this.store.touchMetadata(id, summary, existing);
         return { meta: meta, notes: checked.notes, changed: false };
       } catch (error) {
         throw mapStoreError(error as Object);
@@ -780,7 +780,7 @@ export class ProfileManager {
         result.ok = checked.ok;
         result.code = checked.ok ? '' : checkCode;
         return result;
-      }, summary, undefined, this.isVpnActive);
+      }, summary, existing, this.isVpnActive);
       return { meta: meta, notes: notes, changed: true };
     } catch (error) {
       if (checkFailed) {
