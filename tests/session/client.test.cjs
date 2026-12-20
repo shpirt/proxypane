@@ -818,6 +818,45 @@ async function main() {
     await client.close();
   }
 
+  // The observer sees frames before the coordinator resumes from await reload().
+  // Do not publish a late reply over a different operation or revision.
+  for (const scenario of ['reply', 'event', 'replaced', 'revision', 'stopping', 'lateFailure', 'wrongRef', 'wrongOp']) {
+    const op = '22222222-2222-4222-8222-222222222222';
+    const other = '33333333-3333-4333-8333-333333333333';
+    const target = REF.replace(':r1', ':r2');
+    const original = { ...snap(), profileRef: REF };
+    const applied = { ...snap(), profileRef: target, session: { ...snap().session, operationId: op } };
+    const observed = [];
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend(tr, data) {
+        const req = JSON.parse(data.trim());
+        const base = { v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1 };
+        if (req.m === 'hello') return tr.emitText(encodeFrame({ ...base, rev: REV, snapshot: original }));
+        const event = snapshot => tr.emitText(encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 1, snapshot }));
+        if (scenario === 'event') event(applied);
+        if (scenario === 'replaced' || scenario === 'lateFailure') event({ ...original, session: { ...original.session, operationId: other } });
+        if (scenario === 'revision') event({ ...original, profileRef: REF.replace(':r1', ':r3') });
+        if (scenario === 'stopping') event(snap('session', 'Stopping'));
+        if (scenario === 'lateFailure') return tr.emitText(encodeFrame({ ...base, ok: false, error: 'reload_unsupported', snapshot: original }));
+        if (scenario === 'wrongRef') applied.profileRef = REF;
+        if (scenario === 'wrongOp') applied.session.operationId = other;
+        tr.emitText(encodeFrame({ ...base, snapshot: applied }));
+      }
+    }), { onSnapshot: snapshot => observed.push(snapshot) });
+    await client.attach('/tmp/sock', REV);
+    const result = client.reload(op, target);
+    if (scenario === 'lateFailure') await assert.rejects(result, /reload_unsupported/);
+    else await result;
+    const last = observed.at(-1);
+    const expectedOp = ['reply', 'event'].includes(scenario) ? op :
+      ['replaced', 'lateFailure'].includes(scenario) ? other : OP;
+    assert.equal(last.session.operationId, expectedOp, scenario); // rejects: late reload overwrites newer event
+    assert.equal(client.snapshot, last);
+    if (scenario === 'revision') assert.equal(last.profileRef, REF.replace(':r1', ':r3'));
+    if (scenario === 'stopping') assert.equal(last.session.state, 'Stopping');
+    await client.close();
+  }
+
   // 17. verifyConnection() detects silent peer death on foreground resume and fires onServiceEnded(true).
   {
     const statuses = [];

@@ -556,6 +556,103 @@ async function main() {
     h.session.dispose();
   }
 
+  // Each fallback revalidates. Errors from different RPC stages are not interchangeable.
+  for (const [hotError, reloadError, expected] of [
+    ['mode_not_found', '', ['validateProfilePolicy', 'setMode', 'validateProfilePolicy', 'reload']],
+    ['group_not_found', 'mode_unavailable', ['validateProfilePolicy', 'setMode', 'validateProfilePolicy', 'reload']],
+    ['reload_unsupported', '', ['validateProfilePolicy', 'setMode']],
+    ['mode_unavailable', 'tunnel_plan_changed',
+      ['validateProfilePolicy', 'setMode', 'validateProfilePolicy', 'reload', 'validateProfilePolicy', 'stop', 'start']]
+  ]) {
+    const h = setupHarness({ authoritativeStart: true });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    h.calls.length = 0;
+    h.client.setModeError = new Error(hotError);
+    if (reloadError) h.client.reloadError = new Error(reloadError);
+    await h.session.changeRoutingMode('direct');
+    const actions = h.calls.map(c => c[0]).filter(c => ['validateProfilePolicy', 'setMode', 'reload', 'stop', 'start'].includes(c));
+    assert.deepEqual(actions, expected, hotError);
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+
+  // A failed mode RPC cannot roll back a member the service has already accepted.
+  {
+    const h = setupHarness({ authoritativeStart: true });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await flush();
+    const list = h.client.listGroups;
+    h.client.listGroups = async (...args) => structuredClone(await list(...args));
+    await h.nodesCtrl.loadGroups();
+    h.client.setModeError = new Error('core_error');
+    await h.session.selectGlobalOutbound('jp-01');
+    await flush();
+    assert.equal(h.session.snapshot().routingMode, 'rule');
+    assert.equal(h.persistedPolicies.length, 0);
+    assert.deepEqual(h.persistedNodes, []);
+    assert.ok(h.session.snapshot().userErrorText);
+    assert.equal(h.nodesCtrl.snapshot().nodeGroups[0].selected, 'jp-01');
+    assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+    h.client.setModeError = null;
+    await h.session.selectGlobalOutbound('jp-01');
+    assert.equal(h.session.snapshot().routingMode, 'global');
+    assert.equal(h.calls.filter(c => c[0] === 'selectNode').length, 1);
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+
+  // Match the two entry points against the same reply and event orders.
+  for (const source of ['profile', 'policy']) {
+    for (const scenario of ['operationFallback', 'reply', 'event', 'picker', 'epoch', 'revision', 'operation', 'wrongOp',
+      'wrongRef', 'epochFallback', 'pickerFallback', 'lateError']) {
+      const events = [];
+      const h = setupHarness({ authoritativeStart: true, onProcessEvent: (_, kind) => events.push(kind) });
+      h.session.setSelectedProfile('prof-a', makeRouting());
+      assert.equal(await h.session.connectVpn(), true);
+      h.setSelectedRef('prof-a:r2');
+      h.session.setSelectedProfile('prof-a', makeRouting('Updated'));
+      events.length = 0;
+      const original = h.session.getOperationId();
+      h.client.reload = async (op, ref) => {
+        assert.equal(ref, 'prof-a:r2');
+        const reply = { ...makeSnapshot('session', 'Connected', op), profileRef: ref };
+        if (scenario.startsWith('picker')) {
+          h.setSelectedRef('prof-b:r1');
+          h.session.setSelectedProfile('prof-b', makeRouting('Other'));
+        }
+        if (scenario === 'event' || scenario === 'picker') h.session.observeSnapshot(reply);
+        if (scenario.startsWith('epoch')) h.client.epoch = 'replacement';
+        if (scenario.startsWith('operation') || scenario === 'lateError') {
+          h.session.observeSnapshot({ ...reply, session: { ...reply.session, operationId: 'replacement' }, profileRef: 'prof-a:r1' });
+        }
+        if (scenario === 'revision') {
+          h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', original), profileRef: 'prof-a:r3' });
+        }
+        if (scenario.endsWith('Fallback')) throw new Error('reload_unsupported');
+        if (scenario === 'lateError') throw new Error('core_error');
+        if (scenario === 'wrongOp') reply.session.operationId = 'wrong';
+        if (scenario === 'wrongRef') reply.profileRef = 'prof-a:r7';
+        return reply;
+      };
+      const ok = ['reply', 'event', 'picker'].includes(scenario);
+      const result = source === 'profile' ? await h.session.reloadSelectedProfile() :
+        await h.session.changeDnsStrategy('prefer_ipv4');
+      const label = source + '/' + scenario;
+      assert.equal(h.calls.some(c => c[0] === 'stop'), false, label);
+      assert.equal(h.persistedPolicies.length, Number(ok), label); // rejects: reload trusts replaced session
+      if (source === 'profile') assert.equal(result, ok, label);
+      assert.equal(h.session.getRunningProfileRef(), ok ? 'prof-a:r2' : scenario === 'revision' ? 'prof-a:r3' : 'prof-a:r1', label);
+      const expectedEvents = ok ? ['reload', 'reloaded'] :
+        scenario.startsWith('wrong') ? ['reload', 'reload_failed'] : ['reload'];
+      assert.deepEqual(events, expectedEvents, label); // rejects: late rejection triggers reconnect
+      if (!scenario.startsWith('wrong')) assert.equal(h.session.snapshot().userErrorText, '', label);
+      h.nodesCtrl.dispose();
+      h.session.dispose();
+    }
+  }
+
   // A late reply cannot turn a stopped attempt back into a connected one.
   for (const [source, lateError] of [['policy', ''], ['profile', ''], ['policy', 'tunnel_plan_changed'],
     ['profile', 'reload_unsupported'], ['policy', 'core_error'], ['profile', 'core_error']]) {

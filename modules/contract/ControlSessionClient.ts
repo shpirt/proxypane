@@ -212,6 +212,24 @@ export class ControlSessionClient {
     }
   }
 
+  // Replies reach the observer before the caller resumes from await reload().
+  // A newer operation or revision must not be replaced by a late acknowledgement.
+  private adoptReloadSnapshot(
+    origin: ServiceSnapshot | undefined, request: StartArgs, ack: ServiceSnapshot, ok: boolean
+  ): void {
+    if (ok && (ack.session.operationId !== request.op ||
+      (ack.profileRef && ack.profileRef !== request.profileRef))) return;
+    const current = this.lastSnapshot;
+    if (origin && current && current !== origin) {
+      const advanced = current.session.operationId !== origin.session.operationId ||
+        (current.profileRef !== undefined && origin.profileRef !== undefined && current.profileRef !== origin.profileRef) ||
+        current.phase === 'ending' || current.session.state !== 'Connected';
+      if (advanced && (ack.session.operationId !== current.session.operationId ||
+        (current.profileRef && current.profileRef !== ack.profileRef))) return;
+    }
+    this.adoptSnapshot(ack);
+  }
+
   private adoptSnapshot(snapshot: ServiceSnapshot | undefined, epochForSnapshot: string = this.epoch): void {
     if (snapshot === undefined) {
       return;
@@ -751,6 +769,7 @@ export class ControlSessionClient {
     req.probe = fields.probe;
     req.mode = fields.mode;
     req.reload = fields.reload;
+    const reloadOrigin = method === 'reload' ? this.lastSnapshot : undefined;
     const probe = fields.probe;
     const timeoutMs = (method === 'stop' || method === 'reload') ? this.stopTimeoutMs :
       method === 'probe' && probe !== undefined ?
@@ -779,8 +798,10 @@ export class ControlSessionClient {
             (current.phase === 'ending' || current.session.state === 'Failed' || current.session.state === 'Stopping' ||
               (current.session.state === 'Connected' && ack.session.state === 'Starting'));
           if (!staleAdmission) { this.adoptSnapshot(ack); }
+        } else if (method === 'reload' && fields.reload && response.snapshot) {
+          this.adoptReloadSnapshot(reloadOrigin, fields.reload, response.snapshot, response.ok);
         } else if (method === 'subscribe' || method === 'unsubscribe' || method === 'select' || method === 'stop' ||
-          method === 'reload' || method === 'snapshot') {
+          method === 'snapshot') {
           this.adoptSnapshot(response.snapshot);
         }
       };

@@ -30,6 +30,10 @@ SESSION = 'modules/contract/UiSessionController.ts'
 SELECTION = 'selection_model.test.cjs'
 SELECT_RPC = 'await this.ports.client.selectNode(globalTag, resolvedPolicy.globalOutbound);'
 MUTATIONS = [
+    ('reload trusts replaced session', SESSION,
+     '} else if (!original()) {', '} else if (false) {', 'ui_controllers.test.cjs'),
+    ('late rejection triggers reconnect', SESSION,
+     'if (!original() || this.selectedProfileId !== targetId', 'if (this.selectedProfileId !== targetId', 'ui_controllers.test.cjs'),
     ('selection ignores epoch', SESSION, 'this.getEpoch() === epoch &&', '', SELECTION),
     ('selection ignores revision', SESSION, 'this.runningProfileRef === runningRef &&', '', SELECTION),
     ('selection ignores operation', SESSION, ' && this.getOperationId() === captured.operationId', '', SELECTION),
@@ -87,6 +91,8 @@ MUTATIONS = [
      "    await this.platformExit.end();\n    const deadline = Date.now() + this.options.flushMs;\n    await this.waitUntil(() => this.inFlight === 0, deadline);\n    this.flushStateEvent();\n    Array.from(this.clients).forEach((client: number) => this.endpoint.close(client, 'service_ending'));\n    await this.waitUntil(() => this.clients.size === 0, deadline);\n    this.clearTrafficTimer();\n    try {\n      await this.endpoint.stop();\n    } catch (error) {\n      this.log('control endpoint stop failed');\n    }\n    this.ports.record?.('exit_requested');",
      'host.test.cjs'),
     ('backup Extension accepted', BUILD, '    if "backup" in types:', '    if False:', 'build'),
+    ('late reload overwrites newer event', CLIENT,
+     'current.session.operationId !== origin.session.operationId ||', '', 'client.test.cjs'),
     ('client accepts unsolicited reply', CLIENT,
      'if (pending !== undefined) {',
      'if (pending === undefined) { this.adoptSnapshot(message.response.snapshot); } else {', 'client.test.cjs'),
