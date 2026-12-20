@@ -793,13 +793,15 @@ async function main() {
   }
 
   // A late reply cannot turn a stopped attempt back into a connected one.
-  for (const source of ['policy', 'profile']) {
+  for (const [source, lateError] of [['policy', ''], ['profile', ''], ['policy', 'tunnel_plan_changed'],
+    ['profile', 'reload_unsupported'], ['policy', 'core_error'], ['profile', 'core_error']]) {
     const events = [];
     const h = setupHarness({ onProcessEvent: (a, kind) => events.push([a, kind]) });
     h.session.setSelectedProfile('prof-a', makeRouting());
     await h.session.connectVpn();
     h.client.reload = async op => {
       assert.equal(await h.session.disconnectVpn(), true);
+      if (lateError) throw new Error(lateError);
       return makeSnapshot('session', 'Connected', op);
     };
     if (source === 'profile') {
@@ -807,6 +809,7 @@ async function main() {
     } else {
       await h.session.applyPolicyChange({ routingMode: 'rule', dnsStrategy: 'prefer_ipv4', globalOutbound: '' });
     }
+    assert.equal(h.calls.filter(c => c[0] === 'start').length, 1);
     assert.deepEqual(events.slice(-3), [[1, 'reload'], [1, 'stop'], [1, 'stopped']]);
     assert.equal(h.session.snapshot().runningProfileId, '');
     assert.equal(h.session.snapshot().dnsStrategy, 'profile');
@@ -1575,6 +1578,69 @@ async function main() {
     nodes.clearRuntime();
     assert.equal(nodes.snapshot().nodeLatencyMap.__proto__, undefined);
     assert.equal(nodes.snapshot().memberTypeMap.toString, undefined);
+    h.session.dispose();
+  }
+
+  // A profile default is only a preview. First read the live selector, then let an explicit tap win.
+  {
+    const h = setupHarness();
+    const { analyzeSingBoxRouting, analyzeSingBoxGroups } = require('@proxypane/vpn');
+    const body = JSON.stringify({
+      dns: { servers: [{ type: 'udp', server: '192.0.2.53' }] },
+      outbounds: [
+        { type: 'selector', tag: 'Proxy', outbounds: ['hk-01', 'jp-01'], default: 'hk-01' },
+        { type: 'socks', tag: 'hk-01', server: '192.0.2.1', server_port: 443 },
+        { type: 'socks', tag: 'jp-01', server: '192.0.2.2', server_port: 443 }
+      ],
+      route: { final: 'Proxy', rules: [{ clash_mode: 'Global', action: 'route', outbound: 'Proxy' }] }
+    });
+    const [selector] = analyzeSingBoxGroups(body);
+    h.client.groupsPages[0].groups = [{ ...selector, selected: 'jp-01' }];
+    h.session.setSelectedProfile('prof-a', analyzeSingBoxRouting(body));
+    await h.session.applyPolicyChange({ ...h.session.currentPolicy(), routingMode: 'global' });
+    assert.equal(h.session.snapshot().globalOutbound, 'hk-01');
+    assert.equal(await h.session.connectVpn(), true);
+    await h.nodesCtrl.loadGroups();
+    assert.equal(h.calls.find(c => c[0] === 'start')[3].globalOutbound, '');
+    assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+    assert.equal(h.nodesCtrl.snapshot().nodeGroups[0].selected, 'jp-01');
+    assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode'), []);
+    assert.deepEqual(h.persistedNodes, []);
+    await h.session.selectGlobalOutbound('hk-01');
+    await flush();
+    assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode'), [['selectNode', 'Proxy', 'hk-01']]);
+    assert.equal(h.nodesCtrl.snapshot().nodeGroups[0].selected, 'hk-01');
+    assert.equal(h.session.snapshot().globalOutbound, 'hk-01');
+    assert.deepEqual(h.persistedNodes, [{ pId: 'prof-a', gId: 'Proxy', nId: 'hk-01' }]);
+    h.session.dispose();
+  }
+
+  // A reply for an old runtime must not persist a choice into a replacement with identical tags.
+  for (const replacement of ['epoch', 'revision']) {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting(), 'hk-01');
+    await h.session.applyPolicyChange({ ...h.session.currentPolicy(), routingMode: 'global' });
+    await h.session.connectVpn();
+    await h.nodesCtrl.loadGroups();
+    const policies = h.persistedPolicies.length;
+    const op = h.session.getOperationId();
+    const selections = [];
+    h.client.selectNode = async (group, node) => {
+      selections.push([group, node]);
+      if (replacement === 'epoch') h.client.epoch = 'epoch-2';
+      else {
+        h.setSelectedRef('prof-a:r2');
+        h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', op), profileRef: 'prof-a:r2' });
+      }
+      return makeSnapshot('session', 'Connected', op);
+    };
+    await h.session.selectGlobalOutbound('jp-01');
+    await flush();
+    assert.deepEqual(selections, [['Proxy', 'jp-01']], replacement);
+    assert.deepEqual(h.persistedNodes, [], replacement);
+    assert.equal(h.persistedPolicies.length, policies, replacement);
+    assert.equal(h.session.snapshot().globalOutbound, 'hk-01', replacement);
+    assert.equal(h.session.isGlobalSelectionBusy('Proxy'), false, replacement);
     h.session.dispose();
   }
 
