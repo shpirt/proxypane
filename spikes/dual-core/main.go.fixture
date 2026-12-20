@@ -1,0 +1,24 @@
+// Experiment A exercises the upstream parser without opening a listener or TUN.
+package main
+
+// #include <stdint.h>
+import "C"
+
+import (
+	"github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/hub/executor"
+)
+
+//export PpMihomoProbeABI
+func PpMihomoProbeABI() C.int32_t { return 1 }
+
+//export PpMihomoProbe
+func PpMihomoProbe() C.int32_t {
+	cfg, err := executor.ParseWithBytes([]byte("mixed-port: 4321\n"))
+	if err != nil || cfg.General.MixedPort != 4321 || constant.Version != "v1.19.35" {
+		return -1
+	}
+	return 4321
+}
+
+func main() {}

@@ -1,6 +1,6 @@
 # 项目状态
 
-更新日期：2026-12-19。当前阶段：**M3 sing-box 应用完善及华为应用市场香港区、GitHub 版本维护（迈向 M5）**。M1 结论为 **Go（附条件）**，已经独立复核定稿（[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)），进入 M2 的条件 C1–C12 列有责任与期限。
+更新日期：2026-12-20。当前阶段：**M4 双内核可行性调研与 M3 sing-box 维护（华为应用市场香港区、GitHub）**。M1 结论为 **Go（附条件）**，已经独立复核定稿（[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)），进入 M2 的条件 C1–C12 列有责任与期限。
 
 验收基线：[M1 Go 复核](reviews/2026-10-11-m1-go-review.md)依据提交 `4da913b` 的证据；各证据记录其实际源码与产物摘要，后续代码修改不继承其结论。
 
@@ -29,6 +29,7 @@
 | [M3-009](tasks/M3-009-internationalization.md) | in_progress | 三语界面与英文诊断包已实现，待系统语言切换补测与独立复核 |
 | [M3-010](tasks/M3-010-singbox-profile-hardening.md) | in_progress | 混合端口与跨配置出口已补回归，待独立复核。[同网段选路](tasks/M3-006-quality-audit.md#同网段选路专项)单独跟进 |
 | [M3-011](tasks/M3-011-ui-automation.md) | in_progress | T5 本地严格主机 CI、普通包与测试包构建、专用手机模拟器抽测 PASS，待整体复核 |
+| [M4-001](tasks/M4-001-dual-core-feasibility.md) | in_progress | [A 双库加载](evidence/2026-12-17-dual-core-load.md) 手机、平板 PASS。[B 隔离进程时序与真实会话任务移除](evidence/2026-12-17-dual-core-exit.md) PASS，结束 UIAbility 后附着原探针实例 FAIL。[C 标准子进程](evidence/2026-12-17-dual-core-offline.md) 手机 FAIL，平板 sing-box 校验 PASS。手机同包两个 VPN Extension 共用进程，暂停校验迁移。[D 应用重启换核](evidence/2026-12-18-dual-core-restart.md) 双端探针 PASS。[E 原版解析无副作用](evidence/2026-12-18-mihomo-offline.md) FAIL，[固定地理库补测](evidence/2026-12-18-mihomo-offline.md#补测固定地理数据库)双端解析 PASS，热进程识别损坏 DAT FAIL。[F 最小控制](evidence/2026-12-20-mihomo-control.md)主机、平板 PASS，配置替换后须重新获取分组。[单核基线](evidence/2026-12-20-sing-box-baseline.md)主机、平板模拟器和真机停启 PASS。在线交叉导入及双核转发 NOT RUN |
 
 [M3-007 配置管理收尾](tasks/M3-007-profile-storage.md) 已完成。
 
@@ -37,6 +38,6 @@
 - **正式工程与编译隔离**（[路线图](roadmap.md#首批任务)）：已开始（M2-001）；当前构建标签以 [config/cores.json](../config/cores.json) 为准，QUIC 构建验证见[证据](evidence/2026-12-07-sing-box-with-quic.md)；性能预算在采样基线后固定。
 - **会话协调器与平台契约**：可实现已证实的启停、进程死亡、快照+事件与逐 socket 保护，控制通道按 [ADR 0007](decisions/0007-control-channel-v2.md) 的 v2 实现；隧道计划始终声明 IPv6 并以 `fe80::` 为 IPv6 路由网关（ADR 0008）。
 - **配置持久化与敏感数据边界**：见 M2-003；已接入正式应用。
-- **公开发布（M5）与可选 Clash 扩展（M4）**：按 [ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)，首版优先完整接入 `sing-box` 并完成全部应用功能与真机验收后直接推进 `M5`（候选就绪前须核验至少一种公开分发路径并备齐 GPL 对应源码材料）；Clash 家族（`M4`）调整为可选后置扩展，不阻塞 `M5`。
+- **双内核与发布**：当前产物仍只有 sing-box。双核目标、交付依赖及验收见[路线图](roadmap.md#双内核交付顺序)。
 
 服务端计数和分应用转发按 [M3-006](tasks/M3-006-quality-audit.md#阻塞与下一步) 单独补测。另需补测 [M3-005](tasks/M3-005-adaptive-ui.md) 双端剩余交互与失败路径。继续跟进 GitHub 公开版本反馈并发布修复，按需推进 `M3-004` 剩余 `NOT RUN` 补测及 `M5` 发布门禁演练。公开附件的版本与校验值以 [Releases](https://github.com/shpirt/proxypane/releases) 为准。

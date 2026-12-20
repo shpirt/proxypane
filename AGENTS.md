@@ -9,12 +9,12 @@
 - 结果只用 `PASS`、`FAIL`、`NOT RUN`；跳过不计为通过，不把失败显示为成功，不静默吞掉不支持的配置。
 - 每个事实只在一处维护，其它位置链接过去。
 - 不提交订阅地址、节点凭据、签名私钥、证书密码、设备身份或未脱敏网络日志；示例只用占位值。
-- Git 按[分支与提交](docs/workflow.md#分支与提交)执行：检出后先 `python3 scripts/git_guard.py install`；不改写已推送提交，不用 `--no-verify`；远端操作先查官方文档确认副作用。
+- Git 按[分支与提交](docs/workflow.md#分支与提交)执行：检出后先 `python3 scripts/git_guard.py install`；不改写已推送提交，不用 `--no-verify`。
 - 用户已明确的授权与产品约束持续有效；普通实现选择自主推进，阻塞时先做不依赖阻塞项的工作，并准确报告缺少的条件。
 
 ## 产品与模块要点
 
-- 基线为 HarmonyOS 7.0 / API 26（[ADR 0006](docs/decisions/0006-baseline-and-m1-scope.md)），手机优先、面向公众；先完整交付 sing-box 与全部应用功能，Clash 家族作为后续可选扩展（[ADR 0010](docs/decisions/0010-sing-box-first-and-optional-clash.md)、[ADR 0003](docs/decisions/0003-clash-family-compatibility.md)）。
-- 编译时选择单一内核；UI 与领域只依赖统一接口，内核差异由适配层处理。修改接口须检查所有实现与消费者。
+- 基线为 HarmonyOS 7.0 / API 26（[ADR 0006](docs/decisions/0006-baseline-and-m1-scope.md)），手机优先、面向公众。当前构建能力与双内核目标见[状态页](docs/status.md)和 [ADR 0015](docs/decisions/0015-dual-core-process-isolation.md)。
+- 按应用选择内核，每个进程最多加载一种实现，换核需重启应用。UI 与领域只依赖统一接口，内核差异由适配层处理。修改接口须检查所有实现与消费者。
 - 生命周期、取消、并发与资源清理的变更须明确 fd、回调、线程、VPN 会话和订阅的所有者，并验证失败路径与释放。外部配置、网络响应、持久化数据和跨语言调用在入口校验。
 - 真机行为须有真机证据，不以 mock 或静态检查替代；`check.py` 与 `doctor.py` 通过不代表应用可构建或网络可用。

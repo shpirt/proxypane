@@ -1,0 +1,142 @@
+package main
+
+import (
+	"bytes"
+	_ "embed"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/metacubex/mihomo/component/geodata"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/hub/executor"
+)
+
+//go:embed geo/geoip.dat
+var ip []byte
+
+//go:embed geo/geoip.metadb
+var db []byte
+
+//go:embed geo/geosite.dat
+var site []byte
+
+// Compare the private copies with the exact pinned bytes, independent of mihomo caches.
+func same(path string, want []byte) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	buf := make([]byte, 65536)
+	for len(want) > 0 {
+		n := min(len(buf), len(want))
+		if _, err := io.ReadFull(f, buf[:n]); err != nil || !bytes.Equal(buf[:n], want[:n]) {
+			return false
+		}
+		want = want[n:]
+	}
+	_, err = f.Read(buf)
+	return err == io.EOF
+}
+
+func exercise(root, origin string) string {
+	dir, err := os.MkdirTemp(root, "m4e-geo-")
+	if err != nil {
+		return "workdir-error"
+	}
+	defer os.RemoveAll(dir)
+	C.SetHomeDir(dir)
+	files := map[string][]byte{"GeoIP.dat": ip, "geoip.metadb": db, "GeoSite.dat": site}
+	path := func(name string) string { return filepath.Join(dir, name) }
+	intact := func() bool {
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != len(files) {
+			return false
+		}
+		for name, data := range files {
+			if !same(path(name), data) {
+				return false
+			}
+		}
+		return true
+	}
+	for name, data := range files {
+		if os.WriteFile(path(name), data, 0600) != nil {
+			return "fixture-error"
+		}
+	}
+	if !intact() {
+		return "copy-error"
+	}
+	const urls = "geox-url:\n  geoip: %s/ip\n  mmdb: %s/db\n  geosite: %s/site\n"
+	const match = "rules: ['MATCH,DIRECT']"
+	const geo = "rules: ['GEOSITE,cn,DIRECT','GEOIP,CN,DIRECT','MATCH,DIRECT']"
+	const dat = "geodata-mode: true\n" + geo
+	const mmdb = "geodata-mode: false\n" + geo
+	var out []string
+	sample := func(name, body string) {
+		url := origin + "/" + name
+		data := []byte(fmt.Sprintf(urls, url, url, url) + body)
+		var a, b runtime.MemStats
+		runtime.ReadMemStats(&a)
+		start := time.Now()
+		cfg, err := executor.ParseWithBytes(data)
+		ms := time.Since(start).Milliseconds()
+		runtime.ReadMemStats(&b)
+		state := "ok"
+		if err != nil {
+			state = "reject"
+			if strings.Contains(strings.ToLower(err.Error()), "download") {
+				state = "download"
+			}
+		} else if cfg == nil || cfg.General == nil || len(cfg.Rules) != strings.Count(body, ",DIRECT") || cfg.General.GeodataMode != (body == dat) {
+			state = "unexpected"
+		}
+		out = append(out, fmt.Sprintf("%s=%s/%d/%d/%d/%t", name, state, ms, (b.TotalAlloc-a.TotalAlloc)>>20, b.HeapAlloc>>20, intact()))
+	}
+	sample("base", match)
+	sample("mmdb", mmdb)
+	sample("dat", dat)
+	sample("bad", "rules: ['GEOSITE,pp-missing-test-group,DIRECT']")
+	sample("again", mmdb)
+	sample("repeat", dat)
+	// Replace by unlinking to avoid truncating any existing mmap.
+	for _, name := range []string{"GeoSite.dat", "GeoIP.dat", "geoip.metadb"} {
+		p := path(name)
+		if os.Remove(p) != nil || os.WriteFile(p, []byte("invalid"), 0600) != nil || intact() {
+			return "damage-error"
+		}
+		body := dat
+		if name == "geoip.metadb" {
+			body = mmdb
+		}
+		sample(name, body)
+		if !same(p, []byte("invalid")) {
+			out = append(out, "changed")
+		}
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return "remove-error"
+		}
+		if os.WriteFile(p, files[name], 0600) != nil {
+			return "restore-error"
+		}
+	}
+	if os.Remove(path("GeoSite.dat")) != nil || intact() {
+		return "missing-error"
+	}
+	sample("missing", mmdb)
+	if err := os.Remove(path("GeoSite.dat")); err != nil && !os.IsNotExist(err) {
+		return "remove-error"
+	}
+	if os.WriteFile(path("GeoSite.dat"), site, 0600) != nil {
+		return "restore-error"
+	}
+	sample("restore", mmdb)
+	sample("end", match)
+	return fmt.Sprintf("geo2 %s flags=%t,%t,mode=%t", strings.Join(out, " "), geodata.GeoSiteEnable(), geodata.GeoIpEnable(), geodata.GeodataMode())
+}

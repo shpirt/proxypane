@@ -1,0 +1,23 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"sync"
+)
+
+func main() {
+	var mu sync.Mutex
+	var requests []string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests = append(requests, r.URL.Path)
+		mu.Unlock()
+		w.WriteHeader(404)
+	}))
+	fmt.Println(exercise(os.TempDir(), s.URL))
+	s.Close()
+	fmt.Println("requests", requests)
+}

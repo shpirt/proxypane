@@ -1,0 +1,121 @@
+// Single-use process, no executor.ApplyConfig, traffic, listeners or persistence.
+package main
+
+import (
+	"os"
+	"strings"
+
+	G "github.com/metacubex/mihomo/adapter/outboundgroup"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/tunnel"
+)
+
+const fixture = `
+mode: rule
+proxies:
+  - {name: Alpha, type: socks5, server: 127.0.0.1, port: 10001}
+  - {name: Beta, type: socks5, server: 127.0.0.1, port: 10002}
+proxy-groups:
+  - {name: Pick, type: select, proxies: [Alpha, Beta]}
+  - {name: Route, type: select, proxies: [DIRECT, Pick]}
+rules: ['MATCH,Route']
+`
+
+func group(name string) G.ProxyGroup {
+	p := tunnel.Proxies()[name]
+	if p == nil {
+		return nil
+	}
+	g, _ := p.Adapter().(G.ProxyGroup)
+	return g
+}
+
+func pathIs(names ...string) bool {
+	for i, name := range names[:len(names)-1] {
+		g := group(name)
+		if g == nil || g.Now() != names[i+1] {
+			return false
+		}
+		child := g.Unwrap(nil, false)
+		if child == nil || child.Name() != names[i+1] {
+			return false
+		}
+	}
+	return true
+}
+
+func exercise(root, _ string) string {
+	dir, err := os.MkdirTemp(root, "m4f-")
+	if err != nil {
+		return "FAIL dir"
+	}
+	defer os.RemoveAll(dir)
+	C.SetHomeDir(dir)
+	cfg, err := executor.ParseWithBytes([]byte(fixture))
+	if err != nil {
+		return "FAIL parse"
+	}
+	old, providers := tunnel.UpdateProxies(cfg.Proxies, cfg.Providers)
+	defer tunnel.UpdateProxies(old, providers)
+	defer tunnel.SetMode(tunnel.Mode())
+	tunnel.SetMode(cfg.General.Mode)
+	if tunnel.Mode() != tunnel.Rule || !pathIs("Route", "DIRECT") || !pathIs("Pick", "Alpha") {
+		return "FAIL initial"
+	}
+	pick, ok := group("Pick").(G.SelectAble)
+	if !ok {
+		return "FAIL capability"
+	}
+	members := group("Pick").Proxies()
+	if len(members) != 2 || members[0].Name() != "Alpha" || members[1].Name() != "Beta" {
+		return "FAIL members"
+	}
+	if _, ok := tunnel.Proxies()["Alpha"].Adapter().(G.SelectAble); ok {
+		return "FAIL leaf"
+	}
+	route, ok := group("Route").(G.SelectAble)
+	if !ok || route.Set("Pick") != nil || !pathIs("Route", "Pick", "Alpha") {
+		return "FAIL nested"
+	}
+	if pick.Set("Beta") != nil || !pathIs("Route", "Pick", "Beta") {
+		return "FAIL switch"
+	}
+	if pick.Set("DIRECT") == nil || pick.Set("Missing") == nil || !pathIs("Route", "Pick", "Beta") {
+		return "FAIL rejection"
+	}
+	global, ok := group("GLOBAL").(G.SelectAble)
+	if !ok || global.Set("Route") != nil {
+		return "FAIL global"
+	}
+	for _, mode := range []tunnel.TunnelMode{tunnel.Global, tunnel.Direct, tunnel.Rule} {
+		tunnel.SetMode(mode)
+		if tunnel.Mode() != mode || !pathIs("GLOBAL", "Route", "Pick", "Beta") {
+			return "FAIL mode"
+		}
+	}
+	if _, err := executor.ParseWithBytes([]byte(strings.Replace(fixture, "MATCH,Route", "MATCH,Missing", 1))); err == nil || !pathIs("Route", "Pick", "Beta") {
+		return "FAIL candidate"
+	}
+	next, err := executor.ParseWithBytes([]byte(fixture))
+	if err != nil || !pathIs("Route", "Pick", "Beta") {
+		return "FAIL reparse"
+	}
+	tunnel.UpdateProxies(next.Proxies, next.Providers)
+	if !pathIs("Route", "DIRECT") || !pathIs("Pick", "Alpha") {
+		return "FAIL reset"
+	}
+	// A successful call on a stale handle must not count as a switch on the new graph.
+	if route.Set("DIRECT") != nil || route.Set("Pick") != nil || cfg.Proxies["Route"].Adapter().(G.ProxyGroup).Now() != "Pick" || !pathIs("Route", "DIRECT") {
+		return "FAIL stale"
+	}
+	fresh, ok := group("Route").(G.SelectAble)
+	if !ok || fresh.Set("Pick") != nil || !pathIs("Route", "Pick", "Alpha") {
+		return "FAIL fresh"
+	}
+	chooser, ok := group("Pick").(G.SelectAble)
+	if !ok || chooser.Set("Beta") != nil || !pathIs("Route", "Pick", "Beta") {
+		return "FAIL replay"
+	}
+	return "control PASS members=Alpha,Beta nested=Pick switch=Beta invalid=retained modes=global,direct,rule candidate=retained reset=DIRECT,Alpha stale=isolated replay=Beta"
+}

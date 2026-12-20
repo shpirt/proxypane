@@ -1,0 +1,20 @@
+package main
+
+// #include <stdint.h>
+import "C"
+import "unsafe"
+
+//export PpValidateFixtures
+func PpValidateFixtures(root *C.char, out *C.char, size C.int32_t) C.int32_t {
+	if size <= 0 || size > 1024 || root == nil || out == nil {
+		return -1
+	}
+	report := exercise(C.GoString(root), "http://127.0.0.1:0")
+	if len(report) >= int(size) {
+		return -1
+	}
+	copy(unsafe.Slice((*byte)(unsafe.Pointer(out)), int(size)), report+"\x00")
+	return 0
+}
+
+func main() {}

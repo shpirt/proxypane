@@ -1,0 +1,83 @@
+// A single run per process. Fixed inputs only, never accept user configuration.
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/metacubex/mihomo/component/geodata"
+	"github.com/metacubex/mihomo/config"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/tunnel"
+)
+
+func exercise(root, origin string) string {
+	dir, err := os.MkdirTemp(root, "m4e-")
+	if err != nil {
+		return "workdir-error"
+	}
+	defer os.RemoveAll(dir)
+	C.SetHomeDir(dir)
+	const valid = "mixed-port: 4321\nmode: global\nrules: ['MATCH,DIRECT']\n"
+	geo := "geox-url:\n  geosite: " + origin + "/site\nrules:\n  - GEOSITE,cn,DIRECT\n"
+	cases := []struct{ name, body string }{
+		{"valid", valid},
+		{"syntax", "rules: ["},
+		{"bad-ref", "rules:\n  - MATCH,MissingGroup\n"},
+		{"provider", "proxy-providers:\n  remote:\n    type: http\n    url: " + origin + "/list\n    interval: 3600\nproxy-groups:\n  - name: Pick\n    type: select\n    use: [remote]\nrules:\n  - MATCH,Pick\n"},
+		{"geo", geo},
+		{"corrupt", geo},
+		{"retry", valid},
+	}
+	var out []string
+	// Decode the same input set first, without running any full parse.
+	for _, c := range cases {
+		if c.name == "corrupt" || c.name == "retry" {
+			continue
+		}
+		_, err := config.UnmarshalRawConfig([]byte(c.body))
+		out = append(out, fmt.Sprintf("%s:%t", c.name, err == nil))
+	}
+	initial, err := os.ReadDir(dir)
+	if err != nil {
+		return "initial-error"
+	}
+	out = append(out, fmt.Sprintf("rawFiles=%d,geo=%t", len(initial), geodata.GeoSiteEnable()))
+	for _, c := range cases {
+		if c.name == "corrupt" {
+			if err := os.WriteFile(C.Path.GeoSite(), []byte("invalid"), 0600); err != nil {
+				return "fixture-error"
+			}
+		}
+		before := tunnel.Mode()
+		cfg, err := executor.ParseWithBytes([]byte(c.body))
+		result := "ok"
+		if err != nil {
+			result = "reject"
+			if strings.Contains(strings.ToLower(err.Error()), "download") {
+				result = "download-error"
+			}
+		} else if cfg == nil || cfg.General == nil ||
+			(c.body == valid && (cfg.General.MixedPort != 4321 || cfg.General.Mode != tunnel.Global)) {
+			result = "unexpected"
+		}
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			return "read-error"
+		}
+		site := "absent"
+		if data, err := os.ReadFile(C.Path.GeoSite()); err == nil {
+			site = fmt.Sprintf("bytes%d", len(data))
+			if string(data) == "invalid" {
+				site = "sentinel"
+			}
+		} else if !os.IsNotExist(err) {
+			return "stat-error"
+		}
+		out = append(out, fmt.Sprintf("%s=%s,f%d,%s,g%t,m%t,p%d", c.name, result, len(files), site,
+			geodata.GeoSiteEnable(), before == tunnel.Mode(), executor.GetGeneral().MixedPort))
+	}
+	return strings.Join(out, " ")
+}

@@ -1,7 +1,7 @@
 # ADR 0003：Clash 家族与具体实现分离
 
 - 日期：2026-09-22
-- 状态：accepted（优先级与发布门禁已由 [ADR 0010](0010-sing-box-first-and-optional-clash.md) 调整为可选后置扩展；若后续启用 Clash 接入，本文分层与兼容规则继续适用）
+- 状态：accepted（保留家族与实现分层。交付范围与隔离方式以 [ADR 0015](0015-dual-core-process-isolation.md) 为准，下文保留原始决策。）
 - 依据：[项目章程](../project-charter.md) 的 Clash 家族范围，包括 clash-rs、mihomo 等主要衍生实现
 - 替代范围：[ADR 0001](0001-platform-and-core-boundary.md) 的仅 Go/mihomo 接入假设，以及 [ADR 0002](0002-config-compatibility.md) 的配置必须绑定单一 coreId 假设；原有平台分层、纯解析、资源与凭据策略继续有效
 

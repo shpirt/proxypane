@@ -1,7 +1,7 @@
 # ADR 0010：sing-box 优先完整交付，Clash 家族降为可选后置扩展
 
 - 日期：2026-11-30
-- 状态：accepted（调整 [ADR 0003](0003-clash-family-compatibility.md) 与 [ADR 0006](0006-baseline-and-m1-scope.md) 第 3 项的交付顺序与发布门禁，保留原有 Clash 家族分层与编译隔离原则）
+- 状态：superseded（后续交付安排和进程隔离见 [ADR 0015](0015-dual-core-process-isolation.md)。下文保留原决策，单核维护版本仍适用原发布门禁。）
 - 依据：产品负责人决定（2026-11-30）：Clash 家族接入不再作为优先事项；在完整接入 `sing-box` 并完成整个应用功能后，再视需求选择性补充 Clash 内核接入。
 
 ## 背景

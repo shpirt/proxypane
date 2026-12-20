@@ -1,6 +1,6 @@
 # 架构
 
-本文定义目标架构；实验探针不代表该架构已实现，实施进度见 [当前状态](status.md)。当前基线为 HarmonyOS 7.0 / API 26（[ADR 0006](decisions/0006-baseline-and-m1-scope.md)），进程与控制协议见 [ADR 0004](decisions/0004-ipc-and-platform-baseline.md)。已证实的平台事实见[平台事实索引](research/platform-feasibility.md#已证实事实索引m1)，内核事实见[内核事实索引](research/core-feasibility.md#已证实事实索引m1)。本文按首个内核 sing-box 定义接口；Clash 家族的边界与可选后置安排见 [ADR 0003](decisions/0003-clash-family-compatibility.md) 与 [ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)，其接口细节仅在启用可选 M4-001 时设计。
+本文定义目标架构；实验探针不代表该架构已实现，实施进度见 [当前状态](status.md)。当前基线为 HarmonyOS 7.0 / API 26（[ADR 0006](decisions/0006-baseline-and-m1-scope.md)），进程与控制协议见 [ADR 0004](decisions/0004-ipc-and-platform-baseline.md)。已证实的平台事实见[平台事实索引](research/platform-feasibility.md#已证实事实索引m1)，内核事实见[内核事实索引](research/core-feasibility.md#已证实事实索引m1)。双内核目标与尚待验证的边界见 [ADR 0015](decisions/0015-dual-core-process-isolation.md)。
 
 ## 分层与依赖
 
@@ -12,10 +12,11 @@ flowchart TD
   HOST --> PORT[CoreAdapter 统一接口]
   HOST --> PLATFORM[HarmonyVpnPlatform]
   PORT --> BRIDGE[C++ / Node-API / C ABI 桥接]
-  BRIDGE --> SB[sing-box 适配器：编译选择]
-  BRIDGE -.-> CL[Clash 家族适配器：可选后置扩展 M4]
+  BRIDGE --> SB[sing-box 适配器]
+  BRIDGE -.-> CL[Clash 适配器：M4 计划]
   PLATFORM --> VPN[系统 VPN / TUN / socket protect]
   SB --> CALLBACK[PlatformCallbacks]
+  CL -.-> CALLBACK
   CALLBACK --> PLATFORM
 ```
 
@@ -25,11 +26,13 @@ UI 只消费统一数据和能力，不引用各内核配置结构、控制器�
 
 启动经控制通道完成，不依赖 Want：首次授权后系统以重建的 Want 启动 Extension，不含调用方参数（[授权证据](evidence/2026-10-09-authorization.md)）。Extension 启动后只开放控制端点、不创建 VPN；UI 连接并在 `hello` 后发送 `start{op, profileRef}`，Extension 才创建 VPN。空闲上限内未收到 `start`，Extension 自行调用 `stopVpnExtensionAbility` 结束（[控制通道 v2 证据](evidence/2026-10-11-control-v2.md)）。待启用配置以不可变引用存于应用私有存储；启动参数不通过 Want、日志或跨进程事件传递 fd 和凭据。授权观察器由单一 owner 注册并配对取消；拒绝原因只能从授权回调得知，已授权无弹窗的启动不能一直等待授权回调。
 
-进程生命周期覆盖两类已证实的场景：入口主进程死亡时系统停止 VPN 并结束 Extension；Extension 独立死亡（含 UI 在后台时被系统终止）时 VPN 停止且无回调，UI 存活。进程分离用于职责与部分故障隔离，不提供保活。页面销毁/前后台切换与主进程被杀是不同事件，必须分别测试。
+**VPN 服务生命周期。** 华为[《连接 VPN》服务生命周期](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/net-vpnextension)规定，调用 `startVpnExtensionAbility` 的应用进程退出，或 VPN 服务进程销毁时，系统会主动停止 VPN 连接。ProxyPane 的[调用方](../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets)位于入口主进程。该规定没有把单个 UIAbility 的 `onDestroy` 列为触发条件，也没有保证两个进程同步退出。
+
+[单独终止入口主进程](evidence/2026-09-30-control-ipc.md)后，真机先断开 VPN，随后 VPN Extension 进程退出。单独终止 Extension 时，VPN 停止，入口主进程仍可存活。[手机和平板移除最近任务](evidence/2026-12-17-dual-core-exit.md#补测--正式单核会话的任务移除)时均先收到 UIAbility 的销毁回调，再收到 VPN Extension 的销毁回调，随后检查确认原进程和隧道均已消失。仅退后台时连接保持。进程分离用于职责和故障隔离，不提供保活。
 
 使用 ArkTS/ArkUI + Stage 模型、平台官方 VPN Extension，以及 C++/Node-API 桥接。统一 ABI 与内核语言无关：Go 内核经 cgo c-shared 接入已在 M1 验证；其他实现的 FFI、线程与运行时接入时单独验证。TUN 包流直接留在原生层，不逐包穿过 ArkTS。
 
-## 模块布局（实施时创建）
+## 模块布局
 
 M2 起建立以下模块，按职责划分，不要求每个目录成为独立发布包：
 
@@ -43,7 +46,7 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 | `native/cores/sing-box/` | sing-box 构建、配置校验与 libbox 集成 |
 | `tests/` | 主机单元与契约测试、真机测试脚本与夹具；fake 仅用于故障注入 |
 
-只允许组装入口与内核适配器出现内核选择分支；内核按 coreId 注册为 provider，编译与输出目录隔离。可选后置阶段 M4 接入 Clash 家族时按 [ADR 0003](decisions/0003-clash-family-compatibility.md) 与 [ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md) 增加 `native/cores/<coreId>/` 与共同配置/控制 API 兼容模块，不在公共层增加硬编码分支。
+只允许组装入口与内核适配器出现具体实现分支。内核按 coreId 注册，编译与输出目录隔离。按 [ADR 0015](decisions/0015-dual-core-process-isolation.md) 在应用级选择实现。UI 与 Extension 在装载前核对包内清单和进程绑定，配置修订不能改变应用的内核选择。
 
 ## CoreAdapter 行为约定 v1（提案）
 
@@ -212,8 +215,8 @@ IPC 的连接状态独立于上述 VPN 状态机：通道断开先标记状态�
 
 ## 编译选择与版本
 
-构建输入的 `core` 必须是注册表中的具体 coreId，例如 `sing-box`、`mihomo`、`clash-rs`；`clash` 仅是家族，不能作为不明确的构建实现。未知/未指定/尚无构建适配的值失败；开发顺序不构成发布时隐藏默认值。每个产物只链接选中内核，关闭非必要监听端口和动态内核加载。内核控制 API 默认不监听网络；若某内核必须经本机 HTTP 控制器，须验证回环绑定、鉴权、端口生命周期与关闭清理，不暴露给局域网。未来 Hvigor/CMake 实现须检查包内容与符号，不只检查界面显示名称。
+当前构建脚本只接受一个已适配的具体 coreId。双核目标要求显式列出两个固定实现，核对包内容、符号、传递依赖和运行时装载记录。缺失、多余、未知或未适配的实现均拒绝。内核控制 API 默认不监听网络；若必须经本机 HTTP 控制器，须验证回环绑定、鉴权、端口生命周期与关闭清理，不暴露给局域网。
 
-[内核注册表](../config/cores.json) 中 sing-box 已固定构建输入（上游提交、工具链、构建标签、ABI 声明与产物摘要），由 [`apps/harmony/build.py`](../apps/harmony/build.py) 校验；mihomo、clash-rs 仅作为可选后置候选（[ADR 0010](decisions/0010-sing-box-first-and-optional-clash.md)）、当前无构建适配，选择即失败。各实现接入时固定上游 tag + commit、源码校验和、依赖锁、补丁、相应语言/SDK/Native 工具链及编译选项；发布构建不接受 null 或浮动分支。产物记录 appVersion、familyId、coreId、coreVersion、coreRevision、bridgeAbiVersion、configSchemaVersion、兼容矩阵版本、SDK 版本和源码版本，分别命名与生成 SBOM。
+[内核注册表](../config/cores.json) 中 sing-box 已固定构建输入（上游提交、工具链、构建标签、ABI 声明与产物摘要），由 [`apps/harmony/build.py`](../apps/harmony/build.py) 校验；mihomo、clash-rs 为候选实现、当前无构建适配，选择即失败。各实现接入时固定上游 tag + commit、源码校验和、依赖锁、补丁、相应语言/SDK/Native 工具链及编译选项；发布构建不接受 null 或浮动分支。产物记录 appVersion、familyId、coreId、coreVersion、coreRevision、bridgeAbiVersion、configSchemaVersion、兼容矩阵版本、SDK 版本和源码版本，分别命名与生成 SBOM。
 
-同一产品可构建多个内核变体，每包恰含一个具体实现；独立包名并行安装、商店允许哪些变体、签名升级与数据迁移由发布渠道决策决定。跨内核升级必须按目标内核与版本重新校验原配置，规则见 [ADR 0003](decisions/0003-clash-family-compatibility.md)。
+同一 HAP 的清单和 SBOM 须覆盖所有随包内核。跨内核升级必须按目标内核与版本重新校验原配置，规则见 [ADR 0003](decisions/0003-clash-family-compatibility.md)。
