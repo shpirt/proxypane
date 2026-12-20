@@ -22,7 +22,7 @@ TESTS = (
     'coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs',
     'derivation.test.cjs', 'profile_variants.test.cjs', 'host.test.cjs', 'client.test.cjs', 'connections.test.cjs', 'ui_contract.test.cjs', 'ui_controllers.test.cjs',
     'selection_model.test.cjs', 'ui_session_lifecycle.test.cjs', 'entry_lifecycle.test.cjs', 'entry_runtime.test.cjs', 'profile_binding.test.cjs', 'notification.test.cjs',
-    'local_socket.test.cjs', 'node_list.test.cjs', 'preferences.test.cjs', 'localization.test.cjs', 'subscription_paste.test.cjs',
+    'profile_validation.test.cjs', 'local_socket.test.cjs', 'node_list.test.cjs', 'preferences.test.cjs', 'localization.test.cjs', 'subscription_paste.test.cjs',
     'app_catalog.test.cjs', 'subscription_fixture.test.cjs', 'process_history.test.cjs', 'log_stream.test.cjs', 'diagnostic_export.test.cjs',
 )
 

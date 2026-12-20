@@ -30,7 +30,14 @@ SESSION = 'modules/contract/UiSessionController.ts'
 SELECTION = 'selection_model.test.cjs'
 EXECUTION = 'modules/contract/PolicyExecution.ts'
 LIFECYCLE = 'ui_session_lifecycle.test.cjs'
+CONTROL = 'apps/harmony/entry/src/main/ets/control/'
 MUTATIONS = [
+    ('import skips native check', CONTROL + 'HarmonyProfileAccess.ets',
+     'bridge.checkConfig(checked.config, filesDir)', 'Promise.resolve()', 'profile_validation.test.cjs'),
+    ('preflight uses selection', CONTROL + 'ProfileBinding.ets',
+     'checkProfile(await this.store.readBody(ref, PROFILE_FORMAT), policy)',
+     'checkProfile(await this.store.readBody(this.selectedRef(), PROFILE_FORMAT), policy)',
+     'profile_validation.test.cjs'),
     ('cancelled start publishes profile', SESSION,
      'if (this.disposed || this.lifecycle.cancelled(attempt)) {\n      return false;\n    }\n    this.trackSnapshot(snapshot);',
      'if (this.disposed) {\n      return false;\n    }\n    this.trackSnapshot(snapshot);', LIFECYCLE),

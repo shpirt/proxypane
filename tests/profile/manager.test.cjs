@@ -764,7 +764,7 @@ async function main() {
     resume.resolve();
     const error = await pending.then(() => undefined, e => e);
     const [current] = await manager.list();
-    assert.equal(current.nodeCount, 2);
+    assert.equal(current.nodeCount, 2); // rejects: old summary overwrites revision
     assert.equal(current.current.rev, 2);
     assert.equal(await reader.readBody(meta.id + ':r2'), 'second');
     assert.ok(error instanceof ProfileActionError);
