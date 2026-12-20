@@ -3,7 +3,8 @@
 // and ProfilePreparation with a fake platform tunnel and native binding.
 const assert = require('node:assert/strict');
 const { load } = require('./resolve.cjs');
-const { CONTROL_PROTOCOL, parseEvent, parseLogPageJson, parseResponse, parseServerMessage } = require('@proxypane/contract');
+const { setupHarness, makeRouting } = require('./ui_harness.cjs');
+const { CONTROL_PROTOCOL, ControlSessionClient, parseEvent, parseLogPageJson, parseResponse, parseServerMessage } = require('@proxypane/contract');
 const { ExtensionHost } = load('ExtensionHost.js');
 const { ExtensionSession } = load('ExtensionSession.js');
 const { ResourceSessionDriver } = load('ResourceSessionDriver.js');
@@ -82,6 +83,122 @@ function hostFixture(options = {}) {
   const host = new ExtensionHost(endpoint, factory, platformExit,
     { epoch: EPOCH, revision: REV, idleMs: options.idleMs ?? 10000, flushMs: options.flushMs ?? 200 }, undefined, options.ports);
   return { host, endpoint, exits, created, driver, factory };
+}
+
+// Attach the UI to an existing extension. Keep the real stop RPC, frame parser,
+// transport loss handling, UI observer and driver cleanup in the same trace.
+async function checkStopBoundary(scenario) {
+  const { host, endpoint, driver } = hostFixture({ stopTimeoutMs: 30 });
+  host.open();
+  endpoint.connect(1);
+  endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
+  await tick();
+  const events = [];
+  const validation = deferred();
+  const h = setupHarness({
+    revision: REV, validate: () => validation.promise, onProcessEvent: (_, kind) => events.push(kind)
+  });
+  const ui = h.session;
+  h.setSelectedRef(REF);
+  ui.setSelectedProfile(REF.split(':')[0], makeRouting());
+  let next = 1;
+  let gone = false;
+  let stops = 0;
+  const receivers = new Map();
+  const send = endpoint.send.bind(endpoint);
+  endpoint.send = (id, frame) => {
+    if (!send(id, frame)) return false;
+    receivers.get(id)?.(Buffer.from(frame + '\n'));
+    return true;
+  };
+  const client = new ControlSessionClient(() => {
+    const id = ++next;
+    return {
+      onData: cb => receivers.set(id, cb),
+      onClose() {},
+      async connect() {
+        if (gone) throw Error('ECONNREFUSED');
+        endpoint.accept(id);
+      },
+      async send(data) {
+        const req = JSON.parse(data);
+        if (req.m === 'stop' && ++stops === 1) {
+          if (scenario === 'send-failed') throw Error('write failed');
+          if (scenario === 'refused' || scenario === 'stale') {
+            // Synthetic peer replies. A stale epoch must invalidate the transport.
+            const stale = scenario === 'stale';
+            endpoint.send(id, JSON.stringify({ v: CONTROL_PROTOCOL, id: req.id, ok: false,
+              epoch: stale ? OTHER : EPOCH, error: stale ? 'stale_epoch' : 'stop_refused' }));
+            return;
+          }
+        }
+        endpoint.frame(id, req);
+      },
+      async close() {
+        receivers.delete(id);
+        endpoint.onEvent('closed', id, '');
+      }
+    };
+  }, {
+    onStatus: status => ui.observeStatus(status),
+    onSnapshot: snapshot => ui.observeSnapshot(snapshot),
+    onServiceEnded: (abnormal, last) => ui.observeServiceEnded(abnormal, last)
+  }, { reconnectMinMs: 3000 });
+  Object.assign(h.client, {
+    isConnected: () => client.connected,
+    getConnectionStatus: () => client.connectionStatus,
+    getCurrentEpoch: () => client.currentEpoch,
+    attach: client.attach.bind(client),
+    subscribe: client.subscribe.bind(client),
+    stop: client.stop.bind(client)
+  });
+  try {
+    await ui.attachExisting();
+    assert.equal(ui.isSessionConnected(), true);
+    // Even if the channel stays online, late validation cannot write into a stopped session.
+    const change = ui.changeRoutingMode('direct');
+    assert.equal(h.calls.at(-1)[0], 'validateProfilePolicy');
+    assert.equal(ui.canStopUi(), true);
+    const stopping = ui.disconnectVpn();
+    if (scenario === 'clean') driver.released.resolve();
+    if (scenario === 'cleanup-failed') driver.released.reject(Error('release failed'));
+    assert.equal(await stopping, scenario === 'clean', scenario);
+    validation.resolve('');
+    await change;
+    assert.equal(h.calls.some(([name]) => name === 'setMode'), false, scenario);
+    assert.deepEqual(h.persistedPolicies, []);
+    if (scenario === 'clean' || scenario === 'cleanup-failed') {
+      assert.equal(client.connectionStatus, 'service_ended');
+      assert.equal(events.at(-1), scenario === 'clean' ? 'stopped' : 'cleanup_failed');
+      assert.equal(ui.isSessionConnected(), false);
+    } else {
+      assert.equal(events.at(-1), 'unconfirmed');
+      assert.equal(client.connectionStatus, scenario === 'refused' ? 'connected' : 'syncing');
+      assert.equal(ui.canStopUi(), true);
+      assert.equal(ui.showStartEnabled(true, true), false);
+      assert.equal(await ui.reloadSelectedProfile(), false);
+      assert.equal(h.calls.some(([name]) => name === 'reload' || name === 'startVpnExtension'), false);
+      if (scenario === 'pending') {
+        assert.equal(await ui.disconnectVpn(), false);
+        assert.equal(client.connectionStatus, 'syncing');
+        driver.released.resolve();
+        await tick();
+        assert.equal(host.snapshot().session.state, 'Idle');
+        gone = true;
+      } else {
+        driver.released.resolve();
+      }
+      assert.equal(await ui.disconnectVpn(), true);
+      assert.equal(client.connectionStatus, 'service_ended');
+      assert.equal(stops, 2);
+    }
+    assert.equal(driver.releases, 1);
+  } finally {
+    driver.released.resolve();
+    ui.dispose();
+    h.nodesCtrl.dispose();
+    await client.close();
+  }
 }
 
 async function main() {
@@ -1178,6 +1295,9 @@ async function main() {
     await sleep(40);
     assert.equal(exit.calls, 1);
   }
-  console.log('PASS: Extension host protocol, idle stop, one session and exit order with fakes; device NOT RUN here');
+  for (const scenario of ['clean', 'cleanup-failed', 'pending', 'send-failed', 'stale', 'refused']) {
+    await checkStopBoundary(scenario);
+  }
+  console.log('PASS: Extension host protocol, UI stop outcomes, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
 main().catch(require('../mutation_failure.cjs'));
