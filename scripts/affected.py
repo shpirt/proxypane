@@ -76,6 +76,8 @@ def select(paths):
             elif name.startswith('HomeTab'):
                 jobs.update(('latency', case) for case in ('H01', 'H02', 'P01'))
                 manual.add('run V01 (latency) and V02 (pages) and review home visuals')
+            elif name in ('PolicyExecution.ts', 'PolicyDecision.ts'):
+                jobs.update(('latency', case) for case in ('N01', 'N02', 'N03', 'P01', 'H01', 'H02'))
             elif name.startswith('PolicySwitch'):
                 jobs.update([('latency', 'H01'), ('latency', 'H02')])
             else:

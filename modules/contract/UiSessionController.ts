@@ -1,7 +1,8 @@
 import { SessionLifecycle, SessionLifecyclePorts } from './SessionLifecycle';
 import { ForegroundProbe } from './ForegroundProbe';
 import { decidePolicyChange, nonHotAction, permitsFallback, PolicyContext } from './PolicyDecision';
-import { canPersistOnlineSelection, OnlineSelectionIdentity } from './NodeSelection';
+import { confirmReload, executeHotChange, PolicyOwner } from './PolicyExecution';
+import { canPersistOnlineSelection } from './NodeSelection';
 import { offlineChoice, policyForTarget, previewOutbound, savedOutbound } from './OutboundPolicy';
 import { tr } from './Localization';
 /** Single-owner session operation guards and online/selected profile identity separation. */
@@ -847,9 +848,21 @@ export class UiSessionCoordinator {
     });
   }
 
-  private isReloadCurrent(attempt: number): boolean {
-    return !this.disposed && !this.lifecycle.stopRequested && attempt === this.historyAttempt &&
-      this.connectionStatus !== 'service_ended';
+  private policyOwner(): PolicyOwner {
+    return {
+      attempt: this.historyAttempt, epoch: this.getEpoch(), runningRef: this.runningProfileRef,
+      profileId: this.runningProfileId, operationId: this.getOperationId()
+    };
+  }
+
+  private sameConnection(owner: PolicyOwner): boolean {
+    return !this.disposed && !this.lifecycle.stopRequested && owner.attempt === this.historyAttempt &&
+      this.getEpoch() === owner.epoch && this.isSessionConnected() && this.ports.client.isConnected();
+  }
+
+  private sameSession(owner: PolicyOwner): boolean {
+    return this.sameConnection(owner) && this.runningProfileRef === owner.runningRef &&
+      this.runningProfileId === owner.profileId && this.getOperationId() === owner.operationId;
   }
 
   private policyContext(): PolicyContext {
@@ -864,14 +877,13 @@ export class UiSessionCoordinator {
   // A successful reload can publish its new operation before the RPC returns.
   // Only the original owner may handle a rejection or initiate a restart.
   private async reloadTarget(
-    source: 'profile' | 'policy', policy: SessionPolicy, ref: string, original: () => boolean
+    source: 'profile' | 'policy', policy: SessionPolicy, ref: string, owner: PolicyOwner
   ): Promise<'reloaded' | 'restart' | 'failed'> {
-    if (!original() || !this.ports.client.reload) return 'failed';
+    if (!this.sameSession(owner) || !this.ports.client.reload) return 'failed';
     const targetId = this.selectedProfileId;
     const routing = this.selectedProfileRouting;
-    const attempt = this.historyAttempt;
+    const attempt = owner.attempt;
     const attached = this.attachedEpoch;
-    const epoch = this.getEpoch();
     const op = this.ports.generateOperationId();
     this.ports.onProcessEvent(attempt, 'reload', attached);
     if (source === 'profile') {
@@ -883,7 +895,7 @@ export class UiSessionCoordinator {
     try {
       snapshot = await this.ports.client.reload(op, ref, policy);
     } catch (error) {
-      if (!original() || this.selectedProfileId !== targetId || this.ports.getSelectedProfileRef() !== ref) return 'failed';
+      if (!this.sameSession(owner) || this.selectedProfileId !== targetId || this.ports.getSelectedProfileRef() !== ref) return 'failed';
       const code = (error as Error)?.message ?? 'reload_failed';
       if (permitsFallback('reload', code)) {
         this.ports.onProcessEvent(attempt, 'reconnect', attached);
@@ -896,22 +908,19 @@ export class UiSessionCoordinator {
       this.ports.onShow('message', this.userErrorText);
       return 'failed';
     }
-    // Changing the picker cannot undo a successful RPC. Accept the captured
-    // target only while the service still reports the original or requested op.
-    if (!this.isReloadCurrent(attempt) || this.getEpoch() !== epoch ||
-      !this.isSessionConnected() || !this.ports.client.isConnected()) return 'failed';
-    const observed = this.getOperationId();
-    const observedRef = this.snapshotView?.profileRef;
-    if (observed === op) {
-      if (observedRef && observedRef !== ref) return 'failed';
-    } else if (!original()) {
-      return 'failed';
-    }
-    if ((snapshot.profileRef && snapshot.profileRef !== ref) ||
-      !this.confirmReload(attempt, attached, op, snapshot)) {
+    if (!this.sameConnection(owner)) return 'failed';
+    const result = confirmReload(snapshot, op, ref, this.getOperationId(), this.snapshotView?.profileRef,
+      this.sameSession(owner));
+    if (result === 'stale') return 'failed';
+    if (result === 'invalid') {
       this.ports.onProcessEvent(attempt, 'reload_failed', attached);
       return 'failed';
     }
+    if (attempt > 0) {
+      this.historyOperation = op;
+      this.historyConnected = true;
+    }
+    this.ports.onProcessEvent(attempt, 'reloaded', attached);
     this.activeSessionPolicy = policy;
     this.runningProfileId = targetId;
     this.runningProfileRef = ref;
@@ -931,20 +940,6 @@ export class UiSessionCoordinator {
     this.ports.onShow('message', source === 'profile' ? tr('profile_reloaded') :
       `policy.reloaded mode=${policy.routingMode} dns=${policy.dnsStrategy}`);
     return 'reloaded';
-  }
-
-  private confirmReload(attempt: number, attached: string, op: string, snapshot: ServiceSnapshot): boolean {
-    if (snapshot.phase !== 'session' || snapshot.session.operationId !== op ||
-      snapshot.session.state !== 'Connected' || snapshot.session.error !== 'none') {
-      return false;
-    }
-    // The service changes operation ID on a successful reload, but keeps the same VPN session.
-    if (attempt > 0) {
-      this.historyOperation = op;
-      this.historyConnected = true;
-    }
-    this.ports.onProcessEvent(attempt, 'reloaded', attached);
-    return true;
   }
 
   private resumeAfterStop(generation: number, ref: string, policy: SessionPolicy): Promise<boolean> {
@@ -980,15 +975,9 @@ export class UiSessionCoordinator {
       if (!this.ports.client.reload) {
         return await this.restartSelectedProfile(profileRef, nextPolicy);
       }
-      const attempt = this.historyAttempt;
-      const epoch = this.getEpoch();
-      const previous = this.getOperationId();
-      const ref = this.runningProfileRef;
-      const original = (): boolean => this.isReloadCurrent(attempt) && epoch === this.getEpoch() &&
-        this.isSessionConnected() && this.ports.client.isConnected() &&
-        previous === this.getOperationId() && ref === this.runningProfileRef;
-      const result = await this.reloadTarget('profile', nextPolicy, profileRef, original);
-      if (result === 'restart' && original() && profileRef === this.ports.getSelectedProfileRef()) {
+      const owner = this.policyOwner();
+      const result = await this.reloadTarget('profile', nextPolicy, profileRef, owner);
+      if (result === 'restart' && this.sameSession(owner) && profileRef === this.ports.getSelectedProfileRef()) {
         return await this.restartSelectedProfile(profileRef, nextPolicy);
       }
       return result === 'reloaded';
@@ -1258,17 +1247,9 @@ export class UiSessionCoordinator {
       const generation = this.lifecycle.generation;
       const sameTarget = (): boolean => !this.disposed && this.selectedProfileId === selectedId &&
         this.ports.getSelectedProfileRef() === selectedRef;
-      const attempt = this.historyAttempt;
-      const epoch = this.getEpoch();
-      const captured: OnlineSelectionIdentity = {
-        profileId: this.runningProfileId,
-        operationId: this.getOperationId()
-      };
-      const runningRef = this.runningProfileRef;
-      const sameSession = (): boolean => this.runningProfileRef === runningRef &&
-        this.isReloadCurrent(attempt) && this.getEpoch() === epoch &&
-        this.isSessionConnected() && this.ports.client.isConnected() &&
-        this.runningProfileId === captured.profileId && this.getOperationId() === captured.operationId;
+      const captured = this.policyOwner();
+      const runningRef = captured.runningRef;
+      const sameSession = (): boolean => this.sameSession(captured);
       let action = decision.action;
       if (action === 'hot') {
         if (!runningRef) {
@@ -1279,21 +1260,9 @@ export class UiSessionCoordinator {
         if (!await this.validatePolicyChange(resolvedPolicy, runningRef, sameSession) || !sameSession()) {
           return;
         }
-        let memberApplied = false;
-        try {
-          if (globalTargetChanged) {
-            await this.ports.client.selectNode(globalTag, resolvedPolicy.globalOutbound);
-            if (!sameSession()) {
-              return;
-            }
-            memberApplied = true;
-          }
-          if (routingModeChanged) {
-            await this.ports.client.setMode(resolvedPolicy.routingMode);
-            if (!sameSession()) {
-              return;
-            }
-          }
+        const hot = await executeHotChange(this.ports.client, decision, globalTag, sameSession);
+        if (!hot || !sameSession()) return;
+        if (hot.outcome === 'applied') {
           this.routingMode = resolvedPolicy.routingMode;
           if (!profileSelector || globalTargetChanged) {
             this.globalOutbound = resolvedPolicy.globalOutbound;
@@ -1316,24 +1285,18 @@ export class UiSessionCoordinator {
             `policy.hot_switched mode=${resolvedPolicy.routingMode}` :
             'policy.hot_switched_outbound');
           return;
-        } catch (error) {
-          if (!sameSession()) {
-            return;
-          }
-          // The two RPCs are independent. Read back a committed shared member
-          // without persisting a mode change that failed.
-          if (memberApplied && profileSelector) this.ports.onNodesRefresh(false);
-          const code = (error as Error)?.message ?? 'mode_set_failed';
-          if (!permitsFallback('hot', code)) {
-            this.errorKey = userErrorKey(code);
-            this.emit();
-            this.ports.onShow('message', this.userErrorText);
-            return;
-          }
-          if (!sameTarget()) return;
-          this.ports.onShow('message', `policy: hot-switch fallback (${code})`);
-          action = nonHotAction(this.policyContext(), this.currentPolicy(), resolvedPolicy);
         }
+        // Refresh a committed shared member even when changing mode failed.
+        if (hot.memberApplied && profileSelector) this.ports.onNodesRefresh(false);
+        if (hot.outcome === 'failed') {
+          this.errorKey = userErrorKey(hot.code);
+          this.emit();
+          this.ports.onShow('message', this.userErrorText);
+          return;
+        }
+        if (!sameTarget()) return;
+        this.ports.onShow('message', `policy: hot-switch fallback (${hot.code})`);
+        action = nonHotAction(this.policyContext(), this.currentPolicy(), resolvedPolicy);
       }
       const willRestartVpn = action !== 'offline';
       if (willRestartVpn && (this.runningProfileId !== selectedId || this.runningProfileRef !== selectedRef)) {
@@ -1342,7 +1305,7 @@ export class UiSessionCoordinator {
       if (action === 'reload') {
         const canReload = (): boolean => sameSession() && sameTarget();
         if (!await this.validatePolicyChange(resolvedPolicy, selectedRef, canReload) || !canReload()) return;
-        const result = await this.reloadTarget('policy', resolvedPolicy, selectedRef, sameSession);
+        const result = await this.reloadTarget('policy', resolvedPolicy, selectedRef, captured);
         if (result !== 'restart' || !canReload()) return;
       }
       // The restart path also crosses asynchronous validation. A newer session is never

@@ -11,7 +11,7 @@ export interface PolicyContext {
 type NonHotAction = 'offline' | 'reload' | 'restart';
 type PolicyAction = NonHotAction | 'hot' | 'choose' | 'directUnsupported';
 
-interface PolicyDecision {
+export interface PolicyDecision {
   action: PolicyAction;
   policy: SessionPolicy;
   selectMember: boolean;
