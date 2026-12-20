@@ -20,7 +20,127 @@ function observe(options = {}) {
 
 const traffic = { available: true, uptimeMs: 3000, rxRateBps: '1', txRateBps: '2', rxBytes: '3', txBytes: '6' };
 
+// Use the actual presentation adapter. Only the ArkUI decorator is unavailable on Node.
+global.Observed = type => type;
+const { SessionPresentation } = require('./resolve.cjs').load('SessionPresentation.js');
+delete global.Observed;
+
+async function checkPowerCommands() {
+  for (const [phase, visibleBusy, commandBusy, showStart, canStop, canCancel] of [
+    ['idle', false, false, true, false, false],
+    ['offlineEdit', false, true, true, false, false],
+    ['hot', false, true, false, true, false],
+    ['restart', true, true, false, false, false],
+    ['reload', true, true, false, true, false],
+    ['starting', true, true, false, true, true],
+    ['stopping', true, true, false, false, false]
+  ]) {
+    const gate = Promise.withResolvers();
+    const h = observe({ validate: () => gate.promise, startVpnExtension: () =>
+      phase === 'starting' ? gate.promise : Promise.resolve() });
+    const s = h.session;
+    if (!['idle', 'offlineEdit', 'starting'].includes(phase)) await s.connectVpn();
+    let pending;
+    if (phase === 'starting') s.runConnect();
+    if (phase === 'offlineEdit' || phase === 'hot') pending = s.changeRoutingMode('direct');
+    if (phase === 'restart') pending = s.applyPolicyChange({ ...s.currentPolicy(), appProxyMode: 'all' });
+    if (phase === 'reload') {
+      const reload = h.client.reload;
+      h.client.reload = async (...args) => { await gate.promise; return reload(...args); };
+      s.runReloadSelectedProfile();
+    }
+    if (phase === 'stopping') {
+      const stop = h.client.stop;
+      h.client.stop = async (...args) => { await gate.promise; return stop(...args); };
+      s.runDisconnect();
+    }
+    await drain();
+    const view = new SessionPresentation();
+    view.update(s.snapshot(), s);
+    view.canStart = s.showStartEnabled(true, true);
+    assert.deepEqual([view.showBusy(), view.busy(), view.canStart, view.canStop, view.canCancel],
+      [visibleBusy, commandBusy, showStart, canStop, canCancel], phase);
+    const action = canStop ? 'stop' : showStart ? 'start' : 'disabled';
+    assert.equal(view.powerAction(true), action, phase);
+    assert.equal(view.powerAction(false), canStop ? 'stop' : 'disabled', phase);
+    const starts = h.count('startVpnExtension'), stops = h.count('stop');
+    s.runConnect();
+    if (phase !== 'idle') {
+      s.runReconnect();
+      if (phase !== 'offlineEdit') s.runDisconnect();
+    }
+    await drain();
+    assert.equal(h.count('startVpnExtension') - starts, Number(phase === 'idle'), phase);
+    assert.equal(h.count('stop') - stops, Number(canStop), phase);
+    gate.resolve('');
+    await pending;
+    await drain();
+    assert.equal(h.count('startVpnExtension') - starts, Number(phase === 'idle' || phase === 'restart'), phase);
+    // A cancelled launch that completes late needs a second, serialized cleanup.
+    const expectedStops = phase === 'starting' ? 2 : Number(canStop || phase === 'restart' || phase === 'stopping');
+    assert.equal(h.count('stop') - stops, expectedStops, phase);
+    h.nodesCtrl.dispose();
+    s.dispose();
+  }
+}
+
+// The same stop/settle/start order has two different publication boundaries.
+async function checkRestartConfirmation() {
+  for (const path of ['manual', 'profile', 'policy', 'apps']) {
+    const controlled = path === 'policy' || path === 'apps';
+    const h = observe({ delay: async () => { h.calls.push(['settle']); } });
+    const s = h.session;
+    assert.equal(await s.connectVpn(), true);
+    h.calls.length = 0;
+    if (path === 'manual') h.client.reload = undefined;
+    else h.client.reloadError = Error('tunnel_plan_changed');
+    let request;
+    h.client.start = async (op, ref, policy) => {
+      h.calls.push(['start']);
+      request = { op, profileRef: ref, policy };
+      const ack = makeSnapshot('session', 'Starting', op);
+      s.observeStatus('connected');
+      s.observeSnapshot(ack);
+      return ack;
+    };
+    let pending;
+    if (path === 'manual') s.runReconnect();
+    if (path === 'profile') s.runReloadSelectedProfile();
+    if (path === 'policy') pending = s.changeDnsStrategy('prefer_ipv4');
+    if (path === 'apps') pending = s.applyPolicyChange({ ...s.currentPolicy(), appProxyMode: 'all' });
+    await drain();
+    const order = h.calls.map(([name]) => name).filter(name => ['reload', 'stop', 'settle', 'start'].includes(name));
+    const expected = ['stop', 'settle', 'start'];
+    if (path === 'profile' || path === 'policy') expected.unshift('reload');
+    assert.deepEqual(order, expected, path);
+    assert.equal(s.isSessionConnected(), false);
+    assert.equal(s.snapshot().connectBusy, false, path);
+    assert.equal(s.snapshot().policyRestarting, controlled, path);
+    assert.equal(s.canCancelUi(), !controlled, path);
+    assert.deepEqual(h.persistedPolicies, []);
+    s.observeSnapshot({ ...makeSnapshot('session', 'Connected', request.op),
+      profileRef: request.profileRef, policy: request.policy });
+    await pending;
+    assert.equal(s.isSessionConnected(), true);
+    assert.equal(s.snapshot().policyRestarting, false);
+    assert.deepEqual(h.persistedPolicies, controlled ? [request.policy] : [], path);
+    s.dispose();
+    h.nodesCtrl.dispose();
+  }
+}
+
 async function main() {
+  await checkPowerCommands();
+  // A delayed tap must not enter beginConnect again after the session went online.
+  {
+    const h = observe();
+    await h.session.connectVpn();
+    h.session.runConnect();
+    await drain();
+    assert.equal(h.events.filter(([, kind]) => kind === 'requested').length, 1);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
   for (const action of ['complete', 'stop', 'dispose']) {
     const h = observe();
     const gate = Promise.withResolvers();
@@ -55,7 +175,7 @@ async function main() {
     pause.resolve();
     await drain();
     const expected = change === 'none' ? 2 : 1;
-    assert.equal(h.count('startVpnExtension'), expected, change); // rejects: reconnect ignores second stop
+    assert.equal(h.count('startVpnExtension'), expected, change); // rejects: reconnect ignores second stop | reconnect skips connect when connectBusy is true
     assert.equal(h.count('start'), expected, change);
     assert.equal(h.count('subscribe'), expected, change);
     assert.equal(h.session.snapshot().connectBusy, false);
@@ -69,6 +189,8 @@ async function main() {
     h.session.dispose();
     h.nodesCtrl.dispose();
   }
+
+  await checkRestartConfirmation();
 
   for (const ended of [true, false]) {
     const gate = Promise.withResolvers();
@@ -232,6 +354,56 @@ async function main() {
     assert.equal(h.states.at(-1).trafficText, 'Traffic: idle');
     assert.deepEqual(h.notifications, ['syncing', 'connected', 'service_ended']);
     assert.deepEqual(h.events.slice(-3).map(([, kind]) => kind), ['lost', 'restored', 'ended']);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
+  // Service callbacks may also arrive inside a user stop. Only the stop owns its final event.
+  for (const path of ['external', 'stop', 'callbackDuringStop']) {
+    for (const failed of [false, true]) {
+      const h = observe();
+      const s = h.session;
+      assert.equal(await s.connectVpn(), true);
+      assert.equal(s.snapshot().runningProfileRef, 'prof-a:r1');
+      const last = makeSnapshot('ending', failed ? 'Failed' : 'Idle', s.getOperationId(),
+        failed ? 'cleanup_failed' : 'none');
+      const before = h.events.length;
+      if (path === 'external') {
+        h.client.connected = false;
+        h.client.connectionStatus = 'service_ended';
+        s.observeServiceEnded(true, last);
+      } else {
+        h.client.stopResult = { ended: true, snapshot: last };
+        if (path === 'callbackDuringStop') {
+          const stop = h.client.stop;
+          h.client.stop = async (...args) => {
+            const result = await stop(...args);
+            s.observeServiceEnded(false, last);
+            return result;
+          };
+        }
+        assert.equal(await s.disconnectVpn(), !failed);
+      }
+      const view = s.snapshot();
+      assert.equal(view.connectionStatus, 'service_ended');
+      assert.equal(view.runningProfileRef, '');
+      assert.equal(s.getLastSnapshot(), undefined);
+      assert.deepEqual(view.snapshotView, failed ? last : undefined);
+      assert.equal(view.serviceEndedAbnormal, path === 'external');
+      const terminal = failed ? 'cleanup_failed' : (path === 'external' ? 'interrupted' : 'stopped');
+      assert.deepEqual(h.events.slice(before).map(([, kind]) => kind),
+        path === 'external' ? [terminal] : ['stop', terminal]);
+      s.dispose();
+      h.nodesCtrl.dispose();
+    }
+  }
+
+  for (const ended of [false, true]) {
+    const h = observe();
+    const conflict = makeSnapshot('ending', 'Failed', 'op-1', 'start_failed', 'vpn_conflict');
+    if (ended) h.session.observeServiceEnded(true, conflict);
+    else h.session.observeSnapshot(conflict);
+    assert.equal(h.session.snapshot().homeErrorKind, 'vpn_conflict');
     h.session.dispose();
     h.nodesCtrl.dispose();
   }

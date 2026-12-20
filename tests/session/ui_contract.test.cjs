@@ -707,7 +707,7 @@ async function main() {
 
   // 12. R3: Single-owner SessionOperationExecutor reconnect (no self-blocking busy guard)
   {
-    let flags = { connectBusy: false, stopBusy: false, switchingPolicy: false };
+    const flags = { connectBusy: false, stopBusy: false, switchingPolicy: false, policyRestarting: false };
     let stops = 0;
     let starts = 0;
     let settles = 0;
@@ -731,7 +731,7 @@ async function main() {
         return true;
       }
     );
-    assert.equal(ok, true); // rejects: reconnect skips connect when connectBusy is true
+    assert.equal(ok, true);
     assert.equal(stops, 1);
     assert.equal(starts, 1);
     assert.equal(settles, 1);

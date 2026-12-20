@@ -156,7 +156,7 @@ function setupHarness(overrides = {}) {
     coreDescriptor: makeDescriptor(),
     client,
     getEndpoint: () => '/data/control.sock',
-    getRevision: () => 'rev-1',
+    getRevision: () => overrides.revision ?? 'rev-1',
     getSelectedProfileRef: () => selectedRef,
     startVpnExtension: async (attempt) => {
       calls.push(['startVpnExtension', attempt]);
