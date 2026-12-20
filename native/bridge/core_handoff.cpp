@@ -134,7 +134,15 @@ std::string Transition(const std::string &dir, const std::string &action, const 
         if (s.phase == "idle" && owner) return "ok";
         // Only an outstanding handoff requires proof of the old UI's exit.
         // In an idle journal that PID may have been recycled since the last boot.
-        if (s.phase != "idle" && (s.ui == ui || !Gone(s.owner) || !exited)) return "blocked";
+        if (s.phase != "idle") {
+            if (s.ui == ui || !Gone(s.owner)) return "blocked";
+            // An interrupted stop has not authorized a restart. The old UI
+            // may have died before sending stop. Reattach to its live VPN
+            // under the unchanged selection instead of orphaning it.
+            const bool resume = (s.phase == "stopping" || s.phase == "released") &&
+                held && s.vpn > 0 && kill(s.vpn, 0) == 0;
+            if (!exited && !resume) return "blocked";
+        }
         s.owner = pid;
         s.ui = ui;
         if (s.phase == "armed") {

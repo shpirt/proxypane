@@ -25,6 +25,16 @@ async function main() {
     if (process.argv[4] === 'commit') assert.equal(gate(base, 'commit', fresh), 'ok');
     return;
   }
+  if (mode === 'old-owner') {
+    assert.equal(gate(base, 'boot'), 'ok');
+    assert.equal(gate(base, 'launch', old, op), 'ok');
+    process.send(op);
+    process.once('message', () => {
+      assert.equal(gate(base, 'stop'), 'ok');
+      process.disconnect(); // UI dies before the stop reaches the live Extension.
+    });
+    return;
+  }
   if (mode === 'extension') {
     process.send(gate(base, 'admit', process.argv[4] ?? old));
     process.on('message', command => {
@@ -122,6 +132,24 @@ async function main() {
   assert.equal(gate(reused, 'arm'), 'waiting');
   fs.writeFileSync(file(reused), `1 sing-box stopping ${old} ${op} ${process.pid} 0 0\n`);
   assert.equal(gate(reused, 'arm'), 'invalid');
+
+  const interrupted = folder();
+  const owner = fork(__filename, ['old-owner', interrupted]);
+  const [issued] = await once(owner, 'message');
+  const survivor = fork(__filename, ['extension', interrupted, issued]);
+  try {
+    assert.equal((await once(survivor, 'message'))[0], 'ok');
+    owner.send('stop');
+    assert.equal((await once(owner, 'exit'))[0], 0);
+    assert.equal(gate(interrupted, 'boot', fresh), 'ok', 'recover UI with surviving VPN');
+    assert.equal(gate(interrupted, 'arm', fresh), 'blocked');
+    survivor.send('released');
+    assert.equal((await once(survivor, 'message'))[0], 'ignored');
+  } finally {
+    if (owner.connected) owner.disconnect();
+    survivor.send('done');
+    await once(survivor, 'exit');
+  }
 
   const fault = folder();
   assert.equal(gate(fault, 'boot'), 'ok');
