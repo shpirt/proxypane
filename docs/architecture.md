@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart TD
-  UI[ArkUI 手机界面] --> APP[应用用例与配置仓库]
+  UI[ArkUI 手机与平板界面] --> APP[应用用例与配置仓库]
   APP --> CLIENT[VPN 服务客户端]
   CLIENT --> HOST[VPN Extension 内的 SessionCoordinator]
   HOST --> PORT[CoreAdapter 统一接口]
@@ -46,7 +46,7 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 | `native/cores/sing-box/` | sing-box 构建、配置校验与 libbox 集成 |
 | `tests/` | 主机单元与契约测试、真机测试脚本与夹具；fake 仅用于故障注入 |
 
-只允许组装入口与内核适配器出现具体实现分支。内核按 coreId 注册，编译与输出目录隔离。按 [ADR 0015](decisions/0015-dual-core-process-isolation.md) 在应用级选择实现。UI 与 Extension 在装载前核对包内清单和进程绑定，配置修订不能改变应用的内核选择。
+只允许组装入口与内核适配器出现具体实现分支。内核按 coreId 注册，编译与输出目录隔离。当前应用仅绑定包内固定的 sing-box，普通包没有切换入口。[ADR 0015](decisions/0015-dual-core-process-isolation.md) 定义了未来双核包的应用级选择方式。UI 与 Extension 在装载前核对包内清单和进程绑定，配置修订不能改变应用的内核选择。
 
 ## CoreAdapter 行为约定 v1（提案）
 
@@ -184,7 +184,7 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 资源驱动独占每次准备返回的平台与内核资源；平台封装不自行派生路由，Native 适配负责 TUN 副本、保护副本和回调的最终释放，进程内的会话上限与 Extension 结束见[平台回调与资源所有权](#平台回调与资源所有权)。驱动在销毁平台 VPN 前等待在途保护与 Native 回调排空，失败保留对应所有者供重试。sing-box 的一次性关闭若失败，或 New/Start 返回错误而无法确认内部清理结果，保留清理未确认状态并拒绝进程内重启；后续停止仍返回失败，不把第二次 Close 的已关闭错误解释为成功。仅进程结束后才能重新核验资源；不能据此跳过平台 VPN 与回调释放验证。当前实现边界及验证见下方任务。
 
-首个正式实现切片及其未接入范围见 [M2-002](tasks/M2-002-session-coordinator.md)。平台无关协调器仅使用 Extension 内部的 Starting/Connected/Stopping/Failed/Idle；下图的授权、准备与网络恢复仍属后续集成，不因该切片存在而视为已实现。
+下图描述跨层会话流程。[扩展协调器](../apps/harmony/vpn/SessionCoordinator.ts)只维护[五种会话状态](../modules/contract/Session.ts)。授权由[应用入口](../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets)协调，配置准备与底层网络变化由[扩展组装层](../apps/harmony/vpn/HarmonyExtensionAssembly.ets)接入。图中的 Authorizing、Preparing、Recovering 表示这些步骤，不能作为扩展状态值读取。
 
 ```mermaid
 stateDiagram-v2
