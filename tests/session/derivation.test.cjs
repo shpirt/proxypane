@@ -5,7 +5,7 @@ const { load } = require('./resolve.cjs');
 const contract = require('@proxypane/contract');
 const {
   analyzeProfileGroups, analyzeSingBoxGroups, analyzeSingBoxRouting, deriveSingBox, DerivationError,
-  MAX_CONFIG_BYTES, checkProfile
+  MAX_CONFIG_BYTES, checkProfile, deriveProfileCheck
 } = require('@proxypane/vpn');
 const { ProfilePreparation } = load('ProfilePreparation.js');
 const { toVpnConfig } = load('HarmonyVpnConfig.js');
@@ -330,10 +330,16 @@ async function main() {
     assert.equal(f.preparation.failureReason(), '');
   }
   {
-    const f = preparationFixture(body(profile({ outbounds: [{ ...outbound, bind_interface: 'wlan0' }] })));
+    const invalid = body(profile({ outbounds: [{ ...outbound, bind_interface: 'wlan0' }] }));
+    const ui = checkProfile(invalid);
+    assert.equal(ui.code, 'unsupported:outbounds[0].bind_interface');
+    assert.deepEqual(deriveProfileCheck(invalid), { ...ui, config: '' });
+    const f = preparationFixture(invalid);
     await assert.rejects(f.preparation.prepare(ref, live), DerivationError);
     assert.equal(f.preparation.failureReason(), 'profile_unsupported:outbounds.0.bind_interface');
-    assert.deepEqual(f.calls, [`read:${ref}`]);
+    await assert.rejects(f.preparation.prepareReload(ref, live),
+      { code: 'profile_unsupported:outbounds.0.bind_interface', nonDestructive: true });
+    assert.deepEqual(f.calls, [`read:${ref}`, `read:${ref}`]);
   }
   {
     const f = preparationFixture();
@@ -593,12 +599,27 @@ async function main() {
     assert.ok(synthCfg.outbounds.some(o => o.type === 'direct' && o.tag === '__pp_direct'));
     assert.ok(synthDirect.notes.includes('note:policy.direct_synthesized'));
 
-    // ProfilePreparation forwards policy to deriveSingBox.
-    const f = preparationFixture(multiRuleProfile);
-    await f.preparation.prepare(ref, live, { routingMode: 'direct', dnsStrategy: 'ipv6_only', globalOutbound: '' });
-    assert.ok(f.preparation.notes().includes('policy:routing_mode=direct'));
-    assert.ok(f.preparation.notes().includes('policy:dns_strategy=ipv6_only'));
-    assert.equal(f.preparation.globalSelectorTag(), '__pp_global__');
+    // Compare only identical inputs. Import uses defaults, a running session may override them.
+    for (const policy of [undefined, { routingMode: 'direct', dnsStrategy: 'ipv6_only', globalOutbound: '' }]) {
+      const { config, ...summary } = deriveProfileCheck(multiRuleProfile, policy);
+      assert.equal(summary.ok, true);
+      assert.deepEqual(checkProfile(multiRuleProfile, policy), summary);
+      const f = preparationFixture(multiRuleProfile);
+      const prepared = await f.preparation.prepare(ref, live, policy);
+      const reload = await f.preparation.prepareReload(ref, live, policy);
+      assert.deepEqual(f.calls, [`read:${ref}`, `dir:${ref}`, `read:${ref}`, `dir:${ref}`]);
+      assert.deepEqual(f.preparation.notes(), summary.notes);
+      assert.deepEqual(reload.plan, prepared.plan);
+      assert.equal(reload.globalSelectorTag, prepared.globalSelectorTag);
+      assert.equal(reload.config, config);
+      await prepared.core.start(5, live, { protect: async () => {} });
+      assert.equal(f.binding.config, config);
+      if (policy) {
+        assert.ok(summary.notes.includes('policy:routing_mode=direct'));
+        assert.ok(summary.notes.includes('policy:dns_strategy=ipv6_only'));
+        assert.equal(f.preparation.globalSelectorTag(), '__pp_global__');
+      }
+    }
 
     // Collision-safe __pp_global___1 when user profile already defines __pp_global__.
     const collisionProfile = body({

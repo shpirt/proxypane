@@ -85,7 +85,8 @@ test('offline validation uses the native code and never stores error text', asyn
   fake('@proxypane/profile-store/harmony/HarmonyFileIo', {});
   fake('@proxypane/profile-store/harmony/HarmonySubscriptionTransport', { HarmonySubscriptionTransport: class {} });
   let failure = Object.assign(new Error('accessToken=placeholder'), { code: 'invalid_config' });
-  fake('libproxypane.so', { default: { async checkConfig() { throw failure; } } });
+  const calls = [];
+  fake('libproxypane.so', { default: { async checkConfig(...args) { calls.push(args); throw failure; } } });
   const { createProfileManager } = load('HarmonyProfileAccess');
   const store = {
     async create(input, validate) {
@@ -100,9 +101,13 @@ test('offline validation uses the native code and never stores error text', asyn
     route: { final: 'direct' }
   });
   const importFile = () => manager.importFile('example', body, false);
+  await assert.rejects(manager.importFile('example', '{}', false), { code: 'invalid_profile' });
+  assert.deepEqual(calls, []);
+  const expected = [require('@proxypane/vpn').deriveProfileCheck(body).config, 'sandbox'];
   await assert.rejects(importFile(), { code: 'invalid_profile', detailCode: 'invalid_config' });
   failure = Object.assign(new Error('invalid_config'), { code: 'work_unavailable' });
   await assert.rejects(importFile(), { code: 'store_error', detailCode: 'store_error' });
+  assert.deepEqual(calls, [expected, expected]);
 });
 
 test('validation reads the supplied revision even when no selection has loaded', async () => {

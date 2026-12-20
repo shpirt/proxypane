@@ -1,6 +1,6 @@
 # M4-006 · 配置与校验边界
 
-- 状态：ready（仅规划，V0–V4 均 NOT RUN）
+- 状态：in_progress（V0 PASS，V1–V4 NOT RUN）
 - 基线：[PR #125](https://github.com/shpirt/proxypane/pull/125) 合并提交 `faffc33`。对应[双内核交付顺序第 4 步](../roadmap.md#双内核交付顺序)。
 - 负责人：配置与会话维护者。独立审查者核对提交边界、兼容性和真机证据。
 
@@ -14,7 +14,7 @@
 
 | 入口 | 当前实现 | 本轮约束 |
 | --- | --- | --- |
-| 文件、订阅及更新 | [HarmonyProfileAccess](../../apps/harmony/entry/src/main/ets/control/HarmonyProfileAccess.ets) 注入派生和原生检查。[ProfileManager](../../modules/profile-store/ProfileManager.ts) 有五处调用 check | 新建、替换和刷新使用同一完整校验入口。原文未变仍须校验，成功只更新元数据，不替换正文 |
+| 文件、订阅及更新 | [HarmonyProfileAccess](../../apps/harmony/entry/src/main/ets/control/HarmonyProfileAccess.ets) 注入派生和原生检查。[ProfileManager](../../modules/profile-store/ProfileManager.ts) 在基线有五处调用 check | 新建、替换和刷新使用同一完整校验入口。原文未变仍须校验，成功只更新元数据，不替换正文 |
 | 选中配置、运行配置与策略修改 | [ProfileBinding](../../apps/harmony/entry/src/main/ets/control/ProfileBinding.ets) 分别分析路由、分组，按传入修订做策略预检 | 分析供展示，预检判断策略能否派生。两者均无权提交候选，也不为每次切换模式调用原生完整检查 |
 | 启动与重载 | [ProfilePreparation](../../apps/harmony/vpn/ProfilePreparation.ts) 两处直接调用 deriveSingBox。[原生重载](../../native/bridge/session/session_owner.cpp) 在关闭旧实例前检查配置 | Extension 按指定修订和生效策略重新派生，不读取 UI 当前选择。原生重载检查和失败恢复顺序保持不变 |
 | 版本与目录 | [ProfileStore](../../modules/profile-store/ProfileStore.ts) 串行写入、读回候选和提交索引。[VpnAbility](../../apps/harmony/entry/src/main/ets/vpnability/VpnAbility.ets) 按实现与配置取得工作目录 | family、dialect 描述原文，coreId 标识执行实现。保留旧文件和目录读取规则，确认运行或重载不再引用后才清理 |
@@ -27,9 +27,23 @@
 
 ### V0 · 固定单核行为
 
-- [ ] 扩展 [manager](../../tests/profile/manager.test.cjs)、[store](../../tests/profile/store.test.cjs)、[binding](../../tests/session/profile_binding.test.cjs) 测试。用合成正文和可控 Promise 记录读取修订、校验参数、索引提交、状态发布和会话命令的顺序。复用已有测试，不复制存储或会话状态机。
-- [ ] 在[派生测试](../../tests/session/derivation.test.cjs)中，同一正文与策略对照 UI 派生、Extension 启动和重载。比较各路径实际暴露的配置、隧道计划、分组选择器和摘要。拒绝时分别检查 UI 诊断码和 Extension 的阶段码，不要求两者字符串相同。区分默认导入策略与用户运行策略，只有输入一致才要求输出一致。
-- [ ] 优先复现两个疑点。相同正文直接调用 check 时桥接异常与正文变化路径的错误映射是否一致。重新导入本地文件期间旧校验晚到，是否可能给新修订写入旧摘要。先核对 UI 互斥与存储调用方，未复现不定性为线上缺陷。
+- [x] 扩展 [manager](../../tests/profile/manager.test.cjs)、[store](../../tests/profile/store.test.cjs)、[binding](../../tests/session/profile_binding.test.cjs) 测试。用合成正文和可控 Promise 记录读取修订、校验参数、索引提交、状态发布和会话命令的顺序。复用已有测试，不复制存储或会话状态机。
+- [x] 在[派生测试](../../tests/session/derivation.test.cjs)中，同一正文与策略对照 UI 派生、Extension 启动和重载。比较各路径实际暴露的配置、隧道计划、分组选择器和摘要。拒绝时分别检查 UI 诊断码和 Extension 的阶段码，不要求两者字符串相同。区分默认导入策略与用户运行策略，只有输入一致才要求输出一致。
+- [x] 优先复现两个疑点。相同正文直接调用 check 时桥接异常与正文变化路径的错误映射是否一致。重新导入本地文件期间旧校验晚到，是否可能给新修订写入旧摘要。先核对 UI 互斥与存储调用方，未复现不定性为线上缺陷。
+
+#### V0 验收记录
+
+基于 `faffc33`，使用合成正文和可控异步回调，验证以下两项修复。
+
+- 同文校验异常在修复前 FAIL，模拟桥接抛出 work_unavailable 时直接透出原异常。修复 `b862ab8` 后 PASS，文件与订阅的同文、变文路径统一返回 store_error，保留原修订和选择，订阅可重试并清除错误。
+- 本地同文重导在管理器并发测试中修复前 FAIL，旧校验将 r2 的节点数从 2 覆盖成 1。修复 `e9a9e68` 后 PASS，摘要写入与正文替换都核对原修订，过期写入返回 stale_refresh。[同一 UI 控制器](../../tests/profile/ui_profile_controller.test.cjs)会拦截重入，未证明日常操作可触发该竞态。
+
+| 验证 | 结果 | 覆盖范围 |
+| --- | --- | --- |
+| tests/profile/run_mutations.py | PASS | 宿主基线及 10/10 变异。校验等待期间索引仍指向 r1，拒绝清理候选，通过后提交 r2。同文不触发重载，变文先发布再通知 |
+| tests/session/run_mutations.py | PASS | 宿主基线及 55/55 变异。派生失败不调用原生校验，成功派生后核对传入正文和目录。默认策略和显式策略分别对照预检、启动和重载 |
+| profile_variants.test.cjs（指定 PP_SING_BOX_CHECK） | PASS | 宿主 sing-box 检查 28 份派生配置，启动和模式切换后的回环选路 |
+| HarmonyOS 打包与真机 | NOT RUN | V4 统一验收。宿主替身未验证设备桥接或真实 VPN 会话 |
 
 ### V1 · 收拢派生与展示
 
@@ -68,4 +82,4 @@
 
 ## 下一步
 
-先做 V0。V4 通过后再进入单核新运行路径。第二实现的资源可信性、联网和热进程副作用仍须独立验证，本任务通过不解除这些限制。
+下一步执行 V1，先收拢 UI 预检与完整派生共有的摘要和诊断转换。V4 通过后再进入单核新运行路径。第二实现的资源可信性、联网和热进程副作用仍须独立验证，本任务通过不解除这些限制。

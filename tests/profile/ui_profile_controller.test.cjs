@@ -880,6 +880,38 @@ async function main() {
     }
   }
 
+  // One controller guards reimport through validation and publishes before requesting reload.
+  {
+    const published = [];
+    const h = setup({ onStateChange: state => {
+      if (state.profiles[0]?.current.rev === 2) published.push(h.contentChangedMetas.length);
+    } });
+    h.setPickedFile({ name: 'local', content: '{}' });
+    await h.controller.importLocal();
+    const id = h.controller.snapshot().selectedProfileId;
+    h.setVpnActive(true);
+    h.setRunningProfileId(id);
+    const replace = h.manager.replaceLocalProfile.bind(h.manager);
+    const calls = [];
+    h.manager.replaceLocalProfile = async (key, body) => {
+      calls.push(key);
+      if (calls.length === 1) h.controller.replaceLocal(id);
+      return replace(key, body);
+    };
+    h.controller.replaceLocal(id);
+    assert.equal(h.controller.snapshot().profileBusy, true);
+    await waitIdle(h.controller);
+    assert.deepEqual(calls, [id]);
+    assert.deepEqual(h.contentChangedMetas, []);
+    h.setPickedFile({ name: 'local', content: '{"outbounds":[]}' });
+    h.controller.replaceLocal(id);
+    await waitIdle(h.controller);
+    assert.deepEqual(calls, [id, id]);
+    assert.equal(published[0], 0);
+    assert.deepEqual(h.contentChangedMetas.map(m => m.current.rev), [2]);
+    assert.equal(h.controller.snapshot().profiles[0].current.rev, 2);
+  }
+
   // An active VPN without a confirmed running profile is not proof that reload started.
   {
     const h = setup();
