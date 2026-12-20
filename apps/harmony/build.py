@@ -315,6 +315,26 @@ def staged_inputs_match(expected, directory=None):
                and (directory / name).read_bytes() == data for name, data in expected.items())
 
 
+def external_modules_digest(root):
+    """Hvigor can skip CompileArkTS when only a linked HAR outside apps/harmony changes."""
+    entries = []
+
+    def collect(directory):
+        for path in sorted(directory.iterdir()):
+            if path.name in ('build', '.hvigor', 'oh_modules', 'BuildProfile.ets'):
+                continue
+            if path.is_symlink():
+                raise BuildError('unexpected symlink in external modules')
+            if path.is_dir():
+                collect(path)
+            elif path.suffix in ('.ts', '.ets', '.json5', '.json'):
+                entries.append((path.relative_to(root).as_posix(), hashlib.sha256(path.read_bytes()).hexdigest()))
+
+    if (root / 'modules').is_dir():
+        collect(root / 'modules')
+    return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
+
+
 def core_dir(core, build):
     for value in (core['id'], core['version'], build['abi'], build['header']):
         if not isinstance(value, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.+-]*', value):
@@ -429,7 +449,7 @@ def main(argv=None):
                         help="Go module cache of the core's reproducible build (required to build: SBOM)")
     parser.add_argument("--check-only", action="store_true", help="validate inputs without building")
     parser.add_argument("--dev-incremental", action="store_true",
-                        help="developer iteration only: reuse intermediate compilation for unchanged core inputs")
+                        help="developer iteration only: reuse intermediates for unchanged core inputs and external modules")
     args = parser.parse_args(argv)
     if args.check_only and args.dev_incremental:
         parser.error("--dev-incremental requires a build, not --check-only")
@@ -504,7 +524,10 @@ def execute(args, root, revision):
         }, indent=2) + "\n").encode()
         sbom_path = hap.with_name(f"proxypane-{args.core}.spdx.json")
         matches = staged_inputs_match(inputs, inputs_dir)
-        reuse = args.dev_incremental and hap.is_file() and sbom_path.is_file() and matches
+        stamp = hap.with_suffix('.modules.sha256')
+        modules = external_modules_digest(root) if args.action != 'prepare' and not isolated else None
+        reuse = (args.dev_incremental and hap.is_file() and sbom_path.is_file() and matches
+                 and stamp.is_file() and not stamp.is_symlink() and stamp.read_bytes() == modules.encode())
         if not matches:
             if inputs_dir.is_symlink():
                 raise BuildError("staged input directory must not be a symlink")
@@ -522,7 +545,7 @@ def execute(args, root, revision):
         cli = shutil.which("devecocli")
         if cli is None:
             raise BuildError("devecocli is required")
-        for stale in (hap, sbom_path):
+        for stale in (hap, sbom_path, stamp):
             stale.unlink(missing_ok=True)
         built = True
         if not reuse:
@@ -545,6 +568,10 @@ def execute(args, root, revision):
         sbom_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         if problems:
             raise BuildError(f"SBOM: {len(problems)} dependency license problem(s): {'; '.join(problems)}")
+        if modules is not None:
+            if external_modules_digest(root) != modules:
+                raise BuildError('external modules changed during build, retry')
+            stamp.write_text(modules, encoding='ascii')
         if args.action:
             metadata = json.loads(inputs['inputs.json'])
             metadata.update(baseCommit=revision, source='commit' if isolated else 'workspace',

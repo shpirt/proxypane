@@ -31,10 +31,11 @@ export {
   formatLogLevel, formatLogMessage, formatServiceStateLabel, LogRow, visibleLogRows, visibleLogs
 } from './UiFormat';
 export {
-  AppProxyMode, DEFAULT_SESSION_POLICY, DnsStrategy, normalizeSessionPolicy, ProfileRoutingCapabilities, RoutingMode,
+  AppProxyMode, DEFAULT_SESSION_POLICY, DnsStrategy, GlobalSelection, normalizeSessionPolicy, ProfileRoutingCapabilities, RoutingMode,
   sameAppProxyPolicy, sanitizeAppProxyBundles, SessionPolicy, validAppProxyMode, validDnsStrategy, validRoutingMode,
   validSessionPolicy
 } from './RoutingPolicy';
+export { resolvePolicyForRouting } from './OutboundPolicy';
 export { PolicySwitch, PolicySwitchPorts, PolicySwitchResult, PolicySwitchState } from './PolicySwitch';
 export { AppProxyView, toggleCatalogBundles, UiAppProxyEditor } from './UiAppProxyEditor';
 export {
@@ -56,8 +57,11 @@ export {
   StructuredLatency, toStructuredLatency
 } from './BatchProbe';
 export {
-  canPersistOnlineSelection, describeServiceSnapshot, executeOnlineNodeSelection, OnlineNodeSelectionOptions,
-  OnlineSelectionIdentity, resolveOnlineProfileId, SessionBusyFlags, SessionOperationExecutor, UiSessionClientLike,
+  canPersistOnlineSelection, executeOnlineNodeSelection, OnlineNodeSelectionOptions, OnlineSelectionIdentity,
+  resolveOnlineProfileId, savedSharedMember
+} from './NodeSelection';
+export {
+  describeServiceSnapshot, SessionBusyFlags, SessionOperationExecutor, UiSessionClientLike,
   UiSessionCoordinator, UiSessionPorts, UiSessionStartError, UiSessionState
 } from './UiSessionController';
 export {

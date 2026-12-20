@@ -21,7 +21,7 @@ ADAPTERS = ('HarmonyTunnel', 'HarmonyExtensionExit', 'HarmonyVpnConfig')
 TESTS = (
     'coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs',
     'derivation.test.cjs', 'profile_variants.test.cjs', 'host.test.cjs', 'client.test.cjs', 'connections.test.cjs', 'ui_contract.test.cjs', 'ui_controllers.test.cjs',
-    'entry_lifecycle.test.cjs', 'entry_runtime.test.cjs', 'profile_binding.test.cjs', 'notification.test.cjs',
+    'selection_model.test.cjs', 'entry_lifecycle.test.cjs', 'entry_runtime.test.cjs', 'profile_binding.test.cjs', 'notification.test.cjs',
     'local_socket.test.cjs', 'node_list.test.cjs', 'preferences.test.cjs', 'localization.test.cjs', 'subscription_paste.test.cjs',
     'app_catalog.test.cjs', 'subscription_fixture.test.cjs', 'process_history.test.cjs', 'log_stream.test.cjs', 'diagnostic_export.test.cjs',
 )
@@ -63,11 +63,11 @@ def compile_ts(node, tsc, output):
     return compile_succeeded(subprocess.run(cmd, timeout=15 * len(ADAPTERS)))
 
 
-def run_selected_tests(node, output, selected, tsc):
+def run_selected_tests(node, output, selected, tsc, trace):
     coord = str(Path(output) / 'apps/harmony/vpn/SessionCoordinator.js')
     ts_api = str(Path(tsc).resolve().with_name('typescript.js'))
     for test in selected:
-        res = subprocess.run([node, str(ROOT / 'tests/session' / test), coord, ts_api], timeout=15)
+        res = subprocess.run([node, str(ROOT / 'tests/session' / test), coord, ts_api] + ([trace] if trace else []), timeout=15)
         if res.returncode == 1:
             return 1
         if res.returncode != 0:
@@ -83,7 +83,10 @@ def main():
     parser.add_argument('--compile-only', type=Path, help='compile TS and adapters into this directory and exit')
     parser.add_argument('--compiled-ts', type=Path, help='reuse precompiled read-only TS output from this directory')
     parser.add_argument('--only', choices=TESTS, help='run only this single test script')
+    parser.add_argument('--trace', help='replay one comma-separated selection model trace')
     args = parser.parse_args()
+    if args.trace is not None and (not args.trace or args.only != 'selection_model.test.cjs' or args.compile_only):
+        parser.error('--trace requires --only selection_model.test.cjs and a nonempty trace')
     if args.compile_only and args.compiled_ts:
         parser.error('--compile-only and --compiled-ts are mutually exclusive')
 
@@ -92,12 +95,12 @@ def main():
 
     selected = (args.only,) if args.only else TESTS
     if args.compiled_ts:
-        return run_selected_tests(args.node, args.compiled_ts, selected, args.tsc)
+        return run_selected_tests(args.node, args.compiled_ts, selected, args.tsc, args.trace)
 
     with tempfile.TemporaryDirectory(prefix='proxypane-session-') as output:
         if not compile_ts(args.node, args.tsc, output):
             return 3
-        return run_selected_tests(args.node, output, selected, args.tsc)
+        return run_selected_tests(args.node, output, selected, args.tsc, args.trace)
 
 
 if __name__ == '__main__':

@@ -22,6 +22,10 @@ export const DEFAULT_SESSION_POLICY: SessionPolicy = {
   appProxyBundles: []
 };
 
+// Shared selections are visible on Nodes and may restore a cached member.
+// Dedicated selections belong to the global mode alone. 'none' has no writable group.
+export type GlobalSelection = 'shared' | 'dedicated' | 'none';
+
 export interface ProfileRoutingCapabilities {
   /** Validated application scope before local overrides. Missing when analysis failed. */
   profileApps?: AppPolicy;
@@ -31,7 +35,7 @@ export interface ProfileRoutingCapabilities {
   globalCandidates: string[];
   defaultGlobalOutbound: string;
   globalSelectorTag: string;
-  globalSelectorInternal: boolean;
+  globalSelection: GlobalSelection;
   directSupported: boolean;
   directReason: string;
   dnsStrategySupported: boolean;

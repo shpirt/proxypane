@@ -475,6 +475,45 @@ class Main(unittest.TestCase):
         self.assertEqual(self.run_main()[0], 0)
         self.assertEqual((self.cleans, self.builds), (2, 3))
 
+    def test_incremental_tracks_external_module_content_and_paths(self):
+        def build(clean):
+            before = self.cleans
+            code, message = self.run_main('--dev-incremental')
+            self.assertEqual(code, 0, message)
+            self.assertEqual(self.cleans - before, int(clean), message)
+
+        build(True)
+        for relative in ('contract/Policy.ts', 'profile-store/harmony/Store.ets'):
+            source = build_app.ROOT / 'modules' / relative
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text('one')
+            build(True)
+            source.touch()
+            build(False)
+            source.write_text('two')
+            build(True)
+            source = source.rename(source.with_name('New' + source.name))
+            build(True)
+            source.unlink()
+            build(True)
+        generated = build_app.ROOT / 'modules/contract/build/cache'
+        generated.mkdir(parents=True)
+        (generated / 'output.ts').write_text('generated')
+        (generated.parents[1] / 'BuildProfile.ets').write_text('generated')
+        build(False)
+
+    def test_module_stamp_requires_stable_successful_build(self):
+        self.assertEqual(self.run_main('--dev-incremental')[0], 0)
+        stamp = self.hap.with_suffix('.modules.sha256')
+        stamp.unlink()
+        self.assertIn('clean fallback', self.run_main('--dev-incremental')[1])
+        with mock.patch.object(build_app, 'external_modules_digest',
+                               side_effect=[stamp.read_text(), 'changed']):
+            self.assertEqual(self.run_main('--dev-incremental')[0], 1)
+        self.assertFalse(stamp.exists())
+        self.assertFalse(self.hap.exists())
+        self.assertIn('clean fallback', self.run_main('--dev-incremental')[1])
+
     def test_developer_incremental_falls_back_on_input_drift_or_missing_output(self):
         self.assertEqual(self.run_main()[0], 0)
         checksum = sbom.module_hash(self.cache / "example.com/m@v1.0.0", "example.com/m@v1.0.0")

@@ -456,10 +456,7 @@ struct Index {
               onOpenSwitchProfile: (): void => { this.forms.open('switch'); },
               onOpenGlobalExit: (): void => { this.showGlobalExitSheet = true; },
               onSetRoutingMode: (mode: RoutingMode): void => {
-                this.runtime.sessionCtrl?.applyPolicyChange(
-                  this.runtime.buildPolicyWithOverrides(mode, this.session.dnsStrategy,
-                    this.session.activeRouting?.globalSelectorInternal ? this.session.globalOutbound : '')
-                ).catch(() => { this.showToast(tr('could_not_apply_routing_policy')); });
+                this.runtime.sessionCtrl?.changeRoutingMode(mode).catch(() => { this.showToast(tr('could_not_apply_routing_policy')); });
               },
               onOpenConnections: (): void => { this.openSubPage('connections'); },
               onOpenAppProxy: (): void => { this.openSubPage('app_proxy'); }

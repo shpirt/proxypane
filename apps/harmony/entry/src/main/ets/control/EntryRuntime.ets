@@ -4,8 +4,8 @@ import { vpnExtension } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   tr, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord, CONTROL_SOCKET, ControlSessionClient,
-  CoreDescriptor, DnsStrategy, isControlEnabled, LogPage, ProfileRoutingCapabilities, ProcessEventKind,
-  ProcessGroup, projectVpnNotification, RoutingMode, SessionPolicy, SessionPreferences,
+  CoreDescriptor, isControlEnabled, LogPage, ProfileRoutingCapabilities, ProcessEventKind,
+  ProcessGroup, projectVpnNotification, SessionPolicy, SessionPreferences,
   SessionPreferencesStore, UiNodesController, UiNodesState, UiAppProxyEditor, UiConnectionsController,
   UiConnectionsState, UiSessionCoordinator, UiSessionState, VpnNotificationController, VpnNotificationSpec,
   VpnNotificationState
@@ -346,20 +346,5 @@ export class EntryRuntime {
     this.notifications?.sync(this.currentNotificationSpec()).catch((): void => {
       hilog.warn(0x0000, STATUS_TAG, 'Notification sync failed');
     });
-  }
-
-  buildPolicyWithOverrides(
-    routingMode: RoutingMode,
-    dnsStrategy: DnsStrategy,
-    globalOutbound: string
-  ): SessionPolicy {
-    const committed = this.sessionCtrl?.currentPolicy();
-    return {
-      routingMode: routingMode,
-      dnsStrategy: dnsStrategy,
-      globalOutbound: globalOutbound,
-      appProxyMode: committed?.appProxyMode ?? 'profile',
-      appProxyBundles: committed?.appProxyBundles ?? []
-    };
   }
 }
