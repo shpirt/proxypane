@@ -1,0 +1,162 @@
+// Exercise the public coordinator with controlled completions, without a device or wall-clock sleeps.
+const assert = require('node:assert/strict');
+const { mock } = require('node:test');
+const { setImmediate: drain } = require('node:timers/promises');
+const { setupHarness, makeRouting } = require('./ui_harness.cjs');
+
+function observe(options = {}) {
+  const states = [], events = [], notifications = [];
+  const h = setupHarness({
+    authoritativeStart: true,
+    ...options,
+    onProcessEvent: (attempt, kind) => events.push([attempt, kind]),
+    onStateChange: state => states.push(state),
+    onNotificationSync: () => notifications.push(h.session.snapshot().connectionStatus)
+  });
+  h.session.setSelectedProfile('prof-a', makeRouting());
+  const count = name => h.calls.filter(([method]) => method === name).length;
+  return { ...h, count, states, events, notifications };
+}
+
+const traffic = { available: true, uptimeMs: 3000, rxRateBps: '1', txRateBps: '2', rxBytes: '3', txBytes: '6' };
+
+async function main() {
+  for (const change of ['none', 'stop', 'revision', 'dispose']) {
+    const pause = Promise.withResolvers();
+    let waiting = false;
+    const h = observe({ delay: () => { waiting = true; return pause.promise; } });
+    h.client.reload = undefined; // Exercise stop/settle/start, not a hot reload.
+    assert.equal(await h.session.connectVpn(), true);
+    h.session.runReconnect();
+    await drain();
+    assert.equal(waiting, true);
+    assert.equal(h.count('stop'), 1);
+    assert.equal(h.notifications.at(-1), 'service_ended');
+    assert.equal(h.states.at(-1).connectBusy, true);
+    if (change === 'stop') h.session.runDisconnect();
+    if (change === 'revision') h.setSelectedRef('prof-a:r2');
+    if (change === 'dispose') h.session.dispose();
+    await drain();
+    const published = [h.states.length, h.notifications.length, h.events.length];
+    pause.resolve();
+    await drain();
+    const expected = change === 'none' ? 2 : 1;
+    assert.equal(h.count('startVpnExtension'), expected, change); // rejects: reconnect ignores second stop
+    assert.equal(h.count('start'), expected, change);
+    assert.equal(h.count('subscribe'), expected, change);
+    assert.equal(h.session.snapshot().connectBusy, false);
+    assert.equal(h.session.snapshot().stopBusy, false);
+    assert.equal(h.session.isSessionConnected(), change === 'none');
+    if (change === 'dispose') {
+      assert.deepEqual([h.states.length, h.notifications.length, h.events.length], published);
+    }
+    assert.deepEqual(h.persistedPolicies, []);
+    assert.deepEqual(h.persistedNodes, []);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
+  for (const ended of [true, false]) {
+    const gate = Promise.withResolvers();
+    const h = observe();
+    assert.equal(await h.session.connectVpn(), true);
+    const stop = h.client.stop;
+    h.client.stop = async (...args) => {
+      const result = await stop(...args);
+      await gate.promise;
+      return ended ? result : { ended: false };
+    };
+    const first = h.session.disconnectVpn();
+    const second = h.session.disconnectVpn();
+    assert.equal(h.count('stop'), 1); // rejects: duplicate stop RPC
+    gate.resolve();
+    assert.deepEqual(await Promise.all([first, second]), [ended, ended]);
+    assert.deepEqual(h.events.slice(-2), [[1, 'stop'], [1, ended ? 'stopped' : 'unconfirmed']]);
+    if (!ended) {
+      h.client.stop = stop;
+      assert.equal(await h.session.disconnectVpn(), true);
+      assert.equal(h.count('stop'), 2);
+    }
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
+  for (const late of [false, true]) {
+    const gate = Promise.withResolvers();
+    const h = observe({ startVpnExtension: () => gate.promise });
+    const connecting = h.session.connectVpn();
+    await drain();
+    assert.equal(h.count('startVpnExtension'), 1);
+    if (late) assert.equal(await h.session.disconnectVpn(), true);
+    h.session.handleAuthResult(1, true);
+    assert.equal(h.count('stop'), late ? 2 : 0);
+    gate.resolve();
+    assert.equal(await connecting, !late);
+    assert.equal(h.count('start'), late ? 0 : 1);
+    assert.equal(h.events.at(-1)[1], late ? 'cancelled' : 'connected');
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
+  // Count publications, including transitions that keep the previous diagnostic text.
+  {
+    const h = observe();
+    assert.equal(await h.session.connectVpn(), true);
+    await drain();
+    h.states.length = 0;
+    h.notifications.length = 0;
+    h.session.observeTraffic(traffic);
+    h.session.observeStatus('syncing');
+    h.session.observeStatus('connected');
+    h.session.observeTraffic({ ...traffic, available: false, uptimeMs: 4000 });
+    h.session.observeTraffic({ ...traffic, uptimeMs: 5000 });
+    h.session.observeServiceEnded(false, h.session.getLastSnapshot());
+    const visible = h.states.map(s => [s.uptimeText, s.trafficAvailable, s.rxRateText, s.txRateText,
+      s.rxTotalText, s.txTotalText]);
+    const empty = time => [time, false, '—', '—', '—', '—'];
+    const live = time => [time, true, '1 B/s', '2 B/s', '3 B', '6 B'];
+    assert.deepEqual(visible, [live('00:00:03'), empty('00:00:03'), empty('00:00:03'),
+      empty('00:00:04'), live('00:00:05'), empty('00:00:00')]);
+    assert.equal(h.states[0].trafficText, 'Traffic: rx=3B (1 B/s) tx=6B (2 B/s) uptime=3s');
+    assert.equal(h.states[1].trafficText, h.states[0].trafficText);
+    assert.equal(h.states[3].trafficText, 'Traffic: unavailable (uptime 4s)');
+    assert.equal(h.states.at(-1).trafficText, 'Traffic: idle');
+    assert.deepEqual(h.notifications, ['syncing', 'connected', 'service_ended']);
+    assert.deepEqual(h.events.slice(-3).map(([, kind]) => kind), ['lost', 'restored', 'ended']);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
+  const h = observe();
+  let probes = 0;
+  h.client.verifyConnection = async () => { probes++; };
+  assert.equal(await h.session.connectVpn(), true);
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    h.session.syncOnForeground();
+    assert.equal(probes, 1);
+    mock.timers.tick(3000);
+    h.session.observeTraffic(traffic);
+    mock.timers.tick(1000);
+    assert.equal(probes, 1);
+    mock.timers.tick(3000);
+    assert.equal(probes, 2);
+    h.session.syncOnForeground();
+    h.session.pauseForegroundSync();
+    mock.timers.tick(8000);
+    assert.equal(probes, 3);
+    h.session.syncOnForeground();
+    h.session.dispose();
+    mock.timers.tick(8000);
+    assert.equal(probes, 4);
+  } finally {
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+    mock.timers.reset();
+  }
+  console.log('PASS: UI session reconnect, stop, authorization and foreground lifecycle');
+}
+
+// A pending Promise alone cannot keep Node alive. Never report a stalled case as PASS.
+process.exitCode = 1;
+main().then(() => { process.exitCode = 0; }).catch(require('../mutation_failure.cjs'));

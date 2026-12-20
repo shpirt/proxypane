@@ -29,7 +29,12 @@ BUILD = 'apps/harmony/build.py'
 SESSION = 'modules/contract/UiSessionController.ts'
 SELECTION = 'selection_model.test.cjs'
 SELECT_RPC = 'await this.ports.client.selectNode(globalTag, resolvedPolicy.globalOutbound);'
+LIFECYCLE = 'ui_session_lifecycle.test.cjs'
 MUTATIONS = [
+    ('reconnect ignores second stop', SESSION,
+     'this.stopBusy || generation !== this.connectAttemptGen ||', 'this.stopBusy ||', LIFECYCLE),
+    ('duplicate stop RPC', SESSION,
+     'if (this.pendingStop !== undefined) {\n      return this.pendingStop;\n    }', '', LIFECYCLE),
     ('reload trusts replaced session', SESSION,
      '} else if (!original()) {', '} else if (false) {', 'ui_controllers.test.cjs'),
     ('late rejection triggers reconnect', SESSION,
