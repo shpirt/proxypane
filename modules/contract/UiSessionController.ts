@@ -1324,7 +1324,7 @@ export class UiSessionCoordinator {
     if (this.switchingPolicy) {
       const ok = await this.policySwitch.confirmStart(op,
         (): Promise<ServiceSnapshot> => this.ports.client.start(op, ref, policy), SESSION_START_TIMEOUT_MS + 5000);
-      if (this.disposed) {
+      if (this.disposed || this.isConnectCancelled(attempt)) {
         return false;
       }
       if (attempt === this.historyAttempt && this.historyOperation === op && !this.historyConnected &&
@@ -1342,7 +1342,7 @@ export class UiSessionCoordinator {
       return ok;
     }
     const snapshot = await this.ports.client.start(op, ref, policy);
-    if (this.disposed) {
+    if (this.disposed || this.isConnectCancelled(attempt)) {
       return false;
     }
     this.trackSnapshot(snapshot);

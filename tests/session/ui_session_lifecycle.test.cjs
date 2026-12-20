@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { mock } = require('node:test');
 const { setImmediate: drain } = require('node:timers/promises');
-const { setupHarness, makeRouting } = require('./ui_harness.cjs');
+const { setupHarness, makeRouting, makeSnapshot } = require('./ui_harness.cjs');
 
 function observe(options = {}) {
   const states = [], events = [], notifications = [];
@@ -94,6 +94,28 @@ async function main() {
     assert.equal(await connecting, !late);
     assert.equal(h.count('start'), late ? 0 : 1);
     assert.equal(h.events.at(-1)[1], late ? 'cancelled' : 'connected');
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
+  // The service can acknowledge admission before the awaiting UI continuation runs.
+  for (const stop of [false, true]) {
+    const h = observe();
+    const ack = Promise.withResolvers();
+    let operation;
+    h.client.start = async op => {
+      operation = op;
+      await ack.promise;
+      return makeSnapshot('session', 'Connected', op);
+    };
+    const connecting = h.session.connectVpn();
+    await drain();
+    assert.ok(operation);
+    if (stop) assert.equal(await h.session.disconnectVpn(), true);
+    ack.resolve();
+    assert.equal(await connecting, !stop); // rejects: cancelled start publishes profile
+    assert.equal(h.session.snapshot().runningProfileRef, stop ? '' : 'prof-a:r1');
+    assert.equal(h.events.at(-1)[1], stop ? 'cancelled' : 'connected');
     h.session.dispose();
     h.nodesCtrl.dispose();
   }
