@@ -44,6 +44,7 @@
     {"name": "error_redirect", "value": "Subscription redirect blocked due to a downgrade or too many redirects."},
     {"name": "error_too_large", "value": "Profile or response exceeds the size limit."},
     {"name": "error_invalid_utf8", "value": "Profile or subscription response is not valid UTF-8."},
+    {"name": "error_validation_unavailable", "value": "Configuration validation is temporarily unavailable. Try again later."},
     {"name": "error_core_validation", "value": "Core validation failed. Check node and rule formats."},
     {"name": "error_invalid_json", "value": "Profile is not valid JSON."},
     {"name": "error_missing_dns", "value": "Profile has no DNS servers."},

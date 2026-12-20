@@ -92,7 +92,7 @@ export class ValidationResult {
 // Called with the plaintext and the candidate's reference before it can become current.
 export type Validator = (body: string, ref: string) => Promise<ValidationResult>;
 
-export class NewProfile {
+export class NewProfile implements ProfileSummaryPatch {
   name: string = '';
   source: ProfileSource = 'file';
   family: string = '';

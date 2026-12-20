@@ -86,12 +86,18 @@ test('offline validation uses the native code and never stores error text', asyn
   fake('@proxypane/profile-store/harmony/HarmonySubscriptionTransport', { HarmonySubscriptionTransport: class {} });
   let failure = Object.assign(new Error('accessToken=placeholder'), { code: 'invalid_config' });
   const calls = [];
-  fake('libproxypane.so', { default: { async checkConfig(...args) { calls.push(args); throw failure; } } });
+  fake('libproxypane.so', { default: { checkConfig(...args) {
+    calls.push(args);
+    if (failure === undefined) return Promise.resolve();
+    if (failure.code === 'work_unavailable') throw failure;
+    return Promise.reject(failure);
+  } } });
   const { createProfileManager } = load('HarmonyProfileAccess');
   const store = {
     async create(input, validate) {
       const result = await validate(input.body);
-      throw new profiles.StoreError('invalid_profile', result.code);
+      if (!result.ok) throw new profiles.StoreError('invalid_profile', result.code);
+      return { nodeCount: input.nodeCount, appScope: input.appScope, appCount: input.appCount };
     }
   };
   const manager = createProfileManager(store, 'sandbox', () => false, () => '');
@@ -101,13 +107,21 @@ test('offline validation uses the native code and never stores error text', asyn
     route: { final: 'direct' }
   });
   const importFile = () => manager.importFile('example', body, false);
-  await assert.rejects(manager.importFile('example', '{}', false), { code: 'invalid_profile' });
+  await assert.rejects(manager.importFile('example', '{}', false),
+    { code: 'invalid_profile', detailCode: 'missing:dns.servers' });
   assert.deepEqual(calls, []);
   const expected = [require('@proxypane/vpn').deriveProfileCheck(body).config, 'sandbox'];
   await assert.rejects(importFile(), { code: 'invalid_profile', detailCode: 'invalid_config' });
-  failure = Object.assign(new Error('invalid_config'), { code: 'work_unavailable' });
-  await assert.rejects(importFile(), { code: 'store_error', detailCode: 'store_error' });
-  assert.deepEqual(calls, [expected, expected]);
+  for (const code of ['work_unavailable', 'unexpected-private-code']) {
+    failure = Object.assign(new Error('invalid_config'), { code });
+    await assert.rejects(importFile(), {
+      code: 'store_error', detailCode: 'validation_unavailable', message: 'store_error: validation_unavailable'
+    });
+  }
+  failure = undefined;
+  const accepted = await importFile();
+  assert.deepEqual(accepted.meta, { nodeCount: 0, appScope: 'all', appCount: 0 });
+  assert.deepEqual(calls, [expected, expected, expected, expected]);
 });
 
 test('validation reads the supplied revision even when no selection has loaded', async () => {

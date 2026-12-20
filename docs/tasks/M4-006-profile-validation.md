@@ -1,6 +1,6 @@
 # M4-006 · 配置与校验边界
 
-- 状态：in_progress（V0、V1 PASS，V2–V4 NOT RUN）
+- 状态：in_progress（V0–V2 PASS，V3–V4 NOT RUN）
 - 基线：[PR #125](https://github.com/shpirt/proxypane/pull/125) 合并提交 `faffc33`。对应[双内核交付顺序第 4 步](../roadmap.md#双内核交付顺序)。
 - 负责人：配置与会话维护者。独立审查者核对提交边界、兼容性和真机证据。
 
@@ -14,7 +14,7 @@
 
 | 入口 | 当前实现 | 本轮约束 |
 | --- | --- | --- |
-| 文件、订阅及更新 | [HarmonyProfileAccess](../../apps/harmony/entry/src/main/ets/control/HarmonyProfileAccess.ets) 注入派生和原生检查。[ProfileManager](../../modules/profile-store/ProfileManager.ts) 在基线有五处调用 check | 新建、替换和刷新使用同一完整校验入口。原文未变仍须校验，成功只更新元数据，不替换正文 |
+| 文件、订阅及更新 | [HarmonyProfileAccess](../../apps/harmony/entry/src/main/ets/control/HarmonyProfileAccess.ets) 注入派生和原生检查。[ProfileManager](../../modules/profile-store/ProfileManager.ts) 通过 checkBody 校验原文 | 新建、替换和刷新使用同一完整校验入口。原文未变仍须校验，成功只更新元数据，不替换正文 |
 | 选中配置、运行配置与策略修改 | [ProfileBinding](../../apps/harmony/entry/src/main/ets/control/ProfileBinding.ets) 分别分析路由、分组，按传入修订做策略预检 | 分析供展示，预检判断策略能否派生。两者均无权提交候选，也不为每次切换模式调用原生完整检查 |
 | 启动与重载 | [ProfilePreparation](../../apps/harmony/vpn/ProfilePreparation.ts) 通过 CoreSelection 的 deriveProfile 派生启动与重载配置。[原生重载](../../native/bridge/session/session_owner.cpp) 在关闭旧实例前检查配置 | Extension 按指定修订和生效策略重新派生，不读取 UI 当前选择。原生重载检查和失败恢复顺序保持不变 |
 | 版本与目录 | [ProfileStore](../../modules/profile-store/ProfileStore.ts) 串行写入、读回候选和提交索引。[VpnAbility](../../apps/harmony/entry/src/main/ets/vpnability/VpnAbility.ets) 按实现与配置取得工作目录 | family、dialect 描述原文，coreId 标识执行实现。保留旧文件和目录读取规则，确认运行或重载不再引用后才清理 |
@@ -59,11 +59,19 @@ V0 整体自审（`93668b6..7d489be`）未发现阻塞项。检查了两条本�
 - 重构前后派生测试 PASS。对照有效分组、无效正文与 V0 策略样例。补测 r3 与 r4 选择器不同的场景，准备重载后仍返回 r3 的选择器，显式提交后才变为 r4。核对 [ResourceSessionDriver](../../apps/harmony/vpn/ResourceSessionDriver.ts) 的提交点在重载、策略应用和取消检查之后。
 - 宿主 profile、session 基线与变异测试 PASS（10/10、55/55）。[UI 构建脚本测试](../../tests/ui/test_build.py) PASS（7 项），包括延迟注入。[协议样例](../../tests/session/profile_variants.test.cjs)对照 UI 派生和 sing-box 直接派生，固定 CLI 检查 28 份配置及回环选路 PASS。HarmonyOS 打包、设备 UI 与 VPN NOT RUN，留至 V4。
 
+V1 阶段自审（`34587a3`）未发现阻塞项。核对了 HAR 入口和分析函数签名、预检结果字段、启动和重载的取消检查、错误分类及选择器提交时序。
+
 ### V2 · 统一完整校验和错误处理
 
-- [ ] 保留 ProfileManager 的校验注入点。平台层提供异步原生检查和目录，当前实现提供派生配置。导入时仅在完整校验内部短暂持有派生正文。管理器和存储处理原文，从校验器只接收安全摘要、提示和诊断码，不依赖 N-API 或具体内核。
-- [ ] 明确区分派生拒绝、原生 `invalid_config`、桥接不可用和读写失败。检查异常按既有错误契约归类，禁止按原始消息猜测。派生失败不调桥，原生失败不发布成功摘要，错误和日志不包含正文、链接或底层异常原文。
-- [ ] 合并创建、替换和刷新中的重复转换。保留每个入口的来源校验、配额处理、失败记录和选择语义。保持候选写入、读回、校验和提交的原子边界，避免移到事务外重复校验。
+- [x] 保留 ProfileManager 的校验注入点。平台层提供异步原生检查和目录，当前实现提供派生配置。导入时仅在完整校验内部短暂持有派生正文。管理器和存储处理原文，从校验器只接收安全摘要、提示和诊断码，不依赖 N-API 或具体内核。
+- [x] 明确区分派生拒绝、原生 `invalid_config`、桥接不可用和读写失败。检查异常按既有错误契约归类，禁止按原始消息猜测。派生失败不调桥，原生失败不发布成功摘要，错误和日志不包含正文、链接或底层异常原文。
+- [x] 合并创建、替换和刷新中的重复转换。保留每个入口的来源校验、配额处理、失败记录和选择语义。保持候选写入、读回、校验和提交的原子边界，避免移到事务外重复校验。
+
+#### V2 验收记录
+
+- 新用例在 V1 基线上 FAIL。桥接不可用时调用方和订阅记录只能看到 store_error。现在保留外层 store_error，增加 validation_unavailable 诊断与三语重试提示。仅原生错误码 invalid_config 表示原生拒绝，异常消息不参与分类。
+- validateForImport 负责派生和原生调用。管理器仅在校验通过后填充摘要。同文更新走修订保护的 touchMetadata，变文和创建共用存储回调。校验拒绝以 ProfileActionError 退出，存储清理未提交候选，无需解析错误消息。
+- 宿主 profile 与 session 基线、10/10 与 55/55 变异、UI 构建脚本 7 项 PASS。原生替身覆盖派生拒绝、同步异常、异步拒绝和重试。管理器覆盖同文及变文失败、摘要保留和一次校验，控制器覆盖在线拒绝不触发重载或断开。真实桥接与设备 NOT RUN，留至 V4。
 
 ### V3 · 修订归属、兼容与恢复
 
@@ -90,4 +98,4 @@ V0 整体自审（`93668b6..7d489be`）未发现阻塞项。检查了两条本�
 
 ## 下一步
 
-下一步执行 V2，统一导入与刷新的完整校验及错误处理。V4 通过后再进入单核新运行路径。第二实现的资源可信性、联网和热进程副作用仍须独立验证，本任务通过不解除这些限制。
+下一步执行 V3，核对配置兼容、修订归属与恢复。V4 通过后再进入单核新运行路径。第二实现的资源可信性、联网和热进程副作用仍须独立验证，本任务通过不解除这些限制。

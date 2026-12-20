@@ -686,6 +686,53 @@ async function main() {
     }
   }
 
+  // A storage exception message is never a trusted diagnostic, even if it looks like one.
+  {
+    const { store, manager } = setup();
+    store.create = async () => { throw new StoreError('invalid_profile', 'private-marker'); };
+    const error = await expectActionError(manager.importFile('file', '{}', false), 'invalid_profile', 'private-marker');
+    assert.equal(error.detailCode, 'invalid_profile');
+  }
+
+  // A rejected or unavailable native check cannot publish candidate metadata.
+  for (const changed of [false, true]) {
+    let input = 'original';
+    let failure = '';
+    const validations = [];
+    const { manager, reader, files } = setup(async () => ({
+      statusCode: 200, location: '', body: textCodec.encode(input)
+    }), undefined, async body => {
+      validations.push(body);
+      if (failure === 'validation_unavailable') throw new ProfileActionError('store_error', failure);
+      return { ok: failure === '', code: failure, notes: ['note:one'], nodeCount: validations.length,
+        appScope: 'only', appCount: validations.length };
+    });
+    const { meta } = await manager.addSubscription('sub', 'https://example.test/feed', true);
+    const paths = files.paths();
+    if (changed) input = 'replacement';
+    for (failure of ['invalid_config', 'validation_unavailable']) {
+      const action = failure === 'invalid_config' ? 'invalid_profile' : 'store_error';
+      const error = await expectActionError(manager.refreshSubscription(meta.id), action);
+      assert.equal(error.detailCode, failure);
+      const [after] = await manager.list();
+      assert.equal(after.lastRefreshErrorCode, failure);
+      assert.equal(after.nodeCount, 1);
+      assert.equal(after.appCount, 1);
+      assert.equal(after.current.rev, 1);
+      assert.equal(await reader.readBody(meta.id + ':r1'), 'original');
+      assert.deepEqual(files.paths(), paths);
+    }
+    failure = '';
+    const retry = await manager.refreshSubscription(meta.id);
+    assert.deepEqual(validations, ['original', input, input, input]);
+    assert.equal(retry.meta.current.rev, changed ? 2 : 1);
+    assert.equal(retry.meta.lastRefreshErrorCode, '');
+    assert.equal(retry.meta.nodeCount, 4);
+    assert.equal(retry.meta.appCount, 4);
+    assert.equal(retry.meta.skippedNotesCount, 1);
+    assert.deepEqual(retry.notes, ['note:one']);
+  }
+
   // Race at the manager boundary. The UI normally serializes local imports.
   for (const unchanged of [true, false]) {
     const entered = Promise.withResolvers();

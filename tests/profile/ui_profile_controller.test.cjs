@@ -104,6 +104,7 @@ function setup(options = {}) {
     maxConfigBytes: 1024 * 1024,
     check: async (body) => {
       if (body === '{"outbounds":') return { ok: false, code: 'invalid:json', notes: [] };
+      if (body.includes('check-unavailable')) throw new ProfileActionError('store_error', 'validation_unavailable');
       if (body.includes('bad')) return { ok: false, code: 'invalid_config', notes: [] };
       return { ok: true, code: '', notes: ['trimmed'], nodeCount: 2, appScope: 'all', appCount: 0 };
     },
@@ -825,6 +826,15 @@ async function main() {
     const rejected = h.controller.snapshot().selectedMeta;
     assert.equal(rejected.lastRefreshErrorCode, 'invalid_config');
     assert.deepEqual(rejected.current, before.current);
+    assert.equal(h.contentChangedMetas.length, 0);
+    assert.equal(h.getDisconnectCount(), 0);
+
+    body = '{"outbounds":[{"type":"direct","tag":"check-unavailable"}]}';
+    h.controller.refreshSingle(before.id);
+    await waitIdle(h.controller);
+    const unavailable = h.controller.snapshot().selectedMeta;
+    assert.equal(unavailable.lastRefreshErrorCode, 'validation_unavailable');
+    assert.deepEqual(unavailable.current, before.current);
     assert.equal(h.contentChangedMetas.length, 0);
     assert.equal(h.getDisconnectCount(), 0);
 
