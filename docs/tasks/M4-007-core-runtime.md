@@ -1,6 +1,6 @@
 # M4-007 · 单核验证桥接层解耦与进程绑定
 
-- 状态：ready
+- 状态：in_progress
 - 基线：[PR #126](https://github.com/shpirt/proxypane/pull/126) 合并提交 `2650df7`，对应[路线图第 5 步](../roadmap.md#双内核交付顺序)。
 - 负责人：原生桥与应用生命周期维护者。独立审查者复核并发反例、包依赖和设备证据。
 - 依赖：[M4-006](M4-006-profile-validation.md) 的校验与派生边界、[单核基线](../evidence/2026-12-20-sing-box-baseline.md)、[ADR 0015](../decisions/0015-dual-core-process-isolation.md) 与[架构](../architecture.md)。
@@ -41,6 +41,13 @@
 
 先用故意移除认领、退出守卫、回执校验和提交条件的反例验证断言有效。记录基线包的依赖和现有首次调用顺序，标明探针能观察什么。先覆盖上述有限轨迹和关键顺序置换，不穷举所有事件组合。模型通过后再改生产路径。
 
+### L0 实测边界
+
+- [模型](../../tests/session/core_runtime_model.test.cjs)运行 `node tests/session/core_runtime_model.test.cjs`。两次首次请求按 A/B、完成前后、成功与否覆盖 16 种顺序。在交接的六个等待点插入重复请求、扩展重入、错误操作与实例回执、中断，再检查允许发出的命令。复核新增同核重启后旧 UI 实例或旧操作的附着请求，修正模型只按内核名放行的问题。另测同核演练、明确无扩展、证据缺失、取消、拒绝与写入失败。中断只验证进入阻断状态，崩溃后从磁盘恢复留到 L3。
+- Node 24 主机模型 PASS。单独在内存中移除异核拒绝、PID 消失、操作号、提交阶段、接管时扩展复查、扩展准入守卫，6/6 分别在首次使用、extensionExit、saved、committed、takeover、attach 触发预期断言。会话主机套件 PASS，可选 sing-box CLI NOT RUN。模型以认领为原子步骤，未验证真实锁、实际进程退出或持久化顺序。
+- 复用 [M4-006 普通未签名 Debug](../evidence/2026-12-20-profile-validation.md)（基线提交 `1b2a926`，SHA-256 前缀 `48413d5b0dbd937a`）。与 `2650df7` 的 apps、native、config、modules 无差异。用 build.py 的 elf_dynamic 读取 HAP 内三个 arm64 库，桥的 DT_NEEDED 直接包含 libppsingbox.so，该内核和 libc++_shared.so 各自仅依赖 libc.so。[UI 构建器](../../tests/ui/build.py)也调用 check_package，L1 须同步验证。
+- 调用顺序来自源码。EntryRuntime 初始化时读取一次 coreDescriptor，coreInfo 会触发指标读取。将 linked 简单改为“当前已加载”可能永久禁用首次连接。UI 校验可以独立调用 checkConfig。[ExtensionHost](../../apps/harmony/vpn/ExtensionHost.ts) 在 session.start 前发起异步 DNS 下发，完成顺序不固定。SetLocalDns 与 CheckConfig 都没有运行态前置条件。启动还会先安装回调，失败清理可能调用 Close。L1 应在这些入口分别验证，保证未加载时清理无副作用、装载错误不会被误报为参数或配置错误。
+
 ## L1 · 公共桥与装载
 
 1. 从 [core_adapter.h](../../native/bridge/core_adapter.h) 清点全部入口。公共层负责进程认领与结果发布，sing-box 适配器知道具体 ABI、符号和错误映射。优先沿用现有 C ABI，按 [cores.json](../../config/cores.json) 固定映射库名，拒绝来自配置、IPC 或用户输入的路径。
@@ -66,7 +73,7 @@
 
 | 验收项 | 方法与可复核结果 | 结果 |
 | --- | --- | --- |
-| L0 状态模型 | 主机重放关键轨迹，反例命中指定断言，记录探索边界 | NOT RUN |
+| L0 状态模型 | 主机重放关键轨迹，反例命中指定断言，记录探索边界 | PASS |
 | L1 构建与原生桥 | 主机装载器测试与包反例，按[工作流](../workflow.md#构建复用与清理)复用固定内核，核查实际 HAP 与加载采样 | NOT RUN |
 | L2 一致性 | 并发首次使用、环境重建、旧版无记录、异常目标、扩展先启动和迟到附着，核对实际调用次数与无越权装载 | NOT RUN |
 | L3 故障恢复 | 重启拒绝、退出超时、重复操作、提交失败、异常死亡与旧进程重入，分别注明注入或真实观察 | NOT RUN |
@@ -78,4 +85,4 @@
 
 ## 阻塞与下一步
 
-规划无前置阻塞。先清点所有首次装载触发点和包检查消费者，再写 L0 的最小反例。进程身份无法可靠确认、旧扩展可绕过授权、失败后必须同进程改绑，任一情况出现均暂停后续接入，回到 ADR 0015 评审。
+L0 无阻塞。L1 先为元数据查询、DNS 与校验首次调用、未装载时清理建立原生测试。进程身份无法可靠确认、旧扩展可绕过授权、失败后必须同进程改绑，任一情况出现均暂停后续接入，回到 ADR 0015 评审。
