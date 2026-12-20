@@ -51,6 +51,8 @@ def compile_ts(node, tsc, output):
     for adapter in ADAPTERS:
         cmd.extend([str(ROOT / f'apps/harmony/vpn/{adapter}.ets'),
                     str(output / f'apps/harmony/vpn/{adapter}.js')])
+    cmd.extend([str(ROOT / 'apps/harmony/entry/src/main/ets/vpnability/VpnAbility.ets'),
+                str(output / 'apps/harmony/vpn/VpnAbility.js')])
     for adapter in ('Language', 'LifecycleLog', 'VpnAuthObserver', 'LogListSource', 'DiagnosticExport', 'SubscriptionPaste',
                     'HarmonyPreferencesStorage', 'LocalSocketTransport', 'EntryRuntime', 'ProfileBinding', 'HarmonyProfileAccess'):
         cmd.extend([str(ROOT / f'apps/harmony/entry/src/main/ets/control/{adapter}.ets'),

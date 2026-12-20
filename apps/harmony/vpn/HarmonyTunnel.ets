@@ -1,6 +1,6 @@
 import { BusinessError } from '@kit.BasicServicesKit';
 import { vpnExtension } from '@kit.NetworkKit';
-import { TunnelResource } from '@proxypane/contract';
+import { ProcessEventKind, TunnelResource } from '@proxypane/contract';
 
 const ERR_VPN_EXISTS = 2203002;
 
@@ -12,9 +12,12 @@ export class HarmonyTunnel implements TunnelResource {
   private factory: () => vpnExtension.VpnConnection;
   private config: vpnExtension.VpnConfig;
   private connection: vpnExtension.VpnConnection | undefined = undefined;
+  private readonly record: (kind: ProcessEventKind) => void;
   private opened: boolean = false;
 
-  constructor(factory: () => vpnExtension.VpnConnection, config: vpnExtension.VpnConfig) {
+  constructor(factory: () => vpnExtension.VpnConnection, config: vpnExtension.VpnConfig,
+    record: (kind: ProcessEventKind) => void = (): void => {}) {
+    this.record = record;
     this.factory = factory;
     this.config = config;
   }
@@ -38,6 +41,7 @@ export class HarmonyTunnel implements TunnelResource {
       throw new Error('invalid_tun_fd');
     }
     this.opened = true;
+    this.record('tunnel_created');
     return fd;
   }
 
@@ -55,6 +59,7 @@ export class HarmonyTunnel implements TunnelResource {
     if (connection !== undefined) {
       await connection.destroy();
       this.connection = undefined;
+      this.record('tunnel_destroyed');
     }
     // The platform destroys the original TUN; never close its fd a second time here.
   }

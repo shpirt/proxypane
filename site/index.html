@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProxyPane — HarmonyOS 原生 sing-box VPN 与代理客户端</title>
+  <meta name="description" content="ProxyPane 是一款面向 HarmonyOS 7.0+ / HarmonyOS NEXT 手机和平板的开源 sing-box VPN 与网络代理客户端。支持订阅导入、规则分流、节点测速与应用分流，已上架华为应用市场香港区。">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111419" media="(prefers-color-scheme: dark)">
+  <meta name="google-site-verification" content="32_Kq04rHiLJnhMRfOwogY-DX_nU2ZYjw8ldsySlGTs">
+
+  <link rel="canonical" href="https://shpirt.github.io/proxypane/">
+  <link rel="alternate" hreflang="zh-Hans" href="https://shpirt.github.io/proxypane/">
+  <link rel="alternate" hreflang="en" href="https://shpirt.github.io/proxypane/en/">
+  <link rel="alternate" hreflang="x-default" href="https://shpirt.github.io/proxypane/en/">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ProxyPane">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:title" content="ProxyPane — HarmonyOS 原生 sing-box VPN 与代理客户端">
+  <meta property="og:description" content="面向 HarmonyOS 7.0+ / HarmonyOS NEXT 手机与平板的开源网络代理客户端，基于 sing-box 内核，支持配置导入、节点测速、应用分流与实时连接监控。">
+  <meta property="og:url" content="https://shpirt.github.io/proxypane/">
+  <meta property="og:image" content="https://shpirt.github.io/proxypane/assets/proxypane.png">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ProxyPane — HarmonyOS 原生 sing-box VPN 与代理客户端">
+  <meta name="twitter:description" content="面向 HarmonyOS 7.0+ 手机与平板的开源 sing-box VPN 与代理客户端，已上架华为应用市场香港区。">
+  <meta name="twitter:image" content="https://shpirt.github.io/proxypane/assets/proxypane.png">
+
+  <link rel="icon" href="assets/icon.png" type="image/png">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <link rel="stylesheet" href="styles.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "ProxyPane",
+    "operatingSystem": "HarmonyOS 7.0+",
+    "applicationCategory": "UtilitiesApplication",
+    "softwareVersion": "0.1.5",
+    "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+    "description": "面向 HarmonyOS 7.0+ / HarmonyOS NEXT 手机和平板的开源 sing-box VPN 与网络代理客户端，支持订阅导入、策略分流、节点测速与应用分流。",
+    "url": "https://shpirt.github.io/proxypane/",
+    "downloadUrl": "https://github.com/shpirt/proxypane/releases",
+    "installUrl": "https://appgallery.huawei.com/app/detail?id=com.shpirt.proxypane",
+    "codeRepository": "https://github.com/shpirt/proxypane",
+    "screenshot": "https://shpirt.github.io/proxypane/assets/proxypane.png",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "ProxyPane 内置节点或代理服务吗？",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "不内置。ProxyPane 是纯开源客户端，不提供节点、代理服务器或订阅服务。你需要自行准备合法有效的 sing-box JSON 配置或 HTTPS 订阅链接。"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "如何在鸿蒙手机和平板上安装 ProxyPane？",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "使用香港区华为账号在设备的华为应用市场搜索 ProxyPane 即可安装；也可以从 GitHub Releases 下载未签名的 arm64-v8a HAP 包自行签名安装。升级时建议沿用同一渠道和签名。"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "支持哪些 HarmonyOS 版本与架构？",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "适用于 HarmonyOS 7.0 及以上（API 26+，arm64-v8a）的手机与平板设备，基于固定 sing-box v1.14.7 内核。"
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <div class="hero-stage">
+    <div class="container">
+      <header class="nav">
+        <a class="brand" href="./">
+          <img src="assets/icon.png" width="26" height="26" alt="ProxyPane">
+          <span>ProxyPane</span>
+        </a>
+        <nav class="nav-links" aria-label="主导航">
+          <a class="nav-anchor" href="#features">特性</a>
+          <a class="nav-anchor" href="#install">安装</a>
+          <a class="nav-anchor" href="#privacy">隐私与边界</a>
+          <a class="lang-link" href="en/" hreflang="en" lang="en">English</a>
+          <a href="https://github.com/shpirt/proxypane" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+      </header>
+
+      <section class="hero">
+        <h1>ProxyPane</h1>
+        <p class="hero-sub">
+          HarmonyOS 手机与平板上的开源 sing-box VPN 客户端。导入自己的配置或订阅，切换分流模式、测试节点延迟，并按应用管理网络出口。
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://appgallery.huawei.com/app/detail?id=com.shpirt.proxypane" target="_blank" rel="noopener noreferrer">华为应用市场（香港区）</a>
+          <a class="btn btn-secondary" href="https://github.com/shpirt/proxypane/releases" target="_blank" rel="noopener noreferrer">GitHub Releases（v0.1.5）</a>
+        </div>
+        <p class="spec-line">HarmonyOS 7.0+（API 26）· arm64-v8a · sing-box v1.14.7 · GPL-3.0-or-later · 不内置节点或订阅</p>
+
+        <figure class="preview">
+          <img src="assets/proxypane.png" width="1600" height="960" alt="ProxyPane 在 HarmonyOS 手机与平板上的首页界面预览">
+          <figcaption>手机与平板首页界面（图中连接状态、流量与订阅用量为演示数据）</figcaption>
+        </figure>
+      </section>
+    </div>
+  </div>
+
+  <main>
+    <section id="features" class="section">
+      <div class="container">
+        <h2 class="section-title">核心能力</h2>
+        <p class="section-desc">原生 ArkTS 界面直连固定版本的 sing-box 内核，保持清晰、克制与可预期的操作反馈。</p>
+
+        <div class="cap-grid">
+          <div class="cap-item">
+            <div class="cap-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/></svg>
+              <h3>路由与出口切换</h3>
+            </div>
+            <p>连接期间支持规则、全局与直连模式切换，可调整全局出口节点与 DNS 解析策略。</p>
+          </div>
+
+          <div class="cap-item">
+            <div class="cap-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+              <h3>策略组与批量测速</h3>
+            </div>
+            <p>按策略组浏览、搜索与排序节点，支持分组一键测速，并在网格与列表视图间切换。</p>
+          </div>
+
+          <div class="cap-item">
+            <div class="cap-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+              <h3>应用分流</h3>
+            </div>
+            <p>支持跟随配置、全部应用、绕过指定与仅代理指定应用；内置常见鸿蒙应用目录并支持批量粘贴包名。</p>
+          </div>
+
+          <div class="cap-item">
+            <div class="cap-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <h3>本地校验与无感更新</h3>
+            </div>
+            <p>配置导入前在本地由 sing-box 校验；订阅内容未变更时刷新不会打断现有 VPN 连接。</p>
+          </div>
+
+          <div class="cap-item">
+            <div class="cap-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              <h3>连接管理与运行日志</h3>
+            </div>
+            <p>查看活跃与已关闭连接明细、按域名或规则搜索并断开连接；支持内核日志筛选与按次进程日志。</p>
+          </div>
+
+          <div class="cap-item">
+            <div class="cap-head">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
+              <h3>手机与平板自适应</h3>
+            </div>
+            <p>平板横屏采用双栏仪表盘与分栏日志视图，支持浅色 / 深色主题与简中、繁中、English。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="split-grid">
+          <article id="install" class="info-card">
+            <h2>安装与首次连接</h2>
+            <div class="info-block">
+              <h3>华为应用市场（香港区）</h3>
+              <p>使用香港区华为账号在鸿蒙设备的「应用市场」搜索 <strong>ProxyPane</strong> 安装；网页链接无法直接拉起时请在设备端搜索。</p>
+            </div>
+            <div class="info-block">
+              <h3>GitHub Releases</h3>
+              <p>提供未签名的 <code>arm64-v8a</code> HAP、预编译内核 <code>libppsingbox.so</code> 与 SPDX 许可清单，可自行签名安装。升级时建议沿用原渠道和签名。</p>
+            </div>
+            <div class="info-block">
+              <h3>开始使用</h3>
+              <p>请自备 sing-box JSON 配置或 HTTPS 订阅。打开首页选择「添加订阅链接」或「从本地文件导入」，核对「当前配置」后点按电源按钮并授予系统 VPN 权限即可。</p>
+            </div>
+          </article>
+
+          <article id="privacy" class="info-card">
+            <h2>隐私与使用边界</h2>
+            <div class="info-block">
+              <h3>纯客户端工具</h3>
+              <p>ProxyPane 不提供任何代理节点、服务器或订阅服务，所有配置均由用户自行准备。</p>
+            </div>
+            <div class="info-block">
+              <h3>本地存储与日志</h3>
+              <p>自 0.1.4 起，新增或替换的配置正文与订阅链接以明文保存在应用私有目录，详情页会显示完整链接；内核日志与诊断包未经自动脱敏，分享截图或反馈前请先遮挡敏感信息。</p>
+            </div>
+            <div class="info-block">
+              <h3>已知平台限制</h3>
+              <p>在已测试的鸿蒙平板上，访问同一 Wi-Fi 网段设备的 IPv4 TCP 请求在「全部应用」和「仅代理以下应用」模式下均未进入 VPN；从最近任务划掉应用会断开 VPN。</p>
+            </div>
+            <div class="info-links">
+              <a href="https://github.com/shpirt/proxypane/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">安全说明</a>
+              <a href="https://github.com/shpirt/proxypane/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>
+              <a href="https://github.com/shpirt/proxypane/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GPL-3.0-or-later</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>ProxyPane · 开源 HarmonyOS 代理客户端 · GPL-3.0-or-later</span>
+      <div class="footer-links">
+        <a href="https://github.com/shpirt/proxypane" target="_blank" rel="noopener noreferrer">项目源码</a>
+        <a href="https://github.com/shpirt/proxypane/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/shpirt/proxypane/issues" target="_blank" rel="noopener noreferrer">反馈问题</a>
+        <a href="en/" hreflang="en" lang="en">English</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

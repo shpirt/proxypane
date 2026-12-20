@@ -73,7 +73,7 @@ export {
   parseUint64Safe, presentConnectionRow, stripDestinationPort
 } from './Connections';
 export {
-  decodeProcessEvent, encodeProcessEvent, groupProcessEvents, PROCESS_EVENT_LIMIT, ProcessEvent,
+  decodeProcessEvent, encodeProcessEvent, groupProcessEvents, historyLink, PROCESS_EVENT_LIMIT, ProcessEvent,
   ProcessEventKind, ProcessGroup, processMessage, ProcessRole
 } from './ProcessHistory';
 export { AppLanguage, LanguagePreference, languagePreference, resolveLanguage, setStringLookup, tr } from './Localization';

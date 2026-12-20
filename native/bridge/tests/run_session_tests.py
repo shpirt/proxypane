@@ -19,7 +19,7 @@ TESTS = Path(__file__).resolve().parent / "session"
 BRIDGE = ROOT / "native/bridge"
 sys.path.insert(0, str(ROOT / "tests/session"))
 from packages import link_packages  # noqa: E402  (shared with tests/session/run_tests.py)
-SCENARIOS = ("single-session", "invalid-input", "start-failure-latches", "uncertain-start", "uncertain-close",
+SCENARIOS = ("tunnel-state", "single-session", "invalid-input", "start-failure-latches", "uncertain-start", "uncertain-close",
              "stop-waits-for-drain-and-finalize", "drain-timeout-retry", "cancel-wakes-start",
              "env-exit-keeps-delivered", "env-exit-latches-unused-process",
              "runtime-groups-select-probe", "stop-cancels-inflight-probe",

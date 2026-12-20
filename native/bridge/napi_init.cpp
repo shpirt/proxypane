@@ -5,9 +5,53 @@
 #include "core_adapter.h"
 #include "session/session_napi.h"
 
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <net/if.h>
 #include <string>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 namespace {
+// Read only the interface used by HarmonyTrafficSampler. Never borrow or close the core's TUN fd.
+const char *ReadTunnelState()
+{
+#ifdef SOCK_CLOEXEC
+    const int probe = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+#else
+    // Darwin host tests use an SDK without the atomic socket flag.
+    const int probe = socket(AF_INET, SOCK_DGRAM, 0);
+    if (probe >= 0 && fcntl(probe, F_SETFD, FD_CLOEXEC) < 0) {
+        close(probe);
+        return "unknown";
+    }
+#endif
+    if (probe < 0) {
+        return "unknown";
+    }
+    struct ifreq request {};
+    std::memcpy(request.ifr_name, "vpn-tun", sizeof("vpn-tun"));
+    const int result = ioctl(probe, SIOCGIFFLAGS, &request);
+    const int error = errno;
+    close(probe);
+    if (result < 0) {
+        return error == ENODEV || error == ENXIO ? "missing" : "unknown";
+    }
+    return (request.ifr_flags & IFF_UP) != 0 ? "up" : "down";
+}
+
+napi_value TunnelState(napi_env env, napi_callback_info)
+{
+    napi_value value = nullptr;
+    if (napi_create_string_utf8(env, ReadTunnelState(), NAPI_AUTO_LENGTH, &value) != napi_ok) {
+        napi_throw_error(env, "TUNNEL_STATE", "Cannot create tunnel state");
+        return nullptr;
+    }
+    return value;
+}
+
 napi_value CoreInfo(napi_env env, napi_callback_info)
 {
     // Bounded JSON describing the compiled-in core; values come from the adapter, not from input.
@@ -25,6 +69,7 @@ napi_value CoreInfo(napi_env env, napi_callback_info)
 napi_value Init(napi_env env, napi_value exports)
 {
     napi_property_descriptor properties[] = {
+        {"tunnelState", nullptr, TunnelState, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"coreInfo", nullptr, CoreInfo, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     if (napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) != napi_ok ||

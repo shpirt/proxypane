@@ -202,18 +202,73 @@ async function main() {
     await stopped;
   }
   {
-    const wants = [];
+    const wants = [], events = [], failures = [];
+    let current = true;
+    const stopVpnExtensionAbility = want => {
+      wants.push(want);
+      if (failures.length) {
+        const failure = failures.shift();
+        if (failure.sync) throw failure;
+        return Promise.reject(failure);
+      }
+      return Promise.resolve();
+    };
     const load = Module._load;
     Module._load = function (request, ...rest) {
       if (request === '@kit.NetworkKit') {
-        return { vpnExtension: { stopVpnExtensionAbility: async want => { wants.push(want); } } };
+        return { vpnExtension: { stopVpnExtensionAbility } };
       }
       return load.call(this, request, ...rest);
     };
     const { HarmonyExtensionExit } = require(path.join(directory, 'HarmonyExtensionExit.js'));
     Module._load = load;
-    await new HarmonyExtensionExit('com.example.app', 'VpnAbility').end();
-    assert.deepEqual(wants, [{ bundleName: 'com.example.app', abilityName: 'VpnAbility' }]);
+    function stop(...errors) {
+      wants.length = events.length = 0;
+      failures.push(...errors);
+      return new HarmonyExtensionExit('com.example.app', 'VpnAbility',
+        kind => events.push(kind), () => current).end();
+    }
+    const want = { bundleName: 'com.example.app', abilityName: 'VpnAbility' };
+    await stop();
+    assert.deepEqual(wants, [want]);
+    assert.deepEqual(events, []);
+    for (const code of [401, 16000001, 16000002, 16000006, 16000011, 16200001, 999, '16000050', undefined]) {
+      const error = { code, message: 'private' };
+      await assert.rejects(stop(error), e => e === error);
+      assert.deepEqual(wants, [want]);
+      assert.deepEqual(events, [Number.isInteger(code) && code !== 999 ? 'exit_failed_' + code : 'exit_failed']);
+    }
+    const transient = { code: 16000050 };
+    const originalTimer = global.setTimeout;
+    const timers = [];
+    global.setTimeout = (callback, delay) => timers.push({ callback, delay });
+    try {
+      for (const scenario of ['success', 'double', 'different', 'destroyed']) {
+        const last = { code: scenario === 'different' ? 401 : 16000050 };
+        const failAgain = scenario === 'double' || scenario === 'different';
+        const result = failAgain ? stop({ ...transient, sync: true }, last) : stop(transient);
+        await tick();
+        assert.deepEqual(wants, [want]);
+        assert.deepEqual(events, ['exit_failed_16000050']);
+        assert.equal(timers.length, 1);
+        const timer = timers.shift();
+        assert.equal(timer.delay, 500);
+        current = scenario !== 'destroyed';
+        timer.callback();
+        if (failAgain) await assert.rejects(result, e => e === last);
+        else await result;
+        assert.deepEqual(wants, current ? [want, want] : [want]);
+        const expected = ['exit_failed_16000050'];
+        if (current) expected.push('exit_retry');
+        if (failAgain) expected.push('exit_failed_' + last.code);
+        assert.deepEqual(events, expected);
+        assert.equal(timers.length, 0);
+      }
+      await stop();
+      assert.deepEqual(wants, []);
+    } finally {
+      global.setTimeout = originalTimer;
+    }
   }
   console.log('PASS: Extension session host and native core resource with fakes; native runtime in its own suite');
 }

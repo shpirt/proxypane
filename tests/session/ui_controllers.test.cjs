@@ -177,9 +177,9 @@ function setupHarness(overrides = {}) {
     onNotificationSync: () => {},
     onNotificationReconcileStartup: () => { calls.push(['reconcileStartup']); },
     onResetLogs: () => { calls.push(['resetLogs']); },
-    onProcessEvent: (attempt, kind) => {
+    onProcessEvent: (attempt, kind, epoch) => {
       if (kind === 'interrupted') unexpectedLogs.push(kind);
-      overrides.onProcessEvent?.(attempt, kind);
+      overrides.onProcessEvent?.(attempt, kind, epoch);
     },
     onAutoLogSync: () => {},
     onRoutingRead: state => nodesCtrl?.setRoutingReadState(state),
@@ -1305,6 +1305,51 @@ async function main() {
     assert.equal(await h.session.reloadSelectedProfile(), true);
     assert.equal(h.calls.filter((c) => c[0] === 'stop').length, stopsBefore + 1);
     assert.equal(h.session.snapshot().runningProfileId, 'prof-c');
+  }
+
+  {
+    const events = [];
+    const h = setupHarness({ onProcessEvent: (a, kind, epoch) => events.push([a, kind, epoch]) });
+    const active = makeSnapshot('session', 'Connected', 'op-passive');
+    h.session.observeSnapshot(active);
+    h.session.observeSnapshot(active);
+    h.client.epoch = 'epoch-2';
+    h.session.observeSnapshot(active);
+    h.client.epoch = '';
+    h.session.observeServiceEnded(false, active);
+    assert.deepEqual(events, [[0, 'attached', 'epoch-1'], [0, 'attached', 'epoch-2'], [0, 'ended', 'epoch-2']]);
+    h.session.dispose();
+  }
+
+  // An attached UI has no local attempt. Reload events still belong to the original UI start.
+  for (const source of ['profile', 'policy']) {
+    for (const [error, outcome] of [['', 'reloaded'], ['core_error', 'reload_failed'],
+      ['tunnel_plan_changed', 'reconnect']]) {
+      const epoch = '12345678-1234-4234-8234-123456789abc';
+      const start = { role: 'ui', time: 1, sequence: 1, attempt: epoch + '-1', kind: 'starting',
+        link: contract.historyLink(epoch) };
+      const events = [start];
+      const h = setupHarness({ onProcessEvent: (attempt, kind, serviceEpoch) => {
+        if (attempt === 0) events.push({ ...start, time: events.length + 1, attempt: '', kind,
+          link: contract.historyLink(serviceEpoch) });
+      } });
+      h.session.setSelectedProfile('prof-a', makeRouting());
+      h.client.epoch = epoch;
+      h.client.connected = true;
+      h.client.connectionStatus = 'connected';
+      h.session.observeStatus('connected');
+      h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'op-passive'), profileRef: 'prof-a:r1' });
+      if (error) h.client.reloadError = new Error(error);
+      if (source === 'profile') {
+        await h.session.reloadSelectedProfile();
+      } else {
+        await h.session.applyPolicyChange({ routingMode: 'rule', dnsStrategy: 'doh', globalOutbound: '' });
+      }
+      const original = contract.groupProcessEvents(events).find(group => group.key === start.attempt);
+      assert.deepEqual(original.events.slice(0, 4).map(event => event.kind),
+        ['starting', 'attached', 'reload', outcome], source + '/' + outcome);
+      h.session.dispose();
+    }
   }
 
   // 7. R06: initial attach timeout keeps syncing with offline guard active, subscribes on delayed connect, and clears on service_ended.

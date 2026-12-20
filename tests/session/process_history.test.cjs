@@ -27,7 +27,7 @@ const io = {
   }
 };
 fake('@kit.CoreFileKit', { fileIo: io });
-fake('@kit.PerformanceAnalysisKit', { hilog: { warn: (...args) => warnings.push(args) } });
+fake('@kit.PerformanceAnalysisKit', { hilog: { info() {}, warn: (...args) => warnings.push(args) } });
 const { appendLifecycleLog: append, readLifecycleLog: read, clearLifecycleLog: clear } = load('LifecycleLog.js');
 const dir = 'sandbox';
 const id = '00000000-0000-4000-8000-000000000000-';
@@ -35,6 +35,13 @@ const event = { time: 1000, role: 'ui', sequence: 1, kind: 'requested', attempt:
 const encoded = encodeProcessEvent({ ...event, detail: 'private detail' });
 assert(!encoded.includes('private'));
 assert.deepEqual(decodeProcessEvent(encoded.trim()), event);
+for (const kind of ['exit_failed_16000050', 'exit_retry', 'exit_failed_401', 'exit_failed']) {
+  const failure = { ...event, role: 'vpn', kind };
+  const line = encodeProcessEvent({ ...failure, message: 'private payload' });
+  assert.deepEqual(decodeProcessEvent(line.trim()), failure);
+  assert(!line.includes('private'));
+}
+assert.equal(decodeProcessEvent(encoded.trim().replace('requested', 'exit_failed_999')), undefined);
 for (const bad of [{ time: NaN }, { role: 'private' }, { attempt: 'private' }, { kind: 'constructor' }]) {
   assert.throws(() => encodeProcessEvent({ ...event, ...bad }));
 }
@@ -100,6 +107,69 @@ clear(dir);
 assert.deepEqual(read(dir), []);
 append(dir, 'ui', 'requested', id + '7');
 assert.deepEqual(read(dir).map(g => g.key), [id + '7']);
+// Reattachment after UI recreation is linked only by the service lifetime, never by nearby timestamps.
+clear(dir);
+const epoch = '01234567-1234-4222-8123-111122223333';
+const other = '01234567-1234-4222-8123-111122223334';
+append(dir, 'ui', 'requested', id + '1');
+append(dir, 'vpn', 'service_created', '', epoch);
+append(dir, 'ui', 'starting', id + '1', epoch);
+append(dir, 'vpn', 'tunnel_up', '', epoch);
+append(dir, 'vpn', 'tunnel_down', '', other);
+append(dir, 'ui', 'attached', '', epoch);
+append(dir, 'vpn', 'tunnel_lost', '', epoch);
+const linked = read(dir);
+assert.equal(linked[0].key, id + '1');
+assert.equal(linked[0].outcome, 'interrupted');
+assert.equal(linked[0].partial, false);
+assert.deepEqual(linked[0].events.map(e => e.kind).sort(),
+  ['attached', 'requested', 'service_created', 'starting', 'tunnel_lost', 'tunnel_up']);
+assert.deepEqual(linked[1].events.map(e => e.kind), ['tunnel_down']);
+assert(!Array.from(files.values()).join('').includes(epoch));
+assert.throws(() => encodeProcessEvent({ ...event, link: 'invalid' }));
+const path = dir + '/process-ui.v2';
+files.set(path, 'private broken line\n' + files.get(path));
+files.set(dir + '/process-vpn.v1', encodeProcessEvent({ ...event, role: 'vpn', attempt: '', kind: 'service_destroyed' }));
+const recovered = read(dir);
+assert.equal(recovered[0].events.length, 6);
+assert.ok(recovered[1].events.some(e => e.kind === 'history_gap'));
+assert.ok(recovered[1].events.some(e => e.kind === 'service_destroyed'));
+assert(!JSON.stringify(recovered).includes('private'));
+clear(dir);
+assert.equal(files.size, 0);
+// Exercise the real ability callback and storage, including destruction after context teardown.
+{
+  let input;
+  fake('@kit.NetworkKit', { VpnExtensionAbility: class {} });
+  fake('@kit.ArkTS', { process: { pid: 1 }, util: { generateRandomUUID: () => epoch } });
+  fake('@proxypane/vpn/HarmonyExtensionAssembly', { openExtensionHost(x) { input = x; } });
+  fake('@proxypane/profile-store/harmony/HarmonyStore', { openProfileReader: () => ({}) });
+  fake('../control/ControlRevision', { selfInfo: () => ({}) });
+  fake('../control/LifecycleLog', load('LifecycleLog.js'));
+  fake('./NativeBindings', { BridgeControl: class {}, BridgeSession: class {} });
+  const Ability = load('VpnAbility.js').default;
+  const ability = new Ability();
+  ability.context = { filesDir: dir };
+  ability.onCreate({});
+  const previous = input;
+  assert.ok(previous.isCurrent());
+  append(dir, 'ui', 'starting', id + '1', epoch);
+  input.record('exit_failed_16000050');
+  ability.context = undefined;
+  ability.onDestroy();
+  assert.equal(previous.isCurrent(), false);
+  const history = read(dir);
+  assert.equal(history.length, 1);
+  assert.deepEqual(history[0].events.filter(e => e.role === 'vpn').map(e => e.kind),
+    ['service_created', 'exit_failed_16000050', 'service_destroyed']);
+  clear(dir);
+  ability.context = { filesDir: dir };
+  ability.onCreate({});
+  assert.ok(input.isCurrent());
+  assert.equal(previous.isCurrent(), false);
+  ability.onDestroy();
+  clear(dir);
+}
 const callbacks = [];
 const removed = [];
 let created = 0;

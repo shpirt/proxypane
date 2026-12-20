@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://shpirt.github.io/proxypane/sitemap.xml
