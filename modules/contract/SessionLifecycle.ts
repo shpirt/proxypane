@@ -48,6 +48,7 @@ export class SessionLifecycle {
   private deniedAttempt: number = 0;
   private stopped: boolean = false;
   private subscribeOnConnect: boolean = false;
+  private cleanup: Promise<StopResult | undefined> | undefined = undefined;
   private pendingStop: Promise<boolean> | undefined = undefined;
 
   constructor(ports: SessionLifecyclePorts, disposed: () => boolean) {
@@ -90,7 +91,7 @@ export class SessionLifecycle {
     }
     if (this.cancelled(attempt)) {
       const rev = this.ports.getRevision();
-      if (rev) this.ports.client.stop(this.ports.getEndpoint(), rev).catch((): void => {});
+      if (rev) this.cleanupLateLaunch(this.ports.getEndpoint(), rev);
     }
     return false;
   }
@@ -127,7 +128,7 @@ export class SessionLifecycle {
   private interrupted(attempt: number, endpoint: string, rev: string, launched: boolean): boolean {
     if (this.disposed() || this.denied(attempt)) return true;
     if (!this.cancelled(attempt)) return false;
-    if (launched) this.ports.client.stop(endpoint, rev).catch((): void => {});
+    if (launched) this.cleanupLateLaunch(endpoint, rev);
     this.ports.onShow('message', 'Connection cancelled');
     return true;
   }
@@ -136,6 +137,10 @@ export class SessionLifecycle {
     starting: () => void): Promise<ChannelResult> {
     const endpoint = this.ports.getEndpoint();
     const client = this.ports.client;
+    if (this.cleanup) {
+      await this.cleanup;
+      if (this.disposed() || this.cancelled(attempt)) return 'handled';
+    }
     const attached = client.isConnected();
     let existing = last;
     if (!attached) {
@@ -204,7 +209,31 @@ export class SessionLifecycle {
     this.attempt++;
   }
 
+  // A late launch may create an endpoint after the first stop checked for it.
+  // Concurrent client.stop calls invalidate each other's transport token.
+  private cleanupLateLaunch(endpoint: string, rev: string): void {
+    if (!this.stopped || this.cleanup) return;
+    this.cleanup = this.stopAfterLaunch(endpoint, rev).finally((): void => {
+      this.cleanup = undefined;
+    });
+  }
+
+  private async stopAfterLaunch(endpoint: string, rev: string): Promise<StopResult | undefined> {
+    try {
+      if (this.pendingStop) await this.pendingStop;
+      if (this.disposed() || !this.stopped) return undefined;
+      return await this.ports.client.stop(endpoint, rev);
+    } catch (_error) {
+      return undefined;
+    }
+  }
+
   async stopChannel(endpoint: string, rev: string): Promise<StopResult | undefined> {
+    if (this.cleanup) {
+      const result = await this.cleanup;
+      if (!result && !this.disposed()) throw new Error('stop_unconfirmed');
+      return result;
+    }
     try {
       return await this.ports.client.stop(endpoint, rev);
     } catch (error) {

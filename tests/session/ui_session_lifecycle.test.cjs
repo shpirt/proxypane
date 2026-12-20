@@ -95,6 +95,79 @@ async function main() {
     h.nodesCtrl.dispose();
   }
 
+  // A second client.stop invalidates the first request's token. Delay the
+  // initial stop until both late launch signals have had a chance to arrive.
+  for (const action of ['cleanup', 'dispose', 'retry']) {
+    const launch = Promise.withResolvers();
+    const stop = Promise.withResolvers();
+    const h = observe({ startVpnExtension: () => launch.promise });
+    const connecting = h.session.connectVpn();
+    await drain();
+    let token = 0;
+    h.client.stop = async () => {
+      const current = ++token;
+      if (current === 1) await stop.promise;
+      if (current !== token) throw new Error('stop aborted');
+      return { ended: true };
+    };
+    const stopping = h.session.disconnectVpn();
+    h.session.handleAuthResult(1, true);
+    launch.resolve();
+    await drain();
+    assert.equal(token, 1); // rejects: late cleanup overlaps user stop
+    if (action === 'dispose') h.session.dispose();
+    if (action === 'retry') h.session.disconnectVpn();
+    stop.resolve();
+    assert.equal(await stopping, action !== 'dispose');
+    assert.equal(await connecting, false);
+    await drain();
+    assert.equal(token, action === 'dispose' ? 1 : 2);
+    assert.equal(h.count('start'), 0);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
+  // Once a post-stop cleanup has begun, a new attempt waits for its transport.
+  for (const fail of [false, true]) {
+    const launch = Promise.withResolvers();
+    const cleanup = Promise.withResolvers();
+    const h = observe({ startVpnExtension: () => launch.promise });
+    const first = h.session.connectVpn();
+    await drain();
+    assert.equal(await h.session.disconnectVpn(), true);
+    h.client.stop = () => cleanup.promise;
+    launch.resolve();
+    assert.equal(await first, false);
+    const next = h.session.connectVpn();
+    await drain();
+    assert.equal(h.count('startVpnExtension'), 1);
+    if (fail) cleanup.reject(new Error('endpoint gone'));
+    else cleanup.resolve({ ended: true });
+    assert.equal(await next, true);
+    assert.equal(h.count('startVpnExtension'), 2);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
+  // An explicit stop joining failed cleanup must still publish its outcome.
+  {
+    const launch = Promise.withResolvers();
+    const cleanup = Promise.withResolvers();
+    const h = observe({ startVpnExtension: () => launch.promise });
+    const first = h.session.connectVpn();
+    await drain();
+    assert.equal(await h.session.disconnectVpn(), true);
+    h.client.stop = () => cleanup.promise;
+    launch.resolve();
+    assert.equal(await first, false);
+    const joined = h.session.disconnectVpn();
+    cleanup.reject(new Error('stop unavailable'));
+    assert.equal(await joined, false);
+    assert.equal(h.events.at(-1)[1], 'unconfirmed');
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
   for (const late of [false, true]) {
     const gate = Promise.withResolvers();
     const h = observe({ startVpnExtension: () => gate.promise });

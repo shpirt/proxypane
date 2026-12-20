@@ -36,6 +36,8 @@ MUTATIONS = [
      'if (this.disposed) {\n      return false;\n    }\n    this.trackSnapshot(snapshot);', LIFECYCLE),
     ('reconnect ignores second stop', SESSION,
      'this.stopBusy || generation !== this.lifecycle.generation ||', 'this.stopBusy ||', LIFECYCLE),
+    ('late cleanup overlaps user stop', 'modules/contract/SessionLifecycle.ts',
+     'if (this.pendingStop) await this.pendingStop;', '', LIFECYCLE),
     ('duplicate stop RPC', 'modules/contract/SessionLifecycle.ts',
      'if (this.pendingStop !== undefined) {\n      return this.pendingStop;\n    }', '', LIFECYCLE),
     ('reload trusts replaced session', EXECUTION,
