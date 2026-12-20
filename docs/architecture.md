@@ -136,6 +136,8 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 ## 会话与事件
 
+[UI 会话状态机审计与 UML](reviews/2026-12-20-ui-session-state-audit.md) 记录了 `0a979a1` 的状态转移、并发边界和重构评估。
+
 `modules/contract`、`modules/profile-store` 与 `apps/harmony/vpn` 已注册为本地源码 HAR，通过包名入口（`.ets` 文件经子路径，如 `@proxypane/vpn/HarmonyTunnel`）引用，保留 `useNormalizedOHMUrl`。
 
 **应用分流。** [UiAppProxyEditor](../modules/contract/UiAppProxyEditor.ts) 维护两份独立名单和本次编辑的模式。跟随配置的只读名单来自当前路由能力中的 `profileApps`，使用平台覆盖前的已校验应用范围。会话运行时按运行中的配置版本读取，离线时按选中配置读取。缺少分析结果时显示不可用。内置应用目录提供名称和选择入口，更新目录不改写已保存的包名。名单变更通过偏好存储串行保存，保留上次确认的策略。进入应用选择器时保留草稿。退出分流页时只提交一次变更，由会话协调器负责校验、按需重连和确认策略。失败时界面回到会话当前策略，写入失败另行提示。
@@ -205,7 +207,7 @@ stateDiagram-v2
   Failed --> Idle: cleanup verified
 ```
 
-服务串行化状态迁移，耗时操作在工作线程异步执行，不能用等待 start 的命令队列阻塞 disconnect/cancel。重复 connect 合并，disconnect 可取消启动。每次会话有 `sessionId`，命令有 `requestId`，事件有单调 `sequence`，丢弃旧会话/乱序事件。事件至少有状态变更、流量快照、策略组更新、结构化错误。流量累计使用可无损表达 64 位数值的序列化形式；日志和采样队列有界并支持退订。
+扩展受理启动后异步获取资源，允许停止请求取消启动。UI 执行器拒绝忙碌时的重复启动。按[控制协议](../modules/contract/ControlProtocol.ts)，握手建立 `epoch`，请求用 `id` 匹配应答，启动和重载用 `operationId` 区分操作。[控制客户端](../modules/contract/ControlSessionClient.ts) 丢弃旧传输的帧、没有待处理请求的应答，以及 `epoch` 不匹配或 `seq` 不递增的事件。订阅事件只有状态和流量，策略组及日志按请求读取。
 
 错误包含 `code`、`stage`、`retryable`、脱敏说明和诊断 ID，统一错误码包括权限拒绝、权限撤销、配置无效、能力不支持、TUN 创建失败、socket 保护失败、内核启动失败、网络丢失、清理失败。界面按错误码展示文案。
 
