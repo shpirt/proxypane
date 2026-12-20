@@ -13,6 +13,18 @@ import { bindAppCore, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
 import { appendLifecycleLog } from '../control/LifecycleLog';
 import { BridgeControl, BridgeSession } from './NativeBindings';
 
+function launchTicket(want: Want): string {
+  const params = want.parameters;
+  // On HarmonyOS 7 the authorization dialog can wrap caller parameters once.
+  // Never retry a malformed or stale direct ticket via the wrapped path.
+  const direct = params?.ppLaunch;
+  if (direct !== undefined) return typeof direct === 'string' ? direct : '';
+  const wrapped = params?.myParams;
+  if (typeof wrapped !== 'object' || wrapped === null || Array.isArray(wrapped)) return '';
+  const ticket = (wrapped as Record<string, Object>).ppLaunch;
+  return typeof ticket === 'string' ? ticket : '';
+}
+
 class StoreProfiles implements ProfileAccess {
   private readonly reader: ProfileReader;
   private readonly context: Context;
@@ -43,8 +55,7 @@ export default class VpnAbility extends VpnExtensionAbility {
     hilog.info(0x0000, 'ProxyPaneVpn', 'onCreate pid=%{public}d', process.pid);
     const epoch = util.generateRandomUUID(true).toLowerCase();
     const filesDir = this.context.filesDir;
-    const token = want.parameters?.ppLaunch;
-    const launch = typeof token === 'string' ? token : '';
+    const launch = launchTicket(want);
     const record = (kind: ProcessEventKind): void => {
       if (kind === 'release_done') acknowledgeRelease(filesDir, launch);
       appendLifecycleLog(filesDir, 'vpn', kind, '', epoch);
@@ -54,7 +65,7 @@ export default class VpnAbility extends VpnExtensionAbility {
     const admitted = admitExtension(filesDir, launch);
     const self = selfInfo(admitted ? bindAppCore() : unavailableCoreDescriptor('handoff_pending'));
     if (!self.revision) {
-      hilog.error(0x0000, 'ProxyPaneVpn', 'Core binding unavailable');
+      hilog.error(0x0000, 'ProxyPaneVpn', admitted ? 'Core binding unavailable' : 'Extension launch not admitted');
       const exit = new HarmonyExtensionExit(self.bundleName, VPN_ABILITY, record, (): boolean => this.record === record);
       exit.end().catch((): void => { hilog.error(0x0000, 'ProxyPaneVpn', 'Extension exit failed'); });
       return;

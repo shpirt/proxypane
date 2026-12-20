@@ -147,14 +147,28 @@ assert.equal(files.size, 0);
   let revision = 'test';
   let exits = 0;
   fake('@proxypane/vpn/HarmonyExtensionExit', { HarmonyExtensionExit: class { async end() { exits++; } } });
-  fake('../control/CoreHandoff', { admitExtension: () => true, acknowledgeRelease() {} });
-  fake('../control/ControlRevision', { bindAppCore: () => ({}), selfInfo: () => ({ revision }) });
+  const ticket = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+  const admitted = [];
+  const released = [];
+  let bindings = 0;
+  fake('../control/CoreHandoff', {
+    admitExtension(path, launch) {
+      assert.equal(path, dir);
+      admitted.push(launch);
+      return launch === ticket;
+    },
+    acknowledgeRelease(path, launch) { released.push(launch); }
+  });
+  fake('../control/ControlRevision', {
+    bindAppCore() { bindings++; return { linked: true }; },
+    selfInfo: core => ({ revision: core.linked ? revision : '' })
+  });
   fake('../control/LifecycleLog', load('LifecycleLog.js'));
   fake('./NativeBindings', { BridgeControl: class {}, BridgeSession: class {} });
   const Ability = load('VpnAbility.js').default;
   const ability = new Ability();
   ability.context = { filesDir: dir };
-  ability.onCreate({});
+  ability.onCreate({ parameters: { ppLaunch: ticket } });
   const previous = input;
   assert.ok(previous.isCurrent());
   append(dir, 'ui', 'starting', id + '1', epoch);
@@ -168,14 +182,31 @@ assert.equal(files.size, 0);
     ['service_created', 'exit_failed_16000050', 'service_destroyed']);
   clear(dir);
   ability.context = { filesDir: dir };
-  ability.onCreate({});
+  // On a fresh grant the system wraps the caller parameters once.
+  ability.onCreate({ parameters: { myParams: { ppLaunch: ticket } } });
+  assert.deepEqual(admitted, [ticket, ticket]);
   assert.ok(input.isCurrent());
+  input.record('release_done');
+  assert.deepEqual(released, [ticket]);
   assert.equal(previous.isCurrent(), false);
   ability.onDestroy();
   clear(dir);
+  for (const parameters of [undefined, {}, { myParams: null }, { myParams: JSON.stringify({ ppLaunch: ticket }) },
+    { myParams: { ppLaunch: 1 } }, { myParams: { myParams: { ppLaunch: ticket } } },
+    { ppLaunch: 1, myParams: { ppLaunch: ticket } }, { ppLaunch: 'stale', myParams: { ppLaunch: ticket } }]) {
+    input = undefined;
+    const before = exits;
+    ability.onCreate({ parameters });
+    assert.equal(input, undefined);
+    assert.equal(exits, before + 1);
+    assert.equal(bindings, 2);
+    ability.onDestroy();
+    clear(dir);
+  }
+  exits = 0;
   revision = '';
   input = undefined;
-  ability.onCreate({});
+  ability.onCreate({ parameters: { ppLaunch: ticket } });
   assert.equal(input, undefined);
   assert.equal(exits, 1);
   ability.onDestroy();
