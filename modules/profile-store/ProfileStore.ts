@@ -34,6 +34,21 @@ export class SubscriptionQuota {
   expire: number = 0;
 }
 
+export interface ProfileFormat {
+  family: string;
+  dialect: string;
+}
+
+export function matchesProfileFormat(meta: ProfileMeta, format: ProfileFormat): boolean {
+  return meta.family === format.family && meta.dialect === format.dialect;
+}
+
+function requireFormat(meta: ProfileMeta, format: ProfileFormat): void {
+  if (!matchesProfileFormat(meta, format)) {
+    throw new StoreError('incompatible_profile', 'profile format is not supported');
+  }
+}
+
 export interface ProfileSummaryPatch {
   quota?: SubscriptionQuota | null;
   nodeCount?: number;
@@ -214,9 +229,22 @@ export class ProfileReader {
     this.text = text;
   }
 
-  async readBody(ref: string): Promise<string> {
+  protected async load(): Promise<StoreIndex> {
+    const data = await this.files.read(INDEX, MAX_INDEX_BYTES);
+    return data === undefined ? new StoreIndex() : parseIndex(this.text.decode(data));
+  }
+
+  async readBody(ref: string, format?: ProfileFormat): Promise<string> {
     const parsed = parseProfileRef(ref);
-    // Any revision file is readable by reference until sweep removes it; the index is not consulted.
+    // Execution checks the profile identity, never the UI selection. Retained revisions
+    // stay readable while a newer revision is selected. Raw storage reads need no index.
+    if (format !== undefined) {
+      const meta = find(await this.load(), parsed.id);
+      requireFormat(meta, format);
+      if (meta.current === null || parsed.rev > meta.current.rev) {
+        throw new StoreError('not_found', 'revision has not been committed');
+      }
+    }
     const data = await this.files.read(bodyPath(parsed.id, parsed.rev), MAX_SEALED_BYTES);
     if (data === undefined) {
       throw new StoreError('not_found', 'profile revision does not exist');
@@ -285,8 +313,14 @@ export class ProfileStore extends ProfileReader {
     });
   }
 
-  selected(): Promise<string> {
-    return this.exclusive(async (): Promise<string> => (await this.load()).selected);
+  selected(format?: ProfileFormat): Promise<string> {
+    return this.exclusive(async (): Promise<string> => {
+      const index = await this.load();
+      if (format !== undefined && index.selected.length > 0 && !matchesProfileFormat(find(index, index.selected), format)) {
+        return '';
+      }
+      return index.selected;
+    });
   }
 
   // Writes and validates the first revision; nothing becomes visible unless validation passes.
@@ -510,10 +544,11 @@ export class ProfileStore extends ProfileReader {
     }
   }
 
-  select(id: string): Promise<ProfileMeta | undefined> {
+  select(id: string, format?: ProfileFormat): Promise<ProfileMeta | undefined> {
     return this.exclusive(async (): Promise<ProfileMeta | undefined> => {
       const index = await this.load();
       const meta = id.length > 0 ? find(index, id) : undefined;
+      if (meta !== undefined && format !== undefined) requireFormat(meta, format);
       index.selected = id;
       await this.save(index);
       return meta === undefined ? undefined : copyMeta(meta);
@@ -650,11 +685,6 @@ export class ProfileStore extends ProfileReader {
       hex.substring(20);
   }
 
-  private async load(): Promise<StoreIndex> {
-    const data = await this.files.read(INDEX, MAX_INDEX_BYTES);
-    return data === undefined ? new StoreIndex() : parseIndex(this.text.decode(data));
-  }
-
   private save(index: StoreIndex): Promise<void> {
     const encoded = this.text.encode(JSON.stringify(index));
     if (encoded.length > MAX_INDEX_BYTES) {
@@ -672,7 +702,8 @@ export class ProfileStore extends ProfileReader {
 
 // A rename is harmless. A URL edit or body replacement invalidates an outstanding download.
 export function sameProfileRevision(a: ProfileMeta, b: ProfileMeta): boolean {
-  return a.id === b.id && a.source === b.source && a.urlRev === b.urlRev &&
+  return a.id === b.id && a.source === b.source && a.family === b.family && a.dialect === b.dialect &&
+    a.urlRev === b.urlRev &&
     a.current?.rev === b.current?.rev && a.nextRev === b.nextRev;
 }
 

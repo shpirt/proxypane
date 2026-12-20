@@ -1,7 +1,7 @@
 import { StoreError } from './Ports';
 import {
-  formatProfileRef, MAX_BODY_BYTES, MAX_NAME_LENGTH, MAX_URL_LENGTH, NewProfile, ProfileAppScope,
-  ProfileEditChanges, ProfileMeta, ProfileStore, ProfileSummaryPatch, subscriptionHost, SubscriptionQuota,
+  formatProfileRef, matchesProfileFormat, MAX_BODY_BYTES, MAX_NAME_LENGTH, MAX_URL_LENGTH, NewProfile, ProfileAppScope,
+  ProfileEditChanges, ProfileFormat, ProfileMeta, ProfileStore, ProfileSummaryPatch, subscriptionHost, SubscriptionQuota,
   ValidationResult, Validator
 } from './ProfileStore';
 
@@ -514,6 +514,9 @@ function mapStoreError(error: Object, fallback: ProfileActionErrorCode = 'store_
     if (storeErr.code === 'invalid_argument') {
       return new ProfileActionError('invalid_argument', 'store_invalid_argument');
     }
+    if (storeErr.code === 'incompatible_profile') {
+      return new ProfileActionError('invalid_profile', 'unsupported:profile_format');
+    }
     if (storeErr.code === 'invalid_profile') {
       return new ProfileActionError('invalid_profile', 'invalid_profile');
     }
@@ -531,8 +534,7 @@ function throwIfStaleRefresh(error: Object): void {
 export class ProfileManager {
   private readonly store: ProfileStore;
   private readonly coreIds: string[];
-  private readonly family: string;
-  private readonly dialect: string;
+  private readonly format: ProfileFormat;
   private readonly maxConfigBytes: number;
   private readonly check: ProfileChecker;
   private readonly downloader: SubscriptionDownloader;
@@ -542,8 +544,7 @@ export class ProfileManager {
   constructor(options: ProfileManagerOptions) {
     this.store = options.store;
     this.coreIds = options.coreIds.slice();
-    this.family = options.family;
-    this.dialect = options.dialect;
+    this.format = { family: options.family, dialect: options.dialect };
     this.maxConfigBytes = options.maxConfigBytes;
     this.check = options.check;
     this.downloader = options.downloader;
@@ -556,7 +557,7 @@ export class ProfileManager {
   }
 
   selectedId(): Promise<string> {
-    return this.store.selected();
+    return this.store.selected(this.format);
   }
 
   async select(id: string): Promise<ProfileMeta> {
@@ -564,7 +565,7 @@ export class ProfileManager {
       throw new ProfileActionError('invalid_argument', 'empty_profile_id');
     }
     try {
-      const found = await this.store.select(id);
+      const found = await this.store.select(id, this.format);
       if (found === undefined) {
         throw new ProfileActionError('not_found', 'profile_not_found');
       }
@@ -579,8 +580,8 @@ export class ProfileManager {
     const input = new NewProfile();
     input.name = cleanName;
     input.source = 'file';
-    input.family = this.family;
-    input.dialect = this.dialect;
+    input.family = this.format.family;
+    input.dialect = this.format.dialect;
     input.body = body;
     return this.createValidated(input, selectAfter);
   }
@@ -593,8 +594,8 @@ export class ProfileManager {
     const input = new NewProfile();
     input.name = cleanName || downloaded.suggestedName || suggestProfileName('', url);
     input.source = 'subscription';
-    input.family = this.family;
-    input.dialect = this.dialect;
+    input.family = this.format.family;
+    input.dialect = this.format.dialect;
     input.body = downloaded.body;
     input.subscriptionUrl = url;
     input.quota = downloaded.quota;
@@ -627,6 +628,9 @@ export class ProfileManager {
     }
     if (existing.source !== 'subscription') {
       throw new ProfileActionError('invalid_argument', 'profile_not_subscription');
+    }
+    if (!matchesProfileFormat(existing, this.format)) {
+      throw new ProfileActionError('invalid_profile', 'unsupported:profile_format');
     }
     let url = '';
     try {
@@ -670,6 +674,9 @@ export class ProfileManager {
     }
     if (existing.source !== 'file') {
       throw new ProfileActionError('invalid_argument', 'profile_not_local_file');
+    }
+    if (!matchesProfileFormat(existing, this.format)) {
+      throw new ProfileActionError('invalid_profile', 'unsupported:profile_format');
     }
     return this.replaceValidated(existing, body, {});
   }

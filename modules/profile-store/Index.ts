@@ -5,7 +5,7 @@ export { Aead, KeyWrapper, StoreError, StoreErrorCode, StoreFiles, TextCodec } f
 export { SecretBox, SecretKind, secretAad } from './SecretBox';
 export {
   coreDirectory, formatProfileRef, MAX_BODY_BYTES, MAX_NAME_LENGTH, MAX_URL_LENGTH, NewProfile, ParsedRef,
-  parseProfileRef, ProfileAppScope, ProfileEditChanges, ProfileMeta, ProfileReader, ProfileSource, ProfileStatus,
+  parseProfileRef, ProfileAppScope, ProfileEditChanges, ProfileFormat, ProfileMeta, ProfileReader, ProfileSource, ProfileStatus,
   ProfileStore, ProfileSummaryPatch, RevisionInfo, subscriptionHost, SubscriptionQuota, ValidationResult, Validator
 } from './ProfileStore';
 export {

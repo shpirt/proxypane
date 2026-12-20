@@ -771,6 +771,74 @@ async function main() {
     assert.equal(error.detailCode, 'stale_refresh');
   }
 
+  // Deletion supersedes both outcomes of an old request. A rename preserves its target.
+  for (const action of ['delete', 'rename']) {
+    for (const failed of [false, true]) {
+      const entered = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      let first = true;
+      const { manager, files } = setup(async () => {
+        if (first) {
+          first = false;
+          return { statusCode: 200, location: '', body: textCodec.encode('{"ok":true}') };
+        }
+        entered.resolve();
+        await resume.promise;
+        if (failed) throw new Error('private-marker');
+        return { statusCode: 200, location: '', body: textCodec.encode('{"ok":true,"updated":true}') };
+      });
+      const { meta } = await manager.addSubscription('sub', 'https://example.test/feed', true);
+      const pending = manager.refreshSubscription(meta.id);
+      await entered.promise;
+      if (action === 'delete') await manager.deleteProfile(meta.id);
+      else await manager.renameProfile(meta.id, 'renamed');
+      const before = new Map(files.data);
+      resume.resolve();
+      if (action === 'delete') {
+        const error = await expectActionError(pending, 'store_error');
+        assert.equal(error.detailCode, 'stale_refresh');
+        assert.deepEqual(files.data, before);
+        assert.deepEqual(await manager.list(), []);
+      } else {
+        if (failed) await expectActionError(pending, 'network_error', 'private-marker');
+        else await pending;
+        const [after] = await manager.list();
+        assert.equal(after.name, 'renamed');
+        assert.equal(after.current.rev, failed ? 1 : 2);
+        assert.equal(after.lastRefreshErrorCode, failed ? 'network_error' : '');
+      }
+    }
+  }
+
+  // A parseable body under a foreign identity must not be adopted or silently converted.
+  for (const field of ['family', 'dialect']) {
+    const { manager, store, reader, files, calls } = setup();
+    const local = await manager.importFile('same.json', '{"ok":true}', true);
+    const sub = await store.create(Object.assign(new storeMod.NewProfile(), {
+      name: 'foreign', source: 'subscription', subscriptionUrl: 'https://example.test/feed',
+      family: 'sing-box', dialect: 'sing-box-json', body: '{"ok":true}', [field]: 'foreign'
+    }), async () => ({ ok: true, code: '' }));
+    const index = JSON.parse(textCodec.decode(files.data.get('index.json')));
+    index.profiles[0][field] = 'foreign';
+    files.data.set('index.json', textCodec.encode(JSON.stringify(index)));
+    const before = new Map(files.data);
+    const id = local.meta.id;
+    assert.equal(await manager.selectedId(), '');
+    assert.equal(await store.selected(), id); // No migration or destructive deselection.
+    for (const act of [() => manager.select(sub.id), () => manager.refreshSubscription(sub.id),
+      () => manager.replaceLocalProfile(id, '{"ok":true,"new":1}')]) {
+      const error = await expectActionError(act(), 'invalid_profile');
+      assert.equal(error.detailCode, 'unsupported:profile_format');
+    }
+    const format = { family: 'sing-box', dialect: 'sing-box-json' };
+    await assert.rejects(reader.readBody(id + ':r1', format), { code: 'incompatible_profile' });
+    assert.equal(calls.length, 0);
+    assert.deepEqual(files.data, before);
+    const next = await manager.importFile('valid', '{"ok":true}', true);
+    assert.equal(await manager.selectedId(), next.meta.id);
+    assert.equal((await manager.list()).length, 3);
+  }
+
   console.log('PASS: profile manager, subscription downloader and revision fault tests');
 }
 
