@@ -26,6 +26,7 @@ endif()
 
 add_library(proxypane SHARED
     ${BRIDGE}/napi_init.cpp
+    ${BRIDGE}/core_handoff.cpp
     ${BRIDGE}/control/control_server.cpp
     ${BRIDGE}/control/control_server_engine.cpp
     ${BRIDGE}/session/log_ring.cpp

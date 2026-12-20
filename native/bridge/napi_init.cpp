@@ -3,6 +3,7 @@
 #include "napi/native_api.h"
 #include "control_server.h"
 #include "core_adapter.h"
+#include "core_handoff.h"
 #include "session/session_napi.h"
 
 #include <atomic>
@@ -93,11 +94,20 @@ napi_value CoreInfo(napi_env env, napi_callback_info)
     return value;
 }
 
+napi_value EnsureBoundCore(napi_env env, napi_callback_info)
+{
+    napi_value result = nullptr;
+    napi_get_boolean(env, IsCoreBound() && PpCoreEnsureLoaded(), &result);
+    return result;
+}
+
 napi_value Init(napi_env env, napi_value exports)
 {
     napi_property_descriptor properties[] = {
         {"tunnelState", nullptr, TunnelState, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"bindCore", nullptr, BindCore, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"ensureBoundCore", nullptr, EnsureBoundCore, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"coreHandoff", nullptr, CoreHandoff, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"coreInfo", nullptr, CoreInfo, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     if (napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) != napi_ok ||

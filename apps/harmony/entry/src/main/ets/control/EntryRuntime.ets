@@ -1,3 +1,4 @@
+import { CoreHandoff } from './CoreHandoff';
 import { common, Want } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { vpnExtension } from '@kit.NetworkKit';
@@ -77,6 +78,14 @@ export class EntryRuntime {
     }
   });
   private readonly processRun: string = util.generateRandomUUID(true).toLowerCase();
+  private readonly handoff: CoreHandoff = new CoreHandoff(this.processRun);
+
+  async requestCore(target: string): Promise<string> {
+    if (!this.context || !this.self || !this.sessionCtrl) return 'unavailable';
+    return this.handoff.request(target, this.coreDescriptor.coreId, this.context, this.self.bundleName, this.sessionCtrl,
+      (): boolean => this.lifecycle.foreground);
+  }
+
   readonly logs: LogSession = new LogSession({
     activeEpoch: (): string => this.lifecycle.logsActive &&
       this.client.connected && this.isSessionConnected() ? this.client.currentEpoch : '',
@@ -114,7 +123,10 @@ export class EntryRuntime {
         if (self === undefined || this.lifecycle.disposed) {
           throw new Error('self_unavailable');
         }
-        const want: Want = { bundleName: self.bundleName, abilityName: VPN_ABILITY };
+        const ticket = this.context ? this.handoff.issueLaunch(this.context.filesDir) : '';
+        if (!ticket) throw new Error('handoff_pending');
+        const want: Want = { bundleName: self.bundleName, abilityName: VPN_ABILITY,
+          parameters: { ppLaunch: ticket } };
         this.authObserver?.arm(attempt);
         await vpnExtension.startVpnExtensionAbility(want);
       },
@@ -234,7 +246,7 @@ export class EntryRuntime {
       this.context.eventHub.on('pp:foreground', this.lifecycle.onAbilityForeground);
       this.context.eventHub.on('pp:background', this.lifecycle.hide);
       this.self = selfInfo(this.coreDescriptor);
-      if (!this.self.revision) throw new Error('core_binding_unavailable');
+      if (!this.self.revision || !this.handoff.boot(context.filesDir)) throw new Error('core_binding_unavailable');
       this.prefs = new SessionPreferencesStore(new HarmonyPreferencesStorage(this.context), (): void => {
         if (this.lifecycle.foreground) this.ports.notify(tr('settings_save_failed'));
       }, (): void => {
@@ -264,6 +276,7 @@ export class EntryRuntime {
 
   dispose(): void {
     if (this.lifecycle.disposed) return;
+    this.handoff.cancel();
     this.lifecycle.dispose();
     this.connectionsCtrl.dispose();
     this.appProxyEditor?.dispose();

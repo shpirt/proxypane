@@ -6,6 +6,7 @@ const path = require('node:path');
 const { fake, load, output } = require('./resolve.cjs');
 const control = path.join(output, 'apps/harmony/entry/src/main/ets/control');
 const { unavailableCoreDescriptor } = require('@proxypane/contract');
+fake('./CoreHandoff', { CoreHandoff: class { boot() { return true; } issueLaunch() { return 'ticket'; } cancel() {} } });
 fake('./EntryLifecycle', require(path.join(control, 'EntryLifecycle.js')));
 fake('./LogSession', require(path.join(control, 'LogSession.js')));
 fake('@kit.ArkTS', { util: { generateRandomUUID: () => 'run' } });

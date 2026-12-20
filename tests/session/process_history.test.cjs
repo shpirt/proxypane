@@ -147,6 +147,7 @@ assert.equal(files.size, 0);
   let revision = 'test';
   let exits = 0;
   fake('@proxypane/vpn/HarmonyExtensionExit', { HarmonyExtensionExit: class { async end() { exits++; } } });
+  fake('../control/CoreHandoff', { admitExtension: () => true, acknowledgeRelease() {} });
   fake('../control/ControlRevision', { bindAppCore: () => ({}), selfInfo: () => ({ revision }) });
   fake('../control/LifecycleLog', load('LifecycleLog.js'));
   fake('./NativeBindings', { BridgeControl: class {}, BridgeSession: class {} });

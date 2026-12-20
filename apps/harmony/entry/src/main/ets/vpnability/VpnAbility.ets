@@ -1,8 +1,9 @@
+import { admitExtension, acknowledgeRelease } from '../control/CoreHandoff';
 import { Want } from '@kit.AbilityKit';
 import { VpnExtensionAbility } from '@kit.NetworkKit';
 import { process, util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { ProcessEventKind } from '@proxypane/contract';
+import { ProcessEventKind, unavailableCoreDescriptor } from '@proxypane/contract';
 import { CORE_DIALECT, CORE_FAMILY, CORE_ID, ExtensionHost } from '@proxypane/vpn';
 import { openExtensionHost, ProfileAccess } from '@proxypane/vpn/HarmonyExtensionAssembly';
 import { ProfileReader } from '@proxypane/profile-store';
@@ -42,10 +43,16 @@ export default class VpnAbility extends VpnExtensionAbility {
     hilog.info(0x0000, 'ProxyPaneVpn', 'onCreate pid=%{public}d', process.pid);
     const epoch = util.generateRandomUUID(true).toLowerCase();
     const filesDir = this.context.filesDir;
-    const record = (kind: ProcessEventKind): void => appendLifecycleLog(filesDir, 'vpn', kind, '', epoch);
+    const token = want.parameters?.ppLaunch;
+    const launch = typeof token === 'string' ? token : '';
+    const record = (kind: ProcessEventKind): void => {
+      if (kind === 'release_done') acknowledgeRelease(filesDir, launch);
+      appendLifecycleLog(filesDir, 'vpn', kind, '', epoch);
+    };
     this.record = record;
     record('service_created');
-    const self = selfInfo(bindAppCore());
+    const admitted = admitExtension(filesDir, launch);
+    const self = selfInfo(admitted ? bindAppCore() : unavailableCoreDescriptor('handoff_pending'));
     if (!self.revision) {
       hilog.error(0x0000, 'ProxyPaneVpn', 'Core binding unavailable');
       const exit = new HarmonyExtensionExit(self.bundleName, VPN_ABILITY, record, (): boolean => this.record === record);
