@@ -188,13 +188,25 @@ def workflow_errors(root, name, document):
             if PERSONAL_PATH.search(line):
                 errors.append(f"{name}:{number}: personal or absolute home path")
     if name == "docs/status.md":
-        known = {p.name.split("-", 2)[0] + "-" + p.name.split("-", 2)[1]
-                 for p in (root / "docs/tasks").glob("M*-*.md")} \
-            if (root / "docs/tasks").is_dir() else set()
+        known = {m[0]: path for path in (root / "docs/tasks").glob("M*-*.md")
+                 if (m := re.match(r"M\d+-\d+\b", path.name))}
+        listed = set()
         for number, line in prose_lines(document):
+            if row := re.match(r"\s*\|\s*\[(M\d+-\d+)\b", line):
+                listed.add(row[1])
             for task_id in re.findall(r"\bM\d+-\d+\b", line):
                 if task_id not in known:
                     errors.append(f"{name}:{number}: {task_id} has no file in docs/tasks/")
+        for task_id, path in known.items():
+            try:
+                status = record_status(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError):
+                continue  # check() reports unreadable files separately.
+            state = re.match(r"[a-z_]+", status or "")
+            if state and state[0] in ("in_progress", "blocked") and task_id not in listed:
+                errors.append(f"{name}: {task_id} missing from open tasks")
+            if state and state[0] == "done" and task_id in listed:
+                errors.append(f"{name}: {task_id} is done but still listed as open")
     return errors
 
 

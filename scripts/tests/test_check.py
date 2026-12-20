@@ -59,7 +59,8 @@ class WorkflowRules(unittest.TestCase):
     def test_task_status_enum(self):
         self.assertRejected({"docs/tasks/M1-001-x.md": "# T\n- 状态：finished\n"}, "task status")
         self.assertRejected({"docs/tasks/M1-001-x.md": "# T\n"}, "task status")
-        self.assertAccepted({"docs/tasks/M1-001-x.md": "# T\n- 状态：in_progress（说明）\n"})
+        self.assertAccepted({"docs/tasks/M1-001-x.md": "# T\n- 状态：in_progress（说明）\n",
+                             "docs/status.md": "| [M1-001 X](tasks/M1-001-x.md) | next |\n"})
 
     def test_done_task_needs_existing_evidence(self):
         task = "# T\n- 状态：done\n"
@@ -98,6 +99,19 @@ class WorkflowRules(unittest.TestCase):
         for path in ("/Users/alice/work", "/home/bob/x", "C:\\Users\\carol\\x"):
             self.assertRejected({"docs/note.md": f"see {path}\n"}, "personal or absolute home path")
         self.assertAccepted({"docs/note.md": "see `/Users/alice/work` and\n```\n/home/bob\n```\n"})
+
+    def test_open_task_list_tracks_top_level_tasks_only(self):
+        path = "docs/tasks/M1-001-x.md"
+        row = "| [M1-001 X](tasks/M1-001-x.md#scope) | next |\n"
+        for state in ("in_progress", "blocked"):
+            task = f"- 状态：{state}\n"
+            self.assertRejected({path: task, "docs/status.md": "M1-001\n"}, "missing from open")
+            self.assertAccepted({path: task, "docs/status.md": row,
+                                 "docs/tasks/M1-001/sub.md": task})
+        files = {path: "- 状态：done\n[e](../evidence/e.md)\n",
+                 "docs/evidence/e.md": "PASS\n## 限制\n"}
+        self.assertRejected({**files, "docs/status.md": row}, "done but still listed")
+        self.assertAccepted({**files, "docs/status.md": "- [M1-001](tasks/M1-001-x.md)\n"})
 
     def test_status_task_ids_must_exist(self):
         self.assertRejected({"docs/status.md": "下一步 M1-009\n"}, "M1-009 has no file")
