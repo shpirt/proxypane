@@ -127,6 +127,24 @@ async function main() {
     h.nodesCtrl.dispose();
   }
 
+  // A confirmed user stop resets the clock but preserves the last diagnostic sample.
+  {
+    const h = observe();
+    assert.equal(await h.session.connectVpn(), true);
+    h.session.observeTraffic({ ...traffic, rxBytes: '9007199254740993', txRateBps: '1024' });
+    const sample = h.states.at(-1);
+    assert.equal(sample.txRateText, '1.00 KiB/s');
+    assert.match(sample.trafficText, /rx=9007199254740993B/);
+    assert.equal(await h.session.disconnectVpn(), true);
+    const stopped = h.states.at(-1);
+    assert.equal(stopped.uptimeText, '00:00:00');
+    assert.equal(stopped.trafficAvailable, false);
+    assert.equal(stopped.txRateText, '—');
+    assert.equal(stopped.trafficText, sample.trafficText);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
   const h = observe();
   let probes = 0;
   h.client.verifyConnection = async () => { probes++; };

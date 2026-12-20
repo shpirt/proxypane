@@ -31,7 +31,7 @@
 | [M3-011](tasks/M3-011-ui-automation.md) | in_progress | T5 本地严格主机 CI、普通包与测试包构建、专用手机模拟器抽测 PASS，待整体复核 |
 | [M4-001](tasks/M4-001-dual-core-feasibility.md) | in_progress | [A 双库加载](evidence/2026-12-17-dual-core-load.md) 手机、平板 PASS。[B 隔离进程时序与真实会话任务移除](evidence/2026-12-17-dual-core-exit.md) PASS，结束 UIAbility 后附着原探针实例 FAIL。[C 标准子进程](evidence/2026-12-17-dual-core-offline.md) 手机 FAIL，平板 sing-box 校验 PASS。手机同包两个 VPN Extension 共用进程，暂停校验迁移。[D 应用重启换核](evidence/2026-12-18-dual-core-restart.md) 双端探针 PASS。[E 原版解析无副作用](evidence/2026-12-18-mihomo-offline.md) FAIL，[固定地理库补测](evidence/2026-12-18-mihomo-offline.md#补测固定地理数据库)双端解析 PASS，热进程识别损坏 DAT FAIL。[F 最小控制](evidence/2026-12-20-mihomo-control.md)主机、平板 PASS，配置替换后须重新获取分组。[单核基线](evidence/2026-12-20-sing-box-baseline.md)主机、平板模拟器和真机停启 PASS。在线交叉导入及双核转发 NOT RUN |
 | [M4-004](tasks/M4-004-ui-session-decoupling.md) | done | 会话解耦 S0–S4 已完成，主机、平板模拟器、[平板真机](evidence/2026-12-20-ui-session.md)与独立复核 PASS |
-| [M4-005](tasks/M4-005-ui-session-ownership.md) | in_progress | UI 会话职责拆分，R0 生命周期与取消基线 PASS，下一步 R1 流量展示 |
+| [M4-005](tasks/M4-005-ui-session-ownership.md) | in_progress | UI 会话职责拆分，R0 行为基线、R1 流量展示 PASS，下一步 R2 生命周期 |
 
 [M3-007 配置管理收尾](tasks/M3-007-profile-storage.md) 已完成。
 

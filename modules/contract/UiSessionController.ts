@@ -13,10 +13,8 @@ import { PolicySwitch, PolicySwitchPorts, PolicySwitchResult, PolicySwitchState 
 import {
   AppProxyMode, DnsStrategy, ProfileRoutingCapabilities, RoutingMode, SessionPolicy
 } from './RoutingPolicy';
-import {
-  canCancelConnection, canStartConnection, canStopConnection, userErrorKey, formatByteCount, formatByteRate,
-  formatDuration
-} from './UiFormat';
+import { canCancelConnection, canStartConnection, canStopConnection, userErrorKey } from './UiFormat';
+import { emptyTraffic, presentTraffic, SessionTraffic } from './SessionTraffic';
 
 export interface SessionBusyFlags {
   connectBusy: boolean;
@@ -89,7 +87,7 @@ export class SessionOperationExecutor {
   }
 }
 
-export interface UiSessionState {
+export interface UiSessionState extends SessionTraffic {
   connectionStatus: ConnectionStatus;
   snapshotView: ServiceSnapshot | undefined;
   connectBusy: boolean;
@@ -110,13 +108,6 @@ export interface UiSessionState {
   userErrorText: string;
   homeErrorKind: string;
   serviceEndedAbnormal: boolean;
-  uptimeText: string;
-  trafficAvailable: boolean;
-  rxTotalText: string;
-  txTotalText: string;
-  rxRateText: string;
-  txRateText: string;
-  trafficText: string;
   serviceText: string;
 }
 
@@ -226,13 +217,7 @@ export class UiSessionCoordinator {
   }
   private homeErrorKind: string = '';
   private serviceEndedAbnormal: boolean = false;
-  private uptimeText: string = '00:00:00';
-  private trafficAvailable: boolean = false;
-  private rxTotalText: string = '—';
-  private txTotalText: string = '—';
-  private rxRateText: string = '—';
-  private txRateText: string = '—';
-  private trafficText: string = 'Traffic: idle';
+  private traffic: SessionTraffic = emptyTraffic();
   private serviceText: string = 'Service: disconnected';
   private appliedNodeReplayOp: string = '';
   private pendingStop: Promise<boolean> | undefined = undefined;
@@ -296,13 +281,13 @@ export class UiSessionCoordinator {
       userErrorText: this.userErrorText,
       homeErrorKind: this.homeErrorKind,
       serviceEndedAbnormal: this.serviceEndedAbnormal,
-      uptimeText: this.uptimeText,
-      trafficAvailable: this.trafficAvailable,
-      rxTotalText: this.rxTotalText,
-      txTotalText: this.txTotalText,
-      rxRateText: this.rxRateText,
-      txRateText: this.txRateText,
-      trafficText: this.trafficText,
+      uptimeText: this.traffic.uptimeText,
+      trafficAvailable: this.traffic.trafficAvailable,
+      rxTotalText: this.traffic.rxTotalText,
+      txTotalText: this.traffic.txTotalText,
+      rxRateText: this.traffic.rxRateText,
+      txRateText: this.traffic.txRateText,
+      trafficText: this.traffic.trafficText,
       serviceText: this.serviceText
     };
   }
@@ -321,17 +306,6 @@ export class UiSessionCoordinator {
     this.serviceText = text;
     this.ports.onShow('service', text);
     this.emit();
-  }
-
-  private clearTrafficCounters(trafficText?: string): void {
-    this.trafficAvailable = false;
-    this.rxTotalText = '—';
-    this.txTotalText = '—';
-    this.rxRateText = '—';
-    this.txRateText = '—';
-    if (trafficText !== undefined) {
-      this.trafficText = trafficText;
-    }
   }
 
   getOperationId(): string {
@@ -571,7 +545,7 @@ export class UiSessionCoordinator {
     } else {
       this.clearSilentTimer();
       this.ports.onAutoLogSync(false);
-      this.clearTrafficCounters();
+      this.traffic = emptyTraffic(this.traffic.trafficText, this.traffic.uptimeText);
       if (status !== 'syncing') {
         this.ports.onNodesClear();
       }
@@ -649,7 +623,7 @@ export class UiSessionCoordinator {
     if (snapshot.session.state !== 'Connected') {
       this.clearSilentTimer();
       this.ports.onAutoLogSync(false);
-      this.clearTrafficCounters();
+      this.traffic = emptyTraffic(this.traffic.trafficText, this.traffic.uptimeText);
       this.ports.onNodesClear();
     } else {
       this.ports.onAutoLogSync(true);
@@ -726,19 +700,7 @@ export class UiSessionCoordinator {
       return;
     }
     this.armSilentTimer();
-    this.uptimeText = formatDuration(traffic.uptimeMs);
-    this.trafficAvailable = traffic.available;
-    if (!traffic.available) {
-      this.clearTrafficCounters(`Traffic: unavailable (uptime ${Math.floor(traffic.uptimeMs / 1000)}s)`);
-      this.emit();
-      return;
-    }
-    this.rxTotalText = formatByteCount(traffic.rxBytes);
-    this.txTotalText = formatByteCount(traffic.txBytes);
-    this.rxRateText = formatByteRate(traffic.rxRateBps);
-    this.txRateText = formatByteRate(traffic.txRateBps);
-    this.trafficText = `Traffic: rx=${traffic.rxBytes}B (${traffic.rxRateBps} B/s) ` +
-      `tx=${traffic.txBytes}B (${traffic.txRateBps} B/s) uptime=${Math.floor(traffic.uptimeMs / 1000)}s`;
+    this.traffic = presentTraffic(traffic);
     this.emit();
   }
 
@@ -773,8 +735,7 @@ export class UiSessionCoordinator {
     this.connectionStatus = 'service_ended';
     this.needsSubscribeOnConnect = false;
     this.clearRunningProfile();
-    this.clearTrafficCounters('Traffic: idle');
-    this.uptimeText = '00:00:00';
+    this.traffic = emptyTraffic();
     const endedUnexpectedly = abnormal && !this.stopRequestedByUser;
     this.serviceEndedAbnormal = endedUnexpectedly;
     if (!this.stopRequestedByUser) {
@@ -1465,8 +1426,7 @@ export class UiSessionCoordinator {
         this.connectionStatus = 'service_ended';
         this.needsSubscribeOnConnect = false;
         this.clearRunningProfile();
-        this.clearTrafficCounters();
-        this.uptimeText = '00:00:00';
+        this.traffic = emptyTraffic(this.traffic.trafficText);
         this.setServiceShow(`Service: ended (last ${describeServiceSnapshot(result.snapshot)})`);
         this.ports.onNotificationSync();
         return result.snapshot?.session.error !== 'cleanup_failed';
