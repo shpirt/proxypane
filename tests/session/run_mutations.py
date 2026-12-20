@@ -26,7 +26,19 @@ BUILD = 'apps/harmony/build.py'
 
 # High-risk security and state invariants only (run on demand via --with-mutations).
 # (name, file, original text, mutated text, target test or 'build')
+SESSION = 'modules/contract/UiSessionController.ts'
+SELECTION = 'selection_model.test.cjs'
+SELECT_RPC = 'await this.ports.client.selectNode(globalTag, resolvedPolicy.globalOutbound);'
 MUTATIONS = [
+    ('selection ignores epoch', SESSION, 'this.getEpoch() === epoch &&', '', SELECTION),
+    ('selection ignores revision', SESSION, 'this.runningProfileRef === runningRef &&', '', SELECTION),
+    ('selection ignores operation', SESSION, ' && this.getOperationId() === captured.operationId', '', SELECTION),
+    ('selection accepts stale reply', SESSION,
+     SELECT_RPC + '\n            if (!sameSession())', SELECT_RPC + '\n            if (false)', SELECTION),
+    ('picker invalidates running selection', SESSION,
+     'this.runningProfileRef === runningRef &&', 'sameTarget() && this.runningProfileRef === runningRef &&', SELECTION),
+    ('nodes bypass home reservation', 'modules/contract/UiNodesController.ts',
+     'if (this.ports.isGlobalSelectionBusy(groupId)) {', 'if (false) {', SELECTION),
     ('profile switch inherits previous outbound', 'modules/contract/UiSessionController.ts',
      'globalOutbound: this.selectedSavedMember,', 'globalOutbound: policy.globalOutbound,', 'ui_controllers.test.cjs'),
     ('mixed port range treated as DNS', SINGBOX + 'RouteDerivation.ts',
@@ -67,8 +79,8 @@ MUTATIONS = [
     ('no revision check', HOST, 'if (request.rev !== this.options.revision) {', 'if (false) {', 'host.test.cjs'),
     ('no epoch check', HOST, 'if (request.epoch !== this.options.epoch) {', 'if (false) {', 'host.test.cjs'),
     ('exit before closing clients and the endpoint', HOST,
-     '    await Promise.resolve();\n    const deadline = Date.now() + this.options.flushMs;\n    await this.waitUntil(() => this.inFlight === 0, deadline);\n    this.flushStateEvent();\n    Array.from(this.clients).forEach((client: number) => this.endpoint.close(client, \'service_ending\'));\n    await this.waitUntil(() => this.clients.size === 0, deadline);\n    this.clearTrafficTimer();\n    try {\n      await this.endpoint.stop();\n    } catch (error) {\n      this.log(\'control endpoint stop failed\');\n    }\n    await this.platformExit.end();',
-     '    await this.platformExit.end();\n    const deadline = Date.now() + this.options.flushMs;\n    await this.waitUntil(() => this.inFlight === 0, deadline);\n    this.flushStateEvent();\n    Array.from(this.clients).forEach((client: number) => this.endpoint.close(client, \'service_ending\'));\n    await this.waitUntil(() => this.clients.size === 0, deadline);\n    this.clearTrafficTimer();\n    try {\n      await this.endpoint.stop();\n    } catch (error) {\n      this.log(\'control endpoint stop failed\');\n    }',
+     "    await Promise.resolve();\n    const deadline = Date.now() + this.options.flushMs;\n    await this.waitUntil(() => this.inFlight === 0, deadline);\n    this.flushStateEvent();\n    Array.from(this.clients).forEach((client: number) => this.endpoint.close(client, 'service_ending'));\n    await this.waitUntil(() => this.clients.size === 0, deadline);\n    this.clearTrafficTimer();\n    try {\n      await this.endpoint.stop();\n    } catch (error) {\n      this.log('control endpoint stop failed');\n    }\n    this.ports.record?.('exit_requested');\n    await this.platformExit.end();",
+     "    await this.platformExit.end();\n    const deadline = Date.now() + this.options.flushMs;\n    await this.waitUntil(() => this.inFlight === 0, deadline);\n    this.flushStateEvent();\n    Array.from(this.clients).forEach((client: number) => this.endpoint.close(client, 'service_ending'));\n    await this.waitUntil(() => this.clients.size === 0, deadline);\n    this.clearTrafficTimer();\n    try {\n      await this.endpoint.stop();\n    } catch (error) {\n      this.log('control endpoint stop failed');\n    }\n    this.ports.record?.('exit_requested');",
      'host.test.cjs'),
     ('backup Extension accepted', BUILD, '    if "backup" in types:', '    if False:', 'build'),
     ('client accepts unsolicited reply', CLIENT,
