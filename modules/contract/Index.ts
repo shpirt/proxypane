@@ -57,8 +57,11 @@ export {
   StructuredLatency, toStructuredLatency
 } from './BatchProbe';
 export {
-  canPersistOnlineSelection, describeServiceSnapshot, executeOnlineNodeSelection, OnlineNodeSelectionOptions,
-  OnlineSelectionIdentity, resolveOnlineProfileId, SessionBusyFlags, SessionOperationExecutor, UiSessionClientLike,
+  canPersistOnlineSelection, executeOnlineNodeSelection, OnlineNodeSelectionOptions, OnlineSelectionIdentity,
+  resolveOnlineProfileId, savedSharedMember
+} from './NodeSelection';
+export {
+  describeServiceSnapshot, SessionBusyFlags, SessionOperationExecutor, UiSessionClientLike,
   UiSessionCoordinator, UiSessionPorts, UiSessionStartError, UiSessionState
 } from './UiSessionController';
 export {

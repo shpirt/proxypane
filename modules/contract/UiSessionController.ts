@@ -1,3 +1,4 @@
+import { canPersistOnlineSelection, OnlineSelectionIdentity } from './NodeSelection';
 import { offlineChoice, outboundChange, policyForTarget, previewOutbound, savedOutbound } from './OutboundPolicy';
 import { tr } from './Localization';
 /** Single-owner session operation guards and online/selected profile identity separation. */
@@ -20,21 +21,6 @@ export interface SessionBusyFlags {
   connectBusy: boolean;
   stopBusy: boolean;
   switchingPolicy: boolean;
-}
-
-export interface OnlineSelectionIdentity {
-  profileId: string;
-  operationId: string;
-}
-
-export interface OnlineNodeSelectionOptions {
-  groupId: string;
-  nodeId: string;
-  captured: OnlineSelectionIdentity;
-  getCurrent: () => OnlineSelectionIdentity;
-  selectNode: (groupId: string, nodeId: string) => Promise<void>;
-  persist: (profileId: string, groupId: string, nodeId: string) => Promise<boolean | void>;
-  onApplied?: (captured: OnlineSelectionIdentity, persistedOk: boolean) => Promise<void>;
 }
 
 export class SessionOperationExecutor {
@@ -100,40 +86,6 @@ export class SessionOperationExecutor {
       this.setConnectBusy(false);
     }
   }
-}
-
-export function canPersistOnlineSelection(
-  captured: OnlineSelectionIdentity,
-  current: OnlineSelectionIdentity
-): boolean {
-  return captured.profileId.length > 0 &&
-    captured.profileId === current.profileId &&
-    captured.operationId.length > 0 &&
-    captured.operationId === current.operationId;
-}
-
-export function resolveOnlineProfileId(runningProfileId: string): string {
-  return runningProfileId;
-}
-
-export async function executeOnlineNodeSelection(options: OnlineNodeSelectionOptions): Promise<boolean> {
-  await options.selectNode(options.groupId, options.nodeId);
-  if (!canPersistOnlineSelection(options.captured, options.getCurrent())) {
-    return false;
-  }
-  let persistedOk = true;
-  try {
-    const res = await options.persist(options.captured.profileId, options.groupId, options.nodeId);
-    if (res === false) {
-      persistedOk = false;
-    }
-  } catch (_error) {
-    persistedOk = false;
-  }
-  if (options.onApplied !== undefined) {
-    await options.onApplied(options.captured, persistedOk);
-  }
-  return true;
 }
 
 export interface UiSessionState {
@@ -747,7 +699,10 @@ export class UiSessionCoordinator {
       return;
     }
     this.ports.onNodesRefresh(ifEmptyOnly);
-    if (snapshot.session.operationId.length > 0 && snapshot.session.operationId !== this.appliedNodeReplayOp) {
+    // A first snapshot may lack the running profile. Wait for the authoritative
+    // revision before consuming the single replay for this operation.
+    if (ref && this.runningProfileId && snapshot.session.operationId.length > 0 &&
+      snapshot.session.operationId !== this.appliedNodeReplayOp) {
       this.appliedNodeReplayOp = snapshot.session.operationId;
       // An attached selector already owns its selection. Replay offline choices
       // only for a new Rule/Direct session started by this controller.

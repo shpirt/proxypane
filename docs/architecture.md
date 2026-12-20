@@ -70,6 +70,8 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 
 [配置分析](../apps/harmony/vpn/SingBoxProfile.ts)将内核的选择组映射为三种全局出口绑定。共享组与节点页共用选择，离线展示默认值时仍允许内核恢复缓存。专用组仅供全局模式使用。无可写组时，能否开启全局模式仍由配置能力决定。[出口决策](../modules/contract/OutboundPolicy.ts)负责预览、选择沿用与策略解析。[会话协调器](../modules/contract/UiSessionController.ts)负责区分选中与运行修订、校验异步操作归属并执行写入。
 
+[节点选择](../modules/contract/NodeSelection.ts)用分组的 `selectable` 和成员列表判断能否写入。只读组仍可显示当前成员。[节点控制器](../modules/contract/UiNodesController.ts)持有用户点选队列和本次重放进度。首页或节点页指定同组成员后，尚未下发的偏好让位于用户。已经下发的写入先等待结果，再核对会话身份。其他组继续独立恢复。附着已有连接时保留共享组的运行值。
+
 `operation` 包含预先分配的 ID、取消信号和 deadline。取消完成必须意味着未交付资源已释放；如取消与启动成功竞争，由协调器负责立即 stop 晚到 handle。超时触发同一清理流程，清理未确认前禁止下一次启动。
 
 `platform ready` 指授权、平台VPN对象、底层网络与选定策略的执行入口已就绪，不代表TUN或内核已启动。start内部先创建TUN，再装好逐 socket 的拨号前保护回调，然后才允许内核联网（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）；任一步失败都纳入同一操作的逆序清理。

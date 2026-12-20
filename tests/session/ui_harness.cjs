@@ -98,6 +98,7 @@ function setupHarness(overrides = {}) {
     async start(op, ref, policy) {
       calls.push(['start', op, ref, policy]);
       const snap = makeSnapshot('session', 'Connected', op);
+      if (overrides.authoritativeStart) Object.assign(snap, { profileRef: ref, policy });
       client.connected = true;
       client.connectionStatus = 'connected';
       session.observeStatus('connected');

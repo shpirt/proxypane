@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import {
   tr, describeUserError, NodeGroup, ProfileRoutingCapabilities, SessionPolicy, SessionPreferencesStore, UiNodesController,
-  UiSessionCoordinator
+  UiSessionCoordinator, savedSharedMember
 } from '@proxypane/contract';
 import { analyzeProfileGroups, analyzeProfileRouting, checkProfile, CORE_ID } from '@proxypane/vpn';
 import {
@@ -144,7 +144,7 @@ export class ProfileBinding {
       }
       this.routing.set(ref, caps);
       const saved = ports.preferences.nodeSelectionsFor(meta.id);
-      ports.session.setSelectedProfile(meta.id, caps, saved[caps.globalSelectorTag] ?? '');
+      ports.session.setSelectedProfile(meta.id, caps, savedSharedMember(caps, groups, saved));
       ports.onOfflineRevision(ref);
       ports.nodes.projectOfflineGroups(groups, caps, saved);
     } else {

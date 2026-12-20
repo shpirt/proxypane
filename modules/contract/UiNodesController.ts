@@ -4,7 +4,10 @@ import { GroupMember, GroupsPage, NodeGroup, ProbeArgs, ProbeNodeResult, ProbePa
 import { CoreDescriptor, isControlEnabled } from './CoreDescriptor';
 import { ProfileRoutingCapabilities } from './RoutingPolicy';
 import { describeUserError } from './UiFormat';
-import { executeOnlineNodeSelection, OnlineSelectionIdentity } from './UiSessionController';
+import {
+  canSelectMember, dedicatedGroup, executeOnlineNodeSelection, hasMember, OnlineSelectionIdentity,
+  savedGroupMember, sharedGroup
+} from './NodeSelection';
 
 export type RuntimeGroupsState = 'idle' | 'loading' | 'loaded' | 'error';
 
@@ -24,6 +27,13 @@ export interface UiNodesClient {
   listGroups(offset: number, limit: number): Promise<GroupsPage>;
   selectNode(groupId: string, nodeId: string): Promise<void>;
   probeNodes(args: ProbeArgs): Promise<ProbePage>;
+}
+
+interface StartupReplay {
+  pending: Set<string>;
+  writing?: string;
+  result?: Promise<boolean>;
+  current: () => boolean;
 }
 
 interface SelectionInFlight {
@@ -88,6 +98,7 @@ export class UiNodesController {
   private expandedGroupIds: string[] = [];
   private refreshPending: boolean = false;
   private nodesBusy: boolean = false;
+  private replay?: StartupReplay;
   private selection: SelectionInFlight | undefined = undefined;
   private disposed: boolean = false;
   private nodesProbeBusy: boolean = false;
@@ -139,20 +150,14 @@ export class UiNodesController {
     const visibleOffline: NodeGroup[] = [];
     for (let i = 0; i < parsedGroups.length; i++) {
       const g = parsedGroups[i];
-      if (caps.globalSelection === 'dedicated' && g.id === caps.globalSelectorTag) {
+      if (dedicatedGroup(caps, g.id)) {
         continue;
-      }
-      let selectedMember = g.selected;
-      const savedNode = savedSelections[g.id];
-      if (g.type === 'selector' && savedNode !== undefined &&
-        g.members.some((m: GroupMember): boolean => m.id === savedNode)) {
-        selectedMember = savedNode;
       }
       visibleOffline.push({
         id: g.id,
         type: g.type,
         selectable: g.selectable,
-        selected: selectedMember,
+        selected: savedGroupMember(g, savedSelections) || g.selected,
         members: g.members
       });
     }
@@ -172,6 +177,7 @@ export class UiNodesController {
   }
 
   clearRuntime(): void {
+    this.replay = undefined;
     this.refreshPending = false;
     this.selection = undefined;
     this.nodesOpGen++;
@@ -184,6 +190,7 @@ export class UiNodesController {
   }
 
   dispose(): void {
+    this.replay = undefined;
     this.disposed = true;
     this.selection = undefined;
     this.cancelProbe();
@@ -239,7 +246,7 @@ export class UiNodesController {
   // before handing it over, discarding only the superseded pending tap.
   takeOverSelection(groupId: string): Promise<boolean> | undefined {
     const active = this.selection;
-    if (!active || active.groupId !== groupId || !active.current()) return undefined;
+    if (!active || active.groupId !== groupId || !active.current()) return this.claimReplay(groupId);
     active.next = undefined;
     return new Promise<boolean>((resolve): void => { active.handoff = resolve; });
   }
@@ -346,8 +353,6 @@ export class UiNodesController {
     const epoch = this.ports.getEpoch();
     const collected: NodeGroup[] = [];
     const activeRouting = this.ports.getActiveRouting();
-    const internalGlobalTag = activeRouting?.globalSelection === 'dedicated' ?
-      (activeRouting?.globalSelectorTag ?? '') : '';
     try {
       let offset = 0;
       for (let pageIdx = 0; pageIdx < 16; pageIdx++) {
@@ -356,7 +361,7 @@ export class UiNodesController {
           return;
         }
         page.groups.forEach((group: NodeGroup): void => {
-          if (internalGlobalTag.length === 0 || group.id !== internalGlobalTag) {
+          if (!dedicatedGroup(activeRouting, group.id)) {
             collected.push(group);
           }
         });
@@ -387,7 +392,7 @@ export class UiNodesController {
     const routing = this.ports.getActiveRouting();
     if (routing?.globalSelection === 'shared') {
       const selector = collected.find((group: NodeGroup) => group.id === routing.globalSelectorTag);
-      if (selector?.type === 'selector' && routing.globalCandidates.indexOf(selector.selected) >= 0) {
+      if (selector && hasMember(selector, selector.selected) && routing.globalCandidates.includes(selector.selected)) {
         this.ports.onGlobalOutboundSelected(selector.selected, true);
       }
     }
@@ -411,55 +416,69 @@ export class UiNodesController {
       !isControlEnabled(this.ports.coreDescriptor, 'groups')) {
       return;
     }
+    if (profileId !== this.ports.getRunningProfileId() ||
+      !this.matchesSessionIdentity(opId, profileRef, epoch) || this.replay?.current()) return;
     const saved = this.ports.getSavedNodeSelections(profileId);
-    const savedGroupIds = Object.keys(saved);
-    if (savedGroupIds.length === 0) {
-      return;
-    }
-    const activeRouting = this.ports.getActiveRouting();
-    const internalGlobalTag = activeRouting?.globalSelection === 'dedicated' ?
-      (activeRouting?.globalSelectorTag ?? '') : '';
+    const pending = new Set<string>(Object.keys(saved));
+    pending.delete(policySelector);
+    if (this.selection?.current()) pending.delete(this.selection.groupId);
+    if (pending.size === 0) return;
+    const replay: StartupReplay = {
+      pending: pending,
+      current: (): boolean => this.replay === replay && this.matchesSessionIdentity(opId, profileRef, epoch)
+    };
+    this.replay = replay;
+    const routing = this.ports.getActiveRouting();
     let offset = 0;
     let replayed = false;
-    for (let pageIdx = 0; pageIdx < 4; pageIdx++) {
-      if (!this.matchesSessionIdentity(opId, profileRef, epoch)) {
-        return;
+    try {
+      for (let pageIdx = 0; pageIdx < 4; pageIdx++) {
+        const page = await this.ports.client.listGroups(offset, 16);
+        if (!replay.current()) return;
+        for (const group of page.groups) {
+          if (!pending.delete(group.id) || dedicatedGroup(routing, group.id) ||
+            this.ports.isGlobalSelectionBusy(group.id)) continue;
+          const member = savedGroupMember(group, saved);
+          if (!member || group.selected === member) continue;
+          replay.writing = group.id;
+          replay.result = this.writeReplay(replay, group.id, member, routing);
+          if (await replay.result) replayed = true;
+          replay.writing = undefined;
+          if (!replay.current()) return;
+        }
+        if (!page.hasMore || page.nextOffset <= offset || pending.size === 0) break;
+        offset = page.nextOffset;
       }
-      const page = await this.ports.client.listGroups(offset, 16);
-      if (!this.matchesSessionIdentity(opId, profileRef, epoch)) {
-        return;
-      }
-      for (let i = 0; i < page.groups.length; i++) {
-        const group = page.groups[i];
-        if (group.id === policySelector || group.id === internalGlobalTag) {
-          continue;
-        }
-        const targetNode = saved[group.id];
-        if (group.type !== 'selector' || targetNode === undefined || group.selected === targetNode) {
-          continue;
-        }
-        const exists = group.members.some((m: GroupMember): boolean => m.id === targetNode);
-        if (!exists) {
-          continue;
-        }
-        if (!this.matchesSessionIdentity(opId, profileRef, epoch)) {
-          return;
-        }
-        try {
-          await this.ports.client.selectNode(group.id, targetNode);
-          replayed = true;
-        } catch (_error) {
-          // Best-effort replay; ignore transient mismatch.
-        }
-      }
-      if (!page.hasMore || page.nextOffset <= offset) {
-        break;
-      }
-      offset = page.nextOffset;
+    } finally {
+      const refresh = replayed && replay.current();
+      if (this.replay === replay) this.replay = undefined;
+      if (refresh) this.runLoadGroups();
     }
-    if (replayed && this.matchesSessionIdentity(opId, profileRef, epoch)) {
-      this.runLoadGroups();
+  }
+
+  private async writeReplay(
+    replay: StartupReplay, groupId: string, member: string, routing: ProfileRoutingCapabilities | undefined
+  ): Promise<boolean> {
+    try {
+      await this.ports.client.selectNode(groupId, member);
+    } catch (_error) {
+      if (replay.current()) this.ports.onLog('nodes: saved selection replay failed');
+      return false;
     }
+    if (!replay.current()) return false;
+    if (sharedGroup(routing, groupId)) this.ports.onGlobalOutboundSelected(member, true);
+    return true;
+  }
+
+  // Both pages supersede unread preferences. An RPC already sent must settle
+  // before the user writes, even if it fails. No second queue of user taps.
+  private claimReplay(groupId: string): Promise<boolean> | undefined {
+    const replay = this.replay;
+    if (!replay?.current()) return undefined;
+    replay.pending.delete(groupId);
+    if (replay.writing !== groupId || !replay.result) return undefined;
+    const current = this.sessionGuard();
+    return replay.result.then((): boolean => current());
   }
 
   reflectOfflineSelection(groupId: string, nodeId: string): void {
@@ -469,11 +488,7 @@ export class UiNodesController {
   private updateOfflineSelection(groupId: string, nodeId: string): boolean {
     let changed = false;
     const updated: NodeGroup[] = this.offlineNodeGroups.map((g: NodeGroup): NodeGroup => {
-      if (g.id !== groupId || !g.selectable) {
-        return g;
-      }
-      const exists = g.members.some((m: GroupMember): boolean => m.id === nodeId);
-      if (!exists) {
+      if (g.id !== groupId || !canSelectMember(g, nodeId)) {
         return g;
       }
       changed = true;
@@ -512,7 +527,7 @@ export class UiNodesController {
       }
       if (!isCurrent()) return;
       const selectedRouting = this.ports.getSelectedRouting();
-      if (selectedRouting?.globalSelection === 'shared' && groupId === selectedRouting.globalSelectorTag) {
+      if (sharedGroup(selectedRouting, groupId)) {
         this.ports.onGlobalOutboundSelected(nodeId, false);
       }
       this.emit();
@@ -522,10 +537,11 @@ export class UiNodesController {
       return;
     }
     const runtimeGroup = this.nodeGroups.find((g: NodeGroup): boolean => g.id === groupId);
-    if (runtimeGroup === undefined || !runtimeGroup.selectable ||
-      !runtimeGroup.members.some((m: GroupMember): boolean => m.id === nodeId)) {
+    if (!runtimeGroup || !canSelectMember(runtimeGroup, nodeId)) {
       return;
     }
+    const pending = this.claimReplay(groupId);
+    if (pending && (!await pending || !isCurrent())) return;
     const captured: OnlineSelectionIdentity = {
       profileId: this.ports.getRunningProfileId(),
       operationId: this.ports.getOperationId()
@@ -544,7 +560,7 @@ export class UiNodesController {
         this.ports.persistNodeSelection(pId, gId, nId),
       onApplied: async (_captured: OnlineSelectionIdentity, persistedOk: boolean): Promise<void> => {
         if (!isCurrent()) return;
-        if (capturedRouting?.globalSelection === 'shared' && groupId === capturedRouting.globalSelectorTag) {
+        if (sharedGroup(capturedRouting, groupId)) {
           this.ports.onGlobalOutboundSelected(nodeId, true);
         }
         await this.loadGroups();

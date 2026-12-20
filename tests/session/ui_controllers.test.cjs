@@ -689,6 +689,122 @@ async function main() {
     assert.equal(h.persistedNodes.length, 0);
   }
 
+  // A delayed startup replay cannot override an explicit choice on either page.
+  for (const source of ['home', 'nodes']) {
+    for (const stage of ['read', 'write', 'failed', 'stop', 'revision']) {
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const h = setupHarness({
+        authoritativeStart: true, savedSelections: { 'prof-a': { Proxy: 'jp-01', Media: 'jp-01' } },
+        onSelectNode: async (group, member) => {
+          if (stage !== 'read' && group === 'Proxy' && member === 'jp-01') {
+            await gate;
+            if (stage === 'failed') throw new Error('core_error');
+          }
+        }
+      });
+      const group = h.client.groupsPages[0].groups[0];
+      h.client.groupsPages[0].groups.push({ ...group, id: 'Media' });
+      const list = h.client.listGroups;
+      let reads = 0;
+      h.client.listGroups = async (...args) => {
+        const page = structuredClone(await list(...args));
+        if (++reads === 2 && stage === 'read') await gate;
+        return page;
+      };
+      h.session.setSelectedProfile('prof-a', makeRouting());
+      await h.session.connectVpn();
+      await flush();
+      assert.equal(reads, 2);
+      const user = source === 'home' ? h.session.selectGlobalOutbound('hk-01') :
+        h.nodesCtrl.runSelectNode('Proxy', 'hk-01');
+      await flush();
+      const writes = () => h.calls.filter(c => c[0] === 'selectNode' && c[1] === 'Proxy').map(c => c[2]);
+      if (stage !== 'read') {
+        const sent = h.calls.filter(c => c[0] === 'selectNode' || c[0] === 'setMode');
+        assert.deepEqual(sent, [['selectNode', 'Proxy', 'jp-01']]); // rejects: user races replay in flight
+      }
+      if (stage === 'stop') assert.equal(await h.session.disconnectVpn(), true);
+      if (stage === 'revision') {
+        h.setSelectedRef('prof-a:r2');
+        h.client.groupsPages = structuredClone(h.client.groupsPages);
+        h.session.observeSnapshot({
+          ...makeSnapshot('session', 'Connected', h.session.getOperationId()), profileRef: 'prof-a:r2'
+        });
+      }
+      release();
+      await user;
+      await flush();
+      assert.equal(h.session.isGlobalSelectionBusy('Proxy'), false);
+      assert.equal(h.nodesCtrl.snapshot().nodesBusy, false);
+      if (stage === 'stop' || stage === 'revision') {
+        assert.deepEqual(writes(), ['jp-01'], source + '/' + stage);
+        assert.deepEqual(h.persistedNodes, []);
+        assert.deepEqual(h.persistedPolicies, []);
+        h.nodesCtrl.dispose();
+        h.session.dispose();
+        continue;
+      }
+      assert.equal(group.selected, 'hk-01', source + '/' + stage); // rejects: replay overwrites a newer choice
+      assert.equal(h.session.snapshot().globalOutbound, 'hk-01');
+      assert.equal(h.nodesCtrl.snapshot().nodeGroups[0].selected, 'hk-01');
+      assert.equal(h.client.groupsPages[0].groups[1].selected, 'jp-01', 'independent groups still replay');
+      const expectedWrites = stage === 'read' ? [] : ['jp-01'];
+      if (stage === 'write' || source === 'nodes') expectedWrites.push('hk-01');
+      assert.deepEqual(writes(), expectedWrites);
+      h.nodesCtrl.dispose();
+      h.session.dispose();
+    }
+  }
+
+  // The adapter declares write capability independently of its type label.
+  for (const selectable of [false, true]) {
+    const h = setupHarness({ authoritativeStart: true, savedSelections: { 'prof-a': { Proxy: 'jp-01' } } });
+    const group = h.client.groupsPages[0].groups[0];
+    group.selectable = selectable;
+    group.type = selectable ? 'manual' : 'selector';
+    const caps = makeRouting();
+    const saved = { Proxy: 'jp-01' };
+    const preselection = contract.savedSharedMember(caps, [group], saved);
+    assert.equal(preselection, selectable ? 'jp-01' : '');
+    assert.equal(contract.savedSharedMember(makeRouting('Proxy', true), [group], saved), '');
+    h.session.setSelectedProfile('prof-a', caps, preselection);
+    h.nodesCtrl.projectOfflineGroups([group], caps, saved);
+    const expected = selectable ? 'jp-01' : 'hk-01';
+    assert.equal(h.nodesCtrl.snapshot().offlineNodeGroups[0].selected, expected);
+    await h.session.connectVpn();
+    await flush();
+    assert.equal(group.selected, expected);
+    assert.equal(h.session.snapshot().globalOutbound, expected);
+    assert.equal(h.calls.filter(c => c[0] === 'selectNode').length, Number(selectable));
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+
+  // A partial attachment cannot consume the one replay for this operation.
+  for (const mode of ['rule', 'direct', 'global']) {
+    const h = setupHarness({ savedSelections: { 'prof-a': { Proxy: 'jp-01', Media: 'jp-01' } } });
+    const groups = h.client.groupsPages[0].groups;
+    groups.push({ ...groups[0], id: 'Media' });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    h.client.connected = true;
+    h.session.observeStatus('connected');
+    const snap = makeSnapshot('session', 'Connected', 'attached');
+    h.session.observeSnapshot(snap);
+    await flush();
+    assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode'), []);
+    const complete = { ...snap, profileRef: 'prof-a:r1',
+      policy: { routingMode: mode, globalOutbound: '', dnsStrategy: 'profile' } };
+    h.session.observeSnapshot(complete);
+    await flush();
+    h.session.observeSnapshot(complete);
+    await flush();
+    assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode'), [['selectNode', 'Media', 'jp-01']], mode);
+    assert.equal(h.session.snapshot().globalOutbound, 'hk-01');
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+
   // A real selector owns its selection, even when the attached policy has no outbound.
   {
     const h = setupHarness({ savedSelections: { 'prof-a': { renamed: 'hk-01' } } });
