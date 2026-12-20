@@ -26,7 +26,7 @@ struct Index {
 
   build() {
     Column({ space: 20 }) {
-      Text('M4-E · mihomo')
+      Text('M4 · mihomo')
       Text(this.status)
     }.width('100%').height('100%').padding(30).justifyContent(FlexAlign.Center)
   }

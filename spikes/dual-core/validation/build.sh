@@ -15,6 +15,11 @@ if [ "${2:-}" = geo ]; then
   cp "$root/build/cache/m4e-geo/"geoip.dat "$root/build/cache/m4e-geo/"geoip.metadb "$root/build/cache/m4e-geo/"geosite.dat geo/
   (cd geo && shasum -a 256 -c "$src/geo.sha256")
   cp "$src/geo.go.fixture" probe.go
+elif [ "${2:-}" = control ]; then
+  cp "$root/spikes/dual-core/validation/control.go.fixture" probe.go
+elif [ -n "${2:-}" ]; then
+  echo "unknown fixture" >&2
+  exit 1
 fi
 cd mihomo
 "$GOROOT/bin/go" mod verify

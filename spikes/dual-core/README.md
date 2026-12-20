@@ -110,3 +110,14 @@ sh "$p/build.sh" device geo
 ```
 
 探针将三份资源嵌入实验库，只对新建目录的私有副本执行替换与删除。读取本次 PID 的 geo2 行。每项按顺序记录解析结果、毫秒、Go 累计分配增量 MiB、解析结束时 Go 堆 MiB、目录仅含三份原始内容与否。changed 表示损坏样本被改写或读取不到。末尾为 GeoSite、GeoIP 启用标志及 geodata-mode。主机回环路径首段标识用例。参见[实测记录](../../docs/evidence/2026-12-18-mihomo-offline.md#补测固定地理数据库)。
+
+## F · mihomo 最小控制能力
+
+沿用 E 的工具链和隔离工程，无需地理数据库。用以下命令替换 E 的两次 build.sh 调用，再执行相同的 stage、构建、verify、安装和启动步骤。
+
+```sh
+sh "$p/build.sh" host control
+sh "$p/build.sh" device control
+```
+
+核对主机输出与本次启动 PID 的 PPValidate 日志。仅完整的 `control PASS` 行表示所有断言通过，不能仅看退出码或包检查。强停探针后再启动，确认 PID 已变化并独立核对第二轮。详见[控制实验记录](../../docs/evidence/2026-12-20-mihomo-control.md)。
