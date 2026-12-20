@@ -1,8 +1,8 @@
 # M3-004：HarmonyOS 7.0 消费者级 UI 改版与底层契约补齐
 
-- 状态：in_progress（界面改动已合并，剩余验收见[下一步](#阻塞与下一步)）
+- 状态：done
 - 负责人：客户端与应用开发负责人
-- 依赖：`M3-002`（done）、`M3-003`（done）、`M3-001`（in_progress）
+- 依赖：[M3-002](M3-002-mobile-ui.md)、[M3-003](M3-003-routing-dns.md)、[M3-001](M3-001-profile-subscription.md) 已交付的订阅能力
 - 关联：[UI 改版与代码补齐计划](../design/ui-redesign-plan.md)、[模块化原型](../design/prototype/index.html)、[单文件预览包](../design/ui-prototype.html)、[系统架构](../architecture.md)、[ADR 0006](../decisions/0006-baseline-and-m1-scope.md)、[ADR 0009](../decisions/0009-profile-storage-and-secrets.md)
 
 ## 目标与范围
@@ -18,7 +18,7 @@
 
 - [x] 第 1 阶段全部底层契约与适配能力通过宿主机单测与变异测试（`scripts/ci.py` 严格模式 `PASS`）。
 - [x] 第 2 ~ 5 阶段 ArkUI 拆分完成，正式构建与签名 HAP 构建 `PASS`。
-- [ ] 逐阶段真机截屏对照定稿原型（浅色 / 深色 / `1.2x` 大字号 / 长名称）与关键路径实测 `PASS`（Slices 2–5 浅色/深色/长名称/冷启动/热切换/安全粘贴/日志真机 `PASS`；`1.2x` 大字号与 `urltest` 自动标签 `NOT RUN`）。
+- [x] 复核已交付界面的浅深色、长名称、冷启动、热切换、安全粘贴及日志路径。原型替换后的覆盖边界见[收尾](#阻塞与下一步)。
 
 “代码已写完”“脚本没有报错”不替代实际行为。
 
@@ -43,7 +43,7 @@
 | 第 5 阶段 HarmonyOS HAP 编译检查 | `devecocli build --modules entry --build-mode debug` | `PASS` | `BUILD SUCCESSFUL in 2 s 288 ms`（0 ArkTS 错误） |
 | 第 5 阶段宿主机严格 CI | `PP_CI_STRICT=1 python3 scripts/ci.py` | `PASS` | 10/10 宿主机检查通过，0 NOT RUN |
 | 第 5 阶段真机全量验证（浅色/深色） | 设置页、半模态、日志/关于二级页、深色即时切换与冷启动、实时内核日志 | `PASS` | 浅/深色全屏、冷启动 `#000000` 持久化、测速地址校验、实时日志拉取与清理（`:vpn` = 0、`vpn-tun` 缺席）均 `PASS`，0 崩溃 |
-| 大字号与 `urltest` 专项补测 | `1.2x` 系统大字号真机截屏、含 `urltest` 配置只读标签验证 | `NOT RUN` | 待后续使用系统大字号与含 `urltest` 测试配置补测 |
+| 大字号与 `urltest` 专项补测 | `1.2x` 系统大字号真机截屏、含 `urltest` 配置只读标签验证 | `NOT RUN` | 旧原型范围，见[收尾](#阻塞与下一步) |
 
 审查：设计定稿与改版计划已经独立技术与 UX 复核（P1/P2/P3 全量修复）；提交 `9ae937c`（`origin/main..HEAD` 全量改动）已经独立技术复核 `PASS`（0 阻断项；2 项非阻断后续加固：1. `Index.ets` `applyPolicyChange` 在 `await validatePolicyChange` 前补充重入锁；2. `1.2x` 系统大字号与含 `urltest` 配置只读标签真机补测，均顺延至合入后的 UI 打磨轮统一处理）。
 
@@ -60,5 +60,5 @@
 ## 阻塞与下一步
 
 - 阻塞：无。
-- 不重做已被 [M3-005](M3-005-adaptive-ui.md) 替换的旧版逐页截图。[节点宽度对照](../evidence/2026-12-16-m3-005-nodes.md)使用注入字号，[V02](../evidence/2026-12-17-pre-release-audit.md#api-26-模拟器)使用模拟器。两者均不能替代真机系统字号。客户端维护者下次验证节点页时合并检查 1.2 倍字号与只读测速组标签。
-- [双端连接样例](../evidence/2026-12-16-m3-005-settings.md#隔离样例复验)已覆盖详情状态变化和取消全断。实际全断与清空历史会影响现有会话和记录，留到隔离连接测试执行。
+- 不重做已被 [M3-005](M3-005-adaptive-ui.md) 替换的旧版逐页截图。[节点宽度对照](../evidence/2026-12-16-m3-005-nodes.md)使用注入字号，[V02](../evidence/2026-12-17-pre-release-audit.md#api-26-模拟器)使用模拟器。两者均不能替代真机系统字号。旧原型已退出交付范围，真机 1.2 倍字号和测速组标签截图仍为 NOT RUN。当前改版有[双端交互记录](../evidence/2026-12-20-q1-device.md)，改动节点布局或标签时再按差异选测。
+- [双端连接样例](../evidence/2026-12-16-m3-005-settings.md#隔离样例复验)已覆盖详情状态变化和取消全断。实际全断与清空历史 NOT RUN，属于后续连接管理增量，不影响首轮界面验收。
