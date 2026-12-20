@@ -4,7 +4,7 @@ import {
 } from '@proxypane/contract';
 import { NativeCoreResource, NativeSessionBinding } from './NativeCoreResource';
 import { ReloadError } from './ResourceSessionDriver';
-import { DerivationError, deriveSingBox } from './SingBoxProfile';
+import { DerivationError, deriveProfile } from './CoreSelection';
 
 /** Reads one immutable profile revision (ProfileReader.readBody of modules/profile-store). */
 export interface ProfileSource {
@@ -121,7 +121,7 @@ export class ProfilePreparation implements SessionPreparation {
       if (cancellation.cancelled) {
         throw new Error('cancelled');
       }
-      const derived = deriveSingBox(body, policy);
+      const derived = deriveProfile(body, policy);
       this.derivedNotes = derived.notes;
       this.derivedGlobalSelectorTag = derived.globalSelectorTag;
       const workDir = await this.directories.workDir(profileRef);
@@ -151,7 +151,7 @@ export class ProfilePreparation implements SessionPreparation {
       if (cancellation.cancelled) {
         throw new Error('cancelled');
       }
-      const derived = deriveSingBox(body, policy);
+      const derived = deriveProfile(body, policy);
       const workDir = await this.directories.workDir(profileRef);
       if (cancellation.cancelled) {
         throw new Error('cancelled');

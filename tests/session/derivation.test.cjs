@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { load } = require('./resolve.cjs');
 const contract = require('@proxypane/contract');
 const {
-  analyzeProfileGroups, analyzeSingBoxGroups, analyzeSingBoxRouting, deriveSingBox, DerivationError,
+  analyzeProfileGroups, analyzeProfileRouting, analyzeSingBoxGroups, analyzeSingBoxRouting, deriveSingBox, DerivationError,
   MAX_CONFIG_BYTES, checkProfile, deriveProfileCheck
 } = require('@proxypane/vpn');
 const { ProfilePreparation } = load('ProfilePreparation.js');
@@ -639,6 +639,22 @@ async function main() {
     const colCfg = JSON.parse(colDerived.config);
     assert.ok(colCfg.route.rules.some(r => r.clash_mode === 'global' && r.outbound === '__pp_global___1'));
 
+    // A pending reload may need a different selector. Only the owner can commit it.
+    {
+      const f = preparationFixture(multiRuleProfile);
+      await f.preparation.prepare(ref, live);
+      const next = ref.replace(':r3', ':r4');
+      f.source.readBody = async value => {
+        assert.equal(value, next);
+        return collisionProfile;
+      };
+      const pending = await f.preparation.prepareReload(next, live);
+      assert.equal(pending.globalSelectorTag, '__pp_global___1');
+      assert.equal(f.preparation.globalSelectorTag(), '__pp_global__');
+      f.preparation.commitGlobalSelectorTag(pending.globalSelectorTag);
+      assert.equal(f.preparation.globalSelectorTag(), '__pp_global___1');
+    }
+
     // Explicit clash_mode rules with 1 proxy yield empty globalSelectorTag; with user selector reuse it; with static >1 proxies inject __pp_global__.
     const explicitCaps = analyzeSingBoxRouting(explicitClashProfile);
     assert.equal(explicitCaps.globalSelectorTag, '');
@@ -715,6 +731,14 @@ async function main() {
         { type: 'direct', tag: 'direct' }
       ]
     });
+    // The selected implementation supplies both projections, including malformed input fallbacks.
+    for (const text of [groupedProfile, 'not-json']) {
+      assert.deepEqual(analyzeProfileGroups(text), analyzeSingBoxGroups(text));
+      assert.deepEqual(analyzeProfileRouting(text), analyzeSingBoxRouting(text));
+      const { config, ...summary } = deriveProfileCheck(text);
+      assert.deepEqual(checkProfile(text), summary);
+      assert.equal(config.length > 0, summary.ok);
+    }
     const offlineGroups = analyzeProfileGroups(groupedProfile);
     assert.equal(offlineGroups.length, 2);
     assert.equal(offlineGroups[0].selectable, true);

@@ -1,6 +1,6 @@
 # M4-006 · 配置与校验边界
 
-- 状态：in_progress（V0 PASS，V1–V4 NOT RUN）
+- 状态：in_progress（V0、V1 PASS，V2–V4 NOT RUN）
 - 基线：[PR #125](https://github.com/shpirt/proxypane/pull/125) 合并提交 `faffc33`。对应[双内核交付顺序第 4 步](../roadmap.md#双内核交付顺序)。
 - 负责人：配置与会话维护者。独立审查者核对提交边界、兼容性和真机证据。
 
@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 文件、订阅及更新 | [HarmonyProfileAccess](../../apps/harmony/entry/src/main/ets/control/HarmonyProfileAccess.ets) 注入派生和原生检查。[ProfileManager](../../modules/profile-store/ProfileManager.ts) 在基线有五处调用 check | 新建、替换和刷新使用同一完整校验入口。原文未变仍须校验，成功只更新元数据，不替换正文 |
 | 选中配置、运行配置与策略修改 | [ProfileBinding](../../apps/harmony/entry/src/main/ets/control/ProfileBinding.ets) 分别分析路由、分组，按传入修订做策略预检 | 分析供展示，预检判断策略能否派生。两者均无权提交候选，也不为每次切换模式调用原生完整检查 |
-| 启动与重载 | [ProfilePreparation](../../apps/harmony/vpn/ProfilePreparation.ts) 两处直接调用 deriveSingBox。[原生重载](../../native/bridge/session/session_owner.cpp) 在关闭旧实例前检查配置 | Extension 按指定修订和生效策略重新派生，不读取 UI 当前选择。原生重载检查和失败恢复顺序保持不变 |
+| 启动与重载 | [ProfilePreparation](../../apps/harmony/vpn/ProfilePreparation.ts) 通过 CoreSelection 的 deriveProfile 派生启动与重载配置。[原生重载](../../native/bridge/session/session_owner.cpp) 在关闭旧实例前检查配置 | Extension 按指定修订和生效策略重新派生，不读取 UI 当前选择。原生重载检查和失败恢复顺序保持不变 |
 | 版本与目录 | [ProfileStore](../../modules/profile-store/ProfileStore.ts) 串行写入、读回候选和提交索引。[VpnAbility](../../apps/harmony/entry/src/main/ets/vpnability/VpnAbility.ets) 按实现与配置取得工作目录 | family、dialect 描述原文，coreId 标识执行实现。保留旧文件和目录读取规则，确认运行或重载不再引用后才清理 |
 
 **三个结果独立判断。** 本地检查通过仅表示可派生。候选提交还需要原生检查接受派生配置。会话是否成功另看启动或重载确认。以已选 A:r2、运行 A:r1 为例，重载失败时分别保留实际存储和运行状态，不能把成功写入索引当成 VPN 已切换。
@@ -45,11 +45,19 @@
 | profile_variants.test.cjs（指定 PP_SING_BOX_CHECK） | PASS | 宿主 sing-box 检查 28 份派生配置，启动和模式切换后的回环选路 |
 | HarmonyOS 打包与真机 | NOT RUN | V4 统一验收。宿主替身未验证设备桥接或真实 VPN 会话 |
 
+V0 整体自审（`93668b6..7d489be`）未发现阻塞项。检查了两条本地写入路径在存储锁内核对原修订、旧订阅失败记录的修订保护、桥接异常映射和测试断言。仅修改名称不改变 sameProfileRevision 比较字段。独立复核留到 V4。
+
 ### V1 · 收拢派生与展示
 
-- [ ] 从 [CoreSelection](../../apps/harmony/vpn/CoreSelection.ts) 收拢 checkProfile 与 deriveProfileCheck 中重复的派生、摘要和诊断转换。保留现有导出，预检结果不得携带派生正文。保持内核描述符和桥接 ABI 检查独立。
-- [ ] 在 vpn 模块内部由当前实现提供派生、路由分析与分组分析，尽量复用现有类型。先接 UI，再让启动与重载使用相同的派生入口。实现私有字段留在 [sing-box 适配代码](../../apps/harmony/vpn/SingBoxProfile.ts)。保留取消检查、首个失败阶段和重载成功后才提交选择器的约束。
-- [ ] 对照 V0，原有合法样例的行为和不支持字段的诊断均保持一致。检查 HAR 导出、平台装配、测试替身及 [UI 测试注入点](../../tests/ui/build.py)，避免因移动调用而绕过测试。
+- [x] 从 [CoreSelection](../../apps/harmony/vpn/CoreSelection.ts) 收拢 checkProfile 与 deriveProfileCheck 中重复的派生、摘要和诊断转换。保留现有导出，预检结果不得携带派生正文。保持内核描述符和桥接 ABI 检查独立。
+- [x] 在 vpn 模块内部由当前实现提供派生、路由分析与分组分析，尽量复用现有类型。先接 UI，再让启动与重载使用相同的派生入口。实现私有字段留在 [sing-box 适配代码](../../apps/harmony/vpn/SingBoxProfile.ts)。保留取消检查、首个失败阶段和重载成功后才提交选择器的约束。
+- [x] 对照 V0，原有合法样例的行为和不支持字段的诊断均保持一致。检查 HAR 导出、平台装配、测试替身及 [UI 测试注入点](../../tests/ui/build.py)，避免因移动调用而绕过测试。
+
+#### V1 验收记录
+
+- 沿用 CoreSelection 在编译时绑定派生、路由和分组分析。checkProfile 从 deriveProfileCheck 显式提取安全字段，成功和拒绝都不返回 config。扩展直接使用内部 deriveProfile，以便保留阶段诊断。HAR 公开导出、描述符和 ABI 检查未变。
+- 重构前后派生测试 PASS。对照有效分组、无效正文与 V0 策略样例。补测 r3 与 r4 选择器不同的场景，准备重载后仍返回 r3 的选择器，显式提交后才变为 r4。核对 [ResourceSessionDriver](../../apps/harmony/vpn/ResourceSessionDriver.ts) 的提交点在重载、策略应用和取消检查之后。
+- 宿主 profile、session 基线与变异测试 PASS（10/10、55/55）。[UI 构建脚本测试](../../tests/ui/test_build.py) PASS（7 项），包括延迟注入。[协议样例](../../tests/session/profile_variants.test.cjs)对照 UI 派生和 sing-box 直接派生，固定 CLI 检查 28 份配置及回环选路 PASS。HarmonyOS 打包、设备 UI 与 VPN NOT RUN，留至 V4。
 
 ### V2 · 统一完整校验和错误处理
 
@@ -82,4 +90,4 @@
 
 ## 下一步
 
-下一步执行 V1，先收拢 UI 预检与完整派生共有的摘要和诊断转换。V4 通过后再进入单核新运行路径。第二实现的资源可信性、联网和热进程副作用仍须独立验证，本任务通过不解除这些限制。
+下一步执行 V2，统一导入与刷新的完整校验及错误处理。V4 通过后再进入单核新运行路径。第二实现的资源可信性、联网和热进程副作用仍须独立验证，本任务通过不解除这些限制。
