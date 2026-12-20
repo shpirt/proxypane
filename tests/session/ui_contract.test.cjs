@@ -731,7 +731,7 @@ async function main() {
         return true;
       }
     );
-    assert.equal(ok, true); // rejects: reconnect skips connect when connectBusy is true
+    assert.equal(ok, true);
     assert.equal(stops, 1);
     assert.equal(starts, 1);
     assert.equal(settles, 1);

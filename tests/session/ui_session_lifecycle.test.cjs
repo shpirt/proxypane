@@ -84,6 +84,51 @@ async function checkPowerCommands() {
   }
 }
 
+// The same stop/settle/start order has two different publication boundaries.
+async function checkRestartConfirmation() {
+  for (const path of ['manual', 'profile', 'policy', 'apps']) {
+    const controlled = path === 'policy' || path === 'apps';
+    const h = observe({ delay: async () => { h.calls.push(['settle']); } });
+    const s = h.session;
+    assert.equal(await s.connectVpn(), true);
+    h.calls.length = 0;
+    if (path === 'manual') h.client.reload = undefined;
+    else h.client.reloadError = Error('tunnel_plan_changed');
+    let request;
+    h.client.start = async (op, ref, policy) => {
+      h.calls.push(['start']);
+      request = { op, profileRef: ref, policy };
+      const ack = makeSnapshot('session', 'Starting', op);
+      s.observeStatus('connected');
+      s.observeSnapshot(ack);
+      return ack;
+    };
+    let pending;
+    if (path === 'manual') s.runReconnect();
+    if (path === 'profile') s.runReloadSelectedProfile();
+    if (path === 'policy') pending = s.changeDnsStrategy('prefer_ipv4');
+    if (path === 'apps') pending = s.applyPolicyChange({ ...s.currentPolicy(), appProxyMode: 'all' });
+    await drain();
+    const order = h.calls.map(([name]) => name).filter(name => ['reload', 'stop', 'settle', 'start'].includes(name));
+    const expected = ['stop', 'settle', 'start'];
+    if (path === 'profile' || path === 'policy') expected.unshift('reload');
+    assert.deepEqual(order, expected, path);
+    assert.equal(s.isSessionConnected(), false);
+    assert.equal(s.snapshot().connectBusy, false, path);
+    assert.equal(s.snapshot().policyRestarting, controlled, path);
+    assert.equal(s.canCancelUi(), !controlled, path);
+    assert.deepEqual(h.persistedPolicies, []);
+    s.observeSnapshot({ ...makeSnapshot('session', 'Connected', request.op),
+      profileRef: request.profileRef, policy: request.policy });
+    await pending;
+    assert.equal(s.isSessionConnected(), true);
+    assert.equal(s.snapshot().policyRestarting, false);
+    assert.deepEqual(h.persistedPolicies, controlled ? [request.policy] : [], path);
+    s.dispose();
+    h.nodesCtrl.dispose();
+  }
+}
+
 async function main() {
   await checkPowerCommands();
   // A delayed tap must not enter beginConnect again after the session went online.
@@ -130,7 +175,7 @@ async function main() {
     pause.resolve();
     await drain();
     const expected = change === 'none' ? 2 : 1;
-    assert.equal(h.count('startVpnExtension'), expected, change); // rejects: reconnect ignores second stop
+    assert.equal(h.count('startVpnExtension'), expected, change); // rejects: reconnect ignores second stop | reconnect skips connect when connectBusy is true
     assert.equal(h.count('start'), expected, change);
     assert.equal(h.count('subscribe'), expected, change);
     assert.equal(h.session.snapshot().connectBusy, false);
@@ -144,6 +189,8 @@ async function main() {
     h.session.dispose();
     h.nodesCtrl.dispose();
   }
+
+  await checkRestartConfirmation();
 
   for (const ended of [true, false]) {
     const gate = Promise.withResolvers();
