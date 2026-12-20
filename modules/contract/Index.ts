@@ -61,7 +61,10 @@ export {
   resolveOnlineProfileId, savedSharedMember
 } from './NodeSelection';
 export {
-  describeServiceSnapshot, SessionBusyFlags, SessionOperationExecutor, UiSessionClientLike,
+  SessionBusyFlags, sessionCommandBusy, SessionOperationExecutor, sessionVisiblyBusy
+} from './SessionOperations';
+export {
+  describeServiceSnapshot, UiSessionClientLike,
   UiSessionCoordinator, UiSessionPorts, UiSessionStartError, UiSessionState
 } from './UiSessionController';
 export {

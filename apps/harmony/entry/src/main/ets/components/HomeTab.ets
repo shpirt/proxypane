@@ -162,9 +162,7 @@ export struct HomeTab {
   onOpenAppProxy: () => void = (): void => {};
 
   private isSessionConnected(): boolean {
-    return this.session.displayStatus === 'connected' &&
-      this.session.snapshotView?.phase === 'session' &&
-      this.session.snapshotView?.session.state === 'Connected';
+    return this.session.online();
   }
 
   private isSessionActive(): boolean {
@@ -322,22 +320,6 @@ export struct HomeTab {
     return isLargeBreakpoint(this.widthBp) ? ThemeColors.accentText : ThemeColors.textPrimary;
   }
 
-  private powerButtonEnabled(): boolean {
-    if (this.isSessionConnected()) {
-      return this.session.canStop;
-    }
-    if (this.session.stopBusy) {
-      return false;
-    }
-    if (this.session.canCancel) {
-      return !this.session.stopBusy;
-    }
-    if (this.session.canStop && !this.session.canStart) {
-      return this.session.canStop;
-    }
-    return this.session.canStart && this.core.linked;
-  }
-
   private powerButtonAccessibility(): string {
     if (this.isSessionConnected()) {
       return tr('disconnect_vpn');
@@ -361,11 +343,12 @@ export struct HomeTab {
   }
 
   private handlePowerButtonClick(): void {
-    if (this.isSessionConnected() || this.session.canCancel || (this.session.canStop && !this.session.canStart)) {
+    const action = this.session.powerAction(this.core.linked);
+    if (action === 'stop') {
       this.controller?.runDisconnect();
       return;
     }
-    if (this.policyReady()) this.controller?.runConnect();
+    if (action === 'start' && this.policyReady()) this.controller?.runConnect();
   }
 
   private heroSubtitle(): string {
@@ -446,7 +429,7 @@ export struct HomeTab {
       .constraintSize({ minHeight: isLargeBreakpoint(this.widthBp) ? 84 : 80, minWidth: 64, maxWidth: 88 })
       .id(this.powerButtonId())
       .borderRadius(ThemeRadius.control)
-      .enabled(this.powerButtonEnabled())
+      .enabled(this.session.powerAction(this.core.linked) !== 'disabled')
       .accessibilityText(this.powerButtonAccessibility())
       .hoverEffect(HoverEffect.None)
       .onHover((over: boolean): void => { this.powerHovered = over; })

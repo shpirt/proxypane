@@ -20,7 +20,82 @@ function observe(options = {}) {
 
 const traffic = { available: true, uptimeMs: 3000, rxRateBps: '1', txRateBps: '2', rxBytes: '3', txBytes: '6' };
 
+// Use the actual presentation adapter. Only the ArkUI decorator is unavailable on Node.
+global.Observed = type => type;
+const { SessionPresentation } = require('./resolve.cjs').load('SessionPresentation.js');
+delete global.Observed;
+
+async function checkPowerCommands() {
+  for (const [phase, visibleBusy, commandBusy, showStart, canStop, canCancel] of [
+    ['idle', false, false, true, false, false],
+    ['offlineEdit', false, true, true, false, false],
+    ['hot', false, true, false, true, false],
+    ['restart', true, true, false, false, false],
+    ['reload', true, true, false, true, false],
+    ['starting', true, true, false, true, true],
+    ['stopping', true, true, false, false, false]
+  ]) {
+    const gate = Promise.withResolvers();
+    const h = observe({ validate: () => gate.promise, startVpnExtension: () =>
+      phase === 'starting' ? gate.promise : Promise.resolve() });
+    const s = h.session;
+    if (!['idle', 'offlineEdit', 'starting'].includes(phase)) await s.connectVpn();
+    let pending;
+    if (phase === 'starting') s.runConnect();
+    if (phase === 'offlineEdit' || phase === 'hot') pending = s.changeRoutingMode('direct');
+    if (phase === 'restart') pending = s.applyPolicyChange({ ...s.currentPolicy(), appProxyMode: 'all' });
+    if (phase === 'reload') {
+      const reload = h.client.reload;
+      h.client.reload = async (...args) => { await gate.promise; return reload(...args); };
+      s.runReloadSelectedProfile();
+    }
+    if (phase === 'stopping') {
+      const stop = h.client.stop;
+      h.client.stop = async (...args) => { await gate.promise; return stop(...args); };
+      s.runDisconnect();
+    }
+    await drain();
+    const view = new SessionPresentation();
+    view.update(s.snapshot(), s);
+    view.canStart = s.showStartEnabled(true, true);
+    assert.deepEqual([view.showBusy(), view.busy(), view.canStart, view.canStop, view.canCancel],
+      [visibleBusy, commandBusy, showStart, canStop, canCancel], phase);
+    const action = canStop ? 'stop' : showStart ? 'start' : 'disabled';
+    assert.equal(view.powerAction(true), action, phase);
+    assert.equal(view.powerAction(false), canStop ? 'stop' : 'disabled', phase);
+    const starts = h.count('startVpnExtension'), stops = h.count('stop');
+    s.runConnect();
+    if (phase !== 'idle') {
+      s.runReconnect();
+      if (phase !== 'offlineEdit') s.runDisconnect();
+    }
+    await drain();
+    assert.equal(h.count('startVpnExtension') - starts, Number(phase === 'idle'), phase);
+    assert.equal(h.count('stop') - stops, Number(canStop), phase);
+    gate.resolve('');
+    await pending;
+    await drain();
+    assert.equal(h.count('startVpnExtension') - starts, Number(phase === 'idle' || phase === 'restart'), phase);
+    // A cancelled launch that completes late needs a second, serialized cleanup.
+    const expectedStops = phase === 'starting' ? 2 : Number(canStop || phase === 'restart' || phase === 'stopping');
+    assert.equal(h.count('stop') - stops, expectedStops, phase);
+    h.nodesCtrl.dispose();
+    s.dispose();
+  }
+}
+
 async function main() {
+  await checkPowerCommands();
+  // A delayed tap must not enter beginConnect again after the session went online.
+  {
+    const h = observe();
+    await h.session.connectVpn();
+    h.session.runConnect();
+    await drain();
+    assert.equal(h.events.filter(([, kind]) => kind === 'requested').length, 1);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
   for (const action of ['complete', 'stop', 'dispose']) {
     const h = observe();
     const gate = Promise.withResolvers();

@@ -1,6 +1,6 @@
 import {
   ConnectionStatus, DnsStrategy, ProfileRoutingCapabilities, RoutingMode, ServiceSnapshot,
-  UiSessionCoordinator, UiSessionState
+  SessionBusyFlags, sessionCommandBusy, sessionVisiblyBusy, UiSessionCoordinator, UiSessionState
 } from '@proxypane/contract';
 
 // Traffic and time are read only by the home view. Do not invalidate the navigation
@@ -25,7 +25,7 @@ export class HomeTraffic {
 }
 
 @Observed
-export class SessionPresentation {
+export class SessionPresentation implements SessionBusyFlags {
   connectionStatus: ConnectionStatus = 'disconnected';
   snapshotView: ServiceSnapshot | undefined = undefined;
   connectBusy: boolean = false;
@@ -60,11 +60,19 @@ export class SessionPresentation {
   }
 
   showBusy(): boolean {
-    return this.connectBusy || this.stopBusy || this.policyRestarting;
+    return sessionVisiblyBusy(this);
   }
 
   busy(): boolean {
-    return this.connectBusy || this.stopBusy || this.switchingPolicy;
+    return sessionCommandBusy(this);
+  }
+
+  // Keep the enabled state and click route consistent, including during cancellation.
+  powerAction(coreLinked: boolean): 'start' | 'stop' | 'disabled' {
+    if (this.stopBusy) return 'disabled';
+    if (this.online()) return this.canStop ? 'stop' : 'disabled';
+    if (this.canCancel || (this.canStop && !this.canStart)) return 'stop';
+    return this.canStart && coreLinked ? 'start' : 'disabled';
   }
 
   update(state: UiSessionState, coordinator: UiSessionCoordinator): void {
