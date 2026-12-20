@@ -1,5 +1,7 @@
 # M2-003：配置持久化与敏感数据边界
 
+> 本页记录初版加密存储。后续版本停止新写入加密并保留旧格式读取，见 [ADR 0011](../decisions/0011-profile-storage-transition.md) 和 [M3-007 升级验收](M3-007-profile-storage.md)。
+
 - 状态：done（2026-11-26，PR #12 已合并；全部验收与全范围独立复核 `PASS`）
 - 负责人：配置存储负责人；可编辑 `modules/profile-store/`、`tests/profile/`、本任务与 [ADR 0009](../decisions/0009-profile-storage-and-secrets.md)
 - 依赖：M1 沙箱证据（UI 与 Extension 共享 `filesDir`，见[控制 IPC 证据](../evidence/2026-09-30-control-ipc.md)）；M2-002 的会话入口 `SessionDriver.start(profileRef)`，配置引用格式由本任务定义，不改契约类型

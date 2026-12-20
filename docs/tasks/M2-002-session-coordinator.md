@@ -356,5 +356,6 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
-- 下一步：具备蜂窝与 IPv6 网络及手机设备时补测 C1/C10 剩余 `NOT RUN` 项（IPv6 流量、蜂窝切网、飞行模式恢复、阻塞保护重叠断开、手机与首次拒权弹窗）；主线进入 M3 配置与订阅管理。
-- 记入 M3（不在本任务）：导入时对不支持字段提供“移除并继续”的确认（含 `clash_api` 与绑定选项）、复核 N2（诊断码含配置键名）、应用名称仍为模板 `label`。
+- [sing-box 1.14.7 升级](../evidence/2026-12-01-sing-box-1147-pp-box-3.md)和[热切换与网络重置](../evidence/2026-12-01-phone-hot-mode-reset-network.md)是历史对照，当前 ABI 见[内核清单](../../config/cores.json)。
+- [手机 IPv6 与切网](../evidence/2026-12-01-phone-ipv6-deep-verify.md)已补测。仍需补测保护调用阻塞时断开，以及首次授权时拒绝连接。飞行模式与无网恢复、100 次启停和长期 RSS 观察暂缓，不能用[平板快速停启](../evidence/2026-12-20-sing-box-baseline.md)代替。
+- 原切片移交的配置导入、兼容性和未知键诊断见 [M3-001](M3-001-profile-subscription.md)。

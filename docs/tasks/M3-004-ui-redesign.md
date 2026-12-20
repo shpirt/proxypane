@@ -1,13 +1,13 @@
 # M3-004：HarmonyOS 7.0 消费者级 UI 改版与底层契约补齐
 
-- 状态：in_progress（第 1 ~ 5 阶段全部代码与真机核心路径验证完成；待 `1.2x` 大字号/`urltest` 补测与合并至 `main`）
+- 状态：in_progress（界面改动已合并，剩余验收见[下一步](#阻塞与下一步)）
 - 负责人：客户端与应用开发负责人
 - 依赖：`M3-002`（done）、`M3-003`（done）、`M3-001`（in_progress）
 - 关联：[UI 改版与代码补齐计划](../design/ui-redesign-plan.md)、[模块化原型](../design/prototype/index.html)、[单文件预览包](../design/ui-prototype.html)、[系统架构](../architecture.md)、[ADR 0006](../decisions/0006-baseline-and-m1-scope.md)、[ADR 0009](../decisions/0009-profile-storage-and-secrets.md)
 
 ## 目标与范围
 
-依据 [UI 改版与代码补齐计划](../design/ui-redesign-plan.md)，按第 1 ~ 5 阶段将当前 2,140 行的单体页面 `apps/harmony/entry/src/main/ets/pages/Index.ets` 重构为面向普通手机用户的 HarmonyOS 7.0 原生四标签界面，并补齐审计发现的底层能力与契约：
+依据 [UI 改版与代码补齐计划](../design/ui-redesign-plan.md)，按第 1 ~ 5 阶段将改版前 2,140 行的单体页面 `apps/harmony/entry/src/main/ets/pages/Index.ets` 重构为面向普通手机用户的 HarmonyOS 7.0 原生四标签界面，并补齐审计发现的底层能力与契约：
 
 - 第 1 阶段：打通 `2203002 -> vpn_conflict` / `auth_denied` 映射；`SessionPreferences` 向后兼容持久化 UI 偏好与 `EntryAbility` 冷启动配色同步；`subscription-userinfo` 入口校验解析、`ProfileMeta` 摘要字段（经 `ProfileCheck` / `ProfileValidation` 零内核耦合透传）、`renameProfile` / `replaceLocalProfile`；`SingBoxProfile` / `CoreSelection` 离线策略组解析、串行分批测速与 `globalSelectorTag` 全局热切换派生。
 - 第 2 ~ 5 阶段：按 `ThemeTokens`、`HomeTab`、`NodesTab`、`ProfilesTab`、`SettingsTab` / `LogsPage` / `AboutPage` 模块化拆分并逐阶段真机截屏核验。
@@ -60,4 +60,5 @@
 ## 阻塞与下一步
 
 - 阻塞：无。
-- 下一步第一项动作：按需补测 `1.2x` 系统大字号与 `urltest` 组标签，并补测连接管理全断与清空历史。
+- 不重做已被 [M3-005](M3-005-adaptive-ui.md) 替换的旧版逐页截图。[节点宽度对照](../evidence/2026-12-16-m3-005-nodes.md)使用注入字号，[V02](../evidence/2026-12-17-pre-release-audit.md#api-26-模拟器)使用模拟器。两者均不能替代真机系统字号。客户端维护者下次验证节点页时合并检查 1.2 倍字号与只读测速组标签。
+- [双端连接样例](../evidence/2026-12-16-m3-005-settings.md#隔离样例复验)已覆盖详情状态变化和取消全断。实际全断与清空历史会影响现有会话和记录，留到隔离连接测试执行。
