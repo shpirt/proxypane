@@ -6,6 +6,7 @@ const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 
 const bridge = require(process.env.PP_BRIDGE_ADDON);
+assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-6'), true);
 const fake = require(process.env.PP_FAKE_ADDON);
 const CONFIG = '{"log":{"level":"warn"}}', WORK_DIR = '/data/storage/el2/base/session';
 const CLOSED = -1, DISPATCH_FAILED = -2, TIMED_OUT = -3, CAPACITY = -5;
@@ -294,6 +295,19 @@ const scenarios = {
     assert.equal(state.phase, 'unclaimed');
     assert.equal(state.latched, true);
     assert.equal(state.envExits, 1);
+    // A fresh environment in this process must inherit the binding without
+    // gaining permission to start a session after the previous env exited.
+    const next = new Worker(`
+      const assert = require('node:assert/strict');
+      const bridge = require(process.env.PP_BRIDGE_ADDON);
+      assert.equal(JSON.parse(bridge.coreInfo()).bound, true);
+      assert.equal(bridge.bindCore('other', 'sing-box', 'pp-box-6'), false);
+      assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-6'), true);
+    `, { eval: true });
+    assert.equal(await new Promise((resolve, reject) => {
+      next.once('error', reject);
+      next.once('exit', resolve);
+    }), 0);
     configure();
     assert.throws(() => start(settleNow), refused('process_environment_exited'));
     assert.equal(fakeState().starts, 0);

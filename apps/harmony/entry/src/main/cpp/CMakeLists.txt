@@ -26,6 +26,7 @@ endif()
 
 add_library(proxypane SHARED
     ${BRIDGE}/napi_init.cpp
+    ${BRIDGE}/core_handoff.cpp
     ${BRIDGE}/control/control_server.cpp
     ${BRIDGE}/control/control_server_engine.cpp
     ${BRIDGE}/session/log_ring.cpp
@@ -38,8 +39,6 @@ target_compile_features(proxypane PRIVATE cxx_std_17)
 target_compile_options(proxypane PRIVATE -Wall -Wextra)
 target_include_directories(proxypane PRIVATE ${BRIDGE} ${BRIDGE}/control)
 
-add_library(ppcore SHARED IMPORTED)
-# The library's SONAME was checked against the registry before configuration.
-set_target_properties(ppcore PROPERTIES IMPORTED_LOCATION "${CORE_INPUTS}/${PP_CORE_LIBRARY}")
-target_link_libraries(proxypane PUBLIC libace_napi.z.so libhilog_ndk.z.so)
-target_link_libraries(proxypane PRIVATE ppcore)
+# The validated library is packaged via entry/libs. Only pass its registered basename.
+target_compile_definitions(proxypane PRIVATE PP_CORE_LIBRARY="${PP_CORE_LIBRARY}")
+target_link_libraries(proxypane PRIVATE libace_napi.z.so libhilog_ndk.z.so)

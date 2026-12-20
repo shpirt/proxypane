@@ -1,3 +1,4 @@
+import { CoreHandoff } from './CoreHandoff';
 import { common, Want } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { vpnExtension } from '@kit.NetworkKit';
@@ -13,12 +14,12 @@ import {
 import { UiProfileController, UiProfileState } from '@proxypane/profile-store';
 import { EntryLifecycle } from './EntryLifecycle';
 import { appendLifecycleLog, clearLifecycleLog, readLifecycleLog } from './LifecycleLog';
-import { SelfInfo, selfInfo, VPN_ABILITY } from './ControlRevision';
+import { bindAppCore, SelfInfo, selfInfo, VPN_ABILITY } from './ControlRevision';
 import { HarmonyPreferencesStorage } from './HarmonyPreferencesStorage';
 import { VpnAuthObserver } from './VpnAuthObserver';
 import { HarmonyNotificationPort } from '../notification/HarmonyNotificationPort';
 import { LogSession } from './LogSession';
-import { createControlClient, loadCoreDescriptor, nodeCommands, sessionCommands } from './HarmonyControlAdapters';
+import { createControlClient, nodeCommands, sessionCommands } from './HarmonyControlAdapters';
 import { ProfileBinding } from './ProfileBinding';
 
 const STATUS_TAG = 'PPStatus';
@@ -45,7 +46,7 @@ interface EntryPorts {
 // owns the tunnel and can remain alive across UI destruction and reattachment.
 export class EntryRuntime {
   private readonly ports: EntryPorts;
-  readonly coreDescriptor: CoreDescriptor = loadCoreDescriptor();
+  readonly coreDescriptor: CoreDescriptor = bindAppCore();
   appProxyEditor: UiAppProxyEditor | undefined = undefined;
   context: common.UIAbilityContext | undefined = undefined;
   private profiles: ProfileBinding | undefined = undefined;
@@ -77,6 +78,14 @@ export class EntryRuntime {
     }
   });
   private readonly processRun: string = util.generateRandomUUID(true).toLowerCase();
+  private readonly handoff: CoreHandoff = new CoreHandoff(this.processRun);
+
+  async requestCore(target: string): Promise<string> {
+    if (!this.context || !this.self || !this.sessionCtrl) return 'unavailable';
+    return this.handoff.request(target, this.coreDescriptor.coreId, this.context, this.self.bundleName, this.sessionCtrl,
+      (): boolean => this.lifecycle.foreground);
+  }
+
   readonly logs: LogSession = new LogSession({
     activeEpoch: (): string => this.lifecycle.logsActive &&
       this.client.connected && this.isSessionConnected() ? this.client.currentEpoch : '',
@@ -114,7 +123,10 @@ export class EntryRuntime {
         if (self === undefined || this.lifecycle.disposed) {
           throw new Error('self_unavailable');
         }
-        const want: Want = { bundleName: self.bundleName, abilityName: VPN_ABILITY };
+        const ticket = this.context ? this.handoff.issueLaunch(this.context.filesDir) : '';
+        if (!ticket) throw new Error('handoff_pending');
+        const want: Want = { bundleName: self.bundleName, abilityName: VPN_ABILITY,
+          parameters: { ppLaunch: ticket } };
         this.authObserver?.arm(attempt);
         await vpnExtension.startVpnExtensionAbility(want);
       },
@@ -227,13 +239,32 @@ export class EntryRuntime {
     });
   }
 
+  private bootTimer: number | undefined = undefined;
+
   start(context: common.UIAbilityContext): void {
     if (this.context || this.lifecycle.disposed) return;
+    this.context = context;
+    this.finishStart(0);
+  }
+
+  private finishStart(retry: number): void {
+    if (!this.context || this.lifecycle.disposed) return;
     try {
-      this.context = context;
-      this.context.eventHub.on('pp:foreground', this.lifecycle.onAbilityForeground);
-      this.context.eventHub.on('pp:background', this.lifecycle.hide);
-      this.self = selfInfo();
+      if (retry === 0) {
+        this.context.eventHub.on('pp:foreground', this.lifecycle.onAbilityForeground);
+        this.context.eventHub.on('pp:background', this.lifecycle.hide);
+        this.self = selfInfo(this.coreDescriptor);
+      }
+      if (!this.self?.revision) throw new Error('core_binding_unavailable');
+      const result = this.handoff.boot(this.context.filesDir);
+      if (result === 'busy' && retry < 4) {
+        this.bootTimer = setTimeout((): void => {
+          this.bootTimer = undefined;
+          this.finishStart(retry + 1);
+        }, 25);
+        return;
+      }
+      if (result !== 'ok') throw new Error(result);
       this.prefs = new SessionPreferencesStore(new HarmonyPreferencesStorage(this.context), (): void => {
         if (this.lifecycle.foreground) this.ports.notify(tr('settings_save_failed'));
       }, (): void => {
@@ -251,7 +282,8 @@ export class EntryRuntime {
       this.initControllers();
     } catch (_error) {
       hilog.error(0x0000, STATUS_TAG, 'Entry setup failed');
-      this.ports.notify(tr('initialization_failed'));
+      const loadFailed = _error instanceof Error && _error.message === 'core_load_failed';
+      this.ports.notify(tr(loadFailed ? 'error_core_load' : 'initialization_failed'));
       this.dispose();
       return;
     }
@@ -263,6 +295,11 @@ export class EntryRuntime {
 
   dispose(): void {
     if (this.lifecycle.disposed) return;
+    if (this.bootTimer !== undefined) {
+      clearTimeout(this.bootTimer);
+      this.bootTimer = undefined;
+    }
+    this.handoff.cancel();
     this.lifecycle.dispose();
     this.connectionsCtrl.dispose();
     this.appProxyEditor?.dispose();

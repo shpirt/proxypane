@@ -152,7 +152,7 @@ async function main() {
       version: 1,
       coreId: 'sing-box',
       familyId: 'sing-box',
-      abi: 'pp-box-6',
+      abi: 'pp-box-6', bound: true, loadState: 'idle',
       linked: true
     });
     const desc = vpn.buildCoreDescriptor(raw);
@@ -463,7 +463,7 @@ async function main() {
   // 9. Diagnostic summary excludes kernel text
   {
     const desc = vpn.buildCoreDescriptor(JSON.stringify({
-      version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-6', linked: true
+      version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-6', bound: true, loadState: 'ready', linked: true
     }));
     const input = {
       appVersion: '1.0.0',

@@ -29,6 +29,7 @@
     {"name": "starting_vpn", "value": "正在启动 VPN"},
     {"name": "connected", "value": "已连接"},
     {"name": "disconnecting", "value": "正在断开"},
+    {"name": "error_core_load", "value": "内核加载失败，请退出应用后重新打开"},
     {"name": "error_core_start", "value": "内核启动失败，请检查配置兼容性和网络权限"},
     {"name": "error_tunnel_open", "value": "VPN 隧道创建失败，请确认系统 VPN 授权后重试"},
     {"name": "error_vpn_conflict", "value": "已有其他应用的 VPN 正在运行，请先断开后再试"},

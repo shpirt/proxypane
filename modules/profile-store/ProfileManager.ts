@@ -773,7 +773,8 @@ export class ProfileManager {
       throwIfStaleRefresh(error as Object);
       const failure = mapStoreError(error as Object);
       if (existing.source === 'subscription') {
-        const code = failure.code === 'invalid_profile' || failure.detailCode === 'validation_unavailable'
+        const code = failure.code === 'invalid_profile' || failure.detailCode === 'validation_unavailable' ||
+          failure.detailCode === 'core_load_failed'
           ? failure.detailCode : failure.code;
         await this.store.recordRefreshFailure(existing.id, code, existing).catch(throwIfStaleRefresh);
       }

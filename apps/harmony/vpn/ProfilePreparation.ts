@@ -60,7 +60,8 @@ class StageCore implements CoreResource {
       await this.inner.start(tunFd, cancellation, protector);
     } catch (error) {
       if (!cancellation.cancelled) {
-        this.record('core_start_failed');
+        const code = (error as Record<string, Object>)?.['code'];
+        this.record(code === 'core_load_failed' ? 'core_load_failed' : 'core_start_failed');
       }
       throw error as Error;
     }

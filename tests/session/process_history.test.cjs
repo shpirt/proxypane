@@ -27,7 +27,7 @@ const io = {
   }
 };
 fake('@kit.CoreFileKit', { fileIo: io });
-fake('@kit.PerformanceAnalysisKit', { hilog: { info() {}, warn: (...args) => warnings.push(args) } });
+fake('@kit.PerformanceAnalysisKit', { hilog: { info() {}, error() {}, warn: (...args) => warnings.push(args) } });
 const { appendLifecycleLog: append, readLifecycleLog: read, clearLifecycleLog: clear } = load('LifecycleLog.js');
 const dir = 'sandbox';
 const id = '00000000-0000-4000-8000-000000000000-';
@@ -144,7 +144,11 @@ assert.equal(files.size, 0);
   fake('@kit.ArkTS', { process: { pid: 1 }, util: { generateRandomUUID: () => epoch } });
   fake('@proxypane/vpn/HarmonyExtensionAssembly', { openExtensionHost(x) { input = x; } });
   fake('@proxypane/profile-store/harmony/HarmonyStore', { openProfileReader: () => ({}) });
-  fake('../control/ControlRevision', { selfInfo: () => ({}) });
+  let revision = 'test';
+  let exits = 0;
+  fake('@proxypane/vpn/HarmonyExtensionExit', { HarmonyExtensionExit: class { async end() { exits++; } } });
+  fake('../control/CoreHandoff', { admitExtension: () => true, acknowledgeRelease() {} });
+  fake('../control/ControlRevision', { bindAppCore: () => ({}), selfInfo: () => ({ revision }) });
   fake('../control/LifecycleLog', load('LifecycleLog.js'));
   fake('./NativeBindings', { BridgeControl: class {}, BridgeSession: class {} });
   const Ability = load('VpnAbility.js').default;
@@ -167,6 +171,13 @@ assert.equal(files.size, 0);
   ability.onCreate({});
   assert.ok(input.isCurrent());
   assert.equal(previous.isCurrent(), false);
+  ability.onDestroy();
+  clear(dir);
+  revision = '';
+  input = undefined;
+  ability.onCreate({});
+  assert.equal(input, undefined);
+  assert.equal(exits, 1);
   ability.onDestroy();
   clear(dir);
 }

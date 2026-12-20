@@ -33,6 +33,7 @@
 | [M4-004](tasks/M4-004-ui-session-decoupling.md) | done | 会话解耦 S0–S4 已完成，主机、平板模拟器、[平板真机](evidence/2026-12-20-ui-session.md)与独立复核 PASS |
 | [M4-005](tasks/M4-005-ui-session-ownership.md) | done（2026-12-20） | UI 会话职责拆分与停止竞争修复完成，[集成验收与独立复核](evidence/2026-12-20-ui-session-ownership.md) PASS |
 | [M4-006](tasks/M4-006-profile-validation.md) | done（2026-12-20） | 配置与校验边界已收拢，[集成验收与独立复核](evidence/2026-12-20-profile-validation.md) PASS |
+| [M4-007](tasks/M4-007-core-runtime.md) | in_progress | L0–L3 PASS，[L4 主机、模拟器和平板](evidence/2026-12-20-core-runtime.md) PASS，手机真机 NOT RUN |
 
 [M3-007 配置管理收尾](tasks/M3-007-profile-storage.md) 已完成。
 

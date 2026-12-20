@@ -703,14 +703,14 @@ async function main() {
       statusCode: 200, location: '', body: textCodec.encode(input)
     }), undefined, async body => {
       validations.push(body);
-      if (failure === 'validation_unavailable') throw new ProfileActionError('store_error', failure);
+      if (failure === 'validation_unavailable' || failure === 'core_load_failed') throw new ProfileActionError('store_error', failure);
       return { ok: failure === '', code: failure, notes: ['note:one'], nodeCount: validations.length,
         appScope: 'only', appCount: validations.length };
     });
     const { meta } = await manager.addSubscription('sub', 'https://example.test/feed', true);
     const paths = files.paths();
     if (changed) input = 'replacement';
-    for (failure of ['invalid_config', 'validation_unavailable']) {
+    for (failure of ['invalid_config', 'validation_unavailable', 'core_load_failed']) {
       const action = failure === 'invalid_config' ? 'invalid_profile' : 'store_error';
       const error = await expectActionError(manager.refreshSubscription(meta.id), action);
       assert.equal(error.detailCode, failure);
@@ -724,11 +724,11 @@ async function main() {
     }
     failure = '';
     const retry = await manager.refreshSubscription(meta.id);
-    assert.deepEqual(validations, ['original', input, input, input]);
+    assert.deepEqual(validations, ['original', input, input, input, input]);
     assert.equal(retry.meta.current.rev, changed ? 2 : 1);
     assert.equal(retry.meta.lastRefreshErrorCode, '');
-    assert.equal(retry.meta.nodeCount, 4);
-    assert.equal(retry.meta.appCount, 4);
+    assert.equal(retry.meta.nodeCount, 5);
+    assert.equal(retry.meta.appCount, 5);
     assert.equal(retry.meta.skippedNotesCount, 1);
     assert.deepEqual(retry.notes, ['note:one']);
   }

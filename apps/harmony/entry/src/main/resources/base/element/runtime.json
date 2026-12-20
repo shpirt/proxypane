@@ -29,6 +29,7 @@
     {"name": "starting_vpn", "value": "Starting VPN"},
     {"name": "connected", "value": "Connected"},
     {"name": "disconnecting", "value": "Disconnecting"},
+    {"name": "error_core_load", "value": "Could not load the core. Close and reopen the app to try again."},
     {"name": "error_core_start", "value": "The core failed to start. Check profile compatibility and network permissions."},
     {"name": "error_tunnel_open", "value": "Could not create the VPN tunnel. Check VPN permission and try again."},
     {"name": "error_vpn_conflict", "value": "Another VPN is running. Disconnect it and try again."},

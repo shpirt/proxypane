@@ -3,14 +3,14 @@
 #include <cstdint>
 #include <string>
 
-// Compile-time core adapter seam. Each core under native/cores/<coreId>/ implements these; the build
-// compiles exactly one implementation (see apps/harmony/build.py). The full CoreAdapter C ABI is
-// defined in M2-002 and replaces this minimal descriptor.
+// Metadata reads never trigger core loading.
 const char *PpCoreId();
 const char *PpCoreFamilyId();
 const char *PpCoreAbi();
-// True once a symbol of the core library has actually been resolved and called.
-bool PpCoreLinked();
+const char *PpCoreLoadState();
+// Must succeed before callback installation, offline validation or initial DNS.
+// Runtime commands require a started session. Close also accepts an unused core.
+bool PpCoreEnsureLoaded();
 
 // Session seam. The core hosts one instance per process and its callbacks are process-wide; only
 // native/bridge/session calls these. Callbacks may run on any core thread and stay installed.

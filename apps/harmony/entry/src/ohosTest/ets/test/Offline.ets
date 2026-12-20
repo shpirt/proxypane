@@ -114,6 +114,10 @@ export async function profiles(driver: Driver): Promise<void> {
 }
 
 export async function modes(driver: Driver): Promise<void> {
+  if (!await driver.waitForComponent(ON.id('connect-btn').enabled(true), 5000)) {
+    throw new Error('First connection unavailable before native load');
+  }
+  if (await driver.findComponent(ON.id('error-banner'))) throw new Error('Unexpected startup error');
   const names = ['rule', 'global', 'direct'];
   const rows = ['home-policy-groups-row', 'home-global-exit-row', 'home-direct-row'];
   for (const index of [0, 1, 2, 0]) {

@@ -6,7 +6,7 @@ library must be an AArch64 ELF with the registered SONAME that exports every dec
 its header must carry the ABI declarations outside comments, and (unless --allow-unpinned, which
 marks the result UNPINNED and not releasable) its SHA-256 must equal the pinned artifact. The built
 HAP may contain only the bridge, the selected core library and the C++ runtime; the bridge must
-depend on the selected core and on no other registered core and must not embed a Go runtime, and the
+avoid eager core dependencies and must not embed a Go runtime, and the
 packaged (stripped) core must map exactly the input's contents. Every full build writes
 an SPDX inventory of the packaged core (sbom.py) next to the HAP and fails if any dependency license
 is unidentified or GPL-incompatible. On any failure after building, the HAP and SBOM are deleted.
@@ -260,7 +260,7 @@ def check_module_config(data):
         raise BuildError("module.json must declare exactly one unexported VPN Extension")
 
 
-def check_package(hap, registry, core_id, build, input_library):
+def check_package(hap, registry, core_id, build, input_library, *, legacy_control=False):
     """Check the HAP's native library inventory, the bridge's dependencies, and that the packaged
     (stripped) core is the input build: the same mapped contents, which include .dynsym, so the
     exports validated on the input are the packaged exports."""
@@ -272,6 +272,7 @@ def check_package(hap, registry, core_id, build, input_library):
             if libraries != expected:
                 raise BuildError(f"HAP libraries {libraries} are not {expected}")
             bridge = package.read(LIBS + BRIDGE)
+            runtime = package.read(LIBS + RUNTIME)
             packaged = package.read(LIBS + build["library"])
     except (zipfile.BadZipFile, zlib.error) as error:
         raise BuildError(f"corrupt HAP archive ({error})") from error
@@ -280,14 +281,32 @@ def check_package(hap, registry, core_id, build, input_library):
         raise BuildError(f"{BRIDGE} embeds a Go runtime; a core may only be linked dynamically")
     if load_digest(packaged) != load_digest(input_library):
         raise BuildError(f"packaged {build['library']} is not the input build (mapped contents differ)")
-    others = {entry["build"]["library"] for entry in registry["cores"]
-              if entry["id"] != core_id and entry.get("build")}
-    if build["library"] not in needed:
-        raise BuildError(f"{BRIDGE} does not depend on {build['library']}")
-    linked_others = sorted(others.intersection(needed))
-    if linked_others:
-        raise BuildError(f"{BRIDGE} depends on unselected cores: {linked_others}")
+    core_names = {entry["build"]["library"] for entry in registry["cores"] if entry.get("build")}
+    # With the exact three-file allowlist the only possible intermediate is libc++.
+    for name, deps in ((BRIDGE, needed), (RUNTIME, elf_dynamic(runtime)[1])):
+        eager = sorted(core_names.intersection(Path(dep).name for dep in deps))
+        if legacy_control and name == BRIDGE:
+            if eager != [build["library"]]:
+                raise BuildError("historical bridge must link only its selected core")
+            continue
+        if eager:
+            raise BuildError(f"{name} loads cores eagerly: {eager}")
     return libraries, needed
+
+
+def stage_library(app, library, data):
+    """Hvigor packages entry/libs even when CMake does not link the library."""
+    folder = app / 'entry' / LIBS
+    dest = folder / library
+    if any(path.is_symlink() for path in (app / 'entry', folder.parent, folder, dest)):
+        raise BuildError("linked native library destination")
+    folder.mkdir(parents=True, exist_ok=True)
+    if dest.is_file() and dest.read_bytes() == data:
+        return True
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
+        tmp.write(data)
+    Path(tmp.name).replace(dest)
+    return False
 
 
 def validate_staged_core(inputs, pin):
@@ -524,9 +543,10 @@ def execute(args, root, revision):
         }, indent=2) + "\n").encode()
         sbom_path = hap.with_name(f"proxypane-{args.core}.spdx.json")
         matches = staged_inputs_match(inputs, inputs_dir)
+        staged = stage_library(app, build["library"], payloads[build["library"]])
         stamp = hap.with_suffix('.modules.sha256')
         modules = external_modules_digest(root) if args.action != 'prepare' and not isolated else None
-        reuse = (args.dev_incremental and hap.is_file() and sbom_path.is_file() and matches
+        reuse = (args.dev_incremental and hap.is_file() and sbom_path.is_file() and matches and staged
                  and stamp.is_file() and not stamp.is_symlink() and stamp.read_bytes() == modules.encode())
         if not matches:
             if inputs_dir.is_symlink():

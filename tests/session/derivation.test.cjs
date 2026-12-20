@@ -384,6 +384,14 @@ async function main() {
     await assert.rejects(prepared.core.start(5, live, { protect: async () => {} }), /core/);
     assert.equal(f.preparation.failureReason(), 'core_start_failed');
   }
+  {
+    const f = preparationFixture();
+    f.binding.sessionStart = () => Promise.reject(Object.assign(new Error('private'), { code: 'core_load_failed' }));
+    const prepared = await f.preparation.prepare(ref, live);
+    await assert.rejects(prepared.core.start(5, live, { protect: async () => {} }));
+    assert.equal(f.preparation.failureReason(), 'core_load_failed');
+    assert.equal(contract.describeUserError(f.preparation.failureReason()), require('../strings.cjs')()('error_core_load'));
+  }
   // N2: unknown user keys in allowlisted sections never echo into notes or config.
   {
     const d1 = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', my_custom_secret_key: 1 }] })));

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and run three independent native bridge host tests with the host compiler."""
+"""Build and run independent native bridge host tests with the host compiler."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +12,7 @@ import tempfile
 TESTS = Path(__file__).resolve().parent
 BRIDGE = TESTS.parent
 TARGETS = (
+    ('core_loader_test', ('.',), None, 15),
     ('control_server_engine_test', ('control',), 'control/control_server_engine.cpp', 30),
     ('protection_queue_test', (), 'session/protection_queue.cpp', 15),
     ('log_ring_test', ('.', 'session'), 'session/log_ring.cpp', 15),
@@ -25,7 +26,7 @@ def run_target(cxx, directory, target):
     stage = 'compile'
     try:
         subprocess.run([cxx, '-std=c++17', '-pthread', '-Wall', '-Wextra', '-Werror', *flags,
-                        str(BRIDGE / source), str(TESTS / (name + '.cpp')), '-o', str(executable)], check=True)
+                        *([str(BRIDGE / source)] if source else []), str(TESTS / (name + '.cpp')), '-o', str(executable)], check=True)
         stage = 'test'
         subprocess.run([str(executable)], check=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as exc:

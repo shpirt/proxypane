@@ -88,7 +88,8 @@ async function validateForImport(body: string, filesDir: string): Promise<Profil
     if ((error as NativeCheckError)?.code === 'invalid_config') {
       return { ok: false, code: 'invalid_config', notes: [] };
     }
-    throw new ProfileActionError('store_error', 'validation_unavailable');
+    const failed = (error as NativeCheckError)?.code === 'core_load_failed';
+    throw new ProfileActionError('store_error', failed ? 'core_load_failed' : 'validation_unavailable');
   }
   return {
     ok: true,

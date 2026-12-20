@@ -6,18 +6,20 @@ const path = require('node:path');
 const { fake, load, output } = require('./resolve.cjs');
 const control = path.join(output, 'apps/harmony/entry/src/main/ets/control');
 const { unavailableCoreDescriptor } = require('@proxypane/contract');
+let boot = () => 'ok';
+fake('./CoreHandoff', { CoreHandoff: class { boot() { return boot(); } issueLaunch() { return 'ticket'; } cancel() {} } });
 fake('./EntryLifecycle', require(path.join(control, 'EntryLifecycle.js')));
 fake('./LogSession', require(path.join(control, 'LogSession.js')));
 fake('@kit.ArkTS', { util: { generateRandomUUID: () => 'run' } });
 fake('@kit.NetworkKit', { vpnExtension: {} });
 fake('@kit.PerformanceAnalysisKit', { hilog: { debug() {}, error() {}, warn() {} } });
-fake('./ControlRevision', { selfInfo: () => ({ revision: 'test', bundleName: 'test' }) });
+let revision = 'test';
+fake('./ControlRevision', { bindAppCore: () => unavailableCoreDescriptor('test'), selfInfo: () => ({ revision, bundleName: 'test' }) });
 fake('./LifecycleLog', { readLifecycleLog: () => [] });
 fake('../notification/HarmonyNotificationPort', { HarmonyNotificationPort: class {} });
 
 const clients = [];
 fake('./HarmonyControlAdapters', {
-  loadCoreDescriptor: () => unavailableCoreDescriptor('test'),
   createControlClient(coordinator) {
     const client = {
       coordinator, attaches: 0, closes: 0, subscriptions: 0,
@@ -111,4 +113,42 @@ test('a late attach and preference read cannot take ownership from the next entr
   next.client.finish(undefined);
   assert.deepEqual(eventHub.eventNames(), []);
   assert.equal(next.client.closes, 1);
+});
+
+test('a rejected core binding never opens a control connection', () => {
+  revision = '';
+  try {
+    const eventHub = new EventEmitter();
+    const { runtime, client } = createEntry({ eventHub });
+    assert.equal(client.attaches, 0);
+    assert.equal(runtime.lifecycle.disposed, true);
+    assert.deepEqual(eventHub.eventNames(), []);
+  } finally {
+    revision = 'test';
+  }
+});
+
+test('only temporary journal contention retries, without leaking listeners or reviving disposal', () => {
+  const original = global.setTimeout;
+  const timers = [];
+  global.setTimeout = (cb, delay) => delay === 25 ? timers.push(cb) : original(cb, delay);
+  try {
+    for (const outcome of ['ok', 'invalid', 'busy', 'disposed']) {
+      let attempts = 0;
+      boot = () => ++attempts === 1 && outcome !== 'invalid' ? 'busy' : outcome;
+      const context = { eventHub: new EventEmitter(), refreshes: 0 };
+      const { runtime, client } = createEntry(context);
+      if (outcome === 'disposed') runtime.dispose();
+      for (let i = 0; i < 6 && timers.length; i++) timers.shift()();
+      assert.equal(attempts, { ok: 2, invalid: 1, busy: 5, disposed: 1 }[outcome]);
+      assert.equal(client.attaches, outcome === 'ok' ? 1 : 0);
+      assert.equal(runtime.lifecycle.disposed, outcome !== 'ok');
+      assert.equal(context.eventHub.listenerCount('pp:foreground'), outcome === 'ok' ? 1 : 0);
+      runtime.dispose();
+      context.finishRead?.();
+    }
+  } finally {
+    global.setTimeout = original;
+    boot = () => 'ok';
+  }
 });

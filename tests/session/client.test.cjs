@@ -80,6 +80,15 @@ async function main() {
 
     const attached = await client.attach('/tmp/sock', REV);
     assert.equal(attached.phase, 'waiting');
+    // A live channel must not serve a new identity via snapshot or stop without hello.
+    const other = REV + '/foreign';
+    const sent = transports[0].sent.length;
+    await assert.rejects(client.attach('/tmp/sock', other), /control identity mismatch/);
+    await assert.rejects(client.stop('/tmp/sock', other), /control identity mismatch/);
+    await assert.rejects(client.connectWithRetry('/tmp/sock', other, 500), /control identity mismatch/);
+    assert.equal(transports[0].sent.length, sent);
+    assert.equal(transports.length, 1);
+    assert.equal(client.connected, true);
     await client.subscribe({ state: true, traffic: true });
 
     const t0 = transports[0];
@@ -640,7 +649,10 @@ async function main() {
 
     // Trigger EOF -> idx=1 fails subscribe -> drops & retries -> idx=2 succeeds.
     transports[0].emitClose('eof');
-    await sleep(90);
+    const deadline = Date.now() + 1000;
+    while ((transports.length < 3 || client.connectionStatus !== 'connected') && Date.now() < deadline) {
+      await sleep(5);
+    }
     assert.equal(client.connectionStatus, 'connected');
     assert.equal(transports.length >= 3, true);
     await client.unsubscribe();

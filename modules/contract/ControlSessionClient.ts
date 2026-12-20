@@ -294,17 +294,27 @@ export class ControlSessionClient {
     });
   }
 
+  // One client belongs to one installation and core. Validate before cancelling
+  // pending work or reusing an already authenticated connection.
+  private bindEndpoint(path: string, revision: string): void {
+    if ((this.endpointPath !== '' && path !== this.endpointPath) ||
+      (this.revision !== '' && revision !== this.revision)) {
+      throw new Error('control identity mismatch');
+    }
+    this.endpointPath = path;
+    this.revision = revision;
+  }
+
   /** Attaches to an already-running Extension without starting one. Returns undefined if no
    * endpoint exists (service_ended). */
   async attach(path: string, revision: string): Promise<ServiceSnapshot | undefined> {
     if (this.closed) {
       throw new Error('client closed');
     }
+    this.bindEndpoint(path, revision);
     const token = ++this.opToken;
     const wasSyncing = this.status === 'syncing';
     this.stopIntent = false;
-    this.endpointPath = path;
-    this.revision = revision;
     this.cancelRetrySleep();
     this.clearReconnectTimer();
     this.clearStopVerifyTimer();
@@ -365,10 +375,9 @@ export class ControlSessionClient {
     if (this.closed) {
       throw new Error('client closed');
     }
+    this.bindEndpoint(path, revision);
     const token = ++this.opToken;
     this.stopIntent = false;
-    this.endpointPath = path;
-    this.revision = revision;
     this.lastSnapshot = undefined;
     this.clearSessionIdentity();
     this.cancelRetrySleep();
@@ -582,12 +591,7 @@ export class ControlSessionClient {
     if (this.closed) {
       throw new Error('client closed');
     }
-    if (path !== undefined && path.length > 0) {
-      this.endpointPath = path;
-    }
-    if (revision !== undefined && revision.length > 0) {
-      this.revision = revision;
-    }
+    this.bindEndpoint(path ?? this.endpointPath, revision ?? this.revision);
     const token = ++this.opToken;
     this.stopIntent = true;
     this.desiredSubscription = undefined;
