@@ -11,13 +11,13 @@ fake('./LogSession', require(path.join(control, 'LogSession.js')));
 fake('@kit.ArkTS', { util: { generateRandomUUID: () => 'run' } });
 fake('@kit.NetworkKit', { vpnExtension: {} });
 fake('@kit.PerformanceAnalysisKit', { hilog: { debug() {}, error() {}, warn() {} } });
-fake('./ControlRevision', { selfInfo: () => ({ revision: 'test', bundleName: 'test' }) });
+let revision = 'test';
+fake('./ControlRevision', { bindAppCore: () => unavailableCoreDescriptor('test'), selfInfo: () => ({ revision, bundleName: 'test' }) });
 fake('./LifecycleLog', { readLifecycleLog: () => [] });
 fake('../notification/HarmonyNotificationPort', { HarmonyNotificationPort: class {} });
 
 const clients = [];
 fake('./HarmonyControlAdapters', {
-  loadCoreDescriptor: () => unavailableCoreDescriptor('test'),
   createControlClient(coordinator) {
     const client = {
       coordinator, attaches: 0, closes: 0, subscriptions: 0,
@@ -111,4 +111,17 @@ test('a late attach and preference read cannot take ownership from the next entr
   next.client.finish(undefined);
   assert.deepEqual(eventHub.eventNames(), []);
   assert.equal(next.client.closes, 1);
+});
+
+test('a rejected core binding never opens a control connection', () => {
+  revision = '';
+  try {
+    const eventHub = new EventEmitter();
+    const { runtime, client } = createEntry({ eventHub });
+    assert.equal(client.attaches, 0);
+    assert.equal(runtime.lifecycle.disposed, true);
+    assert.deepEqual(eventHub.eventNames(), []);
+  } finally {
+    revision = 'test';
+  }
 });

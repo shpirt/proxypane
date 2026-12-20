@@ -1,6 +1,9 @@
 // ProxyPane native bridge (native/bridge). Inputs are validated natively; outputs are bounded JSON.
 
-/** JSON v1: { version, coreId, familyId, abi, linked, loadState }. linked allows first use. loadState reports idle/loading/ready/failed. */
+/** Confirm the packaged adapter for this process without loading it. */
+export const bindCore: (coreId: string, familyId: string, abi: string) => boolean;
+
+/** JSON v1: { version, coreId, familyId, abi, linked, bound, loadState }. linked allows first use. loadState reports idle/loading/ready/failed. */
 export const coreInfo: () => string;
 export const tunnelState: () => string;
 

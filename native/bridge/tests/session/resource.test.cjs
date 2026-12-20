@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const bridge = require(process.env.PP_BRIDGE_ADDON);
+assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-6'), true);
 const fake = require(process.env.PP_FAKE_ADDON);
 const { ExtensionSession, NativeCoreResource, ResourceSessionDriver } = require(process.env.PP_VPN_MODULE);
 const CONFIG = '{"log":{"level":"warn"}}', WORK_DIR = '/data/storage/el2/base/session';

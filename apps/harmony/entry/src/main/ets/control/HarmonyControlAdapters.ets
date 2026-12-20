@@ -1,20 +1,9 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import bridge from 'libproxypane.so';
 import {
-  ConnectionStatus, ControlSessionClient, CoreDescriptor, ProbeArgs, ProbePage, RoutingMode, ServiceSnapshot,
-  SessionPolicy, StopResult, TrafficSnapshot, UiNodesClient, UiSessionClientLike, UiSessionCoordinator,
-  unavailableCoreDescriptor
+  ConnectionStatus, ControlSessionClient, ProbeArgs, ProbePage, RoutingMode, ServiceSnapshot,
+  SessionPolicy, StopResult, TrafficSnapshot, UiNodesClient, UiSessionClientLike, UiSessionCoordinator
 } from '@proxypane/contract';
-import { buildCoreDescriptor } from '@proxypane/vpn';
 import { LocalSocketTransport } from './LocalSocketTransport';
-
-export function loadCoreDescriptor(): CoreDescriptor {
-  try {
-    return buildCoreDescriptor(bridge.coreInfo());
-  } catch (_error) {
-    return unavailableCoreDescriptor('bridge_error');
-  }
-}
 
 function describe(snapshot: ServiceSnapshot | undefined): string {
   if (snapshot === undefined) {

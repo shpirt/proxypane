@@ -5,6 +5,8 @@ import {
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
 
+type ClientPhase = 'pending' | 'verified' | 'closing';
+
 /** The native AF_UNIX control server (native/bridge/control) as seen by the protocol layer. The
  * engine checks the peer uid, frames, bounds output and applies backpressure; events arrive on
  * the Extension's ArkTS thread: accepted | frame | closed | rejected.
@@ -117,7 +119,7 @@ function parseCounter(value: string): bigint {
 export class ExtensionHost {
   private phase: ServicePhase = 'waiting';
   private session: ExtensionSession | undefined;
-  private clients: Set<number> = new Set<number>();
+  private readonly clients: Map<number, ClientPhase> = new Map<number, ClientPhase>();
   private subscribers: Map<number, SubscribeArgs> = new Map<number, SubscribeArgs>();
   private idleTimer: number | undefined;
   private inFlight: number = 0;
@@ -226,7 +228,7 @@ export class ExtensionHost {
         this.endpoint.close(client, 'service_ending');
         return;
       }
-      this.clients.add(client);
+      this.clients.set(client, 'pending');
     } else if (kind === 'frame') {
       this.handle(client, data);
     } else if (kind === 'closed') {
@@ -259,6 +261,10 @@ export class ExtensionHost {
   }
 
   private fail(client: number, id: number, reason: string): void {
+    // Closing is asynchronous. Ignore frames already queued behind the rejection.
+    this.clients.set(client, 'closing');
+    this.subscribers.delete(client);
+    this.syncTrafficTimer();
     this.send(client, this.reply(id, false, reason));
     this.endpoint.close(client, reason);
   }
@@ -269,6 +275,7 @@ export class ExtensionHost {
       this.endpoint.close(client, 'unknown_client');
       return;
     }
+    if (this.clients.get(client) === 'closing') return;
     let request: ControlRequest;
     try {
       request = parseRequest(line);
@@ -282,10 +289,15 @@ export class ExtensionHost {
         return;
       }
       this.checkTunnel();
+      this.clients.set(client, 'verified');
       const hello = this.reply(request.id, true);
       hello.rev = this.options.revision;
       hello.snapshot = this.snapshot();
       this.send(client, hello);
+      return;
+    }
+    if (this.clients.get(client) !== 'verified') {
+      this.fail(client, request.id, 'hello_required');
       return;
     }
     if (request.epoch !== this.options.epoch) {
@@ -1120,7 +1132,7 @@ export class ExtensionHost {
     const deadline = Date.now() + this.options.flushMs;
     await this.waitUntil(() => this.inFlight === 0, deadline);
     this.flushStateEvent();
-    Array.from(this.clients).forEach((client: number) => this.endpoint.close(client, 'service_ending'));
+    Array.from(this.clients.keys()).forEach((client: number) => this.endpoint.close(client, 'service_ending'));
     await this.waitUntil(() => this.clients.size === 0, deadline);
     this.clearTrafficTimer();
     try {

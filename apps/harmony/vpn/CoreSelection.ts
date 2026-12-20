@@ -36,6 +36,8 @@ interface RawBridgeCoreInfo {
   familyId: string;
   abi: string;
   linked: boolean;
+  bound: boolean;
+  loadState: string;
 }
 
 export function buildCoreDescriptor(bridgeJson: string): CoreDescriptor {
@@ -50,7 +52,11 @@ export function buildCoreDescriptor(bridgeJson: string): CoreDescriptor {
     parsed.abi !== CORE_ABI || typeof parsed.linked !== 'boolean') {
     return unavailableCoreDescriptor('core_metadata_mismatch');
   }
-  if (!parsed.linked) {
+  if (parsed.bound !== true || (parsed.loadState !== 'idle' && parsed.loadState !== 'loading' &&
+    parsed.loadState !== 'ready' && parsed.loadState !== 'failed')) {
+    return unavailableCoreDescriptor('core_binding_mismatch');
+  }
+  if (!parsed.linked || parsed.loadState === 'failed') {
     return unavailableCoreDescriptor('core_not_linked');
   }
   const capabilities: CoreCapabilityEntry[] = [

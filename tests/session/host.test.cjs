@@ -45,7 +45,12 @@ class FakeEndpoint {
     return true;
   }
   async stop() { this.events.push('stop'); }
-  connect(client) { this.onEvent('accepted', client, ''); }
+  accept(client) { this.onEvent('accepted', client, ''); }
+  connect(client) {
+    this.accept(client);
+    this.frame(client, request(10000, 'hello'));
+    assert.equal(this.last(client).ok, true);
+  }
   frame(client, request) { this.onEvent('frame', client, typeof request === 'string' ? request : JSON.stringify(request)); }
   last(client) { return this.sent.filter(item => item.client === client).at(-1).response; }
 }
@@ -81,6 +86,26 @@ function hostFixture(options = {}) {
 
 async function main() {
   {
+    // A cached epoch (or one learned from a refused hello) is not a handshake.
+    const f = hostFixture();
+    f.host.open();
+    const start = request(2, 'start', { start: { op: OP, profileRef: REF } });
+    f.endpoint.accept(1);
+    f.endpoint.frame(1, start);
+    assert.equal(f.created.length, 0, 'start bypassed core handshake');
+    assert.equal(f.endpoint.last(1).error, 'hello_required');
+    f.endpoint.accept(2);
+    f.endpoint.frame(2, request(1, 'hello', { rev: REV + '/foreign' }));
+    assert.equal(f.endpoint.last(2).error, 'revision_mismatch'); // rejects: no revision check
+    f.endpoint.frame(2, request(3, 'hello'));
+    f.endpoint.frame(2, start);
+    assert.equal(f.created.length, 0, 'queued frames reopened refused client');
+    f.endpoint.accept(3);
+    f.endpoint.frame(3, request(4, 'hello'));
+    f.endpoint.frame(3, request(5, 'stop'));
+    await sleep(20);
+  }
+  {
     // Probe failures and a recovered interface must cancel a pending stop, even with fast requests.
     const cases = ['recover', 'unknown', 'throw', 'persistent', 'traffic', 'manual'];
     await Promise.all(cases.map(async scenario => {
@@ -103,7 +128,7 @@ async function main() {
       if (scenario === 'traffic') {
         f.endpoint.frame(1, request(2, 'subscribe', { subscribe: { state: true, traffic: true } }));
       } else {
-        f.endpoint.connect(2);
+        f.endpoint.accept(2);
         f.endpoint.frame(2, request(1, 'hello'));
         state = scenario === 'recover' ? 'up' : scenario === 'persistent' ? 'missing' : scenario;
         if (scenario === 'manual') {
@@ -144,7 +169,7 @@ async function main() {
   {
     // hello: revision equality, epoch and snapshot; everything else needs the epoch.
     const f = hostFixture();
-    f.host.open(); f.endpoint.connect(1);
+    f.host.open(); f.endpoint.accept(1);
     f.endpoint.frame(1, request(1, 'hello'));
     const hello = f.endpoint.last(1);
     assert.equal(hello.ok, true); assert.equal(hello.epoch, EPOCH); assert.equal(hello.rev, REV);
@@ -152,9 +177,9 @@ async function main() {
     f.endpoint.frame(1, { ...request(2, 'snapshot'), epoch: OTHER });
     assert.equal(f.endpoint.last(1).error, 'stale_epoch'); // rejects: no epoch check
     assert.ok(!f.endpoint.events.some(event => event.startsWith('close:1')));
-    f.endpoint.connect(2);
+    f.endpoint.accept(2);
     f.endpoint.frame(2, { ...request(1, 'hello'), rev: 'other' });
-    assert.equal(f.endpoint.last(2).error, 'revision_mismatch'); // rejects: no revision check
+    assert.equal(f.endpoint.last(2).error, 'revision_mismatch');
     assert.ok(f.endpoint.events.includes('close:2:revision_mismatch'));
     f.endpoint.connect(3);
     f.endpoint.frame(3, '{"v":2,"id":1,"m":"start","epoch":"' + EPOCH + '","start":{"op":"x","profileRef":"r"}}');
@@ -175,13 +200,13 @@ async function main() {
     const order = f.endpoint.events.filter(e => e.startsWith('close') || e === 'stop' || e === 'platform-exit');
     assert.deepEqual(order, ['close:1:service_ending', 'stop', 'platform-exit']); // rejects: exit before closing clients and the endpoint
     assert.equal(f.host.snapshot().phase, 'ending');
-    f.endpoint.connect(2); // a late client is closed, never served
+    f.endpoint.accept(2); // a late client is closed, never served
     assert.ok(f.endpoint.events.includes('close:2:service_ending'));
   }
   {
     // A start cancels the idle bound; one session per process; repeats are idempotent.
     const f = hostFixture({ idleMs: 30 });
-    f.host.open(); f.endpoint.connect(1); f.endpoint.frame(1, request(1, 'hello'));
+    f.host.open(); f.endpoint.accept(1); f.endpoint.frame(1, request(1, 'hello'));
     f.endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
     const started = f.endpoint.last(1);
     assert.equal(started.ok, true); assert.equal(started.snapshot.phase, 'session');
@@ -208,7 +233,7 @@ async function main() {
     assert.equal(f.exits.length, 1);
     assert.deepEqual(f.endpoint.events.slice(-2), ['stop', 'platform-exit']);
     // The released process never hosts another session, even for a new op.
-    f.endpoint.connect(2);
+    f.endpoint.accept(2);
     assert.ok(f.endpoint.events.includes('close:2:service_ending'));
     assert.equal(f.created.length, 1);
   }
@@ -216,7 +241,7 @@ async function main() {
     // Stop before start ends the waiting Extension; a later start is refused.
     const f = hostFixture();
     f.host.open(); f.endpoint.autoClose = false;
-    f.endpoint.connect(1); f.endpoint.frame(1, request(1, 'hello'));
+    f.endpoint.accept(1); f.endpoint.frame(1, request(1, 'hello'));
     f.endpoint.frame(1, request(2, 'stop'));
     assert.equal(f.endpoint.last(1).snapshot.phase, 'ending');
     f.endpoint.frame(1, request(3, 'start', { start: { op: OP, profileRef: REF } }));
@@ -230,7 +255,7 @@ async function main() {
     // A stop past its deadline replies Stopping and keeps the Extension running until release.
     const events = [];
     const f = hostFixture({ stopTimeoutMs: 20, ports: { record: kind => events.push(kind) } });
-    f.host.open(); f.endpoint.connect(1); f.endpoint.frame(1, request(1, 'hello'));
+    f.host.open(); f.endpoint.accept(1); f.endpoint.frame(1, request(1, 'hello'));
     f.endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
     await tick();
     f.endpoint.frame(1, request(3, 'stop'));
@@ -272,7 +297,7 @@ async function main() {
         extensionExit: () => 'running' })]) {
       const f = hostFixture();
       f.factory.create = create;
-      f.host.open(); f.endpoint.connect(1); f.endpoint.frame(1, request(1, 'hello'));
+      f.host.open(); f.endpoint.accept(1); f.endpoint.frame(1, request(1, 'hello'));
       f.endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
       assert.equal(f.endpoint.last(1).ok, false);
       await sleep(60);
@@ -309,7 +334,7 @@ async function main() {
       failureReason: () => preparation.failureReason() };
     const host = new ExtensionHost(endpoint, factory, { end: async () => { calls.push('platform-exit'); } },
       { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 });
-    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    host.open(); endpoint.accept(1); endpoint.frame(1, request(1, 'hello'));
     return { host, endpoint, calls, binding };
   }
   const good = JSON.stringify({ dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
@@ -392,11 +417,11 @@ async function main() {
     assert.deepEqual(endpoint.last(1).subscribed, { state: true, traffic: true });
 
     // Invalid subscribe/logs args are rejected as invalid_request.
-    endpoint.connect(3);
+    endpoint.accept(3);
     endpoint.frame(3, request(1, 'hello'));
     endpoint.frame(3, request(2, 'subscribe', { subscribe: { state: 'yes', traffic: false } }));
     assert.equal(endpoint.last(3).error, 'invalid_request');
-    endpoint.connect(4);
+    endpoint.accept(4);
     endpoint.frame(4, request(1, 'hello'));
     endpoint.frame(4, request(2, 'logs', { logs: { afterSeq: 0, limit: 65 } }));
     assert.equal(endpoint.last(4).error, 'invalid_request');
@@ -474,7 +499,7 @@ async function main() {
       }
     });
     host.open();
-    endpoint.connect(1);
+    endpoint.accept(1);
     endpoint.frame(1, request(1, 'hello'));
     endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
     endpoint.frame(1, request(3, 'subscribe', { subscribe: { state: false, traffic: true } }));
@@ -547,7 +572,7 @@ async function main() {
       }
     });
     host.open();
-    endpoint.connect(1);
+    endpoint.accept(1);
     endpoint.frame(1, request(1, 'hello'));
 
     // Before start -> not_running.
@@ -556,19 +581,19 @@ async function main() {
     assert.equal(endpoint.last(1).error, 'not_running'); // rejects: host allows node control while not Connected
 
     // Invalid args rejected.
-    endpoint.connect(2);
+    endpoint.accept(2);
     endpoint.frame(2, request(1, 'hello'));
     endpoint.frame(2, request(2, 'groups', { groups: { offset: 0, limit: 33 } }));
     assert.equal(endpoint.last(2).error, 'invalid_request');
-    endpoint.connect(5);
+    endpoint.accept(5);
     endpoint.frame(5, request(1, 'hello'));
     endpoint.frame(5, request(2, 'start', { start: { op: OP, profileRef: REF, policy: { routingMode: 'bad', dnsStrategy: 'profile', globalOutbound: '' } } }));
     assert.equal(endpoint.last(5).error, 'invalid_request');
-    endpoint.connect(3);
+    endpoint.accept(3);
     endpoint.frame(3, request(1, 'hello'));
     endpoint.frame(3, request(2, 'probe', { probe: { nodeIds: ['direct-a'], timeoutMs: 5000, url: 'http://example.com' } }));
     assert.equal(endpoint.last(3).error, 'invalid_request'); // rejects: probe URL accepts http or userinfo
-    endpoint.connect(4);
+    endpoint.accept(4);
     endpoint.frame(4, request(1, 'hello'));
     endpoint.frame(4, request(2, 'probe', { probe: { nodeIds: ['direct-a'], timeoutMs: 5000, url: 'https://user@example.com' } }));
     assert.equal(endpoint.last(4).error, 'invalid_request');
@@ -654,7 +679,7 @@ async function main() {
       async resetNetwork() { resetCalls++; }
     });
     host.open();
-    endpoint.connect(1);
+    endpoint.accept(1);
     endpoint.frame(1, request(1, 'hello'));
 
     // Mode control refused before Connected.
@@ -663,7 +688,7 @@ async function main() {
     assert.equal(endpoint.last(1).error, 'not_running'); // rejects: host allows mode control while not Connected
 
     // Unsafe mode name rejected by protocol (separate client since invalid_request closes the peer).
-    endpoint.connect(2);
+    endpoint.accept(2);
     endpoint.frame(2, request(1, 'hello'));
     endpoint.frame(2, request(2, 'set_mode', { mode: { mode: 'bad mode!' } }));
     assert.equal(endpoint.last(2).error, 'invalid_request');
@@ -733,7 +758,7 @@ async function main() {
         },
         globalSelectorTag: () => '__pp_global__'
       });
-    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    host.open(); endpoint.accept(1); endpoint.frame(1, request(1, 'hello'));
     endpoint.frame(1, request(2, 'start', {
       start: { op: OP, profileRef: REF, policy: { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' } }
     }));
@@ -787,7 +812,7 @@ async function main() {
       pauseCore: async () => { pauseCalls++; },
       wakeCore: async () => { wakeCalls++; }
     });
-    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    host.open(); endpoint.accept(1); endpoint.frame(1, request(1, 'hello'));
     endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
     await sleep(20);
 
@@ -878,7 +903,7 @@ async function main() {
       },
       globalSelectorTag: () => '__pp_global__'
     });
-    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    host.open(); endpoint.accept(1); endpoint.frame(1, request(1, 'hello'));
     const waitingSnap = endpoint.sent.find(item => item.response && item.response.id === 1).response.snapshot;
     assert.equal(waitingSnap.phase, 'waiting');
     assert.equal(waitingSnap.profileRef, undefined);
@@ -943,7 +968,7 @@ async function main() {
         probe: async () => ({ results: [] })
       }
     });
-    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    host.open(); endpoint.accept(1); endpoint.frame(1, request(1, 'hello'));
     endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: 'prof-1:r1' } }));
     await sleep(10);
 
@@ -1015,7 +1040,7 @@ async function main() {
       }
     });
 
-    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    host.open(); endpoint.accept(1); endpoint.frame(1, request(1, 'hello'));
     dnsBehavior = 'deferred';
     endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: 'prof-1:r1' } }));
     await sleep(10);
@@ -1098,7 +1123,7 @@ async function main() {
       },
       setLocalDns: async () => { if (dnsGate) await dnsGate.promise; }
     });
-    host.open(); endpoint.connect(1); endpoint.frame(1, request(1, 'hello'));
+    host.open(); endpoint.accept(1); endpoint.frame(1, request(1, 'hello'));
     endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: 'prof-1:r1' } }));
     await sleep(10);
 

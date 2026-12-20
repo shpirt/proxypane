@@ -14,7 +14,7 @@ export const CONTROL_SOCKET = 'vpn-control.sock';
 // Must match native/bridge/control/control_server_engine.h (kMaxRequestFrame / kMaxResponseFrame).
 export const MAX_REQUEST_BYTES = 48 * 1024;
 export const MAX_RESPONSE_BYTES = 256 * 1024;
-const MAX_REVISION_LENGTH = 64;
+export const MAX_REVISION_LENGTH = 64;
 const MAX_REF_LENGTH = 64;
 const MAX_REASON_LENGTH = 64;
 export const MAX_LOG_LIMIT = 64;

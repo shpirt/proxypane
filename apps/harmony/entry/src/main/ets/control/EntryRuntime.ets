@@ -13,12 +13,12 @@ import {
 import { UiProfileController, UiProfileState } from '@proxypane/profile-store';
 import { EntryLifecycle } from './EntryLifecycle';
 import { appendLifecycleLog, clearLifecycleLog, readLifecycleLog } from './LifecycleLog';
-import { SelfInfo, selfInfo, VPN_ABILITY } from './ControlRevision';
+import { bindAppCore, SelfInfo, selfInfo, VPN_ABILITY } from './ControlRevision';
 import { HarmonyPreferencesStorage } from './HarmonyPreferencesStorage';
 import { VpnAuthObserver } from './VpnAuthObserver';
 import { HarmonyNotificationPort } from '../notification/HarmonyNotificationPort';
 import { LogSession } from './LogSession';
-import { createControlClient, loadCoreDescriptor, nodeCommands, sessionCommands } from './HarmonyControlAdapters';
+import { createControlClient, nodeCommands, sessionCommands } from './HarmonyControlAdapters';
 import { ProfileBinding } from './ProfileBinding';
 
 const STATUS_TAG = 'PPStatus';
@@ -45,7 +45,7 @@ interface EntryPorts {
 // owns the tunnel and can remain alive across UI destruction and reattachment.
 export class EntryRuntime {
   private readonly ports: EntryPorts;
-  readonly coreDescriptor: CoreDescriptor = loadCoreDescriptor();
+  readonly coreDescriptor: CoreDescriptor = bindAppCore();
   appProxyEditor: UiAppProxyEditor | undefined = undefined;
   context: common.UIAbilityContext | undefined = undefined;
   private profiles: ProfileBinding | undefined = undefined;
@@ -233,7 +233,8 @@ export class EntryRuntime {
       this.context = context;
       this.context.eventHub.on('pp:foreground', this.lifecycle.onAbilityForeground);
       this.context.eventHub.on('pp:background', this.lifecycle.hide);
-      this.self = selfInfo();
+      this.self = selfInfo(this.coreDescriptor);
+      if (!this.self.revision) throw new Error('core_binding_unavailable');
       this.prefs = new SessionPreferencesStore(new HarmonyPreferencesStorage(this.context), (): void => {
         if (this.lifecycle.foreground) this.ports.notify(tr('settings_save_failed'));
       }, (): void => {

@@ -7,6 +7,19 @@ const dns = () => bridge.sessionSetLocalDns('[]');
 
 async function run(scenario) {
   assert.equal(info().loadState, 'idle');
+  const identity = ['sing-box', 'sing-box', 'pp-box-6'];
+  for (const invalid of [[], ['other', ...identity.slice(1)], ['sing-box', 'other', identity[2]],
+    [...identity, 'extra'], [identity[0], identity[1], 'pp-box-6\0other']]) {
+    assert.equal(bridge.bindCore(...invalid), false);
+    assert.equal(info().bound, false);
+  }
+  for (const call of [check, dns, () => bridge.sessionStart(7, '{}', '/w', () => {}), () => bridge.sessionReload()]) {
+    assert.throws(call, { code: 'core_not_bound' });
+  }
+  assert.equal(bridge.bindCore(...identity), true);
+  assert.equal(bridge.bindCore('other', 'sing-box', 'pp-box-6'), false);
+  assert.equal(bridge.bindCore(...identity), true);
+  assert.equal(info().bound, true);
   await bridge.sessionStop();
   assert.equal(info().loadState, 'idle');
   if (scenario === 'ready') {
@@ -22,6 +35,8 @@ async function run(scenario) {
   await bridge.sessionDrain();
   assert.equal(info().loadState, 'failed');
   assert.equal(info().linked, false);
+  assert.equal(bridge.bindCore('other', 'sing-box', 'pp-box-6'), false);
+  assert.equal(info().bound, true);
 }
 run(process.argv[2]).then(() => console.log('PASS: loader', process.argv[2])).catch(error => {
   console.error(error);

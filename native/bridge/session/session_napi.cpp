@@ -261,6 +261,7 @@ napi_value Queue(napi_env env, Work *work, const char *name)
 // invalid input never consumes the process; every later failure leaves the claim latched.
 napi_value Start(napi_env env, napi_callback_info info)
 {
+    if (!IsCoreBound()) return Throw(env, "core_not_bound");
     size_t argc = 5;
     napi_value args[5];
     double fd = 0;
@@ -422,6 +423,7 @@ napi_value Connections(napi_env env, napi_callback_info info)
 
 napi_value CheckConfig(napi_env env, napi_callback_info info)
 {
+    if (!IsCoreBound()) return Throw(env, "core_not_bound");
     size_t argc = 3;
     napi_value args[3];
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::CheckConfig));
@@ -477,6 +479,7 @@ napi_value ResetNetwork(napi_env env, napi_callback_info info)
 
 napi_value SetLocalDns(napi_env env, napi_callback_info info)
 {
+    if (!IsCoreBound()) return Throw(env, "core_not_bound");
     size_t argc = 2;
     napi_value args[2];
     std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::SetLocalDns));
@@ -491,6 +494,7 @@ napi_value SetLocalDns(napi_env env, napi_callback_info info)
 
 napi_value Reload(napi_env env, napi_callback_info info)
 {
+    if (!IsCoreBound()) return Throw(env, "core_not_bound");
     size_t argc = 4;
     napi_value args[4];
     double fd = 0;

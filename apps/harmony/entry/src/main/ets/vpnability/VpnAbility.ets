@@ -7,7 +7,8 @@ import { CORE_DIALECT, CORE_FAMILY, CORE_ID, ExtensionHost } from '@proxypane/vp
 import { openExtensionHost, ProfileAccess } from '@proxypane/vpn/HarmonyExtensionAssembly';
 import { ProfileReader } from '@proxypane/profile-store';
 import { coreWorkDirectory, openProfileReader } from '@proxypane/profile-store/harmony/HarmonyStore';
-import { selfInfo, VPN_ABILITY } from '../control/ControlRevision';
+import { HarmonyExtensionExit } from '@proxypane/vpn/HarmonyExtensionExit';
+import { bindAppCore, selfInfo, VPN_ABILITY } from '../control/ControlRevision';
 import { appendLifecycleLog } from '../control/LifecycleLog';
 import { BridgeControl, BridgeSession } from './NativeBindings';
 
@@ -44,7 +45,13 @@ export default class VpnAbility extends VpnExtensionAbility {
     const record = (kind: ProcessEventKind): void => appendLifecycleLog(filesDir, 'vpn', kind, '', epoch);
     this.record = record;
     record('service_created');
-    const self = selfInfo();
+    const self = selfInfo(bindAppCore());
+    if (!self.revision) {
+      hilog.error(0x0000, 'ProxyPaneVpn', 'Core binding unavailable');
+      const exit = new HarmonyExtensionExit(self.bundleName, VPN_ABILITY, record, (): boolean => this.record === record);
+      exit.end().catch((): void => { hilog.error(0x0000, 'ProxyPaneVpn', 'Extension exit failed'); });
+      return;
+    }
     const session = new BridgeSession();
     this.host = openExtensionHost({
       context: this.context,
