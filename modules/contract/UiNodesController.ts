@@ -466,6 +466,9 @@ export class UiNodesController {
       return false;
     }
     if (!replay.current()) return false;
+    // Discard lists captured before this write, even if another group is
+    // still replaying. Probes share the generation but never publish a list.
+    if (!this.nodesProbeBusy) this.nodesOpGen++;
     if (sharedGroup(routing, groupId)) this.ports.onGlobalOutboundSelected(member, true);
     return true;
   }

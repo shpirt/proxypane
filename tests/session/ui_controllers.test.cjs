@@ -878,6 +878,66 @@ async function main() {
     h.session.dispose();
   }
 
+  // The initial list predates Proxy's write, even while Media is still pending.
+  {
+    let releaseRead, releaseMedia;
+    const read = new Promise(resolve => { releaseRead = resolve; });
+    const media = new Promise(resolve => { releaseMedia = resolve; });
+    const h = setupHarness({
+      authoritativeStart: true, savedSelections: { 'prof-a': { Proxy: 'jp-01', Media: 'jp-01' } },
+      onSelectNode: async group => { if (group === 'Media') await media; }
+    });
+    const groups = h.client.groupsPages[0].groups;
+    groups.push({ ...groups[0], id: 'Media' });
+    let reads = 0;
+    const list = h.client.listGroups;
+    h.client.listGroups = async (...args) => {
+      const page = structuredClone(await list(...args));
+      if (++reads === 1) await read;
+      return page;
+    };
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await flush();
+    assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+    releaseRead();
+    await flush();
+    assert.equal(h.session.snapshot().globalOutbound, 'jp-01'); // rejects: stale read during replay
+    await h.session.selectGlobalOutbound('hk-01');
+    releaseMedia();
+    await flush();
+    assert.equal(groups[0].selected, 'hk-01');
+    assert.equal(h.session.snapshot().globalOutbound, 'hk-01');
+    assert.equal(h.nodesCtrl.snapshot().nodeGroups[1].selected, 'jp-01');
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+
+  // A previous session's revision cannot authorize replay on a partial replacement.
+  {
+    const h = setupHarness({ savedSelections: { 'prof-a': { Media: 'jp-01' } } });
+    const groups = h.client.groupsPages[0].groups;
+    groups.push({ ...groups[0], id: 'Media' });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    h.client.connected = true;
+    h.session.observeStatus('connected');
+    h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'old'), profileRef: 'prof-a:r1' });
+    await flush();
+    assert.equal(groups[1].selected, 'jp-01');
+    groups[1].selected = 'hk-01';
+    h.calls.length = 0;
+    const next = makeSnapshot('session', 'Connected', 'new');
+    h.session.observeSnapshot(next);
+    await flush();
+    assert.equal(groups[1].selected, 'hk-01'); // rejects: replay uses previous revision
+    h.setSelectedRef('prof-a:r2');
+    h.session.observeSnapshot({ ...next, profileRef: 'prof-a:r2' });
+    await flush();
+    assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode'), [['selectNode', 'Media', 'jp-01']]);
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+
   // A partial attachment cannot consume the one replay for this operation.
   for (const mode of ['rule', 'direct', 'global']) {
     const h = setupHarness({ savedSelections: { 'prof-a': { Proxy: 'jp-01', Media: 'jp-01' } } });

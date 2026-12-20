@@ -702,7 +702,7 @@ export class UiSessionCoordinator {
     this.ports.onNodesRefresh(ifEmptyOnly);
     // A first snapshot may lack the running profile. Wait for the authoritative
     // revision before consuming the single replay for this operation.
-    if (ref && this.runningProfileId && snapshot.session.operationId.length > 0 &&
+    if (ref && snapshot.profileRef === ref && this.runningProfileId && snapshot.session.operationId.length > 0 &&
       snapshot.session.operationId !== this.appliedNodeReplayOp) {
       this.appliedNodeReplayOp = snapshot.session.operationId;
       // An attached selector already owns its selection. Replay offline choices
