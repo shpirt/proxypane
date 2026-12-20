@@ -262,6 +262,7 @@ async function main() {
     let mode = 'timeout';
     let attempts = 0;
     const statusesAfterStop = [];
+    let completedProbes = 0;
     let subscribeCallsAfterStop = 0;
     let stopIssued = false;
     const client = new ControlSessionClient(() => new FakeTransport({
@@ -289,7 +290,10 @@ async function main() {
         // stop times out when mode === 'timeout'.
       }
     }), {
-      onStatus: (s) => { if (stopIssued) statusesAfterStop.push(s); }
+      onStatus: (s, detail) => {
+        if (stopIssued) statusesAfterStop.push(s);
+        if (detail === 'stop still pending') completedProbes++;
+      }
     }, { requestTimeoutMs: 35, stopTimeoutMs: 45, reconnectMinMs: 20, reconnectMaxMs: 60 });
 
     await client.attach('/tmp/sock', REV);
@@ -298,14 +302,17 @@ async function main() {
     await assert.rejects(client.stop(), /stop timed out; state unknown/);
     // Bounded stop-verification probes (max 4) run, never restore 'connected', never send 'subscribe',
     // and stop probing once exhausted.
-    await sleep(220); // 20 + 40 + 60 + 60 = 180 ms for 4 bounded probes
-    const attemptsAfterCap = attempts;
-    assert.equal(attemptsAfterCap <= 5, true, 'stop-verify probes must stay within bounded cap');
+    // The backoff is a lower bound. A busy host may deliver the fourth probe after 220 ms.
+    for (let i = 0; i < 100 && completedProbes < 4 && !statusesAfterStop.includes('connected'); i++) {
+      await sleep(10);
+    }
+    // Count completed handshakes, then observe beyond the maximum retry delay.
+    await sleep(80);
     assert.equal(statusesAfterStop.includes('connected'), false, 'stop timeout must never restore connected'); // rejects: client connectWithRetry ignores stopIntent
     assert.equal(subscribeCallsAfterStop, 0, 'stop timeout must never send subscribe');
     assert.equal(client.connectionStatus, 'syncing');
-    await sleep(80);
-    assert.equal(attempts, attemptsAfterCap, 'stop-verify must not leak unbounded timers');
+    assert.equal(completedProbes, 4);
+    assert.equal(attempts, 5, 'initial attach plus four stop-verification probes');
 
     // Now endpoint is gone -> an explicit stop can still probe and confirm service_ended.
     mode = 'gone';

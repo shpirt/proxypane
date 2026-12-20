@@ -44,6 +44,7 @@
     {"name": "error_redirect", "value": "訂閱重定向被拒絕（不支援降級或超出跳轉限制）"},
     {"name": "error_too_large", "value": "設定檔或回應體超出大小限制"},
     {"name": "error_invalid_utf8", "value": "設定檔或訂閱回應不是有效的 UTF-8 文字"},
+    {"name": "error_validation_unavailable", "value": "暫時無法驗證設定檔，請稍後再試"},
     {"name": "error_core_validation", "value": "設定檔核心驗證未通過，請檢查節點與規則格式"},
     {"name": "error_invalid_json", "value": "設定檔內容不是有效的 JSON"},
     {"name": "error_missing_dns", "value": "設定檔缺少 DNS 伺服器"},

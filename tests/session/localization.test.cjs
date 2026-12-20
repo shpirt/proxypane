@@ -5,6 +5,8 @@ const ts = require(process.argv[3]);
 const { output, fake, load } = require('./resolve.cjs');
 const { userErrorKey } = require(path.join(output, 'modules/contract/UiFormat.js'));
 assert.equal(userErrorKey('bad:private-input'), 'operation_failed');
+assert.equal(userErrorKey('validation_unavailable'), 'error_validation_unavailable');
+assert.equal(userErrorKey('invalid_config'), 'error_core_validation');
 assert.equal(userErrorKey('auth_denied'), 'error_auth_denied');
 const { languagePreference, resolveLanguage, setStringLookup, tr, describeUserError,
   processMessage, projectVpnNotification } = require('@proxypane/contract');

@@ -22,6 +22,9 @@ MANAGER = 'modules/profile-store/ProfileManager.ts'
 # High-risk security and storage-atomicity invariants only (run on demand via --with-mutations).
 # (name, file, original text, mutated text, target test script)
 MUTATIONS = [
+    ('old summary overwrites revision', MANAGER,
+     'this.store.touchMetadata(existing.id, summary, existing)',
+     'this.store.touchMetadata(existing.id, summary)', 'manager.test.cjs'),
     ('redirect allows non-https scheme', MANAGER,
      '    if (!/^https:\\/\\//i.test(trimmed)) {\n      throw new ProfileActionError(\'redirect_refused\', \'redirect_non_https\');\n    }',
      '    if (false) {}', 'manager.test.cjs'),
@@ -38,8 +41,8 @@ MUTATIONS = [
      '      if (hop > 0 && this.beforeHop !== undefined) {\n        this.beforeHop();\n      }',
      '      if (false) {}', 'manager.test.cjs'),
     ('refreshSubscription ignores unchanged body', MANAGER,
-     '    if (previousBody !== undefined && previousBody === downloaded.body) {',
-     '    if (previousBody === undefined && previousBody === downloaded.body) {', 'manager.test.cjs'),
+     '      if (previousBody === body) {',
+     '      if (false) {', 'manager.test.cjs'),
     ('deleteProfile skips VPN active guard', MANAGER,
      '  async deleteProfile(id: string): Promise<void> {\n    this.requireProfileNotRunning(id);',
      '  async deleteProfile(id: string): Promise<void> {', 'manager.test.cjs'),

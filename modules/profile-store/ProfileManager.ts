@@ -1,8 +1,8 @@
 import { StoreError } from './Ports';
 import {
-  formatProfileRef, MAX_BODY_BYTES, MAX_NAME_LENGTH, MAX_URL_LENGTH, NewProfile, ProfileAppScope,
-  ProfileEditChanges, ProfileMeta, ProfileStore, ProfileSummaryPatch, subscriptionHost, SubscriptionQuota,
-  ValidationResult
+  formatProfileRef, matchesProfileFormat, MAX_BODY_BYTES, MAX_NAME_LENGTH, MAX_URL_LENGTH, NewProfile, ProfileAppScope,
+  ProfileEditChanges, ProfileFormat, ProfileMeta, ProfileStore, ProfileSummaryPatch, subscriptionHost, SubscriptionQuota,
+  ValidationResult, Validator
 } from './ProfileStore';
 
 const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
@@ -514,8 +514,11 @@ function mapStoreError(error: Object, fallback: ProfileActionErrorCode = 'store_
     if (storeErr.code === 'invalid_argument') {
       return new ProfileActionError('invalid_argument', 'store_invalid_argument');
     }
+    if (storeErr.code === 'incompatible_profile') {
+      return new ProfileActionError('invalid_profile', 'unsupported:profile_format');
+    }
     if (storeErr.code === 'invalid_profile') {
-      return new ProfileActionError('invalid_profile', sanitizeDiagnosticCode(storeErr.message));
+      return new ProfileActionError('invalid_profile', 'invalid_profile');
     }
     return new ProfileActionError(fallback, storeErr.code);
   }
@@ -531,8 +534,7 @@ function throwIfStaleRefresh(error: Object): void {
 export class ProfileManager {
   private readonly store: ProfileStore;
   private readonly coreIds: string[];
-  private readonly family: string;
-  private readonly dialect: string;
+  private readonly format: ProfileFormat;
   private readonly maxConfigBytes: number;
   private readonly check: ProfileChecker;
   private readonly downloader: SubscriptionDownloader;
@@ -542,8 +544,7 @@ export class ProfileManager {
   constructor(options: ProfileManagerOptions) {
     this.store = options.store;
     this.coreIds = options.coreIds.slice();
-    this.family = options.family;
-    this.dialect = options.dialect;
+    this.format = { family: options.family, dialect: options.dialect };
     this.maxConfigBytes = options.maxConfigBytes;
     this.check = options.check;
     this.downloader = options.downloader;
@@ -556,7 +557,7 @@ export class ProfileManager {
   }
 
   selectedId(): Promise<string> {
-    return this.store.selected();
+    return this.store.selected(this.format);
   }
 
   async select(id: string): Promise<ProfileMeta> {
@@ -564,7 +565,7 @@ export class ProfileManager {
       throw new ProfileActionError('invalid_argument', 'empty_profile_id');
     }
     try {
-      const found = await this.store.select(id);
+      const found = await this.store.select(id, this.format);
       if (found === undefined) {
         throw new ProfileActionError('not_found', 'profile_not_found');
       }
@@ -579,8 +580,8 @@ export class ProfileManager {
     const input = new NewProfile();
     input.name = cleanName;
     input.source = 'file';
-    input.family = this.family;
-    input.dialect = this.dialect;
+    input.family = this.format.family;
+    input.dialect = this.format.dialect;
     input.body = body;
     return this.createValidated(input, selectAfter);
   }
@@ -593,8 +594,8 @@ export class ProfileManager {
     const input = new NewProfile();
     input.name = cleanName || downloaded.suggestedName || suggestProfileName('', url);
     input.source = 'subscription';
-    input.family = this.family;
-    input.dialect = this.dialect;
+    input.family = this.format.family;
+    input.dialect = this.format.dialect;
     input.body = downloaded.body;
     input.subscriptionUrl = url;
     input.quota = downloaded.quota;
@@ -628,6 +629,9 @@ export class ProfileManager {
     if (existing.source !== 'subscription') {
       throw new ProfileActionError('invalid_argument', 'profile_not_subscription');
     }
+    if (!matchesProfileFormat(existing, this.format)) {
+      throw new ProfileActionError('invalid_profile', 'unsupported:profile_format');
+    }
     let url = '';
     try {
       url = await this.store.readSubscriptionUrl(id, existing);
@@ -650,63 +654,7 @@ export class ProfileManager {
       await this.store.recordRefreshFailure(id, code, existing).catch(throwIfStaleRefresh);
       throw error as Error;
     }
-    const previousBody = await this.readExistingBody(existing);
-    if (previousBody !== undefined && previousBody === downloaded.body) {
-      const checked = await this.check(downloaded.body);
-      if (!checked.ok) {
-        const checkCode = sanitizeDiagnosticCode(checked.code);
-        await this.store.recordRefreshFailure(id, checkCode, existing).catch(throwIfStaleRefresh);
-        throw new ProfileActionError('invalid_profile', checkCode);
-      }
-      const summary: ProfileSummaryPatch = {
-        quota: downloaded.quota,
-        nodeCount: checked.nodeCount,
-        appScope: checked.appScope,
-        appCount: checked.appCount,
-        skippedNotesCount: checked.notes.length
-      };
-      try {
-        const meta = await this.store.touchMetadata(id, summary, existing);
-        return { meta: meta, notes: checked.notes, changed: false };
-      } catch (error) {
-        throwIfStaleRefresh(error as Object);
-        const errCode = error instanceof ProfileActionError ? error.code : 'store_error';
-        await this.store.recordRefreshFailure(id, errCode, existing).catch(throwIfStaleRefresh);
-        throw mapStoreError(error as Object);
-      }
-    }
-    let notes: string[] = [];
-    let checkFailed = false;
-    let checkCode = '';
-    const summary: ProfileSummaryPatch = { quota: downloaded.quota };
-    try {
-      const meta = await this.store.update(id, downloaded.body, async (candidate: string): Promise<ValidationResult> => {
-        const checked = await this.check(candidate);
-        notes = checked.notes;
-        summary.nodeCount = checked.nodeCount;
-        summary.appScope = checked.appScope;
-        summary.appCount = checked.appCount;
-        summary.skippedNotesCount = notes.length;
-        if (!checked.ok) {
-          checkFailed = true;
-          checkCode = sanitizeDiagnosticCode(checked.code);
-        }
-        const result = new ValidationResult();
-        result.ok = checked.ok;
-        result.code = checked.ok ? '' : checkCode;
-        return result;
-      }, summary, existing, this.isVpnActive);
-      return { meta: meta, notes: notes, changed: true };
-    } catch (error) {
-      throwIfStaleRefresh(error as Object);
-      if (checkFailed) {
-        await this.store.recordRefreshFailure(id, checkCode, existing).catch(throwIfStaleRefresh);
-        throw new ProfileActionError('invalid_profile', checkCode);
-      }
-      const errCode = error instanceof ProfileActionError ? error.code : 'store_error';
-      await this.store.recordRefreshFailure(id, errCode, existing).catch(throwIfStaleRefresh);
-      throw mapStoreError(error as Object);
-    }
+    return this.replaceValidated(existing, downloaded.body, { quota: downloaded.quota });
   }
 
   async renameProfile(id: string, name: string): Promise<ProfileMeta> {
@@ -727,53 +675,10 @@ export class ProfileManager {
     if (existing.source !== 'file') {
       throw new ProfileActionError('invalid_argument', 'profile_not_local_file');
     }
-    const previousBody = await this.readExistingBody(existing);
-    if (previousBody !== undefined && previousBody === body) {
-      const checked = await this.check(body);
-      if (!checked.ok) {
-        throw new ProfileActionError('invalid_profile', sanitizeDiagnosticCode(checked.code));
-      }
-      const summary: ProfileSummaryPatch = {
-        nodeCount: checked.nodeCount,
-        appScope: checked.appScope,
-        appCount: checked.appCount,
-        skippedNotesCount: checked.notes.length
-      };
-      try {
-        const meta = await this.store.touchMetadata(id, summary);
-        return { meta: meta, notes: checked.notes, changed: false };
-      } catch (error) {
-        throw mapStoreError(error as Object);
-      }
+    if (!matchesProfileFormat(existing, this.format)) {
+      throw new ProfileActionError('invalid_profile', 'unsupported:profile_format');
     }
-    let notes: string[] = [];
-    let checkFailed = false;
-    let checkCode = '';
-    const summary: ProfileSummaryPatch = {};
-    try {
-      const meta = await this.store.update(id, body, async (candidate: string): Promise<ValidationResult> => {
-        const checked = await this.check(candidate);
-        notes = checked.notes;
-        summary.nodeCount = checked.nodeCount;
-        summary.appScope = checked.appScope;
-        summary.appCount = checked.appCount;
-        summary.skippedNotesCount = notes.length;
-        if (!checked.ok) {
-          checkFailed = true;
-          checkCode = sanitizeDiagnosticCode(checked.code);
-        }
-        const result = new ValidationResult();
-        result.ok = checked.ok;
-        result.code = checked.ok ? '' : checkCode;
-        return result;
-      }, summary, undefined, this.isVpnActive);
-      return { meta: meta, notes: notes, changed: true };
-    } catch (error) {
-      if (checkFailed) {
-        throw new ProfileActionError('invalid_profile', checkCode);
-      }
-      throw mapStoreError(error as Object);
-    }
+    return this.replaceValidated(existing, body, {});
   }
 
   async updateSubscriptionUrl(id: string, url: string): Promise<ProfileMeta> {
@@ -819,33 +724,60 @@ export class ProfileManager {
     }
   }
 
-  private async createValidated(input: NewProfile, selectAfter: boolean): Promise<ProfileOperationResult> {
+  private async checkBody(body: string, summary: ProfileSummaryPatch): Promise<string[]> {
+    const checked = await this.check(body);
+    if (!checked.ok) {
+      throw new ProfileActionError('invalid_profile', sanitizeDiagnosticCode(checked.code));
+    }
+    summary.nodeCount = checked.nodeCount;
+    summary.appScope = checked.appScope;
+    summary.appCount = checked.appCount;
+    summary.skippedNotesCount = checked.notes.length;
+    return checked.notes;
+  }
+
+  // The store invokes validate after read-back and removes the candidate on any exception.
+  // Keep the diagnostic on ProfileActionError rather than parsing a storage exception message.
+  private async commitValidated(summary: ProfileSummaryPatch,
+    commit: (validate: Validator) => Promise<ProfileMeta>): Promise<ProfileOperationResult> {
     let notes: string[] = [];
-    let checkFailed = false;
-    let checkCode = '';
+    const meta = await commit(async (candidate: string): Promise<ValidationResult> => {
+      notes = await this.checkBody(candidate, summary);
+      const result = new ValidationResult();
+      result.ok = true;
+      return result;
+    });
+    return { meta: meta, notes: notes, changed: true };
+  }
+
+  private async createValidated(input: NewProfile, selectAfter: boolean): Promise<ProfileOperationResult> {
     try {
-      const meta = await this.store.create(input, async (candidate: string): Promise<ValidationResult> => {
-        const checked = await this.check(candidate);
-        notes = checked.notes;
-        input.nodeCount = checked.nodeCount;
-        input.appScope = checked.appScope;
-        input.appCount = checked.appCount;
-        input.skippedNotesCount = notes.length;
-        if (!checked.ok) {
-          checkFailed = true;
-          checkCode = sanitizeDiagnosticCode(checked.code);
-        }
-        const result = new ValidationResult();
-        result.ok = checked.ok;
-        result.code = checked.ok ? '' : checkCode;
-        return result;
-      }, selectAfter);
-      return { meta: meta, notes: notes, changed: true };
+      return await this.commitValidated(input, (validate: Validator) => this.store.create(input, validate, selectAfter));
     } catch (error) {
-      if (checkFailed) {
-        throw new ProfileActionError('invalid_profile', checkCode);
-      }
       throw mapStoreError(error as Object);
+    }
+  }
+
+  private async replaceValidated(existing: ProfileMeta, body: string,
+    summary: ProfileSummaryPatch): Promise<ProfileOperationResult> {
+    const previousBody = await this.readExistingBody(existing);
+    try {
+      if (previousBody === body) {
+        const notes = await this.checkBody(body, summary);
+        const meta = await this.store.touchMetadata(existing.id, summary, existing);
+        return { meta: meta, notes: notes, changed: false };
+      }
+      return await this.commitValidated(summary, (validate: Validator) =>
+        this.store.update(existing.id, body, validate, summary, existing, this.isVpnActive));
+    } catch (error) {
+      throwIfStaleRefresh(error as Object);
+      const failure = mapStoreError(error as Object);
+      if (existing.source === 'subscription') {
+        const code = failure.code === 'invalid_profile' || failure.detailCode === 'validation_unavailable'
+          ? failure.detailCode : failure.code;
+        await this.store.recordRefreshFailure(existing.id, code, existing).catch(throwIfStaleRefresh);
+      }
+      throw failure;
     }
   }
 

@@ -145,6 +145,39 @@ async function main() {
     assert.deepEqual(files.paths(), ['index.json', `profiles/${meta.id}/r1.body`]);
     assert.equal(await reader.readBody(`${meta.id}:r1`), 'v1');
   }
+  for (const ok of [true, false]) {
+    const { store: s, files, reader } = setup();
+    const meta = await s.create(profile('v1'), accept);
+    const before = files.data.get('index.json').slice();
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const pending = s.update(meta.id, 'v2', async candidate => {
+      entered.resolve(candidate);
+      return resume.promise;
+    });
+    assert.equal(await entered.promise, 'v2');
+    // Read independently while the manager's writer holds the transaction.
+    const format = { family: 'sing-box', dialect: 'sing-box-json' };
+    assert.equal(await reader.readBody(meta.id + ':r2'), 'v2');
+    await code(reader.readBody(meta.id + ':r2', format), 'not_found');
+    assert.equal(await reader.readBody(meta.id + ':r1', format), 'v1');
+    assert.deepEqual(files.data.get('index.json'), before);
+    resume.resolve(result(ok, ok ? '' : 'syntax'));
+    if (ok) await pending;
+    else await code(pending, 'invalid_profile');
+    const rev = ok ? 2 : 1;
+    assert.equal((await s.list())[0].current.rev, rev);
+    assert.deepEqual(files.paths(), ['index.json', `profiles/${meta.id}/r${rev}.body`]);
+  }
+  { // A running revision remains usable across updates and a change of selection.
+    const { store: s, reader } = setup();
+    const format = { family: 'sing-box', dialect: 'sing-box-json' };
+    const old = await s.create(profile('v1'), accept, true);
+    await s.update(old.id, 'v2', accept, {}, old, () => true);
+    await s.create(profile('different'), accept, true);
+    assert.equal(await reader.readBody(old.id + ':r1', format), 'v1');
+    assert.equal(await reader.readBody(old.id + ':r2', format), 'v2');
+  }
   { // retention: current only
     const { store: s, files, reader } = setup();
     const meta = await s.create(profile('v1'), accept);

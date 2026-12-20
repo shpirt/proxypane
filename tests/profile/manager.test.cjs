@@ -81,7 +81,7 @@ function makeCheck() {
   };
 }
 
-function setup(handler, vpnActiveFn) {
+function setup(handler, vpnActiveFn, check = makeCheck()) {
   const files = new MemoryFiles();
   const keys = new Keystore();
   const box = new SecretBox(keys, aead, textCodec);
@@ -103,7 +103,7 @@ function setup(handler, vpnActiveFn) {
     family: 'sing-box',
     dialect: 'sing-box-json',
     maxConfigBytes: 1024 * 1024,
-    check: makeCheck(),
+    check,
     downloader,
     isVpnActive: vpnActiveFn || (() => active),
     getRunningProfileId: () => runningId
@@ -650,7 +650,197 @@ async function main() {
     assert.equal(hopCount, 1);
   }
 
+  // A validator exception is neither a negative verdict nor safe diagnostic text.
+  for (const subscription of [true, false]) {
+    for (const changed of [true, false]) {
+      let input = 'original';
+      let unavailable = false;
+      let checks = 0;
+      const ctx = setup(async () => ({ statusCode: 200, location: '', body: textCodec.encode(input) }),
+        undefined, async () => {
+          checks++;
+          if (unavailable) throw Object.assign(new Error('private-marker'), { code: 'work_unavailable' });
+          return { ok: true, code: '', notes: [], nodeCount: checks };
+        });
+      const { manager, reader } = ctx;
+      const { meta } = subscription ? await manager.addSubscription('sub', 'https://example.test/feed', true)
+        : await manager.importFile('local', input, true);
+      if (changed) input = 'updated';
+      const update = () => subscription ? manager.refreshSubscription(meta.id) : manager.replaceLocalProfile(meta.id, input);
+      unavailable = true;
+      const error = await expectActionError(update(), 'store_error', 'private-marker');
+      assert.equal(error.detailCode, 'store_error');
+      const [after] = await manager.list();
+      assert.equal(after.lastRefreshErrorCode, subscription ? 'store_error' : '');
+      assert.equal(after.nodeCount, 1);
+      assert.equal(after.current.rev, 1);
+      assert.equal(await manager.selectedId(), meta.id);
+      assert.equal(await reader.readBody(meta.id + ':r1'), 'original');
+      assert.ok(!ctx.files.everything().includes('private-marker'));
+      unavailable = false;
+      const retry = await update();
+      assert.equal(retry.changed, changed);
+      assert.equal(retry.meta.current.rev, changed ? 2 : 1);
+      assert.equal(retry.meta.nodeCount, 3);
+      assert.equal(retry.meta.lastRefreshErrorCode, '');
+    }
+  }
+
+  // A storage exception message is never a trusted diagnostic, even if it looks like one.
+  {
+    const { store, manager } = setup();
+    store.create = async () => { throw new StoreError('invalid_profile', 'private-marker'); };
+    const error = await expectActionError(manager.importFile('file', '{}', false), 'invalid_profile', 'private-marker');
+    assert.equal(error.detailCode, 'invalid_profile');
+  }
+
+  // A rejected or unavailable native check cannot publish candidate metadata.
+  for (const changed of [false, true]) {
+    let input = 'original';
+    let failure = '';
+    const validations = [];
+    const { manager, reader, files } = setup(async () => ({
+      statusCode: 200, location: '', body: textCodec.encode(input)
+    }), undefined, async body => {
+      validations.push(body);
+      if (failure === 'validation_unavailable') throw new ProfileActionError('store_error', failure);
+      return { ok: failure === '', code: failure, notes: ['note:one'], nodeCount: validations.length,
+        appScope: 'only', appCount: validations.length };
+    });
+    const { meta } = await manager.addSubscription('sub', 'https://example.test/feed', true);
+    const paths = files.paths();
+    if (changed) input = 'replacement';
+    for (failure of ['invalid_config', 'validation_unavailable']) {
+      const action = failure === 'invalid_config' ? 'invalid_profile' : 'store_error';
+      const error = await expectActionError(manager.refreshSubscription(meta.id), action);
+      assert.equal(error.detailCode, failure);
+      const [after] = await manager.list();
+      assert.equal(after.lastRefreshErrorCode, failure);
+      assert.equal(after.nodeCount, 1);
+      assert.equal(after.appCount, 1);
+      assert.equal(after.current.rev, 1);
+      assert.equal(await reader.readBody(meta.id + ':r1'), 'original');
+      assert.deepEqual(files.paths(), paths);
+    }
+    failure = '';
+    const retry = await manager.refreshSubscription(meta.id);
+    assert.deepEqual(validations, ['original', input, input, input]);
+    assert.equal(retry.meta.current.rev, changed ? 2 : 1);
+    assert.equal(retry.meta.lastRefreshErrorCode, '');
+    assert.equal(retry.meta.nodeCount, 4);
+    assert.equal(retry.meta.appCount, 4);
+    assert.equal(retry.meta.skippedNotesCount, 1);
+    assert.deepEqual(retry.notes, ['note:one']);
+  }
+
+  // Race at the manager boundary. The UI normally serializes local imports.
+  for (const unchanged of [true, false]) {
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    let pause = false;
+    const { manager, reader, store } = setup(undefined, undefined, async body => {
+      if (pause && unchanged && body === 'first') {
+        entered.resolve();
+        await resume.promise;
+      }
+      return { ok: true, code: '', notes: [], nodeCount: body === 'second' ? 2 : 1 };
+    });
+    const { meta } = await manager.importFile('file', 'first', true);
+    pause = true;
+    if (!unchanged) {
+      // Changed bodies are validated under the write lock. Pause before acquiring it.
+      const read = store.readBody.bind(store);
+      store.readBody = async ref => {
+        store.readBody = read;
+        const body = await read(ref);
+        entered.resolve();
+        await resume.promise;
+        return body;
+      };
+    }
+    const pending = manager.replaceLocalProfile(meta.id, unchanged ? 'first' : 'late');
+    await entered.promise;
+    await manager.replaceLocalProfile(meta.id, 'second');
+    resume.resolve();
+    const error = await pending.then(() => undefined, e => e);
+    const [current] = await manager.list();
+    assert.equal(current.nodeCount, 2); // rejects: old summary overwrites revision
+    assert.equal(current.current.rev, 2);
+    assert.equal(await reader.readBody(meta.id + ':r2'), 'second');
+    assert.ok(error instanceof ProfileActionError);
+    assert.equal(error.detailCode, 'stale_refresh');
+  }
+
+  // Deletion supersedes both outcomes of an old request. A rename preserves its target.
+  for (const action of ['delete', 'rename']) {
+    for (const failed of [false, true]) {
+      const entered = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      let first = true;
+      const { manager, files } = setup(async () => {
+        if (first) {
+          first = false;
+          return { statusCode: 200, location: '', body: textCodec.encode('{"ok":true}') };
+        }
+        entered.resolve();
+        await resume.promise;
+        if (failed) throw new Error('private-marker');
+        return { statusCode: 200, location: '', body: textCodec.encode('{"ok":true,"updated":true}') };
+      });
+      const { meta } = await manager.addSubscription('sub', 'https://example.test/feed', true);
+      const pending = manager.refreshSubscription(meta.id);
+      await entered.promise;
+      if (action === 'delete') await manager.deleteProfile(meta.id);
+      else await manager.renameProfile(meta.id, 'renamed');
+      const before = new Map(files.data);
+      resume.resolve();
+      if (action === 'delete') {
+        const error = await expectActionError(pending, 'store_error');
+        assert.equal(error.detailCode, 'stale_refresh');
+        assert.deepEqual(files.data, before);
+        assert.deepEqual(await manager.list(), []);
+      } else {
+        if (failed) await expectActionError(pending, 'network_error', 'private-marker');
+        else await pending;
+        const [after] = await manager.list();
+        assert.equal(after.name, 'renamed');
+        assert.equal(after.current.rev, failed ? 1 : 2);
+        assert.equal(after.lastRefreshErrorCode, failed ? 'network_error' : '');
+      }
+    }
+  }
+
+  // A parseable body under a foreign identity must not be adopted or silently converted.
+  for (const field of ['family', 'dialect']) {
+    const { manager, store, reader, files, calls } = setup();
+    const local = await manager.importFile('same.json', '{"ok":true}', true);
+    const sub = await store.create(Object.assign(new storeMod.NewProfile(), {
+      name: 'foreign', source: 'subscription', subscriptionUrl: 'https://example.test/feed',
+      family: 'sing-box', dialect: 'sing-box-json', body: '{"ok":true}', [field]: 'foreign'
+    }), async () => ({ ok: true, code: '' }));
+    const index = JSON.parse(textCodec.decode(files.data.get('index.json')));
+    index.profiles[0][field] = 'foreign';
+    files.data.set('index.json', textCodec.encode(JSON.stringify(index)));
+    const before = new Map(files.data);
+    const id = local.meta.id;
+    assert.equal(await manager.selectedId(), '');
+    assert.equal(await store.selected(), id); // No migration or destructive deselection.
+    for (const act of [() => manager.select(sub.id), () => manager.refreshSubscription(sub.id),
+      () => manager.replaceLocalProfile(id, '{"ok":true,"new":1}')]) {
+      const error = await expectActionError(act(), 'invalid_profile');
+      assert.equal(error.detailCode, 'unsupported:profile_format');
+    }
+    const format = { family: 'sing-box', dialect: 'sing-box-json' };
+    await assert.rejects(reader.readBody(id + ':r1', format), { code: 'incompatible_profile' });
+    assert.equal(calls.length, 0);
+    assert.deepEqual(files.data, before);
+    const next = await manager.importFile('valid', '{"ok":true}', true);
+    assert.equal(await manager.selectedId(), next.meta.id);
+    assert.equal((await manager.list()).length, 3);
+  }
+
   console.log('PASS: profile manager, subscription downloader and revision fault tests');
 }
 
-main().catch(require('../mutation_failure.cjs'));
+process.exitCode = 1;
+main().then(() => { process.exitCode = 0; }).catch(require('../mutation_failure.cjs'));

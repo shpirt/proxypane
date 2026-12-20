@@ -1,13 +1,16 @@
 import {
-  CoreCapabilityEntry, CoreDescriptor, NodeGroup, ProfileRoutingCapabilities, SessionPolicy, unavailableCoreDescriptor
+  CoreCapabilityEntry, CoreDescriptor, SessionPolicy, unavailableCoreDescriptor
 } from '@proxypane/contract';
 import {
-  analyzeSingBoxGroups, analyzeSingBoxRouting, DerivationError, deriveSingBox, SING_BOX_DIALECT, SING_BOX_FAMILY
+  analyzeSingBoxGroups as analyzeProfileGroups, analyzeSingBoxRouting as analyzeProfileRouting,
+  DerivationError, deriveSingBox as deriveProfile, SING_BOX_DIALECT, SING_BOX_FAMILY
 } from './SingBoxProfile';
 
-/** The package's compiled-in core as the UI may see it: identity and the offline profile check.
- * This is the only core-specific surface the UI imports; sessions go through the control channel.
- */
+// Bind once for this build. Keep the selected deriveProfile entry internal to the HAR.
+// The Extension handles derivation errors directly to preserve its stage diagnostics.
+export { analyzeProfileGroups, analyzeProfileRouting, DerivationError, deriveProfile };
+
+/** Offline UI summary. Never expose the generated configuration through policy preflight. */
 export interface ProfileCheck {
   ok: boolean;
   /** Diagnostic code when refused ('' when accepted); never profile content. */
@@ -88,29 +91,24 @@ export interface DerivedProfileCheck extends ProfileCheck {
 
 /** The same derivation the Extension runs at start; no network, no side effects. */
 export function checkProfile(body: string, policy?: SessionPolicy): ProfileCheck {
-  try {
-    const derived = deriveSingBox(body, policy);
-    return {
-      ok: true,
-      code: '',
-      notes: derived.notes,
-      nodeCount: derived.nodeCount,
-      appScope: derived.plan.apps.mode,
-      appCount: derived.plan.apps.bundles.length
-    };
-  } catch (error) {
-    return {
-      ok: false,
-      code: error instanceof DerivationError ? sanitizeCheckCode(error.code) : 'invalid',
-      notes: []
-    };
+  const checked = deriveProfileCheck(body, policy);
+  if (!checked.ok) {
+    return { ok: false, code: checked.code, notes: checked.notes };
   }
+  return {
+    ok: true,
+    code: checked.code,
+    notes: checked.notes,
+    nodeCount: checked.nodeCount,
+    appScope: checked.appScope,
+    appCount: checked.appCount
+  };
 }
 
 /** Derives the core config and returns it alongside validation metadata for native checkConfig. */
 export function deriveProfileCheck(body: string, policy?: SessionPolicy): DerivedProfileCheck {
   try {
-    const derived = deriveSingBox(body, policy);
+    const derived = deriveProfile(body, policy);
     return {
       ok: true,
       code: '',
@@ -128,12 +126,4 @@ export function deriveProfileCheck(body: string, policy?: SessionPolicy): Derive
       config: ''
     };
   }
-}
-
-export function analyzeProfileRouting(body: string): ProfileRoutingCapabilities {
-  return analyzeSingBoxRouting(body);
-}
-
-export function analyzeProfileGroups(body: string): NodeGroup[] {
-  return analyzeSingBoxGroups(body);
 }

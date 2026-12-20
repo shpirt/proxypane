@@ -182,6 +182,9 @@ export function userErrorKey(code: string): string {
   if (trimmed === 'invalid_utf8') {
     return 'error_invalid_utf8';
   }
+  if (trimmed === 'validation_unavailable') {
+    return 'error_validation_unavailable';
+  }
   if (trimmed === 'invalid_config' || trimmed.startsWith('core_check:')) {
     return 'error_core_validation';
   }

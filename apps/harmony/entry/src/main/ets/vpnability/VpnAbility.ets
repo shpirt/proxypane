@@ -3,7 +3,7 @@ import { VpnExtensionAbility } from '@kit.NetworkKit';
 import { process, util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ProcessEventKind } from '@proxypane/contract';
-import { CORE_ID, ExtensionHost } from '@proxypane/vpn';
+import { CORE_DIALECT, CORE_FAMILY, CORE_ID, ExtensionHost } from '@proxypane/vpn';
 import { openExtensionHost, ProfileAccess } from '@proxypane/vpn/HarmonyExtensionAssembly';
 import { ProfileReader } from '@proxypane/profile-store';
 import { coreWorkDirectory, openProfileReader } from '@proxypane/profile-store/harmony/HarmonyStore';
@@ -21,7 +21,7 @@ class StoreProfiles implements ProfileAccess {
   }
 
   readBody(profileRef: string): Promise<string> {
-    return this.reader.readBody(profileRef);
+    return this.reader.readBody(profileRef, { family: CORE_FAMILY, dialect: CORE_DIALECT });
   }
 
   async workDir(profileRef: string): Promise<string> {

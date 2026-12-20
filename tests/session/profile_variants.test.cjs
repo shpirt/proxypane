@@ -1,7 +1,7 @@
 // Exercise the same public entry points as capability preview and VPN preparation.
 const assert = require('node:assert/strict');
 require('./resolve.cjs');
-const { analyzeSingBoxRouting, deriveSingBox } = require('@proxypane/vpn');
+const { analyzeSingBoxRouting, deriveProfileCheck, deriveSingBox } = require('@proxypane/vpn');
 
 // Optional integration check using a locally built CLI. Feed only these synthetic inputs.
 const cli = process.env.PP_SING_BOX_CHECK;
@@ -43,7 +43,10 @@ async function main() {
     assert.equal(caps.defaultGlobalOutbound, 'auto');
     for (const mode of ['rule', 'global', 'direct']) {
       const result = deriveSingBox(body, policy(mode));
-      checkCore(result.config);
+      const checked = deriveProfileCheck(body, policy(mode));
+      assert.equal(checked.ok, true);
+      assert.equal(checked.config, result.config);
+      checkCore(checked.config);
       const config = JSON.parse(result.config);
       assert.equal(result.nodeCount, 1);
       assert.deepEqual(config.outbounds.slice(0, 3), JSON.parse(body).outbounds);

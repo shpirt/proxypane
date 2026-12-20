@@ -104,6 +104,7 @@ function setup(options = {}) {
     maxConfigBytes: 1024 * 1024,
     check: async (body) => {
       if (body === '{"outbounds":') return { ok: false, code: 'invalid:json', notes: [] };
+      if (body.includes('check-unavailable')) throw new ProfileActionError('store_error', 'validation_unavailable');
       if (body.includes('bad')) return { ok: false, code: 'invalid_config', notes: [] };
       return { ok: true, code: '', notes: ['trimmed'], nodeCount: 2, appScope: 'all', appCount: 0 };
     },
@@ -828,6 +829,15 @@ async function main() {
     assert.equal(h.contentChangedMetas.length, 0);
     assert.equal(h.getDisconnectCount(), 0);
 
+    body = '{"outbounds":[{"type":"direct","tag":"check-unavailable"}]}';
+    h.controller.refreshSingle(before.id);
+    await waitIdle(h.controller);
+    const unavailable = h.controller.snapshot().selectedMeta;
+    assert.equal(unavailable.lastRefreshErrorCode, 'validation_unavailable');
+    assert.deepEqual(unavailable.current, before.current);
+    assert.equal(h.contentChangedMetas.length, 0);
+    assert.equal(h.getDisconnectCount(), 0);
+
     body = '{"outbounds":[{"type":"direct","tag":"replacement"}]}';
     h.controller.refreshSingle(before.id);
     await waitIdle(h.controller);
@@ -878,6 +888,38 @@ async function main() {
       assert.equal(h.controller.snapshot().refreshingProfileId, '');
       assert.ok(!h.toasts.some(msg => /正在重新应用|已更新/.test(msg)), action);
     }
+  }
+
+  // One controller guards reimport through validation and publishes before requesting reload.
+  {
+    const published = [];
+    const h = setup({ onStateChange: state => {
+      if (state.profiles[0]?.current.rev === 2) published.push(h.contentChangedMetas.length);
+    } });
+    h.setPickedFile({ name: 'local', content: '{}' });
+    await h.controller.importLocal();
+    const id = h.controller.snapshot().selectedProfileId;
+    h.setVpnActive(true);
+    h.setRunningProfileId(id);
+    const replace = h.manager.replaceLocalProfile.bind(h.manager);
+    const calls = [];
+    h.manager.replaceLocalProfile = async (key, body) => {
+      calls.push(key);
+      if (calls.length === 1) h.controller.replaceLocal(id);
+      return replace(key, body);
+    };
+    h.controller.replaceLocal(id);
+    assert.equal(h.controller.snapshot().profileBusy, true);
+    await waitIdle(h.controller);
+    assert.deepEqual(calls, [id]);
+    assert.deepEqual(h.contentChangedMetas, []);
+    h.setPickedFile({ name: 'local', content: '{"outbounds":[]}' });
+    h.controller.replaceLocal(id);
+    await waitIdle(h.controller);
+    assert.deepEqual(calls, [id, id]);
+    assert.equal(published[0], 0);
+    assert.deepEqual(h.contentChangedMetas.map(m => m.current.rev), [2]);
+    assert.equal(h.controller.snapshot().profiles[0].current.rev, 2);
   }
 
   // An active VPN without a confirmed running profile is not proof that reload started.

@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const { load } = require('./resolve.cjs');
 const contract = require('@proxypane/contract');
 const {
-  analyzeProfileGroups, analyzeSingBoxGroups, analyzeSingBoxRouting, deriveSingBox, DerivationError,
-  MAX_CONFIG_BYTES, checkProfile
+  analyzeProfileGroups, analyzeProfileRouting, analyzeSingBoxGroups, analyzeSingBoxRouting, deriveSingBox, DerivationError,
+  MAX_CONFIG_BYTES, checkProfile, deriveProfileCheck
 } = require('@proxypane/vpn');
 const { ProfilePreparation } = load('ProfilePreparation.js');
 const { toVpnConfig } = load('HarmonyVpnConfig.js');
@@ -330,10 +330,16 @@ async function main() {
     assert.equal(f.preparation.failureReason(), '');
   }
   {
-    const f = preparationFixture(body(profile({ outbounds: [{ ...outbound, bind_interface: 'wlan0' }] })));
+    const invalid = body(profile({ outbounds: [{ ...outbound, bind_interface: 'wlan0' }] }));
+    const ui = checkProfile(invalid);
+    assert.equal(ui.code, 'unsupported:outbounds[0].bind_interface');
+    assert.deepEqual(deriveProfileCheck(invalid), { ...ui, config: '' });
+    const f = preparationFixture(invalid);
     await assert.rejects(f.preparation.prepare(ref, live), DerivationError);
     assert.equal(f.preparation.failureReason(), 'profile_unsupported:outbounds.0.bind_interface');
-    assert.deepEqual(f.calls, [`read:${ref}`]);
+    await assert.rejects(f.preparation.prepareReload(ref, live),
+      { code: 'profile_unsupported:outbounds.0.bind_interface', nonDestructive: true });
+    assert.deepEqual(f.calls, [`read:${ref}`, `read:${ref}`]);
   }
   {
     const f = preparationFixture();
@@ -593,12 +599,27 @@ async function main() {
     assert.ok(synthCfg.outbounds.some(o => o.type === 'direct' && o.tag === '__pp_direct'));
     assert.ok(synthDirect.notes.includes('note:policy.direct_synthesized'));
 
-    // ProfilePreparation forwards policy to deriveSingBox.
-    const f = preparationFixture(multiRuleProfile);
-    await f.preparation.prepare(ref, live, { routingMode: 'direct', dnsStrategy: 'ipv6_only', globalOutbound: '' });
-    assert.ok(f.preparation.notes().includes('policy:routing_mode=direct'));
-    assert.ok(f.preparation.notes().includes('policy:dns_strategy=ipv6_only'));
-    assert.equal(f.preparation.globalSelectorTag(), '__pp_global__');
+    // Compare only identical inputs. Import uses defaults, a running session may override them.
+    for (const policy of [undefined, { routingMode: 'direct', dnsStrategy: 'ipv6_only', globalOutbound: '' }]) {
+      const { config, ...summary } = deriveProfileCheck(multiRuleProfile, policy);
+      assert.equal(summary.ok, true);
+      assert.deepEqual(checkProfile(multiRuleProfile, policy), summary);
+      const f = preparationFixture(multiRuleProfile);
+      const prepared = await f.preparation.prepare(ref, live, policy);
+      const reload = await f.preparation.prepareReload(ref, live, policy);
+      assert.deepEqual(f.calls, [`read:${ref}`, `dir:${ref}`, `read:${ref}`, `dir:${ref}`]);
+      assert.deepEqual(f.preparation.notes(), summary.notes);
+      assert.deepEqual(reload.plan, prepared.plan);
+      assert.equal(reload.globalSelectorTag, prepared.globalSelectorTag);
+      assert.equal(reload.config, config);
+      await prepared.core.start(5, live, { protect: async () => {} });
+      assert.equal(f.binding.config, config);
+      if (policy) {
+        assert.ok(summary.notes.includes('policy:routing_mode=direct'));
+        assert.ok(summary.notes.includes('policy:dns_strategy=ipv6_only'));
+        assert.equal(f.preparation.globalSelectorTag(), '__pp_global__');
+      }
+    }
 
     // Collision-safe __pp_global___1 when user profile already defines __pp_global__.
     const collisionProfile = body({
@@ -617,6 +638,22 @@ async function main() {
     assert.equal(colDerived.globalSelectorTag, '__pp_global___1');
     const colCfg = JSON.parse(colDerived.config);
     assert.ok(colCfg.route.rules.some(r => r.clash_mode === 'global' && r.outbound === '__pp_global___1'));
+
+    // A pending reload may need a different selector. Only the owner can commit it.
+    {
+      const f = preparationFixture(multiRuleProfile);
+      await f.preparation.prepare(ref, live);
+      const next = ref.replace(':r3', ':r4');
+      f.source.readBody = async value => {
+        assert.equal(value, next);
+        return collisionProfile;
+      };
+      const pending = await f.preparation.prepareReload(next, live);
+      assert.equal(pending.globalSelectorTag, '__pp_global___1');
+      assert.equal(f.preparation.globalSelectorTag(), '__pp_global__');
+      f.preparation.commitGlobalSelectorTag(pending.globalSelectorTag);
+      assert.equal(f.preparation.globalSelectorTag(), '__pp_global___1');
+    }
 
     // Explicit clash_mode rules with 1 proxy yield empty globalSelectorTag; with user selector reuse it; with static >1 proxies inject __pp_global__.
     const explicitCaps = analyzeSingBoxRouting(explicitClashProfile);
@@ -694,6 +731,14 @@ async function main() {
         { type: 'direct', tag: 'direct' }
       ]
     });
+    // The selected implementation supplies both projections, including malformed input fallbacks.
+    for (const text of [groupedProfile, 'not-json']) {
+      assert.deepEqual(analyzeProfileGroups(text), analyzeSingBoxGroups(text));
+      assert.deepEqual(analyzeProfileRouting(text), analyzeSingBoxRouting(text));
+      const { config, ...summary } = deriveProfileCheck(text);
+      assert.deepEqual(checkProfile(text), summary);
+      assert.equal(config.length > 0, summary.ok);
+    }
     const offlineGroups = analyzeProfileGroups(groupedProfile);
     assert.equal(offlineGroups.length, 2);
     assert.equal(offlineGroups[0].selectable, true);

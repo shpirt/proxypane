@@ -3,12 +3,14 @@ import {
   tr, describeUserError, NodeGroup, ProfileRoutingCapabilities, SessionPolicy, SessionPreferencesStore, UiNodesController,
   UiSessionCoordinator, savedSharedMember
 } from '@proxypane/contract';
-import { analyzeProfileGroups, analyzeProfileRouting, checkProfile, CORE_ID } from '@proxypane/vpn';
+import { analyzeProfileGroups, analyzeProfileRouting, checkProfile, CORE_DIALECT, CORE_FAMILY, CORE_ID } from '@proxypane/vpn';
 import {
-  formatProfileRef, PickedJsonFile, ProfileMeta, ProfileStore, UiProfileController, UiProfileState
+  formatProfileRef, PickedJsonFile, ProfileFormat, ProfileMeta, ProfileStore, UiProfileController, UiProfileState
 } from '@proxypane/profile-store';
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { createProfileManager, pickProfile } from './HarmonyProfileAccess';
+
+const PROFILE_FORMAT: ProfileFormat = { family: CORE_FAMILY, dialect: CORE_DIALECT };
 
 interface ProfileBindingPorts {
   context: common.UIAbilityContext;
@@ -109,7 +111,7 @@ export class ProfileBinding {
   }
 
   async loadCapabilities(ref: string): Promise<ProfileRoutingCapabilities | undefined> {
-    const body = await this.store.readBody(ref);
+    const body = await this.store.readBody(ref, PROFILE_FORMAT);
     if (this.ports.disposed() || this.ports.session.getRunningProfileRef() !== ref) return undefined;
     const caps = analyzeProfileRouting(body);
     this.routing.set(ref, caps);
@@ -119,7 +121,7 @@ export class ProfileBinding {
   async validate(policy: SessionPolicy, ref: string): Promise<string> {
     if (!ref) return '';
     try {
-      const checked = checkProfile(await this.store.readBody(ref), policy);
+      const checked = checkProfile(await this.store.readBody(ref, PROFILE_FORMAT), policy);
       return checked.ok ? '' : checked.code;
     } catch (_error) {
       return 'store_error';
@@ -133,7 +135,7 @@ export class ProfileBinding {
       let caps: ProfileRoutingCapabilities;
       let groups: NodeGroup[];
       try {
-        const body = await this.store.readBody(ref);
+        const body = await this.store.readBody(ref, PROFILE_FORMAT);
         if (ports.disposed() || !current()) return;
         caps = analyzeProfileRouting(body);
         groups = analyzeProfileGroups(body);

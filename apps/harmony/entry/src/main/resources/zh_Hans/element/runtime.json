@@ -44,6 +44,7 @@
     {"name": "error_redirect", "value": "订阅重定向被拒绝（不支持降级或超出跳转限制）"},
     {"name": "error_too_large", "value": "配置或响应体超出大小限制"},
     {"name": "error_invalid_utf8", "value": "配置文件或订阅响应不是有效的 UTF-8 文本"},
+    {"name": "error_validation_unavailable", "value": "暂时无法校验配置，请稍后重试"},
     {"name": "error_core_validation", "value": "配置内核校验未通过，请检查节点与规则格式"},
     {"name": "error_invalid_json", "value": "配置内容不是有效的 JSON"},
     {"name": "error_missing_dns", "value": "配置缺少 DNS 服务器"},

@@ -75,6 +75,31 @@ export async function pickProfile(context: common.UIAbilityContext | undefined):
   }
 }
 
+// Only the native check receives the derived configuration. The store keeps the original body.
+async function validateForImport(body: string, filesDir: string): Promise<ProfileValidation> {
+  const checked = deriveProfileCheck(body);
+  if (!checked.ok) {
+    return { ok: false, code: checked.code, notes: checked.notes };
+  }
+  try {
+    const validation: Promise<void> = bridge.checkConfig(checked.config, filesDir);
+    await validation;
+  } catch (error) {
+    if ((error as NativeCheckError)?.code === 'invalid_config') {
+      return { ok: false, code: 'invalid_config', notes: [] };
+    }
+    throw new ProfileActionError('store_error', 'validation_unavailable');
+  }
+  return {
+    ok: true,
+    code: '',
+    notes: checked.notes,
+    nodeCount: checked.nodeCount,
+    appScope: checked.appScope,
+    appCount: checked.appCount
+  };
+}
+
 export function createProfileManager(
   store: ProfileStore,
   filesDir: string,
@@ -87,29 +112,7 @@ export function createProfileManager(
     family: CORE_FAMILY,
     dialect: CORE_DIALECT,
     maxConfigBytes: MAX_CONFIG_BYTES,
-    check: async (body: string): Promise<ProfileValidation> => {
-      const checked = deriveProfileCheck(body);
-      if (!checked.ok) {
-        return { ok: false, code: checked.code, notes: checked.notes };
-      }
-      try {
-        const validation: Promise<void> = bridge.checkConfig(checked.config, filesDir);
-        await validation;
-        return {
-          ok: true,
-          code: '',
-          notes: checked.notes,
-          nodeCount: checked.nodeCount,
-          appScope: checked.appScope,
-          appCount: checked.appCount
-        };
-      } catch (error) {
-        if ((error as NativeCheckError)?.code !== 'invalid_config') {
-          throw error as Error;
-        }
-        return { ok: false, code: 'invalid_config', notes: [] };
-      }
-    },
+    check: (body: string): Promise<ProfileValidation> => validateForImport(body, filesDir),
     downloader: new SubscriptionDownloader(new HarmonySubscriptionTransport()),
     isVpnActive: isVpnActive,
     getRunningProfileId: getRunningProfileId
