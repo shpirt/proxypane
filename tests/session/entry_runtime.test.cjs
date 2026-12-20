@@ -6,7 +6,8 @@ const path = require('node:path');
 const { fake, load, output } = require('./resolve.cjs');
 const control = path.join(output, 'apps/harmony/entry/src/main/ets/control');
 const { unavailableCoreDescriptor } = require('@proxypane/contract');
-fake('./CoreHandoff', { CoreHandoff: class { boot() { return true; } issueLaunch() { return 'ticket'; } cancel() {} } });
+let boot = () => 'ok';
+fake('./CoreHandoff', { CoreHandoff: class { boot() { return boot(); } issueLaunch() { return 'ticket'; } cancel() {} } });
 fake('./EntryLifecycle', require(path.join(control, 'EntryLifecycle.js')));
 fake('./LogSession', require(path.join(control, 'LogSession.js')));
 fake('@kit.ArkTS', { util: { generateRandomUUID: () => 'run' } });
@@ -124,5 +125,30 @@ test('a rejected core binding never opens a control connection', () => {
     assert.deepEqual(eventHub.eventNames(), []);
   } finally {
     revision = 'test';
+  }
+});
+
+test('only temporary journal contention retries, without leaking listeners or reviving disposal', () => {
+  const original = global.setTimeout;
+  const timers = [];
+  global.setTimeout = (cb, delay) => delay === 25 ? timers.push(cb) : original(cb, delay);
+  try {
+    for (const outcome of ['ok', 'invalid', 'busy', 'disposed']) {
+      let attempts = 0;
+      boot = () => ++attempts === 1 && outcome !== 'invalid' ? 'busy' : outcome;
+      const context = { eventHub: new EventEmitter(), refreshes: 0 };
+      const { runtime, client } = createEntry(context);
+      if (outcome === 'disposed') runtime.dispose();
+      for (let i = 0; i < 6 && timers.length; i++) timers.shift()();
+      assert.equal(attempts, { ok: 2, invalid: 1, busy: 5, disposed: 1 }[outcome]);
+      assert.equal(client.attaches, outcome === 'ok' ? 1 : 0);
+      assert.equal(runtime.lifecycle.disposed, outcome !== 'ok');
+      assert.equal(context.eventHub.listenerCount('pp:foreground'), outcome === 'ok' ? 1 : 0);
+      runtime.dispose();
+      context.finishRead?.();
+    }
+  } finally {
+    global.setTimeout = original;
+    boot = () => 'ok';
   }
 });

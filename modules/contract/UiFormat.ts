@@ -137,6 +137,9 @@ export function userErrorKey(code: string): string {
   if (trimmed.length === 0 || trimmed === 'none') {
     return '';
   }
+  if (trimmed === 'core_load_failed') {
+    return 'error_core_load';
+  }
   if (trimmed === 'start_failed' || trimmed === 'core_start_failed') {
     return 'error_core_start';
   }

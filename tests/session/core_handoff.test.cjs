@@ -90,11 +90,11 @@ async function main() {
   f = fixture();
   fail.boot = 'load';
   loadOK = false;
-  assert.equal(f.handoff.boot('/private'), false);
+  assert.equal(f.handoff.boot('/private'), 'core_load_failed');
   assert.deepEqual(events, ['boot', 'load']);
   loadOK = true;
   fail.commit = 'storage';
-  assert.equal(f.handoff.boot('/private'), false);
+  assert.equal(f.handoff.boot('/private'), 'commit_failed');
   assert.deepEqual(events.slice(-3), ['boot', 'load', 'commit']);
   console.log('PASS: restart cancellation, refusal, duplicate, timeout and commit faults');
 }

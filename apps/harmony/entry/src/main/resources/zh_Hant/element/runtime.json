@@ -29,6 +29,7 @@
     {"name": "starting_vpn", "value": "正在啟動 VPN"},
     {"name": "connected", "value": "已連線"},
     {"name": "disconnecting", "value": "正在斷開"},
+    {"name": "error_core_load", "value": "核心載入失敗，請退出應用程式後重新開啟"},
     {"name": "error_core_start", "value": "核心啟動失敗，請檢查設定檔相容性和網路權限"},
     {"name": "error_tunnel_open", "value": "VPN 隧道建立失敗，請確認系統 VPN 授權後重試"},
     {"name": "error_vpn_conflict", "value": "已有其他應用的 VPN 正在運行，請先斷開後再試"},

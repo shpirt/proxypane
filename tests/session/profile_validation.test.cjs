@@ -51,10 +51,12 @@ async function main() {
       code: 'store_error', detailCode: 'validation_unavailable', message: 'store_error: validation_unavailable'
     });
   }
+  failure = Object.assign(new Error('private'), { code: 'core_load_failed' });
+  await assert.rejects(importFile(), { code: 'store_error', detailCode: 'core_load_failed' });
   failure = undefined;
   const accepted = await importFile();
   assert.deepEqual(accepted.meta, { nodeCount: 0, appScope: 'all', appCount: 0 });
-  assert.deepEqual(calls, [expected, expected, expected, expected]);
+  assert.deepEqual(calls, Array(5).fill(expected));
 
   const refs = [];
   store.readBody = async (ref, format) => {
@@ -71,7 +73,7 @@ async function main() {
   const error = await binding.validate(policy, 'a:r1');
   assert.deepEqual(refs, ['missing:r1', 'a:r1']); // rejects: preflight uses selection
   assert.equal(error, '');
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 5);
   console.log('PASS: native import outcomes and revision-specific offline preflight');
 }
 

@@ -239,14 +239,32 @@ export class EntryRuntime {
     });
   }
 
+  private bootTimer: number | undefined = undefined;
+
   start(context: common.UIAbilityContext): void {
     if (this.context || this.lifecycle.disposed) return;
+    this.context = context;
+    this.finishStart(0);
+  }
+
+  private finishStart(retry: number): void {
+    if (!this.context || this.lifecycle.disposed) return;
     try {
-      this.context = context;
-      this.context.eventHub.on('pp:foreground', this.lifecycle.onAbilityForeground);
-      this.context.eventHub.on('pp:background', this.lifecycle.hide);
-      this.self = selfInfo(this.coreDescriptor);
-      if (!this.self.revision || !this.handoff.boot(context.filesDir)) throw new Error('core_binding_unavailable');
+      if (retry === 0) {
+        this.context.eventHub.on('pp:foreground', this.lifecycle.onAbilityForeground);
+        this.context.eventHub.on('pp:background', this.lifecycle.hide);
+        this.self = selfInfo(this.coreDescriptor);
+      }
+      if (!this.self?.revision) throw new Error('core_binding_unavailable');
+      const result = this.handoff.boot(this.context.filesDir);
+      if (result === 'busy' && retry < 4) {
+        this.bootTimer = setTimeout((): void => {
+          this.bootTimer = undefined;
+          this.finishStart(retry + 1);
+        }, 25);
+        return;
+      }
+      if (result !== 'ok') throw new Error(result);
       this.prefs = new SessionPreferencesStore(new HarmonyPreferencesStorage(this.context), (): void => {
         if (this.lifecycle.foreground) this.ports.notify(tr('settings_save_failed'));
       }, (): void => {
@@ -264,7 +282,8 @@ export class EntryRuntime {
       this.initControllers();
     } catch (_error) {
       hilog.error(0x0000, STATUS_TAG, 'Entry setup failed');
-      this.ports.notify(tr('initialization_failed'));
+      const loadFailed = _error instanceof Error && _error.message === 'core_load_failed';
+      this.ports.notify(tr(loadFailed ? 'error_core_load' : 'initialization_failed'));
       this.dispose();
       return;
     }
@@ -276,6 +295,10 @@ export class EntryRuntime {
 
   dispose(): void {
     if (this.lifecycle.disposed) return;
+    if (this.bootTimer !== undefined) {
+      clearTimeout(this.bootTimer);
+      this.bootTimer = undefined;
+    }
     this.handoff.cancel();
     this.lifecycle.dispose();
     this.connectionsCtrl.dispose();
