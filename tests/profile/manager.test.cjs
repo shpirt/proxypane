@@ -81,7 +81,7 @@ function makeCheck() {
   };
 }
 
-function setup(handler, vpnActiveFn) {
+function setup(handler, vpnActiveFn, check = makeCheck()) {
   const files = new MemoryFiles();
   const keys = new Keystore();
   const box = new SecretBox(keys, aead, textCodec);
@@ -103,7 +103,7 @@ function setup(handler, vpnActiveFn) {
     family: 'sing-box',
     dialect: 'sing-box-json',
     maxConfigBytes: 1024 * 1024,
-    check: makeCheck(),
+    check,
     downloader,
     isVpnActive: vpnActiveFn || (() => active),
     getRunningProfileId: () => runningId
@@ -648,6 +648,42 @@ async function main() {
 
     await expectActionError(dl.downloadWithMeta('https://hop1.example.com/sub', { maxBytes: 1024 * 1024 }), 'vpn_active_disconnect_required'); // rejects: downloader skips beforeHop guard on redirect
     assert.equal(hopCount, 1);
+  }
+
+  // A validator exception is neither a negative verdict nor safe diagnostic text.
+  for (const subscription of [true, false]) {
+    for (const changed of [true, false]) {
+      let input = 'original';
+      let unavailable = false;
+      let checks = 0;
+      const ctx = setup(async () => ({ statusCode: 200, location: '', body: textCodec.encode(input) }),
+        undefined, async () => {
+          checks++;
+          if (unavailable) throw Object.assign(new Error('private-marker'), { code: 'work_unavailable' });
+          return { ok: true, code: '', notes: [], nodeCount: checks };
+        });
+      const { manager, reader } = ctx;
+      const { meta } = subscription ? await manager.addSubscription('sub', 'https://example.test/feed', true)
+        : await manager.importFile('local', input, true);
+      if (changed) input = 'updated';
+      const update = () => subscription ? manager.refreshSubscription(meta.id) : manager.replaceLocalProfile(meta.id, input);
+      unavailable = true;
+      const error = await expectActionError(update(), 'store_error', 'private-marker');
+      assert.equal(error.detailCode, 'store_error');
+      const [after] = await manager.list();
+      assert.equal(after.lastRefreshErrorCode, subscription ? 'store_error' : '');
+      assert.equal(after.nodeCount, 1);
+      assert.equal(after.current.rev, 1);
+      assert.equal(await manager.selectedId(), meta.id);
+      assert.equal(await reader.readBody(meta.id + ':r1'), 'original');
+      assert.ok(!ctx.files.everything().includes('private-marker'));
+      unavailable = false;
+      const retry = await update();
+      assert.equal(retry.changed, changed);
+      assert.equal(retry.meta.current.rev, changed ? 2 : 1);
+      assert.equal(retry.meta.nodeCount, 3);
+      assert.equal(retry.meta.lastRefreshErrorCode, '');
+    }
   }
 
   console.log('PASS: profile manager, subscription downloader and revision fault tests');

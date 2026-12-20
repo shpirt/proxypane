@@ -620,6 +620,28 @@ export class ProfileManager {
     }
   }
 
+  // Unchanged bodies skip store.update, but still cross the native validation boundary.
+  private async checkUnchanged(body: string, existing: ProfileMeta): Promise<ProfileValidation> {
+    let checked: ProfileValidation;
+    try {
+      checked = await this.check(body);
+    } catch (error) {
+      const failure = mapStoreError(error as Object);
+      if (existing.source === 'subscription') {
+        await this.store.recordRefreshFailure(existing.id, failure.code, existing).catch(throwIfStaleRefresh);
+      }
+      throw failure;
+    }
+    if (!checked.ok) {
+      const code = sanitizeDiagnosticCode(checked.code);
+      if (existing.source === 'subscription') {
+        await this.store.recordRefreshFailure(existing.id, code, existing).catch(throwIfStaleRefresh);
+      }
+      throw new ProfileActionError('invalid_profile', code);
+    }
+    return checked;
+  }
+
   async refreshSubscription(id: string, target?: ProfileMeta): Promise<ProfileOperationResult> {
     const existing = target ?? (await this.store.list()).find((item: ProfileMeta) => item.id === id);
     if (existing === undefined) {
@@ -652,12 +674,7 @@ export class ProfileManager {
     }
     const previousBody = await this.readExistingBody(existing);
     if (previousBody !== undefined && previousBody === downloaded.body) {
-      const checked = await this.check(downloaded.body);
-      if (!checked.ok) {
-        const checkCode = sanitizeDiagnosticCode(checked.code);
-        await this.store.recordRefreshFailure(id, checkCode, existing).catch(throwIfStaleRefresh);
-        throw new ProfileActionError('invalid_profile', checkCode);
-      }
+      const checked = await this.checkUnchanged(downloaded.body, existing);
       const summary: ProfileSummaryPatch = {
         quota: downloaded.quota,
         nodeCount: checked.nodeCount,
@@ -729,10 +746,7 @@ export class ProfileManager {
     }
     const previousBody = await this.readExistingBody(existing);
     if (previousBody !== undefined && previousBody === body) {
-      const checked = await this.check(body);
-      if (!checked.ok) {
-        throw new ProfileActionError('invalid_profile', sanitizeDiagnosticCode(checked.code));
-      }
+      const checked = await this.checkUnchanged(body, existing);
       const summary: ProfileSummaryPatch = {
         nodeCount: checked.nodeCount,
         appScope: checked.appScope,
