@@ -14,9 +14,10 @@
 - `PP_CI_STRICT=1 python3 scripts/ci.py`：
 - `git diff --check`：
 - HarmonyOS 构建 / 真机验证（注明设备类型、场景或 `NOT RUN`）：
+- 本次风险、必需验证及范围理由（含剩余阻塞，如有）：
 
 ## 合规与隐私自查
 
 - [ ] 未包含订阅链接、节点凭据、真实服务器地址、签名证书、私钥或个人绝对路径
 - [ ] 如变更了 Go 依赖，已同步更新 `config/license-review.json` 并通过许可证检查
-- [ ] 相关文档（如架构、状态或 README）已同步更新（如适用）
+- [ ] 已按 docs/workflow.md 的「验收与收尾」核对任务、证据、状态页与相关文档（如适用）

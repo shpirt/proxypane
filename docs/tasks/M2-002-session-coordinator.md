@@ -2,7 +2,7 @@
 
 > 本任务中的日志脱敏与诊断复制记录对应当时版本。当前内核日志与导出行为见 [M3-008](M3-008-log-improvements.md)。
 
-- 状态：in_progress（会话协调、资源驱动、HarmonyOS 平台封装、Native 会话所有者、配置派生与 Extension 组装、控制协议 v2 订阅/流量/日志/恢复、平板 Wi-Fi/IPv4 回归及手机蜂窝 IPv6/真实代理/IPv6 保护失败注入/Wi-Fi↔蜂窝 20 轮切网回归均已完成；剩余阻塞保护重叠断开、首次拒权弹窗等 `NOT RUN` 项待补）
+- 状态：in_progress（平板拒权后再次允许仍有建连失败）
 - 负责人：会话与平台集成负责人
 - 依赖：M1-001/002/004 的技术结论；M2-001 正式工程基线与签名装机证据
 - 关联：[架构](../architecture.md#会话与事件)、[控制通道 v2](../decisions/0007-control-channel-v2.md)、[M1 Go 条件](../reviews/2026-10-11-m1-go-review.md#进入-m2-的条件)、[路线图完整范围](../roadmap.md#首批任务)
@@ -26,7 +26,7 @@
 - [x] Native 会话所有者：每进程一次会话、保护派发与回调排空、环境退出不关闭已交出副本、终态后结束 Extension；主机与隔离 ArkTS 构建验证（独立复核与真机见下方切片）。
 - [x] sing-box 配置派生、真实 TUN 启停与资源释放的真机验证（[首次端到端运行](../evidence/2026-10-12-extension-e2e.md)；故障路径见下方切片的 NOT RUN 项）。
 - [x] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁（已完成：hello 修订号、epoch、幂等 start/stop、拉取快照、订阅/退订、合并 `state` 事件、1 Hz `traffic` 采样、Native 脱敏日志环形缓冲与游标拉取、`ControlSessionClient` 传输丢弃/退避重连/自动重订阅/`attach`/停止优先，独立复核 `PASS`（`dbe7cda`）；平板真机回归 `PASS` 见[设备回归证据](../evidence/2026-11-26-m2-device-regression.md)；限：瞬断自动重连到存活会话与自动重订阅仅主机测试、后台/熄屏空闲存活、`POLLHUP` 移除、分帧收发顺序设备复核、不同 uid 拒绝、手机与 100 次重连长稳未测）。
-- [ ] C1–C4、C10 的设备与故障回归，逐项记录实际范围（已完成平板 Wi-Fi/IPv4 范围：C1 `fe80::` 路由无误、C2 `:vpn` SIGKILL 恢复与状态推送、C3 其它应用默认路由与 VPN DNS、C4 UDP/UDP DNS 平台保护失败不外发、C6 35 秒后台与故障构建约 20 小时跨夜存活、正式空闲 10 秒自停与 `core_start_failed` 清理，见[设备回归证据](../evidence/2026-11-26-m2-device-regression.md)；另已完成手机蜂窝 IPv6 下 `vpn-tun` + `fe80::` 默认路由与端到端 IPv6 HTTPS 200 实测，见[手机端证据](../evidence/2026-11-30-phone-m3-ipv6.md)，以及手机端经真实代理节点 IPv6 转发、IPv6 UDP DNS + IPv6 TCP `protect` 失败注入无回环、Wi-Fi↔蜂窝 20 轮连续切网 20/20 存活恢复，见[手机端深度验证证据](../evidence/2026-12-01-phone-ipv6-deep-verify.md)；未完成：[M1 Go 条件](../reviews/2026-10-11-m1-go-review.md#进入-m2-的条件) 中故障注入外部观察端抓包对照、飞行模式/无网恢复、阻塞保护重叠断开与 C4 停止后会话门禁、`cache.db` 沙箱落盘核查、Go runtime 长期 RSS 基线与首次拒权弹窗）。
+- [ ] C1–C4、C10 的设备与故障回归，逐项记录实际范围（已完成平板 Wi-Fi/IPv4 范围：C1 `fe80::` 路由无误、C2 `:vpn` SIGKILL 恢复与状态推送、C3 其它应用默认路由与 VPN DNS、C4 UDP/UDP DNS 平台保护失败不外发、C6 35 秒后台与故障构建约 20 小时跨夜存活、正式空闲 10 秒自停与 `core_start_failed` 清理，见[设备回归证据](../evidence/2026-11-26-m2-device-regression.md)；另已完成手机蜂窝 IPv6 下 `vpn-tun` + `fe80::` 默认路由与端到端 IPv6 HTTPS 200 实测，见[手机端证据](../evidence/2026-11-30-phone-m3-ipv6.md)，以及手机端经真实代理节点 IPv6 转发、IPv6 UDP DNS + IPv6 TCP `protect` 失败注入无回环、Wi-Fi↔蜂窝 20 轮连续切网 20/20 存活恢复，见[手机端深度验证证据](../evidence/2026-12-01-phone-ipv6-deep-verify.md)；该轮未完成：[M1 Go 条件](../reviews/2026-10-11-m1-go-review.md#进入-m2-的条件) 中故障注入外部观察端抓包对照、飞行模式/无网恢复、阻塞保护重叠断开与 C4 停止后会话门禁、`cache.db` 沙箱落盘核查、Go runtime 长期 RSS 基线与首次拒权弹窗）。首次拒权已补测，重新授权后的失败见[限制与下一步](#限制与下一步)。
 
 ## 证据
 
@@ -356,5 +356,6 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
-- 下一步：具备蜂窝与 IPv6 网络及手机设备时补测 C1/C10 剩余 `NOT RUN` 项（IPv6 流量、蜂窝切网、飞行模式恢复、阻塞保护重叠断开、手机与首次拒权弹窗）；主线进入 M3 配置与订阅管理。
-- 记入 M3（不在本任务）：导入时对不支持字段提供“移除并继续”的确认（含 `clash_api` 与绑定选项）、复核 N2（诊断码含配置键名）、应用名称仍为模板 `label`。
+- [sing-box 1.14.7 升级](../evidence/2026-12-01-sing-box-1147-pp-box-3.md)和[热切换与网络重置](../evidence/2026-12-01-phone-hot-mode-reset-network.md)是历史对照，当前 ABI 见[内核清单](../../config/cores.json)。
+- [手机 IPv6 与切网](../evidence/2026-12-01-phone-ipv6-deep-verify.md)已补测。[平板首次拒权](../evidence/2026-12-20-q1-close.md#平板首次授权)提示与重试入口 PASS，但重新授权后两轮建连均 FAIL，手动再连恢复。会话维护者下一步在同版隔离包对照首次直接允许与拒权后不同间隔再允许，核对扩展销毁和启动请求时序。另需按[故障夹具](../../tests/device-fixtures/fault-protect.md)验证保护调用阻塞时断开，缺少按会话和请求定向挂起的构建。飞行模式与无网恢复、100 次启停和长期 RSS 观察暂缓，不能用[平板快速停启](../evidence/2026-12-20-sing-box-baseline.md)代替。
+- 原切片移交的配置导入、兼容性和未知键诊断见 [M3-001](M3-001-profile-subscription.md)。

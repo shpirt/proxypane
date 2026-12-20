@@ -1,6 +1,6 @@
 # M3-011：手机与平板 UI 自动化回归
 
-- 状态：in_progress（T0–T5 已实施，待整体复核）
+- 状态：done
 - 负责人：HarmonyOS 客户端开发
 - 起点：本地分支 `m3-011-ui-automation`，从 `fix/ui-review-polish` 的 `e5c660e` 切出。基线已含平板适配与交互修复，合入时单独审查本任务增量。
 - 依赖：[M3-005 自适应界面](M3-005-adaptive-ui.md)、[M3-002 手机界面](M3-002-mobile-ui.md)、[M2-002 会话协调](M2-002-session-coordinator.md) 已落地的能力。离线回归不依赖 VPN。
@@ -320,3 +320,5 @@ python3 tests/ui/run.py <隔离包目录> --target <本地模拟器地址> --cas
 
 - API 26 专用手机模拟器，旧业务 `5578ff7` 叠加本轮测试源，包摘要 `22243eda73ef / 80dab714ea55`。对 pages 包运行 `--width sm --case N04 --probe-cleanup`，仅在真实恢复结束后模拟读回失败。预期 FAIL，实际 FAIL，返回码 1。报告保留 N04_EXPAND_MISSING_BERYL、独立截图、deviceCleanup FAIL、hostRelease PASS、cleanup FAIL，未继续运行后续用例。
 - 业务基线 `33dcd30` 叠加同一套测试源，包摘要 `08de9feb7d79 / 5b7177a15dc8`。手机模拟器 Home、N04、A02、Home PASS。UI 主机测试 38 项 PASS。此次仅复验清理相关路径，平板、真机和完整主机 CI 没有重复执行。
+
+清理修正已随 `4a5700c` 合入。上述反例验证了执行器保留首个断言的行为。[清理修正独立复核](../evidence/2026-12-20-q1-close.md#独立复核) PASS。

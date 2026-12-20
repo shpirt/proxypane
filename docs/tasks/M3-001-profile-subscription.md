@@ -1,11 +1,13 @@
 # M3-001：配置与订阅管理
 
-- 状态：in_progress（实现配置与订阅管理领域层、HarmonyOS HTTPS 下载适配、回滚/删除/VPN 活动期间拦截守卫、未知键诊断脱敏（M2-002 N2）及基础管理界面）
+- 状态：blocked（代码已合并并复核，剩余真机验证需要可控 HTTPS 端点和隔离故障构建）
 - 负责人：应用与配置仓库负责人
 - 依赖：M2-001、M2-002、M2-003
 - 关联：[项目章程 P01](../project-charter.md#首版范围)、[架构订阅与配置边界](../architecture.md#平台回调与资源所有权)、[ADR 0009](../decisions/0009-profile-storage-and-secrets.md)、[路线图](../roadmap.md#首批任务)
 
 ## 目标与范围
+
+> 下文保留首版设计和测试条件。手动回滚入口与新写入加密已由 [M3-007](M3-007-profile-storage.md) 调整。在线更新、校验失败和修订保留见 [M4-006](M4-006-profile-validation.md)。
 
 在已有的加密配置仓库（`modules/profile-store`）与 sing-box 配置派生（`apps/harmony/vpn/SingBoxProfile.ts`）之上，交付首版配置与订阅管理能力（P01）：
 
@@ -39,6 +41,6 @@
 
 ## 阻塞与下一步
 
-- 阻塞：无（B1 `:vpn` `SIGKILL` 真机补测需隔离故障注入构建，可控 HTTPS JSON 闭环需外部测试端点，不影响代码合并）。
-- 后续兼容增强：`dns.servers[].type = "local"` 已在 `pp-box-4` 中通过 `harmonyLocalTransport` + `HarmonyNetworkMonitor` 物理网络 DNS 采集接入并放开（`dhcp`/`mdns` 仍拒绝）。
-- 下一步第一项动作：合并 PR 后推进后续 M3 工作（连接与节点界面、路由模式与 DNS 策略），并在具备可控 HTTPS JSON 测试端点或故障注入复测时补测 B1/可控 HTTPS JSON 闭环。
+- 配置维护者在隔离故障构建可用时复测 B1。只终止扩展、保持 UI 存活，检查配置操作不会被旧快照锁住。普通断开重连不能代替此场景。
+- 早期真机对照见[导入白名单与内核校验](../evidence/2026-12-01-phone-allowlist-checkconfig.md)和[本地 DNS](../evidence/2026-12-01-phone-local-dns-pp-box-4.md)。`dns.servers[].type = "local"` 已在 `pp-box-4` 中通过 `harmonyLocalTransport` + `HarmonyNetworkMonitor` 物理网络 DNS 采集接入并放开（`dhcp`/`mdns` 仍拒绝）。
+- [M4-006 平板验证](../evidence/2026-12-20-profile-validation.md#平板真机)覆盖真实下载与响应边界注入，[M4-007 普通包](../evidence/2026-12-20-core-runtime.md#普通包与清理)覆盖已有订阅刷新。待 [M3-006 测试端点](M3-006-quality-audit.md#阻塞与下一步)就绪，从已保存的合成订阅链接分别返回相同、无效和有效新正文，核对修订保留与替换。

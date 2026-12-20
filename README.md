@@ -116,7 +116,7 @@ PP_CI_STRICT=1 python3 scripts/ci.py
 - [贡献指南](CONTRIBUTING.md) · [开发流程](docs/workflow.md) · [安全策略](SECURITY.md)
 - [系统架构](docs/architecture.md) · [决策记录](docs/decisions/) · [项目章程](docs/project-charter.md)
 - [路线图](docs/roadmap.md) · [项目状态](docs/status.md)
-- [单应用双内核调研](docs/decisions/0015-dual-core-process-isolation.md) · 当前发布版仅内置 sing-box，Clash 支持仍在验证中。
+- [单应用双内核设计](docs/decisions/0015-dual-core-process-isolation.md) · 当前版本仅内置 sing-box，暂不支持导入 Clash YAML。
 
 ## 许可证与致谢
 
