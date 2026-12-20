@@ -193,7 +193,12 @@ def workflow_errors(root, name, document):
         listed = set()
         for number, line in prose_lines(document):
             if row := re.match(r"\s*\|\s*\[(M\d+-\d+)\b", line):
-                listed.add(row[1])
+                link = re.match(r"[^\]|]*\]\(([^|]*)\)\s*\|", line[row.end():])
+                target = local_path(destination(link[1])) if link else None
+                if target and root / "docs" / target == known.get(row[1]):
+                    listed.add(row[1])
+                else:
+                    errors.append(f"{name}:{number}: expected link to task {row[1]}")
             for task_id in re.findall(r"\bM\d+-\d+\b", line):
                 if task_id not in known:
                     errors.append(f"{name}:{number}: {task_id} has no file in docs/tasks/")

@@ -113,6 +113,13 @@ class WorkflowRules(unittest.TestCase):
         self.assertRejected({**files, "docs/status.md": row}, "done but still listed")
         self.assertAccepted({**files, "docs/status.md": "- [M1-001](tasks/M1-001-x.md)\n"})
 
+    def test_open_task_link_must_match_id(self):
+        files = {"docs/tasks/M1-001-x.md": "- 状态：in_progress\n",
+                 "docs/tasks/M1-002-y.md": "- 状态：ready\n"}
+        for suffix in ("", "(tasks/M1-001-x.md", "(tasks/M1-002-y.md)"):
+            row = f"| [M1-001 X]{suffix} | [related](tasks/M1-001-x.md) |\n"
+            self.assertRejected({**files, "docs/status.md": row}, "expected link to task M1-001")
+
     def test_status_task_ids_must_exist(self):
         self.assertRejected({"docs/status.md": "下一步 M1-009\n"}, "M1-009 has no file")
         self.assertAccepted({"docs/status.md": "下一步 M1-001\n",
