@@ -128,7 +128,7 @@ def cases_for(fixture):
     if fixture == 'medium':
         return ('C01', 'L02')
     if fixture == 'pages':
-        return ('N04', 'S01', 'A01', 'A01Capacity', 'A02', 'C01', 'C02', 'L01Empty', 'L01Long', 'L02', 'L03')
+        return ('N04', 'H03', 'S01', 'A01', 'A01Capacity', 'A02', 'C01', 'C02', 'L01Empty', 'L01Long', 'L02', 'L03')
     if fixture == 'none':
         return ('N01',)
     if fixture == 'latency':

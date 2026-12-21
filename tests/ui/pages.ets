@@ -1,5 +1,5 @@
 import { monitoringSignals } from './MonitoringSignals';
-import { ConnectionArgs, ConnectionRecord, ProcessGroup, UiLogState } from '@proxypane/contract';
+import { ConnectionArgs, ConnectionRecord, ProcessGroup, UiLogState, UiSessionState } from '@proxypane/contract';
 
 export function historySample(): ProcessGroup[] {
   const groups: ProcessGroup[] = [];
@@ -44,4 +44,21 @@ export async function connectionsSample(): Promise<ConnectionRecord[]> {
 export async function rejectClose(args: ConnectionArgs): Promise<void> {
   monitoringSignals().closeId = args.id ?? '';
   throw new Error('test close failed');
+}
+
+// Only mutate the coordinator's detached snapshot. No VPN command is sent.
+export function homeSample(state: UiSessionState, phase: string, profileId: string): void {
+  if (phase === 'offline') return;
+  if (!['first', 'tick', 'mismatch', 'unavailable'].includes(phase)) throw new Error('Unknown home sample');
+  state.connectionStatus = 'connected';
+  state.snapshotView = { phase: 'session', reason: '',
+    session: { operationId: 'sample', state: 'Connected', error: 'none' } };
+  state.runningProfileId = profileId;
+  const first = phase === 'first';
+  state.trafficAvailable = phase !== 'unavailable';
+  state.uptimeText = first ? '00:00:03' : (phase === 'unavailable' ? '00:00:05' : '00:00:04');
+  state.rxRateText = first ? '12 KB/s' : '19 KB/s';
+  state.txRateText = first ? '4 KB/s' : '7 KB/s';
+  state.rxTotalText = first ? '36 KB' : '55 KB';
+  state.txTotalText = first ? '12 KB' : '19 KB';
 }
