@@ -22,7 +22,7 @@
 
 Index 持有七个共享模型。SessionPresentation 由首页和设置共同读取，HomeTraffic 只驱动首页流量。ProfileCatalog 跨首页、配置列表和表单，ProfileForms 跨列表和表单。NodesPresentation、SettingsPresentation、ConnectionsPresentation 分别由对应页面读取。根页的持有字段、控制器发布位置和子组件输入一起审查，避免只迁移装饰器导致子组件看不到快照替换。
 
-旧版持久化 appLanguage、connectionStateFilter。覆盖安装前选非默认值，升级后验证首次读取、修改、冷启动。普通包与隔离测试包分别取证。测试脚本依赖源码锚点并通过进程内存传信，须同步改动。
+迁移时核对[组件内迁移](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-migration-inner-component/)、[混用边界](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-mixusage/)及[存储迁移](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/arkts-v1-v2-migration-application/)。旧版持久化 appLanguage、connectionStateFilter。覆盖安装前选非默认值，升级后验证首次读取、修改、冷启动。普通包与隔离测试包分别取证。测试脚本依赖源码锚点并通过进程内存传信，须同步改动。
 
 ## 循环渲染审查
 

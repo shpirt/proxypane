@@ -1,6 +1,45 @@
-# ArkUI 状态与列表刷新
+# ArkUI V2 状态与列表刷新
 
 面向 HarmonyOS API 26。改动前先写清谁持有状态、谁替换快照、界面读取哪个字段、事件最终操作哪个业务 ID。连接页的[真机对照](evidence/2026-12-21-connection-refresh.md)说明，计时、排序和行内容可以各自更新，看到其中一个变化不能证明另外两个正确。
+
+## V2 选型与易错点
+
+新增组件使用 `@ComponentV2`。按数据的生命周期和写入者选择状态。先看[官方装饰器总览](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/arkts-decorator-overview/)，以下为本项目使用约定。
+
+| 场景 | 选择 | 常见错误与检查方法 |
+| --- | --- | --- |
+| 页面或行自己拥有的交互状态 | `@Local` | 只初始化一次的展开状态不会自动随业务 ID 重置。切换目标后检查上个目标的草稿是否泄漏 |
+| 父级持续传入快照或选中值 | `@Param`，无合理默认值时配合 `@Require` | 默认空对象可能掩盖漏传。测试同 ID 新对象以及可选值从有到无 |
+| 子组件请求父级修改状态 | `@Event` | 只传当前操作所需的 ID 或值。父级可能拒绝，失败后必须按确认状态恢复 |
+| 只在创建时使用的输入 | `@Param @Once` | 禁止用在持续变化的连接、延迟、忙态或语言。编辑弹窗复用时需明确换目标的重置时机 |
+| 多处读取同一个可变模型 | `@ObservedV2` 类与 `@Trace` 字段 | 类装饰器不自动覆盖所有属性。明确哪一层替换、哪一层原地修改，逐字段验证依赖 |
+| 过滤、排序、计数、ID 索引 | `@Computed` 或直接读取 | 计算必须纯净。排序前复制输入，避免改动共享数组。普通时钟不会自己触发重算，显式传入采样时间 |
+| 需要副作用的变化 | `@Monitor` | 指向确实变化的可观测属性。不能假定每次赋值都收到独立事件，也不能用它替代初始化或保证请求次序 |
+| 跨多层的子树共享数据 | `@Provider` / `@Consumer` | 确认最近的同名提供者和缺失时行为。避免多个后代同时写同一会话状态，局部父子通信优先显式传参 |
+| 进程内共享状态 | `AppStorageV2` | 约定唯一键、类型和创建者。不能据此推断 VPN 扩展已同步或冷启动后仍有数据。测试结束恢复初值 |
+| 必须跨启动保留的展示偏好 | `PersistenceV2` 或项目已有的持久化服务 | 处理读写失败及非法枚举，验证非默认值重启后仍有效。不要持久化每轮连接快照或测试开关 |
+
+### 例子 · 连接快照如何刷新
+
+```ts
+@ObservedV2
+class ConnectionRows {
+  @Trace records: ConnectionRecord[] = [];
+
+  @Computed
+  get byId(): Map<string, ConnectionRecord> {
+    const rows = new Map<string, ConnectionRecord>();
+    this.records.forEach((record: ConnectionRecord) => {
+      rows.set(record.id, record);
+    });
+    return rows;
+  }
+}
+```
+
+这个示例采用整批替换。控制器发布新数组，页面按 ID 读取 `byId`，行通过 `@Param` 接收记录，通过 `@Event` 发出断开请求。不要把 `byId` 再复制到第二份可写状态，或在普通记录对象上只修改 `downloadRate`。如果目标已不存在，撤销操作；如果目标仍活跃，普通上传和下载不影响断开资格。
+
+**V2 仍需单独验证列表复用。** 状态依赖决定哪些表达式会更新，循环键决定哪些节点保留。迁移装饰器之后仍要复跑同键替换、重排和左滑用例。
 
 ## 从 React 经验迁移时容易遗漏的差异
 
@@ -15,7 +54,7 @@
 | @ObservedV2 能自动观测任意深度 | 可变模型按字段使用 @Trace，普通 DTO 按整体替换。引用与内部字段是不同依赖 | 分别测对象替换、集合增删和元素属性变化 |
 | @Monitor 相当于组件挂载和每轮 render 后的 effect | 初始加载显式初始化。派生值优先读取原状态或用 @Computed。监听只做需要副作用的同步，明确取消者 | 首次入页、快速切换、返回、迟到结果、循环写入 |
 | 异步回调仍对应点击时的列表 | 执行前核对当前会话、ID 和可用态。用业务 ID 绑定目标，区分流量活动与管理操作互斥 | 连接自然关闭、移出快照、断开失败重试 |
-| LazyForEach 会自动发现源数组变化 | 数据源维护监听注册和解除，区分追加、裁剪、重载，按原索引通知 | 同序号替换内容，裁剪前缀，追加时保持阅读位置 |
+| LazyForEach 会自动发现源数组变化 | 数据源维护监听注册和解除，区分追加、裁剪、重载，同一次 onDatasetChange 批量通知按变更前索引描述 | 同序号替换内容，裁剪前缀，追加时保持阅读位置 |
 
 ## 连接页示例
 
@@ -23,9 +62,9 @@
 
 检查列表时同时覆盖同位置更新、换位、状态切换和删除。测试按目标可见状态推进，保留旧实现能触发的失败断言。不要用滚动离屏、切换页面或重新创建列表掩盖同一行的刷新问题。
 
-## 迁移检查
+## 提交前检查
 
-- 列清输入、事件、可变对象、派生值、存储键和监听副作用。父子组件共享对象时，同批检查根页持有字段和所有消费者。临时混用应遵循目标 SDK 的类型约束。
+- 列清输入、事件、可变对象、派生值、存储键和监听副作用。父子组件共享对象时，同批检查根页持有字段和所有消费者。正式应用、UI 测试和注入代码统一使用 V2。
 - 检查普通包升级、首次读取和重启。测试注入可能绕过持久化，模拟器测试包无法单独证明旧数据可读。
 - 保持领域控制器和 UI 的职责边界。测试替身只替换外部端口，检查注入锚点与正式包隔离。
-- 对照 [Repeat 全量加载](https://github.com/openharmony/docs/blob/master/zh-cn/application-dev/ui/rendering-control/arkts-new-rendering-control-repeat.md)、[组件内迁移](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-migration-inner-component/)、[混用约束](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-mixusage/)和[应用级存储](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/arkts-v1-v2-migration-application/)，用本地 API 26 声明及运行证据确认具体行为。
+- 对照 [Repeat 全量加载](https://github.com/openharmony/docs/blob/master/zh-cn/application-dev/ui/rendering-control/arkts-new-rendering-control-repeat.md)和本地 SDK 的应用级存储声明，用本地 API 26 声明及运行证据确认具体行为。
