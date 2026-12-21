@@ -94,6 +94,7 @@ def select(paths):
                 checks.add(PROFILE)
                 jobs.update(('latency', case) for case in ('P01', 'P02'))
             elif name.startswith('HomeTab'):
+                jobs.add(('pages', 'H03'))
                 jobs.update(('latency', case) for case in ('H01', 'H02', 'P01', 'P02'))
                 manual.add('run V01 (latency) and V02 (pages) and review home visuals')
             elif name in ('PolicyExecution.ts', 'PolicyDecision.ts'):

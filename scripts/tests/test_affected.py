@@ -61,6 +61,7 @@ class AffectedTests(unittest.TestCase):
 
     def test_release_audit_coverage(self):
         home = a.select(['apps/harmony/entry/src/main/ets/components/HomeTab.ets'])
+        self.assertEqual(home['ui']['pages'], ['H03'])
         self.assertEqual(home['ui']['latency'], ['H01', 'H02', 'P01', 'P02'])
         for case in ['V01', 'V02']:
             self.assertIn(case, ' '.join(home['manual']))

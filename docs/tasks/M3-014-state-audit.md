@@ -15,7 +15,7 @@
 - [x] [配置、订阅和编辑草稿](../evidence/2026-12-21-v2-profiles.md)，核对复用行更新、取消后切换目标和首页选择。
 - [x] [节点、分组和测速](../evidence/2026-12-21-v2-nodes.md)，核对换位后的选择及原行更新时的键盘焦点。
 - [x] [设置与应用分流](../evidence/2026-12-21-v2-settings.md)，核对筛选换位、名单编辑、弹窗重开和偏好恢复。
-- [ ] 首页、会话与根页，核对流量、重连、冷启动和语言。
+- [x] [首页、会话与根页](../evidence/2026-12-22-v2-root.md)，核对流量、重连、冷启动和语言。
 - [ ] 测试注入与静态防回退，检查旧存储迁移和双端回归。
 
 ## 通用组件验收
@@ -49,13 +49,13 @@ H01 在首页依次选择规则、全局、直连、规则，核对选中项与�
 
 正式应用、UI 测试和注入代码的最终目标都是 V2。过渡期沿用以下边界，完成后移除临时适配。
 
-- 独立新增状态和已迁批次只用 V2。未迁移的 V1 子树可以维护既有状态链。需要新增状态且跨代传递受限时，同批迁移持有者、写入点和消费者，避免把 V1 可观测对象直接作为 V2 观测来源。
+- 正式 entry 的组件和共享展示模型已完成迁移，新增状态只用 V2。保留存量语言和连接筛选持久化通道，升级时同批处理旧值导入、写入和全部消费者。
 - 同一测试信号的注入端、读取端和清理逻辑一起切换。切换前保留原通道，禁止两套存储各自维护同一键。
-- 首批合入前在本地 API 26 构建并验证 V1 父到 V2 子。用 SegmentedControl 核对选项数组替换、禁用态和点击回调，用 ProfileQuotaSummary 核对普通配额对象替换。确认 @Event 将正确目标回传父级，首次显示和后续更新都要取证。
+- 过渡期的 V1 父到 V2 子交互验证见[通用组件验收](#通用组件验收)。
 
 ## 依赖与风险
 
-基线 `19a801a` 的 Index 持有七个共享模型。SessionPresentation 由首页和设置共同读取，HomeTraffic 只驱动首页流量。ProfileCatalog 跨首页、配置列表和表单，ProfileForms 跨列表和表单。基线的 NodesPresentation、SettingsPresentation、ConnectionsPresentation 分别由对应页面读取。迁移后节点页使用[快照、分组与 NodeDisplay](../evidence/2026-12-21-v2-nodes.md#状态和列表身份)。设置和节点页共享 [V2 设置模型](../evidence/2026-12-21-v2-settings.md#状态和列表身份)。根页的持有字段、控制器发布位置和子组件输入一起审查，避免只迁移装饰器导致子组件看不到快照替换。
+基线 `19a801a` 的 Index 持有七个共享模型。SessionPresentation 由首页和设置共同读取，HomeTraffic 只驱动首页流量。ProfileCatalog 跨首页、配置列表和表单，ProfileForms 跨列表和表单。基线的 NodesPresentation、SettingsPresentation、ConnectionsPresentation 分别由对应页面读取。迁移后节点页使用[快照、分组与 NodeDisplay](../evidence/2026-12-21-v2-nodes.md#状态和列表身份)。设置和节点页共享 [V2 设置模型](../evidence/2026-12-21-v2-settings.md#状态和列表身份)。[根页迁移后](../evidence/2026-12-22-v2-root.md#状态与所有权)直接替换 ProfileSnapshot，首页和配置页共同使用。
 
 HarmonyOS 7.0 / API 26，2026-12-21 核对[组件内迁移](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-migration-inner-component/)、[混用边界](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-mixusage/)及[存储迁移](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-migration-application/)。
 
@@ -73,7 +73,7 @@ HarmonyOS 7.0 / API 26，2026-12-21 核对[组件内迁移](https://developer.hu
 
 | 页面及循环数 | 身份和更新来源 | 需核对的动作 |
 | --- | --- | --- |
-| Index 1 | 语言作为重建边界 | 切换语言后标题更新，运行会话不受影响 |
+| Index 1 | 语言作为重建边界 | [H03 核对切换和重建后的翻译](../evidence/2026-12-22-v2-root.md#首页回归)，另核对运行会话 |
 | ProfilesTab、SwitchProfileSheet 各 1 | 基线仅前者按位置与 ID 取状态数组，[迁移后两处一致](../evidence/2026-12-21-v2-profiles.md#状态与风险) | 重命名、刷新、切换后目标仍为原 ID |
 | GlobalExitSheet 1 | 键含位置、标签、选中态与延迟文本，类型另读 memberTypeMap | 迁移时验证标签唯一后用稳定标识，单独替换类型映射及测速，[检查类型、焦点和选择目标](../evidence/2026-12-21-v2-nodes.md#失败对照) |
 | LogsPage 1 | LogListSource 依据序号和内容决定增删或重载 | 追加、裁剪、筛选及尾部跟随 |

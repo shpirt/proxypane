@@ -15,7 +15,7 @@ import { HomeTab } from '../components/HomeTab';
 import { GlobalExitSheet } from '../components/GlobalExitSheet';
 import { NodeDisplay, NodesPresentation, NodesTab } from '../components/NodesTab';
 import { HomeTraffic, SessionPresentation } from '../control/SessionPresentation';
-import { ProfileCatalog, ProfileSnapshot } from '../control/ProfileCatalog';
+import { ProfileSnapshot } from '../control/ProfileCatalog';
 import { ProfileForms, ProfileSheets } from '../components/ProfileSheets';
 import { ProfilesTab } from '../components/ProfilesTab';
 import { SettingsPresentation } from '../control/SettingsPresentation';
@@ -34,28 +34,28 @@ PersistentStorage.persistProp('connectionStateFilter', 'active');
  * All session state comes from ControlSessionClient; controls stay gated by CoreDescriptor capabilities.
  */
 @Entry
-@Component
+@ComponentV2
 struct Index {
   @Env(SystemProperties.BREAK_POINT) breakpoint: uiObserver.WindowSizeLayoutBreakpointInfo;
   @Env(SystemProperties.WINDOW_AVOID_AREA) avoidArea: window.UIEnvWindowAvoidAreaInfoVP;
   private readonly navPathStack: NavPathStack = new NavPathStack();
   private readonly tabsController: HdsTabsController = new HdsTabsController();
-  @State currentTab: number = 0;
-  @State private session: SessionPresentation = new SessionPresentation();
-  @State private traffic: HomeTraffic = new HomeTraffic();
-  @State exportingDiagnostics: boolean = false;
+  @Local currentTab: number = 0;
+  private readonly session: SessionPresentation = new SessionPresentation();
+  private readonly traffic: HomeTraffic = new HomeTraffic();
+  @Local exportingDiagnostics: boolean = false;
   private readonly diagnosticExporter: DiagnosticExporter = new DiagnosticExporter({
     setBusy: (busy: boolean): void => { this.exportingDiagnostics = busy; },
     notify: (message: string): void => { this.showToast(message); }
   });
-  @State private catalog: ProfileCatalog = new ProfileCatalog();
+  @Local private catalog: ProfileSnapshot = new ProfileSnapshot();
   private readonly nodeDisplay: NodeDisplay = new NodeDisplay();
-  @State private nodes: NodesPresentation = new NodesPresentation();
+  private readonly nodes: NodesPresentation = new NodesPresentation();
   private readonly settings: SettingsPresentation = new SettingsPresentation();
-  @State private appProxy: AppProxyView = { mode: 'profile', bundles: [], applying: false, reconnecting: false };
-  @State showGlobalExitSheet: boolean = false;
+  @Local private appProxy: AppProxyView = { mode: 'profile', bundles: [], applying: false, reconnecting: false };
+  @Local showGlobalExitSheet: boolean = false;
   private readonly forms: ProfileForms = new ProfileForms();
-  @State private connectionCounts: ConnectionCounts | undefined = undefined;
+  @Local private connectionCounts: ConnectionCounts | undefined = undefined;
   private readonly connections: ConnectionsPresentation = new ConnectionsPresentation();
   private readonly runtime: EntryRuntime = new EntryRuntime({
     notify: (message: string): void => { this.showToast(message); },
@@ -102,7 +102,7 @@ struct Index {
     if (!this.runtime.sessionCtrl) return;
     this.session.update(s, this.runtime.sessionCtrl);
     this.traffic.update(s);
-    this.session.canStart = this.runtime.sessionCtrl.showStartEnabled(this.catalog.view.hasSelectedProfile, this.runtime.coreDescriptor.linked);
+    this.session.canStart = this.runtime.sessionCtrl.showStartEnabled(this.catalog.hasSelectedProfile, this.runtime.coreDescriptor.linked);
     if (!this.runtime.appProxyEditor?.isEditing() && (s.appProxyMode !== this.appProxy.mode ||
       s.appProxyBundles.length !== this.appProxy.bundles.length ||
       s.appProxyBundles.some((pkg: string, i: number): boolean => pkg !== this.appProxy.bundles[i]))) {
@@ -114,13 +114,13 @@ struct Index {
   }
 
   private syncProfileState(s: UiProfileState): void {
-    this.catalog.view = new ProfileSnapshot(s);
+    this.catalog = new ProfileSnapshot(s);
     this.session.canStart = this.runtime.sessionCtrl?.showStartEnabled(s.hasSelectedProfile, this.runtime.coreDescriptor.linked) ?? false;
   }
 
-  @State private language: string = '';
-  @State private fontScale: number = 1;
-  @State private preference: LanguagePreference = languagePreference(AppStorage.get<string>('appLanguage') ?? 'system');
+  @Local private language: string = '';
+  @Local private fontScale: number = 1;
+  @Local private preference: LanguagePreference = languagePreference(AppStorage.get<string>('appLanguage') ?? 'system');
 
   private readonly activeDrafts: Set<SettingsDraft> = new Set<SettingsDraft>();
   private languagePending: boolean = false;
@@ -190,8 +190,8 @@ struct Index {
       routingMode: this.session.routingMode,
       dnsStrategy: this.session.dnsStrategy,
       notificationPermission: this.settings.notification.permission,
-      profileCount: this.catalog.view.profiles.length,
-      hasSelectedProfile: this.catalog.view.hasSelectedProfile
+      profileCount: this.catalog.profiles.length,
+      hasSelectedProfile: this.catalog.hasSelectedProfile
     }, this.runtime.logs.snapshot);
   }
 
@@ -467,7 +467,7 @@ struct Index {
             NodesTab({
               widthBp: this.currentWidthBp(),
               fontScale: this.fontScale,
-              profilesCount: this.catalog.view.profiles.length,
+              profilesCount: this.catalog.profiles.length,
               snapshot: this.nodes.snapshot,
               groups: this.nodes.visible(this.session.online(), this.session.snapshotView?.profileRef ?? ''),
               display: this.nodeDisplay,
@@ -486,7 +486,7 @@ struct Index {
           TabContent() {
             ProfilesTab({
               widthBp: this.currentWidthBp(),
-              catalog: this.catalog.view,
+              catalog: this.catalog,
               runningProfileId: this.session.runningProfileId,
               sessionActive: this.session.active,
               forms: this.forms,
@@ -557,7 +557,7 @@ struct Index {
           onDismissed: this.resumeLanguage,
           forms: this.forms,
           preferType: this.sheetPreferType(),
-          catalog: this.catalog.view,
+          catalog: this.catalog,
           runningProfileId: this.session.runningProfileId,
           sessionActive: this.session.active,
           controller: this.runtime.profileCtrl,

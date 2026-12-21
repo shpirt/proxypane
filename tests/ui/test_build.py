@@ -8,6 +8,7 @@ from unittest.mock import patch
 import zipfile
 
 import build
+from pages import inject_home
 
 
 class BuildTest(unittest.TestCase):
@@ -33,10 +34,22 @@ class BuildTest(unittest.TestCase):
             self.assertIn(f"context.eventHub.{action}('ui-node-sample', this.sampleNodes);", index)
         self.assertIn("AppStorage.setOrCreate('ui-width', width", index)
 
+    def test_home_sample_listener_is_scoped_to_the_root(self):
+        index = self.root / 'Index.ets'
+        index.write_bytes((build.ROOT / build.APP / 'entry/src/main/ets/pages/Index.ets').read_bytes())
+        inject_home(index)
+        code = index.read_text()
+        for lifecycle, action in [('aboutToAppear', 'on'), ('aboutToDisappear', 'off')]:
+            body = code.split(f'  {lifecycle}(): void {{', 1)[1].split('\n  }', 1)[0]
+            listener = f"context.eventHub.{action}('ui-home-sample', this.sampleHome);"
+            self.assertEqual(body.count(listener), 1)
+            self.assertEqual(code.count(listener), 1)
+
     def test_ordinary_package_rejects_test_bundle_and_injected_code(self):
         path = self.root / 'entry.hap'
         for bundle, code in [('com.shpirt.proxypane', b'normal'), (build.BUNDLE, b'normal'),
                              ('com.shpirt.proxypane', b'ui-settings'),
+                             ('com.shpirt.proxypane', b'ui-home-sample'),
                              ('com.shpirt.proxypane', b'ui-node-sample'),
                              ('com.shpirt.proxypane', b'UITestSubscription'),
                              ('com.shpirt.proxypane', b'UITestPages'), ('com.shpirt.proxypane', b'ui-policy'),

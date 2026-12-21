@@ -21,9 +21,7 @@ function observe(options = {}) {
 const traffic = { available: true, uptimeMs: 3000, rxRateBps: '1', txRateBps: '2', rxBytes: '3', txBytes: '6' };
 
 // Use the actual presentation adapter. Only the ArkUI decorator is unavailable on Node.
-global.Observed = type => type;
-const { SessionPresentation } = require('./resolve.cjs').load('SessionPresentation.js');
-delete global.Observed;
+const { SessionPresentation } = require('./presentation.cjs');
 
 async function checkPowerCommands() {
   for (const [phase, visibleBusy, commandBusy, showStart, canStop, canCancel] of [

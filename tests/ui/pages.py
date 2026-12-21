@@ -70,6 +70,8 @@ export struct LogDestination {
     runtime.write_text("import { monitoringSignals } from './MonitoringSignals';\nimport { connectionsSample, rejectClose, historySample } from './UITestPages';\n" + runtime.read_text())
     index = root / 'pages/Index.ets'
     index.write_text("import { monitoringSignals } from '../control/MonitoringSignals';\n" + index.read_text())
+    if '@Component\nstruct Index {' not in index.read_text():
+        inject_home(index)
     # Observe presentation requests without exporting files or changing the clipboard.
     replace(index, "this.copyPlainText(tr('visible_logs'), text);",
             "monitoringSignals().share = text.includes('sample.example') ? 'copy' : 'empty';")
@@ -83,6 +85,32 @@ export struct LogDestination {
     replace(index, 'connected: this.session.online(),\n          featureEnabled:',
             "connected: monitoringSignals().connections,\n          featureEnabled:")
     inject_width(root)
+
+
+def inject_home(index):
+    index.write_text("import { homeSample } from '../control/UITestPages';\n" + index.read_text())
+    replace(index, '  aboutToAppear(): void {', '''  private readonly sampleHome = (phase: string): void => {
+    const state = this.runtime.sessionCtrl?.snapshot();
+    if (!state || this.catalog.profiles.length !== 2) throw new Error('Missing home fixture');
+    const running = phase === 'mismatch' ? this.catalog.profiles[1].id : this.catalog.selectedProfileId;
+    homeSample(state, phase, running);
+    // Hold all other inputs fixed so only the traffic fields can invalidate their own text.
+    if (phase === 'tick') {
+      this.traffic.update(state);
+      return;
+    }
+    this.syncSessionState(state);
+    if (phase !== 'offline') {
+      // The offline coordinator still derives these values from its real state.
+      this.session.displayStatus = 'connected';
+      this.session.canStop = true;
+    }
+  };
+
+  aboutToAppear(): void {''')
+    for action in ('on', 'off'):
+        anchor = f"context.eventHub.{action}('pp:configuration', this.updateLanguage);"
+        replace(index, anchor, anchor + f"\n    context.eventHub.{action}('ui-home-sample', this.sampleHome);")
 
 
 def inject_width(root):
