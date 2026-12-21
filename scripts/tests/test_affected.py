@@ -39,6 +39,17 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(set(plan['host']), a.ALL)
         self.assertFalse(plan['manual'] or plan['ui'])
 
+    def test_toolchain_consumers_and_docs(self):
+        for manifest in ('package.json', 'package-lock.json'):
+            checks = a.select(['scripts/lint/' + manifest])['host']
+            self.assertTrue({a.SESSION, a.PROFILE, a.NATIVE, a.DEVICE, a.ci.TS_LINT} <= set(checks))
+        self.assertEqual(a.select(['CONTRIBUTING.md']), dict(host=[a.REPO], ui={}, manual=[]))
+        plan = a.select(['apps/harmony/entry/src/ohosTest/ets/Grid.ets'])
+        self.assertNotIn(a.ARK_LINT, plan['manual'])
+        self.assertIn(a.UI, plan['host'])
+        self.assertTrue(plan['ui'])
+        self.assertIn(a.ARK_LINT, a.select(['apps/harmony/entry/src/ohosTest/module.json5'])['manual'])
+
     def test_union_and_unknown(self):
         self.assertEqual(a.select(['README.md'])['host'], [a.REPO])
         plan = a.select(['modules/contract/UiNodesController.ts', 'apps/harmony/vpn/Index.ts'])

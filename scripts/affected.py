@@ -22,6 +22,7 @@ BRIDGE, TCP, TUN = 'native bridge host tests', 'probe TCP engine host tests', 'p
 SESSION, PROFILE = 'session coordinator tests', 'profile store tests'
 NATIVE, DEVICE = 'native session tests', 'device fixture tests'
 ARK_LINT = 'required before merge: python3 -B scripts/ark_lint.py'
+DOCS = ('README.md', 'AGENTS.md', 'CONTRIBUTING.md', '.github/PULL_REQUEST_TEMPLATE.md')
 ALL = {c[0] for c in ci.CHECKS}
 
 
@@ -33,20 +34,23 @@ def select(paths):
             checks.add(ci.PY_LINT)
         if path.startswith(('apps/harmony/', 'modules/')):
             if name.endswith(('.ets', '.json5', '.d.ts')) or name == 'hvigorfile.ts':
-                manual.add(ARK_LINT)
+                ignored = name.endswith('.ets') and any(
+                    f'/src/{folder}/' in path for folder in ('ohosTest', 'test', 'mock'))
+                if not ignored:
+                    manual.add(ARK_LINT)
             elif name.endswith('.ts'):
                 checks.add(ci.TS_LINT)
         if path.startswith('scripts/lint/') or path in ('tests/session/tsconfig.json', 'tests/profile/tsconfig.json'):
             checks.update((ci.TS_LINT, ci.PY_LINT))
+        if path in ('scripts/lint/package.json', 'scripts/lint/package-lock.json'):
+            checks.update(label for label, _, tools in ci.CHECKS if 'PP_TSC' in tools)
         if path == 'scripts/ark_lint.py':
             manual.add(ARK_LINT)
         if path in ('tests/profile/run_mutations.py', 'tests/session/run_mutations.py'):
             checks.add(SCRIPT)
         if path.startswith('apps/harmony/vpn/singbox/'):
             jobs.update([('latency', '*'), ('pages', 'N04')])
-        if path.startswith('docs/') and path.endswith('.md') or path in ('README.md', 'AGENTS.md'):
-            continue
-        if path == '.github/PULL_REQUEST_TEMPLATE.md':
+        if path.startswith('docs/') and path.endswith('.md') or path in DOCS:
             continue
         if path in ('.github/workflows/ci.yml', 'native/cores/sing-box/tests/run_tests.py'):
             checks.update(ALL)
@@ -149,7 +153,7 @@ def host_key(host, committed=False):
         names = change_scope.paths(ROOT, 'ls-files', '--cached', '--others', '--exclude-standard', '-z')
         inputs = dict.fromkeys(names)
     for name, oid in sorted(inputs.items()):
-        if name.startswith('docs/') and name.endswith('.md') or name in ('README.md', 'AGENTS.md'):
+        if name.startswith('docs/') and name.endswith('.md') or name in DOCS:
             continue
         if not committed:
             path = ROOT / name

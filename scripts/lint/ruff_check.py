@@ -1,4 +1,5 @@
 """Check repository-owned Python sources, including new worktree files."""
+import argparse
 from pathlib import Path
 import subprocess
 import sys
@@ -18,4 +19,6 @@ def main(ruff):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('ruff', help='path to the Ruff executable')
+    sys.exit(main(parser.parse_args().ruff))
