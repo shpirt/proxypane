@@ -1,3 +1,4 @@
+import { BusinessError } from '@kit.BasicServicesKit';
 import { ListSearchField } from './ListSearchField';
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
 import {
@@ -270,9 +271,19 @@ export struct ConnectionsPage {
     if (this.slidingId && (!sliding || !isConnectionActive(sliding))) this.releaseSwipe();
   }
 
+  private collapseActions(): void {
+    try {
+      this.listScroller.closeAllSwipeActions();
+    } catch (error) {
+      // Filtering can remove the list before its controller receives the collapse request.
+      if ((error as BusinessError)?.code !== 100004) throw error;
+      this.releaseSwipe();
+    }
+  }
+
   private filterChanged(): void {
     if (!this.slidingId) return;
-    this.listScroller.closeAllSwipeActions();
+    this.collapseActions();
     this.releaseSwipe();
   }
 
@@ -349,7 +360,7 @@ export struct ConnectionsPage {
         .enabled(!this.busy)
         .onClick((): void => {
           const record = this.latest.get(id);
-          this.listScroller.closeAllSwipeActions();
+          this.collapseActions();
           if (record && isConnectionActive(record) && !this.busy) this.onCloseConnection(id);
         })
     }

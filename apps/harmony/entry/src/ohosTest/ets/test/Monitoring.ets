@@ -321,7 +321,15 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
     const closed = await bounds(driver, second);
     const mid = Math.floor((closed.top + closed.bottom) / 2);
     await driver.swipe(closed.right - 30, mid, closed.left + 30, mid, 1200);
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Closed gesture still moving');
     await gone(driver, action);
+    // On a non-swipeable row ArkUI can dispatch the gesture as a tap.
+    if (await driver.findComponent(ON.id('conn-detail-cancel-btn'))) {
+      await gone(driver, 'conn-detail-close-btn');
+      await tap(driver, 'conn-detail-cancel-btn');
+      await gone(driver, 'conn-detail-cancel-btn');
+      if (!await driver.waitForIdle(400, 3500)) throw new Error('Closed detail still visible');
+    }
     await driver.swipe(row.right - 30, y, row.left + 30, y, 1200);
     await required(driver, 'conn-swipe-close-item0');
     AppStorage.set('ui-sample-step', 4);
