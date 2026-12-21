@@ -67,6 +67,24 @@ class Branches(unittest.TestCase):
         self.assertIn("is done", self.problem("m2-002-session", rev="HEAD"))
         self.assertIsNone(self.problem("m2-002-session", rev="HEAD", allow_done=True))
 
+    def test_review_fixes_until_main_closes_task(self):
+        name = "m2-002-session"
+        self.repo.git("switch", "-q", "-c", name)
+        closed = self.repo.task("done")
+        self.assertEqual(guard.pre_commit_problems(self.repo.path), [])
+        self.repo.git("update-ref", guard.MERGED_INTO, closed)
+        reopened = self.repo.task("in_progress")
+        self.assertIn("is done", self.problem(name, rev="HEAD"))
+        self.repo.git("update-ref", guard.MERGED_INTO, reopened)
+        self.assertIsNone(self.problem(name, rev="HEAD"))
+
+    def test_new_task_absent_on_main_and_missing_main(self):
+        self.repo.git("switch", "-q", "-c", "m2-003-new")
+        self.repo.commit("docs/tasks/M2-003-new.md", "- 状态：done\n")
+        self.assertEqual(guard.pre_commit_problems(self.repo.path), [])
+        self.repo.git("branch", "-D", "main")
+        self.assertIn("fetch", self.problem("m2-003-new", rev="HEAD"))
+
     def test_task_is_looked_up_in_the_pushed_commit(self):
         pushed = self.repo.git("rev-parse", "HEAD")
         self.repo.git("rm", "-q", "docs/tasks/M2-002-session.md")
