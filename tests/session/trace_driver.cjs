@@ -1,0 +1,53 @@
+// One fresh real coordinator per schedule. External completions are explicit;
+// one event-loop turn lets its Promise continuations run without sleeping.
+const assert = require('node:assert/strict');
+const { setImmediate: drain } = require('node:timers/promises');
+const { setupHarness, makeRouting } = require('./ui_harness.cjs');
+
+async function drive(path, scenario, overrides = () => ({})) {
+  const states = [], events = [], notifications = [];
+  const h = setupHarness({
+    authoritativeStart: true,
+    onStateChange: state => states.push(state),
+    onProcessEvent: (_, kind) => events.push(kind),
+    onNotificationSync: () => notifications.push(h.session.snapshot().connectionStatus),
+    ...overrides(wait)
+  });
+  const s = h.session;
+  const pending = new Map();
+  function wait(name) {
+    assert.ok(!pending.has(name), 'duplicate request: ' + name);
+    const gate = Promise.withResolvers();
+    pending.set(name, gate);
+    return gate.promise;
+  }
+  function finish(name, value) {
+    const gate = pending.get(name);
+    assert.ok(gate, 'no request: ' + name);
+    pending.delete(name);
+    if (value instanceof Error) gate.reject(value);
+    else gate.resolve(value);
+  }
+  let step = 'setup';
+  const count = name => h.calls.filter(([method]) => method === name).length;
+  try {
+    s.setSelectedProfile('prof-a', makeRouting());
+    const check = await scenario({ h, s, client: h.client, states, events, notifications, wait, finish, count, pending });
+    for (step of path) {
+      const inspect = check(step);
+      await drain();
+      inspect();
+    }
+    assert.deepEqual([...pending.keys()], [], 'unresolved ports');
+  } catch (error) {
+    console.error('Replay --only session_interleavings.test.cjs --trace ' + path.join(',') + ' at ' + step);
+    throw error;
+  } finally {
+    s.dispose();
+    h.nodesCtrl.dispose();
+    for (const gate of pending.values()) gate.resolve();
+    await drain();
+  }
+}
+
+module.exports = { drive };

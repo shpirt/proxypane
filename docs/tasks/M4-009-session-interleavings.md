@@ -43,7 +43,7 @@ C0 以扩展启动请求发出为分界，启动完成指扩展启动端口返�
 | 同一停止未完成时再次请求停止，结束回调早于或晚于应答 | 区分按钮拦截和内部复用。在首次停止成功且没有迟到启动的场景，并发加入同一停止只发一次停止 RPC。通道关闭重试与迟到启动后的串行补清理分别计数。区分成功、未确认与清理失败，后两者不自动启动。按操作身份核对终态事件 |
 | 启动附着或前台复核与停止、销毁交错 | 用真实入口的前置条件。失效的附着结果不得重订阅或替换新会话。销毁后不再向页面发布状态，仍允许必要的后台清理 |
 
-- [ ] 每行都有正常对照与竞争轨迹。对已经在客户端过滤的旧事件，由客户端测试证明过滤，不将绕过过滤的直接注入列为产品故障。
+- [x] 每行都有正常对照与竞争轨迹。对已经在客户端过滤的旧事件，由客户端测试证明过滤，不将绕过过滤的直接注入列为产品故障。
 
 ### C2 · 重载和策略确认
 
@@ -70,10 +70,11 @@ C0 以扩展启动请求发出为分界，启动完成指扩展启动端口返�
 | 阶段 | 验证入口 | 结果 |
 | --- | --- | --- |
 | C0 | 使用 `python3 -B tests/session/run_tests.py --node "$PP_NODE" --tsc "$PP_TSC" --only session_interleavings.test.cjs`，追加 `--trace <轨迹>` 回放 | PASS |
-| C1、C2 | 同一入口按场景核对事件、写入和终态 | NOT RUN |
+| C1 | 同 C0，另单独运行 `--only client.test.cjs` | PASS |
+| C2 | 同一入口按场景核对事件、写入和终态 | NOT RUN |
 | C3 | 去掉 --only 运行全套，另运行 `python3 -B tests/session/run_mutations.py --node "$PP_NODE" --tsc "$PP_TSC"`、`python3 -B scripts/check.py` 和 `git diff --check` | NOT RUN |
 
-该任务验证主机可控制的异步顺序。UI 渲染、系统杀进程、真实隧道和长时间稳定性不在本轮结论内，不要求重复安装设备包。下一步从 C1 的启动授权与控制通道应答分离开始。
+该任务验证主机可控制的异步顺序。UI 渲染、系统杀进程、真实隧道和长时间稳定性不在本轮结论内，不要求重复安装设备包。下一步检查 C2 的重载与策略提交时序。
 
 ### C0 复核记录
 
@@ -91,3 +92,9 @@ C0 以扩展启动请求发出为分界，启动完成指扩展启动端口返�
 - 移除 restartSteps 启动前的代次复核。最短反例为 `--trace reconnect,stopAgain,stopAck`。另用 `--trace reconnect,stopAck,stopAgain,secondAck,settle` 检出多余的 startVpnExtension。交换最后两步后，stopBusy 仍能拦住错误启动，说明只测后一顺序会漏检。
 - 移除 stopAfterLaunch 对 pendingStop 的等待。`--trace reconnect,stopAck,settle,stopAgain,launched,secondAck` 在 launched 步检出第三次停止提前发出。
 - 未修改实现时重复单条回放一致。未知轨迹和不支持回放的脚本均返回非零。旧选择模型单条回放及完整主机会话套件 PASS，旧模型仍为 29 条、102 步。可选 sing-box CLI 与完整变异集 NOT RUN，后者留至 C3。
+
+### C1 复核记录
+
+[生命周期轨迹](../../tests/session/lifecycle_traces.cjs)增加 36 条、116 步。覆盖授权及旧授权与重试 8 条、启动应答和两种附着入口 18 条、停止与阻止重启 10 条。先收到终态回调再返回停止结果，或先返回未确认、随后复核结束。并发内部停止共享一次请求，未确认及清理失败均未自动重启。迟到成功只放行调用方续体，不重复注入传输层已过滤的旧事件。旧代次与乱序事件另由[真实客户端测试](../../tests/session/client.test.cjs)核对。
+
+临时移除取消后的启动复核、停止请求复用和附着代次复核，分别由 `admission,stop,success`、`disconnect,join,ended,terminalAck`、`foreground,stop,success` 检出错误发布、重复停止和失效订阅。主机替身只验证端口的调用与返回，不推断系统授权或资源释放。
