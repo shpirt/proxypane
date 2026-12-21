@@ -47,8 +47,17 @@ async function dismissed(driver: Driver, signals: SettingsSignals, before: numbe
   }
 }
 
+async function onlyTick(driver: Driver, rows: string[], current: string): Promise<void> {
+  for (const row of rows) {
+    await required(driver, row);
+    const tick = await driver.findComponent(ON.type('SymbolGlyph').within(ON.id(row)));
+    if (Boolean(tick) !== (row === current)) throw new Error('Wrong checkmark on ' + row);
+  }
+}
+
 export async function settings(driver: Driver): Promise<void> {
   const close = 'settings-sheet-cancel-btn';
+  const presets = ['probe-preset-gstatic-btn', 'probe-preset-cf-btn', 'probe-custom-row-btn'];
   await openSetting(driver, 'dns');
   await tap(driver, 'dns-prefer4-btn');
   await gone(driver, close);
@@ -58,8 +67,10 @@ export async function settings(driver: Driver): Promise<void> {
   await gone(driver, close);
   await restart(driver);
   await openSetting(driver, 'probe-url');
+  await onlyTick(driver, presets, 'probe-preset-cf-btn');
   await tap(driver, 'probe-custom-row-btn');
   const input = await required(driver, 'probe-url-input');
+  await onlyTick(driver, presets, 'probe-custom-row-btn');
   const save = 'probe-url-save-btn';
   if (await (await required(driver, save)).isEnabled()) throw new Error('Empty URL accepted');
   await input.inputText('invalid', { paste: true });
@@ -84,7 +95,7 @@ export async function settings(driver: Driver): Promise<void> {
   await dismissed(driver, signals, previous);
   await tap(driver, 'settings-probe-url-row');
   await required(driver, close);
-  await required(driver, 'probe-preset-cf-btn');
+  await onlyTick(driver, presets, 'probe-preset-cf-btn');
   await gone(driver, 'probe-url-input');
   await gone(driver, 'probe-sheet-error');
   const reopened = signals.dismissals;
@@ -101,8 +112,19 @@ export async function settings(driver: Driver): Promise<void> {
     throw new Error('Settings not retained');
   }
   await openSetting(driver, 'probe-url');
-  await required(driver, 'probe-preset-cf-btn');
+  await onlyTick(driver, presets, 'probe-preset-cf-btn');
   await gone(driver, 'probe-url-input');
+  const restored = signals.dismissals;
+  await tap(driver, close);
+  await dismissed(driver, signals, restored);
+  await tap(driver, 'settings-dns-row');
+  await onlyTick(driver, ['dns-profile-btn', 'dns-prefer4-btn', 'dns-ipv4-btn', 'dns-prefer6-btn', 'dns-ipv6-btn'],
+    'dns-prefer4-btn');
+  const dns = signals.dismissals;
+  await tap(driver, close);
+  await dismissed(driver, signals, dns);
+  await tap(driver, 'settings-theme-row');
+  await onlyTick(driver, ['theme-system-btn', 'theme-light-btn', 'theme-dark-btn'], 'theme-dark-btn');
   await tap(driver, close);
   await gone(driver, close);
 }
