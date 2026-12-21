@@ -9,7 +9,7 @@ import { describe, expect, it } from '@ohos/hypium';
 import { launch, nodes, required } from './Actions';
 import { checkGrid } from './Grid';
 import { withProfile } from './Profiles';
-import { modes, profiles, reorder } from './Offline';
+import { editProfile, modes, profiles, reorder } from './Offline';
 
 async function withEvidence(scenario: () => Promise<void>): Promise<void> {
   try {
@@ -31,7 +31,8 @@ async function withEvidence(scenario: () => Promise<void>): Promise<void> {
   }
 }
 
-async function offline(scenario: (driver: Driver) => Promise<void>, withQuotaA: boolean = false): Promise<void> {
+async function offline(scenario: (driver: Driver) => Promise<void>, withQuotaA: boolean = false,
+  subscriptionB: boolean = false): Promise<void> {
   await withEvidence(async (): Promise<void> => {
     const initial = await launch();
     await required(initial, 'home-import-local-btn');
@@ -45,7 +46,7 @@ async function offline(scenario: (driver: Driver) => Promise<void>, withQuotaA: 
       if (width && AppStorage.get<string>('ui-width') !== width) throw new Error('Wrong window breakpoint');
       await scenario(driver);
     });
-  }, withQuotaA);
+  }, withQuotaA, subscriptionB);
 }
 
 async function monitoring(scenario: (driver: Driver) => Promise<void>, fixture: 'connections' | 'logs'): Promise<void> {
@@ -86,6 +87,7 @@ export default function suite(): void {
     });
     it('N02', 0, async () => { await offline(reorder); });
     it('P01', 0, async () => { await offline(profiles); });
+    it('P02', 0, async () => { await offline(editProfile, false, true); });
     it('H02', 0, async () => { await offline(blocked); });
     it('N03', 0, async () => { await offline(rapid); });
     it('N04', 0, async () => {

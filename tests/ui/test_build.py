@@ -13,11 +13,18 @@ import build
 class BuildTest(unittest.TestCase):
     def test_latency_reports_the_actual_window_breakpoint(self):
         ets = Path('entry/src/main/ets')
-        for name in ('control/ProfileBinding.ets', 'control/EntryRuntime.ets', 'pages/Index.ets'):
+        for name in ('control/ProfileBinding.ets', 'control/EntryRuntime.ets',
+                     'control/HarmonyProfileAccess.ets', 'pages/Index.ets'):
             dest = self.root / ets / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes((build.ROOT / build.APP / ets / name).read_bytes())
+        profiles = build.SUITE / 'ets/test/Profiles.ets'
+        (self.root / profiles).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / profiles).write_bytes((build.ROOT / build.APP / profiles).read_bytes())
         build.inject_latency(self.root)
+        access = (self.root / ets / 'control/HarmonyProfileAccess.ets').read_text()
+        self.assertIn('new SubscriptionDownloader(new UITestSubscription())', access)
+        self.assertNotIn('new HarmonySubscriptionTransport()', access)
         runtime = (self.root / ets / 'control/EntryRuntime.ets').read_text()
         self.assertEqual(runtime.count("await hold('ui-node')"), 2)
         self.assertIn("await hold('ui-policy'); return this.profiles ? this.profiles.validate(policy, ref)", runtime)
@@ -27,6 +34,7 @@ class BuildTest(unittest.TestCase):
     def test_ordinary_package_rejects_test_bundle_and_injected_code(self):
         path = self.root / 'entry.hap'
         for bundle, code in [('com.shpirt.proxypane', b'normal'), (build.BUNDLE, b'normal'),
+                             ('com.shpirt.proxypane', b'UITestSubscription'),
                              ('com.shpirt.proxypane', b'UITestPages'), ('com.shpirt.proxypane', b'ui-policy'),
                              ('com.shpirt.proxypane', b'ui-width'), ('com.shpirt.proxypane', b'ui-monitoring')]:
             with self.subTest(bundle=bundle, code=code), zipfile.ZipFile(path, 'w') as hap:
