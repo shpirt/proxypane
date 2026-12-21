@@ -38,6 +38,8 @@ def main():
         else:
             cache_dir = work / 'cache'
         env['GOCACHE'] = str(cache_dir)
+        subprocess.run([args.go, "vet", "."], cwd=work, env=env, check=True, timeout=120)
+        print("PASS: go vet (offline session owner package)", flush=True)
         subprocess.run([args.go, 'test', '-count=1', '-timeout=20s', '.'], cwd=work, env=env,
                        check=True, timeout=120)
     print('PASS: Go session ownership faults; platform runtime NOT RUN')
