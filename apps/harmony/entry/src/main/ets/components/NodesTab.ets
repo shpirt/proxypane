@@ -38,7 +38,7 @@ function gridGap(widthBp: WidthBreakpoint): number {
 }
 
 interface MemberCell {
-  member: GroupMember;
+  id: string;
   idx: number;
 }
 
@@ -48,18 +48,18 @@ interface MemberChunkRow {
   padIndexes: number[];
 }
 
-@Component
+@ComponentV2
 struct NodeListRow {
-  @Prop inset: number = ThemeSpacing.cardPadding;
-  @Prop memberId: string = '';
-  @Prop memberType: string = '';
-  @Prop selected: boolean = false;
-  @Prop latencyText: string = '';
-  @Prop latencyColor: Resource = ThemeColors.textMuted;
-  @Prop rowId: string = '';
-  @Prop showDivider: boolean = false;
-  @Prop canSelect: boolean = false;
-  onSelect: () => void = (): void => {};
+  @Param inset: number = ThemeSpacing.cardPadding;
+  @Param memberId: string = '';
+  @Param memberType: string = '';
+  @Param selected: boolean = false;
+  @Param latencyText: string = '';
+  @Param latencyColor: Resource = ThemeColors.textMuted;
+  @Param rowId: string = '';
+  @Param showDivider: boolean = false;
+  @Param canSelect: boolean = false;
+  @Event onSelect: () => void = (): void => {};
 
   build() {
     Column() {
@@ -124,26 +124,26 @@ struct NodeListRow {
   }
 }
 
-@Component
+@ComponentV2
 struct NodeGroupCard {
-  @Require @Prop columns: number;
-  @Prop group: NodeGroup = { id: '', type: 'selector', selectable: false, selected: '', members: [] };
-  @Prop groupIndex: number = 0;
-  @Prop expanded: boolean = false;
-  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop nodeLayout: NodeLayoutMode = 'grid';
-  @Prop nodeSortMode: NodeSortMode = 'default';
-  @Prop searchQuery: string = '';
-  @Prop probing: boolean = false;
-  @Prop isConnected: boolean = false;
-  @Prop nodesBusy: boolean = false;
-  @Prop probeEnabled: boolean = true;
-  @Prop nodeSelectionEnabled: boolean = true;
-  @Prop nodeLatencyMap: Record<string, StructuredLatency> = {};
+  @Require @Param columns: number;
+  @Require @Param group: NodeGroup;
+  @Param groupIndex: number = 0;
+  @Param expanded: boolean = false;
+  @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Param nodeLayout: NodeLayoutMode = 'grid';
+  @Param nodeSortMode: NodeSortMode = 'default';
+  @Param searchQuery: string = '';
+  @Param probing: boolean = false;
+  @Param isConnected: boolean = false;
+  @Param nodesBusy: boolean = false;
+  @Param probeEnabled: boolean = true;
+  @Param nodeSelectionEnabled: boolean = true;
+  @Param nodeLatencyMap: Record<string, StructuredLatency> = {};
 
-  onToggleGroup: (groupId: string) => void = (): void => {};
-  onSelectNode: (groupId: string, nodeId: string) => void = (): void => {};
-  onProbeGroup: (group: NodeGroup) => void = (): void => {};
+  @Event onToggleGroup: (groupId: string) => void = (): void => {};
+  @Event onSelectNode: (groupId: string, nodeId: string) => void = (): void => {};
+  @Event onProbeGroup: (group: NodeGroup) => void = (): void => {};
 
   private groupCount(): string {
     const count = filteredNodeMembers(this.group, this.searchQuery, this.nodeSortMode,
@@ -153,7 +153,8 @@ struct NodeGroupCard {
     return isMediumOrLarger(this.widthBp) ? tr('node_count', [label]) : label;
   }
 
-  private filteredSortedMembers(): GroupMember[] {
+  @Computed
+  get members(): GroupMember[] {
     return sortedNodeMembers(this.group, this.searchQuery, this.nodeSortMode,
       this.nodeSortMode === 'default' ? {} : this.nodeLatencyMap);
   }
@@ -164,15 +165,15 @@ struct NodeGroupCard {
       const cells: MemberCell[] = [];
       for (let c = 0; c < columns && i + c < members.length; c++) {
         const m = members[i + c];
-        cells.push({ member: m, idx: i + c });
+        cells.push({ id: m.id, idx: i + c });
       }
       const padIndexes: number[] = [];
       for (let p = cells.length; p < columns; p++) {
         padIndexes.push(p);
       }
       rows.push({
-        // The nested ForEach captures cells, so refresh rows when member metadata changes.
-        key: `${i}:${columns}:${JSON.stringify(cells)}:${padIndexes.length}`,
+        // A retained row captures only positions and IDs. Read metadata from the current projection.
+        key: `${columns}:${JSON.stringify(cells)}`,
         cells: cells,
         padIndexes: padIndexes
       });
@@ -184,8 +185,13 @@ struct NodeGroupCard {
     return this.group.selectable && this.nodeSelectionEnabled && !this.nodesBusy;
   }
 
+  private latencyAt(index: number): StructuredLatency | undefined {
+    const member = this.members[index];
+    return member ? resolveMemberLatency(member, this.nodeLatencyMap) : undefined;
+  }
+
   private cellLatency(cell: MemberCell): string {
-    return formatLatencyText(resolveMemberLatency(cell.member, this.nodeLatencyMap));
+    return formatLatencyText(this.latencyAt(cell.idx));
   }
 
   // Rows retain their cells across selection and probe updates. Read reactive
@@ -194,14 +200,14 @@ struct NodeGroupCard {
   private buildNodeGridTile(cell: MemberCell) {
     Column({ space: 6 }) {
       Row({ space: 4 }) {
-        Text(cell.member.id)
+        Text(cell.id)
           .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.rowLabel : ThemeFont.rowValue)
           .fontWeight(FontWeight.Regular)
           .fontColor(ThemeColors.textPrimary)
           .maxLines(isMediumOrLarger(this.widthBp) ? 2 : 1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
-        if (this.group.selected === cell.member.id) {
+        if (this.group.selected === cell.id) {
           SymbolGlyph($r('sys.symbol.checkmark'))
             .fontSize(isMediumOrLarger(this.widthBp) ? 18 : 14)
             .fontColor([ThemeColors.accentText])
@@ -210,7 +216,7 @@ struct NodeGroupCard {
       .width('100%')
 
       Row({ space: 6 }) {
-        Text(cell.member.type)
+        Text(this.members[cell.idx]?.type ?? '')
           .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : 11.5)
           .fontColor(ThemeColors.textMuted)
           .maxLines(1)
@@ -225,7 +231,7 @@ struct NodeGroupCard {
             .maxLines(1)
             .flexShrink(0)
             .fontWeight(FontWeight.Medium)
-            .fontColor(latencyColor(resolveMemberLatency(cell.member, this.nodeLatencyMap)))
+            .fontColor(latencyColor(this.latencyAt(cell.idx)))
             .fontFeature("'tnum' 1")
         }
       }
@@ -238,17 +244,17 @@ struct NodeGroupCard {
     .padding(isMediumOrLarger(this.widthBp) ? { left: 16, right: 16, top: 12, bottom: 12 } :
       { left: 9, right: 9, top: 7, bottom: 8 })
     .borderRadius(ThemeRadius.tile)
-    .backgroundColor(this.group.selected === cell.member.id ? ThemeColors.tileSelectedBg : (isMediumOrLarger(this.widthBp) ? ThemeColors.bgSub : Color.Transparent))
-    .border({ width: 1, color: this.group.selected === cell.member.id ? ThemeColors.tileSelectedRing : Color.Transparent })
+    .backgroundColor(this.group.selected === cell.id ? ThemeColors.tileSelectedBg : (isMediumOrLarger(this.widthBp) ? ThemeColors.bgSub : Color.Transparent))
+    .border({ width: 1, color: this.group.selected === cell.id ? ThemeColors.tileSelectedRing : Color.Transparent })
     .alignItems(HorizontalAlign.Start)
     .justifyContent(FlexAlign.Center)
     .enabled(this.canSelectMember())
-    .accessibilitySelected(this.group.selected === cell.member.id)
+    .accessibilitySelected(this.group.selected === cell.id)
     .hoverEffect(this.canSelectMember() ? HoverEffect.Highlight : HoverEffect.None)
-    .accessibilityText(`${cell.member.id} ${cell.member.type} ${this.cellLatency(cell)}${this.group.selected === cell.member.id ? tr('current_node_suffix') : ''}`)
+    .accessibilityText(`${cell.id} ${this.members[cell.idx]?.type ?? ''} ${this.cellLatency(cell)}${this.group.selected === cell.id ? tr('current_node_suffix') : ''}`)
     .onClick((): void => {
       if (this.canSelectMember()) {
-        this.onSelectNode(this.group.id, cell.member.id);
+        this.onSelectNode(this.group.id, cell.id);
       }
     })
   }
@@ -363,11 +369,11 @@ struct NodeGroupCard {
             } else if (this.nodeLayout === 'grid') {
               Column({ space: gridGap(this.widthBp) }) {
                 Divider().strokeWidth('1px').color(ThemeColors.divider)
-                ForEach(this.chunkMembers(this.filteredSortedMembers(), this.columns), (row: MemberChunkRow): void => {
+                ForEach(this.chunkMembers(this.members, this.columns), (row: MemberChunkRow): void => {
                   Flex({ alignItems: ItemAlign.Stretch, space: { main: LengthMetrics.vp(gridGap(this.widthBp)) } }) {
                     ForEach(row.cells, (cell: MemberCell): void => {
                       this.buildNodeGridTile(cell)
-                    }, (cell: MemberCell, index: number): string => `${index}:${cell.member.id}`)
+                    }, (cell: MemberCell, index: number): string => `${index}:${cell.id}`)
 
                     ForEach(row.padIndexes, (_: number): void => {
                       Blank().layoutWeight(1)
@@ -385,15 +391,15 @@ struct NodeGroupCard {
                 .strokeWidth('1px')
                 .color(ThemeColors.divider)
               Column() {
-                ForEach(this.filteredSortedMembers(),
+                ForEach(this.members,
                   (member: GroupMember, mIdx: number): void => {
                     NodeListRow({
                       inset: isLargeBreakpoint(this.widthBp) ? 24 : ThemeSpacing.cardPadding,
                       memberId: member.id,
-                      memberType: member.type,
+                      memberType: this.members[mIdx]?.type ?? '',
                       selected: this.group.selected === member.id,
-                      latencyText: formatLatencyText(resolveMemberLatency(member, this.nodeLatencyMap)),
-                      latencyColor: latencyColor(resolveMemberLatency(member, this.nodeLatencyMap)),
+                      latencyText: formatLatencyText(this.latencyAt(mIdx)),
+                      latencyColor: latencyColor(this.latencyAt(mIdx)),
                       rowId: `node-${this.groupIndex}-${mIdx}`,
                       showDivider: mIdx > 0,
                       canSelect: this.canSelectMember(),
@@ -402,7 +408,7 @@ struct NodeGroupCard {
                       }
                     })
                   },
-                  (member: GroupMember, index: number): string => `${index}:${JSON.stringify(member)}`)
+                  (member: GroupMember, index: number): string => `${index}:${member.id}`)
               }
               .width('100%')
             }
@@ -433,8 +439,6 @@ export class NodesPresentation {
   };
   offlineRef: string = '';
   initialSync: boolean = false;
-  layout: NodeLayoutMode = 'grid';
-  sort: NodeSortMode = 'default';
 
   update(next: UiNodesState): void {
     if (!next.nodesBusy || next.runtimeGroupsState !== 'loading') {
@@ -451,31 +455,34 @@ export class NodesPresentation {
   }
 }
 
-@Component
+@ObservedV2
+export class NodeDisplay {
+  @Trace layout: NodeLayoutMode = 'grid';
+  @Trace sort: NodeSortMode = 'default';
+}
+
+@ComponentV2
 export struct NodesTab {
-  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop fontScale: number = 1;
-  @State private listWidth: number = 0;
-  @Prop profilesCount: number = 0;
-  @Prop isConnected: boolean = false;
-  @Prop profileRef: string = '';
-  @Require @Prop core: CoreDescriptor;
-  @ObjectLink model: NodesPresentation;
-  controller: UiNodesController | undefined = undefined;
-  prefs: SessionPreferencesStore | undefined = undefined;
-  @Prop probeUrl: string = '';
-  @State private showNodeSortSheet: boolean = false;
-  @State private searchOpen: boolean = false;
-  @State private searchQuery: string = '';
-  @State private collapsedMatches: string[] = [];
+  @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Param fontScale: number = 1;
+  @Local private listWidth: number = 0;
+  @Param profilesCount: number = 0;
+  @Param isConnected: boolean = false;
+  @Require @Param groups: NodeGroup[];
+  @Require @Param snapshot: UiNodesState;
+  @Require @Param core: CoreDescriptor;
+  @Require @Param display: NodeDisplay;
+  @Param controller: UiNodesController | undefined = undefined;
+  @Param prefs: SessionPreferencesStore | undefined = undefined;
+  @Param probeUrl: string = '';
+  @Local private showNodeSortSheet: boolean = false;
+  @Local private searchOpen: boolean = false;
+  @Local private searchQuery: string = '';
+  @Local private collapsedMatches: string[] = [];
 
-  onOpenAddProfile: () => void = (): void => {};
-  onImportLocal: () => void = (): void => {};
-  onSaveError: () => void = (): void => {};
-
-  private groups(): NodeGroup[] {
-    return this.model.visible(this.isConnected, this.profileRef);
-  }
+  @Event onOpenAddProfile: () => void = (): void => {};
+  @Event onImportLocal: () => void = (): void => {};
+  @Event onSaveError: () => void = (): void => {};
 
   private gridColumns(): number {
     const width = this.listWidth - 2 * (pageSidePadding(this.widthBp) + groupInset(this.widthBp));
@@ -485,15 +492,15 @@ export struct NodesTab {
   @Builder
   private buildNodeSortSheet() {
     NodeSortSheet({
-      nodeLayout: this.model.layout,
-      nodeSortMode: this.model.sort,
+      nodeLayout: this.display.layout,
+      nodeSortMode: this.display.sort,
       onSetLayout: (mode: NodeLayoutMode): void => {
-        this.model.layout = mode;
+        this.display.layout = mode;
         this.prefs?.updateNodeLayout(mode).catch(() => { this.onSaveError(); });
         this.showNodeSortSheet = false;
       },
       onSetSort: (mode: NodeSortMode): void => {
-        this.model.sort = mode;
+        this.display.sort = mode;
         this.prefs?.updateNodeSortMode(mode).catch(() => { this.onSaveError(); });
         this.showNodeSortSheet = false;
       }
@@ -501,17 +508,17 @@ export struct NodesTab {
   }
 
   private visibleIndexes(): number[] {
-    return visibleNodeIndexes(this.groups(), this.searchQuery, this.model.sort,
-      this.model.sort === 'hide_timeout' ? this.model.snapshot.nodeLatencyMap : {});
+    return visibleNodeIndexes(this.groups, this.searchQuery, this.display.sort,
+      this.display.sort === 'hide_timeout' ? this.snapshot.nodeLatencyMap : {});
   }
 
   private isGroupExpanded(groupId: string): boolean {
     return this.searchQuery.trim().length > 0 ? !this.collapsedMatches.includes(groupId) :
-      this.model.snapshot.expandedGroupIds.includes(groupId);
+      this.snapshot.expandedGroupIds.includes(groupId);
   }
 
   private anyGroupExpanded(): boolean {
-    return this.visibleIndexes().some((i: number): boolean => this.isGroupExpanded(this.groups()[i].id));
+    return this.visibleIndexes().some((i: number): boolean => this.isGroupExpanded(this.groups[i].id));
   }
 
   private toggleGroup(id: string): void {
@@ -539,7 +546,7 @@ export struct NodesTab {
           .fontColor(ThemeColors.textPrimary)
           .layoutWeight(1)
 
-        if (isControlEnabled(this.core, 'groups') && this.profilesCount > 0 && this.groups().length > 0) {
+        if (isControlEnabled(this.core, 'groups') && this.profilesCount > 0 && this.groups.length > 0) {
           Row({ space: 2 }) {
             Row() {
               ToolbarAction({ icon: $r('sys.symbol.magnifyingglass'), selected: this.searchOpen })
@@ -563,12 +570,12 @@ export struct NodesTab {
             Row() {
               ToolbarAction({
                 icon: $r('sys.symbol.slider_horizontal_2'),
-                selected: this.model.layout !== 'grid' || this.model.sort !== 'default'
+                selected: this.display.layout !== 'grid' || this.display.sort !== 'default'
               })
             }
             .id('nodes-sort-btn')
             .focusable(true)
-            .accessibilitySelected(this.model.layout !== 'grid' || this.model.sort !== 'default')
+            .accessibilitySelected(this.display.layout !== 'grid' || this.display.sort !== 'default')
             .width(ThemeSpacing.touchMinHeight)
             .height(ThemeSpacing.touchMinHeight)
             .justifyContent(FlexAlign.Center)
@@ -577,7 +584,7 @@ export struct NodesTab {
               this.showNodeSortSheet = true;
             })
 
-            if (this.groups().length > 1) {
+            if (this.groups.length > 1) {
               Row() {
                 ToolbarAction({
                   icon: $r('sys.symbol.chevron_up_2'),
@@ -593,9 +600,9 @@ export struct NodesTab {
               .onClick((): void => {
                 if (this.searchQuery.trim().length > 0) {
                   this.collapsedMatches = this.anyGroupExpanded() ?
-                    this.visibleIndexes().map((i: number): string => this.groups()[i].id) : [];
+                    this.visibleIndexes().map((i: number): string => this.groups[i].id) : [];
                 } else {
-                  const groups = this.visibleIndexes().map((i: number): NodeGroup => this.groups()[i]);
+                  const groups = this.visibleIndexes().map((i: number): NodeGroup => this.groups[i]);
                   this.getUIContext().animateTo({ curve: ThemeMotion.springStandard() }, (): void => {
                     this.controller?.toggleAllGroupsExpanded(groups);
                   });
@@ -633,8 +640,8 @@ export struct NodesTab {
           onOpenAddProfile: this.onOpenAddProfile,
           onImportLocal: this.onImportLocal
         })
-      } else if (this.groups().length === 0) {
-        if (this.isConnected && this.model.snapshot.runtimeGroupsState === 'loading') {
+      } else if (this.groups.length === 0) {
+        if (this.isConnected && this.snapshot.runtimeGroupsState === 'loading') {
           Column() {
             Column({ space: 12 }) {
               LoadingProgress()
@@ -667,7 +674,7 @@ export struct NodesTab {
             bottom: tabBottomPadding(this.widthBp) })
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
-        } else if (this.isConnected && this.model.snapshot.runtimeGroupsState === 'error') {
+        } else if (this.isConnected && this.snapshot.runtimeGroupsState === 'error') {
           Column() {
             Column({ space: 10 }) {
               Column() {
@@ -704,7 +711,7 @@ export struct NodesTab {
                 .fontWeight(FontWeight.Medium)
                 .fontColor(ThemeColors.onAccent)
                 .backgroundColor(ThemeColors.accentFill)
-                .enabled(!this.model.snapshot.nodesBusy)
+                .enabled(!this.snapshot.nodesBusy)
                 .onClick((): void => {
                   this.controller?.runLoadGroups();
                 })
@@ -837,21 +844,21 @@ export struct NodesTab {
               // Read the state array so a reused card receives the latest selection.
               NodeGroupCard({
                 columns: this.gridColumns(),
-                group: this.groups()[gIdx],
+                group: this.groups[gIdx],
                 groupIndex: gIdx,
-                expanded: this.isGroupExpanded(this.groups()[gIdx].id),
+                expanded: this.isGroupExpanded(this.groups[gIdx].id),
                 widthBp: this.widthBp,
-                nodeLayout: this.model.layout,
-                nodeSortMode: this.model.sort,
+                nodeLayout: this.display.layout,
+                nodeSortMode: this.display.sort,
                 searchQuery: this.searchQuery,
-                probing: this.model.snapshot.probingGroupId === this.groups()[gIdx].id,
+                probing: this.snapshot.probingGroupId === this.groups[gIdx].id,
                 isConnected: this.isConnected,
                 // The controller serializes node commands. Keep sibling tiles stable during selection.
-                nodesBusy: (this.model.snapshot.probingGroupId.length > 0 &&
-                  this.model.snapshot.probingGroupId !== this.groups()[gIdx].id),
+                nodesBusy: (this.snapshot.probingGroupId.length > 0 &&
+                  this.snapshot.probingGroupId !== this.groups[gIdx].id),
                 probeEnabled: isControlEnabled(this.core, 'probe'),
                 nodeSelectionEnabled: isControlEnabled(this.core, 'nodeSelection'),
-                nodeLatencyMap: this.model.snapshot.nodeLatencyMap,
+                nodeLatencyMap: this.snapshot.nodeLatencyMap,
                 onToggleGroup: (groupId: string): void => {
                   this.toggleGroup(groupId);
                 },
@@ -863,7 +870,7 @@ export struct NodesTab {
                 }
               })
             }
-          }, (gIdx: number): string => `${gIdx}:${this.groups()[gIdx].id}`)
+          }, (gIdx: number): string => `${gIdx}:${this.groups[gIdx].id}`)
         }
         .layoutWeight(1)
         .width('100%')
@@ -879,12 +886,16 @@ export struct NodesTab {
     }
     .width('100%')
     .height('100%')
-    .bindSheet($$this.showNodeSortSheet, this.buildNodeSortSheet(), {
+    .bindSheet(this.showNodeSortSheet, this.buildNodeSortSheet(), {
       title: { title: tr('sort_view') },
       height: SheetSize.FIT_CONTENT,
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
       detents: [SheetSize.FIT_CONTENT],
       dragBar: true,
+      onWillDismiss: (action: DismissSheetAction): void => {
+        this.showNodeSortSheet = false;
+        action.dismiss();
+      },
       showClose: true,
       backgroundColor: ThemeColors.bgCanvas
     })

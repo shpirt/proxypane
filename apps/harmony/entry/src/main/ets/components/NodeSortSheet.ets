@@ -73,7 +73,7 @@ export struct NodeSortSheet {
             .onClick((): void => {
               this.onSetLayout(opt.id);
             })
-          }, (opt: LayoutOption): string => `${opt.id}:${this.nodeLayout === opt.id}`)
+          }, (opt: LayoutOption): string => opt.id)
         }
         .width('100%')
         .backgroundColor(ThemeColors.bgCard)
@@ -117,7 +117,7 @@ export struct NodeSortSheet {
             .onClick((): void => {
               this.onSetSort(opt.id);
             })
-          }, (opt: SortOption): string => `${opt.id}:${this.nodeSortMode === opt.id}`)
+          }, (opt: SortOption): string => opt.id)
         }
         .width('100%')
         .backgroundColor(ThemeColors.bgCard)
