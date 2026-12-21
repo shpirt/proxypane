@@ -3,7 +3,7 @@
 
 install      point core.hooksPath at .githooks so the hooks below run
 branch       the branch is a live task branch or a small-change branch, never main
-pre-commit   branch rule (task not yet done) and whitespace errors in the staged change
+pre-commit   branch rule (task not closed on main) and whitespace errors in the staged change
 pre-push     no push to main, no rewrite of pushed commits, delete only branches merged into main
 """
 
@@ -39,7 +39,7 @@ def find_task(root, task, rev):
 
 
 def branch_problem(root, name, allow_done=False, rev=None):
-    """rev: commit whose task files count (HEAD for a commit being made, so the commit closing a task passes)."""
+    """Check existence at rev, but only main can close a task branch."""
     if name in PROTECTED:
         return f"{name} changes only through a merged pull request; create a task branch"
     if SMALL_BRANCH.match(name):
@@ -52,9 +52,18 @@ def branch_problem(root, name, allow_done=False, rev=None):
     text = find_task(root, task, rev)
     if text is None:
         return f"branch {name!r} names task {task}, but docs/tasks/{task}-*.md does not exist"
-    status = next((line[len(STATUS):] for line in text.splitlines() if line.startswith(STATUS)), "")
-    if not allow_done and status.strip().startswith("done"):
-        return f"task {task} is done; start a new branch for new work"
+    if allow_done:
+        return None
+    # Local only. A review fix can follow a closing commit until it reaches main.
+    for base in (MERGED_INTO, "refs/heads/main"):
+        if git(root, "rev-parse", "--verify", "--quiet", base + "^{commit}").returncode == 0:
+            break
+    else:
+        return "cannot check task completion; fetch origin main"
+    merged = find_task(root, task, base) or ""
+    status = next((line[len(STATUS):] for line in merged.splitlines() if line.startswith(STATUS)), "")
+    if status.strip().startswith("done"):
+        return f"task {task} is done on {base}; use a fix branch or a new task"
     return None
 
 
