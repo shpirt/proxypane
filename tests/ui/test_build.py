@@ -8,7 +8,7 @@ from unittest.mock import patch
 import zipfile
 
 import build
-from pages import inject_home
+from pages import inject_home, inject_pages
 
 
 class BuildTest(unittest.TestCase):
@@ -37,6 +37,10 @@ class BuildTest(unittest.TestCase):
             self.assertIn(f"context.eventHub.{action}('ui-node-sample', this.sampleNodes);", index)
         self.assertIn("uiSignals().width = width", index)
 
+    def test_pages_rejects_missing_v2_preferences_before_injection(self):
+        with self.assertRaisesRegex(ValueError, 'V2 display preferences'):
+            inject_pages(self.root, 'pages')
+
     def test_home_sample_listener_is_scoped_to_the_root(self):
         index = self.root / 'Index.ets'
         index.write_bytes((build.ROOT / build.APP / 'entry/src/main/ets/pages/Index.ets').read_bytes())
@@ -57,7 +61,7 @@ class BuildTest(unittest.TestCase):
                              ('com.shpirt.proxypane', b'UITestSubscription'),
                              ('com.shpirt.proxypane', b'UITestPages'), ('com.shpirt.proxypane', b'ui-policy'),
                              ('com.shpirt.proxypane', b'ui-width'), ('com.shpirt.proxypane', b'ui-signals'),
-                              ('com.shpirt.proxypane', b'ui-monitoring')]:
+                             ('com.shpirt.proxypane', b'ui-monitoring')]:
             with self.subTest(bundle=bundle, code=code), zipfile.ZipFile(path, 'w') as hap:
                 hap.writestr('module.json', json.dumps(dict(app=dict(bundleName=bundle), module=dict(name='entry'))))
                 hap.writestr('ets/modules.abc', code)

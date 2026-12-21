@@ -12,6 +12,9 @@ def replace(path, anchor, replacement):
 
 def inject_pages(app, fixture):
     root = app / 'entry/src/main/ets'
+    preferences = root / 'control/DisplayPreferences.ets'
+    if not preferences.is_file():
+        raise ValueError('Pages requires V2 display preferences. Use the matching test revision for older controls.')
     if fixture == 'medium':
         # A 2880 px landscape window lays out at 800 vp. Assert the observed breakpoint in the suite.
         anchor = 'onWindowStageCreate(windowStage: window.WindowStage): void {'
@@ -46,9 +49,7 @@ def inject_pages(app, fixture):
     this.nodeLatencyMap = { Atlas: { status: 'timeout', delayMs: null, errorCode: '' } };""")
     logs = root / 'components/LogDestination.ets'
     replace(logs, 'this.logView = view;', "this.logView = monitoringSignals().longLogs ? logSample() : view;")
-    # Historical V1 controls still run N04 and C02 with static logs.
-    if '@ComponentV2\nexport struct LogDestination {' in logs.read_text():
-        replace(logs, '@ComponentV2\nexport struct LogDestination {', '''@ComponentV2
+    replace(logs, '@ComponentV2\nexport struct LogDestination {', '''@ComponentV2
 export struct LogDestination {
   @Local private signals: MonitoringSignals = monitoringSignals();
 
@@ -70,8 +71,7 @@ export struct LogDestination {
     runtime.write_text("import { monitoringSignals } from './MonitoringSignals';\nimport { connectionsSample, rejectClose, historySample } from './UITestPages';\n" + runtime.read_text())
     index = root / 'pages/Index.ets'
     index.write_text("import { monitoringSignals } from '../control/MonitoringSignals';\n" + index.read_text())
-    if '@ComponentV2\nstruct Index {' in index.read_text():
-        inject_home(index)
+    inject_home(index)
     # Observe presentation requests without exporting files or changing the clipboard.
     replace(index, "this.copyPlainText(tr('visible_logs'), text);",
             "monitoringSignals().share = text.includes('sample.example') ? 'copy' : 'empty';")
@@ -80,9 +80,7 @@ export struct LogDestination {
     toast = 'this.getUIContext().getPromptAction().showToast({ message: message, duration: 1800 });'
     replace(index, toast, toast + "\n      monitoringSignals().toast = message;")
     # Pages tests never touch the installed app's persisted preferences.
-    preferences = root / 'control/DisplayPreferences.ets'
-    if preferences.exists():
-        preferences.write_text("""import { ConnectionStateFilter, LanguagePreference } from '@proxypane/contract';
+    preferences.write_text("""import { ConnectionStateFilter, LanguagePreference } from '@proxypane/contract';
 import { uiSignals } from './UiSignals';
 
 export function readLanguage(): LanguagePreference { return uiSignals().language; }

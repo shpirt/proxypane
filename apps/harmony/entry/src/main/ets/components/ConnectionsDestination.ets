@@ -27,7 +27,6 @@ export struct ConnectionsDestination {
   @Require @Param connected: boolean;
   @Require @Param featureEnabled: boolean;
   @Require @Param model: ConnectionsPresentation;
-  // Index registers this legacy preference until the storage migration.
   @Local private tab: ConnectionStateFilter = readFilter();
   @Local private showDetail: boolean = false;
   @Local private detailId: string = '';
