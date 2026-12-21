@@ -11,13 +11,13 @@ import {
 } from '@proxypane/contract';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
-@Component
+@ComponentV2
 struct DetailKvRow {
-  @Prop label: string = '';
-  @Prop value: string = '';
-  @Prop valueColor: Resource = ThemeColors.textSecondary;
-  @Prop tnum: boolean = false;
-  @Prop wrapWord: boolean = false;
+  @Param label: string = '';
+  @Param value: string = '';
+  @Param valueColor: Resource = ThemeColors.textSecondary;
+  @Param tnum: boolean = false;
+  @Param wrapWord: boolean = false;
 
   build() {
     Row({ space: 14 }) {
@@ -39,15 +39,15 @@ struct DetailKvRow {
   }
 }
 
-@Component
+@ComponentV2
 struct DetailCopyKvRow {
-  @Prop rowId: string = '';
-  @Prop label: string = '';
-  @Prop value: string = '';
-  @Prop valueColor: Resource = ThemeColors.textSecondary;
-  @Prop tnum: boolean = false;
-  @Prop wrapWord: boolean = false;
-  onCopy: (label: string, value: string) => void = (): void => {};
+  @Param rowId: string = '';
+  @Param label: string = '';
+  @Param value: string = '';
+  @Param valueColor: Resource = ThemeColors.textSecondary;
+  @Param tnum: boolean = false;
+  @Param wrapWord: boolean = false;
+  @Event onCopy: (label: string, value: string) => void = (): void => {};
 
   build() {
     Row({ space: 14 }) {
@@ -83,14 +83,14 @@ struct DetailCopyKvRow {
   }
 }
 
-@Component
+@ComponentV2
 export struct ConnectionDetailSheet {
-  @Prop connection: ConnectionRecord | undefined = undefined;
-  @Prop nowMs: number = 0;
-  @Prop busy: boolean = false;
+  @Param connection: ConnectionRecord | undefined = undefined;
+  @Param nowMs: number = 0;
+  @Param busy: boolean = false;
 
-  onCopy: (label: string, value: string) => void = (): void => {};
-  onCloseConnection: (id: string) => void = (): void => {};
+  @Event onCopy: (label: string, value: string) => void = (): void => {};
+  @Event onCloseConnection: (id: string) => void = (): void => {};
 
   private durationMs(c: ConnectionRecord): number {
     const endMs = c.closedAtMs !== null ? c.closedAtMs : this.nowMs;

@@ -24,39 +24,39 @@ function levelColor(level: LogLevel): Resource {
   return ThemeColors.statusError;
 }
 
-@Component
+@ComponentV2
 export struct LogsPage {
-  @Prop fontScale: number = 1;
-  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop @Watch('alignTail') bottomInset: number = 0;
-  @Prop @Watch('updateTail') entries: LogRow[] = [];
-  @Prop hasEntries: boolean = false;
-  @Prop @Watch('revealFilter') filter: FilterLevel = 'all';
-  @State private filterPage: number = 0;
-  @State private trackSpace: number = 0;
+  @Param fontScale: number = 1;
+  @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Param bottomInset: number = 0;
+  @Param entries: LogRow[] = [];
+  @Param hasEntries: boolean = false;
+  @Param filter: FilterLevel = 'all';
+  @Local private filterPage: number = 0;
+  @Local private trackSpace: number = 0;
 
   private trackWidth(): number {
     return TRACK_WIDTH * Math.max(1, this.fontScale);
   }
-  @Prop query: string = '';
+  @Param query: string = '';
   // Request the tail in the same layout pass as the search field, before the viewport shrinks.
-  @Prop @Watch('alignTail') searching: boolean = false;
-  @Prop split: boolean = false;
-  @Prop autoPullLogs: boolean = false;
-  @Prop canPullLogs: boolean = false;
-  @Prop serviceEnded: boolean = false;
-  @Prop failed: boolean = false;
-  @Prop cleared: boolean = false;
-  @State private following: boolean = true;
+  @Param searching: boolean = false;
+  @Param split: boolean = false;
+  @Param autoPullLogs: boolean = false;
+  @Param canPullLogs: boolean = false;
+  @Param serviceEnded: boolean = false;
+  @Param failed: boolean = false;
+  @Param cleared: boolean = false;
+  @Local private following: boolean = true;
   private streamReady: boolean = false;
   private userScrolling: boolean = false;
   private readonly filterSwiper: SwiperController = new SwiperController();
   private readonly stream: Scroller = new Scroller();
   private readonly source: LogListSource = new LogListSource();
-  onToggleAutoPull: (isOn: boolean) => void = (): void => {};
-  onPullLogs: () => void = (): void => {};
-  onFilter: (level: FilterLevel) => void = (): void => {};
-  onSearch: (query: string) => void = (): void => {};
+  @Event onToggleAutoPull: (isOn: boolean) => void = (): void => {};
+  @Event onPullLogs: () => void = (): void => {};
+  @Event onFilter: (level: FilterLevel) => void = (): void => {};
+  @Event onSearch: (query: string) => void = (): void => {};
   @BuilderParam processPanel: () => void;
 
   aboutToAppear(): void {
@@ -64,10 +64,12 @@ export struct LogsPage {
     this.revealFilter();
   }
 
+  @Monitor('filter')
   private revealFilter(): void {
     this.filterPage = Math.floor(LEVELS.indexOf(this.filter) / PAGE_SIZE);
   }
 
+  @Monitor('entries')
   private updateTail(): void {
     if (!this.source.update(this.entries)) return;
     if (this.entries.length === 0) {
@@ -77,6 +79,7 @@ export struct LogsPage {
     }
   }
 
+  @SyncMonitor('bottomInset', 'searching')
   private alignTail(): void {
     if (this.streamReady && this.following && !this.userScrolling && this.source.totalCount() > 0) {
       this.stream.scrollToIndex(this.source.totalCount() - 1, false, ScrollAlign.END);

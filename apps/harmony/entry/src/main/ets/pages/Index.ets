@@ -57,7 +57,7 @@ struct Index {
   @State showGlobalExitSheet: boolean = false;
   @State private forms: ProfileForms = new ProfileForms();
   @State private connectionCounts: ConnectionCounts | undefined = undefined;
-  @State private connections: ConnectionsPresentation = new ConnectionsPresentation();
+  private readonly connections: ConnectionsPresentation = new ConnectionsPresentation();
   private readonly runtime: EntryRuntime = new EntryRuntime({
     notify: (message: string): void => { this.showToast(message); },
     currentTab: (): number => this.currentTab,

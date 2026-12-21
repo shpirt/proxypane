@@ -11,31 +11,32 @@ import { ToolbarAction } from './ToolbarAction';
 import { UtilityHeader } from './UtilityHeader';
 
 // Preserve tools when navigating away and back. Details belong to one mounted destination.
-@Observed
+@ObservedV2
 export class ConnectionsPresentation {
-  view: UiConnectionsState = emptyConnectionsState();
-  sort: ConnectionSortMode = 'date';
-  searchOpen: boolean = false;
-  query: string = '';
-  paused: boolean = false;
+  @Trace view: UiConnectionsState = emptyConnectionsState();
+  @Trace sort: ConnectionSortMode = 'date';
+  @Trace searchOpen: boolean = false;
+  @Trace query: string = '';
+  @Trace paused: boolean = false;
 }
 
-@Component
+@ComponentV2
 export struct ConnectionsDestination {
-  @Require @Prop widthBp: WidthBreakpoint;
-  @Require @Prop connected: boolean;
-  @Require @Prop featureEnabled: boolean;
-  @ObjectLink @Watch('closeMissingDetail') model: ConnectionsPresentation;
-  @StorageLink('connectionStateFilter') private tab: ConnectionStateFilter = 'active';
-  @State private showDetail: boolean = false;
-  @State private detailId: string = '';
-  controller: UiConnectionsController | undefined = undefined;
-  currentSession: () => string = (): string => '';
-  onPauseChange: () => void = (): void => {};
-  onBack: () => void = (): void => {};
-  onReturnHome: () => void = (): void => {};
-  notify: (message: string) => void = (): void => {};
-  onCopy: (label: string, text: string) => void = (): void => {};
+  @Require @Param widthBp: WidthBreakpoint;
+  @Require @Param connected: boolean;
+  @Require @Param featureEnabled: boolean;
+  @Require @Param model: ConnectionsPresentation;
+  // Index registers this legacy preference until the storage migration.
+  @Local private tab: ConnectionStateFilter = AppStorage.get<ConnectionStateFilter>('connectionStateFilter') ?? 'active';
+  @Local private showDetail: boolean = false;
+  @Local private detailId: string = '';
+  @Param controller: UiConnectionsController | undefined = undefined;
+  @Event currentSession: () => string = (): string => '';
+  @Event onPauseChange: () => void = (): void => {};
+  @Event onBack: () => void = (): void => {};
+  @Event onReturnHome: () => void = (): void => {};
+  @Event notify: (message: string) => void = (): void => {};
+  @Event onCopy: (label: string, text: string) => void = (): void => {};
 
   private counts(): ConnectionCounts {
     return countConnections(this.model.view.records);
@@ -45,6 +46,7 @@ export struct ConnectionsDestination {
     return this.model.view.records.find((record: ConnectionRecord): boolean => record.id === this.detailId);
   }
 
+  @Monitor('model.view')
   private closeMissingDetail(): void {
     if (this.showDetail && !this.detail()) {
       this.showDetail = false;
@@ -286,7 +288,11 @@ export struct ConnectionsDestination {
         searchOpen: this.model.searchOpen,
         searchQuery: this.model.query,
         onChangeTab: (tab: ConnectionStateFilter): void => {
-          this.tab = tab;
+          if (AppStorage.set('connectionStateFilter', tab)) {
+            this.tab = tab;
+          } else {
+            this.notify(tr('operation_failed_try_again'));
+          }
         },
         onSearchQueryChange: (q: string): void => {
           this.model.query = q;
@@ -313,7 +319,7 @@ export struct ConnectionsDestination {
     }
     .width('100%')
     .height('100%')
-    .bindSheet($$this.showDetail, this.buildConnectionDetailSheet(), {
+    .bindSheet(this.showDetail!!, this.buildConnectionDetailSheet(), {
       title: (): void => { this.detailHeader(); },
       height: SheetSize.FIT_CONTENT,
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
