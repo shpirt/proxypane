@@ -107,7 +107,7 @@ python3 scripts/doctor.py
 PP_CI_STRICT=1 python3 scripts/ci.py
 ```
 
-前两项分别检查文档与 JSON、工具链可见性。严格主机测试需配置 `PP_NODE`、`PP_TSC` 和 `PP_GO`，任何一项 `NOT RUN` 都会导致检查失败。应用构建、模拟器测试与真机 VPN 验收请参阅[测试与发布门禁](docs/testing.md)。
+前两项分别检查文档与 JSON、工具链可见性。严格主机测试需先按[静态检查](docs/workflow.md#静态检查)安装依赖并配置工具，任何一项 `NOT RUN` 都会导致检查失败。应用构建、模拟器测试与真机 VPN 验收请参阅[测试与发布门禁](docs/testing.md)。
 
 ## 仓库结构与文档
 

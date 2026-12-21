@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Local CI entry: every host-side check, in order, with one PASS/FAIL/NOT RUN line each.
 
-Covers repository rules, script tests, native host tests (bridge and M1 probe) and, when their
+Covers repository rules, TypeScript (PP_NODE + npm ci in scripts/lint), Ruff (PP_RUFF), script tests,
+native host tests (bridge and M1 probe) and, when their
 toolchains are given, the session coordinator, profile store and native session tests (PP_NODE +
 PP_TSC: Node with its Node-API headers, and TypeScript's tsc.js) and the sing-box session owner
 tests (PP_GO: a Go toolchain). A suite whose tools are not given is reported NOT RUN; with
@@ -19,8 +20,12 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
+TS_LINT = "TypeScript lint"
+PY_LINT = "Python lint"
 CHECKS = (
     ("repository rules", [sys.executable, "scripts/check.py"], ()),
+    (TS_LINT, ["{PP_NODE}", "scripts/lint/typescript.cjs"], ("PP_NODE",)),
+    (PY_LINT, [sys.executable, "scripts/lint/ruff_check.py", "{PP_RUFF}"], ("PP_RUFF",)),
     ("script tests", [sys.executable, "-m", "unittest", "discover", "scripts/tests"], ()),
     ("UI runner host tests", [sys.executable, "-m", "unittest", "discover", "-s", "tests/ui"], ()),
     ("native bridge host tests", [sys.executable, "native/bridge/tests/run_tests.py"], ()),
@@ -89,7 +94,8 @@ def main(checks=CHECKS, environ=os.environ, *, require_all=False):
                 print(f"NOT RUN: {name} (set {', '.join(missing)})")
                 continue
             resolved = {tool: tool_path(environ[tool]) for tool in tools}
-            unresolved = [f"{tool}={environ[tool]}" for tool, path in resolved.items() if path is None]
+            unresolved = [f"{tool}={environ[tool]}" for tool, path in resolved.items()
+                          if path is None or not Path(path).is_file()]
             if unresolved:
                 # A configured but unusable tool is a failure, not a skipped check.
                 failed += 1
@@ -105,7 +111,12 @@ def main(checks=CHECKS, environ=os.environ, *, require_all=False):
             if name in SESSION_TS_CONSUMERS and shared_ts is not None and shared_ts[0]:
                 cmd.extend(["--compiled-ts", shared_dir])
             t0 = time.monotonic()
-            result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+            try:
+                result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+            except OSError as error:
+                failed += 1
+                print(f"FAIL: {name} ({error})")
+                continue
             elapsed = time.monotonic() - t0
             print(f"{'PASS' if result.returncode == 0 else 'FAIL'}: {name} ({elapsed:.2f}s)")
             if name in ('profile mutations', 'session mutations'):
@@ -117,6 +128,10 @@ def main(checks=CHECKS, environ=os.environ, *, require_all=False):
                     print(lines[-1])
             if result.returncode != 0:
                 failed += 1
+            if name in (TS_LINT, PY_LINT, "sing-box session owner tests"):
+                print(result.stdout, end="")
+                print(result.stderr, end="", file=sys.stderr)
+            elif result.returncode != 0:
                 print((result.stdout + result.stderr)[-2000:], file=sys.stderr)
     ran = len(checks) - not_run
     # Skipped checks never count as passing: without failures the overall result is NOT RUN.

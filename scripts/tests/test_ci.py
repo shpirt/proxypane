@@ -29,6 +29,19 @@ def run(checks, environ):
 
 
 class Summary(unittest.TestCase):
+    def test_lint_strict_missing_and_bad_paths(self):
+        lint = [c for c in ci.CHECKS if c[0] in (ci.PY_LINT, ci.TS_LINT)]
+        self.assertEqual(len(lint), 2)
+        self.assertEqual(run(lint, {"PP_CI_STRICT": "1"})[0], 1)
+        self.assertEqual(run(lint, {"PP_NODE": "/missing/node", "PP_RUFF": "/missing/ruff"})[0], 1)
+
+    def test_lint_keeps_successful_warnings_and_propagates_errors(self):
+        for code in (0, 1):
+            command = [sys.executable, "-c", f"print('warning from lint'); raise SystemExit({code})"]
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(ci.main([(ci.TS_LINT, command, ())], {}), code)
+            self.assertIn("warning from lint", out.getvalue())
+
     def test_all_pass(self):
         self.assertEqual(run([OK], {}), (0, "PASS: 1/1 host checks passed, 0 NOT RUN; app build and device "
                                             "behaviour NOT RUN"))

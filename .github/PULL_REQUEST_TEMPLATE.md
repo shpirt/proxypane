@@ -12,6 +12,7 @@
 
 - `python3 scripts/check.py`：
 - `PP_CI_STRICT=1 python3 scripts/ci.py`：
+- `python3 -B scripts/ark_lint.py`（ArkTS 或工程配置改动必填结果，其他改动注明跳过原因）：
 - `git diff --check`：
 - HarmonyOS 构建 / 真机验证（注明设备类型、场景或 `NOT RUN`）：
 - 本次风险、必需验证及范围理由（含剩余阻塞，如有）：

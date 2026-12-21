@@ -22,6 +22,23 @@ class AffectedTests(unittest.TestCase):
             self.assertEqual(plan['ui'], {'latency': ['H01', 'H02', 'N01', 'N02', 'N03', 'P01']})
             self.assertTrue(plan['manual'])
 
+    def test_lint_is_selected_by_language_and_project_inputs(self):
+        for path in ('apps/harmony/entry/src/main/ets/HomeTab.ets', 'apps/harmony/code-linter.json5',
+                     'modules/profile-store/harmony/HarmonyStore.ets', 'modules/contract/oh-package.json5',
+                     'apps/harmony/entry/hvigorfile.ts', 'scripts/ark_lint.py'):
+            self.assertIn(a.ARK_LINT, a.select([path])['manual'], path)
+        for path in ('modules/contract/PolicyDecision.ts', 'tests/profile/tsconfig.json',
+                     'scripts/lint/package-lock.json'):
+            self.assertIn(a.ci.TS_LINT, a.select([path])['host'], path)
+        self.assertIn(a.ci.PY_LINT, a.select(['tests/ui/test_runner.py'])['host'])
+        self.assertNotIn(a.ARK_LINT, a.select(['modules/contract/Index.ts'])['manual'])
+
+    def test_host_infrastructure_does_not_request_device_runs(self):
+        plan = a.select(['.github/workflows/ci.yml', '.github/PULL_REQUEST_TEMPLATE.md',
+                         'native/cores/sing-box/tests/run_tests.py'])
+        self.assertEqual(set(plan['host']), a.ALL)
+        self.assertFalse(plan['manual'] or plan['ui'])
+
     def test_union_and_unknown(self):
         self.assertEqual(a.select(['README.md'])['host'], [a.REPO])
         plan = a.select(['modules/contract/UiNodesController.ts', 'apps/harmony/vpn/Index.ts'])
@@ -125,13 +142,15 @@ class AffectedTests(unittest.TestCase):
     def test_reuse_requires_finished_receipt_and_records_source(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(a, 'ROOT', Path(tmp)), \
                 patch.object(a.ci, 'main', return_value=0) as run, patch.object(a, 'host_key', return_value='same'), \
-                patch.dict(a.os.environ, {'PP_CI_STRICT': '0'}), contextlib.redirect_stdout(io.StringIO()):
-            selection = dict(host=[a.REPO, a.UI], manual=[], ui={}, base='base')
+                patch.dict(a.os.environ, {'PP_CI_STRICT': '0', 'PP_NODE': 'node', 'PP_RUFF': 'ruff'}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            always = {a.REPO, a.ci.TS_LINT, a.ci.PY_LINT}
+            selection = dict(host=sorted(always | {a.UI}), manual=[], ui={}, base='base')
             prior = Path(tmp) / 'prior.json'
             for finished in (True, False):
                 prior.write_text(json.dumps(dict(host='PASS', key='same', ui={}, result='PASS', finished=finished)))
                 self.assertEqual(a.execute(selection, SimpleNamespace(reuse=prior)), 0)
-                self.assertEqual(len(run.call_args.kwargs['checks']), 1 if finished else 2)
+                self.assertEqual({c[0] for c in run.call_args.kwargs['checks']}, always if finished else always | {a.UI})
                 path = next(Path(tmp).glob('build/checks/*.json'))
                 self.assertEqual(json.loads(path.read_bytes())['reused'], {'host': prior.name} if finished else {})
                 path.unlink()

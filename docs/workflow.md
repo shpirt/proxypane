@@ -55,6 +55,24 @@ python3 apps/harmony/build.py debug --core sing-box
 - `change_scope.py --base <已核实的基线>` 只读输出相对 merge-base 的已提交、已暂存、未暂存和未跟踪路径。
 - 以上均不证明应用可构建、VPN 可用或商店会接受发布。构建、单元、契约、集成和真机命令在实现它们的任务中登记。
 
+### 静态检查
+
+在仓库根目录准备主机工具。使用 Node 24 和自带头文件、Python 3.12、Go 1.26.x 与 clang++ 可对齐托管环境。首次使用或依赖锁定文件变化时重新安装。
+
+```sh
+npm ci --ignore-scripts --prefix scripts/lint
+python3 -m venv .venv
+.venv/bin/python -m pip install -r scripts/lint/requirements.txt
+export PP_RUFF="$PWD/.venv/bin/ruff" PP_NODE=node PP_GO=go
+export PP_TSC="$PWD/scripts/lint/node_modules/typescript/lib/tsc.js"
+PP_CI_STRICT=1 python3 scripts/ci.py
+```
+
+- 新增错误阻断，告警和建议保留位置供复核。新增规则先盘点，存量非零先设告警，清零后复核并显式升级。禁止按本轮输出自动降级或用整库豁免绕过错误。
+- 单跑 `node scripts/lint/typescript.cjs` 检查 apps/harmony 和 modules 下的产品 TS，排除声明和 hvigorfile。新增文件需纳入会话或配置主机 TS 工程。单跑 `python3 scripts/lint/ruff_check.py "$PP_RUFF"` 检查仓库 Python。两者均含未忽略的新文件。Go 会话所有者在同一离线临时包先运行 vet 再测试，范围不含上游内核。
+- 改动产品工程 ArkTS、工程配置（含 JSON5、声明、Hvigor）或 DevEco 检查入口时，**合并前必须在本地执行 `python3 -B scripts/ark_lint.py` 并记录结果**。缺少 devecocli 为 NOT RUN，命令异常、报告不一致、零文件或对照失效为 FAIL，两者均须解决。按需选测将此项单列为人工步骤，托管主机 CI 无法代验。
+- DevEco 按 [工程规则](../apps/harmony/code-linter.json5) 扫描，排除测试和生成目录。外部 HAR 的 ArkTS 副本在系统临时工程补扫，同目录额外放置一条已知告警验证扫描生效。仅扣除严格匹配的对照，其他诊断照常处理。报告的文件数不代表源码覆盖率。补扫不能验证依赖解析、编译或设备行为。
+
 ### 验收与收尾
 
 开工时由执行者（含 Agent）逐项判断：这次可能破坏什么行为，什么观察能发现它，缺哪项证据会阻止交付？在任务验收项旁写一句理由，小修写在 PR 验证记录里即可。复核时按最终差异重看实际调用方、失败路径和现有证据。路径推荐和测试数量只作参考。发现新风险就补测，缩小范围要说明原要求为何已被替代或不适用。环境缺失、成本高或测试失败本身不能降低要求。
