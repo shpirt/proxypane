@@ -5,11 +5,14 @@ const { setImmediate: drain } = require('node:timers/promises');
 const { setupHarness, makeRouting } = require('./ui_harness.cjs');
 
 async function drive(path, scenario, overrides = () => ({})) {
-  const states = [], events = [], notifications = [];
+  const states = [], events = [], notifications = [], attempts = [];
   const h = setupHarness({
     authoritativeStart: true,
     onStateChange: state => states.push(state),
-    onProcessEvent: (_, kind) => events.push(kind),
+    onProcessEvent: (attempt, kind) => {
+      events.push(kind);
+      if (kind === 'requested') attempts.push(attempt);
+    },
     onNotificationSync: () => notifications.push(h.session.snapshot().connectionStatus),
     ...overrides(wait)
   });
@@ -32,7 +35,7 @@ async function drive(path, scenario, overrides = () => ({})) {
   const count = name => h.calls.filter(([method]) => method === name).length;
   try {
     s.setSelectedProfile('prof-a', makeRouting());
-    const check = await scenario({ h, s, client: h.client, states, events, notifications, wait, finish, count, pending });
+    const check = await scenario({ h, s, client: h.client, states, events, notifications, attempts, wait, finish, count, pending });
     for (step of path) {
       const inspect = check(step);
       await drain();
@@ -43,7 +46,8 @@ async function drive(path, scenario, overrides = () => ({})) {
     assert.deepEqual([view.connectBusy, view.stopBusy, view.switchingPolicy, view.policyRestarting],
       [false, false, false, false], 'unfinished operation');
   } catch (error) {
-    console.error('Replay --only session_interleavings.test.cjs --trace ' + path.join(',') + ' at ' + step);
+    const script = require('node:path').basename(process.argv[1]);
+    console.error('Replay --only ' + script + ' --trace ' + path.join(',') + ' at ' + step);
     throw error;
   } finally {
     s.dispose();

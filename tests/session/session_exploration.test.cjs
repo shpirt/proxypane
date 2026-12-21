@@ -1,135 +1,123 @@
-// Bounded UI model. Each edge is a user action or one external completion.
-// The suffix identifies the request owner, even when a retry joins old cleanup.
+// Replay every complete model path against the UI entry points.
 const assert = require('node:assert/strict');
+const { paths, prefixes, initial, successors } = require('./exploration_model.cjs');
+const { drive } = require('./trace_driver.cjs');
+global.Observed = type => type;
+const { SessionPresentation } = require('./resolve.cjs').load('SessionPresentation.js');
+delete global.Observed;
 
-function successors({ attempt, phase }, limit) {
-  const options = new Map();
-  function add(action, next, owner = attempt) {
-    const event = action + owner;
-    assert.ok(!options.has(event), 'duplicate edge ' + event);
-    options.set(event, { attempt: action === 'connect' ? owner : attempt, phase: next });
-  }
-  switch (phase) {
-    case 'idle':
-    case 'cleanup':
-      if (attempt < limit) add('connect', phase === 'idle' ? 'launching' : 'waiting', attempt + 1);
-      if (phase === 'cleanup') add('cleaned', 'idle');
-      break;
-    case 'waiting':
-      add('stop', 'joining');
-      add('cleaned', 'launching', attempt - 1);
-      break;
-    case 'joining':
-      add('cleaned', 'idle', attempt - 1);
-      break;
-    case 'launching':
-      add('launched', 'online');
-      add('rejected', 'idle');
-      add('stop', 'cancelling');
-      break;
-    case 'online':
-      add('stop', 'stopping');
-      break;
-    case 'cancelling':
-      add('launched', 'cleanupOwed');
-      add('rejected', 'stopping');
-      add('stopped', 'awaitingLaunch');
-      break;
-    case 'awaitingLaunch':
-      add('launched', 'cleanup');
-      add('rejected', 'idle');
-      break;
-    case 'cleanupOwed':
-      add('stopped', 'cleanup');
-      break;
-    case 'stopping':
-      add('stopped', 'idle');
-      break;
-    default:
-      assert.fail('unknown phase ' + phase);
-  }
-  return options;
+function power(s) {
+  const view = new SessionPresentation();
+  view.update(s.snapshot(), s);
+  view.canStart = s.showStartEnabled(true, true);
+  return view.powerAction(true);
 }
 
-const initial = { attempt: 0, phase: 'idle' };
-const settled = state => state.phase === 'idle' || state.phase === 'online';
+function scenario(covered) {
+  return ({ h, s, client, states, events, notifications, attempts, wait, finish, pending }) => {
+    const prefix = [];
+    let model = initial;
+    let online = false;
+    let stops = 0;
+    // At most one outstanding call per port. Count every invocation, including
+    // duplicates that the coordinator might catch as a rejected Promise.
+    const stop = client.stop;
+    client.stop = async (...args) => {
+      stops++;
+      await wait('stop');
+      return stop(...args);
+    };
+    return event => {
+      prefix.push(event);
+      const previous = model.phase;
+      model = successors(model, 2).get(event);
+      const action = event.slice(0, -1);
+      const offset = h.calls.length, before = stops;
+      const wasOnline = online;
+      states.length = events.length = notifications.length = 0;
+      switch (action) {
+        case 'connect':
+          assert.equal(power(s), 'start');
+          s.runConnect();
+          assert.ok(s.snapshot().connectBusy);
+          break;
+        case 'stop':
+          assert.equal(power(s), 'stop');
+          s.runDisconnect();
+          assert.ok(s.snapshot().stopBusy);
+          assert.ok(events.includes(online ? 'stop' : 'cancel'));
+          break;
+        case 'launched':
+        case 'rejected':
+          finish('launch', action === 'rejected' ? new Error('launch failed') : undefined);
+          online = model.phase === 'online';
+          break;
+        case 'stopped':
+        case 'cleaned':
+          finish('stop');
+          online = false;
+          break;
+        default: assert.fail('unknown event ' + event);
+      }
+      return () => {
+        const phase = model.phase;
+        const issuingStop = action === 'stop' && previous !== 'waiting';
+        const issuingCleanup = phase === 'cleanup';
+        assert.equal(stops - before, Number(issuingStop || issuingCleanup), 'new stop requests');
+        assert.equal(attempts.length, model.attempt);
+        assert.equal(new Set(attempts).size, attempts.length, 'reused attempt');
+        const calls = h.calls.slice(offset);
+        for (const [method, owner] of calls) {
+          if (method === 'startVpnExtension') assert.equal(owner, attempts.at(-1), 'launch owner');
+        }
+        const commands = calls.map(([method]) => method)
+          .filter(name => ['attach', 'startVpnExtension', 'connectWithRetry', 'subscribe', 'start'].includes(name));
+        const expected = phase === 'launching' ? ['attach', 'startVpnExtension'] :
+          phase === 'online' ? ['connectWithRetry', 'subscribe', 'start'] : [];
+        assert.deepEqual(commands, expected, 'channel activity');
 
-function explore(limit) {
-  const paths = [], prefixes = new Set();
-  const queue = [{ state: initial, path: [] }];
-  for (const { state, path } of queue) {
-    if (path.length && settled(state)) paths.push(path);
-    const options = successors(state, limit);
-    assert.ok(settled(state) || options.size, 'stranded at ' + path);
-    for (const [event, next] of options) {
-      const child = [...path, event];
-      assert.ok(child.length <= 5 * limit, 'bound exceeded at ' + child);
-      assert.ok(!prefixes.has(child.join(',')), 'duplicate prefix ' + child);
-      prefixes.add(child.join(','));
-      queue.push({ state: next, path: child });
-    }
-  }
-  return { paths, prefixes };
+        const launch = ['launching', 'cancelling', 'awaitingLaunch'].includes(phase);
+        const stopping = ['cancelling', 'cleanupOwed', 'stopping', 'joining'].includes(phase);
+        const cleaning = ['cleanup', 'waiting', 'joining'].includes(phase);
+        const ports = new Set();
+        if (launch) ports.add('launch');
+        if (stopping || cleaning) ports.add('stop');
+        assert.deepEqual(new Set(pending.keys()), ports);
+        const view = s.snapshot();
+        assert.equal(view.connectBusy, launch || ['waiting', 'joining'].includes(phase), 'connect busy');
+        assert.equal(view.stopBusy, stopping, 'stop busy');
+        assert.equal(s.isSessionConnected(), online);
+        const canStop = launch || phase === 'waiting' || online;
+        assert.equal(power(s), stopping ? 'disabled' : (canStop ? 'stop' : 'start'));
+        if (phase === 'online') {
+          assert.ok(events.includes('connected'));
+          assert.ok(states.some(state => state.snapshotView?.session.state === 'Connected'));
+          assert.ok(notifications.includes('connected'));
+        }
+        if (!wasOnline && !online) {
+          assert.ok(states.every(state => state.connectionStatus !== 'connected' &&
+            state.snapshotView?.session.state !== 'Connected'), 'transient connection');
+          assert.ok(!notifications.includes('connected'), 'unexpected notification');
+          assert.ok(!events.includes('connected'), 'unexpected connected event');
+        }
+        covered.add(prefix.join(','));
+      };
+    };
+  };
 }
 
-function follow(path) {
-  return path.reduce((state, event) => {
-    const next = successors(state, 2).get(event);
-    assert.ok(next, 'illegal event ' + event + ' in ' + state.phase);
-    return next;
-  }, initial);
-}
-
-const one = explore(1);
-assert.deepEqual(one.paths.map(path => path.join(',')).sort(), [
-  'connect1,rejected1',
-  'connect1,launched1',
-  'connect1,launched1,stop1,stopped1',
-  'connect1,stop1,rejected1,stopped1',
-  'connect1,stop1,stopped1,rejected1',
-  'connect1,stop1,launched1,stopped1,cleaned1',
-  'connect1,stop1,stopped1,launched1,cleaned1'
-].sort());
-
-const two = explore(2);
-const keys = new Set(two.paths.map(path => path.join(',')));
-assert.equal(keys.size, 7 + 6 * 7 + 2 * (7 + 1));
-assert.equal(Math.max(...two.paths.map(path => path.length)), 10);
-assert.deepEqual(explore(2).paths, two.paths);
-// Independent cross-check: compose the seven verified single attempts.
-// Only late success permits starting attempt 2 before the final cleanup.
-const expected = new Set();
-for (const first of one.paths) {
-  expected.add(first.join(','));
-  if (first.at(-1) === 'launched1') continue; // still online
-  for (const retry of one.paths) {
-    const second = retry.map(event => event.slice(0, -1) + '2');
-    expected.add([...first, ...second].join(','));
-    if (first.at(-1) === 'cleaned1') {
-      expected.add([...first.slice(0, -1), 'connect2', 'cleaned1', ...second.slice(1)].join(','));
-    }
-  }
-  if (first.at(-1) === 'cleaned1') {
-    expected.add([...first.slice(0, -1), 'connect2', 'stop2', 'cleaned1'].join(','));
-  }
-}
-assert.deepEqual(keys, expected);
-
-for (const illegal of [
-  'unknown', 'launched1', 'connect1,rejected1,rejected1',
-  'connect1,stop1,stopped1,connect2',
-  'connect1,stop1,launched1,cleaned1',
-  'connect1,stop1,launched1,stopped1,connect2,cleaned2',
-  'connect1,stop1,launched1,stopped1,connect2,stop2,stopped2'
-]) assert.throws(() => follow(illegal.split(',')), /illegal event/);
-
-for (const { paths, prefixes } of [one, two]) {
+async function main() {
+  const trace = process.argv[4];
+  const selected = trace ? paths.filter(path => path.join(',') === trace) : paths;
+  if (!selected.length) throw Error('Unknown session trace: ' + trace);
   const covered = new Set();
-  for (const path of paths) {
-    assert.ok(settled(follow(path)));
-    for (let i = 1; i <= path.length; i++) covered.add(path.slice(0, i).join(','));
+  for (const path of selected) {
+    await drive(path, scenario(covered), wait => ({ startVpnExtension: () => wait('launch') }));
   }
-  assert.deepEqual(covered, prefixes);
-  console.log('PASS:', paths.length, 'paths,', prefixes.size, 'nonempty prefixes, max steps',
-    Math.max(...paths.map(path => path.length)));
+  if (!trace) assert.deepEqual(covered, prefixes);
+  console.log('PASS: coordinator replay', selected.length, 'paths,', covered.size, 'prefixes,',
+    selected.reduce((n, path) => n + path.length, 0), 'steps');
 }
+
+process.exitCode = 1;
+main().then(() => { process.exitCode = 0; }).catch(require('../mutation_failure.cjs'));

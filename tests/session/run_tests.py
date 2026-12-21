@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from packages import link_packages  # noqa: E402  (sibling module)
 
 ADAPTERS = ('HarmonyTunnel', 'HarmonyExtensionExit', 'HarmonyVpnConfig')
-TRACE_TESTS = ('selection_model.test.cjs', 'session_interleavings.test.cjs')
+TRACE_TESTS = ('selection_model.test.cjs', 'session_interleavings.test.cjs', 'session_exploration.test.cjs')
 TESTS = (
     'coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs',
     'derivation.test.cjs', 'profile_variants.test.cjs', 'host.test.cjs', 'client.test.cjs', 'connections.test.cjs', 'ui_contract.test.cjs', 'ui_controllers.test.cjs',

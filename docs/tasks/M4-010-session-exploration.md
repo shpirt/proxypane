@@ -1,6 +1,6 @@
 # M4-010 · UI 会话有界状态空间探索
 
-- 状态：in_progress（E0 已验证，待 E1 回放）
+- 状态：in_progress（E1 已验证，待 E2 反证）
 - 负责人：会话测试维护者
 - 依赖：[M4-009](M4-009-session-interleavings.md) 已合入，基线为 `main` 的 `a816435`。
 - 关联：[会话与事件](../architecture.md#会话与事件)、[上轮验证边界](../evidence/2026-12-21-session-interleavings.md#自审与限制)
@@ -47,7 +47,7 @@
 ## E2 · 反证与收尾
 
 - [x] 一轮生成结果与手算逐条相符。两轮有正常连接后断开再连、取消后启动成功与停止的两种返回顺序、启动拒绝后重试、清理前后分别重试、等待清理时再次取消、两轮都取消的见证。为关键顺序写独立断言，防止漏掉整类分支。
-- [ ] 全部生成路径逐步回放，重复运行统计一致。单条回放能复现代表路径。未知轨迹、伪造返回、悬空请求均会失败。
+- [x] 全部生成路径逐步回放，重复运行统计一致。单条回放能复现代表路径。未知轨迹、伪造返回、悬空请求均会失败。
 - [ ] 仅在临时编译输出加载时分别去掉等待旧清理、等待结束后的取消复核。新测试分别检出过早请求和取消后继续启动，记录触发前缀。若已有其他守卫拦截，复核实际效果，不把等价变更计为检出。
 - [ ] 旧 102 条轨迹及选择模型继续运行，主机会话套件完成。核对新脚本在现有单脚本 15 秒限制内完成，超时先定位原因。自审生成边界、替身真实性及负向对照，回填证据并更新状态页。
 
@@ -57,8 +57,8 @@
 
 | 验收项 | 命令或操作 | 结果 | 证据 |
 | --- | --- | --- | --- |
-| E0 | `node tests/session/session_exploration.test.cjs` | PASS | 见下方 E0 记录 |
-| E1 | `python3 -B tests/session/run_tests.py --node "$PP_NODE" --tsc "$PP_TSC" --only session_exploration.test.cjs`，追加 `--trace` 和逗号分隔的事件可单条回放 | NOT RUN | 待记录 |
+| E0 | `node tests/session/exploration_model.cjs` | PASS | 见下方 E0 记录 |
+| E1 | `python3 -B tests/session/run_tests.py --node "$PP_NODE" --tsc "$PP_TSC" --only session_exploration.test.cjs`，追加 `--trace` 和逗号分隔的事件可单条回放 | PASS | 见下方 E1 记录 |
 | E2 | 两项负向对照，随后去掉 E1 命令中的 `--only session_exploration.test.cjs` 跑完整主机会话套件 | NOT RUN | 待记录 |
 
 ### E0 记录
@@ -67,6 +67,12 @@
 
 自审核对了单轮全部序列、两轮关键顺序、请求归属和非法事件。另按手算将单轮结果拼接，在两种迟到成功的末次清理之前分别插入重试及等待中取消，所得集合与生成器逐条一致。重复生成顺序一致，每个非空前缀均能延伸至完整路径或自身已完整。以上只核对模型，尚未检验生产行为。
 
+### E1 记录
+
+2026-12-21，Node 24.19.0、TypeScript 4.9.5，基线 `f9e3be5` 加工作区测试。将[独立模型](../../tests/session/exploration_model.cjs)与回放入口分开。两次回放各 65 条，覆盖全部 141 个非空前缀，每次累计检查 486 步。单独运行 `--trace connect1,stop1,launched1,stopped1,connect2,stop2,cleaned1` 验证等待旧清理时取消。未知事件、错误归属和未结算路径均被入口拒绝。原并发 102 条和选择模型 29 条均 PASS。
+
+自审确认每条路径重新装配真实协调器与页面电源判断。按请求记录核对启动归属，每步核对停止次数、连接命令顺序、在途端口、忙碌状态与电源动作，并检查取消期间是否短暂发布连接。保留共享驱动对悬空请求和未结束操作的断言。使用 `--compiled-ts` 复用时传绝对路径，首次使用相对路径导致主机适配器加载失败，修正调用后重跑。
+
 ## 阻塞与下一步
 
-已对照 [SessionLifecycle](../../modules/contract/SessionLifecycle.ts)、[操作互斥](../../modules/contract/SessionOperations.ts) 与[页面电源入口](../../apps/harmony/entry/src/main/ets/control/SessionPresentation.ets) 自审。停止先结束时，尚未返回的启动仍占用连接操作，不能立即重试。此时页面可能再次允许停止，本轮主动排除同轮重复停止。下一步实施 E1，先回放等待旧清理时再次取消的路径，再核对完整集合。
+已对照 [SessionLifecycle](../../modules/contract/SessionLifecycle.ts)、[操作互斥](../../modules/contract/SessionOperations.ts) 与[页面电源入口](../../apps/harmony/entry/src/main/ets/control/SessionPresentation.ets) 自审。停止先结束时，尚未返回的启动仍占用连接操作，不能立即重试。此时页面可能再次允许停止，本轮主动排除同轮重复停止。下一步验证 E2 的两项负向对照并跑完整主机会话套件。
