@@ -16,7 +16,9 @@ RULE = '@performance/avoid-overusing-custom-component-check'
 def validate(report, probe=None):
     summary, issues = report['summary'], report['issues']
     counts = Counter(item['severity'] for item in issues)
-    if (summary['filesChecked'] <= 0 or summary['issues'] != len(issues)
+    # Clean files need not appear in issues. Count the control before filtering it out.
+    diagnosed = {Path(item['file']).resolve() for item in issues}
+    if (summary['filesChecked'] < max(1, len(diagnosed)) or summary['issues'] != len(issues)
             or set(counts) - {'Warning', 'Suggestion', 'Error'}
             or any(summary[key] != counts[level] for key, level in
                    [('errors', 'Error'), ('warnings', 'Warning'), ('suggestions', 'Suggestion')])):

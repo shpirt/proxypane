@@ -35,6 +35,22 @@ class ArkLintTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             lint.validate(self.report)
 
+    def test_file_count_includes_control_before_filtering(self):
+        self.report['issues'].append(dict(file='Other.ets', rule=lint.RULE, severity='Warning'))
+        self.report['summary'].update(issues=2, warnings=2)
+        with self.assertRaises(ValueError):
+            lint.validate(self.report, self.probe)
+        self.report['summary']['filesChecked'] = 2
+        self.assertEqual(lint.validate(self.report, self.probe), self.report['issues'][1:])
+
+    def test_multiple_diagnostics_per_file_and_clean_files(self):
+        self.report['issues'].append(dict(self.report['issues'][0], rule='another-rule'))
+        self.report['summary'].update(issues=2, warnings=2)
+        for checked in (1, 3):
+            with self.subTest(filesChecked=checked):
+                self.report['summary']['filesChecked'] = checked
+                self.assertEqual(lint.validate(self.report), self.report['issues'])
+
     def test_cli_failure_or_report_error_blocks(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(lint.subprocess, 'run') as run:
             output = Path(tmp) / 'lint.json'
