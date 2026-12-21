@@ -34,7 +34,7 @@ export async function connectionsSample(): Promise<ConnectionRecord[]> {
     if (step >= 2) rows[0].downloadRate = '700';
     if (step >= 3) rows[1].closedAtMs = 1700000002000;
   }
-  return rows;
+  return step === 4 ? rows.slice(1) : rows;
 }
 
 export async function rejectClose(args: ConnectionArgs): Promise<void> {

@@ -134,12 +134,17 @@ export async function processLogs(driver: Driver): Promise<void> {
 }
 
 async function rejectedClose(driver: Driver, action: string): Promise<void> {
+  await required(driver, action);
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Swipe still moving');
+  if (!await (await required(driver, action)).isEnabled()) throw new Error('Close disabled');
   AppStorage.setOrCreate('ui-close', '');
   AppStorage.setOrCreate('ui-toast', '');
   await tap(driver, action);
   const end = Date.now() + 3000;
   while (!AppStorage.get<string>('ui-close') || !AppStorage.get<string>('ui-toast')) {
-    if (Date.now() >= end) throw new Error('No close request');
+    if (Date.now() >= end) {
+      throw new Error(AppStorage.get<string>('ui-close') ? 'No close feedback' : 'No close request');
+    }
     await driver.delayMs(80);
   }
   if (AppStorage.get<string>('ui-toast') !== await appLabel('operation_failed_try_again')) {
@@ -317,6 +322,12 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
     const mid = Math.floor((closed.top + closed.bottom) / 2);
     await driver.swipe(closed.right - 30, mid, closed.left + 30, mid, 1200);
     await gone(driver, action);
+    await driver.swipe(row.right - 30, y, row.left + 30, y, 1200);
+    await required(driver, 'conn-swipe-close-item0');
+    AppStorage.set('ui-sample-step', 4);
+    await gone(driver, 'conn-swipe-close-item0');
+    await inside(driver, first, 'host1.example');
+    await gone(driver, 'conn-row-2');
   } finally {
     AppStorage.delete('ui-sample-step');
     AppStorage.setOrCreate('connectionStateFilter', previous);

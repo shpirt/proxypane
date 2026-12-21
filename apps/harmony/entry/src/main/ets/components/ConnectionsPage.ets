@@ -238,10 +238,10 @@ export struct ConnectionsPage {
   @Prop refreshFailed: boolean = false;
   @Prop hasSnapshot: boolean = false;
   @Prop busy: boolean = false;
-  @Prop @Watch('releaseSwipe') tab: ConnectionStateFilter = 'active';
+  @Prop @Watch('filterChanged') tab: ConnectionStateFilter = 'active';
   @Prop sortMode: ConnectionSortMode = 'date';
   @Prop searchOpen: boolean = false;
-  @Prop @Watch('releaseSwipe') searchQuery: string = '';
+  @Prop @Watch('filterChanged') searchQuery: string = '';
 
   onChangeTab: (tab: ConnectionStateFilter) => void = (): void => {};
   onSearchQueryChange: (q: string) => void = (): void => {};
@@ -268,6 +268,12 @@ export struct ConnectionsPage {
     this.latest = next;
     const sliding = next.get(this.slidingId);
     if (this.slidingId && (!sliding || !isConnectionActive(sliding))) this.releaseSwipe();
+  }
+
+  private filterChanged(): void {
+    if (!this.slidingId) return;
+    this.listScroller.closeAllSwipeActions();
+    this.releaseSwipe();
   }
 
   private releaseSwipe(): void {
