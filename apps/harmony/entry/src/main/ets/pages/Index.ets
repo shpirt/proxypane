@@ -564,8 +564,12 @@ struct Index {
 
         Column()
           .height(0)
-          .bindSheet($$this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
+          .bindSheet(this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
             title: { title: tr('select_global_node') },
+            onWillDismiss: (action: DismissSheetAction): void => {
+              this.showGlobalExitSheet = false;
+              action.dismiss();
+            },
             height: SheetSize.FIT_CONTENT,
             preferType: this.sheetPreferType(),
             detents: [SheetSize.FIT_CONTENT],
