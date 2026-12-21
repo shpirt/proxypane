@@ -7,13 +7,13 @@ export interface SegmentOption {
 }
 
 /** Equal-width options. The page owns selection, including asynchronous or rejected changes. */
-@Component
+@ComponentV2
 export struct SegmentedControl {
-  @Require @Prop options: SegmentOption[];
-  @Require @Prop selected: number;
-  @Prop onCard: boolean = false;
-  @Prop showTrack: boolean = true;
-  onSelect: (index: number) => void = (): void => {};
+  @Require @Param options: SegmentOption[];
+  @Require @Param selected: number;
+  @Param onCard: boolean = false;
+  @Param showTrack: boolean = true;
+  @Event onSelect: (index: number) => void = (): void => {};
 
   build() {
     Stack({ alignContent: Alignment.Start }) {

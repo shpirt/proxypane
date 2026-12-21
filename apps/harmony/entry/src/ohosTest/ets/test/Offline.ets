@@ -118,6 +118,9 @@ export async function modes(driver: Driver): Promise<void> {
     throw new Error('First connection unavailable before native load');
   }
   if (await driver.findComponent(ON.id('error-banner'))) throw new Error('Unexpected startup error');
+  // Keep the quota branch visible while switching profiles from the home sheet.
+  const quotaA = ON.text('654 B', MatchPattern.CONTAINS);
+  if (!await driver.waitForComponent(quotaA, 3000)) throw new Error('Missing initial quota');
   const names = ['rule', 'global', 'direct'];
   const rows = ['home-policy-groups-row', 'home-global-exit-row', 'home-direct-row'];
   for (const index of [0, 1, 2, 0]) {
@@ -129,8 +132,14 @@ export async function modes(driver: Driver): Promise<void> {
     await inside(driver, 'home-profile-row', 'UI-A');
     if (!await (await required(driver, 'home-app-proxy-card')).isEnabled()) throw new Error('Disabled app proxy');
   }
-  await chooseB(driver);
+  await tap(driver, 'home-profile-row');
+  await inside(driver, 'switch-profile-item-1', 'UI-B');
+  await tap(driver, 'switch-profile-item-1');
+  await gone(driver, 'switch-profile-item-1');
+  await inside(driver, 'home-profile-row', 'UI-B');
   await required(driver, 'direct-unsupported-hint');
+  if (!await driver.waitForComponent(ON.text('321 B', MatchPattern.CONTAINS), 3000) ||
+    await driver.findComponent(quotaA)) throw new Error('Stale quota after profile switch');
   if (await (await required(driver, 'mode-direct-btn')).isEnabled()) throw new Error('Direct enabled');
   await selected(driver, 'mode-rule-btn', true);
 }

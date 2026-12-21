@@ -28,12 +28,12 @@ function sortOptions(): SortOption[] {
   ];
 }
 
-@Component
+@ComponentV2
 export struct NodeSortSheet {
-  @Prop nodeLayout: NodeLayoutMode = 'grid';
-  @Prop nodeSortMode: NodeSortMode = 'default';
-  onSetLayout: (mode: NodeLayoutMode) => void = (): void => {};
-  onSetSort: (mode: NodeSortMode) => void = (): void => {};
+  @Param nodeLayout: NodeLayoutMode = 'grid';
+  @Param nodeSortMode: NodeSortMode = 'default';
+  @Event onSetLayout: (mode: NodeLayoutMode) => void = (): void => {};
+  @Event onSetSort: (mode: NodeSortMode) => void = (): void => {};
 
   build() {
     Column({ space: 14 }) {

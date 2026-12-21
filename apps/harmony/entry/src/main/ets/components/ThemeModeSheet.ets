@@ -15,10 +15,10 @@ function themeOptions(): ThemeOption[] {
   ];
 }
 
-@Component
+@ComponentV2
 export struct ThemeModeSheet {
-  @Prop themeMode: ThemeMode = 'system';
-  onSelect: (mode: ThemeMode) => void = (): void => {};
+  @Param themeMode: ThemeMode = 'system';
+  @Event onSelect: (mode: ThemeMode) => void = (): void => {};
 
   build() {
     Column() {

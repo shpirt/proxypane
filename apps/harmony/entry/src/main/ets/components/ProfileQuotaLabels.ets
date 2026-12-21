@@ -2,9 +2,9 @@ import { SubscriptionQuota } from '@proxypane/profile-store';
 import { isLargeBreakpoint, ThemeColors, ThemeFont, ThemeRadius } from '../theme/ThemeTokens';
 import { formatExpiry, quotaExceeded, quotaPercent, quotaUsageText } from './ProfileFormat';
 
-@Component
+@ComponentV2
 struct ProfileQuotaLabels {
-  @Require @Prop quota: SubscriptionQuota;
+  @Require @Param quota: SubscriptionQuota;
 
   build() {
     Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
@@ -26,10 +26,10 @@ struct ProfileQuotaLabels {
   }
 }
 
-@Component
+@ComponentV2
 export struct ProfileQuotaSummary {
-  @Require @Prop quota: SubscriptionQuota;
-  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Require @Param quota: SubscriptionQuota;
+  @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
 
   build() {
     Column({ space: isLargeBreakpoint(this.widthBp) ? 10 : 6 }) {

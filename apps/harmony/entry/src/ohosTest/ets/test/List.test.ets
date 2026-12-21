@@ -30,7 +30,7 @@ async function withEvidence(scenario: () => Promise<void>): Promise<void> {
   }
 }
 
-async function offline(scenario: (driver: Driver) => Promise<void>): Promise<void> {
+async function offline(scenario: (driver: Driver) => Promise<void>, withQuotaA: boolean = false): Promise<void> {
   await withEvidence(async (): Promise<void> => {
     const initial = await launch();
     await required(initial, 'home-import-local-btn');
@@ -44,7 +44,7 @@ async function offline(scenario: (driver: Driver) => Promise<void>): Promise<voi
       if (width && AppStorage.get<string>('ui-width') !== width) throw new Error('Wrong window breakpoint');
       await scenario(driver);
     });
-  });
+  }, withQuotaA);
 }
 
 export default function suite(): void {
@@ -131,6 +131,6 @@ export default function suite(): void {
       }
     });
     it('V01', 0, async () => { await offline(visualMode); });
-    it('H01', 0, async () => { await offline(modes); });
+    it('H01', 0, async () => { await offline(modes, true); });
   });
 }

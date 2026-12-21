@@ -1,12 +1,12 @@
 import { tr, NotificationPermission } from '@proxypane/contract';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
-@Component
+@ComponentV2
 export struct NotifySheet {
-  @Prop permission: NotificationPermission = 'unknown';
-  @Prop busy: boolean = false;
-  onRequestEnable: () => void = (): void => {};
-  onOpenSettings: () => void = (): void => {};
+  @Param permission: NotificationPermission = 'unknown';
+  @Param busy: boolean = false;
+  @Event onRequestEnable: () => void = (): void => {};
+  @Event onOpenSettings: () => void = (): void => {};
 
   private statusLabel(): string {
     if (this.permission === 'enabled') {

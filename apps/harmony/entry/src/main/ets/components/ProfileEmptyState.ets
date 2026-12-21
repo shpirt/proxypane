@@ -2,16 +2,16 @@ import { tr } from '@proxypane/contract';
 import { FeedbackLine } from './FeedbackLine';
 import { pageSidePadding, tabBottomPadding, ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
-@Component
+@ComponentV2
 export struct ProfileEmptyState {
-  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop icon: Resource = $r('sys.symbol.doc_text');
-  @Prop errorId: string = 'home-profile-error-banner';
-  @Prop errorText: string = '';
-  @Prop addId: string = '';
-  @Prop importId: string = '';
-  onOpenAddProfile: () => void = (): void => {};
-  onImportLocal: () => void = (): void => {};
+  @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Param icon: Resource = $r('sys.symbol.doc_text');
+  @Param errorId: string = 'home-profile-error-banner';
+  @Param errorText: string = '';
+  @Param addId: string = '';
+  @Param importId: string = '';
+  @Event onOpenAddProfile: () => void = (): void => {};
+  @Event onImportLocal: () => void = (): void => {};
 
   build() {
     Scroll() {

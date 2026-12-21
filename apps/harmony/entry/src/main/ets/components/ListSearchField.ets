@@ -1,13 +1,13 @@
 import { tr } from '@proxypane/contract';
 import { ThemeColors, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
-@Component
+@ComponentV2
 export struct ListSearchField {
-  @Require @Prop idPrefix: string;
-  @Require @Prop placeholder: string;
-  @Require @Prop query: string;
-  onChangeQuery: (value: string) => void = (): void => {};
-  onClear: () => void = (): void => {};
+  @Require @Param idPrefix: string;
+  @Require @Param placeholder: string;
+  @Require @Param query: string;
+  @Event onChangeQuery: (value: string) => void = (): void => {};
+  @Event onClear: () => void = (): void => {};
 
   build() {
     Row({ space: 8 }) {
