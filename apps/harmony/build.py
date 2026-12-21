@@ -260,7 +260,7 @@ def check_module_config(data):
         raise BuildError("module.json must declare exactly one unexported VPN Extension")
 
 
-def check_package(hap, registry, core_id, build, input_library, *, legacy_control=False):
+def check_package(hap, registry, core_id, build, input_library):
     """Check the HAP's native library inventory, the bridge's dependencies, and that the packaged
     (stripped) core is the input build: the same mapped contents, which include .dynsym, so the
     exports validated on the input are the packaged exports."""
@@ -285,10 +285,6 @@ def check_package(hap, registry, core_id, build, input_library, *, legacy_contro
     # With the exact three-file allowlist the only possible intermediate is libc++.
     for name, deps in ((BRIDGE, needed), (RUNTIME, elf_dynamic(runtime)[1])):
         eager = sorted(core_names.intersection(Path(dep).name for dep in deps))
-        if legacy_control and name == BRIDGE:
-            if eager != [build["library"]]:
-                raise BuildError("historical bridge must link only its selected core")
-            continue
         if eager:
             raise BuildError(f"{name} loads cores eagerly: {eager}")
     return libraries, needed

@@ -104,7 +104,7 @@ python3 tests/ui/run.py <构建输出目录> --target <本地模拟器地址> --
 - [运行脚本](../../tests/ui/run.py)校验配对、设备类型、API、安装身份及更新时间，按 `ProxyPane#用例名` 独立执行。测试模块为 `entry_test`，运行器为 `OpenHarmonyTestRunner`。Hypium 单例超时 60 秒，`aa test` 等待 75 秒。初始化运行器后动态加载套件，避免 UITest 在 AbilityDelegator 注册前连接。每次结束仅停止专用测试包并等待 UITest 进程退出。
 - `--controls` 额外执行缺控件、零发现和故意断言失败。三者只有命中对应的故障类型才通过反向检查。正常运行要求首页、N01 和清理后首页全部通过。结果和局部截图保存到 `build/ui/runs/` 下的独立运行目录，不提交原始文件。意外中断残留非空库时停止，确认专用包状态后再恢复。
 - [配置样例](../../apps/harmony/entry/src/ohosTest/ets/test/Profiles.ets)使用实际 EntryAbility 上下文和正式导入校验，导入 A、B，重建 Ability 后由应用自行读取 A。用例结束按创建的 ID 移除样例并回读空库。[网格检查](../../apps/harmony/entry/src/ohosTest/ets/test/Grid.ets)验证组名和卡片子文本，再分别校验标题、八个成员的唯一选中态与唯一勾。局部截图只覆盖目标卡片所在区域，背景和描边由人工核对。
-- 历史对照分别指定下表三个 `--rev` 提交。每次先运行并记录结果，再构建下一提交，同场景的对照目录会被替换。核对各次清单中的 `suite` 完全一致。测试 HAP 包含共享模块，跨提交混装会引入接口不匹配。旧版必须在第一次切换后返回 `stale` 和退出码 1，其他失败不能充当复现。
+- 当前构建器统一拒绝原生桥直接依赖内核的包。下表和 T2 至 T4 中涉及早期直连内核的历史对照仅供复查，使用 `2ed80d9` 独立工作区的构建器和测试套件，正反两组固定同一套脚本。复查 N01 时分别指定下表三个 `--rev` 提交。每次先运行并记录结果，再构建下一提交，同场景的对照目录会被替换。核对各次清单中的 `suite` 完全一致。测试 HAP 包含共享模块，跨提交混装会引入接口不匹配。旧版必须在第一次切换后返回 `stale` 和退出码 1，其他失败不能充当复现。
 
 ## T0、T1 证据
 
@@ -231,9 +231,6 @@ python3 tests/ui/run.py <中宽测试包目录> --target <本机模拟器地址>
 在专用、解锁的 API 26 模拟器上串行执行。沿用 T0 的空库检查。以下用例必须显式选择，不增加 T2、T3 的常规运行耗时。V02 的 sm 用例针对 365 vp 左右的窄屏手机，宽度足以并排显示大字号卡片的窗口不适用该换行断言。V01 需要 ImageMagick。
 
 ```sh
-python3 tests/ui/build.py --rev 084b0de --fixture latency
-python3 tests/ui/run.py build/ui/controls/latency --target <模拟器地址> --case V01
-# 核对历史对照失败原因后再运行当前工作区版本
 python3 tests/ui/build.py --fixture latency
 python3 tests/ui/run.py build/ui/packages/latency --target <模拟器地址> --case V01
 python3 tests/ui/build.py --fixture pages

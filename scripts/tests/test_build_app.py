@@ -222,14 +222,6 @@ class Package(unittest.TestCase):
             self.check(self.libraries([build_app.RUNTIME], {
                 build_app.RUNTIME: make_elf(build_app.RUNTIME, ["libppsingbox.so"])}))
 
-    def test_legacy_ui_control_requires_selected_dependency(self):
-        for needed in ([], ["libother.so"], ["libppsingbox.so", "libother.so"]):
-            with self.assertRaisesRegex(BuildError, "historical bridge"):
-                build_app.check_package(self.libraries(needed), REGISTRY, "sing-box", SINGBOX, CORE,
-                                        legacy_control=True)
-        build_app.check_package(self.libraries(["libppsingbox.so"]), REGISTRY, "sing-box", SINGBOX, CORE,
-                                legacy_control=True)
-
     def test_library_staging(self):
         with tempfile.TemporaryDirectory() as tmp:
             app = Path(tmp)
