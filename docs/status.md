@@ -31,6 +31,7 @@
 
 ## 已完成的工作包
 
+- [M4-010 会话有界探索](tasks/M4-010-session-exploration.md)已完成[两轮连接、取消与补清理验证](evidence/2026-12-21-session-exploration.md)。
 - [M4-009 会话并发验证](tasks/M4-009-session-interleavings.md)已完成[主机回放与负向对照](evidence/2026-12-21-session-interleavings.md)。
 - M1 [附条件 Go](reviews/2026-10-11-m1-go-review.md) 覆盖 [M1-001 平台](tasks/M1-001-vpn-spike.md)、[M1-002 数据路径](tasks/M1-002-native-core-spike.md) 和 [M1-004 控制通道](tasks/M1-004-ipc-spike.md)。[M1-003 分发](tasks/M1-003-distribution-feasibility.md#验收与证据)已有公开版本依据，逐版资格仍由 M5 核验。
 - 配置与界面基线包括 [M2-003 存储](tasks/M2-003-config-storage.md)、[M3-002 手机界面](tasks/M3-002-mobile-ui.md)、[M3-003 路由与 DNS](tasks/M3-003-routing-dns.md) 和 [M3-007 存储迁移](tasks/M3-007-profile-storage.md)。当前存储策略以[架构](architecture.md)和后续迁移记录为准。
