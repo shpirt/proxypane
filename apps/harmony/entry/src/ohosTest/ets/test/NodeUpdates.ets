@@ -1,3 +1,4 @@
+import { KeyCode } from '@kit.InputKit';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { inside, nodes, required, restart, tab, tap } from './Actions';
 import { gone } from './Checks';
@@ -14,6 +15,15 @@ async function closeSheet(driver: Driver, id: string): Promise<void> {
   await driver.pressBack();
   await gone(driver, id);
   if (!await driver.waitForIdle(400, 3500)) throw new Error('Sheet still closing');
+}
+
+async function focusExit(driver: Driver, id: string): Promise<void> {
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Exit sheet still opening');
+  for (let i = 0; i < 8; i++) {
+    await driver.triggerKey(KeyCode.KEYCODE_TAB);
+    if (await (await required(driver, id)).isFocused()) return;
+  }
+  throw new Error('Exit not keyboard reachable');
 }
 
 async function openExit(driver: Driver): Promise<void> {
@@ -61,10 +71,13 @@ export async function nodeUpdates(driver: Driver): Promise<void> {
   const atlas = 'global-exit-item-2';
   await inside(driver, atlas, 'Atlas');
   await inside(driver, atlas, 'socks');
+  await focusExit(driver, atlas);
   await publish('type');
   await inside(driver, atlas, 'http');
+  if (!await (await required(driver, atlas)).isFocused()) throw new Error('Focus lost after type');
   await publish('delay');
   await inside(driver, atlas, '17 ms');
+  if (!await (await required(driver, atlas)).isFocused()) throw new Error('Focus lost after delay');
   await closeSheet(driver, atlas);
   await openExit(driver);
   await inside(driver, atlas, 'Atlas');
