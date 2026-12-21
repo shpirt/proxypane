@@ -1,5 +1,5 @@
 import { tr } from '@proxypane/contract';
-import { ProfileCatalog } from '../control/ProfileCatalog';
+import { ProfileSnapshot } from '../control/ProfileCatalog';
 import { ProfileMeta, UiProfileController } from '@proxypane/profile-store';
 import { ProfileSheet, ProfileSheetKind } from '../control/ProfileSheet';
 import { ThemeColors } from '../theme/ThemeTokens';
@@ -11,31 +11,31 @@ import { ProfileMoreSheet } from './ProfileMoreSheet';
 import { SwitchProfileSheet } from './SwitchProfileSheet';
 
 // All entry points share one sheet transition. Each draft stays inside ProfileSheets.
-@Observed
+@ObservedV2
 export class ProfileForms {
-  sheet: ProfileSheet = new ProfileSheet();
+  @Trace sheet: ProfileSheet = new ProfileSheet();
 
   open(kind: ProfileSheetKind, id: string = ''): void {
     this.sheet = this.sheet.open(kind, id);
   }
 }
 
-@Component
+@ComponentV2
 export struct ProfileSheets {
-  onDismissed: () => void = (): void => {};
-  @ObjectLink forms: ProfileForms;
-  @Prop preferType: SheetType = SheetType.BOTTOM;
-  @ObjectLink catalog: ProfileCatalog;
-  @Prop runningProfileId: string = '';
-  @Prop sessionActive: boolean = false;
-  controller: UiProfileController | undefined = undefined;
-  onManage: () => void = (): void => {};
+  @Event onDismissed: () => void = (): void => {};
+  @Require @Param forms: ProfileForms;
+  @Param preferType: SheetType = SheetType.BOTTOM;
+  @Require @Param catalog: ProfileSnapshot;
+  @Param runningProfileId: string = '';
+  @Param sessionActive: boolean = false;
+  @Param controller: UiProfileController | undefined = undefined;
+  @Event onManage: () => void = (): void => {};
 
-  @State private addName: string = '';
-  @State private editName: string | undefined = undefined;
-  @State private editUrl: string | undefined = undefined;
-  @State private url: string = '';
-  @State private generation: number = 0;
+  @Local private addName: string = '';
+  @Local private editName: string | undefined = undefined;
+  @Local private editUrl: string | undefined = undefined;
+  @Local private url: string = '';
+  @Local private generation: number = 0;
   private disposed: boolean = false;
 
   aboutToDisappear(): void {

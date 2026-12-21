@@ -1,6 +1,6 @@
 import { tr } from '@proxypane/contract';
 import { ProfileQuotaSummary } from './ProfileQuotaLabels';
-import { ProfileCatalog } from '../control/ProfileCatalog';
+import { ProfileSnapshot } from '../control/ProfileCatalog';
 import { ToolbarAction } from './ToolbarAction';
 import { ProfileSelectionMark } from './ProfileSelectionMark';
 import { FeedbackLine } from './FeedbackLine';
@@ -27,22 +27,22 @@ import {
   profileRefreshFailure
 } from './ProfileFormat';
 
-@Component
+@ComponentV2
 struct ProfileListCard {
-  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop item: ProfileMeta = new ProfileMeta();
-  @Prop index: number = 0;
-  @Prop isSelected: boolean = false;
-  @Prop isRunning: boolean = false;
-  @Prop sessionActive: boolean = false;
-  @Prop profileBusy: boolean = false;
-  @Prop refreshingProfileId: string = '';
-  @State private hovered: boolean = false;
-  @State private hoveredAction: string = '';
+  @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Require @Param item: ProfileMeta;
+  @Param index: number = 0;
+  @Param isSelected: boolean = false;
+  @Param isRunning: boolean = false;
+  @Param sessionActive: boolean = false;
+  @Param profileBusy: boolean = false;
+  @Param refreshingProfileId: string = '';
+  @Local private hovered: boolean = false;
+  @Local private hoveredAction: string = '';
 
-  onSelectProfile: (id: string) => void = (): void => {};
-  onRefreshProfile: (id: string) => void = (): void => {};
-  onMoreProfile: (id: string) => void = (): void => {};
+  @Event onSelectProfile: (id: string) => void = (): void => {};
+  @Event onRefreshProfile: (id: string) => void = (): void => {};
+  @Event onMoreProfile: (id: string) => void = (): void => {};
 
   private statusLabel(): string {
     if (this.item.status === 'unreadable') {
@@ -241,15 +241,15 @@ struct ProfileListCard {
   }
 }
 
-@Component
+@ComponentV2
 export struct ProfilesTab {
-  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @ObjectLink catalog: ProfileCatalog;
-  @Prop runningProfileId: string = '';
-  @Prop sessionActive: boolean = false;
+  @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Require @Param catalog: ProfileSnapshot;
+  @Param runningProfileId: string = '';
+  @Param sessionActive: boolean = false;
 
-  @ObjectLink forms: ProfileForms;
-  controller: UiProfileController | undefined = undefined;
+  @Require @Param forms: ProfileForms;
+  @Param controller: UiProfileController | undefined = undefined;
 
   private hasSubscriptions(): boolean {
     for (let i = 0; i < this.catalog.profiles.length; i++) {

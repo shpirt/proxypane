@@ -1,17 +1,22 @@
 import { ProfileMeta, UiProfileState } from '@proxypane/profile-store';
 
-// Only UiProfileController publishes the selection. A session may still run a different revision.
+// V1 HomeTab observes the same replacement that Index passes to V2 consumers.
 @Observed
 export class ProfileCatalog {
-  profiles: ProfileMeta[] = [];
-  selectedProfileId: string = '';
-  selected: ProfileMeta | undefined = undefined;
-  hasSelectedProfile: boolean = false;
-  busy: boolean = false;
-  refreshingProfileId: string = '';
-  error: string = '';
+  view: ProfileSnapshot = new ProfileSnapshot();
+}
 
-  update(state: UiProfileState): void {
+export class ProfileSnapshot {
+  readonly profiles: ProfileMeta[] = [];
+  readonly selectedProfileId: string = '';
+  readonly selected: ProfileMeta | undefined = undefined;
+  readonly hasSelectedProfile: boolean = false;
+  readonly busy: boolean = false;
+  readonly refreshingProfileId: string = '';
+  readonly error: string = '';
+
+  constructor(state?: UiProfileState) {
+    if (!state) return;
     this.profiles = state.profiles;
     this.selectedProfileId = state.selectedProfileId;
     this.selected = state.selectedMeta;
