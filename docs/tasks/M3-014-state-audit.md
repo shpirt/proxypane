@@ -11,7 +11,7 @@
 
 - [x] 建立开发规则，盘点循环渲染和共享对象。
 - [x] [通用展示组件与回调](#通用组件验收)。
-- [ ] 连接、日志和进程日志，复跑 C01、C02、日志滚动与筛选。
+- [x] [连接、日志和进程日志](../evidence/2026-12-21-v2-monitoring.md)，复跑 C01、C02、日志滚动与筛选。
 - [ ] 配置、订阅和编辑草稿，核对取消及同 ID 替换。
 - [ ] 节点、分组和测速，核对换位后的选择。
 - [ ] 设置和应用分流，核对名单及偏好。
@@ -64,7 +64,7 @@ HarmonyOS 7.0 / API 26，2026-12-21 核对[组件内迁移](https://developer.hu
 ### 按批次核对的迁移点
 
 - **弹窗回写。** 基线有 6 处 `bindSheet` 使用 `$$`，分布在 Index、ConnectionsDestination、ProcessLogPanel、SettingsTab、NodesTab、AppProxyPage。随各自持有者迁到 `!!` 或显式回调，按[双向绑定与监听时机](../arkui-state-management.md#双向绑定与监听时机)复验关闭后重开。
-- **监听顺序。** 8 处同步 `@Watch` 包括 LogsPage 的 4 处、ConnectionsPage 的 3 处及 ConnectionsDestination 的 1 处。逐个判断能否接受异步合并。日志追加、键盘改变可用高度和筛选定位需分别验证贴底及用户上滚后的位置。连接页核对同帧数据替换、左滑收起及详情目标消失。
+- **监听顺序。** 基线的 8 处同步 `@Watch` 包括 LogsPage 的 4 处、ConnectionsPage 的 3 处及 ConnectionsDestination 的 1 处。[迁移时按副作用选择监听时机](../evidence/2026-12-21-v2-monitoring.md#状态与风险)。日志追加、键盘改变可用高度和筛选定位需分别验证贴底及用户上滚后的位置。连接页核对同帧数据替换、左滑收起及详情目标消失。
 - **测试与存储。** `tests/ui/pages.py` 依赖旧存储语句和测试键。按[共享与持久化](../arkui-state-management.md#共享与持久化)包装原始值，覆盖连接失败。手工名单的 `TextAreaController` 仅在测试页面存活期间共享，退出后检查已释放。
 
 ## 循环渲染审查
