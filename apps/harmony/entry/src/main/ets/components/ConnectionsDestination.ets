@@ -1,3 +1,4 @@
+import { readFilter, writeFilter } from '../control/DisplayPreferences';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import {
   tr, ConnectionArgs, ConnectionCounts, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter, countConnections,
@@ -26,8 +27,7 @@ export struct ConnectionsDestination {
   @Require @Param connected: boolean;
   @Require @Param featureEnabled: boolean;
   @Require @Param model: ConnectionsPresentation;
-  // Index registers this legacy preference until the storage migration.
-  @Local private tab: ConnectionStateFilter = AppStorage.get<ConnectionStateFilter>('connectionStateFilter') ?? 'active';
+  @Local private tab: ConnectionStateFilter = readFilter();
   @Local private showDetail: boolean = false;
   @Local private detailId: string = '';
   @Param controller: UiConnectionsController | undefined = undefined;
@@ -288,7 +288,7 @@ export struct ConnectionsDestination {
         searchOpen: this.model.searchOpen,
         searchQuery: this.model.query,
         onChangeTab: (tab: ConnectionStateFilter): void => {
-          if (AppStorage.set('connectionStateFilter', tab)) {
+          if (writeFilter(tab)) {
             this.tab = tab;
           } else {
             this.notify(tr('operation_failed_try_again'));

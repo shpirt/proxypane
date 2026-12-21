@@ -12,6 +12,9 @@ def replace(path, anchor, replacement):
 
 def inject_pages(app, fixture):
     root = app / 'entry/src/main/ets'
+    preferences = root / 'control/DisplayPreferences.ets'
+    if not preferences.is_file():
+        raise ValueError('Pages requires V2 display preferences. Use the matching test revision for older controls.')
     if fixture == 'medium':
         # A 2880 px landscape window lays out at 800 vp. Assert the observed breakpoint in the suite.
         anchor = 'onWindowStageCreate(windowStage: window.WindowStage): void {'
@@ -46,9 +49,7 @@ def inject_pages(app, fixture):
     this.nodeLatencyMap = { Atlas: { status: 'timeout', delayMs: null, errorCode: '' } };""")
     logs = root / 'components/LogDestination.ets'
     replace(logs, 'this.logView = view;', "this.logView = monitoringSignals().longLogs ? logSample() : view;")
-    # Historical V1 controls still run N04 and C02 with static logs.
-    if '@Component\nexport struct LogDestination {' not in logs.read_text():
-        replace(logs, '@ComponentV2\nexport struct LogDestination {', '''@ComponentV2
+    replace(logs, '@ComponentV2\nexport struct LogDestination {', '''@ComponentV2
 export struct LogDestination {
   @Local private signals: MonitoringSignals = monitoringSignals();
 
@@ -70,8 +71,7 @@ export struct LogDestination {
     runtime.write_text("import { monitoringSignals } from './MonitoringSignals';\nimport { connectionsSample, rejectClose, historySample } from './UITestPages';\n" + runtime.read_text())
     index = root / 'pages/Index.ets'
     index.write_text("import { monitoringSignals } from '../control/MonitoringSignals';\n" + index.read_text())
-    if '@Component\nstruct Index {' not in index.read_text():
-        inject_home(index)
+    inject_home(index)
     # Observe presentation requests without exporting files or changing the clipboard.
     replace(index, "this.copyPlainText(tr('visible_logs'), text);",
             "monitoringSignals().share = text.includes('sample.example') ? 'copy' : 'empty';")
@@ -79,9 +79,21 @@ export struct LogDestination {
             "onExport: (): void => { monitoringSignals().share = 'export'; }")
     toast = 'this.getUIContext().getPromptAction().showToast({ message: message, duration: 1800 });'
     replace(index, toast, toast + "\n      monitoringSignals().toast = message;")
-    # Locale changes are local to this test process, even if aa test is interrupted.
-    replace(index, "PersistentStorage.persistProp('appLanguage', 'system');",
-            "if (!AppStorage.has('appLanguage')) AppStorage.setOrCreate('appLanguage', 'system');")
+    # Pages tests never touch the installed app's persisted preferences.
+    preferences.write_text("""import { ConnectionStateFilter, LanguagePreference } from '@proxypane/contract';
+import { uiSignals } from './UiSignals';
+
+export function readLanguage(): LanguagePreference { return uiSignals().language; }
+export function readFilter(): ConnectionStateFilter { return uiSignals().filter; }
+export function writeLanguage(value: LanguagePreference): boolean {
+  uiSignals().language = value;
+  return true;
+}
+export function writeFilter(value: ConnectionStateFilter): boolean {
+  uiSignals().filter = value;
+  return true;
+}
+""")
     replace(index, 'connected: this.session.online(),\n          featureEnabled:',
             "connected: monitoringSignals().connections,\n          featureEnabled:")
     inject_width(root)
@@ -113,10 +125,16 @@ def inject_home(index):
         replace(index, anchor, anchor + f"\n    context.eventHub.{action}('ui-home-sample', this.sampleHome);")
 
 
+def inject_signals(root):
+    shutil.copyfile(root.parents[1] / 'ohosTest/ets/test/UiSignals.ets', root / 'control/UiSignals.ets')
+
+
 def inject_width(root):
+    inject_signals(root)
     index = root / 'pages/Index.ets'
+    index.write_text("import { uiSignals } from '../control/UiSignals';\n" + index.read_text())
     replace(index, 'return this.breakpoint !== undefined ? this.breakpoint.widthBreakpoint : WidthBreakpoint.WIDTH_SM;',
             """const width = this.breakpoint !== undefined ? this.breakpoint.widthBreakpoint : WidthBreakpoint.WIDTH_SM;
-    AppStorage.setOrCreate('ui-width', width >= WidthBreakpoint.WIDTH_LG ? 'lg' :
-      (width >= WidthBreakpoint.WIDTH_MD ? 'md' : 'sm'));
+    uiSignals().width = width >= WidthBreakpoint.WIDTH_LG ? 'lg' :
+      (width >= WidthBreakpoint.WIDTH_MD ? 'md' : 'sm');
     return width;""")

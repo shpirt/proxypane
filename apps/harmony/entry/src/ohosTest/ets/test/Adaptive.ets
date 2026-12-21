@@ -1,6 +1,7 @@
+import { uiSignals } from './UiSignals';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { window } from '@kit.ArkUI';
-import { ThemeMode } from '@proxypane/contract';
+import { LanguagePreference, ThemeMode } from '@proxypane/contract';
 import { applyApplicationColorMode } from '../../../main/ets/theme/ThemeTokens';
 import { required, restart, tap } from './Actions';
 import { bounds, gone } from './Checks';
@@ -14,8 +15,8 @@ async function screen(driver: Driver, name: string): Promise<void> {
   if (!await driver.screenCapture(dir + '/' + name + '.png')) throw new Error('Missing ' + name);
 }
 
-async function layout(driver: Driver, language: string, theme: ThemeMode, scale: number): Promise<void> {
-  AppStorage.set('appLanguage', language);
+async function layout(driver: Driver, language: LanguagePreference, theme: ThemeMode, scale: number): Promise<void> {
+  uiSignals().language = language;
   await restart(driver);
   const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
   const win = await window.getLastWindow(ctx);
@@ -27,7 +28,7 @@ async function layout(driver: Driver, language: string, theme: ThemeMode, scale:
     app.setFontSizeScale(scale);
     await screen(driver, language + '-home');
     if (Math.abs((ctx.config.fontSizeScale ?? 1) - scale) > 0.05) throw new Error('Font scale not applied');
-    if (scale >= 1.2 && AppStorage.get<string>('ui-width') === 'sm') {
+    if (scale >= 1.2 && uiSignals().width === 'sm') {
       const home = await bounds(driver, 'home-profile-row');
       const x = Math.floor((home.left + home.right) / 2);
       await driver.swipe(x, home.top, x, 150, 1200);
@@ -95,12 +96,12 @@ async function layout(driver: Driver, language: string, theme: ThemeMode, scale:
 }
 
 export async function adaptive(driver: Driver): Promise<void> {
-  const language = AppStorage.get<string>('appLanguage') ?? 'system';
+  const language = uiSignals().language;
   try {
     await layout(driver, 'zh-Hans', 'light', 1);
     await layout(driver, 'zh-Hant', 'dark', 1);
     await layout(driver, 'en', 'light', 1.3);
   } finally {
-    AppStorage.set('appLanguage', language);
+    uiSignals().language = language;
   }
 }

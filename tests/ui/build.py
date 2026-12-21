@@ -43,15 +43,17 @@ def verify_ordinary(path):
         code = hap.read('ets/modules.abc')
         if not code or any(marker in code for marker in
                            (b'UITestHold', b'UITestSubscription', b'UITestPages', b'ui-policy', b'ui-long', b'ui-width',
-                            b'ui-monitoring', b'ui-settings', b'ui-home-sample', b'ui-node-sample', b'entry_test')):
+                            b'ui-signals', b'ui-monitoring', b'ui-settings', b'ui-home-sample', b'ui-node-sample', b'entry_test')):
             raise ValueError('Unexpected ordinary HAP bytecode')
 
 
 def inject_latency(app, stale=False):
     """Only in the isolated staging copy. Keep production sorting and selection intact."""
     root = app / 'entry/src/main/ets'
-    if not stale:
-        from pages import inject_width, replace
+    from pages import inject_signals, inject_width, replace
+    if stale:
+        inject_signals(root)
+    else:
         inject_width(root)
         index = root / 'pages/Index.ets'
         shutil.copyfile(Path(__file__).with_name('nodes.ets'), root / 'control/UITestNodes.ets')
@@ -62,7 +64,8 @@ def inject_latency(app, stale=False):
     this.nodes.update(nodeSample(state, phase));
   };
 
-  aboutToAppear(): void {''')
+  aboutToAppear(): void {
+    uiSignals().language = this.preference;''')
         for action in ('on', 'off'):
             anchor = f"context.eventHub.{action}('pp:configuration', this.updateLanguage);"
             replace(index, anchor, anchor + f"\n    context.eventHub.{action}('ui-node-sample', this.sampleNodes);")
@@ -129,20 +132,13 @@ def native_builder():
     return native
 
 
-def legacy_control(revision):
-    # Historical controls retain their committed CMake packaging and dependency checks.
-    cmake = str(APP / 'entry/src/main/cpp/CMakeLists.txt')
-    source = subprocess.check_output(['git', 'show', revision + ':' + cmake], cwd=ROOT)
-    return b'target_link_libraries(proxypane PRIVATE ppcore)' in source.splitlines()
-
-
-def verify_core(pair, config, pin, inputs, legacy=False):
+def verify_core(pair, config, pin, inputs):
     native = native_builder()
     library = (inputs / pin['build']['library']).read_bytes()
     if hashlib.sha256(library).hexdigest() != pin['build']['artifactSha256']:
         raise ValueError('Core changed during build')
     try:
-        native.check_package(pair / 'entry-default-unsigned.hap', config, pin['id'], pin['build'], library, legacy_control=legacy)
+        native.check_package(pair / 'entry-default-unsigned.hap', config, pin['id'], pin['build'], library)
     except (native.BuildError, zipfile.BadZipFile) as exc:
         raise ValueError('Invalid UI package or core: ' + str(exc)) from exc
 
@@ -242,7 +238,7 @@ def verify_request(pair, manifest):
     validate_core(inputs, pin)
     if manifest['core'] != pin['build']['artifactSha256']:
         raise ValueError('Core mismatch')
-    verify_core(pair, config, pin, inputs, not manifest['workspace'] and legacy_control(source))
+    verify_core(pair, config, pin, inputs)
 
 
 def reusable(dest, key, fixture):
@@ -337,16 +333,14 @@ def build_locked(ref, fixture, rebuild, directory):
                 if child.is_symlink() and not child.resolve().is_relative_to(Path(tmp)):
                     raise ValueError('Dependency escapes UI snapshot')
         library = pin['build']['library']
-        legacy = not workspace and legacy_control(rev)
-        if not legacy:
-            native_builder().stage_library(app, library, (app / '.core-inputs' / library).read_bytes())
+        native_builder().stage_library(app, library, (app / '.core-inputs' / library).read_bytes())
         if fixture is None:
             # Untouched archive, no test overlay, bundle substitution or installation.
             subprocess.run(['devecocli', 'build', '--modules', 'entry', '--build-mode', 'debug'], cwd=app, check=True)
             outputs = app / 'entry/build/default/outputs/default'
             hap = outputs / 'entry-default-unsigned.hap'
             verify_ordinary(hap)
-            verify_core(outputs, config, pin, inputs, legacy)
+            verify_core(outputs, config, pin, inputs)
             return f'PASS ordinary debug HAP {rev} sha256={sha(hap)}'
         if (app / SUITE).exists():
             shutil.rmtree(app / SUITE)  # Only the temporary archive copy.
@@ -369,7 +363,7 @@ def build_locked(ref, fixture, rebuild, directory):
             shutil.copyfile(app / 'entry/build/default/outputs' / target / name, path)
             verify_hap(path, 'entry' if target == 'default' else 'entry_test')
             hashes[name] = sha(path)
-        verify_core(dest, config, pin, inputs, legacy)
+        verify_core(dest, config, pin, inputs)
         suite = {str(p.relative_to(app / SUITE)): sha(p) for p in (app / SUITE).rglob('*') if p.is_file()}
         if workspace and source != source_digest(workspace_files(rev)):
             raise ValueError('Workspace changed during build')

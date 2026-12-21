@@ -40,6 +40,29 @@ class WorkflowRules(unittest.TestCase):
         code, err = self.run_check(files)
         self.assertEqual(code, 0, err)
 
+    def test_v1_in_each_source_set(self):
+        for name, code in (
+            ('apps/harmony/entry/src/main/ets/Page.ets', '@Component\nstruct Page {}'),
+            ('apps/harmony/entry/src/ohosTest/ets/Test.ets', '@Watch("update") @State count: number'),
+            ('apps/harmony/entry/src/main/ets/Item.ets', '@Track item: string'),
+            ('tests/ui/hold.ets', 'AppStorage.get<boolean>("test")'),
+            ('tests/ui/pages.py', """replace(index, anchor, "PersistentStorage.persistProp('key', 0)")"""),
+        ):
+            with self.subTest(name=name):
+                self.assertRejected({name: code}, 'V1 state')
+
+    def test_only_fixed_import_allowed(self):
+        self.assertAccepted({check.PREFERENCES: check.LEGACY_IMPORT})
+        for text in (check.LEGACY_IMPORT.replace('appLanguage', 'otherKey'),
+                     check.LEGACY_IMPORT + "\nAppStorage.set('appLanguage', 'en');"):
+            self.assertRejected({check.PREFERENCES: text}, 'V1 state')
+        self.assertRejected({'tests/ui/copy.ets': check.LEGACY_IMPORT}, 'V1 state')
+
+    def test_v2_and_historical_probes(self):
+        self.assertAccepted({'apps/harmony/entry/src/main/ets/Page.ets':
+                             '@ComponentV2 @ObservedV2 @ReusableV2 AppStorageV2 PersistenceV2',
+                             'spikes/probe/Page.ets': '@Component @State'})
+
     def test_baseline_passes(self):
         self.assertAccepted({})
 

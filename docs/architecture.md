@@ -160,7 +160,7 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 ### 应用语言
 
-[语言匹配](../modules/contract/Localization.ts)按系统偏好顺序选择支持的语言。中文优先使用明确的文字标记，未标记时港澳台使用繁体，其他地区使用简体。没有匹配项时使用英语。手动选择优先，入口页用 PersistentStorage 保存选择，恢复跟随系统时重新读取偏好列表。
+[语言匹配](../modules/contract/Localization.ts)按系统偏好顺序选择支持的语言。中文优先使用明确的文字标记，未标记时港澳台使用繁体，其他地区使用简体。没有匹配项时使用英语。手动选择优先，[展示偏好](../apps/harmony/entry/src/main/ets/control/DisplayPreferences.ets)通过 PersistenceV2 保存语言和连接筛选，恢复跟随系统时重新读取偏好列表。
 
 [入口页](../apps/harmony/entry/src/main/ets/pages/Index.ets)监听系统配置变化和前台事件，销毁时注销。系统语言偏好不可读时尝试系统语言，再回退到英语。无法创建指定语言的资源管理器时临时使用系统资源，保留用户选择供下次刷新重试。配置、测速地址或手动包名表单打开时，等表单关闭后再读取最新系统语言，避免重建控件丢失草稿。生效语言变化时替换[资源读取器](../apps/harmony/entry/src/main/ets/control/Language.ets)，按新语言重建控件，重新投影会话和配置错误，通过原通知队列更新同一条通知。运行时和 VPN 会话由原所有者持有。模板按语言缓存，参数只替换一次。节点名称、订阅名称和应用目录中的品牌名按原文显示。取舍见 [ADR 0013](decisions/0013-localization.md)。
 

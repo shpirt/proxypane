@@ -1,3 +1,4 @@
+import { uiSignals } from './UiSignals';
 import { selected } from './Offline';
 import { monitoringSignals } from './MonitoringSignals';
 import { fileIo } from '@kit.CoreFileKit';
@@ -86,7 +87,7 @@ export async function processLogs(driver: Driver): Promise<void> {
   const full = await bounds(driver, 'logs-text');
   await tap(driver, 'process-logs-btn');
   await required(driver, 'process-more-btn');
-  const split = AppStorage.get<string>('ui-width') !== 'sm';
+  const split = uiSignals().width !== 'sm';
   if (!split) await gone(driver, 'process-logs-btn');
   if (split) {
     const part = await bounds(driver, 'logs-text');
@@ -163,13 +164,12 @@ async function rejectedClose(driver: Driver, action: string): Promise<void> {
 }
 
 export async function connections(driver: Driver): Promise<void> {
-  const previous = AppStorage.get<string>('connectionStateFilter');
-  if (!previous) throw new Error('No persisted filter');
+  const previous = uiSignals().filter;
   try {
     await checkConnections(driver);
   } finally {
-    AppStorage.setOrCreate('connectionStateFilter', previous);
-    if (AppStorage.get<string>('connectionStateFilter') !== previous) throw new Error('Filter cleanup failed');
+    uiSignals().filter = previous;
+    if (uiSignals().filter !== previous) throw new Error('Filter cleanup failed');
   }
 }
 
@@ -218,7 +218,7 @@ async function checkConnections(driver: Driver): Promise<void> {
   await keyboard(driver, false);
   const left = await bounds(driver, 'conn-row-0');
   const right = await bounds(driver, 'conn-row-1');
-  if ((right.left >= left.right) !== (AppStorage.get<string>('ui-width') !== 'sm')) {
+  if ((right.left >= left.right) !== (uiSignals().width !== 'sm')) {
     throw new Error('Wrong connection lanes');
   }
   const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
@@ -265,7 +265,7 @@ export async function visualLogs(driver: Driver): Promise<void> {
   await keyboard(driver, false);
   await stable(driver, field, initial);
   await tail(driver, 'keyboard');
-  if (AppStorage.get<string>('ui-width') !== 'sm') {
+  if (uiSignals().width !== 'sm') {
     const full = await bounds(driver, 'logs-text');
     await tap(driver, 'process-logs-btn');
     await record(6);
@@ -286,8 +286,7 @@ export async function visualLogs(driver: Driver): Promise<void> {
 }
 
 export async function connectionUpdates(driver: Driver): Promise<void> {
-  const previous = AppStorage.get<string>('connectionStateFilter');
-  if (!previous) throw new Error('No persisted filter');
+  const previous = uiSignals().filter;
   const first = 'conn-row-0';
   const second = 'conn-row-1';
   const action = 'conn-swipe-close-item1';
@@ -358,7 +357,7 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
     await gone(driver, 'conn-detail-cancel-btn');
     await inside(driver, first, 'host2.example');
   } finally {
-    AppStorage.setOrCreate('connectionStateFilter', previous);
+    uiSignals().filter = previous;
   }
 }
 

@@ -1,3 +1,4 @@
+import { uiSignals } from './UiSignals';
 import { homeUpdates } from './HomeUpdates';
 import { settingsSignals } from './SettingsSignals';
 import { nodeUpdates } from './NodeUpdates';
@@ -46,7 +47,7 @@ async function offline(scenario: (driver: Driver) => Promise<void>, withQuotaA: 
       const driver = await launch();
       await required(driver, 'home-status-card');
       const width = abilityDelegatorRegistry.getArguments().parameters['-s width'];
-      if (width && AppStorage.get<string>('ui-width') !== width) throw new Error('Wrong window breakpoint');
+      if (width && uiSignals().width !== width) throw new Error('Wrong window breakpoint');
       await scenario(driver);
     });
   }, withQuotaA, subscriptionB);
@@ -96,11 +97,11 @@ export default function suite(): void {
     it('N03', 0, async () => { await offline(rapid); });
     it('N05', 0, async () => { await offline(nodeUpdates); });
     it('N04', 0, async () => {
-      AppStorage.setOrCreate('ui-filter', true);
+      uiSignals().filtered = true;
       try {
         await offline(filter);
       } finally {
-        AppStorage.setOrCreate('ui-filter', false);
+        uiSignals().filtered = false;
       }
     });
     it('S01', 0, async () => { await offline(settings); });

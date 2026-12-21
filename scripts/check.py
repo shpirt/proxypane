@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only checks for the project initiation documents and JSON files."""
+"""Read-only repository rules for documentation, JSON and ArkUI state."""
 
 import argparse
 import html
@@ -34,6 +34,34 @@ IGNORED_DIRS = {
 CONFLICT = re.compile(r"^(?:(?:<{7}|>{7}|\|{7})(?: .*)?|={7})$")
 
 
+LEGACY_STATE = re.compile(
+    r"@\s*(?:Component|Reusable|State|Prop|Link|Provide|Consume|Observed|ObjectLink|Watch|Track|"
+    r"(?:Local)?Storage(?:Link|Prop))\b|\b(?:AppStorage|PersistentStorage|LocalStorage|Environment)\b|\$\$this\b"
+)
+PREFERENCES = 'apps/harmony/entry/src/main/ets/control/DisplayPreferences.ets'
+# Only the two original keys can be imported. Never exempt the entire module.
+LEGACY_IMPORT = """function readLegacy(): DisplayPreferences {
+  PersistentStorage.persistProp('appLanguage', 'system');
+  PersistentStorage.persistProp('connectionStateFilter', 'active');
+  const data = new DisplayPreferences();
+  data.language = languagePreference(AppStorage.get<string>('appLanguage') ?? 'system');
+  data.filter = validFilter(AppStorage.get<string>('connectionStateFilter'));
+  return data;
+}"""
+
+
+def state_source(name):
+    return (name.startswith('apps/harmony/') and name.endswith(('.ets', '.ts'))
+            or name.startswith('tests/ui/') and name.endswith(('.ets', '.ts', '.py')))
+
+
+def state_errors(name, document):
+    if name == PREFERENCES:
+        document = document.replace(LEGACY_IMPORT, '\n' * LEGACY_IMPORT.count('\n'), 1)
+    return [f"{name}:{document.count(chr(10), 0, match.start()) + 1}: V1 state {match.group()} is forbidden"
+            for match in LEGACY_STATE.finditer(document)]
+
+
 def source_files(root):
     """Prune generated/dependency directories and never follow symlinks."""
     for directory, dirs, files in os.walk(root, followlinks=False):
@@ -44,7 +72,8 @@ def source_files(root):
         )
         for name in sorted(files):
             path = Path(directory) / name
-            if not path.is_symlink() and path.suffix.lower() in {".md", ".json"}:
+            if not path.is_symlink() and (path.suffix.lower() in {".md", ".json"}
+                                          or state_source(path.relative_to(root).as_posix())):
                 yield path
 
 
@@ -227,6 +256,9 @@ def check(root):
         except (OSError, UnicodeError) as error:
             errors.append(f"{name}: cannot read UTF-8 text ({error})")
             continue
+        if state_source(name):
+            errors.extend(state_errors(name, document))
+            continue
         if path.suffix.lower() == ".json":
             json_count += 1
             try:
@@ -252,14 +284,14 @@ def check(root):
         print("ERROR " + error, file=sys.stderr)
     print(f"{'FAIL' if errors else 'PASS'}: {markdown_count} Markdown files, "
           f"{json_count} JSON files, {len(errors)} errors.")
-    print("Scope: documentation and JSON syntax only; no HarmonyOS build or device validation.")
+    print("Scope: documentation, JSON syntax and ArkUI state tokens; no HarmonyOS build or device validation.")
     return 1 if errors else 0
 
 
 def main():
     parser = argparse.ArgumentParser(
         description="Read-only project checks: required documents, Markdown local "
-        "link destinations/newlines/conflict markers, and strict JSON syntax.",
+        "link destinations/newlines/conflict markers, strict JSON syntax and ArkUI state tokens.",
         epilog="Skips generated/dependency directories, symlinks, Markdown code "
         "blocks/spans, external URLs, absolute paths and anchors. Does not fetch "
         "remote URLs, validate anchor names, build native code or modify files.",
