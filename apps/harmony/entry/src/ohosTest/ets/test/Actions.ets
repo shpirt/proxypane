@@ -1,5 +1,6 @@
+import { uiSignals } from './UiSignals';
 import { i18n } from '@kit.LocalizationKit';
-import { languagePreference, resolveLanguage } from '@proxypane/contract';
+import { resolveLanguage } from '@proxypane/contract';
 import { abilityDelegatorRegistry, Component, Driver, ON } from '@kit.TestKit';
 
 export async function launch(): Promise<Driver> {
@@ -27,7 +28,7 @@ export async function tap(driver: Driver, id: string): Promise<void> {
 export async function appLabel(key: string): Promise<string> {
   const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
   const config = ctx.resourceManager.getConfigurationSync();
-  const preference = languagePreference(AppStorage.get<string>('appLanguage') ?? 'system');
+  const preference = uiSignals().language;
   const languages = i18n.System.getPreferredLanguageList();
   config.locale = resolveLanguage(preference, languages.length ? languages : [i18n.System.getSystemLanguage()]);
   return ctx.resourceManager.getOverrideResourceManager(config).getStringByNameSync(key);

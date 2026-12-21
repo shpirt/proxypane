@@ -22,7 +22,10 @@ class BuildTest(unittest.TestCase):
         profiles = build.SUITE / 'ets/test/Profiles.ets'
         (self.root / profiles).parent.mkdir(parents=True, exist_ok=True)
         (self.root / profiles).write_bytes((build.ROOT / build.APP / profiles).read_bytes())
+        signals = build.SUITE / 'ets/test/UiSignals.ets'
+        (self.root / signals).write_bytes((build.ROOT / build.APP / signals).read_bytes())
         build.inject_latency(self.root)
+        self.assertEqual((self.root / signals).read_bytes(), (self.root / ets / 'control/UiSignals.ets').read_bytes())
         access = (self.root / ets / 'control/HarmonyProfileAccess.ets').read_text()
         self.assertIn('new SubscriptionDownloader(new UITestSubscription())', access)
         self.assertNotIn('new HarmonySubscriptionTransport()', access)
@@ -32,7 +35,7 @@ class BuildTest(unittest.TestCase):
         index = (self.root / ets / 'pages/Index.ets').read_text()
         for action in ('on', 'off'):
             self.assertIn(f"context.eventHub.{action}('ui-node-sample', this.sampleNodes);", index)
-        self.assertIn("AppStorage.setOrCreate('ui-width', width", index)
+        self.assertIn("uiSignals().width = width", index)
 
     def test_home_sample_listener_is_scoped_to_the_root(self):
         index = self.root / 'Index.ets'
@@ -53,7 +56,8 @@ class BuildTest(unittest.TestCase):
                              ('com.shpirt.proxypane', b'ui-node-sample'),
                              ('com.shpirt.proxypane', b'UITestSubscription'),
                              ('com.shpirt.proxypane', b'UITestPages'), ('com.shpirt.proxypane', b'ui-policy'),
-                             ('com.shpirt.proxypane', b'ui-width'), ('com.shpirt.proxypane', b'ui-monitoring')]:
+                             ('com.shpirt.proxypane', b'ui-width'), ('com.shpirt.proxypane', b'ui-signals'),
+                              ('com.shpirt.proxypane', b'ui-monitoring')]:
             with self.subTest(bundle=bundle, code=code), zipfile.ZipFile(path, 'w') as hap:
                 hap.writestr('module.json', json.dumps(dict(app=dict(bundleName=bundle), module=dict(name='entry'))))
                 hap.writestr('ets/modules.abc', code)

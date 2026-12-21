@@ -1,3 +1,4 @@
+import { uiSignals } from './UiSignals';
 import { settingsSignals } from './SettingsSignals';
 import { SubscriptionQuota } from '@proxypane/profile-store';
 import { defaultSessionPreferences, serializeSessionPreferences } from '@proxypane/contract';
@@ -15,7 +16,7 @@ export const members = ['Atlas', 'Beryl', 'Cedar', 'Dune', 'Ember', 'Fern', 'Gla
 export function profileBody(reverse: boolean): string {
   const names = members.slice();
   if (reverse) names.reverse();
-  const filtered = AppStorage.get<boolean>('ui-filter');
+  const filtered = uiSignals().filtered;
   const tags = JSON.stringify(names);
   const groups = [
     `{"type":"selector","tag":"Manual","outbounds":${filtered ? '["Atlas"]' : tags},"default":"Atlas"}`,

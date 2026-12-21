@@ -43,15 +43,17 @@ def verify_ordinary(path):
         code = hap.read('ets/modules.abc')
         if not code or any(marker in code for marker in
                            (b'UITestHold', b'UITestSubscription', b'UITestPages', b'ui-policy', b'ui-long', b'ui-width',
-                            b'ui-monitoring', b'ui-settings', b'ui-home-sample', b'ui-node-sample', b'entry_test')):
+                            b'ui-signals', b'ui-monitoring', b'ui-settings', b'ui-home-sample', b'ui-node-sample', b'entry_test')):
             raise ValueError('Unexpected ordinary HAP bytecode')
 
 
 def inject_latency(app, stale=False):
     """Only in the isolated staging copy. Keep production sorting and selection intact."""
     root = app / 'entry/src/main/ets'
-    if not stale:
-        from pages import inject_width, replace
+    from pages import inject_signals, inject_width, replace
+    if stale:
+        inject_signals(root)
+    else:
         inject_width(root)
         index = root / 'pages/Index.ets'
         shutil.copyfile(Path(__file__).with_name('nodes.ets'), root / 'control/UITestNodes.ets')
@@ -62,7 +64,8 @@ def inject_latency(app, stale=False):
     this.nodes.update(nodeSample(state, phase));
   };
 
-  aboutToAppear(): void {''')
+  aboutToAppear(): void {
+    uiSignals().language = this.preference;''')
         for action in ('on', 'off'):
             anchor = f"context.eventHub.{action}('pp:configuration', this.updateLanguage);"
             replace(index, anchor, anchor + f"\n    context.eventHub.{action}('ui-node-sample', this.sampleNodes);")

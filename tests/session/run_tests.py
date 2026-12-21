@@ -23,7 +23,7 @@ TESTS = (
     'coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs',
     'derivation.test.cjs', 'profile_variants.test.cjs', 'host.test.cjs', 'client.test.cjs', 'connections.test.cjs', 'ui_contract.test.cjs', 'ui_controllers.test.cjs',
     'core_runtime_model.test.cjs', 'core_binding.test.cjs', 'core_handoff.test.cjs', *TRACE_TESTS, 'ui_session_lifecycle.test.cjs', 'entry_lifecycle.test.cjs', 'entry_runtime.test.cjs', 'profile_binding.test.cjs', 'notification.test.cjs',
-    'profile_validation.test.cjs', 'local_socket.test.cjs', 'node_list.test.cjs', 'preferences.test.cjs', 'localization.test.cjs', 'subscription_paste.test.cjs',
+    'profile_validation.test.cjs', 'local_socket.test.cjs', 'node_list.test.cjs', 'preferences.test.cjs', 'display_preferences.test.cjs', 'localization.test.cjs', 'subscription_paste.test.cjs',
     'app_catalog.test.cjs', 'subscription_fixture.test.cjs', 'process_history.test.cjs', 'log_stream.test.cjs', 'diagnostic_export.test.cjs',
 )
 
@@ -55,7 +55,7 @@ def compile_ts(node, tsc, output):
     cmd.extend([str(ROOT / 'apps/harmony/entry/src/main/ets/vpnability/VpnAbility.ets'),
                 str(output / 'apps/harmony/vpn/VpnAbility.js')])
     for adapter in ('ControlRevision', 'CoreHandoff', 'Language', 'LifecycleLog', 'VpnAuthObserver', 'LogListSource', 'DiagnosticExport', 'SubscriptionPaste',
-                    'HarmonyPreferencesStorage', 'LocalSocketTransport', 'EntryRuntime', 'SessionPresentation', 'ProfileBinding', 'HarmonyProfileAccess'):
+                    'DisplayPreferences', 'HarmonyPreferencesStorage', 'LocalSocketTransport', 'EntryRuntime', 'SessionPresentation', 'ProfileBinding', 'HarmonyProfileAccess'):
         cmd.extend([str(ROOT / f'apps/harmony/entry/src/main/ets/control/{adapter}.ets'),
                     str(output / f'apps/harmony/vpn/{adapter}.js')])
     for component in ('HarmonyAppCatalog', 'ProfileFormat'):

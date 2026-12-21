@@ -1,22 +1,24 @@
+import { uiSignals } from './UiSignals';
 import { verifySelection } from './Grid';
 import { Driver, ON } from '@kit.TestKit';
 import { appLabel, nodes, required, restart, tap } from './Actions';
 
 export async function pending(driver: Driver, operation: string, first: string, overlap: () => Promise<void>): Promise<void> {
-  AppStorage.setOrCreate(operation, true);
-  AppStorage.setOrCreate(operation + '-entered', false);
-  AppStorage.setOrCreate(operation + '-expired', false);
+  const barrier = uiSignals().barrier(operation);
+  barrier.armed = true;
+  barrier.entered = false;
+  barrier.expired = false;
   try {
     await tap(driver, first);
     const deadline = Date.now() + 4000;
-    while (!AppStorage.get<boolean>(operation + '-entered')) {
+    while (!barrier.entered) {
       if (Date.now() > deadline) throw new Error('Barrier not entered ' + operation);
       await driver.delayMs(50);
     }
     await overlap();
-    if (AppStorage.get<boolean>(operation + '-expired')) throw new Error('No overlap');
+    if (barrier.expired) throw new Error('No overlap');
   } finally {
-    AppStorage.setOrCreate(operation, false);
+    barrier.armed = false;
   }
 }
 

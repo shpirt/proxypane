@@ -1,3 +1,4 @@
+import { uiSignals } from './UiSignals';
 import { SettingsSignals, settingsSignals } from './SettingsSignals';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { parseSessionPreferences, SessionPreferences } from '@proxypane/contract';
@@ -242,7 +243,7 @@ export async function catalog(driver: Driver): Promise<void> {
   await required(driver, 'app-proxy-empty-warn');
   await tap(driver, 'app-proxy-open-manual-row');
   const input = await bounds(driver, 'manual-bundle-input');
-  if (AppStorage.get<string>('ui-width') !== 'sm') {
+  if (uiSignals().width !== 'sm') {
     const screen = await driver.getDisplaySize();
     if (Math.abs(input.left + input.right - screen.x) > 10 || input.top > screen.y * 0.7) {
       throw new Error('Expected centered sheet');
