@@ -18,10 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from packages import link_packages  # noqa: E402  (sibling module)
 
 ADAPTERS = ('HarmonyTunnel', 'HarmonyExtensionExit', 'HarmonyVpnConfig')
+TRACE_TESTS = ('selection_model.test.cjs', 'session_interleavings.test.cjs')
 TESTS = (
     'coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs',
     'derivation.test.cjs', 'profile_variants.test.cjs', 'host.test.cjs', 'client.test.cjs', 'connections.test.cjs', 'ui_contract.test.cjs', 'ui_controllers.test.cjs',
-    'core_runtime_model.test.cjs', 'core_binding.test.cjs', 'core_handoff.test.cjs', 'selection_model.test.cjs', 'ui_session_lifecycle.test.cjs', 'entry_lifecycle.test.cjs', 'entry_runtime.test.cjs', 'profile_binding.test.cjs', 'notification.test.cjs',
+    'core_runtime_model.test.cjs', 'core_binding.test.cjs', 'core_handoff.test.cjs', *TRACE_TESTS, 'ui_session_lifecycle.test.cjs', 'entry_lifecycle.test.cjs', 'entry_runtime.test.cjs', 'profile_binding.test.cjs', 'notification.test.cjs',
     'profile_validation.test.cjs', 'local_socket.test.cjs', 'node_list.test.cjs', 'preferences.test.cjs', 'localization.test.cjs', 'subscription_paste.test.cjs',
     'app_catalog.test.cjs', 'subscription_fixture.test.cjs', 'process_history.test.cjs', 'log_stream.test.cjs', 'diagnostic_export.test.cjs',
 )
@@ -83,10 +84,10 @@ def main():
     parser.add_argument('--compile-only', type=Path, help='compile TS and adapters into this directory and exit')
     parser.add_argument('--compiled-ts', type=Path, help='reuse precompiled read-only TS output from this directory')
     parser.add_argument('--only', choices=TESTS, help='run only this single test script')
-    parser.add_argument('--trace', help='replay one comma-separated selection model trace')
+    parser.add_argument('--trace', help='replay one comma-separated model trace')
     args = parser.parse_args()
-    if args.trace is not None and (not args.trace or args.only != 'selection_model.test.cjs' or args.compile_only):
-        parser.error('--trace requires --only selection_model.test.cjs and a nonempty trace')
+    if args.trace is not None and (not args.trace or args.only not in TRACE_TESTS or args.compile_only):
+        parser.error(f'--trace requires --only {" or ".join(TRACE_TESTS)} and a nonempty trace')
     if args.compile_only and args.compiled_ts:
         parser.error('--compile-only and --compiled-ts are mutually exclusive')
 

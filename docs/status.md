@@ -1,6 +1,6 @@
 # 项目状态
 
-更新于 2026-12-20，代码基线为 `main` 的 [PR #129](https://github.com/shpirt/proxypane/pull/129) 合并提交 `0a979a1`。任务依赖见[路线图](roadmap.md)，版本与安装渠道见[README](../README.md)。
+更新于 2026-12-21，代码基线为 `main` 的 [PR #130](https://github.com/shpirt/proxypane/pull/130) 合并提交 `a84f98d`。任务依赖见[路线图](roadmap.md)，版本与安装渠道见[README](../README.md)。
 
 ## 当前任务
 
@@ -31,6 +31,7 @@
 
 ## 已完成的工作包
 
+- [M4-009 会话并发验证](tasks/M4-009-session-interleavings.md)已完成[主机回放与负向对照](evidence/2026-12-21-session-interleavings.md)。
 - M1 [附条件 Go](reviews/2026-10-11-m1-go-review.md) 覆盖 [M1-001 平台](tasks/M1-001-vpn-spike.md)、[M1-002 数据路径](tasks/M1-002-native-core-spike.md) 和 [M1-004 控制通道](tasks/M1-004-ipc-spike.md)。[M1-003 分发](tasks/M1-003-distribution-feasibility.md#验收与证据)已有公开版本依据，逐版资格仍由 M5 核验。
 - 配置与界面基线包括 [M2-003 存储](tasks/M2-003-config-storage.md)、[M3-002 手机界面](tasks/M3-002-mobile-ui.md)、[M3-003 路由与 DNS](tasks/M3-003-routing-dns.md) 和 [M3-007 存储迁移](tasks/M3-007-profile-storage.md)。当前存储策略以[架构](architecture.md)和后续迁移记录为准。
 - [M3-004 界面](tasks/M3-004-ui-redesign.md)、[M3-005 自适应](tasks/M3-005-adaptive-ui.md)、[M3-008 日志](tasks/M3-008-log-improvements.md)、[M3-009 国际化](tasks/M3-009-internationalization.md)、[M3-010 配置派生](tasks/M3-010-singbox-profile-hardening.md)、[M3-011 UI 自动化](tasks/M3-011-ui-automation.md)已按交付范围收尾，见[复核与隔离实测](evidence/2026-12-20-q1-close.md)。
