@@ -29,9 +29,9 @@
 
 ### C0 · 最小可回放实验
 
-- [ ] 对照 [生命周期](../../modules/contract/SessionLifecycle.ts) 和 [重启步骤](../../modules/contract/UiSessionController.ts) 固定第一组轨迹。在线且支持 reload 时 runReconnect 优先重载。C0 沿用现有测试关闭替身的 reload 能力以进入停止、等待、启动路径，C2 另测真实重载回退。每次只统计初次建连之后的增量。正常重连对照应发起一次新启动。分别在停止未返回、停止成功后等待中、已发起新启动后再次停止。区分 runDisconnect 的命令准入和 disconnectVpn 的停止复用，另核对当时页面是否能触发该命令。前两种在第二次停止获准后应阻止启动，最后一种核对取消与迟到完成，不要求撤销已发出的调用。
-- [ ] 在 `session_interleavings.test.cjs` 先跑通这组轨迹，再决定是否抽测试辅助文件。扩展 [run_tests.py](../../tests/session/run_tests.py) 的测试登记与 --trace 白名单，保留原选择模型的回放和错误行为。跑全组与指定单条，重复回放结果一致，未知轨迹返回非零。回放标识使用稳定的场景名和动作名，例如 reconnect,stopAgain,stopAck，不使用遍历序号。
-- [ ] 用临时副本移除重启等待后的代次复核，确认测试在具体错误启动处失败。若现有定向测试已能检出同一错误，额外展示自动生成的不同交错及其断言。先证明方法能区分正确和错误结果，再扩展范围。
+- [x] 对照 [生命周期](../../modules/contract/SessionLifecycle.ts) 和 [重启步骤](../../modules/contract/UiSessionController.ts) 固定第一组轨迹。在线且支持 reload 时 runReconnect 优先重载。C0 沿用现有测试关闭替身的 reload 能力以进入停止、等待、启动路径，C2 另测真实重载回退。每次只统计初次建连之后的增量。正常重连对照应发起一次新启动。分别在停止未返回、停止成功后等待中、已发起新启动后再次停止。区分 runDisconnect 的命令准入和 disconnectVpn 的停止复用，另核对当时页面是否能触发该命令。前两种在第二次停止获准后应阻止启动，最后一种核对取消与迟到完成，不要求撤销已发出的调用。
+- [x] 在 `session_interleavings.test.cjs` 先跑通这组轨迹，再决定是否抽测试辅助文件。扩展 [run_tests.py](../../tests/session/run_tests.py) 的测试登记与 --trace 白名单，保留原选择模型的回放和错误行为。跑全组与指定单条，重复回放结果一致，未知轨迹返回非零。回放标识使用稳定的场景名和动作名，例如 reconnect,stopAgain,stopAck，不使用遍历序号。
+- [x] 用临时副本移除重启等待后的代次复核，确认测试在具体错误启动处失败。若现有定向测试已能检出同一错误，额外展示自动生成的不同交错及其断言。先证明方法能区分正确和错误结果，再扩展范围。
 
 C0 以扩展启动请求发出为分界，启动完成指扩展启动端口返回，控制通道的 start 应答另在 C1 验证。若停止发生在等待或扩展启动期间，同时枚举第二次停止应答先到和后到。停止先返回时才能单独检验代次复核，另一顺序还可能被 stopBusy 拦截，必须分别验证。首次停止已确认且等待尚未结束时，页面操作可能已禁用，记录命令层可达性。
 
@@ -69,8 +69,25 @@ C0 以扩展启动请求发出为分界，启动完成指扩展启动端口返�
 
 | 阶段 | 验证入口 | 结果 |
 | --- | --- | --- |
-| C0 | 计划使用 `python3 -B tests/session/run_tests.py --node "$PP_NODE" --tsc "$PP_TSC" --only session_interleavings.test.cjs`，追加 `--trace <轨迹>` 回放 | NOT RUN |
+| C0 | 使用 `python3 -B tests/session/run_tests.py --node "$PP_NODE" --tsc "$PP_TSC" --only session_interleavings.test.cjs`，追加 `--trace <轨迹>` 回放 | PASS |
 | C1、C2 | 同一入口按场景核对事件、写入和终态 | NOT RUN |
 | C3 | 去掉 --only 运行全套，另运行 `python3 -B tests/session/run_mutations.py --node "$PP_NODE" --tsc "$PP_TSC"`、`python3 -B scripts/check.py` 和 `git diff --check` | NOT RUN |
 
-该任务验证主机可控制的异步顺序。UI 渲染、系统杀进程、真实隧道和长时间稳定性不在本轮结论内，不要求重复安装设备包。下一步先在 C0 核对第二次停止的两个入口及代次变化时机。
+该任务验证主机可控制的异步顺序。UI 渲染、系统杀进程、真实隧道和长时间稳定性不在本轮结论内，不要求重复安装设备包。下一步从 C1 的启动授权与控制通道应答分离开始。
+
+### C0 复核记录
+
+[重连轨迹](../../tests/session/session_interleavings.test.cjs)在 Node 24.19.0 上执行 6 条、29 步。每条均先建连，关闭测试客户端的 reload 能力后调用 runReconnect。首页操作按 SessionPresentation.powerAction 核对，仅代表该测试状态下的展示判断，不证明设备点击或正式客户端必走该重连分支。
+
+| 再次停止的时机 | 轨迹 | 预期与实测 |
+| --- | --- | --- |
+| 不追加停止 | 1 | 只增加一次扩展启动、连通、订阅与会话启动 |
+| 首次停止尚未返回 | 1 | 可点停止。加入同一请求，停止成功后不进入等待 |
+| 首次停止成功，等待结束前 | 2 | 按钮已禁用，直接调用 runDisconnect。无论等待与第二次停止谁先返回，均不再启动 |
+| 扩展启动已发出 | 2 | 可取消。无论扩展与第二次停止谁先返回，均在两者完成后串行补清理一次，不再建立控制通道 |
+
+定向负向对照仅在临时编译输出加载时替换代码。使用上表 C0 命令追加以下参数复核。
+
+- 移除 restartSteps 启动前的代次复核。最短反例为 `--trace reconnect,stopAgain,stopAck`。另用 `--trace reconnect,stopAck,stopAgain,secondAck,settle` 检出多余的 startVpnExtension。交换最后两步后，stopBusy 仍能拦住错误启动，说明只测后一顺序会漏检。
+- 移除 stopAfterLaunch 对 pendingStop 的等待。`--trace reconnect,stopAck,settle,stopAgain,launched,secondAck` 在 launched 步检出第三次停止提前发出。
+- 未修改实现时重复单条回放一致。未知轨迹和不支持回放的脚本均返回非零。旧选择模型单条回放及完整主机会话套件 PASS，旧模型仍为 29 条、102 步。可选 sing-box CLI 与完整变异集 NOT RUN，后者留至 C3。
