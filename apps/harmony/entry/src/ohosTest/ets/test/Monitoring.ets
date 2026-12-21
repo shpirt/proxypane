@@ -134,12 +134,17 @@ export async function processLogs(driver: Driver): Promise<void> {
 }
 
 async function rejectedClose(driver: Driver, action: string): Promise<void> {
+  await required(driver, action);
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Swipe still moving');
+  if (!await (await required(driver, action)).isEnabled()) throw new Error('Close disabled');
   AppStorage.setOrCreate('ui-close', '');
   AppStorage.setOrCreate('ui-toast', '');
   await tap(driver, action);
   const end = Date.now() + 3000;
   while (!AppStorage.get<string>('ui-close') || !AppStorage.get<string>('ui-toast')) {
-    if (Date.now() >= end) throw new Error('No close request');
+    if (Date.now() >= end) {
+      throw new Error(AppStorage.get<string>('ui-close') ? 'No close feedback' : 'No close request');
+    }
     await driver.delayMs(80);
   }
   if (AppStorage.get<string>('ui-toast') !== await appLabel('operation_failed_try_again')) {
@@ -268,5 +273,71 @@ export async function visualLogs(driver: Driver): Promise<void> {
     fileIo.writeSync(file.fd, JSON.stringify(times));
   } finally {
     fileIo.closeSync(file);
+  }
+}
+
+export async function connectionUpdates(driver: Driver): Promise<void> {
+  const previous = AppStorage.get<string>('connectionStateFilter');
+  if (!previous) throw new Error('No persisted filter');
+  const first = 'conn-row-0';
+  const second = 'conn-row-1';
+  const action = 'conn-swipe-close-item1';
+  try {
+    await openSetting(driver, 'connections');
+    await required(driver, 'conn-row-0');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Connection page still opening');
+    await tap(driver, 'conn-tab-all');
+    await tap(driver, 'conn-more-menu-btn');
+    await tap(driver, 'conn-sort-rate');
+    await inside(driver, second, 'host1.example');
+    await inside(driver, second, await appLabel('idle'));
+    AppStorage.setOrCreate('ui-sample-step', 1);
+    await inside(driver, first, 'host1.example');
+    await inside(driver, first, '↓ 500 B/s');
+    await inside(driver, first, '↑ 100 B · ↓ 600 B');
+    await tap(driver, first);
+    if (!await driver.waitForComponent(ON.text('↑ 0 B/s · ↓ 500 B/s'), 3000)) throw new Error('Stale detail');
+    await tap(driver, 'conn-detail-cancel-btn');
+    await gone(driver, 'conn-detail-cancel-btn');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Detail still closing');
+    const row = await bounds(driver, first);
+    const y = Math.floor((row.top + row.bottom) / 2);
+    await driver.swipe(row.right - 30, y, row.left + 30, y, 1200);
+    await required(driver, action);
+    AppStorage.set('ui-sample-step', 2);
+    await inside(driver, first, '↑ 100 B · ↓ 700 B');
+    await inside(driver, first, await appLabel('idle'));
+    await inside(driver, second, '↓ 700 B/s');
+    await rejectedClose(driver, action);
+    await inside(driver, second, 'host1.example');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Reorder still running');
+    const open = await bounds(driver, second);
+    const center = Math.floor((open.top + open.bottom) / 2);
+    await driver.swipe(open.right - 30, center, open.left + 30, center, 1200);
+    await required(driver, action);
+    AppStorage.set('ui-sample-step', 3);
+    await inside(driver, second, '↑ 100 B · ↓ 800 B');
+    await gone(driver, action);
+    const closed = await bounds(driver, second);
+    const mid = Math.floor((closed.top + closed.bottom) / 2);
+    await driver.swipe(closed.right - 30, mid, closed.left + 30, mid, 1200);
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Closed gesture still moving');
+    await gone(driver, action);
+    // On a non-swipeable row ArkUI can dispatch the gesture as a tap.
+    if (await driver.findComponent(ON.id('conn-detail-cancel-btn'))) {
+      await gone(driver, 'conn-detail-close-btn');
+      await tap(driver, 'conn-detail-cancel-btn');
+      await gone(driver, 'conn-detail-cancel-btn');
+      if (!await driver.waitForIdle(400, 3500)) throw new Error('Closed detail still visible');
+    }
+    await driver.swipe(row.right - 30, y, row.left + 30, y, 1200);
+    await required(driver, 'conn-swipe-close-item0');
+    AppStorage.set('ui-sample-step', 4);
+    await gone(driver, 'conn-swipe-close-item0');
+    await inside(driver, first, 'host1.example');
+    await gone(driver, 'conn-row-2');
+  } finally {
+    AppStorage.delete('ui-sample-step');
+    AppStorage.setOrCreate('connectionStateFilter', previous);
   }
 }

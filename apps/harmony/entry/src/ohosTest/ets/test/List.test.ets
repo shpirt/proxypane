@@ -1,7 +1,7 @@
 import { adaptive } from './Adaptive';
 import { visualMode } from './Visual';
 import { filter, settings, apps, capacity, catalog } from './Settings';
-import { visualLogs, connections, keyboardEmpty, keyboardLong, processLogs } from './Monitoring';
+import { visualLogs, connections, connectionUpdates, keyboardEmpty, keyboardLong, processLogs } from './Monitoring';
 import { blocked, rapid } from './Pending';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { describe, expect, it } from '@ohos/hypium';
@@ -92,6 +92,14 @@ export default function suite(): void {
       AppStorage.setOrCreate('ui-connections', true);
       try {
         await offline(connections);
+      } finally {
+        AppStorage.setOrCreate('ui-connections', false);
+      }
+    });
+    it('C02', 0, async () => {
+      AppStorage.setOrCreate('ui-connections', true);
+      try {
+        await offline(connectionUpdates);
       } finally {
         AppStorage.setOrCreate('ui-connections', false);
       }
