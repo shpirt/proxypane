@@ -18,7 +18,8 @@ import { HomeTraffic, SessionPresentation } from '../control/SessionPresentation
 import { ProfileCatalog, ProfileSnapshot } from '../control/ProfileCatalog';
 import { ProfileForms, ProfileSheets } from '../components/ProfileSheets';
 import { ProfilesTab } from '../components/ProfilesTab';
-import { SettingsPresentation, SettingsTab } from '../components/SettingsTab';
+import { SettingsPresentation } from '../control/SettingsPresentation';
+import { SettingsTab } from '../components/SettingsTab';
 import { LogDestination } from '../components/LogDestination';
 import { AboutPage } from '../components/AboutPage';
 import { AppProxyPage } from '../components/AppProxyPage';
@@ -50,11 +51,8 @@ struct Index {
   @State private catalog: ProfileCatalog = new ProfileCatalog();
   private readonly nodeDisplay: NodeDisplay = new NodeDisplay();
   @State private nodes: NodesPresentation = new NodesPresentation();
-  @State private settings: SettingsPresentation = new SettingsPresentation();
+  private readonly settings: SettingsPresentation = new SettingsPresentation();
   @State private appProxy: AppProxyView = { mode: 'profile', bundles: [], applying: false, reconnecting: false };
-  @State notification: VpnNotificationState = {
-    permission: 'unknown', permissionBusy: false, published: false, lastErrorCode: ''
-  };
   @State showGlobalExitSheet: boolean = false;
   private readonly forms: ProfileForms = new ProfileForms();
   @State private connectionCounts: ConnectionCounts | undefined = undefined;
@@ -90,7 +88,7 @@ struct Index {
         }
       });
     },
-    onNotification: (state: VpnNotificationState): void => { this.notification = state; },
+    onNotification: (state: VpnNotificationState): void => { this.settings.notification = state; },
     onAppProxy: (view: AppProxyView): void => { this.appProxy = view; },
     onPreferences: (loaded: SessionPreferences): void => {
       this.settings.themeMode = loaded.themeMode;
@@ -191,7 +189,7 @@ struct Index {
       snapshot: this.session.snapshotView,
       routingMode: this.session.routingMode,
       dnsStrategy: this.session.dnsStrategy,
-      notificationPermission: this.notification.permission,
+      notificationPermission: this.settings.notification.permission,
       profileCount: this.catalog.view.profiles.length,
       hasSelectedProfile: this.catalog.view.hasSelectedProfile
     }, this.runtime.logs.snapshot);
@@ -477,7 +475,7 @@ struct Index {
               core: this.runtime.coreDescriptor,
               controller: this.runtime.nodesCtrl,
               prefs: this.runtime.prefs,
-              probeUrl: this.settings.nodeProbeUrl,
+              settings: this.settings,
               onSaveError: (): void => { this.showToast(tr('could_not_save_node_display_settings')); },
               onOpenAddProfile: (): void => { this.forms.open('add'); },
               onImportLocal: (): void => { this.runtime.profileCtrl?.runImportLocal(); }
@@ -507,12 +505,16 @@ struct Index {
                 this.refreshLanguage();
               },
               widthBp: this.currentWidthBp(),
-              session: this.session,
+              dnsStrategy: this.session.dnsStrategy,
+              isConnected: this.session.online(),
+              busy: this.session.busy(),
               settings: this.settings,
               core: this.runtime.coreDescriptor,
-              appProxy: this.appProxy,
+              appProxyMode: this.appProxy.mode,
+              bundleCount: this.appProxy.bundles.length,
+              applying: this.appProxy.applying || this.session.showBusy(),
+              reconnecting: this.appProxy.reconnecting,
               prefs: this.runtime.prefs,
-              notification: this.notification,
               notifications: this.runtime.notifications,
               versionName: this.runtime.self?.versionName ?? '',
               connectionsSummary: this.connectionsSettingsSummary(),

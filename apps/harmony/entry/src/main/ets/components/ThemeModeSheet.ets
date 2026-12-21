@@ -50,7 +50,7 @@ export struct ThemeModeSheet {
           .onClick((): void => {
             this.onSelect(opt.id);
           })
-        }, (opt: ThemeOption): string => `${opt.id}:${this.themeMode === opt.id}`)
+        }, (opt: ThemeOption): string => opt.id)
       }
       .width('100%')
       .backgroundColor(ThemeColors.bgCard)

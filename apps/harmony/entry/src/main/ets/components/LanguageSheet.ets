@@ -45,7 +45,7 @@ export struct LanguageSheet {
           .onClick((): void => {
             this.onSelect(opt);
           })
-        }, (opt: LanguagePreference): string => `${opt}:${this.preference === opt}`)
+        }, (opt: LanguagePreference): string => opt)
       }
       .width('100%')
       .backgroundColor(ThemeColors.bgCard)
