@@ -19,7 +19,7 @@ class AffectedTests(unittest.TestCase):
         for name in ('PolicyExecution.ts', 'PolicyDecision.ts'):
             plan = a.select(['modules/contract/' + name])
             self.assertTrue({a.SESSION, a.PROFILE, a.DEVICE} <= set(plan['host']))
-            self.assertEqual(plan['ui'], {'latency': ['H01', 'H02', 'N01', 'N02', 'N03', 'P01', 'P02']})
+            self.assertEqual(plan['ui'], {'latency': ['H01', 'H02', 'N01', 'N02', 'N03', 'N05', 'P01', 'P02']})
             self.assertTrue(plan['manual'])
 
     def test_lint_is_selected_by_language_and_project_inputs(self):

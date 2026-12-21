@@ -87,8 +87,8 @@ def select(paths):
             if path.startswith('modules/contract/'):
                 checks.update((NATIVE, DEVICE, PROFILE))
                 manual.add('real-device network regression')
-            if name in ('NodesTab.ets', 'NodeSortSheet.ets', 'UiNodesController.ts'):
-                jobs.update([('latency', case) for case in ('N01', 'N02', 'N03')])
+            if name in ('NodesTab.ets', 'NodeSortSheet.ets', 'GlobalExitSheet.ets', 'UiNodesController.ts'):
+                jobs.update([('latency', case) for case in ('N01', 'N02', 'N03', 'N05')])
                 jobs.add(('pages', 'N04'))
             elif name.startswith(('Profile', 'AddProfile', 'EditProfile', 'SwitchProfile')):
                 checks.add(PROFILE)
@@ -97,7 +97,7 @@ def select(paths):
                 jobs.update(('latency', case) for case in ('H01', 'H02', 'P01', 'P02'))
                 manual.add('run V01 (latency) and V02 (pages) and review home visuals')
             elif name in ('PolicyExecution.ts', 'PolicyDecision.ts'):
-                jobs.update(('latency', case) for case in ('N01', 'N02', 'N03', 'P01', 'P02', 'H01', 'H02'))
+                jobs.update(('latency', case) for case in ('N01', 'N02', 'N03', 'N05', 'P01', 'P02', 'H01', 'H02'))
             elif name.startswith('PolicySwitch'):
                 jobs.update([('latency', 'H01'), ('latency', 'H02')])
             else:

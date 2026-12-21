@@ -1,3 +1,4 @@
+import { nodeUpdates } from './NodeUpdates';
 import { monitoringSignals } from './MonitoringSignals';
 import { adaptive } from './Adaptive';
 import { visualMode } from './Visual';
@@ -90,6 +91,7 @@ export default function suite(): void {
     it('P02', 0, async () => { await offline(editProfile, false, true); });
     it('H02', 0, async () => { await offline(blocked); });
     it('N03', 0, async () => { await offline(rapid); });
+    it('N05', 0, async () => { await offline(nodeUpdates); });
     it('N04', 0, async () => {
       AppStorage.setOrCreate('ui-filter', true);
       try {

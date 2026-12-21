@@ -29,11 +29,14 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(runtime.count("await hold('ui-node')"), 2)
         self.assertIn("await hold('ui-policy'); return this.profiles ? this.profiles.validate(policy, ref)", runtime)
         index = (self.root / ets / 'pages/Index.ets').read_text()
+        for action in ('on', 'off'):
+            self.assertIn(f"context.eventHub.{action}('ui-node-sample', this.sampleNodes);", index)
         self.assertIn("AppStorage.setOrCreate('ui-width', width", index)
 
     def test_ordinary_package_rejects_test_bundle_and_injected_code(self):
         path = self.root / 'entry.hap'
         for bundle, code in [('com.shpirt.proxypane', b'normal'), (build.BUNDLE, b'normal'),
+                             ('com.shpirt.proxypane', b'ui-node-sample'),
                              ('com.shpirt.proxypane', b'UITestSubscription'),
                              ('com.shpirt.proxypane', b'UITestPages'), ('com.shpirt.proxypane', b'ui-policy'),
                              ('com.shpirt.proxypane', b'ui-width'), ('com.shpirt.proxypane', b'ui-monitoring')]:
