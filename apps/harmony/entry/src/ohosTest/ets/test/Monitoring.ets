@@ -1,3 +1,4 @@
+import { selected } from './Offline';
 import { monitoringSignals } from './MonitoringSignals';
 import { fileIo } from '@kit.CoreFileKit';
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON, Rect } from '@kit.TestKit';
@@ -359,4 +360,67 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
   } finally {
     AppStorage.setOrCreate('connectionStateFilter', previous);
   }
+}
+
+async function logTail(driver: Driver, seq: number): Promise<void> {
+  if (!await driver.waitForComponent(ON.text('sample.example row-' + seq), 3000)) {
+    throw new Error('Missing log tail ' + seq);
+  }
+}
+
+async function logLevel(driver: Driver, index: number): Promise<void> {
+  const id = 'logs-filter-' + index;
+  if (!await driver.findComponent(ON.id(id))) {
+    await tap(driver, 'logs-levels-page-btn');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Filter track still moving');
+  }
+  await tap(driver, id);
+  await selected(driver, id, true);
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Log filter still changing');
+}
+
+export async function logUpdates(driver: Driver): Promise<void> {
+  await openSetting(driver, 'logs');
+  await logTail(driver, 120);
+  const signals = monitoringSignals();
+  signals.logCount = 160;
+  await logTail(driver, 160);
+  await logLevel(driver, 4);
+  await logTail(driver, 160);
+  if (await driver.findComponent(ON.text('sample.example row-159'))) throw new Error('Debug includes info');
+  await logLevel(driver, 0);
+  await logTail(driver, 159);
+  await logTail(driver, 160);
+
+  await tap(driver, 'logs-search-btn');
+  await required(driver, 'logs-search-input');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Log search still opening');
+  const full = await bounds(driver, 'logs-text');
+  const x = Math.floor((full.left + full.right) / 2);
+  await driver.swipe(x, full.top + 50, x, full.bottom - 80, 1100);
+  await required(driver, 'logs-latest-btn');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Log scroll still moving');
+  const rows = await driver.findComponents(ON.text('sample.example row-', MatchPattern.CONTAINS));
+  if (rows.length < 3) throw new Error('Missing history');
+  const anchor = ON.text(await rows[1].getText());
+  const top = (await rows[1].getBounds()).top;
+  await tap(driver, 'logs-search-input');
+  await keyboard(driver, true);
+  await driver.pressBack();
+  await keyboard(driver, false);
+  await logLevel(driver, 1);
+  signals.logCount = 200;
+  const deadline = Date.now() + 3000;
+  while (signals.publishedCount !== 200) {
+    if (Date.now() > deadline) throw new Error('Append not published');
+    await driver.delayMs(80);
+  }
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Log append still moving');
+  const retained = await driver.findComponent(anchor);
+  if (!retained || Math.abs((await retained.getBounds()).top - top) > 2) throw new Error('History moved');
+  await tap(driver, 'logs-latest-btn');
+  await logTail(driver, 199);
+  if (await driver.findComponent(ON.text('sample.example row-200'))) throw new Error('Info includes debug');
+  await logLevel(driver, 0);
+  await logTail(driver, 200);
 }

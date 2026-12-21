@@ -37,7 +37,20 @@ def inject_pages(app, fixture):
     this.nodeLatencyMap = { Atlas: { status: 'timeout', delayMs: null, errorCode: '' } };""")
     logs = root / 'components/LogDestination.ets'
     replace(logs, 'this.logView = view;', "this.logView = monitoringSignals().longLogs ? logSample() : view;")
-    logs.write_text("import { monitoringSignals } from '../control/MonitoringSignals';\nimport { logSample } from '../control/UITestPages';\n" + logs.read_text())
+    # Historical V1 controls still run N04 and C02 with static logs.
+    if '@Component\nexport struct LogDestination {' not in logs.read_text():
+        replace(logs, '@ComponentV2\nexport struct LogDestination {', '''@ComponentV2
+export struct LogDestination {
+  @Local private signals: MonitoringSignals = monitoringSignals();
+
+  @Monitor('signals.logCount')
+  private publishSample(): void {
+    if (!this.signals.longLogs || this.page !== 'logs') return;
+    this.logView = logSample();
+    this.signals.publishedCount = this.logView.entries.length;
+  }
+''')
+    logs.write_text("import { MonitoringSignals, monitoringSignals } from '../control/MonitoringSignals';\nimport { logSample } from '../control/UITestPages';\n" + logs.read_text())
     runtime = root / 'control/EntryRuntime.ets'
     replace(runtime, "readHistory: (): ProcessGroup[] => readLifecycleLog(this.context?.filesDir)", "readHistory: (): ProcessGroup[] => historySample()")
     replace(runtime, 'connectionSession(): string {', """connectionSession(): string {

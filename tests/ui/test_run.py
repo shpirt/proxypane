@@ -110,7 +110,7 @@ class ReportTest(unittest.TestCase):
     def test_page_scope_and_isolated_keyboard_cases(self):
         self.assertEqual(cases_for('medium'), ('C01', 'L02'))
         self.assertEqual(cases_for('unclipped'), ('C01',))
-        self.assertEqual(cases_for('pages'), ('N04', 'S01', 'A01', 'A01Capacity', 'A02', 'C01', 'C02', 'L01Empty', 'L01Long', 'L02'))
+        self.assertEqual(cases_for('pages'), ('N04', 'S01', 'A01', 'A01Capacity', 'A02', 'C01', 'C02', 'L01Empty', 'L01Long', 'L02', 'L03'))
 
     def test_adjacent_card_regression_fails_report(self):
         self.check_report('pages', b'\x89PNG\r\n\x1a\n', 'FAIL', changed=True)

@@ -2,7 +2,7 @@ import { monitoringSignals } from './MonitoringSignals';
 import { adaptive } from './Adaptive';
 import { visualMode } from './Visual';
 import { filter, settings, apps, capacity, catalog } from './Settings';
-import { visualLogs, connections, connectionUpdates, keyboardEmpty, keyboardLong, processLogs } from './Monitoring';
+import { visualLogs, connections, connectionUpdates, keyboardEmpty, keyboardLong, logUpdates, processLogs } from './Monitoring';
 import { blocked, rapid } from './Pending';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { describe, expect, it } from '@ohos/hypium';
@@ -58,6 +58,8 @@ async function monitoring(scenario: (driver: Driver) => Promise<void>, fixture: 
     signals.connections = false;
     signals.longLogs = false;
     signals.sampleStep = 0;
+    signals.logCount = 120;
+    signals.publishedCount = 0;
     signals.closeId = '';
     signals.toast = '';
     signals.share = '';
@@ -117,6 +119,9 @@ export default function suite(): void {
     });
     it('L02', 0, async () => {
       await monitoring(processLogs, 'logs');
+    });
+    it('L03', 0, async () => {
+      await monitoring(logUpdates, 'logs');
     });
     it('V02', 0, async () => { await offline(adaptive); });
     it('V01Logs', 0, async () => {

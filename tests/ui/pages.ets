@@ -13,8 +13,10 @@ export function historySample(): ProcessGroup[] {
 
 export function logSample(): UiLogState {
   const state: UiLogState = { entries: [], missed: 0, failed: false, cleared: false };
-  for (let i = 1; i <= 120; i++) {
-    state.entries.push({ seq: i, tsMs: 1700000000000 + i, level: 'info', text: 'sample.example row-' + i });
+  const count = monitoringSignals().logCount;
+  for (let i = 1; i <= count; i++) {
+    state.entries.push({ seq: i, tsMs: 1700000000000 + i, level: i === 160 || i === 200 ? 'debug' : 'info',
+      text: 'sample.example row-' + i });
   }
   return state;
 }

@@ -5,6 +5,8 @@ import { AppStorageV2 } from '@kit.ArkUI';
 export class MonitoringSignals {
   @Trace connections: boolean = false;
   @Trace longLogs: boolean = false;
+  @Trace logCount: number = 120;
+  @Trace publishedCount: number = 0;
   @Trace sampleStep: number = 0;
   @Trace closeId: string = '';
   @Trace toast: string = '';
