@@ -140,6 +140,7 @@ PP_CI_STRICT=1 python3 scripts/ci.py
 - `done` 记录当时的验收结论。合并前同范围返修沿用原分支。发现阻断项时恢复 `in_progress`，同步状态页，保留原验收记录，补充新发现及复验结果后再结项。纯文字修正无需重新打开。已合并的任务若确需重新打开，先通过独立修复分支更新主分支中的状态。
 - 已推送的提交不改写（不强推，不变基已推送提交）。合并只用合并提交，不压缩、不变基，因为证据、复核与任务基线按提交 SHA 引用。远端分支在其提交进入 `main` 后才删除。
 - 分支改名尽量在创建 PR 前完成。2026-10-11，重命名源分支导致 [PR #1](https://github.com/shpirt/proxypane/pull/1) 被关闭，之后无法重新打开。已有 PR 时，建议保留源分支名，直接修改 PR 标题。
+- 提交说明（软性约定，不设钩子或 CI 拦截）：采用英文 Conventional Commits，格式为 `type(scope): summary`（跨模块或全局整理时可省略 `scope`）。常用 `type` 为 `feat`、`fix`、`refactor`、`test`、`docs`、`build`、`ci`、`chore`、`perf`；`scope` 使用简短、稳定的领域或模块词（如 `ui`、`session`、`vpn`、`profile`、`nodes`、`logs`、`runtime`、`native`、`build`、`ci`、`workflow`、`release`），不设封闭白名单。标题用英文祈使句概述改动内容或解决的问题（如 `fix(session): reject stale replay revisions`），不在标题末尾追加内部步骤标签（如 `(M4-008 P2)`）；任务归属由分支名和合并提交承载，需补充任务或阶段引用时写在正文或 PR 说明中（PR 标题与描述仍可用中文）。非平凡改动或产品代码提交在空行后用英文简述动机与已执行的检查（对应[记录分级](#记录分级)要求），并遵守[提交前内容审查](#提交前内容审查)的脱敏边界。
 - 检查范围（[`git_guard.py`](../scripts/git_guard.py)）：提交前检查分支规则与暂存区空白错误；推送前拒绝推送 `main`、改写已推送提交、删除未合并分支及不合规的新分支名。GitHub 的 `main` 分支保护要求 `branch-name`、`project-checks` 和 `host-checks` 通过（2026-12-12 核验）。以其他分支为目标的拉取请求也须检查 CI，结果为 `FAIL` 时先修正再合并。
 
 ## 会话恢复与交接
