@@ -15,6 +15,8 @@ const engine = new ESLint({
     languageOptions: {
       parser: ts.parser,
       parserOptions: {
+        // lintText supplies an in-memory control. CI single-run programs read the disk file instead.
+        disallowAutomaticSingleRunInference: true,
         tsconfigRootDir: process.cwd(),
         project: ['tests/session/tsconfig.json', 'tests/profile/tsconfig.json']
       }
