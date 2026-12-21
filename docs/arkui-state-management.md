@@ -1,10 +1,10 @@
 # ArkUI V2 状态与列表刷新
 
-面向 HarmonyOS API 26。改动前先写清谁持有状态、谁替换快照、界面读取哪个字段、事件最终操作哪个业务 ID。连接页的[真机对照](evidence/2026-12-21-connection-refresh.md)说明，计时、排序和行内容可以各自更新，看到其中一个变化不能证明另外两个正确。
+面向 HarmonyOS 7.0 / API 26，平台资料核验于 2026-12-21。改动前先写清谁持有状态、谁替换快照、界面读取哪个字段、事件最终操作哪个业务 ID。连接页的[真机对照](evidence/2026-12-21-connection-refresh.md)说明，计时、排序和行内容可以各自更新，看到其中一个变化不能证明另外两个正确。
 
 ## V2 选型与易错点
 
-新增组件使用 `@ComponentV2`。按数据的生命周期和写入者选择状态。先看[官方装饰器总览](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/arkts-decorator-overview/)，以下为本项目使用约定。
+新增组件使用 `@ComponentV2`。按数据的生命周期和写入者选择状态。先看[官方装饰器总览](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-decorator-overview/)，以下为本项目使用约定。
 
 | 场景 | 选择 | 常见错误与检查方法 |
 | --- | --- | --- |
@@ -18,6 +18,28 @@
 | 跨多层的子树共享数据 | `@Provider` / `@Consumer` | 确认最近的同名提供者和缺失时行为。避免多个后代同时写同一会话状态，局部父子通信优先显式传参 |
 | 进程内共享状态 | `AppStorageV2` | 约定唯一键、类型和创建者。不能据此推断 VPN 扩展已同步或冷启动后仍有数据。测试结束恢复初值 |
 | 必须跨启动保留的展示偏好 | `PersistenceV2` 或项目已有的持久化服务 | 处理读写失败及非法枚举，验证非默认值重启后仍有效。不要持久化每轮连接快照或测试开关 |
+
+### 双向绑定与监听时机
+
+- [系统组件双向绑定](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-new-binding/)用可写状态，例如 `.bindSheet(this.showDetail!!, ...)`。需要拦截关闭或向父级确认时，使用组件支持的显式回调。验证按钮关闭、手势下滑和系统返回都同步清除显示状态，再次打开仍有效。
+- [监听时序](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-new-syncmonitor/)会影响滚动和焦点。`@Monitor` 异步执行，同一轮多次修改可能合并。如果后续语句必须立即读到结果，优先在写入处显式处理，确需同步监听时评估 `@SyncMonitor`。同步回调也不能证明布局已完成，依赖几何位置的动作要等组件就绪。
+
+### 共享与持久化
+
+[`AppStorageV2.connect`](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-References/js-apis-statemanagement/) 按类型和键获取共享对象。用有类型的类实例承载字符串和布尔字段，先约定唯一创建者。[`PersistenceV2.globalConnect`](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-new-persistencev2/) 还支持指定集合和 Date 等类型，按所选接口核对类型与存储范围。
+
+两者都可能返回 `undefined`。用接口的 `defaultCreator` 创建首次使用的对象，连接失败应显式报告，不能用 `?? new Model()` 冒充已连接的共享实例。测试进程的控件引用随页面销毁释放，禁止写入持久化偏好。
+
+### 列表选型与传参
+
+| 使用场景 | 选择及验证 |
+| --- | --- |
+| 少量固定选项 | `ForEach`。核对键唯一，选择和禁用状态读取当前输入 |
+| 要保留行身份的动态数组 | [`Repeat` 全量加载](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-new-rendering-control-repeat/)。按当前 ID 读取最新值，验证同键换对象 |
+| 长列表首屏创建或内存开销明显 | 在支持的滚动容器中评估 `.virtualScroll()`。对比首屏、内存、滚动和复用后的局部状态，验证离屏回到屏内时没有沿用上一行的状态 |
+| 已有按需取数和增量通知的数据源 | `LazyForEach`。验证监听释放、裁剪和重载，参见下方日志检查 |
+
+依赖 `RepeatItem` 变化的 `@Builder` 或子组件应接收完整行对象，例如 `this.rowCard(row)`。拆成 `row.item` 和 `row.index` 按值传递会丢失更新依赖。在构建函数内读取所需属性以建立依赖。全量模式保留同键节点时可能只更新索引，仍需另读当前快照。
 
 ### 例子 · 连接快照如何刷新
 
@@ -64,7 +86,7 @@ class ConnectionRows {
 
 ## 提交前检查
 
-- 列清输入、事件、可变对象、派生值、存储键和监听副作用。父子组件共享对象时，同批检查根页持有字段和所有消费者。正式应用、UI 测试和注入代码统一使用 V2。
+- 列清输入、事件、可变对象、派生值、存储键和监听副作用。父子组件共享对象时，同批检查根页持有字段和所有消费者。既有代码的过渡规则见[迁移边界](tasks/M3-014-state-audit.md#迁移边界)。
 - 检查普通包升级、首次读取和重启。测试注入可能绕过持久化，模拟器测试包无法单独证明旧数据可读。
 - 保持领域控制器和 UI 的职责边界。测试替身只替换外部端口，检查注入锚点与正式包隔离。
-- 对照 [Repeat 全量加载](https://github.com/openharmony/docs/blob/master/zh-cn/application-dev/ui/rendering-control/arkts-new-rendering-control-repeat.md)和本地 SDK 的应用级存储声明，用本地 API 26 声明及运行证据确认具体行为。
+- 以目标 API 的官方指南、SDK 声明和运行结果核对平台行为，区分静态审查与设备验证。

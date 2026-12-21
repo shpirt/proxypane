@@ -7,7 +7,7 @@
 
 ## 交付与验收
 
-正式应用、UI 自动化源集及注入脚本共同迁移。保留历史探针。不要改变 VPN 协议、内核、领域控制器或用户已保存的设置。每批检查受影响消费者、DevEco lint、相关 UI 行为和独立复核。混用受限时将同一对象的持有者和消费者一并迁移。
+正式应用、UI 自动化源集及注入脚本共同迁移。保留历史探针。不要改变 VPN 协议、内核、领域控制器或用户已保存的设置。每批检查受影响消费者、DevEco lint、相关 UI 行为和独立复核。
 
 - [x] 建立开发规则，盘点循环渲染和共享对象。
 - [ ] 通用展示组件与回调。
@@ -18,28 +18,44 @@
 - [ ] 首页、会话与根页，核对流量、重连、冷启动和语言。
 - [ ] 测试注入与静态防回退，检查旧存储迁移和双端回归。
 
+## 迁移边界
+
+正式应用、UI 测试和注入代码的最终目标都是 V2。过渡期沿用以下边界，完成后移除临时适配。
+
+- 独立新增状态和已迁批次只用 V2。未迁移的 V1 子树可以维护既有状态链。需要新增状态且跨代传递受限时，同批迁移持有者、写入点和消费者，避免把 V1 可观测对象直接作为 V2 观测来源。
+- 同一测试信号的注入端、读取端和清理逻辑一起切换。切换前保留原通道，禁止两套存储各自维护同一键。
+- 首批合入前在本地 API 26 构建并验证 V1 父到 V2 子。用 SegmentedControl 核对选项数组替换、禁用态和点击回调，用 ProfileQuotaSummary 核对普通配额对象替换。确认 @Event 将正确目标回传父级，首次显示和后续更新都要取证。
+
 ## 依赖与风险
 
 Index 持有七个共享模型。SessionPresentation 由首页和设置共同读取，HomeTraffic 只驱动首页流量。ProfileCatalog 跨首页、配置列表和表单，ProfileForms 跨列表和表单。NodesPresentation、SettingsPresentation、ConnectionsPresentation 分别由对应页面读取。根页的持有字段、控制器发布位置和子组件输入一起审查，避免只迁移装饰器导致子组件看不到快照替换。
 
-迁移时核对[组件内迁移](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-migration-inner-component/)、[混用边界](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-mixusage/)及[存储迁移](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/arkts-v1-v2-migration-application/)。旧版持久化 appLanguage、connectionStateFilter。覆盖安装前选非默认值，升级后验证首次读取、修改、冷启动。普通包与隔离测试包分别取证。测试脚本依赖源码锚点并通过进程内存传信，须同步改动。
+HarmonyOS 7.0 / API 26，2026-12-21 核对[组件内迁移](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-migration-inner-component/)、[混用边界](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-mixusage/)及[存储迁移](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-migration-application/)。
+
+旧版持久化 `appLanguage`、`connectionStateFilter`。覆盖安装前选非默认值，升级后验证首次读取、修改、冷启动。普通包与隔离测试包分别取证。测试脚本依赖源码锚点并通过进程内存传信，须同步改动。
+
+### 按批次核对的迁移点
+
+- **弹窗回写。** 基线有 6 处 `bindSheet` 使用 `$$`，分布在 Index、ConnectionsDestination、ProcessLogPanel、SettingsTab、NodesTab、AppProxyPage。随各自持有者迁到 `!!` 或显式回调，按[双向绑定与监听时机](../arkui-state-management.md#双向绑定与监听时机)复验关闭后重开。
+- **监听顺序。** 8 处同步 `@Watch` 包括 LogsPage 的 4 处、ConnectionsPage 的 3 处及 ConnectionsDestination 的 1 处。逐个判断能否接受异步合并。日志追加、键盘改变可用高度和筛选定位需分别验证贴底及用户上滚后的位置。连接页核对同帧数据替换、左滑收起及详情目标消失。
+- **测试与存储。** `tests/ui/pages.py` 依赖旧存储语句和测试键。按[共享与持久化](../arkui-state-management.md#共享与持久化)包装原始值，覆盖连接失败。手工名单的 `TextAreaController` 仅在测试页面存活期间共享，退出后检查已释放。
 
 ## 循环渲染审查
 
-基线 d85ddea，正式 entry 源码中 50 个 V1 组件，25 处 ForEach、1 处 LazyForEach、1 处 Repeat。下表为静态审查，列出后续行为验证目标。未实测项 NOT RUN。
+主线基线 `19a801a`，正式 entry 源码中 50 个 V1 组件，25 处 ForEach、1 处 LazyForEach、1 处 Repeat。下表为静态审查，列出后续行为验证目标。未实测项 NOT RUN。
 
 | 页面及循环数 | 身份和更新来源 | 需核对的动作 |
 | --- | --- | --- |
 | Index 1 | 语言作为重建边界 | 切换语言后标题更新，运行会话不受影响 |
 | ProfilesTab、SwitchProfileSheet 各 1 | 前者按位置与 ID 取状态数组，后者把元数据拼入键 | 重命名、刷新、切换后目标仍为原 ID |
-| GlobalExitSheet 1 | 键含延迟与选择，测速会重建选项 | 连续测速期间检查焦点和选择目标 |
+| GlobalExitSheet 1 | 键含位置、标签、选中态与延迟文本，类型另读 memberTypeMap | 迁移时验证标签唯一后用稳定标识，单独替换类型映射及测速，检查类型、焦点和选择目标 |
 | LogsPage 1 | LogListSource 依据序号和内容决定增删或重载 | 追加、裁剪、筛选及尾部跟随 |
 | NodeSortSheet 2、ThemeModeSheet、LanguageSheet、DnsStrategySheet、ProbeUrlSheet 各 1 | 固定选项加选中态，部分键含 URL | 修改后选中标记、草稿与实际保存值一致 |
 | ConnectionsPage 1 | ID 加当前记录索引 | [连续快照回归](../evidence/2026-12-21-connection-refresh.md) |
 | ProcessLogPanel 4 | 事件、近期和历史分组依赖默认键，能力以能力名标识 | 展开历史、同组追加及切换状态，检查重复和错行 |
 | SegmentedControl 1 | 键含标签，禁用态读当前数组，点击回传位置 | 计数变化时选中位置和回调一致 |
-| AboutPage 1 | 静态项目以标题标识 | 语言变化后链接与标题对应 |
-| AppCatalogPickerPage 2 | 分类名与包名标识，结果受搜索和已选集合影响 | 过滤再清空，勾选和回调仍对应包名 |
+| AboutPage 1 | 静态项目以标题标识 | 切换语言后逐项核对 title 和 desc，无旧译文残留 |
+| AppCatalogPickerPage 2 | 分类名与包名标识，结果受搜索和已选集合影响 | 过滤使同包名换位，再清空筛选，核对 `catalog-app-${index}`、勾选和回调对应当前项 |
 | NodesTab 5 | 网格行、单元、占位、列表成员与组；组按索引重新读状态，列表成员键含序列化内容 | 检查测速重排、同 ID 替换、列表网格切换与选中目标 |
 | AppProxyPage 2 | 两个分支均按位置与包名标识 | 删除首项、搜索及恢复后核对名单 |
 
