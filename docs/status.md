@@ -1,6 +1,6 @@
 # 项目状态
 
-更新于 2026-12-21，代码基线为 `main` 的 [PR #130](https://github.com/shpirt/proxypane/pull/130) 合并提交 `a84f98d`。任务依赖见[路线图](roadmap.md)，版本与安装渠道见[README](../README.md)。
+更新于 2026-12-22，代码基线为 `main` 的 [PR #130](https://github.com/shpirt/proxypane/pull/130) 合并提交 `a84f98d`。任务依赖见[路线图](roadmap.md)，版本与安装渠道见[README](../README.md)。
 
 ## 当前任务
 
@@ -18,7 +18,7 @@
 | 任务 | 下一项有价值的检查 |
 | --- | --- |
 | [M2-002 会话](tasks/M2-002-session-coordinator.md#限制与下一步) | 准备定向故障构建，验证保护调用阻塞时断开连接。 |
-| [M3-014 状态管理 V2](tasks/M3-014-state-audit.md) | [节点、分组和全局出口](evidence/2026-12-21-v2-nodes.md)已完成双端模拟器与平板真机测速复验。下一批迁移设置和应用分流，核对名单编辑与偏好恢复。 |
+| [M3-014 状态管理 V2](tasks/M3-014-state-audit.md) | [设置与应用分流](evidence/2026-12-21-v2-settings.md)已完成双端模拟器回归和平板真机设置只读复验。下一批迁移首页、会话和根页，核对流量、重连、冷启动与语言切换。 |
 
 ### 等待条件
 
