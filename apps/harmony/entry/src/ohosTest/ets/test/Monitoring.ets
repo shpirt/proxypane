@@ -270,3 +270,47 @@ export async function visualLogs(driver: Driver): Promise<void> {
     fileIo.closeSync(file);
   }
 }
+
+export async function connectionUpdates(driver: Driver): Promise<void> {
+  const previous = AppStorage.get<string>('connectionStateFilter');
+  if (!previous) throw new Error('No persisted filter');
+  const first = 'conn-row-0';
+  const second = 'conn-row-1';
+  const action = 'conn-swipe-close-item1';
+  try {
+    await openSetting(driver, 'connections');
+    await tap(driver, 'conn-tab-all');
+    await tap(driver, 'conn-more-menu-btn');
+    await tap(driver, 'conn-sort-rate');
+    await inside(driver, second, 'host1.example');
+    await inside(driver, second, await appLabel('idle'));
+    AppStorage.setOrCreate('ui-sample-step', 1);
+    await inside(driver, first, 'host1.example');
+    await inside(driver, first, '↓ 500 B/s');
+    await inside(driver, first, '↑ 100 B · ↓ 600 B');
+    await tap(driver, first);
+    if (!await driver.waitForComponent(ON.text('↑ 0 B/s · ↓ 500 B/s'), 3000)) throw new Error('Stale detail');
+    await tap(driver, 'conn-detail-cancel-btn');
+    await gone(driver, 'conn-detail-cancel-btn');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Detail still closing');
+    const row = await bounds(driver, first);
+    const y = Math.floor((row.top + row.bottom) / 2);
+    await driver.swipe(row.right - 30, y, row.left + 30, y, 1200);
+    await required(driver, action);
+    AppStorage.set('ui-sample-step', 2);
+    await inside(driver, first, '↑ 100 B · ↓ 700 B');
+    await inside(driver, first, await appLabel('idle'));
+    await inside(driver, second, '↓ 700 B/s');
+    await rejectedClose(driver, action);
+    await inside(driver, second, 'host1.example');
+    AppStorage.set('ui-sample-step', 3);
+    await inside(driver, second, '↑ 100 B · ↓ 800 B');
+    const closed = await bounds(driver, second);
+    const mid = Math.floor((closed.top + closed.bottom) / 2);
+    await driver.swipe(closed.right - 30, mid, closed.left + 30, mid, 1200);
+    await gone(driver, action);
+  } finally {
+    AppStorage.delete('ui-sample-step');
+    AppStorage.setOrCreate('connectionStateFilter', previous);
+  }
+}

@@ -27,6 +27,13 @@ export async function connectionsSample(): Promise<ConnectionRecord[]> {
       uploadBytes: '100', downloadBytes: '200', uploadRate: '0', downloadRate: '0',
       createdAtMs: 1700000000000 - i, closedAtMs: i === 2 ? 1700000000010 : null });
   }
+  const step = AppStorage.get<number>('ui-sample-step') ?? 0;
+  if (step > 0) {
+    rows[1].downloadRate = step === 1 ? '500' : '0';
+    rows[1].downloadBytes = String(500 + step * 100);
+    if (step >= 2) rows[0].downloadRate = '700';
+    if (step >= 3) rows[1].closedAtMs = 1700000002000;
+  }
   return rows;
 }
 
