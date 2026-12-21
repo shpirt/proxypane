@@ -1,7 +1,7 @@
 import { SettingsDraft } from '../control/Language';
 import { LanguagePreference, tr } from '@proxypane/contract';
 import { LanguageSheet, languageLabel } from './LanguageSheet';
-import { SessionPresentation } from '../control/SessionPresentation';
+import { SettingsPresentation } from '../control/SettingsPresentation';
 import { DnsStrategySheet } from './DnsStrategySheet';
 import { ThemeModeSheet } from './ThemeModeSheet';
 import { NotifySheet } from './NotifySheet';
@@ -9,9 +9,8 @@ import { SheetHeader } from './SheetHeader';
 import { customProbeUrl, ProbeUrlSheet } from './ProbeUrlSheet';
 import { NavigationRow } from './NavigationRow';
 import {
-  AppProxyView, CoreDescriptor, DEFAULT_NODE_PROBE_URL, DnsStrategy, formatAppProxySummary, formatDnsStrategyLabel,
-  isControlEnabled, NotificationPermission, SessionPreferencesStore, ThemeMode, validProbeUrl, VpnNotificationController,
-  VpnNotificationState
+  AppProxyMode, CoreDescriptor, DnsStrategy, formatAppProxySummary, formatDnsStrategyLabel,
+  isControlEnabled, NotificationPermission, SessionPreferencesStore, ThemeMode, validProbeUrl, VpnNotificationController
 } from '@proxypane/contract';
 import {
   applyApplicationColorMode,
@@ -64,12 +63,6 @@ function formatNotifyLabel(permission: NotificationPermission): string {
   return tr('not_checked');
 }
 
-@Observed
-export class SettingsPresentation {
-  themeMode: ThemeMode = 'system';
-  nodeProbeUrl: string = DEFAULT_NODE_PROBE_URL;
-}
-
 enum SettingsSheet {
   Language = 'language',
   Dns = 'dns_settings',
@@ -78,43 +71,47 @@ enum SettingsSheet {
   Notify = 'notifications'
 }
 
-@Component
+@ComponentV2
 export struct SettingsTab {
-  onEditingChange: (draft: SettingsDraft, editing: boolean) => void = (): void => {};
+  @Event onEditingChange: (draft: SettingsDraft, editing: boolean) => void = (): void => {};
   private readonly draft: SettingsDraft = new SettingsDraft();
 
   aboutToDisappear(): void {
     this.draft.close();
   }
 
-  @Prop preference: LanguagePreference = 'system';
-  onLanguage: (value: LanguagePreference) => void = (): void => {};
-  @State private activeSheet: SettingsSheet = SettingsSheet.Dns;
-  @State private showSheet: boolean = false;
-  @State private probeDraft: string | undefined = undefined;
-  @State private probeError: string = '';
+  @Param preference: LanguagePreference = 'system';
+  @Event onLanguage: (value: LanguagePreference) => void = (): void => {};
+  @Local private activeSheet: SettingsSheet = SettingsSheet.Dns;
+  @Local private showSheet: boolean = false;
+  @Local private probeDraft: string | undefined = undefined;
+  @Local private probeError: string = '';
   // showSheet resets before the exit animation and onDisappear finish.
   private sheetOpener: string = '';
-  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @ObjectLink session: SessionPresentation;
-  @ObjectLink settings: SettingsPresentation;
-  @Require @Prop appProxy: AppProxyView;
-  @Require @Prop notification: VpnNotificationState;
-  @Require @Prop core: CoreDescriptor;
-  prefs: SessionPreferencesStore | undefined = undefined;
-  notifications: VpnNotificationController | undefined = undefined;
-  @Prop versionName: string = '';
-  @Prop connectionsSummary: string = '';
-  onDnsChange: (strategy: DnsStrategy) => void = (): void => {};
-  notify: (message: string) => void = (): void => {};
-  onOpenAppProxy: () => void = (): void => {};
-  onOpenConnections: () => void = (): void => {};
-  onOpenLogs: () => void = (): void => {};
-  onOpenAbout: () => void = (): void => {};
+  @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Require @Param dnsStrategy: DnsStrategy;
+  @Require @Param isConnected: boolean;
+  @Require @Param busy: boolean;
+  @Require @Param settings: SettingsPresentation;
+  @Require @Param appProxyMode: AppProxyMode;
+  @Require @Param bundleCount: number;
+  @Require @Param applying: boolean;
+  @Require @Param reconnecting: boolean;
+  @Require @Param core: CoreDescriptor;
+  @Param prefs: SessionPreferencesStore | undefined = undefined;
+  @Param notifications: VpnNotificationController | undefined = undefined;
+  @Param versionName: string = '';
+  @Param connectionsSummary: string = '';
+  @Event onDnsChange: (strategy: DnsStrategy) => void = (): void => {};
+  @Event notify: (message: string) => void = (): void => {};
+  @Event onOpenAppProxy: () => void = (): void => {};
+  @Event onOpenConnections: () => void = (): void => {};
+  @Event onOpenLogs: () => void = (): void => {};
+  @Event onOpenAbout: () => void = (): void => {};
 
   private appProxyRowSummary(): string {
-    const base = formatAppProxySummary(this.appProxy.mode, this.appProxy.bundles.length);
-    return this.appProxy.reconnecting ? tr('switching_mode', [String(base)]) : base;
+    const base = formatAppProxySummary(this.appProxyMode, this.bundleCount);
+    return this.reconnecting ? tr('switching_mode', [String(base)]) : base;
   }
 
   private applyThemeMode(mode: ThemeMode): void {
@@ -171,6 +168,10 @@ export struct SettingsTab {
 
   private sheetOptions(): SheetOptions {
     return {
+      onWillDismiss: (action: DismissSheetAction): void => {
+        this.showSheet = false;
+        action.dismiss();
+      },
       onDisappear: (): void => {
         focusControl.requestFocus(this.sheetOpener);
         this.sheetOpener = '';
@@ -193,12 +194,12 @@ export struct SettingsTab {
   private sheetContent() {
     if (this.activeSheet === SettingsSheet.Dns) {
       DnsStrategySheet({
-        dnsStrategy: this.session.dnsStrategy,
-        isConnected: this.session.online(),
-        busy: this.session.busy(),
+        dnsStrategy: this.dnsStrategy,
+        isConnected: this.isConnected,
+        busy: this.busy,
         onSelect: (strategy: DnsStrategy): void => {
           this.showSheet = false;
-          if (strategy !== this.session.dnsStrategy) this.onDnsChange(strategy);
+          if (strategy !== this.dnsStrategy) this.onDnsChange(strategy);
         }
       })
     } else if (this.activeSheet === SettingsSheet.Probe) {
@@ -230,8 +231,8 @@ export struct SettingsTab {
       })
     } else {
       NotifySheet({
-        permission: this.notification.permission,
-        busy: this.notification.permissionBusy,
+        permission: this.settings.notification.permission,
+        busy: this.settings.notification.permissionBusy,
         onRequestEnable: (): void => {
           this.notifications?.requestEnable().catch(() => { this.notify(tr('could_not_update_notification_permission')); });
         },
@@ -261,7 +262,7 @@ export struct SettingsTab {
           minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
           rowId: 'settings-dns-row',
           label: tr('dns_settings'),
-          value: formatDnsStrategyLabel(this.session.dnsStrategy),
+          value: formatDnsStrategyLabel(this.dnsStrategy),
           onTap: (id: string): void => { this.openSheet(SettingsSheet.Dns, id); }
         })
         Divider()
@@ -274,8 +275,8 @@ export struct SettingsTab {
         rowId: 'settings-app-proxy-row',
         label: tr('app_routing'),
         value: this.appProxyRowSummary(),
-        disabled: this.appProxy.applying || this.session.showBusy(),
-        loading: this.appProxy.reconnecting,
+        disabled: this.applying,
+        loading: this.reconnecting,
         onTap: (): void => {
           this.onOpenAppProxy();
         }
@@ -342,7 +343,7 @@ export struct SettingsTab {
         minHeight: isMediumOrLarger(this.widthBp) ? 58 : ThemeSpacing.rowMinHeight,
         rowId: 'settings-notify-row',
         label: tr('notifications'),
-        value: formatNotifyLabel(this.notification.permission),
+        value: formatNotifyLabel(this.settings.notification.permission),
         onTap: (id: string): void => { this.openSheet(SettingsSheet.Notify, id); }
       })
     }
@@ -426,6 +427,6 @@ export struct SettingsTab {
     .width('100%')
     .height('100%')
     .backgroundColor(ThemeColors.bgCanvas)
-    .bindSheet($$this.showSheet, this.sheetContent(), this.sheetOptions())
+    .bindSheet(this.showSheet, this.sheetContent(), this.sheetOptions())
   }
 }

@@ -1,3 +1,4 @@
+import { settingsSignals } from './SettingsSignals';
 import { SubscriptionQuota } from '@proxypane/profile-store';
 import { defaultSessionPreferences, serializeSessionPreferences } from '@proxypane/contract';
 import { HarmonyPreferencesStorage } from '../../../main/ets/control/HarmonyPreferencesStorage';
@@ -36,7 +37,7 @@ export async function withProfile(test: () => Promise<void>, withQuotaA: boolean
   if ((await store.list()).length !== 0) throw new Error('Expected an empty isolated store');
   const storage = new HarmonyPreferencesStorage(ctx);
   const initial = defaultSessionPreferences();
-  if (AppStorage.get<boolean>('ui-capacity')) {
+  if (settingsSignals().capacity) {
     for (let i = 0; i < 254; i++) initial.appProxyOnlyBundles.push('org.app' + i);
   }
   const defaults = serializeSessionPreferences(initial);

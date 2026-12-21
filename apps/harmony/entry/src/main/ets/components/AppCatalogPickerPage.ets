@@ -22,14 +22,14 @@ function categoryLabel(category: string): string {
   }
 }
 
-@Component
+@ComponentV2
 struct CatalogCategoryChip {
-  @Prop chipHeight: number = CATEGORY_HEIGHT;
-  @Prop wide: boolean = false;
-  @Prop label: string = '';
-  @Prop selected: boolean = false;
-  @Prop chipId: string = '';
-  onPick: () => void = (): void => {};
+  @Param chipHeight: number = CATEGORY_HEIGHT;
+  @Param wide: boolean = false;
+  @Param label: string = '';
+  @Param selected: boolean = false;
+  @Param chipId: string = '';
+  @Event onPick: () => void = (): void => {};
 
   build() {
     Button(this.label)
@@ -51,14 +51,14 @@ struct CatalogCategoryChip {
   }
 }
 
-@Component
+@ComponentV2
 struct CatalogAppRow {
-  @Prop wide: boolean = false;
-  @Prop name: string = '';
-  @Prop bundleName: string = '';
-  @Prop selected: boolean = false;
-  @Prop rowId: string = '';
-  onToggle: () => void = (): void => {};
+  @Param wide: boolean = false;
+  @Param name: string = '';
+  @Param bundleName: string = '';
+  @Param selected: boolean = false;
+  @Param rowId: string = '';
+  @Event onToggle: () => void = (): void => {};
 
   build() {
     Row({ space: 12 }) {
@@ -102,23 +102,22 @@ struct CatalogAppRow {
   }
 }
 
-@Component
+@ComponentV2
 export struct AppCatalogPickerPage {
-  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop fontScale: number = 1;
-  @State private listWidth: number = 0;
-  @Prop bottomInset: number = 0;
-  @Prop selectedBundles: string[] = [];
+  @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Param fontScale: number = 1;
+  @Local private listWidth: number = 0;
+  @Param bottomInset: number = 0;
+  @Param selectedBundles: string[] = [];
 
-  @State private searchQuery: string = '';
-  @State private selectedCategory: string = APP_CATALOG_CATEGORIES[0];
-  @State private results: CatalogResults = searchCatalog('', APP_CATALOG_CATEGORIES[0]);
+  @Local private searchQuery: string = '';
+  @Local private selectedCategory: string = APP_CATALOG_CATEGORIES[0];
   private readonly categories: Scroller = new Scroller();
   private readonly apps: Scroller = new Scroller();
 
-  onBack: () => void = (): void => {};
-  onToggleBundle: (bundleName: string) => void = (): void => {};
-  onToggleFilteredAll: (filteredBundles: string[]) => void = (): void => {};
+  @Event onBack: () => void = (): void => {};
+  @Event onToggleBundle: (bundleName: string) => void = (): void => {};
+  @Event onToggleFilteredAll: (filteredBundles: string[]) => void = (): void => {};
 
   private listInset(): number {
     return isMediumOrLarger(this.widthBp) ? pageSidePadding(this.widthBp) : 0;
@@ -129,10 +128,23 @@ export struct AppCatalogPickerPage {
     return this.listWidth >= appGridThreeColumnWidth(this.widthBp, this.fontScale) ? 3 : 2;
   }
 
+  @Computed
+  get results(): CatalogResults {
+    return searchCatalog(this.searchQuery, this.selectedCategory);
+  }
+
+  @Computed
+  get positions(): Map<string, number> {
+    const positions = new Map<string, number>();
+    this.results.items.forEach((item: CatalogAppItem, index: number): void => {
+      positions.set(item.bundleName, index);
+    });
+    return positions;
+  }
+
   private updateResults(query: string, category: string): void {
     this.searchQuery = query;
     this.selectedCategory = category;
-    this.results = searchCatalog(query, category);
     this.apps.scrollToIndex(0);
   }
 
@@ -286,14 +298,14 @@ export struct AppCatalogPickerPage {
               this.emptyResults()
             }
           } else {
-            ForEach(this.results.items, (item: CatalogAppItem, index: number): void => {
+            ForEach(this.results.items, (item: CatalogAppItem): void => {
               ListItem() {
                 CatalogAppRow({
                   wide: isMediumOrLarger(this.widthBp),
                   name: item.name,
                   bundleName: item.bundleName,
                   selected: this.selectedBundles.includes(item.bundleName),
-                  rowId: `catalog-app-${index}`,
+                  rowId: `catalog-app-${this.positions.get(item.bundleName)}`,
                   onToggle: (): void => { this.onToggleBundle(item.bundleName); }
                 })
               }

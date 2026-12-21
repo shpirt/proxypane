@@ -74,7 +74,7 @@ export struct ProbeUrlSheet {
           .onClick((): void => {
             this.onSave(preset.url);
           })
-        }, (preset: ProbePreset): string => `${preset.url}:${this.draftUrl === undefined && this.currentUrl === preset.url}`)
+        }, (preset: ProbePreset): string => preset.url)
 
         Divider()
           .strokeWidth('1px')

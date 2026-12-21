@@ -1,3 +1,4 @@
+import { settingsSignals } from './SettingsSignals';
 import { nodeUpdates } from './NodeUpdates';
 import { monitoringSignals } from './MonitoringSignals';
 import { adaptive } from './Adaptive';
@@ -103,11 +104,12 @@ export default function suite(): void {
     it('S01', 0, async () => { await offline(settings); });
     it('A01', 0, async () => { await offline(apps); });
     it('A01Capacity', 0, async () => {
-      AppStorage.setOrCreate('ui-capacity', true);
+      const signals = settingsSignals();
+      signals.capacity = true;
       try {
         await offline(capacity);
       } finally {
-        AppStorage.setOrCreate('ui-capacity', false);
+        signals.capacity = false;
       }
     });
     it('A02', 0, async () => { await offline(catalog); });

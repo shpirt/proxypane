@@ -1,3 +1,4 @@
+import { SettingsPresentation } from '../control/SettingsPresentation';
 import { LengthMetrics } from '@kit.ArkUI';
 import { ListSearchField } from './ListSearchField';
 import { NodeSortSheet } from './NodeSortSheet';
@@ -474,7 +475,7 @@ export struct NodesTab {
   @Require @Param display: NodeDisplay;
   @Param controller: UiNodesController | undefined = undefined;
   @Param prefs: SessionPreferencesStore | undefined = undefined;
-  @Param probeUrl: string = '';
+  @Require @Param settings: SettingsPresentation;
   @Local private showNodeSortSheet: boolean = false;
   @Local private searchOpen: boolean = false;
   @Local private searchQuery: string = '';
@@ -866,7 +867,7 @@ export struct NodesTab {
                   this.controller?.runSelectNode(groupId, nodeId);
                 },
                 onProbeGroup: (target: NodeGroup): void => {
-                  this.controller?.runProbeGroup(target, this.probeUrl);
+                  this.controller?.runProbeGroup(target, this.settings.nodeProbeUrl);
                 }
               })
             }

@@ -9,32 +9,32 @@ import { SheetHeader } from './SheetHeader';
 import { FeedbackLine } from './FeedbackLine';
 import { findCatalogAppName, HARMONY_APP_CATALOG } from './HarmonyAppCatalog';
 
-@Component
+@ComponentV2
 export struct AppProxyPage {
-  onEditingChange: (draft: SettingsDraft, editing: boolean) => void = (): void => {};
+  @Event onEditingChange: (draft: SettingsDraft, editing: boolean) => void = (): void => {};
   private readonly draft: SettingsDraft = new SettingsDraft();
 
   aboutToDisappear(): void {
     this.draft.close();
   }
 
-  @Prop bottomInset: number = 0;
-  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop fontScale: number = 1;
-  @Prop mode: AppProxyMode = 'profile';
-  @Prop bundles: string[] = [];
-  @Prop profileApps: AppPolicy | undefined = undefined;
-  @Prop isConnected: boolean = false;
-  @Prop busy: boolean = false;
+  @Param bottomInset: number = 0;
+  @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Param fontScale: number = 1;
+  @Param mode: AppProxyMode = 'profile';
+  @Param bundles: string[] = [];
+  @Param profileApps: AppPolicy | undefined = undefined;
+  @Param isConnected: boolean = false;
+  @Param busy: boolean = false;
 
-  @State private showManualBundleSheet: boolean = false;
-  editor: UiAppProxyEditor | undefined = undefined;
-  onBack: () => void = (): void => {};
-  onOpenCatalog: () => void = (): void => {};
+  @Local private showManualBundleSheet: boolean = false;
+  @Param editor: UiAppProxyEditor | undefined = undefined;
+  @Event onBack: () => void = (): void => {};
+  @Event onOpenCatalog: () => void = (): void => {};
 
-  @State private manualText: string = '';
-  @State private manualError: string = '';
-  @State private manualFocused: boolean = false;
+  @Local private manualText: string = '';
+  @Local private manualError: string = '';
+  @Local private manualFocused: boolean = false;
 
   private hasManualInput(): boolean {
     return /[^\s,;]/.test(this.manualText);
@@ -481,7 +481,11 @@ export struct AppProxyPage {
     .height(LayoutPolicy.matchParent)
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.bottomInset > 0 ? [LayoutSafeAreaEdge.BOTTOM] : [])
     .backgroundColor(ThemeColors.bgCanvas)
-    .bindSheet($$this.showManualBundleSheet, this.buildManualBundleSheet(), {
+    .bindSheet(this.showManualBundleSheet, this.buildManualBundleSheet(), {
+      onWillDismiss: (action: DismissSheetAction): void => {
+        this.showManualBundleSheet = false;
+        action.dismiss();
+      },
       onDisappear: (): void => {
         this.manualText = '';
         this.manualFocused = false;

@@ -36,6 +36,7 @@ class BuildTest(unittest.TestCase):
     def test_ordinary_package_rejects_test_bundle_and_injected_code(self):
         path = self.root / 'entry.hap'
         for bundle, code in [('com.shpirt.proxypane', b'normal'), (build.BUNDLE, b'normal'),
+                             ('com.shpirt.proxypane', b'ui-settings'),
                              ('com.shpirt.proxypane', b'ui-node-sample'),
                              ('com.shpirt.proxypane', b'UITestSubscription'),
                              ('com.shpirt.proxypane', b'UITestPages'), ('com.shpirt.proxypane', b'ui-policy'),

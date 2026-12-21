@@ -62,7 +62,7 @@ export struct DnsStrategySheet {
           .onClick((): void => {
             this.onSelect(opt.id);
           })
-        }, (opt: DnsOption): string => `${opt.id}:${this.dnsStrategy === opt.id}`)
+        }, (opt: DnsOption): string => opt.id)
       }
       .width('100%')
       .backgroundColor(ThemeColors.bgCard)

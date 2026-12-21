@@ -14,7 +14,7 @@
 - [x] [连接、日志和进程日志](../evidence/2026-12-21-v2-monitoring.md)，复跑 C01、C02、日志滚动与筛选。
 - [x] [配置、订阅和编辑草稿](../evidence/2026-12-21-v2-profiles.md)，核对复用行更新、取消后切换目标和首页选择。
 - [x] [节点、分组和测速](../evidence/2026-12-21-v2-nodes.md)，核对换位后的选择及原行更新时的键盘焦点。
-- [ ] 设置和应用分流，核对名单及偏好。
+- [x] [设置与应用分流](../evidence/2026-12-21-v2-settings.md)，核对筛选换位、名单编辑、弹窗重开和偏好恢复。
 - [ ] 首页、会话与根页，核对流量、重连、冷启动和语言。
 - [ ] 测试注入与静态防回退，检查旧存储迁移和双端回归。
 
@@ -55,7 +55,7 @@ H01 在首页依次选择规则、全局、直连、规则，核对选中项与�
 
 ## 依赖与风险
 
-基线 `19a801a` 的 Index 持有七个共享模型。SessionPresentation 由首页和设置共同读取，HomeTraffic 只驱动首页流量。ProfileCatalog 跨首页、配置列表和表单，ProfileForms 跨列表和表单。基线的 NodesPresentation、SettingsPresentation、ConnectionsPresentation 分别由对应页面读取。迁移后节点页使用[快照、分组与 NodeDisplay](../evidence/2026-12-21-v2-nodes.md#状态和列表身份)。根页的持有字段、控制器发布位置和子组件输入一起审查，避免只迁移装饰器导致子组件看不到快照替换。
+基线 `19a801a` 的 Index 持有七个共享模型。SessionPresentation 由首页和设置共同读取，HomeTraffic 只驱动首页流量。ProfileCatalog 跨首页、配置列表和表单，ProfileForms 跨列表和表单。基线的 NodesPresentation、SettingsPresentation、ConnectionsPresentation 分别由对应页面读取。迁移后节点页使用[快照、分组与 NodeDisplay](../evidence/2026-12-21-v2-nodes.md#状态和列表身份)。设置和节点页共享 [V2 设置模型](../evidence/2026-12-21-v2-settings.md#状态和列表身份)。根页的持有字段、控制器发布位置和子组件输入一起审查，避免只迁移装饰器导致子组件看不到快照替换。
 
 HarmonyOS 7.0 / API 26，2026-12-21 核对[组件内迁移](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-migration-inner-component/)、[混用边界](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-mixusage/)及[存储迁移](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-v1-v2-migration-application/)。
 
@@ -63,9 +63,9 @@ HarmonyOS 7.0 / API 26，2026-12-21 核对[组件内迁移](https://developer.hu
 
 ### 按批次核对的迁移点
 
-- **弹窗回写。** 基线有 6 处 `bindSheet` 使用 `$$`，分布在 Index、ConnectionsDestination、ProcessLogPanel、SettingsTab、NodesTab、AppProxyPage。[节点和全局出口](../evidence/2026-12-21-v2-nodes.md#状态和列表身份)已改为显式关闭回写。其余随各自持有者迁到 `!!` 或显式回调，按[双向绑定与监听时机](../arkui-state-management.md#双向绑定与监听时机)复验关闭后重开。
+- **弹窗回写。** 基线有 6 处 `bindSheet` 使用 `$$`，分布在 Index、ConnectionsDestination、ProcessLogPanel、SettingsTab、NodesTab、AppProxyPage。[连接与日志](../evidence/2026-12-21-v2-monitoring.md)、[节点和全局出口](../evidence/2026-12-21-v2-nodes.md#状态和列表身份)、[设置与分流](../evidence/2026-12-21-v2-settings.md#测试时序和对照)均已改为显式关闭回写。按[双向绑定与监听时机](../arkui-state-management.md#双向绑定与监听时机)复验关闭后重开。
 - **监听顺序。** 基线的 8 处同步 `@Watch` 包括 LogsPage 的 4 处、ConnectionsPage 的 3 处及 ConnectionsDestination 的 1 处。[迁移时按副作用选择监听时机](../evidence/2026-12-21-v2-monitoring.md#状态与风险)。日志追加、键盘改变可用高度和筛选定位需分别验证贴底及用户上滚后的位置。连接页核对同帧数据替换、左滑收起及详情目标消失。
-- **测试与存储。** `tests/ui/pages.py` 依赖旧存储语句和测试键。按[共享与持久化](../arkui-state-management.md#共享与持久化)包装原始值，覆盖连接失败。手工名单的 `TextAreaController` 仅在测试页面存活期间共享，退出后检查已释放。
+- **测试与存储。** `tests/ui/pages.py` 依赖旧存储语句和测试键。按[共享与持久化](../arkui-state-management.md#共享与持久化)包装原始值，覆盖连接失败。[名单容量、弹窗退出和输入控制器](../evidence/2026-12-21-v2-settings.md#状态和列表身份)改用 AppStorageV2，A02 检查退出后共享引用已清除。
 
 ## 循环渲染审查
 
@@ -77,12 +77,12 @@ HarmonyOS 7.0 / API 26，2026-12-21 核对[组件内迁移](https://developer.hu
 | ProfilesTab、SwitchProfileSheet 各 1 | 基线仅前者按位置与 ID 取状态数组，[迁移后两处一致](../evidence/2026-12-21-v2-profiles.md#状态与风险) | 重命名、刷新、切换后目标仍为原 ID |
 | GlobalExitSheet 1 | 键含位置、标签、选中态与延迟文本，类型另读 memberTypeMap | 迁移时验证标签唯一后用稳定标识，单独替换类型映射及测速，[检查类型、焦点和选择目标](../evidence/2026-12-21-v2-nodes.md#失败对照) |
 | LogsPage 1 | LogListSource 依据序号和内容决定增删或重载 | 追加、裁剪、筛选及尾部跟随 |
-| NodeSortSheet 2、ThemeModeSheet、LanguageSheet、DnsStrategySheet、ProbeUrlSheet 各 1 | 固定选项加选中态，部分键含 URL | 修改后选中标记、草稿与实际保存值一致 |
+| NodeSortSheet 2、ThemeModeSheet、LanguageSheet、DnsStrategySheet、ProbeUrlSheet 各 1 | 基线为固定选项加选中态，迁移后四个设置弹窗只用选项标识 | 修改后选中标记、草稿与实际保存值一致 |
 | ConnectionsPage 1 | ID 加当前记录索引 | [连续快照回归](../evidence/2026-12-21-connection-refresh.md) |
 | ProcessLogPanel 4 | 事件、近期和历史分组依赖默认键，能力以能力名标识 | 展开历史、同组追加及切换状态，检查重复和错行 |
 | SegmentedControl 1 | 键含标签，禁用态读当前数组，点击回传位置 | 计数变化时选中位置和回调一致 |
 | AboutPage 1 | 静态项目以标题标识 | 切换语言后逐项核对 title 和 desc，无旧译文残留 |
-| AppCatalogPickerPage 2 | 分类名与包名标识，结果受搜索和已选集合影响 | 过滤使同包名换位，再清空筛选，核对 `catalog-app-${index}`、勾选和回调对应当前项 |
+| AppCatalogPickerPage 2 | 分类名与包名标识，[行号由当前筛选结果派生](../evidence/2026-12-21-v2-settings.md#状态和列表身份) | 过滤使同包名换位，再清空筛选，核对 `catalog-app-${index}`、勾选和回调对应当前项 |
 | NodesTab 5 | 网格行、单元、占位、列表成员与组；组按索引重新读状态，列表成员键含序列化内容 | [检查测速重排、同 ID 替换、列表网格切换与选中目标](../evidence/2026-12-21-v2-nodes.md#模拟器) |
 | AppProxyPage 2 | 两个分支均按位置与包名标识 | 删除首项、搜索及恢复后核对名单 |
 
