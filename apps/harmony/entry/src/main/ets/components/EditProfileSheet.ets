@@ -4,17 +4,17 @@ import { SubscriptionPaste } from '../control/SubscriptionPaste';
 import { ProfileMeta } from '@proxypane/profile-store';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
-@Component
+@ComponentV2
 export struct EditProfileSheet {
-  @Prop profile: ProfileMeta | undefined = undefined;
-  @Prop draftName: string = '';
-  @Prop draftUrl: string = '';
-  @Prop busy: boolean = false;
-  @Prop sheetGen: number = 0;
+  @Param profile: ProfileMeta | undefined = undefined;
+  @Param draftName: string = '';
+  @Param draftUrl: string = '';
+  @Param busy: boolean = false;
+  @Param sheetGen: number = 0;
   private readonly paste: SubscriptionPaste = new SubscriptionPaste();
-  onNameChange: (value: string) => void = (): void => {};
-  onUrlChange: (value: string) => void = (): void => {};
-  onError: (message: string) => void = (): void => {};
+  @Event onNameChange: (value: string) => void = (): void => {};
+  @Event onUrlChange: (value: string) => void = (): void => {};
+  @Event onError: (message: string) => void = (): void => {};
 
   aboutToDisappear(): void {
     this.paste.invalidate();

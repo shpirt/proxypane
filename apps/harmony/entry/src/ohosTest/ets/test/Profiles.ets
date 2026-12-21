@@ -6,6 +6,9 @@ import { terminateEntry } from './Actions';
 import { openProfileStore } from '@proxypane/profile-store/harmony/HarmonyStore';
 import { createProfileManager } from '../../../main/ets/control/HarmonyProfileAccess';
 
+// Only the build that replaces the HTTP transport arms subscription tests.
+const fixtureUrl = '';
+
 export const members = ['Atlas', 'Beryl', 'Cedar', 'Dune', 'Ember', 'Fern', 'Glade', 'Harbor-long-name-0123456789'];
 
 export function profileBody(reverse: boolean): string {
@@ -27,7 +30,7 @@ export function profileBody(reverse: boolean): string {
   return `{"dns":${dns},"outbounds":[${groups.concat(nodes).join(',')}],"route":{"rules":${rules},"final":"Manual"}}`;
 }
 
-export async function withProfile(test: () => Promise<void>, withQuotaA: boolean = false): Promise<void> {
+export async function withProfile(test: () => Promise<void>, withQuotaA: boolean = false, subscriptionB: boolean = false): Promise<void> {
   const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
   const store = openProfileStore(ctx);
   if ((await store.list()).length !== 0) throw new Error('Expected an empty isolated store');
@@ -45,7 +48,8 @@ export async function withProfile(test: () => Promise<void>, withQuotaA: boolean
   try {
     const a = await manager.importFile('UI-A', profileBody(false), true);
     owned.push(a.meta.id);
-    const b = await manager.importFile('UI-B', profileBody(true), false);
+    const b = subscriptionB ? await manager.addSubscription('UI-B', fixtureUrl, false) :
+      await manager.importFile('UI-B', profileBody(true), false);
     owned.push(b.meta.id);
     if (withQuotaA) {
       const initialQuota = new SubscriptionQuota();
@@ -61,6 +65,7 @@ export async function withProfile(test: () => Promise<void>, withQuotaA: boolean
     await terminateEntry();
     await storage.write(defaults);
     await test();
+    if (subscriptionB && await store.selected() !== b.meta.id) throw new Error('Subscription ID changed');
   } catch (error) {
     failure = error as Error;
   } finally {

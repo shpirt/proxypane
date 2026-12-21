@@ -189,29 +189,29 @@ export struct HomeTab {
   }
 
   private hasBodyError(): boolean {
-    return this.catalog.selected === undefined ||
-      this.catalog.selected.current === null ||
-      this.catalog.selected.status === 'unreadable';
+    return this.catalog.view.selected === undefined ||
+      this.catalog.view.selected.current === null ||
+      this.catalog.view.selected.status === 'unreadable';
   }
 
   private hasUrlWarning(): boolean {
-    return this.catalog.selected?.status === 'url_unreadable';
+    return this.catalog.view.selected?.status === 'url_unreadable';
   }
 
   private displayProfile(): ProfileMeta | undefined {
     if (this.isSessionActive()) {
-      const running = this.catalog.find(this.session.runningProfileId);
+      const running = this.catalog.view.find(this.session.runningProfileId);
       if (running) return running;
     }
-    return this.catalog.selected ?? this.catalog.profiles[0];
+    return this.catalog.view.selected ?? this.catalog.view.profiles[0];
   }
 
   private hasProfileMismatch(): boolean {
-    const running = this.catalog.find(this.session.runningProfileId);
+    const running = this.catalog.view.find(this.session.runningProfileId);
     return this.isSessionActive() &&
-      this.catalog.selected !== undefined &&
+      this.catalog.view.selected !== undefined &&
       running !== undefined &&
-      this.catalog.selected.id !== running.id;
+      this.catalog.view.selected.id !== running.id;
   }
 
   private dotColor(): Resource {
@@ -373,7 +373,7 @@ export struct HomeTab {
     if (this.session.homeErrorKind === 'vpn_conflict') {
       return tr('disconnect_the_other_vpn_first');
     }
-    if (this.catalog.selected !== undefined) {
+    if (this.catalog.view.selected !== undefined) {
       return tr('tap_the_power_button_to_connect');
     }
     return tr('select_a_profile_to_connect');
@@ -463,7 +463,7 @@ export struct HomeTab {
   private statusNotice(): string {
     const messages: string[] = [];
     if (this.hasProfileMismatch()) {
-      messages.push(tr('profile_reconnect', [String(this.catalog.selected?.name ?? '')]));
+      messages.push(tr('profile_reconnect', [String(this.catalog.view.selected?.name ?? '')]));
     } else if (this.session.displayStatus === 'service_ended' && this.session.serviceEndedAbnormal &&
       this.session.userErrorText.length === 0) {
       messages.push(tr('cause_unknown'));
@@ -655,10 +655,10 @@ export struct HomeTab {
   @Builder
   private buildEmptySessionNotice() {
     Column({ space: 8 }) {
-      Text(this.catalog.error.length > 0 ? this.catalog.error : tr('no_profile_hint'))
+      Text(this.catalog.view.error.length > 0 ? this.catalog.view.error : tr('no_profile_hint'))
         .id('home-empty-session-notice')
         .fontSize(ThemeFont.alert)
-        .fontColor(this.catalog.error.length > 0 ? ThemeColors.statusError : ThemeColors.statusWarn)
+        .fontColor(this.catalog.view.error.length > 0 ? ThemeColors.statusError : ThemeColors.statusWarn)
         .width('100%')
       Button(tr('open_profiles'))
         .id('home-empty-goto-profiles-btn')
@@ -675,7 +675,7 @@ export struct HomeTab {
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 14, bottom: 14 })
-    .backgroundColor(this.catalog.error.length > 0 ? ThemeColors.alertRedBg : ThemeColors.alertAmberBg)
+    .backgroundColor(this.catalog.view.error.length > 0 ? ThemeColors.alertRedBg : ThemeColors.alertAmberBg)
     .borderRadius(ThemeRadius.card)
     .alignItems(HorizontalAlign.Start)
   }
@@ -974,7 +974,7 @@ export struct HomeTab {
 
   @Builder
   private buildControls() {
-    if (this.catalog.profiles.length === 0) {
+    if (this.catalog.view.profiles.length === 0) {
       this.buildEmptySessionNotice()
     } else if (this.useMediumRow() && isControlEnabled(this.core, 'routingModes')) {
       Row({ space: ThemeSpacing.cardGap }) {
@@ -1037,11 +1037,11 @@ export struct HomeTab {
       .constraintSize({ minHeight: tabHeaderMinHeight(this.widthBp) })
       .padding(tabHeaderPadding(this.widthBp))
 
-      if (this.catalog.profiles.length === 0 && !this.hasObservableSession()) {
+      if (this.catalog.view.profiles.length === 0 && !this.hasObservableSession()) {
         ProfileEmptyState({
           widthBp: this.widthBp,
           icon: $r('sys.symbol.house'),
-          errorText: this.catalog.error,
+          errorText: this.catalog.view.error,
           addId: 'home-add-sub-btn',
           importId: 'home-import-local-btn',
           onOpenAddProfile: this.onOpenAddProfile,

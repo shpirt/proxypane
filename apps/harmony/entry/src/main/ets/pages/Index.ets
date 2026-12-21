@@ -15,7 +15,7 @@ import { HomeTab } from '../components/HomeTab';
 import { GlobalExitSheet } from '../components/GlobalExitSheet';
 import { NodesPresentation, NodesTab } from '../components/NodesTab';
 import { HomeTraffic, SessionPresentation } from '../control/SessionPresentation';
-import { ProfileCatalog } from '../control/ProfileCatalog';
+import { ProfileCatalog, ProfileSnapshot } from '../control/ProfileCatalog';
 import { ProfileForms, ProfileSheets } from '../components/ProfileSheets';
 import { ProfilesTab } from '../components/ProfilesTab';
 import { SettingsPresentation, SettingsTab } from '../components/SettingsTab';
@@ -55,7 +55,7 @@ struct Index {
     permission: 'unknown', permissionBusy: false, published: false, lastErrorCode: ''
   };
   @State showGlobalExitSheet: boolean = false;
-  @State private forms: ProfileForms = new ProfileForms();
+  private readonly forms: ProfileForms = new ProfileForms();
   @State private connectionCounts: ConnectionCounts | undefined = undefined;
   private readonly connections: ConnectionsPresentation = new ConnectionsPresentation();
   private readonly runtime: EntryRuntime = new EntryRuntime({
@@ -103,7 +103,7 @@ struct Index {
     if (!this.runtime.sessionCtrl) return;
     this.session.update(s, this.runtime.sessionCtrl);
     this.traffic.update(s);
-    this.session.canStart = this.runtime.sessionCtrl.showStartEnabled(this.catalog.hasSelectedProfile, this.runtime.coreDescriptor.linked);
+    this.session.canStart = this.runtime.sessionCtrl.showStartEnabled(this.catalog.view.hasSelectedProfile, this.runtime.coreDescriptor.linked);
     if (!this.runtime.appProxyEditor?.isEditing() && (s.appProxyMode !== this.appProxy.mode ||
       s.appProxyBundles.length !== this.appProxy.bundles.length ||
       s.appProxyBundles.some((pkg: string, i: number): boolean => pkg !== this.appProxy.bundles[i]))) {
@@ -115,7 +115,7 @@ struct Index {
   }
 
   private syncProfileState(s: UiProfileState): void {
-    this.catalog.update(s);
+    this.catalog.view = new ProfileSnapshot(s);
     this.session.canStart = this.runtime.sessionCtrl?.showStartEnabled(s.hasSelectedProfile, this.runtime.coreDescriptor.linked) ?? false;
   }
 
@@ -191,8 +191,8 @@ struct Index {
       routingMode: this.session.routingMode,
       dnsStrategy: this.session.dnsStrategy,
       notificationPermission: this.notification.permission,
-      profileCount: this.catalog.profiles.length,
-      hasSelectedProfile: this.catalog.hasSelectedProfile
+      profileCount: this.catalog.view.profiles.length,
+      hasSelectedProfile: this.catalog.view.hasSelectedProfile
     }, this.runtime.logs.snapshot);
   }
 
@@ -468,7 +468,7 @@ struct Index {
             NodesTab({
               widthBp: this.currentWidthBp(),
               fontScale: this.fontScale,
-              profilesCount: this.catalog.profiles.length,
+              profilesCount: this.catalog.view.profiles.length,
               model: this.nodes,
               isConnected: this.session.online(),
               profileRef: this.session.snapshotView?.profileRef ?? '',
@@ -486,7 +486,7 @@ struct Index {
           TabContent() {
             ProfilesTab({
               widthBp: this.currentWidthBp(),
-              catalog: this.catalog,
+              catalog: this.catalog.view,
               runningProfileId: this.session.runningProfileId,
               sessionActive: this.session.active,
               forms: this.forms,
@@ -553,7 +553,7 @@ struct Index {
           onDismissed: this.resumeLanguage,
           forms: this.forms,
           preferType: this.sheetPreferType(),
-          catalog: this.catalog,
+          catalog: this.catalog.view,
           runningProfileId: this.session.runningProfileId,
           sessionActive: this.session.active,
           controller: this.runtime.profileCtrl,

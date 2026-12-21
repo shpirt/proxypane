@@ -74,6 +74,45 @@ async function chooseB(driver: Driver): Promise<void> {
   await inside(driver, 'home-profile-row', 'UI-B');
 }
 
+async function editName(driver: Driver, index: number, original: string, replacement: string): Promise<void> {
+  await tap(driver, 'profile-more-' + index);
+  await tap(driver, 'more-edit-profile-btn');
+  const field = await required(driver, 'edit-prof-name-input');
+  if (await field.getText() !== original) throw new Error('Wrong edit target or leaked draft');
+  await field.inputText(replacement, { paste: true });
+  if (await field.getText() !== replacement) throw new Error('Edit not entered');
+}
+
+async function cardQuota(driver: Driver, total: string): Promise<void> {
+  const quota = ON.text(total, MatchPattern.CONTAINS).within(ON.id('profile-card-1'));
+  if (!await driver.waitForComponent(quota, 5000)) throw new Error('Missing B quota ' + total);
+}
+
+export async function editProfile(driver: Driver): Promise<void> {
+  await tab(driver, 'profiles');
+  await cardQuota(driver, '321 B');
+  await tap(driver, 'profile-refresh-1');
+  await cardQuota(driver, '789 B');
+  await editName(driver, 1, 'UI-B', 'Discarded');
+  await tap(driver, 'profile-form-cancel-btn');
+  await gone(driver, 'edit-prof-name-input');
+  await editName(driver, 0, 'UI-A', 'Renamed');
+  await tap(driver, 'edit-prof-save-btn');
+  await gone(driver, 'edit-prof-name-input');
+  await inside(driver, 'profile-select-0', 'Renamed');
+  await inside(driver, 'profile-select-1', 'UI-B');
+  await selected(driver, 'profile-select-0', true);
+  await restart(driver);
+  await inside(driver, 'home-profile-row', 'Renamed');
+  await tap(driver, 'home-profile-row');
+  await inside(driver, 'switch-profile-item-0', 'Renamed');
+  await tap(driver, 'switch-profile-item-1');
+  await inside(driver, 'home-profile-row', 'UI-B');
+  await tab(driver, 'profiles');
+  await cardQuota(driver, '789 B');
+  await selected(driver, 'profile-select-1', true);
+}
+
 export async function profiles(driver: Driver): Promise<void> {
   await tab(driver, 'profiles');
   for (const first of [true, false]) {

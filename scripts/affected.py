@@ -75,7 +75,7 @@ def select(paths):
             checks.add(PROFILE)
             if not path.startswith('tests/'):
                 checks.add(SESSION)
-                jobs.add(('latency', 'P01'))
+                jobs.update(('latency', case) for case in ('P01', 'P02'))
         elif path.startswith(('tests/session/', 'tests/device-fixtures/')):
             checks.update((SESSION, NATIVE, DEVICE))
         elif path.startswith(('native/', 'apps/harmony/vpn/', 'apps/harmony/entry/src/main/cpp/',
@@ -90,14 +90,14 @@ def select(paths):
             if name in ('NodesTab.ets', 'NodeSortSheet.ets', 'UiNodesController.ts'):
                 jobs.update([('latency', case) for case in ('N01', 'N02', 'N03')])
                 jobs.add(('pages', 'N04'))
-            elif name.startswith(('Profile', 'AddProfile', 'EditProfile')):
+            elif name.startswith(('Profile', 'AddProfile', 'EditProfile', 'SwitchProfile')):
                 checks.add(PROFILE)
-                jobs.add(('latency', 'P01'))
+                jobs.update(('latency', case) for case in ('P01', 'P02'))
             elif name.startswith('HomeTab'):
-                jobs.update(('latency', case) for case in ('H01', 'H02', 'P01'))
+                jobs.update(('latency', case) for case in ('H01', 'H02', 'P01', 'P02'))
                 manual.add('run V01 (latency) and V02 (pages) and review home visuals')
             elif name in ('PolicyExecution.ts', 'PolicyDecision.ts'):
-                jobs.update(('latency', case) for case in ('N01', 'N02', 'N03', 'P01', 'H01', 'H02'))
+                jobs.update(('latency', case) for case in ('N01', 'N02', 'N03', 'P01', 'P02', 'H01', 'H02'))
             elif name.startswith('PolicySwitch'):
                 jobs.update([('latency', 'H01'), ('latency', 'H02')])
             else:

@@ -12,7 +12,7 @@
 - [x] 建立开发规则，盘点循环渲染和共享对象。
 - [x] [通用展示组件与回调](#通用组件验收)。
 - [x] [连接、日志和进程日志](../evidence/2026-12-21-v2-monitoring.md)，复跑 C01、C02、日志滚动与筛选。
-- [ ] 配置、订阅和编辑草稿，核对取消及同 ID 替换。
+- [x] [配置、订阅和编辑草稿](../evidence/2026-12-21-v2-profiles.md)，核对复用行更新、取消后切换目标和首页选择。
 - [ ] 节点、分组和测速，核对换位后的选择。
 - [ ] 设置和应用分流，核对名单及偏好。
 - [ ] 首页、会话与根页，核对流量、重连、冷启动和语言。
@@ -74,7 +74,7 @@ HarmonyOS 7.0 / API 26，2026-12-21 核对[组件内迁移](https://developer.hu
 | 页面及循环数 | 身份和更新来源 | 需核对的动作 |
 | --- | --- | --- |
 | Index 1 | 语言作为重建边界 | 切换语言后标题更新，运行会话不受影响 |
-| ProfilesTab、SwitchProfileSheet 各 1 | 前者按位置与 ID 取状态数组，后者把元数据拼入键 | 重命名、刷新、切换后目标仍为原 ID |
+| ProfilesTab、SwitchProfileSheet 各 1 | 基线仅前者按位置与 ID 取状态数组，[迁移后两处一致](../evidence/2026-12-21-v2-profiles.md#状态与风险) | 重命名、刷新、切换后目标仍为原 ID |
 | GlobalExitSheet 1 | 键含位置、标签、选中态与延迟文本，类型另读 memberTypeMap | 迁移时验证标签唯一后用稳定标识，单独替换类型映射及测速，检查类型、焦点和选择目标 |
 | LogsPage 1 | LogListSource 依据序号和内容决定增删或重载 | 追加、裁剪、筛选及尾部跟随 |
 | NodeSortSheet 2、ThemeModeSheet、LanguageSheet、DnsStrategySheet、ProbeUrlSheet 各 1 | 固定选项加选中态，部分键含 URL | 修改后选中标记、草稿与实际保存值一致 |

@@ -2,14 +2,14 @@ import { tr } from '@proxypane/contract';
 import { ProfileMeta } from '@proxypane/profile-store';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
-@Component
+@ComponentV2
 export struct ProfileMoreSheet {
-  @Prop profile: ProfileMeta | undefined = undefined;
-  @Prop busy: boolean = false;
-  onEdit: () => void = (): void => {};
-  onReimportLocal: () => void = (): void => {};
-  onShowInfo: () => void = (): void => {};
-  onAskDelete: () => void = (): void => {};
+  @Param profile: ProfileMeta | undefined = undefined;
+  @Param busy: boolean = false;
+  @Event onEdit: () => void = (): void => {};
+  @Event onReimportLocal: () => void = (): void => {};
+  @Event onShowInfo: () => void = (): void => {};
+  @Event onAskDelete: () => void = (): void => {};
 
   build() {
     Column() {

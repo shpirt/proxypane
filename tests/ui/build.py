@@ -42,7 +42,7 @@ def verify_ordinary(path):
     with zipfile.ZipFile(path) as hap:
         code = hap.read('ets/modules.abc')
         if not code or any(marker in code for marker in
-                           (b'UITestHold', b'UITestPages', b'ui-policy', b'ui-long', b'ui-width',
+                           (b'UITestHold', b'UITestSubscription', b'UITestPages', b'ui-policy', b'ui-long', b'ui-width',
                             b'ui-monitoring', b'entry_test')):
             raise ValueError('Unexpected ordinary HAP bytecode')
 
@@ -53,6 +53,20 @@ def inject_latency(app, stale=False):
     if not stale:
         from pages import inject_width
         inject_width(root)
+        access = root / 'control/HarmonyProfileAccess.ets'
+        code = access.read_text()
+        transport = 'new HarmonySubscriptionTransport()'
+        if code.count(transport) != 1:
+            raise ValueError('Unknown subscription transport')
+        shutil.copyfile(Path(__file__).with_name('subscription.ets'), root / 'control/UITestSubscription.ets')
+        profiles = app / SUITE / 'ets/test/Profiles.ets'
+        suite = profiles.read_text()
+        marker = "const fixtureUrl = '';"
+        if suite.count(marker) != 1:
+            raise ValueError('Unknown subscription fixture')
+        profiles.write_text(suite.replace(marker, "const fixtureUrl = 'https://profile.invalid/ui-b';"))
+        access.write_text("import { UITestSubscription } from './UITestSubscription';\n" +
+                          code.replace(transport, 'new UITestSubscription()'))
     binding = root / 'control/ProfileBinding.ets'
     code = binding.read_text()
     anchor = 'groups = analyzeProfileGroups(body);'
@@ -176,7 +190,7 @@ def source_digest(files):
 
 def fingerprint(local, source, fixture):
     inputs = {'source': source, 'fixture': fixture, 'tools': toolchain()}
-    for name in ('build.py', 'pages.py', 'pages.ets', 'hold.ets'):
+    for name in ('build.py', 'pages.py', 'pages.ets', 'hold.ets', 'subscription.ets'):
         inputs[name] = sha(Path(__file__).with_name(name))
     for folder in (SUITE, *LOCAL_INPUTS):
         base = local / folder

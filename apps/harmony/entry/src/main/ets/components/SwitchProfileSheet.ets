@@ -4,15 +4,15 @@ import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/Them
 import { formatProfileSource } from './ProfileFormat';
 import { ProfileSelectionMark } from './ProfileSelectionMark';
 
-@Component
+@ComponentV2
 export struct SwitchProfileSheet {
-  @Prop profiles: ProfileMeta[] = [];
-  @Prop selectedProfileId: string = '';
-  @Prop runningProfileId: string = '';
-  @Prop sessionActive: boolean = false;
-  @Prop busy: boolean = false;
-  onSelectProfile: (id: string) => void = (): void => {};
-  onManageProfiles: () => void = (): void => {};
+  @Param profiles: ProfileMeta[] = [];
+  @Param selectedProfileId: string = '';
+  @Param runningProfileId: string = '';
+  @Param sessionActive: boolean = false;
+  @Param busy: boolean = false;
+  @Event onSelectProfile: (id: string) => void = (): void => {};
+  @Event onManageProfiles: () => void = (): void => {};
 
   build() {
     Column({ space: 23 }) {
@@ -27,7 +27,7 @@ export struct SwitchProfileSheet {
           Row({ space: 10 }) {
             ProfileSelectionMark({ selected: item.id === this.selectedProfileId })
             Column({ space: 5 }) {
-              Text(item.name)
+              Text(this.profiles[index].name)
                 .fontSize(ThemeFont.rowLabel)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(ThemeColors.textPrimary)
@@ -35,7 +35,7 @@ export struct SwitchProfileSheet {
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
 
-              Text(formatProfileSource(item))
+              Text(formatProfileSource(this.profiles[index]))
                 .fontSize(ThemeFont.caption)
                 .fontColor(ThemeColors.textMuted)
                 .maxLines(1)
@@ -64,8 +64,7 @@ export struct SwitchProfileSheet {
           .onClick((): void => {
             this.onSelectProfile(item.id);
           })
-        }, (item: ProfileMeta): string =>
-          `${item.id}:${item.name}:${item.updatedAt}:${item.nodeCount}:${this.selectedProfileId === item.id}:${this.runningProfileId === item.id}:${this.sessionActive}`)
+        }, (item: ProfileMeta, index: number): string => `${index}:${item.id}`)
       }
       .width('100%')
       .backgroundColor(ThemeColors.bgCard)

@@ -10,10 +10,10 @@ interface ProfileInfoRow {
   copyable?: boolean;
 }
 
-@Component
+@ComponentV2
 export struct ProfileInfoSheet {
-  @Prop subscriptionUrl: string = '';
-  @Prop profile: ProfileMeta | undefined = undefined;
+  @Param subscriptionUrl: string = '';
+  @Param profile: ProfileMeta | undefined = undefined;
 
   private recentUpdateText(p: ProfileMeta): string {
     const timeStr = formatProfileTime(p.updatedAt);
