@@ -34,6 +34,17 @@
 - FAIL · 修正前，两个文件各有一条告警、报告却只计一个文件时，校验未拒绝该报告。
 - PASS · 修正后在过滤对照前校验诊断文件数下界。同文件多条诊断及无诊断文件均可正常处理。报告、选测与 CI 共 33 项针对性测试通过，Ruff 与 DevEco 实际复扫通过。贡献指南已链接主机依赖准备和本地检查要求。
 
+## 外部复审与复现
+
+L0 从 `34bf56e` 盘点，L1、L2、L3 的实现分别落在 `95aaf72`、`03009a6`、`51c139e`，首轮修正落在 `76794c9`。早期验证使用各阶段提交前的工作区，未保存每轮输入摘要。以下按合入 `d2463fa` 后的修复提交复验。
+
+- PASS · `2716662` 补齐依赖选测。运行 `python3 -B scripts/affected.py --base d2463fa`，仅剩 DevEco 人工项。纯贡献指南改动只选仓库规则，纯 UI 测试仍选对应场景。Ruff 缺参显示用法并以 2 退出。
+- FAIL · DevEco CLI 1.3.1 扫描只有一个常量的临时工程，报告 0 文件且 0 诊断，旧入口误拒。返修初次回归又发现对照路径与报告路径基准不同，两个用例失败。
+- PASS · `ba98b88` 统一按工程根目录解析。运行 `python3 -B scripts/ark_lint.py` 得到与 L1 相同的主工程结果。临时工程全零后，复扫只命中一条预期对照。空源码、对照缺失或命令失败仍阻断。运行 `python3 -B -m unittest scripts.tests.test_ark_lint scripts.tests.test_affected scripts.tests.test_ci`，36 项通过。
+- 复现零诊断时，在系统临时 Git 仓库用 `scripts.ark_lint.stage_metadata(project, vpn=True)` 创建工程，仅在 entry/src/main/ets/Clean.ets 放入 `export const value: number = 1;`，将模块的 APP 指向临时工程并调用 `scan`，输出写到工程外。主机工具准备见上方流程链接。
+
+- PASS · 按开发流程配置环境后运行 `PP_CI_STRICT=1 python3 -B scripts/ci.py`，路径修正后本地主机 13/13。独立复核 `2716662` 与 `ba98b88` 未发现阻断项。按复核建议在 `87e7977` 限定计数必须为非负整数，追加布尔和小数反例，复跑上述 36 项、Ruff、DevEco 主工程和全零对照均通过。
+
 ## 范围与限制
 
-托管 Linux CI、应用构建、模拟器与真机 NOT RUN。本次只改开发工具和文档，未改变产品源码、平台桥接或运行时依赖。DevEco 属于合并前本地核验，由提交者在 PR 中记录。
+本地验收不包含托管 Linux CI（结果见 PR）。应用构建、模拟器与真机 NOT RUN。本次只改开发工具和文档，未改变产品源码、平台桥接或运行时依赖。DevEco 属于合并前本地核验，由提交者在 PR 中记录。

@@ -1,6 +1,6 @@
 # M3-012 · 静态检查接入
 
-- 状态：in_progress
+- 状态：done
 - 负责人：开发工具维护者
 - 依赖：从 `34bf56e` 开始，沿用主机 CI 和本地 DevEco 环境。
 - 关联：[开发流程](../workflow.md)、[测试策略](../testing.md)

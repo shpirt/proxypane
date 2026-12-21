@@ -49,7 +49,7 @@ python3 scripts/doctor.py
 python3 apps/harmony/build.py debug --core sing-box
 ```
 
-- `ci.py` 是本地 CI 入口，依次运行 `check.py`、`scripts/tests`、[UI 执行器主机自测](tasks/M3-011-ui-automation.md#t5-持续运行)、Native 桥接与 M1 探针的主机测试，以及给定工具链时的会话协调器、配置存储与 Native 会话测试（`PP_NODE`、`PP_TSC`：Node 与 TypeScript 的 `tsc.js`，版本同 DevEco；Native 会话测试另用该 Node 安装自带的 Node-API 头文件和主机 `clang++`）和 sing-box 会话所有者测试（`PP_GO`）。未给工具链的套件记为 `NOT RUN`，此时总结果为 `NOT RUN` 而非 `PASS`；给出但找不到的工具计为 `FAIL`。托管 CI（GitHub Actions）以 `PP_CI_STRICT=1` 运行同一入口，`NOT RUN` 即失败；该变量只接受 0 或 1。
+- `ci.py` 是本地 CI 入口，依次运行 `check.py`、[TypeScript 和 Python 静态检查](#静态检查)、`scripts/tests`、[UI 执行器主机自测](tasks/M3-011-ui-automation.md#t5-持续运行)、Native 桥接与 M1 探针的主机测试，以及给定工具链时的会话协调器、配置存储与 Native 会话测试（`PP_NODE`、`PP_TSC`：Node 与 TypeScript 的 `tsc.js`，版本同 DevEco；Native 会话测试另用该 Node 安装自带的 Node-API 头文件和主机 `clang++`）和 sing-box 会话所有者测试（`PP_GO`）。未给工具链的套件记为 `NOT RUN`，此时总结果为 `NOT RUN` 而非 `PASS`；给出但找不到的工具计为 `FAIL`。托管 CI（GitHub Actions）以 `PP_CI_STRICT=1` 运行同一入口，`NOT RUN` 即失败；该变量只接受 0 或 1。
 - `apps/harmony/build.py` 构建正式工程：内核必须是 [`config/cores.json`](../config/cores.json) 中有构建适配的具体 coreId，库与头文件须符合登记的 SONAME、ABI 与固定摘要，构建后检查 HAP 只含桥接、所选内核与 C++ 运行库，且桥接只依赖所选内核；并在 HAP 旁写出 SPDX 清单（`sbom.py`，模块取自包内内核库的 Go 构建信息），任一依赖许可证无法识别或与 GPL 不兼容即构建失败。
 - `check.py` 检查必需文档、本地链接、换行、冲突标记、JSON 语法、任务/决策状态、被替代决策的双向链接、`done` 任务的证据链接、证据的结果词与限制标题、个人路径、状态页任务 ID 与待办列表。`scripts/tests` 证明这些规则能拒绝无效输入。`doctor.py` 只读报告开发环境。
 - `change_scope.py --base <已核实的基线>` 只读输出相对 merge-base 的已提交、已暂存、未暂存和未跟踪路径。
@@ -70,8 +70,8 @@ PP_CI_STRICT=1 python3 scripts/ci.py
 
 - 新增错误阻断，告警和建议保留位置供复核。新增规则先盘点，存量非零先设告警，清零后复核并显式升级。禁止按本轮输出自动降级或用整库豁免绕过错误。
 - 单跑 `node scripts/lint/typescript.cjs` 检查 apps/harmony 和 modules 下的产品 TS，排除声明和 hvigorfile。新增文件需纳入会话或配置主机 TS 工程。单跑 `python3 scripts/lint/ruff_check.py "$PP_RUFF"` 检查仓库 Python。两者均含未忽略的新文件。Go 会话所有者在同一离线临时包先运行 vet 再测试，范围不含上游内核。
-- 改动产品工程 ArkTS、工程配置（含 JSON5、声明、Hvigor）或 DevEco 检查入口时，**合并前必须在本地执行 `python3 -B scripts/ark_lint.py` 并记录结果**。缺少 devecocli 为 NOT RUN，命令异常、报告不一致、零文件或对照失效为 FAIL，两者均须解决。按需选测将此项单列为人工步骤，托管主机 CI 无法代验。
-- DevEco 按 [工程规则](../apps/harmony/code-linter.json5) 扫描，排除测试和生成目录。外部 HAR 的 ArkTS 副本在系统临时工程补扫，同目录额外放置一条已知告警验证扫描生效。仅扣除严格匹配的对照，其他诊断照常处理。报告的文件数不代表源码覆盖率。补扫不能验证依赖解析、编译或设备行为。
+- 改动产品工程 ArkTS（仅改扫描排除的测试或 mock 源码时除外）、工程配置（含 JSON5、声明、Hvigor）或 DevEco 检查入口时，**合并前必须在本地执行 `python3 -B scripts/ark_lint.py` 并记录结果**。缺少 devecocli 为 NOT RUN，命令异常、报告不一致、缺少源码或复扫对照失效为 FAIL，两者均须解决。按需选测将此项单列为人工步骤，托管主机 CI 无法代验。
+- DevEco 按 [工程规则](../apps/harmony/code-linter.json5) 扫描，排除测试和生成目录。主工程命令成功且报告所有计数为零时，将工作区 entry、vpn 的 ArkTS 源码按原路径复制到隔离工程，加入已知告警复扫。外部 HAR 的 ArkTS 副本在系统临时工程补扫，同目录额外放置一条已知告警验证扫描生效。仅扣除严格匹配的对照，其他诊断照常处理。报告的文件数不代表源码覆盖率。补扫不能验证依赖解析、编译或设备行为。
 
 ### 验收与收尾
 

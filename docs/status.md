@@ -16,7 +16,6 @@
 
 | 任务 | 下一项有价值的检查 |
 | --- | --- |
-| [M3-012 静态检查](tasks/M3-012-static-checks.md) | 复验零告警、选测与工具链依赖。 |
 | [M2-002 会话](tasks/M2-002-session-coordinator.md#限制与下一步) | 准备定向故障构建，验证保护调用阻塞时断开连接。 |
 
 ### 等待条件
@@ -31,6 +30,8 @@
 | [M4-001 隔离实验](tasks/M4-001-dual-core-feasibility.md#恢复条件) | 第二实现评估恢复后先解决离线校验的资源与状态副作用。 |
 
 ## 已完成的工作包
+
+- [M3-012 静态检查](tasks/M3-012-static-checks.md)已接入主机 CI 和本地 DevEco 检查，见[验收与复审](evidence/2026-12-21-static-checks.md)。
 
 - [M4-010 会话有界探索](tasks/M4-010-session-exploration.md)已完成[两轮连接、取消与补清理验证](evidence/2026-12-21-session-exploration.md)。
 - [M4-009 会话并发验证](tasks/M4-009-session-interleavings.md)已完成[主机回放与负向对照](evidence/2026-12-21-session-interleavings.md)。
