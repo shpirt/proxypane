@@ -126,21 +126,22 @@ async function reconnect(path) {
 }
 
 async function main() {
-  const paths = reconnectTraces();
-  assert.equal(paths.length, 6);
   const { lifecyclePaths, lifecycle } = require('./lifecycle_traces.cjs');
-  paths.push(...lifecyclePaths());
-  paths.sort((a, b) => a.length - b.length);
-  assert.equal(new Set(paths.map(p => p.join(','))).size, paths.length);
+  const { policyPaths, policy } = require('./policy_traces.cjs');
+  const reconnectCases = reconnectTraces();
+  assert.equal(reconnectCases.length, 6);
+  const cases = [
+    ...reconnectCases.map(path => ({ path, run: reconnect })),
+    ...lifecyclePaths().map(path => ({ path, run: lifecycle })),
+    ...policyPaths().map(path => ({ path, run: policy }))
+  ].sort((a, b) => a.path.length - b.path.length);
+  assert.equal(new Set(cases.map(c => c.path.join(','))).size, cases.length);
   const trace = process.argv[4];
-  const selected = trace ? paths.filter(p => p.join(',') === trace) : paths;
+  const selected = trace ? cases.filter(c => c.path.join(',') === trace) : cases;
   if (!selected.length) throw Error('Unknown session trace: ' + trace);
-  for (const path of selected) {
-    if (path[0] === 'reconnect') await reconnect(path);
-    else await lifecycle(path);
-  }
+  for (const { path, run } of selected) await run(path);
   console.log('PASS: session interleavings', selected.length, 'traces,',
-    selected.reduce((n, p) => n + p.length, 0), 'steps');
+    selected.reduce((n, c) => n + c.path.length, 0), 'steps');
 }
 
 process.exitCode = 1;

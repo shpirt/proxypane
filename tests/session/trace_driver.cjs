@@ -39,6 +39,9 @@ async function drive(path, scenario, overrides = () => ({})) {
       inspect();
     }
     assert.deepEqual([...pending.keys()], [], 'unresolved ports');
+    const view = s.snapshot();
+    assert.deepEqual([view.connectBusy, view.stopBusy, view.switchingPolicy, view.policyRestarting],
+      [false, false, false, false], 'unfinished operation');
   } catch (error) {
     console.error('Replay --only session_interleavings.test.cjs --trace ' + path.join(',') + ' at ' + step);
     throw error;

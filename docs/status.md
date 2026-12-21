@@ -16,7 +16,7 @@
 
 | 任务 | 下一项有价值的检查 |
 | --- | --- |
-| [M4-009 会话并发验证](tasks/M4-009-session-interleavings.md) | C2 验证重载、热切与受控重启的提交时序。 |
+| [M4-009 会话并发验证](tasks/M4-009-session-interleavings.md) | C3 复核全量回归、反例和验证边界。 |
 | [M2-002 会话](tasks/M2-002-session-coordinator.md#限制与下一步) | 准备定向故障构建，验证保护调用阻塞时断开连接。 |
 
 ### 等待条件
