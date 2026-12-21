@@ -27,12 +27,12 @@ function aboutItems(): AboutItem[] {
   ];
 }
 
-@Component
+@ComponentV2
 export struct AboutPage {
-  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  onBack: () => void = (): void => {};
-  @Prop versionName: string = '';
-  @Prop coreLabel: string = '';
+  @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Event onBack: () => void = (): void => {};
+  @Param versionName: string = '';
+  @Param coreLabel: string = '';
 
   build() {
     Column() {

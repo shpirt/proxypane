@@ -3,16 +3,16 @@ import { ThemeColors, ThemeSpacing } from '../theme/ThemeTokens';
 import { ToolbarAction } from './ToolbarAction';
 
 // Form actions stay above the keyboard and outside the scrolling sheet body.
-@Component
+@ComponentV2
 export struct SheetHeader {
-  @Require @Prop title: string;
-  @Require @Prop cancelId: string;
-  @Prop submitId: string = '';
-  @Prop submitLabel: string = '';
-  @Prop submitEnabled: boolean = true;
-  @Prop busy: boolean = false;
-  onCancel: () => void = (): void => {};
-  onSubmit: () => void = (): void => {};
+  @Require @Param title: string;
+  @Require @Param cancelId: string;
+  @Param submitId: string = '';
+  @Param submitLabel: string = '';
+  @Param submitEnabled: boolean = true;
+  @Param busy: boolean = false;
+  @Event onCancel: () => void = (): void => {};
+  @Event onSubmit: () => void = (): void => {};
 
   @Builder
   private closeButton() {

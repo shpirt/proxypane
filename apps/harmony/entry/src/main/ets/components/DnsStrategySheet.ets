@@ -18,12 +18,12 @@ function dnsOptions(): DnsOption[] {
   ];
 }
 
-@Component
+@ComponentV2
 export struct DnsStrategySheet {
-  @Prop dnsStrategy: DnsStrategy = 'profile';
-  @Prop isConnected: boolean = false;
-  @Prop busy: boolean = false;
-  onSelect: (strategy: DnsStrategy) => void = (): void => {};
+  @Param dnsStrategy: DnsStrategy = 'profile';
+  @Param isConnected: boolean = false;
+  @Param busy: boolean = false;
+  @Event onSelect: (strategy: DnsStrategy) => void = (): void => {};
 
   build() {
     Column({ space: 12 }) {

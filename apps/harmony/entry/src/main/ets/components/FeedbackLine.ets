@@ -2,11 +2,11 @@ import { tr } from '@proxypane/contract';
 import { ThemeColors, ThemeFont } from '../theme/ThemeTokens';
 
 // Keep FIT_CONTENT sheets and their actions stationary during validation.
-@Component
+@ComponentV2
 export struct FeedbackLine {
-  @Require @Prop errorId: string;
-  @Require @Prop message: string;
-  @Prop hint: string = '';
+  @Require @Param errorId: string;
+  @Require @Param message: string;
+  @Param hint: string = '';
 
   build() {
     Row() {

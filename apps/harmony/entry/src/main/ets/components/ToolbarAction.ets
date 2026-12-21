@@ -1,16 +1,16 @@
 import { ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
 /** The parent keeps the action, menu anchor and accessibility semantics. */
-@Component
+@ComponentV2
 export struct ToolbarAction {
-  @Prop icon: Resource | undefined = undefined;
-  @Prop label: string = '';
-  @Prop selected: boolean = false;
-  @Prop primary: boolean = false;
-  @Prop iconSize: number = 18;
-  @Prop angle: number = 0;
-  @State private hovered: boolean = false;
-  @State private pressed: boolean = false;
+  @Param icon: Resource | undefined = undefined;
+  @Param label: string = '';
+  @Param selected: boolean = false;
+  @Param primary: boolean = false;
+  @Param iconSize: number = 18;
+  @Param angle: number = 0;
+  @Local private hovered: boolean = false;
+  @Local private pressed: boolean = false;
 
   private ink(): Resource {
     if (this.selected) return ThemeColors.accentText;

@@ -10,10 +10,10 @@ export function languageLabel(value: LanguagePreference): string {
 
 const LANGUAGES: LanguagePreference[] = ['system', 'zh-Hans', 'zh-Hant', 'en'];
 
-@Component
+@ComponentV2
 export struct LanguageSheet {
-  @Prop preference: LanguagePreference = 'system';
-  onSelect: (mode: LanguagePreference) => void = (): void => {};
+  @Param preference: LanguagePreference = 'system';
+  @Event onSelect: (mode: LanguagePreference) => void = (): void => {};
 
   build() {
     Column() {

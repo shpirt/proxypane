@@ -27,13 +27,13 @@ export function customProbeUrl(current: string): string | undefined {
   return current && !probePresets().some((p: ProbePreset): boolean => p.url === current) ? current : undefined;
 }
 
-@Component
+@ComponentV2
 export struct ProbeUrlSheet {
-  @Prop currentUrl: string = '';
-  @Prop draftUrl: string | undefined = undefined;
-  @Prop errorText: string = '';
-  onEdit: (url: string) => void = (): void => {};
-  onSave: (url: string) => void = (): void => {};
+  @Param currentUrl: string = '';
+  @Param draftUrl: string | undefined = undefined;
+  @Param errorText: string = '';
+  @Event onEdit: (url: string) => void = (): void => {};
+  @Event onSave: (url: string) => void = (): void => {};
 
   build() {
     Column({ space: 14 }) {

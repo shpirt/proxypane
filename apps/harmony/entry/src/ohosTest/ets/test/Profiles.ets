@@ -27,7 +27,7 @@ export function profileBody(reverse: boolean): string {
   return `{"dns":${dns},"outbounds":[${groups.concat(nodes).join(',')}],"route":{"rules":${rules},"final":"Manual"}}`;
 }
 
-export async function withProfile(test: () => Promise<void>): Promise<void> {
+export async function withProfile(test: () => Promise<void>, withQuotaA: boolean = false): Promise<void> {
   const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
   const store = openProfileStore(ctx);
   if ((await store.list()).length !== 0) throw new Error('Expected an empty isolated store');
@@ -47,6 +47,12 @@ export async function withProfile(test: () => Promise<void>): Promise<void> {
     owned.push(a.meta.id);
     const b = await manager.importFile('UI-B', profileBody(true), false);
     owned.push(b.meta.id);
+    if (withQuotaA) {
+      const initialQuota = new SubscriptionQuota();
+      initialQuota.total = 654;
+      initialQuota.download = 234;
+      await store.touchMetadata(a.meta.id, { quota: initialQuota });
+    }
     const quota = new SubscriptionQuota();
     quota.total = 321;
     quota.download = 123;

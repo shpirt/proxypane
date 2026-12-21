@@ -1,15 +1,15 @@
 import { ThemeColors, ThemeFont, ThemeSpacing } from '../theme/ThemeTokens';
 
-@Component
+@ComponentV2
 export struct NavigationRow {
-  @Prop minHeight: number = ThemeSpacing.rowMinHeight;
-  @Prop rowId: string = '';
-  @Prop label: string = '';
-  @Prop value: string = '';
-  @Prop valueColor: Resource = ThemeColors.textMuted;
-  @Prop disabled: boolean = false;
-  @Prop loading: boolean = false;
-  onTap: (rowId: string) => void = (): void => {};
+  @Param minHeight: number = ThemeSpacing.rowMinHeight;
+  @Param rowId: string = '';
+  @Param label: string = '';
+  @Param value: string = '';
+  @Param valueColor: Resource = ThemeColors.textMuted;
+  @Param disabled: boolean = false;
+  @Param loading: boolean = false;
+  @Event onTap: (rowId: string) => void = (): void => {};
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {

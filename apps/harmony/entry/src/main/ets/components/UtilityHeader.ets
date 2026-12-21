@@ -2,11 +2,11 @@ import { tr } from '@proxypane/contract';
 import { ToolbarAction } from './ToolbarAction';
 import { isMediumOrLarger, pageSidePadding, standardContentMaxWidth, ThemeColors, ThemeSpacing } from '../theme/ThemeTokens';
 
-@Component
+@ComponentV2
 export struct UtilityHeader {
-  @Require @Prop page: string;
-  @Require @Prop widthBp: WidthBreakpoint;
-  onBack: () => void = (): void => {};
+  @Require @Param page: string;
+  @Require @Param widthBp: WidthBreakpoint;
+  @Event onBack: () => void = (): void => {};
   @BuilderParam actions: () => void;
 
   private fullWidth(): boolean {

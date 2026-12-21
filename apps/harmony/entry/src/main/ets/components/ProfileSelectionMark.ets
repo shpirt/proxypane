@@ -1,9 +1,9 @@
 import { tr } from '@proxypane/contract';
 import { ThemeColors, ThemeRadius } from '../theme/ThemeTokens';
 
-@Component
+@ComponentV2
 export struct ProfileSelectionMark {
-  @Require @Prop selected: boolean;
+  @Require @Param selected: boolean;
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
