@@ -31,6 +31,9 @@ class ArkLintTests(unittest.TestCase):
         for key in ('filesChecked', 'issues', 'warnings'):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 lint.validate(dict(self.report, summary=dict(self.report['summary'], **{key: 0})))
+        for key, value in [('filesChecked', True), ('filesChecked', 1.5), ('warnings', 1.0), ('errors', False)]:
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                lint.validate(dict(self.report, summary=dict(self.report['summary'], **{key: value})))
         self.report['issues'][0]['severity'] = 'Other'
         with self.assertRaises(ValueError):
             lint.validate(self.report)

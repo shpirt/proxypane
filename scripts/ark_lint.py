@@ -13,12 +13,20 @@ PROBE = 'LintProbe.ets'
 RULE = '@performance/avoid-overusing-custom-component-check'
 
 
+def zero_summary(summary):
+    values = [summary[key] for key in ('filesChecked', 'issues', 'errors', 'warnings', 'suggestions')]
+    if any(type(value) is not int or value < 0 for value in values):
+        raise ValueError('DevEco counts must be non-negative integers')
+    return not any(values)
+
+
 def validate(report, probe=None, project=APP):
     summary, issues = report['summary'], report['issues']
     counts = Counter(item['severity'] for item in issues)
     # Clean files need not appear in issues. Count the control before filtering it out.
     diagnosed = {(Path(project) / item['file']).resolve() for item in issues}
-    if (summary['filesChecked'] < max(1, len(diagnosed)) or summary['issues'] != len(issues)
+    if (zero_summary(summary) or summary['filesChecked'] < len(diagnosed)
+            or summary['issues'] != len(issues)
             or set(counts) - {'Warning', 'Suggestion', 'Error'}
             or any(summary[key] != counts[level] for key, level in
                    [('errors', 'Error'), ('warnings', 'Warning'), ('suggestions', 'Suggestion')])):
@@ -38,8 +46,7 @@ def scan(cli, project, output, probe=None):
     # CLI 1.3.1 reports zero files for both a clean project and a skipped scan.
     # Only retry an internally consistent clean result, never a failed command.
     if (probe is None and result.returncode == 0 and report['issues'] == []
-            and all(report['summary'][key] == 0
-                    for key in ('filesChecked', 'issues', 'errors', 'warnings', 'suggestions'))):
+            and zero_summary(report['summary'])):
         copy = output.parent / 'clean-check'
         control = stage_clean_check(copy)
         return scan(cli, copy, output.with_name('verified.json'), control)
