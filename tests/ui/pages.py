@@ -20,14 +20,23 @@ def inject_pages(app, fixture):
         replace(root / 'components/ConnectionsPage.ets', '.clip(true)', '.clip(false)')
     shutil.copyfile(Path(__file__).with_suffix('.ets'), root / 'control/UITestPages.ets')
     shutil.copyfile(app / 'entry/src/ohosTest/ets/test/MonitoringSignals.ets', root / 'control/MonitoringSignals.ets')
+    shutil.copyfile(app / 'entry/src/ohosTest/ets/test/SettingsSignals.ets', root / 'control/SettingsSignals.ets')
+    # The accessibility tree can lose the sheet before its exit animation finishes.
+    for page in ('SettingsTab', 'AppProxyPage'):
+        owner = root / f'components/{page}.ets'
+        owner.write_text("import { settingsSignals } from '../control/SettingsSignals';\n" + owner.read_text())
+        replace(owner, '        this.draft.close();', '        this.draft.close();\n        settingsSignals().dismissals++;')
     # Read the native caret in A02 without adding a production test hook.
     proxy = root / 'components/AppProxyPage.ets'
     replace(proxy, 'export struct AppProxyPage {', '''export struct AppProxyPage {
   private readonly manualController: TextAreaController = new TextAreaController();''')
     replace(proxy, 'text: this.manualText', 'controller: this.manualController, text: this.manualText')
     replace(proxy, ".id('manual-bundle-input')", '''.id('manual-bundle-input')
-        .onAppear(() => { AppStorage.setOrCreate('ui-manual-controller', this.manualController); })
-        .onDisAppear(() => { AppStorage.delete('ui-manual-controller'); })''')
+        .onAppear(() => { settingsSignals().manualController = this.manualController; })
+        .onDisAppear(() => {
+          const signals = settingsSignals();
+          if (signals.manualController === this.manualController) signals.manualController = undefined;
+        })''')
     contract = app.parents[1] / 'modules/contract'
     # A minute rollover must not alter the adjacent card between captures.
     replace(contract / 'UiConnectionsController.ts', 'this.state.nowMs = Date.now();',

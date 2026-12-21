@@ -43,7 +43,7 @@ def verify_ordinary(path):
         code = hap.read('ets/modules.abc')
         if not code or any(marker in code for marker in
                            (b'UITestHold', b'UITestSubscription', b'UITestPages', b'ui-policy', b'ui-long', b'ui-width',
-                            b'ui-monitoring', b'ui-node-sample', b'entry_test')):
+                            b'ui-monitoring', b'ui-settings', b'ui-node-sample', b'entry_test')):
             raise ValueError('Unexpected ordinary HAP bytecode')
 
 

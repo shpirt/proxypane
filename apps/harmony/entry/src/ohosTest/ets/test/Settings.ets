@@ -1,3 +1,4 @@
+import { SettingsSignals, settingsSignals } from './SettingsSignals';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { parseSessionPreferences, SessionPreferences } from '@proxypane/contract';
 import { HarmonyPreferencesStorage } from '../../../main/ets/control/HarmonyPreferencesStorage';
@@ -38,6 +39,14 @@ async function prefs(): Promise<SessionPreferences> {
   return parseSessionPreferences(new HarmonyPreferencesStorage(ctx).readSync() ?? '');
 }
 
+async function dismissed(driver: Driver, signals: SettingsSignals, before: number): Promise<void> {
+  const deadline = Date.now() + 3500;
+  while (signals.dismissals === before) {
+    if (Date.now() >= deadline) throw new Error('Sheet did not disappear');
+    await driver.delayMs(80);
+  }
+}
+
 export async function settings(driver: Driver): Promise<void> {
   const close = 'settings-sheet-cancel-btn';
   await openSetting(driver, 'dns');
@@ -65,11 +74,30 @@ export async function settings(driver: Driver): Promise<void> {
   const checked = await driver.findComponent(label);
   if (!checked || Math.abs((await checked.getBounds()).top - title.top) > 2) throw new Error('Title moved');
   if (before.left !== after.left || Math.abs(before.top - after.top) > 2) throw new Error('Header moved');
+  const signals = settingsSignals();
+  const previous = signals.dismissals;
+  await driver.pressBack();
+  await keyboard(driver, false);
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Probe keyboard still closing');
+  if (await driver.findComponent(ON.id(close))) await driver.pressBack();
+  await gone(driver, close);
+  await dismissed(driver, signals, previous);
+  await tap(driver, 'settings-probe-url-row');
+  await required(driver, close);
+  await required(driver, 'probe-preset-cf-btn');
+  await gone(driver, 'probe-url-input');
+  await gone(driver, 'probe-sheet-error');
+  const reopened = signals.dismissals;
   await tap(driver, close);
+  await gone(driver, close);
+  await dismissed(driver, signals, reopened);
+  await openSetting(driver, 'theme');
+  await tap(driver, 'theme-dark-btn');
   await gone(driver, close);
   await restart(driver);
   const saved = await prefs();
-  if (saved.policy.dnsStrategy !== 'prefer_ipv4' || saved.nodeProbeUrl !== 'https://cp.cloudflare.com/generate_204') {
+  if (saved.themeMode !== 'dark' || saved.policy.dnsStrategy !== 'prefer_ipv4' ||
+    saved.nodeProbeUrl !== 'https://cp.cloudflare.com/generate_204') {
     throw new Error('Settings not retained');
   }
   await openSetting(driver, 'probe-url');
@@ -161,9 +189,23 @@ export async function capacity(driver: Driver): Promise<void> {
 }
 
 export async function catalog(driver: Driver): Promise<void> {
+  const signals = settingsSignals();
   await editable(driver);
   await tap(driver, 'app-proxy-open-catalog-row');
   await tap(driver, 'catalog-cat-social');
+  const target = 'com.tencent.mqq';
+  await inside(driver, 'catalog-app-1', target);
+  await (await required(driver, 'catalog-search-input')).inputText(target, { paste: true });
+  await inside(driver, 'catalog-app-0', target);
+  await gone(driver, 'catalog-app-1');
+  await tap(driver, 'catalog-app-0');
+  await tap(driver, 'catalog-search-clear-btn');
+  await inside(driver, 'catalog-app-1', target);
+  if (!await (await required(driver, 'catalog-app-1')).isChecked()) throw new Error('Lost selection');
+  if (await (await required(driver, 'catalog-app-0')).isChecked()) throw new Error('Selection followed position');
+  const saved = (await prefs()).appProxyOnlyBundles;
+  if (saved.length !== 1 || saved[0] !== target) throw new Error('Wrong saved bundle');
+  await tap(driver, 'catalog-app-1');
   await (await required(driver, 'catalog-search-input')).inputText('com.tencent');
   await tap(driver, 'catalog-toggle-all-btn');
   for (let i = 0; i < 2; i++) {
@@ -198,15 +240,22 @@ export async function catalog(driver: Driver): Promise<void> {
   }
   const editor = await required(driver, 'manual-bundle-input');
   const box = await editor.getBounds();
-  const controller = AppStorage.get<TextAreaController>('ui-manual-controller');
+  const controller = signals.manualController;
   if (!controller || !await editor.isFocused() || await editor.getText() !== sample) {
     throw new Error('A02_INPUT_FAILED');
   }
   const caret = controller.getCaretOffset();
   if (caret.index !== sample.length || caret.x < 0 || box.left + caret.x >= box.right ||
     caret.y < 0 || box.top + caret.y >= Math.min(box.bottom, limit)) throw new Error('A02_CARET_COVERED');
+  const previous = signals.dismissals;
   await driver.pressBack();
   await keyboard(driver, false);
+  await driver.pressBack();
+  await gone(driver, 'manual-bundle-input');
+  await dismissed(driver, signals, previous);
+  if (signals.manualController) throw new Error('Stale manual controller');
+  await tap(driver, 'app-proxy-open-manual-row');
+  if (await (await required(driver, 'manual-bundle-input')).getText() !== '') throw new Error('Stale manual draft');
   await tap(driver, 'manual-bundle-cancel-btn');
   await gone(driver, 'manual-bundle-input');
   await required(driver, 'app-proxy-empty-warn');
