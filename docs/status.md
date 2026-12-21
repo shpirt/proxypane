@@ -1,6 +1,6 @@
 # 项目状态
 
-更新于 2026-12-20，代码基线为 `main` 的 [PR #129](https://github.com/shpirt/proxypane/pull/129) 合并提交 `0a979a1`。任务依赖见[路线图](roadmap.md)，版本与安装渠道见[README](../README.md)。
+更新于 2026-12-20，代码基线为 `main` 的 [PR #130](https://github.com/shpirt/proxypane/pull/130) 合并提交 `a84f98d`。任务依赖见[路线图](roadmap.md)，版本与安装渠道见[README](../README.md)。
 
 ## 当前任务
 
@@ -16,6 +16,7 @@
 
 | 任务 | 下一项有价值的检查 |
 | --- | --- |
+| [M4-009 会话并发验证](tasks/M4-009-session-interleavings.md) | C0 先验证重连期间再次停止的可回放时序，仅涉及主机测试。 |
 | [M2-002 会话](tasks/M2-002-session-coordinator.md#限制与下一步) | 准备定向故障构建，验证保护调用阻塞时断开连接。 |
 
 ### 等待条件
