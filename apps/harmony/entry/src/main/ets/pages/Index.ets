@@ -1,4 +1,5 @@
-import { tr, LanguagePreference, languagePreference } from '@proxypane/contract';
+import { readLanguage, writeLanguage } from '../control/DisplayPreferences';
+import { tr, LanguagePreference } from '@proxypane/contract';
 import { applyLanguage, SettingsDraft } from '../control/Language';
 import { common } from '@kit.AbilityKit';
 import { SymbolGlyphModifier, uiObserver, window } from '@kit.ArkUI';
@@ -26,9 +27,6 @@ import { AppProxyPage } from '../components/AppProxyPage';
 import { AppCatalogPickerPage } from '../components/AppCatalogPickerPage';
 import { ConnectionsDestination, ConnectionsPresentation } from '../components/ConnectionsDestination';
 import { EntryRuntime } from '../control/EntryRuntime';
-
-PersistentStorage.persistProp('appLanguage', 'system');
-PersistentStorage.persistProp('connectionStateFilter', 'active');
 
 /** Mobile-first 4-tab ProxyPane UI (首页 / 节点 / 配置 / 设置) with Navigation subpages.
  * All session state comes from ControlSessionClient; controls stay gated by CoreDescriptor capabilities.
@@ -120,7 +118,7 @@ struct Index {
 
   @Local private language: string = '';
   @Local private fontScale: number = 1;
-  @Local private preference: LanguagePreference = languagePreference(AppStorage.get<string>('appLanguage') ?? 'system');
+  @Local private preference: LanguagePreference = readLanguage();
 
   private readonly activeDrafts: Set<SettingsDraft> = new Set<SettingsDraft>();
   private languagePending: boolean = false;
@@ -500,8 +498,11 @@ struct Index {
               onEditingChange: this.onEditingChange,
               preference: this.preference,
               onLanguage: (value: LanguagePreference): void => {
+                if (!writeLanguage(value)) {
+                  this.showToast(tr('operation_failed_try_again'));
+                  return;
+                }
                 this.preference = value;
-                AppStorage.set('appLanguage', value);
                 this.refreshLanguage();
               },
               widthBp: this.currentWidthBp(),
