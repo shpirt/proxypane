@@ -1,3 +1,5 @@
+import { selected } from './Offline';
+import { monitoringSignals } from './MonitoringSignals';
 import { fileIo } from '@kit.CoreFileKit';
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON, Rect } from '@kit.TestKit';
 import { appLabel, inside, required, tap } from './Actions';
@@ -49,7 +51,7 @@ async function tail(driver: Driver, stage: string): Promise<void> {
 }
 
 async function sharing(driver: Driver, action: string, confirm: boolean): Promise<void> {
-  AppStorage.setOrCreate('ui-share', '');
+  monitoringSignals().share = '';
   await tap(driver, 'logs-more-btn');
   await required(driver, 'clear-logs-btn');
   await gone(driver, 'clear-lifecycle-logs-btn');
@@ -58,7 +60,7 @@ async function sharing(driver: Driver, action: string, confirm: boolean): Promis
   const warning = ON.text(await appLabel('log_sharing_warning'));
   if (!await driver.waitForComponent(warning, 3000)) throw new Error('Missing privacy warning');
   if (!await driver.waitForIdle(450, 3500)) throw new Error('Share dialog not settled');
-  if (AppStorage.get<string>('ui-share')) throw new Error('Shared before confirmation');
+  if (monitoringSignals().share) throw new Error('Shared before confirmation');
   const button = await driver.waitForComponent(ON.text(await appLabel(confirm ? action : 'cancel')), 3000);
   if (!button) throw new Error('Missing share action');
   await button.click();
@@ -69,7 +71,7 @@ async function sharing(driver: Driver, action: string, confirm: boolean): Promis
     await driver.delayMs(80);
   }
   if (!await driver.waitForIdle(450, 3500)) throw new Error('Log menu still closing');
-  if (AppStorage.get<string>('ui-share') !== (confirm ? action : '')) throw new Error('Wrong share effect');
+  if (monitoringSignals().share !== (confirm ? action : '')) throw new Error('Wrong share effect');
 }
 
 export async function processLogs(driver: Driver): Promise<void> {
@@ -95,13 +97,20 @@ export async function processLogs(driver: Driver): Promise<void> {
   await required(driver, 'process-group-3');
   await tap(driver, 'process-history-toggle');
   await gone(driver, 'process-group-3');
-  await tap(driver, 'process-more-btn');
-  await required(driver, 'clear-lifecycle-logs-btn');
-  await gone(driver, 'clear-logs-btn');
-  await tap(driver, 'logs-tech-toggle');
-  await required(driver, 'core-info');
-  await driver.pressBack();
-  await gone(driver, 'core-info');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await tap(driver, 'process-more-btn');
+    await required(driver, 'clear-lifecycle-logs-btn');
+    await gone(driver, 'clear-logs-btn');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Process menu still opening');
+    await tap(driver, 'logs-tech-toggle');
+    if (!await driver.waitForComponent(ON.id('core-info'), 5000)) {
+      throw new Error(attempt === 0 ? 'Technical sheet did not open' : 'Technical sheet did not reopen');
+    }
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Technical sheet still opening');
+    await driver.pressBack();
+    await gone(driver, 'core-info');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Technical sheet still closing');
+  }
   if (split) await tap(driver, 'process-logs-btn');
   else await driver.pressBack();
   await gone(driver, 'process-more-btn');
@@ -137,20 +146,20 @@ async function rejectedClose(driver: Driver, action: string): Promise<void> {
   await required(driver, action);
   if (!await driver.waitForIdle(400, 3500)) throw new Error('Swipe still moving');
   if (!await (await required(driver, action)).isEnabled()) throw new Error('Close disabled');
-  AppStorage.setOrCreate('ui-close', '');
-  AppStorage.setOrCreate('ui-toast', '');
+  monitoringSignals().closeId = '';
+  monitoringSignals().toast = '';
   await tap(driver, action);
   const end = Date.now() + 3000;
-  while (!AppStorage.get<string>('ui-close') || !AppStorage.get<string>('ui-toast')) {
+  while (!monitoringSignals().closeId || !monitoringSignals().toast) {
     if (Date.now() >= end) {
-      throw new Error(AppStorage.get<string>('ui-close') ? 'No close feedback' : 'No close request');
+      throw new Error(monitoringSignals().closeId ? 'No close feedback' : 'No close request');
     }
     await driver.delayMs(80);
   }
-  if (AppStorage.get<string>('ui-toast') !== await appLabel('operation_failed_try_again')) {
+  if (monitoringSignals().toast !== await appLabel('operation_failed_try_again')) {
     throw new Error('Missing failure feedback');
   }
-  if (AppStorage.get<string>('ui-close') !== 'item1') throw new Error('Wrong close request');
+  if (monitoringSignals().closeId !== 'item1') throw new Error('Wrong close request');
 }
 
 export async function connections(driver: Driver): Promise<void> {
@@ -291,7 +300,7 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
     await tap(driver, 'conn-sort-rate');
     await inside(driver, second, 'host1.example');
     await inside(driver, second, await appLabel('idle'));
-    AppStorage.setOrCreate('ui-sample-step', 1);
+    monitoringSignals().sampleStep = 1;
     await inside(driver, first, 'host1.example');
     await inside(driver, first, '↓ 500 B/s');
     await inside(driver, first, '↑ 100 B · ↓ 600 B');
@@ -304,7 +313,7 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
     const y = Math.floor((row.top + row.bottom) / 2);
     await driver.swipe(row.right - 30, y, row.left + 30, y, 1200);
     await required(driver, action);
-    AppStorage.set('ui-sample-step', 2);
+    monitoringSignals().sampleStep = 2;
     await inside(driver, first, '↑ 100 B · ↓ 700 B');
     await inside(driver, first, await appLabel('idle'));
     await inside(driver, second, '↓ 700 B/s');
@@ -315,7 +324,7 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
     const center = Math.floor((open.top + open.bottom) / 2);
     await driver.swipe(open.right - 30, center, open.left + 30, center, 1200);
     await required(driver, action);
-    AppStorage.set('ui-sample-step', 3);
+    monitoringSignals().sampleStep = 3;
     await inside(driver, second, '↑ 100 B · ↓ 800 B');
     await gone(driver, action);
     const closed = await bounds(driver, second);
@@ -332,12 +341,86 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
     }
     await driver.swipe(row.right - 30, y, row.left + 30, y, 1200);
     await required(driver, 'conn-swipe-close-item0');
-    AppStorage.set('ui-sample-step', 4);
+    monitoringSignals().sampleStep = 4;
     await gone(driver, 'conn-swipe-close-item0');
     await inside(driver, first, 'host1.example');
     await gone(driver, 'conn-row-2');
+    await tap(driver, first);
+    await inside(driver, 'conn-detail-copy-domain', 'host1.example');
+    await gone(driver, 'conn-detail-close-btn');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Closed detail still opening');
+    await driver.pressBack();
+    await gone(driver, 'conn-detail-cancel-btn');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Closed detail still closing');
+    await tap(driver, first);
+    await inside(driver, 'conn-detail-copy-domain', 'host1.example');
+    monitoringSignals().sampleStep = 5;
+    await gone(driver, 'conn-detail-cancel-btn');
+    await inside(driver, first, 'host2.example');
   } finally {
-    AppStorage.delete('ui-sample-step');
     AppStorage.setOrCreate('connectionStateFilter', previous);
   }
+}
+
+async function logTail(driver: Driver, seq: number): Promise<void> {
+  if (!await driver.waitForComponent(ON.text('sample.example row-' + seq), 3000)) {
+    throw new Error('Missing log tail ' + seq);
+  }
+}
+
+async function logLevel(driver: Driver, index: number): Promise<void> {
+  const id = 'logs-filter-' + index;
+  if (!await driver.findComponent(ON.id(id))) {
+    await tap(driver, 'logs-levels-page-btn');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Filter track still moving');
+  }
+  await tap(driver, id);
+  await selected(driver, id, true);
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Log filter still changing');
+}
+
+export async function logUpdates(driver: Driver): Promise<void> {
+  await openSetting(driver, 'logs');
+  await logTail(driver, 120);
+  const signals = monitoringSignals();
+  signals.logCount = 160;
+  await logTail(driver, 160);
+  await logLevel(driver, 4);
+  await logTail(driver, 160);
+  if (await driver.findComponent(ON.text('sample.example row-159'))) throw new Error('Debug includes info');
+  await logLevel(driver, 0);
+  await logTail(driver, 159);
+  await logTail(driver, 160);
+
+  await tap(driver, 'logs-search-btn');
+  await required(driver, 'logs-search-input');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Log search still opening');
+  const full = await bounds(driver, 'logs-text');
+  const x = Math.floor((full.left + full.right) / 2);
+  await driver.swipe(x, full.top + 50, x, full.bottom - 80, 1100);
+  await required(driver, 'logs-latest-btn');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Log scroll still moving');
+  const rows = await driver.findComponents(ON.text('sample.example row-', MatchPattern.CONTAINS));
+  if (rows.length < 3) throw new Error('Missing history');
+  const anchor = ON.text(await rows[1].getText());
+  const top = (await rows[1].getBounds()).top;
+  await tap(driver, 'logs-search-input');
+  await keyboard(driver, true);
+  await driver.pressBack();
+  await keyboard(driver, false);
+  await logLevel(driver, 1);
+  signals.logCount = 200;
+  const deadline = Date.now() + 3000;
+  while (signals.publishedCount !== 200) {
+    if (Date.now() > deadline) throw new Error('Append not published');
+    await driver.delayMs(80);
+  }
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Log append still moving');
+  const retained = await driver.findComponent(anchor);
+  if (!retained || Math.abs((await retained.getBounds()).top - top) > 2) throw new Error('History moved');
+  await tap(driver, 'logs-latest-btn');
+  await logTail(driver, 199);
+  if (await driver.findComponent(ON.text('sample.example row-200'))) throw new Error('Info includes debug');
+  await logLevel(driver, 0);
+  await logTail(driver, 200);
 }

@@ -46,21 +46,22 @@ function capabilityLabel(key: string): string {
   }
 }
 
-@Component
+@ComponentV2
 export struct ProcessLogPanel {
-  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop bottomInset: number = 0;
-  @Prop groups: ProcessGroup[] = [];
-  @Prop liveKey: string = '';
-  @Prop readFailed: boolean = false;
-  @Prop coreDescriptor: CoreDescriptor = unavailableCoreDescriptor('not_ready');
-  @State private showTechnicalInfo: boolean = false;
-  @State private showHistory: boolean = false;
-  @State private expanded: string[] = [];
-  @State private refreshAngle: number = 0;
-  onBack?: () => void;
-  onRefresh: () => void = (): void => {};
-  onClear: () => void = (): void => {};
+  @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Param bottomInset: number = 0;
+  @Param groups: ProcessGroup[] = [];
+  @Param liveKey: string = '';
+  @Param readFailed: boolean = false;
+  @Param coreDescriptor: CoreDescriptor = unavailableCoreDescriptor('not_ready');
+  @Local private showTechnicalInfo: boolean = false;
+  @Local private showHistory: boolean = false;
+  @Local private expanded: string[] = [];
+  @Local private refreshAngle: number = 0;
+  @Require @Param standalone: boolean;
+  @Event onBack: () => void = (): void => {};
+  @Event onRefresh: () => void = (): void => {};
+  @Event onClear: () => void = (): void => {};
 
   aboutToAppear(): void {
     if (this.groups.length > 0 && this.groups[0].key) {
@@ -258,9 +259,9 @@ export struct ProcessLogPanel {
 
   @Builder
   private historyActions() {
-    Row({ space: this.onBack ? 3 : 0 }) {
+    Row({ space: this.standalone ? 3 : 0 }) {
       Button({ type: ButtonType.Circle }) {
-        if (this.onBack) {
+        if (this.standalone) {
           ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise'), angle: this.refreshAngle })
         } else {
           SymbolGlyph($r('sys.symbol.arrow_clockwise'))
@@ -276,7 +277,7 @@ export struct ProcessLogPanel {
       .accessibilityText(tr('refresh_process_logs'))
       .onClick((): void => { this.refresh(); })
       Button({ type: ButtonType.Circle }) {
-        if (this.onBack) {
+        if (this.standalone) {
           ToolbarAction({ icon: $r('sys.symbol.dot_grid_1x2') })
         } else {
           SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
@@ -334,7 +335,7 @@ export struct ProcessLogPanel {
 
   build() {
     Column() {
-      if (this.onBack) {
+      if (this.standalone) {
         UtilityHeader({ page: 'process_logs', widthBp: this.widthBp, onBack: this.onBack }) {
           this.historyActions()
         }
@@ -421,11 +422,15 @@ export struct ProcessLogPanel {
     .backgroundColor(panelBackground(this.widthBp))
     .borderRadius(panelRadius(this.widthBp))
     .clip(true)
-    .bindSheet($$this.showTechnicalInfo, this.technicalInfo(), {
+    .bindSheet(this.showTechnicalInfo, this.technicalInfo(), {
       title: { title: tr('technical_details') },
       height: SheetSize.FIT_CONTENT,
       preferType: SheetType.CENTER,
       dragBar: true,
+      onWillDismiss: (action: DismissSheetAction): void => {
+        this.showTechnicalInfo = false;
+        action.dismiss();
+      },
       showClose: true,
       backgroundColor: ThemeColors.bgCard
     })

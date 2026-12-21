@@ -7,16 +7,17 @@ import { ProcessLogPanel } from './ProcessLogPanel';
 import { ToolbarAction } from './ToolbarAction';
 import { UtilityHeader } from './UtilityHeader';
 
-@Component
+@ComponentV2
 struct HistoryPanel {
-  @Require @Prop widthBp: WidthBreakpoint;
-  @Require @Prop bottomInset: number;
-  @Require @Prop connected: boolean;
-  @Require @Prop coreDescriptor: CoreDescriptor;
-  onBack?: () => void;
-  session: LogSession | undefined = undefined;
-  notify: (message: string) => void = (): void => {};
-  @State private history: HistoryView = { groups: [], failed: false, liveKey: '' };
+  @Require @Param widthBp: WidthBreakpoint;
+  @Require @Param bottomInset: number;
+  @Require @Param connected: boolean;
+  @Require @Param coreDescriptor: CoreDescriptor;
+  @Require @Param standalone: boolean;
+  @Event onBack: () => void = (): void => {};
+  @Param session: LogSession | undefined = undefined;
+  @Event notify: (message: string) => void = (): void => {};
+  @Local private history: HistoryView = { groups: [], failed: false, liveKey: '' };
   private detach?: () => void;
 
   aboutToAppear(): void {
@@ -39,6 +40,7 @@ struct HistoryPanel {
     ProcessLogPanel({
       widthBp: this.widthBp,
       bottomInset: this.bottomInset,
+      standalone: this.standalone,
       onBack: this.onBack,
       groups: this.history.groups,
       liveKey: this.connected ? this.history.liveKey : '',
@@ -50,28 +52,28 @@ struct HistoryPanel {
   }
 }
 
-@Component
+@ComponentV2
 export struct LogDestination {
-  @Prop fontScale: number = 1;
-  @Require @Prop widthBp: WidthBreakpoint;
-  @Require @Prop bottomInset: number;
-  @Require @Prop connected: boolean;
-  @Require @Prop ended: boolean;
-  @Require @Prop coreDescriptor: CoreDescriptor;
-  @Require @Prop exporting: boolean;
-  @Require @Prop page: string;
-  session: LogSession | undefined = undefined;
-  onBack: () => void = (): void => {};
-  onOpenHistory: () => void = (): void => {};
-  onExport: () => void = (): void => {};
-  notify: (message: string) => void = (): void => {};
-  onCopy: (text: string) => void = (): void => {};
-  @State private logView: UiLogState = { entries: [], missed: 0, failed: false, cleared: false };
-  @State private logFilter: LogLevel | 'all' = 'all';
-  @State private logSearch: string = '';
-  @State private logSearchOpen: boolean = false;
-  @State private processOpen: boolean = false;
-  @State private autoPullLogs: boolean = false;
+  @Param fontScale: number = 1;
+  @Require @Param widthBp: WidthBreakpoint;
+  @Require @Param bottomInset: number;
+  @Require @Param connected: boolean;
+  @Require @Param ended: boolean;
+  @Require @Param coreDescriptor: CoreDescriptor;
+  @Require @Param exporting: boolean;
+  @Require @Param page: string;
+  @Param session: LogSession | undefined = undefined;
+  @Event onBack: () => void = (): void => {};
+  @Event onOpenHistory: () => void = (): void => {};
+  @Event onExport: () => void = (): void => {};
+  @Event notify: (message: string) => void = (): void => {};
+  @Event onCopy: (text: string) => void = (): void => {};
+  @Local private logView: UiLogState = { entries: [], missed: 0, failed: false, cleared: false };
+  @Local private logFilter: LogLevel | 'all' = 'all';
+  @Local private logSearch: string = '';
+  @Local private logSearchOpen: boolean = false;
+  @Local private processOpen: boolean = false;
+  @Local private autoPullLogs: boolean = false;
   private detach?: () => void;
 
   aboutToAppear(): void {
@@ -93,7 +95,7 @@ export struct LogDestination {
     HistoryPanel({
       widthBp: this.widthBp, bottomInset: this.bottomInset, connected: this.connected, session: this.session,
       coreDescriptor: this.coreDescriptor, notify: this.notify,
-      onBack: this.page === 'process_logs' ? this.onBack : undefined
+      standalone: this.page === 'process_logs', onBack: this.onBack
     })
   }
 

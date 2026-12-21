@@ -19,6 +19,7 @@ def inject_pages(app, fixture):
     if fixture == 'unclipped':
         replace(root / 'components/ConnectionsPage.ets', '.clip(true)', '.clip(false)')
     shutil.copyfile(Path(__file__).with_suffix('.ets'), root / 'control/UITestPages.ets')
+    shutil.copyfile(app / 'entry/src/ohosTest/ets/test/MonitoringSignals.ets', root / 'control/MonitoringSignals.ets')
     # Read the native caret in A02 without adding a production test hook.
     proxy = root / 'components/AppProxyPage.ets'
     replace(proxy, 'export struct AppProxyPage {', '''export struct AppProxyPage {
@@ -35,29 +36,43 @@ def inject_pages(app, fixture):
     replace(nodes, 'this.offlineNodeGroups = visibleOffline;', """this.offlineNodeGroups = visibleOffline;
     this.nodeLatencyMap = { Atlas: { status: 'timeout', delayMs: null, errorCode: '' } };""")
     logs = root / 'components/LogDestination.ets'
-    replace(logs, 'this.logView = view;', "this.logView = AppStorage.get<boolean>('ui-long') ? logSample() : view;")
-    logs.write_text("import { logSample } from '../control/UITestPages';\n" + logs.read_text())
+    replace(logs, 'this.logView = view;', "this.logView = monitoringSignals().longLogs ? logSample() : view;")
+    # Historical V1 controls still run N04 and C02 with static logs.
+    if '@Component\nexport struct LogDestination {' not in logs.read_text():
+        replace(logs, '@ComponentV2\nexport struct LogDestination {', '''@ComponentV2
+export struct LogDestination {
+  @Local private signals: MonitoringSignals = monitoringSignals();
+
+  @Monitor('signals.logCount')
+  private publishSample(): void {
+    if (!this.signals.longLogs || this.page !== 'logs') return;
+    this.logView = logSample();
+    this.signals.publishedCount = this.logView.entries.length;
+  }
+''')
+    logs.write_text("import { MonitoringSignals, monitoringSignals } from '../control/MonitoringSignals';\nimport { logSample } from '../control/UITestPages';\n" + logs.read_text())
     runtime = root / 'control/EntryRuntime.ets'
     replace(runtime, "readHistory: (): ProcessGroup[] => readLifecycleLog(this.context?.filesDir)", "readHistory: (): ProcessGroup[] => historySample()")
     replace(runtime, 'connectionSession(): string {', """connectionSession(): string {
-    if (AppStorage.get<boolean>('ui-connections')) return 'sample';""")
+    if (monitoringSignals().connections) return 'sample';""")
     replace(runtime, 'this.client.listConnections(current)', 'connectionsSample()')
     replace(runtime, 'this.client.changeConnections(args)', 'rejectClose(args)')
     replace(runtime, 'this.client.connectionCounts()', 'Promise.resolve({ active: 2, closed: 1, all: 3 })')
-    runtime.write_text("import { connectionsSample, rejectClose, historySample } from './UITestPages';\n" + runtime.read_text())
+    runtime.write_text("import { monitoringSignals } from './MonitoringSignals';\nimport { connectionsSample, rejectClose, historySample } from './UITestPages';\n" + runtime.read_text())
     index = root / 'pages/Index.ets'
+    index.write_text("import { monitoringSignals } from '../control/MonitoringSignals';\n" + index.read_text())
     # Observe presentation requests without exporting files or changing the clipboard.
     replace(index, "this.copyPlainText(tr('visible_logs'), text);",
-            "AppStorage.setOrCreate('ui-share', text.includes('sample.example') ? 'copy' : 'empty');")
+            "monitoringSignals().share = text.includes('sample.example') ? 'copy' : 'empty';")
     replace(index, 'onExport: (): void => { this.exportDiagnostics(); }',
-            "onExport: (): void => { AppStorage.setOrCreate('ui-share', 'export'); }")
+            "onExport: (): void => { monitoringSignals().share = 'export'; }")
     toast = 'this.getUIContext().getPromptAction().showToast({ message: message, duration: 1800 });'
-    replace(index, toast, toast + "\n      AppStorage.setOrCreate('ui-toast', message);")
+    replace(index, toast, toast + "\n      monitoringSignals().toast = message;")
     # Locale changes are local to this test process, even if aa test is interrupted.
     replace(index, "PersistentStorage.persistProp('appLanguage', 'system');",
             "if (!AppStorage.has('appLanguage')) AppStorage.setOrCreate('appLanguage', 'system');")
     replace(index, 'connected: this.session.online(),\n          featureEnabled:',
-            "connected: AppStorage.get<boolean>('ui-connections') ?? false,\n          featureEnabled:")
+            "connected: monitoringSignals().connections,\n          featureEnabled:")
     inject_width(root)
 
 

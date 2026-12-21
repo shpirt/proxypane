@@ -23,33 +23,13 @@ import {
   ThemeSpacing
 } from '../theme/ThemeTokens';
 
-@Component
+@ComponentV2
 struct ConnectionRowCard {
-  @Prop record: ConnectionRecord = {
-    id: '',
-    domain: '',
-    destination: '',
-    source: '',
-    network: 'tcp',
-    ipVersion: 4,
-    protocol: '',
-    inbound: '',
-    inboundType: '',
-    rule: '',
-    outbound: '',
-    outboundType: '',
-    chain: [],
-    uploadBytes: '0',
-    downloadBytes: '0',
-    uploadRate: '0',
-    downloadRate: '0',
-    createdAtMs: 0,
-    closedAtMs: null
-  };
-  @Prop nowMs: number = 0;
-  @Prop rowIndex: number = 0;
-  @Prop compact: boolean = false;
-  onTap: (id: string) => void = (): void => {};
+  @Require @Param record: ConnectionRecord;
+  @Param nowMs: number = 0;
+  @Param rowIndex: number = 0;
+  @Param compact: boolean = false;
+  @Event onTap: (id: string) => void = (): void => {};
 
   private presentation(): ConnectionRowPresentation {
     return presentConnectionRow(this.record, this.nowMs);
@@ -153,19 +133,19 @@ struct ConnectionRowCard {
 
 const CONNECTION_FILTERS: ConnectionStateFilter[] = ['active', 'closed', 'all'];
 
-@Component
+@ComponentV2
 struct ConnectionsEmptyCard {
-  @Prop idStr: string = '';
-  @Prop symbol: Resource = $r('sys.symbol.link');
-  @Prop iconColor: Resource = ThemeColors.textMuted;
-  @Prop iconBg: Resource = ThemeColors.bgSub;
-  @Prop title: string = '';
-  @Prop desc: string = '';
-  @Prop btnLabel: string = '';
-  @Prop primaryBtn: boolean = false;
-  @Prop framed: boolean = true;
-  @Prop alignTop: boolean = false;
-  onAction: () => void = (): void => {};
+  @Param idStr: string = '';
+  @Param symbol: Resource = $r('sys.symbol.link');
+  @Param iconColor: Resource = ThemeColors.textMuted;
+  @Param iconBg: Resource = ThemeColors.bgSub;
+  @Param title: string = '';
+  @Param desc: string = '';
+  @Param btnLabel: string = '';
+  @Param primaryBtn: boolean = false;
+  @Param framed: boolean = true;
+  @Param alignTop: boolean = false;
+  @Event onAction: () => void = (): void => {};
 
   build() {
     Column() {
@@ -228,47 +208,48 @@ struct ConnectionsEmptyCard {
   }
 }
 
-@Component
+@ComponentV2
 export struct ConnectionsPage {
-  @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
-  @Prop isConnected: boolean = false;
-  @Prop connectionsEnabled: boolean = false;
-  @Prop @Watch('indexSnapshot') connections: ConnectionRecord[] = [];
-  @Prop nowMs: number = 0;
-  @Prop loading: boolean = false;
-  @Prop refreshFailed: boolean = false;
-  @Prop hasSnapshot: boolean = false;
-  @Prop busy: boolean = false;
-  @Prop @Watch('filterChanged') tab: ConnectionStateFilter = 'active';
-  @Prop sortMode: ConnectionSortMode = 'date';
-  @Prop searchOpen: boolean = false;
-  @Prop @Watch('filterChanged') searchQuery: string = '';
+  @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Param isConnected: boolean = false;
+  @Param connectionsEnabled: boolean = false;
+  @Param connections: ConnectionRecord[] = [];
+  @Param nowMs: number = 0;
+  @Param loading: boolean = false;
+  @Param refreshFailed: boolean = false;
+  @Param hasSnapshot: boolean = false;
+  @Param busy: boolean = false;
+  @Param tab: ConnectionStateFilter = 'active';
+  @Param sortMode: ConnectionSortMode = 'date';
+  @Param searchOpen: boolean = false;
+  @Param searchQuery: string = '';
 
-  onChangeTab: (tab: ConnectionStateFilter) => void = (): void => {};
-  onSearchQueryChange: (q: string) => void = (): void => {};
-  onClearSearch: () => void = (): void => {};
-  onReload: () => void = (): void => {};
-  onOpenDetail: (id: string) => void = (): void => {};
-  onCloseConnection: (id: string) => void = (): void => {};
-  onReturnHome: () => void = (): void => {};
+  @Event onChangeTab: (tab: ConnectionStateFilter) => void = (): void => {};
+  @Event onSearchQueryChange: (q: string) => void = (): void => {};
+  @Event onClearSearch: () => void = (): void => {};
+  @Event onReload: () => void = (): void => {};
+  @Event onOpenDetail: (id: string) => void = (): void => {};
+  @Event onCloseConnection: (id: string) => void = (): void => {};
+  @Event onReturnHome: () => void = (): void => {};
 
-  @State private latest: Map<string, ConnectionRecord> = new Map();
-  @State private heldOrder: string[] = [];
+  @Local private heldOrder: string[] = [];
   private readonly listScroller: ListScroller = new ListScroller();
   private slidingId: string = '';
 
-  aboutToAppear(): void {
-    this.indexSnapshot();
-  }
-
-  private indexSnapshot(): void {
+  @Computed
+  get latest(): Map<string, ConnectionRecord> {
     const next = new Map<string, ConnectionRecord>();
     this.connections.forEach((record: ConnectionRecord) => {
       next.set(record.id, record);
     });
-    this.latest = next;
-    const sliding = next.get(this.slidingId);
-    if (this.slidingId && (!sliding || !isConnectionActive(sliding))) this.releaseSwipe();
+    return next;
+  }
+
+  @Monitor('connections')
+  private releaseInactiveSwipe(): void {
+    if (!this.slidingId) return;
+    const sliding = this.latest.get(this.slidingId);
+    if (!sliding || !isConnectionActive(sliding)) this.releaseSwipe();
   }
 
   private collapseActions(): void {
@@ -281,6 +262,7 @@ export struct ConnectionsPage {
     }
   }
 
+  @Monitor('tab', 'searchQuery')
   private filterChanged(): void {
     if (!this.slidingId) return;
     this.collapseActions();
