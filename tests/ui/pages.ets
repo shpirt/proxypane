@@ -1,3 +1,4 @@
+import { monitoringSignals } from './MonitoringSignals';
 import { ConnectionArgs, ConnectionRecord, ProcessGroup, UiLogState } from '@proxypane/contract';
 
 export function historySample(): ProcessGroup[] {
@@ -27,17 +28,18 @@ export async function connectionsSample(): Promise<ConnectionRecord[]> {
       uploadBytes: '100', downloadBytes: '200', uploadRate: '0', downloadRate: '0',
       createdAtMs: 1700000000000 - i, closedAtMs: i === 2 ? 1700000000010 : null });
   }
-  const step = AppStorage.get<number>('ui-sample-step') ?? 0;
+  const step = monitoringSignals().sampleStep;
   if (step > 0) {
     rows[1].downloadRate = step === 1 ? '500' : '0';
     rows[1].downloadBytes = String(500 + step * 100);
     if (step >= 2) rows[0].downloadRate = '700';
     if (step >= 3) rows[1].closedAtMs = 1700000002000;
   }
+  if (step === 5) return rows.slice(2);
   return step === 4 ? rows.slice(1) : rows;
 }
 
 export async function rejectClose(args: ConnectionArgs): Promise<void> {
-  AppStorage.setOrCreate('ui-close', args.id ?? '');
+  monitoringSignals().closeId = args.id ?? '';
   throw new Error('test close failed');
 }

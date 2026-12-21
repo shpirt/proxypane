@@ -1,3 +1,4 @@
+import { monitoringSignals } from './MonitoringSignals';
 import { adaptive } from './Adaptive';
 import { visualMode } from './Visual';
 import { filter, settings, apps, capacity, catalog } from './Settings';
@@ -47,6 +48,22 @@ async function offline(scenario: (driver: Driver) => Promise<void>, withQuotaA: 
   }, withQuotaA);
 }
 
+async function monitoring(scenario: (driver: Driver) => Promise<void>, fixture: 'connections' | 'logs'): Promise<void> {
+  const signals = monitoringSignals();
+  signals.connections = fixture === 'connections';
+  signals.longLogs = fixture === 'logs';
+  try {
+    await offline(scenario);
+  } finally {
+    signals.connections = false;
+    signals.longLogs = false;
+    signals.sampleStep = 0;
+    signals.closeId = '';
+    signals.toast = '';
+    signals.share = '';
+  }
+}
+
 export default function suite(): void {
   describe('ProxyPane', () => {
     it('Home', 0, async () => {
@@ -89,46 +106,21 @@ export default function suite(): void {
     });
     it('A02', 0, async () => { await offline(catalog); });
     it('C01', 0, async () => {
-      AppStorage.setOrCreate('ui-connections', true);
-      try {
-        await offline(connections);
-      } finally {
-        AppStorage.setOrCreate('ui-connections', false);
-      }
+      await monitoring(connections, 'connections');
     });
     it('C02', 0, async () => {
-      AppStorage.setOrCreate('ui-connections', true);
-      try {
-        await offline(connectionUpdates);
-      } finally {
-        AppStorage.setOrCreate('ui-connections', false);
-      }
+      await monitoring(connectionUpdates, 'connections');
     });
     it('L01Empty', 0, async () => { await offline(keyboardEmpty); });
     it('L01Long', 0, async () => {
-      AppStorage.setOrCreate('ui-long', true);
-      try {
-        await offline(keyboardLong);
-      } finally {
-        AppStorage.setOrCreate('ui-long', false);
-      }
+      await monitoring(keyboardLong, 'logs');
     });
     it('L02', 0, async () => {
-      AppStorage.setOrCreate('ui-long', true);
-      try {
-        await offline(processLogs);
-      } finally {
-        AppStorage.setOrCreate('ui-long', false);
-      }
+      await monitoring(processLogs, 'logs');
     });
     it('V02', 0, async () => { await offline(adaptive); });
     it('V01Logs', 0, async () => {
-      AppStorage.setOrCreate('ui-long', true);
-      try {
-        await offline(visualLogs);
-      } finally {
-        AppStorage.setOrCreate('ui-long', false);
-      }
+      await monitoring(visualLogs, 'logs');
     });
     it('V01', 0, async () => { await offline(visualMode); });
     it('H01', 0, async () => { await offline(modes, true); });

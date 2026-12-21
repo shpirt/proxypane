@@ -1,3 +1,4 @@
+import { monitoringSignals } from './MonitoringSignals';
 import { fileIo } from '@kit.CoreFileKit';
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON, Rect } from '@kit.TestKit';
 import { appLabel, inside, required, tap } from './Actions';
@@ -49,7 +50,7 @@ async function tail(driver: Driver, stage: string): Promise<void> {
 }
 
 async function sharing(driver: Driver, action: string, confirm: boolean): Promise<void> {
-  AppStorage.setOrCreate('ui-share', '');
+  monitoringSignals().share = '';
   await tap(driver, 'logs-more-btn');
   await required(driver, 'clear-logs-btn');
   await gone(driver, 'clear-lifecycle-logs-btn');
@@ -58,7 +59,7 @@ async function sharing(driver: Driver, action: string, confirm: boolean): Promis
   const warning = ON.text(await appLabel('log_sharing_warning'));
   if (!await driver.waitForComponent(warning, 3000)) throw new Error('Missing privacy warning');
   if (!await driver.waitForIdle(450, 3500)) throw new Error('Share dialog not settled');
-  if (AppStorage.get<string>('ui-share')) throw new Error('Shared before confirmation');
+  if (monitoringSignals().share) throw new Error('Shared before confirmation');
   const button = await driver.waitForComponent(ON.text(await appLabel(confirm ? action : 'cancel')), 3000);
   if (!button) throw new Error('Missing share action');
   await button.click();
@@ -69,7 +70,7 @@ async function sharing(driver: Driver, action: string, confirm: boolean): Promis
     await driver.delayMs(80);
   }
   if (!await driver.waitForIdle(450, 3500)) throw new Error('Log menu still closing');
-  if (AppStorage.get<string>('ui-share') !== (confirm ? action : '')) throw new Error('Wrong share effect');
+  if (monitoringSignals().share !== (confirm ? action : '')) throw new Error('Wrong share effect');
 }
 
 export async function processLogs(driver: Driver): Promise<void> {
@@ -95,13 +96,20 @@ export async function processLogs(driver: Driver): Promise<void> {
   await required(driver, 'process-group-3');
   await tap(driver, 'process-history-toggle');
   await gone(driver, 'process-group-3');
-  await tap(driver, 'process-more-btn');
-  await required(driver, 'clear-lifecycle-logs-btn');
-  await gone(driver, 'clear-logs-btn');
-  await tap(driver, 'logs-tech-toggle');
-  await required(driver, 'core-info');
-  await driver.pressBack();
-  await gone(driver, 'core-info');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await tap(driver, 'process-more-btn');
+    await required(driver, 'clear-lifecycle-logs-btn');
+    await gone(driver, 'clear-logs-btn');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Process menu still opening');
+    await tap(driver, 'logs-tech-toggle');
+    if (!await driver.waitForComponent(ON.id('core-info'), 5000)) {
+      throw new Error(attempt === 0 ? 'Technical sheet did not open' : 'Technical sheet did not reopen');
+    }
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Technical sheet still opening');
+    await driver.pressBack();
+    await gone(driver, 'core-info');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Technical sheet still closing');
+  }
   if (split) await tap(driver, 'process-logs-btn');
   else await driver.pressBack();
   await gone(driver, 'process-more-btn');
@@ -137,20 +145,20 @@ async function rejectedClose(driver: Driver, action: string): Promise<void> {
   await required(driver, action);
   if (!await driver.waitForIdle(400, 3500)) throw new Error('Swipe still moving');
   if (!await (await required(driver, action)).isEnabled()) throw new Error('Close disabled');
-  AppStorage.setOrCreate('ui-close', '');
-  AppStorage.setOrCreate('ui-toast', '');
+  monitoringSignals().closeId = '';
+  monitoringSignals().toast = '';
   await tap(driver, action);
   const end = Date.now() + 3000;
-  while (!AppStorage.get<string>('ui-close') || !AppStorage.get<string>('ui-toast')) {
+  while (!monitoringSignals().closeId || !monitoringSignals().toast) {
     if (Date.now() >= end) {
-      throw new Error(AppStorage.get<string>('ui-close') ? 'No close feedback' : 'No close request');
+      throw new Error(monitoringSignals().closeId ? 'No close feedback' : 'No close request');
     }
     await driver.delayMs(80);
   }
-  if (AppStorage.get<string>('ui-toast') !== await appLabel('operation_failed_try_again')) {
+  if (monitoringSignals().toast !== await appLabel('operation_failed_try_again')) {
     throw new Error('Missing failure feedback');
   }
-  if (AppStorage.get<string>('ui-close') !== 'item1') throw new Error('Wrong close request');
+  if (monitoringSignals().closeId !== 'item1') throw new Error('Wrong close request');
 }
 
 export async function connections(driver: Driver): Promise<void> {
@@ -291,7 +299,7 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
     await tap(driver, 'conn-sort-rate');
     await inside(driver, second, 'host1.example');
     await inside(driver, second, await appLabel('idle'));
-    AppStorage.setOrCreate('ui-sample-step', 1);
+    monitoringSignals().sampleStep = 1;
     await inside(driver, first, 'host1.example');
     await inside(driver, first, '↓ 500 B/s');
     await inside(driver, first, '↑ 100 B · ↓ 600 B');
@@ -304,7 +312,7 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
     const y = Math.floor((row.top + row.bottom) / 2);
     await driver.swipe(row.right - 30, y, row.left + 30, y, 1200);
     await required(driver, action);
-    AppStorage.set('ui-sample-step', 2);
+    monitoringSignals().sampleStep = 2;
     await inside(driver, first, '↑ 100 B · ↓ 700 B');
     await inside(driver, first, await appLabel('idle'));
     await inside(driver, second, '↓ 700 B/s');
@@ -315,7 +323,7 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
     const center = Math.floor((open.top + open.bottom) / 2);
     await driver.swipe(open.right - 30, center, open.left + 30, center, 1200);
     await required(driver, action);
-    AppStorage.set('ui-sample-step', 3);
+    monitoringSignals().sampleStep = 3;
     await inside(driver, second, '↑ 100 B · ↓ 800 B');
     await gone(driver, action);
     const closed = await bounds(driver, second);
@@ -332,12 +340,23 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
     }
     await driver.swipe(row.right - 30, y, row.left + 30, y, 1200);
     await required(driver, 'conn-swipe-close-item0');
-    AppStorage.set('ui-sample-step', 4);
+    monitoringSignals().sampleStep = 4;
     await gone(driver, 'conn-swipe-close-item0');
     await inside(driver, first, 'host1.example');
     await gone(driver, 'conn-row-2');
+    await tap(driver, first);
+    await inside(driver, 'conn-detail-copy-domain', 'host1.example');
+    await gone(driver, 'conn-detail-close-btn');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Closed detail still opening');
+    await driver.pressBack();
+    await gone(driver, 'conn-detail-cancel-btn');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Closed detail still closing');
+    await tap(driver, first);
+    await inside(driver, 'conn-detail-copy-domain', 'host1.example');
+    monitoringSignals().sampleStep = 5;
+    await gone(driver, 'conn-detail-cancel-btn');
+    await inside(driver, first, 'host2.example');
   } finally {
-    AppStorage.delete('ui-sample-step');
     AppStorage.setOrCreate('connectionStateFilter', previous);
   }
 }

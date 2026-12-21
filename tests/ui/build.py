@@ -42,7 +42,8 @@ def verify_ordinary(path):
     with zipfile.ZipFile(path) as hap:
         code = hap.read('ets/modules.abc')
         if not code or any(marker in code for marker in
-                           (b'UITestHold', b'UITestPages', b'ui-policy', b'ui-long', b'ui-width', b'entry_test')):
+                           (b'UITestHold', b'UITestPages', b'ui-policy', b'ui-long', b'ui-width',
+                            b'ui-monitoring', b'entry_test')):
             raise ValueError('Unexpected ordinary HAP bytecode')
 
 
