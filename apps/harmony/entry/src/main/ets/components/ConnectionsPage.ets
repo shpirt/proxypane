@@ -276,7 +276,7 @@ export struct ConnectionsPage {
       this.listScroller.closeAllSwipeActions();
     } catch (error) {
       // Filtering can remove the list before its controller receives the collapse request.
-      if ((error as BusinessError)?.code !== 100004) throw error;
+      if ((error as BusinessError)?.code !== 100004) throw error as Error;
       this.releaseSwipe();
     }
   }
