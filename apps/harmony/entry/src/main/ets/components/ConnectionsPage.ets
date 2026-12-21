@@ -232,16 +232,16 @@ export struct ConnectionsPage {
   @Prop widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Prop isConnected: boolean = false;
   @Prop connectionsEnabled: boolean = false;
-  @Prop connections: ConnectionRecord[] = [];
+  @Prop @Watch('indexSnapshot') connections: ConnectionRecord[] = [];
   @Prop nowMs: number = 0;
   @Prop loading: boolean = false;
   @Prop refreshFailed: boolean = false;
   @Prop hasSnapshot: boolean = false;
   @Prop busy: boolean = false;
-  @Prop tab: ConnectionStateFilter = 'active';
+  @Prop @Watch('releaseSwipe') tab: ConnectionStateFilter = 'active';
   @Prop sortMode: ConnectionSortMode = 'date';
   @Prop searchOpen: boolean = false;
-  @Prop searchQuery: string = '';
+  @Prop @Watch('releaseSwipe') searchQuery: string = '';
 
   onChangeTab: (tab: ConnectionStateFilter) => void = (): void => {};
   onSearchQueryChange: (q: string) => void = (): void => {};
@@ -250,6 +250,48 @@ export struct ConnectionsPage {
   onOpenDetail: (id: string) => void = (): void => {};
   onCloseConnection: (id: string) => void = (): void => {};
   onReturnHome: () => void = (): void => {};
+
+  @State private latest: Map<string, ConnectionRecord> = new Map();
+  @State private heldOrder: string[] = [];
+  private readonly listScroller: ListScroller = new ListScroller();
+  private slidingId: string = '';
+
+  aboutToAppear(): void {
+    this.indexSnapshot();
+  }
+
+  private indexSnapshot(): void {
+    const next = new Map<string, ConnectionRecord>();
+    this.connections.forEach((record: ConnectionRecord) => {
+      next.set(record.id, record);
+    });
+    this.latest = next;
+    const sliding = next.get(this.slidingId);
+    if (this.slidingId && (!sliding || !isConnectionActive(sliding))) this.releaseSwipe();
+  }
+
+  private releaseSwipe(): void {
+    if (!this.slidingId) return;
+    this.slidingId = '';
+    this.heldOrder = [];
+  }
+
+  private swipeOffset(id: string, offset: number): void {
+    if (offset === 0) {
+      if (this.slidingId === id) this.releaseSwipe();
+      return;
+    }
+    if (this.slidingId === id) return;
+    const record = this.latest.get(id);
+    if (!record || !isConnectionActive(record)) return;
+    this.slidingId = id;
+    this.heldOrder = this.filtered().map((item: ConnectionRecord): string => item.id);
+  }
+
+  // Full Repeat retains the original item for a stable key. Only its ID is reliable.
+  private current(item: ConnectionRecord): ConnectionRecord {
+    return this.latest.get(item.id) ?? item;
+  }
 
   private filterOptions(): SegmentOption[] {
     const counts: ConnectionCounts = countConnections(this.connections);
@@ -261,7 +303,28 @@ export struct ConnectionsPage {
   }
 
   private filtered(): ConnectionRecord[] {
-    return filterAndSortConnections(this.connections, this.tab, this.searchQuery, this.sortMode);
+    const rows = filterAndSortConnections(this.connections, this.tab, this.searchQuery, this.sortMode);
+    if (!this.heldOrder.length) return rows;
+    const rank = new Map<string, number>();
+    this.heldOrder.forEach((id: string, index: number) => {
+      rank.set(id, index);
+    });
+    const last = rank.size;
+    return rows.sort((a: ConnectionRecord, b: ConnectionRecord): number =>
+      (rank.get(a.id) ?? last) - (rank.get(b.id) ?? last));
+  }
+
+  @Builder
+  private rowCard(row: RepeatItem<ConnectionRecord>) {
+    ConnectionRowCard({
+      record: this.current(row.item),
+      nowMs: this.nowMs,
+      rowIndex: row.index,
+      compact: this.widthBp === WidthBreakpoint.WIDTH_MD,
+      onTap: (id: string): void => {
+        this.onOpenDetail(id);
+      }
+    })
   }
 
   @Builder
@@ -279,7 +342,9 @@ export struct ConnectionsPage {
         .backgroundColor(ThemeColors.statusError)
         .enabled(!this.busy)
         .onClick((): void => {
-          this.onCloseConnection(id);
+          const record = this.latest.get(id);
+          this.listScroller.closeAllSwipeActions();
+          if (record && isConnectionActive(record) && !this.busy) this.onCloseConnection(id);
         })
     }
     .height('100%')
@@ -402,26 +467,24 @@ export struct ConnectionsPage {
                 }
               })
             } else {
-              List({ space: 10 }) {
+              List({ space: 10, scroller: this.listScroller }) {
                 Repeat<ConnectionRecord>(this.filtered()).each((row: RepeatItem<ConnectionRecord>) => {
-                  ListItem() {
-                    ConnectionRowCard({
-                      record: row.item,
-                      nowMs: this.nowMs,
-                      rowIndex: row.index,
-                      compact: this.widthBp === WidthBreakpoint.WIDTH_MD,
-                      onTap: (id: string): void => {
-                        this.onOpenDetail(id);
-                      }
+                  // A retained ListItem can keep its old swipe builder after swipeAction is cleared.
+                  if (isConnectionActive(this.current(row.item))) {
+                    ListItem() {
+                      this.rowCard(row)
+                    }
+                    .borderRadius(ThemeRadius.card)
+                    .clip(true)
+                    .swipeAction({
+                      end: this.buildSwipeDisconnect(row.item.id),
+                      onOffsetChange: (offset: number): void => this.swipeOffset(row.item.id, offset)
                     })
+                  } else {
+                    ListItem() {
+                      this.rowCard(row)
+                    }
                   }
-                  // Keep the sliding card inside its lane, clear of the neighbouring connection.
-                  .borderRadius(ThemeRadius.card)
-                  .clip(true)
-                  .swipeAction(
-                    isConnectionActive(row.item) && !this.busy ?
-                      { end: this.buildSwipeDisconnect(row.item.id) } : undefined
-                  )
                 }).key((item: ConnectionRecord): string => item.id)
               }
               .width('100%')

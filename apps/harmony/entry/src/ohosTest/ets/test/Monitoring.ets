@@ -279,6 +279,8 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
   const action = 'conn-swipe-close-item1';
   try {
     await openSetting(driver, 'connections');
+    await required(driver, 'conn-row-0');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Connection page still opening');
     await tap(driver, 'conn-tab-all');
     await tap(driver, 'conn-more-menu-btn');
     await tap(driver, 'conn-sort-rate');
@@ -303,8 +305,14 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
     await inside(driver, second, '↓ 700 B/s');
     await rejectedClose(driver, action);
     await inside(driver, second, 'host1.example');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Reorder still running');
+    const open = await bounds(driver, second);
+    const center = Math.floor((open.top + open.bottom) / 2);
+    await driver.swipe(open.right - 30, center, open.left + 30, center, 1200);
+    await required(driver, action);
     AppStorage.set('ui-sample-step', 3);
     await inside(driver, second, '↑ 100 B · ↓ 800 B');
+    await gone(driver, action);
     const closed = await bounds(driver, second);
     const mid = Math.floor((closed.top + closed.bottom) / 2);
     await driver.swipe(closed.right - 30, mid, closed.left + 30, mid, 1200);
