@@ -29,7 +29,7 @@ python3 scripts/git_guard.py install
 
 ## 提交前必须运行的检查
 
-提交 PR 前请在仓库根目录执行：
+提交 PR 前，请按[静态检查](docs/workflow.md#静态检查)准备主机工具和依赖，并在仓库根目录执行以下命令。涉及 ArkTS、相关工程配置或 DevEco 检查入口的改动，合并前还须按该节要求执行本地 DevEco 检查并在 PR 中记录结果。
 
 ```sh
 python3 scripts/check.py

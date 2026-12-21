@@ -1,7 +1,4 @@
-# Host-side checks only (scripts/ci.py): repository rules, script tests, native host tests, the
-# session coordinator and native session tests (Node with its Node-API headers + TypeScript, same
-# versions as DevEco) and the sing-box session owner tests (Go). The HarmonyOS build needs DevEco
-# and the pinned core artifacts and runs locally.
+# Host checks include typed ESLint, Ruff and offline Go vet. DevEco lint runs locally.
 name: ci
 on:
   push:
@@ -23,11 +20,13 @@ jobs:
         with:
           go-version: "1.26.x"
           cache: false
-      - name: TypeScript (DevEco version)
-        run: npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/ts" typescript@4.9.5
+      - name: Install lint tools and TypeScript
+        run: |
+          npm ci --ignore-scripts --prefix scripts/lint
+          python3 -m pip install -r scripts/lint/requirements.txt
       - name: Host checks
         env:
           PP_CI_STRICT: "1"
           PP_NODE: node
-          PP_TSC: ${{ runner.temp }}/ts/node_modules/typescript/lib/tsc.js
-        run: PP_NODE="$(command -v node)" PP_GO="$(command -v go)" python3 scripts/ci.py
+          PP_TSC: ${{ github.workspace }}/scripts/lint/node_modules/typescript/lib/tsc.js
+        run: PP_RUFF=ruff PP_GO="$(command -v go)" python3 scripts/ci.py

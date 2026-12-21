@@ -31,6 +31,8 @@
 
 ## 已完成的工作包
 
+- [M3-012 静态检查](tasks/M3-012-static-checks.md)已接入主机 CI 和本地 DevEco 检查，见[验收与复审](evidence/2026-12-21-static-checks.md)。
+
 - [M4-010 会话有界探索](tasks/M4-010-session-exploration.md)已完成[两轮连接、取消与补清理验证](evidence/2026-12-21-session-exploration.md)。
 - [M4-009 会话并发验证](tasks/M4-009-session-interleavings.md)已完成[主机回放与负向对照](evidence/2026-12-21-session-interleavings.md)。
 - M1 [附条件 Go](reviews/2026-10-11-m1-go-review.md) 覆盖 [M1-001 平台](tasks/M1-001-vpn-spike.md)、[M1-002 数据路径](tasks/M1-002-native-core-spike.md) 和 [M1-004 控制通道](tasks/M1-004-ipc-spike.md)。[M1-003 分发](tasks/M1-003-distribution-feasibility.md#验收与证据)已有公开版本依据，逐版资格仍由 M5 核验。
