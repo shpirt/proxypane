@@ -1,6 +1,6 @@
 # M4-010 · UI 会话有界状态空间探索
 
-- 状态：in_progress（规划）
+- 状态：in_progress（E0 已验证，待 E1 回放）
 - 负责人：会话测试维护者
 - 依赖：[M4-009](M4-009-session-interleavings.md) 已合入，基线为 `main` 的 `a816435`。
 - 关联：[会话与事件](../architecture.md#会话与事件)、[上轮验证边界](../evidence/2026-12-21-session-interleavings.md#自审与限制)
@@ -37,7 +37,7 @@
 
 ## E1 · 逐步对照真实协调器
 
-计划新增 `tests/session/session_exploration.test.cjs`，在 [run_tests.py](../../tests/session/run_tests.py) 注册常规运行和单条回放。[trace_driver.cjs](../../tests/session/trace_driver.cjs) 仅按需参数化回放脚本名。每条完整路径都从新实例回放，每步检查前缀，保留原有收尾断言。
+在[模型测试](../../tests/session/session_exploration.test.cjs)中接入协调器，在 [run_tests.py](../../tests/session/run_tests.py) 注册常规运行和单条回放。[trace_driver.cjs](../../tests/session/trace_driver.cjs) 仅按需参数化回放脚本名。每条完整路径都从新实例回放，每步检查前缀，保留原有收尾断言。
 
 1. 用 `runConnect` 和 `runDisconnect` 驱动，先核对公开电源动作与模型的适用条件。区分模型次数限制和 UI 禁用。若某个预期动作在页面不可达，先核查交互契约与装配，不能改用内部入口冒充可达。
 2. 只暂停扩展启动和客户端停止。停止按实际调用顺序记录，核对归属、发出时机与次数。同步检查停止意图生效，异步续体稳定后检查公开状态、在途请求、调用和该步全部通知与状态发布。即使最终离线，也要捕捉短暂错误上线。
@@ -46,7 +46,7 @@
 
 ## E2 · 反证与收尾
 
-- [ ] 一轮生成结果与手算逐条相符。两轮有正常连接后断开再连、取消后启动成功与停止的两种返回顺序、启动拒绝后重试、清理前后分别重试、等待清理时再次取消、两轮都取消的见证。为关键顺序写独立断言，防止漏掉整类分支。
+- [x] 一轮生成结果与手算逐条相符。两轮有正常连接后断开再连、取消后启动成功与停止的两种返回顺序、启动拒绝后重试、清理前后分别重试、等待清理时再次取消、两轮都取消的见证。为关键顺序写独立断言，防止漏掉整类分支。
 - [ ] 全部生成路径逐步回放，重复运行统计一致。单条回放能复现代表路径。未知轨迹、伪造返回、悬空请求均会失败。
 - [ ] 仅在临时编译输出加载时分别去掉等待旧清理、等待结束后的取消复核。新测试分别检出过早请求和取消后继续启动，记录触发前缀。若已有其他守卫拦截，复核实际效果，不把等价变更计为检出。
 - [ ] 旧 102 条轨迹及选择模型继续运行，主机会话套件完成。核对新脚本在现有单脚本 15 秒限制内完成，超时先定位原因。自审生成边界、替身真实性及负向对照，回填证据并更新状态页。
@@ -57,10 +57,16 @@
 
 | 验收项 | 命令或操作 | 结果 | 证据 |
 | --- | --- | --- | --- |
-| E0 | 对照一轮手算与两轮生成统计 | NOT RUN | 待记录 |
+| E0 | `node tests/session/session_exploration.test.cjs` | PASS | 见下方 E0 记录 |
 | E1 | `python3 -B tests/session/run_tests.py --node "$PP_NODE" --tsc "$PP_TSC" --only session_exploration.test.cjs`，追加 `--trace` 和逗号分隔的事件可单条回放 | NOT RUN | 待记录 |
 | E2 | 两项负向对照，随后去掉 E1 命令中的 `--only session_exploration.test.cjs` 跑完整主机会话套件 | NOT RUN | 待记录 |
 
+### E0 记录
+
+2026-12-21，Node 24.19.0，基线 `363d066` 加工作区模型测试。一次连接上限生成 7 条完整路径、15 个非空前缀，最长 5 步。两次连接上限生成 65 条完整路径、141 个非空前缀，最长 10 步。前缀按事件序列计数，同一状态可由不同前缀到达。
+
+自审核对了单轮全部序列、两轮关键顺序、请求归属和非法事件。另按手算将单轮结果拼接，在两种迟到成功的末次清理之前分别插入重试及等待中取消，所得集合与生成器逐条一致。重复生成顺序一致，每个非空前缀均能延伸至完整路径或自身已完整。以上只核对模型，尚未检验生产行为。
+
 ## 阻塞与下一步
 
-已对照 [SessionLifecycle](../../modules/contract/SessionLifecycle.ts)、[操作互斥](../../modules/contract/SessionOperations.ts) 与[页面电源入口](../../apps/harmony/entry/src/main/ets/control/SessionPresentation.ets) 自审。停止先结束时，尚未返回的启动仍占用连接操作，不能立即重试。此时页面可能再次允许停止，本轮主动排除同轮重复停止。下一步实施 E0，按上述手算独立核对。
+已对照 [SessionLifecycle](../../modules/contract/SessionLifecycle.ts)、[操作互斥](../../modules/contract/SessionOperations.ts) 与[页面电源入口](../../apps/harmony/entry/src/main/ets/control/SessionPresentation.ets) 自审。停止先结束时，尚未返回的启动仍占用连接操作，不能立即重试。此时页面可能再次允许停止，本轮主动排除同轮重复停止。下一步实施 E1，先回放等待旧清理时再次取消的路径，再核对完整集合。
