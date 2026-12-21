@@ -13,20 +13,20 @@ PROBE = 'LintProbe.ets'
 RULE = '@performance/avoid-overusing-custom-component-check'
 
 
-def validate(report, probe=None):
+def validate(report, probe=None, project=APP):
     summary, issues = report['summary'], report['issues']
     counts = Counter(item['severity'] for item in issues)
     # Clean files need not appear in issues. Count the control before filtering it out.
-    diagnosed = {Path(item['file']).resolve() for item in issues}
+    diagnosed = {(Path(project) / item['file']).resolve() for item in issues}
     if (summary['filesChecked'] < max(1, len(diagnosed)) or summary['issues'] != len(issues)
             or set(counts) - {'Warning', 'Suggestion', 'Error'}
             or any(summary[key] != counts[level] for key, level in
                    [('errors', 'Error'), ('warnings', 'Warning'), ('suggestions', 'Suggestion')])):
         raise ValueError('Empty scan or inconsistent DevEco report')
     if probe:
-        control = [i for i in issues if Path(i['file']).resolve() == probe.resolve()]
+        control = [i for i in issues if (Path(project) / i['file']).resolve() == (Path(project) / probe).resolve()]
         if len(control) != 1 or control[0]['rule'] != RULE or control[0]['severity'] != 'Warning':
-            raise ValueError('External HAR lint control missing or unexpected')
+            raise ValueError('ArkTS lint control missing or unexpected')
         issues = [i for i in issues if i not in control]
     return issues
 
@@ -34,27 +34,65 @@ def validate(report, probe=None):
 def scan(cli, project, output, probe=None):
     result = subprocess.run([cli, 'check', 'lint', '--format', 'json', '--output-path', str(output)],
                             cwd=project, timeout=180)
-    issues = validate(json.loads(output.read_bytes()), probe)
+    report = json.loads(output.read_bytes())
+    # CLI 1.3.1 reports zero files for both a clean project and a skipped scan.
+    # Only retry an internally consistent clean result, never a failed command.
+    if (probe is None and result.returncode == 0 and report['issues'] == []
+            and all(report['summary'][key] == 0
+                    for key in ('filesChecked', 'issues', 'errors', 'warnings', 'suggestions'))):
+        copy = output.parent / 'clean-check'
+        control = stage_clean_check(copy)
+        return scan(cli, copy, output.with_name('verified.json'), control)
+    issues = validate(report, probe, project)
     for item in issues:
         print(f"{item['file']}:{item['line']}:{item['column']} {item['severity']} "
               f"{item['rule']} {item['message']}")
     return result.returncode == 0 and not any(i['severity'] == 'Error' for i in issues)
 
 
-def stage_external(project):
+def sources_under(folder):
+    names = subprocess.check_output(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard',
+                                     '--', '*.ets'], cwd=folder, text=True)
+    return [folder / f for f in names.split('\0')
+            if f and not (folder / f).is_symlink() and (folder / f).is_file()
+            and not any(f'/src/{part}/' in '/' + f for part in ('ohosTest', 'test', 'mock'))]
+
+
+def stage_clean_check(project):
+    # Recheck actual inputs with their relative paths, without touching the live project.
+    files = sources_under(APP)
+    if not files:
+        raise ValueError('No project ArkTS inputs')
+    stage_metadata(project, vpn=True)
+    for source in files:
+        dest = project / source.relative_to(APP)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, dest)
+    return add_control(project / files[0].relative_to(APP).parent)
+
+
+def stage_metadata(project, vpn=False):
     # DevEco ignores build/ even when it contains the project root. Use OS temporary storage.
     target = project / 'entry/src/main/ets'
     target.mkdir(parents=True)
-    for name in ('code-linter.json5', 'oh-package.json5', 'hvigorfile.ts', 'entry/build-profile.json5',
-                 'entry/oh-package.json5', 'entry/src/main/module.json5', 'entry/hvigorfile.ts'):
+    modules = ['entry', 'vpn'] if vpn else ['entry']
+    for name in ('code-linter.json5', 'oh-package.json5', 'hvigorfile.ts'):
         shutil.copyfile(APP / name, project / name)
+    for module in modules:
+        for name in ('build-profile.json5', 'oh-package.json5', 'src/main/module.json5', 'hvigorfile.ts'):
+            dest = project / module / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(APP / module / name, dest)
     # Never copy local signing material.
     product = dict(name='default', targetSdkVersion='26.0.0', compatibleSdkVersion='26.0.0', runtimeOS='HarmonyOS')
     (project / 'build-profile.json5').write_text(json.dumps({
-        'app': {'products': [product]}, 'modules': [{'name': 'entry', 'srcPath': './entry'}]}))
-    sources = subprocess.check_output(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard',
-                                       '--', 'modules/*.ets'], cwd=ROOT, text=True)
-    files = [ROOT / f for f in sources.split('\0') if f and (ROOT / f).is_file()]
+        'app': {'products': [product]}, 'modules': [{'name': m, 'srcPath': './' + m} for m in modules]}))
+
+
+def stage_external(project):
+    stage_metadata(project)
+    target = project / 'entry/src/main/ets'
+    files = sources_under(ROOT / 'modules')
     if not files:
         raise ValueError('No external ArkTS inputs')
     for source in files:
@@ -62,7 +100,11 @@ def stage_external(project):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, dest)
     print(f'External ArkTS inputs: {len(files)} plus one expected control warning', flush=True)
-    probe = target / files[0].relative_to(ROOT / "modules").parent / PROBE
+    return add_control(target / files[0].relative_to(ROOT / 'modules').parent)
+
+
+def add_control(folder):
+    probe = folder / PROBE
     if probe.exists():
         raise ValueError("Lint control conflicts with an input")
     probe.write_text('@Component\nexport struct LintProbe {\n value: number = 0;\n'

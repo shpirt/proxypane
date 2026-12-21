@@ -66,6 +66,39 @@ class ArkLintTests(unittest.TestCase):
             output.write_text(json.dumps(self.report))
             self.assertFalse(lint.scan('cli', tmp, output))
 
+    def test_clean_report_requires_a_successful_control(self):
+        clean = dict(issues=[], summary=dict(filesChecked=0, issues=0, warnings=0, errors=0, suggestions=0))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(lint.subprocess, 'run') as run:
+            root = Path(tmp)
+            output = root / 'app.json'
+            output.write_text(json.dumps(clean))
+            verified = root / 'verified.json'
+            verified.write_text(json.dumps(self.report))
+            run.return_value.returncode = 0
+            with patch.object(lint, 'stage_clean_check', return_value=root / 'clean-check' / self.probe) as stage:
+                self.assertTrue(lint.scan('cli', root, output))
+                self.assertEqual(run.call_count, 2)
+                verified.write_text(json.dumps(clean))
+                with self.assertRaises(ValueError):
+                    lint.scan('cli', root, output)
+                stage.reset_mock()
+                run.return_value.returncode = 1
+                with self.assertRaises(ValueError):
+                    lint.scan('cli', root, output)
+                stage.assert_not_called()
+
+    def test_staging_rejects_empty_inputs_and_excludes_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(lint.subprocess, 'check_output') as names:
+            root = Path(tmp)
+            source = root / 'File.ets'
+            source.touch()
+            (root / 'Link.ets').symlink_to(source)
+            names.return_value = 'Link.ets\0File.ets\0'
+            self.assertEqual(lint.sources_under(root), [source])
+            names.return_value = ''
+            with self.assertRaises(ValueError):
+                lint.stage_clean_check(root / 'copy')
+
     def test_missing_tool(self):
         with patch.object(lint.shutil, 'which', return_value=None):
             self.assertEqual(lint.main(), 2)
