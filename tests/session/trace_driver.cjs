@@ -4,16 +4,19 @@ const assert = require('node:assert/strict');
 const { setImmediate: drain } = require('node:timers/promises');
 const { setupHarness, makeRouting } = require('./ui_harness.cjs');
 
-async function drive(path, scenario, overrides = () => ({})) {
+async function drive(path, scenario, overrides = () => ({}), onPublish) {
   const states = [], events = [], notifications = [], attempts = [];
   const h = setupHarness({
     authoritativeStart: true,
-    onStateChange: state => states.push(state),
+    onStateChange: state => {
+      states.push(state);
+      onPublish?.(state, h.session);
+    },
     onProcessEvent: (attempt, kind) => {
       events.push(kind);
       if (kind === 'requested') attempts.push(attempt);
     },
-    onNotificationSync: () => notifications.push(h.session.snapshot().connectionStatus),
+    onNotificationSync: () => notifications.push(h.session.isSessionConnected()),
     ...overrides(wait)
   });
   const s = h.session;

@@ -6,15 +6,60 @@ global.Observed = type => type;
 const { SessionPresentation } = require('./resolve.cjs').load('SessionPresentation.js');
 delete global.Observed;
 
-function power(s) {
-  const view = new SessionPresentation();
-  view.update(s.snapshot(), s);
-  view.canStart = s.showStartEnabled(true, true);
-  return view.powerAction(true);
+const { ControlSessionClient, CONTROL_PROTOCOL, encodeFrame } = require('@proxypane/contract');
+
+// A cancelled launch can bring up a waiting endpoint after the first stop
+// already found it absent. Hold the reply to stop, not the call to stop.
+function offlineClient(s, wait, available) {
+  return new ControlSessionClient(() => ({
+    onData(handler) { this.receive = handler; },
+    onClose() {},
+    async close() {},
+    async connect() {
+      if (!available()) {
+        await wait('stop');
+        throw new Error('connect ECONNREFUSED');
+      }
+    },
+    async send(data) {
+      const req = JSON.parse(data);
+      const hello = req.m === 'hello';
+      if (!hello) {
+        assert.equal(req.m, 'stop');
+        await wait('stop');
+      }
+      const snapshot = {
+        phase: hello ? 'waiting' : 'ending', reason: '',
+        session: { state: 'Idle', operationId: '', error: 'none' }
+      };
+      this.receive(new TextEncoder().encode(encodeFrame({
+        v: CONTROL_PROTOCOL, id: req.id, ok: true, snapshot,
+        epoch: '11111111-2222-4333-8444-555555555555', rev: req.rev
+      })));
+    }
+  }), {
+    onStatus: (...args) => s.observeStatus(...args),
+    onSnapshot: snapshot => s.observeSnapshot(snapshot),
+    onServiceEnded: (...args) => s.observeServiceEnded(...args)
+  });
 }
 
-function scenario(covered) {
-  return ({ h, s, client, states, events, notifications, attempts, wait, finish, pending }) => {
+async function replay(path, covered) {
+  let control, available = false;
+  // Mirror Index.syncSessionState at publication time, never on demand.
+  const page = new SessionPresentation();
+  const syncingActions = [];
+  function publish(state, s) {
+    page.update(state, s);
+    page.canStart = s.showStartEnabled(true, true);
+    if (state.connectionStatus === 'syncing') syncingActions.push(page.powerAction(true));
+  }
+
+  function scenario({ h, s, client, states, events, notifications, attempts, wait, finish, pending }) {
+    control = offlineClient(s, wait, () => available);
+    client.isConnected = () => client.connected || control.connected;
+    client.getConnectionStatus = () => client.connected ? client.connectionStatus : control.connectionStatus;
+    client.getCurrentEpoch = () => control.connected ? control.currentEpoch : client.epoch;
     const prefix = [];
     let model = initial;
     let online = false;
@@ -24,6 +69,7 @@ function scenario(covered) {
     const stop = client.stop;
     client.stop = async (...args) => {
       stops++;
+      if (!client.connected) return control.stop(...args);
       await wait('stop');
       return stop(...args);
     };
@@ -34,15 +80,15 @@ function scenario(covered) {
       const action = event.slice(0, -1);
       const offset = h.calls.length, before = stops;
       const wasOnline = online;
-      states.length = events.length = notifications.length = 0;
+      states.length = events.length = notifications.length = syncingActions.length = 0;
       switch (action) {
         case 'connect':
-          assert.equal(power(s), 'start');
+          assert.equal(page.powerAction(true), 'start');
           s.runConnect();
           assert.ok(s.snapshot().connectBusy);
           break;
         case 'stop':
-          assert.equal(power(s), 'stop');
+          assert.equal(page.powerAction(true), 'stop');
           s.runDisconnect();
           assert.ok(s.snapshot().stopBusy);
           assert.ok(events.includes(online ? 'stop' : 'cancel'));
@@ -87,23 +133,48 @@ function scenario(covered) {
         assert.equal(view.connectBusy, launch || ['waiting', 'joining'].includes(phase), 'connect busy');
         assert.equal(view.stopBusy, stopping, 'stop busy');
         assert.equal(s.isSessionConnected(), online);
+        assert.equal(page.connectBusy, view.connectBusy, 'published connect busy');
+        assert.equal(page.stopBusy, view.stopBusy, 'published stop busy');
+        assert.equal(page.online(), online, 'published VPN state');
+        if (issuingCleanup) {
+          assert.ok(syncingActions.includes('stop'), 'no stop action during cleanup reconnect');
+          assert.ok(!syncingActions.includes('start'), 'start during cleanup reconnect');
+        }
+        assert.equal(control.connected, cleaning, 'cleanup transport');
+        if (cleaning) {
+          assert.equal(page.connectionStatus, 'connected');
+          assert.equal(page.snapshotView?.phase, 'waiting');
+          assert.equal(page.snapshotView.session.state, 'Idle');
+        }
         const canStop = launch || phase === 'waiting' || online;
-        assert.equal(power(s), stopping ? 'disabled' : (canStop ? 'stop' : 'start'));
+        assert.equal(page.powerAction(true), stopping ? 'disabled' : (canStop ? 'stop' : 'start'));
         if (phase === 'online') {
           assert.ok(events.includes('connected'));
           assert.ok(states.some(state => state.snapshotView?.session.state === 'Connected'));
-          assert.ok(notifications.includes('connected'));
+          assert.ok(notifications.includes(true));
         }
         if (!wasOnline && !online) {
-          assert.ok(states.every(state => state.connectionStatus !== 'connected' &&
-            state.snapshotView?.session.state !== 'Connected'), 'transient connection');
-          assert.ok(!notifications.includes('connected'), 'unexpected notification');
+          assert.ok(states.every(state => state.snapshotView?.session.state !== 'Connected'), 'transient connection');
+          assert.ok(!notifications.includes(true), 'unexpected notification');
           assert.ok(!events.includes('connected'), 'unexpected connected event');
         }
         covered.add(prefix.join(','));
       };
     };
-  };
+  }
+
+  try {
+    await drive(path, scenario, wait => ({
+      revision: 'pp-control-2/1/1',
+      async startVpnExtension() {
+        available = false;
+        await wait('launch');
+        available = true;
+      }
+    }), publish);
+  } finally {
+    await control?.close();
+  }
 }
 
 async function main() {
@@ -112,7 +183,7 @@ async function main() {
   if (!selected.length) throw Error('Unknown session trace: ' + trace);
   const covered = new Set();
   for (const path of selected) {
-    await drive(path, scenario(covered), wait => ({ startVpnExtension: () => wait('launch') }));
+    await replay(path, covered);
   }
   if (!trace) assert.deepEqual(covered, prefixes);
   console.log('PASS: coordinator replay', selected.length, 'paths,', covered.size, 'prefixes,',

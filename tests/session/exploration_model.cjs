@@ -11,6 +11,8 @@ function successors({ attempt, phase }, limit) {
   }
   switch (phase) {
     case 'idle':
+    // Cleanup here is after hello (waiting/Idle), before the stop reply.
+    // While reconnecting, syncing only offers a repeated stop (out of scope).
     case 'cleanup':
       if (attempt < limit) add('connect', phase === 'idle' ? 'launching' : 'waiting', attempt + 1);
       if (phase === 'cleanup') add('cleaned', 'idle');
