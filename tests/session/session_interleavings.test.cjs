@@ -2,9 +2,7 @@
 const assert = require('node:assert/strict');
 const { setImmediate: drain } = require('node:timers/promises');
 const { setupHarness, makeRouting } = require('./ui_harness.cjs');
-global.Observed = type => type;
-const { SessionPresentation } = require('./resolve.cjs').load('SessionPresentation.js');
-delete global.Observed;
+const { SessionPresentation } = require('./presentation.cjs');
 
 // Insert one competing stop before each completion of a normal reconnect.
 // Joining the first stop creates no new RPC. Otherwise both pending ports

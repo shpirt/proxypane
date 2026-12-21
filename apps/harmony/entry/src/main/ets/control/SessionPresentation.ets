@@ -5,14 +5,14 @@ import {
 
 // Traffic and time are read only by the home view. Do not invalidate the navigation
 // destinations by replacing a whole session object on each tick.
-@Observed
+@ObservedV2
 export class HomeTraffic {
-  uptimeText: string = '00:00:00';
-  available: boolean = false;
-  rxRateText: string = '—';
-  rxTotalText: string = '—';
-  txRateText: string = '—';
-  txTotalText: string = '—';
+  @Trace uptimeText: string = '00:00:00';
+  @Trace available: boolean = false;
+  @Trace rxRateText: string = '—';
+  @Trace rxTotalText: string = '—';
+  @Trace txRateText: string = '—';
+  @Trace txTotalText: string = '—';
 
   update(state: UiSessionState): void {
     this.uptimeText = state.uptimeText;
@@ -24,27 +24,27 @@ export class HomeTraffic {
   }
 }
 
-@Observed
+@ObservedV2
 export class SessionPresentation implements SessionBusyFlags {
-  connectionStatus: ConnectionStatus = 'disconnected';
-  snapshotView: ServiceSnapshot | undefined = undefined;
-  connectBusy: boolean = false;
-  stopBusy: boolean = false;
-  switchingPolicy: boolean = false;
-  policyRestarting: boolean = false;
-  runningProfileId: string = '';
-  routingMode: RoutingMode = 'rule';
-  dnsStrategy: DnsStrategy = 'profile';
-  globalOutbound: string = '';
-  userErrorText: string = '';
-  homeErrorKind: string = '';
-  serviceEndedAbnormal: boolean = false;
-  displayStatus: ConnectionStatus = 'disconnected';
-  activeRouting: ProfileRoutingCapabilities | undefined = undefined;
-  active: boolean = false;
-  canStart: boolean = false;
-  canCancel: boolean = false;
-  canStop: boolean = false;
+  @Trace connectionStatus: ConnectionStatus = 'disconnected';
+  @Trace snapshotView: ServiceSnapshot | undefined = undefined;
+  @Trace connectBusy: boolean = false;
+  @Trace stopBusy: boolean = false;
+  @Trace switchingPolicy: boolean = false;
+  @Trace policyRestarting: boolean = false;
+  @Trace runningProfileId: string = '';
+  @Trace routingMode: RoutingMode = 'rule';
+  @Trace dnsStrategy: DnsStrategy = 'profile';
+  @Trace globalOutbound: string = '';
+  @Trace userErrorText: string = '';
+  @Trace homeErrorKind: string = '';
+  @Trace serviceEndedAbnormal: boolean = false;
+  @Trace displayStatus: ConnectionStatus = 'disconnected';
+  @Trace activeRouting: ProfileRoutingCapabilities | undefined = undefined;
+  @Trace active: boolean = false;
+  @Trace canStart: boolean = false;
+  @Trace canCancel: boolean = false;
+  @Trace canStop: boolean = false;
 
   online(): boolean {
     return this.connectionStatus === 'connected' && this.snapshotView?.phase === 'session' &&

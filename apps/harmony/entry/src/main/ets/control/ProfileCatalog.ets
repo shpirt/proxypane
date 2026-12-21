@@ -1,11 +1,5 @@
 import { ProfileMeta, UiProfileState } from '@proxypane/profile-store';
 
-// V1 HomeTab observes the same replacement that Index passes to V2 consumers.
-@Observed
-export class ProfileCatalog {
-  view: ProfileSnapshot = new ProfileSnapshot();
-}
-
 export class ProfileSnapshot {
   readonly profiles: ProfileMeta[] = [];
   readonly selectedProfileId: string = '';

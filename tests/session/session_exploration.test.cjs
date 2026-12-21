@@ -2,9 +2,7 @@
 const assert = require('node:assert/strict');
 const { paths, prefixes, initial, successors } = require('./exploration_model.cjs');
 const { drive } = require('./trace_driver.cjs');
-global.Observed = type => type;
-const { SessionPresentation } = require('./resolve.cjs').load('SessionPresentation.js');
-delete global.Observed;
+const { SessionPresentation } = require('./presentation.cjs');
 
 const { ControlSessionClient, CONTROL_PROTOCOL, encodeFrame } = require('@proxypane/contract');
 

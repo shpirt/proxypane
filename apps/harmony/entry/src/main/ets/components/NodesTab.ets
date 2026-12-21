@@ -431,15 +431,15 @@ struct NodeGroupCard {
 
 // The controller owns the groups and operations. The view keeps the last projection
 // and the offline revision that may be shown during the first online read.
-@Observed
+@ObservedV2
 export class NodesPresentation {
-  snapshot: UiNodesState = {
+  @Trace snapshot: UiNodesState = {
     nodeGroups: [], offlineNodeGroups: [], runtimeGroupsState: 'idle', memberTypeMap: {},
     nodeLatencyMap: {}, expandedGroupIds: [], nodesBusy: false,
     nodesProbeBusy: false, probingGroupId: ''
   };
-  offlineRef: string = '';
-  initialSync: boolean = false;
+  @Trace offlineRef: string = '';
+  @Trace initialSync: boolean = false;
 
   update(next: UiNodesState): void {
     if (!next.nodesBusy || next.runtimeGroupsState !== 'loading') {
