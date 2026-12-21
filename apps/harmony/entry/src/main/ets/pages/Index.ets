@@ -13,7 +13,7 @@ import { DiagnosticExporter } from '../control/DiagnosticExport';
 import { isMediumOrLarger, ThemeColors } from '../theme/ThemeTokens';
 import { HomeTab } from '../components/HomeTab';
 import { GlobalExitSheet } from '../components/GlobalExitSheet';
-import { NodesPresentation, NodesTab } from '../components/NodesTab';
+import { NodeDisplay, NodesPresentation, NodesTab } from '../components/NodesTab';
 import { HomeTraffic, SessionPresentation } from '../control/SessionPresentation';
 import { ProfileCatalog, ProfileSnapshot } from '../control/ProfileCatalog';
 import { ProfileForms, ProfileSheets } from '../components/ProfileSheets';
@@ -48,6 +48,7 @@ struct Index {
     notify: (message: string): void => { this.showToast(message); }
   });
   @State private catalog: ProfileCatalog = new ProfileCatalog();
+  private readonly nodeDisplay: NodeDisplay = new NodeDisplay();
   @State private nodes: NodesPresentation = new NodesPresentation();
   @State private settings: SettingsPresentation = new SettingsPresentation();
   @State private appProxy: AppProxyView = { mode: 'profile', bundles: [], applying: false, reconnecting: false };
@@ -94,8 +95,8 @@ struct Index {
     onPreferences: (loaded: SessionPreferences): void => {
       this.settings.themeMode = loaded.themeMode;
       this.settings.nodeProbeUrl = loaded.nodeProbeUrl;
-      this.nodes.layout = loaded.nodeLayout;
-      this.nodes.sort = loaded.nodeSortMode;
+      this.nodeDisplay.layout = loaded.nodeLayout;
+      this.nodeDisplay.sort = loaded.nodeSortMode;
     }
   });
 
@@ -469,9 +470,10 @@ struct Index {
               widthBp: this.currentWidthBp(),
               fontScale: this.fontScale,
               profilesCount: this.catalog.view.profiles.length,
-              model: this.nodes,
+              snapshot: this.nodes.snapshot,
+              groups: this.nodes.visible(this.session.online(), this.session.snapshotView?.profileRef ?? ''),
+              display: this.nodeDisplay,
               isConnected: this.session.online(),
-              profileRef: this.session.snapshotView?.profileRef ?? '',
               core: this.runtime.coreDescriptor,
               controller: this.runtime.nodesCtrl,
               prefs: this.runtime.prefs,
@@ -562,8 +564,12 @@ struct Index {
 
         Column()
           .height(0)
-          .bindSheet($$this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
+          .bindSheet(this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
             title: { title: tr('select_global_node') },
+            onWillDismiss: (action: DismissSheetAction): void => {
+              this.showGlobalExitSheet = false;
+              action.dismiss();
+            },
             height: SheetSize.FIT_CONTENT,
             preferType: this.sheetPreferType(),
             detents: [SheetSize.FIT_CONTENT],

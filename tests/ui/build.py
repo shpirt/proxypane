@@ -43,7 +43,7 @@ def verify_ordinary(path):
         code = hap.read('ets/modules.abc')
         if not code or any(marker in code for marker in
                            (b'UITestHold', b'UITestSubscription', b'UITestPages', b'ui-policy', b'ui-long', b'ui-width',
-                            b'ui-monitoring', b'entry_test')):
+                            b'ui-monitoring', b'ui-node-sample', b'entry_test')):
             raise ValueError('Unexpected ordinary HAP bytecode')
 
 
@@ -51,8 +51,21 @@ def inject_latency(app, stale=False):
     """Only in the isolated staging copy. Keep production sorting and selection intact."""
     root = app / 'entry/src/main/ets'
     if not stale:
-        from pages import inject_width
+        from pages import inject_width, replace
         inject_width(root)
+        index = root / 'pages/Index.ets'
+        shutil.copyfile(Path(__file__).with_name('nodes.ets'), root / 'control/UITestNodes.ets')
+        index.write_text("import { nodeSample } from '../control/UITestNodes';\n" + index.read_text())
+        replace(index, '  aboutToAppear(): void {', '''  private readonly sampleNodes = (phase: string): void => {
+    const state = this.runtime.nodesCtrl?.snapshot();
+    if (!state) throw new Error('Missing nodes controller');
+    this.nodes.update(nodeSample(state, phase));
+  };
+
+  aboutToAppear(): void {''')
+        for action in ('on', 'off'):
+            anchor = f"context.eventHub.{action}('pp:configuration', this.updateLanguage);"
+            replace(index, anchor, anchor + f"\n    context.eventHub.{action}('ui-node-sample', this.sampleNodes);")
         access = root / 'control/HarmonyProfileAccess.ets'
         code = access.read_text()
         transport = 'new HarmonySubscriptionTransport()'
@@ -190,7 +203,7 @@ def source_digest(files):
 
 def fingerprint(local, source, fixture):
     inputs = {'source': source, 'fixture': fixture, 'tools': toolchain()}
-    for name in ('build.py', 'pages.py', 'pages.ets', 'hold.ets', 'subscription.ets'):
+    for name in ('build.py', 'pages.py', 'pages.ets', 'hold.ets', 'subscription.ets', 'nodes.ets'):
         inputs[name] = sha(Path(__file__).with_name(name))
     for folder in (SUITE, *LOCAL_INPUTS):
         base = local / folder

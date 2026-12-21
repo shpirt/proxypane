@@ -1,14 +1,22 @@
 import { StructuredLatency, tr } from '@proxypane/contract';
 import { formatLatencyText, latencyColor, ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
-@Component
+@ComponentV2
 export struct GlobalExitSheet {
-  @Prop candidates: string[] = [];
-  @Prop selectedTag: string = '';
-  @Prop nodeLatencyMap: Record<string, StructuredLatency> = {};
-  @Prop memberTypeMap: Record<string, string> = {};
-  @Prop busy: boolean = false;
-  onPick: (tag: string) => void = (): void => {};
+  @Param candidates: string[] = [];
+  @Param selectedTag: string = '';
+  @Param nodeLatencyMap: Record<string, StructuredLatency> = {};
+  @Param memberTypeMap: Record<string, string> = {};
+  @Param busy: boolean = false;
+  @Event onPick: (tag: string) => void = (): void => {};
+
+  // RoutingPlan supplies unique tags. Positions may change independently of the selection.
+  @Computed
+  get positions(): Map<string, number> {
+    const positions = new Map<string, number>();
+    this.candidates.forEach((tag: string, index: number): void => { positions.set(tag, index); });
+    return positions;
+  }
 
   private delay(tag: string): StructuredLatency | undefined {
     const value = this.nodeLatencyMap[tag];
@@ -30,8 +38,8 @@ export struct GlobalExitSheet {
   build() {
     Column() {
       Column() {
-        ForEach(this.candidates, (tag: string, index: number): void => {
-          if (index > 0) {
+        ForEach(this.candidates, (tag: string): void => {
+          if (tag !== this.candidates[0]) {
             Divider()
               .strokeWidth('1px')
               .color(ThemeColors.divider)
@@ -73,7 +81,8 @@ export struct GlobalExitSheet {
             .width(22)
             .justifyContent(FlexAlign.Center)
           }
-          .id(`global-exit-item-${index}`)
+          .id(`global-exit-item-${this.positions.get(tag)}`)
+          .accessibilitySelected(tag === this.selectedTag)
           .width('100%')
           .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
           .padding({ left: 16, right: 16, top: 10, bottom: 10 })
@@ -81,7 +90,7 @@ export struct GlobalExitSheet {
           .onClick((): void => {
             this.onPick(tag);
           })
-        }, (tag: string, index: number): string => `${index}:${tag}:${this.selectedTag === tag}:${this.delayLabel(tag)}`)
+        }, (tag: string): string => tag)
       }
       .width('100%')
       .backgroundColor(ThemeColors.bgCard)
