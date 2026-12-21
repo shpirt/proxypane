@@ -422,11 +422,15 @@ export struct ProcessLogPanel {
     .backgroundColor(panelBackground(this.widthBp))
     .borderRadius(panelRadius(this.widthBp))
     .clip(true)
-    .bindSheet(this.showTechnicalInfo!!, this.technicalInfo(), {
+    .bindSheet(this.showTechnicalInfo, this.technicalInfo(), {
       title: { title: tr('technical_details') },
       height: SheetSize.FIT_CONTENT,
       preferType: SheetType.CENTER,
       dragBar: true,
+      onWillDismiss: (action: DismissSheetAction): void => {
+        this.showTechnicalInfo = false;
+        action.dismiss();
+      },
       showClose: true,
       backgroundColor: ThemeColors.bgCard
     })

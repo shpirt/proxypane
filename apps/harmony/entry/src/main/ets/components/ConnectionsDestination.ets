@@ -319,12 +319,16 @@ export struct ConnectionsDestination {
     }
     .width('100%')
     .height('100%')
-    .bindSheet(this.showDetail!!, this.buildConnectionDetailSheet(), {
+    .bindSheet(this.showDetail, this.buildConnectionDetailSheet(), {
       title: (): void => { this.detailHeader(); },
       height: SheetSize.FIT_CONTENT,
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
       detents: [SheetSize.FIT_CONTENT],
       dragBar: true,
+      onWillDismiss: (action: DismissSheetAction): void => {
+        this.showDetail = false;
+        action.dismiss();
+      },
       showClose: false,
       backgroundColor: ThemeColors.bgCanvas,
       onDisappear: (): void => { this.detailDismissed(); }
