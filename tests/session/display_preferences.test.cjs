@@ -26,7 +26,7 @@ fake('@kit.ArkUI', { PersistenceV2: {
 
 function restart() {
   live = undefined;
-  delete require.cache[path.join(vpn, 'DisplayPreferences.js')];
+  delete require.cache[require.resolve(path.join(vpn, 'DisplayPreferences.js'))];
   return load('DisplayPreferences.js');
 }
 
