@@ -7,6 +7,7 @@ const vpn = path.dirname(process.argv[2]);
 const output = path.resolve(vpn, '../../..');
 const aliases = {
   '@proxypane/contract': path.join(output, 'modules/contract/Index.js'),
+  '@proxypane/vpn/HarmonyLog': path.join(vpn, 'HarmonyLog.js'),
   '@proxypane/vpn': path.join(vpn, 'Index.js')
 };
 const fakes = new Map();
@@ -21,6 +22,13 @@ Module._resolveFilename = function (request, parent, ...rest) {
   return original.call(this, request, parent, ...rest);
 };
 function fake(name, exports) {
+  if (name === '@kit.PerformanceAnalysisKit') {
+    exports.hilog = {
+      LogLevel: { DEBUG: 3, INFO: 4, WARN: 5, ERROR: 6 },
+      isLoggable: () => true,
+      ...exports.hilog
+    };
+  }
   fakes.set(name, exports);
   require.cache[name] = { id: name, filename: name, loaded: true, exports };
 }

@@ -14,36 +14,34 @@
  */
 
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { appLog } from '@proxypane/vpn/HarmonyLog';
 import { window } from '@kit.ArkUI';
 import { parseSessionPreferences, ThemeMode } from '@proxypane/contract';
 import { HarmonyPreferencesStorage } from '../control/HarmonyPreferencesStorage';
 import { appendLifecycleLog } from '../control/LifecycleLog';
 import { applyApplicationColorMode } from '../theme/ThemeTokens';
 
-const DOMAIN = 0x0000;
-
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
-    hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
+    appLog.info('Ability onCreate');
     appendLifecycleLog(this.context.filesDir, 'ui', 'created');
   }
 
   onDestroy(): void {
-    hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
+    appLog.info('Ability onDestroy');
     appendLifecycleLog(this.context.filesDir, 'ui', 'destroyed');
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
     // Main window is created, set main page for this ability
-    hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageCreate');
+    appLog.info('Ability onWindowStageCreate');
 
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
-        hilog.error(DOMAIN, 'testTag', 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
+        appLog.error('Main page load failed', err.code);
         return;
       }
-      hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
+      appLog.info('Succeeded in loading the content.');
       let themeMode: ThemeMode = 'system';
       try {
         const raw = new HarmonyPreferencesStorage(this.context).readSync();
@@ -54,14 +52,14 @@ export default class EntryAbility extends UIAbility {
         themeMode = 'system';
       }
       if (!applyApplicationColorMode(this.context, themeMode)) {
-        hilog.error(DOMAIN, 'testTag', 'Failed to apply saved colorMode.');
+        appLog.error('Failed to apply saved colorMode.');
       }
     });
   }
 
   onWindowStageDestroy(): void {
     // Main window is destroyed, release UI related resources
-    hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageDestroy');
+    appLog.info('Ability onWindowStageDestroy');
   }
 
   onConfigurationUpdate(): void {
@@ -70,14 +68,14 @@ export default class EntryAbility extends UIAbility {
 
   onForeground(): void {
     // Ability has brought to foreground
-    hilog.info(DOMAIN, 'ProxyPaneUI', '%{public}s', 'Ability onForeground');
+    appLog.info('Ability onForeground');
     appendLifecycleLog(this.context.filesDir, 'ui', 'foreground');
     this.context.eventHub.emit('pp:foreground');
   }
 
   onBackground(): void {
     // Ability has back to background
-    hilog.info(DOMAIN, 'ProxyPaneUI', '%{public}s', 'Ability onBackground');
+    appLog.info('Ability onBackground');
     appendLifecycleLog(this.context.filesDir, 'ui', 'background');
     this.context.eventHub.emit('pp:background');
   }

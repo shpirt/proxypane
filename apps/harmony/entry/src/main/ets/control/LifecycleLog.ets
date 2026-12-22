@@ -1,5 +1,5 @@
 import { fileIo } from '@kit.CoreFileKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { appLog } from '@proxypane/vpn/HarmonyLog';
 import {
   decodeProcessEvent, encodeProcessEvent, groupProcessEvents, historyLink, ProcessEvent, ProcessEventKind, ProcessGroup, ProcessRole
 } from '@proxypane/contract';
@@ -34,7 +34,7 @@ export function appendLifecycleLog(filesDir: string | undefined, role: ProcessRo
     }
   } catch (_error) {
     // Do not let diagnostic storage failures interrupt session control or log the underlying path.
-    hilog.warn(0x0000, 'ProxyPane', 'Unable to append process event');
+    appLog.warn('Unable to append process event');
   }
 }
 

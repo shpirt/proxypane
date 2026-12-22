@@ -1,9 +1,6 @@
 import { commonEventManager } from '@kit.BasicServicesKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { vpnLog } from './HarmonyLog';
 import { ScreenMonitor } from './ExtensionHost';
-
-const DOMAIN = 0x0000;
-const TAG = 'ProxyPaneVpn';
 
 /** Subscribes to system screen-off / screen-on common events inside VpnExtensionAbility.
  * No extra permission is required for usual.event.SCREEN_OFF / SCREEN_ON.
@@ -23,7 +20,7 @@ export class HarmonyScreenMonitor implements ScreenMonitor {
     };
     commonEventManager.createSubscriber(subscribeInfo, (err, subscriber) => {
       if (err || subscriber === undefined) {
-        hilog.warn(DOMAIN, TAG, 'screen monitor createSubscriber failed code=%{public}d', err?.code ?? -1);
+        vpnLog.warn('screen monitor createSubscriber failed', err?.code ?? -1);
         return;
       }
       if (gen !== this.generation) {
@@ -35,10 +32,10 @@ export class HarmonyScreenMonitor implements ScreenMonitor {
           return;
         }
         if (data?.event === commonEventManager.Support.COMMON_EVENT_SCREEN_OFF) {
-          hilog.info(DOMAIN, TAG, 'screen off -> pause');
+          vpnLog.info('screen off -> pause');
           onScreenOff();
         } else if (data?.event === commonEventManager.Support.COMMON_EVENT_SCREEN_ON) {
-          hilog.info(DOMAIN, TAG, 'screen on -> wake');
+          vpnLog.info('screen on -> wake');
           onScreenOn();
         }
       });

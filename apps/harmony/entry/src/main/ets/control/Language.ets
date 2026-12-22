@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { appLog } from '@proxypane/vpn/HarmonyLog';
 import { i18n } from '@kit.LocalizationKit';
 import { AppLanguage, LanguagePreference, resolveLanguage, setStringLookup } from '@proxypane/contract';
 
@@ -29,12 +29,12 @@ function systemLanguage(): AppLanguage {
     const languages = i18n.System.getPreferredLanguageList();
     if (languages.length) return resolveLanguage('system', languages);
   } catch {
-    hilog.warn(0, 'ProxyPaneUI', 'Could not read preferred languages');
+    appLog.warn('Could not read preferred languages');
   }
   try {
     return resolveLanguage('system', [i18n.System.getSystemLanguage()]);
   } catch {
-    hilog.warn(0, 'ProxyPaneUI', 'Could not read system language');
+    appLog.warn('Could not read system language');
     return 'en';
   }
 }
@@ -49,7 +49,7 @@ export function applyLanguage(context: common.Context, preference: LanguagePrefe
     config.locale = language;
     strings = strings.getOverrideResourceManager(config);
   } catch {
-    hilog.warn(0, 'ProxyPaneUI', 'Language override unavailable, using system resources');
+    appLog.warn('Language override unavailable, using system resources');
     effective = 'system-' + systemLanguage();
   }
   // Log rows and timers reuse the same templates. Never cache formatted user input.
