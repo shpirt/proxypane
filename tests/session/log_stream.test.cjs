@@ -239,6 +239,25 @@ async function testRefresh() {
     assert.equal(requests.length, requestCount);
     assert.equal(timers.size, 0);
 
+    // Manual refresh should reach the newest record even if the ring is much larger than the view.
+    epoch = 'tail';
+    fetch = after => {
+      if (after > 0) throw Error('seek failed');
+      return { ...page(0, 64, 10), latestSeq: 4106 };
+    };
+    reader.resume(false);
+    await tick();
+    assert.equal(latest().failed, true);
+    assert.equal(latest().missed, 0);
+    fetch = after => ({ ...page(after, 64, after === 0 ? 10 : 0), latestSeq: 4106 });
+    reader.refresh();
+    await tick();
+    assert.deepEqual(requests.slice(-5), [0, 3850, 3914, 3978, 4042]);
+    assert.equal(latest().entries[0].seq, 3851);
+    assert.equal(latest().entries.at(-1).seq, 4106);
+    assert.equal(latest().missed, 10);
+    assert.equal(timers.size, 0);
+
     // A previous, successful empty snapshot must not suppress recovery of a later explicit read.
     epoch = 'six';
     fetch = after => page(after, 0);

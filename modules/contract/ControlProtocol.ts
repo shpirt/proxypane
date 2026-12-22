@@ -154,6 +154,8 @@ export interface LogEntry {
 }
 
 export interface LogPage {
+  // Captured under the same lock as the page. Older sources may omit the high-water mark.
+  latestSeq?: number;
   nextSeq: number;
   dropped: number;
   entries: LogEntry[];
@@ -415,7 +417,10 @@ function validLogPage(value: unknown): boolean {
     return false;
   }
   const page = value as LogPage;
-  return Object.keys(page).length === 3 && validId(page.nextSeq, 0) && validId(page.dropped, 0) &&
+  const hasEnd = page.latestSeq !== undefined;
+  return Object.keys(page).length === (hasEnd ? 4 : 3) &&
+    validId(page.nextSeq, 0) && validId(page.dropped, 0) &&
+    (page.latestSeq === undefined || validId(page.latestSeq, page.nextSeq)) &&
     Array.isArray(page.entries) && page.entries.length <= MAX_LOG_LIMIT &&
     page.entries.every((item: unknown) => validLogEntry(item));
 }
@@ -597,6 +602,7 @@ export function parseLogPageJson(text: string): LogPage {
     dropped: raw['dropped'] as number,
     entries: raw['entries'] as LogEntry[]
   };
+  if (raw['latestSeq'] !== undefined) page.latestSeq = raw['latestSeq'] as number;
   if (!validLogPage(page)) {
     throw new Error('invalid_log_page');
   }
