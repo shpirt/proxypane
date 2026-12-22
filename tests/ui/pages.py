@@ -48,7 +48,7 @@ def inject_pages(app, fixture):
     replace(nodes, 'this.offlineNodeGroups = visibleOffline;', """this.offlineNodeGroups = visibleOffline;
     this.nodeLatencyMap = { Atlas: { status: 'timeout', delayMs: null, errorCode: '' } };""")
     logs = root / 'components/LogDestination.ets'
-    replace(logs, 'this.logView = view;', "this.logView = monitoringSignals().longLogs ? logSample() : view;")
+    replace(logs, 'this.logView = view;', "this.logView = monitoringSignals().longLogs && !view.cleared ? logSample() : view;")
     replace(logs, '@ComponentV2\nexport struct LogDestination {', '''@ComponentV2
 export struct LogDestination {
   @Local private signals: MonitoringSignals = monitoringSignals();

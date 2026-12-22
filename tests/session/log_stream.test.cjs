@@ -344,7 +344,93 @@ async function testNavigation() {
   reopen();
 }
 
-testRefresh().then(testNavigation).then(() => console.log('PASS: bounded log refresh, filtering and lazy rows')).catch(error => {
+async function testExport() {
+  let epoch = 'vpn';
+  let latest;
+  let end = 1024;
+  let floor = 0;
+  let calls = [];
+  let fault = '';
+  const reader = new UiLogReader({
+    activeEpoch: () => epoch,
+    publish: value => { latest = value; },
+    clearThrough: async cursor => {
+      if (fault === 'clear') throw new Error('no ack');
+      floor = cursor;
+      return { ...page(cursor, 0), clearedThrough: cursor, latestSeq: cursor };
+    },
+    pull: async (after, limit) => {
+      calls.push(after);
+      assert.equal(limit, 64);
+      if (fault === 'change') epoch = 'new';
+      if (fault === 'stop' && after > 0) reader.stop();
+      if (fault === 'clear_mid_read' && after > 0) reader.clear();
+      if (fault === 'transport' && after > 0) throw new Error('broken');
+      if (fault === 'timeout') return new Promise(() => {});
+      if (fault === 'gap' && after === 64) return { ...page(after, 64, 1000), latestSeq: 1200 };
+      const start = Math.max(after, floor);
+      const high = end + (fault === 'grow' && after > 0 ? 200 : 0);
+      return { ...page(start, Math.min(limit, high - start)), latestSeq: high, clearedThrough: floor || undefined };
+    }
+  });
+  // Export first, before the log page has ever been opened.
+  fault = 'grow';
+  const file = await reader.exportSnapshot();
+  assert.equal(file.entries.length, 1024);
+  assert.equal(file.entries.at(-1).seq, 1024);
+  assert.equal(file.source, 'service');
+  assert.equal(latest, undefined);
+  assert.equal(calls.length, 16);
+  for (fault of ['stop', 'clear_mid_read']) {
+    calls = [];
+    await assert.rejects(reader.exportSnapshot(), /log_session_changed/);
+    assert.equal(calls.length, 2);
+  }
+  fault = 'gap';
+  const gap = await reader.exportSnapshot();
+  assert.equal(gap.entries.length, 64);
+  assert.equal(gap.missed, 960);
+  fault = 'transport';
+  const partial = await reader.exportSnapshot();
+  assert.equal(partial.failed, true);
+  assert.equal(partial.entries.length, 64);
+  const timer = global.setTimeout;
+  try {
+    global.setTimeout = cb => timer(cb, 1);
+    fault = 'timeout';
+    assert.equal((await reader.exportSnapshot()).failed, true);
+  } finally {
+    global.setTimeout = timer;
+  }
+  fault = '';
+  calls = [];
+  reader.refresh();
+  await tick();
+  assert.equal(calls[0], 0);
+  assert.equal(latest.entries.length, 256);
+  fault = 'clear';
+  await assert.rejects(reader.clearDisplay(), /no ack/);
+  assert.equal(latest.entries.length, 256);
+  fault = '';
+  await reader.clearDisplay();
+  assert.equal(latest.cleared, true);
+  end++;
+  assert.deepEqual((await reader.exportSnapshot()).entries.map(row => row.seq), [1025]);
+  assert.equal(latest.cleared, true);
+  reader.reset();
+  const restarted = await reader.exportSnapshot();
+  assert.deepEqual(restarted.entries.map(row => row.seq), [1025]);
+  assert.equal(restarted.missed, 0);
+  reader.refresh();
+  await tick();
+  epoch = '';
+  assert.equal((await reader.exportSnapshot()).source, 'cache');
+  epoch = 'vpn';
+  fault = 'change';
+  await assert.rejects(reader.exportSnapshot(), /log_session_changed/);
+}
+
+testRefresh().then(testNavigation).then(testExport).then(() => console.log('PASS: bounded log refresh, filtering and lazy rows')).catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

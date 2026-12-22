@@ -24,7 +24,7 @@ export class DiagnosticExporter {
     this.feedback = undefined;
   }
 
-  async run(context: common.UIAbilityContext | undefined, input: DiagnosticContext, logs: UiLogState): Promise<void> {
+  async run(context: common.UIAbilityContext | undefined, input: DiagnosticContext, readLogs: () => Promise<UiLogState>): Promise<void> {
     if (this.busy || !this.feedback) return;
     if (!context) {
       this.feedback.notify(tr('could_not_open_file_picker'));
@@ -33,6 +33,8 @@ export class DiagnosticExporter {
     this.busy = true;
     try {
       this.feedback.setBusy(true);
+      const logs = await readLogs();
+      if (!this.feedback) return;
       const files = buildDiagnosticFiles(input, logs, readLifecycleLog(context.filesDir));
       if (await saveDiagnosticArchive(context, files, (): boolean => this.feedback !== undefined)) {
         this.feedback?.notify(tr('diagnostics_saved'));

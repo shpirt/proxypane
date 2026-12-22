@@ -89,6 +89,7 @@ export class EntryRuntime {
     activeEpoch: (): string => this.lifecycle.logsActive &&
       this.client.connected && this.isSessionConnected() ? this.client.currentEpoch : '',
     pull: (cursor: number, limit: number): Promise<LogPage> => this.client.pullLogs(cursor, limit),
+    clearThrough: (cursor: number): Promise<LogPage> => this.client.pullLogs(cursor, 1, true),
     foreground: (): boolean => this.lifecycle.foreground,
     readHistory: (): ProcessGroup[] => readLifecycleLog(this.context?.filesDir),
     clearHistory: (): void => { clearLifecycleLog(this.context?.filesDir); }

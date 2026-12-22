@@ -5,6 +5,7 @@ import {
 interface LogSessionPorts {
   activeEpoch: () => string;
   pull: (afterSeq: number, limit: number) => Promise<LogPage>;
+  clearThrough?: (cursor: number) => Promise<LogPage>;
   foreground: () => boolean;
   readHistory: () => ProcessGroup[];
   clearHistory: () => void;
@@ -36,6 +37,7 @@ export class LogSession {
     this.reader = new UiLogReader({
       activeEpoch: (): string => this.disposed ? '' : ports.activeEpoch(),
       pull: ports.pull,
+      clearThrough: ports.clearThrough,
       publish: (view: UiLogState): void => {
         this.window = view;
         this.windows.forEach((listener: LogListener): void => { listener(view); });

@@ -190,7 +190,7 @@ struct Index {
       notificationPermission: this.settings.notification.permission,
       profileCount: this.catalog.profiles.length,
       hasSelectedProfile: this.catalog.hasSelectedProfile
-    }, this.runtime.logs.snapshot);
+    }, () => this.runtime.logs.reader.exportSnapshot());
   }
 
   private connectionsFeatureEnabled(): boolean {

@@ -507,8 +507,9 @@ export class ControlSessionClient {
     await this.request('unsubscribe');
   }
 
-  async pullLogs(afterSeq: number, limit: number): Promise<LogPage> {
+  async pullLogs(afterSeq: number, limit: number, clear: boolean = false): Promise<LogPage> {
     const args: LogsArgs = { afterSeq: afterSeq, limit: limit };
+    if (clear) args.clear = true;
     const response = await this.request('logs', { logs: args });
     if (!response.ok || response.logs === undefined) {
       throw new Error(response.error ?? 'logs_failed');

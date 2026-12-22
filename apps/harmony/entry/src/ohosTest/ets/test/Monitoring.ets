@@ -58,7 +58,7 @@ async function sharing(driver: Driver, action: string, confirm: boolean): Promis
   await gone(driver, 'clear-lifecycle-logs-btn');
   if (!await driver.waitForIdle(450, 3500)) throw new Error('Log menu not settled');
   await tap(driver, action === 'copy' ? 'copy-visible-logs-btn' : 'logs-export-btn');
-  const warning = ON.text(await appLabel('log_sharing_warning'));
+  const warning = ON.text(await appLabel(action === 'copy' ? 'log_sharing_warning' : 'export_log_warning'));
   if (!await driver.waitForComponent(warning, 3000)) throw new Error('Missing privacy warning');
   if (!await driver.waitForIdle(450, 3500)) throw new Error('Share dialog not settled');
   if (monitoringSignals().share) throw new Error('Shared before confirmation');
@@ -141,6 +141,10 @@ export async function processLogs(driver: Driver): Promise<void> {
     await sharing(driver, action, false);
     await sharing(driver, action, true);
   }
+  await tap(driver, 'logs-more-btn');
+  await tap(driver, 'clear-logs-btn');
+  await required(driver, 'logs-empty');
+  await gone(driver, 'logs-text');
 }
 
 async function rejectedClose(driver: Driver, action: string): Promise<void> {
