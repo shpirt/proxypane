@@ -22,6 +22,10 @@
 
 INFO 用于关键状态变化，WARN 用于可恢复的异常，ERROR 用于操作失败，DEBUG 仅用于必要的开发细节。不要逐包、逐连接或逐轮采样输出。相同异常短时间重复时按固定事件限频，不以错误文本作为键。级别检查仅控制 HiLog 分支。写日志失败不能改变业务返回值、延误停止或触发递归日志。
 
+ArkTS 调用集中在[应用与 VPN 日志](../apps/harmony/vpn/HarmonyLog.ets)。配置存储 HAR 不依赖 VPN，通过[存储日志](../modules/profile-store/harmony/StoreLog.ets)在同一 PPProfile 域记录四类固定警告，每个事件独立限频。检查日志等级和写入日志都可能失败，不能中断临时文件删除、密钥会话清理或原始错误分类。
+
+`python3 scripts/check.py` 扫描 `apps/harmony/` 和 `modules/` 下的 TS、ArkTS 源文件，在上述两个适配器之外拒绝常见的直接 HiLog 调用、旧模块引用和具名导入或转出。按源码文本检查，无法证明所有动态访问都被拦截。独立探针不在检查范围内。
+
 新增调用时核对消息来源和频率。用合成敏感标记验证原文仅存在于授权路径。不要用缺少 ERROR 推断网络正常，也不要从进程回调单独推断崩溃原因。
 
 2026-12-23 按 HarmonyOS 7.0 / API 26 核对华为[日志打印规范](https://developer.huawei.com/consumer/cn/doc/best-practices/bpta-stability-log-standard-hilog)、[HiLog 级别与沙箱](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-references/js-apis-hilog/)和 [Native 日志接口](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/hilog-guidelines-ndk/)。[源码与实测对照](evidence/2026-12-23-hilog-sandbox.md#sdk-与开源实现对照)说明开发者模式、可调试属性和系统策略的影响。不要用签名种类或 Release 编译单独推断输出结果。OPEN 不能保证过滤 DEBUG，输出域不能承担隐私隔离，flush 返回也不保证异步队列已写完。

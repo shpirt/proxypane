@@ -16,7 +16,7 @@
 
 | 任务 | 下一项有价值的检查 |
 | --- | --- |
-| [M3-016 日志与诊断](tasks/M3-016-log-diagnostics.md) | [第五批验收与复核](evidence/2026-12-23-log-reliability.md)。后续关注真实 VPN 并发重载与断链。[沙箱选型已结束](evidence/2026-12-23-hilog-sandbox.md#限制与决策)，无需重复尝试本地安装。 |
+| [M3-016 日志与诊断](tasks/M3-016-log-diagnostics.md) | [第五批验收与复核](evidence/2026-12-23-log-reliability.md)已补充[配置存储与并发清空回归](evidence/2026-12-23-log-reliability.md#外部审核返修)。后续关注真实 VPN 并发重载与断链。[沙箱选型已结束](evidence/2026-12-23-hilog-sandbox.md#限制与决策)，无需重复尝试本地安装。 |
 | [M2-002 会话](tasks/M2-002-session-coordinator.md#限制与下一步) | 准备定向故障构建，验证保护调用阻塞时断开连接。 |
 
 ### 等待条件
