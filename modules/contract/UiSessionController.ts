@@ -652,7 +652,8 @@ export class UiSessionCoordinator {
     this.ports.onNodesClear();
     this.clearEndedSession(lastSnapshot);
     this.traffic = emptyTraffic();
-    if (!this.profileReloadInFlight && this.profileSwitch?.phase === 'reconnecting') {
+    // Only the controlled stop of the old service is expected during a restart.
+    if (!this.lifecycle.stopRequested && this.profileSwitch?.phase === 'reconnecting') {
       this.profileSwitch = { id: this.profileSwitch.id, phase: 'failed' };
     }
     const endedUnexpectedly = abnormal && !this.lifecycle.stopRequested;

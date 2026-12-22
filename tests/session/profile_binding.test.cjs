@@ -211,6 +211,7 @@ test('refresh of A cannot interrupt the stop and settle steps of a switch to B',
     const completeStop = h.client.stop;
     h.client.stop = async (...args) => {
       await stop.promise;
+      h.session.observeServiceEnded(false, makeSnapshot('ending', 'Idle', 'op-1'));
       return completeStop(...args);
     };
     ctrl.runSelect('prof-b');
@@ -221,6 +222,7 @@ test('refresh of A cannot interrupt the stop and settle steps of a switch to B',
     stop.resolve();
     await drain();
     assert.equal(settling, true);
+    assert.equal(h.session.snapshot().profileSwitch?.phase, 'reconnecting');
     ctrl.refreshSingle('prof-a');
     settle.resolve();
     await drain();
@@ -347,30 +349,37 @@ test('an online policy restart cannot stop the tunnel during a profile write', a
   }
 });
 
-test('a late Starting reply cannot lock writes after the new service has ended', async () => {
-  const { h, binding } = selectionHarness();
-  try {
-    await binding.controller.refresh();
-    assert.equal(await h.session.connectVpn(), true);
-    h.client.reloadError = new Error('tunnel_plan_changed');
-    h.client.start = async (op, ref) => {
-      const starting = { ...makeSnapshot('session', 'Starting', op), profileRef: ref };
-      h.session.observeSnapshot(starting);
-      const ended = makeSnapshot('ending', 'Idle', op);
-      h.session.observeSnapshot(ended);
-      h.session.observeServiceEnded(false, ended);
-      return starting;
-    };
-    binding.controller.runSelect('prof-b');
-    await drain();
-    assert.equal(h.session.snapshot().profileSwitch?.phase, 'failed');
-    assert.equal(h.session.getRunningProfileId(), '');
-    assert.equal(binding.controller.snapshot().writeBlocked, false);
-    binding.controller.runSelect('prof-a');
-    await drain();
-    assert.equal(binding.controller.snapshot().selectedProfileId, 'prof-a');
-  } finally {
-    h.nodesCtrl.dispose();
-    h.session.dispose();
-  }
-});
+for (const timing of ['before', 'after']) {
+  test(`profile writes recover when the new service ends ${timing} the Starting reply`, async () => {
+    const { h, binding } = selectionHarness();
+    try {
+      await binding.controller.refresh();
+      assert.equal(await h.session.connectVpn(), true);
+      h.client.reloadError = new Error('tunnel_plan_changed');
+      h.client.start = async (op, ref) => {
+        const starting = { ...makeSnapshot('session', 'Starting', op), profileRef: ref };
+        h.session.observeSnapshot(starting);
+        const finish = () => {
+          const ended = makeSnapshot('ending', 'Idle', op);
+          h.session.observeSnapshot(ended);
+          h.session.observeServiceEnded(false, ended);
+        };
+        // Also cover the gap between startPolicy and the reload's finally block.
+        if (timing === 'before') finish();
+        else queueMicrotask(() => queueMicrotask(finish));
+        return starting;
+      };
+      binding.controller.runSelect('prof-b');
+      await drain();
+      assert.equal(h.session.snapshot().profileSwitch?.phase, 'failed');
+      assert.equal(h.session.getRunningProfileId(), '');
+      assert.equal(binding.controller.snapshot().writeBlocked, false);
+      binding.controller.runSelect('prof-a');
+      await drain();
+      assert.equal(binding.controller.snapshot().selectedProfileId, 'prof-a');
+    } finally {
+      h.nodesCtrl.dispose();
+      h.session.dispose();
+    }
+  });
+}
