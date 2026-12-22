@@ -32,7 +32,7 @@
 
 ## 已完成的工作包
 
-- [M3-015 配置卡片](tasks/M3-015-profile-cards.md)已完成双端模拟器验收和[整分支独立复核](evidence/2026-12-22-profile-cards.md#独立复核与返修)。
+- [M3-015 配置卡片](tasks/M3-015-profile-cards.md)已完成[快速切换返修、双端模拟器验收与整分支独立复核](evidence/2026-12-22-profile-cards.md#快速切换回归)。
 - [M3-014 状态管理 V2](tasks/M3-014-state-audit.md) 已合入主线。[偏好升级与回归](evidence/2026-12-22-v2-storage.md)覆盖双端模拟器和平板普通调试包。
 - [M3-013 连接快照刷新](tasks/M3-013-connection-refresh.md) 已完成，见[同 ID 更新和滑动复验](evidence/2026-12-21-connection-refresh.md)。
 - [M3-012 静态检查](tasks/M3-012-static-checks.md)已接入主机 CI 和本地 DevEco 检查，见[验收与复审](evidence/2026-12-21-static-checks.md)。
