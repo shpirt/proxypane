@@ -278,3 +278,99 @@ test('a delayed delete confirmation and a form submission cannot start writes du
     h.session.dispose();
   }
 });
+
+test('manual reconnect waits for a new request after a subscription refresh finishes', async () => {
+  const { h, binding, store } = selectionHarness();
+  const ctrl = binding.controller;
+  const download = Promise.withResolvers();
+  store.manager.refreshSubscription = async (_, meta) => {
+    await download.promise;
+    return { meta, changed: false };
+  };
+  try {
+    await ctrl.refresh();
+    assert.equal(await h.session.connectVpn(), true);
+    h.session.observeStatus('syncing');
+    ctrl.runSelect('prof-b');
+    await drain();
+    h.session.observeStatus('connected');
+    assert.equal(ctrl.snapshot().selectedProfileId, 'prof-b');
+    assert.equal(h.session.getRunningProfileId(), 'prof-a');
+    ctrl.refreshSingle('prof-a');
+    assert.equal(ctrl.snapshot().profileBusy, true);
+    h.client.reloadError = new Error('tunnel_plan_changed');
+    h.session.runReconnect();
+    await drain();
+    assert.equal(h.session.isSessionConnected(), true);
+    assert.equal(h.session.getRunningProfileId(), 'prof-a');
+    assert.equal(h.calls.some(([op]) => op === 'stop' || op === 'reload'), false);
+    download.resolve();
+    await drain();
+    assert.equal(ctrl.snapshot().profileBusy, false);
+    assert.equal(h.session.getRunningProfileId(), 'prof-a');
+    h.session.runReconnect();
+    await drain();
+    assert.equal(h.session.getRunningProfileId(), 'prof-b');
+    assert.equal(h.session.isSessionConnected(), true);
+  } finally {
+    download.resolve();
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+});
+
+test('an online policy restart cannot stop the tunnel during a profile write', async () => {
+  const { h, binding, store } = selectionHarness();
+  const download = Promise.withResolvers();
+  store.manager.refreshSubscription = async (_, meta) => {
+    await download.promise;
+    return { meta, changed: false };
+  };
+  try {
+    await binding.controller.refresh();
+    assert.equal(await h.session.connectVpn(), true);
+    binding.controller.refreshSingle('prof-a');
+    const policy = { ...h.session.currentPolicy(), appProxyMode: 'all' };
+    await h.session.applyPolicyChange(policy);
+    assert.equal(h.session.isSessionConnected(), true);
+    assert.equal(h.calls.some(([op]) => op === 'stop'), false);
+    assert.notEqual(h.session.currentPolicy().appProxyMode, 'all');
+    download.resolve();
+    await drain();
+    await h.session.applyPolicyChange(policy);
+    assert.equal(h.session.currentPolicy().appProxyMode, 'all');
+    assert.equal(h.session.isSessionConnected(), true);
+  } finally {
+    download.resolve();
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+});
+
+test('a late Starting reply cannot lock writes after the new service has ended', async () => {
+  const { h, binding } = selectionHarness();
+  try {
+    await binding.controller.refresh();
+    assert.equal(await h.session.connectVpn(), true);
+    h.client.reloadError = new Error('tunnel_plan_changed');
+    h.client.start = async (op, ref) => {
+      const starting = { ...makeSnapshot('session', 'Starting', op), profileRef: ref };
+      h.session.observeSnapshot(starting);
+      const ended = makeSnapshot('ending', 'Idle', op);
+      h.session.observeSnapshot(ended);
+      h.session.observeServiceEnded(false, ended);
+      return starting;
+    };
+    binding.controller.runSelect('prof-b');
+    await drain();
+    assert.equal(h.session.snapshot().profileSwitch?.phase, 'failed');
+    assert.equal(h.session.getRunningProfileId(), '');
+    assert.equal(binding.controller.snapshot().writeBlocked, false);
+    binding.controller.runSelect('prof-a');
+    await drain();
+    assert.equal(binding.controller.snapshot().selectedProfileId, 'prof-a');
+  } finally {
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+});

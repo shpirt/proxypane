@@ -26,9 +26,14 @@ export async function homeUpdates(driver: Driver): Promise<void> {
   await traffic(driver, '00:00:03', '12 KB/s', '4 KB/s', '36 KB', '12 KB');
   await publish('tick');
   await traffic(driver, '00:00:04', '19 KB/s', '7 KB/s', '55 KB', '19 KB');
-  await publish('mismatch');
-  await required(driver, 'home-reconnect-btn');
-  await inside(driver, 'home-profile-row', 'UI-B');
+  for (const phase of ['mismatch', 'refreshing', 'mismatch']) {
+    await publish(phase);
+    if (!await driver.waitForComponent(ON.id('home-reconnect-btn').enabled(phase !== 'refreshing'), 3000)) {
+      throw new Error('Unexpected reconnect availability during ' + phase);
+    }
+    if (!await driver.findComponent(ON.id('disconnect-btn').enabled(true))) throw new Error('Disconnect blocked');
+    await inside(driver, 'home-profile-row', 'UI-B');
+  }
   await publish('unavailable');
   await gone(driver, 'home-reconnect-btn');
   await inside(driver, 'home-profile-row', 'UI-A');

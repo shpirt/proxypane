@@ -104,8 +104,18 @@ def inject_home(index):
     replace(index, '  aboutToAppear(): void {', '''  private readonly sampleHome = (phase: string): void => {
     const state = this.runtime.sessionCtrl?.snapshot();
     if (!state || this.catalog.profiles.length !== 2) throw new Error('Missing home fixture');
-    const running = phase === 'mismatch' ? this.catalog.profiles[1].id : this.catalog.selectedProfileId;
-    homeSample(state, phase, running);
+    const refreshing = phase === 'refreshing';
+    const running = refreshing || phase === 'mismatch' ? this.catalog.profiles[1].id : this.catalog.selectedProfileId;
+    if (refreshing || phase === 'mismatch' || phase === 'offline') {
+      const catalog = this.runtime.profileCtrl?.snapshot();
+      if (!catalog) throw new Error('Missing profile controller');
+      if (refreshing) {
+        catalog.profileBusy = true;
+        catalog.writeBlocked = true;
+      }
+      this.catalog = new ProfileSnapshot(catalog);
+    }
+    homeSample(state, refreshing ? 'mismatch' : phase, running);
     // Hold all other inputs fixed so only the traffic fields can invalidate their own text.
     if (phase === 'tick') {
       this.traffic.update(state);

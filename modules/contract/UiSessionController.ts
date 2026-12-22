@@ -764,7 +764,9 @@ export class UiSessionCoordinator {
   }
 
   runReconnect(): void {
-    if (this.disposed) return;
+    // Refuse manual restarts before stopping the old tunnel. A completed write
+    // can still trigger its own automatic reload before profileBusy is cleared.
+    if (this.disposed || this.isProfileBusy()) return;
     if (this.isSessionConnected() && this.ports.client.isConnected() &&
       typeof this.ports.client.reload === 'function') {
       this.runReloadSelectedProfile();
@@ -1062,6 +1064,9 @@ export class UiSessionCoordinator {
       if (snapshot.phase !== 'session' || snapshot.session.operationId !== op ||
         (snapshot.session.state !== 'Starting' && snapshot.session.state !== 'Connected')) return false;
     }
+    // An end event for this operation can arrive before its Starting reply.
+    // Do not restore the ended profile or keep waiting for a Connected event.
+    if (this.historyOperation !== op) return false;
     this.setRunningProfile(targetProfileId, ref, targetRouting, policy);
     this.emit();
     return true;
@@ -1163,6 +1168,10 @@ export class UiSessionCoordinator {
 
   async applyPolicyChange(nextPolicy: SessionPolicy, explicitExit: boolean = false): Promise<void> {
     if (this.disposed || sessionCommandBusy(this.operationFlags())) {
+      return;
+    }
+    if (this.isProfileBusy() && this.hasExistingVpnSession()) {
+      this.ports.onShow('message', 'session.profile_busy');
       return;
     }
     this.policyOpInFlight = true;
