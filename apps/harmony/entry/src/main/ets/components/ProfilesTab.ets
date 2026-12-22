@@ -83,6 +83,14 @@ struct ProfileListCard {
     Column() {
       Row() {
         Row({ space: isLargeBreakpoint(this.widthBp) ? 16 : 12 }) {
+          // Reserve the same leading space on every row so selection never shifts the title.
+          Row()
+            .width(4)
+            .height(34)
+            .borderRadius(ThemeRadius.pill)
+            .backgroundColor(this.isSelected ? ThemeColors.accentText : Color.Transparent)
+            .accessibilityLevel('no')
+
           Column({ space: 4 }) {
             Flex({ alignItems: ItemAlign.Center }) {
               Text(this.item.name)
@@ -94,11 +102,18 @@ struct ProfileListCard {
                 .flexShrink(1)
 
               if (this.isSelected) {
-                SymbolGlyph($r('sys.symbol.checkmark'))
+                Row() {
+                  SymbolGlyph($r('sys.symbol.checkmark'))
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor([ThemeColors.onAccent])
+                }
                   .id(`profile-check-${this.index}`)
-                  .fontSize(18)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor([ThemeColors.accentText])
+                  .width(16)
+                  .height(16)
+                  .justifyContent(FlexAlign.Center)
+                  .borderRadius(ThemeRadius.pill)
+                  .backgroundColor(ThemeColors.accentFill)
                   .margin({ left: 6 })
                   .flexShrink(0)
                   .accessibilityLevel('no')
@@ -141,7 +156,7 @@ struct ProfileListCard {
         .layoutWeight(1)
         .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 94 : (this.item.quota !== null ? 64 : 76) })
         .padding({
-          left: isLargeBreakpoint(this.widthBp) ? 24 : ThemeSpacing.cardPadding,
+          left: isLargeBreakpoint(this.widthBp) ? 4 : 0,
           right: isLargeBreakpoint(this.widthBp) ? 20 : (isMediumOrLarger(this.widthBp) ? 12 : 4),
           top: isMediumOrLarger(this.widthBp) ? 15 : 14,
           bottom: isMediumOrLarger(this.widthBp) ? 15 : 14
@@ -234,11 +249,9 @@ struct ProfileListCard {
     }
     .width('100%')
     .id(`profile-card-${this.index}`)
-    .backgroundColor(this.isSelected ? ThemeColors.tileSelectedBg :
-      (this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.bgCard))
+    .backgroundColor(this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
-    .border({ width: 1, color: this.isSelected ? ThemeColors.profileSelectedRing :
-      (this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge : Color.Transparent) })
+    .border({ width: 1, color: this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge : Color.Transparent })
     .hoverEffect(HoverEffect.None)
     .onHover((over: boolean): void => {
       this.hovered = over;

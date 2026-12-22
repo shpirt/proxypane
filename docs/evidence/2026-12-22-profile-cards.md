@@ -41,3 +41,11 @@ HarmonyOS 7.0 API 26。分别用 `python3 -B tests/ui/build.py --fixture latency
 应用源摘要 `422bd4d752dccaa9`，latency 应用及测试包 `cf1518b71ca460b7` / `e34638fe9affb94c`。手机 sm（run-g7uma459）和平板 lg（run-qxolobv8）的 P03、前后 Home、清理和浅色截图复核 PASS。对比上版截图，选中行整卡着色，未选中行仍为白底。待重连时仅时间区域变化，恢复后与正常截图逐像素差异均为 0。
 
 严格主机检查 13/13、DevEco lint 和仓库检查 PASS。本轮仅调整视觉样式，深色截图、其他 UI 场景和真机 NOT RUN。
+
+## 方案 B 复验
+
+与上一轮浅蓝底方案 A 对照，方案 B 使用常规卡片背景，左侧预留 4 × 34 vp 短条位置，标题后显示 16 vp 蓝底白勾。保留未选中用量条的灰蓝色。
+
+应用源摘要 `3d1f7759258b77be`，latency 应用及测试包 `aa7fad2b98e267b6` / `77ba952ffae1257d`。手机 sm（run-1_xhyjqm）和平板 lg（run-pys2g8mg）的 P03、前后 Home、清理和浅色截图复核 PASS。切换后标记移到所选行，两行标题左对齐。待重连时只有时间区域变化，恢复后与正常截图逐像素差异均为 0。
+
+严格主机检查 13/13、DevEco lint 和仓库检查 PASS。深色截图、其他 UI 场景和真机 NOT RUN。

@@ -6,7 +6,6 @@
     { "name": "bg_sub", "value": "#2A2B2E" },
     { "name": "tile_selected_bg", "value": "#152238" },
     { "name": "tile_selected_ring", "value": "#6B5291FF" },
-    { "name": "profile_selected_ring", "value": "#B85291FF" },
     { "name": "profile_quota_muted", "value": "#788DAA" },
     { "name": "text_primary", "value": "#F1F3F5" },
     { "name": "text_secondary", "value": "#B6BDC6" },
