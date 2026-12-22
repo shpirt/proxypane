@@ -40,7 +40,7 @@ struct ProfileListCard {
   @Local private showTransition: boolean = false;
   private transitionTimer: number = -1;
   @Param profileBusy: boolean = false;
-  @Param selectionBusy: boolean = false;
+  @Param writeBlocked: boolean = false;
   @Param refreshingProfileId: string = '';
   @Local private hovered: boolean = false;
   @Local private hoveredAction: string = '';
@@ -88,7 +88,7 @@ struct ProfileListCard {
   }
 
   private transitionLabel(): string {
-    if (this.statusLabel().length > 0) return '';
+    if (this.item.status === 'unreadable') return '';
     if (this.phase === 'failed') return tr('profile_switch_failed');
     if (!this.showTransition) return '';
     if (this.phase === 'switching') return tr('profile_switching');
@@ -96,35 +96,40 @@ struct ProfileListCard {
     return this.phase === 'pending' ? tr('profile_pending_reconnect') : '';
   }
 
-  private separator(): string {
-    return this.stackedMetadata ? '' : ' · ';
+  private accessibleStatus(): string {
+    const warning = this.statusLabel();
+    const progress = this.transitionLabel();
+    return warning && progress ? warning + ' · ' + progress : warning || progress;
   }
 
   @Builder
   private metadata() {
     Flex({ wrap: FlexWrap.Wrap }) {
+      // The time group can wrap even at the default font scale. Keep the gap on the source.
       Text(formatProfileSource(this.item))
+        .id(`profile-source-${this.index}`)
+        .margin({ right: this.stackedMetadata ? 0 : 8 })
         .width(this.stackedMetadata ? '100%' : undefined)
         .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
         .fontColor(ThemeColors.textMuted)
       // Keep the wrap point stable across timestamp, manual action and progress labels.
       Stack({ alignContent: Alignment.Start }) {
-        Text(this.separator() + formatProfileUpdate(this.item, !isMediumOrLarger(this.widthBp)))
+        Text(formatProfileUpdate(this.item, !isMediumOrLarger(this.widthBp)))
           .id(`profile-time-${this.index}`)
           .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
           .fontColor(ThemeColors.textMuted)
           .visibility(this.transitionLabel().length > 0 ? Visibility.Hidden : Visibility.Visible)
-        Text(this.separator() + tr('profile_pending_reconnect'))
+        Text(tr('profile_pending_reconnect'))
           .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
           .fontWeight(FontWeight.Medium)
           .visibility(Visibility.Hidden)
           .accessibilityLevel('no')
-        Text(this.separator() + tr('profile_reconnecting'))
+        Text(tr('profile_reconnecting'))
           .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
           .fontWeight(FontWeight.Medium)
           .visibility(Visibility.Hidden)
           .accessibilityLevel('no')
-        Text(this.separator() + this.transitionLabel())
+        Text(this.transitionLabel())
           .id(`profile-pending-${this.index}`)
           .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
           .fontColor(this.phase === 'failed' ? ThemeColors.statusError :
@@ -164,6 +169,7 @@ struct ProfileListCard {
 
               if (this.statusLabel().length > 0) {
                 Text(this.statusLabel())
+                  .id(`profile-warning-${this.index}`)
                   .fontSize(ThemeFont.caption)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.item.status === 'unreadable' ? ThemeColors.statusError : ThemeColors.statusWarn)
@@ -210,10 +216,10 @@ struct ProfileListCard {
         .accessibilitySelected(this.isSelected)
         .accessibilityText(tr('profile_accessibility', [this.item.name,
           this.isSelected ? tr('selected') : tr('not_selected'),
-          this.statusLabel() || this.transitionLabel()]) +
+          this.accessibleStatus()]) +
           (profileRefreshFailure(this.item).length > 0 ? tr('update_failed_suffix', [String(profileRefreshFailure(this.item))]) : ''))
         .hoverEffect(HoverEffect.None)
-        .enabled(!this.profileBusy && !this.selectionBusy)
+        .enabled(!this.writeBlocked)
         .onClick((): void => {
           this.onSelectProfile(this.item.id);
         })
@@ -236,7 +242,7 @@ struct ProfileListCard {
             .width(ThemeSpacing.touchMinHeight)
             .height(ThemeSpacing.touchMinHeight)
             .justifyContent(FlexAlign.Center)
-            .enabled(!this.profileBusy)
+            .enabled(!this.writeBlocked)
             .borderRadius(ThemeRadius.pill)
             .backgroundColor(this.hoveredAction === 'refresh' ? ThemeColors.hoverAction : Color.Transparent)
             .hoverEffect(HoverEffect.None)
@@ -288,7 +294,7 @@ struct ProfileListCard {
         .id(`profile-quota-${this.index}`)
         .width('100%')
         .padding({ left: 16, right: 16, top: 0, bottom: 14 })
-        .enabled(!this.profileBusy && !this.selectionBusy)
+        .enabled(!this.writeBlocked)
         .onClick((): void => {
           this.onSelectProfile(this.item.id);
         })
@@ -340,12 +346,14 @@ export struct ProfilesTab {
     Menu() {
       MenuItem({ content: tr('add_subscription_url') })
         .id('add-menu-subscription')
+        .enabled(!this.catalog.writeBlocked)
         .onClick((): void => {
           this.forms.open('add');
         })
 
       MenuItem({ content: tr('import_local_file_json') })
         .id('add-menu-local')
+        .enabled(!this.catalog.writeBlocked)
         .onClick((): void => {
           this.controller?.runImportLocal();
         })
@@ -378,7 +386,7 @@ export struct ProfilesTab {
               .width(ThemeSpacing.touchMinHeight)
               .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
-              .enabled(!this.catalog.busy)
+              .enabled(!this.catalog.writeBlocked)
               // Selection also locks actions briefly. Dim the toolbar only for subscription refreshes.
               .opacity(this.catalog.refreshingProfileId.length > 0 ? 0.45 : 1)
               .accessibilityText(tr('update_all_subscriptions'))
@@ -396,7 +404,7 @@ export struct ProfilesTab {
             .height(ThemeSpacing.touchMinHeight)
             .width(ThemeSpacing.touchMinHeight)
             .justifyContent(FlexAlign.Center)
-            .enabled(!this.catalog.busy)
+            .enabled(!this.catalog.writeBlocked)
             .accessibilityText(tr('add_profile'))
             .bindTips(tr('add_profile'))
             .bindMenu(this.buildAddMenu())
@@ -432,7 +440,7 @@ export struct ProfilesTab {
                   isSelected: item.id === this.catalog.selectedProfileId,
                   phase: this.phaseFor(item.id),
                   profileBusy: this.catalog.busy,
-                  selectionBusy: this.catalog.selectionBusy,
+                  writeBlocked: this.catalog.writeBlocked,
                   refreshingProfileId: this.catalog.refreshingProfileId,
                   onSelectProfile: (id: string): void => {
                     if (id !== this.catalog.selectedProfileId || this.phaseFor(id) === 'pending') {

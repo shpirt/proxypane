@@ -5,7 +5,7 @@ import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/Them
 @ComponentV2
 export struct ProfileMoreSheet {
   @Param profile: ProfileMeta | undefined = undefined;
-  @Param busy: boolean = false;
+  @Param writeBlocked: boolean = false;
   @Event onEdit: () => void = (): void => {};
   @Event onReimportLocal: () => void = (): void => {};
   @Event onShowInfo: () => void = (): void => {};
@@ -28,7 +28,7 @@ export struct ProfileMoreSheet {
           .width('100%')
           .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
           .padding({ left: 16, right: 14, top: 10, bottom: 10 })
-          .enabled(!this.busy)
+          .enabled(!this.writeBlocked)
           .onClick((): void => {
             this.onEdit();
           })
@@ -52,7 +52,7 @@ export struct ProfileMoreSheet {
             .width('100%')
             .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
             .padding({ left: 16, right: 14, top: 10, bottom: 10 })
-            .enabled(!this.busy)
+            .enabled(!this.writeBlocked)
             .onClick((): void => {
               this.onReimportLocal();
             })
@@ -76,7 +76,6 @@ export struct ProfileMoreSheet {
           .width('100%')
           .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
           .padding({ left: 16, right: 14, top: 10, bottom: 10 })
-          .enabled(!this.busy)
           .onClick((): void => {
             this.onShowInfo();
           })
@@ -96,7 +95,7 @@ export struct ProfileMoreSheet {
           .width('100%')
           .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
           .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-          .enabled(!this.busy)
+          .enabled(!this.writeBlocked)
           .onClick((): void => {
             this.onAskDelete();
           })

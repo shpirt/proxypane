@@ -58,11 +58,31 @@ def inject_latency(app, stale=False):
         inject_width(root)
         index = root / 'pages/Index.ets'
         shutil.copyfile(Path(__file__).with_name('nodes.ets'), root / 'control/UITestNodes.ets')
-        index.write_text("import { nodeSample } from '../control/UITestNodes';\n" + index.read_text())
-        replace(index, '  aboutToAppear(): void {', '''  private readonly sampleProfile = (phase: string): void => {
+        index.write_text("import { ProfileMeta } from '@proxypane/profile-store';\nimport { nodeSample } from '../control/UITestNodes';\n" + index.read_text())
+        replace(index, '  aboutToAppear(): void {', '''  private readonly sampleProfile = (sample: string): void => {
+    const brokenUrl = sample.startsWith('url-');
+    const phase = brokenUrl ? sample.slice(4) : sample;
     if (this.catalog.profiles.length !== 2) throw new Error('Expected two profiles');
     const id = this.catalog.profiles[1].id;
-    this.runtime.profileCtrl?.setSelectionBusy(phase === 'switching' || phase === 'reconnecting');
+    this.runtime.profileCtrl?.setSessionBusy(phase === 'switching' || phase === 'reconnecting');
+    // Replace only the presentation snapshot. Never change the controller's stored metadata.
+    const state = this.runtime.profileCtrl?.snapshot();
+    if (!state) throw new Error('Missing profile controller');
+    if (brokenUrl) {
+      const source = state.profiles[1];
+      const meta = new ProfileMeta();
+      meta.id = source.id;
+      meta.name = source.name;
+      meta.source = source.source;
+      meta.status = 'url_unreadable';
+      meta.current = source.current;
+      meta.quota = source.quota;
+      meta.updatedAt = source.updatedAt;
+      meta.nodeCount = 1234;
+      state.profiles = [state.profiles[0], meta];
+      state.selectedMeta = meta;
+    }
+    this.catalog = new ProfileSnapshot(state);
     this.session.active = phase !== 'offline' && phase !== 'reconnecting';
     this.session.runningProfileId = this.session.active ? (phase === 'b' ? id : this.catalog.profiles[0].id) : '';
     if (phase === 'switching' || phase === 'reconnecting' || phase === 'failed') {
@@ -79,6 +99,7 @@ def inject_latency(app, stale=False):
   };
 
   aboutToAppear(): void {
+    this.preference = uiSignals().profileLanguage ?? this.preference;
     uiSignals().language = this.preference;''')
         for action in ('on', 'off'):
             anchor = f"context.eventHub.{action}('pp:configuration', this.updateLanguage);"

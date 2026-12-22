@@ -6,7 +6,7 @@ export class ProfileSnapshot {
   readonly selected: ProfileMeta | undefined = undefined;
   readonly hasSelectedProfile: boolean = false;
   readonly busy: boolean = false;
-  readonly selectionBusy: boolean = false;
+  readonly writeBlocked: boolean = false;
   readonly refreshingProfileId: string = '';
   readonly error: string = '';
 
@@ -17,7 +17,7 @@ export class ProfileSnapshot {
     this.selected = state.selectedMeta;
     this.hasSelectedProfile = state.hasSelectedProfile;
     this.busy = state.profileBusy;
-    this.selectionBusy = state.selectionBusy;
+    this.writeBlocked = state.writeBlocked;
     this.refreshingProfileId = state.refreshingProfileId;
     this.error = state.profileErrorText;
   }

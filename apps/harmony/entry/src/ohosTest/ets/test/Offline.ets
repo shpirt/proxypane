@@ -124,11 +124,14 @@ export async function profiles(driver: Driver): Promise<void> {
   for (const first of [true, false]) {
     await tap(driver, 'profiles-add-btn');
     await tap(driver, 'add-menu-subscription');
-    const name = await required(driver, 'sheet-sub-name-input');
+    await required(driver, 'sheet-sub-name-input');
+    if (!await driver.waitForIdle(500, 3500)) throw new Error('Subscription sheet still opening');
     if (first) {
-      await name.inputText('Discarded draft', { paste: true });
-      if (await name.getText() !== 'Discarded draft') throw new Error('Draft not entered');
-    } else if (await name.getText() === 'Discarded draft') {
+      await (await required(driver, 'sheet-sub-name-input')).inputText('Discarded draft', { paste: true });
+      if (!await driver.waitForComponent(ON.id('sheet-sub-name-input').text('Discarded draft'), 3000)) {
+        throw new Error('Draft not entered');
+      }
+    } else if (await (await required(driver, 'sheet-sub-name-input')).getText() === 'Discarded draft') {
       throw new Error('Cancelled name restored');
     }
     await tap(driver, 'profile-form-cancel-btn');

@@ -1,8 +1,9 @@
 import { window } from '@kit.ArkUI';
 import { applyApplicationColorMode } from '../../../main/ets/theme/ThemeTokens';
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON } from '@kit.TestKit';
-import { appLabel, required, tab, tap } from './Actions';
-import { bounds } from './Checks';
+import { uiSignals } from './UiSignals';
+import { appLabel, required, restart, tab, tap } from './Actions';
+import { bounds, gone } from './Checks';
 import { selected } from './Offline';
 
 async function geometry(driver: Driver): Promise<string> {
@@ -38,11 +39,24 @@ async function capture(driver: Driver, phase: string, baseline: string): Promise
   if (await geometry(driver) !== baseline) throw new Error('Profile layout moved ' + phase);
   if (await driver.findComponent(ON.text(await appLabel('in_use')))) throw new Error('Unexpected running label');
   const locked = phase === 'switching' || phase === 'reconnecting';
-  for (const id of ['profile-select-0', 'profile-select-1']) {
-    if (!await driver.findComponent(ON.id(id).enabled(!locked))) throw new Error('Selection lock ' + phase);
+  for (const id of ['profile-select-0', 'profile-select-1', 'profile-refresh-1', 'profiles-add-btn']) {
+    if (!await driver.findComponent(ON.id(id).enabled(!locked))) throw new Error('Write lock ' + id + ' ' + phase);
   }
   const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
   if (!await driver.screenCapture(cache + '/profile-' + phase + '.png')) throw new Error('Missing ' + phase);
+}
+
+async function readOnlyDetails(driver: Driver): Promise<void> {
+  await tap(driver, 'profile-more-0');
+  await required(driver, 'more-profile-info-btn');
+  for (const id of ['more-edit-profile-btn', 'more-reimport-local-btn', 'more-delete-profile-btn']) {
+    if (!await driver.findComponent(ON.id(id).enabled(false))) throw new Error('Unlocked ' + id);
+  }
+  await tap(driver, 'more-profile-info-btn');
+  const title = await appLabel('profile_details');
+  if (!await driver.waitForComponent(ON.id('sheet-title').text(title), 3000)) throw new Error('Missing details');
+  await tap(driver, 'profile-form-cancel-btn');
+  await gone(driver, 'sheet-title');
 }
 
 export async function profileCards(driver: Driver): Promise<void> {
@@ -65,8 +79,9 @@ export async function profileCards(driver: Driver): Promise<void> {
     if (await driver.findComponent(ON.id('profile-pending-1'))) throw new Error('Pending while offline');
     await transition(driver, 'switching', 'profile_switching', baseline);
     await transition(driver, 'reconnecting', 'profile_reconnecting', baseline);
+    await readOnlyDetails(driver);
     entry.context.eventHub.emit('ui-profile-sample', 'a');
-    const pending = ' · ' + await appLabel('profile_pending_reconnect');
+    const pending = await appLabel('profile_pending_reconnect');
     if (!await driver.waitForComponent(ON.id('profile-pending-1').text(pending), 3000)) {
       throw new Error('Missing reconnect label');
     }
@@ -98,12 +113,48 @@ export async function profileCards(driver: Driver): Promise<void> {
 async function transition(driver: Driver, phase: string, key: string, baseline: string): Promise<void> {
   const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
   entry.context.eventHub.emit('ui-profile-sample', phase);
-  const label = ' · ' + await appLabel(key);
+  const label = await appLabel(key);
   if (!await driver.waitForComponent(ON.id('profile-pending-1').text(label), 3000)) {
     throw new Error('Missing ' + phase);
   }
   if (await driver.findComponent(ON.id('profile-pending-0'))) throw new Error('Wrong transition target');
   await capture(driver, phase, baseline);
+}
+
+async function brokenUrl(driver: Driver, narrow: boolean): Promise<void> {
+  const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
+  const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
+  try {
+    for (const phase of ['switching', 'failed']) {
+      entry.context.eventHub.emit('ui-profile-sample', 'url-' + phase);
+      const locked = phase === 'switching';
+      const label = await appLabel(locked ? 'profile_switching' : 'profile_switch_failed');
+      if (!await driver.waitForComponent(ON.id('profile-pending-1').text(label), 3000)) {
+        throw new Error('Missing URL repair transition ' + phase);
+      }
+      if (!await driver.findComponent(ON.id('profile-warning-1').text(await appLabel('fix_url')))) {
+        throw new Error('URL repair hidden');
+      }
+      for (const id of ['profiles-refresh-all-btn', 'profile-refresh-0', 'profile-refresh-1', 'profiles-add-btn']) {
+        if (!await driver.findComponent(ON.id(id).enabled(!locked))) throw new Error('Write lock ' + id);
+      }
+      if (!locked) await required(driver, 'profile-recover-home');
+      if (!await driver.waitForIdle(400, 3500)) throw new Error('Unstable ' + phase);
+      const source = await bounds(driver, 'profile-source-1');
+      const progress = await bounds(driver, 'profile-pending-1');
+      if (narrow && (progress.top < source.bottom - 1 || progress.left !== source.left)) {
+        throw new Error('Expected wrapped metadata at the source edge');
+      }
+      if (!await driver.screenCapture(cache + '/profile-url-' + phase + '.png')) throw new Error('Missing URL capture');
+    }
+  } finally {
+    entry.context.eventHub.emit('ui-profile-sample', 'offline');
+  }
+  await gone(driver, 'profile-warning-1');
+  await gone(driver, 'profile-recover-home');
+  if ((await (await required(driver, 'profile-time-1')).getText()).trim().startsWith('·')) {
+    throw new Error('Leading time separator');
+  }
 }
 
 export async function profileSubscriptions(driver: Driver): Promise<void> {
@@ -146,13 +197,26 @@ export async function profileSubscriptions(driver: Driver): Promise<void> {
   await selected(driver, 'profile-select-1', true);
   await selectionMarker(driver, 1);
   await capture(driver, 'selected', baseline);
-  if (!await driver.waitForComponent(ON.id('profiles-refresh-all-btn').enabled(true), 3000)) {
-    throw new Error('Batch refresh unavailable');
+  const signals = uiSignals();
+  const language = signals.language;
+  try {
+    signals.profileLanguage = 'en';
+    await restart(driver);
+    await tab(driver, 'profiles');
+    await selected(driver, 'profile-select-1', true);
+    if (await (await required(driver, 'profiles-title')).getText() !== 'Profiles') throw new Error('Expected English');
+    await brokenUrl(driver, ui.px2vp(width) < 390 && originalScale >= 1);
+    if (!await driver.waitForComponent(ON.id('profiles-refresh-all-btn').enabled(true), 3000)) {
+      throw new Error('Batch refresh unavailable');
+    }
+    await tap(driver, 'profiles-refresh-all-btn');
+    for (const index of [0, 1]) {
+      if (!await driver.waitForComponent(ON.text('789 B', MatchPattern.CONTAINS)
+        .within(ON.id('profile-card-' + index)), 5000)) throw new Error('Missing refreshed quota ' + index);
+    }
+    await selected(driver, 'profile-select-1', true);
+  } finally {
+    signals.profileLanguage = undefined;
+    signals.language = language;
   }
-  await tap(driver, 'profiles-refresh-all-btn');
-  for (const index of [0, 1]) {
-    if (!await driver.waitForComponent(ON.text('789 B', MatchPattern.CONTAINS)
-      .within(ON.id('profile-card-' + index)), 5000)) throw new Error('Missing refreshed quota ' + index);
-  }
-  await selected(driver, 'profile-select-1', true);
 }

@@ -93,7 +93,7 @@ export class ProfileBinding {
 
   onSessionChange(state: UiSessionState): void {
     // A restart can return Starting before the service confirms the running profile.
-    this.controller.setSelectionBusy(sessionCommandBusy(state) || state.launchingService ||
+    this.controller.setSessionBusy(sessionCommandBusy(state) || state.launchingService ||
       state.snapshotView?.session.state === 'Starting' || state.profileSwitch?.phase === 'reconnecting');
     const active = this.storageInUse();
     if (this.wasActive && !active) {

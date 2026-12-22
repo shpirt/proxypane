@@ -101,28 +101,34 @@ test('a running revision can be projected independently and discarded if it ends
 const { setupHarness, makeSnapshot } = require('./ui_harness.cjs');
 const { setImmediate: drain } = require('node:timers/promises');
 
+function selectionHarness(delay = async () => {}, confirmDelete = () => {}) {
+  let selected = 'prof-a';
+  const list = ['prof-a', 'prof-b'].map(id => ({ ...new profiles.ProfileMeta(), id, source: 'subscription', current: { rev: 1 } }));
+  const store = {
+    manager: {
+      select: async id => { selected = id; return list.find(m => m.id === id); },
+      selectedId: async () => selected, list: async () => list
+    },
+    async readBody() { return '{"outbounds":[{"type":"direct","tag":"direct"}]}'; },
+    async sweep() {}
+  };
+  let binding;
+  const h = setupHarness({
+    authoritativeStart: true, delay,
+    isProfileOperationBusy: () => binding?.controller.snapshot().profileBusy ?? false,
+    onStateChange: state => binding?.onSessionChange(state)
+  });
+  binding = new ProfileBinding({
+    context: { store }, disposed: () => false, onShow() {}, onProfile() {}, session: h.session, confirmDelete,
+    nodes: { clearOfflineGroups() {}, projectOfflineGroups() {} },
+    preferences: { nodeSelectionsFor: () => [] }, onOfflineRevision: h.setSelectedRef
+  });
+  return { h, binding, store, selected: () => selected };
+}
+
 for (const path of ['reload', 'starting', 'failed', 'cancel']) {
   test('rapid A-B-A during ' + path + ' does not leave a pending selection', async () => {
-    let selected = 'prof-a';
-    const list = ['prof-a', 'prof-b'].map(id => ({ ...new profiles.ProfileMeta(), id, current: { rev: 1 } }));
-    const store = {
-      manager: {
-        select: async id => { selected = id; return list.find(m => m.id === id); },
-        selectedId: async () => selected, list: async () => list
-      },
-      async readBody() { return '{"outbounds":[{"type":"direct","tag":"direct"}]}'; },
-      async sweep() {}
-    };
-    let binding;
-    const h = setupHarness({
-      authoritativeStart: true, delay: async () => {},
-      onStateChange: state => binding?.onSessionChange(state)
-    });
-    binding = new ProfileBinding({
-      context: { store }, disposed: () => false, onShow() {}, onProfile() {}, session: h.session,
-      nodes: { clearOfflineGroups() {}, projectOfflineGroups() {} },
-      preferences: { nodeSelectionsFor: () => [] }, onOfflineRevision: h.setSelectedRef
-    });
+    const { h, binding, selected } = selectionHarness();
     try {
       await binding.controller.refresh();
       assert.equal(await h.session.connectVpn(), true);
@@ -147,10 +153,10 @@ for (const path of ['reload', 'starting', 'failed', 'cancel']) {
       binding.controller.runSelect('prof-b');
       await drain();
       assert.equal(h.session.snapshot().profileSwitch?.phase, path === 'reload' ? 'switching' : 'reconnecting');
-      assert.equal(binding.controller.snapshot().selectionBusy, true);
+      assert.equal(binding.controller.snapshot().writeBlocked, true);
       binding.controller.runSelect('prof-a');
       await drain();
-      assert.equal(selected, 'prof-b');
+      assert.equal(selected(), 'prof-b');
       gate.resolve();
       if (path === 'cancel') {
         h.session.runDisconnect();
@@ -160,19 +166,19 @@ for (const path of ['reload', 'starting', 'failed', 'cancel']) {
         h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', operation), profileRef: 'prof-b:r1' });
       }
       await drain();
-      assert.equal(binding.controller.snapshot().selectionBusy, false);
+      assert.equal(binding.controller.snapshot().writeBlocked, false);
       if (path === 'cancel' || path === 'failed') {
         assert.equal(h.session.snapshot().profileSwitch?.phase, path === 'failed' ? 'failed' : undefined);
         binding.controller.runSelect('prof-a');
         await drain();
-        assert.equal(selected, 'prof-a');
+        assert.equal(selected(), 'prof-a');
         assert.equal(h.session.isSessionConnected(), false);
         return;
       }
-      assert.equal(h.session.getRunningProfileId(), selected);
+      assert.equal(h.session.getRunningProfileId(), selected());
       binding.controller.runSelect('prof-a');
       await drain();
-      assert.equal(selected, 'prof-a');
+      assert.equal(selected(), 'prof-a');
       assert.equal(h.session.getRunningProfileId(), 'prof-a');
       assert.equal(h.session.snapshot().profileSwitch, undefined);
     } finally {
@@ -181,3 +187,94 @@ for (const path of ['reload', 'starting', 'failed', 'cancel']) {
     }
   });
 }
+
+test('refresh of A cannot interrupt the stop and settle steps of a switch to B', async () => {
+  const stop = Promise.withResolvers();
+  const settle = Promise.withResolvers();
+  const download = Promise.withResolvers();
+  let settling = false;
+  const { h, binding, store } = selectionHarness(async () => {
+    settling = true;
+    await settle.promise;
+  });
+  const ctrl = binding.controller;
+  const downloads = [];
+  store.manager.refreshSubscription = async (id, meta) => {
+    downloads.push(id);
+    await download.promise;
+    return { meta, changed: false };
+  };
+  try {
+    await ctrl.refresh();
+    assert.equal(await h.session.connectVpn(), true);
+    h.client.reloadError = new Error('tunnel_plan_changed');
+    const completeStop = h.client.stop;
+    h.client.stop = async (...args) => {
+      await stop.promise;
+      return completeStop(...args);
+    };
+    ctrl.runSelect('prof-b');
+    await drain();
+    assert.equal(h.session.snapshot().profileSwitch?.phase, 'reconnecting');
+    assert.equal(settling, false);
+    ctrl.refreshAll();
+    stop.resolve();
+    await drain();
+    assert.equal(settling, true);
+    ctrl.refreshSingle('prof-a');
+    settle.resolve();
+    await drain();
+    assert.equal(h.session.isSessionConnected(), true);
+    assert.equal(h.session.getRunningProfileId(), 'prof-b');
+    assert.deepEqual(downloads, []);
+    ctrl.refreshSingle('prof-a');
+    assert.deepEqual(downloads, ['prof-a']);
+    download.resolve();
+    await drain();
+    assert.equal(ctrl.snapshot().profileBusy, false);
+  } finally {
+    stop.resolve();
+    settle.resolve();
+    download.resolve();
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+});
+
+test('a delayed delete confirmation and a form submission cannot start writes during reload', async () => {
+  const confirmations = [];
+  const { h, binding, store } = selectionHarness(undefined, (_, __, confirm) => confirmations.push(confirm));
+  const ctrl = binding.controller;
+  const reload = Promise.withResolvers();
+  const writes = [];
+  store.manager.deleteProfile = async id => writes.push(id);
+  const accepted = () => writes.push('accepted');
+  try {
+    await ctrl.refresh();
+    assert.equal(await h.session.connectVpn(), true);
+    ctrl.askDelete('prof-b');
+    assert.equal(confirmations.length, 1);
+    h.client.reload = async () => reload.promise;
+    ctrl.runSelect('prof-b');
+    await drain();
+    assert.equal(h.session.snapshot().profileSwitch?.phase, 'switching');
+    ctrl.askDelete('prof-a');
+    assert.equal(confirmations.length, 1);
+    confirmations[0]();
+    ctrl.submitAddSubscription('New', 'https://profile.invalid/new', () => {}, accepted);
+    ctrl.runSaveEdit('prof-a', 'Changed', '', () => {}, accepted);
+    ctrl.runImportLocal();
+    ctrl.replaceLocal('prof-a');
+    assert.equal(ctrl.snapshot().profileBusy, false);
+    assert.deepEqual(writes, []);
+    reload.reject(new Error('core_error'));
+    await drain();
+    assert.equal(h.session.snapshot().profileSwitch?.phase, 'failed');
+    ctrl.askDelete('prof-b');
+    assert.equal(confirmations.length, 2);
+  } finally {
+    reload.resolve();
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+});

@@ -12,6 +12,7 @@ export class UiSignals {
   width: string = '';
   filtered: boolean = false;
   language: LanguagePreference = 'system';
+  profileLanguage: LanguagePreference | undefined = undefined;
   filter: ConnectionStateFilter = 'active';
   private policy: Barrier = new Barrier();
   private node: Barrier = new Barrier();
