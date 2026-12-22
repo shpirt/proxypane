@@ -16,7 +16,7 @@
 
 | 任务 | 下一项有价值的检查 |
 | --- | --- |
-| [M3-016 日志与诊断](tasks/M3-016-log-diagnostics.md) | [平板真实会话与导出](evidence/2026-12-23-log-export.md)及[沙箱调试探针](evidence/2026-12-23-hilog-sandbox.md)已验。需独立复核，商用验证等待可安装的 Release 探针。 |
+| [M3-016 日志与诊断](tasks/M3-016-log-diagnostics.md) | [平板真实会话与导出](evidence/2026-12-23-log-export.md)、[原版 Release 对照与调试沙箱](evidence/2026-12-23-hilog-sandbox.md)已验。需独立复核，新探针的商用验证等待可安装的 Release 包。 |
 | [M2-002 会话](tasks/M2-002-session-coordinator.md#限制与下一步) | 准备定向故障构建，验证保护调用阻塞时断开连接。 |
 
 ### 等待条件
