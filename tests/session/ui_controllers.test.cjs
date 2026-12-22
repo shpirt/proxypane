@@ -407,7 +407,7 @@ async function main() {
   }
 
   // Start admission alone cannot dismiss the reconnect cue. Only the matching operation can finish it.
-  for (const finalState of ['Connected', 'Failed']) {
+  for (const finalState of ['Revised', 'Connected', 'Failed']) {
     const h = setupHarness();
     h.session.setSelectedProfile('prof-a', makeRouting());
     await h.session.connectVpn();
@@ -415,11 +415,28 @@ async function main() {
     h.session.setSelectedProfile('prof-b', makeRouting());
     h.client.reloadError = new Error('reload_unsupported');
     let operation;
-    h.client.start = async op => {
+    h.client.start = async (op, ref) => {
       operation = op;
-      return makeSnapshot('session', 'Starting', op);
+      const starting = { ...makeSnapshot('session', 'Starting', op), profileRef: ref };
+      h.session.observeStatus('connected');
+      h.session.observeSnapshot(starting);
+      return starting;
     };
     assert.equal(await h.session.reloadSelectedProfile(), true);
+    assert.equal(h.session.isSessionConnected(), false);
+    if (finalState === 'Revised') {
+      // A subscription can advance while the old revision is still starting.
+      h.setSelectedRef('prof-b:r3');
+      h.session.setSelectedProfile('prof-b', makeRouting());
+      assert.equal(h.session.snapshot().profileSwitch, undefined);
+      h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', operation), profileRef: 'prof-b:r2' });
+      assert.equal(h.session.snapshot().profileSwitch, undefined);
+      assert.equal(h.session.getRunningProfileRef(), 'prof-b:r2');
+      h.session.dispose();
+      continue;
+    }
+    h.session.setSelectedProfile('prof-b', makeRouting());
+    h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'stale'), profileRef: 'prof-b:r2' });
     h.session.observeSnapshot(makeSnapshot('session', 'Failed', 'stale', 'core_error'));
     assert.equal(h.session.snapshot().profileSwitch.phase, 'reconnecting');
     h.session.observeSnapshot(makeSnapshot('session', finalState, operation,

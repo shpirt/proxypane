@@ -106,6 +106,7 @@ export class UiSessionCoordinator {
   private reservedSelector: string = '';
   private policyOpInFlight: boolean = false;
   private profileSwitch?: ProfileSwitchState;
+  private profileSwitchRef: string = '';
   private profileReloadInFlight: boolean = false;
   private runningProfileId: string = '';
   private runningProfileRef: string = '';
@@ -341,7 +342,11 @@ export class UiSessionCoordinator {
   setSelectedProfile(profileId: string, routing: ProfileRoutingCapabilities | undefined, savedMember: string = ''): void {
     const changedProfile = this.selectedProfileId.length > 0 && this.selectedProfileId !== profileId;
     this.selectedSavedMember = savedOutbound(routing, savedMember);
-    if (profileId !== this.selectedProfileId) this.profileSwitch = undefined;
+    // Refreshing a subscription may replace the selected revision during Starting.
+    if (this.profileSwitch && (profileId !== this.profileSwitch.id ||
+      this.ports.getSelectedProfileRef() !== this.profileSwitchRef)) {
+      this.profileSwitch = undefined;
+    }
     this.selectedProfileId = profileId;
     this.selectedProfileRouting = routing;
     if (!this.isVpnSessionActive()) {
@@ -391,7 +396,7 @@ export class UiSessionCoordinator {
       if (snapshot.session.state === 'Failed' || snapshot.session.error !== 'none') {
         this.profileSwitch = { id: this.profileSwitch.id, phase: 'failed' };
       } else if (snapshot.phase === 'session' && snapshot.session.state === 'Connected' &&
-        (!snapshot.profileRef || snapshot.profileRef === this.ports.getSelectedProfileRef())) {
+        (!snapshot.profileRef || snapshot.profileRef === this.profileSwitchRef)) {
         this.profileSwitch = undefined;
       }
     }
@@ -485,7 +490,8 @@ export class UiSessionCoordinator {
         const profileChanged = nextProfileId !== this.runningProfileId || nextRef !== this.runningProfileRef;
         this.runningProfileRef = nextRef;
         this.runningProfileId = nextProfileId;
-        if (this.profileSwitch?.id === nextProfileId && nextRef === this.ports.getSelectedProfileRef()) {
+        // In-flight reconnects finish in trackSnapshot, which also checks the operation ID.
+        if (this.profileSwitch?.phase === 'failed' && nextRef === this.profileSwitchRef) {
           this.profileSwitch = undefined;
         }
         if (nextProfileId === this.selectedProfileId && nextRef === this.ports.getSelectedProfileRef() &&
@@ -901,6 +907,7 @@ export class UiSessionCoordinator {
     }
     // A refresh of the running subscription is not a switch between cards.
     const id = this.selectedProfileId;
+    this.profileSwitchRef = profileRef;
     this.profileSwitch = id.length > 0 && id !== this.runningProfileId ? { id, phase: 'switching' } : undefined;
     let applied = false;
     this.profileReloadInFlight = true;
