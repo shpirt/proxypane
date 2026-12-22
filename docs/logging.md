@@ -1,0 +1,27 @@
+# ProxyPane 日志开发指南
+
+## 先选记录位置
+
+| 需要回答的问题 | 写入位置 | 边界 |
+| --- | --- | --- |
+| 应用运行到了哪一步，哪个操作失败 | HiLog | 固定事件、枚举状态、数值错误码和聚合计数 |
+| 上次会话怎样开始和结束 | [进程历史](architecture.md#进程日志) | 现有分组、轮转和清理规则，独立于系统日志开关 |
+| 内核对某个请求做了什么 | [运行日志](architecture.md#诊断包) | 有界内存，原文敏感，复制或导出须经用户确认 |
+
+所有构建均禁止向 HiLog、控制台及进程历史转发内核原文。不要依赖 private 标记消除泄露风险。应用不得记录配置、访问地址、节点、凭据、设备标识、用户输入、完整异常对象或任意外部错误字符串。网络和配置错误在入口转成已知错误码。内核输出路径由应用控制，保持忽略配置中的 log.output。参见 [ADR 0012](decisions/0012-kernel-logs.md)。
+
+## 系统日志
+
+| Domain | Tag | 范围 |
+| --- | --- | --- |
+| 0xD401 | PPApp | 应用、偏好与导出 |
+| 0xD402 | PPControl | 控制通道、会话同步 |
+| 0xD403 | PPProfile | 配置与节点 |
+| 0xD404 | PPVpn | 扩展、隧道与网络变化 |
+| 0xD405 | PPNative | Native 进程与资源异常 |
+
+INFO 用于关键状态变化，WARN 用于可恢复的异常，ERROR 用于操作失败，DEBUG 仅用于必要的开发细节。不要逐包、逐连接或逐轮采样输出。相同异常短时间重复时按固定事件限频，不以错误文本作为键。级别检查仅控制 HiLog 分支。写日志失败不能改变业务返回值、延误停止或触发递归日志。
+
+新增调用时核对消息来源和频率。用合成敏感标记验证原文仅存在于授权路径。不要用缺少 ERROR 推断网络正常，也不要从进程回调单独推断崩溃原因。
+
+2026-12-23 按 HarmonyOS 7.0 / API 26 核对华为[日志打印规范](https://developer.huawei.com/consumer/cn/doc/best-practices/bpta-stability-log-standard-hilog)、[HiLog 级别与沙箱](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-references/js-apis-hilog/)和 [Native 日志接口](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/hilog-guidelines-ndk/)。具体留存能力见[验证计划](tasks/M3-016-log-diagnostics.md)。

@@ -1,13 +1,11 @@
 # 项目状态
 
-更新于 2026-12-22，代码基线为 `main` 的 [PR #130](https://github.com/shpirt/proxypane/pull/130) 合并提交 `a84f98d`。任务依赖见[路线图](roadmap.md)，版本与安装渠道见[README](../README.md)。
+更新于 2026-12-23，本轮工作从 `main` 的 [PR #145](https://github.com/shpirt/proxypane/pull/145) 合并提交 `5ff0933` 开始。任务依赖见[路线图](roadmap.md)，版本与安装渠道见[README](../README.md)。
 
 ## 当前任务
 
-**观察单核版本的日常稳定性，暂缓接入第二内核。** 当前应用只打包 sing-box。手机和平板均已覆盖安装上述基线的普通调试包，保留原应用数据。此前在 `160d257` 完成[双端在线交互复测](evidence/2026-12-20-q1-device.md)。
+**维护 sing-box 单核版本，推进[日志与本地诊断](tasks/M3-016-log-diagnostics.md)。** 首批隔离内核原文与系统日志，记录边界见[日志开发指南](logging.md)。设备验收范围按各项证据中的构建和场景判断。
 
-- [M3-014 状态管理 V2](tasks/M3-014-state-audit.md) 已完成。[偏好升级与回归](evidence/2026-12-22-v2-storage.md)覆盖双端模拟器和普通调试包平板真机，已恢复原偏好和 VPN。
-- [M3-013 连接快照刷新](tasks/M3-013-connection-refresh.md) 已完成，平板已覆盖安装修复调试包，手机真机仍保留原版。
 - 遇到异常时，先记录触发动作、网络环境、系统 VPN 指示与首页状态，再结合进程日志核对。参照[手机隧道异常对照](evidence/2026-12-19-vpn-tunnel-liveness.md)，区分通道失联、隧道失效和进程退出。
 - [M4-007](tasks/M4-007-core-runtime.md) 完成单核范围的验收与独立复核。[L4](evidence/2026-12-20-core-runtime.md) 的真实请求、重启和手动重连只在平板验证。手机同项验收及长期稳定性 NOT RUN。
 - [首次授权建连修正](evidence/2026-12-20-vpn-authorization.md)已在平板隔离包验证。第二实现按[交付顺序](roadmap.md#双内核交付顺序)另行评审。
@@ -18,6 +16,7 @@
 
 | 任务 | 下一项有价值的检查 |
 | --- | --- |
+| [M3-016 日志与诊断](tasks/M3-016-log-diagnostics.md) | 验证内核过滤、留存预算和连接跟踪。 |
 | [M2-002 会话](tasks/M2-002-session-coordinator.md#限制与下一步) | 准备定向故障构建，验证保护调用阻塞时断开连接。 |
 
 ### 等待条件
@@ -33,6 +32,8 @@
 
 ## 已完成的工作包
 
+- [M3-014 状态管理 V2](tasks/M3-014-state-audit.md) 已合入主线。[偏好升级与回归](evidence/2026-12-22-v2-storage.md)覆盖双端模拟器和平板普通调试包。
+- [M3-013 连接快照刷新](tasks/M3-013-connection-refresh.md) 已完成，见[同 ID 更新和滑动复验](evidence/2026-12-21-connection-refresh.md)。
 - [M3-012 静态检查](tasks/M3-012-static-checks.md)已接入主机 CI 和本地 DevEco 检查，见[验收与复审](evidence/2026-12-21-static-checks.md)。
 
 - [M4-010 会话有界探索](tasks/M4-010-session-exploration.md)已完成[两轮连接、取消与补清理验证](evidence/2026-12-21-session-exploration.md)。

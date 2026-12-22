@@ -63,7 +63,7 @@ export interface UiNodesPorts {
   onGlobalOutboundSelected: (nodeId: string, online: boolean) => void;
   onStateChange: (state: UiNodesState) => void;
   onToast: (message: string) => void;
-  onLog: (message: string) => void;
+  onLog: (event: 'groups_loaded' | 'replay_failed' | 'probe_complete', count?: number) => void;
 }
 
 function outboundTypes(groups: NodeGroup[]): Record<string, string> {
@@ -397,7 +397,7 @@ export class UiNodesController {
       }
     }
     this.emit();
-    this.ports.onLog(`nodes: loaded ${collected.length} group(s)`);
+    this.ports.onLog('groups_loaded', collected.length);
   }
 
   private matchesSessionIdentity(opId: string, profileRef: string, epoch: string): boolean {
@@ -462,7 +462,7 @@ export class UiNodesController {
     try {
       await this.ports.client.selectNode(groupId, member);
     } catch (_error) {
-      if (replay.current()) this.ports.onLog('nodes: saved selection replay failed');
+      if (replay.current()) this.ports.onLog('replay_failed');
       return false;
     }
     if (!replay.current()) return false;
@@ -646,7 +646,7 @@ export class UiNodesController {
       await this.loadGroups();
       if (!sameSession()) return;
       this.ports.onToast(tr('probe_result', [String(okCount), String(summary.results.length)]));
-      this.ports.onLog(`nodes: probe ${okCount}/${summary.results.length} ok`);
+      this.ports.onLog('probe_complete', okCount);
     } finally {
       if (this.probingGroupId === group.id) {
         this.probingGroupId = '';

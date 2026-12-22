@@ -1,5 +1,5 @@
 import { socket } from '@kit.NetworkKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { controlLog } from '@proxypane/vpn/HarmonyLog';
 import { ControlTransport } from '@proxypane/contract';
 
 // A failing listener removal must never prevent the remaining removals or native close.
@@ -7,7 +7,7 @@ function detach(remove: () => void): void {
   try {
     remove();
   } catch (_error) {
-    hilog.warn(0x0000, 'ProxyPaneUI', 'LocalSocket listener removal failed');
+    controlLog.warn('LocalSocket listener removal failed');
   }
 }
 
@@ -39,11 +39,10 @@ export class LocalSocketTransport implements ControlTransport {
       if (this.closed) throw new Error('socket closed during connect');
     } catch (error) {
       const code = (error as Record<string, Object>)?.['code'];
-      hilog.warn(0x0000, 'ProxyPaneUI', 'LocalSocket connect failed code=%{public}s',
-        typeof code === 'number' ? String(code) : 'unknown');
+      controlLog.warn('LocalSocket connect failed', typeof code === 'number' ? code : undefined);
       // Keep the connection error for the client's endpoint and retry checks.
       await this.close().catch((): void => {
-        hilog.warn(0x0000, 'ProxyPaneUI', 'LocalSocket cleanup after failed connect was incomplete');
+        controlLog.warn('LocalSocket cleanup after failed connect was incomplete');
       });
       throw error as Error;
     }
@@ -57,7 +56,7 @@ export class LocalSocketTransport implements ControlTransport {
     });
     instance.on('close', () => {
       if (!this.closed) {
-        hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', 'LocalSocket closed by peer');
+        controlLog.info('LocalSocket closed by peer');
         this.closed = true;
         if (this.closeHandler !== undefined) {
           this.closeHandler('server closed');
@@ -66,8 +65,7 @@ export class LocalSocketTransport implements ControlTransport {
     });
     instance.on('error', (err) => {
       if (!this.closed) {
-        const code = String(err?.code ?? 'unknown');
-        hilog.warn(0x0000, 'ProxyPaneUI', 'LocalSocket error code=%{public}s', code);
+        controlLog.warn('LocalSocket error', err?.code);
         this.closed = true;
         if (this.closeHandler !== undefined) {
           this.closeHandler('socket error');
@@ -103,7 +101,7 @@ export class LocalSocketTransport implements ControlTransport {
     try {
       await instance.close();
     } catch (error) {
-      hilog.warn(0x0000, 'ProxyPaneUI', 'LocalSocket close failed');
+      controlLog.warn('LocalSocket close failed');
       throw error as Error;
     }
   }

@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { appLog } from '@proxypane/vpn/HarmonyLog';
 import { tr, buildDiagnosticFiles, DiagnosticContext, DiagnosticFiles, UiLogState, utf8Length } from '@proxypane/contract';
 import { readLifecycleLog } from './LifecycleLog';
 
@@ -90,7 +90,7 @@ export async function saveDiagnosticArchive(context: common.UIAbilityContext, fi
     try {
       await fileIo.rmdir(dir);
     } catch (_error) {
-      hilog.warn(0x0000, 'ProxyPane', 'Unable to remove temporary diagnostic files');
+      appLog.warn('Unable to remove temporary diagnostic files');
     }
   }
 }
