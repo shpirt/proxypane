@@ -353,6 +353,65 @@ async function testNavigation() {
   reopen();
 }
 
+async function testClearedGaps() {
+  let visible, fault = '';
+  const reader = new UiLogReader({
+    activeEpoch: () => 'active',
+    publish: value => { visible = value; },
+    pull: async (after, limit) => {
+      if (fault === 'unavailable') throw new Error('unavailable');
+      if (fault === 'cleared' && after === 882) {
+        return { ...page(1074, 0), latestSeq: 1074, clearedThrough: 1074 };
+      }
+      return { ...page(after, limit, after === 0 ? 50 : 0), latestSeq: 1074 };
+    }
+  });
+  reader.refresh();
+  await tick();
+  assert.equal(visible.missed, 50);
+  fault = 'unavailable';
+  const cached = await reader.exportSnapshot();
+  assert.equal(cached.failed, true);
+  assert.equal(cached.missed, 50);
+  reader.reset();
+  fault = 'cleared';
+  reader.refresh();
+  await tick();
+  assert.deepEqual(visible, { entries: [], cleared: true, failed: false, missed: 0 });
+}
+
+async function testSharedClear() {
+  let visible, floor = 0, epoch = 'live', failure = false;
+  const reader = new UiLogReader({
+    activeEpoch: () => epoch,
+    publish: state => { visible = state; },
+    pull: async (after, limit) => {
+      if (failure && after >= floor + limit) throw new Error('no more pages');
+      const first = Math.max(after, floor);
+      return { ...page(first, Math.min(limit, 199 - first)), latestSeq: 199, clearedThrough: floor || undefined };
+    }
+  });
+  reader.refresh();
+  await tick();
+  assert.equal(visible.entries.length, 199);
+  // Another client clears a prefix. Even a partial export must prune that prefix
+  // from both its confirmation cache and the surviving offline display.
+  floor = 49;
+  failure = true;
+  const snapshot = await reader.exportSnapshot();
+  assert.equal(snapshot.source, 'mixed');
+  assert.equal(snapshot.failed, true);
+  assert.deepEqual(snapshot.entries.map(e => e.seq), Array.from({ length: 150 }, (_, i) => 50 + i));
+  assert.deepEqual(visible.entries, snapshot.entries);
+  // A clear can be the entire response, with no newer entry to trigger publication.
+  floor = 199;
+  reader.refresh();
+  await tick();
+  assert.equal(visible.cleared, true);
+  epoch = '';
+  assert.deepEqual((await reader.exportSnapshot()).entries, []);
+}
+
 async function testExport() {
   let epoch = 'vpn';
   let latest;
@@ -458,7 +517,8 @@ async function testExport() {
   await assert.rejects(reader.exportSnapshot(), /log_session_changed/);
 }
 
-testRefresh().then(testNavigation).then(testExport).then(() => console.log('PASS: bounded log refresh, filtering and lazy rows')).catch(error => {
+testRefresh().then(testNavigation).then(testExport).then(testSharedClear).then(testClearedGaps)
+  .then(() => console.log('PASS: bounded log refresh, filtering and lazy rows')).catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

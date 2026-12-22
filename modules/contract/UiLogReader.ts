@@ -140,7 +140,7 @@ export class UiLogReader {
     }
     this.observeEpoch(epoch);
     const generation = this.exportGeneration;
-    const cache = this.state.entries;
+    const cache = this.state;
     let floor = this.floor;
     let mode: LogMode | undefined = undefined;
     const entries: LogEntry[] = [];
@@ -192,8 +192,9 @@ export class UiLogReader {
     }
     // Successful pages already cover every sequence through cursor (including known
     // overwrites). Append only the disjoint, bounded tail visible at confirmation.
-    const tail = cache.filter((row: LogEntry): boolean =>
+    const tail = cache.entries.filter((row: LogEntry): boolean =>
       row.seq > cursor && (end === undefined || row.seq <= end));
+    if (end === undefined) missed = cache.missed;
     return { entries: entries.concat(tail).slice(-EXPORT_PAGES * MAX_LOG_LIMIT), missed, failed: true, cleared: false, mode,
       source: tail.length === 0 ? 'service' : entries.length > 0 ? 'mixed' : 'cache' };
   }
@@ -240,6 +241,7 @@ export class UiLogReader {
   private async read(epoch: string, generation: number): Promise<void> {
     const batch: LogEntry[] = [];
     let cursor = this.cursor;
+    let batchFloor = this.floor;
     let missed = 0;
     let failed = false;
     try {
@@ -248,6 +250,11 @@ export class UiLogReader {
         if (generation !== this.generation || epoch !== this.ports.activeEpoch()) break;
         checkPage(page, cursor);
         this.acceptFloor(page);
+        // A newer clear also invalidates gap counts from earlier pages in this batch.
+        if (batchFloor !== this.floor) {
+          batchFloor = this.floor;
+          missed = 0;
+        }
         // A cold page or a long pause must not strand manual refresh at the oldest entries.
         // Seek once per round. Later appends cannot keep this loop chasing a moving end.
         if (i === 0 && page.latestSeq !== undefined &&
@@ -257,7 +264,8 @@ export class UiLogReader {
           if (generation !== this.generation || epoch !== this.ports.activeEpoch()) break;
           checkPage(tail, seek);
           this.acceptFloor(tail);
-          missed += page.dropped;
+          if (batchFloor === this.floor) missed += page.dropped;
+          batchFloor = this.floor;
           page = tail;
         }
         cursor = page.nextSeq;
@@ -272,13 +280,14 @@ export class UiLogReader {
     if (generation === this.generation && epoch === this.ports.activeEpoch()) {
       this.loaded = true;
       // Commit successful pages even if the next failed. Never advance past an unpublished batch.
-      if (batch.length > 0 || failed !== this.state.failed) {
+      const fresh = batch.filter((row: LogEntry): boolean => row.seq > this.floor);
+      if (fresh.length > 0 || failed !== this.state.failed) {
         this.cursor = Math.max(this.floor, cursor);
         this.state = {
-          entries: this.state.entries.concat(batch.filter((row: LogEntry): boolean => row.seq > this.floor)).slice(-HISTORY_LIMIT),
-          missed: this.state.missed + missed,
+          entries: this.state.entries.concat(fresh).slice(-HISTORY_LIMIT),
+          missed: this.state.missed + (batchFloor === this.floor ? missed : 0),
           failed,
-          cleared: this.state.cleared && batch.length === 0
+          cleared: this.state.cleared && fresh.length === 0
         };
         this.ports.publish(this.state);
       }
