@@ -75,7 +75,11 @@ async function chooseB(driver: Driver): Promise<void> {
 }
 
 async function editName(driver: Driver, index: number, original: string, replacement: string): Promise<void> {
-  await tap(driver, 'profile-more-' + index);
+  // Metadata can arrive before refresh unlocks actions. A dismissed sheet can still intercept touches.
+  const more = 'profile-more-' + index;
+  if (!await driver.waitForComponent(ON.id(more).enabled(true), 5000)) throw new Error('Disabled ' + more);
+  if (!await driver.waitForIdle(500, 3500)) throw new Error('Unstable before ' + more);
+  await tap(driver, more);
   await tap(driver, 'more-edit-profile-btn');
   const field = await required(driver, 'edit-prof-name-input');
   if (await field.getText() !== original) throw new Error('Wrong edit target or leaked draft');
