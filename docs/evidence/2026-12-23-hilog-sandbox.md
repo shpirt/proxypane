@@ -22,6 +22,37 @@ PASS。开发者模式平板，API 26，调试签名 HAP SHA-256 `fe763b754f0e8a
 - 早期合成试验写完立即 flush，1.6 秒后当前文件仍为 0 字节，进程退出后可读。最终探针写完等 1.2 秒再 flush，1.6 秒后读取。两轮分别可见 1 个文件共 751 字节、2 个文件共 1502 字节。时序为本次观测，无法保证立即可读或崩溃不丢失。
 - FAIL。另用 0.1.5 发布源码在本地制备 Release 自检和回装包。SDK 验签通过，应用签名证书与已装版本一致。手机拒绝本地安装，错误 9568322，安装来源不受信任。保留已装 Release，未关闭开发者模式，未发布。
 
+## Release 编译与调试签名组合
+
+PASS。以 `7568dc3` 加同批脚本改动，复现命令追加 `--release-mode`。先用 prepare 验证固定内核，在隔离副本执行 Release 构建，校验包内库、应用标记和签名前后的代码。独立应用显示为 PP Log Probe。两端安装同一份 HAP，SHA-256 `fd6d6331316078044d4d1281f6746aac9346ab54acc736ef414ccc4c20f5a9a0`。系统均报告 `debug=false`、`appProvisionType=debug`、`appDistributionType=none`。前者描述构建，后两者描述签名和分发。
+
+两端的 ArkTS 与 Native 打印许可均与文件实读一致，白名单外 WARN 文件命中均为 0。下表各格为 ArkTS 三位结果及 Native INFO。
+
+| 设备与开发者模式 | 初始 | CLOSE | OPEN |
+| --- | --- | --- | --- |
+| 平板，开启 | 001 / 0 | 001 / 0 | 011 / 1 |
+| 手机，开启 | 011 / 1 | 011 / 1 | 011 / 1 |
+
+同一平板再装默认构建（SHA-256 `4beadf0b9f07cd985b40a7591240e2d9f8939af681a485795b8040b7630e08d6`），系统报告 `debug=true` 和调试签名，实读回到初始 111、CLOSE 011、OPEN 111，三组 Native INFO 均命中。
+
+Release 编译的平板初始未读到 INFO，OPEN 下两种语言的 INFO 都能读到。手机初始即能读到 INFO。不同设备的初始级别可能不同，不能用跨设备差异推断开发者模式开关的影响。关闭模式时先退出探针再冷启动，等待约 4 秒读取本轮标记。关闭后不能依赖 hdc，应记录屏幕结果或启动错误。
+
+## 关闭开发者模式的边界
+
+手机手动关闭开发者模式后，测试者反馈同一隔离应用无法打开。启动 FAIL，日志许可、沙箱实读均为 NOT RUN。无法由该现象推断日志等级，更不能把未启动计为写入 0 条。没有启动错误码，尚未确定商业系统拒绝的具体环节。
+
+## SDK 与开源实现对照
+
+核对本地 API 26 的 `@ohos.hilog.d.ts` 和 `hilog/log.h`。SDK 提供接口声明与注释，以下实现来自固定版本的 OpenHarmony，不能代替商业固件的实现和默认参数。
+
+- [应用管理](https://github.com/openharmony/ability_ability_runtime/blob/a0047a48162ef9b18dd403c14925058d506c3d0f/services/appmgr/include/utils/appspawn_util.h#L65-L103)分别传递可调试和调试签名标记。常规应用的可调试标记同时检查构建的 debug 属性和调试 Profile。[进程创建](https://github.com/openharmony/startup_appspawn/blob/751538e417925348ef212077030f464355da71a4/modules/common/appspawn_common.c#L538-L549)还检查开发者模式，[HiLog](https://github.com/openharmony/hiviewdfx_hilog/blob/393d7e9a690edb76ed27e710b472623daf650dc8/frameworks/libhilog/param/properties.cpp#L334-L353)读取 `HAP_DEBUGGABLE`。这可以解释混合构建为何表现不同，不能由此断定所有调试签名应用都会被拒绝启动。
+- [日志门槛](https://github.com/openharmony/hiviewdfx_hilog/blob/393d7e9a690edb76ed27e710b472623daf650dc8/frameworks/libhilog/hilog_printf.cpp#L531-L547)在应用域内对达到 OPEN 阈值的日志直接放行，低于阈值仍检查系统级别。CLOSE 先拒绝低于设定等级的日志，再检查系统级别。SDK 声明调试应用不受 setLogLevel 影响，本次调试包的 CLOSE 实读和该说明存在差异。不能依赖 OPEN 排除 DEBUG。ArkTS [设置入口](https://github.com/openharmony/hiviewdfx_hilog/blob/393d7e9a690edb76ed27e710b472623daf650dc8/interfaces/js/kits/napi/src/hilog/src/hilog_napi_base.cpp#L166-L185)和 [NDK 查询入口](https://github.com/openharmony/hiviewdfx_hilog/blob/393d7e9a690edb76ed27e710b472623daf650dc8/frameworks/hilog_ndk/hilog_ndk.c#L60-L73)使用同一进程内的 HiLog 实现。
+- [写入顺序](https://github.com/openharmony/hiviewdfx_hilog/blob/393d7e9a690edb76ed27e710b472623daf650dc8/frameworks/libhilog/hilog_printf.cpp#L392-L455)先过级别检查，再进入沙箱。仅沙箱输出的应用日志提前返回，后面的回调不能作为补录通道。此版本[域判断](https://github.com/openharmony/hiviewdfx_hilog/blob/393d7e9a690edb76ed27e710b472623daf650dc8/frameworks/libhilog/hilog_printf.cpp#L336-L388)只在默认模式条件下调用域匹配，无法解释本机仅沙箱模式下白名单外标记未写入的现象。不得把域过滤作为隐私保证。
+- [沙箱写入](https://github.com/openharmony/hiviewdfx_hilog/blob/393d7e9a690edb76ed27e710b472623daf650dc8/frameworks/sandbox_log/appbox_logger.cpp#L75-L181)先排队，后台线程写入映射缓冲区。flush 直接调用[文件层刷新](https://github.com/openharmony/hiviewdfx_hilog/blob/393d7e9a690edb76ed27e710b472623daf650dc8/frameworks/sandbox_log/app_file_manager.cpp#L194-L201)，未等待整个队列排空。不能把 flush 返回当成最后一条记录已经可读。
+- [沙箱参数](https://github.com/openharmony/hiviewdfx_hilog/blob/393d7e9a690edb76ed27e710b472623daf650dc8/frameworks/sandbox_log/appbox_logger.cpp#L31-L40)包含每文件 2 MiB、50 个文件的轮转参数、16 KiB 映射缓冲区和每条 1024 字节。文件[按 PID 命名](https://github.com/openharmony/hiviewdfx_hilog/blob/393d7e9a690edb76ed27e710b472623daf650dc8/frameworks/sandbox_log/app_file_manager.cpp#L88-L115)，[淘汰和清理](https://github.com/openharmony/hiviewdfx_hilog/blob/393d7e9a690edb76ed27e710b472623daf650dc8/frameworks/sandbox_log/app_file_manager.cpp#L355-L430)扫描同目录匹配文件并跳过已检测到写锁的文件。不能保证只清理调用进程，也不能据此承诺商用设备的硬上限。系统 HiLog 归档另有独立策略。
+
+PASS。临时 C++17 主机测试直接取上述版本 `hilog_printf.cpp` 的 `HiLogSetAppLogLevel`、`IsAppDomain`、`HiLogIsLoggable` 和 `HiLogPrintVerify`。将系统最终级别替换为 3 至 8，将沙箱输出替换为计数器。在应用域、仅沙箱模式下，对初始、CLOSE INFO、OPEN INFO 各跑五种消息级别，90 个组合的调用次数均符合预期。8 仅模拟高于所有消息的阈值，没有模拟系统停用开关、启动策略、写盘和商用进程。
+
 ## 已安装商店版本对照
 
 PASS。手机上原有的 0.1.5，应用信息为 `app_gallery`、`release`、`debug=false`。开发者模式开启。核对前台与 VPN 两个进程，按应用包名、进程、Domain 和 Tag 确认来源。同名标签可能来自其他应用，不能只按标签归因。
@@ -41,4 +72,4 @@ PASS。手机上原有的 0.1.5，应用信息为 `app_gallery`、`release`、`d
 
 ## 限制与决策
 
-新探针的商用 Release 运行、关闭开发者模式、双进程同时写入、轮转上限、跨进程清理和长期留存均为 NOT RUN。下一步需通过设备认可的渠道取得可测试的 Release 探针。不得为了此项验证降低系统安装安全要求。继续使用现有进程历史，暂不引入新的常驻文件、全进程回调或把系统沙箱文件并入诊断包。
+新探针的商用 Release 运行、关闭开发者模式后的日志实读、双进程同时写入、轮转上限、跨进程清理和长期留存均为 NOT RUN。下一步需通过设备认可的渠道取得可测试的 Release 探针。不得为了此项验证降低系统安装安全要求。继续使用现有进程历史，暂不引入新的常驻文件、全进程回调或把系统沙箱文件并入诊断包。

@@ -28,6 +28,10 @@ def inject(root):
     app = root / 'apps/harmony'
     main = app / 'entry/src/main'
     replace(app / 'AppScope/app.json5', '"com.shpirt.proxypane"', f'"{BUNDLE}"')
+    # The tester must find this app without hdc after leaving developer mode.
+    for base in (app / 'AppScope/resources', main / 'resources'):
+        for strings in base.glob('*/element/string.json'):
+            replace(strings, '"value": "ProxyPane"', '"value": "PP Log Probe"')
     shutil.copyfile(HERE / 'Probe.ets', main / 'ets/pages/Index.ets')
     (main / 'ets/entryability/EntryAbility.ets').write_text("""import { UIAbility } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
@@ -52,7 +56,9 @@ export default class EntryAbility extends UIAbility {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--core-artifacts', required=True, type=Path)
-    parser.add_argument('--module-cache', required=True, type=Path)
+    parser.add_argument('--module-cache', default=ROOT / 'build/cache/go-mod', type=Path)
+    parser.add_argument('--release-mode', action='store_true',
+                        help='Use Release compilation with the same isolated debug signing profile')
     args = parser.parse_args()
     parent = ROOT / 'build/tmp/hilog'
     parent.mkdir(exist_ok=True, parents=True)
@@ -61,21 +67,36 @@ def main():
         build.export_candidate(root, 'HEAD')
         app = inject(root)
         subprocess.run(['devecocli', 'signature', 'generate'], cwd=app, check=True, timeout=120)
-        subprocess.run([sys.executable, '-B', str(app / 'build.py'), 'debug', '--core', 'sing-box',
-                        '--core-artifacts', str(args.core_artifacts.resolve()),
-                        '--module-cache', str(args.module_cache.resolve())], cwd=root, check=True)
-        signed = app / 'entry/build/default/outputs/default/entry-default-signed.hap'
-        with zipfile.ZipFile(signed) as hap, zipfile.ZipFile(root / 'build/debug/entry-default-unsigned.hap') as checked:
+        command = [sys.executable, '-B', str(app / 'build.py')]
+        inputs = ['--core', 'sing-box', '--core-artifacts', str(args.core_artifacts.resolve())]
+        outputs = app / 'entry/build/default/outputs/default'
+        signed = outputs / 'entry-default-signed.hap'
+        if args.release_mode:
+            subprocess.run(command + ['prepare'] + inputs, cwd=root, check=True)
+            subprocess.run(['devecocli', 'build', '--modules', 'entry', '--build-mode', 'release'],
+                           cwd=app, check=True)
+            unsigned = outputs / 'entry-default-unsigned.hap'
+            registry = build.validate_registry(json.loads((root / 'config/cores.json').read_text()))
+            _, pin = build.select_core(registry, 'sing-box', root)
+            payloads, _ = build.validate_artifacts(pin, args.core_artifacts.resolve(), False, 'sing-box', root)
+            build.check_package(unsigned, registry, 'sing-box', pin, payloads[pin['library']])
+        else:
+            subprocess.run(command + ['debug'] + inputs + ['--module-cache', str(args.module_cache.resolve())],
+                           cwd=root, check=True)
+            unsigned = root / 'build/debug/entry-default-unsigned.hap'
+        with zipfile.ZipFile(signed) as hap, zipfile.ZipFile(unsigned) as checked:
             meta = json.loads(hap.read('module.json'))['app']
-            if meta['bundleName'] != BUNDLE or meta.get('debug') is not True:
+            expected_debug = not args.release_mode
+            if meta['bundleName'] != BUNDLE or meta.get('debug') is not expected_debug:
                 raise ValueError('Unexpected signing target')
             for name in checked.namelist():
                 if name.endswith(('.abc', '.so')) and hap.read(name) != checked.read(name):
                     raise ValueError('Signed code differs from the validated application')
         digest = hashlib.sha256(signed.read_bytes()).hexdigest()
-        out = parent / f'probe-{digest[:12]}.hap'
+        mode = 'release' if args.release_mode else 'debug'
+        out = parent / f'probe-{mode}-{digest[:12]}.hap'
         shutil.copyfile(signed, out)
-        print(f'PASS: isolated debug probe {out.name} SHA-256 {digest}. Device NOT RUN.')
+        print(f'PASS: isolated debug-signed probe {out.name} SHA-256 {digest}. Device NOT RUN.')
 
 
 if __name__ == '__main__':
