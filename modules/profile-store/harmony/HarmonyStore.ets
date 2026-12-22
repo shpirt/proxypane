@@ -6,13 +6,13 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { util } from '@kit.ArkTS';
-import { hilog } from '@kit.PerformanceAnalysisKit';
 import { huks } from '@kit.UniversalKeystoreKit';
 import { ChunkedReadError } from '../ChunkedRead';
 import { Aead, KeyWrapper, StoreError, StoreFiles, TextCodec } from '../Ports';
 import { readAllBytesAsync, writeAtomicBytesSync } from './HarmonyFileIo';
 import { SecretBox } from '../SecretBox';
 import { coreDirectory, parseProfileRef, ProfileReader, ProfileStore } from '../ProfileStore';
+import { warnStore } from './StoreLog';
 
 const KEK_ALIAS = 'proxypane-kek-v1';
 const NONCE_LENGTH = 12;
@@ -96,7 +96,7 @@ export class HuksKeyWrapper implements KeyWrapper {
         try {
           await huks.abortSession(handle, options);
         } catch (_cleanupError) {
-          hilog.warn(0x0000, 'ProxyPane', 'Failed to abort keystore session');
+          warnStore('Failed to abort keystore session');
         }
       }
       if (error instanceof StoreError) {
@@ -109,7 +109,7 @@ export class HuksKeyWrapper implements KeyWrapper {
         try {
           missing = !(await this.hasKey());
         } catch (_queryError) {
-          hilog.warn(0x0000, 'ProxyPane', 'Could not verify key availability after keystore failure');
+          warnStore('Could not verify key availability after keystore failure');
         }
       }
       if (missing) {

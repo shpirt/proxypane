@@ -14,8 +14,9 @@
 - [x] **1 系统日志出口与回归**。清理模板标签、公开的异常对象和逐条内核镜像。[主机与隔离设备回归](../evidence/2026-12-23-log-boundary.md)覆盖共用代码路径、日志关闭及写入异常、限频与应用内原文。
 - [ ] **2 生成与留存**。在 sing-box Writer 进入 cgo 前按内核等级过滤，禁用沿用上游空工厂，缺省 INFO。保留 PlatformLogWriter 注册以维持连接跟踪、缓存及模式管理。对照过滤前后调用量、CPU、分配量、并发与重载。先测 1 MiB 正文、4096 条、每条 1024 字节，量化长行、覆盖和内存增量。[主机测量与手动刷新回归](../evidence/2026-12-23-log-ring.md)已完成，真实会话与连接跟踪见[平板联验](../evidence/2026-12-23-log-export.md)，并发重载待验证。
 - [ ] **3 浏览与导出**。保留顺序分页，按服务代次查询最早与最新序号。首屏优先最新，确认导出时固定上界，独立读取可用历史。验证转义后帧预算、覆盖缺口、停止优先、超时、取消、断链、换代与临时文件回收。离线缓存明确标识来源。在线清空显示以服务确认的界面游标为界。[双端回归与设备计数](../evidence/2026-12-23-log-export.md)已完成，真实断链与高压并发待验证。
-- [ ] **4 应用诊断**。[隔离探针已实读 API 26 调试包沙箱](../evidence/2026-12-23-hilog-sandbox.md)，Release 编译和调试签名组合在开发者模式下可用，关闭后无法启动。商店签名本地安装失败。用合成标记对照开发者模式开关、Debug 与商用 Release、默认及两种级别策略、ArkTS 与 Native、白名单内外、两个进程、轮转、退出和清理。无 hdc 时用应用内自检，读到文件内容才算写入。无法确认隔离和留存时沿用现有进程历史，不自动切换到全进程回调。通过后再决定应用流水是否进诊断包。
+- [x] **4 应用诊断选型**。[沙箱验证与源码结论](../evidence/2026-12-23-hilog-sandbox.md#限制与决策)已足够支持本轮决策。商业固件未验证的行为不作为生产依赖。
+- [x] **[5 可靠性修正](https://github.com/shpirt/proxypane/pull/150)**。覆盖存储清理失败时的日志隔离、分页中断、跨客户端清空、自动刷新与导出隔离、超时、诊断摘要、端点失败与 Writer 回归。见[验收和独立复核](../evidence/2026-12-23-log-reliability.md)。
 
 ## 证据与限制
 
-[系统日志隔离](https://github.com/shpirt/proxypane/pull/146)、[生成与留存](https://github.com/shpirt/proxypane/pull/147)、[浏览与导出](https://github.com/shpirt/proxypane/pull/148)及[沙箱探针](https://github.com/shpirt/proxypane/pull/149)按依赖顺序分批交付。开发者模式的结果不能证明商用默认策略。合并前独立复核隐私、控制接口、异常路径与性能边界。当前独立复核 NOT RUN。
+[系统日志隔离](https://github.com/shpirt/proxypane/pull/146)、[生成与留存](https://github.com/shpirt/proxypane/pull/147)、[浏览与导出](https://github.com/shpirt/proxypane/pull/148)、[沙箱探针](https://github.com/shpirt/proxypane/pull/149)和第五批修正按依赖顺序交付。第三、四批的原始提交存在暂停刷新中断导出的问题，合入时须包含第五批修正。真实 VPN 并发重载、断链与高压场景仍需单独验证，保留进行中状态。

@@ -1,0 +1,72 @@
+package main
+
+import (
+	"errors"
+	"testing"
+	"unsafe"
+)
+
+// Stand-ins for the offline test only. Count conversion separately from delivery:
+// a filtered record must never pay for C.CString, even with no callback installed.
+type callbackProbe struct{ allocated, delivered, freed int }
+
+var C callbackProbe
+
+func (c *callbackProbe) CString(s string) *string           { c.allocated++; return &s }
+func (c *callbackProbe) int32_t(level Level) int32          { return int32(level) }
+func (c *callbackProbe) pp_box_call_log(_ int32, _ *string) { c.delivered++ }
+func (c *callbackProbe) free(_ unsafe.Pointer)              { c.freed++ }
+
+type Level = uint8
+
+const LevelInfo Level = 4
+
+type logOptions struct {
+	Disabled bool
+	Level    string
+}
+
+func ParseLevel(level string) (Level, error) {
+	switch level {
+	case "warn":
+		return 3, nil
+	case "trace":
+		return 6, nil
+	default:
+		return 0, errors.New("invalid")
+	}
+}
+
+func TestWriterThresholdBeforeConversion(t *testing.T) {
+	for _, tc := range []struct {
+		cfg  *logOptions
+		want Level
+	}{
+		{nil, LevelInfo}, {&logOptions{}, LevelInfo}, {&logOptions{Level: "warn"}, 3},
+		{&logOptions{Level: "trace"}, 6},
+		// Disabled is handled by the upstream no-op factory. Keep the writer registered.
+		{&logOptions{Disabled: true, Level: "invalid"}, LevelInfo},
+	} {
+		writer, err := makeWriter(tc.cfg)
+		if err != nil || writer.threshold != tc.want {
+			t.Fatalf("threshold %v: %v", writer, err)
+		}
+		if tc.cfg != nil && tc.cfg.Disabled {
+			continue
+		}
+		for level := Level(0); level <= 6; level++ {
+			C = callbackProbe{}
+			writer.WriteMessage(level, "sample")
+			want := 0
+			if level <= tc.want {
+				want = 1
+			}
+			if C != (callbackProbe{want, want, want}) {
+				t.Fatalf("level %d threshold %d: %+v", level, tc.want, C)
+			}
+		}
+	}
+	if _, err := makeWriter(&logOptions{Level: "invalid"}); err == nil {
+		t.Fatal("invalid level accepted")
+	}
+}

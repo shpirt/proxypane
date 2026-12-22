@@ -1,6 +1,6 @@
 import {
   ConnectionCounts, ConnectionArgs, ConnectionPage, CONTROL_PROTOCOL, ControlEvent, ControlRequest, ControlResponse, diagnosticCode, GroupsArgs, GroupsPage,
-  idleSession, LogPage, MAX_RESPONSE_BYTES, ModeState, parseRequest, ProbeArgs, ProbePage, SelectNodeArgs,
+  idleSession, LogMode, LogPage, MAX_RESPONSE_BYTES, ModeState, parseRequest, ProbeArgs, ProbePage, SelectNodeArgs,
   ProcessEventKind, ServicePhase, ServiceSnapshot, SessionPolicy, SetModeArgs, SubscribeArgs, TrafficSnapshot, utf8Length
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
@@ -27,6 +27,7 @@ export interface SessionFactory {
   create(exit: ExtensionExit): ExtensionSession;
   /** Diagnostic code of the first failed preparation or start stage ('' when none). */
   failureReason(): string;
+  logMode?(): LogMode | undefined;
 }
 
 export interface HostOptions {
@@ -97,7 +98,7 @@ export interface HostPorts {
 }
 
 type HostExit = 'endpoint_failed' | 'idle' | 'released' | 'start_refused' | 'stopped_waiting';
-type HostEvent = 'control endpoint failed to open' | 'idle bound reached without start' |
+type HostEvent = 'control endpoint open' | 'control endpoint failed to open' | 'idle bound reached without start' |
   'control connection rejected' | 'network reset ok' | 'network reset failed' | 'local dns updated' |
   'local dns update failed' | 'control handler failed' | 'platform stop of the extension failed' |
   'control endpoint stop failed' | HostExit;
@@ -194,6 +195,7 @@ export class ExtensionHost {
       this.endQuietly('endpoint_failed');
       return;
     }
+    this.log('control endpoint open', 'info');
     this.idleTimer = setTimeout(() => {
       this.idleTimer = undefined;
       if (this.session === undefined) {
@@ -383,6 +385,10 @@ export class ExtensionHost {
       if (clear) {
         if (page.nextSeq < cursor) throw new Error('invalid_log_cursor');
         this.clearedThrough = cursor;
+      }
+      if (!this.reloading && this.session?.snapshot().state === 'Connected') {
+        const mode = this.factory.logMode?.();
+        if (mode !== undefined) page.mode = mode;
       }
       if (this.clearedThrough > 0) page.clearedThrough = this.clearedThrough;
     } catch (_error) {

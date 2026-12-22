@@ -40,6 +40,30 @@ class WorkflowRules(unittest.TestCase):
         code, err = self.run_check(files)
         self.assertEqual(code, 0, err)
 
+    def test_hilog_boundary(self):
+        direct = "import { hilog } from '@kit.PerformanceAnalysisKit';"
+        for name, source in (
+            ('apps/harmony/entry/src/main/ets/Home.ets', direct),
+            ('modules/profile-store/harmony/HarmonyStore.ets',
+             "import {\n  hilog as log\n} from '@kit.PerformanceAnalysisKit';"),
+            ('apps/harmony/vpn/Other.ts', "import log from '@ohos.hilog';"),
+            ('modules/other/Logger.ets', 'const sink = kit.hilog; sink.warn(0, "sample", "sample");'),
+            ('modules/other/Log.ets', "kit['hilog'].warn(0, 'sample', 'sample');"),
+            ('modules/other/Import.ts', "import /* adapter */ { hilog as L } from '@kit.PerformanceAnalysisKit';"),
+            ('modules/other/StoreLog.ets', 'hilog.warn(0, "test", "test");'),
+            ('modules/contract/Logger.ts', "export { hilog as logger } from '@kit.PerformanceAnalysisKit';"),
+            ('apps/harmony/entry/src/main/ets/Example.ets', 'kit.hilog.info(0, "sample", "sample");'),
+        ):
+            with self.subTest(name=name):
+                self.assertRejected({name: source}, 'direct HiLog')
+        self.assertAccepted({
+            'apps/harmony/vpn/HarmonyLog.ets': direct,
+            'modules/profile-store/harmony/StoreLog.ets': direct,
+            'modules/contract/Example.ts': "// hilog.info()\n/* hilog.warn() */ const message = 'hilog.info';",
+            'modules/contract/Events.ts': "import { hiAppEvent } from '@kit.PerformanceAnalysisKit';",
+            'spikes/hilog/Probe.ets': direct,
+        })
+
     def test_v1_in_each_source_set(self):
         for name, code in (
             ('apps/harmony/entry/src/main/ets/Page.ets', '@Component\nstruct Page {}'),

@@ -1,3 +1,4 @@
+import { LogMode } from './ControlProtocol';
 import { Cancellation } from './Session';
 import { SessionPolicy } from './RoutingPolicy';
 import { TunnelPlan } from './TunnelPlan';
@@ -40,6 +41,7 @@ export interface PreparedSession {
   core: CoreResource;
   plan?: TunnelPlan;
   globalSelectorTag?: string;
+  logMode?: LogMode;
 }
 
 export interface PreparedReload {
@@ -47,9 +49,11 @@ export interface PreparedReload {
   config: string;
   workDir: string;
   globalSelectorTag?: string;
+  logMode?: LogMode;
 }
 
 export interface SessionPreparation {
+  commitLogMode?(mode?: LogMode): void;
   /** Resolve and validate an immutable profile. No VPN, core, sockets, listeners or timers may
    * be acquired here; all acquisitions start through the returned resource owners.
    */

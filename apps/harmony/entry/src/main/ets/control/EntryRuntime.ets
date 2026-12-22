@@ -1,3 +1,4 @@
+import { systemDateTime } from '@kit.BasicServicesKit';
 import { CoreHandoff } from './CoreHandoff';
 import { common, Want } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
@@ -86,6 +87,7 @@ export class EntryRuntime {
   }
 
   readonly logs: LogSession = new LogSession({
+    now: (): number => systemDateTime.getUptime(systemDateTime.TimeType.STARTUP),
     activeEpoch: (): string => this.lifecycle.logsActive &&
       this.client.connected && this.isSessionConnected() ? this.client.currentEpoch : '',
     pull: (cursor: number, limit: number): Promise<LogPage> => this.client.pullLogs(cursor, limit),

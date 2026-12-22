@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only repository rules for documentation, JSON and ArkUI state."""
+"""Read-only repository rules for documentation, JSON, ArkUI state and HiLog access."""
 
 import argparse
 import html
@@ -50,6 +50,33 @@ LEGACY_IMPORT = """function readLegacy(): DisplayPreferences {
 }"""
 
 
+LOG_ADAPTERS = {
+    'apps/harmony/vpn/HarmonyLog.ets',
+    'modules/profile-store/harmony/StoreLog.ets',
+}
+# Mask comments without treating // inside a quoted URL as a line comment.
+LOG_TRIVIA = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*" """, re.DOTALL | re.VERBOSE)
+# Check imported names too, so aliasing the kit export cannot bypass a call-site check.
+DIRECT_HILOG = re.compile(
+    r"""['"]@ohos\.hilog['"]|\[\s*['"]hilog['"]\s*\]|\.\s*hilog\b|\bhilog\s*(?:\?\.|\.|\[)|"""
+    r"""\b(?:import|export)\s*\{[^}]*\bhilog\b[^}]*\}\s*from\s*['"]@kit\.PerformanceAnalysisKit['"]"""
+)
+
+
+def log_access(document):
+    def mask(match):
+        text = match[0]
+        if text[1:-1] in ('@ohos.hilog', '@kit.PerformanceAnalysisKit', 'hilog') and text[0] != '/':
+            return text
+        return ' ' * len(text)
+
+    return DIRECT_HILOG.search(LOG_TRIVIA.sub(mask, document))
+
+
+def log_source(name):
+    return name.startswith(('apps/harmony/', 'modules/')) and name.endswith(('.ets', '.ts'))
+
+
 def state_source(name):
     return (name.startswith('apps/harmony/') and name.endswith(('.ets', '.ts'))
             or name.startswith('tests/ui/') and name.endswith(('.ets', '.ts', '.py')))
@@ -72,8 +99,9 @@ def source_files(root):
         )
         for name in sorted(files):
             path = Path(directory) / name
+            relative = path.relative_to(root).as_posix()
             if not path.is_symlink() and (path.suffix.lower() in {".md", ".json"}
-                                          or state_source(path.relative_to(root).as_posix())):
+                                          or state_source(relative) or log_source(relative)):
                 yield path
 
 
@@ -256,8 +284,14 @@ def check(root):
         except (OSError, UnicodeError) as error:
             errors.append(f"{name}: cannot read UTF-8 text ({error})")
             continue
+        if log_source(name) and name not in LOG_ADAPTERS:
+            match = log_access(document)
+            if match:
+                line = document.count('\n', 0, match.start()) + 1
+                errors.append(f"{name}:{line}: direct HiLog access outside logging adapters")
         if state_source(name):
             errors.extend(state_errors(name, document))
+        if path.suffix.lower() not in {".md", ".json"}:
             continue
         if path.suffix.lower() == ".json":
             json_count += 1
@@ -284,14 +318,14 @@ def check(root):
         print("ERROR " + error, file=sys.stderr)
     print(f"{'FAIL' if errors else 'PASS'}: {markdown_count} Markdown files, "
           f"{json_count} JSON files, {len(errors)} errors.")
-    print("Scope: documentation, JSON syntax and ArkUI state tokens; no HarmonyOS build or device validation.")
+    print("Scope: documentation, JSON syntax, ArkUI state tokens and HiLog access; no HarmonyOS build or device validation.")
     return 1 if errors else 0
 
 
 def main():
     parser = argparse.ArgumentParser(
         description="Read-only project checks: required documents, Markdown local "
-        "link destinations/newlines/conflict markers, strict JSON syntax and ArkUI state tokens.",
+        "link destinations/newlines/conflict markers, strict JSON syntax, ArkUI state tokens and HiLog access.",
         epilog="Skips generated/dependency directories, symlinks, Markdown code "
         "blocks/spans, external URLs, absolute paths and anchors. Does not fetch "
         "remote URLs, validate anchor names, build native code or modify files.",

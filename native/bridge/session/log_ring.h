@@ -17,6 +17,7 @@ public:
     static constexpr size_t kTextBudget = 1024 * 1024;
     static constexpr size_t kMaxLogBytes = 1024;
     static constexpr size_t kMaxPullLimit = 64;
+    static_assert(kCapacity > 0 && kTextBudget >= kMaxLogBytes, "log ring must fit one maximum-sized entry");
 
     struct Entry {
         uint64_t seq = 0;

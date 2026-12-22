@@ -184,6 +184,10 @@ async function main() {
     const logOut = deriveSingBox(body(profile({ log: { level: 'info', output: 'box.log' } })));
     assert.deepEqual(JSON.parse(logOut.config).log, { level: 'info' });
     assert.ok(logOut.notes.includes('ignored:log.output'));
+    for (const [log, expected] of [[undefined, 'info'], [{ level: '' }, 'info'], [{ level: 'warning' }, 'warn'],
+      [{ level: 'trace' }, 'trace'], [{ disabled: true, level: 'debug' }, 'disabled'], [{ level: 'invalid' }, undefined]]) {
+      assert.equal(deriveSingBox(body(profile({ log }))).logMode, expected);
+    }
   }
   {
     const svc = deriveSingBox(body(profile({ services: [] })));

@@ -1,6 +1,6 @@
-import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { readAllChunksAsync, readAllChunksSync } from '../ChunkedRead';
+import { warnStore } from './StoreLog';
 
 /** Reads an open fd sequentially from its current cursor without ReadOptions.offset. */
 export async function readAllBytesAsync(fd: number, maxBytes: number, expectedSize?: number): Promise<Uint8Array> {
@@ -40,13 +40,13 @@ export function writeAtomicBytesSync(destination: string, temporary: string, dat
       try {
         fileIo.closeSync(file);
       } catch (_closeError) {
-        hilog.warn(0x0000, 'ProxyPane', 'Failed to close temporary file after write failure');
+        warnStore('Failed to close temporary file after write failure');
       }
     }
     try {
       fileIo.unlinkSync(temporary);
     } catch (_unlinkError) {
-      hilog.warn(0x0000, 'ProxyPane', 'Failed to remove temporary file after atomic write failure');
+      warnStore('Failed to remove temporary file after atomic write failure');
     }
     throw error as Error;
   }

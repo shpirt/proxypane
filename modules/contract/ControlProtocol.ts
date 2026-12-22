@@ -147,6 +147,12 @@ export interface ProbePage {
 
 export type LogLevel = 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'fatal' | 'panic';
 
+export type LogMode = LogLevel | 'disabled';
+
+export function isLogMode(value: unknown): value is LogMode {
+  return value === 'disabled' || (typeof value === 'string' && LOG_LEVELS.indexOf(value as LogLevel) >= 0);
+}
+
 export interface LogEntry {
   seq: number;
   tsMs: number;
@@ -158,6 +164,8 @@ export interface LogPage {
   // Captured under the same lock as the page. Older sources may omit the high-water mark.
   latestSeq?: number;
   clearedThrough?: number;
+  // Effective setting at read time. Older records may precede a successful reload.
+  mode?: LogMode;
   nextSeq: number;
   dropped: number;
   entries: LogEntry[];
@@ -421,7 +429,8 @@ function validLogPage(value: unknown): boolean {
   }
   const page = value as LogPage;
   const hasEnd = page.latestSeq !== undefined;
-  return Object.keys(page).length === (hasEnd ? 4 : 3) + (page.clearedThrough === undefined ? 0 : 1) &&
+  return Object.keys(page).length === (hasEnd ? 4 : 3) + (page.clearedThrough === undefined ? 0 : 1) +
+    (page.mode === undefined ? 0 : 1) && (page.mode === undefined || isLogMode(page.mode)) &&
     (page.clearedThrough === undefined || (validId(page.clearedThrough, 1) && page.clearedThrough <= page.nextSeq)) &&
     validId(page.nextSeq, 0) && validId(page.dropped, 0) &&
     (page.latestSeq === undefined || validId(page.latestSeq, page.nextSeq)) &&
