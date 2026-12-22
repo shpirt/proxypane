@@ -11,8 +11,8 @@ using proxypane::LogRing;
 
 int main()
 {
-    // UTF-8 safe truncation: strictly <= 512 bytes including "...".
-    std::string utf8Input(508, 'a');
+    // UTF-8 safe truncation: strictly <= 1024 bytes including "...".
+    std::string utf8Input(1020, 'a');
     utf8Input += "\xe4\xb8\xad";
     utf8Input += "tail";
     // Preserve kernel payloads, but keep the single-line and UTF-8 bounds.
@@ -21,7 +21,7 @@ int main()
     raw.Append(kPpLogInfo, utf8Input.c_str(), 2);
     const auto logs = raw.Pull(0, 2);
     assert(logs.entries.at(0).text == "password=placeholder https://[2001:db8::1]/sub/placeholder");
-    assert(logs.entries.at(1).text == std::string(508, 'a') + "...");
+    assert(logs.entries.at(1).text == std::string(1020, 'a') + "...");
 
     // Empty ring pull.
     LogRing ring;
@@ -33,15 +33,16 @@ int main()
     }
 
     // Wrap-around and dropped count.
-    for (int i = 1; i <= 300; ++i) {
+    constexpr uint64_t total = LogRing::kCapacity + 44;
+    for (uint64_t i = 1; i <= total; ++i) {
         const uint64_t seq = ring.Append(i % 3 == 0 ? kPpLogError : i % 3 == 1 ? kPpLogWarn : kPpLogInfo,
                                          ("msg " + std::to_string(i)).c_str(), 1000 + i);
         assert(seq == static_cast<uint64_t>(i));
     }
-    // Oldest in ring is 300 - 256 + 1 = 45. Pulling afterSeq=10 drops 11..44 -> 34 entries.
+    // Oldest in ring is total - kCapacity + 1 = 45. Pulling afterSeq=10 drops 11..44 -> 34 entries.
     {
         const auto page1 = ring.Pull(10, 100); // clamped to 64
-        assert(page1.dropped == 34);
+        assert(page1.dropped == 34 && page1.latestSeq == total);
         assert(page1.entries.size() == LogRing::kMaxPullLimit);
         assert(page1.entries.front().seq == 45);
         assert(page1.entries.back().seq == 108);
@@ -53,16 +54,33 @@ int main()
         assert(page2.entries.front().seq == 109);
 
         // Future cursor.
-        const auto future = ring.Pull(999, 10);
+        const auto future = ring.Pull(UINT64_MAX, 10);
         assert(future.dropped == 0);
         assert(future.entries.empty());
-        assert(future.nextSeq == 300);
+        assert(future.nextSeq == total);
     }
+
+    // An exact fit is retained. One long line can evict multiple short entries.
+    LogRing bytes;
+    const std::string full(LogRing::kMaxLogBytes, 'a');
+    constexpr size_t lines = LogRing::kTextBudget / LogRing::kMaxLogBytes;
+    bytes.Append(kPpLogInfo, "x");
+    bytes.Append(kPpLogInfo, "y");
+    for (size_t i = 0; i < lines - 1; ++i) bytes.Append(kPpLogDebug, full.c_str());
+    assert(bytes.Pull(0, 1).dropped == 0);
+    bytes.Append(kPpLogWarn, full.c_str());
+    const auto exact = bytes.Pull(0, 1);
+    assert(exact.dropped == 2 && exact.entries.at(0).text == full);
+    bytes.Append(kPpLogError, std::string(1024 * 1024, 'b').c_str());
+    assert(bytes.Pull(1, 1).dropped == 2);
+    const auto tail = bytes.Pull(lines + 1, 64);
+    assert(tail.entries.size() == 2 && tail.entries.back().text == std::string(1021, 'b') + "...");
+    assert(bytes.Pull(tail.nextSeq, 1).entries.empty());
 
     // JSON escaping.
     ring.Append(kPpLogError, "quote \" slash \\", 2000);
-    const std::string json = ring.PullJson(300, 10);
-    assert(json.find("\"seq\":301") != std::string::npos);
+    const std::string json = ring.PullJson(total, 10);
+    assert(json.find("\"seq\":" + std::to_string(total + 1)) != std::string::npos);
     assert(json.find("\"level\":\"error\"") != std::string::npos);
     assert(json.find("quote \\\" slash \\\\") != std::string::npos);
 

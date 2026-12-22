@@ -25,3 +25,7 @@ INFO 用于关键状态变化，WARN 用于可恢复的异常，ERROR 用于操�
 新增调用时核对消息来源和频率。用合成敏感标记验证原文仅存在于授权路径。不要用缺少 ERROR 推断网络正常，也不要从进程回调单独推断崩溃原因。
 
 2026-12-23 按 HarmonyOS 7.0 / API 26 核对华为[日志打印规范](https://developer.huawei.com/consumer/cn/doc/best-practices/bpta-stability-log-standard-hilog)、[HiLog 级别与沙箱](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-references/js-apis-hilog/)和 [Native 日志接口](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/hilog-guidelines-ndk/)。具体留存能力见[验证计划](tasks/M3-016-log-diagnostics.md)。
+
+## 内核日志等级
+
+sing-box 1.14.7 的 `log/observable.go` 有单独的平台输出路径。上游可能已完成格式化，适配器在分配 C 字符串前按会话过滤。未指定等级用 INFO，显式值沿用上游解析，错误不降级。修改等级需重新创建会话。`log.disabled` 由上游空工厂处理。不得通过移除平台 Writer 来关闭日志，`box.New` 还用其决定是否启用连接统计、模式等能力。内存环和视图上限见[架构](architecture.md#诊断包)。

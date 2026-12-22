@@ -1,6 +1,6 @@
 import { LogEntry, LogPage, MAX_LOG_LIMIT } from './ControlProtocol';
 
-// One round can drain a snapshot of the native ring. Retain the previous round for context.
+// Bound the UI independently of the core ring. Keep at most two display batches.
 const MAX_PAGES = 4;
 const HISTORY_LIMIT = 2 * MAX_PAGES * MAX_LOG_LIMIT;
 const IDLE_MS = 2000;
@@ -129,9 +129,20 @@ export class UiLogReader {
     let failed = false;
     try {
       for (let i = 0; i < MAX_PAGES; i++) {
-        const page = await this.ports.pull(cursor, MAX_LOG_LIMIT);
+        let page = await this.ports.pull(cursor, MAX_LOG_LIMIT);
         if (generation !== this.generation || epoch !== this.ports.activeEpoch()) break;
         checkPage(page, cursor);
+        // A cold page or a long pause must not strand manual refresh at the oldest entries.
+        // Seek once per round. Later appends cannot keep this loop chasing a moving end.
+        if (i === 0 && page.latestSeq !== undefined &&
+          page.latestSeq - cursor - page.dropped > MAX_PAGES * MAX_LOG_LIMIT) {
+          const seek = page.latestSeq - MAX_PAGES * MAX_LOG_LIMIT;
+          const tail = await this.ports.pull(seek, MAX_LOG_LIMIT);
+          if (generation !== this.generation || epoch !== this.ports.activeEpoch()) break;
+          checkPage(tail, seek);
+          missed += page.dropped;
+          page = tail;
+        }
         cursor = page.nextSeq;
         missed += page.dropped;
         batch.push(...page.entries);

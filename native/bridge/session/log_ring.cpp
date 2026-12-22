@@ -3,13 +3,10 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstring>
 #include <sstream>
 
 namespace proxypane {
 namespace {
-
-constexpr size_t kMaxLogBytes = 512;
 
 int64_t NowMs()
 {
@@ -41,7 +38,11 @@ std::string TruncateUtf8(const std::string &text, size_t maxBytes)
     while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
         --cut;
     }
-    return text.substr(0, cut) + "...";
+    std::string result;
+    result.reserve(maxBytes);
+    result.append(text, 0, cut);
+    result.append("...");
+    return result;
 }
 
 void AppendJsonEscaped(std::ostringstream &out, const std::string &text)
@@ -70,8 +71,9 @@ std::string CleanLogText(const char *raw)
 {
     if (raw == nullptr) return "";
     std::string cleaned;
-    cleaned.reserve(std::strlen(raw));
-    for (const unsigned char *p = reinterpret_cast<const unsigned char *>(raw); *p != 0;) {
+    // One byte beyond the limit distinguishes exact fits without scanning a long tail.
+    const auto *p = reinterpret_cast<const unsigned char *>(raw);
+    while (*p != 0 && cleaned.size() <= LogRing::kMaxLogBytes) {
         // Strip ANSI CSI escape sequences (e.g. sing-box color codes) before control-char scrubbing.
         if (*p == 0x1b && *(p + 1) == '[') {
             p += 2;
@@ -96,9 +98,11 @@ uint64_t LogRing::Append(int32_t level, const char *message, int64_t tsMs)
     entry.text = TruncateUtf8(CleanLogText(message), kMaxLogBytes);
     std::lock_guard<std::mutex> lock(mutex_);
     entry.seq = nextSeq_++;
-    if (entries_.size() >= kCapacity) {
+    while (entries_.size() >= kCapacity || textBytes_ + entry.text.size() > kTextBudget) {
+        textBytes_ -= entries_.front().text.size();
         entries_.pop_front();
     }
+    textBytes_ += entry.text.size();
     entries_.push_back(std::move(entry));
     return entries_.back().seq;
 }
@@ -112,6 +116,7 @@ LogRing::PullResult LogRing::Pull(uint64_t afterSeq, size_t limit) const
         return result;
     }
     const uint64_t latestSeq = entries_.back().seq;
+    result.latestSeq = latestSeq;
     const uint64_t oldestSeq = entries_.front().seq;
     if (afterSeq >= latestSeq) {
         result.nextSeq = latestSeq;
@@ -120,12 +125,11 @@ LogRing::PullResult LogRing::Pull(uint64_t afterSeq, size_t limit) const
     if (oldestSeq > afterSeq + 1) {
         result.dropped = oldestSeq - 1 - afterSeq;
     }
-    for (const auto &entry : entries_) {
-        if (entry.seq <= afterSeq) continue;
-        result.entries.push_back(entry);
-        if (result.entries.size() >= boundedLimit) break;
-    }
-    result.nextSeq = result.entries.empty() ? latestSeq : result.entries.back().seq;
+    // Sequence numbers are contiguous. Deep pages need not scan older entries.
+    const size_t start = afterSeq < oldestSeq ? 0 : static_cast<size_t>(afterSeq - oldestSeq + 1);
+    const size_t count = std::min(boundedLimit, entries_.size() - start);
+    result.entries.assign(entries_.begin() + start, entries_.begin() + start + count);
+    result.nextSeq = result.entries.back().seq;
     return result;
 }
 
@@ -133,7 +137,8 @@ std::string LogRing::PullJson(uint64_t afterSeq, size_t limit) const
 {
     const PullResult pulled = Pull(afterSeq, limit);
     std::ostringstream out;
-    out << "{\"version\":1,\"nextSeq\":" << pulled.nextSeq << ",\"dropped\":" << pulled.dropped << ",\"entries\":[";
+    out << "{\"version\":1,\"nextSeq\":" << pulled.nextSeq << ",\"latestSeq\":" << pulled.latestSeq
+        << ",\"dropped\":" << pulled.dropped << ",\"entries\":[";
     for (size_t i = 0; i < pulled.entries.size(); ++i) {
         if (i > 0) out << ',';
         const auto &e = pulled.entries[i];
