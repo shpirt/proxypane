@@ -1,4 +1,5 @@
-import { tr } from '@proxypane/contract';
+import { common } from '@kit.AbilityKit';
+import { ProfileSwitchState, tr } from '@proxypane/contract';
 import { ProfileQuotaSummary } from './ProfileQuotaLabels';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
 import { ToolbarAction } from './ToolbarAction';
@@ -13,6 +14,7 @@ import {
   isLargeBreakpoint,
   pageCardGap,
   pageSidePadding,
+  standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
   ThemeFont,
@@ -25,13 +27,18 @@ import {
   profileRefreshFailure
 } from './ProfileFormat';
 
+type CardPhase = 'idle' | 'pending' | 'switching' | 'reconnecting' | 'failed';
+
 @ComponentV2
 struct ProfileListCard {
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Param stackedMetadata: boolean = false;
   @Require @Param item: ProfileMeta;
   @Param index: number = 0;
   @Param isSelected: boolean = false;
-  @Param pendingReconnect: boolean = false;
+  @Param phase: CardPhase = 'idle';
+  @Local private showTransition: boolean = false;
+  private transitionTimer: number = -1;
   @Param profileBusy: boolean = false;
   @Param refreshingProfileId: string = '';
   @Local private hovered: boolean = false;
@@ -51,29 +58,78 @@ struct ProfileListCard {
     return '';
   }
 
-  private showPending(): boolean {
-    return this.pendingReconnect && this.statusLabel().length === 0;
+  aboutToAppear(): void {
+    this.syncTransition();
+  }
+
+  aboutToDisappear(): void {
+    this.clearTransition();
+  }
+
+  private clearTransition(): void {
+    if (this.transitionTimer >= 0) clearTimeout(this.transitionTimer);
+    this.transitionTimer = -1;
+    this.showTransition = false;
+  }
+
+  @Monitor('phase')
+  private syncTransition(): void {
+    if (this.phase === 'idle' || this.phase === 'failed') {
+      this.clearTransition();
+      return;
+    }
+    // Keep one delay across selection, reload and any automatic reconnect.
+    if (this.showTransition || this.transitionTimer >= 0) return;
+    this.transitionTimer = setTimeout((): void => {
+      this.transitionTimer = -1;
+      this.showTransition = true;
+    }, 300);
+  }
+
+  private transitionLabel(): string {
+    if (this.statusLabel().length > 0) return '';
+    if (this.phase === 'failed') return tr('profile_switch_failed');
+    if (!this.showTransition) return '';
+    if (this.phase === 'switching') return tr('profile_switching');
+    if (this.phase === 'reconnecting') return tr('profile_reconnecting');
+    return this.phase === 'pending' ? tr('profile_pending_reconnect') : '';
+  }
+
+  private separator(): string {
+    return this.stackedMetadata ? '' : ' · ';
   }
 
   @Builder
   private metadata() {
     Flex({ wrap: FlexWrap.Wrap }) {
       Text(formatProfileSource(this.item))
+        .width(this.stackedMetadata ? '100%' : undefined)
         .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
         .fontColor(ThemeColors.textMuted)
-      // Both labels participate in measurement so switching never changes the wrap point.
+      // Keep the wrap point stable across timestamp, manual action and progress labels.
       Stack({ alignContent: Alignment.Start }) {
-        Text(' · ' + formatProfileUpdate(this.item, !isMediumOrLarger(this.widthBp)))
+        Text(this.separator() + formatProfileUpdate(this.item, !isMediumOrLarger(this.widthBp)))
           .id(`profile-time-${this.index}`)
           .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
           .fontColor(ThemeColors.textMuted)
-          .visibility(this.showPending() ? Visibility.Hidden : Visibility.Visible)
-        Text(' · ' + tr('profile_pending_reconnect'))
+          .visibility(this.transitionLabel().length > 0 ? Visibility.Hidden : Visibility.Visible)
+        Text(this.separator() + tr('profile_pending_reconnect'))
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+          .fontWeight(FontWeight.Medium)
+          .visibility(Visibility.Hidden)
+          .accessibilityLevel('no')
+        Text(this.separator() + tr('profile_reconnecting'))
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+          .fontWeight(FontWeight.Medium)
+          .visibility(Visibility.Hidden)
+          .accessibilityLevel('no')
+        Text(this.separator() + this.transitionLabel())
           .id(`profile-pending-${this.index}`)
           .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
-          .fontColor(ThemeColors.statusWarn)
+          .fontColor(this.phase === 'failed' ? ThemeColors.statusError :
+            (this.phase === 'pending' ? ThemeColors.statusWarn : ThemeColors.accentText))
           .fontWeight(FontWeight.Medium)
-          .visibility(this.showPending() ? Visibility.Visible : Visibility.Hidden)
+          .visibility(this.transitionLabel().length > 0 ? Visibility.Visible : Visibility.Hidden)
       }
     }
     .width('100%')
@@ -85,39 +141,25 @@ struct ProfileListCard {
         Row({ space: isLargeBreakpoint(this.widthBp) ? 16 : 12 }) {
           // Reserve the same leading space on every row so selection never shifts the title.
           Row()
+            .id(`profile-indicator-${this.index}`)
             .width(4)
-            .height(34)
+            .height(36)
             .borderRadius(ThemeRadius.pill)
-            .backgroundColor(this.isSelected ? ThemeColors.accentText : Color.Transparent)
+            .backgroundColor(ThemeColors.accentText)
+            .visibility(this.isSelected ? Visibility.Visible : Visibility.Hidden)
             .accessibilityLevel('no')
 
           Column({ space: 4 }) {
             Flex({ alignItems: ItemAlign.Center }) {
               Text(this.item.name)
+                .id(`profile-name-${this.index}`)
                 .fontSize(17)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(ThemeColors.textPrimary)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .ellipsisMode(EllipsisMode.CENTER)
                 .flexShrink(1)
-
-              if (this.isSelected) {
-                Row() {
-                  SymbolGlyph($r('sys.symbol.checkmark'))
-                    .fontSize(11)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor([ThemeColors.onAccent])
-                }
-                  .id(`profile-check-${this.index}`)
-                  .width(16)
-                  .height(16)
-                  .justifyContent(FlexAlign.Center)
-                  .borderRadius(ThemeRadius.pill)
-                  .backgroundColor(ThemeColors.accentFill)
-                  .margin({ left: 6 })
-                  .flexShrink(0)
-                  .accessibilityLevel('no')
-              }
 
               if (this.statusLabel().length > 0) {
                 Text(this.statusLabel())
@@ -145,7 +187,9 @@ struct ProfileListCard {
           .alignItems(HorizontalAlign.Start)
           if (isMediumOrLarger(this.widthBp) && this.item.quota !== null) {
             Column() {
-              ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp, variant: this.isSelected ? 'selected' : 'unselected' })
+              ProfileQuotaSummary({
+                quota: this.item.quota, widthBp: this.widthBp, variant: this.isSelected ? 'selected' : 'unselected'
+              })
             }
             .id(`profile-quota-${this.index}`)
             .width('40%')
@@ -165,7 +209,7 @@ struct ProfileListCard {
         .accessibilitySelected(this.isSelected)
         .accessibilityText(tr('profile_accessibility', [this.item.name,
           this.isSelected ? tr('selected') : tr('not_selected'),
-          this.showPending() ? tr('profile_pending_reconnect') : this.statusLabel()]) +
+          this.statusLabel() || this.transitionLabel()]) +
           (profileRefreshFailure(this.item).length > 0 ? tr('update_failed_suffix', [String(profileRefreshFailure(this.item))]) : ''))
         .hoverEffect(HoverEffect.None)
         .enabled(!this.profileBusy)
@@ -236,7 +280,9 @@ struct ProfileListCard {
 
       if (!isMediumOrLarger(this.widthBp) && this.item.quota !== null) {
         Column() {
-          ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp, variant: this.isSelected ? 'selected' : 'unselected' })
+          ProfileQuotaSummary({
+            quota: this.item.quota, widthBp: this.widthBp, variant: this.isSelected ? 'selected' : 'unselected'
+          })
         }
         .id(`profile-quota-${this.index}`)
         .width('100%')
@@ -261,19 +307,29 @@ struct ProfileListCard {
 
 @ComponentV2
 export struct ProfilesTab {
+  @Local private fontScale: number = 1;
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Require @Param catalog: ProfileSnapshot;
   @Param runningProfileId: string = '';
   @Param sessionActive: boolean = false;
+  @Param profileSwitch: ProfileSwitchState | undefined = undefined;
+  @Event onRecover: () => void = (): void => {};
 
   @Require @Param forms: ProfileForms;
   @Param controller: UiProfileController | undefined = undefined;
 
-  private hasSubscriptions(): boolean {
-    for (let i = 0; i < this.catalog.profiles.length; i++) {
-      if (this.catalog.profiles[i].source === 'subscription') {
-        return true;
-      }
+  private phaseFor(id: string): CardPhase {
+    if (!id || id !== this.catalog.selectedProfileId) return 'idle';
+    if (this.profileSwitch?.id === id) return this.profileSwitch.phase;
+    return this.sessionActive && this.runningProfileId.length > 0 && id !== this.runningProfileId ?
+      'pending' : 'idle';
+  }
+
+  private hasMultipleSubscriptions(): boolean {
+    let count = 0;
+    for (const item of this.catalog.profiles) {
+      if (item.source === 'subscription') count++;
+      if (count === 2) return true;
     }
     return false;
   }
@@ -299,6 +355,12 @@ export struct ProfilesTab {
     Column() {
       Row() {
         Text(tr('profiles'))
+          .id('profiles-title')
+          .onAreaChange((): void => {
+            // App-local scaling can resize text without a system configuration event.
+            const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+            this.fontScale = context.config.fontSizeScale ?? 1;
+          })
           .fontSize(ThemeFont.appTitle)
           .fontWeight(FontWeight.Bold)
           .fontColor(ThemeColors.textPrimary)
@@ -306,7 +368,7 @@ export struct ProfilesTab {
 
         if (this.catalog.profiles.length > 0) {
           Row({ space: 2 }) {
-            if (this.hasSubscriptions()) {
+            if (this.hasMultipleSubscriptions()) {
               Row() {
                 ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise') })
               }
@@ -363,11 +425,11 @@ export struct ProfilesTab {
                 // Read the state array so a reused row receives replacement metadata.
                 ProfileListCard({
                   widthBp: this.widthBp,
+                  stackedMetadata: !isMediumOrLarger(this.widthBp) && this.fontScale >= 1.2,
                   item: this.catalog.profiles[index],
                   index: index,
                   isSelected: item.id === this.catalog.selectedProfileId,
-                  pendingReconnect: this.sessionActive && this.runningProfileId.length > 0 &&
-                    item.id === this.catalog.selectedProfileId && item.id !== this.runningProfileId,
+                  phase: this.phaseFor(item.id),
                   profileBusy: this.catalog.busy,
                   refreshingProfileId: this.catalog.refreshingProfileId,
                   onSelectProfile: (id: string): void => {
@@ -386,8 +448,19 @@ export struct ProfilesTab {
           .height('100%')
           .width('100%')
           .contentStartOffset(4)
-          .contentEndOffset(tabBottomPadding(this.widthBp) + (this.catalog.error.length > 0 ? 56 : 0))
+          .contentEndOffset(tabBottomPadding(this.widthBp) + (this.catalog.error.length > 0 ? 56 : 0) +
+            (this.phaseFor(this.catalog.selectedProfileId) === 'failed' ? 56 : 0))
           .scrollBar(BarState.Off)
+          if (this.phaseFor(this.catalog.selectedProfileId) === 'failed') {
+            Button(tr('profile_recover_home'))
+              .id('profile-recover-home')
+              .fontSize(ThemeFont.body)
+              .fontColor(ThemeColors.onAccent)
+              .backgroundColor(ThemeColors.accentFill)
+              .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
+              .margin({ bottom: tabBottomPadding(this.widthBp) + (this.catalog.error.length > 0 ? 56 : 0) })
+              .onClick((): void => { this.onRecover(); })
+          }
           if (this.catalog.error.length > 0) {
             Row() {
               FeedbackLine({ errorId: 'profiles-error-banner', message: this.catalog.error })
@@ -405,6 +478,7 @@ export struct ProfilesTab {
       }
     }
     .width('100%')
+    .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
     .height('100%')
   }
 }

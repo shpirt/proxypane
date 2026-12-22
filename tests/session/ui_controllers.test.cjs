@@ -373,6 +373,61 @@ async function main() {
     h.session.dispose();
   }
 
+  // Profile feedback is scoped to the selected target and survives only its own fallback stop.
+  for (const path of ['reload', 'restart', 'failed', 'cancel', 'refresh', 'restartFailed']) {
+    const phases = [];
+    const h = setupHarness({ onStateChange: state => {
+      if (state.profileSwitch) {
+        assert.equal(state.profileSwitch.id, 'prof-b');
+        phases.push(state.profileSwitch.phase);
+      }
+    } });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    const id = path === 'refresh' ? 'prof-a' : 'prof-b';
+    h.setSelectedRef(id + ':r2');
+    h.session.setSelectedProfile(id, makeRouting());
+    if (path.startsWith('restart')) h.client.reloadError = new Error('reload_unsupported');
+    if (path === 'restartFailed') h.client.start = async () => makeSnapshot('ending', 'Idle', 'bad');
+    if (path === 'failed') h.client.reloadError = new Error('core_error');
+    if (path === 'cancel') h.client.reload = async () => {
+      await h.session.disconnectVpn();
+      throw new Error('reload_unsupported');
+    };
+    const ok = await h.session.reloadSelectedProfile();
+    assert.equal(ok, ['reload', 'restart', 'refresh'].includes(path), path);
+    assert.equal(phases.includes('switching'), path !== 'refresh', path);
+    assert.equal(phases.includes('reconnecting'), path.startsWith('restart'), path);
+    if (path === 'failed' || path === 'restartFailed') {
+      assert.deepEqual(h.session.snapshot().profileSwitch, { id: 'prof-b', phase: 'failed' });
+      h.session.setSelectedProfile('prof-c', makeRouting());
+    }
+    assert.equal(h.session.snapshot().profileSwitch, undefined, path);
+    h.session.dispose();
+  }
+
+  // Start admission alone cannot dismiss the reconnect cue. Only the matching operation can finish it.
+  for (const finalState of ['Connected', 'Failed']) {
+    const h = setupHarness();
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    h.setSelectedRef('prof-b:r2');
+    h.session.setSelectedProfile('prof-b', makeRouting());
+    h.client.reloadError = new Error('reload_unsupported');
+    let operation;
+    h.client.start = async op => {
+      operation = op;
+      return makeSnapshot('session', 'Starting', op);
+    };
+    assert.equal(await h.session.reloadSelectedProfile(), true);
+    h.session.observeSnapshot(makeSnapshot('session', 'Failed', 'stale', 'core_error'));
+    assert.equal(h.session.snapshot().profileSwitch.phase, 'reconnecting');
+    h.session.observeSnapshot(makeSnapshot('session', finalState, operation,
+      finalState === 'Failed' ? 'core_error' : 'none'));
+    assert.equal(h.session.snapshot().profileSwitch?.phase, finalState === 'Failed' ? 'failed' : undefined);
+    h.session.dispose();
+  }
+
   // A changed selection during the reconnect delay invalidates the prepared policy.
   {
     const h = setupHarness({ delay: async () => {
@@ -385,6 +440,7 @@ async function main() {
     h.session.setSelectedProfile('prof-b', makeRouting(), 'jp-01');
     h.client.reloadError = new Error('reload_unsupported');
     assert.equal(await h.session.reloadSelectedProfile(), false);
+    assert.equal(h.session.snapshot().profileSwitch, undefined);
     assert.equal(h.calls.filter(c => c[0] === 'start').length, 1);
     h.session.dispose();
   }

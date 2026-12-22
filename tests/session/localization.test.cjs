@@ -70,7 +70,8 @@ for (const folder of [path.join(root, 'ets'), path.resolve(__dirname, '../../mod
     checkCall(source);
   }
 }
-const { quotaUsageText, formatExpiry, quotaPercent } = load('ProfileFormat.js');
+const { quotaUsedLabel, quotaTotalSuffix, formatExpiry, quotaPercent } = load('ProfileFormat.js');
+const quotaUsageText = q => quotaUsedLabel(q) + quotaTotalSuffix(q);
 const gib = 1024 ** 3;
 const quota = { upload: gib, download: gib / 2, total: 3 * gib };
 assert.equal(quotaPercent({ ...quota, total: 0 }), 0);

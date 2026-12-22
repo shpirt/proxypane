@@ -1,17 +1,26 @@
 import { SubscriptionQuota } from '@proxypane/profile-store';
 import { isLargeBreakpoint, ThemeColors, ThemeFont, ThemeRadius } from '../theme/ThemeTokens';
-import { formatExpiry, quotaExceeded, quotaPercent, quotaUsageText, quotaUsedBytes } from './ProfileFormat';
+import { formatExpiry, quotaExceeded, quotaPercent, quotaUsedLabel, quotaTotalSuffix, quotaUsedBytes } from './ProfileFormat';
 
 @ComponentV2
 struct ProfileQuotaLabels {
   @Require @Param quota: SubscriptionQuota;
 
+  @Param card: boolean = false;
+
   build() {
     Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
-      Text(quotaUsageText(this.quota))
-        .fontSize(ThemeFont.caption)
+      Text() {
+        Span(quotaUsedLabel(this.quota))
+          .fontSize(this.card ? 13 : ThemeFont.caption)
+          .fontColor(quotaExceeded(this.quota) ? ThemeColors.statusError :
+            (this.card ? ThemeColors.textPrimary : ThemeColors.textSecondary))
+        Span(quotaTotalSuffix(this.quota))
+          .fontSize(ThemeFont.caption)
+          .fontColor(quotaExceeded(this.quota) ? ThemeColors.statusError :
+            (this.card ? ThemeColors.textMuted : ThemeColors.textSecondary))
+      }
         .fontWeight(quotaExceeded(this.quota) ? FontWeight.Medium : FontWeight.Regular)
-        .fontColor(quotaExceeded(this.quota) ? ThemeColors.statusError : ThemeColors.textSecondary)
         .fontFeature("'tnum' 1")
         .margin({ right: 8 })
 
@@ -33,8 +42,8 @@ export struct ProfileQuotaSummary {
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
 
   build() {
-    Column({ space: isLargeBreakpoint(this.widthBp) ? 10 : 6 }) {
-      ProfileQuotaLabels({ quota: this.quota })
+    Column({ space: (isLargeBreakpoint(this.widthBp) ? 10 : 6) + (this.variant === 'home' ? 0 : 2) }) {
+      ProfileQuotaLabels({ quota: this.quota, card: this.variant !== 'home' })
 
       if (this.quota.total > 0) {
         Row() {
@@ -44,7 +53,8 @@ export struct ProfileQuotaSummary {
             .height(this.variant === 'home' ? 3 : 4)
             .borderRadius(ThemeRadius.pill)
             .backgroundColor(quotaExceeded(this.quota) ? ThemeColors.statusError :
-              (this.variant === 'unselected' ? ThemeColors.profileQuotaMuted : ThemeColors.accentText))
+              (this.variant === 'home' ? ThemeColors.accentText :
+                (this.variant === 'selected' ? ThemeColors.profileQuotaActive : ThemeColors.profileQuotaMuted)))
         }
         .width('100%')
         .height(this.variant === 'home' ? 3 : 4)

@@ -1,5 +1,5 @@
 import {
-  ConnectionStatus, DnsStrategy, ProfileRoutingCapabilities, RoutingMode, ServiceSnapshot,
+  ConnectionStatus, DnsStrategy, ProfileSwitchState, ProfileRoutingCapabilities, RoutingMode, ServiceSnapshot,
   SessionBusyFlags, sessionCommandBusy, sessionVisiblyBusy, UiSessionCoordinator, UiSessionState
 } from '@proxypane/contract';
 
@@ -32,6 +32,7 @@ export class SessionPresentation implements SessionBusyFlags {
   @Trace stopBusy: boolean = false;
   @Trace switchingPolicy: boolean = false;
   @Trace policyRestarting: boolean = false;
+  @Trace profileSwitch: ProfileSwitchState | undefined = undefined;
   @Trace runningProfileId: string = '';
   @Trace routingMode: RoutingMode = 'rule';
   @Trace dnsStrategy: DnsStrategy = 'profile';
@@ -82,6 +83,7 @@ export class SessionPresentation implements SessionBusyFlags {
     this.stopBusy = state.stopBusy;
     this.switchingPolicy = state.switchingPolicy;
     this.policyRestarting = state.policyRestarting;
+    this.profileSwitch = state.profileSwitch;
     this.runningProfileId = state.runningProfileId;
     this.routingMode = state.routingMode;
     this.dnsStrategy = state.dnsStrategy;

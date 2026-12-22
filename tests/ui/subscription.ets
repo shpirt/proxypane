@@ -4,7 +4,7 @@ import { FetchResponse, HttpTransport } from '@proxypane/profile-store';
 // Installed only in the isolated latency build. No network fallback.
 export class UITestSubscription implements HttpTransport {
   async get(url: string): Promise<FetchResponse> {
-    if (url !== 'https://profile.invalid/ui-b') throw new Error('Unexpected subscription');
+    if (url !== 'https://profile.invalid/ui-b' && url !== 'https://profile.invalid/ui-b/second') throw new Error('Unexpected subscription');
     const body = '{"dns":{"servers":[{"type":"udp","tag":"bootstrap","server":"192.0.2.53"}]},' +
       '"outbounds":[{"type":"socks","tag":"Atlas","server":"192.0.2.1","server_port":1080}],' +
       '"route":{"rules":[],"final":"Atlas"}}';

@@ -119,6 +119,8 @@ export async function editProfile(driver: Driver): Promise<void> {
 
 export async function profiles(driver: Driver): Promise<void> {
   await tab(driver, 'profiles');
+  await required(driver, 'profile-card-0');
+  if (await driver.findComponent(ON.id('profiles-refresh-all-btn'))) throw new Error('Refresh without subscriptions');
   for (const first of [true, false]) {
     await tap(driver, 'profiles-add-btn');
     await tap(driver, 'add-menu-subscription');

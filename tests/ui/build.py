@@ -61,8 +61,14 @@ def inject_latency(app, stale=False):
         index.write_text("import { nodeSample } from '../control/UITestNodes';\n" + index.read_text())
         replace(index, '  aboutToAppear(): void {', '''  private readonly sampleProfile = (phase: string): void => {
     if (this.catalog.profiles.length !== 2) throw new Error('Expected two profiles');
-    this.session.active = phase !== 'offline';
-    this.session.runningProfileId = phase === 'offline' ? '' : this.catalog.profiles[phase === 'a' ? 0 : 1].id;
+    const id = this.catalog.profiles[1].id;
+    this.session.active = phase !== 'offline' && phase !== 'reconnecting';
+    this.session.runningProfileId = this.session.active ? (phase === 'b' ? id : this.catalog.profiles[0].id) : '';
+    if (phase === 'switching' || phase === 'reconnecting' || phase === 'failed') {
+      this.session.profileSwitch = { id: id, phase: phase };
+    } else {
+      this.session.profileSwitch = undefined;
+    }
   };
 
   private readonly sampleNodes = (phase: string): void => {

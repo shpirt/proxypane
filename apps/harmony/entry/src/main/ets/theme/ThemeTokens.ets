@@ -26,6 +26,7 @@ export class ThemeColors {
   static readonly alertAmberBg: Resource = $r('app.color.alert_amber_bg');
   static readonly alertRedBg: Resource = $r('app.color.alert_red_bg');
   static readonly tileSelectedBg: Resource = $r('app.color.tile_selected_bg');
+  static readonly profileQuotaActive: Resource = $r('app.color.profile_quota_active');
   static readonly profileQuotaMuted: Resource = $r('app.color.profile_quota_muted');
   static readonly tileSelectedRing: Resource = $r('app.color.tile_selected_ring');
 }
