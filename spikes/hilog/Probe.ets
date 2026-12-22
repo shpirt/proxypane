@@ -12,7 +12,18 @@ struct Index {
 
   aboutToDisappear(): void {
     if (this.timer >= 0) clearTimeout(this.timer);
+    if (this.busy) this.restore();
+  }
+
+  private restore(): void {
+    this.timer = -1;
     this.busy = false;
+    try {
+      hilog.setOutputType(hilog.OutputType.DEFAULT);
+      hilog.warn(0xD402, 'PPOutside', 'AFTER%{public}s', this.begin.toString());
+    } catch (_) {
+      this.result += '\n输出恢复失败';
+    }
   }
 
   aboutToAppear(): void {
@@ -49,37 +60,36 @@ struct Index {
         }
         this.timer = setTimeout((): void => {
           this.inspect();
-          try {
-            hilog.setOutputType(hilog.OutputType.DEFAULT);
-            hilog.warn(0xD402, 'PPOutside', 'AFTER%{public}s', this.begin.toString());
-          } catch (_) {
-            this.result += '\n输出恢复失败';
-          }
-          this.busy = false;
+          this.restore();
         }, 1600);
       }, 1200);
     } catch (_) {
       this.result += '\n设置失败';
-      this.busy = false;
+      this.restore();
     }
   }
 
   private inspect(): void {
     try {
-      const files = hilog.getLogFile(300).slice(0, 8);
+      const files = hilog.getLogFile(300);
+      if (files.length > 8) throw new Error('probe_too_many_files');
 
       let text: string = '';
       let size = 0;
       for (const path of files) {
         const local = path.startsWith('/') ? path : hilog.getOutputDir() + '/' + path;
 
-        size += fileIo.statSync(local).size;
+        const expected = fileIo.statSync(local).size;
+        if (expected >= 65536) throw new Error('probe_file_too_large');
+        size += expected;
         const file = fileIo.openSync(local, fileIo.OpenMode.READ_ONLY);
         try {
           const bytes = new ArrayBuffer(65536);
           const count = fileIo.readSync(file.fd, bytes);
           const view = new Uint8Array(bytes);
-          if (count === bytes.byteLength) throw new Error('probe_file_too_large');
+          if (count !== expected || fileIo.statSync(file.fd).size !== expected) {
+            throw new Error('probe_file_changed');
+          }
 
           for (let pos = 0; pos < count; pos++) {
             if (view[pos] >= 32 && view[pos] < 127) text += String.fromCharCode(view[pos]);
@@ -96,7 +106,7 @@ struct Index {
           '  N ' + (text.includes('NAT' + key) ? '1' : '0') + '  外 ' + (text.includes('OUTW' + key) ? '1' : '0');
       }
     } catch (_) {
-      this.result += '\n读取失败或单文件达到 64 KiB，请用空白隔离包复测';
+      this.result += '\n读取不完整、文件超过 8 个或单文件达到 64 KiB，请用空白隔离包复测';
     }
   }
 

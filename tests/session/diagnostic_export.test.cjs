@@ -26,6 +26,14 @@ for (const locale of ['base', 'zh_Hant', 'zh_Hans']) {
   assert.deepEqual(buildDiagnosticFiles(context, { entries, missed: 9, failed: true }, events), files);
 }
 assert.match(files.summary, /Unread entries: 9/);
+assert.match(files.summary, /Kernel coverage: partial/);
+assert.match(files.summary, /Kernel UTC range: 2026-02-03T05:06:07.000Z .. 2026-02-03T05:06:07.511Z/);
+const mixed = buildDiagnosticFiles(context,
+  { entries, source: 'mixed', failed: true, missed: 0, mode: 'disabled' }, []).summary;
+assert.match(mixed, /service ring \+ display cache/);
+assert.match(mixed, /Kernel mode at first page: disabled/);
+assert.match(buildDiagnosticFiles(context, { entries: [], mode: 'private', missed: 0 }, []).summary,
+  /Kernel mode at first page: unknown/);
 assert.match(files.summary, /Kernel logs: 512/);
 assert.match(files.summary, /display cache only/);
 assert.match(buildDiagnosticFiles(context, { entries: [], source: 'service', missed: 0, failed: false }, []).summary,

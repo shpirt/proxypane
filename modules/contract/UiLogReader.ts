@@ -1,12 +1,14 @@
-import { LogEntry, LogPage, MAX_LOG_LIMIT } from './ControlProtocol';
+import { LogEntry, LogMode, LogPage, MAX_LOG_LIMIT } from './ControlProtocol';
 
 // Bound the UI independently of the core ring. Keep at most two display batches.
 const MAX_PAGES = 4;
+const EXPORT_PAGES = 64;
 const HISTORY_LIMIT = 2 * MAX_PAGES * MAX_LOG_LIMIT;
 const IDLE_MS = 2000;
 
 export interface UiLogState {
-  source?: 'service' | 'cache';
+  source?: 'service' | 'cache' | 'mixed';
+  mode?: LogMode;
   entries: LogEntry[];
   missed: number;
   failed: boolean;
@@ -14,6 +16,7 @@ export interface UiLogState {
 }
 
 export interface UiLogPorts {
+  now?: () => number;
   // Empty while the page is hidden or the service is unavailable.
   activeEpoch: () => string;
   pull: (afterSeq: number, limit: number) => Promise<LogPage>;
@@ -38,6 +41,7 @@ export class UiLogReader {
   private floor: number = 0;
   private clearing: boolean = false;
   private state: UiLogState = { entries: [], missed: 0, failed: false, cleared: false };
+  private exportGeneration: number = 0;
   private generation: number = 0;
   private timer: number | undefined = undefined;
   private automatic: boolean = false;
@@ -65,6 +69,11 @@ export class UiLogReader {
   }
 
   stop(): void {
+    this.exportGeneration++;
+    this.pause();
+  }
+
+  pause(): void {
     this.automatic = false;
     this.generation++;
     this.pending = false;
@@ -85,20 +94,23 @@ export class UiLogReader {
     const cursor = this.cursor;
     if (epoch && this.ports.clearThrough && cursor > 0) {
       if (epoch !== this.epoch) throw new Error('log_session_changed');
+      this.exportGeneration++;
       this.clearing = true;
       try {
         const result = await this.ports.clearThrough(cursor);
         if (this.epoch !== epoch || (result.clearedThrough ?? 0) < cursor) throw new Error('clear_failed');
+        this.floor = Math.max(this.floor, result.clearedThrough ?? cursor);
       } finally {
         this.clearing = false;
       }
       // A refresh may have completed during the acknowledgement. Re-read any newer rows.
-      this.cursor = cursor;
+      this.cursor = Math.max(cursor, this.floor);
     }
     this.clear();
   }
 
   clear(): void {
+    this.exportGeneration++;
     this.floor = this.cursor;
     this.generation++;
     this.pending = false;
@@ -107,7 +119,18 @@ export class UiLogReader {
     this.schedule(IDLE_MS);
   }
 
-  // Only called after confirmation. Never change the display cursor or follow a moving tail.
+  // A different client may have cleared the service while this page was suspended.
+  private acceptFloor(page: LogPage): void {
+    const floor = page.clearedThrough ?? 0;
+    if (floor <= this.floor) return;
+    this.floor = floor;
+    this.cursor = Math.max(this.cursor, floor);
+    const entries = this.state.entries.filter((row: LogEntry): boolean => row.seq > floor);
+    this.state = { entries, missed: 0, failed: this.state.failed, cleared: entries.length === 0 };
+    this.ports.publish(this.state);
+  }
+
+  // Only a service clear may move the display cursor. Never follow a moving tail.
   async exportSnapshot(): Promise<UiLogState> {
     const epoch = this.ports.activeEpoch();
     if (this.clearing) throw new Error('clear_pending');
@@ -116,14 +139,18 @@ export class UiLogReader {
         cleared: this.state.cleared, source: 'cache' };
     }
     this.observeEpoch(epoch);
-    const generation = this.generation;
+    const generation = this.exportGeneration;
+    const cache = this.state.entries;
+    let floor = this.floor;
+    let mode: LogMode | undefined = undefined;
     const entries: LogEntry[] = [];
     let cursor = this.floor;
     let end: number | undefined = undefined;
     let missed = 0;
-    const deadline = Date.now() + 5000;
-    for (let i = 0; i < 64; i++) {
-      const remaining = deadline - Date.now();
+    const now = this.ports.now ?? ((): number => Date.now());
+    const deadline = now() + 5000;
+    for (let i = 0; i < EXPORT_PAGES; i++) {
+      const remaining = deadline - now();
       if (remaining <= 0) break;
       let page: LogPage;
       let timer: number | undefined = undefined;
@@ -134,26 +161,41 @@ export class UiLogReader {
         page = await Promise.race([this.ports.pull(cursor, MAX_LOG_LIMIT), timeout]);
         checkPage(page, cursor);
       } catch (_error) {
-        if (generation !== this.generation || epoch !== this.ports.activeEpoch()) throw new Error('log_session_changed');
+        if (generation !== this.exportGeneration || floor !== this.floor || epoch !== this.ports.activeEpoch()) throw new Error('log_session_changed');
         break;
       } finally {
         if (timer !== undefined) clearTimeout(timer);
       }
-      if (generation !== this.generation || epoch !== this.ports.activeEpoch() ||
-        (i > 0 && (page.clearedThrough ?? 0) > cursor)) throw new Error('log_session_changed');
-      if (end === undefined) end = page.latestSeq ?? page.nextSeq;
-      if (page.latestSeq === undefined || page.latestSeq < end) break;
+      if (generation !== this.exportGeneration || epoch !== this.ports.activeEpoch()) {
+        throw new Error('log_session_changed');
+      }
+      this.acceptFloor(page);
+      if (end === undefined) {
+        floor = this.floor;
+        cursor = floor;
+        end = page.latestSeq ?? page.nextSeq;
+        mode = page.mode;
+      }
+      if (floor !== this.floor || floor > page.nextSeq) {
+        throw new Error('log_session_changed');
+      }
+      if (now() >= deadline || page.latestSeq === undefined || page.latestSeq < end) break;
       missed += Math.min(page.dropped, Math.max(0, end - cursor));
       for (const entry of page.entries) {
-        if (entry.seq <= end) entries.push(entry);
+        if (entry.seq > floor && entry.seq <= end) entries.push(entry);
       }
       cursor = page.nextSeq;
       if (cursor >= end) {
-        return { entries, missed, failed: false, cleared: false, source: 'service' };
+        return { entries, missed, failed: false, cleared: false, source: 'service', mode };
       }
       if (page.entries.length === 0) break;
     }
-    return { entries, missed, failed: true, cleared: false, source: 'service' };
+    // Successful pages already cover every sequence through cursor (including known
+    // overwrites). Append only the disjoint, bounded tail visible at confirmation.
+    const tail = cache.filter((row: LogEntry): boolean =>
+      row.seq > cursor && (end === undefined || row.seq <= end));
+    return { entries: entries.concat(tail).slice(-EXPORT_PAGES * MAX_LOG_LIMIT), missed, failed: true, cleared: false, mode,
+      source: tail.length === 0 ? 'service' : entries.length > 0 ? 'mixed' : 'cache' };
   }
 
   private clearWindow(cleared: boolean): void {
@@ -205,6 +247,7 @@ export class UiLogReader {
         let page = await this.ports.pull(cursor, MAX_LOG_LIMIT);
         if (generation !== this.generation || epoch !== this.ports.activeEpoch()) break;
         checkPage(page, cursor);
+        this.acceptFloor(page);
         // A cold page or a long pause must not strand manual refresh at the oldest entries.
         // Seek once per round. Later appends cannot keep this loop chasing a moving end.
         if (i === 0 && page.latestSeq !== undefined &&
@@ -213,6 +256,7 @@ export class UiLogReader {
           const tail = await this.ports.pull(seek, MAX_LOG_LIMIT);
           if (generation !== this.generation || epoch !== this.ports.activeEpoch()) break;
           checkPage(tail, seek);
+          this.acceptFloor(tail);
           missed += page.dropped;
           page = tail;
         }
@@ -229,9 +273,9 @@ export class UiLogReader {
       this.loaded = true;
       // Commit successful pages even if the next failed. Never advance past an unpublished batch.
       if (batch.length > 0 || failed !== this.state.failed) {
-        this.cursor = cursor;
+        this.cursor = Math.max(this.floor, cursor);
         this.state = {
-          entries: this.state.entries.concat(batch).slice(-HISTORY_LIMIT),
+          entries: this.state.entries.concat(batch.filter((row: LogEntry): boolean => row.seq > this.floor)).slice(-HISTORY_LIMIT),
           missed: this.state.missed + missed,
           failed,
           cleared: this.state.cleared && batch.length === 0

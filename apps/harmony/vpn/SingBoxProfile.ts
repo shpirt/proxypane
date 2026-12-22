@@ -6,7 +6,7 @@ import { countProxyNodes, analyzeSingBoxGroups } from './singbox/OutboundGraph';
 import { planSingBoxRouting } from './singbox/RoutingPlan';
 import { deriveRoute } from './singbox/RouteDerivation';
 import {
-  AppPolicy, checkTunnelPlan, DEFAULT_SESSION_POLICY, ProfileRoutingCapabilities, SessionPolicy, TunnelPlan,
+  AppPolicy, checkTunnelPlan, DEFAULT_SESSION_POLICY, isLogMode, LogMode, ProfileRoutingCapabilities, SessionPolicy, TunnelPlan,
   utf8Length, validSessionPolicy
 } from '@proxypane/contract';
 
@@ -29,6 +29,7 @@ export interface SingBoxDerivation {
   notes: string[];
   globalSelectorTag: string;
   nodeCount: number;
+  logMode?: LogMode;
 }
 
 /** Offline capability analysis for routing modes and DNS policy on one sing-box profile. */
@@ -69,6 +70,15 @@ export function analyzeSingBoxRouting(body: string): ProfileRoutingCapabilities 
   }
 }
 
+// Mirror log.ParseLevel aliases only for reporting. The core still validates the input.
+function logMode(log?: JsonObject): LogMode | undefined {
+  if (log?.['disabled'] === true) return 'disabled';
+  const level = log?.['level'] ?? '';
+  if (level === '') return 'info';
+  if (level === 'warning') return 'warn';
+  return isLogMode(level) && level !== 'disabled' ? level : undefined;
+}
+
 /** Throws DerivationError for anything the platform cannot honour or the input cannot be read as. */
 export function deriveSingBox(body: string, policy?: SessionPolicy): SingBoxDerivation {
   const effectivePolicy = policy ?? DEFAULT_SESSION_POLICY;
@@ -104,5 +114,6 @@ export function deriveSingBox(body: string, policy?: SessionPolicy): SingBoxDeri
   }
   const plan = singBoxTunnelPlan(effectiveApps);
   checkTunnelPlan(plan);
-  return { plan: plan, config: config, notes: notes, globalSelectorTag: globalSelectorTag, nodeCount: nodeCount };
+  return { plan: plan, config: config, notes: notes, globalSelectorTag: globalSelectorTag, nodeCount: nodeCount,
+    logMode: logMode(root['log'] as JsonObject) };
 }

@@ -1,5 +1,5 @@
 import {
-  Cancellation, CoreResource, diagnosticCode, PreparedReload, PreparedSession, SessionPolicy, SessionPreparation,
+  Cancellation, CoreResource, diagnosticCode, LogMode, PreparedReload, PreparedSession, SessionPolicy, SessionPreparation,
   SocketProtector, TunnelPlan, TunnelResource
 } from '@proxypane/contract';
 import { NativeCoreResource, NativeSessionBinding } from './NativeCoreResource';
@@ -95,6 +95,7 @@ class StageCore implements CoreResource {
  * side effect is the profile's core working directory (ADR 0009, item 6).
  */
 export class ProfilePreparation implements SessionPreparation {
+  private activeMode?: LogMode;
   private failure: string = '';
   private derivedNotes: string[] = [];
   private derivedGlobalSelectorTag: string = '';
@@ -134,7 +135,8 @@ export class ProfilePreparation implements SessionPreparation {
         tunnel: new StageTunnel(this.tunnels(derived.plan), record),
         core: new StageCore(new NativeCoreResource(this.binding, derived.config, workDir), record),
         plan: derived.plan,
-        globalSelectorTag: derived.globalSelectorTag
+        globalSelectorTag: derived.globalSelectorTag,
+        logMode: derived.logMode
       };
     } catch (error) {
       if (!cancellation.cancelled) {
@@ -161,7 +163,8 @@ export class ProfilePreparation implements SessionPreparation {
         plan: derived.plan,
         config: derived.config,
         workDir: workDir,
-        globalSelectorTag: derived.globalSelectorTag
+        globalSelectorTag: derived.globalSelectorTag,
+        logMode: derived.logMode
       };
     } catch (error) {
       if (cancellation.cancelled || (error instanceof Error && error.message === 'cancelled')) {
@@ -172,6 +175,14 @@ export class ProfilePreparation implements SessionPreparation {
       }
       throw new ReloadError(failureCode(error as Object), true);
     }
+  }
+
+  commitLogMode(mode?: LogMode): void {
+    this.activeMode = mode;
+  }
+
+  logMode(): LogMode | undefined {
+    return this.activeMode;
   }
 
   commitGlobalSelectorTag(tag: string): void {

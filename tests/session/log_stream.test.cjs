@@ -335,6 +335,15 @@ async function testNavigation() {
   logs.refreshHistory();
   assert.equal(reads, 3);
   logs.setAutomatic(true);
+  const refresh = pending;
+  const exporting = logs.reader.exportSnapshot();
+  logs.setAutomatic(false);
+  pending({ ...page(0, 6), latestSeq: 6 });
+  assert.equal((await exporting).entries.length, 6);
+  refresh(page(5, 1));
+  await tick();
+  assert.equal(logs.snapshot.entries.length, 5);
+  logs.setAutomatic(true);
   logs.dispose();
   pending(page(5, 1));
   await tick();
@@ -348,12 +357,14 @@ async function testExport() {
   let epoch = 'vpn';
   let latest;
   let end = 1024;
+  let clock = 0;
   let floor = 0;
   let calls = [];
   let fault = '';
   const reader = new UiLogReader({
     activeEpoch: () => epoch,
     publish: value => { latest = value; },
+    now: () => clock,
     clearThrough: async cursor => {
       if (fault === 'clear') throw new Error('no ack');
       floor = cursor;
@@ -365,12 +376,15 @@ async function testExport() {
       if (fault === 'change') epoch = 'new';
       if (fault === 'stop' && after > 0) reader.stop();
       if (fault === 'clear_mid_read' && after > 0) reader.clear();
+      if (fault === 'expired' && after === 64) clock += 5001;
+      if (fault === 'remote' && after === 64) floor = 64;
+      if (fault === 'first' || (fault === 'late' && after >= 832)) throw new Error('failed');
       if (fault === 'transport' && after > 0) throw new Error('broken');
       if (fault === 'timeout') return new Promise(() => {});
       if (fault === 'gap' && after === 64) return { ...page(after, 64, 1000), latestSeq: 1200 };
       const start = Math.max(after, floor);
       const high = end + (fault === 'grow' && after > 0 ? 200 : 0);
-      return { ...page(start, Math.min(limit, high - start)), latestSeq: high, clearedThrough: floor || undefined };
+      return { ...page(start, Math.min(limit, high - start)), latestSeq: high, mode: 'warn', clearedThrough: floor || undefined };
     }
   });
   // Export first, before the log page has ever been opened.
@@ -386,6 +400,10 @@ async function testExport() {
     await assert.rejects(reader.exportSnapshot(), /log_session_changed/);
     assert.equal(calls.length, 2);
   }
+  fault = 'expired';
+  const expired = await reader.exportSnapshot();
+  assert.equal(expired.failed, true);
+  assert.equal(expired.entries.length, 64);
   fault = 'gap';
   const gap = await reader.exportSnapshot();
   assert.equal(gap.entries.length, 64);
@@ -408,6 +426,16 @@ async function testExport() {
   await tick();
   assert.equal(calls[0], 0);
   assert.equal(latest.entries.length, 256);
+  fault = 'late';
+  const merged = await reader.exportSnapshot();
+  assert.equal(merged.failed, true);
+  assert.equal(merged.source, 'mixed');
+  assert.equal(merged.mode, 'warn');
+  assert.deepEqual(merged.entries.map(e => e.seq), Array.from({ length: 1024 }, (_, i) => i + 1));
+  fault = 'first';
+  assert.deepEqual((await reader.exportSnapshot()).entries, latest.entries);
+  fault = 'remote';
+  await assert.rejects(reader.exportSnapshot(), /log_session_changed/);
   fault = 'clear';
   await assert.rejects(reader.clearDisplay(), /no ack/);
   assert.equal(latest.entries.length, 256);

@@ -2,7 +2,7 @@ import { statistics, VpnExtensionContext, vpnExtension } from '@kit.NetworkKit';
 import { process } from '@kit.ArkTS';
 import { vpnLog } from './HarmonyLog';
 import {
-  ConnectionCounts, parseConnectionCountsJson, ConnectionArgs, ConnectionPage, parseConnectionPageJson, CONTROL_SOCKET, GroupsPage, LogPage, ModeState, parseGroupsPageJson, parseLogPageJson, parseModeStateJson,
+  ConnectionCounts, parseConnectionCountsJson, ConnectionArgs, ConnectionPage, parseConnectionPageJson, CONTROL_SOCKET, GroupsPage, LogMode, LogPage, ModeState, parseGroupsPageJson, parseLogPageJson, parseModeStateJson,
   parseProbePageJson, ProbeArgs, ProbePage, ProcessEventKind, TunnelPlan, TunnelResource
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
@@ -200,6 +200,10 @@ class ProductionSessions implements SessionFactory {
     return this.preparation.failureReason();
   }
 
+  logMode(): LogMode | undefined {
+    return this.preparation.logMode();
+  }
+
   globalSelectorTag(): string {
     return this.preparation.globalSelectorTag();
   }
@@ -236,6 +240,5 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
       globalSelectorTag: (): string => sessions.globalSelectorTag()
     });
   host.open();
-  vpnLog.info('control endpoint open');
   return host;
 }

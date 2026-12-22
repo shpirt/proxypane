@@ -1,4 +1,4 @@
-import { ServiceSnapshot } from './ControlProtocol';
+import { isLogMode, ServiceSnapshot } from './ControlProtocol';
 import { ConnectionStatus } from './ControlSessionClient';
 import { CoreDescriptor } from './CoreDescriptor';
 import { ProcessGroup, processMessage } from './ProcessHistory';
@@ -86,7 +86,13 @@ export function buildDiagnosticFiles(input: DiagnosticContext, view: UiLogState,
   groups: ProcessGroup[]): DiagnosticFiles {
   const summary = summaryLines(input, view.missed);
   const kernel: string[] = [];
+  let earliest = Infinity;
+  let latest = 0;
   for (const entry of view.entries) {
+    if (entry.tsMs > 0 && entry.tsMs <= 8640000000000000) {
+      earliest = Math.min(earliest, entry.tsMs);
+      latest = Math.max(latest, entry.tsMs);
+    }
     const text = entry.text.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ');
     kernel.push(`${timestamp(entry.tsMs)} #${entry.seq} [${entry.level}] ${text}`);
   }
@@ -101,7 +107,12 @@ export function buildDiagnosticFiles(input: DiagnosticContext, view: UiLogState,
       events++;
     }
   }
-  const source = view.source === 'service' ? 'service ring' : 'display cache only';
+  const source = view.source === 'service' ? 'service ring' :
+    view.source === 'mixed' ? 'service ring + display cache' : 'display cache only';
+  const coverage = view.failed ? 'partial' : view.source !== 'service' ? 'cache only' :
+    view.missed > 0 ? 'overwritten' : 'complete';
+  summary.push(`Kernel mode at first page: ${isLogMode(view.mode) ? view.mode : 'unknown'}`,
+    `Kernel coverage: ${coverage}`, `Kernel UTC range: ${timestamp(earliest)} .. ${timestamp(latest)}`);
   summary.push(`Kernel logs: ${kernel.length} (${source}, unfiltered, unredacted)`, `Process logs: ${events}`);
   if (view.failed) summary.push('Latest kernel log read failed. Only previously read entries are included.');
   return {
