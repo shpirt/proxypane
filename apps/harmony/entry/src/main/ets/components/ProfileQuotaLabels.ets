@@ -29,7 +29,7 @@ struct ProfileQuotaLabels {
 @ComponentV2
 export struct ProfileQuotaSummary {
   @Require @Param quota: SubscriptionQuota;
-  @Param trackHeight: number = 3;
+  @Param variant: 'home' | 'selected' | 'unselected' = 'home';
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
 
   build() {
@@ -41,14 +41,15 @@ export struct ProfileQuotaSummary {
           Row()
             .width(`${quotaPercent(this.quota).toFixed(4)}%`)
             .constraintSize({ minWidth: quotaUsedBytes(this.quota) > 0 ? 2 : 0 })
-            .height(this.trackHeight)
+            .height(this.variant === 'home' ? 3 : 4)
             .borderRadius(ThemeRadius.pill)
-            .backgroundColor(quotaExceeded(this.quota) ? ThemeColors.statusError : ThemeColors.accentText)
+            .backgroundColor(quotaExceeded(this.quota) ? ThemeColors.statusError :
+              (this.variant === 'unselected' ? ThemeColors.profileQuotaMuted : ThemeColors.accentText))
         }
         .width('100%')
-        .height(this.trackHeight)
+        .height(this.variant === 'home' ? 3 : 4)
         .borderRadius(ThemeRadius.pill)
-        .backgroundColor(ThemeColors.bgSub)
+        .backgroundColor(this.variant === 'selected' ? ThemeColors.hoverEdge : ThemeColors.bgSub)
       }
     }
     .width('100%')

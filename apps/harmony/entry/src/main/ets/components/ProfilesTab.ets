@@ -96,8 +96,8 @@ struct ProfileListCard {
               if (this.isSelected) {
                 SymbolGlyph($r('sys.symbol.checkmark'))
                   .id(`profile-check-${this.index}`)
-                  .fontSize(17)
-                  .fontWeight(FontWeight.Medium)
+                  .fontSize(18)
+                  .fontWeight(FontWeight.Bold)
                   .fontColor([ThemeColors.accentText])
                   .margin({ left: 6 })
                   .flexShrink(0)
@@ -130,7 +130,7 @@ struct ProfileListCard {
           .alignItems(HorizontalAlign.Start)
           if (isMediumOrLarger(this.widthBp) && this.item.quota !== null) {
             Column() {
-              ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp, trackHeight: 4 })
+              ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp, variant: this.isSelected ? 'selected' : 'unselected' })
             }
             .id(`profile-quota-${this.index}`)
             .width('40%')
@@ -221,7 +221,7 @@ struct ProfileListCard {
 
       if (!isMediumOrLarger(this.widthBp) && this.item.quota !== null) {
         Column() {
-          ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp, trackHeight: 4 })
+          ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp, variant: this.isSelected ? 'selected' : 'unselected' })
         }
         .id(`profile-quota-${this.index}`)
         .width('100%')
@@ -234,9 +234,10 @@ struct ProfileListCard {
     }
     .width('100%')
     .id(`profile-card-${this.index}`)
-    .backgroundColor(this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.bgCard)
+    .backgroundColor(this.isSelected ? ThemeColors.tileSelectedBg :
+      (this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.bgCard))
     .borderRadius(ThemeRadius.card)
-    .border({ width: 1, color: this.isSelected ? ThemeColors.tileSelectedRing :
+    .border({ width: 1, color: this.isSelected ? ThemeColors.profileSelectedRing :
       (this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge : Color.Transparent) })
     .hoverEffect(HoverEffect.None)
     .onHover((over: boolean): void => {
