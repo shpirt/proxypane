@@ -14,6 +14,7 @@ const cryptoFramework = { CryptoMode: {} };
 fake('@kit.UniversalKeystoreKit', { huks });
 fake('@kit.CryptoArchitectureKit', { cryptoFramework });
 fake('@kit.PerformanceAnalysisKit', { hilog: { warn: (...values) => warnings.push(values) } });
+const { hilog } = require('@kit.PerformanceAnalysisKit');
 fake('@kit.ArkTS', { util: { TextEncoder, TextDecoder: { create: () => new TextDecoder() } } });
 fake('@kit.CoreFileKit', { fileIo: {} });
 fake('@kit.AbilityKit', { contextConstant: { AreaMode: { EL2: 2 } } });
@@ -48,7 +49,8 @@ const unwrap = () => new HuksKeyWrapper('unused')
   .unwrap(new Uint8Array(60), new Uint8Array(1));
 
 for (const synchronous of [true, false]) {
-  test(`finish failure survives ${synchronous ? 'synchronous' : 'asynchronous'} abort and lookup errors`, async () => {
+  test(`finish failure survives ${synchronous ? 'synchronous' : 'asynchronous'} abort and lookup errors`, async t => {
+    t.mock.method(Date, 'now', () => synchronous ? 10000 : 15000);
     const calls = [];
     const fail = () => {
       if (synchronous) throw providerError(12000005);
@@ -65,10 +67,23 @@ for (const synchronous of [true, false]) {
       return true;
     });
     assert.deepEqual(calls, [['abort', 5], ['lookup']]);
-    assert.ok(warnings.length > 0);
+    assert.equal(warnings.length, 2);
+    for (const warning of warnings) assert.deepEqual(warning.slice(0, 2), [0xD403, 'PPProfile']);
     assert.doesNotMatch(JSON.stringify(warnings), /private provider detail/);
   });
 }
+
+test('broken log sink cannot mask finish failure or interrupt abort and lookup', async t => {
+  const calls = [];
+  t.mock.method(Date, 'now', () => 20000);
+  t.mock.method(hilog, 'warn', () => { calls.push('log'); throw new Error('sink failed'); });
+  huks.initSession = async () => ({ handle: 9 });
+  huks.finishSession = async () => { throw providerError(12000006); };
+  huks.abortSession = async () => { calls.push('abort'); throw providerError(12000005); };
+  huks.hasKeyItem = async () => { calls.push('lookup'); throw providerError(12000005); };
+  await assert.rejects(unwrap(), storeError('keystore_error'));
+  assert.deepEqual(calls, ['abort', 'log', 'lookup', 'log']);
+});
 
 test('missing key and unavailable provider stay distinct without a live handle', async () => {
   let aborted = 0;

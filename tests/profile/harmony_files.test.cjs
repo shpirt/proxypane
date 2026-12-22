@@ -6,6 +6,7 @@ const { fake } = require('../session/resolve.cjs');
 let fault, calls, bytes, closes, pending, official, synced;
 const warnings = [];
 fake('@kit.PerformanceAnalysisKit', { hilog: { warn: (...args) => warnings.push(args) } });
+const { hilog } = require('@kit.PerformanceAnalysisKit');
 fake('@kit.CoreFileKit', { fileIo: {
   OpenMode: { CREATE: 1, TRUNC: 2, WRITE_ONLY: 4 },
   openSync(name) {
@@ -47,7 +48,11 @@ fake('@kit.CoreFileKit', { fileIo: {
 } });
 const { writeAtomicBytesSync } = require(path.join(path.dirname(process.argv[2]), 'harmony/HarmonyFileIo.js'));
 const data = Uint8Array.from({ length: 131073 }, (_, i) => i % 251);
+const now = Date.now;
+let clock = 10000;
+Date.now = () => clock;
 for (fault of ['zero', 'oversize', 'write', 'sync', 'close', 'rename', 'write+close', 'write+unlink', 'write+close+unlink', '']) {
+  clock += 5000;
   warnings.length = 0;
   calls = closes = 0;
   bytes = [];
@@ -65,6 +70,39 @@ for (fault of ['zero', 'oversize', 'write', 'sync', 'close', 'rename', 'write+cl
   assert.equal(closes, 1);
   assert.equal(pending, fault.includes('unlink'));
   assert.equal(warnings.length, fault.split('+').length - 1);
+  if (fault === 'write+close+unlink') {
+    // Independent cleanup events each log once, then suppress their own repeats.
+    assert.notEqual(warnings[0][3], warnings[1][3]);
+    assert.throws(write, { message: 'write' });
+    assert.equal(warnings.length, 2);
+  }
+  for (const warning of warnings) assert.deepEqual(warning.slice(0, 2), [0xD403, 'PPProfile']);
   assert.ok(!JSON.stringify(warnings).includes('private path'));
+}
+// A fault in level checking or logging must never hide the write error or skip unlink.
+clock += 5000;
+try {
+  for (const failure of ['off', 'level', 'sink', 'ok']) {
+    let writes = 0, checked;
+    hilog.isLoggable = (...args) => {
+      checked = args;
+      if (failure === 'level') throw new Error('level failed');
+      return failure !== 'off';
+    };
+    hilog.warn = () => {
+      writes++;
+      if (failure === 'sink') throw new Error('sink failed');
+    };
+    fault = 'write+close';
+    calls = closes = 0;
+    assert.throws(() => writeAtomicBytesSync('destination', 'temp', data), { message: 'write' });
+    assert.equal(closes, 1);
+    assert.equal(pending, false);
+    assert.deepEqual(checked, [0xD403, 'PPProfile', 5]);
+    assert.equal(writes, failure === 'ok' || failure === 'sink' ? 1 : 0);
+    clock += 5000;
+  }
+} finally {
+  Date.now = now;
 }
 console.log('PASS: Harmony file adapter short writes, sync, close, rename and cleanup');

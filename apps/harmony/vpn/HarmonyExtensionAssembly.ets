@@ -220,7 +220,7 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
     new HarmonyExtensionExit(input.bundleName, input.abilityName, input.record, input.isCurrent),
     { epoch: input.epoch, revision: input.revision, idleMs: IDLE_MS, flushMs: FLUSH_MS },
     (event: string, level: 'info' | 'warn', count?: number): void => {
-      if (level === 'warn') vpnLog.warn(event);
+      if (level === 'warn') vpnLog.warn(event, count);
       else vpnLog.info(event, count);
     },
     {

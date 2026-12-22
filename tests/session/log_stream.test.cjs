@@ -353,6 +353,54 @@ async function testNavigation() {
   reopen();
 }
 
+async function testStaleResponses() {
+  for (const staleExport of [true, false]) {
+    let visible;
+    const queue = [];
+    const reader = new UiLogReader({
+      activeEpoch: () => 'live',
+      publish: state => { visible = state; },
+      pull: () => new Promise(resolve => queue.push(resolve))
+    });
+    const old = { ...page(0, 63, 19), latestSeq: 82 };
+    const current = { ...page(50, 32), clearedThrough: 50, latestSeq: 82 };
+    if (staleExport) {
+      const pending = reader.exportSnapshot();
+      reader.refresh();
+      // Ordered replies in one event turn. Export has an extra Promise.race hop.
+      queue.shift()(old);
+      queue.shift()(current);
+      await assert.rejects(pending, /log_session_changed/);
+    } else {
+      reader.refresh();
+      const pending = reader.exportSnapshot();
+      queue.pop()(current);
+      const snapshot = await pending;
+      assert.equal(snapshot.missed, 0);
+      queue.shift()(old);
+    }
+    await tick();
+    assert.deepEqual(visible.entries, current.entries);
+    assert.equal(visible.missed, 0);
+  }
+
+  // Clearing part of an overwritten range must retain the gap above the clear.
+  let visible;
+  const queue = [];
+  const reader = new UiLogReader({
+    activeEpoch: () => 'live',
+    publish: state => { visible = state; },
+    pull: () => new Promise(resolve => queue.push(resolve))
+  });
+  reader.refresh();
+  const pending = reader.exportSnapshot();
+  queue.pop()({ ...page(10, 63, 9), clearedThrough: 10, latestSeq: 82 });
+  assert.equal((await pending).missed, 9);
+  queue.shift()({ ...page(0, 63, 19), latestSeq: 82 });
+  await tick();
+  assert.equal(visible.missed, 9);
+}
+
 async function testClearedGaps() {
   let visible, fault = '', clock = 0;
   const reader = new UiLogReader({
@@ -533,7 +581,7 @@ async function testExport() {
   await assert.rejects(reader.exportSnapshot(), /log_session_changed/);
 }
 
-testRefresh().then(testNavigation).then(testExport).then(testSharedClear).then(testClearedGaps)
+testRefresh().then(testNavigation).then(testExport).then(testSharedClear).then(testClearedGaps).then(testStaleResponses)
   .then(() => console.log('PASS: bounded log refresh, filtering and lazy rows')).catch(error => {
   console.error(error);
   process.exitCode = 1;

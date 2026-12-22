@@ -41,6 +41,7 @@ def compile_ts(node, tsc, output):
     return compile_succeeded(subprocess.run([
         node, str(ROOT / 'tests/session/transpile_platform.cjs'),
         str(Path(tsc).resolve().with_name('typescript.js')),
+        str(ROOT / 'modules/profile-store/harmony/StoreLog.ets'), str(target.with_name('StoreLog.js')),
         str(ROOT / 'modules/profile-store/harmony/HarmonyFileIo.ets'), str(target),
         str(ROOT / 'modules/profile-store/harmony/HarmonyStore.ets'), str(target.with_name('HarmonyStore.js'))
     ], cwd=ROOT, timeout=15))
