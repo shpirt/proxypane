@@ -401,6 +401,58 @@ async function testStaleResponses() {
   assert.equal(visible.missed, 9);
 }
 
+async function testPublishedGaps() {
+  let visible, floor = 0, epoch = 'vpn', fail = false;
+  const reader = new UiLogReader({
+    activeEpoch: () => epoch,
+    publish: state => { visible = state; },
+    pull: async (after, limit) => {
+      if (fail) throw new Error('offline');
+      const start = Math.max(after, floor);
+      const dropped = Math.max(0, 19 - start);
+      return { ...page(start, Math.min(limit, 1043 - start - dropped), dropped),
+        clearedThrough: floor || undefined, latestSeq: 1043 };
+    }
+  });
+  reader.refresh();
+  await tick();
+  assert.equal(visible.missed, 19);
+  assert.equal(visible.entries.length, 256);
+  for (const boundary of [10, 19, 25]) {
+    floor = boundary;
+    reader.refresh();
+    await tick();
+    const remaining = Math.max(19 - boundary, 0);
+    assert.equal(visible.missed, remaining);
+    assert.equal((await reader.exportSnapshot()).missed, remaining);
+    fail = true;
+    assert.equal((await reader.exportSnapshot()).missed, remaining);
+    epoch = '';
+    assert.equal((await reader.exportSnapshot()).missed, remaining);
+    epoch = 'vpn';
+    fail = false;
+  }
+}
+
+async function testGapHistoryLimit() {
+  let visible;
+  const reader = new UiLogReader({
+    activeEpoch: () => 'active',
+    publish: state => { visible = state; },
+    pull: async after => page(after, 1, after === 0 ? 10 : 1)
+  });
+  for (let i = 0; i < 513; i++) {
+    reader.refresh();
+    await tick();
+  }
+  assert.equal(visible.entries.length, 512);
+  assert.equal(visible.missed, 512);
+  reader.reset();
+  reader.refresh();
+  await tick();
+  assert.equal(visible.missed, 10);
+}
+
 async function testClearedGaps() {
   let visible, fault = '', clock = 0;
   const reader = new UiLogReader({
@@ -581,8 +633,9 @@ async function testExport() {
   await assert.rejects(reader.exportSnapshot(), /log_session_changed/);
 }
 
-testRefresh().then(testNavigation).then(testExport).then(testSharedClear).then(testClearedGaps).then(testStaleResponses)
+testRefresh().then(testNavigation).then(testExport).then(testSharedClear).then(testClearedGaps)
+  .then(testStaleResponses).then(testPublishedGaps).then(testGapHistoryLimit)
   .then(() => console.log('PASS: bounded log refresh, filtering and lazy rows')).catch(error => {
-  console.error(error);
-  process.exitCode = 1;
-});
+    console.error(error);
+    process.exitCode = 1;
+  });

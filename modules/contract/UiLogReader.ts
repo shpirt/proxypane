@@ -24,6 +24,25 @@ export interface UiLogPorts {
   clearThrough?: (cursor: number) => Promise<LogPage>;
 }
 
+// Keep only sequence metadata. A clear may cut through a previously
+// published gap even after the neighboring rows have left the display.
+interface LogGap {
+  last: number;
+  count: number;
+}
+
+function recordGap(gaps: LogGap[], page: LogPage): void {
+  if (page.dropped > 0) gaps.push({ last: page.nextSeq - page.entries.length, count: page.dropped });
+}
+
+function countGaps(gaps: LogGap[], floor: number): number {
+  let count = 0;
+  for (const gap of gaps) {
+    count += Math.min(gap.count, Math.max(0, gap.last - floor));
+  }
+  return count;
+}
+
 function checkPage(page: LogPage, after: number): void {
   if (page.entries.length === 0 && page.dropped !== 0) {
     throw new Error('invalid_log_gap');
@@ -39,6 +58,7 @@ export class UiLogReader {
   private epoch: string = '';
   private cursor: number = 0;
   private floor: number = 0;
+  private gaps: LogGap[] = [];
   private clearing: boolean = false;
   private state: UiLogState = { entries: [], missed: 0, failed: false, cleared: false };
   private exportGeneration: number = 0;
@@ -126,7 +146,8 @@ export class UiLogReader {
     this.floor = floor;
     this.cursor = Math.max(this.cursor, floor);
     const entries = this.state.entries.filter((row: LogEntry): boolean => row.seq > floor);
-    this.state = { entries, missed: 0, failed: this.state.failed, cleared: entries.length === 0 };
+    this.gaps = this.gaps.filter((gap: LogGap): boolean => gap.last > floor);
+    this.state = { entries, missed: countGaps(this.gaps, floor), failed: this.state.failed, cleared: entries.length === 0 };
     this.ports.publish(this.state);
   }
 
@@ -140,7 +161,8 @@ export class UiLogReader {
     }
     this.observeEpoch(epoch);
     const generation = this.exportGeneration;
-    const cache = this.state;
+    const cache = this.state.entries;
+    const cachedGaps = this.gaps;
     const cacheFloor = this.floor;
     let floor = cacheFloor;
     let mode: LogMode | undefined = undefined;
@@ -198,16 +220,17 @@ export class UiLogReader {
     }
     // Successful pages already cover every sequence through cursor (including known
     // overwrites). Append only the disjoint, bounded tail visible at confirmation.
-    const tail = cache.entries.filter((row: LogEntry): boolean =>
+    const tail = cache.filter((row: LogEntry): boolean =>
       row.seq > cursor && (end === undefined || row.seq <= end));
     // A late first response can supply a clear watermark but no usable records.
-    if (cursor === floor && floor === cacheFloor) missed = cache.missed;
+    if (cursor === floor) missed = countGaps(cachedGaps, floor);
     return { entries: entries.concat(tail).slice(-EXPORT_PAGES * MAX_LOG_LIMIT), missed, failed: true, cleared: false, mode,
       source: tail.length === 0 ? 'service' : entries.length > 0 ? 'mixed' : 'cache' };
   }
 
   private clearWindow(cleared: boolean): void {
     this.loaded = cleared;
+    this.gaps = [];
     this.state = { entries: [], missed: 0, failed: false, cleared };
     this.ports.publish(this.state);
   }
@@ -250,7 +273,7 @@ export class UiLogReader {
     let cursor = this.cursor;
     // Keep at most one gap per page (including the optional tail seek). A
     // concurrent export may advance the clear boundary before publication.
-    const gaps: LogPage[] = [];
+    const gaps: LogGap[] = [];
     let failed = false;
     try {
       for (let i = 0; i < MAX_PAGES; i++) {
@@ -267,11 +290,11 @@ export class UiLogReader {
           if (generation !== this.generation || epoch !== this.ports.activeEpoch()) break;
           checkPage(tail, seek);
           this.acceptFloor(tail);
-          if (page.dropped > 0) gaps.push(page);
+          recordGap(gaps, page);
           page = tail;
         }
         cursor = page.nextSeq;
-        if (page.dropped > 0) gaps.push(page);
+        recordGap(gaps, page);
         batch.push(...page.entries);
         if (page.entries.length < MAX_LOG_LIMIT) break;
       }
@@ -284,15 +307,12 @@ export class UiLogReader {
       // Commit successful pages even if the next failed. Never advance past an unpublished batch.
       const fresh = batch.filter((row: LogEntry): boolean => row.seq > this.floor);
       if (fresh.length > 0 || failed !== this.state.failed) {
-        let missed = this.state.missed;
-        for (const gap of gaps) {
-          const lastMissing = gap.nextSeq - gap.entries.length;
-          missed += Math.min(gap.dropped, Math.max(0, lastMissing - this.floor));
-        }
+        // Replace the array so an export retains the snapshot taken at confirmation.
+        if (gaps.length > 0) this.gaps = this.gaps.concat(gaps).slice(-HISTORY_LIMIT);
         this.cursor = Math.max(this.floor, cursor);
         this.state = {
           entries: this.state.entries.concat(fresh).slice(-HISTORY_LIMIT),
-          missed,
+          missed: countGaps(this.gaps, this.floor),
           failed,
           cleared: this.state.cleared && fresh.length === 0
         };

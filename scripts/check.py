@@ -54,11 +54,23 @@ LOG_ADAPTERS = {
     'apps/harmony/vpn/HarmonyLog.ets',
     'modules/profile-store/harmony/StoreLog.ets',
 }
+# Mask comments without treating // inside a quoted URL as a line comment.
+LOG_TRIVIA = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*" """, re.DOTALL | re.VERBOSE)
 # Check imported names too, so aliasing the kit export cannot bypass a call-site check.
 DIRECT_HILOG = re.compile(
-    r"""['"]@ohos\.hilog['"]|\.\s*hilog\b|\bhilog\s*(?:\?\.|\.|\[)|"""
+    r"""['"]@ohos\.hilog['"]|\[\s*['"]hilog['"]\s*\]|\.\s*hilog\b|\bhilog\s*(?:\?\.|\.|\[)|"""
     r"""\b(?:import|export)\s*\{[^}]*\bhilog\b[^}]*\}\s*from\s*['"]@kit\.PerformanceAnalysisKit['"]"""
 )
+
+
+def log_access(document):
+    def mask(match):
+        text = match[0]
+        if text[1:-1] in ('@ohos.hilog', '@kit.PerformanceAnalysisKit', 'hilog') and text[0] != '/':
+            return text
+        return ' ' * len(text)
+
+    return DIRECT_HILOG.search(LOG_TRIVIA.sub(mask, document))
 
 
 def log_source(name):
@@ -273,7 +285,7 @@ def check(root):
             errors.append(f"{name}: cannot read UTF-8 text ({error})")
             continue
         if log_source(name) and name not in LOG_ADAPTERS:
-            match = DIRECT_HILOG.search(document)
+            match = log_access(document)
             if match:
                 line = document.count('\n', 0, match.start()) + 1
                 errors.append(f"{name}:{line}: direct HiLog access outside logging adapters")
