@@ -141,7 +141,8 @@ export class UiLogReader {
     this.observeEpoch(epoch);
     const generation = this.exportGeneration;
     const cache = this.state;
-    let floor = this.floor;
+    const cacheFloor = this.floor;
+    let floor = cacheFloor;
     let mode: LogMode | undefined = undefined;
     const entries: LogEntry[] = [];
     let cursor = this.floor;
@@ -174,12 +175,12 @@ export class UiLogReader {
         floor = this.floor;
         cursor = floor;
         end = page.latestSeq ?? page.nextSeq;
-        mode = page.mode;
       }
       if (floor !== this.floor || floor > page.nextSeq) {
         throw new Error('log_session_changed');
       }
       if (now() >= deadline || page.latestSeq === undefined || page.latestSeq < end) break;
+      if (i === 0) mode = page.mode;
       missed += Math.min(page.dropped, Math.max(0, end - cursor));
       for (const entry of page.entries) {
         if (entry.seq > floor && entry.seq <= end) entries.push(entry);
@@ -194,7 +195,8 @@ export class UiLogReader {
     // overwrites). Append only the disjoint, bounded tail visible at confirmation.
     const tail = cache.entries.filter((row: LogEntry): boolean =>
       row.seq > cursor && (end === undefined || row.seq <= end));
-    if (end === undefined) missed = cache.missed;
+    // A late first response can supply a clear watermark but no usable records.
+    if (cursor === floor && floor === cacheFloor) missed = cache.missed;
     return { entries: entries.concat(tail).slice(-EXPORT_PAGES * MAX_LOG_LIMIT), missed, failed: true, cleared: false, mode,
       source: tail.length === 0 ? 'service' : entries.length > 0 ? 'mixed' : 'cache' };
   }

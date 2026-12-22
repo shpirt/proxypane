@@ -354,12 +354,18 @@ async function testNavigation() {
 }
 
 async function testClearedGaps() {
-  let visible, fault = '';
+  let visible, fault = '', clock = 0;
   const reader = new UiLogReader({
     activeEpoch: () => 'active',
+    now: () => clock,
     publish: value => { visible = value; },
     pull: async (after, limit) => {
       if (fault === 'unavailable') throw new Error('unavailable');
+      if (fault === 'late' || fault === 'late-clear') {
+        clock += 5100;
+        const clearedThrough = fault === 'late-clear' ? 1000 : undefined;
+        return { ...page(clearedThrough ?? 0, limit), latestSeq: 1074, mode: 'info', clearedThrough };
+      }
       if (fault === 'cleared' && after === 882) {
         return { ...page(1074, 0), latestSeq: 1074, clearedThrough: 1074 };
       }
@@ -373,6 +379,16 @@ async function testClearedGaps() {
   const cached = await reader.exportSnapshot();
   assert.equal(cached.failed, true);
   assert.equal(cached.missed, 50);
+  fault = 'late';
+  const late = await reader.exportSnapshot();
+  assert.equal(late.failed, true);
+  assert.equal(late.missed, 50);
+  assert.equal(late.mode, undefined);
+  assert.deepEqual(late.entries, cached.entries);
+  fault = 'late-clear';
+  const afterClear = await reader.exportSnapshot();
+  assert.equal(afterClear.missed, 0);
+  assert.equal(afterClear.entries[0].seq, 1001);
   reader.reset();
   fault = 'cleared';
   reader.refresh();
