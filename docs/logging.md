@@ -24,7 +24,9 @@ INFO 用于关键状态变化，WARN 用于可恢复的异常，ERROR 用于操�
 
 新增调用时核对消息来源和频率。用合成敏感标记验证原文仅存在于授权路径。不要用缺少 ERROR 推断网络正常，也不要从进程回调单独推断崩溃原因。
 
-2026-12-23 按 HarmonyOS 7.0 / API 26 核对华为[日志打印规范](https://developer.huawei.com/consumer/cn/doc/best-practices/bpta-stability-log-standard-hilog)、[HiLog 级别与沙箱](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-references/js-apis-hilog/)和 [Native 日志接口](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/hilog-guidelines-ndk/)。具体留存能力见[验证计划](tasks/M3-016-log-diagnostics.md)。
+2026-12-23 按 HarmonyOS 7.0 / API 26 核对华为[日志打印规范](https://developer.huawei.com/consumer/cn/doc/best-practices/bpta-stability-log-standard-hilog)、[HiLog 级别与沙箱](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-references/js-apis-hilog/)和 [Native 日志接口](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/hilog-guidelines-ndk/)。[源码与实测对照](evidence/2026-12-23-hilog-sandbox.md#sdk-与开源实现对照)说明开发者模式、可调试属性和系统策略的影响。不要用签名种类或 Release 编译单独推断输出结果。OPEN 不能保证过滤 DEBUG，输出域不能承担隐私隔离，flush 返回也不保证异步队列已写完。
+
+正式应用继续使用结构化进程历史和内核内存环。HiLog 仅辅助开发排查。不主动调低系统输出门槛，不接入私有沙箱、全进程回调或另一套常驻文件。即使没有一条系统日志，用户依然可以在应用内查看和导出。
 
 ## 内核日志等级
 

@@ -4,7 +4,7 @@
 
 ## 当前任务
 
-**维护 sing-box 单核版本，推进[日志与本地诊断](tasks/M3-016-log-diagnostics.md)。** 四批草稿待审，正式应用仍使用进程历史和内存环。记录边界见[日志开发指南](logging.md)。设备验收范围按各项证据中的构建和场景判断。
+**维护 sing-box 单核版本，推进[日志与本地诊断](tasks/M3-016-log-diagnostics.md)。** 五批改动按依赖顺序交付，均未合并，正式应用仍使用进程历史和内存环。记录边界见[日志开发指南](logging.md)。设备验收范围按各项证据中的构建和场景判断。
 
 - 遇到异常时，先记录触发动作、网络环境、系统 VPN 指示与首页状态，再结合进程日志核对。参照[手机隧道异常对照](evidence/2026-12-19-vpn-tunnel-liveness.md)，区分通道失联、隧道失效和进程退出。
 - [M4-007](tasks/M4-007-core-runtime.md) 完成单核范围的验收与独立复核。[L4](evidence/2026-12-20-core-runtime.md) 的真实请求、重启和手动重连只在平板验证。手机同项验收及长期稳定性 NOT RUN。
@@ -16,7 +16,7 @@
 
 | 任务 | 下一项有价值的检查 |
 | --- | --- |
-| [M3-016 日志与诊断](tasks/M3-016-log-diagnostics.md) | [平板真实会话与导出](evidence/2026-12-23-log-export.md)、[原版 Release、两种构建和沙箱源码对照](evidence/2026-12-23-hilog-sandbox.md)已验。关闭开发者模式后探针无法启动，商用实读和独立复核待完成。 |
+| [M3-016 日志与诊断](tasks/M3-016-log-diagnostics.md) | [第五批验收与复核](evidence/2026-12-23-log-reliability.md)。后续关注真实 VPN 并发重载与断链。[沙箱选型已结束](evidence/2026-12-23-hilog-sandbox.md#限制与决策)，无需重复尝试本地安装。 |
 | [M2-002 会话](tasks/M2-002-session-coordinator.md#限制与下一步) | 准备定向故障构建，验证保护调用阻塞时断开连接。 |
 
 ### 等待条件
