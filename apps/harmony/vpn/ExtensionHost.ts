@@ -128,6 +128,8 @@ export class ExtensionHost {
   private readonly clients: Map<number, ClientPhase> = new Map<number, ClientPhase>();
   private subscribers: Map<number, SubscribeArgs> = new Map<number, SubscribeArgs>();
   private idleTimer: number | undefined;
+  // One service epoch owns one log sequence. Keep the display boundary across UI restarts.
+  private clearedThrough: number = 0;
   private inFlight: number = 0;
   private clientInFlight: Map<number, number> = new Map<number, number>();
   private asyncInFlight: number = 0;
@@ -329,7 +331,7 @@ export class ExtensionHost {
     } else if (request.m === 'unsubscribe') {
       this.unsubscribe(client, request.id);
     } else if (request.m === 'logs' && request.logs !== undefined) {
-      this.pullLogs(client, request.id, request.logs.afterSeq, request.logs.limit);
+      this.pullLogs(client, request.id, request.logs.afterSeq, request.logs.limit, request.logs.clear === true);
     } else if (request.m === 'groups' && request.groups !== undefined) {
       const groups = request.groups;
       this.trackAsync(client, request.id, () => this.handleGroups(client, request.id, groups));
@@ -373,10 +375,16 @@ export class ExtensionHost {
     this.syncTrafficTimer();
   }
 
-  private pullLogs(client: number, id: number, afterSeq: number, limit: number): void {
+  private pullLogs(client: number, id: number, afterSeq: number, limit: number, clear: boolean): void {
     let page: LogPage;
     try {
-      page = this.ports.logs !== undefined ? this.ports.logs.pull(afterSeq, limit) : emptyLogs();
+      const cursor = Math.max(afterSeq, this.clearedThrough);
+      page = this.ports.logs !== undefined ? this.ports.logs.pull(cursor, limit) : emptyLogs();
+      if (clear) {
+        if (page.nextSeq < cursor) throw new Error('invalid_log_cursor');
+        this.clearedThrough = cursor;
+      }
+      if (this.clearedThrough > 0) page.clearedThrough = this.clearedThrough;
     } catch (_error) {
       this.send(client, this.reply(id, false, 'logs_unavailable'));
       return;

@@ -548,6 +548,13 @@ async function main() {
     assert.equal(endpoint.last(1).ok, true);
     assert.equal(endpoint.last(1).logs.nextSeq, 6);
     assert.equal(endpoint.last(1).logs.entries[0].text, 'limit=10');
+    // A second UI client cannot restore records cleared through the first client's cursor.
+    endpoint.frame(1, request(30, 'logs', { logs: { afterSeq: 6, limit: 1, clear: true } }));
+    assert.equal(endpoint.last(1).logs.clearedThrough, 6);
+    endpoint.frame(2, request(30, 'logs', { logs: { afterSeq: 0, limit: 10 } }));
+    assert.equal(endpoint.last(2).logs.entries[0].seq, 7);
+    assert.equal(endpoint.last(2).logs.dropped, 0);
+    assert.equal(endpoint.last(2).logs.clearedThrough, 6);
 
     // Make client 2 fail on send (slow subscriber); client 1 must keep receiving events, and client 2 is removed.
     endpoint.failClients.add(2);

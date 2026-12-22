@@ -99,10 +99,10 @@ export struct LogDestination {
     })
   }
 
-  private confirmLogSharing(title: string, action: string, onConfirm: () => void): void {
+  private confirmLogSharing(title: string, action: string, warning: string, onConfirm: () => void): void {
     this.getUIContext().showAlertDialog({
       title: title,
-      message: tr('log_sharing_warning'),
+      message: warning,
       primaryButton: { value: tr('cancel'), action: (): void => {} },
       secondaryButton: { value: action, action: onConfirm }
     });
@@ -116,18 +116,20 @@ export struct LogDestination {
         .enabled(this.rows().length > 0)
         .onClick((): void => {
           const text = copyLogRows(this.rows());
-          this.confirmLogSharing(tr('confirm_copy_logs'), tr('copy'), (): void => { this.onCopy(text); });
+          this.confirmLogSharing(tr('confirm_copy_logs'), tr('copy'), tr('log_sharing_warning'), (): void => { this.onCopy(text); });
         })
       MenuItem({ content: tr('export_diagnostics'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_arrow_down')) })
         .id('logs-export-btn')
         .enabled(!this.exporting)
         .onClick((): void => {
-          this.confirmLogSharing(tr('confirm_export'), tr('export'), (): void => { this.onExport(); });
+          this.confirmLogSharing(tr('confirm_export'), tr('export'), tr('export_log_warning'), (): void => { this.onExport(); });
         })
       MenuItem({ content: tr('clear_view'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash')) })
         .id('clear-logs-btn')
-        .enabled(this.logView.entries.length > 0)
-        .onClick((): void => { this.session?.reader.clear(); })
+        .enabled(!this.exporting && this.logView.entries.length > 0)
+        .onClick((): void => {
+          this.session?.reader.clearDisplay().catch((): void => { this.notify(tr('clear_logs_failed')); });
+        })
     }
   }
 

@@ -6,6 +6,7 @@ const HISTORY_LIMIT = 2 * MAX_PAGES * MAX_LOG_LIMIT;
 const IDLE_MS = 2000;
 
 export interface UiLogState {
+  source?: 'service' | 'cache';
   entries: LogEntry[];
   missed: number;
   failed: boolean;
@@ -17,13 +18,14 @@ export interface UiLogPorts {
   activeEpoch: () => string;
   pull: (afterSeq: number, limit: number) => Promise<LogPage>;
   publish: (state: UiLogState) => void;
+  clearThrough?: (cursor: number) => Promise<LogPage>;
 }
 
 function checkPage(page: LogPage, after: number): void {
   if (page.entries.length === 0 && page.dropped !== 0) {
     throw new Error('invalid_log_gap');
   }
-  let seq = after + page.dropped;
+  let seq = Math.max(after, page.clearedThrough ?? 0) + page.dropped;
   for (const entry of page.entries) {
     if (entry.seq !== ++seq) throw new Error('invalid_log_sequence');
   }
@@ -33,6 +35,8 @@ function checkPage(page: LogPage, after: number): void {
 export class UiLogReader {
   private epoch: string = '';
   private cursor: number = 0;
+  private floor: number = 0;
+  private clearing: boolean = false;
   private state: UiLogState = { entries: [], missed: 0, failed: false, cleared: false };
   private generation: number = 0;
   private timer: number | undefined = undefined;
@@ -71,16 +75,85 @@ export class UiLogReader {
     this.stop();
     this.epoch = '';
     this.cursor = 0;
+    this.floor = 0;
     this.clearWindow(false);
   }
 
+  async clearDisplay(): Promise<void> {
+    if (this.clearing) return;
+    const epoch = this.ports.activeEpoch();
+    const cursor = this.cursor;
+    if (epoch && this.ports.clearThrough && cursor > 0) {
+      if (epoch !== this.epoch) throw new Error('log_session_changed');
+      this.clearing = true;
+      try {
+        const result = await this.ports.clearThrough(cursor);
+        if (this.epoch !== epoch || (result.clearedThrough ?? 0) < cursor) throw new Error('clear_failed');
+      } finally {
+        this.clearing = false;
+      }
+      // A refresh may have completed during the acknowledgement. Re-read any newer rows.
+      this.cursor = cursor;
+    }
+    this.clear();
+  }
+
   clear(): void {
-    // Clear only the display. A late reply may neither refill it nor advance its cursor.
+    this.floor = this.cursor;
     this.generation++;
     this.pending = false;
     this.cancelTimer();
     this.clearWindow(true);
     this.schedule(IDLE_MS);
+  }
+
+  // Only called after confirmation. Never change the display cursor or follow a moving tail.
+  async exportSnapshot(): Promise<UiLogState> {
+    const epoch = this.ports.activeEpoch();
+    if (this.clearing) throw new Error('clear_pending');
+    if (!epoch) {
+      return { entries: this.state.entries, missed: this.state.missed, failed: this.state.failed,
+        cleared: this.state.cleared, source: 'cache' };
+    }
+    this.observeEpoch(epoch);
+    const generation = this.generation;
+    const entries: LogEntry[] = [];
+    let cursor = this.floor;
+    let end: number | undefined = undefined;
+    let missed = 0;
+    const deadline = Date.now() + 5000;
+    for (let i = 0; i < 64; i++) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      let page: LogPage;
+      let timer: number | undefined = undefined;
+      try {
+        const timeout = new Promise<LogPage>((_resolve, reject): void => {
+          timer = setTimeout((): void => { reject(new Error('log_export_timeout')); }, remaining);
+        });
+        page = await Promise.race([this.ports.pull(cursor, MAX_LOG_LIMIT), timeout]);
+        checkPage(page, cursor);
+      } catch (_error) {
+        if (generation !== this.generation || epoch !== this.ports.activeEpoch()) throw new Error('log_session_changed');
+        break;
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+      if (generation !== this.generation || epoch !== this.ports.activeEpoch() ||
+        (i > 0 && (page.clearedThrough ?? 0) > cursor)) throw new Error('log_session_changed');
+      if (end === undefined) end = page.latestSeq ?? page.nextSeq;
+      if (page.latestSeq === undefined || page.latestSeq < end) break;
+      missed += Math.min(page.dropped, Math.max(0, end - cursor));
+      for (const entry of page.entries) {
+        if (entry.seq <= end) entries.push(entry);
+      }
+      cursor = page.nextSeq;
+      if (cursor >= end) {
+        return { entries, missed, failed: false, cleared: false, source: 'service' };
+      }
+      if (page.entries.length === 0) break;
+    }
+    return { entries, missed, failed: true, cleared: false, source: 'service' };
   }
 
   private clearWindow(cleared: boolean): void {
@@ -135,7 +208,7 @@ export class UiLogReader {
         // A cold page or a long pause must not strand manual refresh at the oldest entries.
         // Seek once per round. Later appends cannot keep this loop chasing a moving end.
         if (i === 0 && page.latestSeq !== undefined &&
-          page.latestSeq - cursor - page.dropped > MAX_PAGES * MAX_LOG_LIMIT) {
+          page.latestSeq - Math.max(cursor, page.clearedThrough ?? 0) - page.dropped > MAX_PAGES * MAX_LOG_LIMIT) {
           const seek = page.latestSeq - MAX_PAGES * MAX_LOG_LIMIT;
           const tail = await this.ports.pull(seek, MAX_LOG_LIMIT);
           if (generation !== this.generation || epoch !== this.ports.activeEpoch()) break;

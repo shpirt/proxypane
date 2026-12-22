@@ -101,7 +101,8 @@ export function buildDiagnosticFiles(input: DiagnosticContext, view: UiLogState,
       events++;
     }
   }
-  summary.push(`Kernel logs: ${kernel.length} (all cached entries, unfiltered, unredacted)`, `Process logs: ${events}`);
+  const source = view.source === 'service' ? 'service ring' : 'display cache only';
+  summary.push(`Kernel logs: ${kernel.length} (${source}, unfiltered, unredacted)`, `Process logs: ${events}`);
   if (view.failed) summary.push('Latest kernel log read failed. Only previously read entries are included.');
   return {
     summary: summary.join('\n') + '\n',

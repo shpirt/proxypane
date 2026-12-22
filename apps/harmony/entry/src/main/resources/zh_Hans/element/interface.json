@@ -180,6 +180,8 @@
     {"name": "home", "value": "首页"},
     {"name": "clear_node_search", "value": "清除搜索"},
     {"name": "could_not_clear_process_history", "value": "清空进程记录失败"},
+    {"name": "export_log_warning", "value": "将导出近期未经脱敏的内核日志和进程记录，包括当前未显示的日志。离线时仅使用已缓存的内核日志。请谨慎分享。"},
+    {"name": "clear_logs_failed", "value": "清空日志失败"},
     {"name": "log_sharing_warning", "value": "日志未经脱敏，可能包含敏感信息，请谨慎分享。"},
     {"name": "copy_visible_logs", "value": "复制可见日志"},
     {"name": "confirm_copy_logs", "value": "复制日志？"},

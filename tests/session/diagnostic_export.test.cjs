@@ -27,6 +27,9 @@ for (const locale of ['base', 'zh_Hant', 'zh_Hans']) {
 }
 assert.match(files.summary, /Unread entries: 9/);
 assert.match(files.summary, /Kernel logs: 512/);
+assert.match(files.summary, /display cache only/);
+assert.match(buildDiagnosticFiles(context, { entries: [], source: 'service', missed: 0, failed: false }, []).summary,
+  /Kernel logs: 0 \(service ring/);
 assert.match(files.summary, /Process logs: 3/);
 assert.match(files.summary, /read failed/);
 assert.equal(files.kernel.trimEnd().split('\n').length, 512);
@@ -141,14 +144,14 @@ const { DiagnosticExporter, saveDiagnosticArchive } = load('DiagnosticExport');
   const exporter = new DiagnosticExporter(actions);
   const logs = { entries: [], missed: 0, failed: false };
   expected = empty;
-  await exporter.run(undefined, context, logs);
+  await exporter.run(undefined, context, async () => ({ ...logs }));
   assert.deepEqual(feedback.splice(0), ['无法打开文件选择器']);
   for (fault of ['history', 'cancel', 'picker', 'ok']) {
     cleaned = copied = warnings = saves = 0;
-    const running = exporter.run(ability, context, logs);
+    const running = exporter.run(ability, context, async () => ({ ...logs }));
     if (fault !== 'history') {
       // Repeated requests can race before ArkUI disables the menu item.
-      const second = exporter.run(ability, context, logs);
+      const second = exporter.run(ability, context, async () => ({ ...logs }));
       logs.entries = entries;
       await second;
     }
@@ -166,8 +169,8 @@ const { DiagnosticExporter, saveDiagnosticArchive } = load('DiagnosticExport');
     fault = 'ok';
     const owner = new DiagnosticExporter(actions);
     atStep = current => { if (current === step) owner.dispose(); };
-    await owner.run(ability, context, logs);
-    await owner.run(ability, context, logs);
+    await owner.run(ability, context, async () => ({ ...logs }));
+    await owner.run(ability, context, async () => ({ ...logs }));
     assert.deepEqual(feedback.splice(0), [true]);
     assert.equal(saves, step === 'zip' ? 0 : 1);
     assert.equal(copied, step === 'copy' ? 1 : 0);

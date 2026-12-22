@@ -180,6 +180,8 @@
     {"name": "home", "value": "Home"},
     {"name": "clear_node_search", "value": "Clear search"},
     {"name": "could_not_clear_process_history", "value": "Could not clear process history"},
+    {"name": "export_log_warning", "value": "Exports recent unredacted logs including entries outside this view, and process history. Offline, only cached kernel logs are available. Share with care."},
+    {"name": "clear_logs_failed", "value": "Could not clear logs"},
     {"name": "log_sharing_warning", "value": "Logs are unredacted and may contain sensitive data. Share with care."},
     {"name": "copy_visible_logs", "value": "Copy visible logs"},
     {"name": "confirm_copy_logs", "value": "Copy logs?"},
