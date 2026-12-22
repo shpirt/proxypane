@@ -132,6 +132,7 @@ struct ProfileListCard {
             Column() {
               ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp, trackHeight: 4 })
             }
+            .id(`profile-quota-${this.index}`)
             .width('40%')
             .constraintSize({ minWidth: isLargeBreakpoint(this.widthBp) ? 280 : 196, maxWidth: 360 })
           }
@@ -209,6 +210,9 @@ struct ProfileListCard {
             this.onMoreProfile(this.item.id);
           })
         }
+        // Keep the quota column aligned even for files without a refresh action.
+        .width(isMediumOrLarger(this.widthBp) ? 2 * ThemeSpacing.touchMinHeight : undefined)
+        .justifyContent(FlexAlign.End)
         .alignItems(VerticalAlign.Center)
       }
       .width('100%')
@@ -219,6 +223,7 @@ struct ProfileListCard {
         Column() {
           ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp, trackHeight: 4 })
         }
+        .id(`profile-quota-${this.index}`)
         .width('100%')
         .padding({ left: 16, right: 16, top: 0, bottom: 14 })
         .enabled(!this.profileBusy)

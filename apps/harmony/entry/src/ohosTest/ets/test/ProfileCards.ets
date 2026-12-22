@@ -4,7 +4,10 @@ import { bounds } from './Checks';
 import { selected } from './Offline';
 
 async function geometry(driver: Driver): Promise<string> {
-  const edges: number[] = [];
+  const first = await bounds(driver, 'profile-quota-0');
+  const second = await bounds(driver, 'profile-quota-1');
+  if (first.left !== second.left || first.right !== second.right) throw new Error('Misaligned quota columns');
+  const edges: number[] = [first.left, first.right, first.top, first.bottom, second.top, second.bottom];
   for (const id of ['profile-card-0', 'profile-card-1', 'profile-refresh-1', 'profile-more-1']) {
     const rect = await bounds(driver, id);
     edges.push(rect.left, rect.top, rect.right, rect.bottom);
@@ -36,6 +39,7 @@ export async function profileCards(driver: Driver): Promise<void> {
   const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
   try {
     await capture(driver, 'normal', baseline);
+    if (await driver.findComponent(ON.id('profile-pending-1'))) throw new Error('Pending while offline');
     entry.context.eventHub.emit('ui-profile-sample', 'a');
     const pending = ' · ' + await appLabel('profile_pending_reconnect');
     if (!await driver.waitForComponent(ON.id('profile-pending-1').text(pending), 3000)) {
@@ -50,7 +54,11 @@ export async function profileCards(driver: Driver): Promise<void> {
     }
     await capture(driver, 'restored', baseline);
     if (await driver.findComponent(ON.id('profile-pending-1'))) throw new Error('Stale reconnect label');
+    entry.context.eventHub.emit('ui-profile-sample', 'a');
+    await required(driver, 'profile-pending-1');
   } finally {
     entry.context.eventHub.emit('ui-profile-sample', 'offline');
   }
+  if (await (await required(driver, 'profile-time-1')).getText() !== time ||
+    await geometry(driver) !== baseline) throw new Error('Disconnect did not restore the card');
 }
