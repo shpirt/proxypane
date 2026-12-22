@@ -239,6 +239,25 @@ async function testRefresh() {
     assert.equal(requests.length, requestCount);
     assert.equal(timers.size, 0);
 
+    // Manual refresh should reach the newest record even if the ring is much larger than the view.
+    epoch = 'tail';
+    fetch = after => {
+      if (after > 0) throw Error('seek failed');
+      return { ...page(0, 64, 10), latestSeq: 4106 };
+    };
+    reader.resume(false);
+    await tick();
+    assert.equal(latest().failed, true);
+    assert.equal(latest().missed, 0);
+    fetch = after => ({ ...page(after, 64, after === 0 ? 10 : 0), latestSeq: 4106 });
+    reader.refresh();
+    await tick();
+    assert.deepEqual(requests.slice(-5), [0, 3850, 3914, 3978, 4042]);
+    assert.equal(latest().entries[0].seq, 3851);
+    assert.equal(latest().entries.at(-1).seq, 4106);
+    assert.equal(latest().missed, 10);
+    assert.equal(timers.size, 0);
+
     // A previous, successful empty snapshot must not suppress recovery of a later explicit read.
     epoch = 'six';
     fetch = after => page(after, 0);
@@ -316,6 +335,15 @@ async function testNavigation() {
   logs.refreshHistory();
   assert.equal(reads, 3);
   logs.setAutomatic(true);
+  const refresh = pending;
+  const exporting = logs.reader.exportSnapshot();
+  logs.setAutomatic(false);
+  pending({ ...page(0, 6), latestSeq: 6 });
+  assert.equal((await exporting).entries.length, 6);
+  refresh(page(5, 1));
+  await tick();
+  assert.equal(logs.snapshot.entries.length, 5);
+  logs.setAutomatic(true);
   logs.dispose();
   pending(page(5, 1));
   await tick();
@@ -325,7 +353,289 @@ async function testNavigation() {
   reopen();
 }
 
-testRefresh().then(testNavigation).then(() => console.log('PASS: bounded log refresh, filtering and lazy rows')).catch(error => {
-  console.error(error);
-  process.exitCode = 1;
-});
+async function testStaleResponses() {
+  for (const staleExport of [true, false]) {
+    let visible;
+    const queue = [];
+    const reader = new UiLogReader({
+      activeEpoch: () => 'live',
+      publish: state => { visible = state; },
+      pull: () => new Promise(resolve => queue.push(resolve))
+    });
+    const old = { ...page(0, 63, 19), latestSeq: 82 };
+    const current = { ...page(50, 32), clearedThrough: 50, latestSeq: 82 };
+    if (staleExport) {
+      const pending = reader.exportSnapshot();
+      reader.refresh();
+      // Ordered replies in one event turn. Export has an extra Promise.race hop.
+      queue.shift()(old);
+      queue.shift()(current);
+      await assert.rejects(pending, /log_session_changed/);
+    } else {
+      reader.refresh();
+      const pending = reader.exportSnapshot();
+      queue.pop()(current);
+      const snapshot = await pending;
+      assert.equal(snapshot.missed, 0);
+      queue.shift()(old);
+    }
+    await tick();
+    assert.deepEqual(visible.entries, current.entries);
+    assert.equal(visible.missed, 0);
+  }
+
+  // Clearing part of an overwritten range must retain the gap above the clear.
+  let visible;
+  const queue = [];
+  const reader = new UiLogReader({
+    activeEpoch: () => 'live',
+    publish: state => { visible = state; },
+    pull: () => new Promise(resolve => queue.push(resolve))
+  });
+  reader.refresh();
+  const pending = reader.exportSnapshot();
+  queue.pop()({ ...page(10, 63, 9), clearedThrough: 10, latestSeq: 82 });
+  assert.equal((await pending).missed, 9);
+  queue.shift()({ ...page(0, 63, 19), latestSeq: 82 });
+  await tick();
+  assert.equal(visible.missed, 9);
+}
+
+async function testPublishedGaps() {
+  let visible, floor = 0, epoch = 'vpn', fail = false;
+  const reader = new UiLogReader({
+    activeEpoch: () => epoch,
+    publish: state => { visible = state; },
+    pull: async (after, limit) => {
+      if (fail) throw new Error('offline');
+      const start = Math.max(after, floor);
+      const dropped = Math.max(0, 19 - start);
+      return { ...page(start, Math.min(limit, 1043 - start - dropped), dropped),
+        clearedThrough: floor || undefined, latestSeq: 1043 };
+    }
+  });
+  reader.refresh();
+  await tick();
+  assert.equal(visible.missed, 19);
+  assert.equal(visible.entries.length, 256);
+  for (const boundary of [10, 19, 25]) {
+    floor = boundary;
+    reader.refresh();
+    await tick();
+    const remaining = Math.max(19 - boundary, 0);
+    assert.equal(visible.missed, remaining);
+    assert.equal((await reader.exportSnapshot()).missed, remaining);
+    fail = true;
+    assert.equal((await reader.exportSnapshot()).missed, remaining);
+    epoch = '';
+    assert.equal((await reader.exportSnapshot()).missed, remaining);
+    epoch = 'vpn';
+    fail = false;
+  }
+}
+
+async function testGapHistoryLimit() {
+  let visible;
+  const reader = new UiLogReader({
+    activeEpoch: () => 'active',
+    publish: state => { visible = state; },
+    pull: async after => page(after, 1, after === 0 ? 10 : 1)
+  });
+  for (let i = 0; i < 513; i++) {
+    reader.refresh();
+    await tick();
+  }
+  assert.equal(visible.entries.length, 512);
+  assert.equal(visible.missed, 512);
+  reader.reset();
+  reader.refresh();
+  await tick();
+  assert.equal(visible.missed, 10);
+}
+
+async function testClearedGaps() {
+  let visible, fault = '', clock = 0;
+  const reader = new UiLogReader({
+    activeEpoch: () => 'active',
+    now: () => clock,
+    publish: value => { visible = value; },
+    pull: async (after, limit) => {
+      if (fault === 'unavailable') throw new Error('unavailable');
+      if (fault === 'late' || fault === 'late-clear') {
+        clock += 5100;
+        const clearedThrough = fault === 'late-clear' ? 1000 : undefined;
+        return { ...page(clearedThrough ?? 0, limit), latestSeq: 1074, mode: 'info', clearedThrough };
+      }
+      if (fault === 'cleared' && after === 882) {
+        return { ...page(1074, 0), latestSeq: 1074, clearedThrough: 1074 };
+      }
+      return { ...page(after, limit, after === 0 ? 50 : 0), latestSeq: 1074 };
+    }
+  });
+  reader.refresh();
+  await tick();
+  assert.equal(visible.missed, 50);
+  fault = 'unavailable';
+  const cached = await reader.exportSnapshot();
+  assert.equal(cached.failed, true);
+  assert.equal(cached.missed, 50);
+  fault = 'late';
+  const late = await reader.exportSnapshot();
+  assert.equal(late.failed, true);
+  assert.equal(late.missed, 50);
+  assert.equal(late.mode, undefined);
+  assert.deepEqual(late.entries, cached.entries);
+  fault = 'late-clear';
+  const afterClear = await reader.exportSnapshot();
+  assert.equal(afterClear.missed, 0);
+  assert.equal(afterClear.entries[0].seq, 1001);
+  reader.reset();
+  fault = 'cleared';
+  reader.refresh();
+  await tick();
+  assert.deepEqual(visible, { entries: [], cleared: true, failed: false, missed: 0 });
+}
+
+async function testSharedClear() {
+  let visible, floor = 0, epoch = 'live', failure = false;
+  const reader = new UiLogReader({
+    activeEpoch: () => epoch,
+    publish: state => { visible = state; },
+    pull: async (after, limit) => {
+      if (failure && after >= floor + limit) throw new Error('no more pages');
+      const first = Math.max(after, floor);
+      return { ...page(first, Math.min(limit, 199 - first)), latestSeq: 199, clearedThrough: floor || undefined };
+    }
+  });
+  reader.refresh();
+  await tick();
+  assert.equal(visible.entries.length, 199);
+  // Another client clears a prefix. Even a partial export must prune that prefix
+  // from both its confirmation cache and the surviving offline display.
+  floor = 49;
+  failure = true;
+  const snapshot = await reader.exportSnapshot();
+  assert.equal(snapshot.source, 'mixed');
+  assert.equal(snapshot.failed, true);
+  assert.deepEqual(snapshot.entries.map(e => e.seq), Array.from({ length: 150 }, (_, i) => 50 + i));
+  assert.deepEqual(visible.entries, snapshot.entries);
+  // A clear can be the entire response, with no newer entry to trigger publication.
+  floor = 199;
+  reader.refresh();
+  await tick();
+  assert.equal(visible.cleared, true);
+  epoch = '';
+  assert.deepEqual((await reader.exportSnapshot()).entries, []);
+}
+
+async function testExport() {
+  let epoch = 'vpn';
+  let latest;
+  let end = 1024;
+  let clock = 0;
+  let floor = 0;
+  let calls = [];
+  let fault = '';
+  const reader = new UiLogReader({
+    activeEpoch: () => epoch,
+    publish: value => { latest = value; },
+    now: () => clock,
+    clearThrough: async cursor => {
+      if (fault === 'clear') throw new Error('no ack');
+      floor = cursor;
+      return { ...page(cursor, 0), clearedThrough: cursor, latestSeq: cursor };
+    },
+    pull: async (after, limit) => {
+      calls.push(after);
+      assert.equal(limit, 64);
+      if (fault === 'change') epoch = 'new';
+      if (fault === 'stop' && after > 0) reader.stop();
+      if (fault === 'clear_mid_read' && after > 0) reader.clear();
+      if (fault === 'expired' && after === 64) clock += 5001;
+      if (fault === 'remote' && after === 64) floor = 64;
+      if (fault === 'first' || (fault === 'late' && after >= 832)) throw new Error('failed');
+      if (fault === 'transport' && after > 0) throw new Error('broken');
+      if (fault === 'timeout') return new Promise(() => {});
+      if (fault === 'gap' && after === 64) return { ...page(after, 64, 1000), latestSeq: 1200 };
+      const start = Math.max(after, floor);
+      const high = end + (fault === 'grow' && after > 0 ? 200 : 0);
+      return { ...page(start, Math.min(limit, high - start)), latestSeq: high, mode: 'warn', clearedThrough: floor || undefined };
+    }
+  });
+  // Export first, before the log page has ever been opened.
+  fault = 'grow';
+  const file = await reader.exportSnapshot();
+  assert.equal(file.entries.length, 1024);
+  assert.equal(file.entries.at(-1).seq, 1024);
+  assert.equal(file.source, 'service');
+  assert.equal(latest, undefined);
+  assert.equal(calls.length, 16);
+  for (fault of ['stop', 'clear_mid_read']) {
+    calls = [];
+    await assert.rejects(reader.exportSnapshot(), /log_session_changed/);
+    assert.equal(calls.length, 2);
+  }
+  fault = 'expired';
+  const expired = await reader.exportSnapshot();
+  assert.equal(expired.failed, true);
+  assert.equal(expired.entries.length, 64);
+  fault = 'gap';
+  const gap = await reader.exportSnapshot();
+  assert.equal(gap.entries.length, 64);
+  assert.equal(gap.missed, 960);
+  fault = 'transport';
+  const partial = await reader.exportSnapshot();
+  assert.equal(partial.failed, true);
+  assert.equal(partial.entries.length, 64);
+  const timer = global.setTimeout;
+  try {
+    global.setTimeout = cb => timer(cb, 1);
+    fault = 'timeout';
+    assert.equal((await reader.exportSnapshot()).failed, true);
+  } finally {
+    global.setTimeout = timer;
+  }
+  fault = '';
+  calls = [];
+  reader.refresh();
+  await tick();
+  assert.equal(calls[0], 0);
+  assert.equal(latest.entries.length, 256);
+  fault = 'late';
+  const merged = await reader.exportSnapshot();
+  assert.equal(merged.failed, true);
+  assert.equal(merged.source, 'mixed');
+  assert.equal(merged.mode, 'warn');
+  assert.deepEqual(merged.entries.map(e => e.seq), Array.from({ length: 1024 }, (_, i) => i + 1));
+  fault = 'first';
+  assert.deepEqual((await reader.exportSnapshot()).entries, latest.entries);
+  fault = 'remote';
+  await assert.rejects(reader.exportSnapshot(), /log_session_changed/);
+  fault = 'clear';
+  await assert.rejects(reader.clearDisplay(), /no ack/);
+  assert.equal(latest.entries.length, 256);
+  fault = '';
+  await reader.clearDisplay();
+  assert.equal(latest.cleared, true);
+  end++;
+  assert.deepEqual((await reader.exportSnapshot()).entries.map(row => row.seq), [1025]);
+  assert.equal(latest.cleared, true);
+  reader.reset();
+  const restarted = await reader.exportSnapshot();
+  assert.deepEqual(restarted.entries.map(row => row.seq), [1025]);
+  assert.equal(restarted.missed, 0);
+  reader.refresh();
+  await tick();
+  epoch = '';
+  assert.equal((await reader.exportSnapshot()).source, 'cache');
+  epoch = 'vpn';
+  fault = 'change';
+  await assert.rejects(reader.exportSnapshot(), /log_session_changed/);
+}
+
+testRefresh().then(testNavigation).then(testExport).then(testSharedClear).then(testClearedGaps)
+  .then(testStaleResponses).then(testPublishedGaps).then(testGapHistoryLimit)
+  .then(() => console.log('PASS: bounded log refresh, filtering and lazy rows')).catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });

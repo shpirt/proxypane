@@ -86,6 +86,7 @@ export class ResourceSessionDriver implements SessionDriver {
         await resources.core.applyPolicy(policy, resources.globalSelectorTag ?? '', cancellation);
         this.checkCancellation(cancellation);
       }
+      this.preparation.commitLogMode?.(resources.logMode);
     } finally {
       this.acquiring = false;
     }
@@ -155,6 +156,7 @@ export class ResourceSessionDriver implements SessionDriver {
         }
         this.checkCancellation(cancellation);
       }
+      this.preparation.commitLogMode?.(prepared.logMode);
       const prepAny = this.preparation as { commitGlobalSelectorTag?: (tag: string) => void };
       if (typeof prepAny.commitGlobalSelectorTag === 'function' && prepared.globalSelectorTag !== undefined) {
         prepAny.commitGlobalSelectorTag(prepared.globalSelectorTag);

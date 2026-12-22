@@ -1,5 +1,5 @@
 import { vpnExtension } from '@kit.NetworkKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { appLog } from '@proxypane/vpn/HarmonyLog';
 
 // A single native observer belongs to the UI process. Releasing a replaced observer during idle GC
 // can block the main thread in EventManager::DeleteAllListener. Only callbacks are page-owned.
@@ -39,7 +39,7 @@ export class VpnAuthObserver {
       platformObserver.onAuthorizationResult(callback);
     } catch (_error) {
       this.dispose();
-      hilog.warn(0x0000, 'ProxyPaneUI', 'VPN authorization observer unavailable');
+      appLog.warn('VPN authorization observer unavailable');
     }
   }
 
@@ -51,7 +51,7 @@ export class VpnAuthObserver {
       try {
         platformObserver.offAuthorizationResult(listener);
       } catch (_error) {
-        hilog.warn(0x0000, 'ProxyPaneUI', 'Unable to remove VPN authorization observer');
+        appLog.warn('Unable to remove VPN authorization observer');
       }
     }
   }

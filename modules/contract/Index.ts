@@ -8,7 +8,7 @@ export {
 } from './TunnelPlan';
 export {
   CONTROL_PROTOCOL, CONTROL_SOCKET, ControlEvent, ControlEventKind, ControlMethod, ControlRequest, ControlResponse,
-  diagnosticCode, encodeFrame, GroupMember, GroupsArgs, GroupsPage, idleSession, isUuid, LogEntry, LogLevel,
+  diagnosticCode, encodeFrame, GroupMember, GroupsArgs, GroupsPage, idleSession, isUuid, isLogMode, LogEntry, LogLevel, LogMode,
   LogPage, LogsArgs, MAX_GROUP_MEMBERS, MAX_GROUPS_LIMIT, MAX_GROUPS_OFFSET, MAX_LOG_LIMIT, MAX_NODE_ID_LENGTH,
   MAX_PROBE_NODES, MAX_PROBE_TIMEOUT_MS, MAX_PROBE_URL_LENGTH, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MAX_REVISION_LENGTH,
   MIN_PROBE_TIMEOUT_MS, ModeState, NodeGroup, parseEvent, parseGroupsPageJson, parseLogPageJson,

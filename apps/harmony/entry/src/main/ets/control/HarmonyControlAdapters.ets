@@ -1,17 +1,9 @@
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { controlLog } from '@proxypane/vpn/HarmonyLog';
 import {
   ConnectionStatus, ControlSessionClient, ProbeArgs, ProbePage, RoutingMode, ServiceSnapshot,
   SessionPolicy, StopResult, TrafficSnapshot, UiNodesClient, UiSessionClientLike, UiSessionCoordinator
 } from '@proxypane/contract';
 import { LocalSocketTransport } from './LocalSocketTransport';
-
-function describe(snapshot: ServiceSnapshot | undefined): string {
-  if (snapshot === undefined) {
-    return 'no snapshot';
-  }
-  const reason = snapshot.reason.length > 0 ? ` reason=${snapshot.reason}` : '';
-  return `${snapshot.phase} ${snapshot.session.state} error=${snapshot.session.error}${reason}`;
-}
 
 export function createControlClient(
   coordinator: () => UiSessionCoordinator | undefined,
@@ -21,7 +13,7 @@ export function createControlClient(
     (): LocalSocketTransport => new LocalSocketTransport(),
     {
       onStatus: (status: ConnectionStatus, detail?: string): void => {
-        hilog.info(0x0000, 'ProxyPaneUI', 'onStatus=%{public}s detail=%{public}s', status, detail ?? '');
+        controlLog.info('Control status ' + status);
         coordinator()?.observeStatus(status, detail);
       },
       onSnapshot: (snapshot: ServiceSnapshot): void => {
@@ -32,8 +24,8 @@ export function createControlClient(
         coordinator()?.observeTraffic(traffic);
       },
       onServiceEnded: (abnormal: boolean, lastSnapshot: ServiceSnapshot | undefined): void => {
-        hilog.info(0x0000, 'ProxyPaneUI', 'onServiceEnded abnormal=%{public}s last=%{public}s',
-          String(abnormal), describe(lastSnapshot));
+        if (abnormal) controlLog.warn('Service ended unexpectedly');
+        else controlLog.info('Service ended');
         coordinator()?.observeServiceEnded(abnormal, lastSnapshot);
       }
     }
@@ -48,17 +40,10 @@ export function sessionCommands(client: ControlSessionClient): UiSessionClientLi
     attach: (endpoint: string, revision: string): Promise<ServiceSnapshot | undefined> =>
       client.attach(endpoint, revision),
     verifyConnection: async (): Promise<ServiceSnapshot | undefined> => {
-      const startInfo = `verifyConnection start connected=${String(client.connected)} status=${client.connectionStatus}`;
-      hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', startInfo);
       try {
-        const snap = await client.verifyConnection();
-        const doneInfo = `verifyConnection done status=${client.connectionStatus} snap=${describe(snap)}`;
-        hilog.info(0x0000, 'ProxyPaneUI', '%{public}s', doneInfo);
-        return snap;
+        return await client.verifyConnection();
       } catch (err) {
-        const rec = err as Record<string, Object>;
-        const errCode = typeof rec['code'] === 'string' && rec['code'].length > 0 ? rec['code'] : 'verify_failed';
-        hilog.error(0x0000, 'ProxyPaneUI', 'verifyConnection error code=%{public}s', errCode);
+        controlLog.warn('Connection verification failed');
         throw err as Error;
       }
     },

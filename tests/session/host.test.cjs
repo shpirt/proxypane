@@ -81,7 +81,7 @@ function hostFixture(options = {}) {
   };
   const platformExit = { end: async () => { endpoint.events.push('platform-exit'); exits.push(Date.now()); } };
   const host = new ExtensionHost(endpoint, factory, platformExit,
-    { epoch: EPOCH, revision: REV, idleMs: options.idleMs ?? 10000, flushMs: options.flushMs ?? 200 }, undefined, options.ports);
+    { epoch: EPOCH, revision: REV, idleMs: options.idleMs ?? 10000, flushMs: options.flushMs ?? 200 }, options.log, options.ports);
   return { host, endpoint, exits, created, driver, factory };
 }
 
@@ -392,9 +392,13 @@ async function main() {
   }
   {
     // The endpoint failing to open ends the Extension; the reason code reaches snapshots.
-    const f = hostFixture(); f.endpoint.failOpen = true;
+    const events = [];
+    const f = hostFixture({ log: event => events.push(event) });
+    f.endpoint.failOpen = true;
     f.host.open(); await sleep(20);
     assert.equal(f.exits.length, 1);
+    assert.ok(events.includes('control endpoint failed to open'));
+    assert.ok(!events.includes('control endpoint open'));
     f.factory.reason = 'profile_missing:dns.servers';
     assert.equal(f.host.snapshot().reason, 'profile_missing:dns.servers');
   }
@@ -548,6 +552,15 @@ async function main() {
     assert.equal(endpoint.last(1).ok, true);
     assert.equal(endpoint.last(1).logs.nextSeq, 6);
     assert.equal(endpoint.last(1).logs.entries[0].text, 'limit=10');
+    // A second UI client cannot restore records cleared through the first client's cursor.
+    endpoint.frame(1, request(30, 'logs', { logs: { afterSeq: 6, limit: 1, clear: true } }));
+    assert.equal(endpoint.last(1).logs.clearedThrough, 6);
+    endpoint.frame(2, request(30, 'logs', { logs: { afterSeq: 0, limit: 10 } }));
+    assert.equal(endpoint.last(2).logs.entries[0].seq, 7);
+    assert.equal(endpoint.last(2).logs.dropped, 0);
+    assert.equal(endpoint.last(2).logs.clearedThrough, 6);
+    assert.equal(endpoint.last(2).logs.mode, undefined);
+    factory.logMode = () => 'disabled';
 
     // Make client 2 fail on send (slow subscriber); client 1 must keep receiving events, and client 2 is removed.
     endpoint.failClients.add(2);
@@ -563,6 +576,10 @@ async function main() {
     assert.equal(c1TrafficEvents[1].event.traffic.rxBytes, '1500');
     assert.equal(c1TrafficEvents[1].event.traffic.rxRateBps, '1500');
     assert.equal(c1TrafficEvents[1].event.traffic.available, true);
+    endpoint.frame(1, request(31, 'logs', { logs: { afterSeq: 6, limit: 10 } }));
+    const result = endpoint.last(1);
+    assert.equal(result.logs.mode, 'disabled');
+    assert.throws(() => parseResponse(JSON.stringify({ ...result, logs: { ...result.logs, mode: 'private' } })));
 
     // Unsubscribe stops traffic sampling.
     const samplesBeforeUnsub = sampleCount;

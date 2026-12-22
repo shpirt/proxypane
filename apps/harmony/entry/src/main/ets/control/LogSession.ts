@@ -3,8 +3,10 @@ import {
 } from '@proxypane/contract';
 
 interface LogSessionPorts {
+  now?: () => number;
   activeEpoch: () => string;
   pull: (afterSeq: number, limit: number) => Promise<LogPage>;
+  clearThrough?: (cursor: number) => Promise<LogPage>;
   foreground: () => boolean;
   readHistory: () => ProcessGroup[];
   clearHistory: () => void;
@@ -35,7 +37,9 @@ export class LogSession {
     this.ports = ports;
     this.reader = new UiLogReader({
       activeEpoch: (): string => this.disposed ? '' : ports.activeEpoch(),
+      now: ports.now,
       pull: ports.pull,
+      clearThrough: ports.clearThrough,
       publish: (view: UiLogState): void => {
         this.window = view;
         this.windows.forEach((listener: LogListener): void => { listener(view); });
@@ -66,7 +70,7 @@ export class LogSession {
   setAutomatic(enabled: boolean): void {
     this.automatic = enabled;
     if (enabled) this.reader.resume(true);
-    else this.reader.stop();
+    else this.reader.pause();
   }
 
   watchHistory(listener: HistoryListener): () => void {

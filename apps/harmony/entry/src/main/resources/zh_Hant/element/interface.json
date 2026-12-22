@@ -180,6 +180,8 @@
     {"name": "home", "value": "首頁"},
     {"name": "clear_node_search", "value": "清除搜尋"},
     {"name": "could_not_clear_process_history", "value": "清除程序記錄失敗"},
+    {"name": "export_log_warning", "value": "將匯出近期未經脫敏的核心日誌和行程記錄，包含目前未顯示的日誌。離線時僅使用已快取的核心日誌。請謹慎分享。"},
+    {"name": "clear_logs_failed", "value": "清空日誌失敗"},
     {"name": "log_sharing_warning", "value": "日誌未經脫敏，可能包含敏感資訊，請謹慎分享。"},
     {"name": "copy_visible_logs", "value": "複製可見日誌"},
     {"name": "confirm_copy_logs", "value": "複製日誌？"},

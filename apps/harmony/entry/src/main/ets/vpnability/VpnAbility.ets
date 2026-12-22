@@ -1,8 +1,8 @@
 import { admitExtension, acknowledgeRelease } from '../control/CoreHandoff';
 import { Want } from '@kit.AbilityKit';
 import { VpnExtensionAbility } from '@kit.NetworkKit';
-import { process, util } from '@kit.ArkTS';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { util } from '@kit.ArkTS';
+import { vpnLog } from '@proxypane/vpn/HarmonyLog';
 import { ProcessEventKind, unavailableCoreDescriptor } from '@proxypane/contract';
 import { CORE_DIALECT, CORE_FAMILY, CORE_ID, ExtensionHost } from '@proxypane/vpn';
 import { openExtensionHost, ProfileAccess } from '@proxypane/vpn/HarmonyExtensionAssembly';
@@ -52,7 +52,7 @@ export default class VpnAbility extends VpnExtensionAbility {
   private record: ((kind: ProcessEventKind) => void) | undefined = undefined;
 
   onCreate(want: Want): void {
-    hilog.info(0x0000, 'ProxyPaneVpn', 'onCreate pid=%{public}d', process.pid);
+    vpnLog.info('onCreate');
     const epoch = util.generateRandomUUID(true).toLowerCase();
     const filesDir = this.context.filesDir;
     const launch = launchTicket(want);
@@ -65,9 +65,9 @@ export default class VpnAbility extends VpnExtensionAbility {
     const admitted = admitExtension(filesDir, launch);
     const self = selfInfo(admitted ? bindAppCore() : unavailableCoreDescriptor('handoff_pending'));
     if (!self.revision) {
-      hilog.error(0x0000, 'ProxyPaneVpn', admitted ? 'Core binding unavailable' : 'Extension launch not admitted');
+      vpnLog.error(admitted ? 'Core binding unavailable' : 'Extension launch not admitted');
       const exit = new HarmonyExtensionExit(self.bundleName, VPN_ABILITY, record, (): boolean => this.record === record);
-      exit.end().catch((): void => { hilog.error(0x0000, 'ProxyPaneVpn', 'Extension exit failed'); });
+      exit.end().catch((): void => { vpnLog.error('Extension exit failed'); });
       return;
     }
     const session = new BridgeSession();
@@ -91,7 +91,7 @@ export default class VpnAbility extends VpnExtensionAbility {
 
   onDestroy(): void {
     // The process ends after this; cleanup never depends on it (docs/architecture.md).
-    hilog.info(0x0000, 'ProxyPaneVpn', 'onDestroy pid=%{public}d', process.pid);
+    vpnLog.info('onDestroy');
     const record = this.record;
     this.record = undefined;
     record?.('service_destroyed');

@@ -1,8 +1,8 @@
 import { statistics, VpnExtensionContext, vpnExtension } from '@kit.NetworkKit';
 import { process } from '@kit.ArkTS';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { vpnLog } from './HarmonyLog';
 import {
-  ConnectionCounts, parseConnectionCountsJson, ConnectionArgs, ConnectionPage, parseConnectionPageJson, CONTROL_SOCKET, GroupsPage, LogPage, ModeState, parseGroupsPageJson, parseLogPageJson, parseModeStateJson,
+  ConnectionCounts, parseConnectionCountsJson, ConnectionArgs, ConnectionPage, parseConnectionPageJson, CONTROL_SOCKET, GroupsPage, LogMode, LogPage, ModeState, parseGroupsPageJson, parseLogPageJson, parseModeStateJson,
   parseProbePageJson, ProbeArgs, ProbePage, ProcessEventKind, TunnelPlan, TunnelResource
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
@@ -19,8 +19,6 @@ import { NativeSessionBinding } from './NativeCoreResource';
 import { CoreDirectories, ProfilePreparation, ProfileSource } from './ProfilePreparation';
 import { ResourceSessionDriver } from './ResourceSessionDriver';
 
-const DOMAIN = 0x0000;
-const TAG = 'ProxyPaneVpn';
 // ADR 0007 item 1; the session's own start/stop bounds are ExtensionSession's defaults.
 const IDLE_MS = 10000;
 const FLUSH_MS = 1500;
@@ -202,6 +200,10 @@ class ProductionSessions implements SessionFactory {
     return this.preparation.failureReason();
   }
 
+  logMode(): LogMode | undefined {
+    return this.preparation.logMode();
+  }
+
   globalSelectorTag(): string {
     return this.preparation.globalSelectorTag();
   }
@@ -217,8 +219,9 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
   const host = new ExtensionHost(endpoint, sessions,
     new HarmonyExtensionExit(input.bundleName, input.abilityName, input.record, input.isCurrent),
     { epoch: input.epoch, revision: input.revision, idleMs: IDLE_MS, flushMs: FLUSH_MS },
-    (message: string): void => {
-      hilog.info(DOMAIN, TAG, '%{public}s', message);
+    (event: string, level: 'info' | 'warn', count?: number): void => {
+      if (level === 'warn') vpnLog.warn(event, count);
+      else vpnLog.info(event, count);
     },
     {
       record: input.record,
@@ -237,6 +240,5 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
       globalSelectorTag: (): string => sessions.globalSelectorTag()
     });
   host.open();
-  hilog.info(DOMAIN, TAG, 'control endpoint open pid=%{public}d', process.pid);
   return host;
 }

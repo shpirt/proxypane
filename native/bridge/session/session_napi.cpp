@@ -23,18 +23,6 @@ constexpr size_t kMaxConfig = 1024 * 1024, kMaxWorkDir = 1024, kMaxNodeId = 256,
 void LogFromCore(int32_t level, const char *message)
 {
     SessionOwner::Process().RecordLog(level, message);
-#if defined(__OHOS__)
-    // HiLog has fewer levels than the in-app ring. Collapse only the system log copy.
-    LogLevel mapped = LOG_ERROR;
-    switch (level) {
-        case kPpLogDebug:
-        case kPpLogTrace: mapped = LOG_DEBUG; break;
-        case kPpLogInfo: mapped = LOG_INFO; break;
-        case kPpLogWarn: mapped = LOG_WARN; break;
-        default: break;
-    }
-    OH_LOG_Print(LOG_APP, mapped, 0x0D01, "ProxyPaneCore", "%{private}s", message);
-#endif
 }
 
 class TsfnDispatcher final : public proxypane::Dispatcher {
@@ -543,9 +531,7 @@ void EnvironmentCleanup(void *environment)
     auto &owner = SessionOwner::Process();
     owner.EnvironmentExited(environment);
 #if defined(__OHOS__)
-    const std::string snapshot = owner.Snapshot();
-    OH_LOG_Print(LOG_APP, LOG_WARN, 0x0D01, "ProxyPaneSession", "environment exited; process latched %{public}s",
-                 snapshot.c_str());
+    OH_LOG_Print(LOG_APP, LOG_WARN, 0xD405, "PPNative", "Session environment exited");
 #endif
 }
 } // namespace

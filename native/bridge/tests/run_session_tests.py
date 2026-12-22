@@ -36,6 +36,9 @@ def build(cxx, node, output):
     shim = output / "shim/napi"
     shim.mkdir(parents=True)
     (shim / "native_api.h").write_text("#pragma once\n#include <node_api.h>\n")
+    hilog = shim.parent / "hilog"
+    hilog.mkdir()
+    (hilog / "log.h").write_bytes((TESTS / "hilog_stub.h").read_bytes())
     registry = json.loads((ROOT / "config/cores.json").read_text())
     declarations = next(core for core in registry["cores"] if core["id"] == "sing-box")["build"]["abiDeclarations"]
     (output / "libppsingbox.h").write_text("#pragma once\n#include <stdint.h>\n#ifdef __cplusplus\nextern \"C\" {\n"
@@ -52,7 +55,7 @@ def build(cxx, node, output):
     sources = ["napi_init.cpp", "core_handoff.cpp", "control/control_server.cpp", "control/control_server_engine.cpp",
                "session/log_ring.cpp", "session/protection_queue.cpp", "session/session_owner.cpp",
                "session/session_napi.cpp"]
-    loader = [f'-DPP_CORE_LIBRARY="{library}"']
+    loader = ["-D__OHOS__", f'-DPP_CORE_LIBRARY="{library}"']
     subprocess.run(flags + addon + loader + [str(BRIDGE / name) for name in sources] +
                    [str(ROOT / "native/cores/sing-box/core_adapter.cpp"), "-o", str(output / "proxypane.node")] + ([] if darwin else ["-ldl"]),
                    check=True, timeout=300)

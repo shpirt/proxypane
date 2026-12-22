@@ -13,8 +13,11 @@ namespace proxypane {
 // Clients pull pages by monotonic sequence cursor rather than receiving push streams.
 class LogRing {
 public:
-    static constexpr size_t kCapacity = 256;
+    static constexpr size_t kCapacity = 4096;
+    static constexpr size_t kTextBudget = 1024 * 1024;
+    static constexpr size_t kMaxLogBytes = 1024;
     static constexpr size_t kMaxPullLimit = 64;
+    static_assert(kCapacity > 0 && kTextBudget >= kMaxLogBytes, "log ring must fit one maximum-sized entry");
 
     struct Entry {
         uint64_t seq = 0;
@@ -25,6 +28,7 @@ public:
 
     struct PullResult {
         uint64_t nextSeq = 0;
+        uint64_t latestSeq = 0;
         uint64_t dropped = 0;
         std::vector<Entry> entries;
     };
@@ -36,6 +40,7 @@ public:
 private:
     mutable std::mutex mutex_;
     std::deque<Entry> entries_;
+    size_t textBytes_ = 0;
     uint64_t nextSeq_ = 1;
 };
 

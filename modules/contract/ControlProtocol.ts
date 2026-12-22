@@ -82,6 +82,7 @@ export interface SubscribeArgs {
 }
 
 export interface LogsArgs {
+  clear?: boolean;
   afterSeq: number;
   limit: number;
 }
@@ -146,6 +147,12 @@ export interface ProbePage {
 
 export type LogLevel = 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'fatal' | 'panic';
 
+export type LogMode = LogLevel | 'disabled';
+
+export function isLogMode(value: unknown): value is LogMode {
+  return value === 'disabled' || (typeof value === 'string' && LOG_LEVELS.indexOf(value as LogLevel) >= 0);
+}
+
 export interface LogEntry {
   seq: number;
   tsMs: number;
@@ -154,6 +161,11 @@ export interface LogEntry {
 }
 
 export interface LogPage {
+  // Captured under the same lock as the page. Older sources may omit the high-water mark.
+  latestSeq?: number;
+  clearedThrough?: number;
+  // Effective setting at read time. Older records may precede a successful reload.
+  mode?: LogMode;
   nextSeq: number;
   dropped: number;
   entries: LogEntry[];
@@ -275,7 +287,8 @@ function validLogsArgs(value: unknown): boolean {
     return false;
   }
   const args = value as LogsArgs;
-  return Object.keys(args).length === 2 && validId(args.afterSeq, 0) &&
+  return Object.keys(args).length === (args.clear === true ? 3 : 2) &&
+    (args.clear === undefined || args.clear === true) && validId(args.afterSeq, args.clear ? 1 : 0) &&
     validId(args.limit, 1) && args.limit <= MAX_LOG_LIMIT;
 }
 
@@ -415,7 +428,12 @@ function validLogPage(value: unknown): boolean {
     return false;
   }
   const page = value as LogPage;
-  return Object.keys(page).length === 3 && validId(page.nextSeq, 0) && validId(page.dropped, 0) &&
+  const hasEnd = page.latestSeq !== undefined;
+  return Object.keys(page).length === (hasEnd ? 4 : 3) + (page.clearedThrough === undefined ? 0 : 1) +
+    (page.mode === undefined ? 0 : 1) && (page.mode === undefined || isLogMode(page.mode)) &&
+    (page.clearedThrough === undefined || (validId(page.clearedThrough, 1) && page.clearedThrough <= page.nextSeq)) &&
+    validId(page.nextSeq, 0) && validId(page.dropped, 0) &&
+    (page.latestSeq === undefined || validId(page.latestSeq, page.nextSeq)) &&
     Array.isArray(page.entries) && page.entries.length <= MAX_LOG_LIMIT &&
     page.entries.every((item: unknown) => validLogEntry(item));
 }
@@ -597,6 +615,7 @@ export function parseLogPageJson(text: string): LogPage {
     dropped: raw['dropped'] as number,
     entries: raw['entries'] as LogEntry[]
   };
+  if (raw['latestSeq'] !== undefined) page.latestSeq = raw['latestSeq'] as number;
   if (!validLogPage(page)) {
     throw new Error('invalid_log_page');
   }

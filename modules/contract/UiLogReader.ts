@@ -1,11 +1,14 @@
-import { LogEntry, LogPage, MAX_LOG_LIMIT } from './ControlProtocol';
+import { LogEntry, LogMode, LogPage, MAX_LOG_LIMIT } from './ControlProtocol';
 
-// One round can drain a snapshot of the native ring. Retain the previous round for context.
+// Bound the UI independently of the core ring. Keep at most two display batches.
 const MAX_PAGES = 4;
+const EXPORT_PAGES = 64;
 const HISTORY_LIMIT = 2 * MAX_PAGES * MAX_LOG_LIMIT;
 const IDLE_MS = 2000;
 
 export interface UiLogState {
+  source?: 'service' | 'cache' | 'mixed';
+  mode?: LogMode;
   entries: LogEntry[];
   missed: number;
   failed: boolean;
@@ -13,17 +16,38 @@ export interface UiLogState {
 }
 
 export interface UiLogPorts {
+  now?: () => number;
   // Empty while the page is hidden or the service is unavailable.
   activeEpoch: () => string;
   pull: (afterSeq: number, limit: number) => Promise<LogPage>;
   publish: (state: UiLogState) => void;
+  clearThrough?: (cursor: number) => Promise<LogPage>;
+}
+
+// Keep only sequence metadata. A clear may cut through a previously
+// published gap even after the neighboring rows have left the display.
+interface LogGap {
+  last: number;
+  count: number;
+}
+
+function recordGap(gaps: LogGap[], page: LogPage): void {
+  if (page.dropped > 0) gaps.push({ last: page.nextSeq - page.entries.length, count: page.dropped });
+}
+
+function countGaps(gaps: LogGap[], floor: number): number {
+  let count = 0;
+  for (const gap of gaps) {
+    count += Math.min(gap.count, Math.max(0, gap.last - floor));
+  }
+  return count;
 }
 
 function checkPage(page: LogPage, after: number): void {
   if (page.entries.length === 0 && page.dropped !== 0) {
     throw new Error('invalid_log_gap');
   }
-  let seq = after + page.dropped;
+  let seq = Math.max(after, page.clearedThrough ?? 0) + page.dropped;
   for (const entry of page.entries) {
     if (entry.seq !== ++seq) throw new Error('invalid_log_sequence');
   }
@@ -33,7 +57,11 @@ function checkPage(page: LogPage, after: number): void {
 export class UiLogReader {
   private epoch: string = '';
   private cursor: number = 0;
+  private floor: number = 0;
+  private gaps: LogGap[] = [];
+  private clearing: boolean = false;
   private state: UiLogState = { entries: [], missed: 0, failed: false, cleared: false };
+  private exportGeneration: number = 0;
   private generation: number = 0;
   private timer: number | undefined = undefined;
   private automatic: boolean = false;
@@ -61,6 +89,11 @@ export class UiLogReader {
   }
 
   stop(): void {
+    this.exportGeneration++;
+    this.pause();
+  }
+
+  pause(): void {
     this.automatic = false;
     this.generation++;
     this.pending = false;
@@ -71,11 +104,34 @@ export class UiLogReader {
     this.stop();
     this.epoch = '';
     this.cursor = 0;
+    this.floor = 0;
     this.clearWindow(false);
   }
 
+  async clearDisplay(): Promise<void> {
+    if (this.clearing) return;
+    const epoch = this.ports.activeEpoch();
+    const cursor = this.cursor;
+    if (epoch && this.ports.clearThrough && cursor > 0) {
+      if (epoch !== this.epoch) throw new Error('log_session_changed');
+      this.exportGeneration++;
+      this.clearing = true;
+      try {
+        const result = await this.ports.clearThrough(cursor);
+        if (this.epoch !== epoch || (result.clearedThrough ?? 0) < cursor) throw new Error('clear_failed');
+        this.floor = Math.max(this.floor, result.clearedThrough ?? cursor);
+      } finally {
+        this.clearing = false;
+      }
+      // A refresh may have completed during the acknowledgement. Re-read any newer rows.
+      this.cursor = Math.max(cursor, this.floor);
+    }
+    this.clear();
+  }
+
   clear(): void {
-    // Clear only the display. A late reply may neither refill it nor advance its cursor.
+    this.exportGeneration++;
+    this.floor = this.cursor;
     this.generation++;
     this.pending = false;
     this.cancelTimer();
@@ -83,8 +139,98 @@ export class UiLogReader {
     this.schedule(IDLE_MS);
   }
 
+  // A different client may have cleared the service while this page was suspended.
+  private acceptFloor(page: LogPage): void {
+    const floor = page.clearedThrough ?? 0;
+    if (floor <= this.floor) return;
+    this.floor = floor;
+    this.cursor = Math.max(this.cursor, floor);
+    const entries = this.state.entries.filter((row: LogEntry): boolean => row.seq > floor);
+    this.gaps = this.gaps.filter((gap: LogGap): boolean => gap.last > floor);
+    this.state = { entries, missed: countGaps(this.gaps, floor), failed: this.state.failed, cleared: entries.length === 0 };
+    this.ports.publish(this.state);
+  }
+
+  // Only a service clear may move the display cursor. Never follow a moving tail.
+  async exportSnapshot(): Promise<UiLogState> {
+    const epoch = this.ports.activeEpoch();
+    if (this.clearing) throw new Error('clear_pending');
+    if (!epoch) {
+      return { entries: this.state.entries, missed: this.state.missed, failed: this.state.failed,
+        cleared: this.state.cleared, source: 'cache' };
+    }
+    this.observeEpoch(epoch);
+    const generation = this.exportGeneration;
+    const cache = this.state.entries;
+    const cachedGaps = this.gaps;
+    const cacheFloor = this.floor;
+    let floor = cacheFloor;
+    let mode: LogMode | undefined = undefined;
+    const entries: LogEntry[] = [];
+    let cursor = this.floor;
+    let end: number | undefined = undefined;
+    let missed = 0;
+    const now = this.ports.now ?? ((): number => Date.now());
+    const deadline = now() + 5000;
+    for (let i = 0; i < EXPORT_PAGES; i++) {
+      const remaining = deadline - now();
+      if (remaining <= 0) break;
+      let page: LogPage;
+      let timer: number | undefined = undefined;
+      try {
+        const timeout = new Promise<LogPage>((_resolve, reject): void => {
+          timer = setTimeout((): void => { reject(new Error('log_export_timeout')); }, remaining);
+        });
+        page = await Promise.race([this.ports.pull(cursor, MAX_LOG_LIMIT), timeout]);
+        checkPage(page, cursor);
+      } catch (_error) {
+        if (generation !== this.exportGeneration || floor !== this.floor || epoch !== this.ports.activeEpoch()) throw new Error('log_session_changed');
+        break;
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+      if (generation !== this.exportGeneration || epoch !== this.ports.activeEpoch()) {
+        throw new Error('log_session_changed');
+      }
+      // A concurrent display refresh can observe a newer clear before our first
+      // reply settles. Its gap count belongs to the old request boundary.
+      if (end === undefined && this.floor > Math.max(cacheFloor, page.clearedThrough ?? 0)) {
+        throw new Error('log_session_changed');
+      }
+      this.acceptFloor(page);
+      if (end === undefined) {
+        floor = this.floor;
+        cursor = floor;
+        end = page.latestSeq ?? page.nextSeq;
+      }
+      if (floor !== this.floor || floor > page.nextSeq) {
+        throw new Error('log_session_changed');
+      }
+      if (now() >= deadline || page.latestSeq === undefined || page.latestSeq < end) break;
+      if (i === 0) mode = page.mode;
+      missed += Math.min(page.dropped, Math.max(0, end - cursor));
+      for (const entry of page.entries) {
+        if (entry.seq > floor && entry.seq <= end) entries.push(entry);
+      }
+      cursor = page.nextSeq;
+      if (cursor >= end) {
+        return { entries, missed, failed: false, cleared: false, source: 'service', mode };
+      }
+      if (page.entries.length === 0) break;
+    }
+    // Successful pages already cover every sequence through cursor (including known
+    // overwrites). Append only the disjoint, bounded tail visible at confirmation.
+    const tail = cache.filter((row: LogEntry): boolean =>
+      row.seq > cursor && (end === undefined || row.seq <= end));
+    // A late first response can supply a clear watermark but no usable records.
+    if (cursor === floor) missed = countGaps(cachedGaps, floor);
+    return { entries: entries.concat(tail).slice(-EXPORT_PAGES * MAX_LOG_LIMIT), missed, failed: true, cleared: false, mode,
+      source: tail.length === 0 ? 'service' : entries.length > 0 ? 'mixed' : 'cache' };
+  }
+
   private clearWindow(cleared: boolean): void {
     this.loaded = cleared;
+    this.gaps = [];
     this.state = { entries: [], missed: 0, failed: false, cleared };
     this.ports.publish(this.state);
   }
@@ -125,15 +271,30 @@ export class UiLogReader {
   private async read(epoch: string, generation: number): Promise<void> {
     const batch: LogEntry[] = [];
     let cursor = this.cursor;
-    let missed = 0;
+    // Keep at most one gap per page (including the optional tail seek). A
+    // concurrent export may advance the clear boundary before publication.
+    const gaps: LogGap[] = [];
     let failed = false;
     try {
       for (let i = 0; i < MAX_PAGES; i++) {
-        const page = await this.ports.pull(cursor, MAX_LOG_LIMIT);
+        let page = await this.ports.pull(cursor, MAX_LOG_LIMIT);
         if (generation !== this.generation || epoch !== this.ports.activeEpoch()) break;
         checkPage(page, cursor);
+        this.acceptFloor(page);
+        // A cold page or a long pause must not strand manual refresh at the oldest entries.
+        // Seek once per round. Later appends cannot keep this loop chasing a moving end.
+        if (i === 0 && page.latestSeq !== undefined &&
+          page.latestSeq - Math.max(cursor, page.clearedThrough ?? 0) - page.dropped > MAX_PAGES * MAX_LOG_LIMIT) {
+          const seek = page.latestSeq - MAX_PAGES * MAX_LOG_LIMIT;
+          const tail = await this.ports.pull(seek, MAX_LOG_LIMIT);
+          if (generation !== this.generation || epoch !== this.ports.activeEpoch()) break;
+          checkPage(tail, seek);
+          this.acceptFloor(tail);
+          recordGap(gaps, page);
+          page = tail;
+        }
         cursor = page.nextSeq;
-        missed += page.dropped;
+        recordGap(gaps, page);
         batch.push(...page.entries);
         if (page.entries.length < MAX_LOG_LIMIT) break;
       }
@@ -144,13 +305,16 @@ export class UiLogReader {
     if (generation === this.generation && epoch === this.ports.activeEpoch()) {
       this.loaded = true;
       // Commit successful pages even if the next failed. Never advance past an unpublished batch.
-      if (batch.length > 0 || failed !== this.state.failed) {
-        this.cursor = cursor;
+      const fresh = batch.filter((row: LogEntry): boolean => row.seq > this.floor);
+      if (fresh.length > 0 || failed !== this.state.failed) {
+        // Replace the array so an export retains the snapshot taken at confirmation.
+        if (gaps.length > 0) this.gaps = this.gaps.concat(gaps).slice(-HISTORY_LIMIT);
+        this.cursor = Math.max(this.floor, cursor);
         this.state = {
-          entries: this.state.entries.concat(batch).slice(-HISTORY_LIMIT),
-          missed: this.state.missed + missed,
+          entries: this.state.entries.concat(fresh).slice(-HISTORY_LIMIT),
+          missed: countGaps(this.gaps, this.floor),
           failed,
-          cleared: this.state.cleared && batch.length === 0
+          cleared: this.state.cleared && fresh.length === 0
         };
         this.ports.publish(this.state);
       }

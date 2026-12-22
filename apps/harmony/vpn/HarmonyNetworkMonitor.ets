@@ -1,9 +1,7 @@
 import { connection } from '@kit.NetworkKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { vpnLog } from './HarmonyLog';
 import { NetworkMonitor } from './ExtensionHost';
 
-const DOMAIN = 0x0000;
-const TAG = 'ProxyPaneVpn';
 const MAX_LOCAL_DNS_SERVERS = 16;
 
 function isSafePhysicalDnsAddress(raw: string): boolean {
@@ -63,7 +61,7 @@ export function collectPhysicalDnsServers(): string[] {
       }
     }
   } catch (_error) {
-    hilog.warn(DOMAIN, TAG, 'collectPhysicalDnsServers unavailable');
+    vpnLog.warn('collectPhysicalDnsServers unavailable');
   }
   return result;
 }
@@ -126,13 +124,13 @@ export class HarmonyNetworkMonitor implements NetworkMonitor {
       });
       conn.register((err): void => {
         if (err) {
-          hilog.warn(DOMAIN, TAG, 'netConnection register failed code=%{public}d', err.code ?? -1);
+          vpnLog.warn('netConnection register failed', err.code ?? -1);
         }
       });
       this.netCon = conn;
     } catch (_error) {
       this.netCon = undefined;
-      hilog.warn(DOMAIN, TAG, 'netConnection unavailable');
+      vpnLog.warn('netConnection unavailable');
     }
   }
 

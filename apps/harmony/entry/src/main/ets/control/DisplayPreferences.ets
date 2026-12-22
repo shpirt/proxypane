@@ -1,5 +1,5 @@
 import { PersistenceV2 } from '@kit.ArkUI';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { appLog } from '@proxypane/vpn/HarmonyLog';
 import { ConnectionStateFilter, LanguagePreference, languagePreference } from '@proxypane/contract';
 
 const KEY = 'displayPreferences';
@@ -29,7 +29,7 @@ let failed = false;
 
 function reportFailure(): void {
   failed = true;
-  hilog.error(0x0000, 'ProxyPane', 'Display preferences unavailable');
+  appLog.error('Display preferences unavailable');
 }
 
 function save(data: DisplayPreferences, language: LanguagePreference, filter: ConnectionStateFilter): boolean {

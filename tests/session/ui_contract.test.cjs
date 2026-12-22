@@ -16,6 +16,13 @@ const vpn = require('@proxypane/vpn');
   const page = items => contract.parseLogPageJson(JSON.stringify({
     version: 1, nextSeq: 7, dropped: 0, entries: items
   }));
+  const ranged = latestSeq => contract.parseLogPageJson(JSON.stringify({
+    version: 1, nextSeq: 7, latestSeq, dropped: 0, entries
+  }));
+  assert.equal(ranged(4096).latestSeq, 4096);
+  for (const invalid of [6, '7', null, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => ranged(invalid), /invalid_log_page/);
+  }
   const logs = page(entries).entries;
   assert.deepEqual(logs, entries);
   assert.deepEqual(levels.map(contract.formatLogLevel), ['信息', '警告', '错误', '调试', '追踪', '致命', 'Panic']);

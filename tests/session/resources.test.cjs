@@ -138,9 +138,10 @@ async function main() {
     const events = [];
     let reloadErr = null;
     let nextPlan = planA;
+    const modes = [];
     let prepErr = null;
     const resources = {
-      plan: planA,
+      plan: planA, logMode: 'info',
       tunnel: { async open() { return 11; }, async protect() {}, async close() { events.push('close'); } },
       core: {
         async start() { events.push('start'); },
@@ -153,8 +154,9 @@ async function main() {
       async prepare() { return resources; },
       async prepareReload() {
         if (prepErr) throw prepErr;
-        return { plan: nextPlan, config: '{}', workDir: '/w' };
-      }
+        return { plan: nextPlan, config: '{}', workDir: '/w', logMode: 'disabled' };
+      },
+      commitLogMode(mode) { modes.push(mode); }
     });
     const c = new SessionCoordinator(driver);
     c.start('op-1', 'p1');
@@ -177,6 +179,10 @@ async function main() {
       assert.equal(c.snapshot().state, 'Connected');
     }
 
+    assert.deepEqual(modes, ['info']);
+    reloadErr = null;
+    await c.reload('op-good', 'p2');
+    assert.deepEqual(modes, ['info', 'disabled']);
     reloadErr = Object.assign(new Error('swap failed'), { code: 'core_start_failed' });
     await assert.rejects(c.reload('op-fatal', 'p2'), err => err instanceof ReloadError && err.nonDestructive === false && err.code === 'core_start_failed');
     await tick();

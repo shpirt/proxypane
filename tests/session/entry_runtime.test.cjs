@@ -10,6 +10,7 @@ let boot = () => 'ok';
 fake('./CoreHandoff', { CoreHandoff: class { boot() { return boot(); } issueLaunch() { return 'ticket'; } cancel() {} } });
 fake('./EntryLifecycle', require(path.join(control, 'EntryLifecycle.js')));
 fake('./LogSession', require(path.join(control, 'LogSession.js')));
+fake('@kit.BasicServicesKit', { systemDateTime: { TimeType: { STARTUP: 0 }, getUptime: Date.now } });
 fake('@kit.ArkTS', { util: { generateRandomUUID: () => 'run' } });
 fake('@kit.NetworkKit', { vpnExtension: {} });
 fake('@kit.PerformanceAnalysisKit', { hilog: { debug() {}, error() {}, warn() {} } });

@@ -253,7 +253,17 @@ func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char
 	err = owner.start(func() (ownedBox, context.Context, context.CancelFunc, error) {
 		boxCtx, cancel := context.WithCancel(ctx)
 		boxCtx = pause.WithDefaultManager(boxCtx)
-		created, err := box.New(box.Options{Context: boxCtx, Options: options, PlatformLogWriter: platformLogWriter{}})
+		// Keep a writer registered even when disabled. box.New also uses it to
+		// enable traffic tracking and mode management. log.New handles disabled.
+		writer := platformLogWriter{threshold: log.LevelInfo}
+		if cfg := options.Log; cfg != nil && !cfg.Disabled && cfg.Level != "" {
+			level, parseErr := log.ParseLevel(cfg.Level)
+			if parseErr != nil {
+				return nil, nil, cancel, E.Cause(parseErr, "parse log level")
+			}
+			writer.threshold = level
+		}
+		created, err := box.New(box.Options{Context: boxCtx, Options: options, PlatformLogWriter: writer})
 		// Avoid putting a typed nil *box.Box into the ownership interface.
 		if err != nil {
 			return nil, nil, cancel, E.Cause(err, "create")
@@ -1201,9 +1211,15 @@ func PpBoxWake(errBuf *C.char, errLen C.int32_t) C.int32_t {
 	return 0
 }
 
-type platformLogWriter struct{}
+type platformLogWriter struct {
+	threshold log.Level
+}
 
-func (platformLogWriter) WriteMessage(level log.Level, message string) {
+func (w platformLogWriter) WriteMessage(level log.Level, message string) {
+	// sing-box delivers platform messages even above its console threshold.
+	if level > w.threshold {
+		return
+	}
 	text := C.CString(message)
 	C.pp_box_call_log(C.int32_t(level), text)
 	C.free(unsafe.Pointer(text))

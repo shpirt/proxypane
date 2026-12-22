@@ -1,8 +1,9 @@
+import { systemDateTime } from '@kit.BasicServicesKit';
 import { CoreHandoff } from './CoreHandoff';
 import { common, Want } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { vpnExtension } from '@kit.NetworkKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { appLog, controlLog, profileLog } from '@proxypane/vpn/HarmonyLog';
 import {
   tr, AppProxyView, ConnectionCounts, ConnectionArgs, ConnectionRecord, CONTROL_SOCKET, ControlSessionClient,
   CoreDescriptor, isControlEnabled, LogPage, ProfileRoutingCapabilities, ProcessEventKind,
@@ -22,7 +23,6 @@ import { LogSession } from './LogSession';
 import { createControlClient, nodeCommands, sessionCommands } from './HarmonyControlAdapters';
 import { ProfileBinding } from './ProfileBinding';
 
-const STATUS_TAG = 'PPStatus';
 const CONNECT_DEADLINE_MS = 10000;
 
 interface EntryPorts {
@@ -87,9 +87,11 @@ export class EntryRuntime {
   }
 
   readonly logs: LogSession = new LogSession({
+    now: (): number => systemDateTime.getUptime(systemDateTime.TimeType.STARTUP),
     activeEpoch: (): string => this.lifecycle.logsActive &&
       this.client.connected && this.isSessionConnected() ? this.client.currentEpoch : '',
     pull: (cursor: number, limit: number): Promise<LogPage> => this.client.pullLogs(cursor, limit),
+    clearThrough: (cursor: number): Promise<LogPage> => this.client.pullLogs(cursor, 1, true),
     foreground: (): boolean => this.lifecycle.foreground,
     readHistory: (): ProcessGroup[] => readLifecycleLog(this.context?.filesDir),
     clearHistory: (): void => { clearLifecycleLog(this.context?.filesDir); }
@@ -99,7 +101,7 @@ export class EntryRuntime {
     resumeSession: (): void => { this.sessionCtrl?.syncOnForeground(); },
     pauseSession: (): void => { this.sessionCtrl?.pauseForegroundSync(); },
     refreshPermission: (): void => {
-      this.notifications?.refreshPermission().catch(() => this.show('message', 'Notification query failed'));
+      this.notifications?.refreshPermission().catch(() => appLog.warn('Notification query failed'));
     },
     refreshProcessHistory: (): void => { this.logs.refreshHistory(); },
     resumeLogs: (): void => { this.logs.resume(); },
@@ -148,11 +150,15 @@ export class EntryRuntime {
         this.ports.onSession(state);
         this.syncConnections();
       },
-      onShow: (kind: string, text: string): void => { this.show(kind, text); },
+      // Controller messages may contain user data. Only project known failures.
+      onShow: (_kind: string, message: string): void => {
+        if (message === 'session.attach_failed') controlLog.warn('Session attach failed');
+        if (message === 'session.disconnect_failed') controlLog.warn('Session disconnect failed');
+      },
       onNotificationSync: (): void => { this.syncNotification(); },
       onNotificationReconcileStartup: (): void => {
         this.notifications?.reconcileStartup(this.currentNotificationSpec()).catch((): void => {
-          hilog.warn(0x0000, STATUS_TAG, 'Notification reconciliation failed');
+          appLog.warn('Notification reconciliation failed');
         });
       },
       onResetLogs: (): void => { this.resetLogs(); },
@@ -185,7 +191,7 @@ export class EntryRuntime {
       onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string,
         policySelector: string): void => {
         this.nodesCtrl?.replaySavedSelections(opId, profileId, profileRef, epoch, policySelector).catch((): void => {
-          hilog.warn(0x0000, STATUS_TAG, 'Node selection replay failed');
+          profileLog.warn('Node selection replay failed');
         });
       },
       onRequestGlobalExitSheet: (): void => { if (!this.lifecycle.disposed) this.ports.onRequestExit(); },
@@ -223,7 +229,11 @@ export class EntryRuntime {
       },
       onStateChange: (state: UiNodesState): void => { if (!this.lifecycle.disposed) this.ports.onNodes(state); },
       onToast: (msg: string): void => { this.ports.notify(msg); },
-      onLog: (msg: string): void => { hilog.info(0x0000, STATUS_TAG, '%{public}s', msg); }
+      onLog: (event: string, count?: number): void => {
+        if (event === 'replay_failed') profileLog.warn('Node selection replay failed');
+        else if (event === 'groups_loaded') profileLog.info('Node groups loaded', count);
+        else if (event === 'probe_complete') profileLog.info('Successful node probes', count);
+      }
     });
 
     if (!this.context || !this.prefs) throw new Error('profile_dependencies_unavailable');
@@ -235,7 +245,9 @@ export class EntryRuntime {
       onEdit: (id: string): void => { this.ports.onEdit(id); },
       onOfflineRevision: (ref: string): void => { this.ports.onOfflineRevision(ref); },
       notify: (message: string): void => { this.ports.notify(message); },
-      onShow: (kind: string, text: string): void => { this.show(kind, text); }
+      onShow: (_kind: string, message: string): void => {
+        if (message === 'profile.cleanup_failed') profileLog.warn('Profile cleanup failed');
+      }
     });
   }
 
@@ -281,7 +293,7 @@ export class EntryRuntime {
       });
       this.initControllers();
     } catch (_error) {
-      hilog.error(0x0000, STATUS_TAG, 'Entry setup failed');
+      appLog.error('Entry setup failed');
       const loadFailed = _error instanceof Error && _error.message === 'core_load_failed';
       this.ports.notify(tr(loadFailed ? 'error_core_load' : 'initialization_failed'));
       this.dispose();
@@ -310,7 +322,7 @@ export class EntryRuntime {
     this.authObserver?.dispose();
     this.notifications?.dispose();
     this.client.close().catch((): void => {
-      hilog.warn(0x0000, STATUS_TAG, 'Control channel close failed');
+      controlLog.warn('Control channel close failed');
     });
   }
 
@@ -318,13 +330,8 @@ export class EntryRuntime {
     try {
       this.context?.eventHub.off(event, listener);
     } catch (_error) {
-      hilog.warn(0x0000, STATUS_TAG, 'Failed to remove entry listener %{public}s', event);
+      appLog.warn('Failed to remove entry listener');
     }
-  }
-
-  private show(kind: string, _text: string): void {
-    // Controller diagnostics do not belong in the kernel stream.
-    hilog.debug(0x0000, STATUS_TAG, 'Controller event %{public}s', kind);
   }
 
   private async loadInitialState(): Promise<void> {
@@ -381,7 +388,7 @@ export class EntryRuntime {
 
   private syncNotification(): void {
     this.notifications?.sync(this.currentNotificationSpec()).catch((): void => {
-      hilog.warn(0x0000, STATUS_TAG, 'Notification sync failed');
+      appLog.warn('Notification sync failed');
     });
   }
 }

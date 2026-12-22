@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
+import { appLog } from '@proxypane/vpn/HarmonyLog';
 import { tr, buildDiagnosticFiles, DiagnosticContext, DiagnosticFiles, UiLogState, utf8Length } from '@proxypane/contract';
 import { readLifecycleLog } from './LifecycleLog';
 
@@ -24,7 +24,7 @@ export class DiagnosticExporter {
     this.feedback = undefined;
   }
 
-  async run(context: common.UIAbilityContext | undefined, input: DiagnosticContext, logs: UiLogState): Promise<void> {
+  async run(context: common.UIAbilityContext | undefined, input: DiagnosticContext, readLogs: () => Promise<UiLogState>): Promise<void> {
     if (this.busy || !this.feedback) return;
     if (!context) {
       this.feedback.notify(tr('could_not_open_file_picker'));
@@ -33,6 +33,8 @@ export class DiagnosticExporter {
     this.busy = true;
     try {
       this.feedback.setBusy(true);
+      const logs = await readLogs();
+      if (!this.feedback) return;
       const files = buildDiagnosticFiles(input, logs, readLifecycleLog(context.filesDir));
       if (await saveDiagnosticArchive(context, files, (): boolean => this.feedback !== undefined)) {
         this.feedback?.notify(tr('diagnostics_saved'));
@@ -90,7 +92,7 @@ export async function saveDiagnosticArchive(context: common.UIAbilityContext, fi
     try {
       await fileIo.rmdir(dir);
     } catch (_error) {
-      hilog.warn(0x0000, 'ProxyPane', 'Unable to remove temporary diagnostic files');
+      appLog.warn('Unable to remove temporary diagnostic files');
     }
   }
 }

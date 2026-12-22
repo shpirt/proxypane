@@ -1,6 +1,6 @@
 import {
   ConnectionCounts, ConnectionArgs, ConnectionPage, CONTROL_PROTOCOL, ControlEvent, ControlRequest, ControlResponse, diagnosticCode, GroupsArgs, GroupsPage,
-  idleSession, LogPage, MAX_RESPONSE_BYTES, ModeState, parseRequest, ProbeArgs, ProbePage, SelectNodeArgs,
+  idleSession, LogMode, LogPage, MAX_RESPONSE_BYTES, ModeState, parseRequest, ProbeArgs, ProbePage, SelectNodeArgs,
   ProcessEventKind, ServicePhase, ServiceSnapshot, SessionPolicy, SetModeArgs, SubscribeArgs, TrafficSnapshot, utf8Length
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
@@ -27,6 +27,7 @@ export interface SessionFactory {
   create(exit: ExtensionExit): ExtensionSession;
   /** Diagnostic code of the first failed preparation or start stage ('' when none). */
   failureReason(): string;
+  logMode?(): LogMode | undefined;
 }
 
 export interface HostOptions {
@@ -96,7 +97,13 @@ export interface HostPorts {
   clock?: () => number;
 }
 
-export type HostLog = (message: string) => void;
+type HostExit = 'endpoint_failed' | 'idle' | 'released' | 'start_refused' | 'stopped_waiting';
+type HostEvent = 'control endpoint open' | 'control endpoint failed to open' | 'idle bound reached without start' |
+  'control connection rejected' | 'network reset ok' | 'network reset failed' | 'local dns updated' |
+  'local dns update failed' | 'control handler failed' | 'platform stop of the extension failed' |
+  'control endpoint stop failed' | HostExit;
+
+export type HostLog = (event: HostEvent, level: 'info' | 'warn', count?: number) => void;
 
 const MAX_CLIENTS_TRACKED = 16;
 const MAX_CLIENT_ASYNC_IN_FLIGHT = 4;
@@ -122,6 +129,8 @@ export class ExtensionHost {
   private readonly clients: Map<number, ClientPhase> = new Map<number, ClientPhase>();
   private subscribers: Map<number, SubscribeArgs> = new Map<number, SubscribeArgs>();
   private idleTimer: number | undefined;
+  // One service epoch owns one log sequence. Keep the display boundary across UI restarts.
+  private clearedThrough: number = 0;
   private inFlight: number = 0;
   private clientInFlight: Map<number, number> = new Map<number, number>();
   private asyncInFlight: number = 0;
@@ -182,14 +191,15 @@ export class ExtensionHost {
     try {
       this.endpoint.open((kind: string, client: number, data: string): void => this.onEvent(kind, client, data));
     } catch (error) {
-      this.log('control endpoint failed to open');
+      this.log('control endpoint failed to open', 'warn');
       this.endQuietly('endpoint_failed');
       return;
     }
+    this.log('control endpoint open', 'info');
     this.idleTimer = setTimeout(() => {
       this.idleTimer = undefined;
       if (this.session === undefined) {
-        this.log('idle bound reached without start');
+        this.log('idle bound reached without start', 'info');
         this.endQuietly('idle');
       }
     }, this.options.idleMs);
@@ -238,7 +248,7 @@ export class ExtensionHost {
       this.syncTrafficTimer();
       this.notifySettled();
     } else {
-      this.log(`control connection rejected: ${diagnosticCode(data)}`);
+      this.log('control connection rejected', 'warn');
     }
   }
 
@@ -323,7 +333,7 @@ export class ExtensionHost {
     } else if (request.m === 'unsubscribe') {
       this.unsubscribe(client, request.id);
     } else if (request.m === 'logs' && request.logs !== undefined) {
-      this.pullLogs(client, request.id, request.logs.afterSeq, request.logs.limit);
+      this.pullLogs(client, request.id, request.logs.afterSeq, request.logs.limit, request.logs.clear === true);
     } else if (request.m === 'groups' && request.groups !== undefined) {
       const groups = request.groups;
       this.trackAsync(client, request.id, () => this.handleGroups(client, request.id, groups));
@@ -367,10 +377,20 @@ export class ExtensionHost {
     this.syncTrafficTimer();
   }
 
-  private pullLogs(client: number, id: number, afterSeq: number, limit: number): void {
+  private pullLogs(client: number, id: number, afterSeq: number, limit: number, clear: boolean): void {
     let page: LogPage;
     try {
-      page = this.ports.logs !== undefined ? this.ports.logs.pull(afterSeq, limit) : emptyLogs();
+      const cursor = Math.max(afterSeq, this.clearedThrough);
+      page = this.ports.logs !== undefined ? this.ports.logs.pull(cursor, limit) : emptyLogs();
+      if (clear) {
+        if (page.nextSeq < cursor) throw new Error('invalid_log_cursor');
+        this.clearedThrough = cursor;
+      }
+      if (!this.reloading && this.session?.snapshot().state === 'Connected') {
+        const mode = this.factory.logMode?.();
+        if (mode !== undefined) page.mode = mode;
+      }
+      if (this.clearedThrough > 0) page.clearedThrough = this.clearedThrough;
     } catch (_error) {
       this.send(client, this.reply(id, false, 'logs_unavailable'));
       return;
@@ -585,9 +605,9 @@ export class ExtensionHost {
     this.networkResetInFlight = true;
     try {
       await this.ports.resetNetwork();
-      this.log('network reset ok');
+      this.log('network reset ok', 'info');
     } catch (_error) {
-      this.log('network reset failed');
+      this.log('network reset failed', 'warn');
     } finally {
       this.networkResetInFlight = false;
       if (this.networkResetPending) {
@@ -659,9 +679,9 @@ export class ExtensionHost {
         try {
           await this.ports.setLocalDns(target);
           this.appliedDnsKey = key;
-          this.log(`local dns updated count=${target.length}`);
+          this.log('local dns updated', 'info', target.length);
         } catch (_error) {
-          this.log('local dns update failed');
+          this.log('local dns update failed', 'warn');
           break;
         }
       }
@@ -1078,7 +1098,7 @@ export class ExtensionHost {
 
   private track(work: Promise<void>): void {
     this.inFlight++;
-    work.catch((): void => this.log('control handler failed')).finally(() => {
+    work.catch((): void => this.log('control handler failed', 'warn')).finally(() => {
       this.inFlight--;
       this.notifySettled();
     });
@@ -1104,12 +1124,12 @@ export class ExtensionHost {
   }
 
   /** Ends triggered by the host itself; a failed platform stop leaves the process to the system. */
-  private endQuietly(cause: string): void {
-    this.end(cause).catch((): void => this.log('platform stop of the extension failed'));
+  private endQuietly(cause: HostExit): void {
+    this.end(cause).catch((): void => this.log('platform stop of the extension failed', 'warn'));
   }
 
   /** Also the session's ExtensionExit: ExtensionSession observes the rejection. */
-  private end(cause: string): Promise<void> {
+  private end(cause: HostExit): Promise<void> {
     if (this.ending !== undefined) {
       return this.ending;
     }
@@ -1121,7 +1141,7 @@ export class ExtensionHost {
       clearTimeout(this.idleTimer);
       this.idleTimer = undefined;
     }
-    this.log(`ending extension: ${cause}`);
+    this.log(cause, 'info');
     this.ending = this.finish();
     return this.ending;
   }
@@ -1138,7 +1158,7 @@ export class ExtensionHost {
     try {
       await this.endpoint.stop();
     } catch (error) {
-      this.log('control endpoint stop failed');
+      this.log('control endpoint stop failed', 'warn');
     }
     this.ports.record?.('exit_requested');
     await this.platformExit.end();
