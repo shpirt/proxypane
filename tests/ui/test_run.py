@@ -90,7 +90,7 @@ class ReportTest(unittest.TestCase):
     def test_fixture_scope(self):
         self.assertEqual(cases_for('none'), ('N01',))
         self.assertEqual(cases_for('stale'), ('N02',))
-        self.assertEqual(set(cases_for('latency')), {'N01', 'N02', 'N03', 'N05', 'P01', 'P02', 'H01', 'H02'})
+        self.assertEqual(set(cases_for('latency')), {'N01', 'N02', 'N03', 'N05', 'P01', 'P02', 'P03', 'H01', 'H02'})
         with self.assertRaises(ValueError):
             cases_for('unknown')
 

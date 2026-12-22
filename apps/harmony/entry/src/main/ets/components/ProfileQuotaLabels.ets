@@ -1,6 +1,6 @@
 import { SubscriptionQuota } from '@proxypane/profile-store';
 import { isLargeBreakpoint, ThemeColors, ThemeFont, ThemeRadius } from '../theme/ThemeTokens';
-import { formatExpiry, quotaExceeded, quotaPercent, quotaUsageText } from './ProfileFormat';
+import { formatExpiry, quotaExceeded, quotaPercent, quotaUsageText, quotaUsedBytes } from './ProfileFormat';
 
 @ComponentV2
 struct ProfileQuotaLabels {
@@ -29,6 +29,7 @@ struct ProfileQuotaLabels {
 @ComponentV2
 export struct ProfileQuotaSummary {
   @Require @Param quota: SubscriptionQuota;
+  @Param trackHeight: number = 3;
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
 
   build() {
@@ -38,13 +39,14 @@ export struct ProfileQuotaSummary {
       if (this.quota.total > 0) {
         Row() {
           Row()
-            .width(`${quotaPercent(this.quota)}%`)
-            .height(3)
+            .width(`${quotaPercent(this.quota).toFixed(4)}%`)
+            .constraintSize({ minWidth: quotaUsedBytes(this.quota) > 0 ? 2 : 0 })
+            .height(this.trackHeight)
             .borderRadius(ThemeRadius.pill)
             .backgroundColor(quotaExceeded(this.quota) ? ThemeColors.statusError : ThemeColors.accentText)
         }
         .width('100%')
-        .height(3)
+        .height(this.trackHeight)
         .borderRadius(ThemeRadius.pill)
         .backgroundColor(ThemeColors.bgSub)
       }

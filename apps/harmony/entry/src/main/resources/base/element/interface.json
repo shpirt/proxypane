@@ -346,6 +346,7 @@
     {"name": "reimport_required", "value": "Reimport required"},
     {"name": "fix_url", "value": "Fix URL"},
     {"name": "in_use", "value": "In use"},
+    {"name": "profile_pending_reconnect", "value": "Reconnect to apply"},
     {"name": "reconnect_to_apply", "value": "Reconnect to apply"},
     {"name": "update_failed_reason", "value": "Update failed · {0}"},
     {"name": "update_failed_suffix", "value": ", update failed, {0}"},

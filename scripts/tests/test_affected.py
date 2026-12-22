@@ -19,7 +19,7 @@ class AffectedTests(unittest.TestCase):
         for name in ('PolicyExecution.ts', 'PolicyDecision.ts'):
             plan = a.select(['modules/contract/' + name])
             self.assertTrue({a.SESSION, a.PROFILE, a.DEVICE} <= set(plan['host']))
-            self.assertEqual(plan['ui'], {'latency': ['H01', 'H02', 'N01', 'N02', 'N03', 'N05', 'P01', 'P02']})
+            self.assertEqual(plan['ui'], {'latency': ['H01', 'H02', 'N01', 'N02', 'N03', 'N05', 'P01', 'P02', 'P03']})
             self.assertTrue(plan['manual'])
 
     def test_lint_is_selected_by_language_and_project_inputs(self):
@@ -62,7 +62,7 @@ class AffectedTests(unittest.TestCase):
     def test_release_audit_coverage(self):
         home = a.select(['apps/harmony/entry/src/main/ets/components/HomeTab.ets'])
         self.assertEqual(home['ui']['pages'], ['H03'])
-        self.assertEqual(home['ui']['latency'], ['H01', 'H02', 'P01', 'P02'])
+        self.assertEqual(home['ui']['latency'], ['H01', 'H02', 'P01', 'P02', 'P03'])
         for case in ['V01', 'V02']:
             self.assertIn(case, ' '.join(home['manual']))
         routing = a.select(['apps/harmony/vpn/singbox/RoutingPlan.ts'])

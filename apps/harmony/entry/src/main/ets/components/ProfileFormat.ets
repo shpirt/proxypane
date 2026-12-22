@@ -63,7 +63,7 @@ export function quotaPercent(q: SubscriptionQuota): number {
   if (q.total <= 0) {
     return 0;
   }
-  return Math.min(100, Math.max(2, Math.round((quotaUsedBytes(q) / q.total) * 100)));
+  return Math.min(100, (quotaUsedBytes(q) / q.total) * 100);
 }
 
 export function quotaUsageText(q: SubscriptionQuota): string {

@@ -1,3 +1,4 @@
+import { profileCards } from './ProfileCards';
 import { uiSignals } from './UiSignals';
 import { homeUpdates } from './HomeUpdates';
 import { settingsSignals } from './SettingsSignals';
@@ -92,6 +93,7 @@ export default function suite(): void {
     it('N02', 0, async () => { await offline(reorder); });
     it('P01', 0, async () => { await offline(profiles); });
     it('P02', 0, async () => { await offline(editProfile, false, true); });
+    it('P03', 0, async () => { await offline(profileCards, true, true); });
     it('H03', 0, async () => { await offline(homeUpdates); });
     it('H02', 0, async () => { await offline(blocked); });
     it('N03', 0, async () => { await offline(rapid); });

@@ -70,9 +70,14 @@ for (const folder of [path.join(root, 'ets'), path.resolve(__dirname, '../../mod
     checkCall(source);
   }
 }
-const { quotaUsageText, formatExpiry } = load('ProfileFormat.js');
+const { quotaUsageText, formatExpiry, quotaPercent } = load('ProfileFormat.js');
 const gib = 1024 ** 3;
 const quota = { upload: gib, download: gib / 2, total: 3 * gib };
+assert.equal(quotaPercent({ ...quota, total: 0 }), 0);
+assert.equal(quotaPercent({ upload: 0, download: 0, total: gib }), 0);
+assert.equal(quotaPercent({ upload: 0, download: 1, total: 1000 }), 0.1);
+assert.equal(quotaPercent(quota), 50);
+assert.equal(quotaPercent({ ...quota, total: gib }), 100);
 const expiration = new Date(2026, 0, 9).getTime() / 1000;
 for (const [locale, connected] of [['base', 'Connected'], ['zh_Hans', '已连接'], ['zh_Hant', '已連線']]) {
   setStringLookup(lookup(locale));

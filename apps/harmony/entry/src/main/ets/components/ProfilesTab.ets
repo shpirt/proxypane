@@ -2,7 +2,6 @@ import { tr } from '@proxypane/contract';
 import { ProfileQuotaSummary } from './ProfileQuotaLabels';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
 import { ToolbarAction } from './ToolbarAction';
-import { ProfileSelectionMark } from './ProfileSelectionMark';
 import { FeedbackLine } from './FeedbackLine';
 import { ProfileEmptyState } from './ProfileEmptyState';
 import { ProfileForms } from './ProfileSheets';
@@ -21,7 +20,6 @@ import {
   ThemeSpacing
 } from '../theme/ThemeTokens';
 import {
-  formatProfileSummaryLine,
   formatProfileSource,
   formatProfileUpdate,
   profileRefreshFailure
@@ -33,8 +31,7 @@ struct ProfileListCard {
   @Require @Param item: ProfileMeta;
   @Param index: number = 0;
   @Param isSelected: boolean = false;
-  @Param isRunning: boolean = false;
-  @Param sessionActive: boolean = false;
+  @Param pendingReconnect: boolean = false;
   @Param profileBusy: boolean = false;
   @Param refreshingProfileId: string = '';
   @Local private hovered: boolean = false;
@@ -51,75 +48,75 @@ struct ProfileListCard {
     if (this.item.status === 'url_unreadable') {
       return tr('fix_url');
     }
-    if (this.sessionActive && this.isRunning) {
-      return tr('in_use');
-    }
-    if (this.sessionActive && this.isSelected && !this.isRunning) {
-      return tr('reconnect_to_apply');
-    }
     return '';
   }
 
-  private statusColor(): Resource {
-    if (this.item.status === 'unreadable') {
-      return ThemeColors.statusError;
+  private showPending(): boolean {
+    return this.pendingReconnect && this.statusLabel().length === 0;
+  }
+
+  @Builder
+  private metadata() {
+    Flex({ wrap: FlexWrap.Wrap }) {
+      Text(formatProfileSource(this.item))
+        .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+        .fontColor(ThemeColors.textMuted)
+      // Both labels participate in measurement so switching never changes the wrap point.
+      Stack({ alignContent: Alignment.Start }) {
+        Text(' · ' + formatProfileUpdate(this.item, !isMediumOrLarger(this.widthBp)))
+          .id(`profile-time-${this.index}`)
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+          .fontColor(ThemeColors.textMuted)
+          .visibility(this.showPending() ? Visibility.Hidden : Visibility.Visible)
+        Text(' · ' + tr('profile_pending_reconnect'))
+          .id(`profile-pending-${this.index}`)
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+          .fontColor(ThemeColors.statusWarn)
+          .fontWeight(FontWeight.Medium)
+          .visibility(this.showPending() ? Visibility.Visible : Visibility.Hidden)
+      }
     }
-    if (this.item.status === 'url_unreadable') {
-      return ThemeColors.statusWarn;
-    }
-    if (this.sessionActive && this.isRunning) {
-      return ThemeColors.statusOk;
-    }
-    return ThemeColors.statusWarn;
+    .width('100%')
   }
 
   build() {
     Column() {
       Row() {
         Row({ space: isLargeBreakpoint(this.widthBp) ? 16 : 12 }) {
-          ProfileSelectionMark({ selected: this.isSelected })
-
           Column({ space: 4 }) {
             Flex({ alignItems: ItemAlign.Center }) {
               Text(this.item.name)
-                .fontSize(isMediumOrLarger(this.widthBp) ? 17 : 16)
+                .fontSize(17)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(ThemeColors.textPrimary)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .flexShrink(1)
-                .margin({ right: this.statusLabel().length > 0 ? 8 : 0 })
+
+              if (this.isSelected) {
+                SymbolGlyph($r('sys.symbol.checkmark'))
+                  .id(`profile-check-${this.index}`)
+                  .fontSize(17)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor([ThemeColors.accentText])
+                  .margin({ left: 6 })
+                  .flexShrink(0)
+                  .accessibilityLevel('no')
+              }
 
               if (this.statusLabel().length > 0) {
                 Text(this.statusLabel())
                   .fontSize(ThemeFont.caption)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(this.statusColor())
+                  .fontColor(this.item.status === 'unreadable' ? ThemeColors.statusError : ThemeColors.statusWarn)
+                  .margin({ left: 8 })
                   .constraintSize({ maxWidth: '60%' })
                   .flexShrink(0)
               }
             }
             .width('100%')
 
-            if (isLargeBreakpoint(this.widthBp)) {
-              Text(formatProfileSummaryLine(this.item))
-                .fontSize(ThemeFont.body)
-                .fontColor(ThemeColors.textMuted)
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-            } else {
-              Flex({ wrap: FlexWrap.Wrap }) {
-                Text(formatProfileSource(this.item))
-                  .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
-                  .fontColor(ThemeColors.textMuted)
-                  .margin({ right: 10 })
-                Text(formatProfileUpdate(this.item, !isMediumOrLarger(this.widthBp)))
-                  .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
-                  .fontColor(ThemeColors.textMuted)
-              }
-              .width('100%')
-            }
+            this.metadata()
 
             if (profileRefreshFailure(this.item).length > 0) {
               Text(tr('update_failed_reason', [String(profileRefreshFailure(this.item))]))
@@ -133,7 +130,7 @@ struct ProfileListCard {
           .alignItems(HorizontalAlign.Start)
           if (isMediumOrLarger(this.widthBp) && this.item.quota !== null) {
             Column() {
-              ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp })
+              ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp, trackHeight: 4 })
             }
             .width('40%')
             .constraintSize({ minWidth: isLargeBreakpoint(this.widthBp) ? 280 : 196, maxWidth: 360 })
@@ -151,7 +148,8 @@ struct ProfileListCard {
         .alignItems(VerticalAlign.Center)
         .accessibilitySelected(this.isSelected)
         .accessibilityText(tr('profile_accessibility', [this.item.name,
-          this.isSelected ? tr('selected') : tr('not_selected'), this.statusLabel()]) +
+          this.isSelected ? tr('selected') : tr('not_selected'),
+          this.showPending() ? tr('profile_pending_reconnect') : this.statusLabel()]) +
           (profileRefreshFailure(this.item).length > 0 ? tr('update_failed_suffix', [String(profileRefreshFailure(this.item))]) : ''))
         .hoverEffect(HoverEffect.None)
         .enabled(!this.profileBusy)
@@ -219,7 +217,7 @@ struct ProfileListCard {
 
       if (!isMediumOrLarger(this.widthBp) && this.item.quota !== null) {
         Column() {
-          ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp })
+          ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp, trackHeight: 4 })
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 0, bottom: 14 })
@@ -233,7 +231,8 @@ struct ProfileListCard {
     .id(`profile-card-${this.index}`)
     .backgroundColor(this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
-    .border({ width: '1px', color: this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge : Color.Transparent })
+    .border({ width: 1, color: this.isSelected ? ThemeColors.tileSelectedRing :
+      (this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge : Color.Transparent) })
     .hoverEffect(HoverEffect.None)
     .onHover((over: boolean): void => {
       this.hovered = over;
@@ -308,7 +307,7 @@ export struct ProfilesTab {
             }
 
             Row() {
-              ToolbarAction({ icon: $r('sys.symbol.plus'), primary: true })
+              ToolbarAction({ icon: $r('sys.symbol.plus') })
             }
             .id('profiles-add-btn')
             .focusable(true)
@@ -348,8 +347,8 @@ export struct ProfilesTab {
                   item: this.catalog.profiles[index],
                   index: index,
                   isSelected: item.id === this.catalog.selectedProfileId,
-                  isRunning: item.id === this.runningProfileId,
-                  sessionActive: this.sessionActive,
+                  pendingReconnect: this.sessionActive && this.runningProfileId.length > 0 &&
+                    item.id === this.catalog.selectedProfileId && item.id !== this.runningProfileId,
                   profileBusy: this.catalog.busy,
                   refreshingProfileId: this.catalog.refreshingProfileId,
                   onSelectProfile: (id: string): void => {

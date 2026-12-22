@@ -35,6 +35,7 @@ class BuildTest(unittest.TestCase):
         index = (self.root / ets / 'pages/Index.ets').read_text()
         for action in ('on', 'off'):
             self.assertIn(f"context.eventHub.{action}('ui-node-sample', this.sampleNodes);", index)
+            self.assertIn(f"context.eventHub.{action}('ui-profile-sample', this.sampleProfile);", index)
         self.assertIn("uiSignals().width = width", index)
 
     def test_pages_rejects_missing_v2_preferences_before_injection(self):
@@ -58,6 +59,7 @@ class BuildTest(unittest.TestCase):
                              ('com.shpirt.proxypane', b'ui-settings'),
                              ('com.shpirt.proxypane', b'ui-home-sample'),
                              ('com.shpirt.proxypane', b'ui-node-sample'),
+                             ('com.shpirt.proxypane', b'ui-profile-sample'),
                              ('com.shpirt.proxypane', b'UITestSubscription'),
                              ('com.shpirt.proxypane', b'UITestPages'), ('com.shpirt.proxypane', b'ui-policy'),
                              ('com.shpirt.proxypane', b'ui-width'), ('com.shpirt.proxypane', b'ui-signals'),

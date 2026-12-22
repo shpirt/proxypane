@@ -346,6 +346,7 @@
     {"name": "reimport_required", "value": "需重新导入"},
     {"name": "fix_url", "value": "需修复链接"},
     {"name": "in_use", "value": "使用中"},
+    {"name": "profile_pending_reconnect", "value": "重连后生效"},
     {"name": "reconnect_to_apply", "value": "待重连"},
     {"name": "update_failed_reason", "value": "更新失败 · {0}"},
     {"name": "update_failed_suffix", "value": "，更新失败，{0}"},
