@@ -62,6 +62,7 @@ def inject_latency(app, stale=False):
         replace(index, '  aboutToAppear(): void {', '''  private readonly sampleProfile = (phase: string): void => {
     if (this.catalog.profiles.length !== 2) throw new Error('Expected two profiles');
     const id = this.catalog.profiles[1].id;
+    this.runtime.profileCtrl?.setSelectionBusy(phase === 'switching' || phase === 'reconnecting');
     this.session.active = phase !== 'offline' && phase !== 'reconnecting';
     this.session.runningProfileId = this.session.active ? (phase === 'b' ? id : this.catalog.profiles[0].id) : '';
     if (phase === 'switching' || phase === 'reconnecting' || phase === 'failed') {

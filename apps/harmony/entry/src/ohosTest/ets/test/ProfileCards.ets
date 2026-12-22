@@ -37,6 +37,10 @@ async function capture(driver: Driver, phase: string, baseline: string): Promise
   if (!await driver.waitForIdle(400, 3500)) throw new Error('Unstable ' + phase);
   if (await geometry(driver) !== baseline) throw new Error('Profile layout moved ' + phase);
   if (await driver.findComponent(ON.text(await appLabel('in_use')))) throw new Error('Unexpected running label');
+  const locked = phase === 'switching' || phase === 'reconnecting';
+  for (const id of ['profile-select-0', 'profile-select-1']) {
+    if (!await driver.findComponent(ON.id(id).enabled(!locked))) throw new Error('Selection lock ' + phase);
+  }
   const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
   if (!await driver.screenCapture(cache + '/profile-' + phase + '.png')) throw new Error('Missing ' + phase);
 }

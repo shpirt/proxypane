@@ -8,6 +8,7 @@ export interface UiProfileState {
   selectedMeta: ProfileMeta | undefined;
   hasSelectedProfile: boolean;
   profileBusy: boolean;
+  selectionBusy: boolean;
   refreshingProfileId: string;
   profileErrorText: string;
   profileStatusMessage: string;
@@ -95,6 +96,7 @@ export class UiProfileController {
   private selectedMeta: ProfileMeta | undefined = undefined;
   private hasSelectedProfile: boolean = false;
   private profileBusy: boolean = false;
+  private selectionBusy: boolean = false;
   private refreshingProfileId: string = '';
   // Reading a URL or persisting failure metadata can itself fail. Keep these attempts
   // scoped to the affected subscription until the store has the result or the URL changes.
@@ -118,6 +120,7 @@ export class UiProfileController {
       selectedMeta: this.selectedMeta,
       hasSelectedProfile: this.hasSelectedProfile,
       profileBusy: this.profileBusy,
+      selectionBusy: this.selectionBusy,
       refreshingProfileId: this.refreshingProfileId,
       profileErrorText: errorCode ? this.ports.describeError(errorCode) : '',
       profileStatusMessage: this.profileStatusMessage
@@ -243,7 +246,15 @@ export class UiProfileController {
       sameProfileRevision(item, target);
   }
 
+  // Keep this separate from profileBusy: a controlled restart must be allowed to start the VPN.
+  setSelectionBusy(busy: boolean): void {
+    if (this.selectionBusy === busy) return;
+    this.selectionBusy = busy;
+    this.emit();
+  }
+
   runSelect(id: string): void {
+    if (this.selectionBusy) return;
     this.runProfile((): Promise<void> => this.select(id));
   }
 

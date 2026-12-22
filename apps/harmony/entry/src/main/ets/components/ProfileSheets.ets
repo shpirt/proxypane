@@ -217,11 +217,14 @@ export struct ProfileSheets {
       selectedProfileId: this.catalog.selectedProfileId,
       runningProfileId: this.runningProfileId,
       sessionActive: this.sessionActive,
-      busy: this.catalog.busy,
+      busy: this.catalog.busy || this.catalog.selectionBusy,
       onSelectProfile: (id: string): void => {
-        if (!this.forms.sheet.visible('switch')) return;
+        if (!this.forms.sheet.visible('switch') || this.catalog.selectionBusy) return;
         this.forms.sheet = this.forms.sheet.close();
-        if (id !== this.catalog.selectedProfileId) this.controller?.runSelect(id);
+        if (id !== this.catalog.selectedProfileId ||
+          (this.sessionActive && this.runningProfileId.length > 0 && id !== this.runningProfileId)) {
+          this.controller?.runSelect(id);
+        }
       },
       onManageProfiles: (): void => {
         if (!this.forms.sheet.visible('switch')) return;

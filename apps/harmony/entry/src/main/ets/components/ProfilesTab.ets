@@ -40,6 +40,7 @@ struct ProfileListCard {
   @Local private showTransition: boolean = false;
   private transitionTimer: number = -1;
   @Param profileBusy: boolean = false;
+  @Param selectionBusy: boolean = false;
   @Param refreshingProfileId: string = '';
   @Local private hovered: boolean = false;
   @Local private hoveredAction: string = '';
@@ -212,7 +213,7 @@ struct ProfileListCard {
           this.statusLabel() || this.transitionLabel()]) +
           (profileRefreshFailure(this.item).length > 0 ? tr('update_failed_suffix', [String(profileRefreshFailure(this.item))]) : ''))
         .hoverEffect(HoverEffect.None)
-        .enabled(!this.profileBusy)
+        .enabled(!this.profileBusy && !this.selectionBusy)
         .onClick((): void => {
           this.onSelectProfile(this.item.id);
         })
@@ -287,7 +288,7 @@ struct ProfileListCard {
         .id(`profile-quota-${this.index}`)
         .width('100%')
         .padding({ left: 16, right: 16, top: 0, bottom: 14 })
-        .enabled(!this.profileBusy)
+        .enabled(!this.profileBusy && !this.selectionBusy)
         .onClick((): void => {
           this.onSelectProfile(this.item.id);
         })
@@ -431,9 +432,12 @@ export struct ProfilesTab {
                   isSelected: item.id === this.catalog.selectedProfileId,
                   phase: this.phaseFor(item.id),
                   profileBusy: this.catalog.busy,
+                  selectionBusy: this.catalog.selectionBusy,
                   refreshingProfileId: this.catalog.refreshingProfileId,
                   onSelectProfile: (id: string): void => {
-                    if (id !== this.catalog.selectedProfileId) this.controller?.runSelect(id);
+                    if (id !== this.catalog.selectedProfileId || this.phaseFor(id) === 'pending') {
+                      this.controller?.runSelect(id);
+                    }
                   },
                   onRefreshProfile: (id: string): void => {
                     this.controller?.refreshSingle(id);

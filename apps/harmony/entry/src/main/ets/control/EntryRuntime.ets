@@ -146,7 +146,7 @@ export class EntryRuntime {
       }),
       onStateChange: (state: UiSessionState): void => {
         if (this.lifecycle.disposed) return;
-        this.profiles?.onSessionChange();
+        this.profiles?.onSessionChange(state);
         this.ports.onSession(state);
         this.syncConnections();
       },

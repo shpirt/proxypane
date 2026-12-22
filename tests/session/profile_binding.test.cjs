@@ -59,20 +59,20 @@ test('history cleanup runs once on idle and stops if a new session starts or the
     disposed: () => disposed,
     session: { isVpnSessionActive: () => busy, getRunningProfileRef: () => ref }
   });
-  binding.onSessionChange();
+  binding.onSessionChange({});
   busy = false;
-  binding.onSessionChange();
+  binding.onSessionChange({});
   assert.equal(guards.length, 0);
   ref = '';
-  binding.onSessionChange();
-  binding.onSessionChange();
+  binding.onSessionChange({});
+  binding.onSessionChange({});
   assert.equal(guards.length, 1);
   assert.equal(guards[0](), false);
   busy = true;
-  binding.onSessionChange();
+  binding.onSessionChange({});
   assert.equal(guards[0](), true);
   busy = false;
-  binding.onSessionChange();
+  binding.onSessionChange({});
   disposed = true;
   assert.equal(guards[1](), true);
   assert.equal(store.inUse(), true, 'late writes from a disposed entry cannot delete a running revision');
@@ -97,3 +97,87 @@ test('a running revision can be projected independently and discarded if it ends
   assert.equal(binding.capabilities(running), caps);
   assert.equal(binding.selectedRef(), '');
 });
+
+const { setupHarness, makeSnapshot } = require('./ui_harness.cjs');
+const { setImmediate: drain } = require('node:timers/promises');
+
+for (const path of ['reload', 'starting', 'failed', 'cancel']) {
+  test('rapid A-B-A during ' + path + ' does not leave a pending selection', async () => {
+    let selected = 'prof-a';
+    const list = ['prof-a', 'prof-b'].map(id => ({ ...new profiles.ProfileMeta(), id, current: { rev: 1 } }));
+    const store = {
+      manager: {
+        select: async id => { selected = id; return list.find(m => m.id === id); },
+        selectedId: async () => selected, list: async () => list
+      },
+      async readBody() { return '{"outbounds":[{"type":"direct","tag":"direct"}]}'; },
+      async sweep() {}
+    };
+    let binding;
+    const h = setupHarness({
+      authoritativeStart: true, delay: async () => {},
+      onStateChange: state => binding?.onSessionChange(state)
+    });
+    binding = new ProfileBinding({
+      context: { store }, disposed: () => false, onShow() {}, onProfile() {}, session: h.session,
+      nodes: { clearOfflineGroups() {}, projectOfflineGroups() {} },
+      preferences: { nodeSelectionsFor: () => [] }, onOfflineRevision: h.setSelectedRef
+    });
+    try {
+      await binding.controller.refresh();
+      assert.equal(await h.session.connectVpn(), true);
+      const gate = Promise.withResolvers();
+      let operation;
+      h.client.reload = async (op, ref) => {
+        if (ref === 'prof-b:r1') {
+          if (path !== 'reload') throw new Error('tunnel_plan_changed');
+          await gate.promise;
+        }
+        const snap = { ...makeSnapshot('session', 'Connected', op), profileRef: ref };
+        h.session.observeSnapshot(snap);
+        return snap;
+      };
+      h.client.start = async (op, ref) => {
+        operation = op;
+        h.session.observeStatus('connected');
+        const snap = { ...makeSnapshot('session', 'Starting', op), profileRef: ref };
+        h.session.observeSnapshot(snap);
+        return snap;
+      };
+      binding.controller.runSelect('prof-b');
+      await drain();
+      assert.equal(h.session.snapshot().profileSwitch?.phase, path === 'reload' ? 'switching' : 'reconnecting');
+      assert.equal(binding.controller.snapshot().selectionBusy, true);
+      binding.controller.runSelect('prof-a');
+      await drain();
+      assert.equal(selected, 'prof-b');
+      gate.resolve();
+      if (path === 'cancel') {
+        h.session.runDisconnect();
+      } else if (path === 'failed') {
+        h.session.observeSnapshot(makeSnapshot('session', 'Failed', operation, 'core_error'));
+      } else if (operation) {
+        h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', operation), profileRef: 'prof-b:r1' });
+      }
+      await drain();
+      assert.equal(binding.controller.snapshot().selectionBusy, false);
+      if (path === 'cancel' || path === 'failed') {
+        assert.equal(h.session.snapshot().profileSwitch?.phase, path === 'failed' ? 'failed' : undefined);
+        binding.controller.runSelect('prof-a');
+        await drain();
+        assert.equal(selected, 'prof-a');
+        assert.equal(h.session.isSessionConnected(), false);
+        return;
+      }
+      assert.equal(h.session.getRunningProfileId(), selected);
+      binding.controller.runSelect('prof-a');
+      await drain();
+      assert.equal(selected, 'prof-a');
+      assert.equal(h.session.getRunningProfileId(), 'prof-a');
+      assert.equal(h.session.snapshot().profileSwitch, undefined);
+    } finally {
+      h.nodesCtrl.dispose();
+      h.session.dispose();
+    }
+  });
+}
