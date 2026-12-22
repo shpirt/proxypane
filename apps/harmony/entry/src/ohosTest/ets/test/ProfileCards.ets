@@ -57,6 +57,9 @@ async function readOnlyDetails(driver: Driver): Promise<void> {
   if (!await driver.waitForComponent(ON.id('sheet-title').text(title), 3000)) throw new Error('Missing details');
   await tap(driver, 'profile-form-cancel-btn');
   await gone(driver, 'sheet-title');
+  // On tablets the sheet leaves the UI tree before its exit animation finishes.
+  // Keep that animation out of the next screenshot, then check idle and bounds in capture().
+  await driver.delayMs(900);
 }
 
 export async function profileCards(driver: Driver): Promise<void> {
