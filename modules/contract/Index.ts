@@ -64,8 +64,8 @@ export {
   SessionBusyFlags, sessionCommandBusy, SessionOperationExecutor, sessionVisiblyBusy
 } from './SessionOperations';
 export {
-  describeServiceSnapshot, UiSessionClientLike,
-  UiSessionCoordinator, UiSessionPorts, UiSessionStartError, UiSessionState
+  describeServiceSnapshot, ProfileSwitchState, UiSessionClientLike,
+  UiSessionCoordinator, UiSessionPorts, UiSessionStartError, UiSessionState, sessionBlocksProfileChanges
 } from './UiSessionController';
 export {
   ConnectionView, emptyConnectionsState, UiConnectionsController, UiConnectionsPorts, UiConnectionsState

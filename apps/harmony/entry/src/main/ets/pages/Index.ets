@@ -483,6 +483,8 @@ struct Index {
 
           TabContent() {
             ProfilesTab({
+              profileSwitch: this.session.profileSwitch,
+              onRecover: (): void => { this.switchTab(0); },
               widthBp: this.currentWidthBp(),
               catalog: this.catalog,
               runningProfileId: this.session.runningProfileId,

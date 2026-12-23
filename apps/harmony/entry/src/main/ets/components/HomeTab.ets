@@ -499,7 +499,7 @@ export struct HomeTab {
         if (this.hasProfileMismatch()) {
           Button(tr('reconnect_now'))
             .id('home-reconnect-btn')
-            .enabled(!this.isTransitionBusy())
+            .enabled(!this.isTransitionBusy() && !this.catalog.busy)
             .onClick((): void => { if (this.policyReady()) this.controller?.runReconnect(); })
             .fontSize(ThemeFont.caption)
             .height(ThemeSpacing.touchMinHeight)

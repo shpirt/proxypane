@@ -132,7 +132,7 @@ def cases_for(fixture):
     if fixture == 'none':
         return ('N01',)
     if fixture == 'latency':
-        return ('N01', 'N02', 'P01', 'P02', 'H01', 'H02', 'N03', 'N05')
+        return ('N01', 'N02', 'P01', 'P02', 'P03', 'P04', 'P05', 'H01', 'H02', 'N03', 'N05')
     if fixture == 'stale':
         return ('N02',)
     raise ValueError('Unknown test fixture')
@@ -338,6 +338,15 @@ def execute(args, cases, width, paths, fixture, cleanup_probe, out, record, resu
                 actual = 'screenshot collection failed'
                 for step in range(4 if outcome == 'passed' else 2):
                     capture(f'pp-grid-{step}.png')
+            if case == 'P03' and outcome == 'passed':
+                actual = 'missing profile evidence'
+                for phase in ('normal', 'switching', 'reconnecting', 'pending', 'restored', 'failed'):
+                    capture(f'profile-{phase}.png')
+            if case == 'P04' and outcome == 'passed':
+                actual = 'missing subscription evidence'
+                for phase in ('subscriptions', 'large-dark', 'large-dark-selected', 'selected',
+                              'url-switching', 'url-failed'):
+                    capture(f'profile-{phase}.png')
             if case == 'V02' and outcome == 'passed':
                 actual = 'missing layout evidence'
                 for language in ('zh-Hans', 'zh-Hant', 'en'):

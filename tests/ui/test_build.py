@@ -15,7 +15,7 @@ class BuildTest(unittest.TestCase):
     def test_latency_reports_the_actual_window_breakpoint(self):
         ets = Path('entry/src/main/ets')
         for name in ('control/ProfileBinding.ets', 'control/EntryRuntime.ets',
-                     'control/HarmonyProfileAccess.ets', 'pages/Index.ets'):
+                     'control/HarmonyProfileAccess.ets', 'control/HarmonyControlAdapters.ets', 'pages/Index.ets'):
             dest = self.root / ets / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes((build.ROOT / build.APP / ets / name).read_bytes())
@@ -26,6 +26,10 @@ class BuildTest(unittest.TestCase):
         (self.root / signals).write_bytes((build.ROOT / build.APP / signals).read_bytes())
         build.inject_latency(self.root)
         self.assertEqual((self.root / signals).read_bytes(), (self.root / ets / 'control/UiSignals.ets').read_bytes())
+        adapter = (self.root / ets / 'control/HarmonyControlAdapters.ets').read_text()
+        self.assertIn("uiSignals().vpnConnected || client.connected", adapter)
+        self.assertIn("uiSignals().vpnConnected ? 'connected' : client.connectionStatus", adapter)
+        self.assertIn("await hold('ui-refresh')", (self.root / ets / 'control/UITestSubscription.ets').read_text())
         access = (self.root / ets / 'control/HarmonyProfileAccess.ets').read_text()
         self.assertIn('new SubscriptionDownloader(new UITestSubscription())', access)
         self.assertNotIn('new HarmonySubscriptionTransport()', access)
@@ -35,6 +39,7 @@ class BuildTest(unittest.TestCase):
         index = (self.root / ets / 'pages/Index.ets').read_text()
         for action in ('on', 'off'):
             self.assertIn(f"context.eventHub.{action}('ui-node-sample', this.sampleNodes);", index)
+            self.assertIn(f"context.eventHub.{action}('ui-profile-sample', this.sampleProfile);", index)
         self.assertIn("uiSignals().width = width", index)
 
     def test_pages_rejects_missing_v2_preferences_before_injection(self):
@@ -58,6 +63,7 @@ class BuildTest(unittest.TestCase):
                              ('com.shpirt.proxypane', b'ui-settings'),
                              ('com.shpirt.proxypane', b'ui-home-sample'),
                              ('com.shpirt.proxypane', b'ui-node-sample'),
+                             ('com.shpirt.proxypane', b'ui-profile-sample'),
                              ('com.shpirt.proxypane', b'UITestSubscription'),
                              ('com.shpirt.proxypane', b'UITestPages'), ('com.shpirt.proxypane', b'ui-policy'),
                              ('com.shpirt.proxypane', b'ui-width'), ('com.shpirt.proxypane', b'ui-signals'),

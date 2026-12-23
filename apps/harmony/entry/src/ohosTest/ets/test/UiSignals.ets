@@ -12,11 +12,15 @@ export class UiSignals {
   width: string = '';
   filtered: boolean = false;
   language: LanguagePreference = 'system';
+  profileLanguage: LanguagePreference | undefined = undefined;
   filter: ConnectionStateFilter = 'active';
+  vpnConnected: boolean = false;
+  private refresh: Barrier = new Barrier();
   private policy: Barrier = new Barrier();
   private node: Barrier = new Barrier();
 
   barrier(operation: string): Barrier {
+    if (operation === 'ui-refresh') return this.refresh;
     if (operation === 'ui-policy') return this.policy;
     if (operation === 'ui-node') return this.node;
     throw new Error('Unknown UI barrier');

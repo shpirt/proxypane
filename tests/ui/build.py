@@ -43,7 +43,8 @@ def verify_ordinary(path):
         code = hap.read('ets/modules.abc')
         if not code or any(marker in code for marker in
                            (b'UITestHold', b'UITestSubscription', b'UITestPages', b'ui-policy', b'ui-long', b'ui-width',
-                            b'ui-signals', b'ui-monitoring', b'ui-settings', b'ui-home-sample', b'ui-node-sample', b'entry_test')):
+                            b'ui-signals', b'ui-monitoring', b'ui-settings', b'ui-home-sample', b'ui-node-sample',
+                            b'ui-profile-sample', b'entry_test')):
             raise ValueError('Unexpected ordinary HAP bytecode')
 
 
@@ -57,18 +58,59 @@ def inject_latency(app, stale=False):
         inject_width(root)
         index = root / 'pages/Index.ets'
         shutil.copyfile(Path(__file__).with_name('nodes.ets'), root / 'control/UITestNodes.ets')
-        index.write_text("import { nodeSample } from '../control/UITestNodes';\n" + index.read_text())
-        replace(index, '  aboutToAppear(): void {', '''  private readonly sampleNodes = (phase: string): void => {
+        index.write_text("import { ProfileMeta } from '@proxypane/profile-store';\nimport { nodeSample } from '../control/UITestNodes';\n" + index.read_text())
+        replace(index, '  aboutToAppear(): void {', '''  private readonly sampleProfile = (sample: string): void => {
+    const brokenUrl = sample.startsWith('url-');
+    const phase = brokenUrl ? sample.slice(4) : sample;
+    if (this.catalog.profiles.length !== 2) throw new Error('Expected two profiles');
+    const id = this.catalog.profiles[1].id;
+    this.runtime.profileCtrl?.setSessionBusy(phase === 'switching' || phase === 'reconnecting');
+    // Replace only the presentation snapshot. Never change the controller's stored metadata.
+    const state = this.runtime.profileCtrl?.snapshot();
+    if (!state) throw new Error('Missing profile controller');
+    if (brokenUrl) {
+      const source = state.profiles[1];
+      const meta = new ProfileMeta();
+      meta.id = source.id;
+      meta.name = source.name;
+      meta.source = source.source;
+      meta.status = 'url_unreadable';
+      meta.current = source.current;
+      meta.quota = source.quota;
+      meta.updatedAt = source.updatedAt;
+      meta.nodeCount = 1234;
+      state.profiles = [state.profiles[0], meta];
+      state.selectedMeta = meta;
+    }
+    this.catalog = new ProfileSnapshot(state);
+    this.session.active = phase !== 'offline' && phase !== 'reconnecting';
+    this.session.runningProfileId = this.session.active ? (phase === 'b' ? id : this.catalog.profiles[0].id) : '';
+    if (phase === 'switching' || phase === 'reconnecting' || phase === 'failed') {
+      this.session.profileSwitch = { id: id, phase: phase };
+    } else {
+      this.session.profileSwitch = undefined;
+    }
+  };
+
+  private readonly sampleNodes = (phase: string): void => {
     const state = this.runtime.nodesCtrl?.snapshot();
     if (!state) throw new Error('Missing nodes controller');
     this.nodes.update(nodeSample(state, phase));
   };
 
   aboutToAppear(): void {
+    this.preference = uiSignals().profileLanguage ?? this.preference;
     uiSignals().language = this.preference;''')
         for action in ('on', 'off'):
             anchor = f"context.eventHub.{action}('pp:configuration', this.updateLanguage);"
-            replace(index, anchor, anchor + f"\n    context.eventHub.{action}('ui-node-sample', this.sampleNodes);")
+            replace(index, anchor, anchor + f"\n    context.eventHub.{action}('ui-node-sample', this.sampleNodes);"
+                    + f"\n    context.eventHub.{action}('ui-profile-sample', this.sampleProfile);")
+        adapter = root / 'control/HarmonyControlAdapters.ets'
+        adapter.write_text("import { uiSignals } from './UiSignals';\n" + adapter.read_text())
+        replace(adapter, 'isConnected: (): boolean => client.connected,',
+                'isConnected: (): boolean => uiSignals().vpnConnected || client.connected,')
+        replace(adapter, 'getConnectionStatus: (): ConnectionStatus => client.connectionStatus,',
+                "getConnectionStatus: (): ConnectionStatus => uiSignals().vpnConnected ? 'connected' : client.connectionStatus,")
         access = root / 'control/HarmonyProfileAccess.ets'
         code = access.read_text()
         transport = 'new HarmonySubscriptionTransport()'

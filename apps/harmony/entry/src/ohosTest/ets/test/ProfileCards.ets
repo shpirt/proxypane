@@ -1,0 +1,279 @@
+import { image } from '@kit.ImageKit';
+import { window } from '@kit.ArkUI';
+import { applyApplicationColorMode } from '../../../main/ets/theme/ThemeTokens';
+import { abilityDelegatorRegistry, Driver, MatchPattern, ON, Rect } from '@kit.TestKit';
+import { uiSignals } from './UiSignals';
+import { appLabel, required, restart, tab, tap } from './Actions';
+import { bounds, gone } from './Checks';
+import { selected } from './Offline';
+
+async function geometry(driver: Driver): Promise<string> {
+  const first = await bounds(driver, 'profile-quota-0');
+  const second = await bounds(driver, 'profile-quota-1');
+  if (first.left !== second.left || first.right !== second.right) throw new Error('Misaligned quota columns');
+  const edges: number[] = [first.left, first.right, first.top, first.bottom, second.top, second.bottom];
+  for (const id of ['profile-card-0', 'profile-card-1', 'profile-name-0', 'profile-name-1',
+    'profile-refresh-1', 'profile-more-1']) {
+    const rect = await bounds(driver, id);
+    edges.push(rect.left, rect.top, rect.bottom);
+    // Only the natural text width can change with the selected font weight.
+    if (!id.startsWith('profile-name-')) edges.push(rect.right);
+  }
+  return edges.join(',');
+}
+
+async function selectionMarker(driver: Driver, index: number): Promise<void> {
+  const marker = await bounds(driver, 'profile-indicator-' + index);
+  const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
+  const ui = (await window.getLastWindow(ctx)).getUIContext();
+  if (Math.abs(ui.px2vp(marker.bottom - marker.top) - 28) > 1 ||
+    Math.abs(ui.px2vp(marker.right - marker.left) - 4) > 1) throw new Error('Wrong selection marker size');
+  const name = await bounds(driver, 'profile-name-' + index);
+  const other = await bounds(driver, 'profile-name-' + (1 - index));
+  if (marker.left >= marker.right || marker.right > name.left || marker.top >= name.bottom ||
+    marker.bottom <= name.top || name.left !== other.left) throw new Error('Misaligned selection marker');
+  if (await driver.findComponent(ON.id('profile-indicator-' + (1 - index)))) throw new Error('Stale selection');
+}
+
+async function subscriptionTitle(driver: Driver): Promise<void> {
+  const name = await bounds(driver, 'profile-name-0');
+  const refresh = await bounds(driver, 'profile-refresh-0');
+  if (name.right > refresh.left || name.right <= name.left) throw new Error('Long title overlaps actions');
+}
+
+async function capture(driver: Driver, phase: string, baseline: string): Promise<void> {
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Unstable ' + phase);
+  if (await geometry(driver) !== baseline) throw new Error('Profile layout moved ' + phase);
+  if (await driver.findComponent(ON.text(await appLabel('in_use')))) throw new Error('Unexpected running label');
+  const locked = phase === 'switching' || phase === 'reconnecting';
+  for (const id of ['profile-select-0', 'profile-select-1', 'profile-refresh-1', 'profiles-add-btn']) {
+    if (!await driver.findComponent(ON.id(id).enabled(!locked))) throw new Error('Write lock ' + id + ' ' + phase);
+  }
+  const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
+  if (!await driver.screenCapture(cache + '/profile-' + phase + '.png')) throw new Error('Missing ' + phase);
+}
+
+async function sampleRgb(frame: image.PixelMap, card: Rect, y: number): Promise<number> {
+  const pixels = new ArrayBuffer(4);
+  await frame.readPixelsToArea({
+    pixels: pixels, offset: 0, stride: 4,
+    region: { x: Math.floor((card.left + card.right) / 2), y: y, size: { width: 1, height: 1 } }
+  });
+  // readPixelsToArea returns BGRA regardless of the decoded pixel format.
+  const bgra = new Uint8Array(pixels);
+  return bgra[2] * 65536 + bgra[1] * 256 + bgra[0];
+}
+
+async function checkSurfaces(driver: Driver, phase: string, baseline: string, index: number, dark: boolean): Promise<void> {
+  await selected(driver, 'profile-select-' + index, true);
+  await selected(driver, 'profile-select-' + (1 - index), false);
+  await selectionMarker(driver, index);
+  await subscriptionTitle(driver);
+  await capture(driver, phase, baseline);
+  const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
+  const source = image.createImageSource(cache + '/profile-' + phase + '.png');
+  try {
+    const frame = await source.createPixelMap();
+    try {
+      const current = await bounds(driver, 'profile-card-' + index);
+      const other = await bounds(driver, 'profile-card-' + (1 - index));
+      // Sample inside the top padding, then just below each card in the gap.
+      const active = await sampleRgb(frame, current, current.top + 6);
+      const idle = await sampleRgb(frame, other, other.top + 6);
+      if (active !== (dark ? 0x2b2d31 : 0xffffff) || idle !== (dark ? 0x1c1d1f : 0xf8f9fb)) {
+        throw new Error('Wrong card colors ' + phase + ' ' + active.toString(16) + '/' + idle.toString(16));
+      }
+      const shadow = await sampleRgb(frame, current, current.bottom + 2);
+      const canvas = await sampleRgb(frame, other, other.bottom + 2);
+      if (canvas !== (dark ? 0x000000 : 0xf1f3f5) || (dark ? shadow !== canvas : shadow >= canvas)) {
+        throw new Error('Wrong shadow ' + phase + ' ' + shadow.toString(16) + '/' + canvas.toString(16));
+      }
+    } finally {
+      await frame.release();
+    }
+  } finally {
+    await source.release();
+  }
+}
+
+async function readOnlyDetails(driver: Driver): Promise<void> {
+  await tap(driver, 'profile-more-0');
+  await required(driver, 'more-profile-info-btn');
+  for (const id of ['more-edit-profile-btn', 'more-reimport-local-btn', 'more-delete-profile-btn']) {
+    if (!await driver.findComponent(ON.id(id).enabled(false))) throw new Error('Unlocked ' + id);
+  }
+  await tap(driver, 'more-profile-info-btn');
+  const title = await appLabel('profile_details');
+  if (!await driver.waitForComponent(ON.id('sheet-title').text(title), 3000)) throw new Error('Missing details');
+  await tap(driver, 'profile-form-cancel-btn');
+  await gone(driver, 'sheet-title');
+  // On tablets the sheet leaves the UI tree before its exit animation finishes.
+  // Keep that animation out of the next screenshot, then check idle and bounds in capture().
+  await driver.delayMs(900);
+}
+
+export async function profileCards(driver: Driver): Promise<void> {
+  await tab(driver, 'profiles');
+  await selected(driver, 'profile-select-0', true);
+  await selectionMarker(driver, 0);
+  if (await driver.findComponent(ON.id('profiles-refresh-all-btn'))) throw new Error('Duplicate refresh');
+  await required(driver, 'profile-refresh-1');
+  const time = await (await required(driver, 'profile-time-1')).getText();
+  if (!time.trim()) throw new Error('Missing update time');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Profiles still opening');
+  const baseline = await geometry(driver);
+  await tap(driver, 'profile-select-1');
+  await selected(driver, 'profile-select-1', true);
+  await selected(driver, 'profile-select-0', false);
+  await selectionMarker(driver, 1);
+  const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
+  try {
+    await capture(driver, 'normal', baseline);
+    if (await driver.findComponent(ON.id('profile-pending-1'))) throw new Error('Pending while offline');
+    await transition(driver, 'switching', 'profile_switching', baseline);
+    await transition(driver, 'reconnecting', 'profile_reconnecting', baseline);
+    await readOnlyDetails(driver);
+    entry.context.eventHub.emit('ui-profile-sample', 'a');
+    const pending = await appLabel('profile_pending_reconnect');
+    if (!await driver.waitForComponent(ON.id('profile-pending-1').text(pending), 3000)) {
+      throw new Error('Missing reconnect label');
+    }
+    await capture(driver, 'pending', baseline);
+    if (await driver.findComponent(ON.id('profile-time-1')) ||
+      await driver.findComponent(ON.id('profile-pending-0'))) throw new Error('Incorrect pending target');
+    entry.context.eventHub.emit('ui-profile-sample', 'b');
+    if (!await driver.waitForComponent(ON.id('profile-time-1').text(time), 3000)) {
+      throw new Error('Update time not restored');
+    }
+    await capture(driver, 'restored', baseline);
+    if (await driver.findComponent(ON.id('profile-pending-1'))) throw new Error('Stale reconnect label');
+    entry.context.eventHub.emit('ui-profile-sample', 'a');
+    await required(driver, 'profile-pending-1');
+  } finally {
+    entry.context.eventHub.emit('ui-profile-sample', 'offline');
+  }
+  if (await (await required(driver, 'profile-time-1')).getText() !== time ||
+    await geometry(driver) !== baseline) throw new Error('Disconnect did not restore the card');
+  try {
+    await transition(driver, 'failed', 'profile_switch_failed', baseline);
+    await tap(driver, 'profile-recover-home');
+    await required(driver, 'home-status-card');
+  } finally {
+    entry.context.eventHub.emit('ui-profile-sample', 'offline');
+  }
+}
+
+async function transition(driver: Driver, phase: string, key: string, baseline: string): Promise<void> {
+  const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
+  entry.context.eventHub.emit('ui-profile-sample', phase);
+  const label = await appLabel(key);
+  if (!await driver.waitForComponent(ON.id('profile-pending-1').text(label), 3000)) {
+    throw new Error('Missing ' + phase);
+  }
+  if (await driver.findComponent(ON.id('profile-pending-0'))) throw new Error('Wrong transition target');
+  await capture(driver, phase, baseline);
+}
+
+async function brokenUrl(driver: Driver, narrow: boolean): Promise<void> {
+  const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
+  const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
+  try {
+    for (const phase of ['switching', 'failed']) {
+      entry.context.eventHub.emit('ui-profile-sample', 'url-' + phase);
+      const locked = phase === 'switching';
+      const label = await appLabel(locked ? 'profile_switching' : 'profile_switch_failed');
+      if (!await driver.waitForComponent(ON.id('profile-pending-1').text(label), 3000)) {
+        throw new Error('Missing URL repair transition ' + phase);
+      }
+      if (!await driver.findComponent(ON.id('profile-warning-1').text(await appLabel('fix_url')))) {
+        throw new Error('URL repair hidden');
+      }
+      for (const id of ['profiles-refresh-all-btn', 'profile-refresh-0', 'profile-refresh-1', 'profiles-add-btn']) {
+        if (!await driver.findComponent(ON.id(id).enabled(!locked))) throw new Error('Write lock ' + id);
+      }
+      if (!locked) await required(driver, 'profile-recover-home');
+      if (!await driver.waitForIdle(400, 3500)) throw new Error('Unstable ' + phase);
+      const source = await bounds(driver, 'profile-source-1');
+      const progress = await bounds(driver, 'profile-pending-1');
+      if (narrow && (progress.top < source.bottom - 1 || progress.left !== source.left)) {
+        throw new Error('Expected wrapped metadata at the source edge');
+      }
+      if (!await driver.screenCapture(cache + '/profile-url-' + phase + '.png')) throw new Error('Missing URL capture');
+    }
+  } finally {
+    entry.context.eventHub.emit('ui-profile-sample', 'offline');
+  }
+  await gone(driver, 'profile-warning-1');
+  await gone(driver, 'profile-recover-home');
+  if ((await (await required(driver, 'profile-time-1')).getText()).trim().startsWith('·')) {
+    throw new Error('Leading time separator');
+  }
+}
+
+export async function profileSubscriptions(driver: Driver): Promise<void> {
+  await tab(driver, 'profiles');
+  await required(driver, 'profiles-refresh-all-btn');
+  await required(driver, 'profile-refresh-0');
+  await required(driver, 'profile-refresh-1');
+  await selected(driver, 'profile-select-0', true);
+  await selectionMarker(driver, 0);
+  const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
+  const win = await window.getLastWindow(ctx);
+  const card = await bounds(driver, 'profile-card-0');
+  const title = await bounds(driver, 'profiles-title');
+  const width = win.getWindowProperties().windowRect.width;
+  const ui = win.getUIContext();
+  if (ui.px2vp(card.right - card.left) > 1061 || Math.abs(card.left + card.right - width) > 4 ||
+    ui.px2vp(Math.abs(title.left - card.left)) > 8) throw new Error('Profile column width or alignment');
+  const app = ctx.getApplicationContext();
+  const originalScale = ctx.config.fontSizeScale ?? 1;
+  try {
+    if (!applyApplicationColorMode(ctx, 'light')) throw new Error('Light mode rejected');
+    await driver.delayMs(900);
+    const baseline = await geometry(driver);
+    await checkSurfaces(driver, 'subscriptions', baseline, 0, false);
+    if (!applyApplicationColorMode(ctx, 'dark')) throw new Error('Dark mode rejected');
+    app.setFontSizeScale(1.3);
+    await driver.delayMs(900);
+    if (Math.abs((ctx.config.fontSizeScale ?? 1) - 1.3) > 0.05) throw new Error('Large text not applied');
+    if (ui.px2vp(width) < 600 && (await (await required(driver, 'profile-time-0')).getText()).trim().startsWith('·')) {
+      throw new Error('Leading separator on large text line');
+    }
+    const large = await geometry(driver);
+    await checkSurfaces(driver, 'large-dark', large, 0, true);
+    await tap(driver, 'profile-select-1');
+    await checkSurfaces(driver, 'large-dark-selected', large, 1, true);
+    await tap(driver, 'profile-select-0');
+    await selected(driver, 'profile-select-0', true);
+    app.setFontSizeScale(originalScale);
+    if (!applyApplicationColorMode(ctx, 'light')) throw new Error('Light mode rejected');
+    await driver.delayMs(900);
+    await tap(driver, 'profile-select-1');
+    await checkSurfaces(driver, 'selected', baseline, 1, false);
+  } finally {
+    app.setFontSizeScale(originalScale);
+    if (!applyApplicationColorMode(ctx, 'system')) throw new Error('Theme cleanup failed');
+  }
+  const signals = uiSignals();
+  const language = signals.language;
+  try {
+    signals.profileLanguage = 'en';
+    await restart(driver);
+    await tab(driver, 'profiles');
+    await selected(driver, 'profile-select-1', true);
+    if (await (await required(driver, 'profiles-title')).getText() !== 'Profiles') throw new Error('Expected English');
+    await brokenUrl(driver, ui.px2vp(width) < 390 && originalScale >= 1);
+    if (!await driver.waitForComponent(ON.id('profiles-refresh-all-btn').enabled(true), 3000)) {
+      throw new Error('Batch refresh unavailable');
+    }
+    await tap(driver, 'profiles-refresh-all-btn');
+    for (const index of [0, 1]) {
+      if (!await driver.waitForComponent(ON.text('789 B', MatchPattern.CONTAINS)
+        .within(ON.id('profile-card-' + index)), 5000)) throw new Error('Missing refreshed quota ' + index);
+    }
+    await selected(driver, 'profile-select-1', true);
+  } finally {
+    signals.profileLanguage = undefined;
+    signals.language = language;
+  }
+}

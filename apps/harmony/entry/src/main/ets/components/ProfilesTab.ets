@@ -1,8 +1,8 @@
-import { tr } from '@proxypane/contract';
+import { common } from '@kit.AbilityKit';
+import { ProfileSwitchState, tr } from '@proxypane/contract';
 import { ProfileQuotaSummary } from './ProfileQuotaLabels';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
 import { ToolbarAction } from './ToolbarAction';
-import { ProfileSelectionMark } from './ProfileSelectionMark';
 import { FeedbackLine } from './FeedbackLine';
 import { ProfileEmptyState } from './ProfileEmptyState';
 import { ProfileForms } from './ProfileSheets';
@@ -14,28 +14,34 @@ import {
   isLargeBreakpoint,
   pageCardGap,
   pageSidePadding,
+  standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
   ThemeFont,
+  ThemeMotion,
   ThemeRadius,
   ThemeSpacing
 } from '../theme/ThemeTokens';
 import {
-  formatProfileSummaryLine,
   formatProfileSource,
   formatProfileUpdate,
   profileRefreshFailure
 } from './ProfileFormat';
 
+type CardPhase = 'idle' | 'pending' | 'switching' | 'reconnecting' | 'failed';
+
 @ComponentV2
 struct ProfileListCard {
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  @Param stackedMetadata: boolean = false;
   @Require @Param item: ProfileMeta;
   @Param index: number = 0;
   @Param isSelected: boolean = false;
-  @Param isRunning: boolean = false;
-  @Param sessionActive: boolean = false;
+  @Param phase: CardPhase = 'idle';
+  @Local private showTransition: boolean = false;
+  private transitionTimer: number = -1;
   @Param profileBusy: boolean = false;
+  @Param writeBlocked: boolean = false;
   @Param refreshingProfileId: string = '';
   @Local private hovered: boolean = false;
   @Local private hoveredAction: string = '';
@@ -51,75 +57,131 @@ struct ProfileListCard {
     if (this.item.status === 'url_unreadable') {
       return tr('fix_url');
     }
-    if (this.sessionActive && this.isRunning) {
-      return tr('in_use');
-    }
-    if (this.sessionActive && this.isSelected && !this.isRunning) {
-      return tr('reconnect_to_apply');
-    }
     return '';
   }
 
-  private statusColor(): Resource {
-    if (this.item.status === 'unreadable') {
-      return ThemeColors.statusError;
+  aboutToAppear(): void {
+    this.syncTransition();
+  }
+
+  aboutToDisappear(): void {
+    this.clearTransition();
+  }
+
+  private clearTransition(): void {
+    if (this.transitionTimer >= 0) clearTimeout(this.transitionTimer);
+    this.transitionTimer = -1;
+    this.showTransition = false;
+  }
+
+  @Monitor('phase')
+  private syncTransition(): void {
+    if (this.phase === 'idle' || this.phase === 'failed') {
+      this.clearTransition();
+      return;
     }
-    if (this.item.status === 'url_unreadable') {
-      return ThemeColors.statusWarn;
+    // Keep one delay across selection, reload and any automatic reconnect.
+    if (this.showTransition || this.transitionTimer >= 0) return;
+    this.transitionTimer = setTimeout((): void => {
+      this.transitionTimer = -1;
+      this.showTransition = true;
+    }, 300);
+  }
+
+  private transitionLabel(): string {
+    if (this.item.status === 'unreadable') return '';
+    if (this.phase === 'failed') return tr('profile_switch_failed');
+    if (!this.showTransition) return '';
+    if (this.phase === 'switching') return tr('profile_switching');
+    if (this.phase === 'reconnecting') return tr('profile_reconnecting');
+    return this.phase === 'pending' ? tr('profile_pending_reconnect') : '';
+  }
+
+  private accessibleStatus(): string {
+    const warning = this.statusLabel();
+    const progress = this.transitionLabel();
+    return warning && progress ? warning + ' · ' + progress : warning || progress;
+  }
+
+  @Builder
+  private metadata() {
+    Flex({ wrap: FlexWrap.Wrap }) {
+      // The time group can wrap even at the default font scale. Keep the gap on the source.
+      Text(formatProfileSource(this.item))
+        .id(`profile-source-${this.index}`)
+        .margin({ right: this.stackedMetadata ? 0 : 8 })
+        .width(this.stackedMetadata ? '100%' : undefined)
+        .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+        .fontColor(ThemeColors.textMuted)
+      // Keep the wrap point stable across timestamp, manual action and progress labels.
+      Stack({ alignContent: Alignment.Start }) {
+        Text(formatProfileUpdate(this.item, !isMediumOrLarger(this.widthBp)))
+          .id(`profile-time-${this.index}`)
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+          .fontColor(ThemeColors.textMuted)
+          .visibility(this.transitionLabel().length > 0 ? Visibility.Hidden : Visibility.Visible)
+        Text(tr('profile_pending_reconnect'))
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+          .fontWeight(FontWeight.Medium)
+          .visibility(Visibility.Hidden)
+          .accessibilityLevel('no')
+        Text(tr('profile_reconnecting'))
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+          .fontWeight(FontWeight.Medium)
+          .visibility(Visibility.Hidden)
+          .accessibilityLevel('no')
+        Text(this.transitionLabel())
+          .id(`profile-pending-${this.index}`)
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+          .fontColor(this.phase === 'failed' ? ThemeColors.statusError :
+            (this.phase === 'pending' ? ThemeColors.statusWarn : ThemeColors.accentText))
+          .fontWeight(FontWeight.Medium)
+          .visibility(this.transitionLabel().length > 0 ? Visibility.Visible : Visibility.Hidden)
+      }
     }
-    if (this.sessionActive && this.isRunning) {
-      return ThemeColors.statusOk;
-    }
-    return ThemeColors.statusWarn;
+    .width('100%')
   }
 
   build() {
     Column() {
       Row() {
         Row({ space: isLargeBreakpoint(this.widthBp) ? 16 : 12 }) {
-          ProfileSelectionMark({ selected: this.isSelected })
+          // Reserve the same leading space on every row so selection never shifts the title.
+          Row()
+            .id(`profile-indicator-${this.index}`)
+            .width(4)
+            .height(28)
+            .borderRadius(ThemeRadius.pill)
+            .backgroundColor(ThemeColors.accentText)
+            .visibility(this.isSelected ? Visibility.Visible : Visibility.Hidden)
+            .accessibilityLevel('no')
 
           Column({ space: 4 }) {
             Flex({ alignItems: ItemAlign.Center }) {
               Text(this.item.name)
-                .fontSize(isMediumOrLarger(this.widthBp) ? 17 : 16)
-                .fontWeight(FontWeight.Medium)
+                .id(`profile-name-${this.index}`)
+                .fontSize(17)
+                .fontWeight(this.isSelected ? 600 : FontWeight.Medium)
                 .fontColor(ThemeColors.textPrimary)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .ellipsisMode(EllipsisMode.CENTER)
                 .flexShrink(1)
-                .margin({ right: this.statusLabel().length > 0 ? 8 : 0 })
 
               if (this.statusLabel().length > 0) {
                 Text(this.statusLabel())
+                  .id(`profile-warning-${this.index}`)
                   .fontSize(ThemeFont.caption)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(this.statusColor())
+                  .fontColor(this.item.status === 'unreadable' ? ThemeColors.statusError : ThemeColors.statusWarn)
+                  .margin({ left: 8 })
                   .constraintSize({ maxWidth: '60%' })
                   .flexShrink(0)
               }
             }
             .width('100%')
 
-            if (isLargeBreakpoint(this.widthBp)) {
-              Text(formatProfileSummaryLine(this.item))
-                .fontSize(ThemeFont.body)
-                .fontColor(ThemeColors.textMuted)
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-            } else {
-              Flex({ wrap: FlexWrap.Wrap }) {
-                Text(formatProfileSource(this.item))
-                  .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
-                  .fontColor(ThemeColors.textMuted)
-                  .margin({ right: 10 })
-                Text(formatProfileUpdate(this.item, !isMediumOrLarger(this.widthBp)))
-                  .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
-                  .fontColor(ThemeColors.textMuted)
-              }
-              .width('100%')
-            }
+            this.metadata()
 
             if (profileRefreshFailure(this.item).length > 0) {
               Text(tr('update_failed_reason', [String(profileRefreshFailure(this.item))]))
@@ -133,8 +195,11 @@ struct ProfileListCard {
           .alignItems(HorizontalAlign.Start)
           if (isMediumOrLarger(this.widthBp) && this.item.quota !== null) {
             Column() {
-              ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp })
+              ProfileQuotaSummary({
+                quota: this.item.quota, widthBp: this.widthBp, variant: this.isSelected ? 'selected' : 'unselected'
+              })
             }
+            .id(`profile-quota-${this.index}`)
             .width('40%')
             .constraintSize({ minWidth: isLargeBreakpoint(this.widthBp) ? 280 : 196, maxWidth: 360 })
           }
@@ -143,7 +208,7 @@ struct ProfileListCard {
         .layoutWeight(1)
         .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 94 : (this.item.quota !== null ? 64 : 76) })
         .padding({
-          left: isLargeBreakpoint(this.widthBp) ? 24 : ThemeSpacing.cardPadding,
+          left: isLargeBreakpoint(this.widthBp) ? 4 : 0,
           right: isLargeBreakpoint(this.widthBp) ? 20 : (isMediumOrLarger(this.widthBp) ? 12 : 4),
           top: isMediumOrLarger(this.widthBp) ? 15 : 14,
           bottom: isMediumOrLarger(this.widthBp) ? 15 : 14
@@ -151,10 +216,11 @@ struct ProfileListCard {
         .alignItems(VerticalAlign.Center)
         .accessibilitySelected(this.isSelected)
         .accessibilityText(tr('profile_accessibility', [this.item.name,
-          this.isSelected ? tr('selected') : tr('not_selected'), this.statusLabel()]) +
+          this.isSelected ? tr('selected') : tr('not_selected'),
+          this.accessibleStatus()]) +
           (profileRefreshFailure(this.item).length > 0 ? tr('update_failed_suffix', [String(profileRefreshFailure(this.item))]) : ''))
         .hoverEffect(HoverEffect.None)
-        .enabled(!this.profileBusy)
+        .enabled(!this.writeBlocked)
         .onClick((): void => {
           this.onSelectProfile(this.item.id);
         })
@@ -177,7 +243,7 @@ struct ProfileListCard {
             .width(ThemeSpacing.touchMinHeight)
             .height(ThemeSpacing.touchMinHeight)
             .justifyContent(FlexAlign.Center)
-            .enabled(!this.profileBusy)
+            .enabled(!this.writeBlocked)
             .borderRadius(ThemeRadius.pill)
             .backgroundColor(this.hoveredAction === 'refresh' ? ThemeColors.hoverAction : Color.Transparent)
             .hoverEffect(HoverEffect.None)
@@ -211,6 +277,9 @@ struct ProfileListCard {
             this.onMoreProfile(this.item.id);
           })
         }
+        // Keep the quota column aligned even for files without a refresh action.
+        .width(isMediumOrLarger(this.widthBp) ? 2 * ThemeSpacing.touchMinHeight : undefined)
+        .justifyContent(FlexAlign.End)
         .alignItems(VerticalAlign.Center)
       }
       .width('100%')
@@ -219,21 +288,31 @@ struct ProfileListCard {
 
       if (!isMediumOrLarger(this.widthBp) && this.item.quota !== null) {
         Column() {
-          ProfileQuotaSummary({ quota: this.item.quota, widthBp: this.widthBp })
+          ProfileQuotaSummary({
+            quota: this.item.quota, widthBp: this.widthBp, variant: this.isSelected ? 'selected' : 'unselected'
+          })
         }
+        .id(`profile-quota-${this.index}`)
         .width('100%')
         .padding({ left: 16, right: 16, top: 0, bottom: 14 })
-        .enabled(!this.profileBusy)
+        .enabled(!this.writeBlocked)
         .onClick((): void => {
           this.onSelectProfile(this.item.id);
         })
       }
     }
+    .backgroundColor(this.isSelected ? ThemeColors.profileCardSelected :
+      (this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.profileCardIdle))
+    .shadow({
+      radius: this.isSelected ? this.getUIContext().vp2px(11) : 0,
+      color: this.isSelected ? ThemeColors.profileCardShadow : Color.Transparent,
+      offsetY: this.isSelected ? this.getUIContext().vp2px(4) : 0
+    })
+    .animation(ThemeMotion.colorFast())
     .width('100%')
     .id(`profile-card-${this.index}`)
-    .backgroundColor(this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
-    .border({ width: '1px', color: this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge : Color.Transparent })
+    .border({ width: 1, color: this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge : Color.Transparent })
     .hoverEffect(HoverEffect.None)
     .onHover((over: boolean): void => {
       this.hovered = over;
@@ -243,19 +322,29 @@ struct ProfileListCard {
 
 @ComponentV2
 export struct ProfilesTab {
+  @Local private fontScale: number = 1;
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Require @Param catalog: ProfileSnapshot;
   @Param runningProfileId: string = '';
   @Param sessionActive: boolean = false;
+  @Param profileSwitch: ProfileSwitchState | undefined = undefined;
+  @Event onRecover: () => void = (): void => {};
 
   @Require @Param forms: ProfileForms;
   @Param controller: UiProfileController | undefined = undefined;
 
-  private hasSubscriptions(): boolean {
-    for (let i = 0; i < this.catalog.profiles.length; i++) {
-      if (this.catalog.profiles[i].source === 'subscription') {
-        return true;
-      }
+  private phaseFor(id: string): CardPhase {
+    if (!id || id !== this.catalog.selectedProfileId) return 'idle';
+    if (this.profileSwitch?.id === id) return this.profileSwitch.phase;
+    return this.sessionActive && this.runningProfileId.length > 0 && id !== this.runningProfileId ?
+      'pending' : 'idle';
+  }
+
+  private hasMultipleSubscriptions(): boolean {
+    let count = 0;
+    for (const item of this.catalog.profiles) {
+      if (item.source === 'subscription') count++;
+      if (count === 2) return true;
     }
     return false;
   }
@@ -265,12 +354,14 @@ export struct ProfilesTab {
     Menu() {
       MenuItem({ content: tr('add_subscription_url') })
         .id('add-menu-subscription')
+        .enabled(!this.catalog.writeBlocked)
         .onClick((): void => {
           this.forms.open('add');
         })
 
       MenuItem({ content: tr('import_local_file_json') })
         .id('add-menu-local')
+        .enabled(!this.catalog.writeBlocked)
         .onClick((): void => {
           this.controller?.runImportLocal();
         })
@@ -281,6 +372,12 @@ export struct ProfilesTab {
     Column() {
       Row() {
         Text(tr('profiles'))
+          .id('profiles-title')
+          .onAreaChange((): void => {
+            // App-local scaling can resize text without a system configuration event.
+            const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+            this.fontScale = context.config.fontSizeScale ?? 1;
+          })
           .fontSize(ThemeFont.appTitle)
           .fontWeight(FontWeight.Bold)
           .fontColor(ThemeColors.textPrimary)
@@ -288,7 +385,7 @@ export struct ProfilesTab {
 
         if (this.catalog.profiles.length > 0) {
           Row({ space: 2 }) {
-            if (this.hasSubscriptions()) {
+            if (this.hasMultipleSubscriptions()) {
               Row() {
                 ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise') })
               }
@@ -297,7 +394,7 @@ export struct ProfilesTab {
               .width(ThemeSpacing.touchMinHeight)
               .height(ThemeSpacing.touchMinHeight)
               .justifyContent(FlexAlign.Center)
-              .enabled(!this.catalog.busy)
+              .enabled(!this.catalog.writeBlocked)
               // Selection also locks actions briefly. Dim the toolbar only for subscription refreshes.
               .opacity(this.catalog.refreshingProfileId.length > 0 ? 0.45 : 1)
               .accessibilityText(tr('update_all_subscriptions'))
@@ -308,14 +405,14 @@ export struct ProfilesTab {
             }
 
             Row() {
-              ToolbarAction({ icon: $r('sys.symbol.plus'), primary: true })
+              ToolbarAction({ icon: $r('sys.symbol.plus') })
             }
             .id('profiles-add-btn')
             .focusable(true)
             .height(ThemeSpacing.touchMinHeight)
             .width(ThemeSpacing.touchMinHeight)
             .justifyContent(FlexAlign.Center)
-            .enabled(!this.catalog.busy)
+            .enabled(!this.catalog.writeBlocked)
             .accessibilityText(tr('add_profile'))
             .bindTips(tr('add_profile'))
             .bindMenu(this.buildAddMenu())
@@ -345,15 +442,18 @@ export struct ProfilesTab {
                 // Read the state array so a reused row receives replacement metadata.
                 ProfileListCard({
                   widthBp: this.widthBp,
+                  stackedMetadata: !isMediumOrLarger(this.widthBp) && this.fontScale >= 1.2,
                   item: this.catalog.profiles[index],
                   index: index,
                   isSelected: item.id === this.catalog.selectedProfileId,
-                  isRunning: item.id === this.runningProfileId,
-                  sessionActive: this.sessionActive,
+                  phase: this.phaseFor(item.id),
                   profileBusy: this.catalog.busy,
+                  writeBlocked: this.catalog.writeBlocked,
                   refreshingProfileId: this.catalog.refreshingProfileId,
                   onSelectProfile: (id: string): void => {
-                    if (id !== this.catalog.selectedProfileId) this.controller?.runSelect(id);
+                    if (id !== this.catalog.selectedProfileId || this.phaseFor(id) === 'pending') {
+                      this.controller?.runSelect(id);
+                    }
                   },
                   onRefreshProfile: (id: string): void => {
                     this.controller?.refreshSingle(id);
@@ -363,18 +463,31 @@ export struct ProfilesTab {
                   }
                 })
               }
+              // Reserve space inside the scroll viewport for the card shadow.
+              .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp) })
             }, (item: ProfileMeta, index: number): string => `${index}:${item.id}`)
           }
           .height('100%')
           .width('100%')
           .contentStartOffset(4)
-          .contentEndOffset(tabBottomPadding(this.widthBp) + (this.catalog.error.length > 0 ? 56 : 0))
+          .contentEndOffset(tabBottomPadding(this.widthBp) + (this.catalog.error.length > 0 ? 56 : 0) +
+            (this.phaseFor(this.catalog.selectedProfileId) === 'failed' ? 56 : 0))
           .scrollBar(BarState.Off)
+          if (this.phaseFor(this.catalog.selectedProfileId) === 'failed') {
+            Button(tr('profile_recover_home'))
+              .id('profile-recover-home')
+              .fontSize(ThemeFont.body)
+              .fontColor(ThemeColors.onAccent)
+              .backgroundColor(ThemeColors.accentFill)
+              .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
+              .margin({ bottom: tabBottomPadding(this.widthBp) + (this.catalog.error.length > 0 ? 56 : 0) })
+              .onClick((): void => { this.onRecover(); })
+          }
           if (this.catalog.error.length > 0) {
             Row() {
               FeedbackLine({ errorId: 'profiles-error-banner', message: this.catalog.error })
             }
-            .width('100%')
+            .width(`calc(100% - ${2 * pageSidePadding(this.widthBp)}vp)`)
             .padding({ left: 16, right: 16, top: 4, bottom: 4 })
             .margin({ bottom: tabBottomPadding(this.widthBp) })
             .backgroundColor(ThemeColors.alertRedBg)
@@ -382,11 +495,11 @@ export struct ProfilesTab {
           }
         }
         .width('100%')
-        .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp) })
         .layoutWeight(1)
       }
     }
     .width('100%')
+    .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
     .height('100%')
   }
 }

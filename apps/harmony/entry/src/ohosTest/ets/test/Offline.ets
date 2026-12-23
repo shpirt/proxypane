@@ -75,7 +75,11 @@ async function chooseB(driver: Driver): Promise<void> {
 }
 
 async function editName(driver: Driver, index: number, original: string, replacement: string): Promise<void> {
-  await tap(driver, 'profile-more-' + index);
+  // Metadata can arrive before refresh unlocks actions. A dismissed sheet can still intercept touches.
+  const more = 'profile-more-' + index;
+  if (!await driver.waitForComponent(ON.id(more).enabled(true), 5000)) throw new Error('Disabled ' + more);
+  if (!await driver.waitForIdle(500, 3500)) throw new Error('Unstable before ' + more);
+  await tap(driver, more);
   await tap(driver, 'more-edit-profile-btn');
   const field = await required(driver, 'edit-prof-name-input');
   if (await field.getText() !== original) throw new Error('Wrong edit target or leaked draft');
@@ -115,14 +119,19 @@ export async function editProfile(driver: Driver): Promise<void> {
 
 export async function profiles(driver: Driver): Promise<void> {
   await tab(driver, 'profiles');
+  await required(driver, 'profile-card-0');
+  if (await driver.findComponent(ON.id('profiles-refresh-all-btn'))) throw new Error('Refresh without subscriptions');
   for (const first of [true, false]) {
     await tap(driver, 'profiles-add-btn');
     await tap(driver, 'add-menu-subscription');
-    const name = await required(driver, 'sheet-sub-name-input');
+    await required(driver, 'sheet-sub-name-input');
+    if (!await driver.waitForIdle(500, 3500)) throw new Error('Subscription sheet still opening');
     if (first) {
-      await name.inputText('Discarded draft', { paste: true });
-      if (await name.getText() !== 'Discarded draft') throw new Error('Draft not entered');
-    } else if (await name.getText() === 'Discarded draft') {
+      await (await required(driver, 'sheet-sub-name-input')).inputText('Discarded draft', { paste: true });
+      if (!await driver.waitForComponent(ON.id('sheet-sub-name-input').text('Discarded draft'), 3000)) {
+        throw new Error('Draft not entered');
+      }
+    } else if (await (await required(driver, 'sheet-sub-name-input')).getText() === 'Discarded draft') {
       throw new Error('Cancelled name restored');
     }
     await tap(driver, 'profile-form-cancel-btn');

@@ -110,7 +110,7 @@ export struct ProfileSheets {
         submitId: this.forms.sheet.kind === 'add' ? 'sheet-add-sub-btn' :
           (this.forms.sheet.kind === 'edit' ? 'edit-prof-save-btn' : ''),
         submitLabel: this.submitLabel(),
-        submitEnabled: this.canSubmit(),
+        submitEnabled: !this.catalog.writeBlocked && this.canSubmit(),
         busy: this.catalog.busy,
         onCancel: (): void => { this.forms.sheet = this.forms.sheet.close(); },
         onSubmit: (): void => {
@@ -142,7 +142,7 @@ export struct ProfileSheets {
   }
 
   private submitAdd(): void {
-    if (!this.forms.sheet.visible('add') || this.catalog.busy) return;
+    if (!this.forms.sheet.visible('add') || this.catalog.writeBlocked) return;
     this.generation += 1;
     this.controller?.submitAddSubscription(this.addName, this.url, (): void => {
       if (this.disposed || !this.forms.sheet.visible('add')) return;
@@ -154,7 +154,7 @@ export struct ProfileSheets {
 
   private submitEdit(): void {
     const target = this.target();
-    if (!this.forms.sheet.visible('edit') || !target || this.catalog.busy) return;
+    if (!this.forms.sheet.visible('edit') || !target || this.catalog.writeBlocked) return;
     this.generation += 1;
     this.controller?.runSaveEdit(target.id, this.editName ?? target.name, this.editUrl ?? '', (): void => {
       if (this.disposed || !this.forms.sheet.visible('edit') || this.forms.sheet.profileId !== target.id) return;
@@ -217,11 +217,14 @@ export struct ProfileSheets {
       selectedProfileId: this.catalog.selectedProfileId,
       runningProfileId: this.runningProfileId,
       sessionActive: this.sessionActive,
-      busy: this.catalog.busy,
+      busy: this.catalog.writeBlocked,
       onSelectProfile: (id: string): void => {
-        if (!this.forms.sheet.visible('switch')) return;
+        if (!this.forms.sheet.visible('switch') || this.catalog.writeBlocked) return;
         this.forms.sheet = this.forms.sheet.close();
-        if (id !== this.catalog.selectedProfileId) this.controller?.runSelect(id);
+        if (id !== this.catalog.selectedProfileId ||
+          (this.sessionActive && this.runningProfileId.length > 0 && id !== this.runningProfileId)) {
+          this.controller?.runSelect(id);
+        }
       },
       onManageProfiles: (): void => {
         if (!this.forms.sheet.visible('switch')) return;
@@ -232,7 +235,7 @@ export struct ProfileSheets {
   }
 
   private moreAction(action: (id: string) => void): void {
-    if (!this.forms.sheet.visible('more')) return;
+    if (!this.forms.sheet.visible('more') || this.catalog.writeBlocked) return;
     const target = this.target();
     this.forms.sheet = this.forms.sheet.close();
     if (target) action(target.id);
@@ -242,7 +245,7 @@ export struct ProfileSheets {
   private moreContent() {
     ProfileMoreSheet({
       profile: this.target(),
-      busy: this.catalog.busy,
+      writeBlocked: this.catalog.writeBlocked,
       onEdit: (): void => { this.forms.sheet = this.forms.sheet.followUp('edit', this.target() !== undefined); },
       onShowInfo: (): void => { this.forms.sheet = this.forms.sheet.followUp('info', this.target() !== undefined); },
       onReimportLocal: (): void => { this.moreAction((id: string): void => this.controller?.replaceLocal(id)); },

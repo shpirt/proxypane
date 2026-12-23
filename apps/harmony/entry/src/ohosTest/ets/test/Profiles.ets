@@ -32,7 +32,8 @@ export function profileBody(reverse: boolean): string {
   return `{"dns":${dns},"outbounds":[${groups.concat(nodes).join(',')}],"route":{"rules":${rules},"final":"Manual"}}`;
 }
 
-export async function withProfile(test: () => Promise<void>, withQuotaA: boolean = false, subscriptionB: boolean = false): Promise<void> {
+export async function withProfile(test: () => Promise<void>, withQuotaA: boolean = false, subscriptionB: boolean = false,
+  twoSubscriptions: boolean = false): Promise<void> {
   const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
   const store = openProfileStore(ctx);
   if ((await store.list()).length !== 0) throw new Error('Expected an empty isolated store');
@@ -48,7 +49,9 @@ export async function withProfile(test: () => Promise<void>, withQuotaA: boolean
   let failure: Error | undefined = undefined;
   let cleaned = true;
   try {
-    const a = await manager.importFile('UI-A', profileBody(false), true);
+    const a = twoSubscriptions ?
+      await manager.addSubscription('Work profile · Asia Pacific · Primary 01', fixtureUrl + '/second', true) :
+      await manager.importFile('UI-A', profileBody(false), true);
     owned.push(a.meta.id);
     const b = subscriptionB ? await manager.addSubscription('UI-B', fixtureUrl, false) :
       await manager.importFile('UI-B', profileBody(true), false);
@@ -57,11 +60,21 @@ export async function withProfile(test: () => Promise<void>, withQuotaA: boolean
       const initialQuota = new SubscriptionQuota();
       initialQuota.total = 654;
       initialQuota.download = 234;
+      if (twoSubscriptions) {
+        initialQuota.download = 571120000;
+        initialQuota.total = 500000000000;
+        initialQuota.expire = 1893456000;
+      }
       await store.touchMetadata(a.meta.id, { quota: initialQuota });
     }
     const quota = new SubscriptionQuota();
     quota.total = 321;
     quota.download = 123;
+    if (twoSubscriptions) {
+      quota.download = 100000000000;
+      quota.total = 500000000000;
+      quota.expire = 1900000000;
+    }
     await store.touchMetadata(b.meta.id, { quota: quota });
     if (await store.selected() !== a.meta.id) throw new Error('Unexpected active profile');
     await terminateEntry();

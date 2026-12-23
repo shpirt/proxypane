@@ -146,12 +146,13 @@ export class EntryRuntime {
       }),
       onStateChange: (state: UiSessionState): void => {
         if (this.lifecycle.disposed) return;
-        this.profiles?.onSessionChange();
+        this.profiles?.onSessionChange(state);
         this.ports.onSession(state);
         this.syncConnections();
       },
       // Controller messages may contain user data. Only project known failures.
       onShow: (_kind: string, message: string): void => {
+        if (message === 'session.profile_busy') this.ports.notify(tr('profile_update_pending'));
         if (message === 'session.attach_failed') controlLog.warn('Session attach failed');
         if (message === 'session.disconnect_failed') controlLog.warn('Session disconnect failed');
       },

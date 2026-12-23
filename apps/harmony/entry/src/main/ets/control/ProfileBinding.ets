@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import {
   tr, describeUserError, NodeGroup, ProfileRoutingCapabilities, SessionPolicy, SessionPreferencesStore, UiNodesController,
-  UiSessionCoordinator, savedSharedMember
+  UiSessionCoordinator, UiSessionState, sessionBlocksProfileChanges, savedSharedMember
 } from '@proxypane/contract';
 import { analyzeProfileGroups, analyzeProfileRouting, checkProfile, CORE_DIALECT, CORE_FAMILY, CORE_ID } from '@proxypane/vpn';
 import {
@@ -91,7 +91,8 @@ export class ProfileBinding {
     return this.ports.disposed() || session.isVpnSessionActive() || session.getRunningProfileRef() !== '';
   }
 
-  onSessionChange(): void {
+  onSessionChange(state: UiSessionState): void {
+    this.controller.setSessionBusy(sessionBlocksProfileChanges(state));
     const active = this.storageInUse();
     if (this.wasActive && !active) {
       this.store.sweep([CORE_ID], (): boolean => this.storageInUse()).catch((): void => {

@@ -8,6 +8,7 @@ export interface UiProfileState {
   selectedMeta: ProfileMeta | undefined;
   hasSelectedProfile: boolean;
   profileBusy: boolean;
+  writeBlocked: boolean;
   refreshingProfileId: string;
   profileErrorText: string;
   profileStatusMessage: string;
@@ -95,6 +96,7 @@ export class UiProfileController {
   private selectedMeta: ProfileMeta | undefined = undefined;
   private hasSelectedProfile: boolean = false;
   private profileBusy: boolean = false;
+  private sessionBusy: boolean = false;
   private refreshingProfileId: string = '';
   // Reading a URL or persisting failure metadata can itself fail. Keep these attempts
   // scoped to the affected subscription until the store has the result or the URL changes.
@@ -118,6 +120,7 @@ export class UiProfileController {
       selectedMeta: this.selectedMeta,
       hasSelectedProfile: this.hasSelectedProfile,
       profileBusy: this.profileBusy,
+      writeBlocked: this.writeBlocked,
       refreshingProfileId: this.refreshingProfileId,
       profileErrorText: errorCode ? this.ports.describeError(errorCode) : '',
       profileStatusMessage: this.profileStatusMessage
@@ -162,8 +165,12 @@ export class UiProfileController {
     }
   }
 
+  private get writeBlocked(): boolean {
+    return this.profileBusy || this.sessionBusy;
+  }
+
   private runProfile(action: () => Promise<void>): void {
-    if (this.profileBusy) {
+    if (this.writeBlocked) {
       return;
     }
     this.profileBusy = true;
@@ -243,11 +250,18 @@ export class UiProfileController {
       sameProfileRevision(item, target);
   }
 
+  // Keep this separate from profileBusy: a controlled restart must be allowed to start the VPN.
+  setSessionBusy(busy: boolean): void {
+    if (this.sessionBusy === busy) return;
+    this.sessionBusy = busy;
+    this.emit();
+  }
+
   runSelect(id: string): void {
     this.runProfile((): Promise<void> => this.select(id));
   }
 
-  async select(id: string): Promise<void> {
+  private async select(id: string): Promise<void> {
     try {
       const meta = await this.ports.manager.select(id);
       this.actionError = '';
@@ -275,7 +289,7 @@ export class UiProfileController {
     this.runProfile((): Promise<void> => this.importLocal());
   }
 
-  async importLocal(): Promise<void> {
+  private async importLocal(): Promise<void> {
     try {
       const picked = await this.ports.pickJsonFile();
       if (picked === undefined) {
@@ -306,7 +320,7 @@ export class UiProfileController {
   }
 
   submitAddSubscription(rawName: string, rawUrl: string, onSuccess: () => void, onAccepted?: () => void): void {
-    if (this.profileBusy) {
+    if (this.writeBlocked) {
       return;
     }
     const trimmedUrl = rawUrl.trim();
@@ -316,8 +330,8 @@ export class UiProfileController {
       return;
     }
     const revision = this.addDraftRevision;
-    onAccepted?.();
     this.runProfile(async (): Promise<void> => {
+      onAccepted?.();
       const finalName = rawName.trim() ? suggestProfileName(rawName, trimmedUrl) : '';
       try {
         const selectAfter = await this.shouldSelectAfterImport();
@@ -358,7 +372,7 @@ export class UiProfileController {
   }
 
   refreshSingle(id: string): void {
-    if (this.profileBusy) {
+    if (this.writeBlocked) {
       return;
     }
     const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
@@ -390,7 +404,7 @@ export class UiProfileController {
   }
 
   refreshAll(): void {
-    if (this.profileBusy) {
+    if (this.writeBlocked) {
       return;
     }
     const targets = this.profiles.filter((p: ProfileMeta): boolean =>
@@ -478,6 +492,7 @@ export class UiProfileController {
   }
 
   askDelete(id: string): void {
+    if (this.writeBlocked) return;
     const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
     if (target === undefined) {
       return;
@@ -515,7 +530,7 @@ export class UiProfileController {
     this.runProfile((): Promise<void> => this.saveEdit(id, rawName, rawUrl, onSuccess, onAccepted));
   }
 
-  async saveEdit(id: string, rawName: string, rawUrl: string, onSuccess: () => void,
+  private async saveEdit(id: string, rawName: string, rawUrl: string, onSuccess: () => void,
     onAccepted?: () => void): Promise<void> {
     const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
     if (target === undefined) {

@@ -140,13 +140,13 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 `modules/contract`、`modules/profile-store` 与 `apps/harmony/vpn` 已注册为本地源码 HAR，通过包名入口（`.ets` 文件经子路径，如 `@proxypane/vpn/HarmonyTunnel`）引用，保留 `useNormalizedOHMUrl`。
 
-**应用分流。** [UiAppProxyEditor](../modules/contract/UiAppProxyEditor.ts) 维护两份独立名单和本次编辑的模式。跟随配置的只读名单来自当前路由能力中的 `profileApps`，使用平台覆盖前的已校验应用范围。会话运行时按运行中的配置版本读取，离线时按选中配置读取。缺少分析结果时显示不可用。内置应用目录提供名称和选择入口，更新目录不改写已保存的包名。名单变更通过偏好存储串行保存，保留上次确认的策略。进入应用选择器时保留草稿。退出分流页时只提交一次变更，由会话协调器负责校验、按需重连和确认策略。失败时界面回到会话当前策略，写入失败另行提示。
+**应用分流。** [UiAppProxyEditor](../modules/contract/UiAppProxyEditor.ts) 维护两份独立名单和本次编辑的模式。跟随配置的只读名单来自当前路由能力中的 `profileApps`，使用平台覆盖前的已校验应用范围。会话运行时按运行中的配置版本读取，离线时按选中配置读取。缺少分析结果时显示不可用。内置应用目录提供名称和选择入口，更新目录不改写已保存的包名。名单变更通过偏好存储串行保存，保留上次确认的策略。首页和设置共用分流编辑器，打开及退出提交前都检查配置写入与会话状态。在线写入配置时提示配置更新中，自动重载和回退重连期间沿用配置页的会话忙态，收到启动应答后仍须等服务确认。遇到冲突只提示一次，退出时恢复已确认的策略。离线写入配置期间仍可编辑分流。进入应用选择器时保留草稿。退出分流页时只提交一次变更，由会话协调器负责校验、按需重连和确认策略。失败时界面回到会话当前策略，写入失败另行提示。
 
 **入口与状态。** [Index](../apps/harmony/entry/src/main/ets/pages/Index.ets) 保留导航、窗口环境、跨页交互与页面生命周期。每个入口创建一个 [EntryRuntime](../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets)，负责装配客户端、控制器、通知和授权监听，并向页面发布状态。入口退出时先标记已销毁，停止日志和连接读取，释放分流编辑器，解绑前后台事件，停止会话同步与测速，释放观察者并关闭控制通道。初始化中途失败沿用同一释放路径。隧道依然由扩展进程持有，页面销毁不会主动断开 VPN。
 
 **命令与展示。** [会话操作](../modules/contract/SessionOperations.ts)从相同的状态派生展示忙碌、命令互斥和停止抢占权限。短策略写入保持开关外观，阻止再次启动，允许停止抢占。进入受控重启后由切换流程独占停启。首页电源键启用和点击共用 [powerAction](../apps/harmony/entry/src/main/ets/control/SessionPresentation.ets)，普通启动在 runConnect 再核对会话状态。重连与策略重启在各自的操作范围内执行内部启动。
 
-**配置与会话。** [UiProfileController](../modules/profile-store/UiProfileController.ts) 发布选中配置和逐项更新错误。[ProfileBinding](../apps/harmony/entry/src/main/ets/control/ProfileBinding.ets) 负责存储、校验和离线节点投影。列表和正文读取共享同一刷新序号，更新的读取开始后，旧结果与旧错误都失效。选择或更新配置后，只有最新一次读取及节点投影成功，且选中项的标识、正文和链接修订与操作结果一致，才会请求在线重载。运行配置由会话协调器发布，允许与选中配置不同。[首页流量与会话展示](../apps/harmony/entry/src/main/ets/control/SessionPresentation.ets) 分开更新，计时和上下行读数仅供首页使用。配置表单共用一套弹层状态，草稿留在表单组件。节点页与设置页分别管理自己的弹层，分流页管理手动输入包名的弹层。
+**配置与会话。** [UiProfileController](../modules/profile-store/UiProfileController.ts) 发布选中配置和逐项更新错误。[ProfileBinding](../apps/harmony/entry/src/main/ets/control/ProfileBinding.ets) 负责存储、校验和离线节点投影。列表和正文读取共享同一刷新序号，更新的读取开始后，旧结果与旧错误都失效。选择或更新配置后，只有最新一次读取及节点投影成功，且选中项的标识、正文和链接修订与操作结果一致，才会请求在线重载。运行配置由会话协调器发布，允许与选中配置不同。会话协调器将切换进度关联到发起时的配置修订，重连只由本次操作的结果结算。配置控制器根据会话忙态、启动阶段和正在执行的配置操作统一判断能否写入。切换期间不接受或排队新的选择、刷新、导入、编辑保存或删除，删除确认返回时也要重新检查。用户仍可查看详情或主动断开。已有配置写入时，手动重连与在线策略修改在停机前返回。启动 VPN 的配置忙态检查只看实际写入，避免受控重连被自身阻止。重连时允许旧服务受控停止。新服务在启动应答前后结束都要解除切换限制，迟到的应答不能恢复已结束的运行配置。[首页流量与会话展示](../apps/harmony/entry/src/main/ets/control/SessionPresentation.ets) 分开更新，计时和上下行读数仅供首页使用。配置表单共用一套弹层状态，草稿留在表单组件。节点页与设置页分别管理自己的弹层，分流页管理手动输入包名的弹层。
 
 **订阅更新。** 同一进程下的入口按 EL2 存储目录共用一个 [ProfileStore](../modules/profile-store/ProfileStore.ts) 写入队列。下载在队列外执行。读取链接和提交正文、额度或错误时，队列内核对发起更新时的配置标识、链接与正文修订。删除、换链接、更新正文后，过期响应不写入存储，也不计入列表的更新结果。仅改名不影响下载。
 

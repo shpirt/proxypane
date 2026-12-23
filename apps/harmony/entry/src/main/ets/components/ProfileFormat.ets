@@ -63,18 +63,22 @@ export function quotaPercent(q: SubscriptionQuota): number {
   if (q.total <= 0) {
     return 0;
   }
-  return Math.min(100, Math.max(2, Math.round((quotaUsedBytes(q) / q.total) * 100)));
+  return Math.min(100, (quotaUsedBytes(q) / q.total) * 100);
 }
 
-export function quotaUsageText(q: SubscriptionQuota): string {
+export function quotaUsedLabel(q: SubscriptionQuota): string {
   const usedStr = formatQuotaBytes(quotaUsedBytes(q));
   if (q.total > 0) {
     const total = formatQuotaBytes(q.total);
     const unit = total.slice(total.lastIndexOf(' '));
     const used = usedStr.endsWith(unit) ? usedStr.slice(0, -unit.length) : usedStr;
-    return tr('quota_used_total', [used, total]);
+    return tr('quota_used', [used]);
   }
   return tr('quota_used', [String(usedStr)]);
+}
+
+export function quotaTotalSuffix(q: SubscriptionQuota): string {
+  return q.total > 0 ? ' ' + tr('quota_total_suffix', [formatQuotaBytes(q.total)]) : '';
 }
 
 export function formatExpiry(expireSec: number): string {
