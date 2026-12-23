@@ -1,12 +1,4 @@
-import { safeSegment, DerivationError, Json, JsonObject, isObject } from './ProfileSchema';
-
-// Dial options refused wherever they appear (outbounds, endpoints, DNS servers, ntp, route rule actions,
-// nested dialers such as TLS or shadowtls handshakes). With a binding set, the pinned sing-box drops the
-// interface control that carries per-socket protection (common/dialer/default.go). The others need
-// privileges or helpers an app does not have: routing_mark (SO_MARK, CAP_NET_ADMIN), netns (setns),
-// protect_path (an Android VPN service socket).
-const DIAL_REFUSED = ['bind_interface', 'inet4_bind_address', 'inet6_bind_address', 'routing_mark', 'netns',
-  'protect_path'];
+import { DIAL_REFUSED, fileOption, safeSegment, DerivationError, Json, JsonObject, isObject } from './ProfileSchema';
 
 const KNOWN_PATH_LEAF_KEYS = [
   'output', 'certificate_path', 'key_path', 'client_certificate_path', 'client_key_path',
@@ -52,8 +44,7 @@ export function checkPaths(value: Json, path: string): void {
   }
   Object.keys(value).forEach((key: string) => {
     const child = value[key];
-    if (key.endsWith('_path') || key.endsWith('_directory') || key.endsWith('_file') ||
-      key.endsWith('_files') || key === 'output') {
+    if (fileOption(key)) {
       checkFile(child, `${path}.${safePathLeaf(key)}`);
     }
     const childPath = `${path}.${safeSegment(key)}`;

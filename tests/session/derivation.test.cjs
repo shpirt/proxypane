@@ -237,6 +237,33 @@ async function main() {
     // Multi-byte text counts in UTF-8 bytes, as the native bridge does.
     refused(body(profile({ padding: '中'.repeat(Math.ceil(MAX_CONFIG_BYTES / 3)) })), 'too_large:profile');
   }
+  // Profile checks and startup must agree on the spelling of option names.
+  const spelling = 'invalid:field_name';
+  for (const value of [
+    { Route: {} },
+    { route: { auto_detect_interface: true, Auto_Detect_Interface: true } },
+    { outbounds: [{ ...outbound, dialer: { Bind_Interface: '' } }] },
+    { outbounds: [{ ...outbound, server: 'example.org', Server: 'example.org' }] },
+    { outbounds: [{ ...outbound, tls: { enabled: true, Enabled: true } }] },
+    { route: { Rules: [] } },
+    { route: { rules: [], RULES: [] } },
+    { route: { Rule_set: [] } },
+    { route: { rule_set: [{ Path: 'rules.srs' }] } },
+    { dns: { Servers: [] } },
+    { dns: { servers: [{ type: 'udp', Type: 'udp' }] } },
+    { inbounds: [{ type: 'tun', Include_Package: [] }] },
+    { http_clients: [{ tls: { Certificate_Path: 'client.pem' } }] },
+    { endpoints: [{ dialer: { Routing_Mark: 0 } }] },
+    { route: { 'rule_\u017fet': [] } },
+    { outbounds: [{ ...outbound, tls: { '\u212Aey_path': 'client.pem' } }] }
+  ]) {
+    const input = profile(value);
+    assert.equal(checkProfile(body(input)).code, spelling); // rejects: skip option name checks | ignore folded collisions | skip unicode aliases
+    assert.deepEqual(deriveProfileCheck(body(input)), { ok: false, code: spelling, notes: [], config: '' });
+  }
+  const headers = { 'X-Request-ID': 'Value', Host: 'example.org', Path: 'data' };
+  const custom = profile({ outbounds: [{ ...outbound, transport: { type: 'ws', headers, path: '/UPPER' } }] });
+  assert.deepEqual(JSON.parse(deriveSingBox(body(custom)).config).outbounds[0].transport.headers, headers);
   assert.deepEqual(checkProfile(body(profile())), { ok: true, code: '', notes: [], nodeCount: 1, appScope: 'all', appCount: 0 });
   assert.deepEqual(checkProfile('{}'), { ok: false, code: 'missing:dns.servers', notes: [] });
 
