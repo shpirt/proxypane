@@ -213,6 +213,7 @@ function setupHarness(overrides = {}) {
     getOperationId: () => session.getOperationId(),
     getEpoch: () => session.getEpoch(),
     getSelectedRouting: () => session.getSelectedRouting(),
+    canSelectNode: () => session.canSelectNode(),
     isGlobalSelectionBusy: group => session.isGlobalSelectionBusy(group),
     retryRunningRouting: () => session.retryRunningRouting(),
     getActiveRouting: () => session.activeProfileRouting(),

@@ -1530,6 +1530,12 @@ async function main() {
     assert.equal(h.session.canStartUi(true, true), false);
     assert.equal(h.session.canStopUi(), true);
 
+    assert.equal(h.session.canSelectNode(), false);
+    h.nodesCtrl.runSelectNode('Proxy', 'jp-01');
+    await h.nodesCtrl.selectNode('Proxy', 'jp-01');
+    assert.deepEqual(h.persistedNodes, []);
+    assert.equal(h.calls.some(([name]) => name === 'selectNode'), false);
+
     // Delayed attach-retry transitions to connected -> coordinator automatically sends subscribe({ state: true, traffic: true }).
     h.client.connected = true;
     h.client.connectionStatus = 'connected';
@@ -1589,6 +1595,7 @@ async function main() {
     const failNodes = new contract.UiNodesController({
       coreDescriptor: makeDescriptor(),
       client: h.client,
+      canSelectNode: () => h.session.canSelectNode(),
       isSessionConnected: () => h.session.isSessionConnected(),
       getSelectedProfileRef: () => 'prof-a:r1',
       getSelectedProfileId: () => h.session.getSelectedProfileId(),
@@ -1907,6 +1914,7 @@ async function main() {
     const origNodes = new contract.UiNodesController({
       coreDescriptor: makeDescriptor(),
       client: h.client,
+      canSelectNode: () => h.session.canSelectNode(),
       isSessionConnected: () => h.session.isSessionConnected(),
       getSelectedProfileRef: () => 'prof-a:r1',
       getSelectedProfileId: () => h.session.getSelectedProfileId(),
@@ -1983,7 +1991,7 @@ async function main() {
   }
 
   // A delayed check must not stop a different session or restart a different profile revision.
-  for (const changed of ['profile', 'session', 'offline', 'settling', 'stopped']) {
+  for (const changed of ['profile', 'session', 'offline', 'settling']) {
     const h = setupHarness({
       validate: async () => {
         if (changed === 'profile') h.setSelectedRef('prof-a:r2');
@@ -1993,14 +2001,13 @@ async function main() {
       },
       delay: async () => {
         if (changed === 'settling') h.setSelectedRef('prof-a:r2');
-        if (changed === 'stopped') await h.session.disconnectVpn();
       }
     });
     h.session.setSelectedProfile('prof-a', makeRouting());
     if (changed !== 'offline') await h.session.connectVpn();
     await h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' });
     const count = name => h.calls.filter(c => c[0] === name).length;
-    assert.equal(count('stop'), changed === 'settling' ? 1 : changed === 'stopped' ? 2 : 0, changed);
+    assert.equal(count('stop'), changed === 'settling' ? 1 : 0, changed);
     assert.equal(count('start'), 1, changed);
     assert.equal(h.session.currentPolicy().appProxyMode, 'profile', changed);
     assert.deepEqual(h.persistedPolicies, [], changed);
@@ -2013,6 +2020,8 @@ async function main() {
     const h = setupHarness({
       delay: async () => {
         restarting = h.session.snapshot().policyRestarting;
+        assert.equal(h.session.canCancelUi(), false);
+        assert.equal(await h.session.disconnectVpn(), false);
       }
     });
     h.session.setSelectedProfile('prof-a', makeRouting());

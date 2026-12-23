@@ -217,6 +217,7 @@ export class EntryRuntime {
       getOperationId: (): string => this.sessionCtrl?.getOperationId() ?? '',
       getEpoch: (): string => this.sessionCtrl?.getEpoch() ?? '',
       getSelectedRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.getSelectedRouting(),
+      canSelectNode: (): boolean => this.sessionCtrl?.canSelectNode() ?? false,
       isGlobalSelectionBusy: (groupId: string): boolean => this.sessionCtrl?.isGlobalSelectionBusy(groupId) ?? false,
       retryRunningRouting: (): void => { this.sessionCtrl?.retryRunningRouting(); },
       getActiveRouting: (): ProfileRoutingCapabilities | undefined => this.sessionCtrl?.activeProfileRouting(),

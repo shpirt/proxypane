@@ -55,6 +55,7 @@ export interface UiNodesPorts {
   getOperationId: () => string;
   getEpoch: () => string;
   getSelectedRouting: () => ProfileRoutingCapabilities | undefined;
+  canSelectNode: () => boolean;
   isGlobalSelectionBusy: (groupId: string) => boolean;
   retryRunningRouting?: () => void;
   getActiveRouting: () => ProfileRoutingCapabilities | undefined;
@@ -256,7 +257,7 @@ export class UiNodesController {
 
   runSelectNode(groupId: string, nodeId: string): void {
     if (this.disposed) return;
-    if (this.ports.isGlobalSelectionBusy(groupId)) {
+    if (!this.ports.canSelectNode() || this.ports.isGlobalSelectionBusy(groupId)) {
       this.ports.onToast(tr('node_operation_pending'));
       return;
     }
@@ -511,6 +512,7 @@ export class UiNodesController {
   }
 
   async selectNode(groupId: string, nodeId: string): Promise<void> {
+    if (this.disposed || !this.ports.canSelectNode()) return;
     if (!isControlEnabled(this.ports.coreDescriptor, 'nodeSelection')) {
       return;
     }
