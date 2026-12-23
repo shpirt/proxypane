@@ -141,7 +141,6 @@ export class UiSessionCoordinator {
   private historyAttempt: number = 0;
   private historyOperation: string = '';
   private discoveringSession: boolean = false;
-  private deferredProfileChange: boolean | undefined = undefined;
   private attachedEpoch: string = '';
   private historyConnected: boolean = false;
 
@@ -361,10 +360,13 @@ export class UiSessionCoordinator {
     }
     this.selectedProfileId = profileId;
     this.selectedProfileRouting = routing;
-    if (!this.isVpnSessionActive()) {
-      this.applyOfflineChoice(changedProfile);
-    } else if (this.discoveringSession && !this.ports.client.isConnected()) {
-      this.deferredProfileChange = changedProfile || this.deferredProfileChange === true;
+    // Discovery can retry after the first attach promise settles. Until a session owns
+    // the policy, project the same offline choice as when preferences load last.
+    const discovering = this.discoveringSession && !this.ports.client.isConnected() && !this.lastSnapshot;
+    if (!this.isVpnSessionActive() || discovering) {
+      const choice = offlineChoice(this.routingMode, this.globalOutbound, routing, changedProfile, this.selectedSavedMember);
+      this.globalOutbound = choice.globalOutbound;
+      this.routingMode = choice.routingMode;
     } else if (routing && this.runningProfileId === profileId &&
       this.runningProfileRef === this.ports.getSelectedProfileRef() && this.runningProfileRouting === undefined) {
       this.runningProfileRouting = routing;
@@ -373,16 +375,8 @@ export class UiSessionCoordinator {
     this.emit();
   }
 
-  private applyOfflineChoice(changedProfile: boolean): void {
-    const choice = offlineChoice(this.routingMode, this.globalOutbound, this.selectedProfileRouting,
-      changedProfile, this.selectedSavedMember);
-    this.globalOutbound = choice.globalOutbound;
-    this.routingMode = choice.routingMode;
-  }
-
   onGlobalOutboundSelected(nodeId: string, online: boolean): void {
     this.globalOutbound = nodeId;
-    if (!online) this.selectedSavedMember = savedOutbound(this.selectedProfileRouting, nodeId);
     if (online && this.activeSessionPolicy !== undefined && this.activeSessionPolicy.routingMode === 'global') {
       this.activeSessionPolicy = {
         routingMode: this.activeSessionPolicy.routingMode,
@@ -455,6 +449,9 @@ export class UiSessionCoordinator {
       }
     }
     this.connectionStatus = status;
+    if (status === 'connected' || (!this.connectBusy && (status === 'service_ended' || status === 'disconnected'))) {
+      this.discoveringSession = false;
+    }
     if (status === 'syncing' || status === 'disconnected' || status === 'service_ended') {
       this.policySwitch.interrupt();
     }
@@ -703,9 +700,9 @@ export class UiSessionCoordinator {
     if (this.disposed || this.connectBusy || this.stopBusy) {
       return;
     }
+    this.discoveringSession = true;
     this.connectBusy = true;
     this.emit();
-    this.discoveringSession = true;
     this.attachExisting().catch((): void => {
       if (this.disposed) {
         return;
@@ -716,12 +713,7 @@ export class UiSessionCoordinator {
       if (this.disposed) {
         return;
       }
-      this.discoveringSession = false;
-      // Only replay a projection deferred by discovery, never override an attached session.
-      if (this.deferredProfileChange !== undefined && !this.isVpnSessionActive()) {
-        this.applyOfflineChoice(this.deferredProfileChange);
-      }
-      this.deferredProfileChange = undefined;
+      if (this.ports.client.getConnectionStatus() !== 'syncing') this.discoveringSession = false;
       this.foreground.arm();
       this.emit();
       this.ports.onNotificationReconcileStartup();

@@ -306,7 +306,7 @@ async function main() {
   }
 
   // Cold start reads preferences concurrently with discovery of an existing VPN.
-  for (const order of ['early', 'late', 'tap', 'connected']) {
+  for (const order of ['early', 'late', 'tap', 'connected', 'retry-ended', 'retry-connected']) {
     const h = observe();
     const gate = Promise.withResolvers();
     h.client.attach = () => gate.promise;
@@ -316,9 +316,20 @@ async function main() {
       await drain();
     }
     h.session.applyLoadedPolicy({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'hk-01' });
+    if (order.startsWith('retry')) {
+      h.client.connectionStatus = 'syncing';
+      h.session.observeStatus('syncing');
+      gate.reject(Error('transient'));
+      await drain();
+    }
     h.session.setSelectedProfile('prof-a', makeRouting(), 'jp-01');
+    if (order === 'retry-ended') {
+      h.client.connectionStatus = 'service_ended';
+      h.session.observeStatus('service_ended');
+      h.session.observeServiceEnded(true);
+    }
     if (order === 'tap') h.session.onGlobalOutboundSelected('hk-01', false);
-    if (order === 'connected') {
+    if (order === 'connected' || order === 'retry-connected') {
       h.client.connected = true;
       h.client.connectionStatus = 'connected';
       h.session.observeStatus('connected');
@@ -332,6 +343,7 @@ async function main() {
     } else {
       gate.resolve();
       await drain();
+      h.client.attach = async () => undefined;
       const expected = order === 'tap' ? 'hk-01' : 'jp-01';
       assert.equal(h.session.snapshot().globalOutbound, expected, order);
       h.session.runConnect();
