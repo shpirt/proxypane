@@ -2,14 +2,11 @@ import { tr } from '@proxypane/contract';
 import { ProfileMeta } from '@proxypane/profile-store';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 import { formatProfileSource } from './ProfileFormat';
-import { ProfileSelectionMark } from './ProfileSelectionMark';
 
 @ComponentV2
 export struct SwitchProfileSheet {
   @Param profiles: ProfileMeta[] = [];
   @Param selectedProfileId: string = '';
-  @Param runningProfileId: string = '';
-  @Param sessionActive: boolean = false;
   @Param busy: boolean = false;
   @Event onSelectProfile: (id: string) => void = (): void => {};
   @Event onManageProfiles: () => void = (): void => {};
@@ -22,14 +19,13 @@ export struct SwitchProfileSheet {
             Divider()
               .strokeWidth('1px')
               .color(ThemeColors.divider)
-              .margin({ left: 6 })
+              .margin({ left: 14 })
           }
           Row({ space: 10 }) {
-            ProfileSelectionMark({ selected: item.id === this.selectedProfileId })
             Column({ space: 5 }) {
               Text(this.profiles[index].name)
                 .fontSize(ThemeFont.rowLabel)
-                .fontWeight(FontWeight.Medium)
+                .fontWeight(item.id === this.selectedProfileId ? FontWeight.Medium : FontWeight.Regular)
                 .fontColor(ThemeColors.textPrimary)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -45,21 +41,18 @@ export struct SwitchProfileSheet {
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)
 
-            if (this.sessionActive && item.id === this.runningProfileId) {
-              Text(tr('in_use'))
-                .fontSize(ThemeFont.caption)
-                .fontColor(ThemeColors.statusOk)
-            } else if (this.sessionActive && item.id === this.selectedProfileId) {
-              Text(tr('reconnect_to_apply'))
-                .fontSize(ThemeFont.caption)
-                .fontColor(ThemeColors.statusWarn)
+            if (item.id === this.selectedProfileId) {
+              SymbolGlyph($r('sys.symbol.checkmark'))
+                .fontSize(18)
+                .fontColor([ThemeColors.accentText])
+                .accessibilityLevel('no')
             }
           }
           .id(`switch-profile-item-${index}`)
           .accessibilitySelected(item.id === this.selectedProfileId)
           .width('100%')
           .constraintSize({ minHeight: 64 })
-          .padding({ left: 6, right: 6, top: 11, bottom: 11 })
+          .padding({ left: 14, right: 14, top: 11, bottom: 11 })
           .enabled(!this.busy)
           .onClick((): void => {
             this.onSelectProfile(item.id);
