@@ -28,6 +28,24 @@ async function layout(driver: Driver, language: LanguagePreference, theme: Theme
     app.setFontSizeScale(scale);
     await screen(driver, language + '-home');
     if (Math.abs((ctx.config.fontSizeScale ?? 1) - scale) > 0.05) throw new Error('Font scale not applied');
+    if (uiSignals().width === 'lg') {
+      const status = await bounds(driver, 'home-status-card');
+      const leftCard = await bounds(driver, 'home-connections-card');
+      const rightCard = await bounds(driver, 'home-app-proxy-card');
+      const ui = win.getUIContext();
+      if (Math.abs(status.left - leftCard.left) > 1 || Math.abs(status.right - rightCard.right) > 1) {
+        throw new Error('Quick cards do not reach status card edges');
+      }
+      if (ui.px2vp(status.right - status.left) >= 310 * scale + 14) {
+        if (leftCard.top !== rightCard.top || leftCard.bottom !== rightCard.bottom ||
+          Math.abs(ui.px2vp(rightCard.left - leftCard.right) - 14) > 1 ||
+          Math.abs((leftCard.right - leftCard.left) - (rightCard.right - rightCard.left)) > 1) {
+          throw new Error('Uneven quick card columns');
+        }
+      } else if (rightCard.top < leftCard.bottom || leftCard.right !== rightCard.right || leftCard.left !== rightCard.left) {
+        throw new Error('Narrow overview needs stacked quick cards');
+      }
+    }
     if (scale >= 1.2 && uiSignals().width === 'sm') {
       const home = await bounds(driver, 'home-profile-row');
       const x = Math.floor((home.left + home.right) / 2);
