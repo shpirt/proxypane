@@ -70,12 +70,8 @@ export class BridgeSession implements NativeSessionBinding, NativeLogBinding, Na
     return bridge.sessionReload(tunFd, config, workDir);
   }
 
-  sessionPause(): Promise<void> {
-    return bridge.sessionPause();
-  }
-
-  sessionWake(): Promise<void> {
-    return bridge.sessionWake();
+  sessionCloseIdleConnections(): Promise<void> {
+    return bridge.sessionCloseIdleConnections();
   }
 }
 

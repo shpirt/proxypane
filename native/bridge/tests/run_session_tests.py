@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build the actual bridge as a Node addon over a fake pp-box-6 core and run the session scenarios.
+"""Build the actual bridge as a Node addon over a fake pp-box-7 core and run the session scenarios.
 
 The bridge sources, including the real sing-box core_adapter.cpp, compile against Node's Node-API
-headers (from the given Node installation) and a header generated from the pp-box-6 declarations
+headers (from the given Node installation) and a header generated from the pp-box-7 declarations
 in config/cores.json. Each scenario runs in a fresh process because the session latch is
 process-wide. Node is not the ArkTS runtime: this proves bridge logic, not HarmonyOS behaviour.
 """
@@ -62,7 +62,7 @@ def build(cxx, node, output):
     # Fresh processes distinguish a missing library from a partial ABI and a valid first use.
     for scenario in ('missing', 'partial', 'ready'):
         if scenario != 'missing':
-            hide = ['-DPpBoxWake=MissingWake'] if scenario == 'partial' else []
+            hide = ['-DPpBoxCloseIdleConnections=MissingCleanup'] if scenario == 'partial' else []
             subprocess.run(flags + shared + hide + [str(TESTS / "fake_box.cpp"), "-o", str(library)],
                            check=True, timeout=120)
         subprocess.run([node, str(TESTS / 'loader.cjs'), scenario], check=True, timeout=20,
@@ -96,7 +96,7 @@ def main():
         for script, names in (("scenarios.cjs", SCENARIOS), ("resource.test.cjs", RESOURCE_SCENARIOS)):
             for name in names:
                 subprocess.run([args.node, str(TESTS / script), name], env=env, check=True, timeout=60)
-    print("PASS: native session host scenarios (Node-API runtime, fake pp-box-6 core); "
+    print("PASS: native session host scenarios (Node-API runtime, fake pp-box-7 core); "
           "ArkTS runtime and device NOT RUN")
 
 

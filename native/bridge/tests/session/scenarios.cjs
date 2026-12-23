@@ -6,7 +6,7 @@ const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 
 const bridge = require(process.env.PP_BRIDGE_ADDON);
-assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-6'), true);
+assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-7'), true);
 const fake = require(process.env.PP_FAKE_ADDON);
 const CONFIG = '{"log":{"level":"warn"}}', WORK_DIR = '/data/storage/el2/base/session';
 const CLOSED = -1, DISPATCH_FAILED = -2, TIMED_OUT = -3, CAPACITY = -5;
@@ -301,8 +301,8 @@ const scenarios = {
       const assert = require('node:assert/strict');
       const bridge = require(process.env.PP_BRIDGE_ADDON);
       assert.equal(JSON.parse(bridge.coreInfo()).bound, true);
-      assert.equal(bridge.bindCore('other', 'sing-box', 'pp-box-6'), false);
-      assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-6'), true);
+      assert.equal(bridge.bindCore('other', 'sing-box', 'pp-box-7'), false);
+      assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-7'), true);
     `, { eval: true });
     assert.equal(await new Promise((resolve, reject) => {
       next.once('error', reject);
@@ -315,7 +315,7 @@ const scenarios = {
 
   async 'runtime-groups-select-probe'() {
     const info = JSON.parse(bridge.coreInfo());
-    assert.equal(info.abi, 'pp-box-6');
+    assert.equal(info.abi, 'pp-box-7');
     // Offline checkConfig works before start and never latches the process on failure.
     await bridge.checkConfig('{"ok":true}', WORK_DIR);
     await assert.rejects(bridge.checkConfig('{"__fake_bad_config__":true}', WORK_DIR), refused('invalid_config'));
@@ -332,8 +332,9 @@ const scenarios = {
     await assert.rejects(bridge.sessionGetMode(), refused('not_running'));
     await assert.rejects(bridge.sessionSetMode('global'), refused('not_running'));
     await assert.rejects(bridge.sessionResetNetwork(), refused('not_running'));
-    await assert.rejects(bridge.sessionPause(), refused('not_running'));
-    await assert.rejects(bridge.sessionWake(), refused('not_running'));
+    await assert.rejects(bridge.sessionCloseIdleConnections(), refused('not_running'));
+    assert.equal(bridge.sessionPause, undefined);
+    assert.equal(bridge.sessionWake, undefined);
     await assert.rejects(bridge.sessionReload(7, '{"ok":true}', WORK_DIR), refused('not_running'));
     assert.equal(snapshot().latched, false);
 
@@ -356,12 +357,9 @@ const scenarios = {
     await assert.rejects(bridge.sessionSetMode('unknown'), refused('mode_not_found'));
     await bridge.sessionResetNetwork();
     assert.equal(fakeState().networkResets, 1);
-    await bridge.sessionPause();
-    assert.equal(fakeState().pauses, 1);
-    assert.equal(fakeState().paused, true);
-    await bridge.sessionWake();
-    assert.equal(fakeState().wakes, 1);
-    assert.equal(fakeState().paused, false);
+    await bridge.sessionCloseIdleConnections();
+    await bridge.sessionCloseIdleConnections();
+    assert.equal(fakeState().idleCleanups, 2);
 
     const page1 = JSON.parse(await bridge.sessionGroups(0, 1));
     assert.equal(page1.total, 2);

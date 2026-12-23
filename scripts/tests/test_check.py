@@ -11,13 +11,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check  # noqa: E402
 
 
+def snapshot(active="", blocked="", capability=""):
+    return f"""# 项目状态
+## 当前能力与限制
+{capability}
+## 尚未关闭的任务
+### 进行中
+{active}
+### 等待条件
+{blocked}
+"""
+
+
 class WorkflowRules(unittest.TestCase):
     def run_check(self, files):
         """Return (exit code, stderr) for a repo made of `files`, plus the required set."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in check.REQUIRED:
-                self.write(root, name, "# stub\n")
+                self.write(root, name, snapshot() if name == "docs/status.md" else "# stub\n")
             for name, text in files.items():
                 self.write(root, name, text)
             err = io.StringIO()
@@ -107,7 +119,7 @@ class WorkflowRules(unittest.TestCase):
         self.assertRejected({"docs/tasks/M1-001-x.md": "# T\n- 状态：finished\n"}, "task status")
         self.assertRejected({"docs/tasks/M1-001-x.md": "# T\n"}, "task status")
         self.assertAccepted({"docs/tasks/M1-001-x.md": "# T\n- 状态：in_progress（说明）\n",
-                             "docs/status.md": "| [M1-001 X](tasks/M1-001-x.md) | next |\n"})
+                             "docs/status.md": snapshot(active="| [M1-001 X](tasks/M1-001-x.md) | next |")})
 
     def test_done_task_needs_existing_evidence(self):
         task = "# T\n- 状态：done\n"
@@ -153,23 +165,59 @@ class WorkflowRules(unittest.TestCase):
         for state in ("in_progress", "blocked"):
             task = f"- 状态：{state}\n"
             self.assertRejected({path: task, "docs/status.md": "M1-001\n"}, "missing from open")
-            self.assertAccepted({path: task, "docs/status.md": row,
+            page = snapshot(active=row) if state == "in_progress" else snapshot(blocked=row)
+            self.assertAccepted({path: task, "docs/status.md": page,
                                  "docs/tasks/M1-001/sub.md": task})
         files = {path: "- 状态：done\n[e](../evidence/e.md)\n",
                  "docs/evidence/e.md": "PASS\n## 限制\n"}
-        self.assertRejected({**files, "docs/status.md": row}, "done but still listed")
-        self.assertAccepted({**files, "docs/status.md": "- [M1-001](tasks/M1-001-x.md)\n"})
+        self.assertRejected({**files, "docs/status.md": snapshot(active=row)}, "done but still listed")
+        self.assertAccepted({**files, "docs/status.md": snapshot(capability="依据见 [M1-001](tasks/M1-001-x.md)")})
+        self.assertAccepted({**files, "docs/status.md": snapshot(capability="- [平台依据](evidence/e.md#2026-12)")})
+        self.assertRejected({**files, "docs/status.md": snapshot(blocked="| M1-001 | 完成 |")}, "done but still listed")
+
+    def test_status_allows_empty_groups_and_flexible_layout(self):
+        self.assertAccepted({"docs/status.md": snapshot()})
+        self.assertAccepted({"docs/status.md": "# 项目状态\n## 当前能力与限制\n"})
+        self.assertAccepted({"docs/tasks/M1-001-x.md": "- 状态：blocked\n",
+                             "docs/status.md": "### 等待条件\n| [M1-001 X](tasks/M1-001-x.md) | 条件 |\n"
+                                               "### 进行中\n无\n## 支持范围\n"})
+
+    def test_status_is_not_a_changelog(self):
+        for page, message in (
+            (snapshot() + "## 已完成的工作包\n", "keep completed lists"),
+            (snapshot() + "### 已完成任务\n", "keep completed lists"),
+            (snapshot(capability="等待 [合并](https://github.com/example/repo/pull/12)"), "PR references"),
+            (snapshot(capability="等待PR 123 合并"), "PR references"),
+            (snapshot(capability="- 等待 `https://github.com/example/repo/pull/15`"), "PR references"),
+            (snapshot(capability="暂停 PR #12"), "PR references"),
+            (snapshot(capability="等待 `#12`"), "PR references"),
+        ):
+            with self.subTest(page=page):
+                self.assertRejected({"docs/status.md": page}, message)
+
+    def test_open_tasks_are_unique_and_grouped_by_state(self):
+        row = "| [M1-001 X](tasks/M1-001-x.md) | next |\n"
+        for state, page, message in (
+            ("blocked", snapshot(active=row), "belongs under ### 等待条件"),
+            ("in_progress", snapshot(blocked=row), "belongs under ### 进行中"),
+            ("in_progress", snapshot(active=row * 2), "duplicate open task"),
+            ("todo", snapshot(blocked=row), "todo but still listed"),
+            ("ready", snapshot(active=row), "ready but still listed"),
+        ):
+            with self.subTest(state=state, message=message):
+                self.assertRejected({"docs/tasks/M1-001-x.md": f"- 状态：{state}\n",
+                                     "docs/status.md": page}, message)
 
     def test_open_task_link_must_match_id(self):
         files = {"docs/tasks/M1-001-x.md": "- 状态：in_progress\n",
                  "docs/tasks/M1-002-y.md": "- 状态：ready\n"}
         for suffix in ("", "(tasks/M1-001-x.md", "(tasks/M1-002-y.md)"):
             row = f"| [M1-001 X]{suffix} | [related](tasks/M1-001-x.md) |\n"
-            self.assertRejected({**files, "docs/status.md": row}, "expected link to task M1-001")
+            self.assertRejected({**files, "docs/status.md": snapshot(active=row)}, "expected link to task M1-001")
 
     def test_status_task_ids_must_exist(self):
-        self.assertRejected({"docs/status.md": "下一步 M1-009\n"}, "M1-009 has no file")
-        self.assertAccepted({"docs/status.md": "下一步 M1-001\n",
+        self.assertRejected({"docs/status.md": "范围见M1-009\n"}, "M1-009 has no file")
+        self.assertAccepted({"docs/status.md": snapshot(capability="范围见 M1-001"),
                              "docs/tasks/M1-001-x.md": "# T\n- 状态：ready\n"})
 
 

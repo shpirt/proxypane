@@ -49,8 +49,7 @@ export interface NativeModeBinding {
   sessionSetMode(mode: string): Promise<void>;
   sessionResetNetwork(): Promise<void>;
   sessionSetLocalDns(serversJson: string): Promise<void>;
-  sessionPause(): Promise<void>;
-  sessionWake(): Promise<void>;
+  sessionCloseIdleConnections(): Promise<void>;
 }
 
 /** The profile store's Extension entry: one immutable revision and its core working directory. */
@@ -235,8 +234,7 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
       resetNetwork: input.mode !== undefined ? (): Promise<void> => input.mode!.sessionResetNetwork() : undefined,
       setLocalDns: input.mode !== undefined ?
         (servers: string[]): Promise<void> => input.mode!.sessionSetLocalDns(JSON.stringify(servers)) : undefined,
-      pauseCore: input.mode !== undefined ? (): Promise<void> => input.mode!.sessionPause() : undefined,
-      wakeCore: input.mode !== undefined ? (): Promise<void> => input.mode!.sessionWake() : undefined,
+      closeIdleConnections: input.mode !== undefined ? (): Promise<void> => input.mode!.sessionCloseIdleConnections() : undefined,
       globalSelectorTag: (): string => sessions.globalSelectorTag()
     });
   host.open();

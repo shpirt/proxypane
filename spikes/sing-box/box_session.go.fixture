@@ -66,14 +66,13 @@ import (
 	"github.com/sagernet/sing/common/x/list"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/filemanager"
-	"github.com/sagernet/sing/service/pause"
 	"golang.org/x/sys/unix"
 )
 
-// pp-box-6 ABI: one sing-box instance per process, started and closed from
+// pp-box-7 ABI: one sing-box instance per process, started and closed from
 // a Native worker thread, plus offline config validation, runtime group
 // listing, selection, probing, clash_mode switching, network reset,
-// protected HarmonyOS physical local DNS transport, and device pause/wake.
+// protected HarmonyOS physical local DNS transport, and idle connection cleanup.
 
 const (
 	metricProtectCalls = iota
@@ -104,7 +103,6 @@ type runtimeBox struct {
 	traffic         *trafficcontrol.Manager
 	history         *urltest.HistoryStorage
 	clashMode       *clashmode.Manager
-	pauseManager    pause.Manager
 }
 
 func (r *runtimeBox) Start() error { return r.box.Start() }
@@ -252,7 +250,6 @@ func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char
 	}
 	err = owner.start(func() (ownedBox, context.Context, context.CancelFunc, error) {
 		boxCtx, cancel := context.WithCancel(ctx)
-		boxCtx = pause.WithDefaultManager(boxCtx)
 		// Keep a writer registered even when disabled. box.New also uses it to
 		// enable traffic tracking and mode management. log.New handles disabled.
 		writer := platformLogWriter{threshold: log.LevelInfo}
@@ -269,11 +266,10 @@ func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char
 			return nil, nil, cancel, E.Cause(err, "create")
 		}
 		return &runtimeBox{
-			box:          created,
-			traffic:      service.PtrFromContext[trafficcontrol.Manager](boxCtx),
-			history:      history,
-			clashMode:    service.PtrFromContext[clashmode.Manager](boxCtx),
-			pauseManager: service.FromContext[pause.Manager](boxCtx),
+			box:       created,
+			traffic:   service.PtrFromContext[trafficcontrol.Manager](boxCtx),
+			history:   history,
+			clashMode: service.PtrFromContext[clashmode.Manager](boxCtx),
 		}, boxCtx, cancel, nil
 	})
 	if err != nil {
@@ -1172,36 +1168,14 @@ func PpBoxResetNetwork(errBuf *C.char, errLen C.int32_t) C.int32_t {
 	return 0
 }
 
-//export PpBoxPause
-func PpBoxPause(errBuf *C.char, errLen C.int32_t) C.int32_t {
+//export PpBoxCloseIdleConnections
+func PpBoxCloseIdleConnections(errBuf *C.char, errLen C.int32_t) C.int32_t {
 	err := owner.withRunning(func(b ownedBox, _ context.Context) error {
 		rb, ok := b.(*runtimeBox)
 		if !ok || rb == nil || rb.box == nil {
 			return ErrNotRunning
 		}
 		rb.box.CloseIdleConnections()
-		if rb.pauseManager != nil {
-			rb.pauseManager.DevicePause()
-		}
-		return nil
-	})
-	if err != nil {
-		writeError(errBuf, errLen, err)
-		return -1
-	}
-	return 0
-}
-
-//export PpBoxWake
-func PpBoxWake(errBuf *C.char, errLen C.int32_t) C.int32_t {
-	err := owner.withRunning(func(b ownedBox, _ context.Context) error {
-		rb, ok := b.(*runtimeBox)
-		if !ok || rb == nil || rb.box == nil {
-			return ErrNotRunning
-		}
-		if rb.pauseManager != nil {
-			rb.pauseManager.DeviceWake()
-		}
 		return nil
 	})
 	if err != nil {

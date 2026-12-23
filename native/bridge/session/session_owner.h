@@ -87,8 +87,7 @@ public:
     Result SetMode(const std::string &mode);
     Result ResetNetwork();
     Result SetLocalDns(const std::string &serversJson);
-    Result Pause();
-    Result Wake();
+    Result CloseIdleConnections();
 
 private:
     SessionOwner() = default;

@@ -55,7 +55,4 @@ export const sessionResetNetwork: () => Promise<void>;
 export const sessionSetLocalDns: (serversJson: string) => Promise<void>;
 /** Atomically validates config and reloads the core on the same TUN fd within the running session. */
 export const sessionReload: (tunFd: number, config: string, workDir: string) => Promise<void>;
-/** Closes idle connections and notifies the core pause manager on device screen off. */
-export const sessionPause: () => Promise<void>;
-/** Notifies the core pause manager on device screen on. */
-export const sessionWake: () => Promise<void>;
+export const sessionCloseIdleConnections: () => Promise<void>;
