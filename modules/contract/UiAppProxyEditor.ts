@@ -53,6 +53,7 @@ export class UiAppProxyEditor {
 
   begin(): boolean {
     if (this.disposed || this.draft !== undefined || this.applying) return false;
+    if (this.profileUpdatePending()) return false;
     const original = this.session.currentPolicy();
     const saved = this.prefs.current();
     const mode = original.appProxyMode ?? 'profile';
@@ -64,6 +65,12 @@ export class UiAppProxyEditor {
       only: mode === 'only' ? (original.appProxyBundles ?? []).slice() : saved.appProxyOnlyBundles
     };
     this.showDraft(this.draft);
+    return true;
+  }
+
+  private profileUpdatePending(): boolean {
+    if (!this.session.profileWriteBlocksPolicyChange()) return false;
+    this.toast(tr('profile_update_pending'));
     return true;
   }
 
@@ -140,9 +147,11 @@ export class UiAppProxyEditor {
       appProxyBundles: activeList(draft).slice()
     };
     const changed = !sameAppProxyPolicy(next, draft.original) && !sameAppProxyPolicy(next, current);
-    this.applying = changed;
+    // A refresh can start after entry. Check again before publishing a reconnect.
+    const shouldApply = changed && !this.profileUpdatePending();
+    this.applying = shouldApply;
     let failed = false;
-    if (changed) {
+    if (shouldApply) {
       const reconnecting = this.session.isVpnSessionActive();
       this.publish({ mode: draft.mode, bundles: activeList(draft).slice(), applying: true, reconnecting: reconnecting });
       if (reconnecting) this.toast(tr('app_rules_reconnecting'));
@@ -157,7 +166,7 @@ export class UiAppProxyEditor {
     const policy = this.session.currentPolicy();
     this.publish({ mode: policy.appProxyMode ?? 'profile', bundles: policy.appProxyBundles ?? [],
       applying: false, reconnecting: false });
-    if (failed || (changed && !sameAppProxyPolicy(next, policy))) this.toast(tr('app_rules_failed'));
+    if (failed || (shouldApply && !sameAppProxyPolicy(next, policy))) this.toast(tr('app_rules_failed'));
   }
 
   isEditing(): boolean {

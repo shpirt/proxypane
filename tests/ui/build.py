@@ -105,6 +105,12 @@ def inject_latency(app, stale=False):
             anchor = f"context.eventHub.{action}('pp:configuration', this.updateLanguage);"
             replace(index, anchor, anchor + f"\n    context.eventHub.{action}('ui-node-sample', this.sampleNodes);"
                     + f"\n    context.eventHub.{action}('ui-profile-sample', this.sampleProfile);")
+        adapter = root / 'control/HarmonyControlAdapters.ets'
+        adapter.write_text("import { uiSignals } from './UiSignals';\n" + adapter.read_text())
+        replace(adapter, 'isConnected: (): boolean => client.connected,',
+                'isConnected: (): boolean => uiSignals().vpnConnected || client.connected,')
+        replace(adapter, 'getConnectionStatus: (): ConnectionStatus => client.connectionStatus,',
+                "getConnectionStatus: (): ConnectionStatus => uiSignals().vpnConnected ? 'connected' : client.connectionStatus,")
         access = root / 'control/HarmonyProfileAccess.ets'
         code = access.read_text()
         transport = 'new HarmonySubscriptionTransport()'

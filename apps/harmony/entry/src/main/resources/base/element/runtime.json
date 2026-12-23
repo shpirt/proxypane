@@ -103,6 +103,7 @@
     {"name": "no_testable_nodes", "value": "No testable nodes in this group."},
     {"name": "probe_result", "value": "Test complete: {0}/{1} reachable"},
     {"name": "profile_reloaded", "value": "Profile reloaded without disconnecting the VPN"},
+    {"name": "profile_update_pending", "value": "Updating profiles. Try again shortly."},
     {"name": "policy_update_pending", "value": "Updating settings. Try again shortly."},
     {"name": "node_operation_pending", "value": "A node operation is in progress. Try again shortly."},
     {"name": "policy_wait", "value": "Wait for the connection to stabilize before changing policy."},

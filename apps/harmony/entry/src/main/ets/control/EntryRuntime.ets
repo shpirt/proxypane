@@ -152,7 +152,7 @@ export class EntryRuntime {
       },
       // Controller messages may contain user data. Only project known failures.
       onShow: (_kind: string, message: string): void => {
-        if (message === 'session.profile_busy') this.ports.notify(tr('try_again_later'));
+        if (message === 'session.profile_busy') this.ports.notify(tr('profile_update_pending'));
         if (message === 'session.attach_failed') controlLog.warn('Session attach failed');
         if (message === 'session.disconnect_failed') controlLog.warn('Session disconnect failed');
       },

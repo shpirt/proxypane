@@ -321,6 +321,65 @@ test('manual reconnect waits for a new request after a subscription refresh fini
   }
 });
 
+for (const timing of ['before entry', 'before exit', 'offline']) {
+  test('app routing during a subscription refresh: ' + timing, async () => {
+    const { SessionPreferencesStore, UiAppProxyEditor, tr } = require('@proxypane/contract');
+    const { h, binding, store } = selectionHarness();
+    const download = Promise.withResolvers();
+    store.manager.refreshSubscription = async (_, meta) => {
+      await download.promise;
+      return { meta, changed: false };
+    };
+    const alerts = [];
+    const views = [];
+    const prefs = new SessionPreferencesStore({ read: async () => undefined, write: async () => {} }, () => {});
+    const editor = new UiAppProxyEditor(h.session, prefs, view => views.push(view), msg => alerts.push(msg));
+    try {
+      await binding.controller.refresh();
+      const online = timing !== 'offline';
+      if (online) assert.equal(await h.session.connectVpn(), true);
+      if (timing === 'before exit') {
+        assert.equal(editor.begin(), true);
+        editor.selectMode('all');
+      }
+      binding.controller.refreshSingle('prof-a');
+      assert.equal(binding.controller.snapshot().profileBusy, true);
+      if (timing !== 'before exit') {
+        assert.equal(editor.begin(), !online);
+        if (!online) editor.selectMode('all');
+      }
+      await editor.exit();
+      assert.equal(editor.isEditing(), false);
+      assert.equal(h.session.currentPolicy().appProxyMode, online ? 'profile' : 'all');
+      assert.equal(h.session.isSessionConnected(), online);
+      assert.equal(h.calls.some(([op]) => op === 'stop' || op === 'reload'), false);
+      assert.deepEqual(alerts, online ? [tr('profile_update_pending')] : []);
+      assert.equal(h.logs.includes('message:session.profile_busy'), false, 'no duplicate coordinator toast');
+      if (online) assert.equal(views.some(view => view.applying || view.reconnecting), false);
+      if (timing === 'before exit') assert.equal(views.at(-1).mode, 'profile');
+
+      download.resolve();
+      await drain();
+      assert.equal(binding.controller.snapshot().profileBusy, false);
+      if (online) {
+        assert.equal(editor.begin(), true);
+        editor.selectMode('all');
+        await editor.exit();
+        assert.equal(h.session.currentPolicy().appProxyMode, 'all');
+        assert.equal(h.session.isSessionConnected(), true);
+        assert.equal(h.calls.filter(([op]) => op === 'stop').length, 1);
+        assert.deepEqual(alerts, [tr('profile_update_pending'), tr('app_rules_reconnecting')]);
+      }
+    } finally {
+      download.resolve();
+      await drain();
+      editor.dispose();
+      h.nodesCtrl.dispose();
+      h.session.dispose();
+    }
+  });
+}
+
 test('an online policy restart cannot stop the tunnel during a profile write', async () => {
   const { h, binding, store } = selectionHarness();
   const download = Promise.withResolvers();

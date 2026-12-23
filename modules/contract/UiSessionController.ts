@@ -306,6 +306,10 @@ export class UiSessionCoordinator {
     return this.ports.isProfileOperationBusy !== undefined && this.ports.isProfileOperationBusy();
   }
 
+  profileWriteBlocksPolicyChange(): boolean {
+    return this.isProfileBusy() && this.hasExistingVpnSession();
+  }
+
   canStartUi(hasSelectedProfile: boolean, coreLinked: boolean): boolean {
     return !this.policyOpInFlight && this.showStartEnabled(hasSelectedProfile, coreLinked);
   }
@@ -1171,7 +1175,7 @@ export class UiSessionCoordinator {
     if (this.disposed || sessionCommandBusy(this.operationFlags())) {
       return;
     }
-    if (this.isProfileBusy() && this.hasExistingVpnSession()) {
+    if (this.profileWriteBlocksPolicyChange()) {
       this.ports.onShow('message', 'session.profile_busy');
       return;
     }

@@ -132,7 +132,7 @@ def cases_for(fixture):
     if fixture == 'none':
         return ('N01',)
     if fixture == 'latency':
-        return ('N01', 'N02', 'P01', 'P02', 'P03', 'P04', 'H01', 'H02', 'N03', 'N05')
+        return ('N01', 'N02', 'P01', 'P02', 'P03', 'P04', 'P05', 'H01', 'H02', 'N03', 'N05')
     if fixture == 'stale':
         return ('N02',)
     raise ValueError('Unknown test fixture')

@@ -1,3 +1,4 @@
+import { hold } from './UITestHold';
 import { util } from '@kit.ArkTS';
 import { FetchResponse, HttpTransport } from '@proxypane/profile-store';
 
@@ -5,6 +6,7 @@ import { FetchResponse, HttpTransport } from '@proxypane/profile-store';
 export class UITestSubscription implements HttpTransport {
   async get(url: string): Promise<FetchResponse> {
     if (url !== 'https://profile.invalid/ui-b' && url !== 'https://profile.invalid/ui-b/second') throw new Error('Unexpected subscription');
+    await hold('ui-refresh');
     const body = '{"dns":{"servers":[{"type":"udp","tag":"bootstrap","server":"192.0.2.53"}]},' +
       '"outbounds":[{"type":"socks","tag":"Atlas","server":"192.0.2.1","server_port":1080}],' +
       '"route":{"rules":[],"final":"Atlas"}}';
