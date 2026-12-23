@@ -76,7 +76,7 @@ export interface UiSessionPorts extends SessionLifecyclePorts {
   loadProfileRouting?: (ref: string) => Promise<ProfileRoutingCapabilities | undefined>;
   resolveProfileRouting?: (profileId: string, profileRef: string) => ProfileRoutingCapabilities | undefined;
   isProfileOperationBusy?: () => boolean;
-  reconnectSettleMs?: number;
+  launchReadiness: () => string;
   foregroundSilentMs?: number;
 }
 
@@ -99,7 +99,6 @@ export class UiSessionCoordinator {
   private readonly policySwitch: PolicySwitch = new PolicySwitch();
   private readonly executor: SessionOperationExecutor;
   private readonly lifecycle: SessionLifecycle;
-  private readonly reconnectSettleMs: number;
   private readonly foreground: ForegroundProbe;
 
   private connectionStatus: ConnectionStatus = 'disconnected';
@@ -149,7 +148,6 @@ export class UiSessionCoordinator {
   constructor(ports: UiSessionPorts) {
     this.ports = ports;
     this.lifecycle = new SessionLifecycle(ports, (): boolean => this.disposed);
-    this.reconnectSettleMs = ports.reconnectSettleMs ?? 400;
     this.foreground = new ForegroundProbe(ports.foregroundSilentMs ?? 4000,
       (): boolean => this.isSessionConnected() && this.canProbe(),
       (): void => this.probeActiveConnection());
@@ -899,6 +897,9 @@ export class UiSessionCoordinator {
   private restartSteps(ref: string, policy?: SessionPolicy): RestartSteps {
     const id = this.selectedProfileId;
     let generation = this.lifecycle.generation;
+    let ready = false;
+    const invalidated = (): boolean => this.disposed || this.stopBusy || generation !== this.lifecycle.generation ||
+      ref !== this.ports.getSelectedProfileRef() || id !== this.selectedProfileId;
     return {
       stop: (): Promise<boolean> => {
         const stop = this.requestDisconnect();
@@ -906,11 +907,21 @@ export class UiSessionCoordinator {
         generation = this.lifecycle.generation;
         return stop;
       },
-      settle: (): Promise<void> => this.disposed || generation !== this.lifecycle.generation ?
-        Promise.resolve() : this.ports.delay(this.reconnectSettleMs),
+      settle: async (): Promise<void> => {
+        // An Idle reply precedes endpoint drain and process exit. Allow up to
+        // 2.5 s for drain and the platform stop retry, without holding a lease.
+        for (let i = 0; i < 50; i++) {
+          if (invalidated()) return;
+          await this.ports.delay(50);
+          if (invalidated()) return;
+          const state = this.ports.launchReadiness();
+          if (state === 'waiting' || state === 'busy') continue;
+          ready = state === 'ok';
+          return;
+        }
+      },
       start: (): Promise<boolean> => {
-        if (this.disposed || this.stopBusy || generation !== this.lifecycle.generation ||
-          ref !== this.ports.getSelectedProfileRef() || id !== this.selectedProfileId) return Promise.resolve(false);
+        if (!ready || invalidated()) return Promise.resolve(false);
         // Ordinary reconnect owns connectBusy itself. Only the controlled
         // policy restart can use the broader existing-session check.
         if (this.policyRestarting && this.hasExistingVpnSession()) return Promise.resolve(false);

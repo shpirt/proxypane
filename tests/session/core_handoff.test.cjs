@@ -36,6 +36,15 @@ function fixture() {
   return { handoff, session, run };
 }
 async function main() {
+  {
+    const { handoff } = fixture();
+    fail.ready = 'waiting';
+    assert.equal(handoff.launchReadiness('/private'), 'waiting');
+    fail.ready = 'ok';
+    assert.equal(handoff.launchReadiness('/private'), 'ok');
+    handoff.cancel();
+    assert.equal(handoff.launchReadiness('/private'), 'blocked');
+  }
   let f = fixture();
   assert.equal(await f.run('unknown'), 'unsupported');
   assert.equal(await f.run('sing-box', 'sing-box'), 'unchanged');

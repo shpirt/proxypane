@@ -153,6 +153,24 @@ async function main() {
     h.nodesCtrl.dispose();
   }
 
+  for (const outcome of ['delayed', 'timeout', 'blocked']) {
+    let polls = 0;
+    const h = observe({ launchReadiness: () => {
+      polls++;
+      if (outcome === 'blocked') return 'blocked';
+      return outcome === 'delayed' && polls > 12 ? 'ok' : 'waiting';
+    } });
+    h.client.reload = undefined;
+    assert.equal(await h.session.connectVpn(), true);
+    h.session.runReconnect();
+    await drain();
+    assert.equal(polls, outcome === 'blocked' ? 1 : outcome === 'timeout' ? 50 : 13);
+    assert.equal(h.count('startVpnExtension'), outcome === 'delayed' ? 2 : 1); // rejects: reconnect skips connect when connectBusy is true
+    assert.equal(h.session.snapshot().connectBusy, false);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
   for (const change of ['none', 'stop', 'revision', 'dispose']) {
     const pause = Promise.withResolvers();
     let waiting = false;
@@ -173,7 +191,7 @@ async function main() {
     pause.resolve();
     await drain();
     const expected = change === 'none' ? 2 : 1;
-    assert.equal(h.count('startVpnExtension'), expected, change); // rejects: reconnect ignores second stop | reconnect skips connect when connectBusy is true
+    assert.equal(h.count('startVpnExtension'), expected, change); // rejects: reconnect ignores second stop
     assert.equal(h.count('start'), expected, change);
     assert.equal(h.count('subscribe'), expected, change);
     assert.equal(h.session.snapshot().connectBusy, false);

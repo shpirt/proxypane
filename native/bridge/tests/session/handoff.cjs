@@ -14,6 +14,14 @@ const file = dir => dir + '/core-handoff.v1';
 
 async function main() {
   const [, , mode, base] = process.argv;
+  if (mode === 'recycled') {
+    const path = file(base);
+    const fields = fs.readFileSync(path, 'utf8').trim().split(' ');
+    fields[6] = String(process.pid);
+    fs.writeFileSync(path, fields.join(' ') + '\n');
+    assert.equal(gate(base, 'admit', process.argv[4]), 'ok');
+    return;
+  }
   if (mode === 'stale') {
     assert.equal(gate(base, 'admit', process.argv[4] ?? old), 'blocked');
     return;
@@ -52,6 +60,13 @@ async function main() {
     return;
   }
 
+  const recycled = folder();
+  assert.equal(gate(recycled, 'boot'), 'ok');
+  assert.equal(gate(recycled, 'launch', old, op), 'ok');
+  execFileSync(process.execPath, [__filename, 'recycled', recycled, op]);
+  assert.equal(gate(recycled, 'ready'), 'ok');
+  assert.equal(gate(recycled, 'ready', fresh), 'blocked');
+
   const dir = folder();
   assert.equal(bridge.ensureBoundCore(), false);
   assert.equal(gate(dir, 'boot'), 'ok');
@@ -66,6 +81,8 @@ async function main() {
   const vpn = fork(__filename, ['extension', dir, ticket]);
   try {
     assert.equal((await once(vpn, 'message'))[0], 'ok');
+    assert.equal(gate(dir, 'ready'), 'waiting');
+    assert.equal(gate(dir, 'launch'), 'blocked');
     assert.equal(gate(dir, 'offline'), 'unknown');
     assert.equal(gate(dir, 'stop'), 'ok');
     assert.equal(gate(dir, 'launch'), 'blocked');
@@ -87,6 +104,10 @@ async function main() {
   execFileSync(process.execPath, [__filename, 'stale', dir]);
   assert.equal(gate(dir, 'launch'), 'ok');
   assert.equal(gate(dir, 'offline'), 'limited');
+
+  const rollback = folder();
+  fs.writeFileSync(file(rollback), `1 sing-box idle ${old} - ${process.pid} 0 ${Date.now() + 60000}\n`);
+  assert.equal(gate(rollback, 'offline'), 'ok');
 
   const cancelled = folder();
   assert.equal(gate(cancelled, 'boot'), 'ok');

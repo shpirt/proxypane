@@ -20,7 +20,15 @@ struct File {
     ~File() { if (fd >= 0) close(fd); }
     File(const File &) = delete;
     File &operator=(const File &) = delete;
-    bool Lock() const { return fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0; }
+    bool Lock() const
+    {
+        if (fd < 0) return false;
+        int result;
+        do {
+            result = flock(fd, LOCK_EX | LOCK_NB);
+        } while (result < 0 && errno == EINTR);
+        return result == 0;
+    }
 };
 
 bool Token(const std::string &s)
@@ -99,13 +107,6 @@ std::string Transition(const std::string &dir, const std::string &action, const 
     const int pid = getpid();
     const auto saved = [&](const char *result) { return s.Save(path) ? result : "storage"; };
     const bool owner = s.ui == ui && s.owner == pid;
-    if (action == "launch") {
-        if (!owner || s.phase != "idle" || !Token(op) || op == ui) return "blocked";
-        // Supersede any delayed Want. A restart intent also replaces this
-        // ticket, and abort must never restore it.
-        s.operation = op;
-        return saved("ok");
-    }
     if (action == "released") {
         if (s.vpn != pid || s.phase != "stopping") return "ignored";
         s.phase = "released";
@@ -120,9 +121,23 @@ std::string Transition(const std::string &dir, const std::string &action, const 
     File lease(path + ".vpn", O_RDWR | O_CREAT);
     const bool free = lease.Lock();
     const bool held = !free && lease.fd >= 0 && errno == EWOULDBLOCK;
+    if (action == "ready") {
+        if (!owner || s.phase != "idle") return "blocked";
+        if (free) return "ok";
+        return held ? "waiting" : "storage";
+    }
+    if (action == "launch") {
+        if (!free || !owner || s.phase != "idle" || !Token(op) || op == ui) return "blocked";
+        // Supersede any delayed Want. A restart intent also replaces this
+        // ticket, and abort must never restore it.
+        s.operation = op;
+        return saved("ok");
+    }
     const bool exited = free && (s.vpn == 0 || Gone(s.vpn));
     if (action == "admit") {
-        if (s.phase != "idle" || s.operation != ui || !free || s.owner == pid || s.vpn == pid ||
+        // Idle admission requires the live process lease and a fresh launch ticket.
+        // A remembered Extension PID can be recycled after the lease is gone.
+        if (s.phase != "idle" || s.operation != ui || !free || s.owner == pid ||
             kill(s.owner, 0) != 0) return "blocked";
         s.operation = "-";
         s.vpn = pid;
@@ -174,7 +189,7 @@ std::string Transition(const std::string &dir, const std::string &action, const 
         return saved("ok");
     }
     if (s.phase != "idle" || (action != "stop" && action != "offline")) return "blocked";
-    if (now - s.last < 3000) return "limited";
+    if (now >= s.last && now - s.last < 3000) return "limited";
     if (action == "stop") {
         if (!held || s.vpn <= 0 || kill(s.vpn, 0) != 0) return "unknown";
         s.phase = "stopping";

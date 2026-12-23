@@ -202,7 +202,7 @@ export class EntryRuntime {
         this.profiles?.capabilities(profileRef),
       isProfileOperationBusy: (): boolean => this.profileCtrl?.snapshot().profileBusy ?? false,
       connectDeadlineMs: CONNECT_DEADLINE_MS,
-      reconnectSettleMs: 400,
+      launchReadiness: (): string => this.context ? this.handoff.launchReadiness(this.context.filesDir) : 'blocked',
       stopRetryDelayMs: 150
     });
 
