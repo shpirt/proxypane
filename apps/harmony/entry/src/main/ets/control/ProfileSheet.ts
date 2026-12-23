@@ -19,6 +19,11 @@ export class ProfileSheet {
     return new ProfileSheet(kind, id);
   }
 
+  canReopen(writeBlocked: boolean, targetExists: boolean): boolean {
+    if (writeBlocked && (this.kind === 'add' || this.kind === 'edit')) return false;
+    return this.presented() && (!this.profileId || targetExists);
+  }
+
   presented(): boolean {
     return this.kind !== 'none' && !this.closing;
   }

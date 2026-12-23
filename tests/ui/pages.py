@@ -24,11 +24,27 @@ def inject_pages(app, fixture):
     shutil.copyfile(Path(__file__).with_suffix('.ets'), root / 'control/UITestPages.ets')
     shutil.copyfile(app / 'entry/src/ohosTest/ets/test/MonitoringSignals.ets', root / 'control/MonitoringSignals.ets')
     shutil.copyfile(app / 'entry/src/ohosTest/ets/test/SettingsSignals.ets', root / 'control/SettingsSignals.ets')
-    # The accessibility tree can lose the sheet before its exit animation finishes.
-    for page in ('SettingsTab', 'AppProxyPage'):
+    # Replay one entry request during the real exit, without relying on animation duration.
+    for page, key, request in (
+            ('ConnectionsDestination', 'detail', "this.openDetail('item0')"),
+            ('NodesTab', 'sort', 'this.showNodeSortSheet = true'),
+            ('ProfileSheets', 'profile', "this.forms.open('switch')"),
+            ('SettingsTab', 'dns', "this.openSheet(SettingsSheet.Dns, 'settings-dns-row')"),
+            ('AppProxyPage', 'manual', 'this.openAdd(true)')):
         owner = root / f'components/{page}.ets'
         owner.write_text("import { settingsSignals } from '../control/SettingsSignals';\n" + owner.read_text())
-        replace(owner, '        this.draft.close();', '        this.draft.close();\n        settingsSignals().dismissals++;')
+        if page in ('SettingsTab', 'AppProxyPage'):
+            replace(owner, '        this.draft.close();', '        this.draft.close();\n        settingsSignals().dismissals++;')
+        anchor = '      onWillDismiss: (action: DismissSheetAction): void => {'
+        replace(owner, anchor, f"""      onWillDisappear: (): void => {{
+        const signals = settingsSignals();
+        signals.visibleSheet = '';
+        if (signals.reopen !== '{key}') return;
+        signals.reopen = '';
+        Promise.resolve().then((): void => {{ {request}; }});
+      }},
+      onAppear: (): void => {{ settingsSignals().visibleSheet = '{key}'; }},
+""" + anchor)
     # Read the native caret in A02 without adding a production test hook.
     proxy = root / 'components/AppProxyPage.ets'
     replace(proxy, 'export struct AppProxyPage {', '''export struct AppProxyPage {

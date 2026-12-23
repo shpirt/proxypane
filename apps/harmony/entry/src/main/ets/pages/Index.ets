@@ -168,6 +168,7 @@ struct Index {
   }
 
   onPageHide(): void {
+    this.forms.requests.take();
     this.runtime.lifecycle.hide();
   }
 
@@ -219,15 +220,19 @@ struct Index {
     }
   }
 
-  private switchTab(index: number): void {
+  private selectTab(index: number): void {
+    if (index !== this.currentTab) this.forms.requests.take();
     this.currentTab = index;
     this.runtime.syncConnections();
+  }
+
+  private switchTab(index: number): void {
+    this.selectTab(index);
     this.tabsController.changeIndex(index);
   }
 
   private onTabChanged(index: number): void {
-    this.currentTab = index;
-    this.runtime.syncConnections();
+    this.selectTab(index);
     if (index !== 1) {
       this.runtime.nodesCtrl?.cancelProbe();
     }
@@ -247,6 +252,10 @@ struct Index {
     }
   }
 
+  private rootActive(): boolean {
+    return this.runtime.lifecycle.foreground && this.navPathStack.size() === 0;
+  }
+
   private openSubPage(name: string): void {
     if (name === 'app_proxy') {
       if (this.session.busy()) {
@@ -255,6 +264,7 @@ struct Index {
       }
       if (!this.runtime.appProxyEditor?.begin()) return;
     }
+    this.forms.requests.take();
     this.navPathStack.pushPath({ name: name });
   }
 
@@ -354,6 +364,10 @@ struct Index {
     } else if (name === 'app_proxy') {
       NavDestination() {
         AppProxyPage({
+          isCurrent: (): boolean => {
+            const paths = this.navPathStack.getAllPathName();
+            return this.runtime.lifecycle.foreground && paths[paths.length - 1] === 'app_proxy';
+          },
           onBack: (): void => { this.navPathStack.pop(); },
           onEditingChange: this.onEditingChange,
           widthBp: this.currentWidthBp(),
@@ -389,6 +403,7 @@ struct Index {
     } else if (name === 'connections') {
       NavDestination() {
         ConnectionsDestination({
+          isCurrent: (): boolean => this.runtime.lifecycle.connectionView(this.currentTab, false) === 'list',
           widthBp: this.currentWidthBp(),
           connected: this.session.online(),
           featureEnabled: this.connectionsFeatureEnabled(),
@@ -498,6 +513,7 @@ struct Index {
 
           TabContent() {
             SettingsTab({
+              isCurrent: (): boolean => this.currentTab === 3 && this.rootActive(),
               onEditingChange: this.onEditingChange,
               preference: this.preference,
               onLanguage: (value: LanguagePreference): void => {
@@ -548,8 +564,7 @@ struct Index {
           }
         })
         .onSelected((index: number): void => {
-          this.currentTab = index;
-          this.runtime.syncConnections();
+          this.selectTab(index);
         })
         .onChange((index: number): void => {
           this.onTabChanged(index);
@@ -558,6 +573,7 @@ struct Index {
         .width('100%')
 
         ProfileSheets({
+          isCurrent: (): boolean => this.rootActive(),
           onDismissed: this.resumeLanguage,
           forms: this.forms,
           preferType: this.sheetPreferType(),

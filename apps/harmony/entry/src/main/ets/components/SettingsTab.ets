@@ -1,3 +1,4 @@
+import { SheetRequests } from '../control/SheetRequests';
 import { SettingsDraft } from '../control/Language';
 import { LanguagePreference, tr } from '@proxypane/contract';
 import { LanguageSheet, languageLabel } from './LanguageSheet';
@@ -63,6 +64,11 @@ function formatNotifyLabel(permission: NotificationPermission): string {
   return tr('not_checked');
 }
 
+interface SettingsRequest {
+  kind: SettingsSheet;
+  rowId: string;
+}
+
 enum SettingsSheet {
   Language = 'language',
   Dns = 'dns_settings',
@@ -74,9 +80,12 @@ enum SettingsSheet {
 @ComponentV2
 export struct SettingsTab {
   @Event onEditingChange: (draft: SettingsDraft, editing: boolean) => void = (): void => {};
+  @Event isCurrent: () => boolean = (): boolean => true;
+  private readonly requests: SheetRequests<SettingsRequest> = new SheetRequests<SettingsRequest>();
   private readonly draft: SettingsDraft = new SettingsDraft();
 
   aboutToDisappear(): void {
+    this.requests.take();
     this.draft.close();
   }
 
@@ -124,7 +133,7 @@ export struct SettingsTab {
   }
 
   private openSheet(kind: SettingsSheet, rowId: string): void {
-    if (this.sheetOpener) return;
+    if (!this.requests.openNow({ kind: kind, rowId: rowId }, this.sheetOpener !== '', this.showSheet)) return;
     this.sheetOpener = rowId;
     if (kind === SettingsSheet.Notify) {
       this.notifications?.refreshPermission().catch(() => { this.notify(tr('could_not_check_notification_permission')); });
@@ -173,11 +182,19 @@ export struct SettingsTab {
         action.dismiss();
       },
       onDisappear: (): void => {
-        focusControl.requestFocus(this.sheetOpener);
+        if (this.showSheet || !this.sheetOpener) return;
+        const opener = this.sheetOpener;
         this.sheetOpener = '';
         this.probeDraft = undefined;
         this.probeError = '';
+        const next = this.requests.take();
+        // Releasing the last draft can rebuild the language-keyed subtree.
+        if (next && this.isCurrent()) {
+          this.openSheet(next.kind, next.rowId);
+          return;
+        }
         this.draft.close();
+        if (this.isCurrent()) focusControl.requestFocus(opener);
       },
       title: (): void => { this.sheetHeader(); },
       height: SheetSize.FIT_CONTENT,

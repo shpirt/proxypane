@@ -1,3 +1,4 @@
+import { SheetRequests } from '../control/SheetRequests';
 import { tr } from '@proxypane/contract';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
 import { ProfileMeta, UiProfileController } from '@proxypane/profile-store';
@@ -13,15 +14,21 @@ import { SwitchProfileSheet } from './SwitchProfileSheet';
 // All entry points share one sheet transition. Each draft stays inside ProfileSheets.
 @ObservedV2
 export class ProfileForms {
+  readonly requests: SheetRequests<ProfileSheet> = new SheetRequests<ProfileSheet>();
   @Trace sheet: ProfileSheet = new ProfileSheet();
 
   open(kind: ProfileSheetKind, id: string = ''): void {
-    this.sheet = this.sheet.open(kind, id);
+    const target = new ProfileSheet().open(kind, id);
+    if (!target.presented()) return;
+    if (this.requests.openNow(target, this.sheet.kind !== 'none', this.sheet.presented())) {
+      this.sheet = target;
+    }
   }
 }
 
 @ComponentV2
 export struct ProfileSheets {
+  @Event isCurrent: () => boolean = (): boolean => true;
   @Event onDismissed: () => void = (): void => {};
   @Require @Param forms: ProfileForms;
   @Param preferType: SheetType = SheetType.BOTTOM;
@@ -40,6 +47,7 @@ export struct ProfileSheets {
 
   aboutToDisappear(): void {
     this.disposed = true;
+    this.forms.requests.take();
   }
 
   private target(): ProfileMeta | undefined {
@@ -63,7 +71,9 @@ export struct ProfileSheets {
         this.controller?.updateEditDraft();
       }
     }
-    this.forms.sheet = cleared;
+    const next = this.forms.requests.take();
+    this.forms.sheet = next && this.isCurrent() &&
+      next.canReopen(this.catalog.writeBlocked, this.catalog.find(next.profileId) !== undefined) ? next : cleared;
     this.onDismissed();
   }
 

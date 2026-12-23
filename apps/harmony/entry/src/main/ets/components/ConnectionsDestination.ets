@@ -1,3 +1,4 @@
+import { SheetRequests } from '../control/SheetRequests';
 import { readFilter, writeFilter } from '../control/DisplayPreferences';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import {
@@ -30,6 +31,8 @@ export struct ConnectionsDestination {
   @Local private tab: ConnectionStateFilter = readFilter();
   @Local private showDetail: boolean = false;
   @Local private detailId: string = '';
+  private readonly requests: SheetRequests<string> = new SheetRequests<string>();
+  @Event isCurrent: () => boolean = (): boolean => true;
   @Param controller: UiConnectionsController | undefined = undefined;
   @Event currentSession: () => string = (): string => '';
   @Event onPauseChange: () => void = (): void => {};
@@ -50,15 +53,26 @@ export struct ConnectionsDestination {
   private closeMissingDetail(): void {
     if (this.showDetail && !this.detail()) {
       this.showDetail = false;
-      this.detailId = '';
     }
+  }
+
+  private openDetail(id: string): void {
+    if (!this.requests.openNow(id, !!this.detailId, this.showDetail)) return;
+    this.detailId = id;
+    this.showDetail = true;
   }
 
   private detailDismissed(): void {
     if (this.showDetail) return;
-    if (this.connected && this.featureEnabled) {
+    const next = this.requests.take();
+    if (this.isCurrent() && this.connected && this.featureEnabled) {
       // Recompute the index only on dismissal. Rates, order and visibility can change under the sheet.
       const rows = filterAndSortConnections(this.model.view.records, this.tab, this.model.query, this.model.sort);
+      if (next && rows.some((record: ConnectionRecord): boolean => record.id === next)) {
+        this.detailId = next;
+        this.showDetail = true;
+        return;
+      }
       const index = rows.findIndex((record: ConnectionRecord): boolean => record.id === this.detailId);
       if (index < 0 || !focusControl.requestFocus(`conn-row-${index}`)) {
         focusControl.requestFocus(`conn-tab-${this.tab}`);
@@ -304,10 +318,7 @@ export struct ConnectionsDestination {
         onReload: (): void => {
           this.controller?.refresh();
         },
-        onOpenDetail: (id: string): void => {
-          this.detailId = id;
-          this.showDetail = true;
-        },
+        onOpenDetail: (id: string): void => { this.openDetail(id); },
         onCloseConnection: (id: string): void => {
           this.change({ action: 'close', id: id });
         },
