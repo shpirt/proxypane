@@ -3,7 +3,7 @@ const { fake, load } = require('./resolve.cjs');
 const { buildDiagnosticFiles, groupProcessEvents, unavailableCoreDescriptor } = require('@proxypane/contract');
 
 const context = {
-  appVersion: '1.0.0', core: unavailableCoreDescriptor('not_ready'), status: 'idle',
+  appVersion: '1.0.0', versionCode: 42, core: unavailableCoreDescriptor('not_ready'), status: 'idle',
   routingMode: 'rule', dnsStrategy: 'profile', notificationPermission: 'unknown',
   profileCount: 1, hasSelectedProfile: true
 };
@@ -24,6 +24,16 @@ assert(!files.process.includes('abcd1234abcd1234'));
 for (const locale of ['base', 'zh_Hant', 'zh_Hans']) {
   require('@proxypane/contract').setStringLookup(require('../strings.cjs')(locale));
   assert.deepEqual(buildDiagnosticFiles(context, { entries, missed: 9, failed: true }, events), files);
+}
+assert.match(files.summary, /^App version: 1\.0\.0$/m);
+assert.match(files.summary, /^App version code: 42$/m);
+const summaryFor = versionCode => buildDiagnosticFiles({ ...context, versionCode },
+  { entries: [], missed: 0, failed: false }, []).summary;
+assert.match(summaryFor(43), /^App version code: 43$/m);
+for (const code of [undefined, 0, -1, 1.2, Number.MAX_SAFE_INTEGER + 1, '42\nprivate']) {
+  const summary = summaryFor(code);
+  assert.match(summary, /^App version code: unknown$/m);
+  assert.doesNotMatch(summary, /private/);
 }
 assert.match(files.summary, /Unread entries: 9/);
 assert.match(files.summary, /Kernel coverage: partial/);
