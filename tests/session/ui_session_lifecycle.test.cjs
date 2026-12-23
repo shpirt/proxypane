@@ -76,7 +76,7 @@ async function checkPowerCommands() {
     assert.equal(h.count('startVpnExtension') - starts, Number(phase === 'idle' || phase === 'restart'), phase);
     // A cancelled launch that completes late needs a second, serialized cleanup.
     const expectedStops = phase === 'starting' ? 2 : Number(canStop || phase === 'restart' || phase === 'stopping');
-    assert.equal(h.count('stop') - stops, expectedStops, phase);
+    assert.equal(h.count('stop') - stops, expectedStops, phase); // rejects: duplicate stop RPC
     h.nodesCtrl.dispose();
     s.dispose();
   }
@@ -229,7 +229,7 @@ async function main() {
     h.session.runReconnect();
     assert.equal(h.session.snapshot().connectBusy, false);
     const second = h.session.disconnectVpn();
-    assert.equal(h.count('stop'), 1); // rejects: duplicate stop RPC
+    assert.equal(h.count('stop'), 1);
     gate.resolve();
     assert.deepEqual(await Promise.all([first, second]), [ended, ended]);
     assert.equal(h.session.snapshot().stopBusy, false);
