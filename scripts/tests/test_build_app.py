@@ -422,7 +422,27 @@ class Main(unittest.TestCase):
         for name in ('build.py', 'sbom.py'):
             (build_app.APP / name).write_text('original')
             (snapshot / 'apps/harmony' / name).write_text('original')
+        config = snapshot / 'apps/harmony/hvigor/hvigor-config.json5'
+        config.parent.mkdir()
+        config.write_text('{"execution": {"daemon": true, "parallel": false}}')
         return snapshot
+
+    def test_daemon_override_rejects_links_and_invalid_config(self):
+        root = self.candidate_snapshot()
+        config = root / 'apps/harmony/hvigor/hvigor-config.json5'
+        original = config.read_bytes()
+        external = root.parent / 'external.json5'
+        config.rename(external)
+        config.symlink_to(external)
+        with self.assertRaisesRegex(ValueError, 'linked'):
+            build_app.disable_snapshot_daemon(root)
+        self.assertEqual(external.read_bytes(), original)
+        config.unlink()
+        for text in ('{}', '{"execution":true}', 'malformed'):
+            config.write_text(text)
+            with self.assertRaises(ValueError):
+                build_app.disable_snapshot_daemon(root)
+            self.assertEqual(config.read_text(), text)
 
     def test_candidate_rejects_modified_tools(self):
         snapshot = self.candidate_snapshot()
@@ -441,6 +461,8 @@ class Main(unittest.TestCase):
             dep = build_app.APP / 'oh_modules/module'
             dep.write_text('first')
             before = build_app.export_candidate(snapshot, 'abc')
+            config = snapshot / 'apps/harmony/hvigor/hvigor-config.json5'
+            self.assertEqual(json.loads(config.read_text())['execution'], {'daemon': False, 'parallel': False})
             for folder in ('oh_modules', 'entry/oh_modules', 'vpn/oh_modules'):
                 build_app.shutil.rmtree(snapshot / 'apps/harmony' / folder)
             dep.write_text('second')

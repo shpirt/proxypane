@@ -104,6 +104,10 @@ PP_CI_STRICT=1 python3 scripts/ci.py
 
 ### 构建复用与清理
 
+一次性工程在首次调用构建工具前，统一通过 [disable_snapshot_daemon](../apps/harmony/build.py) 将副本的 `execution.daemon` 设为 `false`。适用于 UI 构建、普通包归档校验、候选包和复用候选导出的探针。保留常驻工作区的 Hvigor 配置，不全局停止守护进程。模板使用 JSON 和独占一行的 `//` 注释。其他 JSON5 语法需先更新解析和测试。
+
+模拟器验收与编译、变异测试等高负载任务错峰执行。排查超时时分别记录预检传输、安装、应用启动及用例执行阶段。
+
 1. **准备固定内核。** 从仓库根执行 `python3 apps/harmony/build.py prepare --core sing-box --core-artifacts <库和头文件所在目录>`。来源可用已有发布资产。校验通过后写入 `build/cores/<coreId>/<版本>-<ABI>/`，并为 UI 与会话测试生成 `apps/harmony/.core-inputs`。脚本另将校验过的库放入 `apps/harmony/entry/libs/arm64-v8a/` 供 Hvigor 入包，普通构建禁止桥直接或经包内 C++ 运行库提前链接内核。切换分支后可用 `python3 apps/harmony/build.py prepare --core sing-box` 重新匹配标准目录。只读检查用 `python3 apps/harmony/build.py --core sing-box --check-only`。缺少或不匹配时先恢复同版库和头文件，确需重建时才显式执行[从零构建](../README.md#从零源码构建)。禁止在验收中用 `--allow-unpinned` 绕过校验。
 2. **打包应用。** `debug --core sing-box` 使用工作区和增量编译，Hvigor 可能漏检工程外的 HAR 源码。构建脚本对比 `modules/` 下的 TS、ArkTS 和 JSON/JSON5 文件路径及内容，忽略生成目录与 BuildProfile.ets。外部模块或暂存内核输入变化、缺少摘要或上轮输出时重新编译应用，仍复用固定内核。`candidate --core sing-box` 从当前 HEAD 隔离导出源码和无密钥工程配置，构建与 SBOM 脚本、工程依赖声明和锁文件须与 HEAD 一致。隔离副本复用本机安装的依赖，清单中的 `installedDependenciesSha256` 记录复制时的文件内容和链接目标摘要。SDK 和本机依赖仍是本地输入。两者均调用 `python3 apps/harmony/build.py`，默认从 `build/cache/go-mod/` 读取配套 Go 模块，也可用 `--module-cache <目录>`。每次检查包和 SBOM。该缓存与主机测试的 `PP_GO_TEST_CACHE` 编译缓存分开，不复用测试结果。
    - 成功后分别更新 `build/debug/` 或 `build/candidate/` 的未签名 HAP、SPDX 和 `manifest.json`。核对本次退出状态、来源、提交与摘要。失败后上一次成功包可能仍在，不得继续安装。遇到共享锁冲突时等待在途构建或测试结束。保留无子命令的旧入口和原始 DevEco 输出路径。
