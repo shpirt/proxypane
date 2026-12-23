@@ -8,6 +8,7 @@ import { NotificationPermission } from './VpnNotification';
 
 export interface DiagnosticContext {
   appVersion: string;
+  versionCode: number | undefined;
   core: CoreDescriptor;
   status: ConnectionStatus;
   snapshot: ServiceSnapshot | undefined;
@@ -34,6 +35,8 @@ function sanitizeToken(value: string, fallback: string): string {
 function summaryLines(input: DiagnosticContext, missed: number): string[] {
   const core = input.core;
   const appVer = sanitizeToken(input.appVersion, 'unknown');
+  const code = input.versionCode;
+  const versionCode = code !== undefined && Number.isSafeInteger(code) && code > 0 ? String(code) : 'unknown';
   const coreId = sanitizeToken(core.coreId, 'unknown');
   const familyId = sanitizeToken(core.familyId, 'unknown');
   const coreVer = sanitizeToken(core.coreVersion, 'unknown');
@@ -65,6 +68,7 @@ function summaryLines(input: DiagnosticContext, missed: number): string[] {
   const lines: string[] = [
     'ProxyPane diagnostic report',
     `App version: ${appVer}`,
+    `App version code: ${versionCode}`,
     `Core: ${coreId} (${familyId}) version=${coreVer} ABI=${abi} revision=${rev12} linked=${core.linked ? 'true' : 'false'}`,
     `Connection: status=${input.status} phase=${phase} state=${state} error=${err} reason=${reason}`,
     `Policy: routing=${input.routingMode} dns=${input.dnsStrategy} notification=${input.notificationPermission}`,

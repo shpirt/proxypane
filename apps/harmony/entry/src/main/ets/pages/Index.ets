@@ -182,6 +182,7 @@ struct Index {
   private exportDiagnostics(): void {
     this.diagnosticExporter.run(this.runtime.context, {
       appVersion: this.runtime.self?.versionName || 'unknown',
+      versionCode: this.runtime.self?.versionCode,
       core: this.runtime.coreDescriptor,
       status: this.session.displayStatus,
       snapshot: this.session.snapshotView,
