@@ -12,9 +12,7 @@ import {
   tabHeaderMinHeight,
   isMediumOrLarger,
   isLargeBreakpoint,
-  pageCardGap,
   pageSidePadding,
-  standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
   ThemeFont,
@@ -49,6 +47,10 @@ struct ProfileListCard {
   @Event onSelectProfile: (id: string) => void = (): void => {};
   @Event onRefreshProfile: (id: string) => void = (): void => {};
   @Event onMoreProfile: (id: string) => void = (): void => {};
+
+  private refreshFailure(): string {
+    return this.item.status === 'url_unreadable' ? '' : profileRefreshFailure(this.item);
+  }
 
   private statusLabel(): string {
     if (this.item.status === 'unreadable') {
@@ -183,8 +185,8 @@ struct ProfileListCard {
 
             this.metadata()
 
-            if (profileRefreshFailure(this.item).length > 0) {
-              Text(tr('update_failed_reason', [String(profileRefreshFailure(this.item))]))
+            if (this.refreshFailure().length > 0) {
+              Text(tr('update_failed_reason', [String(this.refreshFailure())]))
                 .id(`profile-refresh-error-${this.index}`)
                 .fontSize(ThemeFont.caption)
                 .fontColor(ThemeColors.statusError)
@@ -206,7 +208,7 @@ struct ProfileListCard {
         }
         .id(`profile-select-${this.index}`)
         .layoutWeight(1)
-        .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 94 : (this.item.quota !== null ? 64 : 76) })
+        .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 88 - this.getUIContext().px2vp(2) : (this.item.quota !== null ? 64 : 76) })
         .padding({
           left: isLargeBreakpoint(this.widthBp) ? 4 : 0,
           right: isLargeBreakpoint(this.widthBp) ? 20 : (isMediumOrLarger(this.widthBp) ? 12 : 4),
@@ -218,7 +220,7 @@ struct ProfileListCard {
         .accessibilityText(tr('profile_accessibility', [this.item.name,
           this.isSelected ? tr('selected') : tr('not_selected'),
           this.accessibleStatus()]) +
-          (profileRefreshFailure(this.item).length > 0 ? tr('update_failed_suffix', [String(profileRefreshFailure(this.item))]) : ''))
+          (this.refreshFailure().length > 0 ? tr('update_failed_suffix', [String(this.refreshFailure())]) : ''))
         .hoverEffect(HoverEffect.None)
         .enabled(!this.writeBlocked)
         .onClick((): void => {
@@ -302,7 +304,8 @@ struct ProfileListCard {
       }
     }
     .backgroundColor(this.isSelected ? ThemeColors.profileCardSelected :
-      (this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.profileCardIdle))
+      (this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard :
+        (isMediumOrLarger(this.widthBp) ? ThemeColors.profileCardIdleWide : ThemeColors.profileCardIdle)))
     .shadow({
       radius: this.isSelected ? this.getUIContext().vp2px(11) : 0,
       color: this.isSelected ? ThemeColors.profileCardShadow : Color.Transparent,
@@ -312,7 +315,11 @@ struct ProfileListCard {
     .width('100%')
     .id(`profile-card-${this.index}`)
     .borderRadius(ThemeRadius.card)
-    .border({ width: 1, color: this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge : Color.Transparent })
+    .border({
+      width: isMediumOrLarger(this.widthBp) ? '1px' : 1,
+      color: this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge :
+        (isMediumOrLarger(this.widthBp) && !this.isSelected ? ThemeColors.profileCardEdge : Color.Transparent)
+    })
     .hoverEffect(HoverEffect.None)
     .onHover((over: boolean): void => {
       this.hovered = over;
@@ -338,15 +345,6 @@ export struct ProfilesTab {
     if (this.profileSwitch?.id === id) return this.profileSwitch.phase;
     return this.sessionActive && this.runningProfileId.length > 0 && id !== this.runningProfileId ?
       'pending' : 'idle';
-  }
-
-  private hasMultipleSubscriptions(): boolean {
-    let count = 0;
-    for (const item of this.catalog.profiles) {
-      if (item.source === 'subscription') count++;
-      if (count === 2) return true;
-    }
-    return false;
   }
 
   @Builder
@@ -383,27 +381,25 @@ export struct ProfilesTab {
           .fontColor(ThemeColors.textPrimary)
           .layoutWeight(1)
 
-        if (this.catalog.profiles.length > 0) {
-          Row({ space: 2 }) {
-            if (this.hasMultipleSubscriptions()) {
-              Row() {
-                ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise') })
-              }
-              .id('profiles-refresh-all-btn')
-              .focusable(true)
-              .width(ThemeSpacing.touchMinHeight)
-              .height(ThemeSpacing.touchMinHeight)
-              .justifyContent(FlexAlign.Center)
-              .enabled(!this.catalog.writeBlocked)
-              // Selection also locks actions briefly. Dim the toolbar only for subscription refreshes.
-              .opacity(this.catalog.refreshingProfileId.length > 0 ? 0.45 : 1)
-              .accessibilityText(tr('update_all_subscriptions'))
-              .bindTips(tr('update_all_subscriptions'))
-              .onClick((): void => {
-                this.controller?.refreshAll();
-              })
-            }
+        Row({ space: 2 }) {
+          Row() {
+            ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise') })
+          }
+          .id('profiles-refresh-all-btn')
+          .focusable(true)
+          .width(ThemeSpacing.touchMinHeight)
+          .height(ThemeSpacing.touchMinHeight)
+          .justifyContent(FlexAlign.Center)
+          .enabled(!this.catalog.writeBlocked)
+          // Selection also locks actions briefly. Dim the toolbar only for subscription refreshes.
+          .opacity(this.catalog.refreshingProfileId.length > 0 ? 0.45 : 1)
+          .accessibilityText(tr('update_all_subscriptions'))
+          .bindTips(tr('update_all_subscriptions'))
+          .onClick((): void => {
+            this.controller?.refreshAll();
+          })
 
+          if (this.catalog.profiles.length > 0) {
             Row() {
               ToolbarAction({ icon: $r('sys.symbol.plus') })
             }
@@ -436,7 +432,7 @@ export struct ProfilesTab {
         })
       } else {
         Stack({ alignContent: Alignment.Bottom }) {
-          List({ space: pageCardGap(this.widthBp) }) {
+          List({ space: isMediumOrLarger(this.widthBp) ? 16 : ThemeSpacing.cardGap }) {
             ForEach(this.catalog.profiles, (item: ProfileMeta, index: number): void => {
               ListItem() {
                 // Read the state array so a reused row receives replacement metadata.
@@ -499,7 +495,6 @@ export struct ProfilesTab {
       }
     }
     .width('100%')
-    .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
     .height('100%')
   }
 }

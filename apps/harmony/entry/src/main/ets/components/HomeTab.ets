@@ -1,5 +1,4 @@
 import { common } from '@kit.AbilityKit';
-import { LengthMetrics } from '@kit.ArkUI';
 import { tr, StructuredLatency } from '@proxypane/contract';
 import { ProfileQuotaSummary } from './ProfileQuotaLabels';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
@@ -883,29 +882,29 @@ export struct HomeTab {
 
   @Builder
   private buildConnectionsBentoCard() {
-    Column({ space: isMediumOrLarger(this.widthBp) ? 12 : 10 }) {
-      this.buildBentoHeader($r('sys.symbol.link'), tr('connection_title'), false)
+    GridCol() {
+      Column({ space: isMediumOrLarger(this.widthBp) ? 12 : 10 }) {
+        this.buildBentoHeader($r('sys.symbol.link'), tr('connection_title'), false)
 
-      Column({ space: isMediumOrLarger(this.widthBp) ? 8 : 6 }) {
-        HomeBentoFact({
-          wide: isMediumOrLarger(this.widthBp),
-          label: tr('active'),
-          value: this.hasLiveConnections() ? `${this.counts?.active ?? 0}` : '—',
-          muted: !this.hasLiveConnections()
-        })
-        HomeBentoFact({
-          wide: isMediumOrLarger(this.widthBp),
-          label: tr('closed'),
-          value: this.hasLiveConnections() ? `${this.counts?.closed ?? 0}` : '—',
-          muted: true
-        })
+        Column({ space: isMediumOrLarger(this.widthBp) ? 8 : 6 }) {
+          HomeBentoFact({
+            wide: isMediumOrLarger(this.widthBp),
+            label: tr('active'),
+            value: this.hasLiveConnections() ? `${this.counts?.active ?? 0}` : '—',
+            muted: !this.hasLiveConnections()
+          })
+          HomeBentoFact({
+            wide: isMediumOrLarger(this.widthBp),
+            label: tr('closed'),
+            value: this.hasLiveConnections() ? `${this.counts?.closed ?? 0}` : '—',
+            muted: true
+          })
+        }
+        .width('100%')
       }
       .width('100%')
     }
     .id('home-connections-card')
-    .width(this.quickCardWidth)
-    .constraintSize({ maxWidth: '100%' })
-    .flexGrow(1)
     .padding(this.bentoPadding())
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
@@ -918,29 +917,29 @@ export struct HomeTab {
 
   @Builder
   private buildAppProxyBentoCard() {
-    Column({ space: isMediumOrLarger(this.widthBp) ? 12 : 10 }) {
-      this.buildBentoHeader($r('sys.symbol.square_grid_2x2'), tr('app_routing'), true)
+    GridCol() {
+      Column({ space: isMediumOrLarger(this.widthBp) ? 12 : 10 }) {
+        this.buildBentoHeader($r('sys.symbol.square_grid_2x2'), tr('app_routing'), true)
 
-      Column({ space: isMediumOrLarger(this.widthBp) ? 8 : 6 }) {
-        HomeBentoFact({
-          wide: isMediumOrLarger(this.widthBp),
-          label: tr('mode'),
-          value: this.appProxyBentoModeLabel(),
-          muted: false
-        })
-        HomeBentoFact({
-          wide: isMediumOrLarger(this.widthBp),
-          label: tr('list'),
-          value: this.appProxyBentoListLabel(),
-          muted: true
-        })
+        Column({ space: isMediumOrLarger(this.widthBp) ? 8 : 6 }) {
+          HomeBentoFact({
+            wide: isMediumOrLarger(this.widthBp),
+            label: tr('mode'),
+            value: this.appProxyBentoModeLabel(),
+            muted: false
+          })
+          HomeBentoFact({
+            wide: isMediumOrLarger(this.widthBp),
+            label: tr('list'),
+            value: this.appProxyBentoListLabel(),
+            muted: true
+          })
+        }
+        .width('100%')
       }
       .width('100%')
     }
     .id('home-app-proxy-card')
-    .width(this.quickCardWidth)
-    .constraintSize({ maxWidth: '100%' })
-    .flexGrow(1)
     .padding(this.bentoPadding())
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
@@ -955,20 +954,26 @@ export struct HomeTab {
     })
   }
 
+  private quickCardGrid(): GridRowOptions {
+    const gap = isLargeBreakpoint(this.widthBp) ? 14 : pageCardGap(this.widthBp);
+    // Use the available column width, including when the overview itself is split.
+    return {
+      columns: { xs: 1, sm: 2 },
+      breakpoints: {
+        reference: BreakpointsReference.ComponentSize,
+        value: [`${2 * this.quickCardWidth + gap}vp`]
+      },
+      gutter: { x: gap, y: pageCardGap(this.widthBp) }
+    };
+  }
+
   @Builder
   private buildQuickCards() {
-    // Reserve a readable width in font units. Both cards share a row or grow to fill separate rows.
-    Flex({
-      wrap: FlexWrap.Wrap,
-      alignItems: ItemAlign.Stretch,
-      space: {
-        main: LengthMetrics.vp(isLargeBreakpoint(this.widthBp) ? 14 : pageCardGap(this.widthBp)),
-        cross: LengthMetrics.vp(pageCardGap(this.widthBp))
-      }
-    }) {
+    GridRow(this.quickCardGrid()) {
       this.buildConnectionsBentoCard()
       this.buildAppProxyBentoCard()
     }
+    .alignItems(ItemAlign.Stretch)
     .width('100%')
   }
 

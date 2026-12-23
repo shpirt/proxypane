@@ -1,4 +1,5 @@
 import { hold } from './UITestHold';
+import { uiSignals } from './UiSignals';
 import { util } from '@kit.ArkTS';
 import { FetchResponse, HttpTransport } from '@proxypane/profile-store';
 
@@ -11,7 +12,7 @@ export class UITestSubscription implements HttpTransport {
       '"outbounds":[{"type":"socks","tag":"Atlas","server":"192.0.2.1","server_port":1080}],' +
       '"route":{"rules":[],"final":"Atlas"}}';
     return {
-      statusCode: 200,
+      statusCode: uiSignals().failSubscriptionB && url === 'https://profile.invalid/ui-b' ? 503 : 200,
       body: new util.TextEncoder().encodeInto(body),
       userInfoHeader: 'upload=0; download=456; total=789',
       location: '',

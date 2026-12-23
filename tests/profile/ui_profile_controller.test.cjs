@@ -578,6 +578,21 @@ async function main() {
     assert.ok(pickedMeta && pickedMeta.id === secondId);
   }
 
+  {
+    let downloads = 0;
+    const h = setup({ fetch: async () => { downloads++; throw new Error('Unexpected download'); } });
+    // Empty and local-only refreshes emit a hint without starting work or changing the catalog.
+    for (const local of [false, true]) {
+      if (local) await h.manager.importFile('Local', '{}', false);
+      await h.controller.refresh();
+      const before = h.controller.snapshot();
+      h.controller.refreshAll();
+      assert.deepEqual(h.toasts.splice(0), [lookup('no_subscriptions_to_update')]);
+      assert.deepEqual(h.controller.snapshot(), before);
+      assert.equal(downloads, 0);
+    }
+  }
+
   // The interaction lock also covers selection. Only actual downloads drive refresh visuals.
   {
     let downloads = 0;
@@ -735,8 +750,10 @@ async function main() {
   // A failed refresh is not evidence that the remote content is unchanged.
   {
     const failures = new Set();
+    const downloads = [];
     let changed = false;
     const h = setup({ fetch: async url => {
+      downloads.push(url);
       if (failures.has(url.slice(-1))) throw new ProfileActionError(url.endsWith('/b') ? 'http_status' : 'network_error');
       const body = changed && url.endsWith('/b') ? '{"outbounds":[]}' : '{}';
       return { statusCode: 200, location: '', body: Buffer.from(body) };
@@ -757,13 +774,15 @@ async function main() {
     assert.equal(h.controller.snapshot().profileErrorText, '');
 
     const checkAll = async () => {
+      h.toasts.length = 0;
       h.controller.refreshAll();
       await waitIdle(h.controller);
       assert.equal(h.controller.snapshot().refreshingProfileId, '');
-      return h.toasts.at(-1);
+      assert.equal(h.toasts.length, 1);
+      return h.toasts[0];
     };
     failures.add('b');
-    assert.match(await checkAll(), /2 个订阅全部更新失败/);
+    assert.equal(await checkAll(), '2 个订阅更新失败');
     const errors = () => h.controller.snapshot().profiles.map(p => p.lastRefreshErrorCode);
     assert.deepEqual(errors(), ['network_error', 'http_status']);
     assert.equal(h.controller.snapshot().profileErrorText, '');
@@ -771,18 +790,28 @@ async function main() {
     h.controller.refreshSingle(b.id);
     await waitIdle(h.controller);
     assert.deepEqual(errors(), ['network_error', '']);
-    assert.match(await checkAll(), /1 个无变化，1 个失败/);
+    assert.equal(await checkAll(), '1 个成功，1 个失败');
     assert.equal(h.controller.snapshot().profileErrorText, '');
     assert.equal(h.contentChangedMetas.length, 0);
     h.setVpnActive(true);
     h.setRunningProfileId(b.id);
     changed = true;
-    assert.match(await checkAll(), /1 个有变化，1 个失败/);
+    assert.equal(await checkAll(), '1 个成功，1 个失败');
     assert.deepEqual(h.contentChangedMetas.map(m => m.id), [b.id]);
     failures.clear();
-    assert.match(await checkAll(), /配置均无变化/);
+    assert.equal(await checkAll(), '2 个订阅更新成功');
     assert.equal(h.controller.snapshot().profileErrorText, '');
     assert.equal(h.controller.snapshot().selectedMeta.lastRefreshErrorCode, '');
+
+    // Unreadable links count as failures without a download or repair dialog.
+    downloads.length = 0;
+    for (const item of [a, b]) {
+      await h.files.remove(`profiles/${item.id}/u${item.urlRev}.url`);
+      await h.controller.refresh();
+      assert.equal(await checkAll(), item === a ? '1 个成功，1 个失败' : '2 个订阅更新失败');
+    }
+    assert.deepEqual(downloads, ['https://sub.example/b']);
+    assert.deepEqual(h.needsUrlFixIds, []);
   }
 
   // The list and the saved failure in profile details must identify the same rejected response.
@@ -886,7 +915,7 @@ async function main() {
       assert.equal(h.controller.snapshot().profileErrorText, 'err:corrupt_index', action);
       assert.deepEqual(h.contentChangedMetas, [], action);
       assert.equal(h.controller.snapshot().refreshingProfileId, '');
-      assert.ok(!h.toasts.some(msg => /正在重新应用|已更新/.test(msg)), action);
+      assert.ok(!h.toasts.some(msg => /正在重新应用|已更新|更新成功/.test(msg)), action);
     }
   }
 
@@ -1048,7 +1077,7 @@ async function main() {
     old.controller.refreshAll();
     await waitIdle(old.controller);
     assert.deepEqual(calls, ['https://sub.example/b']);
-    assert.match(old.toasts.at(-1), /1\/1 个订阅/);
+    assert.equal(old.toasts.at(-1), '1 个订阅更新成功');
     assert.equal(old.controller.snapshot().profiles[1].name, 'Renamed');
   }
 
@@ -1134,7 +1163,7 @@ async function main() {
     hAll.controller.refreshAll();
     await waitIdle(hAll.controller);
     assert.equal(hAll.contentChangedMetas.length, 0);
-    assert.ok(hAll.controller.snapshot().profileStatusMessage.includes('1 个有变化'));
+    assert.equal(hAll.controller.snapshot().profileStatusMessage, '2 个订阅更新成功');
 
     // 10d. askDelete on non-running B deletes without disconnecting; askDelete on running A disconnects first
     hAll.controller.askDelete(bId);

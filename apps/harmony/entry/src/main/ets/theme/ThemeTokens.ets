@@ -28,6 +28,8 @@ export class ThemeColors {
   static readonly tileSelectedBg: Resource = $r('app.color.tile_selected_bg');
   static readonly profileCardSelected: Resource = $r('app.color.profile_card_selected');
   static readonly profileCardIdle: Resource = $r('app.color.profile_card_idle');
+  static readonly profileCardIdleWide: Resource = $r('app.color.profile_card_idle_wide');
+  static readonly profileCardEdge: Resource = $r('app.color.profile_card_edge');
   static readonly profileCardShadow: Resource = $r('app.color.profile_card_shadow');
   static readonly profileTrackSelected: Resource = $r('app.color.profile_track_selected');
   static readonly profileTrackIdle: Resource = $r('app.color.profile_track_idle');

@@ -11,7 +11,7 @@ import { visualLogs, connections, connectionUpdates, keyboardEmpty, keyboardLong
 import { blocked, profileRefresh, rapid } from './Pending';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { describe, expect, it } from '@ohos/hypium';
-import { launch, nodes, required } from './Actions';
+import { launch, nodes, required, tab } from './Actions';
 import { checkGrid } from './Grid';
 import { withProfile } from './Profiles';
 import { editProfile, modes, profiles, reorder } from './Offline';
@@ -41,6 +41,11 @@ async function offline(scenario: (driver: Driver) => Promise<void>, withQuotaA: 
   await withEvidence(async (): Promise<void> => {
     const initial = await launch();
     await required(initial, 'home-import-local-btn');
+    if (scenario === profiles) {
+      await tab(initial, 'profiles');
+      await required(initial, 'profiles-empty-add-btn');
+      await required(initial, 'profiles-refresh-all-btn');
+    }
   });
   await withProfile(async (): Promise<void> => {
     // Capture the failing screen before removing the profiles or restoring preferences.

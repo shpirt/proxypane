@@ -408,17 +408,19 @@ export class UiProfileController {
     if (this.writeBlocked) {
       return;
     }
-    const targets = this.profiles.filter((p: ProfileMeta): boolean =>
-      p.source === 'subscription' && p.status !== 'url_unreadable');
-    if (targets.length === 0) {
-      this.notifyStatus(this.ports.translate('fix_subscription_urls'));
-      this.emit();
+    const subscriptions = this.profiles.filter((p: ProfileMeta): boolean => p.source === 'subscription');
+    if (subscriptions.length === 0) {
+      this.ports.onToast(this.ports.translate('no_subscriptions_to_update'));
       return;
     }
     this.runProfile(async (): Promise<void> => {
       const results = new Map<string, ProfileOperationResult>();
       const failures = new Map<string, ProfileMeta>();
-      for (const target of targets) {
+      for (const target of subscriptions) {
+        if (target.status === 'url_unreadable') {
+          failures.set(target.id, target);
+          continue;
+        }
         this.refreshingProfileId = target.id;
         this.emit();
         const outcome = await this.refreshSubscriptionInternal(target);
@@ -429,7 +431,6 @@ export class UiProfileController {
       if (await this.readCatalog() !== this.refreshGeneration) return;
       // A removed or replaced subscription belongs to neither the success nor the failure count.
       let okCount = 0;
-      let changedCount = 0;
       let failed = 0;
       let changedRunningMeta: ProfileMeta | undefined = undefined;
       for (const item of this.profiles) {
@@ -438,30 +439,20 @@ export class UiProfileController {
         const outcome = results.get(item.id);
         if (outcome === undefined || !sameProfileRevision(item, outcome.meta)) continue;
         okCount++;
-        if (outcome.changed !== false) {
-          changedCount++;
-          if (item.status !== 'unreadable' && this.isRunningProfile(item.id)) changedRunningMeta = outcome.meta;
+        if (outcome.changed !== false && item.status !== 'unreadable' && this.isRunningProfile(item.id)) {
+          changedRunningMeta = outcome.meta;
         }
       }
       if (changedRunningMeta !== undefined) {
         this.ports.onProfileContentChanged?.(changedRunningMeta);
       }
-      const total = okCount + failed;
-      if (total === 0) return;
+      if (okCount + failed === 0) return;
       if (okCount === 0) {
         this.notifyStatus(this.ports.translate('updates_failed', [String(failed)]));
-      } else if (failed > 0) {
-        const unchanged = okCount - changedCount;
-        const message = changedCount === 0 ?
-          this.ports.translate('subscription_unchanged_failed', [String(unchanged), String(failed)]) :
-          unchanged === 0 ?
-            this.ports.translate('subscription_changed_failed', [String(changedCount), String(failed)]) :
-            this.ports.translate('subscription_mixed_failed', [String(changedCount), String(unchanged), String(failed)]);
-        this.notifyStatus(message);
+      } else if (failed === 0) {
+        this.notifyStatus(this.ports.translate('subscriptions_updated', [String(okCount)]));
       } else {
-        this.notifyStatus(changedCount > 0 ?
-          this.ports.translate('subscriptions_updated', [String(okCount), String(total), String(changedCount)]) :
-          this.ports.translate('subscriptions_checked', [String(okCount), String(total)]));
+        this.notifyStatus(this.ports.translate('subscription_updates_mixed', [String(okCount), String(failed)]));
       }
       this.emit();
     });
