@@ -12,6 +12,10 @@ const DEFAULT_MAX_REDIRECTS = 3;
 const MAX_ALLOWED_REDIRECTS = 5;
 export const MAX_USERINFO_HEADER_LENGTH = 512;
 
+function cleanSuggestion(name: string): string {
+  return name.replace(new RegExp(CONTROL.source, 'g'), '').replace(new RegExp(BIDI.source, 'g'), '').trim();
+}
+
 function sanitizeDiagnosticCode(code: string): string {
   const trimmed = code.trim();
   const cleaned = trimmed.replace(/[^a-z0-9_:.\[\]$+-]/gi, '_').slice(0, 96);
@@ -337,7 +341,7 @@ export function parseSubscriptionUserInfo(header: string | undefined): Subscript
 }
 
 export function suggestProfileName(rawName: string, fallbackSource: string): string {
-  const cleanUser = rawName.replace(CONTROL, '').replace(BIDI, '').trim();
+  const cleanUser = cleanSuggestion(rawName);
   if (cleanUser.length > 0) {
     return cleanUser.slice(0, MAX_NAME_LENGTH);
   }
@@ -355,7 +359,7 @@ export function suggestProfileName(rawName: string, fallbackSource: string): str
     }
     candidate = candidate.replace(/\.json$/i, '');
   }
-  const sanitized = candidate.replace(CONTROL, '').replace(BIDI, '').trim().slice(0, MAX_NAME_LENGTH);
+  const sanitized = cleanSuggestion(candidate).slice(0, MAX_NAME_LENGTH);
   return sanitized.length > 0 ? sanitized : 'profile.json';
 }
 
@@ -709,7 +713,7 @@ export class ProfileManager {
   async deleteProfile(id: string): Promise<void> {
     this.requireProfileNotRunning(id);
     try {
-      await this.store.remove(id, this.coreIds);
+      await this.store.remove(id, this.coreIds, (): void => this.requireProfileNotRunning(id));
     } catch (error) {
       throw mapStoreError(error as Object);
     }

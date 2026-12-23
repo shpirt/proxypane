@@ -1217,7 +1217,7 @@ async function main() {
       pauseCore: () => {
         screenEvents.push('pause:start');
         return new Promise(resolve => {
-          pauseDeferred = () => { screenEvents.push('pause:end'); resolve(); };
+          pauseDeferred = value => { screenEvents.push('pause:end'); resolve(value); };
         });
       },
       wakeCore: async () => {
@@ -1265,6 +1265,18 @@ async function main() {
     await sleep(10);
     assert.equal(dnsCalls.length, 4);
 
+    dnsBehavior = 'deferred';
+    dnsCb(['4.2.2.2']);
+    dnsCb(['4.2.2.3']);
+    dnsBehavior = 'resolve';
+    dnsDeferred(Promise.reject(new Error('dns_failed')));
+    await sleep(10);
+    assert.deepEqual(dnsCalls.at(-1), ['4.2.2.3']);
+    dnsCb(['4.2.2.3']);
+    dnsCb(['4.2.2.4']);
+    await sleep(5);
+    assert.deepEqual(dnsCalls.at(-1), ['4.2.2.4']);
+
     // 3. Slow pause followed by wake settles in order leaving wake final.
     screenOffCb();
     await sleep(5);
@@ -1275,6 +1287,11 @@ async function main() {
     pauseDeferred();
     await sleep(10);
     assert.deepEqual(screenEvents, ['pause:start', 'pause:end', 'wake']);
+    screenOffCb();
+    screenOnCb();
+    pauseDeferred(Promise.reject(new Error('pause_failed')));
+    await sleep(10);
+    assert.equal(screenEvents.at(-1), 'wake');
 
     endpoint.frame(1, request(3, 'stop'));
     driver.released.resolve();
@@ -1285,6 +1302,8 @@ async function main() {
     // Concurrent reload is rejected with busy without clearing the active reload lock (including during DNS flush).
     const endpoint = new FakeEndpoint();
     let reloadGate = null;
+    let screenOff, paused = 0;
+    const pauseGate = deferred();
     let dnsGate = null;
     let reloadCount = 0;
     const selectCalls = [];
@@ -1314,14 +1333,19 @@ async function main() {
       network: {
         start: () => {},
         stop: () => {},
-        snapshotDns: () => ['1.1.1.1']
+        snapshotDns: () => dnsGate ? ['8.8.8.8'] : ['1.1.1.1']
       },
+      screen: { start: off => { screenOff = off; }, stop: () => {} },
+      pauseCore: async () => { if (++paused === 1) await pauseGate.promise; },
       setLocalDns: async () => { if (dnsGate) await dnsGate.promise; }
     });
     host.open(); endpoint.accept(1); endpoint.frame(1, request(1, 'hello'));
     endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: 'prof-1:r1' } }));
     await sleep(10);
 
+    screenOff();
+    await sleep(5);
+    assert.equal(paused, 1);
     // Case A: Concurrent reload while Reload #1 is awaiting setLocalDns.
     const replyOf = reqId => endpoint.sent.find(item => item.client === 1 && item.response.id === reqId)?.response;
     const OP_R1 = '33333333-3333-4333-8333-333333333331';
@@ -1337,6 +1361,7 @@ async function main() {
     assert.equal(r4.ok, false);
     assert.equal(r4.error, 'busy');
 
+    assert.equal(reloadCount, 0);
     // Case B: Release DNS gate so Reload #1 enters session.reload, then send Reload #3 + select + set_mode + connections.
     dnsGate.resolve();
     await sleep(10);
@@ -1360,6 +1385,14 @@ async function main() {
     reloadGate.resolve();
     await sleep(15);
     assert.equal(replyOf(3).ok, true);
+    assert.equal(paused, 1);
+    pauseGate.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(paused, 2);
+    endpoint.frame(1, request(12, 'reload', { reload: { op: OP_R1, profileRef: REF } }));
+    await sleep(10);
+    assert.equal(replyOf(12).ok, true);
+    assert.equal(paused, 2);
     endpoint.frame(1, request(9, 'select', { select: { groupId: 'Proxy', nodeId: 'HK' } }));
     endpoint.frame(1, request(10, 'set_mode', { mode: { mode: 'global' } }));
     await sleep(10);

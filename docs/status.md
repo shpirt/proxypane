@@ -1,11 +1,12 @@
 # 项目状态
 
-更新于 2026-12-23，配置卡片分支已同步 `main` 的 [PR #150](https://github.com/shpirt/proxypane/pull/150) 合并提交 `d20e440`。任务依赖见[路线图](roadmap.md)，版本与安装渠道见[README](../README.md)。
+更新于 2026-12-23，0.1.6 修复以 `main` 的 `28854bb` 为基线。任务依赖见[路线图](roadmap.md)，版本与安装渠道见[README](../README.md)。
 
 ## 当前任务
 
 **维护 sing-box 单核版本，跟进真实会话和诊断边界。** [日志与本地诊断](tasks/M3-016-log-diagnostics.md)五批改动已通过 [#146](https://github.com/shpirt/proxypane/pull/146)、[#147](https://github.com/shpirt/proxypane/pull/147)、[#148](https://github.com/shpirt/proxypane/pull/148)、[#149](https://github.com/shpirt/proxypane/pull/149)、[#150](https://github.com/shpirt/proxypane/pull/150) 合入主线。正式应用仍使用进程历史和内存环。记录边界见[日志开发指南](logging.md)。设备验收范围按各项证据中的构建和场景判断。
 
+- 0.1.6 的[配置校验](https://github.com/shpirt/proxypane/pull/156)、[进程交接](https://github.com/shpirt/proxypane/pull/157)、[节点偏好重放](https://github.com/shpirt/proxypane/pull/158)和[会话互斥](https://github.com/shpirt/proxypane/pull/159)已提交审查。组合版手机和平板模拟器 N01、N03、P05、H01、H02 PASS。真机 VPN 退出与重连、网络和屏幕变化、授权回调 NOT RUN。[候选发布](https://github.com/shpirt/proxypane/pull/155)暂停，待修复合入后重新验证。
 - 遇到异常时，先记录触发动作、网络环境、系统 VPN 指示与首页状态，再结合进程日志核对。参照[手机隧道异常对照](evidence/2026-12-19-vpn-tunnel-liveness.md)，区分通道失联、隧道失效和进程退出。
 - [M4-007](tasks/M4-007-core-runtime.md) 完成单核范围的验收与独立复核。[L4](evidence/2026-12-20-core-runtime.md) 的真实请求、重启和手动重连只在平板验证。手机同项验收及长期稳定性 NOT RUN。
 - [首次授权建连修正](evidence/2026-12-20-vpn-authorization.md)已在平板隔离包验证。第二实现按[交付顺序](roadmap.md#双内核交付顺序)另行评审。

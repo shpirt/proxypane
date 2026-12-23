@@ -505,7 +505,7 @@ struct Index {
                   return;
                 }
                 this.preference = value;
-                this.refreshLanguage();
+                this.updateLanguage();
               },
               widthBp: this.currentWidthBp(),
               dnsStrategy: this.session.dnsStrategy,

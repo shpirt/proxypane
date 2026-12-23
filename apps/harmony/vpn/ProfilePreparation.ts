@@ -22,7 +22,7 @@ export type TunnelFactory = (plan: TunnelPlan) => TunnelResource;
 function failureCode(error: Object): string {
   if (error instanceof DerivationError) {
     // Snapshot codes allow [a-z0-9_:.-] and 64 characters: 'outbounds[2].x' becomes 'outbounds.2.x'.
-    return diagnosticCode(`profile_${error.code}`.replace(/\[([0-9]+)\]/g, '.$1').slice(0, 64));
+    return diagnosticCode(`profile_${error.code}`.replace(/\[([0-9]+)\]/g, '.$1').replace(/[$+]/g, '_').slice(0, 64));
   }
   const code = (error as Record<string, Object>)['code'];
   // StoreError codes (key_unavailable, integrity, not_found, invalid_argument, ...).

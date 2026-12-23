@@ -16,6 +16,15 @@ export class VpnAuthObserver {
 
   arm(attempt: number): void {
     this.dispose();
+    if (activeListener !== undefined && platformObserver !== undefined) {
+      const previous = activeListener;
+      activeListener = undefined;
+      try {
+        platformObserver.offAuthorizationResult(previous);
+      } catch (_error) {
+        appLog.warn('Unable to remove VPN authorization observer');
+      }
+    }
     let consumed = false;
     const callback = (granted: boolean): void => {
       if (consumed || activeListener !== callback || this.listener !== callback) {
@@ -38,7 +47,8 @@ export class VpnAuthObserver {
       activeListener = callback;
       platformObserver.onAuthorizationResult(callback);
     } catch (_error) {
-      this.dispose();
+      if (activeListener === callback) activeListener = undefined;
+      this.listener = undefined;
       appLog.warn('VPN authorization observer unavailable');
     }
   }

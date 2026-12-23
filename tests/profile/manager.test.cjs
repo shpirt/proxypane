@@ -246,6 +246,10 @@ async function main() {
     await expectActionError(ctx.manager.refreshSubscription(added.meta.id), 'invalid_profile', 'SUB-SECRET-123');
     assert.equal(await ctx.reader.readBody(`${added.meta.id}:r1`), r1Body);
 
+    assert.equal((await ctx.manager.list())[0].lastRefreshErrorCode, 'unsupported:dns.servers_0_.type');
+    nextBody = JSON.stringify({ ok: false, code: 'too_large:config' });
+    await expectActionError(ctx.manager.refreshSubscription(added.meta.id), 'invalid_profile');
+    assert.equal((await ctx.manager.list())[0].lastRefreshErrorCode, 'too_large');
     // Successful refresh -> r2
     nextBody = r2Body;
     const updated = await ctx.manager.refreshSubscription(added.meta.id);
@@ -263,8 +267,13 @@ async function main() {
     // VPN-active guard blocks deleting the running profile & sweep(), while allowing online add/refresh & non-running delete
     ctx.setActive(true);
     ctx.setRunningId(added.meta.id);
-    await expectActionError(ctx.manager.deleteProfile(added.meta.id), 'vpn_active_disconnect_required'); // rejects: deleteProfile skips VPN active guard
+    await expectActionError(ctx.manager.deleteProfile(added.meta.id), 'vpn_active_disconnect_required');
     await expectActionError(ctx.manager.sweep(), 'vpn_active_disconnect_required');
+
+    ctx.setActive(false);
+    const queued = ctx.manager.deleteProfile(added.meta.id);
+    ctx.setActive(true);
+    await expectActionError(queued, 'vpn_active_disconnect_required'); // rejects: deleteProfile skips VPN active guard
 
     // Online addSubscription succeeds while VPN is active, and non-running profile can be deleted without disconnecting
     const onlineIdle = await ctx.manager.addSubscription('OnlineIdle', subUrl, false);
@@ -510,6 +519,8 @@ async function main() {
     const parsedQuota = storeMod.parseSubscriptionUserInfo('Upload=1024; DOWNLOAD=2048; total=0; expire=0');
     assert.deepEqual({ ...parsedQuota }, { upload: 1024, download: 2048, total: 0, expire: 0 });
 
+    assert.equal(storeMod.suggestProfileName('\u202aA\r\nB\u202c', ''), 'AB');
+    assert.equal(storeMod.suggestProfileName('', '/tmp/\u202aA\r\nB\u202c.json'), 'AB');
     assert.equal(storeMod.suggestProfileName('', 'https://Sub.Example.COM:8443/feed'), 'sub.example.com');
     assert.equal(storeMod.suggestProfileName('', '/tmp/my\u202e-cfg.json'), 'my-cfg');
     assert.equal(storeMod.suggestProfileName('  Custom\u200eName  ', 'https://a.example.com/1'), 'CustomName');

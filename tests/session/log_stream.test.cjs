@@ -75,6 +75,30 @@ function page(after, count, dropped = 0) {
 }
 
 async function testRefresh() {
+  {
+    let mode = 'failed', visible;
+    const reader = new UiLogReader({
+      activeEpoch: () => 'active',
+      publish: state => { visible = state; },
+      pull: async (after, limit) => {
+        if (mode === 'failed' || (mode === 'partial' && after)) throw new Error('offline');
+        return { ...page(after, limit, !after && mode === 'cache' ? 90 : 0), latestSeq: 2048 };
+      }
+    });
+    assert.equal((await reader.exportSnapshot()).source, 'cache');
+    reader.resume(false);
+    await tick();
+    assert.equal(visible.failed, true);
+    mode = 'cache';
+    reader.resume(false);
+    await tick();
+    assert.equal(visible.missed, 90);
+    mode = 'partial';
+    const mixed = await reader.exportSnapshot();
+    assert.equal(mixed.source, 'mixed');
+    assert.equal(mixed.missed, 26);
+    reader.reset();
+  }
   const timers = new Map();
   const originalSet = global.setTimeout;
   const originalClear = global.clearTimeout;

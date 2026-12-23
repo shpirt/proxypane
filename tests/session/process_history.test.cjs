@@ -15,6 +15,7 @@ const io = {
     return data.length;
   },
   readTextSync(p) {
+    if (fault === 'rotated') throw { code: 13900002 };
     if (fault === 'read') throw new Error('failure');
     return files.get(p);
   },
@@ -22,6 +23,7 @@ const io = {
   accessSync(p) { return files.has(p); },
   renameSync(from, to) { files.set(to, files.get(from)); files.delete(from); },
   unlinkSync(p) {
+    if (fault === 'rotated') throw { code: 13900002 };
     if (fault === 'clear') throw new Error('failure');
     files.delete(p);
   }
@@ -98,6 +100,9 @@ append(dir, 'ui', 'requested', id + '1');
 assert.equal(closed, 652);
 assert.equal(warnings.length, 1);
 assert(!JSON.stringify(warnings).includes('private'));
+fault = 'rotated';
+assert.equal(read(dir)[0].events[0].kind, 'history_gap');
+clear(dir);
 fault = 'read';
 assert.throws(() => read(dir));
 fault = 'clear';
@@ -240,8 +245,13 @@ assert.deepEqual(removed, callbacks);
 // Releasing and recreating the native observer between attempts can block its finalizer during idle GC.
 assert.equal(created, 1);
 const next = new VpnAuthObserver((...args) => results.push(args));
+observer.arm(6);
+const replaced = callbacks.at(-1);
 failRegistration = true;
 next.arm(4);
+assert.equal(removed.at(-1), replaced);
+assert.equal(removed.length, callbacks.length);
+replaced(true);
 failRegistration = false;
 next.arm(5);
 const last = callbacks.at(-1);

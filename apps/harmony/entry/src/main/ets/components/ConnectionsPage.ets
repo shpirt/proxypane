@@ -262,7 +262,7 @@ export struct ConnectionsPage {
     }
   }
 
-  @Monitor('tab', 'searchQuery')
+  @Monitor('tab', 'searchQuery', 'sortMode')
   private filterChanged(): void {
     if (!this.slidingId) return;
     this.collapseActions();

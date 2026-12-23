@@ -327,6 +327,21 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
     const center = Math.floor((open.top + open.bottom) / 2);
     await driver.swipe(open.right - 30, center, open.left + 30, center, 1200);
     await required(driver, action);
+    // An explicit sort ends the swipe hold, unlike the automatic samples above.
+    await tap(driver, 'conn-more-menu-btn');
+    await tap(driver, 'conn-sort-total');
+    await gone(driver, 'conn-sort-total');
+    await gone(driver, action);
+    await inside(driver, first, 'host1.example');
+    await tap(driver, 'conn-more-menu-btn');
+    await tap(driver, 'conn-sort-rate');
+    await gone(driver, 'conn-sort-rate');
+    await inside(driver, second, 'host1.example');
+    if (!await driver.waitForIdle(600, 3500)) throw new Error('Manual sort still moving');
+    const sorted = await bounds(driver, second);
+    const sortedY = Math.floor((sorted.top + sorted.bottom) / 2);
+    await driver.swipe(sorted.right - 30, sortedY, sorted.left + 30, sortedY, 1200);
+    if (!await driver.waitForComponent(ON.id(action), 5000)) throw new Error('Missing swipe after manual sort');
     monitoringSignals().sampleStep = 3;
     await inside(driver, second, '↑ 100 B · ↓ 800 B');
     await gone(driver, action);
