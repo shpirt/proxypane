@@ -473,7 +473,7 @@ async function main() {
       version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-7', bound: true, loadState: 'ready', linked: true
     }));
     const input = {
-      appVersion: '1.0.0',
+      appVersion: '1.0.0', versionCode: 123,
       core: desc,
       status: 'connected',
       snapshot: {
