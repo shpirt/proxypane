@@ -18,6 +18,7 @@ import {
   tabBottomPadding,
   ThemeColors,
   ThemeFont,
+  ThemeMotion,
   ThemeRadius,
   ThemeSpacing
 } from '../theme/ThemeTokens';
@@ -149,7 +150,7 @@ struct ProfileListCard {
           Row()
             .id(`profile-indicator-${this.index}`)
             .width(4)
-            .height(36)
+            .height(28)
             .borderRadius(ThemeRadius.pill)
             .backgroundColor(ThemeColors.accentText)
             .visibility(this.isSelected ? Visibility.Visible : Visibility.Hidden)
@@ -160,7 +161,7 @@ struct ProfileListCard {
               Text(this.item.name)
                 .id(`profile-name-${this.index}`)
                 .fontSize(17)
-                .fontWeight(FontWeight.Medium)
+                .fontWeight(this.isSelected ? 600 : FontWeight.Medium)
                 .fontColor(ThemeColors.textPrimary)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -300,9 +301,16 @@ struct ProfileListCard {
         })
       }
     }
+    .backgroundColor(this.isSelected ? ThemeColors.profileCardSelected :
+      (this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.profileCardIdle))
+    .shadow({
+      radius: this.isSelected ? this.getUIContext().vp2px(11) : 0,
+      color: this.isSelected ? ThemeColors.profileCardShadow : Color.Transparent,
+      offsetY: this.isSelected ? this.getUIContext().vp2px(4) : 0
+    })
+    .animation(ThemeMotion.colorFast())
     .width('100%')
     .id(`profile-card-${this.index}`)
-    .backgroundColor(this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
     .border({ width: 1, color: this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge : Color.Transparent })
     .hoverEffect(HoverEffect.None)
@@ -455,6 +463,8 @@ export struct ProfilesTab {
                   }
                 })
               }
+              // Reserve space inside the scroll viewport for the card shadow.
+              .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp) })
             }, (item: ProfileMeta, index: number): string => `${index}:${item.id}`)
           }
           .height('100%')
@@ -477,7 +487,7 @@ export struct ProfilesTab {
             Row() {
               FeedbackLine({ errorId: 'profiles-error-banner', message: this.catalog.error })
             }
-            .width('100%')
+            .width(`calc(100% - ${2 * pageSidePadding(this.widthBp)}vp)`)
             .padding({ left: 16, right: 16, top: 4, bottom: 4 })
             .margin({ bottom: tabBottomPadding(this.widthBp) })
             .backgroundColor(ThemeColors.alertRedBg)
@@ -485,7 +495,6 @@ export struct ProfilesTab {
           }
         }
         .width('100%')
-        .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp) })
         .layoutWeight(1)
       }
     }

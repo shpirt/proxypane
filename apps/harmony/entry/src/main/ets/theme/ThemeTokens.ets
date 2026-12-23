@@ -26,6 +26,11 @@ export class ThemeColors {
   static readonly alertAmberBg: Resource = $r('app.color.alert_amber_bg');
   static readonly alertRedBg: Resource = $r('app.color.alert_red_bg');
   static readonly tileSelectedBg: Resource = $r('app.color.tile_selected_bg');
+  static readonly profileCardSelected: Resource = $r('app.color.profile_card_selected');
+  static readonly profileCardIdle: Resource = $r('app.color.profile_card_idle');
+  static readonly profileCardShadow: Resource = $r('app.color.profile_card_shadow');
+  static readonly profileTrackSelected: Resource = $r('app.color.profile_track_selected');
+  static readonly profileTrackIdle: Resource = $r('app.color.profile_track_idle');
   static readonly profileQuotaActive: Resource = $r('app.color.profile_quota_active');
   static readonly profileQuotaMuted: Resource = $r('app.color.profile_quota_muted');
   static readonly tileSelectedRing: Resource = $r('app.color.tile_selected_ring');

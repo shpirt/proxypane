@@ -344,7 +344,8 @@ def execute(args, cases, width, paths, fixture, cleanup_probe, out, record, resu
                     capture(f'profile-{phase}.png')
             if case == 'P04' and outcome == 'passed':
                 actual = 'missing subscription evidence'
-                for phase in ('subscriptions', 'large-dark', 'selected', 'url-switching', 'url-failed'):
+                for phase in ('subscriptions', 'large-dark', 'large-dark-selected', 'selected',
+                              'url-switching', 'url-failed'):
                     capture(f'profile-{phase}.png')
             if case == 'V02' and outcome == 'passed':
                 actual = 'missing layout evidence'

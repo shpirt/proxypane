@@ -59,7 +59,8 @@ export struct ProfileQuotaSummary {
         .width('100%')
         .height(this.variant === 'home' ? 3 : 4)
         .borderRadius(ThemeRadius.pill)
-        .backgroundColor(ThemeColors.bgSub)
+        .backgroundColor(this.variant === 'home' ? ThemeColors.bgSub :
+            (this.variant === 'selected' ? ThemeColors.profileTrackSelected : ThemeColors.profileTrackIdle))
       }
     }
     .width('100%')
