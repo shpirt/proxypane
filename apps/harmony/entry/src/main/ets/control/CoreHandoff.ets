@@ -32,6 +32,11 @@ export class CoreHandoff {
     return bridge.coreHandoff(dir, 'commit', this.instance, '') === 'ok' ? 'ok' : 'commit_failed';
   }
 
+  launchReadiness(dir: string): string {
+    if (this.busy || this.pending || this.cancelled) return 'blocked';
+    return bridge.coreHandoff(dir, 'ready', this.instance, '');
+  }
+
   issueLaunch(dir: string): string {
     if (this.busy || this.pending) return '';
     const ticket = util.generateRandomUUID(true).toLowerCase();

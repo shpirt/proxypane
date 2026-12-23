@@ -197,7 +197,7 @@ function setupHarness(overrides = {}) {
     loadProfileRouting: overrides.loadProfileRouting,
     isProfileOperationBusy: overrides.isProfileOperationBusy,
     connectDeadlineMs: 1000,
-    reconnectSettleMs: 0,
+    launchReadiness: overrides.launchReadiness ?? (() => 'ok'),
     stopRetryDelayMs: 0
   });
 
