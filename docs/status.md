@@ -7,7 +7,7 @@
 **维护 sing-box 单核版本，跟进真实会话和诊断边界。** [日志与本地诊断](tasks/M3-016-log-diagnostics.md)五批改动已通过 [#146](https://github.com/shpirt/proxypane/pull/146)、[#147](https://github.com/shpirt/proxypane/pull/147)、[#148](https://github.com/shpirt/proxypane/pull/148)、[#149](https://github.com/shpirt/proxypane/pull/149)、[#150](https://github.com/shpirt/proxypane/pull/150) 合入主线。正式应用仍使用进程历史和内存环。记录边界见[日志开发指南](logging.md)。设备验收范围按各项证据中的构建和场景判断。
 
 - 0.1.6 的[配置校验](https://github.com/shpirt/proxypane/pull/156)、[进程交接](https://github.com/shpirt/proxypane/pull/157)、[节点偏好重放](https://github.com/shpirt/proxypane/pull/158)、[会话互斥](https://github.com/shpirt/proxypane/pull/159)和[运行时刷新保护](https://github.com/shpirt/proxypane/pull/160)已合入主线。组合版手机和平板模拟器 N01、N03、P05、H01、H02 PASS。[候选发布](https://github.com/shpirt/proxypane/pull/155)暂停，待重新验证。
-- [熄屏清理](architecture.md#配置派生与-extension-组装)改用单次调用，构建需使用[新登记的内核与头文件](../config/cores.json)。新内核真机熄屏、后台网络和功耗验证 NOT RUN。
+- [熄屏清理](architecture.md#熄屏清理)改用单次调用，构建需使用[新登记的内核与头文件](../config/cores.json)。新内核真机熄屏、后台网络和功耗验证 NOT RUN。
 - 遇到异常时，先记录触发动作、网络环境、系统 VPN 指示与首页状态，再结合进程日志核对。参照[手机隧道异常对照](evidence/2026-12-19-vpn-tunnel-liveness.md)，区分通道失联、隧道失效和进程退出。
 - [M4-007](tasks/M4-007-core-runtime.md) 完成单核范围的验收与独立复核。[L4](evidence/2026-12-20-core-runtime.md) 的真实请求、重启和手动重连只在平板验证。手机同项验收及长期稳定性 NOT RUN。
 - [首次授权建连修正](evidence/2026-12-20-vpn-authorization.md)已在平板隔离包验证。第二实现按[交付顺序](roadmap.md#双内核交付顺序)另行评审。
