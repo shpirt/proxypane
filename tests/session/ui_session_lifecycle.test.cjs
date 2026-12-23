@@ -305,6 +305,55 @@ async function main() {
     h.nodesCtrl.dispose();
   }
 
+  // Cold start reads preferences concurrently with discovery of an existing VPN.
+  for (const order of ['early', 'late', 'tap', 'connected', 'retry-ended', 'retry-connected']) {
+    const h = observe();
+    const gate = Promise.withResolvers();
+    h.client.attach = () => gate.promise;
+    h.session.runAttach();
+    if (order === 'early') {
+      gate.resolve();
+      await drain();
+    }
+    h.session.applyLoadedPolicy({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'hk-01' });
+    if (order.startsWith('retry')) {
+      h.client.connectionStatus = 'syncing';
+      h.session.observeStatus('syncing');
+      gate.reject(Error('transient'));
+      await drain();
+    }
+    h.session.setSelectedProfile('prof-a', makeRouting(), 'jp-01');
+    if (order === 'retry-ended') {
+      h.client.connectionStatus = 'service_ended';
+      h.session.observeStatus('service_ended');
+      h.session.observeServiceEnded(true);
+    }
+    if (order === 'tap') h.session.onGlobalOutboundSelected('hk-01', false);
+    if (order === 'connected' || order === 'retry-connected') {
+      h.client.connected = true;
+      h.client.connectionStatus = 'connected';
+      h.session.observeStatus('connected');
+      const snap = makeSnapshot('session', 'Connected', 'other');
+      snap.policy = { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'hk-01' };
+      snap.profileRef = 'prof-a:r1';
+      h.session.observeSnapshot(snap);
+      gate.resolve(snap);
+      await drain();
+      assert.equal(h.session.snapshot().globalOutbound, 'hk-01');
+    } else {
+      gate.resolve();
+      await drain();
+      h.client.attach = async () => undefined;
+      const expected = order === 'tap' ? 'hk-01' : 'jp-01';
+      assert.equal(h.session.snapshot().globalOutbound, expected, order);
+      h.session.runConnect();
+      await drain();
+      assert.equal(h.calls.find(c => c[0] === 'start')[3].globalOutbound, expected);
+    }
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
   // The service can acknowledge admission before the awaiting UI continuation runs.
   for (const stop of [false, true]) {
     const h = observe();
