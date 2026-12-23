@@ -62,6 +62,8 @@ MUTATIONS = [
      'if (!current()) return undefined;', '', 'ui_controllers.test.cjs'),
     ('stale read during replay', 'modules/contract/UiNodesController.ts',
      'if (!this.nodesProbeBusy) this.nodesOpGen++;\n    if (sharedGroup', 'if (sharedGroup', 'ui_controllers.test.cjs'),
+    ('skip local reload replay', SESSION,
+     '    this.replayOwner = replay;', '', 'ui_controllers.test.cjs'),
     ('replay uses previous revision', 'modules/contract/UiSessionController.ts',
      'snapshot.profileRef === ref && this.runningProfileId', 'this.runningProfileId', 'ui_controllers.test.cjs'),
     ('replay overwrites a newer choice', 'modules/contract/UiNodesController.ts',
