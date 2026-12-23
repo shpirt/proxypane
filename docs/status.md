@@ -1,41 +1,25 @@
 # 项目状态
 
-## 当前任务
+## 当前能力与限制
 
-维护 sing-box 单核应用。当前重点是验证[熄屏清理](architecture.md#熄屏清理)对后台网络的影响。此前断网的原因仍未确认。
+ProxyPane 支持 HarmonyOS 手机和平板。正式应用只使用 sing-box，固定版本与 ABI 见[内核清单](../config/cores.json)。[双内核隔离](decisions/0015-dual-core-process-isolation.md)仍处于实验阶段，正式应用不支持切换内核。
 
-**下一步** 使用与[内核清单](../config/cores.json)匹配的真机包，验证其他应用在熄屏期间和唤醒后能否继续通过 VPN 联网。唤醒后先不打开 ProxyPane。
-
-## 验收基线
-
-| 范围 | 结论与边界 |
-| --- | --- |
-| 熄屏清理，代码 `32cd6e5` | 主机检查 13/13、DevEco lint、固定内核重编和未签名 HAP 校验 PASS。输入库 SHA-256 前缀 `ddc513112bdc`。 |
-| 真实 VPN | 新内核真机熄屏、后台联网和唤醒复验 NOT RUN。模拟器无法建立真实 VPN，旧内核结果不适用。 |
+[安装与首次连接](../README.md#安装与首次连接) · [架构](architecture.md) · [路线图](roadmap.md)
 
 ## 尚未关闭的任务
 
 ### 进行中
 
-| 任务 | 下一项有价值的检查 |
+| 任务 | 剩余范围 |
 | --- | --- |
-| [M3-016 日志与诊断](tasks/M3-016-log-diagnostics.md) | 用真实 VPN 验证并发重载或断链时的诊断导出。范围见[现有证据](evidence/2026-12-23-log-reliability.md)。 |
-| [M2-002 会话](tasks/M2-002-session-coordinator.md#限制与下一步) | 准备定向故障构建，验证保护调用阻塞时断开连接。 |
+| [M2-002 会话](tasks/M2-002-session-coordinator.md#限制与下一步) | 保护调用阻塞时的断开与资源释放 |
+| [M3-016 日志与诊断](tasks/M3-016-log-diagnostics.md#证据与限制) | 真实 VPN 重载、断链或高负载下的诊断导出 |
 
 ### 等待条件
 
-以下任务标记为 `blocked`。条件满足后按表中范围恢复。
-
-| 任务 | 恢复条件 |
+| 任务 | 阻塞条件 |
 | --- | --- |
-| [M2-001 工程基线](tasks/M2-001-project-baseline.md#阻塞与下一步) | 目前缺少功耗计量设备。设备就绪后补耗电基线。 |
-| [M3-001 订阅](tasks/M3-001-profile-subscription.md#阻塞与下一步) | 可控 HTTPS 响应与隔离扩展故障构建分别就绪后验证修订和配置守卫。 |
-| [M3-006 质量](tasks/M3-006-quality-audit.md#阻塞与下一步) | 需要服务端计数和可观察的代理及目的端。 |
-| [M4-001 隔离实验](tasks/M4-001-dual-core-feasibility.md#恢复条件) | 第二实现评估恢复后先解决离线校验的资源与状态副作用。 |
-
-## 里程碑边界
-
-- M1–M2 的[平台验证](reviews/2026-10-11-m1-go-review.md)有设备和场景限制。保护调用阻塞时的资源释放仍需定向故障验证。
-- M3 维护单核应用。订阅、日志和网络质量的未决项见[任务表](#尚未关闭的任务)。
-- M4 的[单核实测](evidence/2026-12-20-core-runtime.md)不能证明双核可用。第二实现按[路线图](roadmap.md#双内核交付顺序)评估。
-- M5 按[发布前门禁](testing.md#公开发布前门禁)逐版验收。已发布版本和安装渠道见 [README](../README.md)。
+| [M2-001 工程基线](tasks/M2-001-project-baseline.md#阻塞与下一步) | 缺少功耗计量设备 |
+| [M3-001 订阅](tasks/M3-001-profile-subscription.md#阻塞与下一步) | 订阅修订验证缺少可控 HTTPS 响应，配置守卫验证缺少隔离故障构建 |
+| [M3-006 质量](tasks/M3-006-quality-audit.md#阻塞与下一步) | 缺少服务端计数及可观测的代理和目的端 |
+| [M4-001 隔离实验](tasks/M4-001-dual-core-feasibility.md#恢复条件) | 第二内核的离线校验仍有资源与状态副作用 |
