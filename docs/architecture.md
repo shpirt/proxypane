@@ -36,14 +36,17 @@ VPN Extension 没有 onConnect 入口，不使用 ArkTS `LocalSocketServer`（�
 | --- | --- |
 | 请求积压 | 每条连接最多交出 8 帧待处理请求。队列满时暂停读取，不丢弃请求 |
 | 连接关闭 | 已投递 `Accepted` 的连接必须交付 `Closed`。投递受阻时先入队，排空前暂停 `accept` |
-| 异步请求 | `ExtensionHost` 对每条连接限制在途请求数。超限立即返回 `busy`。`stop` 和同步短操作豁免 |
-| 停止和取消 | 请求及响应必须始终可达。状态事件可合并，但必须送达 |
+| 异步请求 | `ExtensionHost` 限制并发异步请求，每条连接最多 4 个，所有连接合计最多 8 个。超限立即返回 `busy`。`stop` 和同步短操作豁免 |
+| 状态推送 | 宿主合并状态变更后推送，断链时客户端重新获取快照 |
 
 `ControlTransport` 复用单个连接。重连采用退避策略，最短间隔约 500 ms。ArkTS `LocalSocket` 关闭后仍占用线程，直到垃圾回收。约百次重连后，实例可能无法继续接收数据。请求超时后客户端换用新实例（[控制命令语义证据](evidence/2026-10-09-control-semantics.md)、[控制通道 v2 证据](evidence/2026-10-11-control-v2.md)）。
 
 Extension 的 ArkTS 线程还负责保护每个出站 socket。控制处理应尽快返回。TUN 报文不进入 UI IPC。
 
-启动参数经控制通道传递。首次授权后系统以重建的 Want 启动 Extension，不含调用方参数（[授权证据](evidence/2026-10-09-authorization.md)）。Extension 启动后只开放控制端点、不创建 VPN。UI 连接并在 `hello` 后发送 `start{op, profileRef}`，Extension 才创建 VPN。
+启动分为两个步骤。
+
+1. UI 通过 Want 传递一次性启动标识。扩展按[重启交接](#重启交接)校验标识，再开放控制端点。早期[授权实验](evidence/2026-10-09-authorization.md)中观察到的参数缺失不代表当前实现可以省略标识。
+2. UI 完成 `hello` 后，通过控制通道发送 [`start`](../modules/contract/ControlProtocol.ts)。请求包含操作标识 `op`、配置修订 `profileRef` 和可选的会话策略 `policy`。扩展接受请求后才开始创建 VPN。
 
 空闲上限内未收到 `start`，Extension 自行调用 `stopVpnExtensionAbility` 结束（[控制通道 v2 证据](evidence/2026-10-11-control-v2.md)）。
 
@@ -65,15 +68,16 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 
 | 目录 | 所有权与允许依赖 |
 | --- | --- |
-| `apps/harmony/entry/` | UIAbility、页面、应用用例与配置写入。声明 VpnExtensionAbility 并注入 `libproxypane.so`（HAR 不能声明 Ability）。页面只依赖 `modules/contract`、`modules/profile-store` 与 vpn 的 `CoreSelection`（内核标识与离线校验）。会话只经控制通道 |
-| `apps/harmony/vpn/` | VpnExtensionAbility、会话协调器、平台 VPN 封装与组装入口。唯一选择具体内核的位置 |
+| `apps/harmony/entry/` | UIAbility、页面、应用用例与配置写入。声明并实现 [VpnAbility](../apps/harmony/entry/src/main/ets/vpnability/VpnAbility.ets)，注入 `libproxypane.so`（HAR 不能声明 Ability）。页面只依赖 `modules/contract`、`modules/profile-store` 与 vpn 的 `CoreSelection`（内核标识与离线校验）。会话只经控制通道 |
+| `apps/harmony/vpn/` | 会话协调器、平台 VPN 封装与扩展组装。通过 `CoreSelection` 提供固定内核标识和配置派生 |
 | `modules/profile-store/` | 配置仓库（[ADR 0011](decisions/0011-profile-storage-transition.md)）。UI 写入，Extension 只读一个修订 |
 | `modules/contract/` | 领域类型、CoreAdapter 与平台回调定义、控制协议（请求/事件/快照、版本、传输抽象）。不依赖平台 SDK 或具体内核 |
 | `native/bridge/` | Node-API/C ABI、控制服务端、线程转接、内存与回调生命周期 |
-| `native/cores/sing-box/` | sing-box 构建、配置校验与 libbox 集成 |
+| `native/cores/sing-box/` | 内核符号解析、C ABI 声明与 Go 会话所有者 |
+| `spikes/sing-box/` | [内核构建](../spikes/sing-box/build_box.py)和正式应用使用的 [Go 封装](../spikes/sing-box/box_session.go.fixture)，包括离线校验与运行时控制 |
 | `tests/` | 主机单元与契约测试、真机测试脚本与夹具。fake 仅用于故障注入 |
 
-只允许组装入口与内核适配器出现具体实现分支。内核按 coreId 注册，编译与输出目录隔离。当前应用仅绑定包内固定的 sing-box，普通包没有切换入口。[ADR 0015](decisions/0015-dual-core-process-isolation.md) 定义了未来双核包的应用级选择方式。UI 与 Extension 在装载前核对包内清单和进程绑定，配置修订不能改变应用的内核选择。
+只允许组装入口与内核适配器出现具体实现分支。内核按 coreId 注册，编译与输出目录隔离。当前应用仅绑定包内固定的 sing-box，普通包没有切换入口。[ADR 0015](decisions/0015-dual-core-process-isolation.md) 定义了未来双核包的应用级选择方式。UI 与 Extension 在装载前分别核对内核身份和进程绑定，配置修订不能改变应用的内核选择。
 
 ## CoreAdapter 行为约定 v1（提案）
 
@@ -123,14 +127,18 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 
 ### 配置热重载
 
-`TunnelPlan` 包含 TUN 地址、路由和应用分流规则。计划不变时，`ExtensionHost` 通过 `reload` 调用 `SessionOwner::Reload`。
+`TunnelPlan` 包含 TUN 地址、路由和应用分流规则。[宿主](../apps/harmony/vpn/ExtensionHost.ts)受理重载后，先阻止新的节点和模式写入。它最多等已有写入 1 秒。超时仍有写入时返回 `busy`，停止请求优先。
+
+[资源驱动](../apps/harmony/vpn/ResourceSessionDriver.ts)比较新旧计划。计划相同时才进入原生层的 `SessionOwner::Reload`。
 
 1. 用 `PpCoreCheckConfig` 预校验。失败时保留原会话。
 2. 调用 `ProtectionQueue::Suspend` 挂起保护队列。
 3. 调用 `PpCoreClose` 关闭旧内核，再用 `debug.FreeOSMemory()` 释放内存。
 4. 恢复队列。调用 `PpCoreStart` 在同一 `tunFd` 上启动新内核。
 
-计划变化时，扩展返回 `tunnel_plan_changed`，原连接保持可用。协调器随后受控停止并重建 `:vpn`。如果关闭或启动内核失败，扩展立即停机退出。切换配置时，就绪状态、错误、`profileRef`、有效策略和选中状态必须原子更新。
+计划变化时，扩展保留原连接并返回 `tunnel_plan_changed`。该错误和 `reload_unsupported` 都允许[回退到受控重启](../modules/contract/PolicyDecision.ts)。[UI 协调器](../modules/contract/UiSessionController.ts)还要确认原会话和目标配置修订仍有效。
+
+若旧内核关闭失败或新内核启动失败，协调器发起停止。扩展等待释放结算后退出。重载成功时，协调器原子更新操作标识、配置修订和策略，再通知观察者。
 
 ## 平台回调与资源所有权
 
@@ -139,7 +147,7 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 | `TunnelPlan` | 描述 VPN 地址、路由、DNS、MTU 和双栈策略。平台无法兑现计划时拒绝启动 |
 | VPN DNS | 必须指定服务器。否定答复、错误或无应答都可能触发其他 DNS。拦截须用肯定答复（[VPN DNS 证据](evidence/2026-10-09-vpn-dns.md)） |
 | IPv6 | 始终声明地址与 `::/0`，否则 IPv6 流量可能绕过 VPN。网关使用 `fe80::`。系统内核拒绝以 `::` 为网关的路由时，平台不报告失败（[手机平台证据](evidence/2026-10-11-phone-platform.md)、[ADR 0008](decisions/0008-ipv6-bypass.md)） |
-| Extension 启动输入 | 配置参数通过控制通道传入。首次授权后系统以重建的 Want 启动 Extension（[授权证据](evidence/2026-10-09-authorization.md)）。启动输入只有控制通道的 `start{op, profileRef}`（[ADR 0007](decisions/0007-control-channel-v2.md)）。Extension 按引用读取并校验一个不可变修订，不可读或校验失败即拒绝联网 |
+| Extension 启动输入 | 启动许可通过 Want 传递。配置修订和策略通过控制通道传递（[ADR 0007](decisions/0007-control-channel-v2.md)）。Extension 按引用读取并校验一个不可变修订，不可读或校验失败即拒绝联网 |
 | `openTun(plan)` | 在 Extension 内通过已授权平台 API 获取 fd。只允许当前 session 调用，禁止内核自行打开 `/dev/net/tun` |
 | TUN fd | 平台持有原 fd。适配器借用并为实际读写者取得独立副本。逐项记录 dup/close 的所有者，上游已 dup 的实现不得再无意重复 |
 | 出口保护策略 | 逐 socket `protect`（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）。内核 TCP/UDP、DNS、资源获取、探测和节点连接都必须在发送前经保护回调，失败不联网 |
@@ -147,7 +155,7 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 | 保护副本 | 桥接用 `F_DUPFD_CLOEXEC` 复制 fd，只向平台交付副本。即使结果迟到，也要等平台调用结算再关闭副本 |
 | 停止后的保护 | 平台对非 socket 描述符或已销毁的 connection 仍可能返回成功。停止开始后由会话拒绝保护请求（[重复启停证据](evidence/2026-10-09-repeat-cycles.md)） |
 | 出站 socket | 拨号自身的 fd 由内核管理，超时或取消后可立即关闭。迟到的保护只能落在桥接持有的副本上，不会作用于复用该号码的其他连接 |
-| `watchNetwork()` | 只返回底层网络变化。不把 VPN 自身当默认出口，按 generation 丢弃旧事件。切网后新建的受保护连接自动经当前网络外发，内核无需重新绑定接口（[手机平台证据](evidence/2026-10-11-phone-platform.md)）。网络变化只用于处理既有连接与 `Recovering` 状态 |
+| `watchNetwork()` | 只返回底层网络变化。不把 VPN 自身当默认出口，按 generation 丢弃旧事件。切网后新建的受保护连接自动经当前网络外发，内核无需重新绑定接口（[手机平台证据](evidence/2026-10-11-phone-platform.md)）。连接期间防抖重置网络，并更新物理 DNS。会话不切换到单独的恢复状态 |
 | `paths` / 密钥 | 由宿主传入当前配置会话目录与必要资源。拒绝绝对/越界路径。这是受控配置策略，同进程原生内核不具备独立 OS 沙箱隔离 |
 
 原生层的同步回调需要等待 ArkTS 异步执行 `protect`。Native 工作线程可等待有界完成，ArkTS/事件线程不得同步阻塞等待同一个回调。禁止跨线程直接调用持有的 ArkTS 对象。不同内核的 runtime/异步调度器单独适配。等待失败必须终止该连接。
@@ -184,7 +192,7 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 | --- | --- |
 | 更新非运行中的配置 | 保持连接 |
 | 刷新或重导后正文逐字节相同 | 只刷新元数据与配额（`changed: false`），无需重载 |
-| 运行中的配置正文改变 | UI 协调器优先请求 `reload`。仅遇到 `tunnel_plan_changed` 时受控断开并自动重连 |
+| 运行中的配置正文改变 | 优先请求 `reload`。回退条件见[配置热重载](#配置热重载) |
 | 删除运行中的配置或执行 `sweep` | 必须先断开 |
 
 ### 停止与资源释放
@@ -251,7 +259,7 @@ Extension 启动时使用同一套派生规则。
 
 #### 隧道与应用范围
 
-平台创建并持有唯一的 TUN 入站。内核沿用原配置的 `tag`。平台替换地址、MTU 和协议栈等字段，并返回替换说明。
+平台持有 TUN 设备，内核配置只生成一个 TUN 入站。优先沿用首个 TUN 的 `tag`，缺省使用 `tun-in`。平台替换地址、MTU 和协议栈等字段，并返回替换说明。
 
 | 项目 | 平台设置 |
 | --- | --- |
@@ -263,19 +271,23 @@ Extension 启动时使用同一套派生规则。
 
 平台将每条 `/0` 路由标为默认路由。缺少任一地址族的默认路由时，`checkTunnelPlan` 拒绝该计划。内核将 VPN DNS 劫持规则放在路由首位。它启用 `auto_detect_interface`，通过接口控制逐个保护 socket。
 
-默认接管所有应用。首个 `tun` 可提供一份 HarmonyOS 应用包名列表，最多 256 项。派生结果会说明名单的映射。平台不允许两份名单同时出现。
+默认跟随配置。首个 `tun` 可提供单个 HarmonyOS 包名或非空列表。列表在去重前最多 256 项。两种名单互斥，都未提供时接管所有应用。
 
 - `include_package` 映射到 `VpnConfig.trustedApplications`，只接管列出的应用。
 - `exclude_package` 映射到 `VpnConfig.blockedApplications`，排除列出的应用。
 
+[会话策略](../apps/harmony/vpn/SingBoxProfile.ts)可以覆盖配置中的名单。`all` 接管全部应用，`only` 和 `except` 使用各自的手动名单。手动名单为空时接管全部应用。
+
 #### 拒绝条件
 
-以下情况会中止派生并返回诊断码。
+[配置解析器](../apps/harmony/vpn/singbox/ProfileSchema.ts)先校验字段名，再提取允许的字段。同一对象的选项名规范化后重名，或受控字段使用非规范拼写时，返回 `invalid:field_name`。映射中的数据键不按选项名校验。
+
+常见拒绝条件如下。
 
 | 检查项 | 拒绝条件 |
 | --- | --- |
-| 配置大小 | UTF-8 编码超过 1 MiB |
-| DNS | 缺少服务器，服务器缺少 `type`，或类型为 `dhcp`、`mdns` |
+| 配置大小 | 原文或派生后的内核配置按 UTF-8 编码超过 1 MiB |
+| DNS | 没有服务器，或 `type` 不是非空字符串。明确拒绝 `legacy`、`dhcp`、`mdns` |
 | 出口绑定 | 保留的配置中任何层级含 `bind_interface`、`inet4_bind_address` 或 `inet6_bind_address` |
 | 特权拨号 | 任何层级含 `routing_mark`、`netns` 或 `protect_path` |
 | 路由 | 设置了 `default_interface`、`default_mark`、`override_android_vpn`、`dhcp_lease_files`，或设置了 `auto_detect_interface: false` |
@@ -301,7 +313,7 @@ Extension 启动时使用同一套派生规则。
 
 1. 每条连接先发送 `hello`。修订号包含应用版本码、安装更新时间、内核 ID 和桥 ABI。
 2. 握手失败时，服务端丢弃该连接的排队帧。握手成功后，后续请求必须携带本进程的 `epoch`。
-3. 首个 `start{op, profileRef}` 创建进程内唯一的 `ExtensionSession`。相同操作重复请求时返回快照，其他操作返回 `busy`。
+3. 首个 `start` 创建进程内唯一的 `ExtensionSession`。会话期间重复原启动操作会返回快照。使用其他启动标识返回 `busy`，扩展退出期间返回 `ending`。
 
 `ResourceSessionDriver` 通过 `ProfilePreparation` 准备 `HarmonyTunnel` 和 `NativeCoreResource`。即使会话已干净停止，当前进程也不再接受新的启动。
 
@@ -320,9 +332,9 @@ Extension 启动时使用同一套派生规则。
 - 在线进入全局模式时，应用生成的内部选择器会再次指定目标。
 - 原生选择器沿用内核选中项。首页和节点页共用分组结果，用户主动选择出口时才切换成员。
 - `ExtensionHost` 通过 `get_mode`、`set_mode` 和 `select` 在线切换模式与出口，无需重启 `:vpn`。重载期间拒绝并发的 `set_mode` 和 `select`。
-- `ServiceSnapshot` 返回权威的 `profileRef` 和生效的 `policy`。`waiting` 阶段省略这些字段。
+- `ServiceSnapshot` 在 `waiting` 阶段省略 `profileRef` 和 `policy`。其他阶段按可用值返回。启动中的配置引用不能证明内核已连接。
 
-`HarmonyNetworkMonitor` 需要 `ohos.permission.GET_NETWORK_INFO`，监听时排除 `BEARER_VPN`。物理网络变化经防抖后触发 `sessionResetNetwork()`（`PpBoxResetNetwork`）。
+`HarmonyNetworkMonitor` 需要 `ohos.permission.GET_NETWORK_INFO`，监听时排除 `BEARER_VPN`。物理网络变化经防抖后触发 `sessionResetNetwork()`（`PpBoxResetNetwork`）。如果定时器到期时重置仍在执行，宿主记下一次待处理请求。当前调用结束后重新安排防抖。
 
 `ExtensionHost` 串行应用最新的 `sessionSetLocalDns`。更新失败时等下次通知再试。
 
@@ -330,15 +342,18 @@ Extension 启动时使用同一套派生规则。
 
 UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`）连接扩展。启动前先尝试 `attach` 现有端点，避免重复调用 `startVpnExtensionAbility`。快照不包含内核或平台的原始错误。
 
-请求超时或遇到意外 EOF 时，客户端进入 `syncing` 并丢弃旧传输实例。客户端按退避策略重连，成功后自动恢复订阅。只有重连遇到 `ECONNREFUSED` 或 `ENOENT` 时，才根据端点错误判定 `service_ended`。
+[控制客户端](../modules/contract/ControlSessionClient.ts)在没有停止意图且会话未结束时，遇到意外断链就进入 `syncing`，丢弃旧传输实例。重连默认从 500 ms 开始退避，最长间隔 4 秒。首次附着遇到暂时性错误后最多自动重试 3 次。已连接后意外断链不受这 3 次限制。
 
-以下任一条件触发退出。
+重连后若收到 `ending` 且会话为 `Idle` 或 `Failed` 的快照，客户端确认服务结束。否则按需恢复订阅。附着或重连遇到[端点已消失](../modules/contract/ControlTransport.ts)的错误时，也可判定 `service_ended`。单次超时或 EOF 不足以判定服务退出。
 
-- 启动后 10 秒内没有收到 `start`。
-- 启动前收到 `stop`。
+以下情况触发宿主退出。
+
+- 控制端点打开失败。
+- 端点打开后 10 秒内没有收到 `start`，或启动前收到 `stop`。
+- 创建会话失败，或首个启动请求未被会话接受。
 - 会话释放已结算。此时回复中的 `phase` 为 `ending`。
 
-扩展先发送在途请求的回复和终态事件，再关闭所有客户端。引擎最多等待 1.5 秒发送剩余数据。最后停止端点并调用 `stopVpnExtensionAbility`。
+宿主先等在途处理结束，再发送终态事件并关闭客户端。等待在途处理和客户端关闭共用 1.5 秒预算。[原生服务端](../native/bridge/control/control_server_engine.cpp)为每条关闭中的连接设置 1 秒发送期限。宿主不保证超时后仍能送达所有回复。最后停止端点并调用 `stopVpnExtensionAbility`。
 
 ### 熄屏清理
 
@@ -348,7 +363,7 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 `HarmonyScreenMonitor` 仅订阅 `usual.event.SCREEN_OFF`。连接期间，宿主调用 `sessionCloseIdleConnections()`（`PpBoxCloseIdleConnections`）。各出站和 DNS 传输自行回收空闲连接。
 
-- 清理尚未完成时，合并重复事件。
+- 清理期间收到的熄屏事件直接丢弃。清理结束后不补执行。
 - 重载或停止期间跳过新事件。重载后宿主不重放旧事件。
 - 清理失败时记录错误。下次熄屏仍可触发清理。
 
@@ -474,34 +489,33 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 资源驱动独占每次准备返回的平台与内核资源。平台封装不自行派生路由。Native 适配负责 TUN 副本、保护副本和回调的最终释放。进程内的会话上限与 Extension 结束见[平台回调与资源所有权](#平台回调与资源所有权)。驱动在销毁平台 VPN 前等待在途保护与 Native 回调排空，失败保留对应所有者供重试。
 
-sing-box 的一次性关闭若失败，或 New/Start 返回错误而无法确认内部清理结果，保留清理未确认状态并拒绝进程内重启。后续停止仍返回失败，不把第二次 Close 的已关闭错误解释为成功。仅进程结束后才能重新核验资源。不能据此跳过平台 VPN 与回调释放验证。当前实现边界及验证见下方任务。
+sing-box 的一次性关闭若失败，或 New/Start 返回错误而无法确认内部清理结果，保留清理未确认状态并拒绝进程内重启。后续停止仍返回失败，不把第二次 Close 的已关闭错误解释为成功。仅进程结束后才能重新核验资源。不能据此跳过平台 VPN 与回调释放验证。
 
-下图描述跨层会话流程。[扩展协调器](../apps/harmony/vpn/SessionCoordinator.ts)只维护[五种会话状态](../modules/contract/Session.ts)。授权由[应用入口](../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets)协调，配置准备与底层网络变化由[扩展组装层](../apps/harmony/vpn/HarmonyExtensionAssembly.ets)接入。图中的 Authorizing、Preparing、Recovering 表示这些步骤，不能作为扩展状态值读取。
+下图只列出[扩展协调器](../apps/harmony/vpn/SessionCoordinator.ts)维护的[五种会话状态](../modules/contract/Session.ts)。
+[应用入口](../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets)负责授权。配置准备属于 `Starting` 阶段。
+[扩展组装层](../apps/harmony/vpn/HarmonyExtensionAssembly.ets)接入物理网络变化。重置网络本身不改变会话状态。
 
 ```mermaid
 stateDiagram-v2
   [*] --> Idle
-  Idle --> Authorizing: connect
-  Authorizing --> Preparing: granted
-  Authorizing --> Idle: denied or cancelled
-  Preparing --> Starting: validated and platform ready
+  Idle --> Starting: start accepted
   Starting --> Connected: core ready
-  Connected --> Recovering: underlying network changed
-  Recovering --> Connected: recovered
-  Preparing --> Stopping: failure or cancel
-  Starting --> Stopping: failure or cancel
-  Connected --> Stopping: disconnect or revoked
-  Recovering --> Stopping: failure or cancel
+  Starting --> Stopping: failure, timeout or stop
+  Connected --> Stopping: stop or destructive reload failure
   Stopping --> Idle: resources released
-  Stopping --> Failed: cleanup unresolved
-  Failed --> Idle: cleanup verified
+  Stopping --> Failed: cleanup failed
+  Failed --> Stopping: retry stop
 ```
+
+停止等待超时会返回带 `stop_timeout` 的 `Stopping` 快照。后台释放继续执行。图中的重试是协调器支持的转换。正式扩展在释放结算后请求退出，不等待下一次重试。
 
 扩展受理启动后异步获取资源，允许停止请求取消启动。UI 执行器拒绝忙碌时的重复启动。
 
-按[控制协议](../modules/contract/ControlProtocol.ts)，握手建立 `epoch`，请求用 `id` 匹配应答，启动和重载用 `operationId` 区分操作。[控制客户端](../modules/contract/ControlSessionClient.ts) 丢弃旧传输的帧、没有待处理请求的应答，以及 `epoch` 不匹配或 `seq` 不递增的事件。订阅事件只有状态和流量，策略组及日志按请求读取。
+按[控制协议](../modules/contract/ControlProtocol.ts)，握手建立 `epoch`，请求用 `id` 匹配应答，启动和重载请求用 `op` 区分操作。会话快照中的对应字段为 `operationId`。[控制客户端](../modules/contract/ControlSessionClient.ts) 丢弃旧传输的帧、没有待处理请求的应答，以及 `epoch` 不匹配或 `seq` 不递增的事件。订阅事件只有状态和流量，策略组及日志按请求读取。
 
-错误包含 `code`、`stage`、`retryable`、脱敏说明和诊断 ID。界面按错误码展示文案。统一错误码覆盖权限拒绝或撤销、配置无效和能力不支持。运行时还区分 TUN 创建失败、socket 保护失败、内核启动失败、网络丢失和清理失败。
+控制请求失败时，`ControlResponse.error` 携带错误码。`ServiceSnapshot.reason` 可提供启动失败的诊断码。
+`SessionSnapshot.error` 仅区分 `none`、`start_failed`、`start_timeout`、`stop_timeout` 和 `cleanup_failed`。
+界面按错误码展示文案。控制协议没有通用的 `stage`、`retryable` 或诊断 ID 字段。
 
 ### 重启交接
 
@@ -570,7 +584,7 @@ IPC 的连接状态独立于上述 VPN 状态机。通道断开先标记状态�
 | --- | --- |
 | 入口主进程退出 | 结束本次应用运行会话。重开时只恢复持久化配置，不恢复 `connected`，不自动启动 VPN |
 | 仅 Extension 退出 | UI 清除旧 `serviceEpoch` 的操作和投影，显示中断或待确认。用户可以主动重连。新服务必须使用新的 `epoch` |
-| 仅 IPC 中断 | 允许有限重连已有服务并读取快照。不得调用 `startVpnExtensionAbility` 拉起新服务 |
+| 仅 IPC 中断 | 按[控制连接与退出](#控制连接与退出)重连已有服务并读取快照。不得调用 `startVpnExtensionAbility` 拉起新服务 |
 
 用户停止或撤销授权优先。此时禁止恢复连接业务。为执行和确认停止，可以重连已有端点，也可以调用经验证的平台停止接口。IPC 失联时断开按钮仍应可用。停止未确认时显示正在停止或结果未知。持久化记录不能证明服务仍然存活。
 
@@ -580,14 +594,16 @@ IPC 的连接状态独立于上述 VPN 状态机。通道断开先标记状态�
 
 当前构建脚本只接受一个已适配的具体 coreId。双核目标要求显式列出两个固定实现，核对包内容、符号、传递依赖和运行时装载记录。缺失、多余、未知或未适配的实现均拒绝。内核控制 API 默认不监听网络。若必须经本机 HTTP 控制器，须验证回环绑定、鉴权、端口生命周期与关闭清理，不暴露给局域网。
 
-[内核注册表](../config/cores.json)固定了 sing-box 的上游提交、工具链、构建标签、ABI 声明和产物摘要。[`apps/harmony/build.py`](../apps/harmony/build.py)负责校验这些输入。mihomo 和 clash-rs 仍是候选实现，缺少构建适配，选择即失败。
+[内核注册表](../config/cores.json)登记 sing-box 的上游提交、工具链、构建标签、ABI 声明与产物摘要。
+[内核构建脚本](../spikes/sing-box/build_box.py)按固定源码和工具链构建库。[应用构建脚本](../apps/harmony/build.py)校验库的格式、SONAME、导出符号、头文件和固定摘要。
+mihomo 和 clash-rs 缺少构建适配，选择即失败。
 
-接入新实现时，固定上游 tag 和 commit、源码校验和、依赖锁及补丁。同时固定语言、SDK、Native 工具链和编译选项。发布构建拒绝 null 和浮动分支。
+`debug` 和 `candidate` 各自输出 HAP、SPDX 清单和 `manifest.json`。清单中可核对以下信息。
 
-各实现分别命名产物并生成 SBOM。产物记录以下信息。
+- 内核身份与版本包括 `coreId`、`familyId`、`coreVersion`、`revision` 和 `abi`。
+- `librarySha256` 标识输入库。`files` 记录产物信息。
+- `baseCommit` 与 `source` 区分工作区构建和提交构建。只有隔离候选包额外记录 `installedDependenciesSha256`。
 
-- 应用与源码版本，包括 appVersion、SDK 版本和源码版本。
-- 内核身份与版本，包括 familyId、coreId、coreVersion 和 coreRevision。
-- 兼容性信息，包括 bridgeAbiVersion、configSchemaVersion 和兼容矩阵版本。
+**双核发布目标。** 接入新实现时，固定上游 tag 和 commit、源码校验和、依赖锁及补丁。同时固定语言、SDK、Native 工具链和编译选项。发布构建拒绝 null 或浮动分支。发布记录还应覆盖应用、配置格式、兼容矩阵和 SDK 的版本。
 
 同一 HAP 的清单和 SBOM 须覆盖所有随包内核。跨内核升级必须按目标内核与版本重新校验原配置，规则见 [ADR 0003](decisions/0003-clash-family-compatibility.md)。

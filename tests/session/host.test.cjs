@@ -1317,7 +1317,7 @@ async function main() {
     await sleep(10);
 
     screenOff();
-    screenOff(); // Coalesce while cleanup is in flight.
+    screenOff(); // Drop overlapping events without scheduling a follow-up cleanup.
     await tick();
     assert.equal(cleanupCalls, 1);
     // Case A: Concurrent reload while Reload #1 is awaiting setLocalDns.
