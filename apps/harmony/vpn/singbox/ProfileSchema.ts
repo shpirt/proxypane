@@ -148,6 +148,59 @@ function deriveLog(root: JsonObject, notes: string[]): void {
   }
 }
 
+// Dial options refused wherever they appear (outbounds, endpoints, DNS servers, ntp, route rule actions,
+// nested dialers such as TLS or shadowtls handshakes). With a binding set, the pinned sing-box drops the
+// interface control that carries per-socket protection (common/dialer/default.go). The others need
+// privileges or helpers an app does not have: routing_mark (SO_MARK, CAP_NET_ADMIN), netns (setns),
+// protect_path (an Android VPN service socket).
+export const DIAL_REFUSED = ['bind_interface', 'inet4_bind_address', 'inet6_bind_address', 'routing_mark', 'netns',
+  'protect_path'];
+
+export const ROUTE_ACTION_FIELDS = ['action', 'outbound', 'override_address', 'override_port', 'network_strategy',
+  'fallback_delay', 'udp_disable_domain_unmapping', 'udp_connect', 'udp_timeout', 'tls_fragment',
+  'tls_fragment_fallback_delay', 'tls_record_fragment', 'tls_spoof', 'tls_spoof_method'];
+
+const CONTROLLED_FIELDS = new Set<string>(TOP_LEVEL_ALLOWED.concat(KNOWN_STRUCTURAL_KEYS, DIAL_REFUSED,
+  ROUTE_ACTION_FIELDS, [
+  'type', 'tag', 'path', 'output', 'rules', 'auto_detect_interface', 'default_interface', 'default_mark',
+  'override_android_vpn', 'strategy', 'final', 'mode', 'inbound', 'clash_mode', 'invert',
+  'port', 'port_range', 'protocol', 'default', 'default_mode', 'include_package', 'exclude_package',
+  'address', 'mtu', 'auto_route', 'strict_route', 'stack', 'interface_name', 'dns_mode', 'disabled', 'level'
+]));
+
+export function fileOption(key: string): boolean {
+  return key.endsWith('_path') || key.endsWith('_directory') || key.endsWith('_file') ||
+    key.endsWith('_files') || key === 'output';
+}
+
+// The core matches option names with Go SimpleFold. Only long s and the Kelvin
+// sign share a fold class with ASCII letters outside ASCII itself.
+function optionName(key: string): string {
+  return key.replace(/\u017f/g, 's').replace(/\u212a/g, 'k').toLowerCase();
+}
+
+/** Reject ambiguous options before projecting any fields. Map keys are data,
+ * but objects stored under those keys still need validation. */
+function checkOptionNames(value: Json, dataKeys: boolean = false): void {
+  if (Array.isArray(value)) {
+    value.forEach((item: Json) => checkOptionNames(item));
+    return;
+  }
+  if (!isObject(value)) return;
+  const seen = new Set<string>();
+  Object.keys(value).forEach((key: string) => {
+    if (!dataKeys) {
+      const name = optionName(key);
+      if (seen.has(name) || (name !== key && (CONTROLLED_FIELDS.has(name) || fileOption(name)))) {
+        throw new DerivationError('invalid:field_name');
+      }
+      seen.add(name);
+    }
+    const map = !dataKeys && (key === 'headers' || key === 'handshake_for_server_name' || key === 'predefined');
+    checkOptionNames(value[key], map);
+  });
+}
+
 export function parseProfile(body: string, notes: string[]): JsonObject {
   if (utf8Length(body) > MAX_CONFIG_BYTES) {
     throw new DerivationError('too_large:profile');
@@ -161,6 +214,7 @@ export function parseProfile(body: string, notes: string[]): JsonObject {
   if (!isObject(parsed)) {
     throw new DerivationError('invalid:root');
   }
+  checkOptionNames(parsed);
   const src: JsonObject = parsed;
   const root: JsonObject = {};
   Object.keys(src).forEach((key: string) => {

@@ -1,5 +1,5 @@
 import {
-  DerivationError, Json, JsonObject, isObject, objectAt, arrayAt, copyObject
+  DerivationError, Json, JsonObject, isObject, objectAt, arrayAt, copyObject, ROUTE_ACTION_FIELDS
 } from './ProfileSchema';
 import { VPN_DNS } from './InboundDerivation';
 import { findExplicitModeName, RoutingPlan } from './RoutingPlan';
@@ -89,9 +89,7 @@ function scopeRuleToClashMode(rule: JsonObject, mode: string): JsonObject {
       rules: [{ clash_mode: mode } as Json, inner as Json]
     };
     // v1.14.7 evaluates only the outer action of a logical rule.
-    for (const key of ['action', 'outbound', 'override_address', 'override_port', 'network_strategy',
-      'fallback_delay', 'udp_disable_domain_unmapping', 'udp_connect', 'udp_timeout', 'tls_fragment',
-      'tls_fragment_fallback_delay', 'tls_record_fragment', 'tls_spoof', 'tls_spoof_method']) {
+    for (const key of ROUTE_ACTION_FIELDS) {
       if (inner[key] !== undefined) {
         outer[key] = inner[key];
         delete inner[key];
