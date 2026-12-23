@@ -76,7 +76,7 @@ async function checkPowerCommands() {
     assert.equal(h.count('startVpnExtension') - starts, Number(phase === 'idle' || phase === 'restart'), phase);
     // A cancelled launch that completes late needs a second, serialized cleanup.
     const expectedStops = phase === 'starting' ? 2 : Number(canStop || phase === 'restart' || phase === 'stopping');
-    assert.equal(h.count('stop') - stops, expectedStops, phase); // rejects: duplicate stop RPC
+    assert.equal(h.count('stop') - stops, expectedStops, phase);
     h.nodesCtrl.dispose();
     s.dispose();
   }
@@ -128,7 +128,7 @@ async function checkRestartConfirmation() {
 }
 
 async function main() {
-  await checkPowerCommands();
+  await checkPowerCommands(); // rejects: duplicate stop RPC
   // A delayed tap must not enter beginConnect again after the session went online.
   {
     const h = observe();
