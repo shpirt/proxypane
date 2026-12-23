@@ -1208,6 +1208,26 @@ async function main() {
     assert.equal(h.unexpectedLogs.length, 0);
   }
 
+  // The selected revision moves before the asynchronous body read replaces the tiles.
+  for (const ref of ['prof-b:r1', 'prof-a:r2']) {
+    const h = setupHarness();
+    const groups = h.client.groupsPages[0].groups;
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    h.nodesCtrl.projectOfflineGroups(groups, makeRouting(), {});
+    h.setSelectedRef(ref);
+    const id = ref.split(':')[0];
+    h.session.setSelectedProfile(id, makeRouting());
+    h.nodesCtrl.runSelectNode('Proxy', 'jp-01');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(h.persistedNodes, []);
+    assert.equal(h.nodesCtrl.snapshot().offlineNodeGroups[0].selected, groups[0].selected);
+    h.nodesCtrl.projectOfflineGroups(groups, makeRouting(), {});
+    await h.nodesCtrl.selectNode('Proxy', 'jp-01');
+    assert.deepEqual(h.persistedNodes, [{ pId: id, gId: 'Proxy', nId: 'jp-01' }]);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
   // 5. UiNodesController offline pre-selection, probe filtering of block/dns, and cancelProbe
   {
     const h = setupHarness();
