@@ -1077,7 +1077,7 @@ async function main() {
     old.controller.refreshAll();
     await waitIdle(old.controller);
     assert.deepEqual(calls, ['https://sub.example/b']);
-    assert.match(old.toasts.at(-1), /1\/1 个订阅/);
+    assert.equal(old.toasts.at(-1), '1 个订阅更新成功');
     assert.equal(old.controller.snapshot().profiles[1].name, 'Renamed');
   }
 
