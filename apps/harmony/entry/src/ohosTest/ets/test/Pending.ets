@@ -52,12 +52,15 @@ export async function profileRefresh(driver: Driver): Promise<void> {
   await tab(driver, 'profiles');
   await tap(driver, 'profile-select-1');
   await selected(driver, 'profile-select-1', true);
-  const refresh = 'profile-refresh-1';
+  const refresh = 'profiles-refresh-all-btn';
   if (!await driver.waitForComponent(ON.id(refresh).enabled(true), 4000)) throw new Error('Selection incomplete');
   const signals = uiSignals();
   try {
     signals.vpnConnected = true;
     await pending(driver, 'ui-refresh', refresh, async (): Promise<void> => {
+      for (const id of [refresh, 'profile-refresh-1']) {
+        if (!await driver.waitForComponent(ON.id(id).enabled(false), 1500)) throw new Error('Refresh unlocked ' + id);
+      }
       await tab(driver, 'home');
       await tap(driver, 'home-app-proxy-card');
       await expectRefreshBusy(driver);

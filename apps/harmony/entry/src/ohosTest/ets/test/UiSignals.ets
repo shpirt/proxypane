@@ -13,6 +13,7 @@ export class UiSignals {
   filtered: boolean = false;
   language: LanguagePreference = 'system';
   profileLanguage: LanguagePreference | undefined = undefined;
+  failSubscriptionB: boolean = false;
   filter: ConnectionStateFilter = 'active';
   vpnConnected: boolean = false;
   private refresh: Barrier = new Barrier();

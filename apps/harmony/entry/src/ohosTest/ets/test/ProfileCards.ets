@@ -46,7 +46,8 @@ async function capture(driver: Driver, phase: string, baseline: string): Promise
   if (await geometry(driver) !== baseline) throw new Error('Profile layout moved ' + phase);
   if (await driver.findComponent(ON.text(await appLabel('in_use')))) throw new Error('Unexpected running label');
   const locked = phase === 'switching' || phase === 'reconnecting';
-  for (const id of ['profile-select-0', 'profile-select-1', 'profile-refresh-1', 'profiles-add-btn']) {
+  for (const id of ['profile-select-0', 'profile-select-1', 'profile-refresh-1', 'profiles-refresh-all-btn',
+    'profiles-add-btn']) {
     if (!await driver.findComponent(ON.id(id).enabled(!locked))) throw new Error('Write lock ' + id + ' ' + phase);
   }
   const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
@@ -141,7 +142,6 @@ export async function profileCards(driver: Driver): Promise<void> {
   await tab(driver, 'profiles');
   await selected(driver, 'profile-select-0', true);
   await selectionMarker(driver, 0);
-  if (await driver.findComponent(ON.id('profiles-refresh-all-btn'))) throw new Error('Duplicate refresh');
   await required(driver, 'profile-refresh-1');
   const time = await (await required(driver, 'profile-time-1')).getText();
   if (!time.trim()) throw new Error('Missing update time');
@@ -304,13 +304,29 @@ export async function profileSubscriptions(driver: Driver): Promise<void> {
     if (!await driver.waitForComponent(ON.id('profiles-refresh-all-btn').enabled(true), 3000)) {
       throw new Error('Batch refresh unavailable');
     }
+    signals.failSubscriptionB = true;
+    const mixed = (await appLabel('subscription_updates_mixed')).replace('{0}', '1').replace('{1}', '1');
+    const reason = (await appLabel('update_failed_reason')).replace('{0}', await appLabel('error_http_status'));
+    await tap(driver, 'profiles-refresh-all-btn');
+    if (!await driver.waitForComponent(ON.text(mixed), 5000)) throw new Error('Missing mixed refresh summary');
+    if (!await driver.waitForComponent(ON.id('profile-refresh-error-1').text(reason), 3000) ||
+      await driver.findComponent(ON.id('profile-refresh-error-0')) ||
+      await driver.findComponent(ON.id('profiles-error-banner'))) {
+      throw new Error('Refresh reason must appear only on the failed card');
+    }
+    signals.failSubscriptionB = false;
+    if (!await driver.waitForComponent(ON.id('profiles-refresh-all-btn').enabled(true), 3000)) {
+      throw new Error('Refresh still locked after partial failure');
+    }
     await tap(driver, 'profiles-refresh-all-btn');
     for (const index of [0, 1]) {
       if (!await driver.waitForComponent(ON.text('789 B', MatchPattern.CONTAINS)
         .within(ON.id('profile-card-' + index)), 5000)) throw new Error('Missing refreshed quota ' + index);
     }
+    await gone(driver, 'profile-refresh-error-1');
     await selected(driver, 'profile-select-1', true);
   } finally {
+    signals.failSubscriptionB = false;
     signals.profileLanguage = undefined;
     signals.language = language;
   }

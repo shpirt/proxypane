@@ -1,6 +1,6 @@
 import { Driver, MatchPattern, ON } from '@kit.TestKit';
 import { gone } from './Checks';
-import { inside, nodes, required, restart, tab, tap } from './Actions';
+import { appLabel, inside, nodes, required, restart, tab, tap } from './Actions';
 
 export async function selected(driver: Driver, id: string, value: boolean): Promise<void> {
   if (!await driver.waitForComponent(ON.id(id).selected(value), 3000)) throw new Error('Selection ' + id);
@@ -120,7 +120,10 @@ export async function editProfile(driver: Driver): Promise<void> {
 export async function profiles(driver: Driver): Promise<void> {
   await tab(driver, 'profiles');
   await required(driver, 'profile-card-0');
-  if (await driver.findComponent(ON.id('profiles-refresh-all-btn'))) throw new Error('Refresh without subscriptions');
+  await tap(driver, 'profiles-refresh-all-btn');
+  if (!await driver.waitForComponent(ON.text(await appLabel('no_subscriptions_to_update')), 2000)) {
+    throw new Error('Missing no-subscriptions toast');
+  }
   for (const first of [true, false]) {
     await tap(driver, 'profiles-add-btn');
     await tap(driver, 'add-menu-subscription');

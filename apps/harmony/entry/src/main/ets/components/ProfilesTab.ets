@@ -343,15 +343,6 @@ export struct ProfilesTab {
       'pending' : 'idle';
   }
 
-  private hasMultipleSubscriptions(): boolean {
-    let count = 0;
-    for (const item of this.catalog.profiles) {
-      if (item.source === 'subscription') count++;
-      if (count === 2) return true;
-    }
-    return false;
-  }
-
   @Builder
   private buildAddMenu() {
     Menu() {
@@ -386,27 +377,25 @@ export struct ProfilesTab {
           .fontColor(ThemeColors.textPrimary)
           .layoutWeight(1)
 
-        if (this.catalog.profiles.length > 0) {
-          Row({ space: 2 }) {
-            if (this.hasMultipleSubscriptions()) {
-              Row() {
-                ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise') })
-              }
-              .id('profiles-refresh-all-btn')
-              .focusable(true)
-              .width(ThemeSpacing.touchMinHeight)
-              .height(ThemeSpacing.touchMinHeight)
-              .justifyContent(FlexAlign.Center)
-              .enabled(!this.catalog.writeBlocked)
-              // Selection also locks actions briefly. Dim the toolbar only for subscription refreshes.
-              .opacity(this.catalog.refreshingProfileId.length > 0 ? 0.45 : 1)
-              .accessibilityText(tr('update_all_subscriptions'))
-              .bindTips(tr('update_all_subscriptions'))
-              .onClick((): void => {
-                this.controller?.refreshAll();
-              })
-            }
+        Row({ space: 2 }) {
+          Row() {
+            ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise') })
+          }
+          .id('profiles-refresh-all-btn')
+          .focusable(true)
+          .width(ThemeSpacing.touchMinHeight)
+          .height(ThemeSpacing.touchMinHeight)
+          .justifyContent(FlexAlign.Center)
+          .enabled(!this.catalog.writeBlocked)
+          // Selection also locks actions briefly. Dim the toolbar only for subscription refreshes.
+          .opacity(this.catalog.refreshingProfileId.length > 0 ? 0.45 : 1)
+          .accessibilityText(tr('update_all_subscriptions'))
+          .bindTips(tr('update_all_subscriptions'))
+          .onClick((): void => {
+            this.controller?.refreshAll();
+          })
 
+          if (this.catalog.profiles.length > 0) {
             Row() {
               ToolbarAction({ icon: $r('sys.symbol.plus') })
             }
