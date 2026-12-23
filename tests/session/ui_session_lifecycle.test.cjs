@@ -128,7 +128,7 @@ async function checkRestartConfirmation() {
 }
 
 async function main() {
-  await checkPowerCommands();
+  await checkPowerCommands(); // rejects: duplicate stop RPC
   // A delayed tap must not enter beginConnect again after the session went online.
   {
     const h = observe();
@@ -183,7 +183,12 @@ async function main() {
     assert.equal(h.count('stop'), 1);
     assert.equal(h.notifications.at(-1), 'service_ended');
     assert.equal(h.states.at(-1).connectBusy, true);
-    if (change === 'stop') h.session.runDisconnect();
+    assert.equal(h.session.canCancelUi(), true);
+    if (change === 'stop') {
+      h.session.runDisconnect();
+      assert.equal(h.count('stop'), 1);
+      assert.equal(h.session.canCancelUi(), false);
+    }
     if (change === 'revision') h.setSelectedRef('prof-a:r2');
     if (change === 'dispose') h.session.dispose();
     await drain();
@@ -219,10 +224,15 @@ async function main() {
       return ended ? result : { ended: false };
     };
     const first = h.session.disconnectVpn();
+    assert.equal(h.session.snapshot().stopBusy, true);
+    assert.equal(h.session.canSelectNode(), false);
+    h.session.runReconnect();
+    assert.equal(h.session.snapshot().connectBusy, false);
     const second = h.session.disconnectVpn();
-    assert.equal(h.count('stop'), 1); // rejects: duplicate stop RPC
+    assert.equal(h.count('stop'), 1);
     gate.resolve();
     assert.deepEqual(await Promise.all([first, second]), [ended, ended]);
+    assert.equal(h.session.snapshot().stopBusy, false);
     assert.deepEqual(h.events.slice(-2), [[1, 'stop'], [1, ended ? 'stopped' : 'unconfirmed']]);
     if (!ended) {
       h.client.stop = stop;

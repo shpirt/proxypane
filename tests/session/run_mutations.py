@@ -71,7 +71,7 @@ MUTATIONS = [
     ('user races replay in flight', 'modules/contract/UiNodesController.ts',
      'return replay.result.then((): boolean => current());', 'return undefined;', 'ui_controllers.test.cjs'),
     ('nodes bypass home reservation', 'modules/contract/UiNodesController.ts',
-     'if (this.ports.isGlobalSelectionBusy(groupId)) {', 'if (false) {', SELECTION),
+     'if (!this.ports.canSelectNode() || this.ports.isGlobalSelectionBusy(groupId)) {', 'if (!this.ports.canSelectNode()) {', SELECTION),
     ('profile switch inherits previous outbound', 'modules/contract/OutboundPolicy.ts',
      'globalOutbound: savedMember,', 'globalOutbound: policy.globalOutbound,', 'ui_controllers.test.cjs'),
     ('mixed port range treated as DNS', SINGBOX + 'RouteDerivation.ts',

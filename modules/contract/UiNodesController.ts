@@ -55,6 +55,7 @@ export interface UiNodesPorts {
   getOperationId: () => string;
   getEpoch: () => string;
   getSelectedRouting: () => ProfileRoutingCapabilities | undefined;
+  canSelectNode: () => boolean;
   isGlobalSelectionBusy: (groupId: string) => boolean;
   retryRunningRouting?: () => void;
   getActiveRouting: () => ProfileRoutingCapabilities | undefined;
@@ -256,7 +257,7 @@ export class UiNodesController {
 
   runSelectNode(groupId: string, nodeId: string): void {
     if (this.disposed) return;
-    if (this.ports.isGlobalSelectionBusy(groupId)) {
+    if (!this.ports.canSelectNode() || this.ports.isGlobalSelectionBusy(groupId)) {
       this.ports.onToast(tr('node_operation_pending'));
       return;
     }
@@ -333,9 +334,9 @@ export class UiNodesController {
       if (this.disposed) return;
       if (valid && active && active.next !== undefined) {
         this.runSelectNode(active.groupId, active.next);
-      } else {
-        this.finishOperation();
+        if (this.nodesBusy) return;
       }
+      this.finishOperation();
     });
   }
 
@@ -511,6 +512,7 @@ export class UiNodesController {
   }
 
   async selectNode(groupId: string, nodeId: string): Promise<void> {
+    if (this.disposed || !this.ports.canSelectNode()) return;
     if (!isControlEnabled(this.ports.coreDescriptor, 'nodeSelection')) {
       return;
     }
@@ -547,7 +549,7 @@ export class UiNodesController {
       return;
     }
     const pending = this.claimReplay(groupId);
-    if (pending && (!await pending || !isCurrent())) return;
+    if (pending && (!await pending || !isCurrent() || !this.ports.canSelectNode())) return;
     const captured: OnlineSelectionIdentity = {
       profileId: this.ports.getRunningProfileId(),
       operationId: this.ports.getOperationId()

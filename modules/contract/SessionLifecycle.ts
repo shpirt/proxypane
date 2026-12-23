@@ -189,6 +189,10 @@ export class SessionLifecycle {
     return this.interrupted(attempt, endpoint, rev, !existing) ? 'handled' : 'ready';
   }
 
+  cancelRestart(): void {
+    this.attempt++;
+  }
+
   async requestStop(perform: () => Promise<boolean>): Promise<boolean> {
     // Even a second caller joining this RPC invalidates an earlier restart.
     this.attempt++;

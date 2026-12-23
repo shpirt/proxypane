@@ -5,14 +5,14 @@ const { setupHarness, makeRouting } = require('./ui_harness.cjs');
 const { SessionPresentation } = require('./presentation.cjs');
 
 // Insert one competing stop before each completion of a normal reconnect.
-// Joining the first stop creates no new RPC. Otherwise both pending ports
+// Joining the first stop or cancelling settle creates no RPC. After launch both ports
 // must return, in either order. Cancellation cuts off the remaining suffix.
 function reconnectTraces() {
   const chain = ['stopAck', 'settle', 'launched'];
   const paths = [['reconnect', ...chain]];
   for (const [index, pending] of chain.entries()) {
     const prefix = ['reconnect', ...chain.slice(0, index), 'stopAgain'];
-    if (index === 0) paths.push([...prefix, pending]);
+    if (pending !== 'launched') paths.push([...prefix, pending]);
     else paths.push([...prefix, pending, 'secondAck'], [...prefix, 'secondAck', pending]);
   }
   return paths.sort((a, b) => a.length - b.length);
@@ -70,10 +70,9 @@ async function reconnect(path) {
         const view = new SessionPresentation();
         view.update(s.snapshot(), s);
         view.canStart = s.showStartEnabled(true, true);
-        // During settle the command is internal only; the button is disabled.
-        assert.equal(view.powerAction(true), ended && !requested ? 'disabled' : 'stop');
+        assert.equal(view.powerAction(true), 'stop');
         cancelled = true;
-        second = ended;
+        second = requested;
         if (second) pending.add('secondAck');
         s.runDisconnect();
         assert.equal(stops.length, second ? 2 : 1, 'join an outstanding stop');
@@ -127,7 +126,7 @@ async function main() {
   const { lifecyclePaths, lifecycle } = require('./lifecycle_traces.cjs');
   const { policyPaths, policy } = require('./policy_traces.cjs');
   const reconnectCases = reconnectTraces();
-  assert.equal(reconnectCases.length, 6);
+  assert.equal(reconnectCases.length, 5);
   const cases = [
     ...reconnectCases.map(path => ({ path, run: reconnect })),
     ...lifecyclePaths().map(path => ({ path, run: lifecycle })),

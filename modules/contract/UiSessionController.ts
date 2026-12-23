@@ -111,6 +111,7 @@ export class UiSessionCoordinator {
   private snapshotView: ServiceSnapshot | undefined = undefined;
   private lastSnapshot: ServiceSnapshot | undefined = undefined;
   private connectBusy: boolean = false;
+  private settlingRestart: boolean = false;
   private stopBusy: boolean = false;
   private launchingService: boolean = false;
   private policyRestarting: boolean = false;
@@ -118,6 +119,7 @@ export class UiSessionCoordinator {
   private policyOpInFlight: boolean = false;
   private profileSwitch?: ProfileSwitchState;
   private profileSwitchRef: string = '';
+  private policyReloadInFlight: boolean = false;
   private profileReloadInFlight: boolean = false;
   private runningProfileId: string = '';
   private runningProfileRef: string = '';
@@ -333,6 +335,7 @@ export class UiSessionCoordinator {
   }
 
   canCancelUi(): boolean {
+    if (this.settlingRestart) return !this.disposed && !sessionStopBlocked(this.operationFlags());
     return !this.operationFlags().switchingPolicy &&
       canCancelConnection(this.effectiveStatus(), this.snapshotView);
   }
@@ -925,16 +928,23 @@ export class UiSessionCoordinator {
         return stop;
       },
       settle: async (): Promise<void> => {
-        // An Idle reply precedes endpoint drain and process exit. Allow up to
-        // 2.5 s for drain and the platform stop retry, without holding a lease.
-        for (let i = 0; i < 50; i++) {
-          if (invalidated()) return;
-          await this.ports.delay(50);
-          if (invalidated()) return;
-          const state = this.ports.launchReadiness();
-          if (state === 'waiting' || state === 'busy') continue;
-          ready = state === 'ok';
-          return;
+        this.settlingRestart = true;
+        try {
+          this.emit();
+          // An Idle reply precedes endpoint drain and process exit. Allow up to
+          // 2.5 s for drain and the platform stop retry, without holding a lease.
+          for (let i = 0; i < 50; i++) {
+            if (invalidated()) return;
+            await this.ports.delay(50);
+            if (invalidated()) return;
+            const state = this.ports.launchReadiness();
+            if (state === 'waiting' || state === 'busy') continue;
+            ready = state === 'ok';
+            return;
+          }
+        } finally {
+          this.settlingRestart = false;
+          if (!this.disposed) this.emit();
         }
       },
       start: (): Promise<boolean> => {
@@ -1001,7 +1011,7 @@ export class UiSessionCoordinator {
     if (this.disposed) {
       return;
     }
-    this.executor.runDisconnect((): Promise<boolean> => this.disconnectVpn()).catch((_error: Error): void => {
+    this.disconnectVpn().catch((_error: Error): void => {
       if (this.disposed) {
         return;
       }
@@ -1122,8 +1132,17 @@ export class UiSessionCoordinator {
   }
 
   disconnectVpn(): Promise<boolean> {
+    if (this.disposed || this.policyRestarting) return Promise.resolve(false);
     this.profileSwitch = undefined;
-    return this.requestDisconnect();
+    if (this.settlingRestart) {
+      // The stop was confirmed. Invalidate the pending start without a second RPC.
+      this.lifecycle.cancelRestart();
+      this.settlingRestart = false;
+      this.emit();
+      return Promise.resolve(true);
+    }
+    if (this.stopBusy) return this.requestDisconnect();
+    return this.executor.runDisconnect((): Promise<boolean> => this.requestDisconnect());
   }
 
   private requestDisconnect(): Promise<boolean> {
@@ -1189,6 +1208,13 @@ export class UiSessionCoordinator {
     this.emit();
     this.ports.onShow('message', `Policy refused: ${refusedCode}`);
     return false;
+  }
+
+  canSelectNode(): boolean {
+    if (this.disposed || this.connectBusy || this.stopBusy || this.policyRestarting ||
+      this.launchingService || this.profileReloadInFlight || this.policyReloadInFlight) return false;
+    if (this.isSessionConnected()) return this.ports.client.isConnected();
+    return !this.hasExistingVpnSession();
   }
 
   isGlobalSelectionBusy(groupId: string): boolean {
@@ -1318,8 +1344,13 @@ export class UiSessionCoordinator {
       if (action === 'reload') {
         const canReload = (): boolean => sameSession() && sameTarget();
         if (!await this.validatePolicyChange(resolvedPolicy, selectedRef, canReload) || !canReload()) return;
-        const result = await this.reloadTarget('policy', resolvedPolicy, selectedRef, captured);
-        if (result !== 'restart' || !canReload()) return;
+        this.policyReloadInFlight = true;
+        try {
+          const result = await this.reloadTarget('policy', resolvedPolicy, selectedRef, captured);
+          if (result !== 'restart' || !canReload()) return;
+        } finally {
+          this.policyReloadInFlight = false;
+        }
       }
       // The restart path also crosses asynchronous validation. A newer session is never
       // the target of a previous edit, even when both sessions use the same profile.
