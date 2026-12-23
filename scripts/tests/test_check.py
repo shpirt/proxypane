@@ -11,13 +11,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check  # noqa: E402
 
 
+def handoff(active="", blocked="", milestone=""):
+    return f"""# 项目状态
+## 当前任务
+**下一步** 验证断开。
+## 验收基线
+真机 NOT RUN
+## 尚未关闭的任务
+### 进行中
+{active}
+### 等待条件
+{blocked}
+## 里程碑边界
+{milestone}
+"""
+
+
 class WorkflowRules(unittest.TestCase):
     def run_check(self, files):
         """Return (exit code, stderr) for a repo made of `files`, plus the required set."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in check.REQUIRED:
-                self.write(root, name, "# stub\n")
+                self.write(root, name, handoff() if name == "docs/status.md" else "# stub\n")
             for name, text in files.items():
                 self.write(root, name, text)
             err = io.StringIO()
@@ -107,7 +123,7 @@ class WorkflowRules(unittest.TestCase):
         self.assertRejected({"docs/tasks/M1-001-x.md": "# T\n- 状态：finished\n"}, "task status")
         self.assertRejected({"docs/tasks/M1-001-x.md": "# T\n"}, "task status")
         self.assertAccepted({"docs/tasks/M1-001-x.md": "# T\n- 状态：in_progress（说明）\n",
-                             "docs/status.md": "| [M1-001 X](tasks/M1-001-x.md) | next |\n"})
+                             "docs/status.md": handoff(active="| [M1-001 X](tasks/M1-001-x.md) | next |")})
 
     def test_done_task_needs_existing_evidence(self):
         task = "# T\n- 状态：done\n"
@@ -153,12 +169,43 @@ class WorkflowRules(unittest.TestCase):
         for state in ("in_progress", "blocked"):
             task = f"- 状态：{state}\n"
             self.assertRejected({path: task, "docs/status.md": "M1-001\n"}, "missing from open")
-            self.assertAccepted({path: task, "docs/status.md": row,
+            page = handoff(active=row) if state == "in_progress" else handoff(blocked=row)
+            self.assertAccepted({path: task, "docs/status.md": page,
                                  "docs/tasks/M1-001/sub.md": task})
         files = {path: "- 状态：done\n[e](../evidence/e.md)\n",
                  "docs/evidence/e.md": "PASS\n## 限制\n"}
-        self.assertRejected({**files, "docs/status.md": row}, "done but still listed")
-        self.assertAccepted({**files, "docs/status.md": "- [M1-001](tasks/M1-001-x.md)\n"})
+        self.assertRejected({**files, "docs/status.md": handoff(active=row)}, "done but still listed")
+        for history in ("- [M1-001](tasks/M1-001-x.md)", "- M1-001已完成", "| M1-001 | 完成 |",
+                        "- [平台](tasks/M1-001-x.md) 已完成", "已完成 `M1-001`"):
+            with self.subTest(history=history):
+                self.assertRejected({**files, "docs/status.md": handoff(milestone=history)}, "keep its history")
+        self.assertAccepted({**files, "docs/status.md": handoff(milestone="- [平台依据](evidence/e.md#2026-12)")})
+
+    def test_status_is_a_handoff_not_a_changelog(self):
+        for page, message in (
+            (handoff() + "## 已完成的工作包\n", "expected status sections"),
+            (handoff().replace("验证断开。", ""), "one **下一步**"),
+            (handoff().replace("验证断开。", "A\n**下一步** B"), "one **下一步**"),
+            (handoff(milestone="等待 [合并](https://github.com/example/repo/pull/12)"), "PR references"),
+            (handoff(milestone="等待PR 123 合并"), "PR references"),
+            (handoff(milestone="- 等待 `https://github.com/example/repo/pull/15`"), "PR references"),
+            (handoff(milestone="暂停 PR #12"), "PR references"),
+            (handoff(milestone="等待 `#12`"), "PR references"),
+        ):
+            with self.subTest(page=page):
+                self.assertRejected({"docs/status.md": page}, message)
+
+    def test_open_tasks_are_unique_and_grouped_by_state(self):
+        row = "| [M1-001 X](tasks/M1-001-x.md) | next |\n"
+        for state, page, message in (
+            ("blocked", handoff(active=row), "belongs under ### 等待条件"),
+            ("in_progress", handoff(blocked=row), "belongs under ### 进行中"),
+            ("in_progress", handoff(active=row * 2), "duplicate open task"),
+            ("ready", handoff(active=row), "ready but still listed"),
+        ):
+            with self.subTest(state=state, message=message):
+                self.assertRejected({"docs/tasks/M1-001-x.md": f"- 状态：{state}\n",
+                                     "docs/status.md": page}, message)
 
     def test_open_task_link_must_match_id(self):
         files = {"docs/tasks/M1-001-x.md": "- 状态：in_progress\n",
@@ -169,7 +216,7 @@ class WorkflowRules(unittest.TestCase):
 
     def test_status_task_ids_must_exist(self):
         self.assertRejected({"docs/status.md": "下一步 M1-009\n"}, "M1-009 has no file")
-        self.assertAccepted({"docs/status.md": "下一步 M1-001\n",
+        self.assertAccepted({"docs/status.md": handoff(milestone="下一步 M1-001"),
                              "docs/tasks/M1-001-x.md": "# T\n- 状态：ready\n"})
 
 

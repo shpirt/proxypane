@@ -210,6 +210,70 @@ def supersession_errors(root, name, status):
     return errors
 
 
+STATUS_SECTIONS = ["## 当前任务", "## 验收基线", "## 尚未关闭的任务", "### 进行中", "### 等待条件", "## 里程碑边界"]
+OPEN_SECTIONS = {"in_progress": "### 进行中", "blocked": "### 等待条件"}
+
+
+def status_errors(root, name, document):
+    """The mainline handoff indexes open work, not release branches or completed work."""
+    errors = []
+    known = {m[0]: path for path in (root / "docs/tasks").glob("M*-*.md")
+             if (m := re.match(r"M\d+-\d+\b", path.name))}
+    listed = {}
+    referenced = set()
+    headings = []
+    section = None
+    next_steps = 0
+    raw = document.splitlines()
+    for number, line in prose_lines(document):
+        if re.match(r"^ {0,3}#{2,6}\s", line):
+            section = line.strip()
+            headings.append(section)
+        if section == "## 当前任务" and re.match(r"^\*\*下一步\*\*\s+\S", raw[number - 1]):
+            next_steps += 1
+        # Keep numeric anchors in local evidence links distinct from review numbers.
+        text = re.sub(r"\]\([^)]+\)", "]", raw[number - 1])
+        if re.search(r"/pull/\d+", raw[number - 1], re.I) or re.search(r"#\d+|\bPR\s*\d+", text, re.I | re.ASCII):
+            errors.append(f"{name}:{number}: keep PR references in task or release records")
+        if row := re.match(r"\s*\|\s*\[(M\d+-\d+)\b", line):
+            task_id = row[1]
+            link = re.match(r"[^\]|]*\]\(([^|]*)\)\s*\|", line[row.end():])
+            target = local_path(destination(link[1])) if link else None
+            if not target or root / "docs" / target != known.get(task_id):
+                errors.append(f"{name}:{number}: expected link to task {task_id}")
+            if task_id in listed:
+                errors.append(f"{name}:{number}: duplicate open task {task_id}")
+            listed[task_id] = section
+        ids = set(re.findall(r"\bM\d+-\d+\b", text, re.ASCII))
+        ids.update(re.findall(r"tasks/(M\d+-\d+)\b", raw[number - 1], re.ASCII))
+        referenced.update(ids)
+        for task_id in sorted(ids):
+            if task_id not in known:
+                errors.append(f"{name}:{number}: {task_id} has no file in docs/tasks/")
+    if headings != STATUS_SECTIONS:
+        errors.append(f"{name}: expected status sections in order: {', '.join(STATUS_SECTIONS)}")
+    if next_steps != 1:
+        errors.append(f"{name}: expected one **下一步** action under 当前任务")
+    for task_id, path in known.items():
+        try:
+            status = record_status(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError):
+            continue  # check() reports unreadable files separately.
+        state = re.match(r"[a-z_]+", status or "")
+        if not state:
+            continue
+        expected = OPEN_SECTIONS.get(state[0])
+        if expected and task_id not in listed:
+            errors.append(f"{name}: {task_id} missing from open tasks")
+        elif task_id in listed and not expected:
+            errors.append(f"{name}: {task_id} is {state[0]} but still listed as open")
+        elif expected and listed.get(task_id) != expected:
+            errors.append(f"{name}: {task_id} belongs under {expected}")
+        if state[0] == "done" and task_id in referenced:
+            errors.append(f"{name}: {task_id} is done, keep its history in the task record")
+    return errors
+
+
 def workflow_errors(root, name, document):
     """Rules from docs/workflow.md that can be checked mechanically."""
     errors = []
@@ -245,30 +309,7 @@ def workflow_errors(root, name, document):
             if PERSONAL_PATH.search(line):
                 errors.append(f"{name}:{number}: personal or absolute home path")
     if name == "docs/status.md":
-        known = {m[0]: path for path in (root / "docs/tasks").glob("M*-*.md")
-                 if (m := re.match(r"M\d+-\d+\b", path.name))}
-        listed = set()
-        for number, line in prose_lines(document):
-            if row := re.match(r"\s*\|\s*\[(M\d+-\d+)\b", line):
-                link = re.match(r"[^\]|]*\]\(([^|]*)\)\s*\|", line[row.end():])
-                target = local_path(destination(link[1])) if link else None
-                if target and root / "docs" / target == known.get(row[1]):
-                    listed.add(row[1])
-                else:
-                    errors.append(f"{name}:{number}: expected link to task {row[1]}")
-            for task_id in re.findall(r"\bM\d+-\d+\b", line):
-                if task_id not in known:
-                    errors.append(f"{name}:{number}: {task_id} has no file in docs/tasks/")
-        for task_id, path in known.items():
-            try:
-                status = record_status(path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeError):
-                continue  # check() reports unreadable files separately.
-            state = re.match(r"[a-z_]+", status or "")
-            if state and state[0] in ("in_progress", "blocked") and task_id not in listed:
-                errors.append(f"{name}: {task_id} missing from open tasks")
-            if state and state[0] == "done" and task_id in listed:
-                errors.append(f"{name}: {task_id} is done but still listed as open")
+        errors.extend(status_errors(root, name, document))
     return errors
 
 
