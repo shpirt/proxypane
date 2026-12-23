@@ -240,6 +240,9 @@ async function main() {
   // Profile checks and startup must agree on the spelling of option names.
   const spelling = 'invalid:field_name';
   for (const value of [
+    { route: { rules: [{ type: 'logical', Mode: 'and', rules: [] }] } },
+    { route: { rules: [{ Override_Port: 443 }] } },
+    { outbounds: [{ ...outbound, handshake_for_server_name: { Path: { Type: 'direct' } } }] },
     { Route: {} },
     { route: { auto_detect_interface: true, Auto_Detect_Interface: true } },
     { outbounds: [{ ...outbound, dialer: { Bind_Interface: '' } }] },
@@ -261,6 +264,16 @@ async function main() {
     assert.equal(checkProfile(body(input)).code, spelling); // rejects: skip option name checks | ignore folded collisions | skip unicode aliases
     assert.deepEqual(deriveProfileCheck(body(input)), { ok: false, code: spelling, notes: [], config: '' });
   }
+  const logical = { type: 'logical', mode: 'and', rules: [{ port: 80 }, { protocol: 'http' }],
+    action: 'route', outbound: 'direct' };
+  const filtered = JSON.parse(deriveSingBox(body(profile({ route: { rules: [logical] } }))).config);
+  assert.deepEqual(filtered.route.rules[1].rules, [{ clash_mode: 'rule' }, ...logical.rules]);
+  const predefined = { Host: '192.0.2.1', Route: '192.0.2.2' };
+  const hosts = profile({ dns: { servers: [{ type: 'hosts', predefined }] } });
+  assert.deepEqual(JSON.parse(deriveSingBox(body(hosts)).config).dns.servers[0].predefined, predefined);
+  const handshakes = { Path: { server: 'example.org' } };
+  const mapped = profile({ outbounds: [{ ...outbound, handshake_for_server_name: handshakes }] });
+  assert.deepEqual(JSON.parse(deriveSingBox(body(mapped)).config).outbounds[0].handshake_for_server_name, handshakes);
   const headers = { 'X-Request-ID': 'Value', Host: 'example.org', Path: 'data' };
   const custom = profile({ outbounds: [{ ...outbound, transport: { type: 'ws', headers, path: '/UPPER' } }] });
   assert.deepEqual(JSON.parse(deriveSingBox(body(custom)).config).outbounds[0].transport.headers, headers);

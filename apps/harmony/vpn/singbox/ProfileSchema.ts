@@ -156,9 +156,14 @@ function deriveLog(root: JsonObject, notes: string[]): void {
 export const DIAL_REFUSED = ['bind_interface', 'inet4_bind_address', 'inet6_bind_address', 'routing_mark', 'netns',
   'protect_path'];
 
-const CONTROLLED_FIELDS = new Set<string>(TOP_LEVEL_ALLOWED.concat(KNOWN_STRUCTURAL_KEYS, DIAL_REFUSED, [
+export const ROUTE_ACTION_FIELDS = ['action', 'outbound', 'override_address', 'override_port', 'network_strategy',
+  'fallback_delay', 'udp_disable_domain_unmapping', 'udp_connect', 'udp_timeout', 'tls_fragment',
+  'tls_fragment_fallback_delay', 'tls_record_fragment', 'tls_spoof', 'tls_spoof_method'];
+
+const CONTROLLED_FIELDS = new Set<string>(TOP_LEVEL_ALLOWED.concat(KNOWN_STRUCTURAL_KEYS, DIAL_REFUSED,
+  ROUTE_ACTION_FIELDS, [
   'type', 'tag', 'path', 'output', 'rules', 'auto_detect_interface', 'default_interface', 'default_mark',
-  'override_android_vpn', 'strategy', 'final', 'action', 'outbound', 'inbound', 'clash_mode', 'invert',
+  'override_android_vpn', 'strategy', 'final', 'mode', 'inbound', 'clash_mode', 'invert',
   'port', 'port_range', 'protocol', 'default', 'default_mode', 'include_package', 'exclude_package',
   'address', 'mtu', 'auto_route', 'strict_route', 'stack', 'interface_name', 'dns_mode', 'disabled', 'level'
 ]));
