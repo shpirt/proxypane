@@ -152,7 +152,7 @@ export class ExtensionHost {
   private screenOpInFlight: boolean = false;
   private desiredDnsServers: string[] | undefined = undefined;
   private appliedDnsKey: string | undefined = undefined;
-  private dnsOpInFlight: boolean = false;
+  private screenGeneration: number = 0;
   private dnsFlushPromise: Promise<void> | undefined = undefined;
 
   private eventSeq: number = 1;
@@ -649,6 +649,7 @@ export class ExtensionHost {
       while (!this.isEnding() && this.session?.snapshot().state === 'Connected' &&
         this.desiredPaused !== undefined && this.desiredPaused !== this.appliedPaused) {
         const target = this.desiredPaused;
+        const generation = this.screenGeneration;
         const fn = target ? this.ports.pauseCore : this.ports.wakeCore;
         if (fn === undefined) {
           this.appliedPaused = target;
@@ -656,9 +657,10 @@ export class ExtensionHost {
         }
         try {
           await fn();
-          this.appliedPaused = target;
+          if (generation === this.screenGeneration) this.appliedPaused = target;
         } catch (_error) {
-          break;
+          this.appliedPaused = undefined;
+          if (generation === this.screenGeneration && this.desiredPaused === target) break;
         }
       }
     } finally {
@@ -671,19 +673,16 @@ export class ExtensionHost {
       return Promise.resolve();
     }
     this.desiredDnsServers = servers.slice();
-    if (this.dnsFlushPromise === undefined) {
-      this.dnsFlushPromise = this.flushLocalDns().finally(() => {
-        this.dnsFlushPromise = undefined;
-      });
-    }
-    return this.dnsFlushPromise;
+    if (this.dnsFlushPromise !== undefined) return this.dnsFlushPromise;
+    // Publish ownership before the first synchronous write, including during start.
+    let finish: () => void = (): void => {};
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    this.dnsFlushPromise = pending;
+    void this.flushLocalDns().finally(finish);
+    return pending;
   }
 
   private async flushLocalDns(): Promise<void> {
-    if (this.dnsOpInFlight) {
-      return;
-    }
-    this.dnsOpInFlight = true;
     try {
       while (!this.isEnding() && this.ports.setLocalDns !== undefined && this.desiredDnsServers !== undefined) {
         const target = this.desiredDnsServers.slice();
@@ -697,11 +696,12 @@ export class ExtensionHost {
           this.log('local dns updated', 'info', target.length);
         } catch (_error) {
           this.log('local dns update failed', 'warn');
-          break;
+          this.appliedDnsKey = undefined;
+          if (this.desiredDnsServers?.join(',') === key) break;
         }
       }
     } finally {
-      this.dnsOpInFlight = false;
+      this.dnsFlushPromise = undefined;
     }
   }
 
@@ -809,6 +809,9 @@ export class ExtensionHost {
         return;
       }
       await this.session.reload(op, profileRef, policy);
+      this.screenGeneration++;
+      this.appliedPaused = undefined;
+      void this.flushScreenState();
       const response = this.reply(id, true);
       response.snapshot = this.snapshot();
       this.send(client, response);

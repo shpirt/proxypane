@@ -35,10 +35,10 @@ function recordGap(gaps: LogGap[], page: LogPage): void {
   if (page.dropped > 0) gaps.push({ last: page.nextSeq - page.entries.length, count: page.dropped });
 }
 
-function countGaps(gaps: LogGap[], floor: number): number {
+function countGaps(gaps: LogGap[], floor: number, end: number = Number.MAX_SAFE_INTEGER): number {
   let count = 0;
   for (const gap of gaps) {
-    count += Math.min(gap.count, Math.max(0, gap.last - floor));
+    count += Math.max(0, Math.min(end, gap.last) - Math.max(floor, gap.last - gap.count));
   }
   return count;
 }
@@ -223,9 +223,9 @@ export class UiLogReader {
     const tail = cache.filter((row: LogEntry): boolean =>
       row.seq > cursor && (end === undefined || row.seq <= end));
     // A late first response can supply a clear watermark but no usable records.
-    if (cursor === floor) missed = countGaps(cachedGaps, floor);
+    missed += countGaps(cachedGaps, cursor, end);
     return { entries: entries.concat(tail).slice(-EXPORT_PAGES * MAX_LOG_LIMIT), missed, failed: true, cleared: false, mode,
-      source: tail.length === 0 ? 'service' : entries.length > 0 ? 'mixed' : 'cache' };
+      source: cursor === floor ? 'cache' : tail.length > 0 ? 'mixed' : 'service' };
   }
 
   private clearWindow(cleared: boolean): void {
@@ -303,7 +303,7 @@ export class UiLogReader {
     }
     this.readingGeneration = -1;
     if (generation === this.generation && epoch === this.ports.activeEpoch()) {
-      this.loaded = true;
+      this.loaded = !failed || batch.length > 0 || this.state.entries.length > 0;
       // Commit successful pages even if the next failed. Never advance past an unpublished batch.
       const fresh = batch.filter((row: LogEntry): boolean => row.seq > this.floor);
       if (fresh.length > 0 || failed !== this.state.failed) {

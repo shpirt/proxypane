@@ -253,6 +253,11 @@ export class ProfileReader {
   }
 }
 
+export function refreshCode(value: string): string {
+  if (value.startsWith('too_large:')) return 'too_large';
+  return value.trim().replace(/[^a-z0-9_:.-]/gi, '_').slice(0, 64) || 'refresh_failed';
+}
+
 export class ProfileStore extends ProfileReader {
   private readonly clock: () => number;
   private readonly random: (length: number) => Uint8Array;
@@ -436,7 +441,7 @@ export class ProfileStore extends ProfileReader {
     return this.exclusive(async (): Promise<ProfileMeta> => {
       const index = await this.load();
       const meta = find(index, id, expected);
-      const safeCode = errorCode.trim().replace(/[^a-z0-9_:.-]/gi, '_').slice(0, 64) || 'refresh_failed';
+      const safeCode = refreshCode(errorCode);
       meta.lastRefreshErrorCode = safeCode;
       meta.lastRefreshFailedAt = this.clock();
       await this.save(index);
@@ -587,11 +592,12 @@ export class ProfileStore extends ProfileReader {
 
   // The caller ensures no session uses the profile. The index entry goes first, so a crash
   // leaves only orphan files, which sweep() removes.
-  remove(id: string, coreIds: string[]): Promise<void> {
+  remove(id: string, coreIds: string[], checkRemoval?: () => void): Promise<void> {
     return this.exclusive(async (): Promise<void> => {
       checkCoreIds(coreIds);
       const index = await this.load();
       find(index, id);
+      checkRemoval?.();
       index.profiles = index.profiles.filter((profile: ProfileMeta) => profile.id !== id);
       if (index.selected === id) {
         index.selected = '';

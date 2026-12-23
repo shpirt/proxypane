@@ -1,6 +1,6 @@
 import { StoreError } from './Ports';
 import { ProfileActionError, ProfileManager, ProfileOperationResult, suggestProfileName } from './ProfileManager';
-import { formatProfileRef, ProfileEditChanges, ProfileMeta, sameProfileRevision, subscriptionHost } from './ProfileStore';
+import { formatProfileRef, ProfileEditChanges, ProfileMeta, refreshCode, sameProfileRevision, subscriptionHost } from './ProfileStore';
 
 export interface UiProfileState {
   profiles: ProfileMeta[];
@@ -55,8 +55,9 @@ function profileActionCode(error: Object): string {
     if (actionErr.code === 'store_error' && detail.length > 0) return detail;
     // The details sheet reads the stored validation code directly. Keep the same reason here.
     if (actionErr.code === 'invalid_profile' && (detail === 'invalid_config' || detail.startsWith('core_check:') ||
-      detail.startsWith('invalid:') || detail.startsWith('missing:') || detail.startsWith('unsupported:'))) {
-      return detail;
+      detail.startsWith('invalid:') || detail.startsWith('missing:') || detail.startsWith('unsupported:') ||
+      detail.startsWith('unsupported_path:') || detail.startsWith('too_large:'))) {
+      return refreshCode(detail);
     }
     return actionErr.code;
   }
@@ -365,7 +366,7 @@ export class UiProfileController {
         this.pendingRefreshErrors.delete(id);
         return undefined;
       }
-      this.pendingRefreshErrors.set(id, { target: target, code: code });
+      this.pendingRefreshErrors.set(id, { target: target, code: refreshCode(code) });
       this.ports.onShow('message', formatProfileActionLog('Refresh failed', error as Object));
       return undefined;
     }

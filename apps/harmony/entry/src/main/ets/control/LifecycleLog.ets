@@ -8,6 +8,10 @@ const LEGACY = ['lifecycle-ui.log', 'lifecycle-vpn.log', 'lifecycle.log'];
 const SEGMENT_BYTES = 16384;
 let sequence = 0;
 
+function missing(error: Object): boolean {
+  return (error as Record<string, Object>)['code'] === 13900002;
+}
+
 function logFile(filesDir: string, role: ProcessRole): string {
   return filesDir + '/process-' + role + '.v2';
 }
@@ -57,21 +61,26 @@ export function readLifecycleLog(filesDir: string | undefined): ProcessGroup[] {
     if (!fileIo.accessSync(path)) {
       continue;
     }
-    const legacy = path.endsWith('.log');
-    if (fileIo.statSync(path).size > (legacy ? 65536 : SEGMENT_BYTES + 320)) {
-      skipped = true;
-      continue;
-    }
-    for (const line of fileIo.readTextSync(path).split('\n')) {
-      if (!line) {
+    try {
+      const legacy = path.endsWith('.log');
+      if (fileIo.statSync(path).size > (legacy ? 65536 : SEGMENT_BYTES + 320)) {
+        skipped = true;
         continue;
       }
-      const event = decodeProcessEvent(line, legacy);
-      if (event !== undefined) {
-        events.push(event);
-      } else if (!legacy) {
-        skipped = true;
+      for (const line of fileIo.readTextSync(path).split('\n')) {
+        if (!line) {
+          continue;
+        }
+        const event = decodeProcessEvent(line, legacy);
+        if (event !== undefined) {
+          events.push(event);
+        } else if (!legacy) {
+          skipped = true;
+        }
       }
+    } catch (error) {
+      if (!missing(error as Object)) throw error as Error;
+      skipped = true;
     }
   }
   if (skipped) {
@@ -86,7 +95,11 @@ export function clearLifecycleLog(filesDir: string | undefined): void {
   }
   for (const path of files(filesDir)) {
     if (fileIo.accessSync(path)) {
-      fileIo.unlinkSync(path);
+      try {
+        fileIo.unlinkSync(path);
+      } catch (error) {
+        if (!missing(error as Object)) throw error as Error;
+      }
     }
   }
 }
