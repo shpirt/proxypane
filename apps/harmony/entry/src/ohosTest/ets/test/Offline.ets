@@ -116,8 +116,9 @@ export async function editProfile(driver: Driver): Promise<void> {
   await inside(driver, 'profile-select-1', 'UI-B');
   await selected(driver, 'profile-select-0', true);
   await restart(driver);
-  await inside(driver, 'home-profile-row', 'Renamed');
-  await tap(driver, 'home-profile-row');
+  const title = await driver.waitForComponent(ON.text('Renamed').within(ON.id('home-profile-row')), 3000);
+  if (!title) throw new Error('Missing home profile title');
+  await title.click();
   await inside(driver, 'switch-profile-item-0', 'Renamed');
   await checkProfileChoice(driver, 0);
   await tap(driver, 'switch-profile-item-1');
@@ -193,7 +194,10 @@ export async function modes(driver: Driver): Promise<void> {
     await inside(driver, 'home-profile-row', 'UI-A');
     if (!await (await required(driver, 'home-app-proxy-card')).isEnabled()) throw new Error('Disabled app proxy');
   }
-  await tap(driver, 'home-profile-row');
+  // Tap the usage text below the title, outside the former navigation button.
+  const usage = await driver.waitForComponent(quotaA.within(ON.id('home-profile-row')), 3000);
+  if (!usage) throw new Error('Missing home profile usage');
+  await usage.click();
   await inside(driver, 'switch-profile-item-1', 'UI-B');
   await tap(driver, 'switch-profile-item-1');
   await gone(driver, 'switch-profile-item-1');
