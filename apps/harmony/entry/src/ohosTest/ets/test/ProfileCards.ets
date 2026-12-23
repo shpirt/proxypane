@@ -53,18 +53,32 @@ async function capture(driver: Driver, phase: string, baseline: string): Promise
   if (!await driver.screenCapture(cache + '/profile-' + phase + '.png')) throw new Error('Missing ' + phase);
 }
 
-async function sampleRgb(frame: image.PixelMap, card: Rect, y: number): Promise<number> {
+async function sampleRgb(frame: image.PixelMap, card: Rect, y: number, fraction: number = 0.5): Promise<number> {
   const pixels = new ArrayBuffer(4);
   await frame.readPixelsToArea({
     pixels: pixels, offset: 0, stride: 4,
-    region: { x: Math.floor((card.left + card.right) / 2), y: y, size: { width: 1, height: 1 } }
+    region: { x: Math.floor(card.left + (card.right - card.left) * fraction), y: y, size: { width: 1, height: 1 } }
   });
   // readPixelsToArea returns BGRA regardless of the decoded pixel format.
   const bgra = new Uint8Array(pixels);
   return bgra[2] * 65536 + bgra[1] * 256 + bgra[0];
 }
 
-async function checkSurfaces(driver: Driver, phase: string, baseline: string, index: number, dark: boolean): Promise<void> {
+async function checkCardEdge(frame: image.PixelMap, card: Rect, fill: number, dark: boolean,
+  outlined: boolean): Promise<void> {
+  const edge = await sampleRgb(frame, card, card.top);
+  const expected = outlined ? (dark ? 0x2e2f31 : 0xe8e8e9) : fill;
+  // Allow channel rounding when compositing the translucent one-pixel stroke.
+  for (const shift of [0, 8, 16]) {
+    if (Math.abs(((edge >> shift) & 255) - ((expected >> shift) & 255)) > 1) {
+      throw new Error('Wrong card edge ' + edge.toString(16) + '/' + expected.toString(16));
+    }
+  }
+  if (await sampleRgb(frame, card, card.top + 1) !== fill) throw new Error('Thick card edge');
+}
+
+async function checkSurfaces(driver: Driver, phase: string, baseline: string, index: number, dark: boolean,
+  wide: boolean): Promise<void> {
   await selected(driver, 'profile-select-' + index, true);
   await selected(driver, 'profile-select-' + (1 - index), false);
   await selectionMarker(driver, index);
@@ -80,9 +94,20 @@ async function checkSurfaces(driver: Driver, phase: string, baseline: string, in
       // Sample inside the top padding, then just below each card in the gap.
       const active = await sampleRgb(frame, current, current.top + 6);
       const idle = await sampleRgb(frame, other, other.top + 6);
-      if (active !== (dark ? 0x2b2d31 : 0xffffff) || idle !== (dark ? 0x1c1d1f : 0xf8f9fb)) {
+      const expectedIdle = dark ? 0x1c1d1f : (wide ? 0xfcfcfd : 0xf8f9fb);
+      if (active !== (dark ? 0x2b2d31 : 0xffffff) || idle !== expectedIdle) {
         throw new Error('Wrong card colors ' + phase + ' ' + active.toString(16) + '/' + idle.toString(16));
       }
+      await checkCardEdge(frame, current, active, dark, false);
+      await checkCardEdge(frame, other, idle, dark, wide);
+      // Subscription B is 20% used. Sample inside its fill as selection moves in both themes.
+      const quota = await bounds(driver, 'profile-quota-1');
+      const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
+      const ui = (await window.getLastWindow(ctx)).getUIContext();
+      const centerY = quota.bottom - Math.round(ui.vp2px(wide ? 2 : 16));
+      const bar = await sampleRgb(frame, quota, centerY, 0.1);
+      const expectedBar = index === 1 ? (dark ? 0x719fed : 0x417ae2) : (dark ? 0x788daa : 0x8196b7);
+      if (bar !== expectedBar) throw new Error('Wrong quota color ' + phase + ' ' + bar.toString(16));
       const shadow = await sampleRgb(frame, current, current.bottom + 2);
       const canvas = await sampleRgb(frame, other, other.bottom + 2);
       if (canvas !== (dark ? 0x000000 : 0xf1f3f5) || (dark ? shadow !== canvas : shadow >= canvas)) {
@@ -223,15 +248,28 @@ export async function profileSubscriptions(driver: Driver): Promise<void> {
   const title = await bounds(driver, 'profiles-title');
   const width = win.getWindowProperties().windowRect.width;
   const ui = win.getUIContext();
-  if (ui.px2vp(card.right - card.left) > 1061 || Math.abs(card.left + card.right - width) > 4 ||
-    ui.px2vp(Math.abs(title.left - card.left)) > 8) throw new Error('Profile column width or alignment');
+  // Measure against the window so a centered, width-capped tab cannot pass by aligning its own children.
+  const wide = ui.px2vp(width) >= 600;
+  const add = await bounds(driver, 'profiles-add-btn');
+  const next = await bounds(driver, 'profile-card-1');
+  const inset = ui.px2vp(card.left);
+  if (Math.abs(inset - (ui.px2vp(width) >= 840 ? 32 : (wide ? 24 : 16))) > 1 ||
+    Math.abs(card.left + card.right - width) > 4 || Math.abs(add.right - card.right) > 2 ||
+    Math.abs(ui.px2vp(title.left - card.left) - 2) > 1) throw new Error('Profile page margins or title alignment');
+  if (card.left !== next.left || card.right !== next.right ||
+    Math.abs(ui.px2vp(next.top - card.bottom) - (wide ? 16 : 12)) > 1) throw new Error('Profile card spacing');
+  for (const row of [card, next]) {
+    if (wide && (ctx.config.fontSizeScale ?? 1) === 1 && Math.abs(ui.px2vp(row.bottom - row.top) - 88) > 1) {
+      throw new Error('Profile card height');
+    }
+  }
   const app = ctx.getApplicationContext();
   const originalScale = ctx.config.fontSizeScale ?? 1;
   try {
     if (!applyApplicationColorMode(ctx, 'light')) throw new Error('Light mode rejected');
     await driver.delayMs(900);
     const baseline = await geometry(driver);
-    await checkSurfaces(driver, 'subscriptions', baseline, 0, false);
+    await checkSurfaces(driver, 'subscriptions', baseline, 0, false, wide);
     if (!applyApplicationColorMode(ctx, 'dark')) throw new Error('Dark mode rejected');
     app.setFontSizeScale(1.3);
     await driver.delayMs(900);
@@ -240,16 +278,16 @@ export async function profileSubscriptions(driver: Driver): Promise<void> {
       throw new Error('Leading separator on large text line');
     }
     const large = await geometry(driver);
-    await checkSurfaces(driver, 'large-dark', large, 0, true);
+    await checkSurfaces(driver, 'large-dark', large, 0, true, wide);
     await tap(driver, 'profile-select-1');
-    await checkSurfaces(driver, 'large-dark-selected', large, 1, true);
+    await checkSurfaces(driver, 'large-dark-selected', large, 1, true, wide);
     await tap(driver, 'profile-select-0');
     await selected(driver, 'profile-select-0', true);
     app.setFontSizeScale(originalScale);
     if (!applyApplicationColorMode(ctx, 'light')) throw new Error('Light mode rejected');
     await driver.delayMs(900);
     await tap(driver, 'profile-select-1');
-    await checkSurfaces(driver, 'selected', baseline, 1, false);
+    await checkSurfaces(driver, 'selected', baseline, 1, false, wide);
   } finally {
     app.setFontSizeScale(originalScale);
     if (!applyApplicationColorMode(ctx, 'system')) throw new Error('Theme cleanup failed');

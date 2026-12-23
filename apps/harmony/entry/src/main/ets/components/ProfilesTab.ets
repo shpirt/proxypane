@@ -12,9 +12,7 @@ import {
   tabHeaderMinHeight,
   isMediumOrLarger,
   isLargeBreakpoint,
-  pageCardGap,
   pageSidePadding,
-  standardContentMaxWidth,
   tabBottomPadding,
   ThemeColors,
   ThemeFont,
@@ -206,7 +204,7 @@ struct ProfileListCard {
         }
         .id(`profile-select-${this.index}`)
         .layoutWeight(1)
-        .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 94 : (this.item.quota !== null ? 64 : 76) })
+        .constraintSize({ minHeight: isMediumOrLarger(this.widthBp) ? 88 - this.getUIContext().px2vp(2) : (this.item.quota !== null ? 64 : 76) })
         .padding({
           left: isLargeBreakpoint(this.widthBp) ? 4 : 0,
           right: isLargeBreakpoint(this.widthBp) ? 20 : (isMediumOrLarger(this.widthBp) ? 12 : 4),
@@ -302,7 +300,8 @@ struct ProfileListCard {
       }
     }
     .backgroundColor(this.isSelected ? ThemeColors.profileCardSelected :
-      (this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.profileCardIdle))
+      (this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard :
+        (isMediumOrLarger(this.widthBp) ? ThemeColors.profileCardIdleWide : ThemeColors.profileCardIdle)))
     .shadow({
       radius: this.isSelected ? this.getUIContext().vp2px(11) : 0,
       color: this.isSelected ? ThemeColors.profileCardShadow : Color.Transparent,
@@ -312,7 +311,11 @@ struct ProfileListCard {
     .width('100%')
     .id(`profile-card-${this.index}`)
     .borderRadius(ThemeRadius.card)
-    .border({ width: 1, color: this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge : Color.Transparent })
+    .border({
+      width: isMediumOrLarger(this.widthBp) ? '1px' : 1,
+      color: this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge :
+        (isMediumOrLarger(this.widthBp) && !this.isSelected ? ThemeColors.profileCardEdge : Color.Transparent)
+    })
     .hoverEffect(HoverEffect.None)
     .onHover((over: boolean): void => {
       this.hovered = over;
@@ -436,7 +439,7 @@ export struct ProfilesTab {
         })
       } else {
         Stack({ alignContent: Alignment.Bottom }) {
-          List({ space: pageCardGap(this.widthBp) }) {
+          List({ space: isMediumOrLarger(this.widthBp) ? 16 : ThemeSpacing.cardGap }) {
             ForEach(this.catalog.profiles, (item: ProfileMeta, index: number): void => {
               ListItem() {
                 // Read the state array so a reused row receives replacement metadata.
@@ -499,7 +502,6 @@ export struct ProfilesTab {
       }
     }
     .width('100%')
-    .constraintSize({ maxWidth: standardContentMaxWidth(this.widthBp) })
     .height('100%')
   }
 }

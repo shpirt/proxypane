@@ -8,6 +8,8 @@
     { "name": "tile_selected_ring", "value": "#470A59F7" },
     { "name": "profile_card_selected", "value": "#FFFFFF" },
     { "name": "profile_card_idle", "value": "#F8F9FB" },
+    { "name": "profile_card_idle_wide", "value": "#FCFCFD" },
+    { "name": "profile_card_edge", "value": "#14000000" },
     { "name": "profile_card_shadow", "value": "#17182431" },
     { "name": "profile_track_selected", "value": "#F1F3F5" },
     { "name": "profile_track_idle", "value": "#E8ECF1" },
