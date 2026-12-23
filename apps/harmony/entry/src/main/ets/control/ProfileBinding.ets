@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import {
   tr, describeUserError, NodeGroup, ProfileRoutingCapabilities, SessionPolicy, SessionPreferencesStore, UiNodesController,
-  UiSessionCoordinator, UiSessionState, sessionCommandBusy, savedSharedMember
+  UiSessionCoordinator, UiSessionState, sessionBlocksProfileChanges, savedSharedMember
 } from '@proxypane/contract';
 import { analyzeProfileGroups, analyzeProfileRouting, checkProfile, CORE_DIALECT, CORE_FAMILY, CORE_ID } from '@proxypane/vpn';
 import {
@@ -92,9 +92,7 @@ export class ProfileBinding {
   }
 
   onSessionChange(state: UiSessionState): void {
-    // A restart can return Starting before the service confirms the running profile.
-    this.controller.setSessionBusy(sessionCommandBusy(state) || state.launchingService ||
-      state.snapshotView?.session.state === 'Starting' || state.profileSwitch?.phase === 'reconnecting');
+    this.controller.setSessionBusy(sessionBlocksProfileChanges(state));
     const active = this.storageInUse();
     if (this.wasActive && !active) {
       this.store.sweep([CORE_ID], (): boolean => this.storageInUse()).catch((): void => {

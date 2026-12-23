@@ -65,7 +65,7 @@ export {
 } from './SessionOperations';
 export {
   describeServiceSnapshot, ProfileSwitchState, UiSessionClientLike,
-  UiSessionCoordinator, UiSessionPorts, UiSessionStartError, UiSessionState
+  UiSessionCoordinator, UiSessionPorts, UiSessionStartError, UiSessionState, sessionBlocksProfileChanges
 } from './UiSessionController';
 export {
   ConnectionView, emptyConnectionsState, UiConnectionsController, UiConnectionsPorts, UiConnectionsState

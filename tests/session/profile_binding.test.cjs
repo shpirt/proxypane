@@ -321,14 +321,24 @@ test('manual reconnect waits for a new request after a subscription refresh fini
   }
 });
 
-for (const timing of ['before entry', 'before exit', 'offline']) {
+for (const timing of ['before entry', 'before exit', 'during reload', 'offline']) {
   test('app routing during a subscription refresh: ' + timing, async () => {
     const { SessionPreferencesStore, UiAppProxyEditor, tr } = require('@proxypane/contract');
     const { h, binding, store } = selectionHarness();
     const download = Promise.withResolvers();
+    const reload = Promise.withResolvers();
+    const reloading = timing === 'during reload';
+    let reloads = 0;
+    const originalReload = h.client.reload.bind(h.client);
+    h.client.reload = async (...args) => {
+      reloads++;
+      await reload.promise;
+      return originalReload(...args);
+    };
     store.manager.refreshSubscription = async (_, meta) => {
       await download.promise;
-      return { meta, changed: false };
+      if (reloading) meta.current = { rev: 2 };
+      return { meta, changed: reloading };
     };
     const alerts = [];
     const views = [];
@@ -338,27 +348,37 @@ for (const timing of ['before entry', 'before exit', 'offline']) {
       await binding.controller.refresh();
       const online = timing !== 'offline';
       if (online) assert.equal(await h.session.connectVpn(), true);
-      if (timing === 'before exit') {
+      const editing = timing === 'before exit' || reloading;
+      if (editing) {
         assert.equal(editor.begin(), true);
         editor.selectMode('all');
       }
       binding.controller.refreshSingle('prof-a');
       assert.equal(binding.controller.snapshot().profileBusy, true);
-      if (timing !== 'before exit') {
+      if (!editing) {
         assert.equal(editor.begin(), !online);
         if (!online) editor.selectMode('all');
+      }
+      if (reloading) {
+        download.resolve();
+        await drain();
+        assert.equal(binding.controller.snapshot().profileBusy, false);
+        assert.equal(h.session.snapshot().connectBusy, true);
       }
       await editor.exit();
       assert.equal(editor.isEditing(), false);
       assert.equal(h.session.currentPolicy().appProxyMode, online ? 'profile' : 'all');
       assert.equal(h.session.isSessionConnected(), online);
-      assert.equal(h.calls.some(([op]) => op === 'stop' || op === 'reload'), false);
-      assert.deepEqual(alerts, online ? [tr('profile_update_pending')] : []);
+      assert.equal(h.calls.some(([op]) => op === 'stop'), false);
+      assert.equal(reloads, reloading ? 1 : 0, 'only the subscription may have started a reload');
+      const pendingMessage = tr(reloading ? 'policy_update_pending' : 'profile_update_pending');
+      assert.deepEqual(alerts, online ? [pendingMessage] : []);
       assert.equal(h.logs.includes('message:session.profile_busy'), false, 'no duplicate coordinator toast');
       if (online) assert.equal(views.some(view => view.applying || view.reconnecting), false);
-      if (timing === 'before exit') assert.equal(views.at(-1).mode, 'profile');
+      if (editing) assert.equal(views.at(-1).mode, 'profile');
 
       download.resolve();
+      reload.resolve();
       await drain();
       assert.equal(binding.controller.snapshot().profileBusy, false);
       if (online) {
@@ -368,11 +388,62 @@ for (const timing of ['before entry', 'before exit', 'offline']) {
         assert.equal(h.session.currentPolicy().appProxyMode, 'all');
         assert.equal(h.session.isSessionConnected(), true);
         assert.equal(h.calls.filter(([op]) => op === 'stop').length, 1);
-        assert.deepEqual(alerts, [tr('profile_update_pending'), tr('app_rules_reconnecting')]);
+        assert.deepEqual(alerts, [pendingMessage, tr('app_rules_reconnecting')]);
       }
     } finally {
       download.resolve();
+      reload.resolve();
       await drain();
+      editor.dispose();
+      h.nodesCtrl.dispose();
+      h.session.dispose();
+    }
+  });
+}
+
+for (const source of ['refresh', 'selection']) {
+  test('app routing waits for Connected after ' + source + ' falls back to restart', async () => {
+    const { SessionPreferencesStore, UiAppProxyEditor, tr, sessionCommandBusy } = require('@proxypane/contract');
+    const { h, binding, store } = selectionHarness();
+    const alerts = [];
+    const prefs = new SessionPreferencesStore({ read: async () => undefined, write: async () => {} }, () => {});
+    const editor = new UiAppProxyEditor(h.session, prefs, () => {}, msg => alerts.push(msg));
+    try {
+      await binding.controller.refresh();
+      assert.equal(await h.session.connectVpn(), true);
+      h.client.reloadError = new Error('tunnel_plan_changed');
+      h.client.start = async (op, ref, policy) => {
+        const snap = { ...makeSnapshot('session', 'Starting', op), profileRef: ref, policy };
+        h.client.connected = true;
+        h.client.connectionStatus = 'connected';
+        h.session.observeStatus('connected');
+        h.session.observeSnapshot(snap);
+        return snap;
+      };
+      if (source === 'selection') {
+        binding.controller.runSelect('prof-b');
+      } else {
+        store.manager.refreshSubscription = async (_, meta) => {
+          meta.current = { rev: 2 };
+          return { meta, changed: true };
+        };
+        binding.controller.refreshSingle('prof-a');
+      }
+      await drain();
+      const state = h.session.snapshot();
+      assert.equal(state.snapshotView.session.state, 'Starting');
+      assert.equal(sessionCommandBusy(state), false);
+      assert.equal(binding.controller.snapshot().profileBusy, false);
+      assert.equal(editor.begin(), false);
+      assert.deepEqual(alerts, [tr('policy_update_pending')]);
+      h.session.observeSnapshot({ ...state.snapshotView,
+        session: { ...state.snapshotView.session, state: 'Connected' } });
+      assert.equal(h.session.isSessionConnected(), true);
+      assert.equal(editor.begin(), true);
+      await editor.exit();
+      assert.equal(h.calls.filter(([op]) => op === 'stop').length, 1);
+      assert.equal(alerts.length, 1);
+    } finally {
       editor.dispose();
       h.nodesCtrl.dispose();
       h.session.dispose();

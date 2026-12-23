@@ -2,7 +2,7 @@ import { tr } from './Localization';
 import { AppProxyMode, sameAppProxyPolicy, SessionPolicy } from './RoutingPolicy';
 import { SessionPreferencesStore } from './SessionPreferences';
 import { isBundleName, MAX_APP_BUNDLES } from './TunnelPlan';
-import { UiSessionCoordinator } from './UiSessionController';
+import { sessionBlocksProfileChanges, UiSessionCoordinator } from './UiSessionController';
 
 export interface AppProxyView {
   mode: AppProxyMode;
@@ -53,7 +53,7 @@ export class UiAppProxyEditor {
 
   begin(): boolean {
     if (this.disposed || this.draft !== undefined || this.applying) return false;
-    if (this.profileUpdatePending()) return false;
+    if (this.editBlocked()) return false;
     const original = this.session.currentPolicy();
     const saved = this.prefs.current();
     const mode = original.appProxyMode ?? 'profile';
@@ -68,9 +68,14 @@ export class UiAppProxyEditor {
     return true;
   }
 
-  private profileUpdatePending(): boolean {
-    if (!this.session.profileWriteBlocksPolicyChange()) return false;
-    this.toast(tr('profile_update_pending'));
+  private editBlocked(): boolean {
+    if (this.session.profileWriteBlocksPolicyChange()) {
+      this.toast(tr('profile_update_pending'));
+    } else if (sessionBlocksProfileChanges(this.session.snapshot())) {
+      this.toast(tr('policy_update_pending'));
+    } else {
+      return false;
+    }
     return true;
   }
 
@@ -148,7 +153,7 @@ export class UiAppProxyEditor {
     };
     const changed = !sameAppProxyPolicy(next, draft.original) && !sameAppProxyPolicy(next, current);
     // A refresh can start after entry. Check again before publishing a reconnect.
-    const shouldApply = changed && !this.profileUpdatePending();
+    const shouldApply = changed && !this.editBlocked();
     this.applying = shouldApply;
     let failed = false;
     if (shouldApply) {

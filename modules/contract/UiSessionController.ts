@@ -46,6 +46,12 @@ export interface UiSessionState extends SessionTraffic, SessionBusyFlags {
   serviceText: string;
 }
 
+// A restart can return Starting before the service confirms the running profile.
+export function sessionBlocksProfileChanges(state: UiSessionState): boolean {
+  return sessionCommandBusy(state) || state.launchingService ||
+    state.snapshotView?.session.state === 'Starting' || state.profileSwitch?.phase === 'reconnecting';
+}
+
 export { UiSessionClientLike, UiSessionStartError } from './SessionLifecycle';
 
 export interface UiSessionPorts extends SessionLifecyclePorts {
