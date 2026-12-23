@@ -95,12 +95,12 @@ async function checkSurfaces(driver: Driver, phase: string, baseline: string, in
       // Sample inside the top padding, then just below each card in the gap.
       const active = await sampleRgb(frame, current, current.top + 6);
       const idle = await sampleRgb(frame, other, other.top + 6);
-      const expectedIdle = dark ? 0x1c1d1f : (wide ? 0xfcfcfd : 0xf8f9fb);
+      const expectedIdle = dark ? 0x1c1d1f : 0xfcfcfd;
       if (active !== (dark ? 0x2b2d31 : 0xffffff) || idle !== expectedIdle) {
         throw new Error('Wrong card colors ' + phase + ' ' + active.toString(16) + '/' + idle.toString(16));
       }
       await checkCardEdge(frame, current, active, dark, false);
-      await checkCardEdge(frame, other, idle, dark, wide);
+      await checkCardEdge(frame, other, idle, dark, true);
       // Subscription B is 20% used. Sample inside its fill as selection moves in both themes.
       const quota = await bounds(driver, 'profile-quota-1');
       const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;

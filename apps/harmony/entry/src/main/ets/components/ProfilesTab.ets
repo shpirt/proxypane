@@ -304,8 +304,7 @@ struct ProfileListCard {
       }
     }
     .backgroundColor(this.isSelected ? ThemeColors.profileCardSelected :
-      (this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard :
-        (isMediumOrLarger(this.widthBp) ? ThemeColors.profileCardIdleWide : ThemeColors.profileCardIdle)))
+      (this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverCard : ThemeColors.profileCardIdle))
     .shadow({
       radius: this.isSelected ? this.getUIContext().vp2px(11) : 0,
       color: this.isSelected ? ThemeColors.profileCardShadow : Color.Transparent,
@@ -316,9 +315,9 @@ struct ProfileListCard {
     .id(`profile-card-${this.index}`)
     .borderRadius(ThemeRadius.card)
     .border({
-      width: isMediumOrLarger(this.widthBp) ? '1px' : 1,
+      width: '1px',
       color: this.hovered || this.hoveredAction.length > 0 ? ThemeColors.hoverEdge :
-        (isMediumOrLarger(this.widthBp) && !this.isSelected ? ThemeColors.profileCardEdge : Color.Transparent)
+        (this.isSelected ? Color.Transparent : ThemeColors.profileCardEdge)
     })
     .hoverEffect(HoverEffect.None)
     .onHover((over: boolean): void => {
