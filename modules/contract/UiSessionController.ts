@@ -113,6 +113,7 @@ export class UiSessionCoordinator {
   private policyOpInFlight: boolean = false;
   private profileSwitch?: ProfileSwitchState;
   private profileSwitchRef: string = '';
+  private policyReloadInFlight: boolean = false;
   private profileReloadInFlight: boolean = false;
   private runningProfileId: string = '';
   private runningProfileRef: string = '';
@@ -1193,7 +1194,7 @@ export class UiSessionCoordinator {
 
   canSelectNode(): boolean {
     if (this.disposed || this.connectBusy || this.stopBusy || this.policyRestarting ||
-      this.launchingService || this.profileReloadInFlight) return false;
+      this.launchingService || this.profileReloadInFlight || this.policyReloadInFlight) return false;
     if (this.isSessionConnected()) return this.ports.client.isConnected();
     return !this.hasExistingVpnSession();
   }
@@ -1325,8 +1326,13 @@ export class UiSessionCoordinator {
       if (action === 'reload') {
         const canReload = (): boolean => sameSession() && sameTarget();
         if (!await this.validatePolicyChange(resolvedPolicy, selectedRef, canReload) || !canReload()) return;
-        const result = await this.reloadTarget('policy', resolvedPolicy, selectedRef, captured);
-        if (result !== 'restart' || !canReload()) return;
+        this.policyReloadInFlight = true;
+        try {
+          const result = await this.reloadTarget('policy', resolvedPolicy, selectedRef, captured);
+          if (result !== 'restart' || !canReload()) return;
+        } finally {
+          this.policyReloadInFlight = false;
+        }
       }
       // The restart path also crosses asynchronous validation. A newer session is never
       // the target of a previous edit, even when both sessions use the same profile.

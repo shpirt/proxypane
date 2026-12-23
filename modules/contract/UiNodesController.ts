@@ -334,9 +334,9 @@ export class UiNodesController {
       if (this.disposed) return;
       if (valid && active && active.next !== undefined) {
         this.runSelectNode(active.groupId, active.next);
-      } else {
-        this.finishOperation();
+        if (this.nodesBusy) return;
       }
+      this.finishOperation();
     });
   }
 
@@ -549,7 +549,7 @@ export class UiNodesController {
       return;
     }
     const pending = this.claimReplay(groupId);
-    if (pending && (!await pending || !isCurrent())) return;
+    if (pending && (!await pending || !isCurrent() || !this.ports.canSelectNode())) return;
     const captured: OnlineSelectionIdentity = {
       profileId: this.ports.getRunningProfileId(),
       operationId: this.ports.getOperationId()
