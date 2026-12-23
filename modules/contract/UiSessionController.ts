@@ -88,6 +88,12 @@ export function describeServiceSnapshot(snapshot: ServiceSnapshot | undefined): 
   return `${snapshot.phase} ${snapshot.session.state} error=${snapshot.session.error}${reason}`;
 }
 
+interface ReplayOwner {
+  operation: string;
+  profileRef: string;
+  epoch: string;
+}
+
 interface RestartSteps {
   stop: () => Promise<boolean>;
   settle: () => Promise<void>;
@@ -136,6 +142,7 @@ export class UiSessionCoordinator {
   private serviceEndedAbnormal: boolean = false;
   private traffic: SessionTraffic = emptyTraffic();
   private serviceText: string = 'Service: disconnected';
+  private replayOwner: ReplayOwner | undefined = undefined;
   private appliedNodeReplayOp: string = '';
   // Operation identifiers stay in memory. Attempt 0 means there is no proven association.
   private historyAttempt: number = 0;
@@ -394,7 +401,7 @@ export class UiSessionCoordinator {
   }
 
   private trackSnapshot(snapshot: ServiceSnapshot): void {
-    // Passive attachment must not change historyOperation, which also gates node replay.
+    // Passive attachment must not change the history owner.
     if (this.historyAttempt === 0 && snapshot.phase === 'session' && snapshot.session.state === 'Connected') {
       const epoch = this.getEpoch();
       if (epoch && epoch !== this.attachedEpoch) {
@@ -598,10 +605,12 @@ export class UiSessionCoordinator {
     if (ref && snapshot.profileRef === ref && this.runningProfileId && snapshot.session.operationId.length > 0 &&
       snapshot.session.operationId !== this.appliedNodeReplayOp) {
       this.appliedNodeReplayOp = snapshot.session.operationId;
-      // An attached selector already owns its selection. Replay offline choices
-      // only for a new Rule/Direct session started by this controller.
-      const attachingSelector = this.runningProfileRouting?.globalSelection === 'shared' &&
-        this.historyOperation !== snapshot.session.operationId;
+      // The client can publish a snapshot before the command promise resolves.
+      // A locally requested reload owns replay even after passive attachment.
+      const owner = this.replayOwner;
+      const local = owner?.operation === snapshot.session.operationId &&
+        owner.profileRef === ref && owner.epoch === this.getEpoch();
+      const attachingSelector = this.runningProfileRouting?.globalSelection === 'shared' && !local;
       const policySelector = snapshot.policy?.routingMode === 'global' || attachingSelector ?
         (this.runningProfileRouting?.globalSelectorTag ?? '') : '';
       this.ports.onReplaySavedNodes(
@@ -629,6 +638,7 @@ export class UiSessionCoordinator {
   }
 
   private clearRunningProfile(): void {
+    this.replayOwner = undefined;
     if (this.runningProfileRef.length > 0 && this.runningProfileRef !== this.ports.getSelectedProfileRef()) {
       const next = this.selectedProfilePolicy();
       this.routingMode = next.routingMode;
@@ -847,9 +857,12 @@ export class UiSessionCoordinator {
       this.emit();
     }
     let snapshot: ServiceSnapshot;
+    const replay: ReplayOwner = { operation: op, profileRef: ref, epoch: owner.epoch };
+    this.replayOwner = replay;
     try {
       snapshot = await this.ports.client.reload(op, ref, policy);
     } catch (error) {
+      if (this.replayOwner === replay) this.replayOwner = undefined;
       if (!this.sameSession(owner) || this.selectedProfileId !== targetId || this.ports.getSelectedProfileRef() !== ref) return 'failed';
       const code = (error as Error)?.message ?? 'reload_failed';
       if (permitsFallback('reload', code)) {
@@ -863,9 +876,13 @@ export class UiSessionCoordinator {
       this.ports.onShow('message', this.userErrorText);
       return 'failed';
     }
-    if (!this.sameConnection(owner)) return 'failed';
+    if (!this.sameConnection(owner)) {
+      if (this.replayOwner === replay) this.replayOwner = undefined;
+      return 'failed';
+    }
     const result = confirmReload(snapshot, op, ref, this.getOperationId(), this.snapshotView?.profileRef,
       this.sameSession(owner));
+    if (result !== 'accepted' && this.replayOwner === replay) this.replayOwner = undefined;
     if (result === 'stale') return 'failed';
     if (result === 'invalid') {
       this.ports.onProcessEvent(attempt, 'reload_failed', attached);
@@ -1062,6 +1079,7 @@ export class UiSessionCoordinator {
     }
     const attempt = this.historyAttempt;
     this.historyOperation = op;
+    this.replayOwner = { operation: op, profileRef: ref, epoch: this.getEpoch() };
     this.ports.onProcessEvent(attempt, 'channel');
     this.ports.onProcessEvent(attempt, 'starting', this.getEpoch());
     if (this.policyRestarting) {

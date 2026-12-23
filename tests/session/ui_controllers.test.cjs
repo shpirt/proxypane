@@ -1064,6 +1064,44 @@ async function main() {
     h.session.dispose();
   }
 
+  // A proactive reload owns the new selection even if the UI originally attached.
+  for (const attached of [false, true]) {
+    for (const mode of ['rule', 'direct', 'global']) {
+      for (const early of [false, true]) {
+        const h = setupHarness({ authoritativeStart: true, savedSelections: { 'prof-b': { Proxy: 'jp-01' } } });
+        const s = h.session;
+        const policy = { routingMode: mode, dnsStrategy: 'profile', globalOutbound: mode === 'global' ? 'hk-01' : '' };
+        s.applyLoadedPolicy(policy);
+        s.setSelectedProfile('prof-a', makeRouting(), 'hk-01');
+        if (attached) {
+          h.client.connected = true;
+          h.client.connectionStatus = 'connected';
+          s.observeStatus('connected');
+          s.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'prior'), profileRef: 'prof-a:r1', policy });
+        } else {
+          assert.equal(await s.connectVpn(), true);
+        }
+        h.setSelectedRef('prof-b:r1');
+        s.setSelectedProfile('prof-b', makeRouting(), 'jp-01');
+        let updated;
+        h.client.reload = async (op, ref, next) => {
+          updated = { ...makeSnapshot('session', 'Connected', op), profileRef: ref, policy: next };
+          if (early) s.observeSnapshot(updated);
+          return updated;
+        };
+        assert.equal(await s.reloadSelectedProfile(), true);
+        s.observeSnapshot(updated);
+        s.observeSnapshot(updated);
+        await new Promise(resolve => setImmediate(resolve));
+        const writes = h.calls.filter(c => c[0] === 'selectNode');
+        assert.deepEqual(writes, mode === 'global' ? [] : [['selectNode', 'Proxy', 'jp-01']], // rejects: skip local reload replay
+          JSON.stringify({ attached, mode, early }));
+        s.dispose();
+        h.nodesCtrl.dispose();
+      }
+    }
+  }
+
   // A real selector owns its selection, even when the attached policy has no outbound.
   {
     const h = setupHarness({ savedSelections: { 'prof-a': { renamed: 'hk-01' } } });
