@@ -1333,7 +1333,7 @@ async function main() {
       network: {
         start: () => {},
         stop: () => {},
-        snapshotDns: () => ['1.1.1.1']
+        snapshotDns: () => dnsGate ? ['8.8.8.8'] : ['1.1.1.1']
       },
       screen: { start: off => { screenOff = off; }, stop: () => {} },
       pauseCore: async () => { if (++paused === 1) await pauseGate.promise; },
@@ -1361,6 +1361,7 @@ async function main() {
     assert.equal(r4.ok, false);
     assert.equal(r4.error, 'busy');
 
+    assert.equal(reloadCount, 0);
     // Case B: Release DNS gate so Reload #1 enters session.reload, then send Reload #3 + select + set_mode + connections.
     dnsGate.resolve();
     await sleep(10);
