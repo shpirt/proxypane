@@ -28,7 +28,7 @@ export const CORE_FAMILY = SING_BOX_FAMILY;
 export const CORE_DIALECT = SING_BOX_DIALECT;
 export const CORE_VERSION = 'v1.14.7';
 export const CORE_REVISION = '36c518d82febfc36a2ce65ab5557ab14948e9afa';
-export const CORE_ABI = 'pp-box-6';
+export const CORE_ABI = 'pp-box-7';
 
 interface RawBridgeCoreInfo {
   version: number;

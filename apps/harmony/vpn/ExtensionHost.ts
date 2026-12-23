@@ -74,7 +74,7 @@ export interface NetworkMonitor {
 }
 
 export interface ScreenMonitor {
-  start(onScreenOff: () => void, onScreenOn: () => void): void;
+  start(onScreenOff: () => void): void;
   stop(): void;
 }
 
@@ -89,8 +89,7 @@ export interface HostPorts {
   screen?: ScreenMonitor;
   resetNetwork?: () => Promise<void>;
   setLocalDns?: (servers: string[]) => Promise<void>;
-  pauseCore?: () => Promise<void>;
-  wakeCore?: () => Promise<void>;
+  closeIdleConnections?: () => Promise<void>;
   globalSelectorTag?: () => string;
   trafficIntervalMs?: number;
   networkResetDebounceMs?: number;
@@ -99,6 +98,7 @@ export interface HostPorts {
 
 type HostExit = 'endpoint_failed' | 'idle' | 'released' | 'start_refused' | 'stopped_waiting';
 type HostEvent = 'control endpoint open' | 'control endpoint failed to open' | 'idle bound reached without start' |
+  'idle connection cleanup ok' | 'idle connection cleanup failed' |
   'control connection rejected' | 'network reset ok' | 'network reset failed' | 'local dns updated' |
   'local dns update failed' | 'control handler failed' | 'platform stop of the extension failed' |
   'control endpoint stop failed' | HostExit;
@@ -147,12 +147,9 @@ export class ExtensionHost {
   private networkResetTimer: number | undefined;
   private networkResetInFlight: boolean = false;
   private networkResetPending: boolean = false;
-  private desiredPaused: boolean | undefined = undefined;
-  private appliedPaused: boolean | undefined = undefined;
-  private screenOpInFlight: boolean = false;
+  private idleCleanupInFlight: boolean = false;
   private desiredDnsServers: string[] | undefined = undefined;
   private appliedDnsKey: string | undefined = undefined;
-  private screenGeneration: number = 0;
   private dnsFlushPromise: Promise<void> | undefined = undefined;
 
   private eventSeq: number = 1;
@@ -632,39 +629,20 @@ export class ExtensionHost {
     }
   }
 
-  private requestScreenState(paused: boolean): void {
-    if (this.isEnding() || this.session === undefined || this.session.snapshot().state !== 'Connected') {
+  // One-shot maintenance. Never replay a screen event on a replacement core.
+  private async closeIdleConnections(): Promise<void> {
+    if (this.idleCleanupInFlight || this.reloading || this.stopRequested || this.isEnding() ||
+      this.session?.snapshot().state !== 'Connected' || this.ports.closeIdleConnections === undefined) {
       return;
     }
-    this.desiredPaused = paused;
-    void this.flushScreenState();
-  }
-
-  private async flushScreenState(): Promise<void> {
-    if (this.screenOpInFlight) {
-      return;
-    }
-    this.screenOpInFlight = true;
+    this.idleCleanupInFlight = true;
     try {
-      while (!this.isEnding() && this.session?.snapshot().state === 'Connected' &&
-        this.desiredPaused !== undefined && this.desiredPaused !== this.appliedPaused) {
-        const target = this.desiredPaused;
-        const generation = this.screenGeneration;
-        const fn = target ? this.ports.pauseCore : this.ports.wakeCore;
-        if (fn === undefined) {
-          this.appliedPaused = target;
-          continue;
-        }
-        try {
-          await fn();
-          if (generation === this.screenGeneration) this.appliedPaused = target;
-        } catch (_error) {
-          this.appliedPaused = undefined;
-          if (generation === this.screenGeneration && this.desiredPaused === target) break;
-        }
-      }
+      await this.ports.closeIdleConnections();
+      this.log('idle connection cleanup ok', 'info');
+    } catch (_error) {
+      this.log('idle connection cleanup failed', 'warn');
     } finally {
-      this.screenOpInFlight = false;
+      this.idleCleanupInFlight = false;
     }
   }
 
@@ -711,8 +689,6 @@ export class ExtensionHost {
       this.networkResetTimer = undefined;
     }
     this.networkResetPending = false;
-    this.desiredPaused = undefined;
-    this.appliedPaused = undefined;
     this.desiredDnsServers = undefined;
     this.appliedDnsKey = undefined;
     this.ports.network?.stop();
@@ -808,13 +784,7 @@ export class ExtensionHost {
         this.send(client, notRunning);
         return;
       }
-      const before = this.session.snapshot().operationId;
-      const reloaded = await this.session.reload(op, profileRef, policy);
-      if (reloaded.operationId !== before) {
-        this.screenGeneration++;
-        this.appliedPaused = undefined;
-        void this.flushScreenState();
-      }
+      await this.session.reload(op, profileRef, policy);
       const response = this.reply(id, true);
       response.snapshot = this.snapshot();
       this.send(client, response);
@@ -922,14 +892,9 @@ export class ExtensionHost {
           );
         }
         if (this.ports.screen !== undefined) {
-          this.ports.screen.start(
-            (): void => {
-              this.requestScreenState(true);
-            },
-            (): void => {
-              this.requestScreenState(false);
-            }
-          );
+          this.ports.screen.start((): void => {
+            void this.closeIdleConnections();
+          });
         }
       }
     } else {

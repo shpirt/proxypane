@@ -28,7 +28,7 @@ async function main() {
   }
   if (mode === 'incoming') {
     assert.equal(gate(base, 'boot', fresh), 'load');
-    assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-6'), true);
+    assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-7'), true);
     assert.equal(bridge.ensureBoundCore(), true);
     if (process.argv[4] === 'commit') assert.equal(gate(base, 'commit', fresh), 'ok');
     return;
@@ -124,7 +124,7 @@ async function main() {
     if (phase !== 'armed') continue;
     assert.equal(gate(path, 'launch', fresh), 'blocked');
     assert.equal(gate(path, 'commit', fresh), 'blocked');
-    assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-6'), true);
+    assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-7'), true);
     assert.equal(bridge.ensureBoundCore(), true);
     fs.mkdirSync(file(path) + '.tmp');
     assert.equal(gate(path, 'commit', fresh), 'storage');

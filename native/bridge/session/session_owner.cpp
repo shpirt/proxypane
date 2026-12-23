@@ -494,29 +494,17 @@ SessionOwner::Result SessionOwner::SetLocalDns(const std::string &serversJson)
     return {true, ""};
 }
 
-SessionOwner::Result SessionOwner::Pause()
+SessionOwner::Result SessionOwner::CloseIdleConnections()
 {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (phase_ != Phase::Running || cancelled_) return {false, "not_running"};
     }
     std::string error;
-    if (!PpCorePause(error)) {
+    if (!PpCoreCloseIdleConnections(error)) {
         return {false, MapCoreErrorCode(error)};
     }
     return {true, ""};
 }
 
-SessionOwner::Result SessionOwner::Wake()
-{
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (phase_ != Phase::Running || cancelled_) return {false, "not_running"};
-    }
-    std::string error;
-    if (!PpCoreWake(error)) {
-        return {false, MapCoreErrorCode(error)};
-    }
-    return {true, ""};
-}
 } // namespace proxypane

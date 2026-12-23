@@ -47,6 +47,33 @@ async function main() {
     f.connection.protect = async () => { throw new Error('platform protect failed'); };
     await assert.rejects(f.tunnel.protect(10), /platform protect failed/); await f.tunnel.close();
   }
+  {
+    const { fake, load } = require('./resolve.cjs');
+    let deliver, stopped = 0, cleanups = 0;
+    const subscriber = {};
+    fake('@kit.PerformanceAnalysisKit', { hilog: { warn() {} } });
+    fake('@kit.BasicServicesKit', { commonEventManager: {
+      Support: { COMMON_EVENT_SCREEN_OFF: 'off', COMMON_EVENT_SCREEN_ON: 'on' },
+      createSubscriber(info, callback) {
+        assert.deepEqual(info.events, ['off']);
+        callback(null, subscriber);
+      },
+      subscribe(sub, callback) { assert.equal(sub, subscriber); deliver = callback; },
+      unsubscribe(sub) { assert.equal(sub, subscriber); stopped++; }
+    } });
+    const { HarmonyScreenMonitor } = load('HarmonyScreenMonitor.js');
+    const monitor = new HarmonyScreenMonitor();
+    monitor.start(() => { cleanups++; });
+    deliver(null, { event: 'on' });
+    deliver({ code: 1 }, { event: 'off' });
+    assert.equal(cleanups, 0);
+    deliver(null, { event: 'off' });
+    assert.equal(cleanups, 1);
+    monitor.stop();
+    deliver(null, { event: 'off' });
+    assert.equal(cleanups, 1);
+    assert.equal(stopped, 1);
+  }
   console.log('PASS: Harmony adapter fault injection; actual platform behavior NOT RUN');
 }
 const watchdog = setTimeout(() => { console.error('FAIL: platform adapter test did not settle'); process.exit(1); }, 5000);

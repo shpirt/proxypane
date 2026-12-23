@@ -982,7 +982,7 @@ async function main() {
     await sleep(40);
   }
   {
-    // In-session reload happy path, non-destructive failure, and screen pause/wake hooks.
+    // In-session reload happy path, non-destructive failure, and one-shot screen-off cleanup.
     const endpoint = new FakeEndpoint();
     let reloadError = null;
     const reloadCalls = [];
@@ -997,26 +997,29 @@ async function main() {
     };
     const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
     const exit = { calls: 0, async end() { this.calls++; } };
-    let screenOffCb, screenOnCb, screenStopped = 0;
-    let pauseCalls = 0, wakeCalls = 0;
+    let screenOffCb, screenStopped = 0;
+    let cleanups = 0;
     const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
       screen: {
-        start(onOff, onOn) { screenOffCb = onOff; screenOnCb = onOn; },
+        start(onOff) { assert.equal(arguments.length, 1); screenOffCb = onOff; },
         stop() { screenStopped++; }
       },
-      pauseCore: async () => { pauseCalls++; },
-      wakeCore: async () => { wakeCalls++; }
+      closeIdleConnections: async () => {
+        if (++cleanups === 1) throw new Error('cleanup_failed');
+      }
     });
     host.open(); endpoint.accept(1); endpoint.frame(1, request(1, 'hello'));
     endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
     await sleep(20);
 
-    // Screen off / on triggers pauseCore / wakeCore.
+    // Failure is best effort. The next screen-off works without a wake event.
+    assert.equal(cleanups, 0);
     screenOffCb();
-    screenOnCb();
-    await sleep(10);
-    assert.equal(pauseCalls, 1);
-    assert.equal(wakeCalls, 1);
+    await tick();
+    assert.equal(cleanups, 1);
+    screenOffCb();
+    await tick();
+    assert.equal(cleanups, 2);
 
     // Non-destructive reload failure preserves Connected and previous operationId.
     const OP2 = '22222222-2222-4222-8222-222222222222';
@@ -1061,6 +1064,9 @@ async function main() {
     assert.equal(postReleaseStart.response.error, 'ending');
     await sleep(40);
     assert.ok(screenStopped >= 1);
+    screenOffCb();
+    await tick();
+    assert.equal(cleanups, 2, 'no replay on reload or late cleanup after stop');
   }
   {
     // ServiceSnapshot carries authoritative profileRef and effective policy (omitted in waiting),
@@ -1189,17 +1195,13 @@ async function main() {
     assert.equal(exit.calls, 1);
   }
   {
-    // Serialized screen pause/wake and local DNS latest-wins + retry-on-failure.
+    // Local DNS latest-wins + retry-on-failure.
     const endpoint = new FakeEndpoint();
     const driver = driverFixture();
     const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
     const exit = { calls: 0, async end() { this.calls++; } };
 
-    let screenOffCb = null;
-    let screenOnCb = null;
     let dnsCb = null;
-    const screenEvents = [];
-    let pauseDeferred = null;
     const dnsCalls = [];
     let dnsBehavior = 'resolve'; // 'deferred' | 'reject' | 'resolve'
     let dnsDeferred = null;
@@ -1209,19 +1211,6 @@ async function main() {
         start: (_onNet, onDns) => { dnsCb = onDns; },
         stop: () => {},
         snapshotDns: () => ['1.1.1.1']
-      },
-      screen: {
-        start: (onOff, onOn) => { screenOffCb = onOff; screenOnCb = onOn; },
-        stop: () => {}
-      },
-      pauseCore: () => {
-        screenEvents.push('pause:start');
-        return new Promise(resolve => {
-          pauseDeferred = value => { screenEvents.push('pause:end'); resolve(value); };
-        });
-      },
-      wakeCore: async () => {
-        screenEvents.push('wake');
       },
       setLocalDns: (servers) => {
         dnsCalls.push(servers.slice());
@@ -1277,22 +1266,6 @@ async function main() {
     await sleep(5);
     assert.deepEqual(dnsCalls.at(-1), ['4.2.2.4']);
 
-    // 3. Slow pause followed by wake settles in order leaving wake final.
-    screenOffCb();
-    await sleep(5);
-    assert.deepEqual(screenEvents, ['pause:start']);
-    screenOnCb();
-    await sleep(5);
-    assert.deepEqual(screenEvents, ['pause:start']);
-    pauseDeferred();
-    await sleep(10);
-    assert.deepEqual(screenEvents, ['pause:start', 'pause:end', 'wake']);
-    screenOffCb();
-    screenOnCb();
-    pauseDeferred(Promise.reject(new Error('pause_failed')));
-    await sleep(10);
-    assert.equal(screenEvents.at(-1), 'wake');
-
     endpoint.frame(1, request(3, 'stop'));
     driver.released.resolve();
     await sleep(40);
@@ -1302,8 +1275,8 @@ async function main() {
     // Concurrent reload is rejected with busy without clearing the active reload lock (including during DNS flush).
     const endpoint = new FakeEndpoint();
     let reloadGate = null;
-    let screenOff, paused = 0;
-    const pauseGate = deferred();
+    let screenOff, cleanupCalls = 0;
+    const cleanupGate = deferred();
     let dnsGate = null;
     let reloadCount = 0;
     const selectCalls = [];
@@ -1336,7 +1309,7 @@ async function main() {
         snapshotDns: () => dnsGate ? ['8.8.8.8'] : ['1.1.1.1']
       },
       screen: { start: off => { screenOff = off; }, stop: () => {} },
-      pauseCore: async () => { if (++paused === 1) await pauseGate.promise; },
+      closeIdleConnections: async () => { if (++cleanupCalls === 1) await cleanupGate.promise; },
       setLocalDns: async () => { if (dnsGate) await dnsGate.promise; }
     });
     host.open(); endpoint.accept(1); endpoint.frame(1, request(1, 'hello'));
@@ -1344,8 +1317,9 @@ async function main() {
     await sleep(10);
 
     screenOff();
-    await sleep(5);
-    assert.equal(paused, 1);
+    screenOff(); // Coalesce while cleanup is in flight.
+    await tick();
+    assert.equal(cleanupCalls, 1);
     // Case A: Concurrent reload while Reload #1 is awaiting setLocalDns.
     const replyOf = reqId => endpoint.sent.find(item => item.client === 1 && item.response.id === reqId)?.response;
     const OP_R1 = '33333333-3333-4333-8333-333333333331';
@@ -1381,18 +1355,24 @@ async function main() {
     assert.deepEqual(selectCalls, []);
     assert.deepEqual(modeCalls, []);
 
+    cleanupGate.resolve();
+    await tick();
+    screenOff(); // No cleanup while reload owns the core.
+    await tick();
+    assert.equal(cleanupCalls, 1);
+
     // Release Reload #1 -> succeeds, and subsequent select / set_mode succeed.
     reloadGate.resolve();
     await sleep(15);
     assert.equal(replyOf(3).ok, true);
-    assert.equal(paused, 1);
-    pauseGate.resolve();
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(paused, 2);
+    assert.equal(cleanupCalls, 1);
     endpoint.frame(1, request(12, 'reload', { reload: { op: OP_R1, profileRef: REF } }));
     await sleep(10);
     assert.equal(replyOf(12).ok, true);
-    assert.equal(paused, 2);
+    assert.equal(cleanupCalls, 1);
+    screenOff();
+    await tick();
+    assert.equal(cleanupCalls, 2);
     endpoint.frame(1, request(9, 'select', { select: { groupId: 'Proxy', nodeId: 'HK' } }));
     endpoint.frame(1, request(10, 'set_mode', { mode: { mode: 'global' } }));
     await sleep(10);
