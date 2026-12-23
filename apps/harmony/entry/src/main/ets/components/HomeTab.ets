@@ -100,6 +100,7 @@ struct HomeProfileSection {
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
     .accessibilityGroup(true)
+    .accessibilityRole(AccessibilityRoleType.BUTTON)
     .focusable(true)
     .enabled(!this.disabled)
     .opacity(this.disabled ? 0.6 : 1)
