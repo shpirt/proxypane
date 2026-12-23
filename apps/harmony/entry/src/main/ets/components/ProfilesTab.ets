@@ -48,6 +48,10 @@ struct ProfileListCard {
   @Event onRefreshProfile: (id: string) => void = (): void => {};
   @Event onMoreProfile: (id: string) => void = (): void => {};
 
+  private refreshFailure(): string {
+    return this.item.status === 'url_unreadable' ? '' : profileRefreshFailure(this.item);
+  }
+
   private statusLabel(): string {
     if (this.item.status === 'unreadable') {
       return tr('reimport_required');
@@ -181,8 +185,8 @@ struct ProfileListCard {
 
             this.metadata()
 
-            if (profileRefreshFailure(this.item).length > 0) {
-              Text(tr('update_failed_reason', [String(profileRefreshFailure(this.item))]))
+            if (this.refreshFailure().length > 0) {
+              Text(tr('update_failed_reason', [String(this.refreshFailure())]))
                 .id(`profile-refresh-error-${this.index}`)
                 .fontSize(ThemeFont.caption)
                 .fontColor(ThemeColors.statusError)
@@ -216,7 +220,7 @@ struct ProfileListCard {
         .accessibilityText(tr('profile_accessibility', [this.item.name,
           this.isSelected ? tr('selected') : tr('not_selected'),
           this.accessibleStatus()]) +
-          (profileRefreshFailure(this.item).length > 0 ? tr('update_failed_suffix', [String(profileRefreshFailure(this.item))]) : ''))
+          (this.refreshFailure().length > 0 ? tr('update_failed_suffix', [String(this.refreshFailure())]) : ''))
         .hoverEffect(HoverEffect.None)
         .enabled(!this.writeBlocked)
         .onClick((): void => {

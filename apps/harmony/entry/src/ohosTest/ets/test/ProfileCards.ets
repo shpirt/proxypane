@@ -210,8 +210,9 @@ async function brokenUrl(driver: Driver, narrow: boolean): Promise<void> {
       if (!await driver.waitForComponent(ON.id('profile-pending-1').text(label), 3000)) {
         throw new Error('Missing URL repair transition ' + phase);
       }
-      if (!await driver.findComponent(ON.id('profile-warning-1').text(await appLabel('fix_url')))) {
-        throw new Error('URL repair hidden');
+      if (!await driver.findComponent(ON.id('profile-warning-1').text(await appLabel('fix_url'))) ||
+        await driver.findComponent(ON.id('profile-refresh-error-1'))) {
+        throw new Error('URL repair must take precedence over the previous refresh failure');
       }
       for (const id of ['profiles-refresh-all-btn', 'profile-refresh-0', 'profile-refresh-1', 'profiles-add-btn']) {
         if (!await driver.findComponent(ON.id(id).enabled(!locked))) throw new Error('Write lock ' + id);
