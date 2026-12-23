@@ -369,9 +369,32 @@ async function main() {
     assert.ok(operation);
     if (stop) assert.equal(await h.session.disconnectVpn(), true);
     ack.resolve();
-    assert.equal(await connecting, !stop); // rejects: cancelled start publishes profile
+    assert.equal(await connecting, !stop);
     assert.equal(h.session.snapshot().runningProfileRef, stop ? '' : 'prof-a:r1');
     assert.equal(h.events.at(-1)[1], stop ? 'cancelled' : 'connected');
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
+  // A stop in progress has not yet cleared historyOperation when the start reply arrives.
+  {
+    const h = observe();
+    const start = Promise.withResolvers();
+    const stop = Promise.withResolvers();
+    let operation;
+    h.client.start = op => { operation = op; return start.promise; };
+    h.client.stop = () => stop.promise;
+    const connecting = h.session.connectVpn();
+    await drain();
+    assert.ok(operation);
+    const stopping = h.session.disconnectVpn();
+    await drain();
+    start.resolve(makeSnapshot('session', 'Connected', operation));
+    await drain();
+    assert.equal(h.session.snapshot().runningProfileRef, ''); // rejects: cancelled start publishes profile
+    stop.resolve(h.client.stopResult);
+    assert.equal(await stopping, true);
+    assert.equal(await connecting, false);
     h.session.dispose();
     h.nodesCtrl.dispose();
   }
