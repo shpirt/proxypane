@@ -84,6 +84,37 @@ class BuildTest(unittest.TestCase):
         for folder in (build.SUITE, *build.LOCAL_INPUTS):
             (self.root / folder).mkdir(parents=True)
 
+    def test_disposable_build_disables_daemon_before_cli_and_cleans_up_on_failure(self):
+        project = self.root / build.APP
+        config = Path('hvigor/hvigor-config.json5')
+        template = (build.ROOT / build.APP / config).read_bytes()
+        (project / config).parent.mkdir(parents=True)
+        (project / config).write_bytes(template)
+        for folder in (build.SUITE, *build.LOCAL_INPUTS):
+            (project / folder).mkdir(parents=True)
+        (project / '.core-inputs/core.so').write_bytes(b'core')
+        (self.root / 'config').mkdir()
+        (self.root / 'config/cores.json').write_text('{"cores":[{"id":"sing-box","build":{"library":"core.so"}}]}')
+        files = {build.APP / config: template, build.APP / 'AppScope/app.json5': b'"com.shpirt.proxypane"'}
+        with (patch.object(build, 'ROOT', self.root),
+              patch.object(build.subprocess, 'check_output', return_value='abc'),
+              patch.object(build, 'workspace_files', return_value=files),
+              patch.object(build, 'validate_core'),
+              patch.object(build, 'fingerprint', return_value='key'),
+              patch.object(build.subprocess, 'run') as cli):
+            for failure in (subprocess.CalledProcessError(1, 'build'), KeyboardInterrupt()):
+                def fail(command, *, cwd, check):
+                    self.assertEqual(command[:2], ['devecocli', 'build'])
+                    self.assertTrue(check)
+                    self.assertIs(json.loads((cwd / config).read_text())['execution']['daemon'], False)
+                    raise failure
+
+                cli.side_effect = fail
+                with self.assertRaises(type(failure)):
+                    build.build(None, 'none', rebuild=True)
+                self.assertFalse(cli.call_args.kwargs['cwd'].exists())
+                self.assertEqual((project / config).read_bytes(), template)
+
     def test_sidecar_cannot_repin_a_modified_library(self):
         inputs = self.root / '.core-inputs'
         library = inputs / 'libppsingbox.so'

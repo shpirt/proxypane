@@ -368,6 +368,7 @@ def build_locked(ref, fixture, rebuild, directory):
                                cwd=ROOT, stdout=archive, check=True)
                 archive.seek(0)
                 subprocess.run(['tar', '-xf', '-'], cwd=tmp, stdin=archive, check=True)
+        native_builder().disable_snapshot_daemon(Path(tmp))
         app = Path(tmp) / APP
         for item in LOCAL_INPUTS:
             shutil.copytree(local / item, app / item, symlinks=True)
@@ -377,7 +378,7 @@ def build_locked(ref, fixture, rebuild, directory):
         library = pin['build']['library']
         native_builder().stage_library(app, library, (app / '.core-inputs' / library).read_bytes())
         if fixture is None:
-            # Untouched archive, no test overlay, bundle substitution or installation.
+            # No test overlay, bundle substitution or installation.
             subprocess.run(['devecocli', 'build', '--modules', 'entry', '--build-mode', 'debug'], cwd=app, check=True)
             outputs = app / 'entry/build/default/outputs/default'
             hap = outputs / 'entry-default-unsigned.hap'

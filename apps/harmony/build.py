@@ -417,6 +417,22 @@ def replace_output(new, target):
         shutil.rmtree(previous)
 
 
+def disable_snapshot_daemon(root):
+    """Configure only a disposable project, before any Hvigor invocation."""
+    app = root.resolve() / 'apps/harmony'
+    path = app / 'hvigor/hvigor-config.json5'
+    if app == APP.resolve() or path.resolve() != path:
+        raise ValueError('Refusing to change a live or linked Hvigor configuration')
+    # The tracked template is JSON with whole-line comments. Fail before building
+    # if a future template uses unsupported syntax instead of inheriting daemon=true.
+    lines = path.read_text(encoding='utf-8').splitlines()
+    config = json.loads('\n'.join(line for line in lines if not line.lstrip().startswith('//')))
+    if not isinstance(config, dict) or not isinstance(config.get('execution'), dict):
+        raise ValueError('Unexpected Hvigor execution configuration')
+    config['execution']['daemon'] = False
+    path.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
+
+
 def export_candidate(root, revision):
     # Git's template excludes local signing material, including skip-worktree overrides.
     with tempfile.TemporaryFile() as stream:
@@ -449,6 +465,7 @@ def export_candidate(root, revision):
                 dependencies[key] = ['link', str(item.readlink())]
             elif item.is_file():
                 dependencies[key] = hashlib.sha256(item.read_bytes()).hexdigest()
+    disable_snapshot_daemon(root)
     return hashlib.sha256(json.dumps(dependencies, sort_keys=True).encode()).hexdigest()
 
 
