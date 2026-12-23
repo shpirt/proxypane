@@ -334,6 +334,14 @@ async function main() {
     assert.equal(f.preparation.failureReason(), '');
   }
   {
+    const invalidPath = preparationFixture(body(profile({ route: { geoip: { path: '/data/geoip.db' } } })));
+    await assert.rejects(invalidPath.preparation.prepare(ref, live), DerivationError);
+    assert.equal(invalidPath.preparation.failureReason(), 'profile_unsupported_path:_.route.geoip.path');
+    const conflict = preparationFixture(body(profile({ inbounds: [
+      { type: 'tun', include_package: ['com.example.a'], exclude_package: ['com.example.b'] }
+    ] })));
+    await assert.rejects(conflict.preparation.prepareReload(ref, live),
+      { code: 'profile_unsupported:inbounds.0.include_package_exclude_package', nonDestructive: true });
     const invalid = body(profile({ outbounds: [{ ...outbound, bind_interface: 'wlan0' }] }));
     const ui = checkProfile(invalid);
     assert.equal(ui.code, 'unsupported:outbounds[0].bind_interface');

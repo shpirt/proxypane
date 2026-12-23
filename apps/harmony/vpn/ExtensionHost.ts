@@ -808,10 +808,13 @@ export class ExtensionHost {
         this.send(client, notRunning);
         return;
       }
-      await this.session.reload(op, profileRef, policy);
-      this.screenGeneration++;
-      this.appliedPaused = undefined;
-      void this.flushScreenState();
+      const before = this.session.snapshot().operationId;
+      const reloaded = await this.session.reload(op, profileRef, policy);
+      if (reloaded.operationId !== before) {
+        this.screenGeneration++;
+        this.appliedPaused = undefined;
+        void this.flushScreenState();
+      }
       const response = this.reply(id, true);
       response.snapshot = this.snapshot();
       this.send(client, response);

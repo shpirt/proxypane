@@ -1303,6 +1303,7 @@ async function main() {
     const endpoint = new FakeEndpoint();
     let reloadGate = null;
     let screenOff, paused = 0;
+    const pauseGate = deferred();
     let dnsGate = null;
     let reloadCount = 0;
     const selectCalls = [];
@@ -1335,7 +1336,7 @@ async function main() {
         snapshotDns: () => ['1.1.1.1']
       },
       screen: { start: off => { screenOff = off; }, stop: () => {} },
-      pauseCore: async () => { paused++; },
+      pauseCore: async () => { if (++paused === 1) await pauseGate.promise; },
       setLocalDns: async () => { if (dnsGate) await dnsGate.promise; }
     });
     host.open(); endpoint.accept(1); endpoint.frame(1, request(1, 'hello'));
@@ -1383,6 +1384,13 @@ async function main() {
     reloadGate.resolve();
     await sleep(15);
     assert.equal(replyOf(3).ok, true);
+    assert.equal(paused, 1);
+    pauseGate.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(paused, 2);
+    endpoint.frame(1, request(12, 'reload', { reload: { op: OP_R1, profileRef: REF } }));
+    await sleep(10);
+    assert.equal(replyOf(12).ok, true);
     assert.equal(paused, 2);
     endpoint.frame(1, request(9, 'select', { select: { groupId: 'Proxy', nodeId: 'HK' } }));
     endpoint.frame(1, request(10, 'set_mode', { mode: { mode: 'global' } }));
