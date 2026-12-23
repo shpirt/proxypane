@@ -174,8 +174,24 @@ async function waitIdle(controller) {
 }
 
 async function main() {
-  // Changing the content of one sheet must not dismiss it or change its target.
+  const { SheetRequests } = require(path.resolve(path.dirname(process.argv[2]),
+    '../../apps/harmony/entry/src/main/ets/control/SheetRequests.js'));
+  const requests = new SheetRequests();
+  assert.equal(requests.openNow('first', false, false), true);
+  assert.equal(requests.openNow('duplicate', true, true), false);
+  assert.equal(requests.take(), undefined);
+  assert.equal(requests.openNow('first', true, false), false);
+  assert.equal(requests.openNow('second', true, false), false);
+  assert.equal(requests.take(), 'second');
+  assert.equal(requests.take(), undefined);
+
   const idle = new ProfileSheet();
+  assert.equal(idle.open('add').canReopen(true, false), false);
+  assert.equal(idle.open('edit', 'first').canReopen(true, true), false);
+  assert.equal(idle.open('more', 'first').canReopen(false, false), false);
+  assert.equal(idle.open('switch').canReopen(false, false), true);
+  assert.equal(idle.open('edit', 'first').canReopen(false, true), true);
+  // Changing the content of one sheet must not dismiss it or change its target.
   assert.equal(idle.presented(), false);
   for (const kind of ['edit', 'info']) {
     const more = idle.open('more', 'first');

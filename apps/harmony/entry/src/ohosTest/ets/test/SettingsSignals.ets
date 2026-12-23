@@ -4,6 +4,8 @@ import { AppStorageV2 } from '@kit.ArkUI';
 @ObservedV2
 export class SettingsSignals {
   dismissals: number = 0;
+  reopen: string = '';
+  visibleSheet: string = '';
   capacity: boolean = false;
   manualController: TextAreaController | undefined = undefined;
 }

@@ -1,3 +1,4 @@
+import { SheetRequests } from '../control/SheetRequests';
 import { LengthMetrics } from '@kit.ArkUI';
 import { SettingsDraft } from '../control/Language';
 import { tr, AppPolicy, AppProxyMode, MAX_APP_BUNDLES, UiAppProxyEditor } from '@proxypane/contract';
@@ -12,9 +13,12 @@ import { findCatalogAppName, HARMONY_APP_CATALOG } from './HarmonyAppCatalog';
 @ComponentV2
 export struct AppProxyPage {
   @Event onEditingChange: (draft: SettingsDraft, editing: boolean) => void = (): void => {};
+  @Event isCurrent: () => boolean = (): boolean => true;
+  private readonly requests: SheetRequests<boolean> = new SheetRequests<boolean>();
   private readonly draft: SettingsDraft = new SettingsDraft();
 
   aboutToDisappear(): void {
+    this.requests.take();
     this.draft.close();
   }
 
@@ -251,7 +255,7 @@ export struct AppProxyPage {
     if (this.busy || !this.needsList()) return;
     if (!manual) {
       this.onOpenCatalog();
-    } else if (!this.draft.active) {
+    } else if (this.requests.openNow(manual, this.draft.active, this.showManualBundleSheet)) {
       this.draft.open(this.onEditingChange);
       this.showManualBundleSheet = true;
     }
@@ -487,11 +491,16 @@ export struct AppProxyPage {
         action.dismiss();
       },
       onDisappear: (): void => {
+        if (this.showManualBundleSheet || !this.draft.active) return;
         this.manualText = '';
         this.manualFocused = false;
         this.manualError = '';
-        focusControl.requestFocus('app-proxy-open-manual-row');
+        if (this.requests.take() && this.isCurrent() && !this.busy && this.needsList()) {
+          this.showManualBundleSheet = true;
+          return;
+        }
         this.draft.close();
+        if (this.isCurrent()) focusControl.requestFocus('app-proxy-open-manual-row');
       },
       title: (): void => { this.manualHeader(); },
       height: this.manualSheetHeight(),

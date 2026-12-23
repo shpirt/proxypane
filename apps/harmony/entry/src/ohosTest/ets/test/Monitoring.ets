@@ -3,7 +3,7 @@ import { selected } from './Offline';
 import { monitoringSignals } from './MonitoringSignals';
 import { fileIo } from '@kit.CoreFileKit';
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON, Rect } from '@kit.TestKit';
-import { appLabel, inside, required, tap } from './Actions';
+import { appLabel, inside, reopenDuringExit, required, tap } from './Actions';
 import { bounds, gone, keyboard, openSetting } from './Checks';
 
 async function stable(driver: Driver, id: string, before: Rect): Promise<void> {
@@ -195,6 +195,8 @@ async function checkConnections(driver: Driver): Promise<void> {
   }
   await tap(driver, 'conn-row-1');
   await inside(driver, 'conn-detail-copy-domain', 'host1.example');
+  await reopenDuringExit(driver, 'detail', 'conn-detail-copy-domain');
+  await inside(driver, 'conn-detail-copy-domain', 'host0.example');
   await tap(driver, 'conn-detail-cancel-btn');
   await gone(driver, 'conn-detail-cancel-btn');
   if (!await driver.waitForIdle(600, 4000)) throw new Error('Connection sheet still closing');

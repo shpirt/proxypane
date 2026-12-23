@@ -3,7 +3,7 @@ import { SettingsSignals, settingsSignals } from './SettingsSignals';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { parseSessionPreferences, SessionPreferences } from '@proxypane/contract';
 import { HarmonyPreferencesStorage } from '../../../main/ets/control/HarmonyPreferencesStorage';
-import { appLabel, inside, nodes, required, restart, tap } from './Actions';
+import { appLabel, inside, nodes, reopenDuringExit, required, restart, tap } from './Actions';
 import { bounds, gone, keyboard, openSetting } from './Checks';
 import { option, selected } from './Offline';
 
@@ -11,7 +11,11 @@ export async function filter(driver: Driver): Promise<void> {
   await nodes(driver);
   await required(driver, 'toggle-group-1');
   await gone(driver, 'node-1-0');
-  await option(driver, 'node-sort-hide-timeout-btn');
+  await tap(driver, 'nodes-sort-btn');
+  await required(driver, 'node-sort-hide-timeout-btn');
+  await reopenDuringExit(driver, 'sort', 'node-sort-hide-timeout-btn');
+  await tap(driver, 'node-sort-hide-timeout-btn');
+  await gone(driver, 'node-sort-hide-timeout-btn');
   await gone(driver, 'toggle-group-0');
   await required(driver, 'toggle-group-1');
   await tap(driver, 'nodes-toggle-all-btn');
@@ -60,6 +64,8 @@ export async function settings(driver: Driver): Promise<void> {
   const close = 'settings-sheet-cancel-btn';
   const presets = ['probe-preset-gstatic-btn', 'probe-preset-cf-btn', 'probe-custom-row-btn'];
   await openSetting(driver, 'dns');
+  await required(driver, 'dns-profile-btn');
+  await reopenDuringExit(driver, 'dns', 'dns-profile-btn');
   await tap(driver, 'dns-prefer4-btn');
   await gone(driver, close);
   await restart(driver);
@@ -270,16 +276,15 @@ export async function catalog(driver: Driver): Promise<void> {
   const caret = controller.getCaretOffset();
   if (caret.index !== sample.length || caret.x < 0 || box.left + caret.x >= box.right ||
     caret.y < 0 || box.top + caret.y >= Math.min(box.bottom, limit)) throw new Error('A02_CARET_COVERED');
-  const previous = signals.dismissals;
   await driver.pressBack();
   await keyboard(driver, false);
-  await driver.pressBack();
-  await gone(driver, 'manual-bundle-input');
-  await dismissed(driver, signals, previous);
-  if (signals.manualController) throw new Error('Stale manual controller');
-  await tap(driver, 'app-proxy-open-manual-row');
+  const previous = signals.dismissals;
+  await reopenDuringExit(driver, 'manual', 'manual-bundle-input');
+  if (signals.dismissals !== previous) throw new Error('Released draft during reopen');
   if (await (await required(driver, 'manual-bundle-input')).getText() !== '') throw new Error('Stale manual draft');
   await tap(driver, 'manual-bundle-cancel-btn');
   await gone(driver, 'manual-bundle-input');
+  await dismissed(driver, signals, previous);
+  if (signals.manualController) throw new Error('Stale manual controller');
   await required(driver, 'app-proxy-empty-warn');
 }

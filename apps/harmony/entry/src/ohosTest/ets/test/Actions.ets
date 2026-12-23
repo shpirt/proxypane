@@ -1,7 +1,30 @@
+import { settingsSignals } from './SettingsSignals';
 import { uiSignals } from './UiSignals';
 import { i18n } from '@kit.LocalizationKit';
 import { resolveLanguage } from '@proxypane/contract';
 import { abilityDelegatorRegistry, Component, Driver, ON } from '@kit.TestKit';
+
+// The outgoing sheet can still match the same component IDs. Wait for the new appearance.
+export async function reopenDuringExit(driver: Driver, key: string, child: string): Promise<void> {
+  const signals = settingsSignals();
+  try {
+    const ready = Date.now() + 4000;
+    while (signals.visibleSheet !== key) {
+      if (Date.now() >= ready) throw new Error('Sheet did not appear: ' + key);
+      await driver.delayMs(50);
+    }
+    signals.reopen = key;
+    await driver.pressBack();
+    const deadline = Date.now() + 4000;
+    while (signals.reopen || signals.visibleSheet !== key) {
+      if (Date.now() >= deadline) throw new Error('Sheet did not reopen: ' + key);
+      await driver.delayMs(50);
+    }
+    await required(driver, child);
+  } finally {
+    signals.reopen = '';
+  }
+}
 
 export async function launch(): Promise<Driver> {
   const args = abilityDelegatorRegistry.getArguments();

@@ -24,6 +24,15 @@
 - [系统组件双向绑定](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-new-binding/)用可写状态，例如 `.bindSheet(this.showDetail!!, ...)`。在 API 26 的[技术信息弹窗复验](evidence/2026-12-21-v2-monitoring.md#失败对照)中，系统返回后再次打开失败。此类弹窗改用单向显示参数，在 `onWillDismiss` 中先清除显示状态，再调用 `action.dismiss()`。验证按钮关闭、手势下滑和系统返回都同步清除显示状态，再次打开仍有效。
 - [监听时序](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-new-syncmonitor/)会影响滚动和焦点。`@Monitor` 异步执行，同一轮多次修改可能合并。如果后续语句必须立即读到结果，优先在写入处显式处理，确需同步监听时评估 `@SyncMonitor`。同步回调也不能证明布局已完成，依赖几何位置的动作要等组件就绪。
 
+### 弹层退场期间的再次打开
+
+[半模态转场](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-sheet-page/)的显示开关、底层能收到点击、旧弹层完成清理是三个不同的时点。用户可能已能点击原入口，此时旧弹层的 `onDisappear` 还没执行。
+
+- 只用显示开关、没有延迟清理的弹层，保持简单绑定。需要保留旧内容、目标或草稿至退场结束时，由弹层所有者管理[待打开请求](../apps/harmony/entry/src/main/ets/control/SheetRequests.ts)。
+- 显示期间忽略重复打开。退场期间只记最后一次打开意图，保留目标 ID，不缓存行索引、旧快照或提交动作。不要在 `onWillDisappear` 修改界面状态，也不要用固定延时猜测动画结束。
+- 在 `onDisappear` 取出请求，复核前台、页面、目标 ID 和操作权限。失效就丢弃。重开编辑器前清空旧输入，连续编辑可沿用草稿占用，避免中途触发挂起的语言刷新。最后一次关闭时才释放占用、归还焦点。
+- 回归测试要在旧弹层退场中请求重开，等待新弹层出现并核对内容。只在组件消失后再点击会漏掉这段时间。页面测试 N04 验证简单绑定，H03、S01、A02 覆盖配置、DNS 和手动包名输入，C01 验证从一条连接切换到另一条。
+
 ### 共享与持久化
 
 [`AppStorageV2.connect`](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-References/js-apis-statemanagement/) 按类型和键获取共享对象。用有类型的类实例承载字符串和布尔字段，先约定唯一创建者。[`PersistenceV2.globalConnect`](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-new-persistencev2/) 还支持指定集合和 Date 等类型，按所选接口核对类型与存储范围。

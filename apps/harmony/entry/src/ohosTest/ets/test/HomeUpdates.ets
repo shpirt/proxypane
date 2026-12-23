@@ -1,5 +1,5 @@
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
-import { appLabel, inside, required, restart, tab, tap } from './Actions';
+import { appLabel, inside, reopenDuringExit, required, restart, tab, tap } from './Actions';
 import { gone, openSetting } from './Checks';
 
 async function publish(phase: string): Promise<void> {
@@ -21,6 +21,12 @@ async function traffic(driver: Driver, uptime: string, rx: string, tx: string,
 export async function homeUpdates(driver: Driver): Promise<void> {
   await required(driver, 'connect-btn');
   await inside(driver, 'home-profile-row', 'UI-A');
+  await tap(driver, 'home-profile-row');
+  await inside(driver, 'switch-profile-item-0', 'UI-A');
+  await reopenDuringExit(driver, 'profile', 'switch-profile-item-0');
+  await inside(driver, 'switch-profile-item-0', 'UI-A');
+  await tap(driver, 'profile-form-cancel-btn');
+  await gone(driver, 'switch-profile-item-0');
   await publish('first');
   await required(driver, 'disconnect-btn');
   await traffic(driver, '00:00:03', '12 KB/s', '4 KB/s', '36 KB', '12 KB');
