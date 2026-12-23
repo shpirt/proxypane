@@ -141,6 +141,7 @@ export class ExtensionHost {
   private tunnelConfirmation: number | undefined = undefined;
   private stopRequested: boolean = false;
   private reloading: boolean = false;
+  private policyWrites: number = 0;
   private probeInFlight: boolean = false;
   private connectedHooksArmed: boolean = false;
   private networkResetTimer: number | undefined;
@@ -479,8 +480,13 @@ export class ExtensionHost {
       this.send(client, this.reply(id, false, 'busy'));
       return;
     }
+    this.policyWrites++;
     try {
       await nodes.selectNode(args.groupId, args.nodeId);
+      if (this.isEnding() || this.stopRequested || this.session?.snapshot().state !== 'Connected') {
+        this.send(client, this.reply(id, false, 'ending'));
+        return;
+      }
       const globalTag = this.ports.globalSelectorTag?.() ?? '';
       if (globalTag.length > 0 && args.groupId === globalTag && this.session !== undefined) {
         const prev = this.session.policy?.() ?? { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
@@ -492,6 +498,8 @@ export class ExtensionHost {
       this.scheduleStateEvent();
     } catch (error) {
       this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'core_error')));
+    } finally {
+      this.policyWrites--;
     }
   }
 
@@ -563,8 +571,13 @@ export class ExtensionHost {
       this.send(client, this.reply(id, false, 'busy'));
       return;
     }
+    this.policyWrites++;
     try {
       await modeCtrl.setMode(args.mode);
+      if (this.isEnding() || this.stopRequested || this.session?.snapshot().state !== 'Connected') {
+        this.send(client, this.reply(id, false, 'ending'));
+        return;
+      }
       if (this.session !== undefined &&
         (args.mode === 'rule' || args.mode === 'global' || args.mode === 'direct')) {
         const prev = this.session.policy?.() ?? { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
@@ -574,6 +587,8 @@ export class ExtensionHost {
       this.scheduleStateEvent();
     } catch (error) {
       this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'mode_not_found')));
+    } finally {
+      this.policyWrites--;
     }
   }
 
@@ -767,6 +782,16 @@ export class ExtensionHost {
     }
     this.reloading = true;
     try {
+      // Block new writes first. Bound the drain so a stuck native call cannot pin reload.
+      if (this.policyWrites > 0) {
+        await this.waitUntil(() => this.policyWrites === 0 || this.stopRequested || this.isEnding(), Date.now() + 1000);
+        if (this.policyWrites > 0 || this.stopRequested || this.isEnding()) {
+          const blocked = this.reply(id, false, this.stopRequested || this.isEnding() ? 'ending' : 'busy');
+          blocked.snapshot = this.snapshot();
+          this.send(client, blocked);
+          return;
+        }
+      }
       if (this.ports.setLocalDns !== undefined && this.ports.network?.snapshotDns !== undefined) {
         const currentDns = this.ports.network.snapshotDns();
         await this.requestLocalDns(currentDns);
@@ -805,6 +830,7 @@ export class ExtensionHost {
       return;
     }
     this.stopRequested = true;
+    this.notifySettled();
     if (this.session === undefined) {
       // Stop before start: nothing to release; the waiting Extension ends.
       const response = this.reply(id, true);

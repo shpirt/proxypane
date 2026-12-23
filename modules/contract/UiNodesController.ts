@@ -90,6 +90,7 @@ function copyLatencyMap(src: Record<string, StructuredLatency>): Record<string, 
 export class UiNodesController {
   private readonly ports: UiNodesPorts;
   private nodeGroups: NodeGroup[] = [];
+  private offlineProfileRef: string = '';
   private offlineNodeGroups: NodeGroup[] = [];
   private runtimeGroupsState: RuntimeGroupsState = 'idle';
   private runtimeTypes: Record<string, string> | undefined;
@@ -165,12 +166,14 @@ export class UiNodesController {
     if (!this.ports.isSessionConnected()) {
       this.syncDefaultExpandedGroups(visibleOffline, this.offlineNodeGroups);
     }
+    this.offlineProfileRef = this.ports.getSelectedProfileRef();
     this.offlineNodeGroups = visibleOffline;
     this.emit();
   }
 
   clearOfflineGroups(): void {
     if (!this.ports.isSessionConnected()) this.selection = undefined;
+    this.offlineProfileRef = '';
     this.offlineNodeGroups = [];
     this.memberTypeMap = Object.create(null);
     this.emit();
@@ -279,7 +282,7 @@ export class UiNodesController {
       const epoch = this.ports.getEpoch();
       return (): boolean => !this.disposed && this.matchesSessionIdentity(op, ref, epoch);
     }
-    const ref = this.ports.getSelectedProfileRef();
+    const ref = this.offlineProfileRef;
     return (): boolean => !this.disposed && !this.ports.isSessionConnected() && ref.length > 0 &&
       this.ports.getSelectedProfileRef() === ref;
   }
@@ -515,7 +518,7 @@ export class UiNodesController {
     const current = active?.current ?? this.sessionGuard();
     const isCurrent = (): boolean => this.selection === active && current();
     if (!this.ports.isSessionConnected()) {
-      if (!this.updateOfflineSelection(groupId, nodeId)) return;
+      if (!isCurrent() || !this.updateOfflineSelection(groupId, nodeId)) return;
       let persistedOk = true;
       const selectedProfileId = this.ports.getSelectedProfileId();
       if (selectedProfileId.length > 0) {

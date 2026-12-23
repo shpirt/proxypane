@@ -305,6 +305,55 @@ async function main() {
     h.nodesCtrl.dispose();
   }
 
+  // Cold start reads preferences concurrently with discovery of an existing VPN.
+  for (const order of ['early', 'late', 'tap', 'connected', 'retry-ended', 'retry-connected']) {
+    const h = observe();
+    const gate = Promise.withResolvers();
+    h.client.attach = () => gate.promise;
+    h.session.runAttach();
+    if (order === 'early') {
+      gate.resolve();
+      await drain();
+    }
+    h.session.applyLoadedPolicy({ routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'hk-01' });
+    if (order.startsWith('retry')) {
+      h.client.connectionStatus = 'syncing';
+      h.session.observeStatus('syncing');
+      gate.reject(Error('transient'));
+      await drain();
+    }
+    h.session.setSelectedProfile('prof-a', makeRouting(), 'jp-01');
+    if (order === 'retry-ended') {
+      h.client.connectionStatus = 'service_ended';
+      h.session.observeStatus('service_ended');
+      h.session.observeServiceEnded(true);
+    }
+    if (order === 'tap') h.session.onGlobalOutboundSelected('hk-01', false);
+    if (order === 'connected' || order === 'retry-connected') {
+      h.client.connected = true;
+      h.client.connectionStatus = 'connected';
+      h.session.observeStatus('connected');
+      const snap = makeSnapshot('session', 'Connected', 'other');
+      snap.policy = { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'hk-01' };
+      snap.profileRef = 'prof-a:r1';
+      h.session.observeSnapshot(snap);
+      gate.resolve(snap);
+      await drain();
+      assert.equal(h.session.snapshot().globalOutbound, 'hk-01');
+    } else {
+      gate.resolve();
+      await drain();
+      h.client.attach = async () => undefined;
+      const expected = order === 'tap' ? 'hk-01' : 'jp-01';
+      assert.equal(h.session.snapshot().globalOutbound, expected, order);
+      h.session.runConnect();
+      await drain();
+      assert.equal(h.calls.find(c => c[0] === 'start')[3].globalOutbound, expected);
+    }
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
   // The service can acknowledge admission before the awaiting UI continuation runs.
   for (const stop of [false, true]) {
     const h = observe();
@@ -320,9 +369,32 @@ async function main() {
     assert.ok(operation);
     if (stop) assert.equal(await h.session.disconnectVpn(), true);
     ack.resolve();
-    assert.equal(await connecting, !stop); // rejects: cancelled start publishes profile
+    assert.equal(await connecting, !stop);
     assert.equal(h.session.snapshot().runningProfileRef, stop ? '' : 'prof-a:r1');
     assert.equal(h.events.at(-1)[1], stop ? 'cancelled' : 'connected');
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
+  // A stop in progress has not yet cleared historyOperation when the start reply arrives.
+  {
+    const h = observe();
+    const start = Promise.withResolvers();
+    const stop = Promise.withResolvers();
+    let operation;
+    h.client.start = op => { operation = op; return start.promise; };
+    h.client.stop = () => stop.promise;
+    const connecting = h.session.connectVpn();
+    await drain();
+    assert.ok(operation);
+    const stopping = h.session.disconnectVpn();
+    await drain();
+    start.resolve(makeSnapshot('session', 'Connected', operation));
+    await drain();
+    assert.equal(h.session.snapshot().runningProfileRef, ''); // rejects: cancelled start publishes profile
+    stop.resolve(h.client.stopResult);
+    assert.equal(await stopping, true);
+    assert.equal(await connecting, false);
     h.session.dispose();
     h.nodesCtrl.dispose();
   }

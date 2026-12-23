@@ -140,6 +140,7 @@ export class UiSessionCoordinator {
   // Operation identifiers stay in memory. Attempt 0 means there is no proven association.
   private historyAttempt: number = 0;
   private historyOperation: string = '';
+  private discoveringSession: boolean = false;
   private attachedEpoch: string = '';
   private historyConnected: boolean = false;
 
@@ -359,7 +360,10 @@ export class UiSessionCoordinator {
     }
     this.selectedProfileId = profileId;
     this.selectedProfileRouting = routing;
-    if (!this.isVpnSessionActive()) {
+    // Discovery can retry after the first attach promise settles. Until a session owns
+    // the policy, project the same offline choice as when preferences load last.
+    const discovering = this.discoveringSession && !this.ports.client.isConnected() && !this.lastSnapshot;
+    if (!this.isVpnSessionActive() || discovering) {
       const choice = offlineChoice(this.routingMode, this.globalOutbound, routing, changedProfile, this.selectedSavedMember);
       this.globalOutbound = choice.globalOutbound;
       this.routingMode = choice.routingMode;
@@ -445,6 +449,9 @@ export class UiSessionCoordinator {
       }
     }
     this.connectionStatus = status;
+    if (status === 'connected' || (!this.connectBusy && (status === 'service_ended' || status === 'disconnected'))) {
+      this.discoveringSession = false;
+    }
     if (status === 'syncing' || status === 'disconnected' || status === 'service_ended') {
       this.policySwitch.interrupt();
     }
@@ -693,6 +700,7 @@ export class UiSessionCoordinator {
     if (this.disposed || this.connectBusy || this.stopBusy) {
       return;
     }
+    this.discoveringSession = true;
     this.connectBusy = true;
     this.emit();
     this.attachExisting().catch((): void => {
@@ -705,6 +713,7 @@ export class UiSessionCoordinator {
       if (this.disposed) {
         return;
       }
+      if (this.ports.client.getConnectionStatus() !== 'syncing') this.discoveringSession = false;
       this.foreground.arm();
       this.emit();
       this.ports.onNotificationReconcileStartup();
