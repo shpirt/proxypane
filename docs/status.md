@@ -1,8 +1,10 @@
 # 项目状态
 
-更新于 2026-12-23，配置卡片分支已同步 `main` 的 [PR #150](https://github.com/shpirt/proxypane/pull/150) 合并提交 `d20e440`。任务依赖见[路线图](roadmap.md)，版本与安装渠道见[README](../README.md)。
+更新于 2026-12-23，已同步 `main` 的 [PR #154](https://github.com/shpirt/proxypane/pull/154) 合并提交 `28854bb`。任务依赖见[路线图](roadmap.md)，版本与安装渠道见[README](../README.md)。
 
 ## 当前任务
+
+**0.1.6 候选验证进行中。** [配置卡片](https://github.com/shpirt/proxypane/pull/152)、[离线节点与冷启动偏好修复](https://github.com/shpirt/proxypane/pull/153)和[在线写入与重载互斥](https://github.com/shpirt/proxypane/pull/154)已合入主线。两项修复的主机回归、双端模拟器定向复验与整分支独立复核 PASS。候选分发包的真机升级、真实出口及长期稳定性 NOT RUN。按[公开发布前门禁](testing.md#公开发布前门禁)另行验收。
 
 **维护 sing-box 单核版本，跟进真实会话和诊断边界。** [日志与本地诊断](tasks/M3-016-log-diagnostics.md)五批改动已通过 [#146](https://github.com/shpirt/proxypane/pull/146)、[#147](https://github.com/shpirt/proxypane/pull/147)、[#148](https://github.com/shpirt/proxypane/pull/148)、[#149](https://github.com/shpirt/proxypane/pull/149)、[#150](https://github.com/shpirt/proxypane/pull/150) 合入主线。正式应用仍使用进程历史和内存环。记录边界见[日志开发指南](logging.md)。设备验收范围按各项证据中的构建和场景判断。
 
