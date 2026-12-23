@@ -32,6 +32,8 @@
 
 ## 已完成的工作包
 
+- [临时工程构建](workflow.md#构建复用与清理)的 Hvigor 守护进程检查 PASS。普通 HAP、UI 双包及候选包构建后未观察到新增守护进程。临时副本编译失败和中断后，暂存目录均已回收，原 UI 包可复用。本轮模拟器与设备验证 NOT RUN。
+
 - [M3-015 配置卡片](tasks/M3-015-profile-cards.md)已完成[B′ 选中态精修、双端模拟器验收与整分支独立复核](evidence/2026-12-22-profile-cards.md#配置卡片分层复验)。后续返修见[应用分流并发复验](evidence/2026-12-22-profile-cards.md#应用分流并发复验)。
 - [M3-014 状态管理 V2](tasks/M3-014-state-audit.md) 已合入主线。[偏好升级与回归](evidence/2026-12-22-v2-storage.md)覆盖双端模拟器和平板普通调试包。
 - [M3-013 连接快照刷新](tasks/M3-013-connection-refresh.md) 已完成，见[同 ID 更新和滑动复验](evidence/2026-12-21-connection-refresh.md)。
