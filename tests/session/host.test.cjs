@@ -203,7 +203,7 @@ async function checkStopBoundary(scenario) {
 
 async function main() {
   // A reload must drain earlier writes before changing the profile under their replies.
-  for (const outcome of ['success', 'failure', 'stop', 'timeout']) {
+  for (const outcome of ['success', 'mode-first', 'failure', 'stop', 'timeout']) {
     const select = deferred();
     const mode = deferred();
     const { host, endpoint, driver } = hostFixture({ ports: {
@@ -235,12 +235,15 @@ async function main() {
       endpoint.frame(1, request(6, 'stop'));
       await tick();
       assert.equal(driver.releases, 1);
+      assert.equal(endpoint.sent.find(entry => entry.response.id === 5).response.error, 'ending');
     }
-    if (outcome === 'failure') select.reject(Error('core_error'));
+    if (outcome === 'mode-first') mode.resolve();
+    else if (outcome === 'failure') select.reject(Error('core_error'));
     else select.resolve();
     await tick();
     assert.equal(reloads, 0);
-    mode.resolve();
+    if (outcome === 'mode-first') select.resolve();
+    else mode.resolve();
     await tick();
     const reply = id => endpoint.sent.find(entry => entry.response.id === id).response;
     assert.equal(reply(outcome === 'timeout' ? 7 : 5).ok, outcome !== 'stop');

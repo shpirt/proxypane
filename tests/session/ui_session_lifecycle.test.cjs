@@ -320,7 +320,7 @@ async function main() {
     assert.ok(operation);
     if (stop) assert.equal(await h.session.disconnectVpn(), true);
     ack.resolve();
-    assert.equal(await connecting, !stop); // rejects: cancelled start publishes profile
+    assert.equal(await connecting, !stop);
     assert.equal(h.session.snapshot().runningProfileRef, stop ? '' : 'prof-a:r1');
     assert.equal(h.events.at(-1)[1], stop ? 'cancelled' : 'connected');
     h.session.dispose();
@@ -342,7 +342,7 @@ async function main() {
     await drain();
     start.resolve(makeSnapshot('session', 'Connected', operation));
     await drain();
-    assert.equal(h.session.snapshot().runningProfileRef, '');
+    assert.equal(h.session.snapshot().runningProfileRef, ''); // rejects: cancelled start publishes profile
     stop.resolve(h.client.stopResult);
     assert.equal(await stopping, true);
     assert.equal(await connecting, false);
