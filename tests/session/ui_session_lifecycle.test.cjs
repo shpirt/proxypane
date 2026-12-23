@@ -327,6 +327,29 @@ async function main() {
     h.nodesCtrl.dispose();
   }
 
+  // A stop in progress has not yet cleared historyOperation when the start reply arrives.
+  {
+    const h = observe();
+    const start = Promise.withResolvers();
+    const stop = Promise.withResolvers();
+    let operation;
+    h.client.start = op => { operation = op; return start.promise; };
+    h.client.stop = () => stop.promise;
+    const connecting = h.session.connectVpn();
+    await drain();
+    assert.ok(operation);
+    const stopping = h.session.disconnectVpn();
+    await drain();
+    start.resolve(makeSnapshot('session', 'Connected', operation));
+    await drain();
+    assert.equal(h.session.snapshot().runningProfileRef, '');
+    stop.resolve(h.client.stopResult);
+    assert.equal(await stopping, true);
+    assert.equal(await connecting, false);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
   // Count publications, including transitions that keep the previous diagnostic text.
   {
     const h = observe();

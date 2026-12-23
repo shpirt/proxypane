@@ -202,6 +202,64 @@ async function checkStopBoundary(scenario) {
 }
 
 async function main() {
+  // A reload must drain earlier writes before changing the profile under their replies.
+  for (const outcome of ['success', 'failure', 'stop', 'timeout']) {
+    const select = deferred();
+    const mode = deferred();
+    const { host, endpoint, driver } = hostFixture({ ports: {
+      nodes: { selectNode: () => select.promise },
+      mode: { setMode: () => mode.promise },
+      globalSelectorTag: () => 'Proxy'
+    } });
+    let reloads = 0;
+    driver.reload = async () => { reloads++; };
+    host.open();
+    endpoint.connect(1);
+    const policy = { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'A0' };
+    endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF, policy } }));
+    await tick();
+    endpoint.frame(1, request(3, 'select', { select: { groupId: 'Proxy', nodeId: 'A1' } }));
+    endpoint.frame(1, request(4, 'set_mode', { mode: { mode: 'direct' } }));
+    const next = { ...policy, globalOutbound: 'B0' };
+    endpoint.frame(1, request(5, 'reload', { reload: { op: OTHER, profileRef: 'prof-b:r1', policy: next } }));
+    await tick();
+    assert.equal(reloads, 0);
+    if (outcome === 'timeout') {
+      await sleep(1100);
+      assert.equal(endpoint.last(1).error, 'busy');
+      assert.equal(host.snapshot().profileRef, REF);
+      assert.equal(reloads, 0);
+      endpoint.frame(1, request(7, 'reload', { reload: { op: OTHER, profileRef: 'prof-b:r1', policy: next } }));
+    }
+    if (outcome === 'stop') {
+      endpoint.frame(1, request(6, 'stop'));
+      await tick();
+      assert.equal(driver.releases, 1);
+    }
+    if (outcome === 'failure') select.reject(Error('core_error'));
+    else select.resolve();
+    await tick();
+    assert.equal(reloads, 0);
+    mode.resolve();
+    await tick();
+    const reply = id => endpoint.sent.find(entry => entry.response.id === id).response;
+    assert.equal(reply(outcome === 'timeout' ? 7 : 5).ok, outcome !== 'stop');
+    if (outcome !== 'stop') {
+      assert.equal(reply(3).ok, outcome !== 'failure');
+      assert.equal(reply(4).ok, true);
+      assert.equal(reloads, 1);
+      assert.equal(host.snapshot().profileRef, 'prof-b:r1');
+      assert.deepEqual(host.snapshot().policy, next);
+      endpoint.frame(1, request(6, 'stop'));
+    } else {
+      assert.equal(reloads, 0);
+      assert.equal(reply(3).ok, false);
+      assert.equal(reply(4).ok, false);
+    }
+    driver.released.resolve();
+    await tick();
+  }
+
   {
     // A cached epoch (or one learned from a refused hello) is not a handshake.
     const f = hostFixture();
