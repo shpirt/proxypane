@@ -6,6 +6,15 @@ export async function selected(driver: Driver, id: string, value: boolean): Prom
   if (!await driver.waitForComponent(ON.id(id).selected(value), 3000)) throw new Error('Selection ' + id);
 }
 
+async function checkProfileChoice(driver: Driver, index: number): Promise<void> {
+  for (const i of [0, 1]) {
+    const id = 'switch-profile-item-' + i;
+    await selected(driver, id, i === index);
+    const tick = await driver.findComponent(ON.type('SymbolGlyph').within(ON.id(id)));
+    if (!!tick !== (i === index)) throw new Error('Wrong checkmark on ' + id);
+  }
+}
+
 export async function option(driver: Driver, id: string): Promise<void> {
   await tap(driver, 'nodes-sort-btn');
   await tap(driver, id);
@@ -107,9 +116,11 @@ export async function editProfile(driver: Driver): Promise<void> {
   await inside(driver, 'profile-select-1', 'UI-B');
   await selected(driver, 'profile-select-0', true);
   await restart(driver);
-  await inside(driver, 'home-profile-row', 'Renamed');
-  await tap(driver, 'home-profile-row');
+  const title = await driver.waitForComponent(ON.text('Renamed').within(ON.id('home-profile-row')), 3000);
+  if (!title) throw new Error('Missing home profile title');
+  await title.click();
   await inside(driver, 'switch-profile-item-0', 'Renamed');
+  await checkProfileChoice(driver, 0);
   await tap(driver, 'switch-profile-item-1');
   await inside(driver, 'home-profile-row', 'UI-B');
   await tab(driver, 'profiles');
@@ -152,7 +163,7 @@ export async function profiles(driver: Driver): Promise<void> {
   await tab(driver, 'home');
   await tap(driver, 'home-profile-row');
   await inside(driver, 'switch-profile-item-0', 'UI-A');
-  await selected(driver, 'switch-profile-item-1', true);
+  await checkProfileChoice(driver, 1);
   await tap(driver, 'switch-profile-item-0');
   await inside(driver, 'home-profile-row', 'UI-A');
   if (await driver.findComponent(quota)) throw new Error('Stale B quota');
@@ -183,7 +194,10 @@ export async function modes(driver: Driver): Promise<void> {
     await inside(driver, 'home-profile-row', 'UI-A');
     if (!await (await required(driver, 'home-app-proxy-card')).isEnabled()) throw new Error('Disabled app proxy');
   }
-  await tap(driver, 'home-profile-row');
+  // Tap the usage text below the title, outside the former navigation button.
+  const usage = await driver.waitForComponent(quotaA.within(ON.id('home-profile-row')), 3000);
+  if (!usage) throw new Error('Missing home profile usage');
+  await usage.click();
   await inside(driver, 'switch-profile-item-1', 'UI-B');
   await tap(driver, 'switch-profile-item-1');
   await gone(driver, 'switch-profile-item-1');

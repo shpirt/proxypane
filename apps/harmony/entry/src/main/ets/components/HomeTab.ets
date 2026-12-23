@@ -5,7 +5,7 @@ import { ProfileSnapshot } from '../control/ProfileCatalog';
 import { HomeTraffic, SessionPresentation } from '../control/SessionPresentation';
 import { SegmentedControl } from './SegmentedControl';
 import { ProfileEmptyState } from './ProfileEmptyState';
-import { NavigationRow } from './NavigationRow';
+import { NavigationRow, NavigationRowContent } from './NavigationRow';
 import {
   AppProxyView, ConnectionCounts, CoreDescriptor, formatAppProxyBento, formatServiceStateLabel, isControlEnabled,
   RoutingMode, UiSessionCoordinator
@@ -47,15 +47,12 @@ struct HomeProfileSection {
 
   build() {
     Column() {
-      NavigationRow({
+      NavigationRowContent({
         minHeight: isMediumOrLarger(this.widthBp) && !isLargeBreakpoint(this.widthBp) && this.profile.quota === null ?
           74 : ThemeSpacing.rowMinHeight,
-        rowId: 'home-profile-row',
         label: tr('current_profile'),
         value: this.profile.name,
-        valueColor: ThemeColors.textPrimary,
-        disabled: this.disabled,
-        onTap: (): void => { this.onOpen(); }
+        valueColor: ThemeColors.textPrimary
       })
 
       if (isMediumOrLarger(this.widthBp) && this.profile.quota === null) {
@@ -94,6 +91,7 @@ struct HomeProfileSection {
       }
     }
     .width('100%')
+    .id('home-profile-row')
     .padding(controlCardPadding(this.widthBp))
     .constraintSize({
       minHeight: isMediumOrLarger(this.widthBp) && !isLargeBreakpoint(this.widthBp) && this.profile.quota !== null ? 150 : 0
@@ -101,6 +99,15 @@ struct HomeProfileSection {
     .justifyContent(FlexAlign.Center)
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
+    .accessibilityGroup(true)
+    .accessibilityRole(AccessibilityRoleType.BUTTON)
+    .focusable(true)
+    .enabled(!this.disabled)
+    .opacity(this.disabled ? 0.6 : 1)
+    .hoverEffect(this.disabled ? HoverEffect.None : HoverEffect.Highlight)
+    .onClick((): void => {
+      if (!this.disabled) this.onOpen();
+    })
   }
 }
 

@@ -215,8 +215,6 @@ export struct ProfileSheets {
     SwitchProfileSheet({
       profiles: this.catalog.profiles,
       selectedProfileId: this.catalog.selectedProfileId,
-      runningProfileId: this.runningProfileId,
-      sessionActive: this.sessionActive,
       busy: this.catalog.writeBlocked,
       onSelectProfile: (id: string): void => {
         if (!this.forms.sheet.visible('switch') || this.catalog.writeBlocked) return;
