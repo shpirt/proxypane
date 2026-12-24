@@ -13,7 +13,7 @@
 | 已证实的平台/内核事实及来源 | `docs/research/`（当前依据与有日期的实验分开） | 新证据改变事实 |
 | 长期技术选择、替代方案与代价 | `docs/decisions/` | 新决定或原决定被替代 |
 | 单项执行范围、验收与证据链接 | `docs/tasks/`、`docs/evidence/` | 实施与验证推进 |
-| 工程规范与操作步骤 | [测试策略](testing.md)、[UI 运行手册](../tests/ui/README.md)、[日志](logging.md)、[ArkUI](arkui-state-management.md)、对应工具 README | 工具、参数或约束变化 |
+| 工程规范与操作步骤 | [测试策略](testing.md)、[UI 运行手册](../tests/ui/README.md)、[配置派生](configuration.md)、[日志](logging.md)、[ArkUI](arkui-state-management.md)、对应工具 README | 工具、参数或约束变化 |
 | 内核与依赖登记 | [内核清单](../config/cores.json)、[许可清单](../config/license-review.json) | 更新内核或依赖 |
 | 对外说明 | [README](../README.md)、[官网](../site/index.html)及[英文版](../site/en/index.html) | 公开能力、渠道或支持信息变化 |
 | 历史方案与审阅 | `docs/design/` 中的原型、`docs/reviews/` | 仅补充适用范围、勘误或有依据的后续处置 |

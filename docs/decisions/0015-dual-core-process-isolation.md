@@ -2,7 +2,7 @@
 
 - 日期：2026-12-17，2026-12-18 根据实验 D 修订
 - 状态：accepted（应用级选择与进程边界）。具体装载方式、离线校验方案和第二实现的可行性待验证。
-- 范围：取代 [ADR 0010](0010-sing-box-first-and-optional-clash.md) 中推迟 M4 和每包限一个内核的约束，以及更早决策中冲突的编译隔离要求。保留 [ADR 0003](0003-clash-family-compatibility.md) 的逐实现兼容性验证。现有 sing-box 版本可继续维护。
+- 范围：取代 [ADR 0010](0010-sing-box-first-and-optional-clash.md) 中推迟 M4 和每包限一个内核的约束（含 [ADR 0006](0006-baseline-and-m1-scope.md) 第 3 项引用的旧排期），以及 [ADR 0001](0001-platform-and-core-boundary.md) 和 [ADR 0002](0002-config-compatibility.md) 中与之冲突的编译隔离要求。保留 [ADR 0003](0003-clash-family-compatibility.md) 的逐实现兼容性验证。现有 sing-box 版本可继续维护。
 
 ## 问题
 

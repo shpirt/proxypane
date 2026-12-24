@@ -2,6 +2,8 @@
 
 本文定义目标架构。实验探针不代表该架构已实现，实施进度见 [当前状态](status.md)。当前基线为 HarmonyOS 7.0 / API 26（[ADR 0006](decisions/0006-baseline-and-m1-scope.md)），控制协议的演进见 [ADR 0007](decisions/0007-control-channel-v2.md)。已证实的平台事实见[平台事实索引](research/platform-feasibility.md#当前依据)，内核事实见[内核事实索引](research/core-feasibility.md#当前依据)。双内核目标与尚待验证的边界见 [ADR 0015](decisions/0015-dual-core-process-isolation.md)。
 
+专题规则见[配置导入与更新](configuration.md)、[日志与诊断](logging.md)及 [ArkUI 状态管理](arkui-state-management.md)。
+
 ## 分层与依赖
 
 ```mermaid
@@ -155,34 +157,11 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 ### 订阅与运行时资源
 
-独立的 HTTPS 下载器负责订阅。未连接 VPN 时使用系统网络，连接后沿当前 VPN 路由下载。下载器不调用内核出口保护接口。如果下载期间 VPN 崩溃，平台 HTTP 客户端可能回落到直连。
-
-内核获取 provider 和规则时走受控资源接口，每个 socket 都要经过保护。先校验资源引用。`validate` 和 `start` 的配置派生阶段禁止联网。启动前如需预取资源，先完成独立、可取消的显式下载，再调用 `start`。
-
-配置列表不单独展示订阅域名或链接，详情和编辑表单显示完整订阅链接。控制器按目录刷新序号单独持有链接，不写入列表元数据或通用状态快照。
-
-添加和编辑时，输入校验、粘贴与提交失败用 Toast 提示，保留输入且不改变弹层高度。编辑时未修改链接只提交名称，关闭表单后清除草稿。
-
-首次添加时采用手填名称。留空时仅从最终 HTTPS 响应的 `Content-Disposition` 读取文件名建议。优先解析 UTF-8 的 `filename*`，其次解析 `filename`，去掉末尾的 `.json`。
-
-忽略缺失、格式异常、超长、含路径、疑似令牌或回显请求秘密的建议，回退到原订阅主机名。不会根据 URL 路径或查询串生成名称，不额外请求文件，不保存原始响应头。刷新时保留原名。参数规则见 [RFC 6266 §4.3](https://www.rfc-editor.org/rfc/rfc6266.html#section-4.3) 和 [RFC 8187 §3.2](https://www.rfc-editor.org/rfc/rfc8187.html#section-3.2)。
-
-[配置弹层](../apps/harmony/entry/src/main/ets/components/ProfileSheets.ets)持有输入草稿，入口只指定要打开的弹层和配置标识。[弹层状态](../apps/harmony/entry/src/main/ets/control/ProfileSheet.ts)在同一个弹层中从更多操作切换到编辑或详情，沿用原配置标识。目标已删除时取消切换。
-
-点击遮罩或主动关闭时立即撤销可见状态，退场期间保留内容和目标，消失后再清理草稿并允许打开下一项。已提交的操作仍可完成存储和配置列表刷新。表单关闭或输入改变后，旧操作不得关闭新草稿或改写它的错误提示。
-
-粘贴只作用于发起读取时的表单和编辑目标。期间手动修改链接、关闭弹层或再次点击粘贴（含授权失败）会使未完成的粘贴失效。
+订阅下载和内核运行时资源使用[不同的网络出口](configuration.md#订阅与运行时资源)。配置弹层的重开和草稿释放遵循[退场规则](arkui-state-management.md#弹层退场期间的再次打开)。
 
 [会话偏好](../modules/contract/SessionPreferences.ts)由应用入口持有。初次读取期间按顺序保存编辑请求，读取结束后合并并串行写入。仅文件缺失按首次使用处理。读取失败、文件大小非法或版本不兼容时，保留内存状态并提示用户，成功重读前禁止覆盖原文件。
 
-配置修订不可变（ADR 0009）。连接期间可以新增配置、刷新订阅或重新导入本地配置。
-
-| 操作 | 对当前 VPN 的影响 |
-| --- | --- |
-| 更新非运行中的配置 | 保持连接 |
-| 刷新或重导后正文逐字节相同 | 只刷新元数据与配额（`changed: false`），无需重载 |
-| 运行中的配置正文改变 | 优先请求 `reload`。回退条件见[配置热重载](#配置热重载) |
-| 删除运行中的配置或执行 `sweep` | 必须先断开 |
+[配置更新](configuration.md#配置修订与运行会话)按运行修订决定是否热重载。
 
 ### 停止与资源释放
 
@@ -231,68 +210,7 @@ DOWN 或明确缺失（ENODEV、ENXIO）触发一次 1 秒后复查。重复请�
 
 ### 离线配置派生
 
-`SingBoxProfile` 读取 `sing-box-json`，生成 `TunnelPlan` 和内核配置。派生过程不联网。UI 导入配置或刷新订阅时，还会在入库前调用 `bridge.checkConfig`（`PpBoxCheckConfig`）做离线校验。
-
-Extension 启动时使用同一套派生规则。
-
-#### 字段取舍
-
-平台只保留允许的字段。忽略字段时返回 `ignored:*` 说明。
-
-| 范围 | 保留内容 | 忽略示例 |
-| --- | --- | --- |
-| 顶层 | `log`、`dns`、`inbounds`、`outbounds`、`endpoints`、`http_clients`、`route`、`experimental` | `services`、`ntp` |
-| `log` | `disabled`、`level`、`timestamp` | `log.output` |
-| `experimental` | `cache_file` 的受支持选项、`clash_api.default_mode` | 缓存路径 `path`、`external_controller`、`external_ui`、`secret` |
-| `inbounds` | 首个 `tun` 的标签和应用范围 | 非 TUN 入站、多余的 TUN 入站、`include_uid`、`route_exclude_address`、`platform` |
-
-#### 隧道与应用范围
-
-平台持有 TUN 设备，内核配置只生成一个 TUN 入站。优先沿用首个 TUN 的 `tag`，缺省使用 `tun-in`。平台替换地址、MTU 和协议栈等字段，并返回替换说明。
-
-| 项目 | 平台设置 |
-| --- | --- |
-| TUN 地址 | `172.19.0.1/30`、`fdfe:dcba:9876::1/126` |
-| 路由 | 两个 TUN 前缀和两条默认路由 `0.0.0.0/0`、`::/0` |
-| IPv6 路由网关 | `fe80::` |
-| VPN DNS | `172.19.0.2` |
-| MTU | 1400 |
-
-平台将每条 `/0` 路由标为默认路由。缺少任一地址族的默认路由时，`checkTunnelPlan` 拒绝该计划。内核将 VPN DNS 劫持规则放在路由首位。它启用 `auto_detect_interface`，通过接口控制逐个保护 socket。
-
-默认跟随配置。首个 `tun` 可提供单个 HarmonyOS 包名或非空列表。列表在去重前最多 256 项。两种名单互斥，都未提供时接管所有应用。
-
-- `include_package` 映射到 `VpnConfig.trustedApplications`，只接管列出的应用。
-- `exclude_package` 映射到 `VpnConfig.blockedApplications`，排除列出的应用。
-
-[会话策略](../apps/harmony/vpn/SingBoxProfile.ts)可以覆盖配置中的名单。`all` 接管全部应用，`only` 和 `except` 使用各自的手动名单。手动名单为空时接管全部应用。
-
-#### 拒绝条件
-
-[配置解析器](../apps/harmony/vpn/singbox/ProfileSchema.ts)先校验字段名，再提取允许的字段。同一对象的选项名规范化后重名，或受控字段使用非规范拼写时，返回 `invalid:field_name`。映射中的数据键不按选项名校验。
-
-常见拒绝条件如下。
-
-| 检查项 | 拒绝条件 |
-| --- | --- |
-| 配置大小 | 原文或派生后的内核配置按 UTF-8 编码超过 1 MiB |
-| DNS | 没有服务器，或 `type` 不是非空字符串。明确拒绝 `legacy`、`dhcp`、`mdns` |
-| 出口绑定 | 保留的配置中任何层级含 `bind_interface`、`inet4_bind_address` 或 `inet6_bind_address` |
-| 特权拨号 | 任何层级含 `routing_mark`、`netns` 或 `protect_path` |
-| 路由 | 设置了 `default_interface`、`default_mark`、`override_android_vpn`、`dhcp_lease_files`，或设置了 `auto_detect_interface: false` |
-| 文件路径 | 以 `/` 或 `~` 开头、含 `..` 路径段或含 `$` |
-
-固定版本的 sing-box 在绑定出口后会跳过逐 socket 保护。特权拨号依赖应用没有的权限或 Android 专用助手。`dhcp` 和 `mdns` 通过指定接口查询，也缺少逐 socket 保护。
-
-从 `pp-box-4` 开始，`harmonyLocalTransport` 接管 `type: "local"`。`HarmonyNetworkMonitor` 提供物理网络的 DNS 服务器地址。查询通过受保护的拨号器发出。
-
-本地解析不再读取 `/etc/resolv.conf`，也不走未保护的 mDNS。
-
-文件检查覆盖 `*_path`、`*_directory`、`*_file`、`*_files` 和 `output`。以下字段需要区分文件路径和 URL 路径。
-
-- 规则集的 `path` 和 `initial_path` 在展开 `{tag}` 前后都要检查。
-- GeoIP、Geosite 和 hosts DNS 服务器的 `path` 是文件路径。
-- 传输层和 DoH 的 `path` 是 URL 路径，不受文件路径限制。
+UI 入库和 Extension 启动共用[离线派生](configuration.md#离线配置派生)，将用户配置转换为隧道计划和内核输入。平台接管 TUN、出口保护与应用范围，拒绝无法安全执行的拨号和资源选项。
 
 ### Extension 组装
 
@@ -400,7 +318,7 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 ### 订阅更新
 
-同一进程下的入口按 EL2 存储目录共用一个 [ProfileStore](../modules/profile-store/ProfileStore.ts) 写入队列。下载在队列外执行。读取链接和提交正文、额度或错误时，队列内核对发起更新时的配置标识、链接与正文修订。删除、换链接、更新正文后，过期响应不写入存储，也不计入列表的更新结果。仅改名不影响下载。
+同一进程内访问同一存储目录的入口共用写入队列。下载结果须在提交时[复核配置身份和修订](configuration.md#订阅更新)。
 
 ### 入口可见性
 
@@ -418,11 +336,7 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 ### 日志读取
 
-[LogSession](../apps/harmony/entry/src/main/ets/control/LogSession.ts) 持有 [UiLogReader](../modules/contract/UiLogReader.ts)，由其管理当前服务的游标、有限历史和一个定时器。日志页和进程面板各自订阅并在销毁时退订，搜索、筛选和分栏开合跟随日志页。日志页在前台可见且会话可用时才读取。按序补读满页，每轮限制页数，批次结束后统一更新视图并按负载安排下一次请求。
-
-暂停、离页、退到后台或控制通道中断时取消定时器并使未完成的读取失效。已发送的请求由控制客户端负责结算。新服务的首个快照会清除旧记录和游标，同一服务恢复时可继续读取。
-
-清空当前显示保留游标。在线时服务按本代次记住已确认的清空位置，之后从零请求也只能读取该位置之后的记录。离线时仅清当前阅读器缓存并记住位置。此操作不擦除内存字节或已保存文件。级别与关键词仅筛选已读取的历史，不改变游标或累计未读取量。
+[日志会话](logging.md#日志读取)拥有读取游标和定时器，消费者负责释放订阅。
 
 ### 应用语言
 
@@ -436,43 +350,11 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 ### 进程日志
 
-系统日志、进程历史和内核原文的分工见[日志开发指南](logging.md)。
-
-[存储层](../apps/harmony/entry/src/main/ets/control/LifecycleLog.ets)按应用与 VPN 进程分别追加事件。每个进程在当前文件达到 16 KiB 后于下次写入前轮转，只保留一个上一段。旧版文件只读，手动清空时一并删除。
-
-扩展记录隧道创建、接口初值与变化、异常复查确认、清理开始与结果、平台销毁调用完成和停止扩展请求。UI 记录组件生命周期及重新接入。组件回调不代表进程生死。详情显示毫秒，跨进程同毫秒的序号不能证明因果先后。
-
-新文件可读 v1 与 v2 事件。v2 用随机服务 epoch 两半按位异或得到本机关联值，不落盘原始 epoch、操作 ID 或 PID。只有唯一的 UI 会话启动请求能关联对应的扩展及被动接入事件。缺失或歧义时保留在未归组记录中。关联值不参与控制，也不导出。损坏行或超限段会跳过并在本次读取中提示，文件系统读取错误仍上报。
-
-界面与诊断包共用[分组规则](../modules/contract/ProcessHistory.ts)。从磁盘仍有的事件中按时间、序号排序，再按连接尝试分组。按各组首条记录从新到旧取最近最多 20 次，合计最多 170 条。下一组放不下就停止，只有最新一组单独超限时取其末尾 170 条。连接组缺少起始事件时，展开详情和导出文件均标明。
-
-应用与服务的未归组事件另取最近 30 条，排在末尾。
-
-两类事件只在读取时分配独立额度。频繁切换前后台仍可能通过文件轮转覆盖旧连接，清空后继续运行的连接也可能缺少开头。
+入口与 Extension 分别持有各自的事件文件，界面与导出共用[进程历史分组和轮转规则](logging.md#进程日志)。
 
 ### 诊断包
 
-[内核日志不自动脱敏](decisions/0012-kernel-logs.md)。Native 保留原文，移除 ANSI 颜色控制序列，清理控制字符，每条按 UTF-8 边界限制在 1024 字节以内。服务内存环按正文 1 MiB 和 4096 条双限淘汰，序号按服务代次递增。每页最多 64 条，同锁返回最新序号。
-
-界面一次最多展示本轮最新 256 条，累计保留 512 条，主动跳过的可读记录不计入服务覆盖数。缓存只保留最近 512 个覆盖区间的序号和数量，清空后扣除区间中已清空的部分，更早区间不计入缓存缺口。在线完整导出按服务响应单独统计。
-
-运行日志的更多菜单是唯一导出入口。复制可见日志和导出诊断包均先提示隐私风险，取消不写剪贴板或文件。复制取点击时的筛选结果。
-
-确认导出时固定当时的显示缓存，内核日志采集结束后重新读取进程记录。在线从已知清空位置之后顺序读服务环，以首次响应的最新序号为上界。导出不受筛选或暂停影响，不推进已读位置。一次只发一个请求，最多 64 页。采集预算 5 秒，按系统启动时钟检查请求和响应，过期页不计入结果。已发出的请求由控制客户端结算。
-
-离页、服务换代、停止或采集中观察到清空位置前移时中止，不能把旧页拼回结果。若并发刷新先确认了比首个导出响应更新的清空位置，同样中止导出。反过来，显示刷新提交时剔除已清空的行，并按最新清空位置截去本批已清空的缺口。
-
-读取失败且会话仍有效时，仅以确认时同代缓存补充已读游标后的记录，排除已知清空范围和首响应上界之外的记录。首个请求就失败时只使用已有缓存，标明读取失败。离线导出只包含显示缓存。这两种情况下无法获知其他客户端尚未同步的清空。清空约束按最近确认位置生效，不承诺跨客户端即时擦除。
-
-摘要标明来源、UTC 时间范围、已知覆盖数和完整性。`complete` 仅表示从清空位置到固定上界没有已知缺口，无法证明上游生成过哪些日志。`logs` 响应的可选 `mode` 是成功启动或重载后提交的等级或 `disabled`。摘要只描述首个响应时的策略，不能代表重载前的记录。
-
-离线、重载中或无可信值时写 `unknown`。不从当前选中配置猜测，不传配置正文。
-
-[报告模块](../modules/contract/DiagnosticReport.ts)生成摘要、未经脱敏的内核日志及按连接分组的进程日志。摘要、进程事件及空记录提示固定使用英语，内核日志不翻译。进程事件只写时间、角色与事件码对应的固定文案，连接用包内序号表示。归档中的时间使用 UTC。
-
-入口页持有的[导出器](../apps/harmony/entry/src/main/ets/control/DiagnosticExport.ets)一次只处理一个请求。它在应用临时目录中仅压缩指定的三个文件，使用系统文件选择器返回的 URI 写入 ZIP。取消选择不写出文件。调起系统选择器进入后台时保留请求。入口页销毁后不再更新界面，不再打开选择器或接受迟到的目标。
-
-已开始打开的目标继续完成复制和关闭，保存适配器负责清理本次临时目录。
+内核原文只在有界内存中缓存，复制或导出前须经用户确认。具体的[读取上界、隐私提示与临时文件清理](logging.md#诊断包)由日志指南维护。
 
 ### 会话资源与状态迁移
 

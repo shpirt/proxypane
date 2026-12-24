@@ -35,7 +35,7 @@ M3 遗留项与 sing-box 维护可继续推进。M4 从可行性验证开始。�
 | [M3-005](tasks/M3-005-adaptive-ui.md) | 手机与平板自适应 | [M3-004](tasks/M3-004-ui-redesign.md) | 宽度断点、表单、日志和应用分流的双端验证 |
 | [M3-006](tasks/M3-006-quality-audit.md) | 工程质量与技术债治理 | M3-005 已合入的界面与控制器 | 订阅错误按条目展示、[入口状态归属与业务协调拆分](tasks/M3-006/entry-state.md)、会话和网络验证 |
 | [M3-007](tasks/M3-007-profile-storage.md) | [配置管理收尾](#配置管理收尾) | M3-001、M2-003、M3-006 的存储修复 | 移除手动恢复，停止新写入加密，验证旧密文升级与混合格式 |
-| [M3-008](tasks/M3-008-log-improvements.md) | 运行日志优化 | M3-005 日志页 | [单一导出入口与隐私确认](decisions/0012-kernel-logs.md)、[按连接保留历史](architecture.md#进程日志) |
+| [M3-008](tasks/M3-008-log-improvements.md) | 运行日志优化 | M3-005 日志页 | [单一导出入口与隐私确认](decisions/0012-kernel-logs.md)、[按连接保留历史](logging.md#进程日志) |
 | [M3-009](tasks/M3-009-internationalization.md) | 应用国际化 | [M3-008](tasks/M3-008-log-improvements.md) | 三语界面与英文诊断包 |
 | [M3-010](tasks/M3-010-singbox-profile-hardening.md) | 配置派生与语义回归 | [M3-003](tasks/M3-003-routing-dns.md) | 变体矩阵、分层派生与全局出口选择 |
 | [M3-011](tasks/M3-011-ui-automation.md) | UI 自动化回归 | M3-002、M3-005、M2-002 已落地能力 | 节点回归失败对照、双端交互、视觉与真机分层证据 |
