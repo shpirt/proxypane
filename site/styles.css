@@ -347,6 +347,12 @@ img {
   gap: 14px;
 }
 
+.credits {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-secondary);
+}
+
 .footer-links {
   display: flex;
   flex-wrap: wrap;

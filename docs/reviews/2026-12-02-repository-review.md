@@ -6,11 +6,21 @@
 - 优先顺序：先修重连与运行/所选配置身份错配（R3/R4）、存储提交语义（R5/R6），并行修 DNS 与脱敏（R2/R1），随后补 N-API 失败清理（R7）。P2 表示需安排修复的确定问题，不表示已发生生产事故；未确认风险另列。
 - 方法：按应用/领域、Native/内核、工程工具分区静态审查，交叉复核重要调用链，并执行可用主机检查。不修改产品代码。
 
+## 后续处置索引
+
+原结论仅适用于审查基线。下列提交随 [PR #37](https://github.com/shpirt/proxypane/pull/37) 合入。当前内核日志按 [ADR 0012](../decisions/0012-kernel-logs.md) 保留原文，不能依赖 R1 当时的过滤策略分享日志。
+
+| 编号 | 后续改动 | 提交 |
+| --- | --- | --- |
+| R1、R2、R7 | 当时的 Digest 过滤、DNS TCP 回退及停止任务清理 | [53c7866](https://github.com/shpirt/proxypane/commit/53c78664f7940ecdbff3d0753f4779c3a1eb0198)、[448c93f](https://github.com/shpirt/proxypane/commit/448c93fb7e2542c4cd506b27c63bdb00a0f8e94b) |
+| R3、R4 | 重连忙态与运行配置归属 | [b69e532](https://github.com/shpirt/proxypane/commit/b69e532fd82f70796580f38f55353123f2c8676e) |
+| R5、R6 | 订阅链接原子提交和提交后的清理 | [6c2831b](https://github.com/shpirt/proxypane/commit/6c2831bee81bf2fb6ac5989569b62133bff2a00f) |
+
 ## 已确认问题
 
 ### R1 / P2：Digest Authorization 多字段脱敏不完整
 
-位置：[log_ring.cpp](../../native/bridge/session/log_ring.cpp#L167-L185)。
+位置：[log_ring.cpp](https://github.com/shpirt/proxypane/blob/34201f318cb869952d2c94d80cca8f6797324da0/native/bridge/session/log_ring.cpp#L167-L185)。
 
 未引号值的扫描遇到空格、逗号等即停止；虽然识别 `Digest` 方案，却只遮盖首个字段。直接链接实际实现调用 `SanitizeLogText` 的主机复现结果为 **FAIL**：
 
@@ -25,7 +35,7 @@
 
 ### R2 / P2：本地 DNS 的 TCP 回退失败被吞，阻止备用服务器尝试
 
-位置：[box_session.go.fixture](../../spikes/sing-box/box_session.go.fixture#L781-L827)。该文件是正式内核构建使用的输入，不只是历史探针。
+位置：[box_session.go.fixture](https://github.com/shpirt/proxypane/blob/34201f318cb869952d2c94d80cca8f6797324da0/spikes/sing-box/box_session.go.fixture#L781-L827)。该文件是正式内核构建使用的输入，不只是历史探针。
 
 触发：第一台物理 DNS 返回 UDP 截断响应（TC=1），随后 TCP 拨号、写入、读取或解包失败，同时存在可用的第二台 DNS。代码丢弃 TCP 错误，最终返回原始截断 UDP 响应及 nil；外层 `Exchange` 将其视为成功并提前返回，无法尝试后续服务器。
 
@@ -35,23 +45,23 @@
 
 ### R3 / P2：重连按钮被自身 busy 守卫拦截
 
-[按钮](../../apps/harmony/entry/src/main/ets/pages/Index.ets#L2326-L2327) 调用 `runConnect`，后者在调用 action 前设置 `connectBusy=true`（1328–1342）；而 `reconnectSelectedProfile`（1692–1703）发现该标志立即返回。按钮路径不会停止或启动会话。提取实际方法并注入调用计数器的主机验证得到 stops=0、starts=0；功能结果 **FAIL**，设备测试 **NOT RUN**。建议只由一个操作层拥有 busy 守卫，并对按钮到执行器的完整调用链加测试。
+[按钮](https://github.com/shpirt/proxypane/blob/34201f318cb869952d2c94d80cca8f6797324da0/apps/harmony/entry/src/main/ets/pages/Index.ets#L2326-L2327) 调用 `runConnect`，后者在调用 action 前设置 `connectBusy=true`（1328–1342）；而 `reconnectSelectedProfile`（1692–1703）发现该标志立即返回。按钮路径不会停止或启动会话。提取实际方法并注入调用计数器的主机验证得到 stops=0、starts=0；功能结果 **FAIL**，设备测试 **NOT RUN**。建议只由一个操作层拥有 busy 守卫，并对按钮到执行器的完整调用链加测试。
 
 ### R4 / P2：在线节点选择持久化到待连接配置
 
-[Index.ets](../../apps/harmony/entry/src/main/ets/pages/Index.ets#L1225-L1227) 在线控制的是当前会话，却按 `selectedProfileId` 保存偏好。UI 允许 A 正在运行、B 被选中等待重连，因此此时给 A 选节点会污染 B 的持久化偏好，并丢失 A 的选择。异步请求完成期间选择变化也可能触发。建议在请求发起时捕获运行配置 ID 和会话 epoch，用运行配置解释在线能力、完成时核对身份；所选配置只用于离线预选。静态核验 **FAIL**，设备复现 **NOT RUN**。
+[Index.ets](https://github.com/shpirt/proxypane/blob/34201f318cb869952d2c94d80cca8f6797324da0/apps/harmony/entry/src/main/ets/pages/Index.ets#L1225-L1227) 在线控制的是当前会话，却按 `selectedProfileId` 保存偏好。UI 允许 A 正在运行、B 被选中等待重连，因此此时给 A 选节点会污染 B 的持久化偏好，并丢失 A 的选择。异步请求完成期间选择变化也可能触发。建议在请求发起时捕获运行配置 ID 和会话 epoch，用运行配置解释在线能力、完成时核对身份；所选配置只用于离线预选。静态核验 **FAIL**，设备复现 **NOT RUN**。
 
 ### R5 / P2：订阅 URL 与索引更新缺少共同提交点
 
-[ProfileStore.ts](../../modules/profile-store/ProfileStore.ts#L376-L392) 先覆盖 URL 密文，再保存 host/status 等索引。若索引写入失败，调用报错，但实际 URL 已改，旧 host/status 仍保留。后续刷新会访问新地址而非用户以为保留的旧地址。建议将 URL 存为不可变版本并由索引原子切换引用，或采用可恢复事务；增加第二次写入失败及崩溃恢复测试。静态核验 **FAIL**，专用故障注入 **NOT RUN**。
+[ProfileStore.ts](https://github.com/shpirt/proxypane/blob/34201f318cb869952d2c94d80cca8f6797324da0/modules/profile-store/ProfileStore.ts#L376-L392) 先覆盖 URL 密文，再保存 host/status 等索引。若索引写入失败，调用报错，但实际 URL 已改，旧 host/status 仍保留。后续刷新会访问新地址而非用户以为保留的旧地址。建议将 URL 存为不可变版本并由索引原子切换引用，或采用可恢复事务；增加第二次写入失败及崩溃恢复测试。静态核验 **FAIL**，专用故障注入 **NOT RUN**。
 
 ### R6 / P2：提交后的旧文件清理失败被报告为更新失败
 
-[更新与回滚](../../modules/profile-store/ProfileStore.ts#L290-L347) 已保存新的 current 索引后，删除旧修订失败仍向上抛异常。因此用户收到失败，但实际配置已更新或回滚。建议区分提交结果与清理结果，提交后清理进入可重试回收流程并明确告警，不伪装为未提交失败；增加 remove 失败测试。静态核验 **FAIL**，专用故障注入 **NOT RUN**。
+[更新与回滚](https://github.com/shpirt/proxypane/blob/34201f318cb869952d2c94d80cca8f6797324da0/modules/profile-store/ProfileStore.ts#L290-L347) 已保存新的 current 索引后，删除旧修订失败仍向上抛异常。因此用户收到失败，但实际配置已更新或回滚。建议区分提交结果与清理结果，提交后清理进入可重试回收流程并明确告警，不伪装为未提交失败；增加 remove 失败测试。静态核验 **FAIL**，专用故障注入 **NOT RUN**。
 
 ### R7 / P2：停止控制服务的失败分支泄漏 async work
 
-[control_server.cpp](../../native/bridge/control/control_server.cpp#L222-L228) 创建 async work 成功后，若创建 Promise 或入队失败，仅重置 stopping，未删除已创建的工作句柄。建议分步骤检查并采用 RAII，在所有后续失败分支调用 `napi_delete_async_work`。静态核验 **FAIL**，N-API 故障注入 **NOT RUN**。
+[control_server.cpp](https://github.com/shpirt/proxypane/blob/34201f318cb869952d2c94d80cca8f6797324da0/native/bridge/control/control_server.cpp#L222-L228) 创建 async work 成功后，若创建 Promise 或入队失败，仅重置 stopping，未删除已创建的工作句柄。建议分步骤检查并采用 RAII，在所有后续失败分支调用 `napi_delete_async_work`。静态核验 **FAIL**，N-API 故障注入 **NOT RUN**。
 
 ## 代码质量评价
 
@@ -67,7 +77,7 @@
 | --- | --- | --- | --- |
 | 高 | 页面控制器仍有 2623 行，混合连接、订阅、策略、节点、通知与存储；R3/R4 显示状态归属实际出错 | 提取可独立测试的会话操作与配置选择控制器；统一 busy 所有者，区分 running/selected 身份；保持 ArkUI 页面只做投影和事件转发 | 中 |
 | 高 | 存储提交点与清理错误混合，见 R5/R6 | 为每个写操作写出提交点、失败后的可见状态和恢复策略；先补故障测试，再小步重构，不做无依据全面重写 | 中 |
-| 高 | [测试 fake](../../tests/profile/store.test.cjs#L8-L23) 声明 failRemoves，但 remove 完全不读取该字段 | 真正注入删除失败，断言磁盘和返回结果；添加一个应失败的对照，证明测试可捕获提交后清理问题 | 低 |
+| 高 | [测试 fake](https://github.com/shpirt/proxypane/blob/34201f318cb869952d2c94d80cca8f6797324da0/tests/profile/store.test.cjs#L8-L23) 声明 failRemoves，但 remove 完全不读取该字段 | 真正注入删除失败，断言磁盘和返回结果；添加一个应失败的对照，证明测试可捕获提交后清理问题 | 低 |
 | 中 | UI 测试未覆盖 R3 的实际组合调用；单方法正确不代表组合正确 | 覆盖用户事件→守卫→执行器→持久化全链，加入运行/所选配置分离与异步完成时身份变化 | 中 |
 | 中 | Native session 与控制服务的生命周期保护不一致，N-API 失败回滚分散 | 统一可审计的句柄所有权模式，明确 create/queue/finalize/环境退出的释放责任，增加失败矩阵 | 中 |
 | 中 | 正式 Go 内核实现存于 spikes 下的 fixture，易被误认成仅实验代码 | 文档与构建入口显式标记生产输入；后续迁移到正式内核目录时保持摘要和产物验证，不仅移动文件 | 中 |
@@ -76,12 +86,12 @@
 
 ## 防御缺口与待验证风险
 
-- 原始内核错误公开日志路径：[session_owner.cpp](../../native/bridge/session/session_owner.cpp#L85-L90) 和关闭失败分支保存原始错误；[Snapshot](../../native/bridge/session/session_owner.cpp#L252-L271) 仅转义错误；[环境清理钩子](../../native/bridge/session/session_napi.cpp#L455-L464) 将整个快照以 `%{public}s` 输出。应改为有限错误码或输出前脱敏。通路已核验，但固定内核何种错误实际携带凭据尚未证明，不能称为已发生泄漏。
+- 原始内核错误公开日志路径：[session_owner.cpp](https://github.com/shpirt/proxypane/blob/34201f318cb869952d2c94d80cca8f6797324da0/native/bridge/session/session_owner.cpp#L85-L90) 和关闭失败分支保存原始错误；[Snapshot](https://github.com/shpirt/proxypane/blob/34201f318cb869952d2c94d80cca8f6797324da0/native/bridge/session/session_owner.cpp#L252-L271) 仅转义错误；[环境清理钩子](https://github.com/shpirt/proxypane/blob/34201f318cb869952d2c94d80cca8f6797324da0/native/bridge/session/session_napi.cpp#L455-L464) 将整个快照以 `%{public}s` 输出。应改为有限错误码或输出前脱敏。通路已核验，但固定内核何种错误实际携带凭据尚未证明，不能称为已发生泄漏。
 - 网络恢复事件边界：`available(A) → lost(A) → 防抖执行 → available(B)` 且无后续 propertiesChange 时，恢复不再发送 network-change 回调。但失网已执行 ResetNetwork，DNS 也独立刷新，尚无证据证明功能失败；不列为确定缺陷。对应功能测试 **NOT RUN**。
-- [控制桥接](../../native/bridge/control/control_server.cpp#L104-L118) 的 worker 捕获裸 TSFN，未采用 session dispatcher 的 finalize/环境退出门禁；若环境退出但进程和 worker 存活，可能继续调用旧句柄。实际平台触发和后果 **NOT RUN**，建议专项验证，不定为已复现 UAF。
+- [控制桥接](https://github.com/shpirt/proxypane/blob/34201f318cb869952d2c94d80cca8f6797324da0/native/bridge/control/control_server.cpp#L104-L118) 的 worker 捕获裸 TSFN，未采用 session dispatcher 的 finalize/环境退出门禁；若环境退出但进程和 worker 存活，可能继续调用旧句柄。实际平台触发和后果 **NOT RUN**，建议专项验证，不定为已复现 UAF。
 - 控制端拒绝连接的发送未用 MSG_NOSIGNAL；进程实际 SIGPIPE 处理及后果仍待核验，不作为确定崩溃缺陷。
 
-构建维护补充：核心版本、commit、tags、ABI 在 [注册表](../../config/cores.json#L10-L47) 与 [构建脚本](../../spikes/sing-box/build_box.py#L13-L34) 重复维护。建议以注册表为来源或加入一致性测试，产物摘要继续独立验收，不由构建自动覆盖。当前未发现已发生的值漂移，此项为低至中成本维护建议。
+构建维护补充：核心版本、commit、tags、ABI 在 [注册表](https://github.com/shpirt/proxypane/blob/34201f318cb869952d2c94d80cca8f6797324da0/config/cores.json#L10-L47) 与 [构建脚本](https://github.com/shpirt/proxypane/blob/34201f318cb869952d2c94d80cca8f6797324da0/spikes/sing-box/build_box.py#L13-L34) 重复维护。建议以注册表为来源或加入一致性测试，产物摘要继续独立验收，不由构建自动覆盖。当前未发现已发生的值漂移，此项为低至中成本维护建议。
 
 ## 验证记录
 

@@ -41,7 +41,6 @@
 | 手机蜂窝 IPv6 走查 | 隔离签名副本（`2d4e227b…`）USB 装机操作 | `PASS`（限蜂窝直连/阻断出站与 `ipv6_only` 场景） | [手机端证据](../evidence/2026-11-30-phone-m3-ipv6.md)：纯 IPv4 Wi-Fi 负对照及蜂窝 IPv6 下 `rule`/`global`/`direct` + `ipv6_only`、`mirrors6.tuna.tsinghua.edu.cn` 端到端 200 与安全规则保留全部通过 |
 | 手机端 IPv6 代理与 20 轮切网 | 隔离签名副本（`2d4e227b…`）USB 装机操作 | `PASS` | [手机端深度验证证据](../evidence/2026-12-01-phone-ipv6-deep-verify.md)：经真实 VLESS+Reality 节点转发纯 IPv6 流量（`rule`/`global` + `ipv6_only`、`api6.ipify.org` 与 `mirrors6.tuna.tsinghua.edu.cn` 200、节点测速与凭据零泄露）及 Wi-Fi↔蜂窝 20 轮连续切换 20/20 首跳 200，0 崩溃 |
 
-## 阻塞与下一步
+## 结项范围
 
 - 阻塞：无（原仅剩的真实代理节点 IPv6 转发与 Wi-Fi↔蜂窝 20 轮切网已在 2026-12-01 补测通过）。
-- 下一步第一项动作：继续推进 M3 剩余项与 M5 公开发布准备（见[项目状态](../status.md)）。
