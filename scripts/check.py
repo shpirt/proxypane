@@ -14,6 +14,11 @@ from urllib.parse import unquote, urlsplit
 REQUIRED = (
     "README.md",
     "AGENTS.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "docs/logging.md",
+    "docs/arkui-state-management.md",
+    "tests/ui/README.md",
     "docs/project-charter.md",
     "docs/architecture.md",
     "docs/roadmap.md",
@@ -105,7 +110,7 @@ def source_files(root):
                 yield path
 
 
-def prose_lines(document):
+def prose_lines(document, *, keep_inline=False):
     """Skip fenced/indented code and inline code, preserving line numbers."""
     fence_char, fence_size = None, 0
     for number, line in enumerate(document.splitlines(), 1):
@@ -120,7 +125,25 @@ def prose_lines(document):
             continue
         if line.startswith(("    ", "\t")):
             continue
-        yield number, re.sub(r"(`+).*?\1", "", line)
+        yield number, line if keep_inline else re.sub(r"(`+).*?\1", "", line)
+
+
+def heading_ids(document):
+    """Repository ATX headings, with inline labels, code and repeated titles."""
+    ids = set()
+    for _, line in prose_lines(document, keep_inline=True):
+        heading = re.match(r"^ {0,3}#{1,6}\s+(.+)", line)
+        if not heading:
+            continue
+        title = re.sub(r"\s+#+$", "", heading[1]).strip()
+        title = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", title)
+        slug = re.sub(r"[^\w -]", "", html.unescape(title).lower()).replace(" ", "-")
+        candidate, index = slug, 0
+        while candidate in ids:
+            index += 1
+            candidate = f"{slug}-{index}"
+        ids.add(candidate)
+    return ids
 
 
 def destination(text):
@@ -277,6 +300,9 @@ def workflow_errors(root, name, document):
             errors.append(f"{name}: task status must start with one of "
                           f"{', '.join(TASK_STATES)} (got {status!r})")
         elif word[0] == "done":
+            for number, line in prose_lines(document):
+                if re.match(r"^\s*(?:[-*+]|\d+[.)])\s+\[ \](?:\s|$)", line):
+                    errors.append(f"{name}:{number}: unchecked item in done task")
             linked = [
                 target for _, target in relative_links(document)
                 if (local := local_path(target)) and "evidence/" in local
@@ -308,6 +334,7 @@ def workflow_errors(root, name, document):
 
 def check(root):
     errors, markdown_count, json_count = [], 0, 0
+    headings, fragments = {}, []
     for name in REQUIRED:
         if not (root / name).is_file():
             errors.append(f"{name}: required document is missing")
@@ -335,6 +362,7 @@ def check(root):
                 errors.append(f"{name}: invalid JSON ({error})")
             continue
         markdown_count += 1
+        headings[path.resolve()] = heading_ids(document)
         if not document.endswith("\n"):
             errors.append(f"{name}: document must end with a newline")
         errors.extend(workflow_errors(root, name, document))
@@ -346,8 +374,19 @@ def check(root):
                 relative = local_path(target)
                 if relative and not (path.parent / relative).exists():
                     errors.append(f"{name}:{number}: missing local link target: {target}")
+                elif target and "#" in target and (relative or target.startswith("#")):
+                    fragment = unquote(target.split("#", 1)[1])
+                    linked = (path.parent / relative).resolve() if relative else path.resolve()
+                    if re.fullmatch(r"L\d+(?:-L?\d+)?", fragment):
+                        if not name.startswith(("docs/reviews/", "docs/evidence/")):
+                            errors.append(f"{name}:{number}: use a symbol instead of a local line link: {target}")
+                    elif fragment and linked.suffix.lower() == ".md":
+                        fragments.append((linked, fragment, f"{name}:{number}", target))
             except (OSError, ValueError) as error:
                 errors.append(f"{name}:{number}: invalid local link ({error})")
+    for linked, fragment, source, target in fragments:
+        if linked in headings and fragment not in headings[linked]:
+            errors.append(f"{source}: missing Markdown heading: {target}")
     for error in errors:
         print("ERROR " + error, file=sys.stderr)
     print(f"{'FAIL' if errors else 'PASS'}: {markdown_count} Markdown files, "
@@ -361,8 +400,8 @@ def main():
         description="Read-only project checks: required documents, Markdown local "
         "link destinations/newlines/conflict markers, strict JSON syntax, ArkUI state tokens and HiLog access.",
         epilog="Skips generated/dependency directories, symlinks, Markdown code "
-        "blocks/spans, external URLs, absolute paths and anchors. Does not fetch "
-        "remote URLs, validate anchor names, build native code or modify files.",
+        "blocks/spans, external URLs, absolute paths. Checks local ATX headings. Does not fetch "
+        "remote URLs, build native code or modify files.",
     )
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent,
                         help="repository directory (default: parent of scripts/)")

@@ -115,6 +115,28 @@ class WorkflowRules(unittest.TestCase):
                 self.assertEqual(code, 1, err.getvalue())
                 self.assertIn(f"{name}: required document is missing", err.getvalue())
 
+    def test_heading_links(self):
+        files = {"a.md": "## 操作（`Foo`）\n## 操作（`Foo`）\n[again](#操作foo-1)\n"
+                         "```md\n# Hidden\n```\n",
+                 "b.md": "[anchor](a.md#%E6%93%8D%E4%BD%9Cfoo)\n[web](https://example.org/#missing)\n"}
+        self.assertAccepted(files)
+        for link in ("[x](a.md#hidden)", "[x](#gone)", "[ref]: a.md#操作foo-2"):
+            self.assertRejected({**files, "b.md": link + "\n"}, "missing Markdown heading")
+
+    def test_line_links(self):
+        link = "[code](../../lib.ts#L3-L5)\n"
+        self.assertAccepted({"lib.ts": "", "docs/reviews/old.md": link,
+                             "README.md": "[`work()`](lib.ts)\n[x](https://example.org/a#L4)\n"})
+        self.assertRejected({"lib.ts": "", "tests/ui/README.md": link}, "use a symbol")
+
+    def test_unchecked_done_task(self):
+        task = "docs/tasks/M1-001-x.md"
+        text = "- 状态：done\n[e](../evidence/e.md)\n- [x] checked\n```\n- [ ] example\n```\n"
+        files = {task: text, "docs/evidence/e.md": "PASS\n## 限制\n"}
+        self.assertAccepted(files)
+        self.assertRejected({**files, task: text + "  - [ ] missing\n"}, "unchecked item")
+        self.assertAccepted({task: "- 状态：ready\n- [ ] next\n"})
+
     def test_task_status_enum(self):
         self.assertRejected({"docs/tasks/M1-001-x.md": "# T\n- 状态：finished\n"}, "task status")
         self.assertRejected({"docs/tasks/M1-001-x.md": "# T\n"}, "task status")
@@ -163,13 +185,13 @@ class WorkflowRules(unittest.TestCase):
         path = "docs/tasks/M1-001-x.md"
         row = "| [M1-001 X](tasks/M1-001-x.md#scope) | next |\n"
         for state in ("in_progress", "blocked"):
-            task = f"- 状态：{state}\n"
+            task = f"- 状态：{state}\n## Scope\n"
             self.assertRejected({path: task, "docs/status.md": "M1-001\n"}, "missing from open")
             page = snapshot(active=row) if state == "in_progress" else snapshot(blocked=row)
             self.assertAccepted({path: task, "docs/status.md": page,
                                  "docs/tasks/M1-001/sub.md": task})
-        files = {path: "- 状态：done\n[e](../evidence/e.md)\n",
-                 "docs/evidence/e.md": "PASS\n## 限制\n"}
+        files = {path: "- 状态：done\n[e](../evidence/e.md)\n## Scope\n",
+                 "docs/evidence/e.md": "PASS\n## 限制\n### 2026-12\n"}
         self.assertRejected({**files, "docs/status.md": snapshot(active=row)}, "done but still listed")
         self.assertAccepted({**files, "docs/status.md": snapshot(capability="依据见 [M1-001](tasks/M1-001-x.md)")})
         self.assertAccepted({**files, "docs/status.md": snapshot(capability="- [平台依据](evidence/e.md#2026-12)")})

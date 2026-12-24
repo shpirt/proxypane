@@ -50,6 +50,16 @@ class AffectedTests(unittest.TestCase):
         self.assertTrue(plan['ui'])
         self.assertIn(a.ARK_LINT, a.select(['apps/harmony/entry/src/ohosTest/module.json5'])['manual'])
 
+    def test_guides_and_static_site(self):
+        for path in ('SECURITY.md', 'tests/ui/README.md', 'spikes/sing-box/README.md',
+                     'tests/device-fixtures/fault-protect.md'):
+            self.assertEqual(a.select([path]), dict(host=[a.REPO], ui={}, manual=[]))
+        plan = a.select(['site/en/index.html', 'site/styles.css'])
+        self.assertEqual(plan['host'], [a.REPO])
+        self.assertTrue(plan['manual'])
+        self.assertEqual(set(a.select(['site/build.js'])['host']), a.ALL)
+        self.assertIn(a.UI, a.select(['tests/ui/run.py', 'tests/ui/README.md'])['host'])
+
     def test_union_and_unknown(self):
         self.assertEqual(a.select(['README.md'])['host'], [a.REPO])
         plan = a.select(['modules/contract/UiNodesController.ts', 'apps/harmony/vpn/Index.ts'])
