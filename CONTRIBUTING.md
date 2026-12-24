@@ -29,12 +29,8 @@ python3 scripts/git_guard.py install
 
 ## 提交前必须运行的检查
 
-提交 PR 前，请按[静态检查](docs/workflow.md#静态检查)准备主机工具和依赖，并在仓库根目录执行以下命令。涉及 ArkTS、相关工程配置或 DevEco 检查入口的改动，合并前还须按该节要求执行本地 DevEco 检查并在 PR 中记录结果。
+从仓库根目录执行 `python3 scripts/check.py` 和 `git diff --check`。按[验收与收尾](docs/workflow.md#验收与收尾)确定需要的验证。纯说明纠错可结合差异审查完成，代码改动按[变更范围](docs/testing.md#按变更选择本地检查)补充相关测试。
 
-```sh
-python3 scripts/check.py
-PP_CI_STRICT=1 python3 scripts/ci.py
-git diff --check
-```
+按[静态检查](docs/workflow.md#静态检查)准备工具后，可用 `PP_CI_STRICT=1 python3 scripts/ci.py` 在本地复现完整主机检查。按需选测不改变[合并所需的 CI](docs/workflow.md#分支与提交)。涉及 ArkTS、相关工程配置或 DevEco 检查入口的改动，合并前还须按静态检查要求执行本地 DevEco 检查并在 PR 中记录结果。
 
 若改动涉及 HarmonyOS UI、VPN Extension 或 Native 代码，请在 PR 说明中如实列出真机或模拟器的构建与运行结果（若未运行请明确标注 `NOT RUN`）。
