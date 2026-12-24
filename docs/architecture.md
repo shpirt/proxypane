@@ -318,7 +318,7 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 ### 订阅更新
 
-同一存储目录共用写入队列。下载结果须在提交时[复核配置身份和修订](configuration.md#订阅更新)。
+同一进程内访问同一存储目录的入口共用写入队列。下载结果须在提交时[复核配置身份和修订](configuration.md#订阅更新)。
 
 ### 入口可见性
 
