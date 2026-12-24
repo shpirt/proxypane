@@ -18,7 +18,7 @@
 python3 scripts/git_guard.py install
 ```
 
-3. 要构建应用或运行 UI 测试，请按[构建复用与清理](docs/workflow.md#构建复用与清理)准备固定内核。已有匹配产物时直接复用。用[隔离的 UI 测试包](docs/tasks/M3-011-ui-automation.md#t0t1-复现)在专用模拟器验证，手机和平板串行执行。
+3. 要构建应用或运行 UI 测试，请按[构建复用与清理](docs/workflow.md#构建复用与清理)准备固定内核。已有匹配产物时直接复用。用[隔离的 UI 测试包](tests/ui/README.md)在专用模拟器验证，手机和平板串行执行。
 4. 请勿使用 `--no-verify` 跳过钩子，也不要改写已推送的公共提交历史。
 
 ## 隐私与许可硬性规范

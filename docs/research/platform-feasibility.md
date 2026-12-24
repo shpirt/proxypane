@@ -1,10 +1,17 @@
 # HarmonyOS 平台可行性
 
-核验日期：2026-09-22。当前目标为商业 HarmonyOS 7.0 / API 26，手机优先，公众发行；先 sing-box，后 Clash 兼容家族（包括 mihomo、clash-rs 等）。HarmonyOS 6不再是硬性要求，旧API20调查仅作版本比较。完整代理应用、VPN 网络能力和公开发行尚未验证；最小构建与装机证据见 [M1-001](../tasks/M1-001-vpn-spike.md)。
+## 当前依据
+
+- 支持范围和分发入口见[安装说明](../../README.md#安装与首次连接)。启动授权、进程锁和服务退出以[控制连接与退出](../architecture.md#控制连接与退出)及 [M4-007](../tasks/M4-007-core-runtime.md) 为准。
+- 系统日志与应用诊断的边界见[日志指南](../logging.md)。网络和生命周期的实测范围见[设备回归](../evidence/2026-11-26-m2-device-regression.md)。
+
+## 立项与 M1 调查
+
+初查日期为 2026-09-22。下文的待验证项和平台观察按各节所列设备、系统构建与核验日期解读。
 
 ## 已证实事实索引（M1）
 
-商业 HarmonyOS 7.0 / API 26 真机、IPv4 上的实测事实；条件与限制见各证据。新证据改变事实时只更新此表，状态页与架构链接到这里。
+商业 HarmonyOS 7.0 / API 26 真机、IPv4 上的实测事实；条件与限制见各证据。后续变化见[当前依据](#当前依据)。
 
 | 事实 | 设计影响 | 证据 |
 | --- | --- | --- |
@@ -14,7 +21,7 @@
 | `protectProcessNet` 返回成功但不保护同进程 Native socket | 不使用（[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md)） | [保护覆盖](../evidence/2026-10-08-protect-coverage.md) |
 | `protect` 对非 socket 描述符与已销毁的 connection 仍 resolve | 停止开始后由会话门禁拒绝保护请求 | [重复启停](../evidence/2026-10-09-repeat-cycles.md) |
 | 91 轮启停无 VPN、TUN 或 Extension 残留 | — | [重复启停](../evidence/2026-10-09-repeat-cycles.md) |
-| 拒绝授权安全，再次启动重新弹窗，拒绝原因只能从授权回调得知；首次允许后系统重建的 Want 不含调用方参数；未找到撤销入口，卸载清除授权 | 启动输入经应用私有存储交付（[ADR 0006](../decisions/0006-baseline-and-m1-scope.md)） | [授权](../evidence/2026-10-09-authorization.md) |
+| 拒绝授权安全，再次启动重新弹窗，拒绝原因只能从授权回调得知；首次允许后系统重建的 Want 不含调用方参数；未找到撤销入口，卸载清除授权 | 当时采用私有存储交付，后改为[控制通道](../decisions/0007-control-channel-v2.md) | [授权](../evidence/2026-10-09-authorization.md) |
 | 须设置 `dnsAddresses` 应用解析才经隧道；VPN DNS 否定、错误或无应答时系统改用 VPN 之外的 DNS | 拦截须用肯定答复；查询名可能泄漏 | [VPN DNS](../evidence/2026-10-09-vpn-dns.md) |
 | entry 死亡时系统停止 VPN 并结束 Extension；Extension 单独死亡时 VPN 停止、UI 存活；重开不自动连接 | [章程](../project-charter.md)约束 6 | [控制 IPC](../evidence/2026-09-30-control-ipc.md)、[Native 服务端](../evidence/2026-09-30-native-control.md) |
 | UI 短时后台（20 秒）与 IPC 断开时 VPN 持续 | — | [控制 IPC](../evidence/2026-09-30-control-ipc.md) |

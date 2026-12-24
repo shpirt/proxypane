@@ -1,6 +1,13 @@
 # 内核可行性与选型依据
 
-核验日期：2026-09-22。本页保留早期接口研究的移动分支链接，并补充工具链研究的固定提交；均不等于发布构建锁。已读取公开源码与 Git 对象，尚未修改、编译或加载任一内核。
+## 当前依据
+
+- 正式 sing-box 的版本、构建标签和摘要见[内核清单](../../config/cores.json)，工具链与重建步骤见[源码构建](../../README.md#从零源码构建)。出口保护采用[逐 socket 保护](../decisions/0005-egress-protection-and-core-toolchain.md)。
+- mihomo 仍有离线资源与状态副作用待验证，见 [M4-001 恢复条件](../tasks/M4-001-dual-core-feasibility.md#恢复条件)与[校验位置研究](dual-core-validation.md)。
+
+## 立项与 M1 调查
+
+初查日期为 2026-09-22，当时仅核对公开源码和 Git 对象。以下各阶段的上游分支、工具链与实验结果仅适用于所列基线。
 
 选型按家族与具体实现分开：sing-box 为首个接入目标，Clash 家族优先评估 mihomo，clash-rs 作为备选。具体声明见 [ADR 0003](../decisions/0003-clash-family-compatibility.md)。
 
