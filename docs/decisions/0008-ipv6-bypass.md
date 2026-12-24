@@ -5,6 +5,8 @@
 - 依据：[手机平台验证证据](../evidence/2026-10-11-phone-platform.md)；OpenHarmony `communication_netmanager_ext` 与 `communication_netmanager_base`（2026-10-10 提交 `24afbb8`、`2c3c114`）中 VPN 路由下发的源码
 - 关联：[测试策略](../testing.md#真机最低验收矩阵)的 IPv4/IPv6 行（“未支持的栈阻止绕过”）；[架构](../architecture.md#平台回调与资源所有权)的 `TunnelPlan`
 
+**验证边界。** 第 3 项中的双栈流量核对见[真机验收](../testing.md#真机最低验收矩阵)。应用启动成功本身不能证明路由生效。当前应用未实现逐次启动的流量自检、据此判定启动失败或直接采集系统 netlink 错误。
+
 ## 问题
 
 底层网络提供 IPv6 时（国内蜂窝网络普遍如此），只声明 IPv4 的 VPN 会让应用的 IPv6 连接直接经底层网络外发。首轮实验曾得出“VPN 无法承载或阻断 IPv6”，原因是探针把 IPv6 路由的网关写成 `::`：连接管理把网关原样作为下一跳交给内核，操作系统内核以 `EINVAL` 拒绝这类路由，而 `create` 仍成功、连接属性仍列出这些路由。改用链路本地网关 `fe80::`（VPN 服务自身生成 IPv6 默认路由时的取值）后，IPv6 可被路由进 TUN、经保护直连或被拒绝。

@@ -1,7 +1,7 @@
 # ADR 0014 sing-box 路由模式的派生边界
 
 - 日期：2026-12-15
-- 状态：proposed
+- 状态：accepted
 - 关联：[M3-010](../tasks/M3-010-singbox-profile-hardening.md)、[配置派生](../architecture.md#配置派生与-extension-组装)
 
 ## 取舍

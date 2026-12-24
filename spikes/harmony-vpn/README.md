@@ -8,9 +8,9 @@
 | --- | --- |
 | 标量 | C++ 正常/异常调用，以及 Go 模式的10项标量检查 |
 | Go 会话 | `GoLifecyclePanel`，有界分配、GC、反向回调、跨线程交付与会话启停；需要 Go 模式 |
-| VPN 会话 | `VpnProbePanel` 与 `ProbeVpnAbility`，授权、取消、受控 TUN 创建、本地 UDP 回送与清理观察；两种构建模式均可用 |
+| VPN 会话 | `VpnProbePanel` 与 `ProbeVpnAbility`，授权、取消、受控 TUN 创建、本地 UDP 回送与清理观察；早期 native-only 和 go 模式均可用 |
 
-Go 与 VPN 会话独立；TUN 本地回送使用 C++ 实验线程，本阶段不向 Go 传递 TUN，也未接入 sing-box、出口保护或代理流量。接口与资源边界见 [PROBE-CONTRACT.md](PROBE-CONTRACT.md)。构建、包内容检查和真机结论以 [M1-001](../../docs/tasks/M1-001-vpn-spike.md)、[M1-002](../../docs/tasks/M1-002-native-core-spike.md) 及其设备证据为准；下列操作说明不代表已经通过验收。
+以上为早期实验页。后续 singbox 模式接入受控 TUN 与保护路径，见 [direct 实验](../../docs/evidence/2026-09-29-singbox-direct.md)。正式应用构建见[根目录说明](../../README.md#从零源码构建)。
 
 ## 构建
 
@@ -28,13 +28,15 @@ Go 模式先按 [Go 构建探针](../native-core/README.md) 生成固定来源�
 python3 spikes/harmony-vpn/build_probe.py --mode go --go-artifacts "<GO_BUILD_DIRECTORY>/artifacts"
 ```
 
-统一使用本目录脚本进行构建与模式切换。脚本先检查输入文件、ELF64/AArch64/DYN、精确 SONAME `libppgoprobe.so`，以及生成头文件中的标量和完整会话 ABI：`PpGoAdd`、`PpGoSessionStart`、`PpGoSessionStartObserved`、`PpGoSessionNext`、`PpGoSessionCancel`、`PpGoSessionJoin`、`PpGoSessionRelease` 和 `PpGoSessionMetric`。旧标量阶段的库/头文件组合不满足会话 ABI，须重新构建，不能只补头文件。
+singbox 模式使用 `python3 spikes/harmony-vpn/build_probe.py --mode singbox --singbox-artifacts "<BOX_ARTIFACTS>"`，目录须包含探针所需的库和头文件。
+
+统一使用本目录脚本进行构建与模式切换。go 模式先检查输入文件、ELF64/AArch64/DYN、精确 SONAME `libppgoprobe.so`，以及生成头文件中的标量和完整会话 ABI：`PpGoAdd`、`PpGoSessionStart`、`PpGoSessionStartObserved`、`PpGoSessionNext`、`PpGoSessionCancel`、`PpGoSessionJoin`、`PpGoSessionRelease` 和 `PpGoSessionMetric`。旧标量阶段的库/头文件组合不满足会话 ABI，须重新构建，不能只补头文件。
 
 输入检查后，将本探针输入复制到已忽略的 `.probe-inputs/`，记录摘要并选择模式；随后依次调用 `devecocli build clean` 与模块构建，检查最终 HAP 中的 Native 库清单。Native-only 会移除本探针先前的 Go 输入，最终包不得含 Go 库；Go 入口明确报未启用。未指定模式、缺少 Go 输入、SONAME 或头文件 ABI 不符都会失败，不能静默回退。头文件检查不替代实际链接、包检查或设备加载验证。
 
 CMake 只通过一个 `SHARED IMPORTED` 目标链接和打包 Go 库，不同时使用 `entry/libs/`。Go 产物须带 SONAME，消费者按 `libppgoprobe.so` 名称加载；禁用消费者构建 RPATH。最终仍需检查 ELF 的 `DT_NEEDED`、`RPATH/RUNPATH` 和 HAP，不能由 CMake 声明推断设备能够加载。
 
-仓库所附配置保留空的 `signingConfigs`，不引用签名配置。输出为 `entry/build/default/outputs/default/entry-default-unsigned.hap`；未签名产物不能作为装机成功的证据。依赖只有本地 Native 类型声明，`entry/oh-package-lock.json5` 固定该引用。SDK、CLI 缓存、生成头文件、库、日志和签名材料不入库。构建后可从 `spikes/harmony-vpn` 执行 `devecocli check lint`。
+仓库所附配置保留空的 `signingConfigs`，不引用签名配置。输出为 `entry/build/default/outputs/default/entry-default-unsigned.hap`；未签名产物不能作为装机成功的证据。构建脚本还从仓库复制 `modules/profile-store`。工程引用本地 Native 类型声明，`entry/oh-package-lock.json5` 固定该引用。SDK、CLI 缓存、生成头文件、库、日志和签名材料不入库。构建后可从 `spikes/harmony-vpn` 执行 `devecocli check lint`。
 
 ## 标量观察
 

@@ -1,4 +1,22 @@
-# sing-box 最小编译与加载探针
+# sing-box 内核构建与历史探针
+
+正式应用按[源码构建步骤](../../README.md#从零源码构建)准备输入和打包。
+
+## 会话包装（受控数据路径）
+
+[`box_session.go.fixture`](box_session.go.fixture) 导出 `PpBoxSetCallbacks`、`PpBoxStart`、`PpBoxClose`、`PpBoxMetric`、`PpBoxListGroups`、`PpBoxSelectNode`、`PpBoxProbe`、`PpBoxConnections` 等符号，直接以 `box.New → Start → Close` 运行并实现内部 `adapter.PlatformInterface`（TUN 副本、connect 前的平台保护回调、平台日志回调，正式应用写入[内存环](../../docs/architecture.md#诊断包)）。它是实验与内核适配包装，当前正式激活的 ABI、构建标签与固定产物 SHA-256 以 [config/cores.json](../../config/cores.json) 为单一事实来源。其资源归属逻辑由 `native/cores/sing-box/session_owner.go.fixture` 提供；具体限制和证据见 [M2-002](../../docs/tasks/M2-002-session-coordinator.md)。当前产物由 [`build_box.py`](build_box.py) 从固定提交重建 OHOS Go 工具链并构建（`with_clash_api` 为 `PlatformLogWriter` 所必需；`with_utls` 为 REALITY/uTLS 出站所必需；`with_quic` 纳入 Hysteria/Hysteria2、TUIC、QUIC/HTTP3 DNS 与 QUIC 传输；`with_gvisor` 当前仅保留作对照，gVisor 默认端点在平台 TUN 上不可用）。依赖由 `go.sum` 与公共校验库校验。ldflags 含 `-buildid=`，使产物不随工作目录变化。
+
+```sh
+python3 spikes/sing-box/build_box.py \
+  --go-source <OHOS_GO_CLONE> --box-source <SING_BOX_CLONE> \
+  --native-sdk <NATIVE_SDK_ROOT> --bootstrap-root <HOST_GO_GOROOT> \
+  --work-dir <NEW_BUILD_DIRECTORY> \
+  --expect-sha256 <PINNED_ARTIFACT_SHA256>
+```
+
+工作目录须为不存在的新目录且不在输入树内；脚本只读取两个 clone 的固定 Git 对象，需联网下载 `go.sum` 锁定的模块。结果与一致性范围见[可复现构建证据](../../docs/evidence/2026-10-08-repro-build.md)。
+
+## M1 历史探针
 
 属于 [M1-002](../../docs/tasks/M1-002-native-core-spike.md)。本探针固定 sing-box `v1.14.0-beta.17` / `c82b9b8dc92e1495968a1e0835644e4ad6fc303b`，复用 [Native 探针](../native-core/README.md)从 OHOS Go `957d11845bd3facef7ac2a1334bf77c40745ca4a` 构建的 Go 1.26.7 工具链。实际结果与摘要见[编译证据](../../docs/evidence/2026-09-27-singbox-compile.md)。
 
@@ -82,17 +100,3 @@ devecocli run --device '<TEST_DEVICE>' --skip-build --module entry
 页面初始为 `NOT RUN`。点击 `singbox-check` 后，一次 `napi_async_work` 调用真实导出，`singbox-result` 只显示 `RETURNED: <实际值>` 或错误。进程内只允许请求一次，不提供取消/卸载接口；外部观察截止时间为20秒，遇异常或无返回时保存结果后停止本轮，不以终止进程冒充正常清理。Native 的 `SingBoxProbe` 日志提供初始化、进入和返回观察，结合调用前后进程和崩溃记录；必要时使用设备日志缓冲区，不能把 CLI 空输出当作没有事件。
 
 固定上游 `experimental/libbox/config.go` 的 `CheckConfig` 自建 context 和平台 stub，不需 `Setup`，没有启动实例。其 `instance.Close()` 错误被忽略，stub 的网络监视器关闭还会返回 `os.ErrInvalid`；因此 `0` 仅支持解析/构造成功、关闭调用已返回，不能支持关闭成功或无资源残留。加载会执行 Go/package 初始化，不能称为完全无副作用；结论不扩展到任意输入、正式配置入口或代理流量。
-
-## 会话包装（受控数据路径）
-
-[`box_session.go.fixture`](box_session.go.fixture) 导出 `PpBoxSetCallbacks`、`PpBoxStart`、`PpBoxClose`、`PpBoxMetric`、`PpBoxListGroups`、`PpBoxSelectNode`、`PpBoxProbe`、`PpBoxConnections` 等符号，直接以 `box.New → Start → Close` 运行并实现内部 `adapter.PlatformInterface`（TUN 副本、connect 前的平台保护回调、平台日志回调，正式应用写入[内存环](../../docs/architecture.md#诊断包)）。它是实验与内核适配包装，当前正式激活的 ABI、构建标签与固定产物 SHA-256 以 [config/cores.json](../../config/cores.json) 为单一事实来源。其资源归属逻辑由 `native/cores/sing-box/session_owner.go.fixture` 提供；具体限制和证据见 [M2-002](../../docs/tasks/M2-002-session-coordinator.md)。当前产物由 [`build_box.py`](build_box.py) 从固定提交重建 OHOS Go 工具链并构建（`with_clash_api` 为 `PlatformLogWriter` 所必需；`with_utls` 为 REALITY/uTLS 出站所必需；`with_quic` 纳入 Hysteria/Hysteria2、TUIC、QUIC/HTTP3 DNS 与 QUIC 传输；`with_gvisor` 当前仅保留作对照，gVisor 默认端点在平台 TUN 上不可用）。依赖由 `go.sum` 与公共校验库校验。ldflags 含 `-buildid=`，使产物不随工作目录变化。
-
-```sh
-python3 spikes/sing-box/build_box.py \
-  --go-source <OHOS_GO_CLONE> --box-source <SING_BOX_CLONE> \
-  --native-sdk <NATIVE_SDK_ROOT> --bootstrap-root <HOST_GO_GOROOT> \
-  --work-dir <NEW_BUILD_DIRECTORY> \
-  --expect-sha256 <PINNED_ARTIFACT_SHA256>
-```
-
-工作目录须为不存在的新目录且不在输入树内；脚本只读取两个 clone 的固定 Git 对象，需联网下载 `go.sum` 锁定的模块。结果与一致性范围见[可复现构建证据](../../docs/evidence/2026-10-08-repro-build.md)。产物由 [Native 探针](../harmony-vpn/README.md) 的 `singbox` 模式打包；结果见 [direct 数据路径证据](../../docs/evidence/2026-09-29-singbox-direct.md)。

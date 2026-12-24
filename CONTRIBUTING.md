@@ -11,7 +11,7 @@
 
 ## 开发环境准备
 
-1. Fork 本仓库并创建开发分支（分支命名需符合 [开发流程](docs/workflow.md#分支与提交)，例如 `fix/...`、`feat/...`、`chore/...`、`docs/...`）。
+1. Fork 本仓库并创建开发分支（分支命名需符合 [开发流程](docs/workflow.md#分支与提交)，例如 `fix/...`、`m2-002-session-coordinator`、`chore/...`、`docs/...`）。
 2. 安装本地 Git 提交守卫：
 
 ```sh
