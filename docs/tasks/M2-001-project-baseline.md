@@ -3,7 +3,7 @@
 - 状态：blocked（独立复核 PASS，耗电基线缺少功耗计量设备）
 - 负责人：工程基线负责人
 - 依赖：M1 技术结论（[M1 Go 复核](../reviews/2026-10-11-m1-go-review.md)）；许可证 GPL-3.0-or-later 与包名 `com.shpirt.proxypane` 已由产品负责人确定
-- 关联：[架构](../architecture.md#模块布局实施时创建)的模块布局与[编译选择与版本](../architecture.md#编译选择与版本)；[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md) 第 4 项（固定工具链）；[ADR 0007](../decisions/0007-control-channel-v2.md)
+- 关联：[架构](../architecture.md#模块布局)的模块布局与[编译选择与版本](../architecture.md#编译选择与版本)；[ADR 0005](../decisions/0005-egress-protection-and-core-toolchain.md) 第 4 项（固定工具链）；[ADR 0007](../decisions/0007-control-channel-v2.md)
 
 ## 目标与范围
 

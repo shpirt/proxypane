@@ -238,7 +238,7 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 - 产品负责人的现用 sing-box 配置会被拒绝：`experimental.clash_api`（本机控制监听）、`type: local` 的 DNS 服务器（系统解析器不经逐 socket 保护）、tun 的 `exclude_package`（平台不支持按包排除）。拒绝符合“不静默吞掉”，但导入体验（例如经用户确认后移除）属于 M3-001/M3-003 的决定。
 - 派生只做平台约束校验；其它字段由 sing-box 在启动时校验，失败显示为 `core_start_failed`，不回显内核原始错误。启动时才发现的配置错误不阻止导入，M3 需要在导入时调用内核校验（CoreAdapter `validate`）。
 - 绑定选项（`bind_interface` 与绑定地址）要在本平台使用，需修补固定 sing-box 使其在绑定时仍加入保护入口（进入 `patchSet`、重新构建与复现），并以设备证明应用可绑定接口；接口名与地址随网络变化，更合适的产品形式是“该节点使用 Wi-Fi/蜂窝”并映射到平台网络选择。暂不实施，见 M3。
-- `local` DNS 与 `include_package`/`exclude_package` 已在下方“平台应用名单与 local DNS 切片”支持。
+- 应用名单见下方切片。当前 `local` DNS 由平台传输接管，见[离线配置派生](../architecture.md#离线配置派生)。
 - `protectProcessNet` 不覆盖 Go 内核 socket 的机制见[保护覆盖证据的源码核对](../evidence/2026-10-08-protect-coverage.md#源码核对2026-10-13)。
 - 停止回复只表示释放已结算；Extension 随后结束，EOF 后再连接得到“端点不存在”（控制服务端停止时删除端点文件），与 ADR 0007 第 6 项的 `Connection refused` 不同，客户端两者都视为无服务。
 - hello 修订号为 `pp-control-2/<versionCode>/<updateTime>`：每次安装都变化，跨应用更新存活的旧 Extension 会被拒绝；同一安装内不同构建无法区分（开发时总伴随重装）。
@@ -290,7 +290,7 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 ### 限制
 
 - 名单值按 HarmonyOS 包名解释；为 Android 编写的配置中的包名可能与对应 HarmonyOS 应用不同，被错列的应用不会被排除。导入时显示说明，名单内容的界面展示归 M3。
-- `local` DNS 仍拒绝：其普通查询经受保护拨号器，但本地区域名称走只按接口绑定的 mDNS 传输；接口绑定在本平台的 TCP 上可绕过 VPN（见“接口绑定实验”），UDP/组播尚未验证。
+- 本切片拒绝上游 `local` 的未保护 mDNS 路径。上方实验覆盖平板 Wi-Fi 的 IPv4 TCP、UDP 单播与组播，不能推广到其它网络。后续 `pp-box-4` 使用受保护的 [`harmonyLocalTransport`](../architecture.md#离线配置派生)。
 - `include_package` 在正式应用中未上设备；探针曾以 `trustedApplications` 限定实验包。
 
 ## 控制协议 v2 事件、流量、日志与客户端恢复切片

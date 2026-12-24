@@ -28,7 +28,6 @@
 | `protect` 作用于 `F_DUPFD_CLOEXEC` 副本时覆盖原 socket | 保护桥接只交出副本，迟到的保护不触及复用的描述符号（[ADR 0007](../decisions/0007-control-channel-v2.md)） | [控制通道 v2](../evidence/2026-10-11-control-v2.md) |
 | Extension 不创建 VPN 时可存活（已测 120 秒，UI 前台），并能自行调用 `stopVpnExtensionAbility` 结束 | 启动经控制通道完成，空闲上限后自停（ADR 0007） | [控制通道 v2](../evidence/2026-10-11-control-v2.md) |
 | ArkTS `LocalSocket` 客户端实例在约百次重连后可能失去接收（间隔 500 ms 亦然），新实例立即可用 | 请求超时后以新实例重连；M2-002 评估 Native 客户端 | [控制通道 v2](../evidence/2026-10-11-control-v2.md) |
-
 | Wi-Fi 与蜂窝互切时 VPN 会话保留，切网后新建的受保护连接经当前网络外发 | 内核无需监视或重新绑定接口 | [手机平台](../evidence/2026-10-11-phone-platform.md) |
 | 熄屏 125 秒（充电中）会话、Extension 与 UI 进程保留 | — | [手机平台](../evidence/2026-10-11-phone-platform.md) |
 | VPN 可接管 IPv6：IPv6 路由以 `fe80::` 为网关时流量进入 TUN，保护对 IPv6 socket 生效，`::/0` 可阻断；以 `::` 为网关的路由被操作系统内核拒绝（`EINVAL`），而 `create` 成功、连接属性仍列出该路由；未声明 IPv6 时 IPv6 绕过 VPN | 始终声明 IPv6，启动后核对路由生效（[ADR 0008](../decisions/0008-ipv6-bypass.md)） | [手机平台](../evidence/2026-10-11-phone-platform.md) |

@@ -5,6 +5,10 @@
 - 依据：UI 与 Extension 通信机制评审（2026-10-11）；[控制通道 v2 证据](../evidence/2026-10-11-control-v2.md)
 - 关联：替代 [ADR 0004](0004-ipc-and-platform-baseline.md) “协议与传输”中的首个传输 POC 段，以及协议表的 hello（版本协商）、重试（去重窗口）与限额三行；ADR 0004 的进程职责、恢复语义、快照+事件、截止时间与停止确认继续有效。启动输入的交付方式替代 [ADR 0006](0006-baseline-and-m1-scope.md) 第 1 项中“从持久化会话请求读取”的表述
 
+## 后续修订
+
+以下决定保留初始协议。现行[控制连接与退出](../architecture.md#控制连接与退出)要求 [`VpnAbility.onCreate()`](../../apps/harmony/entry/src/main/ets/vpnability/VpnAbility.ets) 先核验启动标识和进程锁，准入失败时退出，不开放端点。重复停止回复 `already_stopping`。请求帧上限已调至 48 KiB，见 [`MAX_REQUEST_BYTES`](../../modules/contract/ControlProtocol.ts) 和 [`kMaxRequestFrame`](../../native/bridge/control/control_server_engine.h)。
+
 ## 背景
 
 评审发现：拨号放弃后迟到的 `protect` 可能作用于被复用的描述符号；事件队列满时控制请求被静默丢弃，丢失 `accepted` 事件会使连接的全部帧被忽略；2 KiB 帧无法承载节点组等产品数据；架构与 ADR 0004 对启动输入给出两种交付方式；同包发布的 UI 与 Extension 不需要版本协商；通用去重缓存可由幂等命令代替；服务终止判据未定义。

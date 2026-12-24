@@ -1,5 +1,7 @@
 # ProxyPane UI 改版与代码补齐计划
 
+> 历史设计稿。此处保留当时的交互方案和实现假设。当前行为见[架构](../architecture.md)，验收依据见[测试策略](../testing.md)。
+
 - 交互原型入口：[模块化原型](prototype/index.html) / [单文件预览包](ui-prototype.html)
 - 关联规范与上下文：[项目章程](../project-charter.md)、[系统架构](../architecture.md)、[基线决策 ADR 0006](../decisions/0006-baseline-and-m1-scope.md)、[平台可行性评估](../research/platform-feasibility.md)、[VPN 授权真机证据](../evidence/2026-10-09-authorization.md)、[配置存储决策 ADR 0009](../decisions/0009-profile-storage-and-secrets.md)
 

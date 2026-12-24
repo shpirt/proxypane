@@ -1,11 +1,11 @@
 # ADR 0009：配置存储与敏感数据边界
 
 - 日期：2026-10-11
-- 状态：proposed（待 M2-003 独立复核与设备验证后改为 accepted）
+- 状态：部分 superseded（新写入、历史恢复与订阅链接展示见 [ADR 0011](0011-profile-storage-transition.md)）
 - 依据：HarmonyOS 本地官方文档（2026-10-11 核验）：`asset-store-kit-overview`、`faqs-data-prevention-11`、`js-apis-huks`、`huks-encryption-decryption-overview`、`js-apis-app-ability-contextconstant`、`faqs-local-file-manager-14`、`js-apis-data-preferences`、`app-file-backup-extension`、`app-file-clone`。可用 `devecocli docs search <末级 ID>` 定位
 - 关联：[章程](../project-charter.md) P01；[测试策略](../testing.md)“敏感数据持久化”；[架构](../architecture.md#平台回调与资源所有权)的 Extension 启动输入与 `paths`；[M2-003](../tasks/M2-003-config-storage.md)
 
-后续变更见 [ADR 0011](0011-profile-storage-transition.md)。在新写入策略落地前，本记录仍描述当前版本的存储格式。
+下文保留原方案，密文格式供旧数据读取与迁移参考。现行实现见 [M3-007](../tasks/M3-007-profile-storage.md)。
 
 ## 问题
 
