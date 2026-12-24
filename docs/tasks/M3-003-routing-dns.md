@@ -3,7 +3,7 @@
 - 状态：done（2026-12-01；已完成契约、sing-box 派生、`ExtensionHost`/UI 受控重连切换、主机 9/9 严格 CI、74+15 项突变对照、正式 HAP/SBOM 构建、平板 Wi-Fi/IPv4 实测、手机蜂窝 IPv6 下 `rule`/`global`/`direct` 与 `ipv6_only` 实测、经真实 VLESS+Reality 节点转发 IPv6 流量及 Wi-Fi↔蜂窝 20 轮连续切网实测）
 - 负责人：UI 与应用集成负责人
 - 依赖：M2-002、M3-001、M3-002
-- 关联：[项目章程 P02/P03](../project-charter.md#首版范围)、[架构 CoreAdapter 与策略约定](../architecture.md#coreadapter-行为约定-v1提案)、[路线图](../roadmap.md#首批任务)
+- 关联：[项目章程 P02/P03](../project-charter.md#首版范围)、[架构 CoreAdapter 与策略约定](../architecture.md#内核适配与会话控制)、[路线图](../roadmap.md#首批任务)
 
 ## 目标与范围
 

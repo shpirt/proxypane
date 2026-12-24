@@ -1,6 +1,6 @@
 # 架构
 
-本文定义目标架构。实验探针不代表该架构已实现，实施进度见 [当前状态](status.md)。当前基线为 HarmonyOS 7.0 / API 26（[ADR 0006](decisions/0006-baseline-and-m1-scope.md)），进程与控制协议见 [ADR 0004](decisions/0004-ipc-and-platform-baseline.md)。已证实的平台事实见[平台事实索引](research/platform-feasibility.md#已证实事实索引m1)，内核事实见[内核事实索引](research/core-feasibility.md#已证实事实索引m1)。双内核目标与尚待验证的边界见 [ADR 0015](decisions/0015-dual-core-process-isolation.md)。
+本文定义目标架构。实验探针不代表该架构已实现，实施进度见 [当前状态](status.md)。当前基线为 HarmonyOS 7.0 / API 26（[ADR 0006](decisions/0006-baseline-and-m1-scope.md)），控制协议的演进见 [ADR 0007](decisions/0007-control-channel-v2.md)。已证实的平台事实见[平台事实索引](research/platform-feasibility.md#当前依据)，内核事实见[内核事实索引](research/core-feasibility.md#当前依据)。双内核目标与尚待验证的边界见 [ADR 0015](decisions/0015-dual-core-process-isolation.md)。
 
 ## 分层与依赖
 
@@ -79,29 +79,18 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 
 只允许组装入口与内核适配器出现具体实现分支。内核按 coreId 注册，编译与输出目录隔离。当前应用仅绑定包内固定的 sing-box，普通包没有切换入口。[ADR 0015](decisions/0015-dual-core-process-isolation.md) 定义了未来双核包的应用级选择方式。UI 与 Extension 在装载前分别核对内核身份和进程绑定，配置修订不能改变应用的内核选择。
 
-## CoreAdapter 行为约定 v1（提案）
+## 内核适配与会话控制
 
-语言无关的接口草案，按 sing-box 的实际需要定义。M2-002 落实为 ArkTS 声明与 C 头文件，并以版本化 ABI 与契约测试控制后续内核接入时的变化。
+图中的 CoreAdapter 表示适配层。正式接口按资源所有权划分，调用方按下表查找契约。
 
-| 操作 | 输入 / 输出 | 约束 |
-| --- | --- | --- |
-| `describe()` | → CoreDescriptor | familyId、coreId、固定版本/revision、ABI 版本、配置方言/控制 API 能力及不支持原因 |
-| `validate(profile, policy)` | 原生配置 + 应用策略 → ValidationReport | 不联网、不启动 VPN。返回字段级诊断、兼容性和受控选项冲突 |
-| `start(profile, policy, platform, events, operation)` | → SessionHandle | 异步、可取消。先由配置派生 TunnelPlan（此阶段不得联网），再按下文顺序启动。成功须达到可服务状态，不用“已加载动态库”冒充 connected |
-| `cancel(operationId)` | → 清理完成 | 操作身份在 start 前创建，不依赖成功后的 SessionHandle。取消覆盖启动各阶段、晚到完成与未返回的资源 |
-| `stop(handle, reason)` | → 完成 | 幂等。等待回调、线程和 fd 清理完毕，或返回明确清理失败并禁止新会话 |
-| `snapshot(handle)` | → SessionSnapshot | 会话 ID、状态、流量、有限错误。为重连 UI 提供全量快照 |
-| `listGroups(handle)` | → Group[] | 稳定的内核不透明标识，不解析展示名为身份 |
-| `selectNode(handle, groupId, nodeId)` | → 结果 | 必须声明能力。成功后事件/快照一致 |
-| `probe(handle, nodeIds, deadline)` | → ProbeResult[] | 有界并发、可取消、无凭据日志。探测 socket 同样经过平台保护 |
-
-`CoreDescriptor` 的能力应区分 `supported / unsupported / unverified`。仅第一种允许启用产品控件。能力声明至少覆盖以下三组。
-
-- 隧道与出口保护包括 `tunFd` 和 `egressBypass`（逐 socket 保护）。
-- 网络能力包括 `tcp`、`udp`、`ipv6`、`dnsPolicy` 和 `networkChange`。
-- 路由与观测包括 `routingModes`、`groups`、`nodeSelection`、`probe` 和 `traffic`。
-
-具体配置的验证报告可进一步收窄能力。共同接口不等于所有能力有相同语义，差异由适配器映射并给出理由。
+| 职责 | 入口与边界 |
+| --- | --- |
+| 能力声明 | [`CoreDescriptor`](../modules/contract/CoreDescriptor.ts) 标识版本、ABI 和逐项能力，包括连接查询 `connections`。仅 `supported` 允许启用控件，配置还可收窄能力 |
+| 离线准备 | [`ProfilePreparation`](../apps/harmony/vpn/ProfilePreparation.ts) 读取指定修订，按[派生规则](#离线配置派生)准备隧道计划与内核输入 |
+| 启停与取消 | [`SessionCoordinator`](../apps/harmony/vpn/SessionCoordinator.ts) 协调取消和超时，[`ResourceSessionDriver`](../apps/harmony/vpn/ResourceSessionDriver.ts) 管理本次尝试的资源与保护入口 |
+| 内核资源 | [`CoreResource`](../modules/contract/SessionResources.ts) 定义启动、停止和回调排空。重载与策略应用为可选操作，见[配置热重载](#配置热重载) |
+| 在线控制 | [`RuntimeNodeControl` 和 `RuntimeModeControl`](../apps/harmony/vpn/ExtensionHost.ts) 提供分组、选点、探测、连接查询和模式读写 |
+| 平台事件 | [`HostPorts`](../apps/harmony/vpn/ExtensionHost.ts) 通过可选的 `resetNetwork`、`setLocalDns`、`closeIdleConnections` 处理物理网络、DNS 和熄屏事件 |
 
 规则模式沿用原配置。全局模式为接管的业务流量选择代理兜底，直连模式使用受保护的直接出站。已有显式模式的配置保留作者定义的例外，应用不重排其优先级。模式与出口先校验再切换，无法确定映射时禁用相应能力。具体条件见 [ADR 0014](decisions/0014-routing-mode-derivation.md)。
 

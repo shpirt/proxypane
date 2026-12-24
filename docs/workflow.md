@@ -10,11 +10,17 @@
 | 模块职责、依赖方向、接口与生命周期 | `docs/architecture.md` | 实现改变结构或接口 |
 | 阶段、依赖与退出条件 | `docs/roadmap.md` | 交付顺序或阶段验收改变 |
 | 主线能力与限制、未关闭任务索引 | `docs/status.md` | 能力、限制或任务表中的事实改变 |
-| 已证实的平台/内核事实及来源 | `docs/research/`（各页“已证实事实索引”） | 新证据改变事实 |
+| 已证实的平台/内核事实及来源 | `docs/research/`（当前依据与有日期的实验分开） | 新证据改变事实 |
 | 长期技术选择、替代方案与代价 | `docs/decisions/` | 新决定或原决定被替代 |
 | 单项执行范围、验收与证据链接 | `docs/tasks/`、`docs/evidence/` | 实施与验证推进 |
+| 工程规范与操作步骤 | [测试策略](testing.md)、[UI 运行手册](../tests/ui/README.md)、[日志](logging.md)、[ArkUI](arkui-state-management.md)、对应工具 README | 工具、参数或约束变化 |
+| 内核与依赖登记 | [内核清单](../config/cores.json)、[许可清单](../config/license-review.json) | 更新内核或依赖 |
+| 对外说明 | [README](../README.md)、[官网](../site/index.html)及[英文版](../site/en/index.html) | 公开能力、渠道或支持信息变化 |
+| 历史方案与审阅 | `docs/design/` 中的原型、`docs/reviews/` | 仅补充适用范围、勘误或有依据的后续处置 |
 
-- 每个事实只在一处维护，其它位置链接过去。README 与 AGENTS 只做导航。
+- 现行规范和操作手册随实现更新。探针目录中的现役构建器也遵守此规则。历史实验、审阅和已结项任务保留原基线和结论，后续修复另链证据。仍需跟进的事项交给任务或 Issue。决策变更按[任务与决策记录](#任务与决策记录)维护。
+- 引用现行源码时链接文件并写明类型、方法或常量名。历史审阅需要精确行号时，链接到对应提交。
+- 每个事实只在一处维护，其它位置链接过去。AGENTS 只保留协作入口和关键约束。
 - 仓库只保留接手者需要的产品约束、设计决策、执行状态和可复核证据；不写私密对话、一次性操作指令、个人偏好、内部 Agent 调度、个人路径或设备连接信息。对话形成的项目决策只记录结论与技术理由。
 - 平台能力声明注明官方来源、核验日期和适用版本；不把 OpenHarmony 或 Android 行为当作商业 HarmonyOS 结论。设计提议、代码存在、构建成功、真机成功、可公开发布是不同结论，分别给证据。
 - 仓库内使用相对链接，命令从仓库根目录执行；工具位置用版本与安装根目录占位符。
@@ -51,7 +57,7 @@ python3 scripts/doctor.py
 python3 apps/harmony/build.py debug --core sing-box
 ```
 
-- `ci.py` 是本地 CI 入口，依次运行 `check.py`、[TypeScript 和 Python 静态检查](#静态检查)、`scripts/tests`、[UI 执行器主机自测](tasks/M3-011-ui-automation.md#t5-持续运行)、Native 桥接与 M1 探针的主机测试，以及给定工具链时的会话协调器、配置存储与 Native 会话测试（`PP_NODE`、`PP_TSC`：Node 与 TypeScript 的 `tsc.js`，版本同 DevEco；Native 会话测试另用该 Node 安装自带的 Node-API 头文件和主机 `clang++`）和 sing-box 会话所有者测试（`PP_GO`）。未给工具链的套件记为 `NOT RUN`，此时总结果为 `NOT RUN` 而非 `PASS`；给出但找不到的工具计为 `FAIL`。托管 CI（GitHub Actions）以 `PP_CI_STRICT=1` 运行同一入口，`NOT RUN` 即失败；该变量只接受 0 或 1。
+- [本地主机 CI](../scripts/ci.py) 与托管 CI 使用相同入口。套件以脚本注册项为准，按变更选测见[测试策略](testing.md#按变更选择本地检查)。未提供所需工具链的套件记 NOT RUN，指定工具但找不到记 FAIL。托管 CI 使用 `PP_CI_STRICT=1`，NOT RUN 也会阻断。
 - `apps/harmony/build.py` 构建正式工程：内核必须是 [`config/cores.json`](../config/cores.json) 中有构建适配的具体 coreId，库与头文件须符合登记的 SONAME、ABI 与固定摘要，构建后核对 HAP 库清单及[提前链接限制](#构建复用与清理)；并在 HAP 旁写出 SPDX 清单（`sbom.py`，模块取自包内内核库的 Go 构建信息），任一依赖许可证无法识别或与 GPL 不兼容即构建失败。
 - `check.py` 检查必需文档、本地链接、换行、冲突标记、JSON 语法、任务/决策状态、被替代决策的双向链接、`done` 任务的证据链接、证据的结果词与限制标题、个人路径、状态页任务 ID 与待办列表。另按[状态管理指南](arkui-state-management.md#共享与持久化)扫描应用和测试中的 V1 标记，并核对[ArkTS 日志出口](logging.md#系统日志)。`scripts/tests` 证明这些规则能拒绝无效输入。`doctor.py` 只读报告开发环境。
 - `change_scope.py --base <已核实的基线>` 只读输出相对 merge-base 的已提交、已暂存、未暂存和未跟踪路径。
@@ -112,7 +118,7 @@ PP_CI_STRICT=1 python3 scripts/ci.py
 2. **打包应用。** `debug --core sing-box` 使用工作区和增量编译，Hvigor 可能漏检工程外的 HAR 源码。构建脚本对比 `modules/` 下的 TS、ArkTS 和 JSON/JSON5 文件路径及内容，忽略生成目录与 BuildProfile.ets。外部模块或暂存内核输入变化、缺少摘要或上轮输出时重新编译应用，仍复用固定内核。`candidate --core sing-box` 从当前 HEAD 隔离导出源码和无密钥工程配置，构建与 SBOM 脚本、工程依赖声明和锁文件须与 HEAD 一致。隔离副本复用本机安装的依赖，清单中的 `installedDependenciesSha256` 记录复制时的文件内容和链接目标摘要。SDK 和本机依赖仍是本地输入。两者均调用 `python3 apps/harmony/build.py`，默认从 `build/cache/go-mod/` 读取配套 Go 模块，也可用 `--module-cache <目录>`。每次检查包和 SBOM。该缓存与主机测试的 `PP_GO_TEST_CACHE` 编译缓存分开，不复用测试结果。
    - 成功后分别更新 `build/debug/` 或 `build/candidate/` 的未签名 HAP、SPDX 和 `manifest.json`。核对本次退出状态、来源、提交与摘要。失败后上一次成功包可能仍在，不得继续安装。遇到共享锁冲突时等待在途构建或测试结束。保留无子命令的旧入口和原始 DevEco 输出路径。
    - Candidate 表示待验收，两种入口当前均使用 DevEco debug 模式。签名、真机与[发布门禁](testing.md#公开发布前门禁)独立核验，按版本保留的发布资产不参与滚动替换。
-3. **模拟器 UI 测试。** 先用上述 prepare 准备内核，无需构建普通 HAP。之后按[任务复现步骤](tasks/M3-011-ui-automation.md#t0t1-复现)运行。构建器对照目标源码的内核登记检查版本、ABI、SHA-256，复核主包内核加载内容和桥接依赖。输入不匹配时停止，先恢复正确内核。切换用例、设备或重跑时复用同一对包，模拟器串行执行，每次仍独立运行测试并记录结果。
+3. **模拟器 UI 测试。** 准备固定内核后按[运行手册](../tests/ui/README.md)执行。无需构建普通 HAP。输入不匹配时先恢复正确内核，两台模拟器串行复用匹配的测试包。
 4. **测试包来源与复用。** 默认读取工作区已保存的业务源码、资源和测试源，包括新增与删除。根工程签名配置固定取 HEAD 中的无密钥模板。仅在对照旧业务时指定 `--rev <提交>`，仍使用本地测试源。普通隔离包 `--ordinary` 只使用提交源码。工作区包位于 `build/ui/packages/<fixture>/`，显式提交对照位于 `build/ui/controls/<fixture>/`，各自只保留最新一对。应用输入、测试源、注入、依赖、内核或工具链变化时重新构建。未知工具链不命中缓存。使用 `--rebuild` 可强制重打包。安装前再次核对来源、摘要、身份与内核。
 5. **运行记录与回收。** 每次设备预检前在 `build/ui/runs/` 新建独立批次。检查 `summary.json` 的计划、结束标志、结论和 `results.json` 明细。中断、跳过或仅有部分结果不能算通过，视觉审查单独记录。需要人工复核的采集任务即使 automation 为 PASS，总结果仍为 NOT RUN（退出码 2）。新包目录内不得混放报告、截图或其他文件。UI 包由构建器滚动替换，日常无需另跑清理脚本。
 6. **历史工程**。用 `python3 scripts/storage.py --archives-before YYYY-MM-DD` 单独预览 `build/` 下历史工程中早于当地当日零点的 `entry`、`vpn` 模块 `build/default/{cache,intermediates}`。仅明确授权时追加 `--include-evidence` 纳入 `private-evidence/`。不清当前工程、内核产物、发布目录或最终输出。先停止相关构建、核对清单，在授权范围内给原命令追加 `--apply`。不要整目录删除 `build/` 或 `private-evidence/`。

@@ -5,7 +5,7 @@
 - 状态：done（2026-12-01；已完成 Slice 1–4 全部主机/构建校验、12/12 能力升级、`SessionPolicy`/节点选择持久化、手机端四页签/脱敏诊断/关于页/系统通知/强杀重开通知清理/策略重启持久化实测，以及产品负责人深色模式真机核验）
 - 负责人：UI 与应用集成负责人
 - 依赖：M2-001、M2-002、M3-001
-- 关联：[项目章程 P02/P03/P05](../project-charter.md#首版范围)、[架构 CoreAdapter 与状态机](../architecture.md#coreadapter-行为约定-v1提案)、[路线图](../roadmap.md#首批任务)
+- 关联：[项目章程 P02/P03/P05](../project-charter.md#首版范围)、[架构 CoreAdapter 与状态机](../architecture.md#内核适配与会话控制)、[路线图](../roadmap.md#首批任务)
 
 ## 目标与范围
 
