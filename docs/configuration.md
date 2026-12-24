@@ -1,0 +1,103 @@
+# 配置导入、派生与更新
+
+本文描述正式应用支持的 sing-box JSON。路由模式和出口选择的适用条件见 [ADR 0014](decisions/0014-routing-mode-derivation.md)，平台资源与控制端点的所有权见[架构](architecture.md#平台回调与资源所有权)。
+
+## 离线配置派生
+
+[`SingBoxProfile`](../apps/harmony/vpn/SingBoxProfile.ts) 读取 `sing-box-json`，生成 `TunnelPlan` 和内核配置。派生过程不联网。UI 导入配置或刷新订阅时，还会在入库前调用 `bridge.checkConfig`（`PpBoxCheckConfig`）做离线校验。
+
+Extension 启动时使用同一套派生规则。
+
+### 字段取舍
+
+平台只保留允许的字段。忽略字段时返回 `ignored:*` 说明。
+
+| 范围 | 保留内容 | 忽略示例 |
+| --- | --- | --- |
+| 顶层 | `log`、`dns`、`inbounds`、`outbounds`、`endpoints`、`http_clients`、`route`、`experimental` | `services`、`ntp` |
+| `log` | `disabled`、`level`、`timestamp` | `log.output` |
+| `experimental` | `cache_file` 的受支持选项、`clash_api.default_mode` | 缓存路径 `path`、`external_controller`、`external_ui`、`secret` |
+| `inbounds` | 首个 `tun` 的标签和应用范围 | 非 TUN 入站、多余的 TUN 入站、`include_uid`、`route_exclude_address`、`platform` |
+
+### 隧道与应用范围
+
+平台持有 TUN 设备，内核配置只生成一个 TUN 入站。优先沿用首个 TUN 的 `tag`，缺省使用 `tun-in`。平台替换地址、MTU 和协议栈等字段，并返回替换说明。
+
+| 项目 | 平台设置 |
+| --- | --- |
+| TUN 地址 | `172.19.0.1/30`、`fdfe:dcba:9876::1/126` |
+| 路由 | 两个 TUN 前缀和两条默认路由 `0.0.0.0/0`、`::/0` |
+| IPv6 路由网关 | `fe80::` |
+| VPN DNS | `172.19.0.2` |
+| MTU | 1400 |
+
+平台将每条 `/0` 路由标为默认路由。缺少任一地址族的默认路由时，`checkTunnelPlan` 拒绝该计划。内核将 VPN DNS 劫持规则放在路由首位。它启用 `auto_detect_interface`，通过接口控制逐个保护 socket。
+
+默认跟随配置。首个 `tun` 可提供单个 HarmonyOS 包名或非空列表。列表在去重前最多 256 项。两种名单互斥，都未提供时接管所有应用。
+
+- `include_package` 映射到 `VpnConfig.trustedApplications`，只接管列出的应用。
+- `exclude_package` 映射到 `VpnConfig.blockedApplications`，排除列出的应用。
+
+[会话策略](../apps/harmony/vpn/SingBoxProfile.ts)可以覆盖配置中的名单。`all` 接管全部应用，`only` 和 `except` 使用各自的手动名单。手动名单为空时接管全部应用。
+
+### 拒绝条件
+
+[配置解析器](../apps/harmony/vpn/singbox/ProfileSchema.ts)先校验字段名，再提取允许的字段。同一对象的选项名规范化后重名，或受控字段使用非规范拼写时，返回 `invalid:field_name`。映射中的数据键不按选项名校验。
+
+常见拒绝条件如下。
+
+| 检查项 | 拒绝条件 |
+| --- | --- |
+| 配置大小 | 原文或派生后的内核配置按 UTF-8 编码超过 1 MiB |
+| DNS | 没有服务器，或 `type` 不是非空字符串。明确拒绝 `legacy`、`dhcp`、`mdns` |
+| 出口绑定 | 保留的配置中任何层级含 `bind_interface`、`inet4_bind_address` 或 `inet6_bind_address` |
+| 特权拨号 | 任何层级含 `routing_mark`、`netns` 或 `protect_path` |
+| 路由 | 设置了 `default_interface`、`default_mark`、`override_android_vpn`、`dhcp_lease_files`，或设置了 `auto_detect_interface: false` |
+| 文件路径 | 以 `/` 或 `~` 开头、含 `..` 路径段或含 `$` |
+
+固定版本的 sing-box 在绑定出口后会跳过逐 socket 保护。特权拨号依赖应用没有的权限或 Android 专用助手。`dhcp` 和 `mdns` 通过指定接口查询，也缺少逐 socket 保护。
+
+从 `pp-box-4` 开始，`harmonyLocalTransport` 接管 `type: "local"`。`HarmonyNetworkMonitor` 提供物理网络的 DNS 服务器地址。查询通过受保护的拨号器发出。
+
+本地解析不再读取 `/etc/resolv.conf`，也不走未保护的 mDNS。
+
+文件检查覆盖 `*_path`、`*_directory`、`*_file`、`*_files` 和 `output`。以下字段需要区分文件路径和 URL 路径。
+
+- 规则集的 `path` 和 `initial_path` 在展开 `{tag}` 前后都要检查。
+- GeoIP、Geosite 和 hosts DNS 服务器的 `path` 是文件路径。
+- 传输层和 DoH 的 `path` 是 URL 路径，不受文件路径限制。
+
+## 订阅与运行时资源
+
+独立的 HTTPS 下载器负责订阅。未连接 VPN 时使用系统网络，连接后沿当前 VPN 路由下载。下载器不调用内核出口保护接口。如果下载期间 VPN 崩溃，平台 HTTP 客户端可能回落到直连。
+
+内核获取 provider 和规则时走受控资源接口，每个 socket 都要经过保护。先校验资源引用。`validate` 和 `start` 的配置派生阶段禁止联网。启动前如需预取资源，先完成独立、可取消的显式下载，再调用 `start`。
+
+配置列表不单独展示订阅域名或链接，详情和编辑表单显示完整订阅链接。控制器按目录刷新序号单独持有链接，不写入列表元数据或通用状态快照。
+
+添加和编辑时，输入校验、粘贴与提交失败用 Toast 提示，保留输入且不改变弹层高度。编辑时未修改链接只提交名称，关闭表单后清除草稿。
+
+首次添加时采用手填名称。留空时仅从最终 HTTPS 响应的 `Content-Disposition` 读取文件名建议。优先解析 UTF-8 的 `filename*`，其次解析 `filename`，去掉末尾的 `.json`。
+
+忽略缺失、格式异常、超长、含路径、疑似令牌或回显请求秘密的建议，回退到原订阅主机名。不会根据 URL 路径或查询串生成名称，不额外请求文件，不保存原始响应头。刷新时保留原名。参数规则见 [RFC 6266 §4.3](https://www.rfc-editor.org/rfc/rfc6266.html#section-4.3) 和 [RFC 8187 §3.2](https://www.rfc-editor.org/rfc/rfc8187.html#section-3.2)。
+
+[配置弹层](../apps/harmony/entry/src/main/ets/components/ProfileSheets.ets)持有输入草稿，入口只指定要打开的弹层和配置标识。[弹层状态](../apps/harmony/entry/src/main/ets/control/ProfileSheet.ts)在同一个弹层中从更多操作切换到编辑或详情，沿用原配置标识。目标已删除时取消切换。
+
+点击遮罩或主动关闭时立即撤销可见状态，退场期间保留内容和目标，消失后再清理草稿并允许打开下一项。已提交的操作仍可完成存储和配置列表刷新。表单关闭或输入改变后，旧操作不得关闭新草稿或改写它的错误提示。
+
+粘贴只作用于发起读取时的表单和编辑目标。期间手动修改链接、关闭弹层或再次点击粘贴（含授权失败）会使未完成的粘贴失效。
+
+## 订阅更新
+
+同一进程下的入口按 EL2 存储目录共用一个 [ProfileStore](../modules/profile-store/ProfileStore.ts) 写入队列。下载在队列外执行。读取链接和提交正文、额度或错误时，队列内核对发起更新时的配置标识、链接与正文修订。删除、换链接、更新正文后，过期响应不写入存储，也不计入列表的更新结果。仅改名不影响下载。
+
+## 配置修订与运行会话
+
+配置修订不可变，存储与旧版兼容见 [ADR 0011](decisions/0011-profile-storage-transition.md)。连接期间可以新增配置、刷新订阅或重新导入本地配置。
+
+| 操作 | 对当前 VPN 的影响 |
+| --- | --- |
+| 更新非运行中的配置 | 保持连接 |
+| 刷新或重导后正文逐字节相同 | 只刷新元数据与配额（`changed: false`），无需重载 |
+| 运行中的配置正文改变 | 优先请求 `reload`。回退条件见[配置热重载](architecture.md#配置热重载) |
+| 删除运行中的配置或执行 `sweep` | 必须先断开 |

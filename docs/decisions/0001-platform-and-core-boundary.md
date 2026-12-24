@@ -1,10 +1,10 @@
 # ADR 0001：原生平台与内核分离
 
 - 日期：2026-09-22
-- 状态：平台分层继续 accepted；仅 Go/mihomo 的范围假设已由 [ADR 0003](0003-clash-family-compatibility.md) 替代
+- 状态：平台分层继续 accepted；仅 Go/mihomo 的范围假设已由 [ADR 0003](0003-clash-family-compatibility.md) 替代。编译隔离要求由 [ADR 0015](0015-dual-core-process-isolation.md) 替代
 - 初始范围：HarmonyOS 6+、sing-box/mihomo 兼容、编译期选择；[平台研究](../research/platform-feasibility.md)、[内核研究](../research/core-feasibility.md)
 
-下文保留最初立项的选择理由；当前实现范围包含Clash多种衍生品，语言与构建选择以ADR 0003为准，最低API26及IPC/进程失败模型以 [ADR 0004](0004-ipc-and-platform-baseline.md) 为准。
+下文保留初期选择理由。正式应用的支持范围见[状态页](../status.md)。配置家族与实现的关系见 [ADR 0003](0003-clash-family-compatibility.md)，单包双内核的目标与进程约束见 [ADR 0015](0015-dual-core-process-isolation.md)。API 基线见 [ADR 0006](0006-baseline-and-m1-scope.md)。
 
 选择原生 ArkTS/ArkUI 应用与 VPN Extension 承担系统授权、TUN 和生命周期，公共 CoreAdapter 隔离 Go 内核，Native 桥接只暴露受控接口。先实现 sing-box adapter，再用 mihomo adapter 验证抽象是否足够。
 
