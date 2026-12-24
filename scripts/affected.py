@@ -22,8 +22,14 @@ BRIDGE, TCP, TUN = 'native bridge host tests', 'probe TCP engine host tests', 'p
 SESSION, PROFILE = 'session coordinator tests', 'profile store tests'
 NATIVE, DEVICE = 'native session tests', 'device fixture tests'
 ARK_LINT = 'required before merge: python3 -B scripts/ark_lint.py'
-DOCS = ('README.md', 'AGENTS.md', 'CONTRIBUTING.md', '.github/PULL_REQUEST_TEMPLATE.md')
+DOCS = ('README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'SECURITY.md', 'tests/ui/README.md', '.github/PULL_REQUEST_TEMPLATE.md')
 ALL = {c[0] for c in ci.CHECKS}
+
+
+def documentation(path):
+    return (path in DOCS or path == 'site/.nojekyll' or
+            path.startswith('site/') and path.endswith(('.html', '.css', '.png', '.txt', '.xml')) or
+            path.endswith('.md') and path.startswith(('docs/', 'spikes/', 'tests/device-fixtures/')))
 
 
 def select(paths):
@@ -50,7 +56,9 @@ def select(paths):
             checks.add(SCRIPT)
         if path.startswith('apps/harmony/vpn/singbox/'):
             jobs.update([('latency', '*'), ('pages', 'N04')])
-        if path.startswith('docs/') and path.endswith('.md') or path in DOCS:
+        if path.startswith('site/'):
+            manual.add('review website content and rendering')
+        if documentation(path):
             continue
         if path in ('.github/workflows/ci.yml', 'native/cores/sing-box/tests/run_tests.py'):
             checks.update(ALL)
@@ -154,7 +162,7 @@ def host_key(host, committed=False):
         names = change_scope.paths(ROOT, 'ls-files', '--cached', '--others', '--exclude-standard', '-z')
         inputs = dict.fromkeys(names)
     for name, oid in sorted(inputs.items()):
-        if name.startswith('docs/') and name.endswith('.md') or name in DOCS:
+        if documentation(name):
             continue
         if not committed:
             path = ROOT / name
