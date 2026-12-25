@@ -184,7 +184,7 @@ async function testPublishErrors() {
       c3 = new UiConnectionsController({
         counts: () => new Promise((resolve, reject) => reads3.push({ resolve, reject })),
         list: () => new Promise((resolve, reject) => reads3.push({ resolve, reject })),
-        change: args => new Promise((resolve, reject) => changes3.push({ args, resolve, reject })),
+        change: async args => { changes3.push(args); },
         onChangeError: () => {},
         publish: () => {
           if (disposeNext) {
@@ -212,7 +212,7 @@ async function testPublishErrors() {
       c4 = new UiConnectionsController({
         counts: () => new Promise((resolve, reject) => reads4.push({ resolve, reject })),
         list: () => new Promise((resolve, reject) => reads4.push({ resolve, reject })),
-        change: args => new Promise((resolve, reject) => changes4.push({ args, resolve, reject })),
+        change: async args => { changes4.push(args); },
         onChangeError: () => {},
         publish: state => {
           lastState = state;
@@ -242,7 +242,7 @@ async function testPublishErrors() {
       c5 = new UiConnectionsController({
         counts: () => new Promise((resolve, reject) => reads5.push({ resolve, reject })),
         list: () => new Promise((resolve, reject) => reads5.push({ resolve, reject })),
-        change: args => new Promise((resolve, reject) => changes5.push({ args, resolve, reject })),
+        change: async args => { changes5.push(args); },
         onChangeError: () => {},
         publish: state => {
           lastState = state;
@@ -261,10 +261,8 @@ async function testPublishErrors() {
       assert.equal(changes5.length, 0);
       assert.equal(lastState.busy, false);
       c5.sync('A', 'list');
-      const second = c5.change({ action: 'close_all' });
+      await c5.change({ action: 'close_all' });
       assert.equal(changes5.length, 1);
-      changes5.shift().resolve();
-      await second;
       c5.dispose();
     }
     await new Promise(resolve => setImmediate(resolve));
