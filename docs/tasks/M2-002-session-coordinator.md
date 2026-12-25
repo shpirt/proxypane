@@ -2,7 +2,7 @@
 
 > 本任务中的日志脱敏与诊断复制记录对应当时版本。当前内核日志与导出行为见 [M3-008](M3-008-log-improvements.md)。
 
-- 状态：done（持续新拨号并发断开与 `cache.db` 核查已在平板同源同内核 Debug 包通过；Release 与长期资源边界见证据限制）
+- 状态：done（持续新拨号并发断开、`cache.db` 落盘与删除后工作目录清理已在平板同源同内核 Debug 包通过；Release 与长期资源边界见证据限制）
 - 负责人：会话与平台集成负责人
 - 依赖：M1-001/002/004 的技术结论；M2-001 正式工程基线与签名装机证据
 - 关联：[架构](../architecture.md#会话与事件)、[控制通道 v2](../decisions/0007-control-channel-v2.md)、[M1 Go 条件](../reviews/2026-10-11-m1-go-review.md#进入-m2-的条件)、[路线图完整范围](../roadmap.md#首批任务)
@@ -26,7 +26,7 @@
 - [x] Native 会话所有者：每进程一次会话、保护派发与回调排空、环境退出不关闭已交出副本、终态后结束 Extension；主机与隔离 ArkTS 构建验证（独立复核与真机见下方切片）。
 - [x] sing-box 配置派生、真实 TUN 启停与资源释放的真机验证（[首次端到端运行](../evidence/2026-10-12-extension-e2e.md)；故障路径见下方切片的 NOT RUN 项）。
 - [x] 控制协议 v2、快照/事件、客户端复用与恢复，含服务 epoch 门禁（已完成：hello 修订号、epoch、幂等 start/stop、拉取快照、订阅/退订、合并 `state` 事件、1 Hz `traffic` 采样、Native 脱敏日志环形缓冲与游标拉取、`ControlSessionClient` 传输丢弃/退避重连/自动重订阅/`attach`/停止优先，独立复核 `PASS`（`dbe7cda`）；平板真机回归 `PASS` 见[设备回归证据](../evidence/2026-11-26-m2-device-regression.md)；限：瞬断自动重连到存活会话与自动重订阅仅主机测试、后台/熄屏空闲存活、`POLLHUP` 移除、分帧收发顺序设备复核、不同 uid 拒绝、手机与 100 次重连长稳未测）。
-- [x] C1–C4、C10 的设备与故障回归，逐项记录实际范围（已完成平板 Wi-Fi/IPv4 范围，见[设备回归证据](../evidence/2026-11-26-m2-device-regression.md)；手机 IPv6 与切网见[手机端证据](../evidence/2026-11-30-phone-m3-ipv6.md)和[手机端深度验证证据](../evidence/2026-12-01-phone-ipv6-deep-verify.md)；首次授权与拒权重试见[授权复测](../evidence/2026-12-20-vpn-authorization.md)；6 轮持续新拨号并发断开、重连正对照与 `cache.db` 沙箱落盘核查已在[2026-12-25 平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#4-持续新拨号并发断开与-cachedb-核查m2-002debug-包) `PASS`。长期资源、100 轮启停、飞行模式与 OS `protect()` 阻塞边界见[限制与下一步](#限制与下一步)）。
+- [x] C1–C4、C10 的设备与故障回归，逐项记录实际范围（已完成平板 Wi-Fi/IPv4 范围，见[设备回归证据](../evidence/2026-11-26-m2-device-regression.md)；手机 IPv6 与切网见[手机端证据](../evidence/2026-11-30-phone-m3-ipv6.md)和[手机端深度验证证据](../evidence/2026-12-01-phone-ipv6-deep-verify.md)；首次授权与拒权重试见[授权复测](../evidence/2026-12-20-vpn-authorization.md)；6 轮持续新拨号并发断开、重连正对照、`cache.db` 沙箱落盘与删除后工作目录清理已在[2026-12-25 平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#4-持续新拨号并发断开与-cachedb--工作目录清理核查m2-002debug-包) `PASS`。长期资源、100 轮启停、飞行模式与 OS `protect()` 阻塞边界见[限制与下一步](#限制与下一步)）。
 
 ## 证据
 
@@ -358,7 +358,7 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
 - [sing-box 1.14.7 升级](../evidence/2026-12-01-sing-box-1147-pp-box-3.md)和[热切换与网络重置](../evidence/2026-12-01-phone-hot-mode-reset-network.md)是历史对照，当前 ABI 见[内核清单](../../config/cores.json)。
 - [手机 IPv6 与切网](../evidence/2026-12-01-phone-ipv6-deep-verify.md)已补测。[平板首次拒权](../evidence/2026-12-20-q1-close.md#平板首次授权)提示与重试入口 PASS，但重新授权后两轮建连均 FAIL，手动再连恢复。修正扩展读取启动参数的路径后，[首次允许、拒权后再次允许和已授权重连](../evidence/2026-12-20-vpn-authorization.md)在平板 PASS。
-- 本任务已结项。在平板 `WEB-W00`（`7.0.0.111`）同源同内核干净 Debug 包上（因调试证书 Release 包在该固件报控制套接字 `errno=13`），已完成 6/6 轮持续新建并发 TCP/UDP/DNS 拨号期间的正常断开、`0.59–0.63 s` 停止、`:vpn` 退出、`vpn-tun` 消失、重连正对照及 `cache.db`（`32768` B）沙箱落盘核查（见[平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#4-持续新拨号并发断开与-cachedb-核查m2-002debug-包)）。
+- 本任务已结项。在平板 `WEB-W00`（`7.0.0.111`）同源同内核干净 Debug 包上（因调试证书 Release 包在该固件报控制套接字 `errno=13`），已完成 6/6 轮持续新建并发 TCP/UDP/DNS 拨号期间的正常断开、`0.59–0.63 s` 停止、`:vpn` 退出、`vpn-tun` 消失、重连正对照、`cache.db`（`32768` B）沙箱落盘以及删除配置后 `profile-store/cores/sing-box/` 与 `profile-store/profiles/` 清空核查（见[平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#4-持续新拨号并发断开与-cachedb--工作目录清理核查m2-002debug-包)）。
 - 保护阻塞与断开竞态仍按两类互补链路分工：
   - 主机确定性回归由两条互补链路分别覆盖：① 真实 C++ 桥接与 Node-API 插件配合模拟内核/平台（`native/bridge/tests/run_session_tests.py`）；② 真实 TS `SessionCoordinator` 与 `ResourceSessionDriver` 配合模拟内核/隧道的精确定点挂起重放（`tests/device-fixtures/fault-protect.cjs`）。
   - 真机侧不再常规维护专用定点挂起故障包（降为条件触发深入调查，见[故障夹具](../../tests/device-fixtures/fault-protect.md)）。**6 轮持续新拨号并发断开 `PASS` 只证明受测负载下的停止与回收行为，不能宣称已命中 OS `protect()` 阻塞竞态**；OS `protect()` 永不结算、撤销回调顺序、商业系统 fd 生命周期、ArkTS/IPC 调度与真实保护失败外发仍属主机无法证明的平台边界。

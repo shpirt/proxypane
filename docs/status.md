@@ -13,7 +13,7 @@ ProxyPane 支持 HarmonyOS 手机和平板。正式应用只使用 sing-box，�
 | 任务 | 剩余范围 |
 | --- | --- |
 | [M2-001 工程基线](tasks/M2-001-project-baseline.md#剩余与下一步) | 空闲资源与异常耗电风险基线 |
-| [M3-006 质量](tasks/M3-006-quality-audit.md#阻塞与下一步) | 单进程客户端在仅代理名单下的双端转发归因 |
+| [M3-006 质量](tasks/M3-006-quality-audit.md#阻塞与下一步) | `only`（`trustedApplications`）模式下 TCP 未进入 VPN 的归因与处置 |
 
 ### 等待条件
 

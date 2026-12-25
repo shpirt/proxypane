@@ -25,7 +25,7 @@
 - [x] 订阅更新或文件导入校验失败时保留当前有效修订；显式回滚可将 `previous` 修订校验后恢复为 `current` 且后续更新单调递增 `nextRev`；删除档案同时清理密文正文、订阅地址与各内核工作目录（主机测试 `PASS`）。
 - [x] 未知 JSON 键（M2-002 N2）在 `inbounds[0]`、`experimental`、`experimental.cache_file`、`log` 及递归 `checkPaths`/`checkDial` 处以 `unknown_field`/`unknown_path` 拒绝，并经 `CoreSelection` 与 `ProfileManager` 安全字符/长度上限清洗，不回显用户输入键名（主机与 55/55 突变对照 `PASS`）。
 - [x] 主机测试、失败对照突变套件（`tests/session/run_mutations.py` 55/55 与 `tests/profile/run_mutations.py` 15/15）、本地严格 CI（9/9）与正式 HAP 打包检查全部通过。
-- [x] 独立技术复核 `PASS` 及平板真机验证（独立技术复核已在 `0bf224e` `PASS`；早期平板真机见[平板真机证据](../evidence/2026-11-27-m3-001-profile-subscription.md)，可控 HTTPS 订阅修订闭环（`r1 → r2 → bad` 保留与冷重启验证）及 B1 仅 `:vpn` 异常终止 4 项语义条件均已在[2026-12-25 平板综合验收](../evidence/2026-12-25-tablet-acceptance.md)复验 `PASS`）。
+- [x] 独立技术复核 `PASS` 及平板真机验证（独立技术复核已在 `0bf224e` `PASS`；早期平板真机见[平板真机证据](../evidence/2026-11-27-m3-001-profile-subscription.md)，可控 HTTPS 订阅修订闭环（`r1 → r2 → bad` 保留与冷重启验证）及 B1 仅 `:vpn` 异常终止 4 项语义条件（含同一存活 `UI_PID = 11571` 无锁删配置与不重启直接重连）均已在[2026-12-25 平板综合验收](../evidence/2026-12-25-tablet-acceptance.md)复验 `PASS`）。
 
 ## 证据
 
@@ -38,7 +38,7 @@
 | 隔离签名构建与装机校验 | `apps/harmony/build.py`（签名副本）+ `hdc install -r` | `PASS` | 签名 HAP SHA-256 `f82b3cf3203a3668f9a0ee02292c3dc0f78c53fa1abf3138760d4e253be886e6` 装机成功 |
 | 平板真机回归 | 正式签名副本安装与操作 | `PASS`（限证据范围） | [平板真机证据](../evidence/2026-11-27-m3-001-profile-subscription.md)：`6ebca17` 非 HTTPS 拒绝、HTTPS 重定向/非 JSON 拦截、VPN 活动期拦截与断开后删除，及 `0bf224e`（`f82b3cf3…`）B2 递归路径/拨号键脱敏、连接/断开/删除、0 崩溃均 `PASS` |
 | 可控 HTTPS 修订闭环 | Release 包 + 临时受信任 HTTPS 端点 | `PASS` | [平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#1-可控-https-订阅修订闭环与服务端计数m3-001m3-006release-包)：`r1 → r2 → bad → r2 → r2`，失败保留 `r2` 且冷重启无手动回滚，恢复后清除错误 |
-| B1 仅 `:vpn` 异常终止 | 隔离故障注入 Debug 包（`ProcessManager.exit(137)`） | `PASS` | [平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#6-仅-vpn-异常终止恢复m3-001-b1隔离故障注入-debug-包)：4 项严格条件全部通过，恢复干净包重连稳定 |
+| B1 仅 `:vpn` 异常终止 | 隔离故障注入 Debug 包（`ProcessManager.exit(137)`，3-shot 同 PID 复验） | `PASS` | [平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#6-仅-vpn-异常终止恢复与原进程直接重连m3-001-b1隔离故障注入-debug-包)：同一存活 `UI_PID = 11571` 完成异常退出识别、无锁删配置与不重启直接重连（`VPN_PID_2 = 12016`） |
 | 独立复核 | 独立技术审查 | `PASS` | 第 1 轮（`6ebca17`）`FAIL`（B1/B2 与 N1–N6）；修正后第 2 轮（`0bf224e`）独立复核 `PASS`（0 阻塞项；可选 N7 UI 体验优化留待后续界面工作） |
 
 ## 阻塞与下一步

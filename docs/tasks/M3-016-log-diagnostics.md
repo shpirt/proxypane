@@ -1,6 +1,6 @@
 # M3-016 · 运行日志与本地诊断
 
-- 状态：done（在线热切、实时日志、导出脱敏审计、离线缓存及异常断链已在平板复验通过）
+- 状态：done（在线模式/节点热切、并发造流下真实 `reload()`、同步导出脱敏审计、导出弹窗异常断链与离线缓存已在平板复验通过）
 - 负责人：应用维护者
 - 依赖：[M3-008 运行日志](M3-008-log-improvements.md)、[单进程内核选择](../decisions/0015-dual-core-process-isolation.md)
 - 关联：[日志开发指南](../logging.md)、[诊断包现状](../architecture.md#诊断包)
@@ -12,11 +12,11 @@
 ## 交付与验收
 
 - [x] **1 系统日志出口与回归**。清理模板标签、公开的异常对象和逐条内核镜像。[主机与隔离设备回归](../evidence/2026-12-23-log-boundary.md)覆盖共用代码路径、日志关闭及写入异常、限频与应用内原文。
-- [x] **2 生成与留存**。在 sing-box Writer 进入 cgo 前按内核等级过滤，禁用沿用上游空工厂，缺省 INFO。保留 PlatformLogWriter 注册以维持连接跟踪、缓存及模式管理。对照过滤前后调用量、CPU、分配量、并发与重载。先测 1 MiB 正文、4096 条、每条 1024 字节，量化长行、覆盖和内存增量。[主机测量与手动刷新回归](../evidence/2026-12-23-log-ring.md)已完成，真实会话与连接跟踪见[平板联验](../evidence/2026-12-23-log-export.md)，在线模式与节点热切见[平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#5-在线热切日志导出脱敏审计与离线缓存m3-016debug-包)。
-- [x] **3 浏览与导出**。保留顺序分页，按服务代次查询最早与最新序号。首屏优先最新，确认导出时固定上界，独立读取可用历史。验证转义后帧预算、覆盖缺口、停止优先、超时、取消、断链、换代与临时文件回收。离线缓存明确标识来源。在线清空显示以服务确认的界面游标为界。[双端回归与设备计数](../evidence/2026-12-23-log-export.md)已完成，取消/确认导出脱敏审计、离线缓存与清空显示见[平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#5-在线热切日志导出脱敏审计与离线缓存m3-016debug-包)，异常断链见同文[B1 异常终止](../evidence/2026-12-25-tablet-acceptance.md#6-仅-vpn-异常终止恢复m3-001-b1隔离故障注入-debug-包)。
+- [x] **2 生成与留存**。在 sing-box Writer 进入 cgo 前按内核等级过滤，禁用沿用上游空工厂，缺省 INFO。保留 PlatformLogWriter 注册以维持连接跟踪、缓存及模式管理。对照过滤前后调用量、CPU、分配量、并发与重载。先测 1 MiB 正文、4096 条、每条 1024 字节，量化长行、覆盖和内存增量。[主机测量与手动刷新回归](../evidence/2026-12-23-log-ring.md)已完成，真实会话与连接跟踪见[平板联验](../evidence/2026-12-23-log-export.md)，并发造流下真实配置 `reload()`（`:vpn` 同 PID `6147`）见[平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#5-在线热切并发-reload日志导出脱敏审计与断链缓存m3-016debug-包)。
+- [x] **3 浏览与导出**。保留顺序分页，按服务代次查询最早与最新序号。首屏优先最新，确认导出时固定上界，独立读取可用历史。验证转义后帧预算、覆盖缺口、停止优先、超时、取消、断链、换代与临时文件回收。离线缓存明确标识来源。在线清空显示以服务确认的界面游标为界。[双端回归与设备计数](../evidence/2026-12-23-log-export.md)已完成，并发造流同步导出、脱敏审计、导出弹窗期间异常断链切换只读与离线导出均见[平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#5-在线热切并发-reload日志导出脱敏审计与断链缓存m3-016debug-包)。
 - [x] **4 应用诊断选型**。[沙箱验证与源码结论](../evidence/2026-12-23-hilog-sandbox.md#限制与决策)已足够支持本轮决策。商业固件未验证的行为不作为生产依赖。
 - [x] **[5 可靠性修正](https://github.com/shpirt/proxypane/pull/150)**。覆盖存储清理失败时的日志隔离、分页中断、跨客户端清空、自动刷新与导出隔离、超时、诊断摘要、端点失败与 Writer 回归。见[验收和独立复核](../evidence/2026-12-23-log-reliability.md)。
 
 ## 证据与限制
 
-[系统日志隔离](https://github.com/shpirt/proxypane/pull/146)、[生成与留存](https://github.com/shpirt/proxypane/pull/147)、[浏览与导出](https://github.com/shpirt/proxypane/pull/148)、[沙箱探针](https://github.com/shpirt/proxypane/pull/149)和第五批修正按依赖顺序交付。第三、四批的原始提交存在暂停刷新中断导出的问题，合入时须包含第五批修正。本任务已结项；本轮平板验证在同源同内核 Debug 包执行，热切与导出在同一活跃会话内顺序完成（未测同时并发），限制见[平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#结果与限制)。
+[系统日志隔离](https://github.com/shpirt/proxypane/pull/146)、[生成与留存](https://github.com/shpirt/proxypane/pull/147)、[浏览与导出](https://github.com/shpirt/proxypane/pull/148)、[沙箱探针](https://github.com/shpirt/proxypane/pull/149)和第五批修正按依赖顺序交付。第三、四批的原始提交存在暂停刷新中断导出的问题，合入时须包含第五批修正。本任务已结项；本轮平板验证在同源同内核 Debug 包执行（含真实配置 `reload()` 与导出弹窗期间异常断链补测），限制见[平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#结果与限制)。

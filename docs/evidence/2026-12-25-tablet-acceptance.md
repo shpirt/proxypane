@@ -11,13 +11,13 @@
 | 系统 | 商业 HarmonyOS `7.0.0.111(SP12C00E111R5P4)`，API 26 |
 | 开发工具 | DevEco Studio SDK/API 26、`devecocli`、`hdc` |
 | 验证对象（源码） | `f3bdb995d953502788b6f49e949de80ee1708af0`（仅 B1 异常终止使用隔离副本临时注入退出定时器，测后已删除并恢复干净包） |
-| 应用产物 | `com.shpirt.proxypane` `0.1.7`（`1000009`）：未签名 Release 候选 HAP `93389d83153220756c62a637935f4930a8bbd8caa626b571a29d7f79ada207a5`（SPDX `845912c04656f96bd3996457189a9e0ed4ae4b925a68bdd02c9c8c1855cee17c`，76 包）；调试证书签名 Release HAP（`app.debug: false`）`1268a61c65e142df51cfc4ad6828cf06e5affc2b6efca5300b2f08d6407724b3`；同源调试证书签名 Debug HAP（`app.debug: true`）`e725374350051510cb922295bbc7b73033d0fc182174bdd94904aa69f2710cd3`；B1 临时故障注入 Debug HAP `a756013b461ba6defc3d379ff7c231125734d746b2f6042ef5f37e2b62003a5d`（测后已删除） |
+| 应用产物 | `com.shpirt.proxypane` `0.1.7`（`1000009`）：未签名 Release 候选 HAP `93389d83153220756c62a637935f4930a8bbd8caa626b571a29d7f79ada207a5`（SPDX `845912c04656f96bd3996457189a9e0ed4ae4b925a68bdd02c9c8c1855cee17c`，76 包）；调试证书签名 Release HAP（`app.debug: false`）`1268a61c65e142df51cfc4ad6828cf06e5affc2b6efca5300b2f08d6407724b3`；同源调试证书签名 Debug HAP（`app.debug: true`）`e725374350051510cb922295bbc7b73033d0fc182174bdd94904aa69f2710cd3`；B1 单次故障注入 Debug HAP `a756013b461ba6defc3d379ff7c231125734d746b2f6042ef5f37e2b62003a5d`、3-shot 故障注入 Debug HAP `b2e6872d2c56386f621ea946219242141d2741b40364fafc68938d482e07541b`（均已测后删除）；临时单进程测试应用 `com.example.proxypane.lanclient` Debug HAP `484469e830e710fc9831bea7751b73d111aa00a6ab4d67e865c05f199c45f9be`（已卸载删除） |
 | 内核构建 | `sing-box` `v1.14.7`（`36c518d82febfc36a2ce65ab5557ab14948e9afa`，`pp-box-7`）；固定库摘要 `ddc513112bdcbb62909534127ad8ce99beb4c2a26a979dc1bccbfbc3f0947a98`；上述 Release 与 Debug 签名包内 stripped `libppsingbox.so` 摘要均为 `4ad2597ef2877e5d14b3f4a3472ad3174a9fc41dc62bf4b48bba7d0affbabe8b` |
 | 安装方式 | `hdc install -r`（Release 控制套接字对照另含卸载后全新安装与重新授权） |
 | 网络 | Wi-Fi IPv4 家庭网络与受源 IP 临时白名单保护的远端隔离测试节点 |
 | 屏幕与前后台状态 | 亮屏前台 |
-| 进程与终止方式 | 常规 UI 断开、`aa force-stop` 浏览器/主应用冷重启，以及 B1 场景仅在 `:vpn` 内通过 `ProcessManager.exit(137)` 异常退出 |
-| 测试配置 | 临时合成 HTTPS 订阅与 Shadowsocks（`2022-blake3-aes-128-gcm`，临时随机密钥，`route.final: "block"`），测后均已删除 |
+| 进程与终止方式 | 常规 UI 断开、`aa force-stop` 浏览器/主应用冷重启，以及 B1 / 日志断链场景仅在 `:vpn` 内通过 `ProcessManager.exit(137)` 异常退出 |
+| 测试配置 | 临时合成 HTTPS 订阅、本地直连配置与 Shadowsocks（`2022-blake3-aes-128-gcm`，临时随机密钥，`route.final: "block"`），测后均已删除 |
 | 对照与外部观察 | [subscription_https.py](../../tests/device-fixtures/subscription_https.py)、[route_observer.py](../../tests/device-fixtures/route_observer.py)、隔离 `sing-box` 入站日志、脱敏导出 ZIP 审计、HiLog；私有原件归档 ID 为 `2026-12-25-tablet-acceptance` |
 
 ## 场景与验收
@@ -43,9 +43,11 @@
 
 对照[手机 Release 启动准入证据](2026-12-25-release-vpn-admission.md)：手机 `SGT-AL00`（`7.0.0.130`）上 `release + 调试证书` 已通过；本平板 `WEB-W00`（`7.0.0.111`）上同组合报 `errno=13`，且全新安装仍复现。本记录不臆测未证实的系统策略或 SELinux 根因。因上述限制，后续场景 3–6 在同源同内核的干净 Debug 包上完成。
 
-### 3. 隔离分应用路由归因与浏览器定性（M3-006，Debug 包）
+### 3. 隔离分应用路由归因：华为浏览器与独立单进程应用对照（M3-006，Debug 包）
 
-使用单个远端隔离 `sing-box`（仅将目标路由至回环 `route_observer.py`，`route.final: "block"`）与 `com.huawei.hmos.browser` 执行双端归因。
+使用单个远端隔离 `sing-box`（仅将目标路由至回环 `route_observer.py`，`route.final: "block"`），先用 `com.huawei.hmos.browser` 执行双端归因与字面 IP 镜像对照，再新建独立单进程测试应用 `com.example.proxypane.lanclient`（`allowMultiProcess: false`、`uid: 20020223`，每次请求期间 `ps -ef` 均确认单进程，使用 `@kit.NetworkKit` `http.createHttp()`）执行同等对照。
+
+#### 3a. 华为浏览器（`com.huawei.hmos.browser`）
 
 | 用例 | 配置 / 应用分流模式 | DNS `answer` | 代理 UDP `15353` | 代理 TCP `18080` | 目的端 `arrival` | 结果 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -56,7 +58,7 @@
 | 负对照（`m4`，强停浏览器后） | `block` / `跟随配置`（`all`） | `+1` (A) | `+1` | `+0` | `+0` | `PASS` |
 | 正对照 2（`m5`，强停浏览器后） | `allow` / `跟随配置`（`all`） | `+1` (A) | `+1` | `+1` | `+1` | `PASS` |
 
-`m2b` 期间 ProxyPane 连接页显示 `活跃 0 / 已关闭 20`（全部为 `UDP · block · 0s`）。随后使用字面 IP URL（跳过目标 DNS 查询）执行镜像对照：
+`m2b` 期间 ProxyPane 连接页显示 `活跃 0 / 已关闭 20`（全部为 `UDP · block · 0s`）。字面 IP 镜像对照（跳过目标 DNS 查询）：
 
 | 用例 | `VpnConfig` 字段 | 目标 URL | 代理 UDP `15353` | 代理 TCP `18080` | 目的端 `127.0.0.1:18080` |
 | --- | --- | --- | --- | --- | --- |
@@ -66,10 +68,24 @@
 
 `bm dump` 与 `ps -ef` 观察到：`com.huawei.hmos.browser` 主进程（父 `appspawn`）运行于 UID `20020054`，而 `nwebspawn` 派生的 `:gpu` 与 `:render` 子进程运行于动态隔离 UID（观察到 `20100171`–`20100261`）。
 
-- **定性结论**：该失败不是 ProxyPane 路由派生、`HarmonyVpnConfig.ets` 或 RFC1918 私网规则导致。在 `WEB-W00` `7.0.0.111` 上，华为浏览器的 HTTP/TCP 连接来源未被 `bundleName = com.huawei.hmos.browser`（UID `20020054`）匹配——`only` 模式使其离开 VPN（DNS UDP 仍进入 VPN），`except` 模式反而使其进入 VPN 并抵达目的端。这直接解释了[2026-12-12 在线验收](2026-12-12-m3-006-online.md#分应用与实际请求)的同类失败。
-- 设备无 `ip` 命令且不可读 `/proc/<pid>/fd`，因此只确认 TCP 来源为非 `20020054` UID，不具体断言套接字归属某个特定子进程或系统网络服务。
+#### 3b. 独立单进程应用（`com.example.proxypane.lanclient`，UID `20020223`）
 
-### 4. 持续新拨号并发断开与 `cache.db` 核查（M2-002，Debug 包）
+| 用例 | 模式（`VpnConfig` 字段） | 目标 URL | DNS `answer` Δ | 目的端 `arrival` Δ | 代理 UDP `15353` Δ | 代理 TCP `18080` Δ | 客户端结果 | 结果 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| S1 | `all`（均不设） | `http://<m1>.route.test:18080/marker/<m1>` | `+1` (A) | `+1` | `+1`（`0→1`） | `+1`（`0→1`） | HTTP `204` | `PASS` |
+| S2 | `only: [lanclient]`（`trustedApplications`） | `http://<m2>.route.test:18080/marker/<m2>` | `+1` (A) | `+0` | `+1`（`3→4`） | `+0`（`1→1`） | `err=2300028`（超时） | `FAIL` |
+| S2b | `only: [lanclient]`（`trustedApplications`） | `http://10.255.255.1:18080/marker/<m2>` | `0`（字面 IP） | `+0` | `0`（`4→4`） | `+0`（`1→1`） | `err=2300028`（超时） | `FAIL` |
+| S3 | `only: [clock]`（`trustedApplications`） | `http://<m3>.route.test:18080/marker/<m3>` | `+0` | `+0` | `+0`（`4→4`） | `+0`（`1→1`） | `err=2300006` | `PASS` |
+| S4 | `except: [lanclient]`（`blockedApplications`） | `http://<m4>.route.test:18080/marker/<m4>` | `+0`（`1 ignored`） | `+0` | `+1`（其他应用后台查询） | `+0`（`1→1`） | `err=2300006` | `PASS` |
+| S4b | `except: [lanclient]`（`blockedApplications`） | `http://10.255.255.1:18080/marker/<m4>` | `+0` | `+0` | `+1`（其他应用后台查询） | `+0`（`1→1`） | `err=2300028`（超时） | `PASS` |
+
+- **对照结论（修正早期过强归因）**：
+  - 静态核对 `apps/harmony/vpn/HarmonyVpnConfig.ets` 确认 `only` 直接映射 `trustedApplications`、`except` 直接映射 `blockedApplications`，无反向映射。
+  - **在单进程单 UID 应用上**，`all`（S1）、`only` 名单外（S3）与 `except` 名单内（S4/S4b）均符合预期，**但 `only: [lanclient]`（`trustedApplications`）仍复现 `DNS +1 / TCP +0`（域名 S2 与字面 IP S2b 均为 `FAIL`）**。
+  - 这表明 `trustedApplications` 下 TCP 未进入 VPN **并非仅由**多进程 / `nwebspawn` 隔离 UID 引起；而 `except`（`blockedApplications`）在单进程应用上可正确排除 DNS 与 TCP（S4/S4b），但在多进程华为浏览器上仍观察到 TCP 进入 VPN（T3），**两者可能涉及平台侧不同的选路/UID 匹配行为**。
+  - 设备无 `ip` 命令且不可读 `/proc/<pid>/fd`，因此不直接断言 TCP 套接字的实际 UID 或平台内部规则，也不完全排除应用侧/配置侧其他尚未观察到的因素。上述现象同时解释了[2026-12-12 在线验收](2026-12-12-m3-006-online.md#分应用与实际请求)的同类失败。
+
+### 4. 持续新拨号并发断开与 `cache.db` / 工作目录清理核查（M2-002，Debug 包）
 
 平板 shell 无 `curl`/`nc`/`python3`，改用 4 线程持续通过 `aa start -A ohos.want.action.viewData -U http://<unique>.load.test:18081/ping` 发起新建 TCP/UDP/DNS 拨号，期间触发正常 UI 断开。
 
@@ -83,48 +99,53 @@
 | 6 | `44544` | `51 / 51` | `5 / 5` | `0.61` | 已退出 / 已消失 | `PASS` |
 
 - 第 6 轮后重连正对照 `PASS`（`:vpn` PID `45026`，`vpn-tun` 建立，入站增量 `28`，DNS `2`、HTTP `2`）。
-- `cache.db` 落盘核查 `PASS`：在应用沙箱 `profile-store/cores/sing-box/<profile-id>/cache.db` 确认活跃文件（`32768` 字节，时间戳与本轮一致）。
+- `cache.db` 落盘与删除清理核查 `PASS`：
+  - 连接期在应用沙箱 `profile-store/cores/sing-box/<profile-id>/cache.db` 确认活跃文件（`32768` 字节）。
+  - 补测（直连配置 `m2-dir-check.json`，`:vpn` PID `4536`）：连接期确认 `profile-store/cores/sing-box/6dba478f-845e-4efa-a1fd-b3bb889c98e0/cache.db`（`32768` 字节）；断开并在 UI 删除配置 1.5 秒后复查沙箱，`profile-store/cores/sing-box/` 与 `profile-store/profiles/` 均完全为空。
 - 0 新崩溃（最新崩溃记录仍为 `2026-12-12` 的 `0.1.3 / 1000003`）。
 
-### 5. 在线热切、日志导出脱敏审计与离线缓存（M3-016，Debug 包）
+### 5. 在线热切、并发 `reload()`、日志导出脱敏审计与断链缓存（M3-016，Debug 包）
 
 | 步骤 | 实际观察 | 结果 |
 | --- | --- | --- |
 | 在线模式热切（`规则 → 全局 → 规则`）与节点热切（`proxy-a → proxy-b → proxy-a`） | `:vpn` 保持同一 PID `45026`，`vpn-tun` 保持建立，无断开或崩溃 | `PASS` |
-| 实时运行日志 | 最新优先有界滚动正常，级别筛选、自动刷新开关、搜索、进程日志开关与溢出菜单可见 | `PASS` |
-| 取消诊断导出 | 显示隐私提示弹窗；点击「取消」后下载目录留存 `0` 个 ZIP | `PASS` |
-| 确认诊断导出与脱敏审计 | 系统文件选择器保存 `8268` 字节 ZIP，应用沙箱 `temp/` 与 `cache/` 无残留 `.zip`；`summary.txt`（`585` B，`Kernel coverage: complete`，内核日志 `458` 条、进程日志 `188` 条）、`kernel.log`（`58730` B）、`process.log`（`10244` B）均核验 `key_hits=0`、`server_ip_hits=0` | `PASS` |
-| 离线只读缓存与清空显示 | 断开后进入运行日志显示 `连接已结束 · 只读` 及缓存条目；点击「清空当前显示」后清空并提示 `已清空当前显示`；0 新崩溃 | `PASS` |
+| 取消与确认诊断导出（顺序脱敏审计） | 取消后下载目录留存 `0` 个 ZIP；确认保存 `8268` B ZIP，沙箱 `temp/` 与 `cache/` 无残留 `.zip`；`summary.txt`（`585` B，`Kernel coverage: complete`，内核 `458` 条、进程 `188` 条）、`kernel.log`（`58730` B）、`process.log`（`10244` B）均 `key_hits=0`、`server_ip_hits=0` | `PASS` |
+| 离线只读缓存与清空显示 | 断开后进入运行日志显示 `连接已结束 · 只读` 及缓存条目；点击「清空当前显示」后清空并提示 `已清空当前显示` | `PASS` |
+| 并发造流下真实配置 `reload()` 与同步导出（补测） | 4 线程 `ping` 造流（40 次 `.load.test`，不抢前台焦点）期间切换 `m316-a → m316-b → m316-a`：`:vpn` 保持同一 PID `6147`，`vpn-tun` 持续建立（RX `716` / TX `727`）；`process.log` 记录两次 `Profile reload requested → Profile reloaded`，`kernel.log` 记录两次原地 `sing-box started`（`0.07s`/`0.06s`）。并发造流且 `auto-logs-toggle` 开启时导出 ZIP（`13165` B，`summary.txt` `586` B、`Kernel coverage: complete`、`kernel.log` `106072` B / `801` 行含 `180` 条 `.load.test`、`process.log` `10202` B / `199` 行含 `4` 条 reload 事件），沙箱 `temp/` 与 `cache/` 残留 `.zip` 为 `0` | `PASS` |
+| 日志浏览与导出弹窗期间真实异常断链（补测，3-shot 故障包 Shot 3） | `:vpn`（PID `12548`）在导出确认弹窗打开期间 `exit(137)`（`0` 行 `onDestroy\|released\|release_done`），UI（PID `11571`）无崩溃并平滑切换至 `连接已结束 · 只读`（保留缓存日志）；确认离线导出生成有效 ZIP（`2353` B，`summary.txt` `590` B、`Kernel coverage: cache only`、`kernel.log` `240` B / `3` 行、`process.log` `10930` B / `212` 行），沙箱 `0` 残留 `.zip` | `PASS` |
 
-### 6. 仅 `:vpn` 异常终止恢复（M3-001 B1，隔离故障注入 Debug 包）
+0 新崩溃。
 
-在隔离副本 `VpnAbility.onCreate()` 末尾临时加入 6 秒后调用 `new process.ProcessManager().exit(137)`（不修改主仓库或干净包），核对 4 项语义条件：
+### 6. 仅 `:vpn` 异常终止恢复与原进程直接重连（M3-001 B1，隔离故障注入 Debug 包）
+
+在隔离副本 `VpnAbility.onCreate()` 末尾临时注入 `ProcessManager.exit(137)`（先以单次包验证 Shot 1 异常退出与无锁删配置，再以 3-shot 计数包 `b2e6872d...` 在**同一存活 UI 进程**上完成 Shot 1 异常退出 → 删配置 → Shot 2 直接重连），不修改主仓库或干净包：
 
 | 条件 | 实际观察 | 结果 |
 | --- | --- | --- |
-| 1. 仅 `:vpn` 异常终止（无正常停止清理） | `VPN_PID = 49609` 以 `code:137` 退出，`vpn-tun` 返回 `No such device`；过滤 HiLog 查 `onDestroy\|released\|release_done` 为 `0` 行 | `PASS` |
-| 2. UI 主进程持续存活且 PID 不变 | 连接前、连接中、异常退出后、删除配置后 `UI_PID` 始终为 `49193` | `PASS` |
-| 3. 不依赖正常停止或最终状态事件识别结束 | `49193` HiLog：`LocalSocket closed by peer` → `Control status syncing` → `LocalSocket connect failed value=2301111` → `Control status service_ended` → `Service ended unexpectedly`；界面恢复 `connect-btn` | `PASS` |
-| 4. 存活 UI 无锁报错完成配置操作并可重连 | 不重启 UI 直接进入配置删除临时项，提示 `配置已删除` 且无 `vpn_active_disconnect_required`；恢复干净 Debug 包后重新导入、建连稳定超 7 秒并正常断开 | `PASS` |
+| 1. 仅 `:vpn` 异常终止（无正常停止清理） | Shot 1：`VPN_PID_1 = 11880` 在 `6s` 后以 `code:137` 退出，`vpn-tun` 消失；过滤 HiLog 查 `onDestroy\|released\|release_done` 为 `0` 行 | `PASS` |
+| 2. UI 主进程持续存活且 PID 不变 | Shot 1 连接前、连接中、异常退出后、删除配置后、Shot 2 重连及断开后，`UI_PID` 始终为 `11571` | `PASS` |
+| 3. 不依赖正常停止或最终状态事件识别结束 | `11571` HiLog：`LocalSocket closed by peer` → `Control status syncing` → `LocalSocket connect failed value=2301111` → `Control status service_ended` → `Service ended unexpectedly`；界面恢复 `connect-btn` | `PASS` |
+| 4a. 存活原 UI 进程无锁报错完成配置操作 | 不重启 `11571` 直接删除 `m316-b`，提示 `配置已删除` 且无 `vpn_active_disconnect_required` | `PASS` |
+| 4b. 存活原 UI 进程不重启直接重新连接 | 不重启 `11571` 直接点击连接 `m316-a`（Shot 2）：拉起新 `:vpn`（`VPN_PID_2 = 12016 != 11880`），`vpn-tun` 稳定保持超过 `10s`，随后正常断开（`released → onDestroy`） | `PASS` |
 
 ## 覆盖范围
 
-- 已覆盖：可控 HTTPS 订阅修订与服务端逐次计数、Release 与 Debug 控制套接字建立对照、隔离分应用正负对照与浏览器字面 IP 镜像定性、6 轮持续新拨号并发断开与 `cache.db`、在线热切、导出取消与确认脱敏审计、离线日志缓存与清空、仅 `:vpn` 异常终止 4 项条件。
-- 未覆盖：`M2-001` 10–15 分钟空闲资源采样、单进程客户端在 `only` 名单下的双端转发归因、手机端及正式发布签名包复测、热切与导出同时并发的极端压测。
+- 已覆盖：可控 HTTPS 订阅修订与服务端逐次计数、Release 与 Debug 控制套接字建立对照、华为浏览器与独立单进程应用的隔离分应用对照（含字面 IP）、6 轮持续新拨号并发断开 + `cache.db` 落盘与删除后工作目录清理、在线模式/节点热切、并发造流下真实配置 `reload()` 与同步导出脱敏审计、导出弹窗期间异常断链切换只读与离线导出、仅 `:vpn` 异常终止 4 项条件（含同 PID 原进程直接重连）。
+- 未覆盖：`M2-001` 10–15 分钟空闲资源采样、`/proc/<pid>/fd` 读数（设备无权限）、手机端及商店发布签名包复验、`trustedApplications` 单进程 TCP 未进入 VPN 的平台根因定位。
 
 ## 结果与限制
 
 - 总体结论：
-  - `PASS`：M3-001（HTTPS 修订闭环、B1 异常终止）、M2-002（6 轮持续新拨号并发断开与 `cache.db`）、M3-016（在线热切、实时日志、导出脱敏审计、离线缓存）、M3-006 HTTPS 服务端计数、Stage 2 正/负对照与名单外绕过。
-  - `FAIL`：`WEB-W00`（`7.0.0.111`）上 `release + 调试证书` 控制套接字 `errno=13`；`only: [com.huawei.hmos.browser]` 下 TCP 未进入 VPN（字面 IP 镜像对照确认 `except: [com.huawei.hmos.browser]` 反而进入 VPN）。
-  - `NOT RUN`：`M2-001` 空闲资源与异常耗电风险采样、`/proc/<pid>/fd` 读数（设备无权限）、单进程客户端 `only` 归因、热切与导出同时并发、手机端与商店发布签名包复验。
+  - `PASS`：M3-001（HTTPS 修订闭环、B1 全部 4 项条件含原进程重连）、M2-002（6 轮持续新拨号并发断开、`cache.db` 落盘与删除后工作目录清理）、M3-016（在线热切、真实配置 `reload()`、并发日志浏览与导出脱敏审计、导出弹窗期间异常断链与离线缓存）、M3-006 HTTPS 服务端计数、单进程与浏览器 `all` / 名单外绕过 / 单进程 `except`。
+  - `FAIL`：`WEB-W00`（`7.0.0.111`）上 `release + 调试证书` 控制套接字 `errno=13`；`only`（`trustedApplications`）模式下无论是华为浏览器还是独立单进程应用（`lanclient`，UID `20020223`）均复现 DNS UDP 进入 VPN 而 TCP 未进入 VPN（域名与字面 IP 均复现）；华为浏览器 `except`（`blockedApplications`）模式下 TCP 仍进入 VPN。
+  - `NOT RUN`：`M2-001` 空闲资源与异常耗电风险采样、`/proc/<pid>/fd` 读数（设备无权限）、手机端与商店发布签名包复验。
 - 本证据不证明：
   - Debug 包上的结果不替代公开发布前商店/Release 签名包的准入门禁。
   - 6 轮持续新拨号并发断开只证明受测负载下的停止与资源回收行为，不能宣称已命中 OS `protect()` 阻塞竞态。
-  - 华为浏览器分应用不匹配的结论限于 `WEB-W00`（`7.0.0.111`），不推广至其他系统版本、单进程应用或全部多进程应用，也不具体断言非 `20020054` 的 socket 归属进程。
-  - `cache.db` 落盘核查不代表已验证长期 RSS 或 100 轮启停稳定性。
-- 清理结果：远端测试进程、临时目录及源 IP 白名单临时防火墙规则均已清理并核对恢复基线，无残留监听；平板测试配置、下载文件与导出 ZIP 均已删除，`:vpn` 不存在且 `vpn-tun` 已消失，应用分流已恢复 `跟随配置`；临时故障注入副本已删除，干净 Debug 包已恢复。
+  - 分应用路由异常结论限于 `WEB-W00`（`7.0.0.111`）受测范围；因无 `ip` 命令且不可读 `/proc/<pid>/fd`，不直接断言 TCP 套接字的实际 UID 或系统内部规则，也不完全排除尚未观察到的其他应用/配置因素。
+  - `cache.db` 落盘与删除清理不代表已验证长期 RSS 或 100 轮启停稳定性。
+- 清理结果：远端测试进程、临时目录及源 IP 白名单临时防火墙规则均已清理并核对恢复基线，无残留监听；平板测试配置、下载文件、临时单进程应用 `com.example.proxypane.lanclient` 与导出 ZIP 均已删除，沙箱 `profile-store/profiles/` 与 `profile-store/cores/sing-box/` 为空，`:vpn` 不存在且 `vpn-tun` 已消失，应用分流已恢复 `跟随配置`；临时故障注入副本已删除，干净 Debug 包已恢复；0 新崩溃。
 - 后续动作：
   - [M3-001](../tasks/M3-001-profile-subscription.md)、[M2-002](../tasks/M2-002-session-coordinator.md)、[M3-016](../tasks/M3-016-log-diagnostics.md) 可结项。
-  - [M3-006](../tasks/M3-006-quality-audit.md) 保留进行中，待单进程客户端补测 `only` 名单双端转发归因。
+  - [M3-006](../tasks/M3-006-quality-audit.md) 保留进行中，跟进 `trustedApplications`（`only`）在单进程及多进程应用上 TCP 未进入 VPN 的平台行为与产品提示/规避方案。
   - [M2-001](../tasks/M2-001-project-baseline.md) 待后续补跑 10–15 分钟空闲资源采样。
