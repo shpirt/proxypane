@@ -1,8 +1,19 @@
 # 架构
 
-本文定义目标架构。实验探针不代表该架构已实现，实施进度见 [当前状态](status.md)。当前基线为 HarmonyOS 7.0 / API 26（[ADR 0006](decisions/0006-baseline-and-m1-scope.md)），控制协议的演进见 [ADR 0007](decisions/0007-control-channel-v2.md)。已证实的平台事实见[平台事实索引](research/platform-feasibility.md#当前依据)，内核事实见[内核事实索引](research/core-feasibility.md#当前依据)。双内核目标与尚待验证的边界见 [ADR 0015](decisions/0015-dual-core-process-isolation.md)。
+本文描述正式应用的模块边界、依赖关系与运行时契约。当前正式应用使用固定的 sing-box 内核，双内核方案及尚未验证的能力见 [ADR 0015](decisions/0015-dual-core-process-isolation.md) 与[项目状态](status.md)。实验结果仅证明对应环境与范围内的行为。当前基线为 HarmonyOS 7.0 / API 26（[ADR 0006](decisions/0006-baseline-and-m1-scope.md)），控制协议的演进见 [ADR 0007](decisions/0007-control-channel-v2.md)。已证实的平台事实见[平台事实索引](research/platform-feasibility.md#当前依据)，内核事实见[内核事实索引](research/core-feasibility.md#当前依据)。
 
 专题规则见[配置导入与更新](configuration.md)、[日志与诊断](logging.md)及 [ArkUI 状态管理](arkui-state-management.md)。
+
+## 阅读导航
+
+| 修改范围 | 优先阅读 | 关联专题 |
+| --- | --- | --- |
+| UI、页面状态与交互 | [模块布局](#模块布局)、[会话与事件](#会话与事件) | [ArkUI 状态管理](arkui-state-management.md) |
+| 配置、订阅与路由 | [内核适配与会话控制](#内核适配与会话控制)、[离线配置派生](#离线配置派生) | [配置指南](configuration.md)、[ADR 0011](decisions/0011-profile-storage-transition.md)、[ADR 0014](decisions/0014-routing-mode-derivation.md) |
+| VPN Extension | [控制通道与背压](#控制通道与背压)、[平台回调与资源所有权](#平台回调与资源所有权)、[Extension 组装](#extension-组装) | [ADR 0007](decisions/0007-control-channel-v2.md) |
+| Native、内核与进程生命周期 | [停止与资源释放](#停止与资源释放)、[进程边界、装载与交接](#进程边界装载与交接) | [ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)、[ADR 0015](decisions/0015-dual-core-process-isolation.md) |
+| 日志与诊断 | [日志读取](#日志读取)、[进程日志](#进程日志)、[诊断包](#诊断包) | [日志指南](logging.md) |
+| 构建与发布 | [编译选择与版本](#编译选择与版本) | [开发流程](workflow.md#构建复用与清理)、[测试策略](testing.md) |
 
 ## 分层与依赖
 
@@ -21,6 +32,10 @@ flowchart TD
   CL -.-> CALLBACK
   CALLBACK --> PLATFORM
 ```
+
+上图中的 `CoreAdapter`、`HarmonyVpnPlatform` 与 `PlatformCallbacks` 为逻辑分层角色；实际源码契约按资源所有权拆分为 [`SessionResources.ts`](../modules/contract/SessionResources.ts)（`TunnelResource`、`SocketProtector`、`CoreResource`、`SessionPreparation`）与 [`Session.ts`](../modules/contract/Session.ts)（`SessionDriver`、`Cancellation`）。
+
+应用使用 ArkTS/ArkUI + Stage 模型、平台官方 VPN Extension，以及 C++/Node-API 桥接。统一 ABI 与内核语言无关：Go 内核经 cgo c-shared 接入已在 M1 验证，其他实现的 FFI、线程与运行时接入时单独验证。TUN 包流直接留在原生层，不逐包穿过 ArkTS。
 
 UI 只消费统一数据和能力，不引用各内核配置结构、控制器端点、Go/Rust 符号或原生 fd。应用层负责导入、选择和持久化。VPN Extension 内的服务协调器拥有连接状态、运行实例与会话资源。
 
@@ -62,11 +77,9 @@ Extension 的 ArkTS 线程还负责保护每个出站 socket。控制处理应�
 
 [手机和平板移除最近任务](evidence/2026-12-17-dual-core-exit.md#补测--正式单核会话的任务移除)时均先收到 UIAbility 的销毁回调，再收到 VPN Extension 的销毁回调，随后检查确认原进程和隧道均已消失。仅退后台时连接保持。进程分离用于职责和故障隔离，不提供保活。
 
-使用 ArkTS/ArkUI + Stage 模型、平台官方 VPN Extension，以及 C++/Node-API 桥接。统一 ABI 与内核语言无关：Go 内核经 cgo c-shared 接入已在 M1 验证。其他实现的 FFI、线程与运行时接入时单独验证。TUN 包流直接留在原生层，不逐包穿过 ArkTS。
-
 ## 模块布局
 
-M2 起建立以下模块，按职责划分，不要求每个目录成为独立发布包：
+工程按以下职责划分，不要求每个目录成为独立发布包：`modules/contract`、`modules/profile-store` 与 `apps/harmony/vpn` 均为本地源码 HAR，通过包名入口引用（引用 `.ets` 文件时使用子路径，例如 `@proxypane/vpn/HarmonyTunnel`），工程保留 `useNormalizedOHMUrl`。
 
 | 目录 | 所有权与允许依赖 |
 | --- | --- |
@@ -83,7 +96,7 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 
 ## 内核适配与会话控制
 
-图中的 CoreAdapter 表示适配层。正式接口按资源所有权划分，调用方按下表查找契约。
+逻辑分层中的 `CoreAdapter` 由下列正式资源与协调契约承担（接口定义见 [`SessionResources.ts`](../modules/contract/SessionResources.ts) 与 [`Session.ts`](../modules/contract/Session.ts)），调用方按下表查找：
 
 | 职责 | 入口与边界 |
 | --- | --- |
@@ -104,15 +117,13 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 
 [策略决策](../modules/contract/PolicyDecision.ts)只根据当前状态选择下一步。模式或出口可热切时，先校验运行修订。DNS 变更优先重载选中修订，应用范围变化需要重建隧道。热切失败和重载失败各有独立的回退条件。配置页手动重载与策略重载共用回复校验。成功允许本次新操作的快照先到，失败回退要求原会话与目标修订仍有效。
 
-选择节点和改变模式是两个独立调用，后者失败时重新读取已切换的共享组。
-
 [节点选择](../modules/contract/NodeSelection.ts)用分组的 `selectable` 和成员列表判断能否写入。只读组仍可显示当前成员。[节点控制器](../modules/contract/UiNodesController.ts)持有用户点选队列和本次重放进度。首页或节点页指定同组成员后，尚未下发的偏好让位于用户。已经下发的写入先等待结果，再核对会话身份。
 
 每次重放写入成功即使此前发起的列表读取失效，整轮结束后刷新分组。
 
 仅当前快照明确给出匹配的运行修订时才发起重放。其他组继续独立恢复。附着已有连接时保留共享组的运行值。
 
-`operation` 包含预先分配的 ID、取消信号和 deadline。取消完成必须意味着未交付资源已释放。如取消与启动成功竞争，由协调器负责立即 stop 晚到 handle。超时触发同一清理流程，清理未确认前禁止下一次启动。
+协调器（[`SessionCoordinator`](../apps/harmony/vpn/SessionCoordinator.ts)）为每次启动分配操作标识（`operationId`）并管理超时与取消（[`Cancellation`](../modules/contract/Session.ts) 提供 `cancelled` 与 `whenCancelled`）。[`SessionDriver`](../modules/contract/Session.ts) 持有本次操作取得的全部资源（包括部分获取的资源）；取消或超时后，协调器等待启动工作结算，再调用 `release()` 释放资源。停止等待超时不代表释放完成，清理确认前禁止下一次启动。
 
 `platform ready` 指授权、平台 VPN 对象、底层网络与选定策略的执行入口已就绪，此时 TUN 和内核可能尚未启动。`start` 先创建 TUN，再安装逐 socket 的拨号前保护回调。回调就绪后才允许内核联网（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）。任一步失败都纳入同一操作的逆序清理。
 
@@ -139,14 +150,14 @@ M2 起建立以下模块，按职责划分，不要求每个目录成为独立�
 | VPN DNS | 必须指定服务器。否定答复、错误或无应答都可能触发其他 DNS。拦截须用肯定答复（[VPN DNS 证据](evidence/2026-10-09-vpn-dns.md)） |
 | IPv6 | 始终声明地址与 `::/0`，否则 IPv6 流量可能绕过 VPN。网关使用 `fe80::`。系统内核拒绝以 `::` 为网关的路由时，平台不报告失败（[手机平台证据](evidence/2026-10-11-phone-platform.md)、[ADR 0008](decisions/0008-ipv6-bypass.md)） |
 | Extension 启动输入 | 启动许可通过 Want 传递。配置修订和策略通过控制通道传递（[ADR 0007](decisions/0007-control-channel-v2.md)）。Extension 按引用读取并校验一个不可变修订，不可读或校验失败即拒绝联网 |
-| `openTun(plan)` | 在 Extension 内通过已授权平台 API 获取 fd。只允许当前 session 调用，禁止内核自行打开 `/dev/net/tun` |
+| [`TunnelResource.open()`](../modules/contract/SessionResources.ts) | 在 Extension 内通过已授权平台 API 获取 fd。只允许当前 session 调用，禁止内核自行打开 `/dev/net/tun` |
 | TUN fd | 平台持有原 fd。适配器借用并为实际读写者取得独立副本。逐项记录 dup/close 的所有者，上游已 dup 的实现不得再无意重复 |
 | 出口保护策略 | 逐 socket `protect`（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）。内核 TCP/UDP、DNS、资源获取、探测和节点连接都必须在发送前经保护回调，失败不联网 |
-| `protectSocket(fd)` | 仅在平台保护成功后才可 connect/send。失败时关闭 socket。拨号已放弃且请求尚未交付时，跳过平台调用（[控制通道 v2 证据](evidence/2026-10-11-control-v2.md)） |
+| [`SocketProtector.protect(fd)` / `TunnelResource.protect(fd)`](../modules/contract/SessionResources.ts) | 仅在平台保护成功后才可 connect/send。失败时关闭 socket。拨号已放弃且请求尚未交付时，跳过平台调用（[控制通道 v2 证据](evidence/2026-10-11-control-v2.md)） |
 | 保护副本 | 桥接用 `F_DUPFD_CLOEXEC` 复制 fd，只向平台交付副本。即使结果迟到，也要等平台调用结算再关闭副本 |
 | 停止后的保护 | 平台对非 socket 描述符或已销毁的 connection 仍可能返回成功。停止开始后由会话拒绝保护请求（[重复启停证据](evidence/2026-10-09-repeat-cycles.md)） |
 | 出站 socket | 拨号自身的 fd 由内核管理，超时或取消后可立即关闭。迟到的保护只能落在桥接持有的副本上，不会作用于复用该号码的其他连接 |
-| `watchNetwork()` | 只返回底层网络变化。不把 VPN 自身当默认出口，按 generation 丢弃旧事件。切网后新建的受保护连接自动经当前网络外发，内核无需重新绑定接口（[手机平台证据](evidence/2026-10-11-phone-platform.md)）。连接期间防抖重置网络，并更新物理 DNS。会话不切换到单独的恢复状态 |
+| [`HarmonyNetworkMonitor`](../apps/harmony/vpn/HarmonyNetworkMonitor.ets) | 只返回底层网络变化。不把 VPN 自身当默认出口，按 generation 丢弃旧事件。切网后新建的受保护连接自动经当前网络外发，内核无需重新绑定接口（[手机平台证据](evidence/2026-10-11-phone-platform.md)）。连接期间防抖重置网络，并更新物理 DNS。会话不切换到单独的恢复状态 |
 | `paths` / 密钥 | 由宿主传入当前配置会话目录与必要资源。拒绝绝对/越界路径。这是受控配置策略，同进程原生内核不具备独立 OS 沙箱隔离 |
 
 原生层的同步回调需要等待 ArkTS 异步执行 `protect`。Native 工作线程可等待有界完成，ArkTS/事件线程不得同步阻塞等待同一个回调。禁止跨线程直接调用持有的 ArkTS 对象。不同内核的 runtime/异步调度器单独适配。等待失败必须终止该连接。
@@ -157,11 +168,7 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 ### 订阅与运行时资源
 
-订阅下载和内核运行时资源使用[不同的网络出口](configuration.md#订阅与运行时资源)。配置弹层的重开和草稿释放遵循[退场规则](arkui-state-management.md#弹层退场期间的再次打开)。
-
-[会话偏好](../modules/contract/SessionPreferences.ts)由应用入口持有。初次读取期间按顺序保存编辑请求，读取结束后合并并串行写入。仅文件缺失按首次使用处理。读取失败、文件大小非法或版本不兼容时，保留内存状态并提示用户，成功重读前禁止覆盖原文件。
-
-[配置更新](configuration.md#配置修订与运行会话)按运行修订决定是否热重载。
+订阅下载和内核运行时资源使用[不同的网络出口](configuration.md#订阅与运行时资源)。[配置更新](configuration.md#配置修订与运行会话)按运行修订决定是否热重载。
 
 ### 停止与资源释放
 
@@ -276,21 +283,7 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 ## 会话与事件
 
-[UI 会话状态机审计与 UML](reviews/2026-12-20-ui-session-state-audit.md) 记录了 `0a979a1` 的状态转移、并发边界和重构评估。
-
-`modules/contract`、`modules/profile-store` 与 `apps/harmony/vpn` 都是本地源码 HAR。通过包名入口引用。引用 `.ets` 文件时使用子路径，例如 `@proxypane/vpn/HarmonyTunnel`。
-
-工程保留 `useNormalizedOHMUrl`。
-
-### 应用分流
-
-[UiAppProxyEditor](../modules/contract/UiAppProxyEditor.ts) 维护两份独立名单和本次编辑的模式。跟随配置的只读名单来自当前路由能力中的 `profileApps`，使用平台覆盖前的已校验应用范围。会话运行时按运行中的配置版本读取，离线时按选中配置读取。缺少分析结果时显示不可用。
-
-内置应用目录提供名称和选择入口，更新目录不改写已保存的包名。名单变更通过偏好存储串行保存，保留上次确认的策略。
-
-首页和设置共用分流编辑器，打开及退出提交前都检查配置写入与会话状态。在线写入配置时提示配置更新中。自动重载和回退重连期间沿用配置页的会话忙态。收到启动应答后仍须等服务确认。遇到冲突只提示一次，退出时恢复已确认的策略。
-
-离线写入配置期间仍可编辑分流。进入应用选择器时保留草稿。退出分流页时只提交一次变更，由会话协调器负责校验、按需重连和确认策略。失败时界面回到会话当前策略，写入失败另行提示。
+[UI 会话状态机审计与 UML](reviews/2026-12-20-ui-session-state-audit.md) 记录了 `0a979a1` 的状态转移、并发边界和重构评估。跨进程会话资源、重启交接、单核装载与 IPC 中断见[进程边界、装载与交接](#进程边界装载与交接)。
 
 ### 入口与状态
 
@@ -314,11 +307,23 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 已有配置写入时，手动重连与在线策略修改在停机前返回。启动 VPN 的配置忙态检查只看实际写入，避免受控重连被自身阻止。重连时允许旧服务受控停止。新服务在启动应答前后结束都要解除切换限制，迟到的应答不能恢复已结束的运行配置。
 
-[首页流量与会话展示](../apps/harmony/entry/src/main/ets/control/SessionPresentation.ets) 分开更新，计时和上下行读数仅供首页使用。配置表单共用一套弹层状态，草稿留在表单组件。节点页与设置页分别管理自己的弹层，分流页管理手动输入包名的弹层。
+[会话偏好](../modules/contract/SessionPreferences.ts)由应用入口持有。初次读取期间按顺序保存编辑请求，读取结束后合并并串行写入。仅文件缺失按首次使用处理。读取失败、文件大小非法或版本不兼容时，保留内存状态并提示用户，成功重读前禁止覆盖原文件。
+
+[首页流量与会话展示](../apps/harmony/entry/src/main/ets/control/SessionPresentation.ets) 分开更新，计时和上下行读数仅供首页使用。配置表单共用一套弹层状态，草稿留在表单组件，配置弹层的重开和草稿释放遵循[退场规则](arkui-state-management.md#弹层退场期间的再次打开)。节点页与设置页分别管理自己的弹层，分流页管理手动输入包名的弹层。
 
 ### 订阅更新
 
 同一进程内访问同一存储目录的入口共用写入队列。下载结果须在提交时[复核配置身份和修订](configuration.md#订阅更新)。
+
+### 应用分流
+
+[UiAppProxyEditor](../modules/contract/UiAppProxyEditor.ts) 维护两份独立名单和本次编辑的模式。跟随配置的只读名单来自当前路由能力中的 `profileApps`，使用平台覆盖前的已校验应用范围。会话运行时按运行中的配置版本读取，离线时按选中配置读取。缺少分析结果时显示不可用。
+
+内置应用目录提供名称和选择入口，更新目录不改写已保存的包名。名单变更通过偏好存储串行保存，保留上次确认的策略。
+
+首页和设置共用分流编辑器，打开及退出提交前都检查配置写入与会话状态。在线写入配置时提示配置更新中。自动重载和回退重连期间沿用配置页的会话忙态。收到启动应答后仍须等服务确认。遇到冲突只提示一次，退出时恢复已确认的策略。
+
+离线写入配置期间仍可编辑分流。进入应用选择器时保留草稿。退出分流页时只提交一次变更，由会话协调器负责校验、按需重连和确认策略。失败时界面回到会话当前策略，写入失败另行提示。
 
 ### 入口可见性
 
@@ -356,6 +361,8 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 内核原文只在有界内存中缓存，复制或导出前须经用户确认。具体的[读取上界、隐私提示与临时文件清理](logging.md#诊断包)由日志指南维护。
 
+## 进程边界、装载与交接
+
 ### 会话资源与状态迁移
 
 资源驱动独占每次准备返回的平台与内核资源。平台封装不自行派生路由。Native 适配负责 TUN 副本、保护副本和回调的最终释放。进程内的会话上限与 Extension 结束见[平台回调与资源所有权](#平台回调与资源所有权)。驱动在销毁平台 VPN 前等待在途保护与 Native 回调排空，失败保留对应所有者供重试。
@@ -390,7 +397,7 @@ stateDiagram-v2
 
 ### 重启交接
 
-当前只提供 sing-box，普通包没有换核入口。
+正式应用当前仅提供 sing-box（见[模块布局](#模块布局)），普通包没有换核入口。
 
 [UI 协调者](../apps/harmony/entry/src/main/ets/control/CoreHandoff.ets)在停止前持久化操作标识。[原生桥](../native/bridge/core_handoff.cpp)用短时排他锁串行检查并原子替换私有文件 `core-handoff.v1`。UI 和扩展各自持有独立的进程锁（`.ui`、`.vpn`）。启动记录写入成功后才保留锁，进程退出时由系统释放。同进程重建 Ability 时复用已有的 UI 锁。
 
@@ -474,6 +481,7 @@ mihomo 和 clash-rs 缺少构建适配，选择即失败。
 - 内核身份与版本包括 `coreId`、`familyId`、`coreVersion`、`revision` 和 `abi`。
 - `librarySha256` 标识输入库。`files` 记录产物信息。
 - `baseCommit` 与 `source` 区分工作区构建和提交构建。只有隔离候选包额外记录 `installedDependenciesSha256`。
+- `mode` 记录实际构建模式，须与 HAP 内 `module.json` 的 `app.debug` 一致；构建入口、默认模式与验收要求见[构建复用与清理](workflow.md#构建复用与清理)。
 
 **双核发布目标。** 接入新实现时，固定上游 tag 和 commit、源码校验和、依赖锁及补丁。同时固定语言、SDK、Native 工具链和编译选项。发布构建拒绝 null 或浮动分支。发布记录还应覆盖应用、配置格式、兼容矩阵和 SDK 的版本。
 
