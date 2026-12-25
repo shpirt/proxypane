@@ -77,7 +77,7 @@ def select(paths):
             manual.add('SDK build and package inspection')
         elif path.startswith('scripts/'):
             checks.add(SCRIPT)
-            if path in ('scripts/ci.py', 'scripts/affected.py'):
+            if path in ('scripts/ci.py', 'scripts/affected.py', 'scripts/preflight.py'):
                 checks.update(ALL)
         elif path.startswith(('modules/profile-store/', 'tests/profile/')):
             checks.add(PROFILE)

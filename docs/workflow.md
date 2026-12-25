@@ -78,7 +78,7 @@ PP_CI_STRICT=1 python3 scripts/ci.py
 
 - 新增错误阻断，告警和建议保留位置供复核。新增规则先盘点，存量非零先设告警，清零后复核并显式升级。禁止按本轮输出自动降级或用整库豁免绕过错误。
 - 单跑 `node scripts/lint/typescript.cjs` 检查 apps/harmony 和 modules 下的产品 TS，排除声明和 hvigorfile。新增文件需纳入会话或配置主机 TS 工程。单跑 `python3 scripts/lint/ruff_check.py "$PP_RUFF"` 检查仓库 Python。两者均含未忽略的新文件。Go 会话所有者在同一离线临时包先运行 vet 再测试，范围不含上游内核。
-- 改动产品工程 ArkTS（仅改扫描排除的测试或 mock 源码时除外）、工程配置（含 JSON5、声明、Hvigor）或 DevEco 检查入口时，**合并前必须在本地执行 `python3 -B scripts/ark_lint.py` 并记录结果**。缺少 devecocli 为 NOT RUN，命令异常、报告不一致、缺少源码或复扫对照失效为 FAIL，两者均须解决。按需选测将此项单列为人工步骤，托管主机 CI 无法代验。
+- 改动产品工程 ArkTS（仅改扫描排除的测试或 mock 源码时除外）、工程配置（含 JSON5、声明、Hvigor）或 DevEco 检查入口时，**合并前必须在本地执行 `python3 -B scripts/ark_lint.py`（或经 `python3 scripts/preflight.py` 自动触发）并记录结果**。缺少 devecocli 为 NOT RUN，命令异常、报告不一致、缺少源码或复扫对照失效为 FAIL，两者均须解决。按需选测将此项单列为人工步骤，托管主机 CI 无法代验。
 - DevEco 按 [工程规则](../apps/harmony/code-linter.json5) 扫描，排除测试和生成目录。主工程命令成功且报告所有计数为零时，将工作区 entry、vpn 的 ArkTS 源码按原路径复制到隔离工程，加入已知告警复扫。外部 HAR 的 ArkTS 副本在系统临时工程补扫，同目录额外放置一条已知告警验证扫描生效。仅扣除严格匹配的对照，其他诊断照常处理。报告的文件数不代表源码覆盖率。补扫不能验证依赖解析、编译或设备行为。
 
 ### 验收与收尾

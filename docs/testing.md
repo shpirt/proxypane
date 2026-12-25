@@ -7,11 +7,14 @@
 从仓库根运行，基线使用已核实的父分支或提交。预览列出每个路径的选择理由。工程指南与静态官网改动执行仓库检查，官网另需人工核对内容和渲染。多项变更取并集，未知范围执行完整主机检查并提示人工确认。主机工具变量见[开发流程](workflow.md#检查与证据)。
 
 ```sh
+python3 scripts/preflight.py
 python3 scripts/affected.py --base <基线>
 python3 scripts/affected.py --base <基线> --run
 python3 scripts/affected.py --base <基线> --run --target <单台本地模拟器地址> --width sm
 python3 scripts/affected.py --base <基线> --run --width sm --reuse build/checks/<本批次>.json
 ```
+
+- 日常提 PR 前可直接运行 `python3 scripts/preflight.py`（默认相对 `origin/main` 或 `main` 选测，自动发现本地 `.venv`/`.node_modules`/`PATH` 工具，并在改动命中 ArkTS 或工程配置时串行执行 `scripts/ark_lint.py`）；支持 `--base <基线>`、`--all`、`--with-mutations` 与 `--strict`（将缺失工具或 `NOT RUN` 记为失败）。模拟器 UI 与真机项仍需另行执行。
 
 - 批次开始时在 `build/checks/` 写入计划。结束后检查 `finished`、`result`、`head`、`plan`、`ui` 和 `reused`。计划中某个场景的用例列表为空代表运行该场景的全部常规用例。共享 UI 测试基础代码覆盖 pages 和 latency，视觉采集与人工复核另列。
 - 不指定设备时仍执行主机项。需要设备时按[UI 测试步骤](../tests/ui/README.md)准备好专用模拟器，每次只运行一台。显式指定设备始终重新执行该端用例。指定 `--width` 时，pages 和 latency 都在模拟器内校验窗口断点，缺少断点记录的历史结果不能用于该宽度。pages 必须指定宽度，latency 可省略，此时不验证断点。单项回归继续使用 UI 执行器的 `--case`。

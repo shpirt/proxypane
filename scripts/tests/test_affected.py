@@ -38,6 +38,7 @@ class AffectedTests(unittest.TestCase):
                          'native/cores/sing-box/tests/run_tests.py'])
         self.assertEqual(set(plan['host']), a.ALL)
         self.assertFalse(plan['manual'] or plan['ui'])
+        self.assertEqual(set(a.select(['scripts/preflight.py'])['host']), a.ALL)
 
     def test_toolchain_consumers_and_docs(self):
         for manifest in ('package.json', 'package-lock.json'):
