@@ -398,7 +398,7 @@ stateDiagram-v2
 
 1. UI 每次启动扩展都签发一次性随机标识。Want 只携带该标识，不能指定内核。
 2. 扩展先读 `parameters.ppLaunch`。只有缺少该字段时，才从[授权弹窗的单层包装](evidence/2026-12-20-vpn-authorization.md#定位)读取 `parameters.myParams.ppLaunch`。
-3. 扩展只向原生桥提交一次。原生桥在事务锁内核对启动标识，确认 UI 锁仍被持有且扩展锁可取。Release 下跨进程 `kill(pid, 0)` 可能返回 `EACCES`，因此普通启动不查询其他进程的 PID。直接值无效或遭拒时，不再尝试其他路径。
+3. 扩展只向原生桥提交一次。原生桥在事务锁内核对启动标识，确认 UI 锁仍被持有且扩展锁可取。在[手机 Release 实测](evidence/2026-12-25-release-vpn-admission.md)中，跨进程 `kill(pid, 0)` 可能返回 `EACCES`，因此普通启动不查询其他进程的 PID。直接值无效或遭拒时，不再尝试其他路径。
 4. 准入时消费标识。重新签发或保存交接意图都会作废旧许可。撤销交接也不会恢复旧许可。
 
 **交接条件**

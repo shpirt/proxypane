@@ -27,7 +27,7 @@ export class CoreHandoff {
   boot(dir: string): string {
     const result = bridge.coreHandoff(dir, 'boot', this.instance, '');
     if (result !== 'load') return result;
-    // Only the incoming UI pays for first use. No file lock across the loader.
+    // Only the incoming UI pays for first use. No transaction lock across the loader.
     if (!bridge.ensureBoundCore()) return 'core_load_failed';
     return bridge.coreHandoff(dir, 'commit', this.instance, '') === 'ok' ? 'ok' : 'commit_failed';
   }
