@@ -27,9 +27,9 @@ const engine = new ESLint({
       '@typescript-eslint/no-for-in-array': 'error',
       '@typescript-eslint/no-duplicate-enum-values': 'error',
       '@typescript-eslint/only-throw-error': 'error',
-      '@typescript-eslint/no-floating-promises': 'warn',
-      '@typescript-eslint/no-unsafe-return': 'warn',
-      '@typescript-eslint/no-base-to-string': 'warn'
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/no-unsafe-return': 'error',
+      '@typescript-eslint/no-base-to-string': 'error'
     }
   }]
 });
@@ -40,11 +40,19 @@ async function main() {
     .filter(f => f && !f.endsWith('.d.ts') && path.basename(f) !== 'hvigorfile.ts'
       && fs.lstatSync(f, { throwIfNoEntry: false })?.isFile());
   assert(files.length > 0, 'No product TypeScript inputs');
-  // Exercise both severities against the real parser project, without changing any source.
-  const [probe] = await engine.lintText('async function f() { await 1; Promise.resolve(); }',
-    { filePath: files[0] });
-  assert(probe.messages.some(m => m.ruleId === '@typescript-eslint/await-thenable' && m.severity === 2));
-  assert(probe.messages.some(m => m.ruleId === '@typescript-eslint/no-floating-promises' && m.severity === 1));
+  // Exercise error severities against the real parser project, without changing any source.
+  const [probe] = await engine.lintText(
+    'async function f(o: object) { await 1; Promise.resolve(); String(o); } function g(x: any): number { return x; }',
+    { filePath: files[0] }
+  );
+  for (const ruleId of [
+    '@typescript-eslint/await-thenable',
+    '@typescript-eslint/no-floating-promises',
+    '@typescript-eslint/no-unsafe-return',
+    '@typescript-eslint/no-base-to-string'
+  ]) {
+    assert(probe.messages.some(m => m.ruleId === ruleId && m.severity === 2), `expected error from ${ruleId}`);
+  }
 
   const results = await engine.lintFiles(files);
   assert.deepEqual(results.map(r => r.filePath).sort(), files.map(f => path.resolve(f)).sort());
