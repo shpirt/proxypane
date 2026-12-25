@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Run offline device-fixture unit tests and, when Node/session TS are given, the fault-protect host replay."""
 import argparse
-import os
 from pathlib import Path
 import subprocess
 import sys
