@@ -72,7 +72,7 @@
         "name": "How do I install ProxyPane on HarmonyOS / HarmonyOS NEXT?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "You can install ProxyPane from Huawei AppGallery (Hong Kong region) by searching ProxyPane with a Hong Kong Huawei account, or download the unsigned arm64-v8a HAP from GitHub Releases and sign it for sideloading."
+          "text": "You can install ProxyPane from Huawei AppGallery (Hong Kong region) by searching ProxyPane with a Hong Kong Huawei account, or download the unsigned arm64-v8a Debug HAP from GitHub Releases and sign it with a debug certificate and a provisioning profile that includes your device."
         }
       },
       {
@@ -192,7 +192,7 @@
             </div>
             <div class="info-block">
               <h3>GitHub Releases</h3>
-              <p>Provides the unsigned <code>arm64-v8a</code> HAP, prebuilt <code>libppsingbox.so</code> core, and SPDX inventory for self-signing. Keep the same channel and signature across upgrades.</p>
+              <p>Download the arm64-v8a package ending in <code>-debug-unsigned.hap</code>, verify it against <code>SHA256SUMS.txt</code>, then sign it with a debug certificate and a debug profile that includes your device before installing. The prebuilt core and SPDX inventory are also available. Keep the same channel and signature across upgrades.</p>
             </div>
             <div class="info-block">
               <h3>Getting Started</h3>

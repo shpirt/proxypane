@@ -128,7 +128,22 @@ PP_CI_STRICT=1 python3 scripts/ci.py
 
 - **一次性工程与并发**：临时工程首次调用构建工具前须由 [`disable_snapshot_daemon`](../apps/harmony/build.py) 将副本 `execution.daemon` 设为 `false`，不改常驻工作区配置也不全局停用守护进程；模拟器串行执行，与编译、变异测试等重负载任务错峰，不绕过共享锁 `.ui-run.lock`。
 - **准备固定内核**：从仓库根目录执行 `python3 apps/harmony/build.py prepare --core sing-box --core-artifacts <库和头文件目录>`；只读核验单独执行 `python3 apps/harmony/build.py --core sing-box --check-only`。严格核对 SONAME、ABI、SHA-256，禁止验收使用 `--allow-unpinned`，禁止桥接库直接或经 C++ 运行库提前链接内核。确需重建时才按 [README](../README.md#从零源码构建) 从零构建。
-- **应用打包与模式**：`debug --core sing-box` 使用工作区增量 Debug 构建；`candidate --core sing-box` 从隔离 `HEAD` 构建，默认 `release` 并校验 `module.json` 的 `app.debug=false`（`--build-mode debug` 仅作同提交对照，不能替代 Release 验收）。两者默认从 `build/cache/go-mod/` 读取与固定内核匹配的 Go 模块缓存生成 SBOM（也可用 `--module-cache <目录>` 指定），并校验包内容，实际 `mode` 写入 `manifest.json`；**构建失败后上一次成功包可能仍在，禁止继续安装旧包**。
+
+**应用打包**
+
+在仓库根目录按使用场景运行相应命令。
+
+| 使用场景 | 构建命令 | 构建模式 |
+| --- | --- | --- |
+| 日常开发 | `python3 apps/harmony/build.py debug --core sing-box` | Debug |
+| GitHub Releases | `python3 apps/harmony/build.py candidate --core sing-box --build-mode debug` | Debug |
+| 华为应用市场 / AppTest | `python3 apps/harmony/build.py candidate --core sing-box` | Release（默认） |
+
+- `debug` 使用当前工作区增量构建，`candidate` 从已提交的 `HEAD` 隔离构建。
+- 脚本自动校验 HAP 内 `module.json` 的 `app.debug` 与构建模式是否一致。
+- 两种候选包共用 `build/candidate/`。切换模式前，先归档当前产物和清单。各渠道的候选包须[分别核验](testing.md#按渠道核验)。
+
+- **产物检查**：工作区和隔离构建默认从 `build/cache/go-mod/` 读取与固定内核匹配的 Go 模块缓存生成 SBOM（也可用 `--module-cache <目录>` 指定），并校验包内容，实际 `mode` 写入 `manifest.json`；**构建失败后上一次成功包可能仍在，禁止继续安装旧包**。
 - **模拟器 UI 测试**：复用固定内核，按 [UI 运行手册](../tests/ui/README.md) 构建和串行运行。
 - **历史工程清理**：用 `python3 scripts/storage.py --archives-before YYYY-MM-DD` 预览，先停止在途构建并核对清单；仅在明确授权范围内追加 `--apply`，`--include-evidence` 须单独明确授权。禁止整目录删除 `build/` 或 `private-evidence/`，禁止清理当前工程、固定内核、正式发布资产、共享锁及其他任务目录。
 
