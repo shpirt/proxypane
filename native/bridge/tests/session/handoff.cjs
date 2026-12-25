@@ -22,6 +22,15 @@ async function main() {
     assert.equal(gate(base, 'admit', process.argv[4]), 'ok');
     return;
   }
+  if (mode === 'contender') {
+    assert.equal(gate(base, 'boot', fresh), 'blocked');
+    return;
+  }
+  if (mode === 'issuer') {
+    assert.equal(gate(base, 'boot'), 'ok');
+    assert.equal(gate(base, 'launch', old, process.argv[4]), 'ok');
+    return;
+  }
   if (mode === 'stale') {
     assert.equal(gate(base, 'admit', process.argv[4] ?? old), 'blocked');
     return;
@@ -60,9 +69,21 @@ async function main() {
     return;
   }
 
+  // A stale ticket must fail even if the recorded UI PID now exists again.
+  const stale = folder();
+  execFileSync(process.execPath, [__filename, 'issuer', stale, op]);
+  const dead = fs.readFileSync(file(stale), 'utf8').split(' ');
+  dead[5] = String(process.pid);
+  fs.writeFileSync(file(stale), dead.join(' '));
+  execFileSync(process.execPath, [__filename, 'stale', stale, op]);
+  assert.equal(gate(stale, 'boot'), 'ok');
+  execFileSync(process.execPath, [__filename, 'stale', stale, op]);
+
   const recycled = folder();
   assert.equal(gate(recycled, 'boot'), 'ok');
   assert.equal(gate(recycled, 'launch', old, op), 'ok');
+  assert.equal(gate(recycled, 'boot'), 'ok', 'same UI keeps its pending ticket');
+  execFileSync(process.execPath, [__filename, 'contender', recycled]);
   execFileSync(process.execPath, [__filename, 'recycled', recycled, op]);
   assert.equal(gate(recycled, 'ready'), 'ok');
   assert.equal(gate(recycled, 'ready', fresh), 'blocked');
@@ -106,6 +127,7 @@ async function main() {
   assert.equal(gate(dir, 'offline'), 'limited');
 
   const rollback = folder();
+  assert.equal(gate(rollback, 'boot'), 'ok');
   fs.writeFileSync(file(rollback), `1 sing-box idle ${old} - ${process.pid} 0 ${Date.now() + 60000}\n`);
   assert.equal(gate(rollback, 'offline'), 'ok');
 
@@ -149,6 +171,7 @@ async function main() {
   // A free lease alone cannot certify death: simulate a recycled PID and
   // a missing PID for an active stop, without sending any signal.
   const reused = folder();
+  assert.equal(gate(reused, 'boot'), 'ok');
   fs.writeFileSync(file(reused), `1 sing-box released ${old} ${op} ${process.pid} ${process.ppid} 0\n`);
   assert.equal(gate(reused, 'arm'), 'waiting');
   fs.writeFileSync(file(reused), `1 sing-box stopping ${old} ${op} ${process.pid} 0 0\n`);
@@ -171,6 +194,15 @@ async function main() {
     survivor.send('done');
     await once(survivor, 'exit');
   }
+
+  const leaseFault = folder();
+  fs.mkdirSync(file(leaseFault) + '.ui');
+  assert.equal(gate(leaseFault, 'boot'), 'storage');
+  fs.rmdirSync(file(leaseFault) + '.ui');
+  fs.mkdirSync(file(leaseFault) + '.tmp');
+  assert.equal(gate(leaseFault, 'boot'), 'storage');
+  fs.rmdirSync(file(leaseFault) + '.tmp');
+  assert.equal(gate(leaseFault, 'boot'), 'ok', 'failed boot releases its provisional lock');
 
   const fault = folder();
   assert.equal(gate(fault, 'boot'), 'ok');

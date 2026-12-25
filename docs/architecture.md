@@ -392,13 +392,13 @@ stateDiagram-v2
 
 当前只提供 sing-box，普通包没有换核入口。
 
-[UI 协调者](../apps/harmony/entry/src/main/ets/control/CoreHandoff.ets)在停止前持久化操作标识。[原生桥](../native/bridge/core_handoff.cpp)用短时排他锁串行检查并原子替换私有文件 `core-handoff.v1`。扩展用另一把锁标记进程存活，直到进程退出才释放。
+[UI 协调者](../apps/harmony/entry/src/main/ets/control/CoreHandoff.ets)在停止前持久化操作标识。[原生桥](../native/bridge/core_handoff.cpp)用短时排他锁串行检查并原子替换私有文件 `core-handoff.v1`。UI 和扩展各自持有独立的进程锁（`.ui`、`.vpn`）。启动记录写入成功后才保留锁，进程退出时由系统释放。同进程重建 Ability 时复用已有的 UI 锁。
 
 **启动许可**
 
 1. UI 每次启动扩展都签发一次性随机标识。Want 只携带该标识，不能指定内核。
 2. 扩展先读 `parameters.ppLaunch`。只有缺少该字段时，才从[授权弹窗的单层包装](evidence/2026-12-20-vpn-authorization.md#定位)读取 `parameters.myParams.ppLaunch`。
-3. 扩展只向原生桥提交一次。直接值无效或遭拒时，不再尝试其他路径。
+3. 扩展只向原生桥提交一次。原生桥在事务锁内核对启动标识，确认 UI 锁仍被持有且扩展锁可取。在[手机 Release 实测](evidence/2026-12-25-release-vpn-admission.md)中，跨进程 `kill(pid, 0)` 可能返回 `EACCES`，因此普通启动不查询其他进程的 PID。直接值无效或遭拒时，不再尝试其他路径。
 4. 准入时消费标识。重新签发或保存交接意图都会作废旧许可。撤销交接也不会恢复旧许可。
 
 **交接条件**
@@ -407,10 +407,10 @@ stateDiagram-v2
 
 - 停止成功。
 - 扩展确认资源已释放。
-- 旧 PID 已消失。
+- 旧扩展 PID 已消失。
 - 进程锁已空闲。
 
-即使没有会话，也要确认扩展不在运行。新 UI 核实旧进程退出后才装载内核。提交成功后才能再次启动。同步拒绝时撤回意图。返回结果未知时不自动重试。
+交接时对已记录的旧进程，必须同时取得进程锁并由 `getpgid` 返回 `ESRCH` 才确认退出。查询被拒绝或 PID 被复用时阻止交接。即使没有会话，也要确认扩展不在运行。新 UI 核实旧进程退出后才装载内核。提交成功后才能再次启动。同步拒绝时撤回意图。返回结果未知时不自动重试。
 
 **中断恢复**
 
@@ -423,7 +423,7 @@ stateDiagram-v2
 旧 UI 已退出时，新 UI 在以下条件全部满足时也可撤回意图，按原选择恢复附着。
 
 - 交接尚未授权，阶段为 `stopping` 或 `released`。
-- 扩展仍持有进程锁，且记录中的扩展 PID 仍存活。
+- 扩展仍持有进程锁，且记录中的扩展 PID 有效。
 
 已授权的交接不适用此例外。普通启动只在交接锁忙时重试，间隔 25 ms，最多四次。UI 销毁时取消等待。
 
