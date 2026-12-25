@@ -72,7 +72,7 @@
         "name": "如何在鸿蒙手机和平板上安装 ProxyPane？",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "使用香港区华为账号在设备的华为应用市场搜索 ProxyPane 即可安装；也可以从 GitHub Releases 下载未签名的 arm64-v8a HAP 包自行签名安装。升级时建议沿用同一渠道和签名。"
+          "text": "使用香港区华为账号在设备的华为应用市场搜索 ProxyPane 即可安装；也可以从 GitHub Releases 下载未签名的 arm64-v8a Debug HAP，用包含目标设备的调试 Profile 和调试证书签名安装。升级时建议沿用同一渠道和签名。"
         }
       },
       {
@@ -192,7 +192,7 @@
             </div>
             <div class="info-block">
               <h3>GitHub Releases</h3>
-              <p>提供未签名的 <code>arm64-v8a</code> HAP、预编译内核 <code>libppsingbox.so</code> 与 SPDX 许可清单，可自行签名安装。升级时建议沿用原渠道和签名。</p>
+              <p>下载以 <code>-debug-unsigned.hap</code> 结尾的 arm64-v8a 安装包，按 <code>SHA256SUMS.txt</code> 校验后，用调试证书和包含目标设备的调试 Profile 签名安装。另提供预编译内核和 SPDX 许可清单。升级时建议沿用原渠道和签名。</p>
             </div>
             <div class="info-block">
               <h3>开始使用</h3>
