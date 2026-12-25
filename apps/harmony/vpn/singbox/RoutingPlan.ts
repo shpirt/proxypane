@@ -187,7 +187,7 @@ export function planSingBoxRouting(root: JsonObject): RoutingPlan {
   if (!explicitClash) {
     const routeFinal = route['final'];
     let defaultGlobal = '';
-    if (typeof routeFinal === 'string' && classes.proxyOnly.has(routeFinal)) {
+    if (typeof routeFinal === 'string' && classes.globalCandidates.indexOf(routeFinal) >= 0) {
       defaultGlobal = routeFinal;
     } else if (classes.globalCandidates.length === 1 &&
       !(typeof routeFinal === 'string' && classes.groupTags.has(routeFinal))) {
@@ -272,13 +272,16 @@ export function planSingBoxRouting(root: JsonObject): RoutingPlan {
   // Leave compound Global policies intact. Multiple unconditional targets
   // are ambiguous; a later proxy must not mask an earlier direct fallback.
   if (fallback !== undefined && classes.proxyOnly.has(fallback.outbound)) {
-    const multi = totalGlobalRules === 1 && classes.globalCandidates.length > 1;
+    const candidates = classes.globalCandidates.indexOf(fallback.outbound) >= 0
+      ? classes.globalCandidates
+      : [fallback.outbound].concat(classes.globalCandidates);
+    const multi = totalGlobalRules === 1 && candidates.length > 1;
     return {
       explicitClash: true,
       classes: classes,
       globalSupported: true,
       globalReason: 'ok',
-      globalCandidates: multi ? classes.globalCandidates : [fallback.outbound],
+      globalCandidates: multi ? candidates : [fallback.outbound],
       defaultGlobalOutbound: fallback.outbound,
       globalSelectorTag: multi ? resolveGlobalSelectorTag(classes.allTags) : '',
       globalSelectorInternal: multi,

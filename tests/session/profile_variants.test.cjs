@@ -141,6 +141,47 @@ async function main() {
   const fallback = deriveSingBox(anonymous).config;
   assert.equal(JSON.parse(fallback).route.rules.find(r => r.clash_mode === 'rule').outbound, '0');
   checkCore(fallback);
+  // Anonymous outbounds are classified by their section-local index tag, while staying out of the Global picker UI.
+  {
+    const anonDirect = JSON.stringify({
+      dns: { servers: [dns.servers[0]] },
+      outbounds: [{ type: 'direct' }, { ...protocols[0], tag: 'proxy', server: server.server, server_port: 443 }],
+      route: { rules: [{ clash_mode: 'Direct', outbound: '0' }, { clash_mode: 'Global', outbound: 'proxy' }], final: 'proxy' }
+    });
+    assert.equal(analyzeSingBoxRouting(anonDirect).directSupported, true);
+    const derivedDirect = deriveSingBox(anonDirect, policy('direct')).config;
+    checkCore(derivedDirect);
+
+    const anonImplicitDirect = JSON.stringify({
+      dns: { servers: [dns.servers[0]] },
+      outbounds: [{ type: 'direct' }, { ...protocols[0], tag: 'proxy', server: server.server, server_port: 443 }],
+      route: { final: 'proxy' }
+    });
+    const derivedImplicit = deriveSingBox(anonImplicitDirect, policy('direct'));
+    assert.ok(!derivedImplicit.notes.includes('note:policy.direct_synthesized'));
+    assert.equal(JSON.parse(derivedImplicit.config).route.rules.find(r => r.clash_mode === 'direct').outbound, '0');
+
+    const anonBlock = JSON.stringify({
+      dns: { servers: [dns.servers[0]] },
+      outbounds: [{ ...protocols[0], tag: 'proxy', server: server.server, server_port: 443 }, { type: 'block' }],
+      route: { rules: [{ domain: 'ads.example', outbound: '1' }], final: 'proxy' }
+    });
+    const blockRule = JSON.parse(deriveSingBox(anonBlock, policy('global')).config).route.rules[1];
+    assert.equal(blockRule.outbound, '1');
+    assert.equal(blockRule.clash_mode, undefined);
+
+    const anonProxy = JSON.stringify({
+      dns: { servers: [dns.servers[0]] },
+      outbounds: [
+        { ...protocols[0], server: server.server, server_port: 443 },
+        { type: 'selector', tag: 'wrap', outbounds: ['0'] }
+      ],
+      route: { final: '0' }
+    });
+    const anonPlan = analyzeSingBoxRouting(anonProxy);
+    assert.deepEqual(anonPlan.globalCandidates, ['wrap']);
+    assert.equal(anonPlan.defaultGlobalOutbound, 'wrap');
+  }
   // Destination ports and ranges form one OR predicate in sing-box.
   for (const port of [53, [53]]) {
     for (const port_range of ['8000:9000', ['8000:9000']]) {
