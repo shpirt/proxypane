@@ -279,20 +279,21 @@ async function main() {
   assert.deepEqual(JSON.parse(deriveSingBox(body(custom)).config).outbounds[0].transport.headers, headers);
   // v1.14.7 map-valued options keep user data keys while nested option objects remain validated.
   const extraHeaders = { Log: 'notice', Host: 'example.org', Path: '/a' };
-  const naiveOutbound = {
+  const naiveBase = {
     type: 'naive',
     tag: 'naive-out',
     server: '192.0.2.1',
     server_port: 443,
     username: 'u',
     password: 'p',
-    tls: { enabled: true },
-    extra_headers: extraHeaders
+    tls: { enabled: true }
   };
+  const naiveOutbound = { ...naiveBase, extra_headers: extraHeaders };
   const naive = profile({ outbounds: [naiveOutbound] });
   assert.deepEqual(JSON.parse(deriveSingBox(body(naive)).config).outbounds[0].extra_headers, extraHeaders);
   const torrc = { Log: 'notice' };
-  const torOutbound = { type: 'tor', tag: 'tor-out', torrc };
+  const torBase = { type: 'tor', tag: 'tor-out' };
+  const torOutbound = { ...torBase, torrc };
   const tor = profile({ outbounds: [torOutbound] });
   assert.deepEqual(JSON.parse(deriveSingBox(body(tor)).config).outbounds[0].torrc, torrc);
   const ifaceAddr = { Path: ['192.0.2.1/24'] };
@@ -314,8 +315,8 @@ async function main() {
   for (const rejected of [
     { inbounds: [{ ...trojanInbound, fallback_for_alpn: { Path: { Type: 'direct' } } }] },
     { inbounds: [{ ...trojanInbound, fallback_for_alpn: { Path: { Bind_Interface: 'eth0' } } }] },
-    { outbounds: [{ ...naiveOutbound, Extra_Headers: { foo: 'test' } }] },
-    { outbounds: [{ ...torOutbound, Torrc: { foo: 'test' } }] },
+    { outbounds: [{ ...naiveBase, Extra_Headers: { foo: 'test' } }] },
+    { outbounds: [{ ...torBase, Torrc: { foo: 'test' } }] },
   ]) {
     assert.equal(checkProfile(body(profile(rejected))).code, spelling);
   }
