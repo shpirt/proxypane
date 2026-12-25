@@ -33,6 +33,6 @@ python3 tests/ui/run.py "$PAIR" --target "$TARGET" --width sm --case H03 --case 
 
 ## 结果与视觉复核
 
-结果在 `build/ui/runs/`，不要将报告或截图放入 `build/ui/packages/`。每次运行检查 `summary.json` 的计划、结束标志、结论和 `results.json` 明细及清理状态；中断、跳过或仅部分结果不能算通过。空库检查失败时先查明专用包残留，不能直接清除日常应用数据。未执行记 NOT RUN。模拟器结果不证明真机 VPN 行为。
+报告与截图保存在 `build/ui/runs/`，不得混入 `build/ui/packages/` 或 `build/ui/controls/` 下的测试包目录。每次运行检查 `summary.json` 的计划、结束标志、结论和 `results.json` 明细及清理状态；中断、跳过或仅部分结果不能算通过。空库检查失败时先查明专用包残留，不能直接清除日常应用数据。未执行记 NOT RUN。模拟器结果不证明真机 VPN 行为。
 
-视觉用例需显式选择。V02 窄屏换行场景使用约 365 vp 的窗口。latency 使用 `--case V01`，pages 使用 `--case V01Logs --case V02` 并指定宽度。后两项要人工复核日志键盘和分栏变化、主题、语言、大字号与旋转后的布局。交互与采集成功不能替代视觉结论，判定依据见 [T4](../../docs/tasks/M3-011-ui-automation.md#t4-模拟器视觉验证)。
+视觉用例需显式选择。V02 窄屏换行场景使用约 365 vp 的窗口。latency 使用 `--case V01`，pages 使用 `--case V01Logs --case V02` 并指定宽度。后两项要人工复核日志键盘和分栏变化、主题、语言、大字号与旋转后的布局。需要人工视觉复核的采集任务（如 `V01Logs`、`V02`）即使自动化通过，整体结果仍为 `NOT RUN`（退出码 `2`），交互与采集成功不能替代视觉结论，判定依据见 [T4](../../docs/tasks/M3-011-ui-automation.md#t4-模拟器视觉验证)。
