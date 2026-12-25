@@ -179,6 +179,13 @@ function optionName(key: string): string {
   return key.replace(/\u017f/g, 's').replace(/\u212a/g, 'k').toLowerCase();
 }
 
+// Map-valued options across pinned sing-box v1.14.7 (option/*.go at 36c518d8).
+// Excludes 'servers' because dns.servers is an array of option objects.
+const DATA_MAP_KEYS = new Set<string>([
+  'headers', 'extra_headers', 'handshake_for_server_name', 'predefined',
+  'torrc', 'interface_address', 'network_interface_address', 'fallback_for_alpn'
+]);
+
 /** Reject ambiguous options before projecting any fields. Map keys are data,
  * but objects stored under those keys still need validation. */
 function checkOptionNames(value: Json, dataKeys: boolean = false): void {
@@ -196,7 +203,7 @@ function checkOptionNames(value: Json, dataKeys: boolean = false): void {
       }
       seen.add(name);
     }
-    const map = !dataKeys && (key === 'headers' || key === 'handshake_for_server_name' || key === 'predefined');
+    const map = !dataKeys && DATA_MAP_KEYS.has(key);
     checkOptionNames(value[key], map);
   });
 }
