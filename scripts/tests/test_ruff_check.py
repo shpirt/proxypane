@@ -1,6 +1,7 @@
 """scripts/lint/ruff_check.py must enforce F401/F841 and fail if its self-check stops reporting them."""
 
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import unittest
@@ -11,11 +12,12 @@ SPEC = importlib.util.spec_from_file_location("ruff_check", ROOT / "scripts" / "
 ruff_check = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ruff_check)
 
-FULL_PROBE_OUTPUT = (
-    "probe.py:1:8: F401 [*] `os` imported but unused\n"
-    "probe.py:3:5: F841 Local variable `x` is assigned to but never used\n"
-    "probe.py:4:12: F821 Undefined name `y`\n"
-)
+FULL_PROBE_ITEMS = [
+    {"code": "F401", "filename": "probe.py"},
+    {"code": "F841", "filename": "probe.py"},
+    {"code": "F821", "filename": "probe.py"},
+]
+FULL_PROBE_OUTPUT = json.dumps(FULL_PROBE_ITEMS)
 
 
 class RuffRuleCheck(unittest.TestCase):
@@ -36,10 +38,17 @@ class RuffRuleCheck(unittest.TestCase):
 
     def test_verify_rules_fails_when_f401_or_f841_missing(self):
         for rule in ("F401", "F841"):
-            filtered = "\n".join(line for line in FULL_PROBE_OUTPUT.splitlines() if f": {rule} " not in line)
+            filtered = json.dumps([item for item in FULL_PROBE_ITEMS if item["code"] != rule])
             result = subprocess.CompletedProcess([], 1, filtered, "")
             with patch.object(ruff_check.subprocess, "run", return_value=result):
                 with self.assertRaisesRegex(SystemExit, rule):
+                    ruff_check.verify_rules("ruff")
+
+    def test_verify_rules_fails_on_invalid_json(self):
+        for bad_output in ("not-json", "{}"):
+            result = subprocess.CompletedProcess([], 1, bad_output, "")
+            with patch.object(ruff_check.subprocess, "run", return_value=result):
+                with self.assertRaisesRegex(SystemExit, "invalid JSON"):
                     ruff_check.verify_rules("ruff")
 
 

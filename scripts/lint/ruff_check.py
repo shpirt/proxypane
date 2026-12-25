@@ -1,5 +1,6 @@
 """Check repository-owned Python sources, including new worktree files."""
 import argparse
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -14,13 +15,19 @@ PROBE_RULES = ('F401', 'F841', 'F821')
 def verify_rules(ruff):
     """Exercise required rules against an in-memory probe without touching repository files."""
     probe = subprocess.run(
-        [ruff, *BASE_ARGS, '--output-format', 'concise', '--stdin-filename', 'probe.py', '-'],
+        [ruff, *BASE_ARGS, '--output-format', 'json', '--stdin-filename', 'probe.py', '-'],
         cwd=ROOT, input=PROBE_SOURCE, text=True, capture_output=True
     )
     if probe.returncode != 1:
         sys.exit(f'FAIL: Ruff rule self-check exited {probe.returncode}')
-    lines = probe.stdout.splitlines()
-    missing = [rule for rule in PROBE_RULES if not any(f': {rule} ' in line for line in lines)]
+    try:
+        items = json.loads(probe.stdout)
+    except ValueError:
+        sys.exit('FAIL: Ruff rule self-check returned invalid JSON')
+    if not isinstance(items, list):
+        sys.exit('FAIL: Ruff rule self-check returned invalid JSON')
+    codes = {item.get('code') for item in items if isinstance(item, dict)}
+    missing = [rule for rule in PROBE_RULES if rule not in codes]
     if missing:
         sys.exit(f'FAIL: Ruff rule self-check missed {", ".join(missing)}')
 
