@@ -52,7 +52,7 @@ def build(cxx, node, output):
         ["-shared", "-Wl,-soname," + library.name]
     addon = ["-bundle", "-undefined", "dynamic_lookup"] if darwin else ["-shared"]
     link = ["-L", str(output), "-lppsingbox", "-Wl,-rpath," + str(output)]
-    sources = ["napi_init.cpp", "core_handoff.cpp", "control/control_server.cpp", "control/control_server_engine.cpp",
+    sources = ["napi_init.cpp", "tests/session/restricted_handoff.cpp", "control/control_server.cpp", "control/control_server_engine.cpp",
                "session/log_ring.cpp", "session/protection_queue.cpp", "session/session_owner.cpp",
                "session/session_napi.cpp"]
     loader = ["-D__OHOS__", f'-DPP_CORE_LIBRARY="{library}"']

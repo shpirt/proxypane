@@ -4,7 +4,6 @@
 #include <cerrno>
 #include <chrono>
 #include <climits>
-#include <csignal>
 #include <fcntl.h>
 #include <sstream>
 #include <string>
@@ -13,13 +12,16 @@
 
 namespace {
 // The stable transaction inode serializes admission and journal replacement.
-// A separate lease belongs to the Extension process, never the Ability.
+// UI and VPN leases belong to processes, never to Ability instances. Only
+// successful boot/admit can retain a lock after the transaction guard closes.
 struct File {
     int fd;
     explicit File(const std::string &path, int flags) : fd(open(path.c_str(), flags | O_CLOEXEC | O_NOFOLLOW, 0600)) {}
     ~File() { if (fd >= 0) close(fd); }
     File(const File &) = delete;
     File &operator=(const File &) = delete;
+    // Intentionally leave this close-on-exec fd open until process exit.
+    void KeepUntilExit() { fd = -1; }
     bool Lock() const
     {
         if (fd < 0) return false;
@@ -92,7 +94,9 @@ struct Journal {
 
 bool Gone(int pid)
 {
-    return pid > 0 && kill(pid, 0) == -1 && errno == ESRCH;
+    // Extra proof for restart only. Permission errors or a recycled PID
+    // cannot authorize a handoff, even if the lease is already free.
+    return pid > 0 && getpgid(pid) == -1 && errno == ESRCH;
 }
 
 std::string Transition(const std::string &dir, const std::string &action, const std::string &ui,
@@ -106,12 +110,15 @@ std::string Transition(const std::string &dir, const std::string &action, const 
     if (!s.Read(path)) return "invalid";
     const int pid = getpid();
     const auto saved = [&](const char *result) { return s.Save(path) ? result : "storage"; };
-    const bool owner = s.ui == ui && s.owner == pid;
     if (action == "released") {
         if (s.vpn != pid || s.phase != "stopping") return "ignored";
         s.phase = "released";
         return saved("ok");
     }
+    File uiLease(path + ".ui", O_RDWR | O_CREAT);
+    const bool uiFree = uiLease.Lock();
+    if (!uiFree && (uiLease.fd < 0 || errno != EWOULDBLOCK)) return "storage";
+    const bool owner = !uiFree && s.ui == ui && s.owner == pid;
     if (action == "abort") {
         if (!owner || s.phase == "idle" || op != s.operation || !Token(op) || s.phase == "loading") return "blocked";
         s.phase = "idle";
@@ -133,46 +140,47 @@ std::string Transition(const std::string &dir, const std::string &action, const 
         s.operation = op;
         return saved("ok");
     }
-    const bool exited = free && (s.vpn == 0 || Gone(s.vpn));
     if (action == "admit") {
         // Idle admission requires the live process lease and a fresh launch ticket.
         // A remembered Extension PID can be recycled after the lease is gone.
-        if (s.phase != "idle" || s.operation != ui || !free || s.owner == pid ||
-            kill(s.owner, 0) != 0) return "blocked";
+        if (s.phase != "idle" || s.operation != ui || !free || uiFree || s.owner == pid) return "blocked";
         s.operation = "-";
         s.vpn = pid;
         if (!s.Save(path)) return "storage";
-        lease.fd = -1; // Keep the lock until process exit, even after onDestroy.
+        lease.KeepUntilExit();
         return "ok";
     }
+    const auto exited = [&] { return free && (s.vpn == 0 || Gone(s.vpn)); };
     if (action == "boot") {
+        // Ability recreation in this process reuses its lease. Another UI
+        // cannot replace a live owner's journal, even in idle.
+        if (!uiFree && s.owner != pid) return "blocked";
         if (s.phase == "idle" && owner) return "ok";
         // Only an outstanding handoff requires proof of the old UI's exit.
         // In an idle journal that PID may have been recycled since the last boot.
         if (s.phase != "idle") {
-            if (s.ui == ui || !Gone(s.owner)) return "blocked";
+            if (!uiFree || s.ui == ui || !Gone(s.owner)) return "blocked";
             // An interrupted stop has not authorized a restart. The old UI
             // may have died before sending stop. Reattach to its live VPN
             // under the unchanged selection instead of orphaning it.
             const bool resume = (s.phase == "stopping" || s.phase == "released") &&
-                held && s.vpn > 0 && kill(s.vpn, 0) == 0;
-            if (!exited && !resume) return "blocked";
+                held && s.vpn > 0;
+            if (!exited() && !resume) return "blocked";
         }
         s.owner = pid;
         s.ui = ui;
-        if (s.phase == "armed") {
-            s.phase = "loading";
-            return saved("load");
-        }
+        const bool load = s.phase == "armed";
         // The only installed choice is unchanged. A dead writer before arm or
         // during load rolls back on a fresh boot, never retries a restart.
-        s.phase = "idle";
-        s.operation = "-";
-        return saved("ok");
+        s.phase = load ? "loading" : "idle";
+        if (!load) s.operation = "-";
+        if (!s.Save(path)) return "storage";
+        if (uiFree) uiLease.KeepUntilExit();
+        return load ? "load" : "ok";
     }
     if (!owner) return "blocked";
     if (action == "commit") {
-        if (s.phase != "loading" || !exited || std::string(PpCoreLoadState()) != "ready") return "blocked";
+        if (s.phase != "loading" || !exited() || std::string(PpCoreLoadState()) != "ready") return "blocked";
         s.phase = "idle";
         s.operation = "-";
         s.vpn = 0;
@@ -183,7 +191,7 @@ std::string Transition(const std::string &dir, const std::string &action, const 
         std::chrono::system_clock::now().time_since_epoch()).count();
     if (action == "arm") {
         if (s.operation != op || (s.phase != "released" && s.phase != "ready")) return "blocked";
-        if (!exited) return "waiting";
+        if (!exited()) return "waiting";
         s.phase = "armed";
         s.last = now;
         return saved("ok");
@@ -191,10 +199,10 @@ std::string Transition(const std::string &dir, const std::string &action, const 
     if (s.phase != "idle" || (action != "stop" && action != "offline")) return "blocked";
     if (now >= s.last && now - s.last < 3000) return "limited";
     if (action == "stop") {
-        if (!held || s.vpn <= 0 || kill(s.vpn, 0) != 0) return "unknown";
+        if (!held || s.vpn <= 0) return "unknown";
         s.phase = "stopping";
     } else {
-        if (!exited) return "unknown";
+        if (!exited()) return "unknown";
         s.phase = "ready";
     }
     s.operation = op;
