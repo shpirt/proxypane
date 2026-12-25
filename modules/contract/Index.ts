@@ -3,8 +3,9 @@ export {
   CoreResource, PreparedReload, PreparedSession, SessionPreparation, SocketProtector, TunnelResource
 } from './SessionResources';
 export {
-  AppMode, AppPolicy, checkTunnelPlan, IpPrefix, isBundleName, isIpv4, isIpv6, MAX_APP_BUNDLES,
-  sameTunnelPlan, TunnelPlan
+  AppMode, AppPolicy, AppPolicySelfIssue, checkAppPolicyWithSelf, checkTunnelPlan, countOtherAppBundles, IpPrefix,
+  isBundleName, isIpv4, isIpv6, MAX_APP_BUNDLES, MAX_ONLY_OTHER_APPS, resolveTrustedBundles, sameTunnelPlan,
+  TunnelPlan
 } from './TunnelPlan';
 export {
   CONTROL_PROTOCOL, CONTROL_SOCKET, ControlEvent, ControlEventKind, ControlMethod, ControlRequest, ControlResponse,

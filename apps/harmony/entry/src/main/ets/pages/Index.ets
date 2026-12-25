@@ -375,6 +375,7 @@ struct Index {
           fontScale: this.fontScale,
           mode: this.appProxy.mode,
           bundles: this.appProxy.bundles,
+          selfBundle: this.runtime.self?.bundleName ?? '',
           profileApps: this.session.activeRouting?.profileApps,
           isConnected: this.session.online(),
           busy: this.session.busy(),
@@ -394,6 +395,9 @@ struct Index {
           bottomInset: this.scrollInset(),
           fontScale: this.fontScale,
           selectedBundles: this.appProxy.bundles,
+          selfBundle: this.runtime.self?.bundleName ?? '',
+          onlyMode: this.appProxy.mode === 'only',
+          maxBundles: this.appProxy.mode === 'only' ? 255 : 256,
           onToggleBundle: (pkg: string): void => { this.runtime.appProxyEditor?.toggle([pkg]); },
           onToggleFilteredAll: (filtered: string[]): void => { this.runtime.appProxyEditor?.toggle(filtered); }
         })

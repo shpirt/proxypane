@@ -325,6 +325,42 @@ async function main() {
   assert.deepEqual(checkProfile(body(profile())), { ok: true, code: '', notes: [], nodeCount: 1, appScope: 'all', appCount: 0 });
   assert.deepEqual(checkProfile('{}'), { ok: false, code: 'missing:dns.servers', notes: [] });
 
+  // Self-bundle enforcement works for both official and custom self-signed bundle names.
+  for (const selfBundle of ['com.shpirt.proxypane', 'org.custom.signed.app']) {
+    const others255 = Array.from({ length: contract.MAX_ONLY_OTHER_APPS }, (_, i) => `org.example.app${i}`);
+    const others256 = Array.from({ length: contract.MAX_APP_BUNDLES }, (_, i) => `org.example.app${i}`);
+    assert.equal(contract.checkAppPolicyWithSelf({ mode: 'all', bundles: [] }, selfBundle), '');
+    assert.equal(contract.checkAppPolicyWithSelf({ mode: 'except', bundles: [selfBundle] }, selfBundle), 'unsupported:apps.self_excluded'); // rejects: except allows self bundle
+    assert.equal(contract.checkAppPolicyWithSelf({ mode: 'except', bundles: others256 }, selfBundle), '');
+    assert.equal(contract.checkAppPolicyWithSelf({ mode: 'only', bundles: others255 }, selfBundle), '');
+    assert.equal(contract.checkAppPolicyWithSelf({ mode: 'only', bundles: [...others255, selfBundle] }, selfBundle), '');
+    assert.equal(contract.checkAppPolicyWithSelf({ mode: 'only', bundles: [selfBundle] }, selfBundle), '');
+    assert.equal(contract.checkAppPolicyWithSelf({ mode: 'only', bundles: others256 }, selfBundle),
+      'unsupported:apps.limit_with_self');
+    assert.deepEqual(contract.resolveTrustedBundles(['com.example.a'], selfBundle), ['com.example.a', selfBundle]); // rejects: only omits self bundle
+    assert.deepEqual(contract.resolveTrustedBundles(['com.example.a', selfBundle], selfBundle),
+      ['com.example.a', selfBundle]);
+    assert.deepEqual(contract.resolveTrustedBundles([selfBundle], selfBundle), [selfBundle]);
+    assert.throws(() => contract.resolveTrustedBundles(others256, selfBundle), /unsupported:apps\.limit_with_self/);
+
+    const excludedProfile = body(profile({ inbounds: [{ type: 'tun', exclude_package: [selfBundle] }] }));
+    assert.equal(checkProfile(excludedProfile).ok, true, 'import without selfBundle allows manual override');
+    assert.equal(checkProfile(excludedProfile, undefined, selfBundle).code, 'unsupported:apps.self_excluded');
+    assert.equal(checkProfile(excludedProfile, {
+      routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '', appProxyMode: 'all', appProxyBundles: []
+    }, selfBundle).ok, true);
+    const overOnlyProfile = body(profile({ inbounds: [{ type: 'tun', include_package: others256 }] }));
+    assert.equal(checkProfile(overOnlyProfile, undefined, selfBundle).code, 'unsupported:apps.limit_with_self');
+    const exactOnlyWithSelf = body(profile({ inbounds: [{ type: 'tun', include_package: [...others255, selfBundle] }] }));
+    assert.equal(checkProfile(exactOnlyWithSelf, undefined, selfBundle).ok, true);
+  }
+  assert.throws(() => contract.checkAppPolicyWithSelf({ mode: 'all', bundles: [] }, 'bad'), /invalid_self_bundle/);
+  assert.throws(() => contract.resolveTrustedBundles(['com.example.a'], 'bad'), /invalid_self_bundle/);
+  assert.ok(contract.describeUserError('unsupported:apps.self_excluded').length > 0);
+  assert.ok(contract.describeUserError('profile_unsupported:apps.self_excluded').length > 0);
+  assert.ok(contract.describeUserError('unsupported:apps.limit_with_self').length > 0);
+  assert.ok(contract.describeUserError('profile_unsupported:apps.limit_with_self').length > 0);
+
   // checkTunnelPlan guards the platform adapter against plans without both defaults.
   {
     const plan = deriveSingBox(body(profile())).plan;
@@ -361,8 +397,9 @@ async function main() {
 
   // HarmonyVpnConfig: one-to-one, IPv6 routes via fe80:: (never '::'), defaults flagged, app lists mapped.
   {
+    const selfBundle = 'org.custom.signed.app';
     const plan = deriveSingBox(body(profile())).plan;
-    const config = toVpnConfig(plan);
+    const config = toVpnConfig(plan, selfBundle);
     assert.equal(config.isIPv4Accepted, true);
     assert.equal(config.isIPv6Accepted, true); // rejects: IPv6 not claimed
     assert.equal(config.isBlocking, false);
@@ -380,15 +417,21 @@ async function main() {
       assert.equal(route.hasGateway, false);
       assert.equal(route.isDefaultRoute, route.destination.prefixLength === 0);
     }
-    assert.throws(() => toVpnConfig({ ...plan, routes: plan.routes.slice(0, 1) }), /routes_default/);
-    // App policy: 'only' -> trustedApplications, 'except' -> blockedApplications, never both.
-    const trusted = toVpnConfig({ ...plan, apps: { mode: 'only', bundles: ['com.example.a'] } });
-    assert.deepEqual(trusted.trustedApplications, ['com.example.a']);
+    assert.throws(() => toVpnConfig({ ...plan, routes: plan.routes.slice(0, 1) }, selfBundle), /routes_default/);
+    // App policy: 'only' -> trustedApplications (+ selfBundle), 'except' -> blockedApplications (no selfBundle).
+    const trusted = toVpnConfig({ ...plan, apps: { mode: 'only', bundles: ['com.example.a'] } }, selfBundle);
+    assert.deepEqual(trusted.trustedApplications, ['com.example.a', selfBundle]);
     assert.equal(trusted.blockedApplications, undefined);
-    const blocked = toVpnConfig({ ...plan, apps: { mode: 'except', bundles: ['com.example.a', 'com.example.b'] } });
+    const trustedDedup = toVpnConfig({ ...plan, apps: { mode: 'only', bundles: ['com.example.a', selfBundle] } },
+      selfBundle);
+    assert.deepEqual(trustedDedup.trustedApplications, ['com.example.a', selfBundle]);
+    const blocked = toVpnConfig({ ...plan, apps: { mode: 'except', bundles: ['com.example.a', 'com.example.b'] } },
+      selfBundle);
     assert.deepEqual(blocked.blockedApplications, ['com.example.a', 'com.example.b']); // rejects: excluded apps mapped to the trusted list
     assert.equal(blocked.trustedApplications, undefined);
-    assert.throws(() => toVpnConfig({ ...plan, apps: { mode: 'except', bundles: [] } }), /apps/);
+    assert.throws(() => toVpnConfig({ ...plan, apps: { mode: 'except', bundles: [selfBundle] } }, selfBundle),
+      /unsupported:apps\.self_excluded/);
+    assert.throws(() => toVpnConfig({ ...plan, apps: { mode: 'except', bundles: [] } }, selfBundle), /apps/);
   }
 
   // ProfilePreparation: reads one revision, derives, hands back unopened owners; failure codes.
@@ -403,7 +446,8 @@ async function main() {
       sessionStart(fd, config, workDir) { calls.push(`native:${fd}:${workDir}`); this.config = config; return Promise.resolve(); },
       sessionCancel() {}, sessionStop: async () => {}, sessionDrain: async () => {}, sessionSettle: () => true
     };
-    const preparation = new ProfilePreparation(source, directories, plan => { plans.push(plan); return tunnel; }, binding);
+    const preparation = new ProfilePreparation(source, directories, plan => { plans.push(plan); return tunnel; }, binding,
+      'com.example.self');
     return { preparation, calls, plans, binding, tunnel, source, directories };
   }
   const live = { cancelled: false, whenCancelled: new Promise(() => {}) };

@@ -66,13 +66,17 @@ async function main() {
     throw new Error('missing');
   };
   const { ProfileBinding } = load('ProfileBinding');
-  const binding = new ProfileBinding({ context: { store, filesDir: 'sandbox' }, disposed: () => false });
+  const selfBundle = 'org.custom.signed.app';
+  const binding = new ProfileBinding({ context: { store, filesDir: 'sandbox' }, selfBundle, disposed: () => false });
   assert.equal(await binding.validate({}, 'missing:r1'), 'store_error');
   binding.controller.snapshot = () => ({ selectedMeta: { id: 'b', current: { rev: 2 } } });
   const policy = { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
   const error = await binding.validate(policy, 'a:r1');
   assert.deepEqual(refs, ['missing:r1', 'a:r1']); // rejects: preflight uses selection
   assert.equal(error, '');
+  assert.equal(await binding.validate({ ...policy, appProxyMode: 'except', appProxyBundles: [selfBundle] }, 'a:r1'),
+    'unsupported:apps.self_excluded');
+  assert.equal(await binding.validate({ ...policy, appProxyMode: 'all' }, 'a:r1'), '');
   assert.equal(calls.length, 5);
   console.log('PASS: native import outcomes and revision-specific offline preflight');
 }

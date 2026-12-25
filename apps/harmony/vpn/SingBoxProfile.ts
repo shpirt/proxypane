@@ -6,8 +6,8 @@ import { countProxyNodes, analyzeSingBoxGroups } from './singbox/OutboundGraph';
 import { planSingBoxRouting } from './singbox/RoutingPlan';
 import { deriveRoute } from './singbox/RouteDerivation';
 import {
-  AppPolicy, checkTunnelPlan, DEFAULT_SESSION_POLICY, isLogMode, LogMode, ProfileRoutingCapabilities, SessionPolicy, TunnelPlan,
-  utf8Length, validSessionPolicy
+  AppPolicy, checkAppPolicyWithSelf, checkTunnelPlan, DEFAULT_SESSION_POLICY, isLogMode, LogMode,
+  ProfileRoutingCapabilities, SessionPolicy, TunnelPlan, utf8Length, validSessionPolicy
 } from '@proxypane/contract';
 
 export { analyzeSingBoxGroups, DerivationError, MAX_CONFIG_BYTES, singBoxTunnelPlan };
@@ -80,7 +80,7 @@ function logMode(log?: JsonObject): LogMode | undefined {
 }
 
 /** Throws DerivationError for anything the platform cannot honour or the input cannot be read as. */
-export function deriveSingBox(body: string, policy?: SessionPolicy): SingBoxDerivation {
+export function deriveSingBox(body: string, policy?: SessionPolicy, selfBundle?: string): SingBoxDerivation {
   const effectivePolicy = policy ?? DEFAULT_SESSION_POLICY;
   if (!validSessionPolicy(effectivePolicy)) {
     throw new DerivationError('invalid:policy');
@@ -114,6 +114,12 @@ export function deriveSingBox(body: string, policy?: SessionPolicy): SingBoxDeri
   }
   const plan = singBoxTunnelPlan(effectiveApps);
   checkTunnelPlan(plan);
+  if (selfBundle !== undefined) {
+    const selfIssue = checkAppPolicyWithSelf(plan.apps, selfBundle);
+    if (selfIssue !== '') {
+      throw new DerivationError(selfIssue);
+    }
+  }
   return { plan: plan, config: config, notes: notes, globalSelectorTag: globalSelectorTag, nodeCount: nodeCount,
     logMode: logMode(root['log'] as JsonObject) };
 }

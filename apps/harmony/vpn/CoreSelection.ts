@@ -96,8 +96,8 @@ export interface DerivedProfileCheck extends ProfileCheck {
 }
 
 /** The same derivation the Extension runs at start; no network, no side effects. */
-export function checkProfile(body: string, policy?: SessionPolicy): ProfileCheck {
-  const checked = deriveProfileCheck(body, policy);
+export function checkProfile(body: string, policy?: SessionPolicy, selfBundle?: string): ProfileCheck {
+  const checked = deriveProfileCheck(body, policy, selfBundle);
   if (!checked.ok) {
     return { ok: false, code: checked.code, notes: checked.notes };
   }
@@ -112,9 +112,9 @@ export function checkProfile(body: string, policy?: SessionPolicy): ProfileCheck
 }
 
 /** Derives the core config and returns it alongside validation metadata for native checkConfig. */
-export function deriveProfileCheck(body: string, policy?: SessionPolicy): DerivedProfileCheck {
+export function deriveProfileCheck(body: string, policy?: SessionPolicy, selfBundle?: string): DerivedProfileCheck {
   try {
-    const derived = deriveProfile(body, policy);
+    const derived = deriveProfile(body, policy, selfBundle);
     return {
       ok: true,
       code: '',

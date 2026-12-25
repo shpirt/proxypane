@@ -258,6 +258,12 @@ export function userErrorKey(code: string): string {
     trimmed === 'profile_unsupported:policy.global_no_proxy') {
     return 'error_no_proxy_outbound';
   }
+  if (trimmed === 'unsupported:apps.self_excluded' || trimmed === 'profile_unsupported:apps.self_excluded') {
+    return 'error_apps_self_excluded';
+  }
+  if (trimmed === 'unsupported:apps.limit_with_self' || trimmed === 'profile_unsupported:apps.limit_with_self') {
+    return 'error_apps_limit_with_self';
+  }
   if (trimmed === 'policy_global_ambiguous' || trimmed === 'unsupported:policy.global_ambiguous' ||
     trimmed === 'profile_unsupported:policy.global_ambiguous') {
     return 'error_multiple_outbounds';

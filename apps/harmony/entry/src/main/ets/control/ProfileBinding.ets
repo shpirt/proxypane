@@ -14,6 +14,7 @@ const PROFILE_FORMAT: ProfileFormat = { family: CORE_FAMILY, dialect: CORE_DIALE
 
 interface ProfileBindingPorts {
   context: common.UIAbilityContext;
+  selfBundle: string;
   session: UiSessionCoordinator;
   nodes: UiNodesController;
   preferences: SessionPreferencesStore;
@@ -122,7 +123,7 @@ export class ProfileBinding {
   async validate(policy: SessionPolicy, ref: string): Promise<string> {
     if (!ref) return '';
     try {
-      const checked = checkProfile(await this.store.readBody(ref, PROFILE_FORMAT), policy);
+      const checked = checkProfile(await this.store.readBody(ref, PROFILE_FORMAT), policy, this.ports.selfBundle);
       return checked.ok ? '' : checked.code;
     } catch (_error) {
       return 'store_error';

@@ -20,11 +20,54 @@ export interface AppPolicy {
 
 /** VpnConfig accepts at most 256 trusted or blocked bundle names from API 23 (js-apis-net-vpnextension). */
 export const MAX_APP_BUNDLES = 256;
+/** 'only' (trustedApplications) reserves one slot for the app's own bundle under MAX_APP_BUNDLES. */
+export const MAX_ONLY_OTHER_APPS = MAX_APP_BUNDLES - 1;
 // Bundle names: 7-128 characters, a letter first, dot-separated segments of letters, digits and '_'.
 const BUNDLE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
 
 export function isBundleName(value: string): boolean {
   return value.length >= 7 && value.length <= 128 && BUNDLE.test(value);
+}
+
+export type AppPolicySelfIssue = '' | 'unsupported:apps.self_excluded' | 'unsupported:apps.limit_with_self';
+
+/** Counts bundle entries other than the runtime app bundle. */
+export function countOtherAppBundles(bundles: string[], selfBundle: string): number {
+  let count = 0;
+  for (let i = 0; i < bundles.length; i++) {
+    if (bundles[i] !== selfBundle) {
+      count++;
+    }
+  }
+  return count;
+}
+
+/** Validates an effective AppPolicy against the runtime app bundle name. */
+export function checkAppPolicyWithSelf(apps: AppPolicy, selfBundle: string): AppPolicySelfIssue {
+  if (!isBundleName(selfBundle)) {
+    throw new Error('invalid_self_bundle');
+  }
+  if (apps.mode === 'except' && apps.bundles.includes(selfBundle)) {
+    return 'unsupported:apps.self_excluded';
+  }
+  if (apps.mode === 'only' && countOtherAppBundles(apps.bundles, selfBundle) > MAX_ONLY_OTHER_APPS) {
+    return 'unsupported:apps.limit_with_self';
+  }
+  return '';
+}
+
+/** Returns trustedApplications for 'only' mode with selfBundle included and deduplicated. */
+export function resolveTrustedBundles(bundles: string[], selfBundle: string): string[] {
+  if (!isBundleName(selfBundle)) {
+    throw new Error('invalid_self_bundle');
+  }
+  if (bundles.includes(selfBundle)) {
+    return bundles.slice();
+  }
+  if (bundles.length > MAX_ONLY_OTHER_APPS) {
+    throw new Error('unsupported:apps.limit_with_self');
+  }
+  return bundles.concat([selfBundle]);
 }
 
 export interface TunnelPlan {
