@@ -199,3 +199,103 @@ class AffectedTests(unittest.TestCase):
                 args = SimpleNamespace(reuse=prior, target=None, width=width)
                 self.assertEqual(a.execute(selection, args), expected)
             verify.assert_called_once_with(a.ui_run.RUNS / 'run-phone', 'latency', ['N01'], 'sm')
+
+    def test_discover_local_env_and_default_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tsc = root / 'scripts/lint/node_modules/typescript/lib/tsc.js'
+            tsc.parent.mkdir(parents=True)
+            tsc.write_text('// tsc')
+            venv_ruff = root / '.venv/bin/ruff'
+            venv_ruff.parent.mkdir(parents=True)
+            venv_ruff.write_text('#!/bin/sh\n')
+            bin_dir = root / 'bin'
+            bin_dir.mkdir()
+            for name in ('node', 'go'):
+                tool = bin_dir / name
+                tool.write_text('#!/bin/sh\n')
+                tool.chmod(0o755)
+
+            base = {'PATH': str(bin_dir), 'PP_NODE': '', 'PP_GO': '/explicit/go'}
+            env, sources = a.discover_local_env(base, root=root)
+            self.assertEqual(env['PP_NODE'], '')
+            self.assertEqual(env['PP_GO'], '/explicit/go')
+            self.assertEqual(env['PP_TSC'], str(tsc))
+            self.assertEqual(env['PP_RUFF'], str(venv_ruff))
+            self.assertEqual(sources, {'PP_NODE': 'env', 'PP_TSC': 'auto', 'PP_RUFF': 'auto', 'PP_GO': 'env'})
+            self.assertNotIn('PP_TSC', base)
+
+        with patch.object(a.subprocess, 'run') as run:
+            run.return_value = subprocess.CompletedProcess([], 0)
+            self.assertEqual(a.resolve_default_base(Path('.')), 'origin/main')
+            run.side_effect = [subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0)]
+            self.assertEqual(a.resolve_default_base(Path('.')), 'main')
+            run.side_effect = [subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 1)]
+            with self.assertRaisesRegex(RuntimeError, 'cannot resolve default base'):
+                a.resolve_default_base(Path('.'))
+
+    def test_local_cli_validation_and_run_ark_lint(self):
+        for argv in (['--local'], ['--base', ''], ['--base', '   ']):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                a.main(argv)
+            self.assertEqual(cm.exception.code, 2)
+
+        with patch.object(a.subprocess, 'run', side_effect=[
+            subprocess.CompletedProcess([], 0),
+            subprocess.CompletedProcess([], 2),
+            subprocess.CompletedProcess([], 1),
+            OSError('boom'),
+        ]):
+            self.assertEqual(a.run_ark_lint(Path('.')), 'PASS')
+            self.assertEqual(a.run_ark_lint(Path('.')), 'NOT RUN')
+            self.assertEqual(a.run_ark_lint(Path('.')), 'FAIL')
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(a.run_ark_lint(Path('.')), 'FAIL')
+
+    def test_local_mode_runs_real_ci_and_ark_lint_under_unified_contract(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(a, 'ROOT', Path(tmp)), \
+                patch.object(a, 'host_key', return_value=None), \
+                patch.object(a.change_scope, 'git', return_value=b'deadbeef'), \
+                patch.object(a, 'discover_local_env', side_effect=lambda base_env, **_: (dict(base_env), {k: 'missing' for k in ('PP_NODE', 'PP_TSC', 'PP_RUFF', 'PP_GO')})), \
+                patch.object(a.ci, 'CHECKS', (('ok', [sys.executable, '-c', 'pass'], ()),)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            selection = dict(host=['ok'], manual=[a.ARK_LINT], ui={}, base='base')
+            for ark_status, strict, expected_code in (('PASS', '0', 0), ('NOT RUN', '0', 2), ('NOT RUN', '1', 1), ('FAIL', '0', 1)):
+                with self.subTest(ark_status=ark_status, strict=strict), \
+                        patch.dict(a.os.environ, {'PP_CI_STRICT': strict}, clear=True), \
+                        patch.object(a, 'run_ark_lint', return_value=ark_status) as lint:
+                    code = a.execute(selection, SimpleNamespace(reuse=None, local=True, target=None, width=None))
+                    self.assertEqual(code, expected_code)
+                    lint.assert_called_once()
+                    receipt = next(Path(tmp).glob('build/checks/*.json'))
+                    data = json.loads(receipt.read_bytes())
+                    self.assertEqual(data['arkLint'], ark_status)
+                    receipt.unlink()
+
+            with patch.dict(a.os.environ, {'PP_CI_STRICT': '0'}, clear=True), \
+                    patch.object(a, 'run_ark_lint', return_value='PASS') as lint:
+                mixed = dict(host=['ok'], manual=[a.ARK_LINT, 'manual review'], ui={}, base='base')
+                self.assertEqual(a.execute(mixed, SimpleNamespace(reuse=None, local=True, target=None, width=None)), 2)
+                lint.assert_called_once()
+                next(Path(tmp).glob('build/checks/*.json')).unlink()
+
+            with patch.dict(a.os.environ, {'PP_CI_STRICT': '0'}, clear=True), \
+                    patch.object(a, 'run_ark_lint', side_effect=AssertionError('must not run')):
+                no_ark = dict(host=['ok'], manual=[], ui={}, base='base')
+                self.assertEqual(a.execute(no_ark, SimpleNamespace(reuse=None, local=True, target=None, width=None)), 0)
+                next(Path(tmp).glob('build/checks/*.json')).unlink()
+
+    def test_local_mode_host_failure_with_missing_tool_returns_fail(self):
+        checks = (('bad', [sys.executable, '-c', 'raise SystemExit(1)'], ()), ('needs', ['{PP_TOOL}'], ('PP_TOOL',)))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(a, 'ROOT', Path(tmp)), \
+                patch.object(a, 'host_key', return_value=None), \
+                patch.object(a.change_scope, 'git', return_value=b'deadbeef'), \
+                patch.object(a, 'discover_local_env', return_value=({'PP_CI_STRICT': '0'}, {'PP_NODE': 'missing'})), \
+                patch.object(a.ci, 'CHECKS', checks), \
+                patch.object(a, 'run_ark_lint', side_effect=AssertionError('must not run on host failure')), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            selection = dict(host=['bad', 'needs'], manual=[a.ARK_LINT], ui={}, base='base')
+            self.assertEqual(a.execute(selection, SimpleNamespace(reuse=None, local=True, target=None, width=None)), 1)
+            data = json.loads(next(Path(tmp).glob('build/checks/*.json')).read_bytes())
+            self.assertEqual(data['host'], 'FAIL')
+            self.assertEqual(data['arkLint'], 'NOT RUN')

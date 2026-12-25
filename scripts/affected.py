@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import sys
 import subprocess
 import uuid
@@ -132,8 +133,70 @@ def plan(base):
     return selected
 
 
-def host_key(host, committed=False):
+def resolve_default_base(root=ROOT):
+    """Pick origin/main when present, else local main."""
+    for ref in ('origin/main', 'main'):
+        res = subprocess.run(['git', 'rev-parse', '--verify', '--quiet', ref], cwd=root, capture_output=True)
+        if res.returncode == 0:
+            return ref
+    raise RuntimeError('cannot resolve default base (neither origin/main nor main exists); pass --base <ref>')
+
+
+def _first_existing(candidates):
+    for candidate in candidates:
+        if candidate is not None and Path(candidate).is_file():
+            return str(candidate)
+    return None
+
+
+def discover_local_env(base_env, root=ROOT, which=shutil.which):
+    """Return (env_copy, sources) without mutating base_env or overriding explicit PP_* entries."""
+    env = dict(base_env)
+    sources = {}
+    path_env = env.get('PATH')
+
+    def lookup(cmd):
+        return which(cmd, path=path_env) if path_env is not None else which(cmd)
+
+    tsc_path = root / 'scripts/lint/node_modules/typescript/lib/tsc.js'
+    candidates = {
+        'PP_NODE': lambda: lookup('node'),
+        'PP_TSC': lambda: str(tsc_path) if tsc_path.is_file() else None,
+        'PP_RUFF': lambda: _first_existing(
+            (root / '.venv/bin/ruff', root / '.venv/Scripts/ruff.exe', lookup('ruff'))
+        ),
+        'PP_GO': lambda: lookup('go'),
+    }
+    for name, finder in candidates.items():
+        if name in env:
+            sources[name] = 'env'
+            continue
+        found = finder()
+        if found:
+            env[name] = str(found)
+            sources[name] = 'auto'
+        else:
+            sources[name] = 'missing'
+    return env, sources
+
+
+def run_ark_lint(root=ROOT):
+    """Run scripts/ark_lint.py and map its exit code to PASS / NOT RUN / FAIL."""
+    try:
+        result = subprocess.run([sys.executable, '-B', str(root / 'scripts/ark_lint.py')], cwd=root)
+    except OSError as error:
+        print(f'FAIL: DevEco ArkTS lint ({error})', file=sys.stderr)
+        return 'FAIL'
+    if result.returncode == 0:
+        return 'PASS'
+    if result.returncode == 2:
+        return 'NOT RUN'
+    return 'FAIL'
+
+
+def host_key(host, committed=False, environ=None):
     """Compare saved files to HEAD, independent of staged state and subsequent local edits."""
+    env = os.environ if environ is None else environ
     digest = hashlib.sha256()
     def add(value):
         digest.update(value.encode() + b'\0')
@@ -141,7 +204,7 @@ def host_key(host, committed=False):
     add(platform.platform())
     add(sys.version)
     if any(n in host for n in (BRIDGE, TCP, TUN, NATIVE)):
-        clang = ci.tool_path('clang++')
+        clang = ci.tool_path('clang++', path_env=env.get('PATH'))
         if not clang:
             return None
         add(subprocess.check_output([clang, '--version'], text=True))
@@ -150,7 +213,7 @@ def host_key(host, committed=False):
             continue
         add(name)
         for tool in tools:
-            path = ci.tool_path(os.environ.get(tool, ''))
+            path = ci.tool_path(env.get(tool, ''), path_env=env.get('PATH'))
             if not path or not Path(path).is_file():
                 return None
             add(ui_build.sha(Path(path)))
@@ -229,22 +292,37 @@ def execute(selection, args):
 
 def run_checks(selection, args, record):
     checks = [check for check in ci.CHECKS if check[0] in selection['host']]
-    key = host_key(selection['host']) if len(checks) > 1 else None
+    local = getattr(args, 'local', False)
+    if local:
+        env, sources = discover_local_env(os.environ, root=ROOT)
+        print('Tools:', ', '.join(f'{name}={status}' for name, status in sources.items()), flush=True)
+    else:
+        env = os.environ
+    key = host_key(selection['host'], environ=env) if len(checks) > 1 else None
     old = {}
-    if args.reuse and os.getenv('PP_CI_STRICT', '0') == '0':
+    if args.reuse and env.get('PP_CI_STRICT', '0') == '0':
         old = json.loads(args.reuse.read_bytes())
         if (not isinstance(old, dict) or old.get('finished') is not True or old.get('result') not in ('PASS', 'NOT RUN')
                 or not isinstance(old.get('ui'), dict) or not key
-                or key != host_key(selection['host'], committed=True) or old.get('key') != key):
+                or key != host_key(selection['host'], committed=True, environ=env) or old.get('key') != key):
             old = {}
     if old.get('host') == 'PASS':
         record['reused']['host'] = args.reuse.name
         print('Reusing verified host suites; rerunning repository rules and lint')
         checks = [check for check in checks if check[0] in (REPO, ci.TS_LINT, ci.PY_LINT)]
-    failed = ci.main(checks=checks)
-    missing = any(not os.environ.get(tool) for _, _, tools in checks for tool in tools)
+    failed = ci.main(checks=checks, environ=env)
+    missing = any(not env.get(tool) for _, _, tools in checks for tool in tools)
     record.update(key=key, host='FAIL' if failed else 'NOT RUN' if missing else 'PASS')
-    skipped = missing or bool(selection['manual'])
+    ark_status = None
+    if local and ARK_LINT in selection['manual']:
+        ark_status = 'NOT RUN' if failed else run_ark_lint(ROOT)
+        print(f'{ark_status}: DevEco ArkTS lint', flush=True)
+        record['arkLint'] = ark_status
+        strict = env.get('PP_CI_STRICT', '0') == '1'
+        if ark_status == 'FAIL' or (strict and ark_status == 'NOT RUN'):
+            failed = 1
+    remaining_manual = [item for item in selection['manual'] if not (local and item == ARK_LINT)]
+    skipped = missing or (ark_status == 'NOT RUN') or bool(remaining_manual)
     for fixture, cases in selection['ui'].items():
         if failed:
             break
@@ -272,21 +350,28 @@ def run_checks(selection, args, record):
             raise ValueError('Unexpected UI exit code')
         failed = code == 1
         skipped |= code == 2
-    if key and key != host_key(selection['host']):
+    if key and key != host_key(selection['host'], environ=env):
         raise ValueError('Inputs changed during validation')
     record['result'] = 'FAIL' if failed else 'NOT RUN' if skipped else 'PASS'
     return 1 if failed else 2 if skipped else 0
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--base', required=True, help='verified branch or commit')
+    parser.add_argument('--base', default=None, help='verified branch or commit (default: origin/main or main)')
     parser.add_argument('--run', action='store_true')
+    parser.add_argument('--local', action='store_true',
+                        help='discover local host tools when PP_* is unset and run scripts/ark_lint.py when required (requires --run)')
     parser.add_argument('--target', help='one local emulator')
     parser.add_argument('--width', choices=['sm', 'md', 'lg'])
     parser.add_argument('--reuse', type=Path, help='explicit local checks receipt to compare after committing')
-    args = parser.parse_args()
-    selection = plan(args.base)
+    args = parser.parse_args(argv)
+    if args.base is not None and not args.base.strip():
+        parser.error('--base must not be empty')
+    if args.local and not args.run:
+        parser.error('--local requires --run')
+    base = args.base if args.base is not None else resolve_default_base(ROOT)
+    selection = plan(base)
     print(json.dumps(selection, indent=2, ensure_ascii=False), flush=True)
     return execute(selection, args) if args.run else 0
 

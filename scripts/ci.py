@@ -45,13 +45,21 @@ CHECKS = (
      ("PP_NODE", "PP_TSC")),
 )
 SESSION_TS_CONSUMERS = {"session coordinator tests", "native session tests", "device fixture tests"}
+MUTATIONS = tuple(
+    (
+        f"{group} mutations",
+        [sys.executable, f"tests/{group}/run_mutations.py", "--node", "{PP_NODE}", "--tsc", "{PP_TSC}"],
+        ("PP_NODE", "PP_TSC"),
+    )
+    for group in ("profile", "session")
+)
 
 
-def tool_path(value):
+def tool_path(value, path_env=None):
     """An explicit path is made absolute; a bare name is looked up on PATH (None when not found)."""
     if os.sep in value or (os.altsep and os.altsep in value):
         return os.path.abspath(value)
-    return shutil.which(value)
+    return shutil.which(value, path=path_env) if path_env is not None else shutil.which(value)
 
 
 def prepare_shared_session_ts(checks, environ, out_dir):
@@ -62,7 +70,8 @@ def prepare_shared_session_ts(checks, environ, out_dir):
     node_raw, tsc_raw = environ.get("PP_NODE"), environ.get("PP_TSC")
     if not node_raw or not tsc_raw:
         return None
-    node, tsc = tool_path(node_raw), tool_path(tsc_raw)
+    path_env = environ.get("PATH")
+    node, tsc = tool_path(node_raw, path_env=path_env), tool_path(tsc_raw, path_env=path_env)
     if node is None or tsc is None:
         return None
     t0 = time.monotonic()
@@ -87,19 +96,23 @@ def main(checks=CHECKS, environ=os.environ, *, require_all=False):
         shared_ts = prepare_shared_session_ts(checks, environ, shared_dir)
         if shared_ts is not None and shared_ts[0]:
             print(f"PASS: shared session TS compile ({shared_ts[2]:.2f}s)")
+        path_env = environ.get("PATH")
         for name, command, tools in checks:
-            missing = [tool for tool in tools if not environ.get(tool)]
-            if missing:
-                not_run += 1
-                print(f"NOT RUN: {name} (set {', '.join(missing)})")
-                continue
-            resolved = {tool: tool_path(environ[tool]) for tool in tools}
-            unresolved = [f"{tool}={environ[tool]}" for tool, path in resolved.items()
-                          if path is None or not Path(path).is_file()]
+            configured = {tool: environ[tool] for tool in tools if environ.get(tool)}
+            resolved = {tool: tool_path(value, path_env=path_env) for tool, value in configured.items()}
+            unresolved = [
+                f"{tool}={configured[tool]}" for tool, path in resolved.items()
+                if path is None or not Path(path).is_file()
+            ]
             if unresolved:
                 # A configured but unusable tool is a failure, not a skipped check.
                 failed += 1
                 print(f"FAIL: {name} ({', '.join(unresolved)} not found)")
+                continue
+            missing = [tool for tool in tools if tool not in configured]
+            if missing:
+                not_run += 1
+                print(f"NOT RUN: {name} (set {', '.join(missing)})")
                 continue
             if name in SESSION_TS_CONSUMERS and shared_ts is not None and not shared_ts[0]:
                 failed += 1
@@ -148,10 +161,7 @@ def cli(argv=None):
     args = parser.parse_args(argv)
     if not args.with_mutations:
         return main()
-    mutations = tuple((f'{group} mutations',
-                       [sys.executable, f'tests/{group}/run_mutations.py', '--node', '{PP_NODE}', '--tsc', '{PP_TSC}'],
-                       ('PP_NODE', 'PP_TSC')) for group in ('profile', 'session'))
-    return main(CHECKS + mutations, require_all=True)
+    return main(CHECKS + MUTATIONS, require_all=True)
 
 
 if __name__ == "__main__":
