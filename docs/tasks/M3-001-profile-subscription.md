@@ -1,6 +1,6 @@
 # M3-001：配置与订阅管理
 
-- 状态：blocked（代码已合并并复核，剩余真机验证需要可控 HTTPS 端点和隔离故障构建）
+- 状态：blocked（代码已合并并复核，剩余真机验证需要可控 HTTPS 端点和仅扩展异常终止环境）
 - 负责人：应用与配置仓库负责人
 - 依赖：M2-001、M2-002、M2-003
 - 关联：[项目章程 P01](../project-charter.md#首版范围)、[架构订阅与配置边界](../architecture.md#平台回调与资源所有权)、[ADR 0009](../decisions/0009-profile-storage-and-secrets.md)、[路线图](../roadmap.md#首批任务)
@@ -41,6 +41,6 @@
 
 ## 阻塞与下一步
 
-- 配置维护者在隔离故障构建可用时复测 B1。只终止扩展、保持 UI 存活，检查配置操作不会被旧快照锁住。普通断开重连不能代替此场景。
+- 商业固件 `hdc shell kill -9` 已有 `Operation not permitted` 失败证据（见[平板真机证据](../evidence/2026-11-27-m3-001-profile-subscription.md)）。复测 B1 不限定单一杀进程或故障注入方式，但必须同时满足：① 仅 VPN Extension 异常终止；② UI 原进程持续存活；③ 不依赖正常停止流程或最终状态事件；④ 配置操作解除旧会话锁定并能重新连接。任何仍经过正常清理流程的平台侧停止均不足以替代异常终止场景。
 - 早期真机对照见[导入白名单与内核校验](../evidence/2026-12-01-phone-allowlist-checkconfig.md)和[本地 DNS](../evidence/2026-12-01-phone-local-dns-pp-box-4.md)。`dns.servers[].type = "local"` 已在 `pp-box-4` 中通过 `harmonyLocalTransport` + `HarmonyNetworkMonitor` 物理网络 DNS 采集接入并放开（`dhcp`/`mdns` 仍拒绝）。
 - [M4-006 平板验证](../evidence/2026-12-20-profile-validation.md#平板真机)覆盖真实下载与响应边界注入，[M4-007 普通包](../evidence/2026-12-20-core-runtime.md#普通包与清理)覆盖已有订阅刷新。待 [M3-006 测试端点](M3-006-quality-audit.md#阻塞与下一步)就绪，从已保存的合成订阅链接分别返回相同、无效和有效新正文，核对修订保留与替换。

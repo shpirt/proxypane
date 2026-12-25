@@ -2,7 +2,7 @@
 
 > 本任务中的日志脱敏与诊断复制记录对应当时版本。当前内核日志与导出行为见 [M3-008](M3-008-log-improvements.md)。
 
-- 状态：in_progress（平板首次授权已修复，保护调用阻塞时断开待验证）
+- 状态：in_progress（平板首次授权已修复，持续新拨号并发下的真机断开与资源回收待验证）
 - 负责人：会话与平台集成负责人
 - 依赖：M1-001/002/004 的技术结论；M2-001 正式工程基线与签名装机证据
 - 关联：[架构](../architecture.md#会话与事件)、[控制通道 v2](../decisions/0007-control-channel-v2.md)、[M1 Go 条件](../reviews/2026-10-11-m1-go-review.md#进入-m2-的条件)、[路线图完整范围](../roadmap.md#首批任务)
@@ -357,5 +357,10 @@ python3 apps/harmony/build.py --core sing-box --core-artifacts <固定产物目�
 - 主机测试不证明真实 fd、线程、回调、VPN 会话或订阅已释放；这些由后续驱动契约与真机证据验证。
 - `whenCancelled` 可唤醒合作式等待，但不能中断平台 Native 调用；启动和清理仍须等待实际工作结算。启动超时不代表清理完成，停止等待上限仅结算调用方等待，不中断清理。不得把该切片单独作为生产 VPN 生命周期实现。
 - [sing-box 1.14.7 升级](../evidence/2026-12-01-sing-box-1147-pp-box-3.md)和[热切换与网络重置](../evidence/2026-12-01-phone-hot-mode-reset-network.md)是历史对照，当前 ABI 见[内核清单](../../config/cores.json)。
-- [手机 IPv6 与切网](../evidence/2026-12-01-phone-ipv6-deep-verify.md)已补测。[平板首次拒权](../evidence/2026-12-20-q1-close.md#平板首次授权)提示与重试入口 PASS，但重新授权后两轮建连均 FAIL，手动再连恢复。修正扩展读取启动参数的路径后，[首次允许、拒权后再次允许和已授权重连](../evidence/2026-12-20-vpn-authorization.md)在平板 PASS。会话维护者下一步按[故障夹具](../../tests/device-fixtures/fault-protect.md)验证保护调用阻塞时断开，缺少按会话和请求定向挂起的构建。飞行模式与无网恢复、100 次启停和长期 RSS 观察暂缓，不能用[平板快速停启](../evidence/2026-12-20-sing-box-baseline.md)代替。
+- [手机 IPv6 与切网](../evidence/2026-12-01-phone-ipv6-deep-verify.md)已补测。[平板首次拒权](../evidence/2026-12-20-q1-close.md#平板首次授权)提示与重试入口 PASS，但重新授权后两轮建连均 FAIL，手动再连恢复。修正扩展读取启动参数的路径后，[首次允许、拒权后再次允许和已授权重连](../evidence/2026-12-20-vpn-authorization.md)在平板 PASS。
+- 保护阻塞与断开竞态现按两类互补链路分工：
+  - 主机确定性回归由两条互补链路分别覆盖（不混为一谈）：① 真实 C++ 桥接与 Node-API 插件配合模拟内核/平台（`native/bridge/tests/run_session_tests.py`）；② 真实 TS `SessionCoordinator` 与 `ResourceSessionDriver` 配合模拟内核/隧道的精确定点挂起重放（`tests/device-fixtures/fault-protect.cjs`）。
+  - 真机侧不再常规维护专用定点挂起故障包（降为出现真实停止卡死、资源残留、平台回归或修改保护桥接协议时的条件触发深入调查，见[故障夹具](../../tests/device-fixtures/fault-protect.md)）。下一步在正常签名候选包上制造**持续新建并发 TCP/UDP/DNS 拨号**（单一大文件下载复用 socket 不算数）期间触发正常停止，重复 5–10 轮核对停止终态、Extension 退出、TUN/路由回收及重连正对照，并区分停止中旧会话外发与断开后系统正常直连。**该真机实验即使连续通过 10 轮，也只证明受测负载下的停止与回收行为，不能宣称已命中 OS `protect()` 阻塞竞态**；OS `protect()` 永不结算、撤销回调顺序、商业系统 fd 生命周期、ArkTS/IPC 调度与真实保护失败外发仍属主机无法证明的平台边界。
+  - [M1 Go 条件 C4](../reviews/2026-10-11-m1-go-review.md#进入-m2-的条件) 的全部安全边界保持不变：保护失败拒发、停止开始后旧会话不接纳新受保护拨号、迟到成功不恢复已取消拨号、已交出 fd 副本不提前关闭/复用、排空超时不提前宣称释放、真实出口保护失败外部负对照均不放宽。
+- 原有未完成事项逐项归属：`cache.db` 沙箱落盘与工作目录清理随本轮真机断开回收一并核查；长期 RSS 观察转归 [M2-001 空闲资源与异常耗电风险基线](M2-001-project-baseline.md#性能预算) 及 [testing.md](../testing.md#公开发布前门禁) 专项压测；飞行模式/无网恢复与 100 次启停归属 [testing.md](../testing.md#真机最低验收矩阵) 的发布分层门禁，不能用[平板快速停启](../evidence/2026-12-20-sing-box-baseline.md)代替。
 - 原切片移交的配置导入、兼容性和未知键诊断见 [M3-001](M3-001-profile-subscription.md)。
