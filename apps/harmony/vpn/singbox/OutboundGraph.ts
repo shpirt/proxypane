@@ -8,6 +8,7 @@ export interface OutboundClasses {
   directTags: string[];
   globalCandidates: string[];
   allTags: Set<string>;
+  namedTags: Set<string>;
   proxyOnly: Set<string>;
   groupTags: Set<string>;
 }
@@ -45,13 +46,15 @@ export function collectOutboundClasses(root: JsonObject): OutboundClasses {
   const blockTags = new Set<string>();
   const directTags: string[] = [];
   const allTags = new Set<string>();
+  const namedTags = new Set<string>();
   const proxyOnly = new Set<string>();
   const groups = new Map<string, Json[]>();
   for (const section of ['outbounds', 'endpoints']) {
     arrayAt(root, section, section).forEach((item: Json, index: number) => {
       if (!isObject(item)) return;
       // option.checkOutbounds shares a namespace across sections and uses the
-      // section-local index for anonymous entries. Keep those out of the picker.
+      // section-local index for anonymous entries. Classify by effective tag,
+      // but keep anonymous entries out of the Global picker UI.
       const rawTag = item['tag'];
       const tag = typeof rawTag === 'string' && rawTag.length > 0 ? rawTag : String(index);
       const type = item['type'];
@@ -59,7 +62,9 @@ export function collectOutboundClasses(root: JsonObject): OutboundClasses {
         throw new DerivationError(`invalid:${section}[${index}].tag`);
       }
       allTags.add(tag);
-      if (tag !== rawTag) return;
+      if (tag === rawTag) {
+        namedTags.add(tag);
+      }
       if (type === 'block') {
         blockTags.add(tag);
       } else if (type === 'direct') {
@@ -77,8 +82,9 @@ export function collectOutboundClasses(root: JsonObject): OutboundClasses {
   return {
     blockTags: blockTags,
     directTags: directTags,
-    globalCandidates: Array.from(allTags).filter((tag: string) => proxyOnly.has(tag)),
+    globalCandidates: Array.from(namedTags).filter((tag: string) => proxyOnly.has(tag)),
     allTags: allTags,
+    namedTags: namedTags,
     proxyOnly: proxyOnly,
     groupTags: new Set<string>(groups.keys())
   };
