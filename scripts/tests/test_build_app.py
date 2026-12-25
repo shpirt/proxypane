@@ -95,7 +95,7 @@ REGISTRY = {"schemaVersion": 1, "cores": [
 SINGBOX = REGISTRY["cores"][0]["build"]
 
 
-MODULE = {"app": {"versionName": "0.9.7"}, "module": {"name": "entry", "extensionAbilities": [{"name": "VpnAbility", "type": "vpn", "exported": False}]}}
+MODULE = {"app": {"versionName": "0.9.7", "debug": True}, "module": {"name": "entry", "extensionAbilities": [{"name": "VpnAbility", "type": "vpn", "exported": False}]}}
 
 
 def make_hap(libraries, module=None):
@@ -255,6 +255,34 @@ class Package(unittest.TestCase):
         with self.assertRaisesRegex(BuildError, "not a module configuration"):
             self.check(make_hap(libraries, {}))
 
+    def test_app_metadata_debug_flag_and_version(self):
+        self.assertEqual(
+            build_app.check_app_metadata(json.dumps({"app": {"versionName": "0.9.7", "debug": True}}), "debug"),
+            "0.9.7",
+        )
+        self.assertEqual(
+            build_app.check_app_metadata(json.dumps({"app": {"versionName": "0.9.7", "debug": False}}), "release"),
+            "0.9.7",
+        )
+        for mode, app_meta, pattern in (
+            ("release", {"versionName": "0.9.7", "debug": True}, "app.debug"),
+            ("debug", {"versionName": "0.9.7", "debug": False}, "app.debug"),
+            ("release", {"versionName": "0.9.7"}, "app.debug"),
+            ("release", {"versionName": "0.9.7", "debug": 0}, "app.debug"),
+            ("debug", {"versionName": "0.9.7", "debug": 1}, "app.debug"),
+            ("debug", {"versionName": "  ", "debug": True}, "versionName"),
+            ("debug", {"debug": True}, "versionName"),
+        ):
+            with self.subTest(mode=mode, app_meta=app_meta), self.assertRaisesRegex(BuildError, pattern):
+                build_app.check_app_metadata(json.dumps({"app": app_meta}), mode)
+        with self.assertRaisesRegex(BuildError, "lacks app object"):
+            build_app.check_app_metadata(json.dumps({"app": []}), "debug")
+        with self.assertRaisesRegex(BuildError, "not valid JSON"):
+            build_app.check_app_metadata("{", "debug")
+        for raw_root in ("[]", "null", "123"):
+            with self.subTest(raw_root=raw_root), self.assertRaisesRegex(BuildError, "not a JSON object"):
+                build_app.check_app_metadata(raw_root, "debug")
+
     def test_rejects_a_packaged_core_other_than_the_input(self):
         other = make_elf("libppsingbox.so", exports=EXPORTS, payload=b"another build")
         with self.assertRaisesRegex(BuildError, "not the input build"):
@@ -295,6 +323,8 @@ class Main(unittest.TestCase):
         self.packaged = {build_app.BRIDGE: make_elf(build_app.BRIDGE, []),
                          build_app.RUNTIME: make_elf(build_app.RUNTIME)}
         self.builds = self.cleans = 0
+        self.last_build_mode = None
+        self.override_debug = None
         patches = [mock.patch.object(build_app, "ROOT", base / "root"), mock.patch.object(build_app, "APP", base / "app"),
                    mock.patch.object(build_app, "REGISTRY", self.registry),
                    mock.patch.object(build_app, "INPUTS", base / "app/.core-inputs"),
@@ -314,15 +344,22 @@ class Main(unittest.TestCase):
             {"module": "example.com/m", "version": "v1.0.0", "goSum": checksum, "licenseFile": name,
              "licenseSha256": digest, "license": spdx}]}))
 
-    def fake_cli(self, command, **_):
+    def fake_cli(self, command, cwd=None, **_):
         if 'clean' in command:
             self.cleans += 1
         if "--modules" in command:
             self.builds += 1
-            self.hap.parent.mkdir(parents=True, exist_ok=True)
+            mode = command[command.index("--build-mode") + 1]
+            self.last_build_mode = mode
+            app_dir = Path(cwd) if cwd else build_app.APP
+            hap_path = app_dir / build_app.HAP.relative_to(build_app.APP)
+            hap_path.parent.mkdir(parents=True, exist_ok=True)
             # Like the real build, package the core library that build.py staged.
-            core = (build_app.INPUTS / "libppsingbox.so").read_bytes()
-            self.hap.write_bytes(make_hap({"libppsingbox.so": core, **self.packaged}).getvalue())
+            staged = app_dir / ".core-inputs" / "libppsingbox.so"
+            core = (staged if staged.is_file() else build_app.INPUTS / "libppsingbox.so").read_bytes()
+            module = json.loads(json.dumps(MODULE))
+            module["app"]["debug"] = (mode == "debug") if self.override_debug is None else self.override_debug
+            hap_path.write_bytes(make_hap({"libppsingbox.so": core, **self.packaged}, module=module).getvalue())
         return subprocess.CompletedProcess(command, 0)
 
     def run_main(self, *extra, cache=True):
@@ -485,6 +522,96 @@ class Main(unittest.TestCase):
             with self.assertRaisesRegex(build_app.BuildError, 'outside snapshot'):
                 build_app.export_candidate(snapshot, 'abc')
             self.assertEqual(run.call_args_list[0].args[0][:3], ['git', 'archive', 'abc'])
+
+    def _mock_export_candidate(self, root, _revision):
+        for rel in ("config/cores.json", "config/license-review.json", "native/cores/sing-box/core_adapter.cpp"):
+            dest = root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            src = self.registry if rel == "config/cores.json" else build_app.ROOT / rel
+            dest.write_bytes(src.read_bytes())
+        return "d" * 64
+
+    def test_candidate_defaults_to_release_mode_and_rejects_debug_hap(self):
+        with mock.patch.object(build_app.subprocess, 'check_output', return_value='b' * 40), \
+                mock.patch.object(build_app, 'export_candidate', side_effect=self._mock_export_candidate):
+            self.assertEqual(self.run_main('prepare')[0], 0)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = build_app.main(['candidate', '--core', 'sing-box', '--module-cache', str(self.cache)])
+            self.assertEqual(code, 0, out.getvalue() + err.getvalue())
+            self.assertEqual(self.last_build_mode, 'release')
+            self.assertIn('mode release;', out.getvalue())
+            output = build_app.ROOT / 'build/candidate'
+            before = {p.name: p.read_bytes() for p in output.iterdir()}
+            record = json.loads(before['manifest.json'])
+            self.assertEqual(record['purpose'], 'candidate')
+            self.assertEqual(record['source'], 'commit')
+            self.assertEqual(record['mode'], 'release')
+
+            self.override_debug = True
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                code = build_app.main(['candidate', '--core', 'sing-box', '--module-cache', str(self.cache)])
+            self.assertEqual(code, 1)
+            self.assertIn('app.debug', err.getvalue())
+            self.assertEqual(before, {p.name: p.read_bytes() for p in output.iterdir()})
+
+    def test_candidate_allows_explicit_debug_mode(self):
+        with mock.patch.object(build_app.subprocess, 'check_output', return_value='c' * 40), \
+                mock.patch.object(build_app, 'export_candidate', side_effect=self._mock_export_candidate):
+            self.assertEqual(self.run_main('prepare')[0], 0)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = build_app.main(['candidate', '--core', 'sing-box', '--build-mode', 'debug',
+                                       '--module-cache', str(self.cache)])
+            self.assertEqual(code, 0, out.getvalue() + err.getvalue())
+            self.assertEqual(self.last_build_mode, 'debug')
+            record = json.loads((build_app.ROOT / 'build/candidate/manifest.json').read_bytes())
+            self.assertEqual(record['mode'], 'debug')
+
+    def test_candidate_debug_to_release_migration_and_rollback(self):
+        with mock.patch.object(build_app.subprocess, 'check_output', return_value='d' * 40), \
+                mock.patch.object(build_app, 'export_candidate', side_effect=self._mock_export_candidate):
+            self.assertEqual(self.run_main('prepare')[0], 0)
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = build_app.main(['candidate', '--core', 'sing-box', '--build-mode', 'debug',
+                                       '--module-cache', str(self.cache)])
+            self.assertEqual(code, 0)
+            output = build_app.ROOT / 'build/candidate'
+            debug_files = {p.name: p.read_bytes() for p in output.iterdir()}
+            self.assertEqual(json.loads(debug_files['manifest.json'])['mode'], 'debug')
+
+            self.override_debug = True
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = build_app.main(['candidate', '--core', 'sing-box', '--module-cache', str(self.cache)])
+            self.assertEqual(code, 1)
+            self.assertEqual(debug_files, {p.name: p.read_bytes() for p in output.iterdir()})
+
+            self.override_debug = None
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = build_app.main(['candidate', '--core', 'sing-box', '--module-cache', str(self.cache)])
+            self.assertEqual(code, 0)
+            release_files = {p.name: p.read_bytes() for p in output.iterdir()}
+            manifest = json.loads(release_files['manifest.json'])
+            self.assertEqual(manifest['mode'], 'release')
+            for name in (self.hap.name, self.sbom_path().name):
+                self.assertEqual(manifest['files'][name], hashlib.sha256(release_files[name]).hexdigest())
+            with zipfile.ZipFile(output / self.hap.name) as package:
+                self.assertIs(json.loads(package.read('module.json'))['app']['debug'], False)
+
+    def test_build_mode_cli_validation(self):
+        for argv in (
+            ['prepare', '--core', 'sing-box', '--build-mode', 'release'],
+            ['debug', '--core', 'sing-box', '--build-mode', 'release'],
+            ['debug', '--core', 'sing-box', '--build-mode', 'debug'],
+            ['--core', 'sing-box', '--build-mode', 'release'],
+            ['--core', 'sing-box', '--build-mode', 'debug'],
+            ['--core', 'sing-box', '--check-only', '--build-mode', 'release'],
+            ['--core', 'sing-box', '--dev-incremental', '--build-mode', 'release'],
+        ):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                build_app.main(argv)
+            self.assertEqual(cm.exception.code, 2)
 
     def test_pinned_build_passes_with_sbom(self):
         code, output = self.run_main()

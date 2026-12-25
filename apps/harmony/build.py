@@ -260,6 +260,29 @@ def check_module_config(data):
         raise BuildError("module.json must declare exactly one unexported VPN Extension")
 
 
+def check_app_metadata(data, build_mode):
+    """Verify compiled app.versionName and ensure app.debug matches the requested build mode."""
+    try:
+        parsed = json.loads(data)
+    except ValueError as error:
+        raise BuildError(f"module.json is not valid JSON: {error}") from None
+    if not isinstance(parsed, dict):
+        raise BuildError("module.json root is not a JSON object")
+    application = parsed.get("app")
+    if not isinstance(application, dict):
+        raise BuildError("module.json lacks app object")
+    version = application.get("versionName")
+    if not isinstance(version, str) or not version.strip():
+        raise BuildError("module.json lacks app.versionName")
+    expected_debug = build_mode == "debug"
+    actual_debug = application.get("debug")
+    if actual_debug is not expected_debug:
+        raise BuildError(
+            f"module.json app.debug is {actual_debug!r}, expected {expected_debug!r} for {build_mode} build"
+        )
+    return version
+
+
 def check_package(hap, registry, core_id, build, input_library):
     """Check the HAP's native library inventory, the bridge's dependencies, and that the packaged
     (stripped) core is the input build: the same mapped contents, which include .dynsym, so the
@@ -372,7 +395,7 @@ def prepare_core(destination, payloads):
                 staged.replace(target)
 
 
-def publish(kind, hap, spdx, metadata):
+def publish(kind, hap, spdx, metadata, mode='debug'):
     # A failed build never replaces the last complete, validated set.
     target = ROOT / 'build' / kind
     if target.is_symlink():
@@ -393,7 +416,7 @@ def publish(kind, hap, spdx, metadata):
             dest = new / path.name
             shutil.copyfile(path, dest)
             files[path.name] = hashlib.sha256(dest.read_bytes()).hexdigest()
-        record = dict(metadata, storage='app-v1', purpose=kind, mode='debug', files=files)
+        record = dict(metadata, storage='app-v1', purpose=kind, mode=mode, files=files)
         (new / 'manifest.json').write_text(json.dumps(record, indent=2) + '\n')
         replace_output(new, target)
     return target / hap.name
@@ -482,11 +505,16 @@ def main(argv=None):
     parser.add_argument("--check-only", action="store_true", help="validate inputs without building")
     parser.add_argument("--dev-incremental", action="store_true",
                         help="developer iteration only: reuse intermediates for unchanged core inputs and external modules")
+    parser.add_argument("--build-mode", choices=("debug", "release"),
+                        help="DevEco build mode for candidate (default: release)")
     args = parser.parse_args(argv)
     if args.check_only and args.dev_incremental:
         parser.error("--dev-incremental requires a build, not --check-only")
+    if args.build_mode and args.action != "candidate":
+        parser.error("--build-mode is only supported for candidate")
     if args.action and (args.dev_incremental or args.check_only or args.allow_unpinned):
         parser.error("managed commands require pinned inputs and select their own build mode")
+    args.build_mode = args.build_mode or ("release" if args.action == "candidate" else "debug")
     args.dev_incremental = args.dev_incremental or args.action == 'debug'
     try:
         if args.check_only:
@@ -515,6 +543,7 @@ def main(argv=None):
 
 def execute(args, root, revision):
     isolated = root != ROOT
+    build_mode = getattr(args, "build_mode", None) or ("release" if args.action == "candidate" else "debug")
     app = root / 'apps/harmony' if isolated else APP
     inputs_dir = app / '.core-inputs' if isolated else INPUTS
     hap = app / HAP.relative_to(APP) if isolated else HAP
@@ -583,15 +612,12 @@ def execute(args, root, revision):
         built = True
         if not reuse:
             subprocess.run([cli, "build", "clean"], cwd=app, check=True)
-        subprocess.run([cli, "build", "--modules", "entry", "--build-mode", "debug"], cwd=app, check=True)
+        subprocess.run([cli, "build", "--modules", "entry", "--build-mode", build_mode], cwd=app, check=True)
         libraries, needed = check_package(hap, registry, args.core, build, payloads[build["library"]])
         try:
             with zipfile.ZipFile(hap) as package:
                 packaged_core = package.read(LIBS + build["library"])
-                application = json.loads(package.read("module.json")).get("app")
-                version = application.get("versionName") if isinstance(application, dict) else None
-                if not isinstance(version, str) or not version.strip():
-                    raise BuildError("module.json lacks app.versionName")
+                version = check_app_metadata(package.read("module.json"), build_mode)
         except (zipfile.BadZipFile, zlib.error) as error:
             raise BuildError(f"corrupt HAP archive ({error})") from error
         pinned = digest == build["artifactSha256"]
@@ -611,8 +637,8 @@ def execute(args, root, revision):
                             incremental=reuse)
             if isolated:
                 metadata['installedDependenciesSha256'] = args.installed_digest
-            output = publish(args.action, hap, sbom_path, metadata)
-            print(f'Validated unsigned {args.action} output: {output.relative_to(ROOT)}')
+            output = publish(args.action, hap, sbom_path, metadata, mode=build_mode)
+            print(f'Validated unsigned {args.action} ({build_mode}) output: {output.relative_to(ROOT)}')
         succeeded = True
     except (BuildError, sbom.SbomError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
@@ -626,7 +652,7 @@ def execute(args, root, revision):
     label = "PASS package" if pinned else "PASS package (UNPINNED development build, not releasable)"
     if args.dev_incremental:
         label += f" (development only, {'incremental' if reuse else 'clean fallback'}, not releasable)"
-    print(f"{label}: core {args.core} ({digest[:12]}…); libraries {', '.join(n[len(LIBS):] for n in libraries)}; "
+    print(f"{label}: core {args.core} ({digest[:12]}…); mode {build_mode}; libraries {', '.join(n[len(LIBS):] for n in libraries)}; "
           f"{BRIDGE} needs {', '.join(needed)}; packaged core matches the input build; "
           f"SBOM {sbom_path.name} ({len(document['packages'])} packages); device runtime NOT RUN")
     return 0
