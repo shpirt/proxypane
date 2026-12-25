@@ -43,11 +43,36 @@ class FakeTransport {
 async function main() {
   // 1. isEndpointGoneError recognizes refused/missing endpoint errors; parseServerMessage rejects mixed frames.
   assert.equal(isEndpointGoneError(new Error('connect ECONNREFUSED')), true);
+  assert.equal(isEndpointGoneError(new Error('ENOENT: no such file or directory')), true);
   assert.equal(isEndpointGoneError({ code: 2301111, message: 'refused' }), true);
+  assert.equal(isEndpointGoneError({ code: 2301002, message: 'missing' }), true);
+  assert.equal(isEndpointGoneError({ code: 'ENOENT', message: '' }), true);
+  assert.equal(isEndpointGoneError({ code: 'ECONNREFUSED' }), true);
+  assert.equal(isEndpointGoneError({ code: '2301111' }), true);
+  assert.equal(isEndpointGoneError('connect failed: 2301002'), true);
+  assert.equal(isEndpointGoneError({ code: 23010020 }), false);
+  assert.equal(isEndpointGoneError({ code: 23010020, message: 'ENOENT' }), false);
+  assert.equal(isEndpointGoneError({ code: 'EOTHER', message: 'not ENOENT' }), false);
+  assert.equal(isEndpointGoneError(new Error('not ENOENT')), false);
+  assert.equal(isEndpointGoneError(new Error('non-ECONNREFUSED')), false);
+  assert.equal(isEndpointGoneError(new Error('code 23010020')), false);
+  assert.equal(isEndpointGoneError(Object.create(null)), false);
+  assert.equal(isEndpointGoneError({}), false);
+  assert.equal(isEndpointGoneError(undefined), false);
   assert.equal(isEndpointGoneError(new Error('timed out')), false);
   assert.throws(() => parseServerMessage(JSON.stringify({
     v: CONTROL_PROTOCOL, id: 1, ok: true, ev: 'state', epoch: EPOCH1, seq: 1, snapshot: snap()
   })), /invalid_response/);
+
+  // 1b. Attach receiving a non-matching numeric code enters syncing rather than service_ended.
+  {
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onConnect() { throw Object.assign(new Error('other socket error'), { code: 23010020 }); }
+    }), {}, { reconnectMinMs: 20, reconnectMaxMs: 40 });
+    await assert.rejects(client.attach('/tmp/sock', REV), /other socket error/);
+    assert.equal(client.connectionStatus, 'syncing');
+    await client.close();
+  }
 
   // 2. Split chunks, stale-epoch/out-of-order events, and unsolicited replies are handled strictly.
   {

@@ -9,23 +9,38 @@ export interface ControlTransport {
 
 export type ControlTransportFactory = () => ControlTransport;
 
+const ENDPOINT_GONE_CODES = new Set(['2301111', '2301002', 'econnrefused', 'enoent']);
+const ENDPOINT_GONE_TOKEN = /(?:^|[^a-z0-9_])(?:econnrefused|enoent|connection refused|no such file|2301111|2301002)(?:$|[^a-z0-9_])/;
+const ENDPOINT_GONE_NEGATED = /\b(?:not|non|no)[\s-]+(?:an?\s+)?(?:econnrefused|enoent|connection refused|no such file|2301111|2301002)\b/;
+
+function matchesEndpointGoneMessage(text: string): boolean {
+  const lower = text.toLowerCase();
+  return ENDPOINT_GONE_TOKEN.test(lower) && !ENDPOINT_GONE_NEGATED.test(lower);
+}
+
 /** ADR 0007 item 6: after EOF or during attach/stop, ECONNREFUSED/ENOENT on the endpoint means
  * the service has ended (as opposed to a transient timeout or EOF alone). */
 export function isEndpointGoneError(error: Object | string | null | undefined): boolean {
   if (error === null || error === undefined) {
     return false;
   }
-  let text = '';
   if (typeof error === 'string') {
-    text = error;
-  } else {
-    const record = error as Record<string, Object>;
-    const msg = record['message'];
-    const code = record['code'];
-    text = `${typeof code === 'number' || typeof code === 'string' ? String(code) : ''} ${typeof msg === 'string' ? msg : String(error)}`;
+    return matchesEndpointGoneMessage(error);
   }
-  const lower = text.toLowerCase();
-  return lower.indexOf('econnrefused') >= 0 || lower.indexOf('enoent') >= 0 ||
-    lower.indexOf('connection refused') >= 0 || lower.indexOf('no such file') >= 0 ||
-    lower.indexOf('2301111') >= 0 || lower.indexOf('2301002') >= 0;
+  if (typeof error !== 'object') {
+    return false;
+  }
+  const record = error as Record<string, Object>;
+  const code = record['code'];
+  if (typeof code === 'number') {
+    return code === 2301111 || code === 2301002;
+  }
+  if (typeof code === 'string') {
+    const normalized = code.trim().toLowerCase();
+    if (normalized.length > 0) {
+      return ENDPOINT_GONE_CODES.has(normalized);
+    }
+  }
+  const msg = record['message'];
+  return typeof msg === 'string' && matchesEndpointGoneMessage(msg);
 }
