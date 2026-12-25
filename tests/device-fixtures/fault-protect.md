@@ -4,7 +4,7 @@
 
 已有同一工作树的会话 TS 编译输出时，直接运行 `"$PP_NODE" tests/device-fixtures/fault-protect.cjs "$TS_OUT"`。否则先设 `TS_OUT` 为一个专用空临时目录，运行 `python3 tests/session/run_tests.py --node "$PP_NODE" --tsc "$PP_TSC" --compile-only "$TS_OUT"`。重放应在 `Connected` 后命中一个带标记请求，保护暂停结算时正常 `stop`；关闭期间新的请求不能发送。待放行迟到的平台成功后，旧保护仍拒绝，回调排空在关闭之前；新会话的正对照可以发送，旧会话仍不能。这不是 OS protect 或外部流量观察。
 
-**设备前置条件，不是可部署补丁。** [`ResourceSessionDriver.protect()`](../../apps/harmony/vpn/ResourceSessionDriver.ts) 只收到会话对象和 fd；fd 可以复用。没有可靠的“会话 + 本次合成请求”关联，不能把启动后的第一个 fd、UI 按钮、TCP 连接数或一段睡眠当作 arm 信号。当前没有向正式应用增加调试协议、生产选项或测试服务。在专用的、可恢复的签名故障构建能传递该关联之前，设备实验为 `NOT RUN`。
+**设备前置条件，不是可部署补丁（条件触发的深入调查）。** 专用定点挂起故障包不再作为常规发版或 M2-002 的默认要求，仅在出现真实停止卡死、资源残留、平台相关回归或修改保护桥接协议时启用；常规真机验证在正常候选包上以持续新建并发 TCP/UDP/DNS 拨号期间触发停止，仅覆盖受测负载下的停止与回收行为，不宣称命中 OS `protect()` 阻塞竞态。[`ResourceSessionDriver.protect()`](../../apps/harmony/vpn/ResourceSessionDriver.ts) 只收到会话对象和 fd；fd 可以复用。没有可靠的“会话 + 本次合成请求”关联，不能把启动后的第一个 fd、UI 按钮、TCP 连接数或一段睡眠当作 arm 信号。当前没有向正式应用增加调试协议、生产选项或测试服务。在专用的、可恢复的签名故障构建能传递该关联之前，设备定点挂起实验为 `NOT RUN`。
 
 设备窗口只对预先指定的合成拨号武装一次；记录脱敏的会话代号、测试代号及单调事件顺序，不记录真实 URL、socket 地址或日志。观察器用同一包、设备、端点分别做前后正对照，再按下表取证：
 

@@ -25,7 +25,7 @@ M3 遗留项与 sing-box 维护可继续推进。M4 依赖可行性验证结论�
 | [M1-002](tasks/M1-002-native-core-spike.md) | Go 桥接与 sing-box 最小数据路径 | 工具链部分可与 M1-001 并行；流量集成依赖其结果 | 固定版本、Native 加载/线程测试、最小代理流量证据 |
 | [M1-003](tasks/M1-003-distribution-feasibility.md) | 发布资格与许可路径（不属 M1 出口，见下文 M1 Go / No-go） | 规则研究无技术前置；具体资格依赖发布主体与目标市场 | 目标渠道规则原文、申请/资格状态、许可证决策与源码分发方案 |
 | [M1-004](tasks/M1-004-ipc-spike.md) | 控制协议与IPC传输 | M1-001进程/沙箱事实；契约研究可并行 | LocalSocket等实际传输、版本/身份、快照/事件及通道/进程终止证据 |
-| [M2-001](tasks/M2-001-project-baseline.md) | 正式工程与编译隔离 | M1 技术结论，包名与 SDK 固定 | 可重复构建、包内容核验、基础 CI、依赖许可清单/SBOM；采样性能基线（启动、吞吐、RSS、耗电）后固定设备、性能/超时/资源限额及测量方法 |
+| [M2-001](tasks/M2-001-project-baseline.md) | 正式工程与编译隔离 | M1 技术结论，包名与 SDK 固定 | 可重复构建、包内容核验、基础 CI、依赖许可清单/SBOM；采样性能与空闲资源基线（启动、吞吐、RSS、保护时延及空闲资源/异常耗电风险）后固定设备、性能/超时/资源限额及测量方法 |
 | [M2-002](tasks/M2-002-session-coordinator.md) | 会话协调器与平台契约 | M1-001/002/004的资源、保护与IPC语义 | 会话生命周期、控制协议 v2（[ADR 0007](decisions/0007-control-channel-v2.md)）、故障注入与真机契约回归；承接 [ADR 0006](decisions/0006-baseline-and-m1-scope.md) 移入项及 [M1 Go 条件 C1–C4、C10](reviews/2026-10-11-m1-go-review.md#进入-m2-的条件) 中归属 M2-002 的平台、IPv6、IPC、出口保护与资源验收项 |
 | [M2-003](tasks/M2-003-config-storage.md) | 配置持久化与敏感数据边界 | M1 沙箱/共享存储证据，M2 服务契约 | 凭据与非秘密元数据分离、存储保护、删除/备份/迁移行为及密钥不可用时的失败证据（历史加密验收与现行存储迁移见 [ADR 0011](decisions/0011-profile-storage-transition.md)） |
 | [M3-001](tasks/M3-001-profile-subscription.md) | 配置与订阅管理 | M2-001/002/003 | 原生配置矩阵、失效/超限/错格式/更新回滚、配置删除与敏感数据处理证据 |
