@@ -1,6 +1,6 @@
 # M3-006 工程质量与技术债治理
 
-- 状态：blocked（入口子任务已完成，剩余两项需可计数的测试端点与隔离配置）
+- 状态：in_progress（HTTPS 服务端计数已通过；浏览器名单内归因复现多进程 UID 镜像限制，待单进程客户端补测）
 - 负责人：应用与会话集成维护者，独立审查者复核生命周期和接口
 - 依赖：[M3-005](M3-005-adaptive-ui.md) 已合入的实现，未覆盖场景仍由原任务跟进
 - 关联：[架构](../architecture.md)、[流程与证据](../workflow.md)
@@ -33,7 +33,7 @@
 - [x] 配置写入后读取失败或结果过期时阻止自动重载。目录恢复后保留独立操作错误，旧订阅响应不能覆盖新链接或新正文。
 - [x] 完成独立子任务 [Index.ets 状态归属与业务协调拆分](M3-006/entry-state.md)，按五批记录行为、状态归属及释放证据。
 - [ ] 在隔离配置下核对名单内外的实际转发范围，确认代理与目的端均收到对应请求。
-- [ ] 在仅有测试订阅的环境下比对 HTTPS 混合更新与失败重试的服务端请求计数。
+- [x] 在仅有测试订阅的环境下比对 HTTPS 混合更新与失败重试的服务端请求计数。
 
 ## 证据
 
@@ -77,6 +77,9 @@
 | 全局选择与分应用重连 | 主机回归、签名构建、平板连接、切换 DNS 及名单变更观察 | PASS | [平板复测](../evidence/2026-12-12-m3-006-online.md) |
 | 名单内浏览器的代理响应 | 连接记录可见，未取得出口响应 | FAIL | [实际请求](../evidence/2026-12-12-m3-006-online.md#分应用与实际请求) |
 | 隔离环境计数与转发归因 | 未取得服务端和代理侧计数 | NOT RUN | [限制](../evidence/2026-12-12-m3-006-online.md#限制) |
+| HTTPS 混合更新与重试服务端计数 | Release 包 + 三个有界 `subscription_https.py` 实例 | PASS | [平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#1-可控-https-订阅修订闭环与服务端计数m3-001m3-006release-包)：混合 `s1:+1 / s2:+1(bad) / s3:+1`，针对性重试 `s2:+1 / s1,s3:+0` |
+| 隔离分应用正负对照与名单外绕过 | Debug 包 + 远端隔离代理与目的端 | PASS | [平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#3-隔离分应用路由归因与浏览器定性m3-006debug-包)：`all` 正对照、`block` 负对照与 `only: [clock]` 名单外绕过均符合预期 |
+| 浏览器名单内转发与字面 IP 镜像对照 | Debug 包 + `com.huawei.hmos.browser` | FAIL | [平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#3-隔离分应用路由归因与浏览器定性m3-006debug-包)：`only: [browser]` 仅 DNS 进 VPN、TCP 为 `0`；`except: [browser]` 反而使 TCP 进 VPN |
 
 独立代码复核为 `PASS`。会话审查者核对 `6a2ab79..0244405` 和 `fd739b2..e4bb980`，平台与 UI 审查者核对 `0244405..08e5c33` 与 `6b12a4f..ccc96fb`。依据固定差异、测试及失败对照，未发现阻断性回归。范围不包含真机验收。
 
@@ -124,9 +127,12 @@
 
 ## 阻塞与下一步
 
-- [入口子任务](M3-006/entry-state.md#证据)已完成。以下两项在相应环境就绪后分别恢复。
-- 应用集成维护者按[设备夹具说明](../../tests/device-fixtures/README.md)补充可读取请求计数的 HTTPS 端点，与 [M3-001](M3-001-profile-subscription.md#阻塞与下一步) 共用合成订阅，另核对混合更新与重试的请求次数。
-- 网络验收需有可观测的测试代理及[目的端](../../tests/device-fixtures/route-observer.md)，先确认正对照可达，再核对应用名单内外的请求路径。
+- [入口子任务](M3-006/entry-state.md#证据)与 HTTPS 混合更新/重试服务端计数已完成。
+- 剩余网络验收：使用单进程客户端（如独立测试应用）在隔离拓扑下补测 `only` 名单内的双端转发归因。
+
+### 多进程应用分流限制
+
+在平板 `WEB-W00`（`7.0.0.111`）的隔离测试与字面 IP 镜像对照中，`com.huawei.hmos.browser` 主进程 UID 为 `20020054`，`nwebspawn` 派生的 `:gpu`/`:render` 为动态隔离 UID。`VpnConfig.trustedApplications`（`only`）下浏览器 TCP 未进入 VPN 而 DNS UDP 仍进入，`blockedApplications`（`except`）下浏览器 TCP 反而进入 VPN（见[平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#3-隔离分应用路由归因与浏览器定性m3-006debug-包)）。该限制已登记在[平台可行性当前依据](../research/platform-feasibility.md#当前依据)。
 
 ### 同网段选路专项
 
