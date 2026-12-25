@@ -277,6 +277,11 @@ class Package(unittest.TestCase):
                 build_app.check_app_metadata(json.dumps({"app": app_meta}), mode)
         with self.assertRaisesRegex(BuildError, "lacks app object"):
             build_app.check_app_metadata(json.dumps({"app": []}), "debug")
+        with self.assertRaisesRegex(BuildError, "not valid JSON"):
+            build_app.check_app_metadata("{", "debug")
+        for raw_root in ("[]", "null", "123"):
+            with self.subTest(raw_root=raw_root), self.assertRaisesRegex(BuildError, "not a JSON object"):
+                build_app.check_app_metadata(raw_root, "debug")
 
     def test_rejects_a_packaged_core_other_than_the_input(self):
         other = make_elf("libppsingbox.so", exports=EXPORTS, payload=b"another build")
@@ -564,11 +569,43 @@ class Main(unittest.TestCase):
             record = json.loads((build_app.ROOT / 'build/candidate/manifest.json').read_bytes())
             self.assertEqual(record['mode'], 'debug')
 
+    def test_candidate_debug_to_release_migration_and_rollback(self):
+        with mock.patch.object(build_app.subprocess, 'check_output', return_value='d' * 40), \
+                mock.patch.object(build_app, 'export_candidate', side_effect=self._mock_export_candidate):
+            self.assertEqual(self.run_main('prepare')[0], 0)
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = build_app.main(['candidate', '--core', 'sing-box', '--build-mode', 'debug',
+                                       '--module-cache', str(self.cache)])
+            self.assertEqual(code, 0)
+            output = build_app.ROOT / 'build/candidate'
+            debug_files = {p.name: p.read_bytes() for p in output.iterdir()}
+            self.assertEqual(json.loads(debug_files['manifest.json'])['mode'], 'debug')
+
+            self.override_debug = True
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = build_app.main(['candidate', '--core', 'sing-box', '--module-cache', str(self.cache)])
+            self.assertEqual(code, 1)
+            self.assertEqual(debug_files, {p.name: p.read_bytes() for p in output.iterdir()})
+
+            self.override_debug = None
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = build_app.main(['candidate', '--core', 'sing-box', '--module-cache', str(self.cache)])
+            self.assertEqual(code, 0)
+            release_files = {p.name: p.read_bytes() for p in output.iterdir()}
+            manifest = json.loads(release_files['manifest.json'])
+            self.assertEqual(manifest['mode'], 'release')
+            for name in (self.hap.name, self.sbom_path().name):
+                self.assertEqual(manifest['files'][name], hashlib.sha256(release_files[name]).hexdigest())
+            with zipfile.ZipFile(output / self.hap.name) as package:
+                self.assertIs(json.loads(package.read('module.json'))['app']['debug'], False)
+
     def test_build_mode_cli_validation(self):
         for argv in (
             ['prepare', '--core', 'sing-box', '--build-mode', 'release'],
             ['debug', '--core', 'sing-box', '--build-mode', 'release'],
             ['debug', '--core', 'sing-box', '--build-mode', 'debug'],
+            ['--core', 'sing-box', '--build-mode', 'release'],
+            ['--core', 'sing-box', '--build-mode', 'debug'],
             ['--core', 'sing-box', '--check-only', '--build-mode', 'release'],
             ['--core', 'sing-box', '--dev-incremental', '--build-mode', 'release'],
         ):

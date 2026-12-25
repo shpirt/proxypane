@@ -46,7 +46,7 @@ ProxyPane 不提供节点、服务器或订阅服务。请先准备自己的 sin
 python3 apps/harmony/build.py debug --core sing-box
 ```
 
-成功后在 `build/debug/` 查看未签名 HAP 和清单。验收已提交的 HEAD 时使用 `candidate`，产物位于 `build/candidate/`。两者均采用 debug 构建模式。
+成功后在 `build/debug/` 查看未签名 HAP 和清单。验收已提交的 HEAD 时使用 `candidate`，产物位于 `build/candidate/`；构建模式与校验规则见[构建复用与清理](docs/workflow.md#构建复用与清理)。
 
 <details>
 <summary>从源码编译内核、打包与签名</summary>

@@ -263,9 +263,12 @@ def check_module_config(data):
 def check_app_metadata(data, build_mode):
     """Verify compiled app.versionName and ensure app.debug matches the requested build mode."""
     try:
-        application = json.loads(data).get("app")
+        parsed = json.loads(data)
     except ValueError as error:
         raise BuildError(f"module.json is not valid JSON: {error}") from None
+    if not isinstance(parsed, dict):
+        raise BuildError("module.json root is not a JSON object")
+    application = parsed.get("app")
     if not isinstance(application, dict):
         raise BuildError("module.json lacks app object")
     version = application.get("versionName")
@@ -503,19 +506,15 @@ def main(argv=None):
     parser.add_argument("--dev-incremental", action="store_true",
                         help="developer iteration only: reuse intermediates for unchanged core inputs and external modules")
     parser.add_argument("--build-mode", choices=("debug", "release"),
-                        help="DevEco build mode (candidate defaults to release; unmanaged builds default to debug)")
+                        help="DevEco build mode for candidate (default: release)")
     args = parser.parse_args(argv)
     if args.check_only and args.dev_incremental:
         parser.error("--dev-incremental requires a build, not --check-only")
-    if args.check_only and args.build_mode:
-        parser.error("--build-mode requires a build, not --check-only")
-    if args.action in ("prepare", "debug") and args.build_mode:
-        parser.error(f"{args.action} does not accept --build-mode")
+    if args.build_mode and args.action != "candidate":
+        parser.error("--build-mode is only supported for candidate")
     if args.action and (args.dev_incremental or args.check_only or args.allow_unpinned):
         parser.error("managed commands require pinned inputs and select their own build mode")
     args.build_mode = args.build_mode or ("release" if args.action == "candidate" else "debug")
-    if args.dev_incremental and args.build_mode != "debug":
-        parser.error("--dev-incremental is only supported for debug mode")
     args.dev_incremental = args.dev_incremental or args.action == 'debug'
     try:
         if args.check_only:
