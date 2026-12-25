@@ -123,7 +123,7 @@ Extension 的 ArkTS 线程还负责保护每个出站 socket。控制处理应�
 
 仅当前快照明确给出匹配的运行修订时才发起重放。其他组继续独立恢复。附着已有连接时保留共享组的运行值。
 
-协调器（[`SessionCoordinator`](../apps/harmony/vpn/SessionCoordinator.ts)）为每次启动分配操作标识（`operationId`）并管理超时与取消（[`Cancellation`](../modules/contract/Session.ts) 提供 `cancelled` 与 `whenCancelled`）。[`SessionDriver`](../modules/contract/Session.ts) 持有本次操作取得的全部资源（包括部分获取的资源）；取消或超时后，协调器等待启动工作结算，再调用 `release()` 释放资源。停止等待超时不代表释放完成，清理确认前禁止下一次启动。
+UI 为启动请求生成操作标识 `op`；扩展协调器（[`SessionCoordinator`](../apps/harmony/vpn/SessionCoordinator.ts)）校验并记录该标识，管理启动超时与取消（[`Cancellation`](../modules/contract/Session.ts) 提供 `cancelled` 与 `whenCancelled`）。[`SessionDriver`](../modules/contract/Session.ts) 持有本次操作取得的全部资源（包括部分获取的资源）；取消或超时后，协调器等待启动工作结算，再调用 `release()` 释放资源。停止等待超时不代表释放完成，清理确认前禁止下一次启动。
 
 `platform ready` 指授权、平台 VPN 对象、底层网络与选定策略的执行入口已就绪，此时 TUN 和内核可能尚未启动。`start` 先创建 TUN，再安装逐 socket 的拨号前保护回调。回调就绪后才允许内核联网（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）。任一步失败都纳入同一操作的逆序清理。
 
@@ -157,7 +157,7 @@ Extension 的 ArkTS 线程还负责保护每个出站 socket。控制处理应�
 | 保护副本 | 桥接用 `F_DUPFD_CLOEXEC` 复制 fd，只向平台交付副本。即使结果迟到，也要等平台调用结算再关闭副本 |
 | 停止后的保护 | 平台对非 socket 描述符或已销毁的 connection 仍可能返回成功。停止开始后由会话拒绝保护请求（[重复启停证据](evidence/2026-10-09-repeat-cycles.md)） |
 | 出站 socket | 拨号自身的 fd 由内核管理，超时或取消后可立即关闭。迟到的保护只能落在桥接持有的副本上，不会作用于复用该号码的其他连接 |
-| [`HarmonyNetworkMonitor`](../apps/harmony/vpn/HarmonyNetworkMonitor.ets) | 只返回底层网络变化。不把 VPN 自身当默认出口，按 generation 丢弃旧事件。切网后新建的受保护连接自动经当前网络外发，内核无需重新绑定接口（[手机平台证据](evidence/2026-10-11-phone-platform.md)）。连接期间防抖重置网络，并更新物理 DNS。会话不切换到单独的恢复状态 |
+| [`HarmonyNetworkMonitor`](../apps/harmony/vpn/HarmonyNetworkMonitor.ets) | 监听物理网络变化，排除 VPN 网络。切网后新建的受保护连接自动经当前网络外发，内核无需重新绑定接口（[手机平台证据](evidence/2026-10-11-phone-platform.md)）。连接期间由宿主防抖重置网络并更新物理 DNS，停止监听时取消待处理的重置并注销回调。会话不切换到单独的恢复状态 |
 | `paths` / 密钥 | 由宿主传入当前配置会话目录与必要资源。拒绝绝对/越界路径。这是受控配置策略，同进程原生内核不具备独立 OS 沙箱隔离 |
 
 原生层的同步回调需要等待 ArkTS 异步执行 `protect`。Native 工作线程可等待有界完成，ArkTS/事件线程不得同步阻塞等待同一个回调。禁止跨线程直接调用持有的 ArkTS 对象。不同内核的 runtime/异步调度器单独适配。等待失败必须终止该连接。
