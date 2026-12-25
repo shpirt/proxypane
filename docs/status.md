@@ -13,13 +13,10 @@ ProxyPane 支持 HarmonyOS 手机和平板。正式应用只使用 sing-box，�
 | 任务 | 剩余范围 |
 | --- | --- |
 | [M2-001 工程基线](tasks/M2-001-project-baseline.md#剩余与下一步) | 空闲资源与异常耗电风险基线 |
-| [M2-002 会话](tasks/M2-002-session-coordinator.md#限制与下一步) | 持续新拨号并发下的断开与资源回收（含 `cache.db` 核查） |
-| [M3-016 日志与诊断](tasks/M3-016-log-diagnostics.md#证据与限制) | 真实 VPN 重载、断链或高负载下的诊断导出 |
+| [M3-006 质量](tasks/M3-006-quality-audit.md#阻塞与下一步) | `only`（`trustedApplications`）模式下 TCP 未进入 VPN 的归因与处置 |
 
 ### 等待条件
 
 | 任务 | 阻塞条件 |
 | --- | --- |
-| [M3-001 订阅](tasks/M3-001-profile-subscription.md#阻塞与下一步) | 订阅修订验证缺少可控 HTTPS 响应，配置守卫验证缺少仅扩展异常终止环境 |
-| [M3-006 质量](tasks/M3-006-quality-audit.md#阻塞与下一步) | 缺少服务端计数及可观测的代理和目的端 |
 | [M4-001 隔离实验](tasks/M4-001-dual-core-feasibility.md#恢复条件) | 第二内核的离线校验仍有资源与状态副作用 |

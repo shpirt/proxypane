@@ -4,6 +4,8 @@
 
 - 支持范围和分发入口见[安装说明](../../README.md#安装与首次连接)。启动授权、进程锁和服务退出以[控制连接与退出](../architecture.md#控制连接与退出)及 [M4-007](../tasks/M4-007-core-runtime.md) 为准。
 - 系统日志与应用诊断的边界见[日志指南](../logging.md)。网络和生命周期的实测范围见[设备回归](../evidence/2026-11-26-m2-device-regression.md)。
+- 分应用名单在平板 `WEB-W00`（HarmonyOS `7.0.0.111` API 26）上的异常（2026-12-25 核验）：`VpnConfig.trustedApplications`（`only`）模式下，无论是多进程华为浏览器（`com.huawei.hmos.browser`）还是独立单进程单 UID 应用（`com.example.proxypane.lanclient`，`allowMultiProcess: false`、`uid: 20020223`），均复现 DNS UDP 进入 VPN 而 TCP 未进入 VPN（域名与字面 IP 均如此），因此并非仅由多进程隔离 UID 引起。`blockedApplications`（`except`）模式在单进程应用上可正确排除 DNS 与 TCP，但在华为浏览器上仍观察到 TCP 进入 VPN。因设备无法读取 `ip rule` 与 `/proc/<pid>/fd`，不直接断言套接字实际 UID 或平台内部规则，详见[平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#3-隔离分应用路由归因华为浏览器与独立单进程应用对照m3-006debug-包)。
+- 调试证书签名 Release 包的跨版本差异（2026-12-25 核验）：`app.debug: false` + 调试证书组合在手机 `SGT-AL00`（`7.0.0.130`）上连接正常（见[手机 Release 启动准入](../evidence/2026-12-25-release-vpn-admission.md)），但在平板 `WEB-W00`（`7.0.0.111`）上无论覆盖安装或卸载重装均在 `:vpn` 稳定报 `bind/listen control socket errno=13`，同源 Debug 包正常（见[平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#2-release-与-debug-控制套接字建立对照)）。
 
 ## 立项与 M1 调查
 
