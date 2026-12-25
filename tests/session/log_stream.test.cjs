@@ -657,8 +657,68 @@ async function testExport() {
   await assert.rejects(reader.exportSnapshot(), /log_session_changed/);
 }
 
+async function testPublishErrors() {
+  const unhandled = [];
+  const listener = reason => unhandled.push(reason);
+  process.on('unhandledRejection', listener);
+  const savedSetTimeout = global.setTimeout;
+  const savedClearTimeout = global.clearTimeout;
+  const scheduled = [];
+  global.setTimeout = (cb, delay) => {
+    const token = { cb, delay };
+    scheduled.push(token);
+    return token;
+  };
+  global.clearTimeout = token => {
+    const idx = scheduled.indexOf(token);
+    if (idx >= 0) scheduled.splice(idx, 1);
+  };
+  try {
+    let failPublish = false;
+    let stopOnPublish = false;
+    let publishErrors = [];
+    let reader;
+    reader = new UiLogReader({
+      activeEpoch: () => 'live',
+      pull: async (after, limit) => page(after, Math.min(limit, 2)),
+      onPublishError: err => publishErrors.push(err),
+      publish: () => {
+        if (stopOnPublish) {
+          reader.stop();
+          throw new Error('log publish during stop');
+        }
+        if (failPublish) {
+          failPublish = false;
+          throw new Error('log publish failed');
+        }
+      }
+    });
+    // 1) A throwing publish during automatic refresh still schedules the next timer.
+    failPublish = true;
+    reader.resume(true);
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(publishErrors.length, 1);
+    assert.equal(publishErrors[0].message, 'log publish failed');
+    assert.equal(scheduled.length, 1);
+    // 2) Re-entrant stop inside a throwing publish does not schedule a timer.
+    stopOnPublish = true;
+    const next = scheduled.shift();
+    next.cb();
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(publishErrors.length, 2);
+    assert.equal(scheduled.length, 0);
+    assert.deepEqual(unhandled, []);
+  } finally {
+    global.setTimeout = savedSetTimeout;
+    global.clearTimeout = savedClearTimeout;
+    process.off('unhandledRejection', listener);
+  }
+}
+
 testRefresh().then(testNavigation).then(testExport).then(testSharedClear).then(testClearedGaps)
-  .then(testStaleResponses).then(testPublishedGaps).then(testGapHistoryLimit)
+  .then(testStaleResponses).then(testPublishedGaps).then(testGapHistoryLimit).then(testPublishErrors)
   .then(() => console.log('PASS: bounded log refresh, filtering and lazy rows')).catch(error => {
     console.error(error);
     process.exitCode = 1;

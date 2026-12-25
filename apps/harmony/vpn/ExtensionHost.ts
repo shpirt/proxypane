@@ -100,8 +100,8 @@ type HostExit = 'endpoint_failed' | 'idle' | 'released' | 'start_refused' | 'sto
 type HostEvent = 'control endpoint open' | 'control endpoint failed to open' | 'idle bound reached without start' |
   'idle connection cleanup ok' | 'idle connection cleanup failed' |
   'control connection rejected' | 'network reset ok' | 'network reset failed' | 'local dns updated' |
-  'local dns update failed' | 'control handler failed' | 'platform stop of the extension failed' |
-  'control endpoint stop failed' | HostExit;
+  'local dns update failed' | 'control handler failed' | 'state event flush failed' |
+  'platform stop of the extension failed' | 'control endpoint stop failed' | HostExit;
 
 export type HostLog = (event: HostEvent, level: 'info' | 'warn', count?: number) => void;
 
@@ -921,6 +921,8 @@ export class ExtensionHost {
     Promise.resolve().then(() => {
       this.stateScheduled = false;
       this.flushStateEvent();
+    }).catch((): void => {
+      this.log('state event flush failed', 'warn');
     });
   }
 

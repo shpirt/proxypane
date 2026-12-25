@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const { fake, load } = require('./resolve.cjs');
-const { SessionPreferencesStore, defaultSessionPreferences, MAX_PREF_BYTES } = require('@proxypane/contract');
+const {
+  SessionPreferencesStore, defaultSessionPreferences, sanitizeNodeSelections, getProfileNodeSelections, MAX_PREF_BYTES
+} = require('@proxypane/contract');
 
 const saved = { ...defaultSessionPreferences(), themeMode: 'dark', nodeSelections: { saved: { group: 'node' } },
   appProxyOnlyBundles: ['org.example.keep'] };
@@ -88,9 +90,42 @@ async function storageErrors() {
   assert.equal(writes, 1);
 }
 
+async function nullPrototypeAndWriteFailure() {
+  assert.equal(Object.getPrototypeOf(sanitizeNodeSelections(null)), null);
+  assert.equal(Object.getPrototypeOf(getProfileNodeSelections(defaultSessionPreferences(), 'missing')), null);
+  assert.equal(Object.getPrototypeOf(getProfileNodeSelections(defaultSessionPreferences(), 'bad/id')), null);
+
+  const unhandled = [];
+  const listener = reason => unhandled.push(reason);
+  process.on('unhandledRejection', listener);
+  try {
+    let failWrite = true;
+    let failureCallbacks = 0;
+    const store = new SessionPreferencesStore({
+      read: async () => undefined,
+      write: async () => {
+        if (failWrite) throw new Error('disk full');
+      }
+    }, () => {
+      failureCallbacks++;
+      throw new Error('notify failed');
+    });
+    await store.load();
+    assert.equal(await store.updateThemeMode('dark'), false);
+    assert.equal(failureCallbacks, 1);
+    failWrite = false;
+    assert.equal(await store.updateThemeMode('light'), true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', listener);
+  }
+}
+
 (async () => {
   await startup();
   await storageErrors();
   await unreadable();
+  await nullPrototypeAndWriteFailure();
   console.log('PASS preference startup, preservation and recovery');
 })().catch(error => { console.error(error); process.exitCode = 1; });

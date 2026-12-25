@@ -101,9 +101,181 @@ async function testPausedCloseAllFailure() {
   controller.dispose();
 }
 
+async function testPublishErrors() {
+  const unhandled = [];
+  const listener = reason => unhandled.push(reason);
+  process.on('unhandledRejection', listener);
+  try {
+    // 1) A throwing publish during polling reports onPublishError and keeps polling alive.
+    let failPublish = false;
+    let publishErrors = [];
+    let throwInErrorHook = false;
+    const reads = [];
+    let controller;
+    let disposeOnPublish = false;
+    controller = new UiConnectionsController({
+      counts: () => new Promise((resolve, reject) => reads.push({ resolve, reject })),
+      list: () => new Promise((resolve, reject) => reads.push({ resolve, reject })),
+      change: async () => {},
+      onChangeError: () => {},
+      onPublishError: err => {
+        publishErrors.push(err);
+        if (throwInErrorHook) throw new Error('hook failed');
+      },
+      publish: () => {
+        if (disposeOnPublish) {
+          controller.dispose();
+          throw new Error('publish during dispose');
+        }
+        if (failPublish) {
+          failPublish = false;
+          throw new Error('publish failed');
+        }
+      }
+    });
+    controller.sync('A', 'list');
+    failPublish = true;
+    reads.shift().resolve([record('first')]);
+    await flush();
+    assert.equal(publishErrors.length, 1);
+    assert.equal(publishErrors[0].message, 'publish failed');
+    assert.equal(timers.size, 1);
+    tick();
+    assert.equal(reads.length, 1);
+    // 2) Throwing onPublishError itself also keeps polling alive.
+    failPublish = true;
+    throwInErrorHook = true;
+    reads.shift().resolve([record('second')]);
+    await flush();
+    assert.equal(publishErrors.length, 2);
+    assert.equal(timers.size, 1);
+    throwInErrorHook = false;
+    tick();
+    // 3) Re-entrant dispose inside a throwing publish does not schedule a new timer.
+    disposeOnPublish = true;
+    reads.shift().resolve([record('third')]);
+    await flush();
+    assert.equal(publishErrors.length, 3);
+    assert.equal(timers.size, 0);
+    assert.equal(reads.length, 0);
+    // 4) Re-entrant dispose during initial request() publish must not invoke list().
+    {
+      const reads2 = [];
+      let c2;
+      c2 = new UiConnectionsController({
+        counts: () => new Promise((resolve, reject) => reads2.push({ resolve, reject })),
+        list: () => new Promise((resolve, reject) => reads2.push({ resolve, reject })),
+        change: async () => {},
+        onChangeError: () => {},
+        publish: () => {
+          c2.dispose();
+          throw new Error('initial publish dispose');
+        }
+      });
+      c2.sync('A', 'list');
+      assert.equal(reads2.length, 0);
+      assert.equal(timers.size, 0);
+    }
+    // 5) Re-entrant dispose during change() publish must not invoke ports.change().
+    {
+      const reads3 = [], changes3 = [];
+      let disposeNext = false;
+      let c3;
+      c3 = new UiConnectionsController({
+        counts: () => new Promise((resolve, reject) => reads3.push({ resolve, reject })),
+        list: () => new Promise((resolve, reject) => reads3.push({ resolve, reject })),
+        change: async args => { changes3.push(args); },
+        onChangeError: () => {},
+        publish: () => {
+          if (disposeNext) {
+            disposeNext = false;
+            c3.dispose();
+            throw new Error('change publish dispose');
+          }
+        }
+      });
+      c3.sync('A', 'list');
+      reads3.shift().resolve([record('a1')]);
+      await flush();
+      disposeNext = true;
+      await c3.change({ action: 'close_all' });
+      assert.equal(changes3.length, 0);
+      assert.equal(reads3.length, 0);
+      assert.equal(timers.size, 0);
+    }
+    // 6) Re-entrant session switch (A -> B) during change() publish must not apply A's close_all to B.
+    {
+      const reads4 = [], changes4 = [];
+      let switchNext = false;
+      let lastState;
+      let c4;
+      c4 = new UiConnectionsController({
+        counts: () => new Promise((resolve, reject) => reads4.push({ resolve, reject })),
+        list: () => new Promise((resolve, reject) => reads4.push({ resolve, reject })),
+        change: async args => { changes4.push(args); },
+        onChangeError: () => {},
+        publish: state => {
+          lastState = state;
+          if (switchNext) {
+            switchNext = false;
+            c4.sync('B', 'list');
+            throw new Error('change publish switch');
+          }
+        }
+      });
+      c4.sync('A', 'list');
+      reads4.shift().resolve([record('a1')]);
+      await flush();
+      switchNext = true;
+      await c4.change({ action: 'close_all' });
+      assert.equal(changes4.length, 0);
+      assert.equal(reads4.length, 1);
+      assert.equal(lastState.busy, false);
+      c4.dispose();
+    }
+    // 7) Re-entrant same-session hide during change() publish skips ports.change() and resets busy.
+    {
+      const reads5 = [], changes5 = [];
+      let hideNext = false;
+      let lastState;
+      let c5;
+      c5 = new UiConnectionsController({
+        counts: () => new Promise((resolve, reject) => reads5.push({ resolve, reject })),
+        list: () => new Promise((resolve, reject) => reads5.push({ resolve, reject })),
+        change: async args => { changes5.push(args); },
+        onChangeError: () => {},
+        publish: state => {
+          lastState = state;
+          if (hideNext) {
+            hideNext = false;
+            c5.sync('A', 'hidden');
+            throw new Error('change publish hide');
+          }
+        }
+      });
+      c5.sync('A', 'list');
+      reads5.shift().resolve([record('a1')]);
+      await flush();
+      hideNext = true;
+      await c5.change({ action: 'close_all' });
+      assert.equal(changes5.length, 0);
+      assert.equal(lastState.busy, false);
+      c5.sync('A', 'list');
+      await c5.change({ action: 'close_all' });
+      assert.equal(changes5.length, 1);
+      c5.dispose();
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', listener);
+  }
+}
+
 async function main() {
   await testNavigation();
   await testPausedCloseAllFailure();
+  await testPublishErrors();
   const { controller: c, reads, changes, errors, last, states } = harness();
   c.sync('', 'list');
   c.sync('A', 'hidden');

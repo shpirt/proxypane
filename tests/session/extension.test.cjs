@@ -137,7 +137,7 @@ async function main() {
     await running.stop();
     assert.deepEqual(f.calls.slice(-1), ['stop']);
   }
-  { // A settle the bridge rejects is dropped, not an unhandled rejection.
+  { // A settle or cancel the bridge rejects is dropped, not an unhandled rejection.
     const f = bindingFixture();
     f.binding.sessionSettle = () => { throw new Error('environment gone'); };
     const core = new NativeCoreResource(f.binding, '{}', '/s');
@@ -149,6 +149,26 @@ async function main() {
     await new Promise(resolve => setTimeout(resolve, 20));
     process.off('unhandledRejection', listener);
     assert.deepEqual(unhandled, []);
+  }
+  { // A synchronous throw in sessionCancel does not reject or block start/stop settlement.
+    const f = bindingFixture(), c = cancellation();
+    f.binding.sessionCancel = () => { throw new Error('cancel denied'); };
+    const core = new NativeCoreResource(f.binding, '{}', '/s');
+    const unhandled = [];
+    const listener = reason => unhandled.push(reason);
+    process.on('unhandledRejection', listener);
+    try {
+      const starting = core.start(9, c.token, { protect: async () => {} });
+      c.fire();
+      await tick();
+      f.start.resolve();
+      await starting;
+      await core.stop();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      assert.deepEqual(unhandled, []);
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
   }
   {
     const f = bindingFixture(), c = cancellation();

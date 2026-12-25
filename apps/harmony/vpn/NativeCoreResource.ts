@@ -45,8 +45,12 @@ export class NativeCoreResource implements CoreResource {
     this.owner = true;
     // Wakes core threads waiting for protection. The start itself is joined below, never raced.
     cancellation.whenCancelled.then(() => {
-      this.binding.sessionCancel();
-    });
+      try {
+        this.binding.sessionCancel();
+      } catch (_error) {
+        // Best-effort wakeup; start/reload join and stop()/drainCallbacks() own teardown.
+      }
+    }, () => undefined);
     await started;
   }
 

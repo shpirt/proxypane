@@ -21,6 +21,7 @@ export interface UiLogPorts {
   activeEpoch: () => string;
   pull: (afterSeq: number, limit: number) => Promise<LogPage>;
   publish: (state: UiLogState) => void;
+  onPublishError?: (error: unknown) => void;
   clearThrough?: (cursor: number) => Promise<LogPage>;
 }
 
@@ -148,7 +149,7 @@ export class UiLogReader {
     const entries = this.state.entries.filter((row: LogEntry): boolean => row.seq > floor);
     this.gaps = this.gaps.filter((gap: LogGap): boolean => gap.last > floor);
     this.state = { entries, missed: countGaps(this.gaps, floor), failed: this.state.failed, cleared: entries.length === 0 };
-    this.ports.publish(this.state);
+    this.publish();
   }
 
   // Only a service clear may move the display cursor. Never follow a moving tail.
@@ -232,7 +233,19 @@ export class UiLogReader {
     this.loaded = cleared;
     this.gaps = [];
     this.state = { entries: [], missed: 0, failed: false, cleared };
-    this.ports.publish(this.state);
+    this.publish();
+  }
+
+  private publish(): void {
+    try {
+      this.ports.publish(this.state);
+    } catch (error) {
+      try {
+        this.ports.onPublishError?.(error);
+      } catch (_callbackError) {
+        // Publish error reporting must never break log refresh or teardown.
+      }
+    }
   }
 
   private cancelTimer(): void {
@@ -265,7 +278,7 @@ export class UiLogReader {
       return;
     }
     this.readingGeneration = this.generation;
-    this.read(epoch, this.generation);
+    void this.read(epoch, this.generation);
   }
 
   private async read(epoch: string, generation: number): Promise<void> {
@@ -316,9 +329,9 @@ export class UiLogReader {
           failed,
           cleared: this.state.cleared && fresh.length === 0
         };
-        this.ports.publish(this.state);
+        this.publish();
       }
-      if (!this.pending) {
+      if (!this.pending && generation === this.generation && epoch === this.ports.activeEpoch()) {
         const delay = failed || batch.length === 0 ? IDLE_MS : (batch.length >= MAX_LOG_LIMIT ? 250 : 1000);
         this.schedule(delay);
       }

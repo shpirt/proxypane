@@ -23,6 +23,7 @@ export interface UiConnectionsPorts {
   change: (args: ConnectionArgs) => Promise<void>;
   publish: (state: UiConnectionsState) => void;
   onChangeError: (ended: boolean) => void;
+  onPublishError?: (error: unknown) => void;
 }
 
 // One reader per entry page. A view change invalidates replies, but an in-flight
@@ -70,13 +71,16 @@ export class UiConnectionsController {
     this.state.busy = true;
     this.publish();
     try {
+      if (this.disposed || token !== this.changeToken || generation !== this.generation || !this.listVisible()) {
+        return;
+      }
       await this.ports.change(args);
     } catch (error) {
       if (generation === this.generation) {
         this.ports.onChangeError(args.action === 'close' && (error as Error)?.message === 'connection_not_found');
       }
     } finally {
-      if (token === this.changeToken) {
+      if (!this.disposed && token === this.changeToken) {
         this.state.busy = false;
         // An explicit change refreshes a paused list once. Never resume its timer.
         if (this.view === 'hidden') this.publish();
@@ -115,11 +119,16 @@ export class UiConnectionsController {
   }
 
   private request(publishStart: boolean = false): void {
+    if (this.disposed || this.view === 'hidden') return;
     this.cancelTimer();
+    const generation = this.generation;
     const loading = this.view === 'list' && !this.state.hasSnapshot && this.state.failures === 0;
     if (publishStart || loading !== this.state.loading) {
       this.state.loading = loading;
       this.publish();
+      if (this.disposed || generation !== this.generation) {
+        return;
+      }
     }
     if (this.reading || this.state.busy) {
       this.pending = true;
@@ -127,7 +136,7 @@ export class UiConnectionsController {
     }
     this.pending = false;
     this.reading = true;
-    this.read(this.generation);
+    void this.read(this.generation);
   }
 
   private async read(generation: number): Promise<void> {
@@ -169,9 +178,17 @@ export class UiConnectionsController {
 
   private publish(): void {
     const s = this.state;
-    this.ports.publish({
-      records: s.records, counts: s.counts, nowMs: s.nowMs, hasSnapshot: s.hasSnapshot,
-      loading: s.loading, busy: s.busy, failures: s.failures
-    });
+    try {
+      this.ports.publish({
+        records: s.records, counts: s.counts, nowMs: s.nowMs, hasSnapshot: s.hasSnapshot,
+        loading: s.loading, busy: s.busy, failures: s.failures
+      });
+    } catch (error) {
+      try {
+        this.ports.onPublishError?.(error);
+      } catch (_callbackError) {
+        // Publish error reporting must never break connection polling or teardown.
+      }
+    }
   }
 }
