@@ -181,6 +181,54 @@ async function main() {
     const anonPlan = analyzeSingBoxRouting(anonProxy);
     assert.deepEqual(anonPlan.globalCandidates, ['wrap']);
     assert.equal(anonPlan.defaultGlobalOutbound, 'wrap');
+
+    // Explicit Global pointing directly to an anonymous proxy keeps the route rule
+    // intact without exposing the index tag in the Global picker UI.
+    const explicitAnonProxy = JSON.stringify({
+      dns: { servers: [dns.servers[0]] },
+      outbounds: [
+        { ...protocols[0], server: server.server, server_port: 443 },
+        { ...protocols[0], tag: 'named', server: server.server, server_port: 443 }
+      ],
+      route: { rules: [{ clash_mode: 'Global', outbound: '0' }], final: 'named' }
+    });
+    const explicitAnonPlan = analyzeSingBoxRouting(explicitAnonProxy);
+    assert.deepEqual(explicitAnonPlan.globalCandidates, []);
+    assert.equal(explicitAnonPlan.globalSupported, false);
+    const explicitAnonRule = JSON.parse(deriveSingBox(explicitAnonProxy, policy('rule')).config)
+      .route.rules.find(r => r.clash_mode === 'Global');
+    assert.equal(explicitAnonRule.outbound, '0');
+
+    // Explicit Global pointing to a named selector containing an anonymous proxy
+    // hides the anonymous index from globalCandidates without changing default.
+    const explicitSelWithAnon = (extra) => JSON.stringify({
+      dns: { servers: [dns.servers[0]] },
+      outbounds: [
+        { ...protocols[0], server: server.server, server_port: 443 },
+        { ...protocols[0], tag: 'named', server: server.server, server_port: 443 },
+        { type: 'selector', tag: 'S', outbounds: ['0', 'named'], ...extra }
+      ],
+      route: { rules: [{ clash_mode: 'Global', outbound: 'S' }], final: 'S' }
+    });
+    const selDefaultNamed = analyzeSingBoxRouting(explicitSelWithAnon({ default: 'named' }));
+    assert.deepEqual(selDefaultNamed.globalCandidates, ['named']);
+    assert.equal(selDefaultNamed.defaultGlobalOutbound, 'named');
+    const selNoDefault = analyzeSingBoxRouting(explicitSelWithAnon({}));
+    assert.deepEqual(selNoDefault.globalCandidates, ['named']);
+    assert.equal(selNoDefault.defaultGlobalOutbound, '');
+
+    // Explicit Global pointing to a named selector wrapping only an anonymous proxy.
+    const explicitWrapAnon = JSON.stringify({
+      dns: { servers: [dns.servers[0]] },
+      outbounds: [
+        { ...protocols[0], server: server.server, server_port: 443 },
+        { type: 'selector', tag: 'wrap', outbounds: ['0'] }
+      ],
+      route: { rules: [{ clash_mode: 'Global', outbound: 'wrap' }], final: 'wrap' }
+    });
+    const wrapAnonPlan = analyzeSingBoxRouting(explicitWrapAnon);
+    assert.deepEqual(wrapAnonPlan.globalCandidates, ['wrap']);
+    assert.equal(wrapAnonPlan.defaultGlobalOutbound, 'wrap');
   }
   // Destination ports and ranges form one OR predicate in sing-box.
   for (const port of [53, [53]]) {

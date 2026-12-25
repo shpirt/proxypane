@@ -279,10 +279,21 @@ async function main() {
   assert.deepEqual(JSON.parse(deriveSingBox(body(custom)).config).outbounds[0].transport.headers, headers);
   // v1.14.7 map-valued options keep user data keys while nested option objects remain validated.
   const extraHeaders = { Log: 'notice', Host: 'example.org', Path: '/a' };
-  const naive = profile({ outbounds: [{ ...outbound, extra_headers: extraHeaders }] });
+  const naiveOutbound = {
+    type: 'naive',
+    tag: 'naive-out',
+    server: '192.0.2.1',
+    server_port: 443,
+    username: 'u',
+    password: 'p',
+    tls: { enabled: true },
+    extra_headers: extraHeaders
+  };
+  const naive = profile({ outbounds: [naiveOutbound] });
   assert.deepEqual(JSON.parse(deriveSingBox(body(naive)).config).outbounds[0].extra_headers, extraHeaders);
   const torrc = { Log: 'notice' };
-  const tor = profile({ outbounds: [{ ...outbound, torrc }] });
+  const torOutbound = { type: 'tor', tag: 'tor-out', torrc };
+  const tor = profile({ outbounds: [torOutbound] });
   assert.deepEqual(JSON.parse(deriveSingBox(body(tor)).config).outbounds[0].torrc, torrc);
   const ifaceAddr = { Path: ['192.0.2.1/24'] };
   const netIfaceAddr = { wifi: ['192.0.2.1/24'] };
@@ -291,16 +302,24 @@ async function main() {
   assert.deepEqual(parsedRuled.interface_address, ifaceAddr);
   assert.deepEqual(parsedRuled.network_interface_address, netIfaceAddr);
   const fallbackAlpn = { Path: { server: '127.0.0.1', server_port: 80 } };
-  const trojan = profile({ outbounds: [{ ...outbound, fallback_for_alpn: fallbackAlpn }] });
-  assert.deepEqual(JSON.parse(deriveSingBox(body(trojan)).config).outbounds[0].fallback_for_alpn, fallbackAlpn);
+  const trojanInbound = {
+    type: 'trojan',
+    tag: 'tr-in',
+    listen: '127.0.0.1',
+    listen_port: 443,
+    users: [],
+    fallback_for_alpn: fallbackAlpn
+  };
+  assert.equal(checkProfile(body(profile({ inbounds: [trojanInbound] }))).ok, true);
   for (const rejected of [
-    { outbounds: [{ ...outbound, fallback_for_alpn: { Path: { Type: 'direct' } } }] },
-    { outbounds: [{ ...outbound, fallback_for_alpn: { Path: { Bind_Interface: 'eth0' } } }] },
-    { outbounds: [{ ...outbound, Extra_Headers: { Log: 'notice' } }] },
+    { inbounds: [{ ...trojanInbound, fallback_for_alpn: { Path: { Type: 'direct' } } }] },
+    { inbounds: [{ ...trojanInbound, fallback_for_alpn: { Path: { Bind_Interface: 'eth0' } } }] },
+    { outbounds: [{ ...naiveOutbound, Extra_Headers: { foo: 'test' } }] },
+    { outbounds: [{ ...torOutbound, Torrc: { foo: 'test' } }] },
   ]) {
     assert.equal(checkProfile(body(profile(rejected))).code, spelling);
   }
-  assert.equal(checkProfile(body(profile({ outbounds: [{ ...outbound, extra_headers: { bind_interface: 'eth0' } }] }))).code,
+  assert.equal(checkProfile(body(profile({ outbounds: [{ ...naiveOutbound, extra_headers: { bind_interface: 'eth0' } }] }))).code,
     'unsupported:outbounds[0].unknown_field.bind_interface');
   assert.deepEqual(checkProfile(body(profile())), { ok: true, code: '', notes: [], nodeCount: 1, appScope: 'all', appCount: 0 });
   assert.deepEqual(checkProfile('{}'), { ok: false, code: 'missing:dns.servers', notes: [] });

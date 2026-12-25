@@ -8,6 +8,7 @@ export interface OutboundClasses {
   directTags: string[];
   globalCandidates: string[];
   allTags: Set<string>;
+  namedTags: Set<string>;
   proxyOnly: Set<string>;
   groupTags: Set<string>;
 }
@@ -83,6 +84,7 @@ export function collectOutboundClasses(root: JsonObject): OutboundClasses {
     directTags: directTags,
     globalCandidates: Array.from(namedTags).filter((tag: string) => proxyOnly.has(tag)),
     allTags: allTags,
+    namedTags: namedTags,
     proxyOnly: proxyOnly,
     groupTags: new Set<string>(groups.keys())
   };

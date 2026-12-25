@@ -160,8 +160,15 @@ export const ROUTE_ACTION_FIELDS = ['action', 'outbound', 'override_address', 'o
   'fallback_delay', 'udp_disable_domain_unmapping', 'udp_connect', 'udp_timeout', 'tls_fragment',
   'tls_fragment_fallback_delay', 'tls_record_fragment', 'tls_spoof', 'tls_spoof_method'];
 
+// Map-valued options across pinned sing-box v1.14.7 (option/*.go at 36c518d8).
+// Excludes 'servers' because dns.servers is an array of option objects.
+const DATA_MAP_KEYS = new Set<string>([
+  'headers', 'extra_headers', 'handshake_for_server_name', 'predefined',
+  'torrc', 'interface_address', 'network_interface_address', 'fallback_for_alpn'
+]);
+
 const CONTROLLED_FIELDS = new Set<string>(TOP_LEVEL_ALLOWED.concat(KNOWN_STRUCTURAL_KEYS, DIAL_REFUSED,
-  ROUTE_ACTION_FIELDS, [
+  ROUTE_ACTION_FIELDS, Array.from(DATA_MAP_KEYS), [
   'type', 'tag', 'path', 'output', 'rules', 'auto_detect_interface', 'default_interface', 'default_mark',
   'override_android_vpn', 'strategy', 'final', 'mode', 'inbound', 'clash_mode', 'invert',
   'port', 'port_range', 'protocol', 'default', 'default_mode', 'include_package', 'exclude_package',
@@ -178,13 +185,6 @@ export function fileOption(key: string): boolean {
 function optionName(key: string): string {
   return key.replace(/\u017f/g, 's').replace(/\u212a/g, 'k').toLowerCase();
 }
-
-// Map-valued options across pinned sing-box v1.14.7 (option/*.go at 36c518d8).
-// Excludes 'servers' because dns.servers is an array of option objects.
-const DATA_MAP_KEYS = new Set<string>([
-  'headers', 'extra_headers', 'handshake_for_server_name', 'predefined',
-  'torrc', 'interface_address', 'network_interface_address', 'fallback_for_alpn'
-]);
 
 /** Reject ambiguous options before projecting any fields. Map keys are data,
  * but objects stored under those keys still need validation. */

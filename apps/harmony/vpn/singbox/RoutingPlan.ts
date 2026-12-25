@@ -102,7 +102,12 @@ interface SelectorOutboundInfo {
   defaultTag: string;
 }
 
-function findSelectorOutbound(root: JsonObject, tag: string, proxyOnly: Set<string>): SelectorOutboundInfo | undefined {
+function findSelectorOutbound(
+  root: JsonObject,
+  tag: string,
+  proxyOnly: Set<string>,
+  namedTags: Set<string>
+): SelectorOutboundInfo | undefined {
   const outbounds = root['outbounds'];
   if (!Array.isArray(outbounds) || tag.length === 0) {
     return undefined;
@@ -121,8 +126,10 @@ function findSelectorOutbound(root: JsonObject, tag: string, proxyOnly: Set<stri
     for (let j = 0; j < rawMembers.length; j++) {
       const m = rawMembers[j];
       if (typeof m === 'string' && m.length > 0 && proxyOnly.has(m) && !seen.has(m)) {
-        seen.add(m);
-        members.push(m);
+        if (namedTags.has(m)) {
+          seen.add(m);
+          members.push(m);
+        }
       }
     }
     if (members.length === 0) {
@@ -249,7 +256,7 @@ export function planSingBoxRouting(root: JsonObject): RoutingPlan {
   // selector for Global, or its cached direct member could bypass the choice.
   const fallback = pureGlobalRules.length === 1 ? pureGlobalRules[0] : undefined;
   if (fallback !== undefined) {
-    const existing = findSelectorOutbound(root, fallback.outbound, classes.proxyOnly);
+    const existing = findSelectorOutbound(root, fallback.outbound, classes.proxyOnly, classes.namedTags);
     const isolate = !classes.proxyOnly.has(fallback.outbound);
     if (existing !== undefined && (!isolate || totalGlobalRules === 1)) {
       return {
@@ -271,17 +278,15 @@ export function planSingBoxRouting(root: JsonObject): RoutingPlan {
 
   // Leave compound Global policies intact. Multiple unconditional targets
   // are ambiguous; a later proxy must not mask an earlier direct fallback.
-  if (fallback !== undefined && classes.proxyOnly.has(fallback.outbound)) {
-    const candidates = classes.globalCandidates.indexOf(fallback.outbound) >= 0
-      ? classes.globalCandidates
-      : [fallback.outbound].concat(classes.globalCandidates);
-    const multi = totalGlobalRules === 1 && candidates.length > 1;
+  if (fallback !== undefined && classes.proxyOnly.has(fallback.outbound) &&
+    classes.namedTags.has(fallback.outbound)) {
+    const multi = totalGlobalRules === 1 && classes.globalCandidates.length > 1;
     return {
       explicitClash: true,
       classes: classes,
       globalSupported: true,
       globalReason: 'ok',
-      globalCandidates: multi ? candidates : [fallback.outbound],
+      globalCandidates: multi ? classes.globalCandidates : [fallback.outbound],
       defaultGlobalOutbound: fallback.outbound,
       globalSelectorTag: multi ? resolveGlobalSelectorTag(classes.allTags) : '',
       globalSelectorInternal: multi,
