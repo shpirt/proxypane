@@ -71,13 +71,16 @@ export class UiConnectionsController {
     this.state.busy = true;
     this.publish();
     try {
+      if (this.disposed || token !== this.changeToken || generation !== this.generation || !this.listVisible()) {
+        return;
+      }
       await this.ports.change(args);
     } catch (error) {
       if (generation === this.generation) {
         this.ports.onChangeError(args.action === 'close' && (error as Error)?.message === 'connection_not_found');
       }
     } finally {
-      if (token === this.changeToken) {
+      if (!this.disposed && token === this.changeToken) {
         this.state.busy = false;
         // An explicit change refreshes a paused list once. Never resume its timer.
         if (this.view === 'hidden') this.publish();
@@ -116,11 +119,16 @@ export class UiConnectionsController {
   }
 
   private request(publishStart: boolean = false): void {
+    if (this.disposed || this.view === 'hidden') return;
     this.cancelTimer();
+    const generation = this.generation;
     const loading = this.view === 'list' && !this.state.hasSnapshot && this.state.failures === 0;
     if (publishStart || loading !== this.state.loading) {
       this.state.loading = loading;
       this.publish();
+      if (this.disposed || generation !== this.generation) {
+        return;
+      }
     }
     if (this.reading || this.state.busy) {
       this.pending = true;
