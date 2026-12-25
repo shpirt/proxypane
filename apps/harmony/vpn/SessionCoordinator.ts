@@ -195,10 +195,10 @@ export class SessionCoordinator {
     }
     const op = this.operation;
     this.reloading = true;
-    const reloadWork = this.driver.reload(profileRef, op, policy);
-    // Join any in-flight reload before release() runs if stop() arrives concurrently.
-    this.starting = reloadWork.catch((): void => undefined);
     try {
+      const reloadWork = this.driver.reload(profileRef, op, policy);
+      // Join any in-flight reload before release() runs if stop() arrives concurrently.
+      this.starting = reloadWork.catch((): void => undefined);
       await reloadWork;
       if (op.cancelled) {
         throw new Error('cancelled');

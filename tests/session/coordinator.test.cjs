@@ -287,6 +287,67 @@ async function main() {
     assert.equal((await pending).operationId, 'op-r3');
     await c.stop();
   }
+  {
+    // Synchronous throw vs async rejection during reload must behave identically (no sticky busy).
+    for (const mode of ['sync', 'async']) {
+      let calls = 0;
+      const c = new SessionCoordinator({
+        async start() {},
+        reload() {
+          calls++;
+          if (calls === 1) {
+            if (mode === 'sync') throw new Error('profile_invalid');
+            return Promise.reject(new Error('profile_invalid'));
+          }
+          return Promise.resolve();
+        },
+        async release() {}
+      });
+      c.start('op-start', 'p1');
+      await tick();
+      await assert.rejects(c.reload('op-r1', 'p2'), /profile_invalid/);
+      assert.equal(c.snapshot().state, 'Connected');
+      assert.equal(c.snapshot().operationId, 'op-start');
+      assert.equal((await c.reload('op-r2', 'p3')).operationId, 'op-r2');
+      assert.equal(calls, 2);
+      await c.stop();
+    }
+    // Destructive synchronous reload throw must trigger stop/release and clear reloading.
+    let releases = 0;
+    const failing = new SessionCoordinator({
+      async start() {},
+      reload() { throw new Error('core_reload_failed'); },
+      async release() { releases++; }
+    });
+    failing.start('op-start', 'p1');
+    await tick();
+    await assert.rejects(failing.reload('op-r1', 'p2'), /core_reload_failed/);
+    await tick();
+    assert.equal(releases, 1);
+    assert.equal(failing.snapshot().state, 'Idle');
+    assert.equal(failing.snapshot().error, 'start_failed');
+  }
+  {
+    // Concurrent stop() during an in-flight async reload must wait for reload to settle before release().
+    const pendingReload = deferred();
+    let released = false;
+    const c = new SessionCoordinator({
+      async start() {},
+      reload() { return pendingReload.promise; },
+      async release() { released = true; }
+    });
+    c.start('op-start', 'p1');
+    await tick();
+    const reloadPromise = c.reload('op-r1', 'p2');
+    const stopPromise = c.stop();
+    await tick();
+    assert.equal(released, false);
+    pendingReload.resolve();
+    await assert.rejects(reloadPromise, /cancelled/);
+    const ended = await stopPromise;
+    assert.equal(released, true);
+    assert.equal(ended.state, 'Idle');
+  }
   console.log('PASS: session admission, cancellation, late completion, cleanup failure/retry, input validation');
 }
 // Keep Node alive until all assertions settle; a hung lifecycle must fail, not exit with 0.
