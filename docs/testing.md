@@ -7,19 +7,18 @@
 从仓库根运行，基线使用已核实的父分支或提交。预览列出每个路径的选择理由。工程指南与静态官网改动执行仓库检查，官网另需人工核对内容和渲染。多项变更取并集，未知范围执行完整主机检查并提示人工确认。主机工具变量见[开发流程](workflow.md#检查与证据)。
 
 ```sh
-python3 scripts/preflight.py
-python3 scripts/affected.py --base <基线>
+python3 scripts/affected.py
+python3 scripts/affected.py --run --local
 python3 scripts/affected.py --base <基线> --run
 python3 scripts/affected.py --base <基线> --run --target <单台本地模拟器地址> --width sm
 python3 scripts/affected.py --base <基线> --run --width sm --reuse build/checks/<本批次>.json
 ```
 
-- 日常提 PR 前可直接运行 `python3 scripts/preflight.py`（默认相对 `origin/main` 或 `main` 选测，自动发现本地 `.venv`/`.node_modules`/`PATH` 工具，并在改动命中 ArkTS 或工程配置时串行执行 `scripts/ark_lint.py`）；支持 `--base <基线>`、`--all`、`--with-mutations` 与 `--strict`（将缺失工具或 `NOT RUN` 记为失败）。模拟器 UI 与真机项仍需另行执行。
-
-- 批次开始时在 `build/checks/` 写入计划。结束后检查 `finished`、`result`、`head`、`plan`、`ui` 和 `reused`。计划中某个场景的用例列表为空代表运行该场景的全部常规用例。共享 UI 测试基础代码覆盖 pages 和 latency，视觉采集与人工复核另列。
+- `--base` 默认依次使用 `origin/main` 与 `main`。日常提 PR 前可直接运行 `python3 scripts/affected.py --run --local`：在对应 `PP_*` 未设置时自动探测本地 `node`、`scripts/lint/node_modules/typescript/lib/tsc.js`、`.venv/bin/ruff`（或 `PATH`）与 `go`（不覆盖已有 `PP_*` 变量），并在选中 ArkTS 检查时自动执行 `scripts/ark_lint.py`、将 `arkLint` 结果写入 `build/checks/` 回执。主机工具变量定义见[静态检查](workflow.md#静态检查)。
+- 批次开始时在 `build/checks/` 写入计划。结束后检查 `finished`、`result`、`head`、`plan`、`ui`、`arkLint`（使用 `--local` 且命中 ArkTS 时）和 `reused`。计划中某个场景的用例列表为空代表运行该场景的全部常规用例。共享 UI 测试基础代码覆盖 pages 和 latency，视觉采集与人工复核另列。
 - 不指定设备时仍执行主机项。需要设备时按[UI 测试步骤](../tests/ui/README.md)准备好专用模拟器，每次只运行一台。显式指定设备始终重新执行该端用例。指定 `--width` 时，pages 和 latency 都在模拟器内校验窗口断点，缺少断点记录的历史结果不能用于该宽度。pages 必须指定宽度，latency 可省略，此时不验证断点。单项回归继续使用 UI 执行器的 `--case`。
 - `--reuse` 只接收自己本次执行的本地回执。提交后核对 HEAD、工作区输入和主机工具；总是重新检查文档。UI 还要核对工作区包、运行脚本、用例计划、清理和目标宽度。条件不符时重新执行或列出未运行项。沿用仅覆盖原设备类别，不能代替另一端或同签名候选验收。严格模式不采用回执。
-- 返回 0 表示所选检查 PASS，1 表示 FAIL，2 表示存在 NOT RUN 或命令参数错误。检查 `manual` 中的 SDK、真机或人工验证要求，完成后另附证据。该命令不执行真机操作，不替代完整 CI。
+- 所有模式统一返回：0 表示所选检查全部 PASS（含主机、以及本地模式命中的 ArkTS 与设备/人工项均无缺口），1 表示 FAIL（含 `PP_CI_STRICT=1` 下的自动化 `NOT RUN`），2 表示存在 `NOT RUN`（未执行 UI/人工项或缺少本地工具）或命令参数错误。检查 `manual` 中的 SDK、真机或人工验证要求，完成后另附证据。该命令不执行真机操作，不替代完整 CI。
 
 ## 当前可执行检查
 

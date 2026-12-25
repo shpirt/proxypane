@@ -5,6 +5,7 @@ import importlib.util
 import io
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -75,7 +76,7 @@ class Summary(unittest.TestCase):
         aggregate = ci.main
         with patch.object(ci, 'main', side_effect=simulate):
             self.assertEqual(ci.cli(['--with-mutations']), 1)
-        self.assertEqual(observed, [item[0] for item in ci.CHECKS] + ['profile mutations', 'session mutations'])
+        self.assertEqual(observed, [item[0] for item in ci.CHECKS] + [item[0] for item in ci.MUTATIONS])
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(aggregate((NEEDS_TOOL,), {}, require_all=True), 1)
 
@@ -83,6 +84,22 @@ class Summary(unittest.TestCase):
         code, line = run([BAD, NEEDS_TOOL], {})
         self.assertEqual(code, 1)
         self.assertTrue(line.startswith("FAIL:"), line)
+
+    def test_configured_bad_tool_fails_even_when_sibling_tool_is_missing(self):
+        two_tools = ("two tools", ["{PP_FIRST}", "{PP_SECOND}"], ("PP_FIRST", "PP_SECOND"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ci.main([two_tools], {"PP_FIRST": "/missing/first"})
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL: two tools (PP_FIRST=/missing/first not found)", out.getvalue())
+
+    def test_tool_path_respects_injected_path_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "fake-tool"
+            fake.write_text("#!/bin/sh\n")
+            fake.chmod(0o755)
+            self.assertEqual(ci.tool_path("fake-tool", path_env=tmp), str(fake))
+            self.assertIsNone(ci.tool_path("fake-tool", path_env=""))
 
 
 class Tools(unittest.TestCase):
