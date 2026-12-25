@@ -119,6 +119,10 @@ function copySelectionsMap(raw: Record<string, Record<string, string>>): Record<
   return out;
 }
 
+function emptyMap<V>(): Record<string, V> {
+  return Object.create(null) as Record<string, V>;
+}
+
 export function defaultSessionPreferences(): SessionPreferences {
   return {
     version: SESSION_PREFS_VERSION,
@@ -129,7 +133,7 @@ export function defaultSessionPreferences(): SessionPreferences {
       appProxyMode: 'profile',
       appProxyBundles: []
     },
-    nodeSelections: Object.create(null),
+    nodeSelections: emptyMap<Record<string, string>>(),
     themeMode: 'system',
     nodeProbeUrl: DEFAULT_NODE_PROBE_URL,
     nodeLayout: 'grid',
@@ -141,7 +145,7 @@ export function defaultSessionPreferences(): SessionPreferences {
 
 export function sanitizeNodeSelections(raw: unknown): Record<string, Record<string, string>> {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    return Object.create(null);
+    return emptyMap<Record<string, string>>();
   }
   return copySelectionsMap(raw as Record<string, Record<string, string>>);
 }
@@ -361,11 +365,11 @@ export function setProfileNodeSelection(
 
 export function getProfileNodeSelections(prefs: SessionPreferences, profileId: string): Record<string, string> {
   if (!validPrefProfileId(profileId)) {
-    return Object.create(null);
+    return emptyMap<string>();
   }
   const groups = prefs.nodeSelections[profileId];
   if (groups === undefined) {
-    return Object.create(null);
+    return emptyMap<string>();
   }
   const copy: Record<string, string> = Object.create(null);
   const keys = Object.keys(groups);
@@ -436,7 +440,7 @@ export class SessionPreferencesStore {
         if (snapshot !== undefined) this.state = snapshot;
         for (const edit of this.pendingEdits) this.state = edit(this.state);
         this.pendingEdits = [];
-        if (this.dirty) this.drain();
+        if (this.dirty) void this.drain();
         if (this.readFailed) this.onReadFailure?.();
       });
     }
@@ -475,7 +479,7 @@ export class SessionPreferencesStore {
   updateAppProxyLists(bypassBundles: string[], onlyBundles: string[]): void {
     const bypass = bypassBundles.slice();
     const only = onlyBundles.slice();
-    this.change((state: SessionPreferences): SessionPreferences => setAppProxyPreference(state, state.policy, bypass, only));
+    void this.change((state: SessionPreferences): SessionPreferences => setAppProxyPreference(state, state.policy, bypass, only));
   }
 
   updateThemeMode(themeMode: ThemeMode): Promise<boolean> {
@@ -518,7 +522,7 @@ export class SessionPreferencesStore {
       this.waiters.push(resolve);
     });
     if (!this.saving && this.loading === undefined) {
-      this.drain();
+      void this.drain();
     }
     return settled;
   }
@@ -549,7 +553,13 @@ export class SessionPreferencesStore {
       for (let i = 0; i < pending.length; i++) {
         pending[i](lastWriteOk);
       }
-      if (!lastWriteOk && !this.readFailed) this.onWriteFailure?.();
+      if (!lastWriteOk && !this.readFailed && this.onWriteFailure !== undefined) {
+        try {
+          this.onWriteFailure();
+        } catch (_error) {
+          // Failure callback errors must not turn background drain into an unhandled rejection.
+        }
+      }
     }
   }
 }

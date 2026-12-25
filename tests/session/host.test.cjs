@@ -1389,6 +1389,50 @@ async function main() {
   for (const scenario of ['clean', 'cleanup-failed', 'pending', 'send-failed', 'stale', 'refused']) {
     await checkStopBoundary(scenario);
   }
+  {
+    // A synchronous throw from endpoint.send inside scheduleStateEvent must not leak an
+    // unhandled rejection or permanently latch stateScheduled.
+    const endpoint = new FakeEndpoint();
+    const origSend = endpoint.send.bind(endpoint);
+    let failStateEvent = false;
+    endpoint.send = (client, line) => {
+      if (failStateEvent && line.includes('"ev":"state"')) {
+        failStateEvent = false;
+        throw new Error('send exploded');
+      }
+      return origSend(client, line);
+    };
+    const driver = driverFixture();
+    const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
+    const exit = { calls: 0, async end() { this.calls++; } };
+    const logs = [];
+    const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 },
+      (message, level) => logs.push([level, message]));
+    const unhandled = [];
+    const listener = reason => unhandled.push(reason);
+    process.on('unhandledRejection', listener);
+    try {
+      host.open();
+      endpoint.accept(1);
+      endpoint.frame(1, request(1, 'hello'));
+      endpoint.frame(1, request(2, 'subscribe', { subscribe: { state: true, traffic: false } }));
+      await tick();
+      failStateEvent = true;
+      endpoint.frame(1, request(3, 'start', { start: { op: OP, profileRef: REF } }));
+      await sleep(20);
+      assert.ok(logs.some(([level, message]) => level === 'warn' && message === 'state event flush failed'));
+      // Subsequent state transition still broadcasts because stateScheduled reset before flushStateEvent().
+      const before = endpoint.pushed.filter(item => item.event.ev === 'state').length;
+      endpoint.frame(1, request(4, 'stop'));
+      driver.released.resolve();
+      await sleep(40);
+      const after = endpoint.pushed.filter(item => item.event.ev === 'state').length;
+      assert.ok(after > before);
+      assert.deepEqual(unhandled, []);
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
+  }
   console.log('PASS: Extension host protocol, UI stop outcomes, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
 main().catch(require('../mutation_failure.cjs'));

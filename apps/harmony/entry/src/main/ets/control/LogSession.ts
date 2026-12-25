@@ -10,6 +10,7 @@ interface LogSessionPorts {
   foreground: () => boolean;
   readHistory: () => ProcessGroup[];
   clearHistory: () => void;
+  onPublishError?: (error: unknown) => void;
 }
 
 export interface HistoryView {
@@ -43,7 +44,8 @@ export class LogSession {
       publish: (view: UiLogState): void => {
         this.window = view;
         this.windows.forEach((listener: LogListener): void => { listener(view); });
-      }
+      },
+      onPublishError: ports.onPublishError
     });
   }
 

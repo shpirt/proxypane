@@ -101,9 +101,74 @@ async function testPausedCloseAllFailure() {
   controller.dispose();
 }
 
+async function testPublishErrors() {
+  const unhandled = [];
+  const listener = reason => unhandled.push(reason);
+  process.on('unhandledRejection', listener);
+  try {
+    // 1) A throwing publish during polling reports onPublishError and keeps polling alive.
+    let failPublish = false;
+    let publishErrors = [];
+    let throwInErrorHook = false;
+    const reads = [];
+    let controller;
+    let disposeOnPublish = false;
+    controller = new UiConnectionsController({
+      counts: () => new Promise((resolve, reject) => reads.push({ resolve, reject })),
+      list: () => new Promise((resolve, reject) => reads.push({ resolve, reject })),
+      change: async () => {},
+      onChangeError: () => {},
+      onPublishError: err => {
+        publishErrors.push(err);
+        if (throwInErrorHook) throw new Error('hook failed');
+      },
+      publish: () => {
+        if (disposeOnPublish) {
+          controller.dispose();
+          throw new Error('publish during dispose');
+        }
+        if (failPublish) {
+          failPublish = false;
+          throw new Error('publish failed');
+        }
+      }
+    });
+    controller.sync('A', 'list');
+    failPublish = true;
+    reads.shift().resolve([record('first')]);
+    await flush();
+    assert.equal(publishErrors.length, 1);
+    assert.equal(publishErrors[0].message, 'publish failed');
+    assert.equal(timers.size, 1);
+    tick();
+    assert.equal(reads.length, 1);
+    // 2) Throwing onPublishError itself also keeps polling alive.
+    failPublish = true;
+    throwInErrorHook = true;
+    reads.shift().resolve([record('second')]);
+    await flush();
+    assert.equal(publishErrors.length, 2);
+    assert.equal(timers.size, 1);
+    throwInErrorHook = false;
+    tick();
+    // 3) Re-entrant dispose inside a throwing publish does not schedule a new timer.
+    disposeOnPublish = true;
+    reads.shift().resolve([record('third')]);
+    await flush();
+    assert.equal(publishErrors.length, 3);
+    assert.equal(timers.size, 0);
+    assert.equal(reads.length, 0);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', listener);
+  }
+}
+
 async function main() {
   await testNavigation();
   await testPausedCloseAllFailure();
+  await testPublishErrors();
   const { controller: c, reads, changes, errors, last, states } = harness();
   c.sync('', 'list');
   c.sync('A', 'hidden');

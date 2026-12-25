@@ -23,6 +23,7 @@ export interface UiConnectionsPorts {
   change: (args: ConnectionArgs) => Promise<void>;
   publish: (state: UiConnectionsState) => void;
   onChangeError: (ended: boolean) => void;
+  onPublishError?: (error: unknown) => void;
 }
 
 // One reader per entry page. A view change invalidates replies, but an in-flight
@@ -127,7 +128,7 @@ export class UiConnectionsController {
     }
     this.pending = false;
     this.reading = true;
-    this.read(this.generation);
+    void this.read(this.generation);
   }
 
   private async read(generation: number): Promise<void> {
@@ -169,9 +170,17 @@ export class UiConnectionsController {
 
   private publish(): void {
     const s = this.state;
-    this.ports.publish({
-      records: s.records, counts: s.counts, nowMs: s.nowMs, hasSnapshot: s.hasSnapshot,
-      loading: s.loading, busy: s.busy, failures: s.failures
-    });
+    try {
+      this.ports.publish({
+        records: s.records, counts: s.counts, nowMs: s.nowMs, hasSnapshot: s.hasSnapshot,
+        loading: s.loading, busy: s.busy, failures: s.failures
+      });
+    } catch (error) {
+      try {
+        this.ports.onPublishError?.(error);
+      } catch (_callbackError) {
+        // Publish error reporting must never break connection polling or teardown.
+      }
+    }
   }
 }

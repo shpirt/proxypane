@@ -75,7 +75,8 @@ export class EntryRuntime {
     },
     onChangeError: (ended: boolean): void => {
       this.ports.notify(ended ? tr('this_connection_has_ended') : tr('operation_failed_try_again'));
-    }
+    },
+    onPublishError: (): void => appLog.warn('Connections state publish failed')
   });
   private readonly processRun: string = util.generateRandomUUID(true).toLowerCase();
   private readonly handoff: CoreHandoff = new CoreHandoff(this.processRun);
@@ -94,7 +95,8 @@ export class EntryRuntime {
     clearThrough: (cursor: number): Promise<LogPage> => this.client.pullLogs(cursor, 1, true),
     foreground: (): boolean => this.lifecycle.foreground,
     readHistory: (): ProcessGroup[] => readLifecycleLog(this.context?.filesDir),
-    clearHistory: (): void => { clearLifecycleLog(this.context?.filesDir); }
+    clearHistory: (): void => { clearLifecycleLog(this.context?.filesDir); },
+    onPublishError: (): void => appLog.warn('Log state publish failed')
   });
   readonly lifecycle: EntryLifecycle = new EntryLifecycle({
     syncConnections: (): void => { this.syncConnections(); },

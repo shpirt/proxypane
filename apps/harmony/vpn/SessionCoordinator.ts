@@ -143,7 +143,7 @@ export class SessionCoordinator {
     this.startTimer = setTimeout(() => {
       if (this.operation === operation && this.state === 'Starting') {
         this.error = 'start_timeout';
-        this.stop();
+        void this.stop();
       }
     }, this.startTimeoutMs);
     // Defer driver invocation so even a synchronous throw enters the same failure cleanup.
@@ -161,7 +161,7 @@ export class SessionCoordinator {
           this.error = 'start_failed';
         }
         // Do not await stop here: stop waits for this acquisition to settle.
-        this.stop();
+        void this.stop();
       } finally {
         this.clearStartTimer();
       }
@@ -214,7 +214,7 @@ export class SessionCoordinator {
         if (!op.cancelled) {
           this.error = 'start_failed';
         }
-        this.stop();
+        void this.stop();
       }
       throw error as Error;
     } finally {
@@ -248,7 +248,7 @@ export class SessionCoordinator {
         resolve(this.snapshot());
       }, this.stopTimeoutMs);
       // Keep joining acquisition and cleanup even after the caller's deadline.
-      this.starting.then(async (): Promise<void> => {
+      const finishRelease = async (): Promise<void> => {
         try {
           await this.driver.release();
           this.state = 'Idle';
@@ -261,7 +261,8 @@ export class SessionCoordinator {
         this.stopping = undefined;
         this.notify();
         resolve(this.snapshot());
-      });
+      };
+      void this.starting.then(finishRelease, finishRelease);
     });
     return this.stopping;
   }
