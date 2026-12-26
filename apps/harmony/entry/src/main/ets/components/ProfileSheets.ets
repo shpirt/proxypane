@@ -42,6 +42,7 @@ export struct ProfileSheets {
   @Local private editName: string | undefined = undefined;
   @Local private editUrl: string | undefined = undefined;
   @Local private url: string = '';
+  @Local private formError: string = '';
   @Local private generation: number = 0;
   private disposed: boolean = false;
 
@@ -61,6 +62,7 @@ export struct ProfileSheets {
     const kind = sheet.kind;
     if (kind === 'add' || kind === 'edit') {
       this.generation += 1;
+      this.formError = '';
       this.url = '';
       if (kind === 'add') {
         this.addName = '';
@@ -154,11 +156,14 @@ export struct ProfileSheets {
   private submitAdd(): void {
     if (!this.forms.sheet.visible('add') || this.catalog.writeBlocked) return;
     this.generation += 1;
+    this.formError = '';
     this.controller?.submitAddSubscription(this.addName, this.url, (): void => {
       if (this.disposed || !this.forms.sheet.visible('add')) return;
       this.addName = '';
       this.url = '';
       this.forms.sheet = this.forms.sheet.close();
+    }, (message: string): void => {
+      if (!this.disposed && this.forms.sheet.visible('add')) this.formError = message;
     });
   }
 
@@ -166,9 +171,14 @@ export struct ProfileSheets {
     const target = this.target();
     if (!this.forms.sheet.visible('edit') || !target || this.catalog.writeBlocked) return;
     this.generation += 1;
+    this.formError = '';
     this.controller?.runSaveEdit(target.id, this.editName ?? target.name, this.editUrl ?? '', (): void => {
       if (this.disposed || !this.forms.sheet.visible('edit') || this.forms.sheet.profileId !== target.id) return;
       this.forms.sheet = this.forms.sheet.close();
+    }, (message: string): void => {
+      if (!this.disposed && this.forms.sheet.visible('edit') && this.forms.sheet.profileId === target.id) {
+        this.formError = message;
+      }
     });
   }
 
@@ -179,18 +189,21 @@ export struct ProfileSheets {
       subUrl: this.url,
       profileBusy: this.catalog.busy,
       sheetGen: this.generation,
+      error: this.formError,
       onNameChange: (value: string): void => {
         if (!this.forms.sheet.visible('add') || value === this.addName) return;
         this.addName = value;
+        this.formError = '';
         this.controller?.updateAddDraft();
       },
       onUrlChange: (value: string): void => {
         if (!this.forms.sheet.visible('add') || value === this.url) return;
         this.url = value;
+        this.formError = '';
         this.controller?.updateAddDraft();
       },
       onError: (message: string): void => {
-        if (this.forms.sheet.visible('add')) this.controller?.updateAddDraft(message);
+        if (!this.disposed && this.forms.sheet.visible('add')) this.formError = message;
       }
     })
   }
@@ -203,19 +216,22 @@ export struct ProfileSheets {
       draftUrl: this.editUrl ?? this.controller?.subscriptionUrl(this.target()?.id ?? '') ?? '',
       busy: this.catalog.busy,
       sheetGen: this.generation,
+      error: this.formError,
       onNameChange: (value: string): void => {
         if (!this.forms.sheet.visible('edit') || value === (this.editName ?? this.target()?.name)) return;
         this.editName = value;
+        this.formError = '';
         this.controller?.updateEditDraft();
       },
       onUrlChange: (value: string): void => {
         if (!this.forms.sheet.visible('edit') ||
           value === (this.editUrl ?? this.controller?.subscriptionUrl(this.target()?.id ?? '') ?? '')) return;
         this.editUrl = value;
+        this.formError = '';
         this.controller?.updateEditDraft();
       },
       onError: (message: string): void => {
-        if (this.forms.sheet.visible('edit')) this.controller?.updateEditDraft(message);
+        if (!this.disposed && this.forms.sheet.visible('edit')) this.formError = message;
       }
     })
   }
@@ -269,6 +285,7 @@ export struct ProfileSheets {
           this.editContent()
         } else if (this.forms.sheet.kind === 'info') {
           ProfileInfoSheet({ profile: this.target(),
+            notice: this.session.profileNotice(this.forms.sheet.profileId, this.catalog),
             subscriptionUrl: this.controller?.subscriptionUrl(this.target()?.id ?? '') ?? '' })
         } else if (this.forms.sheet.kind === 'add') {
           this.addContent()

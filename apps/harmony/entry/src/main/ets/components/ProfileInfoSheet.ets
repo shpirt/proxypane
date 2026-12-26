@@ -2,8 +2,11 @@ import { tr } from '@proxypane/contract';
 import { formatProfileRefSafe, ProfileMeta } from '@proxypane/profile-store';
 import { ProfileCompatibilityIssue } from '@proxypane/vpn';
 import { loadProfileCompatibility } from '../control/ProfileCompatibility';
+import { ProfileNotice } from '../control/SessionPresentation';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
-import { formatAppScopeLabel, formatProfileCompatibility, formatProfileTime, profileRefreshFailure } from './ProfileFormat';
+import {
+  formatAppScopeLabel, formatProfileCompatibility, formatProfileTime, formatProfileUpdate, profileRefreshFailure
+} from './ProfileFormat';
 
 interface ProfileInfoRow {
   label: string;
@@ -13,9 +16,32 @@ interface ProfileInfoRow {
 }
 
 @ComponentV2
+struct ProfileFeedback {
+  @Require @Param valueId: string;
+  @Require @Param message: string;
+  @Param color: Resource = ThemeColors.statusError;
+
+  build() {
+    Column() {
+      Text(this.message)
+        .id(this.valueId)
+        .wordBreak(WordBreak.BREAK_WORD)
+        .copyOption(CopyOptions.InApp)
+        .fontSize(ThemeFont.rowValue)
+        .fontColor(this.color)
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+      Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
+    }
+    .width('100%')
+  }
+}
+
+@ComponentV2
 export struct ProfileInfoSheet {
   @Param subscriptionUrl: string = '';
   @Param profile: ProfileMeta | undefined = undefined;
+  @Require @Param notice: ProfileNotice;
   @Local private compatibility: ProfileCompatibilityIssue[] | null | undefined = undefined;
   private requestedRef: string = '';
 
@@ -39,13 +65,16 @@ export struct ProfileInfoSheet {
     });
   }
 
-  private recentUpdateText(p: ProfileMeta): string {
-    const timeStr = formatProfileTime(p.updatedAt);
-    const reason = profileRefreshFailure(p);
-    if (reason.length > 0) {
-      return tr('last_update_failed', [String(reason), String(timeStr)]);
-    }
-    return p.source === 'file' ? tr('import_time', [String(timeStr)]) : tr('update_time', [String(timeStr)]);
+  private noticeText(): string {
+    if (this.notice === 'profile_not_applied') return tr('profile_not_applied_detail');
+    if (this.notice === 'profile_update_not_applied') return tr('profile_update_not_applied_detail');
+    return tr(this.notice);
+  }
+
+  private noticeColor(): Resource {
+    if (this.notice === 'in_use') return ThemeColors.statusOk;
+    return this.notice === 'profile_switching' || this.notice === 'profile_reconnecting' ?
+      ThemeColors.accentText : ThemeColors.statusWarn;
   }
 
   @Builder
@@ -74,26 +103,47 @@ export struct ProfileInfoSheet {
         Column() {
           this.buildKvRow({ label: tr('name'), value: this.profile.name, valueColor: ThemeColors.textPrimary })
           Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
-          this.buildKvRow({
-            label: this.profile.source === 'subscription' ? tr('subscription_url') : tr('source'),
-            value: this.profile.source === 'subscription' ?
-              (this.subscriptionUrl || tr('subscription_url_temporarily_unreadable')) : tr('local_json_file'),
-            valueColor: ThemeColors.textSecondary,
-            copyable: this.profile.source !== 'subscription' || this.subscriptionUrl.length > 0
-          })
-          Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
+          // Keep independent causes together and ahead of a potentially long subscription URL.
+          if (this.notice) {
+            ProfileFeedback({ valueId: 'profile-info-status', message: this.noticeText(), color: this.noticeColor() })
+          }
+          if (this.profile.status === 'unreadable') {
+            ProfileFeedback({ valueId: 'profile-info-repair', message: tr('profile_unreadable') })
+          } else if (this.profile.status === 'url_unreadable') {
+            ProfileFeedback({
+              valueId: 'profile-info-repair', message: tr('error_unreadable_url'), color: ThemeColors.statusWarn
+            })
+          }
+          if (profileRefreshFailure(this.profile)) {
+            ProfileFeedback({
+              valueId: 'profile-info-update',
+              message: tr('last_update_failed', [profileRefreshFailure(this.profile), formatProfileTime(this.profile.updatedAt)])
+            })
+          }
+          if (this.profile.status !== 'url_unreadable') {
+            this.buildKvRow({
+              label: this.profile.source === 'subscription' ? tr('subscription_url') : tr('source'),
+              value: this.profile.source === 'subscription' ?
+                (this.subscriptionUrl || tr('subscription_url_temporarily_unreadable')) : tr('local_json_file'),
+              valueColor: ThemeColors.textSecondary,
+              copyable: this.profile.source !== 'subscription' || this.subscriptionUrl.length > 0
+            })
+            Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
+          }
           this.buildKvRow({
             label: tr('node_count_label'),
             value: this.profile.nodeCount > 0 ? tr('item_count', [String(this.profile.nodeCount)]) : tr('unknown'),
             valueColor: ThemeColors.textSecondary
           })
           Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
-          this.buildKvRow({
-            label: tr('last_update'),
-            value: this.recentUpdateText(this.profile),
-            valueColor: profileRefreshFailure(this.profile).length > 0 ? ThemeColors.statusError : ThemeColors.textSecondary
-          })
-          Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
+          if (!profileRefreshFailure(this.profile)) {
+            this.buildKvRow({
+              label: tr('last_update'),
+              value: formatProfileUpdate(this.profile, false),
+              valueColor: ThemeColors.textSecondary
+            })
+            Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
+          }
           this.buildKvRow({
             label: tr('app_scope'),
             value: formatAppScopeLabel(this.profile),

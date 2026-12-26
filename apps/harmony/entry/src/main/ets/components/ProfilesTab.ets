@@ -24,7 +24,8 @@ import {
 import {
   formatProfileSource,
   formatProfileUpdate,
-  profileRefreshFailure
+  profileRefreshFailure,
+  profileRefreshSummary
 } from './ProfileFormat';
 
 @ComponentV2
@@ -47,19 +48,19 @@ struct ProfileListCard {
   @Event onRefreshProfile: (id: string) => void = (): void => {};
   @Event onMoreProfile: (id: string) => void = (): void => {};
 
-  private refreshFailure(): string {
-    return this.item.status === 'url_unreadable' ? '' : profileRefreshFailure(this.item);
-  }
-
-  private statusLabel(): string {
+  private repairLabel(): string {
     if (this.item.status === 'unreadable') {
       return tr('reimport_required');
     }
     if (this.item.status === 'url_unreadable') {
       return tr('fix_url');
     }
+    return '';
+  }
+
+  private statusLabel(): string {
     // Keep the unresolved switch visible when the metadata shows a later refresh error.
-    return this.showRefreshFailure() ? this.transitionLabel() : '';
+    return this.repairLabel() || (this.refreshSummary() ? this.transitionLabel() : '');
   }
 
   aboutToAppear(): void {
@@ -104,14 +105,19 @@ struct ProfileListCard {
     return this.inProgress() ? ThemeColors.accentText : ThemeColors.statusWarn;
   }
 
-  private accessibleStatus(): string {
-    const warning = this.statusLabel();
+  private accessibleLabel(): string {
+    const repair = this.repairLabel();
     const progress = this.transitionLabel();
-    return warning && progress && warning !== progress ? warning + ' · ' + progress : warning || progress;
+    const reason = profileRefreshFailure(this.item);
+    return tr('profile_accessibility', [this.item.name, this.isSelected ? tr('selected') : tr('not_selected'),
+      repair && progress ? repair + ' · ' + progress : repair || progress]) +
+      (reason ? tr('update_failed_suffix', [reason]) : '');
   }
 
-  private showRefreshFailure(): boolean {
-    return !this.inProgress() && this.refreshFailure().length > 0;
+  private refreshSummary(): string {
+    if (this.inProgress() || this.item.status === 'url_unreadable' ||
+      (this.item.status === 'unreadable' && this.notice)) return '';
+    return profileRefreshSummary(this.item);
   }
 
   @Builder
@@ -155,7 +161,7 @@ struct ProfileListCard {
       }
     }
     .width('100%')
-    .visibility(this.showRefreshFailure() ? Visibility.Hidden : Visibility.Visible)
+    .visibility(this.refreshSummary() ? Visibility.Hidden : Visibility.Visible)
   }
 
   build() {
@@ -201,13 +207,11 @@ struct ProfileListCard {
             // Keep the normal wrap height. The full reason is also in ProfileInfoSheet.
             Stack({ alignContent: Alignment.Start }) {
               this.metadata()
-              if (this.showRefreshFailure()) {
-                Text(tr('update_failed_reason', [String(this.refreshFailure())]))
+              if (this.refreshSummary()) {
+                Text(this.refreshSummary())
                   .id(`profile-refresh-error-${this.index}`)
                   .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
                   .fontColor(ThemeColors.statusError)
-                  .maxLines(this.stackedMetadata ? 2 : 1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .width('100%')
               }
             }
@@ -237,10 +241,7 @@ struct ProfileListCard {
         })
         .alignItems(VerticalAlign.Center)
         .accessibilitySelected(this.isSelected)
-        .accessibilityText(tr('profile_accessibility', [this.item.name,
-          this.isSelected ? tr('selected') : tr('not_selected'),
-          this.accessibleStatus()]) +
-          (this.refreshFailure().length > 0 ? tr('update_failed_suffix', [String(this.refreshFailure())]) : ''))
+        .accessibilityText(this.accessibleLabel())
         .hoverEffect(HoverEffect.None)
         .enabled(!this.writeBlocked)
         .onClick((): void => {

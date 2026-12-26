@@ -43,7 +43,7 @@
     {"name": "error_key_unavailable", "value": "Profile key unavailable. Reimport the profile or update the subscription URL."},
     {"name": "error_integrity", "value": "Profile integrity check failed. Reimport or refresh the subscription."},
     {"name": "error_vpn_active", "value": "Disconnect the VPN before editing profiles."},
-    {"name": "error_invalid_url", "value": "Only valid HTTPS subscription URLs are supported."},
+    {"name": "error_invalid_url", "value": "Enter a valid HTTPS subscription URL."},
     {"name": "error_redirect", "value": "Subscription redirect blocked due to a downgrade or too many redirects."},
     {"name": "error_too_large", "value": "Profile or response exceeds the size limit."},
     {"name": "error_invalid_utf8", "value": "Profile or subscription response is not valid UTF-8."},

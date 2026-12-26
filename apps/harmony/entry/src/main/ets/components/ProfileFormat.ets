@@ -15,10 +15,28 @@ export function formatProfileCompatibility(issues: ProfileCompatibilityIssue[] |
   }).join('\n');
 }
 
-export function profileRefreshFailure(item: ProfileMeta): string {
+function refreshErrorCode(item: ProfileMeta): string {
   if (item.source !== 'subscription' || !item.lastRefreshErrorCode ||
     (item.lastRefreshFailedAt > 0 && item.lastRefreshFailedAt < item.updatedAt)) return '';
-  return describeUserError(item.lastRefreshErrorCode);
+  const code = item.lastRefreshErrorCode.trim();
+  // The repair instruction already covers this failure. Preserve independent download errors.
+  if (code === 'none' || (code === 'url_unreadable' && item.status === 'url_unreadable')) return '';
+  return code;
+}
+
+export function profileRefreshFailure(item: ProfileMeta): string {
+  return describeUserError(refreshErrorCode(item));
+}
+
+export function profileRefreshSummary(item: ProfileMeta): string {
+  const code = refreshErrorCode(item);
+  if (!code) return '';
+  if (code === 'http_status') return tr('profile_refresh_server');
+  if (code === 'network_error') return tr('profile_refresh_network');
+  if (code === 'invalid_config' || code === 'invalid_profile' || code === 'invalid_utf8' ||
+    code.startsWith('invalid:') || code.startsWith('missing:') || code.startsWith('unsupported:') ||
+    code.startsWith('unsupported_path:') || code.startsWith('core_check:')) return tr('profile_refresh_invalid');
+  return tr('profile_refresh_failed');
 }
 
 export function formatProfileTime(ms: number, compact: boolean = false): string {

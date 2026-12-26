@@ -274,6 +274,19 @@ async function brokenUrl(driver: Driver, narrow: boolean): Promise<void> {
       }
       if (!await driver.screenCapture(cache + '/profile-url-' + phase + '.png')) throw new Error('Missing URL capture');
     }
+    // The card prioritizes repair. Details must still explain all three problems for the same profile.
+    await tap(driver, 'profile-more-1');
+    await tap(driver, 'more-profile-info-btn');
+    const status = ON.id('profile-info-status').text(await appLabel('profile_not_applied_detail'));
+    const repair = ON.id('profile-info-repair').text(await appLabel('error_unreadable_url'));
+    const update = ON.id('profile-info-update').text(await appLabel('error_http_status'), MatchPattern.CONTAINS);
+    if (!await driver.waitForComponent(status, 3000) || !await driver.findComponent(repair) ||
+      !await driver.findComponent(update)) {
+      throw new Error('Missing switch, URL repair or update reason in profile details');
+    }
+    await tap(driver, 'profile-form-cancel-btn');
+    await gone(driver, 'sheet-title');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Profile details still closing');
   } finally {
     entry.context.eventHub.emit('ui-profile-sample', 'offline');
   }
@@ -355,7 +368,7 @@ export async function profileSubscriptions(driver: Driver): Promise<void> {
     }
     signals.failSubscriptionB = true;
     const mixed = (await appLabel('subscription_updates_mixed')).replace('{0}', '1').replace('{1}', '1');
-    const reason = (await appLabel('update_failed_reason')).replace('{0}', await appLabel('error_http_status'));
+    const reason = await appLabel('profile_refresh_server');
     await tap(driver, 'profiles-refresh-all-btn');
     if (!await driver.waitForComponent(ON.text(mixed), 5000)) throw new Error('Missing mixed refresh summary');
     if (!await driver.waitForComponent(ON.id('profile-refresh-error-1').text(reason), 3000) ||

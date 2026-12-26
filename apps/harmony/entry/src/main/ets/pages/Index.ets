@@ -492,6 +492,7 @@ struct Index {
               widthBp: this.currentWidthBp(),
               fontScale: this.fontScale,
               profilesCount: this.catalog.profiles.length,
+              profileError: this.catalog.error,
               snapshot: this.nodes.snapshot,
               groups: this.nodes.visible(this.session.online(), this.session.snapshotView?.profileRef ?? ''),
               display: this.nodeDisplay,

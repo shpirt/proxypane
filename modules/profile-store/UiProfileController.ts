@@ -11,7 +11,6 @@ export interface UiProfileState {
   writeBlocked: boolean;
   refreshingProfileId: string;
   profileErrorText: string;
-  profileStatusMessage: string;
 }
 
 export interface PickedJsonFile {
@@ -111,7 +110,6 @@ export class UiProfileController {
   private readonly pendingRefreshErrors = new Map<string, PendingRefreshError>();
   private catalogError: string = '';
   private actionError: string = '';
-  private profileStatusMessage: string = '';
   // Drafts can change while the accepted operation still owns the storage write.
   private addDraftRevision: number = 0;
   private editDraftRevision: number = 0;
@@ -130,8 +128,7 @@ export class UiProfileController {
       profileBusy: this.profileBusy,
       writeBlocked: this.writeBlocked,
       refreshingProfileId: this.refreshingProfileId,
-      profileErrorText: errorCode ? this.ports.describeError(errorCode) : '',
-      profileStatusMessage: this.profileStatusMessage
+      profileErrorText: errorCode ? this.ports.describeError(errorCode) : ''
     };
   }
 
@@ -151,26 +148,12 @@ export class UiProfileController {
     });
   }
 
-  private notifyStatus(message: string): void {
-    this.profileStatusMessage = message;
-    this.ports.onToast(message);
-  }
-
-  updateAddDraft(error: string = ''): void {
+  updateAddDraft(): void {
     this.addDraftRevision += 1;
-    if (error.length > 0) this.ports.onToast(error);
   }
 
-  updateEditDraft(error: string = ''): void {
+  updateEditDraft(): void {
     this.editDraftRevision += 1;
-    if (error.length > 0) this.ports.onToast(error);
-  }
-
-  clearProfileStatusMessage(): void {
-    if (this.profileStatusMessage.length > 0) {
-      this.profileStatusMessage = '';
-      this.emit();
-    }
   }
 
   private get writeBlocked(): boolean {
@@ -182,7 +165,6 @@ export class UiProfileController {
       return;
     }
     this.profileBusy = true;
-    this.profileStatusMessage = '';
     this.emit();
     action().catch((error: Error): void => {
       this.ports.onShow('message', formatProfileActionLog('Profile action failed', error as Object));
@@ -281,7 +263,7 @@ export class UiProfileController {
     if (!this.catalogError && (!item || !sameProfileRevision(item, target))) return;
     const readable = !this.catalogError && item?.status !== 'unreadable' && target.current !== null;
     if (!session || !this.ports.isVpnActive()) {
-      if (readable && saved) this.notifyStatus(saved);
+      if (readable && saved) this.ports.onToast(saved);
       return;
     }
     const generation = this.refreshGeneration;
@@ -301,14 +283,14 @@ export class UiProfileController {
     }
     if (generation !== this.refreshGeneration) return;
     if (result === 'applied') {
-      this.notifyStatus(saved ? this.ports.translate('profile_update_applied', [saved]) :
+      this.ports.onToast(saved ? this.ports.translate('profile_update_applied', [saved]) :
         this.ports.translate('profile_applied'));
     } else if (result === 'disconnected') {
-      this.notifyStatus(this.ports.translate('profile_apply_disconnected'));
+      this.ports.onToast(this.ports.translate('profile_apply_disconnected'));
     } else if (result === 'offline') {
-      if (saved) this.notifyStatus(saved);
+      if (saved) this.ports.onToast(saved);
     } else {
-      this.notifyStatus(this.ports.translate('profile_apply_unconfirmed'));
+      this.ports.onToast(this.ports.translate('profile_apply_unconfirmed'));
     }
   }
 
@@ -368,7 +350,6 @@ export class UiProfileController {
       this.actionError = profileActionCode(error as Object);
       this.ports.onShow('message', formatProfileActionLog('Import refused', error as Object));
       this.emit();
-      this.ports.onToast(this.ports.describeError(this.actionError));
     }
   }
 
@@ -381,20 +362,19 @@ export class UiProfileController {
     }
   }
 
-  submitAddSubscription(rawName: string, rawUrl: string, onSuccess: () => void, onAccepted?: () => void): void {
+  submitAddSubscription(rawName: string, rawUrl: string, onSuccess: () => void, onError: (message: string) => void): void {
     if (this.writeBlocked) {
       return;
     }
     const trimmedUrl = rawUrl.trim();
     const urlError = trimmedUrl.length === 0 ? this.ports.translate('enter_an_https_subscription_url') : this.subscriptionUrlError(trimmedUrl);
     if (urlError.length > 0) {
-      this.ports.onToast(urlError);
+      onError(urlError);
       return;
     }
     const revision = this.addDraftRevision;
     this.runProfile(async (): Promise<void> => {
       const session = this.captureSession();
-      onAccepted?.();
       const finalName = rawName.trim() ? suggestProfileName(rawName, trimmedUrl) : '';
       try {
         const selectAfter = await this.shouldSelectAfterImport();
@@ -410,7 +390,7 @@ export class UiProfileController {
           this.ports.onToast(this.ports.translate('could_not_add_subscription'));
           return;
         }
-        this.ports.onToast(describeProfileActionError(error as Object, this.ports.describeError));
+        onError(describeProfileActionError(error as Object, this.ports.describeError));
       }
     });
   }
@@ -523,7 +503,7 @@ export class UiProfileController {
         message = this.ports.translate('subscription_updates_mixed', [String(okCount), String(failed)]);
       }
       if (changedRunningMeta) await this.finishChange(session, changedRunningMeta, message);
-      else this.notifyStatus(message);
+      else this.ports.onToast(message);
       this.emit();
     });
   }
@@ -547,7 +527,6 @@ export class UiProfileController {
         this.actionError = profileActionCode(error as Object);
         this.ports.onShow('message', formatProfileActionLog('Reimport refused', error as Object));
         this.emit();
-        this.ports.onToast(this.ports.describeError(this.actionError));
       }
     });
   }
@@ -576,7 +555,7 @@ export class UiProfileController {
           this.actionError = '';
           this.ports.onShow('message', 'Profile deleted');
           await this.refresh();
-          this.notifyStatus(this.ports.translate('profile_deleted'));
+          this.ports.onToast(this.ports.translate('profile_deleted'));
           this.emit();
         } catch (error) {
           this.actionError = profileActionCode(error as Object);
@@ -587,12 +566,12 @@ export class UiProfileController {
     });
   }
 
-  runSaveEdit(id: string, rawName: string, rawUrl: string, onSuccess: () => void, onAccepted?: () => void): void {
-    this.runProfile((): Promise<void> => this.saveEdit(id, rawName, rawUrl, onSuccess, onAccepted));
+  runSaveEdit(id: string, rawName: string, rawUrl: string, onSuccess: () => void, onError: (message: string) => void): void {
+    this.runProfile((): Promise<void> => this.saveEdit(id, rawName, rawUrl, onSuccess, onError));
   }
 
   private async saveEdit(id: string, rawName: string, rawUrl: string, onSuccess: () => void,
-    onAccepted?: () => void): Promise<void> {
+    onError: (message: string) => void): Promise<void> {
     const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
     if (target === undefined) {
       return;
@@ -600,22 +579,21 @@ export class UiProfileController {
     const nextName = rawName.trim();
     const nextUrl = rawUrl.trim();
     if (nextName.length === 0) {
-      this.ports.onToast(this.ports.translate('enter_a_profile_name'));
+      onError(this.ports.translate('enter_a_profile_name'));
       return;
     }
     if (target.source === 'subscription' && target.status === 'url_unreadable' && nextUrl.length === 0) {
-      this.ports.onToast(this.ports.translate('replacement_url_required'));
+      onError(this.ports.translate('replacement_url_required'));
       return;
     }
     if (target.source === 'subscription' && nextUrl.length > 0) {
       const urlError = this.subscriptionUrlError(nextUrl);
       if (urlError.length > 0) {
-        this.ports.onToast(urlError);
+        onError(urlError);
         return;
       }
     }
     const revision = this.editDraftRevision;
-    onAccepted?.();
     try {
       const changes: ProfileEditChanges = {};
       if (nextName !== target.name) {
@@ -629,7 +607,7 @@ export class UiProfileController {
         if (changes.subscriptionUrl !== undefined) this.pendingRefreshErrors.delete(target.id);
       }
       this.actionError = '';
-      this.notifyStatus(this.ports.translate('profile_updated'));
+      this.ports.onToast(this.ports.translate('profile_updated'));
       await this.refresh();
       if (revision === this.editDraftRevision) onSuccess();
     } catch (error) {
@@ -638,7 +616,7 @@ export class UiProfileController {
         this.ports.onToast(this.ports.translate('could_not_save_profile'));
         return;
       }
-      this.ports.onToast(describeProfileActionError(error as Object, this.ports.describeError));
+      onError(describeProfileActionError(error as Object, this.ports.describeError));
     }
   }
 }

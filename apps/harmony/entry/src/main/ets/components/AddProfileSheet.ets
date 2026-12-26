@@ -1,4 +1,5 @@
 import { tr } from '@proxypane/contract';
+import { FeedbackLine } from './FeedbackLine';
 import { SubscriptionPaste } from '../control/SubscriptionPaste';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
 
@@ -6,6 +7,7 @@ import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/Them
 export struct AddProfileSheet {
   @Param subName: string = '';
   @Param subUrl: string = '';
+  @Param error: string = '';
   @Param profileBusy: boolean = false;
   @Param sheetGen: number = 0;
   private readonly paste: SubscriptionPaste = new SubscriptionPaste();
@@ -20,13 +22,10 @@ export struct AddProfileSheet {
   build() {
     Column() {
       Column() {
-        Column({ space: 8 }) {
-          Text(tr('subscription_url_sing_box_json'))
-            .fontSize(ThemeFont.caption)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(ThemeColors.textMuted)
-            .width('100%')
-
+        Column() {
+          FeedbackLine({
+            errorId: 'add-sheet-error', message: this.error, hint: tr('subscription_url_sing_box_json')
+          })
           Row({ space: 8 }) {
             TextInput({ placeholder: 'https://...', text: this.subUrl })
               .id('sheet-sub-url-input')
@@ -65,7 +64,7 @@ export struct AddProfileSheet {
           .alignItems(VerticalAlign.Center)
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+        .padding({ left: 16, right: 16, top: 4, bottom: 14 })
 
         Divider()
           .strokeWidth('1px')

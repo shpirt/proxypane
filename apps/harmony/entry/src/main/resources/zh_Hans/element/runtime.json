@@ -43,7 +43,7 @@
     {"name": "error_key_unavailable", "value": "配置密钥不可用，请重新导入配置或更新订阅地址"},
     {"name": "error_integrity", "value": "配置完整性校验未通过，请重新导入或更新订阅"},
     {"name": "error_vpn_active", "value": "VPN 活动期间禁止修改配置，请先断开连接"},
-    {"name": "error_invalid_url", "value": "仅支持有效的 https:// 订阅地址"},
+    {"name": "error_invalid_url", "value": "请输入有效的 HTTPS 订阅链接"},
     {"name": "error_redirect", "value": "订阅重定向被拒绝（不支持降级或超出跳转限制）"},
     {"name": "error_too_large", "value": "配置或响应体超出大小限制"},
     {"name": "error_invalid_utf8", "value": "配置文件或订阅响应不是有效的 UTF-8 文本"},

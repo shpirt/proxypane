@@ -264,44 +264,28 @@ async function main() {
     assert.equal(cache.size, 0);
   }
 
-  // 1. Invalid URL in addSubscription shows one toast (never pollutes profileErrorText)
-  {
-    const h = setup();
-    let closed = false;
-    h.controller.submitAddSubscription('Bad', 'http://insecure.example/sub', () => { closed = true; });
-    assert.equal(closed, false);
-    assert.deepEqual(h.toasts, ['err:invalid_url']);
-    assert.equal(h.controller.snapshot().profileErrorText, '');
-  }
-
-  // Only hand a validated URL off to the downloader. A rejected draft stays editable.
+  // Only hand a validated URL off to the downloader. The active form owns all failures.
   {
     let requests = 0;
     const h = setup({ fetch: async () => { requests++; throw new ProfileActionError('network_error'); } });
-    let draft = '';
-    const submit = () => h.controller.submitAddSubscription('', draft, () => assert.fail('unexpected close'),
-      () => { draft = ''; });
+    const errors = [];
+    const submit = url => h.controller.submitAddSubscription('', url, () => assert.fail('unexpected close'),
+      message => errors.push(message));
     for (const value of ['   ', '哈哈哈', 'http://insecure.example']) {
-      draft = value;
-      submit();
-      assert.equal(draft, value);
-      assert.deepEqual(h.toasts, [value.trim() ? 'err:invalid_url' : '请输入 https:// 订阅链接']);
+      submit(value);
       assert.equal(h.controller.snapshot().profileBusy, false);
       h.controller.updateAddDraft();
       await h.controller.refresh();
-      assert.equal(h.toasts.length, 1, 'refresh must not repeat a validation toast');
-      h.toasts.length = 0;
+      assert.deepEqual(errors.splice(0), [value.trim() ? 'err:invalid_url' : '请输入 https:// 订阅链接']);
     }
     assert.equal(requests, 0);
-    draft = 'https://feed.example/file';
-    submit();
-    assert.equal(draft, '');
-    draft = 'https://other.example/file';
-    submit();
-    assert.equal(draft, 'https://other.example/file');
+    submit('https://feed.example/file');
+    submit('https://other.example/file');
     await waitIdle(h.controller);
     assert.equal(requests, 1);
-    assert.deepEqual(h.toasts, ['err:network_error']);
+    assert.deepEqual(errors, ['err:network_error']);
+    assert.deepEqual(h.toasts, []);
+    assert.equal(h.controller.snapshot().profileErrorText, '');
   }
 
   // A submitted write may finish after dismissal or a new draft. Only its own sheet can close.
@@ -314,16 +298,14 @@ async function main() {
       return { statusCode: 200, location: '', body: Buffer.from('{}') };
     } });
     let closed = false;
-    let accepted = false;
+    const errors = [];
     h.controller.submitAddSubscription('First', 'https://feed.example/file',
-      () => { closed = true; }, () => { accepted = true; });
-    assert.equal(accepted, true);
+      () => { closed = true; }, message => errors.push(message));
     h.controller.updateAddDraft();
-    h.controller.updateAddDraft('new draft warning');
     finish();
     await waitIdle(h.controller);
     assert.equal(closed, false, 'late add must not close the replacement draft');
-    assert.equal(h.toasts.shift(), 'new draft warning');
+    assert.deepEqual(errors, [], 'late add must not set a replacement form error');
     assert.equal(h.controller.snapshot().profiles.length, fails ? 0 : 1);
     assert.equal(h.toasts.length, 1);
     if (fails) assert.equal(h.toasts[0], '添加订阅失败');
@@ -342,10 +324,12 @@ async function main() {
       return edit(...args);
     };
     let closed = false;
-    h.controller.runSaveEdit(id, 'Edited', '', () => { closed = true; });
+    const errors = [];
+    h.controller.runSaveEdit(id, 'Edited', '', () => { closed = true; }, message => errors.push(message));
     h.controller.updateEditDraft();
     finish();
     await waitIdle(h.controller);
+    assert.deepEqual(errors, [], 'late edit must not set a replacement form error');
     assert.equal(closed, false, 'late edit must not close the replacement draft');
     assert.equal(h.toasts.length, 1);
     if (fails) assert.equal(h.toasts.at(-1), '保存配置失败');
@@ -399,7 +383,7 @@ async function main() {
     assert.ok(h.toasts.includes('订阅已添加'));
   }
 
-  // 3. saveEdit validates empty name / unreadable URL with toast feedback
+  // 3. saveEdit validates empty name / unreadable URL in the current form
   {
     const h = setup();
     let closed = false;
@@ -410,8 +394,10 @@ async function main() {
     assert.equal(h.controller.subscriptionUrl(id), 'https://sub.example/1');
     await h.controller.saveEdit(id, 'Sub1', 'https://sub.example/1', () => {});
     assert.equal((await h.store.list())[0].urlRev, 1);
-    await h.controller.saveEdit(id, '   ', '', () => {});
-    assert.equal(h.toasts.at(-1), '配置名称不能为空');
+    const errors = [];
+    h.toasts.length = 0;
+    await h.controller.saveEdit(id, '   ', '', () => {}, msg => errors.push(msg));
+    assert.deepEqual(errors.splice(0), ['配置名称不能为空']);
     assert.equal(h.controller.snapshot().profileErrorText, '');
 
     // Trigger url_unreadable via key loss + refreshSingle -> next refreshSingle routes to onNeedsUrlFix
@@ -424,14 +410,15 @@ async function main() {
     assert.deepEqual(h.needsUrlFixIds, [id]);
 
     // url_unreadable requires a new URL in saveEdit
-    await h.controller.saveEdit(id, 'Renamed', '', () => { closed = true; });
-    assert.equal(h.toasts.at(-1), '原链接已不可读，请输入新的 https:// 订阅链接');
+    await h.controller.saveEdit(id, 'Renamed', '', () => { closed = true; }, msg => errors.push(msg));
+    assert.deepEqual(errors, ['原链接已不可读，请输入新的 https:// 订阅链接']);
+    assert.deepEqual(h.toasts, []);
 
     // Provide new URL -> saveEdit succeeds and reports success
     await h.controller.saveEdit(id, 'Renamed', 'https://sub.example/2', () => { closed = true; });
     assert.equal(h.controller.snapshot().profiles[0].name, 'Renamed');
     assert.equal(h.controller.snapshot().profiles[0].status, 'ok');
-    assert.equal(h.controller.snapshot().profileStatusMessage, '配置已更新');
+    assert.equal(h.toasts.at(-1), '配置已更新');
   }
 
   // 4. askDelete confirms and deletes profile + fires onProfileDeleted
@@ -665,22 +652,33 @@ async function main() {
     const id = h.controller.snapshot().profiles[0].id;
 
     let closed = false;
-    let accepted = 0;
+    const errors = [];
+    h.toasts.length = 0;
     h.controller.runSaveEdit(id, 'PartialName', 'http://insecure.example/2', () => { closed = true; },
-      () => { accepted++; });
+      msg => errors.push(msg));
     await waitIdle(h.controller);
-    assert.equal(accepted, 0);
+    assert.deepEqual(errors, ['err:invalid_url']);
     assert.equal(closed, false);
-    assert.equal(h.toasts.at(-1), 'err:invalid_url');
+    assert.deepEqual(h.toasts, []);
     await h.controller.refresh();
     const afterInvalid = h.controller.snapshot().profiles.find(p => p.id === id);
     assert.equal(afterInvalid.name, 'OrigName');
     assert.equal(afterInvalid.host, 'orig.example');
 
-    h.controller.runSaveEdit(id, 'AtomicName', 'https://next.example/2', () => { closed = true; },
-      () => { accepted++; });
-    assert.equal(accepted, 1);
+    const edit = h.store.edit;
+    h.store.edit = async () => { throw new Error('private storage detail'); };
+    h.controller.runSaveEdit(id, 'Uncommitted', '', () => { closed = true; }, msg => errors.push(msg));
     await waitIdle(h.controller);
+    assert.equal(closed, false);
+    assert.deepEqual(errors.splice(0), ['err:invalid_url', 'err:store_error']);
+    assert.deepEqual(h.toasts, []);
+    assert.equal(h.controller.snapshot().selectedMeta.name, 'OrigName');
+    h.store.edit = edit;
+
+    h.controller.runSaveEdit(id, 'AtomicName', 'https://next.example/2', () => { closed = true; },
+      msg => errors.push(msg));
+    await waitIdle(h.controller);
+    assert.deepEqual(errors, []);
     assert.equal(closed, true);
     assert.equal(h.toasts.at(-1), '配置已更新');
     const afterValid = h.controller.snapshot().profiles.find(p => p.id === id);
@@ -688,26 +686,27 @@ async function main() {
     assert.equal(afterValid.host, 'next.example');
   }
 
-  // 7. R30: pickJsonFile errors in importLocal and replaceLocal are caught, recorded, emitted, and toasted
+  // R30: imports have one visible, retryable error. Cancelling the picker does not report a failure.
   {
     let mode = 'too_large';
-    let emitCount = 0;
     const h = setup({
       pickJsonFile: async () => {
+        if (mode === 'cancel') return undefined;
         if (mode === 'too_large') throw new ProfileActionError('too_large');
         if (mode === 'invalid_utf8') throw new ProfileActionError('invalid_utf8');
         throw new Error('picker io failure');
       }
     });
-    h.controller.importLocal();
-    await waitIdle(h.controller);
+    await h.controller.importLocal();
     assert.equal(h.controller.snapshot().profileErrorText, 'err:too_large');
-    assert.equal(h.toasts[h.toasts.length - 1], 'err:too_large');
+    mode = 'cancel';
+    await h.controller.importLocal();
+    assert.equal(h.controller.snapshot().profileErrorText, 'err:too_large');
 
     mode = 'invalid_utf8';
     await h.controller.importLocal();
     assert.equal(h.controller.snapshot().profileErrorText, 'err:invalid_utf8');
-    assert.equal(h.toasts[h.toasts.length - 1], 'err:invalid_utf8');
+    assert.deepEqual(h.toasts, []);
 
     // Also verify replaceLocal catches pickJsonFile errors
     const h2 = setup({
@@ -718,10 +717,11 @@ async function main() {
     h2.controller.submitAddSubscription('Sub', 'https://sub.example/1', () => {});
     await waitIdle(h2.controller);
     const id = h2.controller.snapshot().profiles[0].id;
+    h2.toasts.length = 0;
     h2.controller.replaceLocal(id);
     await waitIdle(h2.controller);
     assert.equal(h2.controller.snapshot().profileErrorText, 'err:invalid_utf8');
-    assert.equal(h2.toasts[h2.toasts.length - 1], 'err:invalid_utf8');
+    assert.deepEqual(h2.toasts, []);
   }
 
   // 8. R16: hasSelectedProfile stays true for url_unreadable and becomes false for unreadable
@@ -1111,7 +1111,7 @@ async function main() {
     const state = h.controller.snapshot();
     assert.equal(state.selectedMeta.current.rev, 1);
     assert.equal(state.selectedMeta.lastRefreshErrorCode, 'subscription_session_changed');
-    assert.equal(state.profileStatusMessage, '1 个成功，1 个失败');
+    assert.equal(h.toasts.at(-1), '1 个成功，1 个失败');
     assert.deepEqual(h.appliedRefs, []);
   }
 
@@ -1149,10 +1149,12 @@ async function main() {
       return { statusCode: 302, location: 'https://sub.example/next', body: Buffer.alloc(0) };
     } });
     h.setVpnActive(true);
-    h.controller.submitAddSubscription('A', 'https://sub.example/a', () => {});
+    const errors = [];
+    h.controller.submitAddSubscription('A', 'https://sub.example/a', () => {}, msg => errors.push(msg));
     await waitIdle(h.controller);
     assert.equal(count, 1);
-    assert.equal(h.toasts.at(-1), 'err:subscription_session_changed');
+    assert.deepEqual(errors, ['err:subscription_session_changed']);
+    assert.deepEqual(h.toasts, []);
   }
 
   // An old entry may still have a response in flight while its replacement edits the same row.
@@ -1297,7 +1299,7 @@ async function main() {
     await waitIdle(h.controller);
     assert.equal(h.getDisconnectCount(), 0);
     assert.equal(h.appliedRefs.length, 0);
-    assert.equal(h.controller.snapshot().profileStatusMessage, '订阅已是最新，配置无变化');
+    assert.equal(h.toasts.at(-1), '订阅已是最新，配置无变化');
 
     // 10b. Changed body on running profile A -> no pre-disconnect, fires applyProfileRevision(A)
     nextBody = '{"outbounds":[{"type":"direct","tag":"d2"}]}';
@@ -1330,7 +1332,7 @@ async function main() {
     hAll.controller.refreshAll();
     await waitIdle(hAll.controller);
     assert.equal(hAll.appliedRefs.length, 0);
-    assert.equal(hAll.controller.snapshot().profileStatusMessage, '2 个订阅更新成功');
+    assert.equal(hAll.toasts.at(-1), '2 个订阅更新成功');
 
     // 10d. askDelete on non-running B deletes without disconnecting; askDelete on running A disconnects first
     hAll.controller.askDelete(bId);
