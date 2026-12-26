@@ -633,7 +633,7 @@ async function main() {
     assert.equal(await ctx.store.readSubscriptionUrl(sub.meta.id), 'https://atomic.example/2');
   }
 
-  // 11. R07: SubscriptionDownloader.setBeforeHop aborts redirect before issuing 2nd HTTP request
+  // 11. R07: Check the session again before following a redirect.
   {
     let hopCount = 0;
     let blocked = false;
@@ -651,13 +651,8 @@ async function main() {
         throw new Error(`unexpected 2nd HTTP request to ${url}`);
       }
     });
-    dl.setBeforeHop(() => {
-      if (blocked) {
-        throw new ProfileActionError('vpn_active_disconnect_required', 'aborted_mid_redirect');
-      }
-    });
-
-    await expectActionError(dl.downloadWithMeta('https://hop1.example.com/sub', { maxBytes: 1024 * 1024 }), 'vpn_active_disconnect_required'); // rejects: downloader skips beforeHop guard on redirect
+    const opts = { maxBytes: 1024 * 1024, canRequest: () => !blocked };
+    await expectActionError(dl.downloadWithMeta('https://hop1.example.com/sub', opts), 'subscription_session_changed'); // rejects: downloader skips session guard on redirect
     assert.equal(hopCount, 1);
   }
 

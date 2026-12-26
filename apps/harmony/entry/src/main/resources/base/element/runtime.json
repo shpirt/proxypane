@@ -52,6 +52,7 @@
     {"name": "error_unreadable_url", "value": "Cannot read the subscription URL. Edit the profile to reenter it."},
     {"name": "error_http_status", "value": "Unexpected subscription server response. Try again later."},
     {"name": "error_network", "value": "Subscription request failed. Check your network and try again."},
+    {"name": "error_subscription_session_changed", "value": "VPN session changed. Retry the download."},
     {"name": "error_profile_missing", "value": "Profile not found."},
     {"name": "error_invalid_input", "value": "Invalid input format."},
     {"name": "error_process_used", "value": "The service process has already hosted a session. Try again later."},

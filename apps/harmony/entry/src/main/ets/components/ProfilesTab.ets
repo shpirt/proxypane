@@ -60,7 +60,8 @@ struct ProfileListCard {
     if (this.item.status === 'url_unreadable') {
       return tr('fix_url');
     }
-    return '';
+    // Keep the unresolved switch visible when the metadata shows a later refresh error.
+    return this.showRefreshFailure() ? this.transitionLabel() : '';
   }
 
   aboutToAppear(): void {
@@ -103,11 +104,11 @@ struct ProfileListCard {
   private accessibleStatus(): string {
     const warning = this.statusLabel();
     const progress = this.transitionLabel();
-    return warning && progress ? warning + ' · ' + progress : warning || progress;
+    return warning && progress && warning !== progress ? warning + ' · ' + progress : warning || progress;
   }
 
   private showRefreshFailure(): boolean {
-    return this.transitionLabel().length === 0 && this.refreshFailure().length > 0;
+    return this.phase !== 'switching' && this.phase !== 'reconnecting' && this.refreshFailure().length > 0;
   }
 
   @Builder

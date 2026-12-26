@@ -137,7 +137,7 @@ function setup(options = {}) {
     onNeedsUrlFix: (id) => { needsUrlFixIds.push(id); },
     onStateChange: options.onStateChange ?? (() => {}),
     onSelectedLoaded: options.onSelectedLoaded ?? (async (meta) => { selectedMetaHistory.push(meta ? meta.id : ''); }),
-    captureSession: () => () => true,
+    captureSession: options.captureSession ?? (() => () => vpnActive),
     applyProfileRevision: async ref => {
       appliedRefs.push(ref);
       return options.applyProfileRevision ? options.applyProfileRevision(ref) : 'applied';
@@ -1077,6 +1077,82 @@ async function main() {
         assert.equal(h.controller.snapshot().selectedMeta.lastRefreshErrorCode, fail ? 'http_status' : '');
       }
     }
+  }
+
+  // Each request in an online batch belongs to the session that started it.
+  for (const loss of ['disconnect', 'replace', 'stop']) {
+    const requests = [];
+    let epoch = 1;
+    let updating = false;
+    const h = setup({
+      captureSession: () => {
+        const owner = epoch;
+        return () => epoch === owner;
+      },
+      fetch: async url => {
+        if (updating) {
+          requests.push(url);
+          if (loss === 'disconnect') h.setVpnActive(false);
+          else if (loss === 'replace') epoch++;
+          else h.controller.setSessionBusy(true);
+        }
+        return { statusCode: 200, location: '', body: Buffer.from(updating ? '{"updated":true}' : '{}') };
+      }
+    });
+    const a = await h.manager.addSubscription('A', 'https://sub.example/a', true);
+    await h.manager.addSubscription('B', 'https://sub.example/b', false);
+    await h.controller.refresh();
+    h.setVpnActive(true);
+    h.setRunningProfileId(a.meta.id);
+    updating = true;
+    h.controller.refreshAll();
+    await waitIdle(h.controller);
+    assert.deepEqual(requests, ['https://sub.example/b'], loss);
+    const state = h.controller.snapshot();
+    assert.equal(state.selectedMeta.current.rev, 1);
+    assert.equal(state.selectedMeta.lastRefreshErrorCode, 'subscription_session_changed');
+    assert.equal(state.profileStatusMessage, '1 个成功，1 个失败');
+    assert.deepEqual(h.appliedRefs, []);
+  }
+
+  // A refresh of a non-running profile still needs the original network for its first hop.
+  {
+    let count = 0;
+    const h = setup({ fetch: async () => {
+      count++;
+      return { statusCode: 200, location: '', body: Buffer.from('{}') };
+    } });
+    const a = await h.manager.addSubscription('A', 'https://sub.example/a', true);
+    const b = await h.manager.addSubscription('B', 'https://sub.example/b', false);
+    await h.controller.refresh();
+    h.setVpnActive(true);
+    h.setRunningProfileId(a.meta.id);
+    const read = h.store.readSubscriptionUrl.bind(h.store);
+    h.store.readSubscriptionUrl = async (...args) => {
+      const url = await read(...args);
+      h.setVpnActive(false);
+      return url;
+    };
+    h.controller.refreshSingle(b.meta.id);
+    await waitIdle(h.controller);
+    assert.equal(count, 2);
+    assert.equal(h.controller.snapshot().profiles.find(p => p.id === b.meta.id).lastRefreshErrorCode,
+      'subscription_session_changed');
+  }
+
+  // An online add must not follow a redirect after the original VPN is gone.
+  {
+    let count = 0;
+    const h = setup({ fetch: async () => {
+      count++;
+      h.setVpnActive(false);
+      return { statusCode: 302, location: 'https://sub.example/next', body: Buffer.alloc(0) };
+    } });
+    h.setVpnActive(true);
+    h.controller.submitAddSubscription('A', 'https://sub.example/a', () => {});
+    await waitIdle(h.controller);
+    assert.equal(count, 1);
+    assert.equal(h.toasts.at(-1), 'err:subscription_session_changed');
   }
 
   // An old entry may still have a response in flight while its replacement edits the same row.

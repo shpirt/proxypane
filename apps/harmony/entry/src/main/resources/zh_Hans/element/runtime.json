@@ -52,6 +52,7 @@
     {"name": "error_unreadable_url", "value": "订阅链接无法读取，请编辑配置重新输入"},
     {"name": "error_http_status", "value": "订阅服务器返回异常状态码，请稍后重试"},
     {"name": "error_network", "value": "订阅网络请求失败，请检查网络后重试"},
+    {"name": "error_subscription_session_changed", "value": "VPN 连接已变化，请重新下载订阅"},
     {"name": "error_profile_missing", "value": "目标配置不存在"},
     {"name": "error_invalid_input", "value": "输入参数格式无效"},
     {"name": "error_process_used", "value": "当前服务进程已承载过会话，请稍后重试"},

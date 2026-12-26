@@ -272,7 +272,8 @@ export class UiProfileController {
     if (!this.ports.isVpnActive()) return undefined;
     const runningId = this.ports.getRunningProfileId?.() ?? '';
     if (id !== undefined && runningId && id !== runningId) return undefined;
-    return { runningId, current: this.ports.captureSession() };
+    const current = this.ports.captureSession();
+    return { runningId, current: (): boolean => !this.sessionBusy && this.ports.isVpnActive() && current() };
   }
 
   private async finishChange(session: ProfileSession | undefined, target: ProfileMeta, saved: string): Promise<void> {
@@ -392,11 +393,12 @@ export class UiProfileController {
     }
     const revision = this.addDraftRevision;
     this.runProfile(async (): Promise<void> => {
+      const session = this.captureSession();
       onAccepted?.();
       const finalName = rawName.trim() ? suggestProfileName(rawName, trimmedUrl) : '';
       try {
         const selectAfter = await this.shouldSelectAfterImport();
-        const outcome = await this.ports.manager.addSubscription(finalName, trimmedUrl, selectAfter);
+        const outcome = await this.ports.manager.addSubscription(finalName, trimmedUrl, selectAfter, session?.current);
         this.actionError = '';
         this.ports.onShow('message', `profile.subscription_added notes=${outcome.notes.length}`);
         await this.refresh();
@@ -413,10 +415,11 @@ export class UiProfileController {
     });
   }
 
-  private async refreshSubscriptionInternal(target: ProfileMeta): Promise<ProfileOperationResult | undefined> {
+  private async refreshSubscriptionInternal(target: ProfileMeta,
+    session: ProfileSession | undefined): Promise<ProfileOperationResult | undefined> {
     const id = target.id;
     try {
-      const outcome = await this.ports.manager.refreshSubscription(id, target);
+      const outcome = await this.ports.manager.refreshSubscription(id, target, session?.current);
       this.pendingRefreshErrors.delete(id);
       this.ports.onShow('message', `profile.saved rev=${outcome.meta.current?.rev ?? 0}`);
       return outcome;
@@ -443,15 +446,16 @@ export class UiProfileController {
       return;
     }
     this.runProfile(async (): Promise<void> => {
-      const session = this.captureSession(id);
+      const session = this.captureSession();
       this.refreshingProfileId = id;
       this.emit();
       try {
-        const outcome = await this.refreshSubscriptionInternal(target);
+        const outcome = await this.refreshSubscriptionInternal(target, session);
         // Failure timestamps and error codes are stored even when the revision is unchanged.
         if (await this.readCatalog() === this.refreshGeneration && outcome !== undefined) {
           const changed = outcome.changed !== false;
-          await this.finishChange(changed ? session : undefined, outcome.meta, changed ?
+          const affectsRunning = !session?.runningId || session.runningId === id;
+          await this.finishChange(changed && affectsRunning ? session : undefined, outcome.meta, changed ?
             this.ports.translate('subscription_updated') : this.ports.translate('subscription_current'));
         }
       } finally {
@@ -484,7 +488,7 @@ export class UiProfileController {
         }
         this.refreshingProfileId = target.id;
         this.emit();
-        const outcome = await this.refreshSubscriptionInternal(target);
+        const outcome = await this.refreshSubscriptionInternal(target, session);
         if (outcome !== undefined) results.set(target.id, outcome);
         else failures.set(target.id, target);
       }

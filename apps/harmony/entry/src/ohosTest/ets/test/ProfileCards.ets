@@ -344,6 +344,18 @@ export async function profileSubscriptions(driver: Driver): Promise<void> {
     if (await stableGeometry(driver, 'refresh failure') !== refreshed) {
       throw new Error('Profile layout moved on refresh failure');
     }
+    const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
+    try {
+      entry.context.eventHub.emit('ui-profile-sample', 'failed');
+      const failed = await appLabel('profile_switch_failed');
+      if (!await driver.waitForComponent(ON.id('profile-warning-1').text(failed), 3000) ||
+        !await driver.findComponent(ON.id('profile-refresh-error-1').text(reason)) ||
+        await stableGeometry(driver, 'switch and refresh failed') !== refreshed) {
+        throw new Error('Switch failure hid the refresh error or moved the card');
+      }
+    } finally {
+      entry.context.eventHub.emit('ui-profile-sample', 'offline');
+    }
     signals.failSubscriptionB = false;
     await tap(driver, 'profile-refresh-1');
     await gone(driver, 'profile-refresh-error-1');

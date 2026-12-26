@@ -23,7 +23,7 @@ function sanitizeDiagnosticCode(code: string): string {
 }
 
 export type ProfileActionErrorCode =
-  'vpn_active_disconnect_required' | 'invalid_url' | 'network_error' | 'http_status' |
+  'vpn_active_disconnect_required' | 'subscription_session_changed' | 'invalid_url' | 'network_error' | 'http_status' |
   'redirect_refused' | 'too_large' | 'invalid_utf8' | 'invalid_profile' | 'url_unreadable' |
   'store_error' | 'not_found' | 'invalid_argument';
 
@@ -60,6 +60,7 @@ export interface HttpTransport {
 }
 
 export interface DownloadOptions {
+  canRequest?: () => boolean;
   maxBytes?: number;
   timeoutMs?: number;
   maxRedirects?: number;
@@ -429,15 +430,9 @@ function safeSubscriptionName(header: string | undefined, urls: string[]): strin
 
 export class SubscriptionDownloader {
   private readonly transport: HttpTransport;
-  private beforeHop?: () => void;
 
-  constructor(transport: HttpTransport, beforeHop?: () => void) {
+  constructor(transport: HttpTransport) {
     this.transport = transport;
-    this.beforeHop = beforeHop;
-  }
-
-  setBeforeHop(beforeHop?: () => void): void {
-    this.beforeHop = beforeHop;
   }
 
   async download(url: string, options?: DownloadOptions): Promise<string> {
@@ -463,8 +458,9 @@ export class SubscriptionDownloader {
     let currentUrl = url;
     const requestUrls = [url];
     for (let hop = 0; hop <= MAX_ALLOWED_REDIRECTS + 1; hop++) {
-      if (hop > 0 && this.beforeHop !== undefined) {
-        this.beforeHop();
+      // Check after async URL reads and before every new HTTP request, including redirects.
+      if (options?.canRequest && !options.canRequest()) {
+        throw new ProfileActionError('subscription_session_changed');
       }
       let response: FetchResponse;
       try {
@@ -590,10 +586,11 @@ export class ProfileManager {
     return this.createValidated(input, selectAfter);
   }
 
-  async addSubscription(name: string, url: string, selectAfter: boolean): Promise<ProfileOperationResult> {
+  async addSubscription(name: string, url: string, selectAfter: boolean,
+    canRequest?: () => boolean): Promise<ProfileOperationResult> {
     const cleanName = name.trim() ? validateProfileName(name) : '';
     validateSubscriptionUrl(url);
-    const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes };
+    const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes, canRequest };
     const downloaded = await this.downloader.downloadWithMeta(url, downloadOpts);
     const input = new NewProfile();
     input.name = cleanName || downloaded.suggestedName || suggestProfileName('', url);
@@ -625,7 +622,8 @@ export class ProfileManager {
     }
   }
 
-  async refreshSubscription(id: string, target?: ProfileMeta): Promise<ProfileOperationResult> {
+  async refreshSubscription(id: string, target?: ProfileMeta,
+    canRequest?: () => boolean): Promise<ProfileOperationResult> {
     const existing = target ?? (await this.store.list()).find((item: ProfileMeta) => item.id === id);
     if (existing === undefined) {
       throw new ProfileActionError('not_found', 'profile_not_found');
@@ -649,7 +647,7 @@ export class ProfileManager {
       }
       throw mapStoreError(error as Object);
     }
-    const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes };
+    const downloadOpts: DownloadOptions = { maxBytes: this.maxConfigBytes, canRequest };
     let downloaded: SubscriptionDownloadResult;
     try {
       downloaded = await this.downloader.downloadWithMeta(url, downloadOpts);

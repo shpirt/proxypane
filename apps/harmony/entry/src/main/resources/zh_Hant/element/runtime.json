@@ -52,6 +52,7 @@
     {"name": "error_unreadable_url", "value": "訂閱連結無法讀取，請編輯設定檔重新輸入"},
     {"name": "error_http_status", "value": "訂閱伺服器返回異常狀態碼，請稍後重試"},
     {"name": "error_network", "value": "訂閱網路請求失敗，請檢查網路後重試"},
+    {"name": "error_subscription_session_changed", "value": "VPN 連線已變更，請重新下載訂閱"},
     {"name": "error_profile_missing", "value": "目標設定檔不存在"},
     {"name": "error_invalid_input", "value": "輸入參數格式無效"},
     {"name": "error_process_used", "value": "目前服務程序已承載過會話，請稍後重試"},
