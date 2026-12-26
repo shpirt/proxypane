@@ -70,7 +70,7 @@ for (const folder of [path.join(root, 'ets'), path.resolve(__dirname, '../../mod
     checkCall(source);
   }
 }
-const { quotaUsedLabel, quotaTotalSuffix, formatExpiry, quotaPercent } = load('ProfileFormat.js');
+const { quotaUsedLabel, quotaTotalSuffix, formatExpiry, quotaPercent, formatProfileCompatibility } = load('ProfileFormat.js');
 const quotaUsageText = q => quotaUsedLabel(q) + quotaTotalSuffix(q);
 const gib = 1024 ** 3;
 const quota = { upload: gib, download: gib / 2, total: 3 * gib };
@@ -82,6 +82,10 @@ assert.equal(quotaPercent({ ...quota, total: gib }), 100);
 const expiration = new Date(2026, 0, 9).getTime() / 1000;
 for (const [locale, connected] of [['base', 'Connected'], ['zh_Hans', '已连接'], ['zh_Hant', '已連線']]) {
   setStringLookup(lookup(locale));
+  assert.equal(formatProfileCompatibility([]), tr('compatibility_checked'));
+  assert.equal(formatProfileCompatibility(null), tr('compatibility_unavailable'));
+  assert.equal(formatProfileCompatibility(['process', 'managed', 'ignored']),
+    [tr('compatibility_process'), tr('compatibility_managed'), tr('compatibility_skipped')].join('\n'));
   const used = locale === 'base' ? 'Used' : '已用';
   assert.equal(quotaUsageText(quota), used + ' 1.50 / 3.00 GiB');
   assert.equal(quotaUsageText({ ...quota, upload: 0 }), used + ' 512.00 MiB / 3.00 GiB');

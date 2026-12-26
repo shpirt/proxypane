@@ -5,6 +5,7 @@ import {
   analyzeSingBoxGroups as analyzeProfileGroups, analyzeSingBoxRouting as analyzeProfileRouting,
   DerivationError, deriveSingBox as deriveProfile, SING_BOX_DIALECT, SING_BOX_FAMILY
 } from './SingBoxProfile';
+import { isProcessLookupNote } from './singbox/RouteDerivation';
 
 // Bind once for this build. Keep the selected deriveProfile entry internal to the HAR.
 // The Extension handles derivation errors directly to preserve its stage diagnostics.
@@ -15,7 +16,7 @@ export interface ProfileCheck {
   ok: boolean;
   /** Diagnostic code when refused ('' when accepted); never profile content. */
   code: string;
-  /** Profile fields the platform will override, as codes. */
+  /** Compatibility notes and platform overrides as codes, never profile values. */
   notes: string[];
   nodeCount?: number;
   appScope?: 'all' | 'only' | 'except';
@@ -109,6 +110,21 @@ export function checkProfile(body: string, policy?: SessionPolicy, selfBundle?: 
     appScope: checked.appScope,
     appCount: checked.appCount
   };
+}
+
+export type ProfileCompatibilityIssue = 'process' | 'managed' | 'ignored';
+
+/** Inspect the saved profile independently of the active session and its temporary overrides. */
+export function profileCompatibility(body: string): ProfileCompatibilityIssue[] | null {
+  const checked = checkProfile(body);
+  if (!checked.ok) return null;
+  const issues: ProfileCompatibilityIssue[] = [];
+  if (checked.notes.some(isProcessLookupNote)) issues.push('process');
+  if (checked.notes.some((note: string) => note.startsWith('overridden:'))) issues.push('managed');
+  if (checked.notes.some((note: string) => note.startsWith('ignored:') && !isProcessLookupNote(note))) {
+    issues.push('ignored');
+  }
+  return issues;
 }
 
 /** Derives the core config and returns it alongside validation metadata for native checkConfig. */

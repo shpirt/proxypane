@@ -1,5 +1,19 @@
 import { tr, describeUserError, formatByteCount } from '@proxypane/contract';
 import { ProfileMeta, SubscriptionQuota } from '@proxypane/profile-store';
+import { ProfileCompatibilityIssue } from '@proxypane/vpn';
+
+export function formatProfileCompatibility(issues: ProfileCompatibilityIssue[] | null | undefined): string {
+  if (issues === undefined) return tr('compatibility_checking');
+  if (issues === null) return tr('compatibility_unavailable');
+  if (issues.length === 0) return tr('compatibility_checked');
+  return issues.map((issue: ProfileCompatibilityIssue): string => {
+    switch (issue) {
+      case 'process': return tr('compatibility_process');
+      case 'managed': return tr('compatibility_managed');
+      case 'ignored': return tr('compatibility_skipped');
+    }
+  }).join('\n');
+}
 
 export function profileRefreshFailure(item: ProfileMeta): string {
   if (item.source !== 'subscription' || !item.lastRefreshErrorCode ||

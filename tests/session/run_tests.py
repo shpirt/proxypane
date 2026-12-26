@@ -56,7 +56,8 @@ def compile_ts(node, tsc, output):
     cmd.extend([str(ROOT / 'apps/harmony/entry/src/main/ets/vpnability/VpnAbility.ets'),
                 str(output / 'apps/harmony/vpn/VpnAbility.js')])
     for adapter in ('ControlRevision', 'CoreHandoff', 'Language', 'LifecycleLog', 'VpnAuthObserver', 'LogListSource', 'DiagnosticExport', 'SubscriptionPaste',
-                    'DisplayPreferences', 'HarmonyPreferencesStorage', 'LocalSocketTransport', 'HarmonyControlAdapters', 'EntryRuntime', 'SessionPresentation', 'ProfileCatalog', 'ProfileBinding', 'HarmonyProfileAccess'):
+                    'DisplayPreferences', 'HarmonyPreferencesStorage', 'LocalSocketTransport', 'HarmonyControlAdapters', 'EntryRuntime', 'SessionPresentation', 'ProfileCatalog', 'ProfileBinding', 'HarmonyProfileAccess',
+                    'ProfileCompatibility'):
         cmd.extend([str(ROOT / f'apps/harmony/entry/src/main/ets/control/{adapter}.ets'),
                     str(output / f'apps/harmony/vpn/{adapter}.js')])
     for component in ('HarmonyAppCatalog', 'ProfileFormat'):

@@ -8,6 +8,12 @@
 
 Extension 启动时使用同一套派生规则。
 
+### 配置详情的兼容说明
+
+打开详情时，[后台任务](../apps/harmony/entry/src/main/ets/control/ProfileCompatibility.ets)按该配置的 ID 和正文修订读取本地原文，按当前版本的默认策略执行 `checkProfile`。不套用运行会话的策略，不调用原生校验，不写回索引。旧配置和未选中的配置也按同样方式检查。读取或派生失败显示无法检查。
+
+[兼容性摘要](../apps/harmony/vpn/CoreSelection.ts)按进程匹配受限、应用接管网络设置、忽略配置项三类合并，每类最多一行。显式开启进程查询只计入第一类。应用名单映射和补齐默认值不单独提示。摘要不含原始字段或规则值，仅反映离线派生能识别的差异。
+
 ### 字段取舍
 
 平台只保留允许的字段。忽略字段时返回 `ignored:*` 说明。
@@ -18,6 +24,12 @@ Extension 启动时使用同一套派生规则。
 | `log` | `disabled`、`level`、`timestamp` | `log.output` |
 | `experimental` | `cache_file` 的受支持选项、`clash_api.default_mode` | 缓存路径 `path`、`external_controller`、`external_ui`、`secret` |
 | `inbounds` | 首个 `tun` 的标签和应用范围 | 非 TUN 入站、多余的 TUN 入站、`include_uid`、`route_exclude_address`、`platform` |
+
+### 进程匹配
+
+当前 HarmonyOS 内核不查询连接所属进程。派生时只从运行副本移除显式的 `route.find_process: true`，记录 `ignored:route.find_process`。遇到路由、DNS 或内联规则集的进程、路径、包名、用户或 UID 条件时，记录一次 `note:process_lookup_unavailable`。保留原有条件、反选和逻辑分支，仍执行下文的路径安全检查。依赖归属的规则可能失效，尤其要检查反选和后续兜底规则。
+
+离线派生不会下载远程规则集，无法涵盖运行中加载的条件。按应用选择哪些流量进入 VPN 仍使用下节的系统名单。取舍与重新评估条件见[连接归属调研](research/harmony-process-lookup.md)。
 
 ### 隧道与应用范围
 

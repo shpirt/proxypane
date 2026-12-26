@@ -1,12 +1,59 @@
 import {
-  DerivationError, Json, JsonObject, isObject, objectAt, arrayAt, copyObject, ROUTE_ACTION_FIELDS
+  DerivationError, Json, JsonObject, isObject, objectAt, arrayAt, copyObject, ROUTE_ACTION_FIELDS,
+  PROCESS_RULE_FIELDS, RULE_SET_PROCESS_FIELDS
 } from './ProfileSchema';
 import { VPN_DNS } from './InboundDerivation';
-import { findExplicitModeName, RoutingPlan } from './RoutingPlan';
+import { findExplicitModeName, hasRule, RoutingPlan } from './RoutingPlan';
 import { SessionPolicy } from '@proxypane/contract';
 
 // Route options owned by the platform.
 const ROUTE_REFUSED = ['default_interface', 'default_mark', 'override_android_vpn', 'dhcp_lease_files'];
+
+const IGNORED_FIND_PROCESS = 'ignored:route.find_process';
+const PROCESS_LOOKUP_UNAVAILABLE = 'note:process_lookup_unavailable';
+
+export function isProcessLookupNote(note: string): boolean {
+  return note === IGNORED_FIND_PROCESS || note === PROCESS_LOOKUP_UNAVAILABLE;
+}
+
+function hasProcessRules(rules: Json | undefined, fields: string[] = PROCESS_RULE_FIELDS): boolean {
+  return hasRule(rules, (rule: JsonObject) => {
+    const type = rule['type'] ?? '';
+    if (type !== '' && type !== 'default') {
+      return false;
+    }
+    return fields.some((key: string) => {
+      const value = rule[key];
+      // A sing-box Listable scalar is one element, including user_id 0.
+      return Array.isArray(value) ? value.length > 0 : typeof value === 'string' || typeof value === 'number';
+    });
+  });
+}
+
+function inlineSetUsesProcesses(set: Json): boolean {
+  if (!isObject(set)) {
+    return false;
+  }
+  const type = set['type'] ?? '';
+  return (type === '' || type === 'inline') && hasProcessRules(set['rules'], RULE_SET_PROCESS_FIELDS);
+}
+
+function deriveProcessLookup(route: JsonObject, dns: Json | undefined, notes: string[]): void {
+  const findProcess = route['find_process'];
+  if (findProcess !== undefined && typeof findProcess !== 'boolean') {
+    throw new DerivationError('invalid:route.find_process');
+  }
+  if (findProcess === true) {
+    delete route['find_process'];
+    notes.push(IGNORED_FIND_PROCESS);
+  }
+  // Keep predicates intact, especially under logical rules and inversion.
+  const sets = route['rule_set'];
+  if (hasProcessRules(route['rules']) || (isObject(dns) && hasProcessRules(dns['rules'])) ||
+    (Array.isArray(sets) && sets.some(inlineSetUsesProcesses))) {
+    notes.push(PROCESS_LOOKUP_UNAVAILABLE);
+  }
+}
 
 function isPreservedRule(rule: Json, blockTags: Set<string>): boolean {
   if (!isObject(rule)) {
@@ -142,6 +189,7 @@ export function deriveRoute(root: JsonObject, tunTag: string, notes: string[], p
     throw new DerivationError('unsupported:route.auto_detect_interface');
   }
   route['auto_detect_interface'] = true;
+  deriveProcessLookup(route, root['dns'], notes);
   let rules = arrayAt(route, 'rules', 'route.rules');
   const userRulesEmpty = rules.length === 0;
   if (!plan.explicitClash) {

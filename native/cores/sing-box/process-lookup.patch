@@ -1,0 +1,24 @@
+diff --git a/common/process/searcher_linux.go b/common/process/searcher_linux.go
+--- a/common/process/searcher_linux.go
++++ b/common/process/searcher_linux.go
+@@ -1 +1 @@
+-//go:build linux
++//go:build linux && !openharmony
+diff --git a/common/process/searcher_stub.go b/common/process/searcher_stub.go
+--- a/common/process/searcher_stub.go
++++ b/common/process/searcher_stub.go
+@@ -1 +1 @@
+-//go:build !linux && !windows && !darwin
++//go:build openharmony || (!linux && !windows && !darwin)
+diff --git a/common/process/socket_diag_linux.go b/common/process/socket_diag_linux.go
+--- a/common/process/socket_diag_linux.go
++++ b/common/process/socket_diag_linux.go
+@@ -1 +1 @@
+-//go:build linux
++//go:build linux && !openharmony
+diff --git a/common/process/socket_diag_linux_test.go b/common/process/socket_diag_linux_test.go
+--- a/common/process/socket_diag_linux_test.go
++++ b/common/process/socket_diag_linux_test.go
+@@ -1 +1 @@
+-//go:build linux
++//go:build linux && !openharmony

@@ -10,7 +10,10 @@
       "revision": "36c518d82febfc36a2ce65ab5557ab14948e9afa",
       "version": "v1.14.7",
       "sourceSha256": null,
-      "patchSet": ["native/cores/sing-box/default-network.patch"],
+      "patchSet": [
+        "native/cores/sing-box/default-network.patch",
+        "native/cores/sing-box/process-lookup.patch"
+      ],
       "licenseReview": "upstream LICENSE at the pinned revision: GPL v3 or later",
       "harmonyValidation": "m1-common-paths",
       "build": {
@@ -45,7 +48,7 @@
           "extern int32_t PpBoxUpdateNetwork(char* snapshotJson, char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxCloseIdleConnections(char* errBuf, int32_t errLen);"
         ],
-        "artifactSha256": "a228c68f4284214414031e16971175de1b3ab6f011735cc245b12ebc39a9be72",
+        "artifactSha256": "659b5ff3e93bc1de9d2b2ced24e0e2f0cd3ea61fa4da04e0aaf3509136144907",
         "goModule": "github.com/sagernet/sing-box"
       },
       "license": "GPL-3.0-or-later"
