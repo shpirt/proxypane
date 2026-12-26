@@ -223,9 +223,8 @@ export struct ProfileSheets {
   @Builder
   private switchContent() {
     SwitchProfileSheet({
-      profiles: this.catalog.profiles,
-      selectedProfileId: this.catalog.selectedProfileId,
-      busy: this.catalog.writeBlocked,
+      catalog: this.catalog,
+      session: this.session,
       onSelectProfile: (id: string): void => {
         if (!this.forms.sheet.visible('switch') || this.catalog.writeBlocked) return;
         this.forms.sheet = this.forms.sheet.close();

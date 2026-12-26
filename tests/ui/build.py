@@ -58,12 +58,45 @@ def inject_latency(app, stale=False):
         inject_width(root)
         index = root / 'pages/Index.ets'
         shutil.copyfile(Path(__file__).with_name('nodes.ets'), root / 'control/UITestNodes.ets')
-        index.write_text("import { ProfileMeta } from '@proxypane/profile-store';\nimport { nodeSample } from '../control/UITestNodes';\n" + index.read_text())
+        index.write_text("import { formatProfileRef, ProfileMeta } from '@proxypane/profile-store';\n"
+                         "import { ServiceSnapshot } from '@proxypane/contract';\n"
+                         "import { nodeSample } from '../control/UITestNodes';\n" + index.read_text())
         replace(index, '  aboutToAppear(): void {', '''  private readonly sampleProfile = (sample: string): void => {
     const brokenUrl = sample.startsWith('url-');
     const phase = brokenUrl ? sample.slice(4) : sample;
     if (this.catalog.profiles.length !== 2) throw new Error('Expected two profiles');
     const id = this.catalog.profiles[1].id;
+    const running = this.catalog.profiles[phase === 'b' ? 1 : 0];
+    if (!running.current) throw new Error('Missing sample revision');
+    const ref = formatProfileRef(running.id, running.current.rev);
+    const connected = (op: string, revision: string): ServiceSnapshot => ({
+      phase: 'session', reason: '', profileRef: revision,
+      session: { operationId: op, state: 'Connected', error: 'none' }
+    });
+    const signals = uiSignals();
+    // P03 drives the real selection and reload path. Only the service replies are synthetic.
+    if (phase === 'retry') {
+      const session = this.runtime.sessionCtrl;
+      if (!session) throw new Error('Missing session controller');
+      signals.vpnConnected = true;
+      signals.reloadCount = 0;
+      signals.profileReload = async (op: string, target: string): Promise<ServiceSnapshot> => {
+        // Reject switching to B and the sheet retry. Accept the retry from B's card.
+        if (++signals.reloadCount <= 2) throw new Error('reload_failed');
+        const reply = connected(op, target);
+        session.observeSnapshot(reply);
+        return reply;
+      };
+      session.observeStatus('connected');
+      session.observeSnapshot(connected('sample', ref));
+      return;
+    }
+    if (phase === 'offline' && signals.profileReload) {
+      signals.profileReload = undefined;
+      signals.vpnConnected = false;
+      this.runtime.sessionCtrl?.observeServiceEnded(false, undefined);
+      return;
+    }
     this.runtime.profileCtrl?.setSessionBusy(phase === 'switching' || phase === 'reconnecting');
     // Replace only the presentation snapshot. Never change the controller's stored metadata.
     const state = this.runtime.profileCtrl?.snapshot();
@@ -86,7 +119,11 @@ def inject_latency(app, stale=False):
     }
     this.catalog = new ProfileSnapshot(state);
     this.session.active = phase !== 'offline' && phase !== 'reconnecting';
-    this.session.runningProfileId = this.session.active ? (phase === 'b' ? id : this.catalog.profiles[0].id) : '';
+    this.session.snapshotView = this.session.active ? connected('sample', ref) : undefined;
+    this.session.connectionStatus = this.session.active ? 'connected' : 'disconnected';
+    this.session.displayStatus = this.session.connectionStatus;
+    this.session.runningProfileId = this.session.active ? running.id : '';
+    this.session.runningProfileRef = this.session.active ? ref : '';
     if (phase === 'switching' || phase === 'reconnecting' || phase === 'failed') {
       this.session.profileSwitch = { id: id, phase: phase };
     } else {
@@ -113,6 +150,9 @@ def inject_latency(app, stale=False):
                 'isConnected: (): boolean => uiSignals().vpnConnected || client.connected,')
         replace(adapter, 'getConnectionStatus: (): ConnectionStatus => client.connectionStatus,',
                 "getConnectionStatus: (): ConnectionStatus => uiSignals().vpnConnected ? 'connected' : client.connectionStatus,")
+        replace(adapter, 'client.currentEpoch,', "uiSignals().profileReload ? 'sample' : client.currentEpoch,")
+        replace(adapter, 'client.reload(op, ref, policy, expectedOp)',
+                'uiSignals().profileReload?.(op, ref) ?? client.reload(op, ref, policy, expectedOp)')
         access = root / 'control/HarmonyProfileAccess.ets'
         code = access.read_text()
         transport = 'new HarmonySubscriptionTransport()'

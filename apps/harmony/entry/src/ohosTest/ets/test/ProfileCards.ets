@@ -3,7 +3,7 @@ import { window } from '@kit.ArkUI';
 import { applyApplicationColorMode } from '../../../main/ets/theme/ThemeTokens';
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON, Rect } from '@kit.TestKit';
 import { uiSignals } from './UiSignals';
-import { appLabel, required, restart, tab, tap } from './Actions';
+import { appLabel, inside, required, restart, tab, tap } from './Actions';
 import { bounds, gone } from './Checks';
 import { selected } from './Offline';
 
@@ -48,7 +48,13 @@ async function stableGeometry(driver: Driver, phase: string): Promise<string> {
 
 async function capture(driver: Driver, phase: string, baseline: string): Promise<void> {
   if (await stableGeometry(driver, phase) !== baseline) throw new Error('Profile layout moved ' + phase);
-  if (await driver.findComponent(ON.text(await appLabel('in_use')))) throw new Error('Unexpected running label');
+  const running = ON.text(await appLabel('in_use'));
+  const mismatch = phase === 'pending' || phase === 'failed';
+  const labels = await driver.findComponents(running);
+  if ((labels?.length ?? 0) !== (mismatch ? 1 : 0) ||
+    (mismatch && !await driver.findComponent(running.within(ON.id('profile-card-0'))))) {
+    throw new Error('Wrong running label during ' + phase);
+  }
   const locked = phase === 'switching' || phase === 'reconnecting';
   for (const id of ['profile-select-0', 'profile-select-1', 'profile-refresh-1', 'profiles-refresh-all-btn',
     'profiles-add-btn']) {
@@ -159,6 +165,7 @@ export async function profileCards(driver: Driver): Promise<void> {
   await selected(driver, 'profile-select-0', false);
   await selectionMarker(driver, 1);
   const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
+  const pending = await appLabel('profile_not_applied');
   try {
     await capture(driver, 'normal', baseline);
     if (await driver.findComponent(ON.id('profile-pending-1'))) throw new Error('Pending while offline');
@@ -166,19 +173,18 @@ export async function profileCards(driver: Driver): Promise<void> {
     await transition(driver, 'reconnecting', 'profile_reconnecting', baseline);
     await readOnlyDetails(driver);
     entry.context.eventHub.emit('ui-profile-sample', 'a');
-    const pending = await appLabel('profile_pending_reconnect');
     if (!await driver.waitForComponent(ON.id('profile-pending-1').text(pending), 3000)) {
-      throw new Error('Missing reconnect label');
+      throw new Error('Missing retry label');
     }
     await capture(driver, 'pending', baseline);
     if (await driver.findComponent(ON.id('profile-time-1')) ||
-      await driver.findComponent(ON.id('profile-pending-0'))) throw new Error('Incorrect pending target');
+      await driver.findComponent(ON.text(pending).within(ON.id('profile-card-0')))) throw new Error('Incorrect pending target');
     entry.context.eventHub.emit('ui-profile-sample', 'b');
     if (!await driver.waitForComponent(ON.id('profile-time-1').text(time), 3000)) {
       throw new Error('Update time not restored');
     }
     await capture(driver, 'restored', baseline);
-    if (await driver.findComponent(ON.id('profile-pending-1'))) throw new Error('Stale reconnect label');
+    if (await driver.findComponent(ON.id('profile-pending-1'))) throw new Error('Stale retry label');
     entry.context.eventHub.emit('ui-profile-sample', 'a');
     await required(driver, 'profile-pending-1');
   } finally {
@@ -187,9 +193,41 @@ export async function profileCards(driver: Driver): Promise<void> {
   if (await (await required(driver, 'profile-time-1')).getText() !== time ||
     await geometry(driver) !== baseline) throw new Error('Disconnect did not restore the card');
   try {
-    await transition(driver, 'failed', 'profile_switch_failed', baseline);
-    await tap(driver, 'profile-recover-home');
-    await required(driver, 'home-status-card');
+    // Selecting the running A clears the mismatch without reloading.
+    entry.context.eventHub.emit('ui-profile-sample', 'retry');
+    await required(driver, 'profile-pending-1');
+    await tap(driver, 'profile-select-0');
+    await selected(driver, 'profile-select-0', true);
+    await gone(driver, 'profile-pending-1');
+    if (uiSignals().reloadCount !== 0) throw new Error('Reloaded the running profile');
+    await tap(driver, 'profile-select-1');
+    await selected(driver, 'profile-select-1', true);
+    await inside(driver, 'profile-card-1', pending);
+    if (uiSignals().reloadCount !== 1) throw new Error('Did not attempt to apply B');
+    // B is saved but A is still running. Retry from the sheet, then from the card.
+    await tab(driver, 'home');
+    await inside(driver, 'home-profile-row', 'UI-A');
+    await tap(driver, 'home-profile-row');
+    await inside(driver, 'switch-profile-item-0', await appLabel('in_use'));
+    await inside(driver, 'switch-profile-item-1', pending);
+    await selected(driver, 'switch-profile-item-1', true);
+    await tap(driver, 'switch-profile-item-1');
+    await gone(driver, 'switch-profile-item-1');
+    await inside(driver, 'home-profile-row', 'UI-A');
+    await required(driver, 'disconnect-btn');
+    await gone(driver, 'error-banner');
+    await tab(driver, 'profiles');
+    await inside(driver, 'profile-card-1', pending);
+    await capture(driver, 'failed', baseline);
+    if (uiSignals().reloadCount !== 2 || await driver.findComponent(ON.id('profile-recover-home'))) {
+      throw new Error('Missing sheet retry or unexpected home action');
+    }
+    await tap(driver, 'profile-select-1');
+    await gone(driver, 'profile-pending-1');
+    await tab(driver, 'home');
+    await inside(driver, 'home-profile-row', 'UI-B');
+    await required(driver, 'disconnect-btn');
+    if (uiSignals().reloadCount !== 3) throw new Error('Wrong card retry count');
   } finally {
     entry.context.eventHub.emit('ui-profile-sample', 'offline');
   }
@@ -214,7 +252,7 @@ async function brokenUrl(driver: Driver, narrow: boolean): Promise<void> {
     for (const phase of ['switching', 'failed']) {
       entry.context.eventHub.emit('ui-profile-sample', 'url-' + phase);
       const locked = phase === 'switching';
-      const label = await appLabel(locked ? 'profile_switching' : 'profile_switch_failed');
+      const label = await appLabel(locked ? 'profile_switching' : 'profile_not_applied');
       if (!await driver.waitForComponent(ON.id('profile-pending-1').text(label), 3000)) {
         throw new Error('Missing URL repair transition ' + phase);
       }
@@ -225,7 +263,7 @@ async function brokenUrl(driver: Driver, narrow: boolean): Promise<void> {
       for (const id of ['profiles-refresh-all-btn', 'profile-refresh-0', 'profile-refresh-1', 'profiles-add-btn']) {
         if (!await driver.findComponent(ON.id(id).enabled(!locked))) throw new Error('Write lock ' + id);
       }
-      if (!locked) await required(driver, 'profile-recover-home');
+      if (await driver.findComponent(ON.id('profile-recover-home'))) throw new Error('Unexpected home action');
       const layout = await stableGeometry(driver, phase);
       if (locked) switching = layout;
       else if (layout !== switching) throw new Error('URL repair layout moved on switch failure');
@@ -350,7 +388,7 @@ export async function profileSubscriptions(driver: Driver): Promise<void> {
     const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
     try {
       entry.context.eventHub.emit('ui-profile-sample', 'failed');
-      const failed = await appLabel('profile_switch_failed');
+      const failed = await appLabel('profile_not_applied');
       if (!await driver.waitForComponent(ON.id('profile-warning-1').text(failed), 3000) ||
         !await driver.findComponent(ON.id('profile-refresh-error-1').text(reason)) ||
         await stableGeometry(driver, 'switch and refresh failed') !== refreshed) {

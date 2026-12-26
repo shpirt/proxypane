@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { tr } from '@proxypane/contract';
 import { ProfileQuotaSummary } from './ProfileQuotaLabels';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
-import { SessionPresentation } from '../control/SessionPresentation';
+import { ProfileNotice, SessionPresentation } from '../control/SessionPresentation';
 import { ToolbarAction } from './ToolbarAction';
 import { FeedbackLine } from './FeedbackLine';
 import { ProfileEmptyState } from './ProfileEmptyState';
@@ -27,8 +27,6 @@ import {
   profileRefreshFailure
 } from './ProfileFormat';
 
-type CardPhase = 'idle' | 'pending' | 'switching' | 'reconnecting' | 'failed';
-
 @ComponentV2
 struct ProfileListCard {
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
@@ -36,7 +34,7 @@ struct ProfileListCard {
   @Require @Param item: ProfileMeta;
   @Param index: number = 0;
   @Param isSelected: boolean = false;
-  @Param phase: CardPhase = 'idle';
+  @Param notice: ProfileNotice = '';
   @Local private showTransition: boolean = false;
   private transitionTimer: number = -1;
   @Param profileBusy: boolean = false;
@@ -78,9 +76,9 @@ struct ProfileListCard {
     this.showTransition = false;
   }
 
-  @Monitor('phase')
+  @Monitor('notice')
   private syncTransition(): void {
-    if (this.phase === 'idle' || this.phase === 'failed') {
+    if (!this.inProgress()) {
       this.clearTransition();
       return;
     }
@@ -92,13 +90,18 @@ struct ProfileListCard {
     }, 300);
   }
 
+  private inProgress(): boolean {
+    return this.notice === 'profile_switching' || this.notice === 'profile_reconnecting';
+  }
+
   private transitionLabel(): string {
-    if (this.item.status === 'unreadable') return '';
-    if (this.phase === 'failed') return tr('profile_switch_failed');
-    if (!this.showTransition) return '';
-    if (this.phase === 'switching') return tr('profile_switching');
-    if (this.phase === 'reconnecting') return tr('profile_reconnecting');
-    return this.phase === 'pending' ? tr('profile_pending_reconnect') : '';
+    if (!this.notice || (this.inProgress() && !this.showTransition)) return '';
+    return tr(this.notice);
+  }
+
+  private noticeColor(): Resource {
+    if (this.notice === 'in_use') return ThemeColors.statusOk;
+    return this.inProgress() ? ThemeColors.accentText : ThemeColors.statusWarn;
   }
 
   private accessibleStatus(): string {
@@ -108,7 +111,7 @@ struct ProfileListCard {
   }
 
   private showRefreshFailure(): boolean {
-    return this.phase !== 'switching' && this.phase !== 'reconnecting' && this.refreshFailure().length > 0;
+    return !this.inProgress() && this.refreshFailure().length > 0;
   }
 
   @Builder
@@ -128,7 +131,7 @@ struct ProfileListCard {
           .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
           .fontColor(ThemeColors.textMuted)
           .visibility(this.transitionLabel().length > 0 ? Visibility.Hidden : Visibility.Visible)
-        Text(tr('profile_pending_reconnect'))
+        Text(tr('profile_not_applied'))
           .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
           .fontWeight(FontWeight.Medium)
           .visibility(Visibility.Hidden)
@@ -138,7 +141,7 @@ struct ProfileListCard {
           .fontWeight(FontWeight.Medium)
           .visibility(Visibility.Hidden)
           .accessibilityLevel('no')
-        Text(tr('profile_switch_failed'))
+        Text(tr('profile_update_not_applied'))
           .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
           .fontWeight(FontWeight.Medium)
           .visibility(Visibility.Hidden)
@@ -146,8 +149,7 @@ struct ProfileListCard {
         Text(this.transitionLabel())
           .id(`profile-pending-${this.index}`)
           .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
-          .fontColor(this.phase === 'failed' ? ThemeColors.statusError :
-            (this.phase === 'pending' ? ThemeColors.statusWarn : ThemeColors.accentText))
+          .fontColor(this.noticeColor())
           .fontWeight(FontWeight.Medium)
           .visibility(this.transitionLabel().length > 0 ? Visibility.Visible : Visibility.Hidden)
       }
@@ -187,11 +189,10 @@ struct ProfileListCard {
                   .id(`profile-warning-${this.index}`)
                   .fontSize(ThemeFont.caption)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(this.item.status === 'unreadable' ? ThemeColors.statusError : ThemeColors.statusWarn)
+                  .fontColor(this.item.status === 'unreadable' ? ThemeColors.statusError :
+                    (this.item.status === 'url_unreadable' ? ThemeColors.statusWarn : this.noticeColor()))
                   .margin({ left: 8 })
                   .constraintSize({ maxWidth: '60%' })
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .flexShrink(0)
               }
             }
@@ -351,16 +352,9 @@ export struct ProfilesTab {
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Require @Param catalog: ProfileSnapshot;
   @Require @Param session: SessionPresentation;
-  @Event onRecover: () => void = (): void => {};
 
   @Require @Param forms: ProfileForms;
   @Param controller: UiProfileController | undefined = undefined;
-
-  private phaseFor(id: string): CardPhase {
-    if (!id || id !== this.catalog.selectedProfileId) return 'idle';
-    if (this.session.profileSwitch?.id === id) return this.session.profileSwitch.phase;
-    return this.session.profileMismatch(this.catalog) ? 'pending' : 'idle';
-  }
 
   @Builder
   private buildAddMenu() {
@@ -457,7 +451,7 @@ export struct ProfilesTab {
                   item: this.catalog.profiles[index],
                   index: index,
                   isSelected: item.id === this.catalog.selectedProfileId,
-                  phase: this.phaseFor(item.id),
+                  notice: this.session.profileNotice(item.id, this.catalog),
                   profileBusy: this.catalog.busy,
                   writeBlocked: this.catalog.writeBlocked,
                   refreshingProfileId: this.catalog.refreshingProfileId,
@@ -481,19 +475,8 @@ export struct ProfilesTab {
           .height('100%')
           .width('100%')
           .contentStartOffset(4)
-          .contentEndOffset(tabBottomPadding(this.widthBp) + (this.catalog.error.length > 0 ? 56 : 0) +
-            (this.phaseFor(this.catalog.selectedProfileId) === 'failed' ? 56 : 0))
+          .contentEndOffset(tabBottomPadding(this.widthBp) + (this.catalog.error.length > 0 ? 56 : 0))
           .scrollBar(BarState.Off)
-          if (this.phaseFor(this.catalog.selectedProfileId) === 'failed') {
-            Button(tr('profile_recover_home'))
-              .id('profile-recover-home')
-              .fontSize(ThemeFont.body)
-              .fontColor(ThemeColors.onAccent)
-              .backgroundColor(ThemeColors.accentFill)
-              .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
-              .margin({ bottom: tabBottomPadding(this.widthBp) + (this.catalog.error.length > 0 ? 56 : 0) })
-              .onClick((): void => { this.onRecover(); })
-          }
           if (this.catalog.error.length > 0) {
             Row() {
               FeedbackLine({ errorId: 'profiles-error-banner', message: this.catalog.error })

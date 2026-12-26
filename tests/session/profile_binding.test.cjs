@@ -131,6 +131,26 @@ function selectionHarness(delay = async () => {}, confirmDelete = () => {}, disp
   return { h, binding, store, notices, selected: () => selected };
 }
 
+test('a busy handoff can be retried by tapping the saved selection without stopping the tunnel', async t => {
+  const { tr } = require('@proxypane/contract');
+  const { h, binding, selected, notices } = selectionHarness();
+  t.after(() => { h.session.dispose(); h.nodesCtrl.dispose(); });
+  await binding.controller.refresh();
+  assert.equal(await h.session.connectVpn(), true);
+  h.client.reloadError = new Error('busy');
+  binding.controller.runSelect('prof-b');
+  await drain();
+  assert.equal(selected(), 'prof-b');
+  assert.equal(h.session.getRunningProfileRef(), 'prof-a:r1');
+  assert.equal(binding.controller.snapshot().writeBlocked, false);
+  h.client.reloadError = null;
+  binding.controller.runSelect('prof-b');
+  await drain();
+  assert.equal(h.session.getRunningProfileRef(), 'prof-b:r1');
+  assert.deepEqual(notices, [tr('profile_apply_unconfirmed'), tr('profile_applied')]);
+  assert.deepEqual(h.calls.filter(([op]) => ['stop', 'reload'].includes(op)).map(c => c[0]), ['reload', 'reload']);
+});
+
 for (const fault of ['selectedId', 'list', 'readBody']) {
   test('a failed catalog read after commit cannot restart the old revision: ' + fault, async () => {
     const { h, binding, store } = selectionHarness();

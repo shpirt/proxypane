@@ -1,5 +1,6 @@
 import { monitoringSignals } from './MonitoringSignals';
 import { ConnectionArgs, ConnectionRecord, ProcessGroup, UiLogState, UiSessionState } from '@proxypane/contract';
+import { formatProfileRef, ProfileMeta } from '@proxypane/profile-store';
 
 export function historySample(): ProcessGroup[] {
   const groups: ProcessGroup[] = [];
@@ -47,13 +48,16 @@ export async function rejectClose(args: ConnectionArgs): Promise<void> {
 }
 
 // Only mutate the coordinator's detached snapshot. No VPN command is sent.
-export function homeSample(state: UiSessionState, phase: string, profileId: string): void {
+export function homeSample(state: UiSessionState, phase: string, profile: ProfileMeta): void {
   if (phase === 'offline') return;
-  if (!['first', 'tick', 'mismatch', 'unavailable'].includes(phase)) throw new Error('Unknown home sample');
-  state.connectionStatus = 'connected';
-  state.snapshotView = { phase: 'session', reason: '',
+  if (!profile.current || !['first', 'tick', 'mismatch', 'syncing', 'unavailable'].includes(phase)) {
+    throw new Error('Unknown home sample');
+  }
+  state.connectionStatus = phase === 'syncing' ? 'syncing' : 'connected';
+  state.runningProfileId = profile.id;
+  state.runningProfileRef = formatProfileRef(profile.id, profile.current.rev);
+  state.snapshotView = { phase: 'session', reason: '', profileRef: state.runningProfileRef,
     session: { operationId: 'sample', state: 'Connected', error: 'none' } };
-  state.runningProfileId = profileId;
   const first = phase === 'first';
   state.trafficAvailable = phase !== 'unavailable';
   state.uptimeText = first ? '00:00:03' : (phase === 'unavailable' ? '00:00:05' : '00:00:04');

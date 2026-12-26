@@ -920,11 +920,12 @@ export class UiSessionCoordinator {
       }
       const code = error instanceof Error ? error.message : 'reload_failed';
       this.ports.onProcessEvent(attempt, 'reload_failed', attached);
-      if (source === 'profile') {
+      if (source !== 'profile') {
+        this.ports.onPolicyError(policyErrorKey(source, code));
+      } else if (ref === owner.runningRef) {
+        // A different revision has its own feedback on the saved profile.
         this.errorKey = userErrorKey(code);
         this.emit();
-      } else {
-        this.ports.onPolicyError(policyErrorKey(source, code));
       }
       return 'failed';
     }

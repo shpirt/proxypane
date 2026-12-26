@@ -1,5 +1,5 @@
 import { AppStorageV2 } from '@kit.ArkUI';
-import { ConnectionStateFilter, LanguagePreference } from '@proxypane/contract';
+import { ConnectionStateFilter, LanguagePreference, ServiceSnapshot } from '@proxypane/contract';
 
 class Barrier {
   armed: boolean = false;
@@ -18,6 +18,8 @@ export class UiSignals {
   policyToasts: string[] | undefined = undefined;
   filter: ConnectionStateFilter = 'active';
   vpnConnected: boolean = false;
+  profileReload: ((op: string, ref: string) => Promise<ServiceSnapshot>) | undefined = undefined;
+  reloadCount: number = 0;
   private refresh: Barrier = new Barrier();
   private policy: Barrier = new Barrier();
   private node: Barrier = new Barrier();
