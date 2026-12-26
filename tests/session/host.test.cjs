@@ -217,11 +217,21 @@ async function checkStopBoundary(scenario) {
   }
 }
 
-// Queue a settings edit after the node RPC has reached the extension but before
-// it commits. Both the extension's live selector and the saved preference matter.
-async function checkSharedSelectionChange(routingMode, dns) {
+// Change settings or the catalog after a node RPC reaches the extension but
+// before it commits. Check both the live selector and its stored preference.
+async function checkSharedSelectionChange(routingMode, action, rebuild = false) {
   const selection = deferred();
-  const h = setupHarness({ revision: REV });
+  const target = action === 'switch' ? 'prof-b:r1' :
+    ['refresh', 'reconnect', 'removed'].includes(action) ? REF.replace(':r1', ':r2') : REF;
+  const expectedMember = action === 'switch' || action === 'removed' ? 'hk-01' : 'jp-01';
+  const reconnect = deferred();
+  let reconnecting = false;
+  const h = setupHarness({ revision: REV, authoritativeStart: true, generateOperationId: () => OTHER,
+    onStateChange: state => {
+      if (state.connectBusy) reconnecting = true;
+      else if (reconnecting) reconnect.resolve();
+    }
+  });
   const group = h.client.groupsPages[0].groups[0];
   let reloads = 0;
   let selecting = false;
@@ -252,7 +262,9 @@ async function checkSharedSelectionChange(routingMode, dns) {
           }
         } };
     },
-    async prepareReload() { return prepared; }
+    async prepareReload() {
+      return rebuild ? { ...prepared, plan: { ...prepared.plan, mtu: 1400 } } : prepared;
+    }
   });
   factory.create = exit => new ExtensionSession(driver, exit);
   const policy = { routingMode, dnsStrategy: 'profile', globalOutbound: group.selected,
@@ -261,44 +273,85 @@ async function checkSharedSelectionChange(routingMode, dns) {
   endpoint.connect(1);
   endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF, policy } }));
   await tick();
+  const replacement = { ...h.client };
   const client = bindHostClient(h, endpoint);
   h.client.listGroups = client.listGroups.bind(client);
   h.client.reload = client.reload.bind(client);
-  h.session.ports.generateOperationId = () => OTHER;
+  if (rebuild) {
+    // Keep the original host and stop confirmation real. Simulate the next process.
+    h.client.stop = async (...args) => {
+      const result = await client.stop(...args);
+      if (result.ended) {
+        Object.assign(h.client, replacement);
+        h.client.start = (...start) => {
+          group.selected = start[2].globalOutbound;
+          return replacement.start(...start);
+        };
+      }
+      return result;
+    };
+  }
   try {
     await h.session.attachExisting();
     await tick();
     h.nodesCtrl.runSelectNode(group.id, 'jp-01');
     await tick();
     assert.equal(selecting, true);
-    const change = dns ? h.session.changeDnsStrategy('ipv4_only') :
-      h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' });
+    let change;
+    if (target !== REF) {
+      h.setSelectedRef(target);
+      const routing = makeRouting();
+      if (action === 'removed') routing.globalCandidates = ['hk-01'];
+      h.session.setSelectedProfile(target.split(':')[0], routing, 'hk-01');
+      if (action === 'reconnect') {
+        h.session.runReconnect();
+        change = reconnect.promise;
+      } else {
+        change = h.session.applyProfileRevision(target);
+      }
+    } else {
+      change = action === 'dns' ? h.session.changeDnsStrategy('ipv4_only') :
+        h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' });
+    }
     await tick();
     selection.resolve();
-    await change;
+    const result = await change;
     await tick();
-    assert.equal(reloads, dns ? 1 : 0, routingMode);
-    assert.equal(group.selected, 'jp-01');
-    assert.equal(host.snapshot().policy.globalOutbound, 'jp-01');
-    assert.equal(host.snapshot().session.operationId, dns ? OTHER : OP);
-    assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+    if (target !== REF && action !== 'reconnect') assert.equal(result, 'applied', action);
+    assert.equal(reloads, rebuild || action === 'apps' ? 0 : 1, action);
+    assert.deepEqual(h.persistedNodes, [{ pId: REF.split(':')[0], gId: group.id, nId: 'jp-01' }]);
+    assert.equal(group.selected, expectedMember, action);
+    if (rebuild) {
+      assert.equal(host.snapshot().session.state, 'Idle');
+      assert.deepEqual(h.calls.filter(c => c[0] === 'start').map(c => [c[2], c[3].globalOutbound]),
+        [[target, expectedMember]]);
+    } else {
+      assert.equal(host.snapshot().policy.globalOutbound, expectedMember);
+      assert.equal(host.snapshot().session.operationId, action === 'apps' ? OP : OTHER);
+    }
+    assert.equal(h.session.getRunningProfileRef(), target);
+    assert.equal(h.session.snapshot().globalOutbound, expectedMember);
     assert.equal(h.session.snapshot().userErrorText, '');
-    assert.deepEqual(h.persistedPolicies, [{ ...policy, globalOutbound: routingMode === 'global' ? 'jp-01' : '',
-      ...(dns ? { dnsStrategy: 'ipv4_only' } : { appProxyMode: 'all' }) }]);
+    const delta = action === 'dns' ? { dnsStrategy: 'ipv4_only' } : action === 'apps' ? { appProxyMode: 'all' } : {};
+    assert.deepEqual(h.persistedPolicies, [{ ...policy, ...delta, globalOutbound: routingMode === 'global' ? expectedMember : '' }]);
   } finally {
     selection.resolve();
     h.session.dispose();
     h.nodesCtrl.dispose();
     await client.close();
-    endpoint.frame(1, request(3, 'stop'));
+    if (host.snapshot().session.state === 'Connected') endpoint.frame(1, request(3, 'stop'));
     await tick();
   }
 }
 
 async function main() {
-  await checkSharedSelectionChange('global', false);
-  await checkSharedSelectionChange('rule', false);
-  await checkSharedSelectionChange('global', true);
+  await checkSharedSelectionChange('global', 'apps');
+  await checkSharedSelectionChange('rule', 'apps');
+  await checkSharedSelectionChange('global', 'dns');
+  for (const action of ['refresh', 'reconnect', 'removed', 'switch']) {
+    await checkSharedSelectionChange('global', action, true);
+    await checkSharedSelectionChange('global', action);
+  }
   {
     // An effective no-op may still change the saved app scope. All subscribers
     // need the new policy even though the running op and revision are stable.
@@ -1687,4 +1740,5 @@ async function main() {
   }
   console.log('PASS: Extension host protocol, UI stop outcomes, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
-main().catch(require('../mutation_failure.cjs'));
+process.exitCode = 1;
+main().then(() => { process.exitCode = 0; }).catch(require('../mutation_failure.cjs'));

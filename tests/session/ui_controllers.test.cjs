@@ -1153,10 +1153,14 @@ async function main() {
       const pendingReload = Promise.withResolvers();
       let reload;
       if (stage === 'reload') {
-        h.client.reload = () => pendingReload.promise;
+        h.client.reload = () => {
+          h.calls.push(['reload']);
+          return pendingReload.promise;
+        };
         reload = h.session.reloadSelectedProfile();
         await flush();
-        assert.equal(h.session.canSelectNode(), false);
+        assert.equal(h.session.isGlobalSelectionBusy('Proxy'), true);
+        assert.equal(h.calls.some(c => c[0] === 'reload'), false);
       }
       if (stage === 'stop') assert.equal(await h.session.disconnectVpn(), true);
       if (stage === 'revision') {
@@ -1172,10 +1176,13 @@ async function main() {
       assert.equal(h.session.isGlobalSelectionBusy('Proxy'), false);
       assert.equal(h.nodesCtrl.snapshot().nodesBusy, false);
       if (stage === 'reload') {
+        assert.equal(h.session.canSelectNode(), false);
+        assert.equal(h.calls.some(c => c[0] === 'reload'), true);
+        assert.deepEqual(h.persistedNodes.map(node => node.nId), ['hk-01']);
         pendingReload.reject(new Error('rejected'));
-        await reload;
+        assert.equal(await reload, false);
       }
-      if (stage === 'stop' || stage === 'revision' || stage === 'reload') {
+      if (stage === 'stop' || stage === 'revision') {
         assert.deepEqual(writes(), ['jp-01'], source + '/' + stage);
         assert.deepEqual(h.persistedNodes, []);
         assert.deepEqual(h.persistedPolicies, []);
@@ -1554,42 +1561,66 @@ async function main() {
     h.session.dispose();
   }
 
-  // A settings edit preserves the queued tap and must not follow it into a different session.
-  for (const scenario of ['rebuild', 'cancel', 'epoch', 'revision', 'dispose']) {
-    let release;
-    const gate = new Promise(resolve => { release = resolve; });
-    const h = setupHarness({ authoritativeStart: true, onSelectNode: () => gate });
-    const routing = makeRouting();
-    routing.globalCandidates.push('us-01');
-    h.client.groupsPages[0].groups[0].members.push({ id: 'us-01', type: 'vless', delayMs: null });
-    h.session.setSelectedProfile('prof-a', routing, 'hk-01');
-    const policy = { ...h.session.currentPolicy(), routingMode: 'global', globalOutbound: 'hk-01' };
-    await h.session.connectVpn(policy);
-    await flush();
-    h.calls.length = 0;
-    h.client.reloadResult = 'rebuild';
-    h.nodesCtrl.runSelectNode('Proxy', 'jp-01');
-    h.nodesCtrl.runSelectNode('Proxy', 'us-01');
-    const change = h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' });
-    await flush();
-    assert.deepEqual(h.calls.map(c => c[0]), ['selectNode'], scenario);
-    if (scenario === 'cancel') await h.session.disconnectVpn();
-    if (scenario === 'epoch') h.client.epoch = 'new-epoch';
-    if (scenario === 'revision') h.setSelectedRef('prof-a:r2');
-    if (scenario === 'dispose') { h.session.dispose(); h.nodesCtrl.dispose(); }
-    release();
-    await change;
-    await flush();
-    const proceed = scenario === 'rebuild';
-    const expected = { ...policy, globalOutbound: 'us-01', appProxyMode: 'all' };
-    assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode').map(c => c[2]),
-      proceed || scenario === 'revision' ? ['jp-01', 'us-01'] : ['jp-01'], scenario);
-    assert.deepEqual(h.calls.filter(c => ['reload', 'start'].includes(c[0])).map(c => c[3]),
-      proceed ? [expected, expected] : [], scenario);
-    assert.deepEqual(h.persistedPolicies, proceed ? [expected] : [], scenario);
-    assert.equal(h.session.isGlobalSelectionBusy('Proxy'), false);
-    h.session.dispose();
-    h.nodesCtrl.dispose();
+  // Settings edits and catalog changes preserve the queue only for its original session.
+  for (const source of ['settings', 'profile']) {
+    for (const scenario of ['rebuild', 'cancel', 'stopping', 'epoch', 'revision', 'dispose']) {
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const h = setupHarness({ authoritativeStart: true, onSelectNode: () => gate });
+      const routing = makeRouting();
+      routing.globalCandidates.push('us-01');
+      h.client.groupsPages[0].groups[0].members.push({ id: 'us-01', type: 'vless', delayMs: null });
+      h.session.setSelectedProfile('prof-a', routing, 'hk-01');
+      const policy = { ...h.session.currentPolicy(), routingMode: 'global', globalOutbound: 'hk-01' };
+      await h.session.connectVpn(policy);
+      await flush();
+      h.calls.length = 0;
+      h.client.reloadResult = 'rebuild';
+      h.nodesCtrl.runSelectNode('Proxy', 'jp-01');
+      h.nodesCtrl.runSelectNode('Proxy', 'us-01');
+      let change;
+      if (source === 'profile') {
+        h.setSelectedRef('prof-a:r2');
+        h.session.setSelectedProfile('prof-a', routing, 'hk-01');
+        change = h.session.applyProfileRevision('prof-a:r2');
+      } else {
+        change = h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' });
+      }
+      await flush();
+      h.nodesCtrl.runSelectNode('Proxy', 'hk-01');
+      await h.nodesCtrl.selectNode('Proxy', 'hk-01');
+      assert.deepEqual(h.calls.map(c => c[0]), ['selectNode'], scenario);
+      if (scenario === 'cancel') await h.session.disconnectVpn();
+      const stopping = Promise.withResolvers();
+      let stop;
+      if (scenario === 'stopping') {
+        h.client.stop = () => stopping.promise;
+        stop = h.session.disconnectVpn();
+        assert.equal(h.session.snapshot().stopBusy, true);
+      }
+      if (scenario === 'epoch') h.client.epoch = 'new-epoch';
+      if (scenario === 'revision') h.setSelectedRef('prof-a:r3');
+      if (scenario === 'dispose') { h.session.dispose(); h.nodesCtrl.dispose(); }
+      release();
+      await change;
+      await flush();
+      const proceed = scenario === 'rebuild';
+      const expected = { ...policy, globalOutbound: 'us-01', appProxyMode: source === 'settings' ? 'all' : 'profile' };
+      assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode').map(c => c[2]),
+        proceed || scenario === 'revision' ? ['jp-01', 'us-01'] : ['jp-01'], scenario);
+      assert.deepEqual(h.calls.filter(c => ['reload', 'start'].includes(c[0])).map(c => c[3]),
+        proceed ? [expected, expected] : [], scenario);
+      assert.deepEqual(h.persistedPolicies, proceed ? [expected] : [], scenario);
+      assert.equal(h.session.isGlobalSelectionBusy('Proxy'), false);
+      assert.equal(h.session.snapshot().connectBusy, false);
+      if (stop) {
+        assert.equal(h.session.snapshot().stopBusy, true);
+        stopping.resolve(h.client.stopResult);
+        assert.equal(await stop, true);
+      }
+      h.session.dispose();
+      h.nodesCtrl.dispose();
+    }
   }
 
   // Home and Nodes can write the same profile selector. Hold the first save
@@ -1911,6 +1942,7 @@ async function main() {
       coreDescriptor: makeDescriptor(),
       client: h.client,
       canSelectNode: () => h.session.canSelectNode(),
+      isGlobalSelectionBusy: group => h.session.isGlobalSelectionBusy(group),
       isSessionConnected: () => h.session.isSessionConnected(),
       getSelectedProfileRef: () => 'prof-a:r1',
       getSelectedProfileId: () => h.session.getSelectedProfileId(),
@@ -2230,6 +2262,7 @@ async function main() {
       coreDescriptor: makeDescriptor(),
       client: h.client,
       canSelectNode: () => h.session.canSelectNode(),
+      isGlobalSelectionBusy: group => h.session.isGlobalSelectionBusy(group),
       isSessionConnected: () => h.session.isSessionConnected(),
       getSelectedProfileRef: () => 'prof-a:r1',
       getSelectedProfileId: () => h.session.getSelectedProfileId(),
@@ -2415,4 +2448,5 @@ async function main() {
   console.log('PASS: ui_controllers full-chain tests (session + nodes)');
 }
 
-Promise.resolve().then(main).catch(require('../mutation_failure.cjs'));
+process.exitCode = 1;
+main().then(() => { process.exitCode = 0; }).catch(require('../mutation_failure.cjs'));

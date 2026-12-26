@@ -174,7 +174,7 @@ function setupHarness(overrides = {}) {
     },
     persistPolicy: overrides.persistPolicy ?? (async policy => { persistedPolicies.push(policy); }),
     persistNodeSelection: async (pId, gId, nId) => { persistedNodes.push({ pId, gId, nId }); },
-    generateOperationId: () => `op-${++currentOpSeq}`,
+    generateOperationId: overrides.generateOperationId ?? (() => `op-${++currentOpSeq}`),
     delay: overrides.delay ?? (async () => {}),
     onStateChange: overrides.onStateChange ?? (() => {}),
     onShow: (kind, text) => { logs.push(`${kind}:${text}`); },

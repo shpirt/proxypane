@@ -3,7 +3,7 @@
 ## 环境与复现条件
 
 - 证据 ID 为 `M3-017-tablet-01`，关联 [M3-017](../tasks/M3-017-session-changes.md)。2026-12-26（UTC+8），本地联调，WEB-W00 平板，HarmonyOS 7.0.0.111，API 26。
-- 基线为 `b118158`。对 `git diff --binary b118158 -- apps/harmony modules native/bridge native/cores config` 计算 SHA-256，最终受检差异为 `b720a9adf32ece171e5a5bd559a219b47ffe57a04d625a61ee8f435728442adf`。
+- 基线为 `b118158`。受检源码对应 `ebc4ef2`，对 `git diff --binary b118158..ebc4ef2 -- apps/harmony modules native/bridge native/cores config` 计算 SHA-256，受检差异为 `b720a9adf32ece171e5a5bd559a219b47ffe57a04d625a61ee8f435728442adf`。
 - 在隔离副本使用独立应用标识、调试签名和 `apps/harmony/build.py debug --core sing-box`，应用 0.1.7（1000009），DevEco API 26 SDK，内核与 Go 工具链按[内核清单](../../config/cores.json)固定的 sing-box v1.14.7、pp-box-7。通过 HDC 安装，签名 HAP 的 SHA-256 为 `812c27a2ace3ba8a09a5ce790e10e61a6e94fab25af9edf26e58a34f31e2d238`。
 - 开始前无其他 VPN。用户在设备授权测试包。只向测试沙箱写入合成配置，采用本地 DNS、回环 SOCKS 端点和测试应用名单。每步对比界面、进程、隧道状态和新增的应用事件。重载请求本身不能证明内核重载。
 
@@ -26,4 +26,4 @@
 
 ## 限制
 
-本记录只证明上述版本的会话决策、进程和隧道生命周期。占位应用未安装，未验证它的网络接管。未直接跟踪文件描述符或接口索引。外部转发、真实订阅、手机真机和长稳矩阵均为 NOT RUN。原包与日志用于当场核对，不承诺可取回。
+本记录只证明上述版本的会话决策、进程和隧道生命周期。占位应用未安装，未验证它的网络接管。未直接跟踪文件描述符或接口索引。后续补充的订阅请求守卫与共享组并发选择未在本轮验证。外部转发、真实订阅、手机真机和长稳矩阵均为 NOT RUN。原包与日志用于当场核对，不承诺可取回。

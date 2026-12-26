@@ -780,6 +780,7 @@ export class UiSessionCoordinator {
 
   dispose(): void {
     this.disposed = true;
+    this.reservedSelector = '';
     this.pauseForegroundSync();
     this.policySwitch.interrupt();
   }
@@ -838,6 +839,15 @@ export class UiSessionCoordinator {
   private sameSession(owner: PolicyOwner): boolean {
     return this.sameConnection(owner) && this.runningProfileRef === owner.runningRef &&
       this.runningProfileId === owner.profileId && this.getOperationId() === owner.operationId;
+  }
+
+  // Only an explicit Home choice supersedes a tap. For a reload the running
+  // selector must finish first, even when the target binds a different group.
+  private reservePendingSelection(routing: ProfileRoutingCapabilities | undefined): Promise<boolean> | undefined {
+    if (routing?.globalSelection !== 'shared') return undefined;
+    const pending = this.ports.takeOverSelection(routing.globalSelectorTag, true);
+    if (pending) this.reservedSelector = routing.globalSelectorTag;
+    return pending;
   }
 
   private policyContext(): PolicyContext {
@@ -1018,8 +1028,17 @@ export class UiSessionCoordinator {
     this.profileReloadInFlight = true;
     this.emit();
     try {
-      const nextPolicy = this.selectedProfilePolicy();
       const owner = this.policyOwner();
+      const routing = this.activeProfileRouting();
+      const generation = this.lifecycle.generation;
+      const pending = this.reservePendingSelection(routing);
+      if (pending) {
+        if (!await pending || !this.sameSession(owner) || this.lifecycle.generation !== generation ||
+          this.activeProfileRouting() !== routing || this.selectedProfileId !== id ||
+          this.ports.getSelectedProfileRef() !== profileRef) return false;
+        this.reservedSelector = '';
+      }
+      const nextPolicy = this.selectedProfilePolicy();
       if (!validSessionPolicy(nextPolicy)) {
         if (owner.runningRef !== profileRef) await this.requestDisconnect(owner);
         this.errorKey = userErrorKey('invalid_policy');
@@ -1049,6 +1068,7 @@ export class UiSessionCoordinator {
           this.profileSwitch = { id, phase: 'failed' };
         }
       }
+      this.reservedSelector = '';
       this.profileReloadInFlight = false;
       if (!this.disposed) {
         this.foreground.arm();
@@ -1423,17 +1443,12 @@ export class UiSessionCoordinator {
           this.ports.onShow('message', tr('policy_wait'));
           return;
         }
-        if (profileSelector) {
-          // Settings carry the live member. Unlike an explicit Home choice they
-          // never supersede a queued node tap or an unfinished startup replay.
-          const pending = this.ports.takeOverSelection(globalTag, true);
-          if (pending) {
-            this.reservedSelector = globalTag;
-            if (!await pending || !canReload() || this.lifecycle.generation !== generation ||
-              this.activeProfileRouting() !== activeRouting) return;
-            this.reservedSelector = '';
-            resolvedPolicy = { ...resolvedPolicy, globalOutbound: this.currentPolicy().globalOutbound };
-          }
+        const pending = this.reservePendingSelection(activeRouting);
+        if (pending) {
+          if (!await pending || !canReload() || this.lifecycle.generation !== generation ||
+            this.activeProfileRouting() !== activeRouting) return;
+          this.reservedSelector = '';
+          resolvedPolicy = { ...resolvedPolicy, globalOutbound: this.currentPolicy().globalOutbound };
         }
         this.policyReloadInFlight = true;
         try {

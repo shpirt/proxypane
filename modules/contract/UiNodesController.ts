@@ -247,7 +247,7 @@ export class UiNodesController {
     this.runNodes((): Promise<void> => this.loadGroups());
   }
 
-  // Home supersedes a queued tap. A settings edit needs its final result.
+  // Home supersedes a queued tap. A settings edit or profile reload needs its final result.
   takeOverSelection(groupId: string, preservePending: boolean): Promise<boolean> | undefined {
     const active = this.selection;
     if (!active || active.groupId !== groupId || !active.current()) {
@@ -259,6 +259,12 @@ export class UiNodesController {
     }
     if (!preservePending) active.next = undefined;
     return new Promise<boolean>((resolve): void => { active.handoff = resolve; });
+  }
+
+  // A profile reload blocks new taps while it waits for the admitted selection.
+  private canFinishSelection(active: SelectionInFlight | undefined): boolean {
+    return this.ports.canSelectNode() || (active?.handoff !== undefined && active === this.selection &&
+      active.current() && this.ports.isGlobalSelectionBusy(active.groupId));
   }
 
   runSelectNode(groupId: string, nodeId: string): void {
@@ -278,8 +284,9 @@ export class UiNodesController {
       }
       return;
     }
-    this.selection = { groupId, nodeId, current: this.sessionGuard() };
-    this.runNodes((): Promise<void> => this.selectNode(groupId, nodeId));
+    const active: SelectionInFlight = { groupId, nodeId, current: this.sessionGuard() };
+    this.selection = active;
+    this.runNodes((): Promise<void> => this.applySelection(active.groupId, active.nodeId, active));
   }
 
   private sessionGuard(): () => boolean {
@@ -336,10 +343,10 @@ export class UiNodesController {
       const valid = active !== undefined && active === this.selection && active.current();
       this.nodesBusy = false;
       // An already admitted tap keeps its original session guard and handoff.
-      if (valid && active && active.next !== undefined && this.ports.canSelectNode()) {
+      if (valid && active && active.next !== undefined && this.canFinishSelection(active)) {
         active.nodeId = active.next;
         active.next = undefined;
-        this.runNodes((): Promise<void> => this.selectNode(active.groupId, active.nodeId));
+        this.runNodes((): Promise<void> => this.applySelection(active.groupId, active.nodeId, active));
         return;
       }
       this.selection = undefined;
@@ -521,12 +528,16 @@ export class UiNodesController {
     return changed;
   }
 
-  async selectNode(groupId: string, nodeId: string): Promise<void> {
-    if (this.disposed || !this.ports.canSelectNode()) return;
+  selectNode(groupId: string, nodeId: string): Promise<void> {
+    if (this.selection || this.ports.isGlobalSelectionBusy(groupId)) return Promise.resolve();
+    return this.applySelection(groupId, nodeId);
+  }
+
+  private async applySelection(groupId: string, nodeId: string, active?: SelectionInFlight): Promise<void> {
+    if (this.disposed || !this.canFinishSelection(active)) return;
     if (!isControlEnabled(this.ports.coreDescriptor, 'nodeSelection')) {
       return;
     }
-    const active = this.selection;
     const current = active?.current ?? this.sessionGuard();
     const isCurrent = (): boolean => this.selection === active && current();
     if (!this.ports.isSessionConnected()) {
@@ -559,7 +570,7 @@ export class UiNodesController {
       return;
     }
     const pending = this.claimReplay(groupId);
-    if (pending && (!await pending || !isCurrent() || !this.ports.canSelectNode())) return;
+    if (pending && (!await pending || !isCurrent() || !this.canFinishSelection(active))) return;
     const captured: OnlineSelectionIdentity = {
       profileId: this.ports.getRunningProfileId(),
       operationId: this.ports.getOperationId()
