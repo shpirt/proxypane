@@ -538,6 +538,10 @@ export struct NodesTab {
     this.searchQuery = value;
   }
 
+  private showingStaleGroups(): boolean {
+    return this.isConnected && this.snapshot.runtimeGroupsState === 'error';
+  }
+
   build() {
     Column() {
       Row() {
@@ -881,8 +885,31 @@ export struct NodesTab {
           if (width > 0 && width !== this.listWidth) this.listWidth = width;
         })
         .contentStartOffset(4)
-        .contentEndOffset(tabBottomPadding(this.widthBp))
+        .contentEndOffset(this.showingStaleGroups() ? 8 : tabBottomPadding(this.widthBp))
         .scrollBar(BarState.Off)
+
+        if (this.showingStaleGroups()) {
+          Row({ space: 8 }) {
+            Text(tr('refresh_failed_showing_previous_entries'))
+              .fontSize(ThemeFont.caption)
+              .fontColor(ThemeColors.statusWarn)
+              .layoutWeight(1)
+            Button(tr('retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+              .id('nodes-refresh-retry')
+              .height(ThemeSpacing.touchMinHeight)
+              .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
+              .fontColor(ThemeColors.accentText)
+              .accessibilityText(tr('reload_nodes'))
+              .onClick((): void => { this.controller?.runLoadGroups(); })
+          }
+          .id('nodes-refresh-status')
+          .constraintSize({ maxWidth: 480 })
+          .padding({ left: 16, right: 8, top: 4, bottom: 4 })
+          .backgroundColor(ThemeColors.bgCard)
+          .borderRadius(ThemeRadius.card)
+          .margin({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp),
+            bottom: tabBottomPadding(this.widthBp) })
+        }
       }
     }
     .width('100%')

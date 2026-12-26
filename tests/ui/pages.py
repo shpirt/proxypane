@@ -98,6 +98,12 @@ export struct LogDestination {
     index = root / 'pages/Index.ets'
     index.write_text("import { monitoringSignals } from '../control/MonitoringSignals';\n" + index.read_text())
     inject_home(index)
+    # N04 uses the existing offline list as the last known data. Only the error
+    # projection is online. A real retry clears the simulated state without a VPN.
+    replace(index, 'display: this.nodeDisplay,\n              isConnected: this.session.online(),',
+            """display: this.nodeDisplay,
+              isConnected: this.session.online() ||
+                (uiSignals().filtered && this.nodes.snapshot.runtimeGroupsState === 'error'),""")
     # Observe presentation requests without exporting files or changing the clipboard.
     replace(index, "this.copyPlainText(tr('visible_logs'), text);",
             "monitoringSignals().share = text.includes('sample.example') ? 'copy' : 'empty';")
@@ -129,6 +135,10 @@ export function writeFilter(value: ConnectionStateFilter): boolean {
 def inject_home(index):
     index.write_text("import { homeSample } from '../control/UITestPages';\n" + index.read_text())
     replace(index, '  aboutToAppear(): void {', '''  private readonly sampleHome = (phase: string): void => {
+    if (phase === 'nodes-stale') {
+      this.runtime.nodesCtrl?.setRoutingReadState('error');
+      return;
+    }
     const state = this.runtime.sessionCtrl?.snapshot();
     if (!state || this.catalog.profiles.length !== 2) throw new Error('Missing home fixture');
     const refreshing = phase === 'refreshing';

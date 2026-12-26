@@ -973,7 +973,10 @@ async function main() {
     if (failure === 'refresh') {
       assert.equal(h.nodesCtrl.snapshot().runtimeGroupsState, 'error');
       h.client.listGroups = list;
-      await h.nodesCtrl.loadGroups();
+      h.nodesCtrl.runLoadGroups();
+      await flush();
+      assert.equal(h.nodesCtrl.snapshot().runtimeGroupsState, 'loaded');
+      assert.equal(h.toasts.length, 1);
     }
     assert.equal(h.nodesCtrl.snapshot().nodeGroups[0].selected, 'jp-01');
     assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
