@@ -217,16 +217,17 @@ async function checkStopBoundary(scenario) {
   }
 }
 
-// Change settings or the catalog after a node RPC reaches the extension but
-// before it commits. Check both the live selector and its stored preference.
+// Change settings or the catalog while a selector read or write is in flight.
 async function checkSharedSelectionChange(routingMode, action, rebuild = false) {
   const selection = deferred();
+  const discovery = action === 'discovery' ? { page: deferred(), prepare: deferred(), preparing: false } : undefined;
   const target = action === 'switch' ? 'prof-b:r1' :
     ['refresh', 'reconnect', 'removed'].includes(action) ? REF.replace(':r1', ':r2') : REF;
   const expectedMember = action === 'switch' || action === 'removed' ? 'hk-01' : 'jp-01';
   const reconnect = deferred();
   let reconnecting = false;
-  const h = setupHarness({ revision: REV, authoritativeStart: true, generateOperationId: () => OTHER,
+  const operations = [OTHER, 'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee'];
+  const h = setupHarness({ revision: REV, authoritativeStart: true, generateOperationId: () => operations.shift(),
     onStateChange: state => {
       if (state.connectBusy) reconnecting = true;
       else if (reconnecting) reconnect.resolve();
@@ -238,7 +239,10 @@ async function checkSharedSelectionChange(routingMode, action, rebuild = false) 
   const { host, endpoint, factory } = hostFixture({ ports: {
     globalSelectorTag: () => group.id,
     nodes: {
-      async listGroups() { return { ...h.client.groupsPages[0], total: 1, offset: 0 }; },
+      async listGroups() {
+        if (discovery) await discovery.page.promise;
+        return { ...h.client.groupsPages[0], total: 1, offset: 0 };
+      },
       async selectNode(_group, node) {
         selecting = true;
         await selection.promise;
@@ -258,16 +262,20 @@ async function checkSharedSelectionChange(routingMode, action, rebuild = false) 
           async start() {}, async stop() {}, async drainCallbacks() {},
           async reload() { reloads++; },
           async applyPolicy(policy) {
-            if (policy.routingMode === 'global') group.selected = policy.globalOutbound;
+            if (policy.routingMode === 'global' && policy.globalOutbound) group.selected = policy.globalOutbound;
           }
         } };
     },
     async prepareReload() {
+      if (discovery) {
+        discovery.preparing = true;
+        await discovery.prepare.promise;
+      }
       return rebuild ? { ...prepared, plan: { ...prepared.plan, mtu: 1400 } } : prepared;
     }
   });
   factory.create = exit => new ExtensionSession(driver, exit);
-  const policy = { routingMode, dnsStrategy: 'profile', globalOutbound: group.selected,
+  const policy = { routingMode, dnsStrategy: 'profile', globalOutbound: discovery ? '' : group.selected,
     appProxyMode: 'profile', appProxyBundles: [] };
   host.open();
   endpoint.connect(1);
@@ -294,6 +302,30 @@ async function checkSharedSelectionChange(routingMode, action, rebuild = false) 
   try {
     await h.session.attachExisting();
     await tick();
+    if (discovery) {
+      // The first group read completes during an equivalent change. The next
+      // change must recognize the same live member without replacing the core.
+      const change = appProxyMode => h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode });
+      const first = change('all');
+      await tick();
+      assert.equal(discovery.preparing, true);
+      discovery.page.resolve();
+      await tick();
+      assert.equal(h.session.currentPolicy().globalOutbound, 'hk-01');
+      discovery.prepare.resolve();
+      await first;
+      await tick();
+      assert.equal(host.snapshot().policy.appProxyMode, 'all');
+      await change('profile');
+      await tick();
+      assert.deepEqual(h.persistedPolicies.map(p => p.appProxyMode), ['all', 'profile']);
+      assert.equal(reloads, 0);
+      assert.equal(host.snapshot().session.operationId, OP);
+      assert.equal(host.snapshot().policy.appProxyMode, 'profile');
+      assert.equal(host.snapshot().policy.globalOutbound, 'hk-01');
+      assert.equal(h.session.currentPolicy().globalOutbound, 'hk-01');
+      return;
+    }
     // Refreshing an unrelated card re-analyzes the same selected revision.
     // Its next node reply must not invalidate the waiting settings change.
     if (action === 'dns' || action === 'apps') h.session.setSelectedProfile(REF.split(':')[0], makeRouting());
@@ -338,6 +370,8 @@ async function checkSharedSelectionChange(routingMode, action, rebuild = false) 
     const delta = action === 'dns' ? { dnsStrategy: 'ipv4_only' } : action === 'apps' ? { appProxyMode: 'all' } : {};
     assert.deepEqual(h.persistedPolicies, [{ ...policy, ...delta, globalOutbound: routingMode === 'global' ? expectedMember : '' }]);
   } finally {
+    discovery?.page.resolve();
+    discovery?.prepare.resolve();
     selection.resolve();
     h.session.dispose();
     h.nodesCtrl.dispose();
@@ -348,6 +382,7 @@ async function checkSharedSelectionChange(routingMode, action, rebuild = false) 
 }
 
 async function main() {
+  await checkSharedSelectionChange('global', 'discovery');
   await checkSharedSelectionChange('global', 'apps');
   await checkSharedSelectionChange('rule', 'apps');
   await checkSharedSelectionChange('global', 'dns');
@@ -466,8 +501,9 @@ async function main() {
 
   // Reading an already selected shared member precedes a mode-only switch.
   // An older read must never replace a user write or cross a revision boundary.
-  for (const race of ['none', 'selection', 'revision', 'dedicated']) {
+  for (const race of ['none', 'selection', 'revision', 'replacing', 'dedicated']) {
     const page = deferred();
+    const replacement = deferred();
     const { host, endpoint, driver } = hostFixture({ ports: {
       nodes: { listGroups: () => page.promise, selectNode: async () => {} },
       mode: { setMode: async () => {} },
@@ -478,6 +514,7 @@ async function main() {
     let previous;
     driver.reload = async (_ref, _cancel, _policy, current) => {
       previous = current;
+      if (race === 'replacing') await replacement.promise;
       return current ? 'unchanged' : 'applied';
     };
     host.open();
@@ -486,13 +523,18 @@ async function main() {
     await tick();
     endpoint.frame(1, request(3, 'groups', { groups: { offset: 0, limit: 16 } }));
     if (race === 'selection') endpoint.frame(1, request(4, 'select', { select: { groupId: 'Proxy', nodeId: 'B' } }));
-    if (race === 'revision') endpoint.frame(1, request(4, 'reload', {
+    if (race === 'revision' || race === 'replacing') endpoint.frame(1, request(4, 'reload', {
       reload: { op: OTHER, profileRef: 'prof-b:r1', policy }
     }));
     await tick();
     page.resolve({ groups: [{ id: 'Proxy', type: 'selector', selectable: true, selected: 'A',
       members: [{ id: 'A', type: 'vless', delayMs: null }] }], hasMore: false, nextOffset: 0 });
     await tick();
+    if (race === 'replacing') {
+      replacement.resolve();
+      await tick();
+      assert.equal(host.snapshot().session.operationId, OTHER);
+    }
     if (race === 'none') {
       endpoint.frame(1, request(5, 'set_mode', { mode: { mode: 'global' } }));
       await tick();

@@ -1,6 +1,6 @@
 # M3-017 在线变更按实际生效范围执行
 
-- 状态：done
+- 状态：in_progress
 - 负责人：会话维护者统筹 UI、扩展、契约与回归验证
 - 依赖：现有单内核会话、不可变配置修订与平台应用分流
 - 关联：[ADR 0016](../decisions/0016-session-changes.md)、[配置与会话](../architecture.md#配置与会话)

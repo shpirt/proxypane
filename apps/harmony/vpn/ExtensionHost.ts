@@ -96,6 +96,11 @@ export interface HostPorts {
   clock?: () => number;
 }
 
+interface ReloadContext {
+  operationId: string;
+  discoveredMember?: string;
+}
+
 type HostExit = 'endpoint_failed' | 'idle' | 'released' | 'start_refused' | 'stopped_waiting';
 type HostEvent = 'control endpoint open' | 'control endpoint failed to open' | 'idle bound reached without start' |
   'idle connection cleanup ok' | 'idle connection cleanup failed' |
@@ -140,7 +145,7 @@ export class ExtensionHost {
   private lastCleanupEvent: ProcessEventKind | undefined = undefined;
   private tunnelConfirmation: number | undefined = undefined;
   private stopRequested: boolean = false;
-  private reloading: boolean = false;
+  private reloading?: ReloadContext;
   private policyWrites: number = 0;
   private probeInFlight: boolean = false;
   private connectedHooksArmed: boolean = false;
@@ -477,23 +482,29 @@ export class ExtensionHost {
         this.send(client, this.reply(id, false, 'response_too_large'));
         return;
       }
-      // A shared selector may restore its own member without a select command.
-      // Seed only an empty binding. A later write or replacement always wins.
-      const current = this.session?.snapshot();
-      const policy = this.session?.policy();
       const tag = this.ports.globalSelectorTag?.('shared');
-      if (tag && policy && !policy.globalOutbound && current?.state === 'Connected' &&
-        current.operationId === operation && !this.reloading && !this.stopRequested) {
+      if (tag && operation) {
         const member = page.groups.find(group => group.id === tag && group.selectable)?.selected;
-        if (member && validNodeId(member)) {
-          this.session?.setPolicy({ ...policy, globalOutbound: member });
-          this.scheduleStateEvent();
-        }
+        if (member && validNodeId(member)) this.rememberSharedMember(operation, member);
       }
       this.send(client, response);
     } catch (error) {
       this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'core_error')));
     }
+  }
+
+  // A shared selector can restore its own member. Never overwrite a later selection or replacement.
+  private rememberSharedMember(operationId: string, member: string): void {
+    const current = this.session?.snapshot();
+    const policy = this.session?.policy();
+    if (this.stopRequested || current?.state !== 'Connected' || current.operationId !== operationId ||
+      !policy || policy.globalOutbound) return;
+    if (this.reloading) {
+      if (this.reloading.operationId === operationId) this.reloading.discoveredMember = member;
+      return;
+    }
+    this.session?.setPolicy({ ...policy, globalOutbound: member });
+    this.scheduleStateEvent();
   }
 
   private async handleSelectNode(client: number, id: number, args: SelectNodeArgs): Promise<void> {
@@ -784,7 +795,8 @@ export class ExtensionHost {
       this.send(client, busy);
       return;
     }
-    this.reloading = true;
+    const changeContext: ReloadContext = { operationId: this.session.snapshot().operationId };
+    this.reloading = changeContext;
     try {
       // Block new writes first. Bound the drain so a stuck native call cannot pin reload.
       if (this.policyWrites > 0) {
@@ -816,7 +828,11 @@ export class ExtensionHost {
       response.snapshot = this.snapshot();
       this.send(client, response);
     } finally {
-      this.reloading = false;
+      this.reloading = undefined;
+      // Publish discovery separately from the reply. Never carry it into a replacement core.
+      if (changeContext.discoveredMember) {
+        this.rememberSharedMember(changeContext.operationId, changeContext.discoveredMember);
+      }
     }
     this.scheduleStateEvent();
   }
