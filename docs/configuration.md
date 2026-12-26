@@ -19,6 +19,12 @@ Extension 启动时使用同一套派生规则。
 | `experimental` | `cache_file` 的受支持选项、`clash_api.default_mode` | 缓存路径 `path`、`external_controller`、`external_ui`、`secret` |
 | `inbounds` | 首个 `tun` 的标签和应用范围 | 非 TUN 入站、多余的 TUN 入站、`include_uid`、`route_exclude_address`、`platform` |
 
+### 进程匹配
+
+当前 HarmonyOS 内核不查询连接所属进程。派生时只从运行副本移除显式的 `route.find_process: true`，记录 `ignored:route.find_process`。遇到路由、DNS 或内联规则集的进程、路径、包名、用户或 UID 条件时，记录一次 `note:process_lookup_unavailable`。保留原有条件、反选和逻辑分支，仍执行下文的路径安全检查。依赖归属的规则可能失效，尤其要检查反选和后续兜底规则。
+
+离线派生不会下载远程规则集，无法涵盖运行中加载的条件。按应用选择哪些流量进入 VPN 仍使用下节的系统名单。取舍与重新评估条件见[连接归属调研](research/harmony-process-lookup.md)。
+
 ### 隧道与应用范围
 
 平台持有 TUN 设备，内核配置只生成一个 TUN 入站。优先沿用首个 TUN 的 `tag`，缺省使用 `tun-in`。平台替换地址、MTU 和协议栈等字段，并返回替换说明。

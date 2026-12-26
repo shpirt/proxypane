@@ -10,21 +10,25 @@ function resolveGlobalSelectorTag(allTags: Set<string>): string {
   return tag;
 }
 
-function hasExplicitClashMode(rules: Json[]): boolean {
+export function hasRule(rules: Json | undefined, matches: (rule: JsonObject) => boolean): boolean {
+  if (!Array.isArray(rules)) {
+    return false;
+  }
   for (let i = 0; i < rules.length; i++) {
     const rule = rules[i];
     if (!isObject(rule)) {
       continue;
     }
-    const mode = rule['clash_mode'];
-    if (typeof mode === 'string' && mode.length > 0) {
-      return true;
-    }
-    if (rule['type'] === 'logical' && Array.isArray(rule['rules']) && hasExplicitClashMode(rule['rules'] as Json[])) {
+    if (matches(rule) || (rule['type'] === 'logical' && hasRule(rule['rules'], matches))) {
       return true;
     }
   }
   return false;
+}
+
+function hasExplicitClashMode(rule: JsonObject): boolean {
+  const mode = rule['clash_mode'];
+  return typeof mode === 'string' && mode.length > 0;
 }
 
 export function findExplicitModeName(rules: Json[], target: string): string {
@@ -188,8 +192,7 @@ export function planSingBoxRouting(root: JsonObject): RoutingPlan {
   const rules = arrayAt(route, 'rules', 'route.rules');
   validateRouteRules(rules, 'route.rules');
   const dns = isObject(root['dns']) ? (root['dns'] as JsonObject) : undefined;
-  const dnsRules = dns !== undefined && Array.isArray(dns['rules']) ? (dns['rules'] as Json[]) : [];
-  const explicitClash = hasExplicitClashMode(rules) || hasExplicitClashMode(dnsRules);
+  const explicitClash = hasRule(rules, hasExplicitClashMode) || hasRule(dns?.['rules'], hasExplicitClashMode);
 
   if (!explicitClash) {
     const routeFinal = route['final'];

@@ -18,6 +18,8 @@ python3 spikes/sing-box/build_box.py \
 
 构建器只在导出的源码副本应用[默认网络补丁](../../native/cores/sing-box/default-network.patch)。生成共享库前，`monitor-test` 在主机上用这份源码运行[网络监视器回归](../../native/cores/sing-box/tests/network_monitor_test.go.fixture)，覆盖快照校验、启动、断网、恢复和重置互斥。升级上游时按[物理网络快照与重置](../../docs/architecture.md#物理网络快照与重置)核对接口类型和重置顺序，重新判断是否仍需补丁。
 
+同一副本还应用[进程查询补丁](../../native/cores/sing-box/process-lookup.patch)。`process-sources` 使用目标工具链和正式构建标签执行 `go list`，要求 `common/process` 选择上游 `searcher_stub.go` 并排除 Linux 查询器与 socket 诊断实现。升级时复核上游对 `os.ErrInvalid` 的处理和[平台归属能力](../../docs/research/harmony-process-lookup.md)。此限制只针对进程查询。
+
 内核工作目录的 `manifest.json` 用 `patches`、`network_monitor` 和 `artifacts` 分别记录补丁、监视器和产物摘要。[应用构建清单](../../docs/architecture.md#编译选择与版本)另用 `librarySha256` 标识实际打包的输入库。
 
 ## M1 历史探针

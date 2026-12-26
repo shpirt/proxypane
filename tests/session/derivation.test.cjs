@@ -168,6 +168,62 @@ async function main() {
   refused(profile({ route: { auto_detect_interface: false } }), 'unsupported:route.auto_detect_interface');
   refused(profile({ route: { rules: {} } }), 'invalid:route.rules');
   {
+    const ignored = 'ignored:route.find_process';
+    const unavailable = 'note:process_lookup_unavailable';
+    const enabled = profile({ route: { ...profile().route, find_process: true } });
+    const checked = deriveProfileCheck(body(enabled));
+    assert.equal(JSON.parse(checked.config).route.find_process, undefined);
+    assert.deepEqual(checked.notes, [ignored]);
+    const disabled = deriveSingBox(body(profile({ route: { ...profile().route, find_process: false } })));
+    assert.equal(JSON.parse(disabled.config).route.find_process, false);
+    assert.deepEqual(disabled.notes, []);
+    for (const value of [1, 'true', null, [], {}]) {
+      refused(profile({ route: { find_process: value } }), 'invalid:route.find_process');
+    }
+
+    // A scalar is a one-item list in sing-box, including UID zero and an empty string.
+    for (const condition of [
+      { process_name: ['example'] }, { process_path: 'bin/example' }, { process_path_regex: '^/bin/' },
+      { package_name: 'org.example.app' }, { package_name_regex: ['example$'] }, { user: '' }, { user_id: 0 }
+    ]) {
+      const rules = [{ ...condition, invert: true, action: 'reject' }, ...profile().route.rules];
+      const result = deriveSingBox(body(profile({ route: { rules } })));
+      assert.deepEqual(result.notes, [unavailable]);
+      assert.deepEqual(JSON.parse(result.config).route.rules[1], rules[0]);
+    }
+    refused(profile({ route: { rules: [{ process_path: '/bin/example', action: 'reject' }] } }),
+      'unsupported_path:$.route.rules[0].unknown_path');
+
+    const nested = { type: 'logical', mode: 'and', invert: true, rules: [
+      { domain: 'example.org' }, { type: 'logical', mode: 'or', rules: [{ process_name: 'example' }, { port: 80 }] }
+    ] };
+    const rules = [{ ...nested, action: 'reject' }, { clash_mode: 'rule', outbound: 'direct' }];
+    const dns = { ...profile().dns, rules: [{ ...nested, server: 'bootstrap' }] };
+    const externalSets = [{ type: 'local', tag: 'local', path: 'rules.srs' },
+      { type: 'remote', tag: 'remote', url: 'https://example.org/rules.srs' }];
+    assert.deepEqual(deriveSingBox(body(profile({ route: { find_process: false, rules } }))).notes, [unavailable]);
+    assert.deepEqual(deriveSingBox(body(profile({ dns }))).notes, [unavailable]);
+    for (const type of ['inline', '', undefined]) {
+      const sets = [...externalSets, { type, tag: 'example', rules: [nested] }];
+      const input = body(profile({ route: { ...profile().route, rule_set: sets } }));
+      const result = deriveSingBox(input);
+      assert.deepEqual(result.notes, [unavailable]);
+      assert.deepEqual(JSON.parse(result.config).route.rule_set, JSON.parse(input).route.rule_set);
+    }
+    const combined = deriveSingBox(body(profile({ dns, route: { find_process: true, rules } })));
+    assert.deepEqual(combined.notes, [ignored, unavailable]);
+    assert.deepEqual(JSON.parse(combined.config).route.rules.slice(1), rules);
+    assert.deepEqual(JSON.parse(combined.config).dns, dns);
+
+    const unrelated = deriveSingBox(body(profile({
+      inbounds: [{ type: 'tun', include_package: 'org.example.app' }],
+      outbounds: [{ ...outbound, transport: { type: 'ws', headers: { user: 'example', process_name: 'example' } } }],
+      route: { rule_set: externalSets, rules: [{ process_name: [], user_id: [], auth_user: 'example', action: 'reject' }] }
+    })));
+    assert.deepEqual(unrelated.plan.apps, { mode: 'only', bundles: ['org.example.app'] });
+    assert.deepEqual(unrelated.notes, ['note:inbounds[0].include_package_as_harmony_bundle_names']);
+  }
+  {
     const clash = deriveSingBox(body(profile({
       experimental: { clash_api: { external_controller: '127.0.0.1:9090', secret: 'abc', default_mode: 'global' } }
     })));
@@ -246,6 +302,9 @@ async function main() {
     { outbounds: [{ ...outbound, handshake_for_server_name: { Path: { Type: 'direct' } } }] },
     { Route: {} },
     { route: { auto_detect_interface: true, Auto_Detect_Interface: true } },
+    { route: { Find_Process: true } },
+    { route: { rules: [{ Proce\u017fs_Name: 'example' }] } },
+    { dns: { rules: [{ User_ID: 0 }] } },
     { outbounds: [{ ...outbound, dialer: { Bind_Interface: '' } }] },
     { outbounds: [{ ...outbound, server: 'example.org', Server: 'example.org' }] },
     { outbounds: [{ ...outbound, tls: { enabled: true, Enabled: true } }] },

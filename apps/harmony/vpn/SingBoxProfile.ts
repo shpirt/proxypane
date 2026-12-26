@@ -27,7 +27,7 @@ export interface SingBoxDerivation {
   plan: TunnelPlan;
   config: string;
   profileDnsStrategy?: DnsStrategy;
-  /** Codes of profile fields replaced by platform-owned values, e.g. 'overridden:inbounds[0].auto_route'. */
+  /** Compatibility notes and platform overrides, e.g. 'overridden:inbounds[0].auto_route'. */
   notes: string[];
   globalSelectorTag: string;
   sharedGlobalSelector: boolean;

@@ -15,7 +15,7 @@ export interface ProfileCheck {
   ok: boolean;
   /** Diagnostic code when refused ('' when accepted); never profile content. */
   code: string;
-  /** Profile fields the platform will override, as codes. */
+  /** Compatibility notes and platform overrides as codes, never profile values. */
   notes: string[];
   nodeCount?: number;
   appScope?: 'all' | 'only' | 'except';
