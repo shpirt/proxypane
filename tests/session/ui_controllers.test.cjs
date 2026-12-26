@@ -926,8 +926,33 @@ async function main() {
     h.session.dispose();
   }
 
+  // ControlSessionClient rejects malformed acknowledgements before returning the snapshot.
+  for (const target of ['dns', 'apps', 'mode', 'outbound']) {
+    const h = setupHarness({ authoritativeStart: true });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await flush();
+    const invalid = new Error('invalid_response');
+    if (target === 'mode') {
+      h.client.setModeError = invalid;
+      await h.session.changeRoutingMode('direct');
+    } else if (target === 'outbound') {
+      h.client.selectNodeError = invalid;
+      await h.session.selectGlobalOutbound('jp-01');
+    } else {
+      h.client.reloadError = invalid;
+      if (target === 'dns') await h.session.changeDnsStrategy('prefer_ipv4');
+      else await h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' }, 'apps');
+    }
+    assert.deepEqual(h.toasts, [contract.tr('policy_unconfirmed')], target);
+    assert.equal(h.session.snapshot().userErrorText, '');
+    assert.deepEqual(h.persistedPolicies, []);
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+
   // A failed mode RPC cannot roll back a member the service has already accepted.
-  {
+  for (const failure of ['mode', 'invalid', 'refresh']) {
     const h = setupHarness({ authoritativeStart: true });
     h.session.setSelectedProfile('prof-a', makeRouting());
     await h.session.connectVpn();
@@ -935,14 +960,21 @@ async function main() {
     const list = h.client.listGroups;
     h.client.listGroups = async (...args) => structuredClone(await list(...args));
     await h.nodesCtrl.loadGroups();
-    h.client.setModeError = new Error('core_error');
+    if (failure === 'refresh') h.client.listGroups = async () => { throw new Error('core_error'); };
+    h.client.setModeError = new Error(failure === 'invalid' ? 'invalid_response' : 'core_error');
     await h.session.selectGlobalOutbound('jp-01');
     await flush();
     assert.equal(h.session.snapshot().routingMode, 'rule');
     assert.equal(h.persistedPolicies.length, 0);
     assert.deepEqual(h.persistedNodes, [{ pId: 'prof-a', gId: 'Proxy', nId: 'jp-01' }]);
     assert.equal(h.session.snapshot().userErrorText, '');
-    assert.deepEqual(h.toasts, [contract.tr('outbound_changed_mode_failed')]);
+    const key = failure === 'invalid' ? 'outbound_changed_mode_unconfirmed' : 'outbound_changed_mode_failed';
+    assert.deepEqual(h.toasts, [contract.tr(key)], failure);
+    if (failure === 'refresh') {
+      assert.equal(h.nodesCtrl.snapshot().runtimeGroupsState, 'error');
+      h.client.listGroups = list;
+      await h.nodesCtrl.loadGroups();
+    }
     assert.equal(h.nodesCtrl.snapshot().nodeGroups[0].selected, 'jp-01');
     assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
     h.client.setModeError = null;

@@ -136,6 +136,36 @@ async function checkRestartConfirmation() {
 }
 
 async function checkPolicyRestart() {
+  for (const failure of ['replaced', 'cleanup']) {
+    const h = observe();
+    const s = h.session;
+    await s.connectVpn();
+    h.client.reloadResult = 'rebuild';
+    if (failure === 'replaced') {
+      let stops = 0;
+      h.client.stop = async () => {
+        if (++stops === 1) throw new Error('server closed');
+        s.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'other'), profileRef: 'prof-a:r1' });
+        throw new Error('stale_operation');
+      };
+    } else {
+      h.client.stopResult = { ended: true, snapshot: makeSnapshot('ending', 'Failed', s.getOperationId(), 'cleanup_failed') };
+    }
+    await s.changeDnsStrategy('prefer_ipv4');
+    assert.equal(h.count('start'), 1);
+    assert.deepEqual(h.persistedPolicies, []);
+    if (failure === 'replaced') {
+      assert.equal(s.getOperationId(), 'other');
+      assert.equal(s.snapshot().userErrorText, '');
+      assert.deepEqual(h.toasts, []);
+    } else {
+      assert.equal(s.snapshot().userErrorText, tr('error_cleanup_failed'));
+      assert.deepEqual(h.toasts, [tr('policy_unconfirmed')]);
+    }
+    s.dispose();
+    h.nodesCtrl.dispose();
+  }
+
   for (const stage of ['stop', 'settle', 'start', 'throw']) {
     const hold = Promise.withResolvers();
     const h = observe({

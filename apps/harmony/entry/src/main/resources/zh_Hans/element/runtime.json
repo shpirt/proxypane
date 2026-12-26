@@ -19,6 +19,7 @@
     {"name": "bundle_exists", "value": "包名已在列表中"},
     {"name": "outbound_switch_failed", "value": "全局出口切换失败，请重试"},
     {"name": "outbound_changed_mode_failed", "value": "出口已切换，模式切换失败"},
+    {"name": "outbound_changed_mode_unconfirmed", "value": "出口已切换，模式切换结果未确认"},
     {"name": "app_rules_failed", "value": "应用分流未生效，请重试"},
     {"name": "sync_reconnecting", "value": "状态待同步（正在重连）"},
     {"name": "connecting_to_service", "value": "正在连接服务"},

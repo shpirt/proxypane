@@ -294,7 +294,11 @@ export type PolicyTarget = 'mode' | 'outbound' | 'dns' | 'apps';
 
 // Only actionable policy reasons belong in a short operation notice. In particular,
 // "busy" and "not_running" have different meanings for startup and node commands.
-export function policyErrorKey(target: PolicyTarget, code: string): string {
+export function policyErrorKey(target: PolicyTarget, code: string, memberApplied: boolean = false): string {
+  if (memberApplied) {
+    return code === 'invalid_response' ? 'outbound_changed_mode_unconfirmed' : 'outbound_changed_mode_failed';
+  }
+  if (code === 'invalid_response') return 'policy_unconfirmed';
   if (code === 'busy' || code === 'not_running' || code === 'ending') return 'policy_wait';
   const key = userErrorKey(code);
   switch (key) {

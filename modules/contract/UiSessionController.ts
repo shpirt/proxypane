@@ -1031,6 +1031,13 @@ export class UiSessionCoordinator {
       }
     } else if (settings && id === this.selectedProfileId && ref === this.ports.getSelectedProfileRef()) {
       if (outcome === 'stop_unconfirmed') {
+        // A replacement can have the same profile revision as the stopped session.
+        if (!this.lifecycle.stopRequested) return false;
+        if (this.snapshotView?.session.error === 'cleanup_failed') {
+          this.errorKey = userErrorKey('cleanup_failed');
+          this.ports.onPolicyError('policy_unconfirmed');
+          return false;
+        }
         this.errorKey = userErrorKey('stop_timeout');
         this.emit();
         this.ports.onPolicyError('policy_stopping');
@@ -1290,9 +1297,7 @@ export class UiSessionCoordinator {
         this.setServiceShow(`Service: ${describeServiceSnapshot(result.snapshot)}`);
       }
     } catch (error) {
-      if (this.disposed) {
-        return false;
-      }
+      if (this.disposed || (expected && !this.lifecycle.stopRequested)) return false;
       this.setServiceShow('Service: stop state unknown');
     }
     if (!this.disposed) {
@@ -1432,7 +1437,7 @@ export class UiSessionCoordinator {
       this.ports.onNodesRefresh(false);
     }
     if (hot.outcome !== 'applied') {
-      this.ports.onPolicyError(hot.memberApplied ? 'outbound_changed_mode_failed' : policyErrorKey(target, hot.code));
+      this.ports.onPolicyError(policyErrorKey(target, hot.code, hot.memberApplied));
       return;
     }
     this.emit();
