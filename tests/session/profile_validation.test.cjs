@@ -46,6 +46,9 @@ async function main() {
   const importFile = () => manager.importFile('example', body, false);
   await assert.rejects(manager.importFile('example', '{}', false),
     { code: 'invalid_profile', detailCode: 'missing:dns.servers' });
+  const unsupported = JSON.stringify({ ...JSON.parse(body), outbounds: [{ type: 'tor', tag: 'direct' }] });
+  await assert.rejects(manager.importFile('example', unsupported, false),
+    { code: 'invalid_profile', detailCode: 'unsupported:outbound.tor' });
   assert.deepEqual(calls, []);
   const expected = [require('@proxypane/vpn').deriveProfileCheck(body).config, 'sandbox'];
   await assert.rejects(importFile(), { code: 'invalid_profile', detailCode: 'invalid_config' }); // rejects: import skips native check
