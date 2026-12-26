@@ -146,6 +146,8 @@ function sameRunningSession(a: ServiceSnapshot, b: ServiceSnapshot): boolean {
 export class ControlSessionClient {
   private static readonly MAX_INITIAL_ATTACH_RETRIES = 3;
   private static readonly MAX_STOP_VERIFY_RETRIES = 4;
+  // One refresh is bounded even if a peer advances the cursor through empty pages.
+  private static readonly MAX_CONNECTION_PAGES = 32;
 
   private readonly requestTimeoutMs: number;
   private readonly stopTimeoutMs: number;
@@ -481,7 +483,6 @@ export class ControlSessionClient {
   }
 
   async start(op: string, profileRef: string, policy?: SessionPolicy): Promise<ServiceSnapshot> {
-    this.stopIntent = undefined;
     const args: StartArgs = policy !== undefined ?
       { op: op, profileRef: profileRef, policy: policy } :
       { op: op, profileRef: profileRef };
@@ -505,7 +506,6 @@ export class ControlSessionClient {
   }
 
   async subscribe(args: SubscribeArgs): Promise<ServiceSnapshot> {
-    this.desiredSubscription = { state: args.state, traffic: args.traffic };
     const response = await this.request('subscribe', { subscribe: args });
     if (!response.ok || response.snapshot === undefined) {
       throw new Error(response.error ?? 'subscribe_refused');
@@ -558,17 +558,18 @@ export class ControlSessionClient {
   async listConnections(current?: () => boolean): Promise<ConnectionRecord[]> {
     let args: ConnectionArgs = { action: 'list' };
     const records: ConnectionRecord[] = [];
-    while (true) {
+    for (let index = 0; index < ControlSessionClient.MAX_CONNECTION_PAGES; index++) {
       const response = await this.request('connections', { connections: args });
       const page = response.connections;
       if (!response.ok || !page) throw new Error(response.error ?? 'connections_failed');
       if ((args.cursor !== undefined && page.cursor !== args.cursor) ||
-        (page.next !== -1 && page.next !== (args.page ?? 0) + 1)) throw new Error('invalid_cursor');
+        (page.next !== -1 && page.next !== index + 1)) throw new Error('invalid_cursor');
       records.push(...page.records);
       if (page.next === -1) return records;
       if (current !== undefined && !current()) throw new Error('connections_cancelled');
       args = { action: 'list', cursor: page.cursor, page: page.next };
     }
+    throw new Error('connections_too_large');
   }
 
   async changeConnections(args: ConnectionArgs): Promise<void> {
@@ -826,10 +827,17 @@ export class ControlSessionClient {
     if (this.closed) {
       return Promise.reject(new Error('client closed'));
     }
+    // A socket is visible before hello validates the revision and installs the new epoch.
+    if (this.handshaking && method !== 'hello') return Promise.reject(new Error('not connected'));
+    // EOF may race the first subscription immediately after a successful attach.
+    if (fields.subscribe) {
+      this.desiredSubscription = { state: fields.subscribe.state, traffic: fields.subscribe.traffic };
+    }
     const transport = this.transport;
     if (transport === undefined) {
       return Promise.reject(new Error('not connected'));
     }
+    if (method === 'start') this.stopIntent = undefined;
     const id = this.nextId++;
     const req: ControlRequest = { v: CONTROL_PROTOCOL, id: id, m: method };
     if (method === 'hello') {
@@ -860,14 +868,14 @@ export class ControlSessionClient {
         this.requestTimeoutMs;
     return new Promise<ControlResponse>((resolve: (value: ControlResponse) => void,
       reject: (reason: Error) => void) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        // ADR 0007 item 8: discard the timed-out transport instance and resync with a fresh one.
-        if (method !== 'hello' && !this.handshaking) {
-          this.handleConnectionLoss(`${method} timed out`);
-        }
-        reject(new Error(`${method} timed out; state unknown`));
-      }, timeoutMs);
+      const fail = (reason: string): void => {
+        // A reply or a retired transport may already have settled the request.
+        if (!this.pending.delete(id)) return;
+        clearTimeout(timer);
+        if (method !== 'hello') this.handleConnectionLoss(reason);
+        reject(new Error(reason + '; state unknown'));
+      };
+      const timer = setTimeout(() => fail(`${method} timed out`), timeoutMs);
       const accept = (response: ControlResponse): void => {
         if (response.change !== undefined && method !== 'reload') {
           reject(new Error('invalid_response'));
@@ -915,16 +923,12 @@ export class ControlSessionClient {
         }
       };
       this.pending.set(id, { resolve: accept, reject: reject, timer: timer });
-      transport.send(encodeFrame(req)).catch((error: Error) => {
-        if (this.pending.has(id)) {
-          clearTimeout(timer);
-          this.pending.delete(id);
-          if (method !== 'hello' && !this.handshaking) {
-            this.handleConnectionLoss('send failed');
-          }
-          reject(new Error('send failed: ' + (error?.message ?? 'unknown')));
-        }
-      });
+      const sendFailed = (): void => fail('send failed');
+      try {
+        transport.send(encodeFrame(req)).catch(sendFailed);
+      } catch (_error) {
+        sendFailed();
+      }
     });
   }
 

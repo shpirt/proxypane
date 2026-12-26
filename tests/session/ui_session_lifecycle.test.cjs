@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { mock } = require('node:test');
 const { setImmediate: drain } = require('node:timers/promises');
 const { setupHarness, makeRouting, makeSnapshot } = require('./ui_harness.cjs');
-const { tr } = require('@proxypane/contract');
+const { CONTROL_PROTOCOL, ControlSessionClient, encodeFrame, tr } = require('@proxypane/contract');
 
 function observe(options = {}) {
   const states = [], events = [], notifications = [];
@@ -23,6 +23,73 @@ const traffic = { available: true, uptimeMs: 3000, rxRateBps: '1', txRateBps: '2
 
 // Use the actual presentation adapter. Only the ArkUI decorator is unavailable on Node.
 const { SessionPresentation } = require('./presentation.cjs');
+
+// Only a failed hello needs the UI to initiate the subscription after recovery.
+async function checkAttachRecovery() {
+  const epoch = '11111111-2222-4333-8444-555555555555';
+  const snapshot = makeSnapshot('session', 'Connected', 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee');
+  for (const interrupted of ['hello', 'subscribe']) {
+    const h = observe();
+    const requests = [];
+    const client = new ControlSessionClient(() => {
+      const sent = [];
+      requests.push(sent);
+      return {
+        onData(handler) { this.receive = handler; },
+        onClose(handler) { this.eof = handler; },
+        async connect() {},
+        async close() {},
+        async send(data) {
+          const req = JSON.parse(data);
+          sent.push(req.m);
+          if (requests.length === 1 && req.m === interrupted) return this.eof('eof');
+          this.receive(Buffer.from(encodeFrame({ v: CONTROL_PROTOCOL, id: req.id, ok: true,
+            epoch, rev: req.rev, snapshot, subscribed: req.subscribe })));
+        }
+      };
+    }, {
+      onStatus: status => h.session.observeStatus(status),
+      onSnapshot: value => h.session.observeSnapshot(value)
+    });
+    Object.assign(h.client, {
+      isConnected: () => client.connected,
+      getConnectionStatus: () => client.connectionStatus,
+      getCurrentEpoch: () => client.currentEpoch,
+      attach: client.attach.bind(client),
+      subscribe: client.subscribe.bind(client)
+    });
+    try {
+      h.session.runAttach();
+      await drain();
+      assert.equal(client.connectionStatus, 'syncing');
+      assert.ok(h.logs.includes('message:session.attach_failed'));
+      await client.verifyConnection();
+      assert.equal(h.session.isSessionConnected(), true);
+      const first = interrupted === 'hello' ? ['hello'] : ['hello', 'subscribe'];
+      assert.deepEqual(requests, [first, ['hello', 'subscribe']], interrupted);
+    } finally {
+      h.session.dispose();
+      h.nodesCtrl.dispose();
+      await client.close();
+    }
+  }
+
+  // A first subscription that fails after cancellation no longer owns the error.
+  for (const action of ['stop', 'dispose']) {
+    const h = observe();
+    const gate = Promise.withResolvers();
+    h.client.attachResult = { phase: 'session' };
+    h.client.subscribe = () => gate.promise;
+    const pending = h.session.attachExisting();
+    await drain();
+    if (action === 'stop') await h.session.disconnectVpn();
+    else h.session.dispose();
+    gate.reject(new Error('eof'));
+    await assert.doesNotReject(pending);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+}
 
 async function checkPowerCommands() {
   for (const [phase, visibleBusy, commandBusy, showStart, canStop, canCancel] of [
@@ -230,6 +297,7 @@ async function checkPolicyRestart() {
 }
 
 async function main() {
+  await checkAttachRecovery();
   await checkPowerCommands(); // rejects: duplicate stop RPC
   // A delayed tap must not enter beginConnect again after the session went online.
   {

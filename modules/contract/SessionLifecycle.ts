@@ -115,14 +115,16 @@ export class SessionLifecycle {
     const rev = this.ports.getRevision();
     if (!rev) return;
     const generation = this.attempt;
+    let existing: ServiceSnapshot | undefined;
     try {
-      const existing = await this.ports.client.attach(this.ports.getEndpoint(), rev);
+      existing = await this.ports.client.attach(this.ports.getEndpoint(), rev);
       if (this.disposed() || generation !== this.attempt) return;
       this.clearSubscription();
       if (existing && existing.phase !== 'ending') await this.subscribe();
     } catch (error) {
       if (this.disposed() || generation !== this.attempt) return;
-      if (this.ports.client.getConnectionStatus() === 'syncing') this.subscribeOnConnect = true;
+      // Once subscribe starts, the client restores it even if the first reply is lost.
+      if (!existing && this.ports.client.getConnectionStatus() === 'syncing') this.subscribeOnConnect = true;
       throw error as Error;
     }
   }
