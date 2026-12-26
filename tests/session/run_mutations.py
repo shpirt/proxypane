@@ -67,7 +67,7 @@ MUTATIONS = [
     ('selection ignores revision', SESSION, 'this.runningProfileRef === owner.runningRef &&', '', SELECTION),
     ('selection ignores operation', SESSION, ' && this.getOperationId() === owner.operationId', '', SELECTION),
     ('selection accepts stale reply', SESSION,
-     'if (!sameSession()) {', 'if (false) {', SELECTION),
+     'if (!sameSession()) {', 'if (this.disposed) {', SELECTION),
     ('picker invalidates running selection', SESSION,
      '(): boolean => this.sameSession(captured);', '(): boolean => this.ports.getSelectedProfileRef() === captured.runningRef && this.sameSession(captured);', SELECTION),
     ('mode sent after stop', EXECUTION,
