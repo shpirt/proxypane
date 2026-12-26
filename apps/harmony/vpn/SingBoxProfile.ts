@@ -7,7 +7,7 @@ import { planSingBoxRouting } from './singbox/RoutingPlan';
 import { deriveRoute } from './singbox/RouteDerivation';
 import {
   AppPolicy, checkAppPolicyWithSelf, checkTunnelPlan, DEFAULT_SESSION_POLICY, isLogMode, LogMode,
-  ProfileRoutingCapabilities, SessionPolicy, TunnelPlan, utf8Length, validSessionPolicy
+  ProfileRoutingCapabilities, resolveTrustedBundles, SessionPolicy, TunnelPlan, utf8Length, validSessionPolicy
 } from '@proxypane/contract';
 
 export { analyzeSingBoxGroups, DerivationError, MAX_CONFIG_BYTES, singBoxTunnelPlan };
@@ -112,14 +112,18 @@ export function deriveSingBox(body: string, policy?: SessionPolicy, selfBundle?:
       { mode: appMode, bundles: policyBundles.slice().sort() } :
       { mode: 'all', bundles: [] };
   }
-  const plan = singBoxTunnelPlan(effectiveApps);
-  checkTunnelPlan(plan);
   if (selfBundle !== undefined) {
-    const selfIssue = checkAppPolicyWithSelf(plan.apps, selfBundle);
+    const selfIssue = checkAppPolicyWithSelf(effectiveApps, selfBundle);
     if (selfIssue !== '') {
       throw new DerivationError(selfIssue);
     }
+    // Reload compares the effective platform scope. Offline previews keep the original list.
+    if (effectiveApps.mode === 'only') {
+      effectiveApps = { mode: 'only', bundles: resolveTrustedBundles(effectiveApps.bundles, selfBundle).sort() };
+    }
   }
+  const plan = singBoxTunnelPlan(effectiveApps);
+  checkTunnelPlan(plan);
   return { plan: plan, config: config, notes: notes, globalSelectorTag: globalSelectorTag, nodeCount: nodeCount,
     logMode: logMode(root['log'] as JsonObject) };
 }

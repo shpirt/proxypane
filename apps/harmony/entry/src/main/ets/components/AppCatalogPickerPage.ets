@@ -1,5 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
-import { tr, countOtherAppBundles, MAX_APP_BUNDLES } from '@proxypane/contract';
+import { tr, AppProxyCount, MAX_APP_BUNDLES } from '@proxypane/contract';
 import {
   appGridThreeColumnWidth, isLargeBreakpoint, isMediumOrLarger, pageCardGap, pageSidePadding, panelRadius, ThemeColors, ThemeFont,
   ThemeMotion, ThemeRadius, ThemeSpacing
@@ -110,7 +110,7 @@ export struct AppCatalogPickerPage {
   @Param bottomInset: number = 0;
   @Param selectedBundles: string[] = [];
   @Param selfBundle: string = '';
-  @Param onlyMode: boolean = false;
+  @Require @Param bundleCount: AppProxyCount;
   @Param maxBundles: number = MAX_APP_BUNDLES;
 
   @Local private searchQuery: string = '';
@@ -165,8 +165,8 @@ export struct AppCatalogPickerPage {
   }
 
   private selectionSummary(): string {
-    const count = this.onlyMode && this.selfBundle ?
-      countOtherAppBundles(this.selectedBundles, this.selfBundle) : this.selectedBundles.length;
+    const count = this.bundleCount;
+    if (count === 'selfOnly') return tr('only_this_app');
     const remaining = Math.max(0, this.maxBundles - count);
     if (remaining === 0) return tr('selected_limit', [String(count)]);
     if (remaining < this.results.items.length) return tr('selected_remaining', [String(count), String(remaining)]);

@@ -185,6 +185,7 @@
     {"name": "error_apps_limit_with_self", "value": "僅代理指定應用模式最多選擇 255 個其他應用。"},
     {"name": "bundle_self_excluded", "value": "本應用無法加入繞過清單。"},
     {"name": "bundle_self_included", "value": "僅代理指定應用模式已自動包含本應用。"},
+    {"name": "only_this_app", "value": "僅本應用"},
     {"name": "only_includes_self_hint", "value": "僅代理模式自動包含本應用，最多再選 255 個其他應用。"}
   ]
 }

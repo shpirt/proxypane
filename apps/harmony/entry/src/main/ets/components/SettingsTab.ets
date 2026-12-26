@@ -10,7 +10,7 @@ import { SheetHeader } from './SheetHeader';
 import { customProbeUrl, ProbeUrlSheet } from './ProbeUrlSheet';
 import { NavigationRow } from './NavigationRow';
 import {
-  AppProxyMode, CoreDescriptor, DnsStrategy, formatAppProxySummary, formatDnsStrategyLabel,
+  AppProxyCount, AppProxyMode, CoreDescriptor, DnsStrategy, formatAppProxySummary, formatDnsStrategyLabel,
   isControlEnabled, NotificationPermission, SessionPreferencesStore, ThemeMode, validProbeUrl, VpnNotificationController
 } from '@proxypane/contract';
 import {
@@ -103,7 +103,7 @@ export struct SettingsTab {
   @Require @Param busy: boolean;
   @Require @Param settings: SettingsPresentation;
   @Require @Param appProxyMode: AppProxyMode;
-  @Require @Param bundleCount: number;
+  @Require @Param bundleCount: AppProxyCount;
   @Require @Param applying: boolean;
   @Require @Param reconnecting: boolean;
   @Require @Param core: CoreDescriptor;

@@ -185,6 +185,7 @@
     {"name": "error_apps_limit_with_self", "value": "仅代理指定应用模式最多选择 255 个其他应用。"},
     {"name": "bundle_self_excluded", "value": "本应用无法加入绕过名单。"},
     {"name": "bundle_self_included", "value": "仅代理指定应用模式已自动包含本应用。"},
+    {"name": "only_this_app", "value": "仅本应用"},
     {"name": "only_includes_self_hint", "value": "仅代理模式自动包含本应用，最多再选 255 个其他应用。"}
   ]
 }

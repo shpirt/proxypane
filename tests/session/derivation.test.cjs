@@ -8,6 +8,7 @@ const {
   MAX_CONFIG_BYTES, checkProfile, deriveProfileCheck
 } = require('@proxypane/vpn');
 const { ProfilePreparation } = load('ProfilePreparation.js');
+const { ResourceSessionDriver } = load('ResourceSessionDriver.js');
 const { toVpnConfig } = load('HarmonyVpnConfig.js');
 
 const outbound = { type: 'vless', tag: 'proxy', server: '192.0.2.10', server_port: 443, uuid: 'placeholder' };
@@ -451,6 +452,26 @@ async function main() {
     return { preparation, calls, plans, binding, tunnel, source, directories };
   }
   const live = { cancelled: false, whenCancelled: new Promise(() => {}) };
+  {
+    // Explicitly listing the implicit self bundle must not force a new TUN on reload.
+    const only = bundles => body(profile({ inbounds: [{ type: 'tun', include_package: bundles }] }));
+    const implicit = only(['org.example.browser']);
+    const explicit = only(['org.example.browser', 'com.example.self']);
+    assert.deepEqual(analyzeProfileRouting(implicit).profileApps.bundles, ['org.example.browser']);
+    for (const [initial, replacement] of [[implicit, explicit], [explicit, implicit]]) {
+      const f = preparationFixture(initial);
+      const driver = new ResourceSessionDriver(f.preparation);
+      const reloads = [];
+      f.binding.sessionReload = async fd => { reloads.push(fd); };
+      await driver.start(ref, live);
+      f.source.readBody = async () => replacement;
+      await driver.reload('next', live);
+      f.source.readBody = async () => only(['org.example.other']);
+      await assert.rejects(driver.reload('changed', live), { code: 'tunnel_plan_changed', nonDestructive: true });
+      assert.deepEqual(reloads, [5]);
+      await driver.release();
+    }
+  }
   {
     const f = preparationFixture();
     const prepared = await f.preparation.prepare(ref, live);

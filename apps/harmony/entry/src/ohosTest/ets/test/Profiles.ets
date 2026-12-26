@@ -1,7 +1,7 @@
 import { uiSignals } from './UiSignals';
 import { settingsSignals } from './SettingsSignals';
 import { SubscriptionQuota } from '@proxypane/profile-store';
-import { defaultSessionPreferences, serializeSessionPreferences } from '@proxypane/contract';
+import { defaultSessionPreferences, MAX_ONLY_OTHER_APPS, serializeSessionPreferences } from '@proxypane/contract';
 import { HarmonyPreferencesStorage } from '../../../main/ets/control/HarmonyPreferencesStorage';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { terminateEntry } from './Actions';
@@ -40,7 +40,7 @@ export async function withProfile(test: () => Promise<void>, withQuotaA: boolean
   const storage = new HarmonyPreferencesStorage(ctx);
   const initial = defaultSessionPreferences();
   if (settingsSignals().capacity) {
-    for (let i = 0; i < 254; i++) initial.appProxyOnlyBundles.push('org.app' + i);
+    for (let i = 0; i < MAX_ONLY_OTHER_APPS - 2; i++) initial.appProxyOnlyBundles.push('org.app' + i);
   }
   const defaults = serializeSessionPreferences(initial);
   const previous = storage.readSync() ?? serializeSessionPreferences(defaultSessionPreferences());

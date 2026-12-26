@@ -962,6 +962,16 @@ async function main() {
     routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '',
     appProxyMode: 'all', appProxyBundles: ['com.example.app']
   }), false);
+  const self = 'org.custom.signed.app';
+  const legacy = [self, 'org.example.client'];
+  assert.equal(contract.appProxyCount('only', [], self), 0);
+  assert.equal(contract.appProxyCount('except', legacy, self), 2);
+  const only = contract.appProxyCount('only', legacy, self);
+  assert.equal(contract.formatAppProxySummary('only', only), '仅代理 1 个应用');
+  assert.equal(contract.formatAppProxyBento('only', only).listLabel, '1 个');
+  const selfOnly = contract.appProxyCount('only', [self], self);
+  assert.equal(contract.formatAppProxySummary('only', selfOnly), '仅本应用');
+  assert.equal(contract.formatAppProxyBento('only', selfOnly).listLabel, '仅本应用');
   assert.equal(contract.formatAppProxySummary('profile', 0), '跟随配置');
   assert.equal(contract.formatAppProxySummary('all', 0), '全部应用');
   assert.equal(contract.formatAppProxySummary('except', 0), '绕过指定 · 未添加');

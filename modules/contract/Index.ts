@@ -27,7 +27,7 @@ export {
   isControlEnabled, unavailableCoreDescriptor
 } from './CoreDescriptor';
 export {
-  canCancelConnection, canStartConnection, canStopConnection, describeUserError, formatAppProxySummary, formatByteCount,
+  appProxyCount, AppProxyCount, canCancelConnection, canStartConnection, canStopConnection, describeUserError, formatAppProxySummary, formatByteCount,
   formatByteRate, formatDnsStrategyLabel, formatDuration, formatProbeDelay, formatRoutingModeLabel,
   formatLogLevel, formatLogMessage, formatServiceStateLabel, LogRow, visibleLogRows, visibleLogs
 } from './UiFormat';

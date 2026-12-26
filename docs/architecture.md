@@ -319,7 +319,7 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 [UiAppProxyEditor](../modules/contract/UiAppProxyEditor.ts) 维护两份独立名单和本次编辑的模式。跟随配置的只读名单来自当前路由能力中的 `profileApps`，使用平台覆盖前的已校验应用范围。会话运行时按运行中的配置版本读取，离线时按选中配置读取。缺少分析结果时显示不可用。
 
-编辑器与平台映射均强制传入运行时 `selfBundle`（来自 `selfInfo().bundleName`，不硬编码包名）。`only` 自动包含本应用并去重、其他应用上限 `255`；`except` 显式拒绝包含本应用、上限 `256`。约束只作用于最终生效的 `AppPolicy`，历史遗留名单允许查看与删除且不静默改写。规则见[配置文档](configuration.md#隧道与应用范围)。
+编辑器、扩展和平台映射使用 `selfInfo().bundleName` 获取实际包名。扩展在启动和重载时按[应用范围规则](configuration.md#隧道与应用范围)生成生效的 `TunnelPlan`，平台映射再次核验。离线预览和存储保留原名单，历史条目允许查看与删除。
 
 内置应用目录提供名称和选择入口，更新目录不改写已保存的包名。名单变更通过偏好存储串行保存，保留上次确认的策略。
 

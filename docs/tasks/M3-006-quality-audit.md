@@ -1,6 +1,6 @@
 # M3-006 工程质量与技术债治理
 
-- 状态：done（已合入分应用自身包名修正并通过平板 R1–R6 复测，所有验收项闭环）
+- 状态：done（分应用自身包名修正已通过平板 R1–R6 复测）
 - 负责人：应用与会话集成维护者，独立审查者复核生命周期和接口
 - 依赖：[M3-005](M3-005-adaptive-ui.md) 已合入的实现，未覆盖场景仍由原任务跟进
 - 关联：[架构](../architecture.md)、[流程与证据](../workflow.md)
@@ -128,11 +128,11 @@
 
 ## 阻塞与下一步
 
-- 无。本任务已结项；历史遗留 `only` 摘要计数差异（`AppProxyPage` 显示 `1 / 255`、首页/设置卡片显示原始存储数 `2`）及同网段选路问题见对应专项记录。
+- 无。历史名单的计数规则见[隧道与应用范围](../configuration.md#隧道与应用范围)。同网段选路问题见下方专项。
 
 ### 分应用名单自身包名修正
 
-在平板 `WEB-W00`（`7.0.0.111`）确认 `stack: "system"` 下 `only`（`trustedApplications`）不包含自身包名导致 TCP 无法转发、`except`（`blockedApplications`）包含自身导致自身流量中断后，已按运行时 `selfBundle` 完成修正并通过 R1–R6 真机复测（见[分应用自身包名修正与真机复测](../evidence/2026-12-26-app-proxy-self-bundle.md)）。原 `T3` 用例已勘误（见[平板综合验收勘误](../evidence/2026-12-25-tablet-acceptance.md#勘误2026-12-26)）。
+在平板 `WEB-W00`（`7.0.0.111`）确认 `stack: "system"` 下 `only`（`trustedApplications`）不包含自身包名导致 TCP 无法转发、`except`（`blockedApplications`）包含自身时未被排除的 `lanclient` 无法完成 TCP 转发后，已按运行时 `selfBundle` 完成修正并通过 R1–R6 真机复测（见[分应用自身包名修正与真机复测](../evidence/2026-12-26-app-proxy-self-bundle.md)）。原 `T3` 用例已勘误（见[平板综合验收勘误](../evidence/2026-12-25-tablet-acceptance.md#勘误2026-12-26)）。
 
 ### 同网段选路专项
 

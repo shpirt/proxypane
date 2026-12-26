@@ -1,3 +1,4 @@
+import { countOtherAppBundles } from './TunnelPlan';
 import { tr } from './Localization';
 import { LogEntry, LogLevel, ServiceSnapshot } from './ControlProtocol';
 import { ConnectionStatus } from './ControlSessionClient';
@@ -332,7 +333,17 @@ export function formatProbeDelay(delayMs: number | null, errorCode?: string): st
   return tr('untested');
 }
 
-export function formatAppProxySummary(mode: AppProxyMode, bundlesCount: number): string {
+// An empty manual list covers all apps. A saved list containing only self covers just this app.
+export type AppProxyCount = number | 'selfOnly';
+
+export function appProxyCount(mode: AppProxyMode, bundles: string[], selfBundle: string): AppProxyCount {
+  if (mode !== 'only' || bundles.length === 0) return bundles.length;
+  const others = countOtherAppBundles(bundles, selfBundle);
+  return others === 0 ? 'selfOnly' : others;
+}
+
+export function formatAppProxySummary(mode: AppProxyMode, bundlesCount: AppProxyCount): string {
+  if (bundlesCount === 'selfOnly') return tr('only_this_app');
   if (mode === 'all') {
     return tr('all_apps');
   }

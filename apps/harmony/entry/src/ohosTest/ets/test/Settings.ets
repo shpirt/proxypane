@@ -190,12 +190,27 @@ export async function capacity(driver: Driver): Promise<void> {
   await tap(driver, 'app-proxy-mode-only');
   await selected(driver, 'app-proxy-mode-only', true);
   await required(driver, clear);
+  const original = (await prefs()).appProxyOnlyBundles;
+  const limit = (await appLabel('bundle_limit')).replace('{0}', '255');
+  await manual(driver, 'org.example.one,org.example.two,org.example.extra');
+  if (await (await required(driver, 'manual-bundle-error')).getText() !== limit ||
+    (await prefs()).appProxyOnlyBundles.join(',') !== original.join(',')) {
+    throw new Error('Over-limit batch must be rejected in full');
+  }
+  await tap(driver, 'manual-bundle-cancel-btn');
+  await gone(driver, 'manual-bundle-input');
+  await keyboard(driver, false);
   await manual(driver, 'org.example.one,org.example.two');
   await gone(driver, 'manual-bundle-input');
   await required(driver, clear);
-  if ((await prefs()).appProxyOnlyBundles.length !== 256) throw new Error('Capacity mismatch');
+  const full = (await prefs()).appProxyOnlyBundles;
+  if (full.length !== 255) throw new Error('Unexpected saved count: ' + String(full.length));
+  if (full.join(',') !== original.concat(['org.example.one', 'org.example.two']).join(',')) {
+    throw new Error('Unexpected saved entries');
+  }
   await manual(driver, 'org.example.extra');
   await required(driver, 'manual-bundle-error');
+  if ((await prefs()).appProxyOnlyBundles.join(',') !== full.join(',')) throw new Error('Full list changed');
   await tap(driver, 'manual-bundle-cancel-btn');
   await gone(driver, 'manual-bundle-input');
   await keyboard(driver, false);

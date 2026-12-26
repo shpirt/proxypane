@@ -2,7 +2,7 @@ import { SheetRequests } from '../control/SheetRequests';
 import { LengthMetrics } from '@kit.ArkUI';
 import { SettingsDraft } from '../control/Language';
 import {
-  tr, AppPolicy, AppProxyMode, countOtherAppBundles, MAX_APP_BUNDLES, MAX_ONLY_OTHER_APPS, UiAppProxyEditor
+  tr, AppPolicy, AppProxyMode, AppProxyCount, MAX_APP_BUNDLES, MAX_ONLY_OTHER_APPS, UiAppProxyEditor
 } from '@proxypane/contract';
 import {
   appGridThreeColumnWidth, isLargeBreakpoint, isMediumOrLarger, pageCardGap, pageSidePadding, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
@@ -29,7 +29,7 @@ export struct AppProxyPage {
   @Param fontScale: number = 1;
   @Param mode: AppProxyMode = 'profile';
   @Param bundles: string[] = [];
-  @Param selfBundle: string = '';
+  @Require @Param bundleCount: AppProxyCount;
   @Param profileApps: AppPolicy | undefined = undefined;
   @Param isConnected: boolean = false;
   @Param busy: boolean = false;
@@ -242,8 +242,8 @@ export struct AppProxyPage {
 
   private listHeading(): string {
     if (this.mode === 'only') {
-      const otherCount = this.selfBundle ? countOtherAppBundles(this.bundles, this.selfBundle) : this.bundles.length;
-      return tr('selected_apps', [String(otherCount), String(MAX_ONLY_OTHER_APPS)]);
+      if (this.bundleCount === 'selfOnly') return tr('only_this_app');
+      return tr('selected_apps', [String(this.bundleCount), String(MAX_ONLY_OTHER_APPS)]);
     }
     if (this.mode === 'except') {
       return tr('selected_apps', [String(this.bundles.length), String(MAX_APP_BUNDLES)]);
