@@ -144,7 +144,6 @@ export class ExtensionHost {
   private tunnelConfirmation: number | undefined = undefined;
   private stopRequested: boolean = false;
   private reloading?: ReloadContext;
-  private policyWrites: number = 0;
   private probeInFlight: boolean = false;
   private connectedHooksArmed: boolean = false;
   private networkTimer: number | undefined;
@@ -347,6 +346,9 @@ export class ExtensionHost {
       this.unsubscribe(client, request.id);
     } else if (request.m === 'logs' && request.logs !== undefined) {
       this.pullLogs(client, request.id, request.logs.afterSeq, request.logs.limit, request.logs.clear === true);
+    } else if (this.reloading) {
+      // Keep control traffic available, but refuse all runtime RPCs below during replacement.
+      this.send(client, this.reply(request.id, false, 'busy'));
     } else if (request.m === 'groups' && request.groups !== undefined) {
       const groups = request.groups;
       this.trackAsync(client, request.id, () => this.handleGroups(client, request.id, groups));
@@ -447,10 +449,6 @@ export class ExtensionHost {
   private async handleConnections(client: number, id: number, args: ConnectionArgs): Promise<void> {
     const nodes = this.checkNodeControlReady(client, id);
     if (!nodes) return;
-    if (this.reloading) {
-      this.send(client, this.reply(id, false, 'busy'));
-      return;
-    }
     try {
       const response = this.reply(id, true);
       if (args.action === 'counts') {
@@ -508,11 +506,6 @@ export class ExtensionHost {
     if (nodes === undefined) {
       return;
     }
-    if (this.reloading) {
-      this.send(client, this.reply(id, false, 'busy'));
-      return;
-    }
-    this.policyWrites++;
     try {
       await nodes.selectNode(args.groupId, args.nodeId);
       if (this.isEnding() || this.stopRequested || this.session?.snapshot().state !== 'Connected') {
@@ -530,8 +523,6 @@ export class ExtensionHost {
       this.scheduleStateEvent();
     } catch (error) {
       this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'core_error')));
-    } finally {
-      this.policyWrites--;
     }
   }
 
@@ -599,11 +590,6 @@ export class ExtensionHost {
     if (modeCtrl === undefined) {
       return;
     }
-    if (this.reloading) {
-      this.send(client, this.reply(id, false, 'busy'));
-      return;
-    }
-    this.policyWrites++;
     try {
       await modeCtrl.setMode(args.mode);
       if (this.isEnding() || this.stopRequested || this.session?.snapshot().state !== 'Connected') {
@@ -619,8 +605,6 @@ export class ExtensionHost {
       this.scheduleStateEvent();
     } catch (error) {
       this.send(client, this.reply(id, false, this.errorCodeFrom(error, 'mode_not_found')));
-    } finally {
-      this.policyWrites--;
     }
   }
 
@@ -686,6 +670,7 @@ export class ExtensionHost {
       this.log('idle connection cleanup failed', 'warn');
     } finally {
       this.idleCleanupInFlight = false;
+      this.notifySettled();
     }
   }
 
@@ -759,24 +744,15 @@ export class ExtensionHost {
     const changeContext: ReloadContext = { operationId: this.session.snapshot().operationId };
     this.reloading = changeContext;
     try {
-      // Drain earlier policy and network writes under one deadline.
-      const draining = (): boolean => this.policyWrites > 0 || this.networkInFlight;
-      if (draining()) {
-        await this.waitUntil(() => !draining() || this.stopRequested || this.isEnding(), Date.now() + 1000);
-        if (draining() || this.stopRequested || this.isEnding()) {
-          const blocked = this.reply(id, false, this.stopRequested || this.isEnding() ? 'ending' : 'busy');
-          blocked.snapshot = this.snapshot();
-          this.send(client, blocked);
-          return;
-        }
-      }
-      if (this.stopRequested || this.isEnding() || this.session.snapshot().state !== 'Connected') {
-        throw new Error('ending');
-      }
+      // trackAsync already counts this reload. All earlier core RPCs share the same deadline.
+      const draining = (): boolean => this.asyncInFlight > 1 || this.networkInFlight || this.idleCleanupInFlight;
+      const ending = (): boolean => this.stopRequested || this.isEnding() ||
+        this.session?.snapshot().state !== 'Connected';
+      if (draining()) await this.waitUntil(() => !draining() || ending(), Date.now() + 1000);
+      if (ending()) throw new Error('ending');
+      if (draining()) throw new Error('busy');
       const change = await this.session.applyChange(op, profileRef, policy);
-      if (this.stopRequested || this.isEnding() || this.session.snapshot().state !== 'Connected') {
-        throw new Error('ending');
-      }
+      if (ending()) throw new Error('ending');
       const response = this.reply(id, true);
       response.change = change;
       response.snapshot = this.snapshot();
@@ -891,6 +867,7 @@ export class ExtensionHost {
     } else {
       this.cancelTunnelConfirmation();
       const session = snap.session;
+      if (session.state === 'Stopping') this.notifySettled();
       const event: ProcessEventKind | undefined = session.state === 'Stopping' ?
         (session.error === 'stop_timeout' ? 'release_timeout' : 'release_started') :
         session.state === 'Idle' ? 'release_done' : session.error === 'cleanup_failed' ? 'cleanup_failed' : undefined;

@@ -58,7 +58,7 @@
     {"name": "error_profile_apply_required", "value": "请先应用选中的配置，再更改设置"},
     {"name": "error_profile_missing", "value": "目标配置不存在"},
     {"name": "error_invalid_input", "value": "输入参数格式无效"},
-    {"name": "error_process_used", "value": "当前服务进程已承载过会话，请稍后重试"},
+    {"name": "error_service_busy", "value": "VPN 服务正忙，请稍后重试"},
     {"name": "error_service_ending", "value": "VPN 服务正在结束，请稍后重试"},
     {"name": "error_vpn_inactive", "value": "VPN 未处于已连接状态，无法操作节点"},
     {"name": "error_group_missing", "value": "目标策略组不存在"},

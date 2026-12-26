@@ -58,7 +58,7 @@
     {"name": "error_profile_apply_required", "value": "請先套用選取的設定檔，再變更設定"},
     {"name": "error_profile_missing", "value": "目標設定檔不存在"},
     {"name": "error_invalid_input", "value": "輸入參數格式無效"},
-    {"name": "error_process_used", "value": "目前服務程序已承載過會話，請稍後重試"},
+    {"name": "error_service_busy", "value": "VPN 服務忙碌中，請稍後重試"},
     {"name": "error_service_ending", "value": "VPN 服務正在結束，請稍後重試"},
     {"name": "error_vpn_inactive", "value": "VPN 未處於已連線狀態，無法操作節點"},
     {"name": "error_group_missing", "value": "目標策略組不存在"},

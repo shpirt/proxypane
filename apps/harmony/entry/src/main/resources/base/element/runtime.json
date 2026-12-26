@@ -58,7 +58,7 @@
     {"name": "error_profile_apply_required", "value": "Apply the selected profile before changing settings."},
     {"name": "error_profile_missing", "value": "Profile not found."},
     {"name": "error_invalid_input", "value": "Invalid input format."},
-    {"name": "error_process_used", "value": "The service process has already hosted a session. Try again later."},
+    {"name": "error_service_busy", "value": "The VPN service is busy. Try again shortly."},
     {"name": "error_service_ending", "value": "VPN service is stopping. Try again later."},
     {"name": "error_vpn_inactive", "value": "Connect to the VPN before managing nodes."},
     {"name": "error_group_missing", "value": "Group not found."},
