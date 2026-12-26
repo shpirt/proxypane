@@ -28,7 +28,7 @@ mDNS DNS 传输、libbox 独立 STUN、网络质量测试与独立 HTTP 辅助�
 
 当前工具链为移植作者的开发分支 `151`（`957d118`）：上游 go1.26.7 + 14 个移植提交（已作为官方仓库 issue #62–#75 提交审核，未合入或发布）+ 1 个未提交审核的 `cross compile` 提交。产品负责人接受其为临时上游：
 
-- 以固定提交与 [`build_box.py`](../../spikes/sing-box/build_box.py) 的可复现构建为准（工具链 `go`/`compile`/`link` 已逐字节复现），不跟随分支浮动；
+- 以固定提交与 [`build_box.py`](https://github.com/shpirt/proxypane/blob/0094c2ffe45b37560243cf3fc768b575ba0c1e27/spikes/sing-box/build_box.py) 的可复现构建为准（工具链 `go`/`compile`/`link` 已逐字节复现），不跟随分支浮动；
 - 跟踪 issue #62–#75 的合入与改动，另行跟踪 `cross compile` 提交；
 - 官方仓库发布含 openharmony 支持的 1.26（或更高）版本后切换，并重新执行构建、保护覆盖与设备验证；
 - 切换前，上游 Go 安全发布由项目自行评估是否需要回合。

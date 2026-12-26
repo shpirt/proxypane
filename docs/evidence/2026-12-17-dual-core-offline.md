@@ -16,7 +16,7 @@
 | 构建与包检查 | 两套库摘要和依赖符合 A 的约束。ArkTS 对 startNativeChildProcess 报告手机不可用警告 | PASS |
 | 手机启动独立校验进程 | 安装后首次未取得日志。随后两次冷启动均为 native=false、ark=false。实际调用 startNativeChildProcess 两次均返回 801，无子进程 PID，UI 前后映射为 0 | FAIL |
 | 平板启动和回收 | 两次 native=true、ark=true。UI 与子进程 PID 分别为 56245/56544、56540/57260。两次启动前后 UI 映射均为 0，子进程从 0 变为 1，仅加载 sing-box。两次后续进程检查均只剩 UI | PASS |
-| 平板完整校验正反例 | 两个子进程分别调用同一 [PpBoxCheckConfig](../../spikes/sing-box/box_session.go.fixture) 三次。direct 出站返回 0，合法 JSON 但未知出站类型返回 -1，再次 direct 返回 0。执行路径包括构造与关闭，未启动转发 | PASS |
+| 平板完整校验正反例 | 两个子进程分别调用同一 [PpBoxCheckConfig](https://github.com/shpirt/proxypane/blob/1f6ce540ff48cb01a65b06ae949847afd82c2215/spikes/sing-box/box_session.go.fixture) 三次。direct 出站返回 0，合法 JSON 但未知出站类型返回 -1，再次 direct 返回 0。执行路径包括构造与关闭，未启动转发 | PASS |
 | 其余项 | 手机校验、未授权新安装、并发配额、真实在线会话交叉导入、mihomo 完整校验、网络和监听观测、私有引用与结果绑定、替换和迟到响应、超时清理、订阅回滚 | NOT RUN |
 
 ## 结论与限制

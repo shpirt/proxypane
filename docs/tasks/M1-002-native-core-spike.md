@@ -102,7 +102,7 @@
 
 ## 受控 direct 数据路径
 
-2026-09-29 在平板完成一次受控 `Start → TCP → Close`，见 [direct 数据路径证据](../evidence/2026-09-29-singbox-direct.md)。包装 [`box_session.go.fixture`](../../spikes/sing-box/box_session.go.fixture) 直接实现内部 `adapter.PlatformInterface`：平台保管原 TUN fd、sing-tun 持有 `F_DUPFD_CLOEXEC` 副本；出站拨号的 `Control` 钩子在 connect 前经 Native 线程安全函数由 Extension 调用 `protect(fd)`，最多等待5秒且只有 resolve 放行。结果：UI 的 TCP 经 system 栈与 direct 出站到达公网端点并精确回显，保护请求1次且 resolve；45 秒后 `Close` 成功，原 fd 在 destroy 后为 `EBADF`。
+2026-09-29 在平板完成一次受控 `Start → TCP → Close`，见 [direct 数据路径证据](../evidence/2026-09-29-singbox-direct.md)。包装 [`box_session.go.fixture`](https://github.com/shpirt/proxypane/blob/7fa8d803bc0559adf829dd26068e000043639617/spikes/sing-box/box_session.go.fixture) 直接实现内部 `adapter.PlatformInterface`：平台保管原 TUN fd、sing-tun 持有 `F_DUPFD_CLOEXEC` 副本；出站拨号的 `Control` 钩子在 connect 前经 Native 线程安全函数由 Extension 调用 `protect(fd)`，最多等待5秒且只有 resolve 放行。结果：UI 的 TCP 经 system 栈与 direct 出站到达公网端点并精确回显，保护请求1次且 resolve；45 秒后 `Close` 成功，原 fd 在 destroy 后为 `EBADF`。
 
 实测接入条件：`PlatformLogWriter` 使固定上游强制创建 Clash API 服务，需 `with_clash_api`（未配置 `external_controller` 时不监听）；system 栈需要 VPN 路由覆盖 TUN 子网（`172.19.0.0/30`），否则回注握手不完成；gVisor 的 `fdbased` 端点因平台拒绝对 TUN fd 的 `fstat` 而启动失败；`TUNGETIFF` 未返回 `vpn-tun`，接口名改用平台固定值。以上只覆盖 IPv4 TCP direct，不含真实代理、UDP/DNS、失败注入或性能。
 

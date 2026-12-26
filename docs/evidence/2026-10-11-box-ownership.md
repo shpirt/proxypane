@@ -43,7 +43,7 @@ create=-1 afterCreate=-1 retry=-1 closeRetry=-1
 
 ## 固定产物可复现性
 
-2026-10-11 在 `9a65b17` 以 [`build_box.py`](../../spikes/sing-box/build_box.py) 和 `--expect-sha256` 于两个新目录各从零构建一次：从固定提交导出源码、`make.bash` 构建 OHOS Go `go1.26.7`、下载并校验模块，再编译包装 [`box_session.go.fixture`](../../spikes/sing-box/box_session.go.fixture) 与 [`session_owner.go.fixture`](../../native/cores/sing-box/session_owner.go.fixture)。主机为 macOS arm64，bootstrap Go `go1.27.1`，Native SDK OHOS clang 15.0.4。结果为 `PASS`：两次 `libppsingbox.so` 均为 `337d9750…`，与注册表一致，头文件均为 `51ab1d94…`。两次的源码导出、包装与 owner 摘要也相同，其中源码导出与 [2026-10-08 可复现构建](2026-10-08-repro-build.md)相同，包装为 `db5547e8…`，owner 为 `f7627435…`。清单与日志的记录 ID 为 `2026-10-11-box-owner`（`repro`）。本项只证明构建可复现，不证明运行行为。
+2026-10-11 在 `9a65b17` 以 [`build_box.py`](https://github.com/shpirt/proxypane/blob/9a65b173900bd240e182a14b4bc7179765b1e3f6/spikes/sing-box/build_box.py) 和 `--expect-sha256` 于两个新目录各从零构建一次：从固定提交导出源码、`make.bash` 构建 OHOS Go `go1.26.7`、下载并校验模块，再编译包装 [`box_session.go.fixture`](https://github.com/shpirt/proxypane/blob/9a65b173900bd240e182a14b4bc7179765b1e3f6/spikes/sing-box/box_session.go.fixture) 与 [`session_owner.go.fixture`](../../native/cores/sing-box/session_owner.go.fixture)。主机为 macOS arm64，bootstrap Go `go1.27.1`，Native SDK OHOS clang 15.0.4。结果为 `PASS`：两次 `libppsingbox.so` 均为 `337d9750…`，与注册表一致，头文件均为 `51ab1d94…`。两次的源码导出、包装与 owner 摘要也相同，其中源码导出与 [2026-10-08 可复现构建](2026-10-08-repro-build.md)相同，包装为 `db5547e8…`，owner 为 `f7627435…`。清单与日志的记录 ID 为 `2026-10-11-box-owner`（`repro`）。本项只证明构建可复现，不证明运行行为。
 
 ## 限制
 

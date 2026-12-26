@@ -17,7 +17,7 @@
       "licenseReview": "upstream LICENSE at the pinned revision: GPL v3 or later",
       "harmonyValidation": "m1-common-paths",
       "build": {
-        "producer": "spikes/sing-box/build_box.py",
+        "producer": "native/cores/sing-box/build_box.py",
         "toolchain": {
           "ohosGoCommit": "d7907da022af654c5ddc24b49ecf639ed79b44a1",
           "goVersion": "go1.26.7"

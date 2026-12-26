@@ -23,7 +23,8 @@ BRIDGE, TCP, TUN = 'native bridge host tests', 'probe TCP engine host tests', 'p
 SESSION, PROFILE = 'session coordinator tests', 'profile store tests'
 NATIVE, DEVICE = 'native session tests', 'device fixture tests'
 ARK_LINT = 'required before merge: python3 -B scripts/ark_lint.py'
-DOCS = ('README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'SECURITY.md', 'tests/ui/README.md', '.github/PULL_REQUEST_TEMPLATE.md')
+DOCS = ('README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'SECURITY.md', 'tests/ui/README.md',
+        'native/cores/sing-box/README.md', '.github/PULL_REQUEST_TEMPLATE.md')
 ALL = {c[0] for c in ci.CHECKS}
 
 

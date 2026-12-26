@@ -70,10 +70,10 @@ python3 apps/harmony/build.py debug --core sing-box
 
 #### 3. 编译 `libppsingbox.so`
 
-先将下方环境变量设为对应路径，在全新的独立工作目录中执行 [build_box.py](spikes/sing-box/build_box.py)（`PINNED_SHA256` 取自 [config/cores.json](config/cores.json) 中的 `artifactSha256`）：
+先将下方环境变量设为对应路径，在全新的独立工作目录中执行 [build_box.py](native/cores/sing-box/build_box.py)（`PINNED_SHA256` 取自 [config/cores.json](config/cores.json) 中的 `artifactSha256`）：
 
 ```sh
-python3 spikes/sing-box/build_box.py \
+python3 native/cores/sing-box/build_box.py \
   --go-source "${OHOS_GO_CLONE:?}" \
   --box-source "${SING_BOX_CLONE:?}" \
   --native-sdk "${NATIVE_SDK_ROOT:?}" \
@@ -82,7 +82,7 @@ python3 spikes/sing-box/build_box.py \
   --expect-sha256 "${PINNED_SHA256:?}"
 ```
 
-参数边界与探针说明见 [sing-box 构建说明](spikes/sing-box/README.md)。
+固定输入、产物校验和上游回归见 [sing-box 构建说明](native/cores/sing-box/README.md)。
 
 #### 4. 打包 HAP 与生成 SBOM
 

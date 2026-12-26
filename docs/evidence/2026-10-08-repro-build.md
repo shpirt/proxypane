@@ -7,8 +7,8 @@
 | 证据 / 任务 | `2026-10-08-repro-build` / [M1-002](../tasks/M1-002-native-core-spike.md)（验收“可从记录的源码与工具链重复产生可装机 Native 产物”） |
 | 时间 / 执行角色 | 2026-10-08，Asia/Shanghai；内核验证执行者 |
 | 构建主机 | macOS（darwin/arm64）；bootstrap Go `go1.27.1`（原工具链构建时为 `go1.26.5`，已不在本机）；Native SDK `26.0.0.105`，OHOS clang 15.0.4 |
-| 输入 | OHOS Go `957d11845bd3facef7ac2a1334bf77c40745ca4a`（`go1.26.7`）；sing-box `v1.14.0-beta.17` / `c82b9b8dc92e1495968a1e0835644e4ad6fc303b`，无源码补丁；包装 [`box_session.go.fixture`](../../spikes/sing-box/box_session.go.fixture)；模块由固定 `go.sum` 与公共校验库验证，`go mod verify` 通过 |
-| 脚本 | [`spikes/sing-box/build_box.py`](../../spikes/sing-box/build_box.py)：每次在新目录从两个固定提交导出源码，`make.bash` 构建工具链，再以固定 tags `with_clash_api,with_gvisor,with_utls` 与固定 ldflags 构建 `c-shared`；检查头文件 ABI、ELF、SONAME 与 build info，写出含源码/包装/产物 SHA-256 的 `manifest.json` |
+| 输入 | OHOS Go `957d11845bd3facef7ac2a1334bf77c40745ca4a`（`go1.26.7`）；sing-box `v1.14.0-beta.17` / `c82b9b8dc92e1495968a1e0835644e4ad6fc303b`，无源码补丁；包装 [`box_session.go.fixture`](https://github.com/shpirt/proxypane/blob/0094c2ffe45b37560243cf3fc768b575ba0c1e27/spikes/sing-box/box_session.go.fixture)；模块由固定 `go.sum` 与公共校验库验证，`go mod verify` 通过 |
+| 脚本 | [`spikes/sing-box/build_box.py`](https://github.com/shpirt/proxypane/blob/0094c2ffe45b37560243cf3fc768b575ba0c1e27/spikes/sing-box/build_box.py)：每次在新目录从两个固定提交导出源码，`make.bash` 构建工具链，再以固定 tags `with_clash_api,with_gvisor,with_utls` 与固定 ldflags 构建 `c-shared`；检查头文件 ABI、ELF、SONAME 与 build info，写出含源码/包装/产物 SHA-256 的 `manifest.json` |
 | 设备 | 真机平板 WEB-W00，商业 HarmonyOS `7.0.0.109(SP6C00E105R5P4)`，API26，Wi-Fi |
 
 | 对象 | SHA-256 |
