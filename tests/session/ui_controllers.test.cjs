@@ -665,7 +665,7 @@ async function main() {
     h.session.setSelectedProfile('prof-b', makeRouting());
     h.client.reloadError = new Error('busy');
     assert.equal(await h.session.applyProfileRevision('prof-b:r1'), 'unconfirmed');
-    assert.equal(h.session.snapshot().userErrorText, contract.tr('error_process_used'));
+    assert.equal(h.session.snapshot().userErrorText, contract.tr('error_service_busy'));
     assert.equal(h.session.snapshot().profileSwitch.phase, 'failed');
     h.setSelectedRef('prof-a:r1');
     h.session.setSelectedProfile('prof-a', makeRouting());

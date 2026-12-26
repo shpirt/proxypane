@@ -308,9 +308,10 @@ async function checkSharedSelectionChange(routingMode, action, rebuild = false) 
       const change = appProxyMode => h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode }, 'apps');
       const first = change('all');
       await tick();
-      assert.equal(discovery.preparing, true);
+      assert.equal(discovery.preparing, false, 'do not prepare a new core during group discovery');
       discovery.page.resolve();
       await tick();
+      assert.equal(discovery.preparing, true);
       assert.equal(h.session.currentPolicy().globalOutbound, 'hk-01');
       discovery.prepare.resolve();
       await first;
@@ -382,6 +383,54 @@ async function checkSharedSelectionChange(routingMode, action, rebuild = false) 
 }
 
 async function main() {
+  // A pending probe blocks replacement until the deadline or earlier confirmed tunnel loss.
+  for (const lost of [false, true]) {
+    const { mock } = require('node:test');
+    mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1 });
+    const probe = deferred();
+    const { host, endpoint, driver } = hostFixture({ ports: {
+      tunnelState: () => lost ? 'down' : 'up',
+      nodes: { probe: () => probe.promise }
+    } });
+    let reloads = 0;
+    driver.reload = async () => { reloads++; return 'applied'; };
+    const reload = { op: OTHER, profileRef: REF };
+    try {
+      host.open();
+      endpoint.connect(1);
+      endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
+      await tick();
+      mock.timers.tick(750);
+      endpoint.frame(1, request(3, 'probe', { probe: { nodeIds: ['direct-a'], timeoutMs: 5000 } }));
+      endpoint.frame(1, request(4, 'reload', { reload }));
+      await tick();
+      const reply = () => endpoint.sent.find(item => item.response.id === 4)?.response;
+      assert.equal(reloads, 0, 'reload raced a pending probe'); // rejects: reload skips pending RPCs
+      mock.timers.tick(lost ? 249 : 999);
+      await tick();
+      assert.equal(reply(), undefined);
+      mock.timers.tick(1);
+      await tick();
+      assert.equal(reply()?.error, lost ? 'ending' : 'busy'); // rejects: tunnel loss leaves reload waiting
+      assert.equal(reply().snapshot.session.state, lost ? 'Stopping' : 'Connected');
+      assert.equal(driver.releases, lost ? 1 : 0);
+      probe.resolve({ results: [] });
+      await tick();
+      assert.equal(reloads, 0, 'late completion must not replay a rejected request');
+      if (!lost) {
+        endpoint.frame(1, request(5, 'reload', { reload }));
+        await tick();
+        assert.equal(endpoint.last(1).ok, true);
+        assert.equal(reloads, 1);
+        endpoint.frame(1, request(6, 'stop'));
+      }
+    } finally {
+      probe.resolve({ results: [] });
+      driver.released.resolve();
+      await tick();
+      mock.timers.reset();
+    }
+  }
   await checkSharedSelectionChange('global', 'discovery');
   await checkSharedSelectionChange('global', 'apps');
   await checkSharedSelectionChange('rule', 'apps');
@@ -1640,17 +1689,28 @@ async function main() {
     assert.equal(r4.error, 'busy');
 
     assert.equal(reloadCount, 0);
-    // Case B: Release the network update so Reload #1 enters applyChange, then send Reload #3 + select + set_mode + connections.
+    endpoint.frame(1, request(16, 'get_mode'));
+    endpoint.frame(1, request(17, 'snapshot'));
+    await tick();
+    assert.equal(replyOf(16).error, 'busy'); // rejects: mode read enters a reloading core
+    assert.equal(replyOf(17).snapshot.session.operationId, OP);
+    // The earlier cleanup must finish too. New core work stays out until the replacement is complete.
     networkGate.resolve();
-    await sleep(10);
+    await tick();
+    assert.equal(reloadCount, 0, 'reload raced screen-off cleanup'); // rejects: reload skips idle cleanup
+    cleanupGate.resolve();
+    await tick();
     assert.equal(reloadCount, 1);
     endpoint.frame(1, request(5, 'reload', { reload: { op: OP_R3, profileRef: REF } }));
     await sleep(5);
     endpoint.frame(1, request(6, 'select', { select: { groupId: 'Proxy', nodeId: 'HK' } }));
     endpoint.frame(1, request(7, 'set_mode', { mode: { mode: 'global' } }));
     endpoint.frame(1, request(8, 'connections', { connections: { action: 'counts' } }));
-    await sleep(10);
-    for (const reqId of [5, 6, 7, 8]) {
+    endpoint.frame(1, request(13, 'groups', { groups: { offset: 0, limit: 16 } }));
+    endpoint.frame(1, request(14, 'get_mode'));
+    endpoint.frame(1, request(15, 'probe', { probe: { nodeIds: ['direct-a'], timeoutMs: 5000 } }));
+    await tick();
+    for (const reqId of [5, 6, 7, 8, 13, 14, 15]) {
       const msg = replyOf(reqId);
       assert.equal(msg.ok, false, `req ${reqId} must fail with busy`);
       assert.equal(msg.error, 'busy', `req ${reqId} must fail with busy`);
@@ -1659,8 +1719,6 @@ async function main() {
     assert.deepEqual(selectCalls, []);
     assert.deepEqual(modeCalls, []);
 
-    cleanupGate.resolve();
-    await tick();
     screenOff(); // No cleanup while reload owns the core.
     await tick();
     assert.equal(cleanupCalls, 1);

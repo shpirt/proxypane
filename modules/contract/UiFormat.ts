@@ -216,7 +216,7 @@ export function userErrorKey(code: string): string {
     return 'error_invalid_input';
   }
   if (trimmed === 'busy') {
-    return 'error_process_used';
+    return 'error_service_busy';
   }
   if (trimmed === 'ending') {
     return 'error_service_ending';
