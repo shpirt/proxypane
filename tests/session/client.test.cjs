@@ -63,7 +63,105 @@ function recoveryReply(req, epoch = EPOCH1, snapshot = snap()) {
   return reply;
 }
 
+async function checkHelloGate() {
+  const { client, transports } = recoveryClient(() => ({
+    onSend(tr, data) {
+      const req = JSON.parse(data);
+      if (req.m !== 'hello') tr.emitText(encodeFrame(recoveryReply(req, req.epoch || EPOCH1)));
+    }
+  }));
+  try {
+    for (const epoch of [EPOCH1, EPOCH2]) {
+      const opening = epoch === EPOCH1 ? client.attach('/tmp/sock', REV) : client.verifyConnection();
+      await new Promise(resolve => setImmediate(resolve));
+      const tr = transports.at(-1);
+      const hello = parseRequest(tr.sent[0]);
+      assert.equal(hello.m, 'hello');
+      // Even a valid old epoch cannot be used on the new socket.
+      const calls = await Promise.allSettled([
+        client.getMode(), client.setMode('direct'), client.start(OP, REF), client.subscribe({ state: true, traffic: true })
+      ]);
+      tr.emitText(encodeFrame(recoveryReply(hello, epoch)));
+      await opening;
+      assert.deepEqual(calls.map(c => c.reason?.message), Array(4).fill('not connected'));
+      assert.equal(client.currentEpoch, epoch);
+      assert.equal(tr.sent.length, 1); // rejected subscription was not retained
+      if (epoch === EPOCH1) tr.emitClose();
+    }
+  } finally {
+    await client.close();
+  }
+}
+
+async function checkSendFailure(sync) {
+  const { client, transports } = recoveryClient(index => ({
+    onSend(tr, data) { tr.emitText(encodeFrame(recoveryReply(parseRequest(data), index ? EPOCH2 : EPOCH1))); }
+  }));
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    await client.attach('/tmp/sock', REV);
+    transports[0].send = () => {
+      if (sync) throw new Error('socket failure');
+      return Promise.reject(new Error('socket failure'));
+    };
+    await assert.rejects(client.getMode(), /send failed/);
+    assert.equal(transports[0].closed, true);
+    assert.equal(client.connectionStatus, 'syncing');
+    await client.verifyConnection();
+    // A valid reply can arrive before the platform reports a send error.
+    transports[1].send = data => {
+      transports[1].emitText(encodeFrame(recoveryReply(parseRequest(data), EPOCH2)));
+      return Promise.reject(new Error('late failure'));
+    };
+    await client.subscribe({ state: true, traffic: false });
+    mock.timers.tick(10000);
+    assert.equal(client.connected, true);
+    assert.equal(client.currentEpoch, EPOCH2);
+    assert.equal(transports.length, 2);
+  } finally {
+    mock.timers.reset();
+    await client.close();
+  }
+}
+
+async function checkPageBudget() {
+  const row = { id: OP, domain: '', destination: '', source: '', network: 'tcp', protocol: '',
+    ipVersion: 4, inbound: '', inboundType: '', rule: '', outbound: '', outboundType: '', chain: [],
+    uploadBytes: '0', downloadBytes: '0', uploadRate: '0', downloadRate: '0', createdAtMs: 1, closedAtMs: null };
+  let pages = 0, total = 33, invalidCursor = false;
+  const { client, transports } = recoveryClient(() => ({
+    onSend(tr, data) {
+      const req = parseRequest(data);
+      const reply = recoveryReply(req);
+      if (req.m === 'connections') {
+        const index = req.connections.page ?? 0;
+        pages++;
+        reply.connections = { cursor: invalidCursor && index ? EPOCH2 : OP, next: index + 1 === total ? -1 : index + 1,
+          records: total === 33 && index > 0 ? [] : [{ ...row, createdAtMs: index }] };
+      }
+      tr.emitText(encodeFrame(reply));
+    }
+  }));
+  try {
+    await client.attach('/tmp/sock', REV);
+    await assert.rejects(client.listConnections(), /connections_too_large/);
+    assert.equal(pages, 32); // empty pages count too, no extra request or partial snapshot
+    total = 32;
+    const records = await client.listConnections();
+    assert.deepEqual(records.map(r => r.createdAtMs), Array.from({ length: total }, (_, i) => i));
+    invalidCursor = true;
+    await assert.rejects(client.listConnections(), /invalid_cursor/);
+    assert.equal(transports.length, 1);
+  } finally {
+    await client.close();
+  }
+}
+
 async function main() {
+  await checkHelloGate(); // rejects: client sends requests before hello
+  await checkSendFailure(true);
+  await checkSendFailure(false);
+  await checkPageBudget();
   // 1. isEndpointGoneError recognizes refused/missing endpoint errors; parseServerMessage rejects mixed frames.
   assert.equal(isEndpointGoneError(new Error('connect ECONNREFUSED')), true);
   assert.equal(isEndpointGoneError(new Error('ENOENT: no such file or directory')), true);

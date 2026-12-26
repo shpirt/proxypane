@@ -142,6 +142,8 @@ MUTATIONS = [
     ('backup Extension accepted', BUILD, '    if "backup" in types:', '    if False:', 'build'),
     ('late reload overwrites newer event', CLIENT,
      'current.session.operationId !== origin.session.operationId ||', '', 'client.test.cjs'),
+    ('client sends requests before hello', CLIENT,
+     "if (this.handshaking && method !== 'hello')", 'if (false)', 'client.test.cjs'),
     ('client accepts unsolicited reply', CLIENT,
      'if (pending !== undefined) {',
      'if (pending === undefined) { this.adoptSnapshot(message.response.snapshot); } else {', 'client.test.cjs'),
