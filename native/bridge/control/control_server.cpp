@@ -1,6 +1,6 @@
 #include "control_server.h"
-#include "tsfn_gate.h"
 #include "control_server_engine.h"
+#include "../tsfn_gate.h"
 #include <cmath>
 #include <memory>
 #include <mutex>
@@ -267,8 +267,6 @@ napi_value Stop(napi_env env, napi_callback_info)
     work.release();
     return promise;
 }
-} // namespace
-
 void CleanupControlServer(napi_env environment)
 {
     auto &s = State();
@@ -279,6 +277,7 @@ void CleanupControlServer(napi_env environment)
     }
     if (gate) gate->Release(napi_tsfn_abort);
 }
+} // namespace
 
 bool RegisterControlServer(napi_env env, napi_value exports)
 {
@@ -289,5 +288,6 @@ bool RegisterControlServer(napi_env env, napi_value exports)
         {"controlServerStop", nullptr, Stop, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"controlServerStats", nullptr, Stats, nullptr, nullptr, nullptr, napi_default, nullptr}
     };
-    return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok;
+    return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok &&
+           proxypane::RegisterTsfnCleanup(env, CleanupControlServer);
 }

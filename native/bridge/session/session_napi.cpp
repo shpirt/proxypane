@@ -469,8 +469,6 @@ napi_value CloseIdleConnections(napi_env env, napi_callback_info info)
     return promise;
 }
 
-} // namespace
-
 // This hook may never run. The platform may still hold delivered descriptors.
 void CleanupSession(napi_env environment)
 {
@@ -480,6 +478,7 @@ void CleanupSession(napi_env environment)
     OH_LOG_Print(LOG_APP, LOG_WARN, 0xD405, "PPNative", "Session environment exited");
 #endif
 }
+} // namespace
 
 bool RegisterSession(napi_env env, napi_value exports)
 {
@@ -502,5 +501,6 @@ bool RegisterSession(napi_env env, napi_value exports)
         {"sessionReload", nullptr, Reload, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionCloseIdleConnections", nullptr, CloseIdleConnections, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
-    return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok;
+    return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok &&
+           proxypane::RegisterTsfnCleanup(env, CleanupSession);
 }

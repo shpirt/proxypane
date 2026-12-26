@@ -1,9 +1,29 @@
 #pragma once
 #include "napi/native_api.h"
+#include <memory>
 #include <mutex>
+#include <new>
 #include <utility>
 
 namespace proxypane {
+// HarmonyOS keys cleanup hooks by data pointer. Each registration needs its own
+// key, even when multiple dispatchers (or other modules) share the same env.
+inline bool RegisterTsfnCleanup(napi_env env, void (*cleanup)(napi_env))
+{
+    struct Hook {
+        napi_env env;
+        void (*cleanup)(napi_env);
+    };
+    auto run = [](void *data) {
+        std::unique_ptr<Hook> hook(static_cast<Hook *>(data));
+        hook->cleanup(hook->env);
+    };
+    std::unique_ptr<Hook> hook(new (std::nothrow) Hook{env, cleanup});
+    if (!hook || napi_add_env_cleanup_hook(env, run, hook.get()) != napi_ok) return false;
+    hook.release();
+    return true;
+}
+
 // One producer reference, shared by all workers. Neither call waits for JS.
 // Serialize finalization with the N-API calls themselves, not just the pointer lookup.
 class TsfnGate {

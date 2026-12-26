@@ -200,7 +200,7 @@ UI 发起停止后，Extension 进程在 `onDestroy` 后退出。再次启动会
 | 内核启停 | `PpCoreStart/PpCoreClose` 在工作线程执行。停止先关闭保护入口以唤醒等待中的内核线程，再关闭内核。内核清理不确定时每次停止都失败，不能按正常排空路径释放派发器 |
 | 逐 socket 保护 | 每个会话一个线程安全函数把请求交给 ArkTS 线程。交付时才取出副本，平台调用结算后由 `sessionSettle` 关闭。所属环境退出后拒绝再派发 |
 | 回调排空 | 停止成功后等待全部保护工作线程返回、已交出的副本全部结算，再释放派发器并等待其 finalize。每步等待有界，等待 finalize 期间并发排空返回 `drain_pending`。超时保留剩余资源的所有权，可重试，不重复释放线程安全函数，也不能据此关闭已交出的副本 |
-| 环境清理钩子 | 每个环境通过[独立的注册键](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-guides/napi-faq-about-stability/)注册一次，锁定进程并中止本环境仍持有的保护和控制通道派发。保留会话所有者、保护队列及已交出的副本。正常停止不依赖钩子执行 |
+| 环境清理钩子 | 会话与控制服务各用[独立的注册键](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-guides/napi-faq-about-stability/)，分别中止本环境仍持有的派发。会话钩子还会锁定进程，保留会话所有者、保护队列及已交出的副本。正常停止不依赖钩子执行 |
 | Extension 结束 | 释放结算后，`ExtensionSession` 调用 `stopVpnExtensionAbility`。无论成功（Idle）还是失败（Failed），都不再等待新会话。失败时由进程退出回收剩余内核资源和平台 VPN |
 | 停止超时 | 若释放尚未结算，Extension 继续运行，直到释放结算或由 UI、系统结束 |
 

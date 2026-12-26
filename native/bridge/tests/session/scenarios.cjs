@@ -330,6 +330,10 @@ const scenarios = {
     bridge.controlServerStart(socket, process.getuid(), (kind, client, pid, uid, data) => {
       if (kind === 'frame') received.push(data);
     });
+    // Exiting another environment must not abort the current server's dispatcher.
+    const observer = new Worker('require(process.env.PP_BRIDGE_ADDON)', { eval: true });
+    assert.deepEqual(await once(observer, 'exit'), [0]);
+    assert.equal(snapshot().envExits, 1);
     const peer = require('node:net').createConnection(socket);
     try {
       await once(peer, 'connect');
