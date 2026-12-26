@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const path = require('node:path');
 const { fake, load, output } = require('./resolve.cjs');
 const control = path.join(output, 'apps/harmony/entry/src/main/ets/control');
-const { unavailableCoreDescriptor } = require('@proxypane/contract');
+const { tr, unavailableCoreDescriptor } = require('@proxypane/contract');
 let boot = () => 'ok';
 fake('./CoreHandoff', { CoreHandoff: class { boot() { return boot(); } issueLaunch() { return 'ticket'; } cancel() {} } });
 fake('./EntryLifecycle', require(path.join(control, 'EntryLifecycle.js')));
@@ -25,6 +25,7 @@ fake('./HarmonyControlAdapters', {
     const client = {
       coordinator, attaches: 0, closes: 0, subscriptions: 0,
       isConnected: () => false,
+      getConnectionStatus: () => 'disconnected',
       attach() {
         this.attaches++;
         return new Promise(resolve => { this.finish = resolve; });
@@ -49,7 +50,9 @@ fake('./ProfileBinding', {
     onSessionChange() {}
     constructor({ context }) {
       if (context.failStore) throw new Error('store');
-      this.controller = { refresh: async () => { context.refreshes++; } };
+      this.controller = { refresh: async () => { context.refreshes++; }, snapshot: () => ({ profileBusy: false }) };
+      this.selectedRef = () => 'prof-a:r1';
+      this.validate = () => context.validate();
     }
   }
 });
@@ -114,6 +117,32 @@ test('a late attach and preference read cannot take ownership from the next entr
   next.client.finish(undefined);
   assert.deepEqual(eventHub.eventNames(), []);
   assert.equal(next.client.closes, 1);
+});
+
+test('a policy refusal is delivered only if the entry is still in the foreground', async () => {
+  const eventHub = new EventEmitter();
+  const gate = Promise.withResolvers();
+  let validations = 0;
+  const { runtime, client, updates } = createEntry({ eventHub, validate: () => {
+    validations++;
+    return gate.promise;
+  } });
+  try {
+    client.finish(undefined);
+    await new Promise(resolve => setImmediate(resolve));
+    const pending = runtime.sessionCtrl.changeDnsStrategy('prefer_ipv4');
+    assert.equal(validations, 1);
+    eventHub.emit('pp:background');
+    gate.resolve('profile_apply_required');
+    await pending;
+    eventHub.emit('pp:foreground');
+    const notices = () => updates.filter(value => value !== 'session');
+    assert.deepEqual(notices(), []);
+    await runtime.sessionCtrl.changeDnsStrategy('prefer_ipv4');
+    assert.deepEqual(notices(), [tr('error_profile_apply_required')]);
+  } finally {
+    runtime.dispose();
+  }
 });
 
 test('a rejected core binding never opens a control connection', () => {

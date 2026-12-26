@@ -290,6 +290,31 @@ export function userErrorKey(code: string): string {
   return 'operation_failed';
 }
 
+export type PolicyTarget = 'mode' | 'outbound' | 'dns' | 'apps';
+
+// Only actionable policy reasons belong in a short operation notice. In particular,
+// "busy" and "not_running" have different meanings for startup and node commands.
+export function policyErrorKey(target: PolicyTarget, code: string): string {
+  if (code === 'busy' || code === 'not_running' || code === 'ending') return 'policy_wait';
+  const key = userErrorKey(code);
+  switch (key) {
+    case 'error_profile_apply_required':
+    case 'error_apps_self_excluded':
+    case 'error_apps_limit_with_self':
+    case 'error_direct_unsupported':
+    case 'error_no_proxy_outbound':
+    case 'error_invalid_outbound':
+    case 'error_multiple_outbounds':
+    case 'error_mode_missing':
+    case 'error_routing_change':
+    case 'error_profile_missing':
+      return key;
+  }
+  if (target === 'apps') return 'app_rules_failed';
+  if (target === 'dns') return 'could_not_apply_dns_policy';
+  return target === 'outbound' ? 'outbound_switch_failed' : 'could_not_apply_routing_policy';
+}
+
 export function formatRoutingModeLabel(mode: RoutingMode): string {
   if (mode === 'global') {
     return tr('global');

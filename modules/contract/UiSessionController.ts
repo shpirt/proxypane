@@ -17,7 +17,9 @@ import { PolicySwitch } from './PolicySwitch';
 import {
   AppProxyMode, DnsStrategy, ProfileRoutingCapabilities, RoutingMode, SessionPolicy, validSessionPolicy
 } from './RoutingPolicy';
-import { canCancelConnection, canStartConnection, canStopConnection, userErrorKey } from './UiFormat';
+import {
+  canCancelConnection, canStartConnection, canStopConnection, policyErrorKey, PolicyTarget, userErrorKey
+} from './UiFormat';
 import { emptyTraffic, presentTraffic, SessionTraffic } from './SessionTraffic';
 
 export interface ProfileSwitchState {
@@ -62,6 +64,7 @@ export interface UiSessionPorts extends SessionLifecyclePorts {
   persistNodeSelection: (profileId: string, groupId: string, nodeId: string) => Promise<boolean | void>;
   generateOperationId: () => string;
   onStateChange: (state: UiSessionState) => void;
+  onPolicyError: (key: string) => void;
   onNotificationSync: () => void;
   onNotificationReconcileStartup: () => void;
   onAutoLogSync: (shouldRun: boolean) => void;
@@ -595,10 +598,8 @@ export class UiSessionCoordinator {
           !this.isSessionConnected()) return;
         if (routing) {
           this.runningProfileRouting = routing;
-          if (this.errorKey === userErrorKey('store_error')) this.errorKey = '';
           this.syncConnectedNodes(false);
         } else {
-          this.errorKey = userErrorKey('store_error');
           this.ports.onRoutingRead?.('error');
         }
         this.emit();
@@ -855,10 +856,11 @@ export class UiSessionCoordinator {
   // A successful reload can publish its new operation before the RPC returns.
   // Only the original owner may handle a rejection or initiate a restart.
   private async reloadTarget(
-    source: 'profile' | 'policy', policy: SessionPolicy, ref: string, owner: PolicyOwner
+    source: 'profile' | PolicyTarget, policy: SessionPolicy, ref: string, owner: PolicyOwner
   ): Promise<'reloaded' | 'restart' | 'failed'> {
     if (!this.sameSession(owner) || !this.ports.client.reload) return 'failed';
     const targetId = this.selectedProfileId;
+    const sameTarget = (): boolean => this.selectedProfileId === targetId && this.ports.getSelectedProfileRef() === ref;
     const routing = this.selectedProfileRouting;
     const attempt = owner.attempt;
     const attached = this.attachedEpoch;
@@ -876,8 +878,7 @@ export class UiSessionCoordinator {
       const reply = await this.ports.client.reload(op, ref, policy, owner.operationId);
       if (reply === 'rebuild' || reply === 'unchanged') {
         if (this.replayOwner === replay) this.replayOwner = undefined;
-        if (!this.sameSession(owner) || this.selectedProfileId !== targetId ||
-          this.ports.getSelectedProfileRef() !== ref) return 'failed';
+        if (!this.sameSession(owner) || !sameTarget()) return 'failed';
         if (reply === 'rebuild') {
           this.ports.onProcessEvent(attempt, 'reconnect', attached);
           return 'restart';
@@ -886,7 +887,6 @@ export class UiSessionCoordinator {
         this.activeSessionPolicy = policy;
         this.dnsStrategy = policy.dnsStrategy;
         this.setAppProxy(policy);
-        this.errorKey = '';
         this.ports.persistPolicy(policy).catch((): void => {});
         this.emit();
         return 'reloaded';
@@ -894,12 +894,15 @@ export class UiSessionCoordinator {
       snapshot = reply;
     } catch (error) {
       if (this.replayOwner === replay) this.replayOwner = undefined;
-      if (this.selectedProfileId !== targetId || this.ports.getSelectedProfileRef() !== ref || !this.sameSession(owner)) return 'failed';
-      const code = (error as Error)?.message ?? 'reload_failed';
+      if (!sameTarget() || !this.sameSession(owner)) return 'failed';
+      const code = error instanceof Error ? error.message : 'reload_failed';
       this.ports.onProcessEvent(attempt, 'reload_failed', attached);
-      this.errorKey = userErrorKey(code);
-      this.emit();
-      this.ports.onShow('message', this.userErrorText);
+      if (source === 'profile') {
+        this.errorKey = userErrorKey(code);
+        this.emit();
+      } else {
+        this.ports.onPolicyError(policyErrorKey(source, code));
+      }
       return 'failed';
     }
     if (!this.sameConnection(owner)) {
@@ -912,6 +915,7 @@ export class UiSessionCoordinator {
     if (result === 'stale') return 'failed';
     if (result === 'invalid') {
       this.ports.onProcessEvent(attempt, 'reload_failed', attached);
+      if (source !== 'profile' && sameTarget()) this.ports.onPolicyError('policy_unconfirmed');
       return 'failed';
     }
     if (attempt > 0) {
@@ -923,8 +927,7 @@ export class UiSessionCoordinator {
     this.routingMode = policy.routingMode;
     this.dnsStrategy = policy.dnsStrategy;
     this.globalOutbound = policy.globalOutbound;
-    if (source === 'policy') this.setAppProxy(policy);
-    this.errorKey = '';
+    if (source !== 'profile') this.setAppProxy(policy);
     this.ports.persistPolicy(policy).catch((): void => {});
     this.ports.onNodesRefresh(false);
     this.emit();
@@ -972,7 +975,9 @@ export class UiSessionCoordinator {
 
   // Settings must target the running revision. Profile activation may intentionally
   // replace it. Both wait for accepted shared selections before deriving the policy.
-  private async applyOnlineChange(ref: string, settings?: SessionPolicy): Promise<boolean> {
+  private async applyOnlineChange(
+    ref: string, source: 'profile' | PolicyTarget, settings?: SessionPolicy
+  ): Promise<boolean> {
     const owner = this.policyOwner();
     const id = this.selectedProfileId;
     const generation = this.lifecycle.generation;
@@ -980,15 +985,11 @@ export class UiSessionCoordinator {
     const current = (): boolean => this.sameSession(owner) && generation === this.lifecycle.generation &&
       this.selectedProfileId === id && this.ports.getSelectedProfileRef() === ref;
     if (settings && owner.runningRef && owner.runningRef !== ref) {
-      this.errorKey = userErrorKey('profile_apply_required');
-      this.emit();
-      if (settings.dnsStrategy !== this.dnsStrategy) this.ports.onShow('message', 'session.profile_apply_required');
+      this.ports.onPolicyError('error_profile_apply_required');
       return false;
     }
     if (settings && (!owner.runningRef || !current() || !this.ports.client.reload)) {
-      this.errorKey = userErrorKey('not_running');
-      this.emit();
-      this.ports.onShow('message', tr('policy_wait'));
+      this.ports.onPolicyError('policy_wait');
       return false;
     }
     if (routing?.globalSelection === 'shared') {
@@ -1008,7 +1009,7 @@ export class UiSessionCoordinator {
     }
 
     if (settings) this.policyPhase = 'reloading';
-    const result = await this.reloadTarget(settings ? 'policy' : 'profile', policy, ref, owner);
+    const result = await this.reloadTarget(source, policy, ref, owner);
     if (result !== 'restart') return result === 'reloaded';
     if (!current()) return false;
     if (settings) {
@@ -1028,13 +1029,13 @@ export class UiSessionCoordinator {
       else if (this.isSessionConnected() && this.runningProfileRef === ref) {
         this.ports.persistPolicy(policy).catch((): void => {});
       }
-    } else if (settings) {
+    } else if (settings && id === this.selectedProfileId && ref === this.ports.getSelectedProfileRef()) {
       if (outcome === 'stop_unconfirmed') {
         this.errorKey = userErrorKey('stop_timeout');
         this.emit();
-        this.ports.onShow('message', tr('policy_stopping'));
+        this.ports.onPolicyError('policy_stopping');
       } else {
-        this.ports.onShow('message', tr('policy_unconfirmed'));
+        this.ports.onPolicyError('policy_unconfirmed');
       }
     }
     return outcome === 'started';
@@ -1078,7 +1079,7 @@ export class UiSessionCoordinator {
     this.profileReloadInFlight = true;
     this.emit();
     try {
-      applied = await this.applyOnlineChange(profileRef);
+      applied = await this.applyOnlineChange(profileRef, 'profile');
       return applied;
     } finally {
       if (this.profileSwitch) {
@@ -1316,35 +1317,35 @@ export class UiSessionCoordinator {
     const policy = this.currentPolicy();
     policy.routingMode = 'global';
     policy.globalOutbound = tag;
-    await this.applyPolicyChange(policy, true);
+    await this.applyPolicyChange(policy, 'outbound');
   }
 
   async changeRoutingMode(mode: RoutingMode): Promise<void> {
     const policy = this.currentPolicy();
     policy.routingMode = mode;
     policy.globalOutbound = this.activeProfileRouting()?.globalSelection === 'dedicated' ? this.globalOutbound : '';
-    await this.applyPolicyChange(policy);
+    await this.applyPolicyChange(policy, 'mode');
   }
 
   async changeDnsStrategy(strategy: DnsStrategy): Promise<void> {
     const policy = this.currentPolicy();
     policy.dnsStrategy = strategy;
-    await this.applyPolicyChange(policy);
+    await this.applyPolicyChange(policy, 'dns');
   }
 
-  async applyPolicyChange(nextPolicy: SessionPolicy, explicitExit: boolean = false): Promise<void> {
+  async applyPolicyChange(nextPolicy: SessionPolicy, target: PolicyTarget): Promise<void> {
     if (this.disposed || sessionCommandBusy(this.operationFlags())) {
       return;
     }
     if (this.profileWriteBlocksPolicyChange()) {
-      this.ports.onShow('message', 'session.profile_busy');
+      this.ports.onPolicyError('profile_update_pending');
       return;
     }
     this.policyPhase = 'editing';
     this.emit();
     try {
       const activeRouting = this.activeProfileRouting();
-      if (explicitExit) {
+      if (target === 'outbound') {
         if (activeRouting?.globalSelection === 'shared') {
           this.reservedSelector = activeRouting.globalSelectorTag;
           const previous = this.policyOwner();
@@ -1367,28 +1368,30 @@ export class UiSessionCoordinator {
         case 'unchanged':
           return;
         case 'refused':
-          this.errorKey = userErrorKey(decision.reason ?? 'mode_unavailable');
-          this.emit();
-          this.ports.onShow('message', this.userErrorText);
+          this.ports.onPolicyError(policyErrorKey(target, decision.reason ?? 'mode_unavailable'));
           return;
         case 'choose':
           this.ports.onRequestGlobalExitSheet();
           return;
         case 'hot':
-          await this.applyHotPolicy(decision, activeRouting);
+          await this.applyHotPolicy(decision, target, activeRouting);
           return;
         case 'apply':
-          await this.applyOnlineChange(context.selectedRef, decision.policy);
+          await this.applyOnlineChange(context.selectedRef, target, decision.policy);
           return;
         case 'offline':
-          await this.applyOfflinePolicy(decision, context.selectedRef, activeRouting);
+          await this.applyOfflinePolicy(decision, target, context.selectedRef, activeRouting);
           return;
       }
     } catch (error) {
       if (this.disposed) return;
-      this.errorKey = userErrorKey((error as Error)?.message ?? 'start_failed');
-      this.emit();
-      this.ports.onShow('message', 'policy.apply_failed');
+      if (this.policyRestarting) {
+        // The replacement actually failed to start. Keep that VPN error on Home.
+        this.errorKey = userErrorKey(error instanceof Error ? error.message : 'start_failed');
+        this.ports.onPolicyError('policy_unconfirmed');
+      } else {
+        this.ports.onPolicyError(policyErrorKey(target, ''));
+      }
     } finally {
       this.reservedSelector = '';
       this.policyPhase = 'idle';
@@ -1399,11 +1402,12 @@ export class UiSessionCoordinator {
     }
   }
 
-  private async applyHotPolicy(decision: PolicyDecision, routing?: ProfileRoutingCapabilities): Promise<void> {
+  private async applyHotPolicy(
+    decision: PolicyDecision, target: PolicyTarget, routing?: ProfileRoutingCapabilities
+  ): Promise<void> {
     const captured = this.policyOwner();
     if (!captured.runningRef) {
-      this.errorKey = userErrorKey('store_error');
-      this.emit();
+      this.ports.onPolicyError('policy_wait');
       return;
     }
     // A picker change alone does not revoke a write to the running session.
@@ -1428,12 +1432,9 @@ export class UiSessionCoordinator {
       this.ports.onNodesRefresh(false);
     }
     if (hot.outcome !== 'applied') {
-      this.errorKey = userErrorKey(hot.code);
-      this.emit();
-      this.ports.onShow('message', this.userErrorText);
+      this.ports.onPolicyError(hot.memberApplied ? 'outbound_changed_mode_failed' : policyErrorKey(target, hot.code));
       return;
     }
-    this.errorKey = '';
     this.emit();
     this.ports.onNotificationSync();
     this.ports.onShow('message', decision.changeMode ?
@@ -1441,31 +1442,25 @@ export class UiSessionCoordinator {
   }
 
   private async applyOfflinePolicy(
-    decision: PolicyDecision, ref: string, routing?: ProfileRoutingCapabilities
+    decision: PolicyDecision, target: PolicyTarget, ref: string, routing?: ProfileRoutingCapabilities
   ): Promise<void> {
     const id = this.selectedProfileId;
     const generation = this.lifecycle.generation;
     const policy = decision.policy;
     const current = (): boolean => !this.disposed && id === this.selectedProfileId &&
       ref === this.ports.getSelectedProfileRef();
-    const refused = await this.ports.validateProfilePolicy(policy, ref);
+    const refused = await this.ports.validateProfilePolicy(policy, ref).catch((): string => 'validation_unavailable');
     if (!current() || this.lifecycle.generation !== generation || this.hasExistingVpnSession()) return;
     if (refused) {
-      this.errorKey = userErrorKey(refused);
-      this.emit();
-      this.ports.onShow('message', `Policy refused: ${refused}`);
+      this.ports.onPolicyError(policyErrorKey(target, refused));
       return;
     }
     if (decision.selectMember && routing?.globalSelection === 'shared') {
       const tag = routing.globalSelectorTag;
       this.ports.reflectOfflineSelection(tag, policy.globalOutbound);
-      const warn = (): void => {
-        if (current()) this.ports.onShow('message', tr('preselection_not_saved'));
-      };
-      this.ports.persistNodeSelection(id, tag, policy.globalOutbound)
-        .then((saved): void => { if (saved === false) warn(); }).catch(warn);
+      // The preferences store reports write failures once for the whole batch.
+      this.ports.persistNodeSelection(id, tag, policy.globalOutbound).catch((): void => {});
     }
-    this.errorKey = '';
     this.commitPolicy(policy);
     this.ports.onShow('message', `policy.updated mode=${policy.routingMode} dns=${policy.dnsStrategy}`);
   }

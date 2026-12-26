@@ -48,7 +48,7 @@ async function driver() {
   });
   const { client, session, nodesCtrl } = h;
   session.setSelectedProfile('prof-a', makeRouting(), 'hk-01');
-  await session.applyPolicyChange({ ...session.currentPolicy(), routingMode: 'global' });
+  await session.applyPolicyChange({ ...session.currentPolicy(), routingMode: 'global' }, 'mode');
   assert.equal(await session.connectVpn(), true);
   await nodesCtrl.loadGroups();
   await flush();
@@ -124,9 +124,9 @@ function expected(s) {
   const member = s.committed ? 'jp-01' : 'hk-01';
   const busy = s.phase !== 'done';
   return {
-    commands, home: member, node: s.change === 'stop' ? undefined : member, error: s.error,
+    commands, home: member, node: s.change === 'stop' ? undefined : member, error: false,
     events: s.change === 'stop' ? ['stop', 'stopped'] : [],
-    toasts: s.change === 'nodesTap' ? 1 : 0,
+    toasts: Number(s.change === 'nodesTap') + Number(s.error),
     policies: s.committed ? ['jp-01'] : [],
     saved: s.committed ? [{ pId: 'prof-a', gId: 'Proxy', nId: 'jp-01' }] : [],
     busy, reserved: busy, finished: !busy

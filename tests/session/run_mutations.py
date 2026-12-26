@@ -62,7 +62,7 @@ MUTATIONS = [
     ('reload trusts replaced session', EXECUTION,
      '} else if (!original) {', '} else if (false) {', 'ui_controllers.test.cjs'),
     ('late rejection triggers reconnect', SESSION,
-     'if (!this.sameSession(owner) || this.selectedProfileId', 'if (this.selectedProfileId', 'ui_controllers.test.cjs'),
+     'if (!this.sameSession(owner) || !sameTarget())', 'if (!sameTarget())', 'ui_controllers.test.cjs'),
     ('selection ignores epoch', SESSION, 'this.getEpoch() === owner.epoch &&', '', SELECTION),
     ('selection ignores revision', SESSION, 'this.runningProfileRef === owner.runningRef &&', '', SELECTION),
     ('selection ignores operation', SESSION, ' && this.getOperationId() === owner.operationId', '', SELECTION),

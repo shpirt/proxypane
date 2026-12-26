@@ -152,10 +152,11 @@ export class EntryRuntime {
         this.ports.onSession(state);
         this.syncConnections();
       },
-      // Controller messages may contain user data. Only project known failures.
+      onPolicyError: (key: string): void => {
+        if (this.lifecycle.foreground) this.ports.notify(tr(key));
+      },
+      // Diagnostic messages may contain user data. Never forward them to the UI.
       onShow: (_kind: string, message: string): void => {
-        if (message === 'session.profile_busy') this.ports.notify(tr('profile_update_pending'));
-        if (message === 'session.profile_apply_required') this.ports.notify(tr('error_profile_apply_required'));
         if (message === 'session.attach_failed') controlLog.warn('Session attach failed');
         if (message === 'session.disconnect_failed') controlLog.warn('Session disconnect failed');
       },

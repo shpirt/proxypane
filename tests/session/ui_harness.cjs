@@ -177,6 +177,7 @@ function setupHarness(overrides = {}) {
     generateOperationId: overrides.generateOperationId ?? (() => `op-${++currentOpSeq}`),
     delay: overrides.delay ?? (async () => {}),
     onStateChange: overrides.onStateChange ?? (() => {}),
+    onPolicyError: key => toasts.push(contract.tr(key)),
     onShow: (kind, text) => { logs.push(`${kind}:${text}`); },
     onNotificationSync: overrides.onNotificationSync ?? (() => {}),
     onNotificationReconcileStartup: () => { calls.push(['reconcileStartup']); },

@@ -3,7 +3,7 @@ import { SettingsSignals, settingsSignals } from './SettingsSignals';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { parseSessionPreferences, SessionPreferences } from '@proxypane/contract';
 import { HarmonyPreferencesStorage } from '../../../main/ets/control/HarmonyPreferencesStorage';
-import { appLabel, inside, nodes, reopenDuringExit, required, restart, tap } from './Actions';
+import { appLabel, inside, nodes, reopenDuringExit, required, restart, tab, tap } from './Actions';
 import { bounds, gone, keyboard, openSetting } from './Checks';
 import { option, selected } from './Offline';
 
@@ -60,12 +60,50 @@ async function onlyTick(driver: Driver, rows: string[], current: string): Promis
   }
 }
 
+async function rejectPolicy(driver: Driver, code: string, label: string, action: () => Promise<void>): Promise<void> {
+  const signals = uiSignals();
+  const toasts: string[] = [];
+  signals.nextPolicyError = code;
+  signals.policyToasts = toasts;
+  try {
+    await action();
+    await required(driver, 'home-status-card');
+    const deadline = Date.now() + 3000;
+    while (toasts.length === 0) {
+      if (Date.now() >= deadline) throw new Error('Missing policy toast for ' + code);
+      await driver.delayMs(50);
+    }
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Home did not settle after ' + code);
+    if (signals.nextPolicyError || toasts.length !== 1 || toasts[0] !== await appLabel(label)) {
+      throw new Error('Expected one ' + label + ' toast after ' + code);
+    }
+    if (await driver.findComponent(ON.id('error-banner'))) throw new Error('Persistent home error after ' + code);
+  } finally {
+    signals.nextPolicyError = '';
+    signals.policyToasts = undefined;
+  }
+}
+
 export async function settings(driver: Driver): Promise<void> {
   const close = 'settings-sheet-cancel-btn';
   const presets = ['probe-preset-gstatic-btn', 'probe-preset-cf-btn', 'probe-custom-row-btn'];
+  const dnsOptions = ['dns-profile-btn', 'dns-prefer4-btn', 'dns-ipv4-btn', 'dns-prefer6-btn', 'dns-ipv6-btn'];
+  const signals = settingsSignals();
+  await inside(driver, 'home-profile-row', 'UI-A');
+  await rejectPolicy(driver, 'policy_global_no_proxy', 'error_no_proxy_outbound',
+    (): Promise<void> => tap(driver, 'mode-global-btn'));
+  await selected(driver, 'mode-rule-btn', true);
   await openSetting(driver, 'dns');
   await required(driver, 'dns-profile-btn');
   await reopenDuringExit(driver, 'dns', 'dns-profile-btn');
+  await rejectPolicy(driver, 'profile_apply_required', 'error_profile_apply_required', async (): Promise<void> => {
+    const beforeDismiss = signals.dismissals;
+    await tap(driver, 'dns-prefer4-btn');
+    await dismissed(driver, signals, beforeDismiss);
+    await tab(driver, 'home');
+  });
+  await openSetting(driver, 'dns');
+  await onlyTick(driver, dnsOptions, 'dns-profile-btn');
   await tap(driver, 'dns-prefer4-btn');
   await gone(driver, close);
   await restart(driver);
@@ -92,7 +130,6 @@ export async function settings(driver: Driver): Promise<void> {
   const checked = await driver.findComponent(label);
   if (!checked || Math.abs((await checked.getBounds()).top - title.top) > 2) throw new Error('Title moved');
   if (before.left !== after.left || Math.abs(before.top - after.top) > 2) throw new Error('Header moved');
-  const signals = settingsSignals();
   const previous = signals.dismissals;
   await driver.pressBack();
   await keyboard(driver, false);
@@ -125,8 +162,7 @@ export async function settings(driver: Driver): Promise<void> {
   await tap(driver, close);
   await dismissed(driver, signals, restored);
   await tap(driver, 'settings-dns-row');
-  await onlyTick(driver, ['dns-profile-btn', 'dns-prefer4-btn', 'dns-ipv4-btn', 'dns-prefer6-btn', 'dns-ipv6-btn'],
-    'dns-prefer4-btn');
+  await onlyTick(driver, dnsOptions, 'dns-prefer4-btn');
   const dns = signals.dismissals;
   await tap(driver, close);
   await dismissed(driver, signals, dns);
@@ -159,6 +195,14 @@ async function editable(driver: Driver): Promise<void> {
 }
 
 export async function apps(driver: Driver): Promise<void> {
+  await tap(driver, 'home-app-proxy-card');
+  await tap(driver, 'app-proxy-mode-except');
+  await selected(driver, 'app-proxy-mode-except', true);
+  await rejectPolicy(driver, 'unsupported:apps.self_excluded', 'error_apps_self_excluded', async (): Promise<void> => {
+    await driver.pressBack();
+    await gone(driver, 'app-proxy-mode-panel');
+  });
+  await inside(driver, 'home-app-proxy-card', await appLabel('use_profile'));
   await editable(driver);
   const clear = 'app-proxy-clear-btn';
   const title = 'app-proxy-list-title';

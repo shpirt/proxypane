@@ -78,13 +78,23 @@ export struct LogDestination {
 ''')
     logs.write_text("import { MonitoringSignals, monitoringSignals } from '../control/MonitoringSignals';\nimport { logSample } from '../control/UITestPages';\n" + logs.read_text())
     runtime = root / 'control/EntryRuntime.ets'
+    validation = "this.profiles ? this.profiles.validate(policy, ref) : 'store_error'"
+    replace(runtime, validation, f"""{{
+        const signals = uiSignals();
+        const refusal = signals.nextPolicyError;
+        signals.nextPolicyError = '';
+        if (refusal) return refusal;
+        return {validation};
+      }}""")
     replace(runtime, "readHistory: (): ProcessGroup[] => readLifecycleLog(this.context?.filesDir)", "readHistory: (): ProcessGroup[] => historySample()")
     replace(runtime, 'connectionSession(): string {', """connectionSession(): string {
     if (monitoringSignals().connections) return 'sample';""")
     replace(runtime, 'this.client.listConnections(current)', 'connectionsSample()')
     replace(runtime, 'this.client.changeConnections(args)', 'rejectClose(args)')
     replace(runtime, 'this.client.connectionCounts()', 'Promise.resolve({ active: 2, closed: 1, all: 3 })')
-    runtime.write_text("import { monitoringSignals } from './MonitoringSignals';\nimport { connectionsSample, rejectClose, historySample } from './UITestPages';\n" + runtime.read_text())
+    runtime.write_text("import { uiSignals } from './UiSignals';\n"
+                       "import { monitoringSignals } from './MonitoringSignals';\n"
+                       "import { connectionsSample, rejectClose, historySample } from './UITestPages';\n" + runtime.read_text())
     index = root / 'pages/Index.ets'
     index.write_text("import { monitoringSignals } from '../control/MonitoringSignals';\n" + index.read_text())
     inject_home(index)
@@ -94,7 +104,8 @@ export struct LogDestination {
     replace(index, 'onExport: (): void => { this.exportDiagnostics(); }',
             "onExport: (): void => { monitoringSignals().share = 'export'; }")
     toast = 'this.getUIContext().getPromptAction().showToast({ message: message, duration: 1800 });'
-    replace(index, toast, toast + "\n      monitoringSignals().toast = message;")
+    replace(index, toast, toast + "\n      monitoringSignals().toast = message;"
+            "\n      uiSignals().policyToasts?.push(message);")
     # Pages tests never touch the installed app's persisted preferences.
     preferences.write_text("""import { ConnectionStateFilter, LanguagePreference } from '@proxypane/contract';
 import { uiSignals } from './UiSignals';

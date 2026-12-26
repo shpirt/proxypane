@@ -31,6 +31,8 @@ python3 tests/ui/run.py "$PAIR" --target "$TARGET" --width sm --case H03 --case 
 
 完整分组见 [`cases_for()`](run.py)。省略 `--case` 执行该组常规用例。单项仍保留首页检查。重复运行用 `--rounds`（1 至 5）。故障对照按 [T2](../../docs/tasks/M3-011-ui-automation.md#t2-复现与边界) 和 [T3](../../docs/tasks/M3-011-ui-automation.md#t3-页面回归) 核对具体失败原因。
 
+pages 的 S01 和 A01 在隔离包内注入单次策略校验拒绝，核对模式、DNS 和应用分流保留已确认值、仅调用一次对应 Toast、首页无常驻错误。此对照验证应用发出的提示，系统浮层的实际显示仍需人工观察。
+
 ## 结果与视觉复核
 
 报告与截图保存在 `build/ui/runs/`，不得混入 `build/ui/packages/` 或 `build/ui/controls/` 下的测试包目录。每次运行检查 `summary.json` 的计划、结束标志、结论和 `results.json` 明细及清理状态；中断、跳过或仅部分结果不能算通过。空库检查失败时先查明专用包残留，不能直接清除日常应用数据。未执行记 NOT RUN。模拟器结果不证明真机 VPN 行为。
