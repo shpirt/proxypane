@@ -26,7 +26,7 @@ function refused(policy: SessionPolicy, reason: string): PolicyDecision {
 // mode/member command is scoped to the running revision, independent of the picker.
 export function decidePolicyChange(
   context: PolicyContext, current: SessionPolicy, next: SessionPolicy, routing: ProfileRoutingCapabilities | undefined,
-  member: string, activePolicy: SessionPolicy | undefined
+  member: string, activeOutbound: string
 ): PolicyDecision {
   if (context.existing && !context.connected) return refused(next, 'not_running');
   if (next.routingMode === 'direct' && routing && !routing.directSupported) {
@@ -38,7 +38,7 @@ export function decidePolicyChange(
       return refused(next, 'policy_global_outbound');
     }
   }
-  const change = outboundChange(next, routing, current.routingMode, member, activePolicy);
+  const change = outboundChange(next, routing, current.routingMode, member, activeOutbound);
   if (!change) return { action: 'choose', policy: next, selectMember: false, changeMode: false };
   const mode = change.policy.routingMode !== current.routingMode;
   const selection = change.selectMember && routing?.globalSelection !== 'none';

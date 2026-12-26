@@ -100,7 +100,7 @@ interface OutboundChange {
 // An absent decision asks the user to pick one of several ambiguous candidates.
 export function outboundChange(
   requested: SessionPolicy, routing: ProfileRoutingCapabilities | undefined, currentMode: RoutingMode,
-  member: string, activePolicy: SessionPolicy | undefined
+  member: string, activeOutbound: string
 ): OutboundChange | undefined {
   const shared = routing?.globalSelection === 'shared';
   const fallback = routing?.defaultGlobalOutbound ?? '';
@@ -119,7 +119,7 @@ export function outboundChange(
       return undefined;
     }
   }
-  const current = shared ? member : (activePolicy?.globalOutbound || fallback);
+  const current = shared ? member : (activeOutbound || fallback);
   const enteringDedicated = policy.routingMode !== currentMode && routing?.globalSelection === 'dedicated';
   const selectMember = policy.routingMode === 'global' && policy.globalOutbound.length > 0 &&
     (policy.globalOutbound !== current || enteringDedicated);
