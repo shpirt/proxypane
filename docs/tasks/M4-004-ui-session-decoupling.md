@@ -98,7 +98,7 @@ python3 -B tests/session/run_tests.py --node "$PP_NODE" --tsc "$PP_TSC" \
 
 #### S2 验证记录
 
-- [离线解析](../../apps/harmony/vpn/singbox/OutboundGraph.ts)从分组类型推导可选性，[运行端](../../spikes/sing-box/box_session.go.fixture)通过实际类型断言确定可选性。两者都提供 `selectable`。主机用只读 selector 和异名可写组作边界对照，未假定真机会返回这些组合。
+- [离线解析](../../apps/harmony/vpn/singbox/OutboundGraph.ts)从分组类型推导可选性，[运行端](https://github.com/shpirt/proxypane/blob/ee591499497cf72d819caaf96b1ce73abf5e8744/spikes/sing-box/box_session.go.fixture)通过实际类型断言确定可选性。两者都提供 `selectable`。主机用只读 selector 和异名可写组作边界对照，未假定真机会返回这些组合。
 - [控制器回归](../../tests/session/ui_controllers.test.cjs)用两个入口分别覆盖读取迟到、写入迟到、写入失败、停止、运行修订替换。修复前首页已选 `hk-01` 会被延迟重放改回 `jp-01`。修复后同组写入按序完成，停止和换修订后不再提交旧偏好。已发出的服务端动作无法由 UI 撤回。
 - 首个附着快照缺少运行修订时，原实现已消耗该操作的重放机会。规则、直连、全局三组测试确认完整快照到达后只恢复一次独立组，保留共享组运行值。以上为可控端口主机验证，未模拟真实 IPC 调度。
 

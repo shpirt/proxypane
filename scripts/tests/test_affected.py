@@ -52,8 +52,12 @@ class AffectedTests(unittest.TestCase):
 
     def test_guides_and_static_site(self):
         for path in ('SECURITY.md', 'tests/ui/README.md', 'spikes/sing-box/README.md',
-                     'tests/device-fixtures/fault-protect.md'):
+                     'native/cores/sing-box/README.md', 'tests/device-fixtures/fault-protect.md'):
             self.assertEqual(a.select([path]), dict(host=[a.REPO], ui={}, manual=[]))
+        for name in ('build_box.py', 'box_session.go.fixture'):
+            plan = a.select(['native/cores/sing-box/' + name])
+            self.assertEqual(set(plan['host']), a.ALL)
+            self.assertIn('native package and real-device VPN checks', plan['manual'])
         plan = a.select(['site/en/index.html', 'site/styles.css'])
         self.assertEqual(plan['host'], [a.REPO])
         self.assertTrue(plan['manual'])

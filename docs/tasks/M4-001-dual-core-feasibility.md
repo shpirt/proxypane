@@ -24,7 +24,7 @@
 | [CMake](../../apps/harmony/entry/src/main/cpp/CMakeLists.txt)、[控制适配](../../apps/harmony/entry/src/main/ets/control/HarmonyControlAdapters.ets)、[配置访问](../../apps/harmony/entry/src/main/ets/control/HarmonyProfileAccess.ets) | 公共桥直接链接 ppcore。UI 既调 coreInfo 又调 checkConfig | 两个入口都必须处理。仅移走配置校验仍有加载依赖 |
 | [Native 会话所有者](../../native/bridge/session/session_owner.cpp)、[配置准备](../../apps/harmony/vpn/ProfilePreparation.ts) | Claim 保护启动，校验可先发生。Reload 在当前进程重建会话，准备逻辑直接调用 deriveSingBox | 在首次装载之前绑定进程，异核重载在释放旧资源前拒绝 |
 | [控制客户端](../../modules/contract/ControlSessionClient.ts)、[自停](../../apps/harmony/vpn/ExtensionSession.ts)、[服务组装](../../apps/harmony/vpn/HarmonyExtensionAssembly.ets) | ended 可先于自停完成，host 重建会生成新 epoch | 进程身份、控制通道代次和会话操作号分别校验。不能将任一项当作旧进程退出证明 |
-| [配置校验实现](../../spikes/sing-box/box_session.go.fixture)、[配置管理](../../modules/profile-store/ProfileManager.ts)、[存储](../../modules/profile-store/ProfileStore.ts) | 原生检查包含构造与关闭。存储已有 family/dialect 和内核目录，读取修订不能单独证明当前选中版本 | 保留真实校验强度。运行目标绑定不可变内容，处理失败后修订号复用及延迟响应 |
+| [配置校验实现](https://github.com/shpirt/proxypane/blob/6570d15ef7706bb42ae521a8648ddbe8ff859531/spikes/sing-box/box_session.go.fixture)、[配置管理](../../modules/profile-store/ProfileManager.ts)、[存储](../../modules/profile-store/ProfileStore.ts) | 原生检查包含构造与关闭。存储已有 family/dialect 和内核目录，读取修订不能单独证明当前选中版本 | 保留真实校验强度。运行目标绑定不可变内容，处理失败后修订号复用及延迟响应 |
 | [会话控制器](../../modules/contract/UiSessionController.ts)、[节点控制器](../../modules/contract/UiNodesController.ts) | 默认出口、内核缓存、内部 selector、节点重放与停止重连交织 | 先用真实样例固定语义，提取纯决策，保留原执行路径与单一取消责任方 |
 
 ## 隔离实验

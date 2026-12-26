@@ -70,10 +70,10 @@ python3 apps/harmony/build.py debug --core sing-box
 
 #### 3. 编译 `libppsingbox.so`
 
-先将下方环境变量设为对应路径，在全新的独立工作目录中执行 [build_box.py](spikes/sing-box/build_box.py)（`PINNED_SHA256` 取自 [config/cores.json](config/cores.json) 中的 `artifactSha256`）：
+在 ProxyPane 仓库根目录执行 [build_box.py](native/cores/sing-box/build_box.py)。将 `NEW_BUILD_WORK_DIR` 设为两个上游仓库、SDK 和工具链之外的一个新路径，留给脚本创建。将 `PINNED_SHA256` 设为[内核清单](config/cores.json)中 sing-box 的 `build.artifactSha256`，其余变量填写对应的本地路径。
 
 ```sh
-python3 spikes/sing-box/build_box.py \
+python3 native/cores/sing-box/build_box.py \
   --go-source "${OHOS_GO_CLONE:?}" \
   --box-source "${SING_BOX_CLONE:?}" \
   --native-sdk "${NATIVE_SDK_ROOT:?}" \
@@ -82,18 +82,18 @@ python3 spikes/sing-box/build_box.py \
   --expect-sha256 "${PINNED_SHA256:?}"
 ```
 
-参数边界与探针说明见 [sing-box 构建说明](spikes/sing-box/README.md)。
+固定输入、产物校验和上游回归见 [sing-box 构建说明](native/cores/sing-box/README.md)。
 
 #### 4. 打包 HAP 与生成 SBOM
 
-先用 [build.py](apps/harmony/build.py) 登记刚编译的内核，再打包应用。沿用上一步的工作目录。
+继续在仓库根目录执行以下命令，用 [build.py](apps/harmony/build.py) 登记上一步生成的库和头文件，再打包应用。
 
 ```sh
 python3 apps/harmony/build.py prepare --core sing-box --core-artifacts "${NEW_BUILD_WORK_DIR:?}"/artifacts
 python3 apps/harmony/build.py debug --core sing-box --module-cache "${NEW_BUILD_WORK_DIR:?}"/gopath/pkg/mod
 ```
 
-成功后在 `build/debug/` 核对未签名 HAP、SPDX 清单和 `manifest.json`。后续构建复用同一份内核和 Go 模块缓存。
+成功后在 `build/debug/` 核对未签名 HAP、SPDX 清单和 `manifest.json`。后续构建可复用已登记的内核。`--module-cache` 仅本次有效，后续 `debug` 或 `candidate` 若要复用上述 Go 模块缓存，需继续传入该参数，或提前准备好[默认缓存](docs/workflow.md#构建复用与清理)。
 
 #### 5. 本地签名装机
 

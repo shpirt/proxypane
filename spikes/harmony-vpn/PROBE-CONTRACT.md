@@ -67,7 +67,7 @@ Extension 在创建 VPN 后先执行 B/BI（未保护，分别以 `SO_BINDTODEVI
 
 ## sing-box 会话（`singbox` 模式）
 
-`python3 spikes/harmony-vpn/build_probe.py --mode singbox --singbox-artifacts <目录>` 打包由 [`box_session.go.fixture`](../sing-box/box_session.go.fixture) 构建的 `libppsingbox.so`；脚本校验 ELF、SONAME 与 `PpBox*` 头文件 ABI，并移除其它模式输入。配置了 TCP 端点时，Extension 以 `172.19.0.1/30` 与端点、`192.0.2.1`、`172.19.0.0/30` 路由创建 VPN，把原 fd 借给 `boxStart(fd, config, filesDir, onProtect)`。
+按[探针构建步骤](README.md#构建)打包包含 [Go 会话包装](../../native/cores/sing-box/box_session.go.fixture)的 `libppsingbox.so`。脚本校验 ELF、SONAME 与 `PpBox*` 头文件 ABI，并移除其它模式输入。配置了 TCP 端点时，Extension 以 `172.19.0.1/30` 与端点、`192.0.2.1`、`172.19.0.0/30` 路由创建 VPN，把原 fd 借给 `boxStart(fd, config, filesDir, onProtect)`。
 
 | 入口 | 调用方与结果 |
 | --- | --- |

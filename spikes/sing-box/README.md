@@ -1,26 +1,6 @@
-# sing-box 内核构建与历史探针
+# sing-box 历史探针
 
-正式应用按[源码构建步骤](../../README.md#从零源码构建)准备输入和打包。
-
-## 会话包装（受控数据路径）
-
-[`box_session.go.fixture`](box_session.go.fixture) 导出 `PpBoxSetCallbacks`、`PpBoxStart`、`PpBoxClose`、`PpBoxMetric`、`PpBoxListGroups`、`PpBoxSelectNode`、`PpBoxProbe`、`PpBoxConnections` 等符号，直接以 `box.New → Start → Close` 运行并实现内部 `adapter.PlatformInterface`（TUN 副本、connect 前的平台保护回调、平台日志回调，正式应用写入[内存环](../../docs/logging.md#诊断包)）。它是实验与内核适配包装，当前正式激活的 ABI、构建标签与固定产物 SHA-256 以 [config/cores.json](../../config/cores.json) 为单一事实来源。其资源归属逻辑由 `native/cores/sing-box/session_owner.go.fixture` 提供；具体限制和证据见 [M2-002](../../docs/tasks/M2-002-session-coordinator.md)。当前产物由 [`build_box.py`](build_box.py) 从固定提交重建 OHOS Go 工具链并构建（`with_clash_api` 为 `PlatformLogWriter` 所必需；`with_utls` 为 REALITY/uTLS 出站所必需；`with_quic` 纳入 Hysteria/Hysteria2、TUIC、QUIC/HTTP3 DNS 与 QUIC 传输；`with_gvisor` 当前仅保留作对照，gVisor 默认端点在平台 TUN 上不可用）。依赖由 `go.sum` 与公共校验库校验。ldflags 含 `-buildid=`，使产物不随工作目录变化。
-
-```sh
-python3 spikes/sing-box/build_box.py \
-  --go-source <OHOS_GO_CLONE> --box-source <SING_BOX_CLONE> \
-  --native-sdk <NATIVE_SDK_ROOT> --bootstrap-root <HOST_GO_GOROOT> \
-  --work-dir <NEW_BUILD_DIRECTORY> \
-  --expect-sha256 <PINNED_ARTIFACT_SHA256>
-```
-
-工作目录须为不存在的新目录且不在输入树内。脚本只读取两个 clone 的固定 Git 对象，需联网下载 `go.sum` 锁定的模块。早期工具链对照见[可复现构建证据](../../docs/evidence/2026-10-08-repro-build.md)，带补丁的库与头文件复编结果见[统一快照验证](../../docs/evidence/2026-12-26-default-interface.md#统一快照与重置顺序)。
-
-构建器只在导出的源码副本应用[默认网络补丁](../../native/cores/sing-box/default-network.patch)。生成共享库前，`monitor-test` 在主机上用这份源码运行[网络监视器回归](../../native/cores/sing-box/tests/network_monitor_test.go.fixture)，覆盖快照校验、启动、断网、恢复和重置互斥。升级上游时按[物理网络快照与重置](../../docs/architecture.md#物理网络快照与重置)核对接口类型和重置顺序，重新判断是否仍需补丁。
-
-同一副本还应用[进程查询补丁](../../native/cores/sing-box/process-lookup.patch)。`process-sources` 使用目标工具链和正式构建标签执行 `go list`，要求 `common/process` 选择上游 `searcher_stub.go` 并排除 Linux 查询器与 socket 诊断实现。升级时复核上游对 `os.ErrInvalid` 的处理和[平台归属能力](../../docs/research/harmony-process-lookup.md)。此限制只针对进程查询。
-
-内核工作目录的 `manifest.json` 用 `patches`、`network_monitor` 和 `artifacts` 分别记录补丁、监视器和产物摘要。[应用构建清单](../../docs/architecture.md#编译选择与版本)另用 `librarySha256` 标识实际打包的输入库。
+正式应用的[内核构建器与 Go 会话包装](../../native/cores/sing-box/README.md)已迁至 `native/cores/sing-box/`。构建当前版本请按[源码构建步骤](../../README.md#从零源码构建)操作。
 
 ## M1 历史探针
 

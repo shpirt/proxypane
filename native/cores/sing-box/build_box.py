@@ -62,10 +62,10 @@ def main():
     if args.expect_sha256 is not None and (len(args.expect_sha256) != 64 or
                                            any(c not in "0123456789abcdef" for c in args.expect_sha256)):
         parser.error("--expect-sha256 must be 64 lowercase hex characters")
-    wrapper = Path(__file__).resolve().parent / "box_session.go.fixture"
-    root = Path(__file__).resolve().parents[2]
+    adapter = Path(__file__).resolve().parent
+    root = adapter.parents[2]
     patches = [root / name for name in PATCHES]
-    adapter = root / "native/cores/sing-box"
+    wrapper = adapter / "box_session.go.fixture"
     owner = adapter / "session_owner.go.fixture"
     monitor = adapter / "network_monitor.go.fixture"
     monitor_test = adapter / "tests/network_monitor_test.go.fixture"

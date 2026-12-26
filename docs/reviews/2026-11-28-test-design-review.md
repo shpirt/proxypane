@@ -46,7 +46,7 @@
 
 ## 5. 编译是否利用多核？按构建层分别判断
 
-- **sing-box 内核：已并行，但写死了并行度。** [构建环境](../../spikes/sing-box/build_box.py#L77-L81)过滤外部 Go 环境并设置 `GOMAXPROCS`；[共享库构建](../../spikes/sing-box/build_box.py#L123-L128)另设 `go build -p`。前者约束单个 Go 进程同时执行 Go 代码的并行度，后者限制构建命令并行数，不等于整棵进程树最多使用 4 核。本机可见 10 个逻辑 CPU；不能由配置推算实际利用率。建议将并行度参数化，默认保留 4，对同一源码、工具链、缓存条件分别试 4/6/8，比较墙钟、全进程树 CPU 时间、峰值内存与产物哈希，再决定是否提高默认值。
+- **sing-box 内核：已并行，但写死了并行度。** [构建环境](https://github.com/shpirt/proxypane/blob/f3533a0ccdc2e6c9bfb7d8a845db6597a0721de7/spikes/sing-box/build_box.py#L77-L81)过滤外部 Go 环境并设置 `GOMAXPROCS`；[共享库构建](https://github.com/shpirt/proxypane/blob/f3533a0ccdc2e6c9bfb7d8a845db6597a0721de7/spikes/sing-box/build_box.py#L123-L128)另设 `go build -p`。前者约束单个 Go 进程同时执行 Go 代码的并行度，后者限制构建命令并行数，不等于整棵进程树最多使用 4 核。本机可见 10 个逻辑 CPU；不能由配置推算实际利用率。建议将并行度参数化，默认保留 4，对同一源码、工具链、缓存条件分别试 4/6/8，比较墙钟、全进程树 CPU 时间、峰值内存与产物哈希，再决定是否提高默认值。
 - **正式 HAP：没有证据表明并行被关闭。** [Hvigor 配置](../../apps/harmony/hvigor/hvigor-config.json5#L5-L11)未覆盖并行选项，模板注明默认启用。更确定的开销是[正式构建入口](../../apps/harmony/build.py#L290-L355)每次完整打包都先 clean，再 build。建议开发迭代单列增量入口，以相同输入比较一次无改动重建和一次单文件修改；正式候选、可复现性与单内核隔离继续做干净构建和包/SBOM 检查。HAP 使用预构建内核，不应把两条构建耗时相加到每次开发打包。
 - **主机测试：部分独立编译确实串行。** [桥接主机入口](../../native/bridge/tests/run_tests.py)依次编译并运行三个独立二进制；[CI 入口](../../scripts/ci.py)也逐套等待。优先去掉重复编译；剩余独立目标可试共享 2–4 个槽位，分别统计首个失败时间与整轮用时。不要再叠加无上限的变异 worker；低 CPU 利用率也可能来自链接、I/O 或等待测试，不代表调高并行度一定有效。
 

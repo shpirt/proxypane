@@ -798,7 +798,7 @@ class CoreBuildScriptConsistencyTests(unittest.TestCase):
         core = next(c for c in registry["cores"] if c["id"] == "sing-box")
         build = core["build"]
         producer_rel = build["producer"]
-        self.assertEqual(producer_rel, "spikes/sing-box/build_box.py")
+        self.assertEqual(producer_rel, "native/cores/sing-box/build_box.py")
         producer_path = ROOT / producer_rel
         self.assertTrue(producer_path.is_file())
         spec = importlib.util.spec_from_file_location("build_box", producer_path)

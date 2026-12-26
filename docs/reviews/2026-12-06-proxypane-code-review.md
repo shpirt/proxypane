@@ -34,7 +34,7 @@
 
 R07 的旧断开要求已随[在线订阅更新](../configuration.md#订阅更新)演进。R10 的当前行为见[物理网络快照与重置](../architecture.md#物理网络快照与重置)和[熄屏清理](../architecture.md#熄屏清理)。R11 的隐私策略后来调整，系统日志不接收内核原文，复制与导出仍按 [ADR 0012](../decisions/0012-kernel-logs.md) 提示风险。
 
-**尚无关闭依据。** 在 `80af938` 的 [sing-box 会话包装](../../spikes/sing-box/box_session.go.fixture) 中，R23 对应的 `PpBoxCheckConfig` 仍忽略 `created.Close()` 的错误，R24 对应的 `platformInterface.OpenInterface` 仍只从 `Inet4Address` 收集本机地址。运行影响未复验。这两项不能据其他修复判为关闭。
+**尚无关闭依据。** 在 `80af938` 的 [sing-box 会话包装](https://github.com/shpirt/proxypane/blob/80af9385e4c607cf9e26e1b601ea40ba793ee86e/spikes/sing-box/box_session.go.fixture) 中，R23 对应的 `PpBoxCheckConfig` 仍忽略 `created.Close()` 的错误，R24 对应的 `platformInterface.OpenInterface` 仍只从 `Inet4Address` 收集本机地址。运行影响未复验。这两项不能据其他修复判为关闭。
 
 ## 最高风险 Top 5
 

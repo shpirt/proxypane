@@ -26,7 +26,7 @@ python3 scripts/affected.py --base <基线> --run --width sm --reuse build/check
 
 需要按需验收高危安全与状态不变量（凭据/错误脱敏、出站/路由/DNS 安全规则、单会话并发/取消/清理门禁、存储提交原子性与回滚、备份拒绝）的定向变异对照时，按[静态检查](workflow.md#静态检查)准备主机工具后执行 `python3 scripts/ci.py --with-mutations`。该入口仅保留高价值不变量并按需运行（如改动上述高危门禁或版本封板前）；日常开发、重构与普通 PR 仅运行默认 `scripts/ci.py` 与对应单元测试，不为常规格式校验或普通重构新增易碎的字符串替换变异体。
 
-改动默认网络适配时，[宿主测试](../tests/session/network.test.cjs)验证事件调度与下发。[上游监视器回归](../spikes/sing-box/README.md#会话包装受控数据路径)随内核源码构建执行，常规主机 CI 和复用已编译库均不运行该项。真机检查自动测速时，对照活跃组与空闲组的[周期请求](evidence/2026-12-26-default-interface.md#环境与复现)，仅首次探测成功无法证明周期任务正常。
+改动默认网络适配时，[宿主测试](../tests/session/network.test.cjs)验证事件调度与下发。[上游监视器回归](../native/cores/sing-box/README.md#会话包装受控数据路径)随内核源码构建执行，常规主机 CI 和复用已编译库均不运行该项。真机检查自动测速时，对照活跃组与空闲组的[周期请求](evidence/2026-12-26-default-interface.md#环境与复现)，仅首次探测成功无法证明周期任务正常。
 
 设备验收前按[构建复用与清理](workflow.md#构建复用与清理)核对本次构建结果与清单，另记实际签名安装包的摘要。不同签名包的设备结果不能直接合并为同一候选通过。
 

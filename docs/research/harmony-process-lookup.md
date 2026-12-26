@@ -19,7 +19,7 @@
 | 删除条件或整条规则 | 删除条件可能放宽匹配，删除整条规则会丢掉逻辑分支和原有动作。拒绝整个配置也会阻断其中可用的域名、地址等规则。 |
 | 接入平台归属查询 | 暂缓。可单独评估数字 UID。包名另需权限，进程名和可执行路径还需要独立来源。 |
 
-[构建补丁](../../native/cores/sing-box/process-lookup.patch)只调整 Go 文件的目标平台条件。OHOS 复用上游 [stub](https://github.com/SagerNet/sing-box/blob/36c518d82febfc36a2ce65ab5557ab14948e9afa/common/process/searcher_stub.go)，创建查询器时返回 `os.ErrInvalid`。固定版本的路由器识别这一结果，继续启动且不安装查询器。后续连接直接跳过查询，保留正常的 INFO 日志。升级时按[构建说明](../../spikes/sing-box/README.md#会话包装受控数据路径)重新核对。
+[构建补丁](../../native/cores/sing-box/process-lookup.patch)只调整 Go 文件的目标平台条件。OHOS 复用上游 [stub](https://github.com/SagerNet/sing-box/blob/36c518d82febfc36a2ce65ab5557ab14948e9afa/common/process/searcher_stub.go)，创建查询器时返回 `os.ErrInvalid`。固定版本的路由器识别这一结果，继续启动且不安装查询器。后续连接直接跳过查询，保留正常的 INFO 日志。升级时按[构建说明](../../native/cores/sing-box/README.md#会话包装受控数据路径)重新核对。
 
 **规则边界**　没有 `ProcessInfo` 时，[包名](https://github.com/SagerNet/sing-box/blob/36c518d82febfc36a2ce65ab5557ab14948e9afa/route/rule/rule_item_package_name.go)等依赖归属的条件为假。[原生逻辑](https://github.com/SagerNet/sing-box/blob/36c518d82febfc36a2ce65ab5557ab14948e9afa/route/rule/rule_abstract.go)仍生效。仅按包名拒绝的规则可能落空，给同一条件加 `invert: true` 反而可能拒绝所有连接。逻辑或中的其他分支仍可命中。不能用这些条件保证应用隔离。
 

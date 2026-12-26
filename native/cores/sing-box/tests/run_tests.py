@@ -18,7 +18,7 @@ def scoped_cache_dir(root, go_version, system_name=sys.platform, machine=platfor
 
 def writer_test(source):
     """Exercise production initialization and WriteMessage with offline Go substitutes."""
-    code = (source.parents[3] / 'spikes/sing-box/box_session.go.fixture').read_text()
+    code = (source.parent / 'box_session.go.fixture').read_text()
     init = code[code.index('writer := platformLogWriter'):code.index('created, err := box.New')]
     writer = code[code.index('type platformLogWriter struct'):code.index('var _ adapter.PlatformInterface')]
     if 'PlatformLogWriter: writer' not in code:
