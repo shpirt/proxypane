@@ -69,7 +69,7 @@ MUTATIONS = [
     ('selection accepts stale reply', SESSION,
      'if (!hot || !sameSession()) return;', 'if (!hot) return;', SELECTION),
     ('picker invalidates running selection', SESSION,
-     '(): boolean => this.sameSession(captured);', '(): boolean => sameTarget() && this.sameSession(captured);', SELECTION),
+     '(): boolean => this.sameSession(captured);', '(): boolean => this.ports.getSelectedProfileRef() === captured.runningRef && this.sameSession(captured);', SELECTION),
     ('mode sent after stop', EXECUTION,
      'if (!current()) return undefined;', '', 'ui_controllers.test.cjs'),
     ('stale read during replay', 'modules/contract/UiNodesController.ts',

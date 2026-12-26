@@ -295,7 +295,7 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 ### 命令与展示
 
-[会话操作](../modules/contract/SessionOperations.ts)从相同的状态派生展示忙碌、命令互斥和停止抢占权限。短策略写入保持开关外观，阻止再次启动，允许停止抢占。进入受控重启后由切换流程独占停启。首页电源键启用和点击共用 [powerAction](../apps/harmony/entry/src/main/ets/control/SessionPresentation.ets)，普通启动在 runConnect 再核对会话状态。重连与策略重启在各自的操作范围内执行内部启动。
+[会话操作](../modules/contract/SessionOperations.ts)从相同的状态派生展示忙碌、命令互斥和停止抢占权限。短策略写入保持开关外观，阻止再次启动，允许停止抢占。进入受控重启后由切换流程独占停启。首页电源键启用和点击共用 [powerAction](../apps/harmony/entry/src/main/ets/control/SessionPresentation.ets)，普通启动在 runConnect 再核对会话状态。手动重连、配置切换和策略变更需要重建时，共用[停止、等待释放和启动流程](../modules/contract/UiSessionController.ts)。手动重连直接停启时，启动获准即可结束等待。凡是扩展返回 `rebuild` 触发的重建，包括手动重连先尝试重载的情况，都按[配置热重载](#配置热重载)确认生效。
 
 ### 配置与会话
 

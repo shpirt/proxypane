@@ -1,6 +1,6 @@
 import {
-  SESSION_START_TIMEOUT_MS, Cancellation, SessionChangeResult, SessionDriver, SessionError, SessionPolicy,
-  SessionSnapshot, SessionState
+  SESSION_START_TIMEOUT_MS, Cancellation, policyAfterChange, SessionChangeResult, SessionDriver, SessionError,
+  SessionPolicy, SessionSnapshot, SessionState
 } from '@proxypane/contract';
 import { ReloadError } from './ResourceSessionDriver';
 
@@ -213,13 +213,8 @@ export class SessionCoordinator {
         this.currentOperationId = operationId;
         this.currentProfileRef = profileRef;
       }
-      // No core write occurred. Preserve the live member for an omitted shared choice.
-      const member = this.currentPolicy?.globalOutbound;
-      this.currentPolicy = policy !== undefined ? { ...policy } : undefined;
-      if (result === 'unchanged' && this.currentPolicy && member !== undefined &&
-        (this.currentPolicy.routingMode !== 'global' || !this.currentPolicy.globalOutbound)) {
-        this.currentPolicy.globalOutbound = member;
-      }
+      const member = result === 'unchanged' ? this.currentPolicy?.globalOutbound : undefined;
+      this.currentPolicy = policy !== undefined ? policyAfterChange(policy, member) : undefined;
       this.notify(result === 'unchanged');
       return result;
     } catch (error) {

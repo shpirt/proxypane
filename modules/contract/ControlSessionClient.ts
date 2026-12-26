@@ -5,7 +5,7 @@ import {
   ServerMessage, ServiceSnapshot, SetModeArgs, StartArgs, SubscribeArgs, TrafficSnapshot
 } from './ControlProtocol';
 import { ControlTransport, ControlTransportFactory, isEndpointGoneError } from './ControlTransport';
-import { sameAppProxyPolicy, SessionPolicy } from './RoutingPolicy';
+import { policyAfterChange, sameAppProxyPolicy, SessionPolicy } from './RoutingPolicy';
 import { SessionIdentity } from './Session';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'syncing' | 'service_ended';
@@ -255,9 +255,8 @@ export class ControlSessionClient {
     const baseline = !advanced && origin.policy?.globalOutbound === '' && current.policy?.globalOutbound ?
       { ...origin.policy, globalOutbound: current.policy.globalOutbound } : origin.policy;
     let expectedPolicy = change === 'rebuild' ? baseline : reload.policy;
-    if (change === 'unchanged' && expectedPolicy && baseline && expectedPolicy.routingMode === baseline.routingMode &&
-      (expectedPolicy.routingMode !== 'global' || !expectedPolicy.globalOutbound)) {
-      expectedPolicy = { ...expectedPolicy, globalOutbound: baseline.globalOutbound };
+    if (change === 'unchanged' && expectedPolicy && baseline && expectedPolicy.routingMode === baseline.routingMode) {
+      expectedPolicy = policyAfterChange(expectedPolicy, baseline.globalOutbound);
     }
     if (!change || !ack || !isRunning(ack) || !ack.profileRef ||
       ack.session.operationId !== (change === 'applied' ? reload.op : origin.session.operationId) ||
