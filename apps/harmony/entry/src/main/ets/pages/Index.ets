@@ -322,7 +322,7 @@ struct Index {
       busy: this.session.busy(),
       onPick: (tag: string): void => {
         this.showGlobalExitSheet = false;
-        this.runtime.sessionCtrl?.selectGlobalOutbound(tag).catch(() => { this.showToast(tr('could_not_apply_routing_policy')); });
+        this.runtime.sessionCtrl?.selectGlobalOutbound(tag).catch(() => { this.showToast(tr('outbound_switch_failed')); });
       }
     })
   }

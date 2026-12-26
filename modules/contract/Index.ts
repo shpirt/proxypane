@@ -29,7 +29,7 @@ export {
 export {
   appProxyCount, AppProxyCount, canCancelConnection, canStartConnection, canStopConnection, describeUserError, formatAppProxySummary, formatByteCount,
   formatByteRate, formatDnsStrategyLabel, formatDuration, formatProbeDelay, formatRoutingModeLabel,
-  formatLogLevel, formatLogMessage, formatServiceStateLabel, LogRow, visibleLogRows, visibleLogs
+  formatLogLevel, formatLogMessage, formatServiceStateLabel, LogRow, PolicyTarget, visibleLogRows, visibleLogs
 } from './UiFormat';
 export {
   AppProxyMode, DEFAULT_SESSION_POLICY, DnsStrategy, GlobalSelection, normalizeSessionPolicy, ProfileRoutingCapabilities, RoutingMode,

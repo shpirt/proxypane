@@ -550,7 +550,7 @@ for (const timing of ['before entry', 'before exit', 'during reload', 'offline']
       assert.equal(reloads, reloading ? 1 : 0, 'only the subscription may have started a reload');
       const pendingMessage = tr('profile_update_pending');
       assert.deepEqual(alerts, online ? [pendingMessage] : []);
-      assert.equal(h.logs.includes('message:session.profile_busy'), false, 'no duplicate coordinator toast');
+      assert.deepEqual(h.toasts, [], 'no duplicate coordinator toast');
       if (online) assert.equal(views.some(view => view.applying || view.reconnecting), false);
       if (editing) assert.equal(views.at(-1).mode, 'profile');
 
@@ -565,7 +565,7 @@ for (const timing of ['before entry', 'before exit', 'during reload', 'offline']
         assert.equal(h.session.currentPolicy().appProxyMode, 'all');
         assert.equal(h.session.isSessionConnected(), true);
         assert.equal(h.calls.filter(([op]) => op === 'stop').length, 1);
-        assert.deepEqual(alerts, [pendingMessage, tr('app_rules_reconnecting')]);
+        assert.deepEqual(alerts, [pendingMessage]);
       }
     } finally {
       download.resolve();
@@ -646,13 +646,13 @@ test('an online policy restart cannot stop the tunnel during a profile write', a
     binding.controller.refreshSingle('prof-a');
     h.client.reload = async () => 'rebuild';
     const policy = { ...h.session.currentPolicy(), appProxyMode: 'all' };
-    await h.session.applyPolicyChange(policy);
+    await h.session.applyPolicyChange(policy, 'apps');
     assert.equal(h.session.isSessionConnected(), true);
     assert.equal(h.calls.some(([op]) => op === 'stop'), false);
     assert.notEqual(h.session.currentPolicy().appProxyMode, 'all');
     download.resolve();
     await drain();
-    await h.session.applyPolicyChange(policy);
+    await h.session.applyPolicyChange(policy, 'apps');
     assert.equal(h.session.currentPolicy().appProxyMode, 'all');
     assert.equal(h.session.isSessionConnected(), true);
   } finally {

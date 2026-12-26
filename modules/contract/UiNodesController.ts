@@ -337,6 +337,8 @@ export class UiNodesController {
     const active = this.selection;
     action().catch((error: Error): void => {
       if (this.disposed || (active && (active !== this.selection || !active.current()))) return;
+      // A standalone refresh already publishes its own error and retry on the nodes page.
+      if (!active && this.runtimeGroupsState === 'error') return;
       const code = error?.message ?? 'core_error';
       this.ports.onToast(describeUserError(code));
     }).finally((): void => {

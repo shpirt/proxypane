@@ -184,15 +184,13 @@ export class UiAppProxyEditor {
     // A refresh can start after entry. Check again before publishing a reconnect.
     const shouldApply = changed && !this.editBlocked();
     this.applying = shouldApply;
-    let failed = false;
     if (shouldApply) {
       const reconnecting = this.session.isVpnSessionActive();
       this.publish({ mode: draft.mode, bundles: activeList(draft).slice(), applying: true, reconnecting: reconnecting });
-      if (reconnecting) this.toast(tr('app_rules_reconnecting'));
       try {
-        await this.session.applyPolicyChange(next);
+        await this.session.applyPolicyChange(next, 'apps');
       } catch (_error) {
-        failed = true;
+        if (!this.disposed) this.toast(tr('app_rules_failed'));
       }
     }
     this.applying = false;
@@ -200,12 +198,6 @@ export class UiAppProxyEditor {
     const policy = this.session.currentPolicy();
     this.publish({ mode: policy.appProxyMode ?? 'profile', bundles: policy.appProxyBundles ?? [],
       applying: false, reconnecting: false });
-    if (failed || (shouldApply && !sameAppProxyPolicy(next, policy))) {
-      const errorText = this.session.snapshot().userErrorText;
-      const specific = errorText === tr('error_apps_self_excluded') || errorText === tr('error_apps_limit_with_self') ||
-        errorText === tr('error_profile_apply_required');
-      this.toast(specific ? errorText : tr('app_rules_failed'));
-    }
   }
 
   isEditing(): boolean {

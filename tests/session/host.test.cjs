@@ -305,7 +305,7 @@ async function checkSharedSelectionChange(routingMode, action, rebuild = false) 
     if (discovery) {
       // The first group read completes during an equivalent change. The next
       // change must recognize the same live member without replacing the core.
-      const change = appProxyMode => h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode });
+      const change = appProxyMode => h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode }, 'apps');
       const first = change('all');
       await tick();
       assert.equal(discovery.preparing, true);
@@ -346,7 +346,7 @@ async function checkSharedSelectionChange(routingMode, action, rebuild = false) 
       }
     } else {
       change = action === 'dns' ? h.session.changeDnsStrategy('ipv4_only') :
-        h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' });
+        h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' }, 'apps');
     }
     await tick();
     selection.resolve();

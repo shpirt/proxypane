@@ -48,7 +48,7 @@ async function checkPowerCommands() {
     }
     if (phase === 'starting') s.runConnect();
     if (phase === 'offlineEdit' || phase === 'hot') pending = s.changeRoutingMode('direct');
-    if (phase === 'restart') pending = s.applyPolicyChange({ ...s.currentPolicy(), appProxyMode: 'all' });
+    if (phase === 'restart') pending = s.applyPolicyChange({ ...s.currentPolicy(), appProxyMode: 'all' }, 'apps');
     if (phase === 'reload') {
       const reload = h.client.reload;
       h.client.reload = async (...args) => { await gate.promise; return reload(...args); };
@@ -112,7 +112,7 @@ async function checkRestartConfirmation() {
     if (path === 'manual') s.runReconnect();
     if (path === 'profile') s.runReloadSelectedProfile();
     if (path === 'policy') pending = s.changeDnsStrategy('prefer_ipv4');
-    if (path === 'apps') pending = s.applyPolicyChange({ ...s.currentPolicy(), appProxyMode: 'all' });
+    if (path === 'apps') pending = s.applyPolicyChange({ ...s.currentPolicy(), appProxyMode: 'all' }, 'apps');
     await drain();
     const order = h.calls.map(([name]) => name).filter(name => ['reload', 'stop', 'settle', 'start'].includes(name));
     const expected = ['stop', 'settle', 'start'];
@@ -136,6 +136,38 @@ async function checkRestartConfirmation() {
 }
 
 async function checkPolicyRestart() {
+  for (const failure of ['replaced', 'cleanup']) {
+    const h = observe();
+    const s = h.session;
+    await s.connectVpn();
+    h.client.reloadResult = 'rebuild';
+    if (failure === 'replaced') {
+      h.client.stop = async () => {
+        // A single stop can observe the replacement before rejecting its stale target.
+        h.calls.push(['stop']);
+        s.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'other'), profileRef: 'prof-a:r1' });
+        throw new Error('stale_operation');
+      };
+    } else {
+      h.client.stopResult = { ended: true, snapshot: makeSnapshot('ending', 'Failed', s.getOperationId(), 'cleanup_failed') };
+    }
+    await s.changeDnsStrategy('prefer_ipv4');
+    assert.equal(h.count('start'), 1);
+    assert.deepEqual(h.persistedPolicies, []);
+    if (failure === 'replaced') {
+      assert.equal(h.count('stop'), 1);
+      assert.equal(s.getOperationId(), 'other');
+      assert.equal(h.events.some(([, kind]) => kind === 'unconfirmed'), false);
+      assert.equal(s.snapshot().userErrorText, '');
+      assert.deepEqual(h.toasts, []);
+    } else {
+      assert.equal(s.snapshot().userErrorText, tr('error_cleanup_failed'));
+      assert.deepEqual(h.toasts, [tr('policy_unconfirmed')]);
+    }
+    s.dispose();
+    h.nodesCtrl.dispose();
+  }
+
   for (const stage of ['stop', 'settle', 'start', 'throw']) {
     const hold = Promise.withResolvers();
     const h = observe({
@@ -177,9 +209,9 @@ async function checkPolicyRestart() {
     if (stage === 'settle') {
       assert.deepEqual(h.persistedPolicies, [{ ...before, dnsStrategy: 'prefer_ipv4' }]);
     } else {
-      const message = stage === 'throw' ? 'policy.apply_failed' :
-        tr(stage === 'stop' ? 'policy_stopping' : 'policy_unconfirmed');
-      assert.ok(h.logs.includes('message:' + message), stage);
+      assert.deepEqual(h.toasts, [tr(stage === 'stop' ? 'policy_stopping' : 'policy_unconfirmed')], stage);
+      if (stage === 'stop') assert.equal(s.snapshot().userErrorText, tr('error_stop_timeout'));
+      if (stage === 'throw') assert.equal(s.snapshot().userErrorText, tr('error_core_start'));
       assert.deepEqual(s.currentPolicy(), before);
       assert.deepEqual(h.persistedPolicies, []);
       if (stage === 'throw') {

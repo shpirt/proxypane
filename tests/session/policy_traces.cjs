@@ -160,7 +160,7 @@ async function controlled({ h, s, client, wait, finish, count }) {
     return wait('start');
   };
   return step => {
-    if (step === 'switch') s.applyPolicyChange({ ...s.currentPolicy(), appProxyMode: 'all' });
+    if (step === 'switch') s.applyPolicyChange({ ...s.currentPolicy(), appProxyMode: 'all' }, 'apps');
     if (step === 'online') {
       online = true;
       s.observeSnapshot(target);

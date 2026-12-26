@@ -78,23 +78,40 @@ export struct LogDestination {
 ''')
     logs.write_text("import { MonitoringSignals, monitoringSignals } from '../control/MonitoringSignals';\nimport { logSample } from '../control/UITestPages';\n" + logs.read_text())
     runtime = root / 'control/EntryRuntime.ets'
+    validation = "this.profiles ? this.profiles.validate(policy, ref) : 'store_error'"
+    replace(runtime, validation, f"""{{
+        const signals = uiSignals();
+        const refusal = signals.nextPolicyError;
+        signals.nextPolicyError = '';
+        if (refusal) return refusal;
+        return {validation};
+      }}""")
     replace(runtime, "readHistory: (): ProcessGroup[] => readLifecycleLog(this.context?.filesDir)", "readHistory: (): ProcessGroup[] => historySample()")
     replace(runtime, 'connectionSession(): string {', """connectionSession(): string {
     if (monitoringSignals().connections) return 'sample';""")
     replace(runtime, 'this.client.listConnections(current)', 'connectionsSample()')
     replace(runtime, 'this.client.changeConnections(args)', 'rejectClose(args)')
     replace(runtime, 'this.client.connectionCounts()', 'Promise.resolve({ active: 2, closed: 1, all: 3 })')
-    runtime.write_text("import { monitoringSignals } from './MonitoringSignals';\nimport { connectionsSample, rejectClose, historySample } from './UITestPages';\n" + runtime.read_text())
+    runtime.write_text("import { uiSignals } from './UiSignals';\n"
+                       "import { monitoringSignals } from './MonitoringSignals';\n"
+                       "import { connectionsSample, rejectClose, historySample } from './UITestPages';\n" + runtime.read_text())
     index = root / 'pages/Index.ets'
     index.write_text("import { monitoringSignals } from '../control/MonitoringSignals';\n" + index.read_text())
     inject_home(index)
+    # N04 uses the existing offline list as the last known data. Only the error
+    # projection is online. A real retry clears the simulated state without a VPN.
+    replace(index, 'display: this.nodeDisplay,\n              isConnected: this.session.online(),',
+            """display: this.nodeDisplay,
+              isConnected: this.session.online() ||
+                (uiSignals().filtered && this.nodes.snapshot.runtimeGroupsState === 'error'),""")
     # Observe presentation requests without exporting files or changing the clipboard.
     replace(index, "this.copyPlainText(tr('visible_logs'), text);",
             "monitoringSignals().share = text.includes('sample.example') ? 'copy' : 'empty';")
     replace(index, 'onExport: (): void => { this.exportDiagnostics(); }',
             "onExport: (): void => { monitoringSignals().share = 'export'; }")
     toast = 'this.getUIContext().getPromptAction().showToast({ message: message, duration: 1800 });'
-    replace(index, toast, toast + "\n      monitoringSignals().toast = message;")
+    replace(index, toast, toast + "\n      monitoringSignals().toast = message;"
+            "\n      uiSignals().policyToasts?.push(message);")
     # Pages tests never touch the installed app's persisted preferences.
     preferences.write_text("""import { ConnectionStateFilter, LanguagePreference } from '@proxypane/contract';
 import { uiSignals } from './UiSignals';
@@ -118,6 +135,10 @@ export function writeFilter(value: ConnectionStateFilter): boolean {
 def inject_home(index):
     index.write_text("import { homeSample } from '../control/UITestPages';\n" + index.read_text())
     replace(index, '  aboutToAppear(): void {', '''  private readonly sampleHome = (phase: string): void => {
+    if (phase === 'nodes-stale') {
+      this.runtime.nodesCtrl?.setRoutingReadState('error');
+      return;
+    }
     const state = this.runtime.sessionCtrl?.snapshot();
     if (!state || this.catalog.profiles.length !== 2) throw new Error('Missing home fixture');
     const refreshing = phase === 'refreshing';
