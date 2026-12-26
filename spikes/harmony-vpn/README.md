@@ -28,13 +28,17 @@ Go 模式先按 [Go 构建探针](../native-core/README.md) 生成固定来源�
 python3 spikes/harmony-vpn/build_probe.py --mode go --go-artifacts "<GO_BUILD_DIRECTORY>/artifacts"
 ```
 
-singbox 模式使用 `python3 spikes/harmony-vpn/build_probe.py --mode singbox --singbox-artifacts "<BOX_ARTIFACTS>"`，目录须包含探针所需的库和头文件。
+`singbox` 模式使用[正式构建器](../../native/cores/sing-box/README.md#构建与校验)同一次构建生成的 `libppsingbox.so` 和 `libppsingbox.h`。[M1 配置校验探针](../sing-box/README.md)的同名库仅导出校验入口，缺少会话所需的 `PpBox*` 接口。
+
+```sh
+python3 spikes/harmony-vpn/build_probe.py --mode singbox --singbox-artifacts "<BOX_BUILD_DIRECTORY>/artifacts"
+```
 
 统一使用本目录脚本进行构建与模式切换。go 模式先检查输入文件、ELF64/AArch64/DYN、精确 SONAME `libppgoprobe.so`，以及生成头文件中的标量和完整会话 ABI：`PpGoAdd`、`PpGoSessionStart`、`PpGoSessionStartObserved`、`PpGoSessionNext`、`PpGoSessionCancel`、`PpGoSessionJoin`、`PpGoSessionRelease` 和 `PpGoSessionMetric`。旧标量阶段的库/头文件组合不满足会话 ABI，须重新构建，不能只补头文件。
 
 输入检查后，将本探针输入复制到已忽略的 `.probe-inputs/`，记录摘要并选择模式；随后依次调用 `devecocli build clean` 与模块构建，检查最终 HAP 中的 Native 库清单。Native-only 会移除本探针先前的 Go 输入，最终包不得含 Go 库；Go 入口明确报未启用。未指定模式、缺少 Go 输入、SONAME 或头文件 ABI 不符都会失败，不能静默回退。头文件检查不替代实际链接、包检查或设备加载验证。
 
-CMake 只通过一个 `SHARED IMPORTED` 目标链接和打包 Go 库，不同时使用 `entry/libs/`。Go 产物须带 SONAME，消费者按 `libppgoprobe.so` 名称加载；禁用消费者构建 RPATH。最终仍需检查 ELF 的 `DT_NEEDED`、`RPATH/RUNPATH` 和 HAP，不能由 CMake 声明推断设备能够加载。
+本探针的 [CMake](entry/src/main/cpp/CMakeLists.txt) 通过 `SHARED IMPORTED` 目标链接和打包所选库，禁用消费者构建 RPATH。`go` 模式要求 SONAME 为 `libppgoprobe.so`，`singbox` 模式要求 `libppsingbox.so`。最终仍需检查 ELF 的 `DT_NEEDED`、`RPATH/RUNPATH` 和 HAP。正式应用按[单核装载](../../docs/architecture.md#单核装载)在运行时加载内核。
 
 仓库所附配置保留空的 `signingConfigs`，不引用签名配置。输出为 `entry/build/default/outputs/default/entry-default-unsigned.hap`；未签名产物不能作为装机成功的证据。构建脚本还从仓库复制 `modules/profile-store`。工程引用本地 Native 类型声明，`entry/oh-package-lock.json5` 固定该引用。SDK、CLI 缓存、生成头文件、库、日志和签名材料不入库。构建后可从 `spikes/harmony-vpn` 执行 `devecocli check lint`。
 
