@@ -12,6 +12,42 @@ function catalog(rev, writeBlocked = false, id = 'prof-a') {
   return new ProfileSnapshot({ profiles: [selectedMeta], selectedProfileId: id, selectedMeta, writeBlocked });
 }
 
+test('home and both pickers distinguish a confirmed running profile from the saved selection', t => {
+  const h = setupHarness({ authoritativeStart: true });
+  t.after(() => { h.session.dispose(); h.nodesCtrl.dispose(); });
+  const view = new SessionPresentation();
+  const a = { id: 'prof-a', current: { rev: 1 }, quota: { total: 1024 } };
+  const b = { id: 'prof-b', current: { rev: 1 }, quota: { total: 2048 } };
+  const list = new ProfileSnapshot({ profiles: [a, b], selectedProfileId: b.id, selectedMeta: b });
+  assert.equal(view.homeProfile(list), b);
+  h.client.connected = true;
+  h.client.connectionStatus = 'connected';
+  h.session.observeStatus('connected');
+  h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'op'), profileRef: 'prof-a:r1' });
+  const state = h.session.snapshot();
+  view.update(state, h.session);
+  assert.equal(view.homeProfile(list), a);
+  assert.equal(view.homeProfile(catalog(1, false, b.id)), undefined, 'a missing A cannot borrow B or its quota');
+  assert.equal(view.profileNotice(a.id, list), 'in_use');
+  assert.equal(view.profileNotice(b.id, list), 'profile_not_applied');
+  assert.equal(view.profileNotice(a.id, catalog(1)), '');
+  assert.equal(view.profileNotice('other', list), '');
+  for (const phase of ['switching', 'reconnecting']) {
+    view.update({ ...state, profileSwitch: { id: b.id, phase } }, h.session);
+    assert.equal(view.profileNotice(a.id, list), '');
+    assert.equal(view.profileNotice(b.id, list), 'profile_' + phase);
+  }
+  view.update({ ...state, connectionStatus: 'syncing' }, h.session);
+  assert.equal(view.homeProfile(list), undefined);
+  assert.equal(view.profileNotice(b.id, list), '');
+  h.client.connected = false;
+  h.client.connectionStatus = 'service_ended';
+  h.session.observeServiceEnded(false);
+  view.update({ ...h.session.snapshot(), profileSwitch: { id: b.id, phase: 'failed' } }, h.session);
+  assert.equal(view.homeProfile(list), b);
+  assert.equal(view.profileNotice(b.id, list), '');
+});
+
 test('a replacement revision on the selected card permits retry until the service confirms it', async t => {
   const h = setupHarness({ authoritativeStart: true });
   t.after(() => { h.session.dispose(); h.nodesCtrl.dispose(); });
@@ -32,6 +68,7 @@ test('a replacement revision on the selected card permits retry until the servic
   assert.equal(await h.session.reloadSelectedProfile(), false);
   view.update(h.session.snapshot(), h.session);
   assert.equal(view.profileSwitch?.phase, 'failed');
+  assert.equal(view.profileNotice('prof-a', target), 'profile_update_not_applied');
   assert.equal(view.canSelectProfile('prof-a', target), true);
 
   h.client.reloadError = null;
@@ -39,6 +76,7 @@ test('a replacement revision on the selected card permits retry until the servic
   view.update(h.session.snapshot(), h.session);
   assert.equal(view.profileSwitch, undefined);
   assert.equal(view.profileMismatch(target), false);
+  assert.equal(view.profileNotice('prof-a', target), '');
   assert.equal(view.canSelectProfile('prof-a', target), false);
 });
 

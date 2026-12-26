@@ -10,7 +10,7 @@ import {
   AppProxyCount, AppProxyView, ConnectionCounts, CoreDescriptor, formatAppProxyBento, formatServiceStateLabel, isControlEnabled,
   RoutingMode, UiSessionCoordinator
 } from '@proxypane/contract';
-import { ProfileMeta } from '@proxypane/profile-store';
+import { formatProfileRefSafe, ProfileMeta } from '@proxypane/profile-store';
 import {
   tabHeaderPadding,
   tabHeaderMinHeight,
@@ -41,6 +41,8 @@ function controlCardPadding(widthBp: WidthBreakpoint): Padding {
 @ComponentV2
 struct HomeProfileSection {
   @Require @Param profile: ProfileMeta;
+  @Require @Param title: string;
+  @Param showDetails: boolean = true;
   @Param disabled: boolean = false;
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Event onOpen: () => void = (): void => {};
@@ -50,12 +52,12 @@ struct HomeProfileSection {
       NavigationRowContent({
         minHeight: isMediumOrLarger(this.widthBp) && !isLargeBreakpoint(this.widthBp) && this.profile.quota === null ?
           74 : ThemeSpacing.rowMinHeight,
-        label: tr('current_profile'),
+        label: this.title,
         value: this.profile.name,
         valueColor: ThemeColors.textPrimary
       })
 
-      if (isMediumOrLarger(this.widthBp) && this.profile.quota === null) {
+      if (this.showDetails && isMediumOrLarger(this.widthBp) && this.profile.quota === null) {
         Divider().strokeWidth('1px').color(ThemeColors.divider)
         Row({ space: 8 }) {
           Text(formatProfileSource(this.profile))
@@ -72,7 +74,7 @@ struct HomeProfileSection {
         .width('100%')
         .padding({ left: 16, right: 16 })
         .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-      } else if (isMediumOrLarger(this.widthBp)) {
+      } else if (this.showDetails && isMediumOrLarger(this.widthBp)) {
         Text(formatProfileSummaryLine(this.profile))
           .fontSize(ThemeFont.body)
           .fontColor(ThemeColors.textMuted)
@@ -82,7 +84,7 @@ struct HomeProfileSection {
           .padding({ left: 16, right: 16, bottom: 12 })
       }
 
-      if (this.profile.quota !== null) {
+      if (this.showDetails && this.profile.quota !== null) {
         Column() {
           ProfileQuotaSummary({ quota: this.profile.quota, widthBp: this.widthBp })
         }
@@ -157,7 +159,6 @@ export struct HomeTab {
   @Param controller: UiSessionCoordinator | undefined = undefined;
 
   @Event notify: (message: string) => void = (): void => {};
-  @Event onOpenLogs: () => void = (): void => {};
   @Event onOpenNodes: () => void = (): void => {};
   @Event onOpenProfiles: () => void = (): void => {};
   @Event onOpenAddProfile: () => void = (): void => {};
@@ -195,19 +196,6 @@ export struct HomeTab {
       this.catalog.selected.status === 'unreadable';
   }
 
-  private hasUrlWarning(): boolean {
-    return this.catalog.selected?.status === 'url_unreadable';
-  }
-
-  private displayProfile(): ProfileMeta | undefined {
-    return this.catalog.find(this.session.runningProfileId) ?? this.catalog.selected;
-  }
-
-  private hasProfileMismatch(): boolean {
-    const phase = this.session.profileSwitch?.phase;
-    return phase !== 'switching' && phase !== 'reconnecting' && this.session.profileMismatch(this.catalog);
-  }
-
   private dotColor(): Resource {
     if (this.isSessionConnected()) {
       return ThemeColors.statusOk;
@@ -222,7 +210,7 @@ export struct HomeTab {
       return ThemeColors.statusError;
     }
     if ((this.session.displayStatus === 'service_ended' && this.session.serviceEndedAbnormal) ||
-      this.session.homeErrorKind === 'auth_denied' || this.session.homeErrorKind === 'vpn_conflict' || this.hasUrlWarning()) {
+      this.session.homeErrorKind === 'auth_denied' || this.session.homeErrorKind === 'vpn_conflict') {
       return ThemeColors.statusWarn;
     }
     return ThemeColors.textMuted;
@@ -444,31 +432,10 @@ export struct HomeTab {
       !this.hasBodyError();
   }
 
-  private statusNoticeColor(): Resource {
-    if (this.hasUserErrorNotice()) {
-      return ThemeColors.statusError;
-    }
-    if (this.hasProfileMismatch() || this.hasUrlWarning() || this.session.serviceEndedAbnormal) {
-      return ThemeColors.statusWarn;
-    }
-    return ThemeColors.statusError;
-  }
-
   private statusNotice(): string {
-    const messages: string[] = [];
-    if (this.hasProfileMismatch()) {
-      messages.push(tr('profile_reconnect', [String(this.catalog.selected?.name ?? '')]));
-    } else if (this.session.displayStatus === 'service_ended' && this.session.serviceEndedAbnormal &&
-      this.session.userErrorText.length === 0) {
-      messages.push(tr('cause_unknown'));
-    }
-    if (this.hasUserErrorNotice()) {
-      messages.push(this.session.userErrorText);
-    }
-    if (this.hasUrlWarning() && !this.hasBodyError()) {
-      messages.push(tr('subscription_repair_hint'));
-    }
-    return messages.join('\n');
+    if (this.hasUserErrorNotice()) return this.session.userErrorText;
+    return this.session.displayStatus === 'service_ended' && this.session.serviceEndedAbnormal &&
+      !this.session.userErrorText ? tr('cause_unknown') : '';
   }
 
   @Builder
@@ -476,9 +443,9 @@ export struct HomeTab {
     Row({ space: 6 }) {
       if (this.statusNotice().length > 0) {
         Text(this.statusNotice())
-          .id(this.hasUserErrorNotice() ? 'error-banner' : (this.hasUrlWarning() ? 'home-url-warning-banner' : 'error-banner'))
+          .id('error-banner')
           .fontSize(ThemeFont.alert)
-          .fontColor(this.statusNoticeColor())
+          .fontColor(this.hasUserErrorNotice() ? ThemeColors.statusError : ThemeColors.statusWarn)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
@@ -490,38 +457,6 @@ export struct HomeTab {
               confirm: { value: tr('got_it'), action: (): void => {} }
             });
           })
-        if (this.hasProfileMismatch()) {
-          Button(tr('reconnect_now'))
-            .id('home-reconnect-btn')
-            .enabled(!this.isTransitionBusy() && !this.catalog.busy)
-            .onClick((): void => {
-              if (this.hasProfileMismatch() && !this.isTransitionBusy() && !this.catalog.busy && this.policyReady()) {
-                this.controller?.runReconnect();
-              }
-            })
-            .fontSize(ThemeFont.caption)
-            .height(ThemeSpacing.touchMinHeight)
-            .fontColor(ThemeColors.accentText)
-            .backgroundColor(ThemeColors.bgSub)
-        } else if (this.session.displayStatus === 'service_ended' && this.session.serviceEndedAbnormal) {
-          Button(tr('view_logs'), { type: ButtonType.Normal })
-            .id('home-view-logs-btn')
-            .padding({ left: 3, right: 3 })
-            .fontSize(ThemeFont.body)
-            .fontWeight(FontWeight.Regular)
-            .height(44)
-            .fontColor(ThemeColors.accentText)
-            .backgroundColor(Color.Transparent)
-            .onClick((): void => { this.onOpenLogs(); })
-        } else if (this.hasUrlWarning()) {
-          Button(tr('go_to_profiles'))
-            .id('home-url-warning-btn')
-            .fontSize(ThemeFont.caption)
-            .height(ThemeSpacing.touchMinHeight)
-            .fontColor(ThemeColors.accentText)
-            .backgroundColor(ThemeColors.bgSub)
-            .onClick((): void => { this.onOpenProfiles(); })
-        }
       } else if (this.isSessionConnected()) {
         Text(tr('connected_for'))
           .fontSize(ThemeFont.body)
@@ -809,27 +744,41 @@ export struct HomeTab {
     .width('100%')
     .padding(controlCardPadding(this.widthBp))
     .constraintSize({
-      minHeight: this.useMediumRow() && this.displayProfile()?.quota !== null ? 150 : 0
+      minHeight: this.useMediumRow() && this.homeProfile?.quota ? 150 : 0
     })
     .justifyContent(FlexAlign.Center)
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
   }
 
+  @Computed
+  get homeProfile(): ProfileMeta | undefined {
+    return this.session.homeProfile(this.catalog);
+  }
+
   @Builder
   private buildProfileCard() {
-    if (this.displayProfile()) {
+    if (this.homeProfile) {
       HomeProfileSection({
-        profile: this.displayProfile()!,
+        profile: this.homeProfile,
+        title: this.session.showSelection() ? tr('selected_profile') : tr('current_profile'),
+        // The catalog has no historical quota, node count or update time for a superseded revision.
+        showDetails: this.session.showSelection() || this.session.runningProfileRef === formatProfileRefSafe(this.homeProfile),
         widthBp: this.widthBp,
         disabled: this.isTransitionBusy(),
         onOpen: (): void => { if (this.policyReady()) this.onOpenSwitchProfile(); }
       })
-    } else {
-      // A failed catalog read can leave a list for retry, but no confirmed selection.
+    } else if (!this.session.showSelection() && !this.session.runningProfileId) {
       NavigationRow({
         rowId: 'home-profile-row',
-        label: tr('current_profile'),
+        label: tr('profile_confirming'),
+        disabled: this.isTransitionBusy(),
+        onTap: this.onOpenProfiles
+      })
+    } else {
+      NavigationRow({
+        rowId: 'home-profile-row',
+        label: this.session.showSelection() ? tr('selected_profile') : tr('current_profile'),
         value: tr('profile_unavailable'),
         onTap: this.onOpenProfiles
       })

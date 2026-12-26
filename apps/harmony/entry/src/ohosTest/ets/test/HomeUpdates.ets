@@ -1,4 +1,4 @@
-import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
+import { abilityDelegatorRegistry, Driver, MatchPattern, ON } from '@kit.TestKit';
 import { appLabel, inside, reopenDuringExit, required, restart, tab, tap } from './Actions';
 import { bounds, gone, openSetting } from './Checks';
 
@@ -29,30 +29,52 @@ export async function homeUpdates(driver: Driver): Promise<void> {
   await gone(driver, 'switch-profile-item-0');
   await publish('first');
   await required(driver, 'disconnect-btn');
+  await inside(driver, 'home-profile-row', await appLabel('current_profile'));
   await traffic(driver, '00:00:03', '12 KB/s', '4 KB/s', '36 KB', '12 KB');
   await publish('tick');
   await traffic(driver, '00:00:04', '19 KB/s', '7 KB/s', '55 KB', '19 KB');
   const status = await bounds(driver, 'home-status-card');
   const next = await bounds(driver, 'home-policy-groups-row');
-  for (const phase of ['mismatch', 'refreshing', 'mismatch']) {
+  await publish('mismatch');
+  await inside(driver, 'home-profile-row', 'UI-B');
+  const quota = ON.text('321 B', MatchPattern.CONTAINS).within(ON.id('home-profile-row'));
+  if (!await driver.waitForComponent(quota, 3000)) throw new Error('Missing running quota');
+  await traffic(driver, '00:00:04', '19 KB/s', '7 KB/s', '55 KB', '19 KB');
+  if (await driver.findComponent(ON.id('home-reconnect-btn')) || await driver.findComponent(ON.id('error-banner')) ||
+    !await driver.findComponent(ON.id('disconnect-btn').enabled(true)) ||
+    (await bounds(driver, 'home-status-card')).bottom !== status.bottom ||
+    (await bounds(driver, 'home-policy-groups-row')).top !== next.top) {
+    throw new Error('Profile mismatch changed the home controls');
+  }
+  await publish('revision');
+  await inside(driver, 'home-status-card', '00:00:06');
+  await inside(driver, 'home-profile-row', 'UI-B');
+  if (await driver.findComponent(quota)) throw new Error('Wrong revision quota on home');
+  await publish('mismatch');
+  if (!await driver.waitForComponent(quota, 3000)) throw new Error('Quota not restored for matching revision');
+  await tap(driver, 'home-profile-row');
+  await inside(driver, 'switch-profile-item-1', await appLabel('in_use'));
+  await inside(driver, 'switch-profile-item-0', await appLabel('profile_not_applied'));
+  for (const phase of ['refreshing', 'mismatch']) {
     await publish(phase);
-    if (!await driver.waitForComponent(ON.id('home-reconnect-btn').enabled(phase !== 'refreshing'), 3000)) {
-      throw new Error('Unexpected reconnect availability during ' + phase);
-    }
-    if (!await driver.findComponent(ON.id('disconnect-btn').enabled(true))) throw new Error('Disconnect blocked');
-    await inside(driver, 'home-profile-row', 'UI-B');
-    if ((await bounds(driver, 'home-status-card')).bottom !== status.bottom ||
-      (await bounds(driver, 'home-policy-groups-row')).top !== next.top) {
-      throw new Error('Reconnect notice moved the home controls');
+    if (!await driver.waitForComponent(ON.id('switch-profile-item-0').enabled(phase !== 'refreshing'), 3000)) {
+      throw new Error('Unexpected retry availability during ' + phase);
     }
   }
+  await tap(driver, 'profile-form-cancel-btn');
+  await gone(driver, 'switch-profile-item-0');
+  await publish('syncing');
+  await inside(driver, 'home-profile-row', await appLabel('profile_confirming'));
+  if (await driver.findComponent(quota) || await driver.findComponent(ON.text('UI-A').within(ON.id('home-profile-row'))) ||
+    await driver.findComponent(ON.text('UI-B').within(ON.id('home-profile-row')))) {
+    throw new Error('Unknown session displayed unconfirmed profile data');
+  }
   await publish('unavailable');
-  await gone(driver, 'home-reconnect-btn');
   await inside(driver, 'home-profile-row', 'UI-A');
   await inside(driver, 'home-status-card', '00:00:05');
   if ((await bounds(driver, 'home-status-card')).bottom !== status.bottom ||
     (await bounds(driver, 'home-policy-groups-row')).top !== next.top) {
-    throw new Error('Clearing the reconnect notice moved the home controls');
+    throw new Error('Restoring the running profile moved the home controls');
   }
   const blank = (await appLabel('session_bytes')).replace('{0}', '—');
   for (const text of ['—', blank]) {
@@ -60,8 +82,16 @@ export async function homeUpdates(driver: Driver): Promise<void> {
       throw new Error('Stale traffic after sample loss');
     }
   }
+  await publish('ended');
+  await inside(driver, 'home-status-card', await appLabel('cause_unknown'));
+  if (await driver.findComponent(ON.id('home-view-logs-btn')) ||
+    !await driver.findComponent(ON.id('connect-btn').enabled(true))) {
+    throw new Error('Unexpected recovery actions after service exit');
+  }
   await publish('offline');
+  await gone(driver, 'error-banner');
   await required(driver, 'connect-btn');
+  await inside(driver, 'home-profile-row', await appLabel('selected_profile'));
   await gone(driver, 'uptime-text');
   await gone(driver, 'disconnect-btn');
 

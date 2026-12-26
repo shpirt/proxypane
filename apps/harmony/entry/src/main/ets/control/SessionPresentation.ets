@@ -3,6 +3,10 @@ import {
   SessionBusyFlags, sessionCommandBusy, sessionVisiblyBusy, UiSessionCoordinator, UiSessionState
 } from '@proxypane/contract';
 import { ProfileSnapshot } from './ProfileCatalog';
+import { ProfileMeta } from '@proxypane/profile-store';
+
+export type ProfileNotice = '' | 'in_use' | 'profile_switching' | 'profile_reconnecting' |
+  'profile_not_applied' | 'profile_update_not_applied';
 
 // Traffic and time are read only by the home view. Do not invalidate the navigation
 // destinations by replacing a whole session object on each tick.
@@ -54,10 +58,31 @@ export class SessionPresentation implements SessionBusyFlags {
       this.snapshotView.session.state === 'Connected';
   }
 
+  showSelection(): boolean {
+    return !this.active && (this.displayStatus === 'disconnected' || this.displayStatus === 'service_ended');
+  }
+
+  homeProfile(catalog: ProfileSnapshot): ProfileMeta | undefined {
+    return this.showSelection() ? catalog.selected : catalog.find(this.runningProfileId);
+  }
+
   profileMismatch(catalog: ProfileSnapshot): boolean {
     if (!this.runningProfileId || !catalog.selectedRef) return false;
     return this.runningProfileId !== catalog.selectedProfileId ||
       (this.runningProfileRef.length > 0 && this.runningProfileRef !== catalog.selectedRef);
+  }
+
+  // A failed handoff alone cannot tell us whether another revision is still running.
+  profileNotice(id: string, catalog: ProfileSnapshot): ProfileNotice {
+    const selected = id === catalog.selectedProfileId;
+    if (this.profileSwitch?.id === catalog.selectedProfileId) {
+      if (this.profileSwitch.phase === 'switching') return selected ? 'profile_switching' : '';
+      if (this.profileSwitch.phase === 'reconnecting') return selected ? 'profile_reconnecting' : '';
+    }
+    if (!this.profileMismatch(catalog)) return '';
+    if (!selected) return id === this.runningProfileId ? 'in_use' : '';
+    if (catalog.selected?.status === 'unreadable') return '';
+    return id === this.runningProfileId ? 'profile_update_not_applied' : 'profile_not_applied';
   }
 
   canSelectProfile(id: string, catalog: ProfileSnapshot): boolean {
@@ -97,7 +122,7 @@ export class SessionPresentation implements SessionBusyFlags {
     this.policyRestarting = state.policyRestarting;
     // The coordinator retains the last known revision while IPC recovers.
     const confirmed = this.online() && state.snapshotView?.session.error === 'none' &&
-      (state.snapshotView.profileRef ?? '') === state.runningProfileRef;
+      state.runningProfileRef.length > 0 && state.snapshotView.profileRef === state.runningProfileRef;
     this.runningProfileId = confirmed ? state.runningProfileId : '';
     this.runningProfileRef = confirmed ? state.runningProfileRef : '';
     this.active = coordinator.isVpnSessionActive();
