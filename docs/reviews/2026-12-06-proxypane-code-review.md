@@ -32,7 +32,7 @@
 | R28、R29、R30 | 偏好写入反馈、节点列表刷新和首次导入失败提示 | [d8f8fd3](https://github.com/shpirt/proxypane/commit/d8f8fd3af44db47851dc0584bcb5de364b0eb032)、[657ff39](https://github.com/shpirt/proxypane/commit/657ff39432f288d6868176dfdadbd84097215f1b)、[6a408ae](https://github.com/shpirt/proxypane/commit/6a408ae19f07dca3158b4c18ae2ffe55d5730771) |
 | R31、R32、R33、R34 | 主题应用时机、迟到粘贴、按进程轮转和规则校验 | [cda153b](https://github.com/shpirt/proxypane/commit/cda153bd047f6059b35957555d5a8754f340803e)、[a7fb5db](https://github.com/shpirt/proxypane/commit/a7fb5db988099f7f099e2206ed35bd87449ec9cb)、[098bfd0](https://github.com/shpirt/proxypane/commit/098bfd0949d88777a81e9bd139732715621eaa78)、[ab4323f](https://github.com/shpirt/proxypane/commit/ab4323f7382ce3031a837a6f494130b3eb4cde77) |
 
-R07 的旧断开要求已随[在线订阅更新](../configuration.md#订阅更新)演进。R10 的当前行为见[熄屏清理](../architecture.md#熄屏清理)。R11 的隐私策略后来调整，系统日志不接收内核原文，复制与导出仍按 [ADR 0012](../decisions/0012-kernel-logs.md) 提示风险。
+R07 的旧断开要求已随[在线订阅更新](../configuration.md#订阅更新)演进。R10 的当前行为见[物理网络快照与重置](../architecture.md#物理网络快照与重置)和[熄屏清理](../architecture.md#熄屏清理)。R11 的隐私策略后来调整，系统日志不接收内核原文，复制与导出仍按 [ADR 0012](../decisions/0012-kernel-logs.md) 提示风险。
 
 **尚无关闭依据。** 在 `80af938` 的 [sing-box 会话包装](../../spikes/sing-box/box_session.go.fixture) 中，R23 对应的 `PpBoxCheckConfig` 仍忽略 `created.Close()` 的错误，R24 对应的 `platformInterface.OpenInterface` 仍只从 `Inet4Address` 收集本机地址。运行影响未复验。这两项不能据其他修复判为关闭。
 

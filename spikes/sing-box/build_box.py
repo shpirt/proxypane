@@ -14,6 +14,7 @@ GO_COMMIT = "d7907da022af654c5ddc24b49ecf639ed79b44a1"
 GO_VERSION = "go1.26.7"
 BOX_COMMIT = "36c518d82febfc36a2ce65ab5557ab14948e9afa"
 BOX_VERSION = "1.14.7"
+NETWORK_PATCH = "native/cores/sing-box/default-network.patch"
 TAGS = "with_clash_api,with_gvisor,with_quic,with_utls"
 # An empty Go build ID keeps the output independent of the work directory: the default ID hashes
 # build inputs including the CC wrapper path, and the linker derives the GNU build-id from it.
@@ -31,8 +32,7 @@ ABI = ("extern void PpBoxSetCallbacks(pp_box_protect_fn protect, pp_box_log_fn l
        "extern int32_t PpBoxCheckConfig(char* config, char* workDir, char* errBuf, int32_t errLen);",
        "extern int32_t PpBoxGetMode(char* outBuf, int32_t outLen, char* errBuf, int32_t errLen);",
        "extern int32_t PpBoxSetMode(char* mode, char* errBuf, int32_t errLen);",
-       "extern int32_t PpBoxResetNetwork(char* errBuf, int32_t errLen);",
-       "extern int32_t PpBoxSetLocalDns(char* serversJson, char* errBuf, int32_t errLen);",
+       "extern int32_t PpBoxUpdateNetwork(char* snapshotJson, char* errBuf, int32_t errLen);",
        "extern int32_t PpBoxCloseIdleConnections(char* errBuf, int32_t errLen);")
 
 
@@ -63,8 +63,12 @@ def main():
                                            any(c not in "0123456789abcdef" for c in args.expect_sha256)):
         parser.error("--expect-sha256 must be 64 lowercase hex characters")
     wrapper = Path(__file__).resolve().parent / "box_session.go.fixture"
-    owner = Path(__file__).resolve().parents[2] / "native/cores/sing-box/session_owner.go.fixture"
-    for path in (go_source, box_source, wrapper, owner, sdk / "sysroot", bootstrap / "bin/go", sdk / "llvm/bin/clang",
+    patch = Path(__file__).resolve().parents[2] / NETWORK_PATCH
+    owner = patch.parent / "session_owner.go.fixture"
+    monitor = patch.parent / "network_monitor.go.fixture"
+    monitor_test = patch.parent / "tests/network_monitor_test.go.fixture"
+    for path in (go_source, box_source, wrapper, owner, monitor, monitor_test, patch,
+                 sdk / "sysroot", bootstrap / "bin/go", sdk / "llvm/bin/clang",
                  sdk / "llvm/bin/llvm-readelf"):
         if not path.exists():
             parser.error(f"missing input: {path}")
@@ -109,6 +113,9 @@ def main():
         run(f"export-{name}", ["git", "-C", clone, "archive", "--format=tar", f"--output={archive}", commit])
         sources[f"{name}-source.tar"] = sha256(archive)
         run(f"extract-{name}", ["tar", "-xf", archive, "-C", target])
+    # Apply only to the exported tree, even when the build directory is inside a Git checkout.
+    run("network-patch", ["git", "apply", "--unidiff-zero", patch], cwd=work / "box",
+        extra={"GIT_CEILING_DIRECTORIES": str(work)})
     run("make", ["bash", "make.bash"], cwd=work / "go/src")
     go = work / "go/bin/go"
     built = {"GOROOT": str(work / "go")}
@@ -119,6 +126,8 @@ def main():
 
     (work / "wrapper/main.go").write_bytes(wrapper.read_bytes())
     (work / "wrapper/session_owner.go").write_bytes(owner.read_bytes())
+    (work / "wrapper/network_monitor.go").write_bytes(monitor.read_bytes())
+    (work / "wrapper/network_monitor_test.go").write_bytes(monitor_test.read_bytes())
     cc = work / "ohos-clang"
     cc.write_text("#!/bin/sh\nexec " + shlex.quote(str(sdk / "llvm/bin/clang")) +
                   " --target=aarch64-linux-ohos " + shlex.quote(f"--sysroot={sdk / 'sysroot'}") +
@@ -129,9 +138,13 @@ def main():
     fetch = {"GOPROXY": "https://proxy.golang.org", "GOSUMDB": "sum.golang.org", "GOFLAGS": "-mod=readonly"}
     run("download", [go, "mod", "download"], cwd=work / "box", extra=target | fetch)
     run("verify", [go, "mod", "verify"], cwd=work / "box", extra=target)
+    run("monitor-test", [go, "test", "-count=1", "-timeout=30s", "-mod=readonly",
+                         work / "wrapper/network_monitor.go", work / "wrapper/network_monitor_test.go"],
+        cwd=work / "box", extra=built)
     library = work / "artifacts/libppsingbox.so"
     run("c-shared", [go, "build", f"-p={args.jobs}", "-trimpath", "-mod=readonly", "-buildmode=c-shared", f"-tags={TAGS}",
-                     f"-ldflags={LDFLAGS}", "-o", library, work / "wrapper/main.go", work / "wrapper/session_owner.go"],
+                     f"-ldflags={LDFLAGS}", "-o", library, work / "wrapper/main.go", work / "wrapper/session_owner.go",
+                     work / "wrapper/network_monitor.go"],
         cwd=work / "box", extra=target)
 
     header = library.with_suffix(".h").read_text()
@@ -151,6 +164,7 @@ def main():
 
     manifest = {"go_commit": GO_COMMIT, "box_commit": BOX_COMMIT, "tags": TAGS, "ldflags": LDFLAGS,
                 "sources": sources, "wrapper": sha256(wrapper), "session_owner": sha256(owner),
+                "network_monitor": sha256(monitor), "patches": {NETWORK_PATCH: sha256(patch)},
                 "artifacts": {path.name: sha256(path) for path in sorted((work / "artifacts").iterdir())},
                 "runtime": "NOT RUN"}
     (work / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

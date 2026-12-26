@@ -6,7 +6,7 @@ const install = { name: 'example', versionCode: 1000005, updateTime: 12345678901
 fake('@kit.AbilityKit', { bundleManager: {
   BundleFlag: { GET_BUNDLE_INFO_DEFAULT: 0 }, getBundleInfoForSelfSync: () => install
 } });
-const expected = { version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-7',
+const expected = { version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-8',
   bound: true, linked: true, loadState: 'idle' };
 let current = expected;
 let accept = true;
@@ -27,12 +27,12 @@ function revision(change = {}) {
 const initial = selfInfo(bindAppCore());
 const idle = initial.revision;
 assert.equal(initial.versionCode, install.versionCode);
-assert.equal(idle, 'pp-control-2/1000005/1234567890123/sing-box/pp-box-7');
+assert.equal(idle, 'pp-control-2/1000005/1234567890123/sing-box/pp-box-8');
 assert.equal(parseRequest(JSON.stringify({ v: CONTROL_PROTOCOL, id: 1, m: 'hello', rev: idle })).rev, idle);
 assert.equal(revision({ loadState: 'loading' }), idle);
 assert.equal(revision({ loadState: 'ready' }), idle);
 assert.equal(binds, 3);
-for (const change of [{ coreId: 'other' }, { familyId: 'other' }, { abi: 'pp-box-6' },
+for (const change of [{ coreId: 'other' }, { familyId: 'other' }, { abi: 'pp-box-7' },
   { bound: false }, { bound: undefined }, { linked: false }, { loadState: 'failed' }, { loadState: 'unknown' }]) {
   assert.equal(revision(change), '', JSON.stringify(change));
 }

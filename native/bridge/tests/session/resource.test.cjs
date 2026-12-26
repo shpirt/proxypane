@@ -1,12 +1,12 @@
 // The compiled VPN module (ExtensionSession, ResourceSessionDriver, NativeCoreResource) over the
-// real bridge addon and the fake pp-box-2 core. One scenario per process; see run_session_tests.py.
+// real bridge addon and the fake core. One scenario per process; see run_session_tests.py.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const bridge = require(process.env.PP_BRIDGE_ADDON);
-assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-7'), true);
+assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-8'), true);
 const fake = require(process.env.PP_FAKE_ADDON);
 const { ExtensionSession, NativeCoreResource, ResourceSessionDriver } = require(process.env.PP_VPN_MODULE);
 const CONFIG = '{"log":{"level":"warn"}}', WORK_DIR = '/data/storage/el2/base/session';
@@ -38,7 +38,8 @@ function holds(fd, original) {
   }
 }
 
-function fixture({ start = 0, close = 0, dialsDuringStart = 0, dialFd = -1, stopTimeoutMs = 10000 } = {}) {
+function fixture({ start = 0, close = 0, dialsDuringStart = 0, dialFd = -1, stopTimeoutMs = 10000,
+  initializeNetwork } = {}) {
   fake.configure(start, close, dialsDuringStart, dialFd, false);
   const events = [], platform = [], exits = [];
   const tunnel = {
@@ -60,7 +61,7 @@ function fixture({ start = 0, close = 0, dialsDuringStart = 0, dialFd = -1, stop
   const preparation = {
     async prepare() {
       events.push('prepare');
-      return { tunnel, core: new NativeCoreResource(bridge, CONFIG, WORK_DIR), plan, globalSelectorTag: 'proxy' };
+      return { tunnel, core: new NativeCoreResource(bridge, CONFIG, WORK_DIR, initializeNetwork), plan, globalSelectorTag: 'proxy' };
     },
     async prepareReload(profileRef, _cancel, policy) {
       events.push(`prepareReload:${profileRef}`);
@@ -134,6 +135,29 @@ const scenarios = {
     assert.equal(exits.length, 1);
     assert.throws(() => session.start('op-2', 'profile'), /process_session_used/);
     return 'exit'; // The uncertain core keeps its dispatcher until the process ends.
+  },
+
+  async 'cancel-during-network-init'() {
+    let resume;
+    const pending = new Promise(resolve => { resume = resolve; });
+    const { session, events } = fixture({
+      async initializeNetwork() {
+        await bridge.sessionUpdateNetwork('{"servers":[]}');
+        await pending;
+        return false;
+      }
+    });
+    session.start('op-1', 'profile');
+    await until(() => fakeState().networkUpdates === 1);
+    assert.equal(snapshot().phase, 'unclaimed');
+    const stopping = session.stop();
+    assert.equal(session.snapshot().state, 'Stopping');
+    resume();
+    assert.equal((await stopping).state, 'Idle');
+    assert.deepEqual(events, ['prepare', 'open', 'close']);
+    assert.equal(fakeState().starts, 0);
+    assert.equal(fakeState().closes, 0);
+    assert.equal(snapshot().latched, false);
   },
 
   async 'cancel-during-start'() {

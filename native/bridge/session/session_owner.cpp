@@ -365,6 +365,7 @@ const char *MapCoreErrorCode(const std::string &error)
     if (error.find("mode_unavailable") != std::string::npos) return "mode_unavailable";
     if (error.find("mode_not_found") != std::string::npos) return "mode_not_found";
     if (error.find("cancelled") != std::string::npos) return "cancelled";
+    if (error == "interface_unavailable") return "interface_unavailable";
     if (error == "invalid_cursor") return "invalid_cursor";
     if (error == "connection_not_found") return "connection_not_found";
     if (error == "unsupported") return "unsupported";
@@ -471,25 +472,17 @@ SessionOwner::Result SessionOwner::SetMode(const std::string &mode)
     return {true, ""};
 }
 
-SessionOwner::Result SessionOwner::ResetNetwork()
+SessionOwner::Result SessionOwner::UpdateNetwork(std::string snapshotJson)
 {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (phase_ != Phase::Running || cancelled_) return {false, "not_running"};
+        const bool beforeStart = phase_ == Phase::Unclaimed && !latched_;
+        if (cancelled_ || (!beforeStart && phase_ != Phase::Running)) return {false, "not_running"};
     }
-    std::string error;
-    if (!PpCoreResetNetwork(error)) {
-        return {false, MapCoreErrorCode(error)};
-    }
-    return {true, ""};
-}
-
-SessionOwner::Result SessionOwner::SetLocalDns(const std::string &serversJson)
-{
     if (!PpCoreEnsureLoaded()) return {false, "core_load_failed"};
     std::string error;
-    if (!PpCoreSetLocalDns(serversJson, error)) {
-        return {false, "invalid_argument"};
+    if (!PpCoreUpdateNetwork(std::move(snapshotJson), error)) {
+        return {false, MapCoreErrorCode(error)};
     }
     return {true, ""};
 }

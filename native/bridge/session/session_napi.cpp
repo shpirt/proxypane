@@ -18,7 +18,7 @@ namespace {
 using proxypane::SessionOwner;
 constexpr auto kDrainBound = std::chrono::seconds(5);
 constexpr size_t kMaxConfig = 1024 * 1024, kMaxWorkDir = 1024, kMaxNodeId = 256, kMaxProbeReq = 16384,
-                 kMaxLocalDns = 2048;
+                 kMaxNetworkSnapshot = 4096;
 
 void LogFromCore(int32_t level, const char *message)
 {
@@ -127,7 +127,7 @@ bool HasControlChars(const std::string &text)
 // One blocking owner call on a worker thread, settled as a promise on the ArkTS thread.
 struct Work {
     enum class Kind { Start, Reload, Stop, Drain, Groups, SelectNode, Probe, Connections, CheckConfig, GetMode, SetMode,
-                      ResetNetwork, SetLocalDns, CloseIdleConnections };
+                      UpdateNetwork, CloseIdleConnections };
     explicit Work(Kind value) : kind(value) {}
     const Kind kind;
     napi_async_work work = nullptr;
@@ -188,11 +188,8 @@ void Execute(napi_env, void *data)
         case Work::Kind::SetMode:
             work->result = owner.SetMode(work->mode);
             break;
-        case Work::Kind::ResetNetwork:
-            work->result = owner.ResetNetwork();
-            break;
-        case Work::Kind::SetLocalDns:
-            work->result = owner.SetLocalDns(work->requestJson);
+        case Work::Kind::UpdateNetwork:
+            work->result = owner.UpdateNetwork(std::move(work->requestJson));
             break;
         case Work::Kind::CloseIdleConnections:
             work->result = owner.CloseIdleConnections();
@@ -449,30 +446,17 @@ napi_value SetMode(napi_env env, napi_callback_info info)
     return promise;
 }
 
-napi_value ResetNetwork(napi_env env, napi_callback_info info)
-{
-    size_t argc = 1;
-    napi_value args[1];
-    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::ResetNetwork));
-    if (!work) return Throw(env, "allocation_failed");
-    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 0)
-        return Throw(env, "invalid_argument");
-    napi_value promise = Queue(env, work.get(), "ProxyPaneSessionResetNetwork");
-    if (promise) work.release();
-    return promise;
-}
-
-napi_value SetLocalDns(napi_env env, napi_callback_info info)
+napi_value UpdateNetwork(napi_env env, napi_callback_info info)
 {
     if (!IsCoreBound()) return Throw(env, "core_not_bound");
     size_t argc = 2;
     napi_value args[2];
-    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::SetLocalDns));
+    std::unique_ptr<Work> work(new (std::nothrow) Work(Work::Kind::UpdateNetwork));
     if (!work) return Throw(env, "allocation_failed");
     if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 1 ||
-        !ReadString(env, args[0], work->requestJson, kMaxLocalDns) || HasControlChars(work->requestJson))
+        !ReadString(env, args[0], work->requestJson, kMaxNetworkSnapshot) || HasControlChars(work->requestJson))
         return Throw(env, "invalid_argument");
-    napi_value promise = Queue(env, work.get(), "ProxyPaneSessionSetLocalDns");
+    napi_value promise = Queue(env, work.get(), "ProxyPaneSessionUpdateNetwork");
     if (promise) work.release();
     return promise;
 }
@@ -537,8 +521,7 @@ bool RegisterSession(napi_env env, napi_value exports)
         {"checkConfig", nullptr, CheckConfig, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionGetMode", nullptr, GetMode, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionSetMode", nullptr, SetMode, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"sessionResetNetwork", nullptr, ResetNetwork, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"sessionSetLocalDns", nullptr, SetLocalDns, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"sessionUpdateNetwork", nullptr, UpdateNetwork, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionReload", nullptr, Reload, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionCloseIdleConnections", nullptr, CloseIdleConnections, nullptr, nullptr, nullptr, napi_default, nullptr},
     };

@@ -1,5 +1,5 @@
-// Host stand-in for libppsingbox.so (pp-box-2), built as a shared library so the real sing-box
-// core_adapter.cpp links against it. Ownership mirrors the Go sessionOwner
+// Host stand-in for libppsingbox.so, loaded by the real sing-box
+// core_adapter.cpp. Ownership mirrors the Go sessionOwner
 // (native/cores/sing-box/session_owner.go.fixture): a decode failure leaves the owner available;
 // a failure after creation, or a failed Close, leaves it uncertain and every later Close fails.
 // Core threads are simulated by FakeBoxDial (a plain thread calling the installed protect callback).
@@ -11,7 +11,7 @@
 #include <string>
 #include <chrono>
 #include <thread>
-#include "libppsingbox.h" // Generated from the pp-box-2 declarations in config/cores.json.
+#include "libppsingbox.h" // Generated from the declarations in config/cores.json.
 
 namespace {
 enum StartMode { kStartOk = 0, kStartDecodeFails = 1, kStartFailsUncertain = 2 };
@@ -31,8 +31,8 @@ struct Fake {
     bool probeGate = false;
     std::string selectedNode = "direct-a";
     std::string clashMode = "Rule";
-    int starts = 0, closes = 0, setCallbacks = 0, lastTunFd = -1, networkResets = 0, idleCleanups = 0;
-    std::string lastConfig, lastWorkDir, startDialResults, lastLocalDns;
+    int starts = 0, closes = 0, setCallbacks = 0, lastTunFd = -1, networkUpdates = 0, idleCleanups = 0;
+    std::string lastConfig, lastWorkDir, startDialResults, lastNetwork = "null";
     uint32_t nextDial = 0;
     std::map<uint32_t, int32_t> dials; // INT32_MIN while the dial still waits.
 };
@@ -260,23 +260,16 @@ int32_t PpBoxSetMode(char *mode, char *errBuf, int32_t errLen)
     return 0;
 }
 
-int32_t PpBoxResetNetwork(char *errBuf, int32_t errLen)
+int32_t PpBoxUpdateNetwork(char *snapshotJson, char *errBuf, int32_t errLen)
 {
-    auto &s = State();
-    std::lock_guard<std::mutex> lock(s.mutex);
-    if (!s.running || s.uncertain) return Fail(errBuf, errLen, "not_running");
-    ++s.networkResets;
-    return 0;
-}
-
-int32_t PpBoxSetLocalDns(char *serversJson, char *errBuf, int32_t errLen)
-{
-    if (serversJson == nullptr || serversJson[0] != '[') {
-        return Fail(errBuf, errLen, "decode local dns: accessToken=placeholder");
+    if (!snapshotJson || snapshotJson[0] != '{') {
+        return Fail(errBuf, errLen, "invalid_argument: accessToken=placeholder");
     }
+    if (std::strstr(snapshotJson, "\"missing0\"")) return Fail(errBuf, errLen, "interface_unavailable");
     auto &s = State();
     std::lock_guard<std::mutex> lock(s.mutex);
-    s.lastLocalDns = serversJson;
+    ++s.networkUpdates;
+    s.lastNetwork = snapshotJson;
     return 0;
 }
 
@@ -343,7 +336,8 @@ void FakeBoxState(char *buffer, int32_t length)
     const std::string text = std::string("{\"starts\":") + std::to_string(s.starts) + ",\"closes\":" +
         std::to_string(s.closes) + ",\"setCallbacks\":" + std::to_string(s.setCallbacks) + ",\"running\":" +
         (s.running ? "true" : "false") + ",\"uncertain\":" + (s.uncertain ? "true" : "false") +
-        ",\"lastTunFd\":" + std::to_string(s.lastTunFd) + ",\"networkResets\":" + std::to_string(s.networkResets) +
+        ",\"lastTunFd\":" + std::to_string(s.lastTunFd) + ",\"networkUpdates\":" + std::to_string(s.networkUpdates) +
+        ",\"lastNetwork\":" + s.lastNetwork +
         ",\"idleCleanups\":" + std::to_string(s.idleCleanups) +
         ",\"lastConfigBytes\":" + std::to_string(s.lastConfig.size()) + ",\"lastWorkDirBytes\":" +
         std::to_string(s.lastWorkDir.size()) + ",\"startDials\":[" + s.startDialResults + "]}";

@@ -63,9 +63,7 @@ Extension 启动时使用同一套派生规则。
 
 固定版本的 sing-box 在绑定出口后会跳过逐 socket 保护。特权拨号依赖应用没有的权限或 Android 专用助手。`dhcp` 和 `mdns` 通过指定接口查询，也缺少逐 socket 保护。
 
-从 `pp-box-4` 开始，`harmonyLocalTransport` 接管 `type: "local"`。`HarmonyNetworkMonitor` 提供物理网络的 DNS 服务器地址。查询通过受保护的拨号器发出。
-
-本地解析不再读取 `/etc/resolv.conf`，也不走未保护的 mDNS。
+`type: "local"` 由 [`harmonyLocalTransport`](../spikes/sing-box/box_session.go.fixture) 处理。它从[物理网络快照](architecture.md#物理网络快照与重置)获取 DNS 服务器，通过受保护的拨号器查询。无可用服务器时查询失败，不回退到 `/etc/resolv.conf` 或未保护的 mDNS。
 
 文件检查覆盖 `*_path`、`*_directory`、`*_file`、`*_files` 和 `output`。以下字段需要区分文件路径和 URL 路径。
 

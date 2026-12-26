@@ -17,135 +17,188 @@ function isSafePhysicalDnsAddress(raw: string): boolean {
   return true;
 }
 
-/** Collects DNS server IP strings from active non-VPN physical networks. */
-export function collectPhysicalDnsServers(): string[] {
-  const result: string[] = [];
-  const seen = new Set<string>();
-  try {
-    const nets = connection.getAllNetsSync();
-    for (let i = 0; i < nets.length; i++) {
-      const net = nets[i];
-      let caps: connection.NetCapabilities;
-      try {
-        caps = connection.getNetCapabilitiesSync(net);
-      } catch (_error) {
-        continue;
-      }
-      const bearers = caps.bearerTypes ?? [];
-      if (bearers.indexOf(connection.NetBearType.BEARER_VPN) >= 0) {
-        continue;
-      }
-      const hasPhysical = bearers.indexOf(connection.NetBearType.BEARER_CELLULAR) >= 0 ||
-        bearers.indexOf(connection.NetBearType.BEARER_WIFI) >= 0 ||
-        bearers.indexOf(connection.NetBearType.BEARER_ETHERNET) >= 0;
-      if (!hasPhysical) {
-        continue;
-      }
-      let props: connection.ConnectionProperties;
-      try {
-        props = connection.getConnectionPropertiesSync(net);
-      } catch (_error) {
-        continue;
-      }
-      const dnses = props.dnses ?? [];
-      for (let j = 0; j < dnses.length; j++) {
-        const addr = (dnses[j].address ?? '').trim();
-        if (!isSafePhysicalDnsAddress(addr) || seen.has(addr)) {
-          continue;
-        }
-        seen.add(addr);
-        result.push(addr);
-        if (result.length >= MAX_LOCAL_DNS_SERVERS) {
-          return result;
-        }
-      }
-    }
-  } catch (_error) {
-    vpnLog.warn('collectPhysicalDnsServers unavailable');
-  }
-  return result;
+type PhysicalType = 'wifi' | 'cellular' | 'ethernet' | 'other';
+
+interface PhysicalLink {
+  name: string;
+  type: PhysicalType;
+  mtu: number;
+  expensive: boolean;
 }
 
-/** Monitors physical network changes (excluding BEARER_VPN) to trigger sing-box ResetNetwork and local DNS updates. */
+interface NetworkSnapshot {
+  servers: string[];
+  link?: PhysicalLink;
+}
+
+interface NetworkSample {
+  key: string;
+  snapshot: NetworkSnapshot;
+}
+
+const OFFLINE: NetworkSample = { key: 'offline', snapshot: { servers: [] } };
+
+function physicalType(bearers: connection.NetBearType[]): PhysicalType | undefined {
+  if (bearers.includes(connection.NetBearType.BEARER_VPN)) return undefined;
+  if (bearers.includes(connection.NetBearType.BEARER_WIFI)) return 'wifi';
+  if (bearers.includes(connection.NetBearType.BEARER_CELLULAR)) return 'cellular';
+  if (bearers.includes(connection.NetBearType.BEARER_ETHERNET)) return 'ethernet';
+  if (bearers.includes(connection.NetBearType.BEARER_BLUETOOTH)) return 'other';
+  return undefined;
+}
+
+// Keep the existing DNS sources, but only the system default can supply a link.
+// A default missing from the enumeration is a torn read, not an offline event.
+function readPhysicalNetwork(): NetworkSample | undefined {
+  let defaultId: number;
+  let nets: connection.NetHandle[];
+  try {
+    defaultId = connection.getDefaultNetSync().netId;
+    if (defaultId === 0) return OFFLINE;
+    nets = connection.getAllNetsSync();
+  } catch (_error) {
+    return undefined;
+  }
+  const snapshot: NetworkSnapshot = { servers: [] };
+  let key: string | undefined = undefined;
+  for (let i = 0; i < nets.length; i++) {
+    const net = nets[i];
+    const isDefault = net.netId === defaultId;
+    let caps: connection.NetCapabilities;
+    let props: connection.ConnectionProperties;
+    try {
+      caps = connection.getNetCapabilitiesSync(net);
+      const type = physicalType(caps.bearerTypes);
+      if (type === undefined) {
+        if (isDefault) return OFFLINE;
+        continue;
+      }
+      props = connection.getConnectionPropertiesSync(net);
+      if (isDefault) {
+        // An omitted capability list is an incomplete read, not a confirmed loss.
+        const capabilities = caps.networkCap;
+        if (capabilities === undefined) return undefined;
+        if (!capabilities.includes(connection.NetCap.NET_CAPABILITY_INTERNET)) return OFFLINE;
+        if (props.interfaceName === 'vpn-tun') return OFFLINE;
+        if (!props.interfaceName) return undefined;
+        snapshot.link = {
+          name: props.interfaceName, type: type, mtu: props.mtu ?? 0,
+          expensive: !capabilities.includes(connection.NetCap.NET_CAPABILITY_NOT_METERED)
+        };
+        key = `${defaultId}|${caps.bearerTypes.join(',')}|` + JSON.stringify(props.linkAddresses) +
+          JSON.stringify(props.routes);
+      }
+    } catch (_error) {
+      if (isDefault) return undefined;
+      continue;
+    }
+    if (props.interfaceName === 'vpn-tun') continue;
+    const dnses = props.dnses ?? [];
+    for (let j = 0; j < dnses.length && snapshot.servers.length < MAX_LOCAL_DNS_SERVERS; j++) {
+      const addr = (dnses[j].address ?? '').trim();
+      if (isSafePhysicalDnsAddress(addr) && !snapshot.servers.includes(addr)) snapshot.servers.push(addr);
+    }
+  }
+  if (key === undefined) return undefined;
+  return { key: key + '|' + JSON.stringify(snapshot), snapshot: snapshot };
+}
+
+function unregister(conn: connection.NetConnection): void {
+  try {
+    conn.unregister(() => {});
+  } catch (_error) {
+    // The platform may already have released the listener.
+  }
+}
+
+/** The same sampler seeds the core before start and handles serialized updates while connected. */
 export class HarmonyNetworkMonitor implements NetworkMonitor {
   private netCon: connection.NetConnection | undefined = undefined;
-  private activeNetId: number | undefined = undefined;
-  private callback: (() => void) | undefined = undefined;
-  private dnsCallback: ((servers: string[]) => void) | undefined = undefined;
+  private registered: boolean = false;
+  // In-memory comparison only. Never log or persist interface details.
+  private appliedKey: string | undefined = undefined;
+  private generation: number = 0;
+  private readonly publish: (snapshotJson: string) => Promise<void>;
 
-  snapshotDns(): string[] {
-    return collectPhysicalDnsServers();
+  constructor(publish: (snapshotJson: string) => Promise<void>) {
+    this.publish = publish;
   }
 
-  private notifyDns(): void {
-    this.dnsCallback?.(collectPhysicalDnsServers());
+  async refresh(): Promise<boolean> {
+    const generation = this.generation;
+    try {
+      const sample = readPhysicalNetwork();
+      if (sample === undefined) {
+        vpnLog.warn('network snapshot unavailable');
+        return false;
+      }
+      if (sample.key !== this.appliedKey) {
+        await this.publish(JSON.stringify(sample.snapshot));
+        if (generation !== this.generation) return false;
+        this.appliedKey = sample.key;
+        vpnLog.info('network snapshot applied', sample.snapshot.servers.length);
+      }
+      return sample.snapshot.link !== undefined;
+    } catch (_error) {
+      vpnLog.warn('network snapshot update failed');
+      return false;
+    }
   }
 
-  start(onNetworkChange: () => void, onDnsChange?: (servers: string[]) => void): void {
-    this.stop();
-    this.callback = onNetworkChange;
-    this.dnsCallback = onDnsChange;
-    this.activeNetId = undefined;
-    this.notifyDns();
+  start(onChange: () => void): void {
+    if (this.netCon !== undefined) this.releaseListener();
     try {
       const conn = connection.createNetConnection({
         netCapabilities: {
           bearerTypes: [
             connection.NetBearType.BEARER_CELLULAR,
             connection.NetBearType.BEARER_WIFI,
-            connection.NetBearType.BEARER_ETHERNET
+            connection.NetBearType.BEARER_ETHERNET,
+            connection.NetBearType.BEARER_BLUETOOTH
           ]
         }
       });
-      conn.on('netAvailable', (handle: connection.NetHandle): void => {
-        const netId = handle.netId;
-        this.notifyDns();
-        if (this.activeNetId === undefined) {
-          this.activeNetId = netId;
+      const notify = (): void => {
+        if (this.netCon === conn) onChange();
+      };
+      conn.on('netAvailable', notify);
+      conn.on('netCapabilitiesChange', notify);
+      conn.on('netConnectionPropertiesChange', notify);
+      conn.on('netLost', notify);
+      conn.on('netUnavailable', notify);
+      this.netCon = conn;
+      conn.register((err): void => {
+        if (this.netCon !== conn) {
+          if (!err) unregister(conn);
           return;
         }
-        if (netId !== this.activeNetId) {
-          this.activeNetId = netId;
-          this.callback?.();
-        }
-      });
-      conn.on('netConnectionPropertiesChange', (): void => {
-        this.notifyDns();
-        if (this.activeNetId !== undefined) {
-          this.callback?.();
-        }
-      });
-      conn.on('netLost', (handle: connection.NetHandle): void => {
-        this.notifyDns();
-        if (this.activeNetId === handle.netId) {
-          this.activeNetId = undefined;
-          this.callback?.();
-        }
-      });
-      conn.register((err): void => {
         if (err) {
+          this.netCon = undefined;
           vpnLog.warn('netConnection register failed', err.code ?? -1);
+          return;
         }
+        this.registered = true;
+        // Registration is asynchronous. A transition in the gap may have no event.
+        notify();
       });
-      this.netCon = conn;
     } catch (_error) {
-      this.netCon = undefined;
+      // The startup check still compares against the successfully seeded snapshot.
+      this.releaseListener();
       vpnLog.warn('netConnection unavailable');
     }
   }
 
   stop(): void {
+    this.generation++;
+    this.appliedKey = undefined;
+    this.releaseListener();
+  }
+
+  private releaseListener(): void {
     const conn = this.netCon;
     this.netCon = undefined;
-    this.activeNetId = undefined;
-    this.callback = undefined;
-    this.dnsCallback = undefined;
-    if (conn !== undefined) {
-      try {
-        conn.unregister(() => {});
-      } catch (_error) {
-        // Ignore teardown errors when the network monitor is already released.
-      }
-    }
+    // A pending registration releases itself in its completion callback.
+    if (conn !== undefined && this.registered) unregister(conn);
+    this.registered = false;
   }
 }

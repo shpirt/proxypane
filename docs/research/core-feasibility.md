@@ -2,7 +2,7 @@
 
 ## 当前依据
 
-- 正式 sing-box 的版本、构建标签和摘要见[内核清单](../../config/cores.json)，工具链与重建步骤见[源码构建](../../README.md#从零源码构建)。出口保护采用[逐 socket 保护](../decisions/0005-egress-protection-and-core-toolchain.md)。
+- 正式 sing-box 的版本、构建标签和摘要见[内核清单](../../config/cores.json)，工具链与重建步骤见[源码构建](../../README.md#从零源码构建)，默认网络补丁与回归范围见[内核构建说明](../../spikes/sing-box/README.md#会话包装受控数据路径)。出口保护采用[逐 socket 保护](../decisions/0005-egress-protection-and-core-toolchain.md)。
 - mihomo 仍有离线资源与状态副作用待验证，见 [M4-001 恢复条件](../tasks/M4-001-dual-core-feasibility.md#恢复条件)与[校验位置研究](dual-core-validation.md)。
 
 ## 立项与 M1 调查

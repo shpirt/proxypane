@@ -10,7 +10,7 @@
       "revision": "36c518d82febfc36a2ce65ab5557ab14948e9afa",
       "version": "v1.14.7",
       "sourceSha256": null,
-      "patchSet": [],
+      "patchSet": ["native/cores/sing-box/default-network.patch"],
       "licenseReview": "upstream LICENSE at the pinned revision: GPL v3 or later",
       "harmonyValidation": "m1-common-paths",
       "build": {
@@ -27,7 +27,7 @@
         ],
         "library": "libppsingbox.so",
         "header": "libppsingbox.h",
-        "abi": "pp-box-7",
+        "abi": "pp-box-8",
         "abiDeclarations": [
           "typedef int32_t (*pp_box_protect_fn)(int32_t fd);",
           "typedef void (*pp_box_log_fn)(int32_t level, const char *message);",
@@ -42,11 +42,10 @@
           "extern int32_t PpBoxCheckConfig(char* config, char* workDir, char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxGetMode(char* outBuf, int32_t outLen, char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxSetMode(char* mode, char* errBuf, int32_t errLen);",
-          "extern int32_t PpBoxResetNetwork(char* errBuf, int32_t errLen);",
-          "extern int32_t PpBoxSetLocalDns(char* serversJson, char* errBuf, int32_t errLen);",
+          "extern int32_t PpBoxUpdateNetwork(char* snapshotJson, char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxCloseIdleConnections(char* errBuf, int32_t errLen);"
         ],
-        "artifactSha256": "ddc513112bdcbb62909534127ad8ce99beb4c2a26a979dc1bccbfbc3f0947a98",
+        "artifactSha256": "a228c68f4284214414031e16971175de1b3ab6f011735cc245b12ebc39a9be72",
         "goModule": "github.com/sagernet/sing-box"
       },
       "license": "GPL-3.0-or-later"

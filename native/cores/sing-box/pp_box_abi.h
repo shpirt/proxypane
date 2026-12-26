@@ -19,8 +19,7 @@ extern int32_t PpBoxConnections(char* reqJson, char* outBuf, int32_t outLen, cha
 extern int32_t PpBoxCheckConfig(char* config, char* workDir, char* errBuf, int32_t errLen);
 extern int32_t PpBoxGetMode(char* outBuf, int32_t outLen, char* errBuf, int32_t errLen);
 extern int32_t PpBoxSetMode(char* mode, char* errBuf, int32_t errLen);
-extern int32_t PpBoxResetNetwork(char* errBuf, int32_t errLen);
-extern int32_t PpBoxSetLocalDns(char* serversJson, char* errBuf, int32_t errLen);
+extern int32_t PpBoxUpdateNetwork(char* snapshotJson, char* errBuf, int32_t errLen);
 extern int32_t PpBoxCloseIdleConnections(char* errBuf, int32_t errLen);
 
 #ifdef __cplusplus

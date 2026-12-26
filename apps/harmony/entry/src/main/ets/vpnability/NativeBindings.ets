@@ -58,12 +58,8 @@ export class BridgeSession implements NativeSessionBinding, NativeLogBinding, Na
     return bridge.sessionSetMode(mode);
   }
 
-  sessionResetNetwork(): Promise<void> {
-    return bridge.sessionResetNetwork();
-  }
-
-  sessionSetLocalDns(serversJson: string): Promise<void> {
-    return bridge.sessionSetLocalDns(serversJson);
+  sessionUpdateNetwork(snapshotJson: string): Promise<void> {
+    return bridge.sessionUpdateNetwork(snapshotJson);
   }
 
   sessionReload(tunFd: number, config: string, workDir: string): Promise<void> {
