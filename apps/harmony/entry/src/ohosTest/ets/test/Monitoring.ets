@@ -2,6 +2,7 @@ import { uiSignals } from './UiSignals';
 import { selected } from './Offline';
 import { monitoringSignals } from './MonitoringSignals';
 import { fileIo } from '@kit.CoreFileKit';
+import { window } from '@kit.ArkUI';
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON, Rect } from '@kit.TestKit';
 import { appLabel, inside, reopenDuringExit, required, tap } from './Actions';
 import { bounds, gone, keyboard, openSetting } from './Checks';
@@ -344,9 +345,19 @@ export async function connectionUpdates(driver: Driver): Promise<void> {
     const sortedY = Math.floor((sorted.top + sorted.bottom) / 2);
     await driver.swipe(sorted.right - 30, sortedY, sorted.left + 30, sortedY, 1200);
     if (!await driver.waitForComponent(ON.id(action), 5000)) throw new Error('Missing swipe after manual sort');
+    const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
+    const ui = (await window.getLastWindow(ctx)).getUIContext();
+    const active = 'conn-tab-active';
+    const before = ui.getFrameNodeById(active)?.getUniqueId();
     monitoringSignals().sampleStep = 3;
     await inside(driver, second, '↑ 100 B · ↓ 800 B');
     await gone(driver, action);
+    if (!await driver.waitForComponent(ON.text('1', MatchPattern.CONTAINS).within(ON.id(active)), 3000)) {
+      throw new Error('Active count did not update');
+    }
+    if (before === undefined || before !== ui.getFrameNodeById(active)?.getUniqueId()) {
+      throw new Error('Count update replaced the active button');
+    }
     const closed = await bounds(driver, second);
     const mid = Math.floor((closed.top + closed.bottom) / 2);
     await driver.swipe(closed.right - 30, mid, closed.left + 30, mid, 1200);
