@@ -94,6 +94,7 @@ for (const [locale, connected] of [['base', 'Connected'], ['zh_Hans', '已连接
   assert.equal(describeUserError('bad:private-input'), tr('operation_failed'));
   assert.equal(describeUserError('auth_denied'), tr('error_auth_denied'));
   assert.equal(describeUserError('subscription_session_changed'), tr('error_subscription_session_changed'));
+  assert.equal(describeUserError('profile_apply_required'), tr('error_profile_apply_required'));
   assert.doesNotMatch(tr('app_rules_reconnecting'), /reconnect|重连|重新連線/iu);
   assert.doesNotMatch(describeUserError('reload_unsupported'), /reconnecting|将重新|將重新/iu);
   assert.ok(tr('profile_update_applied', ['{0} $&']).includes('{0} $&'));

@@ -33,6 +33,7 @@ interface StartupReplay {
   pending: Set<string>;
   writing?: string;
   result?: Promise<boolean>;
+  handoff?: (valid: boolean) => void;
   current: () => boolean;
 }
 
@@ -246,12 +247,17 @@ export class UiNodesController {
     this.runNodes((): Promise<void> => this.loadGroups());
   }
 
-  // Home has reserved the same selector. Finish IPC, persistence and refresh
-  // before handing it over, discarding only the superseded pending tap.
-  takeOverSelection(groupId: string): Promise<boolean> | undefined {
+  // Home supersedes a queued tap. A settings edit needs its final result.
+  takeOverSelection(groupId: string, preservePending: boolean): Promise<boolean> | undefined {
     const active = this.selection;
-    if (!active || active.groupId !== groupId || !active.current()) return this.claimReplay(groupId);
-    active.next = undefined;
+    if (!active || active.groupId !== groupId || !active.current()) {
+      const replay = this.replay;
+      if (preservePending && replay?.current() && replay.pending.has(groupId)) {
+        return new Promise<boolean>((resolve): void => { replay.handoff = resolve; });
+      }
+      return this.claimReplay(groupId);
+    }
+    if (!preservePending) active.next = undefined;
     return new Promise<boolean>((resolve): void => { active.handoff = resolve; });
   }
 
@@ -328,14 +334,17 @@ export class UiNodesController {
       this.ports.onToast(describeUserError(code));
     }).finally((): void => {
       const valid = active !== undefined && active === this.selection && active.current();
-      this.selection = undefined;
       this.nodesBusy = false;
+      // An already admitted tap keeps its original session guard and handoff.
+      if (valid && active && active.next !== undefined && this.ports.canSelectNode()) {
+        active.nodeId = active.next;
+        active.next = undefined;
+        this.runNodes((): Promise<void> => this.selectNode(active.groupId, active.nodeId));
+        return;
+      }
+      this.selection = undefined;
       active?.handoff?.(valid);
       if (this.disposed) return;
-      if (valid && active && active.next !== undefined) {
-        this.runSelectNode(active.groupId, active.next);
-        if (this.nodesBusy) return;
-      }
       this.finishOperation();
     });
   }
@@ -441,7 +450,7 @@ export class UiNodesController {
         if (!replay.current()) return;
         for (const group of page.groups) {
           if (!pending.delete(group.id) || dedicatedGroup(routing, group.id) ||
-            this.ports.isGlobalSelectionBusy(group.id)) continue;
+            (!replay.handoff && this.ports.isGlobalSelectionBusy(group.id))) continue;
           const member = savedGroupMember(group, saved);
           if (!member || group.selected === member) continue;
           replay.writing = group.id;
@@ -454,6 +463,7 @@ export class UiNodesController {
         offset = page.nextOffset;
       }
     } finally {
+      replay.handoff?.(replay.current());
       const refresh = replayed && replay.current();
       if (this.replay === replay) this.replay = undefined;
       if (refresh) this.runLoadGroups();

@@ -230,6 +230,19 @@ async function testAppProxyEditor() {
     h.session.dispose();
   }
   {
+    const h = appProxyHarness();
+    await h.session.connectVpn();
+    h.setSelectedRef('prof-a:r2');
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    assert.equal(h.editor.begin(), true);
+    h.editor.selectMode('all');
+    await h.editor.exit();
+    assert.equal(h.alerts.at(-1), contract.tr('error_profile_apply_required'));
+    assert.equal(h.alerts.filter(message => message === contract.tr('error_profile_apply_required')).length, 1);
+    assert.equal(h.session.currentPolicy().appProxyMode, 'profile');
+    h.session.dispose();
+  }
+  {
     let finish;
     const h = appProxyHarness({ validate: () => new Promise(resolve => { finish = resolve; }) });
     h.editor.begin();
@@ -641,6 +654,26 @@ async function main() {
     h.session.dispose();
   }
 
+  // Re-selecting the revision still running clears the failed handoff, with no second RPC.
+  {
+    const h = setupHarness({ authoritativeStart: true });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    h.setSelectedRef('prof-b:r1');
+    h.session.setSelectedProfile('prof-b', makeRouting());
+    h.client.reloadError = new Error('busy');
+    assert.equal(await h.session.applyProfileRevision('prof-b:r1'), 'unconfirmed');
+    assert.equal(h.session.snapshot().userErrorText, contract.tr('error_process_used'));
+    assert.equal(h.session.snapshot().profileSwitch.phase, 'failed');
+    h.setSelectedRef('prof-a:r1');
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    assert.equal(await h.session.applyProfileRevision('prof-a:r1'), 'applied');
+    assert.equal(h.session.snapshot().profileSwitch, undefined);
+    assert.equal(h.session.snapshot().userErrorText, '');
+    assert.equal(h.calls.filter(c => c[0] === 'reload').length, 1);
+    h.session.dispose();
+  }
+
   // Policy edits never activate a pending profile revision. Only its handoff may do that.
   for (const trigger of ['dns', 'apps']) {
     const h = setupHarness();
@@ -654,7 +687,10 @@ async function main() {
     if (trigger === 'dns') await h.session.changeDnsStrategy('prefer_ipv4');
     else await h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' });
     assert.ok(!h.calls.some(c => ['reload', 'stop'].includes(c[0])));
+    assert.equal(h.session.snapshot().userErrorText, contract.tr('error_profile_apply_required'));
+    assert.equal(h.logs.includes('message:session.profile_apply_required'), trigger === 'dns');
     assert.equal(await h.session.applyProfileRevision('prof-a:r2'), 'applied');
+    assert.equal(h.session.snapshot().userErrorText, '');
     const call = h.calls.filter(c => ['reload', 'start'].includes(c[0])).at(-1);
     assert.equal(call[2], 'prof-a:r2');
     assert.equal(call[3].globalOutbound, 'hk-01', trigger);
@@ -1061,9 +1097,10 @@ async function main() {
     assert.equal(h.persistedNodes.length, 0);
   }
 
-  // A delayed startup replay cannot override an explicit choice on either page.
-  for (const source of ['home', 'nodes']) {
-    for (const stage of ['read', 'write', 'failed', 'stop', 'revision', 'reload']) {
+  // Explicit choices supersede a saved member. Settings edits preserve it.
+  for (const source of ['home', 'nodes', 'settings']) {
+    const stages = source === 'settings' ? ['read', 'write'] : ['read', 'write', 'failed', 'stop', 'revision', 'reload'];
+    for (const stage of stages) {
       if (source === 'home' && stage === 'reload') continue;
       let release;
       const gate = new Promise(resolve => { release = resolve; });
@@ -1089,6 +1126,22 @@ async function main() {
       await h.session.connectVpn();
       await flush();
       assert.equal(reads, 2);
+      if (source === 'settings') {
+        h.client.reloadResult = 'unchanged';
+        const change = h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' });
+        await flush();
+        assert.equal(h.calls.some(c => c[0] === 'reload'), false, stage);
+        h.nodesCtrl.runSelectNode('Proxy', 'hk-01');
+        assert.equal(h.toasts.at(-1), contract.tr('node_operation_pending'));
+        release();
+        await change;
+        assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+        assert.equal(h.persistedPolicies[0].appProxyMode, 'all');
+        assert.equal(h.session.isGlobalSelectionBusy('Proxy'), false);
+        h.session.dispose();
+        h.nodesCtrl.dispose();
+        continue;
+      }
       const user = source === 'home' ? h.session.selectGlobalOutbound('hk-01') :
         h.nodesCtrl.runSelectNode('Proxy', 'hk-01');
       await flush();
@@ -1499,6 +1552,44 @@ async function main() {
     assert.equal(nodes.snapshot().nodesBusy, false);
     if (applied.length === 1) assert.deepEqual(h.persistedNodes, []);
     h.session.dispose();
+  }
+
+  // A settings edit preserves the queued tap and must not follow it into a different session.
+  for (const scenario of ['rebuild', 'cancel', 'epoch', 'revision', 'dispose']) {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const h = setupHarness({ authoritativeStart: true, onSelectNode: () => gate });
+    const routing = makeRouting();
+    routing.globalCandidates.push('us-01');
+    h.client.groupsPages[0].groups[0].members.push({ id: 'us-01', type: 'vless', delayMs: null });
+    h.session.setSelectedProfile('prof-a', routing, 'hk-01');
+    const policy = { ...h.session.currentPolicy(), routingMode: 'global', globalOutbound: 'hk-01' };
+    await h.session.connectVpn(policy);
+    await flush();
+    h.calls.length = 0;
+    h.client.reloadResult = 'rebuild';
+    h.nodesCtrl.runSelectNode('Proxy', 'jp-01');
+    h.nodesCtrl.runSelectNode('Proxy', 'us-01');
+    const change = h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' });
+    await flush();
+    assert.deepEqual(h.calls.map(c => c[0]), ['selectNode'], scenario);
+    if (scenario === 'cancel') await h.session.disconnectVpn();
+    if (scenario === 'epoch') h.client.epoch = 'new-epoch';
+    if (scenario === 'revision') h.setSelectedRef('prof-a:r2');
+    if (scenario === 'dispose') { h.session.dispose(); h.nodesCtrl.dispose(); }
+    release();
+    await change;
+    await flush();
+    const proceed = scenario === 'rebuild';
+    const expected = { ...policy, globalOutbound: 'us-01', appProxyMode: 'all' };
+    assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode').map(c => c[2]),
+      proceed || scenario === 'revision' ? ['jp-01', 'us-01'] : ['jp-01'], scenario);
+    assert.deepEqual(h.calls.filter(c => ['reload', 'start'].includes(c[0])).map(c => c[3]),
+      proceed ? [expected, expected] : [], scenario);
+    assert.deepEqual(h.persistedPolicies, proceed ? [expected] : [], scenario);
+    assert.equal(h.session.isGlobalSelectionBusy('Proxy'), false);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
   }
 
   // Home and Nodes can write the same profile selector. Hold the first save

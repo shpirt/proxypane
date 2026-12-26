@@ -155,6 +155,7 @@ export class EntryRuntime {
       // Controller messages may contain user data. Only project known failures.
       onShow: (_kind: string, message: string): void => {
         if (message === 'session.profile_busy') this.ports.notify(tr('profile_update_pending'));
+        if (message === 'session.profile_apply_required') this.ports.notify(tr('error_profile_apply_required'));
         if (message === 'session.attach_failed') controlLog.warn('Session attach failed');
         if (message === 'session.disconnect_failed') controlLog.warn('Session disconnect failed');
       },
@@ -188,8 +189,8 @@ export class EntryRuntime {
       reflectOfflineSelection: (groupId: string, nodeId: string): void => {
         this.nodesCtrl?.reflectOfflineSelection(groupId, nodeId);
       },
-      takeOverSelection: (groupId: string): Promise<boolean> | undefined =>
-        this.nodesCtrl?.takeOverSelection(groupId),
+      takeOverSelection: (groupId: string, preservePending: boolean): Promise<boolean> | undefined =>
+        this.nodesCtrl?.takeOverSelection(groupId, preservePending),
       onNodesClear: (): void => { this.nodesCtrl?.clearRuntime(); },
       onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string,
         policySelector: string): void => {

@@ -85,29 +85,11 @@ function hostFixture(options = {}) {
   return { host, endpoint, exits, created, driver, factory };
 }
 
-// Attach the UI to an existing extension. Keep the real stop RPC, frame parser,
-// transport loss handling, UI observer and driver cleanup in the same trace.
-async function checkStopBoundary(scenario) {
-  const selection = deferred();
-  const writes = [];
-  const { host, endpoint, driver } = hostFixture({ stopTimeoutMs: 30, ports: {
-    nodes: { selectNode: () => selection.promise },
-    mode: { setMode: async () => {} }
-  } });
-  host.open();
-  endpoint.connect(1);
-  endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
-  await tick();
-  const events = [];
-  const h = setupHarness({
-    revision: REV, onProcessEvent: (_, kind) => events.push(kind)
-  });
+function bindHostClient(h, endpoint, intercept, unavailable) {
   const ui = h.session;
   h.setSelectedRef(REF);
   ui.setSelectedProfile(REF.split(':')[0], makeRouting());
   let next = 1;
-  let gone = false;
-  let stops = 0;
   const receivers = new Map();
   const send = endpoint.send.bind(endpoint);
   endpoint.send = (id, frame) => {
@@ -121,23 +103,12 @@ async function checkStopBoundary(scenario) {
       onData: cb => receivers.set(id, cb),
       onClose() {},
       async connect() {
-        if (gone) throw Error('ECONNREFUSED');
+        if (unavailable?.()) throw Error('ECONNREFUSED');
         endpoint.accept(id);
       },
       async send(data) {
         const req = JSON.parse(data);
-        if (req.m === 'select' || req.m === 'set_mode') writes.push([req.m, req.expectedOp]);
-        if (req.m === 'stop' && ++stops === 1) {
-          if (scenario === 'send-failed') throw Error('write failed');
-          if (scenario === 'refused' || scenario === 'stale') {
-            // Synthetic peer replies. A stale epoch must invalidate the transport.
-            const stale = scenario === 'stale';
-            endpoint.send(id, JSON.stringify({ v: CONTROL_PROTOCOL, id: req.id, ok: false,
-              epoch: stale ? OTHER : EPOCH, error: stale ? 'stale_epoch' : 'stop_refused' }));
-            return;
-          }
-        }
-        endpoint.frame(id, req);
+        if (!intercept?.(id, req)) endpoint.frame(id, req);
       },
       async close() {
         receivers.delete(id);
@@ -159,6 +130,40 @@ async function checkStopBoundary(scenario) {
     setMode: client.setMode.bind(client),
     stop: client.stop.bind(client)
   });
+  return client;
+}
+
+// Attach the UI to an existing extension. Keep the real stop RPC, frame parser,
+// transport loss handling, UI observer and driver cleanup in the same trace.
+async function checkStopBoundary(scenario) {
+  const selection = deferred();
+  const writes = [];
+  const { host, endpoint, driver } = hostFixture({ stopTimeoutMs: 30, ports: {
+    nodes: { selectNode: () => selection.promise },
+    mode: { setMode: async () => {} }
+  } });
+  host.open();
+  endpoint.connect(1);
+  endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
+  await tick();
+  const events = [];
+  const h = setupHarness({
+    revision: REV, onProcessEvent: (_, kind) => events.push(kind)
+  });
+  const ui = h.session;
+  let gone = false;
+  let stops = 0;
+  const client = bindHostClient(h, endpoint, (id, req) => {
+    if (req.m === 'select' || req.m === 'set_mode') writes.push([req.m, req.expectedOp]);
+    if (req.m !== 'stop' || ++stops !== 1) return false;
+    if (scenario === 'send-failed') throw Error('write failed');
+    if (scenario !== 'refused' && scenario !== 'stale') return false;
+    // Synthetic peer replies. A stale epoch must invalidate the transport.
+    const stale = scenario === 'stale';
+    endpoint.send(id, JSON.stringify({ v: CONTROL_PROTOCOL, id: req.id, ok: false,
+      epoch: stale ? OTHER : EPOCH, error: stale ? 'stale_epoch' : 'stop_refused' }));
+    return true;
+  }, () => gone);
   try {
     await ui.attachExisting();
     assert.equal(ui.isSessionConnected(), true);
@@ -212,7 +217,88 @@ async function checkStopBoundary(scenario) {
   }
 }
 
+// Queue a settings edit after the node RPC has reached the extension but before
+// it commits. Both the extension's live selector and the saved preference matter.
+async function checkSharedSelectionChange(routingMode, dns) {
+  const selection = deferred();
+  const h = setupHarness({ revision: REV });
+  const group = h.client.groupsPages[0].groups[0];
+  let reloads = 0;
+  let selecting = false;
+  const { host, endpoint, factory } = hostFixture({ ports: {
+    globalSelectorTag: () => group.id,
+    nodes: {
+      async listGroups() { return { ...h.client.groupsPages[0], total: 1, offset: 0 }; },
+      async selectNode(_group, node) {
+        selecting = true;
+        await selection.promise;
+        group.selected = node;
+      }
+    }
+  } });
+  const prepared = {
+    plan: { mtu: 1500, ipv4: { address: '10.0.0.1', prefixLength: 30 }, ipv6: { address: 'fd00::1', prefixLength: 126 },
+      apps: { mode: 'all', bundles: [] }, routes: [], dnsServers: [] },
+    globalSelectorTag: group.id, sharedGlobalSelector: true, profileDnsStrategy: 'prefer_ipv4'
+  };
+  const driver = new ResourceSessionDriver({
+    async prepare() {
+      return { ...prepared, tunnel: { open: async () => 41, async close() {} },
+        core: {
+          async start() {}, async stop() {}, async drainCallbacks() {},
+          async reload() { reloads++; },
+          async applyPolicy(policy) {
+            if (policy.routingMode === 'global') group.selected = policy.globalOutbound;
+          }
+        } };
+    },
+    async prepareReload() { return prepared; }
+  });
+  factory.create = exit => new ExtensionSession(driver, exit);
+  const policy = { routingMode, dnsStrategy: 'profile', globalOutbound: group.selected,
+    appProxyMode: 'profile', appProxyBundles: [] };
+  host.open();
+  endpoint.connect(1);
+  endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF, policy } }));
+  await tick();
+  const client = bindHostClient(h, endpoint);
+  h.client.listGroups = client.listGroups.bind(client);
+  h.client.reload = client.reload.bind(client);
+  h.session.ports.generateOperationId = () => OTHER;
+  try {
+    await h.session.attachExisting();
+    await tick();
+    h.nodesCtrl.runSelectNode(group.id, 'jp-01');
+    await tick();
+    assert.equal(selecting, true);
+    const change = dns ? h.session.changeDnsStrategy('ipv4_only') :
+      h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' });
+    await tick();
+    selection.resolve();
+    await change;
+    await tick();
+    assert.equal(reloads, dns ? 1 : 0, routingMode);
+    assert.equal(group.selected, 'jp-01');
+    assert.equal(host.snapshot().policy.globalOutbound, 'jp-01');
+    assert.equal(host.snapshot().session.operationId, dns ? OTHER : OP);
+    assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+    assert.equal(h.session.snapshot().userErrorText, '');
+    assert.deepEqual(h.persistedPolicies, [{ ...policy, globalOutbound: routingMode === 'global' ? 'jp-01' : '',
+      ...(dns ? { dnsStrategy: 'ipv4_only' } : { appProxyMode: 'all' }) }]);
+  } finally {
+    selection.resolve();
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+    await client.close();
+    endpoint.frame(1, request(3, 'stop'));
+    await tick();
+  }
+}
+
 async function main() {
+  await checkSharedSelectionChange('global', false);
+  await checkSharedSelectionChange('rule', false);
+  await checkSharedSelectionChange('global', true);
   {
     // An effective no-op may still change the saved app scope. All subscribers
     // need the new policy even though the running op and revision are stable.

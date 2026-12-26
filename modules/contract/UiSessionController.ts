@@ -68,7 +68,7 @@ export interface UiSessionPorts extends SessionLifecyclePorts {
   onRoutingRead?: (state: 'loading' | 'error') => void;
   onNodesRefresh: (ifEmptyOnly: boolean) => void;
   reflectOfflineSelection: (groupId: string, nodeId: string) => void;
-  takeOverSelection: (groupId: string) => Promise<boolean> | undefined;
+  takeOverSelection: (groupId: string, preservePending: boolean) => Promise<boolean> | undefined;
   onNodesClear: () => void;
   onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string,
     policySelector: string) => void;
@@ -987,7 +987,14 @@ export class UiSessionCoordinator {
     if (!this.hasExistingVpnSession()) return 'offline';
     if (!this.isSessionConnected() || !this.ports.client.isConnected() ||
       sessionCommandBusy(this.operationFlags())) return 'unconfirmed';
-    if (this.runningProfileRef === ref) return 'applied';
+    if (this.runningProfileRef === ref) {
+      // The user can reselect the still-running revision after a failed handoff.
+      if (this.errorKey) {
+        this.errorKey = '';
+        this.emit();
+      }
+      return 'applied';
+    }
     const applied = await this.executor.runConnect((): Promise<boolean> => this.reloadSelectedProfile());
     if (this.disposed || ref !== this.ports.getSelectedProfileRef()) return 'unconfirmed';
     if (applied && this.isSessionConnected() && this.runningProfileRef === ref) return 'applied';
@@ -1318,7 +1325,7 @@ export class UiSessionCoordinator {
           const existing = this.hasExistingVpnSession();
           const ref = this.ports.getSelectedProfileRef();
           const generation = this.lifecycle.generation;
-          const pending = this.ports.takeOverSelection(activeRouting.globalSelectorTag);
+          const pending = this.ports.takeOverSelection(activeRouting.globalSelectorTag, false);
           if (pending && (!await pending || this.disposed || this.stopBusy || this.connectBusy ||
             this.lifecycle.generation !== generation || this.activeProfileRouting() !== activeRouting ||
             (existing ? !this.sameSession(previous) :
@@ -1341,7 +1348,7 @@ export class UiSessionCoordinator {
         this.ports.onRequestGlobalExitSheet();
         return;
       }
-      const resolvedPolicy = decision.policy;
+      let resolvedPolicy = decision.policy;
       const profileSelector = activeRouting?.globalSelection === 'shared';
       const globalTag = activeRouting?.globalSelectorTag ?? '';
       const routingModeChanged = decision.changeMode;
@@ -1401,12 +1408,32 @@ export class UiSessionCoordinator {
       const willRestartVpn = decision.action === 'apply';
       if (willRestartVpn) {
         // A settings edit cannot implicitly activate a different catalog revision.
+        if (runningRef && runningRef !== selectedRef) {
+          this.errorKey = userErrorKey('profile_apply_required');
+          this.emit();
+          if (resolvedPolicy.dnsStrategy !== this.dnsStrategy) {
+            this.ports.onShow('message', 'session.profile_apply_required');
+          }
+          return;
+        }
         const canReload = (): boolean => sameSession() && sameTarget() && runningRef === selectedRef;
         if (!runningRef || !canReload() || !this.ports.client.reload) {
           this.errorKey = userErrorKey('not_running');
           this.emit();
           this.ports.onShow('message', tr('policy_wait'));
           return;
+        }
+        if (profileSelector) {
+          // Settings carry the live member. Unlike an explicit Home choice they
+          // never supersede a queued node tap or an unfinished startup replay.
+          const pending = this.ports.takeOverSelection(globalTag, true);
+          if (pending) {
+            this.reservedSelector = globalTag;
+            if (!await pending || !canReload() || this.lifecycle.generation !== generation ||
+              this.activeProfileRouting() !== activeRouting) return;
+            this.reservedSelector = '';
+            resolvedPolicy = { ...resolvedPolicy, globalOutbound: this.currentPolicy().globalOutbound };
+          }
         }
         this.policyReloadInFlight = true;
         try {
