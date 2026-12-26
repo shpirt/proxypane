@@ -1,0 +1,37 @@
+diff --git a/route/network.go b/route/network.go
+--- a/route/network.go
++++ b/route/network.go
+@@ -335,2 +335,6 @@ func (r *NetworkManager) DefaultNetworkInterface() *adapter.NetworkInterface {
+-		iif = r.bindInterface.Load()
+-	} else if r.interfaceMonitor != nil {
++		iif = r.bindInterface.Load()
++	} else if source, ok := r.interfaceMonitor.(interface{ DefaultNetworkInterface() *adapter.NetworkInterface }); ok {
++		// A platform may know the default bearer without supporting per-interface
++		// dialing. Falling back to a zero-valued network type would mean Wi-Fi.
++		return source.DefaultNetworkInterface()
++	} else if r.interfaceMonitor != nil {
+@@ -551,12 +555,12 @@ func (r *NetworkManager) dispatchInterfaceUpdateLocked() {
+-		defaultInterface = r.interfaceMonitor.DefaultInterface()
+-	}
+-	if defaultInterface == nil {
+-		r.pauseManager.NetworkPause()
+-		r.logger.Error("missing default interface")
+-		return
+-	}
+-	r.pauseManager.NetworkWake()
+-	if r.interfaceUpdateCancel != nil {
+-		r.interfaceUpdateCancel()
+-	}
+-	updateContext, updateCancel := context.WithCancel(r.startedCtx)
++		defaultInterface = r.interfaceMonitor.DefaultInterface()
++	}
++	if r.interfaceUpdateCancel != nil {
++		r.interfaceUpdateCancel()
++	}
++	if defaultInterface == nil {
++		r.pauseManager.NetworkPause()
++		r.logger.Error("missing default interface")
++		return
++	}
++	r.pauseManager.NetworkWake()
++	updateContext, updateCancel := context.WithCancel(r.startedCtx)

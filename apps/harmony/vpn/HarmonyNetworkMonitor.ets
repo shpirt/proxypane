@@ -17,9 +17,22 @@ function isSafePhysicalDnsAddress(raw: string): boolean {
   return true;
 }
 
-/** Collects DNS server IP strings from active non-VPN physical networks. */
-export function collectPhysicalDnsServers(): string[] {
-  const result: string[] = [];
+class PhysicalNetwork {
+  servers: string[] = [];
+  // In-memory comparison only. Never log or persist interface details.
+  key: string | undefined = undefined;
+}
+
+function readPhysicalNetwork(): PhysicalNetwork {
+  const snapshot = new PhysicalNetwork();
+  const result = snapshot.servers;
+  let defaultId = -1;
+  try {
+    defaultId = connection.getDefaultNetSync().netId;
+    if (defaultId === 0) snapshot.key = 'offline';
+  } catch (_error) {
+    // Keep collecting DNS. An unknown default must not suppress a refresh.
+  }
   const seen = new Set<string>();
   try {
     const nets = connection.getAllNetsSync();
@@ -47,46 +60,44 @@ export function collectPhysicalDnsServers(): string[] {
       } catch (_error) {
         continue;
       }
+      if (net.netId === defaultId) {
+        const capsList = caps.networkCap ?? [];
+        const internet = capsList.indexOf(connection.NetCap.NET_CAPABILITY_INTERNET) >= 0;
+        const unmetered = capsList.indexOf(connection.NetCap.NET_CAPABILITY_NOT_METERED) >= 0;
+        snapshot.key = `${defaultId}|${bearers.join(',')}|${internet}|${unmetered}|${props.interfaceName}|${props.mtu}|` +
+          JSON.stringify(props.linkAddresses) + JSON.stringify(props.routes);
+      }
       const dnses = props.dnses ?? [];
-      for (let j = 0; j < dnses.length; j++) {
+      for (let j = 0; j < dnses.length && result.length < MAX_LOCAL_DNS_SERVERS; j++) {
         const addr = (dnses[j].address ?? '').trim();
         if (!isSafePhysicalDnsAddress(addr) || seen.has(addr)) {
           continue;
         }
         seen.add(addr);
         result.push(addr);
-        if (result.length >= MAX_LOCAL_DNS_SERVERS) {
-          return result;
-        }
       }
     }
   } catch (_error) {
     vpnLog.warn('collectPhysicalDnsServers unavailable');
   }
-  return result;
+  return snapshot;
 }
 
 /** Monitors physical network changes (excluding BEARER_VPN) to trigger sing-box ResetNetwork and local DNS updates. */
 export class HarmonyNetworkMonitor implements NetworkMonitor {
   private netCon: connection.NetConnection | undefined = undefined;
-  private activeNetId: number | undefined = undefined;
-  private callback: (() => void) | undefined = undefined;
-  private dnsCallback: ((servers: string[]) => void) | undefined = undefined;
+  private key: string | undefined = undefined;
 
   snapshotDns(): string[] {
-    return collectPhysicalDnsServers();
-  }
-
-  private notifyDns(): void {
-    this.dnsCallback?.(collectPhysicalDnsServers());
+    const snapshot = readPhysicalNetwork();
+    // Compare registration events with the pre-start snapshot. A reload must
+    // not consume a real network change on the running session.
+    if (this.netCon === undefined) this.key = snapshot.key;
+    return snapshot.servers;
   }
 
   start(onNetworkChange: () => void, onDnsChange?: (servers: string[]) => void): void {
-    this.stop();
-    this.callback = onNetworkChange;
-    this.dnsCallback = onDnsChange;
-    this.activeNetId = undefined;
-    this.notifyDns();
+    if (this.netCon !== undefined) this.stop();
     try {
       const conn = connection.createNetConnection({
         netCapabilities: {
@@ -97,39 +108,27 @@ export class HarmonyNetworkMonitor implements NetworkMonitor {
           ]
         }
       });
-      conn.on('netAvailable', (handle: connection.NetHandle): void => {
-        const netId = handle.netId;
-        this.notifyDns();
-        if (this.activeNetId === undefined) {
-          this.activeNetId = netId;
-          return;
-        }
-        if (netId !== this.activeNetId) {
-          this.activeNetId = netId;
-          this.callback?.();
-        }
-      });
-      conn.on('netConnectionPropertiesChange', (): void => {
-        this.notifyDns();
-        if (this.activeNetId !== undefined) {
-          this.callback?.();
-        }
-      });
-      conn.on('netLost', (handle: connection.NetHandle): void => {
-        this.notifyDns();
-        if (this.activeNetId === handle.netId) {
-          this.activeNetId = undefined;
-          this.callback?.();
-        }
-      });
+      const refresh = (): void => {
+        if (this.netCon !== conn) return;
+        const snapshot = readPhysicalNetwork();
+        const changed = snapshot.key === undefined || snapshot.key !== this.key;
+        this.key = snapshot.key;
+        onDnsChange?.(snapshot.servers);
+        if (changed) onNetworkChange();
+      };
+      conn.on('netAvailable', refresh);
+      conn.on('netCapabilitiesChange', refresh);
+      conn.on('netConnectionPropertiesChange', refresh);
+      conn.on('netLost', refresh);
+      this.netCon = conn;
       conn.register((err): void => {
         if (err) {
           vpnLog.warn('netConnection register failed', err.code ?? -1);
         }
       });
-      this.netCon = conn;
+      refresh();
     } catch (_error) {
-      this.netCon = undefined;
+      this.stop();
       vpnLog.warn('netConnection unavailable');
     }
   }
@@ -137,9 +136,7 @@ export class HarmonyNetworkMonitor implements NetworkMonitor {
   stop(): void {
     const conn = this.netCon;
     this.netCon = undefined;
-    this.activeNetId = undefined;
-    this.callback = undefined;
-    this.dnsCallback = undefined;
+    this.key = undefined;
     if (conn !== undefined) {
       try {
         conn.unregister(() => {});

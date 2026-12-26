@@ -16,6 +16,8 @@ python3 spikes/sing-box/build_box.py \
 
 工作目录须为不存在的新目录且不在输入树内；脚本只读取两个 clone 的固定 Git 对象，需联网下载 `go.sum` 锁定的模块。结果与一致性范围见[可复现构建证据](../../docs/evidence/2026-10-08-repro-build.md)。
 
+构建器只在导出的源码副本应用[默认网络补丁](../../native/cores/sing-box/default-network.patch)。补丁让规则读取平台提供的网络类型，避免缺失类型时误判为 Wi-Fi，并在离线时取消旧的接口更新。构建清单记录补丁与监视器摘要。生成共享库前用固定源码运行[网络监视器回归](../../native/cores/sing-box/tests/network_monitor_test.go.fixture)，覆盖启动、断网、恢复和重置次数。升级上游时应重新核对补丁是否仍有必要。
+
 ## M1 历史探针
 
 属于 [M1-002](../../docs/tasks/M1-002-native-core-spike.md)。本探针固定 sing-box `v1.14.0-beta.17` / `c82b9b8dc92e1495968a1e0835644e4ad6fc303b`，复用 [Native 探针](../native-core/README.md)从 OHOS Go `957d11845bd3facef7ac2a1334bf77c40745ca4a` 构建的 Go 1.26.7 工具链。实际结果与摘要见[编译证据](../../docs/evidence/2026-09-27-singbox-compile.md)。

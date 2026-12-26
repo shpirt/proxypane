@@ -1,0 +1,126 @@
+package main
+
+import (
+	"context"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-box/route"
+	tun "github.com/sagernet/sing-tun"
+	"github.com/sagernet/sing/common/control"
+	"github.com/sagernet/sing/common/logger"
+	"github.com/sagernet/sing/service"
+	"github.com/sagernet/sing/service/pause"
+)
+
+type testPlatform struct {
+	adapter.PlatformInterface
+	monitor *harmonyMonitor
+	updates chan context.Context
+}
+
+func (*testPlatform) UsePlatformDefaultInterfaceMonitor() bool { return true }
+func (*testPlatform) UsePlatformNetworkInterfaces() bool       { return false }
+func (*testPlatform) UsePlatformWIFIMonitor() bool             { return true }
+func (p *testPlatform) ReadWIFIState(ctx context.Context) adapter.WIFIState {
+	p.updates <- ctx
+	return adapter.WIFIState{}
+}
+func (p *testPlatform) CreateDefaultInterfaceMonitor(logger.Logger) tun.DefaultInterfaceMonitor {
+	return p.monitor
+}
+
+type endpoints struct{ adapter.EndpointManager }
+type inbounds struct{ adapter.InboundManager }
+type outbounds struct{ adapter.OutboundManager }
+type testRouter struct {
+	adapter.Router
+	resets chan struct{}
+}
+
+func (endpoints) Endpoints() []adapter.Endpoint { return nil }
+func (inbounds) Inbounds() []adapter.Inbound    { return nil }
+func (outbounds) Outbounds() []adapter.Outbound { return nil }
+func (r testRouter) ResetNetwork()              { r.resets <- struct{}{} }
+
+func TestTransientLookup(t *testing.T) {
+	attempts := 0
+	m := &harmonyMonitor{lookup: func() *adapter.NetworkInterface {
+		attempts++
+		if attempts == 2 {
+			return &adapter.NetworkInterface{Interface: control.Interface{Index: 201}}
+		}
+		return nil
+	}}
+	if err := m.Start(); err != nil || m.DefaultInterface() == nil {
+		t.Fatal("one transient lookup failure left the core offline")
+	}
+	m.refresh()
+	if m.DefaultInterface() != nil || attempts != 4 {
+		t.Fatal("persistent loss must publish nil after one retry")
+	}
+}
+
+// Exercise the pinned network manager and pause manager, including their
+// registration order, reentrant DefaultInterface read and deferred reset.
+func TestNetworkMonitor(t *testing.T) {
+	wifi := &adapter.NetworkInterface{Interface: control.Interface{Name: "testwifi", Index: 201, Flags: net.FlagUp}, Type: constant.InterfaceTypeWIFI}
+	cell := &adapter.NetworkInterface{Interface: control.Interface{Name: "testcell", Index: 202, Flags: net.FlagUp}, Type: constant.InterfaceTypeCellular, Expensive: true}
+	next := cell
+	m := &harmonyMonitor{lookup: func() *adapter.NetworkInterface { return next }}
+	resets := make(chan struct{}, 8)
+	ctx := pause.WithDefaultManager(context.Background())
+	updates := make(chan context.Context, 8)
+	ctx = service.ContextWith[adapter.PlatformInterface](ctx, &testPlatform{monitor: m, updates: updates})
+	ctx = service.ContextWith[adapter.EndpointManager](ctx, endpoints{})
+	ctx = service.ContextWith[adapter.InboundManager](ctx, inbounds{})
+	ctx = service.ContextWith[adapter.OutboundManager](ctx, outbounds{})
+	ctx = service.ContextWith[adapter.Router](ctx, testRouter{resets: resets})
+	state := service.FromContext[pause.Manager](ctx)
+	logger := log.NewNOPFactory().Logger()
+	manager, err := route.NewNetworkManager(ctx, logger, option.RouteOptions{AutoDetectInterface: true}, option.DNSOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := adapter.NewScope(ctx, logger)
+	t.Cleanup(func() { scope.Close() })
+	for _, stage := range []adapter.StartStage{adapter.StartStateInitialize, adapter.StartStateStart, adapter.StartStatePostStart} {
+		if err := manager.Start(stage, scope); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want *adapter.NetworkInterface) {
+		t.Helper()
+		got := manager.DefaultNetworkInterface()
+		if state.IsNetworkPaused() != (want == nil) || (got == nil) != (want == nil) ||
+			(got != nil && (got.Index != want.Index || got.Type != want.Type || got.Expensive != want.Expensive)) {
+			t.Fatalf("paused=%v default=%+v want=%+v", state.IsNetworkPaused(), got, want)
+		}
+	}
+	check(cell)
+	initial := <-updates
+	for _, link := range []*adapter.NetworkInterface{cell, nil, nil, wifi, cell} {
+		next = link
+		resetNetwork(ctx, manager)
+		check(link)
+		if link == nil && initial.Err() == nil {
+			t.Fatal("stale startup update could still consume the offline reset")
+		}
+		select {
+		case <-resets:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("no reset for %+v", link)
+		}
+	}
+	if err := scope.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if m.callbacks.Len() != 0 || len(resets) != 0 {
+		t.Fatal("leaked callback or duplicate reset")
+	}
+}

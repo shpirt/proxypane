@@ -252,7 +252,9 @@ UI 入库和 Extension 启动共用[离线派生](configuration.md#离线配置�
 - `ExtensionHost` 通过 `get_mode`、`set_mode` 和 `select` 在线切换模式与出口，无需重启 `:vpn`。重载期间拒绝并发的 `set_mode` 和 `select`。
 - `ServiceSnapshot` 在 `waiting` 阶段省略 `profileRef` 和 `policy`。其他阶段按可用值返回。启动中的配置引用不能证明内核已连接。
 
-`HarmonyNetworkMonitor` 需要 `ohos.permission.GET_NETWORK_INFO`，监听时排除 `BEARER_VPN`。物理网络变化经防抖后触发 `sessionResetNetwork()`（`PpBoxResetNetwork`）。如果定时器到期时重置仍在执行，宿主记下一次待处理请求。当前调用结束后重新安排防抖。
+`HarmonyNetworkMonitor` 需要 `ohos.permission.GET_NETWORK_INFO`，监听时排除 `BEARER_VPN`。宿主用启动前采集的默认网络、链路属性和 DNS 识别注册时的重复通知，避免刚连接就关闭新连接并强制全部分组测速。物理网络或 DNS 变化经防抖后触发 `sessionResetNetwork()`（`PpBoxResetNetwork`）。如果定时器到期时重置仍在执行，宿主记下一次待处理请求。当前调用结束后重新安排防抖。
+
+sing-box [默认接口监视器](../native/cores/sing-box/network_monitor.go.fixture)在内核启动和宿主重置时读取系统默认物理接口。无可用接口时允许暂停，恢复或换到新的在线接口时由内核回调唤醒并安排一次重置。离线或接口未变时仍由宿主执行重置。接口类型供规则匹配，出口仍按 socket 保护，不启用多接口拨号。见[平板测速对照](evidence/2026-12-26-default-interface.md)。
 
 `ExtensionHost` 串行应用最新的 `sessionSetLocalDns`。更新失败时等下次通知再试。
 

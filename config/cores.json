@@ -10,7 +10,7 @@
       "revision": "36c518d82febfc36a2ce65ab5557ab14948e9afa",
       "version": "v1.14.7",
       "sourceSha256": null,
-      "patchSet": [],
+      "patchSet": ["native/cores/sing-box/default-network.patch"],
       "licenseReview": "upstream LICENSE at the pinned revision: GPL v3 or later",
       "harmonyValidation": "m1-common-paths",
       "build": {
@@ -46,7 +46,7 @@
           "extern int32_t PpBoxSetLocalDns(char* serversJson, char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxCloseIdleConnections(char* errBuf, int32_t errLen);"
         ],
-        "artifactSha256": "ddc513112bdcbb62909534127ad8ce99beb4c2a26a979dc1bccbfbc3f0947a98",
+        "artifactSha256": "a9f4d71c5c18a52a3ebb4c3e6292653541cdf719671e1d1571571f6b9560a566",
         "goModule": "github.com/sagernet/sing-box"
       },
       "license": "GPL-3.0-or-later"

@@ -807,6 +807,8 @@ class CoreBuildScriptConsistencyTests(unittest.TestCase):
         self.assertEqual(build_box.GO_COMMIT, build["toolchain"]["ohosGoCommit"])
         self.assertEqual(build_box.GO_VERSION, build["toolchain"]["goVersion"])
         self.assertEqual(build_box.BOX_COMMIT, core["revision"])
+        self.assertEqual([build_box.NETWORK_PATCH], core["patchSet"])
+        self.assertTrue((ROOT / build_box.NETWORK_PATCH).is_file())
         self.assertEqual(f"v{build_box.BOX_VERSION}", core["version"])
         self.assertEqual(build_box.TAGS.split(","), build["tags"])
         self.assertEqual(list(build_box.ABI), [d for d in build["abiDeclarations"] if d.startswith("extern ")])

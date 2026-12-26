@@ -1,6 +1,9 @@
 package main
 
 /*
+#cgo LDFLAGS: -lnet_connection
+#include <net/if.h>
+#include <network/netmanager/net_connection.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -63,7 +66,6 @@ import (
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
-	"github.com/sagernet/sing/common/x/list"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/filemanager"
 	"golang.org/x/sys/unix"
@@ -1158,7 +1160,7 @@ func PpBoxResetNetwork(errBuf *C.char, errLen C.int32_t) C.int32_t {
 		if !ok || rb == nil || rb.box == nil || rb.box.Network() == nil {
 			return ErrNotRunning
 		}
-		rb.box.Network().ResetNetwork(opCtx)
+		resetNetwork(opCtx, rb.box.Network())
 		return nil
 	})
 	if err != nil {
@@ -1268,7 +1270,7 @@ func (p *platformInterface) ProcessPlatformOptions(option.TunPlatformOptions) er
 func (p *platformInterface) UsePlatformDefaultInterfaceMonitor() bool { return true }
 
 func (p *platformInterface) CreateDefaultInterfaceMonitor(logger.Logger) tun.DefaultInterfaceMonitor {
-	return &staticMonitor{}
+	return &harmonyMonitor{lookup: physicalInterface}
 }
 
 func (p *platformInterface) UsePlatformNetworkInterfaces() bool { return false }
@@ -1314,31 +1316,56 @@ func (p *platformInterface) CreateBridge(adapter.BridgeOptions) (adapter.BridgeS
 	return nil, os.ErrInvalid
 }
 
-// staticMonitor reports no default interface; with platform protect the
-// dialer never consults it, and no netlink monitor is created in the sandbox.
-type staticMonitor struct {
-	access sync.Mutex
-	mine   []string
-}
-
-func (m *staticMonitor) Start() error                         { return nil }
-func (m *staticMonitor) Close() error                         { return nil }
-func (m *staticMonitor) DefaultInterface() *control.Interface { return nil }
-func (m *staticMonitor) OverrideAndroidVPN() bool             { return false }
-func (m *staticMonitor) AndroidVPNEnabled() bool              { return false }
-func (m *staticMonitor) RegisterCallback(tun.DefaultInterfaceUpdateCallback) *list.Element[tun.DefaultInterfaceUpdateCallback] {
-	return nil
-}
-func (m *staticMonitor) UnregisterCallback(*list.Element[tun.DefaultInterfaceUpdateCallback]) {}
-func (m *staticMonitor) RegisterMyInterface(name string) {
-	m.access.Lock()
-	m.mine = append(m.mine, name)
-	m.access.Unlock()
-}
-func (m *staticMonitor) MyInterfaces() []string {
-	m.access.Lock()
-	defer m.access.Unlock()
-	return append([]string(nil), m.mine...)
+// Sample only the system default. GetAllNets order is not a route preference.
+// Network IDs are not interface indices. Never expose the VPN as its own uplink.
+func physicalInterface() *adapter.NetworkInterface {
+	var handle C.NetConn_NetHandle
+	if C.OH_NetConn_GetDefaultNet(&handle) != 0 || handle.netId <= 0 {
+		return nil
+	}
+	var caps C.NetConn_NetCapabilities
+	if C.OH_NetConn_GetNetCapabilities(&handle, &caps) != 0 {
+		return nil
+	}
+	kind := constant.InterfaceTypeOther
+	for i := 0; i < int(caps.bearerTypesSize) && i < len(caps.bearerTypes); i++ {
+		switch caps.bearerTypes[i] {
+		case C.NETCONN_BEARER_VPN:
+			return nil
+		case C.NETCONN_BEARER_WIFI:
+			kind = constant.InterfaceTypeWIFI
+		case C.NETCONN_BEARER_CELLULAR:
+			kind = constant.InterfaceTypeCellular
+		case C.NETCONN_BEARER_ETHERNET:
+			kind = constant.InterfaceTypeEthernet
+		}
+	}
+	var internet, unmetered bool
+	for i := 0; i < int(caps.netCapsSize) && i < len(caps.netCaps); i++ {
+		switch caps.netCaps[i] {
+		case C.NETCONN_NET_CAPABILITY_INTERNET:
+			internet = true
+		case C.NETCONN_NET_CAPABILITY_NOT_METERED:
+			unmetered = true
+		}
+	}
+	var props C.NetConn_ConnectionProperties
+	if !internet || C.OH_NetConn_GetConnectionProperties(&handle, &props) != 0 {
+		return nil
+	}
+	props.ifaceName[len(props.ifaceName)-1] = 0
+	name := C.GoString(&props.ifaceName[0])
+	if name == "" || name == "vpn-tun" {
+		return nil
+	}
+	index := C.if_nametoindex(&props.ifaceName[0])
+	if index == 0 {
+		return nil
+	}
+	return &adapter.NetworkInterface{
+		Interface: control.Interface{Name: name, Index: int(index), MTU: int(props.mtu), Flags: net.FlagUp},
+		Type: kind, Expensive: !unmetered,
+	}
 }
 
 func main() {}

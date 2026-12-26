@@ -925,8 +925,10 @@ export class ExtensionHost {
               this.scheduleNetworkReset();
             },
             (servers: string[]): void => {
+              // Registration replays DNS. Do not close fresh connections or
+              // force every URLTest group to probe the same network again.
+              if (this.appliedDnsKey !== servers.join(',')) this.scheduleNetworkReset();
               void this.requestLocalDns(servers);
-              this.scheduleNetworkReset();
             }
           );
         }
@@ -946,7 +948,9 @@ export class ExtensionHost {
         this.lastCleanupEvent = event;
         this.ports.record?.(event);
       }
-      this.stopNetworkMonitor();
+      // Starting is delivered synchronously after snapshotDns(), before the
+      // listener is armed. Preserve that baseline for registration replay.
+      if (session.state !== 'Starting') this.stopNetworkMonitor();
     }
     this.syncTrafficTimer();
     this.scheduleStateEvent();

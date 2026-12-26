@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from packages import link_packages  # noqa: E402  (sibling module)
 
-ADAPTERS = ('HarmonyLog', 'HarmonyScreenMonitor', 'HarmonyTunnel', 'HarmonyExtensionExit', 'HarmonyVpnConfig')
+ADAPTERS = ('HarmonyLog', 'HarmonyNetworkMonitor', 'HarmonyScreenMonitor', 'HarmonyTunnel', 'HarmonyExtensionExit', 'HarmonyVpnConfig')
 TRACE_TESTS = ('selection_model.test.cjs', 'session_interleavings.test.cjs', 'session_exploration.test.cjs')
 TESTS = (
     'coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs',

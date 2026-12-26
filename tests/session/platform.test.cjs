@@ -74,6 +74,48 @@ async function main() {
     assert.equal(cleanups, 1);
     assert.equal(stopped, 1);
   }
+  {
+    const { fake, load } = require('./resolve.cjs');
+    const events = {};
+    let id = 42, metered = false, mtu = 1500, changes = 0;
+    fake('@kit.NetworkKit', { connection: {
+      NetBearType: { BEARER_WIFI: 1, BEARER_VPN: 4 },
+      NetCap: { NET_CAPABILITY_INTERNET: 12, NET_CAPABILITY_NOT_METERED: 11 },
+      getDefaultNetSync: () => ({ netId: id }),
+      getAllNetsSync: () => id ? [{ netId: id }] : [],
+      getNetCapabilitiesSync: () => ({ bearerTypes: [1], networkCap: metered ? [12] : [12, 11] }),
+      getConnectionPropertiesSync: () => ({ interfaceName: 'test', mtu, dnses: [], routes: [], linkAddresses: [] }),
+      createNetConnection: () => ({
+        on(name, handler) { events[name] = handler; }, register(cb) { cb(); }, unregister() {}
+      })
+    } });
+    const { HarmonyNetworkMonitor } = load('HarmonyNetworkMonitor.js');
+    const monitor = new HarmonyNetworkMonitor();
+    monitor.snapshotDns();
+    monitor.start(() => { changes++; }, () => {});
+    events.netAvailable({ netId: id });
+    events.netConnectionPropertiesChange();
+    assert.equal(changes, 0, 'initial network replay must not trigger a reset');
+    id++;
+    events.netAvailable({ netId: id });
+    assert.equal(changes, 1, 'new network with identical DNS');
+    metered = true;
+    events.netCapabilitiesChange();
+    events.netCapabilitiesChange();
+    assert.equal(changes, 2, 'only distinct capability changes');
+    mtu--;
+    events.netConnectionPropertiesChange();
+    assert.equal(changes, 3, 'same network with changed properties');
+    id = 0;
+    events.netLost({ netId: 43 });
+    id = 43;
+    events.netAvailable({ netId: id });
+    assert.equal(changes, 5, 'same network returning after loss must wake the core');
+    monitor.stop();
+    id++;
+    events.netAvailable({ netId: id });
+    assert.equal(changes, 5, 'late event after stop');
+  }
   console.log('PASS: Harmony adapter fault injection; actual platform behavior NOT RUN');
 }
 const watchdog = setTimeout(() => { console.error('FAIL: platform adapter test did not settle'); process.exit(1); }, 5000);

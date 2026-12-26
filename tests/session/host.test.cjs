@@ -1244,6 +1244,7 @@ async function main() {
     assert.deepEqual(setModeCalls, []);
     assert.deepEqual(startedPolicy, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
     assert.equal(typeof netCallback, 'function');
+    assert.equal(netStopped, 0, 'Starting must preserve the pre-start network snapshot');
 
     endpoint.frame(1, request(5, 'get_mode'));
     await sleep(15);
@@ -1259,12 +1260,17 @@ async function main() {
 
     // Burst network change callbacks coalesce into one debounced resetNetwork call; onDnsChange pushes DNS list.
     assert.deepEqual(setLocalDnsCalls, [['223.5.5.5']]);
+    dnsCallback(['223.5.5.5']);
+    await sleep(40);
+    assert.equal(resetCalls, 0, 'initial DNS replay must not close connections or force all URLTests');
     dnsCallback(['119.29.29.29']);
+    await sleep(40);
+    assert.equal(resetCalls, 1, 'changed DNS alone resets the network');
     netCallback();
     netCallback();
     netCallback();
     await sleep(40);
-    assert.equal(resetCalls, 1);
+    assert.equal(resetCalls, 2);
     assert.deepEqual(setLocalDnsCalls, [['223.5.5.5'], ['119.29.29.29']]);
 
     endpoint.autoClose = false;

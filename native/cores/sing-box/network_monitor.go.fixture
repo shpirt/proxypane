@@ -1,0 +1,99 @@
+package main
+
+import (
+	"context"
+	"sync"
+
+	"github.com/sagernet/sing-box/adapter"
+	tun "github.com/sagernet/sing-tun"
+	"github.com/sagernet/sing/common/control"
+	"github.com/sagernet/sing/common/x/list"
+)
+
+// HarmonyNetworkMonitor owns network events and debounce. The core samples
+// the interface at startup and on the existing host reset, without polling.
+type harmonyMonitor struct {
+	lookup    func() *adapter.NetworkInterface
+	access    sync.Mutex
+	current   *adapter.NetworkInterface
+	callbacks list.List[tun.DefaultInterfaceUpdateCallback]
+	mine      []string
+}
+
+func (m *harmonyMonitor) Start() error {
+	m.refresh()
+	return nil
+}
+
+func resetNetwork(ctx context.Context, network adapter.NetworkManager) {
+	monitor, ok := network.InterfaceMonitor().(*harmonyMonitor)
+	if !ok || !monitor.refresh() {
+		network.ResetNetwork(ctx)
+	}
+}
+
+// A change to an online interface makes sing-box wake and schedule its own
+// reset. Offline transitions only pause it; they still need the host reset.
+func (m *harmonyMonitor) refresh() bool {
+	next := m.lookup()
+	if next == nil {
+		// Registration may replay the same network and be deduplicated by
+		// the host. Recheck a missing snapshot once before pausing.
+		next = m.lookup()
+	}
+	m.access.Lock()
+	previous := m.current
+	if !tun.InterfaceChanged(link(previous), link(next)) &&
+		(next == nil || (previous.Type == next.Type && previous.Expensive == next.Expensive)) {
+		m.access.Unlock()
+		return false
+	}
+	m.current = next
+	callbacks := m.callbacks.Array()
+	m.access.Unlock()
+	for _, callback := range callbacks {
+		callback(link(next), 0)
+	}
+	return next != nil && len(callbacks) != 0
+}
+
+func link(n *adapter.NetworkInterface) *control.Interface {
+	if n == nil {
+		return nil
+	}
+	return &n.Interface
+}
+
+func (m *harmonyMonitor) DefaultInterface() *control.Interface {
+	return link(m.DefaultNetworkInterface())
+}
+
+func (m *harmonyMonitor) DefaultNetworkInterface() *adapter.NetworkInterface {
+	m.access.Lock()
+	defer m.access.Unlock()
+	return m.current
+}
+
+func (m *harmonyMonitor) Close() error             { return nil }
+func (m *harmonyMonitor) OverrideAndroidVPN() bool { return false }
+func (m *harmonyMonitor) AndroidVPNEnabled() bool  { return false }
+func (m *harmonyMonitor) RegisterCallback(callback tun.DefaultInterfaceUpdateCallback) *list.Element[tun.DefaultInterfaceUpdateCallback] {
+	m.access.Lock()
+	defer m.access.Unlock()
+	return m.callbacks.PushBack(callback)
+}
+func (m *harmonyMonitor) UnregisterCallback(element *list.Element[tun.DefaultInterfaceUpdateCallback]) {
+	m.access.Lock()
+	defer m.access.Unlock()
+	m.callbacks.Remove(element)
+}
+func (m *harmonyMonitor) RegisterMyInterface(name string) {
+	m.access.Lock()
+	m.mine = append(m.mine, name)
+	m.access.Unlock()
+}
+func (m *harmonyMonitor) MyInterfaces() []string {
+	m.access.Lock()
+	defer m.access.Unlock()
+	return append([]string(nil), m.mine...)
+}
