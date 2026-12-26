@@ -4,10 +4,14 @@ const path = require('node:path');
 const { fake, load, output } = require('./resolve.cjs');
 const profiles = require(path.join(output, 'modules/profile-store/Index.js'));
 fake('@proxypane/profile-store', profiles);
-fake('@proxypane/profile-store/harmony/HarmonyStore', { openProfileStore: context => context.store });
+fake('@proxypane/profile-store/harmony/HarmonyStore', {
+  openProfileStore: context => context.store,
+  storeRoot: context => context.root,
+  openProfileReaderAt: root => root.reader
+});
 
 async function main() {
-  fake('@kit.ArkTS', {});
+  fake('@kit.ArkTS', { taskpool: { execute: (run, ...args) => run(...args) } });
   fake('@kit.CoreFileKit', {});
   fake('@proxypane/profile-store/harmony/HarmonyFileIo', {});
   fake('@proxypane/profile-store/harmony/HarmonySubscriptionTransport', { HarmonySubscriptionTransport: class {} });
@@ -77,6 +81,26 @@ async function main() {
   assert.equal(await binding.validate({ ...policy, appProxyMode: 'except', appProxyBundles: [selfBundle] }, 'a:r1'),
     'unsupported:apps.self_excluded');
   assert.equal(await binding.validate({ ...policy, appProxyMode: 'all' }, 'a:r1'), '');
+  // Detail reads the requested revision and never checks the native core, selection or running policy.
+  const { loadProfileCompatibility } = load('ProfileCompatibility');
+  const context = { root: { reader: store } };
+  assert.deepEqual(await loadProfileCompatibility(context, 'a:r1'), []);
+  assert.equal(await loadProfileCompatibility(context, 'missing:r1'), null);
+  assert.deepEqual(refs.slice(-2), ['a:r1', 'missing:r1']);
+  store.readBody = async () => '{}';
+  assert.equal(await loadProfileCompatibility(context, 'bad:r1'), null);
+  const evaluate = extra => {
+    store.readBody = async () => JSON.stringify({ ...JSON.parse(body), ...extra });
+    return loadProfileCompatibility(context, 'a:r2');
+  };
+  const route = { final: 'direct', find_process: true };
+  assert.deepEqual(await evaluate({ route }), ['process']);
+  assert.deepEqual(await evaluate({ inbounds: [{ type: 'tun', include_package: ['org.example'] }] }), []);
+  assert.deepEqual(await evaluate({
+    inbounds: [{ type: 'tun', mtu: 1400, auto_route: true }],
+    log: { output: 'ignored.log' }, experimental: { clash_api: { secret: 'example' } },
+    route: { ...route, rules: [{ process_name: 'example', action: 'reject' }] }
+  }), ['process', 'managed', 'ignored']);
   assert.equal(calls.length, 5);
   console.log('PASS: native import outcomes and revision-specific offline preflight');
 }

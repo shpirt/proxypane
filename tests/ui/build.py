@@ -224,6 +224,9 @@ def workspace_files(revision):
             continue
         if name.suffix in ('.md', '.py', '.fixture') and 'resources' not in name.parts:
             continue
+        # UI builds consume the verified prebuilt library. Patches are inputs to build_box.py only.
+        if name.parent == Path('native/cores/sing-box') and name.suffix == '.patch':
+            continue
         if set(name.parts) & {'oh_modules', '.core-inputs', 'build', '.hvigor', '.cxx', 'node_modules'}:
             continue
         path = ROOT / name

@@ -1,7 +1,9 @@
 import { tr } from '@proxypane/contract';
-import { ProfileMeta } from '@proxypane/profile-store';
+import { formatProfileRefSafe, ProfileMeta } from '@proxypane/profile-store';
+import { ProfileCompatibilityIssue } from '@proxypane/vpn';
+import { loadProfileCompatibility } from '../control/ProfileCompatibility';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
-import { formatAppScopeLabel, formatProfileTime, profileRefreshFailure } from './ProfileFormat';
+import { formatAppScopeLabel, formatProfileCompatibility, formatProfileTime, profileRefreshFailure } from './ProfileFormat';
 
 interface ProfileInfoRow {
   label: string;
@@ -14,6 +16,28 @@ interface ProfileInfoRow {
 export struct ProfileInfoSheet {
   @Param subscriptionUrl: string = '';
   @Param profile: ProfileMeta | undefined = undefined;
+  @Local private compatibility: ProfileCompatibilityIssue[] | null | undefined = undefined;
+  private requestedRef: string = '';
+
+  aboutToAppear(): void {
+    this.checkRevision();
+  }
+
+  aboutToDisappear(): void {
+    this.requestedRef = '';
+  }
+
+  @Monitor('profile')
+  private checkRevision(): void {
+    const ref = this.profile ? formatProfileRefSafe(this.profile) : '';
+    if (ref && ref === this.requestedRef) return;
+    this.requestedRef = ref;
+    this.compatibility = ref ? undefined : null;
+    if (!ref) return;
+    loadProfileCompatibility(this.getUIContext().getHostContext(), ref).then((issues: ProfileCompatibilityIssue[] | null) => {
+      if (this.requestedRef === ref) this.compatibility = issues;
+    });
+  }
 
   private recentUpdateText(p: ProfileMeta): string {
     const timeStr = formatProfileTime(p.updatedAt);
@@ -78,7 +102,7 @@ export struct ProfileInfoSheet {
           Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
           this.buildKvRow({
             label: tr('compatibility'),
-            value: this.profile.skippedNotesCount > 0 ? tr('compatibility_skipped') : tr('all_settings_applied'),
+            value: formatProfileCompatibility(this.compatibility),
             valueColor: ThemeColors.textSecondary
           })
         }

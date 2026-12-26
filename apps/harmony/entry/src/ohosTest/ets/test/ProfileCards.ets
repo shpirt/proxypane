@@ -135,6 +135,9 @@ async function readOnlyDetails(driver: Driver): Promise<void> {
   await tap(driver, 'more-profile-info-btn');
   const title = await appLabel('profile_details');
   if (!await driver.waitForComponent(ON.id('sheet-title').text(title), 3000)) throw new Error('Missing details');
+  if (!await driver.waitForComponent(ON.text(await appLabel('compatibility_checked')), 3000)) {
+    throw new Error('Missing offline compatibility result');
+  }
   await tap(driver, 'profile-form-cancel-btn');
   await gone(driver, 'sheet-title');
   // On tablets the sheet leaves the UI tree before its exit animation finishes.

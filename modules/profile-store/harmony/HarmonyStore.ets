@@ -251,7 +251,7 @@ export class SandboxFiles implements StoreFiles {
   }
 }
 
-function storeRoot(context: common.Context): string {
+export function storeRoot(context: common.Context): string {
   if (context.area !== contextConstant.AreaMode.EL2) {
     throw new StoreError('invalid_argument', 'profile store requires the EL2 file area');
   }
@@ -287,7 +287,7 @@ export function coreWorkDirectory(context: common.Context, coreId: string, profi
   return path;
 }
 
-// For callers that hold only the files directory (test probes); the root must lie in EL2.
+// Callers without a context must use the validated EL2 root.
 export function openProfileStoreAt(root: string): ProfileStore {
   const aead = new FrameworkAead();
   const text = new Utf8();

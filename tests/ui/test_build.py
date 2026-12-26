@@ -185,6 +185,9 @@ class BuildTest(unittest.TestCase):
             first = build.workspace_files('HEAD')
             profile.write_text('local signing material')
             (root / 'README.md').touch()
+            core_patch = root / 'native/cores/sing-box/process-lookup.patch'
+            core_patch.parent.mkdir(parents=True, exist_ok=True)
+            core_patch.write_text('input for the separate core build')
             self.assertEqual(first, build.workspace_files('HEAD'))
             source.write_text('staged')
             git('add', str(source))

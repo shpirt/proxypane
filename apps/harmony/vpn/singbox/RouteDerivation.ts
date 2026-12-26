@@ -12,6 +12,10 @@ const ROUTE_REFUSED = ['default_interface', 'default_mark', 'override_android_vp
 const IGNORED_FIND_PROCESS = 'ignored:route.find_process';
 const PROCESS_LOOKUP_UNAVAILABLE = 'note:process_lookup_unavailable';
 
+export function isProcessLookupNote(note: string): boolean {
+  return note === IGNORED_FIND_PROCESS || note === PROCESS_LOOKUP_UNAVAILABLE;
+}
+
 function hasProcessRules(rules: Json | undefined, fields: string[] = PROCESS_RULE_FIELDS): boolean {
   return hasRule(rules, (rule: JsonObject) => {
     const type = rule['type'] ?? '';

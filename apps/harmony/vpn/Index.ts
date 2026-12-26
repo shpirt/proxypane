@@ -13,5 +13,6 @@ export {
 } from './SingBoxProfile';
 export {
   analyzeProfileGroups, analyzeProfileRouting, buildCoreDescriptor, checkProfile, CORE_ABI, CORE_DIALECT,
-  CORE_FAMILY, CORE_ID, CORE_REVISION, CORE_VERSION, DerivedProfileCheck, deriveProfileCheck, ProfileCheck
+  CORE_FAMILY, CORE_ID, CORE_REVISION, CORE_VERSION, DerivedProfileCheck, deriveProfileCheck, ProfileCheck,
+  profileCompatibility, ProfileCompatibilityIssue
 } from './CoreSelection';
