@@ -259,7 +259,6 @@
     {"name": "default_test_url_gstatic", "value": "Default test URL (gstatic)"},
     {"name": "custom", "value": "Custom"},
     {"name": "custom_https_test_url", "value": "Custom HTTPS test URL"},
-    {"name": "probe_url_hint", "value": "Use an HTTPS URL without a username or password."},
     {"name": "probe_url_error", "value": "Enter a valid HTTPS test URL without credentials."},
     {"name": "month_day", "value": "{0}/{1}"},
     {"name": "year_month_day", "value": "{1}/{2}/{0}"},

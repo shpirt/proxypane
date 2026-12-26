@@ -259,7 +259,6 @@
     {"name": "default_test_url_gstatic", "value": "預設測速位址 (gstatic)"},
     {"name": "custom", "value": "自定義"},
     {"name": "custom_https_test_url", "value": "輸入自定義 HTTPS 測速位址"},
-    {"name": "probe_url_hint", "value": "使用不含帳號和密碼的 HTTPS 位址"},
     {"name": "probe_url_error", "value": "請輸入有效的 https:// 測速位址（不含憑據）"},
     {"name": "month_day", "value": "{0} 月 {1} 日"},
     {"name": "year_month_day", "value": "{0} 年 {1} 月 {2} 日"},

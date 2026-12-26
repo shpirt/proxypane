@@ -259,7 +259,6 @@
     {"name": "default_test_url_gstatic", "value": "默认测速地址 (gstatic)"},
     {"name": "custom", "value": "自定义"},
     {"name": "custom_https_test_url", "value": "输入自定义 HTTPS 测速地址"},
-    {"name": "probe_url_hint", "value": "使用不含账号和密码的 HTTPS 地址"},
     {"name": "probe_url_error", "value": "请输入有效的 https:// 测速地址（不含凭据）"},
     {"name": "month_day", "value": "{0} 月 {1} 日"},
     {"name": "year_month_day", "value": "{0} 年 {1} 月 {2} 日"},

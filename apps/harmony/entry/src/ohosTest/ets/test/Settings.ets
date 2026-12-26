@@ -126,9 +126,19 @@ export async function settings(driver: Driver): Promise<void> {
   await restart(driver);
   await openSetting(driver, 'probe-url');
   await onlyTick(driver, presets, 'probe-preset-cf-btn');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Probe sheet still opening');
+  const custom = await bounds(driver, 'probe-custom-row-btn');
   await tap(driver, 'probe-custom-row-btn');
   const input = await required(driver, 'probe-url-input');
   await onlyTick(driver, presets, 'probe-custom-row-btn');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Probe sheet still expanding');
+  const expanded = await bounds(driver, 'probe-custom-row-btn');
+  // FIT_CONTENT can move the sheet as a whole when the editor appears.
+  if (custom.left !== expanded.left || custom.right !== expanded.right ||
+    Math.abs((custom.bottom - custom.top) - (expanded.bottom - expanded.top)) > 1) {
+    throw new Error(`Probe row resized ${custom.right - custom.left}x${custom.bottom - custom.top} to ` +
+      `${expanded.right - expanded.left}x${expanded.bottom - expanded.top}`);
+  }
   const save = 'probe-url-save-btn';
   if (await (await required(driver, save)).isEnabled()) throw new Error('Empty URL accepted');
   await input.inputText('invalid', { paste: true });

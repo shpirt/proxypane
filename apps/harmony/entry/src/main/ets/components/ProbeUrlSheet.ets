@@ -88,13 +88,11 @@ export struct ProbeUrlSheet {
               .fontWeight(this.draftUrl !== undefined ?
                 FontWeight.Medium : FontWeight.Regular)
               .fontColor(ThemeColors.textPrimary)
-            if (this.draftUrl !== undefined) {
-              FeedbackLine({ errorId: 'probe-sheet-error', message: this.errorText, hint: tr('probe_url_hint') })
-            } else {
-              Text(tr('custom_https_test_url'))
-                .fontSize(ThemeFont.caption)
-                .fontColor(ThemeColors.textMuted)
-            }
+            Text(tr('custom_https_test_url'))
+              .fontSize(ThemeFont.caption)
+              .fontColor(ThemeColors.textMuted)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
@@ -118,18 +116,23 @@ export struct ProbeUrlSheet {
       .borderRadius(ThemeRadius.card)
 
       if (this.draftUrl !== undefined) {
-        TextInput({ placeholder: 'https://example.com/generate_204', text: this.draftUrl })
-          .id('probe-url-input')
-          .width('100%')
-          .height(ThemeSpacing.touchMinHeight)
-          .backgroundColor(ThemeColors.bgCard)
-          .fontColor(ThemeColors.textPrimary)
-          .placeholderColor(ThemeColors.textMuted)
-          .borderRadius(ThemeRadius.control)
-          .padding({ left: 16, right: 16 })
-          .onChange((value: string): void => {
-            this.onEdit(value);
-          })
+        Column() {
+          TextInput({ placeholder: 'https://example.com/generate_204', text: this.draftUrl })
+            .id('probe-url-input')
+            .width('100%')
+            .height(ThemeSpacing.touchMinHeight)
+            .backgroundColor(ThemeColors.bgCard)
+            .fontColor(ThemeColors.textPrimary)
+            .placeholderColor(ThemeColors.textMuted)
+            .borderRadius(ThemeRadius.control)
+            .padding({ left: 16, right: 16 })
+            .onChange((value: string): void => {
+              this.onEdit(value);
+            })
+          FeedbackLine({ errorId: 'probe-sheet-error', message: this.errorText })
+            .padding({ left: 16, right: 16 })
+        }
+        .width('100%')
       }
     }
     .width('100%')
