@@ -232,10 +232,10 @@ SessionOwner::Result SessionOwner::Drain(std::chrono::milliseconds bound)
         dispatcherReleased_ = true;
     }
     std::unique_lock<std::mutex> lock(mutex_);
+    // wait_for drops mutex_. Keep competing drains out until the result is known.
+    const bool finalized = !dispatcher || finalized_.wait_for(lock, bound, [&] { return dispatcherFinalized_; });
     draining_ = false;
-    if (dispatcher && !finalized_.wait_for(lock, bound, [&] { return dispatcherFinalized_; })) {
-        return {false, "dispatcher_pending"};
-    }
+    if (!finalized) return {false, "dispatcher_pending"};
     phase_ = Phase::Released;
     return {true, ""};
 }

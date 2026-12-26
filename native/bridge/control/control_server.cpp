@@ -1,5 +1,6 @@
 #include "control_server.h"
 #include "control_server_engine.h"
+#include "../tsfn_gate.h"
 #include <cmath>
 #include <memory>
 #include <mutex>
@@ -7,59 +8,12 @@
 #include <string>
 
 namespace {
-class ControlTsfnGate {
-public:
-    void SetFunction(napi_threadsafe_function fn)
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        fn_ = fn;
-    }
-    bool Dispatch(pp::control::Event &&event)
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (!Open()) return false;
-        auto *copy = new (std::nothrow) pp::control::Event(std::move(event));
-        if (!copy) return false;
-        // Nonblocking: a full queue drops and counts the event instead of stalling the worker.
-        if (napi_call_threadsafe_function(fn_, copy, napi_tsfn_nonblocking) != napi_ok) {
-            delete copy;
-            return false;
-        }
-        return true;
-    }
-    void Orphan()
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        orphaned_ = true;
-    }
-    void Release(napi_threadsafe_function_release_mode mode)
-    {
-        napi_threadsafe_function fn = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (Open()) fn = fn_;
-            released_ = true;
-        }
-        // A finalized or orphaned function belongs to the runtime; touching it could be a use after free.
-        if (fn != nullptr) napi_release_threadsafe_function(fn, mode);
-    }
-    void Finalized()
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        finalized_ = true;
-    }
-
-private:
-    bool Open() const { return fn_ != nullptr && !released_ && !finalized_ && !orphaned_; }
-    std::mutex mutex_;
-    napi_threadsafe_function fn_ = nullptr;
-    bool released_ = false, finalized_ = false, orphaned_ = false;
-};
+using proxypane::TsfnGate;
 
 void FinalizeControlTsfn(napi_env, void *data, void *)
 {
-    std::unique_ptr<std::shared_ptr<ControlTsfnGate>> holder(
-        static_cast<std::shared_ptr<ControlTsfnGate> *>(data));
+    std::unique_ptr<std::shared_ptr<TsfnGate>> holder(
+        static_cast<std::shared_ptr<TsfnGate> *>(data));
     if (holder && *holder) {
         (*holder)->Finalized();
     }
@@ -69,7 +23,7 @@ void FinalizeControlTsfn(napi_env, void *data, void *)
 struct Bridge {
     std::mutex mutex;
     std::shared_ptr<pp::control::Server> server;
-    std::shared_ptr<ControlTsfnGate> gate;
+    std::shared_ptr<TsfnGate> gate;
     napi_env ownerEnv = nullptr;
     bool stopping = false;
 };
@@ -82,6 +36,7 @@ struct StopWork {
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
     std::shared_ptr<pp::control::Server> server;
+    std::shared_ptr<TsfnGate> gate;
     std::string stats;
 };
 
@@ -114,13 +69,13 @@ const char *KindName(pp::control::Event::Kind kind)
     }
 }
 
-void Delivered(uint32_t client)
+void Delivered(void *source, uint32_t client)
 {
     auto &s = State();
     std::shared_ptr<pp::control::Server> server;
     {
         std::lock_guard<std::mutex> lock(s.mutex);
-        server = s.server;
+        if (s.gate.get() == source) server = s.server;
     }
     if (server) server->Delivered(client);
 }
@@ -128,20 +83,20 @@ void Delivered(uint32_t client)
 // ArkTS thread: onEvent(kind, client, peerPid, peerUid, data). A frame counts
 // as delivered once this call returns, whether or not the handler succeeded,
 // so the engine's per-client queue cap can never wedge a connection.
-void CallEvent(napi_env env, napi_value callback, void *, void *data)
+void CallEvent(napi_env env, napi_value callback, void *source, void *data)
 {
     std::unique_ptr<pp::control::Event> event(static_cast<pp::control::Event *>(data));
     const bool frame = event->kind == pp::control::Event::Kind::Frame;
-    napi_value args[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
-    if (env != nullptr && callback != nullptr &&
+    napi_value receiver = nullptr, args[5] = {};
+    if (env != nullptr && callback != nullptr && napi_get_undefined(env, &receiver) == napi_ok &&
         napi_create_string_utf8(env, KindName(event->kind), NAPI_AUTO_LENGTH, &args[0]) == napi_ok &&
         napi_create_uint32(env, event->client, &args[1]) == napi_ok &&
         napi_create_int64(env, event->peerPid, &args[2]) == napi_ok &&
         napi_create_int64(env, event->peerUid, &args[3]) == napi_ok &&
         napi_create_string_utf8(env, event->data.c_str(), event->data.size(), &args[4]) == napi_ok) {
-        napi_call_function(env, nullptr, callback, 5, args, nullptr);
+        napi_call_function(env, receiver, callback, 5, args, nullptr);
     }
-    if (frame) Delivered(event->client);
+    if (frame && env) Delivered(source, event->client);
 }
 
 napi_value Start(napi_env env, napi_callback_info info)
@@ -158,21 +113,25 @@ napi_value Start(napi_env env, napi_callback_info info)
     auto &s = State();
     std::lock_guard<std::mutex> lock(s.mutex);
     if (s.server || s.gate || s.stopping) return Fail(env, "Control server already running or stopping");
-    auto gate = std::make_shared<ControlTsfnGate>();
-    std::unique_ptr<std::shared_ptr<ControlTsfnGate>> finalizeHolder(
-        new (std::nothrow) std::shared_ptr<ControlTsfnGate>(gate));
+    auto gate = std::make_shared<TsfnGate>();
+    std::unique_ptr<std::shared_ptr<TsfnGate>> finalizeHolder(
+        new (std::nothrow) std::shared_ptr<TsfnGate>(gate));
     if (!finalizeHolder) return Fail(env, "Cannot allocate control event bridge");
     napi_value name = nullptr;
     napi_threadsafe_function tsfn = nullptr;
     if (napi_create_string_utf8(env, "ControlServerEvents", NAPI_AUTO_LENGTH, &name) != napi_ok ||
         napi_create_threadsafe_function(env, args[2], nullptr, name, 256, 1, finalizeHolder.get(), FinalizeControlTsfn,
-                                        nullptr, CallEvent, &tsfn) != napi_ok)
+                                        gate.get(), CallEvent, &tsfn) != napi_ok)
         return Fail(env, "Cannot create control event bridge");
     finalizeHolder.release();
     gate->SetFunction(tsfn);
     try {
         s.server = pp::control::Server::Start(path, static_cast<int64_t>(uid), [gate](pp::control::Event &&event) {
-            return gate->Dispatch(std::move(event));
+            auto *copy = new (std::nothrow) pp::control::Event(std::move(event));
+            if (!copy) return false;
+            if (gate->Dispatch(copy)) return true; // CallEvent owns it, including on abort.
+            delete copy;
+            return false;
         });
     } catch (const std::exception &error) {
         gate->Release(napi_tsfn_abort);
@@ -247,15 +206,15 @@ void StopComplete(napi_env env, napi_status status, void *data)
 {
     std::unique_ptr<StopWork> work(static_cast<StopWork *>(data));
     auto &s = State();
-    std::shared_ptr<ControlTsfnGate> gate;
+    // Keep the gate visible to cleanup of the owner environment until release finishes.
+    work->gate->Release(napi_tsfn_release);
     {
         std::lock_guard<std::mutex> lock(s.mutex);
-        gate = std::move(s.gate);
+        s.gate.reset();
         s.server.reset();
         s.ownerEnv = nullptr;
         s.stopping = false;
     }
-    if (gate) gate->Release(napi_tsfn_release);
     if (!env) return;
     napi_delete_async_work(env, work->work);
     napi_value value = nullptr;
@@ -288,6 +247,7 @@ napi_value Stop(napi_env env, napi_callback_info)
         if (!s.server || s.stopping) return Fail(env, "Control server not running or already stopping");
         s.stopping = true;
         work->server = s.server;
+        work->gate = s.gate;
     }
     napi_value name = nullptr, promise = nullptr;
     if (napi_create_string_utf8(env, "ControlServerStop", NAPI_AUTO_LENGTH, &name) != napi_ok ||
@@ -307,15 +267,17 @@ napi_value Stop(napi_env env, napi_callback_info)
     work.release();
     return promise;
 }
-void ControlEnvironmentCleanup(void *environment)
+void CleanupControlServer(napi_env environment)
 {
     auto &s = State();
-    std::lock_guard<std::mutex> lock(s.mutex);
-    if (s.ownerEnv == environment && s.gate) {
-        s.gate->Orphan();
+    std::shared_ptr<TsfnGate> gate;
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        if (s.ownerEnv == environment) gate = s.gate;
     }
+    if (gate) gate->Release(napi_tsfn_abort);
 }
-}
+} // namespace
 
 bool RegisterControlServer(napi_env env, napi_value exports)
 {
@@ -327,5 +289,5 @@ bool RegisterControlServer(napi_env env, napi_value exports)
         {"controlServerStats", nullptr, Stats, nullptr, nullptr, nullptr, napi_default, nullptr}
     };
     return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok &&
-           napi_add_env_cleanup_hook(env, ControlEnvironmentCleanup, env) == napi_ok;
+           proxypane::RegisterTsfnCleanup(env, CleanupControlServer);
 }

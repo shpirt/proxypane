@@ -16,7 +16,7 @@ public:
     virtual ~Dispatcher() = default;
     // Enqueue only; never blocks. False once closed, released or finalized.
     virtual bool Dispatch(uint32_t id) = 0;
-    // The owning environment is gone: refuse dispatches without touching its runtime objects.
+    // During owner cleanup, abort the dispatcher without touching delivered descriptors.
     virtual void Close() = 0;
     // Drop the owner's reference; the finalizer reports through SessionOwner::DispatcherFinalized.
     virtual void Release() = 0;
@@ -71,9 +71,8 @@ public:
     void RecordCallFailure();
     // JS thread: the dispatcher's finalizer ran.
     void DispatcherFinalized();
-    // Environment cleanup hook. Latches the process, records diagnostics and closes the dispatch
-    // gate of that environment's dispatcher. Never closes the queue or a delivered duplicate and
-    // never frees state: platform calls may still be in flight and the hook may not run at all.
+    // Environment cleanup latches the process and aborts only the owning environment's dispatcher.
+    // Keep the queue and delivered duplicates alive while platform calls may still be in flight.
     void EnvironmentExited(const void *environment);
     void RecordLog(int32_t level, const char *message);
     std::string PullLogs(uint64_t afterSeq, size_t limit) const;

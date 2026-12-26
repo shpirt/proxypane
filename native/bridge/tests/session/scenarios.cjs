@@ -1,6 +1,7 @@
 // One scenario per process (the session latch is process-wide); see run_session_tests.py.
 'use strict';
 const assert = require('node:assert/strict');
+const { once } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
@@ -227,6 +228,37 @@ const scenarios = {
     assert.equal(snapshot().phase, 'released');
   },
 
+  async 'drain-during-finalize'() {
+    configure();
+    // Block the worker's event loop after stop so the dispatcher cannot finalize until both drains settle.
+    const gate = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+    const worker = new Worker(`
+      const { parentPort, workerData } = require('node:worker_threads');
+      const bridge = require(process.env.PP_BRIDGE_ADDON);
+      bridge.sessionStart(7, '{}', '/w', () => {}).then(() => bridge.sessionStop()).then(() => {
+        parentPort.postMessage('stopped');
+        Atomics.wait(workerData, 0, 0, 20000);
+      });
+    `, { eval: true, workerData: gate });
+    const exited = new Promise(resolve => worker.once('exit', resolve));
+    try {
+      await once(worker, 'message');
+      await Promise.all([
+        assert.rejects(bridge.sessionDrain(), refused('dispatcher_pending')),
+        until(() => snapshot().dispatcher === 'released').then(() =>
+          assert.rejects(bridge.sessionDrain(), refused('drain_pending'))),
+      ]);
+      assert.equal(snapshot().phase, 'core_stopped');
+    } finally {
+      Atomics.store(gate, 0, 1);
+      Atomics.notify(gate, 0);
+    }
+    assert.equal(await exited, 0);
+    assert.equal(snapshot().dispatcher, 'finalized');
+    await bridge.sessionDrain();
+    assert.equal(snapshot().phase, 'released');
+  },
+
   async 'cancel-wakes-start'() {
     const file = socketStandIn();
     configure({ dialsDuringStart: 1, dialFd: file });
@@ -288,6 +320,47 @@ const scenarios = {
     await bridge.sessionStop();
     await assert.rejects(bridge.sessionDrain(), refused('callbacks_pending'));
     assert(holds(fd, file));
+  },
+
+  async 'control-dispatch'() {
+    // More than kMaxQueuedFrames: delivery must acknowledge frames to the source server.
+    const socket = path.join(process.env.PP_TEST_DIR, 'dispatch.sock');
+    const sent = Array.from({ length: 9 }, (_, i) => String(i));
+    const received = [];
+    bridge.controlServerStart(socket, process.getuid(), (kind, client, pid, uid, data) => {
+      if (kind === 'frame') received.push(data);
+    });
+    // Exiting another environment must not abort the current server's dispatcher.
+    const observer = new Worker('require(process.env.PP_BRIDGE_ADDON)', { eval: true });
+    assert.deepEqual(await once(observer, 'exit'), [0]);
+    assert.equal(snapshot().envExits, 1);
+    const peer = require('node:net').createConnection(socket);
+    try {
+      await once(peer, 'connect');
+      peer.write(sent.join('\n') + '\n');
+      await until(() => received.length === sent.length);
+      assert.deepEqual(received, sent);
+    } finally {
+      peer.destroy();
+      await bridge.controlServerStop();
+    }
+    assert.ok(!fs.existsSync(socket));
+  },
+
+  async 'control-owner-exit'() {
+    // Closing the worker must leave the server joinable from the other environment.
+    const socket = path.join(process.env.PP_TEST_DIR, 'ctrl.sock');
+    const worker = new Worker(`
+      const { workerData } = require('node:worker_threads');
+      const bridge = require(process.env.PP_BRIDGE_ADDON);
+      bridge.controlServerStart(workerData, process.getuid(), () => {});
+      process.exit(0);
+    `, { eval: true, workerData: socket });
+    assert.deepEqual(await once(worker, 'exit'), [0]);
+    assert.equal(snapshot().envExits, 1);
+    assert.ok(fs.existsSync(socket));
+    await bridge.controlServerStop();
+    assert.ok(!fs.existsSync(socket));
   },
 
   async 'env-exit-latches-unused-process'() {
