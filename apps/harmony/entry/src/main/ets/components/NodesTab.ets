@@ -468,6 +468,7 @@ export struct NodesTab {
   @Param fontScale: number = 1;
   @Local private listWidth: number = 0;
   @Param profilesCount: number = 0;
+  @Param profileError: string = '';
   @Param isConnected: boolean = false;
   @Require @Param groups: NodeGroup[];
   @Require @Param snapshot: UiNodesState;
@@ -640,6 +641,8 @@ export struct NodesTab {
         ProfileEmptyState({
           widthBp: this.widthBp,
           icon: $r('sys.symbol.worldclock'),
+          errorId: 'nodes-profile-error-banner',
+          errorText: this.profileError,
           addId: 'nodes-empty-add-btn',
           importId: 'nodes-empty-import-btn',
           onOpenAddProfile: this.onOpenAddProfile,

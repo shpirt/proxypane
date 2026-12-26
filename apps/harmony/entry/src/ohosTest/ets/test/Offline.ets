@@ -1,5 +1,6 @@
 import { Driver, MatchPattern, ON } from '@kit.TestKit';
-import { gone } from './Checks';
+import { bounds, gone, keyboard } from './Checks';
+import { uiSignals } from './UiSignals';
 import { appLabel, inside, nodes, required, restart, tab, tap } from './Actions';
 
 export async function selected(driver: Driver, id: string, value: boolean): Promise<void> {
@@ -101,12 +102,53 @@ async function cardQuota(driver: Driver, total: string): Promise<void> {
   if (!await driver.waitForComponent(quota, 5000)) throw new Error('Missing B quota ' + total);
 }
 
+async function rejectSubscriptionUrl(driver: Driver, editing: boolean): Promise<void> {
+  const url = editing ? 'edit-prof-url-input' : 'sheet-sub-url-input';
+  const save = editing ? 'edit-prof-save-btn' : 'sheet-add-sub-btn';
+  const error = editing ? 'edit-sheet-error' : 'add-sheet-error';
+  const draft = 'not-a-url';
+  // The name field's keyboard can cover the next field. Reach the URL before measuring validation.
+  if (editing && !await driver.findComponent(ON.id(url))) {
+    await driver.pressBack();
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Unstable after name input');
+  }
+  await (await required(driver, url)).inputText(draft, { paste: true });
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Unstable URL input');
+  // Floating tablet keyboards do not reserve a bottom inset.
+  const keyboardTop = uiSignals().width === 'sm' ? await keyboard(driver, true) : 0;
+  const field = await bounds(driver, url);
+  const action = await bounds(driver, save);
+  await tap(driver, save);
+  if (!await driver.waitForComponent(ON.id(error).text(await appLabel('error_invalid_url')), 3000)) {
+    throw new Error('Missing inline URL correction ' + error);
+  }
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Unstable URL error');
+  const input = await required(driver, url);
+  if (await input.getText() !== draft || !await input.isFocused()) throw new Error('URL draft or focus lost');
+  const current = await input.getBounds();
+  const feedback = await bounds(driver, error);
+  if (feedback.top < action.bottom || feedback.bottom > current.top + 2) throw new Error('URL correction not above input');
+  if (keyboardTop && (await keyboard(driver, true) !== keyboardTop || current.bottom > keyboardTop + 2)) {
+    throw new Error('Keyboard moved or covered URL during validation');
+  }
+  const submit = await bounds(driver, save);
+  if (Math.abs(current.top - field.top) > 2 || Math.abs(submit.top - action.top) > 2 ||
+    current.left !== field.left || current.right !== field.right || submit.left !== action.left) {
+    throw new Error('URL validation moved the form');
+  }
+  if (editing) {
+    await input.inputText('correcting', { paste: true });
+    await gone(driver, error);
+  }
+}
+
 export async function editProfile(driver: Driver): Promise<void> {
   await tab(driver, 'profiles');
   await cardQuota(driver, '321 B');
   await tap(driver, 'profile-refresh-1');
   await cardQuota(driver, '789 B');
   await editName(driver, 1, 'UI-B', 'Discarded');
+  await rejectSubscriptionUrl(driver, true);
   await tap(driver, 'profile-form-cancel-btn');
   await gone(driver, 'edit-prof-name-input');
   await editName(driver, 0, 'UI-A', 'Renamed');
@@ -145,8 +187,11 @@ export async function profiles(driver: Driver): Promise<void> {
       if (!await driver.waitForComponent(ON.id('sheet-sub-name-input').text('Discarded draft'), 3000)) {
         throw new Error('Draft not entered');
       }
-    } else if (await (await required(driver, 'sheet-sub-name-input')).getText() === 'Discarded draft') {
-      throw new Error('Cancelled name restored');
+      await rejectSubscriptionUrl(driver, false);
+    } else if (await (await required(driver, 'sheet-sub-name-input')).getText() === 'Discarded draft' ||
+      await driver.findComponent(ON.id('add-sheet-error')) ||
+      await (await required(driver, 'sheet-add-sub-btn')).isEnabled()) {
+      throw new Error('Cancelled subscription draft or error restored');
     }
     await tap(driver, 'profile-form-cancel-btn');
     await gone(driver, 'sheet-sub-name-input');

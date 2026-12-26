@@ -394,7 +394,9 @@ test('a delayed delete confirmation and a form submission cannot start writes du
   const reload = Promise.withResolvers();
   const writes = [];
   store.manager.deleteProfile = async id => writes.push(id);
-  const accepted = () => writes.push('accepted');
+  store.manager.addSubscription = async () => writes.push('add');
+  store.manager.editProfile = async () => writes.push('edit');
+  const unexpectedFeedback = () => writes.push('feedback');
   try {
     await ctrl.refresh();
     assert.equal(await h.session.connectVpn(), true);
@@ -407,8 +409,8 @@ test('a delayed delete confirmation and a form submission cannot start writes du
     ctrl.askDelete('prof-a');
     assert.equal(confirmations.length, 1);
     confirmations[0]();
-    ctrl.submitAddSubscription('New', 'https://profile.invalid/new', () => {}, accepted);
-    ctrl.runSaveEdit('prof-a', 'Changed', '', () => {}, accepted);
+    ctrl.submitAddSubscription('New', 'https://profile.invalid/new', unexpectedFeedback, unexpectedFeedback);
+    ctrl.runSaveEdit('prof-a', 'Changed', '', unexpectedFeedback, unexpectedFeedback);
     ctrl.runImportLocal();
     ctrl.replaceLocal('prof-a');
     assert.equal(ctrl.snapshot().profileBusy, true);

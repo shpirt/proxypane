@@ -250,7 +250,9 @@ export class EntryRuntime {
       onProfile: (state: UiProfileState): void => { this.ports.onProfile(state); },
       onEdit: (id: string): void => { this.ports.onEdit(id); },
       onOfflineRevision: (ref: string): void => { this.ports.onOfflineRevision(ref); },
-      notify: (message: string): void => { this.ports.notify(message); },
+      notify: (message: string): void => {
+        if (this.lifecycle.foreground) this.ports.notify(message);
+      },
       onShow: (_kind: string, message: string): void => {
         if (message === 'profile.cleanup_failed') profileLog.warn('Profile cleanup failed');
       }

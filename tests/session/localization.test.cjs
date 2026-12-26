@@ -70,7 +70,8 @@ for (const folder of [path.join(root, 'ets'), path.resolve(__dirname, '../../mod
     checkCall(source);
   }
 }
-const { quotaUsedLabel, quotaTotalSuffix, formatExpiry, quotaPercent, formatProfileCompatibility } = load('ProfileFormat.js');
+const { quotaUsedLabel, quotaTotalSuffix, formatExpiry, quotaPercent, formatProfileCompatibility,
+  profileRefreshSummary, profileRefreshFailure } = load('ProfileFormat.js');
 const quotaUsageText = q => quotaUsedLabel(q) + quotaTotalSuffix(q);
 const gib = 1024 ** 3;
 const quota = { upload: gib, download: gib / 2, total: 3 * gib };
@@ -86,6 +87,24 @@ for (const [locale, connected] of [['base', 'Connected'], ['zh_Hans', '已连接
   assert.equal(formatProfileCompatibility(null), tr('compatibility_unavailable'));
   assert.equal(formatProfileCompatibility(['process', 'managed', 'ignored']),
     [tr('compatibility_process'), tr('compatibility_managed'), tr('compatibility_skipped')].join('\n'));
+  const subscription = { source: 'subscription', updatedAt: 100, lastRefreshFailedAt: 100 };
+  for (const [code, summary, detail] of [
+    ['http_status', 'profile_refresh_http', 'error_http_status'],
+    ['network_error', 'profile_refresh_network', 'error_network'],
+    ['invalid:json', 'profile_refresh_invalid', 'error_invalid_json'],
+    ['core_check:private-input', 'profile_refresh_invalid', 'error_core_validation'],
+    ['bad:private-input', 'profile_refresh_failed', 'operation_failed']
+  ]) {
+    const item = { ...subscription, lastRefreshErrorCode: code };
+    assert.equal(profileRefreshSummary(item), tr(summary));
+    assert.equal(profileRefreshFailure(item), tr(detail));
+  }
+  const broken = { ...subscription, status: 'url_unreadable', lastRefreshErrorCode: 'http_status' };
+  assert.equal(profileRefreshFailure(broken), tr('error_http_status'));
+  for (const change of [{ lastRefreshErrorCode: 'url_unreadable' }, { updatedAt: 101 }, { source: 'file' }]) {
+    assert.equal(profileRefreshSummary({ ...broken, ...change }), '');
+    assert.equal(profileRefreshFailure({ ...broken, ...change }), '');
+  }
   const used = locale === 'base' ? 'Used' : '已用';
   assert.equal(quotaUsageText(quota), used + ' 1.50 / 3.00 GiB');
   assert.equal(quotaUsageText({ ...quota, upload: 0 }), used + ' 512.00 MiB / 3.00 GiB');

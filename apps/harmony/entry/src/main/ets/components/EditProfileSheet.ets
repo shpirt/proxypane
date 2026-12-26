@@ -9,6 +9,7 @@ export struct EditProfileSheet {
   @Param profile: ProfileMeta | undefined = undefined;
   @Param draftName: string = '';
   @Param draftUrl: string = '';
+  @Param error: string = '';
   @Param busy: boolean = false;
   @Param sheetGen: number = 0;
   private readonly paste: SubscriptionPaste = new SubscriptionPaste();
@@ -60,13 +61,11 @@ export struct EditProfileSheet {
             .color(ThemeColors.divider)
             .margin({ left: 16 })
 
-          Column({ space: 8 }) {
-            Text(this.profile.status === 'url_unreadable' ? tr('new_subscription_url_required') : tr('subscription_url_sing_box_json'))
-              .fontSize(ThemeFont.caption)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(ThemeColors.textMuted)
-              .width('100%')
-
+          Column() {
+            FeedbackLine({
+              errorId: 'edit-sheet-error', message: this.error,
+              hint: this.profile.status === 'url_unreadable' ? tr('new_subscription_url_required') : tr('subscription_url_sing_box_json')
+            })
             Row({ space: 8 }) {
               TextInput({ placeholder: this.urlPlaceholder(), text: this.draftUrl })
                 .id('edit-prof-url-input')
@@ -106,7 +105,7 @@ export struct EditProfileSheet {
             .alignItems(VerticalAlign.Center)
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+          .padding({ left: 16, right: 16, top: 4, bottom: 14 })
         }
       }
       .width('100%')
@@ -114,7 +113,7 @@ export struct EditProfileSheet {
       .borderRadius(ThemeRadius.card)
 
       if (this.profile?.source === 'file') {
-        FeedbackLine({ errorId: 'edit-sheet-error', message: '', hint: tr('renaming_leaves_the_local_file_unchanged') })
+        FeedbackLine({ errorId: 'edit-sheet-error', message: this.error, hint: tr('renaming_leaves_the_local_file_unchanged') })
       }
     }
     .width('100%')
