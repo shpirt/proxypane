@@ -764,23 +764,33 @@ async function main() {
     }
   }
 
-  // A missing URL discovered on the next refresh must not hide the prior server failure.
-  {
+  // A missing URL must not hide the latest download failure, including one held only in memory.
+  for (const failedWrite of [false, true]) {
     let statusCode = 200;
-    const h = setup({ fetch: async () => ({ statusCode, location: '', body: Buffer.from('{}') }) });
+    let body = '{}';
+    const h = setup({ fetch: async () => ({ statusCode, location: '', body: Buffer.from(body) }) });
     const { meta } = await h.manager.addSubscription('First', 'https://feed.example/file', true);
     await h.controller.refresh();
     statusCode = 503;
     h.controller.refreshSingle(meta.id);
     await waitIdle(h.controller);
     assert.equal(h.controller.snapshot().selectedMeta.lastRefreshErrorCode, 'http_status');
+    if (failedWrite) {
+      h.store.recordRefreshFailure = async () => { throw new Error('cannot write'); };
+      statusCode = 200;
+      body = '{"outbounds":[{"type":"bad"}]}';
+      h.controller.refreshSingle(meta.id);
+      await waitIdle(h.controller);
+      assert.equal(h.controller.snapshot().selectedMeta.lastRefreshErrorCode, 'invalid_config');
+      assert.equal((await h.store.list())[0].lastRefreshErrorCode, 'http_status');
+    }
     await h.files.remove(`profiles/${meta.id}/u1.url`);
     h.controller.refreshSingle(meta.id);
     await waitIdle(h.controller);
     for (let i = 0; i < 2; i++) {
       const item = h.controller.snapshot().selectedMeta;
       assert.equal(item.status, 'url_unreadable');
-      assert.equal(item.lastRefreshErrorCode, 'http_status');
+      assert.equal(item.lastRefreshErrorCode, failedWrite ? 'invalid_config' : 'http_status');
       await h.controller.refresh();
     }
     assert.deepEqual(h.toasts, []);

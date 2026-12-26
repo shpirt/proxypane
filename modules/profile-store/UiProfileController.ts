@@ -417,7 +417,11 @@ export class UiProfileController {
         this.pendingRefreshErrors.delete(id);
         return undefined;
       }
-      this.pendingRefreshErrors.set(id, { target: target, code: refreshCode(code) });
+      // A broken URL has a separate repair prompt. Do not replace an unsaved download failure.
+      const pending = this.pendingRefreshErrors.get(id);
+      if (code !== 'url_unreadable' || pending === undefined || !sameProfileRevision(target, pending.target)) {
+        this.pendingRefreshErrors.set(id, { target: target, code: refreshCode(code) });
+      }
       this.ports.onShow('message', formatProfileActionLog('Refresh failed', error as Object));
       return undefined;
     }
