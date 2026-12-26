@@ -1,6 +1,6 @@
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { appLabel, inside, reopenDuringExit, required, restart, tab, tap } from './Actions';
-import { gone, openSetting } from './Checks';
+import { bounds, gone, openSetting } from './Checks';
 
 async function publish(phase: string): Promise<void> {
   const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
@@ -32,6 +32,8 @@ export async function homeUpdates(driver: Driver): Promise<void> {
   await traffic(driver, '00:00:03', '12 KB/s', '4 KB/s', '36 KB', '12 KB');
   await publish('tick');
   await traffic(driver, '00:00:04', '19 KB/s', '7 KB/s', '55 KB', '19 KB');
+  const status = await bounds(driver, 'home-status-card');
+  const next = await bounds(driver, 'home-policy-groups-row');
   for (const phase of ['mismatch', 'refreshing', 'mismatch']) {
     await publish(phase);
     if (!await driver.waitForComponent(ON.id('home-reconnect-btn').enabled(phase !== 'refreshing'), 3000)) {
@@ -39,11 +41,19 @@ export async function homeUpdates(driver: Driver): Promise<void> {
     }
     if (!await driver.findComponent(ON.id('disconnect-btn').enabled(true))) throw new Error('Disconnect blocked');
     await inside(driver, 'home-profile-row', 'UI-B');
+    if ((await bounds(driver, 'home-status-card')).bottom !== status.bottom ||
+      (await bounds(driver, 'home-policy-groups-row')).top !== next.top) {
+      throw new Error('Reconnect notice moved the home controls');
+    }
   }
   await publish('unavailable');
   await gone(driver, 'home-reconnect-btn');
   await inside(driver, 'home-profile-row', 'UI-A');
   await inside(driver, 'home-status-card', '00:00:05');
+  if ((await bounds(driver, 'home-status-card')).bottom !== status.bottom ||
+    (await bounds(driver, 'home-policy-groups-row')).top !== next.top) {
+    throw new Error('Clearing the reconnect notice moved the home controls');
+  }
   const blank = (await appLabel('session_bytes')).replace('{0}', '—');
   for (const text of ['—', blank]) {
     if ((await driver.findComponents(ON.text(text).within(ON.id('home-status-card')))).length !== 2) {

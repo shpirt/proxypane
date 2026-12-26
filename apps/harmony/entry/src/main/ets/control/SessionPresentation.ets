@@ -2,6 +2,7 @@ import {
   ConnectionStatus, DnsStrategy, ProfileSwitchState, ProfileRoutingCapabilities, RoutingMode, ServiceSnapshot,
   SessionBusyFlags, sessionCommandBusy, sessionVisiblyBusy, UiSessionCoordinator, UiSessionState
 } from '@proxypane/contract';
+import { ProfileSnapshot } from './ProfileCatalog';
 
 // Traffic and time are read only by the home view. Do not invalidate the navigation
 // destinations by replacing a whole session object on each tick.
@@ -34,6 +35,7 @@ export class SessionPresentation implements SessionBusyFlags {
   @Trace policyRestarting: boolean = false;
   @Trace profileSwitch: ProfileSwitchState | undefined = undefined;
   @Trace runningProfileId: string = '';
+  @Trace runningProfileRef: string = '';
   @Trace routingMode: RoutingMode = 'rule';
   @Trace dnsStrategy: DnsStrategy = 'profile';
   @Trace globalOutbound: string = '';
@@ -50,6 +52,16 @@ export class SessionPresentation implements SessionBusyFlags {
   online(): boolean {
     return this.connectionStatus === 'connected' && this.snapshotView?.phase === 'session' &&
       this.snapshotView.session.state === 'Connected';
+  }
+
+  profileMismatch(catalog: ProfileSnapshot): boolean {
+    if (!this.runningProfileId || !catalog.selectedRef) return false;
+    return this.runningProfileId !== catalog.selectedProfileId ||
+      (this.runningProfileRef.length > 0 && this.runningProfileRef !== catalog.selectedRef);
+  }
+
+  canSelectProfile(id: string, catalog: ProfileSnapshot): boolean {
+    return !catalog.writeBlocked && (id !== catalog.selectedProfileId || this.profileMismatch(catalog));
   }
 
   globalSupported(): boolean {
@@ -83,8 +95,14 @@ export class SessionPresentation implements SessionBusyFlags {
     this.stopBusy = state.stopBusy;
     this.switchingPolicy = state.switchingPolicy;
     this.policyRestarting = state.policyRestarting;
-    this.profileSwitch = state.profileSwitch;
-    this.runningProfileId = state.runningProfileId;
+    // The coordinator retains the last known revision while IPC recovers.
+    const confirmed = this.online() && state.snapshotView?.session.error === 'none' &&
+      (state.snapshotView.profileRef ?? '') === state.runningProfileRef;
+    this.runningProfileId = confirmed ? state.runningProfileId : '';
+    this.runningProfileRef = confirmed ? state.runningProfileRef : '';
+    this.active = coordinator.isVpnSessionActive();
+    this.profileSwitch = state.profileSwitch?.phase === 'failed' && this.active && !this.runningProfileRef ?
+      undefined : state.profileSwitch;
     this.routingMode = state.routingMode;
     this.dnsStrategy = state.dnsStrategy;
     this.globalOutbound = state.globalOutbound;
@@ -93,7 +111,6 @@ export class SessionPresentation implements SessionBusyFlags {
     this.serviceEndedAbnormal = state.serviceEndedAbnormal;
     this.displayStatus = coordinator.effectiveStatus();
     this.activeRouting = coordinator.activeProfileRouting();
-    this.active = coordinator.isVpnSessionActive();
     this.canCancel = coordinator.canCancelUi();
     this.canStop = coordinator.canStopUi();
   }

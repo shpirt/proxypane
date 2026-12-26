@@ -95,6 +95,14 @@ function validAppProxyBundleArray(raw: unknown): boolean {
   return true;
 }
 
+// Without a core write, only an explicit global choice overrides the live member in the snapshot.
+export function policyAfterChange(requested: SessionPolicy, unchangedMember?: string): SessionPolicy {
+  if (unchangedMember !== undefined && (requested.routingMode !== 'global' || !requested.globalOutbound)) {
+    return { ...requested, globalOutbound: unchangedMember };
+  }
+  return { ...requested };
+}
+
 export function sameAppProxyPolicy(a: SessionPolicy, b: SessionPolicy): boolean {
   const modeA: AppProxyMode = a.appProxyMode ?? 'profile';
   const modeB: AppProxyMode = b.appProxyMode ?? 'profile';

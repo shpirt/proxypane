@@ -6,8 +6,9 @@ import { countProxyNodes, analyzeSingBoxGroups } from './singbox/OutboundGraph';
 import { planSingBoxRouting } from './singbox/RoutingPlan';
 import { deriveRoute } from './singbox/RouteDerivation';
 import {
-  AppPolicy, checkAppPolicyWithSelf, checkTunnelPlan, DEFAULT_SESSION_POLICY, isLogMode, LogMode,
-  ProfileRoutingCapabilities, resolveTrustedBundles, SessionPolicy, TunnelPlan, utf8Length, validSessionPolicy
+  AppPolicy, checkAppPolicyWithSelf, checkTunnelPlan, DEFAULT_SESSION_POLICY, DnsStrategy, isLogMode, LogMode,
+  ProfileRoutingCapabilities, resolveTrustedBundles, SessionPolicy, TunnelPlan, utf8Length, validDnsStrategy,
+  validSessionPolicy
 } from '@proxypane/contract';
 
 export { analyzeSingBoxGroups, DerivationError, MAX_CONFIG_BYTES, singBoxTunnelPlan };
@@ -25,9 +26,11 @@ export const SING_BOX_DIALECT = 'sing-box-json';
 export interface SingBoxDerivation {
   plan: TunnelPlan;
   config: string;
+  profileDnsStrategy?: DnsStrategy;
   /** Codes of profile fields replaced by platform-owned values, e.g. 'overridden:inbounds[0].auto_route'. */
   notes: string[];
   globalSelectorTag: string;
+  sharedGlobalSelector: boolean;
   nodeCount: number;
   logMode?: LogMode;
 }
@@ -91,6 +94,7 @@ export function deriveSingBox(body: string, policy?: SessionPolicy, selfBundle?:
   checkPaths(root, '$');
   checkFilePaths(root);
   checkDial(root, '');
+  const profileDnsStrategy = (root['dns'] as JsonObject | undefined)?.['strategy'];
   deriveDns(root, notes, effectivePolicy);
   const nodeCount = countProxyNodes(root);
   const routingPlan = planSingBoxRouting(root);
@@ -125,5 +129,7 @@ export function deriveSingBox(body: string, policy?: SessionPolicy, selfBundle?:
   const plan = singBoxTunnelPlan(effectiveApps);
   checkTunnelPlan(plan);
   return { plan: plan, config: config, notes: notes, globalSelectorTag: globalSelectorTag, nodeCount: nodeCount,
+    sharedGlobalSelector: globalSelectorTag.length > 0 && !routingPlan.globalSelectorInternal,
+    profileDnsStrategy: validDnsStrategy(profileDnsStrategy) ? profileDnsStrategy as DnsStrategy : undefined,
     logMode: logMode(root['log'] as JsonObject) };
 }

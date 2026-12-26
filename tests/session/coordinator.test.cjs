@@ -46,6 +46,27 @@ async function main() {
     mock.timers.reset();
   }
   {
+    // Once an explicit switch fails the old revision must no longer carry traffic,
+    // even if the failure happened before native close. Cancellation keeps its own cause.
+    for (const failure of [new ReloadError('store_not_found', true), new Error('profile_invalid'),
+      new ReloadError('invalid_config', true), new ReloadError('core_start_failed', false)]) {
+      const f = fixture();
+      f.driver.reload = async () => { throw failure; };
+      const c = f.coordinator;
+      c.start('initial', 'p1:r1');
+      f.acquisition.resolve(); await tick();
+      await assert.rejects(c.applyChange('switch', 'p1:r2'), error => error === failure);
+      await tick();
+      assert.deepEqual(c.snapshot(), { operationId: 'initial', state: 'Stopping', error: 'start_failed' });
+      assert.equal(c.profileRef(), 'p1:r1');
+      assert.equal(f.driver.token.cancelled, true);
+      assert.equal(f.driver.releases, 1);
+      assert.throws(() => c.start('next', 'p3'), /busy/);
+      f.cleanup.resolve();
+      assert.equal((await c.stop()).state, 'Idle');
+    }
+  }
+  {
     const { coordinator: c, driver: d, acquisition: a, cleanup: r } = fixture();
     assert.equal(c.start('op1', 'profile1').state, 'Starting');
     assert.equal(c.start('op1', 'profile2').state, 'Starting');
@@ -220,6 +241,23 @@ async function main() {
     }
   }
   {
+    // Refused admission or a cancelled request does not establish a failed switch.
+    const f = fixture();
+    const c = f.coordinator;
+    c.start('original', 'p1');
+    f.acquisition.resolve(); await tick();
+    assert.equal(await c.applyChange('missing', 'p2'), 'rebuild');
+    for (const code of ['busy', 'cancelled', 'stale_operation']) {
+      f.driver.reload = async () => { throw new Error(code); };
+      await assert.rejects(c.applyChange(code, 'p2'), { message: code });
+      assert.equal(c.snapshot().state, 'Connected');
+      assert.equal(f.driver.token.cancelled, false);
+      assert.equal(f.driver.releases, 0);
+    }
+    f.cleanup.resolve();
+    await c.stop();
+  }
+  {
     // Non-destructive ReloadError and pre-close error codes preserve Connected; destructive ReloadError stops.
     let releases = 0;
     let nextReloadError;
@@ -233,20 +271,20 @@ async function main() {
     assert.equal(c.snapshot().state, 'Connected');
 
     nextReloadError = new ReloadError('allocation_failed', true);
-    await assert.rejects(c.reload('op-r1', 'profile2'), err => err instanceof ReloadError && err.nonDestructive === true && err.code === 'allocation_failed');
+    await assert.rejects(c.applyChange('op-r1', 'profile1'), err => err instanceof ReloadError && err.nonDestructive === true && err.code === 'allocation_failed');
     assert.equal(c.snapshot().state, 'Connected');
     assert.equal(c.snapshot().operationId, 'op-start');
     assert.equal(releases, 0);
 
     for (const code of ['invalid_config', 'allocation_failed', 'work_unavailable', 'invalid_argument']) {
       nextReloadError = Object.assign(new Error('native precheck'), { code });
-      await assert.rejects(c.reload(`op-${code}`, 'profile2'), err => err.code === code);
+      await assert.rejects(c.applyChange(`op-${code}`, 'profile1'), err => err.code === code);
       assert.equal(c.snapshot().state, 'Connected');
       assert.equal(releases, 0);
     }
 
     nextReloadError = new ReloadError('core_cleanup_failed', false);
-    await assert.rejects(c.reload('op-fatal', 'profile2'), err => err instanceof ReloadError && err.nonDestructive === false);
+    await assert.rejects(c.applyChange('op-fatal', 'profile1'), err => err instanceof ReloadError && err.nonDestructive === false);
     await tick();
     assert.equal(releases, 1);
     assert.equal(c.snapshot().state, 'Idle');
@@ -260,31 +298,35 @@ async function main() {
       async start() {},
       async reload() {
         reloads++;
-        if (inFlight) return inFlight.promise;
+        if (inFlight) await inFlight.promise;
+        return 'applied';
       },
       async release() {}
     });
     c.start('op-start', 'p1');
     await tick();
-    assert.equal((await c.reload('op-r1', 'p2')).operationId, 'op-r1');
+    assert.equal(await c.applyChange('op-r1', 'p2'), 'applied');
+    assert.equal(c.snapshot().operationId, 'op-r1');
     assert.equal(reloads, 1);
     // Repeating current reload op is idempotent without invoking driver.reload again.
-    assert.equal((await c.reload('op-r1', 'p2')).operationId, 'op-r1');
+    assert.equal(await c.applyChange('op-r1', 'p2'), 'applied');
+    assert.equal(c.snapshot().operationId, 'op-r1');
     assert.equal(reloads, 1);
     // Start op cannot be reused as a reload op.
-    await assert.rejects(c.reload('op-start', 'p1'), /busy/);
-    assert.equal((await c.reload('op-r2', 'p3')).operationId, 'op-r2');
+    await assert.rejects(c.applyChange('op-start', 'p1'), /busy/);
+    assert.equal(await c.applyChange('op-r2', 'p3'), 'applied');
     assert.equal(reloads, 2);
     // Previously applied reload op cannot be replayed (prevents rollback).
-    await assert.rejects(c.reload('op-r1', 'p2'), /busy/);
+    await assert.rejects(c.applyChange('op-r1', 'p2'), /busy/);
     assert.equal(reloads, 2);
     // Overlapping reload is rejected with busy.
     inFlight = deferred();
-    const pending = c.reload('op-r3', 'p4');
-    await assert.rejects(c.reload('op-r3', 'p4'), /busy/);
-    await assert.rejects(c.reload('op-r4', 'p5'), /busy/);
+    const pending = c.applyChange('op-r3', 'p4');
+    await assert.rejects(c.applyChange('op-r3', 'p4'), /busy/);
+    await assert.rejects(c.applyChange('op-r4', 'p5'), /busy/);
     inFlight.resolve();
-    assert.equal((await pending).operationId, 'op-r3');
+    assert.equal(await pending, 'applied');
+    assert.equal(c.snapshot().operationId, 'op-r3');
     await c.stop();
   }
   {
@@ -299,16 +341,16 @@ async function main() {
             if (mode === 'sync') throw new Error('profile_invalid');
             return Promise.reject(new Error('profile_invalid'));
           }
-          return Promise.resolve();
+          return Promise.resolve('applied');
         },
         async release() {}
       });
       c.start('op-start', 'p1');
       await tick();
-      await assert.rejects(c.reload('op-r1', 'p2'), /profile_invalid/);
+      await assert.rejects(c.applyChange('op-r1', 'p1'), /profile_invalid/);
       assert.equal(c.snapshot().state, 'Connected');
       assert.equal(c.snapshot().operationId, 'op-start');
-      assert.equal((await c.reload('op-r2', 'p3')).operationId, 'op-r2');
+      assert.equal(await c.applyChange('op-r2', 'p3'), 'applied');
       assert.equal(calls, 2);
       await c.stop();
     }
@@ -321,13 +363,13 @@ async function main() {
     });
     failing.start('op-start', 'p1');
     await tick();
-    await assert.rejects(failing.reload('op-r1', 'p2'), /core_reload_failed/);
+    await assert.rejects(failing.applyChange('op-r1', 'p2'), /core_reload_failed/);
     await tick();
     assert.equal(releases, 1);
     assert.equal(failing.snapshot().state, 'Idle');
     assert.equal(failing.snapshot().error, 'start_failed');
   }
-  {
+  for (const outcome of ['applied', 'rebuild', 'failed']) {
     // Concurrent stop() during an in-flight async reload must wait for reload to settle before release().
     const pendingReload = deferred();
     let released = false;
@@ -338,15 +380,27 @@ async function main() {
     });
     c.start('op-start', 'p1');
     await tick();
-    const reloadPromise = c.reload('op-r1', 'p2');
+    const reloadPromise = c.applyChange('op-r1', 'p2');
     const stopPromise = c.stop();
     await tick();
     assert.equal(released, false);
-    pendingReload.resolve();
-    await assert.rejects(reloadPromise, /cancelled/);
+    if (outcome === 'failed') {
+      pendingReload.reject(new ReloadError('invalid_config', true));
+      await assert.rejects(reloadPromise, /invalid_config/);
+    } else {
+      pendingReload.resolve(outcome);
+      await assert.rejects(reloadPromise, /cancelled/);
+    }
     const ended = await stopPromise;
     assert.equal(released, true);
     assert.equal(ended.state, 'Idle');
+    assert.equal(ended.error, 'none');
+    assert.equal(c.profileRef(), 'p1');
+    c.start('next', 'p3');
+    await tick();
+    assert.equal(c.snapshot().state, 'Connected');
+    assert.equal(c.profileRef(), 'p3');
+    await c.stop();
   }
   console.log('PASS: session admission, cancellation, late completion, cleanup failure/retry, input validation');
 }

@@ -99,6 +99,7 @@ export class ProfilePreparation implements SessionPreparation {
   private failure: string = '';
   private derivedNotes: string[] = [];
   private derivedGlobalSelectorTag: string = '';
+  private sharedGlobalSelector: boolean = false;
 
   private readonly selfBundle: string;
 
@@ -120,8 +121,8 @@ export class ProfilePreparation implements SessionPreparation {
     return this.derivedNotes.slice();
   }
 
-  globalSelectorTag(): string {
-    return this.derivedGlobalSelectorTag;
+  globalSelectorTag(scope: 'shared' | 'any' = 'any'): string {
+    return scope === 'shared' && !this.sharedGlobalSelector ? '' : this.derivedGlobalSelectorTag;
   }
 
   async prepare(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<PreparedSession> {
@@ -132,7 +133,7 @@ export class ProfilePreparation implements SessionPreparation {
       }
       const derived = deriveProfile(body, policy, this.selfBundle);
       this.derivedNotes = derived.notes;
-      this.derivedGlobalSelectorTag = derived.globalSelectorTag;
+      this.commitGlobalSelectorTag(derived.globalSelectorTag, derived.sharedGlobalSelector);
       const workDir = await this.directories.workDir(profileRef);
       if (cancellation.cancelled) {
         throw new Error('cancelled');
@@ -170,7 +171,9 @@ export class ProfilePreparation implements SessionPreparation {
         plan: derived.plan,
         config: derived.config,
         workDir: workDir,
+        profileDnsStrategy: derived.profileDnsStrategy,
         globalSelectorTag: derived.globalSelectorTag,
+        sharedGlobalSelector: derived.sharedGlobalSelector,
         logMode: derived.logMode
       };
     } catch (error) {
@@ -192,8 +195,9 @@ export class ProfilePreparation implements SessionPreparation {
     return this.activeMode;
   }
 
-  commitGlobalSelectorTag(tag: string): void {
+  commitGlobalSelectorTag(tag: string, shared: boolean): void {
     this.derivedGlobalSelectorTag = tag;
+    this.sharedGlobalSelector = shared;
   }
 
   private record(code: string): void {

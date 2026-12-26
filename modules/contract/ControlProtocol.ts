@@ -1,5 +1,5 @@
 import { ConnectionCounts, ConnectionRecord } from './Connections';
-import { SessionError, SessionSnapshot, SessionState } from './Session';
+import { SessionChangeResult, SessionError, SessionSnapshot, SessionState } from './Session';
 import { SessionPolicy, validSessionPolicy } from './RoutingPolicy';
 import { utf8Length } from './Text';
 
@@ -201,6 +201,8 @@ export interface ControlRequest extends ControlRequestFields {
 }
 
 export interface ControlRequestFields {
+  /** Guard an automatic stop or a live policy write against replacement within this epoch. */
+  expectedOp?: string;
   /** hello only. */
   rev?: string;
   /** start only. */
@@ -229,6 +231,8 @@ export interface ControlResponse {
   error?: string;
   epoch?: string;
   rev?: string;
+  /** Successful reload only. The snapshot describes the running session after the decision. */
+  change?: SessionChangeResult;
   snapshot?: ServiceSnapshot;
   subscribed?: SubscribeArgs;
   logs?: LogPage;
@@ -462,6 +466,12 @@ export function parseRequest(line: string): ControlRequest {
     throw new Error('invalid_request');
   }
   const allowed = ['v', 'id', 'm', value.m === 'hello' ? 'rev' : 'epoch'];
+  if (value.m === 'stop' || value.m === 'reload' || value.m === 'select' || value.m === 'set_mode') {
+    allowed.push('expectedOp');
+    if (value.expectedOp !== undefined && !isUuid(value.expectedOp)) {
+      throw new Error('invalid_request');
+    }
+  }
   if (value.m === 'start') {
     allowed.push('start');
   } else if (value.m === 'reload') {
@@ -540,6 +550,9 @@ function validateResponseObject(value: ControlResponse): ControlResponse {
     (value.epoch !== undefined && !isUuid(value.epoch)) ||
     (value.rev !== undefined && (typeof value.rev !== 'string' || value.rev.length > MAX_REVISION_LENGTH)) ||
     (value.snapshot !== undefined && !validSnapshot(value.snapshot)) ||
+    (value.change !== undefined && (!value.ok || value.error !== undefined || value.epoch === undefined ||
+      value.snapshot === undefined || (value.change !== 'applied' && value.change !== 'rebuild' &&
+        value.change !== 'unchanged'))) ||
     (value.subscribed !== undefined && !validSubscribe(value.subscribed)) ||
     (value.logs !== undefined && !validLogPage(value.logs)) ||
     (value.groups !== undefined && !validGroupsPage(value.groups)) ||

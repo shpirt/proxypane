@@ -1,6 +1,7 @@
 import { SheetRequests } from '../control/SheetRequests';
 import { tr } from '@proxypane/contract';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
+import { SessionPresentation } from '../control/SessionPresentation';
 import { ProfileMeta, UiProfileController } from '@proxypane/profile-store';
 import { ProfileSheet, ProfileSheetKind } from '../control/ProfileSheet';
 import { ThemeColors } from '../theme/ThemeTokens';
@@ -33,8 +34,7 @@ export struct ProfileSheets {
   @Require @Param forms: ProfileForms;
   @Param preferType: SheetType = SheetType.BOTTOM;
   @Require @Param catalog: ProfileSnapshot;
-  @Param runningProfileId: string = '';
-  @Param sessionActive: boolean = false;
+  @Require @Param session: SessionPresentation;
   @Param controller: UiProfileController | undefined = undefined;
   @Event onManage: () => void = (): void => {};
 
@@ -229,8 +229,7 @@ export struct ProfileSheets {
       onSelectProfile: (id: string): void => {
         if (!this.forms.sheet.visible('switch') || this.catalog.writeBlocked) return;
         this.forms.sheet = this.forms.sheet.close();
-        if (id !== this.catalog.selectedProfileId ||
-          (this.sessionActive && this.runningProfileId.length > 0 && id !== this.runningProfileId)) {
+        if (this.session.canSelectProfile(id, this.catalog)) {
           this.controller?.runSelect(id);
         }
       },

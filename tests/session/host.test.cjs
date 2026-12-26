@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const { load } = require('./resolve.cjs');
 const { setupHarness, makeRouting } = require('./ui_harness.cjs');
-const { CONTROL_PROTOCOL, ControlSessionClient, parseEvent, parseLogPageJson, parseResponse, parseServerMessage } = require('@proxypane/contract');
+const { CONTROL_PROTOCOL, ControlSessionClient, parseEvent, parseLogPageJson, parseRequest, parseResponse, parseServerMessage } = require('@proxypane/contract');
 const { ExtensionHost } = load('ExtensionHost.js');
 const { ExtensionSession } = load('ExtensionSession.js');
 const { ResourceSessionDriver } = load('ResourceSessionDriver.js');
@@ -85,25 +85,11 @@ function hostFixture(options = {}) {
   return { host, endpoint, exits, created, driver, factory };
 }
 
-// Attach the UI to an existing extension. Keep the real stop RPC, frame parser,
-// transport loss handling, UI observer and driver cleanup in the same trace.
-async function checkStopBoundary(scenario) {
-  const { host, endpoint, driver } = hostFixture({ stopTimeoutMs: 30 });
-  host.open();
-  endpoint.connect(1);
-  endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
-  await tick();
-  const events = [];
-  const validation = deferred();
-  const h = setupHarness({
-    revision: REV, validate: () => validation.promise, onProcessEvent: (_, kind) => events.push(kind)
-  });
+function bindHostClient(h, endpoint, intercept, unavailable) {
   const ui = h.session;
   h.setSelectedRef(REF);
   ui.setSelectedProfile(REF.split(':')[0], makeRouting());
   let next = 1;
-  let gone = false;
-  let stops = 0;
   const receivers = new Map();
   const send = endpoint.send.bind(endpoint);
   endpoint.send = (id, frame) => {
@@ -117,22 +103,12 @@ async function checkStopBoundary(scenario) {
       onData: cb => receivers.set(id, cb),
       onClose() {},
       async connect() {
-        if (gone) throw Error('ECONNREFUSED');
+        if (unavailable?.()) throw Error('ECONNREFUSED');
         endpoint.accept(id);
       },
       async send(data) {
         const req = JSON.parse(data);
-        if (req.m === 'stop' && ++stops === 1) {
-          if (scenario === 'send-failed') throw Error('write failed');
-          if (scenario === 'refused' || scenario === 'stale') {
-            // Synthetic peer replies. A stale epoch must invalidate the transport.
-            const stale = scenario === 'stale';
-            endpoint.send(id, JSON.stringify({ v: CONTROL_PROTOCOL, id: req.id, ok: false,
-              epoch: stale ? OTHER : EPOCH, error: stale ? 'stale_epoch' : 'stop_refused' }));
-            return;
-          }
-        }
-        endpoint.frame(id, req);
+        if (!intercept?.(id, req)) endpoint.frame(id, req);
       },
       async close() {
         receivers.delete(id);
@@ -150,22 +126,61 @@ async function checkStopBoundary(scenario) {
     getCurrentEpoch: () => client.currentEpoch,
     attach: client.attach.bind(client),
     subscribe: client.subscribe.bind(client),
+    selectNode: client.selectNode.bind(client),
+    setMode: client.setMode.bind(client),
     stop: client.stop.bind(client)
   });
+  return client;
+}
+
+// Attach the UI to an existing extension. Keep the real stop RPC, frame parser,
+// transport loss handling, UI observer and driver cleanup in the same trace.
+async function checkStopBoundary(scenario) {
+  const selection = deferred();
+  const writes = [];
+  const { host, endpoint, driver } = hostFixture({ stopTimeoutMs: 30, ports: {
+    nodes: { selectNode: () => selection.promise },
+    mode: { setMode: async () => {} }
+  } });
+  host.open();
+  endpoint.connect(1);
+  endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF } }));
+  await tick();
+  const events = [];
+  const h = setupHarness({
+    revision: REV, onProcessEvent: (_, kind) => events.push(kind)
+  });
+  const ui = h.session;
+  let gone = false;
+  let stops = 0;
+  const client = bindHostClient(h, endpoint, (id, req) => {
+    if (req.m === 'select' || req.m === 'set_mode') writes.push([req.m, req.expectedOp]);
+    if (req.m !== 'stop' || ++stops !== 1) return false;
+    if (scenario === 'send-failed') throw Error('write failed');
+    if (scenario !== 'refused' && scenario !== 'stale') return false;
+    // Synthetic peer replies. A stale epoch must invalidate the transport.
+    const stale = scenario === 'stale';
+    endpoint.send(id, JSON.stringify({ v: CONTROL_PROTOCOL, id: req.id, ok: false,
+      epoch: stale ? OTHER : EPOCH, error: stale ? 'stale_epoch' : 'stop_refused' }));
+    return true;
+  }, () => gone);
   try {
     await ui.attachExisting();
     assert.equal(ui.isSessionConnected(), true);
-    // Even if the channel stays online, late validation cannot write into a stopped session.
-    const change = ui.changeRoutingMode('direct');
-    assert.equal(h.calls.at(-1)[0], 'validateProfilePolicy');
+    // Even when stop is refused and the channel stays online, a late selection
+    // cannot authorize the second write to the mode.
+    const change = ui.selectGlobalOutbound('jp-01');
+    await tick();
+    assert.deepEqual(writes, [['select', OP]], scenario);
     assert.equal(ui.canStopUi(), true);
     const stopping = ui.disconnectVpn();
     if (scenario === 'clean') driver.released.resolve();
     if (scenario === 'cleanup-failed') driver.released.reject(Error('release failed'));
     assert.equal(await stopping, scenario === 'clean', scenario);
-    validation.resolve('');
+    selection.resolve();
     await change;
-    assert.equal(h.calls.some(([name]) => name === 'setMode'), false, scenario);
+    assert.deepEqual(writes, [['select', OP]], scenario);
+    assert.equal(h.calls.some(([name]) => name === 'validateProfilePolicy'), false);
     assert.deepEqual(h.persistedPolicies, []);
     if (scenario === 'clean' || scenario === 'cleanup-failed') {
       assert.equal(client.connectionStatus, 'service_ended');
@@ -194,6 +209,7 @@ async function checkStopBoundary(scenario) {
     }
     assert.equal(driver.releases, 1);
   } finally {
+    selection.resolve();
     driver.released.resolve();
     ui.dispose();
     h.nodesCtrl.dispose();
@@ -201,7 +217,338 @@ async function checkStopBoundary(scenario) {
   }
 }
 
+// Change settings or the catalog while a selector read or write is in flight.
+async function checkSharedSelectionChange(routingMode, action, rebuild = false) {
+  const selection = deferred();
+  const discovery = action === 'discovery' ? { page: deferred(), prepare: deferred(), preparing: false } : undefined;
+  const target = action === 'switch' ? 'prof-b:r1' :
+    ['refresh', 'reconnect', 'removed'].includes(action) ? REF.replace(':r1', ':r2') : REF;
+  const expectedMember = action === 'switch' || action === 'removed' ? 'hk-01' : 'jp-01';
+  const reconnect = deferred();
+  let reconnecting = false;
+  const operations = [OTHER, 'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee'];
+  const h = setupHarness({ revision: REV, authoritativeStart: true, generateOperationId: () => operations.shift(),
+    onStateChange: state => {
+      if (state.connectBusy) reconnecting = true;
+      else if (reconnecting) reconnect.resolve();
+    }
+  });
+  const group = h.client.groupsPages[0].groups[0];
+  let reloads = 0;
+  let selecting = false;
+  const { host, endpoint, factory } = hostFixture({ ports: {
+    globalSelectorTag: () => group.id,
+    nodes: {
+      async listGroups() {
+        if (discovery) await discovery.page.promise;
+        return { ...h.client.groupsPages[0], total: 1, offset: 0 };
+      },
+      async selectNode(_group, node) {
+        selecting = true;
+        await selection.promise;
+        group.selected = node;
+      }
+    }
+  } });
+  const prepared = {
+    plan: { mtu: 1500, ipv4: { address: '10.0.0.1', prefixLength: 30 }, ipv6: { address: 'fd00::1', prefixLength: 126 },
+      apps: { mode: 'all', bundles: [] }, routes: [], dnsServers: [] },
+    globalSelectorTag: group.id, sharedGlobalSelector: true, profileDnsStrategy: 'prefer_ipv4'
+  };
+  const driver = new ResourceSessionDriver({
+    async prepare() {
+      return { ...prepared, tunnel: { open: async () => 41, async close() {} },
+        core: {
+          async start() {}, async stop() {}, async drainCallbacks() {},
+          async reload() { reloads++; },
+          async applyPolicy(policy) {
+            if (policy.routingMode === 'global' && policy.globalOutbound) group.selected = policy.globalOutbound;
+          }
+        } };
+    },
+    async prepareReload() {
+      if (discovery) {
+        discovery.preparing = true;
+        await discovery.prepare.promise;
+      }
+      return rebuild ? { ...prepared, plan: { ...prepared.plan, mtu: 1400 } } : prepared;
+    }
+  });
+  factory.create = exit => new ExtensionSession(driver, exit);
+  const policy = { routingMode, dnsStrategy: 'profile', globalOutbound: discovery ? '' : group.selected,
+    appProxyMode: 'profile', appProxyBundles: [] };
+  host.open();
+  endpoint.connect(1);
+  endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF, policy } }));
+  await tick();
+  const replacement = { ...h.client };
+  const client = bindHostClient(h, endpoint);
+  h.client.listGroups = client.listGroups.bind(client);
+  h.client.reload = client.reload.bind(client);
+  if (rebuild) {
+    // Keep the original host and stop confirmation real. Simulate the next process.
+    h.client.stop = async (...args) => {
+      const result = await client.stop(...args);
+      if (result.ended) {
+        Object.assign(h.client, replacement);
+        h.client.start = (...start) => {
+          group.selected = start[2].globalOutbound;
+          return replacement.start(...start);
+        };
+      }
+      return result;
+    };
+  }
+  try {
+    await h.session.attachExisting();
+    await tick();
+    if (discovery) {
+      // The first group read completes during an equivalent change. The next
+      // change must recognize the same live member without replacing the core.
+      const change = appProxyMode => h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode });
+      const first = change('all');
+      await tick();
+      assert.equal(discovery.preparing, true);
+      discovery.page.resolve();
+      await tick();
+      assert.equal(h.session.currentPolicy().globalOutbound, 'hk-01');
+      discovery.prepare.resolve();
+      await first;
+      await tick();
+      assert.equal(host.snapshot().policy.appProxyMode, 'all');
+      await change('profile');
+      await tick();
+      assert.deepEqual(h.persistedPolicies.map(p => p.appProxyMode), ['all', 'profile']);
+      assert.equal(reloads, 0);
+      assert.equal(host.snapshot().session.operationId, OP);
+      assert.equal(host.snapshot().policy.appProxyMode, 'profile');
+      assert.equal(host.snapshot().policy.globalOutbound, 'hk-01');
+      assert.equal(h.session.currentPolicy().globalOutbound, 'hk-01');
+      return;
+    }
+    // Refreshing an unrelated card re-analyzes the same selected revision.
+    // Its next node reply must not invalidate the waiting settings change.
+    if (action === 'dns' || action === 'apps') h.session.setSelectedProfile(REF.split(':')[0], makeRouting());
+    h.nodesCtrl.runSelectNode(group.id, 'jp-01');
+    await tick();
+    assert.equal(selecting, true);
+    let change;
+    if (target !== REF) {
+      h.setSelectedRef(target);
+      const routing = makeRouting();
+      if (action === 'removed') routing.globalCandidates = ['hk-01'];
+      h.session.setSelectedProfile(target.split(':')[0], routing, 'hk-01');
+      if (action === 'reconnect') {
+        h.session.runReconnect();
+        change = reconnect.promise;
+      } else {
+        change = h.session.applyProfileRevision(target);
+      }
+    } else {
+      change = action === 'dns' ? h.session.changeDnsStrategy('ipv4_only') :
+        h.session.applyPolicyChange({ ...h.session.currentPolicy(), appProxyMode: 'all' });
+    }
+    await tick();
+    selection.resolve();
+    const result = await change;
+    await tick();
+    if (target !== REF && action !== 'reconnect') assert.equal(result, 'applied', action);
+    assert.equal(reloads, rebuild || action === 'apps' ? 0 : 1, action);
+    assert.deepEqual(h.persistedNodes, [{ pId: REF.split(':')[0], gId: group.id, nId: 'jp-01' }]);
+    assert.equal(group.selected, expectedMember, action);
+    if (rebuild) {
+      assert.equal(host.snapshot().session.state, 'Idle');
+      assert.deepEqual(h.calls.filter(c => c[0] === 'start').map(c => [c[2], c[3].globalOutbound]),
+        [[target, expectedMember]]);
+    } else {
+      assert.equal(host.snapshot().policy.globalOutbound, expectedMember);
+      assert.equal(host.snapshot().session.operationId, action === 'apps' ? OP : OTHER);
+    }
+    assert.equal(h.session.getRunningProfileRef(), target);
+    assert.equal(h.session.snapshot().globalOutbound, expectedMember);
+    assert.equal(h.session.snapshot().userErrorText, '');
+    const delta = action === 'dns' ? { dnsStrategy: 'ipv4_only' } : action === 'apps' ? { appProxyMode: 'all' } : {};
+    assert.deepEqual(h.persistedPolicies, [{ ...policy, ...delta, globalOutbound: routingMode === 'global' ? expectedMember : '' }]);
+  } finally {
+    discovery?.page.resolve();
+    discovery?.prepare.resolve();
+    selection.resolve();
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+    await client.close();
+    if (host.snapshot().session.state === 'Connected') endpoint.frame(1, request(3, 'stop'));
+    await tick();
+  }
+}
+
 async function main() {
+  await checkSharedSelectionChange('global', 'discovery');
+  await checkSharedSelectionChange('global', 'apps');
+  await checkSharedSelectionChange('rule', 'apps');
+  await checkSharedSelectionChange('global', 'dns');
+  for (const action of ['refresh', 'reconnect', 'removed', 'switch']) {
+    await checkSharedSelectionChange('global', action, true);
+    await checkSharedSelectionChange('global', action);
+  }
+  {
+    // An effective no-op may still change the saved app scope. All subscribers
+    // need the new policy even though the running op and revision are stable.
+    const writes = [];
+    const { host, endpoint, driver } = hostFixture({ ports: {
+      nodes: { selectNode: async () => writes.push('select') },
+      mode: { setMode: async () => writes.push('set_mode') }
+    } });
+    const initial = { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
+    const except = { ...initial, appProxyMode: 'except', appProxyBundles: ['com.example.one'] };
+    const another = { ...except, appProxyBundles: ['com.example.two'] };
+    const only = { ...another, appProxyMode: 'only' };
+    const outcomes = ['unchanged', 'unchanged', 'unchanged', 'rebuild', 'applied'];
+    driver.reload = async (ref, cancellation, next, current) => {
+      writes.push([ref, next, current]);
+      return outcomes.shift();
+    };
+    host.open();
+    endpoint.connect(1);
+    endpoint.frame(1, request(1, 'start', { start: { op: OP, profileRef: REF, policy: initial } }));
+    await tick();
+    endpoint.connect(2);
+    endpoint.frame(2, request(2, 'subscribe', { subscribe: { state: true, traffic: false } }));
+    const change = async (id, policy, profileRef = REF) => {
+      const op = '22222222-2222-4222-8222-' + String(id).padStart(12, '0');
+      endpoint.frame(1, request(id, 'reload', { expectedOp: OP, reload: { op, profileRef, policy } }));
+      await tick();
+      return endpoint.last(1);
+    };
+    let previous = initial;
+    for (const [i, policy] of [except, another, only].entries()) {
+      const before = endpoint.pushed.length;
+      const reply = await change(i + 3, policy);
+      assert.equal(reply.change, 'unchanged');
+      assert.deepEqual(writes.at(-1), [REF, policy, previous]);
+      assert.equal(reply.snapshot.session.operationId, OP);
+      assert.equal(reply.snapshot.profileRef, REF);
+      assert.deepEqual(reply.snapshot.policy, policy);
+      assert.equal(endpoint.pushed.length, before + 1);
+      assert.equal(endpoint.pushed.at(-1).client, 2);
+      assert.deepEqual(endpoint.pushed.at(-1).event.snapshot, reply.snapshot);
+      previous = policy;
+    }
+    const before = host.snapshot();
+    const rebuild = await change(6, initial, 'prof-b:r1');
+    assert.equal(rebuild.change, 'rebuild');
+    assert.equal(rebuild.ok, true);
+    assert.deepEqual(rebuild.snapshot, before);
+    assert.deepEqual(writes.at(-1), ['prof-b:r1', initial, undefined]);
+    const applied = await change(7, initial, 'prof-b:r1');
+    assert.equal(applied.change, 'applied');
+    assert.notEqual(applied.snapshot.session.operationId, OP);
+    for (const [method, args] of [
+      ['reload', { reload: { op: OTHER, profileRef: REF } }],
+      ['select', { select: { groupId: 'Proxy', nodeId: 'Backup' } }],
+      ['set_mode', { mode: { mode: 'direct' } }]
+    ]) {
+      assert.throws(() => parseRequest(JSON.stringify(request(8, method, { ...args, expectedOp: '' }))), /invalid_request/);
+      endpoint.frame(1, request(8, method, { ...args, expectedOp: OP }));
+      await tick();
+      assert.equal(endpoint.last(1).error, 'stale_operation', method);
+    }
+    assert.equal(writes.length, 5);
+    assert.deepEqual(host.snapshot(), applied.snapshot);
+    assert.throws(() => parseRequest(JSON.stringify(request(9, 'snapshot', { expectedOp: OP }))), /invalid_request/);
+    assert.throws(() => parseRequest(JSON.stringify(request(9, 'stop', { expectedOp: '' }))), /invalid_request/);
+    endpoint.frame(1, request(9, 'stop', { expectedOp: OP }));
+    await tick();
+    assert.equal(driver.releases, 0);
+    assert.equal(endpoint.last(1).error, 'stale_operation');
+    assert.deepEqual(endpoint.last(1).snapshot, applied.snapshot);
+    const expectedOp = applied.snapshot.session.operationId;
+    endpoint.frame(1, request(10, 'stop', { expectedOp }));
+    endpoint.frame(1, request(11, 'stop', { expectedOp }));
+    assert.equal(endpoint.last(1).error, 'already_stopping');
+    driver.released.resolve();
+    await tick();
+    assert.equal(driver.releases, 1);
+    assert.equal(host.snapshot().session.state, 'Idle');
+  }
+
+  for (const reason of ['invalid_config', 'stop']) {
+    const gate = deferred();
+    const { host, endpoint, driver } = hostFixture();
+    driver.reload = () => gate.promise;
+    host.open();
+    endpoint.connect(1);
+    endpoint.frame(1, request(1, 'start', { start: { op: OP, profileRef: REF } }));
+    await tick();
+    endpoint.frame(1, request(2, 'reload', { expectedOp: OP, reload: { op: OTHER, profileRef: 'prof-b:r1' } }));
+    if (reason === 'stop') {
+      endpoint.frame(1, request(3, 'stop'));
+      assert.equal(driver.releases, 0);
+      gate.resolve('rebuild');
+    } else {
+      gate.reject(new Error(reason));
+    }
+    await tick();
+    const reply = endpoint.sent.find(item => item.response.id === 2).response;
+    assert.equal(reply.ok, false);
+    assert.equal(reply.change, undefined);
+    assert.equal(reply.snapshot.session.state, 'Stopping');
+    assert.equal(reply.snapshot.session.operationId, OP);
+    assert.equal(driver.releases, 1);
+    driver.released.resolve();
+    await tick();
+    assert.equal(host.snapshot().session.state, 'Idle');
+  }
+
+  // Reading an already selected shared member precedes a mode-only switch.
+  // An older read must never replace a user write or cross a revision boundary.
+  for (const race of ['none', 'selection', 'revision', 'replacing', 'dedicated']) {
+    const page = deferred();
+    const replacement = deferred();
+    const { host, endpoint, driver } = hostFixture({ ports: {
+      nodes: { listGroups: () => page.promise, selectNode: async () => {} },
+      mode: { setMode: async () => {} },
+      // A generated selector has a first member for core initialization only.
+      globalSelectorTag: scope => scope === 'shared' && race === 'dedicated' ? '' : 'Proxy'
+    } });
+    const policy = { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
+    let previous;
+    driver.reload = async (_ref, _cancel, _policy, current) => {
+      previous = current;
+      if (race === 'replacing') await replacement.promise;
+      return current ? 'unchanged' : 'applied';
+    };
+    host.open();
+    endpoint.connect(1);
+    endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: REF, policy } }));
+    await tick();
+    endpoint.frame(1, request(3, 'groups', { groups: { offset: 0, limit: 16 } }));
+    if (race === 'selection') endpoint.frame(1, request(4, 'select', { select: { groupId: 'Proxy', nodeId: 'B' } }));
+    if (race === 'revision' || race === 'replacing') endpoint.frame(1, request(4, 'reload', {
+      reload: { op: OTHER, profileRef: 'prof-b:r1', policy }
+    }));
+    await tick();
+    page.resolve({ groups: [{ id: 'Proxy', type: 'selector', selectable: true, selected: 'A',
+      members: [{ id: 'A', type: 'vless', delayMs: null }] }], hasMore: false, nextOffset: 0 });
+    await tick();
+    if (race === 'replacing') {
+      replacement.resolve();
+      await tick();
+      assert.equal(host.snapshot().session.operationId, OTHER);
+    }
+    if (race === 'none') {
+      endpoint.frame(1, request(5, 'set_mode', { mode: { mode: 'global' } }));
+      await tick();
+      endpoint.frame(1, request(6, 'reload', { reload: { op: OTHER, profileRef: REF,
+        policy: { ...policy, routingMode: 'global', globalOutbound: 'A', appProxyMode: 'all' } } }));
+      await tick();
+      assert.equal(previous.globalOutbound, 'A');
+    }
+    assert.equal(host.snapshot().policy.globalOutbound, race === 'none' ? 'A' : race === 'selection' ? 'B' : '');
+    endpoint.frame(1, request(7, 'stop'));
+    driver.released.resolve();
+    await tick();
+  }
+
   // A reload must drain earlier writes before changing the profile under their replies.
   for (const outcome of ['success', 'mode-first', 'failure', 'stop', 'timeout']) {
     const select = deferred();
@@ -212,7 +559,7 @@ async function main() {
       globalSelectorTag: () => 'Proxy'
     } });
     let reloads = 0;
-    driver.reload = async () => { reloads++; };
+    driver.reload = async () => { reloads++; return 'applied'; };
     host.open();
     endpoint.connect(1);
     const policy = { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'A0' };
@@ -935,7 +1282,7 @@ async function main() {
     const driver = {
       ...baseDriver,
       async start(ref, token, policy) { startedPolicies.push(policy); return baseDriver.start(ref, token, policy); },
-      async reload() { if (reloadGate) await reloadGate.promise; }
+      async reload() { if (reloadGate) await reloadGate.promise; return 'applied'; }
     };
     const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
     const exit = { calls: 0, async end() { this.calls++; } };
@@ -993,6 +1340,7 @@ async function main() {
         if (reloadError) {
           throw reloadError;
         }
+        return 'applied';
       }
     };
     const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
@@ -1023,12 +1371,13 @@ async function main() {
 
     // Non-destructive reload failure preserves Connected and previous operationId.
     const OP2 = '22222222-2222-4222-8222-222222222222';
-    reloadError = new Error('tunnel_plan_changed');
-    endpoint.frame(1, request(3, 'reload', { reload: { op: OP2, profileRef: 'prof-2:r1' } }));
+    reloadError = new Error('invalid_config');
+    endpoint.frame(1, request(3, 'reload', { reload: { op: OP2, profileRef: REF } }));
     await sleep(15);
     const badReloadReply = endpoint.sent.find(item => item.response.id === 3);
     assert.ok(badReloadReply && !badReloadReply.response.ok);
-    assert.equal(badReloadReply.response.error, 'tunnel_plan_changed');
+    assert.equal(badReloadReply.response.error, 'invalid_config');
+    assert.equal(badReloadReply.response.change, undefined);
     assert.equal(badReloadReply.response.snapshot.session.state, 'Connected');
     assert.equal(badReloadReply.response.snapshot.session.operationId, OP);
 
@@ -1088,7 +1437,7 @@ async function main() {
     const baseDriver = driverFixture();
     const driver = {
       ...baseDriver,
-      async reload() { if (reloadErr) throw reloadErr; }
+      async reload() { if (reloadErr) throw reloadErr; return 'applied'; }
     };
     const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
     const exit = { calls: 0, async end() { this.calls++; } };
@@ -1118,10 +1467,10 @@ async function main() {
     assert.equal(startSnap.profileRef, 'prof-1:r1');
     assert.deepEqual(startSnap.policy, initPolicy);
 
-    // Failed reload keeps authoritative profileRef and policy unchanged.
+    // A rejected policy on the current revision preserves the live policy.
     const OP2 = '22222222-2222-4222-8222-222222222222';
     reloadErr = new Error('invalid_config');
-    endpoint.frame(1, request(4, 'reload', { reload: { op: OP2, profileRef: 'prof-2:r1', policy: { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: 'n2' } } }));
+    endpoint.frame(1, request(4, 'reload', { reload: { op: OP2, profileRef: 'prof-1:r1', policy: { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: 'n2' } } }));
     await sleep(15);
     const failedSnap = endpoint.sent.find(item => item.response && item.response.id === 4).response.snapshot;
     assert.equal(failedSnap.profileRef, 'prof-1:r1');
@@ -1287,6 +1636,7 @@ async function main() {
       async reload() {
         reloadCount++;
         if (reloadGate) await reloadGate.promise;
+        return 'applied';
       }
     };
     const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
@@ -1336,7 +1686,7 @@ async function main() {
     assert.equal(r4.error, 'busy');
 
     assert.equal(reloadCount, 0);
-    // Case B: Release DNS gate so Reload #1 enters session.reload, then send Reload #3 + select + set_mode + connections.
+    // Case B: Release DNS gate so Reload #1 enters applyChange, then send Reload #3 + select + set_mode + connections.
     dnsGate.resolve();
     await sleep(10);
     assert.equal(reloadCount, 1);
@@ -1435,4 +1785,5 @@ async function main() {
   }
   console.log('PASS: Extension host protocol, UI stop outcomes, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
-main().catch(require('../mutation_failure.cjs'));
+process.exitCode = 1;
+main().then(() => { process.exitCode = 0; }).catch(require('../mutation_failure.cjs'));

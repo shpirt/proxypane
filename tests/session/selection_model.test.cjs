@@ -11,17 +11,17 @@ const changes = [...invalidating, 'selectedOnly', 'nodesTap'];
 function enabled(s) {
   if (s.phase === 'idle') return ['tap'];
   if (s.phase === 'done') return [];
-  const replies = s.phase === 'validating' ? ['approve', 'refuse'] : ['success', 'failure'];
+  const replies = s.phase === 'reserving' ? ['approve', 'refuse'] : ['success', 'failure'];
   return s.change ? replies : [...replies, ...changes];
 }
 
 function step(s, event) {
-  if (event === 'tap') return { ...s, phase: 'validating' };
+  if (event === 'tap') return { ...s, phase: 'reserving' };
   if (changes.includes(event)) return { ...s, change: event };
   // Changing the picker alone does not replace the running owner.
   if (invalidating.includes(s.change)) return { ...s, phase: 'done' };
   if (event === 'approve') return { ...s, phase: 'selecting', sent: true };
-  return { ...s, phase: 'done', committed: event === 'success', error: event !== 'success' };
+  return { ...s, phase: 'done', committed: event === 'success', error: event === 'failure' };
 }
 
 // Keep distinct histories, even when their final model states coincide.
@@ -39,11 +39,11 @@ function deferred() {
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 async function driver() {
-  const validation = deferred(), reply = deferred();
+  const reservation = deferred(), reply = deferred();
   let armed = false;
   const events = [];
   const h = setupHarness({
-    validate: () => armed ? validation.promise : '',
+    takeOverSelection: () => armed ? reservation.promise : undefined,
     onProcessEvent: (_, kind) => events.push(kind)
   });
   const { client, session, nodesCtrl } = h;
@@ -70,8 +70,8 @@ async function driver() {
       case 'tap':
         session.selectGlobalOutbound('jp-01').then(() => { finished = true; }).catch(fail);
         break;
-      case 'approve': validation.resolve(''); break;
-      case 'refuse': validation.resolve('invalid_config'); break;
+      case 'approve': reservation.resolve(true); break;
+      case 'refuse': reservation.resolve(false); break;
       case 'success': reply.resolve(); break;
       case 'failure': reply.reject(new Error('core_error')); break;
       case 'nodesTap': nodesCtrl.runSelectNode('Proxy', 'hk-01'); break;
@@ -118,7 +118,7 @@ async function driver() {
 }
 
 function expected(s) {
-  const commands = [['validateProfilePolicy', 'prof-a:r1', 'jp-01']];
+  const commands = [];
   if (s.sent) commands.push(['selectNode', 'Proxy', 'jp-01']);
   if (s.change === 'stop') commands.push(['stop']);
   const member = s.committed ? 'jp-01' : 'hk-01';
@@ -163,8 +163,8 @@ async function main() {
         if (event === 'success' && invalidating.includes(s.change)) {
           assert.deepEqual(actual.saved, want.saved, trace); // rejects: selection accepts stale reply
         }
-        if (event === 'refuse' && s.change === 'selectedOnly') {
-          assert.equal(actual.error, want.error, trace); // rejects: picker invalidates running selection
+        if (event === 'success' && s.change === 'selectedOnly') {
+          assert.deepEqual(actual.saved, want.saved, trace); // rejects: picker invalidates running selection
         }
         if (event === 'nodesTap') {
           assert.equal(actual.toasts, want.toasts, trace); // rejects: nodes bypass home reservation

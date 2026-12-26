@@ -1,7 +1,7 @@
 import { controlLog } from '@proxypane/vpn/HarmonyLog';
 import {
   ConnectionStatus, ControlSessionClient, ProbeArgs, ProbePage, RoutingMode, ServiceSnapshot,
-  SessionPolicy, StopResult, TrafficSnapshot, UiNodesClient, UiSessionClientLike, UiSessionCoordinator
+  SessionIdentity, SessionPolicy, StopResult, TrafficSnapshot, UiNodesClient, UiSessionClientLike, UiSessionCoordinator
 } from '@proxypane/contract';
 import { LocalSocketTransport } from './LocalSocketTransport';
 
@@ -56,21 +56,21 @@ export function sessionCommands(client: ControlSessionClient): UiSessionClientLi
     },
     start: (op: string, ref: string, policy: SessionPolicy): Promise<ServiceSnapshot> =>
       client.start(op, ref, policy),
-    reload: (op: string, ref: string, policy: SessionPolicy): Promise<ServiceSnapshot> =>
-      client.reload(op, ref, policy),
-    stop: (endpoint: string, revision: string): Promise<StopResult> =>
-      client.stop(endpoint, revision),
-    selectNode: (groupId: string, nodeId: string): Promise<ServiceSnapshot> =>
-      client.selectNode(groupId, nodeId),
-    setMode: (mode: RoutingMode): Promise<void> => client.setMode(mode)
+    reload: (op: string, ref: string, policy: SessionPolicy, expectedOp?: string):
+      Promise<ServiceSnapshot | 'rebuild' | 'unchanged'> => client.reload(op, ref, policy, expectedOp),
+    stop: (endpoint: string, revision: string, expected?: SessionIdentity): Promise<StopResult> =>
+      client.stop(endpoint, revision, expected),
+    selectNode: (groupId: string, nodeId: string, expectedOp?: string): Promise<ServiceSnapshot> =>
+      client.selectNode(groupId, nodeId, expectedOp),
+    setMode: (mode: RoutingMode, expectedOp?: string): Promise<void> => client.setMode(mode, expectedOp)
   };
 }
 
 export function nodeCommands(client: ControlSessionClient): UiNodesClient {
   return {
     listGroups: (offset: number, limit: number) => client.listGroups(offset, limit),
-    selectNode: async (groupId: string, nodeId: string): Promise<void> => {
-      await client.selectNode(groupId, nodeId);
+    selectNode: async (groupId: string, nodeId: string, expectedOp?: string): Promise<void> => {
+      await client.selectNode(groupId, nodeId, expectedOp);
     },
     probeNodes: (args: ProbeArgs): Promise<ProbePage> => client.probeNodes(args)
   };

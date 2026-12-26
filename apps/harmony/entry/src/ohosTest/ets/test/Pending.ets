@@ -56,8 +56,9 @@ export async function profileRefresh(driver: Driver): Promise<void> {
   if (!await driver.waitForComponent(ON.id(refresh).enabled(true), 4000)) throw new Error('Selection incomplete');
   const signals = uiSignals();
   try {
-    signals.vpnConnected = true;
     await pending(driver, 'ui-refresh', refresh, async (): Promise<void> => {
+      // The fixture has no VPN session identity. Simulate connectivity only for the editor guards.
+      signals.vpnConnected = true;
       for (const id of [refresh, 'profile-refresh-1']) {
         if (!await driver.waitForComponent(ON.id(id).enabled(false), 1500)) throw new Error('Refresh unlocked ' + id);
       }

@@ -92,7 +92,7 @@ function setup(options = {}) {
   let deletedIds = [];
   let pickedFile = undefined;
   let selectedMetaHistory = [];
-  let contentChangedMetas = [];
+  const appliedRefs = [];
   const toasts = [];
   const shows = [];
 
@@ -137,8 +137,11 @@ function setup(options = {}) {
     onNeedsUrlFix: (id) => { needsUrlFixIds.push(id); },
     onStateChange: options.onStateChange ?? (() => {}),
     onSelectedLoaded: options.onSelectedLoaded ?? (async (meta) => { selectedMetaHistory.push(meta ? meta.id : ''); }),
-    onProfileSelectedByUser: options.onProfileSelectedByUser,
-    onProfileContentChanged: (meta) => { contentChangedMetas.push(meta); },
+    captureSession: options.captureSession ?? (() => () => vpnActive),
+    applyProfileRevision: async ref => {
+      appliedRefs.push(ref);
+      return options.applyProfileRevision ? options.applyProfileRevision(ref) : 'applied';
+    },
     onProfileDeleted: (id) => { deletedIds.push(id); },
     onShow: (kind, text) => { shows.push(`${kind}:${text}`); },
     onToast: (msg) => { toasts.push(msg); }
@@ -159,7 +162,7 @@ function setup(options = {}) {
     needsUrlFixIds,
     deletedIds,
     selectedMetaHistory,
-    contentChangedMetas,
+    appliedRefs,
     toasts,
     shows
   };
@@ -499,19 +502,17 @@ async function main() {
   }
 
   // A committed selection must not reload the session through an old or superseded snapshot.
-  for (const phase of ['selectedId', 'list', 'projection', 'superseded', 'revision', 'published']) {
-    const selections = [];
+  for (const phase of ['selectedId', 'list', 'projection', 'superseded', 'supersededClear', 'revision', 'published']) {
     let fault = '';
     const h = setup({
-      onProfileSelectedByUser: meta => selections.push(meta.id),
       onStateChange: () => {
         if (fault !== 'published') return;
         fault = 'selectedId';
         queueMicrotask(() => h.controller.refresh());
       },
-      onSelectedLoaded: async () => {
+      onSelectedLoaded: async (meta) => {
         if (fault === 'projection') throw new StoreError('integrity', 'test read');
-        if (fault === 'superseded') {
+        if (fault === 'superseded' || (fault === 'supersededClear' && !meta)) {
           fault = '';
           await h.controller.refresh();
         }
@@ -531,7 +532,7 @@ async function main() {
       return selectedId();
     };
     h.manager.list = async () => {
-      if (fault === 'list') throw new StoreError('corrupt_index', 'test read');
+      if (fault === 'list' || fault === 'supersededClear') throw new StoreError('corrupt_index', 'test read');
       const result = await list();
       if (fault === 'revision') result.find(p => p.id === b.id).current.rev++;
       return result;
@@ -539,10 +540,18 @@ async function main() {
     fault = phase;
     await h.controller.select(b.id);
     assert.equal(await selectedId(), b.id);
-    assert.deepEqual(selections, [], phase);
+    assert.deepEqual(h.appliedRefs, [], phase);
+    if (phase === 'supersededClear') {
+      assert.equal(h.controller.snapshot().selectedProfileId, b.id);
+      assert.equal(h.controller.snapshot().profileErrorText, '');
+      assert.ok(!h.shows.includes('profile:profile.unreadable'));
+    }
+    const failed = ['selectedId', 'list', 'projection'].includes(phase);
+    assert.equal(h.getDisconnectCount(), Number(failed), phase);
+    if (failed) h.setVpnActive(true);
     fault = '';
     await h.controller.select(b.id);
-    assert.deepEqual(selections, [b.id]);
+    assert.deepEqual(h.appliedRefs, [b.id + ':r1']);
     assert.equal(h.controller.snapshot().profileErrorText, '');
   }
 
@@ -567,16 +576,9 @@ async function main() {
     assert.equal(h.controller.snapshot().profileErrorText, '');
   }
 
-  // 5. select(id) invokes onProfileSelectedByUser after refresh()
+  // 5. An offline selection changes the catalog without starting a connection.
   {
-    let userPicked = '';
-    let pickedMeta = null;
-    const h = setup({
-      onProfileSelectedByUser: (meta) => {
-        pickedMeta = meta;
-        userPicked = meta.id;
-      }
-    });
+    const h = setup();
     h.setPickedFile({ name: 'a.json', content: '{"outbounds":[{"type":"direct","tag":"d"}]}' });
     h.controller.runImportLocal();
     await waitIdle(h.controller);
@@ -586,12 +588,10 @@ async function main() {
     const firstId = h.controller.snapshot().profiles[0].id;
     const secondId = h.controller.snapshot().profiles[1].id;
     assert.equal(h.controller.snapshot().selectedProfileId, firstId);
-    userPicked = '';
-    pickedMeta = null;
     h.controller.runSelect(secondId);
     await waitIdle(h.controller);
-    assert.equal(userPicked, secondId);
-    assert.ok(pickedMeta && pickedMeta.id === secondId);
+    assert.equal(h.controller.snapshot().selectedProfileId, secondId);
+    assert.deepEqual(h.appliedRefs, []);
   }
 
   {
@@ -763,6 +763,53 @@ async function main() {
     assert.ok(h.shows.some((s) => s.startsWith('message:Subscription failed:')));
   }
 
+  // Keep the write lock through acknowledgement, and reject another selection until it finishes.
+  for (const [action, result, message] of [
+    ['single', 'applied', '订阅已更新，新配置已生效'],
+    ['all', 'disconnected', '配置已保存，但未能生效，VPN 已断开'],
+    ['replace', 'unconfirmed', '配置已保存，暂时无法确认是否生效'],
+    ['single', 'exception', '配置已保存，暂时无法确认是否生效']
+  ]) {
+    let body = '{}';
+    const calls = [];
+    const reply = Promise.withResolvers();
+    const h = setup({
+      fetch: async url => {
+        calls.push(url.slice(-1));
+        return { statusCode: 200, location: '', body: Buffer.from(body) };
+      },
+      applyProfileRevision: () => reply.promise
+    });
+    const a = action === 'replace' ? await h.manager.importFile('A', body, false) :
+      await h.manager.addSubscription('A', 'https://sub.example/a', false);
+    const b = await h.manager.addSubscription('B', 'https://sub.example/b', false);
+    await h.manager.select(a.meta.id);
+    await h.controller.refresh();
+    h.setVpnActive(true);
+    h.setRunningProfileId(a.meta.id);
+    calls.length = 0;
+    body = '{"updated":true}';
+    h.setPickedFile({ name: 'local', content: body });
+    if (action === 'replace') h.controller.replaceLocal(a.meta.id);
+    else if (action === 'all') h.controller.refreshAll();
+    else h.controller.refreshSingle(a.meta.id);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, action === 'all' ? ['b', 'a'] : action === 'single' ? ['a'] : []);
+    assert.deepEqual(h.appliedRefs, [a.meta.id + ':r2']);
+    assert.equal(h.controller.snapshot().selectedProfileId, a.meta.id);
+    assert.equal(h.controller.snapshot().profileBusy, true);
+    assert.deepEqual(h.toasts, []);
+    h.controller.runSelect(b.meta.id);
+    if (result === 'exception') reply.reject(new Error('handoff unavailable'));
+    else reply.resolve(result);
+    await waitIdle(h.controller);
+    assert.deepEqual(h.toasts, [message]);
+    assert.equal(h.controller.snapshot().selectedProfileId, a.meta.id);
+    assert.equal(h.controller.snapshot().refreshingProfileId, '');
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+    assert.equal((await h.store.list()).find(p => p.id === a.meta.id).current.rev, 2);
+  }
+
   // A failed refresh is not evidence that the remote content is unchanged.
   {
     const failures = new Set();
@@ -808,12 +855,14 @@ async function main() {
     assert.deepEqual(errors(), ['network_error', '']);
     assert.equal(await checkAll(), '1 个成功，1 个失败');
     assert.equal(h.controller.snapshot().profileErrorText, '');
-    assert.equal(h.contentChangedMetas.length, 0);
+    assert.equal(h.appliedRefs.length, 0);
+    await h.manager.select(b.id);
+    await h.controller.refresh();
     h.setVpnActive(true);
     h.setRunningProfileId(b.id);
     changed = true;
-    assert.equal(await checkAll(), '1 个成功，1 个失败');
-    assert.deepEqual(h.contentChangedMetas.map(m => m.id), [b.id]);
+    assert.equal(await checkAll(), '1 个成功，1 个失败，新配置已生效');
+    assert.deepEqual(h.appliedRefs, [b.id + ':r2']);
     failures.clear();
     assert.equal(await checkAll(), '2 个订阅更新成功');
     assert.equal(h.controller.snapshot().profileErrorText, '');
@@ -853,7 +902,7 @@ async function main() {
     assert.equal(replaced.lastRefreshErrorCode, '');
     assert.equal(replaced.lastRefreshFailedAt, 0);
     assert.equal(replaced.updatedAt, before.updatedAt);
-    assert.equal(h.contentChangedMetas.length, 0);
+    assert.equal(h.appliedRefs.length, 0);
   }
 
   // A syntactically valid candidate can still fail core validation while a VPN is running.
@@ -871,7 +920,7 @@ async function main() {
     const rejected = h.controller.snapshot().selectedMeta;
     assert.equal(rejected.lastRefreshErrorCode, 'invalid_config');
     assert.deepEqual(rejected.current, before.current);
-    assert.equal(h.contentChangedMetas.length, 0);
+    assert.equal(h.appliedRefs.length, 0);
     assert.equal(h.getDisconnectCount(), 0);
 
     body = '{"outbounds":[{"type":"direct","tag":"check-unavailable"}]}';
@@ -880,7 +929,7 @@ async function main() {
     const unavailable = h.controller.snapshot().selectedMeta;
     assert.equal(unavailable.lastRefreshErrorCode, 'validation_unavailable');
     assert.deepEqual(unavailable.current, before.current);
-    assert.equal(h.contentChangedMetas.length, 0);
+    assert.equal(h.appliedRefs.length, 0);
     assert.equal(h.getDisconnectCount(), 0);
 
     body = '{"outbounds":[{"type":"direct","tag":"replacement"}]}';
@@ -889,12 +938,12 @@ async function main() {
     const accepted = h.controller.snapshot().selectedMeta;
     assert.equal(accepted.lastRefreshErrorCode, '');
     assert.notEqual(accepted.current.rev, before.current.rev);
-    assert.deepEqual(h.contentChangedMetas.map(m => [m.id, m.current.rev]), [[before.id, accepted.current.rev]]);
+    assert.deepEqual(h.appliedRefs, [before.id + ':r' + accepted.current.rev]);
     assert.equal(h.getDisconnectCount(), 0);
   }
 
   // A failed read after a successful write cannot publish an apply event or a success message.
-  for (const phase of ['list', 'published']) {
+  for (const phase of ['list', 'stopFailed', 'published']) {
     for (const action of ['single', 'all', 'replace']) {
       let body = '{}';
       let supersede = false;
@@ -922,6 +971,7 @@ async function main() {
       body = '{"outbounds":[]}';
       h.setPickedFile({ name: 'local', content: body });
       supersede = phase === 'published';
+      if (phase === 'stopFailed') h.setDisconnectOk(false);
       if (!supersede) h.manager.list = async () => { throw new StoreError('corrupt_index', 'test read'); };
       h.toasts.length = 0;
       if (action === 'single') h.controller.refreshSingle(id);
@@ -929,7 +979,9 @@ async function main() {
       if (action === 'replace') h.controller.replaceLocal(id);
       await waitIdle(h.controller);
       assert.equal(h.controller.snapshot().profileErrorText, 'err:corrupt_index', action);
-      assert.deepEqual(h.contentChangedMetas, [], action);
+      assert.deepEqual(h.appliedRefs, [], action);
+      assert.equal(h.getDisconnectCount(), Number(phase !== 'published'), action);
+      if (phase === 'stopFailed') assert.deepEqual(h.toasts, ['配置已保存，暂时无法确认是否生效']);
       assert.equal(h.controller.snapshot().refreshingProfileId, '');
       assert.ok(!h.toasts.some(msg => /正在重新应用|已更新|更新成功/.test(msg)), action);
     }
@@ -939,7 +991,7 @@ async function main() {
   {
     const published = [];
     const h = setup({ onStateChange: state => {
-      if (state.profiles[0]?.current.rev === 2) published.push(h.contentChangedMetas.length);
+      if (state.profiles[0]?.current.rev === 2) published.push(h.appliedRefs.length);
     } });
     h.setPickedFile({ name: 'local', content: '{}' });
     await h.controller.importLocal();
@@ -957,13 +1009,13 @@ async function main() {
     assert.equal(h.controller.snapshot().profileBusy, true);
     await waitIdle(h.controller);
     assert.deepEqual(calls, [id]);
-    assert.deepEqual(h.contentChangedMetas, []);
+    assert.deepEqual(h.appliedRefs, []);
     h.setPickedFile({ name: 'local', content: '{"outbounds":[]}' });
     h.controller.replaceLocal(id);
     await waitIdle(h.controller);
     assert.deepEqual(calls, [id, id]);
     assert.equal(published[0], 0);
-    assert.deepEqual(h.contentChangedMetas.map(m => m.current.rev), [2]);
+    assert.deepEqual(h.appliedRefs, [id + ':r2']);
     assert.equal(h.controller.snapshot().profiles[0].current.rev, 2);
   }
 
@@ -976,7 +1028,8 @@ async function main() {
     h.setPickedFile({ name: 'local', content: '{"outbounds":[]}' });
     h.controller.replaceLocal(h.controller.snapshot().selectedProfileId);
     await waitIdle(h.controller);
-    assert.equal(h.toasts.at(-1), '已重新导入 local');
+    assert.deepEqual(h.appliedRefs, []);
+    assert.equal(h.toasts.at(-1), '配置已保存，暂时无法确认是否生效');
   }
 
   // A successful catalog read clears only the error from the previous read.
@@ -1026,6 +1079,82 @@ async function main() {
     }
   }
 
+  // Each request in an online batch belongs to the session that started it.
+  for (const loss of ['disconnect', 'replace', 'stop']) {
+    const requests = [];
+    let epoch = 1;
+    let updating = false;
+    const h = setup({
+      captureSession: () => {
+        const owner = epoch;
+        return () => epoch === owner;
+      },
+      fetch: async url => {
+        if (updating) {
+          requests.push(url);
+          if (loss === 'disconnect') h.setVpnActive(false);
+          else if (loss === 'replace') epoch++;
+          else h.controller.setSessionBusy(true);
+        }
+        return { statusCode: 200, location: '', body: Buffer.from(updating ? '{"updated":true}' : '{}') };
+      }
+    });
+    const a = await h.manager.addSubscription('A', 'https://sub.example/a', true);
+    await h.manager.addSubscription('B', 'https://sub.example/b', false);
+    await h.controller.refresh();
+    h.setVpnActive(true);
+    h.setRunningProfileId(a.meta.id);
+    updating = true;
+    h.controller.refreshAll();
+    await waitIdle(h.controller);
+    assert.deepEqual(requests, ['https://sub.example/b'], loss);
+    const state = h.controller.snapshot();
+    assert.equal(state.selectedMeta.current.rev, 1);
+    assert.equal(state.selectedMeta.lastRefreshErrorCode, 'subscription_session_changed');
+    assert.equal(state.profileStatusMessage, '1 个成功，1 个失败');
+    assert.deepEqual(h.appliedRefs, []);
+  }
+
+  // A refresh of a non-running profile still needs the original network for its first hop.
+  {
+    let count = 0;
+    const h = setup({ fetch: async () => {
+      count++;
+      return { statusCode: 200, location: '', body: Buffer.from('{}') };
+    } });
+    const a = await h.manager.addSubscription('A', 'https://sub.example/a', true);
+    const b = await h.manager.addSubscription('B', 'https://sub.example/b', false);
+    await h.controller.refresh();
+    h.setVpnActive(true);
+    h.setRunningProfileId(a.meta.id);
+    const read = h.store.readSubscriptionUrl.bind(h.store);
+    h.store.readSubscriptionUrl = async (...args) => {
+      const url = await read(...args);
+      h.setVpnActive(false);
+      return url;
+    };
+    h.controller.refreshSingle(b.meta.id);
+    await waitIdle(h.controller);
+    assert.equal(count, 2);
+    assert.equal(h.controller.snapshot().profiles.find(p => p.id === b.meta.id).lastRefreshErrorCode,
+      'subscription_session_changed');
+  }
+
+  // An online add must not follow a redirect after the original VPN is gone.
+  {
+    let count = 0;
+    const h = setup({ fetch: async () => {
+      count++;
+      h.setVpnActive(false);
+      return { statusCode: 302, location: 'https://sub.example/next', body: Buffer.alloc(0) };
+    } });
+    h.setVpnActive(true);
+    h.controller.submitAddSubscription('A', 'https://sub.example/a', () => {});
+    await waitIdle(h.controller);
+    assert.equal(count, 1);
+    assert.equal(h.toasts.at(-1), 'err:subscription_session_changed');
+  }
+
   // An old entry may still have a response in flight while its replacement edits the same row.
   for (const result of ['changed', 'quota', 'network', 'invalid', 'newerBody', 'metadataFailure']) {
     let release;
@@ -1065,7 +1194,7 @@ async function main() {
     await waitIdle(old.controller);
     assert.deepEqual(await editor.store.list(), saved, result);
     assert.deepEqual(old.controller.snapshot().profiles, saved, result);
-    assert.deepEqual(old.contentChangedMetas, [], result);
+    assert.deepEqual(old.appliedRefs, [], result);
     assert.deepEqual(old.toasts, [], result);
     assert.equal(old.controller.snapshot().refreshingProfileId, '');
     await editor.controller.refresh();
@@ -1097,6 +1226,28 @@ async function main() {
     assert.equal(old.controller.snapshot().profiles[1].name, 'Renamed');
   }
 
+  // A replaced active revision drops out of the batch without hiding other update results.
+  {
+    let body = '{}';
+    const h = setup({ fetch: async () => ({ statusCode: 200, location: '', body: Buffer.from(body) }) });
+    const a = await h.manager.addSubscription('A', 'https://sub.example/a', true);
+    await h.manager.addSubscription('B', 'https://sub.example/b', false);
+    await h.controller.refresh();
+    h.setVpnActive(true);
+    h.setRunningProfileId(a.meta.id);
+    body = '{"updated":true}';
+    const list = h.manager.list.bind(h.manager);
+    h.manager.list = async links => {
+      await h.store.update(a.meta.id, '{"newer":true}', async () => ({ ok: true, code: '' }));
+      return list(links);
+    };
+    h.controller.refreshAll();
+    await waitIdle(h.controller);
+    assert.deepEqual(h.appliedRefs, []);
+    assert.equal(h.getDisconnectCount(), 0);
+    assert.deepEqual(h.toasts, ['1 个订阅更新成功']);
+  }
+
   // A metadata write failure must not swallow the download error or attach it to another row.
   {
     let fail = false;
@@ -1121,7 +1272,7 @@ async function main() {
     assert.equal(h.controller.snapshot().profiles[0].lastRefreshErrorCode, '');
   }
 
-  // 10. Online refresh & delete rules: unchanged body skips reload; changed running body fires onProfileContentChanged; only running profile delete disconnects
+  // 10. Online refresh & delete rules: unchanged body skips reload; changed running body fires applyProfileRevision; only running profile delete disconnects
   {
     let nextBody = '{"outbounds":[{"type":"direct","tag":"d1"}]}';
     const h = setup({
@@ -1141,23 +1292,23 @@ async function main() {
     h.setVpnActive(true);
     h.setRunningProfileId(idA);
 
-    // 10a. Unchanged body on running profile A -> no disconnect, no onProfileContentChanged
+    // 10a. Unchanged body on running profile A -> no disconnect, no applyProfileRevision
     h.controller.refreshSingle(idA);
     await waitIdle(h.controller);
     assert.equal(h.getDisconnectCount(), 0);
-    assert.equal(h.contentChangedMetas.length, 0);
+    assert.equal(h.appliedRefs.length, 0);
     assert.equal(h.controller.snapshot().profileStatusMessage, '订阅已是最新，配置无变化');
 
-    // 10b. Changed body on running profile A -> no pre-disconnect, fires onProfileContentChanged(A)
+    // 10b. Changed body on running profile A -> no pre-disconnect, fires applyProfileRevision(A)
     nextBody = '{"outbounds":[{"type":"direct","tag":"d2"}]}';
     h.controller.refreshSingle(idA);
     await waitIdle(h.controller);
     assert.equal(h.getDisconnectCount(), 0);
-    assert.equal(h.contentChangedMetas.length, 1);
-    assert.equal(h.contentChangedMetas[0].id, idA);
+    assert.equal(h.appliedRefs.length, 1);
+    assert.equal(h.appliedRefs[0], idA + ':r2');
 
-    // 10c. refreshAll when B changed and A unchanged -> no onProfileContentChanged for running A
-    h.contentChangedMetas.length = 0;
+    // 10c. refreshAll when B changed and A unchanged -> no applyProfileRevision for running A
+    h.appliedRefs.length = 0;
     let callIdx = 0;
     const hAll = setup({
       fetch: async (url) => {
@@ -1178,7 +1329,7 @@ async function main() {
     hAll.setRunningProfileId(aId);
     hAll.controller.refreshAll();
     await waitIdle(hAll.controller);
-    assert.equal(hAll.contentChangedMetas.length, 0);
+    assert.equal(hAll.appliedRefs.length, 0);
     assert.equal(hAll.controller.snapshot().profileStatusMessage, '2 个订阅更新成功');
 
     // 10d. askDelete on non-running B deletes without disconnecting; askDelete on running A disconnects first

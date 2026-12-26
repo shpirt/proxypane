@@ -1,23 +1,7 @@
-import { SessionPolicy } from './RoutingPolicy';
 import { ServiceSnapshot } from './ControlProtocol';
 
-export type PolicySwitchState = 'idle' | 'connected' | 'unstable';
-export type PolicySwitchResult = 'busy' | 'refused' | 'unstable' | 'updated' | 'stop_unconfirmed' | 'start_unconfirmed' | 'accepted';
-
-export interface PolicySwitchPorts {
-  setBusy: (busy: boolean) => void;
-  validate: () => Promise<boolean>;
-  state: () => PolicySwitchState;
-  stop: () => Promise<boolean>;
-  settle: () => Promise<void>;
-  start: (policy: SessionPolicy) => Promise<boolean>;
-  select: (policy: SessionPolicy) => void;
-}
-
-/** One user-initiated switch at a time. Selection is committed only on acknowledgement;
- * a failed or unknown result never causes an automatic second start. */
+// A controlled replacement needs both the start reply and a matching live session.
 export class PolicySwitch {
-  private active: boolean = false;
   private observeStart: ((snapshot: ServiceSnapshot) => void) | undefined;
   private abortStart: (() => void) | undefined;
 
@@ -26,7 +10,7 @@ export class PolicySwitch {
 
   // Arm the observer before sending; a terminal event can arrive before the reply.
   // A Starting acknowledgement is admission, not evidence of a working replacement.
-  async confirmStart(op: string, send: () => Promise<ServiceSnapshot>, deadlineMs: number): Promise<boolean> {
+  async confirmStart(op: string, send: () => Promise<ServiceSnapshot>, deadlineMs: number, ref?: string): Promise<boolean> {
     if (this.observeStart !== undefined) { return false; }
     return new Promise<boolean>((resolve: (ok: boolean) => void): void => {
       let done = false;
@@ -48,7 +32,8 @@ export class PolicySwitch {
           return;
         }
         const state = snapshot.session.state;
-        if (snapshot.phase !== 'session' || snapshot.session.error !== 'none' ||
+        if ((ref !== undefined && snapshot.profileRef !== ref) ||
+          snapshot.phase !== 'session' || snapshot.session.error !== 'none' ||
           (state !== 'Connected' && state !== 'Starting')) {
           finish(false);
           return;
@@ -66,36 +51,5 @@ export class PolicySwitch {
         finish(false);
       }
     });
-  }
-
-  async apply(next: SessionPolicy, ports: PolicySwitchPorts): Promise<PolicySwitchResult> {
-    if (this.active) {
-      return 'busy';
-    }
-    this.active = true;
-    try {
-      ports.setBusy(true);
-      if (!await ports.validate()) {
-        return 'refused';
-      }
-      const state = ports.state();
-      if (state === 'unstable') {
-        return 'unstable';
-      }
-      if (state === 'connected') {
-        if (!await ports.stop()) {
-          return 'stop_unconfirmed';
-        }
-        await ports.settle();
-        if (!await ports.start(next)) {
-          return 'start_unconfirmed';
-        }
-      }
-      ports.select(next);
-      return state === 'idle' ? 'updated' : 'accepted';
-    } finally {
-      this.active = false;
-      ports.setBusy(false);
-    }
   }
 }

@@ -1,4 +1,4 @@
-export { SESSION_START_TIMEOUT_MS, Cancellation, SessionDriver, SessionError, SessionSnapshot, SessionState } from './Session';
+export { SESSION_START_TIMEOUT_MS, Cancellation, SessionChangeResult, SessionIdentity, SessionDriver, SessionError, SessionSnapshot, SessionState } from './Session';
 export {
   CoreResource, PreparedReload, PreparedSession, SessionPreparation, SocketProtector, TunnelResource
 } from './SessionResources';
@@ -33,11 +33,11 @@ export {
 } from './UiFormat';
 export {
   AppProxyMode, DEFAULT_SESSION_POLICY, DnsStrategy, GlobalSelection, normalizeSessionPolicy, ProfileRoutingCapabilities, RoutingMode,
-  sameAppProxyPolicy, sanitizeAppProxyBundles, SessionPolicy, validAppProxyMode, validDnsStrategy, validRoutingMode,
+  policyAfterChange, sameAppProxyPolicy, sanitizeAppProxyBundles, SessionPolicy, validAppProxyMode, validDnsStrategy, validRoutingMode,
   validSessionPolicy
 } from './RoutingPolicy';
 export { resolvePolicyForRouting } from './OutboundPolicy';
-export { PolicySwitch, PolicySwitchPorts, PolicySwitchResult, PolicySwitchState } from './PolicySwitch';
+export { PolicySwitch } from './PolicySwitch';
 export { AppProxyView, toggleCatalogBundles, UiAppProxyEditor } from './UiAppProxyEditor';
 export {
   NotificationPermission, NotificationPort, projectVpnNotification, VPN_NOTIFICATION_ID, VPN_NOTIFICATION_LABEL,

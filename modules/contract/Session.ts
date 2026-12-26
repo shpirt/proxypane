@@ -6,6 +6,17 @@ export const SESSION_START_TIMEOUT_MS = 30000;
 export type SessionState = 'Idle' | 'Starting' | 'Connected' | 'Stopping' | 'Failed';
 export type SessionError = 'none' | 'start_failed' | 'start_timeout' | 'stop_timeout' | 'cleanup_failed';
 
+/** Applied swaps the core on the same tunnel. Unchanged only confirms preferences.
+ * Rebuild leaves both resources and the running policy untouched for a controlled restart.
+ */
+export type SessionChangeResult = 'applied' | 'rebuild' | 'unchanged';
+
+/** Identifies a running core across both process replacement and in-process reloads. */
+export interface SessionIdentity {
+  epoch: string;
+  operationId: string;
+}
+
 export interface SessionSnapshot {
   operationId: string;
   state: SessionState;
@@ -31,6 +42,10 @@ export interface Cancellation {
  */
 export interface SessionDriver {
   start(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<void>;
-  reload?(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<void>;
+  /** currentPolicy is supplied only for the same immutable revision. Without it the
+   * driver must apply or request a rebuild.
+   */
+  reload?(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy,
+    currentPolicy?: SessionPolicy): Promise<SessionChangeResult>;
   release(): Promise<void>;
 }

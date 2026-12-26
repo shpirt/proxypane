@@ -41,9 +41,13 @@ async function subscriptionTitle(driver: Driver): Promise<void> {
   if (name.right > refresh.left || name.right <= name.left) throw new Error('Long title overlaps actions');
 }
 
-async function capture(driver: Driver, phase: string, baseline: string): Promise<void> {
+async function stableGeometry(driver: Driver, phase: string): Promise<string> {
   if (!await driver.waitForIdle(400, 3500)) throw new Error('Unstable ' + phase);
-  if (await geometry(driver) !== baseline) throw new Error('Profile layout moved ' + phase);
+  return geometry(driver);
+}
+
+async function capture(driver: Driver, phase: string, baseline: string): Promise<void> {
+  if (await stableGeometry(driver, phase) !== baseline) throw new Error('Profile layout moved ' + phase);
   if (await driver.findComponent(ON.text(await appLabel('in_use')))) throw new Error('Unexpected running label');
   const locked = phase === 'switching' || phase === 'reconnecting';
   for (const id of ['profile-select-0', 'profile-select-1', 'profile-refresh-1', 'profiles-refresh-all-btn',
@@ -202,6 +206,7 @@ async function transition(driver: Driver, phase: string, key: string, baseline: 
 async function brokenUrl(driver: Driver, narrow: boolean): Promise<void> {
   const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
   const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
+  let switching = '';
   try {
     for (const phase of ['switching', 'failed']) {
       entry.context.eventHub.emit('ui-profile-sample', 'url-' + phase);
@@ -218,7 +223,9 @@ async function brokenUrl(driver: Driver, narrow: boolean): Promise<void> {
         if (!await driver.findComponent(ON.id(id).enabled(!locked))) throw new Error('Write lock ' + id);
       }
       if (!locked) await required(driver, 'profile-recover-home');
-      if (!await driver.waitForIdle(400, 3500)) throw new Error('Unstable ' + phase);
+      const layout = await stableGeometry(driver, phase);
+      if (locked) switching = layout;
+      else if (layout !== switching) throw new Error('URL repair layout moved on switch failure');
       const source = await bounds(driver, 'profile-source-1');
       const progress = await bounds(driver, 'profile-pending-1');
       if (narrow && (progress.top < source.bottom - 1 || progress.left !== source.left)) {
@@ -326,6 +333,37 @@ export async function profileSubscriptions(driver: Driver): Promise<void> {
     }
     await gone(driver, 'profile-refresh-error-1');
     await selected(driver, 'profile-select-1', true);
+
+    // Both quotas now match the transport fixture. Only B's refresh status changes on retry.
+    const refreshed = await stableGeometry(driver, 'refreshed profiles');
+    signals.failSubscriptionB = true;
+    await tap(driver, 'profile-refresh-1');
+    if (!await driver.waitForComponent(ON.id('profile-refresh-error-1').text(reason), 3000)) {
+      throw new Error('Missing single refresh failure');
+    }
+    if (await stableGeometry(driver, 'refresh failure') !== refreshed) {
+      throw new Error('Profile layout moved on refresh failure');
+    }
+    const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
+    try {
+      entry.context.eventHub.emit('ui-profile-sample', 'failed');
+      const failed = await appLabel('profile_switch_failed');
+      if (!await driver.waitForComponent(ON.id('profile-warning-1').text(failed), 3000) ||
+        !await driver.findComponent(ON.id('profile-refresh-error-1').text(reason)) ||
+        await stableGeometry(driver, 'switch and refresh failed') !== refreshed) {
+        throw new Error('Switch failure hid the refresh error or moved the card');
+      }
+    } finally {
+      entry.context.eventHub.emit('ui-profile-sample', 'offline');
+    }
+    signals.failSubscriptionB = false;
+    await tap(driver, 'profile-refresh-1');
+    await gone(driver, 'profile-refresh-error-1');
+    await required(driver, 'profile-source-1');
+    await required(driver, 'profile-time-1');
+    if (await stableGeometry(driver, 'refresh recovery') !== refreshed) {
+      throw new Error('Profile layout moved on refresh recovery');
+    }
   } finally {
     signals.failSubscriptionB = false;
     signals.profileLanguage = undefined;

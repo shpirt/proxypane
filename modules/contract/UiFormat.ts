@@ -207,6 +207,8 @@ export function userErrorKey(code: string): string {
   if (trimmed === 'network_error') {
     return 'error_network';
   }
+  if (trimmed === 'subscription_session_changed') return 'error_subscription_session_changed';
+  if (trimmed === 'profile_apply_required') return 'error_profile_apply_required';
   if (trimmed === 'not_found' || trimmed === 'store_not_found') {
     return 'error_profile_missing';
   }

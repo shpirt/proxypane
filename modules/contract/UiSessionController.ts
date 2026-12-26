@@ -1,21 +1,21 @@
 import {
-  restartSession, SessionBusyFlags, sessionCommandBusy, SessionOperationExecutor, sessionStopBlocked, sessionVisiblyBusy
+  SessionBusyFlags, sessionCommandBusy, SessionOperationExecutor, sessionStopBlocked, sessionVisiblyBusy
 } from './SessionOperations';
 import { SessionLifecycle, SessionLifecyclePorts } from './SessionLifecycle';
 import { ForegroundProbe } from './ForegroundProbe';
-import { decidePolicyChange, nonHotAction, permitsFallback, PolicyContext } from './PolicyDecision';
+import { decidePolicyChange, PolicyContext, PolicyDecision } from './PolicyDecision';
 import { confirmReload, executeHotChange, PolicyOwner } from './PolicyExecution';
 import { canPersistOnlineSelection } from './NodeSelection';
 import { offlineChoice, policyForTarget, previewOutbound, savedOutbound } from './OutboundPolicy';
 import { tr } from './Localization';
 import { ProcessEventKind } from './ProcessHistory';
-import { SESSION_START_TIMEOUT_MS } from './Session';
+import { SESSION_START_TIMEOUT_MS, SessionIdentity } from './Session';
 import { ServiceSnapshot, TrafficSnapshot } from './ControlProtocol';
 import { ConnectionStatus } from './ControlSessionClient';
 import { CoreDescriptor } from './CoreDescriptor';
-import { PolicySwitch, PolicySwitchPorts, PolicySwitchResult, PolicySwitchState } from './PolicySwitch';
+import { PolicySwitch } from './PolicySwitch';
 import {
-  AppProxyMode, DnsStrategy, ProfileRoutingCapabilities, RoutingMode, SessionPolicy
+  AppProxyMode, DnsStrategy, ProfileRoutingCapabilities, RoutingMode, SessionPolicy, validSessionPolicy
 } from './RoutingPolicy';
 import { canCancelConnection, canStartConnection, canStopConnection, userErrorKey } from './UiFormat';
 import { emptyTraffic, presentTraffic, SessionTraffic } from './SessionTraffic';
@@ -68,7 +68,7 @@ export interface UiSessionPorts extends SessionLifecyclePorts {
   onRoutingRead?: (state: 'loading' | 'error') => void;
   onNodesRefresh: (ifEmptyOnly: boolean) => void;
   reflectOfflineSelection: (groupId: string, nodeId: string) => void;
-  takeOverSelection: (groupId: string) => Promise<boolean> | undefined;
+  takeOverSelection: (groupId: string, preservePending: boolean) => Promise<boolean> | undefined;
   onNodesClear: () => void;
   onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string,
     policySelector: string) => void;
@@ -94,11 +94,8 @@ interface ReplayOwner {
   epoch: string;
 }
 
-interface RestartSteps {
-  stop: () => Promise<boolean>;
-  settle: () => Promise<void>;
-  start: () => Promise<boolean>;
-}
+type RestartResult = 'started' | 'stop_unconfirmed' | 'start_unconfirmed';
+type PolicyPhase = 'idle' | 'editing' | 'reloading' | 'restarting';
 
 export class UiSessionCoordinator {
   private readonly ports: UiSessionPorts;
@@ -114,12 +111,10 @@ export class UiSessionCoordinator {
   private settlingRestart: boolean = false;
   private stopBusy: boolean = false;
   private launchingService: boolean = false;
-  private policyRestarting: boolean = false;
+  private policyPhase: PolicyPhase = 'idle';
   private reservedSelector: string = '';
-  private policyOpInFlight: boolean = false;
   private profileSwitch?: ProfileSwitchState;
   private profileSwitchRef: string = '';
-  private policyReloadInFlight: boolean = false;
   private profileReloadInFlight: boolean = false;
   private runningProfileId: string = '';
   private runningProfileRef: string = '';
@@ -175,11 +170,15 @@ export class UiSessionCoordinator {
     );
   }
 
+  private get policyRestarting(): boolean {
+    return this.policyPhase === 'restarting';
+  }
+
   private operationFlags(): SessionBusyFlags {
     return {
       connectBusy: this.connectBusy || this.profileReloadInFlight,
       stopBusy: this.stopBusy,
-      switchingPolicy: this.policyRestarting || this.policyOpInFlight,
+      switchingPolicy: this.policyPhase !== 'idle',
       policyRestarting: this.policyRestarting
     };
   }
@@ -325,7 +324,7 @@ export class UiSessionCoordinator {
   }
 
   canStartUi(hasSelectedProfile: boolean, coreLinked: boolean): boolean {
-    return !this.policyOpInFlight && this.showStartEnabled(hasSelectedProfile, coreLinked);
+    return this.policyPhase === 'idle' && this.showStartEnabled(hasSelectedProfile, coreLinked);
   }
 
   // A short policy write blocks commands without changing the visible VPN state.
@@ -345,15 +344,19 @@ export class UiSessionCoordinator {
       canStopConnection(this.effectiveStatus(), this.snapshotView);
   }
 
+  private setAppProxy(policy: SessionPolicy): void {
+    this.appProxyMode = policy.appProxyMode ?? 'profile';
+    this.appProxyBundles = (policy.appProxyBundles ?? []).slice();
+  }
+
   applyLoadedPolicy(policy: SessionPolicy): void {
-    if (!this.policyRestarting && !this.policyOpInFlight && !this.profileReloadInFlight &&
+    if (this.policyPhase === 'idle' && !this.profileReloadInFlight &&
       !this.launchingService && !this.ports.client.isConnected() &&
       this.lastSnapshot === undefined) {
       this.routingMode = policy.routingMode;
       this.dnsStrategy = policy.dnsStrategy;
       this.globalOutbound = policy.globalOutbound;
-      this.appProxyMode = policy.appProxyMode ?? 'profile';
-      this.appProxyBundles = (policy.appProxyBundles ?? []).slice();
+      this.setAppProxy(policy);
       this.emit();
     }
   }
@@ -492,6 +495,9 @@ export class UiSessionCoordinator {
     if (this.disposed) {
       return;
     }
+    if (snapshot.phase === 'session' && snapshot.session.state === 'Connected' && snapshot.session.error === 'none') {
+      this.lifecycle.observeRunning(this.getEpoch(), snapshot.session.operationId);
+    }
     this.trackSnapshot(snapshot);
     this.policySwitch.observe(snapshot);
     const previousTarget = this.lastSnapshot?.policy?.globalOutbound;
@@ -519,11 +525,12 @@ export class UiSessionCoordinator {
         if (this.profileSwitch?.phase === 'failed' && nextRef === this.profileSwitchRef) {
           this.profileSwitch = undefined;
         }
-        if (nextProfileId === this.selectedProfileId && nextRef === this.ports.getSelectedProfileRef() &&
-          this.selectedProfileRouting !== undefined) {
-          this.runningProfileRouting = this.selectedProfileRouting;
-        } else if (profileChanged || this.runningProfileRouting === undefined) {
-          this.runningProfileRouting = this.ports.resolveProfileRouting?.(nextProfileId, nextRef);
+        // A catalog refresh may re-analyze the same immutable revision. Keep
+        // its live capabilities stable while a selector write is settling.
+        if (profileChanged || this.runningProfileRouting === undefined) {
+          const selected = nextProfileId === this.selectedProfileId && nextRef === this.ports.getSelectedProfileRef();
+          this.runningProfileRouting = selected && this.selectedProfileRouting !== undefined ?
+            this.selectedProfileRouting : this.ports.resolveProfileRouting?.(nextProfileId, nextRef);
         }
       }
       if (snapshot.policy !== undefined) {
@@ -541,8 +548,7 @@ export class UiSessionCoordinator {
           (snapshot.policy.globalOutbound.length > 0 && snapshot.policy.globalOutbound !== previousTarget)) {
           this.globalOutbound = snapshot.policy.globalOutbound;
         }
-        this.appProxyMode = snapshot.policy.appProxyMode ?? 'profile';
-        this.appProxyBundles = (snapshot.policy.appProxyBundles ?? []).slice();
+        this.setAppProxy(snapshot.policy);
       }
     } else {
       this.applySnapshotError(snapshot);
@@ -599,6 +605,12 @@ export class UiSessionCoordinator {
       };
       request.then(finish, (): void => finish(undefined));
       return;
+    }
+    // A fixed route has no selector RPC. A mode-only snapshot still identifies its single exit.
+    const routing = this.runningProfileRouting;
+    if (this.routingMode === 'global' && !this.globalOutbound && routing?.globalSelection === 'none' &&
+      routing.globalCandidates.length === 1) {
+      this.globalOutbound = routing.globalCandidates[0];
     }
     this.ports.onNodesRefresh(ifEmptyOnly);
     // A first snapshot may lack the running profile. Wait for the authoritative
@@ -771,6 +783,7 @@ export class UiSessionCoordinator {
 
   dispose(): void {
     this.disposed = true;
+    this.reservedSelector = '';
     this.pauseForegroundSync();
     this.policySwitch.interrupt();
   }
@@ -803,8 +816,8 @@ export class UiSessionCoordinator {
       this.runReloadSelectedProfile();
       return;
     }
-    const steps = this.restartSteps(this.ports.getSelectedProfileRef());
-    this.executor.runReconnect(steps.stop, steps.settle, steps.start)
+    const ref = this.ports.getSelectedProfileRef();
+    this.executor.runConnect(async (): Promise<boolean> => await this.restartSession(ref) === 'started')
       .catch((error: Error): void => this.showCommandFailure(error, 'session.reconnect_failed', 'start_failed'));
   }
 
@@ -835,7 +848,6 @@ export class UiSessionCoordinator {
     return {
       existing: this.hasExistingVpnSession(),
       connected: this.isSessionConnected() && this.ports.client.isConnected(),
-      reloadAvailable: typeof this.ports.client.reload === 'function',
       selectedRef: this.ports.getSelectedProfileRef()
     };
   }
@@ -861,16 +873,29 @@ export class UiSessionCoordinator {
     const replay: ReplayOwner = { operation: op, profileRef: ref, epoch: owner.epoch };
     this.replayOwner = replay;
     try {
-      snapshot = await this.ports.client.reload(op, ref, policy);
+      const reply = await this.ports.client.reload(op, ref, policy, owner.operationId);
+      if (reply === 'rebuild' || reply === 'unchanged') {
+        if (this.replayOwner === replay) this.replayOwner = undefined;
+        if (!this.sameSession(owner) || this.selectedProfileId !== targetId ||
+          this.ports.getSelectedProfileRef() !== ref) return 'failed';
+        if (reply === 'rebuild') {
+          this.ports.onProcessEvent(attempt, 'reconnect', attached);
+          return 'restart';
+        }
+        if (ref !== owner.runningRef) return 'failed';
+        this.activeSessionPolicy = policy;
+        this.dnsStrategy = policy.dnsStrategy;
+        this.setAppProxy(policy);
+        this.errorKey = '';
+        this.ports.persistPolicy(policy).catch((): void => {});
+        this.emit();
+        return 'reloaded';
+      }
+      snapshot = reply;
     } catch (error) {
       if (this.replayOwner === replay) this.replayOwner = undefined;
-      if (!this.sameSession(owner) || this.selectedProfileId !== targetId || this.ports.getSelectedProfileRef() !== ref) return 'failed';
+      if (this.selectedProfileId !== targetId || this.ports.getSelectedProfileRef() !== ref || !this.sameSession(owner)) return 'failed';
       const code = (error as Error)?.message ?? 'reload_failed';
-      if (permitsFallback('reload', code)) {
-        this.ports.onProcessEvent(attempt, 'reconnect', attached);
-        if (source === 'profile') this.ports.onShow('message', `reload fallback (${code})`);
-        return 'restart';
-      }
       this.ports.onProcessEvent(attempt, 'reload_failed', attached);
       this.errorKey = userErrorKey(code);
       this.emit();
@@ -898,10 +923,7 @@ export class UiSessionCoordinator {
     this.routingMode = policy.routingMode;
     this.dnsStrategy = policy.dnsStrategy;
     this.globalOutbound = policy.globalOutbound;
-    if (source === 'policy') {
-      this.appProxyMode = policy.appProxyMode ?? 'profile';
-      this.appProxyBundles = (policy.appProxyBundles ?? []).slice();
-    }
+    if (source === 'policy') this.setAppProxy(policy);
     this.errorKey = '';
     this.ports.persistPolicy(policy).catch((): void => {});
     this.ports.onNodesRefresh(false);
@@ -912,93 +934,161 @@ export class UiSessionCoordinator {
     return 'reloaded';
   }
 
-  // Only manual reconnect reads the policy after settling. A reload fallback
-  // retains its prepared target. A second stop invalidates either path.
-  private restartSteps(ref: string, policy?: SessionPolicy): RestartSteps {
+  // All replacements stop once, wait for the platform, then start once. A second
+  // stop invalidates the pending start even when both stops share the same RPC.
+  private async restartSession(ref: string, policy?: SessionPolicy, owner?: PolicyOwner): Promise<RestartResult> {
     const id = this.selectedProfileId;
-    let generation = this.lifecycle.generation;
-    let ready = false;
+    if (ref !== this.ports.getSelectedProfileRef()) return 'stop_unconfirmed';
+    const stop = this.requestDisconnect(owner);
+    const generation = this.lifecycle.generation;
+    if (!await stop) return 'stop_unconfirmed';
+
     const invalidated = (): boolean => this.disposed || this.stopBusy || generation !== this.lifecycle.generation ||
       ref !== this.ports.getSelectedProfileRef() || id !== this.selectedProfileId;
-    return {
-      stop: (): Promise<boolean> => {
-        const stop = this.requestDisconnect();
-        // requestStop increments synchronously, even when joining a pending stop.
-        generation = this.lifecycle.generation;
-        return stop;
-      },
-      settle: async (): Promise<void> => {
-        this.settlingRestart = true;
-        try {
-          this.emit();
-          // An Idle reply precedes endpoint drain and process exit. Allow up to
-          // 2.5 s for drain and the platform stop retry, without holding a lease.
-          for (let i = 0; i < 50; i++) {
-            if (invalidated()) return;
-            await this.ports.delay(50);
-            if (invalidated()) return;
-            const state = this.ports.launchReadiness();
-            if (state === 'waiting' || state === 'busy') continue;
-            ready = state === 'ok';
-            return;
-          }
-        } finally {
-          this.settlingRestart = false;
-          if (!this.disposed) this.emit();
-        }
-      },
-      start: (): Promise<boolean> => {
-        if (!ready || invalidated()) return Promise.resolve(false);
-        // Ordinary reconnect owns connectBusy itself. Only the controlled
-        // policy restart can use the broader existing-session check.
-        if (this.policyRestarting && this.hasExistingVpnSession()) return Promise.resolve(false);
-        return this.connectVpn(policy ?? this.currentPolicy());
+    if (!await this.waitForRestart(invalidated) || invalidated()) return 'start_unconfirmed';
+    // Manual and profile restarts own connectBusy, which counts as an existing session.
+    if (this.policyRestarting && this.hasExistingVpnSession()) return 'start_unconfirmed';
+    // Only a manual reconnect reads the policy after settling.
+    return await this.connectVpn(policy, ref) ? 'started' : 'start_unconfirmed';
+  }
+
+  private async waitForRestart(invalidated: () => boolean): Promise<boolean> {
+    this.settlingRestart = true;
+    try {
+      this.emit();
+      // Idle can precede endpoint drain and process exit. Allow up to 2.5 s.
+      for (let i = 0; i < 50 && !invalidated(); i++) {
+        await this.ports.delay(50);
+        if (invalidated()) return false;
+        const state = this.ports.launchReadiness();
+        if (state !== 'waiting' && state !== 'busy') return state === 'ok';
       }
-    };
+      return false;
+    } finally {
+      this.settlingRestart = false;
+      if (!this.disposed) this.emit();
+    }
+  }
+
+  // Settings must target the running revision. Profile activation may intentionally
+  // replace it. Both wait for accepted shared selections before deriving the policy.
+  private async applyOnlineChange(ref: string, settings?: SessionPolicy): Promise<boolean> {
+    const owner = this.policyOwner();
+    const id = this.selectedProfileId;
+    const generation = this.lifecycle.generation;
+    const routing = this.activeProfileRouting();
+    const current = (): boolean => this.sameSession(owner) && generation === this.lifecycle.generation &&
+      this.selectedProfileId === id && this.ports.getSelectedProfileRef() === ref;
+    if (settings && owner.runningRef && owner.runningRef !== ref) {
+      this.errorKey = userErrorKey('profile_apply_required');
+      this.emit();
+      if (settings.dnsStrategy !== this.dnsStrategy) this.ports.onShow('message', 'session.profile_apply_required');
+      return false;
+    }
+    if (settings && (!owner.runningRef || !current() || !this.ports.client.reload)) {
+      this.errorKey = userErrorKey('not_running');
+      this.emit();
+      this.ports.onShow('message', tr('policy_wait'));
+      return false;
+    }
+    if (routing?.globalSelection === 'shared') {
+      const pending = this.ports.takeOverSelection(routing.globalSelectorTag, true);
+      if (pending) {
+        this.reservedSelector = routing.globalSelectorTag;
+        if (!await pending || !current() || this.activeProfileRouting() !== routing) return false;
+        this.reservedSelector = '';
+        if (settings) settings = { ...settings, globalOutbound: this.currentPolicy().globalOutbound };
+      }
+    }
+    const policy = settings ?? this.selectedProfilePolicy();
+    if (!settings && !validSessionPolicy(policy)) {
+      if (owner.runningRef !== ref) await this.requestDisconnect(owner);
+      this.errorKey = userErrorKey('invalid_policy');
+      return false;
+    }
+
+    if (settings) this.policyPhase = 'reloading';
+    const result = await this.reloadTarget(settings ? 'policy' : 'profile', policy, ref, owner);
+    if (result !== 'restart') return result === 'reloaded';
+    if (!current()) return false;
+    if (settings) {
+      this.policyPhase = 'restarting';
+      this.errorKey = '';
+      this.emit();
+      this.ports.onShow('message', `policy.restarting mode=${policy.routingMode} dns=${policy.dnsStrategy}`);
+    } else if (this.profileSwitch) {
+      this.profileSwitch = { id, phase: 'reconnecting' };
+      this.emit();
+    }
+
+    const outcome = await this.restartSession(ref, policy, owner);
+    if (this.disposed) return false;
+    if (outcome === 'started') {
+      if (settings) this.commitPolicy(policy);
+      else if (this.isSessionConnected() && this.runningProfileRef === ref) {
+        this.ports.persistPolicy(policy).catch((): void => {});
+      }
+    } else if (settings) {
+      if (outcome === 'stop_unconfirmed') {
+        this.errorKey = userErrorKey('stop_timeout');
+        this.emit();
+        this.ports.onShow('message', tr('policy_stopping'));
+      } else {
+        this.ports.onShow('message', tr('policy_unconfirmed'));
+      }
+    }
+    return outcome === 'started';
+  }
+
+  // The catalog has committed a specific target. Only its confirmed running
+  // revision can complete the change. Never interpret lost IPC as a stop.
+  async applyProfileRevision(ref: string): Promise<'applied' | 'disconnected' | 'unconfirmed' | 'offline'> {
+    if (this.disposed || !ref || ref !== this.ports.getSelectedProfileRef()) return 'unconfirmed';
+    if (!this.hasExistingVpnSession()) return 'offline';
+    if (!this.isSessionConnected() || !this.ports.client.isConnected() ||
+      sessionCommandBusy(this.operationFlags())) return 'unconfirmed';
+    if (this.runningProfileRef === ref) {
+      // The user can reselect the still-running revision after a failed handoff.
+      if (this.errorKey) {
+        this.errorKey = '';
+        this.emit();
+      }
+      return 'applied';
+    }
+    const applied = await this.executor.runConnect((): Promise<boolean> => this.reloadSelectedProfile());
+    if (this.disposed || ref !== this.ports.getSelectedProfileRef()) return 'unconfirmed';
+    if (applied && this.isSessionConnected() && this.runningProfileRef === ref) return 'applied';
+    return this.ports.client.getConnectionStatus() === 'service_ended' &&
+      this.snapshotView?.session.error !== 'cleanup_failed' ? 'disconnected' : 'unconfirmed';
   }
 
   async reloadSelectedProfile(): Promise<boolean> {
-    if (this.disposed || this.policyRestarting || this.policyOpInFlight || this.profileReloadInFlight) {
+    if (this.disposed || this.policyPhase !== 'idle' || this.profileReloadInFlight) {
       return false;
     }
     const profileRef = this.ports.getSelectedProfileRef();
     if (profileRef.length === 0 || !this.isSessionConnected() || !this.ports.client.isConnected()) {
       return false;
     }
-    // A refresh of the running subscription is not a switch between cards.
+    // A new revision on the same card also needs activation feedback.
     const id = this.selectedProfileId;
     this.profileSwitchRef = profileRef;
-    this.profileSwitch = id.length > 0 && id !== this.runningProfileId ? { id, phase: 'switching' } : undefined;
+    this.profileSwitch = id.length > 0 && profileRef !== this.runningProfileRef ? { id, phase: 'switching' } : undefined;
     let applied = false;
     this.profileReloadInFlight = true;
     this.emit();
     try {
-      const nextPolicy = this.selectedProfilePolicy();
-      if (this.ports.client.reload) {
-        const owner = this.policyOwner();
-        const result = await this.reloadTarget('profile', nextPolicy, profileRef, owner);
-        if (result !== 'restart') {
-          applied = result === 'reloaded';
-          return applied;
-        }
-        if (!this.sameSession(owner) || profileRef !== this.ports.getSelectedProfileRef()) return false;
-      }
-      if (this.profileSwitch) {
-        this.profileSwitch = { id, phase: 'reconnecting' };
-        this.emit();
-      }
-      const steps = this.restartSteps(profileRef, nextPolicy);
-      applied = await restartSession(steps.stop, steps.settle, steps.start);
+      applied = await this.applyOnlineChange(profileRef);
       return applied;
     } finally {
       if (this.profileSwitch) {
-        // A start may only have reached Starting. Wait for the connected snapshot in that case.
-        if (profileRef !== this.ports.getSelectedProfileRef() || (applied && this.profileSwitch.phase === 'switching')) {
+        if (profileRef !== this.ports.getSelectedProfileRef() || applied) {
           this.profileSwitch = undefined;
         } else if (!applied) {
           this.profileSwitch = { id, phase: 'failed' };
         }
       }
+      this.reservedSelector = '';
       this.profileReloadInFlight = false;
       if (!this.disposed) {
         this.foreground.arm();
@@ -1019,8 +1109,9 @@ export class UiSessionCoordinator {
     });
   }
 
-  async connectVpn(policy: SessionPolicy = this.currentPolicy()): Promise<boolean> {
-    if (this.disposed || this.isProfileBusy()) {
+  async connectVpn(policy: SessionPolicy = this.currentPolicy(), restartRef?: string): Promise<boolean> {
+    const handoff = this.profileReloadInFlight && restartRef === this.ports.getSelectedProfileRef();
+    if (this.disposed || (this.isProfileBusy() && !handoff)) {
       return false;
     }
     if (this.profileSwitch?.phase === 'failed') this.profileSwitch = undefined;
@@ -1100,15 +1191,18 @@ export class UiSessionCoordinator {
     }
     const attempt = this.historyAttempt;
     this.historyOperation = op;
-    this.replayOwner = { operation: op, profileRef: ref, epoch: this.getEpoch() };
+    const epoch = this.getEpoch();
+    this.replayOwner = { operation: op, profileRef: ref, epoch: epoch };
     this.ports.onProcessEvent(attempt, 'channel');
     this.ports.onProcessEvent(attempt, 'starting', this.getEpoch());
-    if (this.policyRestarting) {
+    if (this.policyRestarting || this.profileReloadInFlight) {
       const ok = await this.policySwitch.confirmStart(op,
-        (): Promise<ServiceSnapshot> => this.ports.client.start(op, ref, policy), SESSION_START_TIMEOUT_MS + 5000);
+        (): Promise<ServiceSnapshot> => this.ports.client.start(op, ref, policy), SESSION_START_TIMEOUT_MS + 5000, ref);
       if (this.disposed || this.lifecycle.cancelled(attempt)) {
         return false;
       }
+      if (ok && (epoch !== this.getEpoch() || !this.isSessionConnected() ||
+        this.getOperationId() !== op || this.snapshotView?.profileRef !== ref)) return false;
       if (attempt === this.historyAttempt && this.historyOperation === op && !this.historyConnected) {
         this.historyConnected = ok;
         this.ports.onProcessEvent(attempt, ok ? 'connected' : 'unavailable');
@@ -1133,6 +1227,7 @@ export class UiSessionCoordinator {
 
   disconnectVpn(): Promise<boolean> {
     if (this.disposed || this.policyRestarting) return Promise.resolve(false);
+    this.policySwitch.interrupt();
     this.profileSwitch = undefined;
     if (this.settlingRestart) {
       // The stop was confirmed. Invalidate the pending start without a second RPC.
@@ -1145,12 +1240,22 @@ export class UiSessionCoordinator {
     return this.executor.runDisconnect((): Promise<boolean> => this.requestDisconnect());
   }
 
-  private requestDisconnect(): Promise<boolean> {
-    if (this.disposed) return Promise.resolve(false);
-    return this.lifecycle.requestStop((): Promise<boolean> => this.performStop());
+  // Directory operations may only stop the running revision they have just verified.
+  async disconnectCurrentVpn(): Promise<boolean> {
+    const owner = this.policyOwner();
+    if (!this.sameSession(owner)) return false;
+    return this.executor.runDisconnect((): Promise<boolean> => this.requestDisconnect(owner));
   }
 
-  private async performStop(): Promise<boolean> {
+  private requestDisconnect(owner?: PolicyOwner): Promise<boolean> {
+    if (this.disposed) return Promise.resolve(false);
+    if (owner && (!owner.operationId || !owner.epoch || !this.sameSession(owner))) return Promise.resolve(false);
+    const expected: SessionIdentity | undefined = owner ?
+      { epoch: owner.epoch, operationId: owner.operationId } : undefined;
+    return this.lifecycle.requestStop((): Promise<boolean> => this.performStop(expected));
+  }
+
+  private async performStop(expected?: SessionIdentity): Promise<boolean> {
     const rev = this.ports.getRevision();
     if (rev.length === 0) {
       return false;
@@ -1160,13 +1265,13 @@ export class UiSessionCoordinator {
     const cancelling = !this.historyConnected && (this.launchingService || this.snapshotView?.session.state === 'Starting');
     const attached = this.attachedEpoch;
     this.ports.onProcessEvent(attempt, cancelling ? 'cancel' : 'stop', attached);
-    this.lifecycle.beginStop();
+    this.lifecycle.beginStop(expected);
     this.ports.onAutoLogSync(false);
     this.ports.onNodesClear();
     this.setServiceShow('Service: stopping');
     try {
-      const result = await this.lifecycle.stopChannel(endpoint, rev);
-      if (!result || this.disposed) return false;
+      const result = await this.lifecycle.stopChannel(endpoint, rev, expected);
+      if (!result || this.disposed || (expected && !this.lifecycle.stopRequested)) return false;
       if (result.ended) {
         this.ports.onProcessEvent(attempt, result.snapshot?.session.error === 'cleanup_failed' ? 'cleanup_failed' :
           (cancelling ? 'cancelled' : 'stopped'), attached);
@@ -1196,23 +1301,9 @@ export class UiSessionCoordinator {
     return false;
   }
 
-  private async validatePolicyChange(next: SessionPolicy, ref: string, isCurrent: () => boolean): Promise<boolean> {
-    const refusedCode = await this.ports.validateProfilePolicy(next, ref);
-    if (this.disposed || !isCurrent()) {
-      return false;
-    }
-    if (refusedCode.length === 0) {
-      return true;
-    }
-    this.errorKey = userErrorKey(refusedCode);
-    this.emit();
-    this.ports.onShow('message', `Policy refused: ${refusedCode}`);
-    return false;
-  }
-
   canSelectNode(): boolean {
     if (this.disposed || this.connectBusy || this.stopBusy || this.policyRestarting ||
-      this.launchingService || this.profileReloadInFlight || this.policyReloadInFlight) return false;
+      this.launchingService || this.profileReloadInFlight || this.policyPhase === 'reloading') return false;
     if (this.isSessionConnected()) return this.ports.client.isConnected();
     return !this.hasExistingVpnSession();
   }
@@ -1249,16 +1340,22 @@ export class UiSessionCoordinator {
       this.ports.onShow('message', 'session.profile_busy');
       return;
     }
-    this.policyOpInFlight = true;
+    this.policyPhase = 'editing';
     this.emit();
     try {
       const activeRouting = this.activeProfileRouting();
       if (explicitExit) {
         if (activeRouting?.globalSelection === 'shared') {
           this.reservedSelector = activeRouting.globalSelectorTag;
-          const pending = this.ports.takeOverSelection(activeRouting.globalSelectorTag);
+          const previous = this.policyOwner();
+          const existing = this.hasExistingVpnSession();
+          const ref = this.ports.getSelectedProfileRef();
+          const generation = this.lifecycle.generation;
+          const pending = this.ports.takeOverSelection(activeRouting.globalSelectorTag, false);
           if (pending && (!await pending || this.disposed || this.stopBusy || this.connectBusy ||
-            this.activeProfileRouting() !== activeRouting)) return;
+            this.lifecycle.generation !== generation || this.activeProfileRouting() !== activeRouting ||
+            (existing ? !this.sameSession(previous) :
+              this.hasExistingVpnSession() || ref !== this.ports.getSelectedProfileRef()))) return;
         }
         // Compare the committed choice after any in-flight selection, not the offline preview.
         if (this.routingMode === 'global' && this.globalOutbound === nextPolicy.globalOutbound) return;
@@ -1266,170 +1363,122 @@ export class UiSessionCoordinator {
       const context = this.policyContext();
       const decision = decidePolicyChange(context, this.currentPolicy(), nextPolicy, activeRouting,
         this.globalOutbound, this.activeSessionPolicy);
-      if (decision.action === 'directUnsupported') {
-        this.errorKey = userErrorKey('policy_direct_unsupported');
-        this.emit();
-        this.ports.onShow('message', this.userErrorText);
-        return;
-      }
-      if (decision.action === 'choose') {
-        this.ports.onRequestGlobalExitSheet();
-        return;
-      }
-      let resolvedPolicy = decision.policy;
-      const profileSelector = activeRouting?.globalSelection === 'shared';
-      const globalTag = activeRouting?.globalSelectorTag ?? '';
-      const routingModeChanged = decision.changeMode;
-      const globalTargetChanged = decision.selectMember;
-      const selectedRef = context.selectedRef;
-      const selectedId = this.selectedProfileId;
-      const generation = this.lifecycle.generation;
-      const sameTarget = (): boolean => !this.disposed && this.selectedProfileId === selectedId &&
-        this.ports.getSelectedProfileRef() === selectedRef;
-      const captured = this.policyOwner();
-      const runningRef = captured.runningRef;
-      const sameSession = (): boolean => this.sameSession(captured);
-      let action = decision.action;
-      if (action === 'hot') {
-        if (!runningRef) {
-          this.errorKey = userErrorKey('store_error');
-          this.emit();
+      switch (decision.action) {
+        case 'unchanged':
           return;
-        }
-        if (!await this.validatePolicyChange(resolvedPolicy, runningRef, sameSession) || !sameSession()) {
-          return;
-        }
-        const hot = await executeHotChange(this.ports.client, decision, globalTag, sameSession);
-        if (!hot || !sameSession()) return;
-        if (hot.outcome === 'applied') {
-          this.routingMode = resolvedPolicy.routingMode;
-          if (!profileSelector || globalTargetChanged) {
-            this.globalOutbound = resolvedPolicy.globalOutbound;
-          }
-          this.activeSessionPolicy = resolvedPolicy;
-          this.ports.persistPolicy(resolvedPolicy).catch((): void => {});
-          if (globalTargetChanged && profileSelector &&
-            canPersistOnlineSelection(captured, {
-              profileId: this.runningProfileId,
-              operationId: this.getOperationId()
-            })) {
-            this.ports.persistNodeSelection(captured.profileId, globalTag, resolvedPolicy.globalOutbound)
-              .catch((): void => {});
-            this.ports.onNodesRefresh(false);
-          }
-          this.errorKey = '';
-          this.emit();
-          this.ports.onNotificationSync();
-          this.ports.onShow('message', routingModeChanged ?
-            `policy.hot_switched mode=${resolvedPolicy.routingMode}` :
-            'policy.hot_switched_outbound');
-          return;
-        }
-        // Refresh a committed shared member even when changing mode failed.
-        if (hot.memberApplied && profileSelector) this.ports.onNodesRefresh(false);
-        if (hot.outcome === 'failed') {
-          this.errorKey = userErrorKey(hot.code);
+        case 'refused':
+          this.errorKey = userErrorKey(decision.reason ?? 'mode_unavailable');
           this.emit();
           this.ports.onShow('message', this.userErrorText);
           return;
-        }
-        if (!sameTarget()) return;
-        this.ports.onShow('message', `policy: hot-switch fallback (${hot.code})`);
-        action = nonHotAction(this.policyContext(), this.currentPolicy(), resolvedPolicy);
-      }
-      const willRestartVpn = action !== 'offline';
-      if (willRestartVpn && (this.runningProfileId !== selectedId || this.runningProfileRef !== selectedRef)) {
-        resolvedPolicy = this.selectedProfilePolicy(resolvedPolicy);
-      }
-      if (action === 'reload') {
-        const canReload = (): boolean => sameSession() && sameTarget();
-        if (!await this.validatePolicyChange(resolvedPolicy, selectedRef, canReload) || !canReload()) return;
-        this.policyReloadInFlight = true;
-        try {
-          const result = await this.reloadTarget('policy', resolvedPolicy, selectedRef, captured);
-          if (result !== 'restart' || !canReload()) return;
-        } finally {
-          this.policyReloadInFlight = false;
-        }
-      }
-      // The restart path also crosses asynchronous validation. A newer session is never
-      // the target of a previous edit, even when both sessions use the same profile.
-      const canSwitch = (): boolean => sameTarget() && generation === this.lifecycle.generation &&
-        (willRestartVpn ? sameSession() : !this.hasExistingVpnSession());
-      const steps = this.restartSteps(selectedRef, resolvedPolicy);
-      const ports: PolicySwitchPorts = {
-        setBusy: (busy: boolean): void => {
-          if (willRestartVpn || !busy) {
-            this.policyRestarting = busy;
-            this.emit();
-          }
-        },
-        validate: (): Promise<boolean> => this.validatePolicyChange(resolvedPolicy, selectedRef, canSwitch),
-        state: (): PolicySwitchState => !canSwitch() ? 'unstable' : willRestartVpn ? 'connected' : 'idle',
-        stop: (): Promise<boolean> => {
-          this.errorKey = '';
-          this.emit();
-          this.ports.onShow('message',
-            `policy.restarting mode=${resolvedPolicy.routingMode} dns=${resolvedPolicy.dnsStrategy}`);
-          return steps.stop();
-        },
-        settle: steps.settle,
-        start: steps.start,
-        select: (policy: SessionPolicy): void => {
-          this.routingMode = policy.routingMode;
-          this.dnsStrategy = policy.dnsStrategy;
-          if (this.selectedProfileRouting?.globalSelection !== 'shared' || policy.globalOutbound.length > 0) {
-            this.globalOutbound = policy.globalOutbound;
-          }
-          if (!willRestartVpn && profileSelector && globalTargetChanged) {
-            this.ports.reflectOfflineSelection(globalTag, policy.globalOutbound);
-            this.ports.persistNodeSelection(selectedId, globalTag, policy.globalOutbound).then((saved): void => {
-              if (saved === false && sameTarget()) this.ports.onShow('message', tr('preselection_not_saved'));
-            }).catch((): void => {
-              if (sameTarget()) this.ports.onShow('message', tr('preselection_not_saved'));
-            });
-          }
-          this.appProxyMode = policy.appProxyMode ?? 'profile';
-          this.appProxyBundles = (policy.appProxyBundles ?? []).slice();
-          this.emit();
-          this.ports.persistPolicy(policy).catch((): void => {});
-          this.ports.onNotificationSync();
-        }
-      };
-      try {
-        const result: PolicySwitchResult = await this.policySwitch.apply(resolvedPolicy, ports);
-        if (this.disposed) {
+        case 'choose':
+          this.ports.onRequestGlobalExitSheet();
           return;
-        }
-        if (result === 'updated') {
-          this.errorKey = '';
-          this.emit();
-          this.ports.onShow('message', `policy.updated mode=${resolvedPolicy.routingMode} dns=${resolvedPolicy.dnsStrategy}`);
-        } else if (result === 'unstable') {
-          this.ports.onShow('message', tr('policy_wait'));
-        } else if (result === 'stop_unconfirmed') {
-          this.errorKey = userErrorKey('stop_timeout');
-          this.emit();
-          this.ports.onShow('message', tr('policy_stopping'));
-        } else if (result === 'start_unconfirmed') {
-          this.ports.onShow('message', tr('policy_unconfirmed'));
-        }
-      } catch (error) {
-        if (this.disposed) {
+        case 'hot':
+          await this.applyHotPolicy(decision, activeRouting);
           return;
-        }
-        const msg = (error as Error)?.message ?? 'start_failed';
-        this.errorKey = userErrorKey(msg);
-        this.emit();
-        this.ports.onShow('message', 'policy.apply_failed');
+        case 'apply':
+          await this.applyOnlineChange(context.selectedRef, decision.policy);
+          return;
+        case 'offline':
+          await this.applyOfflinePolicy(decision, context.selectedRef, activeRouting);
+          return;
       }
+    } catch (error) {
+      if (this.disposed) return;
+      this.errorKey = userErrorKey((error as Error)?.message ?? 'start_failed');
+      this.emit();
+      this.ports.onShow('message', 'policy.apply_failed');
     } finally {
       this.reservedSelector = '';
-      this.policyOpInFlight = false;
+      this.policyPhase = 'idle';
       if (!this.disposed) {
         this.foreground.arm();
         this.emit();
       }
     }
+  }
+
+  private async applyHotPolicy(decision: PolicyDecision, routing?: ProfileRoutingCapabilities): Promise<void> {
+    const captured = this.policyOwner();
+    if (!captured.runningRef) {
+      this.errorKey = userErrorKey('store_error');
+      this.emit();
+      return;
+    }
+    // A picker change alone does not revoke a write to the running session.
+    const sameSession = (): boolean => this.sameSession(captured);
+    if (!sameSession() || !captured.operationId) return;
+    const tag = routing?.globalSelectorTag ?? '';
+    const shared = routing?.globalSelection === 'shared';
+    const hot = await executeHotChange(this.ports.client, decision, tag, captured.operationId, sameSession);
+    if (!hot || !sameSession()) return;
+    const policy = decision.policy;
+    if (hot.outcome === 'applied') {
+      this.routingMode = policy.routingMode;
+      if (!shared || decision.selectMember) this.globalOutbound = policy.globalOutbound;
+      this.activeSessionPolicy = policy;
+      this.ports.persistPolicy(policy).catch((): void => {});
+    }
+    // A mode failure cannot undo a successful member write.
+    if (hot.memberApplied && shared && canPersistOnlineSelection(captured, {
+      profileId: this.runningProfileId, operationId: this.getOperationId()
+    })) {
+      this.ports.persistNodeSelection(captured.profileId, tag, policy.globalOutbound).catch((): void => {});
+      this.ports.onNodesRefresh(false);
+    }
+    if (hot.outcome !== 'applied') {
+      this.errorKey = userErrorKey(hot.code);
+      this.emit();
+      this.ports.onShow('message', this.userErrorText);
+      return;
+    }
+    this.errorKey = '';
+    this.emit();
+    this.ports.onNotificationSync();
+    this.ports.onShow('message', decision.changeMode ?
+      `policy.hot_switched mode=${policy.routingMode}` : 'policy.hot_switched_outbound');
+  }
+
+  private async applyOfflinePolicy(
+    decision: PolicyDecision, ref: string, routing?: ProfileRoutingCapabilities
+  ): Promise<void> {
+    const id = this.selectedProfileId;
+    const generation = this.lifecycle.generation;
+    const policy = decision.policy;
+    const current = (): boolean => !this.disposed && id === this.selectedProfileId &&
+      ref === this.ports.getSelectedProfileRef();
+    const refused = await this.ports.validateProfilePolicy(policy, ref);
+    if (!current() || this.lifecycle.generation !== generation || this.hasExistingVpnSession()) return;
+    if (refused) {
+      this.errorKey = userErrorKey(refused);
+      this.emit();
+      this.ports.onShow('message', `Policy refused: ${refused}`);
+      return;
+    }
+    if (decision.selectMember && routing?.globalSelection === 'shared') {
+      const tag = routing.globalSelectorTag;
+      this.ports.reflectOfflineSelection(tag, policy.globalOutbound);
+      const warn = (): void => {
+        if (current()) this.ports.onShow('message', tr('preselection_not_saved'));
+      };
+      this.ports.persistNodeSelection(id, tag, policy.globalOutbound)
+        .then((saved): void => { if (saved === false) warn(); }).catch(warn);
+    }
+    this.errorKey = '';
+    this.commitPolicy(policy);
+    this.ports.onShow('message', `policy.updated mode=${policy.routingMode} dns=${policy.dnsStrategy}`);
+  }
+
+  private commitPolicy(policy: SessionPolicy): void {
+    this.routingMode = policy.routingMode;
+    this.dnsStrategy = policy.dnsStrategy;
+    if (this.selectedProfileRouting?.globalSelection !== 'shared' || policy.globalOutbound.length > 0) {
+      this.globalOutbound = policy.globalOutbound;
+    }
+    this.setAppProxy(policy);
+    this.emit();
+    this.ports.persistPolicy(policy).catch((): void => {});
+    this.ports.onNotificationSync();
   }
 }

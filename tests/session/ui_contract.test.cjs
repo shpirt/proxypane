@@ -71,47 +71,13 @@ const vpn = require('@proxypane/vpn');
 }
 
 async function testPolicySwitch() {
-  const old = { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
-  const next = { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: 'group' };
-  function deferred() { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; }
-  function setup() {
-    const owner = new contract.PolicySwitch(), calls = [];
-    const view = { policy: old, busy: false };
-    const ports = {
-      setBusy: b => { view.busy = b; }, validate: async () => true, state: () => 'connected',
-      stop: async () => { calls.push('stop'); return true; }, settle: async () => { calls.push('settle'); },
-      start: async p => { calls.push('start'); assert.deepEqual(p, next); return true; },
-      select: p => { calls.push('select'); view.policy = p; }
-    };
-    return { owner, calls, view, ports, apply: () => owner.apply(next, ports) };
-  }
-  for (const stage of ['validate', 'stop', 'settle', 'start']) {
-    const s = setup(), entered = deferred(), release = deferred(), original = s.ports[stage];
-    s.ports[stage] = async (...args) => { entered.resolve(); await release.promise; return original(...args); };
-    const first = s.apply(); await entered.promise;
-    assert.equal(s.view.busy, true); assert.deepEqual(s.view.policy, old);
-    assert.equal(await s.apply(), 'busy'); release.resolve(); assert.equal(await first, 'accepted');
-    assert.deepEqual(s.calls, ['stop', 'settle', 'start', 'select']); assert.deepEqual(s.view.policy, next);
-    assert.equal(s.view.busy, false);
-  }
-  for (const [stage, outcome] of [['validate', 'refused'], ['stop', 'stop_unconfirmed'], ['start', 'start_unconfirmed']]) {
-    const s = setup(), original = s.ports[stage];
-    s.ports[stage] = async () => false;
-    assert.equal(await s.apply(), outcome); assert.deepEqual(s.view.policy, old); assert.equal(s.view.busy, false);
-    if (stage !== 'start') assert.ok(!s.calls.includes('start'), 'unconfirmed stop or invalid input must not start');
-    s.ports[stage] = original; assert.equal(await s.apply(), 'accepted');
-  }
-  const failed = setup(); failed.ports.start = async () => { throw new Error('start refused'); };
-  await assert.rejects(failed.apply(), /start refused/); assert.deepEqual(failed.view.policy, old); assert.equal(failed.view.busy, false);
-  const idle = setup(); idle.ports.state = () => 'unstable'; assert.equal(await idle.apply(), 'unstable');
-  idle.ports.state = () => 'idle'; assert.equal(await idle.apply(), 'updated'); assert.deepEqual(idle.calls, ['select']);
   const snap = (op, state) => ({ phase: state === 'Failed' ? 'ending' : 'session', session: { operationId: op, state, error: state === 'Failed' ? 'start_failed' : 'none' }, reason: '' });
-  const refused = setup(), refusedAck = deferred();
-  const refusedResult = refused.owner.confirmStart('new', () => refusedAck.promise, 1000);
-  refused.owner.observe(snap('new', 'Connected')); refusedAck.resolve(snap('new', 'Failed'));
+  const refused = new contract.PolicySwitch(), refusedAck = Promise.withResolvers();
+  const refusedResult = refused.confirmStart('new', () => refusedAck.promise, 1000);
+  refused.observe(snap('new', 'Connected')); refusedAck.resolve(snap('new', 'Failed'));
   assert.equal(await refusedResult, false);
   for (const terminal of ['Failed', 'interrupt', 'timeout']) {
-    const owner = setup().owner;
+    const owner = new contract.PolicySwitch();
     let rejectLate;
     const late = new Promise((resolve, reject) => { rejectLate = reject; });
     const beforeAck = owner.confirmStart('first', () => late, terminal === 'timeout' ? 5 : 2000);
@@ -124,14 +90,14 @@ async function testPolicySwitch() {
         watchdog = setTimeout(() => resolve('still waiting for ACK'), 500);
       })]), false);
     } finally { clearTimeout(watchdog); }
-    const laterAck = deferred();
+    const laterAck = Promise.withResolvers();
     const retry = owner.confirmStart('second', () => laterAck.promise, 1000);
     rejectLate(new Error('old send abandoned')); await Promise.resolve();
     owner.observe(snap('first', 'Failed')); owner.observe(snap('second', 'Connected'));
     laterAck.resolve(snap('second', 'Starting')); assert.equal(await retry, true);
   }
   // Even a well-formed late ACK must not revive an interrupted operation or clobber the next one.
-  const owner = setup().owner, oldAck = deferred(), newAck = deferred();
+  const owner = new contract.PolicySwitch(), oldAck = Promise.withResolvers(), newAck = Promise.withResolvers();
   const interrupted = owner.confirmStart('old', () => oldAck.promise, 1000);
   owner.observe(snap('old', 'Connected')); owner.interrupt();
   const replacement = owner.confirmStart('replacement', () => newAck.promise, 1000);
@@ -139,11 +105,11 @@ async function testPolicySwitch() {
   newAck.resolve(snap('replacement', 'Starting')); await Promise.resolve();
   owner.observe(snap('replacement', 'Connected')); assert.equal(await replacement, true);
   for (const stop of ['Failed', 'Connected', 'lost', 'timeout']) {
-    const s = setup(); const ack = deferred();
-    const pending = s.owner.confirmStart('new', () => ack.promise, stop === 'timeout' ? 1 : 1000);
-    s.owner.observe(snap('old', 'Connected')); // never a substitute for this operation
-    if (stop === 'lost') s.owner.interrupt();
-    else if (stop !== 'timeout') s.owner.observe(snap('new', stop)); // event before ack
+    const controlled = new contract.PolicySwitch(); const ack = Promise.withResolvers();
+    const pending = controlled.confirmStart('new', () => ack.promise, stop === 'timeout' ? 1 : 1000);
+    controlled.observe(snap('old', 'Connected')); // never a substitute for this operation
+    if (stop === 'lost') controlled.interrupt();
+    else if (stop !== 'timeout') controlled.observe(snap('new', stop)); // event before ack
     ack.resolve(snap('new', 'Starting'));
     assert.equal(await pending, stop === 'Connected');
   }
@@ -710,63 +676,6 @@ async function main() {
     const timeoutLat = contract.toStructuredLatency({ nodeId: 'c', delayMs: null, errorCode: 'timeout' });
     const sorted = [timeoutLat, unprobedLat, okLat].sort(contract.compareLatencyAsc);
     assert.deepEqual(sorted.map(x => x.status), ['ok', 'unprobed', 'timeout']);
-  }
-
-  // 12. R3: Single-owner SessionOperationExecutor reconnect (no self-blocking busy guard)
-  {
-    const flags = { connectBusy: false, stopBusy: false, switchingPolicy: false, policyRestarting: false };
-    let stops = 0;
-    let starts = 0;
-    let settles = 0;
-    const exec = new contract.SessionOperationExecutor(
-      () => flags,
-      (b) => { flags.connectBusy = b; },
-      (b) => { flags.stopBusy = b; }
-    );
-    const ok = await exec.runReconnect(
-      async () => {
-        // Inner disconnect must NOT be blocked by connectBusy === true.
-        assert.equal(flags.connectBusy, true);
-        stops++;
-        return true;
-      },
-      async () => { settles++; },
-      async () => {
-        // Inner connect must NOT re-check connectBusy === true.
-        assert.equal(flags.connectBusy, true);
-        starts++;
-        return true;
-      }
-    );
-    assert.equal(ok, true);
-    assert.equal(stops, 1);
-    assert.equal(starts, 1);
-    assert.equal(settles, 1);
-    assert.equal(flags.connectBusy, false);
-
-    // Failed disconnect aborts start and clears connectBusy.
-    const aborted = await exec.runReconnect(
-      async () => { stops++; return false; },
-      async () => { settles++; },
-      async () => { starts++; return true; }
-    );
-    assert.equal(aborted, false);
-    assert.equal(stops, 2);
-    assert.equal(starts, 1);
-    assert.equal(settles, 1);
-    assert.equal(flags.connectBusy, false);
-
-    // Concurrent reconnect while connectBusy is true is rejected.
-    flags.connectBusy = true;
-    const reentrant = await exec.runReconnect(
-      async () => { stops++; return true; },
-      async () => { settles++; },
-      async () => { starts++; return true; }
-    );
-    assert.equal(reentrant, false);
-    assert.equal(stops, 2);
-    assert.equal(starts, 1);
-    flags.connectBusy = false;
   }
 
   // 13. R4: Online node selection persists to running profile identity & skips if identity changes mid-flight

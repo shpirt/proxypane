@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { mock } = require('node:test');
 const { setImmediate: drain } = require('node:timers/promises');
 const { setupHarness, makeRouting, makeSnapshot } = require('./ui_harness.cjs');
+const { tr } = require('@proxypane/contract');
 
 function observe(options = {}) {
   const states = [], events = [], notifications = [];
@@ -39,6 +40,12 @@ async function checkPowerCommands() {
     const s = h.session;
     if (!['idle', 'offlineEdit', 'starting'].includes(phase)) await s.connectVpn();
     let pending;
+    if (phase === 'hot') h.client.setMode = () => gate.promise;
+    if (phase === 'restart') {
+      h.client.reloadResult = 'rebuild';
+      const stop = h.client.stop;
+      h.client.stop = async (...args) => { await gate.promise; return stop(...args); };
+    }
     if (phase === 'starting') s.runConnect();
     if (phase === 'offlineEdit' || phase === 'hot') pending = s.changeRoutingMode('direct');
     if (phase === 'restart') pending = s.applyPolicyChange({ ...s.currentPolicy(), appProxyMode: 'all' });
@@ -91,12 +98,12 @@ async function checkRestartConfirmation() {
     assert.equal(await s.connectVpn(), true);
     h.calls.length = 0;
     if (path === 'manual') h.client.reload = undefined;
-    else h.client.reloadError = Error('tunnel_plan_changed');
+    else h.client.reloadResult = 'rebuild';
     let request;
     h.client.start = async (op, ref, policy) => {
       h.calls.push(['start']);
       request = { op, profileRef: ref, policy };
-      const ack = makeSnapshot('session', 'Starting', op);
+      const ack = { ...makeSnapshot('session', 'Starting', op), profileRef: ref };
       s.observeStatus('connected');
       s.observeSnapshot(ack);
       return ack;
@@ -109,21 +116,84 @@ async function checkRestartConfirmation() {
     await drain();
     const order = h.calls.map(([name]) => name).filter(name => ['reload', 'stop', 'settle', 'start'].includes(name));
     const expected = ['stop', 'settle', 'start'];
-    if (path === 'profile' || path === 'policy') expected.unshift('reload');
+    if (path !== 'manual') expected.unshift('reload');
     assert.deepEqual(order, expected, path);
     assert.equal(s.isSessionConnected(), false);
-    assert.equal(s.snapshot().connectBusy, false, path);
+    assert.equal(s.snapshot().connectBusy, path === 'profile', path);
     assert.equal(s.snapshot().policyRestarting, controlled, path);
     assert.equal(s.canCancelUi(), !controlled, path);
     assert.deepEqual(h.persistedPolicies, []);
     s.observeSnapshot({ ...makeSnapshot('session', 'Connected', request.op),
       profileRef: request.profileRef, policy: request.policy });
     await pending;
+    await drain();
     assert.equal(s.isSessionConnected(), true);
     assert.equal(s.snapshot().policyRestarting, false);
-    assert.deepEqual(h.persistedPolicies, controlled ? [request.policy] : [], path);
+    assert.deepEqual(h.persistedPolicies, path === 'manual' ? [] : [request.policy], path);
     s.dispose();
     h.nodesCtrl.dispose();
+  }
+}
+
+async function checkPolicyRestart() {
+  for (const stage of ['stop', 'settle', 'start', 'throw']) {
+    const hold = Promise.withResolvers();
+    const h = observe({
+      delay: async () => {
+        h.calls.push(['settle']);
+        if (stage === 'settle') await hold.promise;
+      },
+      startVpnExtension: async () => {
+        if (stage === 'throw' && h.count('startVpnExtension') === 2) throw new Error('start_failed');
+      }
+    });
+    const s = h.session;
+    await s.connectVpn();
+    h.client.reloadResult = 'rebuild';
+    const before = s.currentPolicy();
+    if (stage === 'stop' || stage === 'start') {
+      h.client[stage] = async () => {
+        h.calls.push([stage]);
+        await hold.promise;
+        throw new Error(stage + '_failed');
+      };
+    }
+    const change = s.changeDnsStrategy('prefer_ipv4');
+    await drain();
+    if (stage !== 'throw') {
+      assert.equal(s.snapshot().policyRestarting, true, stage);
+      await s.changeRoutingMode('direct');
+      assert.deepEqual(s.currentPolicy(), before);
+      assert.equal(h.count('setMode') + h.count('validateProfilePolicy'), 0);
+      assert.deepEqual(h.persistedPolicies, []);
+      hold.resolve();
+    }
+    await change;
+    assert.equal(s.snapshot().switchingPolicy, false);
+    assert.equal(s.snapshot().policyRestarting, false);
+    assert.equal(h.count('stop'), 1);
+    assert.equal(h.count('settle'), stage === 'stop' ? 0 : 1);
+    assert.equal(h.count('startVpnExtension'), stage === 'stop' ? 1 : 2);
+    if (stage === 'settle') {
+      assert.deepEqual(h.persistedPolicies, [{ ...before, dnsStrategy: 'prefer_ipv4' }]);
+    } else {
+      const message = stage === 'throw' ? 'policy.apply_failed' :
+        tr(stage === 'stop' ? 'policy_stopping' : 'policy_unconfirmed');
+      assert.ok(h.logs.includes('message:' + message), stage);
+      assert.deepEqual(s.currentPolicy(), before);
+      assert.deepEqual(h.persistedPolicies, []);
+      if (stage === 'throw') {
+        // Restore the old session before retrying, so offline validation cannot satisfy the test.
+        assert.equal(await s.connectVpn(), true);
+        await s.changeDnsStrategy('prefer_ipv4');
+        assert.equal(h.count('reload'), 2);
+        assert.equal(h.count('stop'), 2);
+        assert.equal(s.isSessionConnected(), true);
+        assert.deepEqual(h.persistedPolicies, [{ ...before, dnsStrategy: 'prefer_ipv4' }]);
+      }
+    }
+    h.nodesCtrl.dispose();
+    s.dispose();
   }
 }
 
@@ -153,7 +223,7 @@ async function main() {
     h.nodesCtrl.dispose();
   }
 
-  for (const outcome of ['delayed', 'timeout', 'blocked']) {
+  for (const outcome of ['delayed', 'timeout', 'blocked', 'stop_failed']) {
     let polls = 0;
     const h = observe({ launchReadiness: () => {
       polls++;
@@ -162,9 +232,12 @@ async function main() {
     } });
     h.client.reload = undefined;
     assert.equal(await h.session.connectVpn(), true);
+    if (outcome === 'stop_failed') h.client.stopErrors.push(new Error('stop_failed'));
+    h.session.runReconnect();
     h.session.runReconnect();
     await drain();
-    assert.equal(polls, outcome === 'blocked' ? 1 : outcome === 'timeout' ? 50 : 13);
+    assert.equal(h.count('stop'), 1);
+    assert.equal(polls, { delayed: 13, timeout: 50, blocked: 1, stop_failed: 0 }[outcome]);
     assert.equal(h.count('startVpnExtension'), outcome === 'delayed' ? 2 : 1); // rejects: reconnect skips connect when connectBusy is true
     assert.equal(h.session.snapshot().connectBusy, false);
     h.session.dispose();
@@ -212,6 +285,7 @@ async function main() {
   }
 
   await checkRestartConfirmation();
+  await checkPolicyRestart();
 
   for (const ended of [true, false]) {
     const gate = Promise.withResolvers();

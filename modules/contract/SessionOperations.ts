@@ -19,18 +19,6 @@ export function sessionCommandBusy(flags: SessionBusyFlags): boolean {
   return sessionVisiblyBusy(flags) || flags.switchingPolicy;
 }
 
-// Manual reconnect and reload fallback accept start admission. PolicySwitch
-// owns the separate stop/start failure outcomes and Connected confirmation.
-export async function restartSession(
-  disconnect: () => Promise<boolean>,
-  settle: () => Promise<void>,
-  connect: () => Promise<boolean>
-): Promise<boolean> {
-  if (!await disconnect()) return false;
-  await settle();
-  return connect();
-}
-
 export class SessionOperationExecutor {
   private readonly getFlags: () => SessionBusyFlags;
   private readonly setConnectBusy: (busy: boolean) => void;
@@ -68,14 +56,5 @@ export class SessionOperationExecutor {
     } finally {
       this.setStopBusy(false);
     }
-  }
-
-  /** Owns the single busy guard across disconnect -> settle -> connect so reconnect never blocks itself. */
-  async runReconnect(
-    disconnect: () => Promise<boolean>,
-    settle: () => Promise<void>,
-    connect: () => Promise<boolean>
-  ): Promise<boolean> {
-    return this.runConnect((): Promise<boolean> => restartSession(disconnect, settle, connect));
   }
 }

@@ -1,7 +1,8 @@
 import { common } from '@kit.AbilityKit';
-import { ProfileSwitchState, tr } from '@proxypane/contract';
+import { tr } from '@proxypane/contract';
 import { ProfileQuotaSummary } from './ProfileQuotaLabels';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
+import { SessionPresentation } from '../control/SessionPresentation';
 import { ToolbarAction } from './ToolbarAction';
 import { FeedbackLine } from './FeedbackLine';
 import { ProfileEmptyState } from './ProfileEmptyState';
@@ -59,7 +60,8 @@ struct ProfileListCard {
     if (this.item.status === 'url_unreadable') {
       return tr('fix_url');
     }
-    return '';
+    // Keep the unresolved switch visible when the metadata shows a later refresh error.
+    return this.showRefreshFailure() ? this.transitionLabel() : '';
   }
 
   aboutToAppear(): void {
@@ -102,7 +104,11 @@ struct ProfileListCard {
   private accessibleStatus(): string {
     const warning = this.statusLabel();
     const progress = this.transitionLabel();
-    return warning && progress ? warning + ' · ' + progress : warning || progress;
+    return warning && progress && warning !== progress ? warning + ' · ' + progress : warning || progress;
+  }
+
+  private showRefreshFailure(): boolean {
+    return this.phase !== 'switching' && this.phase !== 'reconnecting' && this.refreshFailure().length > 0;
   }
 
   @Builder
@@ -132,6 +138,11 @@ struct ProfileListCard {
           .fontWeight(FontWeight.Medium)
           .visibility(Visibility.Hidden)
           .accessibilityLevel('no')
+        Text(tr('profile_switch_failed'))
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+          .fontWeight(FontWeight.Medium)
+          .visibility(Visibility.Hidden)
+          .accessibilityLevel('no')
         Text(this.transitionLabel())
           .id(`profile-pending-${this.index}`)
           .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
@@ -142,6 +153,7 @@ struct ProfileListCard {
       }
     }
     .width('100%')
+    .visibility(this.showRefreshFailure() ? Visibility.Hidden : Visibility.Visible)
   }
 
   build() {
@@ -178,20 +190,27 @@ struct ProfileListCard {
                   .fontColor(this.item.status === 'unreadable' ? ThemeColors.statusError : ThemeColors.statusWarn)
                   .margin({ left: 8 })
                   .constraintSize({ maxWidth: '60%' })
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .flexShrink(0)
               }
             }
             .width('100%')
 
-            this.metadata()
-
-            if (this.refreshFailure().length > 0) {
-              Text(tr('update_failed_reason', [String(this.refreshFailure())]))
-                .id(`profile-refresh-error-${this.index}`)
-                .fontSize(ThemeFont.caption)
-                .fontColor(ThemeColors.statusError)
-                .width('100%')
+            // Keep the normal wrap height. The full reason is also in ProfileInfoSheet.
+            Stack({ alignContent: Alignment.Start }) {
+              this.metadata()
+              if (this.showRefreshFailure()) {
+                Text(tr('update_failed_reason', [String(this.refreshFailure())]))
+                  .id(`profile-refresh-error-${this.index}`)
+                  .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+                  .fontColor(ThemeColors.statusError)
+                  .maxLines(this.stackedMetadata ? 2 : 1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+              }
             }
+            .width('100%')
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
@@ -331,9 +350,7 @@ export struct ProfilesTab {
   @Local private fontScale: number = 1;
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Require @Param catalog: ProfileSnapshot;
-  @Param runningProfileId: string = '';
-  @Param sessionActive: boolean = false;
-  @Param profileSwitch: ProfileSwitchState | undefined = undefined;
+  @Require @Param session: SessionPresentation;
   @Event onRecover: () => void = (): void => {};
 
   @Require @Param forms: ProfileForms;
@@ -341,9 +358,8 @@ export struct ProfilesTab {
 
   private phaseFor(id: string): CardPhase {
     if (!id || id !== this.catalog.selectedProfileId) return 'idle';
-    if (this.profileSwitch?.id === id) return this.profileSwitch.phase;
-    return this.sessionActive && this.runningProfileId.length > 0 && id !== this.runningProfileId ?
-      'pending' : 'idle';
+    if (this.session.profileSwitch?.id === id) return this.session.profileSwitch.phase;
+    return this.session.profileMismatch(this.catalog) ? 'pending' : 'idle';
   }
 
   @Builder
@@ -446,7 +462,7 @@ export struct ProfilesTab {
                   writeBlocked: this.catalog.writeBlocked,
                   refreshingProfileId: this.catalog.refreshingProfileId,
                   onSelectProfile: (id: string): void => {
-                    if (id !== this.catalog.selectedProfileId || this.phaseFor(id) === 'pending') {
+                    if (this.session.canSelectProfile(id, this.catalog)) {
                       this.controller?.runSelect(id);
                     }
                   },

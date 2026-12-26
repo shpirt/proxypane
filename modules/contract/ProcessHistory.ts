@@ -31,7 +31,7 @@ const messages = {
   unavailable: 'Previous session status unknown', ending: 'Previous session still closing', failed: 'Connection failed',
   lost: 'Lost contact with connection service', restored: 'Contact with connection service restored',
   interrupted: 'Could not restore session for an unknown reason', ended: 'Connection service ended',
-  reload: 'Profile reload requested', reloaded: 'Profile reloaded', reload_failed: 'Profile reload failed',
+  reload: 'Configuration change requested', reloaded: 'Profile reloaded', reload_failed: 'Profile reload failed',
   reconnect: 'Profile change requires reconnection', stop: 'Disconnection requested', cancel: 'Cancellation requested',
   cancelled: 'Connection cancelled', stopped: 'Disconnection confirmed', unconfirmed: 'Disconnection unconfirmed',
   cleanup_failed: 'Session cleanup failed'

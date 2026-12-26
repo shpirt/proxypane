@@ -1,4 +1,6 @@
-import { SESSION_START_TIMEOUT_MS, Cancellation, SessionDriver, SessionPolicy, SessionSnapshot } from '@proxypane/contract';
+import {
+  SESSION_START_TIMEOUT_MS, Cancellation, SessionChangeResult, SessionDriver, SessionPolicy, SessionSnapshot
+} from '@proxypane/contract';
 import { SessionCoordinator } from './SessionCoordinator';
 
 /** Ends the VPN Extension that hosts the session; see HarmonyExtensionExit.ets. */
@@ -15,11 +17,12 @@ class ReleaseObserver implements SessionDriver {
     return this.inner.start(profileRef, cancellation, policy);
   }
 
-  reload(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<void> {
+  reload(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy,
+    currentPolicy?: SessionPolicy): Promise<SessionChangeResult> {
     if (typeof this.inner.reload !== 'function') {
-      return Promise.reject(new Error('reload_unsupported'));
+      return Promise.resolve('rebuild');
     }
-    return this.inner.reload(profileRef, cancellation, policy);
+    return this.inner.reload(profileRef, cancellation, policy, currentPolicy);
   }
 
   async release(): Promise<void> {
@@ -60,8 +63,8 @@ export class ExtensionSession {
     return snapshot;
   }
 
-  async reload(operationId: string, profileRef: string, policy?: SessionPolicy): Promise<SessionSnapshot> {
-    return await this.coordinator.reload(operationId, profileRef, policy);
+  applyChange(operationId: string, profileRef: string, policy?: SessionPolicy): Promise<SessionChangeResult> {
+    return this.coordinator.applyChange(operationId, profileRef, policy);
   }
 
   stop(): Promise<SessionSnapshot> {

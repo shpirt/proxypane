@@ -202,8 +202,9 @@ export class UiAppProxyEditor {
       applying: false, reconnecting: false });
     if (failed || (shouldApply && !sameAppProxyPolicy(next, policy))) {
       const errorText = this.session.snapshot().userErrorText;
-      const isSelfError = errorText === tr('error_apps_self_excluded') || errorText === tr('error_apps_limit_with_self');
-      this.toast(isSelfError ? errorText : tr('app_rules_failed'));
+      const specific = errorText === tr('error_apps_self_excluded') || errorText === tr('error_apps_limit_with_self') ||
+        errorText === tr('error_profile_apply_required');
+      this.toast(specific ? errorText : tr('app_rules_failed'));
     }
   }
 

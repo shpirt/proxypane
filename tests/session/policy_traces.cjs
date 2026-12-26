@@ -18,7 +18,7 @@ function policyPaths() {
   }
 
   // Every cut interrupts an already issued request. It can still succeed or fail.
-  const chain = ['validated', 'member', 'mode'];
+  const chain = ['reserved', 'member', 'mode'];
   for (const [i, reply] of chain.entries()) {
     const prefix = ['hot', ...chain.slice(0, i)];
     for (const change of ['stop', 'epoch']) {
@@ -45,8 +45,7 @@ const snapshot = (op, ref, state = 'Connected') => ({
 async function reload({ h, s, client, wait, finish, count, events }) {
   assert.equal(await s.connectVpn(), true);
   const original = s.getOperationId();
-  h.setSelectedRef('prof-a:r2');
-  s.setSelectedProfile('prof-a', makeRouting('Updated'));
+  let revision = 'prof-a:r1';
   let target, dns = false, picked = false;
   let ownerChanged = false, committed = false, restarted = false;
   client.reload = (op, ref) => {
@@ -54,7 +53,12 @@ async function reload({ h, s, client, wait, finish, count, events }) {
     return wait('reload');
   };
   return step => {
-    if (step === 'reload') s.runReconnect();
+    if (step === 'reload') {
+      revision = 'prof-a:r2';
+      h.setSelectedRef(revision);
+      s.setSelectedProfile('prof-a', makeRouting('Updated'));
+      s.runReconnect();
+    }
     if (step === 'dns') {
       dns = true;
       s.changeDnsStrategy('prefer_ipv4');
@@ -80,20 +84,20 @@ async function reload({ h, s, client, wait, finish, count, events }) {
     if (step === 'wrongRef') finish('reload', { ...target, profileRef: 'prof-a:r7' });
     if (step === 'fallback') {
       restarted = !ownerChanged && !picked;
-      finish('reload', new Error('reload_unsupported'));
+      finish('reload', 'rebuild');
     }
     return () => {
-      assert.equal(target?.profileRef, 'prof-a:r2');
+      assert.equal(target?.profileRef, revision);
       assert.equal(count('stop'), Number(restarted), 'reload fallback ownership');
       assert.equal(count('start'), 1 + Number(restarted));
       assert.equal(events.includes('reloaded'), committed, 'reload confirmation');
-      const saved = committed || (restarted && dns);
+      const saved = committed || restarted;
       assert.deepEqual(h.persistedPolicies.map(p => p.dnsStrategy),
         saved ? [dns ? 'prefer_ipv4' : 'profile'] : [], 'reload policy commit');
       if (saved) assert.equal(s.snapshot().dnsStrategy, dns ? 'prefer_ipv4' : 'profile');
       if (picked) assert.equal(s.getSelectedProfileId(), 'prof-b');
       if (ownerChanged && client.epoch === 'epoch-1') assert.equal(s.getRunningProfileRef(), 'prof-a:r3');
-      if (committed || restarted) assert.equal(s.getRunningProfileRef(), 'prof-a:r2');
+      if (committed || restarted) assert.equal(s.getRunningProfileRef(), revision);
     };
   };
 }
@@ -111,7 +115,7 @@ async function hot({ h, s, client, count, finish, wait, pending }) {
     return wait('mode');
   };
   const expected = [];
-  let interrupted = false, complete = false;
+  let interrupted = false, complete = false, memberSaved = false;
   return step => {
     const current = [...pending.keys()][0];
     const reads = count('listGroups');
@@ -121,11 +125,12 @@ async function hot({ h, s, client, count, finish, wait, pending }) {
       if (step === 'stop') s.runDisconnect();
       else client.epoch = 'replacement';
     } else if (step === 'refused') {
-      finish(current, current === 'validated' ? 'invalid_policy' : new Error('refused'));
+      memberSaved = current === 'mode' && !interrupted;
+      finish(current, current === 'reserved' ? false : new Error('refused'));
     } else {
-      finish(step, '');
+      finish(step, step === 'reserved' ? true : '');
       if (!interrupted) {
-        if (step === 'validated') expected.push(['Proxy', 'jp-01']);
+        if (step === 'reserved') expected.push(['Proxy', 'jp-01']);
         if (step === 'member') expected.push('global');
         if (step === 'mode') complete = true;
       }
@@ -134,7 +139,7 @@ async function hot({ h, s, client, count, finish, wait, pending }) {
       assert.deepEqual(writes, expected, 'hot write order and ownership');
       assert.deepEqual(h.persistedPolicies.map(p => [p.routingMode, p.globalOutbound]),
         complete ? [['global', 'jp-01']] : [], 'hot policy commit');
-      assert.deepEqual(h.persistedNodes, complete ? [{ pId: 'prof-a', gId: 'Proxy', nId: 'jp-01' }] : []);
+      assert.deepEqual(h.persistedNodes, complete || memberSaved ? [{ pId: 'prof-a', gId: 'Proxy', nId: 'jp-01' }] : []);
       assert.equal(s.snapshot().routingMode, complete ? 'global' : 'rule');
       assert.equal(s.snapshot().switchingPolicy, pending.size !== 0);
       if (current === 'mode' && step === 'refused' && !interrupted) {
@@ -147,6 +152,7 @@ async function hot({ h, s, client, count, finish, wait, pending }) {
 
 async function controlled({ h, s, client, wait, finish, count }) {
   assert.equal(await s.connectVpn(), true);
+  client.reloadResult = 'rebuild';
   let target, online = false, accepted = false, aborted = false;
   client.start = (op, ref) => {
     target = snapshot(op, ref);
@@ -195,7 +201,7 @@ async function controlled({ h, s, client, wait, finish, count }) {
 }
 
 async function policy(path) {
-  if (path[0] === 'hot') return drive(path, hot, wait => ({ validate: () => wait('validated') }));
+  if (path[0] === 'hot') return drive(path, hot, wait => ({ takeOverSelection: () => wait('reserved') }));
   if (path[0] !== 'switch') return drive(path, reload);
   mock.timers.enable({ apis: ['setTimeout'] });
   try {

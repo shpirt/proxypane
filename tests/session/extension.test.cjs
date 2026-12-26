@@ -205,14 +205,14 @@ async function main() {
     const driver = {
       starts: 0, reloads: 0,
       async start() { this.starts++; },
-      async reload() { this.reloads++; },
+      async reload() { this.reloads++; return 'applied'; },
       release() { return release.promise; }
     };
     const session = new ExtensionSession(driver, { end: async () => {} });
     session.start('op-start', 'profile');
     await tick();
-    const reloaded = await session.reload('op-r1', 'profile-2');
-    assert.equal(reloaded.operationId, 'op-r1');
+    assert.equal(await session.applyChange('op-r1', 'profile-2'), 'applied');
+    assert.equal(session.snapshot().operationId, 'op-r1');
     assert.equal(session.start('op-start', 'profile').operationId, 'op-r1');
     assert.equal(driver.starts, 1);
     assert.throws(() => session.start('op-r1', 'profile'), /process_session_used/);
@@ -220,6 +220,16 @@ async function main() {
     const stopped = session.stop();
     release.resolve();
     await stopped;
+  }
+  {
+    const driver = { async start() {}, async release() {} };
+    const session = new ExtensionSession(driver, { end: async () => {} });
+    session.start('op-start', 'profile');
+    await tick();
+    assert.equal(await session.applyChange('op-r1', 'profile-2'), 'rebuild');
+    assert.equal(session.snapshot().operationId, 'op-start');
+    assert.equal(session.profileRef(), 'profile');
+    await session.stop();
   }
   {
     const wants = [], events = [], failures = [];
