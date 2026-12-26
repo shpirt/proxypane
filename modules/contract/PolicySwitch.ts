@@ -26,7 +26,7 @@ export class PolicySwitch {
 
   // Arm the observer before sending; a terminal event can arrive before the reply.
   // A Starting acknowledgement is admission, not evidence of a working replacement.
-  async confirmStart(op: string, send: () => Promise<ServiceSnapshot>, deadlineMs: number): Promise<boolean> {
+  async confirmStart(op: string, send: () => Promise<ServiceSnapshot>, deadlineMs: number, ref?: string): Promise<boolean> {
     if (this.observeStart !== undefined) { return false; }
     return new Promise<boolean>((resolve: (ok: boolean) => void): void => {
       let done = false;
@@ -48,7 +48,8 @@ export class PolicySwitch {
           return;
         }
         const state = snapshot.session.state;
-        if (snapshot.phase !== 'session' || snapshot.session.error !== 'none' ||
+        if ((ref !== undefined && snapshot.profileRef !== ref) ||
+          snapshot.phase !== 'session' || snapshot.session.error !== 'none' ||
           (state !== 'Connected' && state !== 'Starting')) {
           finish(false);
           return;

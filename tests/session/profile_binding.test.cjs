@@ -15,7 +15,7 @@ fake('./HarmonyProfileAccess', {
 });
 const { ProfileBinding } = load('ProfileBinding');
 
-test('a failed body read clears offline nodes without applying the selection, then a retry uses the new ref', async () => {
+test('a failed body read clears offline nodes and stops only the original session', async () => {
   const meta = { ...new profiles.ProfileMeta(), id: 'b', current: { rev: 2 } };
   const events = [];
   let readable = false;
@@ -28,22 +28,24 @@ test('a failed body read clears offline nodes without applying the selection, th
     }
   };
   const binding = new ProfileBinding({
-    context: { store }, selfBundle: 'com.example.self', disposed: () => false, onShow() {}, onProfile() {},
+    context: { store }, selfBundle: 'com.example.self', disposed: () => false, onShow() {}, onProfile() {}, notify() {},
     session: {
-      setSelectedProfile() {}, isSessionConnected: () => true,
+      setSelectedProfile() {}, isSessionConnected: () => true, isVpnSessionActive: () => true,
+      getOperationId: () => 'op', getEpoch: () => 'epoch',
       getRunningProfileId: () => 'a', getRunningProfileRef: () => 'a:r1',
-      runReloadSelectedProfile: () => events.push('reload ' + binding.selectedRef())
+      disconnectCurrentVpn: async () => { events.push('stop'); return true; },
+      applyProfileRevision: async ref => { events.push('apply ' + ref); return 'applied'; }
     },
     nodes: { clearOfflineGroups: () => events.push('clear'), projectOfflineGroups: () => events.push('nodes') },
     preferences: { nodeSelectionsFor: () => [] },
     onOfflineRevision: ref => events.push(ref)
   });
   await binding.controller.select(meta.id);
-  assert.deepEqual(events, ['', 'clear']);
+  assert.deepEqual(events, ['', 'clear', 'stop']);
   assert.ok(binding.controller.snapshot().profileErrorText);
   readable = true;
   await binding.controller.select(meta.id);
-  assert.deepEqual(events, ['', 'clear', 'b:r2', 'nodes', 'reload b:r2']);
+  assert.deepEqual(events, ['', 'clear', 'stop', 'b:r2', 'nodes', 'apply b:r2']);
   assert.equal(binding.controller.snapshot().profileErrorText, '');
 });
 
@@ -102,8 +104,9 @@ test('a running revision can be projected independently and discarded if it ends
 const { setupHarness, makeSnapshot } = require('./ui_harness.cjs');
 const { setImmediate: drain } = require('node:timers/promises');
 
-function selectionHarness(delay = async () => {}, confirmDelete = () => {}) {
+function selectionHarness(delay = async () => {}, confirmDelete = () => {}, disposed = () => false) {
   let selected = 'prof-a';
+  const notices = [];
   const list = ['prof-a', 'prof-b'].map(id => ({ ...new profiles.ProfileMeta(), id, source: 'subscription', current: { rev: 1 } }));
   const store = {
     manager: {
@@ -120,11 +123,131 @@ function selectionHarness(delay = async () => {}, confirmDelete = () => {}) {
     onStateChange: state => binding?.onSessionChange(state)
   });
   binding = new ProfileBinding({
-    context: { store }, selfBundle: 'com.example.self', disposed: () => false, onShow() {}, onProfile() {}, session: h.session, confirmDelete,
-    nodes: { clearOfflineGroups() {}, projectOfflineGroups() {} },
+    context: { store }, selfBundle: 'com.example.self', disposed, onShow() {}, onProfile() {}, session: h.session, confirmDelete,
+    notify: msg => notices.push(msg),
+    nodes: h.nodesCtrl,
     preferences: { nodeSelectionsFor: () => [] }, onOfflineRevision: h.setSelectedRef
   });
-  return { h, binding, store, selected: () => selected };
+  return { h, binding, store, notices, selected: () => selected };
+}
+
+for (const fault of ['selectedId', 'list', 'readBody']) {
+  test('a failed catalog read after commit cannot restart the old revision: ' + fault, async () => {
+    const { h, binding, store } = selectionHarness();
+    try {
+      store.readBody = async ref => JSON.stringify({ outbounds: [
+        { type: 'selector', tag: ref, outbounds: ['direct'] }, { type: 'direct', tag: 'direct' }
+      ] });
+      await binding.controller.refresh();
+      assert.equal(binding.selectedRef(), 'prof-a:r1');
+      assert.ok(h.session.getSelectedRouting());
+      assert.deepEqual(h.nodesCtrl.snapshot().offlineNodeGroups.map(g => g.id), ['prof-a:r1']);
+      assert.equal(await h.session.connectVpn(), true);
+      const reader = fault === 'readBody' ? store : store.manager;
+      const read = reader[fault];
+      reader[fault] = async () => { throw new Error('unavailable'); };
+      await binding.controller.select('prof-b');
+      assert.equal(binding.controller.snapshot().hasSelectedProfile, false);
+      assert.equal(binding.selectedRef(), '');
+      assert.equal(h.session.getSelectedProfileId(), '');
+      assert.equal(h.session.getSelectedRouting(), undefined);
+      assert.deepEqual(h.nodesCtrl.snapshot().offlineNodeGroups, []);
+      assert.deepEqual(h.calls.filter(([op]) => ['stop', 'reload'].includes(op)).map(c => c[0]), ['stop']);
+      reader[fault] = read;
+      await binding.controller.refresh();
+      assert.equal(binding.selectedRef(), 'prof-b:r1');
+      assert.ok(h.session.getSelectedRouting());
+      assert.deepEqual(h.nodesCtrl.snapshot().offlineNodeGroups.map(g => g.id), ['prof-b:r1']);
+    } finally {
+      h.nodesCtrl.dispose();
+      h.session.dispose();
+    }
+  });
+}
+
+test('selecting the same profile after a revision change waits for the exact revision to be applied', async () => {
+  const { h, binding, store, notices } = selectionHarness();
+  const reply = Promise.withResolvers();
+  try {
+    await binding.controller.refresh();
+    assert.equal(await h.session.connectVpn(), true);
+    const list = await store.manager.list();
+    list[0] = { ...list[0], current: { rev: 2 } };
+    const requests = [];
+    h.session.applyProfileRevision = ref => {
+      requests.push(ref);
+      return reply.promise;
+    };
+    binding.controller.runSelect('prof-a');
+    await drain();
+    assert.deepEqual(requests, ['prof-a:r2']);
+    assert.equal(binding.controller.snapshot().profileBusy, true);
+    assert.deepEqual(notices, []);
+    reply.resolve('applied');
+    await drain();
+    assert.equal(binding.controller.snapshot().writeBlocked, false);
+    assert.deepEqual(notices, ['新配置已生效']);
+  } finally {
+    reply.resolve('unconfirmed');
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+});
+
+for (const superseded of ['catalog', 'disposed']) {
+  test('an application reply after ' + superseded + ' cannot publish stale success', async () => {
+    let disposed = false;
+    const { h, binding, store, notices } = selectionHarness(undefined, undefined, () => disposed);
+    const reply = Promise.withResolvers();
+    try {
+      await binding.controller.refresh();
+      assert.equal(await h.session.connectVpn(), true);
+      h.session.applyProfileRevision = () => reply.promise;
+      binding.controller.runSelect('prof-b');
+      await drain();
+      assert.equal(binding.controller.snapshot().writeBlocked, true);
+      if (superseded === 'disposed') disposed = true;
+      else {
+        await store.manager.select('prof-a');
+        await binding.controller.refresh();
+      }
+      reply.resolve('applied');
+      await drain();
+      assert.deepEqual(notices, []);
+      assert.equal(binding.controller.snapshot().profileBusy, false);
+    } finally {
+      reply.resolve('unconfirmed');
+      h.nodesCtrl.dispose();
+      h.session.dispose();
+    }
+  });
+}
+
+for (const change of ['operation', 'epoch', 'revision', 'syncing', 'disposed']) {
+  test('a late catalog failure cannot stop the wrong session after ' + change, async () => {
+    let disposed = false;
+    const { h, binding, store, notices } = selectionHarness(undefined, undefined, () => disposed);
+    try {
+      await binding.controller.refresh();
+      assert.equal(await h.session.connectVpn(), true);
+      store.manager.list = async () => {
+        if (change === 'epoch') h.client.epoch = 'new-epoch';
+        if (change === 'operation') h.session.getOperationId = () => 'new-op';
+        if (change === 'revision') h.session.getRunningProfileRef = () => 'prof-a:r3';
+        if (change === 'syncing') h.session.observeStatus('syncing');
+        if (change === 'disposed') disposed = true;
+        throw new profiles.StoreError('integrity', 'fault');
+      };
+      binding.controller.runSelect('prof-b');
+      await drain();
+      assert.equal(h.calls.some(([op]) => op === 'stop' || op === 'reload'), false);
+      assert.equal(binding.controller.snapshot().writeBlocked, false);
+      assert.deepEqual(notices, disposed ? [] : ['配置已保存，暂时无法确认是否生效']);
+    } finally {
+      h.nodesCtrl.dispose();
+      h.session.dispose();
+    }
+  });
 }
 
 for (const path of ['reload', 'starting', 'failed', 'cancel']) {
@@ -137,7 +260,7 @@ for (const path of ['reload', 'starting', 'failed', 'cancel']) {
       let operation;
       h.client.reload = async (op, ref) => {
         if (ref === 'prof-b:r1') {
-          if (path !== 'reload') throw new Error('tunnel_plan_changed');
+          if (path !== 'reload') return 'rebuild';
           await gate.promise;
         }
         const snap = { ...makeSnapshot('session', 'Connected', op), profileRef: ref };
@@ -208,7 +331,7 @@ test('refresh of A cannot interrupt the stop and settle steps of a switch to B',
   try {
     await ctrl.refresh();
     assert.equal(await h.session.connectVpn(), true);
-    h.client.reloadError = new Error('tunnel_plan_changed');
+    h.client.reload = async () => 'rebuild';
     const completeStop = h.client.stop;
     h.client.stop = async (...args) => {
       await stop.promise;
@@ -268,7 +391,7 @@ test('a delayed delete confirmation and a form submission cannot start writes du
     ctrl.runSaveEdit('prof-a', 'Changed', '', () => {}, accepted);
     ctrl.runImportLocal();
     ctrl.replaceLocal('prof-a');
-    assert.equal(ctrl.snapshot().profileBusy, false);
+    assert.equal(ctrl.snapshot().profileBusy, true);
     assert.deepEqual(writes, []);
     reload.reject(new Error('core_error'));
     await drain();
@@ -277,6 +400,31 @@ test('a delayed delete confirmation and a form submission cannot start writes du
     assert.equal(confirmations.length, 2);
   } finally {
     reload.resolve();
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+});
+
+test('refreshing the stale running item cannot activate a different selection', async () => {
+  const { h, binding, store } = selectionHarness();
+  try {
+    await binding.controller.refresh();
+    assert.equal(await h.session.connectVpn(), true);
+    h.client.reloadError = new Error('busy');
+    binding.controller.runSelect('prof-b');
+    await drain();
+    assert.equal(h.session.getRunningProfileId(), 'prof-a');
+    const list = await store.manager.list();
+    store.manager.refreshSubscription = async () => {
+      list[0] = { ...list[0], current: { rev: 2 } };
+      return { meta: list[0], changed: true };
+    };
+    h.calls.length = 0;
+    binding.controller.refreshSingle('prof-a');
+    await drain();
+    assert.deepEqual(h.calls.filter(([op]) => ['stop', 'start', 'reload'].includes(op)).map(c => c[0]), ['stop']);
+    assert.equal(binding.controller.snapshot().selectedProfileId, 'prof-b');
+  } finally {
     h.nodesCtrl.dispose();
     h.session.dispose();
   }
@@ -301,7 +449,7 @@ test('manual reconnect waits for a new request after a subscription refresh fini
     assert.equal(h.session.getRunningProfileId(), 'prof-a');
     ctrl.refreshSingle('prof-a');
     assert.equal(ctrl.snapshot().profileBusy, true);
-    h.client.reloadError = new Error('tunnel_plan_changed');
+    h.client.reload = async () => 'rebuild';
     h.session.runReconnect();
     await drain();
     assert.equal(h.session.isSessionConnected(), true);
@@ -330,11 +478,13 @@ for (const timing of ['before entry', 'before exit', 'during reload', 'offline']
     const reload = Promise.withResolvers();
     const reloading = timing === 'during reload';
     let reloads = 0;
-    const originalReload = h.client.reload.bind(h.client);
-    h.client.reload = async (...args) => {
+    h.client.reload = async (op, ref, policy) => {
+      if (policy.appProxyMode === 'all') return 'rebuild';
       reloads++;
       await reload.promise;
-      return originalReload(...args);
+      const snapshot = { ...makeSnapshot('session', 'Connected', op), profileRef: ref, policy };
+      h.session.observeSnapshot(snapshot);
+      return snapshot;
     };
     store.manager.refreshSubscription = async (_, meta) => {
       await download.promise;
@@ -364,7 +514,7 @@ for (const timing of ['before entry', 'before exit', 'during reload', 'offline']
       if (reloading) {
         download.resolve();
         await drain();
-        assert.equal(binding.controller.snapshot().profileBusy, false);
+        assert.equal(binding.controller.snapshot().profileBusy, true);
         assert.equal(h.session.snapshot().connectBusy, true);
       }
       await editor.exit();
@@ -373,7 +523,7 @@ for (const timing of ['before entry', 'before exit', 'during reload', 'offline']
       assert.equal(h.session.isSessionConnected(), online);
       assert.equal(h.calls.some(([op]) => op === 'stop'), false);
       assert.equal(reloads, reloading ? 1 : 0, 'only the subscription may have started a reload');
-      const pendingMessage = tr(reloading ? 'policy_update_pending' : 'profile_update_pending');
+      const pendingMessage = tr('profile_update_pending');
       assert.deepEqual(alerts, online ? [pendingMessage] : []);
       assert.equal(h.logs.includes('message:session.profile_busy'), false, 'no duplicate coordinator toast');
       if (online) assert.equal(views.some(view => view.applying || view.reconnecting), false);
@@ -406,7 +556,7 @@ for (const timing of ['before entry', 'before exit', 'during reload', 'offline']
 for (const source of ['refresh', 'selection']) {
   test('app routing waits for Connected after ' + source + ' falls back to restart', async () => {
     const { SessionPreferencesStore, UiAppProxyEditor, tr, sessionCommandBusy } = require('@proxypane/contract');
-    const { h, binding, store } = selectionHarness();
+    const { h, binding, store, notices } = selectionHarness();
     const alerts = [];
     const prefs = new SessionPreferencesStore({ read: async () => undefined, write: async () => {} }, () => {});
     const editor = new UiAppProxyEditor(h.session, prefs, () => {}, msg => alerts.push(msg),
@@ -414,7 +564,7 @@ for (const source of ['refresh', 'selection']) {
     try {
       await binding.controller.refresh();
       assert.equal(await h.session.connectVpn(), true);
-      h.client.reloadError = new Error('tunnel_plan_changed');
+      h.client.reload = async () => 'rebuild';
       h.client.start = async (op, ref, policy) => {
         const snap = { ...makeSnapshot('session', 'Starting', op), profileRef: ref, policy };
         h.client.connected = true;
@@ -435,12 +585,16 @@ for (const source of ['refresh', 'selection']) {
       await drain();
       const state = h.session.snapshot();
       assert.equal(state.snapshotView.session.state, 'Starting');
-      assert.equal(sessionCommandBusy(state), false);
-      assert.equal(binding.controller.snapshot().profileBusy, false);
+      assert.equal(sessionCommandBusy(state), true);
+      assert.equal(binding.controller.snapshot().profileBusy, true);
+      assert.deepEqual(notices, []);
       assert.equal(editor.begin(), false);
-      assert.deepEqual(alerts, [tr('policy_update_pending')]);
+      assert.deepEqual(alerts, [tr('profile_update_pending')]);
       h.session.observeSnapshot({ ...state.snapshotView,
         session: { ...state.snapshotView.session, state: 'Connected' } });
+      await drain();
+      assert.equal(binding.controller.snapshot().profileBusy, false);
+      assert.deepEqual(notices, [source === 'refresh' ? '订阅已更新，新配置已生效' : '新配置已生效']);
       assert.equal(h.session.isSessionConnected(), true);
       assert.equal(editor.begin(), true);
       await editor.exit();
@@ -465,6 +619,7 @@ test('an online policy restart cannot stop the tunnel during a profile write', a
     await binding.controller.refresh();
     assert.equal(await h.session.connectVpn(), true);
     binding.controller.refreshSingle('prof-a');
+    h.client.reload = async () => 'rebuild';
     const policy = { ...h.session.currentPolicy(), appProxyMode: 'all' };
     await h.session.applyPolicyChange(policy);
     assert.equal(h.session.isSessionConnected(), true);
@@ -488,7 +643,7 @@ for (const timing of ['before', 'after']) {
     try {
       await binding.controller.refresh();
       assert.equal(await h.session.connectVpn(), true);
-      h.client.reloadError = new Error('tunnel_plan_changed');
+      h.client.reload = async () => 'rebuild';
       h.client.start = async (op, ref) => {
         const starting = { ...makeSnapshot('session', 'Starting', op), profileRef: ref };
         h.session.observeSnapshot(starting);

@@ -1,7 +1,8 @@
 import { common } from '@kit.AbilityKit';
-import { ProfileSwitchState, tr } from '@proxypane/contract';
+import { tr } from '@proxypane/contract';
 import { ProfileQuotaSummary } from './ProfileQuotaLabels';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
+import { SessionPresentation } from '../control/SessionPresentation';
 import { ToolbarAction } from './ToolbarAction';
 import { FeedbackLine } from './FeedbackLine';
 import { ProfileEmptyState } from './ProfileEmptyState';
@@ -348,9 +349,7 @@ export struct ProfilesTab {
   @Local private fontScale: number = 1;
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Require @Param catalog: ProfileSnapshot;
-  @Param runningProfileId: string = '';
-  @Param sessionActive: boolean = false;
-  @Param profileSwitch: ProfileSwitchState | undefined = undefined;
+  @Require @Param session: SessionPresentation;
   @Event onRecover: () => void = (): void => {};
 
   @Require @Param forms: ProfileForms;
@@ -358,9 +357,8 @@ export struct ProfilesTab {
 
   private phaseFor(id: string): CardPhase {
     if (!id || id !== this.catalog.selectedProfileId) return 'idle';
-    if (this.profileSwitch?.id === id) return this.profileSwitch.phase;
-    return this.sessionActive && this.runningProfileId.length > 0 && id !== this.runningProfileId ?
-      'pending' : 'idle';
+    if (this.session.profileSwitch?.id === id) return this.session.profileSwitch.phase;
+    return this.session.profileMismatch(this.catalog) ? 'pending' : 'idle';
   }
 
   @Builder
@@ -463,7 +461,7 @@ export struct ProfilesTab {
                   writeBlocked: this.catalog.writeBlocked,
                   refreshingProfileId: this.catalog.refreshingProfileId,
                   onSelectProfile: (id: string): void => {
-                    if (id !== this.catalog.selectedProfileId || this.phaseFor(id) === 'pending') {
+                    if (this.session.canSelectProfile(id, this.catalog)) {
                       this.controller?.runSelect(id);
                     }
                   },

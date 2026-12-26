@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import {
-  tr, describeUserError, NodeGroup, ProfileRoutingCapabilities, SessionPolicy, SessionPreferencesStore, UiNodesController,
+  tr, describeUserError, ProfileRoutingCapabilities, SessionPolicy, SessionPreferencesStore, UiNodesController,
   UiSessionCoordinator, UiSessionState, sessionBlocksProfileChanges, savedSharedMember
 } from '@proxypane/contract';
 import { analyzeProfileGroups, analyzeProfileRouting, checkProfile, CORE_DIALECT, CORE_FAMILY, CORE_ID } from '@proxypane/vpn';
@@ -47,7 +47,7 @@ export class ProfileBinding {
       describeError: (code: string): string => describeUserError(code),
       isVpnActive: inUse,
       getRunningProfileId: runningId,
-      disconnectVpn: (): Promise<boolean> => ports.session.disconnectVpn(),
+      disconnectVpn: (): Promise<boolean> => ports.session.disconnectCurrentVpn(),
       confirmDelete: ports.confirmDelete,
       pickJsonFile: (): Promise<PickedJsonFile | undefined> => pickProfile(ports.context),
       onNeedsUrlFix: (id: string): void => {
@@ -66,22 +66,24 @@ export class ProfileBinding {
           }
         }
       },
-      onProfileSelectedByUser: (meta: ProfileMeta): void => {
-        if (!ports.disposed() && ports.session.isSessionConnected() && meta.id !== ports.session.getRunningProfileId()) {
-          ports.session.runReloadSelectedProfile();
-        }
+      captureSession: (): (() => boolean) => {
+        const session = ports.session;
+        const epoch = session.getEpoch();
+        const op = session.getOperationId();
+        const ref = session.getRunningProfileRef();
+        const connected = session.isSessionConnected();
+        return (): boolean => !ports.disposed() && connected && session.isSessionConnected() &&
+          epoch !== '' && epoch === session.getEpoch() && op !== '' && op === session.getOperationId() &&
+          ref !== '' && ref === session.getRunningProfileRef();
       },
-      onProfileContentChanged: (meta: ProfileMeta): void => {
-        if (!ports.disposed() && ports.session.isSessionConnected() &&
-          meta.id === ports.session.getRunningProfileId() && meta.id === this.controller.snapshot().selectedProfileId) {
-          ports.session.runReloadSelectedProfile();
-        }
-      },
+      applyProfileRevision: (ref: string) => ports.session.applyProfileRevision(ref),
       onProfileDeleted: (id: string): void => {
         ports.preferences.removeProfile(id).catch(() => { ports.notify(tr('node_preferences_remove_failed')); });
       },
       onShow: ports.onShow,
-      onToast: ports.notify
+      onToast: (message: string): void => {
+        if (!ports.disposed()) ports.notify(message);
+      }
     });
   }
 
@@ -134,18 +136,10 @@ export class ProfileBinding {
     const ports = this.ports;
     if (meta?.current) {
       const ref = formatProfileRef(meta.id, meta.current.rev);
-      let caps: ProfileRoutingCapabilities;
-      let groups: NodeGroup[];
-      try {
-        const body = await this.store.readBody(ref, PROFILE_FORMAT);
-        if (ports.disposed() || !current()) return;
-        caps = analyzeProfileRouting(body);
-        groups = analyzeProfileGroups(body);
-      } catch (error) {
-        if (ports.disposed() || !current()) return;
-        this.clearProjection(meta.id);
-        throw error as Error;
-      }
+      const body = await this.store.readBody(ref, PROFILE_FORMAT);
+      if (ports.disposed() || !current()) return;
+      const caps = analyzeProfileRouting(body);
+      const groups = analyzeProfileGroups(body);
       this.routing.set(ref, caps);
       const saved = ports.preferences.nodeSelectionsFor(meta.id);
       ports.session.setSelectedProfile(meta.id, caps, savedSharedMember(caps, groups, saved));

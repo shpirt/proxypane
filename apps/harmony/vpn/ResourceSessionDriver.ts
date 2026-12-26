@@ -1,6 +1,6 @@
 import {
-  Cancellation, PreparedReload, PreparedSession, sameTunnelPlan, SessionDriver, SessionPolicy, SessionPreparation,
-  SocketProtector, TunnelPlan
+  Cancellation, DnsStrategy, PreparedReload, PreparedSession, sameTunnelPlan, SessionChangeResult, SessionDriver,
+  SessionPolicy, SessionPreparation, SocketProtector, TunnelPlan
 } from '@proxypane/contract';
 
 /** Structured reload error carrying a sanitized code and whether the active session remains intact. */
@@ -14,23 +14,40 @@ export class ReloadError extends Error {
     this.code = code;
     this.nonDestructive = nonDestructive;
   }
+
+  /** Legacy drivers may propagate a raw bridge rejection instead of a structured failure. */
+  static fromCore(error: unknown): ReloadError {
+    if (error instanceof ReloadError) {
+      return error;
+    }
+    const code = reloadErrorCode(error) || 'reload_failed';
+    return new ReloadError(code, NON_DESTRUCTIVE_CORE_RELOAD_CODES.has(code));
+  }
 }
 
 const NON_DESTRUCTIVE_CORE_RELOAD_CODES = new Set<string>([
+  'busy',
+  'cancelled',
+  'stale_operation',
   'invalid_config',
   'not_running',
   'invalid_argument',
   'allocation_failed',
-  'work_unavailable',
-  'reload_unsupported'
+  'reload_unsupported',
+  'work_unavailable'
 ]);
 
-function extractErrorCode(error: unknown): string {
+function effectiveDns(policy: SessionPolicy, profileDns?: DnsStrategy): DnsStrategy | undefined {
+  return policy.dnsStrategy === 'profile' ? profileDns : policy.dnsStrategy;
+}
+
+function reloadErrorCode(error: unknown): string {
   const code = (error as { code?: unknown } | undefined)?.code;
   if (typeof code === 'string' && code.length > 0) {
     return code;
   }
-  return (error as Error | undefined)?.message ?? '';
+  const message = (error as Error | undefined)?.message;
+  return typeof message === 'string' ? message : '';
 }
 
 class Attempt {
@@ -92,7 +109,8 @@ export class ResourceSessionDriver implements SessionDriver {
     }
   }
 
-  async reload(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy): Promise<void> {
+  async reload(profileRef: string, cancellation: Cancellation, policy?: SessionPolicy,
+    currentPolicy?: SessionPolicy): Promise<SessionChangeResult> {
     if (cancellation.cancelled) {
       throw new Error('cancelled');
     }
@@ -103,10 +121,8 @@ export class ResourceSessionDriver implements SessionDriver {
     if (attempt === undefined || attempt.closing || attempt.coreStopped || attempt.tunFd < 0) {
       throw new ReloadError('not_running', true);
     }
-    if (typeof this.preparation.prepareReload !== 'function' ||
-      typeof attempt.resources.core.reload !== 'function' ||
-      attempt.plan === undefined) {
-      throw new ReloadError('reload_unsupported', true);
+    if (typeof this.preparation.prepareReload !== 'function' || attempt.plan === undefined) {
+      return 'rebuild';
     }
     this.reloading = true;
     try {
@@ -120,12 +136,23 @@ export class ResourceSessionDriver implements SessionDriver {
         if (error instanceof ReloadError) {
           throw error;
         }
-        const code = extractErrorCode(error);
+        const code = reloadErrorCode(error);
         throw new ReloadError(code.length > 0 ? code : 'prepare_failed', true);
       }
       this.checkCancellation(cancellation);
       if (!sameTunnelPlan(attempt.plan, prepared.plan)) {
-        throw new ReloadError('tunnel_plan_changed', true);
+        return 'rebuild';
+      }
+      // The coordinator supplies a live policy only for this same immutable revision.
+      if (currentPolicy !== undefined && policy !== undefined &&
+        policy.routingMode === currentPolicy.routingMode &&
+        (policy.routingMode !== 'global' || policy.globalOutbound === currentPolicy.globalOutbound ||
+          (prepared.globalSelectorTag === '' && !currentPolicy.globalOutbound)) &&
+        effectiveDns(policy, prepared.profileDnsStrategy) === effectiveDns(currentPolicy, prepared.profileDnsStrategy)) {
+        return 'unchanged';
+      }
+      if (typeof attempt.resources.core.reload !== 'function') {
+        return 'rebuild';
       }
       try {
         await attempt.resources.core.reload(attempt.tunFd, prepared.config, prepared.workDir, cancellation);
@@ -133,34 +160,30 @@ export class ResourceSessionDriver implements SessionDriver {
         if (cancellation.cancelled || (error instanceof Error && error.message === 'cancelled')) {
           throw error as Error;
         }
-        if (error instanceof ReloadError) {
-          throw error;
+        const failure = ReloadError.fromCore(error);
+        if (failure.code === 'reload_unsupported' && failure.nonDestructive) {
+          return 'rebuild';
         }
-        const code = extractErrorCode(error);
-        throw new ReloadError(code.length > 0 ? code : 'reload_failed',
-          NON_DESTRUCTIVE_CORE_RELOAD_CODES.has(code));
+        throw failure;
       }
       this.checkCancellation(cancellation);
-      if (policy !== undefined && typeof attempt.resources.core.applyPolicy === 'function') {
-        try {
+      try {
+        if (policy !== undefined && typeof attempt.resources.core.applyPolicy === 'function') {
           await attempt.resources.core.applyPolicy(policy, prepared.globalSelectorTag ?? '', cancellation);
-        } catch (error) {
-          if (cancellation.cancelled || (error instanceof Error && error.message === 'cancelled')) {
-            throw error as Error;
-          }
-          if (error instanceof ReloadError) {
-            throw error;
-          }
-          const code = extractErrorCode(error);
-          throw new ReloadError(code.length > 0 ? code : 'policy_apply_failed', false);
+          this.checkCancellation(cancellation);
         }
-        this.checkCancellation(cancellation);
+        this.preparation.commitLogMode?.(prepared.logMode);
+        if (prepared.globalSelectorTag !== undefined) {
+          this.preparation.commitGlobalSelectorTag?.(prepared.globalSelectorTag, prepared.sharedGlobalSelector === true);
+        }
+      } catch (error) {
+        if (cancellation.cancelled) {
+          throw error as Error;
+        }
+        // The old core is already gone. Even a preflight-style error here is destructive.
+        throw new ReloadError(reloadErrorCode(error) || 'policy_apply_failed', false);
       }
-      this.preparation.commitLogMode?.(prepared.logMode);
-      const prepAny = this.preparation as { commitGlobalSelectorTag?: (tag: string) => void };
-      if (typeof prepAny.commitGlobalSelectorTag === 'function' && prepared.globalSelectorTag !== undefined) {
-        prepAny.commitGlobalSelectorTag(prepared.globalSelectorTag);
-      }
+      return 'applied';
     } finally {
       this.reloading = false;
     }

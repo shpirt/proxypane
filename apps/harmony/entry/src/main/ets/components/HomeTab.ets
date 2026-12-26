@@ -172,12 +172,6 @@ export struct HomeTab {
     return this.session.online();
   }
 
-  private isSessionActive(): boolean {
-    return this.session.displayStatus === 'connected' ||
-      this.session.displayStatus === 'connecting' ||
-      this.session.displayStatus === 'syncing';
-  }
-
   private isTransitionBusy(): boolean {
     return this.session.showBusy() ||
       this.session.displayStatus === 'connecting' ||
@@ -206,19 +200,12 @@ export struct HomeTab {
   }
 
   private displayProfile(): ProfileMeta | undefined {
-    if (this.isSessionActive()) {
-      const running = this.catalog.find(this.session.runningProfileId);
-      if (running) return running;
-    }
-    return this.catalog.selected ?? this.catalog.profiles[0];
+    return this.catalog.find(this.session.runningProfileId) ?? this.catalog.selected;
   }
 
   private hasProfileMismatch(): boolean {
-    const running = this.catalog.find(this.session.runningProfileId);
-    return this.isSessionActive() &&
-      this.catalog.selected !== undefined &&
-      running !== undefined &&
-      this.catalog.selected.id !== running.id;
+    const phase = this.session.profileSwitch?.phase;
+    return phase !== 'switching' && phase !== 'reconnecting' && this.session.profileMismatch(this.catalog);
   }
 
   private dotColor(): Resource {
@@ -507,7 +494,11 @@ export struct HomeTab {
           Button(tr('reconnect_now'))
             .id('home-reconnect-btn')
             .enabled(!this.isTransitionBusy() && !this.catalog.busy)
-            .onClick((): void => { if (this.policyReady()) this.controller?.runReconnect(); })
+            .onClick((): void => {
+              if (this.hasProfileMismatch() && !this.isTransitionBusy() && !this.catalog.busy && this.policyReady()) {
+                this.controller?.runReconnect();
+              }
+            })
             .fontSize(ThemeFont.caption)
             .height(ThemeSpacing.touchMinHeight)
             .fontColor(ThemeColors.accentText)
@@ -827,12 +818,22 @@ export struct HomeTab {
 
   @Builder
   private buildProfileCard() {
-    HomeProfileSection({
-      profile: this.displayProfile()!,
-      widthBp: this.widthBp,
-      disabled: this.isTransitionBusy(),
-      onOpen: (): void => { if (this.policyReady()) this.onOpenSwitchProfile(); }
-    })
+    if (this.displayProfile()) {
+      HomeProfileSection({
+        profile: this.displayProfile()!,
+        widthBp: this.widthBp,
+        disabled: this.isTransitionBusy(),
+        onOpen: (): void => { if (this.policyReady()) this.onOpenSwitchProfile(); }
+      })
+    } else {
+      // A failed catalog read can leave a list for retry, but no confirmed selection.
+      NavigationRow({
+        rowId: 'home-profile-row',
+        label: tr('current_profile'),
+        value: tr('profile_unavailable'),
+        onTap: this.onOpenProfiles
+      })
+    }
   }
 
   private hasLiveConnections(): boolean {

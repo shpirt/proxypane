@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 require('./resolve.cjs');
 const {
-  CONTROL_PROTOCOL, ControlSessionClient, encodeFrame, isEndpointGoneError, MAX_RESPONSE_BYTES, parseServerMessage
+  CONTROL_PROTOCOL, ControlSessionClient, encodeFrame, isEndpointGoneError, MAX_RESPONSE_BYTES, parseRequest, parseServerMessage
 } = require('@proxypane/contract');
 
 const EPOCH1 = '11111111-2222-4333-8444-555555555555';
@@ -372,6 +372,99 @@ async function main() {
     await slowClient.attach('/tmp/sock', REV);
     const slowStop = await slowClient.stop();
     assert.equal(slowStop.ended, true);
+  }
+
+  // Automatic stops belong to one process and operation across EOF, retry,
+  // stop verification and replies that race with a replacement state event.
+  {
+    const expected = { epoch: EPOCH1, operationId: OP };
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend(tr, data) {
+        const req = parseRequest(data);
+        tr.emitText(encodeFrame({ v: CONTROL_PROTOCOL, id: req.id, ok: true,
+          epoch: EPOCH2, rev: REV, snapshot: snap() }));
+      }
+    }));
+    await assert.rejects(client.stop(undefined, undefined, expected), /stale_operation/);
+    assert.equal(client.connectionStatus, 'disconnected');
+    const launching = client.connectWithRetry('/tmp/sock', REV, 1000);
+    await assert.rejects(client.stop('/tmp/sock', REV, expected), /stale_operation/);
+    assert.deepEqual(await launching, snap());
+    assert.equal(client.currentEpoch, EPOCH2);
+    await client.close();
+  }
+
+  for (const scenario of ['knownEpoch', 'knownOp', 'reconnectEpoch', 'reconnectOp',
+    'lateReply', 'wrongAck', 'refused', 'verify', 'match', 'retry', 'terminalEof', 'manual']) {
+    const otherOp = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const expected = { epoch: EPOCH1, operationId: OP };
+    const replacement = { ...snap(), session: { ...snap().session, operationId: otherOp } };
+    const requests = [], ended = [];
+    let transport, epoch = EPOCH1, active = snap();
+    const client = new ControlSessionClient(() => {
+      transport = new FakeTransport({
+        onSend(tr, data) {
+          const req = parseRequest(data);
+          requests.push(req);
+          const reply = { v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch };
+          if (req.m === 'hello') Object.assign(reply, { rev: REV, snapshot: active });
+          if (req.m === 'subscribe') reply.snapshot = active;
+          if (req.m === 'stop') {
+            reply.snapshot = snap('ending', 'Idle');
+            if (scenario === 'verify') reply.snapshot = snap('session', 'Stopping');
+            if (scenario === 'wrongAck') reply.snapshot.session.operationId = otherOp;
+            if (scenario === 'refused') Object.assign(reply, { ok: false, error: 'stale_operation', snapshot: replacement });
+            if (scenario === 'lateReply') {
+              tr.emitText(encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch, seq: 1, snapshot: replacement }));
+            }
+          }
+          tr.emitText(encodeFrame(reply));
+          if (req.m === 'stop' && scenario === 'terminalEof') tr.emitClose('server closed');
+        }
+      });
+      return transport;
+    }, { onServiceEnded: abnormal => ended.push(abnormal) }, { reconnectMinMs: 3000 });
+    try {
+      await client.attach('/tmp/sock', REV);
+      await client.subscribe({ state: true, traffic: false });
+      if (scenario === 'knownEpoch') expected.epoch = EPOCH2;
+      if (scenario === 'knownOp') expected.operationId = otherOp;
+      if (scenario === 'retry') transport.emitClose('server closed');
+      if (scenario.startsWith('reconnect')) {
+        transport.emitClose('server closed');
+        if (scenario === 'reconnectEpoch') epoch = EPOCH2;
+        else active = replacement;
+      }
+      const result = client.stop('/tmp/sock', REV, scenario === 'manual' ? undefined : expected);
+      if (['match', 'retry', 'terminalEof', 'manual'].includes(scenario)) {
+        assert.equal((await result).ended, true);
+        assert.equal(requests.at(-1).expectedOp, scenario === 'manual' ? undefined : OP);
+        assert.deepEqual(ended, [false]);
+        continue;
+      }
+      if (scenario === 'verify') {
+        assert.equal((await result).ended, false);
+        epoch = EPOCH2;
+        active = replacement;
+        await client.verifyConnection();
+      } else {
+        await assert.rejects(result, /stale_operation/, scenario);
+      }
+      if (scenario === 'lateReply' || scenario === 'refused') active = replacement;
+      const stops = requests.filter(req => req.m === 'stop');
+      assert.deepEqual(stops.map(req => req.expectedOp),
+        ['lateReply', 'wrongAck', 'refused', 'verify'].includes(scenario) ? [OP] : [], scenario);
+      assert.deepEqual(ended, [], scenario);
+      assert.equal(client.connected, true, scenario);
+      assert.equal(client.currentEpoch, epoch, scenario);
+      assert.deepEqual(client.snapshot, active, scenario);
+      if (scenario.startsWith('reconnect') || scenario === 'verify') {
+        assert.equal(requests.filter(req => req.m === 'subscribe').length, 2, scenario);
+      }
+      await client.setMode('direct', active.session.operationId);
+    } finally {
+      await client.close();
+    }
   }
 
   // 6. Multi-byte UTF-8 split across chunks decodes cleanly.
@@ -826,10 +919,11 @@ async function main() {
             })), 1);
           } else if (req.m === 'reload') {
             setTimeout(() => tr.emitText(encodeFrame({
-              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1,
+              v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1, change: 'applied',
               snapshot: {
                 phase: 'session',
                 session: { operationId: req.reload.op, state: 'Connected', error: 'none' },
+                profileRef: req.reload.profileRef, policy: req.reload.policy,
                 reason: ''
               }
             })), 1);
@@ -855,7 +949,7 @@ async function main() {
     });
     assert.equal(probePage.results[0].delayMs, 22);
     const OP2 = '22222222-2222-4222-8222-222222222222';
-    const reloadedSnap = await client.reload(OP2, 'p1:r2', { routingMode: 'rule', dnsStrategy: 'doh', globalOutbound: '' });
+    const reloadedSnap = await client.reload(OP2, 'p1:r2', { routingMode: 'rule', dnsStrategy: 'ipv4_only', globalOutbound: '' });
     assert.equal(reloadedSnap.session.operationId, OP2);
     assert.equal(reloadedSnap.session.state, 'Connected');
     assert.equal(transports[0].closed, false);
@@ -864,7 +958,8 @@ async function main() {
 
   // The observer sees frames before the coordinator resumes from await reload().
   // Do not publish a late reply over a different operation or revision.
-  for (const scenario of ['reply', 'event', 'replaced', 'revision', 'stopping', 'lateFailure', 'wrongRef', 'wrongOp']) {
+  for (const scenario of ['reply', 'event', 'replaced', 'revision', 'stopping', 'lateFailure',
+    'wrongRef', 'wrongOp', 'wrongState', 'wrongError', 'wrongFailure']) {
     const op = '22222222-2222-4222-8222-222222222222';
     const other = '33333333-3333-4333-8333-333333333333';
     const target = REF.replace(':r1', ':r2');
@@ -882,23 +977,119 @@ async function main() {
         if (scenario === 'revision') event({ ...original, profileRef: REF.replace(':r1', ':r3') });
         if (scenario === 'stopping') event(snap('session', 'Stopping'));
         if (scenario === 'lateFailure') return tr.emitText(encodeFrame({ ...base, ok: false, error: 'reload_unsupported', snapshot: original }));
+        if (scenario === 'wrongFailure') return tr.emitText(encodeFrame({
+          ...base, ok: false, error: 'invalid_config', snapshot: { ...snap('session', 'Stopping'), profileRef: target }
+        }));
         if (scenario === 'wrongRef') applied.profileRef = REF;
         if (scenario === 'wrongOp') applied.session.operationId = other;
-        tr.emitText(encodeFrame({ ...base, snapshot: applied }));
+        if (scenario === 'wrongState') applied.session.state = 'Stopping';
+        if (scenario === 'wrongError') applied.session.error = 'start_failed';
+        tr.emitText(encodeFrame({ ...base, change: 'applied', snapshot: applied }));
       }
     }), { onSnapshot: snapshot => observed.push(snapshot) });
     await client.attach('/tmp/sock', REV);
     const result = client.reload(op, target);
     if (scenario === 'lateFailure') await assert.rejects(result, /reload_unsupported/);
-    else await result;
+    else if (scenario === 'wrongFailure') await assert.rejects(result, /invalid_config/);
+    else if (scenario === 'reply' || scenario === 'event') assert.deepEqual(await result, applied);
+    else await assert.rejects(result, /stale_operation|invalid_response/); // rejects: late reload overwrites newer event
     const last = observed.at(-1);
     const expectedOp = ['reply', 'event'].includes(scenario) ? op :
       ['replaced', 'lateFailure'].includes(scenario) ? other : OP;
-    assert.equal(last.session.operationId, expectedOp, scenario); // rejects: late reload overwrites newer event
+    if (scenario === 'event') assert.equal(observed.length, 2);
+    assert.equal(last.session.operationId, expectedOp, scenario);
     assert.equal(client.snapshot, last);
     if (scenario === 'revision') assert.equal(last.profileRef, REF.replace(':r1', ':r3'));
     if (scenario === 'stopping') assert.equal(last.session.state, 'Stopping');
+    if (scenario === 'wrongFailure') assert.deepEqual(last, original);
     await client.close();
+  }
+
+  // Outside global mode a preference-only confirmation keeps the last actual
+  // member, even when the UI supplied a different preview or an empty tag.
+  for (const [mode, saved, requested, confirmed, accepted] of [
+    ['rule', 'X', '', 'X', true], ['direct', '', 'X', '', true],
+    ['rule', 'X', '', '', false], ['rule', '', 'X', 'X', false],
+    ['global', 'X', 'Y', 'X', false]
+  ]) {
+    const policy = { routingMode: mode, dnsStrategy: 'profile', globalOutbound: saved };
+    const next = { ...policy, globalOutbound: requested, appProxyMode: 'all' };
+    const original = { ...snap(), profileRef: REF, policy };
+    const updated = { ...original, policy: { ...next, globalOutbound: confirmed } };
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend(tr, data) {
+        const req = parseRequest(data);
+        const base = { v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1 };
+        tr.emitText(encodeFrame(req.m === 'hello' ? { ...base, rev: REV, snapshot: original } :
+          { ...base, change: 'unchanged', snapshot: updated }));
+      }
+    }));
+    await client.attach('/tmp/sock', REV);
+    const result = client.reload(EPOCH2, REF, next, OP);
+    if (accepted) assert.equal(await result, 'unchanged');
+    else await assert.rejects(result, /invalid_response/);
+    assert.deepEqual(client.snapshot, accepted ? updated : original);
+    await client.close();
+  }
+
+  // Only a well-formed outcome from the original session may authorize a rebuild
+  // or confirm a policy without advancing the operation.
+  for (const scenario of ['rebuild', 'unchanged', 'unchangedEvent', 'wrongPolicy', 'wrongOrigin',
+    'wrongRevision', 'missingResult', 'missingEpoch', 'staleRebuild', 'staleSelect', 'staleMode']) {
+    const op = '22222222-2222-4222-8222-222222222222';
+    const policy = { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
+    const next = { ...policy, appProxyMode: 'only', appProxyBundles: ['com.example.app'] };
+    const original = { ...snap(), profileRef: REF, policy };
+    const updated = { ...original, policy: next };
+    const replacement = { ...original, session: { ...original.session, operationId: op } };
+    const requests = [], observed = [];
+    const client = new ControlSessionClient(() => new FakeTransport({
+      onSend(tr, data) {
+        const req = parseRequest(data);
+        const base = { v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1 };
+        if (req.m === 'hello') return tr.emitText(encodeFrame({ ...base, rev: REV, snapshot: original }));
+        requests.push(req);
+        const event = snapshot => tr.emitText(encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 1, snapshot }));
+        if (scenario.startsWith('stale')) event(replacement);
+        if (scenario === 'unchangedEvent') event(updated);
+        const rebuild = ['rebuild', 'wrongOrigin', 'wrongRevision', 'staleRebuild'].includes(scenario);
+        const response = { ...base, snapshot: rebuild ? original : updated, change: rebuild ? 'rebuild' : 'unchanged' };
+        if (scenario === 'wrongPolicy') response.snapshot = original;
+        if (scenario === 'wrongOrigin') response.snapshot = replacement;
+        if (scenario === 'wrongRevision') response.snapshot = { ...original, profileRef: 'other:r1' };
+        if (scenario === 'missingResult') delete response.change;
+        if (scenario === 'missingEpoch') delete response.epoch;
+        if (req.m !== 'reload') delete response.change;
+        if (req.m === 'set_mode') delete response.snapshot;
+        tr.emitText(encodeFrame(response));
+      }
+    }), { onSnapshot: value => observed.push(value) });
+    try {
+      await client.attach('/tmp/sock', REV);
+      if (scenario === 'rebuild') {
+        await assert.rejects(client.setMode('direct', op), /stale_operation/);
+        assert.deepEqual(requests, []);
+      }
+      const result = scenario === 'staleSelect' ? client.selectNode('Proxy', 'Backup', OP) :
+        scenario === 'staleMode' ? client.setMode('direct', OP) : client.reload(op, REF, next, OP);
+      if (scenario === 'rebuild') assert.equal(await result, 'rebuild');
+      else if (scenario.startsWith('unchanged')) assert.equal(await result, 'unchanged');
+      else await assert.rejects(result, /invalid.response|stale_operation/, scenario);
+      assert.equal(requests[0].expectedOp, OP);
+      assert.deepEqual(client.snapshot, scenario.startsWith('stale') ? replacement :
+        scenario.startsWith('unchanged') ? updated : original, scenario);
+      assert.equal(observed.length, scenario.startsWith('stale') || scenario.startsWith('unchanged') ? 2 : 1, scenario);
+      assert.equal(client.snapshot, observed.at(-1));
+    } finally {
+      await client.close();
+    }
+  }
+
+  for (const invalid of [{ change: 'unexpected' }, { change: 'rebuild', ok: false },
+    { change: 'unchanged', snapshot: undefined }, { change: 'applied', error: 'reload_failed' }]) {
+    assert.throws(() => parseServerMessage(JSON.stringify({
+      v: CONTROL_PROTOCOL, id: 1, ok: true, epoch: EPOCH1, snapshot: snap(), ...invalid
+    })), /invalid_response/);
   }
 
   // 17. verifyConnection() detects silent peer death on foreground resume and fires onServiceEnded(true).

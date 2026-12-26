@@ -453,6 +453,51 @@ async function main() {
   }
   const live = { cancelled: false, whenCancelled: new Promise(() => {}) };
   {
+    // The extension knows the immutable revision's original DNS and the signed bundle.
+    // Both toggles change the user's preference without changing the core or the TUN.
+    const initial = profile({ inbounds: [{ type: 'tun', include_package: ['org.example.browser'] }] });
+    initial.dns.strategy = 'prefer_ipv4';
+    const f = preparationFixture(body(initial));
+    const driver = new ResourceSessionDriver(f.preparation);
+    const reloads = [], modes = [];
+    f.binding.sessionReload = async (fd, config) => { reloads.push([fd, JSON.parse(config).dns.strategy]); };
+    f.binding.sessionSetMode = async mode => { modes.push(mode); };
+    const fromProfile = { routingMode: 'rule', globalOutbound: '', dnsStrategy: 'profile' };
+    const explicit = { ...fromProfile, dnsStrategy: 'prefer_ipv4', appProxyMode: 'only',
+      appProxyBundles: ['com.example.self', 'org.example.browser'] };
+    await driver.start(ref, live, fromProfile);
+    assert.equal(await driver.reload(ref, live, explicit, fromProfile), 'unchanged');
+    assert.equal(await driver.reload(ref, live, fromProfile, explicit), 'unchanged');
+    assert.deepEqual(reloads, []);
+    assert.deepEqual(modes, ['rule']);
+    const changed = { ...explicit, dnsStrategy: 'ipv6_only' };
+    assert.equal(await driver.reload(ref, live, changed, fromProfile), 'applied');
+    assert.equal(await driver.reload(ref, live, fromProfile, changed), 'applied');
+    assert.deepEqual(reloads, [[5, 'ipv6_only'], [5, 'prefer_ipv4']]);
+    assert.deepEqual(modes, ['rule', 'rule', 'rule']);
+    const next = { ...explicit, appProxyBundles: ['org.example.other'] };
+    assert.equal(await driver.reload(ref, live, next, fromProfile), 'rebuild');
+    await assert.rejects(driver.reload(ref, live, { ...explicit, appProxyMode: 'except' }, fromProfile),
+      { code: 'profile_unsupported:apps.self_excluded', nonDestructive: true });
+    assert.equal(reloads.length, 2);
+    assert.equal(f.plans.length, 1);
+    await driver.release();
+  }
+  {
+    // A missing strategy cannot establish equivalence with an explicit preference.
+    const f = preparationFixture();
+    const driver = new ResourceSessionDriver(f.preparation);
+    const reloads = [];
+    f.binding.sessionReload = async (_, config) => { reloads.push(JSON.parse(config).dns.strategy); };
+    const policy = { routingMode: 'rule', globalOutbound: '', dnsStrategy: 'profile' };
+    const explicit = { ...policy, dnsStrategy: 'prefer_ipv4' };
+    await driver.start(ref, live, policy);
+    assert.equal(await driver.reload(ref, live, explicit, policy), 'applied');
+    assert.equal(await driver.reload(ref, live, policy, explicit), 'applied');
+    assert.deepEqual(reloads, ['prefer_ipv4', undefined]);
+    await driver.release();
+  }
+  {
     // Explicitly listing the implicit self bundle must not force a new TUN on reload.
     const only = bundles => body(profile({ inbounds: [{ type: 'tun', include_package: bundles }] }));
     const implicit = only(['org.example.browser']);
@@ -465,9 +510,9 @@ async function main() {
       f.binding.sessionReload = async fd => { reloads.push(fd); };
       await driver.start(ref, live);
       f.source.readBody = async () => replacement;
-      await driver.reload('next', live);
+      assert.equal(await driver.reload('next', live), 'applied');
       f.source.readBody = async () => only(['org.example.other']);
-      await assert.rejects(driver.reload('changed', live), { code: 'tunnel_plan_changed', nonDestructive: true });
+      assert.equal(await driver.reload('changed', live), 'rebuild');
       assert.deepEqual(reloads, [5]);
       await driver.release();
     }
@@ -821,8 +866,9 @@ async function main() {
       const pending = await f.preparation.prepareReload(next, live);
       assert.equal(pending.globalSelectorTag, '__pp_global___1');
       assert.equal(f.preparation.globalSelectorTag(), '__pp_global__');
-      f.preparation.commitGlobalSelectorTag(pending.globalSelectorTag);
+      f.preparation.commitGlobalSelectorTag(pending.globalSelectorTag, pending.sharedGlobalSelector);
       assert.equal(f.preparation.globalSelectorTag(), '__pp_global___1');
+      assert.equal(f.preparation.globalSelectorTag('shared'), '');
     }
 
     // Explicit clash_mode rules with 1 proxy yield empty globalSelectorTag; with user selector reuse it; with static >1 proxies inject __pp_global__.
@@ -853,6 +899,16 @@ async function main() {
     const expSelCaps = analyzeSingBoxRouting(explicitSelectorProfile);
     assert.equal(expSelCaps.globalSelectorTag, 'GLOBAL');
     assert.equal(expSelCaps.globalSelection, 'shared');
+    {
+      const f = preparationFixture(explicitSelectorProfile);
+      await f.preparation.prepare(ref, live);
+      assert.equal(f.preparation.globalSelectorTag('shared'), 'GLOBAL');
+      f.source.readBody = async () => multiRuleProfile;
+      const pending = await f.preparation.prepareReload(ref.replace(':r3', ':r4'), live);
+      assert.equal(f.preparation.globalSelectorTag('shared'), 'GLOBAL');
+      f.preparation.commitGlobalSelectorTag(pending.globalSelectorTag, pending.sharedGlobalSelector);
+      assert.equal(f.preparation.globalSelectorTag('shared'), '');
+    }
     assert.deepEqual(expSelCaps.globalCandidates, ['proxy', 'backup']);
     assert.equal(expSelCaps.defaultGlobalOutbound, 'proxy');
     const expSelDerived = deriveSingBox(explicitSelectorProfile, {

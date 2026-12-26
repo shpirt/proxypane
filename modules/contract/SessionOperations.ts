@@ -19,8 +19,7 @@ export function sessionCommandBusy(flags: SessionBusyFlags): boolean {
   return sessionVisiblyBusy(flags) || flags.switchingPolicy;
 }
 
-// Manual reconnect and reload fallback accept start admission. PolicySwitch
-// owns the separate stop/start failure outcomes and Connected confirmation.
+// The caller owns start confirmation. A profile replacement waits for Connected.
 export async function restartSession(
   disconnect: () => Promise<boolean>,
   settle: () => Promise<void>,

@@ -62,6 +62,7 @@ function setupHarness(overrides = {}) {
     stopErrors: [],
     stopResult: { ended: true, snapshot: makeSnapshot('ending', 'Idle', 'op-1') },
     reloadError: null,
+    reloadResult: undefined,
     selectNodeError: null,
     setModeError: null,
     groupsPages: [
@@ -102,15 +103,18 @@ function setupHarness(overrides = {}) {
       client.connected = true;
       client.connectionStatus = 'connected';
       session.observeStatus('connected');
+      // Simulate a legacy initial event. Controlled replacements must confirm the full revision.
+      if (session.snapshot().connectBusy || session.snapshot().policyRestarting) snap.profileRef = ref;
       session.observeSnapshot(snap);
-      return snap;
+      return { ...snap, profileRef: ref };
     },
     async reload(op, ref, policy) {
       calls.push(['reload', op, ref, policy]);
       if (client.reloadError !== null) {
         throw client.reloadError;
       }
-      const snap = makeSnapshot('session', 'Connected', op);
+      if (client.reloadResult) return client.reloadResult;
+      const snap = { ...makeSnapshot('session', 'Connected', op), profileRef: ref, policy };
       session.observeSnapshot(snap);
       return snap;
     },
@@ -187,7 +191,7 @@ function setupHarness(overrides = {}) {
       nodesCtrl?.runLoadGroups(ifEmptyOnly);
     },
     reflectOfflineSelection: (group, node) => nodesCtrl.reflectOfflineSelection(group, node),
-    takeOverSelection: group => nodesCtrl?.takeOverSelection(group),
+    takeOverSelection: overrides.takeOverSelection ?? (group => nodesCtrl?.takeOverSelection(group)),
     onNodesClear: () => { nodesCtrl?.clearRuntime(); },
     onReplaySavedNodes: (opId, profileId, profileRef, epoch, policySelector) => {
       nodesCtrl?.replaySavedSelections(opId, profileId, profileRef, epoch, policySelector);

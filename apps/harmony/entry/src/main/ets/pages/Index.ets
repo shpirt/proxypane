@@ -510,12 +510,10 @@ struct Index {
 
           TabContent() {
             ProfilesTab({
-              profileSwitch: this.session.profileSwitch,
+              session: this.session,
               onRecover: (): void => { this.switchTab(0); },
               widthBp: this.currentWidthBp(),
               catalog: this.catalog,
-              runningProfileId: this.session.runningProfileId,
-              sessionActive: this.session.active,
               forms: this.forms,
               controller: this.runtime.profileCtrl
             })
@@ -589,8 +587,7 @@ struct Index {
           forms: this.forms,
           preferType: this.sheetPreferType(),
           catalog: this.catalog,
-          runningProfileId: this.session.runningProfileId,
-          sessionActive: this.session.active,
+          session: this.session,
           controller: this.runtime.profileCtrl,
           onManage: (): void => { this.switchTab(2); }
         })

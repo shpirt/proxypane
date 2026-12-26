@@ -39,6 +39,12 @@ async function checkPowerCommands() {
     const s = h.session;
     if (!['idle', 'offlineEdit', 'starting'].includes(phase)) await s.connectVpn();
     let pending;
+    if (phase === 'hot') h.client.setMode = () => gate.promise;
+    if (phase === 'restart') {
+      h.client.reloadResult = 'rebuild';
+      const stop = h.client.stop;
+      h.client.stop = async (...args) => { await gate.promise; return stop(...args); };
+    }
     if (phase === 'starting') s.runConnect();
     if (phase === 'offlineEdit' || phase === 'hot') pending = s.changeRoutingMode('direct');
     if (phase === 'restart') pending = s.applyPolicyChange({ ...s.currentPolicy(), appProxyMode: 'all' });
@@ -91,12 +97,12 @@ async function checkRestartConfirmation() {
     assert.equal(await s.connectVpn(), true);
     h.calls.length = 0;
     if (path === 'manual') h.client.reload = undefined;
-    else h.client.reloadError = Error('tunnel_plan_changed');
+    else h.client.reloadResult = 'rebuild';
     let request;
     h.client.start = async (op, ref, policy) => {
       h.calls.push(['start']);
       request = { op, profileRef: ref, policy };
-      const ack = makeSnapshot('session', 'Starting', op);
+      const ack = { ...makeSnapshot('session', 'Starting', op), profileRef: ref };
       s.observeStatus('connected');
       s.observeSnapshot(ack);
       return ack;
@@ -109,19 +115,20 @@ async function checkRestartConfirmation() {
     await drain();
     const order = h.calls.map(([name]) => name).filter(name => ['reload', 'stop', 'settle', 'start'].includes(name));
     const expected = ['stop', 'settle', 'start'];
-    if (path === 'profile' || path === 'policy') expected.unshift('reload');
+    if (path !== 'manual') expected.unshift('reload');
     assert.deepEqual(order, expected, path);
     assert.equal(s.isSessionConnected(), false);
-    assert.equal(s.snapshot().connectBusy, false, path);
+    assert.equal(s.snapshot().connectBusy, path === 'profile', path);
     assert.equal(s.snapshot().policyRestarting, controlled, path);
     assert.equal(s.canCancelUi(), !controlled, path);
     assert.deepEqual(h.persistedPolicies, []);
     s.observeSnapshot({ ...makeSnapshot('session', 'Connected', request.op),
       profileRef: request.profileRef, policy: request.policy });
     await pending;
+    await drain();
     assert.equal(s.isSessionConnected(), true);
     assert.equal(s.snapshot().policyRestarting, false);
-    assert.deepEqual(h.persistedPolicies, controlled ? [request.policy] : [], path);
+    assert.deepEqual(h.persistedPolicies, path === 'manual' ? [] : [request.policy], path);
     s.dispose();
     h.nodesCtrl.dispose();
   }

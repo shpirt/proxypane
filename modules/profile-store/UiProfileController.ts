@@ -19,6 +19,13 @@ export interface PickedJsonFile {
   content: string;
 }
 
+type ApplyResult = 'applied' | 'disconnected' | 'unconfirmed' | 'offline';
+
+interface ProfileSession {
+  runningId: string;
+  current: () => boolean;
+}
+
 export interface UiProfilePorts {
   manager: ProfileManager;
   translate: (key: string, args?: string[]) => string;
@@ -31,8 +38,8 @@ export interface UiProfilePorts {
   onNeedsUrlFix: (id: string) => void;
   onStateChange: (state: UiProfileState) => void;
   onSelectedLoaded: (meta: ProfileMeta | undefined, current: () => boolean) => Promise<void>;
-  onProfileSelectedByUser?: (meta: ProfileMeta) => void;
-  onProfileContentChanged?: (meta: ProfileMeta) => void;
+  captureSession: () => () => boolean;
+  applyProfileRevision: (ref: string) => Promise<ApplyResult>;
   onProfileDeleted: (id: string) => void;
   onShow: (kind: string, text: string) => void;
   onToast: (message: string) => void;
@@ -175,6 +182,7 @@ export class UiProfileController {
       return;
     }
     this.profileBusy = true;
+    this.profileStatusMessage = '';
     this.emit();
     action().catch((error: Error): void => {
       this.ports.onShow('message', formatProfileActionLog('Profile action failed', error as Object));
@@ -238,17 +246,69 @@ export class UiProfileController {
     } catch (error) {
       if (!current()) return undefined;
       const code = error instanceof StoreError ? (error as StoreError).code : 'store_error';
+      // A successful write may already have replaced the selection on disk.
+      // Keep the list available for retry, but never start from its stale reference.
+      this.selectedProfileId = '';
+      this.selectedMeta = undefined;
+      this.hasSelectedProfile = false;
       this.catalogError = code;
+      // Invalidate the offline view even when selectedId() or list() failed before projection.
+      try {
+        await this.ports.onSelectedLoaded(undefined, current);
+      } catch (projectionError) {
+        // Preserve the read error and the original session's stop path if the observer fails.
+        if (current()) this.ports.onShow('message', formatProfileActionLog('Clear selection failed', projectionError as Object));
+      }
+      if (!current()) return undefined;
       this.ports.onShow('profile', 'profile.unreadable');
       this.emit();
-      return undefined;
+      // A failed read still belongs to this write unless a newer read has superseded it.
+      return generation;
     }
   }
 
-  private matchesRevision(target: ProfileMeta): boolean {
+  // Capture before the picker, download or store write. A later connection never inherits this request.
+  private captureSession(id?: string): ProfileSession | undefined {
+    if (!this.ports.isVpnActive()) return undefined;
+    const runningId = this.ports.getRunningProfileId?.() ?? '';
+    if (id !== undefined && runningId && id !== runningId) return undefined;
+    return { runningId, current: this.ports.captureSession() };
+  }
+
+  private async finishChange(session: ProfileSession | undefined, target: ProfileMeta, saved: string): Promise<void> {
     const item = this.profiles.find((meta: ProfileMeta): boolean => meta.id === target.id);
-    return item !== undefined && item.status !== 'unreadable' && item.current !== null &&
-      sameProfileRevision(item, target);
+    if (!this.catalogError && (!item || !sameProfileRevision(item, target))) return;
+    const readable = !this.catalogError && item?.status !== 'unreadable' && target.current !== null;
+    if (!session || !this.ports.isVpnActive()) {
+      if (readable && saved) this.notifyStatus(saved);
+      return;
+    }
+    const generation = this.refreshGeneration;
+    let result: ApplyResult = 'unconfirmed';
+    try {
+      if (session.runningId && session.current()) {
+        // A failed earlier switch can leave a different selection. Never activate it on refresh.
+        if (readable && target.current && this.selectedProfileId === target.id) {
+          result = await this.ports.applyProfileRevision(formatProfileRef(target.id, target.current.rev));
+        } else if (await this.ports.disconnectVpn()) {
+          result = 'disconnected';
+        }
+      }
+    } catch (_error) {
+      // The store commit already succeeded. An IPC error cannot establish the state of the tunnel.
+      result = 'unconfirmed';
+    }
+    if (generation !== this.refreshGeneration) return;
+    if (result === 'applied') {
+      this.notifyStatus(saved ? this.ports.translate('profile_update_applied', [saved]) :
+        this.ports.translate('profile_applied'));
+    } else if (result === 'disconnected') {
+      this.notifyStatus(this.ports.translate('profile_apply_disconnected'));
+    } else if (result === 'offline') {
+      if (saved) this.notifyStatus(saved);
+    } else {
+      this.notifyStatus(this.ports.translate('profile_apply_unconfirmed'));
+    }
   }
 
   // Keep this separate from profileBusy: a controlled restart must be allowed to start the VPN.
@@ -263,13 +323,13 @@ export class UiProfileController {
   }
 
   private async select(id: string): Promise<void> {
+    const session = this.captureSession();
     try {
       const meta = await this.ports.manager.select(id);
       this.actionError = '';
-      this.ports.onShow('message', 'profile.selected');
       if (await this.readCatalog() === this.refreshGeneration &&
-        this.selectedProfileId === meta.id && this.matchesRevision(meta)) {
-        this.ports.onProfileSelectedByUser?.(meta);
+        (this.catalogError || this.selectedProfileId === meta.id)) {
+        await this.finishChange(session, meta, '');
       }
     } catch (error) {
       this.actionError = profileActionCode(error as Object);
@@ -358,7 +418,7 @@ export class UiProfileController {
     try {
       const outcome = await this.ports.manager.refreshSubscription(id, target);
       this.pendingRefreshErrors.delete(id);
-      this.ports.onShow('message', `profile.updated rev=${outcome.meta.current?.rev ?? 0}`);
+      this.ports.onShow('message', `profile.saved rev=${outcome.meta.current?.rev ?? 0}`);
       return outcome;
     } catch (error) {
       const code = profileActionCode(error as Object);
@@ -383,19 +443,16 @@ export class UiProfileController {
       return;
     }
     this.runProfile(async (): Promise<void> => {
+      const session = this.captureSession(id);
       this.refreshingProfileId = id;
       this.emit();
       try {
         const outcome = await this.refreshSubscriptionInternal(target);
         // Failure timestamps and error codes are stored even when the revision is unchanged.
-        if (await this.readCatalog() === this.refreshGeneration &&
-          outcome !== undefined && this.matchesRevision(outcome.meta)) {
-          if (outcome.changed !== false) {
-            this.ports.onProfileContentChanged?.(outcome.meta);
-            this.notifyStatus(this.ports.translate('subscription_updated'));
-          } else {
-            this.notifyStatus(this.ports.translate('subscription_current'));
-          }
+        if (await this.readCatalog() === this.refreshGeneration && outcome !== undefined) {
+          const changed = outcome.changed !== false;
+          await this.finishChange(changed ? session : undefined, outcome.meta, changed ?
+            this.ports.translate('subscription_updated') : this.ports.translate('subscription_current'));
         }
       } finally {
         this.refreshingProfileId = '';
@@ -414,6 +471,10 @@ export class UiProfileController {
       return;
     }
     this.runProfile(async (): Promise<void> => {
+      const session = this.captureSession();
+      const runningId = session?.runningId ?? '';
+      const activeIndex = subscriptions.findIndex((p: ProfileMeta): boolean => p.id === runningId);
+      if (activeIndex >= 0) subscriptions.push(subscriptions.splice(activeIndex, 1)[0]);
       const results = new Map<string, ProfileOperationResult>();
       const failures = new Map<string, ProfileMeta>();
       for (const target of subscriptions) {
@@ -429,6 +490,11 @@ export class UiProfileController {
       }
       this.refreshingProfileId = '';
       if (await this.readCatalog() !== this.refreshGeneration) return;
+      if (this.catalogError) {
+        const active = results.get(runningId);
+        if (active && active.changed !== false) await this.finishChange(session, active.meta, '');
+        return;
+      }
       // A removed or replaced subscription belongs to neither the success nor the failure count.
       let okCount = 0;
       let failed = 0;
@@ -439,27 +505,28 @@ export class UiProfileController {
         const outcome = results.get(item.id);
         if (outcome === undefined || !sameProfileRevision(item, outcome.meta)) continue;
         okCount++;
-        if (outcome.changed !== false && item.status !== 'unreadable' && this.isRunningProfile(item.id)) {
+        if (session && outcome.changed !== false && (!runningId || item.id === runningId)) {
           changedRunningMeta = outcome.meta;
         }
       }
-      if (changedRunningMeta !== undefined) {
-        this.ports.onProfileContentChanged?.(changedRunningMeta);
-      }
       if (okCount + failed === 0) return;
+      let message: string;
       if (okCount === 0) {
-        this.notifyStatus(this.ports.translate('updates_failed', [String(failed)]));
+        message = this.ports.translate('updates_failed', [String(failed)]);
       } else if (failed === 0) {
-        this.notifyStatus(this.ports.translate('subscriptions_updated', [String(okCount)]));
+        message = this.ports.translate('subscriptions_updated', [String(okCount)]);
       } else {
-        this.notifyStatus(this.ports.translate('subscription_updates_mixed', [String(okCount), String(failed)]));
+        message = this.ports.translate('subscription_updates_mixed', [String(okCount), String(failed)]);
       }
+      if (changedRunningMeta) await this.finishChange(session, changedRunningMeta, message);
+      else this.notifyStatus(message);
       this.emit();
     });
   }
 
   replaceLocal(id: string): void {
     this.runProfile(async (): Promise<void> => {
+      const session = this.captureSession(id);
       try {
         const picked = await this.ports.pickJsonFile();
         if (picked === undefined) {
@@ -467,13 +534,11 @@ export class UiProfileController {
         }
         const outcome = await this.ports.manager.replaceLocalProfile(id, picked.content);
         this.actionError = '';
-        if (await this.readCatalog() !== this.refreshGeneration || !this.matchesRevision(outcome.meta)) return;
-        if (outcome.changed !== false) {
-          this.ports.onProfileContentChanged?.(outcome.meta);
-          this.notifyStatus(this.ports.translate('reimported', [String(outcome.meta.name)]));
-        } else {
-          this.notifyStatus(this.ports.translate('profile_unchanged', [String(outcome.meta.name)]));
-        }
+        if (await this.readCatalog() !== this.refreshGeneration) return;
+        const changed = outcome.changed !== false;
+        await this.finishChange(changed ? session : undefined, outcome.meta, changed ?
+          this.ports.translate('reimported', [outcome.meta.name]) :
+          this.ports.translate('profile_unchanged', [outcome.meta.name]));
       } catch (error) {
         this.actionError = profileActionCode(error as Object);
         this.ports.onShow('message', formatProfileActionLog('Reimport refused', error as Object));

@@ -203,8 +203,8 @@ class ProductionSessions implements SessionFactory {
     return this.preparation.logMode();
   }
 
-  globalSelectorTag(): string {
-    return this.preparation.globalSelectorTag();
+  globalSelectorTag(scope: 'shared' | 'any'): string {
+    return this.preparation.globalSelectorTag(scope);
   }
 }
 
@@ -235,7 +235,7 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
       setLocalDns: input.mode !== undefined ?
         (servers: string[]): Promise<void> => input.mode!.sessionSetLocalDns(JSON.stringify(servers)) : undefined,
       closeIdleConnections: input.mode !== undefined ? (): Promise<void> => input.mode!.sessionCloseIdleConnections() : undefined,
-      globalSelectorTag: (): string => sessions.globalSelectorTag()
+      globalSelectorTag: (scope: 'shared' | 'any'): string => sessions.globalSelectorTag(scope)
     });
   host.open();
   return host;

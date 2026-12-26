@@ -25,7 +25,7 @@ export interface UiNodesState {
 
 export interface UiNodesClient {
   listGroups(offset: number, limit: number): Promise<GroupsPage>;
-  selectNode(groupId: string, nodeId: string): Promise<void>;
+  selectNode(groupId: string, nodeId: string, expectedOp?: string): Promise<void>;
   probeNodes(args: ProbeArgs): Promise<ProbePage>;
 }
 
@@ -464,7 +464,7 @@ export class UiNodesController {
     replay: StartupReplay, groupId: string, member: string, routing: ProfileRoutingCapabilities | undefined
   ): Promise<boolean> {
     try {
-      await this.ports.client.selectNode(groupId, member);
+      await this.ports.client.selectNode(groupId, member, this.ports.getOperationId());
     } catch (_error) {
       if (replay.current()) this.ports.onLog('replay_failed');
       return false;
@@ -563,7 +563,7 @@ export class UiNodesController {
         profileId: isCurrent() ? this.ports.getRunningProfileId() : '',
         operationId: this.ports.getOperationId()
       }),
-      selectNode: (gId: string, nId: string): Promise<void> => this.ports.client.selectNode(gId, nId),
+      selectNode: (gId: string, nId: string): Promise<void> => this.ports.client.selectNode(gId, nId, captured.operationId),
       persist: (pId: string, gId: string, nId: string): Promise<boolean | void> =>
         this.ports.persistNodeSelection(pId, gId, nId),
       onApplied: async (_captured: OnlineSelectionIdentity, persistedOk: boolean): Promise<void> => {

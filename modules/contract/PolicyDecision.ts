@@ -1,57 +1,65 @@
+import { validNodeId } from './ControlProtocol';
 import { outboundChange } from './OutboundPolicy';
-import { ProfileRoutingCapabilities, sameAppProxyPolicy, SessionPolicy } from './RoutingPolicy';
+import { ProfileRoutingCapabilities, sameAppProxyPolicy, SessionPolicy, validSessionPolicy } from './RoutingPolicy';
 
 export interface PolicyContext {
   existing: boolean;
   connected: boolean;
-  reloadAvailable: boolean;
   selectedRef: string;
 }
 
-type NonHotAction = 'offline' | 'reload' | 'restart';
-type PolicyAction = NonHotAction | 'hot' | 'choose' | 'directUnsupported';
+type PolicyAction = 'offline' | 'hot' | 'apply' | 'choose' | 'unchanged' | 'refused';
 
 export interface PolicyDecision {
   action: PolicyAction;
   policy: SessionPolicy;
   selectMember: boolean;
   changeMode: boolean;
+  reason?: string;
 }
 
-// Re-evaluate after a rejected hot operation. A changed application scope
-// requires a new platform tunnel regardless of reload support.
-export function nonHotAction(context: PolicyContext, current: SessionPolicy, next: SessionPolicy): NonHotAction {
-  if (!context.existing) return 'offline';
-  return context.connected && context.reloadAvailable && context.selectedRef.length > 0 &&
-    sameAppProxyPolicy(current, next) ? 'reload' : 'restart';
+function refused(policy: SessionPolicy, reason: string): PolicyDecision {
+  return { action: 'refused', policy: policy, selectMember: false, changeMode: false, reason: reason };
 }
 
+// Only the Extension can compare the effective tunnel and core settings. A live
+// mode/member command is scoped to the running revision, independent of the picker.
 export function decidePolicyChange(
   context: PolicyContext, current: SessionPolicy, next: SessionPolicy, routing: ProfileRoutingCapabilities | undefined,
   member: string, activePolicy: SessionPolicy | undefined
 ): PolicyDecision {
+  if (context.existing && !context.connected) return refused(next, 'not_running');
   if (next.routingMode === 'direct' && routing && !routing.directSupported) {
-    return { action: 'directUnsupported', policy: next, selectMember: false, changeMode: false };
+    return refused(next, 'policy_direct_unsupported');
+  }
+  if (next.routingMode === 'global' && routing) {
+    if (!routing.globalSupported) return refused(next, routing.globalReason || 'policy_global_no_proxy');
+    if (next.globalOutbound && !routing.globalCandidates.includes(next.globalOutbound)) {
+      return refused(next, 'policy_global_outbound');
+    }
   }
   const change = outboundChange(next, routing, current.routingMode, member, activePolicy);
-  if (!change) {
-    return { action: 'choose', policy: next, selectMember: false, changeMode: false };
-  }
+  if (!change) return { action: 'choose', policy: next, selectMember: false, changeMode: false };
   const mode = change.policy.routingMode !== current.routingMode;
-  const hot = context.connected && sameAppProxyPolicy(current, change.policy) &&
-    change.policy.dnsStrategy === current.dnsStrategy && (mode || change.selectMember) &&
-    (!change.selectMember || (routing?.globalSelectorTag ?? '').length > 0);
-  return {
-    action: hot ? 'hot' : nonHotAction(context, current, change.policy),
-    policy: change.policy,
-    selectMember: change.selectMember,
-    changeMode: mode
-  };
-}
-
-export function permitsFallback(stage: 'hot' | 'reload', code: string): boolean {
-  if (stage === 'hot') {
-    return code === 'mode_unavailable' || code === 'mode_not_found' || code === 'group_not_found';
+  const selection = change.selectMember && routing?.globalSelection !== 'none';
+  if (!validSessionPolicy(change.policy)) return refused(next, 'invalid_policy');
+  if (selection && !validNodeId(routing?.globalSelectorTag)) {
+    return refused(next, 'policy_global_outbound');
   }
-  return code === 'tunnel_plan_changed' || code === 'reload_unsupported';
+  let action: PolicyAction = 'offline';
+  if (context.connected) {
+    if (!sameAppProxyPolicy(current, change.policy) || change.policy.dnsStrategy !== current.dnsStrategy) {
+      action = 'apply';
+    } else if (mode || change.selectMember) {
+      if (!routing || (selection && !routing.globalSelectorTag) ||
+        (change.selectMember && !selection && routing.globalCandidates.length !== 1)) {
+        return refused(next, 'mode_unavailable');
+      }
+      // A fixed Global route has no selector, even when consent was required.
+      action = mode || selection ? 'hot' : 'unchanged';
+    } else {
+      action = 'unchanged';
+    }
+  }
+  return { action: action, policy: change.policy, selectMember: selection, changeMode: mode };
 }

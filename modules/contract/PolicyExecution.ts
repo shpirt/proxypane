@@ -1,6 +1,6 @@
 import { ServiceSnapshot } from './ControlProtocol';
 import { OnlineSelectionIdentity } from './NodeSelection';
-import { permitsFallback, PolicyDecision } from './PolicyDecision';
+import { PolicyDecision } from './PolicyDecision';
 import { UiSessionClientLike } from './SessionLifecycle';
 
 export interface PolicyOwner extends OnlineSelectionIdentity {
@@ -20,7 +20,7 @@ export function confirmReload(
   } else if (!original) {
     return 'stale';
   }
-  if ((reply.profileRef && reply.profileRef !== ref) || reply.phase !== 'session' ||
+  if (reply.profileRef !== ref || reply.phase !== 'session' ||
     reply.session.operationId !== op || reply.session.state !== 'Connected' || reply.session.error !== 'none') {
     return 'invalid';
   }
@@ -28,7 +28,7 @@ export function confirmReload(
 }
 
 interface HotResult {
-  outcome: 'applied' | 'failed' | 'fallback';
+  outcome: 'applied' | 'failed';
   memberApplied: boolean;
   code: string;
 }
@@ -36,21 +36,21 @@ interface HotResult {
 // The member and mode are separate writes. Only the original session may
 // receive the second RPC. The caller rechecks ownership before publication.
 export async function executeHotChange(
-  client: UiSessionClientLike, decision: PolicyDecision, group: string, current: () => boolean
+  client: UiSessionClientLike, decision: PolicyDecision, group: string, expectedOp: string, current: () => boolean
 ): Promise<HotResult | undefined> {
   let memberApplied = false;
   try {
     if (decision.selectMember) {
-      await client.selectNode(group, decision.policy.globalOutbound);
+      await client.selectNode(group, decision.policy.globalOutbound, expectedOp);
       memberApplied = true;
     }
     if (decision.changeMode) {
       if (!current()) return undefined;
-      await client.setMode(decision.policy.routingMode);
+      await client.setMode(decision.policy.routingMode, expectedOp);
     }
     return { outcome: 'applied', memberApplied, code: '' };
   } catch (error) {
     const code = (error as Error)?.message ?? 'mode_set_failed';
-    return { outcome: permitsFallback('hot', code) ? 'fallback' : 'failed', memberApplied, code };
+    return { outcome: 'failed', memberApplied, code };
   }
 }

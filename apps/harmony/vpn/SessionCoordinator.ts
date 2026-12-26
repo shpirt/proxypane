@@ -1,4 +1,7 @@
-import { SESSION_START_TIMEOUT_MS, Cancellation, SessionDriver, SessionError, SessionPolicy, SessionSnapshot, SessionState } from '@proxypane/contract';
+import {
+  SESSION_START_TIMEOUT_MS, Cancellation, SessionChangeResult, SessionDriver, SessionError, SessionPolicy,
+  SessionSnapshot, SessionState
+} from '@proxypane/contract';
 import { ReloadError } from './ResourceSessionDriver';
 
 class Operation implements Cancellation {
@@ -21,24 +24,21 @@ class Operation implements Cancellation {
   }
 }
 
-const NON_DESTRUCTIVE_RELOAD_CODES = new Set<string>([
-  'tunnel_plan_changed',
-  'invalid_config',
-  'reload_unsupported',
-  'not_running',
-  'prepare_failed',
-  'invalid_argument',
-  'allocation_failed',
-  'work_unavailable'
-]);
-
-function isNonDestructiveReloadError(error: unknown): boolean {
-  if (error instanceof ReloadError) {
-    return error.nonDestructive;
+function mustStopAfterChangeFailure(error: unknown, switching: boolean): boolean {
+  const failure = ReloadError.fromCore(error);
+  const code = failure.code;
+  if (failure.nonDestructive) {
+    return switching && code !== 'busy' && code !== 'cancelled' && code !== 'stale_operation';
   }
-  const code = (error as { code?: unknown } | undefined)?.code;
-  const tag = typeof code === 'string' && code.length > 0 ? code : ((error as Error | undefined)?.message ?? '');
-  return NON_DESTRUCTIVE_RELOAD_CODES.has(tag) || tag.startsWith('profile_') || tag.startsWith('store_');
+  // A refused policy may keep the same revision. A failed switch cannot keep routing through the old one.
+  return switching || error instanceof ReloadError ||
+    !(code === 'prepare_failed' || code.startsWith('profile_') || code.startsWith('store_'));
+}
+
+interface CompletedChange {
+  operationId: string;
+  profileRef: string;
+  result: SessionChangeResult;
 }
 
 /** Called on the Extension's single event loop. Only this object may invoke its driver. */
@@ -47,10 +47,11 @@ export class SessionCoordinator {
   private currentOperationId: string = '';
   private currentProfileRef: string = '';
   private currentPolicy: SessionPolicy | undefined;
-  private appliedReloadOps: Set<string> = new Set<string>();
+  private completedChanges: Set<string> = new Set<string>();
+  private lastChange?: CompletedChange;
   private state: SessionState = 'Idle';
   private error: SessionError = 'none';
-  private starting: Promise<void> = Promise.resolve();
+  private acquisition: Promise<void | SessionChangeResult> = Promise.resolve();
   private reloading: boolean = false;
   private stopping: Promise<SessionSnapshot> | undefined;
 
@@ -72,10 +73,10 @@ export class SessionCoordinator {
     this.observer = observer;
   }
 
-  private notify(): void {
+  private notify(policyChanged: boolean = false): void {
     const snap = this.snapshot();
     const key = `${snap.operationId}|${snap.state}|${snap.error}`;
-    if (key === this.lastNotifiedKey) {
+    if (!policyChanged && key === this.lastNotifiedKey) {
       return;
     }
     this.lastNotifiedKey = key;
@@ -136,7 +137,8 @@ export class SessionCoordinator {
     this.currentOperationId = operationId;
     this.currentProfileRef = profileRef;
     this.currentPolicy = policy !== undefined ? { ...policy } : undefined;
-    this.appliedReloadOps.clear();
+    this.completedChanges.clear();
+    this.lastChange = undefined;
     this.state = 'Starting';
     this.error = 'none';
     this.notify();
@@ -147,7 +149,7 @@ export class SessionCoordinator {
       }
     }, this.startTimeoutMs);
     // Defer driver invocation so even a synchronous throw enters the same failure cleanup.
-    this.starting = Promise.resolve().then(async (): Promise<void> => {
+    this.acquisition = Promise.resolve().then(async (): Promise<void> => {
       try {
         if (!operation.cancelled) {
           await this.driver.start(profileRef, operation, policy);
@@ -169,11 +171,9 @@ export class SessionCoordinator {
     return this.snapshot();
   }
 
-  /** Atomically reloads the core inside an already-Connected session. Non-destructive failures
-   * (e.g. invalid config or tunnel_plan_changed) preserve Connected and the previous operationId;
-   * fatal core failures trigger stop/teardown.
-   */
-  async reload(operationId: string, profileRef: string, policy?: SessionPolicy): Promise<SessionSnapshot> {
+  /** The published operation identifies the running core. A preference-only confirmation
+   * leaves it in place, and a rebuild decision leaves the entire session untouched. */
+  async applyChange(operationId: string, profileRef: string, policy?: SessionPolicy): Promise<SessionChangeResult> {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(operationId) ||
         !/^[A-Za-z0-9_:-]{1,128}$/.test(profileRef)) {
       throw new Error('invalid_start');
@@ -184,36 +184,47 @@ export class SessionCoordinator {
     if (this.reloading) {
       throw new Error('busy');
     }
-    if (operationId === this.currentOperationId) {
-      return this.snapshot();
+    if (operationId === this.lastChange?.operationId && profileRef === this.lastChange.profileRef) {
+      return this.lastChange.result;
     }
-    if (operationId === this.operation.id || this.appliedReloadOps.has(operationId)) {
+    if (operationId === this.operation.id || this.completedChanges.has(operationId)) {
       throw new Error('busy');
     }
     if (typeof this.driver.reload !== 'function') {
-      throw new Error('reload_unsupported');
+      return 'rebuild';
     }
     const op = this.operation;
+    const switching = this.currentProfileRef !== profileRef;
     this.reloading = true;
     try {
-      const reloadWork = this.driver.reload(profileRef, op, policy);
       // Join any in-flight reload before release() runs if stop() arrives concurrently.
-      this.starting = reloadWork.catch((): void => undefined);
-      await reloadWork;
-      if (op.cancelled) {
+      const pending = this.driver.reload(profileRef, op, policy, switching ? undefined : this.policy());
+      this.acquisition = pending;
+      const result = await pending;
+      if (op.cancelled || this.operation !== op) {
         throw new Error('cancelled');
       }
-      this.appliedReloadOps.add(operationId);
-      this.currentOperationId = operationId;
-      this.currentProfileRef = profileRef;
+      this.completedChanges.add(operationId);
+      this.lastChange = { operationId, profileRef, result };
+      if (result === 'rebuild') {
+        return result;
+      }
+      if (result === 'applied') {
+        this.currentOperationId = operationId;
+        this.currentProfileRef = profileRef;
+      }
+      // An unchanged policy cannot clear the live selector when the UI omits it outside Global.
+      const member = this.currentPolicy?.globalOutbound;
       this.currentPolicy = policy !== undefined ? { ...policy } : undefined;
-      this.notify();
-      return this.snapshot();
+      if (result === 'unchanged' && this.currentPolicy && this.currentPolicy.routingMode !== 'global' &&
+        member !== undefined) {
+        this.currentPolicy.globalOutbound = member;
+      }
+      this.notify(result === 'unchanged');
+      return result;
     } catch (error) {
-      if (!isNonDestructiveReloadError(error)) {
-        if (!op.cancelled) {
-          this.error = 'start_failed';
-        }
+      if (!op.cancelled && this.operation === op && mustStopAfterChangeFailure(error, switching)) {
+        this.error = 'start_failed';
         void this.stop();
       }
       throw error as Error;
@@ -262,7 +273,7 @@ export class SessionCoordinator {
         this.notify();
         resolve(this.snapshot());
       };
-      void this.starting.then(finishRelease, finishRelease);
+      void this.acquisition.then(finishRelease, finishRelease);
     });
     return this.stopping;
   }

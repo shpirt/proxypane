@@ -1,11 +1,12 @@
 import { ConnectionCounts, ConnectionRecord } from './Connections';
 import {
   ControlRequestFields, ConnectionArgs, CONTROL_PROTOCOL, ControlEvent, ControlMethod, ControlRequest, ControlResponse, encodeFrame, GroupsArgs, GroupsPage,
-  LogPage, LogsArgs, MAX_RESPONSE_BYTES, ModeState, parseServerMessage, ProbeArgs, ProbePage, SelectNodeArgs,
+  isUuid, LogPage, LogsArgs, MAX_RESPONSE_BYTES, ModeState, parseServerMessage, ProbeArgs, ProbePage, SelectNodeArgs,
   ServerMessage, ServiceSnapshot, SetModeArgs, StartArgs, SubscribeArgs, TrafficSnapshot
 } from './ControlProtocol';
 import { ControlTransport, ControlTransportFactory, isEndpointGoneError } from './ControlTransport';
-import { SessionPolicy } from './RoutingPolicy';
+import { sameAppProxyPolicy, SessionPolicy } from './RoutingPolicy';
+import { SessionIdentity } from './Session';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'syncing' | 'service_ended';
 
@@ -122,6 +123,22 @@ function isTerminalSnapshot(snapshot: ServiceSnapshot | undefined): boolean {
     (snapshot.session.state === 'Idle' || snapshot.session.state === 'Failed');
 }
 
+function isRunning(snapshot: ServiceSnapshot): boolean {
+  return snapshot.phase === 'session' && snapshot.session.state === 'Connected' &&
+    snapshot.session.operationId !== '' && snapshot.session.error === 'none';
+}
+
+function samePolicy(a?: SessionPolicy, b?: SessionPolicy): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return a.routingMode === b.routingMode && a.dnsStrategy === b.dnsStrategy &&
+    a.globalOutbound === b.globalOutbound && sameAppProxyPolicy(a, b);
+}
+
+function sameRunningSession(a: ServiceSnapshot, b: ServiceSnapshot): boolean {
+  return a.session.operationId === b.session.operationId && a.profileRef === b.profileRef &&
+    samePolicy(a.policy, b.policy);
+}
+
 /** UI-side control client (ADR 0007): multiplexes requests and state/traffic events, never
  * accepts late/unsolicited replies, drops the transport on timeout/EOF, and recovers with a fresh
  * transport instance and backoff before re-subscribing.
@@ -152,7 +169,7 @@ export class ControlSessionClient {
   private lastSnapshot: ServiceSnapshot | undefined = undefined;
   private lastSnapshotEpoch: string = '';
   private desiredSubscription: SubscribeArgs | undefined = undefined;
-  private stopIntent: boolean = false;
+  private stopIntent: 'manual' | SessionIdentity | undefined = undefined;
   private closed: boolean = false;
   private reconnectTimer: number | undefined = undefined;
   private stopVerifyTimer: number | undefined = undefined;
@@ -212,22 +229,42 @@ export class ControlSessionClient {
     }
   }
 
-  // Replies reach the observer before the caller resumes from await reload().
-  // A newer operation or revision must not be replaced by a late acknowledgement.
-  private adoptReloadSnapshot(
-    origin: ServiceSnapshot | undefined, request: StartArgs, ack: ServiceSnapshot, ok: boolean
-  ): void {
-    if (ok && (ack.session.operationId !== request.op ||
-      (ack.profileRef && ack.profileRef !== request.profileRef))) return;
+  // Check the reply before publishing it or resolving the caller's promise.
+  // An event may already have confirmed this reload in the same transport read.
+  private writeReplyError(
+    origin: ServiceSnapshot | undefined, request: ControlRequest, response: ControlResponse
+  ): string {
     const current = this.lastSnapshot;
-    if (origin && current && current !== origin) {
-      const advanced = current.session.operationId !== origin.session.operationId ||
-        (current.profileRef !== undefined && origin.profileRef !== undefined && current.profileRef !== origin.profileRef) ||
-        current.phase === 'ending' || current.session.state !== 'Connected';
-      if (advanced && (ack.session.operationId !== current.session.operationId ||
-        (current.profileRef && current.profileRef !== ack.profileRef))) return;
+    if (this.stopIntent || !origin || !current || !isRunning(origin) || !isRunning(current)) {
+      return 'stale_operation';
     }
-    this.adoptSnapshot(ack);
+    if (response.epoch !== this.epoch) return 'invalid_response';
+    const advanced = current.session.operationId !== origin.session.operationId ||
+      current.profileRef !== origin.profileRef;
+    const ack = response.snapshot;
+    const reload = request.reload;
+    if (!reload) {
+      if (advanced) return 'stale_operation';
+      if (ack && (!isRunning(ack) || ack.session.operationId !== origin.session.operationId ||
+        ack.profileRef !== origin.profileRef)) return 'invalid_response';
+      return '';
+    }
+    const change = response.change;
+    let expectedPolicy = change === 'rebuild' ? origin.policy : reload.policy;
+    if (change === 'unchanged' && expectedPolicy && expectedPolicy.routingMode !== 'global' &&
+      origin.policy && origin.policy.routingMode !== 'global') {
+      expectedPolicy = { ...expectedPolicy, globalOutbound: origin.policy.globalOutbound };
+    }
+    if (!change || !ack || !isRunning(ack) || !ack.profileRef ||
+      ack.session.operationId !== (change === 'applied' ? reload.op : origin.session.operationId) ||
+      ack.profileRef !== (change === 'rebuild' ? origin.profileRef : reload.profileRef) ||
+      (change === 'unchanged' && ack.profileRef !== origin.profileRef) ||
+      !samePolicy(ack.policy, expectedPolicy)) {
+      return 'invalid_response';
+    }
+    if ((advanced || (change !== 'applied' && !samePolicy(current.policy, origin.policy))) &&
+      !sameRunningSession(current, ack)) return 'stale_operation';
+    return '';
   }
 
   private adoptSnapshot(snapshot: ServiceSnapshot | undefined, epochForSnapshot: string = this.epoch): void {
@@ -314,7 +351,7 @@ export class ControlSessionClient {
     this.bindEndpoint(path, revision);
     const token = ++this.opToken;
     const wasSyncing = this.status === 'syncing';
-    this.stopIntent = false;
+    this.stopIntent = undefined;
     this.cancelRetrySleep();
     this.clearReconnectTimer();
     this.clearStopVerifyTimer();
@@ -377,7 +414,7 @@ export class ControlSessionClient {
     }
     this.bindEndpoint(path, revision);
     const token = ++this.opToken;
-    this.stopIntent = false;
+    this.stopIntent = undefined;
     this.lastSnapshot = undefined;
     this.clearSessionIdentity();
     this.cancelRetrySleep();
@@ -468,7 +505,7 @@ export class ControlSessionClient {
   }
 
   async start(op: string, profileRef: string, policy?: SessionPolicy): Promise<ServiceSnapshot> {
-    this.stopIntent = false;
+    this.stopIntent = undefined;
     const args: StartArgs = policy !== undefined ?
       { op: op, profileRef: profileRef, policy: policy } :
       { op: op, profileRef: profileRef };
@@ -479,15 +516,16 @@ export class ControlSessionClient {
     return response.snapshot;
   }
 
-  async reload(op: string, profileRef: string, policy?: SessionPolicy): Promise<ServiceSnapshot> {
+  async reload(op: string, profileRef: string, policy?: SessionPolicy, expectedOp?: string):
+    Promise<ServiceSnapshot | 'rebuild' | 'unchanged'> {
     const args: StartArgs = policy !== undefined ?
       { op: op, profileRef: profileRef, policy: policy } :
       { op: op, profileRef: profileRef };
-    const response = await this.request('reload', { reload: args });
+    const response = await this.request('reload', { reload: args, expectedOp });
     if (!response.ok || response.snapshot === undefined) {
       throw new Error(response.error ?? 'reload_failed');
     }
-    return response.snapshot;
+    return response.change === 'rebuild' || response.change === 'unchanged' ? response.change : response.snapshot;
   }
 
   async subscribe(args: SubscribeArgs): Promise<ServiceSnapshot> {
@@ -526,9 +564,9 @@ export class ControlSessionClient {
     return response.groups;
   }
 
-  async selectNode(groupId: string, nodeId: string): Promise<ServiceSnapshot> {
+  async selectNode(groupId: string, nodeId: string, expectedOp?: string): Promise<ServiceSnapshot> {
     const args: SelectNodeArgs = { groupId: groupId, nodeId: nodeId };
-    const response = await this.request('select', { select: args });
+    const response = await this.request('select', { select: args, expectedOp });
     if (!response.ok) {
       throw new Error(response.error ?? 'select_failed');
     }
@@ -578,31 +616,70 @@ export class ControlSessionClient {
     return response.modeState;
   }
 
-  async setMode(mode: string): Promise<void> {
+  async setMode(mode: string, expectedOp?: string): Promise<void> {
     const args: SetModeArgs = { mode: mode };
-    const response = await this.request('set_mode', { mode: args });
+    const response = await this.request('set_mode', { mode: args, expectedOp });
     if (!response.ok) {
       throw new Error(response.error ?? 'mode_set_failed');
     }
   }
 
-  /** Sends stop; if disconnected, reconnects only to an existing endpoint (never starts Extension).
-   * If endpoint is gone, confirms service_ended. If stop times out, leaves state unknown ('syncing'). */
-  async stop(path?: string, revision?: string): Promise<StopResult> {
+  private matchesStopTarget(target: SessionIdentity): boolean {
+    return this.epoch === target.epoch && this.lastSnapshotEpoch === target.epoch &&
+      this.lastSnapshot?.session.operationId === target.operationId;
+  }
+
+  private finishStop(): void {
+    this.stopIntent = undefined;
+    this.desiredSubscription = undefined;
+    this.clearStopVerifyTimer();
+  }
+
+  // A replacement owns the open connection. A new transport needs its own
+  // subscription, while an already subscribed connection can continue as is.
+  private async resumeAfterRefusedStop(token: number, reconnected: boolean): Promise<void> {
+    if (this.closed || token !== this.opToken) return;
+    this.stopIntent = undefined;
+    this.clearStopVerifyTimer();
+    if (this.transport === undefined) {
+      this.scheduleReconnect();
+      return;
+    }
+    if (reconnected && this.desiredSubscription && this.lastSnapshot?.phase !== 'ending') {
+      try {
+        await this.subscribe(this.desiredSubscription);
+      } catch (_error) {
+        if (token === this.opToken && this.transport) this.handleConnectionLoss('resubscribe failed');
+        return;
+      }
+    }
+    if (token === this.opToken && this.transport && !this.connected) this.setStatus('connected');
+  }
+
+  /** An automatic stop stays bound to the process and operation captured by the caller.
+   * An explicit disconnect can still stop whichever session answers the handshake. */
+  async stop(path?: string, revision?: string, expected?: SessionIdentity): Promise<StopResult> {
     if (this.closed) {
       throw new Error('client closed');
     }
     this.bindEndpoint(path ?? this.endpointPath, revision ?? this.revision);
+    const target = expected === undefined ? undefined : { ...expected };
+    if (target && (!isUuid(target.epoch) || !isUuid(target.operationId) || !this.endpointPath || !this.revision ||
+      this.status === 'connecting' || this.stopIntent === 'manual' ||
+      (this.epoch !== '' && !this.matchesStopTarget(target)))) {
+      throw new Error('stale_operation');
+    }
     const token = ++this.opToken;
-    this.stopIntent = true;
-    this.desiredSubscription = undefined;
+    this.stopIntent = target ?? 'manual';
+    if (!target) this.desiredSubscription = undefined;
     this.cancelRetrySleep();
     this.clearReconnectTimer();
     this.clearStopVerifyTimer();
     this.remainingReconnectAttempts = undefined;
-    if (!this.connected) {
+    const reconnecting = !this.connected;
+    if (reconnecting) {
       if (this.endpointPath === '' || this.revision === '') {
-        this.stopIntent = false;
+        this.finishStop();
         this.clearSessionIdentity();
         this.setStatus('service_ended', 'no endpoint');
         return { ended: true, snapshot: this.lastSnapshot };
@@ -613,13 +690,13 @@ export class ControlSessionClient {
         if (this.closed || token !== this.opToken) {
           throw new Error('stop aborted');
         }
-        this.setStatus('connected');
+        if (!target || this.matchesStopTarget(target)) this.setStatus('connected');
       } catch (error) {
         if (this.closed || token !== this.opToken) {
           throw error as Error;
         }
         if (isEndpointGoneError(error as Object)) {
-          this.stopIntent = false;
+          this.finishStop();
           this.clearSessionIdentity();
           this.setStatus('service_ended', 'endpoint gone');
           if (this.observer.onServiceEnded) {
@@ -632,17 +709,31 @@ export class ControlSessionClient {
         throw error as Error;
       }
     }
-    const response = await this.request('stop');
-    if (this.closed || token !== this.opToken) {
-      throw new Error('stop aborted');
-    }
-    if (!response.ok && response.error !== 'already_stopping') {
-      throw new Error(response.error ?? 'stop_refused');
+    let response: ControlResponse;
+    try {
+      if (this.closed || token !== this.opToken) throw new Error('stop aborted');
+      if (target && !this.matchesStopTarget(target)) throw new Error('stale_operation');
+      response = await this.request('stop', { expectedOp: target?.operationId });
+      if (this.closed || token !== this.opToken) throw new Error('stop aborted');
+      if (!response.ok && response.error !== 'already_stopping') {
+        throw new Error(response.error ?? 'stop_refused');
+      }
+      // EOF can publish the terminal state and clear the epoch in this same
+      // read, before the continuation of the already validated reply runs.
+      if (this.status === 'service_ended' && isTerminalSnapshot(this.lastSnapshot) &&
+        response.snapshot?.session.operationId === this.lastSnapshot?.session.operationId) {
+        return { ended: true, snapshot: this.lastSnapshot };
+      }
+      if (target && !this.matchesStopTarget(target)) throw new Error('stale_operation');
+    } catch (error) {
+      // A lost transport continues bounded verification of this exact target.
+      if (target && this.transport) await this.resumeAfterRefusedStop(token, reconnecting);
+      throw error as Error;
     }
     if (response.snapshot !== undefined && isTerminalSnapshot(response.snapshot)) {
-      this.stopIntent = false;
-      this.clearStopVerifyTimer();
+      this.finishStop();
       await this.dropTransport('stop terminal');
+      if (this.closed || token !== this.opToken) throw new Error('stop aborted');
       this.clearSessionIdentity();
       this.setStatus('service_ended', 'stopped');
       if (this.observer.onServiceEnded) {
@@ -774,7 +865,13 @@ export class ControlSessionClient {
     req.probe = fields.probe;
     req.mode = fields.mode;
     req.reload = fields.reload;
-    const reloadOrigin = method === 'reload' ? this.lastSnapshot : undefined;
+    const writing = method === 'reload' || method === 'select' || method === 'set_mode';
+    const origin = writing ? this.lastSnapshot : undefined;
+    if (writing && (this.stopIntent || (fields.expectedOp !== undefined &&
+      (!origin || !isRunning(origin) || origin.session.operationId !== fields.expectedOp)))) {
+      return Promise.reject(new Error('stale_operation'));
+    }
+    req.expectedOp = fields.expectedOp;
     const probe = fields.probe;
     const timeoutMs = (method === 'stop' || method === 'reload') ? this.stopTimeoutMs :
       method === 'probe' && probe !== undefined ?
@@ -791,6 +888,24 @@ export class ControlSessionClient {
         reject(new Error(`${method} timed out; state unknown`));
       }, timeoutMs);
       const accept = (response: ControlResponse): void => {
+        if (response.change !== undefined && method !== 'reload') {
+          reject(new Error('invalid_response'));
+          return;
+        }
+        if (writing && response.ok) {
+          const error = this.writeReplyError(origin, req, response);
+          if (error) {
+            reject(new Error(error));
+            return;
+          }
+        }
+        if (method === 'stop' && req.expectedOp !== undefined &&
+          (response.epoch !== req.epoch || this.lastSnapshot?.session.operationId !== req.expectedOp ||
+            ((response.ok || response.error === 'already_stopping') &&
+              response.snapshot?.session.operationId !== req.expectedOp))) {
+          reject(new Error('stale_operation'));
+          return;
+        }
         resolve(response);
         // Adopt replies in frame order, not in a later continuation. If an event for this
         // op already advanced the session, do not replay a stale Starting acknowledgement.
@@ -803,9 +918,17 @@ export class ControlSessionClient {
             (current.phase === 'ending' || current.session.state === 'Failed' || current.session.state === 'Stopping' ||
               (current.session.state === 'Connected' && ack.session.state === 'Starting'));
           if (!staleAdmission) { this.adoptSnapshot(ack); }
-        } else if (method === 'reload' && fields.reload && response.snapshot) {
-          this.adoptReloadSnapshot(reloadOrigin, fields.reload, response.snapshot, response.ok);
-        } else if (method === 'subscribe' || method === 'unsubscribe' || method === 'select' || method === 'stop' ||
+        } else if (writing) {
+          const ack = response.snapshot;
+          if (response.ok && ack && response.change !== 'rebuild') {
+            const current = this.lastSnapshot;
+            if (method !== 'reload' || !current || !sameRunningSession(current, ack)) this.adoptSnapshot(ack);
+          } else if (!response.ok && ack && (ack.session.state === 'Stopping' || isTerminalSnapshot(ack)) &&
+            response.epoch === this.epoch && origin && origin === this.lastSnapshot &&
+            ack.session.operationId === origin.session.operationId && ack.profileRef === origin.profileRef) {
+            this.adoptSnapshot(ack);
+          }
+        } else if (method === 'subscribe' || method === 'unsubscribe' || method === 'stop' ||
           method === 'snapshot') {
           this.adoptSnapshot(response.snapshot);
         }
@@ -877,8 +1000,7 @@ export class ControlSessionClient {
       return;
     }
     if (this.isCurrentSessionTerminal()) {
-      this.stopIntent = false;
-      this.clearStopVerifyTimer();
+      this.finishStop();
       this.clearSessionIdentity();
       this.setStatus('service_ended', reason);
       if (this.observer.onServiceEnded) {
@@ -926,18 +1048,17 @@ export class ControlSessionClient {
     const token = this.opToken;
     try {
       const hello = await this.connectOnce(this.endpointPath, this.revision);
-      if (token !== this.opToken || this.closed || !this.stopIntent) {
-        if (this.closed || !this.stopIntent) {
-          await this.dropTransport('stop verify aborted');
-        }
+      if (token !== this.opToken || this.closed || !this.stopIntent) return this.lastSnapshot;
+      if (this.stopIntent !== 'manual' && !this.matchesStopTarget(this.stopIntent)) {
+        await this.resumeAfterRefusedStop(token, true);
         return this.lastSnapshot;
       }
       await this.dropTransport('stop verify probe');
+      if (token !== this.opToken || this.closed || !this.stopIntent) return this.lastSnapshot;
       const snap = hello.snapshot;
       if (snap !== undefined && (snap.phase === 'ending' || snap.session.state === 'Idle' ||
         snap.session.state === 'Failed')) {
-        this.stopIntent = false;
-        this.clearStopVerifyTimer();
+        this.finishStop();
         this.clearSessionIdentity();
         this.setStatus('service_ended', 'stopped');
         if (this.observer.onServiceEnded) {
@@ -953,9 +1074,9 @@ export class ControlSessionClient {
         return this.lastSnapshot;
       }
       await this.dropTransport('stop verify failed');
+      if (token !== this.opToken || this.closed || !this.stopIntent) return this.lastSnapshot;
       if (isEndpointGoneError(error as Object)) {
-        this.stopIntent = false;
-        this.clearStopVerifyTimer();
+        this.finishStop();
         this.clearSessionIdentity();
         this.setStatus('service_ended', 'endpoint gone');
         if (this.observer.onServiceEnded) {

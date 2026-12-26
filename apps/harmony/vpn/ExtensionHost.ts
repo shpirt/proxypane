@@ -1,7 +1,7 @@
 import {
   ConnectionCounts, ConnectionArgs, ConnectionPage, CONTROL_PROTOCOL, ControlEvent, ControlRequest, ControlResponse, diagnosticCode, GroupsArgs, GroupsPage,
   idleSession, LogMode, LogPage, MAX_RESPONSE_BYTES, ModeState, parseRequest, ProbeArgs, ProbePage, SelectNodeArgs,
-  ProcessEventKind, ServicePhase, ServiceSnapshot, SessionPolicy, SetModeArgs, SubscribeArgs, TrafficSnapshot, utf8Length
+  ProcessEventKind, ServicePhase, ServiceSnapshot, SessionPolicy, SetModeArgs, SubscribeArgs, TrafficSnapshot, utf8Length, validNodeId
 } from '@proxypane/contract';
 import { ExtensionExit, ExtensionSession } from './ExtensionSession';
 
@@ -90,7 +90,7 @@ export interface HostPorts {
   resetNetwork?: () => Promise<void>;
   setLocalDns?: (servers: string[]) => Promise<void>;
   closeIdleConnections?: () => Promise<void>;
-  globalSelectorTag?: () => string;
+  globalSelectorTag?: (scope: 'shared' | 'any') => string;
   trafficIntervalMs?: number;
   networkResetDebounceMs?: number;
   clock?: () => number;
@@ -313,6 +313,20 @@ export class ExtensionHost {
       this.send(client, this.reply(request.id, false, 'stale_epoch'));
       return;
     }
+    // Stop cancels the session synchronously. Other writes acquire their
+    // reload/write guards before yielding, so admission and the check are atomic.
+    if (request.expectedOp !== undefined) {
+      if (request.m !== 'stop' && (this.stopRequested || this.isEnding())) {
+        this.send(client, this.reply(request.id, false, 'ending'));
+        return;
+      }
+      if (request.expectedOp !== this.session?.snapshot().operationId) {
+        const stale = this.reply(request.id, false, 'stale_operation');
+        if (request.m === 'stop') stale.snapshot = this.snapshot();
+        this.send(client, stale);
+        return;
+      }
+    }
     if (request.m === 'snapshot') {
       this.checkTunnel();
       const response = this.reply(request.id, true);
@@ -455,12 +469,26 @@ export class ExtensionHost {
       return;
     }
     try {
+      const operation = this.session?.snapshot().operationId;
       const page = await nodes.listGroups(args.offset, args.limit);
       const response = this.reply(id, true);
       response.groups = page;
       if (utf8Length(JSON.stringify(response)) > MAX_RESPONSE_BYTES) {
         this.send(client, this.reply(id, false, 'response_too_large'));
         return;
+      }
+      // A shared selector may restore its own member without a select command.
+      // Seed only an empty binding. A later write or replacement always wins.
+      const current = this.session?.snapshot();
+      const policy = this.session?.policy();
+      const tag = this.ports.globalSelectorTag?.('shared');
+      if (tag && policy && !policy.globalOutbound && current?.state === 'Connected' &&
+        current.operationId === operation && !this.reloading && !this.stopRequested) {
+        const member = page.groups.find(group => group.id === tag && group.selectable)?.selected;
+        if (member && validNodeId(member)) {
+          this.session?.setPolicy({ ...policy, globalOutbound: member });
+          this.scheduleStateEvent();
+        }
       }
       this.send(client, response);
     } catch (error) {
@@ -484,7 +512,7 @@ export class ExtensionHost {
         this.send(client, this.reply(id, false, 'ending'));
         return;
       }
-      const globalTag = this.ports.globalSelectorTag?.() ?? '';
+      const globalTag = this.ports.globalSelectorTag?.('any') ?? '';
       if (globalTag.length > 0 && args.groupId === globalTag && this.session !== undefined) {
         const prev = this.session.policy?.() ?? { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' };
         this.session.setPolicy?.({ ...prev, globalOutbound: args.nodeId });
@@ -738,7 +766,7 @@ export class ExtensionHost {
 
   private async handleReload(client: number, id: number, op: string, profileRef: string,
     policy?: SessionPolicy): Promise<void> {
-    if (this.isEnding()) {
+    if (this.stopRequested || this.isEnding()) {
       const ending = this.reply(id, false, 'ending');
       ending.snapshot = this.snapshot();
       this.send(client, ending);
@@ -772,20 +800,15 @@ export class ExtensionHost {
         const currentDns = this.ports.network.snapshotDns();
         await this.requestLocalDns(currentDns);
       }
-      if (this.isEnding()) {
-        const ending = this.reply(id, false, 'ending');
-        ending.snapshot = this.snapshot();
-        this.send(client, ending);
-        return;
+      if (this.stopRequested || this.isEnding() || this.session.snapshot().state !== 'Connected') {
+        throw new Error('ending');
       }
-      if (this.session === undefined || this.session.snapshot().state !== 'Connected') {
-        const notRunning = this.reply(id, false, 'not_running');
-        notRunning.snapshot = this.snapshot();
-        this.send(client, notRunning);
-        return;
+      const change = await this.session.applyChange(op, profileRef, policy);
+      if (this.stopRequested || this.isEnding() || this.session.snapshot().state !== 'Connected') {
+        throw new Error('ending');
       }
-      await this.session.reload(op, profileRef, policy);
       const response = this.reply(id, true);
+      response.change = change;
       response.snapshot = this.snapshot();
       this.send(client, response);
     } catch (error) {
@@ -928,9 +951,7 @@ export class ExtensionHost {
 
   private flushStateEvent(): void {
     const snap = this.snapshot();
-    const policyKey = snap.policy !== undefined ?
-      `${snap.policy.routingMode},${snap.policy.dnsStrategy},${snap.policy.globalOutbound}` : '';
-    const key = `${snap.phase}|${snap.session.operationId}|${snap.session.state}|${snap.session.error}|${snap.reason}|${snap.profileRef ?? ''}|${policyKey}`;
+    const key = JSON.stringify(snap);
     if (key === this.lastBroadcastKey) {
       return;
     }

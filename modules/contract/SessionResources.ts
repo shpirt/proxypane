@@ -1,6 +1,6 @@
 import { LogMode } from './ControlProtocol';
 import { Cancellation } from './Session';
-import { SessionPolicy } from './RoutingPolicy';
+import { DnsStrategy, SessionPolicy } from './RoutingPolicy';
 import { TunnelPlan } from './TunnelPlan';
 
 /** A bridge-owned socket duplicate, not the dialer's fd. The caller retains it until settlement. */
@@ -48,12 +48,16 @@ export interface PreparedReload {
   plan: TunnelPlan;
   config: string;
   workDir: string;
+  /** Known strategy declared by this immutable revision before applying the user's override. */
+  profileDnsStrategy?: DnsStrategy;
   globalSelectorTag?: string;
+  sharedGlobalSelector?: boolean;
   logMode?: LogMode;
 }
 
 export interface SessionPreparation {
   commitLogMode?(mode?: LogMode): void;
+  commitGlobalSelectorTag?(tag: string, shared: boolean): void;
   /** Resolve and validate an immutable profile. No VPN, core, sockets, listeners or timers may
    * be acquired here; all acquisitions start through the returned resource owners.
    */

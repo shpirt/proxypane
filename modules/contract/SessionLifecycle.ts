@@ -1,5 +1,6 @@
 import { ServiceSnapshot, SubscribeArgs } from './ControlProtocol';
 import { ConnectionStatus, StopResult } from './ControlSessionClient';
+import { SessionIdentity } from './Session';
 import { ProcessEventKind } from './ProcessHistory';
 import { RoutingMode, SessionPolicy } from './RoutingPolicy';
 
@@ -13,10 +14,11 @@ export interface UiSessionClientLike {
   connectWithRetry(endpoint: string, revision: string, deadlineMs: number): Promise<void>;
   subscribe(args: SubscribeArgs): Promise<void>;
   start(operationId: string, profileRef: string, policy: SessionPolicy): Promise<ServiceSnapshot>;
-  reload?(operationId: string, profileRef: string, policy: SessionPolicy): Promise<ServiceSnapshot>;
-  stop(endpoint: string, revision: string): Promise<StopResult>;
-  selectNode(groupId: string, nodeId: string): Promise<ServiceSnapshot>;
-  setMode(mode: RoutingMode): Promise<void>;
+  reload?(operationId: string, profileRef: string, policy: SessionPolicy,
+    expectedOp?: string): Promise<ServiceSnapshot | 'rebuild' | 'unchanged'>;
+  stop(endpoint: string, revision: string, expected?: SessionIdentity): Promise<StopResult>;
+  selectNode(groupId: string, nodeId: string, expectedOp?: string): Promise<ServiceSnapshot>;
+  setMode(mode: RoutingMode, expectedOp?: string): Promise<void>;
 }
 
 export interface UiSessionStartError {
@@ -47,6 +49,7 @@ export class SessionLifecycle {
   private attempt: number = 0;
   private deniedAttempt: number = 0;
   private stopped: boolean = false;
+  private stopTarget?: SessionIdentity;
   private subscribeOnConnect: boolean = false;
   private cleanup: Promise<StopResult | undefined> | undefined = undefined;
   private pendingStop: Promise<boolean> | undefined = undefined;
@@ -66,6 +69,7 @@ export class SessionLifecycle {
 
   beginConnect(): number {
     this.stopped = false;
+    this.stopTarget = undefined;
     return ++this.attempt;
   }
 
@@ -207,7 +211,18 @@ export class SessionLifecycle {
     }
   }
 
-  beginStop(): void {
+  // A failed automatic stop must not disable the replacement. Keep the generation
+  // advanced so the old restart cannot resume even after the new session is usable.
+  observeRunning(epoch: string, operationId: string): void {
+    if (this.stopTarget && epoch && operationId &&
+      (this.stopTarget.epoch !== epoch || this.stopTarget.operationId !== operationId)) {
+      this.stopped = false;
+      this.stopTarget = undefined;
+    }
+  }
+
+  beginStop(expected?: SessionIdentity): void {
+    this.stopTarget = expected;
     this.stopped = true;
     this.clearSubscription();
     this.attempt++;
@@ -232,20 +247,20 @@ export class SessionLifecycle {
     }
   }
 
-  async stopChannel(endpoint: string, rev: string): Promise<StopResult | undefined> {
+  async stopChannel(endpoint: string, rev: string, expected?: SessionIdentity): Promise<StopResult | undefined> {
     if (this.cleanup) {
       const result = await this.cleanup;
       if (!result && !this.disposed()) throw new Error('stop_unconfirmed');
       return result;
     }
     try {
-      return await this.ports.client.stop(endpoint, rev);
+      return await this.ports.client.stop(endpoint, rev, expected);
     } catch (error) {
       if (this.disposed()) return undefined;
       if (!((error as Error)?.message ?? '').includes('server closed')) throw error as Error;
       await this.ports.delay(this.ports.stopRetryDelayMs ?? 150);
       if (this.disposed()) return undefined;
-      return this.ports.client.stop(endpoint, rev);
+      return this.ports.client.stop(endpoint, rev, expected);
     }
   }
 }
