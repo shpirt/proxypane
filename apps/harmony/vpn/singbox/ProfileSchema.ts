@@ -2,6 +2,7 @@ import { utf8Length } from '@proxypane/contract';
 
 // Matches the native bridge's configuration limit (native/bridge/session).
 export const MAX_CONFIG_BYTES = 1024 * 1024;
+const MAX_PROFILE_DEPTH = 64;
 
 const TOP_LEVEL_ALLOWED = ['log', 'dns', 'inbounds', 'outbounds', 'endpoints', 'http_clients', 'route', 'experimental'];
 
@@ -71,11 +72,8 @@ export function arrayAt(parent: JsonObject, key: string, path: string): Json[] {
 }
 
 export function copyObject(src: JsonObject): JsonObject {
-  const out: JsonObject = {};
-  Object.keys(src).forEach((k: string) => {
-    out[k] = src[k];
-  });
-  return out;
+  // Spread defines own properties without invoking inherited setters.
+  return { ...src };
 }
 
 function deriveExperimental(root: JsonObject, notes: string[]): void {
@@ -193,23 +191,26 @@ function optionName(key: string): string {
 
 /** Reject ambiguous options before projecting any fields. Map keys are data,
  * but objects stored under those keys still need validation. */
-function checkOptionNames(value: Json, dataKeys: boolean = false): void {
+function checkOptionNames(value: Json, dataKeys: boolean = false, depth: number = 1): void {
+  if (value === null || typeof value !== 'object') return;
+  if (depth > MAX_PROFILE_DEPTH) {
+    throw new DerivationError('too_large:depth');
+  }
   if (Array.isArray(value)) {
-    value.forEach((item: Json) => checkOptionNames(item));
+    value.forEach((item: Json) => checkOptionNames(item, false, depth + 1));
     return;
   }
-  if (!isObject(value)) return;
   const seen = new Set<string>();
   Object.keys(value).forEach((key: string) => {
     if (!dataKeys) {
       const name = optionName(key);
-      if (seen.has(name) || (name !== key && (CONTROLLED_FIELDS.has(name) || fileOption(name)))) {
+      if (key === '__proto__' || seen.has(name) || (name !== key && (CONTROLLED_FIELDS.has(name) || fileOption(name)))) {
         throw new DerivationError('invalid:field_name');
       }
       seen.add(name);
     }
     const map = !dataKeys && DATA_MAP_KEYS.has(key);
-    checkOptionNames(value[key], map);
+    checkOptionNames(value[key], map, depth + 1);
   });
 }
 
@@ -242,6 +243,10 @@ export function parseProfile(body: string, notes: string[]): JsonObject {
   arrayAt(root, 'outbounds', 'outbounds').forEach((outbound: Json, index: number) => {
     if (!isObject(outbound)) {
       throw new DerivationError(`invalid:outbounds[${index}]`);
+    }
+    // Tor can launch an external process even with no explicit executable path.
+    if (outbound['type'] === 'tor') {
+      throw new DerivationError('unsupported:outbound.tor');
     }
   });
   arrayAt(root, 'endpoints', 'endpoints').forEach((endpoint: Json, index: number) => {

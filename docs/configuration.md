@@ -60,13 +60,15 @@ Extension 启动时使用同一套派生规则。
 
 ### 拒绝条件
 
-[配置解析器](../apps/harmony/vpn/singbox/ProfileSchema.ts)先校验字段名，再提取允许的字段。同一对象的选项名规范化后重名，或受控字段使用非规范拼写时，返回 `invalid:field_name`。映射中的数据键不按选项名校验。
+[配置解析器](../apps/harmony/vpn/singbox/ProfileSchema.ts)先校验原文的嵌套深度和字段名，再提取允许的字段。同一对象的选项名规范化后重名、受控字段使用非规范拼写或选项名为 `__proto__` 时，返回 `invalid:field_name`。映射中的数据键（如 HTTP 请求头名称）和节点标签不按选项名校验。映射值里的配置对象仍须校验。
 
 常见拒绝条件如下。
 
 | 检查项 | 拒绝条件 |
 | --- | --- |
 | 配置大小 | 原文或派生后的内核配置按 UTF-8 编码超过 1 MiB |
+| 嵌套深度 | 原文中对象和数组合计嵌套超过 64 层，返回 `too_large:depth`。根对象计一层，忽略字段也参与检查 |
+| 外部进程 | 任一出站使用 `type: "tor"`，返回 `unsupported:outbound.tor`。即使未指定程序路径，Tor 出站也可能启动外部进程 |
 | DNS | 没有服务器，或 `type` 不是非空字符串。明确拒绝 `legacy`、`dhcp`、`mdns` |
 | 出口绑定 | 保留的配置中任何层级含 `bind_interface`、`inet4_bind_address` 或 `inet6_bind_address` |
 | 特权拨号 | 任何层级含 `routing_mark`、`netns` 或 `protect_path` |

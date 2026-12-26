@@ -136,8 +136,8 @@ function scopeRuleToClashMode(rule: JsonObject, mode: string): JsonObject {
       rules: [{ clash_mode: mode } as Json, inner as Json]
     };
     // v1.14.7 evaluates only the outer action of a logical rule.
-    for (const key of ROUTE_ACTION_FIELDS) {
-      if (inner[key] !== undefined) {
+    for (const key of Object.keys(inner)) {
+      if (ROUTE_ACTION_FIELDS.includes(key)) {
         outer[key] = inner[key];
         delete inner[key];
       }

@@ -189,9 +189,9 @@ async function main() {
       const rules = [{ ...condition, invert: true, action: 'reject' }, ...profile().route.rules];
       const result = deriveSingBox(body(profile({ route: { rules } })));
       assert.deepEqual(result.notes, [unavailable]);
-      assert.deepEqual(JSON.parse(result.config).route.rules[1], rules[0]);
+      assert.deepEqual(JSON.parse(result.config).route.rules[1], rules[0]); // rejects: global mode drops safety deny rules
     }
-    refused(profile({ route: { rules: [{ process_path: '/bin/example', action: 'reject' }] } }),
+    refused(profile({ route: { rules: [{ process_path: '/bin/example', action: 'reject' }] } }), // rejects: accept absolute paths
       'unsupported_path:$.route.rules[0].unknown_path');
 
     const nested = { type: 'logical', mode: 'and', invert: true, rules: [
@@ -266,7 +266,7 @@ async function main() {
     assert.equal(config.outbounds[0].transport.path, '/ws');
     assert.equal(config.dns.servers[0].path, '/dns-query');
   }
-  refused(profile({ route: { rule_set: [{ type: 'local', tag: 'x', path: '/data/x.srs' }] } }), // rejects: accept absolute paths | file paths in rule sets not checked
+  refused(profile({ route: { rule_set: [{ type: 'local', tag: 'x', path: '/data/x.srs' }] } }), // rejects: file paths in rule sets not checked
     'unsupported_path:$.route.rule_set[0].path');
   refused(profile({ route: { rule_set: [{ type: 'local', tag: 'x', path: 'rules/../../x.srs' }] } }),
     'unsupported_path:$.route.rule_set[0].path');
@@ -324,6 +324,23 @@ async function main() {
     assert.equal(checkProfile(body(input)).code, spelling); // rejects: skip option name checks | ignore folded collisions | skip unicode aliases
     assert.deepEqual(deriveProfileCheck(body(input)), { ok: false, code: spelling, notes: [], config: '' });
   }
+  {
+    const rule = { invert: true, port: 80, ['__proto__']: { action: 'route', outbound: 'direct' } };
+    const text = body(profile({ route: { rules: [rule] } }));
+    assert.equal(checkProfile(text).code, spelling); // rejects: accept prototype option
+    refused(text, spelling);
+    refused(profile({ outbounds: [{ ...outbound, handshake_for_server_name: {
+      example: { ['__proto__']: {} }
+    } }] }), spelling);
+    // Root counts as one container. Even discarded fields must be bounded before projection.
+    const nested = n => `{"padding":${'['.repeat(n)}0${']'.repeat(n)},${body(profile()).slice(1)}`;
+    assert.equal(checkProfile(nested(63)).ok, true);
+    assert.equal(checkProfile(nested(64)).code, 'too_large:depth'); // rejects: allow excess nesting
+    refused(nested(6000), 'too_large:depth');
+    let value = {};
+    for (let i = 0; i < 63; i++) value = { child: value };
+    refused(profile({ padding: value }), 'too_large:depth');
+  }
   const logical = { type: 'logical', mode: 'and', rules: [{ port: 80 }, { protocol: 'http' }],
     action: 'route', outbound: 'direct' };
   const filtered = JSON.parse(deriveSingBox(body(profile({ route: { rules: [logical] } }))).config);
@@ -334,7 +351,8 @@ async function main() {
   const handshakes = { Path: { server: 'example.org' } };
   const mapped = profile({ outbounds: [{ ...outbound, handshake_for_server_name: handshakes }] });
   assert.deepEqual(JSON.parse(deriveSingBox(body(mapped)).config).outbounds[0].handshake_for_server_name, handshakes);
-  const headers = { 'X-Request-ID': 'Value', Host: 'example.org', Path: 'data' };
+  const headers = { 'X-Request-ID': 'Value', Host: 'example.org', Path: 'data',
+    ['__proto__']: 'data', constructor: 'data', prototype: 'data' };
   const custom = profile({ outbounds: [{ ...outbound, transport: { type: 'ws', headers, path: '/UPPER' } }] });
   assert.deepEqual(JSON.parse(deriveSingBox(body(custom)).config).outbounds[0].transport.headers, headers);
   // v1.14.7 map-valued options keep user data keys while nested option objects remain validated.
@@ -351,11 +369,11 @@ async function main() {
   const naiveOutbound = { ...naiveBase, extra_headers: extraHeaders };
   const naive = profile({ outbounds: [naiveOutbound] });
   assert.deepEqual(JSON.parse(deriveSingBox(body(naive)).config).outbounds[0].extra_headers, extraHeaders);
-  const torrc = { Log: 'notice' };
-  const torBase = { type: 'tor', tag: 'tor-out' };
-  const torOutbound = { ...torBase, torrc };
-  const tor = profile({ outbounds: [torOutbound] });
-  assert.deepEqual(JSON.parse(deriveSingBox(body(tor)).config).outbounds[0].torrc, torrc);
+  const tor = { type: 'tor', tag: 'tor-out', executable_path: 'placeholder', torrc: { Log: 'notice' } };
+  const mixed = body(profile({ outbounds: [outbound, tor] }));
+  assert.equal(checkProfile(mixed).code, 'unsupported:outbound.tor'); // rejects: allow Tor outbound
+  refused(mixed, 'unsupported:outbound.tor');
+  refused(profile({ outbounds: [{ type: 'tor' }] }), 'unsupported:outbound.tor');
   const ifaceAddr = { Path: ['192.0.2.1/24'] };
   const netIfaceAddr = { wifi: ['192.0.2.1/24'] };
   const ruled = profile({ route: { rules: [{ interface_address: ifaceAddr, network_interface_address: netIfaceAddr, outbound: 'direct' }] } });
@@ -376,7 +394,7 @@ async function main() {
     { inbounds: [{ ...trojanInbound, fallback_for_alpn: { Path: { Type: 'direct' } } }] },
     { inbounds: [{ ...trojanInbound, fallback_for_alpn: { Path: { Bind_Interface: 'eth0' } } }] },
     { outbounds: [{ ...naiveBase, Extra_Headers: { foo: 'test' } }] },
-    { outbounds: [{ ...torBase, Torrc: { foo: 'test' } }] },
+    { outbounds: [{ type: 'tor', Torrc: { foo: 'test' } }] },
   ]) {
     assert.equal(checkProfile(body(profile(rejected))).code, spelling);
   }
@@ -741,7 +759,7 @@ async function main() {
     assert.ok(globalRes.notes.includes('policy:routing_mode=global'));
     assert.ok(globalRes.notes.includes('policy:dns_strategy=ipv4_only'));
     const globalRejectRule = globalCfg.route.rules.find(r => r.action === 'reject');
-    assert.equal(globalRejectRule.clash_mode, undefined); // rejects: global mode drops safety deny rules
+    assert.equal(globalRejectRule.clash_mode, undefined);
     const globalBlockRule = globalCfg.route.rules.find(r => r.outbound === 'block');
     assert.equal(globalBlockRule.clash_mode, undefined); // rejects: direct mode drops safety deny rules
     const scopedCnRule = globalCfg.route.rules.find(r => Array.isArray(r.domain) && r.domain[0] === 'cn.example');
@@ -1067,7 +1085,7 @@ async function main() {
     // R12: dhcp_lease_files refusal, *_directory/*_file/*_files, $, and rule_set {tag} expansion.
     refused(profile({ route: { dhcp_lease_files: 'dhcp.leases' } }), 'unsupported:route.dhcp_lease_files');
     refused(profile({ route: { dhcp_lease_files: ['dhcp.leases'] } }), 'unsupported:route.dhcp_lease_files');
-    refused(profile({ outbounds: [{ type: 'tor', tag: 'tor', data_directory: '/var/lib/tor' }] }),
+    refused(profile({ outbounds: [{ ...outbound, data_directory: '/var/lib/example' }] }),
       'unsupported_path:$.outbounds[0].data_directory');
     refused(profile({ outbounds: [{ type: 'wireguard', tag: 'wg', mesh_psk_file: '$HOME/psk' }] }),
       'unsupported_path:$.outbounds[0].mesh_psk_file');
