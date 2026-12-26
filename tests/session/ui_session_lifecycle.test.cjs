@@ -142,9 +142,9 @@ async function checkPolicyRestart() {
     await s.connectVpn();
     h.client.reloadResult = 'rebuild';
     if (failure === 'replaced') {
-      let stops = 0;
       h.client.stop = async () => {
-        if (++stops === 1) throw new Error('server closed');
+        // A single stop can observe the replacement before rejecting its stale target.
+        h.calls.push(['stop']);
         s.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'other'), profileRef: 'prof-a:r1' });
         throw new Error('stale_operation');
       };
@@ -155,7 +155,9 @@ async function checkPolicyRestart() {
     assert.equal(h.count('start'), 1);
     assert.deepEqual(h.persistedPolicies, []);
     if (failure === 'replaced') {
+      assert.equal(h.count('stop'), 1);
       assert.equal(s.getOperationId(), 'other');
+      assert.equal(h.events.some(([, kind]) => kind === 'unconfirmed'), false);
       assert.equal(s.snapshot().userErrorText, '');
       assert.deepEqual(h.toasts, []);
     } else {
