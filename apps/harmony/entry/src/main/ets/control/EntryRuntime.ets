@@ -206,8 +206,7 @@ export class EntryRuntime {
         this.profiles?.capabilities(profileRef),
       isProfileOperationBusy: (): boolean => this.profileCtrl?.snapshot().profileBusy ?? false,
       connectDeadlineMs: CONNECT_DEADLINE_MS,
-      launchReadiness: (): string => this.context ? this.handoff.launchReadiness(this.context.filesDir) : 'blocked',
-      stopRetryDelayMs: 150
+      launchReadiness: (): string => this.context ? this.handoff.launchReadiness(this.context.filesDir) : 'blocked'
     });
 
     this.nodesCtrl = new UiNodesController({

@@ -275,9 +275,13 @@ UI 入库和 Extension 启动共用[离线派生](configuration.md#离线配置�
 
 UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`）连接扩展。启动前先尝试 `attach` 现有端点，避免重复调用 `startVpnExtensionAbility`。快照不包含内核或平台的原始错误。
 
-[控制客户端](../modules/contract/ControlSessionClient.ts)在没有停止意图且会话未结束时，遇到意外断链就进入 `syncing`，丢弃旧传输实例。重连默认从 500 ms 开始退避，最长间隔 4 秒。首次附着遇到暂时性错误后最多自动重试 3 次。已连接后意外断链不受这 3 次限制。
+[控制客户端](../modules/contract/ControlSessionClient.ts)在断链且无法确认结束时丢弃旧传输，进入 `syncing`。前台核验和定时恢复共用一次在途探测。重试间隔从 500 ms 退避到最多 4 秒。首次附着遇到暂时性错误后最多自动重试 3 次。已连接后意外断链按需重连并恢复订阅，不受这 3 次限制。
 
-重连后若收到 `ending` 且会话为 `Idle` 或 `Failed` 的快照，客户端确认服务结束。否则按需恢复订阅。附着或重连遇到[端点已消失](../modules/contract/ControlTransport.ts)的错误时，也可判定 `service_ended`。单次超时或 EOF 不足以判定服务退出。
+停止结果未知时只读核验，最多自动探测 4 次，耗尽后仍可在回到前台时核验。UI 不因断链重发停止命令，用户仍可再次断开。自动停止只针对发起时的扩展和操作。发现替代会话时放弃原停止意图，恢复新会话的订阅。
+
+终态快照要求当前扩展处于 `ending`，且会话状态为 `Idle` 或 `Failed`。等待启动的 `waiting / Idle` 仍持有端点。停止应答丢失时，同一操作的终态事件与随后的 EOF 可以确认结束，并保留清理错误。仅 EOF 或超时不能确认结束。附着或重连遇到[端点已消失](../modules/contract/ControlTransport.ts)的错误也可判定 `service_ended`。
+
+客户端在发布结束前同步解除旧传输与会话的关联。旧探测、订阅和关闭回调不能重复通知或覆盖新连接，相关时序由[控制客户端测试](../tests/session/client.test.cjs)覆盖。
 
 以下情况触发宿主退出。
 
