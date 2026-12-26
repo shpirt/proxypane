@@ -926,6 +926,52 @@ async function main() {
     h.session.dispose();
   }
 
+  // On timeout or EOF the client publishes syncing before the pending write rejects.
+  for (const path of ['dns', 'apps', 'mode', 'member', 'partial', 'replaced', 'stop', 'newRef']) {
+    const h = setupHarness({ authoritativeStart: true });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await flush();
+    const before = h.session.currentPolicy();
+    let writes = 0;
+    const loseReply = async () => {
+      writes++;
+      if (path === 'replaced') {
+        h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'other'), profileRef: 'prof-a:r1' });
+      }
+      if (path === 'newRef') h.setSelectedRef('prof-a:r2');
+      if (path === 'stop') h.session.runDisconnect();
+      h.client.connected = false;
+      h.client.connectionStatus = 'syncing';
+      h.session.observeStatus('syncing');
+      throw new Error('server closed; state unknown');
+    };
+    h.client.reload = loseReply;
+    h.client.setMode = loseReply;
+    if (path === 'member') h.client.selectNode = loseReply;
+    if (path === 'apps') {
+      await h.session.applyPolicyChange({ ...before, appProxyMode: 'all' }, 'apps');
+    } else if (path === 'mode' || path === 'stop') {
+      await h.session.changeRoutingMode('direct');
+    } else if (path === 'partial' || path === 'member') {
+      await h.session.selectGlobalOutbound('jp-01');
+    } else {
+      await h.session.changeDnsStrategy('prefer_ipv4');
+    }
+    await flush();
+    const stale = ['replaced', 'stop', 'newRef'].includes(path);
+    const key = path === 'partial' ? 'outbound_changed_mode_unconfirmed' : 'policy_unconfirmed';
+    assert.equal(writes, 1, path);
+    assert.equal(h.calls.filter(([method]) => method === 'selectNode').length, Number(path === 'partial'), path);
+    assert.deepEqual(h.toasts, stale ? [] : [contract.tr(key)], path);
+    assert.equal(h.session.snapshot().userErrorText, '', path);
+    assert.deepEqual(h.session.currentPolicy(), before, path);
+    assert.deepEqual(h.persistedPolicies, [], path);
+    assert.deepEqual(h.persistedNodes, [], path);
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+
   // ControlSessionClient rejects malformed acknowledgements before returning the snapshot.
   for (const target of ['dns', 'apps', 'mode', 'outbound']) {
     const h = setupHarness({ authoritativeStart: true });

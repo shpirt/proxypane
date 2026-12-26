@@ -272,9 +272,12 @@ export class UiSessionCoordinator {
     return this.selectedProfileRouting;
   }
 
+  private hasConnectedSnapshot(): boolean {
+    return this.snapshotView?.phase === 'session' && this.snapshotView.session.state === 'Connected';
+  }
+
   isSessionConnected(): boolean {
-    return this.connectionStatus === 'connected' && this.snapshotView?.phase === 'session' &&
-      this.snapshotView?.session.state === 'Connected';
+    return this.connectionStatus === 'connected' && this.hasConnectedSnapshot();
   }
 
   hasExistingVpnSession(): boolean {
@@ -835,20 +838,35 @@ export class UiSessionCoordinator {
     };
   }
 
-  private sameConnection(owner: PolicyOwner): boolean {
+  private sameService(owner: PolicyOwner): boolean {
     return !this.disposed && !this.lifecycle.stopRequested && owner.attempt === this.historyAttempt &&
-      this.getEpoch() === owner.epoch && this.isSessionConnected() && this.ports.client.isConnected();
+      this.getEpoch() === owner.epoch;
+  }
+
+  private ownsPolicyOperation(owner: PolicyOwner): boolean {
+    return this.sameService(owner) && this.runningProfileRef === owner.runningRef &&
+      this.runningProfileId === owner.profileId && this.getOperationId() === owner.operationId;
+  }
+
+  private policyChannelReady(): boolean {
+    return this.isSessionConnected() && this.ports.client.isConnected();
   }
 
   private sameSession(owner: PolicyOwner): boolean {
-    return this.sameConnection(owner) && this.runningProfileRef === owner.runningRef &&
-      this.runningProfileId === owner.profileId && this.getOperationId() === owner.operationId;
+    return this.ownsPolicyOperation(owner) && this.policyChannelReady();
+  }
+
+  // Losing a reply can leave the original session syncing. Only feedback survives the loss.
+  private reportLostPolicyReply(owner: PolicyOwner, memberApplied: boolean = false): void {
+    if (this.connectionStatus === 'syncing' && this.hasConnectedSnapshot() && this.ownsPolicyOperation(owner)) {
+      this.ports.onPolicyError(memberApplied ? 'outbound_changed_mode_unconfirmed' : 'policy_unconfirmed');
+    }
   }
 
   private policyContext(): PolicyContext {
     return {
       existing: this.hasExistingVpnSession(),
-      connected: this.isSessionConnected() && this.ports.client.isConnected(),
+      connected: this.policyChannelReady(),
       selectedRef: this.ports.getSelectedProfileRef()
     };
   }
@@ -894,7 +912,11 @@ export class UiSessionCoordinator {
       snapshot = reply;
     } catch (error) {
       if (this.replayOwner === replay) this.replayOwner = undefined;
-      if (!sameTarget() || !this.sameSession(owner)) return 'failed';
+      if (!sameTarget()) return 'failed';
+      if (!this.sameSession(owner)) {
+        if (source !== 'profile') this.reportLostPolicyReply(owner);
+        return 'failed';
+      }
       const code = error instanceof Error ? error.message : 'reload_failed';
       this.ports.onProcessEvent(attempt, 'reload_failed', attached);
       if (source === 'profile') {
@@ -905,7 +927,7 @@ export class UiSessionCoordinator {
       }
       return 'failed';
     }
-    if (!this.sameConnection(owner)) {
+    if (!this.sameService(owner) || !this.policyChannelReady()) {
       if (this.replayOwner === replay) this.replayOwner = undefined;
       return 'failed';
     }
@@ -1421,7 +1443,11 @@ export class UiSessionCoordinator {
     const tag = routing?.globalSelectorTag ?? '';
     const shared = routing?.globalSelection === 'shared';
     const hot = await executeHotChange(this.ports.client, decision, tag, captured.operationId, sameSession);
-    if (!hot || !sameSession()) return;
+    if (!hot) return;
+    if (!sameSession()) {
+      if (hot.outcome === 'failed') this.reportLostPolicyReply(captured, hot.memberApplied);
+      return;
+    }
     const policy = decision.policy;
     if (hot.outcome === 'applied') {
       this.routingMode = policy.routingMode;
