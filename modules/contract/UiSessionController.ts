@@ -55,6 +55,7 @@ export function sessionBlocksProfileChanges(state: UiSessionState): boolean {
 export { UiSessionClientLike, UiSessionStartError } from './SessionLifecycle';
 
 export interface UiSessionPorts extends SessionLifecyclePorts {
+  delay: (ms: number) => Promise<void>;
   coreDescriptor: CoreDescriptor;
   getSelectedProfileRef: () => string;
   validateProfilePolicy: (policy: SessionPolicy, ref: string) => Promise<string>;

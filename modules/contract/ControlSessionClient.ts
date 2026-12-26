@@ -605,6 +605,13 @@ export class ControlSessionClient {
       this.lastSnapshot?.session.operationId === target.operationId;
   }
 
+  // EOF may have already published the terminal event and cleared the epoch
+  // before the stop promise settles, with or without its reply.
+  private endedDuringStop(operationId?: string): boolean {
+    return this.status === 'service_ended' && isTerminalSnapshot(this.lastSnapshot) &&
+      this.lastSnapshot?.session.operationId === operationId;
+  }
+
   // Retire synchronously. Socket close may settle after another attach and
   // must never publish status or clear the replacement's identity.
   private endService(reason: string, abnormal?: boolean): void {
@@ -686,25 +693,28 @@ export class ControlSessionClient {
         throw error as Error;
       }
     }
+    let stoppingOp: string | undefined;
     let response: ControlResponse;
     try {
       if (this.closed || token !== this.opToken) throw new Error('stop aborted');
       if (target && !this.matchesStopTarget(target)) throw new Error('stale_operation');
+      stoppingOp = this.lastSnapshot?.session.operationId;
       response = await this.request('stop', { expectedOp: target?.operationId });
       if (this.closed || token !== this.opToken) throw new Error('stop aborted');
       if (!response.ok && response.error !== 'already_stopping') {
         throw new Error(response.error ?? 'stop_refused');
       }
-      // EOF can publish the terminal state and clear the epoch in this same
-      // read, before the continuation of the already validated reply runs.
-      if (this.status === 'service_ended' && isTerminalSnapshot(this.lastSnapshot) &&
-        response.snapshot?.session.operationId === this.lastSnapshot?.session.operationId) {
+      if (this.endedDuringStop(response.snapshot?.session.operationId)) {
         return { ended: true, snapshot: this.lastSnapshot };
       }
       if (target && !this.matchesStopTarget(target)) throw new Error('stale_operation');
     } catch (error) {
+      if (token !== this.opToken) throw error as Error;
+      if (this.endedDuringStop(stoppingOp)) {
+        return { ended: true, snapshot: this.lastSnapshot };
+      }
       // A lost transport continues bounded verification of this exact target.
-      if (target && token === this.opToken && this.transport) {
+      if (target && this.transport) {
         this.stopIntent = undefined;
         this.remainingReconnectAttempts = undefined;
         if (reconnecting) await this.restoreConnection(token);

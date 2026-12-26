@@ -52,7 +52,7 @@ MUTATIONS = [
      'if (this.disposed) {\n        return false;\n      }\n      this.trackSnapshot(snapshot);', LIFECYCLE),
     ('reconnect ignores second stop', SESSION,
      'this.stopBusy || generation !== this.lifecycle.generation ||', 'this.stopBusy ||', LIFECYCLE),
-    ('stop retry loses original owner', 'modules/contract/SessionLifecycle.ts',
+    ('automatic stop loses original owner', 'modules/contract/SessionLifecycle.ts',
      'return this.ports.client.stop(endpoint, rev, expected);',
      'return this.ports.client.stop(endpoint, rev);', 'ui_controllers.test.cjs'),
     ('late cleanup overlaps user stop', 'modules/contract/SessionLifecycle.ts',

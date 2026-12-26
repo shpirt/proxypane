@@ -635,6 +635,32 @@ async function main() {
     }
   }
 
+  // A terminal event can survive a lost stop reply. Only the stopped operation
+  // can settle the command, and a cleanup failure must reach the caller intact.
+  for (const outcome of ['idle', 'failed', 'replacement']) {
+    const terminal = outcome === 'failed' ? snap('ending', 'Failed', 'cleanup_failed') : snap('ending', 'Idle');
+    if (outcome === 'replacement') terminal.session.operationId = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const { client, transports, ended } = recoveryClient(() => ({
+      onSend(tr, data) {
+        const req = parseRequest(data);
+        if (req.m !== 'stop') return tr.emitText(encodeFrame(recoveryReply(req)));
+        tr.emitText(encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 1, snapshot: terminal }));
+        tr.emitClose('server closed');
+      }
+    }));
+    try {
+      await client.attach('/tmp/sock', REV);
+      await client.subscribe({ state: true, traffic: false });
+      const result = client.stop();
+      if (outcome === 'replacement') await assert.rejects(result);
+      else assert.deepEqual(await result, { ended: true, snapshot: terminal });
+      assert.deepEqual(ended, [false]);
+      assert.equal(transports.length, 1);
+    } finally {
+      await client.close();
+    }
+  }
+
   // A foreground probe joins the timer's pending hello and returns its new snapshot.
   {
     const replacement = snap();

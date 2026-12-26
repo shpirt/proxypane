@@ -31,12 +31,10 @@ export interface SessionLifecyclePorts {
   getEndpoint: () => string;
   getRevision: () => string;
   startVpnExtension: (attempt: number) => Promise<void>;
-  delay: (ms: number) => Promise<void>;
   onShow: (kind: string, text: string) => void;
   onResetLogs: () => void;
   onProcessEvent: (attempt: number, kind: ProcessEventKind, epoch?: string) => void;
   connectDeadlineMs?: number;
-  stopRetryDelayMs?: number;
 }
 
 type ChannelResult = 'ready' | 'handled' | 'conflict' | 'unknown';
@@ -253,14 +251,8 @@ export class SessionLifecycle {
       if (!result && !this.disposed()) throw new Error('stop_unconfirmed');
       return result;
     }
-    try {
-      return await this.ports.client.stop(endpoint, rev, expected);
-    } catch (error) {
-      if (this.disposed()) return undefined;
-      if (!((error as Error)?.message ?? '').includes('server closed')) throw error as Error;
-      await this.ports.delay(this.ports.stopRetryDelayMs ?? 150);
-      if (this.disposed()) return undefined;
-      return this.ports.client.stop(endpoint, rev, expected);
-    }
+    // The client verifies uncertain outcomes with hello. Replaying stop on
+    // a fresh socket could disconnect an unrelated replacement session.
+    return this.ports.client.stop(endpoint, rev, expected);
   }
 }

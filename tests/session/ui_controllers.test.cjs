@@ -350,7 +350,7 @@ async function main() {
     assert.deepEqual(h.persistedPolicies, []);
     h.session.dispose();
   }
-  // Every automatic stop, including its retry, belongs to the operation that requested the rebuild.
+  // The rebuild must address only its original operation and leave a replacement usable.
   {
     const h = setupHarness();
     h.session.setSelectedProfile('prof-a', makeRouting());
@@ -359,14 +359,13 @@ async function main() {
     const stops = [];
     h.client.stop = async (_endpoint, _revision, identity) => {
       stops.push(identity);
-      if (stops.length === 1) throw new Error('server closed');
       h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'other'), profileRef: 'prof-a:r1' });
       throw new Error('stale_operation');
     };
     h.setSelectedRef('prof-a:r2');
     h.client.reloadResult = 'rebuild';
     assert.equal(await h.session.reloadSelectedProfile(), false);
-    assert.deepEqual(stops, [captured, captured]); // rejects: stop retry loses original owner
+    assert.deepEqual(stops, [captured]); // rejects: automatic stop loses original owner
     await h.session.changeRoutingMode('direct');
     assert.equal(h.calls.filter(([name]) => name === 'setMode').length, 1);
     assert.equal(h.calls.filter(([name]) => name === 'start').length, 1);
@@ -1466,7 +1465,7 @@ async function main() {
     h.client.reloadError = null;
   }
 
-  // 4. Disconnect retries once on 'server closed', handles vpn_conflict (2203002), and logs abnormal service_ended
+  // 4. A closed socket leaves stop unconfirmed. Only another user action may send it again.
   {
     const h = setupHarness({
       startVpnExtension: async () => {
@@ -1480,6 +1479,8 @@ async function main() {
     assert.equal(h.session.snapshot().homeErrorKind, 'vpn_conflict');
 
     h.client.stopErrors = [new Error('server closed')];
+    assert.equal(await h.session.disconnectVpn(), false);
+    assert.equal(h.calls.filter((c) => c[0] === 'stop').length, 1);
     assert.equal(await h.session.disconnectVpn(), true);
     assert.equal(h.calls.filter((c) => c[0] === 'stop').length, 2);
 
