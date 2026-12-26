@@ -275,7 +275,11 @@ UI 入库和 Extension 启动共用[离线派生](configuration.md#离线配置�
 
 UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`）连接扩展。启动前先尝试 `attach` 现有端点，避免重复调用 `startVpnExtensionAbility`。快照不包含内核或平台的原始错误。
 
+每个新连接先用 `hello` 核对协议修订并取得扩展代次。握手期间客户端拒绝业务请求，不排队或沿用上次连接的代次。回复、发送失败、超时和断链只能结算同一请求一次。发送同步抛错和异步失败都清理待答项及定时器，迟到的失败不能关闭已经恢复的通道。
+
 [控制客户端](../modules/contract/ControlSessionClient.ts)在断链且无法确认结束时丢弃旧传输，进入 `syncing`。前台核验和定时恢复共用一次在途探测。重试间隔从 500 ms 退避到最多 4 秒。首次附着遇到暂时性错误后最多自动重试 3 次。已连接后意外断链按需重连并恢复订阅，不受这 3 次限制。
+
+首次附着因暂时性错误进入 `syncing` 时，[会话生命周期](../modules/contract/SessionLifecycle.ts)在恢复连接后发起首次订阅。取得快照并调用订阅后，控制客户端负责恢复订阅。即使第一份订阅应答丢失，UI 也不再补发。
 
 停止结果未知时只读核验，最多自动探测 4 次，耗尽后仍可在回到前台时核验。UI 不因断链重发停止命令，用户仍可再次断开。自动停止只针对发起时的扩展和操作。发现替代会话时放弃原停止意图，恢复新会话的订阅。
 
@@ -365,6 +369,8 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 ### 连接读取
 
 入口运行期间，连接页保留筛选和暂停选择，详情及菜单随页面关闭。由 `EntryRuntime` 把可见性、会话标识和暂停意图传给 [UiConnectionsController](../modules/contract/UiConnectionsController.ts)。控制器拥有单个定时器和一个在途读取。首页与设置页只取计数，连接管理读取分页列表，其他页面和后台停止轮询。
+
+每次刷新最多请求 32 页，空页也计入。按[控制协议](../modules/contract/ControlProtocol.ts)每页最多 128 条、每帧最多 256 KiB，单次列表读取至多接收 4096 条、8 MiB 响应正文。长记录可能提前用尽页数。第 32 页仍有下一页时，客户端报告本次读取失败，保留上次完整快照，允许原通道重试。该限制不约束内核生成快照时的内存占用。
 
 暂停允许手动刷新，执行断开或清理后只补读一次。切换视图时旧请求由控制客户端收尾，控制器丢弃迟到结果并停止翻页。切换会话清空旧快照，销毁后不再发布状态。
 
