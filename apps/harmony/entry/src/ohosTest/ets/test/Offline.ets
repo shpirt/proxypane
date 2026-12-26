@@ -1,5 +1,6 @@
 import { Driver, MatchPattern, ON } from '@kit.TestKit';
-import { bounds, gone } from './Checks';
+import { bounds, gone, keyboard } from './Checks';
+import { uiSignals } from './UiSignals';
 import { appLabel, inside, nodes, required, restart, tab, tap } from './Actions';
 
 export async function selected(driver: Driver, id: string, value: boolean): Promise<void> {
@@ -113,6 +114,8 @@ async function rejectSubscriptionUrl(driver: Driver, editing: boolean): Promise<
   }
   await (await required(driver, url)).inputText(draft, { paste: true });
   if (!await driver.waitForIdle(400, 3500)) throw new Error('Unstable URL input');
+  // Floating tablet keyboards do not reserve a bottom inset.
+  const keyboardTop = uiSignals().width === 'sm' ? await keyboard(driver, true) : 0;
   const field = await bounds(driver, url);
   const action = await bounds(driver, save);
   await tap(driver, save);
@@ -125,6 +128,9 @@ async function rejectSubscriptionUrl(driver: Driver, editing: boolean): Promise<
   const current = await input.getBounds();
   const feedback = await bounds(driver, error);
   if (feedback.top < action.bottom || feedback.bottom > current.top + 2) throw new Error('URL correction not above input');
+  if (keyboardTop && (await keyboard(driver, true) !== keyboardTop || current.bottom > keyboardTop + 2)) {
+    throw new Error('Keyboard moved or covered URL during validation');
+  }
   const submit = await bounds(driver, save);
   if (Math.abs(current.top - field.top) > 2 || Math.abs(submit.top - action.top) > 2 ||
     current.left !== field.left || current.right !== field.right || submit.left !== action.left) {

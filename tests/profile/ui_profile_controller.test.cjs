@@ -177,6 +177,10 @@ async function waitIdle(controller) {
 }
 
 async function main() {
+  const unexpectedErrors = [];
+  const record = errors => message => { errors.push(message); return true; };
+  const unexpectedError = record(unexpectedErrors);
+
   const { SheetRequests } = require(path.resolve(path.dirname(process.argv[2]),
     '../../apps/harmony/entry/src/main/ets/control/SheetRequests.js'));
   const requests = new SheetRequests();
@@ -270,7 +274,7 @@ async function main() {
     const h = setup({ fetch: async () => { requests++; throw new ProfileActionError('network_error'); } });
     const errors = [];
     const submit = url => h.controller.submitAddSubscription('', url, () => assert.fail('unexpected close'),
-      message => errors.push(message));
+      record(errors));
     for (const value of ['   ', '哈哈哈', 'http://insecure.example']) {
       submit(value);
       assert.equal(h.controller.snapshot().profileBusy, false);
@@ -288,6 +292,27 @@ async function main() {
     assert.equal(h.controller.snapshot().profileErrorText, '');
   }
 
+  // close() hides a form before onDisappear clears its draft. Late failures still need a result.
+  for (const kind of ['add', 'edit']) {
+    const h = setup({ fetch: async () => { throw new ProfileActionError('network_error'); } });
+    h.setPickedFile({ name: 'first.json', content: '{}' });
+    await h.controller.importLocal();
+    const id = h.controller.snapshot().selectedProfileId;
+    let sheet = idle.open(kind, kind === 'edit' ? id : '');
+    const showInline = () => sheet.visible(kind);
+    const close = () => assert.fail('failed write closed the sheet');
+    if (kind === 'add') {
+      h.controller.submitAddSubscription('Second', 'https://feed.example/file', close, showInline);
+    } else {
+      h.store.edit = async () => { throw Error('private storage detail'); };
+      h.controller.runSaveEdit(id, 'Changed', '', close, showInline);
+    }
+    sheet = sheet.close();
+    await waitIdle(h.controller);
+    assert.deepEqual(h.toasts, [kind === 'add' ? '添加订阅失败' : '保存配置失败']);
+    assert.equal(h.controller.snapshot().profiles.length, 1);
+  }
+
   // A submitted write may finish after dismissal or a new draft. Only its own sheet can close.
   for (const fails of [false, true]) {
     let finish;
@@ -300,7 +325,7 @@ async function main() {
     let closed = false;
     const errors = [];
     h.controller.submitAddSubscription('First', 'https://feed.example/file',
-      () => { closed = true; }, message => errors.push(message));
+      () => { closed = true; }, record(errors));
     h.controller.updateAddDraft();
     finish();
     await waitIdle(h.controller);
@@ -325,7 +350,7 @@ async function main() {
     };
     let closed = false;
     const errors = [];
-    h.controller.runSaveEdit(id, 'Edited', '', () => { closed = true; }, message => errors.push(message));
+    h.controller.runSaveEdit(id, 'Edited', '', () => { closed = true; }, record(errors));
     h.controller.updateEditDraft();
     finish();
     await waitIdle(h.controller);
@@ -344,7 +369,7 @@ async function main() {
       requests++;
       return { statusCode: 200, location: '', body: Buffer.from('{}'), contentDisposition: disposition };
     } });
-    h.controller.submitAddSubscription(' ', 'https://sub.example/private?key=secret', () => {});
+    h.controller.submitAddSubscription(' ', 'https://sub.example/private?key=secret', () => {}, unexpectedError);
     await waitIdle(h.controller);
     assert.equal(requests, 1);
     const saved = h.controller.snapshot().profiles[0];
@@ -355,7 +380,7 @@ async function main() {
     h.controller.refreshAll();
     await waitIdle(h.controller);
     assert.equal(h.controller.snapshot().profiles[0].name, saved.name);
-    h.controller.submitAddSubscription(' Manual ', 'https://another.example/url', () => {});
+    h.controller.submitAddSubscription(' Manual ', 'https://another.example/url', () => {}, unexpectedError);
     await waitIdle(h.controller);
     assert.ok(h.controller.snapshot().profiles.some(p => p.name === 'Manual'));
     assert.equal(requests, 3);
@@ -374,7 +399,7 @@ async function main() {
     h.setVpnActive(true);
     h.setRunningProfileId(localId);
     let closed = false;
-    h.controller.submitAddSubscription('MySub', 'https://sub.example/path', () => { closed = true; });
+    h.controller.submitAddSubscription('MySub', 'https://sub.example/path', () => { closed = true; }, unexpectedError);
     await waitIdle(h.controller);
     assert.equal(closed, true);
     assert.equal(h.getDisconnectCount(), 0);
@@ -387,16 +412,16 @@ async function main() {
   {
     const h = setup();
     let closed = false;
-    h.controller.submitAddSubscription('Sub1', 'https://sub.example/1', () => { closed = true; });
+    h.controller.submitAddSubscription('Sub1', 'https://sub.example/1', () => { closed = true; }, unexpectedError);
     await waitIdle(h.controller);
     const id = h.controller.snapshot().profiles[0].id;
 
     assert.equal(h.controller.subscriptionUrl(id), 'https://sub.example/1');
-    await h.controller.saveEdit(id, 'Sub1', 'https://sub.example/1', () => {});
+    await h.controller.saveEdit(id, 'Sub1', 'https://sub.example/1', () => {}, unexpectedError);
     assert.equal((await h.store.list())[0].urlRev, 1);
     const errors = [];
     h.toasts.length = 0;
-    await h.controller.saveEdit(id, '   ', '', () => {}, msg => errors.push(msg));
+    await h.controller.saveEdit(id, '   ', '', () => {}, record(errors));
     assert.deepEqual(errors.splice(0), ['配置名称不能为空']);
     assert.equal(h.controller.snapshot().profileErrorText, '');
 
@@ -410,12 +435,12 @@ async function main() {
     assert.deepEqual(h.needsUrlFixIds, [id]);
 
     // url_unreadable requires a new URL in saveEdit
-    await h.controller.saveEdit(id, 'Renamed', '', () => { closed = true; }, msg => errors.push(msg));
+    await h.controller.saveEdit(id, 'Renamed', '', () => { closed = true; }, record(errors));
     assert.deepEqual(errors, ['原链接已不可读，请输入新的 https:// 订阅链接']);
     assert.deepEqual(h.toasts, []);
 
     // Provide new URL -> saveEdit succeeds and reports success
-    await h.controller.saveEdit(id, 'Renamed', 'https://sub.example/2', () => { closed = true; });
+    await h.controller.saveEdit(id, 'Renamed', 'https://sub.example/2', () => { closed = true; }, unexpectedError);
     assert.equal(h.controller.snapshot().profiles[0].name, 'Renamed');
     assert.equal(h.controller.snapshot().profiles[0].status, 'ok');
     assert.equal(h.toasts.at(-1), '配置已更新');
@@ -608,7 +633,7 @@ async function main() {
       }
     });
     for (const name of ['first', 'second']) {
-      h.controller.submitAddSubscription(name, 'https://subscriptions.example/' + name, () => {});
+      h.controller.submitAddSubscription(name, 'https://subscriptions.example/' + name, () => {}, unexpectedError);
       await waitIdle(h.controller);
     }
     const [first, second] = h.controller.snapshot().profiles;
@@ -647,7 +672,7 @@ async function main() {
   // 6. R27: saveEdit commits name and URL atomically; invalid URL does not partially rename
   {
     const h = setup();
-    h.controller.submitAddSubscription('OrigName', 'https://orig.example/1', () => {});
+    h.controller.submitAddSubscription('OrigName', 'https://orig.example/1', () => {}, unexpectedError);
     await waitIdle(h.controller);
     const id = h.controller.snapshot().profiles[0].id;
 
@@ -655,7 +680,7 @@ async function main() {
     const errors = [];
     h.toasts.length = 0;
     h.controller.runSaveEdit(id, 'PartialName', 'http://insecure.example/2', () => { closed = true; },
-      msg => errors.push(msg));
+      record(errors));
     await waitIdle(h.controller);
     assert.deepEqual(errors, ['err:invalid_url']);
     assert.equal(closed, false);
@@ -667,7 +692,7 @@ async function main() {
 
     const edit = h.store.edit;
     h.store.edit = async () => { throw new Error('private storage detail'); };
-    h.controller.runSaveEdit(id, 'Uncommitted', '', () => { closed = true; }, msg => errors.push(msg));
+    h.controller.runSaveEdit(id, 'Uncommitted', '', () => { closed = true; }, record(errors));
     await waitIdle(h.controller);
     assert.equal(closed, false);
     assert.deepEqual(errors.splice(0), ['err:invalid_url', 'err:store_error']);
@@ -676,7 +701,7 @@ async function main() {
     h.store.edit = edit;
 
     h.controller.runSaveEdit(id, 'AtomicName', 'https://next.example/2', () => { closed = true; },
-      msg => errors.push(msg));
+      record(errors));
     await waitIdle(h.controller);
     assert.deepEqual(errors, []);
     assert.equal(closed, true);
@@ -714,7 +739,7 @@ async function main() {
         throw new ProfileActionError('invalid_utf8');
       }
     });
-    h2.controller.submitAddSubscription('Sub', 'https://sub.example/1', () => {});
+    h2.controller.submitAddSubscription('Sub', 'https://sub.example/1', () => {}, unexpectedError);
     await waitIdle(h2.controller);
     const id = h2.controller.snapshot().profiles[0].id;
     h2.toasts.length = 0;
@@ -724,10 +749,47 @@ async function main() {
     assert.deepEqual(h2.toasts, []);
   }
 
+  // Catalog failures have priority in the page banner. Never hide a *new* picker failure behind it.
+  {
+    const h = setup({ pickJsonFile: async () => { throw new ProfileActionError('too_large'); } });
+    const { meta } = await h.manager.importFile('First', '{}', true);
+    await h.controller.refresh();
+    h.manager.list = async () => { throw new StoreError('corrupt_index', 'test read'); };
+    await h.controller.refresh();
+    for (const run of [() => h.controller.runImportLocal(), () => h.controller.replaceLocal(meta.id)]) {
+      run();
+      await waitIdle(h.controller);
+      assert.equal(h.controller.snapshot().profileErrorText, 'err:corrupt_index');
+      assert.deepEqual(h.toasts.splice(0), ['err:too_large']);
+    }
+  }
+
+  // A missing URL discovered on the next refresh must not hide the prior server failure.
+  {
+    let statusCode = 200;
+    const h = setup({ fetch: async () => ({ statusCode, location: '', body: Buffer.from('{}') }) });
+    const { meta } = await h.manager.addSubscription('First', 'https://feed.example/file', true);
+    await h.controller.refresh();
+    statusCode = 503;
+    h.controller.refreshSingle(meta.id);
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().selectedMeta.lastRefreshErrorCode, 'http_status');
+    await h.files.remove(`profiles/${meta.id}/u1.url`);
+    h.controller.refreshSingle(meta.id);
+    await waitIdle(h.controller);
+    for (let i = 0; i < 2; i++) {
+      const item = h.controller.snapshot().selectedMeta;
+      assert.equal(item.status, 'url_unreadable');
+      assert.equal(item.lastRefreshErrorCode, 'http_status');
+      await h.controller.refresh();
+    }
+    assert.deepEqual(h.toasts, []);
+  }
+
   // 8. R16: hasSelectedProfile stays true for url_unreadable and becomes false for unreadable
   {
     const h = setup();
-    h.controller.submitAddSubscription('Sub', 'https://sub.example/1', () => {});
+    h.controller.submitAddSubscription('Sub', 'https://sub.example/1', () => {}, unexpectedError);
     await waitIdle(h.controller);
     assert.equal(h.controller.snapshot().hasSelectedProfile, true);
     assert.equal(h.controller.snapshot().selectedMeta.status, 'ok');
@@ -753,9 +815,13 @@ async function main() {
     const h = setup({
       fetch: async () => { throw new Error('https://user:secret@sub.secret.example/path?token=xyz'); }
     });
-    h.controller.submitAddSubscription('SecretProfileName', 'https://sub.secret.example/1', () => {});
+    const errors = [];
+    h.controller.submitAddSubscription('SecretProfileName', 'https://sub.secret.example/1', () => {}, record(errors));
     await waitIdle(h.controller);
-    const joined = h.shows.join('\n');
+    assert.deepEqual(errors, ['err:network_error']);
+    assert.deepEqual(h.toasts, []);
+    assert.equal(h.shows.length, 1);
+    const joined = [...h.shows, ...errors].join('\n');
     assert.ok(!joined.includes('SecretProfileName'));
     assert.ok(!joined.includes('sub.secret.example'));
     assert.ok(!joined.includes('user:secret'));
@@ -822,7 +888,7 @@ async function main() {
       return { statusCode: 200, location: '', body: Buffer.from(body) };
     } });
     for (const suffix of ['a', 'b']) {
-      h.controller.submitAddSubscription(suffix, 'https://sub.example/' + suffix, () => {});
+      h.controller.submitAddSubscription(suffix, 'https://sub.example/' + suffix, () => {}, unexpectedError);
       await waitIdle(h.controller);
     }
     const [a, b] = h.controller.snapshot().profiles;
@@ -883,7 +949,7 @@ async function main() {
   {
     let body = '{"outbounds":[]}';
     const h = setup({ fetch: async () => ({ statusCode: 200, location: '', body: Buffer.from(body) }) });
-    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {}, unexpectedError);
     await waitIdle(h.controller);
     const before = h.controller.snapshot().selectedMeta;
     body = '{"outbounds":';
@@ -893,11 +959,11 @@ async function main() {
     assert.equal(failed.selectedMeta.lastRefreshErrorCode, 'invalid:json');
     assert.equal(failed.profileErrorText, '');
     assert.equal(failed.selectedMeta.current.rev, before.current.rev);
-    await h.controller.saveEdit(before.id, 'Renamed', '', () => {});
+    await h.controller.saveEdit(before.id, 'Renamed', '', () => {}, unexpectedError);
     const renamed = h.controller.snapshot().selectedMeta;
     assert.equal(renamed.updatedAt, before.updatedAt);
     assert.equal(renamed.lastRefreshErrorCode, 'invalid:json');
-    await h.controller.saveEdit(before.id, 'Renamed', 'https://other.example/b', () => {});
+    await h.controller.saveEdit(before.id, 'Renamed', 'https://other.example/b', () => {}, unexpectedError);
     const replaced = h.controller.snapshot().selectedMeta;
     assert.equal(replaced.lastRefreshErrorCode, '');
     assert.equal(replaced.lastRefreshFailedAt, 0);
@@ -909,7 +975,7 @@ async function main() {
   {
     let body = '{"outbounds":[{"type":"direct","tag":"original"}]}';
     const h = setup({ fetch: async () => ({ statusCode: 200, location: '', body: Buffer.from(body) }) });
-    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {}, unexpectedError);
     await waitIdle(h.controller);
     const before = h.controller.snapshot().selectedMeta;
     h.setVpnActive(true);
@@ -962,7 +1028,7 @@ async function main() {
         h.setPickedFile({ name: 'local', content: body });
         await h.controller.importLocal();
       } else {
-        h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+        h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {}, unexpectedError);
         await waitIdle(h.controller);
       }
       const id = h.controller.snapshot().selectedProfileId;
@@ -1035,7 +1101,7 @@ async function main() {
   // A successful catalog read clears only the error from the previous read.
   for (const all of [false, true]) {
     const h = setup({ pickJsonFile: async () => { throw new ProfileActionError('invalid_utf8'); } });
-    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {}, unexpectedError);
     await waitIdle(h.controller);
     const id = h.controller.snapshot().selectedProfileId;
     const list = h.manager.list.bind(h.manager);
@@ -1064,7 +1130,7 @@ async function main() {
         return { statusCode: 200, location: '', body: Buffer.from('{}') };
       }
     });
-    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {}, unexpectedError);
     await waitIdle(h.controller);
     await h.controller.importLocal();
     const id = h.controller.snapshot().selectedProfileId;
@@ -1150,7 +1216,7 @@ async function main() {
     } });
     h.setVpnActive(true);
     const errors = [];
-    h.controller.submitAddSubscription('A', 'https://sub.example/a', () => {}, msg => errors.push(msg));
+    h.controller.submitAddSubscription('A', 'https://sub.example/a', () => {}, record(errors));
     await waitIdle(h.controller);
     assert.equal(count, 1);
     assert.deepEqual(errors, ['err:subscription_session_changed']);
@@ -1164,7 +1230,7 @@ async function main() {
     const pending = new Promise(resolve => { release = resolve; });
     const response = body => ({ statusCode: 200, location: '', body: Buffer.from(body) });
     const editor = setup({ fetch: async () => response('{"new":true}') });
-    editor.controller.submitAddSubscription('Example', 'https://sub.example/old', () => {});
+    editor.controller.submitAddSubscription('Example', 'https://sub.example/old', () => {}, unexpectedError);
     await waitIdle(editor.controller);
     const id = editor.controller.snapshot().selectedProfileId;
     const old = setup({ store: editor.store, fetch: async () => {
@@ -1185,7 +1251,7 @@ async function main() {
       // A newer write to the same URL must also win.
       await editor.store.update(id, '{"newer":true}', async () => ({ ok: true, code: '' }));
     } else {
-      await editor.controller.saveEdit(id, 'Edited', 'https://sub.example/new', () => {});
+      await editor.controller.saveEdit(id, 'Edited', 'https://sub.example/new', () => {}, unexpectedError);
       assert.equal(await editor.store.readSubscriptionUrl(id), 'https://sub.example/new');
     }
     if (result === 'metadataFailure') {
@@ -1209,7 +1275,7 @@ async function main() {
   {
     const editor = setup();
     for (const suffix of ['a', 'b']) {
-      editor.controller.submitAddSubscription(suffix, 'https://sub.example/' + suffix, () => {});
+      editor.controller.submitAddSubscription(suffix, 'https://sub.example/' + suffix, () => {}, unexpectedError);
       await waitIdle(editor.controller);
     }
     const calls = [];
@@ -1219,8 +1285,8 @@ async function main() {
     } });
     await old.controller.refresh();
     const [a, b] = editor.controller.snapshot().profiles;
-    await editor.controller.saveEdit(a.id, 'Edited', 'https://sub.example/new', () => {});
-    await editor.controller.saveEdit(b.id, 'Renamed', '', () => {});
+    await editor.controller.saveEdit(a.id, 'Edited', 'https://sub.example/new', () => {}, unexpectedError);
+    await editor.controller.saveEdit(b.id, 'Renamed', '', () => {}, unexpectedError);
     old.controller.refreshAll();
     await waitIdle(old.controller);
     assert.deepEqual(calls, ['https://sub.example/b']);
@@ -1257,7 +1323,7 @@ async function main() {
       if (fail) throw new ProfileActionError('network_error');
       return { statusCode: 200, location: '', body: Buffer.from('{}') };
     } });
-    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {});
+    h.controller.submitAddSubscription('Example', 'https://sub.example/a', () => {}, unexpectedError);
     await waitIdle(h.controller);
     const id = h.controller.snapshot().selectedProfileId;
     h.store.recordRefreshFailure = async () => { throw new Error('cannot write'); };
@@ -1284,10 +1350,10 @@ async function main() {
         body: Uint8Array.from(Buffer.from(nextBody, 'utf8'))
       })
     });
-    h.controller.submitAddSubscription('SubA', 'https://sub.example/a', () => {});
+    h.controller.submitAddSubscription('SubA', 'https://sub.example/a', () => {}, unexpectedError);
     await waitIdle(h.controller);
     const idA = h.controller.snapshot().profiles[0].id;
-    h.controller.submitAddSubscription('SubB', 'https://sub.example/b', () => {});
+    h.controller.submitAddSubscription('SubB', 'https://sub.example/b', () => {}, unexpectedError);
     await waitIdle(h.controller);
     const idB = h.controller.snapshot().profiles[1].id;
 
@@ -1321,10 +1387,10 @@ async function main() {
         return { statusCode: 200, location: '', body: Uint8Array.from(Buffer.from(body, 'utf8')) };
       }
     });
-    hAll.controller.submitAddSubscription('SubA', 'https://sub.example/a', () => {});
+    hAll.controller.submitAddSubscription('SubA', 'https://sub.example/a', () => {}, unexpectedError);
     await waitIdle(hAll.controller);
     const aId = hAll.controller.snapshot().profiles[0].id;
-    hAll.controller.submitAddSubscription('SubB', 'https://sub.example/b', () => {});
+    hAll.controller.submitAddSubscription('SubB', 'https://sub.example/b', () => {}, unexpectedError);
     await waitIdle(hAll.controller);
     const bId = hAll.controller.snapshot().profiles[1].id;
     hAll.setVpnActive(true);
@@ -1369,7 +1435,7 @@ async function main() {
     assert.equal(h.controller.snapshot().selectedProfileId, firstId);
 
     // 11c. addSubscription while disconnected keeps existing selection
-    h.controller.submitAddSubscription('ThirdSub', 'https://sub.example/3', () => {});
+    h.controller.submitAddSubscription('ThirdSub', 'https://sub.example/3', () => {}, unexpectedError);
     await waitIdle(h.controller);
     assert.equal(h.controller.snapshot().profiles.length, 3);
     assert.equal(h.controller.snapshot().selectedProfileId, firstId);
@@ -1395,12 +1461,13 @@ async function main() {
     assert.equal(h.controller.snapshot().profiles.length, 0);
     assert.equal(h.controller.snapshot().selectedProfileId, '');
 
-    h.controller.submitAddSubscription('FreshSub', 'https://sub.example/fresh', () => {});
+    h.controller.submitAddSubscription('FreshSub', 'https://sub.example/fresh', () => {}, unexpectedError);
     await waitIdle(h.controller);
     assert.equal(h.controller.snapshot().profiles.length, 1);
     assert.equal(h.controller.snapshot().selectedProfileId, h.controller.snapshot().profiles[0].id);
   }
 
+  assert.deepEqual(unexpectedErrors, [], 'unexpected inline failure in success path');
   console.log('PASS: ui_profile_controller host tests');
 }
 

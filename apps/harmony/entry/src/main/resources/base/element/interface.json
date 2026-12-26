@@ -353,7 +353,7 @@
     {"name": "profile_reconnecting", "value": "Reconnecting…"},
     {"name": "profile_not_applied", "value": "Not applied · Retry"},
     {"name": "profile_update_not_applied", "value": "Old version · Retry"},
-    {"name": "profile_refresh_server", "value": "Update failed · Server error"},
+    {"name": "profile_refresh_http", "value": "Update failed · HTTP error"},
     {"name": "profile_refresh_network", "value": "Update failed · Network error"},
     {"name": "profile_refresh_invalid", "value": "Update failed · Invalid profile"},
     {"name": "profile_refresh_failed", "value": "Subscription update failed"},

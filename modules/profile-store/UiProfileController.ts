@@ -203,7 +203,9 @@ export class UiProfileController {
       for (const item of list) {
         const pending = this.pendingRefreshErrors.get(item.id);
         if (pending === undefined) continue;
+        // A confirmed broken URL has its own repair prompt. Keep any prior download failure.
         if (!sameProfileRevision(item, pending.target) ||
+          (pending.code === 'url_unreadable' && item.status === 'url_unreadable') ||
           (item.lastRefreshErrorCode === pending.code && item.lastRefreshFailedAt >= item.updatedAt)) {
           this.pendingRefreshErrors.delete(item.id);
         } else {
@@ -347,10 +349,17 @@ export class UiProfileController {
       this.ports.onShow('message', `Imported${notes}`);
       await this.refresh();
     } catch (error) {
-      this.actionError = profileActionCode(error as Object);
-      this.ports.onShow('message', formatProfileActionLog('Import refused', error as Object));
-      this.emit();
+      this.importFailed('Import refused', error as Object);
     }
+  }
+
+  private importFailed(prefix: string, error: Object): void {
+    const code = profileActionCode(error);
+    this.actionError = code;
+    this.ports.onShow('message', formatProfileActionLog(prefix, error));
+    this.emit();
+    // The inline banner keeps any existing catalog failure until the next successful read.
+    if (this.catalogError && this.catalogError !== code) this.ports.onToast(this.ports.describeError(code));
   }
 
   private subscriptionUrlError(url: string): string {
@@ -362,14 +371,14 @@ export class UiProfileController {
     }
   }
 
-  submitAddSubscription(rawName: string, rawUrl: string, onSuccess: () => void, onError: (message: string) => void): void {
+  submitAddSubscription(rawName: string, rawUrl: string, onSuccess: () => void, showInline: (message: string) => boolean): void {
     if (this.writeBlocked) {
       return;
     }
     const trimmedUrl = rawUrl.trim();
     const urlError = trimmedUrl.length === 0 ? this.ports.translate('enter_an_https_subscription_url') : this.subscriptionUrlError(trimmedUrl);
     if (urlError.length > 0) {
-      onError(urlError);
+      showInline(urlError);
       return;
     }
     const revision = this.addDraftRevision;
@@ -386,11 +395,10 @@ export class UiProfileController {
         this.ports.onToast(this.ports.translate('subscription_added'));
       } catch (error) {
         this.ports.onShow('message', formatProfileActionLog('Subscription failed', error as Object));
-        if (revision !== this.addDraftRevision) {
+        if (revision !== this.addDraftRevision ||
+          !showInline(describeProfileActionError(error as Object, this.ports.describeError))) {
           this.ports.onToast(this.ports.translate('could_not_add_subscription'));
-          return;
         }
-        onError(describeProfileActionError(error as Object, this.ports.describeError));
       }
     });
   }
@@ -524,9 +532,7 @@ export class UiProfileController {
           this.ports.translate('reimported', [outcome.meta.name]) :
           this.ports.translate('profile_unchanged', [outcome.meta.name]));
       } catch (error) {
-        this.actionError = profileActionCode(error as Object);
-        this.ports.onShow('message', formatProfileActionLog('Reimport refused', error as Object));
-        this.emit();
+        this.importFailed('Reimport refused', error as Object);
       }
     });
   }
@@ -566,12 +572,12 @@ export class UiProfileController {
     });
   }
 
-  runSaveEdit(id: string, rawName: string, rawUrl: string, onSuccess: () => void, onError: (message: string) => void): void {
-    this.runProfile((): Promise<void> => this.saveEdit(id, rawName, rawUrl, onSuccess, onError));
+  runSaveEdit(id: string, rawName: string, rawUrl: string, onSuccess: () => void, showInline: (message: string) => boolean): void {
+    this.runProfile((): Promise<void> => this.saveEdit(id, rawName, rawUrl, onSuccess, showInline));
   }
 
   private async saveEdit(id: string, rawName: string, rawUrl: string, onSuccess: () => void,
-    onError: (message: string) => void): Promise<void> {
+    showInline: (message: string) => boolean): Promise<void> {
     const target = this.profiles.find((p: ProfileMeta): boolean => p.id === id);
     if (target === undefined) {
       return;
@@ -579,17 +585,17 @@ export class UiProfileController {
     const nextName = rawName.trim();
     const nextUrl = rawUrl.trim();
     if (nextName.length === 0) {
-      onError(this.ports.translate('enter_a_profile_name'));
+      showInline(this.ports.translate('enter_a_profile_name'));
       return;
     }
     if (target.source === 'subscription' && target.status === 'url_unreadable' && nextUrl.length === 0) {
-      onError(this.ports.translate('replacement_url_required'));
+      showInline(this.ports.translate('replacement_url_required'));
       return;
     }
     if (target.source === 'subscription' && nextUrl.length > 0) {
       const urlError = this.subscriptionUrlError(nextUrl);
       if (urlError.length > 0) {
-        onError(urlError);
+        showInline(urlError);
         return;
       }
     }
@@ -612,11 +618,10 @@ export class UiProfileController {
       if (revision === this.editDraftRevision) onSuccess();
     } catch (error) {
       this.ports.onShow('message', formatProfileActionLog('Edit failed', error as Object));
-      if (revision !== this.editDraftRevision) {
+      if (revision !== this.editDraftRevision ||
+        !showInline(describeProfileActionError(error as Object, this.ports.describeError))) {
         this.ports.onToast(this.ports.translate('could_not_save_profile'));
-        return;
       }
-      onError(describeProfileActionError(error as Object, this.ports.describeError));
     }
   }
 }

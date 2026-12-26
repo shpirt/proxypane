@@ -153,33 +153,32 @@ export struct ProfileSheets {
     };
   }
 
+  // close() hides the form before onDisappear invalidates its draft revision.
+  private showInline(sheet: ProfileSheet, message: string): boolean {
+    if (this.disposed || this.forms.sheet !== sheet) return false;
+    this.formError = message;
+    return true;
+  }
+
   private submitAdd(): void {
-    if (!this.forms.sheet.visible('add') || this.catalog.writeBlocked) return;
+    const sheet = this.forms.sheet;
+    if (!sheet.visible('add') || this.catalog.writeBlocked) return;
     this.generation += 1;
     this.formError = '';
     this.controller?.submitAddSubscription(this.addName, this.url, (): void => {
-      if (this.disposed || !this.forms.sheet.visible('add')) return;
-      this.addName = '';
-      this.url = '';
-      this.forms.sheet = this.forms.sheet.close();
-    }, (message: string): void => {
-      if (!this.disposed && this.forms.sheet.visible('add')) this.formError = message;
-    });
+      if (!this.disposed && this.forms.sheet === sheet) this.forms.sheet = sheet.close();
+    }, (message: string): boolean => this.showInline(sheet, message));
   }
 
   private submitEdit(): void {
     const target = this.target();
-    if (!this.forms.sheet.visible('edit') || !target || this.catalog.writeBlocked) return;
+    const sheet = this.forms.sheet;
+    if (!sheet.visible('edit') || !target || this.catalog.writeBlocked) return;
     this.generation += 1;
     this.formError = '';
     this.controller?.runSaveEdit(target.id, this.editName ?? target.name, this.editUrl ?? '', (): void => {
-      if (this.disposed || !this.forms.sheet.visible('edit') || this.forms.sheet.profileId !== target.id) return;
-      this.forms.sheet = this.forms.sheet.close();
-    }, (message: string): void => {
-      if (!this.disposed && this.forms.sheet.visible('edit') && this.forms.sheet.profileId === target.id) {
-        this.formError = message;
-      }
-    });
+      if (!this.disposed && this.forms.sheet === sheet) this.forms.sheet = sheet.close();
+    }, (message: string): boolean => this.showInline(sheet, message));
   }
 
   @Builder

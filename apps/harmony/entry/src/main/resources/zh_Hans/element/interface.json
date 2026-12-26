@@ -353,7 +353,7 @@
     {"name": "profile_reconnecting", "value": "重连中…"},
     {"name": "profile_not_applied", "value": "配置未生效，点按重试"},
     {"name": "profile_update_not_applied", "value": "更新未生效，点按重试"},
-    {"name": "profile_refresh_server", "value": "更新失败 · 服务器异常"},
+    {"name": "profile_refresh_http", "value": "更新失败 · HTTP 错误"},
     {"name": "profile_refresh_network", "value": "更新失败 · 网络异常"},
     {"name": "profile_refresh_invalid", "value": "更新失败 · 配置无效"},
     {"name": "profile_refresh_failed", "value": "订阅更新失败"},

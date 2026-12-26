@@ -353,7 +353,7 @@
     {"name": "profile_reconnecting", "value": "重新連線中…"},
     {"name": "profile_not_applied", "value": "設定檔未套用，點按重試"},
     {"name": "profile_update_not_applied", "value": "更新未套用，點按重試"},
-    {"name": "profile_refresh_server", "value": "更新失敗 · 伺服器異常"},
+    {"name": "profile_refresh_http", "value": "更新失敗 · HTTP 錯誤"},
     {"name": "profile_refresh_network", "value": "更新失敗 · 網路異常"},
     {"name": "profile_refresh_invalid", "value": "更新失敗 · 設定檔無效"},
     {"name": "profile_refresh_failed", "value": "訂閱更新失敗"},

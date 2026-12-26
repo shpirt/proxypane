@@ -31,7 +31,7 @@ export function profileRefreshFailure(item: ProfileMeta): string {
 export function profileRefreshSummary(item: ProfileMeta): string {
   const code = refreshErrorCode(item);
   if (!code) return '';
-  if (code === 'http_status') return tr('profile_refresh_server');
+  if (code === 'http_status') return tr('profile_refresh_http');
   if (code === 'network_error') return tr('profile_refresh_network');
   if (code === 'invalid_config' || code === 'invalid_profile' || code === 'invalid_utf8' ||
     code.startsWith('invalid:') || code.startsWith('missing:') || code.startsWith('unsupported:') ||

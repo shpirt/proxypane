@@ -89,7 +89,7 @@ for (const [locale, connected] of [['base', 'Connected'], ['zh_Hans', '已连接
     [tr('compatibility_process'), tr('compatibility_managed'), tr('compatibility_skipped')].join('\n'));
   const subscription = { source: 'subscription', updatedAt: 100, lastRefreshFailedAt: 100 };
   for (const [code, summary, detail] of [
-    ['http_status', 'profile_refresh_server', 'error_http_status'],
+    ['http_status', 'profile_refresh_http', 'error_http_status'],
     ['network_error', 'profile_refresh_network', 'error_network'],
     ['invalid:json', 'profile_refresh_invalid', 'error_invalid_json'],
     ['core_check:private-input', 'profile_refresh_invalid', 'error_core_validation'],

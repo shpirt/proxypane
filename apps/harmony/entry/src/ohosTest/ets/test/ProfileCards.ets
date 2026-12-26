@@ -368,7 +368,7 @@ export async function profileSubscriptions(driver: Driver): Promise<void> {
     }
     signals.failSubscriptionB = true;
     const mixed = (await appLabel('subscription_updates_mixed')).replace('{0}', '1').replace('{1}', '1');
-    const reason = await appLabel('profile_refresh_server');
+    const reason = await appLabel('profile_refresh_http');
     await tap(driver, 'profiles-refresh-all-btn');
     if (!await driver.waitForComponent(ON.text(mixed), 5000)) throw new Error('Missing mixed refresh summary');
     if (!await driver.waitForComponent(ON.id('profile-refresh-error-1').text(reason), 3000) ||
