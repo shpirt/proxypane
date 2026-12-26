@@ -676,6 +676,24 @@ async function main() {
     h.session.dispose();
   }
 
+  // A failed refresh belongs to the exact revision, even when the card ID never changes.
+  {
+    const h = setupHarness({ authoritativeStart: true });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    h.setSelectedRef('prof-a:r2');
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    h.client.reloadError = new Error('busy');
+    assert.equal(await h.session.applyProfileRevision('prof-a:r2'), 'unconfirmed');
+    const failed = h.session.snapshot().profileSwitch;
+    assert.deepEqual(failed, { id: 'prof-a', phase: 'failed' });
+    h.session.observeSnapshot(h.session.getLastSnapshot());
+    assert.equal(h.session.snapshot().profileSwitch, failed);
+    h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'next'), profileRef: 'prof-a:r2' });
+    assert.equal(h.session.snapshot().profileSwitch, undefined);
+    h.session.dispose();
+  }
+
   // Policy edits never activate a pending profile revision. Only its handoff may do that.
   for (const trigger of ['dns', 'apps']) {
     const h = setupHarness();
@@ -1568,6 +1586,17 @@ async function main() {
     await h.session.changeRoutingMode('global');
     const actions = h.calls.slice(before).filter(c => ['selectNode', 'setMode'].includes(c[0]));
     assert.deepEqual(actions, tag === '__pp_global__' ? [['selectNode', tag, 'hk-01'], ['setMode', 'global']] : [['setMode', 'global']]);
+  }
+
+  // Reapplying global mode must compare the dedicated selector with its confirmed member.
+  {
+    const h = setupHarness({ authoritativeStart: true });
+    h.session.setSelectedProfile('prof-a', makeRouting('Private', true));
+    await h.session.connectVpn();
+    await h.session.selectGlobalOutbound('jp-01');
+    await h.session.changeRoutingMode('global');
+    assert.deepEqual(h.calls.filter(c => c[0] === 'selectNode'), [['selectNode', 'Private', 'jp-01']]);
+    h.session.dispose();
   }
 
   // 3. Hot-switch rule -> global without VPN restart, and no fallback on mode_unavailable
