@@ -159,7 +159,6 @@ export struct HomeTab {
   @Param controller: UiSessionCoordinator | undefined = undefined;
 
   @Event notify: (message: string) => void = (): void => {};
-  @Event onOpenLogs: () => void = (): void => {};
   @Event onOpenNodes: () => void = (): void => {};
   @Event onOpenProfiles: () => void = (): void => {};
   @Event onOpenAddProfile: () => void = (): void => {};

@@ -472,7 +472,6 @@ struct Index {
               appProxy: this.appProxy,
               bundleCount: this.appListCount,
               controller: this.runtime.sessionCtrl,
-              onOpenLogs: (): void => { this.openSubPage('logs'); },
               onOpenNodes: (): void => { this.switchTab(1); },
               onOpenProfiles: (): void => { this.switchTab(2); },
               onOpenAddProfile: (): void => { this.forms.open('add'); },

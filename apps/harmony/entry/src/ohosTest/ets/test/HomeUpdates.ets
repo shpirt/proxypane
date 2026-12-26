@@ -46,6 +46,12 @@ export async function homeUpdates(driver: Driver): Promise<void> {
     (await bounds(driver, 'home-policy-groups-row')).top !== next.top) {
     throw new Error('Profile mismatch changed the home controls');
   }
+  await publish('revision');
+  await inside(driver, 'home-status-card', '00:00:06');
+  await inside(driver, 'home-profile-row', 'UI-B');
+  if (await driver.findComponent(quota)) throw new Error('Wrong revision quota on home');
+  await publish('mismatch');
+  if (!await driver.waitForComponent(quota, 3000)) throw new Error('Quota not restored for matching revision');
   await tap(driver, 'home-profile-row');
   await inside(driver, 'switch-profile-item-1', await appLabel('in_use'));
   await inside(driver, 'switch-profile-item-0', await appLabel('profile_not_applied'));
@@ -76,7 +82,14 @@ export async function homeUpdates(driver: Driver): Promise<void> {
       throw new Error('Stale traffic after sample loss');
     }
   }
+  await publish('ended');
+  await inside(driver, 'home-status-card', await appLabel('cause_unknown'));
+  if (await driver.findComponent(ON.id('home-view-logs-btn')) ||
+    !await driver.findComponent(ON.id('connect-btn').enabled(true))) {
+    throw new Error('Unexpected recovery actions after service exit');
+  }
   await publish('offline');
+  await gone(driver, 'error-banner');
   await required(driver, 'connect-btn');
   await inside(driver, 'home-profile-row', await appLabel('selected_profile'));
   await gone(driver, 'uptime-text');

@@ -156,7 +156,6 @@
     {"name": "select_a_profile_to_connect", "value": "Select a profile to connect"},
     {"name": "go_to_profiles", "value": "Go to Profiles"},
     {"name": "cause_unknown", "value": "Cause unknown"},
-    {"name": "view_logs", "value": "View logs"},
     {"name": "connected_for", "value": "Connected for"},
     {"name": "download", "value": "Download"},
     {"name": "upload", "value": "Upload"},

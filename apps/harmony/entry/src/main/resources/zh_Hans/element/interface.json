@@ -156,7 +156,6 @@
     {"name": "select_a_profile_to_connect", "value": "请选择一个配置后开始连接"},
     {"name": "go_to_profiles", "value": "前往配置"},
     {"name": "cause_unknown", "value": "原因未确认"},
-    {"name": "view_logs", "value": "查看日志"},
     {"name": "connected_for", "value": "已持续连接"},
     {"name": "download", "value": "下行"},
     {"name": "upload", "value": "上行"},
