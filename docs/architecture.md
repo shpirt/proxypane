@@ -189,7 +189,7 @@ API 22 起的 `protectProcessNet` 经实测不保护同进程 Native socket，�
 
 **每个 Extension 进程最多承载一次会话。**
 
-UI 发起停止后，Extension 进程在 `onDestroy` 后退出。再次启动会创建新进程。实测环境清理钩子未运行（[进程边界实验](evidence/2026-10-11-process-boundary.md)）。
+UI 发起停止后，Extension 进程在 `onDestroy` 后退出。再次启动会创建新进程。早期实验未观察到环境清理回调，不能据此推断钩子一定未触发（[进程边界实验](evidence/2026-10-11-process-boundary.md)）。
 
 据此 Native 会话所有者（`native/bridge/session`）在首次启动时锁定所在进程。任一 ArkTS 环境退出也会锁定进程。锁定不随干净停止解除，此后的启动以 `process_session_used` 或 `process_environment_exited` 明确失败。
 
@@ -197,12 +197,14 @@ UI 发起停止后，Extension 进程在 `onDestroy` 后退出。再次启动会
 
 | 环节 | 所有者与约定 |
 | --- | --- |
-| 内核启停 | `PpCoreStart/PpCoreClose` 在工作线程执行。停止先关闭保护入口以唤醒等待中的内核线程，再关闭内核。内核清理不确定时每次停止都失败，进程结束前不释放派发器 |
-| 逐 socket 保护 | 每个会话一个线程安全函数把请求交给 ArkTS 线程。交付时才取出副本，平台调用结算后由 `sessionSettle` 关闭。派发器在其 finalize 回调持锁后才可能被运行时释放，所属环境退出后拒绝再派发 |
-| 回调排空 | 停止成功后等待全部保护工作线程返回、已交出的副本全部结算，再释放派发器并等待其 finalize。每步有界，超时保留全部所有权、可重试，不以超时作为可关闭副本的依据 |
-| 环境清理钩子 | 只锁定进程、记录诊断并关闭该环境派发器的入口。不关闭队列或已交出的副本，不释放状态。它可能不运行，任何清理都不依赖它 |
+| 内核启停 | `PpCoreStart/PpCoreClose` 在工作线程执行。停止先关闭保护入口以唤醒等待中的内核线程，再关闭内核。内核清理不确定时每次停止都失败，不能按正常排空路径释放派发器 |
+| 逐 socket 保护 | 每个会话一个线程安全函数把请求交给 ArkTS 线程。交付时才取出副本，平台调用结算后由 `sessionSettle` 关闭。所属环境退出后拒绝再派发 |
+| 回调排空 | 停止成功后等待全部保护工作线程返回、已交出的副本全部结算，再释放派发器并等待其 finalize。每步等待有界，等待 finalize 期间并发排空返回 `drain_pending`。超时保留剩余资源的所有权，可重试，不重复释放线程安全函数，也不能据此关闭已交出的副本 |
+| 环境清理钩子 | 每个环境通过[独立的注册键](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-guides/napi-faq-about-stability/)注册一次，锁定进程并中止本环境仍持有的保护和控制通道派发。保留会话所有者、保护队列及已交出的副本。正常停止不依赖钩子执行 |
 | Extension 结束 | 释放结算后，`ExtensionSession` 调用 `stopVpnExtensionAbility`。无论成功（Idle）还是失败（Failed），都不再等待新会话。失败时由进程退出回收剩余内核资源和平台 VPN |
 | 停止超时 | 若释放尚未结算，Extension 继续运行，直到释放结算或由 UI、系统结束 |
+
+控制通道和保护回调共用[同一实现](../native/bridge/tsfn_gate.h)，各自持有一个线程安全函数。非阻塞投递、释放与终结回调在各自的锁内串行，等待终结时不持该锁。队满时仅拒绝本次投递。正常停止和环境退出至多一方释放引用，收到 [`napi_closing`](https://nodejs.org/api/n-api.html#reference-counting-of-thread-safe-functions) 后不得再使用句柄。
 
 [鸿蒙适配层](../apps/harmony/vpn/HarmonyExtensionExit.ets)只在停止扩展抛出或异步返回数值错误码 `16000050` 时等待 500 ms，再尝试一次。每次请求前检查原扩展的 epoch 是否仍有效，销毁回调使其失效。
 

@@ -20,8 +20,8 @@ BRIDGE = ROOT / "native/bridge"
 sys.path.insert(0, str(ROOT / "tests/session"))
 from packages import link_packages  # noqa: E402  (shared with tests/session/run_tests.py)
 SCENARIOS = ("tunnel-state", "single-session", "invalid-input", "start-failure-latches", "uncertain-start", "uncertain-close",
-             "stop-waits-for-drain-and-finalize", "drain-timeout-retry", "cancel-wakes-start",
-             "env-exit-keeps-delivered", "env-exit-latches-unused-process",
+             "stop-waits-for-drain-and-finalize", "drain-timeout-retry", "drain-during-finalize", "cancel-wakes-start",
+             "env-exit-keeps-delivered", "env-exit-latches-unused-process", "control-dispatch", "control-owner-exit",
              "network-snapshot", "runtime-groups-select-probe", "stop-cancels-inflight-probe",
              "reload-happy-and-non-destructive-reject", "reload-suspend-wakes-dials-and-resumes",
              "reload-close-failure-latches", "reload-start-failure-latches", "reload-cancel-during-reload",
@@ -36,7 +36,17 @@ def build(cxx, node, output):
         sys.exit(f"FAIL: no Node-API headers at {include}")
     shim = output / "shim/napi"
     shim.mkdir(parents=True)
-    (shim / "native_api.h").write_text("#pragma once\n#include <node_api.h>\n")
+    (shim / "native_api.h").write_text("""#pragma once
+#include <node_api.h>
+
+// Model a HarmonyOS environment where another module already owns the generic env key.
+// A duplicate key can appear to succeed but does not register the new callback.
+inline napi_status AddCleanupHook(napi_env env, napi_cleanup_hook hook, void *key)
+{
+    return key == env ? napi_ok : napi_add_env_cleanup_hook(env, hook, key);
+}
+#define napi_add_env_cleanup_hook AddCleanupHook
+""")
     hilog = shim.parent / "hilog"
     hilog.mkdir()
     (hilog / "log.h").write_bytes((TESTS / "hilog_stub.h").read_bytes())
@@ -49,6 +59,9 @@ def build(cxx, node, output):
     flags = [cxx, "-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror", "-fPIC",
              "-I", str(output / "shim"), "-I", str(include), "-I", str(output), "-I", str(BRIDGE),
              "-I", str(BRIDGE / "control")]
+    gate = output / "tsfn_gate_test"
+    subprocess.run(flags + [str(TESTS / 'tsfn_gate_test.cpp'), '-o', str(gate)], check=True, timeout=60)
+    subprocess.run([str(gate)], check=True, timeout=10)
     shared = ["-dynamiclib", "-install_name", "@rpath/" + library.name] if darwin else \
         ["-shared", "-Wl,-soname," + library.name]
     addon = ["-bundle", "-undefined", "dynamic_lookup"] if darwin else ["-shared"]

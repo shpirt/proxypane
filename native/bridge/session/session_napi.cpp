@@ -3,11 +3,11 @@
 #include "session_napi.h"
 #include "protection_queue.h"
 #include "session_owner.h"
+#include "tsfn_gate.h"
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <memory>
-#include <mutex>
 #include <new>
 #include <string>
 #if defined(__OHOS__)
@@ -27,40 +27,17 @@ void LogFromCore(int32_t level, const char *message)
 
 class TsfnDispatcher final : public proxypane::Dispatcher {
 public:
-    void SetFunction(napi_threadsafe_function function) { function_ = function; }
+    void SetFunction(napi_threadsafe_function function) { gate_.SetFunction(function); }
     bool Dispatch(uint32_t id) override
     {
-        // Held across the call: the finalizer takes this lock before the runtime frees the function.
-        std::lock_guard<std::mutex> lock(mutex_);
-        return Open() && napi_call_threadsafe_function(function_, reinterpret_cast<void *>(static_cast<uintptr_t>(id)),
-                                                       napi_tsfn_nonblocking) == napi_ok;
+        return gate_.Dispatch(reinterpret_cast<void *>(static_cast<uintptr_t>(id)));
     }
-    void Close() override
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        orphaned_ = true;
-    }
-    void Release() override
-    {
-        napi_threadsafe_function function = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (Open()) function = function_;
-            released_ = true;
-        }
-        // A finalized or orphaned function belongs to the runtime; touching it could be a use after free.
-        if (function) napi_release_threadsafe_function(function, napi_tsfn_release);
-    }
-    void Finalized()
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        finalized_ = true;
-    }
+    void Close() override { gate_.Release(napi_tsfn_abort); }
+    void Release() override { gate_.Release(napi_tsfn_release); }
+    void Finalized() { gate_.Finalized(); }
+
 private:
-    bool Open() const { return function_ && !released_ && !finalized_ && !orphaned_; }
-    std::mutex mutex_;
-    napi_threadsafe_function function_ = nullptr;
-    bool released_ = false, finalized_ = false, orphaned_ = false;
+    proxypane::TsfnGate gate_;
 };
 
 void FinalizeDispatcher(napi_env, void *data, void *)
@@ -492,9 +469,10 @@ napi_value CloseIdleConnections(napi_env env, napi_callback_info info)
     return promise;
 }
 
-// Diagnostics only. It may never run (it did not on UI-initiated stop), and platform protect calls
-// may still be in flight, so it closes nothing that the platform could still use.
-void EnvironmentCleanup(void *environment)
+} // namespace
+
+// This hook may never run. The platform may still hold delivered descriptors.
+void CleanupSession(napi_env environment)
 {
     auto &owner = SessionOwner::Process();
     owner.EnvironmentExited(environment);
@@ -502,7 +480,6 @@ void EnvironmentCleanup(void *environment)
     OH_LOG_Print(LOG_APP, LOG_WARN, 0xD405, "PPNative", "Session environment exited");
 #endif
 }
-} // namespace
 
 bool RegisterSession(napi_env env, napi_value exports)
 {
@@ -525,6 +502,5 @@ bool RegisterSession(napi_env env, napi_value exports)
         {"sessionReload", nullptr, Reload, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sessionCloseIdleConnections", nullptr, CloseIdleConnections, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
-    return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok &&
-           napi_add_env_cleanup_hook(env, EnvironmentCleanup, env) == napi_ok;
+    return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok;
 }

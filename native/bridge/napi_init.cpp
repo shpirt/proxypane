@@ -10,7 +10,9 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <memory>
 #include <net/if.h>
+#include <new>
 #include <string>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
@@ -101,6 +103,18 @@ napi_value EnsureBoundCore(napi_env env, napi_callback_info)
     return result;
 }
 
+// HarmonyOS keys cleanup hooks by data pointer. Do not share the env pointer with other registrations.
+struct BridgeEnvironment {
+    napi_env env;
+};
+
+void Cleanup(void *data)
+{
+    std::unique_ptr<BridgeEnvironment> owner(static_cast<BridgeEnvironment *>(data));
+    CleanupSession(owner->env);
+    CleanupControlServer(owner->env);
+}
+
 napi_value Init(napi_env env, napi_value exports)
 {
     napi_property_descriptor properties[] = {
@@ -110,9 +124,13 @@ napi_value Init(napi_env env, napi_value exports)
         {"coreHandoff", nullptr, CoreHandoff, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"coreInfo", nullptr, CoreInfo, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
-    if (napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) != napi_ok ||
-        !RegisterControlServer(env, exports) || !RegisterSession(env, exports)) {
+    std::unique_ptr<BridgeEnvironment> owner(new (std::nothrow) BridgeEnvironment{env});
+    if (!owner || napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) != napi_ok ||
+        !RegisterControlServer(env, exports) || !RegisterSession(env, exports) ||
+        napi_add_env_cleanup_hook(env, Cleanup, owner.get()) != napi_ok) {
         napi_throw_error(env, "BRIDGE_INIT", "Cannot register the native bridge");
+    } else {
+        owner.release();
     }
     return exports;
 }
