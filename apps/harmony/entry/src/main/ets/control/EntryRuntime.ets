@@ -240,9 +240,10 @@ export class EntryRuntime {
       }
     });
 
-    if (!this.context || !this.prefs) throw new Error('profile_dependencies_unavailable');
+    if (!this.context || !this.prefs || !this.self) throw new Error('profile_dependencies_unavailable');
     this.profiles = new ProfileBinding({
-      context: this.context, session: this.sessionCtrl, nodes: this.nodesCtrl, preferences: this.prefs,
+      context: this.context, selfBundle: this.self.bundleName, session: this.sessionCtrl, nodes: this.nodesCtrl,
+      preferences: this.prefs,
       disposed: (): boolean => this.lifecycle.disposed,
       confirmDelete: this.ports.confirmDelete,
       onProfile: (state: UiProfileState): void => { this.ports.onProfile(state); },
@@ -343,11 +344,11 @@ export class EntryRuntime {
       const loaded = await this.prefs.load();
       if (this.lifecycle.disposed) return;
       this.ports.onPreferences(loaded);
-      if (this.sessionCtrl !== undefined) {
+      if (this.sessionCtrl !== undefined && this.self !== undefined) {
         this.sessionCtrl.applyLoadedPolicy(loaded.policy);
         this.appProxyEditor = new UiAppProxyEditor(this.sessionCtrl, this.prefs,
           (view: AppProxyView): void => { if (!this.lifecycle.disposed) this.ports.onAppProxy(view); },
-          (message: string): void => { this.ports.notify(message); });
+          (message: string): void => { this.ports.notify(message); }, this.self.bundleName);
       }
     }
     await this.profileCtrl?.refresh();

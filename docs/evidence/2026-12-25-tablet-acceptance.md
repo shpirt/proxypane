@@ -149,3 +149,8 @@
   - [M3-001](../tasks/M3-001-profile-subscription.md)、[M2-002](../tasks/M2-002-session-coordinator.md)、[M3-016](../tasks/M3-016-log-diagnostics.md) 可结项。
   - [M3-006](../tasks/M3-006-quality-audit.md) 保留进行中，跟进 `trustedApplications`（`only`）在单进程及多进程应用上 TCP 未进入 VPN 的平台行为与产品提示/规避方案。
   - [M2-001](../tasks/M2-001-project-baseline.md) 待后续补跑 10–15 分钟空闲资源采样。
+
+## 勘误（2026-12-26）
+
+- 上文第 `3a` 节中 `T3`（标注为 `blockedApplications: [browser]`）在切换至「绕过指定应用」模式时，独立的 `bypass` 名单为空（`0 / 256`，实际等效于 `all` 全应用接管），因此该用例**未充分确认实际生效的绕过名单，不足以证明华为浏览器存在 `except` 绕过异常**。
+- 原 `T3` 表格与记录保持原样留存。后续已在[分应用自身包名修正与真机复测](2026-12-26-app-proxy-self-bundle.md)中显式确认 `bypass` 名单含 `1` 项（`com.huawei.hmos.browser`）后重跑 `except` 对照（`R4`），并完成 `only` 自动包含自身包名后的全套复测。

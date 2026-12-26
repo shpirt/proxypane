@@ -1,3 +1,4 @@
+import { countOtherAppBundles } from './TunnelPlan';
 import { tr } from './Localization';
 import { LogEntry, LogLevel, ServiceSnapshot } from './ControlProtocol';
 import { ConnectionStatus } from './ControlSessionClient';
@@ -258,6 +259,12 @@ export function userErrorKey(code: string): string {
     trimmed === 'profile_unsupported:policy.global_no_proxy') {
     return 'error_no_proxy_outbound';
   }
+  if (trimmed === 'unsupported:apps.self_excluded' || trimmed === 'profile_unsupported:apps.self_excluded') {
+    return 'error_apps_self_excluded';
+  }
+  if (trimmed === 'unsupported:apps.limit_with_self' || trimmed === 'profile_unsupported:apps.limit_with_self') {
+    return 'error_apps_limit_with_self';
+  }
   if (trimmed === 'policy_global_ambiguous' || trimmed === 'unsupported:policy.global_ambiguous' ||
     trimmed === 'profile_unsupported:policy.global_ambiguous') {
     return 'error_multiple_outbounds';
@@ -326,7 +333,17 @@ export function formatProbeDelay(delayMs: number | null, errorCode?: string): st
   return tr('untested');
 }
 
-export function formatAppProxySummary(mode: AppProxyMode, bundlesCount: number): string {
+// An empty manual list covers all apps. A saved list containing only self covers just this app.
+export type AppProxyCount = number | 'selfOnly';
+
+export function appProxyCount(mode: AppProxyMode, bundles: string[], selfBundle: string): AppProxyCount {
+  if (mode !== 'only' || bundles.length === 0) return bundles.length;
+  const others = countOtherAppBundles(bundles, selfBundle);
+  return others === 0 ? 'selfOnly' : others;
+}
+
+export function formatAppProxySummary(mode: AppProxyMode, bundlesCount: AppProxyCount): string {
+  if (bundlesCount === 'selfOnly') return tr('only_this_app');
   if (mode === 'all') {
     return tr('all_apps');
   }

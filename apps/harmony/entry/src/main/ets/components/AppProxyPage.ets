@@ -1,7 +1,9 @@
 import { SheetRequests } from '../control/SheetRequests';
 import { LengthMetrics } from '@kit.ArkUI';
 import { SettingsDraft } from '../control/Language';
-import { tr, AppPolicy, AppProxyMode, MAX_APP_BUNDLES, UiAppProxyEditor } from '@proxypane/contract';
+import {
+  tr, AppPolicy, AppProxyMode, AppProxyCount, MAX_APP_BUNDLES, MAX_ONLY_OTHER_APPS, UiAppProxyEditor
+} from '@proxypane/contract';
 import {
   appGridThreeColumnWidth, isLargeBreakpoint, isMediumOrLarger, pageCardGap, pageSidePadding, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
@@ -27,6 +29,7 @@ export struct AppProxyPage {
   @Param fontScale: number = 1;
   @Param mode: AppProxyMode = 'profile';
   @Param bundles: string[] = [];
+  @Require @Param bundleCount: AppProxyCount;
   @Param profileApps: AppPolicy | undefined = undefined;
   @Param isConnected: boolean = false;
   @Param busy: boolean = false;
@@ -238,7 +241,13 @@ export struct AppProxyPage {
   }
 
   private listHeading(): string {
-    if (this.needsList()) return tr('selected_apps', [String(this.bundles.length), String(MAX_APP_BUNDLES)]);
+    if (this.mode === 'only') {
+      if (this.bundleCount === 'selfOnly') return tr('only_this_app');
+      return tr('selected_apps', [String(this.bundleCount), String(MAX_ONLY_OTHER_APPS)]);
+    }
+    if (this.mode === 'except') {
+      return tr('selected_apps', [String(this.bundles.length), String(MAX_APP_BUNDLES)]);
+    }
     if (this.mode === 'all') return tr('app_scope');
     if (!this.profileApps || this.profileApps.mode === 'all') return tr('app_scope_profile');
     return tr(this.profileApps.mode === 'only' ? 'app_scope_only' : 'app_scope_except',
@@ -459,6 +468,14 @@ export struct AppProxyPage {
         .width('100%')
     }
     if (this.needsList()) {
+      if (this.mode === 'only') {
+        Text(tr('only_includes_self_hint'))
+          .id('app-proxy-self-hint')
+          .fontSize(ThemeFont.caption)
+          .fontColor(ThemeColors.textMuted)
+          .padding({ left: 2 })
+          .width('100%')
+      }
       this.addActions()
     }
     this.selectedApps()

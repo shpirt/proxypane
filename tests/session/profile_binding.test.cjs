@@ -28,7 +28,7 @@ test('a failed body read clears offline nodes without applying the selection, th
     }
   };
   const binding = new ProfileBinding({
-    context: { store }, disposed: () => false, onShow() {}, onProfile() {},
+    context: { store }, selfBundle: 'com.example.self', disposed: () => false, onShow() {}, onProfile() {},
     session: {
       setSelectedProfile() {}, isSessionConnected: () => true,
       getRunningProfileId: () => 'a', getRunningProfileRef: () => 'a:r1',
@@ -56,6 +56,7 @@ test('history cleanup runs once on idle and stops if a new session starts or the
   } };
   const binding = new ProfileBinding({
     context: { store },
+    selfBundle: 'com.example.self',
     disposed: () => disposed,
     session: { isVpnSessionActive: () => busy, getRunningProfileRef: () => ref }
   });
@@ -85,7 +86,7 @@ test('a running revision can be projected independently and discarded if it ends
     assert.equal(ref, 'a:r1');
     return '{"outbounds":[{"type":"direct","tag":"direct"}]}';
   } };
-  const binding = new ProfileBinding({ context: { store }, disposed: () => false,
+  const binding = new ProfileBinding({ context: { store }, selfBundle: 'com.example.self', disposed: () => false,
     session: { getRunningProfileRef: () => running } });
   const stale = binding.loadCapabilities(running);
   running = 'a:r2';
@@ -119,7 +120,7 @@ function selectionHarness(delay = async () => {}, confirmDelete = () => {}) {
     onStateChange: state => binding?.onSessionChange(state)
   });
   binding = new ProfileBinding({
-    context: { store }, disposed: () => false, onShow() {}, onProfile() {}, session: h.session, confirmDelete,
+    context: { store }, selfBundle: 'com.example.self', disposed: () => false, onShow() {}, onProfile() {}, session: h.session, confirmDelete,
     nodes: { clearOfflineGroups() {}, projectOfflineGroups() {} },
     preferences: { nodeSelectionsFor: () => [] }, onOfflineRevision: h.setSelectedRef
   });
@@ -343,7 +344,8 @@ for (const timing of ['before entry', 'before exit', 'during reload', 'offline']
     const alerts = [];
     const views = [];
     const prefs = new SessionPreferencesStore({ read: async () => undefined, write: async () => {} }, () => {});
-    const editor = new UiAppProxyEditor(h.session, prefs, view => views.push(view), msg => alerts.push(msg));
+    const editor = new UiAppProxyEditor(h.session, prefs, view => views.push(view), msg => alerts.push(msg),
+      'com.example.self');
     try {
       await binding.controller.refresh();
       const online = timing !== 'offline';
@@ -407,7 +409,8 @@ for (const source of ['refresh', 'selection']) {
     const { h, binding, store } = selectionHarness();
     const alerts = [];
     const prefs = new SessionPreferencesStore({ read: async () => undefined, write: async () => {} }, () => {});
-    const editor = new UiAppProxyEditor(h.session, prefs, () => {}, msg => alerts.push(msg));
+    const editor = new UiAppProxyEditor(h.session, prefs, () => {}, msg => alerts.push(msg),
+      'com.example.self');
     try {
       await binding.controller.refresh();
       assert.equal(await h.session.connectVpn(), true);

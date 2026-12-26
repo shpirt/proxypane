@@ -112,17 +112,34 @@ async function main() {
   }
   {
     // ProfilePreparation.prepareReload classifies derivation/store errors as non-destructive ReloadError.
+    const customSelf = 'org.custom.signed.app';
     const prep = new ProfilePreparation(
-      { async readBody(ref) { if (ref === 'missing') throw Object.assign(new Error('nope'), { code: 'not_found' }); return 'not-json'; } },
+      {
+        async readBody(ref) {
+          if (ref === 'missing') throw Object.assign(new Error('nope'), { code: 'not_found' });
+          if (ref === 'self-excluded') {
+            return JSON.stringify({
+              dns: { servers: [{ type: 'udp', server: '223.5.5.5' }] },
+              inbounds: [{ type: 'tun', exclude_package: [customSelf] }],
+              outbounds: [{ type: 'direct', tag: 'direct' }]
+            });
+          }
+          return 'not-json';
+        }
+      },
       { async workDir() { return '/tmp/work'; } },
       () => ({ async open() { return 1; }, async protect() {}, async close() {} }),
-      { async sessionStart() {}, sessionCancel() {}, async sessionStop() {}, async sessionDrain() {}, sessionSettle() { return true; } }
+      { async sessionStart() {}, sessionCancel() {}, async sessionStop() {}, async sessionDrain() {}, sessionSettle() { return true; } },
+      customSelf
     );
     const token = { cancelled: false, whenCancelled: new Promise(() => {}) };
     await assert.rejects(prep.prepareReload('missing', token),
       err => err instanceof ReloadError && err.nonDestructive === true && err.code === 'store_not_found');
     await assert.rejects(prep.prepareReload('bad-json', token),
       err => err instanceof ReloadError && err.nonDestructive === true && err.code.startsWith('profile_'));
+    await assert.rejects(prep.prepareReload('self-excluded', token),
+      err => err instanceof ReloadError && err.nonDestructive === true &&
+        err.code === 'profile_unsupported:apps.self_excluded');
   }
   {
     // ResourceSessionDriver.reload classifies pre-close errors as nonDestructive and core swap failures as destructive.

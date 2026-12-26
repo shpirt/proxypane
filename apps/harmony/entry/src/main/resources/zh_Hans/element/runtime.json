@@ -180,6 +180,12 @@
     {"name": "event_cancelled", "value": "已取消连接"},
     {"name": "event_stopped", "value": "已确认断开"},
     {"name": "event_unconfirmed", "value": "断开结果未确认"},
-    {"name": "event_cleanup_failed", "value": "会话清理失败"}
+    {"name": "event_cleanup_failed", "value": "会话清理失败"},
+    {"name": "error_apps_self_excluded", "value": "本应用需要使用 VPN 隧道，无法加入绕过名单。"},
+    {"name": "error_apps_limit_with_self", "value": "仅代理指定应用模式最多选择 255 个其他应用。"},
+    {"name": "bundle_self_excluded", "value": "本应用无法加入绕过名单。"},
+    {"name": "bundle_self_included", "value": "仅代理指定应用模式已自动包含本应用。"},
+    {"name": "only_this_app", "value": "仅本应用"},
+    {"name": "only_includes_self_hint", "value": "仅代理模式自动包含本应用，最多再选 255 个其他应用。"}
   ]
 }

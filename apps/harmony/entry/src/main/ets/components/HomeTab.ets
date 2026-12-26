@@ -7,7 +7,7 @@ import { SegmentedControl } from './SegmentedControl';
 import { ProfileEmptyState } from './ProfileEmptyState';
 import { NavigationRow, NavigationRowContent } from './NavigationRow';
 import {
-  AppProxyView, ConnectionCounts, CoreDescriptor, formatAppProxyBento, formatServiceStateLabel, isControlEnabled,
+  AppProxyCount, AppProxyView, ConnectionCounts, CoreDescriptor, formatAppProxyBento, formatServiceStateLabel, isControlEnabled,
   RoutingMode, UiSessionCoordinator
 } from '@proxypane/contract';
 import { ProfileMeta } from '@proxypane/profile-store';
@@ -150,6 +150,7 @@ export struct HomeTab {
   @Require @Param catalog: ProfileSnapshot;
   @Require @Param core: CoreDescriptor;
   @Require @Param appProxy: AppProxyView;
+  @Require @Param bundleCount: AppProxyCount;
   @Param counts: ConnectionCounts | undefined = undefined;
   @Param policyGroupsCount: number = 0;
   @Param globalExitDelay: StructuredLatency | undefined = undefined;
@@ -838,11 +839,11 @@ export struct HomeTab {
   }
 
   private appProxyBentoModeLabel(): string {
-    return formatAppProxyBento(this.appProxy.mode, this.appProxy.bundles.length).modeLabel;
+    return formatAppProxyBento(this.appProxy.mode, this.bundleCount).modeLabel;
   }
 
   private appProxyBentoListLabel(): string {
-    return formatAppProxyBento(this.appProxy.mode, this.appProxy.bundles.length).listLabel;
+    return formatAppProxyBento(this.appProxy.mode, this.bundleCount).listLabel;
   }
 
   private bentoPadding(): number {

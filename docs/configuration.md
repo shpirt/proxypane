@@ -38,7 +38,13 @@ Extension 启动时使用同一套派生规则。
 - `include_package` 映射到 `VpnConfig.trustedApplications`，只接管列出的应用。
 - `exclude_package` 映射到 `VpnConfig.blockedApplications`，排除列出的应用。
 
-[会话策略](../apps/harmony/vpn/SingBoxProfile.ts)可以覆盖配置中的名单。`all` 接管全部应用，`only` 和 `except` 使用各自的手动名单。手动名单为空时接管全部应用。
+平台总名单上限为 256。在 `system` 栈下，运行期会对**最终生效**的应用名单施加自身包名约束（使用运行时 `selfInfo().bundleName`，兼容自定义签名包名）：
+
+- `only`（`trustedApplications`）自动包含本应用并去重，最多再选 255 个其他应用；超出时返回 `unsupported:apps.limit_with_self`。重载按补齐自身后的实际名单比较，显式写出自身不会单独触发隧道重建。
+- `except`（`blockedApplications`）显式拒绝包含本应用（返回 `unsupported:apps.self_excluded`），不静默剔除；其他应用上限保持 256。
+- 导入或离线解析时不拒绝含 `exclude_package: [self]` 的第三方配置，以便用户切换「全部应用」覆盖后连接。
+
+[会话策略](../apps/harmony/vpn/SingBoxProfile.ts)可以覆盖配置中的名单。`all` 接管全部应用，`only` 和 `except` 使用各自的手动名单。手动名单为空时接管全部应用。手动 `only` 只统计其他应用。历史名单若仅含自身，显示「仅本应用」，清空后才接管全部应用。
 
 ### 拒绝条件
 

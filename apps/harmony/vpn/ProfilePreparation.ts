@@ -1,6 +1,6 @@
 import {
-  Cancellation, CoreResource, diagnosticCode, LogMode, PreparedReload, PreparedSession, SessionPolicy, SessionPreparation,
-  SocketProtector, TunnelPlan, TunnelResource
+  Cancellation, CoreResource, diagnosticCode, isBundleName, LogMode, PreparedReload, PreparedSession, SessionPolicy,
+  SessionPreparation, SocketProtector, TunnelPlan, TunnelResource
 } from '@proxypane/contract';
 import { NativeCoreResource, NativeSessionBinding } from './NativeCoreResource';
 import { ReloadError } from './ResourceSessionDriver';
@@ -100,8 +100,15 @@ export class ProfilePreparation implements SessionPreparation {
   private derivedNotes: string[] = [];
   private derivedGlobalSelectorTag: string = '';
 
+  private readonly selfBundle: string;
+
   constructor(private readonly source: ProfileSource, private readonly directories: CoreDirectories,
-    private readonly tunnels: TunnelFactory, private readonly binding: NativeSessionBinding) {}
+    private readonly tunnels: TunnelFactory, private readonly binding: NativeSessionBinding, selfBundle: string) {
+    if (!isBundleName(selfBundle)) {
+      throw new Error('invalid_self_bundle');
+    }
+    this.selfBundle = selfBundle;
+  }
 
   /** Diagnostic code of the first failure in this process ('' when none). */
   failureReason(): string {
@@ -123,7 +130,7 @@ export class ProfilePreparation implements SessionPreparation {
       if (cancellation.cancelled) {
         throw new Error('cancelled');
       }
-      const derived = deriveProfile(body, policy);
+      const derived = deriveProfile(body, policy, this.selfBundle);
       this.derivedNotes = derived.notes;
       this.derivedGlobalSelectorTag = derived.globalSelectorTag;
       const workDir = await this.directories.workDir(profileRef);
@@ -154,7 +161,7 @@ export class ProfilePreparation implements SessionPreparation {
       if (cancellation.cancelled) {
         throw new Error('cancelled');
       }
-      const derived = deriveProfile(body, policy);
+      const derived = deriveProfile(body, policy, this.selfBundle);
       const workDir = await this.directories.workDir(profileRef);
       if (cancellation.cancelled) {
         throw new Error('cancelled');

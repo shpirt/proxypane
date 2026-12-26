@@ -15,7 +15,7 @@ fake('@kit.ArkTS', { util: { generateRandomUUID: () => 'run' } });
 fake('@kit.NetworkKit', { vpnExtension: {} });
 fake('@kit.PerformanceAnalysisKit', { hilog: { debug() {}, error() {}, warn() {} } });
 let revision = 'test';
-fake('./ControlRevision', { bindAppCore: () => unavailableCoreDescriptor('test'), selfInfo: () => ({ revision, bundleName: 'test' }) });
+fake('./ControlRevision', { bindAppCore: () => unavailableCoreDescriptor('test'), selfInfo: () => ({ revision, bundleName: 'com.example.test' }) });
 fake('./LifecycleLog', { readLifecycleLog: () => [] });
 fake('../notification/HarmonyNotificationPort', { HarmonyNotificationPort: class {} });
 

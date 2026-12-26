@@ -1,5 +1,7 @@
 import { vpnExtension } from '@kit.NetworkKit';
-import { checkTunnelPlan, IpPrefix, isIpv4, TunnelPlan } from '@proxypane/contract';
+import {
+  checkAppPolicyWithSelf, checkTunnelPlan, IpPrefix, isIpv4, resolveTrustedBundles, TunnelPlan
+} from '@proxypane/contract';
 
 const FAMILY_IPV4 = 1;
 const FAMILY_IPV6 = 2;
@@ -26,11 +28,16 @@ function route(prefix: IpPrefix): vpnExtension.RouteInfo {
 }
 
 /** Maps a checked TunnelPlan one to one; nothing is added, dropped or defaulted. Both stacks are
- * claimed. The app policy becomes trustedApplications ('only') or blockedApplications ('except');
- * the platform does not accept both, and 'all' sets neither.
+ * claimed. The app policy becomes trustedApplications ('only', with selfBundle included) or
+ * blockedApplications ('except', refusing selfBundle); the platform does not accept both, and 'all'
+ * sets neither.
  */
-export function toVpnConfig(plan: TunnelPlan): vpnExtension.VpnConfig {
+export function toVpnConfig(plan: TunnelPlan, selfBundle: string): vpnExtension.VpnConfig {
   checkTunnelPlan(plan);
+  const selfIssue = checkAppPolicyWithSelf(plan.apps, selfBundle);
+  if (selfIssue !== '') {
+    throw new Error(selfIssue);
+  }
   const config: vpnExtension.VpnConfig = {
     addresses: [linkAddress(plan.ipv4), linkAddress(plan.ipv6)],
     routes: plan.routes.map((prefix: IpPrefix) => route(prefix)),
@@ -42,7 +49,7 @@ export function toVpnConfig(plan: TunnelPlan): vpnExtension.VpnConfig {
     isBlocking: false
   };
   if (plan.apps.mode === 'only') {
-    config.trustedApplications = plan.apps.bundles.slice();
+    config.trustedApplications = resolveTrustedBundles(plan.apps.bundles, selfBundle);
   } else if (plan.apps.mode === 'except') {
     config.blockedApplications = plan.apps.bundles.slice();
   }

@@ -1,3 +1,4 @@
+import { AppProxyCount } from './UiFormat';
 import { tr } from './Localization';
 import { AppProxyMode } from './RoutingPolicy';
 
@@ -428,7 +429,10 @@ export function filterAndSortConnections(
   return out;
 }
 
-export function formatAppProxyBento(mode: AppProxyMode, bundlesCount: number): AppProxyBentoSummary {
+export function formatAppProxyBento(mode: AppProxyMode, bundlesCount: AppProxyCount): AppProxyBentoSummary {
+  if (bundlesCount === 'selfOnly') {
+    return { modeLabel: tr('proxy_list'), listLabel: tr('only_this_app') };
+  }
   if (mode === 'all') {
     return { modeLabel: tr('all_apps'), listLabel: tr('unlimited') };
   }

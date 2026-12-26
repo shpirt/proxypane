@@ -1,7 +1,9 @@
 import { tr } from './Localization';
 import { AppProxyMode, sameAppProxyPolicy, SessionPolicy } from './RoutingPolicy';
 import { SessionPreferencesStore } from './SessionPreferences';
-import { isBundleName, MAX_APP_BUNDLES } from './TunnelPlan';
+import {
+  countOtherAppBundles, isBundleName, MAX_APP_BUNDLES, MAX_ONLY_OTHER_APPS
+} from './TunnelPlan';
 import { sessionBlocksProfileChanges, UiSessionCoordinator } from './UiSessionController';
 
 export interface AppProxyView {
@@ -24,13 +26,20 @@ function activeList(draft: AppProxyDraft): string[] {
   return [];
 }
 
+function maxOtherBundles(mode: AppProxyMode): number {
+  return mode === 'only' ? MAX_ONLY_OTHER_APPS : MAX_APP_BUNDLES;
+}
+
 // A bulk action must never silently select just the first entries that fit.
-export function toggleCatalogBundles(current: string[], visible: string[]): string[] | undefined {
-  const missing = visible.filter((bundle: string): boolean => !current.includes(bundle));
+export function toggleCatalogBundles(current: string[], visible: string[],
+  maxOther: number = MAX_APP_BUNDLES, selfBundle?: string, ignoreSelfInCount: boolean = false): string[] | undefined {
+  const allowed = selfBundle ? visible.filter((bundle: string): boolean => bundle !== selfBundle) : visible;
+  const missing = allowed.filter((bundle: string): boolean => !current.includes(bundle));
   if (missing.length === 0) {
-    return current.filter((bundle: string): boolean => !visible.includes(bundle));
+    return current.filter((bundle: string): boolean => !allowed.includes(bundle));
   }
-  return current.length + missing.length > MAX_APP_BUNDLES ? undefined : current.concat(missing);
+  const currentCount = ignoreSelfInCount && selfBundle ? countOtherAppBundles(current, selfBundle) : current.length;
+  return currentCount + missing.length > maxOther ? undefined : current.concat(missing);
 }
 
 /** Lists are saved as the user edits. Only the session coordinator commits an active policy. */
@@ -39,16 +48,21 @@ export class UiAppProxyEditor {
   private readonly prefs: SessionPreferencesStore;
   private readonly publish: (view: AppProxyView) => void;
   private readonly toast: (message: string) => void;
+  private readonly selfBundle: string;
   private draft: AppProxyDraft | undefined = undefined;
   private applying: boolean = false;
   private disposed: boolean = false;
 
   constructor(session: UiSessionCoordinator, prefs: SessionPreferencesStore,
-    publish: (view: AppProxyView) => void, toast: (message: string) => void) {
+    publish: (view: AppProxyView) => void, toast: (message: string) => void, selfBundle: string) {
+    if (!isBundleName(selfBundle)) {
+      throw new Error('invalid_self_bundle');
+    }
     this.session = session;
     this.prefs = prefs;
     this.publish = publish;
     this.toast = toast;
+    this.selfBundle = selfBundle;
   }
 
   begin(): boolean {
@@ -110,11 +124,19 @@ export class UiAppProxyEditor {
 
   toggle(bundles: string[]): void {
     if (this.draft === undefined || bundles.length === 0) return;
+    const filtered = bundles.filter((item: string): boolean => item !== this.selfBundle);
+    if (filtered.length === 0) {
+      this.toast(tr(this.draft.mode === 'only' ? 'bundle_self_included' : 'bundle_self_excluded'));
+      return;
+    }
     const current = activeList(this.draft);
-    const next = toggleCatalogBundles(current, bundles);
+    const ignoreSelf = this.draft.mode === 'only';
+    const limit = maxOtherBundles(this.draft.mode);
+    const next = toggleCatalogBundles(current, filtered, limit, this.selfBundle, ignoreSelf);
     if (next === undefined) {
-      const remaining = MAX_APP_BUNDLES - current.length;
-      this.toast(remaining > 0 ? tr('selection_remaining', [String(remaining)]) : tr('selection_limit', [String(MAX_APP_BUNDLES)]));
+      const currentCount = ignoreSelf ? countOtherAppBundles(current, this.selfBundle) : current.length;
+      const remaining = limit - currentCount;
+      this.toast(remaining > 0 ? tr('selection_remaining', [String(remaining)]) : tr('selection_limit', [String(limit)]));
       return;
     }
     this.replace(next);
@@ -127,11 +149,18 @@ export class UiAppProxyEditor {
     if (items.length === 0) return tr('bundle_required');
     const current = activeList(draft);
     const next = current.slice();
+    const ignoreSelf = draft.mode === 'only';
+    const limit = maxOtherBundles(draft.mode);
+    let count = ignoreSelf ? countOtherAppBundles(next, this.selfBundle) : next.length;
     for (const item of items) {
       if (!isBundleName(item)) return tr('invalid_bundle', [String(item)]);
+      if (item === this.selfBundle) {
+        return tr(draft.mode === 'only' ? 'bundle_self_included' : 'bundle_self_excluded');
+      }
       if (next.includes(item)) continue;
-      if (next.length >= MAX_APP_BUNDLES) return tr('bundle_limit', [String(MAX_APP_BUNDLES)]);
+      if (count >= limit) return tr('bundle_limit', [String(limit)]);
       next.push(item);
+      count++;
     }
     const added = next.length - current.length;
     if (added > 0) this.replace(next);
@@ -171,7 +200,11 @@ export class UiAppProxyEditor {
     const policy = this.session.currentPolicy();
     this.publish({ mode: policy.appProxyMode ?? 'profile', bundles: policy.appProxyBundles ?? [],
       applying: false, reconnecting: false });
-    if (failed || (shouldApply && !sameAppProxyPolicy(next, policy))) this.toast(tr('app_rules_failed'));
+    if (failed || (shouldApply && !sameAppProxyPolicy(next, policy))) {
+      const errorText = this.session.snapshot().userErrorText;
+      const isSelfError = errorText === tr('error_apps_self_excluded') || errorText === tr('error_apps_limit_with_self');
+      this.toast(isSelfError ? errorText : tr('app_rules_failed'));
+    }
   }
 
   isEditing(): boolean {

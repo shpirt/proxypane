@@ -187,8 +187,8 @@ class ProductionSessions implements SessionFactory {
     const context = input.context;
     const tunnels = (plan: TunnelPlan): TunnelResource =>
       new HarmonyTunnel((): vpnExtension.VpnConnection => vpnExtension.createVpnConnection(context),
-        toVpnConfig(plan), input.record);
-    this.preparation = new ProfilePreparation(input.profiles, input.profiles, tunnels, input.session);
+        toVpnConfig(plan, input.bundleName), input.record);
+    this.preparation = new ProfilePreparation(input.profiles, input.profiles, tunnels, input.session, input.bundleName);
   }
 
   create(exit: ExtensionExit): ExtensionSession {

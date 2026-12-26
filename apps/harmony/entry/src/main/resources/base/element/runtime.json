@@ -180,6 +180,12 @@
     {"name": "event_cancelled", "value": "Connection cancelled"},
     {"name": "event_stopped", "value": "Disconnection confirmed"},
     {"name": "event_unconfirmed", "value": "Disconnection unconfirmed"},
-    {"name": "event_cleanup_failed", "value": "Session cleanup failed"}
+    {"name": "event_cleanup_failed", "value": "Session cleanup failed"},
+    {"name": "error_apps_self_excluded", "value": "This app must use the VPN tunnel and cannot be added to the bypass list."},
+    {"name": "error_apps_limit_with_self", "value": "Proxy selected apps mode supports at most 255 other apps."},
+    {"name": "bundle_self_excluded", "value": "This app cannot be added to the bypass list."},
+    {"name": "bundle_self_included", "value": "This app is automatically included when proxying selected apps."},
+    {"name": "only_this_app", "value": "This app only"},
+    {"name": "only_includes_self_hint", "value": "This app is automatically included in this mode (up to 255 other apps)."}
   ]
 }

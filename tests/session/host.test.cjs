@@ -511,7 +511,7 @@ async function main() {
       async close() { calls.push('vpn-destroy'); }
     });
     const preparation = new ProfilePreparation({ async readBody() { calls.push('read'); return bodyText; } },
-      { async workDir() { return '/files/profile-store/cores/sing-box/x'; } }, tunnelFactory, binding);
+      { async workDir() { return '/files/profile-store/cores/sing-box/x'; } }, tunnelFactory, binding, 'com.example.self');
     const factory = { create: exit => new ExtensionSession(new ResourceSessionDriver(preparation), exit),
       failureReason: () => preparation.failureReason() };
     const host = new ExtensionHost(endpoint, factory, { end: async () => { calls.push('platform-exit'); } },

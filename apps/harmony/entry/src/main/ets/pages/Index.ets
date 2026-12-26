@@ -6,7 +6,8 @@ import { SymbolGlyphModifier, uiObserver, window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
 import {
-  AppProxyView, ConnectionCounts, DnsStrategy, isControlEnabled, RoutingMode, SessionPreferences,
+  appProxyCount, AppProxyCount, AppProxyView, ConnectionCounts, DnsStrategy, isControlEnabled,
+  MAX_APP_BUNDLES, MAX_ONLY_OTHER_APPS, RoutingMode, SessionPreferences,
   UiNodesState, UiConnectionsState, UiSessionState, VpnNotificationState
 } from '@proxypane/contract';
 import { UiProfileState } from '@proxypane/profile-store';
@@ -268,6 +269,11 @@ struct Index {
     this.navPathStack.pushPath({ name: name });
   }
 
+  @Computed
+  get appListCount(): AppProxyCount {
+    return appProxyCount(this.appProxy.mode, this.appProxy.bundles, this.runtime.self?.bundleName ?? '');
+  }
+
   private exitAppProxyPage(): void {
     if (this.navPathStack.getAllPathName().indexOf('app_proxy') < 0) {
       this.runtime.appProxyEditor?.exit();
@@ -375,6 +381,7 @@ struct Index {
           fontScale: this.fontScale,
           mode: this.appProxy.mode,
           bundles: this.appProxy.bundles,
+          bundleCount: this.appListCount,
           profileApps: this.session.activeRouting?.profileApps,
           isConnected: this.session.online(),
           busy: this.session.busy(),
@@ -394,6 +401,9 @@ struct Index {
           bottomInset: this.scrollInset(),
           fontScale: this.fontScale,
           selectedBundles: this.appProxy.bundles,
+          selfBundle: this.runtime.self?.bundleName ?? '',
+          bundleCount: this.appListCount,
+          maxBundles: this.appProxy.mode === 'only' ? MAX_ONLY_OTHER_APPS : MAX_APP_BUNDLES,
           onToggleBundle: (pkg: string): void => { this.runtime.appProxyEditor?.toggle([pkg]); },
           onToggleFilteredAll: (filtered: string[]): void => { this.runtime.appProxyEditor?.toggle(filtered); }
         })
@@ -460,6 +470,7 @@ struct Index {
               globalExitDelay: this.nodes.snapshot.nodeLatencyMap[this.session.globalOutbound],
               counts: this.connectionCounts,
               appProxy: this.appProxy,
+              bundleCount: this.appListCount,
               controller: this.runtime.sessionCtrl,
               onOpenLogs: (): void => { this.openSubPage('logs'); },
               onOpenNodes: (): void => { this.switchTab(1); },
@@ -531,7 +542,7 @@ struct Index {
               settings: this.settings,
               core: this.runtime.coreDescriptor,
               appProxyMode: this.appProxy.mode,
-              bundleCount: this.appProxy.bundles.length,
+              bundleCount: this.appListCount,
               applying: this.appProxy.applying || this.session.showBusy(),
               reconnecting: this.appProxy.reconnecting,
               prefs: this.runtime.prefs,

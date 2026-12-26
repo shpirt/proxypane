@@ -19,7 +19,8 @@ function appProxyHarness(overrides = {}) {
   }, () => failures++);
   const h = setupHarness({ ...overrides, persistPolicy: policy => store.updatePolicy(policy) });
   h.session.setSelectedProfile('prof-a', makeRouting());
-  const editor = new contract.UiAppProxyEditor(h.session, store, v => views.push(v), msg => alerts.push(msg));
+  const selfBundle = overrides.selfBundle ?? 'org.example.self';
+  const editor = new contract.UiAppProxyEditor(h.session, store, v => views.push(v), msg => alerts.push(msg), selfBundle);
   return { ...h, store, editor, views, alerts, failures: () => failures,
     onDisk: () => disk === undefined ? undefined : contract.parseSessionPreferences(disk) };
 }
@@ -170,6 +171,62 @@ async function testAppProxyEditor() {
     assert.deepEqual(h.onDisk().appProxyBypassBundles, full.slice(1));
     h.session.dispose();
   }
+  // Self-bundle rules: only caps at 255 others (auto-including self), except rejects self and caps at 256.
+  for (const selfBundle of ['com.shpirt.proxypane', 'org.custom.signed.app']) {
+    const h = appProxyHarness({ selfBundle });
+    h.editor.begin();
+    h.editor.selectMode('except');
+    assert.equal(h.editor.addManual(`${first} ${selfBundle}`), contract.tr('bundle_self_excluded'));
+    assert.deepEqual(h.views.at(-1).bundles, [], 'atomic reject on self in except batch');
+    h.editor.toggle([selfBundle]);
+    assert.equal(h.alerts.at(-1), contract.tr('bundle_self_excluded'));
+    assert.deepEqual(h.views.at(-1).bundles, []);
+
+    h.editor.selectMode('only');
+    assert.equal(h.editor.addManual(`${first} ${selfBundle}`), contract.tr('bundle_self_included'));
+    assert.deepEqual(h.views.at(-1).bundles, [], 'atomic reject on self in only batch');
+    const maxOnly = Array.from({ length: contract.MAX_ONLY_OTHER_APPS }, (_, i) => `org.example.only${i}`);
+    assert.equal(h.editor.addManual(maxOnly.join(' ')), '');
+    assert.match(h.editor.addManual(first), /255/);
+    h.editor.toggle([first]);
+    assert.match(h.alerts.at(-1), /255/);
+    assert.equal(h.views.at(-1).bundles.length, contract.MAX_ONLY_OTHER_APPS);
+    await h.editor.exit();
+    h.session.dispose();
+  }
+  // Legacy bypass list containing self can still be viewed and removed without silently rewriting,
+  // and still counts toward the 256-entry cap so it can never overflow to 257.
+  {
+    const selfBundle = 'org.custom.signed.app';
+    const others255 = Array.from({ length: contract.MAX_ONLY_OTHER_APPS }, (_, i) => `org.example.leg${i}`);
+    const h = appProxyHarness({ selfBundle });
+    h.store.updateAppProxyLists([selfBundle, ...others255], [selfBundle]);
+    await tick();
+    h.editor.begin();
+    h.editor.selectMode('except');
+    assert.equal(h.views.at(-1).bundles.length, contract.MAX_APP_BUNDLES);
+    assert.match(h.editor.addManual(first), /256/);
+    h.editor.toggle([first]);
+    assert.match(h.alerts.at(-1), /256/);
+    assert.equal(h.views.at(-1).bundles.length, contract.MAX_APP_BUNDLES);
+    h.editor.remove(selfBundle);
+    assert.equal(h.views.at(-1).bundles.length, contract.MAX_ONLY_OTHER_APPS);
+    h.editor.selectMode('only');
+    assert.deepEqual(h.views.at(-1).bundles, [selfBundle]);
+    await h.editor.exit();
+    h.session.dispose();
+  }
+  // Exit surfaces localized self-bundle refusal instead of generic app_rules_failed.
+  {
+    const h = appProxyHarness({ validateError: 'unsupported:apps.self_excluded' });
+    h.editor.begin();
+    h.editor.selectMode('except');
+    h.editor.toggle([first]);
+    await h.editor.exit();
+    await tick();
+    assert.equal(h.alerts.at(-1), contract.tr('error_apps_self_excluded'));
+    h.session.dispose();
+  }
   {
     let finish;
     const h = appProxyHarness({ validate: () => new Promise(resolve => { finish = resolve; }) });
@@ -306,7 +363,7 @@ async function main() {
     }
     h.session.dispose();
   }
-  await testAppProxyEditor();
+  await testAppProxyEditor(); // rejects: editor accepts self manual
   // A policy reload replaces the service operation, but still belongs to the same connection attempt.
   for (const fails of [false, true]) {
     const events = [];

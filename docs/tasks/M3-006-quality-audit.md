@@ -1,6 +1,6 @@
 # M3-006 工程质量与技术债治理
 
-- 状态：in_progress（HTTPS 服务端计数与单进程 `all`/`except`/名单外对照已通过；`only` 模式在单进程与浏览器上均复现 DNS 进 VPN 而 TCP 未进 VPN）
+- 状态：done（分应用自身包名修正已通过平板 R1–R6 复测）
 - 负责人：应用与会话集成维护者，独立审查者复核生命周期和接口
 - 依赖：[M3-005](M3-005-adaptive-ui.md) 已合入的实现，未覆盖场景仍由原任务跟进
 - 关联：[架构](../architecture.md)、[流程与证据](../workflow.md)
@@ -32,7 +32,7 @@
 - [x] 订阅刷新失败时在对应配置项显示原因，详情说明是否保留原配置。多条失败分别可见，底部只短暂汇总批量结果。重试成功只清除该项错误，其他页面级错误仍可见。
 - [x] 配置写入后读取失败或结果过期时阻止自动重载。目录恢复后保留独立操作错误，旧订阅响应不能覆盖新链接或新正文。
 - [x] 完成独立子任务 [Index.ets 状态归属与业务协调拆分](M3-006/entry-state.md)，按五批记录行为、状态归属及释放证据。
-- [ ] 在隔离配置下核对名单内外的实际转发范围，确认代理与目的端均收到对应请求。
+- [x] 在隔离配置下核对名单内外的实际转发范围，确认代理与目的端均收到对应请求。
 - [x] 在仅有测试订阅的环境下比对 HTTPS 混合更新与失败重试的服务端请求计数。
 
 ## 证据
@@ -79,7 +79,8 @@
 | 隔离环境计数与转发归因 | 未取得服务端和代理侧计数 | NOT RUN | [限制](../evidence/2026-12-12-m3-006-online.md#限制) |
 | HTTPS 混合更新与重试服务端计数 | Release 包 + 三个有界 `subscription_https.py` 实例 | PASS | [平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#1-可控-https-订阅修订闭环与服务端计数m3-001m3-006release-包)：混合 `s1:+1 / s2:+1(bad) / s3:+1`，针对性重试 `s2:+1 / s1,s3:+0` |
 | 隔离分应用正负对照与名单外绕过 | Debug 包 + 远端隔离代理与目的端 | PASS | [平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#3-隔离分应用路由归因华为浏览器与独立单进程应用对照m3-006debug-包)：`all` 正对照、`block` 负对照、单进程 `except` 与 `only: [clock]` 名单外绕过均符合预期 |
-| `only` 名单内转发与浏览器对照 | Debug 包 + 华为浏览器及单进程 `lanclient` | FAIL | [平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#3-隔离分应用路由归因华为浏览器与独立单进程应用对照m3-006debug-包)：`only` 下浏览器与单进程应用（`uid: 20020223`）均仅 DNS 进 VPN、TCP 为 `0`；`except: [browser]` 下浏览器 TCP 仍进 VPN |
+| `only` 名单内转发与浏览器对照 | Debug 包 + 华为浏览器及单进程 `lanclient` | FAIL | [平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#3-隔离分应用路由归因华为浏览器与独立单进程应用对照m3-006debug-包)：`only` 下浏览器与单进程应用（`uid: 20020223`）均仅 DNS 进 VPN、TCP 为 `0`（原 `T3` 已勘误） |
+| 自身包名修正与 R1–R6 复测 | 分支 `fix/app-proxy-self-bundle` + 平板 `WEB-W00` + `13/13` 主机检查 + `64/64` 变异 | PASS | [分应用自身包名修正与真机复测](../evidence/2026-12-26-app-proxy-self-bundle.md)：`only` 自动包含自身后 `lanclient` 与浏览器均恢复，`except: [browser]` 显式 1 项对照通过，连接期间 HTTPS 订阅刷新无回环，UI 与配置排除自身均正确拒绝 |
 
 独立代码复核为 `PASS`。会话审查者核对 `6a2ab79..0244405` 和 `fd739b2..e4bb980`，平台与 UI 审查者核对 `0244405..08e5c33` 与 `6b12a4f..ccc96fb`。依据固定差异、测试及失败对照，未发现阻断性回归。范围不包含真机验收。
 
@@ -127,12 +128,11 @@
 
 ## 阻塞与下一步
 
-- [入口子任务](M3-006/entry-state.md#证据)与 HTTPS 混合更新/重试服务端计数已完成。
-- 剩余网络验收：`only`（`VpnConfig.trustedApplications`）在单进程及多进程应用上均复现 TCP 未进入 VPN（`DNS +1 / TCP +0`），待排查平台/构建行为并决定规避或提示方案。
+- 无。历史名单的计数规则见[隧道与应用范围](../configuration.md#隧道与应用范围)。同网段选路问题见下方专项。
 
-### 分应用名单异常专项
+### 分应用名单自身包名修正
 
-在平板 `WEB-W00`（`7.0.0.111`）隔离双端归因中，独立单进程单 UID 应用（`com.example.proxypane.lanclient`，`allowMultiProcess: false`、`uid: 20020223`）在 `all`、`only: [clock]` 与 `except: [lanclient]` 下均符合预期，但在 `only: [lanclient]` 下仍复现 DNS UDP 进入 VPN、TCP `18080` 未进入 VPN（域名 S2 与字面 IP S2b 均如此）；华为浏览器（`com.huawei.hmos.browser`）在 `only` 下同为 `DNS +1 / TCP +0`，且在 `except` 下仍观察到 TCP 进入 VPN（见[平板综合验收](../evidence/2026-12-25-tablet-acceptance.md#3-隔离分应用路由归因华为浏览器与独立单进程应用对照m3-006debug-包)）。该事实已登记在[平台可行性当前依据](../research/platform-feasibility.md#当前依据)。
+在平板 `WEB-W00`（`7.0.0.111`）确认 `stack: "system"` 下 `only`（`trustedApplications`）不包含自身包名导致 TCP 无法转发、`except`（`blockedApplications`）包含自身时未被排除的 `lanclient` 无法完成 TCP 转发后，已按运行时 `selfBundle` 完成修正并通过 R1–R6 真机复测（见[分应用自身包名修正与真机复测](../evidence/2026-12-26-app-proxy-self-bundle.md)）。原 `T3` 用例已勘误（见[平板综合验收勘误](../evidence/2026-12-25-tablet-acceptance.md#勘误2026-12-26)）。
 
 ### 同网段选路专项
 
