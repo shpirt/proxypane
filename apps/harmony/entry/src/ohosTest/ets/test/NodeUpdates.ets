@@ -87,5 +87,15 @@ export async function nodeUpdates(driver: Driver): Promise<void> {
   await openExit(driver);
   await selected(driver, atlas, true);
   if (!await driver.findComponent(ON.type('SymbolGlyph').within(ON.id(atlas)))) throw new Error('Missing exit tick');
-  await closeSheet(driver, atlas);
+  const row = await (await required(driver, atlas)).getBounds();
+  const x = Math.floor((row.left + row.right) / 2);
+  const last = ON.text('Exit-24');
+  for (let i = 0; i < 8 && !await driver.findComponent(last); i++) {
+    await driver.swipe(x, row.bottom + 2 * (row.bottom - row.top), x, row.top, 3000);
+    await driver.waitForIdle(350, 3000);
+  }
+  const exit = await driver.findComponent(last);
+  if (!exit) throw new Error('Last exit not reachable');
+  await exit.click();
+  await inside(driver, 'home-global-exit-row', 'Exit-24');
 }

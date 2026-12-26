@@ -47,7 +47,7 @@
 
 | 使用场景 | 选择及验证 |
 | --- | --- |
-| 少量固定选项 | `ForEach`。核对键唯一，选择和禁用状态读取当前输入 |
+| 少量固定选项 | `ForEach` 只用稳定的选项 ID 作键。固定顺序的[分段按钮](../apps/harmony/entry/src/main/ets/components/SegmentedControl.ets)按当前位置读取最新文案、无障碍文本和禁用状态，计数变化时保留按钮节点 |
 | 要保留行身份的动态数组 | [`Repeat` 全量加载](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-new-rendering-control-repeat/)。按当前 ID 读取最新值，验证同键换对象 |
 | 长列表首屏创建或内存开销明显 | 在支持的滚动容器中评估 `.virtualScroll()`。对比首屏、内存、滚动和复用后的局部状态，验证离屏回到屏内时没有沿用上一行的状态 |
 | 已有按需取数和增量通知的数据源 | `LazyForEach`。验证监听释放、裁剪和重载，参见下方日志检查 |

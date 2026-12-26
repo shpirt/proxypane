@@ -56,7 +56,7 @@ async function offline(scenario: (driver: Driver) => Promise<void>, withQuotaA: 
       if (width && uiSignals().width !== width) throw new Error('Wrong window breakpoint');
       await scenario(driver);
     });
-  }, withQuotaA, subscriptionB, twoSubscriptions);
+  }, withQuotaA, subscriptionB, twoSubscriptions, scenario === nodeUpdates ? 24 : 0);
 }
 
 async function monitoring(scenario: (driver: Driver) => Promise<void>, fixture: 'connections' | 'logs'): Promise<void> {

@@ -13,7 +13,7 @@ const fixtureUrl = '';
 
 export const members = ['Atlas', 'Beryl', 'Cedar', 'Dune', 'Ember', 'Fern', 'Glade', 'Harbor-long-name-0123456789'];
 
-export function profileBody(reverse: boolean): string {
+export function profileBody(reverse: boolean, extraExits: number = 0): string {
   const names = members.slice();
   if (reverse) names.reverse();
   const filtered = uiSignals().filtered;
@@ -23,6 +23,8 @@ export function profileBody(reverse: boolean): string {
     `{"type":"urltest","tag":"Auto","outbounds":${filtered ? '["Beryl"]' : tags}}`
   ];
   if (reverse) groups.reverse();
+  // Additional global exits are not members of the groups exercised by the grid tests.
+  for (let i = 1; i <= extraExits; i++) names.push('Exit-' + i);
   const nodes = names.map((name: string): string => {
     const protocol = reverse && name === 'Atlas' ? 'http' : 'socks';
     return `{"type":"${protocol}","tag":"${name}","server":"192.0.2.1","server_port":1080}`;
@@ -33,7 +35,7 @@ export function profileBody(reverse: boolean): string {
 }
 
 export async function withProfile(test: () => Promise<void>, withQuotaA: boolean = false, subscriptionB: boolean = false,
-  twoSubscriptions: boolean = false): Promise<void> {
+  twoSubscriptions: boolean = false, extraExits: number = 0): Promise<void> {
   const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
   const store = openProfileStore(ctx);
   if ((await store.list()).length !== 0) throw new Error('Expected an empty isolated store');
@@ -51,7 +53,7 @@ export async function withProfile(test: () => Promise<void>, withQuotaA: boolean
   try {
     const a = twoSubscriptions ?
       await manager.addSubscription('Work profile · Asia Pacific · Primary 01', fixtureUrl + '/second', true) :
-      await manager.importFile('UI-A', profileBody(false), true);
+      await manager.importFile('UI-A', profileBody(false, extraExits), true);
     owned.push(a.meta.id);
     const b = subscriptionB ? await manager.addSubscription('UI-B', fixtureUrl, false) :
       await manager.importFile('UI-B', profileBody(true), false);

@@ -30,7 +30,7 @@ export struct SegmentedControl {
       Row() {
         ForEach(this.options, (option: SegmentOption, index: number) => {
           Button({ stateEffect: false }) {
-            Text(option.label)
+            Text(this.options[index].label)
               .maxFontSize(this.onCard ? ThemeFont.rowValue : ThemeFont.body)
               .fontWeight(this.selected === index ? FontWeight.Medium : FontWeight.Regular)
               .fontColor(this.selected === index ? ThemeColors.accentText : ThemeColors.textSecondary)
@@ -42,7 +42,7 @@ export struct SegmentedControl {
           }
           .id(option.id)
           .enabled(!this.options[index].disabled)
-          .accessibilityText(option.label)
+          .accessibilityText(this.options[index].label)
           .accessibilitySelected(this.selected === index)
           .backgroundColor(Color.Transparent)
           .height(ThemeSpacing.touchMinHeight)
@@ -53,7 +53,7 @@ export struct SegmentedControl {
               this.onSelect(index);
             }
           })
-        }, (option: SegmentOption): string => option.id + ':' + option.label)
+        }, (option: SegmentOption): string => option.id)
       }
       .width('100%')
     }
