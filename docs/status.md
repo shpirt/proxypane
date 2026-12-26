@@ -13,7 +13,6 @@ ProxyPane 支持 HarmonyOS 手机和平板。正式应用只使用 sing-box，�
 | 任务 | 剩余范围 |
 | --- | --- |
 | [M2-001 工程基线](tasks/M2-001-project-baseline.md#剩余与下一步) | 空闲资源与异常耗电风险基线 |
-| [M3-017 在线变更](tasks/M3-017-session-changes.md) | 首次成员读取与停启流程返修后的独立复核 |
 
 ### 等待条件
 
