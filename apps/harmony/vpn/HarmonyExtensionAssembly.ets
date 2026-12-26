@@ -47,8 +47,6 @@ export interface NativeNodeBinding {
 export interface NativeModeBinding {
   sessionGetMode(): Promise<string>;
   sessionSetMode(mode: string): Promise<void>;
-  sessionResetNetwork(): Promise<void>;
-  sessionSetLocalDns(serversJson: string): Promise<void>;
   sessionCloseIdleConnections(): Promise<void>;
 }
 
@@ -183,12 +181,13 @@ class NativeEndpoint implements ControlEndpoint {
 class ProductionSessions implements SessionFactory {
   private readonly preparation: ProfilePreparation;
 
-  constructor(input: AssemblyInput) {
+  constructor(input: AssemblyInput, monitor: HarmonyNetworkMonitor) {
     const context = input.context;
     const tunnels = (plan: TunnelPlan): TunnelResource =>
       new HarmonyTunnel((): vpnExtension.VpnConnection => vpnExtension.createVpnConnection(context),
         toVpnConfig(plan, input.bundleName), input.record);
-    this.preparation = new ProfilePreparation(input.profiles, input.profiles, tunnels, input.session, input.bundleName);
+    this.preparation = new ProfilePreparation(input.profiles, input.profiles, tunnels, input.session, input.bundleName,
+      (): Promise<boolean> => monitor.refresh());
   }
 
   create(exit: ExtensionExit): ExtensionSession {
@@ -213,8 +212,9 @@ class ProductionSessions implements SessionFactory {
  */
 export function openExtensionHost(input: AssemblyInput): ExtensionHost {
   const endpoint = new NativeEndpoint(`${input.context.filesDir}/${CONTROL_SOCKET}`, input.control);
-  const monitor = input.mode !== undefined ? new HarmonyNetworkMonitor() : undefined;
-  const sessions = new ProductionSessions(input);
+  const monitor = new HarmonyNetworkMonitor((snapshotJson: string): Promise<void> =>
+    input.session.sessionUpdateNetwork(snapshotJson));
+  const sessions = new ProductionSessions(input, monitor);
   const host = new ExtensionHost(endpoint, sessions,
     new HarmonyExtensionExit(input.bundleName, input.abilityName, input.record, input.isCurrent),
     { epoch: input.epoch, revision: input.revision, idleMs: IDLE_MS, flushMs: FLUSH_MS },
@@ -231,9 +231,6 @@ export function openExtensionHost(input: AssemblyInput): ExtensionHost {
       mode: input.mode !== undefined ? new NativeRuntimeModeControl(input.mode) : undefined,
       network: monitor,
       screen: input.mode !== undefined ? new HarmonyScreenMonitor() : undefined,
-      resetNetwork: input.mode !== undefined ? (): Promise<void> => input.mode!.sessionResetNetwork() : undefined,
-      setLocalDns: input.mode !== undefined ?
-        (servers: string[]): Promise<void> => input.mode!.sessionSetLocalDns(JSON.stringify(servers)) : undefined,
       closeIdleConnections: input.mode !== undefined ? (): Promise<void> => input.mode!.sessionCloseIdleConnections() : undefined,
       globalSelectorTag: (scope: 'shared' | 'any'): string => sessions.globalSelectorTag(scope)
     });

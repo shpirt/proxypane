@@ -16,7 +16,7 @@ python3 spikes/sing-box/build_box.py \
 
 工作目录须为不存在的新目录且不在输入树内；脚本只读取两个 clone 的固定 Git 对象，需联网下载 `go.sum` 锁定的模块。结果与一致性范围见[可复现构建证据](../../docs/evidence/2026-10-08-repro-build.md)。
 
-构建器只在导出的源码副本应用[默认网络补丁](../../native/cores/sing-box/default-network.patch)。补丁让规则读取平台提供的网络类型，避免缺失类型时误判为 Wi-Fi，并在离线时取消旧的接口更新。构建清单记录补丁与监视器摘要。生成共享库前用固定源码运行[网络监视器回归](../../native/cores/sing-box/tests/network_monitor_test.go.fixture)，覆盖启动、断网、恢复和重置次数。升级上游时应重新核对补丁是否仍有必要。
+构建器只在导出的源码副本应用[默认网络补丁](../../native/cores/sing-box/default-network.patch)。补丁保留接口类型并统一断网和在线变更的重置顺序，职责划分见[路由与物理网络](../../docs/architecture.md#路由与物理网络)。构建清单记录补丁与监视器摘要。生成共享库前用固定源码运行[网络监视器回归](../../native/cores/sing-box/tests/network_monitor_test.go.fixture)，覆盖快照校验、启动、断网、恢复和重置互斥。升级上游时应重新核对补丁是否仍有必要。
 
 ## M1 历史探针
 

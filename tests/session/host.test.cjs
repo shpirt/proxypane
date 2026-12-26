@@ -1186,7 +1186,7 @@ async function main() {
     await sleep(120);
   }
 
-  // 10. Hot clash_mode IPC (get_mode / set_mode), startup mode sync, and debounced NetworkMonitor reset.
+  // 10. Hot clash_mode IPC (get_mode / set_mode) and startup mode sync.
   {
     const endpoint = new FakeEndpoint();
     const driver = driverFixture();
@@ -1194,29 +1194,8 @@ async function main() {
     const exit = { calls: 0, async end() { this.calls++; } };
     let currentMode = 'rule';
     const setModeCalls = [];
-    const { fake } = require('./resolve.cjs');
-    const events = {};
-    const firstDns = deferred();
-    let address = '223.5.5.5', netId = 42;
-    let netStopped = 0;
-    let resetCalls = 0;
-    const setLocalDnsCalls = [];
-    fake('@kit.PerformanceAnalysisKit', { hilog: { warn() {} } });
-    fake('@kit.NetworkKit', { connection: {
-      NetBearType: { BEARER_WIFI: 1, BEARER_VPN: 4 },
-      NetCap: { NET_CAPABILITY_INTERNET: 12, NET_CAPABILITY_NOT_METERED: 11 },
-      getDefaultNetSync: () => ({ netId }),
-      getAllNetsSync: () => [{ netId }],
-      getNetCapabilitiesSync: () => ({ bearerTypes: [1], networkCap: [12] }),
-      getConnectionPropertiesSync: () => ({ interfaceName: 'test', dnses: [{ address }] }),
-      createNetConnection: () => ({
-        on(name, handler) { events[name] = handler; }, register(cb) { cb(); }, unregister() { netStopped++; }
-      })
-    } });
-    const { HarmonyNetworkMonitor } = load('HarmonyNetworkMonitor.js');
     const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 200, flushMs: 50 }, () => {}, {
       trafficIntervalMs: 1000,
-      networkResetDebounceMs: 15,
       mode: {
         async getMode() { return { current: currentMode, modes: ['rule', 'global', 'direct'] }; },
         async setMode(mode) {
@@ -1226,13 +1205,7 @@ async function main() {
           }
           currentMode = mode;
         }
-      },
-      network: new HarmonyNetworkMonitor(),
-      async setLocalDns(servers) {
-        setLocalDnsCalls.push(servers);
-        if (setLocalDnsCalls.length === 1) await firstDns.promise;
-      },
-      async resetNetwork() { resetCalls++; }
+      }
     });
     host.open();
     endpoint.accept(1);
@@ -1257,7 +1230,6 @@ async function main() {
     await sleep(15);
     assert.deepEqual(setModeCalls, []);
     assert.deepEqual(startedPolicy, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
-    assert.equal(typeof events.netAvailable, 'function');
 
     endpoint.frame(1, request(5, 'get_mode'));
     await sleep(15);
@@ -1271,40 +1243,11 @@ async function main() {
     assert.ok(setModeReply && setModeReply.response.ok);
     assert.equal(currentMode, 'direct');
 
-    // Registration can replay the same DNS before the initial native write settles.
-    events.netAvailable();
-    await sleep(40);
-    assert.deepEqual(setLocalDnsCalls, [['223.5.5.5']]);
-    assert.equal(resetCalls, 0, 'initial replay must not close connections or force all URLTests');
-    firstDns.resolve();
-    await tick();
-
-    // A reload reads and writes the new DNS before the event, without replacing the core.
-    address = '119.29.29.29';
-    driver.reload = async () => 'unchanged';
-    endpoint.frame(1, request(7, 'reload', { reload: { op: OTHER, profileRef: REF } }));
-    await tick();
-    assert.equal(endpoint.last(1).change, 'unchanged');
-    assert.deepEqual(setLocalDnsCalls, [['223.5.5.5'], ['119.29.29.29']]);
-    events.netConnectionPropertiesChange();
-    await sleep(40);
-    assert.equal(resetCalls, 1, 'DNS-only event survives reload prefetch');
-    events.netConnectionPropertiesChange();
-    await sleep(40);
-    assert.equal(resetCalls, 1, 'duplicate DNS notifications do not reset the network');
-    for (let i = 0; i < 3; i++) {
-      netId++;
-      events.netAvailable();
-    }
-    await sleep(40);
-    assert.equal(resetCalls, 2);
-    assert.deepEqual(setLocalDnsCalls, [['223.5.5.5'], ['119.29.29.29']]);
-
     endpoint.autoClose = false;
     endpoint.frame(1, request(8, 'stop'));
     driver.released.resolve();
     await sleep(80);
-    assert.ok(netStopped >= 1); // rejects: network monitor not stopped on session end
+    assert.equal(exit.calls, 1);
   }
   for (const outcome of ['applied', 'invalid_config', 'stop', 'reset-first']) {
     const reload = deferred();
@@ -1312,11 +1255,14 @@ async function main() {
     const resets = [];
     let changed, reloads = 0;
     const { host, endpoint, driver } = hostFixture({ ports: {
-      networkResetDebounceMs: 5,
-      network: { start(cb) { changed = cb; }, stop() {} },
-      async resetNetwork() {
-        resets.push(host.snapshot().session.operationId);
-        if (outcome === 'reset-first' && resets.length === 1) await reset.promise;
+      networkDebounceMs: 5,
+      network: {
+        start(cb) { changed = cb; }, stop() {},
+        async refresh() {
+          resets.push(host.snapshot().session.operationId);
+          if (outcome === 'reset-first' && resets.length === 1) await reset.promise;
+          return true;
+        }
       }
     } });
     driver.reload = () => { reloads++; return reload.promise; };
@@ -1627,89 +1573,13 @@ async function main() {
     assert.equal(exit.calls, 1);
   }
   {
-    // Local DNS latest-wins + retry-on-failure.
-    const endpoint = new FakeEndpoint();
-    const driver = driverFixture();
-    const factory = { create: exit => new ExtensionSession(driver, exit), failureReason: () => '' };
-    const exit = { calls: 0, async end() { this.calls++; } };
-
-    let dnsCb = null;
-    const dnsCalls = [];
-    let dnsBehavior = 'resolve'; // 'deferred' | 'reject' | 'resolve'
-    let dnsDeferred = null;
-
-    const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 10000, flushMs: 100 }, () => {}, {
-      network: {
-        start: (_onNet, onDns) => { dnsCb = onDns; },
-        stop: () => {},
-        snapshotDns: () => ['1.1.1.1']
-      },
-      setLocalDns: (servers) => {
-        dnsCalls.push(servers.slice());
-        if (dnsBehavior === 'deferred') {
-          return new Promise(resolve => { dnsDeferred = resolve; });
-        }
-        if (dnsBehavior === 'reject') {
-          return Promise.reject(new Error('dns_failed'));
-        }
-        return Promise.resolve();
-      }
-    });
-
-    host.open(); endpoint.accept(1); endpoint.frame(1, request(1, 'hello'));
-    dnsBehavior = 'deferred';
-    endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: 'prof-1:r1' } }));
-    await sleep(10);
-
-    // 1. Slow old setLocalDns does not overwrite newer list; newer list runs after old settles.
-    assert.deepEqual(dnsCalls, [['1.1.1.1']]);
-    dnsCb(['8.8.8.8']);
-    dnsCb(['9.9.9.9']);
-    await sleep(5);
-    assert.equal(dnsCalls.length, 1);
-    dnsBehavior = 'resolve';
-    dnsDeferred();
-    await sleep(10);
-    assert.deepEqual(dnsCalls, [['1.1.1.1'], ['9.9.9.9']]);
-
-    // 2. Failed setLocalDns retries the same list on the next notification.
-    dnsBehavior = 'reject';
-    dnsCb(['4.2.2.1']);
-    await sleep(10);
-    assert.deepEqual(dnsCalls[2], ['4.2.2.1']);
-    dnsBehavior = 'resolve';
-    dnsCb(['4.2.2.1']);
-    await sleep(10);
-    assert.deepEqual(dnsCalls[3], ['4.2.2.1']);
-    // Already-applied list is deduplicated on repeat notification.
-    dnsCb(['4.2.2.1']);
-    await sleep(10);
-    assert.equal(dnsCalls.length, 4);
-
-    dnsBehavior = 'deferred';
-    dnsCb(['4.2.2.2']);
-    dnsCb(['4.2.2.3']);
-    dnsBehavior = 'resolve';
-    dnsDeferred(Promise.reject(new Error('dns_failed')));
-    await sleep(10);
-    assert.deepEqual(dnsCalls.at(-1), ['4.2.2.3']);
-    dnsCb(['4.2.2.3']);
-    dnsCb(['4.2.2.4']);
-    await sleep(5);
-    assert.deepEqual(dnsCalls.at(-1), ['4.2.2.4']);
-
-    endpoint.frame(1, request(3, 'stop'));
-    driver.released.resolve();
-    await sleep(40);
-    assert.equal(exit.calls, 1);
-  }
-  {
-    // Concurrent reload is rejected with busy without clearing the active reload lock (including during DNS flush).
+    // Concurrent reload is rejected with busy without clearing the active reload lock (including during an earlier network update).
     const endpoint = new FakeEndpoint();
     let reloadGate = null;
     let screenOff, cleanupCalls = 0;
     const cleanupGate = deferred();
-    let dnsGate = null;
+    let changed;
+    const networkGate = deferred();
     let reloadCount = 0;
     const selectCalls = [];
     const modeCalls = [];
@@ -1736,14 +1606,14 @@ async function main() {
         getMode: async () => ({ current: 'rule', modes: ['rule', 'global', 'direct'] }),
         setMode: async (m) => { modeCalls.push(m); }
       },
+      networkDebounceMs: 5,
       network: {
-        start: () => {},
-        stop: () => {},
-        snapshotDns: () => dnsGate ? ['8.8.8.8'] : ['1.1.1.1']
+        start(cb) { changed = cb; },
+        stop() {},
+        async refresh() { await networkGate.promise; return true; }
       },
       screen: { start: off => { screenOff = off; }, stop: () => {} },
-      closeIdleConnections: async () => { if (++cleanupCalls === 1) await cleanupGate.promise; },
-      setLocalDns: async () => { if (dnsGate) await dnsGate.promise; }
+      closeIdleConnections: async () => { if (++cleanupCalls === 1) await cleanupGate.promise; }
     });
     host.open(); endpoint.accept(1); endpoint.frame(1, request(1, 'hello'));
     endpoint.frame(1, request(2, 'start', { start: { op: OP, profileRef: 'prof-1:r1' } }));
@@ -1753,12 +1623,13 @@ async function main() {
     screenOff(); // Drop overlapping events without scheduling a follow-up cleanup.
     await tick();
     assert.equal(cleanupCalls, 1);
-    // Case A: Concurrent reload while Reload #1 is awaiting setLocalDns.
+    // Case A: Concurrent reload while Reload #1 is draining the network update.
     const replyOf = reqId => endpoint.sent.find(item => item.client === 1 && item.response.id === reqId)?.response;
     const OP_R1 = '33333333-3333-4333-8333-333333333331';
     const OP_R2 = '33333333-3333-4333-8333-333333333332';
     const OP_R3 = '33333333-3333-4333-8333-333333333333';
-    dnsGate = deferred();
+    changed();
+    await sleep(15);
     reloadGate = deferred();
     endpoint.frame(1, request(3, 'reload', { reload: { op: OP_R1, profileRef: REF } }));
     await sleep(5);
@@ -1769,8 +1640,8 @@ async function main() {
     assert.equal(r4.error, 'busy');
 
     assert.equal(reloadCount, 0);
-    // Case B: Release DNS gate so Reload #1 enters applyChange, then send Reload #3 + select + set_mode + connections.
-    dnsGate.resolve();
+    // Case B: Release the network update so Reload #1 enters applyChange, then send Reload #3 + select + set_mode + connections.
+    networkGate.resolve();
     await sleep(10);
     assert.equal(reloadCount, 1);
     endpoint.frame(1, request(5, 'reload', { reload: { op: OP_R3, profileRef: REF } }));

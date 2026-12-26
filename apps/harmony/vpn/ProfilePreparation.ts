@@ -104,7 +104,8 @@ export class ProfilePreparation implements SessionPreparation {
   private readonly selfBundle: string;
 
   constructor(private readonly source: ProfileSource, private readonly directories: CoreDirectories,
-    private readonly tunnels: TunnelFactory, private readonly binding: NativeSessionBinding, selfBundle: string) {
+    private readonly tunnels: TunnelFactory, private readonly binding: NativeSessionBinding, selfBundle: string,
+    private readonly initializeNetwork?: () => Promise<boolean>) {
     if (!isBundleName(selfBundle)) {
       throw new Error('invalid_self_bundle');
     }
@@ -141,7 +142,7 @@ export class ProfilePreparation implements SessionPreparation {
       const record = (code: string): void => this.record(code);
       return {
         tunnel: new StageTunnel(this.tunnels(derived.plan), record),
-        core: new StageCore(new NativeCoreResource(this.binding, derived.config, workDir), record),
+        core: new StageCore(new NativeCoreResource(this.binding, derived.config, workDir, this.initializeNetwork), record),
         plan: derived.plan,
         globalSelectorTag: derived.globalSelectorTag,
         logMode: derived.logMode

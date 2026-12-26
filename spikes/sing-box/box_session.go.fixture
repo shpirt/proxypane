@@ -1,9 +1,7 @@
 package main
 
 /*
-#cgo LDFLAGS: -lnet_connection
 #include <net/if.h>
-#include <network/netmanager/net_connection.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -60,7 +58,6 @@ import (
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/protocol/group"
 	tun "github.com/sagernet/sing-tun"
-	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/common/logger"
@@ -71,7 +68,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// pp-box-7 ABI: one sing-box instance per process, started and closed from
+// pp-box-8 ABI: one sing-box instance per process, started and closed from
 // a Native worker thread, plus offline config validation, runtime group
 // listing, selection, probing, clash_mode switching, network reset,
 // protected HarmonyOS physical local DNS transport, and idle connection cleanup.
@@ -107,21 +104,9 @@ type runtimeBox struct {
 	clashMode       *clashmode.Manager
 }
 
-func (r *runtimeBox) Start() error {
-	if err := r.box.Start(); err != nil {
-		return err
-	}
-	if m, ok := r.box.Network().InterfaceMonitor().(*harmonyMonitor); ok {
-		m.confirmAfterStart()
-	}
-	return nil
-}
+func (r *runtimeBox) Start() error { return r.box.Start() }
 
 func (r *runtimeBox) Close() error {
-	// Drain confirmation before the upstream manager unregisters callbacks.
-	if m, ok := r.box.Network().InterfaceMonitor().(*harmonyMonitor); ok {
-		m.Close()
-	}
 	if r.history != nil {
 		r.history.Close()
 	}
@@ -892,68 +877,39 @@ func PpBoxCheckConfig(config *C.char, workDir *C.char, errBuf *C.char, errLen C.
 	return 0
 }
 
-var (
-	localDNSServers atomic.Pointer[[]netip.AddrPort]
-	tunNetPrefix4   = netip.MustParsePrefix("172.19.0.0/30")
-	tunNetPrefix6   = netip.MustParsePrefix("fdfe:dcba:9876::/126")
-)
-
-func parseLocalDNSServers(raw string) ([]netip.AddrPort, error) {
-	if len(raw) > 2048 {
-		return nil, E.New("local_dns_too_large")
-	}
-	var items []string
-	if err := stdjson.Unmarshal([]byte(raw), &items); err != nil {
-		return nil, E.Cause(err, "decode local dns")
-	}
-	if len(items) > 16 {
-		return nil, E.New("local_dns_too_many")
-	}
-	seen := make(map[netip.AddrPort]struct{}, len(items))
-	out := make([]netip.AddrPort, 0, len(items))
-	for _, item := range items {
-		trimmed := strings.TrimSpace(item)
-		if trimmed == "" {
-			continue
-		}
-		var ap netip.AddrPort
-		if parsed, err := netip.ParseAddrPort(trimmed); err == nil {
-			ap = parsed
-		} else {
-			host := strings.TrimSuffix(strings.TrimPrefix(trimmed, "["), "]")
-			addr, addrErr := netip.ParseAddr(host)
-			if addrErr != nil {
-				continue
-			}
-			ap = netip.AddrPortFrom(addr, 53)
-		}
-		addr := ap.Addr().Unmap()
-		if !addr.IsValid() || addr.IsUnspecified() || addr.IsLoopback() || addr.IsMulticast() ||
-			tunNetPrefix4.Contains(addr) || tunNetPrefix6.Contains(addr) {
-			continue
-		}
-		normalized := netip.AddrPortFrom(addr, ap.Port())
-		if _, dup := seen[normalized]; dup {
-			continue
-		}
-		seen[normalized] = struct{}{}
-		out = append(out, normalized)
-	}
-	return out, nil
+func interfaceIndex(name string) int {
+	cName := C.CString(name)
+	defer C.free(unsafe.Pointer(cName))
+	return int(C.if_nametoindex(cName))
 }
 
-//export PpBoxSetLocalDns
-func PpBoxSetLocalDns(serversJson *C.char, errBuf *C.char, errLen C.int32_t) C.int32_t {
-	if serversJson == nil {
-		writeError(errBuf, errLen, E.New("invalid_argument"))
-		return -1
-	}
-	servers, err := parseLocalDNSServers(C.GoString(serversJson))
+//export PpBoxUpdateNetwork
+func PpBoxUpdateNetwork(snapshotJson *C.char, errBuf *C.char, errLen C.int32_t) C.int32_t {
+	next, err := parseNetwork(C.GoString(snapshotJson), interfaceIndex)
 	if err != nil {
 		writeError(errBuf, errLen, err)
 		return -1
 	}
-	localDNSServers.Store(&servers)
+	// Seed before the first start. An in-process reload inherits the same
+	// immutable snapshot. Never publish into a starting or closing box.
+	owner.mu.Lock()
+	if owner.availableLocked() {
+		latestNetwork.Store(next)
+		owner.mu.Unlock()
+		return 0
+	}
+	owner.mu.Unlock()
+	err = owner.withRunning(func(b ownedBox, _ context.Context) error {
+		rb, ok := b.(*runtimeBox)
+		if !ok || rb == nil || rb.box == nil || rb.box.Network() == nil {
+			return ErrNotRunning
+		}
+		return updateNetwork(rb.box.Network(), next)
+	})
+	if err != nil {
+		writeError(errBuf, errLen, err)
+		return -1
+	}
 	return 0
 }
 
@@ -988,12 +944,12 @@ func (t *harmonyLocalTransport) Start(stage adapter.StartStage, _ *adapter.Scope
 func (t *harmonyLocalTransport) Reset() {}
 
 func (t *harmonyLocalTransport) Environment() []string {
-	servers := localDNSServers.Load()
-	if servers == nil || len(*servers) == 0 {
+	servers := currentNetwork().servers
+	if len(servers) == 0 {
 		return nil
 	}
-	out := make([]string, 0, len(*servers))
-	for _, ap := range *servers {
+	out := make([]string, 0, len(servers))
+	for _, ap := range servers {
 		out = append(out, ap.Addr().String())
 	}
 	return out
@@ -1030,8 +986,8 @@ func (t *harmonyLocalTransport) exchangeServer(ctx context.Context, server netip
 }
 
 func (t *harmonyLocalTransport) Exchange(ctx context.Context, message *mDNS.Msg) (*mDNS.Msg, error) {
-	servers := localDNSServers.Load()
-	if servers == nil || len(*servers) == 0 {
+	servers := currentNetwork().servers
+	if len(servers) == 0 {
 		return nil, E.New("local dns: no physical network dns servers available")
 	}
 	payload, err := message.Copy().Pack()
@@ -1039,7 +995,7 @@ func (t *harmonyLocalTransport) Exchange(ctx context.Context, message *mDNS.Msg)
 		return nil, err
 	}
 	var lastErr error
-	for _, server := range *servers {
+	for _, server := range servers {
 		resp, exErr := t.exchangeServer(ctx, server, payload, message.Id)
 		if exErr == nil {
 			return resp, nil
@@ -1166,23 +1122,6 @@ func PpBoxSetMode(mode *C.char, errBuf *C.char, errLen C.int32_t) C.int32_t {
 	return 0
 }
 
-//export PpBoxResetNetwork
-func PpBoxResetNetwork(errBuf *C.char, errLen C.int32_t) C.int32_t {
-	err := owner.withRunning(func(b ownedBox, opCtx context.Context) error {
-		rb, ok := b.(*runtimeBox)
-		if !ok || rb == nil || rb.box == nil || rb.box.Network() == nil {
-			return ErrNotRunning
-		}
-		resetNetwork(opCtx, rb.box.Network())
-		return nil
-	})
-	if err != nil {
-		writeError(errBuf, errLen, err)
-		return -1
-	}
-	return 0
-}
-
 //export PpBoxCloseIdleConnections
 func PpBoxCloseIdleConnections(errBuf *C.char, errLen C.int32_t) C.int32_t {
 	err := owner.withRunning(func(b ownedBox, _ context.Context) error {
@@ -1283,7 +1222,7 @@ func (p *platformInterface) ProcessPlatformOptions(option.TunPlatformOptions) er
 func (p *platformInterface) UsePlatformDefaultInterfaceMonitor() bool { return true }
 
 func (p *platformInterface) CreateDefaultInterfaceMonitor(logger.Logger) tun.DefaultInterfaceMonitor {
-	return &harmonyMonitor{lookup: physicalInterface}
+	return &harmonyMonitor{}
 }
 
 func (p *platformInterface) UsePlatformNetworkInterfaces() bool { return false }
@@ -1327,58 +1266,6 @@ func (p *platformInterface) TailscaleHostname() string             { return "" }
 func (p *platformInterface) UsePlatformBridge() bool               { return false }
 func (p *platformInterface) CreateBridge(adapter.BridgeOptions) (adapter.BridgeSession, error) {
 	return nil, os.ErrInvalid
-}
-
-// Sample only the system default. GetAllNets order is not a route preference.
-// Network IDs are not interface indices. Never expose the VPN as its own uplink.
-func physicalInterface() *adapter.NetworkInterface {
-	var handle C.NetConn_NetHandle
-	if C.OH_NetConn_GetDefaultNet(&handle) != 0 || handle.netId <= 0 {
-		return nil
-	}
-	var caps C.NetConn_NetCapabilities
-	if C.OH_NetConn_GetNetCapabilities(&handle, &caps) != 0 {
-		return nil
-	}
-	kind := constant.InterfaceTypeOther
-	for i := 0; i < int(caps.bearerTypesSize) && i < len(caps.bearerTypes); i++ {
-		switch caps.bearerTypes[i] {
-		case C.NETCONN_BEARER_VPN:
-			return nil
-		case C.NETCONN_BEARER_WIFI:
-			kind = constant.InterfaceTypeWIFI
-		case C.NETCONN_BEARER_CELLULAR:
-			kind = constant.InterfaceTypeCellular
-		case C.NETCONN_BEARER_ETHERNET:
-			kind = constant.InterfaceTypeEthernet
-		}
-	}
-	var internet, unmetered bool
-	for i := 0; i < int(caps.netCapsSize) && i < len(caps.netCaps); i++ {
-		switch caps.netCaps[i] {
-		case C.NETCONN_NET_CAPABILITY_INTERNET:
-			internet = true
-		case C.NETCONN_NET_CAPABILITY_NOT_METERED:
-			unmetered = true
-		}
-	}
-	var props C.NetConn_ConnectionProperties
-	if !internet || C.OH_NetConn_GetConnectionProperties(&handle, &props) != 0 {
-		return nil
-	}
-	props.ifaceName[len(props.ifaceName)-1] = 0
-	name := C.GoString(&props.ifaceName[0])
-	if name == "" || name == "vpn-tun" {
-		return nil
-	}
-	index := C.if_nametoindex(&props.ifaceName[0])
-	if index == 0 {
-		return nil
-	}
-	return &adapter.NetworkInterface{
-		Interface: control.Interface{Name: name, Index: int(index), MTU: int(props.mtu), Flags: net.FlagUp},
-		Type:      kind, Expensive: !unmetered,
-	}
 }
 
 func main() {}

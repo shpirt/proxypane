@@ -6,9 +6,10 @@ const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 
 const bridge = require(process.env.PP_BRIDGE_ADDON);
-assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-7'), true);
+assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-8'), true);
 const fake = require(process.env.PP_FAKE_ADDON);
 const CONFIG = '{"log":{"level":"warn"}}', WORK_DIR = '/data/storage/el2/base/session';
+const OFFLINE = '{"servers":[]}';
 const CLOSED = -1, DISPATCH_FAILED = -2, TIMED_OUT = -3, CAPACITY = -5;
 
 const START = { ok: 0, decodeFails: 1, failsUncertain: 2 }, CLOSE = { ok: 0, fails: 1, joinsDials: 2 };
@@ -187,6 +188,7 @@ const scenarios = {
     assert(holds(fd, file));
     await assert.rejects(bridge.sessionDrain(), refused('core_not_stopped'));
     await bridge.sessionStop();
+    await assert.rejects(bridge.sessionUpdateNetwork(OFFLINE), refused('not_running'));
     // Stop woke the waiting core thread long before the 5 s protection deadline.
     assert.equal(await dialResult(dial, 1000), CLOSED);
     assert(holds(fd, file), 'stop closed a duplicate the platform may still use');
@@ -301,8 +303,8 @@ const scenarios = {
       const assert = require('node:assert/strict');
       const bridge = require(process.env.PP_BRIDGE_ADDON);
       assert.equal(JSON.parse(bridge.coreInfo()).bound, true);
-      assert.equal(bridge.bindCore('other', 'sing-box', 'pp-box-7'), false);
-      assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-7'), true);
+      assert.equal(bridge.bindCore('other', 'sing-box', 'pp-box-8'), false);
+      assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-8'), true);
     `, { eval: true });
     assert.equal(await new Promise((resolve, reject) => {
       next.once('error', reject);
@@ -310,18 +312,49 @@ const scenarios = {
     }), 0);
     configure();
     assert.throws(() => start(settleNow), refused('process_environment_exited'));
+    await assert.rejects(bridge.sessionUpdateNetwork(OFFLINE), refused('not_running'));
     assert.equal(fakeState().starts, 0);
+  },
+
+  async 'network-snapshot'() {
+    assert.equal(bridge.sessionSetLocalDns, undefined);
+    assert.equal(bridge.sessionResetNetwork, undefined);
+    for (const args of [[], [null], [{}], [''], ['{}\0'], ['{}\n'], [OFFLINE, 'extra'],
+      [OFFLINE.padEnd(4097)], [OFFLINE.padEnd(4095) + 'é']]) {
+      assert.throws(() => bridge.sessionUpdateNetwork(...args), refused('invalid_argument'));
+    }
+    await assert.rejects(bridge.sessionUpdateNetwork('not-json'), refused('invalid_argument'));
+    assert.equal(fakeState().networkUpdates, 0);
+    const online = { servers: ['192.0.2.53'], link: { name: 'wlan0', type: 'wifi', mtu: 1500, expensive: false } };
+    assert.equal(await bridge.sessionUpdateNetwork(JSON.stringify(online).padEnd(4096)), undefined);
+    assert.deepEqual(fakeState().lastNetwork, online);
+    assert.equal(snapshot().latched, false);
+
+    configure({ gate: true });
+    const starting = start(settleNow);
+    await assert.rejects(bridge.sessionUpdateNetwork(OFFLINE), refused('not_running'));
+    fake.openGate();
+    await starting;
+    const gone = { ...online, link: { ...online.link, name: 'missing0' } };
+    await assert.rejects(bridge.sessionUpdateNetwork(JSON.stringify(gone)), refused('interface_unavailable'));
+    assert.deepEqual(fakeState().lastNetwork, online);
+    assert.equal(await bridge.sessionUpdateNetwork(OFFLINE), undefined);
+    assert.deepEqual(fakeState().lastNetwork, { servers: [] });
+
+    bridge.sessionCancel();
+    await assert.rejects(bridge.sessionUpdateNetwork(OFFLINE), refused('not_running'));
+    await bridge.sessionStop();
+    await bridge.sessionDrain();
+    await assert.rejects(bridge.sessionUpdateNetwork(OFFLINE), refused('not_running'));
+    assert.equal(fakeState().networkUpdates, 2);
   },
 
   async 'runtime-groups-select-probe'() {
     const info = JSON.parse(bridge.coreInfo());
-    assert.equal(info.abi, 'pp-box-7');
+    assert.equal(info.abi, 'pp-box-8');
     // Offline checkConfig works before start and never latches the process on failure.
     await bridge.checkConfig('{"ok":true}', WORK_DIR);
     await assert.rejects(bridge.checkConfig('{"__fake_bad_config__":true}', WORK_DIR), refused('invalid_config'));
-    await bridge.sessionSetLocalDns('["223.5.5.5"]');
-    await assert.rejects(bridge.sessionSetLocalDns('not-json'), refused('invalid_argument'));
-    assert.throws(() => bridge.sessionSetLocalDns(''), refused('invalid_argument'));
     assert.equal(snapshot().latched, false);
 
     // Before start: runtime controls fail with not_running without latching the process.
@@ -331,7 +364,6 @@ const scenarios = {
     await assert.rejects(bridge.sessionProbe('{"nodeIds":["direct-a"],"timeoutMs":5000}'), refused('not_running'));
     await assert.rejects(bridge.sessionGetMode(), refused('not_running'));
     await assert.rejects(bridge.sessionSetMode('global'), refused('not_running'));
-    await assert.rejects(bridge.sessionResetNetwork(), refused('not_running'));
     await assert.rejects(bridge.sessionCloseIdleConnections(), refused('not_running'));
     assert.equal(bridge.sessionPause, undefined);
     assert.equal(bridge.sessionWake, undefined);
@@ -355,8 +387,6 @@ const scenarios = {
     await bridge.sessionSetMode('global');
     assert.equal(JSON.parse(await bridge.sessionGetMode()).current, 'Global');
     await assert.rejects(bridge.sessionSetMode('unknown'), refused('mode_not_found'));
-    await bridge.sessionResetNetwork();
-    assert.equal(fakeState().networkResets, 1);
     await bridge.sessionCloseIdleConnections();
     await bridge.sessionCloseIdleConnections();
     assert.equal(fakeState().idleCleanups, 2);
@@ -498,6 +528,7 @@ const scenarios = {
     configure({ dialsDuringStart: 1, dialFd: dialFile });
     const pendingReload = bridge.sessionReload(7, '{"reloaded":true}', WORK_DIR);
     await until(() => deliveredIds.length === 1);
+    await assert.rejects(bridge.sessionUpdateNetwork(OFFLINE), refused('not_running'));
     bridge.sessionCancel();
     await pendingReload;
     assert.deepEqual(fakeState().startDials, [CLOSED]);

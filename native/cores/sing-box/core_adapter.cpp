@@ -7,7 +7,7 @@
 
 const char *PpCoreId() { return "sing-box"; }
 const char *PpCoreFamilyId() { return "sing-box"; }
-const char *PpCoreAbi() { return "pp-box-7"; }
+const char *PpCoreAbi() { return "pp-box-8"; }
 
 namespace {
 struct BoxApi {
@@ -22,8 +22,7 @@ struct BoxApi {
     decltype(&PpBoxCheckConfig) CheckConfig = nullptr;
     decltype(&PpBoxGetMode) GetMode = nullptr;
     decltype(&PpBoxSetMode) SetMode = nullptr;
-    decltype(&PpBoxResetNetwork) ResetNetwork = nullptr;
-    decltype(&PpBoxSetLocalDns) SetLocalDns = nullptr;
+    decltype(&PpBoxUpdateNetwork) UpdateNetwork = nullptr;
     decltype(&PpBoxCloseIdleConnections) CloseIdleConnections = nullptr;
 };
 
@@ -43,8 +42,7 @@ bool Resolve(BoxApi &api)
     BIND(CheckConfig);
     BIND(GetMode);
     BIND(SetMode);
-    BIND(ResetNetwork);
-    BIND(SetLocalDns);
+    BIND(UpdateNetwork);
     BIND(CloseIdleConnections);
 #undef BIND
     return true;
@@ -177,17 +175,10 @@ bool PpCoreSetMode(const std::string &mode, std::string &error)
     return Result(box.Ready()->SetMode(req.data(), buffer, sizeof(buffer)), buffer, error);
 }
 
-bool PpCoreResetNetwork(std::string &error)
+bool PpCoreUpdateNetwork(std::string snapshotJson, std::string &error)
 {
     char buffer[512] = {0};
-    return Result(box.Ready()->ResetNetwork(buffer, sizeof(buffer)), buffer, error);
-}
-
-bool PpCoreSetLocalDns(const std::string &serversJson, std::string &error)
-{
-    std::string req = serversJson;
-    char buffer[512] = {0};
-    return Result(box.Ready()->SetLocalDns(req.data(), buffer, sizeof(buffer)), buffer, error);
+    return Result(box.Ready()->UpdateNetwork(snapshotJson.data(), buffer, sizeof(buffer)), buffer, error);
 }
 
 bool PpCoreCloseIdleConnections(std::string &error)

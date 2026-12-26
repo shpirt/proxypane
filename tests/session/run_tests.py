@@ -17,10 +17,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from packages import link_packages  # noqa: E402  (sibling module)
 
-ADAPTERS = ('HarmonyLog', 'HarmonyNetworkMonitor', 'HarmonyScreenMonitor', 'HarmonyTunnel', 'HarmonyExtensionExit', 'HarmonyVpnConfig')
+ADAPTERS = ('HarmonyLog', 'HarmonyNetworkMonitor', 'HarmonyScreenMonitor', 'HarmonyTunnel', 'HarmonyExtensionExit',
+            'HarmonyVpnConfig', 'HarmonyExtensionAssembly')
 TRACE_TESTS = ('selection_model.test.cjs', 'session_interleavings.test.cjs', 'session_exploration.test.cjs')
 TESTS = (
-    'coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'extension.test.cjs',
+    'coordinator.test.cjs', 'resources.test.cjs', 'platform.test.cjs', 'network.test.cjs', 'extension.test.cjs',
     'derivation.test.cjs', 'profile_variants.test.cjs', 'host.test.cjs', 'client.test.cjs', 'connections.test.cjs', 'ui_contract.test.cjs', 'ui_controllers.test.cjs',
     'core_runtime_model.test.cjs', 'core_binding.test.cjs', 'core_handoff.test.cjs', *TRACE_TESTS, 'ui_session_lifecycle.test.cjs', 'entry_lifecycle.test.cjs', 'entry_runtime.test.cjs', 'profile_binding.test.cjs', 'presentation.test.cjs', 'notification.test.cjs',
     'profile_validation.test.cjs', 'local_socket.test.cjs', 'node_list.test.cjs', 'preferences.test.cjs', 'display_preferences.test.cjs', 'localization.test.cjs', 'subscription_paste.test.cjs',

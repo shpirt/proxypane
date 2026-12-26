@@ -28,7 +28,7 @@ export const CORE_FAMILY = SING_BOX_FAMILY;
 export const CORE_DIALECT = SING_BOX_DIALECT;
 export const CORE_VERSION = 'v1.14.7';
 export const CORE_REVISION = '36c518d82febfc36a2ce65ab5557ab14948e9afa';
-export const CORE_ABI = 'pp-box-7';
+export const CORE_ABI = 'pp-box-8';
 
 interface RawBridgeCoreInfo {
   version: number;
@@ -71,7 +71,7 @@ export function buildCoreDescriptor(bridgeJson: string): CoreDescriptor {
     { key: 'nodeSelection', support: 'supported', reason: 'core_abi_pp_box_2_select_node' },
     { key: 'probe', support: 'supported', reason: 'core_abi_pp_box_2_urltest_probe' },
     { key: 'traffic', support: 'supported', reason: 'vpn_tun_1hz_counter' },
-    { key: 'networkChange', support: 'supported', reason: 'verified_device_20_round_switch' },
+    { key: 'networkChange', support: 'supported', reason: 'core_abi_pp_box_8_update_network' },
     { key: 'connections', support: 'supported', reason: 'core_abi_pp_box_6_connections' }
   ];
   return {

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build the actual bridge as a Node addon over a fake pp-box-7 core and run the session scenarios.
+"""Build the actual bridge as a Node addon over a fake pp-box-8 core and run the session scenarios.
 
 The bridge sources, including the real sing-box core_adapter.cpp, compile against Node's Node-API
-headers (from the given Node installation) and a header generated from the pp-box-7 declarations
+headers (from the given Node installation) and a header generated from the pp-box-8 declarations
 in config/cores.json. Each scenario runs in a fresh process because the session latch is
 process-wide. Node is not the ArkTS runtime: this proves bridge logic, not HarmonyOS behaviour.
 """
@@ -22,11 +22,12 @@ from packages import link_packages  # noqa: E402  (shared with tests/session/run
 SCENARIOS = ("tunnel-state", "single-session", "invalid-input", "start-failure-latches", "uncertain-start", "uncertain-close",
              "stop-waits-for-drain-and-finalize", "drain-timeout-retry", "cancel-wakes-start",
              "env-exit-keeps-delivered", "env-exit-latches-unused-process",
-             "runtime-groups-select-probe", "stop-cancels-inflight-probe",
+             "network-snapshot", "runtime-groups-select-probe", "stop-cancels-inflight-probe",
              "reload-happy-and-non-destructive-reject", "reload-suspend-wakes-dials-and-resumes",
              "reload-close-failure-latches", "reload-start-failure-latches", "reload-cancel-during-reload",
              "protect-tsfn-queue-bounded")
-RESOURCE_SCENARIOS = ("extension-lifecycle", "uncertain-core-ends-extension", "cancel-during-start")
+RESOURCE_SCENARIOS = ("extension-lifecycle", "uncertain-core-ends-extension", "cancel-during-network-init",
+                      "cancel-during-start")
 
 
 def build(cxx, node, output):
@@ -60,9 +61,10 @@ def build(cxx, node, output):
                    [str(ROOT / "native/cores/sing-box/core_adapter.cpp"), "-o", str(output / "proxypane.node")] + ([] if darwin else ["-ldl"]),
                    check=True, timeout=300)
     # Fresh processes distinguish a missing library from a partial ABI and a valid first use.
-    for scenario in ('missing', 'partial', 'ready'):
+    for scenario, hidden in (('missing', ''), ('partial', 'PpBoxCloseIdleConnections'),
+                             ('missing-network-update', 'PpBoxUpdateNetwork'), ('ready', '')):
         if scenario != 'missing':
-            hide = ['-DPpBoxCloseIdleConnections=MissingCleanup'] if scenario == 'partial' else []
+            hide = [f'-D{hidden}=MissingSymbol'] if hidden else []
             subprocess.run(flags + shared + hide + [str(TESTS / "fake_box.cpp"), "-o", str(library)],
                            check=True, timeout=120)
         subprocess.run([node, str(TESTS / 'loader.cjs'), scenario], check=True, timeout=20,
@@ -96,7 +98,7 @@ def main():
         for script, names in (("scenarios.cjs", SCENARIOS), ("resource.test.cjs", RESOURCE_SCENARIOS)):
             for name in names:
                 subprocess.run([args.node, str(TESTS / script), name], env=env, check=True, timeout=60)
-    print("PASS: native session host scenarios (Node-API runtime, fake pp-box-7 core); "
+    print("PASS: native session host scenarios (Node-API runtime, fake pp-box-8 core); "
           "ArkTS runtime and device NOT RUN")
 
 

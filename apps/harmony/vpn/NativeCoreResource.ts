@@ -6,6 +6,7 @@ import { Cancellation, CoreResource, SessionPolicy, SocketProtector } from '@pro
  * session; its promise settles only after the core start returned.
  */
 export interface NativeSessionBinding {
+  sessionUpdateNetwork(snapshotJson: string): Promise<void>;
   sessionStart(tunFd: number, config: string, workDir: string,
     onProtect: (id: number, fd: number) => void): Promise<void>;
   sessionCancel(): void;
@@ -28,7 +29,7 @@ export class NativeCoreResource implements CoreResource {
   private owner: boolean = false;
 
   constructor(private readonly binding: NativeSessionBinding, private readonly config: string,
-    private readonly workDir: string) {}
+    private readonly workDir: string, private readonly initializeNetwork?: () => Promise<boolean>) {}
 
   async start(tunFd: number, cancellation: Cancellation, protector: SocketProtector): Promise<void> {
     if (this.attempted) {
@@ -38,6 +39,11 @@ export class NativeCoreResource implements CoreResource {
       throw new Error('cancelled');
     }
     this.attempted = true;
+    // Join the initial snapshot even if offline. Registration and a one-shot check cover missed reads.
+    if (this.initializeNetwork !== undefined) {
+      await this.initializeNetwork();
+      if (cancellation.cancelled) throw new Error('cancelled');
+    }
     // Throws synchronously when the bridge refuses the start; then this resource owns nothing.
     const started = this.binding.sessionStart(tunFd, this.config, this.workDir, (id: number, fd: number): void => {
       this.protect(protector, id, fd);

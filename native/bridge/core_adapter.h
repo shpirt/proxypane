@@ -8,7 +8,7 @@ const char *PpCoreId();
 const char *PpCoreFamilyId();
 const char *PpCoreAbi();
 const char *PpCoreLoadState();
-// Must succeed before callback installation, offline validation or initial DNS.
+// Must succeed before callback installation, offline validation or the initial network snapshot.
 // Runtime commands require a started session. Close also accepts an unused core.
 bool PpCoreEnsureLoaded();
 
@@ -35,12 +35,13 @@ bool PpCoreSelectNode(const std::string &groupId, const std::string &nodeId, std
 bool PpCoreProbe(const std::string &requestJson, std::string &jsonOut, std::string &error);
 bool PpCoreConnections(const std::string &requestJson, std::string &jsonOut, std::string &error);
 
-// Offline config validation (stateless) and runtime mode / network reset / local DNS controls (pp-box-4+).
+// Offline config validation (stateless) and runtime mode controls (pp-box-4+).
 bool PpCoreCheckConfig(const std::string &config, const std::string &workDir, std::string &error);
 bool PpCoreGetMode(std::string &jsonOut, std::string &error);
 bool PpCoreSetMode(const std::string &mode, std::string &error);
-bool PpCoreResetNetwork(std::string &error);
-bool PpCoreSetLocalDns(const std::string &serversJson, std::string &error);
+
+// Supply link and DNS together before startup or while running (pp-box-8+).
+bool PpCoreUpdateNetwork(std::string snapshotJson, std::string &error);
 
 // Best-effort cleanup of unused transports on screen off (pp-box-7+).
 bool PpCoreCloseIdleConnections(std::string &error);

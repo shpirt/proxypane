@@ -68,10 +68,10 @@ export interface RuntimeModeControl {
 }
 
 export interface NetworkMonitor {
-  /** Signal distinct network changes (including DNS). DNS delivery may also replay unchanged snapshots. */
-  start(onNetworkChange: () => void, onDnsChange?: (servers: string[]) => void): void;
+  /** Sample and publish only a changed snapshot. False if offline or the update needs confirmation. */
+  refresh(): Promise<boolean>;
+  start(onChange: () => void): void;
   stop(): void;
-  snapshotDns?(): string[];
 }
 
 export interface ScreenMonitor {
@@ -88,12 +88,10 @@ export interface HostPorts {
   mode?: RuntimeModeControl;
   network?: NetworkMonitor;
   screen?: ScreenMonitor;
-  resetNetwork?: () => Promise<void>;
-  setLocalDns?: (servers: string[]) => Promise<void>;
   closeIdleConnections?: () => Promise<void>;
   globalSelectorTag?: (scope: 'shared' | 'any') => string;
   trafficIntervalMs?: number;
-  networkResetDebounceMs?: number;
+  networkDebounceMs?: number;
   clock?: () => number;
 }
 
@@ -105,8 +103,7 @@ interface ReloadContext {
 type HostExit = 'endpoint_failed' | 'idle' | 'released' | 'start_refused' | 'stopped_waiting';
 type HostEvent = 'control endpoint open' | 'control endpoint failed to open' | 'idle bound reached without start' |
   'idle connection cleanup ok' | 'idle connection cleanup failed' |
-  'control connection rejected' | 'network reset ok' | 'network reset failed' | 'local dns updated' |
-  'local dns update failed' | 'control handler failed' | 'state event flush failed' |
+  'control connection rejected' | 'network update failed' | 'control handler failed' | 'state event flush failed' |
   'platform stop of the extension failed' | 'control endpoint stop failed' | HostExit;
 
 export type HostLog = (event: HostEvent, level: 'info' | 'warn', count?: number) => void;
@@ -150,13 +147,11 @@ export class ExtensionHost {
   private policyWrites: number = 0;
   private probeInFlight: boolean = false;
   private connectedHooksArmed: boolean = false;
-  private networkResetTimer: number | undefined;
-  private networkResetInFlight: boolean = false;
-  private networkResetPending: boolean = false;
+  private networkTimer: number | undefined;
+  private networkCheck: number | undefined;
+  private networkInFlight: boolean = false;
+  private networkPending: boolean = false;
   private idleCleanupInFlight: boolean = false;
-  private desiredDnsServers: string[] | undefined = undefined;
-  private appliedDnsKey: string | undefined = undefined;
-  private dnsFlushPromise: Promise<void> | undefined = undefined;
 
   private eventSeq: number = 1;
   private lastBroadcastKey: string = '';
@@ -629,48 +624,52 @@ export class ExtensionHost {
     }
   }
 
-  private scheduleNetworkReset(): void {
-    if (this.isEnding() || this.session === undefined || this.session.snapshot().state !== 'Connected' ||
-      this.ports.resetNetwork === undefined) {
-      return;
-    }
-    if (this.networkResetTimer !== undefined) {
-      clearTimeout(this.networkResetTimer);
-      this.networkResetTimer = undefined;
-    }
-    const delayMs = this.ports.networkResetDebounceMs ?? 250;
-    this.networkResetTimer = setTimeout((): void => {
-      this.networkResetTimer = undefined;
-      void this.runNetworkReset();
-    }, delayMs) as unknown as number;
+  private canRefreshNetwork(): boolean {
+    return this.ports.network !== undefined && !this.stopRequested && !this.isEnding() &&
+      this.session?.snapshot().state === 'Connected';
   }
 
-  private async runNetworkReset(): Promise<void> {
-    if (this.isEnding() || this.session === undefined || this.session.snapshot().state !== 'Connected' ||
-      this.ports.resetNetwork === undefined) {
+  private scheduleNetworkUpdate(): void {
+    if (!this.canRefreshNetwork()) return;
+    if (this.networkTimer !== undefined) clearTimeout(this.networkTimer);
+    this.networkTimer = setTimeout((): void => {
+      this.networkTimer = undefined;
+      void this.refreshNetwork(true);
+    }, this.ports.networkDebounceMs ?? 250);
+  }
+
+  // Confirm startup and missed transitions once. A newer event owns its full debounce window.
+  private scheduleNetworkCheck(): void {
+    if (this.networkCheck !== undefined) clearTimeout(this.networkCheck);
+    this.networkCheck = setTimeout((): void => {
+      this.networkCheck = undefined;
+      if (this.networkTimer === undefined) void this.refreshNetwork(false);
+    }, 1000);
+  }
+
+  private async refreshNetwork(retry: boolean): Promise<void> {
+    // Reload always queues a fresh read when it releases the core.
+    if (!this.canRefreshNetwork() || this.reloading || this.ports.network === undefined) return;
+    if (this.networkInFlight) {
+      this.networkPending = true;
       return;
     }
-    if (this.networkResetInFlight || this.reloading) {
-      this.networkResetPending = true;
-      return;
-    }
-    this.networkResetInFlight = true;
+    this.networkInFlight = true;
+    let online = false;
     try {
-      await this.ports.resetNetwork();
-      this.log('network reset ok', 'info');
+      online = await this.ports.network.refresh();
     } catch (_error) {
-      this.log('network reset failed', 'warn');
+      this.log('network update failed', 'warn');
     } finally {
-      this.networkResetInFlight = false;
+      this.networkInFlight = false;
       this.notifySettled();
-      this.resumeNetworkReset();
     }
-  }
-
-  private resumeNetworkReset(): void {
-    if (!this.networkResetPending || this.reloading || this.networkResetInFlight) return;
-    this.networkResetPending = false;
-    this.scheduleNetworkReset();
+    if (!this.canRefreshNetwork()) return;
+    if (!online && retry) this.scheduleNetworkCheck();
+    if (this.networkPending) {
+      this.networkPending = false;
+      this.scheduleNetworkUpdate();
+    }
   }
 
   // One-shot maintenance. Never replay a screen event on a replacement core.
@@ -690,51 +689,12 @@ export class ExtensionHost {
     }
   }
 
-  private requestLocalDns(servers: string[]): Promise<void> {
-    if (this.ports.setLocalDns === undefined || this.isEnding()) {
-      return Promise.resolve();
-    }
-    this.desiredDnsServers = servers.slice();
-    if (this.dnsFlushPromise !== undefined) return this.dnsFlushPromise;
-    // Publish ownership before the first synchronous write, including during start.
-    let finish: () => void = (): void => {};
-    const pending = new Promise<void>((resolve) => { finish = resolve; });
-    this.dnsFlushPromise = pending;
-    void this.flushLocalDns().finally(finish);
-    return pending;
-  }
-
-  private async flushLocalDns(): Promise<void> {
-    try {
-      while (!this.isEnding() && this.ports.setLocalDns !== undefined && this.desiredDnsServers !== undefined) {
-        const target = this.desiredDnsServers.slice();
-        const key = target.join(',');
-        if (key === this.appliedDnsKey) {
-          break;
-        }
-        try {
-          await this.ports.setLocalDns(target);
-          this.appliedDnsKey = key;
-          this.log('local dns updated', 'info', target.length);
-        } catch (_error) {
-          this.log('local dns update failed', 'warn');
-          this.appliedDnsKey = undefined;
-          if (this.desiredDnsServers?.join(',') === key) break;
-        }
-      }
-    } finally {
-      this.dnsFlushPromise = undefined;
-    }
-  }
-
   private stopNetworkMonitor(): void {
-    if (this.networkResetTimer !== undefined) {
-      clearTimeout(this.networkResetTimer);
-      this.networkResetTimer = undefined;
-    }
-    this.networkResetPending = false;
-    this.desiredDnsServers = undefined;
-    this.appliedDnsKey = undefined;
+    if (this.networkTimer !== undefined) clearTimeout(this.networkTimer);
+    if (this.networkCheck !== undefined) clearTimeout(this.networkCheck);
+    this.networkTimer = undefined;
+    this.networkCheck = undefined;
+    this.networkPending = false;
     this.ports.network?.stop();
     this.ports.screen?.stop();
   }
@@ -757,10 +717,6 @@ export class ExtensionHost {
         if (typeof this.session.setObserver === 'function') {
           this.session.setObserver(() => this.onSessionStateChange());
         }
-      }
-      if (this.ports.setLocalDns !== undefined && this.ports.network?.snapshotDns !== undefined) {
-        const initialDns = this.ports.network.snapshotDns();
-        void this.requestLocalDns(initialDns);
       }
       this.session.start(op, profileRef, policy);
       response = this.reply(id, true);
@@ -803,8 +759,8 @@ export class ExtensionHost {
     const changeContext: ReloadContext = { operationId: this.session.snapshot().operationId };
     this.reloading = changeContext;
     try {
-      // Native rejects resets during reload. Drain earlier writes and resets under one deadline.
-      const draining = (): boolean => this.policyWrites > 0 || this.networkResetInFlight;
+      // Drain earlier policy and network writes under one deadline.
+      const draining = (): boolean => this.policyWrites > 0 || this.networkInFlight;
       if (draining()) {
         await this.waitUntil(() => !draining() || this.stopRequested || this.isEnding(), Date.now() + 1000);
         if (draining() || this.stopRequested || this.isEnding()) {
@@ -813,10 +769,6 @@ export class ExtensionHost {
           this.send(client, blocked);
           return;
         }
-      }
-      if (this.ports.setLocalDns !== undefined && this.ports.network?.snapshotDns !== undefined) {
-        const currentDns = this.ports.network.snapshotDns();
-        await this.requestLocalDns(currentDns);
       }
       if (this.stopRequested || this.isEnding() || this.session.snapshot().state !== 'Connected') {
         throw new Error('ending');
@@ -835,7 +787,7 @@ export class ExtensionHost {
       this.send(client, response);
     } finally {
       this.reloading = undefined;
-      this.resumeNetworkReset();
+      this.scheduleNetworkUpdate();
       // Publish discovery separately from the reply. Never carry it into a replacement core.
       if (changeContext.discoveredMember) {
         this.rememberSharedMember(changeContext.operationId, changeContext.discoveredMember);
@@ -927,14 +879,8 @@ export class ExtensionHost {
         this.connectedHooksArmed = true;
         this.checkTunnel();
         if (this.ports.network !== undefined) {
-          this.ports.network.start(
-            (): void => {
-              this.scheduleNetworkReset();
-            },
-            (servers: string[]): void => {
-              void this.requestLocalDns(servers);
-            }
-          );
+          this.scheduleNetworkCheck();
+          this.ports.network.start((): void => this.scheduleNetworkUpdate());
         }
         if (this.ports.screen !== undefined) {
           this.ports.screen.start((): void => {
@@ -952,8 +898,6 @@ export class ExtensionHost {
         this.lastCleanupEvent = event;
         this.ports.record?.(event);
       }
-      // Starting is delivered synchronously after snapshotDns(), before the
-      // listener is armed. Preserve that baseline for registration replay.
       if (session.state !== 'Starting') this.stopNetworkMonitor();
     }
     this.syncTrafficTimer();

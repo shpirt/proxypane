@@ -76,74 +76,96 @@ async function main() {
   }
   {
     const { fake, load } = require('./resolve.cjs');
-    const events = {};
-    let id = 42, metered = false, mtu = 1500, changes = 0;
-    let registered, unregistered = 0, dnsUpdates = 0;
+    const events = {}, updates = [];
+    let registered, unregistered = 0, notifications = 0;
+    let id = 42, networkCap = [12, 11], bearerTypes = [1], missing = false, blocked = false;
+    const props = {
+      interfaceName: 'wlan0', mtu: 1500, linkAddresses: [], routes: [],
+      dnses: ['192.0.2.1', '192.0.2.1', '127.0.0.1', '172.19.0.2', '::1', 'fdfe:dcba:9876::1']
+        .map(address => ({ address }))
+    };
+    const other = { interfaceName: 'eth0', dnses: [{ address: '192.0.2.2' }] };
+    const vpn = { interfaceName: 'vpn-tun', dnses: [{ address: '192.0.2.3' }] };
+    let subscribed;
     fake('@kit.NetworkKit', { connection: {
-      NetBearType: { BEARER_WIFI: 1, BEARER_VPN: 4 },
+      NetBearType: { BEARER_CELLULAR: 0, BEARER_WIFI: 1, BEARER_BLUETOOTH: 2, BEARER_ETHERNET: 3, BEARER_VPN: 4 },
       NetCap: { NET_CAPABILITY_INTERNET: 12, NET_CAPABILITY_NOT_METERED: 11 },
       getDefaultNetSync: () => ({ netId: id }),
-      getAllNetsSync: () => id ? [{ netId: id }] : [],
-      getNetCapabilitiesSync: () => ({ bearerTypes: [1], networkCap: metered ? [12] : [12, 11] }),
-      getConnectionPropertiesSync: () => ({ interfaceName: 'test', mtu, dnses: [], routes: [], linkAddresses: [] }),
-      createNetConnection: () => ({
-        on(name, handler) { events[name] = handler; },
-        register(cb) { registered = cb; },
-        unregister() { unregistered++; }
-      })
+      getAllNetsSync: () => [{ netId: 1 }, { netId: 2 }, ...(missing ? [] : [{ netId: id }])],
+      getNetCapabilitiesSync: net => ({
+        bearerTypes: net.netId === 1 ? [3] : net.netId === 2 ? [1, 4] : bearerTypes, networkCap
+      }),
+      getConnectionPropertiesSync(net) {
+        if (net.netId === id && blocked) throw new Error('unavailable');
+        return net.netId === 1 ? other : net.netId === 2 ? vpn : props;
+      },
+      createNetConnection(options) {
+        subscribed = options.netCapabilities.bearerTypes;
+        return {
+          on(name, handler) { events[name] = handler; },
+          register(cb) { registered = cb; },
+          unregister() { unregistered++; }
+        };
+      }
     } });
     const { HarmonyNetworkMonitor } = load('HarmonyNetworkMonitor.js');
-    const monitor = new HarmonyNetworkMonitor();
-    monitor.snapshotDns();
-    const start = () => monitor.start(() => { changes++; }, () => { dnsUpdates++; });
-    start();
-    registered();
-    events.netAvailable({ netId: id });
-    events.netConnectionPropertiesChange();
-    assert.equal(changes, 0, 'initial network replay must not trigger a reset');
-    id++;
-    events.netAvailable({ netId: id });
-    assert.equal(changes, 1, 'new network with identical DNS');
-    metered = true;
-    events.netCapabilitiesChange();
-    events.netCapabilitiesChange();
-    assert.equal(changes, 2, 'only distinct capability changes');
-    mtu--;
-    events.netConnectionPropertiesChange();
-    assert.equal(changes, 3, 'same network with changed properties');
+    const monitor = new HarmonyNetworkMonitor(async json => { updates.push(JSON.parse(json)); });
+    assert.equal(await monitor.refresh(), true);
+    assert.deepEqual(updates[0], {
+      servers: ['192.0.2.2', '192.0.2.1'],
+      link: { type: 'wifi', name: 'wlan0', mtu: 1500, expensive: false }
+    }, 'only the default supplies a link, and private comparison fields stay in memory');
+    networkCap = [12];
+    await monitor.refresh();
+    await monitor.refresh();
+    assert.equal(updates.length, 2);
+    assert.equal(updates.at(-1).link.expensive, true);
+    props.mtu--;
+    await monitor.refresh();
+    props.linkAddresses = [{ address: '192.0.2.8' }];
+    await monitor.refresh();
+    assert.equal(updates.length, 4, 'MTU and address-only changes both matter');
+    for (const [bearer, expected] of [[0, 'cellular'], [3, 'ethernet'], [2, 'other']]) {
+      bearerTypes = [bearer];
+      await monitor.refresh();
+      assert.equal(updates.at(-1).link.type, expected);
+    }
+    missing = true;
+    assert.equal(await monitor.refresh(), false);
+    missing = false;
+    blocked = true;
+    assert.equal(await monitor.refresh(), false);
+    blocked = false;
+    await monitor.refresh();
+    assert.equal(updates.length, 7, 'transient read failures leave the previous key intact');
+    networkCap = [];
+    assert.equal(await monitor.refresh(), false);
+    assert.deepEqual(updates.at(-1), { servers: [] }, 'no physical DNS from a non-default network when offline');
+    networkCap = [12];
+    bearerTypes = [4, 1];
+    await monitor.refresh();
+    bearerTypes = [1];
+    props.interfaceName = 'vpn-tun';
+    await monitor.refresh();
     id = 0;
-    events.netLost({ netId: 43 });
-    id = 43;
-    events.netAvailable({ netId: id });
-    assert.equal(changes, 5, 'same network returning after loss must wake the core');
-    monitor.stop();
-    id++;
-    events.netAvailable({ netId: id });
-    assert.equal(changes, 5, 'late event after stop');
-    assert.equal(unregistered, 1);
+    await monitor.refresh();
+    assert.equal(updates.length, 8, 'all offline causes coalesce');
 
-    monitor.snapshotDns();
+    const start = () => monitor.start(() => { notifications++; });
     start();
-    id++;
+    assert.deepEqual(subscribed.sort(), [0, 1, 2, 3]);
     registered();
-    assert.equal(changes, 6, 'recheck a network change while registration was pending');
-    events.netAvailable({ netId: id });
-    id = 0;
+    assert.equal(notifications, 1, 'registration requests a fresh sample');
     events.netUnavailable();
-    events.netUnavailable();
-    assert.equal(changes, 7, 'unavailability is a single offline transition');
+    events.netCapabilitiesChange();
     monitor.stop();
-
-    monitor.snapshotDns();
+    const stale = events.netAvailable;
     start();
-    const late = registered;
+    stale();
     monitor.stop();
-    const before = dnsUpdates;
-    id = 45;
-    late();
-    assert.equal(dnsUpdates, before, 'late registration must not publish DNS');
-    assert.equal(changes, 7);
-    assert.equal(unregistered, 3, 'each successful registration is released once');
+    registered();
+    assert.equal(notifications, 3, 'late events and registration after stop are ignored');
+    assert.equal(unregistered, 2, 'each successful registration is released once');
   }
   console.log('PASS: Harmony adapter fault injection; actual platform behavior NOT RUN');
 }

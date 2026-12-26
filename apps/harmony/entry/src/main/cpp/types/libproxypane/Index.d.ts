@@ -49,10 +49,8 @@ export const checkConfig: (config: string, workDir: string) => Promise<void>;
 export const sessionGetMode: () => Promise<string>;
 /** Switches in-memory clash_mode without restarting the Extension process. */
 export const sessionSetMode: (mode: string) => Promise<void>;
-/** Resets core network connections and DNS/transport pools after interface changes. */
-export const sessionResetNetwork: () => Promise<void>;
-/** Updates the physical network DNS server IP list for type="local" DNS transport. */
-export const sessionSetLocalDns: (serversJson: string) => Promise<void>;
+/** Seeds the default link and physical DNS before start. Each live update resets the network once. */
+export const sessionUpdateNetwork: (snapshotJson: string) => Promise<void>;
 /** Atomically validates config and reloads the core on the same TUN fd within the running session. */
 export const sessionReload: (tunFd: number, config: string, workDir: string) => Promise<void>;
 export const sessionCloseIdleConnections: () => Promise<void>;

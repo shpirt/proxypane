@@ -1,4 +1,4 @@
-// Test-only addon that drives the fake pp-box-2 library shared with the bridge addon.
+// Test-only addon that drives the fake core library shared with the bridge addon.
 #include "napi/native_api.h"
 #include <cstdint>
 
@@ -65,7 +65,7 @@ napi_value DialResult(napi_env env, napi_callback_info info)
 }
 napi_value State(napi_env env, napi_callback_info)
 {
-    char buffer[512];
+    char buffer[8192]; // Includes the most recent network snapshot (up to 4096 bytes).
     napi_value result;
     FakeBoxState(buffer, sizeof(buffer));
     napi_create_string_utf8(env, buffer, NAPI_AUTO_LENGTH, &result);

@@ -105,7 +105,7 @@ Extension 的 ArkTS 线程还负责保护每个出站 socket。控制处理应�
 | 启停与取消 | [`SessionCoordinator`](../apps/harmony/vpn/SessionCoordinator.ts) 协调取消和超时，[`ResourceSessionDriver`](../apps/harmony/vpn/ResourceSessionDriver.ts) 管理本次尝试的资源与保护入口 |
 | 内核资源 | [`CoreResource`](../modules/contract/SessionResources.ts) 定义启动、停止和回调排空。重载与策略应用为可选操作，见[配置热重载](#配置热重载) |
 | 在线控制 | [`RuntimeNodeControl` 和 `RuntimeModeControl`](../apps/harmony/vpn/ExtensionHost.ts) 提供分组、选点、探测、连接查询和模式读写 |
-| 平台事件 | [`HostPorts`](../apps/harmony/vpn/ExtensionHost.ts) 通过可选的 `resetNetwork`、`setLocalDns`、`closeIdleConnections` 处理物理网络、DNS 和熄屏事件 |
+| 平台事件 | [`HostPorts`](../apps/harmony/vpn/ExtensionHost.ts) 通过 `network` 处理[物理网络与 DNS](#路由与物理网络)，通过 `closeIdleConnections` 处理熄屏事件 |
 
 规则模式沿用原配置。全局模式为接管的业务流量选择代理兜底，直连模式使用受保护的直接出站。已有显式模式的配置保留作者定义的例外，应用不重排其优先级。模式与出口先校验再切换，无法确定映射时禁用相应能力。具体条件见 [ADR 0014](decisions/0014-routing-mode-derivation.md)。
 
@@ -133,7 +133,7 @@ UI 为启动请求生成操作标识 `op`；扩展协调器（[`SessionCoordinat
 
 ### 配置热重载
 
-`TunnelPlan` 包含 TUN 地址、路由和应用分流规则。[宿主](../apps/harmony/vpn/ExtensionHost.ts)受理重载后，阻止新的节点和模式写入，并暂缓网络重置。它最多等已发出的写入和网络重置共 1 秒。超时仍未结束时返回 `busy`，停止请求优先。
+`TunnelPlan` 包含 TUN 地址、路由和应用分流规则。[宿主](../apps/harmony/vpn/ExtensionHost.ts)受理重载后，阻止新的节点和模式写入，并暂缓网络快照下发。它最多等已发出的写入和快照下发共 1 秒。超时仍未结束时返回 `busy`，停止请求优先。
 
 [资源驱动](../apps/harmony/vpn/ResourceSessionDriver.ts)比较新旧生效计划。相同修订上，计划、有效 DNS、模式和出口均等效时返回 `unchanged`，确认偏好并保留原操作标识。计划一致且需要替换内核配置时进入原生层的 `SessionOwner::Reload`。
 
@@ -161,7 +161,7 @@ UI 为启动请求生成操作标识 `op`；扩展协调器（[`SessionCoordinat
 | 保护副本 | 桥接用 `F_DUPFD_CLOEXEC` 复制 fd，只向平台交付副本。即使结果迟到，也要等平台调用结算再关闭副本 |
 | 停止后的保护 | 平台对非 socket 描述符或已销毁的 connection 仍可能返回成功。停止开始后由会话拒绝保护请求（[重复启停证据](evidence/2026-10-09-repeat-cycles.md)） |
 | 出站 socket | 拨号自身的 fd 由内核管理，超时或取消后可立即关闭。迟到的保护只能落在桥接持有的副本上，不会作用于复用该号码的其他连接 |
-| [`HarmonyNetworkMonitor`](../apps/harmony/vpn/HarmonyNetworkMonitor.ets) | 监听物理网络变化，排除 VPN 网络。切网后新建的受保护连接自动经当前网络外发，内核无需重新绑定接口（[手机平台证据](evidence/2026-10-11-phone-platform.md)）。连接期间由宿主防抖重置网络并更新物理 DNS，停止监听时取消待处理的重置并注销回调。会话不切换到单独的恢复状态 |
+| [`HarmonyNetworkMonitor`](../apps/harmony/vpn/HarmonyNetworkMonitor.ets) | 监听物理网络变化，排除 VPN 网络。切网后新建的受保护连接自动经当前网络外发，内核无需重新绑定接口（[手机平台证据](evidence/2026-10-11-phone-platform.md)）。由宿主调度[网络快照更新](#路由与物理网络)，停止时注销回调。会话不切换到单独的恢复状态 |
 | `paths` / 密钥 | 由宿主传入当前配置会话目录与必要资源。拒绝绝对/越界路径。这是受控配置策略，同进程原生内核不具备独立 OS 沙箱隔离 |
 
 原生层的同步回调需要等待 ArkTS 异步执行 `protect`。Native 工作线程可等待有界完成，ArkTS/事件线程不得同步阻塞等待同一个回调。禁止跨线程直接调用持有的 ArkTS 对象。不同内核的 runtime/异步调度器单独适配。等待失败必须终止该连接。
@@ -252,15 +252,15 @@ UI 入库和 Extension 启动共用[离线派生](configuration.md#离线配置�
 - `ExtensionHost` 通过 `get_mode`、`set_mode` 和 `select` 在线切换模式与出口，无需重启 `:vpn`。重载期间拒绝并发的 `set_mode` 和 `select`。
 - `ServiceSnapshot` 在 `waiting` 阶段省略 `profileRef` 和 `policy`。其他阶段按可用值返回。启动中的配置引用不能证明内核已连接。
 
-`HarmonyNetworkMonitor` 需要 `ohos.permission.GET_NETWORK_INFO`，监听时排除 `BEARER_VPN`。监视器在异步注册完成后再次核对默认网络、链路属性和 DNS。与启动前快照相同的通知不会触发全组测速。重载时预读 DNS 不推进通知的比较基线。
+[网络监视器](../apps/harmony/vpn/HarmonyNetworkMonitor.ets)使用 `ohos.permission.GET_NETWORK_INFO` 读取系统默认物理接口和物理 DNS，排除 VPN。默认网络 ID、链路地址和路由只参与宿主内存中的去重，不写入日志或传给内核。相同接口上的路由或 DNS 变化仍须通知内核。
 
-物理网络或 DNS 变化经防抖后触发 `sessionResetNetwork()`（`PpBoxResetNetwork`）。若重置或重载仍在执行，宿主合并保留一次请求，结束后仅在仍连接时重新安排防抖。停止时取消待处理请求。
+- 启动前，`NativeCoreResource` 等待第一次采样和下发结束，再检查取消。读不到快照时允许离线启动。监听注册完成后再采样，补上注册期间的变化。
+- 连接期间，`ExtensionHost` 合并网络事件，防抖 250 毫秒。启动后和常规刷新未能确认在线时，各安排一次 1 秒后的核对。核对让正在防抖的事件先处理。采样失败保留旧快照，只有下发成功才更新去重依据。
+- 重载继承最近一次快照。重载结束后若仍连接，重新采样。停止时取消定时器并丢弃迟到事件。
 
-sing-box [默认接口监视器](../native/cores/sing-box/network_monitor.go.fixture)在内核启动和宿主重置时读取系统默认物理接口。内核启动完成或重置时连续读取失败后，延迟 1 秒核对一次，补上宿主快照之间错过的在线接口。核对失败不改变状态，不轮询，关闭内核前取消并等待正在执行的核对结束。
+`sessionUpdateNetwork` 通过 [`PpBoxUpdateNetwork`](../native/cores/sing-box/pp_box_abi.h) 一次下发接口名、类型、MTU、计费标记和 DNS。已确认离线时省略接口并清空 DNS。Go 适配层用接口名查询系统索引，查询失败由宿主补采。出口继续逐个保护 socket，不启用多接口拨号。
 
-无可用接口时允许暂停，恢复或换到新的在线接口时由内核回调唤醒并安排一次重置。离线或接口未变时仍由宿主执行重置。接口类型供规则匹配，出口仍按 socket 保护，不启用多接口拨号。见[平板测速对照](evidence/2026-12-26-default-interface.md)。
-
-`ExtensionHost` 串行应用最新的 `sessionSetLocalDns`。更新失败时等下次通知再试。
+[默认接口监视器](../native/cores/sing-box/network_monitor.go.fixture)只发布快照和回调。sing-box 负责暂停、唤醒与重置。[固定版本补丁](../native/cores/sing-box/default-network.patch)保留网络类型，让断网和在线变更共用内核的取消与串行重置逻辑。初始无网只暂停，运行中失网还要回收旧连接。详见[平板测速对照](evidence/2026-12-26-default-interface.md)。
 
 #### 控制连接与退出
 
@@ -448,9 +448,9 @@ stateDiagram-v2
 
 ### 单核装载
 
-UI 和扩展分别以包内固定的内核 ID、家族和 ABI 调用 `bindCore`。同一进程重复绑定同一身份无副作用，错误身份不能覆盖已有绑定。绑定只核对身份，未绑定时校验、启动、重载和下发 DNS 返回 `core_not_bound`。
+UI 和扩展分别以包内固定的内核 ID、家族和 ABI 调用 `bindCore`。同一进程重复绑定同一身份无副作用，错误身份不能覆盖已有绑定。绑定只核对身份，未绑定时校验、启动、重载和下发网络快照 返回 `core_not_bound`。
 
-[公共桥](../native/bridge/core_loader.h)随进程共享装载结果。[sing-box 适配器](../native/cores/sing-box/core_adapter.cpp)只解析打包时指定的库，首次配置校验、下发本地 DNS 或启动会话可触发装载。完整解析后发布函数表，失败在本进程内保持，停止会话不卸载库。空会话清理和元数据查询不触发装载。
+[公共桥](../native/bridge/core_loader.h)随进程共享装载结果。[sing-box 适配器](../native/cores/sing-box/core_adapter.cpp)只解析打包时指定的库，首次配置校验、下发网络快照或启动会话可触发装载。完整解析后发布函数表，失败在本进程内保持，停止会话不卸载库。空会话清理和元数据查询不触发装载。
 
 coreInfo 的 linked 表示允许尝试使用，loadState 才是该进程的即时装载状态。UI 启动时缓存的能力描述不能用于判断扩展是否已加载。装载失败返回 core_load_failed。
 

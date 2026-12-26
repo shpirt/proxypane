@@ -85,8 +85,7 @@ public:
     Result CheckConfig(const std::string &config, const std::string &workDir);
     JsonResult GetMode();
     Result SetMode(const std::string &mode);
-    Result ResetNetwork();
-    Result SetLocalDns(const std::string &serversJson);
+    Result UpdateNetwork(std::string snapshotJson);
     Result CloseIdleConnections();
 
 private:
