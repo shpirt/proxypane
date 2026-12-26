@@ -2,6 +2,7 @@
 // rejection, EOF/timeout recovery with fresh transport instances and backoff, auto-resubscribe,
 // stop priority, and attach-existing-session.
 const assert = require('node:assert/strict');
+const { mock } = require('node:test');
 require('./resolve.cjs');
 const {
   CONTROL_PROTOCOL, ControlSessionClient, encodeFrame, isEndpointGoneError, MAX_RESPONSE_BYTES, parseRequest, parseServerMessage
@@ -35,9 +36,31 @@ class FakeTransport {
     this.sent.push(data);
     if (this.behavior.onSend) return this.behavior.onSend(this, data);
   }
-  async close() { this.closed = true; }
+  async close() {
+    this.closed = true;
+    if (this.behavior.close) return this.behavior.close();
+  }
   emitText(text) { this.dataHandler(new TextEncoder().encode(text)); }
   emitClose(reason = 'eof') { this.closeHandler(reason); }
+}
+
+// Recovery tests control the reply and close order on each successive transport.
+function recoveryClient(behavior) {
+  const transports = [], statuses = [], ended = [];
+  const client = new ControlSessionClient(() => {
+    const transport = new FakeTransport(behavior(transports.length));
+    transports.push(transport);
+    return transport;
+  }, { onStatus: status => statuses.push(status), onServiceEnded: abnormal => ended.push(abnormal) },
+  { reconnectMinMs: 500 });
+  return { client, transports, statuses, ended };
+}
+
+function recoveryReply(req, epoch = EPOCH1, snapshot = snap()) {
+  const reply = { v: CONTROL_PROTOCOL, id: req.id, epoch, ok: true, snapshot };
+  if (req.m === 'hello') reply.rev = REV;
+  if (req.m === 'subscribe') reply.subscribed = req.subscribe;
+  return reply;
 }
 
 async function main() {
@@ -521,7 +544,7 @@ async function main() {
     assert.equal(client.connectionStatus, 'service_ended');
   }
 
-  // 9. tryReconnect seeing terminal ending/Idle snapshot transitions to service_ended without subscribing.
+  // 9. Recovery seeing terminal ending/Idle transitions to service_ended without subscribing.
   {
     let attempt = 0;
     const transports = [];
@@ -558,6 +581,131 @@ async function main() {
     assert.equal(ended[0].abnormal, false);
     assert.equal(transports[1].sent.some(s => JSON.parse(s.trim()).m === 'subscribe'), false);
     await client.close();
+  }
+
+  // EOF owns the terminal notification even if a foreground probe or a
+  // resubscription is still settling. Neither continuation may reopen the channel.
+  for (const scenario of ['snapshot', 'stop', 'resubscribed', 'refused']) {
+    const restoring = scenario === 'resubscribed' || scenario === 'refused';
+    const terminal = snap('ending', 'Idle');
+    const event = encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 1, snapshot: terminal });
+    const { client, transports, statuses, ended } = recoveryClient(index => ({
+      onConnect() {
+        if (index >= (restoring ? 2 : 1)) throw Error('ENOENT');
+      },
+      onSend(tr, data) {
+        const req = parseRequest(data);
+        if (req.m === 'snapshot') return; // Pending until EOF.
+        const reply = recoveryReply(req);
+        const resubscribe = req.m === 'subscribe' && index === 1;
+        if (req.m === 'stop') reply.snapshot = terminal;
+        if (resubscribe && scenario === 'refused') {
+          Object.assign(reply, { ok: false, error: 'ending', snapshot: terminal });
+          delete reply.subscribed;
+        }
+        tr.emitText(encodeFrame(reply));
+        if (req.m === 'stop' || resubscribe) {
+          if (scenario === 'resubscribed') tr.emitText(event);
+          tr.emitClose('server closed');
+        }
+      }
+    }));
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      await client.attach('/tmp/sock', REV);
+      await client.subscribe({ state: true, traffic: false });
+      if (restoring) transports[0].emitClose();
+      const verify = client.verifyConnection();
+      if (!restoring) assert.equal(parseRequest(transports[0].sent.at(-1)).m, 'snapshot');
+      if (scenario === 'snapshot') {
+        transports[0].emitText(event);
+        transports[0].emitClose('server closed');
+      }
+      if (scenario === 'stop') assert.equal((await client.stop()).ended, true);
+      await verify;
+      mock.timers.tick(10000);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(ended, [false], scenario);
+      assert.deepEqual(statuses.slice(statuses.indexOf('service_ended')), ['service_ended'], scenario);
+      assert.equal(transports.length, restoring ? 2 : 1, scenario); // rejects: client retries after terminal EOF
+      assert.equal(client.currentEpoch, '', scenario);
+    } finally {
+      mock.timers.reset();
+      await client.close();
+    }
+  }
+
+  // A foreground probe joins the timer's pending hello and returns its new snapshot.
+  {
+    const replacement = snap();
+    replacement.session.operationId = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    let answer;
+    const { client, transports } = recoveryClient(index => ({
+      onSend(tr, data) {
+        const req = parseRequest(data);
+        if (index === 1 && req.m === 'hello') {
+          answer = () => tr.emitText(encodeFrame(recoveryReply(req, EPOCH2, replacement)));
+          return;
+        }
+        tr.emitText(encodeFrame(recoveryReply(req)));
+      }
+    }));
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      await client.attach('/tmp/sock', REV);
+      transports[0].emitClose();
+      mock.timers.tick(500);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(typeof answer, 'function');
+      const probe = client.verifyConnection();
+      answer();
+      assert.deepEqual(await probe, replacement);
+      assert.equal(client.currentEpoch, EPOCH2);
+      assert.equal(client.connected, true);
+      assert.equal(transports.length, 2);
+    } finally {
+      mock.timers.reset();
+      await client.close();
+    }
+  }
+
+  // A replacement can attach while the old reconnect awaits asynchronous socket close.
+  for (const scenario of ['terminalHello', 'terminalSubscribe', 'failedSubscribe']) {
+    const release = Promise.withResolvers();
+    const { client, transports, ended } = recoveryClient(index => ({
+      close: () => index === 1 ? release.promise : undefined,
+      onSend(tr, data) {
+        const req = parseRequest(data);
+        const reply = recoveryReply(req, index === 2 ? EPOCH2 : EPOCH1);
+        if (req.m === 'hello' && index === 1 && scenario === 'terminalHello') reply.snapshot = snap('ending', 'Idle');
+        if (req.m === 'subscribe' && index === 1) {
+          reply.ok = false;
+          reply.error = scenario === 'terminalSubscribe' ? 'ending' : 'busy';
+          if (reply.error === 'ending') reply.snapshot = snap('ending', 'Idle');
+          delete reply.subscribed;
+        }
+        tr.emitText(encodeFrame(reply));
+      }
+    }));
+    try {
+      await client.attach('/tmp/sock', REV);
+      await client.subscribe({ state: true, traffic: false });
+      transports[0].emitClose();
+      const old = client.verifyConnection();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(transports[1].closed, true, scenario);
+      await client.attach('/tmp/sock', REV);
+      const before = ended.length;
+      release.resolve();
+      await old;
+      assert.equal(ended.length, before, scenario);
+      assert.equal(client.connected, true, scenario);
+      assert.equal(client.currentEpoch, EPOCH2, scenario);
+      assert.deepEqual(await client.verifyConnection(), snap(), scenario);
+    } finally {
+      release.resolve();
+      await client.close();
+    }
   }
 
   // 10. B1: onClose during hello via attach/connectWithRetry does not leak reconnectTimer or fire stale service_ended.
@@ -1449,13 +1597,13 @@ async function main() {
   for (const repeated of [false, true]) {
     const calls = [];
     const ended = [];
+    const waiting = snap('waiting', 'Idle');
+    const replies = [snap(), snap('session', 'Stopping'), waiting, { ...waiting, phase: 'ending' }];
     const client = new ControlSessionClient(() => new FakeTransport({
       onSend(tr, data) {
         const req = JSON.parse(data.trim());
+        const ack = recoveryReply(req, calls.length < 2 ? EPOCH1 : EPOCH2, replies[calls.length]);
         calls.push(req.m);
-        const snapshot = req.m === 'stop' ? snap('session', 'Stopping') :
-          calls.length === 1 ? snap() : snap('ending', 'Idle');
-        const ack = { v: CONTROL_PROTOCOL, id: req.id, ok: true, rev: REV, epoch: EPOCH1, snapshot };
         if (repeated && req.m === 'stop') {
           ack.ok = false;
           ack.error = 'already_stopping';
@@ -1467,9 +1615,13 @@ async function main() {
     await client.attach('/tmp/sock', REV);
     assert.equal((await client.stop()).ended, false);
     assert.equal(client.connectionStatus, 'syncing');
+    // A waiting extension is idle but still owns the endpoint.
+    assert.deepEqual(await client.verifyConnection(), waiting);
+    assert.equal(client.connectionStatus, 'syncing');
+    assert.deepEqual(ended, []);
     await client.verifyConnection();
     assert.equal(client.connectionStatus, 'service_ended');
-    assert.deepEqual(calls, ['hello', 'stop', 'hello']);
+    assert.deepEqual(calls, ['hello', 'stop', 'hello', 'hello']);
     assert.deepEqual(ended, [false]);
     await client.close();
   }
