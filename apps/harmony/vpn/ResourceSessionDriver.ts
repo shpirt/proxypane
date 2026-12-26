@@ -147,6 +147,7 @@ export class ResourceSessionDriver implements SessionDriver {
       if (currentPolicy !== undefined && policy !== undefined &&
         policy.routingMode === currentPolicy.routingMode &&
         (policy.routingMode !== 'global' || policy.globalOutbound === currentPolicy.globalOutbound ||
+          (prepared.sharedGlobalSelector === true && !policy.globalOutbound) ||
           (prepared.globalSelectorTag === '' && !currentPolicy.globalOutbound)) &&
         effectiveDns(policy, prepared.profileDnsStrategy) === effectiveDns(currentPolicy, prepared.profileDnsStrategy)) {
         return 'unchanged';

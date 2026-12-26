@@ -62,6 +62,27 @@ async function main() {
     assert.deepEqual(f.events, ['open', 'start:23']);
     await driver.release();
   }
+  // Global with an empty shared choice lets the core restore the member.
+  // A settings request already in flight must not reload or erase that discovery.
+  for (const sharedGlobalSelector of [true, false]) {
+    const f = fixture();
+    f.resources.plan = planA;
+    f.resources.core.reload = async () => { f.events.push('reload'); };
+    const c = new SessionCoordinator(new ResourceSessionDriver({
+      async prepare() { return f.resources; },
+      async prepareReload() { return { plan: planA, globalSelectorTag: 'Proxy', sharedGlobalSelector }; }
+    }));
+    const policy = { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' };
+    c.start('initial', 'p:r1', policy);
+    await tick();
+    c.setPolicy({ ...policy, globalOutbound: 'first' });
+    const result = await c.applyChange('edit', 'p:r1', { ...policy, appProxyMode: 'all' });
+    assert.equal(result, sharedGlobalSelector ? 'unchanged' : 'applied');
+    assert.equal(f.events.includes('reload'), !sharedGlobalSelector);
+    assert.equal(c.policy().globalOutbound, sharedGlobalSelector ? 'first' : '');
+    assert.equal(c.policy().appProxyMode, 'all');
+    await c.stop();
+  }
   {
     // The current policy includes successful hot mode/selection writes since the last reload.
     const f = fixture();

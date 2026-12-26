@@ -294,6 +294,9 @@ async function checkSharedSelectionChange(routingMode, action, rebuild = false) 
   try {
     await h.session.attachExisting();
     await tick();
+    // Refreshing an unrelated card re-analyzes the same selected revision.
+    // Its next node reply must not invalidate the waiting settings change.
+    if (action === 'dns' || action === 'apps') h.session.setSelectedProfile(REF.split(':')[0], makeRouting());
     h.nodesCtrl.runSelectNode(group.id, 'jp-01');
     await tick();
     assert.equal(selecting, true);

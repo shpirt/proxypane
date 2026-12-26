@@ -213,11 +213,11 @@ export class SessionCoordinator {
         this.currentOperationId = operationId;
         this.currentProfileRef = profileRef;
       }
-      // An unchanged policy cannot clear the live selector when the UI omits it outside Global.
+      // No core write occurred. Preserve the live member for an omitted shared choice.
       const member = this.currentPolicy?.globalOutbound;
       this.currentPolicy = policy !== undefined ? { ...policy } : undefined;
-      if (result === 'unchanged' && this.currentPolicy && this.currentPolicy.routingMode !== 'global' &&
-        member !== undefined) {
+      if (result === 'unchanged' && this.currentPolicy && member !== undefined &&
+        (this.currentPolicy.routingMode !== 'global' || !this.currentPolicy.globalOutbound)) {
         this.currentPolicy.globalOutbound = member;
       }
       this.notify(result === 'unchanged');

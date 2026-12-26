@@ -250,10 +250,14 @@ export class ControlSessionClient {
       return '';
     }
     const change = response.change;
-    let expectedPolicy = change === 'rebuild' ? origin.policy : reload.policy;
-    if (change === 'unchanged' && expectedPolicy && expectedPolicy.routingMode !== 'global' &&
-      origin.policy && origin.policy.routingMode !== 'global') {
-      expectedPolicy = { ...expectedPolicy, globalOutbound: origin.policy.globalOutbound };
+    // The first groups read may discover the live member after we sent reload.
+    // Only a state update for the original operation can fill that blank, never the reply itself.
+    const baseline = !advanced && origin.policy?.globalOutbound === '' && current.policy?.globalOutbound ?
+      { ...origin.policy, globalOutbound: current.policy.globalOutbound } : origin.policy;
+    let expectedPolicy = change === 'rebuild' ? baseline : reload.policy;
+    if (change === 'unchanged' && expectedPolicy && baseline && expectedPolicy.routingMode === baseline.routingMode &&
+      (expectedPolicy.routingMode !== 'global' || !expectedPolicy.globalOutbound)) {
+      expectedPolicy = { ...expectedPolicy, globalOutbound: baseline.globalOutbound };
     }
     if (!change || !ack || !isRunning(ack) || !ack.profileRef ||
       ack.session.operationId !== (change === 'applied' ? reload.op : origin.session.operationId) ||
@@ -262,7 +266,7 @@ export class ControlSessionClient {
       !samePolicy(ack.policy, expectedPolicy)) {
       return 'invalid_response';
     }
-    if ((advanced || (change !== 'applied' && !samePolicy(current.policy, origin.policy))) &&
+    if ((advanced || (change !== 'applied' && !samePolicy(current.policy, baseline))) &&
       !sameRunningSession(current, ack)) return 'stale_operation';
     return '';
   }

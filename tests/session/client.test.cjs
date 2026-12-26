@@ -1032,6 +1032,41 @@ async function main() {
     await client.close();
   }
 
+  // A pending groups read can discover the shared selector after reload is sent.
+  // Only the previously empty member, confirmed by a state event, may be filled in.
+  for (const change of ['unchanged', 'rebuild']) {
+    for (const scenario of ['discovered', 'global', 'wrongMember', 'alreadyBound', 'otherPolicy']) {
+      const policy = { routingMode: scenario === 'global' ? 'global' : 'rule', dnsStrategy: 'profile',
+        globalOutbound: scenario === 'alreadyBound' ? 'X' : '' };
+      const next = { ...policy, appProxyMode: 'all' };
+      const original = { ...snap(), profileRef: REF, policy };
+      const seen = { ...original, policy: { ...policy, globalOutbound: 'Y' } };
+      if (scenario === 'otherPolicy') seen.policy.dnsStrategy = 'ipv4_only';
+      const ack = { ...original, policy: { ...(change === 'rebuild' ? policy : next),
+        globalOutbound: scenario === 'wrongMember' ? 'Z' : 'Y' } };
+      const client = new ControlSessionClient(() => new FakeTransport({
+        onSend(tr, data) {
+          const req = parseRequest(data);
+          const base = { v: CONTROL_PROTOCOL, id: req.id, ok: true, epoch: EPOCH1 };
+          if (req.m === 'hello') return tr.emitText(encodeFrame({ ...base, rev: REV, snapshot: original }));
+          tr.emitText(encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 1, snapshot: seen }));
+          if (change === 'unchanged' && scenario === 'global') {
+            tr.emitText(encodeFrame({ v: CONTROL_PROTOCOL, ev: 'state', epoch: EPOCH1, seq: 2, snapshot: ack }));
+          }
+          tr.emitText(encodeFrame({ ...base, change, snapshot: ack }));
+        }
+      }));
+      await client.attach('/tmp/sock', REV);
+      const target = change === 'rebuild' ? REF.replace(':r1', ':r2') : REF;
+      const result = client.reload(EPOCH2, target, next, OP);
+      const accepted = scenario === 'discovered' || scenario === 'global';
+      if (accepted) assert.equal(await result, change);
+      else await assert.rejects(result, /invalid_response|stale_operation/, scenario);
+      assert.deepEqual(client.snapshot, accepted && change === 'unchanged' ? ack : seen);
+      await client.close();
+    }
+  }
+
   // Only a well-formed outcome from the original session may authorize a rebuild
   // or confirm a policy without advancing the operation.
   for (const scenario of ['rebuild', 'unchanged', 'unchangedEvent', 'wrongPolicy', 'wrongOrigin',

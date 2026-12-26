@@ -123,6 +123,8 @@ Extension 的 ArkTS 线程还负责保护每个出站 socket。控制处理应�
 
 仅当前快照明确给出匹配的运行修订时才发起重放。其他组继续独立恢复。附着已有连接时保留共享组的运行值。
 
+目录刷新后，同一不可变修订沿用已有的运行能力。首次读取共享组可能在提交策略后才发现内核恢复的成员。校验重建或等效变更的应答时，只允许同一运行操作和修订的先行状态补全原本为空的成员。已有成员或其他策略字段仍须匹配。
+
 UI 为启动请求生成操作标识 `op`；扩展协调器（[`SessionCoordinator`](../apps/harmony/vpn/SessionCoordinator.ts)）校验并记录该标识，管理启动超时与取消（[`Cancellation`](../modules/contract/Session.ts) 提供 `cancelled` 与 `whenCancelled`）。[`SessionDriver`](../modules/contract/Session.ts) 持有本次操作取得的全部资源（包括部分获取的资源）；取消或超时后，协调器等待启动工作结算，再调用 `release()` 释放资源。停止等待超时不代表释放完成，清理确认前禁止下一次启动。
 
 `platform ready` 指授权、平台 VPN 对象、底层网络与选定策略的执行入口已就绪，此时 TUN 和内核可能尚未启动。`start` 先创建 TUN，再安装逐 socket 的拨号前保护回调。回调就绪后才允许内核联网（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）。任一步失败都纳入同一操作的逆序清理。

@@ -522,11 +522,12 @@ export class UiSessionCoordinator {
         if (this.profileSwitch?.phase === 'failed' && nextRef === this.profileSwitchRef) {
           this.profileSwitch = undefined;
         }
-        if (nextProfileId === this.selectedProfileId && nextRef === this.ports.getSelectedProfileRef() &&
-          this.selectedProfileRouting !== undefined) {
-          this.runningProfileRouting = this.selectedProfileRouting;
-        } else if (profileChanged || this.runningProfileRouting === undefined) {
-          this.runningProfileRouting = this.ports.resolveProfileRouting?.(nextProfileId, nextRef);
+        // A catalog refresh may re-analyze the same immutable revision. Keep
+        // its live capabilities stable while a selector write is settling.
+        if (profileChanged || this.runningProfileRouting === undefined) {
+          const selected = nextProfileId === this.selectedProfileId && nextRef === this.ports.getSelectedProfileRef();
+          this.runningProfileRouting = selected && this.selectedProfileRouting !== undefined ?
+            this.selectedProfileRouting : this.ports.resolveProfileRouting?.(nextProfileId, nextRef);
         }
       }
       if (snapshot.policy !== undefined) {
