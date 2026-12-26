@@ -535,6 +535,9 @@ export struct HomeTab {
         Text(tr('connected_for'))
           .fontSize(ThemeFont.body)
           .fontColor(ThemeColors.textSecondary)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .flexShrink(1)
         Text(this.traffic.uptimeText)
           .id('uptime-text')
           .fontSize(ThemeFont.body)
@@ -550,6 +553,8 @@ export struct HomeTab {
       }
     }
     .width('100%')
+    // Reserve the same two lines for uptime, hints and actionable errors at every font scale.
+    .height('40fp')
     .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
   }
 

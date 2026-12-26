@@ -105,6 +105,10 @@ struct ProfileListCard {
     return warning && progress ? warning + ' · ' + progress : warning || progress;
   }
 
+  private showRefreshFailure(): boolean {
+    return this.transitionLabel().length === 0 && this.refreshFailure().length > 0;
+  }
+
   @Builder
   private metadata() {
     Flex({ wrap: FlexWrap.Wrap }) {
@@ -132,6 +136,11 @@ struct ProfileListCard {
           .fontWeight(FontWeight.Medium)
           .visibility(Visibility.Hidden)
           .accessibilityLevel('no')
+        Text(tr('profile_switch_failed'))
+          .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+          .fontWeight(FontWeight.Medium)
+          .visibility(Visibility.Hidden)
+          .accessibilityLevel('no')
         Text(this.transitionLabel())
           .id(`profile-pending-${this.index}`)
           .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
@@ -142,6 +151,7 @@ struct ProfileListCard {
       }
     }
     .width('100%')
+    .visibility(this.showRefreshFailure() ? Visibility.Hidden : Visibility.Visible)
   }
 
   build() {
@@ -178,20 +188,27 @@ struct ProfileListCard {
                   .fontColor(this.item.status === 'unreadable' ? ThemeColors.statusError : ThemeColors.statusWarn)
                   .margin({ left: 8 })
                   .constraintSize({ maxWidth: '60%' })
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .flexShrink(0)
               }
             }
             .width('100%')
 
-            this.metadata()
-
-            if (this.refreshFailure().length > 0) {
-              Text(tr('update_failed_reason', [String(this.refreshFailure())]))
-                .id(`profile-refresh-error-${this.index}`)
-                .fontSize(ThemeFont.caption)
-                .fontColor(ThemeColors.statusError)
-                .width('100%')
+            // Keep the normal wrap height. The full reason is also in ProfileInfoSheet.
+            Stack({ alignContent: Alignment.Start }) {
+              this.metadata()
+              if (this.showRefreshFailure()) {
+                Text(tr('update_failed_reason', [String(this.refreshFailure())]))
+                  .id(`profile-refresh-error-${this.index}`)
+                  .fontSize(isMediumOrLarger(this.widthBp) ? ThemeFont.body : ThemeFont.caption)
+                  .fontColor(ThemeColors.statusError)
+                  .maxLines(this.stackedMetadata ? 2 : 1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+              }
             }
+            .width('100%')
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
