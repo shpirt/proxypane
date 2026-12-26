@@ -1194,11 +1194,26 @@ async function main() {
     const exit = { calls: 0, async end() { this.calls++; } };
     let currentMode = 'rule';
     const setModeCalls = [];
-    let netCallback = null;
-    let dnsCallback = null;
+    const { fake } = require('./resolve.cjs');
+    const events = {};
+    const firstDns = deferred();
+    let address = '223.5.5.5', netId = 42;
     let netStopped = 0;
     let resetCalls = 0;
     const setLocalDnsCalls = [];
+    fake('@kit.PerformanceAnalysisKit', { hilog: { warn() {} } });
+    fake('@kit.NetworkKit', { connection: {
+      NetBearType: { BEARER_WIFI: 1, BEARER_VPN: 4 },
+      NetCap: { NET_CAPABILITY_INTERNET: 12, NET_CAPABILITY_NOT_METERED: 11 },
+      getDefaultNetSync: () => ({ netId }),
+      getAllNetsSync: () => [{ netId }],
+      getNetCapabilitiesSync: () => ({ bearerTypes: [1], networkCap: [12] }),
+      getConnectionPropertiesSync: () => ({ interfaceName: 'test', dnses: [{ address }] }),
+      createNetConnection: () => ({
+        on(name, handler) { events[name] = handler; }, register(cb) { cb(); }, unregister() { netStopped++; }
+      })
+    } });
+    const { HarmonyNetworkMonitor } = load('HarmonyNetworkMonitor.js');
     const host = new ExtensionHost(endpoint, factory, exit, { epoch: EPOCH, revision: REV, idleMs: 200, flushMs: 50 }, () => {}, {
       trafficIntervalMs: 1000,
       networkResetDebounceMs: 15,
@@ -1212,12 +1227,11 @@ async function main() {
           currentMode = mode;
         }
       },
-      network: {
-        start(cb, onDns) { netCallback = cb; dnsCallback = onDns; },
-        stop() { netStopped++; netCallback = null; dnsCallback = null; },
-        snapshotDns() { return ['223.5.5.5']; }
+      network: new HarmonyNetworkMonitor(),
+      async setLocalDns(servers) {
+        setLocalDnsCalls.push(servers);
+        if (setLocalDnsCalls.length === 1) await firstDns.promise;
       },
-      async setLocalDns(servers) { setLocalDnsCalls.push(servers); },
       async resetNetwork() { resetCalls++; }
     });
     host.open();
@@ -1243,8 +1257,7 @@ async function main() {
     await sleep(15);
     assert.deepEqual(setModeCalls, []);
     assert.deepEqual(startedPolicy, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
-    assert.equal(typeof netCallback, 'function');
-    assert.equal(netStopped, 0, 'Starting must preserve the pre-start network snapshot');
+    assert.equal(typeof events.netAvailable, 'function');
 
     endpoint.frame(1, request(5, 'get_mode'));
     await sleep(15);
@@ -1258,26 +1271,90 @@ async function main() {
     assert.ok(setModeReply && setModeReply.response.ok);
     assert.equal(currentMode, 'direct');
 
-    // Burst network change callbacks coalesce into one debounced resetNetwork call; onDnsChange pushes DNS list.
+    // Registration can replay the same DNS before the initial native write settles.
+    events.netAvailable();
+    await sleep(40);
     assert.deepEqual(setLocalDnsCalls, [['223.5.5.5']]);
-    dnsCallback(['223.5.5.5']);
+    assert.equal(resetCalls, 0, 'initial replay must not close connections or force all URLTests');
+    firstDns.resolve();
+    await tick();
+
+    // A reload reads and writes the new DNS before the event, without replacing the core.
+    address = '119.29.29.29';
+    driver.reload = async () => 'unchanged';
+    endpoint.frame(1, request(7, 'reload', { reload: { op: OTHER, profileRef: REF } }));
+    await tick();
+    assert.equal(endpoint.last(1).change, 'unchanged');
+    assert.deepEqual(setLocalDnsCalls, [['223.5.5.5'], ['119.29.29.29']]);
+    events.netConnectionPropertiesChange();
     await sleep(40);
-    assert.equal(resetCalls, 0, 'initial DNS replay must not close connections or force all URLTests');
-    dnsCallback(['119.29.29.29']);
+    assert.equal(resetCalls, 1, 'DNS-only event survives reload prefetch');
+    events.netConnectionPropertiesChange();
     await sleep(40);
-    assert.equal(resetCalls, 1, 'changed DNS alone resets the network');
-    netCallback();
-    netCallback();
-    netCallback();
+    assert.equal(resetCalls, 1, 'duplicate DNS notifications do not reset the network');
+    for (let i = 0; i < 3; i++) {
+      netId++;
+      events.netAvailable();
+    }
     await sleep(40);
     assert.equal(resetCalls, 2);
     assert.deepEqual(setLocalDnsCalls, [['223.5.5.5'], ['119.29.29.29']]);
 
     endpoint.autoClose = false;
-    endpoint.frame(1, request(7, 'stop'));
+    endpoint.frame(1, request(8, 'stop'));
     driver.released.resolve();
     await sleep(80);
     assert.ok(netStopped >= 1); // rejects: network monitor not stopped on session end
+  }
+  for (const outcome of ['applied', 'invalid_config', 'stop', 'reset-first']) {
+    const reload = deferred();
+    const reset = deferred();
+    const resets = [];
+    let changed, reloads = 0;
+    const { host, endpoint, driver } = hostFixture({ ports: {
+      networkResetDebounceMs: 5,
+      network: { start(cb) { changed = cb; }, stop() {} },
+      async resetNetwork() {
+        resets.push(host.snapshot().session.operationId);
+        if (outcome === 'reset-first' && resets.length === 1) await reset.promise;
+      }
+    } });
+    driver.reload = () => { reloads++; return reload.promise; };
+    host.open();
+    endpoint.connect(1);
+    endpoint.frame(1, request(1, 'start', { start: { op: OP, profileRef: REF } }));
+    await tick();
+    if (outcome === 'reset-first') {
+      changed();
+      await sleep(20);
+      assert.deepEqual(resets, [OP]);
+    }
+    endpoint.frame(1, request(2, 'reload', { reload: { op: OTHER, profileRef: REF } }));
+    if (outcome === 'reset-first') {
+      await tick();
+      assert.equal(reloads, 0, 'reload must drain an earlier native reset');
+      changed();
+      await sleep(20);
+      reset.resolve();
+      await tick();
+    }
+    assert.equal(reloads, 1);
+    changed();
+    changed();
+    await sleep(20);
+    assert.deepEqual(resets, outcome === 'reset-first' ? [OP] : [], 'no reset while native reload owns the core');
+    if (outcome === 'stop') endpoint.frame(1, request(3, 'stop'));
+    if (outcome === 'invalid_config') reload.reject(new Error(outcome));
+    else reload.resolve('applied');
+    await sleep(20);
+    const reply = endpoint.sent.find(item => item.response.id === 2).response;
+    assert.equal(reply.ok, outcome !== 'invalid_config' && outcome !== 'stop');
+    const expected = outcome === 'invalid_config' ? [OP] : outcome === 'stop' ? [] :
+      outcome === 'reset-first' ? [OP, OTHER] : [OTHER];
+    assert.deepEqual(resets, expected, outcome);
+    if (outcome !== 'stop') endpoint.frame(1, request(3, 'stop'));
+    driver.released.resolve();
+    await tick();
   }
   {
     // Start forwards globalOutbound policy to driver.start and blocks concurrent set_mode/select while reloading.

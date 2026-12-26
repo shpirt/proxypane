@@ -68,6 +68,7 @@ export interface RuntimeModeControl {
 }
 
 export interface NetworkMonitor {
+  /** Signal distinct network changes (including DNS). DNS delivery may also replay unchanged snapshots. */
   start(onNetworkChange: () => void, onDnsChange?: (servers: string[]) => void): void;
   stop(): void;
   snapshotDns?(): string[];
@@ -649,7 +650,7 @@ export class ExtensionHost {
       this.ports.resetNetwork === undefined) {
       return;
     }
-    if (this.networkResetInFlight) {
+    if (this.networkResetInFlight || this.reloading) {
       this.networkResetPending = true;
       return;
     }
@@ -661,11 +662,15 @@ export class ExtensionHost {
       this.log('network reset failed', 'warn');
     } finally {
       this.networkResetInFlight = false;
-      if (this.networkResetPending) {
-        this.networkResetPending = false;
-        this.scheduleNetworkReset();
-      }
+      this.notifySettled();
+      this.resumeNetworkReset();
     }
+  }
+
+  private resumeNetworkReset(): void {
+    if (!this.networkResetPending || this.reloading || this.networkResetInFlight) return;
+    this.networkResetPending = false;
+    this.scheduleNetworkReset();
   }
 
   // One-shot maintenance. Never replay a screen event on a replacement core.
@@ -798,10 +803,11 @@ export class ExtensionHost {
     const changeContext: ReloadContext = { operationId: this.session.snapshot().operationId };
     this.reloading = changeContext;
     try {
-      // Block new writes first. Bound the drain so a stuck native call cannot pin reload.
-      if (this.policyWrites > 0) {
-        await this.waitUntil(() => this.policyWrites === 0 || this.stopRequested || this.isEnding(), Date.now() + 1000);
-        if (this.policyWrites > 0 || this.stopRequested || this.isEnding()) {
+      // Native rejects resets during reload. Drain earlier writes and resets under one deadline.
+      const draining = (): boolean => this.policyWrites > 0 || this.networkResetInFlight;
+      if (draining()) {
+        await this.waitUntil(() => !draining() || this.stopRequested || this.isEnding(), Date.now() + 1000);
+        if (draining() || this.stopRequested || this.isEnding()) {
           const blocked = this.reply(id, false, this.stopRequested || this.isEnding() ? 'ending' : 'busy');
           blocked.snapshot = this.snapshot();
           this.send(client, blocked);
@@ -829,6 +835,7 @@ export class ExtensionHost {
       this.send(client, response);
     } finally {
       this.reloading = undefined;
+      this.resumeNetworkReset();
       // Publish discovery separately from the reply. Never carry it into a replacement core.
       if (changeContext.discoveredMember) {
         this.rememberSharedMember(changeContext.operationId, changeContext.discoveredMember);
@@ -925,9 +932,6 @@ export class ExtensionHost {
               this.scheduleNetworkReset();
             },
             (servers: string[]): void => {
-              // Registration replays DNS. Do not close fresh connections or
-              // force every URLTest group to probe the same network again.
-              if (this.appliedDnsKey !== servers.join(',')) this.scheduleNetworkReset();
               void this.requestLocalDns(servers);
             }
           );

@@ -46,7 +46,7 @@
           "extern int32_t PpBoxSetLocalDns(char* serversJson, char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxCloseIdleConnections(char* errBuf, int32_t errLen);"
         ],
-        "artifactSha256": "a9f4d71c5c18a52a3ebb4c3e6292653541cdf719671e1d1571571f6b9560a566",
+        "artifactSha256": "32953efaa03fa6f1af6db1f0514cd39c6185b0bf81644b64d6ba6776da134c1c",
         "goModule": "github.com/sagernet/sing-box"
       },
       "license": "GPL-3.0-or-later"

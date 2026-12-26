@@ -78,6 +78,7 @@ async function main() {
     const { fake, load } = require('./resolve.cjs');
     const events = {};
     let id = 42, metered = false, mtu = 1500, changes = 0;
+    let registered, unregistered = 0, dnsUpdates = 0;
     fake('@kit.NetworkKit', { connection: {
       NetBearType: { BEARER_WIFI: 1, BEARER_VPN: 4 },
       NetCap: { NET_CAPABILITY_INTERNET: 12, NET_CAPABILITY_NOT_METERED: 11 },
@@ -86,13 +87,17 @@ async function main() {
       getNetCapabilitiesSync: () => ({ bearerTypes: [1], networkCap: metered ? [12] : [12, 11] }),
       getConnectionPropertiesSync: () => ({ interfaceName: 'test', mtu, dnses: [], routes: [], linkAddresses: [] }),
       createNetConnection: () => ({
-        on(name, handler) { events[name] = handler; }, register(cb) { cb(); }, unregister() {}
+        on(name, handler) { events[name] = handler; },
+        register(cb) { registered = cb; },
+        unregister() { unregistered++; }
       })
     } });
     const { HarmonyNetworkMonitor } = load('HarmonyNetworkMonitor.js');
     const monitor = new HarmonyNetworkMonitor();
     monitor.snapshotDns();
-    monitor.start(() => { changes++; }, () => {});
+    const start = () => monitor.start(() => { changes++; }, () => { dnsUpdates++; });
+    start();
+    registered();
     events.netAvailable({ netId: id });
     events.netConnectionPropertiesChange();
     assert.equal(changes, 0, 'initial network replay must not trigger a reset');
@@ -115,6 +120,30 @@ async function main() {
     id++;
     events.netAvailable({ netId: id });
     assert.equal(changes, 5, 'late event after stop');
+    assert.equal(unregistered, 1);
+
+    monitor.snapshotDns();
+    start();
+    id++;
+    registered();
+    assert.equal(changes, 6, 'recheck a network change while registration was pending');
+    events.netAvailable({ netId: id });
+    id = 0;
+    events.netUnavailable();
+    events.netUnavailable();
+    assert.equal(changes, 7, 'unavailability is a single offline transition');
+    monitor.stop();
+
+    monitor.snapshotDns();
+    start();
+    const late = registered;
+    monitor.stop();
+    const before = dnsUpdates;
+    id = 45;
+    late();
+    assert.equal(dnsUpdates, before, 'late registration must not publish DNS');
+    assert.equal(changes, 7);
+    assert.equal(unregistered, 3, 'each successful registration is released once');
   }
   console.log('PASS: Harmony adapter fault injection; actual platform behavior NOT RUN');
 }

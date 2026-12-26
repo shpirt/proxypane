@@ -107,8 +107,21 @@ type runtimeBox struct {
 	clashMode       *clashmode.Manager
 }
 
-func (r *runtimeBox) Start() error { return r.box.Start() }
+func (r *runtimeBox) Start() error {
+	if err := r.box.Start(); err != nil {
+		return err
+	}
+	if m, ok := r.box.Network().InterfaceMonitor().(*harmonyMonitor); ok {
+		m.confirmAfterStart()
+	}
+	return nil
+}
+
 func (r *runtimeBox) Close() error {
+	// Drain confirmation before the upstream manager unregisters callbacks.
+	if m, ok := r.box.Network().InterfaceMonitor().(*harmonyMonitor); ok {
+		m.Close()
+	}
 	if r.history != nil {
 		r.history.Close()
 	}
@@ -1364,7 +1377,7 @@ func physicalInterface() *adapter.NetworkInterface {
 	}
 	return &adapter.NetworkInterface{
 		Interface: control.Interface{Name: name, Index: int(index), MTU: int(props.mtu), Flags: net.FlagUp},
-		Type: kind, Expensive: !unmetered,
+		Type:      kind, Expensive: !unmetered,
 	}
 }
 

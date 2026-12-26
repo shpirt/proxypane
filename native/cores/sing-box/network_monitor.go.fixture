@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	tun "github.com/sagernet/sing-tun"
@@ -14,6 +15,8 @@ import (
 // the interface at startup and on the existing host reset, without polling.
 type harmonyMonitor struct {
 	lookup    func() *adapter.NetworkInterface
+	updates   sync.Mutex // Serialize sampling and drain delayed work before teardown.
+	check     *time.Timer
 	access    sync.Mutex
 	current   *adapter.NetworkInterface
 	callbacks list.List[tun.DefaultInterfaceUpdateCallback]
@@ -21,7 +24,45 @@ type harmonyMonitor struct {
 }
 
 func (m *harmonyMonitor) Start() error {
-	m.refresh()
+	m.publish(m.sample())
+	return nil
+}
+
+// The host can see A both before and after startup while the core saw B or
+// no interface. Confirm once after Box.Start and after a missed host update.
+// A failed confirmation alone must not pause a working network.
+func (m *harmonyMonitor) confirmAfterStart() {
+	m.updates.Lock()
+	defer m.updates.Unlock()
+	m.confirmLaterLocked()
+}
+
+func (m *harmonyMonitor) confirmLaterLocked() {
+	if m.check != nil {
+		m.check.Stop()
+	}
+	var pending *time.Timer
+	pending = time.AfterFunc(time.Second, func() {
+		m.updates.Lock()
+		defer m.updates.Unlock()
+		if m.check != pending {
+			return
+		}
+		m.check = nil
+		if next := m.lookup(); next != nil {
+			m.publish(next)
+		}
+	})
+	m.check = pending
+}
+
+func (m *harmonyMonitor) Close() error {
+	m.updates.Lock()
+	defer m.updates.Unlock()
+	if m.check != nil {
+		m.check.Stop()
+		m.check = nil
+	}
 	return nil
 }
 
@@ -35,12 +76,28 @@ func resetNetwork(ctx context.Context, network adapter.NetworkManager) {
 // A change to an online interface makes sing-box wake and schedule its own
 // reset. Offline transitions only pause it; they still need the host reset.
 func (m *harmonyMonitor) refresh() bool {
+	m.updates.Lock()
+	defer m.updates.Unlock()
+	next := m.sample()
+	if next == nil {
+		m.confirmLaterLocked()
+	} else if m.check != nil {
+		// A newer successful host sample already confirmed the interface.
+		m.check.Stop()
+		m.check = nil
+	}
+	return m.publish(next)
+}
+
+func (m *harmonyMonitor) sample() *adapter.NetworkInterface {
 	next := m.lookup()
 	if next == nil {
-		// Registration may replay the same network and be deduplicated by
-		// the host. Recheck a missing snapshot once before pausing.
 		next = m.lookup()
 	}
+	return next
+}
+
+func (m *harmonyMonitor) publish(next *adapter.NetworkInterface) bool {
 	m.access.Lock()
 	previous := m.current
 	if !tun.InterfaceChanged(link(previous), link(next)) &&
@@ -74,7 +131,6 @@ func (m *harmonyMonitor) DefaultNetworkInterface() *adapter.NetworkInterface {
 	return m.current
 }
 
-func (m *harmonyMonitor) Close() error             { return nil }
 func (m *harmonyMonitor) OverrideAndroidVPN() bool { return false }
 func (m *harmonyMonitor) AndroidVPNEnabled() bool  { return false }
 func (m *harmonyMonitor) RegisterCallback(callback tun.DefaultInterfaceUpdateCallback) *list.Element[tun.DefaultInterfaceUpdateCallback] {

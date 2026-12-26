@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"net"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -57,12 +59,99 @@ func TestTransientLookup(t *testing.T) {
 		}
 		return nil
 	}}
+	defer m.Close()
 	if err := m.Start(); err != nil || m.DefaultInterface() == nil {
 		t.Fatal("one transient lookup failure left the core offline")
 	}
 	m.refresh()
 	if m.DefaultInterface() != nil || attempts != 4 {
 		t.Fatal("persistent loss must publish nil after one retry")
+	}
+}
+
+func TestMissingSnapshotRecheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		wifi := &adapter.NetworkInterface{Interface: control.Interface{Index: 201}}
+		var next atomic.Pointer[adapter.NetworkInterface]
+		reads := 0
+		m := &harmonyMonitor{lookup: func() *adapter.NetworkInterface { reads++; return next.Load() }}
+		if err := m.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+		wakes := 0
+		m.RegisterCallback(func(i *control.Interface, _ int) {
+			if i != nil {
+				wakes++
+			}
+		})
+		m.confirmAfterStart()
+		// The host sees the same Wi-Fi before and after startup. No event
+		// will follow even though both native reads missed the interface.
+		next.Store(wifi)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if m.DefaultInterface() == nil || wakes != 1 {
+			t.Fatal("no recovery after missed startup snapshot")
+		}
+		next.Store(nil)
+		m.refresh()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		before := reads
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if m.DefaultInterface() != nil || reads != before {
+			t.Fatal("real loss must stay paused without polling")
+		}
+		m.refresh()
+		next.Store(wifi)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if wakes != 2 {
+			t.Fatal("no recovery after missed network reset snapshot")
+		}
+		next.Store(nil)
+		m.refresh()
+		m.Close()
+		before = reads
+		next.Store(wifi)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if wakes != 2 || reads != before {
+			t.Fatal("pending check outlived monitor")
+		}
+	})
+}
+
+func TestStartupConfirmation(t *testing.T) {
+	for _, index := range []int{0, 201, 202} {
+		synctest.Test(t, func(t *testing.T) {
+			var next atomic.Pointer[adapter.NetworkInterface]
+			next.Store(&adapter.NetworkInterface{Interface: control.Interface{Index: 201}})
+			m := &harmonyMonitor{lookup: next.Load}
+			if err := m.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			updates := 0
+			m.RegisterCallback(func(*control.Interface, int) { updates++ })
+			m.confirmAfterStart()
+			if index == 0 {
+				next.Store(nil)
+			} else {
+				next.Store(&adapter.NetworkInterface{Interface: control.Interface{Index: index}})
+			}
+			time.Sleep(2 * time.Second)
+			synctest.Wait()
+			wantIndex, wantUpdates := 201, 0
+			if index == 202 {
+				wantIndex, wantUpdates = 202, 1
+			}
+			if got := m.DefaultInterface(); got == nil || got.Index != wantIndex || updates != wantUpdates {
+				t.Fatalf("confirmation %d: interface=%v updates=%d", index, got, updates)
+			}
+		})
 	}
 }
 

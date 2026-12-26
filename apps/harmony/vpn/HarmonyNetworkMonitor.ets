@@ -80,12 +80,22 @@ function readPhysicalNetwork(): PhysicalNetwork {
   } catch (_error) {
     vpnLog.warn('collectPhysicalDnsServers unavailable');
   }
+  if (snapshot.key !== undefined) snapshot.key += '|' + JSON.stringify(result);
   return snapshot;
+}
+
+function unregister(conn: connection.NetConnection): void {
+  try {
+    conn.unregister(() => {});
+  } catch (_error) {
+    // The platform may already have released the listener.
+  }
 }
 
 /** Monitors physical network changes (excluding BEARER_VPN) to trigger sing-box ResetNetwork and local DNS updates. */
 export class HarmonyNetworkMonitor implements NetworkMonitor {
   private netCon: connection.NetConnection | undefined = undefined;
+  private registered: boolean = false;
   private key: string | undefined = undefined;
 
   snapshotDns(): string[] {
@@ -120,11 +130,21 @@ export class HarmonyNetworkMonitor implements NetworkMonitor {
       conn.on('netCapabilitiesChange', refresh);
       conn.on('netConnectionPropertiesChange', refresh);
       conn.on('netLost', refresh);
+      conn.on('netUnavailable', refresh);
       this.netCon = conn;
       conn.register((err): void => {
-        if (err) {
-          vpnLog.warn('netConnection register failed', err.code ?? -1);
+        if (this.netCon !== conn) {
+          if (!err) unregister(conn);
+          return;
         }
+        if (err) {
+          this.netCon = undefined;
+          vpnLog.warn('netConnection register failed', err.code ?? -1);
+          return;
+        }
+        this.registered = true;
+        // Registration is asynchronous. A transition in the gap may have no event.
+        refresh();
       });
       refresh();
     } catch (_error) {
@@ -137,12 +157,8 @@ export class HarmonyNetworkMonitor implements NetworkMonitor {
     const conn = this.netCon;
     this.netCon = undefined;
     this.key = undefined;
-    if (conn !== undefined) {
-      try {
-        conn.unregister(() => {});
-      } catch (_error) {
-        // Ignore teardown errors when the network monitor is already released.
-      }
-    }
+    // A pending registration releases itself in its completion callback.
+    if (conn !== undefined && this.registered) unregister(conn);
+    this.registered = false;
   }
 }

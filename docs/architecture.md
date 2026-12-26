@@ -133,7 +133,7 @@ UI 为启动请求生成操作标识 `op`；扩展协调器（[`SessionCoordinat
 
 ### 配置热重载
 
-`TunnelPlan` 包含 TUN 地址、路由和应用分流规则。[宿主](../apps/harmony/vpn/ExtensionHost.ts)受理重载后，先阻止新的节点和模式写入。它最多等已有写入 1 秒。超时仍有写入时返回 `busy`，停止请求优先。
+`TunnelPlan` 包含 TUN 地址、路由和应用分流规则。[宿主](../apps/harmony/vpn/ExtensionHost.ts)受理重载后，阻止新的节点和模式写入，并暂缓网络重置。它最多等已发出的写入和网络重置共 1 秒。超时仍未结束时返回 `busy`，停止请求优先。
 
 [资源驱动](../apps/harmony/vpn/ResourceSessionDriver.ts)比较新旧生效计划。相同修订上，计划、有效 DNS、模式和出口均等效时返回 `unchanged`，确认偏好并保留原操作标识。计划一致且需要替换内核配置时进入原生层的 `SessionOwner::Reload`。
 
@@ -252,9 +252,13 @@ UI 入库和 Extension 启动共用[离线派生](configuration.md#离线配置�
 - `ExtensionHost` 通过 `get_mode`、`set_mode` 和 `select` 在线切换模式与出口，无需重启 `:vpn`。重载期间拒绝并发的 `set_mode` 和 `select`。
 - `ServiceSnapshot` 在 `waiting` 阶段省略 `profileRef` 和 `policy`。其他阶段按可用值返回。启动中的配置引用不能证明内核已连接。
 
-`HarmonyNetworkMonitor` 需要 `ohos.permission.GET_NETWORK_INFO`，监听时排除 `BEARER_VPN`。宿主用启动前采集的默认网络、链路属性和 DNS 识别注册时的重复通知，避免刚连接就关闭新连接并强制全部分组测速。物理网络或 DNS 变化经防抖后触发 `sessionResetNetwork()`（`PpBoxResetNetwork`）。如果定时器到期时重置仍在执行，宿主记下一次待处理请求。当前调用结束后重新安排防抖。
+`HarmonyNetworkMonitor` 需要 `ohos.permission.GET_NETWORK_INFO`，监听时排除 `BEARER_VPN`。监视器在异步注册完成后再次核对默认网络、链路属性和 DNS。与启动前快照相同的通知不会触发全组测速。重载时预读 DNS 不推进通知的比较基线。
 
-sing-box [默认接口监视器](../native/cores/sing-box/network_monitor.go.fixture)在内核启动和宿主重置时读取系统默认物理接口。无可用接口时允许暂停，恢复或换到新的在线接口时由内核回调唤醒并安排一次重置。离线或接口未变时仍由宿主执行重置。接口类型供规则匹配，出口仍按 socket 保护，不启用多接口拨号。见[平板测速对照](evidence/2026-12-26-default-interface.md)。
+物理网络或 DNS 变化经防抖后触发 `sessionResetNetwork()`（`PpBoxResetNetwork`）。若重置或重载仍在执行，宿主合并保留一次请求，结束后仅在仍连接时重新安排防抖。停止时取消待处理请求。
+
+sing-box [默认接口监视器](../native/cores/sing-box/network_monitor.go.fixture)在内核启动和宿主重置时读取系统默认物理接口。内核启动完成或重置时连续读取失败后，延迟 1 秒核对一次，补上宿主快照之间错过的在线接口。核对失败不改变状态，不轮询，关闭内核前取消并等待正在执行的核对结束。
+
+无可用接口时允许暂停，恢复或换到新的在线接口时由内核回调唤醒并安排一次重置。离线或接口未变时仍由宿主执行重置。接口类型供规则匹配，出口仍按 socket 保护，不启用多接口拨号。见[平板测速对照](evidence/2026-12-26-default-interface.md)。
 
 `ExtensionHost` 串行应用最新的 `sessionSetLocalDns`。更新失败时等下次通知再试。
 
