@@ -73,10 +73,12 @@ function readPhysicalNetwork(): NetworkSample | undefined {
         if (isDefault) return OFFLINE;
         continue;
       }
-      const capabilities = caps.networkCap ?? [];
-      if (isDefault && !capabilities.includes(connection.NetCap.NET_CAPABILITY_INTERNET)) return OFFLINE;
       props = connection.getConnectionPropertiesSync(net);
       if (isDefault) {
+        // An omitted capability list is an incomplete read, not a confirmed loss.
+        const capabilities = caps.networkCap;
+        if (capabilities === undefined) return undefined;
+        if (!capabilities.includes(connection.NetCap.NET_CAPABILITY_INTERNET)) return OFFLINE;
         if (props.interfaceName === 'vpn-tun') return OFFLINE;
         if (!props.interfaceName) return undefined;
         snapshot.link = {

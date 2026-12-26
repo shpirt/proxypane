@@ -136,6 +136,10 @@ async function main() {
     blocked = true;
     assert.equal(await monitor.refresh(), false);
     blocked = false;
+    networkCap = undefined;
+    assert.equal(await monitor.refresh(), false);
+    assert.equal(updates.length, 7, 'missing optional capabilities must not clear DNS or pause the core');
+    networkCap = [12];
     await monitor.refresh();
     assert.equal(updates.length, 7, 'transient read failures leave the previous key intact');
     networkCap = [];
