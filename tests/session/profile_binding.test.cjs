@@ -470,6 +470,31 @@ test('manual reconnect waits for a new request after a subscription refresh fini
   }
 });
 
+for (const [state, expected] of [['offline', undefined], ['control only', false], ['connected', true]]) {
+  test('subscription request guard: ' + state, async () => {
+    const { h, binding, store } = selectionHarness();
+    const requests = [];
+    store.manager.refreshSubscription = async (_, meta, canRequest) => {
+      requests.push(canRequest?.());
+      return { meta, changed: false };
+    };
+    try {
+      await binding.controller.refresh();
+      if (state === 'connected') assert.equal(await h.session.connectVpn(), true);
+      if (state === 'control only') {
+        h.client.connected = true;
+        h.client.connectionStatus = 'connected';
+      }
+      binding.controller.refreshSingle('prof-a');
+      await drain();
+      assert.deepEqual(requests, [expected]);
+    } finally {
+      h.nodesCtrl.dispose();
+      h.session.dispose();
+    }
+  });
+}
+
 for (const timing of ['before entry', 'before exit', 'during reload', 'offline']) {
   test('app routing during a subscription refresh: ' + timing, async () => {
     const { SessionPreferencesStore, UiAppProxyEditor, tr } = require('@proxypane/contract');
