@@ -31,7 +31,7 @@
 
 ## 本地检查与变异测试
 
-- `scripts/affected.py --base origin/main --run --local`：`PASS`（`13/13` 主机检查，`0 NOT RUN`，含 TypeScript ESLint 与 Python Ruff）。
+- `scripts/affected.py --base origin/main --run --local` 的 13 项主机检查全部 `PASS`，含 TypeScript ESLint 和 Python Ruff。整批结果为 `NOT RUN`（退出码 2），该命令未执行模拟器 UI 和人工验收项。平板实测另见上表。
 - `scripts/ark_lint.py`：`PASS`（0 error）。
 - 隔离 ArkTS Debug 编译：`PASS`（`BUILD SUCCESSFUL`）。
 - `tests/session/run_mutations.py`：`PASS`（`64/64` 变异全部被对应断言拒绝）。

@@ -357,10 +357,10 @@ async function main() {
   }
   assert.throws(() => contract.checkAppPolicyWithSelf({ mode: 'all', bundles: [] }, 'bad'), /invalid_self_bundle/);
   assert.throws(() => contract.resolveTrustedBundles(['com.example.a'], 'bad'), /invalid_self_bundle/);
-  assert.ok(contract.describeUserError('unsupported:apps.self_excluded').length > 0);
-  assert.ok(contract.describeUserError('profile_unsupported:apps.self_excluded').length > 0);
-  assert.ok(contract.describeUserError('unsupported:apps.limit_with_self').length > 0);
-  assert.ok(contract.describeUserError('profile_unsupported:apps.limit_with_self').length > 0);
+  for (const prefix of ['unsupported:', 'profile_unsupported:']) {
+    assert.equal(contract.describeUserError(prefix + 'apps.self_excluded'), contract.tr('error_apps_self_excluded'));
+    assert.equal(contract.describeUserError(prefix + 'apps.limit_with_self'), contract.tr('error_apps_limit_with_self'));
+  }
 
   // checkTunnelPlan guards the platform adapter against plans without both defaults.
   {
