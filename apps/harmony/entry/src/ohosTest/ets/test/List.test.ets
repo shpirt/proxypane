@@ -69,10 +69,13 @@ async function monitoring(scenario: (driver: Driver) => Promise<void>, fixture: 
   } finally {
     signals.connections = false;
     signals.longLogs = false;
+    signals.logFailure = false;
     signals.connectionFailure = false;
+    signals.historyFailure = false;
     signals.sampleStep = 0;
     signals.logCount = 120;
-    signals.publishedCount = 0;
+    signals.failNextPage = false;
+    signals.lastPage = 0;
     signals.closeId = '';
     signals.toast = '';
     signals.share = '';

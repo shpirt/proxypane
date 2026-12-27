@@ -173,16 +173,30 @@ async function testRefresh() {
     };
     await advance(1000);
     assert.equal(latest().failed, true);
+    assert.equal(latest().automaticFailures, 1);
     assert.equal(latest().entries.at(-1).seq, 845);
     fetch = after => page(after, 1);
     reader.refresh();
     await tick();
     assert.equal(requests.at(-1), 845);
     assert.equal(latest().failed, false);
+    assert.equal(latest().automaticFailures, undefined);
     fetch = after => page(after - 1, 2);
     await advance(1000);
     assert.equal(latest().failed, true);
+    assert.equal(latest().automaticFailures, 1);
     assert.equal(latest().entries.at(-1).seq, 846);
+    const prior = latest().entries;
+    await advance(2000);
+    assert.equal(latest().automaticFailures, 2, 'a second failure updates the header even without new rows');
+    const delayed = latest();
+    await advance(2000);
+    assert.equal(latest(), delayed, 'further failures do not republish the same window');
+    fetch = after => page(after, 0);
+    await advance(2000);
+    assert.equal(latest().failed, false, 'a successful refresh clears the error even without new rows');
+    assert.equal(latest().automaticFailures, undefined);
+    assert.deepEqual(latest().entries, prior);
 
     fetch = () => new Promise(done => { resolve = done; });
     await advance(2000);
@@ -300,6 +314,71 @@ async function testRefresh() {
     await tick();
     assert.equal(latest().entries.length, 4);
     assert.equal(timers.size, 0);
+
+    // A failed second page is resumable without enabling polling, even if the filter hides all rows.
+    epoch = 'partial';
+    fetch = after => {
+      if (after === 0) return page(0, MAX_LOG_LIMIT);
+      throw new Error('next page unavailable');
+    };
+    reader.resume(false);
+    await tick();
+    assert.equal(latest().failed, true);
+    assert.equal(latest().automaticFailures, undefined);
+    assert.equal(latest().entries.length, MAX_LOG_LIMIT);
+    assert.equal(visibleLogRows(latest().entries, 'error', '').length, 0);
+    assert.equal(timers.size, 0);
+    fetch = after => page(after, 1);
+    reader.refresh();
+    await tick();
+    assert.equal(requests.at(-1), MAX_LOG_LIMIT);
+    assert.equal(latest().entries.length, MAX_LOG_LIMIT + 1);
+    assert.equal(latest().failed, false);
+    assert.equal(timers.size, 0);
+
+    // Empty is a valid result. A failed first read has no snapshot to mark as delayed.
+    epoch = 'empty';
+    const unavailable = () => { throw new Error('unavailable'); };
+    fetch = unavailable;
+    reader.resume(true);
+    await tick();
+    await advance(2000);
+    assert.equal(latest().failed, true);
+    assert.equal(latest().automaticFailures, undefined);
+    fetch = after => page(after, 0);
+    await advance(2000);
+    assert.equal(latest().failed, false);
+    fetch = unavailable;
+    for (const cleared of [false, true]) {
+      if (cleared) reader.clear();
+      for (const count of [1, 2]) {
+        await advance(2000);
+        assert.equal(latest().automaticFailures, count);
+        assert.equal(latest().cleared, cleared);
+        assert.equal(latest().entries.length, 0);
+      }
+      reader.pause();
+      assert.equal(latest().automaticFailures, 0);
+      assert.equal(timers.size, 0);
+      reader.resume(true);
+      assert.equal(latest().automaticFailures, 0, 'no stale delay before the first new result');
+      await tick();
+      assert.equal(latest().automaticFailures, 1);
+      if (!cleared) {
+        reader.stop();
+        reader.refresh();
+        await tick();
+        assert.equal(latest().failed, true);
+        assert.equal(latest().automaticFailures, undefined, 'an explicit reread can be retried');
+        reader.resume(true);
+        await tick();
+      }
+    }
+    const beforeEpoch = updates.length;
+    reader.observeEpoch('new-service');
+    assert.equal(updates.length, beforeEpoch + 1, 'do not republish the previous window on a service change');
+    assert.deepEqual(latest(), { entries: [], failed: false, missed: 0, cleared: false });
+    assert.equal(timers.size, 0);
   } finally {
     global.setTimeout = originalSet;
     global.clearTimeout = originalClear;
@@ -310,6 +389,7 @@ async function testNavigation() {
   const { LogSession, copyLogRows } = require(require('node:path').join(
     require('./resolve.cjs').output, 'apps/harmony/entry/src/main/ets/control/LogSession.js'));
   let foreground = true, reads = 0, fail = false, pending;
+  let groups = [{ key: 'attempt-1', outcome: 'connected' }], clearFails = true;
   const logs = new LogSession({
     activeEpoch: () => foreground ? 'A' : '',
     pull: () => new Promise(resolve => { pending = resolve; }),
@@ -317,9 +397,12 @@ async function testNavigation() {
     readHistory() {
       reads++;
       if (fail) throw new Error('read');
-      return [{ id: 'group' }];
+      return groups;
     },
-    clearHistory() { throw new Error('clear'); }
+    clearHistory() {
+      if (clearFails) throw new Error('clear');
+      groups = [];
+    }
   });
   const first = [], second = [], history = [];
   const close = logs.watchWindow(snapshot => first.push(snapshot));
@@ -344,20 +427,33 @@ async function testNavigation() {
   const hide = logs.watchHistory(v => history.push(v));
   assert.equal(history.at(-1).liveKey, 'attempt-1');
   foreground = false;
-  logs.refreshHistory('attempt-2');
+  assert.equal(logs.refreshHistory('attempt-2'), undefined);
   assert.equal(reads, 1);
   foreground = true;
   fail = true;
-  logs.refreshHistory();
+  assert.equal(logs.refreshHistory(), history.at(-1), 'manual feedback uses the result of this read');
   assert.equal(history.at(-1).liveKey, 'attempt-2');
   assert.equal(history.at(-1).failed, true);
-  assert.equal(history.at(-1).groups.length, 1);
+  assert.deepEqual(history.at(-1).groups, groups);
   fail = false;
+  groups = [{ key: 'attempt-1', outcome: 'stopped' }];
+  logs.refreshHistory();
+  assert.equal(history.at(-1).failed, false);
+  assert.equal(history.at(-1).groups[0].outcome, 'stopped');
   assert.throws(() => logs.clearHistory(), /clear/);
   assert.equal(history.at(-1).failed, false);
+  assert.deepEqual(history.at(-1).groups, groups);
+  clearFails = false;
+  fail = true;
+  logs.clearHistory();
+  assert.deepEqual(history.at(-1), { liveKey: 'attempt-2', failed: true, groups: [] });
+  fail = false;
+  logs.refreshHistory();
+  assert.deepEqual(history.at(-1), { liveKey: 'attempt-2', failed: false, groups: [] });
+  const readsBeforeHide = reads;
   hide();
   logs.refreshHistory();
-  assert.equal(reads, 3);
+  assert.equal(reads, readsBeforeHide);
   logs.setAutomatic(true);
   const refresh = pending;
   const exporting = logs.reader.exportSnapshot();

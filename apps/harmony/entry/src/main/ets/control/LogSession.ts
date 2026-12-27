@@ -83,7 +83,7 @@ export class LogSession {
     return (): void => { this.panels.delete(listener); };
   }
 
-  refreshHistory(key?: string): void {
+  refreshHistory(key?: string): HistoryView | undefined {
     if (this.disposed) return;
     if (key !== undefined) this.liveKey = key;
     if (!this.panels.size || !this.ports.foreground()) return;
@@ -95,11 +95,14 @@ export class LogSession {
     }
     const view: HistoryView = { groups: this.groups, failed: failed, liveKey: this.liveKey };
     this.panels.forEach((listener: HistoryListener): void => { listener(view); });
+    return view;
   }
 
   clearHistory(): void {
     try {
       this.ports.clearHistory();
+      // A failed read after a confirmed deletion must not restore the old groups.
+      this.groups = [];
     } finally {
       this.refreshHistory();
     }

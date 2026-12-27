@@ -69,21 +69,13 @@ def inject_pages(app, fixture):
     if (settingsSignals().permissionFailure) throw new Error('Simulated permission failure');
     return false;""")
     permission.write_text("import { settingsSignals } from '../control/SettingsSignals';\n" + permission.read_text())
-    logs = root / 'components/LogDestination.ets'
-    replace(logs, 'this.logView = view;', "this.logView = monitoringSignals().longLogs && !view.cleared ? logSample() : view;")
-    replace(logs, '@ComponentV2\nexport struct LogDestination {', '''@ComponentV2
-export struct LogDestination {
-  @Local private signals: MonitoringSignals = monitoringSignals();
-
-  @Monitor('signals.logCount')
-  private publishSample(): void {
-    if (!this.signals.longLogs || this.page !== 'logs') return;
-    this.logView = logSample();
-    this.signals.publishedCount = this.logView.entries.length;
-  }
-''')
-    logs.write_text("import { MonitoringSignals, monitoringSignals } from '../control/MonitoringSignals';\nimport { logSample } from '../control/UITestPages';\n" + logs.read_text())
+    # Exercise the real reader, automatic timer, pagination and presentation.
     runtime = root / 'control/EntryRuntime.ets'
+    replace(runtime, 'this.client.connected && this.isSessionConnected() ? this.client.currentEpoch :',
+            'monitoringSignals().longLogs ? "sample" :')
+    replace(runtime, 'this.client.pullLogs(cursor, limit)', 'logSample(cursor, limit)')
+    replace(runtime, 'this.client.pullLogs(cursor, 1, true)',
+            'Promise.resolve({ entries: [], nextSeq: cursor, dropped: 0, clearedThrough: cursor })')
     validation = "this.profiles ? this.profiles.validate(policy, ref) : 'store_error'"
     replace(runtime, validation, f"""{{
         const signals = uiSignals();
@@ -100,10 +92,12 @@ export struct LogDestination {
     replace(runtime, 'this.client.connectionCounts()', 'Promise.resolve({ active: 2, closed: 1, all: 3 })')
     runtime.write_text("import { uiSignals } from './UiSignals';\n"
                        "import { monitoringSignals } from './MonitoringSignals';\n"
-                       "import { connectionsSample, rejectClose, historySample } from './UITestPages';\n" + runtime.read_text())
+                       "import { connectionsSample, rejectClose, historySample, logSample } from './UITestPages';\n" + runtime.read_text())
     index = root / 'pages/Index.ets'
     index.write_text("import { monitoringSignals } from '../control/MonitoringSignals';\n" + index.read_text())
     inject_home(index)
+    replace(index, 'connected: this.session.online(),\n          ended:',
+            'connected: monitoringSignals().longLogs,\n          ended:')
     # Observe presentation requests without exporting files or changing the clipboard.
     replace(index, "this.copyPlainText(tr('visible_logs'), text);",
             "monitoringSignals().share = text.includes('sample.example') ? 'copy' : 'empty';")

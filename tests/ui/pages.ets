@@ -1,8 +1,9 @@
 import { monitoringSignals } from './MonitoringSignals';
-import { ConnectionArgs, ConnectionRecord, ProcessGroup, UiLogState, UiSessionState } from '@proxypane/contract';
+import { ConnectionArgs, ConnectionRecord, ProcessGroup, LogPage, UiSessionState } from '@proxypane/contract';
 import { formatProfileRef, ProfileMeta } from '@proxypane/profile-store';
 
 export function historySample(): ProcessGroup[] {
+  if (monitoringSignals().historyFailure) throw new Error('Simulated history failure');
   const groups: ProcessGroup[] = [];
   for (let i = 0; i < 5; i++) {
     const key = 'attempt' + i;
@@ -12,14 +13,20 @@ export function historySample(): ProcessGroup[] {
   return groups;
 }
 
-export function logSample(): UiLogState {
-  const state: UiLogState = { entries: [], missed: 0, failed: false, cleared: false };
-  const count = monitoringSignals().logCount;
-  for (let i = 1; i <= count; i++) {
-    state.entries.push({ seq: i, tsMs: 1700000000000 + i, level: i === 160 || i === 200 ? 'debug' : 'info',
+export async function logSample(cursor: number, limit: number): Promise<LogPage> {
+  const signals = monitoringSignals();
+  if (signals.logFailure || (signals.failNextPage && cursor > 0)) {
+    throw new Error('Simulated log page failure');
+  }
+  const page: LogPage = { entries: [], nextSeq: cursor, dropped: 0 };
+  const end = Math.min(cursor + limit, signals.logCount);
+  for (let i = cursor + 1; i <= end; i++) {
+    page.nextSeq = i;
+    page.entries.push({ seq: i, tsMs: 1700000000000 + i, level: i === 160 || i === 200 ? 'debug' : 'info',
       text: 'sample.example row-' + i });
   }
-  return state;
+  signals.lastPage = page.nextSeq;
+  return page;
 }
 
 export async function connectionsSample(): Promise<ConnectionRecord[]> {

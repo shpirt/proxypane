@@ -76,6 +76,23 @@ async function sharing(driver: Driver, action: string, confirm: boolean): Promis
   if (monitoringSignals().share !== (confirm ? action : '')) throw new Error('Wrong share effect');
 }
 
+async function openProcessLogs(driver: Driver): Promise<void> {
+  if (uiSignals().width === 'sm') {
+    await gone(driver, 'process-logs-btn');
+    await tap(driver, 'logs-more-btn');
+    await required(driver, 'process-logs-menu-item');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Log menu still opening');
+    if ((await bounds(driver, 'process-logs-menu-item')).top >= (await bounds(driver, 'copy-visible-logs-btn')).top) {
+      throw new Error('Process logs must precede sharing actions');
+    }
+    await tap(driver, 'process-logs-menu-item');
+    await gone(driver, 'process-logs-menu-item');
+  } else {
+    await tap(driver, 'process-logs-btn');
+  }
+  await required(driver, 'process-more-btn');
+}
+
 export async function processLogs(driver: Driver): Promise<void> {
   await openSetting(driver, 'logs');
   await tail(driver, 'initial');
@@ -86,10 +103,28 @@ export async function processLogs(driver: Driver): Promise<void> {
   await keyboard(driver, false);
   await tail(driver, 'query');
   const full = await bounds(driver, 'logs-text');
-  await tap(driver, 'process-logs-btn');
-  await required(driver, 'process-more-btn');
+  const signals = monitoringSignals();
+  signals.historyFailure = true;
+  await openProcessLogs(driver);
+  await required(driver, 'process-read-error');
+  await gone(driver, 'process-empty');
+  await required(driver, 'refresh-lifecycle-logs-btn');
+  await gone(driver, 'process-retry-btn');
+  signals.historyFailure = false;
+  await tap(driver, 'refresh-lifecycle-logs-btn');
+  await required(driver, 'process-group-0');
+  await gone(driver, 'process-read-error');
+  const firstGroup = await bounds(driver, 'process-group-0');
+  signals.historyFailure = true;
+  signals.toast = '';
+  await tap(driver, 'refresh-lifecycle-logs-btn');
+  if (signals.toast !== await appLabel('process_refresh_failed')) throw new Error('Missing history feedback');
+  await gone(driver, 'process-refresh-error');
+  await stable(driver, 'process-group-0', firstGroup);
+  signals.historyFailure = false;
+  signals.toast = '';
+  await tap(driver, 'refresh-lifecycle-logs-btn');
   const split = uiSignals().width !== 'sm';
-  if (!split) await gone(driver, 'process-logs-btn');
   if (split) {
     const part = await bounds(driver, 'logs-text');
     if (part.right >= full.right) throw new Error('Missing split');
@@ -127,13 +162,11 @@ export async function processLogs(driver: Driver): Promise<void> {
     throw new Error('Cannot read history');
   }
   const first = ON.text(await rows[1].getText());
-  await tap(driver, 'process-logs-btn');
-  await required(driver, 'process-more-btn');
+  await openProcessLogs(driver);
   if (split) {
     if (!await driver.findComponent(first)) throw new Error('History moved on split');
     await tap(driver, 'process-logs-btn');
   } else {
-    await gone(driver, 'process-logs-btn');
     await driver.pressBack();
   }
   await gone(driver, 'process-more-btn');
@@ -443,18 +476,45 @@ async function logLevel(driver: Driver, index: number): Promise<void> {
 }
 
 export async function logUpdates(driver: Driver): Promise<void> {
-  await openSetting(driver, 'logs');
-  await logTail(driver, 120);
   const signals = monitoringSignals();
-  signals.logCount = 160;
-  await logTail(driver, 160);
+  const compact = uiSignals().width === 'sm';
+  const refresh = compact ? 'logs-pause-toggle-btn' : 'auto-logs-toggle';
+  signals.logFailure = true;
+  await openSetting(driver, 'logs');
+  await inside(driver, 'logs-empty', await appLabel('could_not_read_logs'));
+  signals.logFailure = false;
+  signals.failNextPage = true;
+  await tap(driver, 'logs-retry-btn');
+  await required(driver, 'logs-continue-btn');
+  await gone(driver, 'logs-retry-btn');
   await logLevel(driver, 4);
+  await inside(driver, 'logs-empty', await appLabel('no_matching_read_logs'));
+  signals.logCount = 160;
+  signals.failNextPage = false;
+  await tap(driver, 'logs-continue-btn');
+  await gone(driver, 'logs-continue-btn');
+  if (compact) await selected(driver, refresh, true);
+  else if (await (await required(driver, refresh)).isChecked()) throw new Error('Auto enabled by retry');
   await logTail(driver, 160);
   if (await driver.findComponent(ON.text('sample.example row-159'))) throw new Error('Debug includes info');
   await logLevel(driver, 0);
   await logTail(driver, 159);
   await logTail(driver, 160);
 
+  const stream = await bounds(driver, 'logs-text');
+  const toggle = await bounds(driver, refresh);
+  signals.logFailure = true;
+  await tap(driver, refresh);
+  await required(driver, 'logs-update-delay');
+  if (compact) await selected(driver, refresh, false);
+  else if (!await (await required(driver, refresh)).isChecked()) throw new Error('Auto not enabled');
+  await stable(driver, 'logs-text', stream);
+  await tap(driver, 'logs-update-delay');
+  await required(driver, 'logs-update-delay-text');
+  await stable(driver, refresh, toggle);
+  signals.logFailure = false;
+  await gone(driver, 'logs-update-delay');
+  await stable(driver, 'logs-text', stream);
   await tap(driver, 'logs-search-btn');
   await required(driver, 'logs-search-input');
   if (!await driver.waitForIdle(400, 3500)) throw new Error('Log search still opening');
@@ -468,13 +528,19 @@ export async function logUpdates(driver: Driver): Promise<void> {
   const anchor = ON.text(await rows[1].getText());
   const top = (await rows[1].getBounds()).top;
   await tap(driver, 'logs-search-input');
-  await keyboard(driver, true);
+  const keyboardTop = await keyboard(driver, true);
+  signals.logFailure = true;
+  await required(driver, 'logs-update-delay');
+  await gone(driver, 'logs-update-delay-text');
+  if ((await bounds(driver, 'logs-update-delay')).bottom > keyboardTop) throw new Error('Keyboard covers status');
+  signals.logFailure = false;
+  await gone(driver, 'logs-update-delay');
   await driver.pressBack();
   await keyboard(driver, false);
   await logLevel(driver, 1);
   signals.logCount = 200;
   const deadline = Date.now() + 3000;
-  while (signals.publishedCount !== 200) {
+  while (signals.lastPage !== 200) {
     if (Date.now() > deadline) throw new Error('Append not published');
     await driver.delayMs(80);
   }
@@ -486,4 +552,17 @@ export async function logUpdates(driver: Driver): Promise<void> {
   if (await driver.findComponent(ON.text('sample.example row-200'))) throw new Error('Info includes debug');
   await logLevel(driver, 0);
   await logTail(driver, 200);
+  signals.logFailure = true;
+  await required(driver, 'logs-update-delay');
+  await tap(driver, refresh);
+  await gone(driver, 'logs-update-delay');
+  signals.logFailure = false;
+  signals.logCount = 201;
+  await tap(driver, refresh);
+  await logTail(driver, 201);
+  signals.longLogs = false;
+  if (!await driver.waitForComponent(ON.id(refresh).enabled(false), 3000)) throw new Error('Offline refresh enabled');
+  await stable(driver, refresh, toggle);
+  await gone(driver, 'logs-update-delay');
+  await logTail(driver, 201);
 }

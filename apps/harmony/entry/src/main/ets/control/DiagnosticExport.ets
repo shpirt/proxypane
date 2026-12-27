@@ -37,7 +37,7 @@ export class DiagnosticExporter {
       if (!this.feedback) return;
       const files = buildDiagnosticFiles(input, logs, readLifecycleLog(context.filesDir));
       if (await saveDiagnosticArchive(context, files, (): boolean => this.feedback !== undefined)) {
-        this.feedback?.notify(tr('diagnostics_saved'));
+        this.feedback?.notify(tr(logs.failed ? 'diagnostics_saved_logs_incomplete' : 'diagnostics_saved'));
       }
     } catch (_error) {
       this.feedback?.notify(tr('could_not_export_diagnostics'));
