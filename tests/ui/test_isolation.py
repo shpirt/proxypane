@@ -57,7 +57,8 @@ class IsolationTest(unittest.TestCase):
                 if self.fault == 'foreign':
                     attrs['bundleName'] = 'other'
                 Path(args[-1]).write_text(json.dumps(dict(attributes=attrs)))
-            elif self.fault == 'missing-retry' and args[-2].endswith('/nodes-refresh-error.png'):
+            # Only the current capture is missing. An old, unqualified file still exists.
+            elif self.fault == 'missing-retry' and args[-2].endswith(f'/{self.token}-nodes-refresh-error.png'):
                 Path(args[-1]).write_bytes(b'')
             else:
                 Path(args[-1]).write_bytes(b'\x89PNG\r\n\x1a\n')
@@ -70,6 +71,7 @@ class IsolationTest(unittest.TestCase):
             return 'install bundle successfully\n' * 2
         if 'test' in args:
             self.current = args[args.index('class') + 1].split('#')[1]
+            self.token = args[args.index('evidence') + 1]
             if self.current == 'N05' and self.fault == 'missing-retry':
                 return PASS.replace('Home', 'N05')
             return PASS if self.current == 'Home' else error(self.current, self.step)

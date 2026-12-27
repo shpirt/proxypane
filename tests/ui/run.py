@@ -294,9 +294,9 @@ def execute(args, cases, width, paths, fixture, cleanup_probe, out, record, resu
                 raise RuntimeError('UITest did not release its session')
             time.sleep(0.2)
 
-    def capture(name):
+    def capture(name, prefix=''):
         dest = out / f'{iteration}-{name}'
-        hdc('file', 'recv', f'/data/app/el2/100/base/{BUNDLE}/cache/{name}', dest)
+        hdc('file', 'recv', f'/data/app/el2/100/base/{BUNDLE}/cache/{prefix}{name}', dest)
         if not dest.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
             raise RuntimeError('Missing screenshot')
         return dest
@@ -352,7 +352,7 @@ def execute(args, cases, width, paths, fixture, cleanup_probe, out, record, resu
             if case in FEEDBACK_CAPTURES and outcome == 'passed':
                 actual = 'missing feedback evidence'
                 for stage in FEEDBACK_CAPTURES[case]:
-                    capture(f'{stage}.png')
+                    capture(f'{stage}.png', token + '-')
             if case == 'P03' and outcome == 'passed':
                 actual = 'missing profile evidence'
                 for phase in ('normal', 'switching', 'reconnecting', 'pending', 'restored', 'failed'):

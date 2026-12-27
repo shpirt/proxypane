@@ -9,7 +9,9 @@ export async function captureFeedback(driver: Driver, name: string): Promise<voi
   await driver.delayMs(450);
   await driver.waitForIdle(350, 2000);
   const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
-  if (!await driver.screenCapture(cache + '/' + name + '.png')) throw new Error('Missing feedback capture ' + name);
+  const token = abilityDelegatorRegistry.getArguments().parameters['-s evidence'];
+  const prefix = token && /^[a-f0-9]{24}$/.test(token) ? token + '-' : '';
+  if (!await driver.screenCapture(cache + '/' + prefix + name + '.png')) throw new Error('Missing feedback capture ' + name);
 }
 
 // The outgoing sheet can still match the same component IDs. Wait for the new appearance.
