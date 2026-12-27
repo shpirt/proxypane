@@ -1,4 +1,5 @@
 import { tr } from '@proxypane/contract';
+import { UpdateDelay } from './UpdateDelay';
 import { ToolbarAction } from './ToolbarAction';
 import { isMediumOrLarger, pageSidePadding, standardContentMaxWidth, ThemeColors, ThemeSpacing } from '../theme/ThemeTokens';
 
@@ -6,6 +7,7 @@ import { isMediumOrLarger, pageSidePadding, standardContentMaxWidth, ThemeColors
 export struct UtilityHeader {
   @Require @Param page: string;
   @Require @Param widthBp: WidthBreakpoint;
+  @Param delayed: boolean = false;
   @Event onBack: () => void = (): void => {};
   @BuilderParam actions: () => void;
 
@@ -37,14 +39,20 @@ export struct UtilityHeader {
       .focusable(true)
       .accessibilityText(tr('back'))
       .onClick((): void => { this.onBack(); })
-      Text(tr(this.page === 'connections' ? 'connection_title' : this.page))
-        .maxFontSize(isMediumOrLarger(this.widthBp) ? 23 : 19)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(ThemeColors.textPrimary)
-        .maxLines(1)
-        .minFontSize(15)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .layoutWeight(1)
+      Row() {
+        Text(tr(this.page === 'connections' ? 'connection_title' : this.page))
+          .maxFontSize(isMediumOrLarger(this.widthBp) ? 23 : 19)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(ThemeColors.textPrimary)
+          .maxLines(1)
+          .minFontSize(15)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .flexShrink(1)
+        if (this.delayed) {
+          UpdateDelay({ keyPrefix: this.page === 'logs' ? 'logs' : 'conn' })
+        }
+      }
+      .layoutWeight(1)
       if (this.page === 'connections' || this.page === 'process_logs' || this.page === 'logs') {
         this.actions()
       }

@@ -3,6 +3,7 @@ import { AppStorageV2 } from '@kit.ArkUI';
 // Shared only by the UI suite and the injected pages fixture. No signal is persisted.
 @ObservedV2
 export class MonitoringSignals {
+  connectionFailure: boolean = false;
   @Trace connections: boolean = false;
   @Trace longLogs: boolean = false;
   @Trace logCount: number = 120;

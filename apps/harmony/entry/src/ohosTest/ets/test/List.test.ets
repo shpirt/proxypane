@@ -68,6 +68,7 @@ async function monitoring(scenario: (driver: Driver) => Promise<void>, fixture: 
   } finally {
     signals.connections = false;
     signals.longLogs = false;
+    signals.connectionFailure = false;
     signals.sampleStep = 0;
     signals.logCount = 120;
     signals.publishedCount = 0;

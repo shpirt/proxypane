@@ -22,7 +22,7 @@ function harness() {
     counts: () => wait(reads, 'counts'),
     list: current => wait(reads, current),
     change: args => wait(changes, args),
-    onChangeError: ended => errors.push(ended),
+    onChangeError: key => errors.push(key),
     publish: state => states.push(state)
   });
   return { controller, reads, changes, states, errors, last: () => states.at(-1) };
@@ -73,6 +73,162 @@ async function testNavigation() {
   assert.equal(timers.size, 0);
 }
 
+async function testReadFeedback() {
+  const { controller, reads, errors, last } = harness();
+  controller.sync('A', 'list');
+  reads.shift().reject(new Error('private detail'));
+  await flush();
+  assert.equal(last().hasSnapshot, false);
+  assert.equal(last().loading, false);
+  assert.equal(last().failures, 1);
+  controller.sync('A', 'paused');
+  assert.equal(timers.size, 0);
+  controller.sync('A', 'list');
+  assert.equal(last().loading, false, 'automatic retries must not flash the initial loading state');
+  assert.equal(last().failures, 1, 'resuming polling does not confirm a list');
+  reads.shift().resolve([]);
+  await flush();
+  assert.equal(last().hasSnapshot, true);
+  assert.equal(last().failures, 0);
+  assert.deepEqual(last().counts, { active: 0, closed: 0, all: 0 });
+
+  tick();
+  reads.shift().reject(new Error('timeout'));
+  await flush();
+  assert.equal(last().failures, 1);
+  assert.equal(last().hasSnapshot, true, 'a successful empty snapshot remains valid');
+  assert.deepEqual(last().records, []);
+  tick();
+  reads.shift().resolve([record('visible')]);
+  await flush();
+  const complete = last();
+  assert.equal(complete.failures, 0);
+  tick();
+  reads.shift().reject(new Error('connections_too_large'));
+  await flush();
+  assert.equal(last().failures, 1, 'the first failure prevents close-all without a delay indicator');
+  tick();
+  reads.shift().reject(new Error('timeout'));
+  await flush();
+  assert.equal(last().failures, 2, 'a second consecutive failure warrants a delay indicator');
+  assert.equal(last().records, complete.records);
+  assert.equal(last().counts, complete.counts);
+  assert.equal(last().nowMs, complete.nowMs);
+  controller.sync('A', 'summary');
+  reads.shift().resolve({ active: 9, closed: 0, all: 9 });
+  await flush();
+  assert.equal(last().failures, 2, 'summary counts do not confirm a list');
+  controller.sync('A', 'list');
+  reads.shift().resolve([record('fresh')]);
+  await flush();
+  assert.equal(last().failures, 0);
+  assert.equal(last().records[0].id, 'fresh');
+  assert.deepEqual(errors, []);
+  controller.dispose();
+}
+
+async function testPauseAfterChange() {
+  for (const queued of [false, true]) {
+    const { controller, reads, changes, last } = harness();
+    controller.sync('A', 'list');
+    reads.shift().resolve([record('first')]);
+    await flush();
+    if (queued) tick();
+    const close = controller.change({ action: 'close', id: 'first' });
+    changes.shift().resolve();
+    await close;
+    controller.sync('A', 'paused');
+    if (queued) {
+      const outdated = reads.shift();
+      assert.equal(outdated.detail(), false);
+      outdated.resolve([record('stale')]);
+      await flush();
+    }
+    assert.equal(reads.length, 1, 'a close requires one follow-up even when already reading');
+    const followUp = reads.shift();
+    assert.equal(followUp.detail(), true, 'pausing must preserve the post-close read');
+    followUp.resolve([]);
+    await flush();
+    assert.equal(last().counts.active, 0);
+    assert.equal(reads.length, 0);
+    assert.equal(timers.size, 0);
+    controller.dispose();
+  }
+}
+
+async function testChangeFeedback() {
+  const { controller, reads, changes, errors, last } = harness();
+  const rows = [record('first'), { id: 'closed', closedAtMs: 1 }];
+  controller.sync('A', 'paused');
+  controller.refresh();
+  assert.equal(last().loading, true);
+  reads.shift().resolve(rows);
+  await flush();
+  const args = { action: 'close', id: 'first' };
+  const close = controller.change(args);
+  controller.sync('A', 'list');
+  controller.sync('A', 'paused');
+  assert.equal(reads.length, 0, 'changing polling during a write must wait for its result');
+  await controller.change(args);
+  assert.equal(changes.length, 1);
+  changes.shift().reject(new Error('private detail'));
+  await close;
+  assert.deepEqual(errors, ['close_connection_failed']);
+  assert.equal(last().busy, false);
+  assert.equal(last().records, rows);
+  reads.shift().resolve(rows);
+  await flush();
+  const retry = controller.change(args);
+  assert.deepEqual(changes[0].detail, args);
+  changes.shift().resolve();
+  await retry;
+  reads.shift().resolve([rows[1]]);
+  await flush();
+  assert.deepEqual(errors, ['close_connection_failed']);
+  assert.equal(last().counts.active, 0);
+
+  const clear = controller.change({ action: 'clear_closed' });
+  changes.shift().reject(new Error('connection_not_found'));
+  await clear;
+  reads.shift().resolve([rows[1]]);
+  await flush();
+  assert.deepEqual(errors, ['close_connection_failed', 'clear_closed_connections_failed']);
+  const late = controller.change({ action: 'clear_closed' });
+  controller.sync('A', 'hidden');
+  controller.sync('A', 'paused');
+  changes.shift().reject(new Error('offline'));
+  await late;
+  assert.equal(last().busy, false);
+  assert.equal(errors.length, 2, 'a previous page cannot report a late error');
+  controller.dispose();
+}
+
+async function testNotificationFailure() {
+  const reports = [];
+  let notifications = 0;
+  let last;
+  const controller = new UiConnectionsController({
+    counts: async () => ({}),
+    list: async () => [record('active')],
+    change: async () => { throw new Error('private detail'); },
+    onChangeError: () => {
+      notifications++;
+      throw new Error('notification failed');
+    },
+    onPublishError: error => reports.push(error.message),
+    publish: state => { last = state; }
+  });
+  controller.sync('A', 'list');
+  await flush();
+  await controller.change({ action: 'close', id: 'active' });
+  await flush();
+  assert.equal(notifications, 1);
+  assert.deepEqual(reports, ['notification failed']);
+  assert.equal(last.busy, false);
+  assert.equal(timers.size, 1);
+  controller.dispose();
+}
+
 async function testPausedCloseAllFailure() {
   const { controller, reads, changes, errors, last } = harness();
   controller.sync('A', 'paused');
@@ -85,7 +241,7 @@ async function testPausedCloseAllFailure() {
   assert.equal(last().busy, true);
   changes.shift().reject(new Error('offline'));
   await closing;
-  assert.deepEqual(errors, [false]);
+  assert.deepEqual(errors, ['close_all_connections_failed']);
   assert.equal(last().busy, false);
   assert.equal(reads.length, 1);
   reads.shift().reject(new Error('timeout'));
@@ -274,6 +430,10 @@ async function testPublishErrors() {
 
 async function main() {
   await testNavigation();
+  await testReadFeedback();
+  await testChangeFeedback();
+  await testPauseAfterChange();
+  await testNotificationFailure();
   await testPausedCloseAllFailure();
   await testPublishErrors();
   const { controller: c, reads, changes, errors, last, states } = harness();
@@ -327,7 +487,7 @@ async function main() {
   assert.equal(last().busy, true);
   changes.shift().reject(new Error('connection_not_found'));
   await first;
-  assert.deepEqual(errors, [true]);
+  assert.deepEqual(errors, ['this_connection_has_ended']);
   assert.equal(last().busy, false);
   reads.shift().resolve([]);
   await flush();
@@ -370,7 +530,7 @@ async function main() {
   assert.equal(last().busy, false);
   changes.shift().reject(new Error('offline'));
   await oldChange;
-  assert.deepEqual(errors, [true]);
+  assert.deepEqual(errors, ['this_connection_has_ended']);
   reads.shift().resolve([record('A')]);
   await flush();
   assert.equal(last().loading, true);

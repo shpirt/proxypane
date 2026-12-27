@@ -23,6 +23,7 @@ export function logSample(): UiLogState {
 }
 
 export async function connectionsSample(): Promise<ConnectionRecord[]> {
+  if (monitoringSignals().connectionFailure) throw new Error('Simulated connections failure');
   const rows: ConnectionRecord[] = [];
   for (let i = 0; i < 3; i++) {
     rows.push({ id: 'item' + i, domain: 'host' + i + '.example', destination: '192.0.2.1:443',

@@ -73,8 +73,8 @@ export class EntryRuntime {
     publish: (state: UiConnectionsState): void => {
       if (!this.lifecycle.disposed) this.ports.onConnections(state);
     },
-    onChangeError: (ended: boolean): void => {
-      this.ports.notify(ended ? tr('this_connection_has_ended') : tr('operation_failed_try_again'));
+    onChangeError: (key: string): void => {
+      if (this.lifecycle.foreground) this.ports.notify(tr(key));
     },
     onPublishError: (): void => appLog.warn('Connections state publish failed')
   });

@@ -3,13 +3,13 @@ import { readFilter, writeFilter } from '../control/DisplayPreferences';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import {
   tr, ConnectionArgs, ConnectionCounts, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter, countConnections,
-  emptyConnectionsState, filterAndSortConnections, UiConnectionsController, UiConnectionsState
+  emptyConnectionsState, filterAndSortConnections, isConnectionActive, UiConnectionsController, UiConnectionsState
 } from '@proxypane/contract';
 import { isMediumOrLarger, ThemeColors, ThemeMotion } from '../theme/ThemeTokens';
 import { ConnectionDetailSheet } from './ConnectionDetailSheet';
 import { ConnectionsPage } from './ConnectionsPage';
 import { SheetHeader } from './SheetHeader';
-import { ToolbarAction } from './ToolbarAction';
+import { RefreshAction, ToolbarAction } from './ToolbarAction';
 import { UtilityHeader } from './UtilityHeader';
 
 // Preserve tools when navigating away and back. Details belong to one mounted destination.
@@ -82,12 +82,14 @@ export struct ConnectionsDestination {
   }
 
   private change(args: ConnectionArgs): void {
-    if (this.model.view.busy || !this.currentSession() || (args.action === 'close' && !args.id)) return;
+    if (!this.isCurrent() || this.model.view.busy || !this.currentSession()) return;
+    if (args.action === 'close' && !this.model.view.records.some((record: ConnectionRecord): boolean =>
+      record.id === args.id && isConnectionActive(record))) return;
     if (args.action === 'close_all' && this.model.view.failures > 0) {
       this.notify(tr('refresh_before_close'));
       return;
     }
-    this.controller?.change(args).catch(() => { this.notify(tr('operation_failed_try_again')); });
+    void this.controller?.change(args);
   }
 
   private confirmCloseAllConnections(): void {
@@ -228,29 +230,13 @@ export struct ConnectionsDestination {
         });
       })
 
-      Row() {
-        ToolbarAction({
-          icon: this.model.paused ? $r('sys.symbol.play') : $r('sys.symbol.pause'),
-          iconSize: 16,
-          selected: this.model.paused
-        })
-      }
-      .id('conn-pause-toggle-btn')
-      .focusable(true)
-      .accessibilitySelected(this.model.paused)
-      .width(44)
-      .height(44)
-      .justifyContent(FlexAlign.Center)
-      .enabled(this.connected && this.featureEnabled)
-      .opacity(this.connected && this.featureEnabled ? 1 : 0.45)
-      .accessibilityText(this.model.paused ? tr('resume_updates') : tr('pause_updates'))
-      .onClick((): void => {
-        this.model.paused = !this.model.paused;
-        this.onPauseChange();
-        if (this.model.paused) {
-          this.notify(tr('updates_paused'));
-        } else {
-          this.notify(tr('live_updates_resumed'));
+      RefreshAction({
+        buttonId: 'conn-pause-toggle-btn',
+        available: this.connected && this.featureEnabled,
+        paused: this.model.paused,
+        onToggle: (): void => {
+          this.model.paused = !this.model.paused;
+          this.onPauseChange();
         }
       })
 
@@ -282,7 +268,10 @@ export struct ConnectionsDestination {
   build() {
     Column() {
       UtilityHeader({
-        widthBp: this.widthBp, page: 'connections', onBack: (): void => { this.onBack(); }
+        widthBp: this.widthBp, page: 'connections',
+        delayed: this.connected && this.featureEnabled && !this.model.paused &&
+          this.model.view.hasSnapshot && this.model.view.failures >= 2,
+        onBack: (): void => { this.onBack(); }
       }) {
         this.buildConnectionsNavMenus()
       }
@@ -292,9 +281,8 @@ export struct ConnectionsDestination {
         connectionsEnabled: this.featureEnabled,
         connections: this.model.view.records,
         nowMs: this.model.view.nowMs,
-        loading: this.model.view.loading,
-        refreshFailed: this.model.view.failures > 0 && (this.model.view.failures >= 2 ||
-          !this.model.view.hasSnapshot || this.model.paused),
+        refreshFailed: this.model.view.failures > 0,
+        paused: this.model.paused,
         hasSnapshot: this.model.view.hasSnapshot,
         busy: this.model.view.busy,
         tab: this.tab,
@@ -305,7 +293,7 @@ export struct ConnectionsDestination {
           if (writeFilter(tab)) {
             this.tab = tab;
           } else {
-            this.notify(tr('operation_failed_try_again'));
+            this.notify(tr('could_not_save_connection_filter'));
           }
         },
         onSearchQueryChange: (q: string): void => {
@@ -314,9 +302,6 @@ export struct ConnectionsDestination {
         onClearSearch: (): void => {
           this.model.query = '';
           this.model.searchOpen = false;
-        },
-        onReload: (): void => {
-          this.controller?.refresh();
         },
         onOpenDetail: (id: string): void => { this.openDetail(id); },
         onCloseConnection: (id: string): void => {

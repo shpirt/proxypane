@@ -162,7 +162,7 @@ async function rejectedClose(driver: Driver, action: string): Promise<void> {
     }
     await driver.delayMs(80);
   }
-  if (monitoringSignals().toast !== await appLabel('operation_failed_try_again')) {
+  if (monitoringSignals().toast !== await appLabel('close_connection_failed')) {
     throw new Error('Missing failure feedback');
   }
   if (monitoringSignals().closeId !== 'item1') throw new Error('Wrong close request');
@@ -179,11 +179,32 @@ export async function connections(driver: Driver): Promise<void> {
 }
 
 async function checkConnections(driver: Driver): Promise<void> {
+  const signals = monitoringSignals();
+  signals.connectionFailure = true;
   await openSetting(driver, 'connections');
+  await inside(driver, 'conn-error-card', await appLabel('rereading_connections'));
+  await gone(driver, 'conn-empty-filtered');
+  for (const tab of ['active', 'closed', 'all']) {
+    await inside(driver, 'conn-tab-' + tab, (await appLabel('tab_' + tab)).replace('{0}', '—'));
+  }
+  await gone(driver, 'conn-error-card-btn');
+  await tap(driver, 'conn-pause-toggle-btn');
+  await inside(driver, 'conn-paused-card', await appLabel('updates_paused'));
+  signals.connectionFailure = false;
+  await tap(driver, 'conn-pause-toggle-btn');
   await required(driver, 'conn-row-0');
   if (!await driver.waitForIdle(400, 3500)) throw new Error('Connection page still opening');
   await tap(driver, 'conn-tab-active');
   await inside(driver, 'conn-row-0', 'host0.example');
+  const firstRow = await bounds(driver, 'conn-row-0');
+  signals.connectionFailure = true;
+  await required(driver, 'conn-update-delay');
+  await tap(driver, 'conn-update-delay');
+  await required(driver, 'conn-update-delay-text');
+  await stable(driver, 'conn-row-0', firstRow);
+  signals.connectionFailure = false;
+  await gone(driver, 'conn-update-delay');
+  if (signals.toast) throw new Error('Unexpected connection feedback');
   await inside(driver, 'conn-row-1', 'host1.example');
   await gone(driver, 'conn-row-2');
   const tabs = ['active', 'closed', 'all'];
@@ -214,6 +235,17 @@ async function checkConnections(driver: Driver): Promise<void> {
   await (await required(driver, 'conn-search-input')).inputText('host1', { paste: true });
   await inside(driver, 'conn-row-0', 'host1.example');
   await gone(driver, 'conn-row-1');
+  const keyboardTop = await keyboard(driver, true);
+  signals.connectionFailure = true;
+  await required(driver, 'conn-update-delay');
+  await gone(driver, 'conn-update-delay-text');
+  const resultRow = await bounds(driver, 'conn-row-0');
+  if (resultRow.bottom > keyboardTop || (await bounds(driver, 'conn-update-delay')).bottom > resultRow.top) {
+    throw new Error('Connection result obscured');
+  }
+  signals.connectionFailure = false;
+  await gone(driver, 'conn-update-delay');
+  await inside(driver, 'conn-row-0', 'host1.example');
   await (await required(driver, 'conn-search-input')).inputText('absent', { paste: true });
   await required(driver, 'conn-empty-filtered');
   await tap(driver, 'conn-search-clear-btn');
