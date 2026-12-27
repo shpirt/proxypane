@@ -32,8 +32,7 @@ export class ThemeColors {
   static readonly profileCardShadow: Resource = $r('app.color.profile_card_shadow');
   static readonly profileTrackSelected: Resource = $r('app.color.profile_track_selected');
   static readonly profileTrackIdle: Resource = $r('app.color.profile_track_idle');
-  static readonly profileQuotaActive: Resource = $r('app.color.profile_quota_active');
-  static readonly profileQuotaMuted: Resource = $r('app.color.profile_quota_muted');
+  static readonly profileQuotaFill: Resource = $r('app.color.profile_quota_fill');
   static readonly tileSelectedRing: Resource = $r('app.color.tile_selected_ring');
 }
 
