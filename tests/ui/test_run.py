@@ -112,6 +112,19 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(cases_for('unclipped'), ('C01',))
         self.assertEqual(cases_for('pages'), ('N04', 'H03', 'S01', 'A01', 'A01Capacity', 'A02', 'C01', 'C02', 'L01Empty', 'L01Long', 'L02', 'L03'))
 
+    def test_manual_batch_failures_are_distinct_and_never_report_input(self):
+        for step in ('A01_STALE_MODE', 'A01_BYPASS_WRITE', 'BUNDLE_SHEET_INSET'):
+            self.assertEqual(classify(error('A01', step), 'A01'), step)
+        for case in ('A01Capacity', 'A02'):
+            for step in ('BUNDLE_WARNING_LAYOUT', 'BUNDLE_WARNING_REASON', 'BUNDLE_WARNING_DISMISS'):
+                self.assertEqual(classify(error(case, step), case), step)
+            self.assertEqual(classify(error(case, 'BUNDLE_WARNING_REASON org.example'), case), 'unexpected failure')
+        for step in ('A02_NEW_ROW', 'A02_EMPTY_SUBMIT', 'A02_EARLY_VALIDATION', 'A02_DOT_CARET', 'A02_INVALID_FOCUS',
+                     'A02_CORRECTION_COVERED', 'A02_PARTIAL_SAVE', 'A02_TEXT_INSET', 'A02_SINGLE_ROW_SIZE', 'A02_TWO_ROW_SIZE',
+                     'A02_WRONG_REMOVAL', 'A02_ACTION_MOVED', 'A02_WRONG_BATCH', 'A02_CONTINUE_ROW', 'BUNDLE_SHEET_INSET'):
+            self.assertEqual(classify(error('A02', step), 'A02'), step)
+        self.assertEqual(classify(error('A02', 'A02_WRONG_BATCH org.example'), 'A02'), 'unexpected failure')
+
     def test_adjacent_card_regression_fails_report(self):
         self.check_report('pages', b'\x89PNG\r\n\x1a\n', 'FAIL', changed=True)
 

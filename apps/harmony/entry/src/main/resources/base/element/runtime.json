@@ -13,7 +13,7 @@
     {"name": "selection_limit", "value": "Limit reached ({0})"},
     {"name": "choose_list_mode", "value": "Choose a list mode first"},
     {"name": "bundle_required", "value": "Enter at least one HarmonyOS bundle name"},
-    {"name": "invalid_bundle", "value": "Item {0} is not a valid bundle name."},
+    {"name": "invalid_bundle", "value": "Enter a full bundle name, such as com.example.app."},
     {"name": "bundle_limit", "value": "Bundle name limit: {0}"},
     {"name": "bundles_added", "value": "Bundle names added: {0}"},
     {"name": "bundle_exists", "value": "Bundle already listed"},

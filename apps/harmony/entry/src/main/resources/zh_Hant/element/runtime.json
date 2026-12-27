@@ -13,7 +13,7 @@
     {"name": "selection_limit", "value": "已達到 {0} 項上限"},
     {"name": "choose_list_mode", "value": "請先選擇名單模式"},
     {"name": "bundle_required", "value": "請輸入至少一個 HarmonyOS 應用套件名稱"},
-    {"name": "invalid_bundle", "value": "第 {0} 項的套件名稱格式無效"},
+    {"name": "invalid_bundle", "value": "請填寫完整套件名稱，如 com.example.app"},
     {"name": "bundle_limit", "value": "最多選擇 {0} 個應用套件名稱"},
     {"name": "bundles_added", "value": "已添加 {0} 個套件名稱"},
     {"name": "bundle_exists", "value": "套件名稱已在清單中"},

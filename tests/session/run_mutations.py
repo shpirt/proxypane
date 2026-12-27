@@ -45,7 +45,8 @@ MUTATIONS = [
      'return bundles.concat([selfBundle]);',
      'return bundles.slice();', 'derivation.test.cjs'),
     ('editor accepts self manual', 'modules/contract/UiAppProxyEditor.ts',
-     "if (item === this.selfBundle) {\n        return tr(draft.mode === 'only' ? 'bundle_self_included' : 'bundle_self_excluded');\n      }",
+     "} else if (item === this.selfBundle) {\n"
+     "        rowErrors[i] = tr(mode === 'only' ? 'bundle_self_included' : 'bundle_self_excluded');\n      ",
      '', 'ui_controllers.test.cjs'),
     ('cancelled start publishes profile', SESSION,
      'if (this.disposed || this.lifecycle.cancelled(attempt)) {\n        return false;\n      }\n      this.trackSnapshot(snapshot);',

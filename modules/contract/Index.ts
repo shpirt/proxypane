@@ -38,7 +38,7 @@ export {
 } from './RoutingPolicy';
 export { resolvePolicyForRouting } from './OutboundPolicy';
 export { PolicySwitch } from './PolicySwitch';
-export { AppProxyView, toggleCatalogBundles, UiAppProxyEditor } from './UiAppProxyEditor';
+export { AppProxyView, ManualBundlePreview, splitManualBundles, toggleCatalogBundles, UiAppProxyEditor } from './UiAppProxyEditor';
 export {
   NotificationPermission, NotificationPort, projectVpnNotification, VPN_NOTIFICATION_ID, VPN_NOTIFICATION_LABEL,
   VpnNotificationContent, VpnNotificationController, VpnNotificationSpec, VpnNotificationState
