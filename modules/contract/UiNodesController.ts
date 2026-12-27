@@ -89,6 +89,38 @@ function copyLatencyMap(src: Record<string, StructuredLatency>): Record<string, 
   return next;
 }
 
+// A successful probe of an outlet also supersedes older failures under its other names.
+// Only use measurements that survived the selection checks on the follow-up read.
+function recoverRetestedOutlets(groups: NodeGroup[], latencies: Record<string, StructuredLatency>,
+  measured: Map<string, StructuredLatency>): void {
+  const selected = new Map<string, string>();
+  for (const group of groups) {
+    selected.set(group.id, hasMember(group, group.selected) ? group.selected : '');
+  }
+  const outlet = (id: string): string => {
+    for (let depth = 0; depth <= selected.size; depth++) {
+      const next = selected.get(id);
+      if (next === undefined) return id;
+      id = next;
+    }
+    return ''; // Cyclic selection.
+  };
+  const successes = new Map<string, StructuredLatency>();
+  measured.forEach((latency: StructuredLatency, id: string): void => {
+    if (latency.status !== 'ok' || latencies[id] !== latency) return;
+    const target = outlet(id);
+    if (target) successes.set(target, latency);
+  });
+  if (!successes.size) return;
+  Object.keys(latencies).forEach((id: string): void => {
+    // An unresolved group or cancelled request is not a failure of the outlet.
+    const code = latencies[id].errorCode;
+    if (measured.has(id) || (code !== 'timeout' && code !== 'probe_failed')) return;
+    const success = successes.get(outlet(id));
+    if (success) latencies[id] = success;
+  });
+}
+
 function nodeCommandError(command: 'select' | 'probe', code: string): string {
   if (code === 'busy' || code === 'ending' || code === 'not_running' || code === 'node_not_found') {
     return describeUserError(code);
@@ -423,6 +455,7 @@ export class UiNodesController {
         }
       });
     });
+    if (measured) recoverRetestedOutlets(collected, nextLatMap, measured);
     this.nodeLatencyMap = nextLatMap;
     this.syncDefaultExpandedGroups(collected, previousGroups);
     this.nodeGroups = collected;

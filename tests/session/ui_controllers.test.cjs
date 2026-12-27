@@ -1,6 +1,8 @@
 // Full-chain Host Node tests for UiSessionCoordinator and UiNodesController (R3, R4, hot-switch, probe & lifecycle).
 const assert = require('node:assert/strict');
-const { load } = require('./resolve.cjs');
+const { join } = require('node:path');
+const { load, output } = require('./resolve.cjs');
+const { filteredNodeMembers } = require(join(output, 'apps/harmony/entry/src/main/ets/control/NodeList.js'));
 const contract = require('@proxypane/contract');
 
 const { makeDescriptor, makeRouting, makeSnapshot, setupHarness } = require('./ui_harness.cjs');
@@ -1057,6 +1059,37 @@ async function main() {
     h.session.dispose();
   }
 
+  // Both preferences can finish saving after the original edit has lost its owner.
+  for (const path of ['stop', 'replacement', 'epoch', 'picker', 'offline-ref', 'offline-start', 'offline', 'online']) {
+    let finish;
+    const h = setupHarness({
+      authoritativeStart: true,
+      persistNodeSelection: async () => { throw Error('disk full'); },
+      persistPolicy: async (_, feedback) => {
+        if (feedback === 'caller') return new Promise(resolve => { finish = resolve; });
+      }
+    });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    if (!path.startsWith('offline')) await h.session.connectVpn();
+    await flush();
+    await h.session.selectGlobalOutbound('jp-01');
+    await flush();
+    assert.deepEqual(h.toasts, [], path);
+    if (path === 'stop') h.session.runDisconnect();
+    if (path === 'replacement') {
+      h.session.observeSnapshot({ ...makeSnapshot('session', 'Connected', 'other'), profileRef: 'prof-a:r1' });
+    }
+    if (path === 'epoch') h.client.epoch = 'other';
+    if (path === 'picker' || path === 'offline-ref') h.setSelectedRef('prof-a:r2');
+    if (path === 'offline-start') await h.session.connectVpn();
+    finish(false);
+    await flush();
+    const current = ['online', 'picker', 'offline'].includes(path);
+    assert.deepEqual(h.toasts, current ? [contract.tr('settings_save_failed')] : [], path);
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+
   // A failed mode RPC cannot roll back a member the service has already accepted.
   for (const failure of ['mode', 'invalid', 'refresh']) {
     const h = setupHarness({ authoritativeStart: true });
@@ -1844,6 +1877,56 @@ async function main() {
     };
     await h.nodesCtrl.selectNode('Proxy', 'jp-01');
     assert.deepEqual(h.toasts, [contract.tr('node_not_saved')]);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
+  // A new probe can reach the same outlet directly or through its group.
+  for (const [first, retry, code] of [['hk-01', 'Proxy', 'timeout'], ['Proxy', 'hk-01', 'probe_failed']]) {
+    const h = setupHarness();
+    const groups = h.client.groupsPages[0].groups;
+    const [hk, jp] = groups[0].members;
+    groups[0].members = [hk];
+    groups.push({ ...groups[0], id: 'Other', selected: jp.id, members: [jp] });
+    groups.push({ id: 'Root', type: 'selector', selectable: true, selected: 'Proxy',
+      members: [{ id: 'Proxy', type: 'selector', delayMs: 42 }] });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await flush();
+    const group = id => groups.find(item => item.selected === id);
+    const visible = () => filteredNodeMembers(group(first), '', 'hide_timeout', h.nodesCtrl.snapshot().nodeLatencyMap)
+      .some(member => member.id === first);
+    const probe = async (id, delayMs, failure = code) => {
+      h.client.probePage = { results: [{ id, ok: delayMs !== null, delayMs, errorCode: delayMs === null ? failure : '' }] };
+      await h.nodesCtrl.probeGroup(group(id), 'https://example.org/');
+    };
+    await probe(first, null);
+    assert.equal(visible(), false, 'cached delay does not erase this failure');
+    await probe('jp-01', 25);
+    assert.equal(visible(), false, 'another outlet cannot clear the failure');
+    await probe(retry, 25);
+    assert.equal(visible(), true, first);
+    assert.equal(h.nodesCtrl.snapshot().nodeLatencyMap[first].delayMs, 25);
+    assert.deepEqual(h.toasts, [contract.tr('probe_result', ['0', '1'])]);
+
+    // Resolution failures and cancellation are specific to the original request.
+    for (const reason of ['not_found', 'cancelled']) {
+      await probe(first, null, reason);
+      await probe(retry, 31);
+      assert.equal(h.nodesCtrl.snapshot().nodeLatencyMap[first].errorCode, reason);
+    }
+
+    // Testing both in one round must preserve each actual measurement and the summary.
+    groups.push({ ...groups[2], id: 'Both', members: [hk, ...groups[2].members] });
+    await h.nodesCtrl.loadGroups();
+    h.client.probePage = { results: [
+      { id: first, ok: false, delayMs: null, errorCode: code },
+      { id: retry, ok: true, delayMs: 31, errorCode: '' }
+    ] };
+    await h.nodesCtrl.probeGroup(groups[3], 'https://example.org/');
+    assert.equal(visible(), false);
+    assert.equal(h.nodesCtrl.snapshot().nodeLatencyMap[retry].delayMs, 31);
+    assert.equal(h.toasts.at(-1), contract.tr('probe_result', ['1', '2']));
     h.session.dispose();
     h.nodesCtrl.dispose();
   }
