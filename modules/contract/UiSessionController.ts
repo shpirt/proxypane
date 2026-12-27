@@ -61,7 +61,7 @@ export interface UiSessionPorts extends SessionLifecyclePorts {
   coreDescriptor: CoreDescriptor;
   getSelectedProfileRef: () => string;
   validateProfilePolicy: (policy: SessionPolicy, ref: string) => Promise<string>;
-  persistPolicy: (policy: SessionPolicy) => Promise<boolean | void>;
+  persistPolicy: (policy: SessionPolicy, feedback?: 'store' | 'caller') => Promise<boolean | void>;
   persistNodeSelection: (profileId: string, groupId: string, nodeId: string) => Promise<boolean | void>;
   generateOperationId: () => string;
   onStateChange: (state: UiSessionState) => void;
@@ -1467,21 +1467,26 @@ export class UiSessionCoordinator {
       this.routingMode = policy.routingMode;
       if (!shared || decision.selectMember) this.globalOutbound = policy.globalOutbound;
       this.rememberExit(policy);
-      this.ports.persistPolicy(policy).catch((): void => {});
     }
     // A mode failure cannot undo a successful member write.
+    let memberWrite: Promise<boolean | void> | undefined;
     if (hot.memberApplied && shared && canPersistOnlineSelection(captured, {
       profileId: this.runningProfileId, operationId: this.getOperationId()
     })) {
       if (hot.outcome !== 'applied') this.globalOutbound = policy.globalOutbound;
       this.ports.reflectSelection(tag, policy.globalOutbound, true);
-      this.ports.persistNodeSelection(captured.profileId, tag, policy.globalOutbound).catch((): void => {});
+      memberWrite = this.ports.persistNodeSelection(captured.profileId, tag, policy.globalOutbound).catch((): boolean => false);
       this.ports.onNodesRefresh(false);
     }
     if (hot.outcome !== 'applied') {
-      this.ports.onPolicyError(policyErrorKey(target, hot.code, hot.memberApplied));
+      const unsaved = memberWrite && await memberWrite === false;
+      if (!this.ownsPolicyOperation(captured)) return;
+      this.ports.onPolicyError(unsaved ?
+        (hot.code === 'invalid_response' ? 'outbound_unsaved_mode_unconfirmed' : 'outbound_unsaved_mode_failed') :
+        policyErrorKey(target, hot.code, hot.memberApplied));
       return;
     }
+    this.savePolicy(policy, memberWrite);
     this.emit();
     this.ports.onNotificationSync();
     this.ports.onShow('message', decision.changeMode ?
@@ -1502,17 +1507,17 @@ export class UiSessionCoordinator {
       this.ports.onPolicyError(policyErrorKey(target, refused));
       return;
     }
+    let memberWrite: Promise<boolean | void> | undefined;
     if (decision.selectMember && routing?.globalSelection === 'shared') {
       const tag = routing.globalSelectorTag;
       this.ports.reflectSelection(tag, policy.globalOutbound, false);
-      // The preferences store reports write failures once for the whole batch.
-      this.ports.persistNodeSelection(id, tag, policy.globalOutbound).catch((): void => {});
+      memberWrite = this.ports.persistNodeSelection(id, tag, policy.globalOutbound).catch((): boolean => false);
     }
-    this.commitPolicy(policy);
+    this.commitPolicy(policy, memberWrite);
     this.ports.onShow('message', `policy.updated mode=${policy.routingMode} dns=${policy.dnsStrategy}`);
   }
 
-  private commitPolicy(policy: SessionPolicy): void {
+  private commitPolicy(policy: SessionPolicy, memberWrite?: Promise<boolean | void>): void {
     this.routingMode = policy.routingMode;
     this.dnsStrategy = policy.dnsStrategy;
     if (this.selectedProfileRouting?.globalSelection !== 'shared' || policy.globalOutbound.length > 0) {
@@ -1520,7 +1525,19 @@ export class UiSessionCoordinator {
     }
     this.setAppProxy(policy);
     this.emit();
-    this.ports.persistPolicy(policy).catch((): void => {});
+    this.savePolicy(policy, memberWrite);
     this.ports.onNotificationSync();
+  }
+
+  // Shared exits write both the policy and the member. Report at most one failure for that action.
+  private savePolicy(policy: SessionPolicy, memberWrite?: Promise<boolean | void>): void {
+    if (!memberWrite) {
+      this.ports.persistPolicy(policy).catch((): void => {});
+      return;
+    }
+    const policyWrite = this.ports.persistPolicy(policy, 'caller').catch((): boolean => false);
+    Promise.all([memberWrite, policyWrite]).then((saved: (boolean | void)[]): void => {
+      if (!this.disposed && saved.includes(false)) this.ports.onPolicyError('settings_save_failed');
+    }).catch((): void => {});
   }
 }

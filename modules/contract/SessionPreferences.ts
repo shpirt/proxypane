@@ -484,9 +484,9 @@ export class SessionPreferencesStore {
     };
   }
 
-  updatePolicy(policy: SessionPolicy): Promise<boolean> {
+  updatePolicy(policy: SessionPolicy, feedback: PreferenceFeedback = 'store'): Promise<boolean> {
     const copy = copyPolicy(policy);
-    return this.change((state: SessionPreferences): SessionPreferences => setPolicyPreference(state, copy));
+    return this.change((state: SessionPreferences): SessionPreferences => setPolicyPreference(state, copy), feedback);
   }
 
   updateAppProxyLists(bypassBundles: string[], onlyBundles: string[]): void {

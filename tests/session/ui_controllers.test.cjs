@@ -1026,6 +1026,37 @@ async function main() {
     h.session.dispose();
   }
 
+  // A shared exit is one user action even when both the mode and the member need saving.
+  for (const path of ['mode', 'invalid', 'online', 'offline']) {
+    const groups = Object.fromEntries(Array.from({ length: contract.MAX_PREF_GROUPS_PER_PROFILE }, (_, i) => ['old-' + i, 'a']));
+    const disk = { ...contract.defaultSessionPreferences(), nodeSelections: { 'prof-a': groups } };
+    let generic = 0;
+    const store = new contract.SessionPreferencesStore({
+      read: async () => JSON.stringify(disk),
+      write: async () => { throw Error('disk full'); }
+    }, () => generic++);
+    await store.load();
+    const h = setupHarness({
+      authoritativeStart: true,
+      persistPolicy: (policy, feedback) => store.updatePolicy(policy, feedback),
+      persistNodeSelection: (id, group, node) => store.setNodeSelection(id, group, node, 'caller')
+    });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    if (path !== 'offline') await h.session.connectVpn();
+    await flush();
+    generic = 0;
+    if (path === 'mode' || path === 'invalid') h.client.setModeError = Error(path === 'mode' ? 'core_error' : 'invalid_response');
+    await h.session.selectGlobalOutbound('jp-01');
+    await flush();
+    const key = path === 'mode' ? 'outbound_unsaved_mode_failed' :
+      path === 'invalid' ? 'outbound_unsaved_mode_unconfirmed' : 'settings_save_failed';
+    assert.deepEqual(h.toasts, [contract.tr(key)], path);
+    assert.equal(generic, 0, path);
+    assert.equal(h.session.snapshot().globalOutbound, 'jp-01');
+    h.nodesCtrl.dispose();
+    h.session.dispose();
+  }
+
   // A failed mode RPC cannot roll back a member the service has already accepted.
   for (const failure of ['mode', 'invalid', 'refresh']) {
     const h = setupHarness({ authoritativeStart: true });

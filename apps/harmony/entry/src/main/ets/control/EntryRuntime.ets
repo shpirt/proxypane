@@ -136,11 +136,11 @@ export class EntryRuntime {
       },
       validateProfilePolicy: async (policy: SessionPolicy, ref: string): Promise<string> =>
         this.profiles ? this.profiles.validate(policy, ref) : 'store_error',
-      persistPolicy: async (policy: SessionPolicy): Promise<boolean> => {
-        return this.prefs !== undefined ? await this.prefs.updatePolicy(policy) : false;
+      persistPolicy: async (policy: SessionPolicy, feedback: 'store' | 'caller' = 'store'): Promise<boolean> => {
+        return this.prefs !== undefined ? await this.prefs.updatePolicy(policy, feedback) : false;
       },
       persistNodeSelection: async (profileId: string, groupId: string, nodeId: string): Promise<boolean> => {
-        return this.prefs !== undefined ? await this.prefs.setNodeSelection(profileId, groupId, nodeId) : false;
+        return this.prefs !== undefined ? await this.prefs.setNodeSelection(profileId, groupId, nodeId, 'caller') : false;
       },
       generateOperationId: (): string => util.generateRandomUUID(true).toLowerCase(),
       delay: (ms: number): Promise<void> => new Promise<void>((resolve: () => void): void => {

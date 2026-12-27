@@ -173,7 +173,7 @@ function setupHarness(overrides = {}) {
       return overrides.validate ? overrides.validate() : (overrides.validateError ?? '');
     },
     persistPolicy: overrides.persistPolicy ?? (async policy => { persistedPolicies.push(policy); }),
-    persistNodeSelection: async (pId, gId, nId) => { persistedNodes.push({ pId, gId, nId }); },
+    persistNodeSelection: overrides.persistNodeSelection ?? (async (pId, gId, nId) => { persistedNodes.push({ pId, gId, nId }); }),
     generateOperationId: overrides.generateOperationId ?? (() => `op-${++currentOpSeq}`),
     delay: overrides.delay ?? (async () => {}),
     onStateChange: overrides.onStateChange ?? (() => {}),

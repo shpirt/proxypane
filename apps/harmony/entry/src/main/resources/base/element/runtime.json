@@ -20,6 +20,8 @@
     {"name": "outbound_switch_failed", "value": "Could not switch the global outbound. Try again."},
     {"name": "outbound_changed_mode_failed", "value": "Outbound changed, but the mode switch failed."},
     {"name": "outbound_changed_mode_unconfirmed", "value": "Outbound changed. Mode switch unconfirmed."},
+    {"name": "outbound_unsaved_mode_failed", "value": "Outbound switched but not saved. Mode switch failed."},
+    {"name": "outbound_unsaved_mode_unconfirmed", "value": "Outbound switched but not saved. Mode switch unconfirmed."},
     {"name": "app_rules_failed", "value": "App routing change failed. Try again."},
     {"name": "sync_reconnecting", "value": "Reconnecting to sync status"},
     {"name": "connecting_to_service", "value": "Connecting to service"},
