@@ -326,7 +326,7 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 ### 命令与展示
 
-[会话协调器](../modules/contract/UiSessionController.ts)核对策略操作归属后，通过 `onPolicyError` 交付本次操作的资源键。[入口](../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets)仅在前台翻译并展示，不将 `onShow` 诊断消息转成用户提示。节点列表刷新失败由节点页展示并提供重试，偏好存储独立报告写入失败。各类提示的展示位置与验收见[用户反馈](ui-feedback.md)。
+[会话协调器](../modules/contract/UiSessionController.ts)核对策略操作归属后，通过 `onPolicyError` 交付本次操作的资源键。[入口](../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets)仅在前台翻译并展示，不将 `onShow` 诊断消息转成用户提示。节点选择和测速结果独立于后续的列表回读。偏好写入默认由[存储层](../modules/contract/SessionPreferences.ts)报告失败。需要说明具体结果的操作由调用方提示，同批写入的其他操作仍按各自约定处理。各类提示的展示位置与验收见[用户反馈](ui-feedback.md)。
 
 策略写入丢失应答并进入 `syncing` 时，若操作仍属于原会话，提示一次结果未确认。已确认的出口切换与未确认的模式切换分开说明。此时不重发命令或保存未确认的设置。用户主动停止、会话被替换或页面销毁后，旧操作不再提示。
 
@@ -344,7 +344,7 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 首页不提供独立的手动重连按钮。已有配置写入时，协调器的手动重连命令与在线策略修改在停机前返回。启动 VPN 的配置忙态检查只看实际写入，避免受控重连被自身阻止。重连时允许旧服务受控停止。新服务在启动应答前后结束都要解除切换限制，迟到的应答不能恢复已结束的运行配置。
 
-[会话偏好](../modules/contract/SessionPreferences.ts)由应用入口持有。初次读取期间按顺序保存编辑请求，读取结束后合并并串行写入。仅文件缺失按首次使用处理。读取失败、文件大小非法或版本不兼容时，保留内存状态并提示用户，成功重读前禁止覆盖原文件。
+[会话偏好](../modules/contract/SessionPreferences.ts)由应用入口持有。初次读取期间按顺序保存编辑请求，读取结束后合并并串行写入。每份成功写入的快照只确认它覆盖的请求，后续失败不撤销已确认的结果。仅文件缺失按首次使用处理。读取失败、文件大小非法或版本不兼容时，保留内存状态并提示用户，成功重读前禁止覆盖原文件。
 
 [首页流量与会话展示](../apps/harmony/entry/src/main/ets/control/SessionPresentation.ets) 分开更新，计时和上下行读数仅供首页使用。配置表单共用一套弹层状态，草稿留在表单组件，配置弹层的重开和草稿释放遵循[退场规则](arkui-state-management.md#弹层退场期间的再次打开)。节点页与设置页分别管理自己的弹层，分流页管理手动输入包名的弹层。
 
@@ -378,7 +378,7 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 每次刷新最多请求 32 页，空页也计入。按[控制协议](../modules/contract/ControlProtocol.ts)每页最多 128 条、每帧最多 256 KiB，单次列表读取至多接收 4096 条、8 MiB 响应正文。长记录可能提前用尽页数。第 32 页仍有下一页时，客户端报告本次读取失败，保留上次完整快照，允许原通道重试。该限制不约束内核生成快照时的内存占用。
 
-暂停允许手动刷新，执行断开或清理后只补读一次。切换视图时旧请求由控制客户端收尾，控制器丢弃迟到结果并停止翻页。切换会话清空旧快照，销毁后不再发布状态。
+暂停时停止自动轮询，执行断开或清理后只补读一次。用户恢复更新后继续轮询。切换视图时旧请求由控制客户端收尾，控制器丢弃迟到结果并停止翻页。切换会话清空旧快照，销毁后不再发布状态。
 
 ### 日志读取
 

@@ -1,8 +1,9 @@
 import { monitoringSignals } from './MonitoringSignals';
-import { ConnectionArgs, ConnectionRecord, ProcessGroup, UiLogState, UiSessionState } from '@proxypane/contract';
+import { ConnectionArgs, ConnectionRecord, ProcessGroup, LogPage, UiSessionState } from '@proxypane/contract';
 import { formatProfileRef, ProfileMeta } from '@proxypane/profile-store';
 
 export function historySample(): ProcessGroup[] {
+  if (monitoringSignals().historyFailure) throw new Error('Simulated history failure');
   const groups: ProcessGroup[] = [];
   for (let i = 0; i < 5; i++) {
     const key = 'attempt' + i;
@@ -12,17 +13,24 @@ export function historySample(): ProcessGroup[] {
   return groups;
 }
 
-export function logSample(): UiLogState {
-  const state: UiLogState = { entries: [], missed: 0, failed: false, cleared: false };
-  const count = monitoringSignals().logCount;
-  for (let i = 1; i <= count; i++) {
-    state.entries.push({ seq: i, tsMs: 1700000000000 + i, level: i === 160 || i === 200 ? 'debug' : 'info',
+export async function logSample(cursor: number, limit: number): Promise<LogPage> {
+  const signals = monitoringSignals();
+  if (signals.logFailure || (signals.failNextPage && cursor > 0)) {
+    throw new Error('Simulated log page failure');
+  }
+  const page: LogPage = { entries: [], nextSeq: cursor, dropped: 0 };
+  const end = Math.min(cursor + limit, signals.logCount);
+  for (let i = cursor + 1; i <= end; i++) {
+    page.nextSeq = i;
+    page.entries.push({ seq: i, tsMs: 1700000000000 + i, level: i === 160 || i === 200 ? 'debug' : 'info',
       text: 'sample.example row-' + i });
   }
-  return state;
+  signals.lastPage = page.nextSeq;
+  return page;
 }
 
 export async function connectionsSample(): Promise<ConnectionRecord[]> {
+  if (monitoringSignals().connectionFailure) throw new Error('Simulated connections failure');
   const rows: ConnectionRecord[] = [];
   for (let i = 0; i < 3; i++) {
     rows.push({ id: 'item' + i, domain: 'host' + i + '.example', destination: '192.0.2.1:443',
@@ -50,20 +58,26 @@ export async function rejectClose(args: ConnectionArgs): Promise<void> {
 // Only mutate the coordinator's detached snapshot. No VPN command is sent.
 export function homeSample(state: UiSessionState, phase: string, profile: ProfileMeta): void {
   if (phase === 'offline') return;
+  if (phase === 'starting') {
+    state.connectionStatus = 'connecting';
+    state.connectBusy = true;
+    state.launchingService = true;
+    return;
+  }
   if (phase === 'ended') {
     state.connectionStatus = 'service_ended';
     state.serviceEndedAbnormal = true;
     return;
   }
-  if (!profile.current || !['first', 'tick', 'mismatch', 'revision', 'syncing', 'unavailable'].includes(phase)) {
+  if (!profile.current || !['first', 'tick', 'mismatch', 'revision', 'syncing', 'unavailable', 'stopping'].includes(phase)) {
     throw new Error('Unknown home sample');
   }
   state.connectionStatus = phase === 'syncing' ? 'syncing' : 'connected';
   state.runningProfileId = profile.id;
-  const rev = phase === 'revision' ? profile.current.rev + 1 : profile.current.rev;
-  state.runningProfileRef = formatProfileRef(profile.id, rev);
+  state.runningProfileRef = formatProfileRef(profile.id, profile.current.rev);
+  state.stopBusy = phase === 'stopping';
   state.snapshotView = { phase: 'session', reason: '', profileRef: state.runningProfileRef,
-    session: { operationId: 'sample', state: 'Connected', error: 'none' } };
+    session: { operationId: 'sample', state: state.stopBusy ? 'Stopping' : 'Connected', error: 'none' } };
   const first = phase === 'first';
   state.trafficAvailable = phase !== 'unavailable';
   state.uptimeText = first ? '00:00:03' : (phase === 'unavailable' ? '00:00:05' : '00:00:04');

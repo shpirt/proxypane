@@ -173,7 +173,7 @@ function setupHarness(overrides = {}) {
       return overrides.validate ? overrides.validate() : (overrides.validateError ?? '');
     },
     persistPolicy: overrides.persistPolicy ?? (async policy => { persistedPolicies.push(policy); }),
-    persistNodeSelection: async (pId, gId, nId) => { persistedNodes.push({ pId, gId, nId }); },
+    persistNodeSelection: overrides.persistNodeSelection ?? (async (pId, gId, nId) => { persistedNodes.push({ pId, gId, nId }); }),
     generateOperationId: overrides.generateOperationId ?? (() => `op-${++currentOpSeq}`),
     delay: overrides.delay ?? (async () => {}),
     onStateChange: overrides.onStateChange ?? (() => {}),
@@ -191,7 +191,7 @@ function setupHarness(overrides = {}) {
     onNodesRefresh: (ifEmptyOnly) => {
       nodesCtrl?.runLoadGroups(ifEmptyOnly);
     },
-    reflectOfflineSelection: (group, node) => nodesCtrl.reflectOfflineSelection(group, node),
+    reflectSelection: (group, node, online) => nodesCtrl.reflectSelection(group, node, online),
     takeOverSelection: overrides.takeOverSelection ?? ((group, preserve) => nodesCtrl?.takeOverSelection(group, preserve)),
     onNodesClear: () => { nodesCtrl?.clearRuntime(); },
     onReplaySavedNodes: (opId, profileId, profileRef, epoch, policySelector) => {

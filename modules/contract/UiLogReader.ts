@@ -12,6 +12,8 @@ export interface UiLogState {
   entries: LogEntry[];
   missed: number;
   failed: boolean;
+  // Only automatic updates of a usable window (including an empty one). Pausing resets the streak.
+  automaticFailures?: number;
   cleared: boolean;
 }
 
@@ -94,15 +96,27 @@ export class UiLogReader {
     this.pause();
   }
 
-  pause(): void {
-    this.automatic = false;
+  private invalidateRead(): void {
     this.generation++;
     this.pending = false;
     this.cancelTimer();
   }
 
+  pause(): void {
+    this.automatic = false;
+    this.invalidateRead();
+    if (this.state.automaticFailures) {
+      // Keep the failure for diagnostics without turning it into a manual continuation.
+      this.state = { ...this.state, automaticFailures: 0 };
+      this.publish();
+    }
+  }
+
   reset(): void {
-    this.stop();
+    // Publish only the new epoch's empty window, never a paused copy of the old one.
+    this.exportGeneration++;
+    this.automatic = false;
+    this.invalidateRead();
     this.epoch = '';
     this.cursor = 0;
     this.floor = 0;
@@ -133,9 +147,7 @@ export class UiLogReader {
   clear(): void {
     this.exportGeneration++;
     this.floor = this.cursor;
-    this.generation++;
-    this.pending = false;
-    this.cancelTimer();
+    this.invalidateRead();
     this.clearWindow(true);
     this.schedule(IDLE_MS);
   }
@@ -148,7 +160,7 @@ export class UiLogReader {
     this.cursor = Math.max(this.cursor, floor);
     const entries = this.state.entries.filter((row: LogEntry): boolean => row.seq > floor);
     this.gaps = this.gaps.filter((gap: LogGap): boolean => gap.last > floor);
-    this.state = { entries, missed: countGaps(this.gaps, floor), failed: this.state.failed, cleared: entries.length === 0 };
+    this.state = { ...this.state, entries, missed: countGaps(this.gaps, floor), cleared: entries.length === 0 };
     this.publish();
   }
 
@@ -272,7 +284,7 @@ export class UiLogReader {
     this.observeEpoch(epoch);
     this.cancelTimer();
     // Reopening an empty window starts a new one-shot read. Retry it after transport recovery.
-    if (!this.state.cleared && this.state.entries.length === 0) this.loaded = false;
+    if (!this.automatic && !this.state.cleared && this.state.entries.length === 0) this.loaded = false;
     if (this.readingGeneration >= 0) {
       this.pending = this.readingGeneration !== this.generation;
       return;
@@ -316,17 +328,19 @@ export class UiLogReader {
     }
     this.readingGeneration = -1;
     if (generation === this.generation && epoch === this.ports.activeEpoch()) {
-      this.loaded = !failed || batch.length > 0 || this.state.entries.length > 0;
+      this.loaded = this.loaded || !failed || batch.length > 0 || this.state.cleared;
       // Commit successful pages even if the next failed. Never advance past an unpublished batch.
       const fresh = batch.filter((row: LogEntry): boolean => row.seq > this.floor);
-      if (fresh.length > 0 || failed !== this.state.failed) {
+      const automaticFailures = failed && this.automatic && this.loaded ?
+        Math.min(2, (this.state.automaticFailures ?? 0) + 1) : undefined;
+      if (fresh.length > 0 || failed !== this.state.failed || automaticFailures !== this.state.automaticFailures) {
         // Replace the array so an export retains the snapshot taken at confirmation.
         if (gaps.length > 0) this.gaps = this.gaps.concat(gaps).slice(-HISTORY_LIMIT);
         this.cursor = Math.max(this.floor, cursor);
         this.state = {
           entries: this.state.entries.concat(fresh).slice(-HISTORY_LIMIT),
           missed: countGaps(this.gaps, this.floor),
-          failed,
+          failed, automaticFailures,
           cleared: this.state.cleared && fresh.length === 0
         };
         this.publish();

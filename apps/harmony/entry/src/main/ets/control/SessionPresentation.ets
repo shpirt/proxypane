@@ -38,7 +38,7 @@ export class SessionPresentation implements SessionBusyFlags {
   @Trace switchingPolicy: boolean = false;
   @Trace policyRestarting: boolean = false;
   @Trace profileSwitch: ProfileSwitchState | undefined = undefined;
-  @Trace runningProfileId: string = '';
+  @Trace homeProfileId: string = '';
   @Trace runningProfileRef: string = '';
   @Trace routingMode: RoutingMode = 'rule';
   @Trace dnsStrategy: DnsStrategy = 'profile';
@@ -58,12 +58,21 @@ export class SessionPresentation implements SessionBusyFlags {
       this.snapshotView.session.state === 'Connected';
   }
 
+  // Stopping can still identify the card, but no longer confirms an active profile for the pickers.
+  get runningProfileId(): string {
+    return this.online() ? this.homeProfileId : '';
+  }
+
   showSelection(): boolean {
-    return !this.active && (this.displayStatus === 'disconnected' || this.displayStatus === 'service_ended');
+    if (this.connectionStatus === 'syncing') return false;
+    if (this.connectionStatus !== 'connected' || this.displayStatus === 'connecting') return true;
+    const snap = this.snapshotView;
+    return snap?.session.error === 'none' && (snap.session.state === 'Starting' ||
+      (snap.phase === 'ending' && snap.session.state === 'Idle'));
   }
 
   homeProfile(catalog: ProfileSnapshot): ProfileMeta | undefined {
-    return this.showSelection() ? catalog.selected : catalog.find(this.runningProfileId);
+    return this.showSelection() ? catalog.selected : catalog.find(this.homeProfileId);
   }
 
   profileMismatch(catalog: ProfileSnapshot): boolean {
@@ -121,10 +130,12 @@ export class SessionPresentation implements SessionBusyFlags {
     this.switchingPolicy = state.switchingPolicy;
     this.policyRestarting = state.policyRestarting;
     // The coordinator retains the last known revision while IPC recovers.
-    const confirmed = this.online() && state.snapshotView?.session.error === 'none' &&
-      state.runningProfileRef.length > 0 && state.snapshotView.profileRef === state.runningProfileRef;
-    this.runningProfileId = confirmed ? state.runningProfileId : '';
-    this.runningProfileRef = confirmed ? state.runningProfileRef : '';
+    const snap = state.snapshotView;
+    const identified = state.connectionStatus === 'connected' && snap?.phase === 'session' &&
+      (snap.session.state === 'Connected' || snap.session.state === 'Stopping') &&
+      snap.session.error === 'none' && state.runningProfileRef.length > 0 && snap.profileRef === state.runningProfileRef;
+    this.homeProfileId = identified ? state.runningProfileId : '';
+    this.runningProfileRef = this.runningProfileId ? state.runningProfileRef : '';
     this.active = coordinator.isVpnSessionActive();
     this.profileSwitch = state.profileSwitch?.phase === 'failed' && this.active && !this.runningProfileRef ?
       undefined : state.profileSwitch;

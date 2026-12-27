@@ -6,7 +6,7 @@ import { nodeUpdates } from './NodeUpdates';
 import { monitoringSignals } from './MonitoringSignals';
 import { adaptive } from './Adaptive';
 import { visualMode } from './Visual';
-import { filter, settings, apps, capacity, catalog } from './Settings';
+import { filter, settings, apps, appsWithoutProfiles, capacity, catalog } from './Settings';
 import { visualLogs, connections, connectionUpdates, keyboardEmpty, keyboardLong, logUpdates, processLogs } from './Monitoring';
 import { blocked, profileRefresh, rapid } from './Pending';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
@@ -41,6 +41,7 @@ async function offline(scenario: (driver: Driver) => Promise<void>, withQuotaA: 
   await withEvidence(async (): Promise<void> => {
     const initial = await launch();
     await required(initial, 'home-import-local-btn');
+    if (scenario === apps) await appsWithoutProfiles(initial);
     if (scenario === profiles) {
       await tab(initial, 'profiles');
       await required(initial, 'profiles-empty-add-btn');
@@ -68,9 +69,13 @@ async function monitoring(scenario: (driver: Driver) => Promise<void>, fixture: 
   } finally {
     signals.connections = false;
     signals.longLogs = false;
+    signals.logFailure = false;
+    signals.connectionFailure = false;
+    signals.historyFailure = false;
     signals.sampleStep = 0;
     signals.logCount = 120;
-    signals.publishedCount = 0;
+    signals.failNextPage = false;
+    signals.lastPage = 0;
     signals.closeId = '';
     signals.toast = '';
     signals.share = '';

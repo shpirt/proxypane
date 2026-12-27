@@ -19,8 +19,7 @@ import {
   ThemeColors,
   ThemeFont,
   ThemeMotion,
-  ThemeRadius,
-  ThemeSpacing
+  ThemeRadius
 } from '../theme/ThemeTokens';
 
 @ComponentV2
@@ -135,37 +134,30 @@ const CONNECTION_FILTERS: ConnectionStateFilter[] = ['active', 'closed', 'all'];
 
 @ComponentV2
 struct ConnectionsEmptyCard {
-  @Param idStr: string = '';
-  @Param symbol: Resource = $r('sys.symbol.link');
-  @Param iconColor: Resource = ThemeColors.textMuted;
-  @Param iconBg: Resource = ThemeColors.bgSub;
-  @Param title: string = '';
-  @Param desc: string = '';
-  @Param btnLabel: string = '';
-  @Param primaryBtn: boolean = false;
-  @Param framed: boolean = true;
-  @Param alignTop: boolean = false;
+  @Require @Param idStr: string;
+  @Require @Param title: string;
+  @Require @Param desc: string;
   @Event onAction: () => void = (): void => {};
 
   build() {
     Column() {
       Column({ space: 10 }) {
         Column() {
-          SymbolGlyph(this.symbol)
+          SymbolGlyph($r('sys.symbol.link'))
             .fontSize(22)
-            .fontColor([this.iconColor])
+            .fontColor([ThemeColors.textMuted])
         }
         .width(48)
         .height(48)
         .borderRadius(ThemeRadius.pill)
-        .backgroundColor(this.iconBg)
+        .backgroundColor(ThemeColors.bgSub)
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
         .margin({ bottom: 4 })
 
         Text(this.title)
-          .fontSize(this.framed ? 17 : 16.5)
-          .fontWeight(this.framed ? FontWeight.Bold : FontWeight.Medium)
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
           .fontColor(ThemeColors.textPrimary)
 
         Text(this.desc)
@@ -174,36 +166,30 @@ struct ConnectionsEmptyCard {
           .textAlign(TextAlign.Center)
           .lineHeight(20)
 
-        if (this.btnLabel.length > 0) {
-          Button(this.btnLabel)
-            .id(`${this.idStr}-btn`)
-            .height(38)
-            .padding({ left: 20, right: 20 })
-            .borderRadius(ThemeRadius.pill)
-            .fontSize(ThemeFont.body)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.primaryBtn ? ThemeColors.onAccent : ThemeColors.accentText)
-            .backgroundColor(this.primaryBtn ? ThemeColors.accentFill :
-              (this.framed ? ThemeColors.bgSub : ThemeColors.bgCard))
-            .margin({ top: 4 })
-            .onClick((): void => {
-              this.onAction();
-            })
-        }
+        Button(tr('go_home'))
+          .id(`${this.idStr}-btn`)
+          .height(38)
+          .padding({ left: 20, right: 20 })
+          .borderRadius(ThemeRadius.pill)
+          .fontSize(ThemeFont.body)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(ThemeColors.onAccent)
+          .backgroundColor(ThemeColors.accentFill)
+          .margin({ top: 4 })
+          .onClick((): void => { this.onAction(); })
       }
       .id(this.idStr)
       .width('100%')
       .constraintSize({ maxWidth: 480 })
-      .padding(this.framed ? { top: 36, bottom: 32, left: 22, right: 22 } :
-        { top: this.alignTop ? 28 : 20, bottom: 24, left: 22, right: 22 })
-      .backgroundColor(this.framed ? ThemeColors.bgCard : Color.Transparent)
-      .borderRadius(this.framed ? ThemeRadius.card : 0)
+      .padding({ top: 36, bottom: 32, left: 22, right: 22 })
+      .backgroundColor(ThemeColors.bgCard)
+      .borderRadius(ThemeRadius.card)
       .alignItems(HorizontalAlign.Center)
     }
     .layoutWeight(1)
     .width('100%')
     .padding({ left: 16, right: 16, bottom: 24 })
-    .justifyContent(this.alignTop ? FlexAlign.Start : FlexAlign.Center)
+    .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
   }
 }
@@ -215,8 +201,8 @@ export struct ConnectionsPage {
   @Param connectionsEnabled: boolean = false;
   @Param connections: ConnectionRecord[] = [];
   @Param nowMs: number = 0;
-  @Param loading: boolean = false;
   @Param refreshFailed: boolean = false;
+  @Param paused: boolean = false;
   @Param hasSnapshot: boolean = false;
   @Param busy: boolean = false;
   @Param tab: ConnectionStateFilter = 'active';
@@ -227,7 +213,6 @@ export struct ConnectionsPage {
   @Event onChangeTab: (tab: ConnectionStateFilter) => void = (): void => {};
   @Event onSearchQueryChange: (q: string) => void = (): void => {};
   @Event onClearSearch: () => void = (): void => {};
-  @Event onReload: () => void = (): void => {};
   @Event onOpenDetail: (id: string) => void = (): void => {};
   @Event onCloseConnection: (id: string) => void = (): void => {};
   @Event onReturnHome: () => void = (): void => {};
@@ -235,6 +220,21 @@ export struct ConnectionsPage {
   @Local private heldOrder: string[] = [];
   private readonly listScroller: ListScroller = new ListScroller();
   private slidingId: string = '';
+
+  @Builder
+  private emptyMessage(id: string, message: string, noMatch?: string) {
+    Column() {
+      Text(noMatch !== undefined && this.searchQuery.trim().length > 0 ? noMatch : message)
+        .fontSize(ThemeFont.button)
+        .fontColor(ThemeColors.textMuted)
+        .textAlign(TextAlign.Center)
+    }
+    .id(id)
+    .width('100%')
+    .layoutWeight(1)
+    .justifyContent(this.searchOpen ? FlexAlign.Start : FlexAlign.Center)
+    .padding({ top: this.searchOpen ? 16 : 0, bottom: 24 })
+  }
 
   @Computed
   get latest(): Map<string, ConnectionRecord> {
@@ -295,9 +295,9 @@ export struct ConnectionsPage {
   private filterOptions(): SegmentOption[] {
     const counts: ConnectionCounts = countConnections(this.connections);
     return [
-      { id: 'conn-tab-active', label: tr('tab_active', [String(counts.active)]) },
-      { id: 'conn-tab-closed', label: tr('tab_closed', [String(counts.closed)]) },
-      { id: 'conn-tab-all', label: tr('tab_all', [String(counts.all)]) }
+      { id: 'conn-tab-active', label: tr('tab_active', [this.hasSnapshot ? String(counts.active) : '—']) },
+      { id: 'conn-tab-closed', label: tr('tab_closed', [this.hasSnapshot ? String(counts.closed) : '—']) },
+      { id: 'conn-tab-all', label: tr('tab_all', [this.hasSnapshot ? String(counts.all) : '—']) }
     ];
   }
 
@@ -352,33 +352,12 @@ export struct ConnectionsPage {
 
   build() {
     Column() {
-      if (!this.isConnected) {
+      if (!this.isConnected || !this.connectionsEnabled) {
         ConnectionsEmptyCard({
-          idStr: 'conn-empty-disconnected',
-          symbol: $r('sys.symbol.link'),
-          iconColor: ThemeColors.textMuted,
-          iconBg: ThemeColors.bgSub,
-          title: tr('no_active_connections'),
-          desc: tr('connect_to_view_connections'),
-          btnLabel: tr('go_home'),
-          primaryBtn: true,
-          onAction: (): void => {
-            this.onReturnHome();
-          }
-        })
-      } else if (!this.connectionsEnabled) {
-        ConnectionsEmptyCard({
-          idStr: 'conn-empty-unsupported',
-          symbol: $r('sys.symbol.link'),
-          iconColor: ThemeColors.textMuted,
-          iconBg: ThemeColors.bgSub,
-          title: tr('connections_unsupported'),
-          desc: tr('individual_connections_unsupported'),
-          btnLabel: tr('go_home'),
-          primaryBtn: true,
-          onAction: (): void => {
-            this.onReturnHome();
-          }
+          idStr: this.isConnected ? 'conn-empty-unsupported' : 'conn-empty-disconnected',
+          title: this.isConnected ? tr('connections_unsupported') : tr('no_active_connections'),
+          desc: this.isConnected ? tr('individual_connections_unsupported') : tr('connect_to_view_connections'),
+          onAction: (): void => { this.onReturnHome(); }
         })
       } else {
         Column({ space: 10 }) {
@@ -406,125 +385,42 @@ export struct ConnectionsPage {
         .alignItems(HorizontalAlign.Start)
         .padding({ bottom: 12 })
 
-        Stack({ alignContent: Alignment.Bottom }) {
-          Column() {
-            if (this.loading && this.connections.length === 0) {
-              Column() {
-                Column({ space: 12 }) {
-                  LoadingProgress()
-                    .width(32)
-                    .height(32)
-                    .color(ThemeColors.accentText)
-
-                  Text(tr('syncing_connections'))
-                    .fontSize(17)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(ThemeColors.textPrimary)
+        if (this.paused && this.connections.length === 0) {
+          this.emptyMessage('conn-paused-card', tr('updates_paused'))
+        } else if (!this.hasSnapshot && this.refreshFailed) {
+          this.emptyMessage('conn-error-card', tr('rereading_connections'))
+        } else if (!this.hasSnapshot) {
+          this.emptyMessage('conn-loading-card', tr('syncing_connections'))
+        } else if (this.filtered().length === 0) {
+          this.emptyMessage('conn-empty-filtered', tr('no_entries_in_this_category'), tr('no_matching_connections'))
+        } else {
+          List({ space: 10, scroller: this.listScroller }) {
+            Repeat<ConnectionRecord>(this.filtered()).each((row: RepeatItem<ConnectionRecord>) => {
+              // A retained ListItem can keep its old swipe builder after swipeAction is cleared.
+              if (isConnectionActive(this.current(row.item))) {
+                ListItem() {
+                  this.rowCard(row)
                 }
-                .id('conn-loading-card')
-                .width('100%')
-                .constraintSize({ maxWidth: 480 })
-                .padding({ top: 36, bottom: 36, left: 22, right: 22 })
-                .backgroundColor(ThemeColors.bgCard)
                 .borderRadius(ThemeRadius.card)
-                .alignItems(HorizontalAlign.Center)
-              }
-              .layoutWeight(1)
-              .width('100%')
-              .padding({ left: 16, right: 16, bottom: 24 })
-              .justifyContent(FlexAlign.Center)
-              .alignItems(HorizontalAlign.Center)
-            } else if (this.refreshFailed && !this.hasSnapshot) {
-              ConnectionsEmptyCard({
-                idStr: 'conn-error-card',
-                symbol: $r('sys.symbol.exclamationmark_triangle'),
-                iconColor: ThemeColors.statusError,
-                iconBg: ThemeColors.alertRedBg,
-                title: tr('could_not_load_connections'),
-                desc: tr('try_again_later'),
-                btnLabel: tr('retry'),
-                primaryBtn: true,
-                onAction: (): void => {
-                  this.onReload();
+                .clip(true)
+                .swipeAction({
+                  end: this.buildSwipeDisconnect(row.item.id),
+                  onOffsetChange: (offset: number): void => this.swipeOffset(row.item.id, offset)
+                })
+              } else {
+                ListItem() {
+                  this.rowCard(row)
                 }
-              })
-            } else if (this.filtered().length === 0) {
-              ConnectionsEmptyCard({
-                idStr: 'conn-empty-filtered',
-                symbol: this.searchQuery.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.link'),
-                iconColor: ThemeColors.textMuted,
-                iconBg: ThemeColors.bgCard,
-                title: this.searchQuery.trim().length > 0 ? tr('no_matching_connections') : tr('no_entries_in_this_category'),
-                desc: this.searchQuery.trim().length > 0 ?
-                  tr('connection_search_hint') : tr('new_requests_appear_here_automatically'),
-                btnLabel: this.searchQuery.trim().length > 0 ? tr('clear_search') : '',
-                primaryBtn: false,
-                framed: false,
-                alignTop: this.searchQuery.trim().length > 0,
-                onAction: (): void => {
-                  this.onClearSearch();
-                }
-              })
-            } else {
-              List({ space: 10, scroller: this.listScroller }) {
-                Repeat<ConnectionRecord>(this.filtered()).each((row: RepeatItem<ConnectionRecord>) => {
-                  // A retained ListItem can keep its old swipe builder after swipeAction is cleared.
-                  if (isConnectionActive(this.current(row.item))) {
-                    ListItem() {
-                      this.rowCard(row)
-                    }
-                    .borderRadius(ThemeRadius.card)
-                    .clip(true)
-                    .swipeAction({
-                      end: this.buildSwipeDisconnect(row.item.id),
-                      onOffsetChange: (offset: number): void => this.swipeOffset(row.item.id, offset)
-                    })
-                  } else {
-                    ListItem() {
-                      this.rowCard(row)
-                    }
-                  }
-                }).key((item: ConnectionRecord): string => item.id)
               }
-              .width('100%')
-              .layoutWeight(1)
-              .lanes(isMediumOrLarger(this.widthBp) ? 2 : 1, pageCardGap(this.widthBp))
-              .contentStartOffset(2)
-              .contentEndOffset(this.refreshFailed && this.hasSnapshot ? 84 : 24)
-              .scrollBar(BarState.Off)
-            }
+            }).key((item: ConnectionRecord): string => item.id)
           }
           .width('100%')
-          .height('100%')
-          if (this.refreshFailed && this.hasSnapshot) {
-            Row({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-                .fontSize(16)
-                .fontColor([ThemeColors.statusError])
-              Text(tr('refresh_failed_showing_previous_entries'))
-                .fontSize(ThemeFont.caption)
-                .fontColor(ThemeColors.textSecondary)
-                .layoutWeight(1)
-              Button(tr('retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-                .id('conn-refresh-retry')
-                .height(ThemeSpacing.touchMinHeight)
-                .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
-                .fontColor(ThemeColors.accentText)
-                .accessibilityText(tr('reload_connections'))
-                .onClick((): void => { this.onReload(); })
-            }
-            .id('conn-refresh-status')
-            .width('100%')
-            .constraintSize({ maxWidth: 480 })
-            .padding({ left: 16, right: 8, top: 4, bottom: 4 })
-            .backgroundColor(ThemeColors.bgCard)
-            .borderRadius(ThemeRadius.card)
-            .shadow({ radius: 14, color: '#1A000000', offsetY: 3 })
-            .margin({ bottom: 14 })
-          }
+          .layoutWeight(1)
+          .lanes(isMediumOrLarger(this.widthBp) ? 2 : 1, pageCardGap(this.widthBp))
+          .contentStartOffset(2)
+          .contentEndOffset(24)
+          .scrollBar(BarState.Off)
         }
-        .width('100%')
-        .layoutWeight(1)
       }
     }
     .width('100%')

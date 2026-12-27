@@ -1,10 +1,14 @@
+import { ListSearchField } from './ListSearchField';
+import { LengthMetrics, window } from '@kit.ArkUI';
+import { LogEmptyState } from './LogEmptyState';
+import { UpdateDelay } from './UpdateDelay';
 import { ToolbarAction } from './ToolbarAction';
 import { SegmentedControl, SegmentOption } from './SegmentedControl';
 import { tr, formatClockTime, formatLogLevel, formatLogMessage, LogEntry, LogLevel, LogRow } from '@proxypane/contract';
 import { LogListSource } from '../control/LogListSource';
 import {
   isMediumOrLarger, pageCardGap, pageSidePadding, panelBackground, panelRadius, ThemeColors, ThemeFont,
-  ThemeRadius, ThemeSpacing
+  ThemeMotion, ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
 
 type FilterLevel = LogLevel | 'all';
@@ -26,6 +30,8 @@ function levelColor(level: LogLevel): Resource {
 
 @ComponentV2
 export struct LogsPage {
+  @Env(SystemProperties.WINDOW_AVOID_AREA) avoidArea: window.UIEnvWindowAvoidAreaInfoVP;
+  @Local private emptyArea: Area | undefined = undefined;
   @Param fontScale: number = 1;
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Param bottomInset: number = 0;
@@ -45,7 +51,8 @@ export struct LogsPage {
   @Param autoPullLogs: boolean = false;
   @Param canPullLogs: boolean = false;
   @Param serviceEnded: boolean = false;
-  @Param failed: boolean = false;
+  @Param readFailed: boolean = false;
+  @Param delayed: boolean = false;
   @Param cleared: boolean = false;
   @Local private following: boolean = true;
   private streamReady: boolean = false;
@@ -57,6 +64,8 @@ export struct LogsPage {
   @Event onPullLogs: () => void = (): void => {};
   @Event onFilter: (level: FilterLevel) => void = (): void => {};
   @Event onSearch: (query: string) => void = (): void => {};
+  @Event onClearSearch: () => void = (): void => {};
+  @BuilderParam searchAction: () => void;
   @BuilderParam processPanel: () => void;
 
   aboutToAppear(): void {
@@ -82,12 +91,26 @@ export struct LogsPage {
   @SyncMonitor('bottomInset', 'searching')
   private alignTail(): void {
     if (this.streamReady && this.following && !this.userScrolling && this.source.totalCount() > 0) {
-      this.stream.scrollToIndex(this.source.totalCount() - 1, false, ScrollAlign.END);
+      this.stream.scrollToIndex(this.tailIndex(this.source.totalCount()), false, ScrollAlign.END);
     }
   }
 
+  private loadFailed(): boolean {
+    return this.readFailed && this.canPullLogs && !this.hasEntries && !this.cleared;
+  }
+
+  // Only an interrupted one-shot read has a cursor that needs a manual continuation.
+  private canContinue(): boolean {
+    return this.readFailed && this.canPullLogs && this.hasEntries && !this.autoPullLogs;
+  }
+
+  private tailIndex(count: number): number {
+    return this.canContinue() ? count : Math.max(0, count - 1);
+  }
+
   private emptyText(): string {
-    if (this.failed && this.canPullLogs) return tr('could_not_read_logs');
+    if (this.loadFailed()) return tr(this.autoPullLogs ? 'rereading_logs' : 'could_not_read_logs');
+    if (this.canContinue()) return tr('no_matching_read_logs');
     if (this.hasEntries) {
       if (this.query.trim().length > 0) return tr('no_matching_logs');
       if (this.filter !== 'all') return tr('no_logs_at_level', [String(formatLogLevel(this.filter))]);
@@ -97,49 +120,58 @@ export struct LogsPage {
     return this.canPullLogs ? tr('no_kernel_logs') : tr('connect_to_view_logs');
   }
 
+  @Computed
+  get compactHeight(): number | undefined {
+    if (!this.emptyArea || this.entries.length > 0) return undefined;
+    // The keyboard can cover part of the panel without resizing it.
+    const keyboard = this.avoidArea?.keyboard.bottomRect;
+    const height = Number(this.emptyArea.height);
+    const visible = keyboard && keyboard.height > 0 ?
+      Math.min(height, keyboard.top - Number(this.emptyArea.globalPosition.y)) : height;
+    // Allow for the vertical padding, icon, gap and one line of scaled text.
+    if (visible >= 28 + 24 + 48 + 14 + 24 * Math.max(1, this.fontScale)) return undefined;
+    return Math.max(0, Math.floor(visible));
+  }
+
+  @Builder
+  private readAction() {
+    Button(tr(this.hasEntries ? 'continue_loading' : 'reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+      .id(this.hasEntries ? 'logs-continue-btn' : 'logs-retry-btn')
+      .constraintSize({ minHeight: this.compactHeight === undefined ? ThemeSpacing.touchMinHeight :
+        Math.min(this.compactHeight, ThemeSpacing.touchMinHeight), minWidth: 84 })
+      .fontSize(ThemeFont.button)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(ThemeColors.accentText)
+      .onClick((): void => { this.onPullLogs(); })
+  }
+
   @Builder
   private emptyStream() {
-    Column({ space: 10 }) {
-      Column() {
-        SymbolGlyph(this.failed && this.canPullLogs ? $r('sys.symbol.exclamationmark_triangle') :
-          (this.query.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.doc_text')))
-          .fontSize(22)
-          .fontColor([this.failed && this.canPullLogs ? ThemeColors.statusError : ThemeColors.textMuted])
-          .accessibilityLevel('no')
+    Column() {
+      Flex({
+        direction: this.compactHeight === undefined ? FlexDirection.Column : FlexDirection.Row,
+        space: { main: LengthMetrics.vp(10) },
+        alignItems: ItemAlign.Center,
+        justifyContent: this.compactHeight === undefined && !this.loadFailed() && this.query.trim().length > 0 ?
+          FlexAlign.Start : FlexAlign.Center
+      }) {
+        LogEmptyState({
+          title: this.emptyText(), textId: 'logs-empty-title', widthBp: this.widthBp,
+          inline: this.compactHeight !== undefined,
+          icon: this.loadFailed() || this.canContinue() ? undefined :
+            (this.query.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.doc_text'))
+        })
+        if ((this.loadFailed() && !this.autoPullLogs) || this.canContinue()) {
+          this.readAction()
+        }
       }
-      .width(48)
-      .height(48)
-      .borderRadius(ThemeRadius.pill)
-      .backgroundColor(this.failed && this.canPullLogs ? ThemeColors.alertRedBg :
-        (isMediumOrLarger(this.widthBp) ? ThemeColors.bgSub : ThemeColors.bgCard))
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .margin({ bottom: 4 })
-
-      Text(this.emptyText())
-        .fontSize(16)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(ThemeColors.textPrimary)
-        .textAlign(TextAlign.Center)
-      if (this.failed && this.canPullLogs) {
-        Button(tr('reload'))
-          .id('logs-retry-btn')
-          .height(38)
-          .padding({ left: 20, right: 20 })
-          .borderRadius(ThemeRadius.pill)
-          .fontSize(ThemeFont.body)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(ThemeColors.accentText)
-          .backgroundColor(isMediumOrLarger(this.widthBp) ? ThemeColors.bgSub : ThemeColors.bgCard)
-          .margin({ top: 4 })
-          .onClick((): void => { this.onPullLogs(); })
-      }
+      .width('100%').height(this.compactHeight ?? '100%')
+      .padding(this.compactHeight === undefined ?
+        { left: 22, right: 22, top: this.query.trim().length > 0 ? 28 : 20, bottom: 24 } : { left: 12, right: 12 })
     }
     .id('logs-empty')
     .width('100%').height('100%')
-    .padding({ left: 22, right: 22, top: this.query.trim().length > 0 ? 28 : 20, bottom: 24 })
-    .justifyContent(this.query.trim().length > 0 ? FlexAlign.Start : FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
+    .onAreaChange((_old: Area, area: Area): void => { this.emptyArea = area; })
   }
 
   @Builder
@@ -208,45 +240,49 @@ export struct LogsPage {
       })
     }
     if (this.searching) {
-      Search({ value: this.query, placeholder: tr('search_domains_rules_or_errors') })
-        .id('logs-search-input')
-        .cancelButton({ style: CancelButtonStyle.INPUT })
-        .height(ThemeSpacing.touchMinHeight)
-        .margin({ top: 0, bottom: 0 })
-        .searchIcon({ size: 17, color: ThemeColors.textMuted })
-        .placeholderColor(ThemeColors.textMuted)
-        .fontColor(ThemeColors.textPrimary)
-        .backgroundColor(isMediumOrLarger(this.widthBp) ? ThemeColors.bgCanvas : ThemeColors.bgCard)
-        .onChange((value: string): void => { this.onSearch(value); })
-        .transition(TransitionEffect.OPACITY)
+      ListSearchField({
+        idPrefix: 'logs',
+        placeholder: tr('search_domains_rules_or_errors'),
+        query: this.query,
+        fieldColor: isMediumOrLarger(this.widthBp) ? ThemeColors.bgCanvas : ThemeColors.bgCard,
+        onChangeQuery: (value: string): void => { this.onSearch(value); },
+        onClear: (): void => { this.onClearSearch(); }
+      })
+      .width('100%')
+      .transition(ThemeMotion.slideFade(-8))
     }
   }
 
   @Builder
   private kernelHeader() {
     Row({ space: 8 }) {
-      Text(tr('kernel_logs'))
-        .fontSize(ThemeFont.rowLabel)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(ThemeColors.textPrimary)
-      if (this.canPullLogs) {
-        Blank()
-        Text(tr('auto_refresh')).fontSize(ThemeFont.caption).fontColor(ThemeColors.textSecondary)
-        Toggle({ type: ToggleType.Switch, isOn: this.autoPullLogs })
-          .id('auto-logs-toggle')
-          .accessibilityText(tr('auto_refresh_kernel_logs'))
-          .onChange((isOn: boolean): void => { this.onToggleAutoPull(isOn); })
-      } else {
-        Text(this.serviceEnded ? tr('connection_ended_read_only') : tr('disconnected'))
-          .fontSize(ThemeFont.caption)
-          .fontColor(ThemeColors.textMuted)
+      Row() {
+        Text(tr('kernel_logs'))
+          .fontSize(ThemeFont.rowLabel)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(ThemeColors.textPrimary)
+        if (this.delayed) {
+          UpdateDelay({ keyPrefix: 'logs' })
+            .flexShrink(1)
+        }
       }
+      .layoutWeight(1)
+      this.searchAction()
+      // Reserve room for the expanded delay indicator even before a read fails.
+      if (!this.split || this.widthBp >= WidthBreakpoint.WIDTH_LG) {
+        Text(tr('auto_refresh')).fontSize(ThemeFont.caption).fontColor(ThemeColors.textSecondary)
+      }
+      Toggle({ type: ToggleType.Switch, isOn: this.canPullLogs && this.autoPullLogs })
+        .id('auto-logs-toggle')
+        .enabled(this.canPullLogs)
+        .accessibilityText(tr('auto_refresh_kernel_logs'))
+        .onChange((isOn: boolean): void => { this.onToggleAutoPull(isOn); })
     }
     .width('100%')
     .constraintSize({ minHeight: 56 })
-    .padding({ left: 16, right: 12 })
+    // The native switch track is inset by 2 vp.
+    .padding({ left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal - 2 })
     Divider().color(ThemeColors.divider).strokeWidth('1px')
-      .margin(isMediumOrLarger(this.widthBp) ? 0 : { left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal })
   }
 
   @Builder
@@ -292,7 +328,7 @@ export struct LogsPage {
   private streamContent() {
     Stack({ alignContent: Alignment.Bottom }) {
       // Keep one list and scroller alive while a filter has no matches.
-      List({ scroller: this.stream, initialIndex: Math.max(0, this.entries.length - 1) }) {
+      List({ scroller: this.stream, initialIndex: this.tailIndex(this.entries.length) }) {
         LazyForEach(this.source, (row: LogRow) => {
           ListItem() {
             Column() {
@@ -305,6 +341,15 @@ export struct LogsPage {
               { left: ThemeSpacing.pageHorizontal, right: ThemeSpacing.pageHorizontal })
           }
         }, (row: LogRow): string => this.source.key(row))
+        if (this.entries.length > 0 && this.canContinue()) {
+          ListItem() {
+            Row() {
+              this.readAction()
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.Center)
+          }
+        }
       }
       .divider({ strokeWidth: '1px', color: ThemeColors.divider,
         startMargin: isMediumOrLarger(this.widthBp) ? 0 : ThemeSpacing.pageHorizontal,
@@ -337,13 +382,8 @@ export struct LogsPage {
       .onAppear((): void => { this.streamReady = true; })
       if (this.entries.length === 0) {
         this.emptyStream()
-      } else if (this.failed && this.canPullLogs) {
-        Button(tr('read_failed_tap_to_refresh'))
-          .id('logs-refresh-btn')
-          .fontColor(ThemeColors.statusError).backgroundColor(ThemeColors.alertRedBg)
-          .margin({ bottom: this.bottomInset + 12 })
-          .onClick((): void => { this.onPullLogs(); })
-      } else if (!this.following) {
+      }
+      if (this.entries.length > 0 && !this.following) {
         Button(tr('jump_to_latest'))
           .id('logs-latest-btn')
           .height(42).margin({ bottom: this.bottomInset + 12 })
@@ -374,7 +414,9 @@ export struct LogsPage {
       }
       Row({ space: pageCardGap(this.widthBp) }) {
         Column() {
-          this.kernelHeader()
+          if (isMediumOrLarger(this.widthBp)) {
+            this.kernelHeader()
+          }
           if (isMediumOrLarger(this.widthBp) && (this.showLevels() || this.searching)) {
             Column({ space: 10 }) {
               this.filters()

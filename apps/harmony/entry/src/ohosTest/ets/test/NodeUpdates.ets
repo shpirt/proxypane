@@ -1,7 +1,7 @@
 import { KeyCode } from '@kit.InputKit';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
-import { inside, nodes, required, restart, tab, tap } from './Actions';
-import { gone } from './Checks';
+import { appLabel, captureFeedback, inside, nodes, required, restart, tab, tap } from './Actions';
+import { bounds, gone, keyboard } from './Checks';
 import { option, selected } from './Offline';
 
 async function publish(phase: string): Promise<void> {
@@ -33,6 +33,63 @@ async function openExit(driver: Driver): Promise<void> {
   await required(driver, 'global-exit-item-0');
 }
 
+async function readFeedback(driver: Driver, first: string): Promise<void> {
+  await publish('unreadable');
+  await inside(driver, 'nodes-error-card', await appLabel('profile_unavailable'));
+  await gone(driver, 'nodes-empty-import-btn');
+  await gone(driver, 'nodes-no-groups-card');
+  await publish('unselected');
+  await inside(driver, 'nodes-error-card', await appLabel('no_profile_selected'));
+  await gone(driver, 'nodes-reload-btn');
+  await captureFeedback(driver, 'nodes-unselected');
+  await tap(driver, 'nodes-manage-btn');
+  await required(driver, 'profile-card-0');
+  if (!await driver.waitForComponent(ON.id('profiles-error-banner').text(await appLabel('error_invalid_json')), 3000)) {
+    throw new Error('Missing import error on the profiles page');
+  }
+  await tab(driver, 'nodes');
+  await publish('empty');
+  await inside(driver, 'nodes-no-groups-card', await appLabel('no_groups_in_this_profile'));
+  await gone(driver, 'nodes-reload-btn');
+  await tab(driver, 'home');
+  await inside(driver, 'home-policy-groups-row', (await appLabel('group_count')).replace('{0}', '0'));
+  await tab(driver, 'nodes');
+  await publish('read-error');
+  await inside(driver, 'nodes-error-card', await appLabel('groups_read_failed'));
+  await gone(driver, 'nodes-no-groups-card');
+  await gone(driver, 'nodes-refresh-status');
+  await captureFeedback(driver, 'nodes-read-error');
+  await tab(driver, 'home');
+  await inside(driver, 'home-policy-groups-row', '—');
+  await tab(driver, 'nodes');
+  await tap(driver, 'nodes-reload-btn');
+  await inside(driver, first, 'Atlas');
+  await gone(driver, 'nodes-error-card');
+
+  await tap(driver, 'nodes-search-toggle-btn');
+  await (await required(driver, 'nodes-search-input')).inputText('Atlas', { paste: true });
+  await gone(driver, 'node-0-1');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Search did not settle');
+  const keyboardTop = await keyboard(driver, true);
+  const before = await bounds(driver, first);
+  await publish('refresh-error');
+  await inside(driver, first, '5 ms');
+  await inside(driver, first, 'Atlas');
+  await selected(driver, first, true);
+  await gone(driver, 'node-0-1');
+  await gone(driver, 'nodes-error-card');
+  await gone(driver, 'nodes-reload-btn');
+  await gone(driver, 'nodes-refresh-status');
+  await gone(driver, 'nodes-refresh-retry');
+  const after = await bounds(driver, first);
+  if (after.bottom > keyboardTop || Math.abs(after.top - before.top) > 2) {
+    throw new Error('Refresh failure moved or obscured the search result');
+  }
+  await captureFeedback(driver, 'nodes-refresh-error');
+  await tap(driver, 'nodes-search-toggle-btn');
+  await inside(driver, 'node-0-1', 'Beryl');
+}
+
 export async function nodeUpdates(driver: Driver): Promise<void> {
   await nodes(driver);
   const first = 'node-0-0';
@@ -40,6 +97,7 @@ export async function nodeUpdates(driver: Driver): Promise<void> {
   await inside(driver, first, 'Atlas');
   await inside(driver, first, 'socks');
   await inside(driver, first, '42 ms');
+  await readFeedback(driver, first);
   await publish('grid');
   await inside(driver, first, 'http');
   await inside(driver, first, '33 ms');

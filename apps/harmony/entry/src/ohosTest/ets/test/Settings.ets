@@ -3,7 +3,7 @@ import { SettingsSignals, settingsSignals } from './SettingsSignals';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { parseSessionPreferences, SessionPreferences } from '@proxypane/contract';
 import { HarmonyPreferencesStorage } from '../../../main/ets/control/HarmonyPreferencesStorage';
-import { appLabel, inside, nodes, reopenDuringExit, required, restart, tab, tap } from './Actions';
+import { appLabel, captureFeedback, inside, nodes, reopenDuringExit, required, restart, tab, tap } from './Actions';
 import { bounds, gone, keyboard, openSetting } from './Checks';
 import { option, selected } from './Offline';
 
@@ -28,7 +28,7 @@ export async function filter(driver: Driver): Promise<void> {
   await inside(driver, 'node-0-0', 'Atlas');
   await gone(driver, 'node-1-0');
   await tap(driver, 'nodes-search-toggle-btn');
-  await (await required(driver, 'nodes-search-input')).inputText('Auto');
+  await (await required(driver, 'nodes-search-input')).inputText('Auto', { paste: true });
   if (!await driver.waitForComponent(ON.text('Beryl').within(ON.id('node-1-0')), 3000)) {
     throw new Error('N04_SEARCH_MISSING_BERYL');
   }
@@ -39,17 +39,6 @@ export async function filter(driver: Driver): Promise<void> {
   await gone(driver, 'node-1-0');
   await tap(driver, 'nodes-search-toggle-btn');
   await gone(driver, 'nodes-search-input');
-  if (!await driver.waitForIdle(400, 3500)) throw new Error('Nodes search did not settle');
-  const before = await bounds(driver, 'node-0-0');
-  const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
-  entry.context.eventHub.emit('ui-home-sample', 'nodes-stale');
-  await inside(driver, 'nodes-refresh-status', await appLabel('refresh_failed_showing_previous_entries'));
-  await inside(driver, 'node-0-0', 'Atlas');
-  const after = await bounds(driver, 'node-0-0');
-  if (Math.abs(before.top - after.top) > 2) throw new Error('Refresh failure moved the first node');
-  await tap(driver, 'nodes-refresh-retry');
-  await gone(driver, 'nodes-refresh-status');
-  await inside(driver, 'node-0-0', 'Atlas');
 }
 
 async function prefs(): Promise<SessionPreferences> {
@@ -106,6 +95,27 @@ export async function settings(driver: Driver): Promise<void> {
   await rejectPolicy(driver, 'policy_global_no_proxy', 'error_no_proxy_outbound',
     (): Promise<void> => tap(driver, 'mode-global-btn'));
   await selected(driver, 'mode-rule-btn', true);
+  signals.permissionFailure = true;
+  try {
+    await openSetting(driver, 'notify');
+    const error = await required(driver, 'notification-error');
+    if (await error.getText() !== await appLabel('could_not_check_notification_permission')) {
+      throw new Error('Missing permission read feedback');
+    }
+    await captureFeedback(driver, 'notify-read-error');
+    const button = 'notification-action-btn';
+    const initial = await bounds(driver, button);
+    signals.permissionFailure = false;
+    await tap(driver, button);
+    await gone(driver, 'notification-error');
+    if (await (await required(driver, 'notification-status-text')).getText() !== await appLabel('off') ||
+      Math.abs((await bounds(driver, button)).top - initial.top) > 2) throw new Error('Permission retry moved');
+    const beforeDismiss = signals.dismissals;
+    await tap(driver, close);
+    await dismissed(driver, signals, beforeDismiss);
+  } finally {
+    signals.permissionFailure = false;
+  }
   await openSetting(driver, 'dns');
   await required(driver, 'dns-profile-btn');
   await reopenDuringExit(driver, 'dns', 'dns-profile-btn');
@@ -142,13 +152,24 @@ export async function settings(driver: Driver): Promise<void> {
   const save = 'probe-url-save-btn';
   if (await (await required(driver, save)).isEnabled()) throw new Error('Empty URL accepted');
   await input.inputText('invalid', { paste: true });
+  const keyboardTop = uiSignals().width === 'sm' ? await keyboard(driver, true) : 0;
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Probe input moving');
+  const field = await bounds(driver, 'probe-url-input');
   const label = ON.text(await appLabel('probe_url'));
   const heading = await driver.findComponent(label);
   if (!heading) throw new Error('Missing sheet title');
   const title = await heading.getBounds();
   const before = await bounds(driver, close);
   await tap(driver, save);
-  await required(driver, 'probe-sheet-error');
+  const feedback = await required(driver, 'probe-sheet-error');
+  await captureFeedback(driver, 'probe-url-error');
+  const correction = await feedback.getBounds();
+  const current = await bounds(driver, 'probe-url-input');
+  if (await feedback.getText() !== await appLabel('probe_url_error') || correction.bottom > current.top + 2 ||
+    correction.top < before.bottom || Math.abs(current.top - field.top) > 2 ||
+    (keyboardTop && current.bottom > keyboardTop + 2) || !await input.isFocused() || await input.getText() !== 'invalid') {
+    throw new Error('Probe feedback or input moved out of view');
+  }
   const after = await bounds(driver, close);
   const checked = await driver.findComponent(label);
   if (!checked || Math.abs((await checked.getBounds()).top - title.top) > 2) throw new Error('Title moved');
@@ -197,7 +218,13 @@ export async function settings(driver: Driver): Promise<void> {
 
 async function manual(driver: Driver, text: string): Promise<void> {
   await tap(driver, 'app-proxy-open-manual-row');
-  await (await required(driver, 'manual-bundle-input')).inputText(text, { paste: true });
+  const input = await required(driver, 'manual-bundle-input');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Manual sheet still opening');
+  await input.inputText(text, { paste: true });
+  if (!await driver.waitForComponent(ON.id('manual-bundle-input').text(text), 3000) ||
+    !await driver.waitForComponent(ON.id('manual-bundle-submit-btn').enabled(true), 3000)) {
+    throw new Error('Manual bundle draft not ready');
+  }
   await tap(driver, 'manual-bundle-submit-btn');
 }
 
@@ -217,8 +244,25 @@ async function editable(driver: Driver): Promise<void> {
   await required(driver, 'app-proxy-empty-warn');
 }
 
+async function checkAppScope(driver: Driver, key: string): Promise<void> {
+  await selected(driver, 'app-proxy-mode-profile', true);
+  if (!await driver.waitForComponent(ON.id('app-proxy-scope-hint').text(await appLabel(key)), 3000)) {
+    throw new Error('Expected app scope ' + key);
+  }
+}
+
+export async function appsWithoutProfiles(driver: Driver): Promise<void> {
+  await tap(driver, 'home-import-local-btn');
+  if (!await driver.waitForComponent(ON.id('home-profile-error-banner').text(await appLabel('error_invalid_json')), 3000)) {
+    throw new Error('Missing invalid import feedback before checking app scope');
+  }
+  await openSetting(driver, 'app-proxy');
+  await checkAppScope(driver, 'no_profiles_yet');
+}
+
 export async function apps(driver: Driver): Promise<void> {
   await tap(driver, 'home-app-proxy-card');
+  await checkAppScope(driver, 'app_scope_no_list');
   await tap(driver, 'app-proxy-mode-except');
   await selected(driver, 'app-proxy-mode-except', true);
   await rejectPolicy(driver, 'unsupported:apps.self_excluded', 'error_apps_self_excluded', async (): Promise<void> => {
@@ -264,6 +308,7 @@ export async function capacity(driver: Driver): Promise<void> {
     (await prefs()).appProxyOnlyBundles.join(',') !== original.join(',')) {
     throw new Error('Over-limit batch must be rejected in full');
   }
+  await captureFeedback(driver, 'bundle-error');
   await tap(driver, 'manual-bundle-cancel-btn');
   await gone(driver, 'manual-bundle-input');
   await keyboard(driver, false);

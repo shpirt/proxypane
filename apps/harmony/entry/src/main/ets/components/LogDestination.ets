@@ -1,10 +1,10 @@
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { tr, CoreDescriptor, LogLevel, LogRow, UiLogState, visibleLogRows } from '@proxypane/contract';
 import { copyLogRows, HistoryView, LogSession } from '../control/LogSession';
-import { isMediumOrLarger, standardContentMaxWidth, ThemeSpacing } from '../theme/ThemeTokens';
+import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeMotion, ThemeSpacing } from '../theme/ThemeTokens';
 import { LogsPage } from './LogsPage';
 import { ProcessLogPanel } from './ProcessLogPanel';
-import { ToolbarAction } from './ToolbarAction';
+import { RefreshAction, ToolbarAction } from './ToolbarAction';
 import { UtilityHeader } from './UtilityHeader';
 
 @ComponentV2
@@ -46,7 +46,10 @@ struct HistoryPanel {
       liveKey: this.connected ? this.history.liveKey : '',
       readFailed: this.history.failed,
       coreDescriptor: this.coreDescriptor,
-      onRefresh: (): void => { this.session?.refreshHistory(); },
+      onRefresh: (): void => {
+        const view = this.session?.refreshHistory();
+        if (view?.failed && view.groups.length > 0) this.notify(tr('process_refresh_failed'));
+      },
       onClear: (): void => { this.clear(); }
     })
   }
@@ -111,6 +114,11 @@ export struct LogDestination {
   @Builder
   private buildLogMenu() {
     Menu() {
+      if (!isMediumOrLarger(this.widthBp)) {
+        MenuItem({ content: tr('process_logs'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.arrow_counterclockwise_clock')) })
+          .id('process-logs-menu-item')
+          .onClick((): void => { this.onOpenHistory(); })
+      }
       MenuItem({ content: tr('copy_visible_logs'), symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_square')) })
         .id('copy-visible-logs-btn')
         .enabled(this.rows().length > 0)
@@ -133,53 +141,76 @@ export struct LogDestination {
     }
   }
 
-  private processPanelSelected(): boolean {
-    return this.processOpen && isMediumOrLarger(this.widthBp);
+  private setAutoPull(enabled: boolean): void {
+    if (!this.connected || this.autoPullLogs === enabled) return;
+    this.autoPullLogs = enabled;
+    this.session?.setAutomatic(enabled);
+  }
+
+  private updatesDelayed(): boolean {
+    return this.connected && this.autoPullLogs && (this.logView.automaticFailures ?? 0) >= 2;
+  }
+
+  private setSearchOpen(open: boolean): void {
+    this.logSearchOpen = open;
+    if (!open) this.logSearch = '';
+  }
+
+  @Builder
+  private buildSearchAction() {
+    Button({ type: ButtonType.Circle }) {
+      if (isMediumOrLarger(this.widthBp)) {
+        SymbolGlyph($r('sys.symbol.magnifyingglass'))
+          .fontSize(18)
+          .fontColor([this.logSearchOpen ? ThemeColors.accentText : ThemeColors.textSecondary])
+      } else {
+        ToolbarAction({ icon: $r('sys.symbol.magnifyingglass'), selected: this.logSearchOpen })
+      }
+    }
+    .id('logs-search-btn')
+    .width(44).height(44)
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .focusable(true)
+    .accessibilitySelected(this.logSearchOpen)
+    .accessibilityText(this.logSearchOpen ? tr('close_search') : tr('search_logs'))
+    .onClick((): void => {
+      this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
+        this.setSearchOpen(!this.logSearchOpen);
+      });
+    })
   }
 
   @Builder
   private buildLogActions() {
     Row({ space: isMediumOrLarger(this.widthBp) ? 8 : 3 }) {
-      Row() {
-        ToolbarAction({
-          icon: $r('sys.symbol.arrow_counterclockwise_clock'),
-          iconSize: isMediumOrLarger(this.widthBp) ? 18 : 20,
-          label: isMediumOrLarger(this.widthBp) ? tr('process_logs') : '',
-          selected: this.processPanelSelected()
-        })
-      }
-      .id('process-logs-btn')
-      .height(44)
-      .focusable(true)
-      .accessibilitySelected(this.processPanelSelected())
-      .accessibilityText(this.processPanelSelected() ? tr('hide_process_logs') : tr('view_process_logs'))
-      .bindTips(tr('process_logs'))
-      .gesture(LongPressGesture({ repeat: false }).onAction((): void => { this.notify(tr('process_logs')); }))
-      .onClick((): void => {
-        if (isMediumOrLarger(this.widthBp)) {
+      if (isMediumOrLarger(this.widthBp)) {
+        Row() {
+          ToolbarAction({
+            icon: $r('sys.symbol.arrow_counterclockwise_clock'),
+            label: tr('process_logs'),
+            selected: this.processOpen
+          })
+        }
+        .id('process-logs-btn')
+        .height(44)
+        .focusable(true)
+        .accessibilitySelected(this.processOpen)
+        .accessibilityText(this.processOpen ? tr('hide_process_logs') : tr('view_process_logs'))
+        .onClick((): void => {
           this.getUIContext().animateTo({ duration: 280, curve: Curve.FastOutSlowIn }, (): void => {
             this.processOpen = !this.processOpen;
           });
-        } else {
-          this.onOpenHistory();
-        }
-      })
-      Row() {
-        ToolbarAction({ icon: $r('sys.symbol.magnifyingglass'), selected: this.logSearchOpen })
+        })
+      } else {
+        this.buildSearchAction()
+        RefreshAction({
+          buttonId: 'logs-pause-toggle-btn',
+          available: this.connected,
+          paused: !this.autoPullLogs,
+          onToggle: (): void => { this.setAutoPull(!this.autoPullLogs); }
+        })
       }
-      .id('logs-search-btn')
-      .accessibilitySelected(this.logSearchOpen)
-      .focusable(true)
-      .width(44).height(44).justifyContent(FlexAlign.Center)
-      .accessibilityText(this.logSearchOpen ? tr('close_search') : tr('search_logs'))
-      .onClick((): void => {
-        this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, (): void => {
-          this.logSearchOpen = !this.logSearchOpen;
-          if (!this.logSearchOpen) {
-            this.logSearch = '';
-          }
-        });
-      })
       Row() {
         ToolbarAction({ icon: $r('sys.symbol.dot_grid_1x2') })
       }
@@ -195,7 +226,10 @@ export struct LogDestination {
   build() {
     if (this.page === 'logs') {
       Column() {
-        UtilityHeader({ page: this.page, widthBp: this.widthBp, onBack: this.onBack }) {
+        UtilityHeader({
+          page: this.page, widthBp: this.widthBp, onBack: this.onBack,
+          delayed: !isMediumOrLarger(this.widthBp) && this.updatesDelayed()
+        }) {
           this.buildLogActions()
         }
         Column() {
@@ -212,15 +246,15 @@ export struct LogDestination {
             autoPullLogs: this.autoPullLogs,
             canPullLogs: this.connected,
             serviceEnded: this.ended,
-            failed: this.logView.failed,
+            readFailed: this.logView.failed && this.logView.automaticFailures === undefined,
+            delayed: this.updatesDelayed(),
             cleared: this.logView.cleared,
-            onToggleAutoPull: (isOn: boolean): void => {
-              this.autoPullLogs = isOn;
-              this.session?.setAutomatic(isOn);
-            },
+            onToggleAutoPull: (isOn: boolean): void => { this.setAutoPull(isOn); },
             onSearch: (value: string): void => { this.logSearch = value; },
+            onClearSearch: (): void => { this.setSearchOpen(false); },
             onFilter: (level: LogLevel | 'all'): void => { this.logFilter = level; },
             onPullLogs: (): void => { this.session?.reader.refresh(); },
+            searchAction: () => { this.buildSearchAction(); },
             processPanel: () => { this.buildProcessPanel(); }
           })
         }

@@ -12,6 +12,50 @@ function catalog(rev, writeBlocked = false, id = 'prof-a') {
   return new ProfileSnapshot({ profiles: [selectedMeta], selectedProfileId: id, selectedMeta, writeBlocked });
 }
 
+test('home keeps the selection through launch and the matching profile through stop', t => {
+  const h = setupHarness();
+  t.after(() => { h.session.dispose(); h.nodesCtrl.dispose(); });
+  const view = new SessionPresentation();
+  const a = { id: 'prof-a', current: { rev: 2 }, quota: { total: 654 } };
+  const b = { id: 'prof-b', current: { rev: 1 } };
+  const list = new ProfileSnapshot({ profiles: [a, b], selectedProfileId: b.id, selectedMeta: b });
+  const state = h.session.snapshot();
+  view.update({ ...state, connectBusy: true, connectionStatus: 'connecting' }, h.session);
+  assert.equal(view.homeProfile(list), b);
+  h.client.connected = true;
+  h.client.connectionStatus = 'connected';
+  h.session.observeStatus('connected');
+  view.update({ ...h.session.snapshot(), snapshotView: makeSnapshot('waiting', 'Idle', '') }, h.session);
+  view.displayStatus = 'connecting';
+  assert.equal(view.homeProfile(list), b, 'the channel can open before the VPN starts');
+  h.session.observeSnapshot(makeSnapshot('session', 'Starting', 'op'));
+  view.update(h.session.snapshot(), h.session);
+  assert.equal(view.homeProfile(list), b, 'Starting can outlast the connect request');
+  const running = { ...makeSnapshot('session', 'Connected', 'op'), profileRef: 'prof-a:r1' };
+  h.session.observeSnapshot(running);
+  view.update(h.session.snapshot(), h.session);
+  assert.equal(view.homeProfile(list), a, 'latest catalog data belongs to the running ID');
+  h.session.observeSnapshot({ ...running, session: { ...running.session, state: 'Stopping' } });
+  const stopping = { ...h.session.snapshot(), stopBusy: true };
+  view.update(stopping, h.session);
+  assert.equal(view.homeProfile(list), a);
+  assert.equal(view.runningProfileId, '', 'the picker must not claim a stopping profile is in use');
+  assert.equal(view.profileNotice(b.id, list), '', 'stopping must not advertise a retry');
+  assert.equal(view.homeProfile(catalog(1, false, b.id)), undefined, 'missing A must not become B');
+  for (const change of [
+    { connectionStatus: 'syncing' },
+    { runningProfileRef: 'prof-b:r1' },
+    { snapshotView: { ...stopping.snapshotView, session: { ...stopping.snapshotView.session, error: 'stop_timeout' } } }
+  ]) {
+    view.update({ ...stopping, ...change }, h.session);
+    assert.equal(view.homeProfile(list), undefined);
+  }
+  view.update({ ...stopping, snapshotView: makeSnapshot('ending', 'Idle', 'op') }, h.session);
+  assert.equal(view.homeProfile(list), b);
+  view.update({ ...stopping, connectionStatus: 'service_ended' }, h.session);
+  assert.equal(view.homeProfile(list), b);
+});
+
 test('home and both pickers distinguish a confirmed running profile from the saved selection', t => {
   const h = setupHarness({ authoritativeStart: true });
   t.after(() => { h.session.dispose(); h.nodesCtrl.dispose(); });

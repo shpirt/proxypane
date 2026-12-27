@@ -161,9 +161,24 @@ const { DiagnosticExporter, saveDiagnosticArchive } = load('DiagnosticExport');
   const actions = { setBusy: value => feedback.push(value), notify: text => feedback.push(text) };
   const exporter = new DiagnosticExporter(actions);
   const logs = { entries: [], missed: 0, failed: false };
-  expected = empty;
   await exporter.run(undefined, context, async () => ({ ...logs }));
   assert.deepEqual(feedback.splice(0), ['无法打开文件选择器']);
+  await exporter.run(ability, context, async () => { throw new Error('private-log-error'); });
+  assert.deepEqual(feedback.splice(0), [true, '导出诊断包失败', false]);
+  const incomplete = { ...logs, entries, source: 'mixed', failed: true };
+  const saved = require('../strings.cjs')()('diagnostics_saved_logs_incomplete');
+  assert.notEqual(saved, '已保存诊断包');
+  expected = buildDiagnosticFiles(context, incomplete, []);
+  for (fault of ['ok', 'cancel', 'copy']) {
+    cleaned = copied = warnings = saves = 0;
+    await exporter.run(ability, context, async () => incomplete);
+    const messages = fault === 'cancel' ? [] : [fault === 'ok' ? saved : '导出诊断包失败'];
+    assert.deepEqual(feedback.splice(0), [true, ...messages, false]);
+    assert.equal(copied, fault === 'ok' ? 1 : 0);
+    assert.equal(cleaned, 1);
+    assert.equal(handles.size, 0);
+  }
+  expected = empty;
   for (fault of ['history', 'cancel', 'picker', 'ok']) {
     cleaned = copied = warnings = saves = 0;
     const running = exporter.run(ability, context, async () => ({ ...logs }));

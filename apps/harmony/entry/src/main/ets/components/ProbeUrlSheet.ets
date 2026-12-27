@@ -88,11 +88,9 @@ export struct ProbeUrlSheet {
               .fontWeight(this.draftUrl !== undefined ?
                 FontWeight.Medium : FontWeight.Regular)
               .fontColor(ThemeColors.textPrimary)
-            Text(tr('custom_https_test_url'))
-              .fontSize(ThemeFont.caption)
-              .fontColor(ThemeColors.textMuted)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            FeedbackLine({
+              errorId: 'probe-sheet-error', message: this.errorText, hint: tr('custom_https_test_url')
+            })
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
@@ -106,7 +104,7 @@ export struct ProbeUrlSheet {
         .id('probe-custom-row-btn')
         .width('100%')
         .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-        .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+        .padding({ left: 16, right: 16, top: 8, bottom: 4 })
         .onClick((): void => {
           if (this.draftUrl === undefined) this.onEdit('');
         })
@@ -129,8 +127,6 @@ export struct ProbeUrlSheet {
             .onChange((value: string): void => {
               this.onEdit(value);
             })
-          FeedbackLine({ errorId: 'probe-sheet-error', message: this.errorText })
-            .padding({ left: 16, right: 16 })
         }
         .width('100%')
       }

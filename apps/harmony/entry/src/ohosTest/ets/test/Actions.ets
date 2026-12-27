@@ -4,6 +4,16 @@ import { i18n } from '@kit.LocalizationKit';
 import { resolveLanguage } from '@proxypane/contract';
 import { abilityDelegatorRegistry, Component, Driver, ON } from '@kit.TestKit';
 
+export async function captureFeedback(driver: Driver, name: string): Promise<void> {
+  // The native navigation transition can outlast the first idle signal.
+  await driver.delayMs(450);
+  await driver.waitForIdle(350, 2000);
+  const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
+  const token = abilityDelegatorRegistry.getArguments().parameters['-s evidence'];
+  const prefix = token && /^[a-f0-9]{24}$/.test(token) ? token + '-' : '';
+  if (!await driver.screenCapture(cache + '/' + prefix + name + '.png')) throw new Error('Missing feedback capture ' + name);
+}
+
 // The outgoing sheet can still match the same component IDs. Wait for the new appearance.
 export async function reopenDuringExit(driver: Driver, key: string, child: string): Promise<void> {
   const signals = settingsSignals();

@@ -56,6 +56,9 @@ def inject_pages(app, fixture):
           const signals = settingsSignals();
           if (signals.manualController === this.manualController) signals.manualController = undefined;
         })''')
+    # A01 exercises a rejected first import without opening the system document picker.
+    replace(root / 'control/ProfileBinding.ets', 'pickProfile(ports.context)',
+            "Promise.resolve<PickedJsonFile>({ name: 'invalid.json', content: '{' })")
     contract = app.parents[1] / 'modules/contract'
     # A minute rollover must not alter the adjacent card between captures.
     replace(contract / 'UiConnectionsController.ts', 'this.state.nowMs = Date.now();',
@@ -63,21 +66,19 @@ def inject_pages(app, fixture):
     nodes = contract / 'UiNodesController.ts'
     replace(nodes, 'this.offlineNodeGroups = visibleOffline;', """this.offlineNodeGroups = visibleOffline;
     this.nodeLatencyMap = { Atlas: { status: 'timeout', delayMs: null, errorCode: '' } };""")
-    logs = root / 'components/LogDestination.ets'
-    replace(logs, 'this.logView = view;', "this.logView = monitoringSignals().longLogs && !view.cleared ? logSample() : view;")
-    replace(logs, '@ComponentV2\nexport struct LogDestination {', '''@ComponentV2
-export struct LogDestination {
-  @Local private signals: MonitoringSignals = monitoringSignals();
-
-  @Monitor('signals.logCount')
-  private publishSample(): void {
-    if (!this.signals.longLogs || this.page !== 'logs') return;
-    this.logView = logSample();
-    this.signals.publishedCount = this.logView.entries.length;
-  }
-''')
-    logs.write_text("import { MonitoringSignals, monitoringSignals } from '../control/MonitoringSignals';\nimport { logSample } from '../control/UITestPages';\n" + logs.read_text())
+    permission = root / 'notification/HarmonyNotificationPort.ets'
+    check = 'async isEnabled(): Promise<boolean> {'
+    replace(permission, check + '\n    return await notificationManager.isNotificationEnabled();', check + """
+    if (settingsSignals().permissionFailure) throw new Error('Simulated permission failure');
+    return false;""")
+    permission.write_text("import { settingsSignals } from '../control/SettingsSignals';\n" + permission.read_text())
+    # Exercise the real reader, automatic timer, pagination and presentation.
     runtime = root / 'control/EntryRuntime.ets'
+    replace(runtime, 'this.client.connected && this.isSessionConnected() ? this.client.currentEpoch :',
+            'monitoringSignals().longLogs ? "sample" :')
+    replace(runtime, 'this.client.pullLogs(cursor, limit)', 'logSample(cursor, limit)')
+    replace(runtime, 'this.client.pullLogs(cursor, 1, true)',
+            'Promise.resolve({ entries: [], nextSeq: cursor, dropped: 0, clearedThrough: cursor })')
     validation = "this.profiles ? this.profiles.validate(policy, ref) : 'store_error'"
     replace(runtime, validation, f"""{{
         const signals = uiSignals();
@@ -94,16 +95,12 @@ export struct LogDestination {
     replace(runtime, 'this.client.connectionCounts()', 'Promise.resolve({ active: 2, closed: 1, all: 3 })')
     runtime.write_text("import { uiSignals } from './UiSignals';\n"
                        "import { monitoringSignals } from './MonitoringSignals';\n"
-                       "import { connectionsSample, rejectClose, historySample } from './UITestPages';\n" + runtime.read_text())
+                       "import { connectionsSample, rejectClose, historySample, logSample } from './UITestPages';\n" + runtime.read_text())
     index = root / 'pages/Index.ets'
     index.write_text("import { monitoringSignals } from '../control/MonitoringSignals';\n" + index.read_text())
     inject_home(index)
-    # N04 uses the existing offline list as the last known data. Only the error
-    # projection is online. A real retry clears the simulated state without a VPN.
-    replace(index, 'display: this.nodeDisplay,\n              isConnected: this.session.online(),',
-            """display: this.nodeDisplay,
-              isConnected: this.session.online() ||
-                (uiSignals().filtered && this.nodes.snapshot.runtimeGroupsState === 'error'),""")
+    replace(index, 'connected: this.session.online(),\n          ended:',
+            'connected: monitoringSignals().longLogs,\n          ended:')
     # Observe presentation requests without exporting files or changing the clipboard.
     replace(index, "this.copyPlainText(tr('visible_logs'), text);",
             "monitoringSignals().share = text.includes('sample.example') ? 'copy' : 'empty';")
@@ -135,17 +132,21 @@ export function writeFilter(value: ConnectionStateFilter): boolean {
 def inject_home(index):
     index.write_text("import { homeSample } from '../control/UITestPages';\n" + index.read_text())
     replace(index, '  aboutToAppear(): void {', '''  private readonly sampleHome = (phase: string): void => {
-    if (phase === 'nodes-stale') {
-      this.runtime.nodesCtrl?.setRoutingReadState('error');
-      return;
-    }
     const state = this.runtime.sessionCtrl?.snapshot();
     if (!state || this.catalog.profiles.length !== 2) throw new Error('Missing home fixture');
     const refreshing = phase === 'refreshing';
-    const running = this.catalog.profiles[['refreshing', 'mismatch', 'revision', 'syncing'].includes(phase) ? 1 : 0];
-    if (refreshing || phase === 'mismatch' || phase === 'offline') {
-      const catalog = this.runtime.profileCtrl?.snapshot();
-      if (!catalog) throw new Error('Missing profile controller');
+    const catalog = this.runtime.profileCtrl?.snapshot();
+    if (!catalog) throw new Error('Missing profile controller');
+    const running = catalog.profiles[['refreshing', 'mismatch', 'revision', 'syncing', 'stopping'].includes(phase) ? 1 : 0];
+    if (phase === 'revision') {
+      // Advance only the local subscription, keeping the service on its original revision.
+      const updated = JSON.parse(JSON.stringify(catalog)) as UiProfileState;
+      const subscription = updated.profiles[1];
+      if (!subscription.current || !subscription.quota) throw new Error('Missing subscription details');
+      subscription.current.rev++;
+      subscription.quota.total = 654;
+      this.catalog = new ProfileSnapshot(updated);
+    } else if (refreshing || phase === 'mismatch' || phase === 'offline') {
       if (refreshing) {
         catalog.profileBusy = true;
         catalog.writeBlocked = true;
@@ -165,6 +166,8 @@ def inject_home(index):
       // The offline coordinator still derives these values from its real state.
       this.session.active = true;
       this.session.displayStatus = state.connectionStatus;
+      this.session.canStart = false;
+      this.session.canCancel = phase === 'starting';
       this.session.canStop = true;
     }
   };

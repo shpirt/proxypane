@@ -454,6 +454,12 @@ export class NodesPresentation {
     const sameRevision = this.initialSync && this.offlineRef.length > 0 && this.offlineRef === profileRef;
     return online && !sameRevision ? this.snapshot.nodeGroups : this.snapshot.offlineNodeGroups;
   }
+
+  groupCount(online: boolean, profileRef: string): number | undefined {
+    if (!online && (!profileRef || this.offlineRef !== profileRef)) return undefined;
+    const count = this.visible(online, profileRef).length;
+    return online && count === 0 && this.snapshot.runtimeGroupsState !== 'loaded' ? undefined : count;
+  }
 }
 
 @ObservedV2
@@ -469,6 +475,8 @@ export struct NodesTab {
   @Local private listWidth: number = 0;
   @Param profilesCount: number = 0;
   @Param profileError: string = '';
+  @Require @Param hasSelectedProfile: boolean;
+  @Param profileUnavailable: boolean = false;
   @Param isConnected: boolean = false;
   @Require @Param groups: NodeGroup[];
   @Require @Param snapshot: UiNodesState;
@@ -482,6 +490,7 @@ export struct NodesTab {
   @Local private searchQuery: string = '';
   @Local private collapsedMatches: string[] = [];
 
+  @Event onOpenProfiles: () => void = (): void => {};
   @Event onOpenAddProfile: () => void = (): void => {};
   @Event onImportLocal: () => void = (): void => {};
   @Event onSaveError: () => void = (): void => {};
@@ -498,12 +507,16 @@ export struct NodesTab {
       nodeSortMode: this.display.sort,
       onSetLayout: (mode: NodeLayoutMode): void => {
         this.display.layout = mode;
-        this.prefs?.updateNodeLayout(mode).catch(() => { this.onSaveError(); });
+        this.prefs?.updateNodeLayout(mode, 'caller').then((saved: boolean): void => {
+          if (!saved && this.display.layout === mode) this.onSaveError();
+        }).catch(() => { this.onSaveError(); });
         this.showNodeSortSheet = false;
       },
       onSetSort: (mode: NodeSortMode): void => {
         this.display.sort = mode;
-        this.prefs?.updateNodeSortMode(mode).catch(() => { this.onSaveError(); });
+        this.prefs?.updateNodeSortMode(mode, 'caller').then((saved: boolean): void => {
+          if (!saved && this.display.sort === mode) this.onSaveError();
+        }).catch(() => { this.onSaveError(); });
         this.showNodeSortSheet = false;
       }
     })
@@ -539,10 +552,6 @@ export struct NodesTab {
     this.searchQuery = value;
   }
 
-  private showingStaleGroups(): boolean {
-    return this.isConnected && this.snapshot.runtimeGroupsState === 'error';
-  }
-
   build() {
     Column() {
       Row() {
@@ -552,7 +561,7 @@ export struct NodesTab {
           .fontColor(ThemeColors.textPrimary)
           .layoutWeight(1)
 
-        if (isControlEnabled(this.core, 'groups') && this.profilesCount > 0 && this.groups.length > 0) {
+        if (isControlEnabled(this.core, 'groups') && this.groups.length > 0) {
           Row({ space: 2 }) {
             Row() {
               ToolbarAction({ icon: $r('sys.symbol.magnifyingglass'), selected: this.searchOpen })
@@ -637,7 +646,7 @@ export struct NodesTab {
         .backgroundColor(ThemeColors.alertAmberBg)
         .borderRadius(ThemeRadius.card)
         .alignItems(HorizontalAlign.Start)
-      } else if (this.profilesCount === 0) {
+      } else if (!this.isConnected && this.profilesCount === 0 && !this.profileUnavailable) {
         ProfileEmptyState({
           widthBp: this.widthBp,
           icon: $r('sys.symbol.worldclock'),
@@ -682,56 +691,29 @@ export struct NodesTab {
             bottom: tabBottomPadding(this.widthBp) })
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
-        } else if (this.isConnected && this.snapshot.runtimeGroupsState === 'error') {
-          Column() {
-            Column({ space: 10 }) {
-              Column() {
-                SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-                  .fontSize(24)
-                  .fontColor([ThemeColors.statusError])
-              }
-              .width(48)
-              .height(48)
-              .borderRadius(ThemeRadius.pill)
-              .backgroundColor(ThemeColors.alertRedBg)
-              .justifyContent(FlexAlign.Center)
-              .alignItems(HorizontalAlign.Center)
-              .margin({ bottom: 4 })
+        } else if (this.isConnected ? this.snapshot.runtimeGroupsState === 'error' : !this.hasSelectedProfile) {
+          Column({ space: 4 }) {
+            Text(tr(this.isConnected ? 'groups_read_failed' :
+              (this.profileUnavailable ? 'profile_unavailable' : 'no_profile_selected')))
+              .fontSize(ThemeFont.body)
+              .fontColor(ThemeColors.textSecondary)
+              .textAlign(TextAlign.Center)
 
-              Text(tr('could_not_load_nodes'))
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(ThemeColors.textPrimary)
-
-              Text(tr('groups_read_failed'))
-                .fontSize(ThemeFont.body)
-                .fontColor(ThemeColors.textSecondary)
-                .textAlign(TextAlign.Center)
-                .lineHeight(20)
-                .margin({ bottom: 8 })
-
-              Button(tr('reload_nodes'))
-                .id('nodes-reload-btn')
-                .height(ThemeSpacing.touchMinHeight)
-                .padding({ left: 24, right: 24 })
-                .borderRadius(ThemeRadius.pill)
-                .fontSize(ThemeFont.button)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(ThemeColors.onAccent)
-                .backgroundColor(ThemeColors.accentFill)
-                .enabled(!this.snapshot.nodesBusy)
-                .onClick((): void => {
-                  this.controller?.runLoadGroups();
-                })
-            }
-            .id('nodes-error-card')
-            .width('100%')
-            .constraintSize({ maxWidth: 480 })
-            .padding({ top: 36, bottom: 36, left: 22, right: 22 })
-            .backgroundColor(ThemeColors.bgCard)
-            .borderRadius(ThemeRadius.card)
-            .alignItems(HorizontalAlign.Center)
+            Button(tr(this.isConnected ? 'reload' : (this.profileUnavailable ? 'manage_profiles' : 'select_profile')),
+              { buttonStyle: ButtonStyleMode.TEXTUAL })
+              .id(this.isConnected ? 'nodes-reload-btn' : 'nodes-manage-btn')
+              .height(ThemeSpacing.touchMinHeight)
+              .padding({ left: 16, right: 16 })
+              .fontSize(ThemeFont.button)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(ThemeColors.accentText)
+              .enabled(!this.snapshot.nodesBusy && !this.snapshot.nodesProbeBusy)
+              .onClick((): void => {
+                if (this.isConnected) this.controller?.runLoadGroups();
+                else this.onOpenProfiles();
+              })
           }
+          .id('nodes-error-card')
           .layoutWeight(1)
           .width('100%')
           .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp),
@@ -765,6 +747,7 @@ export struct NodesTab {
                 .textAlign(TextAlign.Center)
                 .lineHeight(20)
             }
+            .id('nodes-no-groups-card')
             .width('100%')
             .constraintSize({ maxWidth: 480 })
             .padding({ top: 36, bottom: 36, left: 22, right: 22 })
@@ -888,31 +871,8 @@ export struct NodesTab {
           if (width > 0 && width !== this.listWidth) this.listWidth = width;
         })
         .contentStartOffset(4)
-        .contentEndOffset(this.showingStaleGroups() ? 8 : tabBottomPadding(this.widthBp))
+        .contentEndOffset(tabBottomPadding(this.widthBp))
         .scrollBar(BarState.Off)
-
-        if (this.showingStaleGroups()) {
-          Row({ space: 8 }) {
-            Text(tr('refresh_failed_showing_previous_entries'))
-              .fontSize(ThemeFont.caption)
-              .fontColor(ThemeColors.statusWarn)
-              .layoutWeight(1)
-            Button(tr('retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .id('nodes-refresh-retry')
-              .height(ThemeSpacing.touchMinHeight)
-              .constraintSize({ minWidth: ThemeSpacing.touchMinHeight })
-              .fontColor(ThemeColors.accentText)
-              .accessibilityText(tr('reload_nodes'))
-              .onClick((): void => { this.controller?.runLoadGroups(); })
-          }
-          .id('nodes-refresh-status')
-          .constraintSize({ maxWidth: 480 })
-          .padding({ left: 16, right: 8, top: 4, bottom: 4 })
-          .backgroundColor(ThemeColors.bgCard)
-          .borderRadius(ThemeRadius.card)
-          .margin({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp),
-            bottom: tabBottomPadding(this.widthBp) })
-        }
       }
     }
     .width('100%')

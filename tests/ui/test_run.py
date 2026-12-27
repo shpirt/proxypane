@@ -108,7 +108,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(classify(error('N04', 'Wrong window breakpoint'), 'N04'), 'wrong window breakpoint')
 
     def test_page_scope_and_isolated_keyboard_cases(self):
-        self.assertEqual(cases_for('medium'), ('C01', 'L02'))
+        self.assertEqual(cases_for('medium'), ('C01', 'L02', 'L03'))
         self.assertEqual(cases_for('unclipped'), ('C01',))
         self.assertEqual(cases_for('pages'), ('N04', 'H03', 'S01', 'A01', 'A01Capacity', 'A02', 'C01', 'C02', 'L01Empty', 'L01Long', 'L02', 'L03'))
 

@@ -383,6 +383,7 @@ struct Index {
           bundles: this.appProxy.bundles,
           bundleCount: this.appListCount,
           profileApps: this.session.activeRouting?.profileApps,
+          catalog: this.catalog,
           isConnected: this.session.online(),
           busy: this.session.busy(),
           editor: this.runtime.appProxyEditor,
@@ -466,7 +467,8 @@ struct Index {
               traffic: this.traffic,
               catalog: this.catalog,
               core: this.runtime.coreDescriptor,
-              policyGroupsCount: this.nodes.visible(this.session.online(), this.session.snapshotView?.profileRef ?? '').length,
+              policyGroupsCount: this.nodes.groupCount(this.session.online(),
+                this.session.online() ? this.session.snapshotView?.profileRef ?? '' : this.catalog.selectedRef),
               globalExitDelay: this.nodes.snapshot.nodeLatencyMap[this.session.globalOutbound],
               counts: this.connectionCounts,
               appProxy: this.appProxy,
@@ -493,6 +495,9 @@ struct Index {
               fontScale: this.fontScale,
               profilesCount: this.catalog.profiles.length,
               profileError: this.catalog.error,
+              hasSelectedProfile: this.catalog.hasSelectedProfile,
+              profileUnavailable: this.catalog.profileUnavailable,
+              onOpenProfiles: (): void => { this.switchTab(2); },
               snapshot: this.nodes.snapshot,
               groups: this.nodes.visible(this.session.online(), this.session.snapshotView?.profileRef ?? ''),
               display: this.nodeDisplay,
@@ -501,7 +506,9 @@ struct Index {
               controller: this.runtime.nodesCtrl,
               prefs: this.runtime.prefs,
               settings: this.settings,
-              onSaveError: (): void => { this.showToast(tr('could_not_save_node_display_settings')); },
+              onSaveError: (): void => {
+                if (this.currentTab === 1 && this.rootActive()) this.showToast(tr('could_not_save_node_display_settings'));
+              },
               onOpenAddProfile: (): void => { this.forms.open('add'); },
               onImportLocal: (): void => { this.runtime.profileCtrl?.runImportLocal(); }
             })
@@ -526,7 +533,7 @@ struct Index {
               preference: this.preference,
               onLanguage: (value: LanguagePreference): void => {
                 if (!writeLanguage(value)) {
-                  this.showToast(tr('operation_failed_try_again'));
+                  this.showToast(tr('could_not_save_language'));
                   return;
                 }
                 this.preference = value;

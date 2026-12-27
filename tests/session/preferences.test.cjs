@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict');
 const { fake, load } = require('./resolve.cjs');
 const {
-  SessionPreferencesStore, defaultSessionPreferences, sanitizeNodeSelections, getProfileNodeSelections, MAX_PREF_BYTES
+  SessionPreferencesStore, defaultSessionPreferences, sanitizeNodeSelections, getProfileNodeSelections, MAX_PREF_BYTES,
+  MAX_PREF_GROUPS_PER_PROFILE
 } = require('@proxypane/contract');
 
 const saved = { ...defaultSessionPreferences(), themeMode: 'dark', nodeSelections: { saved: { group: 'node' } },
@@ -56,6 +57,113 @@ async function unreadable() {
     assert.equal(await store.updateThemeMode('light'), true);
     assert.deepEqual(JSON.parse(disk), { ...saved, themeMode: 'light' });
   }
+}
+
+async function failureFeedback() {
+  let generic = 0;
+  const store = new SessionPreferencesStore({
+    read: async () => undefined,
+    write: async () => { throw Error('disk'); }
+  }, () => generic++);
+  const select = () => store.setNodeSelection('profile', 'group', 'node', 'caller');
+  assert.equal(await select(), false);
+  assert.equal(generic, 0, 'the node controller reports the partial success');
+  for (const write of [
+    () => store.updateNodeLayout('list', 'caller'),
+    () => store.updateNodeSortMode('default', 'caller'),
+    () => store.updateThemeMode('dark', 'caller'),
+    () => store.updateNodeProbeUrl('https://example.org/', 'caller')
+  ]) {
+    assert.equal(await write(), false);
+    assert.equal(generic, 0, 'a specific failure must not also raise a generic error');
+  }
+  assert.deepEqual(await Promise.all([select(), store.updateThemeMode('light')]), [false, false]);
+  assert.equal(generic, 1, 'another change in the same batch still gets its failure');
+  assert.equal(await store.setNodeSelection('profile', 'group', 'other'), false);
+  assert.equal(generic, 2, 'a global exit change has no node-specific receipt');
+}
+
+async function fullGroupSelection() {
+  const groups = Object.fromEntries(Array.from({ length: MAX_PREF_GROUPS_PER_PROFILE }, (_, i) => [`group-${i}`, 'old']));
+  let disk = JSON.stringify({ ...saved, nodeSelections: { saved: groups } });
+  let writes = 0, generic = 0;
+  const store = new SessionPreferencesStore({
+    read: async () => disk,
+    write: async data => { writes++; disk = data; }
+  }, () => generic++);
+  const loading = store.load();
+  const renamed = store.setNodeSelection('saved', 'new-subscription-group', 'new', 'caller');
+  const existing = store.setNodeSelection('saved', 'group-0', 'new', 'caller');
+  await loading;
+  assert.deepEqual(await Promise.all([renamed, existing]), [false, true]);
+  assert.equal(generic, 0);
+  assert.equal(await store.setNodeSelection('saved', 'new-subscription-group', 'new'), false);
+  assert.equal(generic, 1);
+  assert.equal(writes, 1, 'only the existing group can be saved at capacity');
+  const expected = { ...groups, 'group-0': 'new' };
+  assert.deepEqual(structuredClone(store.nodeSelectionsFor('saved')), expected);
+  assert.deepEqual(JSON.parse(disk).nodeSelections.saved, expected);
+}
+
+async function queuedFeedback() {
+  for (const [themeFeedback, layoutFeedback, failedWrite, expected, notifications, applied = true] of [
+    ['caller', 'store', 2, [true, false], 1],
+    ['store', 'caller', 2, [true, false], 0],
+    ['store', 'caller', 1, [true, true], 0],
+    ['caller', 'store', 1, [false, true], 0, false]
+  ]) {
+    let writes = 0, generic = 0, disk;
+    const store = new SessionPreferencesStore({
+      read: async () => disk,
+      write: async data => {
+        if (++writes === failedWrite) throw Error('disk');
+        disk = data;
+      }
+    }, () => generic++);
+    const theme = store.updateThemeMode('dark', themeFeedback, applied);
+    const layout = store.updateNodeLayout('list', layoutFeedback);
+    assert.deepEqual(await Promise.all([theme, layout]), expected);
+    assert.equal(generic, notifications);
+    assert.equal(JSON.parse(disk).themeMode, applied ? 'dark' : 'system');
+    assert.equal(JSON.parse(disk).nodeLayout, failedWrite === 2 ? 'grid' : 'list');
+  }
+}
+
+async function themePersistence() {
+  let disk = JSON.stringify(saved), writable = false;
+  const store = new SessionPreferencesStore({
+    read: async () => disk,
+    write: async data => {
+      if (!writable) throw Error('disk');
+      disk = data;
+    }
+  });
+  await store.load();
+  const choose = (mode, applied) => store.updateThemeMode(mode, 'caller', applied);
+  assert.equal(await choose('light', false), false);
+  assert.equal(store.current().themeMode, 'dark', 'a rejected and unsaved theme must be discarded');
+  writable = true;
+  assert.equal(await store.updateNodeLayout('list'), true);
+  assert.deepEqual(JSON.parse(disk), { ...saved, nodeLayout: 'list' });
+
+  writable = false;
+  assert.deepEqual(await Promise.all([choose('light', true), choose('system', false), choose('dark', false)]),
+    [false, false, false]);
+  assert.equal(store.current().themeMode, 'light', 'keep the last applied theme across consecutive failures');
+  writable = true;
+  assert.equal(await choose('system', false), true);
+  assert.equal(store.current().themeMode, 'system');
+  assert.equal((await store.load()).themeMode, 'system', 'a saved theme is restored on the next launch');
+
+  const first = choose('light', false);
+  writable = false;
+  assert.deepEqual(await Promise.all([first, choose('dark', false)]), [true, false]);
+  assert.equal(store.current().themeMode, 'light', 'the earlier successful save survives a later failure');
+  writable = true;
+  const pending = choose('system', false);
+  writable = false;
+  assert.deepEqual(await Promise.all([pending, choose('dark', true)]), [true, false]);
+  assert.equal(store.current().themeMode, 'dark', 'an earlier save cannot replace a newer applied theme');
 }
 
 async function storageErrors() {
@@ -126,6 +234,10 @@ async function nullPrototypeAndWriteFailure() {
   await startup();
   await storageErrors();
   await unreadable();
+  await failureFeedback();
+  await fullGroupSelection();
+  await queuedFeedback();
+  await themePersistence();
   await nullPrototypeAndWriteFailure();
   console.log('PASS preference startup, preservation and recovery');
 })().catch(error => { console.error(error); process.exitCode = 1; });

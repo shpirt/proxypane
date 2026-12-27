@@ -20,6 +20,18 @@ from build import BUNDLE, sha, verify_hap, verify_request
 HDC = '/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc'
 RUNS = Path(__file__).resolve().parents[2] / 'build/ui/runs'
 PACKAGES = ('entry-default-unsigned.hap', 'entry-ohosTest-unsigned.hap')
+FEEDBACK_CAPTURES = {
+    'H03': ('home-starting', 'home-mismatch', 'home-confirming', 'home-stopping'),
+    'N05': ('nodes-unselected', 'nodes-read-error', 'nodes-refresh-error'),
+    'P01': ('add-url-error',),
+    'P02': ('edit-url-error',),
+    'S01': ('notify-read-error', 'probe-url-error'),
+    'A01Capacity': ('bundle-error',),
+    'C01': ('connections-read-error', 'connections-refresh-error', 'connections-delay-text', 'connections-keyboard'),
+    'L02': ('process-read-error', 'process-refresh-error', 'logs-empty-search'),
+    'L03': ('logs-read-error', 'logs-partial', 'logs-partial-filter', 'logs-partial-search',
+            'logs-refresh-error', 'logs-keyboard'),
+}
 SUMMARY = r'OHOS_REPORT_RESULT: stream=Tests run: (\d+), Failure: (\d+), Error: (\d+), Pass: (\d+), Ignore: (\d+)'
 
 
@@ -126,7 +138,7 @@ def cases_for(fixture):
     if fixture == 'unclipped':
         return ('C01',)
     if fixture == 'medium':
-        return ('C01', 'L02')
+        return ('C01', 'L02', 'L03')
     if fixture == 'pages':
         return ('N04', 'H03', 'S01', 'A01', 'A01Capacity', 'A02', 'C01', 'C02', 'L01Empty', 'L01Long', 'L02', 'L03')
     if fixture == 'none':
@@ -283,9 +295,9 @@ def execute(args, cases, width, paths, fixture, cleanup_probe, out, record, resu
                 raise RuntimeError('UITest did not release its session')
             time.sleep(0.2)
 
-    def capture(name):
+    def capture(name, prefix=''):
         dest = out / f'{iteration}-{name}'
-        hdc('file', 'recv', f'/data/app/el2/100/base/{BUNDLE}/cache/{name}', dest)
+        hdc('file', 'recv', f'/data/app/el2/100/base/{BUNDLE}/cache/{prefix}{name}', dest)
         if not dest.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
             raise RuntimeError('Missing screenshot')
         return dest
@@ -338,6 +350,10 @@ def execute(args, cases, width, paths, fixture, cleanup_probe, out, record, resu
                 actual = 'screenshot collection failed'
                 for step in range(4 if outcome == 'passed' else 2):
                     capture(f'pp-grid-{step}.png')
+            if case in FEEDBACK_CAPTURES and outcome == 'passed':
+                actual = 'missing feedback evidence'
+                for stage in FEEDBACK_CAPTURES[case]:
+                    capture(f'{stage}.png', token + '-')
             if case == 'P03' and outcome == 'passed':
                 actual = 'missing profile evidence'
                 for phase in ('normal', 'switching', 'reconnecting', 'pending', 'restored', 'failed'):

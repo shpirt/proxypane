@@ -1,7 +1,7 @@
 import { Driver, MatchPattern, ON } from '@kit.TestKit';
 import { bounds, gone, keyboard } from './Checks';
 import { uiSignals } from './UiSignals';
-import { appLabel, inside, nodes, required, restart, tab, tap } from './Actions';
+import { appLabel, captureFeedback, inside, nodes, required, restart, tab, tap } from './Actions';
 
 export async function selected(driver: Driver, id: string, value: boolean): Promise<void> {
   if (!await driver.waitForComponent(ON.id(id).selected(value), 3000)) throw new Error('Selection ' + id);
@@ -44,7 +44,7 @@ export async function reorder(driver: Driver): Promise<void> {
   if ((await (await required(driver, 'node-0-1')).getBounds()).top < first.bottom) throw new Error('Still grid');
   await beryl(driver, 1);
   await tap(driver, 'nodes-search-toggle-btn');
-  await (await required(driver, 'nodes-search-input')).inputText('Beryl');
+  await (await required(driver, 'nodes-search-input')).inputText('Beryl', { paste: true });
   await required(driver, 'nodes-search-clear-btn');
   await beryl(driver, 0);
   await tap(driver, 'nodes-search-clear-btn');
@@ -84,6 +84,43 @@ async function chooseB(driver: Driver): Promise<void> {
   await inside(driver, 'home-profile-row', 'UI-B');
 }
 
+// On a portrait phone, opening the keyboard on the first field must also expose the second.
+async function checkSubscriptionFields(driver: Driver, editing: boolean): Promise<void> {
+  if (uiSignals().width !== 'sm') return;
+  const first = editing ? 'edit-prof-name-input' : 'sheet-sub-url-input';
+  const last = editing ? 'edit-prof-url-input' : 'sheet-sub-name-input';
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Subscription sheet still opening');
+  const save = editing ? 'edit-prof-save-btn' : 'sheet-add-sub-btn';
+  const initial = await bounds(driver, save);
+  const height = initial.bottom - initial.top;
+  let headerTop = -1;
+  let fieldTop = -1;
+  for (const id of [first, last, first]) {
+    await tap(driver, id);
+    await keyboard(driver, true);
+    if (!await driver.waitForIdle(450, 3500)) throw new Error('Subscription keyboard still moving');
+    const keyboardTop = await keyboard(driver, true);
+    const header = await bounds(driver, save);
+    const upper = await bounds(driver, first);
+    const lower = await bounds(driver, last);
+    if (!await (await required(driver, id)).isFocused() || upper.top < header.bottom ||
+      lower.top < upper.bottom || lower.bottom > keyboardTop + 2 || upper.bottom - upper.top < height - 2 ||
+      lower.bottom - lower.top < height - 2) {
+      throw new Error('Subscription field clipped or unfocused on ' + id);
+    }
+    if (headerTop >= 0 && (Math.abs(header.top - headerTop) > 2 || Math.abs(upper.top - fieldTop) > 2)) {
+      throw new Error('Subscription form moved on focus ' + id);
+    }
+    headerTop = header.top;
+    fieldTop = upper.top;
+  }
+  await driver.pressBack();
+  await keyboard(driver, false);
+  if (!await driver.waitForIdle(450, 3500) || Math.abs((await bounds(driver, save)).top - initial.top) > 2) {
+    throw new Error('Subscription sheet did not return after hiding keyboard');
+  }
+}
+
 async function editName(driver: Driver, index: number, original: string, replacement: string): Promise<void> {
   // Metadata can arrive before refresh unlocks actions. A dismissed sheet can still intercept touches.
   const more = 'profile-more-' + index;
@@ -91,6 +128,7 @@ async function editName(driver: Driver, index: number, original: string, replace
   if (!await driver.waitForIdle(500, 3500)) throw new Error('Unstable before ' + more);
   await tap(driver, more);
   await tap(driver, 'more-edit-profile-btn');
+  if (index === 1) await checkSubscriptionFields(driver, true);
   const field = await required(driver, 'edit-prof-name-input');
   if (await field.getText() !== original) throw new Error('Wrong edit target or leaked draft');
   await field.inputText(replacement, { paste: true });
@@ -107,17 +145,19 @@ async function rejectSubscriptionUrl(driver: Driver, editing: boolean): Promise<
   const save = editing ? 'edit-prof-save-btn' : 'sheet-add-sub-btn';
   const error = editing ? 'edit-sheet-error' : 'add-sheet-error';
   const draft = 'not-a-url';
-  // The name field's keyboard can cover the next field. Reach the URL before measuring validation.
-  if (editing && !await driver.findComponent(ON.id(url))) {
+  // A short centered sheet may require scrolling. The phone must keep both fields visible.
+  if (editing && uiSignals().width !== 'sm' && !await driver.findComponent(ON.id(url))) {
     await driver.pressBack();
     if (!await driver.waitForIdle(400, 3500)) throw new Error('Unstable after name input');
   }
   await (await required(driver, url)).inputText(draft, { paste: true });
   if (!await driver.waitForIdle(400, 3500)) throw new Error('Unstable URL input');
-  // Floating tablet keyboards do not reserve a bottom inset.
-  const keyboardTop = uiSignals().width === 'sm' ? await keyboard(driver, true) : 0;
-  const field = await bounds(driver, url);
+  const keyboardTop = await keyboard(driver, true);
   const action = await bounds(driver, save);
+  const field = await bounds(driver, url);
+  // A keyboard can scroll the hint out of view. Only the body may move to reveal it.
+  const fieldHeight = action.bottom - action.top;
+  const needsScroll = uiSignals().width === 'lg' && field.top - action.bottom < fieldHeight;
   await tap(driver, save);
   if (!await driver.waitForComponent(ON.id(error).text(await appLabel('error_invalid_url')), 3000)) {
     throw new Error('Missing inline URL correction ' + error);
@@ -127,14 +167,46 @@ async function rejectSubscriptionUrl(driver: Driver, editing: boolean): Promise<
   if (await input.getText() !== draft || !await input.isFocused()) throw new Error('URL draft or focus lost');
   const current = await input.getBounds();
   const feedback = await bounds(driver, error);
-  if (feedback.top < action.bottom || feedback.bottom > current.top + 2) throw new Error('URL correction not above input');
-  if (keyboardTop && (await keyboard(driver, true) !== keyboardTop || current.bottom > keyboardTop + 2)) {
-    throw new Error('Keyboard moved or covered URL during validation');
+  if (feedback.top < action.bottom || feedback.bottom > current.top + 2 ||
+    feedback.bottom - feedback.top < fieldHeight * 0.8) throw new Error('URL correction hidden or clipped');
+  // A clipped TextInput can still report focus and return the full draft.
+  if (await keyboard(driver, true) !== keyboardTop || current.bottom > keyboardTop + 2 ||
+    current.bottom - current.top < action.bottom - action.top - 2) {
+    throw new Error('URL bounds ' + current.top + '-' + current.bottom + ', keyboard ' + keyboardTop);
   }
   const submit = await bounds(driver, save);
-  if (Math.abs(current.top - field.top) > 2 || Math.abs(submit.top - action.top) > 2 ||
+  if ((!needsScroll && Math.abs(current.top - field.top) > 2) || Math.abs(submit.top - action.top) > 2 ||
     current.left !== field.left || current.right !== field.right || submit.left !== action.left) {
-    throw new Error('URL validation moved the form');
+    throw new Error('Validation moved form ' + field.top + ' to ' + current.top + ', submit ' + action.top + ' to ' + submit.top);
+  }
+  await captureFeedback(driver, editing ? 'edit-url-error' : 'add-url-error');
+  if (uiSignals().width === 'lg') {
+    // Scroll past both edges with the keyboard up. Reverse from between the fields, not the header.
+    const name = editing ? 'edit-prof-name-input' : 'sheet-sub-name-input';
+    const title = await bounds(driver, 'sheet-title');
+    const x = Math.round((title.left + title.right) / 2 - fieldHeight / 4);
+    const top = Math.round(action.bottom + fieldHeight * 0.4);
+    const bottom = Math.round(keyboardTop - fieldHeight * 1.15);
+    const down = Math.round(keyboardTop - fieldHeight * 0.3);
+    for (let i = 0; i < 2; i++) {
+      await driver.swipe(x, bottom, x, top, 1400);
+      if (!await driver.waitForIdle(450, 3500)) throw new Error('Form still moving');
+    }
+    const lower = await bounds(driver, editing ? url : name);
+    if (lower.bottom > keyboardTop || lower.bottom - lower.top < fieldHeight - 2) throw new Error('Lower field clipped');
+    await driver.swipe(x, Math.round(lower.top - fieldHeight * 0.86), x, down, 1500);
+    if (!await driver.waitForIdle(450, 3500)) throw new Error('Form still moving');
+    const upper = await bounds(driver, editing ? name : url);
+    if (upper.top < action.bottom || upper.bottom - upper.top < fieldHeight - 2) throw new Error('Cannot return to first field');
+    if (editing) {
+      await driver.swipe(x, bottom, x, top, 1400);
+      if (!await driver.waitForIdle(450, 3500)) throw new Error('Form still moving');
+    }
+    if (await keyboard(driver, true) !== keyboardTop || (await bounds(driver, save)).top !== action.top ||
+      await (await required(driver, url)).getText() !== draft ||
+      await (await required(driver, name)).getText() !== (editing ? 'Discarded' : 'Discarded draft')) {
+      throw new Error('Lost subscription draft, keyboard or header during scroll');
+    }
   }
   if (editing) {
     await input.inputText('correcting', { paste: true });
@@ -183,6 +255,7 @@ export async function profiles(driver: Driver): Promise<void> {
     await required(driver, 'sheet-sub-name-input');
     if (!await driver.waitForIdle(500, 3500)) throw new Error('Subscription sheet still opening');
     if (first) {
+      await checkSubscriptionFields(driver, false);
       await (await required(driver, 'sheet-sub-name-input')).inputText('Discarded draft', { paste: true });
       if (!await driver.waitForComponent(ON.id('sheet-sub-name-input').text('Discarded draft'), 3000)) {
         throw new Error('Draft not entered');

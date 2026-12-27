@@ -73,8 +73,8 @@ export class EntryRuntime {
     publish: (state: UiConnectionsState): void => {
       if (!this.lifecycle.disposed) this.ports.onConnections(state);
     },
-    onChangeError: (ended: boolean): void => {
-      this.ports.notify(ended ? tr('this_connection_has_ended') : tr('operation_failed_try_again'));
+    onChangeError: (key: string): void => {
+      if (this.lifecycle.foreground) this.ports.notify(tr(key));
     },
     onPublishError: (): void => appLog.warn('Connections state publish failed')
   });
@@ -136,11 +136,11 @@ export class EntryRuntime {
       },
       validateProfilePolicy: async (policy: SessionPolicy, ref: string): Promise<string> =>
         this.profiles ? this.profiles.validate(policy, ref) : 'store_error',
-      persistPolicy: async (policy: SessionPolicy): Promise<boolean> => {
-        return this.prefs !== undefined ? await this.prefs.updatePolicy(policy) : false;
+      persistPolicy: async (policy: SessionPolicy, feedback: 'store' | 'caller' = 'store'): Promise<boolean> => {
+        return this.prefs !== undefined ? await this.prefs.updatePolicy(policy, feedback) : false;
       },
       persistNodeSelection: async (profileId: string, groupId: string, nodeId: string): Promise<boolean> => {
-        return this.prefs !== undefined ? await this.prefs.setNodeSelection(profileId, groupId, nodeId) : false;
+        return this.prefs !== undefined ? await this.prefs.setNodeSelection(profileId, groupId, nodeId, 'caller') : false;
       },
       generateOperationId: (): string => util.generateRandomUUID(true).toLowerCase(),
       delay: (ms: number): Promise<void> => new Promise<void>((resolve: () => void): void => {
@@ -187,8 +187,8 @@ export class EntryRuntime {
           this.nodesCtrl?.runLoadGroups(ifEmptyOnly);
         }
       },
-      reflectOfflineSelection: (groupId: string, nodeId: string): void => {
-        this.nodesCtrl?.reflectOfflineSelection(groupId, nodeId);
+      reflectSelection: (groupId: string, nodeId: string, online: boolean): void => {
+        this.nodesCtrl?.reflectSelection(groupId, nodeId, online);
       },
       takeOverSelection: (groupId: string, preservePending: boolean): Promise<boolean> | undefined =>
         this.nodesCtrl?.takeOverSelection(groupId, preservePending),
@@ -227,13 +227,13 @@ export class EntryRuntime {
       getSavedNodeSelections: (profileId: string): Record<string, string> =>
         this.prefs !== undefined ? this.prefs.nodeSelectionsFor(profileId) : {},
       persistNodeSelection: async (profileId: string, groupId: string, nodeId: string): Promise<boolean> => {
-        return this.prefs !== undefined ? await this.prefs.setNodeSelection(profileId, groupId, nodeId) : false;
+        return this.prefs !== undefined ? await this.prefs.setNodeSelection(profileId, groupId, nodeId, 'caller') : false;
       },
       onGlobalOutboundSelected: (nodeId: string, online: boolean): void => {
         this.sessionCtrl?.onGlobalOutboundSelected(nodeId, online);
       },
       onStateChange: (state: UiNodesState): void => { if (!this.lifecycle.disposed) this.ports.onNodes(state); },
-      onToast: (msg: string): void => { this.ports.notify(msg); },
+      onToast: (msg: string): void => { if (this.lifecycle.foreground) this.ports.notify(msg); },
       onLog: (event: string, count?: number): void => {
         if (event === 'replay_failed') profileLog.warn('Node selection replay failed');
         else if (event === 'groups_loaded') profileLog.info('Node groups loaded', count);
