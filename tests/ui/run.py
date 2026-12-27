@@ -28,8 +28,9 @@ FEEDBACK_CAPTURES = {
     'S01': ('notify-read-error', 'probe-url-error'),
     'A01Capacity': ('bundle-error',),
     'C01': ('connections-read-error', 'connections-refresh-error', 'connections-delay-text', 'connections-keyboard'),
-    'L02': ('process-read-error', 'process-refresh-error'),
-    'L03': ('logs-read-error', 'logs-partial', 'logs-partial-filter', 'logs-refresh-error', 'logs-keyboard'),
+    'L02': ('process-read-error', 'process-refresh-error', 'logs-empty-search'),
+    'L03': ('logs-read-error', 'logs-partial', 'logs-partial-filter', 'logs-partial-search',
+            'logs-refresh-error', 'logs-keyboard'),
 }
 SUMMARY = r'OHOS_REPORT_RESULT: stream=Tests run: (\d+), Failure: (\d+), Error: (\d+), Pass: (\d+), Ignore: (\d+)'
 
@@ -137,7 +138,7 @@ def cases_for(fixture):
     if fixture == 'unclipped':
         return ('C01',)
     if fixture == 'medium':
-        return ('C01', 'L02')
+        return ('C01', 'L02', 'L03')
     if fixture == 'pages':
         return ('N04', 'H03', 'S01', 'A01', 'A01Capacity', 'A02', 'C01', 'C02', 'L01Empty', 'L01Long', 'L02', 'L03')
     if fixture == 'none':

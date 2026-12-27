@@ -117,6 +117,20 @@ async function checkLogSearch(driver: Driver, open: boolean): Promise<void> {
   }
 }
 
+async function checkEmptySearch(driver: Driver, partial: boolean): Promise<void> {
+  await keyboard(driver, true);
+  await inside(driver, 'logs-empty', await appLabel(partial ? 'no_matching_read_logs' : 'no_matching_logs'));
+  await captureFeedback(driver, partial ? 'logs-partial-search' : 'logs-empty-search');
+  const panel = await bounds(driver, 'logs-empty');
+  const bottom = Math.min(panel.bottom, await keyboard(driver, true));
+  for (const id of partial ? ['logs-empty-title', 'logs-continue-btn'] : ['logs-empty-title']) {
+    const item = await bounds(driver, id);
+    if (item.top < panel.top || item.bottom > bottom || item.bottom <= item.top) {
+      throw new Error('Obscured ' + id);
+    }
+  }
+}
+
 export async function processLogs(driver: Driver): Promise<void> {
   await openSetting(driver, 'logs');
   await tail(driver, 'initial');
@@ -202,8 +216,7 @@ export async function processLogs(driver: Driver): Promise<void> {
   await gone(driver, 'process-more-btn');
   if (!await driver.waitForComponent(first, 3000)) throw new Error('Lost history');
   await (await required(driver, 'logs-search-input')).inputText('absent', { paste: true });
-  await keyboard(driver, true);
-  await inside(driver, 'logs-empty', await appLabel('no_matching_logs'));
+  await checkEmptySearch(driver, false);
   await tap(driver, 'logs-search-clear-btn');
   await gone(driver, 'logs-search-input');
   await keyboard(driver, false);
@@ -534,10 +547,16 @@ export async function logUpdates(driver: Driver): Promise<void> {
   await logLevel(driver, 4);
   await inside(driver, 'logs-empty', await appLabel('no_matching_read_logs'));
   await captureFeedback(driver, 'logs-partial-filter');
+  await openLogSearch(driver);
+  await (await required(driver, 'logs-search-input')).inputText('sample', { paste: true });
+  await checkEmptySearch(driver, true);
   signals.logCount = 160;
   signals.failNextPage = false;
   await tap(driver, 'logs-continue-btn');
   await gone(driver, 'logs-continue-btn');
+  await tap(driver, 'logs-search-clear-btn');
+  await gone(driver, 'logs-search-input');
+  await keyboard(driver, false);
   if (compact) await selected(driver, refresh, true);
   else if (await (await required(driver, refresh)).isChecked()) throw new Error('Auto enabled by retry');
   await logTail(driver, 160);

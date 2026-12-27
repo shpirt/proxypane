@@ -1,4 +1,5 @@
 import { ListSearchField } from './ListSearchField';
+import { LengthMetrics, window } from '@kit.ArkUI';
 import { LogEmptyState } from './LogEmptyState';
 import { UpdateDelay } from './UpdateDelay';
 import { ToolbarAction } from './ToolbarAction';
@@ -29,6 +30,8 @@ function levelColor(level: LogLevel): Resource {
 
 @ComponentV2
 export struct LogsPage {
+  @Env(SystemProperties.WINDOW_AVOID_AREA) avoidArea: window.UIEnvWindowAvoidAreaInfoVP;
+  @Local private emptyArea: Area | undefined = undefined;
   @Param fontScale: number = 1;
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Param bottomInset: number = 0;
@@ -117,11 +120,25 @@ export struct LogsPage {
     return this.canPullLogs ? tr('no_kernel_logs') : tr('connect_to_view_logs');
   }
 
+  @Computed
+  get compactHeight(): number | undefined {
+    if (!this.emptyArea || this.entries.length > 0) return undefined;
+    // The keyboard can cover part of the panel without resizing it.
+    const keyboard = this.avoidArea?.keyboard.bottomRect;
+    const height = Number(this.emptyArea.height);
+    const visible = keyboard && keyboard.height > 0 ?
+      Math.min(height, keyboard.top - Number(this.emptyArea.globalPosition.y)) : height;
+    // Allow for the vertical padding, icon, gap and one line of scaled text.
+    if (visible >= 28 + 24 + 48 + 14 + 24 * Math.max(1, this.fontScale)) return undefined;
+    return Math.max(0, Math.floor(visible));
+  }
+
   @Builder
   private readAction() {
     Button(tr(this.hasEntries ? 'continue_loading' : 'reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
       .id(this.hasEntries ? 'logs-continue-btn' : 'logs-retry-btn')
-      .constraintSize({ minHeight: ThemeSpacing.touchMinHeight, minWidth: 84 })
+      .constraintSize({ minHeight: this.compactHeight === undefined ? ThemeSpacing.touchMinHeight :
+        Math.min(this.compactHeight, ThemeSpacing.touchMinHeight), minWidth: 84 })
       .fontSize(ThemeFont.button)
       .fontWeight(FontWeight.Medium)
       .fontColor(ThemeColors.accentText)
@@ -130,21 +147,31 @@ export struct LogsPage {
 
   @Builder
   private emptyStream() {
-    Column({ space: 10 }) {
-      LogEmptyState({
-        title: this.emptyText(), textId: 'logs-empty-title', widthBp: this.widthBp,
-        icon: this.loadFailed() || this.canContinue() ? undefined :
-          (this.query.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.doc_text'))
-      })
-      if ((this.loadFailed() && !this.autoPullLogs) || this.canContinue()) {
-        this.readAction()
+    Column() {
+      Flex({
+        direction: this.compactHeight === undefined ? FlexDirection.Column : FlexDirection.Row,
+        space: { main: LengthMetrics.vp(10) },
+        alignItems: ItemAlign.Center,
+        justifyContent: this.compactHeight === undefined && !this.loadFailed() && this.query.trim().length > 0 ?
+          FlexAlign.Start : FlexAlign.Center
+      }) {
+        LogEmptyState({
+          title: this.emptyText(), textId: 'logs-empty-title', widthBp: this.widthBp,
+          inline: this.compactHeight !== undefined,
+          icon: this.loadFailed() || this.canContinue() ? undefined :
+            (this.query.trim().length > 0 ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.doc_text'))
+        })
+        if ((this.loadFailed() && !this.autoPullLogs) || this.canContinue()) {
+          this.readAction()
+        }
       }
+      .width('100%').height(this.compactHeight ?? '100%')
+      .padding(this.compactHeight === undefined ?
+        { left: 22, right: 22, top: this.query.trim().length > 0 ? 28 : 20, bottom: 24 } : { left: 12, right: 12 })
     }
     .id('logs-empty')
     .width('100%').height('100%')
-    .padding({ left: 22, right: 22, top: this.query.trim().length > 0 ? 28 : 20, bottom: 24 })
-    .justifyContent(!this.loadFailed() && this.query.trim().length > 0 ? FlexAlign.Start : FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
+    .onAreaChange((_old: Area, area: Area): void => { this.emptyArea = area; })
   }
 
   @Builder
