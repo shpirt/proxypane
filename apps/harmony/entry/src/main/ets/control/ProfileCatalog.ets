@@ -9,6 +9,7 @@ export class ProfileSnapshot {
   readonly busy: boolean = false;
   readonly writeBlocked: boolean = false;
   readonly refreshingProfileId: string = '';
+  readonly catalogReadFailed: boolean = false;
   readonly error: string = '';
 
   constructor(state?: UiProfileState) {
@@ -21,7 +22,13 @@ export class ProfileSnapshot {
     this.busy = state.profileBusy;
     this.writeBlocked = state.writeBlocked;
     this.refreshingProfileId = state.refreshingProfileId;
+    this.catalogReadFailed = state.catalogReadFailed;
     this.error = state.profileErrorText;
+  }
+
+  // A rejected import can leave an error banner on a readable, unselected catalog.
+  get profileUnavailable(): boolean {
+    return this.catalogReadFailed || (!this.hasSelectedProfile && this.selectedProfileId.length > 0);
   }
 
   find(id: string): ProfileMeta | undefined {

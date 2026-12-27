@@ -261,7 +261,7 @@ export struct AppProxyPage {
     if (this.mode !== 'profile') return tr('empty_list_all');
     if (this.profileApps) return tr('app_scope_no_list');
     if (this.isConnected || this.catalog.hasSelectedProfile) return tr('profile_scope_check');
-    if (this.catalog.error || this.catalog.selectedProfileId) return tr('profile_unavailable');
+    if (this.catalog.profileUnavailable) return tr('profile_unavailable');
     return tr(this.catalog.profiles.length === 0 ? 'no_profiles_yet' : 'no_profile_selected');
   }
 

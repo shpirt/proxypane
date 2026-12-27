@@ -56,6 +56,9 @@ def inject_pages(app, fixture):
           const signals = settingsSignals();
           if (signals.manualController === this.manualController) signals.manualController = undefined;
         })''')
+    # A01 exercises a rejected first import without opening the system document picker.
+    replace(root / 'control/ProfileBinding.ets', 'pickProfile(ports.context)',
+            "Promise.resolve<PickedJsonFile>({ name: 'invalid.json', content: '{' })")
     contract = app.parents[1] / 'modules/contract'
     # A minute rollover must not alter the adjacent card between captures.
     replace(contract / 'UiConnectionsController.ts', 'this.state.nowMs = Date.now();',

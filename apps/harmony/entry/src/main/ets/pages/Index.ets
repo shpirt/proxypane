@@ -496,8 +496,7 @@ struct Index {
               profilesCount: this.catalog.profiles.length,
               profileError: this.catalog.error,
               hasSelectedProfile: this.catalog.hasSelectedProfile,
-              profileUnavailable: !this.catalog.hasSelectedProfile &&
-                (this.catalog.error.length > 0 || this.catalog.selected?.status === 'unreadable'),
+              profileUnavailable: this.catalog.profileUnavailable,
               onOpenProfiles: (): void => { this.switchTab(2); },
               snapshot: this.nodes.snapshot,
               groups: this.nodes.visible(this.session.online(), this.session.snapshotView?.profileRef ?? ''),

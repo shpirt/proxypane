@@ -10,6 +10,7 @@ export interface UiProfileState {
   profileBusy: boolean;
   writeBlocked: boolean;
   refreshingProfileId: string;
+  catalogReadFailed: boolean;
   profileErrorText: string;
 }
 
@@ -129,6 +130,7 @@ export class UiProfileController {
       profileBusy: this.profileBusy,
       writeBlocked: this.writeBlocked,
       refreshingProfileId: this.refreshingProfileId,
+      catalogReadFailed: this.catalogError.length > 0,
       profileErrorText: errorCode ? this.ports.describeError(errorCode) : ''
     };
   }
