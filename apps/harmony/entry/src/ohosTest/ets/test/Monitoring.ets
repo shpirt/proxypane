@@ -334,10 +334,23 @@ async function checkConnections(driver: Driver): Promise<void> {
   signals.connectionFailure = false;
   await gone(driver, 'conn-update-delay');
   await inside(driver, 'conn-row-0', 'host1.example');
+  // Only a closed record remains. Changing the query must update the same empty view.
+  signals.sampleStep = 5;
+  const empty = 'conn-empty-filtered';
+  const noMatch = await appLabel('no_matching_connections');
+  const category = await appLabel('no_entries_in_this_category');
+  await inside(driver, empty, noMatch);
+  await (await required(driver, 'conn-search-input')).clearText();
+  await inside(driver, empty, category);
   await (await required(driver, 'conn-search-input')).inputText('absent', { paste: true });
-  await required(driver, 'conn-empty-filtered');
+  const emptyText = await driver.waitForComponent(ON.text(noMatch).within(ON.id(empty)), 3000);
+  if (!emptyText || (await emptyText.getBounds()).bottom > keyboardTop) {
+    throw new Error('Missing or obscured connection search message');
+  }
   await tap(driver, 'conn-search-clear-btn');
   await gone(driver, 'conn-search-input');
+  await inside(driver, empty, category);
+  signals.sampleStep = 0;
   await keyboard(driver, false);
   if (!await driver.waitForIdle(400, 3500)) throw new Error('Search still closing');
   await inside(driver, 'conn-row-0', 'host0.example');

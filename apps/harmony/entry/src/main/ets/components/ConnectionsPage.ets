@@ -222,9 +222,9 @@ export struct ConnectionsPage {
   private slidingId: string = '';
 
   @Builder
-  private emptyMessage(id: string, message: string) {
+  private emptyMessage(id: string, message: string, noMatch?: string) {
     Column() {
-      Text(message)
+      Text(noMatch !== undefined && this.searchQuery.trim().length > 0 ? noMatch : message)
         .fontSize(ThemeFont.button)
         .fontColor(ThemeColors.textMuted)
         .textAlign(TextAlign.Center)
@@ -232,8 +232,8 @@ export struct ConnectionsPage {
     .id(id)
     .width('100%')
     .layoutWeight(1)
-    .justifyContent(FlexAlign.Center)
-    .padding({ bottom: 24 })
+    .justifyContent(this.searchOpen ? FlexAlign.Start : FlexAlign.Center)
+    .padding({ top: this.searchOpen ? 16 : 0, bottom: 24 })
   }
 
   @Computed
@@ -392,8 +392,7 @@ export struct ConnectionsPage {
         } else if (!this.hasSnapshot) {
           this.emptyMessage('conn-loading-card', tr('syncing_connections'))
         } else if (this.filtered().length === 0) {
-          this.emptyMessage('conn-empty-filtered',
-            this.searchQuery.trim().length > 0 ? tr('no_matching_connections') : tr('no_entries_in_this_category'))
+          this.emptyMessage('conn-empty-filtered', tr('no_entries_in_this_category'), tr('no_matching_connections'))
         } else {
           List({ space: 10, scroller: this.listScroller }) {
             Repeat<ConnectionRecord>(this.filtered()).each((row: RepeatItem<ConnectionRecord>) => {
