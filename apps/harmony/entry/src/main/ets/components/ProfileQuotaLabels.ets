@@ -53,8 +53,7 @@ export struct ProfileQuotaSummary {
             .height(this.variant === 'home' ? 3 : 4)
             .borderRadius(ThemeRadius.pill)
             .backgroundColor(quotaExceeded(this.quota) ? ThemeColors.statusError :
-              (this.variant === 'home' ? ThemeColors.accentText :
-                (this.variant === 'selected' ? ThemeColors.profileQuotaActive : ThemeColors.profileQuotaMuted)))
+              (this.variant === 'home' ? ThemeColors.accentText : ThemeColors.profileQuotaFill))
         }
         .width('100%')
         .height(this.variant === 'home' ? 3 : 4)

@@ -117,7 +117,7 @@ async function checkSurfaces(driver: Driver, phase: string, baseline: string, in
       const ui = (await window.getLastWindow(ctx)).getUIContext();
       const centerY = quota.bottom - Math.round(ui.vp2px(wide ? 2 : 16));
       const bar = await sampleRgb(frame, quota, centerY, 0.1);
-      const expectedBar = index === 1 ? (dark ? 0x719fed : 0x417ae2) : (dark ? 0x788daa : 0x8196b7);
+      const expectedBar = dark ? 0x719fed : 0x417ae2;
       if (bar !== expectedBar) throw new Error('Wrong quota color ' + phase + ' ' + bar.toString(16));
       const shadow = await sampleRgb(frame, current, current.bottom + 2);
       const canvas = await sampleRgb(frame, other, other.bottom + 2);
