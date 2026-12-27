@@ -149,6 +149,7 @@ def inject_latency(app, stale=False):
       catalog.selectedMeta = undefined;
       catalog.selectedProfileId = '';
       catalog.catalogReadFailed = phase === 'unreadable';
+      if (catalog.catalogReadFailed) catalog.profiles = [];
       catalog.profileErrorText = tr(catalog.catalogReadFailed ? 'profile_unavailable' : 'error_invalid_json');
     }
     this.catalog = new ProfileSnapshot(catalog);

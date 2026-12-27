@@ -646,7 +646,7 @@ export struct NodesTab {
         .backgroundColor(ThemeColors.alertAmberBg)
         .borderRadius(ThemeRadius.card)
         .alignItems(HorizontalAlign.Start)
-      } else if (!this.isConnected && this.profilesCount === 0) {
+      } else if (!this.isConnected && this.profilesCount === 0 && !this.profileUnavailable) {
         ProfileEmptyState({
           widthBp: this.widthBp,
           icon: $r('sys.symbol.worldclock'),

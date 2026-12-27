@@ -36,6 +36,7 @@ async function openExit(driver: Driver): Promise<void> {
 async function readFeedback(driver: Driver, first: string): Promise<void> {
   await publish('unreadable');
   await inside(driver, 'nodes-error-card', await appLabel('profile_unavailable'));
+  await gone(driver, 'nodes-empty-import-btn');
   await gone(driver, 'nodes-no-groups-card');
   await publish('unselected');
   await inside(driver, 'nodes-error-card', await appLabel('no_profile_selected'));

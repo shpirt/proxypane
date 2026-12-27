@@ -1802,6 +1802,21 @@ async function main() {
     nodes.dispose();
   }
 
+  {
+    const h = setupHarness({ onPersistNode: async () => { throw Error('write'); } });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await flush();
+    h.client.listGroups = async () => {
+      h.session.observeStatus('syncing');
+      throw Error('disconnected');
+    };
+    await h.nodesCtrl.selectNode('Proxy', 'jp-01');
+    assert.deepEqual(h.toasts, [contract.tr('node_not_saved')]);
+    h.session.dispose();
+    h.nodesCtrl.dispose();
+  }
+
   for (const path of ['select', 'reload', 'concurrent']) {
     const h = setupHarness();
     const selector = (id, selected) => ({
@@ -1836,6 +1851,7 @@ async function main() {
         nodes.reflectSelection('Proxy', 'jp-01', true);
         finish(timedOut);
         await probe;
+        assert.deepEqual(h.toasts, [contract.tr('probe_result', ['0', '1'])], 'no stale probe summary');
       }
       assert.equal(nodes.snapshot().nodeLatencyMap.Parent.status, 'unprobed', path);
     }
@@ -1859,6 +1875,34 @@ async function main() {
     assert.equal(h.nodesCtrl.snapshot().runtimeGroupsState, 'loaded');
     h.session.dispose();
     h.nodesCtrl.dispose();
+  }
+
+  // A switch during the first batch precedes measurement of the next batch's subgroup.
+  {
+    const h = setupHarness();
+    const members = Array.from({ length: 32 }, (_, i) => ({ id: 'node-' + i, type: 'vless', delayMs: null }));
+    members.push({ id: 'Proxy', type: 'selector', delayMs: null });
+    h.client.groupsPages[0].groups.push({ id: 'Parent', type: 'selector', selected: 'Proxy', selectable: true, members });
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await flush();
+    const nodes = h.nodesCtrl;
+    const groups = nodes.snapshot().nodeGroups;
+    h.client.groupsPages[0].groups = structuredClone(groups);
+    h.client.probeNodes = async ({ nodeIds }) => {
+      if (nodeIds.length === 32) {
+        h.client.groupsPages[0].groups[0].selected = 'jp-01';
+        nodes.reflectSelection('Proxy', 'jp-01', true);
+        return { results: nodeIds.map(id => ({ id, ok: true, delayMs: 9, errorCode: '' })) };
+      }
+      assert.deepEqual(nodeIds, ['Proxy']);
+      return { results: [{ id: 'Proxy', ok: false, delayMs: null, errorCode: 'timeout' }] };
+    };
+    await nodes.probeGroup(groups[1], 'https://example.org/');
+    assert.equal(nodes.snapshot().nodeLatencyMap.Proxy.status, 'timeout');
+    assert.deepEqual(h.toasts, [contract.tr('probe_result', ['32', '33'])]);
+    h.session.dispose();
+    nodes.dispose();
   }
 
   // A cached delay from the group read cannot mask a newer failed probe.

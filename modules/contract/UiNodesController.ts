@@ -371,7 +371,7 @@ export class UiNodesController {
   }
 
   // A failed follow-up read cannot undo a confirmed command or change its outcome.
-  private async readGroups(failure: 'reject' | 'inline'): Promise<void> {
+  private async readGroups(failure: 'reject' | 'inline', measured?: Map<string, StructuredLatency>): Promise<void> {
     this.refreshPending = false;
     if (!isControlEnabled(this.ports.coreDescriptor, 'groups') || !this.ports.isSessionConnected()) {
       this.clearRuntime();
@@ -417,6 +417,7 @@ export class UiNodesController {
       group.members.forEach((member: GroupMember): void => {
         // A cached successful delay from the group cannot clear a later failed probe.
         const previous = nextLatMap[member.id];
+        if (previous && previous === measured?.get(member.id)) return;
         if (member.delayMs !== null && (!previous || previous.status === 'ok' || previous.status === 'unprobed')) {
           nextLatMap[member.id] = { status: 'ok', delayMs: Math.floor(member.delayMs), errorCode: '' };
         }
@@ -648,8 +649,8 @@ export class UiNodesController {
         }
         // Keep the confirmed selection visible even if the subsequent list read fails.
         this.reflectSelection(groupId, nodeId, true);
+        if (!persistedOk) this.ports.onToast(tr('node_not_saved'));
         await this.readGroups('inline');
-        if (isCurrent() && !persistedOk) this.ports.onToast(tr('node_not_saved'));
       }
     });
     if (!persisted && isCurrent()) {
@@ -692,12 +693,16 @@ export class UiNodesController {
     this.probingGroupId = runtimeGroup.id;
     this.emit();
     try {
+      const measured = new Map<string, StructuredLatency>();
+      let atSend = this.nodeLatencyMap;
       const summary: BatchProbeSummary = await runBatchedProbe({
         nodeIds: nodeIds,
         url: url,
         timeoutMs: 5000,
-        probeBatch: (ids: string[], targetUrl: string, timeoutMs: number): Promise<ProbePage> =>
-          this.ports.client.probeNodes({ nodeIds: ids, url: targetUrl, timeoutMs: timeoutMs }),
+        probeBatch: (ids: string[], targetUrl: string, timeoutMs: number): Promise<ProbePage> => {
+          atSend = this.nodeLatencyMap;
+          return this.ports.client.probeNodes({ nodeIds: ids, url: targetUrl, timeoutMs: timeoutMs });
+        },
         isCancelled: cancelled,
         onBatch: (batchResults: ProbeNodeResult[]): void => {
           if (cancelled()) {
@@ -707,7 +712,10 @@ export class UiNodesController {
           for (let i = 0; i < batchResults.length; i++) {
             const res = batchResults[i];
             // Home can switch an outlet while this batch is still measuring it.
-            if (nextLat[res.id] === preLatMap[res.id]) nextLat[res.id] = toStructuredLatency(res);
+            if (nextLat[res.id] !== atSend[res.id]) continue;
+            const latency = toStructuredLatency(res);
+            measured.set(res.id, latency);
+            nextLat[res.id] = latency;
           }
           this.nodeLatencyMap = nextLat;
           this.emit();
@@ -718,16 +726,18 @@ export class UiNodesController {
         this.ports.onToast(describeUserError('probe_busy'));
         return;
       }
-      let okCount = 0;
-      for (let i = 0; i < summary.results.length; i++) {
-        if (summary.results[i].ok) {
-          okCount++;
-        }
-      }
-      await this.readGroups('inline');
+      await this.readGroups('inline', measured);
       if (this.probingGroupId !== runtimeGroup.id || !sameSession()) return;
-      if (okCount < summary.results.length) {
-        this.ports.onToast(tr('probe_result', [String(okCount), String(summary.results.length)]));
+      // A later batch or the follow-up read may have revealed another outlet change.
+      let okCount = 0;
+      let total = 0;
+      measured.forEach((latency: StructuredLatency, id: string): void => {
+        if (this.nodeLatencyMap[id] !== latency) return;
+        total++;
+        if (latency.status === 'ok') okCount++;
+      });
+      if (okCount < total) {
+        this.ports.onToast(tr('probe_result', [String(okCount), String(total)]));
       }
       this.ports.onLog('probe_complete', okCount);
     } catch (error) {
