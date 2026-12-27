@@ -12,6 +12,7 @@ export struct AddProfileSheet {
   @Param sheetGen: number = 0;
   private readonly paste: SubscriptionPaste = new SubscriptionPaste();
   @Event onNameChange: (value: string) => void = (): void => {};
+  @Event onUrlFocus: () => void = (): void => {};
   @Event onUrlChange: (value: string) => void = (): void => {};
   @Event onError: (message: string) => void = (): void => {};
 
@@ -29,6 +30,7 @@ export struct AddProfileSheet {
           Row({ space: 8 }) {
             TextInput({ placeholder: 'https://...', text: this.subUrl })
               .id('sheet-sub-url-input')
+              .onFocus((): void => { this.onUrlFocus(); })
               .layoutWeight(1)
               .height(ThemeSpacing.touchMinHeight)
               .backgroundColor(ThemeColors.bgSub)

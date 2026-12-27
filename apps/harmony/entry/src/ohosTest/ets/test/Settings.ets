@@ -95,6 +95,26 @@ export async function settings(driver: Driver): Promise<void> {
   await rejectPolicy(driver, 'policy_global_no_proxy', 'error_no_proxy_outbound',
     (): Promise<void> => tap(driver, 'mode-global-btn'));
   await selected(driver, 'mode-rule-btn', true);
+  signals.permissionFailure = true;
+  try {
+    await openSetting(driver, 'notify');
+    const error = await required(driver, 'notification-error');
+    if (await error.getText() !== await appLabel('could_not_check_notification_permission')) {
+      throw new Error('Missing permission read feedback');
+    }
+    const button = 'notification-action-btn';
+    const initial = await bounds(driver, button);
+    signals.permissionFailure = false;
+    await tap(driver, button);
+    await gone(driver, 'notification-error');
+    if (await (await required(driver, 'notification-status-text')).getText() !== await appLabel('off') ||
+      Math.abs((await bounds(driver, button)).top - initial.top) > 2) throw new Error('Permission retry moved');
+    const beforeDismiss = signals.dismissals;
+    await tap(driver, close);
+    await dismissed(driver, signals, beforeDismiss);
+  } finally {
+    signals.permissionFailure = false;
+  }
   await openSetting(driver, 'dns');
   await required(driver, 'dns-profile-btn');
   await reopenDuringExit(driver, 'dns', 'dns-profile-btn');
@@ -131,13 +151,23 @@ export async function settings(driver: Driver): Promise<void> {
   const save = 'probe-url-save-btn';
   if (await (await required(driver, save)).isEnabled()) throw new Error('Empty URL accepted');
   await input.inputText('invalid', { paste: true });
+  const keyboardTop = uiSignals().width === 'sm' ? await keyboard(driver, true) : 0;
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Probe input moving');
+  const field = await bounds(driver, 'probe-url-input');
   const label = ON.text(await appLabel('probe_url'));
   const heading = await driver.findComponent(label);
   if (!heading) throw new Error('Missing sheet title');
   const title = await heading.getBounds();
   const before = await bounds(driver, close);
   await tap(driver, save);
-  await required(driver, 'probe-sheet-error');
+  const feedback = await required(driver, 'probe-sheet-error');
+  const correction = await feedback.getBounds();
+  const current = await bounds(driver, 'probe-url-input');
+  if (await feedback.getText() !== await appLabel('probe_url_error') || correction.bottom > current.top + 2 ||
+    correction.top < before.bottom || Math.abs(current.top - field.top) > 2 ||
+    (keyboardTop && current.bottom > keyboardTop + 2) || !await input.isFocused() || await input.getText() !== 'invalid') {
+    throw new Error('Probe feedback or input moved out of view');
+  }
   const after = await bounds(driver, close);
   const checked = await driver.findComponent(label);
   if (!checked || Math.abs((await checked.getBounds()).top - title.top) > 2) throw new Error('Title moved');
@@ -206,8 +236,21 @@ async function editable(driver: Driver): Promise<void> {
   await required(driver, 'app-proxy-empty-warn');
 }
 
+async function checkAppScope(driver: Driver, key: string): Promise<void> {
+  await selected(driver, 'app-proxy-mode-profile', true);
+  if (!await driver.waitForComponent(ON.id('app-proxy-scope-hint').text(await appLabel(key)), 3000)) {
+    throw new Error('Expected app scope ' + key);
+  }
+}
+
+export async function appsWithoutProfiles(driver: Driver): Promise<void> {
+  await openSetting(driver, 'app-proxy');
+  await checkAppScope(driver, 'no_profiles_yet');
+}
+
 export async function apps(driver: Driver): Promise<void> {
   await tap(driver, 'home-app-proxy-card');
+  await checkAppScope(driver, 'app_scope_no_list');
   await tap(driver, 'app-proxy-mode-except');
   await selected(driver, 'app-proxy-mode-except', true);
   await rejectPolicy(driver, 'unsupported:apps.self_excluded', 'error_apps_self_excluded', async (): Promise<void> => {

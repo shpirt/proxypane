@@ -383,6 +383,7 @@ struct Index {
           bundles: this.appProxy.bundles,
           bundleCount: this.appListCount,
           profileApps: this.session.activeRouting?.profileApps,
+          catalog: this.catalog,
           isConnected: this.session.online(),
           busy: this.session.busy(),
           editor: this.runtime.appProxyEditor,
@@ -533,7 +534,7 @@ struct Index {
               preference: this.preference,
               onLanguage: (value: LanguagePreference): void => {
                 if (!writeLanguage(value)) {
-                  this.showToast(tr('operation_failed_try_again'));
+                  this.showToast(tr('could_not_save_language'));
                   return;
                 }
                 this.preference = value;

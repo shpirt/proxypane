@@ -113,6 +113,20 @@ test('only one explicit permission action owns the busy state, including on fail
   assert.equal(ctrl.snapshot().lastErrorCode, '');
 });
 
+test('a permission retry clears the previous request failure without requesting access again', async () => {
+  let attempts = 0;
+  const { ctrl } = fixture({
+    isEnabled: async () => false,
+    requestEnable: async () => { attempts++; throw Error('unavailable'); }
+  });
+  await ctrl.requestEnable();
+  assert.equal(ctrl.snapshot().lastErrorCode, 'notification_request_failed');
+  await ctrl.refreshPermission();
+  assert.equal(attempts, 1);
+  assert.equal(ctrl.snapshot().permission, 'denied');
+  assert.equal(ctrl.snapshot().lastErrorCode, '');
+});
+
 test('a synchronous query failure permits a fresh read, and revocation still allows cancellation', async () => {
   const { ctrl, port, events } = fixture({ isEnabled: () => { throw new Error('unavailable'); } });
   await ctrl.sync(active);

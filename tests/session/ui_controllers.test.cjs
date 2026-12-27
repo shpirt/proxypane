@@ -144,6 +144,19 @@ async function testAppProxyEditor() {
     assert.equal(h.views.at(-1).mode, 'profile');
     h.session.dispose();
   }
+  // Count pasted entries before deduplication. Never repeat a rejected value in feedback.
+  for (const mode of ['only', 'except']) {
+    const h = appProxyHarness();
+    h.editor.begin();
+    h.editor.selectMode(mode);
+    const invalid = 'https://example.invalid/private-input';
+    const message = h.editor.addManual(` ${first},\n${first}; ${invalid} ${second}`);
+    assert.equal(message, contract.tr('invalid_bundle', ['3']));
+    assert.deepEqual(h.views.at(-1).bundles, []);
+    assert.deepEqual(h.alerts, []);
+    h.editor.dispose();
+    h.session.dispose();
+  }
   // Storage failure is reported independently of session admission. No partial batch at the limit.
   {
     let fail = true;
@@ -152,7 +165,6 @@ async function testAppProxyEditor() {
     h.editor.selectMode('except');
     const full = Array.from({length: contract.MAX_APP_BUNDLES}, (_, i) => 'org.example.item' + i);
     assert.match(h.editor.addManual([...full, first].join(' ')), /256/);
-    assert.match(h.editor.addManual(first + ',invalid!'), /无效/);
     assert.deepEqual(h.views.at(-1).bundles, []);
     assert.equal(h.editor.addManual(full.join('\n')), '');
     assert.match(h.editor.addManual(first), /256/);

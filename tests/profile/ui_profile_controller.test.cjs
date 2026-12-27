@@ -567,6 +567,33 @@ async function main() {
     assert.equal(h.controller.snapshot().profileErrorText, '');
   }
 
+  // The home sheet closes before the write finishes. Only the profiles tab has an error banner.
+  for (const feedback of ['toast', undefined]) {
+    const h = setup({ applyProfileRevision: async () => { throw new Error('handoff unavailable'); } });
+    const a = await h.manager.importFile('A', '{}', true);
+    const b = await h.manager.importFile('B', '{}', false);
+    await h.controller.refresh();
+    h.setVpnActive(true);
+    h.setRunningProfileId(a.meta.id);
+    const write = h.files.writeAtomic;
+    h.files.writeAtomic = async () => { throw new Error('private storage detail'); };
+    h.controller.runSelect(b.meta.id, feedback);
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().profileErrorText, feedback === 'toast' ? '' : 'err:store_error');
+    assert.deepEqual(h.toasts.splice(0), feedback === 'toast' ? [lookup('profile_selection_failed')] : []);
+    assert.equal(h.controller.snapshot().selectedProfileId, a.meta.id);
+    assert.equal(await h.store.selected(), a.meta.id);
+    assert.deepEqual(h.appliedRefs, []);
+    assert.equal(h.getDisconnectCount(), 0);
+
+    h.files.writeAtomic = write;
+    h.controller.runSelect(b.meta.id, feedback);
+    await waitIdle(h.controller);
+    assert.equal(h.controller.snapshot().selectedProfileId, b.meta.id);
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+    assert.deepEqual(h.toasts, [lookup('profile_apply_unconfirmed')]);
+  }
+
   // The first list read after committing a selection is catalog work, even when the store fails.
   {
     const h = setup();
@@ -580,8 +607,10 @@ async function main() {
       h.store.list = list;
       throw new StoreError('corrupt_index', 'test read');
     };
-    await h.controller.select(id);
+    h.controller.runSelect(id, 'toast');
+    await waitIdle(h.controller);
     assert.equal(await h.store.selected(), id);
+    assert.deepEqual(h.toasts, []);
     assert.equal(h.controller.snapshot().profileErrorText, 'err:corrupt_index');
     await h.controller.refresh();
     assert.equal(h.controller.snapshot().selectedProfileId, id);

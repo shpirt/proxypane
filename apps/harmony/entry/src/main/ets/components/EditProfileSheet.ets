@@ -14,6 +14,7 @@ export struct EditProfileSheet {
   @Param sheetGen: number = 0;
   private readonly paste: SubscriptionPaste = new SubscriptionPaste();
   @Event onNameChange: (value: string) => void = (): void => {};
+  @Event onUrlFocus: () => void = (): void => {};
   @Event onUrlChange: (value: string) => void = (): void => {};
   @Event onError: (message: string) => void = (): void => {};
 
@@ -69,6 +70,7 @@ export struct EditProfileSheet {
             Row({ space: 8 }) {
               TextInput({ placeholder: this.urlPlaceholder(), text: this.draftUrl })
                 .id('edit-prof-url-input')
+                .onFocus((): void => { this.onUrlFocus(); })
                 .layoutWeight(1)
                 .height(ThemeSpacing.touchMinHeight)
                 .backgroundColor(ThemeColors.bgSub)

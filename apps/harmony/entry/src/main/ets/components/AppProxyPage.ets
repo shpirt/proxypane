@@ -1,6 +1,7 @@
 import { SheetRequests } from '../control/SheetRequests';
 import { LengthMetrics } from '@kit.ArkUI';
 import { SettingsDraft } from '../control/Language';
+import { ProfileSnapshot } from '../control/ProfileCatalog';
 import {
   tr, AppPolicy, AppProxyMode, AppProxyCount, MAX_APP_BUNDLES, MAX_ONLY_OTHER_APPS, UiAppProxyEditor
 } from '@proxypane/contract';
@@ -30,6 +31,7 @@ export struct AppProxyPage {
   @Param mode: AppProxyMode = 'profile';
   @Param bundles: string[] = [];
   @Require @Param bundleCount: AppProxyCount;
+  @Require @Param catalog: ProfileSnapshot;
   @Param profileApps: AppPolicy | undefined = undefined;
   @Param isConnected: boolean = false;
   @Param busy: boolean = false;
@@ -256,8 +258,11 @@ export struct AppProxyPage {
 
   private emptyHint(): string {
     if (this.mode === 'all') return tr('app_scope_override');
-    if (this.mode === 'profile') return tr(this.profileApps ? 'app_scope_no_list' : 'profile_scope_check');
-    return tr('empty_list_all');
+    if (this.mode !== 'profile') return tr('empty_list_all');
+    if (this.profileApps) return tr('app_scope_no_list');
+    if (this.isConnected || this.catalog.hasSelectedProfile) return tr('profile_scope_check');
+    if (this.catalog.error || this.catalog.selectedProfileId) return tr('profile_unavailable');
+    return tr(this.catalog.profiles.length === 0 ? 'no_profiles_yet' : 'no_profile_selected');
   }
 
   private openAdd(manual: boolean): void {

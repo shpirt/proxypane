@@ -44,6 +44,7 @@ export struct ProfileSheets {
   @Local private url: string = '';
   @Local private formError: string = '';
   @Local private generation: number = 0;
+  private readonly sheetScroll: Scroller = new Scroller();
   private disposed: boolean = false;
 
   aboutToDisappear(): void {
@@ -134,15 +135,23 @@ export struct ProfileSheets {
     .width('100%')
   }
 
+  private centeredForm(): boolean {
+    return this.preferType === SheetType.CENTER && (this.forms.sheet.kind === 'add' ||
+      (this.forms.sheet.kind === 'edit' && this.target()?.source === 'subscription'));
+  }
+
   private options(): SheetOptions {
+    // Bound the centered form so its scroll viewport can shrink around the keyboard.
+    const height = this.centeredForm() ? 320 : SheetSize.FIT_CONTENT;
     return {
       title: (): void => { this.sheetHeader(); },
-      height: SheetSize.FIT_CONTENT,
+      height: height,
       preferType: this.preferType,
-      detents: [SheetSize.FIT_CONTENT],
+      detents: [height],
       dragBar: true,
       showClose: false,
-      keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
+      keyboardAvoidMode: this.centeredForm() ?
+        SheetKeyboardAvoidMode.RESIZE_ONLY : SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
       backgroundColor: this.forms.sheet.kind === 'switch' ? ThemeColors.bgCard : ThemeColors.bgCanvas,
       onWillDismiss: (action: DismissSheetAction): void => {
         // A catalog update can re-evaluate bindSheet before the exit animation ends.
@@ -153,10 +162,16 @@ export struct ProfileSheets {
     };
   }
 
+  // Keep the correction and URL together. The URL is first on Add and last on Edit.
+  private revealUrl(sheet: ProfileSheet): void {
+    if (this.centeredForm()) this.sheetScroll.scrollEdge(sheet.kind === 'add' ? Edge.Top : Edge.Bottom);
+  }
+
   // close() hides the form before onDisappear invalidates its draft revision.
   private showInline(sheet: ProfileSheet, message: string): boolean {
     if (this.disposed || this.forms.sheet !== sheet) return false;
     this.formError = message;
+    this.revealUrl(sheet);
     return true;
   }
 
@@ -195,6 +210,7 @@ export struct ProfileSheets {
         this.formError = '';
         this.controller?.updateAddDraft();
       },
+      onUrlFocus: (): void => { this.revealUrl(this.forms.sheet); },
       onUrlChange: (value: string): void => {
         if (!this.forms.sheet.visible('add') || value === this.url) return;
         this.url = value;
@@ -202,7 +218,7 @@ export struct ProfileSheets {
         this.controller?.updateAddDraft();
       },
       onError: (message: string): void => {
-        if (!this.disposed && this.forms.sheet.visible('add')) this.formError = message;
+        if (this.forms.sheet.visible('add')) this.showInline(this.forms.sheet, message);
       }
     })
   }
@@ -222,6 +238,7 @@ export struct ProfileSheets {
         this.formError = '';
         this.controller?.updateEditDraft();
       },
+      onUrlFocus: (): void => { this.revealUrl(this.forms.sheet); },
       onUrlChange: (value: string): void => {
         if (!this.forms.sheet.visible('edit') ||
           value === (this.editUrl ?? this.controller?.subscriptionUrl(this.target()?.id ?? '') ?? '')) return;
@@ -230,7 +247,7 @@ export struct ProfileSheets {
         this.controller?.updateEditDraft();
       },
       onError: (message: string): void => {
-        if (!this.disposed && this.forms.sheet.visible('edit')) this.formError = message;
+        if (this.forms.sheet.visible('edit')) this.showInline(this.forms.sheet, message);
       }
     })
   }
@@ -244,7 +261,7 @@ export struct ProfileSheets {
         if (!this.forms.sheet.visible('switch') || this.catalog.writeBlocked) return;
         this.forms.sheet = this.forms.sheet.close();
         if (this.session.canSelectProfile(id, this.catalog)) {
-          this.controller?.runSelect(id);
+          this.controller?.runSelect(id, 'toast');
         }
       },
       onManageProfiles: (): void => {
@@ -276,7 +293,7 @@ export struct ProfileSheets {
 
   @Builder
   private sheetContent() {
-    Scroll() {
+    Scroll(this.sheetScroll) {
       Column() {
         if (this.forms.sheet.kind === 'more') {
           this.moreContent()
@@ -295,7 +312,8 @@ export struct ProfileSheets {
       .width('100%')
     }
     .width('100%')
-    .scrollBar(BarState.Off)
+    .height(this.centeredForm() ? '100%' : undefined)
+    .scrollBar(this.centeredForm() ? BarState.Auto : BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
     .nestedScroll({
       scrollForward: NestedScrollMode.PARENT_FIRST,

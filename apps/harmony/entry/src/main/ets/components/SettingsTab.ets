@@ -83,6 +83,7 @@ export struct SettingsTab {
   @Event isCurrent: () => boolean = (): boolean => true;
   private readonly requests: SheetRequests<SettingsRequest> = new SheetRequests<SettingsRequest>();
   private readonly draft: SettingsDraft = new SettingsDraft();
+  private themeRequest: number = 0;
 
   aboutToDisappear(): void {
     this.requests.take();
@@ -124,19 +125,30 @@ export struct SettingsTab {
   }
 
   private applyThemeMode(mode: ThemeMode): void {
-    this.settings.themeMode = mode;
-    this.prefs?.updateThemeMode(mode).catch(() => { this.notify(tr('could_not_save_theme')); });
+    const request = ++this.themeRequest;
+    const prefs = this.prefs;
     const context = this.getUIContext().getHostContext();
-    if (!context || !applyApplicationColorMode(context, mode)) {
-      this.notify(tr('theme_will_apply_on_next_launch'));
-    }
+    const applied = context !== undefined && applyApplicationColorMode(context, mode);
+    if (applied) this.settings.themeMode = mode;
+    const write = prefs?.updateThemeMode(mode, 'caller', applied) ?? Promise.resolve(false);
+    write.catch((): boolean => false).then((saved: boolean): void => {
+      if (request !== this.themeRequest || prefs !== this.prefs) return;
+      if (!applied && prefs) this.settings.themeMode = prefs.current().themeMode;
+      if (!this.isCurrent()) return;
+      if (!saved) this.notify(tr('could_not_save_theme'));
+      else if (!applied) this.notify(tr('theme_will_apply_on_next_launch'));
+    });
+  }
+
+  private readPermission(): void {
+    this.notifications?.refreshPermission().catch(() => { this.notify(tr('could_not_check_notification_permission')); });
   }
 
   private openSheet(kind: SettingsSheet, rowId: string): void {
     if (!this.requests.openNow({ kind: kind, rowId: rowId }, this.sheetOpener !== '', this.showSheet)) return;
     this.sheetOpener = rowId;
     if (kind === SettingsSheet.Notify) {
-      this.notifications?.refreshPermission().catch(() => { this.notify(tr('could_not_check_notification_permission')); });
+      this.readPermission();
     }
     if (kind === SettingsSheet.Probe) {
       this.probeDraft = customProbeUrl(this.settings.nodeProbeUrl);
@@ -155,7 +167,9 @@ export struct SettingsTab {
     }
     this.showSheet = false;
     this.settings.nodeProbeUrl = url;
-    this.prefs?.updateNodeProbeUrl(url).catch(() => { this.notify(tr('could_not_save_test_url')); });
+    this.prefs?.updateNodeProbeUrl(url, 'caller').then((saved: boolean): void => {
+      if (!saved && this.settings.nodeProbeUrl === url && this.isCurrent()) this.notify(tr('could_not_save_test_url'));
+    }).catch(() => { this.notify(tr('could_not_save_test_url')); });
   }
 
   @Builder
@@ -250,6 +264,8 @@ export struct SettingsTab {
       NotifySheet({
         permission: this.settings.notification.permission,
         busy: this.settings.notification.permissionBusy,
+        errorCode: this.settings.notification.lastErrorCode,
+        onRetry: (): void => { this.readPermission(); },
         onRequestEnable: (): void => {
           this.notifications?.requestEnable().catch(() => { this.notify(tr('could_not_update_notification_permission')); });
         },

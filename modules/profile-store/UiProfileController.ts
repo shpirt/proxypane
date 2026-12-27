@@ -19,6 +19,7 @@ export interface PickedJsonFile {
 }
 
 type ApplyResult = 'applied' | 'disconnected' | 'unconfirmed' | 'offline';
+type SelectionFailureDisplay = 'banner' | 'toast';
 
 interface ProfileSession {
   runningId: string;
@@ -303,23 +304,29 @@ export class UiProfileController {
     this.emit();
   }
 
-  runSelect(id: string): void {
-    this.runProfile((): Promise<void> => this.select(id));
+  runSelect(id: string, failureDisplay: SelectionFailureDisplay = 'banner'): void {
+    this.runProfile((): Promise<void> => this.select(id, failureDisplay));
   }
 
-  private async select(id: string): Promise<void> {
+  private async select(id: string, failureDisplay: SelectionFailureDisplay): Promise<void> {
     const session = this.captureSession();
+    let meta: ProfileMeta;
     try {
-      const meta = await this.ports.manager.select(id);
-      this.actionError = '';
-      if (await this.readCatalog() === this.refreshGeneration &&
-        (this.catalogError || this.selectedProfileId === meta.id)) {
-        await this.finishChange(session, meta, '');
-      }
+      meta = await this.ports.manager.select(id);
     } catch (error) {
-      this.actionError = profileActionCode(error as Object);
       this.ports.onShow('message', formatProfileActionLog('Select failed', error as Object));
-      this.emit();
+      if (failureDisplay === 'toast') {
+        this.ports.onToast(this.ports.translate('profile_selection_failed'));
+      } else {
+        this.actionError = profileActionCode(error as Object);
+        this.emit();
+      }
+      return;
+    }
+    this.actionError = '';
+    if (await this.readCatalog() === this.refreshGeneration &&
+      (this.catalogError || this.selectedProfileId === meta.id)) {
+      await this.finishChange(session, meta, '');
     }
   }
 

@@ -1,19 +1,30 @@
 import { tr, NotificationPermission } from '@proxypane/contract';
 import { ThemeColors, ThemeFont, ThemeRadius, ThemeSpacing } from '../theme/ThemeTokens';
+import { FeedbackLine } from './FeedbackLine';
 
 @ComponentV2
 export struct NotifySheet {
   @Param permission: NotificationPermission = 'unknown';
   @Param busy: boolean = false;
+  @Param errorCode: string = '';
+  @Event onRetry: () => void = (): void => {};
   @Event onRequestEnable: () => void = (): void => {};
   @Event onOpenSettings: () => void = (): void => {};
+
+  private permissionError(): string {
+    if (this.permission === 'unavailable') {
+      return tr(this.errorCode === 'notification_request_failed' ?
+        'could_not_update_notification_permission' : 'could_not_check_notification_permission');
+    }
+    return this.errorCode === 'notification_settings_failed' ? tr('could_not_open_notification_settings') : '';
+  }
 
   private statusLabel(): string {
     if (this.permission === 'enabled') {
       return tr('enabled');
     }
     if (this.permission === 'denied') {
-      return tr('off_denied');
+      return tr('off');
     }
     if (this.permission === 'unavailable') {
       return tr('unavailable');
@@ -54,33 +65,25 @@ export struct NotifySheet {
       .backgroundColor(ThemeColors.bgCard)
       .borderRadius(ThemeRadius.card)
 
-      Text(this.permission === 'unavailable' ?
-        tr('notifications_are_unavailable_on_this_system') :
-        tr('notification_hint'))
-        .fontSize(ThemeFont.caption)
-        .fontColor(ThemeColors.textMuted)
+      FeedbackLine({
+        errorId: 'notification-error', message: this.permissionError(), hint: tr('notification_hint')
+      })
+      Button(this.permission === 'unavailable' ? tr('retry') :
+        tr(this.permission === 'unknown' ? 'enable_notifications' : 'open_notification_settings'))
+        .id('notification-action-btn')
         .width('100%')
-        .padding({ left: 4, right: 4 })
-
-      if (this.permission !== 'unavailable') {
-        Button(this.permission === 'unknown' ? tr('enable_notifications') : tr('open_notification_settings'))
-          .id('notification-action-btn')
-          .width('100%')
-          .height(ThemeSpacing.touchMinHeight)
-          .borderRadius(ThemeRadius.pill)
-          .fontSize(ThemeFont.button)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.permission === 'enabled' ? ThemeColors.accentText : ThemeColors.onAccent)
-          .backgroundColor(this.permission === 'enabled' ? ThemeColors.bgSub : ThemeColors.accentFill)
-          .enabled(!this.busy)
-          .onClick((): void => {
-            if (this.permission === 'unknown') {
-              this.onRequestEnable();
-            } else {
-              this.onOpenSettings();
-            }
-          })
-      }
+        .height(ThemeSpacing.touchMinHeight)
+        .borderRadius(ThemeRadius.pill)
+        .fontSize(ThemeFont.button)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.permission === 'enabled' ? ThemeColors.accentText : ThemeColors.onAccent)
+        .backgroundColor(this.permission === 'enabled' ? ThemeColors.bgSub : ThemeColors.accentFill)
+        .enabled(!this.busy)
+        .onClick((): void => {
+          if (this.permission === 'unavailable') this.onRetry();
+          else if (this.permission === 'unknown') this.onRequestEnable();
+          else this.onOpenSettings();
+        })
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 4, bottom: 20 })

@@ -152,8 +152,9 @@ export class UiAppProxyEditor {
     const ignoreSelf = draft.mode === 'only';
     const limit = maxOtherBundles(draft.mode);
     let count = ignoreSelf ? countOtherAppBundles(next, this.selfBundle) : next.length;
-    for (const item of items) {
-      if (!isBundleName(item)) return tr('invalid_bundle', [String(item)]);
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!isBundleName(item)) return tr('invalid_bundle', [String(i + 1)]);
       if (item === this.selfBundle) {
         return tr(draft.mode === 'only' ? 'bundle_self_included' : 'bundle_self_excluded');
       }

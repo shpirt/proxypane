@@ -63,6 +63,12 @@ def inject_pages(app, fixture):
     nodes = contract / 'UiNodesController.ts'
     replace(nodes, 'this.offlineNodeGroups = visibleOffline;', """this.offlineNodeGroups = visibleOffline;
     this.nodeLatencyMap = { Atlas: { status: 'timeout', delayMs: null, errorCode: '' } };""")
+    permission = root / 'notification/HarmonyNotificationPort.ets'
+    check = 'async isEnabled(): Promise<boolean> {'
+    replace(permission, check + '\n    return await notificationManager.isNotificationEnabled();', check + """
+    if (settingsSignals().permissionFailure) throw new Error('Simulated permission failure');
+    return false;""")
+    permission.write_text("import { settingsSignals } from '../control/SettingsSignals';\n" + permission.read_text())
     logs = root / 'components/LogDestination.ets'
     replace(logs, 'this.logView = view;', "this.logView = monitoringSignals().longLogs && !view.cleared ? logSample() : view;")
     replace(logs, '@ComponentV2\nexport struct LogDestination {', '''@ComponentV2

@@ -114,10 +114,12 @@ async function rejectSubscriptionUrl(driver: Driver, editing: boolean): Promise<
   }
   await (await required(driver, url)).inputText(draft, { paste: true });
   if (!await driver.waitForIdle(400, 3500)) throw new Error('Unstable URL input');
-  // Floating tablet keyboards do not reserve a bottom inset.
-  const keyboardTop = uiSignals().width === 'sm' ? await keyboard(driver, true) : 0;
-  const field = await bounds(driver, url);
+  const keyboardTop = await keyboard(driver, true);
   const action = await bounds(driver, save);
+  const field = await bounds(driver, url);
+  // A keyboard can scroll the hint out of view. Only the body may move to reveal it.
+  const fieldHeight = action.bottom - action.top;
+  const needsScroll = uiSignals().width === 'lg' && field.top - action.bottom < fieldHeight;
   await tap(driver, save);
   if (!await driver.waitForComponent(ON.id(error).text(await appLabel('error_invalid_url')), 3000)) {
     throw new Error('Missing inline URL correction ' + error);
@@ -127,14 +129,31 @@ async function rejectSubscriptionUrl(driver: Driver, editing: boolean): Promise<
   if (await input.getText() !== draft || !await input.isFocused()) throw new Error('URL draft or focus lost');
   const current = await input.getBounds();
   const feedback = await bounds(driver, error);
-  if (feedback.top < action.bottom || feedback.bottom > current.top + 2) throw new Error('URL correction not above input');
-  if (keyboardTop && (await keyboard(driver, true) !== keyboardTop || current.bottom > keyboardTop + 2)) {
-    throw new Error('Keyboard moved or covered URL during validation');
+  if (feedback.top < action.bottom || feedback.bottom > current.top + 2 ||
+    feedback.bottom - feedback.top < fieldHeight * 0.8) throw new Error('URL correction hidden or clipped');
+  // A clipped TextInput can still report focus and return the full draft.
+  if (await keyboard(driver, true) !== keyboardTop || current.bottom > keyboardTop + 2 ||
+    current.bottom - current.top < action.bottom - action.top - 2) {
+    throw new Error('URL bounds ' + current.top + '-' + current.bottom + ', keyboard ' + keyboardTop);
   }
   const submit = await bounds(driver, save);
-  if (Math.abs(current.top - field.top) > 2 || Math.abs(submit.top - action.top) > 2 ||
+  if ((!needsScroll && Math.abs(current.top - field.top) > 2) || Math.abs(submit.top - action.top) > 2 ||
     current.left !== field.left || current.right !== field.right || submit.left !== action.left) {
-    throw new Error('URL validation moved the form');
+    throw new Error('Validation moved form ' + field.top + ' to ' + current.top + ', submit ' + action.top + ' to ' + submit.top);
+  }
+  if (editing && uiSignals().width === 'lg') {
+    // Drag in the left gutter to reach the name and return without dismissing the keyboard.
+    const x = Math.round(current.left - fieldHeight / 3);
+    const top = Math.round(action.bottom + fieldHeight / 2);
+    const bottom = Math.round(keyboardTop - fieldHeight / 2);
+    await driver.swipe(x, top, x, bottom, 900);
+    if (!await driver.waitForIdle(450, 3500)) throw new Error('Form still moving');
+    const name = await bounds(driver, 'edit-prof-name-input');
+    if (name.top < action.bottom + fieldHeight * 0.7 || name.bottom > keyboardTop) throw new Error('Cannot scroll to name');
+    await driver.swipe(x, bottom, x, top, 900);
+    if (!await driver.waitForIdle(450, 3500)) throw new Error('Form still moving');
+    if (await keyboard(driver, true) !== keyboardTop || (await bounds(driver, url)).bottom > keyboardTop ||
+      (await bounds(driver, save)).top !== action.top) throw new Error('Cannot return to URL');
   }
   if (editing) {
     await input.inputText('correcting', { paste: true });

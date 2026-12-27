@@ -237,7 +237,8 @@ export class VpnNotificationController {
       this.lastErrorCode = 'notification_query_failed';
     } else {
       this.setPermission(enabled);
-      if (this.lastErrorCode === 'notification_query_failed') {
+      if (this.lastErrorCode === 'notification_query_failed' || this.lastErrorCode === 'notification_request_failed' ||
+        this.lastErrorCode === 'notification_settings_failed') {
         this.lastErrorCode = '';
       }
     }
