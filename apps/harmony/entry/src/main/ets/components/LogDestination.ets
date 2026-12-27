@@ -1,7 +1,7 @@
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { tr, CoreDescriptor, LogLevel, LogRow, UiLogState, visibleLogRows } from '@proxypane/contract';
 import { copyLogRows, HistoryView, LogSession } from '../control/LogSession';
-import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeSpacing } from '../theme/ThemeTokens';
+import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeMotion, ThemeSpacing } from '../theme/ThemeTokens';
 import { LogsPage } from './LogsPage';
 import { ProcessLogPanel } from './ProcessLogPanel';
 import { RefreshAction, ToolbarAction } from './ToolbarAction';
@@ -151,6 +151,11 @@ export struct LogDestination {
     return this.connected && this.autoPullLogs && (this.logView.automaticFailures ?? 0) >= 2;
   }
 
+  private setSearchOpen(open: boolean): void {
+    this.logSearchOpen = open;
+    if (!open) this.logSearch = '';
+  }
+
   @Builder
   private buildSearchAction() {
     Button({ type: ButtonType.Circle }) {
@@ -170,9 +175,8 @@ export struct LogDestination {
     .accessibilitySelected(this.logSearchOpen)
     .accessibilityText(this.logSearchOpen ? tr('close_search') : tr('search_logs'))
     .onClick((): void => {
-      this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, (): void => {
-        this.logSearchOpen = !this.logSearchOpen;
-        if (!this.logSearchOpen) this.logSearch = '';
+      this.getUIContext().animateTo({ curve: ThemeMotion.springSnappy() }, (): void => {
+        this.setSearchOpen(!this.logSearchOpen);
       });
     })
   }
@@ -247,6 +251,7 @@ export struct LogDestination {
             cleared: this.logView.cleared,
             onToggleAutoPull: (isOn: boolean): void => { this.setAutoPull(isOn); },
             onSearch: (value: string): void => { this.logSearch = value; },
+            onClearSearch: (): void => { this.setSearchOpen(false); },
             onFilter: (level: LogLevel | 'all'): void => { this.logFilter = level; },
             onPullLogs: (): void => { this.session?.reader.refresh(); },
             searchAction: () => { this.buildSearchAction(); },

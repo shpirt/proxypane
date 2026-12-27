@@ -6,6 +6,7 @@ export struct ListSearchField {
   @Require @Param idPrefix: string;
   @Require @Param placeholder: string;
   @Require @Param query: string;
+  @Param fieldColor: Resource = ThemeColors.bgCard;
   @Event onChangeQuery: (value: string) => void = (): void => {};
   @Event onClear: () => void = (): void => {};
 
@@ -41,7 +42,7 @@ export struct ListSearchField {
     .width('100%')
     .height(ThemeSpacing.touchMinHeight)
     .padding({ left: 14, right: 4 })
-    .backgroundColor(ThemeColors.bgCard)
+    .backgroundColor(this.fieldColor)
     .borderRadius(ThemeRadius.pill)
   }
 }

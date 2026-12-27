@@ -1,3 +1,4 @@
+import { ListSearchField } from './ListSearchField';
 import { LogEmptyState } from './LogEmptyState';
 import { UpdateDelay } from './UpdateDelay';
 import { ToolbarAction } from './ToolbarAction';
@@ -6,7 +7,7 @@ import { tr, formatClockTime, formatLogLevel, formatLogMessage, LogEntry, LogLev
 import { LogListSource } from '../control/LogListSource';
 import {
   isMediumOrLarger, pageCardGap, pageSidePadding, panelBackground, panelRadius, ThemeColors, ThemeFont,
-  ThemeRadius, ThemeSpacing
+  ThemeMotion, ThemeRadius, ThemeSpacing
 } from '../theme/ThemeTokens';
 
 type FilterLevel = LogLevel | 'all';
@@ -60,6 +61,7 @@ export struct LogsPage {
   @Event onPullLogs: () => void = (): void => {};
   @Event onFilter: (level: FilterLevel) => void = (): void => {};
   @Event onSearch: (query: string) => void = (): void => {};
+  @Event onClearSearch: () => void = (): void => {};
   @BuilderParam searchAction: () => void;
   @BuilderParam processPanel: () => void;
 
@@ -211,17 +213,16 @@ export struct LogsPage {
       })
     }
     if (this.searching) {
-      Search({ value: this.query, placeholder: tr('search_domains_rules_or_errors') })
-        .id('logs-search-input')
-        .cancelButton({ style: CancelButtonStyle.INPUT })
-        .height(ThemeSpacing.touchMinHeight)
-        .margin({ top: 0, bottom: 0 })
-        .searchIcon({ size: 17, color: ThemeColors.textMuted })
-        .placeholderColor(ThemeColors.textMuted)
-        .fontColor(ThemeColors.textPrimary)
-        .backgroundColor(isMediumOrLarger(this.widthBp) ? ThemeColors.bgCanvas : ThemeColors.bgCard)
-        .onChange((value: string): void => { this.onSearch(value); })
-        .transition(TransitionEffect.OPACITY)
+      ListSearchField({
+        idPrefix: 'logs',
+        placeholder: tr('search_domains_rules_or_errors'),
+        query: this.query,
+        fieldColor: isMediumOrLarger(this.widthBp) ? ThemeColors.bgCanvas : ThemeColors.bgCard,
+        onChangeQuery: (value: string): void => { this.onSearch(value); },
+        onClear: (): void => { this.onClearSearch(); }
+      })
+      .width('100%')
+      .transition(ThemeMotion.slideFade(-8))
     }
   }
 

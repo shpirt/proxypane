@@ -13,10 +13,16 @@ async function stable(driver: Driver, id: string, before: Rect): Promise<void> {
     Math.abs(before.right - after.right) > 2) throw new Error('Moved ' + id);
 }
 
+async function openLogSearch(driver: Driver): Promise<void> {
+  await tap(driver, 'logs-search-btn');
+  await required(driver, 'logs-search-input');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Log search still opening');
+}
+
 async function focus(driver: Driver, content: string): Promise<void> {
   await openSetting(driver, 'logs');
   await required(driver, content);
-  await tap(driver, 'logs-search-btn');
+  await openLogSearch(driver);
   const field = 'logs-search-input';
   const initial = await bounds(driver, field);
   const levels = await driver.findComponent(ON.id('logs-levels'));
@@ -106,7 +112,7 @@ async function checkLogSearch(driver: Driver, open: boolean): Promise<void> {
   if (compact) {
     if (refresh.right > (await bounds(driver, 'logs-more-btn')).left) throw new Error('Wrong toolbar order');
   } else if (search.top < (await bounds(driver, 'process-logs-btn')).bottom ||
-    search.right > (await bounds(driver, open ? 'logs-search-input' : 'logs-text')).right) {
+    search.right > (await bounds(driver, 'logs-levels')).right) {
     throw new Error('Search must stay in the kernel log panel');
   }
 }
@@ -115,7 +121,8 @@ export async function processLogs(driver: Driver): Promise<void> {
   await openSetting(driver, 'logs');
   await tail(driver, 'initial');
   await checkLogSearch(driver, false);
-  await tap(driver, 'logs-search-btn');
+  await openLogSearch(driver);
+  await gone(driver, 'logs-search-clear-btn');
   await (await required(driver, 'logs-search-input')).inputText('sample', { paste: true });
   await keyboard(driver, true);
   await driver.pressBack();
@@ -176,7 +183,7 @@ export async function processLogs(driver: Driver): Promise<void> {
   await stable(driver, 'logs-text', full);
   await tail(driver, 'return');
   await checkLogSearch(driver, true);
-  if (!await driver.findComponent(ON.text('sample'))) throw new Error('Lost query');
+  if (!await driver.findComponent(ON.id('logs-search-input').text('sample'))) throw new Error('Lost query');
   const x = Math.floor((full.left + full.right) / 2);
   await driver.swipe(x, full.top + 50, x, full.bottom - 80, 1100);
   await required(driver, 'logs-latest-btn');
@@ -194,6 +201,14 @@ export async function processLogs(driver: Driver): Promise<void> {
   }
   await gone(driver, 'process-more-btn');
   if (!await driver.waitForComponent(first, 3000)) throw new Error('Lost history');
+  await (await required(driver, 'logs-search-input')).inputText('absent', { paste: true });
+  await keyboard(driver, true);
+  await inside(driver, 'logs-empty', await appLabel('no_matching_logs'));
+  await tap(driver, 'logs-search-clear-btn');
+  await gone(driver, 'logs-search-input');
+  await keyboard(driver, false);
+  await checkLogSearch(driver, false);
+  await tail(driver, 'clear search');
   for (const action of ['copy', 'export']) {
     await sharing(driver, action, false);
     await sharing(driver, action, true);
@@ -342,7 +357,7 @@ async function checkConnections(driver: Driver): Promise<void> {
 export async function visualLogs(driver: Driver): Promise<void> {
   await openSetting(driver, 'logs');
   await tail(driver, 'initial');
-  await tap(driver, 'logs-search-btn');
+  await openLogSearch(driver);
   const field = 'logs-search-input';
   const initial = await bounds(driver, field);
   const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
@@ -557,9 +572,7 @@ export async function logUpdates(driver: Driver): Promise<void> {
   signals.logFailure = false;
   await gone(driver, 'logs-update-delay');
   await stable(driver, 'logs-text', stream);
-  await tap(driver, 'logs-search-btn');
-  await required(driver, 'logs-search-input');
-  if (!await driver.waitForIdle(400, 3500)) throw new Error('Log search still opening');
+  await openLogSearch(driver);
   const full = await bounds(driver, 'logs-text');
   const x = Math.floor((full.left + full.right) / 2);
   await driver.swipe(x, full.top + 50, x, full.bottom - 80, 1100);
