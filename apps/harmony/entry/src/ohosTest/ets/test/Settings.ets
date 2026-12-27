@@ -28,7 +28,7 @@ export async function filter(driver: Driver): Promise<void> {
   await inside(driver, 'node-0-0', 'Atlas');
   await gone(driver, 'node-1-0');
   await tap(driver, 'nodes-search-toggle-btn');
-  await (await required(driver, 'nodes-search-input')).inputText('Auto');
+  await (await required(driver, 'nodes-search-input')).inputText('Auto', { paste: true });
   if (!await driver.waitForComponent(ON.text('Beryl').within(ON.id('node-1-0')), 3000)) {
     throw new Error('N04_SEARCH_MISSING_BERYL');
   }
@@ -39,17 +39,6 @@ export async function filter(driver: Driver): Promise<void> {
   await gone(driver, 'node-1-0');
   await tap(driver, 'nodes-search-toggle-btn');
   await gone(driver, 'nodes-search-input');
-  if (!await driver.waitForIdle(400, 3500)) throw new Error('Nodes search did not settle');
-  const before = await bounds(driver, 'node-0-0');
-  const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
-  entry.context.eventHub.emit('ui-home-sample', 'nodes-stale');
-  await inside(driver, 'nodes-refresh-status', await appLabel('refresh_failed_showing_previous_entries'));
-  await inside(driver, 'node-0-0', 'Atlas');
-  const after = await bounds(driver, 'node-0-0');
-  if (Math.abs(before.top - after.top) > 2) throw new Error('Refresh failure moved the first node');
-  await tap(driver, 'nodes-refresh-retry');
-  await gone(driver, 'nodes-refresh-status');
-  await inside(driver, 'node-0-0', 'Atlas');
 }
 
 async function prefs(): Promise<SessionPreferences> {

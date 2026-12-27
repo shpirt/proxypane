@@ -71,7 +71,7 @@ export interface UiSessionPorts extends SessionLifecyclePorts {
   onAutoLogSync: (shouldRun: boolean) => void;
   onRoutingRead?: (state: 'loading' | 'error') => void;
   onNodesRefresh: (ifEmptyOnly: boolean) => void;
-  reflectOfflineSelection: (groupId: string, nodeId: string) => void;
+  reflectSelection: (groupId: string, nodeId: string, online: boolean) => void;
   takeOverSelection: (groupId: string, preservePending: boolean) => Promise<boolean> | undefined;
   onNodesClear: () => void;
   onReplaySavedNodes: (opId: string, profileId: string, profileRef: string, epoch: string,
@@ -1473,6 +1473,8 @@ export class UiSessionCoordinator {
     if (hot.memberApplied && shared && canPersistOnlineSelection(captured, {
       profileId: this.runningProfileId, operationId: this.getOperationId()
     })) {
+      if (hot.outcome !== 'applied') this.globalOutbound = policy.globalOutbound;
+      this.ports.reflectSelection(tag, policy.globalOutbound, true);
       this.ports.persistNodeSelection(captured.profileId, tag, policy.globalOutbound).catch((): void => {});
       this.ports.onNodesRefresh(false);
     }
@@ -1502,7 +1504,7 @@ export class UiSessionCoordinator {
     }
     if (decision.selectMember && routing?.globalSelection === 'shared') {
       const tag = routing.globalSelectorTag;
-      this.ports.reflectOfflineSelection(tag, policy.globalOutbound);
+      this.ports.reflectSelection(tag, policy.globalOutbound, false);
       // The preferences store reports write failures once for the whole batch.
       this.ports.persistNodeSelection(id, tag, policy.globalOutbound).catch((): void => {});
     }

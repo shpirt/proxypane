@@ -154,7 +154,7 @@ export struct HomeTab {
   @Require @Param appProxy: AppProxyView;
   @Require @Param bundleCount: AppProxyCount;
   @Param counts: ConnectionCounts | undefined = undefined;
-  @Param policyGroupsCount: number = 0;
+  @Param policyGroupsCount: number | undefined = undefined;
   @Param globalExitDelay: StructuredLatency | undefined = undefined;
   @Param controller: UiSessionCoordinator | undefined = undefined;
 
@@ -664,7 +664,7 @@ export struct HomeTab {
           NavigationRow({
             rowId: 'home-policy-groups-row',
             label: tr('routing'),
-            value: tr('group_count', [String(this.policyGroupsCount)]),
+            value: this.policyGroupsCount === undefined ? '—' : tr('group_count', [String(this.policyGroupsCount)]),
             disabled: this.isTransitionBusy(),
             onTap: (): void => { if (this.policyReady()) this.onOpenNodes(); }
           })

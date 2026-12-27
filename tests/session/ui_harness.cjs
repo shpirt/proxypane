@@ -191,7 +191,7 @@ function setupHarness(overrides = {}) {
     onNodesRefresh: (ifEmptyOnly) => {
       nodesCtrl?.runLoadGroups(ifEmptyOnly);
     },
-    reflectOfflineSelection: (group, node) => nodesCtrl.reflectOfflineSelection(group, node),
+    reflectSelection: (group, node, online) => nodesCtrl.reflectSelection(group, node, online),
     takeOverSelection: overrides.takeOverSelection ?? ((group, preserve) => nodesCtrl?.takeOverSelection(group, preserve)),
     onNodesClear: () => { nodesCtrl?.clearRuntime(); },
     onReplaySavedNodes: (opId, profileId, profileRef, epoch, policySelector) => {

@@ -412,6 +412,18 @@ export function removeProfilePreferences(prefs: SessionPreferences, profileId: s
 
 type PreferenceEdit = (state: SessionPreferences) => SessionPreferences;
 
+type PreferenceFeedback = 'store' | 'caller';
+
+interface PreferenceWaiter {
+  resolve: (ok: boolean) => void;
+  feedback: PreferenceFeedback;
+}
+
+interface DeferredTheme {
+  mode: ThemeMode;
+  saved: boolean;
+}
+
 /** Apply edits in call order, including those received during the initial EL2 read. */
 export class SessionPreferencesStore {
   private readonly storage: PreferencesStorage;
@@ -421,9 +433,11 @@ export class SessionPreferencesStore {
   private pendingEdits: PreferenceEdit[] = [];
   private readFailed: boolean = false;
   private state: SessionPreferences = defaultSessionPreferences();
+  private deferredTheme?: DeferredTheme;
+  private appliedThemeRevision: number = 0;
   private saving: boolean = false;
   private dirty: boolean = false;
-  private waiters: Array<(ok: boolean) => void> = [];
+  private waiters: PreferenceWaiter[] = [];
 
   constructor(storage: PreferencesStorage, onWriteFailure?: () => void, onReadFailure?: () => void) {
     this.storage = storage;
@@ -482,24 +496,34 @@ export class SessionPreferencesStore {
     void this.change((state: SessionPreferences): SessionPreferences => setAppProxyPreference(state, state.policy, bypass, only));
   }
 
-  updateThemeMode(themeMode: ThemeMode): Promise<boolean> {
-    return this.change((state: SessionPreferences): SessionPreferences => setThemeModePreference(state, themeMode));
+  async updateThemeMode(themeMode: ThemeMode, feedback: PreferenceFeedback = 'store', applied: boolean = true): Promise<boolean> {
+    // A theme rejected by the platform is only a preference if it reaches disk.
+    const deferred: DeferredTheme | undefined = applied ? undefined : { mode: themeMode, saved: false };
+    const saved = await this.change((state: SessionPreferences): SessionPreferences => {
+      this.deferredTheme = this.readFailed ? undefined : deferred;
+      if (!applied) return state;
+      this.appliedThemeRevision++;
+      return setThemeModePreference(state, themeMode);
+    }, feedback);
+    return deferred ? deferred.saved : saved;
   }
 
-  updateNodeProbeUrl(url: string): Promise<boolean> {
-    return this.change((state: SessionPreferences): SessionPreferences => setNodeProbeUrlPreference(state, url));
+  updateNodeProbeUrl(url: string, feedback: PreferenceFeedback = 'store'): Promise<boolean> {
+    return this.change((state: SessionPreferences): SessionPreferences => setNodeProbeUrlPreference(state, url), feedback);
   }
 
-  updateNodeLayout(layout: NodeLayoutMode): Promise<boolean> {
-    return this.change((state: SessionPreferences): SessionPreferences => setNodeLayoutPreference(state, layout));
+  updateNodeLayout(layout: NodeLayoutMode, feedback: PreferenceFeedback = 'store'): Promise<boolean> {
+    return this.change((state: SessionPreferences): SessionPreferences => setNodeLayoutPreference(state, layout), feedback);
   }
 
-  updateNodeSortMode(sortMode: NodeSortMode): Promise<boolean> {
-    return this.change((state: SessionPreferences): SessionPreferences => setNodeSortModePreference(state, sortMode));
+  updateNodeSortMode(sortMode: NodeSortMode, feedback: PreferenceFeedback = 'store'): Promise<boolean> {
+    return this.change((state: SessionPreferences): SessionPreferences => setNodeSortModePreference(state, sortMode), feedback);
   }
 
-  setNodeSelection(profileId: string, groupId: string, nodeId: string): Promise<boolean> {
-    return this.change((state: SessionPreferences): SessionPreferences => setProfileNodeSelection(state, profileId, groupId, nodeId));
+  setNodeSelection(profileId: string, groupId: string, nodeId: string,
+    feedback: PreferenceFeedback = 'store'): Promise<boolean> {
+    return this.change((state: SessionPreferences): SessionPreferences =>
+      setProfileNodeSelection(state, profileId, groupId, nodeId), feedback);
   }
 
   removeProfile(profileId: string): Promise<boolean> {
@@ -510,7 +534,7 @@ export class SessionPreferencesStore {
     return getProfileNodeSelections(this.state, profileId);
   }
 
-  private change(edit: PreferenceEdit): Promise<boolean> {
+  private change(edit: PreferenceEdit, feedback: PreferenceFeedback = 'store'): Promise<boolean> {
     if (this.loading !== undefined) {
       this.pendingEdits.push(edit);
     } else {
@@ -519,7 +543,7 @@ export class SessionPreferencesStore {
     }
     this.dirty = true;
     const settled = new Promise<boolean>((resolve: (ok: boolean) => void): void => {
-      this.waiters.push(resolve);
+      this.waiters.push({ resolve, feedback });
     });
     if (!this.saving && this.loading === undefined) {
       void this.drain();
@@ -537,9 +561,16 @@ export class SessionPreferencesStore {
           lastWriteOk = false;
           break;
         }
+        const theme = this.deferredTheme;
+        this.deferredTheme = undefined;
+        const revision = this.appliedThemeRevision;
         try {
-          const payload = serializeSessionPreferences(this.state);
-          await this.storage.write(payload);
+          const snapshot = theme ? setThemeModePreference(this.state, theme.mode) : this.state;
+          await this.storage.write(serializeSessionPreferences(snapshot));
+          if (theme) {
+            theme.saved = true;
+            if (revision === this.appliedThemeRevision) this.state = setThemeModePreference(this.state, theme.mode);
+          }
           lastWriteOk = true;
         } catch (_error) {
           // Keep in-memory state; callers do not fail VPN operations on preference write errors.
@@ -550,10 +581,10 @@ export class SessionPreferencesStore {
       this.saving = false;
       const pending = this.waiters;
       this.waiters = [];
-      for (let i = 0; i < pending.length; i++) {
-        pending[i](lastWriteOk);
-      }
-      if (!lastWriteOk && !this.readFailed && this.onWriteFailure !== undefined) {
+      for (const waiter of pending) waiter.resolve(lastWriteOk);
+      // Some callers report a specific result. Other edits can share this write.
+      if (!lastWriteOk && !this.readFailed && this.onWriteFailure !== undefined &&
+        pending.some((waiter: PreferenceWaiter): boolean => waiter.feedback === 'store')) {
         try {
           this.onWriteFailure();
         } catch (_error) {

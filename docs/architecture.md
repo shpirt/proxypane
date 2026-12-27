@@ -326,7 +326,7 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 ### 命令与展示
 
-[会话协调器](../modules/contract/UiSessionController.ts)核对策略操作归属后，通过 `onPolicyError` 交付本次操作的资源键。[入口](../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets)仅在前台翻译并展示，不将 `onShow` 诊断消息转成用户提示。节点列表刷新失败由节点页展示并提供重试，偏好存储独立报告写入失败。各类提示的展示位置与验收见[用户反馈](ui-feedback.md)。
+[会话协调器](../modules/contract/UiSessionController.ts)核对策略操作归属后，通过 `onPolicyError` 交付本次操作的资源键。[入口](../apps/harmony/entry/src/main/ets/control/EntryRuntime.ets)仅在前台翻译并展示，不将 `onShow` 诊断消息转成用户提示。节点选择和测速结果独立于后续的列表回读。偏好写入默认由[存储层](../modules/contract/SessionPreferences.ts)报告失败。需要说明具体结果的操作由调用方提示，同批写入的其他操作仍按各自约定处理。各类提示的展示位置与验收见[用户反馈](ui-feedback.md)。
 
 策略写入丢失应答并进入 `syncing` 时，若操作仍属于原会话，提示一次结果未确认。已确认的出口切换与未确认的模式切换分开说明。此时不重发命令或保存未确认的设置。用户主动停止、会话被替换或页面销毁后，旧操作不再提示。
 

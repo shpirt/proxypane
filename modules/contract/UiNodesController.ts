@@ -89,6 +89,17 @@ function copyLatencyMap(src: Record<string, StructuredLatency>): Record<string, 
   return next;
 }
 
+function nodeCommandError(command: 'select' | 'probe', code: string): string {
+  if (code === 'busy' || code === 'ending' || code === 'not_running' || code === 'node_not_found') {
+    return describeUserError(code);
+  }
+  if (command === 'probe') {
+    return code === 'probe_busy' ? describeUserError(code) : tr('probe_failed');
+  }
+  if (code === 'group_not_found' || code === 'group_not_selectable') return describeUserError(code);
+  return code === 'invalid_response' ? tr('node_switch_unconfirmed') : tr('node_switch_failed');
+}
+
 export class UiNodesController {
   private readonly ports: UiNodesPorts;
   private nodeGroups: NodeGroup[] = [];
@@ -203,7 +214,7 @@ export class UiNodesController {
 
   cancelProbe(): void {
     if (this.probingGroupId.length > 0) {
-      this.nodesOpGen++;
+      // Cancel the probe, without invalidating a follow-up list read already in flight.
       this.probingGroupId = '';
       this.emit();
     }
@@ -312,8 +323,7 @@ export class UiNodesController {
     const current = this.sessionGuard();
     this.probeGroup(group, probeUrl).catch((error: Error): void => {
       if (!current()) return;
-      const code = error?.message ?? 'core_error';
-      this.ports.onToast(describeUserError(code));
+      this.ports.onToast(nodeCommandError('probe', error?.message));
     }).finally((): void => {
       this.nodesProbeBusy = false;
       this.finishOperation();
@@ -336,11 +346,9 @@ export class UiNodesController {
     this.emit();
     const active = this.selection;
     action().catch((error: Error): void => {
-      if (this.disposed || (active && (active !== this.selection || !active.current()))) return;
-      // A standalone refresh already publishes its own error and retry on the nodes page.
-      if (!active && this.runtimeGroupsState === 'error') return;
-      const code = error?.message ?? 'core_error';
-      this.ports.onToast(describeUserError(code));
+      // List reads only need recovery UI when no groups can be displayed.
+      if (!active || active !== this.selection || !active.current()) return;
+      this.ports.onToast(nodeCommandError('select', error?.message));
     }).finally((): void => {
       const valid = active !== undefined && active === this.selection && active.current();
       this.nodesBusy = false;
@@ -358,7 +366,12 @@ export class UiNodesController {
     });
   }
 
-  async loadGroups(): Promise<void> {
+  loadGroups(): Promise<void> {
+    return this.readGroups('reject');
+  }
+
+  // A failed follow-up read cannot undo a confirmed command or change its outcome.
+  private async readGroups(failure: 'reject' | 'inline'): Promise<void> {
     this.refreshPending = false;
     if (!isControlEnabled(this.ports.coreDescriptor, 'groups') || !this.ports.isSessionConnected()) {
       this.clearRuntime();
@@ -396,12 +409,15 @@ export class UiNodesController {
       if (gen !== this.nodesOpGen || !this.matchesSessionIdentity(op, ref, epoch)) return;
       this.runtimeGroupsState = 'error';
       this.emit();
-      throw error as Error;
+      if (failure === 'reject') throw error as Error;
+      return;
     }
     const nextLatMap = copyLatencyMap(this.nodeLatencyMap);
     collected.forEach((group: NodeGroup): void => {
       group.members.forEach((member: GroupMember): void => {
-        if (member.delayMs !== null) {
+        // A cached successful delay from the group cannot clear a later failed probe.
+        const previous = nextLatMap[member.id];
+        if (member.delayMs !== null && (!previous || previous.status === 'ok' || previous.status === 'unprobed')) {
           nextLatMap[member.id] = { status: 'ok', delayMs: Math.floor(member.delayMs), errorCode: '' };
         }
       });
@@ -493,6 +509,7 @@ export class UiNodesController {
     // still replaying. Probes share the generation but never publish a list.
     if (!this.nodesProbeBusy) this.nodesOpGen++;
     if (sharedGroup(routing, groupId)) this.ports.onGlobalOutboundSelected(member, true);
+    this.reflectSelection(groupId, member, true);
     return true;
   }
 
@@ -507,27 +524,37 @@ export class UiNodesController {
     return replay.result.then((): boolean => current());
   }
 
-  reflectOfflineSelection(groupId: string, nodeId: string): void {
-    if (!this.disposed && this.updateOfflineSelection(groupId, nodeId)) this.emit();
+  reflectSelection(groupId: string, nodeId: string, online: boolean): void {
+    if (this.disposed) return;
+    if (!online) {
+      if (this.updateOfflineSelection(groupId, nodeId)) this.emit();
+      return;
+    }
+    // A probe's follow-up list can predate a write from Home or startup replay.
+    // Invalidate that read without cancelling a probe that is still measuring.
+    if (this.nodesProbeBusy && this.runtimeGroupsState === 'loading') this.nodesOpGen++;
+    const updated = this.withSelection(this.nodeGroups, groupId, nodeId);
+    if (!updated) return;
+    this.nodeGroups = updated;
+    this.emit();
   }
 
   private updateOfflineSelection(groupId: string, nodeId: string): boolean {
-    let changed = false;
-    const updated: NodeGroup[] = this.offlineNodeGroups.map((g: NodeGroup): NodeGroup => {
-      if (g.id !== groupId || !canSelectMember(g, nodeId)) {
-        return g;
-      }
-      changed = true;
-      return {
-        id: g.id,
-        type: g.type,
-        selectable: g.selectable,
-        selected: nodeId,
-        members: g.members
-      };
-    });
-    if (changed) this.offlineNodeGroups = updated;
-    return changed;
+    const updated = this.withSelection(this.offlineNodeGroups, groupId, nodeId);
+    if (!updated) return false;
+    this.offlineNodeGroups = updated;
+    return true;
+  }
+
+  private withSelection(groups: NodeGroup[], groupId: string, nodeId: string): NodeGroup[] | undefined {
+    const index = groups.findIndex((group: NodeGroup): boolean => group.id === groupId);
+    if (index < 0 || !canSelectMember(groups[index], nodeId)) return undefined;
+    const group = groups[index];
+    const updated = groups.slice();
+    updated[index] = {
+      id: group.id, type: group.type, selectable: group.selectable, selected: nodeId, members: group.members
+    };
+    return updated;
   }
 
   selectNode(groupId: string, nodeId: string): Promise<void> {
@@ -562,9 +589,7 @@ export class UiNodesController {
         this.ports.onGlobalOutboundSelected(nodeId, false);
       }
       this.emit();
-      if (!persistedOk || active?.next === undefined) {
-        this.ports.onToast(persistedOk ? tr('node_preselected') : tr('preselection_not_saved'));
-      }
+      if (!persistedOk) this.ports.onToast(tr('preselection_not_saved'));
       return;
     }
     const runtimeGroup = this.nodeGroups.find((g: NodeGroup): boolean => g.id === groupId);
@@ -594,14 +619,14 @@ export class UiNodesController {
         if (sharedGroup(capturedRouting, groupId)) {
           this.ports.onGlobalOutboundSelected(nodeId, true);
         }
-        await this.loadGroups();
-        if (isCurrent() && (!persistedOk || active?.next === undefined)) {
-          this.ports.onToast(persistedOk ? tr('node_switched') : tr('node_not_saved'));
-        }
+        // Keep the confirmed selection visible even if the subsequent list read fails.
+        this.nodeGroups = this.withSelection(this.nodeGroups, groupId, nodeId) ?? this.nodeGroups;
+        await this.readGroups('inline');
+        if (isCurrent() && !persistedOk) this.ports.onToast(tr('node_not_saved'));
       }
     });
     if (!persisted && isCurrent()) {
-      await this.loadGroups();
+      await this.readGroups('inline');
     }
   }
 
@@ -636,7 +661,7 @@ export class UiNodesController {
     }
     const gen = ++this.nodesOpGen;
     const sameSession = this.sessionGuard();
-    const cancelled = (): boolean => gen !== this.nodesOpGen || !sameSession();
+    const cancelled = (): boolean => this.probingGroupId !== runtimeGroup.id || gen !== this.nodesOpGen || !sameSession();
     this.probingGroupId = runtimeGroup.id;
     this.emit();
     try {
@@ -671,10 +696,14 @@ export class UiNodesController {
           okCount++;
         }
       }
-      await this.loadGroups();
-      if (!sameSession()) return;
-      this.ports.onToast(tr('probe_result', [String(okCount), String(summary.results.length)]));
+      await this.readGroups('inline');
+      if (this.probingGroupId !== runtimeGroup.id || !sameSession()) return;
+      if (okCount < summary.results.length) {
+        this.ports.onToast(tr('probe_result', [String(okCount), String(summary.results.length)]));
+      }
       this.ports.onLog('probe_complete', okCount);
+    } catch (error) {
+      if (!cancelled()) throw error as Error;
     } finally {
       if (this.probingGroupId === group.id) {
         this.probingGroupId = '';

@@ -44,7 +44,7 @@ export async function reorder(driver: Driver): Promise<void> {
   if ((await (await required(driver, 'node-0-1')).getBounds()).top < first.bottom) throw new Error('Still grid');
   await beryl(driver, 1);
   await tap(driver, 'nodes-search-toggle-btn');
-  await (await required(driver, 'nodes-search-input')).inputText('Beryl');
+  await (await required(driver, 'nodes-search-input')).inputText('Beryl', { paste: true });
   await required(driver, 'nodes-search-clear-btn');
   await beryl(driver, 0);
   await tap(driver, 'nodes-search-clear-btn');

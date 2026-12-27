@@ -58,6 +58,14 @@ def inject_latency(app, stale=False):
         inject_width(root)
         index = root / 'pages/Index.ets'
         shutil.copyfile(Path(__file__).with_name('nodes.ets'), root / 'control/UITestNodes.ets')
+        # N05 projects a failed online read over the isolated offline fixture.
+        # A real retry publishes a fresh controller snapshot without starting a VPN.
+        replace(index, 'policyGroupsCount: this.nodes.groupCount(this.session.online(),',
+                '''policyGroupsCount: this.nodes.groupCount(this.session.online() ||
+                this.nodes.snapshot.runtimeGroupsState === 'error' || this.nodes.snapshot.runtimeGroupsState === 'loaded',''')
+        replace(index, 'display: this.nodeDisplay,\n              isConnected: this.session.online(),',
+                """display: this.nodeDisplay,
+              isConnected: this.session.online() || this.nodes.snapshot.runtimeGroupsState === 'error',""")
         index.write_text("import { formatProfileRef, ProfileMeta } from '@proxypane/profile-store';\n"
                          "import { ServiceSnapshot } from '@proxypane/contract';\n"
                          "import { nodeSample } from '../control/UITestNodes';\n" + index.read_text())
@@ -134,6 +142,15 @@ def inject_latency(app, stale=False):
   private readonly sampleNodes = (phase: string): void => {
     const state = this.runtime.nodesCtrl?.snapshot();
     if (!state) throw new Error('Missing nodes controller');
+    const catalog = this.runtime.profileCtrl?.snapshot();
+    if (!catalog) throw new Error('Missing profile controller');
+    if (phase === 'unreadable' || phase === 'unselected') {
+      catalog.hasSelectedProfile = false;
+      catalog.selectedMeta = undefined;
+      catalog.selectedProfileId = '';
+      catalog.profileErrorText = phase === 'unreadable' ? 'sample read error' : '';
+    }
+    this.catalog = new ProfileSnapshot(catalog);
     this.nodes.update(nodeSample(state, phase));
   };
 
