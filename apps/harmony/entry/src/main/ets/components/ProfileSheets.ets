@@ -315,9 +315,10 @@ export struct ProfileSheets {
     .height(this.centeredForm() ? '100%' : undefined)
     .scrollBar(this.centeredForm() ? BarState.Auto : BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
+    // A fling back to the first field must not continue as a drag on the sheet.
     .nestedScroll({
-      scrollForward: NestedScrollMode.PARENT_FIRST,
-      scrollBackward: NestedScrollMode.SELF_FIRST
+      scrollForward: this.centeredForm() ? NestedScrollMode.SELF_ONLY : NestedScrollMode.PARENT_FIRST,
+      scrollBackward: this.centeredForm() ? NestedScrollMode.SELF_ONLY : NestedScrollMode.SELF_FIRST
     })
   }
 

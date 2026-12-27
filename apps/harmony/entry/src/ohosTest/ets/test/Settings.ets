@@ -218,7 +218,13 @@ export async function settings(driver: Driver): Promise<void> {
 
 async function manual(driver: Driver, text: string): Promise<void> {
   await tap(driver, 'app-proxy-open-manual-row');
-  await (await required(driver, 'manual-bundle-input')).inputText(text, { paste: true });
+  const input = await required(driver, 'manual-bundle-input');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Manual sheet still opening');
+  await input.inputText(text, { paste: true });
+  if (!await driver.waitForComponent(ON.id('manual-bundle-input').text(text), 3000) ||
+    !await driver.waitForComponent(ON.id('manual-bundle-submit-btn').enabled(true), 3000)) {
+    throw new Error('Manual bundle draft not ready');
+  }
   await tap(driver, 'manual-bundle-submit-btn');
 }
 

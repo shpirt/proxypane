@@ -142,19 +142,33 @@ async function rejectSubscriptionUrl(driver: Driver, editing: boolean): Promise<
     throw new Error('Validation moved form ' + field.top + ' to ' + current.top + ', submit ' + action.top + ' to ' + submit.top);
   }
   await captureFeedback(driver, editing ? 'edit-url-error' : 'add-url-error');
-  if (editing && uiSignals().width === 'lg') {
-    // Drag in the left gutter to reach the name and return without dismissing the keyboard.
-    const x = Math.round(current.left - fieldHeight / 3);
-    const top = Math.round(action.bottom + fieldHeight / 2);
-    const bottom = Math.round(keyboardTop - fieldHeight / 2);
-    await driver.swipe(x, top, x, bottom, 900);
+  if (uiSignals().width === 'lg') {
+    // Scroll past both edges with the keyboard up. Reverse from between the fields, not the header.
+    const name = editing ? 'edit-prof-name-input' : 'sheet-sub-name-input';
+    const title = await bounds(driver, 'sheet-title');
+    const x = Math.round((title.left + title.right) / 2 - fieldHeight / 4);
+    const top = Math.round(action.bottom + fieldHeight * 0.4);
+    const bottom = Math.round(keyboardTop - fieldHeight * 1.15);
+    const down = Math.round(keyboardTop - fieldHeight * 0.3);
+    for (let i = 0; i < 2; i++) {
+      await driver.swipe(x, bottom, x, top, 1400);
+      if (!await driver.waitForIdle(450, 3500)) throw new Error('Form still moving');
+    }
+    const lower = await bounds(driver, editing ? url : name);
+    if (lower.bottom > keyboardTop || lower.bottom - lower.top < fieldHeight - 2) throw new Error('Lower field clipped');
+    await driver.swipe(x, Math.round(lower.top - fieldHeight * 0.86), x, down, 1500);
     if (!await driver.waitForIdle(450, 3500)) throw new Error('Form still moving');
-    const name = await bounds(driver, 'edit-prof-name-input');
-    if (name.top < action.bottom + fieldHeight * 0.7 || name.bottom > keyboardTop) throw new Error('Cannot scroll to name');
-    await driver.swipe(x, bottom, x, top, 900);
-    if (!await driver.waitForIdle(450, 3500)) throw new Error('Form still moving');
-    if (await keyboard(driver, true) !== keyboardTop || (await bounds(driver, url)).bottom > keyboardTop ||
-      (await bounds(driver, save)).top !== action.top) throw new Error('Cannot return to URL');
+    const upper = await bounds(driver, editing ? name : url);
+    if (upper.top < action.bottom || upper.bottom - upper.top < fieldHeight - 2) throw new Error('Cannot return to first field');
+    if (editing) {
+      await driver.swipe(x, bottom, x, top, 1400);
+      if (!await driver.waitForIdle(450, 3500)) throw new Error('Form still moving');
+    }
+    if (await keyboard(driver, true) !== keyboardTop || (await bounds(driver, save)).top !== action.top ||
+      await (await required(driver, url)).getText() !== draft ||
+      await (await required(driver, name)).getText() !== (editing ? 'Discarded' : 'Discarded draft')) {
+      throw new Error('Lost subscription draft, keyboard or header during scroll');
+    }
   }
   if (editing) {
     await input.inputText('correcting', { paste: true });
