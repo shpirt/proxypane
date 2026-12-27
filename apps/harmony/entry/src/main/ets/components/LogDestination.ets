@@ -1,7 +1,7 @@
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { tr, CoreDescriptor, LogLevel, LogRow, UiLogState, visibleLogRows } from '@proxypane/contract';
 import { copyLogRows, HistoryView, LogSession } from '../control/LogSession';
-import { isMediumOrLarger, standardContentMaxWidth, ThemeSpacing } from '../theme/ThemeTokens';
+import { isMediumOrLarger, standardContentMaxWidth, ThemeColors, ThemeSpacing } from '../theme/ThemeTokens';
 import { LogsPage } from './LogsPage';
 import { ProcessLogPanel } from './ProcessLogPanel';
 import { RefreshAction, ToolbarAction } from './ToolbarAction';
@@ -152,6 +152,32 @@ export struct LogDestination {
   }
 
   @Builder
+  private buildSearchAction() {
+    Button({ type: ButtonType.Circle }) {
+      if (isMediumOrLarger(this.widthBp)) {
+        SymbolGlyph($r('sys.symbol.magnifyingglass'))
+          .fontSize(18)
+          .fontColor([this.logSearchOpen ? ThemeColors.accentText : ThemeColors.textSecondary])
+      } else {
+        ToolbarAction({ icon: $r('sys.symbol.magnifyingglass'), selected: this.logSearchOpen })
+      }
+    }
+    .id('logs-search-btn')
+    .width(44).height(44)
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .focusable(true)
+    .accessibilitySelected(this.logSearchOpen)
+    .accessibilityText(this.logSearchOpen ? tr('close_search') : tr('search_logs'))
+    .onClick((): void => {
+      this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, (): void => {
+        this.logSearchOpen = !this.logSearchOpen;
+        if (!this.logSearchOpen) this.logSearch = '';
+      });
+    })
+  }
+
+  @Builder
   private buildLogActions() {
     Row({ space: isMediumOrLarger(this.widthBp) ? 8 : 3 }) {
       if (isMediumOrLarger(this.widthBp)) {
@@ -172,24 +198,8 @@ export struct LogDestination {
             this.processOpen = !this.processOpen;
           });
         })
-      }
-      Row() {
-        ToolbarAction({ icon: $r('sys.symbol.magnifyingglass'), selected: this.logSearchOpen })
-      }
-      .id('logs-search-btn')
-      .accessibilitySelected(this.logSearchOpen)
-      .focusable(true)
-      .width(44).height(44).justifyContent(FlexAlign.Center)
-      .accessibilityText(this.logSearchOpen ? tr('close_search') : tr('search_logs'))
-      .onClick((): void => {
-        this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, (): void => {
-          this.logSearchOpen = !this.logSearchOpen;
-          if (!this.logSearchOpen) {
-            this.logSearch = '';
-          }
-        });
-      })
-      if (!isMediumOrLarger(this.widthBp)) {
+      } else {
+        this.buildSearchAction()
         RefreshAction({
           buttonId: 'logs-pause-toggle-btn',
           available: this.connected,
@@ -239,6 +249,7 @@ export struct LogDestination {
             onSearch: (value: string): void => { this.logSearch = value; },
             onFilter: (level: LogLevel | 'all'): void => { this.logFilter = level; },
             onPullLogs: (): void => { this.session?.reader.refresh(); },
+            searchAction: () => { this.buildSearchAction(); },
             processPanel: () => { this.buildProcessPanel(); }
           })
         }

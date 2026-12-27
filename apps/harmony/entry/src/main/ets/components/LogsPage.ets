@@ -60,6 +60,7 @@ export struct LogsPage {
   @Event onPullLogs: () => void = (): void => {};
   @Event onFilter: (level: FilterLevel) => void = (): void => {};
   @Event onSearch: (query: string) => void = (): void => {};
+  @BuilderParam searchAction: () => void;
   @BuilderParam processPanel: () => void;
 
   aboutToAppear(): void {
@@ -238,7 +239,11 @@ export struct LogsPage {
         }
       }
       .layoutWeight(1)
-      Text(tr('auto_refresh')).fontSize(ThemeFont.caption).fontColor(ThemeColors.textSecondary)
+      this.searchAction()
+      // Reserve room for the expanded delay indicator even before a read fails.
+      if (!this.split || this.widthBp >= WidthBreakpoint.WIDTH_LG) {
+        Text(tr('auto_refresh')).fontSize(ThemeFont.caption).fontColor(ThemeColors.textSecondary)
+      }
       Toggle({ type: ToggleType.Switch, isOn: this.canPullLogs && this.autoPullLogs })
         .id('auto-logs-toggle')
         .enabled(this.canPullLogs)

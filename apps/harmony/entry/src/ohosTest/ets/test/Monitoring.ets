@@ -93,9 +93,28 @@ async function openProcessLogs(driver: Driver): Promise<void> {
   await required(driver, 'process-more-btn');
 }
 
+async function checkLogSearch(driver: Driver, open: boolean): Promise<void> {
+  const compact = uiSignals().width === 'sm';
+  await selected(driver, 'logs-search-btn', open);
+  const buttons = await driver.findComponents(ON.id('logs-search-btn'));
+  if (buttons.length !== 1) throw new Error('Expected one log search button');
+  const search = await buttons[0].getBounds();
+  const refresh = await bounds(driver, compact ? 'logs-pause-toggle-btn' : 'auto-logs-toggle');
+  if (search.right > refresh.left || Math.abs(search.top + search.bottom - refresh.top - refresh.bottom) > 4) {
+    throw new Error('Search must precede refresh on the same row');
+  }
+  if (compact) {
+    if (refresh.right > (await bounds(driver, 'logs-more-btn')).left) throw new Error('Wrong toolbar order');
+  } else if (search.top < (await bounds(driver, 'process-logs-btn')).bottom ||
+    search.right > (await bounds(driver, open ? 'logs-search-input' : 'logs-text')).right) {
+    throw new Error('Search must stay in the kernel log panel');
+  }
+}
+
 export async function processLogs(driver: Driver): Promise<void> {
   await openSetting(driver, 'logs');
   await tail(driver, 'initial');
+  await checkLogSearch(driver, false);
   await tap(driver, 'logs-search-btn');
   await (await required(driver, 'logs-search-input')).inputText('sample', { paste: true });
   await keyboard(driver, true);
@@ -130,6 +149,7 @@ export async function processLogs(driver: Driver): Promise<void> {
   if (split) {
     const part = await bounds(driver, 'logs-text');
     if (part.right >= full.right) throw new Error('Missing split');
+    await checkLogSearch(driver, true);
     await tail(driver, 'split');
   }
   await tap(driver, 'process-history-toggle');
@@ -155,6 +175,7 @@ export async function processLogs(driver: Driver): Promise<void> {
   await gone(driver, 'process-more-btn');
   await stable(driver, 'logs-text', full);
   await tail(driver, 'return');
+  await checkLogSearch(driver, true);
   if (!await driver.findComponent(ON.text('sample'))) throw new Error('Lost query');
   const x = Math.floor((full.left + full.right) / 2);
   await driver.swipe(x, full.top + 50, x, full.bottom - 80, 1100);
@@ -520,7 +541,18 @@ export async function logUpdates(driver: Driver): Promise<void> {
   await stable(driver, 'logs-text', stream);
   await captureFeedback(driver, 'logs-refresh-error');
   await tap(driver, 'logs-update-delay');
-  await required(driver, 'logs-update-delay-text');
+  const delay = await bounds(driver, 'logs-update-delay-text');
+  if (!compact) {
+    await openProcessLogs(driver);
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Log panels still moving');
+    const splitDelay = await bounds(driver, 'logs-update-delay-text');
+    if (splitDelay.right - splitDelay.left < delay.right - delay.left - 2) {
+      throw new Error('Split cropped the log delay message');
+    }
+    await tap(driver, 'process-logs-btn');
+    await gone(driver, 'process-more-btn');
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Log panel still closing');
+  }
   await stable(driver, refresh, toggle);
   signals.logFailure = false;
   await gone(driver, 'logs-update-delay');
