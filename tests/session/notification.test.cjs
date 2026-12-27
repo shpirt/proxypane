@@ -127,6 +127,41 @@ test('a permission retry clears the previous request failure without requesting 
   assert.equal(ctrl.snapshot().lastErrorCode, '');
 });
 
+test('a late publish cannot clear a failed permission query', async () => {
+  const started = gate(), published = gate();
+  const { ctrl, port, states } = fixture({
+    publish: () => { started.release(); return published.promise; }
+  });
+  const sync = ctrl.sync(active);
+  await started.promise;
+  port.isEnabled = async () => { throw Error('unavailable'); };
+  await ctrl.refreshPermission();
+  published.release();
+  await sync;
+  assert.equal(states.at(-1).lastErrorCode, 'notification_query_failed');
+  assert.equal(ctrl.snapshot().published, false);
+  port.isEnabled = async () => true;
+  await ctrl.refreshPermission();
+  assert.equal(ctrl.snapshot().lastErrorCode, '');
+  assert.equal(ctrl.snapshot().published, true);
+});
+
+test('a settings error takes priority over a cancellation failure until permission is refreshed', async () => {
+  const { ctrl, port } = fixture({
+    openSettings: async () => { throw Error('unavailable'); },
+    cancel: async () => { throw Error('unavailable'); }
+  });
+  await ctrl.sync(active);
+  await ctrl.openSettings();
+  await ctrl.sync(inactive);
+  assert.equal(ctrl.snapshot().lastErrorCode, 'notification_settings_failed');
+  await ctrl.refreshPermission();
+  assert.equal(ctrl.snapshot().lastErrorCode, 'notification_cancel_failed');
+  port.cancel = async () => {};
+  await ctrl.sync(inactive);
+  assert.equal(ctrl.snapshot().lastErrorCode, '');
+});
+
 test('a synchronous query failure permits a fresh read, and revocation still allows cancellation', async () => {
   const { ctrl, port, events } = fixture({ isEnabled: () => { throw new Error('unavailable'); } });
   await ctrl.sync(active);

@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict');
 const { fake, load } = require('./resolve.cjs');
 const {
-  SessionPreferencesStore, defaultSessionPreferences, sanitizeNodeSelections, getProfileNodeSelections, MAX_PREF_BYTES
+  SessionPreferencesStore, defaultSessionPreferences, sanitizeNodeSelections, getProfileNodeSelections, MAX_PREF_BYTES,
+  MAX_PREF_GROUPS_PER_PROFILE
 } = require('@proxypane/contract');
 
 const saved = { ...defaultSessionPreferences(), themeMode: 'dark', nodeSelections: { saved: { group: 'node' } },
@@ -80,6 +81,52 @@ async function failureFeedback() {
   assert.equal(generic, 1, 'another change in the same batch still gets its failure');
   assert.equal(await store.setNodeSelection('profile', 'group', 'other'), false);
   assert.equal(generic, 2, 'a global exit change has no node-specific receipt');
+}
+
+async function fullGroupSelection() {
+  const groups = Object.fromEntries(Array.from({ length: MAX_PREF_GROUPS_PER_PROFILE }, (_, i) => [`group-${i}`, 'old']));
+  let disk = JSON.stringify({ ...saved, nodeSelections: { saved: groups } });
+  let writes = 0, generic = 0;
+  const store = new SessionPreferencesStore({
+    read: async () => disk,
+    write: async data => { writes++; disk = data; }
+  }, () => generic++);
+  const loading = store.load();
+  const renamed = store.setNodeSelection('saved', 'new-subscription-group', 'new', 'caller');
+  const existing = store.setNodeSelection('saved', 'group-0', 'new', 'caller');
+  await loading;
+  assert.deepEqual(await Promise.all([renamed, existing]), [false, true]);
+  assert.equal(generic, 0);
+  assert.equal(await store.setNodeSelection('saved', 'new-subscription-group', 'new'), false);
+  assert.equal(generic, 1);
+  assert.equal(writes, 1, 'only the existing group can be saved at capacity');
+  const expected = { ...groups, 'group-0': 'new' };
+  assert.deepEqual(structuredClone(store.nodeSelectionsFor('saved')), expected);
+  assert.deepEqual(JSON.parse(disk).nodeSelections.saved, expected);
+}
+
+async function queuedFeedback() {
+  for (const [themeFeedback, layoutFeedback, failedWrite, expected, notifications, applied = true] of [
+    ['caller', 'store', 2, [true, false], 1],
+    ['store', 'caller', 2, [true, false], 0],
+    ['store', 'caller', 1, [true, true], 0],
+    ['caller', 'store', 1, [false, true], 0, false]
+  ]) {
+    let writes = 0, generic = 0, disk;
+    const store = new SessionPreferencesStore({
+      read: async () => disk,
+      write: async data => {
+        if (++writes === failedWrite) throw Error('disk');
+        disk = data;
+      }
+    }, () => generic++);
+    const theme = store.updateThemeMode('dark', themeFeedback, applied);
+    const layout = store.updateNodeLayout('list', layoutFeedback);
+    assert.deepEqual(await Promise.all([theme, layout]), expected);
+    assert.equal(generic, notifications);
+    assert.equal(JSON.parse(disk).themeMode, applied ? 'dark' : 'system');
+    assert.equal(JSON.parse(disk).nodeLayout, failedWrite === 2 ? 'grid' : 'list');
+  }
 }
 
 async function themePersistence() {
@@ -188,6 +235,8 @@ async function nullPrototypeAndWriteFailure() {
   await storageErrors();
   await unreadable();
   await failureFeedback();
+  await fullGroupSelection();
+  await queuedFeedback();
   await themePersistence();
   await nullPrototypeAndWriteFailure();
   console.log('PASS preference startup, preservation and recovery');

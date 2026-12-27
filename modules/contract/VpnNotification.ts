@@ -134,7 +134,8 @@ export class VpnNotificationController {
   private lastPublishedKey: string = '';
   private needsCancel: boolean = true;
   private desired: VpnNotificationSpec = { active: false };
-  private lastErrorCode: string = '';
+  private permissionErrorCode: string = '';
+  private deliveryErrorCode: string = '';
   private dirty: boolean = false;
   private pendingDrain: Promise<void> | undefined = undefined;
   private permissionBusy: boolean = false;
@@ -151,7 +152,7 @@ export class VpnNotificationController {
       permission: this.permission,
       permissionBusy: this.permissionBusy,
       published: this.lastPublishedKey.length > 0,
-      lastErrorCode: this.lastErrorCode
+      lastErrorCode: this.permissionErrorCode || this.deliveryErrorCode
     };
   }
 
@@ -212,6 +213,7 @@ export class VpnNotificationController {
 
   private setPermission(enabled: boolean): void {
     this.permission = enabled ? 'enabled' : 'denied';
+    this.permissionErrorCode = '';
     if (!enabled) {
       // A later grant must republish unchanged content, even without a session event.
       this.lastPublishedKey = '';
@@ -234,13 +236,9 @@ export class VpnNotificationController {
     this.pendingRead = undefined;
     if (enabled === undefined) {
       this.permission = 'unavailable';
-      this.lastErrorCode = 'notification_query_failed';
+      this.permissionErrorCode = 'notification_query_failed';
     } else {
       this.setPermission(enabled);
-      if (this.lastErrorCode === 'notification_query_failed' || this.lastErrorCode === 'notification_request_failed' ||
-        this.lastErrorCode === 'notification_settings_failed') {
-        this.lastErrorCode = '';
-      }
     }
     this.emitState();
     await this.publishIfEnabled();
@@ -266,14 +264,13 @@ export class VpnNotificationController {
       }
       if (!this.disposed) {
         this.setPermission(enabled);
-        this.lastErrorCode = '';
       }
     } catch (_error) {
       if (!this.disposed) {
         if (!settings) {
           this.permission = 'unavailable';
         }
-        this.lastErrorCode = settings ? 'notification_settings_failed' : 'notification_request_failed';
+        this.permissionErrorCode = settings ? 'notification_settings_failed' : 'notification_request_failed';
       }
     } finally {
       this.permissionBusy = false;
@@ -313,9 +310,9 @@ export class VpnNotificationController {
             await this.port.cancel(VPN_NOTIFICATION_ID, VPN_NOTIFICATION_LABEL);
             this.lastPublishedKey = '';
             this.needsCancel = false;
-            this.lastErrorCode = '';
+            this.deliveryErrorCode = '';
           } catch (_error) {
-            this.lastErrorCode = 'notification_cancel_failed';
+            this.deliveryErrorCode = 'notification_cancel_failed';
           }
           this.emitState();
         }
@@ -333,9 +330,9 @@ export class VpnNotificationController {
           await this.port.publish(VPN_NOTIFICATION_ID, VPN_NOTIFICATION_LABEL, target.content);
           this.lastPublishedKey = revision === this.permissionRevision && this.permission === 'enabled' ? key : '';
           this.needsCancel = true;
-          this.lastErrorCode = '';
+          this.deliveryErrorCode = '';
         } catch (_error) {
-          this.lastErrorCode = 'notification_publish_failed';
+          this.deliveryErrorCode = 'notification_publish_failed';
         }
         this.emitState();
       }
