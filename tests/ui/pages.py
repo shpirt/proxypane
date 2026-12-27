@@ -135,10 +135,18 @@ def inject_home(index):
     const state = this.runtime.sessionCtrl?.snapshot();
     if (!state || this.catalog.profiles.length !== 2) throw new Error('Missing home fixture');
     const refreshing = phase === 'refreshing';
-    const running = this.catalog.profiles[['refreshing', 'mismatch', 'revision', 'syncing'].includes(phase) ? 1 : 0];
-    if (refreshing || phase === 'mismatch' || phase === 'offline') {
-      const catalog = this.runtime.profileCtrl?.snapshot();
-      if (!catalog) throw new Error('Missing profile controller');
+    const catalog = this.runtime.profileCtrl?.snapshot();
+    if (!catalog) throw new Error('Missing profile controller');
+    const running = catalog.profiles[['refreshing', 'mismatch', 'revision', 'syncing', 'stopping'].includes(phase) ? 1 : 0];
+    if (phase === 'revision') {
+      // Advance only the local subscription, keeping the service on its original revision.
+      const updated = JSON.parse(JSON.stringify(catalog)) as UiProfileState;
+      const subscription = updated.profiles[1];
+      if (!subscription.current || !subscription.quota) throw new Error('Missing subscription details');
+      subscription.current.rev++;
+      subscription.quota.total = 654;
+      this.catalog = new ProfileSnapshot(updated);
+    } else if (refreshing || phase === 'mismatch' || phase === 'offline') {
       if (refreshing) {
         catalog.profileBusy = true;
         catalog.writeBlocked = true;
@@ -158,6 +166,8 @@ def inject_home(index):
       // The offline coordinator still derives these values from its real state.
       this.session.active = true;
       this.session.displayStatus = state.connectionStatus;
+      this.session.canStart = false;
+      this.session.canCancel = phase === 'starting';
       this.session.canStop = true;
     }
   };

@@ -1,10 +1,32 @@
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON } from '@kit.TestKit';
+import { window } from '@kit.ArkUI';
 import { appLabel, captureFeedback, inside, reopenDuringExit, required, restart, tab, tap } from './Actions';
 import { bounds, gone, openSetting } from './Checks';
 
 async function publish(phase: string): Promise<void> {
   const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
   entry.context.eventHub.emit('ui-home-sample', phase);
+}
+
+async function checkBusyCard(driver: Driver, phase: 'starting' | 'stopping'): Promise<void> {
+  const id = 'home-profile-row';
+  const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
+  const ui = (await window.getLastWindow(ctx)).getUIContext();
+  const node = ui.getFrameNodeById(id)?.getUniqueId();
+  const before = await bounds(driver, id);
+  await publish(phase);
+  const card = await driver.waitForComponent(ON.id(id).enabled(false), 3000);
+  if (!card) throw new Error('Profile card still enabled during ' + phase);
+  await inside(driver, id, await appLabel(phase === 'starting' ? 'selected_profile' : 'current_profile'));
+  await inside(driver, id, phase === 'starting' ? 'UI-A' : 'UI-B');
+  if (node === undefined || node !== ui.getFrameNodeById(id)?.getUniqueId()) {
+    throw new Error('Profile card replaced during ' + phase);
+  }
+  const after = await card.getBounds();
+  if (Math.abs((after.bottom - after.top) - (before.bottom - before.top)) > 1) {
+    throw new Error('Profile card resized during ' + phase);
+  }
+  await captureFeedback(driver, 'home-' + phase);
 }
 
 async function traffic(driver: Driver, uptime: string, rx: string, tx: string,
@@ -27,6 +49,7 @@ export async function homeUpdates(driver: Driver): Promise<void> {
   await inside(driver, 'switch-profile-item-0', 'UI-A');
   await tap(driver, 'profile-form-cancel-btn');
   await gone(driver, 'switch-profile-item-0');
+  await checkBusyCard(driver, 'starting');
   await publish('first');
   await required(driver, 'disconnect-btn');
   await inside(driver, 'home-profile-row', await appLabel('current_profile'));
@@ -50,7 +73,10 @@ export async function homeUpdates(driver: Driver): Promise<void> {
   await publish('revision');
   await inside(driver, 'home-status-card', '00:00:06');
   await inside(driver, 'home-profile-row', 'UI-B');
-  if (await driver.findComponent(quota)) throw new Error('Wrong revision quota on home');
+  const latest = ON.text('654 B', MatchPattern.CONTAINS).within(ON.id('home-profile-row'));
+  if (!await driver.waitForComponent(latest, 3000) || await driver.findComponent(quota)) {
+    throw new Error('Home did not update the subscription quota for the same profile');
+  }
   await publish('mismatch');
   if (!await driver.waitForComponent(quota, 3000)) throw new Error('Quota not restored for matching revision');
   await tap(driver, 'home-profile-row');
@@ -70,6 +96,7 @@ export async function homeUpdates(driver: Driver): Promise<void> {
     await driver.findComponent(ON.text('UI-B').within(ON.id('home-profile-row')))) {
     throw new Error('Unknown session displayed unconfirmed profile data');
   }
+  await captureFeedback(driver, 'home-confirming');
   await publish('unavailable');
   await inside(driver, 'home-profile-row', 'UI-A');
   await inside(driver, 'home-status-card', '00:00:05');
@@ -83,6 +110,10 @@ export async function homeUpdates(driver: Driver): Promise<void> {
       throw new Error('Stale traffic after sample loss');
     }
   }
+  await publish('mismatch');
+  if (!await driver.waitForComponent(quota, 3000)) throw new Error('Missing quota before stop');
+  await checkBusyCard(driver, 'stopping');
+  if (!await driver.findComponent(quota)) throw new Error('Lost running quota during stop');
   await publish('ended');
   await inside(driver, 'home-status-card', await appLabel('cause_unknown'));
   if (await driver.findComponent(ON.id('home-view-logs-btn')) ||

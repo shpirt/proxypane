@@ -10,7 +10,7 @@ import {
   AppProxyCount, AppProxyView, ConnectionCounts, CoreDescriptor, formatAppProxyBento, formatServiceStateLabel, isControlEnabled,
   RoutingMode, UiSessionCoordinator
 } from '@proxypane/contract';
-import { formatProfileRefSafe, ProfileMeta } from '@proxypane/profile-store';
+import { ProfileMeta } from '@proxypane/profile-store';
 import {
   tabHeaderPadding,
   tabHeaderMinHeight,
@@ -40,9 +40,9 @@ function controlCardPadding(widthBp: WidthBreakpoint): Padding {
 
 @ComponentV2
 struct HomeProfileSection {
-  @Require @Param profile: ProfileMeta;
+  @Param profile: ProfileMeta | undefined = undefined;
   @Require @Param title: string;
-  @Param showDetails: boolean = true;
+  @Param confirming: boolean = false;
   @Param disabled: boolean = false;
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Event onOpen: () => void = (): void => {};
@@ -50,14 +50,14 @@ struct HomeProfileSection {
   build() {
     Column() {
       NavigationRowContent({
-        minHeight: isMediumOrLarger(this.widthBp) && !isLargeBreakpoint(this.widthBp) && this.profile.quota === null ?
+        minHeight: isMediumOrLarger(this.widthBp) && !isLargeBreakpoint(this.widthBp) && this.profile?.quota === null ?
           74 : ThemeSpacing.rowMinHeight,
-        label: this.title,
-        value: this.profile.name,
-        valueColor: ThemeColors.textPrimary
+        label: this.confirming ? tr('profile_confirming') : this.title,
+        value: this.profile?.name ?? (this.confirming ? '' : tr('profile_unavailable')),
+        valueColor: this.profile ? ThemeColors.textPrimary : ThemeColors.textMuted
       })
 
-      if (this.showDetails && isMediumOrLarger(this.widthBp) && this.profile.quota === null) {
+      if (this.profile && isMediumOrLarger(this.widthBp) && this.profile.quota === null) {
         Divider().strokeWidth('1px').color(ThemeColors.divider)
         Row({ space: 8 }) {
           Text(formatProfileSource(this.profile))
@@ -74,7 +74,7 @@ struct HomeProfileSection {
         .width('100%')
         .padding({ left: 16, right: 16 })
         .constraintSize({ minHeight: ThemeSpacing.rowMinHeight })
-      } else if (this.showDetails && isMediumOrLarger(this.widthBp)) {
+      } else if (this.profile && isMediumOrLarger(this.widthBp)) {
         Text(formatProfileSummaryLine(this.profile))
           .fontSize(ThemeFont.body)
           .fontColor(ThemeColors.textMuted)
@@ -84,7 +84,7 @@ struct HomeProfileSection {
           .padding({ left: 16, right: 16, bottom: 12 })
       }
 
-      if (this.showDetails && this.profile.quota !== null) {
+      if (this.profile && this.profile.quota !== null) {
         Column() {
           ProfileQuotaSummary({ quota: this.profile.quota, widthBp: this.widthBp })
         }
@@ -96,7 +96,7 @@ struct HomeProfileSection {
     .id('home-profile-row')
     .padding(controlCardPadding(this.widthBp))
     .constraintSize({
-      minHeight: isMediumOrLarger(this.widthBp) && !isLargeBreakpoint(this.widthBp) && this.profile.quota !== null ? 150 : 0
+      minHeight: this.widthBp === WidthBreakpoint.WIDTH_MD && this.profile?.quota ? 150 : 0
     })
     .justifyContent(FlexAlign.Center)
     .backgroundColor(ThemeColors.bgCard)
@@ -758,31 +758,17 @@ export struct HomeTab {
 
   @Builder
   private buildProfileCard() {
-    if (this.homeProfile) {
-      HomeProfileSection({
-        profile: this.homeProfile,
-        title: this.session.showSelection() ? tr('selected_profile') : tr('current_profile'),
-        // The catalog has no historical quota, node count or update time for a superseded revision.
-        showDetails: this.session.showSelection() || this.session.runningProfileRef === formatProfileRefSafe(this.homeProfile),
-        widthBp: this.widthBp,
-        disabled: this.isTransitionBusy(),
-        onOpen: (): void => { if (this.policyReady()) this.onOpenSwitchProfile(); }
-      })
-    } else if (!this.session.showSelection() && !this.session.runningProfileId) {
-      NavigationRow({
-        rowId: 'home-profile-row',
-        label: tr('profile_confirming'),
-        disabled: this.isTransitionBusy(),
-        onTap: this.onOpenProfiles
-      })
-    } else {
-      NavigationRow({
-        rowId: 'home-profile-row',
-        label: this.session.showSelection() ? tr('selected_profile') : tr('current_profile'),
-        value: tr('profile_unavailable'),
-        onTap: this.onOpenProfiles
-      })
-    }
+    HomeProfileSection({
+      profile: this.homeProfile,
+      title: this.session.showSelection() ? tr('selected_profile') : tr('current_profile'),
+      confirming: !this.session.showSelection() && !this.session.homeProfileId,
+      widthBp: this.widthBp,
+      disabled: this.isTransitionBusy(),
+      onOpen: (): void => {
+        if (!this.homeProfile) this.onOpenProfiles();
+        else if (this.policyReady()) this.onOpenSwitchProfile();
+      }
+    })
   }
 
   private hasLiveConnections(): boolean {

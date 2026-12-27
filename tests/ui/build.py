@@ -130,7 +130,7 @@ def inject_latency(app, stale=False):
     this.session.snapshotView = this.session.active ? connected('sample', ref) : undefined;
     this.session.connectionStatus = this.session.active ? 'connected' : 'disconnected';
     this.session.displayStatus = this.session.connectionStatus;
-    this.session.runningProfileId = this.session.active ? running.id : '';
+    this.session.homeProfileId = this.session.active ? running.id : '';
     this.session.runningProfileRef = this.session.active ? ref : '';
     if (phase === 'switching' || phase === 'reconnecting' || phase === 'failed') {
       this.session.profileSwitch = { id: id, phase: phase };

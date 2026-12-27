@@ -21,7 +21,7 @@ HDC = '/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchai
 RUNS = Path(__file__).resolve().parents[2] / 'build/ui/runs'
 PACKAGES = ('entry-default-unsigned.hap', 'entry-ohosTest-unsigned.hap')
 FEEDBACK_CAPTURES = {
-    'H03': ('home-mismatch',),
+    'H03': ('home-starting', 'home-mismatch', 'home-confirming', 'home-stopping'),
     'N05': ('nodes-unselected', 'nodes-read-error', 'nodes-refresh-error'),
     'P01': ('add-url-error',),
     'P02': ('edit-url-error',),
