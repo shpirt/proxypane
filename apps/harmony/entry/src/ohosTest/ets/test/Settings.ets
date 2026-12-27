@@ -3,7 +3,7 @@ import { SettingsSignals, settingsSignals } from './SettingsSignals';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
 import { parseSessionPreferences, SessionPreferences } from '@proxypane/contract';
 import { HarmonyPreferencesStorage } from '../../../main/ets/control/HarmonyPreferencesStorage';
-import { appLabel, inside, nodes, reopenDuringExit, required, restart, tab, tap } from './Actions';
+import { appLabel, captureFeedback, inside, nodes, reopenDuringExit, required, restart, tab, tap } from './Actions';
 import { bounds, gone, keyboard, openSetting } from './Checks';
 import { option, selected } from './Offline';
 
@@ -102,6 +102,7 @@ export async function settings(driver: Driver): Promise<void> {
     if (await error.getText() !== await appLabel('could_not_check_notification_permission')) {
       throw new Error('Missing permission read feedback');
     }
+    await captureFeedback(driver, 'notify-read-error');
     const button = 'notification-action-btn';
     const initial = await bounds(driver, button);
     signals.permissionFailure = false;
@@ -161,6 +162,7 @@ export async function settings(driver: Driver): Promise<void> {
   const before = await bounds(driver, close);
   await tap(driver, save);
   const feedback = await required(driver, 'probe-sheet-error');
+  await captureFeedback(driver, 'probe-url-error');
   const correction = await feedback.getBounds();
   const current = await bounds(driver, 'probe-url-input');
   if (await feedback.getText() !== await appLabel('probe_url_error') || correction.bottom > current.top + 2 ||
@@ -296,6 +298,7 @@ export async function capacity(driver: Driver): Promise<void> {
     (await prefs()).appProxyOnlyBundles.join(',') !== original.join(',')) {
     throw new Error('Over-limit batch must be rejected in full');
   }
+  await captureFeedback(driver, 'bundle-error');
   await tap(driver, 'manual-bundle-cancel-btn');
   await gone(driver, 'manual-bundle-input');
   await keyboard(driver, false);

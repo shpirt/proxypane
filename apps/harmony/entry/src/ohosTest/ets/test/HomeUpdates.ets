@@ -1,5 +1,5 @@
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON } from '@kit.TestKit';
-import { appLabel, inside, reopenDuringExit, required, restart, tab, tap } from './Actions';
+import { appLabel, captureFeedback, inside, reopenDuringExit, required, restart, tab, tap } from './Actions';
 import { bounds, gone, openSetting } from './Checks';
 
 async function publish(phase: string): Promise<void> {
@@ -46,6 +46,7 @@ export async function homeUpdates(driver: Driver): Promise<void> {
     (await bounds(driver, 'home-policy-groups-row')).top !== next.top) {
     throw new Error('Profile mismatch changed the home controls');
   }
+  await captureFeedback(driver, 'home-mismatch');
   await publish('revision');
   await inside(driver, 'home-status-card', '00:00:06');
   await inside(driver, 'home-profile-row', 'UI-B');

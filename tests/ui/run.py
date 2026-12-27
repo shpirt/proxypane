@@ -20,6 +20,17 @@ from build import BUNDLE, sha, verify_hap, verify_request
 HDC = '/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc'
 RUNS = Path(__file__).resolve().parents[2] / 'build/ui/runs'
 PACKAGES = ('entry-default-unsigned.hap', 'entry-ohosTest-unsigned.hap')
+FEEDBACK_CAPTURES = {
+    'H03': ('home-mismatch',),
+    'N05': ('nodes-unselected', 'nodes-read-error', 'nodes-refresh-error'),
+    'P01': ('add-url-error',),
+    'P02': ('edit-url-error',),
+    'S01': ('notify-read-error', 'probe-url-error'),
+    'A01Capacity': ('bundle-error',),
+    'C01': ('connections-read-error', 'connections-refresh-error', 'connections-delay-text', 'connections-keyboard'),
+    'L02': ('process-read-error', 'process-refresh-error'),
+    'L03': ('logs-read-error', 'logs-partial', 'logs-partial-filter', 'logs-refresh-error', 'logs-keyboard'),
+}
 SUMMARY = r'OHOS_REPORT_RESULT: stream=Tests run: (\d+), Failure: (\d+), Error: (\d+), Pass: (\d+), Ignore: (\d+)'
 
 
@@ -338,6 +349,10 @@ def execute(args, cases, width, paths, fixture, cleanup_probe, out, record, resu
                 actual = 'screenshot collection failed'
                 for step in range(4 if outcome == 'passed' else 2):
                     capture(f'pp-grid-{step}.png')
+            if case in FEEDBACK_CAPTURES and outcome == 'passed':
+                actual = 'missing feedback evidence'
+                for stage in FEEDBACK_CAPTURES[case]:
+                    capture(f'{stage}.png')
             if case == 'P03' and outcome == 'passed':
                 actual = 'missing profile evidence'
                 for phase in ('normal', 'switching', 'reconnecting', 'pending', 'restored', 'failed'):

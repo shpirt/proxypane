@@ -1,6 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
-import { appLabel, inside, nodes, required, restart, tab, tap } from './Actions';
+import { appLabel, captureFeedback, inside, nodes, required, restart, tab, tap } from './Actions';
 import { bounds, gone, keyboard } from './Checks';
 import { option, selected } from './Offline';
 
@@ -40,6 +40,7 @@ async function readFeedback(driver: Driver, first: string): Promise<void> {
   await publish('unselected');
   await inside(driver, 'nodes-error-card', await appLabel('no_profile_selected'));
   await gone(driver, 'nodes-reload-btn');
+  await captureFeedback(driver, 'nodes-unselected');
   await tap(driver, 'nodes-manage-btn');
   await required(driver, 'profile-card-0');
   await tab(driver, 'nodes');
@@ -53,6 +54,7 @@ async function readFeedback(driver: Driver, first: string): Promise<void> {
   await inside(driver, 'nodes-error-card', await appLabel('groups_read_failed'));
   await gone(driver, 'nodes-no-groups-card');
   await gone(driver, 'nodes-refresh-status');
+  await captureFeedback(driver, 'nodes-read-error');
   await tab(driver, 'home');
   await inside(driver, 'home-policy-groups-row', '—');
   await tab(driver, 'nodes');
@@ -79,6 +81,7 @@ async function readFeedback(driver: Driver, first: string): Promise<void> {
   if (after.bottom > keyboardTop || Math.abs(after.top - before.top) > 2) {
     throw new Error('Refresh failure moved or obscured the search result');
   }
+  await captureFeedback(driver, 'nodes-refresh-error');
   await tap(driver, 'nodes-search-toggle-btn');
   await inside(driver, 'node-0-1', 'Beryl');
 }

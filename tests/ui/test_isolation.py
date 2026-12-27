@@ -57,6 +57,8 @@ class IsolationTest(unittest.TestCase):
                 if self.fault == 'foreign':
                     attrs['bundleName'] = 'other'
                 Path(args[-1]).write_text(json.dumps(dict(attributes=attrs)))
+            elif self.fault == 'missing-retry' and args[-2].endswith('/nodes-refresh-error.png'):
+                Path(args[-1]).write_bytes(b'')
             else:
                 Path(args[-1]).write_bytes(b'\x89PNG\r\n\x1a\n')
             return ''
@@ -68,6 +70,8 @@ class IsolationTest(unittest.TestCase):
             return 'install bundle successfully\n' * 2
         if 'test' in args:
             self.current = args[args.index('class') + 1].split('#')[1]
+            if self.current == 'N05' and self.fault == 'missing-retry':
+                return PASS.replace('Home', 'N05')
             return PASS if self.current == 'Home' else error(self.current, self.step)
         if 'force-stop' in args:
             return 'failure' if self.release_error and self.current != 'Home' else 'force stop process successfully.'
@@ -116,6 +120,16 @@ class IsolationTest(unittest.TestCase):
             self.assertEqual(self.execute('N04'), 1)
         summary = json.loads(next(self.root.glob('*/summary.json')).read_text())
         self.assertEqual(summary['result'], 'FAIL')
+
+    def test_missing_retry_capture_fails_a_passing_case(self):
+        self.fault = 'missing-retry'
+        with self.assertRaisesRegex(RuntimeError, 'Missing screenshot'):
+            self.execute('N05')
+        run = next(self.root.glob('*/results.json'))
+        self.assertTrue((run.parent / '1-nodes-read-error.png').is_file())
+        row = json.loads(run.read_text())[-1]
+        self.assertEqual((row['scenario'], row['actual'], row['result']),
+                         ('passed', 'missing feedback evidence', 'FAIL'))
 
     def test_visual_capture_is_not_a_complete_verdict(self):
         def captured(*args):

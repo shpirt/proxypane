@@ -1,7 +1,7 @@
 import { Driver, MatchPattern, ON } from '@kit.TestKit';
 import { bounds, gone, keyboard } from './Checks';
 import { uiSignals } from './UiSignals';
-import { appLabel, inside, nodes, required, restart, tab, tap } from './Actions';
+import { appLabel, captureFeedback, inside, nodes, required, restart, tab, tap } from './Actions';
 
 export async function selected(driver: Driver, id: string, value: boolean): Promise<void> {
   if (!await driver.waitForComponent(ON.id(id).selected(value), 3000)) throw new Error('Selection ' + id);
@@ -141,6 +141,7 @@ async function rejectSubscriptionUrl(driver: Driver, editing: boolean): Promise<
     current.left !== field.left || current.right !== field.right || submit.left !== action.left) {
     throw new Error('Validation moved form ' + field.top + ' to ' + current.top + ', submit ' + action.top + ' to ' + submit.top);
   }
+  await captureFeedback(driver, editing ? 'edit-url-error' : 'add-url-error');
   if (editing && uiSignals().width === 'lg') {
     // Drag in the left gutter to reach the name and return without dismissing the keyboard.
     const x = Math.round(current.left - fieldHeight / 3);

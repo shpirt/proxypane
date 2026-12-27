@@ -4,7 +4,7 @@ import { monitoringSignals } from './MonitoringSignals';
 import { fileIo } from '@kit.CoreFileKit';
 import { window } from '@kit.ArkUI';
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON, Rect } from '@kit.TestKit';
-import { appLabel, inside, reopenDuringExit, required, tap } from './Actions';
+import { appLabel, captureFeedback, inside, reopenDuringExit, required, tap } from './Actions';
 import { bounds, gone, keyboard, openSetting } from './Checks';
 
 async function stable(driver: Driver, id: string, before: Rect): Promise<void> {
@@ -110,6 +110,7 @@ export async function processLogs(driver: Driver): Promise<void> {
   await gone(driver, 'process-empty');
   await required(driver, 'refresh-lifecycle-logs-btn');
   await gone(driver, 'process-retry-btn');
+  await captureFeedback(driver, 'process-read-error');
   signals.historyFailure = false;
   await tap(driver, 'refresh-lifecycle-logs-btn');
   await required(driver, 'process-group-0');
@@ -118,6 +119,7 @@ export async function processLogs(driver: Driver): Promise<void> {
   signals.historyFailure = true;
   signals.toast = '';
   await tap(driver, 'refresh-lifecycle-logs-btn');
+  await captureFeedback(driver, 'process-refresh-error');
   if (signals.toast !== await appLabel('process_refresh_failed')) throw new Error('Missing history feedback');
   await gone(driver, 'process-refresh-error');
   await stable(driver, 'process-group-0', firstGroup);
@@ -220,6 +222,7 @@ async function checkConnections(driver: Driver): Promise<void> {
   for (const tab of ['active', 'closed', 'all']) {
     await inside(driver, 'conn-tab-' + tab, (await appLabel('tab_' + tab)).replace('{0}', '—'));
   }
+  await captureFeedback(driver, 'connections-read-error');
   await gone(driver, 'conn-error-card-btn');
   await tap(driver, 'conn-pause-toggle-btn');
   await inside(driver, 'conn-paused-card', await appLabel('updates_paused'));
@@ -232,8 +235,10 @@ async function checkConnections(driver: Driver): Promise<void> {
   const firstRow = await bounds(driver, 'conn-row-0');
   signals.connectionFailure = true;
   await required(driver, 'conn-update-delay');
+  await captureFeedback(driver, 'connections-refresh-error');
   await tap(driver, 'conn-update-delay');
   await required(driver, 'conn-update-delay-text');
+  await captureFeedback(driver, 'connections-delay-text');
   await stable(driver, 'conn-row-0', firstRow);
   signals.connectionFailure = false;
   await gone(driver, 'conn-update-delay');
@@ -272,6 +277,7 @@ async function checkConnections(driver: Driver): Promise<void> {
   signals.connectionFailure = true;
   await required(driver, 'conn-update-delay');
   await gone(driver, 'conn-update-delay-text');
+  await captureFeedback(driver, 'connections-keyboard');
   const resultRow = await bounds(driver, 'conn-row-0');
   if (resultRow.bottom > keyboardTop || (await bounds(driver, 'conn-update-delay')).bottom > resultRow.top) {
     throw new Error('Connection result obscured');
@@ -482,13 +488,16 @@ export async function logUpdates(driver: Driver): Promise<void> {
   signals.logFailure = true;
   await openSetting(driver, 'logs');
   await inside(driver, 'logs-empty', await appLabel('could_not_read_logs'));
+  await captureFeedback(driver, 'logs-read-error');
   signals.logFailure = false;
   signals.failNextPage = true;
   await tap(driver, 'logs-retry-btn');
   await required(driver, 'logs-continue-btn');
   await gone(driver, 'logs-retry-btn');
+  await captureFeedback(driver, 'logs-partial');
   await logLevel(driver, 4);
   await inside(driver, 'logs-empty', await appLabel('no_matching_read_logs'));
+  await captureFeedback(driver, 'logs-partial-filter');
   signals.logCount = 160;
   signals.failNextPage = false;
   await tap(driver, 'logs-continue-btn');
@@ -509,6 +518,7 @@ export async function logUpdates(driver: Driver): Promise<void> {
   if (compact) await selected(driver, refresh, false);
   else if (!await (await required(driver, refresh)).isChecked()) throw new Error('Auto not enabled');
   await stable(driver, 'logs-text', stream);
+  await captureFeedback(driver, 'logs-refresh-error');
   await tap(driver, 'logs-update-delay');
   await required(driver, 'logs-update-delay-text');
   await stable(driver, refresh, toggle);
@@ -533,6 +543,7 @@ export async function logUpdates(driver: Driver): Promise<void> {
   await required(driver, 'logs-update-delay');
   await gone(driver, 'logs-update-delay-text');
   if ((await bounds(driver, 'logs-update-delay')).bottom > keyboardTop) throw new Error('Keyboard covers status');
+  await captureFeedback(driver, 'logs-keyboard');
   signals.logFailure = false;
   await gone(driver, 'logs-update-delay');
   await driver.pressBack();
