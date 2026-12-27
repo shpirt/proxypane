@@ -23,10 +23,12 @@ export const MAX_APP_BUNDLES = 256;
 /** 'only' (trustedApplications) reserves one slot for the app's own bundle under MAX_APP_BUNDLES. */
 export const MAX_ONLY_OTHER_APPS = MAX_APP_BUNDLES - 1;
 // Bundle names: 7-128 characters, a letter first, dot-separated segments of letters, digits and '_'.
+export const MIN_BUNDLE_LENGTH = 7;
+export const MAX_BUNDLE_LENGTH = 128;
 const BUNDLE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
 
 export function isBundleName(value: string): boolean {
-  return value.length >= 7 && value.length <= 128 && BUNDLE.test(value);
+  return value.length >= MIN_BUNDLE_LENGTH && value.length <= MAX_BUNDLE_LENGTH && BUNDLE.test(value);
 }
 
 export type AppPolicySelfIssue = '' | 'unsupported:apps.self_excluded' | 'unsupported:apps.limit_with_self';

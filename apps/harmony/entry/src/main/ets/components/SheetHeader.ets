@@ -9,6 +9,7 @@ export struct SheetHeader {
   @Require @Param cancelId: string;
   @Param submitId: string = '';
   @Param submitLabel: string = '';
+  @Param showSubmitLabel: boolean = false;
   @Param submitEnabled: boolean = true;
   @Param busy: boolean = false;
   @Event onCancel: () => void = (): void => {};
@@ -20,6 +21,7 @@ export struct SheetHeader {
       ToolbarAction({ icon: $r('sys.symbol.xmark') })
     }
     .id(this.cancelId)
+    .margin({ right: this.showSubmitLabel ? 24 : 0 })
     .focusable(true)
     .accessibilityText(tr('cancel'))
     .onClick((): void => { this.onCancel(); })
@@ -30,12 +32,14 @@ export struct SheetHeader {
     Row() {
       if (this.busy) {
         LoadingProgress().width(22).height(22).color(ThemeColors.accentText)
+      } else if (this.showSubmitLabel) {
+        ToolbarAction({ label: this.submitLabel, primary: true })
       } else {
         ToolbarAction({ icon: $r('sys.symbol.checkmark'), primary: true })
       }
     }
     .id(this.submitId)
-    .width(ThemeSpacing.touchMinHeight)
+    .width(this.showSubmitLabel ? ThemeSpacing.touchMinHeight + 24 : ThemeSpacing.touchMinHeight)
     .height(ThemeSpacing.touchMinHeight)
     .justifyContent(FlexAlign.Center)
     .focusable(true)

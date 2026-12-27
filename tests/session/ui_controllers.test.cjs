@@ -24,7 +24,8 @@ function appProxyHarness(overrides = {}) {
   h.client.reloadResult = 'rebuild';
   const selfBundle = overrides.selfBundle ?? 'org.example.self';
   const editor = new contract.UiAppProxyEditor(h.session, store, v => views.push(v), msg => alerts.push(msg), selfBundle);
-  return { ...h, store, editor, views, alerts, failures: () => failures,
+  const preview = items => editor.previewManual(items, views.at(-1).mode, views.at(-1).bundles);
+  return { ...h, store, editor, views, alerts, preview, failures: () => failures,
     onDisk: () => disk === undefined ? undefined : contract.parseSessionPreferences(disk) };
 }
 
@@ -32,6 +33,50 @@ async function testAppProxyEditor() {
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const first = 'org.example.first';
   const second = 'org.example.second';
+  // Preview references the editable row (including gaps), never the deduplicated list.
+  for (const mode of ['only', 'except']) {
+    const h = appProxyHarness({ selfBundle: 'org.example.signed' });
+    h.editor.begin();
+    assert.equal(h.preview(['']).error, contract.tr('choose_list_mode'));
+    h.editor.selectMode(mode);
+    assert.equal(h.preview(['']).error, '');
+    assert.deepEqual(h.preview([first]).additions, [first]);
+    h.editor.toggle([first]);
+    assert.deepEqual(h.preview([first]).duplicates, [0]);
+    const batch = contract.splitManualBundles('  ' + first + ',\n' + second + ';org..example.maps ' + second);
+    assert.deepEqual(batch, [first, second, 'org..example.maps', second]);
+    const mixed = h.preview(['', 'Jdjdj', first, 'org..example', second, second]);
+    assert.equal(mixed.errorIndex, 1);
+    assert.deepEqual(mixed.rowErrors, ['', contract.tr('bundle_short_no_dot', ['7']), '',
+      contract.tr('bundle_extra_dot'), '', '']);
+    assert.deepEqual(mixed.duplicates, [2, 5]);
+    assert.equal(h.preview(['Jdjdj12']).error, contract.tr('bundle_no_dot'));
+    assert.equal(h.preview(['org.a']).error, contract.tr('bundle_short', ['7']));
+    assert.equal(h.preview(['1rg.example']).error, contract.tr('bundle_first_letter'));
+    assert.equal(h.preview(['app.' + 'x'.repeat(125)]).error, contract.tr('bundle_long', ['128']));
+    const invalid = h.preview(batch);
+    assert.equal(invalid.errorIndex, 2);
+    assert.equal(invalid.error, contract.tr('bundle_extra_dot'));
+    assert.equal(h.editor.addManual(batch.join('\n')), invalid.error);
+    assert.equal(h.preview(['', second, 'org.example.signed']).errorIndex, 2);
+    assert.deepEqual(h.views.at(-1).bundles, [first]);
+    assert.deepEqual(h.alerts, []);
+    batch.splice(0, 1);
+    batch[1] = 'org.example.maps';
+    const fixed = h.preview([first, '', ...batch]);
+    assert.equal(fixed.error, '');
+    assert.ok(fixed.rowErrors.every(message => !message));
+    assert.deepEqual(fixed.additions, [second, 'org.example.maps']);
+    assert.deepEqual(fixed.duplicates, [0, 4]);
+    assert.deepEqual(h.views.at(-1).bundles, [first]);
+    assert.equal(h.editor.addManual(batch.join(',')), '');
+    assert.deepEqual(h.views.at(-1).bundles, [first, second, 'org.example.maps']);
+    h.editor.selectMode('profile');
+    assert.equal(h.editor.addManual(first), contract.tr('choose_list_mode'));
+    assert.deepEqual(h.views.at(-1).bundles, []);
+    h.editor.dispose();
+    h.session.dispose();
+  }
   // Bulk actions affect only the current category and search results, including on disk.
   {
     const { searchCatalog } = load('HarmonyAppCatalog');
@@ -146,14 +191,15 @@ async function testAppProxyEditor() {
     assert.equal(h.views.at(-1).mode, 'profile');
     h.session.dispose();
   }
-  // Count pasted entries before deduplication. Never repeat a rejected value in feedback.
+  // A row already identifies the item. Never repeat a rejected value in feedback.
   for (const mode of ['only', 'except']) {
     const h = appProxyHarness();
     h.editor.begin();
     h.editor.selectMode(mode);
     const invalid = 'https://example.invalid/private-input';
     const message = h.editor.addManual(` ${first},\n${first}; ${invalid} ${second}`);
-    assert.equal(message, contract.tr('invalid_bundle', ['3']));
+    assert.equal(message, contract.tr('invalid_bundle'));
+    assert.ok(!message.includes(invalid) && !message.includes('{0}'));
     assert.deepEqual(h.views.at(-1).bundles, []);
     assert.deepEqual(h.alerts, []);
     h.editor.dispose();
@@ -166,6 +212,7 @@ async function testAppProxyEditor() {
     h.editor.begin();
     h.editor.selectMode('except');
     const full = Array.from({length: contract.MAX_APP_BUNDLES}, (_, i) => 'org.example.item' + i);
+    assert.equal(h.preview([...full, full[0], first]).errorIndex, full.length + 1);
     assert.match(h.editor.addManual([...full, first].join(' ')), /256/);
     assert.deepEqual(h.views.at(-1).bundles, []);
     assert.equal(h.editor.addManual(full.join('\n')), '');

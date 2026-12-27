@@ -1,9 +1,10 @@
 import { SheetRequests } from '../control/SheetRequests';
-import { LengthMetrics } from '@kit.ArkUI';
+import { LengthMetrics, window } from '@kit.ArkUI';
 import { SettingsDraft } from '../control/Language';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
 import {
-  tr, AppPolicy, AppProxyMode, AppProxyCount, MAX_APP_BUNDLES, MAX_ONLY_OTHER_APPS, UiAppProxyEditor
+  tr, AppPolicy, AppProxyMode, AppProxyCount, ManualBundlePreview, MAX_APP_BUNDLES, MAX_ONLY_OTHER_APPS,
+  splitManualBundles, UiAppProxyEditor
 } from '@proxypane/contract';
 import {
   appGridThreeColumnWidth, isLargeBreakpoint, isMediumOrLarger, pageCardGap, pageSidePadding, ThemeColors, ThemeFont, ThemeMotion, ThemeRadius, ThemeSpacing
@@ -13,8 +14,23 @@ import { SheetHeader } from './SheetHeader';
 import { FeedbackLine } from './FeedbackLine';
 import { findCatalogAppName, HARMONY_APP_CATALOG } from './HarmonyAppCatalog';
 
+@ObservedV2
+class ManualBundleRow {
+  readonly id: number;
+  readonly controller: TextAreaController = new TextAreaController();
+  @Trace text: string;
+  @Trace checked: boolean = false;
+
+  constructor(id: number, text: string) {
+    this.id = id;
+    this.text = text;
+  }
+}
+
 @ComponentV2
 export struct AppProxyPage {
+  @Env(SystemProperties.WINDOW_AVOID_AREA) avoidArea: window.UIEnvWindowAvoidAreaInfoVP;
+  @Env(SystemProperties.WINDOW_SIZE) windowSize: window.SizeInVP;
   @Event onEditingChange: (draft: SettingsDraft, editing: boolean) => void = (): void => {};
   @Event isCurrent: () => boolean = (): boolean => true;
   private readonly requests: SheetRequests<boolean> = new SheetRequests<boolean>();
@@ -41,30 +57,142 @@ export struct AppProxyPage {
   @Event onBack: () => void = (): void => {};
   @Event onOpenCatalog: () => void = (): void => {};
 
-  @Local private manualText: string = '';
-  @Local private manualError: string = '';
-  @Local private manualFocused: boolean = false;
+  private serial: number = 0;
+  private readonly manualScroll: Scroller = new Scroller();
+  private pendingFocus: number = -1;
+  @Local private manualFocus: number = -1;
+  @Local private manualRows: ManualBundleRow[] = [new ManualBundleRow(0, '')];
+  @Local private reasonRow: ManualBundleRow | undefined = undefined;
+  @Local private inputError: string = '';
 
-  private hasManualInput(): boolean {
-    return /[^\s,;]/.test(this.manualText);
+  @Computed
+  get preview(): ManualBundlePreview {
+    return this.readRows();
+  }
+
+  private readRows(): ManualBundlePreview {
+    // The editor mutates its draft in place. Track the published mode and list for @Computed.
+    const items = this.manualRows.map((row: ManualBundleRow) => row.text);
+    return this.editor?.previewManual(items, this.mode, this.bundles) ??
+      { additions: [], duplicates: [], rowErrors: [], errorIndex: -1, error: tr('could_not_add_app') };
+  }
+
+  private hint(): string {
+    const added = this.preview.additions.length;
+    const skipped = this.preview.duplicates.length;
+    if (!this.preview.error && skipped > 0) {
+      return added ? tr('bundle_skip_preview', [String(added), String(skipped)]) : tr('bundle_exists');
+    }
+    if (!this.preview.error && added > 1) {
+      const existing = this.bundleCount === 'selfOnly' ? 0 : this.bundleCount;
+      return tr('bundle_add_preview', [String(added), String(existing)]);
+    }
+    return tr('bundle_separator_hint');
+  }
+
+  private inputId(row: ManualBundleRow): string {
+    return row.id === 0 ? 'manual-bundle-input' : 'manual-bundle-input-' + row.id;
+  }
+
+  private focusRow(index: number): void {
+    const target = this.manualRows[index];
+    if (!target || !this.showManualBundleSheet) return;
+    this.pendingFocus = target.id;
+    this.manualScroll.scrollToIndex(index, false, ScrollAlign.CENTER);
+    if (this.manualFocus === target.id) this.placeCaret(target);
+    else focusControl.requestFocus(this.inputId(target));
+  }
+
+  private placeCaret(row: ManualBundleRow): void {
+    if (this.pendingFocus !== row.id) return;
+    this.pendingFocus = -1;
+    // The list can change its viewport as the keyboard and sheet settle.
+    this.manualScroll.scrollToIndex(this.manualRows.indexOf(row), false, ScrollAlign.CENTER);
+    const dot = row.text.indexOf('..');
+    row.controller.caretPosition(dot < 0 ? row.text.length : dot + 2);
+  }
+
+  private showRowErrors(first: number): void {
+    this.manualRows.forEach((row: ManualBundleRow): void => { row.checked = row.text.length > 0; });
+    this.focusRow(first);
+  }
+
+  private editRow(row: ManualBundleRow, value: string): boolean {
+    const index = this.manualRows.indexOf(row);
+    if (index < 0 || !this.showManualBundleSheet) return false;
+    // ArkUI echoes the first token back through onWillChange after a split.
+    // That write must not cancel focus on a new row still awaiting layout.
+    if (value === row.text) return true;
+    this.reasonRow = undefined;
+    this.inputError = '';
+    this.pendingFocus = -1;
+    if (!/[\s,;]/.test(value)) return true;
+    // Enter advances even when the caret is still in the middle after correcting a typo.
+    const enter = row.text.length > 0 && value.replace('\n', '') === row.text;
+    const parts = enter ? [row.text] : splitManualBundles(value);
+    const next = enter || (parts.length === 1 && /[\s,;]$/.test(value));
+    // Bound the number of native editors. Never apply a prefix of an oversized paste.
+    if (this.manualRows.length - 1 + parts.length > MAX_APP_BUNDLES) {
+      this.inputError = tr('bundle_batch_full', [String(MAX_APP_BUNDLES)]);
+      return false;
+    }
+    row.text = parts[0] ?? '';
+    if (!row.text) row.checked = false;
+    if (parts.length > 1) {
+      const extra = parts.slice(1).map((part: string): ManualBundleRow => new ManualBundleRow(++this.serial, part));
+      this.manualRows.splice(index + 1, 0, ...extra);
+    }
+    // The computed preview is refreshed on the next render, after this input callback.
+    const wrong = this.readRows().errorIndex;
+    if (wrong >= 0) {
+      this.showRowErrors(wrong);
+    } else if (next) {
+      if (index === this.manualRows.length - 1 && this.manualRows.length < MAX_APP_BUNDLES) {
+        this.manualRows.push(new ManualBundleRow(++this.serial, ''));
+      }
+      this.focusRow(index + 1);
+    }
+    return false;
+  }
+
+  private removeRow(row: ManualBundleRow): void {
+    const index = this.manualRows.indexOf(row);
+    if (index < 0 || !this.showManualBundleSheet) return;
+    this.reasonRow = undefined;
+    this.inputError = '';
+    this.pendingFocus = -1;
+    if (this.manualRows.length === 1) {
+      row.text = '';
+      row.checked = false;
+    } else {
+      this.manualRows.splice(index, 1);
+      if (this.manualFocus === row.id) this.focusRow(Math.min(index, this.manualRows.length - 1));
+    }
   }
 
   private submitManual(): void {
-    if (!this.showManualBundleSheet || this.busy || !this.needsList() || !this.hasManualInput()) return;
-    this.manualError = this.editor?.addManual(this.manualText) ?? tr('could_not_add_app');
-    if (!this.manualError) this.showManualBundleSheet = false;
+    if (!this.showManualBundleSheet || this.busy || !this.needsList() || this.inputError) return;
+    this.reasonRow = undefined;
+    if (this.preview.error) {
+      this.showRowErrors(this.preview.errorIndex);
+      return;
+    }
+    const raw = this.manualRows.map((row: ManualBundleRow) => row.text).join('\n');
+    this.inputError = this.editor?.addManual(raw) ?? tr('could_not_add_app');
+    if (!this.inputError) this.showManualBundleSheet = false;
   }
 
   @Builder
   private manualHeader() {
     Row() {
       SheetHeader({
-        title: tr('enter_bundle_names'),
+        title: tr('add_bundle_title'),
         cancelId: 'manual-bundle-cancel-btn',
         submitId: 'manual-bundle-submit-btn',
         submitLabel: tr('add_to_list'),
+        showSubmitLabel: true,
         busy: this.busy,
-        submitEnabled: this.hasManualInput(),
+        submitEnabled: !this.inputError && (this.preview.errorIndex >= 0 || this.preview.additions.length > 0),
         onCancel: (): void => { this.showManualBundleSheet = false; },
         onSubmit: (): void => { this.submitManual(); }
       })
@@ -72,45 +200,156 @@ export struct AppProxyPage {
     .width('100%')
   }
 
+  private keyboardInset(): number {
+    return isMediumOrLarger(this.widthBp) ? 0 : this.avoidArea?.keyboard.bottomRect.height ?? 0;
+  }
+
+  private targetHeight(): number {
+    const keyboard = this.avoidArea?.keyboard.bottomRect.height ?? 0;
+    const centered = isMediumOrLarger(this.widthBp);
+    const visible = Math.min(this.manualRows.length, keyboard === 0 ? 9 : centered ? 4 : 5);
+    // The header and lower inset use vp, the two-line FeedbackLine uses 40fp.
+    const height = 82 + 40 * Math.max(1, this.fontScale) + visible * 50;
+    if (!centered) return height + keyboard;
+    // A centered sheet grows equally above and below its center. Move its top up
+    // by the covered height, then let ArkUI resize the body at the keyboard edge.
+    const overlap = Math.max(0, (this.windowSize.height + height) / 2 - (this.windowSize.height - keyboard));
+    return height + 2 * overlap;
+  }
+
   private manualSheetHeight(): SheetSize | number {
-    // RESIZE_ONLY needs a bounded sheet so the editor can shrink with the available content area.
-    return isMediumOrLarger(this.widthBp) ? 320 : SheetSize.FIT_CONTENT;
+    const height = this.targetHeight();
+    // Explicit center heights are clamped to 320 vp. FIT_CONTENT can go lower on API 23+.
+    return isMediumOrLarger(this.widthBp) && height < 320 ? SheetSize.FIT_CONTENT : height;
+  }
+
+  private manualBodyHeight(): Length {
+    // FIT_CONTENT needs an independent size below the native 64 vp title slot.
+    if (this.manualSheetHeight() === SheetSize.FIT_CONTENT) return this.targetHeight() - 64;
+    return 'calc(100% - ' + this.keyboardInset() + 'vp)';
+  }
+
+  @Builder
+  private manualRow(row: RepeatItem<ManualBundleRow>) {
+    Row({ space: 4 }) {
+      TextArea({
+        placeholder: tr(row.index === 0 ? 'bundle_examples' : 'bundle_continue'),
+        text: row.item.text,
+        controller: row.item.controller
+      })
+        .id(this.inputId(row.item))
+        .defaultFocus(row.item.id === 0)
+        .layoutWeight(1)
+        .constraintSize({ minHeight: ThemeSpacing.touchMinHeight })
+        .fontSize(ThemeFont.rowLabel)
+        .lineHeight(22)
+        .padding({ top: 11, bottom: 11, left: 0, right: 0 })
+        .borderRadius(0)
+        .backgroundColor(Color.Transparent)
+        .fontColor(ThemeColors.textPrimary)
+        .placeholderColor(ThemeColors.textMuted)
+        .accessibilityText(tr('bundle_input_at', [String(row.index + 1)]))
+        .enableAutoFill(false)
+        .enablePreviewText(false)
+        .onPaste((): void => { row.item.checked = true; })
+        .onWillDelete((change: DeleteValue): boolean => {
+          if (change.direction !== TextDeleteDirection.BACKWARD || row.item.text || row.index === 0) return true;
+          const previous = row.index - 1;
+          this.removeRow(row.item);
+          this.focusRow(previous);
+          return false;
+        })
+        .onWillChange((change: EditableTextChangeValue): boolean => this.editRow(row.item, change.content))
+        .onChange((value: string): void => {
+          row.item.text = value;
+          if (!value) row.item.checked = false;
+        })
+        .onAreaChange((): void => {
+          // A newly inserted row can only take focus once it has been laid out.
+          if (this.showManualBundleSheet && this.pendingFocus === row.item.id) {
+            focusControl.requestFocus(this.inputId(row.item));
+          }
+        })
+        .onFocus((): void => {
+          this.manualFocus = row.item.id;
+          this.placeCaret(row.item);
+        })
+        .onBlur((): void => {
+          if (this.manualFocus === row.item.id) this.manualFocus = -1;
+        })
+      if (row.item.checked && this.preview.rowErrors[row.index]) {
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          SymbolGlyph($r('sys.symbol.exclamationmark_circle')).fontSize(19).fontColor([ThemeColors.statusError])
+        }
+        .id('manual-bundle-warning-' + row.index)
+        .width(ThemeSpacing.touchMinHeight)
+        .height(ThemeSpacing.touchMinHeight)
+        .backgroundColor(Color.Transparent)
+        .focusOnTouch(false)
+        .accessibilityText(tr('bundle_warning_at', [String(row.index + 1)]))
+        .accessibilityDescription(this.preview.rowErrors[row.index])
+        .onClick((): void => { this.reasonRow = this.reasonRow === row.item ? undefined : row.item; })
+        .bindPopup(this.reasonRow === row.item, {
+          message: this.preview.rowErrors[row.index],
+          placement: Placement.Top,
+          popupColor: ThemeColors.bgCard,
+          messageOptions: { textColor: ThemeColors.textPrimary, font: { size: ThemeFont.rowValue } },
+          onStateChange: (state: PopupStateChangeParam): void => {
+            if (!state.isVisible && this.reasonRow === row.item) this.reasonRow = undefined;
+          }
+        })
+      } else if (this.preview.duplicates.includes(row.index) && this.manualFocus !== row.item.id) {
+        Text(tr(this.bundles.includes(row.item.text) ? 'bundle_listed' : 'bundle_repeated'))
+          .fontSize(ThemeFont.caption)
+          .fontColor(ThemeColors.textMuted)
+      }
+      if (this.manualRows.length > 1 || row.item.text) {
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          SymbolGlyph($r('sys.symbol.xmark')).fontSize(15).fontColor([ThemeColors.textMuted])
+        }
+        .id('manual-bundle-remove-' + row.index)
+        .width(ThemeSpacing.touchMinHeight)
+        .height(ThemeSpacing.touchMinHeight)
+        .backgroundColor(Color.Transparent)
+        .accessibilityText(tr('bundle_remove_at', [String(row.index + 1)]))
+        .onClick((): void => { this.removeRow(row.item); })
+      }
+    }
+    .padding({ left: 16, right: 4 })
+    .width('100%')
+    .constraintSize({ minHeight: 50 })
   }
 
   @Builder
   private buildManualBundleSheet() {
-    Column({ space: 8 }) {
-      FeedbackLine({ errorId: 'manual-bundle-error', message: this.manualError, hint: tr('bundle_separator_hint') })
-      TextArea({
-        placeholder: tr('bundle_examples'),
-        text: this.manualText
+    Column() {
+      FeedbackLine({
+        errorId: 'manual-bundle-error',
+        message: this.inputError || (this.preview.errorIndex < 0 ? this.preview.error : ''),
+        hint: this.hint()
       })
-        .id('manual-bundle-input')
+      // Constrain the viewport without stretching the list beyond its last row.
+      Column() {
+        List({ scroller: this.manualScroll }) {
+          Repeat<ManualBundleRow>(this.manualRows).each((row: RepeatItem<ManualBundleRow>) => {
+            ListItem() { this.manualRow(row) }
+          }).key((item: ManualBundleRow): string => String(item.id))
+        }
+        .id('manual-bundle-rows')
         .width('100%')
-        .height(isMediumOrLarger(this.widthBp) ? undefined : 104)
-        .layoutWeight(isMediumOrLarger(this.widthBp) ? 1 : 0)
-        .fontSize(ThemeFont.rowValue)
-        .lineHeight(23)
-        .accessibilityText(tr('enter_bundle_names'))
-        .fontColor(ThemeColors.textPrimary)
-        .placeholderColor(ThemeColors.textMuted)
+        .height(LayoutPolicy.wrapContent)
+        .divider({ strokeWidth: '1px', color: ThemeColors.divider, startMargin: 16, endMargin: 16 })
         .backgroundColor(ThemeColors.bgCard)
-        .borderRadius(ThemeRadius.control)
-        .border({
-          width: 1.5, color: this.manualError ? ThemeColors.statusError :
-            (this.manualFocused ? ThemeColors.accentText : Color.Transparent)
-        })
-        .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-        .onFocus((): void => { this.manualFocused = true; })
-        .onBlur((): void => { this.manualFocused = false; })
-        .onChange((value: string): void => {
-          this.manualText = value;
-          this.manualError = '';
-        })
+        .borderRadius(ThemeRadius.card)
+        .clip(true)
+        .nestedScroll({ scrollForward: NestedScrollMode.SELF_ONLY, scrollBackward: NestedScrollMode.SELF_ONLY })
+      }
+      .width('100%')
+      .layoutWeight(1)
     }
     .width('100%')
-    .padding({ left: 16, right: 16, bottom: 20 })
-    .height(isMediumOrLarger(this.widthBp) ? '100%' : undefined)
+    .padding({ left: 16, right: 16, bottom: 16 })
+    .height(this.manualBodyHeight())
   }
 
   private confirmClear(): void {
@@ -514,9 +753,12 @@ export struct AppProxyPage {
       },
       onDisappear: (): void => {
         if (this.showManualBundleSheet || !this.draft.active) return;
-        this.manualText = '';
-        this.manualFocused = false;
-        this.manualError = '';
+        this.serial = 0;
+        this.reasonRow = undefined;
+        this.manualRows = [new ManualBundleRow(0, '')];
+        this.manualFocus = -1;
+        this.pendingFocus = -1;
+        this.inputError = '';
         if (this.requests.take() && this.isCurrent() && !this.busy && this.needsList()) {
           this.showManualBundleSheet = true;
           return;
@@ -531,7 +773,7 @@ export struct AppProxyPage {
       dragBar: true,
       showClose: false,
       keyboardAvoidMode: isMediumOrLarger(this.widthBp) ? SheetKeyboardAvoidMode.RESIZE_ONLY :
-        SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
+        SheetKeyboardAvoidMode.NONE,
       backgroundColor: ThemeColors.bgCanvas
     })
   }

@@ -1,6 +1,8 @@
 import { uiSignals } from './UiSignals';
 import { SettingsSignals, settingsSignals } from './SettingsSignals';
-import { abilityDelegatorRegistry, Driver, ON } from '@kit.TestKit';
+import { KeyCode } from '@kit.InputKit';
+import { window } from '@kit.ArkUI';
+import { abilityDelegatorRegistry, Driver, ON, Rect } from '@kit.TestKit';
 import { parseSessionPreferences, SessionPreferences } from '@proxypane/contract';
 import { HarmonyPreferencesStorage } from '../../../main/ets/control/HarmonyPreferencesStorage';
 import { appLabel, captureFeedback, inside, nodes, reopenDuringExit, required, restart, tab, tap } from './Actions';
@@ -216,12 +218,17 @@ export async function settings(driver: Driver): Promise<void> {
   await gone(driver, close);
 }
 
-async function manual(driver: Driver, text: string): Promise<void> {
+async function pasteManual(driver: Driver, text: string): Promise<void> {
   await tap(driver, 'app-proxy-open-manual-row');
   const input = await required(driver, 'manual-bundle-input');
   if (!await driver.waitForIdle(400, 3500)) throw new Error('Manual sheet still opening');
   await input.inputText(text, { paste: true });
-  if (!await driver.waitForComponent(ON.id('manual-bundle-input').text(text), 3000) ||
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Manual rows still moving');
+}
+
+async function manual(driver: Driver, text: string): Promise<void> {
+  await pasteManual(driver, text);
+  if (!await driver.waitForComponent(ON.id('manual-bundle-input').text(text.split(',')[0]), 3000) ||
     !await driver.waitForComponent(ON.id('manual-bundle-submit-btn').enabled(true), 3000)) {
     throw new Error('Manual bundle draft not ready');
   }
@@ -260,11 +267,52 @@ export async function appsWithoutProfiles(driver: Driver): Promise<void> {
   await checkAppScope(driver, 'no_profiles_yet');
 }
 
+async function checkManualInset(driver: Driver): Promise<void> {
+  // Measuring the white list alone misses empty space in the surrounding native sheet.
+  const sheet = await driver.findComponent(ON.type('SheetPage'));
+  if (!sheet) throw new Error('BUNDLE_SHEET_INSET');
+  const rows = await bounds(driver, 'manual-bundle-rows');
+  const edge = Math.min((await sheet.getBounds()).bottom, await keyboard(driver, true));
+  const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
+  const gap = (await window.getLastWindow(ctx)).getUIContext().px2vp(edge - rows.bottom);
+  if (Math.abs(gap - 16) > 4) throw new Error('BUNDLE_SHEET_INSET');
+}
+
+async function firstBypassEntry(driver: Driver): Promise<void> {
+  await tap(driver, 'app-proxy-open-manual-row');
+  const field = await required(driver, 'manual-bundle-input');
+  await keyboard(driver, true);
+  await captureFeedback(driver, 'bundle-empty');
+  await checkManualInset(driver);
+  // Typing would invalidate the cached preview and hide a stale mode.
+  if (await driver.findComponent(ON.id('manual-bundle-error')) ||
+    !await driver.findComponent(ON.text(await appLabel('bundle_separator_hint'))) ||
+    !await driver.findComponent(ON.id('manual-bundle-submit-btn').enabled(false))) {
+    throw new Error('A01_STALE_MODE');
+  }
+  const sample = 'org.example.bypass';
+  await field.inputText(sample, { paste: true });
+  if (!await driver.waitForComponent(ON.id('manual-bundle-submit-btn').enabled(true), 3000)) {
+    throw new Error('A01_BYPASS_WRITE');
+  }
+  await tap(driver, 'manual-bundle-submit-btn');
+  await gone(driver, 'manual-bundle-rows');
+  await keyboard(driver, false);
+  await required(driver, 'app-proxy-remove-0');
+  const saved = await prefs();
+  if (saved.appProxyBypassBundles.join(',') !== sample || saved.appProxyOnlyBundles.length !== 0) {
+    throw new Error('A01_BYPASS_WRITE');
+  }
+  await tap(driver, 'app-proxy-remove-0');
+  await required(driver, 'app-proxy-empty-warn');
+}
+
 export async function apps(driver: Driver): Promise<void> {
   await tap(driver, 'home-app-proxy-card');
   await checkAppScope(driver, 'app_scope_no_list');
   await tap(driver, 'app-proxy-mode-except');
   await selected(driver, 'app-proxy-mode-except', true);
+  await firstBypassEntry(driver);
   await rejectPolicy(driver, 'unsupported:apps.self_excluded', 'error_apps_self_excluded', async (): Promise<void> => {
     await driver.pressBack();
     await gone(driver, 'app-proxy-mode-panel');
@@ -295,6 +343,39 @@ export async function apps(driver: Driver): Promise<void> {
   await gone(driver, clear);
 }
 
+// Both batches have a valid prefix and a third row that needs attention.
+async function checkThirdWarning(driver: Driver, reason: string, capture: string): Promise<void> {
+  const warning = 'manual-bundle-warning-2';
+  const icon = await bounds(driver, warning);
+  const input = await bounds(driver, 'manual-bundle-input-2');
+  const remove = await bounds(driver, 'manual-bundle-remove-2');
+  if (icon.left < input.right - 1 || icon.right > remove.left + 1 ||
+    Math.abs(icon.top + icon.bottom - remove.top - remove.bottom) > 4 ||
+    await driver.findComponent(ON.id('manual-bundle-warning-1')) ||
+    await driver.findComponent(ON.id('manual-bundle-error')) || await driver.findComponent(ON.text(reason))) {
+    throw new Error('BUNDLE_WARNING_LAYOUT');
+  }
+  const keyboardTop = await keyboard(driver, true);
+  await tap(driver, warning);
+  const popup = await driver.waitForComponent(ON.text(reason), 3000);
+  if (!popup) throw new Error('BUNDLE_WARNING_REASON');
+  await captureFeedback(driver, capture);
+  if ((await popup.getBounds()).bottom > keyboardTop || Math.abs(await keyboard(driver, true) - keyboardTop) > 2 ||
+    Math.abs((await bounds(driver, 'manual-bundle-input-2')).top - input.top) > 2) {
+    throw new Error('BUNDLE_WARNING_LAYOUT');
+  }
+  await tap(driver, warning);
+  const end = Date.now() + 3000;
+  while (await driver.findComponent(ON.text(reason))) {
+    if (Date.now() >= end) throw new Error('BUNDLE_WARNING_DISMISS');
+    await driver.delayMs(80);
+  }
+  if (Math.abs(await keyboard(driver, true) - keyboardTop) > 2 ||
+    Math.abs((await bounds(driver, 'manual-bundle-input-2')).top - input.top) > 2) {
+    throw new Error('BUNDLE_WARNING_LAYOUT');
+  }
+}
+
 export async function capacity(driver: Driver): Promise<void> {
   const clear = 'app-proxy-clear-btn';
   await tap(driver, 'home-app-proxy-card');
@@ -304,11 +385,17 @@ export async function capacity(driver: Driver): Promise<void> {
   const original = (await prefs()).appProxyOnlyBundles;
   const limit = (await appLabel('bundle_limit')).replace('{0}', '255');
   await manual(driver, 'org.example.one,org.example.two,org.example.extra');
-  if (await (await required(driver, 'manual-bundle-error')).getText() !== limit ||
+  if (!await driver.waitForComponent(ON.id('manual-bundle-input-2').focused(true), 3000) ||
     (await prefs()).appProxyOnlyBundles.join(',') !== original.join(',')) {
     throw new Error('Over-limit batch must be rejected in full');
   }
-  await captureFeedback(driver, 'bundle-error');
+  const keyboardTop = await keyboard(driver, true);
+  const overflow = await bounds(driver, 'manual-bundle-input-2');
+  const rows = await bounds(driver, 'manual-bundle-rows');
+  if (overflow.top < rows.top - 2 || overflow.bottom > Math.min(rows.bottom, keyboardTop) + 2) {
+    throw new Error('Over-limit bundle is clipped');
+  }
+  await checkThirdWarning(driver, limit, 'bundle-error');
   await tap(driver, 'manual-bundle-cancel-btn');
   await gone(driver, 'manual-bundle-input');
   await keyboard(driver, false);
@@ -320,9 +407,20 @@ export async function capacity(driver: Driver): Promise<void> {
   if (full.join(',') !== original.concat(['org.example.one', 'org.example.two']).join(',')) {
     throw new Error('Unexpected saved entries');
   }
-  await manual(driver, 'org.example.extra');
-  await required(driver, 'manual-bundle-error');
+  await pasteManual(driver, 'org.example.extra');
+  // A single paste should flag the current row before the user submits it.
+  await required(driver, 'manual-bundle-warning-0');
+  await tap(driver, 'manual-bundle-submit-btn');
+  await required(driver, 'manual-bundle-warning-0');
+  await gone(driver, 'manual-bundle-error');
   if ((await prefs()).appProxyOnlyBundles.join(',') !== full.join(',')) throw new Error('Full list changed');
+  await tap(driver, 'manual-bundle-remove-0');
+  await gone(driver, 'manual-bundle-warning-0');
+  await gone(driver, 'manual-bundle-remove-0');
+  if (await (await required(driver, 'manual-bundle-input')).getText() !== '' ||
+    !await driver.findComponent(ON.id('manual-bundle-submit-btn').enabled(false))) {
+    throw new Error('Last removal must leave an empty draft');
+  }
   await tap(driver, 'manual-bundle-cancel-btn');
   await gone(driver, 'manual-bundle-input');
   await keyboard(driver, false);
@@ -342,6 +440,95 @@ export async function capacity(driver: Driver): Promise<void> {
   if (!confirmed) throw new Error('No clear confirmation');
   await required(driver, 'app-proxy-empty-warn');
   await gone(driver, clear);
+}
+
+async function visibleManualRow(driver: Driver, box: Rect, fieldHeight: number, limit: number): Promise<void> {
+  const viewport = await bounds(driver, 'manual-bundle-rows');
+  if (box.top < viewport.top - 2 || box.bottom > Math.min(limit, viewport.bottom) + 2 ||
+    box.bottom - box.top < fieldHeight - 2 || Math.abs(await keyboard(driver, true) - limit) > 2) {
+    throw new Error('A02_CORRECTION_COVERED');
+  }
+}
+
+async function correctManualBatch(driver: Driver, fieldHeight: number): Promise<void> {
+  const first = 'org.example.music';
+  const invalid = 'org..example.maps';
+  const corrected = 'org.example.maps';
+  const tail = ['org.example.notes', 'org.example.shop', 'org.example.radio', 'org.example.books',
+    'org.example.live', 'org.example.sports', 'org.example.camera'];
+  const last = 'org.example.camera';
+  const batch = [first, 'org.example.reader', invalid].concat(tail);
+  batch[batch.length - 1] = 'org..example.camera';
+  await pasteManual(driver, batch.join('\n'));
+  const warning = 'manual-bundle-warning-2';
+  const wrong = await driver.waitForComponent(ON.id('manual-bundle-input-2').text(invalid).focused(true), 3000);
+  if (!wrong) throw new Error('A02_INVALID_FOCUS');
+  if (settingsSignals().manualController?.getCaretOffset().index !== invalid.indexOf('..') + 2) {
+    throw new Error('A02_DOT_CARET');
+  }
+  const limit = await keyboard(driver, true);
+  const box = await wrong.getBounds();
+  await visibleManualRow(driver, box, fieldHeight, limit);
+  const submit = 'manual-bundle-submit-btn';
+  const header = await bounds(driver, submit);
+  if (header.top < 0 || header.bottom > (await bounds(driver, 'manual-bundle-rows')).top) {
+    throw new Error('A02_CORRECTION_COVERED');
+  }
+  await required(driver, warning);
+  await captureFeedback(driver, 'bundle-correction');
+  await checkThirdWarning(driver, await appLabel('bundle_extra_dot'), 'bundle-reason');
+  // Move away first so a no-op submit cannot pass by retaining the paste focus.
+  await tap(driver, 'manual-bundle-input-1');
+  if (!await driver.waitForComponent(ON.id('manual-bundle-input-1').focused(true), 3000)) {
+    throw new Error('A02_INVALID_FOCUS');
+  }
+  await tap(driver, submit);
+  await required(driver, warning);
+  if (!await driver.waitForComponent(ON.id('manual-bundle-input-2').text(invalid).focused(true), 3000)) {
+    throw new Error('A02_INVALID_FOCUS');
+  }
+  if ((await prefs()).appProxyOnlyBundles.length !== 0) throw new Error('A02_PARTIAL_SAVE');
+  // A single backspace must fix the typo without moving the caret by hand.
+  await driver.triggerKey(KeyCode.KEYCODE_DEL);
+  await gone(driver, warning);
+  await gone(driver, 'manual-bundle-error');
+  if (!await driver.waitForComponent(ON.id('manual-bundle-input-2').text(corrected), 3000)) {
+    throw new Error('A02_INVALID_FOCUS');
+  }
+  const fixed = await bounds(driver, 'manual-bundle-input-2');
+  if (Math.abs(fixed.top - box.top) > 2 || Math.abs(fixed.left - box.left) > 2 ||
+    Math.abs((await bounds(driver, submit)).top - header.top) > 2) throw new Error('A02_ACTION_MOVED');
+  await tap(driver, 'manual-bundle-remove-1');
+  const moved = await driver.waitForComponent(ON.id('manual-bundle-input-2').text(corrected), 3000);
+  if (!moved || (await moved.getBounds()).top >= box.top) throw new Error('A02_WRONG_REMOVAL');
+  if (Math.abs((await bounds(driver, submit)).top - header.top) > 2) throw new Error('A02_ACTION_MOVED');
+  // Removal changes the index, not the editor identity. The remaining error is offscreen.
+  await tap(driver, submit);
+  const lastInput = 'manual-bundle-input-9';
+  if (!await driver.waitForComponent(ON.id(lastInput).text('org..example.camera').focused(true), 3000)) {
+    throw new Error('A02_INVALID_FOCUS');
+  }
+  await required(driver, 'manual-bundle-warning-8');
+  await visibleManualRow(driver, await bounds(driver, lastInput), fieldHeight, limit);
+  await driver.triggerKey(KeyCode.KEYCODE_DEL);
+  if (!await driver.waitForComponent(ON.id(lastInput).text(last), 3000)) throw new Error('A02_INVALID_FOCUS');
+  // Enter after correcting the dot must not split the name at the caret.
+  await driver.triggerKey(KeyCode.KEYCODE_ENTER);
+  const continued = await driver.waitForComponent(ON.id('manual-bundle-input-10').focused(true), 3000);
+  if (!continued || await continued.getText() !== '' ||
+    !await driver.findComponent(ON.id(lastInput).text(last))) throw new Error('A02_CONTINUE_ROW');
+  await visibleManualRow(driver, await continued.getBounds(), fieldHeight, limit);
+  await driver.triggerKey(KeyCode.KEYCODE_DEL);
+  await gone(driver, 'manual-bundle-input-10');
+  if (!await driver.waitForComponent(ON.id(lastInput).text(last).focused(true), 3000)) {
+    throw new Error('A02_CONTINUE_ROW');
+  }
+  await tap(driver, submit);
+  await gone(driver, 'manual-bundle-rows');
+  const expected = [first, corrected].concat(tail);
+  if ((await prefs()).appProxyOnlyBundles.join(',') !== expected.join(',')) {
+    throw new Error('A02_WRONG_BATCH');
+  }
 }
 
 export async function catalog(driver: Driver): Promise<void> {
@@ -375,7 +562,10 @@ export async function catalog(driver: Driver): Promise<void> {
   if (await driver.findComponent(ON.id('catalog-search-input'))) await driver.pressBack();
   await required(driver, 'app-proxy-empty-warn');
   await tap(driver, 'app-proxy-open-manual-row');
-  const input = await bounds(driver, 'manual-bundle-input');
+  if (!await driver.waitForComponent(ON.id('manual-bundle-submit-btn').enabled(false), 3000)) {
+    throw new Error('A02_EMPTY_SUBMIT');
+  }
+  const input = await bounds(driver, 'manual-bundle-rows');
   if (uiSignals().width !== 'sm') {
     const screen = await driver.getDisplaySize();
     if (Math.abs(input.left + input.right - screen.x) > 10 || input.top > screen.y * 0.7) {
@@ -400,18 +590,74 @@ export async function catalog(driver: Driver): Promise<void> {
   if (!controller || !await editor.isFocused() || await editor.getText() !== sample) {
     throw new Error('A02_INPUT_FAILED');
   }
+  // The native TextArea can add its own padding inside the component bounds.
+  const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
+  const ui = (await window.getLastWindow(ctx)).getUIContext();
+  const start = box.left + controller.getTextContentRect().x - (await bounds(driver, 'manual-bundle-rows')).left;
+  if (Math.abs(ui.px2vp(start) - 16) > 1) throw new Error('A02_TEXT_INSET');
+  const single = await bounds(driver, 'manual-bundle-rows');
+  if (Math.abs(ui.px2vp(single.bottom - single.top) - 50) > 2) throw new Error('A02_SINGLE_ROW_SIZE');
   const caret = controller.getCaretOffset();
   if (caret.index !== sample.length || caret.x < 0 || box.left + caret.x >= box.right ||
     caret.y < 0 || box.top + caret.y >= Math.min(box.bottom, limit)) throw new Error('A02_CARET_COVERED');
+  await driver.triggerKey(KeyCode.KEYCODE_ENTER);
+  const next = await driver.waitForComponent(ON.id('manual-bundle-input-1').focused(true), 3000);
+  if (!next || await next.getText() !== '' || await editor.getText() !== sample) {
+    throw new Error('A02_NEW_ROW');
+  }
+  await driver.triggerKey(KeyCode.KEYCODE_1);
+  await driver.waitForIdle(300, 2000);
+  if (await next.getText() !== '1' || await driver.findComponent(ON.id('manual-bundle-error')) ||
+    await driver.findComponent(ON.id('manual-bundle-warning-1'))) {
+    throw new Error('A02_EARLY_VALIDATION');
+  }
+  await captureFeedback(driver, 'bundle-two-rows');
+  await checkManualInset(driver);
+  const pair = await bounds(driver, 'manual-bundle-rows');
+  const top = await editor.getBounds();
+  const bottom = await next.getBounds();
+  // An oversized list adds white space after its last row even when both fields have equal bounds.
+  if (Math.abs(pair.bottom - pair.top - 2 * (single.bottom - single.top)) > 3 ||
+    Math.abs((top.top - pair.top) - (pair.bottom - bottom.bottom)) > 2 ||
+    Math.abs(top.left - bottom.left) > 2 || Math.abs(top.right - bottom.right) > 2) {
+    throw new Error('A02_TWO_ROW_SIZE');
+  }
+  // Validating a different row must also mark the field that receives focus.
+  await tap(driver, 'manual-bundle-input');
+  if (!await driver.waitForComponent(ON.id('manual-bundle-input').focused(true), 3000)) {
+    throw new Error('A02_INVALID_FOCUS');
+  }
+  await driver.triggerKey(KeyCode.KEYCODE_MOVE_END);
+  await driver.triggerKey(KeyCode.KEYCODE_ENTER);
+  if (!await driver.waitForComponent(ON.id('manual-bundle-input-1').focused(true), 3000)) {
+    throw new Error('A02_INVALID_FOCUS');
+  }
+  await required(driver, 'manual-bundle-warning-1');
+  await driver.triggerKey(KeyCode.KEYCODE_ENTER);
+  await required(driver, 'manual-bundle-warning-1');
+  await gone(driver, 'manual-bundle-error');
+  if (await driver.findComponent(ON.id('manual-bundle-input-2'))) throw new Error('A02_NEW_ROW');
+  await driver.triggerKey(KeyCode.KEYCODE_DEL);
+  await gone(driver, 'manual-bundle-warning-1');
+  await driver.triggerKey(KeyCode.KEYCODE_DEL);
+  await gone(driver, 'manual-bundle-input-1');
+  if (!await driver.waitForComponent(ON.id('manual-bundle-input').text(sample).focused(true), 3000)) {
+    throw new Error('A02_NEW_ROW');
+  }
+  await driver.triggerKey(KeyCode.KEYCODE_ENTER);
+  await required(driver, 'manual-bundle-input-2');
   await driver.pressBack();
   await keyboard(driver, false);
   const previous = signals.dismissals;
   await reopenDuringExit(driver, 'manual', 'manual-bundle-input');
   if (signals.dismissals !== previous) throw new Error('Released draft during reopen');
   if (await (await required(driver, 'manual-bundle-input')).getText() !== '') throw new Error('Stale manual draft');
+  await gone(driver, 'manual-bundle-input-1');
+  await gone(driver, 'manual-bundle-input-2');
   await tap(driver, 'manual-bundle-cancel-btn');
   await gone(driver, 'manual-bundle-input');
   await dismissed(driver, signals, previous);
   if (signals.manualController) throw new Error('Stale manual controller');
   await required(driver, 'app-proxy-empty-warn');
+  await correctManualBatch(driver, box.bottom - box.top);
 }

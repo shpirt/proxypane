@@ -13,7 +13,7 @@
     {"name": "selection_limit", "value": "已达到 {0} 项上限"},
     {"name": "choose_list_mode", "value": "请先选择名单模式"},
     {"name": "bundle_required", "value": "请输入至少一个 HarmonyOS 应用包名"},
-    {"name": "invalid_bundle", "value": "第 {0} 项的包名格式无效"},
+    {"name": "invalid_bundle", "value": "请填写完整包名，如 com.example.app"},
     {"name": "bundle_limit", "value": "最多选择 {0} 个应用包名"},
     {"name": "bundles_added", "value": "已添加 {0} 个包名"},
     {"name": "bundle_exists", "value": "包名已在列表中"},

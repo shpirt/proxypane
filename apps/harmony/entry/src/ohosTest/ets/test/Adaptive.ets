@@ -77,7 +77,7 @@ async function layout(driver: Driver, language: LanguagePreference, theme: Theme
     const submit = await bounds(driver, 'manual-bundle-submit-btn');
     const config = ctx.resourceManager.getConfigurationSync();
     config.locale = language;
-    const titleText = ctx.resourceManager.getOverrideResourceManager(config).getStringByNameSync('enter_bundle_names');
+    const titleText = ctx.resourceManager.getOverrideResourceManager(config).getStringByNameSync('add_bundle_title');
     const title = await required(driver, 'sheet-title');
     if (await title.getText() !== titleText) throw new Error('Wrong sheet language: ' + language);
     const area = await title.getBounds();

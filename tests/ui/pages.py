@@ -45,17 +45,11 @@ def inject_pages(app, fixture):
       }},
       onAppear: (): void => {{ settingsSignals().visibleSheet = '{key}'; }},
 """ + anchor)
-    # Read the native caret in A02 without adding a production test hook.
+    # Observe the focused row's native caret only for the lifetime of this sheet.
     proxy = root / 'components/AppProxyPage.ets'
-    replace(proxy, 'export struct AppProxyPage {', '''export struct AppProxyPage {
-  private readonly manualController: TextAreaController = new TextAreaController();''')
-    replace(proxy, 'text: this.manualText', 'controller: this.manualController, text: this.manualText')
-    replace(proxy, ".id('manual-bundle-input')", '''.id('manual-bundle-input')
-        .onAppear(() => { settingsSignals().manualController = this.manualController; })
-        .onDisAppear(() => {
-          const signals = settingsSignals();
-          if (signals.manualController === this.manualController) signals.manualController = undefined;
-        })''')
+    focus = 'this.manualFocus = row.item.id;'
+    replace(proxy, focus, focus + ' settingsSignals().manualController = row.item.controller;')
+    replace(proxy, "signals.visibleSheet = '';", "signals.visibleSheet = '';\n        signals.manualController = undefined;")
     # A01 exercises a rejected first import without opening the system document picker.
     replace(root / 'control/ProfileBinding.ets', 'pickProfile(ports.context)',
             "Promise.resolve<PickedJsonFile>({ name: 'invalid.json', content: '{' })")

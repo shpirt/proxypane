@@ -26,7 +26,9 @@ FEEDBACK_CAPTURES = {
     'P01': ('add-url-error',),
     'P02': ('edit-url-error',),
     'S01': ('notify-read-error', 'probe-url-error'),
+    'A01': ('bundle-empty',),
     'A01Capacity': ('bundle-error',),
+    'A02': ('bundle-two-rows', 'bundle-correction', 'bundle-reason'),
     'C01': ('connections-read-error', 'connections-refresh-error', 'connections-delay-text', 'connections-keyboard'),
     'L02': ('process-read-error', 'process-refresh-error', 'logs-empty-search'),
     'L03': ('logs-read-error', 'logs-partial', 'logs-partial-filter', 'logs-partial-search',
@@ -87,10 +89,17 @@ def classify(output, case):
     }
     if message in known:
         return known[message]
+    warning_steps = ('BUNDLE_WARNING_LAYOUT', 'BUNDLE_WARNING_REASON', 'BUNDLE_WARNING_DISMISS')
     steps = {
         'N04': ('N04_EXPAND_MISSING_BERYL', 'N04_SEARCH_MISSING_BERYL'),
         'N01': ('N01_LAYOUT_UNAVAILABLE', 'N01_WIDTH_UNAVAILABLE', 'N01_GRID_REGRESSION'),
-        'A02': ('A02_NO_FOCUS', 'A02_ACTION_COVERED', 'A02_INPUT_FAILED', 'A02_CARET_COVERED', 'A02_UNSTABLE')
+        'A01': ('A01_STALE_MODE', 'A01_BYPASS_WRITE', 'BUNDLE_SHEET_INSET'),
+        'A01Capacity': warning_steps,
+        'A02': (*warning_steps, 'BUNDLE_SHEET_INSET', 'A02_NO_FOCUS', 'A02_ACTION_COVERED', 'A02_INPUT_FAILED', 'A02_CARET_COVERED',
+                'A02_UNSTABLE', 'A02_TEXT_INSET', 'A02_SINGLE_ROW_SIZE', 'A02_TWO_ROW_SIZE', 'A02_CONTINUE_ROW',
+                'A02_NEW_ROW', 'A02_EMPTY_SUBMIT', 'A02_EARLY_VALIDATION', 'A02_DOT_CARET', 'A02_INVALID_FOCUS',
+                'A02_CORRECTION_COVERED', 'A02_PARTIAL_SAVE',
+                'A02_WRONG_REMOVAL', 'A02_ACTION_MOVED', 'A02_WRONG_BATCH')
     }
     if message in steps.get(case, ()):
         return message

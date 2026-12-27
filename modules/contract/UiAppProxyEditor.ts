@@ -2,7 +2,7 @@ import { tr } from './Localization';
 import { AppProxyMode, sameAppProxyPolicy, SessionPolicy } from './RoutingPolicy';
 import { SessionPreferencesStore } from './SessionPreferences';
 import {
-  countOtherAppBundles, isBundleName, MAX_APP_BUNDLES, MAX_ONLY_OTHER_APPS
+  countOtherAppBundles, isBundleName, MAX_APP_BUNDLES, MAX_BUNDLE_LENGTH, MAX_ONLY_OTHER_APPS, MIN_BUNDLE_LENGTH
 } from './TunnelPlan';
 import { sessionBlocksProfileChanges, UiSessionCoordinator } from './UiSessionController';
 
@@ -11,6 +11,28 @@ export interface AppProxyView {
   bundles: string[];
   applying: boolean;
   reconnecting: boolean;
+}
+
+export interface ManualBundlePreview {
+  additions: string[];
+  duplicates: number[];
+  rowErrors: string[];
+  errorIndex: number;
+  error: string;
+}
+
+export function splitManualBundles(raw: string): string[] {
+  return raw.match(/[^\s,;]+/g) ?? [];
+}
+
+function invalidBundleMessage(value: string): string {
+  if (value.includes('..')) return tr('bundle_extra_dot');
+  if (value.length < MIN_BUNDLE_LENGTH) {
+    return tr(value.includes('.') ? 'bundle_short' : 'bundle_short_no_dot', [String(MIN_BUNDLE_LENGTH)]);
+  }
+  if (value.length > MAX_BUNDLE_LENGTH) return tr('bundle_long', [String(MAX_BUNDLE_LENGTH)]);
+  if (!/^[a-zA-Z]/.test(value)) return tr('bundle_first_letter');
+  return tr(value.includes('.') ? 'invalid_bundle' : 'bundle_no_dot');
 }
 
 interface AppProxyDraft {
@@ -142,29 +164,48 @@ export class UiAppProxyEditor {
     this.replace(next);
   }
 
-  addManual(raw: string): string {
-    const draft = this.draft;
-    if (draft === undefined || (draft.mode !== 'only' && draft.mode !== 'except')) return tr('choose_list_mode');
-    const items = raw.split(/[\s,;]+/).filter((item: string): boolean => item.length > 0);
-    if (items.length === 0) return tr('bundle_required');
-    const current = activeList(draft);
-    const next = current.slice();
-    const ignoreSelf = draft.mode === 'only';
-    const limit = maxOtherBundles(draft.mode);
-    let count = ignoreSelf ? countOtherAppBundles(next, this.selfBundle) : next.length;
+  // The index belongs to the input rows, before removing blank or duplicate entries.
+  previewManual(items: string[], mode: AppProxyMode, current: string[]): ManualBundlePreview {
+    const rowErrors = new Array<string>(items.length).fill('');
+    const result: ManualBundlePreview = { additions: [], duplicates: [], rowErrors, errorIndex: -1, error: '' };
+    if (mode !== 'only' && mode !== 'except') {
+      result.error = tr('choose_list_mode');
+      return result;
+    }
+    const seen = new Set<string>(current);
+    const limit = maxOtherBundles(mode);
+    const used = mode === 'only' ? countOtherAppBundles(current, this.selfBundle) : current.length;
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
-      if (!isBundleName(item)) return tr('invalid_bundle', [String(i + 1)]);
-      if (item === this.selfBundle) {
-        return tr(draft.mode === 'only' ? 'bundle_self_included' : 'bundle_self_excluded');
+      if (!item) continue;
+      if (!isBundleName(item)) {
+        rowErrors[i] = invalidBundleMessage(item);
+      } else if (item === this.selfBundle) {
+        rowErrors[i] = tr(mode === 'only' ? 'bundle_self_included' : 'bundle_self_excluded');
+      } else if (seen.has(item)) {
+        result.duplicates.push(i);
+      } else if (used + result.additions.length >= limit) {
+        rowErrors[i] = tr('bundle_limit', [String(limit)]);
+      } else {
+        seen.add(item);
+        result.additions.push(item);
       }
-      if (next.includes(item)) continue;
-      if (count >= limit) return tr('bundle_limit', [String(limit)]);
-      next.push(item);
-      count++;
     }
-    const added = next.length - current.length;
-    if (added > 0) this.replace(next);
+    result.errorIndex = rowErrors.findIndex((message: string): boolean => message.length > 0);
+    if (result.errorIndex >= 0) result.error = rowErrors[result.errorIndex];
+    return result;
+  }
+
+  addManual(raw: string): string {
+    const draft = this.draft;
+    if (!draft) return tr('choose_list_mode');
+    const items = splitManualBundles(raw);
+    const current = activeList(draft);
+    const result = this.previewManual(items, draft.mode, current);
+    if (result.error) return result.error;
+    if (items.length === 0) return tr('bundle_required');
+    const added = result.additions.length;
+    if (added > 0) this.replace(current.concat(result.additions));
     this.toast(added > 0 ? tr('bundles_added', [String(added)]) : tr('bundle_exists'));
     return '';
   }
