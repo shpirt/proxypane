@@ -1802,6 +1802,48 @@ async function main() {
     nodes.dispose();
   }
 
+  for (const path of ['select', 'reload', 'concurrent']) {
+    const h = setupHarness();
+    const selector = (id, selected) => ({
+      id, type: 'selector', selectable: true, selected, members: [{ id: selected, type: 'selector', delayMs: 42 }]
+    });
+    h.client.groupsPages[0].groups.push(selector('Parent', 'Proxy'), selector('Root', 'Parent'));
+    h.session.setSelectedProfile('prof-a', makeRouting());
+    await h.session.connectVpn();
+    await flush();
+    const nodes = h.nodesCtrl;
+    const groups = nodes.snapshot().nodeGroups;
+    const timedOut = { results: [{ id: 'Parent', ok: false, delayMs: null, errorCode: 'timeout' }] };
+    h.client.probePage = timedOut;
+    await nodes.probeGroup(groups[2], 'https://example.org/');
+    assert.equal(nodes.snapshot().nodeLatencyMap.Parent.status, 'timeout', 'same target keeps the failure');
+    const next = structuredClone(groups);
+    h.client.groupsPages[0].groups = next;
+    next[2].members[0].delayMs = path === 'select' ? 34 : null;
+    if (path === 'select') {
+      await nodes.selectNode('Proxy', 'jp-01');
+      assert.equal(nodes.snapshot().nodeLatencyMap.Parent.delayMs, 34);
+    } else {
+      next[0].selected = 'jp-01';
+      if (path === 'reload') {
+        nodes.runLoadGroups();
+        await flush();
+      } else {
+        let finish;
+        h.client.probeNodes = () => new Promise(resolve => { finish = resolve; });
+        const probe = nodes.probeGroup(groups[2], 'https://example.org/');
+        await flush();
+        nodes.reflectSelection('Proxy', 'jp-01', true);
+        finish(timedOut);
+        await probe;
+      }
+      assert.equal(nodes.snapshot().nodeLatencyMap.Parent.status, 'unprobed', path);
+    }
+    assert.equal(nodes.snapshot().nodeLatencyMap['hk-01'].delayMs, 42);
+    h.session.dispose();
+    nodes.dispose();
+  }
+
   for (const [code, key] of [['node_not_found', 'error_node_missing'], ['invalid_response', 'node_switch_unconfirmed'],
     ['private-command-detail', 'node_switch_failed']]) {
     const h = setupHarness();

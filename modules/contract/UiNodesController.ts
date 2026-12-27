@@ -412,7 +412,7 @@ export class UiNodesController {
       if (failure === 'reject') throw error as Error;
       return;
     }
-    const nextLatMap = copyLatencyMap(this.nodeLatencyMap);
+    const nextLatMap = this.latenciesForGroups(collected);
     collected.forEach((group: NodeGroup): void => {
       group.members.forEach((member: GroupMember): void => {
         // A cached successful delay from the group cannot clear a later failed probe.
@@ -535,8 +535,35 @@ export class UiNodesController {
     if (this.nodesProbeBusy && this.runtimeGroupsState === 'loading') this.nodesOpGen++;
     const updated = this.withSelection(this.nodeGroups, groupId, nodeId);
     if (!updated) return;
+    this.nodeLatencyMap = this.latenciesForGroups(updated);
     this.nodeGroups = updated;
     this.emit();
+  }
+
+  // A probe of a group measures its selected outlet, possibly through other groups.
+  // Reset only the aliases whose selection path changed, even before a list reread.
+  private latenciesForGroups(groups: NodeGroup[]): Record<string, StructuredLatency> {
+    const next = copyLatencyMap(this.nodeLatencyMap);
+    if (this.nodeGroups.length === 0) return next;
+    const previous = new Map<string, string>();
+    this.nodeGroups.forEach((group: NodeGroup): void => { previous.set(group.id, group.selected); });
+    const changed = new Set<string>();
+    groups.forEach((group: NodeGroup): void => {
+      if (previous.get(group.id) !== group.selected) changed.add(group.id);
+    });
+    if (changed.size === 0) return next;
+    // At most one addition per group, including for a cyclic graph.
+    let size: number;
+    do {
+      size = changed.size;
+      groups.forEach((group: NodeGroup): void => {
+        if (changed.has(group.selected)) changed.add(group.id);
+      });
+    } while (changed.size !== size);
+    changed.forEach((id: string): void => {
+      next[id] = { status: 'unprobed', delayMs: null, errorCode: '' };
+    });
+    return next;
   }
 
   private updateOfflineSelection(groupId: string, nodeId: string): boolean {
@@ -620,7 +647,7 @@ export class UiNodesController {
           this.ports.onGlobalOutboundSelected(nodeId, true);
         }
         // Keep the confirmed selection visible even if the subsequent list read fails.
-        this.nodeGroups = this.withSelection(this.nodeGroups, groupId, nodeId) ?? this.nodeGroups;
+        this.reflectSelection(groupId, nodeId, true);
         await this.readGroups('inline');
         if (isCurrent() && !persistedOk) this.ports.onToast(tr('node_not_saved'));
       }
@@ -679,7 +706,8 @@ export class UiNodesController {
           const nextLat = copyLatencyMap(this.nodeLatencyMap);
           for (let i = 0; i < batchResults.length; i++) {
             const res = batchResults[i];
-            nextLat[res.id] = toStructuredLatency(res);
+            // Home can switch an outlet while this batch is still measuring it.
+            if (nextLat[res.id] === preLatMap[res.id]) nextLat[res.id] = toStructuredLatency(res);
           }
           this.nodeLatencyMap = nextLat;
           this.emit();
