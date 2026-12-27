@@ -1,3 +1,4 @@
+import { window } from '@kit.ArkUI';
 import { SheetRequests } from '../control/SheetRequests';
 import { tr } from '@proxypane/contract';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
@@ -29,6 +30,7 @@ export class ProfileForms {
 
 @ComponentV2
 export struct ProfileSheets {
+  @Env(SystemProperties.WINDOW_AVOID_AREA) avoidArea: window.UIEnvWindowAvoidAreaInfoVP;
   @Event isCurrent: () => boolean = (): boolean => true;
   @Event onDismissed: () => void = (): void => {};
   @Require @Param forms: ProfileForms;
@@ -135,14 +137,31 @@ export struct ProfileSheets {
     .width('100%')
   }
 
-  private centeredForm(): boolean {
-    return this.preferType === SheetType.CENTER && (this.forms.sheet.kind === 'add' ||
-      (this.forms.sheet.kind === 'edit' && this.target()?.source === 'subscription'));
+  private subscriptionForm(): boolean {
+    return this.forms.sheet.kind === 'add' ||
+      (this.forms.sheet.kind === 'edit' && this.target()?.source === 'subscription');
+  }
+
+  private keyboardInset(): number {
+    return this.avoidArea?.keyboard.bottomRect.height ?? 0;
+  }
+
+  private bodyHeight(): Length | undefined {
+    if (!this.subscriptionForm()) return undefined;
+    if (this.preferType === SheetType.CENTER) return '100%';
+    // Use the space left below the title even when a short window caps the sheet height.
+    return `calc(100% - ${this.keyboardInset()}vp)`;
   }
 
   private options(): SheetOptions {
-    // Bound the centered form so its scroll viewport can shrink around the keyboard.
-    const height = this.centeredForm() ? 320 : SheetSize.FIT_CONTENT;
+    let height: SheetSize | number = SheetSize.FIT_CONTENT;
+    let avoidMode = SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE;
+    if (this.subscriptionForm()) {
+      const centered = this.preferType === SheetType.CENTER;
+      // Move the bottom sheet as a unit. Native resizing on top of the inset clips the fields mid-transition.
+      height = centered ? 320 : 288 + this.keyboardInset();
+      avoidMode = centered ? SheetKeyboardAvoidMode.RESIZE_ONLY : SheetKeyboardAvoidMode.NONE;
+    }
     return {
       title: (): void => { this.sheetHeader(); },
       height: height,
@@ -150,8 +169,7 @@ export struct ProfileSheets {
       detents: [height],
       dragBar: true,
       showClose: false,
-      keyboardAvoidMode: this.centeredForm() ?
-        SheetKeyboardAvoidMode.RESIZE_ONLY : SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
+      keyboardAvoidMode: avoidMode,
       backgroundColor: this.forms.sheet.kind === 'switch' ? ThemeColors.bgCard : ThemeColors.bgCanvas,
       onWillDismiss: (action: DismissSheetAction): void => {
         // A catalog update can re-evaluate bindSheet before the exit animation ends.
@@ -164,7 +182,7 @@ export struct ProfileSheets {
 
   // Keep the correction and URL together. The URL is first on Add and last on Edit.
   private revealUrl(sheet: ProfileSheet): void {
-    if (this.centeredForm()) this.sheetScroll.scrollEdge(sheet.kind === 'add' ? Edge.Top : Edge.Bottom);
+    if (this.subscriptionForm()) this.sheetScroll.scrollEdge(sheet.kind === 'add' ? Edge.Top : Edge.Bottom);
   }
 
   // close() hides the form before onDisappear invalidates its draft revision.
@@ -312,13 +330,14 @@ export struct ProfileSheets {
       .width('100%')
     }
     .width('100%')
-    .height(this.centeredForm() ? '100%' : undefined)
-    .scrollBar(this.centeredForm() ? BarState.Auto : BarState.Off)
+    .height(this.bodyHeight())
+    .align(this.subscriptionForm() && this.preferType === SheetType.BOTTOM ? Alignment.Top : Alignment.Center)
+    .scrollBar(this.subscriptionForm() ? BarState.Auto : BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
     // A fling back to the first field must not continue as a drag on the sheet.
     .nestedScroll({
-      scrollForward: this.centeredForm() ? NestedScrollMode.SELF_ONLY : NestedScrollMode.PARENT_FIRST,
-      scrollBackward: this.centeredForm() ? NestedScrollMode.SELF_ONLY : NestedScrollMode.SELF_FIRST
+      scrollForward: this.subscriptionForm() ? NestedScrollMode.SELF_ONLY : NestedScrollMode.PARENT_FIRST,
+      scrollBackward: this.subscriptionForm() ? NestedScrollMode.SELF_ONLY : NestedScrollMode.SELF_FIRST
     })
   }
 

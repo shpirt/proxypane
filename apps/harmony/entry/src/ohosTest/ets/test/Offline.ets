@@ -84,6 +84,43 @@ async function chooseB(driver: Driver): Promise<void> {
   await inside(driver, 'home-profile-row', 'UI-B');
 }
 
+// On a portrait phone, opening the keyboard on the first field must also expose the second.
+async function checkSubscriptionFields(driver: Driver, editing: boolean): Promise<void> {
+  if (uiSignals().width !== 'sm') return;
+  const first = editing ? 'edit-prof-name-input' : 'sheet-sub-url-input';
+  const last = editing ? 'edit-prof-url-input' : 'sheet-sub-name-input';
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Subscription sheet still opening');
+  const save = editing ? 'edit-prof-save-btn' : 'sheet-add-sub-btn';
+  const initial = await bounds(driver, save);
+  const height = initial.bottom - initial.top;
+  let headerTop = -1;
+  let fieldTop = -1;
+  for (const id of [first, last, first]) {
+    await tap(driver, id);
+    await keyboard(driver, true);
+    if (!await driver.waitForIdle(450, 3500)) throw new Error('Subscription keyboard still moving');
+    const keyboardTop = await keyboard(driver, true);
+    const header = await bounds(driver, save);
+    const upper = await bounds(driver, first);
+    const lower = await bounds(driver, last);
+    if (!await (await required(driver, id)).isFocused() || upper.top < header.bottom ||
+      lower.top < upper.bottom || lower.bottom > keyboardTop + 2 || upper.bottom - upper.top < height - 2 ||
+      lower.bottom - lower.top < height - 2) {
+      throw new Error('Subscription field clipped or unfocused on ' + id);
+    }
+    if (headerTop >= 0 && (Math.abs(header.top - headerTop) > 2 || Math.abs(upper.top - fieldTop) > 2)) {
+      throw new Error('Subscription form moved on focus ' + id);
+    }
+    headerTop = header.top;
+    fieldTop = upper.top;
+  }
+  await driver.pressBack();
+  await keyboard(driver, false);
+  if (!await driver.waitForIdle(450, 3500) || Math.abs((await bounds(driver, save)).top - initial.top) > 2) {
+    throw new Error('Subscription sheet did not return after hiding keyboard');
+  }
+}
+
 async function editName(driver: Driver, index: number, original: string, replacement: string): Promise<void> {
   // Metadata can arrive before refresh unlocks actions. A dismissed sheet can still intercept touches.
   const more = 'profile-more-' + index;
@@ -91,6 +128,7 @@ async function editName(driver: Driver, index: number, original: string, replace
   if (!await driver.waitForIdle(500, 3500)) throw new Error('Unstable before ' + more);
   await tap(driver, more);
   await tap(driver, 'more-edit-profile-btn');
+  if (index === 1) await checkSubscriptionFields(driver, true);
   const field = await required(driver, 'edit-prof-name-input');
   if (await field.getText() !== original) throw new Error('Wrong edit target or leaked draft');
   await field.inputText(replacement, { paste: true });
@@ -107,8 +145,8 @@ async function rejectSubscriptionUrl(driver: Driver, editing: boolean): Promise<
   const save = editing ? 'edit-prof-save-btn' : 'sheet-add-sub-btn';
   const error = editing ? 'edit-sheet-error' : 'add-sheet-error';
   const draft = 'not-a-url';
-  // The name field's keyboard can cover the next field. Reach the URL before measuring validation.
-  if (editing && !await driver.findComponent(ON.id(url))) {
+  // A short centered sheet may require scrolling. The phone must keep both fields visible.
+  if (editing && uiSignals().width !== 'sm' && !await driver.findComponent(ON.id(url))) {
     await driver.pressBack();
     if (!await driver.waitForIdle(400, 3500)) throw new Error('Unstable after name input');
   }
@@ -217,6 +255,7 @@ export async function profiles(driver: Driver): Promise<void> {
     await required(driver, 'sheet-sub-name-input');
     if (!await driver.waitForIdle(500, 3500)) throw new Error('Subscription sheet still opening');
     if (first) {
+      await checkSubscriptionFields(driver, false);
       await (await required(driver, 'sheet-sub-name-input')).inputText('Discarded draft', { paste: true });
       if (!await driver.waitForComponent(ON.id('sheet-sub-name-input').text('Discarded draft'), 3000)) {
         throw new Error('Draft not entered');
