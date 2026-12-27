@@ -394,6 +394,7 @@
     {"name": "could_not_export_diagnostics", "value": "导出诊断包失败"},
     {"name": "this_connection_has_ended", "value": "这条连接已结束"},
     {"name": "close_connection_failed", "value": "断开连接失败，请重试"},
+    {"name": "connection_changed_list_stale", "value": "操作已完成，列表未更新。请恢复刷新"},
     {"name": "close_all_connections_failed", "value": "断开全部连接失败，请重试"},
     {"name": "clear_closed_connections_failed", "value": "清空已关闭记录失败，请重试"},
     {"name": "settings_save_failed", "value": "设置保存失败，重启应用后可能丢失"},

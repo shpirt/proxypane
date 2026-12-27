@@ -394,6 +394,7 @@
     {"name": "could_not_export_diagnostics", "value": "Could not export diagnostics"},
     {"name": "this_connection_has_ended", "value": "This connection has ended"},
     {"name": "close_connection_failed", "value": "Could not close this connection. Try again."},
+    {"name": "connection_changed_list_stale", "value": "Done. Resume refresh to update the list."},
     {"name": "close_all_connections_failed", "value": "Could not close all connections. Try again."},
     {"name": "clear_closed_connections_failed", "value": "Could not clear closed connections. Try again."},
     {"name": "settings_save_failed", "value": "Could not save settings. Changes may be lost on restart."},

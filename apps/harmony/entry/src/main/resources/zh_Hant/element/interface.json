@@ -394,6 +394,7 @@
     {"name": "could_not_export_diagnostics", "value": "匯出診斷包失敗"},
     {"name": "this_connection_has_ended", "value": "這條連線已結束"},
     {"name": "close_connection_failed", "value": "中斷連線失敗，請重試"},
+    {"name": "connection_changed_list_stale", "value": "操作已完成，清單未更新。請恢復重新整理"},
     {"name": "close_all_connections_failed", "value": "中斷所有連線失敗，請重試"},
     {"name": "clear_closed_connections_failed", "value": "清除已關閉記錄失敗，請重試"},
     {"name": "settings_save_failed", "value": "設定儲存失敗，重新啟動應用後可能丟失"},

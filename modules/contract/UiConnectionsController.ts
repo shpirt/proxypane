@@ -46,7 +46,7 @@ export class UiConnectionsController {
   private timer: number | undefined = undefined;
   private reading: boolean = false;
   private pending: boolean = false;
-  private refreshingChange: boolean = false;
+  private changeRead: 'applied' | 'failed' | undefined = undefined;
   private state: UiConnectionsState = emptyConnectionsState();
 
   constructor(private readonly ports: UiConnectionsPorts) {}
@@ -56,7 +56,7 @@ export class UiConnectionsController {
     const next = session.length === 0 ? 'hidden' : view;
     if (session === this.session && next === this.view) return;
     // A change owns one follow-up read, even if queued behind an obsolete poll.
-    if (session === this.session && (this.state.busy || this.refreshingChange) &&
+    if (session === this.session && (this.state.busy || this.changeRead !== undefined) &&
       this.listVisible() && (next === 'paused' || next === 'list')) {
       this.view = next;
       return;
@@ -86,23 +86,21 @@ export class UiConnectionsController {
     const generation = this.generation;
     this.state.busy = true;
     this.publish();
+    let applied = false;
     try {
       if (this.disposed || token !== this.changeToken || generation !== this.generation || !this.listVisible()) {
         return;
       }
       await this.ports.change(args);
+      applied = true;
     } catch (error) {
-      if (generation === this.generation) {
-        try {
-          this.ports.onChangeError(changeErrorKey(args, error));
-        } catch (notificationError) {
-          this.reportPublishError(notificationError);
-        }
-      }
+      if (generation === this.generation) this.notify(changeErrorKey(args, error));
     } finally {
       if (!this.disposed && token === this.changeToken) {
         this.state.busy = false;
-        this.refreshingChange = this.listVisible();
+        if (generation === this.generation && this.listVisible()) {
+          this.changeRead = applied ? 'applied' : 'failed';
+        }
         // An explicit change refreshes a paused list once. Never resume its timer.
         if (this.view === 'hidden') this.publish();
         else this.request(true);
@@ -129,7 +127,7 @@ export class UiConnectionsController {
     this.generation++;
     this.cancelTimer();
     this.pending = false;
-    this.refreshingChange = false;
+    this.changeRead = undefined;
     this.state.loading = false;
   }
 
@@ -180,11 +178,14 @@ export class UiConnectionsController {
     } catch (error) {
       if (!current()) return;
       if (summary) this.state.counts = undefined;
-      else this.state.failures = Math.min(2, this.state.failures + 1);
+      else {
+        this.state.failures = Math.min(2, this.state.failures + 1);
+        if (this.view === 'paused' && this.changeRead === 'applied') this.notify('connection_changed_list_stale');
+      }
     } finally {
       this.reading = false;
       if (current()) {
-        this.refreshingChange = false;
+        this.changeRead = undefined;
         this.state.loading = false;
         this.publish();
       }
@@ -196,6 +197,14 @@ export class UiConnectionsController {
           this.request();
         }, 1500);
       }
+    }
+  }
+
+  private notify(key: string): void {
+    try {
+      this.ports.onChangeError(key);
+    } catch (error) {
+      this.reportPublishError(error);
     }
   }
 

@@ -229,6 +229,28 @@ async function testNotificationFailure() {
   controller.dispose();
 }
 
+async function testPausedFollowUpFailure() {
+  const { controller, reads, changes, errors, last } = harness();
+  controller.sync('A', 'list');
+  reads.shift().resolve([record('first')]);
+  await flush();
+  controller.sync('A', 'paused');
+  const close = controller.change({ action: 'close', id: 'first' });
+  changes.shift().resolve();
+  await close;
+  reads.shift().reject(Error('busy'));
+  await flush();
+  assert.deepEqual(errors, ['connection_changed_list_stale']);
+  assert.equal(last().counts.active, 1);
+  assert.equal(timers.size, 0);
+  controller.sync('A', 'list');
+  reads.shift().resolve([]);
+  await flush();
+  assert.equal(last().counts.active, 0);
+  assert.equal(timers.size, 1);
+  controller.dispose();
+}
+
 async function testPausedCloseAllFailure() {
   const { controller, reads, changes, errors, last } = harness();
   controller.sync('A', 'paused');
@@ -248,6 +270,7 @@ async function testPausedCloseAllFailure() {
   await flush();
   assert.deepEqual(last().records, [record('first'), record('second')]);
   assert.deepEqual(last().counts, { active: 2, closed: 0, all: 2 });
+  assert.deepEqual(errors, ['close_all_connections_failed'], 'the failed action already reported an error');
   controller.refresh();
   reads.shift().resolve([{ id: 'first', closedAtMs: 1 }, record('second')]);
   await flush();
@@ -435,6 +458,7 @@ async function main() {
   await testPauseAfterChange();
   await testNotificationFailure();
   await testPausedCloseAllFailure();
+  await testPausedFollowUpFailure();
   await testPublishErrors();
   const { controller: c, reads, changes, errors, last, states } = harness();
   c.sync('', 'list');
