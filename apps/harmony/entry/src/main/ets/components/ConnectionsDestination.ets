@@ -1,4 +1,4 @@
-import { SheetRequests } from '../control/SheetRequests';
+import { SheetRequests, skipSheetSpringBack } from '../control/SheetRequests';
 import { readFilter, writeFilter } from '../control/DisplayPreferences';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import {
@@ -321,6 +321,7 @@ export struct ConnectionsDestination {
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
       detents: [SheetSize.FIT_CONTENT],
       dragBar: true,
+      onWillSpringBackWhenDismiss: skipSheetSpringBack,
       onWillDismiss: (action: DismissSheetAction): void => {
         this.showDetail = false;
         action.dismiss();

@@ -118,6 +118,22 @@ export async function settings(driver: Driver): Promise<void> {
   } finally {
     signals.permissionFailure = false;
   }
+  if (uiSignals().width === 'sm') {
+    await openSetting(driver, 'language');
+    const header = await bounds(driver, close);
+    const last = await bounds(driver, 'language-en');
+    const x = Math.round((last.left + last.right) / 2);
+    const before = signals.dismissals;
+    await driver.swipe(x, Math.round((header.top + header.bottom) / 2), x, last.bottom, 1600);
+    await dismissed(driver, signals, before);
+    await gone(driver, close);
+    await openSetting(driver, 'language');
+    await onlyTick(driver, ['language-system', 'language-zh-Hans', 'language-zh-Hant', 'language-en'],
+      'language-' + uiSignals().language);
+    const reopened = signals.dismissals;
+    await tap(driver, close);
+    await dismissed(driver, signals, reopened);
+  }
   await openSetting(driver, 'dns');
   await required(driver, 'dns-profile-btn');
   await reopenDuringExit(driver, 'dns', 'dns-profile-btn');

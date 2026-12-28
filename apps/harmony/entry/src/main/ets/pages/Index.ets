@@ -1,3 +1,4 @@
+import { skipSheetSpringBack } from '../control/SheetRequests';
 import { readLanguage, writeLanguage } from '../control/DisplayPreferences';
 import { tr, LanguagePreference } from '@proxypane/contract';
 import { applyLanguage, SettingsDraft } from '../control/Language';
@@ -602,6 +603,7 @@ struct Index {
           .height(0)
           .bindSheet(this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
             title: { title: tr('select_global_node') },
+            onWillSpringBackWhenDismiss: skipSheetSpringBack,
             onWillDismiss: (action: DismissSheetAction): void => {
               this.showGlobalExitSheet = false;
               action.dismiss();

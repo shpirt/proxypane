@@ -1,3 +1,4 @@
+import { skipSheetSpringBack } from '../control/SheetRequests';
 import { SettingsPresentation } from '../control/SettingsPresentation';
 import { LengthMetrics } from '@kit.ArkUI';
 import { ListSearchField } from './ListSearchField';
@@ -883,6 +884,7 @@ export struct NodesTab {
       preferType: isMediumOrLarger(this.widthBp) ? SheetType.CENTER : SheetType.BOTTOM,
       detents: [SheetSize.FIT_CONTENT],
       dragBar: true,
+      onWillSpringBackWhenDismiss: skipSheetSpringBack,
       onWillDismiss: (action: DismissSheetAction): void => {
         this.showNodeSortSheet = false;
         action.dismiss();
