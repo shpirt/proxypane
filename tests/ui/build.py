@@ -150,7 +150,7 @@ def inject_latency(app, stale=False):
       catalog.selectedProfileId = '';
       catalog.catalogReadFailed = phase === 'unreadable';
       if (catalog.catalogReadFailed) catalog.profiles = [];
-      catalog.profileErrorText = tr(catalog.catalogReadFailed ? 'profile_unavailable' : 'error_invalid_json');
+      catalog.profileErrorText = catalog.catalogReadFailed ? tr('profile_unavailable') : '';
     }
     this.catalog = new ProfileSnapshot(catalog);
     this.nodes.update(nodeSample(state, phase));
@@ -172,7 +172,12 @@ def inject_latency(app, stale=False):
         replace(adapter, 'client.currentEpoch,', "uiSignals().profileReload ? 'sample' : client.currentEpoch,")
         replace(adapter, 'client.reload(op, ref, policy, expectedOp)',
                 'uiSignals().profileReload?.(op, ref) ?? client.reload(op, ref, policy, expectedOp)')
+        # P01 drives the real import action with a synthetic file and a deterministic core rejection.
+        replace(root / 'control/ProfileBinding.ets', 'pickProfile(ports.context)',
+                "Promise.resolve<PickedJsonFile>({ name: 'invalid.json', content: 'ui-core-reject' })")
         access = root / 'control/HarmonyProfileAccess.ets'
+        anchor = 'const checked = deriveProfileCheck(body);'
+        replace(access, anchor, "if (body === 'ui-core-reject') return { ok: false, code: 'invalid_config', notes: [] };\n  " + anchor)
         code = access.read_text()
         transport = 'new HarmonySubscriptionTransport()'
         if code.count(transport) != 1:

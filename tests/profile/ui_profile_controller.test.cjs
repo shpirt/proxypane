@@ -567,8 +567,8 @@ async function main() {
     assert.equal(h.controller.snapshot().profileErrorText, '');
   }
 
-  // The home sheet closes before the write finishes. Only the profiles tab has an error banner.
-  for (const feedback of ['toast', undefined]) {
+  // Selection failures have the same transient feedback from either entry.
+  {
     const h = setup({ applyProfileRevision: async () => { throw new Error('handoff unavailable'); } });
     const a = await h.manager.importFile('A', '{}', true);
     const b = await h.manager.importFile('B', '{}', false);
@@ -577,17 +577,17 @@ async function main() {
     h.setRunningProfileId(a.meta.id);
     const write = h.files.writeAtomic;
     h.files.writeAtomic = async () => { throw new Error('private storage detail'); };
-    h.controller.runSelect(b.meta.id, feedback);
+    h.controller.runSelect(b.meta.id);
     await waitIdle(h.controller);
-    assert.equal(h.controller.snapshot().profileErrorText, feedback === 'toast' ? '' : 'err:store_error');
-    assert.deepEqual(h.toasts.splice(0), feedback === 'toast' ? [lookup('profile_selection_failed')] : []);
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+    assert.deepEqual(h.toasts.splice(0), [lookup('profile_selection_failed')]);
     assert.equal(h.controller.snapshot().selectedProfileId, a.meta.id);
     assert.equal(await h.store.selected(), a.meta.id);
     assert.deepEqual(h.appliedRefs, []);
     assert.equal(h.getDisconnectCount(), 0);
 
     h.files.writeAtomic = write;
-    h.controller.runSelect(b.meta.id, feedback);
+    h.controller.runSelect(b.meta.id);
     await waitIdle(h.controller);
     assert.equal(h.controller.snapshot().selectedProfileId, b.meta.id);
     assert.equal(h.controller.snapshot().profileErrorText, '');
@@ -607,7 +607,7 @@ async function main() {
       h.store.list = list;
       throw new StoreError('corrupt_index', 'test read');
     };
-    h.controller.runSelect(id, 'toast');
+    h.controller.runSelect(id);
     await waitIdle(h.controller);
     assert.equal(await h.store.selected(), id);
     assert.deepEqual(h.toasts, []);
@@ -751,7 +751,8 @@ async function main() {
     const rejected = h.controller.snapshot();
     assert.equal(rejected.profiles.length, existing ? 1 : 0);
     assert.equal(rejected.selectedProfileId, '');
-    assert.equal(rejected.profileErrorText, 'err:invalid:json');
+    assert.equal(rejected.profileErrorText, '');
+    assert.deepEqual(h.toasts, ['err:invalid:json']);
     assert.equal(rejected.catalogReadFailed, false);
 
     const list = h.manager.list.bind(h.manager);
@@ -762,10 +763,46 @@ async function main() {
     h.manager.list = list;
     await h.controller.refresh();
     assert.equal(h.controller.snapshot().catalogReadFailed, false);
-    assert.equal(h.controller.snapshot().profileErrorText, rejected.profileErrorText);
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+    assert.deepEqual(h.toasts, ['err:invalid:json']);
   }
 
-  // R30: imports have one visible, retryable error. Cancelling the picker does not report a failure.
+  // A rejected file must not displace an existing selection or leave feedback on any tab.
+  {
+    const h = setup();
+    const { meta } = await h.manager.importFile('First', '{}', true);
+    await h.controller.refresh();
+    h.setPickedFile({ name: 'invalid.json', content: '{"bad":true}' });
+    for (const run of [() => h.controller.runImportLocal(), () => h.controller.replaceLocal(meta.id)]) {
+      run();
+      await waitIdle(h.controller);
+      assert.deepEqual(h.toasts.splice(0), ['导入失败，配置未通过内核校验']);
+      assert.equal(h.controller.snapshot().profileErrorText, '');
+      assert.equal(h.controller.snapshot().selectedProfileId, meta.id);
+      assert.equal(h.controller.snapshot().selectedMeta.current.rev, meta.current.rev);
+      assert.equal(h.controller.snapshot().profiles.length, 1);
+    }
+  }
+
+  for (const stop of [true, false]) {
+    const h = setup();
+    const { meta } = await h.manager.importFile('First', '{}', true);
+    await h.controller.refresh();
+    h.setVpnActive(stop);
+    h.setRunningProfileId(meta.id);
+    h.setDisconnectOk(false);
+    let attempts = 0;
+    h.manager.deleteProfile = async () => { attempts++; throw new Error('private detail'); };
+    h.controller.askDelete(meta.id);
+    h.deleteCalls[0].onConfirm();
+    await waitIdle(h.controller);
+    assert.equal(attempts, stop ? 0 : 1);
+    assert.deepEqual(h.toasts, [stop ? 'err:vpn_active_disconnect_required' : '删除配置失败，请重试']);
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+    assert.equal(h.controller.snapshot().selectedProfileId, meta.id);
+  }
+
+  // R30: report each rejected file once, but never a cancelled picker.
   {
     let mode = 'too_large';
     const h = setup({
@@ -777,15 +814,22 @@ async function main() {
       }
     });
     await h.controller.importLocal();
-    assert.equal(h.controller.snapshot().profileErrorText, 'err:too_large');
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+    assert.deepEqual(h.toasts, ['err:too_large']);
     mode = 'cancel';
     await h.controller.importLocal();
-    assert.equal(h.controller.snapshot().profileErrorText, 'err:too_large');
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+    assert.deepEqual(h.toasts, ['err:too_large']);
 
     mode = 'invalid_utf8';
     await h.controller.importLocal();
-    assert.equal(h.controller.snapshot().profileErrorText, 'err:invalid_utf8');
-    assert.deepEqual(h.toasts, []);
+    assert.equal(h.controller.snapshot().profileErrorText, '');
+    assert.deepEqual(h.toasts, ['err:too_large', 'err:invalid_utf8']);
+
+    mode = 'io';
+    await h.controller.importLocal();
+    assert.equal(h.toasts.at(-1), '导入配置失败，请重试');
+    assert.equal(h.controller.snapshot().profileErrorText, '');
 
     // Also verify replaceLocal catches pickJsonFile errors
     const h2 = setup({
@@ -799,8 +843,8 @@ async function main() {
     h2.toasts.length = 0;
     h2.controller.replaceLocal(id);
     await waitIdle(h2.controller);
-    assert.equal(h2.controller.snapshot().profileErrorText, 'err:invalid_utf8');
-    assert.deepEqual(h2.toasts, []);
+    assert.equal(h2.controller.snapshot().profileErrorText, '');
+    assert.deepEqual(h2.toasts, ['err:invalid_utf8']);
   }
 
   // Catalog failures have priority in the page banner. Never hide a *new* picker failure behind it.
@@ -1180,11 +1224,11 @@ async function main() {
       h.manager.list = async () => { throw new StoreError('corrupt_index', 'test read'); };
       assert.equal(await refresh(), 'err:corrupt_index');
       h.manager.list = list;
-      assert.equal(await refresh(), imported ? 'err:invalid_utf8' : '');
+      assert.equal(await refresh(), '');
     }
   }
 
-  // Refresh feedback is per row. It must not reset errors from a separate page operation.
+  // Refresh feedback stays on the row without reviving an earlier import error.
   {
     let fail = false;
     const h = setup({
@@ -1203,7 +1247,7 @@ async function main() {
         if (all) h.controller.refreshAll();
         else h.controller.refreshSingle(id);
         await waitIdle(h.controller);
-        assert.equal(h.controller.snapshot().profileErrorText, 'err:invalid_utf8');
+        assert.equal(h.controller.snapshot().profileErrorText, '');
         assert.equal(h.controller.snapshot().selectedMeta.lastRefreshErrorCode, fail ? 'http_status' : '');
       }
     }

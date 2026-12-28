@@ -280,7 +280,7 @@ export struct ProfileSheets {
         if (!this.forms.sheet.visible('switch') || this.catalog.writeBlocked) return;
         this.forms.sheet = this.forms.sheet.close();
         if (this.session.canSelectProfile(id, this.catalog)) {
-          this.controller?.runSelect(id, 'toast');
+          this.controller?.runSelect(id);
         }
       },
       onManageProfiles: (): void => {

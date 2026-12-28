@@ -44,9 +44,7 @@ async function readFeedback(driver: Driver, first: string): Promise<void> {
   await captureFeedback(driver, 'nodes-unselected');
   await tap(driver, 'nodes-manage-btn');
   await required(driver, 'profile-card-0');
-  if (!await driver.waitForComponent(ON.id('profiles-error-banner').text(await appLabel('error_invalid_json')), 3000)) {
-    throw new Error('Missing import error on the profiles page');
-  }
+  await gone(driver, 'profiles-error-banner');
   await tab(driver, 'nodes');
   await publish('empty');
   await inside(driver, 'nodes-no-groups-card', await appLabel('no_groups_in_this_profile'));
