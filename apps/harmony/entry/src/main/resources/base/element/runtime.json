@@ -141,6 +141,7 @@
     {"name": "profile_import_core_failed", "value": "Import failed. The profile failed core validation."},
     {"name": "profile_import_failed", "value": "Could not import the profile. Try again."},
     {"name": "profile_delete_failed", "value": "Could not delete the profile. Try again."},
+    {"name": "profile_list_failed", "value": "Could not read the profile list"},
     {"name": "profile_selection_failed", "value": "Could not save profile selection. Try again."},
     {"name": "could_not_save_profile", "value": "Could not save profile"},
     {"name": "event_created", "value": "UIAbility created"},

@@ -70,6 +70,18 @@ def inject_latency(app, stale=False):
                          "import { ServiceSnapshot } from '@proxypane/contract';\n"
                          "import { nodeSample } from '../control/UITestNodes';\n" + index.read_text())
         replace(index, '  aboutToAppear(): void {', '''  private readonly sampleProfile = (sample: string): void => {
+    if (sample === 'empty-read-error') {
+      const state = this.runtime.profileCtrl?.snapshot();
+      if (!state) throw new Error('Missing profile controller');
+      state.profiles = [];
+      state.selectedProfileId = '';
+      state.hasSelectedProfile = false;
+      state.selectedMeta = undefined;
+      state.catalogReadFailed = true;
+      state.profileErrorText = tr('profile_list_failed');
+      this.syncProfileState(state);
+      return;
+    }
     const brokenUrl = sample.startsWith('url-');
     const phase = brokenUrl ? sample.slice(4) : sample;
     if (this.catalog.profiles.length !== 2) throw new Error('Expected two profiles');
@@ -192,6 +204,14 @@ def inject_latency(app, stale=False):
         access.write_text("import { UITestSubscription } from './UITestSubscription';\n" +
                           code.replace(transport, 'new UITestSubscription()'))
     binding = root / 'control/ProfileBinding.ets'
+    if not stale:
+        binding.write_text("import { uiSignals } from './UiSignals';\n" + binding.read_text())
+        replace(binding, 'await this.projectSelectedProfile(meta, current);', '''
+          if (meta && uiSignals().failCatalogOnce) {
+            uiSignals().failCatalogOnce = false;
+            throw new Error('Injected catalog projection failure');
+          }
+          await this.projectSelectedProfile(meta, current);''')
     code = binding.read_text()
     anchor = 'groups = analyzeProfileGroups(body);'
     if code.count(anchor) != 1:

@@ -610,7 +610,10 @@ async function main() {
     h.controller.runSelect(id);
     await waitIdle(h.controller);
     assert.equal(await h.store.selected(), id);
-    assert.deepEqual(h.toasts, []);
+    assert.deepEqual(h.toasts, [lookup('profile_list_failed')]);
+    assert.equal(h.controller.snapshot().profiles.length, 2);
+    assert.equal(h.controller.snapshot().hasSelectedProfile, false);
+    assert.equal(h.controller.snapshot().selectedProfileId, '');
     assert.equal(h.controller.snapshot().profileErrorText, 'err:corrupt_index');
     await h.controller.refresh();
     assert.equal(h.controller.snapshot().selectedProfileId, id);
@@ -760,8 +763,10 @@ async function main() {
     await h.controller.refresh();
     assert.equal(h.controller.snapshot().catalogReadFailed, true);
     assert.equal(h.controller.snapshot().profileErrorText, 'err:corrupt_index');
+    assert.deepEqual(h.toasts.splice(1), existing ? [lookup('profile_list_failed')] : []);
     h.manager.list = list;
-    await h.controller.refresh();
+    h.controller.runReloadCatalog();
+    await waitIdle(h.controller);
     assert.equal(h.controller.snapshot().catalogReadFailed, false);
     assert.equal(h.controller.snapshot().profileErrorText, '');
     assert.deepEqual(h.toasts, ['err:invalid:json']);
@@ -847,13 +852,14 @@ async function main() {
     assert.deepEqual(h2.toasts, ['err:invalid_utf8']);
   }
 
-  // Catalog failures have priority in the page banner. Never hide a *new* picker failure behind it.
+  // Each failed read with retained data reports once. A subsequent picker failure is independent.
   {
     const h = setup({ pickJsonFile: async () => { throw new ProfileActionError('too_large'); } });
     const { meta } = await h.manager.importFile('First', '{}', true);
     await h.controller.refresh();
     h.manager.list = async () => { throw new StoreError('corrupt_index', 'test read'); };
     await h.controller.refresh();
+    assert.deepEqual(h.toasts.splice(0), [lookup('profile_list_failed')]);
     for (const run of [() => h.controller.runImportLocal(), () => h.controller.replaceLocal(meta.id)]) {
       run();
       await waitIdle(h.controller);
@@ -1221,8 +1227,10 @@ async function main() {
     };
     for (const imported of [false, true]) {
       if (imported) await h.controller.importLocal();
+      h.toasts.length = 0;
       h.manager.list = async () => { throw new StoreError('corrupt_index', 'test read'); };
       assert.equal(await refresh(), 'err:corrupt_index');
+      assert.deepEqual(h.toasts, [lookup('profile_list_failed')]);
       h.manager.list = list;
       assert.equal(await refresh(), '');
     }

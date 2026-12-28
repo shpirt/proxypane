@@ -4,7 +4,6 @@ import { ProfileQuotaSummary } from './ProfileQuotaLabels';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
 import { ProfileNotice, SessionPresentation } from '../control/SessionPresentation';
 import { ToolbarAction } from './ToolbarAction';
-import { FeedbackLine } from './FeedbackLine';
 import { ProfileEmptyState } from './ProfileEmptyState';
 import { ProfileForms } from './ProfileSheets';
 import { ProfileMeta, UiProfileController } from '@proxypane/profile-store';
@@ -392,23 +391,24 @@ export struct ProfilesTab {
           .layoutWeight(1)
 
         Row({ space: 2 }) {
-          Row() {
-            ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise') })
+          if (!this.catalog.catalogReadFailed || this.catalog.profiles.length > 0) {
+            Row() {
+              ToolbarAction({ icon: $r('sys.symbol.arrow_clockwise') })
+            }
+            .id('profiles-refresh-all-btn')
+            .focusable(true)
+            .width(ThemeSpacing.touchMinHeight)
+            .height(ThemeSpacing.touchMinHeight)
+            .justifyContent(FlexAlign.Center)
+            .enabled(!this.catalog.writeBlocked)
+            // Selection also locks actions briefly. Dim the toolbar only for subscription refreshes.
+            .opacity(this.catalog.refreshingProfileId.length > 0 ? 0.45 : 1)
+            .accessibilityText(tr('update_all_subscriptions'))
+            .bindTips(tr('update_all_subscriptions'))
+            .onClick((): void => {
+              this.controller?.refreshAll();
+            })
           }
-          .id('profiles-refresh-all-btn')
-          .focusable(true)
-          .width(ThemeSpacing.touchMinHeight)
-          .height(ThemeSpacing.touchMinHeight)
-          .justifyContent(FlexAlign.Center)
-          .enabled(!this.catalog.writeBlocked)
-          // Selection also locks actions briefly. Dim the toolbar only for subscription refreshes.
-          .opacity(this.catalog.refreshingProfileId.length > 0 ? 0.45 : 1)
-          .accessibilityText(tr('update_all_subscriptions'))
-          .bindTips(tr('update_all_subscriptions'))
-          .onClick((): void => {
-            this.controller?.refreshAll();
-          })
-
           if (this.catalog.profiles.length > 0) {
             Row() {
               ToolbarAction({ icon: $r('sys.symbol.plus') })
@@ -433,63 +433,50 @@ export struct ProfilesTab {
         ProfileEmptyState({
           widthBp: this.widthBp,
           icon: $r('sys.symbol.doc_text'),
-          errorText: this.catalog.error,
-          errorId: 'profiles-error-banner',
+          readFailed: this.catalog.catalogReadFailed,
+          retryEnabled: !this.catalog.writeBlocked,
+          onRetry: (): void => { this.controller?.runReloadCatalog(); },
           addId: 'profiles-empty-add-btn',
           importId: 'profiles-empty-import-btn',
           onOpenAddProfile: (): void => { this.forms.open('add'); },
           onImportLocal: (): void => { this.controller?.runImportLocal(); }
         })
       } else {
-        Stack({ alignContent: Alignment.Bottom }) {
-          List({ space: isMediumOrLarger(this.widthBp) ? 16 : ThemeSpacing.cardGap }) {
-            ForEach(this.catalog.profiles, (item: ProfileMeta, index: number): void => {
-              ListItem() {
-                // Read the state array so a reused row receives replacement metadata.
-                ProfileListCard({
-                  widthBp: this.widthBp,
-                  stackedMetadata: !isMediumOrLarger(this.widthBp) && this.fontScale >= 1.2,
-                  item: this.catalog.profiles[index],
-                  index: index,
-                  isSelected: item.id === this.catalog.selectedProfileId,
-                  notice: this.session.profileNotice(item.id, this.catalog),
-                  profileBusy: this.catalog.busy,
-                  writeBlocked: this.catalog.writeBlocked,
-                  refreshingProfileId: this.catalog.refreshingProfileId,
-                  onSelectProfile: (id: string): void => {
-                    if (this.session.canSelectProfile(id, this.catalog)) {
-                      this.controller?.runSelect(id);
-                    }
-                  },
-                  onRefreshProfile: (id: string): void => {
-                    this.controller?.refreshSingle(id);
-                  },
-                  onMoreProfile: (id: string): void => {
-                    this.forms.open('more', id);
+        List({ space: isMediumOrLarger(this.widthBp) ? 16 : ThemeSpacing.cardGap }) {
+          ForEach(this.catalog.profiles, (item: ProfileMeta, index: number): void => {
+            ListItem() {
+              // Read the state array so a reused row receives replacement metadata.
+              ProfileListCard({
+                widthBp: this.widthBp,
+                stackedMetadata: !isMediumOrLarger(this.widthBp) && this.fontScale >= 1.2,
+                item: this.catalog.profiles[index],
+                index: index,
+                isSelected: item.id === this.catalog.selectedProfileId,
+                notice: this.session.profileNotice(item.id, this.catalog),
+                profileBusy: this.catalog.busy,
+                writeBlocked: this.catalog.writeBlocked,
+                refreshingProfileId: this.catalog.refreshingProfileId,
+                onSelectProfile: (id: string): void => {
+                  if (this.session.canSelectProfile(id, this.catalog)) {
+                    this.controller?.runSelect(id);
                   }
-                })
-              }
-              // Reserve space inside the scroll viewport for the card shadow.
-              .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp) })
-            }, (item: ProfileMeta, index: number): string => `${index}:${item.id}`)
-          }
-          .height('100%')
-          .width('100%')
-          .contentStartOffset(4)
-          .contentEndOffset(tabBottomPadding(this.widthBp) + (this.catalog.error.length > 0 ? 56 : 0))
-          .scrollBar(BarState.Off)
-          if (this.catalog.error.length > 0) {
-            Row() {
-              FeedbackLine({ errorId: 'profiles-error-banner', message: this.catalog.error })
+                },
+                onRefreshProfile: (id: string): void => {
+                  this.controller?.refreshSingle(id);
+                },
+                onMoreProfile: (id: string): void => {
+                  this.forms.open('more', id);
+                }
+              })
             }
-            .width(`calc(100% - ${2 * pageSidePadding(this.widthBp)}vp)`)
-            .padding({ left: 16, right: 16, top: 4, bottom: 4 })
-            .margin({ bottom: tabBottomPadding(this.widthBp) })
-            .backgroundColor(ThemeColors.alertRedBg)
-            .borderRadius(ThemeRadius.card)
-          }
+            // Reserve space inside the scroll viewport for the card shadow.
+            .padding({ left: pageSidePadding(this.widthBp), right: pageSidePadding(this.widthBp) })
+          }, (item: ProfileMeta, index: number): string => `${index}:${item.id}`)
         }
         .width('100%')
+        .contentStartOffset(4)
+        .contentEndOffset(tabBottomPadding(this.widthBp))
+        .scrollBar(BarState.Off)
         .layoutWeight(1)
       }
     }

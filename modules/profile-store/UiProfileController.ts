@@ -186,7 +186,18 @@ export class UiProfileController {
   }
 
   async refresh(): Promise<void> {
-    await this.readCatalog();
+    if (await this.readCatalog() === this.refreshGeneration) this.notifyCatalogFailure();
+  }
+
+  runReloadCatalog(): void {
+    this.runProfile((): Promise<void> => this.refresh());
+  }
+
+  private notifyCatalogFailure(): void {
+    // An empty catalog has its own recovery view. A retained list needs one transient notice.
+    if (this.catalogError && this.profiles.length > 0) {
+      this.ports.onToast(this.ports.translate('profile_list_failed'));
+    }
   }
 
   // Returning a boolean would miss a newer read queued by a subscriber during emit().
@@ -265,6 +276,7 @@ export class UiProfileController {
     if (!this.catalogError && (!item || !sameProfileRevision(item, target))) return;
     const readable = !this.catalogError && item?.status !== 'unreadable' && target.current !== null;
     if (!session || !this.ports.isVpnActive()) {
+      this.notifyCatalogFailure();
       if (readable && saved) this.ports.onToast(saved);
       return;
     }
@@ -392,7 +404,7 @@ export class UiProfileController {
         this.ports.onShow('message', `profile.subscription_added notes=${outcome.notes.length}`);
         await this.refresh();
         if (revision === this.addDraftRevision) onSuccess();
-        this.ports.onToast(this.ports.translate('subscription_added'));
+        if (!this.catalogError) this.ports.onToast(this.ports.translate('subscription_added'));
       } catch (error) {
         this.ports.onShow('message', formatProfileActionLog('Subscription failed', error as Object));
         if (revision !== this.addDraftRevision ||
@@ -444,7 +456,10 @@ export class UiProfileController {
       try {
         const outcome = await this.refreshSubscriptionInternal(target, session);
         // Failure timestamps and error codes are stored even when the revision is unchanged.
-        if (await this.readCatalog() === this.refreshGeneration && outcome !== undefined) {
+        if (await this.readCatalog() !== this.refreshGeneration) return;
+        if (outcome === undefined) {
+          this.notifyCatalogFailure();
+        } else {
           const changed = outcome.changed !== false;
           const affectsRunning = !session?.runningId || session.runningId === id;
           await this.finishChange(changed && affectsRunning ? session : undefined, outcome.meta, changed ?
@@ -489,6 +504,7 @@ export class UiProfileController {
       if (this.catalogError) {
         const active = results.get(runningId);
         if (active && active.changed !== false) await this.finishChange(session, active.meta, '');
+        else this.notifyCatalogFailure();
         return;
       }
       // A removed or replaced subscription belongs to neither the success nor the failure count.
@@ -559,7 +575,7 @@ export class UiProfileController {
           this.ports.onProfileDeleted(id);
           this.ports.onShow('message', 'Profile deleted');
           await this.refresh();
-          this.ports.onToast(this.ports.translate('profile_deleted'));
+          if (!this.catalogError) this.ports.onToast(this.ports.translate('profile_deleted'));
           this.emit();
         } catch (error) {
           this.ports.onShow('message', formatProfileActionLog('Delete failed', error as Object));
@@ -611,8 +627,8 @@ export class UiProfileController {
         await this.ports.manager.editProfile(target.id, changes);
         if (changes.subscriptionUrl !== undefined) this.pendingRefreshErrors.delete(target.id);
       }
-      this.ports.onToast(this.ports.translate('profile_updated'));
       await this.refresh();
+      if (!this.catalogError) this.ports.onToast(this.ports.translate('profile_updated'));
       if (revision === this.editDraftRevision) onSuccess();
     } catch (error) {
       this.ports.onShow('message', formatProfileActionLog('Edit failed', error as Object));
