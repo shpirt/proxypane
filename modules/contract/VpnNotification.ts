@@ -22,7 +22,6 @@ export interface VpnNotificationSpec {
 
 export interface NotificationPort {
   isEnabled(): Promise<boolean>;
-  requestEnable(): Promise<boolean>;
   openSettings(): Promise<boolean>;
   publish(id: number, label: string, content: VpnNotificationContent): Promise<void>;
   cancel(id: number, label: string): Promise<void>;
@@ -191,14 +190,6 @@ export class VpnNotificationController {
     return this.pendingRead;
   }
 
-  requestEnable(): Promise<NotificationPermission> {
-    return this.changePermission(false);
-  }
-
-  openSettings(): Promise<NotificationPermission> {
-    return this.changePermission(true);
-  }
-
   dispose(): void {
     this.disposed = true;
     this.dirty = false;
@@ -245,7 +236,7 @@ export class VpnNotificationController {
     return this.permission;
   }
 
-  private async changePermission(settings: boolean): Promise<NotificationPermission> {
+  async openSettings(): Promise<NotificationPermission> {
     if (this.disposed || this.permissionBusy) {
       return this.permission;
     }
@@ -254,24 +245,10 @@ export class VpnNotificationController {
     this.pendingRead = undefined;
     this.emitState();
     try {
-      // An explicit request may still prompt when the preliminary check failed.
-      let enabled = !settings && await this.checkEnabled() === true;
-      if (this.disposed) {
-        return this.permission;
-      }
-      if (!enabled) {
-        enabled = settings ? await this.port.openSettings() : await this.port.requestEnable();
-      }
-      if (!this.disposed) {
-        this.setPermission(enabled);
-      }
+      const enabled = await this.port.openSettings();
+      if (!this.disposed) this.setPermission(enabled);
     } catch (_error) {
-      if (!this.disposed) {
-        if (!settings) {
-          this.permission = 'unavailable';
-        }
-        this.permissionErrorCode = settings ? 'notification_settings_failed' : 'notification_request_failed';
-      }
+      if (!this.disposed) this.permissionErrorCode = 'notification_settings_failed';
     } finally {
       this.permissionBusy = false;
       this.emitState();

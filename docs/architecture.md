@@ -370,7 +370,7 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 
 ### 连接通知
 
-[VpnNotificationController](../modules/contract/VpnNotification.ts) 维护通知目标、权限查询和用户授权操作的忙状态。启动时先记录目标，再查权限。并发被动查询共享一次读取，用户发起的授权或设置使旧读取失效。发布和撤销串行，收尾前重新检查目标。页面销毁后不再启动授权或回写界面，已交给系统的调用由平台完成。
+[VpnNotificationController](../modules/contract/VpnNotification.ts) 维护通知目标、权限查询和打开系统设置的忙状态。启动时先记录目标，再查权限。并发被动查询共享一次读取，打开系统通知设置使旧读取失效。发布和撤销串行，收尾前重新检查目标。页面销毁后不再打开设置或回写界面，已交给系统的调用由平台完成。
 
 ### 连接读取
 

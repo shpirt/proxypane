@@ -320,10 +320,8 @@ async function main() {
       const events = [];
       const port = {
         enabled: true,
-        requestResult: true,
         settingsResult: true,
         isEnabled: async () => port.enabled,
-        requestEnable: async () => { events.push('requestEnable'); return port.requestResult; },
         openSettings: async () => { events.push('openSettings'); return port.settingsResult; },
         publish: async (id, label, content) => { events.push({ op: 'publish', id, label, text: content.text }); },
         cancel: async (id, label) => { events.push({ op: 'cancel', id, label }); },

@@ -65,6 +65,13 @@ def inject_pages(app, fixture):
     replace(permission, check + '\n    return await notificationManager.isNotificationEnabled();', check + """
     if (settingsSignals().permissionFailure) throw new Error('Simulated permission failure');
     return false;""")
+    replace(permission, """    const setting = await notificationManager.openNotificationSettingsWithResult(this.context);
+    if (typeof setting?.notificationEnabled === 'boolean') {
+      return setting.notificationEnabled;
+    }
+    return await notificationManager.isNotificationEnabled();""", """    const signals = settingsSignals();
+    signals.notificationVisits++;
+    return signals.notificationVisits % 2 === 1;""")
     permission.write_text("import { settingsSignals } from '../control/SettingsSignals';\n" + permission.read_text())
     # Exercise the real reader, automatic timer, pagination and presentation.
     runtime = root / 'control/EntryRuntime.ets'

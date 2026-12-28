@@ -26,7 +26,7 @@ FEEDBACK_CAPTURES = {
     'P01': ('add-url-error',),
     'P02': ('edit-url-error',),
     'P04': ('catalog-empty', 'catalog-toast', 'catalog-retained', 'catalog-recovered', 'catalog-empty-dark'),
-    'S01': ('notify-read-error', 'probe-url-error'),
+    'S01': ('notify-read-error', 'notify-enabled', 'probe-url-error'),
     'A01': ('bundle-empty',),
     'A01Capacity': ('bundle-error',),
     'A02': ('bundle-two-rows', 'bundle-correction', 'bundle-reason'),
