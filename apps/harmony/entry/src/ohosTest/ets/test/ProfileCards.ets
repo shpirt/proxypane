@@ -2,6 +2,7 @@ import { image } from '@kit.ImageKit';
 import { window } from '@kit.ArkUI';
 import { applyApplicationColorMode } from '../../../main/ets/theme/ThemeTokens';
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON, Rect } from '@kit.TestKit';
+import { pending as pendingOperation } from './Pending';
 import { uiSignals } from './UiSignals';
 import { appLabel, captureFeedback, inside, required, restart, tab, tap } from './Actions';
 import { bounds, gone } from './Checks';
@@ -151,6 +152,45 @@ async function readOnlyDetails(driver: Driver): Promise<void> {
   await driver.delayMs(900);
 }
 
+async function switchWhileOnline(driver: Driver): Promise<void> {
+  const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir;
+  const snapshot = async (name: string): Promise<void> => {
+    await driver.waitForIdle(400, 2500);
+    if (!await driver.screenCapture(cache + '/profile-' + name + '.png')) throw new Error('Missing ' + name);
+  };
+  await snapshot('before');
+  await tap(driver, 'home-profile-row');
+  await inside(driver, 'switch-profile-item-0', 'UI-A');
+  await pendingOperation(driver, 'ui-reload', 'switch-profile-item-0', async (): Promise<void> => {
+    await gone(driver, 'switch-profile-item-0');
+    await inside(driver, 'home-profile-row', 'UI-B');
+    // Let the native sheet finish fading after it leaves the accessibility tree.
+    await driver.delayMs(900);
+    await snapshot('during');
+    for (const id of ['home-profile-row', 'home-app-proxy-card']) {
+      if (!await driver.findComponent(ON.id(id).enabled(false))) throw new Error('Unlocked ' + id);
+    }
+    for (const id of ['mode-rule-btn', 'home-policy-groups-row']) {
+      if (!await driver.findComponent(ON.id(id).enabled(true))) throw new Error('Dimmed ' + id);
+    }
+    await tap(driver, 'mode-global-btn');
+    await tap(driver, 'home-policy-groups-row');
+    await required(driver, 'disconnect-btn');
+    await selected(driver, 'mode-rule-btn', true);
+  });
+  await inside(driver, 'home-profile-row', 'UI-A');
+  await required(driver, 'disconnect-btn');
+  if (uiSignals().reloadCount !== 4) throw new Error('Wrong hot reload count');
+  await snapshot('after');
+  // Restore the fixture subscription, this time with an immediate reload reply.
+  await tap(driver, 'home-profile-row');
+  await inside(driver, 'switch-profile-item-1', 'UI-B');
+  await tap(driver, 'switch-profile-item-1');
+  await gone(driver, 'switch-profile-item-1');
+  await inside(driver, 'home-profile-row', 'UI-B');
+  if (uiSignals().reloadCount !== 5) throw new Error('Wrong return reload count');
+}
+
 export async function profileCards(driver: Driver): Promise<void> {
   await tab(driver, 'profiles');
   await selected(driver, 'profile-select-0', true);
@@ -228,6 +268,7 @@ export async function profileCards(driver: Driver): Promise<void> {
     await inside(driver, 'home-profile-row', 'UI-B');
     await required(driver, 'disconnect-btn');
     if (uiSignals().reloadCount !== 3) throw new Error('Wrong card retry count');
+    await switchWhileOnline(driver);
   } finally {
     entry.context.eventHub.emit('ui-profile-sample', 'offline');
   }

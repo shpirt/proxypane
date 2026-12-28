@@ -44,6 +44,7 @@ struct HomeProfileSection {
   @Require @Param title: string;
   @Param confirming: boolean = false;
   @Param disabled: boolean = false;
+  @Param dimmed: boolean = false;
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Event onOpen: () => void = (): void => {};
 
@@ -105,7 +106,7 @@ struct HomeProfileSection {
     .accessibilityRole(AccessibilityRoleType.BUTTON)
     .focusable(true)
     .enabled(!this.disabled)
-    .opacity(this.disabled ? 0.6 : 1)
+    .opacity(this.dimmed ? 0.6 : 1)
     .hoverEffect(this.disabled ? HoverEffect.None : HoverEffect.Highlight)
     .onClick((): void => {
       if (!this.disabled) this.onOpen();
@@ -174,7 +175,7 @@ export struct HomeTab {
   }
 
   private isTransitionBusy(): boolean {
-    return this.session.showBusy() ||
+    return this.session.dimHomeControls() ||
       this.session.displayStatus === 'connecting' ||
       this.session.displayStatus === 'syncing' ||
       this.session.snapshotView?.session.state === 'Starting' ||
@@ -319,6 +320,8 @@ export struct HomeTab {
   }
 
   private policyReady(): boolean {
+    // Native buttons dim when disabled. Keep their appearance during a live reload.
+    if (this.session.connectBusy) return false;
     if (!this.session.switchingPolicy) return true;
     this.notify(tr('policy_update_pending'));
     return false;
@@ -763,7 +766,8 @@ export struct HomeTab {
       title: this.session.showSelection() ? tr('selected_profile') : tr('current_profile'),
       confirming: !this.session.showSelection() && !this.session.homeProfileId,
       widthBp: this.widthBp,
-      disabled: this.isTransitionBusy(),
+      disabled: this.session.showBusy() || this.isTransitionBusy(),
+      dimmed: this.isTransitionBusy(),
       onOpen: (): void => {
         if (!this.homeProfile) this.onOpenProfiles();
         else if (this.policyReady()) this.onOpenSwitchProfile();
@@ -892,7 +896,7 @@ export struct HomeTab {
     .padding(this.bentoPadding())
     .backgroundColor(ThemeColors.bgCard)
     .borderRadius(ThemeRadius.card)
-    .opacity(this.appProxyBusy() ? 0.6 : 1)
+    .opacity(this.appProxy.applying || this.session.dimHomeControls() ? 0.6 : 1)
     .enabled(!this.appProxyBusy())
     .hoverEffect(this.appProxyBusy() ? HoverEffect.None : HoverEffect.Highlight)
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })

@@ -21,11 +21,13 @@ export class UiSignals {
   vpnConnected: boolean = false;
   profileReload: ((op: string, ref: string) => Promise<ServiceSnapshot>) | undefined = undefined;
   reloadCount: number = 0;
+  private reload: Barrier = new Barrier();
   private refresh: Barrier = new Barrier();
   private policy: Barrier = new Barrier();
   private node: Barrier = new Barrier();
 
   barrier(operation: string): Barrier {
+    if (operation === 'ui-reload') return this.reload;
     if (operation === 'ui-refresh') return this.refresh;
     if (operation === 'ui-policy') return this.policy;
     if (operation === 'ui-node') return this.node;

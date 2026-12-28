@@ -21,6 +21,7 @@ test('home keeps the selection through launch and the matching profile through s
   const list = new ProfileSnapshot({ profiles: [a, b], selectedProfileId: b.id, selectedMeta: b });
   const state = h.session.snapshot();
   view.update({ ...state, connectBusy: true, connectionStatus: 'connecting' }, h.session);
+  assert.equal(view.dimHomeControls(), true);
   assert.equal(view.homeProfile(list), b);
   h.client.connected = true;
   h.client.connectionStatus = 'connected';
@@ -38,6 +39,7 @@ test('home keeps the selection through launch and the matching profile through s
   h.session.observeSnapshot({ ...running, session: { ...running.session, state: 'Stopping' } });
   const stopping = { ...h.session.snapshot(), stopBusy: true };
   view.update(stopping, h.session);
+  assert.equal(view.dimHomeControls(), true);
   assert.equal(view.homeProfile(list), a);
   assert.equal(view.runningProfileId, '', 'the picker must not claim a stopping profile is in use');
   assert.equal(view.profileNotice(b.id, list), '', 'stopping must not advertise a retry');
@@ -77,7 +79,9 @@ test('home and both pickers distinguish a confirmed running profile from the sav
   assert.equal(view.profileNotice(a.id, catalog(1)), '');
   assert.equal(view.profileNotice('other', list), '');
   for (const phase of ['switching', 'reconnecting']) {
-    view.update({ ...state, profileSwitch: { id: b.id, phase } }, h.session);
+    view.update({ ...state, connectBusy: true, profileSwitch: { id: b.id, phase } }, h.session);
+    assert.equal(view.dimHomeControls(), phase === 'reconnecting');
+    assert.equal(view.busy(), true);
     assert.equal(view.profileNotice(a.id, list), '');
     assert.equal(view.profileNotice(b.id, list), 'profile_' + phase);
   }
@@ -149,4 +153,32 @@ test('unconfirmed snapshots never advertise the last running revision or a defin
   view.update(state, h.session);
   assert.equal(view.profileMismatch(catalog(2)), true);
   assert.equal(view.canSelectProfile('prof-a', catalog(2)), true);
+});
+
+test('live profile reload keeps home steady across every command snapshot while blocking writes', async t => {
+  const states = [];
+  const h = setupHarness({ authoritativeStart: true, onStateChange: state => states.push(state) });
+  t.after(() => { h.session.dispose(); h.nodesCtrl.dispose(); });
+  h.session.setSelectedProfile('prof-a', makeRouting());
+  assert.equal(await h.session.connectVpn(), true);
+  const view = new SessionPresentation();
+  for (const failed of [true, false]) {
+    h.client.reloadError = failed ? new Error('core_error') : null;
+    h.setSelectedRef('prof-b:r1');
+    h.session.setSelectedProfile('prof-b', makeRouting());
+    states.length = 0;
+    const outcome = await h.session.applyProfileRevision('prof-b:r1');
+    assert.equal(outcome, failed ? 'unconfirmed' : 'applied');
+    assert.ok(states.some(state => state.profileSwitch?.phase === 'switching'));
+    for (const state of states) {
+      view.update(state, h.session);
+      assert.equal(view.dimHomeControls(), false, JSON.stringify(state.profileSwitch));
+      if (state.profileSwitch?.phase === 'switching') {
+        assert.equal(view.busy(), true);
+        view.update({ ...state, stopBusy: true }, h.session);
+        assert.equal(view.dimHomeControls(), true);
+      }
+    }
+    assert.equal(states.at(-1).connectBusy, false);
+  }
 });
