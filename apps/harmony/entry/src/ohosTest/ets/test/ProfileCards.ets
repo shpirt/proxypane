@@ -321,13 +321,13 @@ async function brokenUrl(driver: Driver, narrow: boolean): Promise<void> {
     await tap(driver, 'profile-more-1');
     await tap(driver, 'more-profile-info-btn');
     const status = ON.id('profile-info-status').text(await appLabel('profile_not_applied_detail'));
-    if (await driver.findComponent(ON.id('profile-info-copy-url'))) throw new Error('Unreadable URL copy action');
     const repair = ON.id('profile-info-repair').text(await appLabel('error_unreadable_url'));
     const update = ON.id('profile-info-update').text(await appLabel('error_http_status'), MatchPattern.CONTAINS);
     if (!await driver.waitForComponent(status, 3000) || !await driver.findComponent(repair) ||
       !await driver.findComponent(update)) {
       throw new Error('Missing switch, URL repair or update reason in profile details');
     }
+    if (await driver.findComponent(ON.id('profile-info-copy-url'))) throw new Error('Unreadable URL copy action');
     await tap(driver, 'profile-form-cancel-btn');
     await gone(driver, 'sheet-title');
     if (!await driver.waitForIdle(400, 3500)) throw new Error('Profile details still closing');
@@ -383,8 +383,8 @@ async function copyDetails(driver: Driver, index: number, url: string): Promise<
     throw new Error('Missing or overlapping subscription link');
   }
   const board = pasteboard.getSystemPasteboard();
-  await board.setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, 'sentinel'));
   if (index === 1) {
+    await board.setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, 'sentinel'));
     await link.longClick();
     const copy = await driver.waitForComponent(ON.text(await appLabel('copy')), 2000);
     if (!copy) throw new Error('Missing native copy action');
@@ -394,6 +394,7 @@ async function copyDetails(driver: Driver, index: number, url: string): Promise<
     await tap(driver, 'more-profile-info-btn');
     await required(driver, 'profile-info-copy-url');
   }
+  await board.setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, 'sentinel'));
   await tap(driver, 'profile-info-copy-url');
   await verifyPaste(driver, url, false);
 }
