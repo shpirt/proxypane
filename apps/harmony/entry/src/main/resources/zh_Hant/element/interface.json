@@ -422,6 +422,7 @@
     {"name": "disconnect_and_delete", "value": "斷開並刪除"},
     {"name": "delete", "value": "刪除"},
     {"name": "active_count", "value": "{0} 條活躍"},
+    {"name": "copied", "value": "已複製"},
     {"name": "copied_item", "value": "已複製{0}"},
     {"name": "copy_failed", "value": "複製{0}失敗"},
     {"name": "could_not_apply_routing_policy", "value": "模式切換失敗，請重試"},

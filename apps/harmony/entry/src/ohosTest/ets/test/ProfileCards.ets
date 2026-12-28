@@ -1,3 +1,4 @@
+import { pasteboard } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
 import { window } from '@kit.ArkUI';
 import { applyApplicationColorMode } from '../../../main/ets/theme/ThemeTokens';
@@ -145,6 +146,7 @@ async function readOnlyDetails(driver: Driver): Promise<void> {
   if (!await driver.waitForComponent(ON.text(await appLabel('compatibility_checked')), 3000)) {
     throw new Error('Missing offline compatibility result');
   }
+  if (await driver.findComponent(ON.id('profile-info-copy-url'))) throw new Error('Unexpected URL copy action');
   await tap(driver, 'profile-form-cancel-btn');
   await gone(driver, 'sheet-title');
   // On tablets the sheet leaves the UI tree before its exit animation finishes.
@@ -325,6 +327,7 @@ async function brokenUrl(driver: Driver, narrow: boolean): Promise<void> {
       !await driver.findComponent(update)) {
       throw new Error('Missing switch, URL repair or update reason in profile details');
     }
+    if (await driver.findComponent(ON.id('profile-info-copy-url'))) throw new Error('Unreadable URL copy action');
     await tap(driver, 'profile-form-cancel-btn');
     await gone(driver, 'sheet-title');
     if (!await driver.waitForIdle(400, 3500)) throw new Error('Profile details still closing');
@@ -371,6 +374,52 @@ async function catalogFeedback(driver: Driver, dark: boolean): Promise<void> {
   await captureFeedback(driver, 'catalog-recovered');
 }
 
+async function copyDetails(driver: Driver, index: number, url: string): Promise<void> {
+  await tap(driver, 'profile-more-' + index);
+  await tap(driver, 'more-profile-info-btn');
+  const action = await required(driver, 'profile-info-copy-url');
+  const link = await driver.waitForComponent(ON.text(url), 3000);
+  if (!link || (await link.getBounds()).right > (await action.getBounds()).left) {
+    throw new Error('Missing or overlapping subscription link');
+  }
+  const board = pasteboard.getSystemPasteboard();
+  if (index === 1) {
+    await board.setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, 'sentinel'));
+    await link.longClick();
+    const copy = await driver.waitForComponent(ON.text(await appLabel('copy')), 2000);
+    if (!copy) throw new Error('Missing native copy action');
+    await copy.click();
+    await verifyPaste(driver, url, true);
+    await tap(driver, 'profile-more-' + index);
+    await tap(driver, 'more-profile-info-btn');
+    await required(driver, 'profile-info-copy-url');
+  }
+  await board.setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, 'sentinel'));
+  await tap(driver, 'profile-info-copy-url');
+  await verifyPaste(driver, url, false);
+}
+
+async function verifyPaste(driver: Driver, url: string, selection: boolean): Promise<void> {
+  await tap(driver, 'profile-form-cancel-btn');
+  await gone(driver, 'sheet-title');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Details still closing');
+  await tap(driver, 'profiles-add-btn');
+  await tap(driver, 'add-menu-subscription');
+  const field = await required(driver, 'sheet-sub-url-input');
+  if (!await driver.waitForIdle(500, 3500)) throw new Error('Subscription sheet still opening');
+  await tap(driver, 'sheet-paste-btn');
+  const deadline = Date.now() + 3000;
+  while (true) {
+    const text = await field.getText();
+    if (selection ? text.length > 0 && url.includes(text) : text === url) break;
+    if (Date.now() >= deadline) throw new Error(selection ? 'Wrong selection paste' : 'Wrong full URL paste');
+    await driver.delayMs(100);
+  }
+  await tap(driver, 'profile-form-cancel-btn');
+  await gone(driver, 'sheet-sub-url-input');
+  if (!await driver.waitForIdle(400, 3500)) throw new Error('Paste sheet still closing');
+}
+
 export async function profileSubscriptions(driver: Driver): Promise<void> {
   await tab(driver, 'profiles');
   await required(driver, 'profiles-refresh-all-btn');
@@ -406,6 +455,7 @@ export async function profileSubscriptions(driver: Driver): Promise<void> {
     await driver.delayMs(900);
     const baseline = await geometry(driver);
     await checkSurfaces(driver, 'subscriptions', baseline, 0, false, wide);
+    await copyDetails(driver, 1, 'https://profile.invalid/ui-b');
     await catalogFeedback(driver, false);
     if (!applyApplicationColorMode(ctx, 'dark')) throw new Error('Dark mode rejected');
     app.setFontSizeScale(1.3);
@@ -416,6 +466,7 @@ export async function profileSubscriptions(driver: Driver): Promise<void> {
     }
     const large = await geometry(driver);
     await checkSurfaces(driver, 'large-dark', large, 0, true, wide);
+    await copyDetails(driver, 0, 'https://profile.invalid/ui-b/second');
     await catalogFeedback(driver, true);
     await tap(driver, 'profile-select-1');
     await checkSurfaces(driver, 'large-dark-selected', large, 1, true, wide);

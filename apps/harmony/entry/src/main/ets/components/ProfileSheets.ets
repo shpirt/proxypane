@@ -37,6 +37,7 @@ export struct ProfileSheets {
   @Require @Param catalog: ProfileSnapshot;
   @Require @Param session: SessionPresentation;
   @Param controller: UiProfileController | undefined = undefined;
+  @Event onCopyUrl: (url: string) => void = (): void => {};
   @Event onManage: () => void = (): void => {};
 
   @Local private addName: string = '';
@@ -332,7 +333,7 @@ export struct ProfileSheets {
         } else if (this.forms.sheet.kind === 'edit') {
           this.editContent()
         } else if (this.forms.sheet.kind === 'info') {
-          ProfileInfoSheet({ profile: this.target(),
+          ProfileInfoSheet({ profile: this.target(), onCopyUrl: this.onCopyUrl,
             notice: this.session.profileNotice(this.forms.sheet.profileId, this.catalog),
             subscriptionUrl: this.controller?.subscriptionUrl(this.target()?.id ?? '') ?? '' })
         } else if (this.forms.sheet.kind === 'add') {

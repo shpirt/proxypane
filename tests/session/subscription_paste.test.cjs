@@ -2,10 +2,31 @@ const assert = require('node:assert/strict');
 const { fake, load } = require('./resolve.cjs');
 
 let open;
-fake('@kit.BasicServicesKit', { pasteboard: { getSystemPasteboard: () => open() } });
-const { SubscriptionPaste } = load('SubscriptionPaste');
+fake('@kit.BasicServicesKit', { pasteboard: {
+  getSystemPasteboard: () => open(),
+  MIMETYPE_TEXT_PLAIN: 'text/plain',
+  ShareOption: { LOCALDEVICE: 1 },
+  createData: (mime, value) => ({
+    mime, value, getProperty: () => ({ shareOption: 2, tag: 'original' }),
+    setProperty(property) { this.property = property; }
+  })
+} });
+const { SubscriptionPaste, copySubscriptionUrl } = load('SubscriptionPaste');
 
 async function run() {
+  const link = 'https://example.invalid/path?q=%2F%2B&inline=true#part';
+  const writes = [];
+  open = () => ({ setData: async data => { writes.push(data); } });
+  assert.equal(await copySubscriptionUrl(''), '');
+  assert.equal(writes.length, 0);
+  assert.equal(await copySubscriptionUrl(link), '已复制');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].mime, 'text/plain');
+  assert.equal(writes[0].value, link);
+  assert.deepEqual(writes[0].property, { shareOption: 1, tag: 'original' });
+  open = () => ({ setData: async () => { throw new Error(link); } });
+  assert.equal(await copySubscriptionUrl(link), '复制订阅链接失败');
+
   const paste = new SubscriptionPaste();
   const urls = [], errors = [];
   let current = true;
@@ -61,7 +82,7 @@ async function run() {
     assert.deepEqual(urls, []);
     assert.deepEqual(errors, []);
   }
-  console.log('PASS subscription paste authorization, platform failures and stale callbacks');
+  console.log('PASS local subscription copy, paste authorization, platform failures and stale callbacks');
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });

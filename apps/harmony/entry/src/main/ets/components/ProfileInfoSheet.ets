@@ -12,7 +12,7 @@ interface ProfileInfoRow {
   label: string;
   value: string;
   valueColor: Resource;
-  copyable?: boolean;
+  copyMode?: 'url' | 'none';
 }
 
 @ComponentV2
@@ -26,7 +26,7 @@ struct ProfileFeedback {
       Text(this.message)
         .id(this.valueId)
         .wordBreak(WordBreak.BREAK_WORD)
-        .copyOption(CopyOptions.InApp)
+        .copyOption(CopyOptions.LocalDevice)
         .fontSize(ThemeFont.rowValue)
         .fontColor(this.color)
         .width('100%')
@@ -39,6 +39,7 @@ struct ProfileFeedback {
 
 @ComponentV2
 export struct ProfileInfoSheet {
+  @Event onCopyUrl: (url: string) => void = (): void => {};
   @Param subscriptionUrl: string = '';
   @Param profile: ProfileMeta | undefined = undefined;
   @Require @Param notice: ProfileNotice;
@@ -79,21 +80,38 @@ export struct ProfileInfoSheet {
 
   @Builder
   private buildKvRow(row: ProfileInfoRow) {
-    Row({ space: 12 }) {
+    Row() {
       Text(row.label)
+        .margin({ right: 12 })
         .fontSize(ThemeFont.rowValue)
         .fontColor(ThemeColors.textMuted)
       Text(row.value)
         .wordBreak(WordBreak.BREAK_ALL)
-        .copyOption(row.copyable === false ? CopyOptions.None : CopyOptions.InApp)
+        .copyOption(row.copyMode === 'none' ? CopyOptions.None : CopyOptions.LocalDevice)
         .fontSize(ThemeFont.rowValue)
         .fontColor(row.valueColor)
         .textAlign(TextAlign.End)
         .layoutWeight(1)
+      if (row.copyMode === 'url') {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.square_and_square'))
+            .fontSize(18)
+            .fontColor([ThemeColors.textMuted])
+        }
+        .id('profile-info-copy-url')
+        .width(40)
+        .height(40)
+        .padding(0)
+        .margin({ left: 4 })
+        .backgroundColor(Color.Transparent)
+        .accessibilityText(tr('copy_item', [row.label]))
+        .onClick((): void => this.onCopyUrl(row.value))
+      }
     }
     .width('100%')
     .constraintSize({ minHeight: ThemeSpacing.rowMinHeight - 4 })
-    .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+    .padding(row.copyMode === 'url' ? { left: 16, right: 6, top: 4, bottom: 4 } :
+      { left: 16, right: 16, top: 10, bottom: 10 })
     .alignItems(VerticalAlign.Center)
   }
 
@@ -126,7 +144,7 @@ export struct ProfileInfoSheet {
               value: this.profile.source === 'subscription' ?
                 (this.subscriptionUrl || tr('subscription_url_temporarily_unreadable')) : tr('local_json_file'),
               valueColor: ThemeColors.textSecondary,
-              copyable: this.profile.source !== 'subscription' || this.subscriptionUrl.length > 0
+              copyMode: this.profile.source === 'subscription' ? (this.subscriptionUrl ? 'url' : 'none') : undefined
             })
             Divider().strokeWidth('1px').color(ThemeColors.divider).margin({ left: 16 })
           }

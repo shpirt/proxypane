@@ -422,6 +422,7 @@
     {"name": "disconnect_and_delete", "value": "Disconnect and delete"},
     {"name": "delete", "value": "Delete"},
     {"name": "active_count", "value": "{0} active"},
+    {"name": "copied", "value": "Copied"},
     {"name": "copied_item", "value": "Copied {0}"},
     {"name": "copy_failed", "value": "Could not copy {0}"},
     {"name": "could_not_apply_routing_policy", "value": "Could not switch modes. Try again."},

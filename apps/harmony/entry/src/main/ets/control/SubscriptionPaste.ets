@@ -2,6 +2,20 @@ import { tr } from '@proxypane/contract';
 import { pasteboard } from '@kit.BasicServicesKit';
 
 
+export async function copySubscriptionUrl(url: string): Promise<string> {
+  if (!url) return '';
+  try {
+    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, url);
+    const property = data.getProperty();
+    property.shareOption = pasteboard.ShareOption.LOCALDEVICE;
+    data.setProperty(property);
+    await pasteboard.getSystemPasteboard().setData(data);
+    return tr('copied');
+  } catch (_error) {
+    return tr('copy_failed', [tr('subscription_url')]);
+  }
+}
+
 /** One per sheet. Typing, leaving, or a newer click (including denial) supersedes a pending read. */
 export class SubscriptionPaste {
   private sequence: number = 0;
