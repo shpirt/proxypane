@@ -45,6 +45,12 @@ class FakeEndpoint {
     if (this.autoClose) setTimeout(() => this.onEvent('closed', client, reason), 1);
     return true;
   }
+  async consumeStop(client) {
+    await tick();
+    assert.equal(this.last(client).snapshot.phase, 'ending');
+    this.events.push('peer-close:' + client);
+    this.onEvent('closed', client, 'peer closed');
+  }
   async stop() { this.events.push('stop'); }
   accept(client) { this.onEvent('accepted', client, ''); }
   connect(client) {
@@ -379,6 +385,42 @@ async function checkSharedSelectionChange(routingMode, action, rebuild = false) 
     await client.close();
     if (host.snapshot().session.state === 'Connected') endpoint.frame(1, request(3, 'stop'));
     await tick();
+  }
+}
+
+// Sending a terminal reply only queues it. The transport can notify the UI of
+// server close before it delivers the queued frames to the ArkTS thread.
+async function checkStopDelivery(peerCloses) {
+  const { mock } = require('node:test');
+  mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1 });
+  try {
+    const { host, endpoint, driver, exits } = hostFixture({ flushMs: 200 });
+    host.open();
+    endpoint.connect(1);
+    endpoint.frame(1, request(1, 'start', { start: { op: OP, profileRef: REF } }));
+    await tick();
+    endpoint.connect(2);
+    endpoint.frame(1, request(2, 'stop', { expectedOp: OP }));
+    driver.released.resolve();
+    await tick();
+    assert.equal(endpoint.last(1).snapshot.phase, 'ending');
+    mock.timers.tick(1);
+    await tick();
+    assert.ok(endpoint.events.includes('close:2:service_ending'), 'unrelated peer should drain immediately');
+    assert.ok(!endpoint.events.includes('close:1:service_ending'), 'stop caller must get a chance to consume the reply');
+    mock.timers.tick(5);
+    await tick();
+    assert.equal(exits.length, 0);
+    if (peerCloses) {
+      endpoint.onEvent('closed', 1, 'peer closed');
+    } else {
+      mock.timers.tick(195);
+    }
+    await tick();
+    assert.equal(exits.length, 1);
+    assert.equal(endpoint.events.includes('close:1:service_ending'), !peerCloses);
+  } finally {
+    mock.timers.reset();
   }
 }
 
@@ -718,6 +760,7 @@ async function main() {
       assert.equal(f.driver.releases, shouldStop ? 1 : 0, scenario);
       if (!shouldStop) f.endpoint.frame(1, request(3, 'stop'));
       f.driver.released.resolve();
+      if (!shouldStop || scenario === 'manual') await f.endpoint.consumeStop(1);
       await sleep(35);
       assert.equal(f.driver.releases, 1);
       assert.equal(f.exits.length, 1);
@@ -737,6 +780,7 @@ async function main() {
     await tick();
     f.endpoint.frame(1, request(2, 'stop'));
     f.driver.released.reject(new Error('private'));
+    await f.endpoint.consumeStop(1);
     await sleep(40);
     assert.deepEqual(events, ['release_started', 'cleanup_failed', 'exit_requested']);
   }
@@ -798,12 +842,13 @@ async function main() {
     f.endpoint.frame(1, request(6, 'stop'));
     assert.equal(f.endpoint.last(1).error, 'already_stopping');
     f.driver.released.resolve();
+    await f.endpoint.consumeStop(1);
     await sleep(40);
     const stopReply = f.endpoint.sent.find(item => item.response.id === 5).response;
     assert.equal(stopReply.ok, true);
     assert.equal(stopReply.snapshot.session.state, 'Idle');
     assert.equal(stopReply.snapshot.phase, 'ending'); // the client learns the Extension is ending
-    assert.ok(f.endpoint.events.lastIndexOf('send:1') < f.endpoint.events.indexOf('close:1:service_ending'));
+    assert.ok(f.endpoint.events.lastIndexOf('send:1') < f.endpoint.events.indexOf('peer-close:1'));
     assert.equal(f.exits.length, 1);
     assert.deepEqual(f.endpoint.events.slice(-2), ['stop', 'platform-exit']);
     // The released process never hosts another session, even for a new op.
@@ -925,6 +970,7 @@ async function main() {
     assert.deepEqual(a.calls, ['read', 'vpn-create', 'native-start:41']);
     assert.equal(JSON.parse(a.binding.config).inbounds[0].type, 'tun');
     a.endpoint.frame(1, request(3, 'stop'));
+    await a.endpoint.consumeStop(1);
     await sleep(40);
     assert.equal(a.endpoint.sent.find(item => item.response.id === 3).response.snapshot.session.state, 'Idle');
     assert.deepEqual(a.calls, ['read', 'vpn-create', 'native-start:41', 'native-cancel', 'native-stop', 'native-drain',
@@ -1616,6 +1662,7 @@ async function main() {
     await sleep(10);
     const stopResp = endpoint.sent.find(item => item.response && item.response.id === 15).response;
     assert.equal(stopResp.ok, true);
+    await endpoint.consumeStop(1);
 
     while (pendingGroups.length > 0) pendingGroups.shift()();
     await sleep(40);
@@ -1745,6 +1792,7 @@ async function main() {
 
     endpoint.frame(1, request(11, 'stop'));
     driver.released.resolve();
+    await endpoint.consumeStop(1);
     await sleep(40);
     assert.equal(exit.calls, 1);
   }
@@ -1795,6 +1843,8 @@ async function main() {
       process.off('unhandledRejection', listener);
     }
   }
+  await checkStopDelivery(true); // rejects: close stop caller immediately
+  await checkStopDelivery(false);
   console.log('PASS: Extension host protocol, UI stop outcomes, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
 process.exitCode = 1;
