@@ -245,6 +245,18 @@ export async function editProfile(driver: Driver): Promise<void> {
 export async function profiles(driver: Driver): Promise<void> {
   await tab(driver, 'profiles');
   await required(driver, 'profile-card-0');
+  await tap(driver, 'profiles-add-btn');
+  await tap(driver, 'add-menu-local');
+  const rejection = ON.text(await appLabel('profile_import_core_failed'));
+  if (!await driver.waitForComponent(rejection, 3000)) throw new Error('Missing import rejection toast');
+  const deadline = Date.now() + 5000;
+  while (await driver.findComponent(rejection)) {
+    if (Date.now() >= deadline) throw new Error('Import rejection did not disappear');
+    await driver.delayMs(100);
+  }
+  await gone(driver, 'profiles-error-banner');
+  await selected(driver, 'profile-select-0', true);
+  await inside(driver, 'profile-select-0', 'UI-A');
   await tap(driver, 'profiles-refresh-all-btn');
   if (!await driver.waitForComponent(ON.text(await appLabel('no_subscriptions_to_update')), 2000)) {
     throw new Error('Missing no-subscriptions toast');

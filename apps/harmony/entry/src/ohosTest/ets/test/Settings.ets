@@ -276,9 +276,11 @@ async function checkAppScope(driver: Driver, key: string): Promise<void> {
 
 export async function appsWithoutProfiles(driver: Driver): Promise<void> {
   await tap(driver, 'home-import-local-btn');
-  if (!await driver.waitForComponent(ON.id('home-profile-error-banner').text(await appLabel('error_invalid_json')), 3000)) {
-    throw new Error('Missing invalid import feedback before checking app scope');
+  if (!await driver.waitForComponent(ON.text(await appLabel('error_invalid_json')), 3000)) {
+    throw new Error('Missing first import toast');
   }
+  await gone(driver, 'home-profile-error-banner');
+  await required(driver, 'home-import-local-btn');
   await openSetting(driver, 'app-proxy');
   await checkAppScope(driver, 'no_profiles_yet');
 }

@@ -20,7 +20,6 @@ export interface PickedJsonFile {
 }
 
 type ApplyResult = 'applied' | 'disconnected' | 'unconfirmed' | 'offline';
-type SelectionFailureDisplay = 'banner' | 'toast';
 
 interface ProfileSession {
   runningId: string;
@@ -111,7 +110,6 @@ export class UiProfileController {
   // scoped to the affected subscription until the store has the result or the URL changes.
   private readonly pendingRefreshErrors = new Map<string, PendingRefreshError>();
   private catalogError: string = '';
-  private actionError: string = '';
   // Drafts can change while the accepted operation still owns the storage write.
   private addDraftRevision: number = 0;
   private editDraftRevision: number = 0;
@@ -121,7 +119,6 @@ export class UiProfileController {
   }
 
   snapshot(): UiProfileState {
-    const errorCode = this.catalogError || this.actionError;
     return {
       profiles: this.profiles,
       selectedProfileId: this.selectedProfileId,
@@ -131,7 +128,7 @@ export class UiProfileController {
       writeBlocked: this.writeBlocked,
       refreshingProfileId: this.refreshingProfileId,
       catalogReadFailed: this.catalogError.length > 0,
-      profileErrorText: errorCode ? this.ports.describeError(errorCode) : ''
+      profileErrorText: this.catalogError ? this.ports.describeError(this.catalogError) : ''
     };
   }
 
@@ -306,26 +303,20 @@ export class UiProfileController {
     this.emit();
   }
 
-  runSelect(id: string, failureDisplay: SelectionFailureDisplay = 'banner'): void {
-    this.runProfile((): Promise<void> => this.select(id, failureDisplay));
+  runSelect(id: string): void {
+    this.runProfile((): Promise<void> => this.select(id));
   }
 
-  private async select(id: string, failureDisplay: SelectionFailureDisplay): Promise<void> {
+  private async select(id: string): Promise<void> {
     const session = this.captureSession();
     let meta: ProfileMeta;
     try {
       meta = await this.ports.manager.select(id);
     } catch (error) {
       this.ports.onShow('message', formatProfileActionLog('Select failed', error as Object));
-      if (failureDisplay === 'toast') {
-        this.ports.onToast(this.ports.translate('profile_selection_failed'));
-      } else {
-        this.actionError = profileActionCode(error as Object);
-        this.emit();
-      }
+      this.ports.onToast(this.ports.translate('profile_selection_failed'));
       return;
     }
-    this.actionError = '';
     if (await this.readCatalog() === this.refreshGeneration &&
       (this.catalogError || this.selectedProfileId === meta.id)) {
       await this.finishChange(session, meta, '');
@@ -353,7 +344,6 @@ export class UiProfileController {
       }
       const selectAfter = await this.shouldSelectAfterImport();
       const outcome: ProfileOperationResult = await this.ports.manager.importFile(picked.name, picked.content, selectAfter);
-      this.actionError = '';
       const notes = formatImportNotes(outcome.notes);
       this.ports.onShow('message', `Imported${notes}`);
       await this.refresh();
@@ -364,11 +354,13 @@ export class UiProfileController {
 
   private importFailed(prefix: string, error: Object): void {
     const code = profileActionCode(error);
-    this.actionError = code;
     this.ports.onShow('message', formatProfileActionLog(prefix, error));
-    this.emit();
-    // The inline banner keeps any existing catalog failure until the next successful read.
-    if (this.catalogError && this.catalogError !== code) this.ports.onToast(this.ports.describeError(code));
+    if (code === 'invalid_config' || code.startsWith('core_check:')) {
+      this.ports.onToast(this.ports.translate('profile_import_core_failed'));
+    } else {
+      this.ports.onToast(code === 'store_error' ? this.ports.translate('profile_import_failed') :
+        this.ports.describeError(code));
+    }
   }
 
   private subscriptionUrlError(url: string): string {
@@ -397,7 +389,6 @@ export class UiProfileController {
       try {
         const selectAfter = await this.shouldSelectAfterImport();
         const outcome = await this.ports.manager.addSubscription(finalName, trimmedUrl, selectAfter, session?.current);
-        this.actionError = '';
         this.ports.onShow('message', `profile.subscription_added notes=${outcome.notes.length}`);
         await this.refresh();
         if (revision === this.addDraftRevision) onSuccess();
@@ -538,7 +529,6 @@ export class UiProfileController {
           return;
         }
         const outcome = await this.ports.manager.replaceLocalProfile(id, picked.content);
-        this.actionError = '';
         if (await this.readCatalog() !== this.refreshGeneration) return;
         const changed = outcome.changed !== false;
         await this.finishChange(changed ? session : undefined, outcome.meta, changed ?
@@ -559,27 +549,23 @@ export class UiProfileController {
     const affectsRunning = this.isRunningProfile(id);
     this.ports.confirmDelete(target.name, affectsRunning, (): void => {
       this.runProfile(async (): Promise<void> => {
-        if (this.isRunningProfile(id)) {
-          const stopped = await this.ports.disconnectVpn();
-          if (!stopped) {
-            this.actionError = 'vpn_active_disconnect_required';
-            this.emit();
+        try {
+          if (this.isRunningProfile(id) && !await this.ports.disconnectVpn()) {
+            this.ports.onToast(this.ports.describeError('vpn_active_disconnect_required'));
             return;
           }
-        }
-        try {
           await this.ports.manager.deleteProfile(id);
           this.pendingRefreshErrors.delete(id);
           this.ports.onProfileDeleted(id);
-          this.actionError = '';
           this.ports.onShow('message', 'Profile deleted');
           await this.refresh();
           this.ports.onToast(this.ports.translate('profile_deleted'));
           this.emit();
         } catch (error) {
-          this.actionError = profileActionCode(error as Object);
           this.ports.onShow('message', formatProfileActionLog('Delete failed', error as Object));
-          this.emit();
+          const code = profileActionCode(error as Object);
+          this.ports.onToast(code === 'store_error' ? this.ports.translate('profile_delete_failed') :
+            this.ports.describeError(code));
         }
       });
     });
@@ -625,7 +611,6 @@ export class UiProfileController {
         await this.ports.manager.editProfile(target.id, changes);
         if (changes.subscriptionUrl !== undefined) this.pendingRefreshErrors.delete(target.id);
       }
-      this.actionError = '';
       this.ports.onToast(this.ports.translate('profile_updated'));
       await this.refresh();
       if (revision === this.editDraftRevision) onSuccess();
