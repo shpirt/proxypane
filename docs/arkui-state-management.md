@@ -22,6 +22,7 @@
 ### 双向绑定与监听时机
 
 - [系统组件双向绑定](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-new-binding/)用可写状态，例如 `.bindSheet(this.showDetail!!, ...)`。在 API 26 的[技术信息弹窗复验](evidence/2026-12-21-v2-monitoring.md#失败对照)中，系统返回后再次打开失败。此类弹窗改用单向显示参数，在 `onWillDismiss` 中先清除显示状态，再调用 `action.dismiss()`。验证按钮关闭、手势下滑和系统返回都同步清除显示状态，再次打开仍有效。
+- 对直接确认关闭的半模态，设置 `onWillSpringBackWhenDismiss: skipSheetSpringBack`，避免下滑松手后先回弹再退场。需要拦截关闭的弹层应单独处理取消时的归位。
 - [监听时序](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-new-syncmonitor/)会影响滚动和焦点。`@Monitor` 异步执行，同一轮多次修改可能合并。如果后续语句必须立即读到结果，优先在写入处显式处理，确需同步监听时评估 `@SyncMonitor`。同步回调也不能证明布局已完成，依赖几何位置的动作要等组件就绪。
 
 ### 弹层退场期间的再次打开

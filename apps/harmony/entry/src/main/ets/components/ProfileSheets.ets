@@ -1,5 +1,5 @@
 import { window } from '@kit.ArkUI';
-import { SheetRequests } from '../control/SheetRequests';
+import { SheetRequests, skipSheetSpringBack } from '../control/SheetRequests';
 import { tr } from '@proxypane/contract';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
 import { SessionPresentation } from '../control/SessionPresentation';
@@ -171,6 +171,7 @@ export struct ProfileSheets {
       showClose: false,
       keyboardAvoidMode: avoidMode,
       backgroundColor: this.forms.sheet.kind === 'switch' ? ThemeColors.bgCard : ThemeColors.bgCanvas,
+      onWillSpringBackWhenDismiss: skipSheetSpringBack,
       onWillDismiss: (action: DismissSheetAction): void => {
         // A catalog update can re-evaluate bindSheet before the exit animation ends.
         this.forms.sheet = this.forms.sheet.close();

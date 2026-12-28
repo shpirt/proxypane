@@ -1,3 +1,4 @@
+import { skipSheetSpringBack } from '../control/SheetRequests';
 import { LogEmptyState } from './LogEmptyState';
 import { ToolbarAction } from './ToolbarAction';
 import { UtilityHeader } from './UtilityHeader';
@@ -408,6 +409,7 @@ export struct ProcessLogPanel {
       height: SheetSize.FIT_CONTENT,
       preferType: SheetType.CENTER,
       dragBar: true,
+      onWillSpringBackWhenDismiss: skipSheetSpringBack,
       onWillDismiss: (action: DismissSheetAction): void => {
         this.showTechnicalInfo = false;
         action.dismiss();

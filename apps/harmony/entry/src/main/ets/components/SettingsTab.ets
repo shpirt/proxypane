@@ -1,4 +1,4 @@
-import { SheetRequests } from '../control/SheetRequests';
+import { SheetRequests, skipSheetSpringBack } from '../control/SheetRequests';
 import { SettingsDraft } from '../control/Language';
 import { LanguagePreference, tr } from '@proxypane/contract';
 import { LanguageSheet, languageLabel } from './LanguageSheet';
@@ -191,6 +191,7 @@ export struct SettingsTab {
 
   private sheetOptions(): SheetOptions {
     return {
+      onWillSpringBackWhenDismiss: skipSheetSpringBack,
       onWillDismiss: (action: DismissSheetAction): void => {
         this.showSheet = false;
         action.dismiss();

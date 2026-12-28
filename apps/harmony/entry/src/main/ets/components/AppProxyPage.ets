@@ -1,4 +1,4 @@
-import { SheetRequests } from '../control/SheetRequests';
+import { SheetRequests, skipSheetSpringBack } from '../control/SheetRequests';
 import { LengthMetrics, window } from '@kit.ArkUI';
 import { SettingsDraft } from '../control/Language';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
@@ -747,6 +747,7 @@ export struct AppProxyPage {
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.bottomInset > 0 ? [LayoutSafeAreaEdge.BOTTOM] : [])
     .backgroundColor(ThemeColors.bgCanvas)
     .bindSheet(this.showManualBundleSheet, this.buildManualBundleSheet(), {
+      onWillSpringBackWhenDismiss: skipSheetSpringBack,
       onWillDismiss: (action: DismissSheetAction): void => {
         this.showManualBundleSheet = false;
         action.dismiss();
