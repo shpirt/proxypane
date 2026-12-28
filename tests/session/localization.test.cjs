@@ -154,12 +154,24 @@ const probe = new SettingsDraft();
 const bundle = new SettingsDraft();
 const active = new Set();
 const change = (draft, open) => open ? active.add(draft) : assert.ok(active.delete(draft));
-probe.open(change);
+// An interrupted exit keeps the original editing owner until the final close.
+const edits = [];
+probe.open((draft, editing) => {
+  edits.push(editing);
+  change(draft, editing);
+});
 probe.open(fail);
+assert.deepEqual(edits, [true]);
 bundle.open(change);
 probe.close();
 probe.close();
+assert.deepEqual(edits, [true, false]);
 assert.deepEqual([...active], [bundle]);
+// A later session must use its own listener.
+probe.open(change);
+assert.ok(active.has(probe));
+probe.close();
+assert.deepEqual(edits, [true, false]);
 bundle.close();
 assert.equal(active.size, 0);
 

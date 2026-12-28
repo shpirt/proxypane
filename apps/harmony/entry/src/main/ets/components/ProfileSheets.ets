@@ -1,5 +1,5 @@
 import { window } from '@kit.ArkUI';
-import { SheetRequests, skipSheetSpringBack } from '../control/SheetRequests';
+import { skipSheetSpringBack } from '../control/SheetDismiss';
 import { tr } from '@proxypane/contract';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
 import { SessionPresentation } from '../control/SessionPresentation';
@@ -16,15 +16,14 @@ import { SwitchProfileSheet } from './SwitchProfileSheet';
 // All entry points share one sheet transition. Each draft stays inside ProfileSheets.
 @ObservedV2
 export class ProfileForms {
-  readonly requests: SheetRequests<ProfileSheet> = new SheetRequests<ProfileSheet>();
+  prepareReopen?: (target: ProfileSheet) => boolean;
   @Trace sheet: ProfileSheet = new ProfileSheet();
 
   open(kind: ProfileSheetKind, id: string = ''): void {
-    const target = new ProfileSheet().open(kind, id);
-    if (!target.presented()) return;
-    if (this.requests.openNow(target, this.sheet.kind !== 'none', this.sheet.presented())) {
-      this.sheet = target;
-    }
+    const target = this.sheet.open(kind, id);
+    if (target === this.sheet) return;
+    if (this.sheet.kind !== 'none' && !this.prepareReopen?.(target)) return;
+    this.sheet = target;
   }
 }
 
@@ -49,9 +48,18 @@ export struct ProfileSheets {
   private readonly sheetScroll: Scroller = new Scroller();
   private disposed: boolean = false;
 
+  aboutToAppear(): void {
+    this.forms.prepareReopen = (target: ProfileSheet): boolean => {
+      if (!this.isCurrent() ||
+        !target.canReopen(this.catalog.writeBlocked, this.catalog.find(target.profileId) !== undefined)) return false;
+      this.clearDraft();
+      return true;
+    };
+  }
+
   aboutToDisappear(): void {
     this.disposed = true;
-    this.forms.requests.take();
+    this.forms.prepareReopen = undefined;
   }
 
   private target(): ProfileMeta | undefined {
@@ -62,7 +70,13 @@ export struct ProfileSheets {
     const sheet = this.forms.sheet;
     const cleared = sheet.dismissed();
     if (this.disposed || cleared === sheet) return;
-    const kind = sheet.kind;
+    this.clearDraft();
+    this.forms.sheet = cleared;
+    this.onDismissed();
+  }
+
+  private clearDraft(): void {
+    const kind = this.forms.sheet.kind;
     if (kind === 'add' || kind === 'edit') {
       this.generation += 1;
       this.formError = '';
@@ -76,10 +90,6 @@ export struct ProfileSheets {
         this.controller?.updateEditDraft();
       }
     }
-    const next = this.forms.requests.take();
-    this.forms.sheet = next && this.isCurrent() &&
-      next.canReopen(this.catalog.writeBlocked, this.catalog.find(next.profileId) !== undefined) ? next : cleared;
-    this.onDismissed();
   }
 
   private title(): string {
@@ -172,10 +182,9 @@ export struct ProfileSheets {
       keyboardAvoidMode: avoidMode,
       backgroundColor: this.forms.sheet.kind === 'switch' ? ThemeColors.bgCard : ThemeColors.bgCanvas,
       onWillSpringBackWhenDismiss: skipSheetSpringBack,
-      onWillDismiss: (action: DismissSheetAction): void => {
+      onWillDismiss: (): void => {
         // A catalog update can re-evaluate bindSheet before the exit animation ends.
         this.forms.sheet = this.forms.sheet.close();
-        action.dismiss();
       },
       onDisappear: (): void => { this.dismissed(); }
     };
@@ -186,7 +195,7 @@ export struct ProfileSheets {
     if (this.subscriptionForm()) this.sheetScroll.scrollEdge(sheet.kind === 'add' ? Edge.Top : Edge.Bottom);
   }
 
-  // close() hides the form before onDisappear invalidates its draft revision.
+  // close() hides the form before reopening or final dismissal invalidates its draft revision.
   private showInline(sheet: ProfileSheet, message: string): boolean {
     if (this.disposed || this.forms.sheet !== sheet) return false;
     this.formError = message;
@@ -222,6 +231,8 @@ export struct ProfileSheets {
       subUrl: this.url,
       profileBusy: this.catalog.busy,
       sheetGen: this.generation,
+      isCurrentDraft: (generation: number): boolean => !this.disposed && generation === this.generation &&
+        this.forms.sheet.visible('add'),
       error: this.formError,
       onNameChange: (value: string): void => {
         if (!this.forms.sheet.visible('add') || value === this.addName) return;
@@ -250,6 +261,8 @@ export struct ProfileSheets {
       draftUrl: this.editUrl ?? this.controller?.subscriptionUrl(this.target()?.id ?? '') ?? '',
       busy: this.catalog.busy,
       sheetGen: this.generation,
+      isCurrentDraft: (generation: number): boolean => !this.disposed && generation === this.generation &&
+        this.forms.sheet.visible('edit') && this.target() !== undefined,
       error: this.formError,
       onNameChange: (value: string): void => {
         if (!this.forms.sheet.visible('edit') || value === (this.editName ?? this.target()?.name)) return;

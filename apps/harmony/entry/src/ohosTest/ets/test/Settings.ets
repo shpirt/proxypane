@@ -146,9 +146,13 @@ export async function settings(driver: Driver): Promise<void> {
     await tap(driver, close);
     await dismissed(driver, signals, reopened);
   }
-  await openSetting(driver, 'dns');
-  await required(driver, 'dns-profile-btn');
-  await reopenDuringExit(driver, 'dns', 'dns-profile-btn');
+  await openSetting(driver, 'language');
+  await required(driver, 'language-en');
+  const beforeReopen = signals.dismissals;
+  await reopenDuringExit(driver, 'settings', 'dns-profile-btn');
+  await gone(driver, 'language-en');
+  await reopenDuringExit(driver, 'settings', 'dns-profile-btn');
+  if (signals.dismissals !== beforeReopen) throw new Error('Settings cleaned up during reopen');
   await rejectPolicy(driver, 'profile_apply_required', 'error_profile_apply_required', async (): Promise<void> => {
     const beforeDismiss = signals.dismissals;
     await tap(driver, 'dns-prefer4-btn');
@@ -205,14 +209,15 @@ export async function settings(driver: Driver): Promise<void> {
   if (!checked || Math.abs((await checked.getBounds()).top - title.top) > 2) throw new Error('Title moved');
   if (before.left !== after.left || Math.abs(before.top - after.top) > 2) throw new Error('Header moved');
   const previous = signals.dismissals;
-  await driver.pressBack();
-  await keyboard(driver, false);
-  if (!await driver.waitForIdle(400, 3500)) throw new Error('Probe keyboard still closing');
-  if (await driver.findComponent(ON.id(close))) await driver.pressBack();
-  await gone(driver, close);
-  await dismissed(driver, signals, previous);
-  await tap(driver, 'settings-probe-url-row');
-  await required(driver, close);
+  const ctx = (await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()).context;
+  const win = await window.getLastWindow(ctx);
+  if (win.getWindowAvoidArea(window.AvoidAreaType.TYPE_KEYBOARD).bottomRect.height > 0) {
+    await driver.pressBack();
+    await keyboard(driver, false);
+    if (!await driver.waitForIdle(400, 3500)) throw new Error('Probe keyboard still closing');
+  }
+  await reopenDuringExit(driver, 'settings', 'probe-preset-cf-btn');
+  if (signals.dismissals !== previous) throw new Error('Released probe draft during reopen');
   await onlyTick(driver, presets, 'probe-preset-cf-btn');
   await gone(driver, 'probe-url-input');
   await gone(driver, 'probe-sheet-error');
@@ -220,6 +225,7 @@ export async function settings(driver: Driver): Promise<void> {
   await tap(driver, close);
   await gone(driver, close);
   await dismissed(driver, signals, reopened);
+  if (signals.dismissals !== previous + 1) throw new Error('Expected one final probe dismissal');
   await openSetting(driver, 'theme');
   await tap(driver, 'theme-dark-btn');
   await gone(driver, close);
@@ -682,6 +688,14 @@ export async function catalog(driver: Driver): Promise<void> {
   await reopenDuringExit(driver, 'manual', 'manual-bundle-input');
   if (signals.dismissals !== previous) throw new Error('Released draft during reopen');
   if (await (await required(driver, 'manual-bundle-input')).getText() !== '') throw new Error('Stale manual draft');
+  const fresh = await driver.waitForComponent(ON.id('manual-bundle-input').focused(true), 3000);
+  if (!fresh || !signals.manualController || signals.manualController === controller) {
+    throw new Error('A02_REOPEN_FOCUS');
+  }
+  await driver.triggerKey(KeyCode.KEYCODE_1);
+  if (!await driver.waitForComponent(ON.id('manual-bundle-input').text('1'), 3000)) {
+    throw new Error('A02_REOPEN_INPUT');
+  }
   await gone(driver, 'manual-bundle-input-1');
   await gone(driver, 'manual-bundle-input-2');
   await tap(driver, 'manual-bundle-cancel-btn');

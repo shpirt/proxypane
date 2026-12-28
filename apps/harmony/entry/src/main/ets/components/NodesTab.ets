@@ -1,4 +1,4 @@
-import { skipSheetSpringBack } from '../control/SheetRequests';
+import { skipSheetSpringBack } from '../control/SheetDismiss';
 import { SettingsPresentation } from '../control/SettingsPresentation';
 import { LengthMetrics } from '@kit.ArkUI';
 import { ListSearchField } from './ListSearchField';
@@ -885,9 +885,8 @@ export struct NodesTab {
       detents: [SheetSize.FIT_CONTENT],
       dragBar: true,
       onWillSpringBackWhenDismiss: skipSheetSpringBack,
-      onWillDismiss: (action: DismissSheetAction): void => {
+      onWillDismiss: (): void => {
         this.showNodeSortSheet = false;
-        action.dismiss();
       },
       showClose: true,
       backgroundColor: ThemeColors.bgCanvas

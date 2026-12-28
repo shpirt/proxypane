@@ -77,7 +77,7 @@ export {
   AppProxyBentoSummary, ConnectionCounts, ConnectionRecord, ConnectionRowPresentation, ConnectionsSnapshot,
   ConnectionSortMode, ConnectionStateFilter, countConnections, displayConnectionTitle, filterAndSortConnections,
   formatAppProxyBento, formatClockTime, formatCompactBytes, formatConnectionChain, formatConnectionDuration,
-  formatInboundLabel, formatTransportLabel, hasDistinctDomain, isConnectionActive, matchesConnectionSearch,
+  formatInboundLabel, formatTransportLabel, hasDistinctDomain, isConnectionActive, matchesConnectionFilter, matchesConnectionSearch,
   parseUint64Safe, presentConnectionRow, stripDestinationPort
 } from './Connections';
 export {

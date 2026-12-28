@@ -1073,6 +1073,12 @@ async function main() {
   assert.equal(contract.matchesConnectionSearch(connActiveDown, 'network:'), true);
   assert.equal(contract.matchesConnectionSearch(connActiveDown, 'network:udp'), false);
 
+  // Reopen checks the latest record against the same tab and search as the list.
+  assert.equal(contract.matchesConnectionFilter(connActiveIdle, 'active', 'network:udp'), true);
+  assert.equal(contract.matchesConnectionFilter(connActiveDown, 'all', 'network:udp'), false);
+  assert.equal(contract.matchesConnectionFilter(connClosedIpSame, 'active', ''), false);
+  assert.equal(contract.matchesConnectionFilter(connClosedIpSame, 'closed', ''), true);
+  assert.equal(contract.matchesConnectionFilter(connActiveDown, 'closed', ''), false);
   const sortedRate = contract.filterAndSortConnections(allConns, 'active', '', 'rate');
   assert.deepEqual(sortedRate.map((c) => c.id), ['c1', 'c2', 'c3']);
   const sortedTotal = contract.filterAndSortConnections(allConns, 'all', '', 'total');

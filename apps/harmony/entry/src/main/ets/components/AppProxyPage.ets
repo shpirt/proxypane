@@ -1,4 +1,4 @@
-import { SheetRequests, skipSheetSpringBack } from '../control/SheetRequests';
+import { skipSheetSpringBack } from '../control/SheetDismiss';
 import { LengthMetrics, window } from '@kit.ArkUI';
 import { SettingsDraft } from '../control/Language';
 import { ProfileSnapshot } from '../control/ProfileCatalog';
@@ -33,11 +33,9 @@ export struct AppProxyPage {
   @Env(SystemProperties.WINDOW_SIZE) windowSize: window.SizeInVP;
   @Event onEditingChange: (draft: SettingsDraft, editing: boolean) => void = (): void => {};
   @Event isCurrent: () => boolean = (): boolean => true;
-  private readonly requests: SheetRequests<boolean> = new SheetRequests<boolean>();
   private readonly draft: SettingsDraft = new SettingsDraft();
 
   aboutToDisappear(): void {
-    this.requests.take();
     this.draft.close();
   }
 
@@ -504,11 +502,21 @@ export struct AppProxyPage {
     return tr(this.catalog.profiles.length === 0 ? 'no_profiles_yet' : 'no_profile_selected');
   }
 
+  private clearManualDraft(): void {
+    this.serial = 0;
+    this.reasonRow = undefined;
+    this.manualRows = [new ManualBundleRow(0, '')];
+    this.manualFocus = -1;
+    this.pendingFocus = -1;
+    this.inputError = '';
+  }
+
   private openAdd(manual: boolean): void {
     if (this.busy || !this.needsList()) return;
     if (!manual) {
       this.onOpenCatalog();
-    } else if (this.requests.openNow(manual, this.draft.active, this.showManualBundleSheet)) {
+    } else if (!this.showManualBundleSheet && this.isCurrent()) {
+      if (this.draft.active) this.clearManualDraft();
       this.draft.open(this.onEditingChange);
       this.showManualBundleSheet = true;
     }
@@ -748,22 +756,12 @@ export struct AppProxyPage {
     .backgroundColor(ThemeColors.bgCanvas)
     .bindSheet(this.showManualBundleSheet, this.buildManualBundleSheet(), {
       onWillSpringBackWhenDismiss: skipSheetSpringBack,
-      onWillDismiss: (action: DismissSheetAction): void => {
+      onWillDismiss: (): void => {
         this.showManualBundleSheet = false;
-        action.dismiss();
       },
       onDisappear: (): void => {
         if (this.showManualBundleSheet || !this.draft.active) return;
-        this.serial = 0;
-        this.reasonRow = undefined;
-        this.manualRows = [new ManualBundleRow(0, '')];
-        this.manualFocus = -1;
-        this.pendingFocus = -1;
-        this.inputError = '';
-        if (this.requests.take() && this.isCurrent() && !this.busy && this.needsList()) {
-          this.showManualBundleSheet = true;
-          return;
-        }
+        this.clearManualDraft();
         this.draft.close();
         if (this.isCurrent()) focusControl.requestFocus('app-proxy-open-manual-row');
       },

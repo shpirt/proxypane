@@ -25,23 +25,29 @@ def inject_pages(app, fixture):
     shutil.copyfile(app / 'entry/src/ohosTest/ets/test/MonitoringSignals.ets', root / 'control/MonitoringSignals.ets')
     shutil.copyfile(app / 'entry/src/ohosTest/ets/test/SettingsSignals.ets', root / 'control/SettingsSignals.ets')
     # Replay one entry request during the real exit, without relying on animation duration.
-    for page, key, request in (
-            ('ConnectionsDestination', 'detail', "this.openDetail('item0')"),
-            ('NodesTab', 'sort', 'this.showNodeSortSheet = true'),
-            ('ProfileSheets', 'profile', "this.forms.open('switch')"),
-            ('SettingsTab', 'dns', "this.openSheet(SettingsSheet.Dns, 'settings-dns-row')"),
-            ('AppProxyPage', 'manual', 'this.openAdd(true)')):
+    for page, key, request, shown in (
+            ('ConnectionsDestination', 'detail', "this.openDetail('item0')", 'this.showDetail'),
+            ('NodesTab', 'sort', 'this.showNodeSortSheet = true', 'this.showNodeSortSheet'),
+            ('ProfileSheets', 'profile',
+             "this.forms.open(this.forms.sheet.kind === 'add' ? 'add' : 'switch')", 'this.forms.sheet.presented()'),
+            ('SettingsTab', 'settings',
+             "if (this.activeSheet === SettingsSheet.Probe) { this.openSheet(SettingsSheet.Probe, 'settings-probe-url-row'); } "
+             "else { this.openSheet(SettingsSheet.Dns, 'settings-dns-row'); }", 'this.showSheet'),
+            ('AppProxyPage', 'manual', 'this.openAdd(true)', 'this.showManualBundleSheet')):
         owner = root / f'components/{page}.ets'
         owner.write_text("import { settingsSignals } from '../control/SettingsSignals';\n" + owner.read_text())
         if page in ('SettingsTab', 'AppProxyPage'):
             replace(owner, '        this.draft.close();', '        this.draft.close();\n        settingsSignals().dismissals++;')
-        anchor = '      onWillDismiss: (action: DismissSheetAction): void => {'
+        anchor = '      onWillDismiss: (): void => {'
         replace(owner, anchor, f"""      onWillDisappear: (): void => {{
         const signals = settingsSignals();
         signals.visibleSheet = '';
         if (signals.reopen !== '{key}') return;
-        signals.reopen = '';
-        Promise.resolve().then((): void => {{ {request}; }});
+        Promise.resolve().then((): void => {{
+          {request};
+          // A deferred request would eventually appear too. Require synchronous acceptance.
+          if ({shown}) signals.reopen = '';
+        }});
       }},
       onAppear: (): void => {{ settingsSignals().visibleSheet = '{key}'; }},
 """ + anchor)

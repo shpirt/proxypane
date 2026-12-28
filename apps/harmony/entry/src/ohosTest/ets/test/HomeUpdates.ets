@@ -1,7 +1,7 @@
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON } from '@kit.TestKit';
 import { window } from '@kit.ArkUI';
 import { appLabel, captureFeedback, inside, reopenDuringExit, required, restart, tab, tap } from './Actions';
-import { bounds, gone, openSetting } from './Checks';
+import { bounds, gone, keyboard, openSetting } from './Checks';
 
 async function publish(phase: string): Promise<void> {
   const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
@@ -38,6 +38,28 @@ async function traffic(driver: Driver, uptime: string, rx: string, tx: string,
   const total = await appLabel('session_bytes');
   await inside(driver, card, total.replace('{0}', downloaded));
   await inside(driver, card, total.replace('{0}', uploaded));
+}
+
+async function reopenSubscription(driver: Driver): Promise<void> {
+  await tab(driver, 'profiles');
+  await tap(driver, 'profiles-add-btn');
+  await tap(driver, 'add-menu-subscription');
+  const name = 'sheet-sub-name-input';
+  const url = 'sheet-sub-url-input';
+  await (await required(driver, name)).inputText('Discarded', { paste: true });
+  await (await required(driver, url)).inputText('invalid', { paste: true });
+  await tap(driver, 'sheet-add-sub-btn');
+  await required(driver, 'add-sheet-error');
+  await driver.pressBack();
+  await keyboard(driver, false);
+  await reopenDuringExit(driver, 'profile', url);
+  await gone(driver, 'add-sheet-error');
+  if (await (await required(driver, name)).getText() || await (await required(driver, url)).getText() ||
+    await (await required(driver, 'sheet-add-sub-btn')).isEnabled()) {
+    throw new Error('Reopened subscription retained an old draft');
+  }
+  await tap(driver, 'profile-form-cancel-btn');
+  await gone(driver, url);
 }
 
 export async function homeUpdates(driver: Driver): Promise<void> {
@@ -126,6 +148,8 @@ export async function homeUpdates(driver: Driver): Promise<void> {
   await inside(driver, 'home-profile-row', await appLabel('selected_profile'));
   await gone(driver, 'uptime-text');
   await gone(driver, 'disconnect-btn');
+
+  await reopenSubscription(driver);
 
   // The pages fixture keeps language in this process only. Exercise the real settings event.
   const original = await appLabel('home');

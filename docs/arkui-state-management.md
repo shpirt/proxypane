@@ -21,7 +21,7 @@
 
 ### 双向绑定与监听时机
 
-- [系统组件双向绑定](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-new-binding/)用可写状态，例如 `.bindSheet(this.showDetail!!, ...)`。在 API 26 的[技术信息弹窗复验](evidence/2026-12-21-v2-monitoring.md#失败对照)中，系统返回后再次打开失败。此类弹窗改用单向显示参数，在 `onWillDismiss` 中先清除显示状态，再调用 `action.dismiss()`。验证按钮关闭、手势下滑和系统返回都同步清除显示状态，再次打开仍有效。
+- [系统组件双向绑定](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-new-binding/)用可写状态，例如 `.bindSheet(this.showDetail!!, ...)`。在 API 26 的[技术信息弹窗复验](evidence/2026-12-21-v2-monitoring.md#失败对照)中，系统返回后再次打开失败。这些弹窗保留单向显示参数。按钮关闭与系统返回、下滑等交互统一把显示状态设为 false。在 `onWillDismiss` 中不再追加 `action.dismiss()`，避免对重开的弹层再发关闭请求。见[对照实验](evidence/2026-12-28-sheet-reopen.md)。
 - 对直接确认关闭的半模态，设置 `onWillSpringBackWhenDismiss: skipSheetSpringBack`，避免下滑松手后先回弹再退场。需要拦截关闭的弹层应单独处理取消时的归位。
 - [监听时序](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-new-syncmonitor/)会影响滚动和焦点。`@Monitor` 异步执行，同一轮多次修改可能合并。如果后续语句必须立即读到结果，优先在写入处显式处理，确需同步监听时评估 `@SyncMonitor`。同步回调也不能证明布局已完成，依赖几何位置的动作要等组件就绪。
 
@@ -29,10 +29,10 @@
 
 [半模态转场](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/arkts-sheet-page/)的显示开关、底层能收到点击、旧弹层完成清理是三个不同的时点。用户可能已能点击原入口，此时旧弹层的 `onDisappear` 还没执行。
 
-- 只用显示开关、没有延迟清理的弹层，保持简单绑定。需要保留旧内容、目标或草稿至退场结束时，由弹层所有者管理[待打开请求](../apps/harmony/entry/src/main/ets/control/SheetRequests.ts)。
-- 显示期间忽略重复打开。退场期间只记最后一次打开意图，保留目标 ID，不缓存行索引、旧快照或提交动作。不要在 `onWillDisappear` 修改界面状态，也不要用固定延时猜测动画结束。
-- 在 `onDisappear` 取出请求，复核前台、页面、目标 ID 和操作权限。失效就丢弃。重开编辑器前清空旧输入，连续编辑可沿用草稿占用，避免中途触发挂起的语言刷新。最后一次关闭时才释放占用、归还焦点。
-- 回归测试要在旧弹层退场中请求重开，等待新弹层出现并核对内容。只在组件消失后再点击会漏掉这段时间。页面测试 N04 验证简单绑定，H03、S01、A02 覆盖配置、DNS 和手动包名输入，C01 验证从一条连接切换到另一条。
+- 显示期间忽略重复打开。退场中收到新请求，先校验页面、目标和操作权限。有效时直接更新内容和显示状态，不排队，不用固定延时。配置按 ID 重新查找，连接详情用最新记录核对分类与搜索条件，手动包名检查名单模式和忙碌状态。
+- 接受重开后，配置表单清空旧输入并使旧草稿修订失效，测速地址从已保存值初始化，手动包名换用空行和新输入控制器。连续编辑保留草稿占用，避免挂起的语言切换重建界面。
+- 旧 `onDisappear` 不能清理已重开的内容或抢回焦点。最终关闭时释放草稿占用、恢复焦点，连接列表按最新顺序查找目标行。配置组件卸载时解绑重开前的校验与清理回调。
+- 业务代码不在 `onWillDisappear` 改写显示状态。[页面测试](../tests/ui/README.md)在该时点安排重开，检查同步接受请求和最终展示的内容。见[对照实验](evidence/2026-12-28-sheet-reopen.md)。
 
 ### 共享与持久化
 

@@ -49,6 +49,18 @@ async function run() {
       assert.deepEqual(errors.splice(0), action === 'retry' ? [''] : action === 'deny' ? [failed] : []);
     }
   }
+  // The child may still show the previous generation when its parent reopens the same editor.
+  for (const reject of [false, true]) {
+    let ownerGeneration = 1;
+    const childGeneration = ownerGeneration;
+    open = () => ({ getData: async () => reject ? fail() : data('late') });
+    const pending = paste.read(true, () => childGeneration === ownerGeneration,
+      s => urls.push(s), s => errors.push(s));
+    ownerGeneration++;
+    await pending;
+    assert.deepEqual(urls, []);
+    assert.deepEqual(errors, []);
+  }
   console.log('PASS subscription paste authorization, platform failures and stale callbacks');
 }
 

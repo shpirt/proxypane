@@ -1,4 +1,4 @@
-import { skipSheetSpringBack } from '../control/SheetRequests';
+import { skipSheetSpringBack } from '../control/SheetDismiss';
 import { readLanguage, writeLanguage } from '../control/DisplayPreferences';
 import { tr, LanguagePreference } from '@proxypane/contract';
 import { applyLanguage, SettingsDraft } from '../control/Language';
@@ -170,7 +170,6 @@ struct Index {
   }
 
   onPageHide(): void {
-    this.forms.requests.take();
     this.runtime.lifecycle.hide();
   }
 
@@ -223,7 +222,6 @@ struct Index {
   }
 
   private selectTab(index: number): void {
-    if (index !== this.currentTab) this.forms.requests.take();
     this.currentTab = index;
     this.runtime.syncConnections();
   }
@@ -266,7 +264,6 @@ struct Index {
       }
       if (!this.runtime.appProxyEditor?.begin()) return;
     }
-    this.forms.requests.take();
     this.navPathStack.pushPath({ name: name });
   }
 
@@ -604,9 +601,8 @@ struct Index {
           .bindSheet(this.showGlobalExitSheet, this.buildGlobalExitSheet(), {
             title: { title: tr('select_global_node') },
             onWillSpringBackWhenDismiss: skipSheetSpringBack,
-            onWillDismiss: (action: DismissSheetAction): void => {
+            onWillDismiss: (): void => {
               this.showGlobalExitSheet = false;
-              action.dismiss();
             },
             height: SheetSize.FIT_CONTENT,
             preferType: this.sheetPreferType(),
