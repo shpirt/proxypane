@@ -1,3 +1,4 @@
+import { copySubscriptionUrl } from '../control/SubscriptionPaste';
 import { skipSheetSpringBack } from '../control/SheetDismiss';
 import { readLanguage, writeLanguage } from '../control/DisplayPreferences';
 import { tr, LanguagePreference } from '@proxypane/contract';
@@ -588,6 +589,9 @@ struct Index {
         ProfileSheets({
           isCurrent: (): boolean => this.rootActive(),
           onDismissed: this.resumeLanguage,
+          onCopyUrl: (url: string): void => {
+            copySubscriptionUrl(url).then((message: string): void => this.showToast(message));
+          },
           forms: this.forms,
           preferType: this.sheetPreferType(),
           catalog: this.catalog,
