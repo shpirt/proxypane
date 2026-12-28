@@ -26,7 +26,6 @@ export class ProfileSnapshot {
     this.error = state.profileErrorText;
   }
 
-  // A rejected import can leave an error banner on a readable, unselected catalog.
   get profileUnavailable(): boolean {
     return this.catalogReadFailed || (!this.hasSelectedProfile && this.selectedProfileId.length > 0);
   }

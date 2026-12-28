@@ -3,7 +3,7 @@ import { window } from '@kit.ArkUI';
 import { applyApplicationColorMode } from '../../../main/ets/theme/ThemeTokens';
 import { abilityDelegatorRegistry, Driver, MatchPattern, ON, Rect } from '@kit.TestKit';
 import { uiSignals } from './UiSignals';
-import { appLabel, inside, required, restart, tab, tap } from './Actions';
+import { appLabel, captureFeedback, inside, required, restart, tab, tap } from './Actions';
 import { bounds, gone } from './Checks';
 import { selected } from './Offline';
 
@@ -297,6 +297,39 @@ async function brokenUrl(driver: Driver, narrow: boolean): Promise<void> {
   }
 }
 
+async function catalogFeedback(driver: Driver, dark: boolean): Promise<void> {
+  const entry = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility();
+  const error = await appLabel('profile_list_failed');
+  entry.context.eventHub.emit('ui-profile-sample', 'empty-read-error');
+  await required(driver, 'profiles-reload-btn');
+  await gone(driver, 'profiles-empty-add-btn');
+  await gone(driver, 'profiles-empty-import-btn');
+  await gone(driver, 'profiles-refresh-all-btn');
+  if (!await driver.findComponent(ON.text(error))) throw new Error('Missing catalog failure title');
+  await captureFeedback(driver, dark ? 'catalog-empty-dark' : 'catalog-empty');
+  await tap(driver, 'profiles-reload-btn');
+  await selected(driver, 'profile-select-0', true);
+  await gone(driver, 'profiles-reload-btn');
+  if (dark) return;
+
+  const before = await geometry(driver);
+  uiSignals().failCatalogOnce = true;
+  await tap(driver, 'profile-select-1');
+  if (!await driver.waitForComponent(ON.text(error), 3000)) throw new Error('Missing catalog Toast');
+  await captureFeedback(driver, 'catalog-toast');
+  await gone(driver, 'profiles-error-banner');
+  await selected(driver, 'profile-select-0', false);
+  await selected(driver, 'profile-select-1', false);
+  await driver.delayMs(2000);
+  if (await driver.findComponent(ON.text(error)) || await geometry(driver) !== before) {
+    throw new Error('Catalog failure persisted or moved retained cards');
+  }
+  await captureFeedback(driver, 'catalog-retained');
+  await tap(driver, 'profile-select-0');
+  await selected(driver, 'profile-select-0', true);
+  await captureFeedback(driver, 'catalog-recovered');
+}
+
 export async function profileSubscriptions(driver: Driver): Promise<void> {
   await tab(driver, 'profiles');
   await required(driver, 'profiles-refresh-all-btn');
@@ -332,6 +365,7 @@ export async function profileSubscriptions(driver: Driver): Promise<void> {
     await driver.delayMs(900);
     const baseline = await geometry(driver);
     await checkSurfaces(driver, 'subscriptions', baseline, 0, false, wide);
+    await catalogFeedback(driver, false);
     if (!applyApplicationColorMode(ctx, 'dark')) throw new Error('Dark mode rejected');
     app.setFontSizeScale(1.3);
     await driver.delayMs(900);
@@ -341,6 +375,7 @@ export async function profileSubscriptions(driver: Driver): Promise<void> {
     }
     const large = await geometry(driver);
     await checkSurfaces(driver, 'large-dark', large, 0, true, wide);
+    await catalogFeedback(driver, true);
     await tap(driver, 'profile-select-1');
     await checkSurfaces(driver, 'large-dark-selected', large, 1, true, wide);
     await tap(driver, 'profile-select-0');

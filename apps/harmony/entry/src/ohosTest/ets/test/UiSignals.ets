@@ -14,6 +14,7 @@ export class UiSignals {
   language: LanguagePreference = 'system';
   profileLanguage: LanguagePreference | undefined = undefined;
   failSubscriptionB: boolean = false;
+  failCatalogOnce: boolean = false;
   nextPolicyError: string = '';
   policyToasts: string[] | undefined = undefined;
   filter: ConnectionStateFilter = 'active';

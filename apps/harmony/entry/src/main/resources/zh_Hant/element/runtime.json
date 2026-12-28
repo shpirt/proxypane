@@ -141,6 +141,7 @@
     {"name": "profile_import_core_failed", "value": "匯入失敗，設定檔未通過核心驗證"},
     {"name": "profile_import_failed", "value": "匯入設定檔失敗，請重試"},
     {"name": "profile_delete_failed", "value": "刪除設定檔失敗，請重試"},
+    {"name": "profile_list_failed", "value": "無法讀取設定檔列表"},
     {"name": "profile_selection_failed", "value": "未能儲存設定檔選擇，請重試"},
     {"name": "could_not_save_profile", "value": "儲存設定檔失敗"},
     {"name": "event_created", "value": "介面元件已建立"},

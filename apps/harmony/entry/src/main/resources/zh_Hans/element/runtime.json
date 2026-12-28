@@ -141,6 +141,7 @@
     {"name": "profile_import_core_failed", "value": "导入失败，配置未通过内核校验"},
     {"name": "profile_import_failed", "value": "导入配置失败，请重试"},
     {"name": "profile_delete_failed", "value": "删除配置失败，请重试"},
+    {"name": "profile_list_failed", "value": "无法读取配置列表"},
     {"name": "profile_selection_failed", "value": "未能保存配置选择，请重试"},
     {"name": "could_not_save_profile", "value": "保存配置失败"},
     {"name": "event_created", "value": "界面组件已创建"},

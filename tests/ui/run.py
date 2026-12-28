@@ -25,6 +25,7 @@ FEEDBACK_CAPTURES = {
     'N05': ('nodes-unselected', 'nodes-read-error', 'nodes-refresh-error'),
     'P01': ('add-url-error',),
     'P02': ('edit-url-error',),
+    'P04': ('catalog-empty', 'catalog-toast', 'catalog-retained', 'catalog-recovered', 'catalog-empty-dark'),
     'S01': ('notify-read-error', 'probe-url-error'),
     'A01': ('bundle-empty',),
     'A01Capacity': ('bundle-error',),
