@@ -784,10 +784,8 @@ export class ExtensionHost {
     this.notifySettled();
     if (this.session === undefined) {
       // Stop before start: nothing to release; the waiting Extension ends.
-      const response = this.reply(id, true);
       this.phase = 'ending';
-      response.snapshot = this.snapshot();
-      this.send(client, response);
+      this.sendStopReply(client, id);
       this.endQuietly('stopped_waiting');
       return;
     }
@@ -798,11 +796,15 @@ export class ExtensionHost {
     if (session.snapshot().state === 'Stopping') {
       this.stopRequested = false;
     }
+    this.sendStopReply(client, id);
+    this.scheduleStateEvent();
+  }
+
+  private sendStopReply(client: number, id: number): void {
     const response = this.reply(id, true);
     response.snapshot = this.snapshot();
     if (response.snapshot.phase === 'ending') this.stopReplyClient = client;
     this.send(client, response);
-    this.scheduleStateEvent();
   }
 
   private cancelTunnelConfirmation(): void {

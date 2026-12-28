@@ -390,35 +390,43 @@ async function checkSharedSelectionChange(routingMode, action, rebuild = false) 
 
 // Sending a terminal reply only queues it. The transport can notify the UI of
 // server close before it delivers the queued frames to the ArkTS thread.
-async function checkStopDelivery(peerCloses) {
+async function checkStopDelivery(peer, waiting = false) {
   const { mock } = require('node:test');
   mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1 });
   try {
     const { host, endpoint, driver, exits } = hostFixture({ flushMs: 200 });
     host.open();
     endpoint.connect(1);
-    endpoint.frame(1, request(1, 'start', { start: { op: OP, profileRef: REF } }));
-    await tick();
+    if (!waiting) {
+      endpoint.frame(1, request(1, 'start', { start: { op: OP, profileRef: REF } }));
+      await tick();
+    }
     endpoint.connect(2);
-    endpoint.frame(1, request(2, 'stop', { expectedOp: OP }));
-    driver.released.resolve();
+    endpoint.frame(1, request(2, 'stop', waiting ? {} : { expectedOp: OP }));
+    if (peer === 'early') endpoint.onEvent('closed', 1, 'peer closed');
+    if (!waiting) driver.released.resolve();
     await tick();
-    assert.equal(endpoint.last(1).snapshot.phase, 'ending');
+    if (peer !== 'early') assert.equal(endpoint.last(1).snapshot.phase, 'ending');
+    if (waiting) assert.equal(driver.releases, 0);
     mock.timers.tick(1);
     await tick();
     assert.ok(endpoint.events.includes('close:2:service_ending'), 'unrelated peer should drain immediately');
     assert.ok(!endpoint.events.includes('close:1:service_ending'), 'stop caller must get a chance to consume the reply');
     mock.timers.tick(5);
     await tick();
+    if (peer === 'early') {
+      assert.equal(exits.length, 1);
+      return;
+    }
     assert.equal(exits.length, 0);
-    if (peerCloses) {
+    if (peer === 'afterReply') {
       endpoint.onEvent('closed', 1, 'peer closed');
     } else {
       mock.timers.tick(195);
     }
     await tick();
     assert.equal(exits.length, 1);
-    assert.equal(endpoint.events.includes('close:1:service_ending'), !peerCloses);
+    assert.equal(endpoint.events.includes('close:1:service_ending'), peer === 'silent');
   } finally {
     mock.timers.reset();
   }
@@ -1843,8 +1851,12 @@ async function main() {
       process.off('unhandledRejection', listener);
     }
   }
-  await checkStopDelivery(true); // rejects: close stop caller immediately
-  await checkStopDelivery(false);
+  await checkStopDelivery('afterReply'); // rejects: close stop caller immediately
+  await checkStopDelivery('silent');
+  await checkStopDelivery('early');
+  await checkStopDelivery('afterReply', true); // rejects: close caller before session creation
+  await checkStopDelivery('silent', true);
+  await checkStopDelivery('early', true);
   console.log('PASS: Extension host protocol, UI stop outcomes, idle stop, one session and exit order with fakes; device NOT RUN here');
 }
 process.exitCode = 1;
