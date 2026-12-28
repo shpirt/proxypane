@@ -5,7 +5,6 @@ import { LanguageSheet, languageLabel } from './LanguageSheet';
 import { SettingsPresentation } from '../control/SettingsPresentation';
 import { DnsStrategySheet } from './DnsStrategySheet';
 import { ThemeModeSheet } from './ThemeModeSheet';
-import { NotifySheet } from './NotifySheet';
 import { SheetHeader } from './SheetHeader';
 import { customProbeUrl, ProbeUrlSheet } from './ProbeUrlSheet';
 import { NavigationRow } from './NavigationRow';
@@ -59,7 +58,7 @@ function formatNotifyLabel(permission: NotificationPermission): string {
     return tr('off');
   }
   if (permission === 'unavailable') {
-    return tr('unavailable');
+    return tr('notification_unavailable');
   }
   return tr('not_checked');
 }
@@ -73,8 +72,7 @@ enum SettingsSheet {
   Language = 'language',
   Dns = 'dns_settings',
   Probe = 'probe_url',
-  Theme = 'dark_mode',
-  Notify = 'notifications'
+  Theme = 'dark_mode'
 }
 
 @ComponentV2
@@ -140,16 +138,27 @@ export struct SettingsTab {
     });
   }
 
-  private readPermission(): void {
-    this.notifications?.refreshPermission().catch(() => { this.notify(tr('could_not_check_notification_permission')); });
+  private async manageNotifications(): Promise<void> {
+    const controller = this.notifications;
+    if (!controller || this.settings.notification.permissionBusy) return;
+    const retry = this.settings.notification.permission === 'unavailable';
+    const failure = retry ? 'could_not_check_notification_permission' : 'could_not_open_notification_settings';
+    try {
+      if (retry) {
+        if (await controller.refreshPermission() !== 'unavailable') return;
+      } else {
+        await controller.openSettings();
+        if (controller.snapshot().lastErrorCode !== 'notification_settings_failed') return;
+      }
+    } catch (_error) {
+      // Unexpected port failures use the same feedback as a recorded failure.
+    }
+    if (this.isCurrent() && controller === this.notifications) this.notify(tr(failure));
   }
 
   private openSheet(kind: SettingsSheet, rowId: string): void {
     if (!this.requests.openNow({ kind: kind, rowId: rowId }, this.sheetOpener !== '', this.showSheet)) return;
     this.sheetOpener = rowId;
-    if (kind === SettingsSheet.Notify) {
-      this.readPermission();
-    }
     if (kind === SettingsSheet.Probe) {
       this.probeDraft = customProbeUrl(this.settings.nodeProbeUrl);
       this.probeError = '';
@@ -261,19 +270,6 @@ export struct SettingsTab {
           this.applyThemeMode(mode);
         }
       })
-    } else {
-      NotifySheet({
-        permission: this.settings.notification.permission,
-        busy: this.settings.notification.permissionBusy,
-        errorCode: this.settings.notification.lastErrorCode,
-        onRetry: (): void => { this.readPermission(); },
-        onRequestEnable: (): void => {
-          this.notifications?.requestEnable().catch(() => { this.notify(tr('could_not_update_notification_permission')); });
-        },
-        onOpenSettings: (): void => {
-          this.notifications?.openSettings().catch(() => { this.notify(tr('could_not_open_notification_settings')); });
-        }
-      })
     }
   }
 
@@ -378,7 +374,7 @@ export struct SettingsTab {
         rowId: 'settings-notify-row',
         label: tr('notifications'),
         value: formatNotifyLabel(this.settings.notification.permission),
-        onTap: (id: string): void => { this.openSheet(SettingsSheet.Notify, id); }
+        onTap: (): void => { this.manageNotifications(); }
       })
     }
     .width('100%')

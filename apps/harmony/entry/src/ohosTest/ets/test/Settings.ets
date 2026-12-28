@@ -97,26 +97,38 @@ export async function settings(driver: Driver): Promise<void> {
   await rejectPolicy(driver, 'policy_global_no_proxy', 'error_no_proxy_outbound',
     (): Promise<void> => tap(driver, 'mode-global-btn'));
   await selected(driver, 'mode-rule-btn', true);
-  signals.permissionFailure = true;
+  const row = 'settings-notify-row';
+  await tab(driver, 'settings');
+  await inside(driver, row, await appLabel('notifications'));
+  await inside(driver, row, await appLabel('notification_unavailable'));
+  const initial = await bounds(driver, row);
+  await captureFeedback(driver, 'notify-read-error');
+  const messages: string[] = [];
+  uiSignals().policyToasts = messages;
   try {
-    await openSetting(driver, 'notify');
-    const error = await required(driver, 'notification-error');
-    if (await error.getText() !== await appLabel('could_not_check_notification_permission')) {
-      throw new Error('Missing permission read feedback');
+    await tap(driver, row);
+    if (!await driver.waitForIdle(400, 3500) || messages.length !== 1 ||
+      messages[0] !== await appLabel('could_not_check_notification_permission')) {
+      throw new Error('Expected one permission retry toast');
     }
-    await captureFeedback(driver, 'notify-read-error');
-    const button = 'notification-action-btn';
-    const initial = await bounds(driver, button);
-    signals.permissionFailure = false;
-    await tap(driver, button);
-    await gone(driver, 'notification-error');
-    if (await (await required(driver, 'notification-status-text')).getText() !== await appLabel('off') ||
-      Math.abs((await bounds(driver, button)).top - initial.top) > 2) throw new Error('Permission retry moved');
-    const beforeDismiss = signals.dismissals;
-    await tap(driver, close);
-    await dismissed(driver, signals, beforeDismiss);
   } finally {
-    signals.permissionFailure = false;
+    uiSignals().policyToasts = undefined;
+  }
+  signals.permissionFailure = false;
+  await tap(driver, row);
+  await inside(driver, row, await appLabel('off'));
+  if (signals.notificationVisits !== 0) throw new Error('Retry opened system settings');
+  await tap(driver, row);
+  await inside(driver, row, await appLabel('enabled'));
+  await gone(driver, close);
+  // Let the preceding retry Toast (1800 ms) finish before capturing the recovered page.
+  await driver.delayMs(2200);
+  await captureFeedback(driver, 'notify-enabled');
+  await tap(driver, row);
+  await inside(driver, row, await appLabel('off'));
+  await gone(driver, close);
+  if (settingsSignals().notificationVisits !== 2 || Math.abs((await bounds(driver, row)).top - initial.top) > 2) {
+    throw new Error('Notification action count or row position changed');
   }
   if (uiSignals().width === 'sm') {
     await openSetting(driver, 'language');

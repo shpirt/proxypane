@@ -6,7 +6,8 @@ export class SettingsSignals {
   dismissals: number = 0;
   reopen: string = '';
   visibleSheet: string = '';
-  permissionFailure: boolean = false;
+  permissionFailure: boolean = true;
+  notificationVisits: number = 0;
   capacity: boolean = false;
   manualController: TextAreaController | undefined = undefined;
 }

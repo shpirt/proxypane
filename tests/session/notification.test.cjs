@@ -16,7 +16,6 @@ function fixture(overrides = {}) {
   const events = [], states = [];
   const port = {
     isEnabled: async () => true,
-    requestEnable: async () => { events.push('request'); return true; },
     openSettings: async () => { events.push('settings'); return true; },
     publish: async () => { events.push('publish'); },
     cancel: async () => { events.push('cancel'); },
@@ -58,15 +57,19 @@ test('a change queued from a publication observer is drained before its promise 
   assert.deepEqual(events, ['publish', 'cancel']);
 });
 
-test('disposal during a permission check prevents a new system prompt and page callbacks', async () => {
+test('disposal prevents late settings results and further system calls', async () => {
   const read = gate();
-  const { ctrl, events, states } = fixture({ isEnabled: () => read.promise });
-  const enable = ctrl.requestEnable();
+  const { ctrl, events, states } = fixture({
+    openSettings: () => { events.push('settings'); return read.promise; }
+  });
+  const enable = ctrl.openSettings();
   ctrl.dispose();
   const before = states.length;
   read.release(false);
   await enable;
-  assert.deepEqual(events, []);
+  await ctrl.openSettings();
+  assert.deepEqual(events, ['settings']);
+  assert.equal(ctrl.snapshot().permission, 'unknown');
   assert.equal(states.length, before);
 });
 
@@ -94,37 +97,27 @@ test('a permission change invalidates previously published content', async () =>
   assert.deepEqual(events, ['publish', 'settings', 'publish']);
 });
 
-test('only one explicit permission action owns the busy state, including on failure', async () => {
-  const read = gate();
-  const { ctrl, states, events } = fixture({
-    isEnabled: () => read.promise,
-    requestEnable: async () => { throw new Error('failed'); }
-  });
-  const first = ctrl.requestEnable();
-  await ctrl.openSettings();
-  read.release(false);
-  await first;
-  assert.deepEqual(events, []);
-  assert.equal(states[0].permissionBusy, true);
-  assert.equal(states.at(-1).permissionBusy, false);
-  assert.equal(ctrl.snapshot().lastErrorCode, 'notification_request_failed');
-  await ctrl.openSettings();
-  assert.equal(ctrl.snapshot().permission, 'enabled');
-  assert.equal(ctrl.snapshot().lastErrorCode, '');
-});
-
-test('a permission retry clears the previous request failure without requesting access again', async () => {
-  let attempts = 0;
-  const { ctrl } = fixture({
+test('repeated taps open settings once and a failed jump preserves the last permission', async () => {
+  const pending = gate();
+  const { ctrl, port, events } = fixture({
     isEnabled: async () => false,
-    requestEnable: async () => { attempts++; throw Error('unavailable'); }
+    openSettings: async () => { events.push('settings'); await pending.promise; throw Error('failed'); }
   });
-  await ctrl.requestEnable();
-  assert.equal(ctrl.snapshot().lastErrorCode, 'notification_request_failed');
   await ctrl.refreshPermission();
-  assert.equal(attempts, 1);
+  const first = ctrl.openSettings();
+  await ctrl.openSettings();
+  assert.equal(ctrl.snapshot().permissionBusy, true);
+  assert.deepEqual(events, ['settings']);
+  pending.release();
+  await first;
+  assert.equal(ctrl.snapshot().permissionBusy, false);
   assert.equal(ctrl.snapshot().permission, 'denied');
+  assert.equal(ctrl.snapshot().lastErrorCode, 'notification_settings_failed');
+  port.openSettings = async () => true;
+  assert.equal(await ctrl.openSettings(), 'enabled');
   assert.equal(ctrl.snapshot().lastErrorCode, '');
+  port.openSettings = async () => false;
+  assert.equal(await ctrl.openSettings(), 'denied');
 });
 
 test('a late publish cannot clear a failed permission query', async () => {
