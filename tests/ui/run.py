@@ -366,7 +366,7 @@ def execute(args, cases, width, paths, fixture, cleanup_probe, out, record, resu
                     capture(f'{stage}.png', token + '-')
             if case == 'P03' and outcome == 'passed':
                 actual = 'missing profile evidence'
-                for phase in ('normal', 'switching', 'reconnecting', 'pending', 'restored', 'failed'):
+                for phase in ('normal', 'switching', 'reconnecting', 'pending', 'restored', 'failed', 'before', 'during', 'after'):
                     capture(f'profile-{phase}.png')
             if case == 'P04' and outcome == 'passed':
                 actual = 'missing subscription evidence'

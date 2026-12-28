@@ -68,6 +68,7 @@ def inject_latency(app, stale=False):
               isConnected: this.session.online() || this.nodes.snapshot.runtimeGroupsState === 'error',""")
         index.write_text("import { formatProfileRef, ProfileMeta } from '@proxypane/profile-store';\n"
                          "import { ServiceSnapshot } from '@proxypane/contract';\n"
+                         "import { hold } from '../control/UITestHold';\n"
                          "import { nodeSample } from '../control/UITestNodes';\n" + index.read_text())
         replace(index, '  aboutToAppear(): void {', '''  private readonly sampleProfile = (sample: string): void => {
     if (sample === 'empty-read-error') {
@@ -103,6 +104,7 @@ def inject_latency(app, stale=False):
       signals.profileReload = async (op: string, target: string): Promise<ServiceSnapshot> => {
         // Reject switching to B and the sheet retry. Accept the retry from B's card.
         if (++signals.reloadCount <= 2) throw new Error('reload_failed');
+        await hold('ui-reload');
         const reply = connected(op, target);
         session.observeSnapshot(reply);
         return reply;

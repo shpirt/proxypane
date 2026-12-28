@@ -110,6 +110,12 @@ export class SessionPresentation implements SessionBusyFlags {
     return sessionVisiblyBusy(this);
   }
 
+  // A live profile reload locks writes while the existing tunnel keeps serving traffic.
+  dimHomeControls(): boolean {
+    return this.stopBusy || this.policyRestarting ||
+      (this.connectBusy && (!this.online() || this.profileSwitch?.phase === 'reconnecting'));
+  }
+
   busy(): boolean {
     return sessionCommandBusy(this);
   }
