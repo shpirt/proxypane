@@ -300,7 +300,7 @@ UI 通过 `ControlSessionClient` 和 `ControlTransport`（`LocalSocketTransport`
 - 创建会话失败，或首个启动请求未被会话接受。
 - 会话释放已结算。此时回复中的 `phase` 为 `ending`。
 
-宿主先等在途处理结束，再发送终态事件并关闭客户端。等待在途处理和客户端关闭共用 1.5 秒预算。[原生服务端](../native/bridge/control/control_server_engine.cpp)为每条关闭中的连接设置 1 秒发送期限。宿主不保证超时后仍能送达所有回复。最后停止端点并调用 `stopVpnExtensionAbility`。
+宿主先等在途处理结束，再发送终态事件。停止请求方收到终态应答后主动关闭通道，避免宿主提前关闭通道导致应答丢失。会话创建前取消启动也遵循这一顺序。其余连接由宿主发起关闭。等待在途处理和客户端关闭共用 1.5 秒预算，到期后宿主关闭剩余连接。[原生服务端](../native/bridge/control/control_server_engine.cpp)为每条关闭中的连接设置 1 秒发送期限。宿主不保证超时后仍能送达所有回复。最后停止端点并调用 `stopVpnExtensionAbility`。
 
 ### 熄屏清理
 

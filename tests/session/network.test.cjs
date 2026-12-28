@@ -105,6 +105,8 @@ function launch() {
 async function stop() {
   request(10, 'stop');
   await tick();
+  assert.equal(replies.at(-1).snapshot.phase, 'ending');
+  dispatch('closed', 1);
   await elapse(0);
   assert.equal(calls.at(-1), 'exit');
 }

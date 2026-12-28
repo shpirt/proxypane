@@ -143,6 +143,7 @@ export class ExtensionHost {
   private lastCleanupEvent: ProcessEventKind | undefined = undefined;
   private tunnelConfirmation: number | undefined = undefined;
   private stopRequested: boolean = false;
+  private stopReplyClient?: number;
   private reloading?: ReloadContext;
   private probeInFlight: boolean = false;
   private connectedHooksArmed: boolean = false;
@@ -783,10 +784,8 @@ export class ExtensionHost {
     this.notifySettled();
     if (this.session === undefined) {
       // Stop before start: nothing to release; the waiting Extension ends.
-      const response = this.reply(id, true);
       this.phase = 'ending';
-      response.snapshot = this.snapshot();
-      this.send(client, response);
+      this.sendStopReply(client, id);
       this.endQuietly('stopped_waiting');
       return;
     }
@@ -797,10 +796,15 @@ export class ExtensionHost {
     if (session.snapshot().state === 'Stopping') {
       this.stopRequested = false;
     }
+    this.sendStopReply(client, id);
+    this.scheduleStateEvent();
+  }
+
+  private sendStopReply(client: number, id: number): void {
     const response = this.reply(id, true);
     response.snapshot = this.snapshot();
+    if (response.snapshot.phase === 'ending') this.stopReplyClient = client;
     this.send(client, response);
-    this.scheduleStateEvent();
   }
 
   private cancelTunnelConfirmation(): void {
@@ -1111,14 +1115,24 @@ export class ExtensionHost {
     return this.ending;
   }
 
+  private async drainClients(deadline: number): Promise<void> {
+    // send() only queues bytes. A server close can reach ArkTS before the last
+    // message. The stop caller closes its own socket after accepting the reply.
+    const caller = this.stopReplyClient;
+    Array.from(this.clients.keys()).forEach((client: number) => {
+      if (client !== caller) this.endpoint.close(client, 'service_ending');
+    });
+    await this.waitUntil(() => this.clients.size === 0, deadline);
+    if (caller !== undefined && this.clients.has(caller)) this.endpoint.close(caller, 'service_ending');
+  }
+
   private async finish(): Promise<void> {
     // Let the release that triggered this publish its reply first (the session ends us from a timer).
     await Promise.resolve();
     const deadline = Date.now() + this.options.flushMs;
     await this.waitUntil(() => this.inFlight === 0, deadline);
     this.flushStateEvent();
-    Array.from(this.clients.keys()).forEach((client: number) => this.endpoint.close(client, 'service_ending'));
-    await this.waitUntil(() => this.clients.size === 0, deadline);
+    await this.drainClients(deadline);
     this.clearTrafficTimer();
     try {
       await this.endpoint.stop();
