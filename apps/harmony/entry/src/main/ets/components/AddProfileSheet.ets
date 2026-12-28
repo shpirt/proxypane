@@ -10,6 +10,7 @@ export struct AddProfileSheet {
   @Param error: string = '';
   @Param profileBusy: boolean = false;
   @Param sheetGen: number = 0;
+  @Event isCurrentDraft: (generation: number) => boolean = (): boolean => false;
   private readonly paste: SubscriptionPaste = new SubscriptionPaste();
   @Event onNameChange: (value: string) => void = (): void => {};
   @Event onUrlFocus: () => void = (): void => {};
@@ -57,7 +58,7 @@ export struct AddProfileSheet {
               .onClick((_event: ClickEvent, result: PasteButtonOnClickResult): void => {
                 const gen = this.sheetGen;
                 this.paste.read(result === PasteButtonOnClickResult.SUCCESS,
-                  (): boolean => gen === this.sheetGen,
+                  (): boolean => this.isCurrentDraft(gen),
                   (text: string): void => this.onUrlChange(text),
                   (message: string): void => this.onError(message));
               })

@@ -13,7 +13,7 @@ export class ProfileSheet {
   }
 
   open(kind: ProfileSheetKind, id: string = ''): ProfileSheet {
-    if (this.kind !== 'none') return this;
+    if (this.presented()) return this;
     const needsProfile = kind !== 'add' && kind !== 'switch';
     if (needsProfile !== (id.length > 0)) return this;
     return new ProfileSheet(kind, id);

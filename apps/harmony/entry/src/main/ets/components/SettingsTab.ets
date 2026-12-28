@@ -1,4 +1,4 @@
-import { SheetRequests, skipSheetSpringBack } from '../control/SheetRequests';
+import { skipSheetSpringBack } from '../control/SheetDismiss';
 import { SettingsDraft } from '../control/Language';
 import { LanguagePreference, tr } from '@proxypane/contract';
 import { LanguageSheet, languageLabel } from './LanguageSheet';
@@ -63,11 +63,6 @@ function formatNotifyLabel(permission: NotificationPermission): string {
   return tr('not_checked');
 }
 
-interface SettingsRequest {
-  kind: SettingsSheet;
-  rowId: string;
-}
-
 enum SettingsSheet {
   Language = 'language',
   Dns = 'dns_settings',
@@ -79,12 +74,10 @@ enum SettingsSheet {
 export struct SettingsTab {
   @Event onEditingChange: (draft: SettingsDraft, editing: boolean) => void = (): void => {};
   @Event isCurrent: () => boolean = (): boolean => true;
-  private readonly requests: SheetRequests<SettingsRequest> = new SheetRequests<SettingsRequest>();
   private readonly draft: SettingsDraft = new SettingsDraft();
   private themeRequest: number = 0;
 
   aboutToDisappear(): void {
-    this.requests.take();
     this.draft.close();
   }
 
@@ -157,7 +150,7 @@ export struct SettingsTab {
   }
 
   private openSheet(kind: SettingsSheet, rowId: string): void {
-    if (!this.requests.openNow({ kind: kind, rowId: rowId }, this.sheetOpener !== '', this.showSheet)) return;
+    if (this.showSheet || !this.isCurrent()) return;
     this.sheetOpener = rowId;
     if (kind === SettingsSheet.Probe) {
       this.probeDraft = customProbeUrl(this.settings.nodeProbeUrl);
@@ -201,9 +194,8 @@ export struct SettingsTab {
   private sheetOptions(): SheetOptions {
     return {
       onWillSpringBackWhenDismiss: skipSheetSpringBack,
-      onWillDismiss: (action: DismissSheetAction): void => {
+      onWillDismiss: (): void => {
         this.showSheet = false;
-        action.dismiss();
       },
       onDisappear: (): void => {
         if (this.showSheet || !this.sheetOpener) return;
@@ -211,12 +203,6 @@ export struct SettingsTab {
         this.sheetOpener = '';
         this.probeDraft = undefined;
         this.probeError = '';
-        const next = this.requests.take();
-        // Releasing the last draft can rebuild the language-keyed subtree.
-        if (next && this.isCurrent()) {
-          this.openSheet(next.kind, next.rowId);
-          return;
-        }
         this.draft.close();
         if (this.isCurrent()) focusControl.requestFocus(opener);
       },

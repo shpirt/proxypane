@@ -1,9 +1,10 @@
-import { SheetRequests, skipSheetSpringBack } from '../control/SheetRequests';
+import { skipSheetSpringBack } from '../control/SheetDismiss';
 import { readFilter, writeFilter } from '../control/DisplayPreferences';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
 import {
   tr, ConnectionArgs, ConnectionCounts, ConnectionRecord, ConnectionSortMode, ConnectionStateFilter, countConnections,
-  emptyConnectionsState, filterAndSortConnections, isConnectionActive, UiConnectionsController, UiConnectionsState
+  emptyConnectionsState, filterAndSortConnections, isConnectionActive, matchesConnectionFilter,
+  UiConnectionsController, UiConnectionsState
 } from '@proxypane/contract';
 import { isMediumOrLarger, ThemeColors, ThemeMotion } from '../theme/ThemeTokens';
 import { ConnectionDetailSheet } from './ConnectionDetailSheet';
@@ -31,7 +32,6 @@ export struct ConnectionsDestination {
   @Local private tab: ConnectionStateFilter = readFilter();
   @Local private showDetail: boolean = false;
   @Local private detailId: string = '';
-  private readonly requests: SheetRequests<string> = new SheetRequests<string>();
   @Event isCurrent: () => boolean = (): boolean => true;
   @Param controller: UiConnectionsController | undefined = undefined;
   @Event currentSession: () => string = (): string => '';
@@ -57,22 +57,18 @@ export struct ConnectionsDestination {
   }
 
   private openDetail(id: string): void {
-    if (!this.requests.openNow(id, !!this.detailId, this.showDetail)) return;
+    if (this.showDetail || !this.isCurrent() || !this.connected || !this.featureEnabled) return;
+    const target = this.model.view.records.find((record: ConnectionRecord): boolean => record.id === id);
+    if (!target || !matchesConnectionFilter(target, this.tab, this.model.query)) return;
     this.detailId = id;
     this.showDetail = true;
   }
 
   private detailDismissed(): void {
     if (this.showDetail) return;
-    const next = this.requests.take();
     if (this.isCurrent() && this.connected && this.featureEnabled) {
       // Recompute the index only on dismissal. Rates, order and visibility can change under the sheet.
       const rows = filterAndSortConnections(this.model.view.records, this.tab, this.model.query, this.model.sort);
-      if (next && rows.some((record: ConnectionRecord): boolean => record.id === next)) {
-        this.detailId = next;
-        this.showDetail = true;
-        return;
-      }
       const index = rows.findIndex((record: ConnectionRecord): boolean => record.id === this.detailId);
       if (index < 0 || !focusControl.requestFocus(`conn-row-${index}`)) {
         focusControl.requestFocus(`conn-tab-${this.tab}`);
@@ -322,9 +318,8 @@ export struct ConnectionsDestination {
       detents: [SheetSize.FIT_CONTENT],
       dragBar: true,
       onWillSpringBackWhenDismiss: skipSheetSpringBack,
-      onWillDismiss: (action: DismissSheetAction): void => {
+      onWillDismiss: (): void => {
         this.showDetail = false;
-        action.dismiss();
       },
       showClose: false,
       backgroundColor: ThemeColors.bgCanvas,

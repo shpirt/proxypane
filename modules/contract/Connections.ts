@@ -376,6 +376,11 @@ function compareBigIntDesc(a: bigint, b: bigint): number {
   return 0;
 }
 
+export function matchesConnectionFilter(record: ConnectionRecord, tab: ConnectionStateFilter, query: string): boolean {
+  if (tab !== 'all' && (tab === 'active') !== isConnectionActive(record)) return false;
+  return matchesConnectionSearch(record, query);
+}
+
 export function filterAndSortConnections(
   connections: ConnectionRecord[],
   tab: ConnectionStateFilter,
@@ -385,17 +390,7 @@ export function filterAndSortConnections(
   const out: ConnectionRecord[] = [];
   for (let i = 0; i < connections.length; i++) {
     const item = connections[i];
-    const active = isConnectionActive(item);
-    if (tab === 'active' && !active) {
-      continue;
-    }
-    if (tab === 'closed' && active) {
-      continue;
-    }
-    if (!matchesConnectionSearch(item, query)) {
-      continue;
-    }
-    out.push(item);
+    if (matchesConnectionFilter(item, tab, query)) out.push(item);
   }
 
   out.sort((a: ConnectionRecord, b: ConnectionRecord): number => {

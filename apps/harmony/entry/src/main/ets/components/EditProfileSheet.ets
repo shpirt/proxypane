@@ -12,6 +12,7 @@ export struct EditProfileSheet {
   @Param error: string = '';
   @Param busy: boolean = false;
   @Param sheetGen: number = 0;
+  @Event isCurrentDraft: (generation: number) => boolean = (): boolean => false;
   private readonly paste: SubscriptionPaste = new SubscriptionPaste();
   @Event onNameChange: (value: string) => void = (): void => {};
   @Event onUrlFocus: () => void = (): void => {};
@@ -98,7 +99,7 @@ export struct EditProfileSheet {
                   const gen = this.sheetGen;
                   const target = this.profile?.id;
                   this.paste.read(result === PasteButtonOnClickResult.SUCCESS,
-                    (): boolean => gen === this.sheetGen && target === this.profile?.id,
+                    (): boolean => this.isCurrentDraft(gen) && target === this.profile?.id,
                     (text: string): void => this.onUrlChange(text),
                     (message: string): void => this.onError(message));
                 })

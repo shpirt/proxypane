@@ -8,7 +8,7 @@
   },
   "files": [
     "../../modules/profile-store/Index.ts",
-    "../../apps/harmony/entry/src/main/ets/control/SheetRequests.ts",
+    "../../apps/harmony/entry/src/main/ets/control/SheetDismiss.ts",
     "../../apps/harmony/entry/src/main/ets/control/ProfileSheet.ts"
   ]
 }
