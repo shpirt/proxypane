@@ -500,8 +500,7 @@ def main(argv=None):
     parser.add_argument("--core-artifacts", type=Path, help="directory with the core library and header")
     parser.add_argument("--allow-unpinned", action="store_true",
                         help="development only: accept a library whose hash differs from the pinned artifact")
-    parser.add_argument("--module-cache", type=Path,
-                        help="Go module cache of the core's reproducible build (required to build: SBOM)")
+    parser.add_argument("--module-cache", type=Path, help="Go module cache for SBOM (default: go env GOMODCACHE)")
     parser.add_argument("--check-only", action="store_true", help="validate inputs without building")
     parser.add_argument("--dev-incremental", action="store_true",
                         help="developer iteration only: reuse intermediates for unchanged core inputs and external modules")
@@ -572,10 +571,8 @@ def execute(args, root, revision):
             return 0
         if args.action == 'prepare':
             prepare_core(fixed, payloads)
-        if args.action in ('debug', 'candidate') and args.module_cache is None:
-            args.module_cache = ROOT / 'build/cache/go-mod'
-        if args.action != 'prepare' and (args.module_cache is None or not args.module_cache.is_dir()):
-            raise BuildError("SBOM requires a Go module cache: supply --module-cache <directory>")
+        else:
+            args.module_cache = sbom.resolve_module_cache(args.module_cache)
         inputs = {build["library"]: payloads[build["library"]]}
         inputs['core.cmake'] = (
             f'set(PP_CORE_ID "{args.core}")\nset(PP_CORE_LIBRARY "{build["library"]}")\n').encode()

@@ -56,7 +56,7 @@ export default class EntryAbility extends UIAbility {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--core-artifacts', required=True, type=Path)
-    parser.add_argument('--module-cache', default=ROOT / 'build/cache/go-mod', type=Path)
+    parser.add_argument('--module-cache', type=Path)
     parser.add_argument('--release-mode', action='store_true',
                         help='Use Release compilation with the same isolated debug signing profile')
     args = parser.parse_args()
@@ -81,8 +81,9 @@ def main():
             payloads, _ = build.validate_artifacts(pin, args.core_artifacts.resolve(), False, 'sing-box', root)
             build.check_package(unsigned, registry, 'sing-box', pin, payloads[pin['library']])
         else:
-            subprocess.run(command + ['debug'] + inputs + ['--module-cache', str(args.module_cache.resolve())],
-                           cwd=root, check=True)
+            if args.module_cache:
+                inputs += ['--module-cache', str(args.module_cache.resolve())]
+            subprocess.run(command + ['debug'] + inputs, cwd=root, check=True)
             unsigned = root / 'build/debug/entry-default-unsigned.hap'
         with zipfile.ZipFile(signed) as hap, zipfile.ZipFile(unsigned) as checked:
             meta = json.loads(hap.read('module.json'))['app']

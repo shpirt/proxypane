@@ -33,10 +33,10 @@ macOS 27.3.1 arm64，主机 Go 1.27.4，gopls 0.25.0，Native SDK 26.0.0.105。�
 | 迁移与编辑器 | 四个生产文件和三个测试文件与迁移前逐字节相同。`--prepare-dev --offline` 使用已有缓存生成开发模块。加载 `dev-env.sh` 后，`go list -deps -test .` 成功，`gopls check` 检查七个文件无诊断，`box.New` 定位到本地补丁源码 | PASS |
 | 定向 Go 回归 | 在开发模块执行 8 个会话测试。另用 [主机入口](../../native/cores/sing-box/tests/run_tests.py)执行 `go vet`、会话与日志回调测试 | PASS |
 | 目标预演 | `--plan` 复用已有 OHOS Go 和模块缓存，无下载或工具链引导。主包及 767 个依赖解析成功。与原始四文件副本对照，归一化目录后两份 `go build -n` 命令计划一致 | PASS |
-| 固定输入与许可 | `apps/harmony/build.py --core sing-box --check-only` 检查现有库和头文件。用该库运行 `apps/harmony/sbom.py`，通过 `--module-cache` 分别指定用户缓存和原项目缓存。固定 `SOURCE_DATE_EPOCH` 后两份 SPDX 文件逐字节相同，均识别 72 个 Go 模块的许可 | PASS |
+| 固定输入与许可 | `apps/harmony/build.py --core sing-box --check-only` 检查现有库和头文件。用该库运行 `apps/harmony/sbom.py`，分别使用默认用户缓存和 `--module-cache` 指定的原项目缓存。固定 `SOURCE_DATE_EPOCH` 后两份 SPDX 文件逐字节相同，均识别 72 个 Go 模块的许可 | PASS |
 | 离线源码导出 | 以纯本地 Git 仓库创建缺少文件对象的部分克隆。启用离线环境后，`git archive` 报告缺少对象并停止。允许本地文件协议后，Git 自动补齐对象，导出成功 | PASS |
 | 开发环境隔离 | 显式指定主机 Go 根目录离线准备，在设置了 `GOPRIVATE=*`、`GONOPROXY=*` 和 `GOPROXY=direct` 的子 shell 加载生成的环境。核对离线变量及两个缓存路径，解析主机测试依赖并确认 `replace` 指向本次补丁目录 | PASS |
-| 构建脚本 | `python3 -B -m unittest discover scripts/tests` 共 182 项。[构建器测试](../../scripts/tests/test_build_box.py)覆盖 macOS 和 Linux 路径选择、主机缓存复用、冷构建隔离、并发发布后复核、损坏拒绝、SDK 变化、预演、保留路径、离线变量、非普通文件和暂存写入失败。工具链引导与内核编译使用替身 | PASS |
+| 构建脚本 | `python3 -B -m unittest discover scripts/tests` 共 183 项。[构建器测试](../../scripts/tests/test_build_box.py)覆盖 macOS 和 Linux 路径选择、主机缓存复用、冷构建隔离、并发发布后复核、损坏拒绝、SDK 变化、预演、保留路径、离线变量、非普通文件和暂存写入失败。[应用构建测试](../../scripts/tests/test_build_app.py)核对默认缓存、显式路径优先及缺少 Go 时的处理。工具链引导与内核编译使用替身 | PASS |
 
 ## 限制
 

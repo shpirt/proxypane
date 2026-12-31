@@ -92,10 +92,10 @@ python3 native/cores/sing-box/build_box.py \
 
 ```sh
 python3 apps/harmony/build.py prepare --core sing-box --core-artifacts "${NEW_BUILD_WORK_DIR:?}"/artifacts
-python3 apps/harmony/build.py debug --core sing-box --module-cache "$(go env GOMODCACHE)"
+python3 apps/harmony/build.py debug --core sing-box
 ```
 
-成功后在 `build/debug/` 核对未签名 HAP、SPDX 清单和 `manifest.json`。后续构建可复用已登记的内核。`--module-cache` 仅本次有效，后续 `debug` 或 `candidate` 若要复用上述 Go 模块缓存，需继续传入该参数，或提前准备好[默认缓存](docs/workflow.md#构建复用与清理)。
+成功后在 `build/debug/` 核对未签名 HAP、SPDX 清单和 `manifest.json`。后续构建可复用已登记的内核。若使用独立模块缓存，按[构建复用与清理](docs/workflow.md#构建复用与清理)指定其路径。
 
 #### 5. 本地签名装机
 
