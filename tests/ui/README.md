@@ -4,7 +4,9 @@
 
 ## 准备与隔离
 
-按[构建复用与清理](../../docs/workflow.md#构建复用与清理)准备固定内核、工程依赖和 API 26 SDK。仅使用解锁、无 VPN 的专用本地模拟器。手机和平板串行运行，切换前关闭上一台并重新核对目标。首次输入法授权由机主处理。C01 与 V01 需要 ImageMagick 的 `magick` 命令，默认 pages 和 medium 组均包含 C01。
+先按[构建指南](../../BUILD.md)登记固定内核并同步三处工程依赖。离线场景也会打包真实内核。[构建脚本](build.py)复用本地 `apps/harmony/.core-inputs/`，不编译 Go 源码，也不生成 SBOM。
+
+按[构建复用与清理](../../docs/workflow.md#构建复用与清理)串行使用解锁、无 VPN 的专用本地模拟器。切换手机和平板前关闭上一台并重新核对目标。首次输入法授权由机主处理。C01 与 V01 需要 ImageMagick 的 `magick` 命令，默认 pages 和 medium 组均包含 C01。
 
 ```sh
 python3 -B -m unittest discover -s tests/ui
@@ -12,11 +14,21 @@ devecocli device list
 python3 tests/ui/build.py --fixture pages
 ```
 
-主机自测只验证执行器。[`build.py`](build.py) 默认取已保存的工作区源码，在临时副本中构建独立包名的未签名应用和测试 HAP。使用输出目录整对安装，禁止混用两次构建的文件。输入匹配时跨设备复用（需强制重打包时追加 `--rebuild`）。需要历史业务源码时用 `--rev`，测试套件仍来自工作区。核对清单中的套件与内核摘要。普通包检查用 `--ordinary`，不交给执行器。
+主机自测验证构建脚本和执行器，不会启动模拟器。构建时根据目的选择源码和内核清单。
+
+| 参数 | 业务源码与 `config/cores.json` | 产物 |
+| --- | --- | --- |
+| 默认或指定 `--fixture` | 已保存的工作区文件，`build-profile.json5` 取自 `HEAD` | `build/ui/packages/` 下的应用和测试 HAP |
+| `--rev <提交>`，可指定 `--fixture` | 目标提交 | `build/ui/controls/` 下的应用和测试 HAP |
+| `--ordinary`，可指定 `--rev <提交>` | 默认 `HEAD`，指定时取目标提交 | 临时检查普通 Debug 包，不注入用例、不安装、不保留 HAP |
+
+三种模式都要求本地固定内核与所选清单匹配。`--rev` 不会切换本地内核或工程依赖。做历史对照前先核对目标提交的版本、ABI 和库摘要。两种测试包均使用工作区的测试套件和注入脚本，`--ordinary` 与 `--fixture` 互斥。
+
+将独立包名的未签名应用和测试 HAP 整对交给执行器，核对 `manifest.json` 中的套件与内核摘要，禁止混用两次构建的文件。工具链可识别且输入匹配时可跨设备复用，需强制重打包时追加 `--rebuild`。
 
 ## 选择用例
 
-将 `PAIR` 设为对应构建输出目录，`TARGET` 设为本地模拟器地址（`127.0.0.1:端口`）。例如在手机窄窗复验首页和设置弹窗：
+将 `PAIR` 设为对应构建输出目录，`TARGET` 设为本地模拟器地址（`127.0.0.1:端口`）。若 SDK 安装在非默认位置，给执行器追加 `--hdc <hdc 可执行文件路径>`。以下示例在手机窄窗复验首页和设置弹窗。
 
 ```sh
 python3 tests/ui/run.py "$PAIR" --target "$TARGET" --width sm --case H03 --case S01
@@ -67,6 +79,6 @@ A01Capacity 和 A02 都要点按错项右侧的感叹号，核对原因气泡可
 
 ## 结果与视觉复核
 
-报告与截图保存在 `build/ui/runs/`，不得混入 `build/ui/packages/` 或 `build/ui/controls/` 下的测试包目录。错误反馈截图由 [执行器](run.py) 的 `FEEDBACK_CAPTURES` 映射到用例，缺少预期截图时用例失败。每次运行检查 `summary.json` 的计划、结束标志、结论和 `results.json` 明细及清理状态；中断、跳过或仅部分结果不能算通过。空库检查失败时先查明专用包残留，不能直接清除日常应用数据。未执行记 NOT RUN。模拟器结果不证明真机 VPN 行为。
+报告与截图保存在 `build/ui/runs/`，不得混入测试包目录。错误反馈截图由 [执行器](run.py) 的 `FEEDBACK_CAPTURES` 映射到用例，缺少预期截图时用例失败。每次运行检查 `summary.json` 的计划、结束标志、结论和 `results.json` 明细及清理状态。中断、跳过或仅部分结果不能算通过。空库检查失败时先查明专用包残留，不能直接清除日常应用数据。未执行记 `NOT RUN`。模拟器结果不证明真机 VPN 行为。
 
 视觉用例需显式选择。V02 窄屏换行场景使用约 365 vp 的窗口。latency 使用 `--case V01`，pages 使用 `--case V01Logs --case V02` 并指定宽度。后两项要人工复核日志键盘和分栏变化、主题、语言、大字号与旋转后的布局。需要人工视觉复核的采集任务（如 `V01Logs`、`V02`）即使自动化通过，整体结果仍为 `NOT RUN`（退出码 `2`），交互与采集成功不能替代视觉结论，判定依据见 [T4](../../docs/tasks/M3-011-ui-automation.md#t4-模拟器视觉验证)。

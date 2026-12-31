@@ -1,6 +1,6 @@
 # sing-box 历史探针
 
-正式应用的[内核构建器与 Go 会话包装](../../native/cores/sing-box/README.md)已迁至 `native/cores/sing-box/`。构建当前版本请按[源码构建步骤](../../README.md#从零源码构建)操作。
+正式应用的[内核构建器与 Go 会话包装](../../native/cores/sing-box/README.md)已迁至 `native/cores/sing-box/`。构建当前版本请按[源码构建步骤](../../BUILD.md#从零源码构建)操作。
 
 ## M1 历史探针
 

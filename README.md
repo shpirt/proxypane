@@ -38,80 +38,9 @@ ProxyPane 不提供节点、服务器或订阅服务。请先准备自己的 sin
 
 ## 获取与构建
 
-[GitHub Releases](https://github.com/shpirt/proxypane/releases) 除未签名 HAP 外，还提供预编译内核 `libppsingbox.so`、头文件 `libppsingbox.h` 和依赖许可清单 `proxypane-sing-box.spdx.json`。
+[构建指南](BUILD.md)介绍如何复用预编译内核、[从源码重建](BUILD.md#从零源码构建)、打包和签名装机。内核版本、上游提交和产物摘要见[内核清单](config/cores.json)。
 
-### 日常开发
-
-只编辑 Go 适配层时，可单独[准备开发模块](native/cores/sing-box/README.md#开发-go-适配层)，无需打包应用。
-
-按[构建复用与清理](docs/workflow.md#构建复用与清理)准备与当前版本匹配的内核和 Go 模块缓存。如果发布资产与当前分支的 ABI 或摘要不匹配，先按下方步骤从源码构建。准备完成后在仓库根目录运行以下命令。
-
-```sh
-python3 apps/harmony/build.py debug --core sing-box
-```
-
-成功后在 `build/debug/` 查看未签名 HAP 和清单。验收已提交的 HEAD 时使用 `candidate`，产物位于 `build/candidate/`；构建模式与校验规则见[构建复用与清理](docs/workflow.md#构建复用与清理)。
-
-<details>
-<summary>从源码编译内核、打包与签名</summary>
-
-### 从零源码构建
-
-#### 1. 环境要求
-
-- **DevEco Studio**（含 HarmonyOS 7.0 / API 26 SDK 与 Native SDK，提供 `devecocli`）
-- **Host Go** >= 1.24.6（用于引导 OHOS Go 工具链和查询本机 Go 缓存）
-- **Python** >= 3.10 与 **Node.js**（用于构建编排、SBOM 校验与主机测试）
-
-#### 2. 固定上游源码
-
-内核版本、上游 Git 提交与校验摘要均以 [config/cores.json](config/cores.json) 为单一事实来源：
-
-- **OHOS Go 工具链**：`https://gitcode.com/openharmony-sig/ohos_golang_go.git`（`release-branch.go1.26` @ `d7907da022af654c5ddc24b49ecf639ed79b44a1`，`go1.26.7`）
-- **sing-box 内核**：`https://github.com/SagerNet/sing-box.git`（`v1.14.13` @ `e154af25aba0511eb2d8efd89178c5e2ed619007`）
-
-#### 3. 编译 `libppsingbox.so`
-
-在 ProxyPane 仓库根目录执行 [build_box.py](native/cores/sing-box/build_box.py)。将 `NEW_BUILD_WORK_DIR` 设为两个上游仓库、SDK、工具链和缓存目录之外的一个新路径，留给脚本创建。将 `PINNED_SHA256` 设为[内核清单](config/cores.json)中 sing-box 的 `build.artifactSha256`，其余变量填写对应的本地路径。
-
-```sh
-python3 native/cores/sing-box/build_box.py \
-  --go-source "${OHOS_GO_CLONE:?}" \
-  --box-source "${SING_BOX_CLONE:?}" \
-  --native-sdk "${NATIVE_SDK_ROOT:?}" \
-  --bootstrap-root "${HOST_GO_GOROOT:?}" \
-  --work-dir "${NEW_BUILD_WORK_DIR:?}" \
-  --expect-sha256 "${PINNED_SHA256:?}"
-```
-
-默认复用用户目录中的 Go 缓存和 OHOS 工具链。离线构建、命令预演、独立冷构建和上游回归见 [sing-box 构建说明](native/cores/sing-box/README.md#构建与校验)。
-
-#### 4. 打包 HAP 与生成 SBOM
-
-继续在仓库根目录执行以下命令，用 [build.py](apps/harmony/build.py) 登记上一步生成的库和头文件，再打包应用。
-
-```sh
-python3 apps/harmony/build.py prepare --core sing-box --core-artifacts "${NEW_BUILD_WORK_DIR:?}"/artifacts
-python3 apps/harmony/build.py debug --core sing-box
-```
-
-成功后在 `build/debug/` 核对未签名 HAP、SPDX 清单和 `manifest.json`。后续构建可复用已登记的内核。若使用独立模块缓存，按[构建复用与清理](docs/workflow.md#构建复用与清理)指定其路径。
-
-#### 5. 本地签名装机
-
-用 DevEco Studio 打开 `apps/harmony/`，配置自己的调试签名，选择手机或平板并运行。若临时更换包名，系统会将其视为另一个应用。请勿提交本地签名配置、证书、Profile 或密码。
-
-</details>
-
-## 主机侧检查
-
-```sh
-python3 scripts/check.py
-python3 scripts/doctor.py
-PP_CI_STRICT=1 python3 scripts/ci.py
-```
-
-前两项分别检查文档与 JSON、工具链可见性。严格主机测试需先按[静态检查](docs/workflow.md#静态检查)安装依赖并配置工具，任何一项 `NOT RUN` 都会导致检查失败。应用构建、模拟器测试与真机 VPN 验收请参阅[测试与发布门禁](docs/testing.md)。
+参与开发请先阅读[贡献指南](CONTRIBUTING.md#提交前必须运行的检查)。各渠道的打包命令见[开发流程](docs/workflow.md#构建复用与清理)。
 
 ## 仓库结构与文档
 

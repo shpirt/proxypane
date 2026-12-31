@@ -10,7 +10,7 @@
 | Go 会话 | `GoLifecyclePanel`，有界分配、GC、反向回调、跨线程交付与会话启停；需要 Go 模式 |
 | VPN 会话 | `VpnProbePanel` 与 `ProbeVpnAbility`，授权、取消、受控 TUN 创建、本地 UDP 回送与清理观察；早期 native-only 和 go 模式均可用 |
 
-以上为早期实验页。后续 singbox 模式接入受控 TUN 与保护路径，见 [direct 实验](../../docs/evidence/2026-09-29-singbox-direct.md)。正式应用构建见[根目录说明](../../README.md#从零源码构建)。
+以上为早期实验页。后续 singbox 模式接入受控 TUN 与保护路径，见 [direct 实验](../../docs/evidence/2026-09-29-singbox-direct.md)。正式应用构建见[构建指南](../../BUILD.md#从零源码构建)。
 
 ## 构建
 

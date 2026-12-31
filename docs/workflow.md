@@ -75,7 +75,7 @@
 | 已证实的平台/内核事实及来源 | `docs/research/`（当前依据与有日期的实验分开） | 新证据改变事实 |
 | 长期技术选择、替代方案与代价 | `docs/decisions/` | 新决定或原决定被替代 |
 | 单项执行范围、验收与证据链接 | `docs/tasks/`、`docs/evidence/` | 实施与验证推进 |
-| 工程规范与操作步骤 | [测试策略](testing.md)、[UI 运行手册](../tests/ui/README.md)、[配置派生](configuration.md)、[日志](logging.md)、[ArkUI](arkui-state-management.md)、[用户反馈](ui-feedback.md)、对应工具 README | 工具、参数或约束变化 |
+| 工程规范与操作步骤 | [构建指南](../BUILD.md)、[测试策略](testing.md)、[UI 运行手册](../tests/ui/README.md)、[配置派生](configuration.md)、[日志](logging.md)、[ArkUI](arkui-state-management.md)、[用户反馈](ui-feedback.md)、对应工具 README | 工具、参数或约束变化 |
 | 内核与依赖登记 | [内核清单](../config/cores.json)、[许可清单](../config/license-review.json) | 更新内核或依赖 |
 | 对外说明 | [README](../README.md)、[官网](../site/index.html)及[英文版](../site/en/index.html) | 公开能力、渠道或支持信息变化 |
 | 历史方案与审阅 | `docs/design/` 中的原型、`docs/reviews/` | 仅补充适用范围、勘误或有依据的后续处置 |
@@ -127,7 +127,7 @@ PP_CI_STRICT=1 python3 scripts/ci.py
 ### 构建复用与清理
 
 - **一次性工程与并发**：临时工程首次调用构建工具前须由 [`disable_snapshot_daemon`](../apps/harmony/build.py) 将副本 `execution.daemon` 设为 `false`，不改常驻工作区配置也不全局停用守护进程；模拟器串行执行，与编译、变异测试等重负载任务错峰，不绕过共享锁 `.ui-run.lock`。
-- **准备固定内核**：从仓库根目录执行 `python3 apps/harmony/build.py prepare --core sing-box --core-artifacts <库和头文件目录>`；只读核验单独执行 `python3 apps/harmony/build.py --core sing-box --check-only`。严格核对 SONAME、ABI、SHA-256，禁止验收使用 `--allow-unpinned`，禁止桥接库直接或经 C++ 运行库提前链接内核。重建内核前先看[缓存与离线预演](../native/cores/sing-box/README.md#构建与校验)。仅改 Go 适配层可先准备开发模块并做定向验证。
+- **准备固定内核**　按[构建指南](../BUILD.md)选择预编译产物或源码重建，再[登记内核并同步工程依赖](../BUILD.md#登记与检查内核)。严格核对 SONAME、ABI、SHA-256，验收时禁止使用 `--allow-unpinned`，禁止桥接库直接或经 C++ 运行库提前链接内核。重建前先看[缓存与离线预演](../native/cores/sing-box/README.md#构建与校验)。仅改 Go 适配层可先[准备开发模块](../native/cores/sing-box/README.md#开发-go-适配层)并做定向验证。
 
 **应用打包**
 
@@ -143,7 +143,7 @@ PP_CI_STRICT=1 python3 scripts/ci.py
 - 脚本自动校验 HAP 内 `module.json` 的 `app.debug` 与构建模式是否一致。
 - 两种候选包共用 `build/candidate/`。切换模式前，先归档当前产物和清单。各渠道的候选包须[分别核验](testing.md#按渠道核验)。
 
-- **依赖许可**　工作区构建、隔离构建和单独运行 [SBOM 脚本](../apps/harmony/sbom.py) 时，默认从 `go env GOMODCACHE` 查询模块缓存位置。没有主机 Go 或需使用独立缓存时，传入 `--module-cache <目录>` 可跳过查询。模块内容须与库内记录的校验值匹配，打包不会下载缺失依赖。`prepare` 和 `--check-only` 无需模块缓存。
+- **依赖许可**　打包前按[调试与 SBOM](../BUILD.md#调试与-sbom)准备 Go 模块缓存。复用预编译内核时也要核对模块摘要和许可。
 - **产物检查**　打包脚本校验包内容、生成 SBOM 并将实际 `mode` 写入 `manifest.json`。**构建失败后上一次成功包可能仍在，禁止继续安装旧包**。
 - **模拟器 UI 测试**：复用固定内核，按 [UI 运行手册](../tests/ui/README.md) 构建和串行运行。
 - **历史工程清理**：用 `python3 scripts/storage.py --archives-before YYYY-MM-DD` 预览，先停止在途构建并核对清单；仅在明确授权范围内追加 `--apply`，`--include-evidence` 须单独明确授权。禁止整目录删除 `build/` 或 `private-evidence/`，禁止清理当前工程、固定内核、正式发布资产、共享锁及其他任务目录。
