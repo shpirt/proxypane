@@ -329,6 +329,15 @@ async function main() {
     refused(large, 'too_large:profile');
     // Multi-byte text counts in UTF-8 bytes, as the native bridge does.
     refused(body(profile({ padding: '中'.repeat(Math.ceil(MAX_CONFIG_BYTES / 3)) })), 'too_large:profile');
+
+    // The native limit applies to the whole request, including the startup policy.
+    const sized = length => body(profile({ route: {
+      rules: [{ domain_regex: ['^' + 'a'.repeat(length) + '$'], outbound: 'direct' }], final: 'proxy'
+    } }));
+    const room = MAX_CONFIG_BYTES - Buffer.byteLength(deriveSingBox(sized(0)).config);
+    assert.equal(Buffer.byteLength(deriveSingBox(sized(room)).config), MAX_CONFIG_BYTES);
+    assert.ok(Buffer.byteLength(sized(room + 1)) < MAX_CONFIG_BYTES);
+    refused(sized(room + 1), 'too_large:config');
   }
   // Profile checks and startup must agree on the spelling of option names.
   const spelling = 'invalid:field_name';
