@@ -86,7 +86,9 @@ Extension 在创建 VPN 后先执行 B/BI（未保护，分别以 `SO_BINDTODEVI
 
 探针通过 `PlatformLogWriter` 和 `LogFromGo` 将内核日志写入 HiLog，标签为 `SingBox`。普通模式的会话定时器为 45 秒，控制模式为 180 秒。
 
-在逐 socket 保护实验中，`probeProtectFault` 可注入 `reject`（立即回执 -99）、`timeout`（不回执，Native 等待 5 秒后判失败）或 `late`（7 秒后回执成功，按迟到丢弃）。套接字启动时通过 `start.fault` 传入，还可选 `stall`（阻塞 ArkTS 线程 6 秒后对副本调用 `protect`）或 `skip`（跳过 `protect` 并回执成功，观察拨号是否回流 TUN）。
+在逐 socket 保护实验中，`probeProtectFault` 可注入 `reject`（立即回执 -99）、`timeout`（不回执）或 `late`（7 秒后回执成功）。注入 `timeout` 时，拨号等待 5 秒后失败，已交付的保护副本仍计入 `dupsOpen`，直到进程退出才由系统回收。注入 `late` 时，桥接收到迟到的保护回执后关闭副本，已超时的拨号仍然失败。
+
+套接字启动时通过 `start.fault` 传入故障类型，还可选 `stall`（阻塞 ArkTS 线程 6 秒后对副本调用 `protect`）或 `skip`（跳过 `protect` 并回执成功，观察拨号是否回流 TUN）。
 
 代理模式：`aa start ... --ps probeOutbound <base64 JSON>` 注入一个标签为 `proxy` 的 `vless`/`shadowsocks` 出站（拒绝 `detour` 与绑定选项；内容不记录、不持久化）。此时 VPN 另加 `1.1.1.1/32`、`1.0.0.1/32` 路由，规则把 `1.1.1.1:80` 交给 `proxy`、`1.0.0.1:80` 交给 `direct`。UI 的 `http-ui-trace` 调用 `httpProbeGet(address, 80, 'cp.cloudflare.com', '/cdn-cgi/trace')`（5 秒上限，只返回 `connected/bytes/status/ip/closed/error`，不返回正文；该 Host 以纯 HTTP 返回 200 与客户端公网地址 `ip`，用于判断由哪个底层网络承载）。`httpProbeGet` 接受 IPv4 或 IPv6 字面量。IPv6 实验：套接字启动模式的 `start` 可带 `ipv6`（启动参数 `probeIpv6`）：`off` 为仅 IPv4 的 VPN；`route` 加入 TUN 地址 `fdfe:dcba:9876::1/126` 并把 `2606:4700:4700::1001/128` 路由进 VPN、由 sing-box 交给 direct；`block` 加入同一地址并路由 `::/0`，sing-box 拒绝全部 IPv6。IPv6 路由的网关为 `fe80::`：以 `::` 为网关时内核拒绝该路由（系统日志 `SendNetlinkMsgToKernel Error ret = -22`），平台不向应用报告。`start` 另可带 `variant`（启动参数 `probeVariant`）只改变一项 `VpnConfig`：`blocking`（`isBlocking: true`）、`internal`（`isInternal: true`）、`gua`（TUN 地址改为 `2001:db8:9876::1/64`）、`nodefault`（`::/0` 不设 `isDefaultRoute`）。UI 的 `http-ui-trace6` 依次请求被路由的 `2606:4700:4700::1001` 与从不路由的 `2606:4700:4700::1111`。Extension 在 `create` 后以 hilog 标签 `VpnNet` 记录提交的地址与路由，以及系统对各网络报告的接口、地址与路由（需 `ohos.permission.GET_NETWORK_INFO`）。实测条件与限制见 [direct 数据路径证据](../../docs/evidence/2026-09-29-singbox-direct.md)。
 
@@ -104,8 +106,10 @@ Extension 在创建 VPN 后先执行 B/BI（未保护，分别以 `SO_BINDTODEVI
 
 控制模式支持两种启动方式。
 
-- **Want 引导（`probeControl=1`）**　沿用文件租约启动，Extension 创建 VPN 后在 `filesDir/vpn-control.sock` 提供控制。UI 租约失效不再停止 VPN，页面离开只退订。
+- **Want 引导（`probeControl=1` 且 `probeEpoch` 有效）**　沿用文件租约启动。未指定 TCP 端点或使用 `singbox` 模式时，Extension 创建 VPN 后在 `filesDir/vpn-control.sock` 提供控制。如需启动 sing-box，须先确认内核启动成功。其他模式指定 TCP 端点时走回送实验路径，不开放控制套接字。
 - **套接字启动（`probeControl=idle`，或 Want 不带有效 `probeEpoch`）**　Extension 生成自己的 `epoch`，先开放控制端点，收到 `start` 后才创建 VPN。请求包含 `op` 和可选的 `outbound`、`fault`、`ipv6`、`variant`。若在 `probeIdleMs`（1000–300000，默认 10000）内未收到启动请求，Extension 进入 `stopped` 并调用 `vpnExtension.stopVpnExtensionAbility` 结束自身。同一 `op` 重复启动时返回该会话状态，其他 `op` 收到 `busy`。重复停止时回复 `already stopping`。
+
+控制模式下，离开页面时 [`ProbeController.detach`](entry/src/main/ets/vpn/ProbeController.ets) 解除页面监听和授权观察，不关闭 IPC 客户端。显式调用 `controlDisconnect()` 可断开控制连接，VPN 继续运行。
 
 若 `startVpnExtensionAbility` 尚未返回结果时测试计时器 `probeCancelAfterMs` 到期，UI 放弃本次尝试。此后即使授权通过，UI 也不连接、不发送 `start`。UI 入口包括 `vpn-socket-start`（带 `probeControl=idle`）、`vpn-socket-start-bare`（不带任何 Want 参数，模拟首次授权后的系统启动）、`vpn-socket-stop`（经通道停止、等待终态后停止 Extension）和 `vpn-idle-probe`（只启动不发送 `start`）。
 
