@@ -2,6 +2,18 @@
 
 本文描述正式应用支持的 sing-box JSON。路由模式和出口选择的适用条件见 [ADR 0014](decisions/0014-routing-mode-derivation.md)，平台资源与控制端点的所有权见[架构](architecture.md#平台回调与资源所有权)。
 
+## 配置存储与回退
+
+自 0.1.4 起，新增或替换的配置正文和完整订阅链接以明文保存在应用私有目录。应用仍可读取旧密文，升级、查看和改名都不会改写旧文件。正文和链接分别在内容替换时转为明文，两种格式可同时存在。兼容规则见 [ADR 0011](decisions/0011-profile-storage-transition.md)。
+
+**降级或卸载前，请先备份原始配置文件和订阅链接。** 0.1.4 之前的版本无法读取新格式。卸载会清除应用本地数据，应用内也没有恢复上一版配置的入口。
+
+密钥服务暂时不可用时，请稍后重试。若旧密钥已丢失，按受影响的内容处理。
+
+- 本地配置正文无法读取时，选择「更多 → 重新导入本地文件」。
+- 订阅正文无法读取但链接仍可用时，更新订阅即可。
+- 订阅链接无法读取时，在「更多 → 编辑名称与链接」中重新填写链接并保存，再更新订阅。
+
 ## 离线配置派生
 
 [`SingBoxProfile`](../apps/harmony/vpn/SingBoxProfile.ts) 读取 `sing-box-json`，生成 `TunnelPlan` 和内核配置。派生过程不联网。UI 导入配置或刷新订阅时，还会在入库前调用 `bridge.checkConfig`（`PpBoxCheckConfig`）做离线校验。
@@ -12,17 +24,17 @@ Extension 启动时使用同一套派生规则。
 
 打开详情时，[后台任务](../apps/harmony/entry/src/main/ets/control/ProfileCompatibility.ets)按该配置的 ID 和正文修订读取本地原文，按当前版本的默认策略执行 `checkProfile`。不套用运行会话的策略，不调用原生校验，不写回索引。旧配置和未选中的配置也按同样方式检查。读取或派生失败显示无法检查。
 
-[兼容性摘要](../apps/harmony/vpn/CoreSelection.ts)按进程匹配受限、应用接管网络设置、忽略配置项三类合并，每类最多一行。显式开启进程查询只计入第一类。应用名单映射和补齐默认值不单独提示。摘要不含原始字段或规则值，仅反映离线派生能识别的差异。
+[兼容性摘要](../apps/harmony/vpn/CoreSelection.ts)分别提示[进程匹配受限](#进程匹配)、[无法指定出站网络](#指定出站网络)、应用接管网络设置和忽略配置项，每类最多一行。显式开启进程查询只计入进程匹配提示。应用名单映射和补齐默认值不单独提示。摘要不含原始字段或规则值，仅反映离线派生能识别的差异。
 
 ### 字段取舍
 
-平台只保留允许的字段。忽略字段时返回 `ignored:*` 说明。
+平台先筛选允许的字段，再派生运行配置。忽略字段时返回 `ignored:*` 说明。
 
 | 范围 | 保留内容 | 忽略示例 |
 | --- | --- | --- |
 | 顶层 | `log`、`dns`、`inbounds`、`outbounds`、`endpoints`、`http_clients`、`route`、`experimental` | `services`、`ntp` |
 | `log` | `disabled`、`level`、`timestamp` | `log.output` |
-| `experimental` | `cache_file` 的受支持选项、`clash_api.default_mode` | 缓存路径 `path`、`external_controller`、`external_ui`、`secret` |
+| `experimental` | `cache_file` 的受支持选项、供[路由派生](architecture.md#路由与物理网络)使用的 `clash_api.default_mode`（运行值可能改写） | 缓存路径 `path`、`external_controller`、`external_ui`、`secret` |
 | `inbounds` | 首个 `tun` 的标签和应用范围 | 非 TUN 入站、多余的 TUN 入站、`include_uid`、`route_exclude_address`、`platform` |
 
 ### 进程匹配
@@ -35,7 +47,7 @@ Extension 启动时使用同一套派生规则。
 
 连接使用系统默认网络。例如，手机同时接入 Wi-Fi 和蜂窝网络时，指定 `network_type: "cellular"` 不能保证通过蜂窝网络拨号。配置仍保留原字段，配置信息显示一次网络限制提示。
 
-检查范围包括出站、端点、DNS 服务器和 HTTP 客户端的 `network_type`、`fallback_network_type`、`network_strategy`，以及路由的对应 `default_*` 选项和规则动作的 `network_strategy`。路由、DNS 和内联规则集中的 `network_type` 条件用于匹配当前网络，仍可正常使用。
+[检查范围](../apps/harmony/vpn/singbox/RouteDerivation.ts)包括出站、端点、DNS 服务器和 HTTP 客户端（含规则集内的 `http_client`）的 `network_type`、`fallback_network_type`、`network_strategy`，以及路由的对应 `default_*` 选项和规则动作的 `network_strategy`。路由、DNS 和内联规则集中的 `network_type` 条件用于匹配当前网络，仍可正常使用。
 
 ### 隧道与应用范围
 
@@ -56,13 +68,15 @@ Extension 启动时使用同一套派生规则。
 - `include_package` 映射到 `VpnConfig.trustedApplications`，只接管列出的应用。
 - `exclude_package` 映射到 `VpnConfig.blockedApplications`，排除列出的应用。
 
-平台总名单上限为 256。在 `system` 栈下，运行期会对**最终生效**的应用名单施加自身包名约束（使用运行时 `selfInfo().bundleName`，兼容自定义签名包名）：
+平台名单最多 256 项。使用 `system` 栈时，应用通过 [`selfInfo`](../apps/harmony/entry/src/main/ets/control/ControlRevision.ets) 获取自身包名，按以下规则检查最终生效的名单。
 
-- `only`（`trustedApplications`）自动包含本应用并去重，最多再选 255 个其他应用；超出时返回 `unsupported:apps.limit_with_self`。重载按补齐自身后的实际名单比较，显式写出自身不会单独触发隧道重建。
-- `except`（`blockedApplications`）显式拒绝包含本应用（返回 `unsupported:apps.self_excluded`），不静默剔除；其他应用上限保持 256。
+- `only`（`trustedApplications`）自动包含本应用并去重，最多再选 255 个其他应用。超出时返回 `unsupported:apps.limit_with_self`。重载按补齐自身后的实际名单比较，显式写出自身不会单独触发隧道重建。
+- `except`（`blockedApplications`）允许排除最多 256 个其他应用。名单包含本应用时返回 `unsupported:apps.self_excluded`。
 - 导入或离线解析时不拒绝含 `exclude_package: [self]` 的第三方配置，以便用户切换「全部应用」覆盖后连接。
 
 [会话策略](../apps/harmony/vpn/SingBoxProfile.ts)可以覆盖配置中的名单。`all` 接管全部应用，`only` 和 `except` 使用各自的手动名单。手动名单为空时接管全部应用。手动 `only` 只统计其他应用。历史名单若仅含自身，显示「仅本应用」，清空后才接管全部应用。
+
+应用按包名[向系统提交名单](../apps/harmony/vpn/HarmonyVpnConfig.ets)，不按安装状态过滤。未安装应用的包名仍占用名额，也参与[隧道计划比较](../modules/contract/TunnelPlan.ts)。仅填写未安装应用的包名也算非空名单。在线增删这些包名可能触发 [VPN 重建](evidence/2026-12-26-m3-017-session-changes.md#场景与观察)。
 
 ### 拒绝条件
 
@@ -97,7 +111,7 @@ Extension 启动时使用同一套派生规则。
 
 独立的 HTTPS 下载器负责订阅。未连接 VPN 时使用系统网络，连接后沿当前 VPN 路由下载。在线添加、单项刷新和整批刷新在开始时各自固定原会话。每次新请求（含重定向）发送前核对连接状态、进程代次、操作和运行修订。已知原会话失效时取消后续请求，刷新失败的配置保留原正文。下载器不调用内核出口保护接口，也不能保证平台已接收的在途请求在 VPN 崩溃后不会回落到直连。
 
-内核获取 provider 和规则时走受控资源接口，每个 socket 都要经过保护。先校验资源引用。`validate` 和 `start` 的配置派生阶段禁止联网。启动前如需预取资源，先完成独立、可取消的显式下载，再调用 `start`。
+离线派生和校验不下载远程规则集。sing-box 启动时可能需要下载规则集，下载使用的 socket 须经过[出口保护](architecture.md#平台回调与资源所有权)。[保护覆盖实验](evidence/2026-10-08-protect-coverage.md)中，首次下载被拒绝时内核启动失败。
 
 配置列表不单独展示订阅域名或链接，详情和编辑表单显示完整订阅链接。控制器按目录刷新序号单独持有链接，不写入列表元数据或通用状态快照。详情中可点复制按钮复制整条订阅链接，也可长按选择部分文本。两种方式均限本机粘贴。链接不可读时不提供复制按钮。
 
@@ -125,7 +139,7 @@ Extension 启动时使用同一套派生规则。
 
 ## 配置修订与运行会话
 
-配置修订不可变，存储与旧版兼容见 [ADR 0011](decisions/0011-profile-storage-transition.md)。连接期间可以新增配置、刷新订阅或重新导入本地配置。
+配置修订不可变，旧版兼容见[配置存储与回退](#配置存储与回退)。连接期间可以新增配置、刷新订阅或重新导入本地配置。
 
 | 操作 | 对当前 VPN 的影响 |
 | --- | --- |

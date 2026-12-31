@@ -1,6 +1,6 @@
 # HarmonyOS Native / Go / VPN 探针
 
-[M1-001](../../docs/tasks/M1-001-vpn-spike.md) 与 [M1-002](../../docs/tasks/M1-002-native-core-spike.md) 共用的最小构建与加载宿主：HarmonyOS API26、Stage、phone/tablet、单 `entry` 模块、`arm64-v8a`。提供显式 `native-only`、`go` 和 `singbox` 构建模式（包内至多一个 Go 运行时库），实际模式由加载的 C++ 模块报告。平台能力在手机或平板任一设备上验证即可，除非官方文档声明其范围随设备类型不同（见[证据规则](../../docs/workflow.md#记录格式)）；这不扩大首版的产品设备范围。
+[M1-001](../../docs/tasks/M1-001-vpn-spike.md)、[M1-002](../../docs/tasks/M1-002-native-core-spike.md) 和 [M1-004](../../docs/tasks/M1-004-ipc-spike.md) 共用这个实验宿主。工程使用 HarmonyOS API 26 和 Stage 模型，包含一个 `entry` 模块，支持 `arm64-v8a` 手机和平板。构建时可选 `native-only`、`go` 或 `singbox` 模式，包内至多包含一个 Go 运行时库。实际模式由加载的 C++ 模块报告。设备覆盖范围按[验收与收尾](../../docs/workflow.md#验收与收尾)确定。
 
 `com.example.proxypane.vpnspike` 是实验包名，不是正式应用标识。宿主提供三个独立实验页：
 
@@ -77,7 +77,9 @@ Go 生产者直接反向调用 C 函数指针，由 Native 校验参数；另一
 
 ## VPN 会话观察
 
-进入“VPN 会话”后，控制器注册授权观察器，页面显示实际授权、Extension 与 TUN 状态。当前配置仅针对实验包：地址 `192.0.2.2/32`、路由 `192.0.2.1/32`，`trustedApplications` 仅包含实验包名，MTU 1400、仅 IPv4、非阻塞 TUN，不设置默认路由或 DNS。只有显式点击本地回送按钮才生成固定测试 UDP；不宣称可代理流量，系统实际路由和清理仍须外部观察。
+以下步骤用于基础 UDP 回送实验。要测试 sing-box 的路由和出口保护，请参阅[探针会话约定](PROBE-CONTRACT.md#sing-box-会话singbox-模式)。
+
+进入「VPN 会话」后，控制器注册授权观察器，页面显示实际授权、Extension 与 TUN 状态。实验地址为 `192.0.2.2/32`，路由为 `192.0.2.1/32`，`trustedApplications` 仅包含实验包名。TUN 采用非阻塞模式，MTU 1400，仅启用 IPv4，不设置默认路由或 DNS。点击本地回送按钮才会发送测试 UDP，实际路由和清理仍需外部观察。
 
 | 控件 | 操作与需要观察的结果 |
 | --- | --- |
@@ -88,7 +90,7 @@ Go 生产者直接反向调用 C 函数指针，由 Native 校验参数；另一
 | `vpn-force-stop` | 显式请求平台停止；无法确认 fd 清理时保留 `UNKNOWN` 并阻止直接重启 |
 | `vpn-status` | 读取同一次启动的快照、新鲜度和诊断；过期快照不当作实时存活证据 |
 
-UI 与 Extension 使用同模块 `filesDir` 下的有界命令/快照和2秒短租约，仅用于本实验。它不是 M1-004 的正式控制协议或已验证鉴权方案，也不传递 fd。TUN 原 fd 由 Extension 保管，只在其本进程交给 Native 回送入口或只读 `inspectVpnFd` v2；后者的7字段结果、关闭判据和身份连续性限制见[fd 观察约定](PROBE-CONTRACT.md#vpn-fd-观察)。`destroy()` 成功返回与 fd / 系统接口已释放是不同证据。
+本地回送实验使用同模块 `filesDir` 下的命令、快照和 2 秒租约，文件中不传递 fd。Extension 保管 TUN 原 fd，仅在本进程借给 Native 回送入口或只读的 `inspectVpnFd` v2。后者的 7 个结果字段、关闭判据和身份连续性限制见[fd 观察约定](PROBE-CONTRACT.md#vpn-fd-观察)。`destroy()` 成功返回后仍需确认 fd 和系统接口已释放。
 
 本地 UDP 回送的操作和观察顺序：
 
