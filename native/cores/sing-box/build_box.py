@@ -13,8 +13,8 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import toolchain  # noqa: E402
 
-BOX_COMMIT = "68c269c0f816ab3740a29f8531ba544e56694506"
-BOX_VERSION = "1.14.12"
+BOX_COMMIT = "e154af25aba0511eb2d8efd89178c5e2ed619007"
+BOX_VERSION = "1.14.13"
 PATCHES = ("native/cores/sing-box/default-network.patch", "native/cores/sing-box/process-lookup.patch")
 TAGS = "with_clash_api,with_gvisor,with_quic,with_utls"
 # An empty Go build ID keeps the output independent of the work directory: the default ID hashes
