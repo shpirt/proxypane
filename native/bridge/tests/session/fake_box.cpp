@@ -97,6 +97,11 @@ int32_t PpBoxStart(int32_t tunFd, char *config, char *workDir, char *errBuf, int
     s.gateOpened.wait(lock, [&] { return !s.gate; });
     if (mode == kStartFailsUncertain) return Fail(errBuf, errLen, "start: injected failure password=test_value");
     pp_box_log_fn logFn = s.log;
+    // Model the explicit startup policy from the extension-lifecycle fixture.
+    if (s.lastConfig.find(R"("policy":{"mode":"global","selector":"proxy","outbound":"direct-b"})") != std::string::npos) {
+        s.selectedNode = "direct-b";
+        s.clashMode = "Global";
+    }
     s.running = true;
     s.uncertain = false;
     lock.unlock();

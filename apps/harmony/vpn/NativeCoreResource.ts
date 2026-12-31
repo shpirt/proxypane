@@ -1,4 +1,4 @@
-import { Cancellation, CoreResource, SessionPolicy, SocketProtector } from '@proxypane/contract';
+import { Cancellation, CoreResource, SocketProtector } from '@proxypane/contract';
 
 /** The bridge's session functions (native/bridge/session); libproxypane.so declares the same
  * signatures. Injected by the Extension assembly so this module never imports the native library.
@@ -14,8 +14,6 @@ export interface NativeSessionBinding {
   sessionDrain(): Promise<void>;
   sessionSettle(id: number, protectedOk: boolean): boolean;
   sessionReload?(tunFd: number, config: string, workDir: string): Promise<void>;
-  sessionSetMode?(mode: string): Promise<void>;
-  sessionSelectNode?(groupId: string, nodeId: string): Promise<void>;
 }
 
 /** CoreResource backed by the process's only native core session. The bridge refuses a second
@@ -103,28 +101,6 @@ export class NativeCoreResource implements CoreResource {
     await this.binding.sessionReload(tunFd, config, workDir);
     if (cancellation.cancelled) {
       throw new Error('cancelled');
-    }
-  }
-
-  async applyPolicy(policy: SessionPolicy, globalSelectorTag: string, cancellation?: Cancellation): Promise<void> {
-    if (!this.owner) {
-      throw new Error('not_running');
-    }
-    if (cancellation?.cancelled) {
-      throw new Error('cancelled');
-    }
-    if (policy.routingMode === 'global' && policy.globalOutbound.length > 0 && globalSelectorTag.length > 0 &&
-      typeof this.binding.sessionSelectNode === 'function') {
-      await this.binding.sessionSelectNode(globalSelectorTag, policy.globalOutbound);
-      if (cancellation?.cancelled) {
-        throw new Error('cancelled');
-      }
-    }
-    if (typeof this.binding.sessionSetMode === 'function') {
-      await this.binding.sessionSetMode(policy.routingMode);
-      if (cancellation?.cancelled) {
-        throw new Error('cancelled');
-      }
     }
   }
 }

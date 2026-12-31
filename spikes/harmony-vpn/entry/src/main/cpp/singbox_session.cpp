@@ -277,7 +277,8 @@ void Execute(napi_env, void *data)
         }
         if (code != 0) State().lastError = error;
     } else {
-        const int32_t code = PpBoxStart(work->fd, work->config.data(), work->directory.data(), error, sizeof(error));
+        std::string request = R"({"policy":{"mode":"rule"},"options":)" + work->config + "}";
+        const int32_t code = PpBoxStart(work->fd, request.data(), work->directory.data(), error, sizeof(error));
         work->result = std::string("{\"version\":1,\"started\":") + (code == 0 ? "true" : "false") +
             ",\"error\":\"" + Escape(error) + "\"}";
         std::lock_guard<std::mutex> lock(State().mutex);

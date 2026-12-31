@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build the actual bridge as a Node addon over a fake pp-box-8 core and run the session scenarios.
+"""Build the actual bridge as a Node addon over a fake pp-box-9 core and run the session scenarios.
 
 The bridge sources, including the real sing-box core_adapter.cpp, compile against Node's Node-API
-headers (from the given Node installation) and a header generated from the pp-box-8 declarations
+headers (from the given Node installation) and a header generated from the pp-box-9 declarations
 in config/cores.json. Each scenario runs in a fresh process because the session latch is
 process-wide. Node is not the ArkTS runtime: this proves bridge logic, not HarmonyOS behaviour.
 """
@@ -111,7 +111,7 @@ def main():
         for script, names in (("scenarios.cjs", SCENARIOS), ("resource.test.cjs", RESOURCE_SCENARIOS)):
             for name in names:
                 subprocess.run([args.node, str(TESTS / script), name], env=env, check=True, timeout=60)
-    print("PASS: native session host scenarios (Node-API runtime, fake pp-box-8 core); "
+    print("PASS: native session host scenarios (Node-API runtime, fake pp-box-9 core); "
           "ArkTS runtime and device NOT RUN")
 
 

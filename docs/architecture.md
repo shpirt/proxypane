@@ -102,7 +102,7 @@ Extension 的 ArkTS 线程还负责保护每个出站 socket。控制处理应�
 | 能力声明 | [`CoreDescriptor`](../modules/contract/CoreDescriptor.ts) 标识版本、ABI 和逐项能力，包括连接查询 `connections`。仅 `supported` 允许启用控件，配置还可收窄能力 |
 | 离线准备 | [`ProfilePreparation`](../apps/harmony/vpn/ProfilePreparation.ts) 读取指定修订，按[派生规则](#离线配置派生)准备隧道计划与内核输入 |
 | 启停与取消 | [`SessionCoordinator`](../apps/harmony/vpn/SessionCoordinator.ts) 协调取消和超时，[`ResourceSessionDriver`](../apps/harmony/vpn/ResourceSessionDriver.ts) 管理本次尝试的资源与保护入口 |
-| 内核资源 | [`CoreResource`](../modules/contract/SessionResources.ts) 定义启动、停止和回调排空。重载与策略应用为可选操作，见[配置热重载](#配置热重载) |
+| 内核资源 | [`CoreResource`](../modules/contract/SessionResources.ts) 定义启动、停止和回调排空。支持[配置热重载](#配置热重载)的内核还可替换配置。启动和重载都须在接收流量前落实本次策略 |
 | 在线控制 | [`RuntimeNodeControl` 和 `RuntimeModeControl`](../apps/harmony/vpn/ExtensionHost.ts) 提供分组、选点、探测、连接查询和模式读写 |
 | 平台事件 | [`HostPorts`](../apps/harmony/vpn/ExtensionHost.ts) 通过 `network` 处理[物理网络与 DNS](#物理网络快照与重置)，通过 `closeIdleConnections` 处理熄屏事件 |
 
@@ -250,7 +250,9 @@ UI 入库和 Extension 启动共用[离线派生](configuration.md#离线配置�
 
 #### 路由与物理网络
 
-[路由计划](../apps/harmony/vpn/singbox/RoutingPlan.ts)计算界面能力和可选出口。[规则派生](../apps/harmony/vpn/singbox/RouteDerivation.ts)将计划写入运行时副本，不开放控制端口。启动或重载时，`ResourceSessionDriver` 先调用 `CoreResource.applyPolicy`，再发布成功状态。策略先应用已选出口，再设置模式。
+[路由计划](../apps/harmony/vpn/singbox/RoutingPlan.ts)计算界面能力和可选出口。[规则派生](../apps/harmony/vpn/singbox/RouteDerivation.ts)将计划写入运行时副本，不开放控制端口。
+
+sing-box 的 `default_mode` 也参与构造可切换的模式列表，可能需要保留 `Rule`。[配置派生](../apps/harmony/vpn/SingBoxProfile.ts)将上游配置 `options` 与本次策略 `policy` 一起交给适配层。离线校验、启动与重载共用同一份输入。[启动策略](../native/cores/sing-box/adapter/routing.go)在内核恢复缓存后、打开 TUN 前，先应用明确指定的全局成员，再设置本次模式。未指定成员时沿用内核选择。应用策略失败时不打开 TUN，也不发布连接成功。
 
 - 在线进入全局模式时，应用生成的内部选择器会再次指定目标。
 - 原生选择器沿用内核选中项。首页和节点页共用分组结果，用户主动选择出口时才切换成员。

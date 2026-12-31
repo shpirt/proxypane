@@ -7,7 +7,7 @@ import { planSingBoxRouting } from './singbox/RoutingPlan';
 import { deriveRoute } from './singbox/RouteDerivation';
 import {
   AppPolicy, checkAppPolicyWithSelf, checkTunnelPlan, DEFAULT_SESSION_POLICY, DnsStrategy, isLogMode, LogMode,
-  ProfileRoutingCapabilities, resolveTrustedBundles, SessionPolicy, TunnelPlan, utf8Length, validDnsStrategy,
+  ProfileRoutingCapabilities, resolveTrustedBundles, RoutingMode, SessionPolicy, TunnelPlan, utf8Length, validDnsStrategy,
   validSessionPolicy
 } from '@proxypane/contract';
 
@@ -22,6 +22,19 @@ export { analyzeSingBoxGroups, DerivationError, MAX_CONFIG_BYTES, singBoxTunnelP
  */
 export const SING_BOX_FAMILY = 'sing-box';
 export const SING_BOX_DIALECT = 'sing-box-json';
+
+// This envelope is private to the native adapter. Keep launch intent separate
+// from sing-box defaults, which also control which modes can be selected later.
+interface StartPolicy {
+  mode: RoutingMode;
+  selector?: string;
+  outbound?: string;
+}
+
+interface BoxConfig {
+  options: JsonObject;
+  policy: StartPolicy;
+}
 
 export interface SingBoxDerivation {
   plan: TunnelPlan;
@@ -99,7 +112,13 @@ export function deriveSingBox(body: string, policy?: SessionPolicy, selfBundle?:
   const nodeCount = countProxyNodes(root);
   const routingPlan = planSingBoxRouting(root);
   const globalSelectorTag = deriveRoute(root, inbound.tag, notes, effectivePolicy, routingPlan);
-  const config = JSON.stringify(root);
+  const startup: StartPolicy = { mode: effectivePolicy.routingMode };
+  if (startup.mode === 'global' && globalSelectorTag && effectivePolicy.globalOutbound) {
+    startup.selector = globalSelectorTag;
+    startup.outbound = effectivePolicy.globalOutbound;
+  }
+  const request: BoxConfig = { options: root, policy: startup };
+  const config = JSON.stringify(request);
   if (utf8Length(config) > MAX_CONFIG_BYTES) {
     throw new DerivationError('too_large:config');
   }

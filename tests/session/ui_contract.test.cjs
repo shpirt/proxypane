@@ -125,7 +125,7 @@ async function main() {
       version: 1,
       coreId: 'sing-box',
       familyId: 'sing-box',
-      abi: 'pp-box-8', bound: true, loadState: 'idle',
+      abi: 'pp-box-9', bound: true, loadState: 'idle',
       linked: true
     });
     const desc = vpn.buildCoreDescriptor(raw);
@@ -174,7 +174,7 @@ async function main() {
     coreId: 'sing-box',
     coreVersion: '1',
     coreRevision: 'abc',
-    bridgeAbiVersion: 'pp-box-8',
+    bridgeAbiVersion: 'pp-box-9',
     configDialect: 'sing-box-json',
     linked: false,
     capabilities: [{ key: 'traffic', support: 'supported', reason: 'ok' }]
@@ -441,7 +441,7 @@ async function main() {
   // 9. Diagnostic summary excludes kernel text
   {
     const desc = vpn.buildCoreDescriptor(JSON.stringify({
-      version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-8', bound: true, loadState: 'ready', linked: true
+      version: 1, coreId: 'sing-box', familyId: 'sing-box', abi: 'pp-box-9', bound: true, loadState: 'ready', linked: true
     }));
     const input = {
       appVersion: '1.0.0', versionCode: 123,

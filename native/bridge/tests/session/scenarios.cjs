@@ -7,7 +7,7 @@ const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 
 const bridge = require(process.env.PP_BRIDGE_ADDON);
-assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-8'), true);
+assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-9'), true);
 const fake = require(process.env.PP_FAKE_ADDON);
 const CONFIG = '{"log":{"level":"warn"}}', WORK_DIR = '/data/storage/el2/base/session';
 const OFFLINE = '{"servers":[]}';
@@ -376,8 +376,8 @@ const scenarios = {
       const assert = require('node:assert/strict');
       const bridge = require(process.env.PP_BRIDGE_ADDON);
       assert.equal(JSON.parse(bridge.coreInfo()).bound, true);
-      assert.equal(bridge.bindCore('other', 'sing-box', 'pp-box-8'), false);
-      assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-8'), true);
+      assert.equal(bridge.bindCore('other', 'sing-box', 'pp-box-9'), false);
+      assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-9'), true);
     `, { eval: true });
     assert.equal(await new Promise((resolve, reject) => {
       next.once('error', reject);
@@ -424,7 +424,7 @@ const scenarios = {
 
   async 'runtime-groups-select-probe'() {
     const info = JSON.parse(bridge.coreInfo());
-    assert.equal(info.abi, 'pp-box-8');
+    assert.equal(info.abi, 'pp-box-9');
     // Offline checkConfig works before start and never latches the process on failure.
     await bridge.checkConfig('{"ok":true}', WORK_DIR);
     await assert.rejects(bridge.checkConfig('{"__fake_bad_config__":true}', WORK_DIR), refused('invalid_config'));

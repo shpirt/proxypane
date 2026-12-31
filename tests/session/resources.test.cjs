@@ -310,30 +310,25 @@ async function main() {
     assert.deepEqual(events, ['start', 'stop', 'drain', 'close']);
   }
   {
-    // applyPolicy failure during start runs reverse cleanup and never publishes Connected;
-    // applyPolicy failure after core.reload() is destructive.
+    // A policy rejected during native start must release all owners without publishing Connected.
     const states = [];
     const events = [];
-    let failApply = new Error('mode_not_found');
+    let failStart = true;
     const policy = { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'node-1' };
     const resources = {
       plan: planA,
-      globalSelectorTag: '__pp_global__',
       tunnel: { async open() { events.push('open'); return 12; }, async protect() {}, async close() { events.push('close'); } },
       core: {
-        async start() { events.push('start'); },
+        async start() { events.push('start'); if (failStart) throw new Error('mode_not_found'); },
         async stop() { events.push('stop'); },
         async drainCallbacks() { events.push('drain'); },
-        async reload() { events.push('core_reload'); },
-        async applyPolicy(p, tag) {
-          events.push(`apply:${p.routingMode}:${tag}:${p.globalOutbound}`);
-          if (failApply) throw failApply;
-        }
+        async reload() { events.push('core_reload'); }
       }
     };
     const driver = new ResourceSessionDriver({
       async prepare() { return resources; },
-      async prepareReload() { return { plan: planA, config: '{}', workDir: '/w', globalSelectorTag: '__pp_global__' }; }
+      async prepareReload() { return { plan: planA, config: '{}', workDir: '/w', globalSelectorTag: '__pp_global__' }; },
+      commitGlobalSelectorTag() { throw new ReloadError('busy', true); }
     });
     const c = new SessionCoordinator(driver);
     c.setObserver(s => states.push(s.state));
@@ -342,24 +337,23 @@ async function main() {
     assert(!states.includes('Connected'));
     assert.equal(c.snapshot().state, 'Idle');
     assert.equal(c.snapshot().error, 'start_failed');
-    assert.deepEqual(events, ['open', 'start', 'apply:global:__pp_global__:node-1', 'stop', 'drain', 'close']);
+    assert.deepEqual(events, ['open', 'start', 'stop', 'drain', 'close']);
 
     events.length = 0;
-    failApply = undefined;
+    failStart = false;
     c.start('op-ok-policy', 'p1', policy);
     await tick();
     assert.equal(c.snapshot().state, 'Connected');
-    assert.deepEqual(events, ['open', 'start', 'apply:global:__pp_global__:node-1']);
+    assert.deepEqual(events, ['open', 'start']);
 
     events.length = 0;
     // Even a busy response cannot preserve the old policy once the core has been swapped.
-    failApply = new ReloadError('busy', true);
     await assert.rejects(c.applyChange('op-reload-policy-fail', 'p1', { ...policy, dnsStrategy: 'ipv6_only' }),
       err => err instanceof ReloadError && err.nonDestructive === false && err.code === 'busy');
     await tick();
     assert.equal(c.snapshot().state, 'Idle');
     assert.equal(c.snapshot().error, 'start_failed');
-    assert.deepEqual(events, ['core_reload', 'apply:global:__pp_global__:node-1', 'stop', 'drain', 'close']);
+    assert.deepEqual(events, ['core_reload', 'stop', 'drain', 'close']);
   }
   console.log('PASS: resource acquisition, protection admission/drain, stale callbacks, ordered cleanup/retry');
 }

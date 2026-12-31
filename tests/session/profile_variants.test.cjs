@@ -4,11 +4,12 @@ require('./resolve.cjs');
 const { analyzeSingBoxRouting, deriveProfileCheck, deriveSingBox } = require('@proxypane/vpn');
 
 // Optional integration check using a locally built CLI. Feed only these synthetic inputs.
+const optionsOf = config => JSON.parse(config).options;
 const cli = process.env.PP_SING_BOX_CHECK;
 let checked = 0;
 function checkCore(config) {
   if (!cli) return;
-  require('node:child_process').execFileSync(cli, ['check', '-c', 'stdin'], { input: config, timeout: 5000 });
+  require('node:child_process').execFileSync(cli, ['check', '-c', 'stdin'], { input: JSON.stringify(optionsOf(config)), timeout: 5000 });
   checked++;
 }
 
@@ -47,7 +48,7 @@ async function main() {
       assert.equal(checked.ok, true);
       assert.equal(checked.config, result.config);
       checkCore(checked.config);
-      const config = JSON.parse(result.config);
+      const config = optionsOf(result.config);
       assert.equal(result.nodeCount, 1);
       assert.deepEqual(config.outbounds.slice(0, 3), JSON.parse(body).outbounds);
       assert.deepEqual(config.dns, dns);
@@ -78,7 +79,7 @@ async function main() {
     assert.notEqual(caps.defaultGlobalOutbound, tag);
     assert.throws(() => deriveSingBox(body, policy('global', tag)), { code: 'unsupported:policy.global_outbound' });
     for (const mode of ['rule', 'direct', 'global']) {
-      const cfg = JSON.parse(deriveSingBox(body, policy(mode, 'proxy')).config);
+      const cfg = optionsOf(deriveSingBox(body, policy(mode, 'proxy')).config);
       assert.deepEqual(cfg.outbounds.slice(0, groups.length), groups);
       assert.equal(cfg.route.final, tag);
       assert.deepEqual(cfg.route.rules.find(r => r.clash_mode === 'global'), { ...globalRule('proxy'), clash_mode: 'global' });
@@ -90,7 +91,7 @@ async function main() {
   const explicitAuto = profile([auto], 'auto', [globalRule('auto')]);
   assert.equal(analyzeSingBoxRouting(explicitAuto).globalSupported, false);
   assert.throws(() => deriveSingBox(explicitAuto, policy('global')), { code: 'unsupported:policy.global_no_proxy' });
-  assert.deepEqual(JSON.parse(deriveSingBox(explicitAuto).config).route.rules.slice(1), [globalRule('auto')]);
+  assert.deepEqual(optionsOf(deriveSingBox(explicitAuto).config).route.rules.slice(1), [globalRule('auto')]);
 
   for (const mode of ['global', 'rule', 'direct']) {
     checkCore(deriveSingBox(profile([auto], 'auto'), policy(mode, 'proxy')).config);
@@ -102,8 +103,9 @@ async function main() {
   assert.equal(explicitCaps.defaultGlobalOutbound, '');
   assert.throws(() => deriveSingBox(explicitSelector, policy('global')), { code: 'unsupported:policy.global_ambiguous' });
   assert.throws(() => deriveSingBox(explicitSelector, policy('global', 'auto')), { code: 'unsupported:policy.global_outbound' });
-  const isolated = JSON.parse(deriveSingBox(explicitSelector, policy('global', 'proxy')).config);
-  checkCore(JSON.stringify(isolated));
+  const request = deriveSingBox(explicitSelector, policy('global', 'proxy')).config;
+  const isolated = optionsOf(request);
+  checkCore(request);
   assert.deepEqual(isolated.outbounds[0], JSON.parse(explicitSelector).outbounds[0]);
   assert.equal(isolated.route.rules[1].outbound, explicitCaps.globalSelectorTag);
   assert.deepEqual(isolated.outbounds.find(o => o.tag === explicitCaps.globalSelectorTag).outbounds, ['proxy']);
@@ -139,7 +141,7 @@ async function main() {
   checkCore(deriveSingBox(profile([], 'proxy', [directRule]), policy('direct')).config);
   const anonymous = JSON.stringify({ dns: { servers: [dns.servers[0]] }, outbounds: [{ ...protocols[0], server: server.server, server_port: 443 }, direct] });
   const fallback = deriveSingBox(anonymous).config;
-  assert.equal(JSON.parse(fallback).route.rules.find(r => r.clash_mode === 'rule').outbound, '0');
+  assert.equal(optionsOf(fallback).route.rules.find(r => r.clash_mode === 'rule').outbound, '0');
   checkCore(fallback);
   // Anonymous outbounds are classified by their section-local index tag, while staying out of the Global picker UI.
   {
@@ -159,14 +161,14 @@ async function main() {
     });
     const derivedImplicit = deriveSingBox(anonImplicitDirect, policy('direct'));
     assert.ok(!derivedImplicit.notes.includes('note:policy.direct_synthesized'));
-    assert.equal(JSON.parse(derivedImplicit.config).route.rules.find(r => r.clash_mode === 'direct').outbound, '0');
+    assert.equal(optionsOf(derivedImplicit.config).route.rules.find(r => r.clash_mode === 'direct').outbound, '0');
 
     const anonBlock = JSON.stringify({
       dns: { servers: [dns.servers[0]] },
       outbounds: [{ ...protocols[0], tag: 'proxy', server: server.server, server_port: 443 }, { type: 'block' }],
       route: { rules: [{ domain: 'ads.example', outbound: '1' }], final: 'proxy' }
     });
-    const blockRule = JSON.parse(deriveSingBox(anonBlock, policy('global')).config).route.rules[1];
+    const blockRule = optionsOf(deriveSingBox(anonBlock, policy('global')).config).route.rules[1];
     assert.equal(blockRule.outbound, '1');
     assert.equal(blockRule.clash_mode, undefined);
 
@@ -195,7 +197,7 @@ async function main() {
     const explicitAnonPlan = analyzeSingBoxRouting(explicitAnonProxy);
     assert.deepEqual(explicitAnonPlan.globalCandidates, []);
     assert.equal(explicitAnonPlan.globalSupported, false);
-    const explicitAnonRule = JSON.parse(deriveSingBox(explicitAnonProxy, policy('rule')).config)
+    const explicitAnonRule = optionsOf(deriveSingBox(explicitAnonProxy, policy('rule')).config)
       .route.rules.find(r => r.clash_mode === 'Global');
     assert.equal(explicitAnonRule.outbound, '0');
 
@@ -234,12 +236,12 @@ async function main() {
   for (const port of [53, [53]]) {
     for (const port_range of ['8000:9000', ['8000:9000']]) {
       const rule = { port, port_range, outbound: 'direct' };
-      const cfg = JSON.parse(deriveSingBox(profile([], 'proxy', [rule]), policy('global')).config);
+      const cfg = optionsOf(deriveSingBox(profile([], 'proxy', [rule]), policy('global')).config);
       assert.equal(cfg.route.rules[1].clash_mode, 'rule'); // rejects: mixed port range treated as DNS
     }
     for (const extra of [{}, { port_range: [] }, { source_port_range: '8000:9000' }]) {
       const rule = { port, ...extra, outbound: 'direct' };
-      const cfg = JSON.parse(deriveSingBox(profile([], 'proxy', [rule]), policy('global')).config);
+      const cfg = optionsOf(deriveSingBox(profile([], 'proxy', [rule]), policy('global')).config);
       assert.deepEqual(cfg.route.rules[1], rule);
     }
   }
@@ -248,7 +250,7 @@ async function main() {
     { port: [53], invert: true, override_port: 8080, outbound: 'direct' },
     { protocol: ['dns'], outbound: 'direct' }
   ]), policy('global')).config;
-  const [, mixed, inverted, dnsOnly] = JSON.parse(scoped).route.rules;
+  const [, mixed, inverted, dnsOnly] = optionsOf(scoped).route.rules;
   assert.equal(mixed.clash_mode, 'rule');
   assert.equal(inverted.override_port, 8080);
   assert.equal(inverted.rules[1].override_port, undefined);

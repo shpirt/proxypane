@@ -19,7 +19,8 @@ export interface TunnelResource {
 
 export interface CoreResource {
   /** Borrow the original TUN; acquire an owned duplicate for packet I/O. Never close the original.
-   * Join all acquisition work before settling, including cancellation/failed starts.
+   * Apply the prepared policy before consuming packets. Join all acquisition work
+   * before settling, including cancellation/failed starts.
    */
   start(tunFd: number, cancellation: Cancellation, protector: SocketProtector): Promise<void>;
   /** Stop workers and their TUN copy; safe after partial/failed start and before start.
@@ -30,10 +31,8 @@ export interface CoreResource {
    * On rejection retain remaining callbacks/duplicates and support a later retry.
    */
   drainCallbacks(): Promise<void>;
-  /** Optional in-session atomic core reload on the same borrowed TUN fd. */
+  /** Reload on the borrowed TUN, applying the new policy before resuming packet I/O. */
   reload?(tunFd: number, config: string, workDir: string, cancellation: Cancellation): Promise<void>;
-  /** Optional policy application (mode + global selector) before Connected or reload completion. */
-  applyPolicy?(policy: SessionPolicy, globalSelectorTag: string, cancellation?: Cancellation): Promise<void>;
 }
 
 export interface PreparedSession {

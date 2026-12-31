@@ -261,23 +261,23 @@ async function checkSharedSelectionChange(routingMode, action, rebuild = false) 
       apps: { mode: 'all', bundles: [] }, routes: [], dnsServers: [] },
     globalSelectorTag: group.id, sharedGlobalSelector: true, profileDnsStrategy: 'prefer_ipv4'
   };
+  function apply(policy) {
+    if (policy.routingMode === 'global' && policy.globalOutbound) group.selected = policy.globalOutbound;
+  }
   const driver = new ResourceSessionDriver({
-    async prepare() {
+    async prepare(_ref, _cancel, initial) {
       return { ...prepared, tunnel: { open: async () => 41, async close() {} },
         core: {
-          async start() {}, async stop() {}, async drainCallbacks() {},
-          async reload() { reloads++; },
-          async applyPolicy(policy) {
-            if (policy.routingMode === 'global' && policy.globalOutbound) group.selected = policy.globalOutbound;
-          }
+          async start() { apply(initial); }, async stop() {}, async drainCallbacks() {},
+          async reload(_fd, config) { reloads++; apply(JSON.parse(config)); }
         } };
     },
-    async prepareReload() {
+    async prepareReload(_ref, _cancel, next) {
       if (discovery) {
         discovery.preparing = true;
         await discovery.prepare.promise;
       }
-      return rebuild ? { ...prepared, plan: { ...prepared.plan, mtu: 1400 } } : prepared;
+      return rebuild ? { ...prepared, plan: { ...prepared.plan, mtu: 1400 } } : { ...prepared, config: JSON.stringify(next) };
     }
   });
   factory.create = exit => new ExtensionSession(driver, exit);
@@ -976,7 +976,7 @@ async function main() {
     await sleep(10);
     assert.equal(a.host.snapshot().session.state, 'Connected');
     assert.deepEqual(a.calls, ['read', 'vpn-create', 'native-start:41']);
-    assert.equal(JSON.parse(a.binding.config).inbounds[0].type, 'tun');
+    assert.equal(JSON.parse(a.binding.config).options.inbounds[0].type, 'tun');
     a.endpoint.frame(1, request(3, 'stop'));
     await a.endpoint.consumeStop(1);
     await sleep(40);

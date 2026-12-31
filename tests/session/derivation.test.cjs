@@ -21,6 +21,7 @@ function profile(extra = {}) {
     ...extra
   };
 }
+const optionsOf = config => JSON.parse(config).options;
 const body = value => JSON.stringify(value);
 function refused(value, code) {
   assert.throws(() => deriveSingBox(typeof value === 'string' ? value : body(value)),
@@ -32,7 +33,7 @@ async function main() {
   {
     let derived;
     assert.doesNotThrow(() => { derived = deriveSingBox(body(profile())); }); // rejects: plan without the IPv6 default route
-    const config = JSON.parse(derived.config);
+    const config = optionsOf(derived.config);
     // TunnelPlan: both stacks claimed with defaults (ADR 0008); VPN DNS inside the IPv4 TUN prefix.
     contract.checkTunnelPlan(derived.plan);
     assert.ok(hasRoute(derived.plan, '0.0.0.0') && hasRoute(derived.plan, '::'));
@@ -58,7 +59,7 @@ async function main() {
     // A profile's own tun inbound keeps its tag; platform-owned fields are replaced and reported.
     const derived = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', tag: 'tun', address: ['10.0.0.1/24'],
       loopback_address: ['10.0.0.2'], auto_route: true, strict_route: true, mtu: 9000, stack: 'gvisor' }] })));
-    const config = JSON.parse(derived.config);
+    const config = optionsOf(derived.config);
     assert.equal(config.inbounds.length, 1);
     assert.equal(config.inbounds[0].tag, 'tun');
     assert.deepEqual(config.inbounds[0].address, ['172.19.0.1/30', 'fdfe:dcba:9876::1/126']);
@@ -75,7 +76,7 @@ async function main() {
     const except = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', exclude_package: ['com.example.a', 'com.example.b'] }] })));
     assert.deepEqual(except.plan.apps, { mode: 'except', bundles: ['com.example.a', 'com.example.b'] });
     assert.deepEqual(except.notes, ['note:inbounds[0].exclude_package_as_harmony_bundle_names']);
-    assert.equal(JSON.parse(except.config).inbounds[0].exclude_package, undefined); // the platform applies it
+    assert.equal(optionsOf(except.config).inbounds[0].exclude_package, undefined); // the platform applies it
     const only = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', include_package: 'com.example.a' }] })));
     assert.deepEqual(only.plan.apps, { mode: 'only', bundles: ['com.example.a'] });
     const twice = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', include_package: ['com.example.a', 'com.example.a'] }] })));
@@ -92,7 +93,7 @@ async function main() {
   // type="local" is served via harmonyLocalTransport (pp-box-4) over protected sockets using physical DNS servers.
   {
     const localDns = deriveSingBox(body(profile({ dns: { servers: [{ type: 'local', tag: 'local-dns' }] } })));
-    assert.equal(JSON.parse(localDns.config).dns.servers[0].type, 'local');
+    assert.equal(optionsOf(localDns.config).dns.servers[0].type, 'local');
   }
   // dhcp/mdns query through named interfaces without per-socket protection; untyped or 'legacy' servers are refused.
   for (const server of [{ type: 'dhcp', tag: 'd' }, { type: 'mdns', tag: 'm' }, { address: 'local', tag: 'l' },
@@ -102,7 +103,7 @@ async function main() {
   {
     const minimal = deriveSingBox(body({ dns: { servers: [{ type: 'https', server: '1.1.1.1' }] } }));
     assert.deepEqual(minimal.notes, ['default:route.final']);
-    assert.equal(JSON.parse(minimal.config).route.rules.length, 3);
+    assert.equal(optionsOf(minimal.config).route.rules.length, 3);
   }
   // Refusals: anything the platform cannot honour or that would leave the per-socket protection.
   refused('not json', 'invalid:json');
@@ -110,13 +111,13 @@ async function main() {
   // Desktop / cross-platform fields are picked up by allowlist or ignored with explicit notes (never silently dropped).
   {
     const mixed = deriveSingBox(body(profile({ inbounds: [{ type: 'mixed', listen: '127.0.0.1', listen_port: 7890 }] })));
-    assert.equal(JSON.parse(mixed.config).inbounds.length, 1);
-    assert.equal(JSON.parse(mixed.config).inbounds[0].type, 'tun');
+    assert.equal(optionsOf(mixed.config).inbounds.length, 1);
+    assert.equal(optionsOf(mixed.config).inbounds[0].type, 'tun');
     assert.ok(mixed.notes.includes('ignored:inbounds[0].non_tun')); // rejects: accept a listening inbound
   }
   {
     const extraTun = deriveSingBox(body(profile({ inbounds: [{ type: 'tun' }, { type: 'tun' }] })));
-    assert.equal(JSON.parse(extraTun.config).inbounds.length, 1);
+    assert.equal(optionsOf(extraTun.config).inbounds.length, 1);
     assert.ok(extraTun.notes.includes('ignored:inbounds[1].extra_tun'));
   }
   {
@@ -152,7 +153,7 @@ async function main() {
   // B1 (review of 426ac2d): binding options are refused wherever a dialer is built, at any depth.
   {
     const ntp = deriveSingBox(body(profile({ ntp: { enabled: true, server: 'time.example', bind_interface: 'wlan0' } })));
-    assert.equal(JSON.parse(ntp.config).ntp, undefined);
+    assert.equal(optionsOf(ntp.config).ntp, undefined);
     assert.ok(ntp.notes.includes('ignored:ntp'));
   }
   refused(profile({ route: { rules: [{ ip_cidr: ['192.0.2.0/24'], action: 'direct', inet4_bind_address: '0.0.0.0' }] } }),
@@ -177,7 +178,7 @@ async function main() {
       route: { ...profile().route, default_network_type: 'cellular' } });
     const result = deriveSingBox(body(input));
     assert.deepEqual(result.notes, [note]);
-    const config = JSON.parse(result.config);
+    const config = optionsOf(result.config);
     assert.deepEqual(config.outbounds[1], direct);
     assert.equal(config.route.default_network_type, 'cellular');
     for (const extra of [
@@ -207,10 +208,10 @@ async function main() {
     const unavailable = 'note:process_lookup_unavailable';
     const enabled = profile({ route: { ...profile().route, find_process: true } });
     const checked = deriveProfileCheck(body(enabled));
-    assert.equal(JSON.parse(checked.config).route.find_process, undefined);
+    assert.equal(optionsOf(checked.config).route.find_process, undefined);
     assert.deepEqual(checked.notes, [ignored]);
     const disabled = deriveSingBox(body(profile({ route: { ...profile().route, find_process: false } })));
-    assert.equal(JSON.parse(disabled.config).route.find_process, false);
+    assert.equal(optionsOf(disabled.config).route.find_process, false);
     assert.deepEqual(disabled.notes, []);
     for (const value of [1, 'true', null, [], {}]) {
       refused(profile({ route: { find_process: value } }), 'invalid:route.find_process');
@@ -224,7 +225,7 @@ async function main() {
       const rules = [{ ...condition, invert: true, action: 'reject' }, ...profile().route.rules];
       const result = deriveSingBox(body(profile({ route: { rules } })));
       assert.deepEqual(result.notes, [unavailable]);
-      assert.deepEqual(JSON.parse(result.config).route.rules[1], rules[0]); // rejects: global mode drops safety deny rules
+      assert.deepEqual(optionsOf(result.config).route.rules[1], rules[0]); // rejects: global mode drops safety deny rules
     }
     refused(profile({ route: { rules: [{ process_path: '/bin/example', action: 'reject' }] } }), // rejects: accept absolute paths
       'unsupported_path:$.route.rules[0].unknown_path');
@@ -243,12 +244,12 @@ async function main() {
       const input = body(profile({ route: { ...profile().route, rule_set: sets } }));
       const result = deriveSingBox(input);
       assert.deepEqual(result.notes, [unavailable]);
-      assert.deepEqual(JSON.parse(result.config).route.rule_set, JSON.parse(input).route.rule_set);
+      assert.deepEqual(optionsOf(result.config).route.rule_set, JSON.parse(input).route.rule_set);
     }
     const combined = deriveSingBox(body(profile({ dns, route: { find_process: true, rules } })));
     assert.deepEqual(combined.notes, [ignored, unavailable]);
-    assert.deepEqual(JSON.parse(combined.config).route.rules.slice(1), rules);
-    assert.deepEqual(JSON.parse(combined.config).dns, dns);
+    assert.deepEqual(optionsOf(combined.config).route.rules.slice(1), rules);
+    assert.deepEqual(optionsOf(combined.config).dns, dns);
 
     const unrelated = deriveSingBox(body(profile({
       inbounds: [{ type: 'tun', include_package: 'org.example.app' }],
@@ -262,19 +263,19 @@ async function main() {
     const clash = deriveSingBox(body(profile({
       experimental: { clash_api: { external_controller: '127.0.0.1:9090', secret: 'abc', default_mode: 'global' } }
     })));
-    const clashCfg = JSON.parse(clash.config).experimental.clash_api;
+    const clashCfg = optionsOf(clash.config).experimental.clash_api;
     assert.deepEqual(clashCfg, { default_mode: 'rule' }); // rejects: clash_api external_controller leaked to core
     assert.ok(clash.notes.includes('ignored:experimental.clash_api.external_controller'));
     assert.ok(clash.notes.includes('ignored:experimental.clash_api.secret'));
   }
   {
     const cache = deriveSingBox(body(profile({ experimental: { cache_file: { enabled: true, path: 'cache.db' } } })));
-    assert.deepEqual(JSON.parse(cache.config).experimental.cache_file, { enabled: true });
+    assert.deepEqual(optionsOf(cache.config).experimental.cache_file, { enabled: true });
     assert.ok(cache.notes.includes('ignored:experimental.cache_file.path'));
   }
   {
     const logOut = deriveSingBox(body(profile({ log: { level: 'info', output: 'box.log' } })));
-    assert.deepEqual(JSON.parse(logOut.config).log, { level: 'info' });
+    assert.deepEqual(optionsOf(logOut.config).log, { level: 'info' });
     assert.ok(logOut.notes.includes('ignored:log.output'));
     for (const [log, expected] of [[undefined, 'info'], [{ level: '' }, 'info'], [{ level: 'warning' }, 'warn'],
       [{ level: 'trace' }, 'trace'], [{ disabled: true, level: 'debug' }, 'disabled'], [{ level: 'invalid' }, undefined]]) {
@@ -283,7 +284,7 @@ async function main() {
   }
   {
     const svc = deriveSingBox(body(profile({ services: [] })));
-    assert.equal(JSON.parse(svc.config).services, undefined); // rejects: top-level services leaked to core
+    assert.equal(optionsOf(svc.config).services, undefined); // rejects: top-level services leaked to core
     assert.ok(svc.notes.includes('ignored:services'));
   }
   // N1: a bare 'path' is a file only for rule sets, geoip/geosite and hosts DNS servers; transport and DoH
@@ -297,7 +298,7 @@ async function main() {
           { type: 'http', tag: 'h', server: '192.0.2.30', server_port: 80, path: '/proxy' }]
       })));
     });
-    const config = JSON.parse(derived.config);
+    const config = optionsOf(derived.config);
     assert.equal(config.outbounds[0].transport.path, '/ws');
     assert.equal(config.dns.servers[0].path, '/dns-query');
   }
@@ -307,7 +308,7 @@ async function main() {
     'unsupported_path:$.route.rule_set[0].path');
   {
     const cert = deriveSingBox(body(profile({ certificate: { certificate_path: ['ca.pem', '/etc/ca.pem'] } })));
-    assert.equal(JSON.parse(cert.config).certificate, undefined);
+    assert.equal(optionsOf(cert.config).certificate, undefined);
     assert.ok(cert.notes.includes('ignored:certificate'));
   }
   refused(profile({ outbounds: [{ ...outbound, tls: { enabled: true, certificate_path: ['ca.pem', '/etc/ca.pem'] } }] }),
@@ -319,7 +320,7 @@ async function main() {
     'unsupported_path:$.dns.servers[1].path[0]');
   {
     // Relative paths stay inside the session directory and are passed through.
-    const config = JSON.parse(deriveSingBox(body(profile({ experimental: { cache_file: { enabled: true } },
+    const config = optionsOf(deriveSingBox(body(profile({ experimental: { cache_file: { enabled: true } },
       route: { rule_set: [{ type: 'local', tag: 'x', path: 'rules/x.srs' }] } }))).config);
     assert.equal(config.route.rule_set[0].path, 'rules/x.srs');
   }
@@ -378,18 +379,18 @@ async function main() {
   }
   const logical = { type: 'logical', mode: 'and', rules: [{ port: 80 }, { protocol: 'http' }],
     action: 'route', outbound: 'direct' };
-  const filtered = JSON.parse(deriveSingBox(body(profile({ route: { rules: [logical] } }))).config);
+  const filtered = optionsOf(deriveSingBox(body(profile({ route: { rules: [logical] } }))).config);
   assert.deepEqual(filtered.route.rules[1].rules, [{ clash_mode: 'rule' }, ...logical.rules]);
   const predefined = { Host: '192.0.2.1', Route: '192.0.2.2' };
   const hosts = profile({ dns: { servers: [{ type: 'hosts', predefined }] } });
-  assert.deepEqual(JSON.parse(deriveSingBox(body(hosts)).config).dns.servers[0].predefined, predefined);
+  assert.deepEqual(optionsOf(deriveSingBox(body(hosts)).config).dns.servers[0].predefined, predefined);
   const handshakes = { Path: { server: 'example.org' } };
   const mapped = profile({ outbounds: [{ ...outbound, handshake_for_server_name: handshakes }] });
-  assert.deepEqual(JSON.parse(deriveSingBox(body(mapped)).config).outbounds[0].handshake_for_server_name, handshakes);
+  assert.deepEqual(optionsOf(deriveSingBox(body(mapped)).config).outbounds[0].handshake_for_server_name, handshakes);
   const headers = { 'X-Request-ID': 'Value', Host: 'example.org', Path: 'data',
     ['__proto__']: 'data', constructor: 'data', prototype: 'data' };
   const custom = profile({ outbounds: [{ ...outbound, transport: { type: 'ws', headers, path: '/UPPER' } }] });
-  assert.deepEqual(JSON.parse(deriveSingBox(body(custom)).config).outbounds[0].transport.headers, headers);
+  assert.deepEqual(optionsOf(deriveSingBox(body(custom)).config).outbounds[0].transport.headers, headers);
   // v1.14.13 map-valued options keep user data keys while nested option objects remain validated.
   const extraHeaders = { Log: 'notice', Host: 'example.org', Path: '/a' };
   const naiveBase = {
@@ -403,7 +404,7 @@ async function main() {
   };
   const naiveOutbound = { ...naiveBase, extra_headers: extraHeaders };
   const naive = profile({ outbounds: [naiveOutbound] });
-  assert.deepEqual(JSON.parse(deriveSingBox(body(naive)).config).outbounds[0].extra_headers, extraHeaders);
+  assert.deepEqual(optionsOf(deriveSingBox(body(naive)).config).outbounds[0].extra_headers, extraHeaders);
   const tor = { type: 'tor', tag: 'tor-out', executable_path: 'placeholder', torrc: { Log: 'notice' } };
   const mixed = body(profile({ outbounds: [outbound, tor] }));
   assert.equal(checkProfile(mixed).code, 'unsupported:outbound.tor'); // rejects: allow Tor outbound
@@ -412,7 +413,7 @@ async function main() {
   const ifaceAddr = { Path: ['192.0.2.1/24'] };
   const netIfaceAddr = { wifi: ['192.0.2.1/24'] };
   const ruled = profile({ route: { rules: [{ interface_address: ifaceAddr, network_interface_address: netIfaceAddr, outbound: 'direct' }] } });
-  const parsedRuled = JSON.parse(deriveSingBox(body(ruled)).config).route.rules[1];
+  const parsedRuled = optionsOf(deriveSingBox(body(ruled)).config).route.rules[1];
   assert.deepEqual(parsedRuled.interface_address, ifaceAddr);
   assert.deepEqual(parsedRuled.network_interface_address, netIfaceAddr);
   const fallbackAlpn = { Path: { server: '127.0.0.1', server_port: 80 } };
@@ -572,7 +573,7 @@ async function main() {
     const f = preparationFixture(body(initial));
     const driver = new ResourceSessionDriver(f.preparation);
     const reloads = [], modes = [];
-    f.binding.sessionReload = async (fd, config) => { reloads.push([fd, JSON.parse(config).dns.strategy]); };
+    f.binding.sessionReload = async (fd, config) => { reloads.push([fd, optionsOf(config).dns.strategy]); };
     f.binding.sessionSetMode = async mode => { modes.push(mode); };
     const fromProfile = { routingMode: 'rule', globalOutbound: '', dnsStrategy: 'profile' };
     const explicit = { ...fromProfile, dnsStrategy: 'prefer_ipv4', appProxyMode: 'only',
@@ -581,12 +582,12 @@ async function main() {
     assert.equal(await driver.reload(ref, live, explicit, fromProfile), 'unchanged');
     assert.equal(await driver.reload(ref, live, fromProfile, explicit), 'unchanged');
     assert.deepEqual(reloads, []);
-    assert.deepEqual(modes, ['rule']);
+    assert.deepEqual(modes, [], 'starting should not require a second mode write');
     const changed = { ...explicit, dnsStrategy: 'ipv6_only' };
     assert.equal(await driver.reload(ref, live, changed, fromProfile), 'applied');
     assert.equal(await driver.reload(ref, live, fromProfile, changed), 'applied');
     assert.deepEqual(reloads, [[5, 'ipv6_only'], [5, 'prefer_ipv4']]);
-    assert.deepEqual(modes, ['rule', 'rule', 'rule']);
+    assert.deepEqual(modes, [], 'reloading should not require a second mode write');
     const next = { ...explicit, appProxyBundles: ['org.example.other'] };
     assert.equal(await driver.reload(ref, live, next, fromProfile), 'rebuild');
     await assert.rejects(driver.reload(ref, live, { ...explicit, appProxyMode: 'except' }, fromProfile),
@@ -600,7 +601,7 @@ async function main() {
     const f = preparationFixture();
     const driver = new ResourceSessionDriver(f.preparation);
     const reloads = [];
-    f.binding.sessionReload = async (_, config) => { reloads.push(JSON.parse(config).dns.strategy); };
+    f.binding.sessionReload = async (_, config) => { reloads.push(optionsOf(config).dns.strategy); };
     const policy = { routingMode: 'rule', globalOutbound: '', dnsStrategy: 'profile' };
     const explicit = { ...policy, dnsStrategy: 'prefer_ipv4' };
     await driver.start(ref, live, policy);
@@ -637,7 +638,7 @@ async function main() {
     assert.equal(await prepared.tunnel.open(), 5);
     await prepared.core.start(5, live, { protect: async () => {} });
     assert.equal(f.calls.at(-1), 'native:5:/files/profile-store/cores/x');
-    assert.equal(JSON.parse(f.binding.config).inbounds[0].type, 'tun');
+    assert.equal(optionsOf(f.binding.config).inbounds[0].type, 'tun');
     assert.equal(f.preparation.failureReason(), '');
   }
   {
@@ -747,13 +748,13 @@ async function main() {
   }
   {
     const topSecret = deriveSingBox(body(profile({ secret_top_level_key: { bind_interface: 'wlan0' } })));
-    assert.equal(JSON.parse(topSecret.config).secret_top_level_key, undefined);
+    assert.equal(optionsOf(topSecret.config).secret_top_level_key, undefined);
     assert.ok(topSecret.notes.includes('ignored:unknown_field'));
     assert.ok(!topSecret.notes.some(n => n.includes('secret_top_level_key')));
   }
   {
     const hc = deriveSingBox(body(profile({ http_clients: [{ tag: 'default' }] })));
-    assert.deepEqual(JSON.parse(hc.config).http_clients, [{ tag: 'default' }]);
+    assert.deepEqual(optionsOf(hc.config).http_clients, [{ tag: 'default' }]);
     assert.equal(hc.notes.filter(n => n.startsWith('ignored:')).length, 0);
   }
   refused(profile({ http_clients: [{ tag: 'default', bind_interface: 'wlan0' }] }), 'unsupported:http_clients[0].bind_interface');
@@ -785,7 +786,7 @@ async function main() {
     // Global mode sets experimental.clash_api.default_mode=global, keeps safety deny/DNS rules active in all modes,
     // scopes business rules to clash_mode=rule, and adds catch-all direct/global clash_mode rules for hot switching.
     const globalRes = deriveSingBox(multiRuleProfile, { routingMode: 'global', dnsStrategy: 'ipv4_only', globalOutbound: '' });
-    const globalCfg = JSON.parse(globalRes.config);
+    const globalCfg = optionsOf(globalRes.config);
     assert.equal(globalCfg.experimental.clash_api.default_mode, 'global');
     assert.equal(globalCfg.experimental.clash_api.external_controller, undefined);
     assert.equal(globalCfg.route.final, 'proxy');
@@ -808,7 +809,7 @@ async function main() {
 
     // Explicit globalOutbound selects backup in __pp_global__ selector default for hot-switching.
     const backupRes = deriveSingBox(multiRuleProfile, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' });
-    const backupCfg = JSON.parse(backupRes.config);
+    const backupCfg = optionsOf(backupRes.config);
     const backupSelector = backupCfg.outbounds.find(o => o.tag === '__pp_global__');
     assert.ok(backupSelector && backupSelector.default === 'backup');
     assert.ok(backupCfg.route.rules.some(r => r.clash_mode === 'global' && r.outbound === '__pp_global__'));
@@ -820,7 +821,7 @@ async function main() {
 
     // Direct mode sets default_mode=direct while keeping safety deny rules active in all modes.
     const directRes = deriveSingBox(multiRuleProfile, { routingMode: 'direct', dnsStrategy: 'prefer_ipv6', globalOutbound: '' });
-    const directCfg = JSON.parse(directRes.config);
+    const directCfg = optionsOf(directRes.config);
     assert.equal(directCfg.experimental.clash_api.default_mode, 'direct');
     assert.equal(directCfg.dns.strategy, 'prefer_ipv6');
     const directBlockRule = directCfg.route.rules.find(r => r.outbound === 'block');
@@ -839,7 +840,7 @@ async function main() {
         final: 'proxy'
       }
     });
-    const logicalCfg = JSON.parse(deriveSingBox(logicalProfile).config);
+    const logicalCfg = optionsOf(deriveSingBox(logicalProfile).config);
     const logicalRule = logicalCfg.route.rules.find(r => r.type === 'logical');
     assert.equal(logicalRule.mode, 'and');
     assert.equal(logicalRule.rules[0].clash_mode, 'rule');
@@ -857,7 +858,7 @@ async function main() {
         final: 'direct'
       }
     });
-    const invertCfg = JSON.parse(deriveSingBox(invertProfile).config);
+    const invertCfg = optionsOf(deriveSingBox(invertProfile).config);
     const invertRule = invertCfg.route.rules.find(r => r.type === 'logical');
     assert.equal(invertRule.mode, 'and');
     assert.equal(invertRule.invert, undefined);
@@ -879,7 +880,7 @@ async function main() {
         final: 'proxy'
       }
     });
-    const explicitCfg = JSON.parse(deriveSingBox(explicitClashProfile, {
+    const explicitCfg = optionsOf(deriveSingBox(explicitClashProfile, {
       routingMode: 'global', dnsStrategy: 'profile', globalOutbound: ''
     }).config);
     assert.equal(explicitCfg.experimental.clash_api.default_mode, 'Rule');
@@ -910,7 +911,7 @@ async function main() {
     assert.deepEqual(ambCaps.globalCandidates, ['proxy', 'backup']);
     const ambRuleRes = deriveSingBox(ambiguous, { routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: '' });
     assert.equal(ambRuleRes.globalSelectorTag, '__pp_global__');
-    const ambRuleCfg = JSON.parse(ambRuleRes.config);
+    const ambRuleCfg = optionsOf(ambRuleRes.config);
     assert.ok(ambRuleCfg.outbounds.some(o => o.tag === '__pp_global__' && o.type === 'selector'));
     assert.ok(ambRuleCfg.route.rules.some(r => r.clash_mode === 'global' && r.outbound === '__pp_global__'));
 
@@ -920,7 +921,7 @@ async function main() {
       outbounds: [outbound]
     });
     const synthDirect = deriveSingBox(proxyOnly, { routingMode: 'direct', dnsStrategy: 'profile', globalOutbound: '' });
-    const synthCfg = JSON.parse(synthDirect.config);
+    const synthCfg = optionsOf(synthDirect.config);
     assert.equal(synthCfg.experimental.clash_api.default_mode, 'direct');
     assert.ok(synthCfg.route.rules.some(r => r.clash_mode === 'direct' && r.outbound === '__pp_direct'));
     assert.ok(synthCfg.outbounds.some(o => o.type === 'direct' && o.tag === '__pp_direct'));
@@ -938,6 +939,7 @@ async function main() {
       assert.deepEqual(f.preparation.notes(), summary.notes);
       assert.deepEqual(reload.plan, prepared.plan);
       assert.equal(reload.globalSelectorTag, prepared.globalSelectorTag);
+      assert.deepEqual(JSON.parse(config).policy, { mode: policy?.routingMode ?? 'rule' });
       assert.equal(reload.config, config);
       await prepared.core.start(5, live, { protect: async () => {} });
       assert.equal(f.binding.config, config);
@@ -963,7 +965,7 @@ async function main() {
     assert.equal(colCaps.globalSelectorTag, '__pp_global___1');
     const colDerived = deriveSingBox(collisionProfile, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' });
     assert.equal(colDerived.globalSelectorTag, '__pp_global___1');
-    const colCfg = JSON.parse(colDerived.config);
+    const colCfg = optionsOf(colDerived.config);
     assert.ok(colCfg.route.rules.some(r => r.clash_mode === 'global' && r.outbound === '__pp_global___1'));
 
     // A pending reload may need a different selector. Only the owner can commit it.
@@ -1027,7 +1029,28 @@ async function main() {
       routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup'
     });
     assert.equal(expSelDerived.globalSelectorTag, 'GLOBAL');
-    const expSelCfg = JSON.parse(expSelDerived.config);
+    {
+      const f = preparationFixture(explicitSelectorProfile);
+      const driver = new ResourceSessionDriver(f.preparation);
+      const requests = [];
+      const lateWrites = [];
+      f.binding.sessionStart = f.binding.sessionReload = async (_, config) => requests.push(JSON.parse(config));
+      f.binding.sessionSetMode = f.binding.sessionSelectNode = async value => lateWrites.push(value);
+      const global = { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' };
+      await driver.start(ref, live, global);
+      await driver.reload(ref, live, { ...global, routingMode: 'direct' });
+      await driver.reload(ref, live, { ...global, globalOutbound: '' });
+      await driver.reload(ref, live, global);
+      assert.deepEqual(requests.map(r => r.policy), [
+        { mode: 'global', selector: 'GLOBAL', outbound: 'backup' },
+        { mode: 'direct' }, { mode: 'global' },
+        { mode: 'global', selector: 'GLOBAL', outbound: 'backup' }
+      ]);
+      assert.ok(requests.every(r => r.options.experimental.clash_api.default_mode === 'Rule'));
+      assert.deepEqual(lateWrites, [], 'policy must be applied by the time the native call returns');
+      await driver.release();
+    }
+    const expSelCfg = optionsOf(expSelDerived.config);
     assert.equal(expSelCfg.experimental.clash_api.default_mode, 'Rule');
     assert.equal(expSelCfg.outbounds.some(o => o.tag === '__pp_global__'), false);
     assert.equal(expSelCfg.outbounds.find(o => o.tag === 'GLOBAL').default, 'backup');
@@ -1054,7 +1077,7 @@ async function main() {
       routingMode: 'rule', dnsStrategy: 'profile', globalOutbound: ''
     });
     assert.equal(expStaticDerived.globalSelectorTag, '__pp_global__');
-    const expStaticCfg = JSON.parse(expStaticDerived.config);
+    const expStaticCfg = optionsOf(expStaticDerived.config);
     assert.equal(expStaticCfg.experimental.clash_api.default_mode, 'Rule');
     assert.ok(expStaticCfg.route.rules.some(r => r.clash_mode === 'Global' && r.outbound === '__pp_global__'));
 
@@ -1112,7 +1135,7 @@ async function main() {
     const validLogical = deriveSingBox(body(profile({
       route: { rules: [{ type: 'logical', mode: 'or', rules: [{ domain: ['a.test'] }], action: 'route', outbound: 'proxy' }] }
     })));
-    const validLogicalRules = JSON.parse(validLogical.config).route.rules;
+    const validLogicalRules = optionsOf(validLogical.config).route.rules;
     assert.equal(validLogicalRules[1].type, 'logical');
     assert.equal(validLogicalRules[1].mode, 'and');
     assert.equal(validLogicalRules[1].rules[1].mode, 'or');
@@ -1132,7 +1155,7 @@ async function main() {
       'unsupported_path:$.route.rule_set[0].unknown_path');
     // experimental.cache_file is an object and must not trigger false-positive path refusal.
     const cacheFileOk = deriveSingBox(body(profile({ experimental: { cache_file: { enabled: true } } })));
-    assert.equal(JSON.parse(cacheFileOk.config).experimental.cache_file.enabled, true);
+    assert.equal(optionsOf(cacheFileOk.config).experimental.cache_file.enabled, true);
 
     // R21: app bundles are sorted on derivation and compared as sets in sameTunnelPlan.
     const unsortedBundlesPlan = deriveSingBox(body(profile({
@@ -1225,7 +1248,7 @@ async function main() {
     assert.throws(() => deriveSingBox(explicitMixedSel, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' }),
       e => e instanceof DerivationError && e.code === 'unsupported:policy.global_ambiguous');
     const expMixedOk = deriveSingBox(explicitMixedSel, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'proxy' });
-    const mixedCfg = JSON.parse(expMixedOk.config);
+    const mixedCfg = optionsOf(expMixedOk.config);
     assert.deepEqual(mixedCfg.outbounds[0], JSON.parse(explicitMixedSel).outbounds[0]);
     assert.equal(mixedCfg.route.rules[1].outbound, '__pp_global__');
     assert.deepEqual(mixedCfg.outbounds.find(o => o.tag === '__pp_global__').outbounds, ['proxy']);
@@ -1238,7 +1261,7 @@ async function main() {
         outbound
       ]
     });
-    const directFirstCfg = JSON.parse(deriveSingBox(directFirstProfile).config);
+    const directFirstCfg = optionsOf(deriveSingBox(directFirstProfile).config);
     const ruleFallbackDirect = directFirstCfg.route.rules.find(r => r.clash_mode === 'rule');
     assert.equal(ruleFallbackDirect.outbound, 'direct');
 
@@ -1249,7 +1272,7 @@ async function main() {
         outbound
       ]
     });
-    const blockFirstCfg = JSON.parse(deriveSingBox(blockFirstProfile).config);
+    const blockFirstCfg = optionsOf(deriveSingBox(blockFirstProfile).config);
     const ruleFallbackBlock = blockFirstCfg.route.rules.find(r => r.clash_mode === 'rule');
     assert.equal(ruleFallbackBlock.outbound, 'block');
 
@@ -1315,7 +1338,7 @@ async function main() {
     assert.equal(case3Caps.defaultGlobalOutbound, 'proxy');
     const case3Derived = deriveSingBox(explicitCase3Static, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: '' });
     assert.equal(case3Derived.globalSelectorTag, '');
-    const case3Cfg = JSON.parse(case3Derived.config);
+    const case3Cfg = optionsOf(case3Derived.config);
     assert.equal(case3Cfg.outbounds.some(o => o.tag === '__pp_global__'), false);
     assert.equal(case3Cfg.route.rules[2].outbound, 'proxy');
     assert.throws(() => deriveSingBox(explicitCase3Static, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'backup' }),
@@ -1414,7 +1437,7 @@ async function main() {
         final: 'proxy'
       }
     }));
-    const derivedBlockRules = JSON.parse(
+    const derivedBlockRules = optionsOf(
       deriveSingBox(blockSelectorsProfile, { routingMode: 'global', dnsStrategy: 'profile', globalOutbound: 'proxy' }).config
     ).route.rules;
     const ruleFor = suffix => derivedBlockRules.find(r => Array.isArray(r.domain_suffix) && r.domain_suffix.includes(suffix));

@@ -18,6 +18,7 @@ export const controlServerStop: () => Promise<string>;
 export const controlServerStats: () => string;
 
 /** The process's single core session (native/bridge/session); an Extension process hosts at most one.
+ * The adapter config includes startup routing policy, applied before the core reads packets.
  * Native session errors use the same stable code in Error.code and Error.message.
  * sessionStart throws for invalid input or when the process is latched (code process_session_used or
  * process_environment_exited); its promise settles after the core start returned. onProtect receives a
@@ -49,9 +50,9 @@ export const checkConfig: (config: string, workDir: string) => Promise<void>;
 export const sessionGetMode: () => Promise<string>;
 /** Switches in-memory clash_mode without restarting the Extension process. */
 export const sessionSetMode: (mode: string) => Promise<void>;
-/** Seeds the default link and physical DNS before start. Live updates resolve on notification.
+/** Seeds the default link and physical DNS before start. Metadata updates preserve connections.
  * The core serializes resets and may coalesce pending changes. */
 export const sessionUpdateNetwork: (snapshotJson: string) => Promise<void>;
-/** Atomically validates config and reloads the core on the same TUN fd within the running session. */
+/** Validates before replacing the core on the same TUN. Restart failure after teardown is destructive. */
 export const sessionReload: (tunFd: number, config: string, workDir: string) => Promise<void>;
 export const sessionCloseIdleConnections: () => Promise<void>;
