@@ -42,6 +42,8 @@ ProxyPane 不提供节点、服务器或订阅服务。请先准备自己的 sin
 
 ### 日常开发
 
+只编辑 Go 适配层时，可单独[准备开发模块](native/cores/sing-box/README.md#开发-go-适配层)，无需打包应用。
+
 按[构建复用与清理](docs/workflow.md#构建复用与清理)准备与当前版本匹配的内核和 Go 模块缓存。如果发布资产与当前分支的 ABI 或摘要不匹配，先按下方步骤从源码构建。准备完成后在仓库根目录运行以下命令。
 
 ```sh
@@ -58,7 +60,7 @@ python3 apps/harmony/build.py debug --core sing-box
 #### 1. 环境要求
 
 - **DevEco Studio**（含 HarmonyOS 7.0 / API 26 SDK 与 Native SDK，提供 `devecocli`）
-- **Host Go** >= 1.24.6（用于 bootstrap OHOS Go 工具链）
+- **Host Go** >= 1.24.6（用于引导 OHOS Go 工具链和查询本机 Go 缓存）
 - **Python** >= 3.10 与 **Node.js**（用于构建编排、SBOM 校验与主机测试）
 
 #### 2. 固定上游源码
@@ -70,7 +72,7 @@ python3 apps/harmony/build.py debug --core sing-box
 
 #### 3. 编译 `libppsingbox.so`
 
-在 ProxyPane 仓库根目录执行 [build_box.py](native/cores/sing-box/build_box.py)。将 `NEW_BUILD_WORK_DIR` 设为两个上游仓库、SDK 和工具链之外的一个新路径，留给脚本创建。将 `PINNED_SHA256` 设为[内核清单](config/cores.json)中 sing-box 的 `build.artifactSha256`，其余变量填写对应的本地路径。
+在 ProxyPane 仓库根目录执行 [build_box.py](native/cores/sing-box/build_box.py)。将 `NEW_BUILD_WORK_DIR` 设为两个上游仓库、SDK、工具链和缓存目录之外的一个新路径，留给脚本创建。将 `PINNED_SHA256` 设为[内核清单](config/cores.json)中 sing-box 的 `build.artifactSha256`，其余变量填写对应的本地路径。
 
 ```sh
 python3 native/cores/sing-box/build_box.py \
@@ -82,7 +84,7 @@ python3 native/cores/sing-box/build_box.py \
   --expect-sha256 "${PINNED_SHA256:?}"
 ```
 
-固定输入、产物校验和上游回归见 [sing-box 构建说明](native/cores/sing-box/README.md)。
+默认复用用户目录中的 Go 缓存和 OHOS 工具链。离线构建、命令预演、独立冷构建和上游回归见 [sing-box 构建说明](native/cores/sing-box/README.md#构建与校验)。
 
 #### 4. 打包 HAP 与生成 SBOM
 
@@ -90,7 +92,7 @@ python3 native/cores/sing-box/build_box.py \
 
 ```sh
 python3 apps/harmony/build.py prepare --core sing-box --core-artifacts "${NEW_BUILD_WORK_DIR:?}"/artifacts
-python3 apps/harmony/build.py debug --core sing-box --module-cache "${NEW_BUILD_WORK_DIR:?}"/gopath/pkg/mod
+python3 apps/harmony/build.py debug --core sing-box --module-cache "$(go env GOMODCACHE)"
 ```
 
 成功后在 `build/debug/` 核对未签名 HAP、SPDX 清单和 `manifest.json`。后续构建可复用已登记的内核。`--module-cache` 仅本次有效，后续 `debug` 或 `candidate` 若要复用上述 Go 模块缓存，需继续传入该参数，或提前准备好[默认缓存](docs/workflow.md#构建复用与清理)。

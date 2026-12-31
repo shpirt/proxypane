@@ -127,7 +127,7 @@ PP_CI_STRICT=1 python3 scripts/ci.py
 ### 构建复用与清理
 
 - **一次性工程与并发**：临时工程首次调用构建工具前须由 [`disable_snapshot_daemon`](../apps/harmony/build.py) 将副本 `execution.daemon` 设为 `false`，不改常驻工作区配置也不全局停用守护进程；模拟器串行执行，与编译、变异测试等重负载任务错峰，不绕过共享锁 `.ui-run.lock`。
-- **准备固定内核**：从仓库根目录执行 `python3 apps/harmony/build.py prepare --core sing-box --core-artifacts <库和头文件目录>`；只读核验单独执行 `python3 apps/harmony/build.py --core sing-box --check-only`。严格核对 SONAME、ABI、SHA-256，禁止验收使用 `--allow-unpinned`，禁止桥接库直接或经 C++ 运行库提前链接内核。确需重建时才按 [README](../README.md#从零源码构建) 从零构建。
+- **准备固定内核**：从仓库根目录执行 `python3 apps/harmony/build.py prepare --core sing-box --core-artifacts <库和头文件目录>`；只读核验单独执行 `python3 apps/harmony/build.py --core sing-box --check-only`。严格核对 SONAME、ABI、SHA-256，禁止验收使用 `--allow-unpinned`，禁止桥接库直接或经 C++ 运行库提前链接内核。重建内核前先看[缓存与离线预演](../native/cores/sing-box/README.md#构建与校验)。仅改 Go 适配层可先准备开发模块并做定向验证。
 
 **应用打包**
 

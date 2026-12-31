@@ -39,3 +39,7 @@ private-evidence/
 
 # Hvigor-generated HAR build metadata.
 BuildProfile.ets
+
+# Local editor module generated from the pinned, patched sing-box checkout.
+/native/cores/sing-box/adapter/go.mod
+/native/cores/sing-box/adapter/go.sum

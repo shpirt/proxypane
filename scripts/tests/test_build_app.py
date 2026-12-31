@@ -804,8 +804,8 @@ class CoreBuildScriptConsistencyTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("build_box", producer_path)
         build_box = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(build_box)
-        self.assertEqual(build_box.GO_COMMIT, build["toolchain"]["ohosGoCommit"])
-        self.assertEqual(build_box.GO_VERSION, build["toolchain"]["goVersion"])
+        self.assertEqual(build_box.toolchain.GO_COMMIT, build["toolchain"]["ohosGoCommit"])
+        self.assertEqual(build_box.toolchain.GO_VERSION, build["toolchain"]["goVersion"])
         self.assertEqual(build_box.BOX_COMMIT, core["revision"])
         self.assertEqual(list(build_box.PATCHES), core["patchSet"])
         for patch in core["patchSet"]:

@@ -88,7 +88,7 @@ Extension 的 ArkTS 线程还负责保护每个出站 socket。控制处理应�
 | `modules/profile-store/` | 配置仓库（[ADR 0011](decisions/0011-profile-storage-transition.md)）。UI 写入，Extension 只读一个修订 |
 | `modules/contract/` | 领域类型、CoreAdapter 与平台回调定义、控制协议（请求/事件/快照、版本、传输抽象）。不依赖平台 SDK 或具体内核 |
 | `native/bridge/` | Node-API/C ABI、控制服务端、线程转接、内存与回调生命周期 |
-| `native/cores/sing-box/` | [内核构建](../native/cores/sing-box/build_box.py)、上游补丁、符号解析和 C ABI 声明。[Go 会话包装](../native/cores/sing-box/adapter/main.go)负责离线校验和运行时控制，配套会话资源管理与默认接口监视器 |
+| `native/cores/sing-box/` | [内核构建](../native/cores/sing-box/build_box.py)、[OHOS Go 工具链与缓存](../native/cores/sing-box/toolchain.py)、上游补丁、符号解析和 C ABI 声明。[Go 会话包装](../native/cores/sing-box/adapter/main.go)负责离线校验和运行时控制，配套会话资源管理与默认接口监视器 |
 | `tests/` | 主机单元与契约测试、真机测试脚本与夹具。fake 仅用于故障注入 |
 
 只允许组装入口与内核适配器出现具体实现分支。内核按 coreId 注册，编译与输出目录隔离。当前应用仅绑定包内固定的 sing-box，普通包没有切换入口。[ADR 0015](decisions/0015-dual-core-process-isolation.md) 定义了未来双核包的应用级选择方式。UI 与 Extension 在装载前分别核对内核身份和进程绑定，配置修订不能改变应用的内核选择。

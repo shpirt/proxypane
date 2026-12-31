@@ -54,7 +54,7 @@ class AffectedTests(unittest.TestCase):
         for path in ('SECURITY.md', 'tests/ui/README.md', 'spikes/sing-box/README.md',
                      'native/cores/sing-box/README.md', 'tests/device-fixtures/fault-protect.md'):
             self.assertEqual(a.select([path]), dict(host=[a.REPO], ui={}, manual=[]))
-        for name in ('build_box.py', 'adapter/main.go'):
+        for name in ('build_box.py', 'toolchain.py', 'adapter/main.go'):
             plan = a.select(['native/cores/sing-box/' + name])
             self.assertEqual(set(plan['host']), a.ALL)
             self.assertIn('native package and real-device VPN checks', plan['manual'])
