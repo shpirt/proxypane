@@ -294,6 +294,11 @@ SOURCE_DIRS = (str(APP), 'modules', 'native/bridge', 'native/cores')
 PROFILE = APP / 'build-profile.json5'
 SOURCE_TYPES = {'.ets', '.ts', '.js', '.cjs', '.json', '.json5', '.cpp', '.c', '.h', '.hpp', '.txt',
                 '.cmake', '.png', '.jpg', '.webp', '.svg', '.xml', '.so'}
+# UI builds consume the verified prebuilt library. Only the separate core build uses these inputs.
+CORE_BUILD_ONLY = {
+    (Path('native/cores/sing-box'), '.patch'),
+    (Path('native/cores/sing-box/adapter'), '.go'),
+}
 
 
 def workspace_files(revision):
@@ -310,8 +315,7 @@ def workspace_files(revision):
             continue
         if name.suffix in ('.md', '.py', '.fixture') and 'resources' not in name.parts:
             continue
-        # UI builds consume the verified prebuilt library. Patches are inputs to build_box.py only.
-        if name.parent == Path('native/cores/sing-box') and name.suffix == '.patch':
+        if (name.parent, name.suffix) in CORE_BUILD_ONLY:
             continue
         if set(name.parts) & {'oh_modules', '.core-inputs', 'build', '.hvigor', '.cxx', 'node_modules'}:
             continue
