@@ -57,7 +57,7 @@ export interface BatchProbeSummary {
   results: ProbeNodeResult[];
 }
 
-/** Runs node latency probes in strictly serial batches of at most MAX_PROBE_NODES (32). */
+/** Send the next batch only after all probes in the current request have settled. */
 export async function runBatchedProbe(options: BatchProbeOptions): Promise<BatchProbeSummary> {
   const rawBatch = options.batchSize !== undefined ? options.batchSize : MAX_PROBE_NODES;
   const batchSize = Math.max(1, Math.min(Math.floor(rawBatch), MAX_PROBE_NODES));

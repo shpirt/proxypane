@@ -248,6 +248,8 @@ UI 入库和 Extension 启动共用[离线派生](configuration.md#离线配置�
 | `traffic` | 仅在 `Connected` 且有订阅者时启动链式定时器。每秒采样一次 `vpn-tun` 字节计数，用十进制字符串保留精度 |
 | `logs` | 客户端按单调游标从[服务内存环](#诊断包)（`sessionLogs`）拉取 |
 
+[分组测速](../modules/contract/BatchProbe.ts)按[单次探测上限](../modules/contract/ControlProtocol.ts)串行分批，扩展同时只接受一个探测请求。每批最多 8 个节点，适配层并行探测，按请求顺序返回。每个节点从开始探测起独立计时，停止会话可取消在途探测。界面取消后丢弃本批结果，不再发送下一批。
+
 #### 路由与物理网络
 
 [路由计划](../apps/harmony/vpn/singbox/RoutingPlan.ts)计算界面能力和可选出口。[规则派生](../apps/harmony/vpn/singbox/RouteDerivation.ts)将计划写入运行时副本，不开放控制端口。

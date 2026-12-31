@@ -23,7 +23,8 @@ export const MAX_GROUPS_LIMIT = 32;
 export const MAX_GROUPS_OFFSET = 100000;
 export const MAX_GROUP_MEMBERS = 1024;
 export const MAX_NODE_ID_LENGTH = 256;
-export const MAX_PROBE_NODES = 32;
+// Each request fits one wave of concurrent probes. Keep in sync with the native adapter.
+export const MAX_PROBE_NODES = 8;
 export const MIN_PROBE_TIMEOUT_MS = 500;
 export const MAX_PROBE_TIMEOUT_MS = 8000;
 export const MAX_PROBE_URL_LENGTH = 256;

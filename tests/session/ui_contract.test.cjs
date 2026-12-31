@@ -629,22 +629,31 @@ async function main() {
 
   // 11. Serial batched probe & structured latency ordering
   {
-    const ids = Array.from({ length: 70 }, (_, i) => `node-${i}`);
+    const ids = Array.from({ length: 55 }, (_, i) => `node-${i}`);
     const batches = [];
+    const page = slice => JSON.stringify({ version: 1, results: slice.map(id => id === 'node-9' ?
+      { id, ok: false, delayMs: null, errorCode: 'timeout' } : { id, ok: true, delayMs: 4000 }) });
+    const request = slice => JSON.stringify({ v: contract.CONTROL_PROTOCOL, id: 1, m: 'probe',
+      epoch: '12345678-1234-4123-8123-123456789abc', probe: { nodeIds: slice, timeoutMs: 5000 } });
+    assert.throws(() => contract.parseRequest(request(ids.slice(0, 9))), /invalid_request/);
+    assert.throws(() => contract.parseProbePageJson(page(ids.slice(0, 9))), /invalid_probe_page/);
     const summary = await contract.runBatchedProbe({
       nodeIds: ids,
       url: contract.DEFAULT_NODE_PROBE_URL,
-      timeoutMs: 3000,
-      probeBatch: async (batchIds) => {
+      timeoutMs: 5000,
+      probeBatch: async (batchIds, url, timeoutMs) => {
+        assert.equal(timeoutMs, 5000);
+        assert.equal(url, contract.DEFAULT_NODE_PROBE_URL);
+        assert.deepEqual(contract.parseRequest(request(batchIds)).probe.nodeIds, batchIds);
         batches.push(batchIds.length);
-        return {
-          results: batchIds.map((id, idx) => ({ nodeId: id, delayMs: idx === 0 ? 40 : null, errorCode: idx === 0 ? '' : 'timeout' }))
-        };
+        return contract.parseProbePageJson(page(batchIds));
       },
       isCancelled: () => false
     });
-    assert.deepEqual(batches, [32, 32, 6]);
-    assert.equal(summary.completed, 70);
+    assert.deepEqual(batches, [8, 8, 8, 8, 8, 8, 7]);
+    assert.equal(summary.completed, 55);
+    assert.deepEqual(summary.results.map(r => r.id), ids);
+    assert.deepEqual(summary.results.filter(r => !r.ok).map(r => r.id), ['node-9']);
     assert.equal(summary.cancelled, false);
     assert.equal(summary.busy, false);
 
@@ -653,17 +662,19 @@ async function main() {
     const cancelBatches = [];
     const cancelledSummary = await contract.runBatchedProbe({
       nodeIds: ids,
+      batchSize: 32,
       url: contract.DEFAULT_NODE_PROBE_URL,
       timeoutMs: 3000,
       probeBatch: async (batchIds) => {
         cancelBatches.push(batchIds.length);
         cancelAfterFirst = true;
-        return { results: batchIds.map(id => ({ nodeId: id, delayMs: 20, errorCode: '' })) };
+        return contract.parseProbePageJson(page(batchIds));
       },
       isCancelled: () => cancelAfterFirst
     });
-    assert.deepEqual(cancelBatches, [32]);
+    assert.deepEqual(cancelBatches, [8]);
     assert.equal(cancelledSummary.cancelled, true);
+    assert.equal(cancelledSummary.completed, 0);
 
     // probe_busy stops cleanly
     const busySummary = await contract.runBatchedProbe({

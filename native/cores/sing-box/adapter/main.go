@@ -84,10 +84,10 @@ const (
 	maxGroupListLimit   = 32
 	maxGroupListOffset  = 100000
 	maxGroupMembers     = 1024
-	maxProbeNodes       = 32
-	maxProbeConcurrency = 8
-	maxProbeURLBytes    = 256
-	maxOutJsonBytes     = 220 * 1024
+	// One request fits the concurrency limit. See MAX_PROBE_NODES in ControlProtocol.ts.
+	maxProbeNodes    = 8
+	maxProbeURLBytes = 256
+	maxOutJsonBytes  = 220 * 1024
 )
 
 type runtimeBox struct {
@@ -716,18 +716,7 @@ func PpBoxProbe(reqJson *C.char, outBuf *C.char, outLen C.int32_t, errBuf *C.cha
 			return ErrNotRunning
 		}
 		om := rb.box.Outbound()
-		overallMs := timeoutMs * 2
-		if overallMs < timeoutMs+1000 {
-			overallMs = timeoutMs + 1000
-		}
-		if overallMs > 15000 {
-			overallMs = 15000
-		}
-		overallCtx, overallCancel := context.WithTimeout(opCtx, time.Duration(overallMs)*time.Millisecond)
-		defer overallCancel()
-
 		results := make([]probeResultDTO, len(uniqueIDs))
-		sem := make(chan struct{}, maxProbeConcurrency)
 		var wg sync.WaitGroup
 
 		for i, id := range uniqueIDs {
@@ -743,19 +732,7 @@ func PpBoxProbe(reqJson *C.char, outBuf *C.char, outLen C.int32_t, errBuf *C.cha
 			wg.Add(1)
 			go func(idx int, nodeID string, detour adapter.Outbound, targetTag string) {
 				defer wg.Done()
-				select {
-				case sem <- struct{}{}:
-				case <-overallCtx.Done():
-					code := "timeout"
-					if opCtx.Err() != nil {
-						code = "cancelled"
-					}
-					results[idx] = probeResultDTO{ID: nodeID, OK: false, ErrorCode: code}
-					return
-				}
-				defer func() { <-sem }()
-
-				nodeCtx, nodeCancel := context.WithTimeout(overallCtx, time.Duration(timeoutMs)*time.Millisecond)
+				nodeCtx, nodeCancel := context.WithTimeout(opCtx, time.Duration(timeoutMs)*time.Millisecond)
 				defer nodeCancel()
 
 				delay, probeErr := urltest.URLTest(nodeCtx, probeURL, detour)
