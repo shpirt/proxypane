@@ -4,7 +4,7 @@
 
 证据 ID 为 `CORE-MOVE-20261226-01`。2026-12-26 16:39–16:48（UTC+8），开发验证。以 `59ccda8` 为基线，受检工作区将构建器和 Go 会话包装迁入 [sing-box 适配目录](../../native/cores/sing-box/README.md)，调整构建器的相对路径和注册表入口。Go 包装、补丁、构建标签、ABI 和固定摘要未变。
 
-1. 在准备新产物前保存已登记的库和头文件，与[上轮进程查询验证](2026-12-26-process-lookup.md)归档的内核清单核对。重建侧按[源码构建步骤](../../README.md#从零源码构建)运行新入口，使用全新工作目录、`--jobs 6` 和原固定摘要。使用 Native SDK 26.0.0.105、clang 15.0.4、宿主 Go 1.27.4、OHOS Go 1.26.7 和 sing-box v1.14.7（`pp-box-8`）。
+1. 在准备新产物前保存已登记的库和头文件，与[上轮进程查询验证](2026-12-26-process-lookup.md)归档的内核清单核对。重建侧按[源码构建步骤](../../BUILD.md#从零源码构建)运行新入口，使用全新工作目录、`--jobs 6` 和原固定摘要。使用 Native SDK 26.0.0.105、clang 15.0.4、宿主 Go 1.27.4、OHOS Go 1.26.7 和 sing-box v1.14.7（`pp-box-8`）。
 2. 对同名文件逐一执行 `cmp`。用重建产物执行 `prepare`、`--check-only` 和 `debug`，强制重建 UI 测试工程（`python3 -B tests/ui/build.py --fixture latency --rebuild`）。
 
 | 文件 | 逐字节对照 | 两侧 SHA-256 |

@@ -1,11 +1,11 @@
 # M1 会话探针边界
 
-本约定仅用于 [M1-001](../../docs/tasks/M1-001-vpn-spike.md) 和 [M1-002](../../docs/tasks/M1-002-native-core-spike.md) 的实验宿主，不是正式 CoreAdapter 或 IPC 协议。
+本约定适用于 [M1-001](../../docs/tasks/M1-001-vpn-spike.md)、[M1-002](../../docs/tasks/M1-002-native-core-spike.md) 和 [M1-004](../../docs/tasks/M1-004-ipc-spike.md) 的实验宿主。正式应用的接口与控制协议见[架构](../../docs/architecture.md)。
 
 ## 独立会话与入口
 
-- VPN 探针由 ArkTS 的 Extension 与控制组件管理，TUN 本地回送由同进程 Native 实验线程读写；Go 探针由另一条 Native 桥接管理。本阶段不向 Go 传递 TUN 或启动真实内核。
-- 页面通过三个实验页分别组合标量入口、`VpnProbePanel` 与 `GoLifecyclePanel`。各组件自行管理观察状态和订阅；离开组件时请求停止自己的实验会话、停止续租和解除观察。这是当前探针的收尾行为，不代表正式产品离开页面就停止后台 VPN，也不把页面消失等同于系统服务已停止。
+- VPN 探针由 ArkTS 的 Extension 与控制组件管理。TUN 本地回送由同进程 Native 实验线程读写。`go` 模式的独立回调实验不接收 TUN，只有 `singbox` 模式能启动真实内核。
+- 标量、VPN 和 Go 会话各有独立实验页。离开 `GoLifecyclePanel` 时请求停止 Go 会话。离开 `VpnProbePanel` 时解除观察，仅非控制模式取消当前文件租约尝试。页面消失不能证明系统服务已停止。
 - Go Node-API 入口使用 `goSessionStart(callback): number`、`goSessionStop(sessionId): Promise<string>`、`goSessionSnapshot(): string`。回调为 `(sessionId: number, sequence: number, checksum: number) => void`。字符串结果为有界 JSON 诊断快照，字段和单位由实现类型声明固定；所有输入在入口校验。
 - sessionId 在单个进程内单调递增；不允许并行 Go 会话。未确认停止完成时拒绝下一次启动。旧会话停止请求不得停止新会话；重复停止须有明确、可验证的行为。
 - VPN 控制命令必须关联启动尝试，明确授权结果、Extension 启动和 TUN 建立的区别。取消与迟到启动必须收敛，无法确认资源释放时报告未知或失败，禁止预填成功。
@@ -24,10 +24,10 @@
 
 ## VPN 控制与所有权
 
-- VPN Extension 拥有 VPN connection 与 TUN 原始 fd，不单独 `close` 原始 fd。它在同一进程把 fd 借给 Native 本地回送入口；Native 创建并拥有自己的副本，Extension 保持原 fd 有效直至 Native 停止完成，再调用 connection destroy。Go 不借用它，控制页面不以跨进程传递的 fd 整数执行 Native 操作。
-- 配置明确使用地址 `192.0.2.2/32`、目的路由 `192.0.2.1/32`、仅包含实验包的 `trustedApplications`，MTU 1400、仅 IPv4、`isBlocking: false`，不设置默认路由或 DNS。测试流量仅为下面定义的固定本地 UDP 回送，不配置真实节点或订阅。实际路由隔离仍需设备观察；本阶段未实现出口保护或 sing-box 数据路径。
-- 临时控制通道在同模块 `filesDir` 下保存命令和快照，每个文件单写入者、先写临时文件再替换，输入限制为2048字节并校验版本、epoch、序列和时间。UI 每250 ms续租，租约有效期2秒；停止意图不可被后续 start 覆盖，Extension 对租约过期、取消和迟到创建进入清理。
-- `filesDir` 可见性、租约和快照只服务本实验，不是 M1-004 的正式 IPC / 鉴权方案，也不传凭据或 fd。启动参数只传该次尝试的非秘密 epoch；旧 epoch、倒退序列及过期快照不能表示当前状态。持久化快照不是存活证明。
+- VPN Extension 拥有 VPN connection 与 TUN 原始 fd。它在同一进程把 fd 借给本地回送器或 sing-box 适配层，读写方各自管理副本。Extension 等待停止完成后调用 `connection.destroy()`，不单独 `close` 原 fd。控制页面不跨进程传递 fd 整数。
+- 基础 UDP 回送使用地址 `192.0.2.2/32`、目的路由 `192.0.2.1/32`、仅包含实验包的 `trustedApplications`，MTU 1400、仅 IPv4、`isBlocking: false`，不设置默认路由或 DNS。实际路由隔离仍需设备观察。
+- [文件通道](entry/src/main/ets/vpn/ProbeChannel.ets)在同模块 `filesDir` 下保存命令和快照，不传递凭据或 fd。每个文件只有一个写入者，先写临时文件再替换，单文件上限为 3 KiB。读取时校验版本、`epoch`、序列和时间。旧 `epoch`、倒退序列及过期快照不能表示当前状态，持久化快照不能证明会话存活。
+- 文件租约有效期为 2 秒，UI 每 250 ms 续租。停止意图不可被后续 `start` 覆盖。普通模式在租约过期或取消后清理资源，迟到的创建结果也须清理。[控制模式](#控制-ipc控制模式)建立后，VPN 生命周期与 UI 租约分离。
 - 授权观察器由 UI 控制器配对注册/取消；已授权启动不能依赖再次出现授权回调。授权结果、Extension 启动 Promise、TUN 创建、connection destroy 与平台停止分别记录。清理无法确认时保留 `cleanup-unconfirmed` / `UNKNOWN`，平台停止 Promise 成功不能替代 fd 和系统观察。
 
 ## 受控 TUN 本地 UDP 回送
@@ -67,16 +67,28 @@ Extension 在创建 VPN 后先执行 B/BI（未保护，分别以 `SO_BINDTODEVI
 
 ## sing-box 会话（`singbox` 模式）
 
-按[探针构建步骤](README.md#构建)打包包含 [Go 会话包装](../../native/cores/sing-box/adapter/main.go)的 `libppsingbox.so`。脚本校验 ELF、SONAME 与 `PpBox*` 头文件 ABI，并移除其它模式输入。配置了 TCP 端点时，Extension 以 `172.19.0.1/30` 与端点、`192.0.2.1`、`172.19.0.0/30` 路由创建 VPN，把原 fd 借给 `boxStart(fd, config, filesDir, onProtect)`。
+按[探针构建步骤](README.md#构建)打包包含 [Go 会话包装](../../native/cores/sing-box/adapter/main.go)的 `libppsingbox.so`。脚本校验 ELF、SONAME 与探针所需的 `PpBox*` 头文件声明，并移除其他模式输入。
+
+指定 TCP 端点或注入代理出站后，[`ProbeVpnAbility.createTun`](entry/src/main/ets/vpn/ProbeVpnAbility.ets) 用 `172.19.0.1/30` 创建 VPN，加入 `192.0.2.1/32`、`172.19.0.0/30` 和实验所需的目的路由。`startBox` 将平台原 fd、sing-box 配置、`filesDir` 和保护回调传给 `boxStart`。
+
+探针的 [Native 桥接](entry/src/main/cpp/singbox_session.cpp)将配置对象放入 `options`，另设 `policy.mode` 为 `rule`，再把完整请求交给 [`pp-box-9` 适配层](../../native/cores/sing-box/adapter/routing.go)。策略生效后，[`openHarmonyTun`](../../native/cores/sing-box/adapter/harmony_tun.go) 复制原 fd 并设为非阻塞。`harmonyTun` 持有副本，入站关闭时通过内嵌的 `os.File` 关闭副本。
 
 | 入口 | 调用方与结果 |
 | --- | --- |
-| `boxStart(fd, config, workDir, onProtect): Promise<string>` | Native 工作线程执行 `PpBoxStart`；原 fd 仍归 Extension，sing-tun 只关闭自己的副本。结果 `{version, started, error}` |
-| `onProtect(requestId, fd)` → `boxProtectSettled(requestId, code)` | Go 拨号在 connect 前经线程安全函数请求保护。传给 ArkTS 的 `fd` 是桥接以 `F_DUPFD_CLOEXEC` 复制并持有的副本，不是拨号自身的描述符；ArkTS 调用 `connection.protect(fd)` 后回执0或错误码，桥接在回执（含迟到回执）后才关闭副本，拨号已放弃且尚未交给 ArkTS 的请求不再调用平台（`expired`）。Go 线程最多等5秒；超时、拒绝、停止中均使拨号失败，迟到回执返回 false 并计数。快照的 `dupsOpen` 为仍由桥接持有的副本数 |
-| `boxStop(): Promise<string>` | 先释放所有等待中的保护请求，再执行 `PpBoxClose`；结果 `{version, closed, error}`，成功后才 destroy |
-| `boxSnapshot(): string` | 状态、Go 侧保护/TUN 计数与 Native 请求/resolve/拒绝/超时/迟到计数 |
+| `boxStart(fd, config, workDir, onProtect): Promise<string>` | `config` 为最多 16 KiB 的 UTF-8 配置 JSON。Native 工作线程包装请求并执行 `PpBoxStart`，结果为 `{version, started, error}` |
+| `onProtect(requestId, fd)` → `boxProtectSettled(requestId, code)` | Go 拨号在 connect 前经线程安全函数请求保护，最多等待 5 秒。超时、拒绝或停止中均使拨号失败。迟到回执返回 `false` 并计数 |
+| `boxStop(): Promise<string>` | 拒绝新保护请求并唤醒等待中的拨号，再执行 `PpBoxClose`。即使启动失败也须调用。结果为 `{version, closed, error}`，确认关闭后才销毁平台 VPN |
+| `boxSnapshot(): string` | 状态、Go 侧保护计数和 `tunOpened`，以及 Native 请求、成功、拒绝、超时、迟到和副本计数 |
 
-sing-box 日志经 `PlatformLogWriter` 写入 hilog（标签 `SingBox`），因此库需 `with_clash_api`。会话最长45秒。测试专用参数 `probeProtectFault`（`reject`/`timeout`/`late`/`stall`/`skip`）改变 Extension 对保护请求的处理：立即以 -99 失败、不回执（由 Native 5 秒上限判失败）、7 秒后回执成功（应被计为迟到并丢弃）、阻塞 ArkTS 线程 6 秒后再对副本调用 `protect`（迟到的平台调用只能落在副本上）、或不调用 `protect` 直接回执成功（负对照：经 VPN 路由的拨号应回流 TUN）。套接字启动模式下该参数随 `start` 命令传递。
+逐 socket 保护时，桥接用 `F_DUPFD_CLOEXEC` 复制拨号 fd，持有副本并交给 ArkTS 调用 `connection.protect(fd)`。ArkTS 回执 0 或错误码后桥接才关闭已交付的副本，迟到回执也会触发关闭。若拨号在交付前已放弃，桥接直接关闭副本并计入 `expired`。快照中的 `dupsOpen` 表示桥接仍持有的保护副本数。
+
+快照中的 `tunNameQueried` 和 `tunNameMatched` 对应 [`PpBoxMetric`](../../native/cores/sing-box/adapter/main.go) 的保留项 3 和 4，均恒为 0。适配器使用固定名称 `vpn-tun`，这两个字段无法验证接口名。
+
+探针通过 `PlatformLogWriter` 和 `LogFromGo` 将内核日志写入 HiLog，标签为 `SingBox`。普通模式的会话定时器为 45 秒，控制模式为 180 秒。
+
+在逐 socket 保护实验中，`probeProtectFault` 可注入 `reject`（立即回执 -99）、`timeout`（不回执）或 `late`（7 秒后回执成功）。注入 `timeout` 时，拨号等待 5 秒后失败，已交付的保护副本仍计入 `dupsOpen`，直到进程退出才由系统回收。注入 `late` 时，桥接收到迟到的保护回执后关闭副本，已超时的拨号仍然失败。
+
+套接字启动时通过 `start.fault` 传入故障类型，还可选 `stall`（阻塞 ArkTS 线程 6 秒后对副本调用 `protect`）或 `skip`（跳过 `protect` 并回执成功，观察拨号是否回流 TUN）。
 
 代理模式：`aa start ... --ps probeOutbound <base64 JSON>` 注入一个标签为 `proxy` 的 `vless`/`shadowsocks` 出站（拒绝 `detour` 与绑定选项；内容不记录、不持久化）。此时 VPN 另加 `1.1.1.1/32`、`1.0.0.1/32` 路由，规则把 `1.1.1.1:80` 交给 `proxy`、`1.0.0.1:80` 交给 `direct`。UI 的 `http-ui-trace` 调用 `httpProbeGet(address, 80, 'cp.cloudflare.com', '/cdn-cgi/trace')`（5 秒上限，只返回 `connected/bytes/status/ip/closed/error`，不返回正文；该 Host 以纯 HTTP 返回 200 与客户端公网地址 `ip`，用于判断由哪个底层网络承载）。`httpProbeGet` 接受 IPv4 或 IPv6 字面量。IPv6 实验：套接字启动模式的 `start` 可带 `ipv6`（启动参数 `probeIpv6`）：`off` 为仅 IPv4 的 VPN；`route` 加入 TUN 地址 `fdfe:dcba:9876::1/126` 并把 `2606:4700:4700::1001/128` 路由进 VPN、由 sing-box 交给 direct；`block` 加入同一地址并路由 `::/0`，sing-box 拒绝全部 IPv6。IPv6 路由的网关为 `fe80::`：以 `::` 为网关时内核拒绝该路由（系统日志 `SendNetlinkMsgToKernel Error ret = -22`），平台不向应用报告。`start` 另可带 `variant`（启动参数 `probeVariant`）只改变一项 `VpnConfig`：`blocking`（`isBlocking: true`）、`internal`（`isInternal: true`）、`gua`（TUN 地址改为 `2001:db8:9876::1/64`）、`nodefault`（`::/0` 不设 `isDefaultRoute`）。UI 的 `http-ui-trace6` 依次请求被路由的 `2606:4700:4700::1001` 与从不路由的 `2606:4700:4700::1111`。Extension 在 `create` 后以 hilog 标签 `VpnNet` 记录提交的地址与路由，以及系统对各网络报告的接口、地址与路由（需 `ohos.permission.GET_NETWORK_INFO`）。实测条件与限制见 [direct 数据路径证据](../../docs/evidence/2026-09-29-singbox-direct.md)。
 
@@ -84,16 +96,32 @@ sing-box 日志经 `PlatformLogWriter` 写入 hilog（标签 `SingBox`），因�
 
 ## 控制 IPC（控制模式）
 
-协议为 [ADR 0007](../../docs/decisions/0007-control-channel-v2.md) 的 v2，定义见 `ControlProtocol.ets`：换行分隔 JSON，请求帧 ≤16 KiB、响应帧 ≤256 KiB（与引擎常量一致），连接 ≤4。`hello` 携带 `rev`（`proxypane-control-2`），不一致即回复 `revision mismatch` 并关闭；返回 epoch、serverPid、peerPid。其余请求须携带当前 epoch，否则回复 `stale epoch`；无法解析或未知方法回复错误并关闭连接。客户端（`ControlClient.ets`）请求 3 秒截止，超时、EOF 或服务端错误均标记待同步，不据此判定服务死亡；`connectWithRetry` 以不小于 500 ms 的间隔重连。测试专用：`kill`（回复后 SIGKILL 服务进程）、`slow-snapshot`（截止后才回复）、`stress-start`/`stress-stop`（约 200/秒的 `tick` 事件）；UI 的 `killSelf()`（SIGKILL UI 进程）、`stuckClientOpen(path, line)`/`stuckClientClose()`（只写不读的慢消费者）。
+探针沿用 [ADR 0007](../../docs/decisions/0007-control-channel-v2.md) 的 v2 协议，使用换行分隔的 JSON。[探针协议](entry/src/main/ets/vpn/ControlProtocol.ets)仍声明 `MAX_REQUEST_BYTES = 16 * 1024`，但收发路径未使用该常量。实际帧上限由[共用引擎](#native-服务端)执行。[正式应用协议](../../modules/contract/ControlProtocol.ts)的 `parseRequest` 还按相同上限检查 UTF-8 字节数。
 
-两种启动方式：
+[`NativeControlServer`](entry/src/main/ets/vpn/NativeControlServer.ets) 校验 `hello` 的 `rev`（`proxypane-control-2`），匹配时返回 `epoch`、`serverPid` 和 `peerPid`，不匹配时回复 `revision mismatch` 并关闭连接。其他请求须携带当前 `epoch`。旧值收到 `stale epoch`，格式无效或方法未知时回复错误并关闭连接。
 
-- **Want 引导（`probeControl=1`）**：沿用文件租约启动，Extension 创建 VPN 后在 `filesDir/vpn-control.sock` 提供控制（180 秒上限）；UI 租约失效不再停止 VPN，页面离开只退订。
-- **套接字启动（`probeControl=idle`，或 Want 不带有效 `probeEpoch`）**：Extension 生成自己的 epoch，不创建 VPN，先开放控制端点并等待 `start{op, outbound?, fault?}`；`probeIdleMs`（1000–300000，默认 10000）内未收到即进入 `stopped` 并调用 `vpnExtension.stopVpnExtensionAbility` 结束自身。`start` 对同一 `op` 幂等（返回该会话状态），其它 `op` 回复 `busy`；`stop` 重复时回复 `already stopping`。测试专用 `probeCancelAfterMs` 使 UI 在启动后该时长放弃本次尝试：此后授权弹窗即使被允许，UI 也不连接、不发送 `start`。UI 入口：`vpn-socket-start`（带 `probeControl=idle`）、`vpn-socket-start-bare`（不带任何 Want 参数，模拟首次授权后的系统启动）、`vpn-socket-stop`（经通道停止、等待终态后停止 Extension）、`vpn-idle-probe`（只启动不发送 `start`）。
+[`ControlClient`](entry/src/main/ets/vpn/ControlClient.ets) 的请求截止时间为 3 秒。超时或断链后需重新同步，不能据此判定服务死亡。`connectWithRetry` 的重试间隔至少为 500 ms。
+
+测试命令包括 `kill`（回复后 SIGKILL 服务进程）、`slow-snapshot`（截止后才回复）、`stress-start` 和 `stress-stop`（每秒约 200 个 `tick` 事件）。UI 可调用 `killSelf()` 终止自身，或用 `stuckClientOpen(path, line)` 和 `stuckClientClose()` 模拟只写不读的慢消费者。
+
+控制模式支持两种启动方式。
+
+- **Want 引导（`probeControl=1` 且 `probeEpoch` 有效）**　沿用文件租约启动。未指定 TCP 端点或使用 `singbox` 模式时，Extension 创建 VPN 后在 `filesDir/vpn-control.sock` 提供控制。如需启动 sing-box，须先确认内核启动成功。其他模式指定 TCP 端点时走回送实验路径，不开放控制套接字。
+- **套接字启动（`probeControl=idle`，或 Want 不带有效 `probeEpoch`）**　Extension 生成自己的 `epoch`，先开放控制端点，收到 `start` 后才创建 VPN。请求包含 `op` 和可选的 `outbound`、`fault`、`ipv6`、`variant`。若在 `probeIdleMs`（1000–300000，默认 10000）内未收到启动请求，Extension 进入 `stopped` 并调用 `vpnExtension.stopVpnExtensionAbility` 结束自身。同一 `op` 重复启动时返回该会话状态，其他 `op` 收到 `busy`。重复停止时回复 `already stopping`。
+
+控制模式下，离开页面时 [`ProbeController.detach`](entry/src/main/ets/vpn/ProbeController.ets) 解除页面监听和授权观察，不关闭 IPC 客户端。显式调用 `controlDisconnect()` 可断开控制连接，VPN 继续运行。
+
+若 `startVpnExtensionAbility` 尚未返回结果时测试计时器 `probeCancelAfterMs` 到期，UI 放弃本次尝试。此后即使授权通过，UI 也不连接、不发送 `start`。UI 入口包括 `vpn-socket-start`（带 `probeControl=idle`）、`vpn-socket-start-bare`（不带任何 Want 参数，模拟首次授权后的系统启动）、`vpn-socket-stop`（经通道停止、等待终态后停止 Extension）和 `vpn-idle-probe`（只启动不发送 `start`）。
 
 ### Native 服务端
 
-[`native/bridge/control/`](../../native/bridge/control/) 的 `control_server_engine.cpp` 与 `control_server.cpp`（产品与探针共用）：`controlServerStart(path, ownUid, onEvent)` 启动单工作线程，事件为 `accepted/frame/closed/rejected`，经线程安全函数（非阻塞，队列 256）送达 ArkTS；`controlServerSend(client, frame)`、`controlServerClose(client, reason)` 只以 client id 操作，fd 始终由工作线程持有并关闭；`controlServerStop()` 关闭全部连接、删除端点并 join 后解析最终统计。每个客户端最多 8 帧已交给 ArkTS 尚未处理（N-API 层在回调返回后确认），达到上限即暂停读取该连接，背压经内核缓冲传到发送方；`accepted` 或 `frame` 事件无法入队时关闭该连接（`event queue full`），不保留被忽略的连接；对端挂起或出错时直接移除。上限：请求帧 16 KiB、响应帧 256 KiB、每连接待发 1 MiB、关闭冲刷 1 秒。`subscribe` 在同一 ArkTS 回合登记订阅并返回带 `seq` 的开局快照，之后事件帧（`id 0`、`ev`、`seq`、`ts`）的 `seq` 连续递增；发送被拒的订阅者被移除并由引擎关闭。ArkTS `LocalSocketServer` 路径已移除（忙循环缺陷见[控制 IPC 证据](../../docs/evidence/2026-09-30-control-ipc.md)）。探针页的完整状态同时写入 hilog 标签 `VpnStatus`，便于在小屏设备上脚本化观察。
+探针和正式应用共用 [Native 控制引擎](../../native/bridge/control/control_server_engine.h)。请求帧上限为 48 KiB，响应帧上限为 256 KiB，均不计末尾换行符。最多同时连接 4 个客户端，每条连接待发数据最多 1 MiB，主动关闭时最多等待 1 秒发完。
+
+[`controlServerStart(path, ownUid, onEvent)`](../../native/bridge/control/control_server.cpp) 启动单工作线程。事件 `accepted/frame/closed/rejected` 经非阻塞线程安全函数送达 ArkTS，队列容量为 256。`controlServerSend(client, frame)` 和 `controlServerClose(client, reason)` 只使用客户端 ID，fd 由工作线程持有并关闭。`controlServerStop()` 等待工作线程关闭全部连接并退出，再删除端点并返回最终统计。
+
+[引擎](../../native/bridge/control/control_server_engine.cpp)在单个客户端已交给 ArkTS 的待处理请求达到 8 帧时暂停读取该连接。N-API 层在回调返回后确认处理完成。`accepted` 或 `frame` 事件无法入队时关闭该连接（`event queue full`）。对端挂起或出错时直接移除。
+
+探针的 `subscribe` 在同一 ArkTS 回合登记订阅并返回带 `seq` 的初始快照。后续事件帧（`id 0`、`ev`、`seq`、`ts`）的 `seq` 连续递增。发送被拒的订阅者被移除并由引擎关闭。ArkTS `LocalSocketServer` 路径已移除（忙循环缺陷见[控制 IPC 证据](../../docs/evidence/2026-09-30-control-ipc.md)）。探针页的完整状态同时写入 HiLog 标签 `VpnStatus`，便于在小屏设备上脚本化观察。
 
 ## VPN fd 观察
 

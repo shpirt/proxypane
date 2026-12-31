@@ -130,7 +130,9 @@ Extension 的 ArkTS 线程还负责保护每个出站 socket。控制处理应�
 
 UI 为启动请求生成操作标识 `op`；扩展协调器（[`SessionCoordinator`](../apps/harmony/vpn/SessionCoordinator.ts)）校验并记录该标识，管理启动超时与取消（[`Cancellation`](../modules/contract/Session.ts) 提供 `cancelled` 与 `whenCancelled`）。[`SessionDriver`](../modules/contract/Session.ts) 持有本次操作取得的全部资源（包括部分获取的资源）；取消或超时后，协调器等待启动工作结算，再调用 `release()` 释放资源。停止等待超时不代表释放完成，清理确认前禁止下一次启动。
 
-`ResourceSessionDriver.start` 创建 TUN 后，`NativeCoreResource` 尝试下发[首份网络快照](#物理网络快照与重置)，再向原生层提交启动请求。启动不要求物理网络已在线。逐 socket 的拨号前保护回调就绪后才允许内核联网（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）。启动失败时按同一操作逆序清理已取得的资源。
+完成配置准备后，`ResourceSessionDriver.start` 通过 [`HarmonyTunnel.open`](../apps/harmony/vpn/HarmonyTunnel.ets) 请求平台创建 VPN，取得 TUN 原 fd。[`NativeCoreResource`](../apps/harmony/vpn/NativeCoreResource.ts) 尝试下发[首份网络快照](#物理网络快照与重置)，再将原 fd 借给原生层启动内核。内核取得读写副本的时机见[启动策略](#路由与物理网络)。
+
+启动不要求物理网络已在线。逐 socket 的拨号前保护回调就绪后才允许内核联网（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）。启动失败时按同一操作逆序清理已取得的资源。
 
 ### 配置热重载
 
@@ -138,12 +140,12 @@ UI 为启动请求生成操作标识 `op`；扩展协调器（[`SessionCoordinat
 
 宿主最多等待 1 秒，让先前的运行时请求、网络快照通知和熄屏清理完成。内核的[异步网络重置](#物理网络快照与重置)不在等待范围内。超时返回 `busy`，不替换内核，不自动重试。用户停止或确认隧道丢失时立即唤醒等待，优先返回 `ending`。
 
-[资源驱动](../apps/harmony/vpn/ResourceSessionDriver.ts)比较新旧生效计划。相同修订上，计划、有效 DNS、模式和出口均等效时返回 `unchanged`，确认偏好并保留原操作标识。计划一致且需要替换内核配置时进入原生层的 `SessionOwner::Reload`。
+[资源驱动](../apps/harmony/vpn/ResourceSessionDriver.ts)比较新旧生效计划。相同修订上，计划、有效 DNS、模式和出口均等效时返回 `unchanged`，确认偏好并保留原操作标识。计划一致且需要替换内核配置时进入原生层的 [`SessionOwner::Reload`](../native/bridge/session/session_owner.cpp)。
 
 1. 用 `PpCoreCheckConfig` 预校验。此时尚未关闭旧内核。
 2. 调用 `ProtectionQueue::Suspend` 挂起保护队列。
-3. 调用 `PpCoreClose` 关闭旧内核，再用 `debug.FreeOSMemory()` 释放内存。
-4. 恢复队列。调用 `PpCoreStart` 在同一 `tunFd` 上启动新内核。
+3. 调用 `PpCoreClose` 关闭旧内核及其 TUN 副本，保留平台 VPN 和原 fd。关闭成功后调用 `debug.FreeOSMemory()` 回收内存。
+4. 恢复队列。调用 `PpCoreStart`，新内核按[启动策略](#路由与物理网络)从同一原 fd 取得新副本。
 
 计划不同或确认无法原地重载时，扩展保留旧会话并显式返回 `rebuild`。[UI 协调器](../modules/contract/UiSessionController.ts)核对原会话、选中修订和停止意图，受控重建后等待匹配操作和修订的 `Connected`。仅有 `Starting` 不能确认生效。
 
@@ -158,7 +160,7 @@ UI 为启动请求生成操作标识 `op`；扩展协调器（[`SessionCoordinat
 | IPv6 | 始终声明地址与 `::/0`，否则 IPv6 流量可能绕过 VPN。网关使用 `fe80::`。系统内核拒绝以 `::` 为网关的路由时，平台不报告失败（[手机平台证据](evidence/2026-10-11-phone-platform.md)、[ADR 0008](decisions/0008-ipv6-bypass.md)） |
 | Extension 启动输入 | 启动许可通过 Want 传递。配置修订和策略通过控制通道传递（[ADR 0007](decisions/0007-control-channel-v2.md)）。Extension 按引用读取并校验一个不可变修订，不可读或校验失败即拒绝联网 |
 | [`TunnelResource.open()`](../modules/contract/SessionResources.ts) | 在 Extension 内通过已授权平台 API 获取 fd。只允许当前 session 调用，禁止内核自行打开 `/dev/net/tun` |
-| TUN fd | 平台持有原 fd。适配器借用并为实际读写者取得独立副本。逐项记录 dup/close 的所有者，上游已 dup 的实现不得再无意重复 |
+| TUN fd | 平台持有原 fd。[`openHarmonyTun`](../native/cores/sing-box/adapter/harmony_tun.go) 用 `F_DUPFD_CLOEXEC` 创建副本，由 `harmonyTun` 持有，随入站关闭。非阻塞标志与原 fd 共享。各实现须明确复制和关闭的责任方，避免重复复制 |
 | 出口保护策略 | 逐 socket `protect`（[ADR 0005](decisions/0005-egress-protection-and-core-toolchain.md)）。内核 TCP/UDP、DNS、资源获取、探测和节点连接都必须在发送前经保护回调，失败不联网 |
 | [`SocketProtector.protect(fd)` / `TunnelResource.protect(fd)`](../modules/contract/SessionResources.ts) | 仅在平台保护成功后才可 connect/send。失败时关闭 socket。拨号已放弃且请求尚未交付时，跳过平台调用（[控制通道 v2 证据](evidence/2026-10-11-control-v2.md)） |
 | 保护副本 | 桥接用 `F_DUPFD_CLOEXEC` 复制 fd，只向平台交付副本。即使结果迟到，也要等平台调用结算再关闭副本 |
@@ -254,7 +256,9 @@ UI 入库和 Extension 启动共用[离线派生](configuration.md#离线配置�
 
 [路由计划](../apps/harmony/vpn/singbox/RoutingPlan.ts)计算界面能力和可选出口。[规则派生](../apps/harmony/vpn/singbox/RouteDerivation.ts)将计划写入运行时副本，不开放控制端口。
 
-sing-box 的 `default_mode` 也参与构造可切换的模式列表，可能需要保留 `Rule`。[配置派生](../apps/harmony/vpn/SingBoxProfile.ts)将上游配置 `options` 与本次策略 `policy` 一起交给适配层。离线校验、启动与重载共用同一份输入。[启动策略](../native/cores/sing-box/adapter/routing.go)在内核恢复缓存后、打开 TUN 前，先应用明确指定的全局成员，再设置本次模式。未指定成员时沿用内核选择。应用策略失败时不打开 TUN，也不发布连接成功。
+sing-box 的 `default_mode` 参与构造可切换的模式列表，可能需要保留 `Rule`。[配置派生](../apps/harmony/vpn/SingBoxProfile.ts)将上游配置 `options` 与本次策略 `policy` 一起交给适配层。离线校验、启动与重载共用这一请求格式，实际启动模式由 `policy.mode` 指定。
+
+内核恢复缓存后，[`routingPlatform.OpenInterface`](../native/cores/sing-box/adapter/routing.go) 先应用明确指定的全局成员，再设置本次模式。未指定成员时沿用内核选择。策略设置成功后，适配器才复制平台已有的 TUN fd 供内核读写。设置失败时不创建副本，扩展不发布连接成功，并按[停止流程](#停止与资源释放)清理已取得的资源。
 
 - 在线进入全局模式时，应用生成的内部选择器会再次指定目标。
 - 原生选择器沿用内核选中项。首页和节点页共用分组结果，用户主动选择出口时才切换成员。

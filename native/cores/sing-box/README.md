@@ -1,10 +1,10 @@
 # sing-box 内核构建与适配
 
-从仓库根目录按[源码构建步骤](../../../README.md#从零源码构建)执行 [build_box.py](build_box.py)。[内核清单](../../../config/cores.json)固定构建入口、上游提交、工具链、补丁、构建标签、ABI 和共享库 SHA-256。
+从仓库根目录按[源码构建步骤](../../../BUILD.md#从零源码构建)执行 [build_box.py](build_box.py)。[内核清单](../../../config/cores.json)固定构建入口、上游提交、工具链、补丁、构建标签、ABI 和共享库 SHA-256。
 
 ## 开发 Go 适配层
 
-[adapter/](adapter/) 存放正式 Go 代码和包内测试。只需克隆固定 sing-box 源码，准备满足上游 `go.mod` 的主机 Go（本版至少 1.26.0，开启 cgo）。以下命令从仓库根执行。将 `EDITOR_WORK` 设为尚不存在且可以保留的目录，例如 `build/dev/sing-box-1`。
+[adapter/](adapter/) 存放正式 Go 代码和包内测试。将 `SING_BOX_CLONE` 设为包含固定提交的 sing-box 仓库路径。使用满足该提交 `go.mod` 要求的主机 Go，开启 cgo，无需 OHOS Go 或 Native SDK。将 `EDITOR_WORK` 设为尚不存在且可以保留的目录，例如 `build/dev/sing-box-1`。
 
 ```sh
 python3 native/cores/sing-box/build_box.py --prepare-dev \
@@ -31,14 +31,14 @@ python3 native/cores/sing-box/build_box.py --prepare-dev \
 
 | 模式 | 行为 |
 | --- | --- |
-| 默认 | 首次按[源码构建步骤](../../../README.md#从零源码构建)提供 OHOS Go 源码和 bootstrap。缓存命中且主机 Go 在 `PATH` 中时可省略 `--go-source`、`--bootstrap-root`。缺少的模块从 Go 官方代理获取。 |
+| 默认 | 首次按[源码构建步骤](../../../BUILD.md#从零源码构建)提供 OHOS Go 源码和主机 Go 根目录。缓存命中且主机 Go 在 `PATH` 中时可省略 `--go-source`、`--bootstrap-root`。缺少的模块从 Go 官方代理获取。 |
 | `--offline` | 禁止下载和工具链引导，缺少必要输入即停止。部分克隆需预先备齐固定提交的 Git 对象。可与 `--prepare-dev` 组合。单独使用仍会编译内核。 |
 | `--plan` | 只用现有缓存，校验工具链、模块、进程查询实现及目标依赖，运行 `go build -n` 输出命令到 `logs/plan.txt`。不运行测试、不生成库，省略 `--expect-sha256`。 |
 | `--cold` | 显式从零构建，工具链、依赖和编译缓存均在本轮工作目录。后续打包传入 `--module-cache <工作目录>/gopath/pkg/mod`。 |
 
 ### 缓存与工作目录
 
-默认只复用本机可信的用户缓存。多个检出目录可自然共享缓存，各自保留开发模块、源码导出和构建产物。要复用另一份已编译的库和头文件，在当前检出目录[登记固定内核](../../../docs/workflow.md#构建复用与清理)。
+默认只复用本机可信的用户缓存。多个检出目录可自然共享缓存，各自保留开发模块、源码导出和构建产物。要复用另一份已编译的库和头文件，在当前检出目录[登记固定内核](../../../BUILD.md#登记与检查内核)。
 
 | 内容 | 位置与校验 |
 | --- | --- |
@@ -72,4 +72,8 @@ python3 native/cores/sing-box/build_box.py --plan \
 - [默认网络补丁](default-network.patch)配合[网络监视器](adapter/network_monitor.go)。上游在 `Initialize` 保存初始接口，在 `PostStart` 根据当前网络暂停或唤醒，在 `Started` 启用异步更新。补丁保留物理网络类型，让运行中失网也经过上游的取消与串行重置流程。`monitor-test` 按上游完整启动顺序运行[回归测试](adapter/network_monitor_test.go)，区分初始无网与运行中断网，并验证网络恢复、仅更新 DNS 或计费标记时保留连接、同接口切网与重置互斥。预期行为见[物理网络快照与重置](../../../docs/architecture.md#物理网络快照与重置)。
 - [进程查询补丁](process-lookup.patch)限制 OHOS 目标的源码选择。`process-sources` 用目标工具链和正式构建标签执行 `go list`，要求 `common/process` 选择 `searcher_stub.go` 并排除 Linux 查询器和 socket 诊断实现。复核上游对 `os.ErrInvalid` 的处理和[平台归属能力](../../../docs/research/harmony-process-lookup.md)。
 
-[1.14.13 补丁与构建复验](../../../docs/evidence/2026-12-31-sing-box-1-14-13.md) · [Go 工程布局与缓存复验](../../../docs/evidence/2026-12-31-sing-box-go-layout.md) · [构建入口迁移复验](../../../docs/evidence/2026-12-26-sing-box-builder.md) · [早期工具链复编](../../../docs/evidence/2026-10-08-repro-build.md) · [统一快照验证](../../../docs/evidence/2026-12-26-default-interface.md#统一快照与重置顺序) · [M1 历史探针](../../../spikes/sing-box/README.md)
+## 历史验证范围
+
+[1.14.13 补丁与构建复验](../../../docs/evidence/2026-12-31-sing-box-1-14-13.md)使用 `pp-box-8`。该记录中的库摘要、打包和覆盖安装结果不能证明 `pp-box-9` 已通过验收。复核时按[内核清单](../../../config/cores.json)核对受检 ABI 与库摘要。
+
+[Go 工程布局与缓存复验](../../../docs/evidence/2026-12-31-sing-box-go-layout.md) · [构建入口迁移复验](../../../docs/evidence/2026-12-26-sing-box-builder.md) · [早期工具链复编](../../../docs/evidence/2026-10-08-repro-build.md) · [统一快照验证](../../../docs/evidence/2026-12-26-default-interface.md#统一快照与重置顺序) · [M1 历史探针](../../../spikes/sing-box/README.md)
