@@ -57,15 +57,17 @@ async function main() {
   {
     // A profile's own tun inbound keeps its tag; platform-owned fields are replaced and reported.
     const derived = deriveSingBox(body(profile({ inbounds: [{ type: 'tun', tag: 'tun', address: ['10.0.0.1/24'],
-      auto_route: true, strict_route: true, mtu: 9000, stack: 'gvisor' }] })));
+      loopback_address: ['10.0.0.2'], auto_route: true, strict_route: true, mtu: 9000, stack: 'gvisor' }] })));
     const config = JSON.parse(derived.config);
     assert.equal(config.inbounds.length, 1);
     assert.equal(config.inbounds[0].tag, 'tun');
     assert.deepEqual(config.inbounds[0].address, ['172.19.0.1/30', 'fdfe:dcba:9876::1/126']);
+    assert.equal(config.inbounds[0].loopback_address, undefined);
     assert.equal(config.inbounds[0].auto_route, undefined);
     assert.equal(config.inbounds[0].stack, 'system');
     assert.deepEqual(config.route.rules[0].inbound, ['tun']);
-    assert.deepEqual(derived.notes.sort(), ['overridden:inbounds[0].address', 'overridden:inbounds[0].auto_route',
+    assert.deepEqual(derived.notes.sort(), ['ignored:inbounds[0].unknown_field',
+      'overridden:inbounds[0].address', 'overridden:inbounds[0].auto_route',
       'overridden:inbounds[0].mtu', 'overridden:inbounds[0].stack', 'overridden:inbounds[0].strict_route']);
   }
   {
@@ -355,7 +357,7 @@ async function main() {
     ['__proto__']: 'data', constructor: 'data', prototype: 'data' };
   const custom = profile({ outbounds: [{ ...outbound, transport: { type: 'ws', headers, path: '/UPPER' } }] });
   assert.deepEqual(JSON.parse(deriveSingBox(body(custom)).config).outbounds[0].transport.headers, headers);
-  // v1.14.7 map-valued options keep user data keys while nested option objects remain validated.
+  // v1.14.12 map-valued options keep user data keys while nested option objects remain validated.
   const extraHeaders = { Log: 'notice', Host: 'example.org', Path: '/a' };
   const naiveBase = {
     type: 'naive',

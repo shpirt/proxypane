@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "basis": "Each license file was read in full against its license template: the first independent M2-001 review (633b4a0) and the integration owner's re-check on 2026-10-12 found only standard template text; klauspost/compress and sagernet/gvisor concatenate Apache-2.0, BSD-3-Clause and MIT texts, and zeebo/blake3 is the CC0 1.0 legal code. A new or changed module fails the build until its license is read and an entry is added here. Entries cover each module's root license file; license files in subdirectories (klauspost/compress s2 and snappy, utls dicttls, sing freelru: Apache-2.0, BSD-3-Clause or MIT) and PATENTS/NOTICE files are pinned only through the module h1 hash and were read in the second re-review. Re-review an entry whenever its version changes.",
-  "reviewed": "2026-12-07",
+  "reviewed": "2026-12-31",
   "modules": [
     {
       "module": "github.com/ajg/form",
@@ -85,8 +85,8 @@
     },
     {
       "module": "github.com/fsnotify/fsnotify",
-      "version": "v1.9.0",
-      "goSum": "h1:2Ml+OJNzbYCTzsxtv8vKSFD9PbJjmhYF14k/jKC7S9k=",
+      "version": "v1.10.1",
+      "goSum": "h1:b0/UzAf9yR5rhf3RPm9gf3ehBPpf0oZKIjtpKrx59Ho=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2dfbe6d2b5eb18b55148f3805d88648a09e0d17e38428123259afb08c8996e37",
       "license": "BSD-3-Clause"
@@ -309,8 +309,8 @@
     },
     {
       "module": "github.com/sagernet/fswatch",
-      "version": "v0.1.2",
-      "goSum": "h1:/TT7k4mkce1qFPxamLO842WjqBgbTBiXP2mlUjp9PFk=",
+      "version": "v0.1.3-0.20261206004412-0f3da2cc8c36",
+      "goSum": "h1:RY1J/BxUPPNspZmn/RXThfGIaKVsjeGzT721xHb9A4g=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
       "license": "GPL-3.0-or-later"
@@ -349,40 +349,40 @@
     },
     {
       "module": "github.com/sagernet/sing",
-      "version": "v0.9.7-0.20261130041537-fdbcdfd4788f",
-      "goSum": "h1:RulJqs59FFyEs2pPprr1++pseyFbg/FEasLPAmq6ap4=",
+      "version": "v0.9.7-0.20261215065025-7151e5119da6",
+      "goSum": "h1:LAZcfYky0CCqfleRGw+ooh4/HljQGZ9TVYdQ3aYDRJQ=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
       "license": "GPL-3.0-or-later"
     },
     {
       "module": "github.com/sagernet/sing-mux",
-      "version": "v0.3.10-0.20261130041420-bc4e03cf6f04",
-      "goSum": "h1:xlWv0DynYUx/8YSRTEmwMndKzwB/42TbACyPNKuFFYw=",
+      "version": "v0.3.10-0.20261222105445-e0956bd0503b",
+      "goSum": "h1:MyS2bNy6ahWbOl4C+6A1ZAgQcyQi3k3g2i5OYD0rhWU=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
       "license": "GPL-3.0-or-later"
     },
     {
       "module": "github.com/sagernet/sing-quic",
-      "version": "v0.7.2-0.20261130061349-ffca1ff8aeb0",
-      "goSum": "h1:Oc4PALE0jEbB+OBO2gNiku7msKj/Ia/Jnkap0xNFixs=",
+      "version": "v0.7.2-0.20261225235405-bde8d2c8158b",
+      "goSum": "h1:tJaGIL/obg0kOItbqwfjVXH/JuGxjYiWUPRLumV3l6I=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
       "license": "GPL-3.0-or-later"
     },
     {
       "module": "github.com/sagernet/sing-shadowsocks",
-      "version": "v0.2.9-0.20260929204512-65740e0f0e3e",
-      "goSum": "h1:LKgE/uuqp/D2kgxYViOz8vf4slaCUfpFywXjtuwD5gU=",
+      "version": "v0.2.9-0.20261222105445-c2a6315dad87",
+      "goSum": "h1:PQ78t8uEfzCGGBoAxv3gBSUHEdwufMLsE/U4N41jT80=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
       "license": "GPL-3.0-or-later"
     },
     {
       "module": "github.com/sagernet/sing-shadowsocks2",
-      "version": "v0.2.2-0.20261130040933-46f0d2cda3d6",
-      "goSum": "h1:tsAY2wJFtiHSz43b/xomPtZ1C0EIRWPyz40ihbVkBts=",
+      "version": "v0.2.2-0.20261222105445-5a07ac6276e6",
+      "goSum": "h1:W6D0Jt9Js9nuW6cj7WQE1KesI+gvtIGmDKXrrASfilk=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
       "license": "GPL-3.0-or-later"
@@ -405,16 +405,16 @@
     },
     {
       "module": "github.com/sagernet/sing-tun",
-      "version": "v0.9.7-0.20261130044644-dcdf1d3ba7de",
-      "goSum": "h1:4S0YeF7bzu0Z/zan3ghR5X22tVKpnJ+HH60qWs4g02U=",
+      "version": "v0.9.7-0.20261226025414-09853d2cb194",
+      "goSum": "h1:YEuZDiZOlHIfmbQcNeY7QP+Hhezi9bijBjuGtfD2ht4=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
       "license": "GPL-3.0-or-later"
     },
     {
       "module": "github.com/sagernet/sing-vmess",
-      "version": "v0.2.9-0.20261130040717-f97239c0f17e",
-      "goSum": "h1:jrWUeEsBpvIs3fSVfXUfLy3UbN0jPfgEqZbpptaLTiA=",
+      "version": "v0.2.9-0.20261222105445-389585b06e6f",
+      "goSum": "h1:e59a6JvRAh9QEIvZvRmDu2TEzF592huCMvLmizFZ3so=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
       "license": "GPL-3.0-or-later"

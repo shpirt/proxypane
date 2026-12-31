@@ -66,7 +66,7 @@ python3 apps/harmony/build.py debug --core sing-box
 内核版本、上游 Git 提交与校验摘要均以 [config/cores.json](config/cores.json) 为单一事实来源：
 
 - **OHOS Go 工具链**：`https://gitcode.com/openharmony-sig/ohos_golang_go.git`（`release-branch.go1.26` @ `d7907da022af654c5ddc24b49ecf639ed79b44a1`，`go1.26.7`）
-- **sing-box 内核**：`https://github.com/SagerNet/sing-box.git`（`v1.14.7` @ `36c518d82febfc36a2ce65ab5557ab14948e9afa`）
+- **sing-box 内核**：`https://github.com/SagerNet/sing-box.git`（`v1.14.12` @ `68c269c0f816ab3740a29f8531ba544e56694506`）
 
 #### 3. 编译 `libppsingbox.so`
 
