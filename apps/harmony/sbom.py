@@ -11,10 +11,11 @@ import argparse
 import base64
 import datetime
 import hashlib
-import os
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 MAGIC = b"\xff Go buildinf:"
@@ -76,6 +77,23 @@ LICENSE_FILES = ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "COPYING", "
 
 class SbomError(Exception):
     pass
+
+
+def resolve_module_cache(path):
+    """Use the local Go installation only when no explicit cache was supplied."""
+    if path is None:
+        env = dict(os.environ, GOTOOLCHAIN="local", GOWORK="off", GOPROXY="off", GOFLAGS="")
+        try:
+            value = subprocess.check_output(["go", "env", "GOMODCACHE"], env=env, text=True)
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise SbomError("cannot query go env GOMODCACHE; supply --module-cache <directory>") from error
+        path = Path(value.rstrip("\n"))
+        if not path.is_absolute():
+            raise SbomError("invalid go env GOMODCACHE; supply --module-cache <directory>")
+    path = path.expanduser()
+    if not path.is_dir():
+        raise SbomError(f"missing Go module cache at {path}; supply --module-cache <directory>")
+    return path
 
 
 def _uvarint(data, offset):
@@ -333,7 +351,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--core", required=True)
     parser.add_argument("--library", type=Path, required=True)
-    parser.add_argument("--module-cache", type=Path, required=True, help="GOMODCACHE of the reproducible build")
+    parser.add_argument("--module-cache", type=Path, help="Go module cache (default: go env GOMODCACHE)")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     registry = json.loads((Path(__file__).resolve().parents[2] / "config/cores.json").read_text(encoding="utf-8"))
@@ -344,7 +362,8 @@ def main(argv=None):
         reviews = load_reviews(Path(__file__).resolve().parents[2] / "config/license-review.json")
         raw = args.library.read_bytes()
         pinned = (hashlib.sha256(raw).hexdigest() == entry.get("build", {}).get("artifactSha256"))
-        document, problems = build_document(args.core, entry, raw, args.module_cache, reviews, pinned=pinned)
+        cache = resolve_module_cache(args.module_cache)
+        document, problems = build_document(args.core, entry, raw, cache, reviews, pinned=pinned)
     except (SbomError, OSError, UnicodeDecodeError, ValueError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1

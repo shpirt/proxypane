@@ -88,7 +88,7 @@ Extension 的 ArkTS 线程还负责保护每个出站 socket。控制处理应�
 | `modules/profile-store/` | 配置仓库（[ADR 0011](decisions/0011-profile-storage-transition.md)）。UI 写入，Extension 只读一个修订 |
 | `modules/contract/` | 领域类型、CoreAdapter 与平台回调定义、控制协议（请求/事件/快照、版本、传输抽象）。不依赖平台 SDK 或具体内核 |
 | `native/bridge/` | Node-API/C ABI、控制服务端、线程转接、内存与回调生命周期 |
-| `native/cores/sing-box/` | [内核构建](../native/cores/sing-box/build_box.py)、上游补丁、符号解析和 C ABI 声明。[Go 会话包装](../native/cores/sing-box/box_session.go.fixture)负责离线校验和运行时控制，配套会话资源管理与默认接口监视器 |
+| `native/cores/sing-box/` | [内核构建](../native/cores/sing-box/build_box.py)、[OHOS Go 工具链与缓存](../native/cores/sing-box/toolchain.py)、上游补丁、符号解析和 C ABI 声明。[Go 会话包装](../native/cores/sing-box/adapter/main.go)负责离线校验和运行时控制，配套会话资源管理与默认接口监视器 |
 | `tests/` | 主机单元与契约测试、真机测试脚本与夹具。fake 仅用于故障注入 |
 
 只允许组装入口与内核适配器出现具体实现分支。内核按 coreId 注册，编译与输出目录隔离。当前应用仅绑定包内固定的 sing-box，普通包没有切换入口。[ADR 0015](decisions/0015-dual-core-process-isolation.md) 定义了未来双核包的应用级选择方式。UI 与 Extension 在装载前分别核对内核身份和进程绑定，配置修订不能改变应用的内核选择。
@@ -275,7 +275,7 @@ UI 入库和 Extension 启动共用[离线派生](configuration.md#离线配置�
 - 常规刷新串行执行，网络事件防抖 250 毫秒。未能确认在线时安排一次 1 秒后的核对。启动和刷新共用一个核对定时器，遇到正在防抖的事件让其先处理。核对不循环，监听注册失败也不轮询。
 - 重载沿用最近的快照，结束后若仍连接就重新采样。停止时取消定时器并丢弃迟到事件。
 
-运行中的[Go 监视器](../native/cores/sing-box/network_monitor.go.fixture)发布快照并通知回调，通知完成后即返回。sing-box 异步处理重置，可取消尚未执行的更新。[固定版本补丁](../native/cores/sing-box/default-network.patch)保留网络类型，让失网与在线变化共用串行重置逻辑。初始无网只暂停，运行中失网还需回收旧连接，恢复时唤醒。
+运行中的[Go 监视器](../native/cores/sing-box/adapter/network_monitor.go)发布快照并通知回调，通知完成后即返回。sing-box 异步处理重置，可取消尚未执行的更新。[固定版本补丁](../native/cores/sing-box/default-network.patch)保留网络类型，让失网与在线变化共用串行重置逻辑。初始无网只暂停，运行中失网还需回收旧连接，恢复时唤醒。
 
 #### 控制连接与退出
 

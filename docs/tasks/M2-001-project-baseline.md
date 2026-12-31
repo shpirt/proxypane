@@ -23,6 +23,8 @@
 
 ## 证据
 
+开发构建与离线复验见 [sing-box 适配层的 Go 工程布局与缓存复用](../evidence/2026-12-31-sing-box-go-layout.md)。
+
 | 验收项 | 命令或操作 | 结果 | 证据 |
 | --- | --- | --- | --- |
 | 输入校验 | `python3 apps/harmony/build.py --core <id> --core-artifacts <dir> --check-only`：sing-box + 固定产物；mihomo；`clash`；缺 ABI 声明的头文件；非 ELF 库；旧定版库 | `PASS`：固定产物通过；其余依次以“无构建适配”“未知内核”“缺 ABI”“非 AArch64 ELF”“非固定摘要”失败 | 本表 |

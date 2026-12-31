@@ -777,9 +777,28 @@ class Main(unittest.TestCase):
                 self.run_main()
         self.assertFalse(self.hap.exists() or self.sbom_path().exists())
 
+    def test_build_uses_go_module_cache_unless_explicit(self):
+        with mock.patch.object(subprocess, 'check_output', side_effect=['a' * 40, f'{self.cache}\n']) as query:
+            code, output = self.run_main('debug', cache=False)
+            self.assertEqual(code, 0, output)
+            self.assertEqual(query.call_args.args[0], ['go', 'env', 'GOMODCACHE'])
+            self.assertEqual(query.call_args.kwargs['env']['GOTOOLCHAIN'], 'local')
+            self.assertEqual(query.call_args.kwargs['env']['GOPROXY'], 'off')
+            query.reset_mock()
+            code, output = self.run_main()
+            self.assertEqual(code, 0, output)
+            query.assert_not_called()
+
     def test_build_requires_module_cache_and_adapter(self):
-        code, output = self.run_main(cache=False)
+        with mock.patch.object(subprocess, 'check_output', side_effect=FileNotFoundError('go')):
+            code, output = self.run_main(cache=False)
         self.assertEqual((code, self.builds), (1, 0), output)
+        self.assertIn('--module-cache', output)
+        for value in ('', 'relative', str(self.cache / 'absent')):
+            with self.subTest(value=value), mock.patch.object(subprocess, 'check_output', return_value=value):
+                code, output = self.run_main(cache=False)
+                self.assertEqual((code, self.builds), (1, 0), output)
+                self.assertIn('--module-cache', output)
         (build_app.ROOT / "native/cores/sing-box/core_adapter.cpp").unlink()
         code, output = self.run_main()
         self.assertEqual((code, self.builds), (1, 0), output)
@@ -804,8 +823,8 @@ class CoreBuildScriptConsistencyTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("build_box", producer_path)
         build_box = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(build_box)
-        self.assertEqual(build_box.GO_COMMIT, build["toolchain"]["ohosGoCommit"])
-        self.assertEqual(build_box.GO_VERSION, build["toolchain"]["goVersion"])
+        self.assertEqual(build_box.toolchain.GO_COMMIT, build["toolchain"]["ohosGoCommit"])
+        self.assertEqual(build_box.toolchain.GO_VERSION, build["toolchain"]["goVersion"])
         self.assertEqual(build_box.BOX_COMMIT, core["revision"])
         self.assertEqual(list(build_box.PATCHES), core["patchSet"])
         for patch in core["patchSet"]:

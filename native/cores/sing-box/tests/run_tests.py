@@ -18,7 +18,7 @@ def scoped_cache_dir(root, go_version, system_name=sys.platform, machine=platfor
 
 def writer_test(source):
     """Exercise production initialization and WriteMessage with offline Go substitutes."""
-    code = (source.parent / 'box_session.go.fixture').read_text()
+    code = (source.parent / 'adapter/main.go').read_text()
     init = code[code.index('writer := platformLogWriter'):code.index('created, err := box.New')]
     writer = code[code.index('type platformLogWriter struct'):code.index('var _ adapter.PlatformInterface')]
     if 'PlatformLogWriter: writer' not in code:
@@ -45,8 +45,8 @@ def main():
     source = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix='pp-box-owner-') as directory:
         work = Path(directory)
-        (work / 'owner.go').write_bytes((source.parent / 'session_owner.go.fixture').read_bytes())
-        (work / 'owner_test.go').write_bytes((source / 'session_owner_test.go.fixture').read_bytes())
+        (work / 'owner.go').write_bytes((source.parent / 'adapter/session_owner.go').read_bytes())
+        (work / 'owner_test.go').write_bytes((source.parent / 'adapter/session_owner_test.go').read_bytes())
         (work / 'writer_test.go').write_text(writer_test(source))
         env = {k: v for k, v in os.environ.items() if not k.startswith(('GO', 'CGO_'))}
         env.update(GO111MODULE='off', GOTOOLCHAIN='local', GOENV='off', GOWORK='off',
