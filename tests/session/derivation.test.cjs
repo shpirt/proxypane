@@ -170,6 +170,39 @@ async function main() {
   refused(profile({ route: { auto_detect_interface: false } }), 'unsupported:route.auto_detect_interface');
   refused(profile({ route: { rules: {} } }), 'invalid:route.rules');
   {
+    const note = 'note:network_selection_unavailable';
+    const dial = { network_type: ['cellular'], fallback_network_type: 'wifi', network_strategy: 'fallback' };
+    const direct = { type: 'direct', tag: 'direct', ...dial };
+    const input = profile({ outbounds: [outbound, direct],
+      route: { ...profile().route, default_network_type: 'cellular' } });
+    const result = deriveSingBox(body(input));
+    assert.deepEqual(result.notes, [note]);
+    const config = JSON.parse(result.config);
+    assert.deepEqual(config.outbounds[1], direct);
+    assert.equal(config.route.default_network_type, 'cellular');
+    for (const extra of [
+      { outbounds: [{ ...outbound, network_type: 'cellular' }] },
+      { outbounds: [{ ...outbound, NETWORK_TYPE: 'cellular' }] },
+      { endpoints: [{ type: 'wireguard', tag: 'wg', fallback_network_type: ['wifi'] }] },
+      { http_clients: [{ tag: 'download', network_strategy: 'hybrid' }] },
+      { dns: { servers: [{ type: 'local', network_type: 'wifi' }] } },
+      { route: { ...profile().route, default_network_type: ['wifi'] } },
+      { route: { ...profile().route, default_network_strategy: 'hybrid' } },
+      { route: { ...profile().route, default_fallback_network_type: 'wifi' } },
+      { route: { ...profile().route, rules: [{ network_strategy: 'fallback', outbound: 'proxy' }] } },
+      { route: { ...profile().route, rule_set: [{ type: 'remote', http_client: dial }] } }
+    ]) assert.ok(deriveSingBox(body(profile(extra))).notes.includes(note), JSON.stringify(extra));
+    const match = { network_type: 'wifi' };
+    const ordinary = profile({
+      route: { ...profile().route, rules: [{ ...match, outbound: 'direct' }],
+        rule_set: [{ type: 'inline', rules: [match] }] },
+      dns: { ...profile().dns, rules: [{ ...match, server: 'bootstrap' }] },
+      http_clients: [{ tag: 'fetch', headers: { network_type: 'example', network_strategy: 'example' } }],
+      outbounds: [{ ...outbound, network_type: [], fallback_delay: '200ms' }, { type: 'direct', tag: 'direct' }]
+    });
+    assert.deepEqual(deriveSingBox(body(ordinary)).notes, []);
+  }
+  {
     const ignored = 'ignored:route.find_process';
     const unavailable = 'note:process_lookup_unavailable';
     const enabled = profile({ route: { ...profile().route, find_process: true } });

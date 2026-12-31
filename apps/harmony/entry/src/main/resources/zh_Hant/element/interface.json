@@ -345,6 +345,7 @@
     {"name": "compatibility_unavailable", "value": "暫時無法檢查相容性"},
     {"name": "compatibility_checked", "value": "未發現相容性問題"},
     {"name": "compatibility_process", "value": "不支援依處理程序、套件名稱或使用者比對"},
+    {"name": "compatibility_network", "value": "無法指定輸出網路，使用系統預設網路"},
     {"name": "compatibility_managed", "value": "部分網路設定由應用程式接管"},
     {"name": "compatibility_skipped", "value": "已忽略部分設定"},
     {"name": "edit_name_and_url", "value": "編輯名稱與連結"},

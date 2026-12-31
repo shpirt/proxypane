@@ -185,7 +185,7 @@ export function fileOption(key: string): boolean {
 
 // The core matches option names with Go SimpleFold. Only long s and the Kelvin
 // sign share a fold class with ASCII letters outside ASCII itself.
-function optionName(key: string): string {
+export function optionName(key: string): string {
   return key.replace(/\u017f/g, 's').replace(/\u212a/g, 'k').toLowerCase();
 }
 

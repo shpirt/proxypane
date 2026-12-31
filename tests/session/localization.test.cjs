@@ -85,8 +85,9 @@ for (const [locale, connected] of [['base', 'Connected'], ['zh_Hans', '已连接
   setStringLookup(lookup(locale));
   assert.equal(formatProfileCompatibility([]), tr('compatibility_checked'));
   assert.equal(formatProfileCompatibility(null), tr('compatibility_unavailable'));
-  assert.equal(formatProfileCompatibility(['process', 'managed', 'ignored']),
-    [tr('compatibility_process'), tr('compatibility_managed'), tr('compatibility_skipped')].join('\n'));
+  assert.equal(formatProfileCompatibility(['process', 'network', 'managed', 'ignored']),
+    [tr('compatibility_process'), tr('compatibility_network'), tr('compatibility_managed'),
+      tr('compatibility_skipped')].join('\n'));
   const subscription = { source: 'subscription', updatedAt: 100, lastRefreshFailedAt: 100 };
   for (const [code, summary, detail] of [
     ['http_status', 'profile_refresh_http', 'error_http_status'],

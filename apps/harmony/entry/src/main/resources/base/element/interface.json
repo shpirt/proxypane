@@ -345,6 +345,7 @@
     {"name": "compatibility_unavailable", "value": "Unable to check compatibility"},
     {"name": "compatibility_checked", "value": "No compatibility issues detected"},
     {"name": "compatibility_process", "value": "Matching by process, package or user is unavailable"},
+    {"name": "compatibility_network", "value": "Cannot select an outbound network. Using the system default."},
     {"name": "compatibility_managed", "value": "The app manages some network settings"},
     {"name": "compatibility_skipped", "value": "Some options were ignored"},
     {"name": "edit_name_and_url", "value": "Edit name and URL"},

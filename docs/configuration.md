@@ -29,7 +29,13 @@ Extension 启动时使用同一套派生规则。
 
 当前 HarmonyOS 内核不查询连接所属进程。派生时只从运行副本移除显式的 `route.find_process: true`，记录 `ignored:route.find_process`。遇到路由、DNS 或内联规则集的进程、路径、包名、用户或 UID 条件时，记录一次 `note:process_lookup_unavailable`。保留原有条件、反选和逻辑分支，仍执行下文的路径安全检查。依赖归属的规则可能失效，尤其要检查反选和后续兜底规则。
 
-离线派生不会下载远程规则集，无法涵盖运行中加载的条件。按应用选择哪些流量进入 VPN 仍使用下节的系统名单。取舍与重新评估条件见[连接归属调研](research/harmony-process-lookup.md)。
+离线派生不会下载远程规则集，无法涵盖运行中加载的条件。按应用选择哪些流量进入 VPN 仍使用[系统名单](#隧道与应用范围)。取舍与重新评估条件见[连接归属调研](research/harmony-process-lookup.md)。
+
+### 指定出站网络
+
+连接使用系统默认网络。例如，手机同时接入 Wi-Fi 和蜂窝网络时，指定 `network_type: "cellular"` 不能保证通过蜂窝网络拨号。配置仍保留原字段，配置信息显示一次网络限制提示。
+
+检查范围包括出站、端点、DNS 服务器和 HTTP 客户端的 `network_type`、`fallback_network_type`、`network_strategy`，以及路由的对应 `default_*` 选项和规则动作的 `network_strategy`。路由、DNS 和内联规则集中的 `network_type` 条件用于匹配当前网络，仍可正常使用。
 
 ### 隧道与应用范围
 

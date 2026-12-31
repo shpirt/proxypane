@@ -1,6 +1,6 @@
 import {
   DerivationError, Json, JsonObject, isObject, objectAt, arrayAt, copyObject, ROUTE_ACTION_FIELDS,
-  PROCESS_RULE_FIELDS, RULE_SET_PROCESS_FIELDS
+  PROCESS_RULE_FIELDS, RULE_SET_PROCESS_FIELDS, optionName
 } from './ProfileSchema';
 import { VPN_DNS } from './InboundDerivation';
 import { findExplicitModeName, hasRule, RoutingPlan } from './RoutingPlan';
@@ -53,6 +53,33 @@ function deriveProcessLookup(route: JsonObject, dns: Json | undefined, notes: st
     (Array.isArray(sets) && sets.some(inlineSetUsesProcesses))) {
     notes.push(PROCESS_LOOKUP_UNAVAILABLE);
   }
+}
+
+export const NETWORK_SELECTION_UNAVAILABLE = 'note:network_selection_unavailable';
+
+const NETWORK_OPTIONS = ['network_strategy', 'network_type', 'fallback_network_type'];
+const NETWORK_DEFAULTS = NETWORK_OPTIONS.map((name: string) => 'default_' + name);
+
+function selectsNetwork(value: Json | undefined, fields: string[] = NETWORK_OPTIONS): boolean {
+  if (!isObject(value)) return false;
+  return Object.keys(value).some((key: string) => {
+    if (!fields.includes(optionName(key))) return false;
+    const option = value[key];
+    return Array.isArray(option) ? option.length > 0 : typeof option === 'string' && option.length > 0;
+  });
+}
+
+// Only dialers select an uplink. network_type in route, DNS and rule-set
+// predicates matches the current network and remains fully supported.
+function usesNetworkSelection(root: JsonObject, route: JsonObject): boolean {
+  const dns = root['dns'];
+  const dialers = [root['outbounds'], root['endpoints'], root['http_clients'], isObject(dns) ? dns['servers'] : undefined];
+  const sets = route['rule_set'];
+  return selectsNetwork(route, NETWORK_DEFAULTS) ||
+    dialers.some((items: Json | undefined) => Array.isArray(items) && items.some((item: Json) => selectsNetwork(item))) ||
+    (Array.isArray(sets) && sets.some((set: Json) => isObject(set) &&
+      Object.keys(set).some((key: string) => optionName(key) === 'http_client' && selectsNetwork(set[key])))) ||
+    hasRule(route['rules'], (rule: JsonObject) => typeof rule['network_strategy'] === 'string');
 }
 
 function isPreservedRule(rule: Json, blockTags: Set<string>): boolean {
@@ -190,6 +217,7 @@ export function deriveRoute(root: JsonObject, tunTag: string, notes: string[], p
   }
   route['auto_detect_interface'] = true;
   deriveProcessLookup(route, root['dns'], notes);
+  if (usesNetworkSelection(root, route)) notes.push(NETWORK_SELECTION_UNAVAILABLE);
   let rules = arrayAt(route, 'rules', 'route.rules');
   const userRulesEmpty = rules.length === 0;
   if (!plan.explicitClash) {
