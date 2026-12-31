@@ -1,3 +1,5 @@
+import { bundleManager } from '@kit.AbilityKit';
+import { CORE_ID, CORE_REVISION, CORE_VERSION } from '@proxypane/vpn';
 import { uiSignals } from './UiSignals';
 import { SettingsSignals, settingsSignals } from './SettingsSignals';
 import { KeyCode } from '@kit.InputKit';
@@ -250,6 +252,17 @@ export async function settings(driver: Driver): Promise<void> {
   await onlyTick(driver, ['theme-system-btn', 'theme-light-btn', 'theme-dark-btn'], 'theme-dark-btn');
   await tap(driver, close);
   await gone(driver, close);
+
+  await openSetting(driver, 'about');
+  const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+  const appText = await (await required(driver, 'about-app-version')).getText();
+  const coreText = await (await required(driver, 'about-core-version')).getText();
+  if (!appText.endsWith(`${info.versionName} (${info.versionCode})`) ||
+    coreText !== `${CORE_ID} ${CORE_VERSION.replace(/^v/, '')} (${CORE_REVISION.slice(0, 12)})`) {
+    throw new Error('About versions do not match the installed bundle and linked core');
+  }
+  await tap(driver, 'about-back-btn');
+  await gone(driver, 'about-card');
 }
 
 async function pasteManual(driver: Driver, text: string): Promise<void> {

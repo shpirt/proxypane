@@ -135,6 +135,13 @@ async function main() {
     assert.equal(desc.coreRevision, singBoxEntry.revision);
     assert.equal(desc.bridgeAbiVersion, singBoxEntry.build.abi);
     assert.equal(desc.linked, true);
+    assert.equal(contract.formatAppVersion('0.2.0', 123), '0.2.0 (123)');
+    assert.equal(contract.formatAppVersion('0.2.0'), '0.2.0');
+    assert.equal(contract.formatAppVersion('', 123), '');
+    assert.equal(contract.formatCoreVersion(desc),
+      `sing-box ${singBoxEntry.version.slice(1)} (${singBoxEntry.revision.slice(0, 12)})`);
+    assert.equal(contract.formatCoreVersion({ ...desc, linked: false }), '');
+    assert.equal(contract.formatCoreVersion({ ...desc, coreVersion: 'dev', coreRevision: '' }), 'sing-box dev');
     assert.equal(desc.capabilities.length, contract.ALL_CAPABILITY_KEYS.length);
     for (const key of contract.ALL_CAPABILITY_KEYS) {
       assert.equal(contract.isControlEnabled(desc, key), true, key);

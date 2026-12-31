@@ -31,7 +31,7 @@ function aboutItems(): AboutItem[] {
 export struct AboutPage {
   @Param widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @Event onBack: () => void = (): void => {};
-  @Param versionName: string = '';
+  @Param versionLabel: string = '';
   @Param coreLabel: string = '';
 
   build() {
@@ -51,7 +51,9 @@ export struct AboutPage {
               .fontWeight(FontWeight.Bold)
               .fontColor(ThemeColors.textPrimary)
 
-            Text(this.versionName ? tr('app_version', [String(this.versionName)]) : tr('version_unknown'))
+            Text(this.versionLabel ? tr('app_version', [this.versionLabel]) : tr('version_unknown'))
+              .id('about-app-version')
+              .copyOption(CopyOptions.LocalDevice)
               .fontSize(ThemeFont.body)
               .fontColor(ThemeColors.textMuted)
           }
@@ -91,6 +93,8 @@ export struct AboutPage {
                 .fontWeight(FontWeight.Medium)
                 .fontColor(ThemeColors.textPrimary)
               Text(this.coreLabel || tr('core_information_unavailable'))
+                .id('about-core-version')
+                .copyOption(CopyOptions.LocalDevice)
                 .fontSize(ThemeFont.alert)
                 .fontColor(ThemeColors.textMuted)
                 .lineHeight(19)

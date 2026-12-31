@@ -1,3 +1,4 @@
+import { CoreDescriptor } from './CoreDescriptor';
 import { countOtherAppBundles } from './TunnelPlan';
 import { tr } from './Localization';
 import { LogEntry, LogLevel, ServiceSnapshot } from './ControlProtocol';
@@ -6,6 +7,19 @@ import { AppProxyMode, DnsStrategy, RoutingMode } from './RoutingPolicy';
 
 const UINT64_DECIMAL = /^(0|[1-9][0-9]{0,19})$/;
 const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+
+export function formatAppVersion(name: string, code?: number): string {
+  return name && code !== undefined && Number.isInteger(code) && code > 0 ? `${name} (${code})` : name;
+}
+
+export function formatCoreVersion(core: CoreDescriptor): string {
+  if (!core.linked || !core.coreId || !core.coreVersion) {
+    return '';
+  }
+  const version = core.coreVersion.replace(/^v(?=[0-9])/, '');
+  const label = `${core.coreId} ${version}`;
+  return core.coreRevision ? `${label} (${core.coreRevision.slice(0, 12)})` : label;
+}
 
 export function formatByteCount(decimalStr: string): string {
   if (!UINT64_DECIMAL.test(decimalStr)) {
