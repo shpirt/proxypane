@@ -42,8 +42,9 @@ interface NetworkSample {
 const OFFLINE: NetworkSample = { key: 'offline', snapshot: { servers: [] } };
 
 function pathKey(id: number, props: connection.ConnectionProperties): string {
-  const addresses = props.linkAddresses.map((item: connection.LinkAddress) => JSON.stringify(item)).sort();
-  const routes = props.routes.map((item: connection.RouteInfo) => JSON.stringify(item)).sort();
+  // NetworkKit can omit either list even when the default interface is available.
+  const addresses = (props.linkAddresses ?? []).map((item: connection.LinkAddress) => JSON.stringify(item)).sort();
+  const routes = (props.routes ?? []).map((item: connection.RouteInfo) => JSON.stringify(item)).sort();
   return `${id}|${JSON.stringify(addresses)}|${JSON.stringify(routes)}`;
 }
 

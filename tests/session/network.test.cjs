@@ -133,15 +133,17 @@ async function main() {
 
     // A change at 900 ms straddles the one-second startup confirmation.
     netId++;
+    routes = undefined;
     events.netAvailable();
     await elapse(100);
     assert.equal(snapshots.length, 1); // rejects: startup check races a pending change
     await elapse(150);
     await elapse(1000);
-    assert.equal(snapshots.length, 2, 'one live update for the new netId on the same interface');
+    assert.equal(snapshots.length, 2, 'a new netId on the same interface is published even without routes');
     assert.deepEqual(snapshots[1], { ...snapshots[0], pathChanged: true });
 
     // Reload retains the network. Re-read after it releases the core even if no event arrived.
+    routes = [];
     dns = '192.0.2.2';
     request(4, 'reload', { reload: { op: 'ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee', profileRef } });
     await tick();

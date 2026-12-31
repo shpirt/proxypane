@@ -80,7 +80,7 @@ async function main() {
     let registered, unregistered = 0, notifications = 0;
     let id = 42, networkCap = [12, 11], bearerTypes = [1], missing = false, blocked = false;
     const props = {
-      interfaceName: 'wlan0', mtu: 1500, linkAddresses: [], routes: [],
+      interfaceName: 'wlan0', mtu: 1500, linkAddresses: null,
       dnses: ['192.0.2.1', '192.0.2.1', '127.0.0.1', '172.19.0.2', '::1', 'fdfe:dcba:9876::1']
         .map(address => ({ address }))
     };
@@ -115,6 +115,10 @@ async function main() {
       servers: ['192.0.2.1', '192.0.2.2'],
       link: { type: 'wifi', name: 'wlan0', mtu: 1500, expensive: false }
     }, 'only the default supplies a link, and private comparison fields stay in memory');
+    props.linkAddresses = [];
+    props.routes = [];
+    assert.equal(await monitor.refresh(), true);
+    assert.equal(updates.length, 1, 'empty lists after missing properties do not change the path');
     networkCap = [12];
     await monitor.refresh();
     await monitor.refresh();
