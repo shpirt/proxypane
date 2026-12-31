@@ -59,7 +59,6 @@ import (
 	"github.com/sagernet/sing-box/protocol/group"
 	tun "github.com/sagernet/sing-tun"
 	E "github.com/sagernet/sing/common/exceptions"
-	"github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -67,7 +66,7 @@ import (
 	"github.com/sagernet/sing/service/filemanager"
 )
 
-// pp-box-8 ABI: one sing-box instance per process, started and closed from
+// pp-box-9 ABI: one sing-box instance per process, started and closed from
 // a Native worker thread, plus offline config validation, runtime group
 // listing, selection, probing, clash_mode switching, network reset,
 // protected HarmonyOS physical local DNS transport, and idle connection cleanup.
@@ -85,11 +84,10 @@ const (
 	maxGroupListLimit   = 32
 	maxGroupListOffset  = 100000
 	maxGroupMembers     = 1024
-	maxProbeNodes       = 32
-	maxProbeConcurrency = 8
-	maxNodeIDBytes      = 256
-	maxProbeURLBytes    = 256
-	maxOutJsonBytes     = 220 * 1024
+	// One request fits the concurrency limit. See MAX_PROBE_NODES in ControlProtocol.ts.
+	maxProbeNodes    = 8
+	maxProbeURLBytes = 256
+	maxOutJsonBytes  = 220 * 1024
 )
 
 type runtimeBox struct {
@@ -141,18 +139,6 @@ func writeError(buffer *C.char, length C.int32_t, err error) {
 	out := unsafe.Slice((*byte)(unsafe.Pointer(buffer)), int(length))
 	copy(out, message)
 	out[len(message)] = 0
-}
-
-func validTag(tag string) bool {
-	if len(tag) == 0 || len(tag) > maxNodeIDBytes {
-		return false
-	}
-	for i := 0; i < len(tag); i++ {
-		if tag[i] < 0x20 || tag[i] == 0x7f {
-			return false
-		}
-	}
-	return true
 }
 
 func validateProbeURL(raw string) (string, bool) {
@@ -237,18 +223,19 @@ func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char
 		return -1
 	}
 	directory := C.GoString(workDir)
-	platform := &platformInterface{tunFd: int(tunFd)}
 	ctx := harmonyContext(directory)
+	platform := &routingPlatform{PlatformInterface: &platformInterface{tunFd: int(tunFd)}}
 	ctx = service.ContextWith[adapter.PlatformInterface](ctx, platform)
 	history := urltest.NewHistoryStorage()
 	ctx = service.ContextWithPtr(ctx, history)
-	options, err := json.UnmarshalExtendedContext[option.Options](ctx, []byte(C.GoString(config)))
+	request, err := decodeBoxConfig(ctx, C.GoString(config))
 	if err != nil {
 		writeError(errBuf, errLen, E.Cause(err, "decode config"))
 		return -1
 	}
 	err = owner.start(func() (ownedBox, context.Context, context.CancelFunc, error) {
 		boxCtx, cancel := context.WithCancel(ctx)
+		options := *request.Options
 		// Keep a writer registered even when disabled. box.New also uses it to
 		// enable traffic tracking and mode management. log.New handles disabled.
 		writer := platformLogWriter{threshold: log.LevelInfo}
@@ -264,11 +251,15 @@ func PpBoxStart(tunFd C.int32_t, config *C.char, workDir *C.char, errBuf *C.char
 		if err != nil {
 			return nil, nil, cancel, E.Cause(err, "create")
 		}
+		manager := service.PtrFromContext[clashmode.Manager](boxCtx)
+		platform.policy = request.Policy
+		platform.modes = manager
+		platform.outbounds = created.Outbound()
 		return &runtimeBox{
 			box:       created,
 			traffic:   service.PtrFromContext[trafficcontrol.Manager](boxCtx),
 			history:   history,
-			clashMode: service.PtrFromContext[clashmode.Manager](boxCtx),
+			clashMode: manager,
 		}, boxCtx, cancel, nil
 	})
 	if err != nil {
@@ -643,18 +634,7 @@ func PpBoxSelectNode(groupId *C.char, nodeId *C.char, errBuf *C.char, errLen C.i
 		if !ok || rb == nil || rb.box == nil {
 			return ErrNotRunning
 		}
-		out, loaded := rb.box.Outbound().Outbound(gid)
-		if !loaded || out == nil {
-			return E.New("group_not_found")
-		}
-		sel, ok := out.(*group.Selector)
-		if !ok {
-			return E.New("group_not_selectable")
-		}
-		if !sel.SelectOutbound(nid) {
-			return E.New("node_not_found")
-		}
-		return nil
+		return selectNode(rb.box.Outbound(), gid, nid)
 	})
 	if err != nil {
 		writeError(errBuf, errLen, err)
@@ -736,18 +716,7 @@ func PpBoxProbe(reqJson *C.char, outBuf *C.char, outLen C.int32_t, errBuf *C.cha
 			return ErrNotRunning
 		}
 		om := rb.box.Outbound()
-		overallMs := timeoutMs * 2
-		if overallMs < timeoutMs+1000 {
-			overallMs = timeoutMs + 1000
-		}
-		if overallMs > 15000 {
-			overallMs = 15000
-		}
-		overallCtx, overallCancel := context.WithTimeout(opCtx, time.Duration(overallMs)*time.Millisecond)
-		defer overallCancel()
-
 		results := make([]probeResultDTO, len(uniqueIDs))
-		sem := make(chan struct{}, maxProbeConcurrency)
 		var wg sync.WaitGroup
 
 		for i, id := range uniqueIDs {
@@ -763,19 +732,7 @@ func PpBoxProbe(reqJson *C.char, outBuf *C.char, outLen C.int32_t, errBuf *C.cha
 			wg.Add(1)
 			go func(idx int, nodeID string, detour adapter.Outbound, targetTag string) {
 				defer wg.Done()
-				select {
-				case sem <- struct{}{}:
-				case <-overallCtx.Done():
-					code := "timeout"
-					if opCtx.Err() != nil {
-						code = "cancelled"
-					}
-					results[idx] = probeResultDTO{ID: nodeID, OK: false, ErrorCode: code}
-					return
-				}
-				defer func() { <-sem }()
-
-				nodeCtx, nodeCancel := context.WithTimeout(overallCtx, time.Duration(timeoutMs)*time.Millisecond)
+				nodeCtx, nodeCancel := context.WithTimeout(opCtx, time.Duration(timeoutMs)*time.Millisecond)
 				defer nodeCancel()
 
 				delay, probeErr := urltest.URLTest(nodeCtx, probeURL, detour)
@@ -861,12 +818,12 @@ func PpBoxCheckConfig(config *C.char, workDir *C.char, errBuf *C.char, errLen C.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ctx = service.ContextWith[adapter.PlatformInterface](ctx, &checkPlatformInterface{})
-	options, err := json.UnmarshalExtendedContext[option.Options](ctx, []byte(cfg))
+	request, err := decodeBoxConfig(ctx, cfg)
 	if err != nil {
 		writeError(errBuf, errLen, E.Cause(err, "decode config"))
 		return -1
 	}
-	created, err := box.New(box.Options{Context: ctx, Options: options})
+	created, err := box.New(box.Options{Context: ctx, Options: *request.Options})
 	if err != nil {
 		writeError(errBuf, errLen, E.Cause(err, "check config"))
 		return -1
@@ -1086,21 +1043,7 @@ func PpBoxSetMode(mode *C.char, errBuf *C.char, errLen C.int32_t) C.int32_t {
 		if !ok || rb == nil || rb.box == nil {
 			return ErrNotRunning
 		}
-		if rb.clashMode == nil {
-			return E.New("mode_unavailable")
-		}
-		matched := ""
-		for _, candidate := range rb.clashMode.ModeList() {
-			if strings.EqualFold(candidate, req) {
-				matched = candidate
-				break
-			}
-		}
-		if matched == "" {
-			return E.New("mode_not_found")
-		}
-		rb.clashMode.SetMode(matched)
-		return nil
+		return setMode(rb.clashMode, req)
 	})
 	if err != nil {
 		writeError(errBuf, errLen, err)

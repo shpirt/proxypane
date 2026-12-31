@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const bridge = require(process.env.PP_BRIDGE_ADDON);
-assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-8'), true);
+assert.equal(bridge.bindCore('sing-box', 'sing-box', 'pp-box-9'), true);
 const fake = require(process.env.PP_FAKE_ADDON);
 const { ExtensionSession, NativeCoreResource, ResourceSessionDriver } = require(process.env.PP_VPN_MODULE);
 const CONFIG = '{"log":{"level":"warn"}}', WORK_DIR = '/data/storage/el2/base/session';
@@ -59,9 +59,11 @@ function fixture({ start = 0, close = 0, dialsDuringStart = 0, dialFd = -1, stop
     apps: { mode: 'all', bundles: [] }
   };
   const preparation = {
-    async prepare() {
+    async prepare(_ref, _cancellation, policy) {
       events.push('prepare');
-      return { tunnel, core: new NativeCoreResource(bridge, CONFIG, WORK_DIR, initializeNetwork), plan, globalSelectorTag: 'proxy' };
+      const config = JSON.stringify({ options: JSON.parse(CONFIG), policy: policy?.routingMode === 'global' ?
+        { mode: 'global', selector: 'proxy', outbound: policy.globalOutbound } : { mode: 'rule' } });
+      return { tunnel, core: new NativeCoreResource(bridge, config, WORK_DIR, initializeNetwork), plan, globalSelectorTag: 'proxy' };
     },
     async prepareReload(profileRef, _cancel, policy) {
       events.push(`prepareReload:${profileRef}`);

@@ -119,17 +119,17 @@ class BuilderTests(unittest.TestCase):
         first = self.invoke('first')
         self.assertIn('make', self.calls)
         command, env = self.calls['c-shared']
-        self.assertEqual(command[-4:], [str(self.adapter / n) for n in
-                                        ('main.go', 'session_owner.go', 'network_monitor.go', 'harmony_tun.go')])
+        self.assertEqual(command[-5:], [str(self.adapter / n) for n in
+                                        ('main.go', 'session_owner.go', 'network_monitor.go', 'harmony_tun.go', 'routing.go')])
         self.assertEqual(env['GOWORK'], 'off')
         self.assertEqual(env['GOMODCACHE'], self.caches['GOMODCACHE'])
         self.assertTrue(Path(env['GOCACHE']).is_relative_to(self.cache / 'build'))
-        for step in ('monitor-test', 'tun-test'):
+        for step in ('monitor-test', 'tun-test', 'routing-test'):
             for key, path in self.caches.items():
                 self.assertEqual(self.calls[step][1][key], path)
         warm = self.invoke('second', '--offline')
         self.assertFalse({'make', 'export-go', 'download'} & self.calls.keys())
-        self.assertTrue({'monitor-test', 'tun-test', 'verify', 'apply-patches'} <= self.calls.keys())
+        self.assertTrue({'monitor-test', 'tun-test', 'routing-test', 'verify', 'apply-patches'} <= self.calls.keys())
         self.assertTrue(all(e['GOPROXY'] == 'off' for _, e in self.calls.values()))
         for key in ('GOCACHE', 'CC', 'GOROOT', 'GOMODCACHE'):
             self.assertEqual(env[key], self.calls['c-shared'][1][key])
@@ -152,7 +152,7 @@ class BuilderTests(unittest.TestCase):
         work = self.invoke('plan', '--plan')
         command, new = self.calls['plan']
         self.assertEqual(command[1:3], ['build', '-n'])
-        self.assertFalse({'make', 'download', 'c-shared', 'monitor-test', 'tun-test'} & self.calls.keys())
+        self.assertFalse({'make', 'download', 'c-shared', 'monitor-test', 'tun-test', 'routing-test'} & self.calls.keys())
         self.assertFalse((work / 'artifacts').exists())
         self.assertNotEqual(new['GOCACHE'], env['GOCACHE'])
         self.assertNotEqual(new['CC'], env['CC'])

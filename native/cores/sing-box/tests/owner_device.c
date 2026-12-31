@@ -11,9 +11,9 @@ static int32_t deny_protect(int32_t fd) { (void)fd; return -1; }
 int run_owner_probe(char *directory, char *output, size_t output_size)
 {
     char error[512] = {0};
-    char minimal[] = "{\"log\":{\"disabled\":true}}";
+    char minimal[] = "{\"policy\":{\"mode\":\"rule\"},\"options\":{\"log\":{\"disabled\":true}}}";
     char invalid_json[] = "{";
-    char invalid_route[] = "{\"log\":{\"disabled\":true},\"route\":{\"final\":\"missing\"}}";
+    char invalid_route[] = "{\"policy\":{\"mode\":\"rule\"},\"options\":{\"log\":{\"disabled\":true},\"route\":{\"final\":\"missing\"}}}";
     PpBoxSetCallbacks(deny_protect, NULL);
     const int idle = PpBoxClose(error, sizeof(error));
     const int decode = PpBoxStart(0, invalid_json, directory, error, sizeof(error));

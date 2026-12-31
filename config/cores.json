@@ -30,7 +30,7 @@
         ],
         "library": "libppsingbox.so",
         "header": "libppsingbox.h",
-        "abi": "pp-box-8",
+        "abi": "pp-box-9",
         "abiDeclarations": [
           "typedef int32_t (*pp_box_protect_fn)(int32_t fd);",
           "typedef void (*pp_box_log_fn)(int32_t level, const char *message);",
@@ -48,7 +48,7 @@
           "extern int32_t PpBoxUpdateNetwork(char* snapshotJson, char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxCloseIdleConnections(char* errBuf, int32_t errLen);"
         ],
-        "artifactSha256": "7b58d72e80bd0b1e8146a4ff607c3f9aaa38de69d444a742a45c38434af622e1",
+        "artifactSha256": "dfff67e0c1578cc9add712714cacfb2bf972683a6ac51fb070aed5f7802be3aa",
         "goModule": "github.com/sagernet/sing-box"
       },
       "license": "GPL-3.0-or-later"

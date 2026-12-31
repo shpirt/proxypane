@@ -102,7 +102,7 @@ Extension 的 ArkTS 线程还负责保护每个出站 socket。控制处理应�
 | 能力声明 | [`CoreDescriptor`](../modules/contract/CoreDescriptor.ts) 标识版本、ABI 和逐项能力，包括连接查询 `connections`。仅 `supported` 允许启用控件，配置还可收窄能力 |
 | 离线准备 | [`ProfilePreparation`](../apps/harmony/vpn/ProfilePreparation.ts) 读取指定修订，按[派生规则](#离线配置派生)准备隧道计划与内核输入 |
 | 启停与取消 | [`SessionCoordinator`](../apps/harmony/vpn/SessionCoordinator.ts) 协调取消和超时，[`ResourceSessionDriver`](../apps/harmony/vpn/ResourceSessionDriver.ts) 管理本次尝试的资源与保护入口 |
-| 内核资源 | [`CoreResource`](../modules/contract/SessionResources.ts) 定义启动、停止和回调排空。重载与策略应用为可选操作，见[配置热重载](#配置热重载) |
+| 内核资源 | [`CoreResource`](../modules/contract/SessionResources.ts) 定义启动、停止和回调排空。支持[配置热重载](#配置热重载)的内核还可替换配置。启动和重载都须在接收流量前落实本次策略 |
 | 在线控制 | [`RuntimeNodeControl` 和 `RuntimeModeControl`](../apps/harmony/vpn/ExtensionHost.ts) 提供分组、选点、探测、连接查询和模式读写 |
 | 平台事件 | [`HostPorts`](../apps/harmony/vpn/ExtensionHost.ts) 通过 `network` 处理[物理网络与 DNS](#物理网络快照与重置)，通过 `closeIdleConnections` 处理熄屏事件 |
 
@@ -248,9 +248,13 @@ UI 入库和 Extension 启动共用[离线派生](configuration.md#离线配置�
 | `traffic` | 仅在 `Connected` 且有订阅者时启动链式定时器。每秒采样一次 `vpn-tun` 字节计数，用十进制字符串保留精度 |
 | `logs` | 客户端按单调游标从[服务内存环](#诊断包)（`sessionLogs`）拉取 |
 
+[分组测速](../modules/contract/BatchProbe.ts)按[单次探测上限](../modules/contract/ControlProtocol.ts)串行分批，扩展同时只接受一个探测请求。每批最多 8 个节点，适配层并行探测，按请求顺序返回。每个节点从开始探测起独立计时，停止会话可取消在途探测。界面取消后丢弃本批结果，不再发送下一批。
+
 #### 路由与物理网络
 
-[路由计划](../apps/harmony/vpn/singbox/RoutingPlan.ts)计算界面能力和可选出口。[规则派生](../apps/harmony/vpn/singbox/RouteDerivation.ts)将计划写入运行时副本，不开放控制端口。启动或重载时，`ResourceSessionDriver` 先调用 `CoreResource.applyPolicy`，再发布成功状态。策略先应用已选出口，再设置模式。
+[路由计划](../apps/harmony/vpn/singbox/RoutingPlan.ts)计算界面能力和可选出口。[规则派生](../apps/harmony/vpn/singbox/RouteDerivation.ts)将计划写入运行时副本，不开放控制端口。
+
+sing-box 的 `default_mode` 也参与构造可切换的模式列表，可能需要保留 `Rule`。[配置派生](../apps/harmony/vpn/SingBoxProfile.ts)将上游配置 `options` 与本次策略 `policy` 一起交给适配层。离线校验、启动与重载共用同一份输入。[启动策略](../native/cores/sing-box/adapter/routing.go)在内核恢复缓存后、打开 TUN 前，先应用明确指定的全局成员，再设置本次模式。未指定成员时沿用内核选择。应用策略失败时不打开 TUN，也不发布连接成功。
 
 - 在线进入全局模式时，应用生成的内部选择器会再次指定目标。
 - 原生选择器沿用内核选中项。首页和节点页共用分组结果，用户主动选择出口时才切换成员。
@@ -265,17 +269,17 @@ UI 入库和 Extension 启动共用[离线派生](configuration.md#离线配置�
 
 | 采样结果 | 处理 |
 | --- | --- |
-| 在线 | 仅系统默认物理网络提供接口名、类型、MTU 和计费标记。DNS 从可读取的受支持物理网络汇总，排除 VPN。Go 按接口名查询系统索引 |
+| 在线 | 仅系统默认物理网络提供接口名、类型、MTU 和计费标记。DNS 优先使用默认网络，其他可读取的物理网络按网络 ID 排序补充，排除 VPN。Go 按接口名查询系统索引 |
 | 确认无可用默认接口 | 默认网络 ID 为零、默认网络不受支持、属于 VPN 或明确缺少互联网能力时，省略接口并清空 DNS |
 | 未能确定 | 默认网络暂时不在枚举结果中、`networkCap` 字段缺失、读取默认接口或查询索引失败时，保留上次成功快照 |
 
-宿主只在下发成功后更新去重依据。默认网络 ID、链路地址和路由仅在宿主内存中参与比较，不写入日志或传给内核。即使下发内容相同，路由变化仍须通知内核。
+宿主只在下发成功后更新去重依据。默认网络 ID、链路地址和路由只在宿主内存中比较。地址和路由列表缺失时按空列表处理，比较时忽略枚举顺序。在线期间这些值变化时，仅传递 `pathChanged` 标记，原值不写入日志或传给内核。
 
 - 启动前，`NativeCoreResource` 等待首次采样与下发结束，再检查取消。没有快照也允许启动。首次连接后，`ExtensionHost` 安排 1 秒后核对，并在监听注册成功时另行触发常规刷新。
 - 常规刷新串行执行，网络事件防抖 250 毫秒。未能确认在线时安排一次 1 秒后的核对。启动和刷新共用一个核对定时器，遇到正在防抖的事件让其先处理。核对不循环，监听注册失败也不轮询。
 - 重载沿用最近的快照，结束后若仍连接就重新采样。停止时取消定时器并丢弃迟到事件。
 
-运行中的[Go 监视器](../native/cores/sing-box/adapter/network_monitor.go)发布快照并通知回调，通知完成后即返回。sing-box 异步处理重置，可取消尚未执行的更新。[固定版本补丁](../native/cores/sing-box/default-network.patch)保留网络类型，让失网与在线变化共用串行重置逻辑。初始无网只暂停，运行中失网还需回收旧连接，恢复时唤醒。
+运行中的[Go 监视器](../native/cores/sing-box/adapter/network_monitor.go)先发布快照。仅 DNS 或计费标记变化时，后续查询使用新值，已有连接保持。失网、恢复、默认接口名称或索引、网络类型、MTU 变化或收到 `pathChanged` 时才通知默认接口回调。sing-box 异步处理重置，可取消尚未执行的更新。[固定版本补丁](../native/cores/sing-box/default-network.patch)保留网络类型，让失网与在线变化共用串行重置逻辑。初始无网只暂停，运行中失网还需回收旧连接，恢复时唤醒。
 
 #### 控制连接与退出
 

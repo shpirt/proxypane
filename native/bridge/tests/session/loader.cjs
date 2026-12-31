@@ -7,9 +7,9 @@ const updateNetwork = () => bridge.sessionUpdateNetwork('{"servers":[]}');
 
 async function run(scenario) {
   assert.equal(info().loadState, 'idle');
-  const identity = ['sing-box', 'sing-box', 'pp-box-8'];
+  const identity = ['sing-box', 'sing-box', 'pp-box-9'];
   for (const invalid of [[], ['other', ...identity.slice(1)], ['sing-box', 'other', identity[2]],
-    [...identity, 'extra'], [identity[0], identity[1], 'pp-box-7'], [identity[0], identity[1], 'pp-box-8\0other']]) {
+    [...identity, 'extra'], [identity[0], identity[1], 'pp-box-8'], [identity[0], identity[1], 'pp-box-9\0other']]) {
     assert.equal(bridge.bindCore(...invalid), false);
     assert.equal(info().bound, false);
   }
@@ -17,7 +17,7 @@ async function run(scenario) {
     assert.throws(call, { code: 'core_not_bound' });
   }
   assert.equal(bridge.bindCore(...identity), true);
-  assert.equal(bridge.bindCore('other', 'sing-box', 'pp-box-8'), false);
+  assert.equal(bridge.bindCore('other', 'sing-box', 'pp-box-9'), false);
   assert.equal(bridge.bindCore(...identity), true);
   assert.equal(info().bound, true);
   await bridge.sessionStop();
@@ -35,7 +35,7 @@ async function run(scenario) {
   await bridge.sessionDrain();
   assert.equal(info().loadState, 'failed');
   assert.equal(info().linked, false);
-  assert.equal(bridge.bindCore('other', 'sing-box', 'pp-box-8'), false);
+  assert.equal(bridge.bindCore('other', 'sing-box', 'pp-box-9'), false);
   assert.equal(info().bound, true);
 }
 run(process.argv[2]).then(() => console.log('PASS: loader', process.argv[2])).catch(error => {

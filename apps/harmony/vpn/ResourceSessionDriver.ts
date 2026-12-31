@@ -99,10 +99,6 @@ export class ResourceSessionDriver implements SessionDriver {
       this.checkCancellation(cancellation);
       await resources.core.start(fd, cancellation, new AttemptProtector(this, attempt));
       this.checkCancellation(cancellation);
-      if (policy !== undefined && typeof resources.core.applyPolicy === 'function') {
-        await resources.core.applyPolicy(policy, resources.globalSelectorTag ?? '', cancellation);
-        this.checkCancellation(cancellation);
-      }
       this.preparation.commitLogMode?.(resources.logMode);
     } finally {
       this.acquiring = false;
@@ -169,10 +165,6 @@ export class ResourceSessionDriver implements SessionDriver {
       }
       this.checkCancellation(cancellation);
       try {
-        if (policy !== undefined && typeof attempt.resources.core.applyPolicy === 'function') {
-          await attempt.resources.core.applyPolicy(policy, prepared.globalSelectorTag ?? '', cancellation);
-          this.checkCancellation(cancellation);
-        }
         this.preparation.commitLogMode?.(prepared.logMode);
         if (prepared.globalSelectorTag !== undefined) {
           this.preparation.commitGlobalSelectorTag?.(prepared.globalSelectorTag, prepared.sharedGlobalSelector === true);
@@ -182,7 +174,7 @@ export class ResourceSessionDriver implements SessionDriver {
           throw error as Error;
         }
         // The old core is already gone. Even a preflight-style error here is destructive.
-        throw new ReloadError(reloadErrorCode(error) || 'policy_apply_failed', false);
+        throw new ReloadError(reloadErrorCode(error) || 'reload_failed', false);
       }
       return 'applied';
     } finally {

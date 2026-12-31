@@ -2041,7 +2041,7 @@ async function main() {
   // A switch during the first batch precedes measurement of the next batch's subgroup.
   {
     const h = setupHarness();
-    const members = Array.from({ length: 32 }, (_, i) => ({ id: 'node-' + i, type: 'vless', delayMs: null }));
+    const members = Array.from({ length: contract.MAX_PROBE_NODES }, (_, i) => ({ id: 'node-' + i, type: 'vless', delayMs: null }));
     members.push({ id: 'Proxy', type: 'selector', delayMs: null });
     h.client.groupsPages[0].groups.push({ id: 'Parent', type: 'selector', selected: 'Proxy', selectable: true, members });
     h.session.setSelectedProfile('prof-a', makeRouting());
@@ -2051,7 +2051,7 @@ async function main() {
     const groups = nodes.snapshot().nodeGroups;
     h.client.groupsPages[0].groups = structuredClone(groups);
     h.client.probeNodes = async ({ nodeIds }) => {
-      if (nodeIds.length === 32) {
+      if (nodeIds.length === contract.MAX_PROBE_NODES) {
         h.client.groupsPages[0].groups[0].selected = 'jp-01';
         nodes.reflectSelection('Proxy', 'jp-01', true);
         return { results: nodeIds.map(id => ({ id, ok: true, delayMs: 9, errorCode: '' })) };
@@ -2061,7 +2061,7 @@ async function main() {
     };
     await nodes.probeGroup(groups[1], 'https://example.org/');
     assert.equal(nodes.snapshot().nodeLatencyMap.Proxy.status, 'timeout');
-    assert.deepEqual(h.toasts, [contract.tr('probe_result', ['32', '33'])]);
+    assert.deepEqual(h.toasts, [contract.tr('probe_result', [String(members.length - 1), String(members.length)])]);
     h.session.dispose();
     nodes.dispose();
   }

@@ -7,7 +7,7 @@
 
 const char *PpCoreId() { return "sing-box"; }
 const char *PpCoreFamilyId() { return "sing-box"; }
-const char *PpCoreAbi() { return "pp-box-8"; }
+const char *PpCoreAbi() { return "pp-box-9"; }
 
 namespace {
 struct BoxApi {

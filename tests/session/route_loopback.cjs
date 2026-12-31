@@ -34,7 +34,7 @@ function request(port, path, method = 'GET', headers = {}, data = '') {
 
 async function run(cli, body, target, blocked, mode, cache = '', seed = false) {
   const policy = { routingMode: mode, globalOutbound: mode === 'global' ? 'proxy' : '', dnsStrategy: 'profile' };
-  const config = JSON.parse(deriveSingBox(JSON.stringify(body), policy).config);
+  const config = JSON.parse(deriveSingBox(JSON.stringify(body), policy).config).options;
   if (cache) config.experimental.cache_file = { enabled: true, path: cache };
   const input = http.createServer();
   const control = http.createServer();

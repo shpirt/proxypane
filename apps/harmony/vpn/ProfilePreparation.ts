@@ -81,13 +81,6 @@ class StageCore implements CoreResource {
     }
     return this.inner.reload(tunFd, config, workDir, cancellation);
   }
-
-  applyPolicy(policy: SessionPolicy, globalSelectorTag: string, cancellation?: Cancellation): Promise<void> {
-    if (typeof this.inner.applyPolicy !== 'function') {
-      return Promise.resolve();
-    }
-    return this.inner.applyPolicy(policy, globalSelectorTag, cancellation);
-  }
 }
 
 /** The production SessionPreparation: read the referenced revision, derive the plan and core
