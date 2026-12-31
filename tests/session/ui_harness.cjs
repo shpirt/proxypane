@@ -3,12 +3,13 @@ require('./resolve.cjs');
 const contract = require('@proxypane/contract');
 
 function makeDescriptor() {
+  const core = require('../../config/cores.json').cores.find(entry => entry.id === 'sing-box');
   return {
     familyId: 'sing-box',
     coreId: 'sing-box',
-    coreVersion: '1.14.7',
-    coreRevision: '36c518d8',
-    bridgeAbiVersion: 'pp-box-5',
+    coreVersion: core.version,
+    coreRevision: core.revision,
+    bridgeAbiVersion: core.build.abi,
     configDialect: 'sing-box-json',
     linked: true,
     capabilities: contract.ALL_CAPABILITY_KEYS.map((key) => ({ key, support: 'supported', reason: '' }))

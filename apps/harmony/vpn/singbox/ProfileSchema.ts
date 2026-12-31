@@ -158,12 +158,12 @@ export const ROUTE_ACTION_FIELDS = ['action', 'outbound', 'override_address', 'o
   'fallback_delay', 'udp_disable_domain_unmapping', 'udp_connect', 'udp_timeout', 'tls_fragment',
   'tls_fragment_fallback_delay', 'tls_record_fragment', 'tls_spoof', 'tls_spoof_method'];
 
-// v1.14.7 route/rule/rule_set.go and route/rule_conds.go. Only route and DNS rules have user conditions.
+// v1.14.12 route/rule/rule_set.go and route/rule_conds.go. Only route and DNS rules have user conditions.
 export const RULE_SET_PROCESS_FIELDS = ['process_name', 'process_path', 'process_path_regex', 'package_name',
   'package_name_regex'];
 export const PROCESS_RULE_FIELDS = RULE_SET_PROCESS_FIELDS.concat('user', 'user_id');
 
-// Map-valued options across pinned sing-box v1.14.7 (option/*.go at 36c518d8).
+// Map-valued options across pinned sing-box v1.14.12 (option/*.go at 68c269c0).
 // Excludes 'servers' because dns.servers is an array of option objects.
 const DATA_MAP_KEYS = new Set<string>([
   'headers', 'extra_headers', 'handshake_for_server_name', 'predefined',
@@ -185,7 +185,7 @@ export function fileOption(key: string): boolean {
 
 // The core matches option names with Go SimpleFold. Only long s and the Kelvin
 // sign share a fold class with ASCII letters outside ASCII itself.
-function optionName(key: string): string {
+export function optionName(key: string): string {
   return key.replace(/\u017f/g, 's').replace(/\u212a/g, 'k').toLowerCase();
 }
 

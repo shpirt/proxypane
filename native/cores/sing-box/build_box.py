@@ -12,8 +12,8 @@ import sys
 
 GO_COMMIT = "d7907da022af654c5ddc24b49ecf639ed79b44a1"
 GO_VERSION = "go1.26.7"
-BOX_COMMIT = "36c518d82febfc36a2ce65ab5557ab14948e9afa"
-BOX_VERSION = "1.14.7"
+BOX_COMMIT = "68c269c0f816ab3740a29f8531ba544e56694506"
+BOX_VERSION = "1.14.12"
 PATCHES = ("native/cores/sing-box/default-network.patch", "native/cores/sing-box/process-lookup.patch")
 TAGS = "with_clash_api,with_gvisor,with_quic,with_utls"
 # An empty Go build ID keeps the output independent of the work directory: the default ID hashes
@@ -67,9 +67,11 @@ def main():
     patches = [root / name for name in PATCHES]
     wrapper = adapter / "box_session.go.fixture"
     owner = adapter / "session_owner.go.fixture"
+    tun = adapter / "harmony_tun.go.fixture"
+    tun_test = adapter / "tests/harmony_tun_test.go.fixture"
     monitor = adapter / "network_monitor.go.fixture"
     monitor_test = adapter / "tests/network_monitor_test.go.fixture"
-    for path in (go_source, box_source, wrapper, owner, monitor, monitor_test, *patches,
+    for path in (go_source, box_source, wrapper, owner, tun, tun_test, monitor, monitor_test, *patches,
                  sdk / "sysroot", bootstrap / "bin/go", sdk / "llvm/bin/clang",
                  sdk / "llvm/bin/llvm-readelf"):
         if not path.exists():
@@ -130,6 +132,8 @@ def main():
     (work / "wrapper/session_owner.go").write_bytes(owner.read_bytes())
     (work / "wrapper/network_monitor.go").write_bytes(monitor.read_bytes())
     (work / "wrapper/network_monitor_test.go").write_bytes(monitor_test.read_bytes())
+    (work / "wrapper/harmony_tun.go").write_bytes(tun.read_bytes())
+    (work / "wrapper/harmony_tun_test.go").write_bytes(tun_test.read_bytes())
     cc = work / "ohos-clang"
     cc.write_text("#!/bin/sh\nexec " + shlex.quote(str(sdk / "llvm/bin/clang")) +
                   " --target=aarch64-linux-ohos " + shlex.quote(f"--sysroot={sdk / 'sysroot'}") +
@@ -149,10 +153,13 @@ def main():
     run("monitor-test", [go, "test", "-count=1", "-timeout=30s", "-mod=readonly",
                          work / "wrapper/network_monitor.go", work / "wrapper/network_monitor_test.go"],
         cwd=work / "box", extra=built)
+    run("tun-test", [go, "test", "-count=1", "-timeout=30s", "-mod=readonly",
+                     work / "wrapper/harmony_tun.go", work / "wrapper/harmony_tun_test.go"],
+        cwd=work / "box", extra=built)
     library = work / "artifacts/libppsingbox.so"
     run("c-shared", [go, "build", f"-p={args.jobs}", "-trimpath", "-mod=readonly", "-buildmode=c-shared", f"-tags={TAGS}",
                      f"-ldflags={LDFLAGS}", "-o", library, work / "wrapper/main.go", work / "wrapper/session_owner.go",
-                     work / "wrapper/network_monitor.go"],
+                     work / "wrapper/network_monitor.go", work / "wrapper/harmony_tun.go"],
         cwd=work / "box", extra=target)
 
     header = library.with_suffix(".h").read_text()
@@ -172,7 +179,7 @@ def main():
 
     manifest = {"go_commit": GO_COMMIT, "box_commit": BOX_COMMIT, "tags": TAGS, "ldflags": LDFLAGS,
                 "sources": sources, "wrapper": sha256(wrapper), "session_owner": sha256(owner),
-                "network_monitor": sha256(monitor), "patches": {name: sha256(root / name) for name in PATCHES},
+                "harmony_tun": sha256(tun), "network_monitor": sha256(monitor), "patches": {name: sha256(root / name) for name in PATCHES},
                 "artifacts": {path.name: sha256(path) for path in sorted((work / "artifacts").iterdir())},
                 "runtime": "NOT RUN"}
     (work / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

@@ -517,6 +517,8 @@ IPC 的连接状态独立于上述 VPN 状态机。通道断开先标记状态�
 [内核构建](../native/cores/sing-box/README.md#构建与校验)单独记录源码与产物清单。[应用构建脚本](../apps/harmony/build.py)校验库的格式、SONAME、导出符号、头文件和固定摘要。
 mihomo 和 clash-rs 缺少构建适配，选择即失败。
 
+设置列表仅显示应用版本名。关于页从已安装包读取 `versionName` 和括号内的 `versionCode`，从已绑定内核描述读取版本与上游提交前 12 位。两处版本文本支持长按本机复制。上游提交不包含本地补丁，完整构建身份以清单为准。
+
 `debug` 和 `candidate` 各自输出 HAP、SPDX 清单和 `manifest.json`。清单中可核对以下信息。
 
 - 内核身份与版本包括 `coreId`、`familyId`、`coreVersion`、`revision` 和 `abi`。

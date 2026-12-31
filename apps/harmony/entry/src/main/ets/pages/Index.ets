@@ -1,7 +1,7 @@
 import { copySubscriptionUrl } from '../control/SubscriptionPaste';
 import { skipSheetSpringBack } from '../control/SheetDismiss';
 import { readLanguage, writeLanguage } from '../control/DisplayPreferences';
-import { tr, LanguagePreference } from '@proxypane/contract';
+import { formatAppVersion, formatCoreVersion, tr, LanguagePreference } from '@proxypane/contract';
 import { applyLanguage, SettingsDraft } from '../control/Language';
 import { common } from '@kit.AbilityKit';
 import { SymbolGlyphModifier, uiObserver, window } from '@kit.ArkUI';
@@ -359,9 +359,8 @@ struct Index {
         AboutPage({
           onBack: (): void => { this.navPathStack.pop(); },
           widthBp: this.currentWidthBp(),
-          versionName: this.runtime.self?.versionName ?? '',
-          coreLabel: this.runtime.coreDescriptor.linked ?
-            `${this.runtime.coreDescriptor.coreId} ${this.runtime.coreDescriptor.coreVersion}` : ''
+          versionLabel: formatAppVersion(this.runtime.self?.versionName ?? '', this.runtime.self?.versionCode),
+          coreLabel: formatCoreVersion(this.runtime.coreDescriptor)
         })
       }
       .hideTitleBar(true)

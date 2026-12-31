@@ -9,6 +9,7 @@ export function formatProfileCompatibility(issues: ProfileCompatibilityIssue[] |
   return issues.map((issue: ProfileCompatibilityIssue): string => {
     switch (issue) {
       case 'process': return tr('compatibility_process');
+      case 'network': return tr('compatibility_network');
       case 'managed': return tr('compatibility_managed');
       case 'ignored': return tr('compatibility_skipped');
     }

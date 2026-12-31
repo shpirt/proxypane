@@ -65,7 +65,6 @@ import (
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/filemanager"
-	"golang.org/x/sys/unix"
 )
 
 // pp-box-8 ABI: one sing-box instance per process, started and closed from
@@ -77,8 +76,8 @@ const (
 	metricProtectCalls = iota
 	metricProtectFailures
 	metricTunOpened
-	metricTunNameQueried
-	metricTunNameMatched
+	_ // reserved: legacy interface-name query count
+	_ // reserved: legacy interface-name match count
 	metricCount
 
 	defaultProbeURL     = "https://www.gstatic.com/generate_204"
@@ -994,21 +993,9 @@ func (t *harmonyLocalTransport) Exchange(ctx context.Context, message *mDNS.Msg)
 	if err != nil {
 		return nil, err
 	}
-	var lastErr error
-	for _, server := range servers {
-		resp, exErr := t.exchangeServer(ctx, server, payload, message.Id)
-		if exErr == nil {
-			return resp, nil
-		}
-		lastErr = exErr
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-	}
-	if lastErr == nil {
-		lastErr = E.New("local dns: exchange failed")
-	}
-	return nil, lastErr
+	return exchangeDnsServers(ctx, len(servers), func(i int) (*mDNS.Msg, error) {
+		return t.exchangeServer(ctx, servers[i], payload, message.Id)
+	})
 }
 
 func (t *harmonyLocalTransport) ExchangeAsync(ctx context.Context, message *mDNS.Msg, callback func(response *mDNS.Msg, err error)) {
@@ -1178,43 +1165,19 @@ func (p *platformInterface) AutoDetectInterfaceControl(fd int) error {
 func (p *platformInterface) UsePlatformInterface() bool { return true }
 
 func (p *platformInterface) OpenInterface(options *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
-	// The platform names the VPN interface "vpn-tun"; TUNGETIFF is queried only
-	// as an observation and never replaces the fixed name.
-	metrics[metricTunNameQueried].Add(1)
-	if name, err := tunName(p.tunFd); err == nil && name == "vpn-tun" {
-		metrics[metricTunNameMatched].Add(1)
-	}
-	duplicate, err := unix.FcntlInt(uintptr(p.tunFd), unix.F_DUPFD_CLOEXEC, 3)
+	device, err := openHarmonyTun(p.tunFd)
 	if err != nil {
-		return nil, E.Cause(err, "duplicate tun")
+		return nil, err
 	}
-	options.Name = "vpn-tun"
-	options.FileDescriptor = duplicate
+	options.Name = harmonyTunName
 	if options.InterfaceMonitor != nil {
 		options.InterfaceMonitor.RegisterMyInterface(options.Name)
 	}
 	for _, prefix := range options.Inet4Address {
 		p.myAddress = append(p.myAddress, prefix.Addr())
 	}
-	device, err := tun.New(*options)
-	if err != nil {
-		unix.Close(duplicate)
-		return nil, err
-	}
 	metrics[metricTunOpened].Add(1)
 	return device, nil
-}
-
-func tunName(fd int) (string, error) {
-	var ifr [unix.IFNAMSIZ + 64]byte
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(unix.TUNGETIFF), uintptr(unsafe.Pointer(&ifr[0]))); errno != 0 {
-		return "", errno
-	}
-	end := 0
-	for end < unix.IFNAMSIZ && ifr[end] != 0 {
-		end++
-	}
-	return string(ifr[:end]), nil
 }
 
 func (p *platformInterface) ProcessPlatformOptions(option.TunPlatformOptions) error { return nil }
@@ -1231,6 +1194,8 @@ func (p *platformInterface) NetworkInterfaces() ([]adapter.NetworkInterface, err
 	return nil, os.ErrInvalid
 }
 
+// Harmony uses the system TUN plan, which excludes loopback_address in both check and runtime.
+func (p *platformInterface) UnderAppStore() bool                      { return false }
 func (p *platformInterface) UnderNetworkExtension() bool              { return false }
 func (p *platformInterface) NetworkExtensionIncludeAllNetworks() bool { return false }
 func (p *platformInterface) ClearDNSCache()                           {}

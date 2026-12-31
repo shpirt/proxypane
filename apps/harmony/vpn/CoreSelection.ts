@@ -5,7 +5,7 @@ import {
   analyzeSingBoxGroups as analyzeProfileGroups, analyzeSingBoxRouting as analyzeProfileRouting,
   DerivationError, deriveSingBox as deriveProfile, SING_BOX_DIALECT, SING_BOX_FAMILY
 } from './SingBoxProfile';
-import { isProcessLookupNote } from './singbox/RouteDerivation';
+import { isProcessLookupNote, NETWORK_SELECTION_UNAVAILABLE } from './singbox/RouteDerivation';
 
 // Bind once for this build. Keep the selected deriveProfile entry internal to the HAR.
 // The Extension handles derivation errors directly to preserve its stage diagnostics.
@@ -27,8 +27,8 @@ export interface ProfileCheck {
 export const CORE_ID = 'sing-box';
 export const CORE_FAMILY = SING_BOX_FAMILY;
 export const CORE_DIALECT = SING_BOX_DIALECT;
-export const CORE_VERSION = 'v1.14.7';
-export const CORE_REVISION = '36c518d82febfc36a2ce65ab5557ab14948e9afa';
+export const CORE_VERSION = 'v1.14.12';
+export const CORE_REVISION = '68c269c0f816ab3740a29f8531ba544e56694506';
 export const CORE_ABI = 'pp-box-8';
 
 interface RawBridgeCoreInfo {
@@ -112,7 +112,7 @@ export function checkProfile(body: string, policy?: SessionPolicy, selfBundle?: 
   };
 }
 
-export type ProfileCompatibilityIssue = 'process' | 'managed' | 'ignored';
+export type ProfileCompatibilityIssue = 'process' | 'network' | 'managed' | 'ignored';
 
 /** Inspect the saved profile independently of the active session and its temporary overrides. */
 export function profileCompatibility(body: string): ProfileCompatibilityIssue[] | null {
@@ -120,6 +120,7 @@ export function profileCompatibility(body: string): ProfileCompatibilityIssue[] 
   if (!checked.ok) return null;
   const issues: ProfileCompatibilityIssue[] = [];
   if (checked.notes.some(isProcessLookupNote)) issues.push('process');
+  if (checked.notes.includes(NETWORK_SELECTION_UNAVAILABLE)) issues.push('network');
   if (checked.notes.some((note: string) => note.startsWith('overridden:'))) issues.push('managed');
   if (checked.notes.some((note: string) => note.startsWith('ignored:') && !isProcessLookupNote(note))) {
     issues.push('ignored');

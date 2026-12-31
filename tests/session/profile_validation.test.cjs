@@ -98,6 +98,8 @@ async function main() {
   };
   const route = { final: 'direct', find_process: true };
   assert.deepEqual(await evaluate({ route }), ['process']);
+  assert.deepEqual(await evaluate({ route: { ...route, default_network_type: 'wifi' } }), ['process', 'network']);
+  assert.deepEqual(await evaluate({ route: { final: 'direct', default_network_type: 'cellular' } }), ['network']);
   assert.deepEqual(await evaluate({ inbounds: [{ type: 'tun', include_package: ['org.example'] }] }), []);
   assert.deepEqual(await evaluate({
     inbounds: [{ type: 'tun', mtu: 1400, auto_route: true }],

@@ -345,6 +345,7 @@
     {"name": "compatibility_unavailable", "value": "暂时无法检查兼容性"},
     {"name": "compatibility_checked", "value": "未发现兼容性问题"},
     {"name": "compatibility_process", "value": "不支持按进程、包名或用户匹配"},
+    {"name": "compatibility_network", "value": "无法指定出站网络，使用系统默认网络"},
     {"name": "compatibility_managed", "value": "部分网络设置由应用接管"},
     {"name": "compatibility_skipped", "value": "部分配置项已忽略"},
     {"name": "edit_name_and_url", "value": "编辑名称与链接"},

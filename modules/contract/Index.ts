@@ -28,7 +28,7 @@ export {
 } from './CoreDescriptor';
 export {
   appProxyCount, AppProxyCount, canCancelConnection, canStartConnection, canStopConnection, describeUserError, formatAppProxySummary, formatByteCount,
-  formatByteRate, formatDnsStrategyLabel, formatDuration, formatProbeDelay, formatRoutingModeLabel,
+  formatAppVersion, formatByteRate, formatCoreVersion, formatDnsStrategyLabel, formatDuration, formatProbeDelay, formatRoutingModeLabel,
   formatLogLevel, formatLogMessage, formatServiceStateLabel, LogRow, PolicyTarget, visibleLogRows, visibleLogs
 } from './UiFormat';
 export {

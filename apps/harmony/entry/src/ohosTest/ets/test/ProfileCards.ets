@@ -378,6 +378,8 @@ async function copyDetails(driver: Driver, index: number, url: string): Promise<
   await tap(driver, 'profile-more-' + index);
   await tap(driver, 'more-profile-info-btn');
   const action = await required(driver, 'profile-info-copy-url');
+  const expected = await appLabel(index === 1 ? 'compatibility_network' : 'compatibility_checked');
+  if (!await driver.waitForComponent(ON.text(expected), 3000)) throw new Error('Wrong network compatibility result');
   const link = await driver.waitForComponent(ON.text(url), 3000);
   if (!link || (await link.getBounds()).right > (await action.getBounds()).left) {
     throw new Error('Missing or overlapping subscription link');
