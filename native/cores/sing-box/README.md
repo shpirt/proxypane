@@ -67,7 +67,7 @@ python3 native/cores/sing-box/build_box.py --plan \
 升级上游时核对以下三项。完整源码构建运行全部三项，预演只检查其中的进程查询源码选择。
 
 - [鸿蒙 TUN 适配](adapter/harmony_tun.go)实现上游 `tun.Tun`。平台负责建隧道和路由，system 栈读写原始 IP 包。新版 sing-tun 的 Linux 构造器对外部 fd 强制执行 `TUNGETIFF`，实机返回权限错误。适配层使用非阻塞 fd 副本，交由入站的关闭流程释放，原 fd 仍由系统 VPN 管理。`tun-test` 用[数据报套接字](adapter/harmony_tun_test.go)验证无 Linux TUN ioctl 时的双向读写、关闭中断阻塞读，以及用原 fd 再次打开后的双向收发。离线配置校验不会打开隧道，升级后还须真机验证连接、收发、停止与重连。
-- [默认网络补丁](default-network.patch)配合[网络监视器](adapter/network_monitor.go)。上游在 `Initialize` 保存初始接口，在 `PostStart` 根据当前网络暂停或唤醒，在 `Started` 启用异步更新。补丁保留物理网络类型，让运行中失网也经过上游的取消与串行重置流程。`monitor-test` 按上游完整启动顺序运行[回归测试](adapter/network_monitor_test.go)，区分初始无网与运行中断网，并验证恢复、DNS 变化和重置互斥。预期行为见[物理网络快照与重置](../../../docs/architecture.md#物理网络快照与重置)。
+- [默认网络补丁](default-network.patch)配合[网络监视器](adapter/network_monitor.go)。上游在 `Initialize` 保存初始接口，在 `PostStart` 根据当前网络暂停或唤醒，在 `Started` 启用异步更新。补丁保留物理网络类型，让运行中失网也经过上游的取消与串行重置流程。`monitor-test` 按上游完整启动顺序运行[回归测试](adapter/network_monitor_test.go)，区分初始无网与运行中断网，并验证网络恢复、仅更新 DNS 或计费标记时保留连接、同接口切网与重置互斥。预期行为见[物理网络快照与重置](../../../docs/architecture.md#物理网络快照与重置)。
 - [进程查询补丁](process-lookup.patch)限制 OHOS 目标的源码选择。`process-sources` 用目标工具链和正式构建标签执行 `go list`，要求 `common/process` 选择 `searcher_stub.go` 并排除 Linux 查询器和 socket 诊断实现。复核上游对 `os.ErrInvalid` 的处理和[平台归属能力](../../../docs/research/harmony-process-lookup.md)。
 
 [1.14.13 补丁与构建复验](../../../docs/evidence/2026-12-31-sing-box-1-14-13.md) · [Go 工程布局与缓存复验](../../../docs/evidence/2026-12-31-sing-box-go-layout.md) · [构建入口迁移复验](../../../docs/evidence/2026-12-26-sing-box-builder.md) · [早期工具链复编](../../../docs/evidence/2026-10-08-repro-build.md) · [统一快照验证](../../../docs/evidence/2026-12-26-default-interface.md#统一快照与重置顺序) · [M1 历史探针](../../../spikes/sing-box/README.md)

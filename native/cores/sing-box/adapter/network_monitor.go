@@ -19,10 +19,11 @@ import (
 
 // One VPN process owns one active box. The host serializes changes and
 // deduplicates the full network key, including netId, addresses and routes.
-// These details never cross the ABI. DNS and the uplink change together.
+// Only the result of that private path comparison crosses the ABI.
 type networkSnapshot struct {
-	link    *adapter.NetworkInterface
-	servers []netip.AddrPort
+	link        *adapter.NetworkInterface
+	servers     []netip.AddrPort
+	pathChanged bool
 }
 
 func currentNetwork() *networkSnapshot {
@@ -34,8 +35,9 @@ func currentNetwork() *networkSnapshot {
 
 func parseNetwork(raw string, indexOf func(string) int) (*networkSnapshot, error) {
 	var input struct {
-		Servers []string `json:"servers"`
-		Link    *struct {
+		Servers     []string `json:"servers"`
+		PathChanged bool     `json:"pathChanged"`
+		Link        *struct {
 			Name      string `json:"name"`
 			Type      string `json:"type"`
 			MTU       int32  `json:"mtu"`
@@ -53,7 +55,7 @@ func parseNetwork(raw string, indexOf func(string) int) (*networkSnapshot, error
 	}
 	l := input.Link
 	if l == nil {
-		if len(input.Servers) != 0 {
+		if len(input.Servers) != 0 || input.PathChanged {
 			return nil, invalid
 		}
 		return &networkSnapshot{}, nil
@@ -83,7 +85,7 @@ func parseNetwork(raw string, indexOf func(string) int) (*networkSnapshot, error
 	if link.Index <= 0 {
 		return nil, errors.New("interface_unavailable")
 	}
-	return &networkSnapshot{link: link, servers: physicalDNS(input.Servers)}, nil
+	return &networkSnapshot{link: link, servers: physicalDNS(input.Servers), pathChanged: input.PathChanged}, nil
 }
 
 var (
@@ -135,12 +137,25 @@ type harmonyMonitor struct {
 func (*harmonyMonitor) Start() error { return nil }
 func (*harmonyMonitor) Close() error { return nil }
 
-// Host changes include DNS or route updates on the same interface. Notify
-// once and leave pause, wake, cancellation and reset ordering to sing-box.
+// A default-interface callback asks sing-box to reset live connections.
+// DNS and metering are read from the snapshot and need no such callback.
+func (next *networkSnapshot) changesPath(previous *networkSnapshot) bool {
+	old, link := previous.link, next.link
+	if old == nil || link == nil {
+		return old != link
+	}
+	return next.pathChanged || old.Index != link.Index || old.Name != link.Name ||
+		old.Type != link.Type || old.MTU != link.MTU
+}
+
 func updateNetwork(network adapter.NetworkManager, next *networkSnapshot) error {
 	m, ok := network.InterfaceMonitor().(*harmonyMonitor)
 	if !ok {
 		return errors.New("interface_unavailable")
+	}
+	if !next.changesPath(currentNetwork()) {
+		latestNetwork.Store(next)
+		return nil
 	}
 	m.access.Lock()
 	callbacks := m.callbacks.Array()

@@ -138,8 +138,8 @@ async function main() {
     assert.equal(snapshots.length, 1); // rejects: startup check races a pending change
     await elapse(150);
     await elapse(1000);
-    assert.equal(snapshots.length, 2, 'one live update for the new netId, even with identical wire data');
-    assert.deepEqual(snapshots[0], snapshots[1]);
+    assert.equal(snapshots.length, 2, 'one live update for the new netId on the same interface');
+    assert.deepEqual(snapshots[1], { ...snapshots[0], pathChanged: true });
 
     // Reload retains the network. Re-read after it releases the core even if no event arrived.
     dns = '192.0.2.2';
@@ -149,6 +149,7 @@ async function main() {
     assert.equal(calls.at(-1), 'reload');
     await elapse(250);
     assert.deepEqual(snapshots.at(-1).servers, [dns]);
+    assert.equal(snapshots.at(-1).pathChanged, undefined, 'DNS after reload is a metadata update');
     events.netConnectionPropertiesChange();
     await elapse(250);
     assert.equal(snapshots.length, 3, 'duplicate DNS notification after reload');
@@ -159,6 +160,7 @@ async function main() {
     events.netConnectionPropertiesChange();
     await elapse(250);
     assert.equal(snapshots.length, 4, 'same interface, route-only change');
+    assert.equal(snapshots.at(-1).pathChanged, true);
     for (dns of ['192.0.2.3', '192.0.2.4']) events.netConnectionPropertiesChange();
     await elapse(250);
     assert.equal(snapshots.length, 4);
@@ -237,6 +239,7 @@ async function main() {
     rejectWrite = false;
     await elapse(1000);
     assert.equal(snapshots.length, 3, 'a transient failure while running retries the unchanged target once');
+    assert.equal(snapshots.at(-1).pathChanged, true, 'failed delivery cannot consume the path change');
     await stop();
 
     netId = 0;

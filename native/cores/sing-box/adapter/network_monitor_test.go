@@ -199,8 +199,23 @@ func testNetworkMonitor(t *testing.T, startOffline bool) {
 	if len(resets) != 0 || cm.Count() != 1 || b.SetReadDeadline(time.Now().Add(time.Millisecond)) != nil {
 		t.Fatal("duplicate startup reset closed a newly established connection")
 	}
-	changedDNS := &networkSnapshot{link: wifi.link, servers: physicalDNS([]string{"192.0.2.2"})}
-	for _, next := range []*networkSnapshot{changedDNS, {}, wifi, cell} {
+	metered := *wifi.link
+	metered.Expensive = true
+	dns := physicalDNS([]string{"192.0.2.2"})
+	for _, next := range []*networkSnapshot{{link: wifi.link, servers: dns}, {link: &metered, servers: dns}, wifi} {
+		publish(next)
+		synctest.Wait()
+		check(next.link)
+		if latestNetwork.Load() != next || len(resets) != 0 || cm.Count() != 1 {
+			t.Fatal("DNS or metering refresh discarded the snapshot or reset a live connection")
+		}
+	}
+	sameInterface := snapshot(`{"pathChanged":true,"servers":[],"link":{"name":"testwifi","type":"wifi","mtu":1500,"expensive":false}}`, 202)
+	newIndex := *wifi.link
+	newIndex.Index++
+	newMTU := newIndex
+	newMTU.MTU--
+	for _, next := range []*networkSnapshot{sameInterface, {link: &newIndex}, {link: &newMTU}, {}, wifi, cell} {
 		publish(next)
 		check(next.link)
 		synctest.Wait()
