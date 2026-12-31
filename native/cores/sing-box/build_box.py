@@ -65,12 +65,12 @@ def main():
     adapter = Path(__file__).resolve().parent
     root = adapter.parents[2]
     patches = [root / name for name in PATCHES]
-    wrapper = adapter / "box_session.go.fixture"
-    owner = adapter / "session_owner.go.fixture"
-    tun = adapter / "harmony_tun.go.fixture"
-    tun_test = adapter / "tests/harmony_tun_test.go.fixture"
-    monitor = adapter / "network_monitor.go.fixture"
-    monitor_test = adapter / "tests/network_monitor_test.go.fixture"
+    wrapper = adapter / "adapter/main.go"
+    owner = adapter / "adapter/session_owner.go"
+    tun = adapter / "adapter/harmony_tun.go"
+    tun_test = adapter / "adapter/harmony_tun_test.go"
+    monitor = adapter / "adapter/network_monitor.go"
+    monitor_test = adapter / "adapter/network_monitor_test.go"
     for path in (go_source, box_source, wrapper, owner, tun, tun_test, monitor, monitor_test, *patches,
                  sdk / "sysroot", bootstrap / "bin/go", sdk / "llvm/bin/clang",
                  sdk / "llvm/bin/llvm-readelf"):

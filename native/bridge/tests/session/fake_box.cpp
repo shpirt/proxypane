@@ -1,6 +1,6 @@
 // Host stand-in for libppsingbox.so, loaded by the real sing-box
 // core_adapter.cpp. Ownership mirrors the Go sessionOwner
-// (native/cores/sing-box/session_owner.go.fixture): a decode failure leaves the owner available;
+// (native/cores/sing-box/adapter/session_owner.go): a decode failure leaves the owner available;
 // a failure after creation, or a failed Close, leaves it uncertain and every later Close fails.
 // Core threads are simulated by FakeBoxDial (a plain thread calling the installed protect callback).
 #include <condition_variable>

@@ -120,7 +120,7 @@ def main():
             b"extern int32_t PpBoxClose(char* errBuf, int32_t errLen);",
         )
         if any(declaration not in payloads["libppsingbox.h"] for declaration in required_abi):
-            parser.error("sing-box header does not match the box session ABI; rebuild box_session.go.fixture")
+            parser.error("sing-box header does not match the box session ABI; rebuild adapter/main.go")
         if not has_probe_soname(elf, b"libppsingbox.so"):
             parser.error("sing-box library requires SONAME libppsingbox.so")
     elif args.singbox_artifacts is not None:
