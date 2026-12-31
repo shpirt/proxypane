@@ -168,29 +168,54 @@ class BuildTest(unittest.TestCase):
         self.assertNotEqual(key, unknown)
         self.assertNotEqual(unknown, build.fingerprint(self.root, 'other', 'pages'))
 
+    def git(self, *args):
+        subprocess.run(['git', *args], cwd=self.root, check=True, capture_output=True)
+
+    def commit_workspace(self):
+        self.git('init', '-q')
+        profile = self.root / build.PROFILE
+        profile.parent.mkdir(parents=True, exist_ok=True)
+        profile.write_text('template')
+        self.git('add', '.')
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base')
+
+    def test_workspace_excludes_only_separate_core_build_inputs(self):
+        root = self.root.resolve()
+        core = root / 'native/cores/sing-box'
+        adapter = core / 'adapter'
+        adapter.mkdir(parents=True)
+        bridge = core / 'core_adapter.cpp'
+        bridge.write_text('bridge')
+        (adapter / 'main.go').write_text('package main')
+        self.commit_workspace()
+        with patch('build.ROOT', root):
+            first = build.workspace_files('HEAD')
+            self.assertEqual(first, {build.PROFILE: b'template', bridge.relative_to(root): b'bridge'})
+            (adapter / 'main.go').write_text('changed')
+            (adapter / 'routing_test.go').touch()
+            (core / 'process-lookup.patch').touch()
+            self.assertEqual(first, build.workspace_files('HEAD'))
+            for unexpected in (core / 'other.go', adapter / 'other.unknown'):
+                with self.subTest(path=unexpected):
+                    unexpected.touch()
+                    with self.assertRaisesRegex(ValueError, 'Unsupported workspace input'):
+                        build.workspace_files('HEAD')
+                    unexpected.unlink()
+
     def test_saved_sources_exclude_local_profile_and_deleted_files(self):
         root = self.root.resolve()
-        def git(*args):
-            subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
-
-        git('init', '-q')
         profile = root / build.PROFILE
         profile.parent.mkdir(parents=True)
-        profile.write_text('template')
         source = profile.parent / 'Node.ets'
         source.write_text('committed')
-        git('add', '.')
-        git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base')
+        self.commit_workspace()
         with patch('build.ROOT', root):
             first = build.workspace_files('HEAD')
             profile.write_text('local signing material')
             (root / 'README.md').touch()
-            core_patch = root / 'native/cores/sing-box/process-lookup.patch'
-            core_patch.parent.mkdir(parents=True, exist_ok=True)
-            core_patch.write_text('input for the separate core build')
             self.assertEqual(first, build.workspace_files('HEAD'))
             source.write_text('staged')
-            git('add', str(source))
+            self.git('add', str(source))
             source.write_text('saved')
             new = source.with_name('Added.ets')
             new.write_text('added')
