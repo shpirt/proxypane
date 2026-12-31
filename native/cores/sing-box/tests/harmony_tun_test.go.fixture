@@ -33,21 +33,25 @@ func TestPlatformTun(t *testing.T) {
 	if err := device.UpdateRouteOptions(tun.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	packet := []byte{0x45, 0, 0, 20}
+	checkPackets := func(device tun.Tun) {
+		t.Helper()
+		packet := []byte{0x45, 0, 0, 20}
+		buf := make([]byte, 64)
+		if _, err := unix.Write(pair[1], packet); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := device.Read(buf); err != nil || !bytes.Equal(buf[:n], packet) {
+			t.Fatalf("raw read: %d, %v", n, err)
+		}
+		if n, err := device.Write(packet); err != nil || n != len(packet) {
+			t.Fatalf("raw write: %d, %v", n, err)
+		}
+		if n, err := unix.Read(pair[1], buf); err != nil || !bytes.Equal(buf[:n], packet) {
+			t.Fatalf("unexpected framing: %d, %v", n, err)
+		}
+	}
+	checkPackets(device)
 	buf := make([]byte, 64)
-	if _, err := unix.Write(pair[1], packet); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := device.Read(buf); err != nil || !bytes.Equal(buf[:n], packet) {
-		t.Fatalf("raw read: %d, %v", n, err)
-	}
-	if n, err := device.Write(packet); err != nil || n != len(packet) {
-		t.Fatalf("raw write: %d, %v", n, err)
-	}
-	if n, err := unix.Read(pair[1], buf); err != nil || !bytes.Equal(buf[:n], packet) {
-		t.Fatalf("unexpected framing: %d, %v", n, err)
-	}
-
 	done := make(chan error, 1)
 	go func() {
 		_, err := device.Read(buf)
@@ -74,6 +78,7 @@ func TestPlatformTun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkPackets(next)
 	if err := next.Close(); err != nil {
 		t.Fatal(err)
 	}

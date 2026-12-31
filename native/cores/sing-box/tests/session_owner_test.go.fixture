@@ -261,6 +261,65 @@ func startTcpDnsResponder(t *testing.T, reply []byte, closeEarly bool) string {
 	return ln.Addr().String()
 }
 
+func TestCancelPendingDNS(t *testing.T) {
+	for _, network := range []string{"udp", "tcp"} {
+		t.Run(network, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			client, server := net.Pipe()
+			defer server.Close()
+			defer client.Close()
+			server.SetDeadline(time.Now().Add(2 * time.Second))
+			dial := func(context.Context) (net.Conn, error) { return client, nil }
+			udp := dial
+			if network == "tcp" {
+				primary := startUdpResponder(t, makeDnsPacket(1, true, 0))
+				udp = func(ctx context.Context) (net.Conn, error) {
+					return (&net.Dialer{}).DialContext(ctx, "udp", primary)
+				}
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := exchangeDnsWithTcpFallback(ctx, udp, dial, []byte{1}, 1)
+				done <- err
+			}()
+			length := 1
+			if network == "tcp" {
+				length += 2
+			}
+			if _, err := io.ReadFull(server, make([]byte, length)); err != nil {
+				t.Fatal(err)
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("cancelled %s exchange returned %v", network, err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("read still pending after cancellation")
+			}
+		})
+	}
+}
+
+func TestCancelledDNSDoesNotAcceptLateResultOrRetry(t *testing.T) {
+	for _, result := range []error{nil, io.EOF} {
+		ctx, cancel := context.WithCancel(context.Background())
+		resp, err := exchangeDnsServers(ctx, 2, func(idx int) ([]byte, error) {
+			if idx != 0 {
+				t.Fatal("started secondary after cancellation")
+			}
+			cancel()
+			return []byte{1}, result
+		})
+		cancel()
+		if !errors.Is(err, context.Canceled) || resp != nil {
+			t.Fatalf("accepted late result %v, %v", resp, err)
+		}
+	}
+}
+
 func TestLocalDnsTcpFallbackErrorsReachSecondaryServer(t *testing.T) {
 	const qid uint16 = 0x1234
 	query := makeDnsPacket(qid, false, 0x00)

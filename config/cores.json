@@ -48,7 +48,7 @@
           "extern int32_t PpBoxUpdateNetwork(char* snapshotJson, char* errBuf, int32_t errLen);",
           "extern int32_t PpBoxCloseIdleConnections(char* errBuf, int32_t errLen);"
         ],
-        "artifactSha256": "bdf767bf377fc461abae5a92f5f1679248856fa10c8ea374932db697a32c2add",
+        "artifactSha256": "a22cd0210637f714e0de5727c5745e212844b24df1a32158c444df29f1ccb7f9",
         "goModule": "github.com/sagernet/sing-box"
       },
       "license": "GPL-3.0-or-later"

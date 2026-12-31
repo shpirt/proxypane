@@ -18,7 +18,7 @@
 
 升级上游时核对以下三项。只有从源码构建内核才会运行这些检查。
 
-- [鸿蒙 TUN 适配](harmony_tun.go.fixture)实现上游 `tun.Tun`。平台负责建隧道和路由，system 栈读写原始 IP 包。新版 sing-tun 的 Linux 构造器对外部 fd 强制执行 `TUNGETIFF`，实机返回权限错误。适配层使用非阻塞 fd 副本，交由入站的关闭流程释放，原 fd 仍由系统 VPN 管理。`tun-test` 用[数据报套接字](tests/harmony_tun_test.go.fixture)验证无 Linux TUN ioctl 时的双向读写、关闭和再次打开。离线配置校验不会打开隧道，升级后还须真机验证连接、收发、停止与重连。
+- [鸿蒙 TUN 适配](harmony_tun.go.fixture)实现上游 `tun.Tun`。平台负责建隧道和路由，system 栈读写原始 IP 包。新版 sing-tun 的 Linux 构造器对外部 fd 强制执行 `TUNGETIFF`，实机返回权限错误。适配层使用非阻塞 fd 副本，交由入站的关闭流程释放，原 fd 仍由系统 VPN 管理。`tun-test` 用[数据报套接字](tests/harmony_tun_test.go.fixture)验证无 Linux TUN ioctl 时的双向读写、关闭中断阻塞读，以及用原 fd 再次打开后的双向收发。离线配置校验不会打开隧道，升级后还须真机验证连接、收发、停止与重连。
 - [默认网络补丁](default-network.patch)配合[网络监视器](network_monitor.go.fixture)。`monitor-test` 在主机上用打过补丁的源码运行[回归测试](tests/network_monitor_test.go.fixture)，覆盖快照校验、启动、断网、恢复和重置互斥。按[物理网络快照与重置](../../../docs/architecture.md#物理网络快照与重置)核对接口类型与重置顺序。
 - [进程查询补丁](process-lookup.patch)限制 OHOS 目标的源码选择。`process-sources` 用目标工具链和正式构建标签执行 `go list`，要求 `common/process` 选择 `searcher_stub.go` 并排除 Linux 查询器和 socket 诊断实现。复核上游对 `os.ErrInvalid` 的处理和[平台归属能力](../../../docs/research/harmony-process-lookup.md)。
 

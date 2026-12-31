@@ -993,21 +993,9 @@ func (t *harmonyLocalTransport) Exchange(ctx context.Context, message *mDNS.Msg)
 	if err != nil {
 		return nil, err
 	}
-	var lastErr error
-	for _, server := range servers {
-		resp, exErr := t.exchangeServer(ctx, server, payload, message.Id)
-		if exErr == nil {
-			return resp, nil
-		}
-		lastErr = exErr
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-	}
-	if lastErr == nil {
-		lastErr = E.New("local dns: exchange failed")
-	}
-	return nil, lastErr
+	return exchangeDnsServers(ctx, len(servers), func(i int) (*mDNS.Msg, error) {
+		return t.exchangeServer(ctx, servers[i], payload, message.Id)
+	})
 }
 
 func (t *harmonyLocalTransport) ExchangeAsync(ctx context.Context, message *mDNS.Msg, callback func(response *mDNS.Msg, err error)) {
