@@ -349,24 +349,24 @@
     },
     {
       "module": "github.com/sagernet/sing",
-      "version": "v0.9.7-0.20261215065025-7151e5119da6",
-      "goSum": "h1:LAZcfYky0CCqfleRGw+ooh4/HljQGZ9TVYdQ3aYDRJQ=",
+      "version": "v0.9.7-0.20261230095658-58e6c43ce4bb",
+      "goSum": "h1:PAPUO14JLb51ZkrQbQHF99JnbNyKBr/xSuLOngOPulA=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
       "license": "GPL-3.0-or-later"
     },
     {
       "module": "github.com/sagernet/sing-mux",
-      "version": "v0.3.10-0.20261222105445-e0956bd0503b",
-      "goSum": "h1:MyS2bNy6ahWbOl4C+6A1ZAgQcyQi3k3g2i5OYD0rhWU=",
+      "version": "v0.3.10-0.20261230102415-5a3948a84c7e",
+      "goSum": "h1:e2MPN5513yJ8hgfggvut0ZjlnyA2or9jC/P/XQtd2KE=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
       "license": "GPL-3.0-or-later"
     },
     {
       "module": "github.com/sagernet/sing-quic",
-      "version": "v0.7.2-0.20261225235405-bde8d2c8158b",
-      "goSum": "h1:tJaGIL/obg0kOItbqwfjVXH/JuGxjYiWUPRLumV3l6I=",
+      "version": "v0.7.2-0.20261230081637-f9ebbd469c9a",
+      "goSum": "h1:xEIFY3scMEvrlSjSZGQBc/0nhQ3HVyB49as3S5U4hgY=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
       "license": "GPL-3.0-or-later"
@@ -389,8 +389,8 @@
     },
     {
       "module": "github.com/sagernet/sing-shadowtls",
-      "version": "v0.2.2-0.20261130041900-48a23e99c5db",
-      "goSum": "h1:dnRMVU7O6mcCe+NG7mQ2qefFfGrJ6XPkALBgKZpGcKg=",
+      "version": "v0.2.2-0.20261230081606-84bf1aa59bd2",
+      "goSum": "h1:DtfuIkOu0o8lLV5E4weZMLuKyXMJPGJIEE/7f+s25K4=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
       "license": "GPL-3.0-or-later"
@@ -405,8 +405,8 @@
     },
     {
       "module": "github.com/sagernet/sing-tun",
-      "version": "v0.9.7-0.20261226025414-09853d2cb194",
-      "goSum": "h1:YEuZDiZOlHIfmbQcNeY7QP+Hhezi9bijBjuGtfD2ht4=",
+      "version": "v0.9.7-0.20261230124841-f1802ede657b",
+      "goSum": "h1:PRJT/jqzKmgJgKf5xZd4JlPbtzvGC51/d6f+nEnWnXI=",
       "licenseFile": "LICENSE",
       "licenseSha256": "2f02b7486bcfa90d115c71a20437f3906b6fd5bef81c5dc0efd341399e89d0fd",
       "license": "GPL-3.0-or-later"

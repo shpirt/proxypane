@@ -36,7 +36,6 @@ func (p *testPlatform) CreateDefaultInterfaceMonitor(logger.Logger) tun.DefaultI
 	return p.monitor
 }
 
-type endpoints struct{ adapter.EndpointManager }
 type inbounds struct{ adapter.InboundManager }
 type outbounds struct{ adapter.OutboundManager }
 type testRouter struct {
@@ -45,7 +44,6 @@ type testRouter struct {
 	hold   chan struct{}
 }
 
-func (endpoints) Endpoints() []adapter.Endpoint { return nil }
 func (inbounds) Inbounds() []adapter.Inbound    { return nil }
 func (outbounds) Outbounds() []adapter.Outbound { return nil }
 func (r *testRouter) ResetNetwork() {
@@ -92,10 +90,14 @@ func TestNetworkInput(t *testing.T) {
 // Exercise the pinned network manager and pause manager, including their
 // registration order, reentrant DefaultInterface read and deferred reset.
 func TestNetworkMonitor(t *testing.T) {
-	synctest.Test(t, testNetworkMonitor)
+	synctest.Test(t, func(t *testing.T) { testNetworkMonitor(t, false) })
 }
 
-func testNetworkMonitor(t *testing.T) {
+func TestNetworkMonitorOfflineStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) { testNetworkMonitor(t, true) })
+}
+
+func testNetworkMonitor(t *testing.T, startOffline bool) {
 	defer latestNetwork.Store(nil)
 	snapshot := func(raw string, index int) *networkSnapshot {
 		next, err := parseNetwork(raw, func(string) int { return index })
@@ -109,13 +111,16 @@ func testNetworkMonitor(t *testing.T) {
 	if cell.link.Type != constant.InterfaceTypeCellular || !cell.link.Expensive || wifi.link.Type != constant.InterfaceTypeWIFI {
 		t.Fatal("incorrect network capabilities")
 	}
-	latestNetwork.Store(cell)
+	if startOffline {
+		latestNetwork.Store(&networkSnapshot{})
+	} else {
+		latestNetwork.Store(cell)
+	}
 	m := &harmonyMonitor{}
 	resets := make(chan struct{}, 8)
 	ctx := pause.WithDefaultManager(context.Background())
 	updates := make(chan context.Context, 8)
 	ctx = service.ContextWith[adapter.PlatformInterface](ctx, &testPlatform{monitor: m, updates: updates})
-	ctx = service.ContextWith[adapter.EndpointManager](ctx, endpoints{})
 	ctx = service.ContextWith[adapter.InboundManager](ctx, inbounds{})
 	ctx = service.ContextWith[adapter.OutboundManager](ctx, outbounds{})
 	router := &testRouter{resets: resets}
@@ -134,7 +139,7 @@ func testNetworkMonitor(t *testing.T) {
 			t.Errorf("incomplete teardown or duplicate reset: %v", err)
 		}
 	}()
-	for _, stage := range []adapter.StartStage{adapter.StartStateInitialize, adapter.StartStateStart, adapter.StartStatePostStart} {
+	for _, stage := range adapter.ListStartStages {
 		if err := manager.Start(stage, scope); err != nil {
 			t.Fatal(err)
 		}
@@ -151,6 +156,21 @@ func testNetworkMonitor(t *testing.T) {
 		if err := updateNetwork(manager, snapshot); err != nil {
 			t.Error(err)
 		}
+	}
+	if startOffline {
+		synctest.Wait()
+		check(nil)
+		if len(resets) != 0 || len(updates) != 0 {
+			t.Fatal("offline startup must pause without resetting or reading Wi-Fi")
+		}
+		publish(cell)
+		synctest.Wait()
+		check(cell.link)
+		if len(resets) != 1 || len(updates) != 1 {
+			t.Fatal("first available link must wake and reset exactly once")
+		}
+		<-resets
+		return
 	}
 	check(cell.link)
 	initial := <-updates

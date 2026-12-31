@@ -390,7 +390,7 @@ async function main() {
     ['__proto__']: 'data', constructor: 'data', prototype: 'data' };
   const custom = profile({ outbounds: [{ ...outbound, transport: { type: 'ws', headers, path: '/UPPER' } }] });
   assert.deepEqual(JSON.parse(deriveSingBox(body(custom)).config).outbounds[0].transport.headers, headers);
-  // v1.14.12 map-valued options keep user data keys while nested option objects remain validated.
+  // v1.14.13 map-valued options keep user data keys while nested option objects remain validated.
   const extraHeaders = { Log: 'notice', Host: 'example.org', Path: '/a' };
   const naiveBase = {
     type: 'naive',
