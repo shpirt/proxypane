@@ -203,6 +203,10 @@ img {
   color: var(--text-muted);
 }
 
+.spec-line span {
+  white-space: nowrap;
+}
+
 .preview {
   margin: 0 auto;
   max-width: 920px;
