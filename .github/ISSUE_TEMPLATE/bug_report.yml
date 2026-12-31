@@ -11,8 +11,8 @@ body:
   - type: input
     id: app_version
     attributes:
-      label: ProxyPane 版本 / Commit
-      placeholder: "例如：0.1.0 或 main@299dd7e"
+      label: ProxyPane 版本或提交哈希
+      description: 在「设置 → 关于」长按复制应用版本（含构建号）。连接或配置问题请一并提供代理内核版本。源码构建可填写提交哈希。
     validations:
       required: true
   - type: input
