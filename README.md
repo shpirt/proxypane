@@ -44,7 +44,7 @@ ProxyPane 不提供节点、服务器或订阅服务。请自备 **sing-box JSON
 
 ## 问题反馈
 
-[提交 Issue](https://github.com/shpirt/proxypane/issues/new/choose) 时，请注明设备型号、系统版本和复现步骤。在「设置 → 关于」可长按复制应用版本和代理内核版本。安全漏洞请[私密报告](SECURITY.md#报告安全漏洞)。
+[提交 Issue](https://github.com/shpirt/proxypane/issues/new/choose) 时，请注明应用版本、设备型号、系统版本和复现步骤。应用版本可在「设置 → 关于」查看。安全漏洞请[私密报告](SECURITY.md#报告安全漏洞)。
 
 ## 许可证与致谢
 

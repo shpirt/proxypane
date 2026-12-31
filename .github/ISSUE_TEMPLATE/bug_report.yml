@@ -12,7 +12,7 @@ body:
     id: app_version
     attributes:
       label: ProxyPane 版本或提交哈希
-      description: 在「设置 → 关于」长按复制应用版本（含构建号）。连接或配置问题请一并提供代理内核版本。源码构建可填写提交哈希。
+      description: 在「设置 → 关于」查看应用版本，若显示构建号请一并提供。不支持长按复制时可手动填写，或使用 Release 标签、提交哈希。连接或配置问题请附代理内核版本。
     validations:
       required: true
   - type: input
