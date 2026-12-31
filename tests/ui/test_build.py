@@ -179,6 +179,12 @@ class BuildTest(unittest.TestCase):
         self.git('add', '.')
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'base')
 
+    def test_repository_workspace_inputs(self):
+        # Exercise the actual checkout so new source layouts are checked before packaging.
+        files = build.workspace_files('HEAD')
+        self.assertIn(build.APP / 'entry/src/main/module.json5', files)
+        self.assertIn(Path('native/cores/sing-box/core_adapter.cpp'), files)
+
     def test_workspace_excludes_only_separate_core_build_inputs(self):
         root = self.root.resolve()
         core = root / 'native/cores/sing-box'
